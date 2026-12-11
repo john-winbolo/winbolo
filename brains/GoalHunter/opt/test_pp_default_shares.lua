@@ -22,6 +22,8 @@
 package.path = "./?.lua;" .. package.path
 
 local C      = require("constants")
+C.PP_UTIL_PER_PILLS = 0   -- 2026-12-10: this file tests the utility share rule (ceil(total / 8): test_pp_util_per_pills.lua)
+C.PLACE_STRATEGIC_V2 = false   -- 2026-12-06: this file tests the old placement scan (knob on: test_place_strategic_v2.lua)
 C.REPAIR_BOOST, C.REPAIR_SMALL_TOPUP = false, false
 local U      = require("util")
 local cpf    = require("cpathfinder")
@@ -231,6 +233,11 @@ local function gpb_world()
   local ps = {}
   ps[1] = pill(163, 104, "friendly", 5)      -- back pill 3 tiles east
   ps[2] = pill(140, 104, "hostile", 15)      -- the take's target
+  -- GPB_TEAM_CAP (2026-12-05): 4 team pills -> cap floor(4 * 0.25) = 1.
+  -- Three far back pills, out of range of the tank and the target.
+  ps[3] = pill(200, 200, "friendly", 15)
+  ps[4] = pill(205, 200, "friendly", 15)
+  ps[5] = pill(210, 200, "friendly", 15)
   return { pills = ps, bases = bases(0, 1) }
 end
 local function gpb_try()

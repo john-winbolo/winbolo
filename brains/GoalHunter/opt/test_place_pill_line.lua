@@ -25,6 +25,8 @@ package.loaded["print2"] = cap
 _G.print2 = cap
 
 local C       = require("constants")
+C.PP_UTIL_PER_PILLS = 0   -- 2026-12-10: this file needs no utility reserve (ceil(total / 8): test_pp_util_per_pills.lua)
+C.PLACE_STRATEGIC_V2 = false   -- 2026-12-06: this file tests the old placement scan (knob on: test_place_strategic_v2.lua)
 local U       = require("util")
 local cpf     = require("cpathfinder")
 local threat  = require("threat")
@@ -56,6 +58,7 @@ cpf.smart_cost_dij_only = function() return 10 end
 U.is_placeable     = function() return true end
 U.los_coverage     = function() return 0 end
 U.ttype            = function() return 4 end
+U.ttype_peek       = function() return 4 end   -- PLACE_SUPPORT_TERMS reads terrain (all road)
 threat.at          = function() return 0 end
 threat.coverage_at = function() return 0 end
 threat.pill_at     = function() return 0 end

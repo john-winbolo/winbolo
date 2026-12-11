@@ -128,6 +128,15 @@ function M.process_message(sender, text, tick, state)
   end
   if text == "/info bcc" then
     if state and state.blitz_calls then state.blitz_calls[sender] = nil end
+    -- C.BLITZ_CANCEL_CLEARS_ACCEPT (bug found in blitz_safety_S2 Dec 8
+    -- 2026): the take is off, so the sender's accept (bac) goes too. Else
+    -- it stays in its slot and squad.update keeps the soldier committed.
+    if state and require("constants").BLITZ_CANCEL_CLEARS_ACCEPT then
+      local cs = ally_state.get(sender)
+      if cs and cs.info and cs.info.bac ~= nil then
+        ally_state.set_handshake(sender, tick, "bac", nil)
+      end
+    end
     return
   end
   if text == "/info bcq" then
@@ -220,6 +229,16 @@ function M.process_message(sender, text, tick, state)
     if state then ally_state.set_handshake(sender, tick, "bwl", text:match("^/info bwl (.+)$")) end
     return
   end
+  -- C.BLITZ_BLOCKER_PILL (Andrew, 2026-12-07): an ally's blitz blocker pill
+  -- square ("<pill> <mx> <my> <st>"); empty clears. Knob off = not read.
+  if text:sub(1, 9) == "/info bbk" and (#text == 9 or text:sub(10, 10) == " ")
+     and require("constants").BLITZ_BLOCKER_PILL then
+    -- Stored in blitz_blocker, not slot.info: the ally's next /info extra
+    -- (merge_info) would evict it (arena fix 2026-12-08).
+    local pl = text:match("^/info bbk (.+)$")
+    if state then require("blitz_blocker").rx(sender, pl or "", tick) end
+    return
+  end
 
   -- ── Reposition VOTE protocol (one-shot events, stashed on state) ──────────
   -- rvo: a bot OPENS a vote to move pill <pid> at (<mx>,<my>) with desirability
@@ -233,15 +252,26 @@ function M.process_message(sender, text, tick, state)
   --      One-shot, batcher-reliable — every ally stamps the SAME recent-memory tick
   --      instead of hoping to catch the mover's repos=1 heartbeat, so self-gating
   --      before OPEN matches what voters decide (kills doomed proposals).
+  -- C.REPOSITION_DOUBLE (Andrew, 2026-12-05): rvo may carry a 2nd pill,
+  --      "/info rvo <pid> <mx> <my> <score> <pid2> <mx2> <my2>" (one vote
+  --      for the pair). Parsed whatever the knob: with the knob off,
+  --      reposition_vote ballots on <pid> only (the old vote).
+  -- rvn may carry a 2nd field, "/info rvn <pid> <pid2>": a NO on the pair
+  --      about pill 2 only (pill 1 passed every NO rule).
   do
-    local pid, mx, my, score = text:match("^/info rvo (%-?%d+) (%-?%d+) (%-?%d+) (%-?%d+)$")
+    local pid, mx, my, score, pid2, mx2, my2 = text:match(
+      "^/info rvo (%-?%d+) (%-?%d+) (%-?%d+) (%-?%d+) (%-?%d+) (%-?%d+) (%-?%d+)$")
+    if not pid then
+      pid, mx, my, score = text:match("^/info rvo (%-?%d+) (%-?%d+) (%-?%d+) (%-?%d+)$")
+    end
     if pid then
       if state then
         -- Queue proposals (don't last-write-wins): two allies can open a vote
         -- in the same tick; reposition_vote drains the whole queue.
         state._repo_rx_open = state._repo_rx_open or {}
         state._repo_rx_open[#state._repo_rx_open + 1] = { pid = tonumber(pid), mx = tonumber(mx), my = tonumber(my),
-                                score = tonumber(score), from = sender, tick = tick }
+                                score = tonumber(score), from = sender, tick = tick,
+                                pid2 = tonumber(pid2), mx2 = tonumber(mx2), my2 = tonumber(my2) }
       end
       return
     end
@@ -254,11 +284,13 @@ function M.process_message(sender, text, tick, state)
     end
     return
   end
-  local rvn_pid = text:match("^/info rvn (%-?%d+)$")
+  local rvn_pid, rvn_pid2 = text:match("^/info rvn (%-?%d+) (%-?%d+)$")
+  if not rvn_pid then rvn_pid = text:match("^/info rvn (%-?%d+)$") end
   if rvn_pid then
     if state then
       state._repo_rx_votes = state._repo_rx_votes or {}
-      state._repo_rx_votes[sender] = { pid = tonumber(rvn_pid), no = true, tick = tick }
+      state._repo_rx_votes[sender] = { pid = tonumber(rvn_pid), no = true, tick = tick,
+                                       no2 = tonumber(rvn_pid2) }
     end
     return
   end
@@ -276,6 +308,31 @@ function M.process_message(sender, text, tick, state)
     if pid then
       if state then
         state._repo_rx_exec = { pid = tonumber(pid), exec_tick = tonumber(exec_tick), from = sender, tick = tick }
+      end
+      return
+    end
+  end
+  -- C.REPOSITION_HANDOFF_ON_DEFEND (Andrew, 2026-12-06): rvh = the holder of
+  -- an approved reposition offers pill <pid> to ally <to_pn>; rva = that
+  -- ally's answer (1 = took the approval, 0 = no). Queued; reposition_vote's
+  -- handoff_rx drains both lists. Parsed whatever the knob: the receiver
+  -- answers 0 with the knob off.
+  do
+    local pid, to = text:match("^/info rvh (%-?%d+) (%d+)$")
+    if pid then
+      if state then
+        state._repo_rx_ho = state._repo_rx_ho or {}
+        state._repo_rx_ho[#state._repo_rx_ho + 1] = { pid = tonumber(pid), to = tonumber(to),
+                                                      from = sender, tick = tick }
+      end
+      return
+    end
+    local apid, aok = text:match("^/info rva (%-?%d+) (%d)$")
+    if apid then
+      if state then
+        state._repo_rx_hoa = state._repo_rx_hoa or {}
+        state._repo_rx_hoa[#state._repo_rx_hoa + 1] = { pid = tonumber(apid), ok = (aok == "1"),
+                                                        from = sender, tick = tick }
       end
       return
     end

@@ -173,6 +173,49 @@ do
                        [5] = pill(99, 100, 15, "friendly", true) })
   local p, id = QR.pick_blocker(w, { tankx = 100 * 256 + 128, tanky = 100 * 256 + 128 })
   check("pick_blocker: lowest hp _in_use pill", id == 2 and p.mx == 106, id)
+
+  -- C.BLITZ_BLOCKER_QUICK_REPAIR: whoever built the blocker repairs it.
+  local BBK = require("blitz_blocker")
+  local inf0 = { tankx = 100 * 256 + 128, tanky = 100 * 256 + 128, player_number = 1 }
+  local saved = C.BLITZ_BLOCKER_QUICK_REPAIR
+  C.BLITZ_BLOCKER_QUICK_REPAIR = true
+  -- Our own built blocker (not _in_use: no take marks its tile) is picked.
+  local wb = world_of({ [3] = pill(104, 100, 5, "friendly", nil),
+                        [5] = pill(99, 100, 9, "friendly", true) })
+  local gown = { kind = "attack_pill", target_id = 7, _bbk_marks = { [100 * 256 + 104] = 7 } }
+  p, id = QR.pick_blocker(wb, inf0, gown)
+  check("bbk qr: own built blocker picked without _in_use", id == 3, id)
+  -- A mark from another take's target is not ours now.
+  p, id = QR.pick_blocker(wb, inf0, { kind = "attack_pill", target_id = 8,
+                                      _bbk_marks = { [100 * 256 + 104] = 7 } })
+  check("bbk qr: other target's mark ignored", id == 5, id)
+  -- No goal = the old rule.
+  p, id = QR.pick_blocker(wb, inf0)
+  check("bbk qr: no goal -> _in_use only", id == 5, id)
+  -- An ally's built ("d") square on our target: left to that ally, even _in_use.
+  local wa = world_of({ [3] = pill(104, 100, 5, "friendly", true),
+                        [5] = pill(99, 100, 9, "friendly", true) })
+  BBK.rx(0, "7 104 100 d")
+  p, id = QR.pick_blocker(wa, inf0, { kind = "attack_pill", target_id = 7 })
+  check("bbk qr: ally's built blocker skipped", id == 5, id)
+  BBK.rx(0, "7 104 100 b")
+  p, id = QR.pick_blocker(wa, inf0, { kind = "attack_pill", target_id = 7 })
+  check("bbk qr: ally's building blocker skipped", id == 5, id)
+  BBK.rx(0, "7 104 100 p")
+  p, id = QR.pick_blocker(wa, inf0, { kind = "attack_pill", target_id = 7 })
+  check("bbk qr: ally's planned square does not skip", id == 3, id)
+  BBK.rx(0, "9 104 100 d")
+  p, id = QR.pick_blocker(wa, inf0, { kind = "attack_pill", target_id = 7 })
+  check("bbk qr: ally square of another target does not skip", id == 3, id)
+  -- Knob off: the old rule, the ally square does not matter.
+  BBK.rx(0, "7 104 100 d")
+  C.BLITZ_BLOCKER_QUICK_REPAIR = false
+  p, id = QR.pick_blocker(wa, inf0, { kind = "attack_pill", target_id = 7 })
+  check("bbk qr off: ally square not skipped", id == 3, id)
+  p, id = QR.pick_blocker(wb, inf0, gown)
+  check("bbk qr off: own mark needs _in_use", id == 5, id)
+  BBK.rx(0, nil)
+  C.BLITZ_BLOCKER_QUICK_REPAIR = saved
 end
 
 -- ── 2. The timing rule ───────────────────────────────────────────────────
@@ -252,9 +295,13 @@ do
   -- neutral pill shell comes south down column 101 from 4 tiles up: it
   -- reaches row 100 after (25600 - 24704) / 32 = 28 ticks. T_safe +28.
   reset(true, true)
+  -- The entry tick (QUICK_REPAIR_SHELL_TILE_EXIT off; 3b has it on).
+  local tile_exit = C.QUICK_REPAIR_SHELL_TILE_EXIT
+  C.QUICK_REPAIR_SHELL_TILE_EXIT = false
   local st, w, inf = mk({ bx = 101, land = { NOW + 3, NOW + 5 },
                           objects = { shell_south(101, 4, 40) } })
   local qr = QR.evaluate(st, w, inf, NOW)
+  C.QUICK_REPAIR_SHELL_TILE_EXIT = tile_exit
   check("hostile: one hit on the blocker", qr and #qr.hits == 1, qr and #qr.hits)
   check("hostile: lands at +28", qr and qr.hits[1] and qr.hits[1].t == 28,
         qr and qr.hits[1] and qr.hits[1].t)
@@ -292,6 +339,59 @@ do
   st, w, inf = mk({ bx = 101, land = { NOW + 3, NOW + 5 } })
   qr = QR.evaluate(st, w, inf, NOW)
   check("after it lands: send", qr and qr.result == "send", qr and qr.result)
+end
+
+-- ── 3b. QUICK_REPAIR_SHELL_TILE_EXIT ────────────────────────────────────
+-- lenovo_watch_oil 20261208_222708 bot0 t=4458: a neutral shell entered the
+-- dead blocker's tile at 4472 (= T_safe), flew on over it, and met the pill
+-- rebuilt at 4479. The same shell as 3: it enters row 100 at +28 (y 25600)
+-- and leaves it at y >= 25856, (25856 - 24704) / 32 = +36, so its last move
+-- on the tile is +35.
+print("3b. shell tile exit")
+do
+  local saved = C.QUICK_REPAIR_SHELL_TILE_EXIT
+  -- Knob on, dead blocker: T_safe is the last move on the tile.
+  reset(true, true)
+  C.QUICK_REPAIR_SHELL_TILE_EXIT = true
+  local st, w, inf = mk({ bx = 101, land = { NOW + 3, NOW + 5 },
+                          objects = { shell_south(101, 4, 40) } })
+  local qr = QR.evaluate(st, w, inf, NOW)
+  check("exit: enters at +28", qr and qr.hits[1] and qr.hits[1].t == 28,
+        qr and qr.hits[1] and qr.hits[1].t)
+  check("exit: last move on the tile +35", qr and qr.hits[1] and qr.hits[1].t_last == 35,
+        qr and qr.hits[1] and qr.hits[1].t_last)
+  check("exit: dead blocker T_safe = +35", qr and qr.t_safe == NOW + 35, qr and qr.t_safe)
+  check("exit: wait:early, opens in 37 - 17 = 20", qr and qr.result == "wait:early"
+        and qr.open_in == 20, qr and (qr.result .. "/" .. tostring(qr.open_in)))
+
+  -- Its life ends on the tile (life 31): the last move is its last, +31.
+  reset(true, true)
+  C.QUICK_REPAIR_SHELL_TILE_EXIT = true
+  st, w, inf = mk({ bx = 101, land = { NOW + 3, NOW + 5 },
+                    objects = { shell_south(101, 4, 31) } })
+  qr = QR.evaluate(st, w, inf, NOW)
+  check("exit: life ends on the tile -> +31", qr and qr.t_safe == NOW + 31, qr and qr.t_safe)
+
+  -- Knob on, LIVE blocker: the pill stops the shell on entry, +28.
+  reset(true, true)
+  C.QUICK_REPAIR_SHELL_TILE_EXIT = true
+  st, w, inf = mk({ bx = 101, blocker_hp = 5, land = { NOW + 3, NOW + 5 },
+                    objects = { shell_south(101, 4, 40) } })
+  qr = QR.evaluate(st, w, inf, NOW)
+  check("exit: live blocker T_safe = entry +28", qr and qr.t_safe == NOW + 28, qr and qr.t_safe)
+
+  -- Knob off (MAST, KEEL): the entry tick, as before.
+  reset(true, true)
+  C.QUICK_REPAIR_SHELL_TILE_EXIT = false
+  st, w, inf = mk({ bx = 101, land = { NOW + 3, NOW + 5 },
+                    objects = { shell_south(101, 4, 40) } })
+  qr = QR.evaluate(st, w, inf, NOW)
+  check("exit off: T_safe = entry +28", qr and qr.t_safe == NOW + 28, qr and qr.t_safe)
+
+  check("presets: mast and keel off, HELM on",
+        C.PRESETS.mast.QUICK_REPAIR_SHELL_TILE_EXIT == false
+        and C.PRESETS.keel.QUICK_REPAIR_SHELL_TILE_EXIT == false and saved == true)
+  C.QUICK_REPAIR_SHELL_TILE_EXIT = saved
 end
 
 -- ── 4. Predicted shots ───────────────────────────────────────────────────
@@ -503,6 +603,9 @@ do
   check("keel: QUICK_REPAIR_ON_TAKE = false", K.QUICK_REPAIR_ON_TAKE == false)
   check("keel: QUICK_REPAIR_PREDICT_SHOTS = false", K.QUICK_REPAIR_PREDICT_SHOTS == false)
   check("keel: margin not changed", K.QUICK_REPAIR_MARGIN_TICKS == nil)
+  check("keel: BLITZ_BLOCKER_QUICK_REPAIR = false", K.BLITZ_BLOCKER_QUICK_REPAIR == false)
+  check("mast: BLITZ_BLOCKER_QUICK_REPAIR = false", C.PRESETS.mast.BLITZ_BLOCKER_QUICK_REPAIR == false)
+  check("helm: BLITZ_BLOCKER_QUICK_REPAIR = true", C.BLITZ_BLOCKER_QUICK_REPAIR == true)
 end
 
 print(string.format("\n%d passed, %d failed", pass, fail))

@@ -150,6 +150,21 @@ local function wsim_evaluate_goal(goal, world, info, attack_pill_idx, spot_mx, s
     end
   end
 
+  -- C.WSIM_PLACE_SEND_POINT (g066 bot1 t=42797): a drop square a hostile
+  -- pill covers is never driven onto. builder.set_mode sends the builder from
+  -- PLACE_COVERAGE_SEND_DIST, or from the first covered square, so the path
+  -- ends there and the dwell below is served there (cworldsim.place_send_path).
+  -- Not a focused spike row: wsim_goal already ends it at the stand place.
+  local send_i = nil
+  if goal.kind == "place_pill_strategic" and C.WSIM_PLACE_SEND_POINT
+     and not goal._focus_spike and (threat.coverage_at(gmx, gmy) or 0) > 0 then
+    path, send_i = wsim.place_send_path(path, tmx, tmy, gmx, gmy,
+      function(x, y) return (threat.coverage_at(x, y) or 0) > 0 end, U.leash_dist,
+      C.PLACE_COVERAGE_DRIVE_CLOSER and (C.PLACE_COVERAGE_SEND_DIST or 5)
+        or C.PLACE_DISPATCH_MAX_DIST,
+      C.PLACE_DISPATCH_MAX_DIST)
+  end
+
   -- Don't set attack_target — wsim evaluates travel survivability only,
   -- not prolonged combat. Setting it makes the bot shoot at the pill
   -- during travel, angering it and unrealistically accelerating fire rate.
@@ -227,6 +242,12 @@ local function wsim_evaluate_goal(goal, world, info, attack_pill_idx, spot_mx, s
     sim_desc = sim_desc .. string.format(" dwell:%dt/%ddmg",
       dwell, r.dwell_damage or 0)
   end
+  if send_i then
+    -- C.WSIM_PLACE_SEND_POINT: where the path ended (the send point).
+    local np = __idiv(#path, 2)
+    sim_desc = sim_desc .. string.format(" send@(%d,%d)%s",
+      path[2 * np - 1], path[2 * np], send_i == 0 and "here" or "")
+  end
   if r.truncated then
     -- Ran out of sim ticks instead of reaching a natural end, so the damage
     -- number above only covers a PREFIX of the trip. Price the unknown as a
@@ -282,10 +303,13 @@ local function wsim_evaluate_goal(goal, world, info, attack_pill_idx, spot_mx, s
     exit_squares = exit_n > 0 and exit_n or nil,
     exit_damage = exit_n > 0 and exit_dmg or nil,
     exit_ticks = exit_n > 0 and (r.exit_ticks or 0) or nil,
+    send_point = send_i,
   })
+  -- C.WSIM_PLACE_SEND_POINT: one line per covered place sim (debug only).
 
   return extra_cost, r.killed, sim_desc, path, r
 end
+M._wsim_evaluate_goal = wsim_evaluate_goal   -- unit tests (test_wsim_place_send_point.lua)
 
 -- Helper: find the cheapest-to-reach object matching a filter.
 -- Uses smart_cost (dijkstra fast-path with cost_to fallback).
@@ -520,6 +544,53 @@ local function refuel_pad_chip(pad_safe, pad_id, pad_dist)
                        tostring(pad_id), pad_dist or 0, thresh)
 end
 
+-- C.REFUEL_PAD_PARK pass for one refuel base, shared by both refuel paths.
+-- Runs every base with the knob on (one pass over world.pills, the grid
+-- only for a partial base).  Returns park, safe:
+--   park  nil with the knob off, else a small table copied out of
+--         U.refuel_pad_park's reused result: cls, safe, tx, ty, wx, wy,
+--         margin and desc (desc only under BRAIN_DEBUG_MODE)
+--   safe  true when every pill that reaches the tile reaches only part of
+--         it and the tile has a safe park point (U.refuel_pad_park).  Such a
+--         base is priced as a pad no pill reaches.
+-- Logs one REFUEL_PARK line per base under BRAIN_DEBUG_MODE.  The table is
+-- made only for a partial base or a debug run; none/full bases reuse NOPARK.
+-- On M, not a module local: this chunk is at Lua's 200-local cap.
+M._REFUEL_NOPARK = { cls = "none", safe = false }
+M._REFUEL_FULLPARK = { cls = "full", safe = false }
+function M.refuel_pad_park_pass(world, id, mx, my, now, tag)
+  if not C.REFUEL_PAD_PARK then return nil, false end
+  local R = U.refuel_pad_park(world, mx, my)
+  local park
+  if R.cls == "partial" or BRAIN_DEBUG_MODE then
+    park = { cls = R.cls, safe = R.safe, tx = R.tx, ty = R.ty,
+             wx = R.wx, wy = R.wy, margin = R.margin }
+  else
+    park = (R.cls == "full") and M._REFUEL_FULLPARK or M._REFUEL_NOPARK
+  end
+  return park, (R.cls == "partial" and R.safe) or false
+end
+
+-- refuel_pad_chip, plus the C.REFUEL_PAD_PARK note.  park nil (knob off)
+-- gives exactly refuel_pad_chip.  A base saved by its park point prints
+-- parksafe{...} instead of padhit; a partial base with no safe point keeps
+-- padhit and adds nopark{...}.
+function M.refuel_pad_chip2(pad_safe, pad_id, pad_dist, park)
+  if park == nil then return refuel_pad_chip(pad_safe, pad_id, pad_dist) end
+  if park.cls == "partial" and park.safe then
+    return string.format(" parksafe{pills reach part of the pad only; park (%.2f,%.2f) margin %.2f}",
+                         park.tx, park.ty, park.margin)
+  end
+  local chip = refuel_pad_chip(pad_safe, pad_id, pad_dist)
+  if park.cls == "partial" then
+    chip = chip .. string.format(" nopark{best margin %.2f <= %.2f}",
+                                 park.margin or 0, C.REFUEL_PARK_MARGIN or 0.15)
+  elseif park.cls == "full" then
+    chip = chip .. " nopark{a pill covers the whole pad}"
+  end
+  return chip
+end
+
 -- C.REFUEL_PADHIT_REJECT test (Andrew 2026-12-05 correction): is a live,
 -- deployed hostile or neutral pill DIRECTLY BESIDE the base tile, on one of
 -- its 4 cardinal neighbours (N/S/E/W, |dx| + |dy| == 1)? Cardinal only;
@@ -626,6 +697,27 @@ local function contested_penalty(state, bmx, bmy, info, now)
 end
 
 -- Returns best, best_id, best_score, candidates
+-- C.REFUEL_BASE_STICK_MARGIN (Andrew, Dec 10 2026; see constants.lua): true
+-- = keep the current refuel / flee target base (cur) over the cheapest base
+-- (best), because best is not cheaper by MORE than the margin. Logs one
+-- REFUEL_STICK line on a keep. Margin 0 (mast, keel) = never keep: the old
+-- pick. A module field, not a local: the goals main chunk is at Lua's
+-- 200-local cap. Used by both refuel paths (nearest_resupply_base below and
+-- finalize_pools pool 1).
+function M.refuel_stick(state, site, cur_id, cur_cost, best_id, best_cost)
+  local m = C.REFUEL_BASE_STICK_MARGIN or 0
+  if m <= 0 or cur_id == nil or best_id == nil or cur_id == best_id then return false end
+  if type(cur_cost) ~= "number" or cur_cost < 0 or cur_cost >= 1e29 then return false end
+  if type(best_cost) ~= "number" or best_cost < cur_cost - m then return false end
+  return true
+end
+
+-- true = refuel to (mx, my) is blocked now (state.blocked, U.set_blocked).
+function M.refuel_pad_blocked(state, mx, my)
+  local u = state and state.blocked and state.blocked[U.mkey(mx, my)]
+  return u ~= nil and (state.tick or 0) < u
+end
+
 local function nearest_resupply_base(world, tmx, tmy, in_boat, ammo, state, info,
                                      danger_weight, cur_mx, cur_my, danger_reject)
   danger_weight = danger_weight or C.REFUEL_DANGER_WEIGHT
@@ -635,6 +727,13 @@ local function nearest_resupply_base(world, tmx, tmy, in_boat, ammo, state, info
   local candidates = {}
   for id, b in pairs(world.bases) do
     if b.owner == "friendly" or b.owner == "neutral" then
+      -- C.BASE_SHIELD_V2_STAY (2026-12-06): a pad under an angry pill that
+      -- will not calm by our arrival gets no shielded refuel; it is blocked
+      -- until the predicted calm time (BASE_SHIELD_ANGRY_SKIP), below.
+      if C.BASE_SHIELD_V2_STAY and C.BASE_SHIELD_V2_PLAN and state and info
+         and b.owner == "friendly" then
+        require("base_shield_v2").start_skip(state, world, info, b, tmx, tmy, now)
+      end
       -- Skip blocked destinations
       if state and state.blocked then
         local bk = U.mkey(b.mx, b.my)
@@ -702,6 +801,10 @@ local function nearest_resupply_base(world, tmx, tmy, in_boat, ammo, state, info
         -- which corner of the tile it stops on.
         local _pad_reach, _pad_id, _pad_dist = refuel_pad_pill_reach(world, b.mx, b.my)
         local _pad_safe = not _pad_reach
+        -- C.REFUEL_PAD_PARK: a pad that the reaching pills only partly cover,
+        -- with a safe park point, is priced as a pad no pill reaches.
+        local _park, _park_safe = M.refuel_pad_park_pass(world, id, b.mx, b.my, now, "resupply")
+        if _park_safe then _pad_safe = true end
         local _pad_removed = 0
         if _pad_safe then
           _pad_removed = threat.pill_at(b.mx, b.my) or 0
@@ -713,7 +816,7 @@ local function nearest_resupply_base(world, tmx, tmy, in_boat, ammo, state, info
         -- picks refuel / flee bases; base capture is scored elsewhere). A pill
         -- farther off that still reaches the pad only adds danger cost above.
         local _adj, _adj_id, _chip = false, nil, nil
-        if C.REFUEL_PADHIT_REJECT then
+        if C.REFUEL_PADHIT_REJECT and not _park_safe then
           _adj, _adj_id, _chip = M.refuel_pad_pill_adjacent(world, b.mx, b.my)
         end
         if _adj then
@@ -736,7 +839,7 @@ local function nearest_resupply_base(world, tmx, tmy, in_boat, ammo, state, info
             score = -1,
             pad_safe = _pad_safe, pad_pill = _pad_id, pad_dist = _pad_dist,
             reject = string.format("danger %.1f > reject %.1f%s", danger, danger_reject,
-                                   refuel_pad_chip(_pad_safe, _pad_id, _pad_dist)),
+                                   M.refuel_pad_chip2(_pad_safe, _pad_id, _pad_dist, _park)),
           }
           goto skip
         end
@@ -770,13 +873,12 @@ local function nearest_resupply_base(world, tmx, tmy, in_boat, ammo, state, info
            and (now - (state._refuel_yield_tick or -1e9)) > 25 then
           score = score + (C.REFUEL_BASE_HOP_PENALTY or 500)
         end
-        -- Self-base hysteresis REMOVED: goal_selection already applies a
-        -- GOAL_TARGET_SWITCH_PENALTY + commitment to any refuel base that isn't
-        -- our current refuel goal (goals.lua ~6761), so giving the base under our
-        -- tile a -REFUEL_SWITCH_THRESHOLD here was double-damping the same switch.
-        -- Let base choice be driven purely by travel/danger; the goal layer keeps
-        -- us from flip-flopping between bases.
-        local hysteresis = false
+        -- Self-base hysteresis REMOVED from the score: the goal layer's switch
+        -- penalty was meant to stop flip-flops, but it only ever sees ONE refuel
+        -- row (this function's winner), so it cannot. The current target is now
+        -- kept after the loop instead (C.REFUEL_BASE_STICK_MARGIN, Dec 10 2026).
+        local hysteresis = cur_mx ~= nil and b.mx == cur_mx and b.my == cur_my
+                           and (C.REFUEL_BASE_STICK_MARGIN or 0) > 0
         -- Oscillation penalty: if this base has appeared recently in the
         -- goal history, penalize it exponentially to break flee cycles.
         -- Same formula as goal_selection's oscillation detection.
@@ -815,6 +917,7 @@ local function nearest_resupply_base(world, tmx, tmy, in_boat, ammo, state, info
           low_mult = low_mult, low_d = low_d,
           pad_safe = _pad_safe, pad_pill = _pad_id, pad_dist = _pad_dist,
           pad_removed = (_pad_removed > 0) and _pad_removed or nil,
+          park = _park_safe and _park or nil,
           contest_pen = contest_pen, contest_n = contest_n, contest_h = contest_h,
           stale = b.last_seen and (now - b.last_seen) or 0,
         }
@@ -831,6 +934,20 @@ local function nearest_resupply_base(world, tmx, tmy, in_boat, ammo, state, info
         end
       end
       ::skip::
+    end
+  end
+  -- C.REFUEL_BASE_STICK_MARGIN (Dec 10 2026, g016 bot1 #6/#14 flip-flop):
+  -- keep the current target (cur_mx, cur_my) unless the cheapest base beats
+  -- it by more than the margin. The kept base keeps its real score.
+  if cur_mx and best_id then
+    for _, cd in ipairs(candidates) do
+      if cd.mx == cur_mx and cd.my == cur_my and not cd.reject then
+        if M.refuel_stick(state, "eval_refuel", cd.id, cd.score, best_id, best_score)
+           and world.bases[cd.id] then
+          best_score = cd.score; best_id = cd.id; best = world.bases[cd.id]
+        end
+        break
+      end
     end
   end
   return best, best_id, best_score, candidates
@@ -1010,7 +1127,8 @@ local function refuel_shape(info, state, now)
                * ((C.REFUEL_MINE_HOARD_BASE or 1.3) ^ mines_over - 1.0)
   end
   local _b        = info.base
-  local b_arm     = _b and (_b.armour or 0) or 0
+  -- C.REFUEL_BASE_USABLE_STOCK: the armour the base can give (steps).
+  local b_arm     = _b and U.base_info_usable_armour_steps(_b.armour) or 0
   local b_sh      = _b and (_b.shells or 0) or 0
   local min_stock = C.REFUEL_MIN_STOCK or 5
   local need_arm  = arm < arm_target
@@ -1097,11 +1215,58 @@ end
 -- goal_selection is NOT scaled: a tank already on the base waiting for its
 -- builder keeps the old cap. Returns the multiplier: 1.0 when either
 -- resource is low or the knob is 1.0.
+function M.refuel_not_low(arm, sh)
+  return (arm or 99) > C.ARMOUR_LOW and (sh or 99) > C.SHELLS_LOW
+end
 function M.refuel_notlow_mult(arm, sh)
   local k = C.REFUEL_NOT_LOW_MULT or 1.0
   if k == 1.0 then return 1.0 end
-  if (arm or 99) > C.ARMOUR_LOW and (sh or 99) > C.SHELLS_LOW then return k end
+  if M.refuel_not_low(arm, sh) then return k end
   return 1.0
+end
+
+-- COMMIT_RELEASE_ON_DONE (Andrew, 2026-12-05): the hysteresis commitment the
+-- CURRENT goal charges every challenger, after the goal's "done" release.
+-- Today only refuel_at_base releases, and only when BOTH:
+--   * shells > SHELLS_LOW, and
+--   * armour >= the armour target init.lua's refuel block finishes at
+--     (state.armour_target, capped at ARMOUR_COMBAT while the
+--     yield-to-starved-ally stamp state._refuel_yield_tick is fresh, the
+--     same 25-tick window goals.lua's anti-base-hop sites use), OR the tank
+--     stands on the goal base and that base has no usable armour left
+--     (info.base, the same read as init.lua's depleted-base branch).
+-- Peer review (PR #664): "not low" (armour > 15) released a tank that had
+-- arrived at 15 as soon as it reached 20, and one pill hit made it bounce.
+-- Returns (commitment, why); why is nil when nothing was released. The knob
+-- off returns the input unchanged. state/now may be nil (target defaults to
+-- TANK_FULL_ARMOUR, no yield cap).
+function M.commit_release(goal, info, commitment, state, now)
+  if not C.COMMIT_RELEASE_ON_DONE or not goal or not info then
+    return commitment, nil
+  end
+  if goal.kind ~= "refuel_at_base" then return commitment, nil end
+  local sh = info.shells or 99
+  if sh <= C.SHELLS_LOW then return commitment, nil end
+  local arm = info.armour or 99
+  local tgt = (state and state.armour_target) or C.TANK_FULL_ARMOUR
+  local ytick = state and state._refuel_yield_tick
+  -- 25 = the freshness window of the anti-base-hop sites (no new
+  -- module local: the main chunk is at its 200-local cap).
+  if ytick and now and (now - ytick) <= 25 then
+    tgt = math.min(tgt, C.ARMOUR_COMBAT or 30)
+  end
+  if arm >= tgt then
+    return 0, string.format("refuel_done(arm=%d>=%d,sh=%d>%d)",
+      arm, tgt, sh, C.SHELLS_LOW)
+  end
+  if info.base and goal.mx and goal.my and info.tankx and info.tanky
+     and bit.rshift(info.tankx, 8) == goal.mx
+     and bit.rshift(info.tanky, 8) == goal.my
+     and U.base_info_usable_armour_steps(info.base.armour) <= 0 then
+    return 0, string.format("refuel_base_dry(arm=%d<%d,sh=%d>%d)",
+      arm, tgt, sh, C.SHELLS_LOW)
+  end
+  return commitment, nil
 end
 -- The desc term for that multiplier: "" at x1, so a 1.0 knob leaves the desc
 -- exactly as it was.
@@ -1122,7 +1287,7 @@ local function eval_refuel(state, world, info, tmx, tmy, boat, ammo)
   -- Block depleted bases
   if info.base then
     local base_useless = true
-    if info.armour < C.TANK_FULL_ARMOUR and (info.base.armour or 0) > 0 then base_useless = false end
+    if info.armour < C.TANK_FULL_ARMOUR and U.base_info_usable_armour_steps(info.base.armour) > 0 then base_useless = false end
     if info.shells < C.TANK_FULL_SHELLS and (info.base.shells or 0) > 0 then base_useless = false end
     if base_useless then
       U.set_blocked(state, U.mkey(tmx, tmy), state.tick + 200, "refuel_base_useless")
@@ -1394,7 +1559,14 @@ local function compute_repair_dead_cost(state, world, info, pill, tmx, tmy)
 
   -- Distance curve on TILE distance: flat in the sweet zone, gentle to the
   -- knee, exponential beyond (cross-map repairs self-reject).
-  local tiles  = U.mdist(tmx, tmy, pill.mx, pill.my)
+  -- C.REPAIR_DEAD_COST_EUCLID: straight-line tiles (the builder walks a
+  -- straight line); off = Manhattan, which inflates diagonal trips.
+  local tiles
+  if C.REPAIR_DEAD_COST_EUCLID then
+    tiles = U.edist(tmx, tmy, pill.mx, pill.my)
+  else
+    tiles = U.mdist(tmx, tmy, pill.mx, pill.my)
+  end
   local sweet  = C.REPAIR_DEAD_SWEET_TILES or 8
   local knee   = C.REPAIR_DEAD_KNEE_TILES or 14
   local near_w = C.REPAIR_DEAD_NEAR_W or 4.8
@@ -1439,6 +1611,7 @@ local function compute_repair_dead_cost(state, world, info, pill, tmx, tmy)
   local total = (C.REPAIR_DEAD_BASE_COST or 40) + dist_term + terrain_pen + snipe
   return total
 end
+M._compute_repair_dead_cost = compute_repair_dead_cost  -- test hook (test_repair_dead_cost_euclid)
 
 -- LOW-DAMAGE MARKUP on the repair_pill cost (live pills only, 2026-11-04).
 -- base + path - dmg*REPAIR_DAMAGE_BONUS prices a pill missing 1 HP almost the
@@ -1900,6 +2073,20 @@ local function attack_pill_adjustments(pill, pcost, state, world)
   return final, antic_desc
 end
 
+-- C.BLITZ_UNSAFE_PENALTY (Andrew Dec 8 2026: 2x for 20 s): the pool-6
+-- multiplier for pill id after this bot gave up a blitz on it as unsafe
+-- (attack.blitz_unsafe_penalty_mark).  Returns mult, ticks left (1, 0 when
+-- none); an expired entry is dropped.
+function M.blitz_unsafe_pen(state, id, now)
+  if not C.BLITZ_UNSAFE_PENALTY then return 1.0, 0 end
+  local pen = state and state._blitz_unsafe_pen
+  local until_tick = pen and pen[id]
+  if not until_tick then return 1.0, 0 end
+  if until_tick > now then return C.BLITZ_UNSAFE_PENALTY_MULT or 2, until_tick - now end
+  pen[id] = nil
+  return 1.0, 0
+end
+
 local function eval_attack_pill(state, world, info, tmx, tmy, boat, ammo)
   local has_hostile = not state.perc or (state.perc.attackable_pill_count > 0)
   if not (has_hostile and info.shells > U.attack_shells_low()) then return nil end
@@ -2070,23 +2257,89 @@ local function nearest_hostile_pill_pos(world, mx, my)
 end
 
 -- Detect pill war zone: area where both sides have pills within range of each other
-local function detect_pill_war_zone(world)
-  for _, fp in pairs(world.pills) do
+-- C.PILL_WAR_REAL (Andrew, 2026-12-05): a neutral pill counts only while it is
+-- "under attack": our own view saw its armour drop on the map
+-- (p.last_hit_tick, world.lua) within the last PILL_WAR_SHOT_TICKS. Hostile
+-- pills count as before. Knob off: every neutral pill counts (the old rule).
+-- C.PILL_WAR_BY_NEED (Andrew, 2026-12-06): pick the pair whose friendly pill
+-- needs help most, not the first pair pairs() finds. Need = fewest other live
+-- friendly pills within PILL_FIRE_RANGE (straight line) of our pill; then the
+-- closer pair (mdist); then the lower friendly id, then the lower hostile id.
+-- Knob off: the first qualifying pair, as before. The pick is logged once per
+-- change (PILL_WAR_PICK; world._pwz_pick holds the last "f/h").
+-- C.PILL_WAR_NEAR_TANK (Andrew, 2026-12-06): tmx, tmy = our tank square
+-- (optional). With the knob on and a tank square, the by-need order is
+-- support, then the straight-line distance from the tank square to the pair
+-- midpoint (the returned mx, my), then the pair distance, then the ids.
+-- nil tank or knob off: the old order.
+local function detect_pill_war_zone(world, tmx, tmy)
+  local real = C.PILL_WAR_REAL == true
+  local by_need = C.PILL_WAR_BY_NEED == true
+  local near = C.PILL_WAR_NEAR_TANK == true and tmx ~= nil and tmy ~= nil
+  local now = world.tick or 0
+  local win = C.PILL_WAR_SHOT_TICKS or 9000
+  local R = C.PILL_FIRE_RANGE
+  -- C.PILL_WAR_SUPPORT_RADIUS (Andrew 2026-12-06): support radius; nil = R.
+  local SR = C.PILL_WAR_SUPPORT_RADIUS or R
+  local b_fp, b_hp, b_fi, b_hi, b_sup, b_d, b_td2
+  for fi, fp in pairs(world.pills) do
     if fp.owner == "friendly" and fp.health > 0 then
-      for _, hp in pairs(world.pills) do
-        if (hp.owner == "hostile" or hp.owner == "neutral") and hp.health > 0 then
-          if U.mdist(fp.mx, fp.my, hp.mx, hp.my) <= C.PILL_FIRE_RANGE * 2 then
-            -- Midpoint of the two pills
-            local mx = math.floor((fp.mx + hp.mx) / 2 + 0.5)
-            local my = math.floor((fp.my + hp.my) / 2 + 0.5)
-            return mx, my, fp, hp
+      local sup = nil   -- friendly support count, worked out on first use
+      for hi, hp in pairs(world.pills) do
+        if (hp.owner == "hostile" or (hp.owner == "neutral"
+              and (not real or ((hp.last_hit_tick or 0) > 0
+                                and not hp.in_tank
+                                and now - hp.last_hit_tick <= win))))
+           and hp.health > 0 then
+          local d = U.mdist(fp.mx, fp.my, hp.mx, hp.my)
+          if d <= R * 2 then
+            if not by_need then
+              -- Midpoint of the two pills
+              local mx = math.floor((fp.mx + hp.mx) / 2 + 0.5)
+              local my = math.floor((fp.my + hp.my) / 2 + 0.5)
+              return mx, my, fp, hp
+            end
+            if sup == nil then
+              sup = 0
+              for _, q in pairs(world.pills) do
+                if q ~= fp and q.owner == "friendly" and q.health > 0 then
+                  local dx, dy = q.mx - fp.mx, q.my - fp.my
+                  if dx * dx + dy * dy <= SR * SR then sup = sup + 1 end
+                end
+              end
+            end
+            -- Tank to pair midpoint, squared (0 = no tank term: old order).
+            local td2 = 0
+            if near then
+              local ex = math.floor((fp.mx + hp.mx) / 2 + 0.5) - tmx
+              local ey = math.floor((fp.my + hp.my) / 2 + 0.5) - tmy
+              td2 = ex * ex + ey * ey
+            end
+            if not b_fp or sup < b_sup
+               or (sup == b_sup and (td2 < b_td2
+                   or (td2 == b_td2 and (d < b_d
+                   or (d == b_d and (fi < b_fi
+                       or (fi == b_fi and hi < b_hi))))))) then
+              b_fp, b_hp, b_fi, b_hi, b_sup, b_d, b_td2 = fp, hp, fi, hi, sup, d, td2
+            end
           end
         end
       end
     end
   end
-  return nil, nil, nil, nil
+  if not b_fp then
+    if by_need then world._pwz_pick = nil end
+    return nil, nil, nil, nil
+  end
+  local mx = math.floor((b_fp.mx + b_hp.mx) / 2 + 0.5)
+  local my = math.floor((b_fp.my + b_hp.my) / 2 + 0.5)
+  local key = b_fi .. "/" .. b_hi
+  if world._pwz_pick ~= key then
+    world._pwz_pick = key
+  end
+  return mx, my, b_fp, b_hp
 end
+M._detect_pill_war_zone = detect_pill_war_zone   -- unit tests (test_pill_war_real.lua)
 
 -- Find nearest hostile base to a map position
 local function nearest_hostile_base(world, mx, my)
@@ -2198,7 +2451,14 @@ local function eval_attack_tank(state, world, info, tmx, tmy, boat, ammo)
     local boat_sink = (target_tt == C.T_DEEPSEA) and info.shells >= 1
     -- Per-candidate low_shells gate: bypassed for boat_sink targets.
     local local_gate = gate_reason
-    if not local_gate and low_shells_global and not boat_sink then
+    -- C.ATTACK_TANK_CLOSE_ANY_SHELLS (Andrew, 2026-12-07): an enemy tank
+    -- within ATTACK_TANK_CLOSE_RADIUS (Euclidean tiles) of our tank is never
+    -- rejected for low shells while we hold at least 1 shell. It is already
+    -- on us, so running away to refuel only takes its fire for free.
+    local close_any = C.ATTACK_TANK_CLOSE_ANY_SHELLS and info.shells >= 1 and et.wx and et.wy
+      and ((et.wx - info.tankx) ^ 2 + (et.wy - info.tanky) ^ 2)
+          <= ((C.ATTACK_TANK_CLOSE_RADIUS or 4.5) * 256) ^ 2
+    if not local_gate and low_shells_global and not boat_sink and not close_any then
       local_gate = string.format("low_shells(%d<%d)", info.shells, C.TANK_COMBAT_MIN_SHELLS)
     end
     -- C.ATTACK_TANK_PILL_HEAT_ONLY: this bot does not fight tanks itself, so a
@@ -2299,8 +2559,10 @@ local function eval_attack_tank(state, world, info, tmx, tmy, boat, ammo)
 
         path_cost = so_path
         shells_on_arrival = so_shells
-        if shells_on_arrival and shells_on_arrival < C.TANK_COMBAT_MIN_SHELLS then
+        if shells_on_arrival and shells_on_arrival < C.TANK_COMBAT_MIN_SHELLS
+           and not (close_any and shells_on_arrival >= 1) then
           -- Won't have enough shells left after clearing walls to fight effectively.
+          -- (ATTACK_TANK_CLOSE_ANY_SHELLS: a close tank needs only 1 shell left.)
           breakdown[#breakdown + 1] = {
             id = et.id, mx = et.mx, my = et.my, dist = et.dist, speed = et.speed,
             path_cost = path_cost, base = C.TANK_COMBAT_BASE_COST,
@@ -2770,6 +3032,12 @@ end
 -- C.LONG_BUILD_TERMS: the enm / fcov / sea terms of a regular long build
 -- (longbuild.lua). On M for the same reason.
 M.lb = require("longbuild")
+M.sp = require("sea_penalty")   -- C.PLACE_DEEP_SEA_PENALTY (Andrew, 2026-12-06)
+-- C.DEFEND_ALARM_V2 / C.PLACE_STRATEGIC_V2 (Andrew, 2026-12-06): fields, not
+-- locals, for the same reason.
+M.DAV2 = require("defend_alarm_v2")
+M.PSV2 = require("place_strategic_v2")
+M.AS = require("alarm_support")   -- C.ALARM_SUPPORT_PLACE (Andrew, 2026-12-10)
 function M.enemy_reach(world, cx, cy, with_bases)
   local r = (C.PILLBOX_RANGE_WU or 2048) / 256
   local r2 = r * r
@@ -2873,11 +3141,17 @@ function M.wsim_goal(goal)
   return goal
 end
 
-local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, ammo, only)
+-- The scan body. Called only through eval_place_pill_strategic below (the
+-- C.PLACE_ALLY_PENDING_AS_PILL wrapper), never directly. A field, not a
+-- local: the main chunk is at its 200-local limit.
+M._eval_pps_body = function(state, world, info, tmx, tmy, boat, ammo, only)
   if not C.STRATEGIC_PLACE_ENABLED then return nil end
   -- C.PLACE_FRONT_FALLBACK: the front fail clock (place_fallback.lua), on
   -- every real eval before any early return. Off: never required.
   if C.PLACE_FRONT_FALLBACK and not only then require("place_fallback").clock(state, info) end
+  -- C.PLACE_ALARM_SUPPORT: no disc until this scan sets one, so an early
+  -- return below leaves no stale box for the heatmap mirror.
+  if (C.PLACE_ALARM_SUPPORT and not C.DEFEND_ALARM_V2) and not only then state._als_box = nil end
 
   -- ── Follow-through: a HARVEST trip is live ──────────────────────────────
   -- The builder is out chopping the very tile we chose for the pill, so the
@@ -3319,8 +3593,20 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
 
   -- Don't interrupt active combat goals (normal strategic only — defensive
   -- build above is allowed to preempt since it's directly threat-reactive).
-  if gk == "attack_pill" or gk == "pill_place" then return nil end
+  -- C.STRATEGIC_PLACE_DURING_ATTACK_PILL (2026-12-05, 20261205_131558 bcb
+  -- bot1 t=20945): an attack_pill goal with a pill aboard lets the regular
+  -- strategic placement score and compete (Andrew: build them there).
+  if (gk == "attack_pill" and not (C.STRATEGIC_PLACE_DURING_ATTACK_PILL
+                                   and (info.carried_pills or 0) >= 1))
+     or gk == "pill_place" then return nil end
   end  -- if not only
+
+  -- C.PLACE_ALLY_PENDING_AS_PILL (place_pending.lua): an ally's pending
+  -- strategic pill is a live friendly pill for the rest of this scan (pill
+  -- counts, spacing, coverage, guardian, portfolio). After the panic /
+  -- offensive drop and the urgency test above, which "can do as they want".
+  -- The wrapper below clears it. Knob off: nothing is added.
+  if C.PLACE_ALLY_PENDING_AS_PILL then require("place_pending").inject(state, world, info) end
 
   -- ── Strategic-bias center (priority chain) ──────────────────────────────
   -- This is no longer the SEARCH center — the scan below is tank-centric (we
@@ -3353,7 +3639,7 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
 
   -- 1. Pill war zone (wz_mx is also the war-zone term's centre, so it is
   --    looked up even when the turtle home already holds the centre)
-  local wz_mx, wz_my = detect_pill_war_zone(world)
+  local wz_mx, wz_my = detect_pill_war_zone(world, tmx, tmy)
   if wz_mx and not search_mx then
     search_mx, search_my = wz_mx, wz_my
     search_reason = "pill_war"
@@ -3500,6 +3786,16 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
     R = place_r
   end
 
+  -- C.REPOSITION_DOUBLE (Andrew, 2026-12-05): pill 1 of a passed pair stays
+  -- in the tank until pill 2 is picked up too (phases pickup / refuel / p2,
+  -- reposition_vote.lua); then both are placed here. The pair ending early
+  -- (released) clears state._repo_dbl, and pill 1 is placed as usual.
+  local _dbl = not only and C.REPOSITION_DOUBLE == true and state._repo_dbl
+  if _dbl and _dbl.phase ~= "p1" and (info.carried_pills or 0) >= 1 then
+    state._place_need_cat = "repo_double"   -- viz hint
+    return nil
+  end
+
   -- Util-reserve guard: a pill in our tank counts as "utility" (PP.counts
   -- treats in_tank + in_use pills as util). The utility reserve is for pill
   -- takes / blocking, NOT strategic deployment, and util is the highest-
@@ -3512,8 +3808,13 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
   -- and the displayed target always agree. (Was floor(pf_total*0.15) which
   -- EXCLUDED utility from the total and could disagree with the viz.)
   local pf_all       = pf_total + (pf_counts.utility or 0)
+  -- C.UTIL_RESERVE_TEAM_VIEW: allies' pending placements and their pills
+  -- past the first count as placed (place_pending.team_util); off: as is.
+  local util_have, util_going
+  util_have, pf_all, util_going = require("place_pending").team_util(
+    state, world, info, pf_counts.utility or 0, pf_all, state.tick)
   local util_reserve = PP.targets(pf_all).utility
-  local util_surplus = (pf_counts.utility or 0) - util_reserve
+  local util_surplus = util_have - util_reserve
   -- Multi-carry bypass: the reserve argument only justifies holding ONE pill
   -- in this tank — a bot carrying 2+ places its extras even while team util
   -- is at/below reserve (concentrated in one tank the reserve is fragile:
@@ -3576,6 +3877,12 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
   -- them; fx/fy/fc/fe/fd = the first of them (spot, new class, nearest
   -- target, its distance). For the PLACE_FRONT_NOTARGET line.
   local fnt = { tgts = PP.front_targets(world), n = 0 }
+  -- C.BUILDER_ENEMY_TANK_KEEPOUT (builder_keepout.lua): fnt.ko = the visible
+  -- enemy tanks and their keep-out radii; score_cell drops a square inside
+  -- one (on fnt: score_cell is at its upvalue cap). nil = knob off / none.
+  if C.BUILDER_ENEMY_TANK_KEEPOUT then
+    fnt.ko = require("builder_keepout").cand_ctx(state, info)
+  end
   -- C.LONG_BUILD_TERMS gate (longbuild.lua): the regular scan of a long
   -- build, i.e. clamped scan radius R >= LONG_BUILD_MIN_RADIUS, not
   -- place_urgent, not turtle. score_cell adds the terms on every cell of
@@ -3593,6 +3900,72 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
     if not only then state._lng_gate = lng_gate end
     fnt.lng = lng_gate and M.lb.ctx(state, world) or nil
   end
+  -- C.PLACE_SUPPORT_TERMS (Andrew, 2026-12-05): dead cover / forest pocket
+  -- (longbuild.lua) on every non-turtle scan; score_cell skips focused spike
+  -- tiles (deep) and spike pair seconds. fnt.pst = the per-scan terrain
+  -- context (row prefix sums). No R / urgency gate, so a harvest re-score
+  -- needs no pinned gate. Knob off: nil, and score_cell is the old one.
+  if C.PLACE_SUPPORT_TERMS and not turtle then fnt.pst = M.lb.place_ctx() end
+  -- C.PLACE_DEEP_SEA_PENALTY (Andrew, 2026-12-06): the per-map sea term
+  -- cache (sea_penalty.lua); score_cell adds it on the same squares as the
+  -- dead term. On fnt: score_cell is at its upvalue cap. Knob off: nil.
+  if C.PLACE_DEEP_SEA_PENALTY and not turtle then fnt.dsp = M.sp.ctx(world, info) end
+  -- C.PLACE_DEEP_SEA_REJECT (Andrew, 2026-12-06): score_cell drops those
+  -- squares instead (sea_penalty.lua SP.rej); fnt.dsr = the per-scan reject
+  -- count for the PLACE_DEEP_SEA_REJECT line. Knob off: nil, the penalty.
+  if fnt.dsp and C.PLACE_DEEP_SEA_REJECT then fnt.dsr = { n = 0 } end
+  -- C.PLACE_ALARM_SUPPORT (Andrew, 2026-12-05): a friendly pill with its
+  -- defend alarm ON this replan (state._alarm_sup, eval_defend_pill_alarm,
+  -- same tick), we carry a pill (actionable) and the build is not urgent:
+  -- fnt.als = that pill (nearest the tank when several), and the scan below
+  -- is the square around it with only tiles within PLACE_ALARM_SUPPORT_RADIUS
+  -- scored (score_cell term 18 adds the attacker bonus). On fnt: score_cell
+  -- is at its upvalue cap. Knob off / no alarm: nil, the old scan.
+  if (C.PLACE_ALARM_SUPPORT and not C.DEFEND_ALARM_V2) and not only and actionable and not place_urgent
+     and not (ad and (ad.role == "first" or ad.role == "second")) then
+    local sup = state._alarm_sup
+    if sup and sup.tick == (state.tick or 0) and #sup.list > 0 then
+      -- The latched pill (the current place goal's _als_id) first; else the
+      -- alarmed pill nearest the tank.
+      local cg = state.goal
+      local lid = cg and cg.kind == "place_pill_strategic" and cg._als_id or nil
+      local pk, pd2 = nil, math.huge
+      for _, e in ipairs(sup.list) do
+        local dx, dy = e.mx - tmx, e.my - tmy
+        local d2 = (lid ~= nil and e.id == lid) and -1 or (dx * dx + dy * dy)
+        if d2 < pd2 then pk, pd2 = e, d2 end
+      end
+      local ar = C.PLACE_ALARM_SUPPORT_RADIUS or 6
+      fnt.als = { p = pk, r = ar, r2 = ar * ar, n = 0,
+                  ex = pk.e and pk.e.mx, ey = pk.e and pk.e.my,
+                  fr2 = C.PILL_FIRE_RANGE * C.PILL_FIRE_RANGE,
+                  bonus = C.PLACE_ALARM_SUPPORT_ATTACKER_BONUS or 0 }
+    end
+  end
+
+  -- C.ALARM_SUPPORT_PLACE (Andrew, 2026-12-10, alarm_support.lua): fnt.asp
+  -- = our pills with a defend alarm and no support; score_cell term 21
+  -- adds the tile bonus within ALARM_SUPPORT_RADIUS. Not on a harvest
+  -- re-score (only) or a spike pair. state._asp_pick (the background
+  -- placement pick) is set again below when this scan's winner has the
+  -- bonus. On fnt: score_cell is at its upvalue cap. Knob off: nil.
+  if actionable then state._asp_pick = nil end
+  if C.ALARM_SUPPORT_PLACE and not only
+     and not (ad and (ad.role == "first" or ad.role == "second")) then
+    fnt.asp = M.AS.ctx(state, world)
+  end
+
+  -- C.PLACE_YIELD_TO_CLOSER_ALLY (Andrew, 2026-12-05): fnt.cal = the allies
+  -- with a pill whose tank is in view (place_pending.closer_allies), tank
+  -- tile tx/ty, pen. score_cell term 19 gives a tile -pen when one of them
+  -- is closer to it than we are, so the ally that will build there keeps it
+  -- and we place on our own side. Not on a spike pair (ad), urgent build or
+  -- harvest re-score (only); panic/forced/attack builds returned above.
+  -- On fnt: score_cell is at its upvalue cap. Knob off: nil, no term.
+  if C.PLACE_YIELD_TO_CLOSER_ALLY and not only and not ad and not place_urgent then
+    fnt.cal = require("place_pending").closer_allies(state, info, state.tick or 0)
+    if fnt.cal then fnt.cal.tx, fnt.cal.ty = tmx, tmy end
+  end
 
   -- Per-tile scoring. One closure over the scan context above (pf_counts /
   -- pf_targets / pf_need_cat / unguarded_bases / search center / spike / war
@@ -3600,8 +3973,16 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
   -- single-tile re-score run the SAME thirteen terms. Appends to all_cands and
   -- updates best_*; a bare `return` is the old `return`.
   local function score_cell(cx, cy)
+      -- C.PLACE_ALARM_SUPPORT: only the disc around the alarmed pill.
+      local als = fnt.als
+      if als then
+        local dx, dy = cx - als.p.mx, cy - als.p.my
+        if dx * dx + dy * dy > als.r2 then return end
+      end
       if U.is_placeable(cx, cy, world) then
         if near_repos_origin(cx, cy) then return end
+        -- C.BUILDER_ENEMY_TANK_KEEPOUT: not within an enemy tank's keep-out.
+        if fnt.ko and fnt.ko:rej(cx, cy) then return end
         if blocked_tiles then
           local _blk_until = blocked_tiles[cy * MAPW + cx]
           if _blk_until and blk_now < _blk_until then return end
@@ -3642,7 +4023,12 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
         -- back 5/1), so any slack here bleeds the portfolio out of
         -- balance. Panic/offensive_build/desperate drops bypass this scan
         -- entirely and stay exempt.
-        if not pair2 and not turtle and (C.STRATEGIC_PLACE_STRICT_NEED ~= false)
+        -- C.PLACE_STRATEGIC_V2 focus: the focus types (the need, plus the
+        -- other of front / aggro when it is low too) instead of the gate.
+        local psv = fnt.psv2
+        if psv and not pair2 then
+          if not psv.cats[cell_cat] then return end
+        elseif not pair2 and not turtle and (C.STRATEGIC_PLACE_STRICT_NEED ~= false)
            and pf_need_cat and cell_cat ~= pf_need_cat then
           return
         end
@@ -3664,6 +4050,9 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
         -- "single" is the first version (every aggro tile).
         local deep = ad ~= nil and cell_cat == "aggro"
                      and (pair2 or ad.spike.deep_ok(ad, cx, cy))
+        -- C.PLACE_DEEP_SEA_REJECT: a square term 17b would penalise is not a
+        -- candidate (same squares: not a focused spike tile, not a pair second).
+        if fnt.dsr and not deep and not pair2 and M.sp.rej(fnt.dsp, cx, cy, fnt.dsr) then return end
 
         -- 1. Base proximity (soft bonus only — no hard cutoff. A far spot just
         --    misses the bonus; it isn't rejected, so aggressive pills can still
@@ -3687,9 +4076,12 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
           score = score + sc_center
         end
 
-        -- 2. Base defense need
+        -- 2. Base defense need. C.PLACE_DEFENSE_NEED_RADIUS (Andrew,
+        --    2026-12-06): friendly pills counted within this radius
+        --    (Manhattan, count_pills_near); nil = STRATEGIC_PLACE_DEFENSE_RADIUS.
         do
-          local base_pill_count = count_pills_near(world, cx, cy, C.STRATEGIC_PLACE_DEFENSE_RADIUS, "friendly")
+          local base_pill_count = count_pills_near(world, cx, cy,
+            C.PLACE_DEFENSE_NEED_RADIUS or C.STRATEGIC_PLACE_DEFENSE_RADIUS, "friendly")
           if base_pill_count < 2 then
             sc2 = w_undef * (2 - base_pill_count)
             score = score + sc2
@@ -3720,11 +4112,18 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
         do
           local s0 = score
           local pill_dist = nearest_friendly_pill_dist(world, cx, cy)
+          if psv then psv.sc4p = 0 end
           if pill_dist < w_gap then
             local deficit = w_gap - pill_dist
             local pen = C.STRATEGIC_PLACE_PILL_PENALTY_W
                       * (C.STRATEGIC_PLACE_PILL_PENALTY_BASE ^ deficit - 1)
+            -- C.PLACE_STRATEGIC_V2 focus: no clustering penalty (kept for
+            -- the log and the re-score reference); the spacing bonus stays.
+            if psv then
+              psv.sc4p = -math.min(C.STRATEGIC_PLACE_PILL_PENALTY_CAP, pen)
+            else
             score = score - math.min(C.STRATEGIC_PLACE_PILL_PENALTY_CAP, pen)
+            end
           elseif pill_dist <= C.STRATEGIC_PLACE_SPACING_BONUS_MAX then
             score = score + C.STRATEGIC_PLACE_SPACING_BONUS
           end
@@ -3767,8 +4166,27 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
         do
           local s0 = score
           local ep_mx, ep_my, ep_dist = nearest_hostile_pill_pos(world, cx, cy)
+          -- C.PLACE_SC9_EUCLID_FIRE (bug fix 2026-12-05, 20261205_131558
+          -- bcb bot1 t=19847): "in danger" = in fire of any live hostile /
+          -- neutral pill (Euclidean <= PILL_FIRE_RANGE, tile centres, the
+          -- engine's test), not Manhattan <= 7: a tile (+5,+5) from a pill
+          -- is in fire but got the sweet-spot bonus. Live pills on the map
+          -- only: a pill in a tank does not fire. Off: the Manhattan test.
+          local in_fire = false
+          if ep_mx and C.PLACE_SC9_EUCLID_FIRE then
+            local fr2 = C.PILL_FIRE_RANGE * C.PILL_FIRE_RANGE
+            for _, p in pairs(world.pills) do
+              if (p.owner == "hostile" or p.owner == "neutral") and p.health > 0
+                 and not p.in_tank and p.mx and p.my then
+                local fx, fy = p.mx - cx, p.my - cy
+                if fx * fx + fy * fy <= fr2 then in_fire = true; break end
+              end
+            end
+          elseif ep_mx then
+            in_fire = ep_dist <= C.STRATEGIC_PLACE_ENEMY_PILL_DANGER_RANGE
+          end
           if ep_mx then
-            if ep_dist <= C.STRATEGIC_PLACE_ENEMY_PILL_DANGER_RANGE then
+            if in_fire then
               score = score - C.STRATEGIC_PLACE_ENEMY_PILL_DANGER_PEN
             elseif ep_dist >= C.STRATEGIC_PLACE_ENEMY_PILL_SWEET_MIN
                and ep_dist <= C.STRATEGIC_PLACE_ENEMY_PILL_SWEET_MAX then
@@ -3871,6 +4289,71 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
           score = score + l_sum
         end
 
+        -- 17. C.PLACE_SUPPORT_TERMS: dead (deep sea in the r <= 8 disc) and
+        --     fpocket (forest in the r <= 3 disc), both <= 0; same tiles as 16.
+        local p_dead, p_fpk
+        if fnt.pst and not deep and not pair2 then
+          p_dead, p_fpk = M.lb.place_terms(fnt.pst, cx, cy)
+          score = score + p_dead + p_fpk
+        end
+
+        -- 17b. C.PLACE_DEEP_SEA_PENALTY: sea = -MAX x (MIN/MAX)^((d-1)/(R-1)),
+        --      d = distance to the nearest deep sea within R; 0 near a base or
+        --      a start (sea_penalty.lua). Same squares as 17; adds to dead.
+        local p_sea, p_sea_d, p_sea_ex
+        if fnt.dsp and not deep and not pair2 then
+          p_sea, p_sea_d, p_sea_ex = M.sp.at(fnt.dsp, cx, cy)
+          score = score + p_sea
+        end
+
+        -- 18. C.PLACE_ALARM_SUPPORT: + ATTACKER_BONUS when the alarm's
+        --     attacking tank is within PILL_FIRE_RANGE (Euclidean) of the tile.
+        local sc_als = nil
+        if als then
+          sc_als = 0
+          if als.ex then
+            local ax, ay = als.ex - cx, als.ey - cy
+            if ax * ax + ay * ay <= als.fr2 then sc_als = als.bonus end
+          end
+          score = score + sc_als
+        end
+
+        -- 19. C.PLACE_YIELD_TO_CLOSER_ALLY: -pen when an ally with a pill is
+        --     closer (Manhattan, tank to tile) than our tank. One penalty, the
+        --     largest, not one per ally. A tie goes to the lower player number.
+        local sc_ally, ally_pn = nil, nil
+        local cal = fnt.cal
+        if cal then
+          sc_ally = 0
+          local od = math.abs(cx - cal.tx) + math.abs(cy - cal.ty)
+          for i = 1, #cal do
+            local a = cal[i]
+            local d = math.abs(cx - a.mx) + math.abs(cy - a.my)
+            if d < od or (d == od and a.pn < cal.self_pn) then
+              sc_ally, ally_pn = -cal.pen, a.pn
+              break
+            end
+          end
+          score = score + sc_ally
+        end
+
+        -- 20. C.PLACE_STRATEGIC_V2 focus: + PSV2_SUPPORT_K x weak pills
+        --     (front/aggro, < 2 support) BAND_MIN..BAND_MAX from the tile.
+        local sc_psv2, psv_n
+        if psv then
+          sc_psv2, psv_n = psv:bonus(cx, cy)
+          score = score + sc_psv2
+        end
+
+        -- 21. C.ALARM_SUPPORT_PLACE: + TILE_BONUS_FULL / _LOW within
+        --     ALARM_SUPPORT_RADIUS of our alarmed pill with no support
+        --     (alarm_support.lua). The largest one, not one per pill.
+        local sc_asp, asp_id = nil, nil
+        if fnt.asp then
+          sc_asp, asp_id = M.AS.bonus(fnt.asp, cx, cy)
+          score = score + sc_asp
+        end
+
         local row = {
           mx = cx, my = cy, score = score,
           inf = cell_inf,
@@ -3882,8 +4365,16 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
           sc_rch=sc_rch, rch_np=rch_np, rch_nb=rch_nb,
           nt_lost = nt_lost, nt_e = nt_e, nt_d = nt_d,
           lng_enm = l_enm, lng_fcov = l_fcov, lng_sea = l_sea,
+          p_dead = p_dead, p_fpk = p_fpk,
+          p_sea = p_sea, p_sea_d = p_sea_d, p_sea_ex = p_sea_ex,
         }
         all_cands[#all_cands + 1] = row
+        if als then row.sc_als = sc_als; als.n = als.n + 1 end
+        if cal then row.sc_ally = sc_ally; row.ally_pn = ally_pn end
+        if asp_id then row.sc_asp, row.asp_id = sc_asp, asp_id end
+        if psv then
+          row.sc_psv2, row.psv2_n, row.psv2_sc4, row.psv2_f = sc_psv2, psv_n, psv.sc4p, psv.f
+        end
         if nt_lost and (not fnt.best or score > fnt.best.score) then fnt.best = row end
         if score > best_score then
           best_score = score; best_mx = cx; best_my = cy
@@ -3902,6 +4393,13 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
   -- seek-trees redirect above. Logs on change only.
   if C.BLITZ_NO_BUILD_ACTIVE then
     local bwin = squad.blitz_window(state, world, blk_now, info.player_number or -1)
+    -- C.STRATEGIC_PLACE_DURING_ATTACK_PILL: not while the tank is out of the
+    -- blitz pill's fire range with a pill aboard (builder.blitz_build_exempt).
+    if bwin and builder.blitz_build_exempt(state, world, info, bwin) then
+      if state._strat_nobuild_pill ~= nil then
+      end
+      bwin = nil
+    end
     if bwin then
       if state._strat_nobuild_pill ~= bwin.pill then
         state._strat_nobuild_pill = bwin.pill
@@ -3943,6 +4441,63 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
   if ad and ad.role == "second" then
     sq_mx, sq_my, sq_r = ad.fmx, ad.fmy, math.ceil(C.SPIKE_PAIR_COVER_DIST)
   end
+  -- C.PLACE_ALARM_SUPPORT: the square around the alarmed pill instead
+  -- (13x13 at radius 6), even past the tank square / place_r clamp; no
+  -- pill line, focused spike extra or front fallback squares below.
+  if fnt.als then
+    sq_mx, sq_my, sq_r = fnt.als.p.mx, fnt.als.p.my, math.ceil(fnt.als.r)
+  end
+  -- C.PLACE_STRATEGIC_V2 (place_strategic_v2.lua): front / aggro need
+  -- only. The focus list first; each focus scores only its band squares
+  -- (inside place_r round the scan centre; same filters and score_cell
+  -- rejects). The first focus with a valid square wins and the normal
+  -- square below is not scanned. No focus with a valid square: the scan
+  -- counters are put back and the normal scan runs. Not for a re-score
+  -- (only), a focused spike, or an alarm disc. Off: nothing changes.
+  if C.PLACE_STRATEGIC_V2 and not only and not ad and not fnt.als then
+    local ctx = M.PSV2.prep(state, world, info, {
+      tmx = tmx, tmy = tmy, sx = scan_mx, sy = scan_my, lim = place_r or R,
+      need = pf_need_cat, targets = pf_targets, counts = pf_counts, tick = blk_now })
+    if ctx then
+      local keep = { fnt.n, fnt.fx, fnt.fy, fnt.fc, fnt.fe, fnt.fd, fnt.best,
+                     n_line_skip, n_tchk_skip }
+      fnt.psv2 = ctx
+      while true do
+        local f = ctx:next()
+        if not f then break end
+        ctx.f = f
+        local n0 = #all_cands
+        local x0, x1, y0, y1 = ctx:box(f)
+        for cy = y0, y1 do
+          for cx = x0, x1 do
+            if ctx:in_band(f, cx, cy) then
+              f.n_sq = f.n_sq + 1
+              if blitz_lines and U.is_placeable(cx, cy, world)
+                 and squad.tile_on_blitz_line(world, blitz_lines, cx, cy, blk_now) then
+                n_line_skip = n_line_skip + 1
+              elseif tchk_on and U.is_placeable(cx, cy, world)
+                     and builder.place_tile_check(state, world, info, cx, cy, blk_now, true) then
+                n_tchk_skip = n_tchk_skip + 1
+              else
+                score_cell(cx, cy)
+              end
+            end
+          end
+        end
+        f.n_rej = f.n_sq - (#all_cands - n0)
+        if #all_cands > n0 then ctx.win = f; break end
+      end
+      fnt.psv2 = nil
+      if not ctx.win then
+        fnt.n, fnt.fx, fnt.fy, fnt.fc, fnt.fe, fnt.fd, fnt.best,
+          n_line_skip, n_tchk_skip = keep[1], keep[2], keep[3], keep[4], keep[5],
+          keep[6], keep[7], keep[8], keep[9]
+      end
+      if actionable then M.PSV2.report(state, ctx, best_row, best_mx, best_my, blk_now) end
+      fnt.psv2_ctx = ctx
+    end
+  end
+  if not (fnt.psv2_ctx and fnt.psv2_ctx.win) then
   for dy = -sq_r, sq_r do
     for dx = -sq_r, sq_r do
       -- TANK-centric: scan around our position (the turtle home instead,
@@ -3959,6 +4514,7 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
       end
     end
   end
+  end  -- PLACE_STRATEGIC_V2 focus win: no normal square
   -- C.PLACE_SCAN_PILL_LINE (place_line.lua): a second square of the same R
   -- around the pill line centre (the band tile nearest the war zone, else
   -- the tank), only when that centre is more than R tiles (Chebyshev) from
@@ -3967,8 +4523,11 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
   -- spike pair second pill or a turtle home square. Off: pls stays nil and
   -- nothing below changes.
   local pls = nil
+  -- C.PLACE_STRATEGIC_V2: place_r is a hard limit, so no pill-line square
+  -- (and no line-extra square inside it) while the knob is on.
   if C.PLACE_SCAN_PILL_LINE and actionable and not (ad and ad.role == "second")
-     and scan_mx == tmx and scan_my == tmy then
+     and scan_mx == tmx and scan_my == tmy and not fnt.als
+     and not C.PLACE_STRATEGIC_V2 then
     local PL = require("place_line")
     pls = PL.prep(state, world, info, tmx, tmy, R, wz_mx, wz_my, fnt.tgts)
     if pls then
@@ -3991,6 +4550,34 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
         end
       end
       PL.report(state, pls, all_cands, n0, best_row)
+      -- C.PLACE_LINE_CENTRE_OUT_OF_FIRE (place_line.prep_extra): one more
+      -- square of the same R around the nearest band tile out of live
+      -- hostile / neutral pill fire. Tiles already scored (tank square, line
+      -- square) are skipped; same filters. Off: pls.extra stays nil.
+      local ex = C.PLACE_LINE_CENTRE_OUT_OF_FIRE
+                 and PL.prep_extra(state, world, pls,
+                       { x0 = tx0, x1 = tx1, y0 = ty0, y1 = ty1 }, fnt.tgts)
+      if ex then
+        local n1 = #all_cands
+        for cy = ex.y0, ex.y1 do
+          for cx = ex.x0, ex.x1 do
+            if not (cx >= tx0 and cx <= tx1 and cy >= ty0 and cy <= ty1)
+               and not (cx >= pls.x0 and cx <= pls.x1
+                        and cy >= pls.y0 and cy <= pls.y1) then
+              if blitz_lines and U.is_placeable(cx, cy, world)
+                 and squad.tile_on_blitz_line(world, blitz_lines, cx, cy, blk_now) then
+                n_line_skip = n_line_skip + 1
+              elseif tchk_on and U.is_placeable(cx, cy, world)
+                     and builder.place_tile_check(state, world, info, cx, cy, blk_now, true) then
+                n_tchk_skip = n_tchk_skip + 1
+              else
+                score_cell(cx, cy)
+              end
+            end
+          end
+        end
+        PL.report_extra(state, ex, all_cands, n1, best_row)
+      end
     end
   elseif C.PLACE_SCAN_PILL_LINE then
     state._pls_box = nil   -- the heatmap shows no line square
@@ -4002,7 +4589,7 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
   -- STRICT_NEED not filling a different category): else score_cell skips
   -- every aggro tile anyway. Non-aggro tiles here are never scored, so the
   -- back/front choice is the old one.
-  if ad and #ad.hb > 0 and ad.role ~= "second"
+  if ad and #ad.hb > 0 and ad.role ~= "second" and not fnt.als
      and (pf_counts.aggro or 0) < (pf_targets.aggro or 0)
      and (C.STRATEGIC_PLACE_STRICT_NEED == false or not pf_need_cat
           or pf_need_cat == "aggro") then
@@ -4016,7 +4603,11 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
           if U.in_map(cx, cy)
              and not (cx >= x0 and cx <= x1 and cy >= y0 and cy <= y1)
              and not (pls and cx >= pls.x0 and cx <= pls.x1
-                      and cy >= pls.y0 and cy <= pls.y1) then
+                      and cy >= pls.y0 and cy <= pls.y1)
+             -- C.PLACE_LINE_CENTRE_OUT_OF_FIRE: nor the extra square
+             and not (pls and pls.extra and C.PLACE_LINE_CENTRE_OUT_OF_FIRE
+                      and cx >= pls.extra.x0 and cx <= pls.extra.x1
+                      and cy >= pls.extra.y0 and cy <= pls.extra.y1) then
             local k = cy * 256 + cx
             if not seen[k] then
               seen[k] = true
@@ -4037,6 +4628,11 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
       end
     end
   end
+  -- C.BUILDER_ENEMY_TANK_KEEPOUT: one BUILDER_KEEPOUT action=reject_cand
+  -- line for the scan (edge-triggered per enemy player).
+  if fnt.ko then require("builder_keepout").log_cands(state, fnt.ko, blk_now) end
+  -- C.PLACE_DEEP_SEA_REJECT: one PLACE_DEEP_SEA_REJECT line for the scan.
+  if fnt.dsr then M.sp.log_rej(state, fnt.dsr, blk_now, best_mx, best_my) end
   if n_tchk_skip > 0 then
   end
   if n_line_skip > 0 then
@@ -4069,14 +4665,42 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
   -- second pill; the spike reserve, PLACE_HOLD_UTIL and blitz no-build
   -- returned above. Off: pffr stays nil and nothing below changes.
   local pffr = nil
-  if C.PLACE_FRONT_FALLBACK and actionable and not (ad and ad.role == "second") then
+  if C.PLACE_FRONT_FALLBACK and actionable and not (ad and ad.role == "second")
+     and not fnt.als then
     pffr = require("place_fallback").decide(state, world, info, tmx, tmy, sq_mx, sq_my, sq_r,
              best_mx ~= nil and (place_urgent or best_score >= eff_min),
-             near_repos_origin, blitz_lines, tchk_on, M.spike.vote)
+             near_repos_origin, blitz_lines, tchk_on, M.spike.vote,
+             -- C.PLACE_DEEP_SEA_REJECT: the fallback skips the squares
+             -- score_cell rejects (nil with the knob off: the old pick).
+             fnt.dsr and fnt.dsp or nil)
     if pffr and pffr.row then return pffr.row end
     if pffr then
       best_mx, best_my, best_row = pffr.mx, pffr.my, nil
       if not (best_score > -math.huge) then best_score = 0 end
+      -- C.BUILDER_ENEMY_TANK_KEEPOUT: the fallback tile is held to the same
+      -- keep-out as a scan square; inside it = no place row (keep carrying).
+      if fnt.ko and fnt.ko:rej(pffr.mx, pffr.my) then
+        require("builder_keepout").log_cands(state, fnt.ko, blk_now)
+        return nil
+      end
+    end
+  end
+
+  -- C.PLACE_ALARM_SUPPORT: the disc scan picked (or not). No valid tile, or
+  -- the best under the min-score floor: no placement row, so this replan's
+  -- placement cannot beat defend_pill for the alarmed pill. The floor is
+  -- tested on the full score, which includes the attacker bonus (term 18),
+  -- so a tile that reaches the attacker can pass a floor it would fail on
+  -- its own terms. state._als_box = the disc for the heatmap mirror (nil on
+  -- a scan without it).
+  if (C.PLACE_ALARM_SUPPORT and not C.DEFEND_ALARM_V2) and not only then
+    local als = fnt.als
+    state._als_box = als and { tick = state.tick or 0, mx = als.p.mx, my = als.p.my,
+                               r = als.r, r2 = als.r2, ex = als.ex, ey = als.ey,
+                               fr2 = als.fr2, bonus = als.bonus } or nil
+    if als then
+      local low = best_mx ~= nil and best_score < eff_min
+      if not best_mx or low then return nil end
     end
   end
 
@@ -4119,7 +4743,7 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
   -- blocker for a take). Once we have enough utility pills, don't hoard — place
   -- the spare normally.
   local last_pill_mult = 1.0
-  if (info.carried_pills or 0) == 1 and (pf_counts.utility or 0) < util_reserve then
+  if (info.carried_pills or 0) == 1 and util_have < util_reserve then
     -- (Reuses the same util_reserve as the gate above so all three util numbers
     -- agree. In practice the gate already guarantees utility > util_reserve here,
     -- so this hoard branch is a belt-and-braces guard.)
@@ -4193,7 +4817,19 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
     state._focus_spike_log = dkey
   end
 
-  return {
+  -- C.ALARM_SUPPORT_PLACE: this scan's winner has the alarm support bonus
+  -- (it passed the min-score floor above): the background placement pick
+  -- (builder.alarm_support_bg). One line per new pick.
+  if best_row and best_row.asp_id and not pffr then
+    state._asp_pick = { tick = state.tick or 0, mx = best_mx, my = best_my,
+                        id = best_row.asp_id, bonus = best_row.sc_asp }
+    local k = string.format("%d,%d|%s", best_mx, best_my, tostring(best_row.asp_id))
+    if state._asp_pick_log ~= k then
+      state._asp_pick_log = k
+    end
+  end
+
+  return M.AS.chip({
     cost = cost,
     goal = { kind = "place_pill_strategic", mx = best_mx, my = best_my,
              wx = U.m2w(best_mx), wy = U.m2w(best_my),
@@ -4203,10 +4839,33 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
              -- _spot_score. A focused spike spot's sc7 uses its own weight.
              -- (nil for a front fallback tile: it has no scan score, so a
              -- harvest resume does not re-score it.)
-             _spot_score = (not pffr) and best_score or nil,
+             -- C.PLACE_ALARM_SUPPORT: less the attacker bonus (that re-score
+             -- has no alarm context, so it never adds it).
+             -- C.PLACE_STRATEGIC_V2: less the support term, with the
+             -- clustering penalty put back (the re-score has no focus).
+             -- C.ALARM_SUPPORT_PLACE: less the alarm support bonus too.
+             _spot_score = (not pffr) and (best_score - (best_row and best_row.sc_als or 0)
+                                           - (best_row and best_row.sc_asp or 0)
+                                           - (best_row and best_row.sc_psv2 or 0)
+                                           + (best_row and best_row.psv2_sc4 or 0)) or nil,
+             -- C.PLACE_STRATEGIC_V2: the focus the spot was picked in (nil
+             -- when off, or when the normal scan picked it).
+             _psv2_focus = (not pffr) and best_row and best_row.psv2_f
+                           and M.PSV2.focus_text(best_row.psv2_f) or nil,
              -- C.PLACE_FRONT_FALLBACK step 1: the band (tiles behind the
              -- front). goal_selection: no type switch / commitment, no wsim.
              _place_fallback = pffr and pffr.band or nil,
+             -- C.PLACE_ALARM_SUPPORT: the alarmed pill this spot was picked
+             -- around; eval_defend_pill_alarm keeps it in the stash while
+             -- the goal holds, even inside DEFEND_ALARM_MIN_DIST (too_close).
+             _als_id     = fnt.als and fnt.als.p.id or nil,
+             -- C.ALARM_SUPPORT_PLACE: the alarmed pill this spot supports
+             -- (its tile has the bonus), the bonus and the alarm level. Read
+             -- by the goal pick (alarm_support.skip_hyst). nil = no bonus.
+             _asp_id     = (not pffr) and best_row and best_row.asp_id or nil,
+             _asp_bonus  = (not pffr) and best_row and best_row.sc_asp or nil,
+             _asp_level  = (not pffr) and best_row and best_row.asp_id
+                           and fnt.asp.by_id[best_row.asp_id].level or nil,
              _spot_sc7   = -U.mdist(tmx, tmy, best_mx, best_my)
                            * (deep_win and C.FOCUS_SPIKE_PLACE_TANK_DIST_WEIGHT or 0.5),
              -- C.LONG_BUILD_TERMS on: the scan's long-build gate (1 / 0), pinned
@@ -4250,7 +4909,21 @@ local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, amm
            pffr and string.format(" | front_fallback{step 1 band=%d depth=%d tank_d=%.1f front_fail=%dt; score n/a; no type switch / commitment, no wsim}",
              pffr.band, pffr.depth, pffr.td, pffr.ft) or "") or "",
     cands = cands,
-  }
+  })
+end
+
+-- C.PLACE_ALLY_PENDING_AS_PILL: the scan body runs in pcall so the pending
+-- pills it put into world.pills (place_pending.inject) are taken out on
+-- every return and on an error; the error is raised again. Knob off: the
+-- body is called directly, exactly the old call.
+local function eval_place_pill_strategic(state, world, info, tmx, tmy, boat, ammo, only)
+  if not C.PLACE_ALLY_PENDING_AS_PILL then
+    return M._eval_pps_body(state, world, info, tmx, tmy, boat, ammo, only)
+  end
+  local ok, res = pcall(M._eval_pps_body, state, world, info, tmx, tmy, boat, ammo, only)
+  require("place_pending").clear(world)
+  if not ok then error(res, 0) end
+  return res
 end
 
 -- Harvest resume: re-score ONE tile with the placement scan's context rebuilt
@@ -4475,6 +5148,9 @@ end
 -- =========================================================================
 function M.get_strategic_place_heatmap(state, world, info)
   if not info then return nil end
+  -- C.PLACE_ALLY_PENDING_AS_PILL: the same pending pills as the eval scan,
+  -- taken out again before the return below (place_pending.lua).
+  if C.PLACE_ALLY_PENDING_AS_PILL then require("place_pending").inject(state, world, info) end
   local tmx = bit.rshift(info.tankx, 8)
   local tmy = bit.rshift(info.tanky, 8)
 
@@ -4500,7 +5176,7 @@ function M.get_strategic_place_heatmap(state, world, info)
     end
   end
 
-  local wz_mx, wz_my = detect_pill_war_zone(world)
+  local wz_mx, wz_my = detect_pill_war_zone(world, tmx, tmy)
   if wz_mx and not search_mx then
     search_mx, search_my = wz_mx, wz_my
     search_reason = "pill_war"
@@ -4572,8 +5248,25 @@ function M.get_strategic_place_heatmap(state, world, info)
   -- C.LONG_BUILD_TERMS: the gate the last real scan used (state._lng_gate,
   -- set by eval_place_pill_strategic) and the same per-scan context.
   local hm_lng = C.LONG_BUILD_TERMS and state._lng_gate and M.lb.ctx(state, world) or nil
+  -- C.PLACE_SUPPORT_TERMS: dead / fpocket, the eval scan's gate (not turtle).
+  local hm_pst = C.PLACE_SUPPORT_TERMS and not turtle and M.lb.place_ctx() or nil
+  -- C.PLACE_DEEP_SEA_PENALTY: the same per-map cache as the eval scan.
+  local hm_dsp = C.PLACE_DEEP_SEA_PENALTY and not turtle and M.sp.ctx(world, info) or nil
+  -- C.PLACE_ALARM_SUPPORT: the disc the last real scan used (state._als_box,
+  -- nil when it had none); a box older than 50 ticks is not shown.
+  -- C.PLACE_YIELD_TO_CLOSER_ALLY: term 19 (matches the eval scan, which
+  -- also skips it on a spike pair).
+  local hm_cal = C.PLACE_YIELD_TO_CLOSER_ALLY and not ad
+                 and require("place_pending").closer_allies(state, info, state.tick or 0) or nil
+  local hm_als = (C.PLACE_ALARM_SUPPORT and not C.DEFEND_ALARM_V2) and state._als_box or nil
+  if hm_als and (state.tick or 0) - hm_als.tick > 50 then hm_als = nil end
+  -- C.BUILDER_ENEMY_TANK_KEEPOUT: the eval scan's enemy keep-out (fnt.ko).
+  local hm_ko = C.BUILDER_ENEMY_TANK_KEEPOUT
+                and require("builder_keepout").cand_ctx(state, info) or nil
 
   local function hm_cell(cx, cy)
+      if hm_als and (cx - hm_als.mx) ^ 2 + (cy - hm_als.my) ^ 2 > hm_als.r2 then return end
+      if hm_ko and hm_ko:rej(cx, cy) then return end
       if U.is_placeable(cx, cy, world) then
         -- Skip a category already at/over its projected target (no room).
         -- Turtle: no skip (matches the eval scan).
@@ -4586,6 +5279,9 @@ function M.get_strategic_place_heatmap(state, world, info)
         if not pair2 and not turtle and _ctgt and (pf_counts[cell_cat] or 0) >= _ctgt then return end
         local deep = ad ~= nil and cell_cat == "aggro"
                      and (pair2 or ad.spike.deep_ok(ad, cx, cy))
+        -- C.PLACE_DEEP_SEA_REJECT: no row for a rejected square (matches the eval scan).
+        if hm_dsp and C.PLACE_DEEP_SEA_REJECT and not deep and not pair2
+           and M.sp.rej(hm_dsp, cx, cy) then return end
         local w_base  = turtle and C.PILL_PLACE_TURTLE_BASE_WEIGHT or C.STRATEGIC_PLACE_BASE_WEIGHT
         local w_undef = turtle and C.PILL_PLACE_TURTLE_UNDERDEFENDED_BONUS or C.STRATEGIC_PLACE_UNDERDEFENDED_BONUS
         local w_bfp   = turtle and C.PILL_PLACE_TURTLE_BEYOND_FRONT_PENALTY or C.STRATEGIC_PLACE_BEYOND_FRONT_PENALTY
@@ -4609,7 +5305,9 @@ function M.get_strategic_place_heatmap(state, world, info)
         end
 
         do
-          local bpc = count_pills_near(world, cx, cy, C.STRATEGIC_PLACE_DEFENSE_RADIUS, "friendly")
+          -- C.PLACE_DEFENSE_NEED_RADIUS: as the eval scan's sc2.
+          local bpc = count_pills_near(world, cx, cy,
+            C.PLACE_DEFENSE_NEED_RADIUS or C.STRATEGIC_PLACE_DEFENSE_RADIUS, "friendly")
           if bpc < 2 then score = score + w_undef * (2 - bpc) end
         end
 
@@ -4657,8 +5355,27 @@ function M.get_strategic_place_heatmap(state, world, info)
         -- 9. Enemy pill proximity
         do
           local ep_mx, ep_my, ep_dist = nearest_hostile_pill_pos(world, cx, cy)
+          -- C.PLACE_SC9_EUCLID_FIRE (bug fix 2026-12-05, 20261205_131558
+          -- bcb bot1 t=19847): "in danger" = in fire of any live hostile /
+          -- neutral pill (Euclidean <= PILL_FIRE_RANGE, tile centres, the
+          -- engine's test), not Manhattan <= 7: a tile (+5,+5) from a pill
+          -- is in fire but got the sweet-spot bonus. Live pills on the map
+          -- only: a pill in a tank does not fire. Off: the Manhattan test.
+          local in_fire = false
+          if ep_mx and C.PLACE_SC9_EUCLID_FIRE then
+            local fr2 = C.PILL_FIRE_RANGE * C.PILL_FIRE_RANGE
+            for _, p in pairs(world.pills) do
+              if (p.owner == "hostile" or p.owner == "neutral") and p.health > 0
+                 and not p.in_tank and p.mx and p.my then
+                local fx, fy = p.mx - cx, p.my - cy
+                if fx * fx + fy * fy <= fr2 then in_fire = true; break end
+              end
+            end
+          elseif ep_mx then
+            in_fire = ep_dist <= C.STRATEGIC_PLACE_ENEMY_PILL_DANGER_RANGE
+          end
           if ep_mx then
-            if ep_dist <= C.STRATEGIC_PLACE_ENEMY_PILL_DANGER_RANGE then
+            if in_fire then
               score = score - C.STRATEGIC_PLACE_ENEMY_PILL_DANGER_PEN
             elseif ep_dist >= C.STRATEGIC_PLACE_ENEMY_PILL_SWEET_MIN
                and ep_dist <= C.STRATEGIC_PLACE_ENEMY_PILL_SWEET_MAX then
@@ -4715,6 +5432,32 @@ function M.get_strategic_place_heatmap(state, world, info)
           local _, _, _, l_sum = M.lb.cell(hm_lng, cx, cy)
           score = score + l_sum
         end
+        -- 17. C.PLACE_SUPPORT_TERMS: dead / fpocket (matches the eval scan).
+        if hm_pst and not deep and not pair2 then
+          local p_dead, p_fpk = M.lb.place_terms(hm_pst, cx, cy)
+          score = score + p_dead + p_fpk
+        end
+        -- 17b. C.PLACE_DEEP_SEA_PENALTY: sea (matches the eval scan).
+        if hm_dsp and not deep and not pair2 then
+          score = score + M.sp.at(hm_dsp, cx, cy)
+        end
+        -- 18. C.PLACE_ALARM_SUPPORT: attacker bonus (matches the eval scan).
+        if hm_als and hm_als.ex
+           and (hm_als.ex - cx) ^ 2 + (hm_als.ey - cy) ^ 2 <= hm_als.fr2 then
+          score = score + hm_als.bonus
+        end
+        -- 19. C.PLACE_YIELD_TO_CLOSER_ALLY: closer ally penalty (matches the eval scan).
+        if hm_cal then
+          local od = math.abs(cx - tmx) + math.abs(cy - tmy)
+          for i = 1, #hm_cal do
+            local a = hm_cal[i]
+            local d = math.abs(cx - a.mx) + math.abs(cy - a.my)
+            if d < od or (d == od and a.pn < hm_cal.self_pn) then
+              score = score - hm_cal.pen
+              break
+            end
+          end
+        end
 
         lines[#lines + 1] = string.format("%d\t%d\t%.1f", cx, cy, score)
       end
@@ -4725,6 +5468,10 @@ function M.get_strategic_place_heatmap(state, world, info)
   local sq_mx, sq_my, sq_r = scan_mx, scan_my, R
   if ad and ad.role == "second" then
     sq_mx, sq_my, sq_r = ad.fmx, ad.fmy, math.ceil(C.SPIKE_PAIR_COVER_DIST)
+  end
+  -- C.PLACE_ALARM_SUPPORT: the alarmed pill's square, no other squares.
+  if hm_als then
+    sq_mx, sq_my, sq_r = hm_als.mx, hm_als.my, math.ceil(hm_als.r)
   end
   for dy = -sq_r, sq_r do
     for dx = -sq_r, sq_r do
@@ -4737,7 +5484,7 @@ function M.get_strategic_place_heatmap(state, world, info)
   -- the tank square (matches the eval scan). Debug overlay only; a box
   -- older than 50 ticks is not shown.
   local pls = C.PLACE_SCAN_PILL_LINE and not (ad and ad.role == "second")
-              and state._pls_box or nil
+              and not hm_als and state._pls_box or nil
   if pls and (state.tick or 0) - pls.tick > 50 then pls = nil end
   if pls then
     local tx0, tx1 = U.mclamp(sq_mx - sq_r), U.mclamp(sq_mx + sq_r)
@@ -4749,10 +5496,24 @@ function M.get_strategic_place_heatmap(state, world, info)
         end
       end
     end
+    -- C.PLACE_LINE_CENTRE_OUT_OF_FIRE: the extra out-of-fire square
+    -- (pls.extra), outside the tank and line squares (matches the eval scan).
+    local ex = C.PLACE_LINE_CENTRE_OUT_OF_FIRE and pls.extra or nil
+    if ex then
+      for cy = ex.y0, ex.y1 do
+        for cx = ex.x0, ex.x1 do
+          if not (cx >= tx0 and cx <= tx1 and cy >= ty0 and cy <= ty1)
+             and not (cx >= pls.x0 and cx <= pls.x1
+                      and cy >= pls.y0 and cy <= pls.y1) then
+            hm_cell(cx, cy)
+          end
+        end
+      end
+    end
   end
   -- Focused spike: the aggro tiles around each hostile base, outside the tank
   -- square (matches the eval scan's extra tiles).
-  if ad and #ad.hb > 0 and ad.role ~= "second"
+  if ad and #ad.hb > 0 and ad.role ~= "second" and not hm_als
      and (pf_counts.aggro or 0) < (pf_targets.aggro or 0) then
     local x0, x1 = U.mclamp(scan_mx - R), U.mclamp(scan_mx + R)
     local y0, y1 = U.mclamp(scan_my - R), U.mclamp(scan_my + R)
@@ -4765,7 +5526,11 @@ function M.get_strategic_place_heatmap(state, world, info)
           if U.in_map(cx, cy) and not seen[k]
              and not (cx >= x0 and cx <= x1 and cy >= y0 and cy <= y1)
              and not (pls and cx >= pls.x0 and cx <= pls.x1
-                      and cy >= pls.y0 and cy <= pls.y1) then
+                      and cy >= pls.y0 and cy <= pls.y1)
+             -- C.PLACE_LINE_CENTRE_OUT_OF_FIRE: nor the extra square
+             and not (pls and pls.extra and C.PLACE_LINE_CENTRE_OUT_OF_FIRE
+                      and cx >= pls.extra.x0 and cx <= pls.extra.x1
+                      and cy >= pls.extra.y0 and cy <= pls.extra.y1) then
             seen[k] = true
             if PP.place_classify(cx, cy, hm_tgts) == "aggro" then hm_cell(cx, cy) end
           end
@@ -4773,6 +5538,7 @@ function M.get_strategic_place_heatmap(state, world, info)
       end
     end
   end
+  if C.PLACE_ALLY_PENDING_AS_PILL then require("place_pending").clear(world) end
   return table.concat(lines, "\n")
 end
 
@@ -5109,14 +5875,51 @@ end
 --       still en route, which is exactly the everyone-swarms window.
 -- max() of the two, since a visible defender usually also claims.
 --
+--   (c) C.PLACE_ALARM_SUPPORT on (world given): allies whose broadcast `als`
+--       names THIS pill (world.pills key = server pill index, shared by the
+--       team like `carry`) — they answer its alarm by placing a pill in the
+--       disc round it, so a second bot must not answer the same attacker.
+--       Both bots answering the same pill this way would each count the
+--       other and both drop it, so while WE answer this pill via `als` too,
+--       only a LOWER player number's als counts (the brain's claim tie rule).
+--       (c) adds to (b) before the max().
+--
+--   (d) C.DEFEND_WD_COUNT_BY_TARGET on (world given): a defend_pill /
+--       repair_pill ally whose broadcast `target` (world.pills key) is THIS
+--       pill. Both goals carry target_id, and init.lua sends mx/my only
+--       without one, so (b) alone never matched them in a real game. An
+--       ally already counted by mx/my is not counted again. While OUR goal is
+--       defend_pill/repair_pill on this pill, (d) counts nothing: the pool-2
+--       ally_claimed reject (cost, then player number) decides between two
+--       responders. A player-number tie rule here could disagree with it and
+--       both bots would drop the pill. (d) adds to (b) before the max().
+--
 -- Determinism: both loops only COUNT, and ally_state.iter_active walks player
 -- numbers in ascending order, so no result here depends on hash order.
 --
--- Returns (held, allies_near, foes_near, ratio).
-local function defend_well_defended(state, info, p, now)
+-- Returns (held, allies_near, foes_near, ratio, als_n, tgt_n, resp_n); als_n =
+-- the (c) count, tgt_n = the (d) count, resp_n = the responders alone
+-- ((b) + (c) + (d), no visible tanks): M.defend_alarm_responders.
+local function defend_well_defended(state, info, p, now, world)
   local wr  = C.DEFEND_WELL_DEFENDED_RADIUS or 10
   local wr2 = wr * wr
   local allies_near = 0
+  -- (c) setup: nil when off, so the loop below is the old one.
+  local als_w = (C.PLACE_ALARM_SUPPORT and not C.DEFEND_ALARM_V2) and world and world.pills or nil
+  local als_n, als_mine = 0, false
+  if als_w then
+    local g = state.goal
+    als_mine = g ~= nil and g.kind == "place_pill_strategic"
+               and g._als_id ~= nil and als_w[g._als_id] == p
+  end
+  -- (d) setup: nil when off, so the loop below is the old one.
+  local tgt_w = C.DEFEND_WD_COUNT_BY_TARGET and world and world.pills or nil
+  local tgt_n, tgt_mine = 0, false
+  if tgt_w then
+    local g = state.goal
+    tgt_mine = g ~= nil and (g.kind == "defend_pill" or g.kind == "repair_pill")
+               and g.target_id ~= nil and tgt_w[g.target_id] == p
+  end
   for _, ob in ipairs(info.objects or {}) do
     if ob.type == OBJECT_TANK
        and bit.band(ob.info, OBJECT_HOSTILE) == 0 then
@@ -5133,12 +5936,23 @@ local function defend_well_defended(state, info, p, now)
       local h = slot.info
       if h and (h.goal == "defend_pill" or h.goal == "repair_pill") then
         local gx, gy = tonumber(h.mx), tonumber(h.my)
+        local by_pos = false
         if gx and gy then
           local adx, ady = gx - p.mx, gy - p.my
           if adx * adx + ady * ady <= wr2 then
             responders = responders + 1
+            by_pos = true
           end
         end
+        local tid = tgt_w and not by_pos and tonumber(h.target)
+        if tid and tgt_w[tid] == p and not tgt_mine then
+          responders = responders + 1
+          tgt_n = tgt_n + 1
+        end
+      elseif als_w and h and h.als and als_w[tonumber(h.als)] == p
+             and not (als_mine and ally_pn > info.player_number) then
+        responders = responders + 1
+        als_n = als_n + 1
       end
     end
   end
@@ -5160,7 +5974,38 @@ local function defend_well_defended(state, info, p, now)
   if theirs_total < 1 then theirs_total = 1 end
   local ratio = math.ceil(theirs_total / ours_total)
   local held = (allies_near > 0) and (foes_near <= allies_near * ratio)
-  return held, allies_near, foes_near, ratio
+  return held, allies_near, foes_near, ratio, als_n, tgt_n, responders
+end
+
+-- C.DEFEND_ALARM_UNCOVERED_NO_HYST (bug fix, Andrew, 2026-12-06; debug
+-- session 20261205_233341_2_shakedown_oil bot0 t=37550). Module fields, not
+-- locals: the main chunk is at the 200-local limit.
+-- M.defend_alarm_responders: how many allies answer pill p's alarm, counted
+-- by the well-defended rule above ((b) defend_pill / repair_pill claims near
+-- the pill, (c) als placements, (d) defend_pill / repair_pill target). Visible
+-- tanks that are only passing by do not count.
+function M.defend_alarm_responders(state, world, info, p)
+  local _, _, _, _, _, _, resp = defend_well_defended(state, info, p, state.tick or 0, world)
+  return resp or 0
+end
+
+-- M.defend_uncovered_row: goal_selection's question for a defend_pill row.
+-- True when the row is an alarm row (goal.alarm), not the close interrupt,
+-- not the pill we already defend, and no ally answers that pill's alarm. Then
+-- the row pays no switch and no commitment: nobody else will save the pill.
+-- An ally on it -> false (normal hysteresis).
+function M.defend_uncovered_row(state, world, info, g)
+  if not C.DEFEND_ALARM_UNCOVERED_NO_HYST then return false end
+  if not g or g.kind ~= "defend_pill" or not g.alarm or g.close_interrupt then
+    return false
+  end
+  local cur = state.goal
+  if cur and cur.kind == "defend_pill" and cur.target_id == g.target_id then
+    return false
+  end
+  local p = g.target_id and world and world.pills and world.pills[g.target_id]
+  if not p then return false end
+  return M.defend_alarm_responders(state, world, info, p) == 0
 end
 
 local function defend_pill_score(state, world, info, p, travel, now, tmx, tmy)
@@ -5529,10 +6374,11 @@ local function defend_pill_score(state, world, info, p, travel, now, tmx, tmy)
   -- when foes <= allies_near * R (no visible foes + any ally = held).
   local wd_cost = C.DEFEND_WELL_DEFENDED_COST or 500
   if cost < wd_cost then
-    local held, allies_near, foes_near, ratio =
-          defend_well_defended(state, info, p, now)
+    local held, allies_near, foes_near, ratio, _, tgt_n =
+          defend_well_defended(state, info, p, now, world)
     if held then
-      bd.welldef = { ours = allies_near, foes = foes_near, ratio = ratio }
+      bd.welldef = { ours = allies_near, foes = foes_near, ratio = ratio,
+                     tgt = tgt_n }
       cost = wd_cost
     end
   end
@@ -5597,7 +6443,7 @@ M._defend_pill_score = defend_pill_score
 --          The watch list and the stamp are perception.lua's (see its
 --          ALARM_STAMP block): the offsets are computed ONCE at module load,
 --          never per tick.
---   3. AND we are MORE than DEFEND_ALARM_MIN_DIST (9) tiles from the pill.
+--   3. AND we are MORE than DEFEND_ALARM_MIN_DIST (4) tiles from the pill.
 --   4. AND the pill is not already WELL DEFENDED (C.DEFEND_ALARM_WELL_DEFENDED,
 --      2026-09-07).  Andrew: "Let's just reject the ones that are
 --      well_defended / No need to raise that alarm if it's well_defended."
@@ -5647,6 +6493,8 @@ local ALARM_R_WELL_DEF  = "well_defended"
 --   lgm_build  same, plus a NEW enemy wall/pill within LGM_TILES in the window
 --   no_lgm     reject text suffix: no tank in the 11 ring AND no LGM in range
 M.ALARM_LGM_R = { lgm = "lgm", lgm_build = "lgm_build", none = "no_lgm" }
+-- C.DEFEND_ALARM_CLOSE_BY_STATE: reject key while a pill's arrive hold runs.
+M.ALARM_R_ARRIVE_HOLD = "arrive_hold"
 
 -- Enemy-attributed hits on this pill inside the window, from perception's
 -- ring.  Returns (count, newest_tick, newest_src).
@@ -5763,6 +6611,9 @@ end
 
 function M.defend_close_interrupt(state, p)
   if not C.DEFEND_ALARM_CLOSE_INTERRUPT then return nil end
+  -- C.DEFEND_ALARM_CLOSE_BY_STATE supersedes the close interrupt: it never
+  -- fires, so no row or goal carries close_interrupt.
+  if C.DEFEND_ALARM_CLOSE_BY_STATE then return nil end
   local g = state.goal
   if not g then return nil end
   if g.kind == "attack_pill" then
@@ -5781,6 +6632,77 @@ function M.defend_close_interrupt(state, p)
   return nil
 end
 
+-- CLOSE BY STATE (C.DEFEND_ALARM_CLOSE_BY_STATE, Andrew 2026-12-07): does
+-- our CURRENT goal already defend pill p?  Asked only inside
+-- DEFEND_ALARM_MIN_DIST; a label means condition 3 turns the alarm off
+-- (too_close), nil means the alarm stays on.  a = the status evidence
+-- (a.enemy = the tank the alarm names, a.man_out = our builder is out).
+-- "Near p" = within DEFEND_ALARM_ENEMY_TILES (11) euclidean tiles.
+--   attack_tank   target is a.enemy, or any enemy tank near p
+--   kill_lgm      the enemy builder it hunts is near p
+--   defend_pill   on p, heat sub-mode only (goal.heat); a plain defend_pill
+--                 is the ARRIVED case in defend_alarm_status, not this
+--   repair_pill   on p
+--   place_pill_strategic  spot within 4.5 tiles of p (not seek_trees)
+--   builder job   our man out on a wall / pillbox dispatch
+--                 (state._lgm_dispatch, action BUILDMODE 3 or 4) within
+--                 4.5 tiles of p; read only, any goal
+M.DEFEND_CBS_PLACE_R = 4.5
+function M.defend_close_by_state(state, world, p, a)
+  local near = C.DEFEND_ALARM_ENEMY_TILES or 11
+  local pr   = M.DEFEND_CBS_PLACE_R
+  local g    = state.goal
+  local k    = g and g.kind
+  if k == "attack_tank" then
+    local e = a and a.enemy
+    if e and e.id ~= nil and g.target_id == e.id then
+      return "attack_tank#" .. tostring(e.id)
+    end
+    -- The target's position: this tick's sighting, else a ghost, else the
+    -- goal's own last tile.
+    local tx, ty = g.mx, g.my
+    local perc = state.perc
+    local found = false
+    for _, list in ipairs({ (perc and perc.enemy_tanks) or {},
+                            (perc and perc.ghost_tanks) or {} }) do
+      for _, et in ipairs(list) do
+        if et.id == g.target_id then tx, ty, found = et.mx, et.my, true; break end
+      end
+      if found then break end
+    end
+    if tx and ty and U.edist(tx, ty, p.mx, p.my) <= near then
+      return "attack_tank#" .. tostring(g.target_id)
+    end
+  elseif k == "kill_lgm" then
+    local tr = g._lgm_track
+    local lx, ly = (tr and tr.mx) or g.mx, (tr and tr.my) or g.my
+    if lx and ly and U.edist(lx, ly, p.mx, p.my) <= near then
+      return "kill_lgm#" .. tostring(g.target_id)
+    end
+  elseif k == "defend_pill" then
+    if g.heat and (g.pill_mx or g.mx) == p.mx and (g.pill_my or g.my) == p.my then
+      return "defend_pill/heat"
+    end
+  elseif k == "repair_pill" then
+    if g.mx == p.mx and g.my == p.my then return "repair_pill" end
+  elseif k == "place_pill_strategic" then
+    if g.substate ~= "seek_trees" and g.mx and g.my then
+      local d = U.edist(g.mx, g.my, p.mx, p.my)
+      if d <= pr then return string.format("place_pill_strategic@%.1f", d) end
+    end
+  end
+  -- Builder job, whatever the tank goal.
+  local ld = state._lgm_dispatch
+  local la = state.builder and state.builder.last_action
+  if ld and a and a.man_out and (la == 3 or la == 4) and ld.x and ld.y then
+    local d = U.edist(ld.x, ld.y, p.mx, p.my)
+    if d <= pr then
+      return string.format("builder/%s@%.1f", (la == 4) and "pbox" or "wall", d)
+    end
+  end
+  return nil
+end
+
 -- M.defend_alarm_status — is the alarm ON for this pill, and if not, which
 -- condition failed?  ONE implementation, called from two places: this pool's
 -- evaluator (at replan cadence) and init.lua's goal-validity hook (every
@@ -5792,7 +6714,9 @@ end
 --   reason_key  the bare condition name for the reject chip (<= 24 chars once
 --               prefixed "alarm_off:", which is the pool grid's chip cap)
 --   a           the evidence table every chip and print2 below reads
-function M.defend_alarm_status(state, world, info, p, now, tmx, tmy)
+-- (This is the RAW test.  Callers use M.defend_alarm_status below, which adds
+-- the C.DEFEND_ALARM_MIN_HOLD minimum on-time.)
+function M._defend_alarm_status_raw(state, world, info, p, now, tmx, tmy)
   local win = C.DEFEND_ALARM_WINDOW_TICKS or 250
   local a = { win = win }
   -- Distance is computed UP FRONT even though it is condition 3: every row,
@@ -5802,17 +6726,39 @@ function M.defend_alarm_status(state, world, info, p, now, tmx, tmy)
   -- returned in condition order.
   a.min_dist = C.DEFEND_ALARM_MIN_DIST or 9
   a.dist = U.edist(tmx or 0, tmy or 0, p.mx, p.my)
+  -- C.DEFEND_ALARM_CLOSE_BY_STATE: is our builder out of the tank (the
+  -- builder-job defending state)?  Unread when the knob is off.
+  a.man_out = info ~= nil and info.man_status ~= nil
+              and info.man_status ~= C.LGM_INTANK
   -- Condition 4's evidence, computed here for the same reason the distance is:
   -- the al_wd chip has to be on EVERY row, including the ones that never reach
   -- condition 4, or it is a chip the reader cannot trust.  Counting only; the
   -- verdict is still applied in condition order, below.  With the knob off
   -- nothing is counted at all and the chip says so.
   if C.DEFEND_ALARM_WELL_DEFENDED ~= false then
-    a.wd_held, a.wd_allies, a.wd_foes, a.wd_ratio =
-      defend_well_defended(state, info, p, now)
+    a.wd_held, a.wd_allies, a.wd_foes, a.wd_ratio, a.wd_als, a.wd_tgt =
+      defend_well_defended(state, info, p, now, world)
   end
   -- Condition 1 — live sighting, this tick.
-  local et, ed = defend_alarm_enemy(state, p)
+  -- C.DEFEND_ALARM_V2 (Andrew, 2026-12-06): the tank path is the AIM test
+  -- instead (defend_alarm_v2.lua): a tank within 10 whose facing wedge
+  -- touches the 4.5 circle round the pill, held 50 ticks, kept 50 ticks
+  -- after. a.aim / a.aim_n = the representative tank's streak and how many
+  -- tanks pass. Knob off: the old nearest-tank-within-11 test.
+  local et, ed
+  if C.DEFEND_ALARM_V2 then
+    local DV = M.DAV2
+    DV.tick(state, world, now)
+    local pid = p.id
+    if pid == nil and world and world.pills then
+      for k, v in pairs(world.pills) do if v == p then pid = k; break end end
+    end
+    local n, rec
+    et, ed, n, rec = DV.enemy(state, p, pid, now)
+    a.aim, a.aim_n = rec, n
+  else
+    et, ed = defend_alarm_enemy(state, p)
+  end
   a.enemy, a.enemy_d = et, ed
   -- DEFEND_ALARM_LGM (Andrew, 2026-12-04): with no hostile tank in the ring,
   -- a hostile LGM seen THIS tick within DEFEND_ALARM_LGM_TILES satisfies
@@ -5863,12 +6809,53 @@ function M.defend_alarm_status(state, world, info, p, now, tmx, tmy)
     a.trig_build  = (a.build ~= nil) and a.lgm_fresh
   end
   if not (a.trig_damage or a.trig_build or a.trig_lgm) then
-    return false, ALARM_R_NO_TRIG, ALARM_R_NO_TRIG, a
+    -- C.DEFEND_ALARM_V2: no trigger is not a reject. The alarm is LOW
+    -- (conditions 1, 3, 4) and the row pays DEFEND_ALARM_V2_NO_HIT_COST
+    -- (or _MULTI with 2+ aiming tanks) on top.
+    if not C.DEFEND_ALARM_V2 then
+      return false, ALARM_R_NO_TRIG, ALARM_R_NO_TRIG, a
+    end
+    a.level = "low"
+    a.v2_add = M.DAV2.low_add(a.aim_n)
+  elseif C.DEFEND_ALARM_V2 then
+    a.level = "full"
   end
   -- Condition 3 — we must be MORE than MIN_DIST tiles away.  Waived (and
   -- only this one) by the close interrupt; a.close_interrupt then carries the
   -- current-goal label and the row is priced without a Dijkstra part.
-  if a.dist <= a.min_dist then
+  if C.DEFEND_ALARM_CLOSE_BY_STATE then
+    -- CLOSE BY STATE (Andrew, 2026-12-07).  First the ARRIVE HOLD: a plain
+    -- defend_pill that arrived at this pill keeps its alarm off for
+    -- DEFEND_ALARM_ARRIVE_HOLD_TICKS, whatever the goal and the distance.
+    local hu = p._alarm_hold_until
+    if hu and now < hu then
+      a.close_why = string.format("hold %d", hu - now)
+      return false, string.format("arrive_hold(%d left)", hu - now),
+             M.ALARM_R_ARRIVE_HOLD, a
+    end
+    if a.dist <= a.min_dist then
+      local g = state.goal
+      if g and g.kind == "defend_pill" and not g.heat
+         and (g.pill_mx or g.mx) == p.mx and (g.pill_my or g.my) == p.my then
+        -- ARRIVED: the goal ends here (pool row and validity hook give the
+        -- same answer) and the pill is stamped ONCE: the hold above answers
+        -- every later call until it runs out.
+        local ht = C.DEFEND_ALARM_ARRIVE_HOLD_TICKS or 0
+        if ht > 0 then p._alarm_hold_until = now + ht end
+        a.close_why = "arrived"
+        return false, string.format("too_close(%.1f<=%d arrived)", a.dist, a.min_dist),
+               ALARM_R_TOO_CLOSE, a
+      end
+      local lbl = M.defend_close_by_state(state, world, p, a)
+      if lbl then
+        a.close_why = "cur=" .. lbl
+        return false, string.format("too_close(%.1f<=%d cur=%s)", a.dist, a.min_dist, lbl),
+               ALARM_R_TOO_CLOSE, a
+      end
+      -- Not defending this pill: the alarm stays on, priced the normal way.
+      a.close_why = "open"
+    end
+  elseif a.dist <= a.min_dist then
     local ci = M.defend_close_interrupt(state, p)
     if not ci then
       return false, string.format("too_close(%.1f<=%d)", a.dist, a.min_dist),
@@ -5883,11 +6870,134 @@ function M.defend_alarm_status(state, world, info, p, now, tmx, tmy)
   -- the pill in team-ratio proportion means the alarm is somebody else's, and
   -- the per-pill loop simply moves on to the next alarmed pill.
   if a.wd_held then
-    return false, string.format("well_defended(foes %d <= allies %d x %d)",
-                                a.wd_foes or 0, a.wd_allies or 0, a.wd_ratio or 1),
+    return false, string.format("well_defended(foes %d <= allies %d x %d%s%s)",
+                                a.wd_foes or 0, a.wd_allies or 0, a.wd_ratio or 1,
+                                (a.wd_als or 0) > 0 and string.format(" als %d", a.wd_als) or "",
+                                (a.wd_tgt or 0) > 0 and string.format(" tgt %d", a.wd_tgt) or ""),
            ALARM_R_WELL_DEF, a
   end
   return true, nil, nil, a
+end
+
+-- MINIMUM HOLD (C.DEFEND_ALARM_MIN_HOLD, Andrew 2026-12-09).  Game
+-- 20261209_185641_3_helm10b_g08 bot0: the alarm for pill #4 turned on, the
+-- bot took defend_pill, and 32 ticks later the alarm went off (arrive_hold)
+-- with an enemy tank 9.9 tiles away and an enemy builder 2 ticks from a wall
+-- beside the pill.  Now, once the alarm turns ON for a pill, it stays on for
+-- at least DEFEND_ALARM_MIN_HOLD brain ticks while the pill is alive and
+-- ours, whatever the raw test says, except well defended.  p._alarm_on_tick =
+-- the tick the alarm last turned on (nil = off).  The pill dying or changing
+-- owner ends the hold at once.  While a hold keeps the alarm on, a.min_hold =
+-- ticks left and a.min_hold_why = the raw off reason, for the DEFEND_ALARM_ON
+-- line.  A pill that allies already cover (a.wd_held, counted by the raw test
+-- on every call) is never held, whatever its off reason (d2ef43cb9).
+-- Knob 0 (MAST / KEEL): the raw test exactly.
+-- THREAT HOLD (C.DEFEND_ALARM_THREAT_TILES, Andrew 2026-12-10).  Game g08
+-- 2026-12-10, defend_pill t=60390-60422: "REJECT alarm_off:arrive_hold ...
+-- enemy=#2@9.9t trigger=(dmg 0 in 250t, build (138,128) wall 31t lgm=2t)".
+-- The bot arrived, and after the minimum hold the arrive hold turned the
+-- alarm off with an enemy tank 9.9 tiles from the pill and an enemy builder
+-- 31 ticks from a wall beside it.  Now an ARRIVED off reason (arrive_hold,
+-- or too_close arrived) keeps the alarm on while a clear threat is near the
+-- pill, within DEFEND_ALARM_THREAT_TILES euclidean tiles (the
+-- DEFEND_WELL_DEFENDED_RADIUS metric):
+--   * an enemy tank seen this tick (state.perc.enemy_tanks), or
+--   * an enemy builder seen this tick (state.perc.enemy_lgms), or
+--   * an enemy build inside the alarm window (p._alarm_build) with the
+--     builder seen inside the window (a.lgm_fresh).
+-- Never when allies already cover the pill (a.wd_held, d2ef43cb9), or when
+-- the current goal already defends this pill (defend_close_by_state:
+-- kill_lgm on that builder, attack_tank on that tank, ...): the alarm keeps
+-- defend_pill in the pool at its normal price, it does not take a goal that
+-- counts as defending.  Returns a label for the log, or nil.  0 = off.
+function M.defend_threat_hold(state, world, p, a, key, now)
+  local tt = C.DEFEND_ALARM_THREAT_TILES or 0
+  if tt <= 0 then return nil end
+  if not (key == M.ALARM_R_ARRIVE_HOLD
+          or (key == ALARM_R_TOO_CLOSE and a and a.close_why == "arrived")) then
+    return nil
+  end
+  if not ((p.health or 0) > 0 and (p.owner == "friendly" or p.owner == "allied")) then return nil end
+  if a.wd_held then return nil end
+  local r2 = tt * tt
+  local lbl, best = nil, nil
+  for _, et in ipairs((state.perc and state.perc.enemy_tanks) or {}) do
+    local dx, dy = (et.mx or 0) - p.mx, (et.my or 0) - p.my
+    local d2 = dx * dx + dy * dy
+    if d2 <= r2 and (best == nil or d2 < best) then
+      best = d2
+      lbl = string.format("tank#%s@%.1ft", tostring(et.id), math.sqrt(d2))
+    end
+  end
+  if not lbl then
+    for _, e in ipairs((state.perc and state.perc.enemy_lgms) or {}) do
+      local dx, dy = (e.mx or 0) - p.mx, (e.my or 0) - p.my
+      local d2 = dx * dx + dy * dy
+      if d2 <= r2 and (best == nil or d2 < best) then
+        best = d2
+        lbl = string.format("lgm@%.1ft", math.sqrt(d2))
+      end
+    end
+  end
+  if not lbl and a.build and a.lgm_fresh and a.build.mx and a.build.my then
+    local d = U.edist(a.build.mx, a.build.my, p.mx, p.my)
+    if d <= tt then
+      lbl = string.format("build(%d,%d)@%.1ft lgm=%dt", a.build.mx, a.build.my, d, a.lgm_age or -1)
+    end
+  end
+  if not lbl then return nil end
+  if C.DEFEND_ALARM_CLOSE_BY_STATE and M.defend_close_by_state(state, world, p, a) then
+    return nil
+  end
+  -- One line per pill when the threat changes, else at most once a second
+  -- (50 brain ticks): a log throttle, not a rule.
+  local kind = lbl:match("^%a+")
+  if p._threat_log_kind ~= kind or (now - (p._threat_log_tick or -1e9)) >= 50 then
+    p._threat_log_kind, p._threat_log_tick = kind, now
+  end
+  return lbl
+end
+
+function M.defend_alarm_status(state, world, info, p, now, tmx, tmy)
+  local on, why, key, a = M._defend_alarm_status_raw(state, world, info, p, now, tmx, tmy)
+  local hold = C.DEFEND_ALARM_MIN_HOLD or 0
+  if hold <= 0 then
+    p._alarm_on_tick = nil
+    if not on and (C.DEFEND_ALARM_THREAT_TILES or 0) > 0 then
+      local th = M.defend_threat_hold(state, world, p, a, key, now)
+      if th then
+        a.threat_hold, a.threat_hold_why = th, why
+        return true, nil, nil, a
+      end
+    end
+    return on, why, key, a
+  end
+  if on then
+    if p._alarm_on_tick == nil or now < p._alarm_on_tick then p._alarm_on_tick = now end
+    return on, why, key, a
+  end
+  local t0 = p._alarm_on_tick
+  -- A pill allies already cover (well_defended) is never held: the alarm is
+  -- somebody else's, as it is without the hold.  a.wd_held is counted on every
+  -- call, before any early return, so it is valid here whatever the off reason.
+  if t0 and now >= t0 and (now - t0) < hold and (p.health or 0) > 0
+     and (p.owner == "friendly" or p.owner == "allied")
+     and not a.wd_held then
+    a.min_hold = hold - (now - t0)
+    a.min_hold_why = why
+    return true, nil, nil, a
+  end
+  p._alarm_on_tick = nil
+  -- C.DEFEND_ALARM_THREAT_TILES: after the minimum hold, an arrived off
+  -- reason with a clear threat near the pill keeps the alarm on.
+  if not on and (C.DEFEND_ALARM_THREAT_TILES or 0) > 0 then
+    local th = M.defend_threat_hold(state, world, p, a, key, now)
+    if th then
+      a.threat_hold, a.threat_hold_why = th, why
+      return true, nil, nil, a
+    end
+  end
+  return on, why, key, a
 end
 
 -- Cheapest reachable tile inside the stop disc — the FALLBACK for the partial
@@ -6041,6 +7151,16 @@ local function defend_alarm_evidence(a)
     and string.format(" al_enemy{#%s @%.1ft}", tostring(a.enemy.id or "?"),
                       a.enemy_d or 0)
     or  string.format(" al_enemy{none in %dt}", C.DEFEND_ALARM_ENEMY_TILES or 11)
+  -- C.DEFEND_ALARM_V2: condition 1 is the aim test; say so, and the level.
+  if C.DEFEND_ALARM_V2 then
+    en = (a.aim and string.format(" al_aim{p%s @%.1ft held %dt off %dt%s x%d}",
+                                  tostring(a.aim.id), a.enemy_d or 0, a.aim.held or 0,
+                                  a.aim.off_age or 0, (a.enemy and a.enemy.ghost) and " unseen" or "",
+                                  a.aim_n or 0)
+              or string.format(" al_aim{none in %dt for %dt}", C.DEFEND_ALARM_V2_AIM_TILES or 10,
+                               C.DEFEND_ALARM_V2_AIM_HOLD_TICKS or 50))
+    if a.level then en = en .. " al_lvl{" .. M.DAV2.label(a) .. "}" end
+  end
   if a.lgm_on then
     en = en .. (a.lgm and string.format(" al_lgm{@%.1ft}", a.lgm_d or 0)
                      or string.format(" al_lgm{none in %st}",
@@ -6064,13 +7184,21 @@ local function defend_alarm_evidence(a)
   if a.wd_ratio == nil then
     wd = " al_wd{off}"
   else
-    wd = string.format(" al_wd{%d/%dx%d%s}", a.wd_foes or 0, a.wd_allies or 0,
-                       a.wd_ratio, a.wd_held and " HELD" or "")
+    wd = string.format(" al_wd{%d/%dx%d%s%s%s}", a.wd_foes or 0, a.wd_allies or 0,
+                       a.wd_ratio,
+                       (a.wd_als or 0) > 0 and string.format(" als%d", a.wd_als) or "",
+                       (a.wd_tgt or 0) > 0 and string.format(" tgt%d", a.wd_tgt) or "",
+                       a.wd_held and " HELD" or "")
   end
   local di
   if a.close_interrupt then
     di = string.format(" al_dist{%.1f<=%d close_interrupt cur=%s}", a.dist or 0,
                        a.min_dist or 9, a.close_interrupt)
+  elseif a.close_why then
+    -- C.DEFEND_ALARM_CLOSE_BY_STATE: why condition 3 went the way it did.
+    di = string.format(" al_dist{%.1f%s%d %s}", a.dist or 0,
+                       ((a.dist or 0) <= (a.min_dist or 9)) and "<=" or ">",
+                       a.min_dist or 9, a.close_why)
   else
     di = string.format(" al_dist{%.1f>%d}", a.dist or 0, a.min_dist or 9)
   end
@@ -6127,13 +7255,30 @@ local function defend_alarm_detail(a, bd, p, hp)
       and string.format("al_dist:condition 3 — normally we must be MORE than DEFEND_ALARM_MIN_DIST (%d) tiles from the pill. We are %.1f, but it is WAIVED: CLOSE INTERRUPT (DEFEND_ALARM_CLOSE_INTERRUPT) — the current goal is %s (an attack_pill set-up step plan_position/approach/blitz_wait with no shell at the pill yet, a capture_pill reposition not in reposition_shoot, or the defend goal this rule started). The row has no Dijkstra part, and goal_selection multiplies its total (cost + switch + commitment) by DEFEND_ALARM_CLOSE_TOTAL_MULT %.2f.",
                         a.min_dist or 9, a.dist or 0, a.close_interrupt,
                         C.DEFEND_ALARM_CLOSE_TOTAL_MULT or 1.0)
+      or (C.DEFEND_ALARM_CLOSE_BY_STATE
+          and string.format("al_dist:condition 3 (DEFEND_ALARM_CLOSE_BY_STATE) — we are %.1f tiles from the pill (DEFEND_ALARM_MIN_DIST %d). Inside that radius the alarm turns off ONLY while the current goal already defends this pill: attack_tank on the alarm's enemy or on any enemy tank within %d tiles of the pill, kill_lgm on an enemy builder within %d tiles, defend_pill heat on it, repair_pill on it, place_pill_strategic within %.1f tiles, or our builder out on a wall/pillbox build within %.1f tiles. Any other goal keeps the alarm on at any distance, priced the normal way. A plain defend_pill that gets inside has ARRIVED: the goal ends and the pill's alarm stays off for DEFEND_ALARM_ARRIVE_HOLD_TICKS (%d). Here: %s.",
+                          a.dist or 0, a.min_dist or 9,
+                          C.DEFEND_ALARM_ENEMY_TILES or 11, C.DEFEND_ALARM_ENEMY_TILES or 11,
+                          M.DEFEND_CBS_PLACE_R, M.DEFEND_CBS_PLACE_R,
+                          C.DEFEND_ALARM_ARRIVE_HOLD_TICKS or 0,
+                          (a.close_why == nil) and "outside the radius, so this condition passes"
+                            or (a.close_why == "open") and "inside, but the current goal does not defend this pill, so the alarm stays on"
+                            or (a.close_why == "arrived") and "a plain defend_pill arrived, so the alarm turns off and the hold starts"
+                            or (a.close_why:sub(1, 4) == "hold") and ("the arrive hold is running (" .. a.close_why .. " ticks left), so the alarm is off")
+                            or ("the current goal defends this pill (" .. a.close_why .. "), so the alarm turns off"))
       or string.format("al_dist:condition 3 — we must be MORE than DEFEND_ALARM_MIN_DIST (%d) tiles from the pill. We are %.1f. Inside that radius there is nothing left to travel to, so the alarm drops and the goal with it.",
-                  a.min_dist or 9, a.dist or 0),
+                  a.min_dist or 9, a.dist or 0)),
     string.format("al_wd:condition 4 — the pill must not already be HELD. Allies within DEFEND_WELL_DEFENDED_RADIUS (%d tiles) of it — visible allied tanks, or allies whose broadcast goal is a defend_pill/repair_pill response aimed here, whichever count is larger, this bot excluded — versus enemy tanks in the same radius. R = ceil(their_team/our_team) rounds the coverage requirement in the defenders' favour, so it is held when foes <= allies x R (and no visible foes plus any ally is held). %s",
                   C.DEFEND_WELL_DEFENDED_RADIUS or 10,
                   (a.wd_ratio == nil)
                     and "DEFEND_ALARM_WELL_DEFENDED is off — nothing is counted and this condition never rejects."
-                    or string.format("Here: foes %d, allies %d, R %d -> %s.",
+                    or string.format("%s%sHere: foes %d, allies %d, R %d -> %s.",
+                                     (C.PLACE_ALARM_SUPPORT and not C.DEFEND_ALARM_V2)
+                                       and string.format("PLACE_ALARM_SUPPORT: an ally whose broadcast als names this pill (it answers the alarm by placing a pill near it) also counts as a responder; while this bot answers the same pill that way, only a lower player number's als counts. Counted via als: %d. ", a.wd_als or 0)
+                                       or "",
+                                     C.DEFEND_WD_COUNT_BY_TARGET
+                                       and string.format("DEFEND_WD_COUNT_BY_TARGET: a defend_pill/repair_pill ally whose broadcast target is this pill also counts (that broadcast has no mx/my); while this bot is on defend_pill/repair_pill for the same pill, only a lower player number's claim counts. Counted via target: %d. ", a.wd_tgt or 0)
+                                       or "",
                                      a.wd_foes or 0, a.wd_allies or 0, a.wd_ratio,
                                      a.wd_held
                                        and "HELD, so no alarm is raised and the evaluator moves on to the next pill"
@@ -6161,6 +7306,15 @@ local function eval_defend_pill_alarm(state, world, info, tmx, tmy, boat, ammo)
   local ids = {}
   for id in pairs(world.pills) do ids[#ids + 1] = id end
   table.sort(ids)
+  -- C.PLACE_ALARM_SUPPORT: every pill with its alarm ON this replan (the
+  -- DEFEND_ALARM_ON rows), stashed on state._alarm_sup for the placement
+  -- pool, which runs after this one (FINALIZE_POOLS 2 before 8). nil = off.
+  -- C.REPOSITION_HANDOFF_ON_DEFEND reads the same stash (pool 10, M.repo_yield_defend).
+  local als_on = (C.PLACE_ALARM_SUPPORT or C.REPOSITION_HANDOFF_ON_DEFEND) and {} or nil
+  -- C.DEFEND_ALARM_V2 / C.PLACE_STRATEGIC_V2: this replan's alarm level per
+  -- pill id ("low" / "full"; v2 off: every alarm-on row is "full"), read by
+  -- the placement focus tie-break (place_strategic_v2.lua). nil = both off.
+  local lvl = (C.DEFEND_ALARM_V2 or C.PLACE_STRATEGIC_V2) and { tick = now } or nil
   for _, id in ipairs(ids) do
     local p = world.pills[id]
     if p and (p.owner == "friendly" or p.owner == "allied")
@@ -6178,7 +7332,24 @@ local function eval_defend_pill_alarm(state, world, info, tmx, tmy, boat, ammo)
         if not on then
           reject_key = "alarm_off:" .. key
           reject_txt = "alarm_off:" .. why
+          -- C.DEFEND_ALARM_V2: mark the reject as the v2 rule (no spaces:
+          -- tests/defend_alarm_test.py reads this field as one token).
+          if C.DEFEND_ALARM_V2 then reject_txt = reject_txt .. ",v2aim" end
+        elseif lvl then
+          lvl[id] = a.level or "full"
         end
+      end
+      -- C.PLACE_ALARM_SUPPORT latch: the current goal is a placement picked
+      -- around THIS pill and the alarm is off only because we drove inside
+      -- DEFEND_ALARM_MIN_DIST (too_close; conditions 1-2 held, not well
+      -- defended). Keep it in the placement stash so the disc does not drop
+      -- out at the 9-tile ring (peer review PR #664). No defend row.
+      if als_on and reject_key == "alarm_off:" .. ALARM_R_TOO_CLOSE
+         and not a.wd_held and state.goal
+         and state.goal.kind == "place_pill_strategic"
+         and state.goal._als_id == id then
+        als_on[#als_on + 1] = { id = id, mx = p.mx, my = p.my, cost = nil,
+                                e = a.enemy, ed = a.enemy_d, latched = true }
       end
       local cost, bd = nil, nil
       if not reject_key then
@@ -6192,6 +7363,12 @@ local function eval_defend_pill_alarm(state, world, info, tmx, tmy, boat, ammo)
         bd.net_raw = base - (a.hits or 0) * disc
         bd.net = bd.net_raw
         if bd.net < flr then bd.net = flr; bd.floored = true end
+        -- C.DEFEND_ALARM_V2: a LOW alarm (no hit / build trigger) pays
+        -- DEFEND_ALARM_V2_NO_HIT_COST (or _MULTI, 2+ aiming tanks) on top.
+        if a.level == "low" and a.v2_add then
+          bd.net = bd.net + a.v2_add
+          bd.v2_add = a.v2_add
+        end
         local tcost, method, stop_i, nsteps, smx, smy
         if a.close_interrupt then
           -- CLOSE INTERRUPT: already inside MIN_DIST, no trip to price.
@@ -6242,6 +7419,11 @@ local function eval_defend_pill_alarm(state, world, info, tmx, tmy, boat, ammo)
             best, best_id, best_cost, best_bd, best_a = p, id, cost, bd, a
             best_key = cost * ci_m
           end
+          -- e = the attacking hostile tank (nil on an LGM-only alarm).
+          if als_on then
+            als_on[#als_on + 1] = { id = id, mx = p.mx, my = p.my, cost = cost,
+                                    e = a.enemy, ed = a.enemy_d }
+          end
         end
       end
       -- Every REJECTED row says so out loud, once per replan per pill, with
@@ -6261,11 +7443,13 @@ local function eval_defend_pill_alarm(state, world, info, tmx, tmy, boat, ammo)
                                     or "state:hp=0 — rebuild/capture territory, not defend")
         else
           formula = string.format(
-            "ALARM%s al_base{%d} - al_hits{%d}*al_disc{%d} = al_net{%.0f}%s + al_dij{%s} = %.0f%s%s%s||%s",
+            "ALARM%s%s al_base{%d} - al_hits{%d}*al_disc{%d} = al_net{%.0f}%s%s + al_dij{%s} = %.0f%s%s%s||%s",
+            C.DEFEND_ALARM_V2 and (" " .. M.DAV2.label(a)) or "",
             a.trig_lgm and (" " .. M.ALARM_LGM_R.text(a)) or "",
             bd.base, a.hits or 0,
             C.DEFEND_ALARM_HIT_DISCOUNT or 10, bd.net_raw,
             bd.floored and string.format(" al_floor{%d}", C.DEFEND_ALARM_MIN_COST or 50) or "",
+            bd.v2_add and string.format(" + al_low{%d}", bd.v2_add) or "",
             bd.dij_chip, cost,
             a.close_interrupt
               and string.format(" alarm_on:close_interrupt(%.1f<=%d cur=%s) then (x pw x inf + switch + commit) x%.2f at selection",
@@ -6293,17 +7477,21 @@ local function eval_defend_pill_alarm(state, world, info, tmx, tmy, boat, ammo)
   end
 
   state.defend_breakdown = rows and { tick = now, rows = rows } or nil
+  if als_on then state._alarm_sup = { tick = now, list = als_on } end
+  if lvl then state._alarm_lvl = lvl end
   if not best then return nil end
 
   local best_desc = ""
   if BRAIN_POOL_VIZ then
     best_desc = string.format(
-      "defend#%s@(%d,%d) ALARM%s al_base{%d} - al_hits{%d}*al_disc{%d} = al_net{%.0f}%s + al_dij{%s} = %.0f%s",
+      "defend#%s@(%d,%d) ALARM%s%s al_base{%d} - al_hits{%d}*al_disc{%d} = al_net{%.0f}%s%s + al_dij{%s} = %.0f%s",
       tostring(best_id), best.mx, best.my,
+      C.DEFEND_ALARM_V2 and (" " .. M.DAV2.label(best_a)) or "",
       best_a.trig_lgm and (" " .. M.ALARM_LGM_R.text(best_a)) or "",
       best_bd.base, best_a.hits or 0,
       C.DEFEND_ALARM_HIT_DISCOUNT or 10, best_bd.net_raw,
       best_bd.floored and string.format(" al_floor{%d}", C.DEFEND_ALARM_MIN_COST or 50) or "",
+      best_bd.v2_add and string.format(" + al_low{%d}", best_bd.v2_add) or "",
       best_bd.dij_chip, best_cost, defend_alarm_evidence(best_a))
   end
   -- CLOSE INTERRUPT winner: say so on the desc FINAL_SCORES prints, so the
@@ -6327,6 +7515,9 @@ local function eval_defend_pill_alarm(state, world, info, tmx, tmy, boat, ammo)
              wx = U.m2w(best.mx), wy = U.m2w(best.my),
              target_id = best_id,
              alarm = true,
+             -- C.DEFEND_ALARM_V2: "low" / "full" (goal_selection halves the
+             -- uncovered switch + commitment waiver on "low"). nil when off.
+             alarm_level = C.DEFEND_ALARM_V2 and best_a.level or nil,
              -- CLOSE INTERRUPT: goal_selection multiplies this row's total by
              -- DEFEND_ALARM_CLOSE_TOTAL_MULT; the validity hook keeps the goal
              -- inside MIN_DIST while conditions 1, 2 and 4 hold.
@@ -6555,8 +7746,10 @@ local function eval_defend_pill(state, world, info, tmx, tmy, boat, ammo)
             fl = fl .. (bd.spike_defend
               and string.format(" *spike_defend{x%.2f}", bd.spike_defend) or "")
             local wd = bd.welldef
-              and string.format(" WELLDEF{%d ally vs %d foe, R=%d -> %.0f}",
-                                bd.welldef.ours, bd.welldef.foes,
+              and string.format(" WELLDEF{%d ally%s vs %d foe, R=%d -> %.0f}",
+                                bd.welldef.ours,
+                                (bd.welldef.tgt or 0) > 0 and string.format(" tgt %d", bd.welldef.tgt) or "",
+                                bd.welldef.foes,
                                 bd.welldef.ratio, C.DEFEND_WELL_DEFENDED_COST or 500)
               or ""
             local tb = bd.tb and string.format(" tb{+%.2f}", bd.tb) or ""
@@ -6695,8 +7888,10 @@ local function eval_defend_pill(state, world, info, tmx, tmy, boat, ammo)
         -- silently jumping (the "=500 but the parts say 253" report).
         (b.floored and string.format(" floor{%.0f}", b.floored) or "")
           .. (b.spike_defend and string.format(" *spike_defend{x%.2f}", b.spike_defend) or ""),
-        b.welldef and string.format(" WELLDEF{%d ally vs %d foe R=%d -> %.0f}",
-            b.welldef.ours, b.welldef.foes, b.welldef.ratio,
+        b.welldef and string.format(" WELLDEF{%d ally%s vs %d foe R=%d -> %.0f}",
+            b.welldef.ours,
+            (b.welldef.tgt or 0) > 0 and string.format(" tgt %d", b.welldef.tgt) or "",
+            b.welldef.foes, b.welldef.ratio,
             C.DEFEND_WELL_DEFENDED_COST or 500) or "",
         b.tb and string.format(" tb{+%.2f}", b.tb) or "",
         best_cost,
@@ -6759,6 +7954,11 @@ local REPOSITION_REJECT_COST = 1e8
 -- pick the worst placed pill to carry as a take blocker. Pure: reads only.
 --   pos = PILL_REPOSITION_BASE_COST + base_pen + act_pen + tank_pen
 --         - surp_disc - card_disc
+-- Extra returns (for the BID log): bases_cov (bases base_pen counted), bases_all
+-- (every friendly base in range), card (neighbour pills card_disc counted).
+-- C.REPOSITION_UNIQUE_COVER: base_pen counts only bases no other pill covers;
+-- the neighbour count adds the 4 diagonals. Coverage cached per tick
+-- (M.repo_base_cover).
 -- cat = the pill's portfolio role; counts / targets = PP.counts / PP.targets;
 -- enemy_tanks = state.perc.enemy_tanks; tank_radius = PILL_FIRE_RANGE + pad;
 -- enemy_act = state._repo_enemy_activity (pid -> last seen tick).
@@ -6768,11 +7968,15 @@ function M.reposition_pos_terms(state, world, pid, p, cat, counts, targets,
   local surplus   = math.max(0, (counts[cat] or 0) - (targets[cat] or 0))
   local surp_disc = surplus * (C.PILL_REPOSITION_SURPLUS_W or 100)
 
-  -- cardinal-adjacency discount: a FRIENDLY pill 1 tile N/S/E/W (redundant
-  -- clustering worth thinning). Cardinal only — diagonals don't count.
+  -- adjacency discount: a FRIENDLY pill 1 tile N/S/E/W (redundant
+  -- clustering worth thinning). C.REPOSITION_UNIQUE_COVER also counts the 4
+  -- diagonals (g016 bot0 t=18050: pills 2 and 12 one tile apart diagonally
+  -- got no discount). Off: cardinal only.
+  local uniq = C.REPOSITION_UNIQUE_COVER == true
   local card = 0
   if world.pill_at then
-    local COFF = { -256, 256, -1, 1 }   -- N, S, W, E in my*256+mx keyspace
+    local COFF = uniq and { -256, 256, -1, 1, -257, -255, 255, 257 }
+                 or { -256, 256, -1, 1 }   -- N, S, W, E (+ NW, NE, SW, SE) in my*256+mx keyspace
     for _, off in ipairs(COFF) do
       local entries = world.pill_at[p.my * 256 + p.mx + off]
       if entries then
@@ -6788,7 +7992,12 @@ function M.reposition_pos_terms(state, world, pid, p, cat, counts, targets,
 
   -- base-protection penalty: friendly bases the pill covers (x W). A pill
   -- guarding bases has a real job — more bases = more penalty to move it.
-  local bases_cov = count_friendly_bases_near(world, p.mx, p.my, C.PILL_FIRE_RANGE)
+  -- C.REPOSITION_UNIQUE_COVER: only bases NO other live friendly/allied pill
+  -- covers count (g016 bot0 t=18050: pill 13 alone guarded 4 bases; pills 2
+  -- and 12 both guarded base 10, so neither one's guard is unique).
+  local bases_all = count_friendly_bases_near(world, p.mx, p.my, C.PILL_FIRE_RANGE)
+  local bases_cov = bases_all
+  if uniq then bases_cov = M.repo_unique_bases(state, world, pid, p) end
   local base_pen  = bases_cov * (C.PILL_REPOSITION_BASE_PROTECT_W or 80)
 
   -- enemy-activity penalty (decaying): stamped per-tick by reposition_vote
@@ -6811,7 +8020,153 @@ function M.reposition_pos_terms(state, world, pid, p, cat, counts, targets,
 
   local pos = (C.PILL_REPOSITION_BASE_COST or 500)
               + base_pen + act_pen + tank_pen - surp_disc - card_disc
-  return pos, surp_disc, card_disc, base_pen, act_pen, tank_pen
+  return pos, surp_disc, card_disc, base_pen, act_pen, tank_pen, bases_cov, bases_all, card
+end
+
+-- C.REPOSITION_UNIQUE_COVER: per friendly base, the live friendly/allied
+-- pills (not carried) within PILL_FIRE_RANGE (U.mdist, as
+-- count_friendly_bases_near). Built once per tick and world, so a scan of N
+-- pills costs bases x pills once, not per pill.
+function M.repo_base_cover(state, world)
+  local t = state and (state.tick or 0) or 0
+  local ca = state and state._repo_bcov
+  if ca and ca.tick == t and ca.world == world then return ca.cov end
+  local R = C.PILL_FIRE_RANGE
+  local cov = {}
+  for bid, b in pairs(world.bases or {}) do
+    if b.owner == "friendly" and b.mx and b.my then
+      local list = {}
+      for qid, q in pairs(world.pills or {}) do
+        if (q.owner == "friendly" or q.owner == "allied") and (q.health or 0) > 0
+           and not q.in_tank and not q.carrier and q.mx and q.my
+           and U.mdist(q.mx, q.my, b.mx, b.my) <= R then
+          list[#list + 1] = qid
+        end
+      end
+      cov[bid] = list
+    end
+  end
+  if state then state._repo_bcov = { tick = t, world = world, cov = cov } end
+  return cov
+end
+
+-- C.REPOSITION_FRONT_ISOLATED (Andrew, Dec 10 2026): may front pill p be
+-- the reposition pick? "ok" when all hold, else the first failed test:
+--   not_isolated  another live friendly/allied pill within PILL_FIRE_RANGE
+--   covers_base   a friendly base within PILL_FIRE_RANGE
+--   enemy_pill    a live hostile pill within
+--                 PILL_REPOSITION_ENEMY_ACTIVITY_PILL_RANGE (the
+--                 reposition_vote activity-stamp test)
+--   enemy_near    an enemy tank within tank_radius (tank_pen > 0) or the
+--                 enemy-activity stamp not decayed (act_pen > 0)
+-- Ranges use U.mdist as count_friendly_bases_near; enemy_pill uses
+-- straight-line distance as the stamp does.
+function M.repo_front_iso_why(world, pid, p, act_pen, tank_pen)
+  local R = C.PILL_FIRE_RANGE
+  for qid, q in pairs(world.pills or {}) do
+    if qid ~= pid and (q.owner == "friendly" or q.owner == "allied")
+       and (q.health or 0) > 0 and not q.in_tank and not q.carrier and q.mx and q.my
+       and U.mdist(p.mx, p.my, q.mx, q.my) <= R then
+      return "not_isolated"
+    end
+  end
+  if count_friendly_bases_near(world, p.mx, p.my, R) > 0 then return "covers_base" end
+  local PR = C.PILL_REPOSITION_ENEMY_ACTIVITY_PILL_RANGE or 10
+  for _, q in pairs(world.pills or {}) do
+    if q.owner == "hostile" and (q.health or 0) > 0 and q.mx and q.my
+       and U.edist(p.mx, p.my, q.mx, q.my) <= PR then
+      return "enemy_pill"
+    end
+  end
+  if (tank_pen or 0) > 0 or (act_pen or 0) > 0 then return "enemy_near" end
+  return "ok"
+end
+
+-- The friendly bases within PILL_FIRE_RANGE of pill p that no other covering
+-- pill (M.repo_base_cover) guards.
+function M.repo_unique_bases(state, world, pid, p)
+  local cov = M.repo_base_cover(state, world)
+  local R = C.PILL_FIRE_RANGE
+  local n = 0
+  for bid, list in pairs(cov) do
+    local b = world.bases[bid]
+    if b and U.mdist(p.mx, p.my, b.mx, b.my) <= R then
+      local other = false
+      for _, qid in ipairs(list) do
+        if qid ~= pid then other = true; break end
+      end
+      if not other then n = n + 1 end
+    end
+  end
+  return n
+end
+
+-- C.REPOSITION_HANDOFF_ON_DEFEND (bug fix, Andrew, 2026-12-06; debug session
+-- 20261205_233341_2_shakedown_oil bot1 t=33447). Module fields, not locals:
+-- the main chunk is at the 200-local limit.
+-- M.repo_pill_cand: this replan's candidate row for pill pid (its .travel
+-- and .score were set by the read path of eval_reposition_pill), or nil.
+function M.repo_pill_cand(state, pid)
+  local sc = state._repo_score
+  for _, c in ipairs((sc and sc.cands) or {}) do
+    if c.pid == pid then return c end
+  end
+  return nil
+end
+
+-- M.repo_pill_travel: the bid's travel term (Dijkstra tank -> pill x
+-- PILL_REPOSITION_DISTANCE_W) for pill pid, so the LOCK row pays its trip.
+function M.repo_pill_travel(state, pid, pill, boat)
+  local c = M.repo_pill_cand(state, pid)
+  if c and c.travel then return c.travel end
+  local tv = travel_cost_to_pill(pill.mx, pill.my, boat)
+  return (tv == math.huge) and 1e7 or (tv * (C.PILL_REPOSITION_DISTANCE_W or 1.0))
+end
+
+-- M.repo_yield_defend: the approved / locked reposition of pill pid while a
+-- defend alarm is ON for ANOTHER friendly pill this replan
+-- (state._alarm_sup, written by eval_defend_pill_alarm in the same
+-- finalize, FINALIZE_POOLS 2 before 10). carrying = the move is past the
+-- shoot: the pill dead (pickup pending), in a tank or carried, or the pair's
+-- pill 2 with pill 1 in our tank (REPOSITION_DOUBLE p2) -> nil, unchanged.
+-- Returns the action:
+--   "handoff" an ally took / is asked to take the approval (reposition_vote
+--             handoff_offer); our row is out of the pool;
+--   "unlock"  no ally, we are in reposition_shoot: the row costs the honest
+--             bid (position + travel), no influence mult;
+--   "exclude" no ally, not shooting yet: the row is out of the pool and the
+--             approval is kept for after the alarm.
+-- state._repo_yield feeds goal_selection (M.repo_yield_row).
+function M.repo_yield_defend(state, world, info, pid, pill, carrying)
+  if carrying or not pill or pill.in_tank or pill.carrier or pill._synth_carry
+     or (pill.health or 0) <= 0 then
+    return nil
+  end
+  local sup = state._alarm_sup
+  if not (sup and sup.tick == (state.tick or 0)) then return nil end
+  local d = nil
+  for _, e in ipairs(sup.list) do
+    if not e.latched and e.id ~= pid and (not d or (e.cost or 0) < (d.cost or 0)) then d = e end
+  end
+  if not d then return nil end
+  local g = state.goal
+  local shooting = g and g.kind == "capture_pill" and g.reposition and g.target_id == pid
+                   and g.substate == "reposition_shoot"
+  local to = require("reposition_vote").handoff_offer(state, world, info, pid, pill, d.id)
+  local act = to and "handoff" or (shooting and "unlock" or "exclude")
+  state._repo_yield = { tick = sup.tick, pid = pid, dpid = d.id, act = act }
+  return act
+end
+
+-- M.repo_yield_row: goal_selection's question for a defend_pill alarm row.
+-- True when this replan's reposition pool yielded to the alarm and our
+-- current goal is that reposition: the row pays no switch / commitment
+-- (they come from the reposition we are leaving).
+function M.repo_yield_row(state)
+  if not C.REPOSITION_HANDOFF_ON_DEFEND then return false end
+  local y, sup, g = state._repo_yield, state._alarm_sup, state.goal
+  return (y and sup and y.tick == sup.tick and g and g.kind == "capture_pill"
+          and g.reposition and g.target_id == y.pid) and true or false
 end
 
 -- score_only=true (called via M.rescan_reposition from init.lua's quiet-tick
@@ -6949,14 +8304,32 @@ local function eval_reposition_pill(state, world, info, tmx, tmy, boat, ammo, sc
                                 or ally_repos["t:" .. p.mx .. "," .. p.my]))
 
       -- Position score and its terms (M.reposition_pos_terms, above).
-      local pos, surp_disc, card_disc, base_pen, act_pen, tank_pen =
+      local pos, surp_disc, card_disc, base_pen, act_pen, tank_pen, nb_cov, nb_all, n_adj =
         M.reposition_pos_terms(state, world, pid, p, cat, counts, targets,
                                enemy_tanks, tank_radius, enemy_act)
 
+      -- C.REPOSITION_FRONT_ISOLATED: an isolated, idle front pill is
+      -- eligible too (M.repo_front_iso_why). No back-surplus gate on it.
+      local front_iso = false
+      if not eligible and C.REPOSITION_FRONT_ISOLATED == true and cat == "front"
+         and not _fresh
+         and not (ally_repos and (ally_repos[pid] or ally_repos["t:" .. p.mx .. "," .. p.my])) then
+        local why = (PP.role_of(p, state.tick, true) == "front")
+                    and M.repo_front_iso_why(world, pid, p, act_pen, tank_pen) or "not_front"
+        front_iso = (why == "ok")
+        eligible = front_iso
+        local fl = state._repo_front_log or {}
+        state._repo_front_log = fl
+        if fl[pid] ~= why then   -- throttle: log only when the verdict changes
+          fl[pid] = why
+        end
+      end
+
       cands[#cands + 1] = { pid = pid, mx = p.mx, my = p.my, pos = pos,
-                            cat = cat, eligible = eligible,
+                            cat = cat, eligible = eligible, front_iso = front_iso,
                             surp = surp_disc, card = card_disc, base = base_pen,
-                            act = act_pen, tank = tank_pen }
+                            act = act_pen, tank = tank_pen,
+                            nb_cov = nb_cov, nb_all = nb_all, n_adj = n_adj }
     end
   end
 
@@ -6976,6 +8349,12 @@ local function eval_reposition_pill(state, world, info, tmx, tmy, boat, ammo, sc
   local sc = state._repo_score
   local counts, targets = sc.counts, sc.targets
   local back_surplus = sc.back_surplus
+  -- C.REPOSITION_REQUIRE_BACK_SURPLUS: the R1 rule above, enforced. No back
+  -- pill is the pick while the back line is at/under target; the row shows
+  -- "no_back_surplus". A committed move (lock / pair / handoff / dead pickup,
+  -- below) still forces its pill.
+  local surplus_block = C.REPOSITION_REQUIRE_BACK_SURPLUS == true and (back_surplus or 0) <= 0
+  state._repo_surplus_block = surplus_block   -- reposition_vote.draw: no gold BID on a blocked back pill
   local now_tick = state.tick or 0
   local DIST_W = C.PILL_REPOSITION_DISTANCE_W or 1.0
 
@@ -6993,7 +8372,7 @@ local function eval_reposition_pill(state, world, info, tmx, tmy, boat, ammo, sc
     -- starves it (dt_demo d1 beside_sw, Nov 24: our take's blocker came back
     -- each tick from t=16 to t=103, BLOCKER_YIELD 86 times, and our own
     -- reposition shells took it from 9 to 5 hp). Check the marks here too.
-    if c.eligible and lp and (lp.health or 0) > 0
+    if c.eligible and not (surplus_block and not c.front_iso) and lp and (lp.health or 0) > 0
        and not lp._in_use and not lp._take_pend
        and (not best_total or c.score < best_total) then
       best_total = c.score; best_pid = c.pid; best_pill = lp; best_cand = c
@@ -7011,6 +8390,7 @@ local function eval_reposition_pill(state, world, info, tmx, tmy, boat, ammo, sc
     local cand = state._repo_candidate or {}
     cand.pid = best_pid; cand.mx = best_pill.mx; cand.my = best_pill.my
     cand.score = best_total or 0; cand.tick = now_tick
+    cand.front_iso = (best_cand and best_cand.front_iso) or nil   -- C.REPOSITION_FRONT_ISOLATED: no pair
     state._repo_candidate = cand   -- can_carry refreshed each tick by reposition_vote
   else
     state._repo_candidate = nil
@@ -7042,6 +8422,48 @@ local function eval_reposition_pill(state, world, info, tmx, tmy, boat, ammo, sc
     state._reposition_lock_tick = nil
   end
 
+  -- C.REPOSITION_DOUBLE (Andrew, 2026-12-05; reposition_vote.lua): a passed
+  -- pair. Phase "p2" (approval moved to pill 2, pill 1 in our tank): pill 2
+  -- is the reposition pill, as the lock forces a committed one, and the
+  -- per-bot cooldown and the 15-shell start floor do not hold it (shells
+  -- for pill 2's health do). Phases "pickup" / "refuel": no reposition bid
+  -- wins ("double_wait"); pill 1's pickup and the refuel step run.
+  local dbl = C.REPOSITION_DOUBLE == true and state._repo_dbl or nil
+  local dbl_p2 = dbl ~= nil and dbl.phase == "p2" and state._repo_approved_pid == dbl.p2
+  local dbl_wait = dbl ~= nil and (dbl.phase == "pickup" or dbl.phase == "refuel")
+  if dbl_p2 and not repos_locked then
+    local lp = world.pills[dbl.p2]
+    if lp and lp.owner == "friendly" and (lp.health or 0) > 0 and not lp.in_tank then
+      best_pill, best_pid = lp, dbl.p2
+    else
+      dbl_p2 = false   -- pill 2 lost: reposition_vote's dbl_tick ends the pair
+    end
+  end
+  -- C.REPOSITION_HANDOFF_ON_DEFEND: an approval an ally handed us
+  -- (reposition_vote handoff_rx) names its pill, as the lock forces a
+  -- committed one; our own best candidate may be another pill.
+  if C.REPOSITION_HANDOFF_ON_DEFEND and not repos_locked and not dbl_p2
+     and state._repo_handoff_in ~= nil and state._repo_handoff_in == state._repo_approved_pid then
+    local lp = world.pills[state._repo_handoff_in]
+    if lp and lp.owner == "friendly" and (lp.health or 0) > 0 and not lp.in_tank then
+      best_pill, best_pid = lp, state._repo_handoff_in
+    end
+  end
+
+  -- C.REPOS_DEAD_PILL_PICKUP (bug fix, Andrew, 2026-12-05; session
+  -- 20261205_213607_3_shakedown_bcb bot1 t=52618): the approved pill is dead
+  -- on the ground, or our in-flight shells will kill it at 0 shells. It is
+  -- the reposition pill and the shell gates (cooldown, low_ammo,
+  -- low_shells_refuel) do not hold it: the pickup needs no shells.
+  local repos_pickup = false
+  if C.REPOS_DEAD_PILL_PICKUP then
+    local dp_pid, dp_pill = require("reposition_vote").dead_pickup(state, world, info)
+    if dp_pid then
+      repos_pickup = true
+      best_pill, best_pid = dp_pill, dp_pid
+    end
+  end
+
   local approved  = (state._repo_approved_pid ~= nil) and (best_pid ~= nil)
                     and (state._repo_approved_pid == best_pid)
   local my_voting = state._repo_my_vote and best_pid and state._repo_my_vote.pid == best_pid
@@ -7056,17 +8478,22 @@ local function eval_reposition_pill(state, world, info, tmx, tmy, boat, ammo, sc
      and state.goal.target_id then
     local tp = world.pills[state.goal.target_id]
     finishing_swap = (tp and tp.owner == "friendly" and (tp.health or 0) <= 0) or false
+    -- C.REPOSITION_DOUBLE: pill 1's capture goal may still stand in phase
+    -- "p2" (pill 1 already in our tank); that swap is finished.
+    if dbl_p2 and state.goal.target_id == dbl.p1 then finishing_swap = false end
   end
 
   -- Reject reasons (the explicit one is "no friendly pills at all").
   local reject = nil
   if finishing_swap then
     reject = "finishing_swap"   -- killed our pill; let the pickup/place complete
+  elseif dbl_wait then
+    reject = "double_wait"      -- C.REPOSITION_DOUBLE: pill 1 pickup / refuel step
   elseif not best_pill then
     -- Distinguish "back line is at/under target" (the common, healthy case)
     -- from genuinely having no friendly pills, so the pool viz reads clearly.
     reject = (back_surplus <= 0) and "no_back_surplus" or "no_team_pills"
-  elseif not repos_locked and state._reposition_cooldown_tick
+  elseif not repos_locked and not dbl_p2 and not repos_pickup and state._reposition_cooldown_tick
          and ((state.tick or 0) - state._reposition_cooldown_tick)
              < (C.PILL_REPOSITION_COOLDOWN_TICKS or 0) then
     -- Per-bot rate limit: we just finished (or bailed on) a reposition. Hold off
@@ -7075,13 +8502,24 @@ local function eval_reposition_pill(state, world, info, tmx, tmy, boat, ammo, sc
     -- is exempt above — repos_locked — so an in-progress swap still completes.)
     reject = "cooldown"
   elseif (info.shells or 0) < (C.PILL_REPOSITION_MIN_SHELLS or 15)
-         and not (repos_locked and (info.shells or 0) > 0) then
+         and not (repos_locked and (info.shells or 0) > 0)
+         and not (dbl_p2 and (info.shells or 0) >= (best_pill.health or 0))
+         and not repos_pickup then
     -- Repositioning means shooting our own pill down to 0 to pick it up, then
     -- replacing it — pointless to START if we can't afford to kill it. But once
     -- we've COMMITTED (it's the current reposition goal, repos_locked), see it
     -- through unless ammo is truly 0 — bailing on low_ammo mid-reposition leaves
     -- our pill half-dead and the swap unfinished.
     reject = "low_ammo"
+  elseif C.REPOS_NO_INTERRUPT_REFUEL and not repos_locked and not repos_pickup and state.goal
+         and (state.goal.kind == "refuel_at_base" or state.goal.kind == "flee_to_base")
+         and (info.shells or 0) < (best_pill.health or 0) + (C.SHELL_RESERVE or 0) then
+    -- C.REPOS_NO_INTERRUPT_REFUEL (bug fix, Andrew, 2026-12-05; debug session
+    -- 20261205_145101_2_shakedown_bcb bot1 t=44197: a reposition bid of 1 beat
+    -- the refuel and the tank left the base short of shells). While we refuel,
+    -- a reposition bid does not win unless our shells cover the pill's health
+    -- + SHELL_RESERVE (the reserve GET_PILL_BLOCKERS uses).
+    reject = "low_shells_refuel"
   elseif (info.carried_pills or 0) >= 2 then
     -- One carried pill (the PLACE_HOLD_UTIL utility reserve) doesn't block a
     -- reposition — see can_carry_now in reposition_vote.lua. Two+ = hands full.
@@ -7104,6 +8542,19 @@ local function eval_reposition_pill(state, world, info, tmx, tmy, boat, ammo, sc
        and (now_tick - state._repo_last_seen_tick) < (C.REPOSITION_VOTE_RECENT_MEMORY_TICKS or 1500) then
       reject = "recent_move"
     end
+  end
+
+  -- C.REPOSITION_HANDOFF_ON_DEFEND (bug fix, Andrew, 2026-12-06; debug
+  -- session 20261205_233341_2_shakedown_oil bot1 t=33447): an approved /
+  -- locked move not yet carried, and a defend alarm ON for another friendly
+  -- pill this replan. "handoff" / "exclude": the row is out of the pool;
+  -- "unlock" (in reposition_shoot): the honest bid cost below.
+  local ho_act = nil
+  if not reject and C.REPOSITION_HANDOFF_ON_DEFEND and (repos_locked or approved) then
+    ho_act = M.repo_yield_defend(state, world, info, best_pid, best_pill,
+                                 dbl_p2 or repos_pickup)
+    if ho_act == "unlock" and not M.repo_pill_cand(state, best_pid) then ho_act = "exclude" end
+    if ho_act == "handoff" or ho_act == "exclude" then reject = "defend_" .. ho_act end
   end
 
   if reject then
@@ -7129,14 +8580,23 @@ local function eval_reposition_pill(state, world, info, tmx, tmy, boat, ammo, sc
   --   * otherwise (a BID)      → the HONEST total (position + travel). It
   --     competes in the pool on merit; only if it WINS does reposition_vote open
   --     a team vote. The destructive shoot is separately gated on approval.
+  -- C.REPOSITION_HANDOFF_ON_DEFEND: the LOCK cost + the bid's travel term to
+  -- the locked pill (the holder pays its trip, as a BID does); "unlock" =
+  -- that pill's honest bid total. Knob off: the flat LOCK cost.
   local cost
-  if repos_locked or approved then
+  if ho_act == "unlock" then
+    cost = math.max(1, M.repo_pill_cand(state, best_pid).score or 0)
+  elseif repos_locked or approved then
     cost = C.PILL_REPOSITION_LOCK_COST or 30
+    if C.REPOSITION_HANDOFF_ON_DEFEND then
+      cost = cost + M.repo_pill_travel(state, best_pid, best_pill, boat)
+    end
   else
     cost = math.max(1, best_total)
   end
 
-  local bc = best_cand or {}
+  local bc = (C.REPOSITION_HANDOFF_ON_DEFEND and (repos_locked or approved)
+              and M.repo_pill_cand(state, best_pid)) or best_cand or {}
   return {
     cost = cost,
     -- Reposition = capture_pill on our OWN pill: drive up to it, the reposition
@@ -7146,14 +8606,17 @@ local function eval_reposition_pill(state, world, info, tmx, tmy, boat, ammo, sc
     goal = { kind = "capture_pill", mx = best_pill.mx, my = best_pill.my,
              wx = U.m2w(best_pill.mx), wy = U.m2w(best_pill.my),
              target_id = best_pid, reposition = true,
-             awaiting_vote = not (repos_locked or approved) },
+             awaiting_vote = not (repos_locked or approved),
+             -- goal_selection skips the influence mult on an "unlock" row.
+             _repo_yield_unlock = (ho_act == "unlock") or nil },
     desc = BRAIN_POOL_VIZ and string.format(
-           "%s{%.0f} reposition pill#%d@(%d,%d) cat=%s | base%.0f -surp%.0f -card%.0f +basep%.0f +act%.0f +tank%.0f +trav%.0f"..
-           "||list EVERY friendly pill, only BACK eligible; lower=more worth moving. if this BID wins the pool a team vote opens; the shoot is gated on approval. surp comes from balance back %d/%d front %d/%d aggro %d/%d util %d/%d @ %s",
-           (repos_locked and "LOCK" or (approved and "APPROVED" or "BID")),
+           "%s{%.0f} reposition pill#%d@(%d,%d) cat=%s | base%.0f -surp%.0f -card%.0f +basep%.0f(bases %s/%s) +act%.0f +tank%.0f +trav%.0f adj=%s"..
+           "||list EVERY friendly pill, only BACK eligible (+ isolated FRONT: REPOSITION_FRONT_ISOLATED); lower=more worth moving. if this BID wins the pool a team vote opens; the shoot is gated on approval. surp comes from balance back %d/%d front %d/%d aggro %d/%d util %d/%d @ %s",
+           (ho_act == "unlock" and "YIELD" or (repos_locked and "LOCK" or (approved and "APPROVED" or "BID"))),
            cost, best_pid, best_pill.mx, best_pill.my, tostring(bc.cat),
            C.PILL_REPOSITION_BASE_COST or 500, -(bc.surp or 0), -(bc.card or 0),
-           (bc.base or 0), (bc.act or 0), (bc.tank or 0), (bc.travel or 0),
+           (bc.base or 0), tostring(bc.nb_cov or "-"), tostring(bc.nb_all or "-"),
+           (bc.act or 0), (bc.tank or 0), (bc.travel or 0), tostring(bc.n_adj or "-"),
            counts.back, targets.back, counts.front, targets.front, counts.aggro, targets.aggro,
            counts.utility or 0, targets.utility or 0, PP.targets_label()) or "",
   }
@@ -7313,7 +8776,9 @@ local function pick_wait_spot(state, info, tmx, tmy)
   end
   local b = state.builder
   local critical = (info.armour or 40) <= (C.ARMOUR_LOW or 15) and under_fire
-  if not critical and b and b.lgm_nearby
+  -- WAIT_LGM_NO_IMMINENT_HOLD (Dec 8 2026, g06 case): on, the hold below is
+  -- skipped and the danger-aware spot pick runs even with the man close.
+  if not C.WAIT_LGM_NO_IMMINENT_HOLD and not critical and b and b.lgm_nearby
      and (b.lgm_arrival_ticks or 1e9) <= (C.WAIT_LGM_HOLD_ARRIVAL_TICKS or 150) then
     return tmx, tmy, "lgm_imminent"
   end
@@ -7371,12 +8836,112 @@ local function pick_wait_spot(state, info, tmx, tmy)
   return tmx, tmy, "no_alternative"
 end
 
+-- WAIT_LGM_DANGER_PENALTY (Andrew Dec 8 2026, g06 case): extra wait_for_lgm
+-- cost for the pills that have the TANK's current position in range. Uses
+-- world.pills (the brain's own pill list and its own anger estimate, p.anger
+-- 0..1) and the engine's fire test (utilIsItemInRange: pill tile centre to
+-- tank world position <= PILL_FIRE_RANGE tiles). Hostile and neutral pills
+-- both fire. Per pill, d = that distance in tiles:
+--   dist_term  = linear from WAIT_LGM_PILL_PEN_NEAR at d <= 1
+--                down to WAIT_LGM_PILL_PEN_EDGE at d = PILL_FIRE_RANGE
+--   anger_mult = 1 + (WAIT_LGM_PILL_ANGER_MAX_MULT - 1) * anger
+--   term       = dist_term * anger_mult
+-- Returns total, list ({id, dist, anger, term}) or nil when no pill has the
+-- tank in range. The list is also built when only WAIT_LGM_WSIM_KILL_REJECT
+-- is on (it gates that sim); total is 0 unless WAIT_LGM_DANGER_PENALTY is on.
+function M.wait_lgm_pill_penalty(world, info)
+  if not (C.WAIT_LGM_DANGER_PENALTY or C.WAIT_LGM_WSIM_KILL_REJECT) then return 0, nil end
+  local pills = world and world.pills
+  if not pills or not info or not info.tankx then return 0, nil end
+  local range = C.PILL_FIRE_RANGE or 8
+  local rng2 = (range * 256) * (range * 256)
+  local near = C.WAIT_LGM_PILL_PEN_NEAR or 0
+  local edge = C.WAIT_LGM_PILL_PEN_EDGE or 0
+  local mmax = C.WAIT_LGM_PILL_ANGER_MAX_MULT or 1
+  local total, list = 0, nil
+  for id, p in pairs(pills) do
+    if (p.owner == "hostile" or p.owner == "neutral")
+       and (p.health or 0) > 0
+       and not p.in_tank and not p.carrier and not p._synth_carry then
+      local dx = p.mx * 256 + 128 - info.tankx
+      local dy = p.my * 256 + 128 - info.tanky
+      local dd = dx * dx + dy * dy
+      if dd <= rng2 then
+        local d = math.sqrt(dd) / 256
+        local f = (range > 1) and (d - 1) / (range - 1) or 1
+        if f < 0 then f = 0 elseif f > 1 then f = 1 end
+        local dist_term = near + (edge - near) * f
+        local a = p.anger or 0
+        if a < 0 then a = 0 elseif a > 1 then a = 1 end
+        local mult = 1 + (mmax - 1) * a
+        local term = dist_term * mult
+        total = total + term
+        list = list or {}
+        list[#list + 1] = { id = id, dist = d, dist_term = dist_term,
+                            anger = a, mult = mult, term = term }
+      end
+    end
+  end
+  if list then
+    table.sort(list, function(x, y) return (tonumber(x.id) or 0) < (tonumber(y.id) or 0) end)
+  end
+  if not C.WAIT_LGM_DANGER_PENALTY then total = 0 end
+  return total, list
+end
+
+-- WAIT_LGM_WSIM_KILL_REJECT (Andrew Dec 8 2026, g06 case): run the wsim dwell
+-- model for the wait -- drive to the wait spot (straight line; usually the
+-- tank's own tile) and stand there for the builder's remaining arrival ticks,
+-- clamped WSIM_DWELL_MIN_TICKS..WSIM_DWELL_MAX_TICKS (WSIM_DWELL_MAX_TICKS
+-- when the arrival is not known). A predicted death rejects the candidate
+-- (+99999), under the same rules as the attack goals: WSIM_ENABLED,
+-- WSIM_OPENING_ENABLED, WSIM_KILL_REJECT, WSIM_KILL_REJECT_OPENING, the
+-- stuck-desperate skip and the capacity tier's wsim=false. CPU: the caller
+-- runs it only when a hostile/neutral pill has the tank in range.
+-- Returns reject_add, desc.
+function M.wait_lgm_wsim_check(state, world, info, tmx, tmy, wmx, wmy)
+  if not C.WSIM_ENABLED then return 0, " wsim:off" end
+  local in_opening = (state.phase == "opening")
+  if in_opening and C.WSIM_OPENING_ENABLED == false then return 0, " wsim:off(opening)" end
+  if state._capacity and state._capacity.wsim == false then return 0, " wsim:off(capacity)" end
+  if not C.WSIM_KILL_REJECT then return 0, " wsim:off(no_reject)" end
+  if in_opening and not C.WSIM_KILL_REJECT_OPENING then return 0, " wsim:off(opening)" end
+  if state._stuck_desperate then return 0, " wsim:off(desperate)" end
+  local b = state.builder
+  local arr = (b and b.lgm_nearby and b.lgm_arrival_ticks) or nil
+  local dwell = arr or C.WSIM_DWELL_MAX_TICKS
+  if dwell < C.WSIM_DWELL_MIN_TICKS then dwell = C.WSIM_DWELL_MIN_TICKS end
+  if dwell > C.WSIM_DWELL_MAX_TICKS then dwell = C.WSIM_DWELL_MAX_TICKS end
+  local path
+  local dx, dy = wmx - tmx, wmy - tmy
+  local steps = math.max(math.abs(dx), math.abs(dy))
+  if steps == 0 then
+    path = { tmx, tmy }
+  else
+    path = {}
+    for i = 1, steps do
+      local t = i / steps
+      path[2*i-1] = math.floor(tmx + dx * t + 0.5)
+      path[2*i]   = math.floor(tmy + dy * t + 0.5)
+    end
+  end
+  wsim.snapshot(world, info, path, nil)
+  wsim.set_dwell(dwell)
+  local r = wsim.run(C.WSIM_PLACE_MAX_TICKS or 1000)
+  local d = string.format(" wsim:%ddmg arm=%d->%d dwell:%dt%s/%ddmg%s%s",
+    r.damage or 0, info.armour or 0, r.armour or 0, dwell,
+    arr and "" or "(arr?)", r.dwell_damage or 0,
+    r.truncated and " TRUNC" or "", r.killed and " KILL+99999" or " ok")
+  if r.killed then return 99999, d end
+  return 0, d
+end
+
 -- Inject a low-cost wait_for_lgm candidate so the bot prefers to wait
 -- when the LGM is out (e.g. farming) and we'd otherwise wander off.
 -- Skipped during goals that ARE actively driving the LGM to do
 -- something (build_walls, ws_*, pill_place, repair_pill, capture_pill,
 -- rescue_lgm) so we don't preempt a real LGM-using mission.
-local function eval_wait_for_lgm(state, info)
+local function eval_wait_for_lgm(state, info, world)
   -- Carrying a pillbox forces this candidate ON (even with the master toggle off)
   -- and at a higher priority below — a tank holding a pill should wait for its LGM
   -- to return so it can build quickly, not wander off.
@@ -7436,13 +9001,39 @@ local function eval_wait_for_lgm(state, info)
   -- own tile, but a safe tile toward/away from the LGM when parked ground
   -- is under fire. Steering drives to goal.mx/my then stands still.
   local wmx, wmy, wreason = pick_wait_spot(state, info, tmx, tmy)
+  -- Pill danger at the tank's own position (wait_lgm_pill_penalty above).
+  local base_cost = cost
+  local pen, pen_list = M.wait_lgm_pill_penalty(world, info)
+  cost = cost + pen
+  local wsim_add, wsim_desc = 0, ""
+  if C.WAIT_LGM_WSIM_KILL_REJECT then
+    if pen_list then
+      wsim_add, wsim_desc = M.wait_lgm_wsim_check(state, world, info, tmx, tmy, wmx, wmy)
+      cost = cost + wsim_add
+    else
+      wsim_desc = " wsim:skip(no pill in range)"
+    end
+  end
+  local pen_desc = ""
+  if BRAIN_POOL_VIZ and C.WAIT_LGM_DANGER_PENALTY then
+    local parts = {}
+    for i, e in ipairs(pen_list or {}) do
+      parts[i] = string.format("#%s d=%.2f dist=%.0f a=%.2f x%.2f +%.0f",
+                               tostring(e.id), e.dist, e.dist_term, e.anger, e.mult, e.term)
+    end
+    pen_desc = string.format(" = base %d + pillpen %.0f [%s] (dist %d@1..%d@%d tiles, x1..x%g anger)",
+                             base_cost, pen, table.concat(parts, ", "),
+                             C.WAIT_LGM_PILL_PEN_NEAR or 0, C.WAIT_LGM_PILL_PEN_EDGE or 0,
+                             C.PILL_FIRE_RANGE or 8, C.WAIT_LGM_PILL_ANGER_MAX_MULT or 1)
+  end
   return {
     cost = cost,
     goal = { kind = "wait_for_lgm", mx = wmx, my = wmy,
              wx = U.m2w(wmx), wy = U.m2w(wmy) },
-    desc = BRAIN_POOL_VIZ and string.format("wait_for_lgm@(%d,%d) lgm=(%d,%d) cost=%d spot=%s%s",
+    desc = BRAIN_POOL_VIZ and string.format("wait_for_lgm@(%d,%d) lgm=(%d,%d) cost=%.0f%s%s spot=%s%s",
                          wmx, wmy,
-                         bit.rshift((info.man_x or 0), 8), bit.rshift((info.man_y or 0), 8), cost, wreason,
+                         bit.rshift((info.man_x or 0), 8), bit.rshift((info.man_y or 0), 8), cost, pen_desc,
+                         wsim_desc, wreason,
                          (wmx ~= tmx or wmy ~= tmy) and string.format(" (tank@%d,%d)", tmx, tmy) or "") or "",
     cands = {
       { id = 0, mx = wmx, my = wmy, cost = cost,
@@ -7613,7 +9204,7 @@ end
 -- to builder) with 1 pill aboard, HAUL_KEEP_LGM_KILL_TILES_MANY with more.
 -- Clear = kill_lgm's own LOS test (pathfinder.wall_hp_between == 0).
 -- Returns the builder entry and its distance in squares, or nil.
-local function haul_lgm_kill_target(state, info, carry)
+local function haul_lgm_kill_target(state, info, carry, world)
   local row = state.pool_cache and state.pool_cache[13]
   local lgm = row and row.goal and row.goal._lgm_track
   if not (lgm and lgm.wx and lgm.wy and info.tankx and info.tanky) then return nil end
@@ -7623,6 +9214,11 @@ local function haul_lgm_kill_target(state, info, carry)
   if not n or d > n then return nil end
   if PF.wall_hp_between(bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8),
                         lgm.mx, lgm.my) ~= 0 then
+    return nil
+  end
+  -- C.KILL_LGM_LOS_BASES: a base that stops our shell blocks the line too.
+  if C.KILL_LGM_LOS_BASES and require("kill_lgm").line_base_blocked(world,
+       bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8), lgm.mx, lgm.my) then
     return nil
   end
   return lgm, d
@@ -7642,7 +9238,8 @@ M.HAUL_SPLIT_EARLIER_SUBS = {
 -- Is attack_pill goal g in an "earlier" step? blitz_wait is earlier only
 -- before the blitz GO and with no shield of its own: commit_fire latches
 -- goal._blitz_committed (and goal._blitz_go on a charge / 2+ tank GO), and
--- goal._blitz_shielded marks a commander holding behind the blocker it built.
+-- goal._blitz_shielded marks a commander holding behind the blocker it built,
+-- and goal._bbk_cover a member behind its built blocker pill (BLITZ_BLOCKER_PILL).
 -- HAUL_SPLIT_AIM_HOLD_EARLIER: aim is earlier while attack.lua's aim block
 -- holds (goal._aim_hold = "anger" | "repair", marked at goal._aim_hold_tick);
 -- a mark older than 2 ticks, or no `now`, does not count.
@@ -7652,7 +9249,7 @@ function M.haul_split_earlier(g, now)
   local sub = g.substate
   if not sub then return nil end
   if sub == "blitz_wait" then
-    if g._blitz_committed or g._blitz_go or g._blitz_shielded then return nil end
+    if g._blitz_committed or g._blitz_go or g._blitz_shielded or g._bbk_cover then return nil end
     return sub
   end
   if sub == "aim" then
@@ -7685,7 +9282,14 @@ function M.haul_shell_log(state, h, g, info, tmx, tmy)
   if not key then return end
 end
 
-local function haul_flee_eval(state, info, tmx, tmy, world)
+-- C.HAUL_AVOID_COVER (haul_avoid.lua): the no-builder rule, the goal reject
+-- passes and the flee base pick. On M, not a local: the main chunk is at the
+-- 200-local limit.
+M.HA = require("haul_avoid")
+
+-- The haul ladder without the HAUL_LOW_TREES_NO_ENGAGE trigger; on M, not a
+-- local (main chunk at the 200-local limit). Callers use haul_flee_eval.
+function M.haul_flee_core(state, info, tmx, tmy, world)
   local h = {
     level = 0,
     mode_ok = (C.CRITICAL_FLEE_ENABLED == "no_builder_and_carrying_only"),
@@ -7694,7 +9298,13 @@ local function haul_flee_eval(state, info, tmx, tmy, world)
     pill_at = 0,
   }
   local man = h.man
-  if h.carry >= 1 and (man == C.LGM_DEAD or man == C.LGM_MOVING) then
+  -- C.HAUL_STUCK_UNDER_FIRE (haul_avoid.lua M.stuck_fire): pills aboard, shot
+  -- recently, still and not firing = level 1.0 and triggered (set at the end).
+  local stuck = M.HA.stuck_fire(state, info, state.tick or 0)
+  h.stuck_fire = stuck
+  -- The no-builder level 1.0 rule lives in haul_avoid.lua (M.HA.no_builder),
+  -- shared with C.HAUL_AVOID_COVER's goal reject.
+  if M.HA.no_builder(info) or stuck then
     h.level = 1.0
   elseif h.carry >= 2 and man == C.LGM_INTANK then
     local full = (C.FLEE_HAUL_FULL_PILLS or 4)
@@ -7791,7 +9401,7 @@ local function haul_flee_eval(state, info, tmx, tmy, world)
       -- (the same pt2_haul_shell_src test, no chain pills to leave out) or
       -- low armour fires the haul.
       local lgm, ld
-      if C.HAUL_KEEP_LGM_KILL then lgm, ld = haul_lgm_kill_target(state, info, h.carry) end
+      if C.HAUL_KEEP_LGM_KILL then lgm, ld = haul_lgm_kill_target(state, info, h.carry, world) end
       if lgm then
         local now = state.tick or 0
         local old_why = (h.pill_shooting and "pill_at" or "")
@@ -7855,10 +9465,137 @@ local function haul_flee_eval(state, info, tmx, tmy, world)
       end
     end
   end
+  if stuck then h.triggered = true end
   if C.HAUL_SHELL_SPLIT then M.haul_shell_log(state, h, state.goal, info, tmx, tmy) end
   return h
 end
+
+-- HAUL_LOW_TREES_NO_ENGAGE (Andrew, 2026-12-06): pill aboard, fewer trees
+-- than one pill place (PILL_PLACE_TREE_COST), and a visible enemy tank within
+-- the panic build range (OFF_BUILD_THREAT_RANGE, Euclidean squares). The
+-- panic build cannot happen, so a fight risks the pill for nothing.
+-- Returns the nearest such tank and its distance, or nil.
+function M.haul_low_trees(state, info, tmx, tmy)
+  if not C.HAUL_LOW_TREES_NO_ENGAGE then return nil end
+  if (info.carried_pills or 0) < 1 then return nil end
+  if (info.trees or 0) >= (C.PILL_PLACE_TREE_COST or 4) then return nil end
+  local ets = state.perc and state.perc.enemy_tanks
+  if not ets then return nil end
+  local r = C.OFF_BUILD_THREAT_RANGE or 8
+  local best, bd = nil, math.huge
+  for _, et in ipairs(ets) do
+    if et.mx and et.my and not attack.peace_spared(state, et.id) then
+      local d = U.edist(tmx, tmy, et.mx, et.my)
+      if d <= r and d < bd then best, bd = et, d end
+    end
+  end
+  return best, best and bd or nil
+end
+
+-- The ladder plus HAUL_LOW_TREES_NO_ENGAGE: the rule fires the haul (level
+-- at least 0.25), so take_cover bids its haul floor and the flee is injected.
+-- Edge-triggered HAUL_LOW_TREES line when the tank id changes.
+local function haul_flee_eval(state, info, tmx, tmy, world)
+  local h = M.haul_flee_core(state, info, tmx, tmy, world)
+  local et, d = M.haul_low_trees(state, info, tmx, tmy)
+  if et then
+    if h.level < 0.25 then h.level = 0.25 end
+    h.low_trees, h.low_trees_id = d, et.id
+    h.triggered = true
+  end
+  local key = et and tostring(et.id) or nil
+  if key ~= state._haul_low_trees_key then
+    state._haul_low_trees_key = key
+  end
+  return h
+end
 M.haul_flee_eval = haul_flee_eval   -- test_haul_keep_lgm_kill.lua
+
+-- C.HAUL_FLEE_HOLD_TICKS: the haul flee injection hold (goal_selection's
+-- "no_builder_and_carrying_only" branch). do_flee = the injection's own
+-- answer this tick. A real trigger that fires the flee stamps
+-- state._haul_flee_hold_until = tick + knob. While the stamp is in the
+-- future, pills are aboard (h.level > 0), not a pretend carry and not
+-- "KILL ME", the flee is injected with no trigger (a hold tick; it does not
+-- re-stamp). The stamp clears at carry 0, knob 0 or when it runs out.
+-- Only the flee injection calls this: h.triggered is not changed.
+-- Returns do_flee; state._haul_flee_hold_left = ticks left on a hold tick,
+-- else nil (the CRITICAL flee desc reads it). Edge-triggered HAUL_FLEE_HOLD
+-- line on start / hold / end. On M, not a local (main chunk at the 200-local
+-- limit).
+function M.haul_flee_hold(state, info, h, do_flee, km_exec)
+  local n = C.HAUL_FLEE_HOLD_TICKS
+  local t = state.tick or 0
+  local until_t = state._haul_flee_hold_until
+  local function note(st, left, why)
+    if st == state._haul_flee_hold_st then return end
+    state._haul_flee_hold_st = st
+  end
+  state._haul_flee_hold_left = nil
+  local why = nil
+  if not n or n == false or n <= 0 then why = "off"
+  elseif (h.level or 0) <= 0 or (info.carried_pills or 0) < 1 then why = "carry0"
+  end
+  if why then
+    if until_t then
+      state._haul_flee_hold_until = nil
+      note(nil, 0, why)
+    end
+    return do_flee
+  end
+  if do_flee and h.triggered then
+    state._haul_flee_hold_until = t + n
+    note("start", n, h.split_shell or (h.low_trees and "low_trees") or (h.stuck_fire and "stuck") or "trigger")
+    return do_flee
+  end
+  if until_t and t >= until_t then
+    state._haul_flee_hold_until = nil
+    note(nil, 0, "expired")
+    return do_flee
+  end
+  if until_t and not do_flee and not h.pretend and not km_exec then
+    local left = until_t - t
+    state._haul_flee_hold_left = left
+    note("hold", left, "no_trigger")
+    return true
+  end
+  return do_flee
+end
+
+-- HAUL_LOW_TREES_NO_ENGAGE pool pass (goal_selection, after the
+-- HAUL_AVOID_COVER pass): while M.haul_low_trees holds, every attack_tank
+-- row goes to the reject sentinel (a human's order is kept), and
+-- state._haul_lt_tick marks this tick for the hysteresis waiver
+-- (M.haul_lt_escape). Debug session 20261206_140605_1_shakedown_chew bot1
+-- t=20447: carry 1, trees 3, tank #2 at 5.3; attack_tank 61.3 (no
+-- hysteresis) beat the haul take_cover 122.7 (base 10 + switch 30 +
+-- commitment 75 + history).
+function M.low_trees_pool_pass(state, info, tmx, tmy, pool)
+  local et, d = M.haul_low_trees(state, info, tmx, tmy)
+  if not et then return end
+  state._haul_lt_tick = state.tick
+  for _, c in ipairs(pool) do
+    local g = c.goal
+    if g and g.kind == "attack_tank" and not g._ordered then
+      c.cost = C.POOL_REJECT_COST or 1e30
+      c._low_trees_reject = true
+      c.desc = (c.desc or "") .. string.format(
+        " REJECT haul_low_trees{trees %d < %d, tank#%s d=%.1f <= %d}",
+        info.trees or 0, C.PILL_PLACE_TREE_COST or 4, tostring(et.id), d,
+        C.OFF_BUILD_THREAT_RANGE or 8)
+    end
+  end
+end
+-- Is pool row goal g an escape row that enters free under the rule? The
+-- flee_to_base row, and a take_cover row that fired on its haul trigger
+-- (prefix match: _tc_trigger picks up a "_holding" suffix).
+function M.haul_lt_escape(state, g)
+  if not (g and state._haul_lt_tick ~= nil and state._haul_lt_tick == state.tick) then
+    return false
+  end
+  if g.kind == "flee_to_base" then return true end
+  return g.kind == "take_cover" and (g._tc_trigger or ""):sub(1, 4) == "haul"
+end
 
 -- Standable for a TANK: the terrain a take_cover tile is allowed to be.
 -- Mirrors the pathfinder's wall/deepsea table (brain_pathfinder.c) plus the
@@ -7970,9 +9707,293 @@ local function tc_terms_str(t)
     t.enemy or 0, t.n_enemy or 0, t.ally or 0, t.n_ally or 0, t.safety or 0)
 end
 
+-- TAKE_COVER_PATH_DANGER_W: the travel to a cover tile, split into the
+-- terrain part and the pill-danger part the path search added on the way.
+-- TAKE_COVER_PATH_DANGER off = the old single smart_cost number, pd = nil.
+-- Helpers live on M: goals.lua is at the 200 top-level local cap.
+function M.tc_travel(tmx, tmy, cx, cy, info, boat_flag)
+  if not C.TAKE_COVER_PATH_DANGER then
+    return smart_cost(KIND_NORMAL, tmx, tmy, cx, cy, boat_flag,
+                      info.shells or 32, info.trees or 0,
+                      info.mines or 0, info.armour or 40), nil
+  end
+  local tv, pd, _, path = cpf.smart_cost_split(KIND_NORMAL, tmx, tmy, cx, cy, boat_flag,
+                                      info.shells or 32, info.trees or 0,
+                                      info.mines or 0, info.armour or 40)
+  return tv, pd, path
+end
+-- The travel price in safety points:
+--   knob off: W_TRAVEL * travel
+--   knob on:  W_TRAVEL * (travel - pd) + TAKE_COVER_PATH_DANGER_W * pd
+--   TAKE_COVER_LETHAL_PATH (info given): the danger weight x full armour /
+--   armour (armour floored at 1).
+function M.tc_travel_cost(travel, pd, info)
+  local wt = C.TAKE_COVER_W_TRAVEL or 0.6
+  local wd = C.TAKE_COVER_PATH_DANGER and C.TAKE_COVER_PATH_DANGER_W
+  if not wd or not pd then return wt * travel end
+  if info and C.TAKE_COVER_LETHAL_PATH then
+    local x = require("live_physics").context(info, M._tc_lpx)
+    M._tc_lpx = x
+    local full = x.tank_full_armour or C.TANK_FULL_ARMOUR or 40
+    wd = wd * full / math.max(info.armour or full, 1)
+  end
+  return wt * (travel - pd) + wd * pd
+end
+
+-- TAKE_COVER_LETHAL_PATH: the armour the tank is expected to lose to enemy
+-- pill fire driving `path` (flat x,y list from smart_cost_split) from
+-- (tmx,tmy). Per enemy pill (hostile or neutral, alive, deployed): the
+-- drive ticks on path tiles within its range (the start tile left out;
+-- 256 / TERRAIN_SPEED per tile, x1.41 on a diagonal step), floor(ticks /
+-- its reload at its anger now) shots, each the armour one shell takes.
+-- Returns damage, worst pill id (most damage), its shots.
+function M.tc_path_damage(state, world, info, tmx, tmy, path)
+  if not path or #path < 2 then return 0 end
+  local x = require("live_physics").context(info, M._tc_lpx)
+  M._tc_lpx = x
+  local r = (x.pill_range or 2048) / 256
+  local r2 = r * r
+  local hit = x.hit_taken or 5
+  local now = state.tick or 0
+  local ts = C.TERRAIN_SPEED or {}
+  local ids = {}
+  for id, p in pairs(world.pills or {}) do
+    if (p.owner == "hostile" or p.owner == "neutral")
+       and (p.health or 0) > 0
+       and not (p.in_tank or p.carrier or p._synth_carry) then
+      ids[#ids + 1] = id
+    end
+  end
+  if #ids == 0 then return 0 end
+  table.sort(ids)
+  -- Ticks per path tile, once.
+  local tk = {}
+  local n = #path
+  for i = 1, n - 1, 2 do
+    local px, py = path[i], path[i + 1]
+    if px == tmx and py == tmy then
+      tk[i] = 0
+    else
+      local tt = bit.band(get_terrain(px, py), 0x0F)
+      local spd = (tt == C.T_BUILDING or tt == C.T_HALFBUILD) and 3 or (ts[tt] or 16)
+      if spd < 0.1 then spd = 0.1 end
+      local diag = 1.0
+      if i > 1 and px ~= path[i - 2] and py ~= path[i - 1] then diag = 1.41 end
+      tk[i] = 256 / spd * diag
+    end
+  end
+  local pi = require("pt2_start").pill_interval
+  local bump = C.PILL_ANGER_BUMP or 0.3333
+  local decay = C.PILL_ANGER_DECAY or 3000
+  local dmg, worst, worst_d, worst_s = 0, nil, -1, 0
+  for k = 1, #ids do
+    local id = ids[k]
+    local p = world.pills[id]
+    local ticks = 0
+    for i = 1, n - 1, 2 do
+      local dx, dy = path[i] - p.mx, path[i + 1] - p.my
+      if dx * dx + dy * dy <= r2 then ticks = ticks + tk[i] end
+    end
+    if ticks > 0 then
+      -- pt2_attack.anger_now: the anger proxy decayed to now.
+      local a = p.anger or 0
+      if a > 0 then
+        local dt = now - (p.anger_tick or now)
+        if dt > 0 then a = a - dt / decay end
+        if a < 0 then a = 0 end
+      else
+        a = 0
+      end
+      local shots = math.floor(ticks / pi(a, bump, x.pill_attack_ticks,
+                                           x.pill_attack_min_ticks, x.pill_angry_divisor))
+      local d = shots * hit
+      dmg = dmg + d
+      if d > worst_d then worst, worst_d, worst_s = id, d, shots end
+    end
+  end
+  return dmg, worst, worst_s
+end
+
+-- TAKE_COVER_OUT_OF_RANGE: is (mx,my) inside an enemy pill's range? Enemy =
+-- hostile or neutral, alive, deployed (the same filter as the pill threat
+-- checks above). Range = PILL_RANGE_MAP (9), euclidean, inclusive.
+-- Returns true plus the first pill id found, or false.
+function M.tc_in_pill_range(world, mx, my)
+  local r = C.PILL_RANGE_MAP or 9
+  for id, p in pairs(world.pills or {}) do
+    if (p.owner == "hostile" or p.owner == "neutral")
+       and (p.health or 0) > 0
+       and not (p.in_tank or p.carrier or p._synth_carry)
+       and U.edist(mx, my, p.mx, p.my) <= r then
+      return true, id
+    end
+  end
+  return false
+end
+
+-- DEFEND_STAY_SPOT (Andrew 2026-12-10).  The nav target of a defend_pill
+-- goal is a safe square near the defended pill, never the pill square
+-- itself.  It depends on the goal, the distance and our own hits only: the
+-- alarm and its holds (minimum hold, threat hold) decide whether
+-- defend_pill stays a goal and never change the nav.  Game
+-- g066_defend_13_final p1: nav dij (122,133)->(122,131) beside enemy pill
+-- #10 at (121,132); the bot sat in its fire and died.  Safe square = a tank
+-- can stand on it and no enemy pill reaches it (M.tc_in_pill_range: hostile
+-- or neutral, alive, deployed, PILL_RANGE_MAP euclidean).  R =
+-- DEFEND_ARRIVE_RADIUS, ROAM = DEFEND_STAY_ROAM_RADIUS (euclidean from the
+-- pill).
+--   * from=in (inside R): our own square when it is safe, else the nearest
+--     safe square to us within R.  Reaching R sets goal._stay_reached (it
+--     ends with the goal object).
+--   * from=roam (reached, R < distance <= ROAM): the same rule as "in", so a
+--     drift past R is no pull-back and no target change.
+--   * from=out (not reached yet, or beyond ROAM): the nearest safe square to
+--     us within R, so a drift past ROAM is a short nudge back in.
+--   * why=under_fire: perception says we are under fire (perc.under_fire)
+--     while we stand on the current spot (or have none).  The spot is no
+--     longer valid: re-pick the safest square within ROAM with the
+--     take_cover scorer (tc_safety: friendly pill cover, enemy pill
+--     exposure, enemy and allied tanks), never one that is closer to a
+--     visible enemy tank than we are (the take_cover hard rule).  At most
+--     one re-pick per TAKE_COVER_SCAN_TICKS; the pick is held until we
+--     reach it.
+-- "Nearest" = euclidean from our tank; the first candidates that the
+-- travel search reaches (M.tc_travel < 1e8, at most 8 searches per pick).
+-- The pick is kept on goal._stay while it stays safe and inside its radius,
+-- so the target does not churn.  No safe square: nil, the nav keeps the
+-- pill square, and the scan is not repeated until our tank moves to another
+-- square.  The goal's mx/my, cost and alarm logic do not change; only
+-- steering.lua's nav target does.
+-- Returns spot_mx, spot_my, why, from ("in" / "roam" / "out"), or
+-- nil, nil, why, from.
+function M.defend_stay_spot(state, world, info, goal, p, now)
+  local tmx, tmy = bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8)
+  local R = C.DEFEND_ARRIVE_RADIUS or 10
+  local ROAM = C.DEFEND_STAY_ROAM_RADIUS or 12
+  local dist = U.edist(tmx, tmy, p.mx, p.my)
+  if dist <= R then goal._stay_reached = true end
+  local from = (dist <= R) and "in"
+               or ((goal._stay_reached and dist <= ROAM) and "roam" or "out")
+  local function spot_ok(st)
+    return st and st.pmx == p.mx and st.pmy == p.my
+       and U.edist(st.mx, st.my, p.mx, p.my) <= st.lim
+       and tc_standable(st.mx, st.my, false)
+       and not M.tc_in_pill_range(world, st.mx, st.my)
+  end
+  local function pick(cands, why, lim)
+    for i = 1, math.min(#cands, 8) do
+      local c = cands[i]
+      local tv = M.tc_travel(tmx, tmy, c.mx, c.my, info, 0)
+      if tv and tv < 1e8 then
+        goal._stay = { mx = c.mx, my = c.my, pmx = p.mx, pmy = p.my, why = why,
+                       lim = lim, fire = (why == "under_fire") or nil }
+        goal._stay_none = nil
+        return c
+      end
+    end
+    return nil
+  end
+
+  -- Under fire on the current spot: re-pick with the take_cover scorer.
+  local cur = goal._stay
+  if state.perc and state.perc.under_fire
+     and (cur == nil or (tmx == cur.mx and tmy == cur.my))
+     and (now - (goal._stay_fire_tick or -1e9)) >= (C.TAKE_COVER_SCAN_TICKS or 10) then
+    goal._stay_fire_tick = now
+    local ids = {}
+    for id, wp in pairs(world.pills or {}) do
+      if (wp.owner == "friendly" or wp.owner == "allied")
+         and not (wp.in_tank or wp.carrier or wp._synth_carry)
+         and (wp.health or 0) > 0 then
+        ids[#ids + 1] = id
+      end
+    end
+    table.sort(ids)
+    state._tc_pill_ids = ids
+    local cands = {}
+    for dy = -ROAM, ROAM do
+      for dx = -ROAM, ROAM do
+        local mx, my = p.mx + dx, p.my + dy
+        if dx * dx + dy * dy <= ROAM * ROAM
+           and not (mx == tmx and my == tmy)
+           and tc_standable(mx, my, false)
+           and not M.tc_in_pill_range(world, mx, my) then
+          local sf, t = tc_safety(state, world, info, mx, my, tmx, tmy)
+          if not t.closer then
+            cands[#cands + 1] = { mx = mx, my = my, sf = sf,
+                                  d = U.edist(tmx, tmy, mx, my) }
+          end
+        end
+      end
+    end
+    table.sort(cands, function(a, b)
+      if a.sf ~= b.sf then return a.sf > b.sf end
+      if a.d ~= b.d then return a.d < b.d end
+      if a.my ~= b.my then return a.my < b.my end
+      return a.mx < b.mx
+    end)
+    local c = pick(cands, "under_fire", ROAM)
+    if c then return c.mx, c.my, "under_fire", from end
+  end
+  -- A spot picked under fire is held until we reach it.
+  cur = goal._stay
+  if cur and cur.fire then
+    if spot_ok(cur) and not (tmx == cur.mx and tmy == cur.my) then
+      return cur.mx, cur.my, "under_fire", from
+    end
+    goal._stay = nil
+  end
+
+  local here_red, here_id = false, nil
+  if from ~= "out" then
+    here_red, here_id = M.tc_in_pill_range(world, tmx, tmy)
+    if not here_red then
+      goal._stay, goal._stay_none = nil, nil
+      return tmx, tmy, "here_safe", from
+    end
+  end
+  local st = goal._stay
+  if spot_ok(st) and (from ~= "out" or st.lim <= R) then
+    return st.mx, st.my, st.why, from
+  end
+  local nn = goal._stay_none
+  if nn and nn.tmx == tmx and nn.tmy == tmy and nn.pmx == p.mx and nn.pmy == p.my then
+    return nil, nil, nn.why, from
+  end
+  local cands = {}
+  for dy = -R, R do
+    for dx = -R, R do
+      local mx, my = p.mx + dx, p.my + dy
+      if dx * dx + dy * dy <= R * R and tc_standable(mx, my, false)
+         and not M.tc_in_pill_range(world, mx, my) then
+        cands[#cands + 1] = { mx = mx, my = my, d = U.edist(tmx, tmy, mx, my) }
+      end
+    end
+  end
+  table.sort(cands, function(a, b)
+    if a.d ~= b.d then return a.d < b.d end
+    if a.my ~= b.my then return a.my < b.my end
+    return a.mx < b.mx
+  end)
+  local why = (from ~= "out") and string.format("here_in_range(#%s)", tostring(here_id))
+              or "outside_radius"
+  local c = pick(cands, why, R)
+  if c then return c.mx, c.my, why, from end
+  why = string.format("no_spot(%s%d cands)",
+                      here_id and ("#" .. tostring(here_id) .. ",") or "", #cands)
+  goal._stay = nil
+  goal._stay_none = { tmx = tmx, tmy = tmy, pmx = p.mx, pmy = p.my, why = why }
+  return nil, nil, why, from
+end
+
 local function tc_formula(t, travel, adj)
   local trav_part = ""
-  if travel then
+  if travel and t.path_danger and C.TAKE_COVER_PATH_DANGER then
+    trav_part = string.format(
+      " - terrain{%.0f}*%.2f - path_danger{%.0f}*%.2f = adj{%.1f}",
+      travel - t.path_danger, C.TAKE_COVER_W_TRAVEL or 0.6,
+      t.path_danger, C.TAKE_COVER_PATH_DANGER_W, adj or 0)
+  elseif travel then
     trav_part = string.format(" - travel{%.0f}*%.2f = adj{%.1f}",
                               travel, C.TAKE_COVER_W_TRAVEL or 0.6, adj or 0)
   end
@@ -8151,6 +10172,9 @@ function M.find_cover_tile(state, world, info, tmx, tmy)
   local seen  = {}
   local cands = {}
   local n_rej = 0
+  -- TAKE_COVER_LETHAL_PATH (needs the path split of TAKE_COVER_PATH_DANGER).
+  local lethal_on = C.TAKE_COVER_LETHAL_PATH and C.TAKE_COVER_PATH_DANGER
+  local n_lethal = 0
   local function consider(cx, cy, src)
     cx, cy = U.mclamp(cx), U.mclamp(cy)
     if cx == tmx and cy == tmy then return end
@@ -8163,9 +10187,7 @@ function M.find_cover_tile(state, world, info, tmx, tmy)
       cands[#cands + 1] = { mx = cx, my = cy, src = src, reject = why }
       return
     end
-    local trav = smart_cost(KIND_NORMAL, tmx, tmy, cx, cy, boat_flag,
-                            info.shells or 32, info.trees or 0,
-                            info.mines or 0, info.armour or 40)
+    local trav, pd, path = M.tc_travel(tmx, tmy, cx, cy, info, boat_flag)
     if not trav or trav >= 1e8 then
       n_rej = n_rej + 1
       cands[#cands + 1] = { mx = cx, my = cy, src = src, reject = "unreachable" }
@@ -8173,11 +10195,23 @@ function M.find_cover_tile(state, world, info, tmx, tmy)
     end
     local s, t = tc_safety_ctx(ctx, cx, cy)
     t.travel = trav
+    t.path_danger = pd
     t.src = src
-    t.adj = s - (C.TAKE_COVER_W_TRAVEL or 0.6) * trav
+    t.adj = s - M.tc_travel_cost(trav, pd, info)
+    if C.TAKE_COVER_OUT_OF_RANGE then
+      t.in_range, t.in_range_pill = M.tc_in_pill_range(world, cx, cy)
+    end
     if t.closer then
       n_rej = n_rej + 1
       t.reject = "toward_enemy"
+    elseif lethal_on and pd and pd > 0 then
+      t.path_dmg, t.path_dmg_pill, t.path_dmg_shots =
+        M.tc_path_damage(state, world, info, tmx, tmy, path)
+      if t.path_dmg >= (info.armour or 0) then
+        n_rej = n_rej + 1
+        n_lethal = n_lethal + 1
+        t.reject = "lethal_path"
+      end
     end
     cands[#cands + 1] = t
   end
@@ -8221,12 +10255,23 @@ function M.find_cover_tile(state, world, info, tmx, tmy)
     consider(b.mx, b.my, "base" .. tostring(bids[i]))
   end
 
+  -- TAKE_COVER_OUT_OF_RANGE: when any survivor is outside every enemy
+  -- pill's range, only those survivors can be the pick; a tile inside a
+  -- pill's range is never "safe enough" while an out-of-range tile exists.
+  -- No out-of-range survivor = every survivor competes, as before.
+  local need_out = false
+  if C.TAKE_COVER_OUT_OF_RANGE then
+    for i = 1, #cands do
+      local c = cands[i]
+      if not c.reject and not c.in_range then need_out = true; break end
+    end
+  end
   -- Pick: highest safety-minus-travel among the survivors. Deterministic
   -- tie-break: lower travel first, then lower my*256+mx.
   local best = nil
   for i = 1, #cands do
     local c = cands[i]
-    if not c.reject then
+    if not c.reject and not (need_out and c.in_range) then
       local better = false
       if best == nil then
         better = true
@@ -8244,12 +10289,14 @@ function M.find_cover_tile(state, world, info, tmx, tmy)
     end
   end
   local reject = (best == nil) and "unreachable" or nil
+  if reject and n_lethal > 0 then reject = "lethal_path" end
   if best then best.pick = true end
 
   state._cover_scan = {
     tick = now, tmx = tmx, tmy = tmy, boat = boat, ids = ids,
     here = here, best = best, best_travel = best and best.travel or nil,
-    cands = cands, reject = reject, n_rej = n_rej,
+    cands = cands, reject = reject, n_rej = n_rej, need_out = need_out,
+    n_lethal = lethal_on and n_lethal or nil,
   }
   return here, best, best and best.travel or nil, cands, reject
 end
@@ -8379,8 +10426,16 @@ local function eval_take_cover(state, world, info, tmx, tmy, boat, ammo)
   local here, best, travel, cands, scan_reject =
     M.find_cover_tile(state, world, info, tmx, tmy)
   if scan_reject or not best then
-    local row = dead_row("unreachable",
-      "no reachable, standable tile that is not closer to a visible enemy")
+    local row
+    if scan_reject == "lethal_path" then
+      -- TAKE_COVER_LETHAL_PATH: every tile left costs the tank its armour
+      -- on the way. Rate-limited as TAKE_COVER_REJECT.
+      row = dead_row("lethal_path",
+        "every reachable cover tile's path takes at least the armour left")
+    else
+      row = dead_row("unreachable",
+        "no reachable, standable tile that is not closer to a visible enemy")
+    end
     if BRAIN_POOL_VIZ then
       row.cands = {}
       row.cands[#row.cands + 1] = {
@@ -8413,14 +10468,25 @@ local function eval_take_cover(state, world, info, tmx, tmy, boat, ammo)
      and tc_standable(cs.mx, cs.my, false)
      and not (cs.mx == best.mx and cs.my == best.my) then
     local s, t = tc_safety(state, world, info, cs.mx, cs.my, tmx, tmy)
-    if not t.closer
+    -- TAKE_COVER_OUT_OF_RANGE: do not hold a tile inside a pill's range
+    -- when the scan found one outside every pill's range.
+    local held_in_range = C.TAKE_COVER_OUT_OF_RANGE and best.in_range == false
+                          and M.tc_in_pill_range(world, cs.mx, cs.my)
+    if not t.closer and not held_in_range
        and s >= (best.safety or 0) - (C.TAKE_COVER_HOLD_RELEASE_MARGIN or 4) then
-      local tv = smart_cost(KIND_NORMAL, tmx, tmy, cs.mx, cs.my,
-                            info.inboat and 1 or 0, info.shells or 32,
-                            info.trees or 0, info.mines or 0, info.armour or 40)
+      local tv, pd, path = M.tc_travel(tmx, tmy, cs.mx, cs.my, info,
+                                       info.inboat and 1 or 0)
+      -- TAKE_COVER_LETHAL_PATH: never hold a tile whose path is lethal.
+      if tv and tv < 1e8 and C.TAKE_COVER_LETHAL_PATH and C.TAKE_COVER_PATH_DANGER
+         and pd and pd > 0 then
+        t.path_dmg, t.path_dmg_pill, t.path_dmg_shots =
+          M.tc_path_damage(state, world, info, tmx, tmy, path)
+        if t.path_dmg >= (info.armour or 0) then tv = nil end
+      end
       if tv and tv < 1e8 then
         t.travel = tv
-        t.adj = s - (C.TAKE_COVER_W_TRAVEL or 0.6) * tv
+        t.path_danger = pd
+        t.adj = s - M.tc_travel_cost(tv, pd, info)
         t.pick = true
         t.sticky = true
         best = t
@@ -8452,6 +10518,14 @@ local function eval_take_cover(state, world, info, tmx, tmy, boat, ammo)
   -- TAKE_COVER_CALM_LEVELS: the calm branch's own margin and need (see
   -- M.take_cover_calm_gate). Knob off = danger_margin vs MIN_DANGER_MARGIN.
   local calm = M.take_cover_calm_gate(state, info, here, best, danger_margin)
+  -- TAKE_COVER_NEED_SAFER_PICK: a pick that is NOT safer than where we stand
+  -- is not cover. Without this the haul / panic_no_build floor (cost 10) and
+  -- the bad_ground bid (60 - margin, so MORE than 60 when margin < 0) both
+  -- sent the tank to a worse tile. The scan ranks by safety - travel, and the
+  -- sticky pick may hold a tile up to HOLD_RELEASE_MARGIN worse than the scan
+  -- best, so `best` can be worse than `here`. Standing on the pick (holding)
+  -- keeps the old hold rules.
+  local no_gain = C.TAKE_COVER_NEED_SAFER_PICK and (not holding) and margin <= 0
 
   -- ── Triggers: they set the COST, never whether the row exists ──────
   local haul = haul_flee_eval(state, info, tmx, tmy, world)
@@ -8461,6 +10535,14 @@ local function eval_take_cover(state, world, info, tmx, tmy, boat, ammo)
   local need_resupply = (info.armour or 99) <= (C.ARMOUR_LOW or 15)
                         or (info.shells or 99) <= (C.SHELLS_LOW or 20)
   local haul_fires = (haul.level > 0) and haul.triggered and not need_resupply
+  -- TAKE_COVER_PRETEND_HAUL_MARGIN: a pretend carry (no pill aboard) bids
+  -- the haul floor only when the pick clears the calm danger margin.
+  local pretend_skip = false
+  if haul_fires and haul.pretend and C.TAKE_COVER_PRETEND_HAUL_MARGIN
+     and danger_margin < (C.TAKE_COVER_MIN_DANGER_MARGIN or C.TAKE_COVER_MIN_MARGIN or 8) then
+    haul_fires = false
+    pretend_skip = true
+  end
 
   local panic_ok, panic_thresh, _panic_why = danger.panic_scores(state)
   -- The hole incident A fell into: the SCORES say panic, but the panic
@@ -8477,13 +10559,25 @@ local function eval_take_cover(state, world, info, tmx, tmy, boat, ammo)
   local bad_ground = bad_pill or bad_score
 
   local trig, cost, cost_str
-  if haul_fires then
+  if no_gain then
+    trig = "no_gain"
+    cost = nil
+    cost_str = string.format(
+      "REJECT no_gain: pick safety{%.1f} <= here{%.1f} (margin %.1f <= 0);"
+      .. " moving there is not cover (TAKE_COVER_NEED_SAFER_PICK)."
+      .. " Triggers ignored: haul %s, panic_no_build %s, bad_ground %s",
+      best.safety or 0, here.safety or 0, margin,
+      tostring(haul_fires), tostring(panic_no_build), tostring(bad_ground))
+  elseif haul_fires then
     trig = "haul"
     cost = C.TAKE_COVER_HAUL_FLOOR or 10
     cost_str = string.format(
       "HAUL_FLOOR{%.0f} (carry=%d man=%s level=%.2f trigger=%s)",
       cost, haul.carry, tostring(haul.man), haul.level,
-      haul.tank_engaging and string.format("tank_engaging d=%.1f<=%.1f",
+      haul.low_trees and string.format("low_trees %d<%d tank#%s d=%.1f<=%d (HAUL_LOW_TREES_NO_ENGAGE)",
+           info.trees or 0, C.PILL_PLACE_TREE_COST or 4, tostring(haul.low_trees_id),
+           haul.low_trees, C.OFF_BUILD_THREAT_RANGE or 8)
+      or haul.tank_engaging and string.format("tank_engaging d=%.1f<=%.1f",
                                            haul.tank_dist or -1, haul.range or 0)
       or haul.split_shell and string.format("shell %s %s armour %d%s (HAUL_SHELL_SPLIT)",
            haul.split_shell, tostring(haul.shell_src), info.armour or -1,
@@ -8659,12 +10753,14 @@ local function eval_take_cover(state, world, info, tmx, tmy, boat, ammo)
   if not cost then
     return {
       cost = TAKE_COVER_REJECT_COST,
-      _reject = (trig == "released") and "released" or "no_safer_tile",
+      _reject = (trig == "released" or trig == "no_gain") and trig or "no_safer_tile",
       goal = goal, desc = desc, cands = rows,
     }
   end
   return { cost = cost, goal = goal, desc = desc, cands = rows }
 end
+-- Test hook (test_take_cover_need_safer_pick.lua): pool 14 on its own.
+M._eval_take_cover = eval_take_cover
 
 -- =========================================================================
 -- "KILL ME" — handing a stack off a builder-less tank
@@ -8807,6 +10903,16 @@ function KM.eval_wait(state, world, info, tmx, tmy)
     wmx, wmy = best.mx, best.my
     where = "cover"
   end
+  -- C.KILL_ME_WAIT_STICKY: while an ally claims us, keep the tile we hold.
+  -- The cover pick above runs again on each replan and can move the wait
+  -- tile under the claimant (debug session 20261205_233341_1_shakedown_chew
+  -- bot1: six moves after bot0 claimed at t=8226).
+  local cg = state.goal
+  if C.KILL_ME_WAIT_STICKY and km.claimed_by and cg and cg.kind == "kill_me_wait"
+     and cg.mx and cg.my then
+    if cg.mx ~= wmx or cg.my ~= wmy then where = where .. "->held" end
+    wmx, wmy = cg.mx, cg.my
+  end
   local cost = C.KILL_ME_WAIT_COST or 15
   local claimed = km.claimed_by
   local desc = BRAIN_POOL_VIZ and string.format(
@@ -8844,6 +10950,7 @@ function KM.eval_wait(state, world, info, tmx, tmy)
     desc = desc,
   }
 end
+M.km_eval_wait = KM.eval_wait   -- test_kill_me_sticky.lua
 
 -- Map overlay for the take_cover scan (viz id "take_cover_viz", default OFF).
 -- Candidate tiles tinted by safety (green = safer than here, red = worse),
@@ -8960,6 +11067,20 @@ local function filter_refuel(obj, state, info)
   if obj.obs_tick
      and U.refuel_base_low_stock(obj, info.armour < C.TANK_FULL_ARMOUR,
                                  info.shells < C.TANK_FULL_SHELLS, now) then
+    return { reason = "depleted",
+             remaining = C.REFUEL_OBS_STALE - (now - obj.obs_tick) }
+  end
+  -- C.REFUEL_BASE_USABLE_STOCK (rule 2b, U.refuel_base_no_usable_armour):
+  -- we need armour (below the armour target) and the base can give none
+  -- (10-14 raw armour gives nothing under classic rules), and it cannot
+  -- give shells we also need.  Same "depleted" reject, so a committed goal
+  -- is dropped and the tile gets REFUEL_DEPLETED_COOLDOWN (init.lua).
+  -- 20261205_115959_4_shakedown_bcb p1 t=77439: parked on base #15 at 12
+  -- armour, died at 0.
+  if obj.obs_tick
+     and U.refuel_base_no_usable_armour(obj,
+           info.armour < ((state and state.armour_target) or C.ARMOUR_LOW),
+           info.shells < ((state and state.shell_target) or C.SHELLS_LOW), now) then
     return { reason = "depleted",
              remaining = C.REFUEL_OBS_STALE - (now - obj.obs_tick) }
   end
@@ -9172,6 +11293,7 @@ local POOL_FILTERS = {
   [6] = filter_attack_pill,
   [7] = filter_attack_base,
 }
+M._filter_refuel = filter_refuel   -- unit tests (test_refuel_usable_stock.lua)
 
 -- =========================================================================
 -- capture_pill DIRECT-ROUTE probe
@@ -9262,7 +11384,11 @@ local function capture_route_probe(state, world, info, pill, pid, tmx, tmy)
   -- range get probed the same tick it crosses (capture_route_stale(nil) is true,
   -- so the probe runs immediately instead of honouring a cached refusal).
   local gate_dist = U.mdist(tmx, tmy, pill.mx, pill.my)
-  if gate_dist > (C.CAPTURE_ROUTE_MAX_TILES or 10) then
+  -- CAPTURE_ROUTE_LONG_PRICE (Andrew, Dec 10, g066 capture #11): a pill past
+  -- the range is probed too, the same way. Its verdict is "long" and only a
+  -- COMPLETE direct run can keep the direct cost (M.capture_route_long_refuse).
+  local long = gate_dist > (C.CAPTURE_ROUTE_MAX_TILES or 10)
+  if long and not C.CAPTURE_ROUTE_LONG_PRICE then
     if state.capture_route[key] then
       state.capture_route[key] = nil
     end
@@ -9305,6 +11431,7 @@ local function capture_route_probe(state, world, info, pill, pid, tmx, tmy)
 
   local killed, damage = false, 0
   local exit_n, exit_dmg, exit_ticks = 0, 0, 0
+  local truncated, shots = false, nil
   if C.WSIM_ENABLED and path and #path >= 2 then
     -- WSIM_CAPTURE_EXIT_MAX: the sim drives on to the pill square (the A*
     -- goes to the square next to it) and then the exit leg, the same
@@ -9320,6 +11447,8 @@ local function capture_route_probe(state, world, info, pill, pid, tmx, tmy)
     local r = wsim.run(C.WSIM_MAX_TICKS)
     killed = r.killed and true or false
     damage = r.damage or 0
+    truncated = r.truncated and true or false
+    if long then shots = M.capture_route_shots(r.pills) end
     if exit_n > 0 then
       exit_dmg = r.exit_damage or 0
       exit_ticks = r.exit_ticks or 0
@@ -9337,6 +11466,20 @@ local function capture_route_probe(state, world, info, pill, pid, tmx, tmy)
   local _strict = state.loaded_no_lgm and C.CAPTURE_NO_LGM_ROUTE_STRICT or false
   local _refuse = _strict and (killed or damage > 0) or killed
   ent.strict = _strict or nil
+  local _lwhy
+  if long then
+    -- A long route: the sim and the traced path must both reach the pill,
+    -- or the direct verdict is not proven and the danger A* prices it.
+    local _partial = not M.capture_route_reaches(path, dx, dy)
+    local _ref2
+    _ref2, _lwhy = M.capture_route_long_refuse(killed, truncated, _partial, _refuse)
+    _refuse = _ref2
+    ent.long = gate_dist
+    ent.trunc = truncated or nil
+    ent.partial = _partial or nil
+    ent.near = M.capture_route_pills_near(world, path, pid)
+    ent.shots = shots
+  end
   if _refuse then
     -- Lethal direct run: hand the decision to the danger-weighted A* next tick.
     ent.mode = "pending_danger"
@@ -9347,8 +11490,58 @@ local function capture_route_probe(state, world, info, pill, pid, tmx, tmy)
   state.capture_route[key] = ent
   if exit_n > 0 then
   end
+  if long then
+  end
 end
-M._capture_route_probe = capture_route_probe   -- test hook (test_bench_row_override)
+M._capture_route_probe = capture_route_probe
+
+-- Long-route helpers (CAPTURE_ROUTE_LONG_PRICE). On M: goals.lua is at the
+-- top-level local cap.
+-- True when the traced path ends on the A* destination (dx,dy). The trace
+-- hands back a capped waypoint count, so a long route can stop short.
+function M.capture_route_reaches(path, dx, dy)
+  if not path or #path < 2 then return false end
+  return path[#path - 1] == dx and path[#path] == dy
+end
+
+-- The refusal rule for a long route. killed or refuse (the short-route rule)
+-- refuse as before. A sim that ran out of ticks, or a path that stops short,
+-- did not drive the whole route: wsim calls that UNKNOWN, not safe, so the
+-- danger A* prices it. Returns refuse, why.
+function M.capture_route_long_refuse(killed, truncated, partial, refuse)
+  if refuse then return true, killed and "killed" or "damage" end
+  if truncated then return true, "sim_truncated" end
+  if partial then return true, "path_short" end
+  return false, "complete"
+end
+
+-- Live enemy pills within PILL_FIRE_RANGE (Euclidean, tiles) of any square
+-- of the path, the target pill left out.
+function M.capture_route_pills_near(world, path, pid)
+  local pills = world and world.pills
+  if not pills or not path then return 0 end
+  local r2 = (C.PILL_FIRE_RANGE or 8) ^ 2
+  local n = 0
+  for id, p in pairs(pills) do
+    if id ~= pid and p.owner == "hostile" and (p.health or 0) > 0 and not p.in_tank then
+      for i = 1, #path - 1, 2 do
+        local ddx, ddy = path[i] - p.mx, path[i + 1] - p.my
+        if ddx * ddx + ddy * ddy <= r2 then n = n + 1; break end
+      end
+    end
+  end
+  return n
+end
+
+-- "id:shots,..." for the sim's pills that fired, or nil.
+function M.capture_route_shots(pills)
+  if not pills then return nil end
+  local t = {}
+  for _, ps in ipairs(pills) do
+    if (ps.shots or 0) > 0 then t[#t + 1] = string.format("%d:%d", ps.id, ps.shots) end
+  end
+  return #t > 0 and table.concat(t, ",") or nil
+end   -- test hook (test_bench_row_override)
 
 -- Public: the probe's LETHAL verdict for the fresh-kill claim (Override 3b,
 -- KILL_PICKUP_LETHAL_EXIT). Returns the capture_route entry when the probe's
@@ -9730,7 +11923,7 @@ local function compute_pool4_cost(state, world, info, obj, tmx, tmy)
     dist_raw     = _rent.cost
     dist_method  = (_rent.mode == "direct") and "astar_direct" or "astar_danger"
     _route_dmg   = _rent.damage or 0
-  elseif our_dist > (C.CAPTURE_ROUTE_MAX_TILES or 10) then
+  elseif our_dist > (C.CAPTURE_ROUTE_MAX_TILES or 10) and not C.CAPTURE_ROUTE_LONG_PRICE then
     _route_far = our_dist
   end
   local dist_score = (dist_raw ^ 1.5) * C.CAPTURE_PILL_DIST_SCALE
@@ -9831,6 +12024,11 @@ local function compute_pool4_cost(state, world, info, obj, tmx, tmy)
   -- numbers are exactly the four knobs, in the order the formula applies them.
   if state.loaded_no_lgm and state._cap_nb_log ~= (state.tick or 0) then
     state._cap_nb_log = state.tick or 0
+  end
+  -- CAPTURE_ROUTE_LONG_PRICE: the terms of a long-route price, once per
+  -- verdict (the entry's probe tick and mode).
+  if _rent and _rent.long and _rent._plog ~= tostring(_rent.tick) .. tostring(_rent.mode) then
+    _rent._plog = tostring(_rent.tick) .. tostring(_rent.mode)
   end
   return c, dist_raw, dist_score, danger_val, intercept, _lgm_mult, dist_method, free_bonus, _route_dmg, _route_far,
          _cl_n, _cl_div, _cl_guard_n, _cl_guard_m, _cl_ids,
@@ -12282,7 +14480,7 @@ function M.build_eval_queue(state, world, info)
   -- Block depleted bases (side effect from eval_refuel)
   if needs_resupply and info.base then
     local base_useless = true
-    if info.armour < C.TANK_FULL_ARMOUR and (info.base.armour or 0) > 0 then base_useless = false end
+    if info.armour < C.TANK_FULL_ARMOUR and U.base_info_usable_armour_steps(info.base.armour) > 0 then base_useless = false end
     if info.shells < C.TANK_FULL_SHELLS and (info.base.shells or 0) > 0 then base_useless = false end
     if base_useless then
       U.set_blocked(state, U.mkey(tmx, tmy), now + 200, "refuel_base_useless")
@@ -12863,7 +15061,12 @@ function M.step_eval_queue(state, world, info)
     -- Only a real, takeable body is worth an A*: alive pills belong to
     -- attack_pill and a carried one has no meaningful (mx,my).
     if _fp and (_fp.health or 0) == 0 and not _fp.in_tank and not _fp.carrier then
+      -- Debug only: the probe's own cost per call (CAPTURE_PROBE_COST). No
+      -- decision reads it. long = past CAPTURE_ROUTE_MAX_TILES.
+      local _pt = BRAIN_DEBUG_MODE and clock_us()
       capture_route_probe(state, world, info, _fp, _fid, tmx, tmy)
+      if _pt then
+      end
     end
     if _zt then M._sqz_add("focus_probe", clock_us() - _zt) end
   end
@@ -13035,6 +15238,12 @@ function M.step_eval_queue(state, world, info)
       -- REFUEL_DANGER_PENALTY multiply below, all of which read danger_val.
       local _pad_reach, _pad_id, _pad_dist = refuel_pad_pill_reach(world, obj.mx, obj.my)
       local _pad_safe = not _pad_reach
+      -- C.REFUEL_PAD_PARK: a pad that the reaching pills only partly cover,
+      -- with a safe park point, is priced as a pad no pill reaches (pill
+      -- layer off, so no x danger penalty from pills; no padadj reject; no
+      -- angry-pill-at-base cost).  Tank-layer danger stays.
+      local _park, _park_safe = M.refuel_pad_park_pass(world, id, obj.mx, obj.my, now, "P1")
+      if _park_safe then _pad_safe = true end
       local _pad_removed = 0
       if _pad_safe then
         _pad_removed = threat.pill_at(obj.mx, obj.my) or 0
@@ -13048,7 +15257,7 @@ function M.step_eval_queue(state, world, info)
       -- refuel_at_base on this tag. Pool 1 only: capture_base (pool 3) and
       -- attack_base (pool 7) rows are scored in their own branches.
       local _adj, _adj_id, _rj = false, nil, nil
-      if C.REFUEL_PADHIT_REJECT then
+      if C.REFUEL_PADHIT_REJECT and not _park_safe then
         _adj, _adj_id, _rj = M.refuel_pad_pill_adjacent(world, obj.mx, obj.my)
       end
       if _adj then
@@ -13074,8 +15283,11 @@ function M.step_eval_queue(state, world, info)
       -- need_* anchored at LOW (not TANK_FULL) so supply_ratio=1 once the base
       -- can cover the minimum needed to escape the danger zone.
       local depletion_cost = 0
-      local obs_arm = obj.obs_armour or 90
-      local obs_sh  = obj.obs_shells or 90
+      -- C.REFUEL_BASE_USABLE_STOCK: what the base will actually give
+      -- (U.base_usable_armour: 12 raw armour gives 0, 20 gives 10), not
+      -- the raw stock.  Knob off: the raw numbers.
+      local obs_arm = U.base_usable_armour(obj.obs_armour or 90)
+      local obs_sh  = U.base_usable_shells(obj.obs_shells or 90)
       -- How much we need to reach the LOW threshold (not to top off)
       local need_arm = math.max(0, C.ARMOUR_LOW - info.armour)
       local need_sh  = math.max(0, C.SHELLS_LOW  - info.shells)
@@ -13102,7 +15314,9 @@ function M.step_eval_queue(state, world, info)
         contested_penalty(state, obj.mx, obj.my, info, now)
       -- Angry-pill-near-base: don't refuel here if a hostile pill is mad and
       -- in range to shoot us while we sit (replaces the old Override 2 skip).
-      local pill_threats_p1 = state.perc and state.perc.pill_threats or {}
+      -- C.REFUEL_PAD_PARK: a parksafe base is out of every pill's fire at
+      -- its park point, so no angry pill can shoot us while we sit.
+      local pill_threats_p1 = (not _park_safe) and state.perc and state.perc.pill_threats or {}
       for _, pt in ipairs(pill_threats_p1) do
         if pt.anger and pt.anger > C.ANGRY_REFUEL_THRESHOLD
            and pt.pill and U.mdist(pt.pill.mx, pt.pill.my, obj.mx, obj.my) <= C.PILL_FIRE_RANGE then
@@ -13110,12 +15324,11 @@ function M.step_eval_queue(state, world, info)
           break
         end
       end
-      -- Self-base hysteresis REMOVED: goal_selection already applies a
-      -- GOAL_TARGET_SWITCH_PENALTY + commitment to any refuel base that isn't
-      -- our current refuel goal, so a within-pool -REFUEL_SWITCH_THRESHOLD here
-      -- double-damped the same switch. Let base choice be driven by
-      -- travel/danger/stale/contest/depletion; the goal layer keeps us from
-      -- flip-flopping between bases.
+      -- Self-base hysteresis is not in the score (it would also change the
+      -- refuel price against other goals). The current target is kept where
+      -- the pool winner is chosen, in finalize_pools (C.REFUEL_BASE_STICK_
+      -- MARGIN, Dec 10 2026): the goal layer sees only one refuel row, so its
+      -- switch penalty cannot stop a flip-flop between two bases.
       local hysteresis_cost = 0
       -- Floor the TOTAL at REFUEL_BASE_COST so no discount can drive refuel
       -- negative and dominate cheap cross-pool goals (dead pills etc).
@@ -13238,6 +15451,11 @@ function M.step_eval_queue(state, world, info)
         -- danger term is what it is (and, when zeroed, what came off).
         _pad_safe = _pad_safe, _pad_pill = _pad_id, _pad_dist = _pad_dist,
         _pad_removed = (_pad_removed > 0) and _pad_removed or nil,
+        -- C.REFUEL_PAD_PARK verdict for the panel (nil with the knob off).
+        _park_cls = _park and _park.cls or nil,
+        _park_safe = _park_safe or nil,
+        _park_tx = _park and _park.tx or nil, _park_ty = _park and _park.ty or nil,
+        _park_margin = _park and _park.margin or nil,
         _path = _p1_path_str,
         _ally_n = (ally_claimed_n > 0) and ally_claimed_n or nil,
         ally_claimed_pen = (ally_claimed_cost > 0) and ally_claimed_cost or nil,
@@ -13332,34 +15550,36 @@ function M.step_eval_queue(state, world, info)
       -- beat the best pool-6 pill at the double-take price: its last cost
       -- without the discount x PT2_DOUBLE_TAKE_MULT under the best other
       -- pool-6 cost in cost_cache. Our attack_pill target is always looked at.
+      -- PT2_DBL_CAN_WIN_FACTORS (with POOL6_PICK_WITH_FACTORS): both sides x
+      -- their pool-6 pick factors (M.gate_dbl_can_win).
       local _dbl_can_win = true
       if pool_idx == 6 and C.PT2_DOUBLE_TAKE_DISCOUNT and C.PT2_DBL_CAN_WIN then
         local _zt = BRAIN_PROFILE and clock_us()
-        local _cc = state.cost_cache
-        local _prev = _cc and _cc["6:" .. id]
-        local _g = state.goal
-        local _mine = _g and _g.kind == "attack_pill" and _g.target_id == id
-        if _prev and not _mine and (_prev.cost or math.huge) < 1e29 then
-          local _full = _prev.cost / ((_prev._dbl and _prev._dbl.mult) or 1)
-          local _best = math.huge
-          for _, ce in pairs(_cc) do
-            if ce._p == 6 and ce._id ~= id and not ce._reject and (ce.cost or math.huge) < _best then
-              _best = ce.cost
-            end
-          end
-          if _full * (C.PT2_DOUBLE_TAKE_MULT or 0.6) >= _best then _dbl_can_win = false end
-        end
+        _dbl_can_win = M.gate_dbl_can_win(state, world, info, id, obj, now)
         if _zt then M._sqz_add("p6/can_win", clock_us() - _zt) end
       end
       if pool_idx == 6 and C.PT2_DOUBLE_TAKE_DISCOUNT and _dbl_can_win then
         local D = require("pt2_dbl")
         local t0 = clock_us()
         local de = D.get(state, world, info, id, obj, now)
-        local _q, _qwhy = D.qualifies(de)
+        local _q, _qwhy = D.qualifies(de, info)
+        -- PT2_DBL_NEED_BUILDER: builder dead and the plan must build a
+        -- blocker: no discount. One line per cache entry; the row text names it.
+        if _qwhy == "no_builder_build_needed" then
+          _dbl_block = { why = _qwhy, walls = de.walls or 0, pills = de.pills or 0 }
+          if not de._nob_log then
+            de._nob_log = true
+          end
+        end
         -- PT2_CHAIN_CLAIM: no discount on a chain with a pill an ally claims
         if _q and C.PT2_CHAIN_CLAIM then
           local _bp, _bby = require("pt2_claim").chain_ally_claimed(state, de.ids, now, info.player_number or -1)
           if _bp then _q, _qwhy, _dbl_block = false, "ally_claim", { pid = _bp, by = _bby } end
+        end
+        -- PT2_DBL_NO_CROSS_INFLUENCE: a chain pill across the front (pt2_dbl
+        -- gives no discount); the row text names it
+        if not _q and not _dbl_block and C.PT2_DBL_NO_CROSS_INFLUENCE then
+          _dbl_block = D.cross_block(state, id)
         end
         if _q then
           local ex, other = D.exclusions(de, threat)
@@ -13893,6 +16113,17 @@ function M.step_eval_queue(state, world, info)
           c = c * _danger_nearby_mult
         end
       end
+      -- C.BLITZ_UNSAFE_PENALTY (Andrew Dec 8 2026: 2x for 20 s): this bot gave
+      -- up a blitz on this pill as unsafe (attack.blitz_unsafe_penalty_mark):
+      -- the whole pill row x BLITZ_UNSAFE_PENALTY_MULT until the expiry tick.
+      -- The row is the one price for the pill (the blitz join discount
+      -- multiplies this same row later), so a solo take and joining another
+      -- bot's blitz on the pill both pay it.
+      local _unsafe_rej_mult, _unsafe_rej_left = 1.0, 0
+      if pool_idx == 6 and C.BLITZ_UNSAFE_PENALTY and state._blitz_unsafe_pen then
+        _unsafe_rej_mult, _unsafe_rej_left = M.blitz_unsafe_pen(state, id, now)
+        if _unsafe_rej_mult ~= 1.0 then c = c * _unsafe_rej_mult end
+      end
       -- IMMINENT BASE STEAL (pool 7): the per-replan steal pick gets a snap cost
       -- floor so "one shell, then the existing armour-0 IMMINENT capture" wins
       -- the pool outright instead of losing to routine errands. refresh_base_steal
@@ -14297,6 +16528,8 @@ function M.step_eval_queue(state, world, info)
         entry._spike_ex_my = _spike_ex_my
         entry._danger_mult = (_danger_nearby_mult ~= 1.0) and _danger_nearby_mult or nil
         entry._danger_left = (_danger_nearby_left > 0) and _danger_nearby_left or nil
+        entry._unsafe_rej_mult = (_unsafe_rej_mult ~= 1.0) and _unsafe_rej_mult or nil
+        entry._unsafe_rej_left = (_unsafe_rej_left > 0) and _unsafe_rej_left or nil
         entry._dbl_block = _dbl_block
         entry._dbl = _dbl and { mult = _dbl.mult, ids = _dbl.e.ids, kills = _dbl.e.kills,
                                 have = _dbl.e.have, need = _dbl.e.need, walls = _dbl.e.walls,
@@ -14886,6 +17119,15 @@ local function sync_ally_claimed_rejects(state, info, panel_refresh)
         e._pillhp_at_reject = nil
         e.formula = nil
       end
+    end
+    -- Pool 6: PT2_LOW_ARMOUR_COVER (pt2_attack.low_arm_pool). Our last
+    -- take plan on this pill at low armour reached no cover of
+    -- PT2_LOW_ARMOUR_COVER_SHOTS per pill: rejected until we refuel or
+    -- the pill changes, so the bot refuels instead of picking it again.
+    if pool_idx == 6 and C.PT2_LOW_ARMOUR_COVER and state._pt2_lac_rej
+       and require("pt2_attack").low_arm_pool(state, e, info, cur_armour,
+                                              ammoless_helper or state.is_pill_suicider) then
+      goto continue_entry
     end
     -- Pool 6 (attack_pill): the same carrying-pill armour floor the approach
     -- uses (attack.lua, CARRY_APPROACH_MIN_ARMOUR_ONE / _MANY). Without it the
@@ -15482,6 +17724,87 @@ function M.neutral_own_ground_mult(pill, inf)
   return 1.0
 end
 
+-- The pool-6 pick factors for one attack_pill row at (mx,my), pill = its
+-- pill record: phase weight, influence scale, neutral-own-ground and the
+-- influence read. Only the factors repick_pool6_with_factors uses are set
+-- (phase weight and influence only with POOL6_PICK_WITH_FACTORS; influence
+-- and neutral-own-ground 1.0 in the opening phase). The pick and the
+-- PT2_DBL_CAN_WIN_FACTORS gate both call this, so both use the same numbers.
+function M.pool6_pick_factors(state, info, mx, my, pill, phase_weights)
+  local with_f = C.POOL6_PICK_WITH_FACTORS
+  local pw, im, nm, inf = 1.0, 1.0, 1.0, 0
+  if with_f then
+    pw = M.phase_weight_at(phase_weights or C.PHASE_WEIGHTS[state.phase],
+                           "attack_pill", mx, my, info)
+  end
+  if state.phase ~= "opening" then
+    local m
+    m, inf = M.influence_mult_at(mx, my)
+    if with_f then im = m end
+    nm = M.neutral_own_ground_mult(pill, inf)
+  end
+  return pw, im, nm, inf
+end
+
+-- PT2_DBL_CAN_WIN gate for pool-6 pill id (obj = its pill record): false
+-- when the pill cannot beat the best other pool-6 row even at the double
+-- take price, so step_eval_queue skips the double-take lookup. Our
+-- attack_pill target is always looked at (true).
+--   old (raw):  full x PT2_DOUBLE_TAKE_MULT >= best other cost -> false
+--   PT2_DBL_CAN_WIN_FACTORS + POOL6_PICK_WITH_FACTORS (or a
+--   NEUTRAL_PILL_OWN_GROUND_FACTOR other than 1.0): the same compare on
+--   the factored costs the pool-6 pick (repick_pool6_with_factors) uses:
+--   this pill x M.pool6_pick_factors now, the other rows x the factor
+--   product the last pick cached (state._p6_pf), else computed now.
+-- full = the pill's last cost_cache cost without the discount.
+function M.gate_dbl_can_win(state, world, info, id, obj, now)
+  local cc = state.cost_cache
+  local prev = cc and cc["6:" .. id]
+  local g = state.goal
+  local mine = g and g.kind == "attack_pill" and g.target_id == id
+  if not prev or mine or (prev.cost or math.huge) >= 1e29 then return true end
+  local full = prev.cost / ((prev._dbl and prev._dbl.mult) or 1)
+  local mult = C.PT2_DOUBLE_TAKE_MULT or 0.6
+  -- Review round 4 (finding 17): the factored compare also runs when only
+  -- NEUTRAL_PILL_OWN_GROUND_FACTOR is active, as the pick does then
+  -- (M.pool6_pick_factors gives 1.0 for the factors the pick leaves out).
+  local pick_f = C.POOL6_PICK_WITH_FACTORS
+                 or (C.NEUTRAL_PILL_OWN_GROUND_FACTOR or 1.0) ~= 1.0
+  if not (C.PT2_DBL_CAN_WIN_FACTORS and pick_f) then
+    local best = math.huge
+    for _, ce in pairs(cc) do
+      if ce._p == 6 and ce._id ~= id and not ce._reject and (ce.cost or math.huge) < best then
+        best = ce.cost
+      end
+    end
+    return full * mult < best
+  end
+  -- factored: same "eff = raw x factors when raw > 0" as the pick
+  local phase_weights = C.PHASE_WEIGHTS[state.phase]
+  local pw, im, nm = M.pool6_pick_factors(state, info, obj.mx, obj.my, obj, phase_weights)
+  local f_self = pw * im * nm
+  local mine_eff = full * mult
+  if mine_eff > 0 then mine_eff = mine_eff * f_self end
+  local pf = state._p6_pf
+  local pills = world and world.pills
+  local best, best_id, best_f = math.huge, nil, 1.0
+  for _, ce in pairs(cc) do
+    local c = ce.cost or math.huge
+    if ce._p == 6 and ce._id ~= id and not ce._reject and c < 1e29 then
+      local f = pf and pf[ce._id]
+      if not f then
+        local a, b, d = M.pool6_pick_factors(state, info, ce._mx, ce._my,
+                                             pills and pills[ce._id], phase_weights)
+        f = a * b * d
+      end
+      local eff = (c > 0) and c * f or c
+      if eff < best then best, best_id, best_f = eff, ce._id, f end
+    end
+  end
+  if mine_eff < best then return true end
+  return false
+end
+
 -- The attack_base follow-through bonus the CURRENT attack_base goal gives
 -- in the hysteresis commitment. nil = no bonus at all (not attack_base, or
 -- no shells left). Else ATTACK_BASE_COMMITMENT_BONUS, or 0 under
@@ -15501,10 +17824,50 @@ function M.pt2_same_take(new_goal, cur)
   return gt ~= nil and new_goal.mx == gt.mx and new_goal.my == gt.my
 end
 
+-- C.KILL_ME_WAIT_STICKY: there is one kill_me request per tank, so a
+-- kill_me_wait row is the kill_me_wait goal we hold, on any tile. The wait
+-- tile comes from the cover pick and can move between replans. Without this
+-- a moved tile paid the target switch, the commitment and the history
+-- penalty of its own earlier tiles, and a cheap row pulled the tank off a
+-- hand-off in progress.
+function M.km_same_wait(new_goal, cur)
+  return (C.KILL_ME_WAIT_STICKY and new_goal and cur
+          and new_goal.kind == "kill_me_wait" and cur.kind == "kill_me_wait") and true or false
+end
+
 function M.attack_base_commit_bonus(goal, info)
   if not goal or goal.kind ~= "attack_base" or (info.shells or 0) <= 0 then return nil end
   if C.ATTACK_BASE_COMMIT_AFTER_FIRST_SHOT and not goal._ab_shot_fired then return 0 end
   return C.ATTACK_BASE_COMMITMENT_BONUS
+end
+
+-- C.CAPTURE_BASE_COMMIT_AFTER_SHOT (bug fix, Andrew, 2026-12-06; debug session
+-- 20261205_233341_2_shakedown_oil bot0 t=37550): CAPTURE_BASE_COMMITMENT_BONUS
+-- only when this bot shot the base down itself. Returns (bonus, why), or nil
+-- when the goal is not capture_base. The shot is either
+--   "ab_goal" - this goal was our attack_base on the base (init.lua turns it
+--               into capture_base in place at armour 0) and a shell left the
+--               tank in it (goal._ab_shot_fired, steering.note_base_shot), or
+--   "shot"    - state._base_commit (init.lua: our shells dropped while on
+--               attack_base) is this base, less than ATTACK_BASE_COMMIT_TICKS
+--               ago.
+-- Once found, goal._cb_shot keeps it for the rest of this goal. Else
+-- (0, "no_shot"): the plain commitment only. Knob off: (bonus, "knob_off").
+function M.capture_base_commit_bonus(state, goal)
+  if not goal or goal.kind ~= "capture_base" then return nil end
+  local bonus = C.CAPTURE_BASE_COMMITMENT_BONUS
+  if not C.CAPTURE_BASE_COMMIT_AFTER_SHOT then return bonus, "knob_off" end
+  if not goal._cb_shot then
+    local bc = state and state._base_commit
+    if goal._ab_shot_fired then
+      goal._cb_shot = "ab_goal"
+    elseif bc and bc.mx == goal.mx and bc.my == goal.my and bc.tick
+           and ((state.tick or 0) - bc.tick) < (C.ATTACK_BASE_COMMIT_TICKS or 500) then
+      goal._cb_shot = "shot"
+    end
+  end
+  if goal._cb_shot then return bonus, goal._cb_shot end
+  return 0, "no_shot"
 end
 
 -- Pool 6 pick on the full factors (C.POOL6_PICK_WITH_FACTORS, and/or a
@@ -15525,23 +17888,23 @@ function M.repick_pool6_with_factors(state, info)
   local cache = state.cost_cache
   if not pr or not pr.candidates or not cache or not info then return end
   local phase_weights = C.PHASE_WEIGHTS[state.phase]
-  local opening = (state.phase == "opening")
   local best_eff, best_raw, best_cand = math.huge, nil, nil
   local parts = BRAIN_DEBUG_MODE and {} or nil
+  -- PT2_DBL_CAN_WIN_FACTORS: each row's factor product, by pill id, for the
+  -- double-take gate in step_eval_queue (no second influence read there).
+  -- Review round 4 (finding 17): written for EVERY candidate (a row
+  -- rejected now can be back in the gate later) and rebuilt each pick, so
+  -- no row keeps a factor from an older phase. Cleared on death (init.lua).
+  local pf_cache = state._p6_pf
+  if not pf_cache then pf_cache = {}; state._p6_pf = pf_cache
+  else for k in pairs(pf_cache) do pf_cache[k] = nil end end
   for _, cand in ipairs(pr.candidates) do
     local ce = cache["6:" .. cand.id]
     local raw = (ce and ce.cost) or cand.cost or math.huge
+    local pw, im, nm, inf = M.pool6_pick_factors(state, info, cand.mx, cand.my,
+                                                 cand.obj, phase_weights)
+    pf_cache[cand.id] = pw * im * nm
     if ce and not ce._reject and raw < 1e29 then
-      local pw, im, nm, inf = 1.0, 1.0, 1.0, 0
-      if with_f then
-        pw = M.phase_weight_at(phase_weights, "attack_pill", cand.mx, cand.my, info)
-      end
-      if not opening then
-        local m
-        m, inf = M.influence_mult_at(cand.mx, cand.my)
-        if with_f then im = m end
-        nm = M.neutral_own_ground_mult(cand.obj, inf)
-      end
       local eff = raw
       if eff > 0 then eff = eff * pw * im * nm end
       if parts then
@@ -15956,6 +18319,8 @@ function M.finalize_pools(state, world, info)
   apply_blitz_capture_defer(state, info)
   apply_blitz_only_gate(state, info, world)
   M.stay_area_rejects(state)
+  -- C.HAUL_AVOID_COVER: per-candidate reject (and clear) before the re-pick.
+  M.HA.cache_pass(state, world, info)
   rederive_pool_partial_best(state)
   M.repick_pool6_with_factors(state, info)
   local _t_apply = clock_us()
@@ -16058,6 +18423,47 @@ function M.finalize_pools(state, world, info)
   -- Combat look-ahead: if best non-refuel goal is attack_pill, factor in
   -- how much armour/shells we'll need for the fight
   local pr1 = partial[1]
+  -- C.REFUEL_BASE_STICK_MARGIN (Dec 10 2026, g016 bot1 #6/#14 flip-flop):
+  -- keep the current refuel / flee target base unless the pool's cheapest
+  -- base beats it by more than the margin. The kept base keeps its real
+  -- cost. Before the REFUEL_FINALIZE line, so that line names the kept base.
+  -- C.BASE_SHIELD_NOFOREST_REJECT_TICKS (builder.lua M.bss_no_forest_reject):
+  -- the pool filter rejects a blocked base when it scores it, but a base
+  -- priced earlier this cycle still holds its cost. Drop it here (winner
+  -- and stick), so the pad the shield gave up on is not picked again.
+  local nf_blocked = (C.BASE_SHIELD_NOFOREST_REJECT_TICKS or 0) > 0 and M.refuel_pad_blocked or nil
+  if nf_blocked and pr1 and pr1.best_obj and pr1.candidates
+     and nf_blocked(state, pr1.best_obj.mx, pr1.best_obj.my) then
+    local bid, bc, bo = nil, math.huge, nil
+    for _, cand in ipairs(pr1.candidates) do
+      local o = cand.obj or (world.bases and world.bases[cand.id])
+      local ce = state.cost_cache and state.cost_cache["1:" .. tostring(cand.id)]
+      if o and type(cand.cost) == "number" and cand.cost < bc and not (ce and ce._reject)
+         and not nf_blocked(state, o.mx, o.my) then
+        bid, bc, bo = cand.id, cand.cost, o
+      end
+    end
+    pr1.best_id, pr1.best_cost, pr1.best_obj = bid, bid and bc or math.huge, bo
+  end
+  do
+    local g = state.goal
+    if pr1 and pr1.best_id and pr1.candidates and g
+       and (g.kind == "refuel_at_base" or g.kind == "flee_to_base")
+       and (C.REFUEL_BASE_STICK_MARGIN or 0) > 0
+       and not (nf_blocked and nf_blocked(state, g.mx, g.my)) then
+      local ck, cc = nil, math.huge
+      for _, cand in ipairs(pr1.candidates) do
+        if cand.mx == g.mx and cand.my == g.my and type(cand.cost) == "number" then
+          local ce = state.cost_cache and state.cost_cache["1:" .. cand.id]
+          if not (ce and ce._reject) and cand.cost < cc then ck, cc = cand, cand.cost end
+        end
+      end
+      local kobj = ck and (ck.obj or (world.bases and world.bases[ck.id]))
+      if kobj and M.refuel_stick(state, "pool1", ck.id, cc, pr1.best_id, pr1.best_cost) then
+        pr1.best_id, pr1.best_cost, pr1.best_obj = ck.id, cc, kobj
+      end
+    end
+  end
   -- Decisive refuel diagnostic: distinguishes the three "no refuel winner"
   -- causes — (a) no partial at all (build_eval_queue didn't queue refuel this
   -- cycle, e.g. needs_refuel was false), (b) candidates existed but ALL got
@@ -16606,7 +19012,7 @@ function M.finalize_pools(state, world, info)
   -- fixed low cost so it competes with normal pool winners. See
   -- eval_wait_for_lgm for suppression conditions (won't fire while a
   -- goal that needs the LGM is already running).
-  state.pool_cache[12] = eval_wait_for_lgm(state, info)
+  state.pool_cache[12] = eval_wait_for_lgm(state, info, world)
   -- take_cover: pool 14. ALWAYS produces an entry (rejected ones carry
   -- _reject + TAKE_COVER_REJECT_COST) so its score is visible every replan.
   state.pool_cache[14] = eval_take_cover(state, world, info, tmx, tmy, boat, ammo)
@@ -17058,6 +19464,21 @@ function M.refresh_kill_lgm(state, info, world)
     end
     elgms = kept
   end
+  -- C.KILL_LGM_STUCK / C.HAUL_STUCK_UNDER_FIRE: a builder the stuck check
+  -- dropped (haul_avoid.lua M.tick) sits out KILL_LGM_STUCK_BLOCK_TICKS.
+  if elgms and state._kill_lgm_bl and next(state._kill_lgm_bl) then
+    local _kl, _now, kept = require("kill_lgm"), state.tick or 0, {}
+    for _, lgm in ipairs(elgms) do
+      if not _kl.target_blocked(state, lgm.idnum or -1, _now) then
+        kept[#kept + 1] = lgm
+      elseif state.cost_cache then
+        state.cost_cache["13:" .. (lgm.idnum or 0)] = nil
+      end
+    end
+    elgms = kept
+  end
+  -- C.KILL_LGM_LOS_BASES: kill_lgm's LOS also needs no shell-stopping base.
+  local _los_base = C.KILL_LGM_LOS_BASES and require("kill_lgm").line_base_blocked or nil
   if elgms and #elgms > 0 and (info.shells or 0) > 0 then
     -- Cost model mirrors eval_attack_tank: per-target evaluation with
     -- LOS-fast-engage vs Manhattan-boundary-standoff branches, plus
@@ -17132,6 +19553,7 @@ function M.refresh_kill_lgm(state, info, world)
       local los_range = R + C.TANK_COMBAT_LOS_EXTRA_RANGE
       local los_engage = (lgm.dist or 1e9) <= los_range
                      and PF.wall_hp_between(tmx, tmy, lgm.mx, lgm.my) == 0
+                     and not (_los_base and _los_base(world, tmx, tmy, lgm.mx, lgm.my))
 
       local cost, formula_str, shoot_mx, shoot_my
       local best_shoot_cost = math.huge
@@ -17195,7 +19617,8 @@ function M.refresh_kill_lgm(state, info, world)
             local mx = center_mx + dx
             local my = center_my + dy
             if U.in_map(mx, my)
-               and PF.wall_hp_between(mx, my, center_mx, center_my) == 0 then
+               and PF.wall_hp_between(mx, my, center_mx, center_my) == 0
+               and not (_los_base and _los_base(world, mx, my, center_mx, center_my)) then
               local c = cpf.smart_cost_dij_only(KIND_NORMAL, mx, my, boat)
               if c and c < best_shoot_cost then
                 best_shoot_cost = c
@@ -17445,7 +19868,7 @@ function M.fill_pool_cache(state, world, info)
   for i, evaluator in ipairs(POOL_EVALUATORS) do
     state.pool_cache[i] = evaluator(state, world, info, tmx, tmy, boat, ammo)
   end
-  state.pool_cache[12] = eval_wait_for_lgm(state, info)
+  state.pool_cache[12] = eval_wait_for_lgm(state, info, world)
   state.pool_cache[14] = eval_take_cover(state, world, info, tmx, tmy, boat, ammo)
   -- Pool 15: the kill_me_wait INITIATOR row (see eval_kill_me_wait).
   state.pool_cache[15] = KM.eval_wait(state, world, info, tmx, tmy)
@@ -18138,13 +20561,16 @@ local function goal_selection(state, world, info, quiet)
       -- trigger only; critical armour does not flee here (knob off: level 0).
       _do_flee = (_haul.triggered or (critical and not _haul.split_only)) and not _km_exec
     end
+    -- C.HAUL_FLEE_HOLD_TICKS: keep the flee injected for a while after the
+    -- trigger ends (M.haul_flee_hold; the flee injection only).
+    _do_flee = M.haul_flee_hold(state, info, _haul, _do_flee, _km_exec)
   elseif _flee_mode then
     _do_flee = critical and not _km_exec
   end
   if _do_flee then
     if critical and info.base then
       local base_useless = true
-      if info.armour < C.TANK_FULL_ARMOUR and (info.base.armour or 0) > 0 then base_useless = false end
+      if info.armour < C.TANK_FULL_ARMOUR and U.base_info_usable_armour_steps(info.base.armour) > 0 then base_useless = false end
       if info.shells < C.TANK_FULL_SHELLS and (info.base.shells or 0) > 0 then base_useless = false end
       if base_useless then
         U.set_blocked(state, U.mkey(tmx, tmy), state.tick + 200, "refuel_base_useless")
@@ -18156,6 +20582,14 @@ local function goal_selection(state, world, info, quiet)
     end
     local base, bid, bdist, base_cands = nearest_resupply_base(world, tmx, tmy, boat, ammo, state, info,
                                                     C.FLEE_DANGER_WEIGHT, cur_mx, cur_my, C.FLEE_DANGER_REJECT)
+    -- C.HAUL_AVOID_COVER: hauling, flee to the base whose route crosses the
+    -- least enemy ground and pill fire (haul_avoid.lua M.flee_pick).
+    state._ha_flee_note = nil
+    state._ha_flee_sticky = nil
+    if base and C.HAUL_AVOID_COVER and _haul.level > 0 then
+      base, bid, bdist = M.HA.flee_pick(state, world, info, tmx, tmy, boat, base, bid, bdist,
+                                        base_cands, cur_mx, cur_my)
+    end
     if base then
       local win_cand = nil
       for _, c in ipairs(base_cands) do
@@ -18169,14 +20603,24 @@ local function goal_selection(state, world, info, quiet)
       -- curve would be non-monotonic (armour=5 more expensive than
       -- armour=6). _critical_flee skips normal pool-1 shaping so
       -- BASE_COST/DEFICIT/LGM_WAIT don't layer on top.
+      -- pool_cache can be nil here: init.lua wipes it on respawn and on
+      -- boat loss, and this tick can reach goal_selection before a rebuild.
+      -- Start an empty table so the flee injection below can write pool 1.
+      if not state.pool_cache then state.pool_cache = {} end
       local _prev_cost = (state.pool_cache[1] and state.pool_cache[1].cost) or math.huge
       local _crit_cost = math.min(40, _prev_cost)
-      local flee_desc = BRAIN_POOL_VIZ and string.format("CRITICAL flee_to_base#%d arm=%.0f<%d dist=%.0f cost=%.0f",
-                                       bid, info.armour, flee_threshold, bdist, _crit_cost) or ""
+      local flee_desc = BRAIN_POOL_VIZ and (string.format("CRITICAL flee_to_base#%d arm=%.0f<%d dist=%.0f cost=%.0f",
+                                       bid, info.armour, flee_threshold, bdist, _crit_cost)
+                                       .. (state._ha_flee_note or "")
+                                       .. (state._haul_flee_hold_left
+                                           and string.format(" hold(%d left)", state._haul_flee_hold_left) or "")) or ""
       state.pool_cache[1] = {
         goal = {
           kind = "flee_to_base", mx = base.mx, my = base.my,
           wx = U.m2w(base.mx), wy = U.m2w(base.my), target_id = bid,
+          -- C.HAUL_FLEE_REFUEL_STICKY (haul_avoid.lua M.flee_pick): this flee
+          -- kept the refuel base; flee_pick keeps it while this goal holds.
+          _ha_sticky = state._ha_flee_sticky or nil,
         },
         cost = _crit_cost,
         desc = flee_desc,
@@ -18687,6 +21131,12 @@ local function goal_selection(state, world, info, quiet)
               if ce then ce._lgm_wait_floor = wait_floor end
             end
           end
+          -- REFUEL_RECHARGED_FLOOR: armour no longer low = the final refuel cost
+          -- never drops below the floor, even after the LGM-wait clamp.
+          if C.REFUEL_RECHARGED_FLOOR and (info.armour or 0) > C.ARMOUR_LOW
+             and final_cost < C.REFUEL_RECHARGED_FLOOR_COST then
+            final_cost = C.REFUEL_RECHARGED_FLOOR_COST
+          end
           entry = { goal = entry.goal, desc = entry.desc,
                     cost = final_cost,
                     cands = entry.cands, _pill = entry._pill, _pill_id = entry._pill_id,
@@ -18854,6 +21304,16 @@ local function goal_selection(state, world, info, quiet)
       end
     end
 
+    -- ── HAUL_AVOID_COVER reject pass (haul_avoid.lua) ───────────────────
+    -- Pills aboard and no builder (haul level 1.0): a row whose target or
+    -- route is in hostile/neutral pill fire or on enemy ground goes to the
+    -- reject sentinel, like the STAY_AREA pass. refuel / flee / take_cover
+    -- and the other escape or protect kinds are exempt (M.HA.EXEMPT).
+    if C.HAUL_AVOID_COVER then M.HA.pool_pass(state, world, info, pool) end
+    -- HAUL_LOW_TREES_NO_ENGAGE: pill aboard, too few trees for a panic place,
+    -- enemy tank close: no attack_tank row (M.low_trees_pool_pass).
+    M.low_trees_pool_pass(state, info, tmx, tmy, pool)
+
     -- ── Pin REJECT sentinels ──
     -- A rejected row's cost is a DISPLAY sentinel (1e30), not a score. Running
     -- it through the influence x2, the suicider multiplier, the phase weight
@@ -18909,6 +21369,7 @@ local function goal_selection(state, world, info, quiet)
            and not INF_EXEMPT[c.goal.kind] and not c.goal.follow_through
            and not M.focus_plan_flat(c.goal, info)
            and not c.goal.km_ally_pn
+           and not c.goal._repo_yield_unlock
            and not c._reject_sentinel then
           local im, inf = M.influence_mult_at(c.goal.mx, c.goal.my)
           if im ~= 1.0 then
@@ -19139,11 +21600,33 @@ local function goal_selection(state, world, info, quiet)
         commitment = commitment + (C.SEA_PILL_LEG_COMMITMENT or 150)
       end
     end
+    -- COMMIT_RELEASE_ON_DONE: a current goal that is done by its own rule
+    -- (refuel_at_base at its armour target, or on a dry base, with shells
+    -- above SHELLS_LOW) charges no commitment. The bonuses below only apply
+    -- to attack_* / capture_base current goals, so for a released refuel
+    -- effective_commit stays 0. Switch fees and history stay.
+    -- Logged once per change of the release state for this goal. Quiet
+    -- (scoring-only) calls neither log nor touch state._commit_release_key.
+    do
+      local _old_commit = commitment
+      local _rel_why
+      commitment, _rel_why = M.commit_release(state.goal, info, commitment,
+                                              state, state.tick)
+      local _rel_key = _rel_why and (tostring(state.goal_set_tick) .. ":" .. state.goal.kind) or nil
+      if not quiet and _rel_key ~= state._commit_release_key then
+        state._commit_release_key = _rel_key
+      end
+    end
     -- Track per-goal commitment bonuses. Bonuses stack on TOP of the capped
     -- base commitment so they aren't swallowed by GOAL_COMMITMENT_CAP.
     local cur_is_attack_tank = (state.goal.kind == "attack_tank")
     local cur_is_attack_base = (state.goal.kind == "attack_base")
     local cur_is_capture_base = (state.goal.kind == "capture_base")
+    -- The capture_base bonus in effective_commit and its reason (log only).
+    local _cb_commit, _cb_why = 0, nil
+    if cur_is_capture_base then
+      _cb_commit, _cb_why = M.capture_base_commit_bonus(state, state.goal)
+    end
     for _, c in ipairs(pool) do
       -- defend_pill vs an in-progress attack_pill: tier the resistance by the
       -- take's real investment (see ATK_SHOOTING_SUBS / ATK_BUILD_SUBS).
@@ -19165,6 +21648,15 @@ local function goal_selection(state, world, info, quiet)
           _defend_tier = "full"
           c._ci_forced_hyst = true
         end
+      end
+      -- C.REPOSITION_HANDOFF_ON_DEFEND: the defend alarm row this replan's
+      -- reposition pool yielded to pays no switch / commitment: they come
+      -- from the reposition we are leaving (M.repo_yield_row).
+      if c.goal.kind == "defend_pill" and c.goal.alarm and M.repo_yield_row(state) then
+        c.hysteresis  = "none:repo_yield"
+        c.switch_flat = 0
+        c.commit_val  = 0
+        goto continue_hyst
       end
       -- ESCAPE_NO_BUILDER_SKIP_HYST: a FULL zero for the escape rows while
       -- the tank is loaded and builder-less. Checked BEFORE the ordinary
@@ -19188,6 +21680,16 @@ local function goal_selection(state, world, info, quiet)
           c._escape_no_hyst = true
           goto continue_hyst
         end
+      end
+      -- HAUL_LOW_TREES_NO_ENGAGE: the haul take_cover and the flee enter
+      -- free (switch 0, commitment 0; history still applies). Same
+      -- asymmetry as the rules above: once one is the goal, others pay.
+      if M.haul_lt_escape(state, c.goal) then
+        c.hysteresis  = "none:low_trees"
+        c.switch_flat = 0
+        c.commit_val  = 0
+        c._low_trees_no_hyst = true
+        goto continue_hyst
       end
       if HAUL_SETUP_SUB and c.goal.kind == "take_cover"
          and (c.goal._tc_trigger or ""):sub(1, 4) == "haul" then
@@ -19232,7 +21734,8 @@ local function goal_selection(state, world, info, quiet)
         local cg = goal_group(c.goal.kind)
         if cg == cur_group
            and (c.goal.mx ~= state.goal.mx or c.goal.my ~= state.goal.my)
-           and not M.pt2_same_take(c.goal, state.goal) then
+           and not M.pt2_same_take(c.goal, state.goal)
+           and not M.km_same_wait(c.goal, state.goal) then
           c.cost = c.cost + C.GOAL_TARGET_SWITCH_PENALTY
           c.hysteresis = "target"
           c.switch_flat = C.GOAL_TARGET_SWITCH_PENALTY
@@ -19263,8 +21766,11 @@ local function goal_selection(state, world, info, quiet)
       -- onto a neutral / just-ground-down base), hold it as hard as the grind.
       -- No shell gate — capturing needs no ammo. Critical-armour flee still
       -- preempts via init.lua's urgent goal-override (separate from this).
+      -- C.CAPTURE_BASE_COMMIT_AFTER_SHOT: only when we shot this base down
+      -- ourselves (M.capture_base_commit_bonus; _cb_commit / _cb_why are
+      -- computed once above the loop).
       if cur_is_capture_base then
-        effective_commit = effective_commit + C.CAPTURE_BASE_COMMITMENT_BONUS
+        effective_commit = effective_commit + _cb_commit
       end
       -- defend_pill interrupting a wall-BUILDING attack: replace the full
       -- attack-pill commitment stack with a modest flat so a clearly cheaper
@@ -19272,19 +21778,78 @@ local function goal_selection(state, world, info, quiet)
       if _defend_tier == "moderate" then
         effective_commit = C.DEFEND_ATTACK_BUILD_COMMITMENT or 40
       end
+      -- C.DEFEND_ALARM_UNCOVERED_NO_HYST: an alarmed defend_pill row that
+      -- no ally answers pays no switch and no commitment (the pill is lost
+      -- otherwise). Not against an attack_pill (its tiers above decide) and
+      -- not the close-interrupt row (it pays them on purpose).
+      local _sw, _hy = nil, nil
       if cg ~= cur_group then
-        c.cost = c.cost + C.GOAL_SWITCH_PENALTY + effective_commit
-        c.hysteresis = "type"
-        c.switch_flat = C.GOAL_SWITCH_PENALTY
-        c.commit_val  = effective_commit
-        c._ab_commit  = _ab_commit
+        _sw, _hy = C.GOAL_SWITCH_PENALTY, "type"
       elseif (c.goal.mx ~= state.goal.mx or c.goal.my ~= state.goal.my)
              and not M.pt2_same_take(c.goal, state.goal) then
-        c.cost = c.cost + C.GOAL_TARGET_SWITCH_PENALTY + effective_commit
-        c.hysteresis = "target"
-        c.switch_flat = C.GOAL_TARGET_SWITCH_PENALTY
+        if M.km_same_wait(c.goal, state.goal) then
+          -- C.KILL_ME_WAIT_STICKY: our own kill_me_wait on a moved tile.
+          -- The waived numbers go to the KILL_ME_STICKY line below.
+          c.hysteresis  = "none:km_sticky"
+          c.switch_flat = 0
+          c.commit_val  = 0
+          c._km_sticky  = { sw = C.GOAL_TARGET_SWITCH_PENALTY, cmt = effective_commit }
+        else
+          _sw, _hy = C.GOAL_TARGET_SWITCH_PENALTY, "target"
+        end
+      end
+      if _sw and _defend_tier == nil and c.goal.kind == "defend_pill"
+         and M.defend_uncovered_row(state, world, info, c.goal) then
+        c.hysteresis  = "none:alarm_uncovered"
+        c.switch_flat = 0
+        c.commit_val  = 0
+        c._uncov_sw_was, c._uncov_cmt_was = _sw, effective_commit
+        -- C.DEFEND_ALARM_V2: a LOW alarm (no hit / build trigger) pays
+        -- DEFEND_ALARM_V2_LOW_SWITCH_MULT (0.5) of the switch + commitment
+        -- instead of none. FULL: none, as above.
+        if c.goal.alarm_level == "low" then
+          local m = C.DEFEND_ALARM_V2_LOW_SWITCH_MULT or 0.5
+          c.hysteresis  = "half:alarm_low_uncovered"
+          c.switch_flat = _sw * m
+          c.commit_val  = effective_commit * m
+          c.cost = c.cost + c.switch_flat + c.commit_val
+        end
+        if not quiet and BRAIN_DEBUG_MODE then
+        end
+        if c.desc and c.desc ~= "" then
+          if c.goal.alarm_level == "low" then
+            c.desc = c.desc .. string.format(
+              " uncovered_low{no ally answers pill#%s, alarm LOW: (sw %.1f + cmt %.1f) x%.2f = %.1f}",
+              tostring(c.goal.target_id), _sw, effective_commit,
+              C.DEFEND_ALARM_V2_LOW_SWITCH_MULT or 0.5, c.switch_flat + c.commit_val)
+          else
+          c.desc = c.desc .. string.format(
+            " uncovered{no ally answers pill#%s: sw %.1f + cmt %.1f waived}",
+            tostring(c.goal.target_id), _sw, effective_commit)
+          end
+        end
+      elseif _hy == "type" and c.goal.kind == "place_pill_strategic" and c.goal._asp_id
+             and M.AS.skip_hyst(state.goal, c.goal, M.AS.alarmed(state, world)) then
+        -- C.ALARM_SUPPORT_PLACE (Andrew, 2026-12-10): the place row supports
+        -- our alarmed pill with no support and the trigger holds: no type
+        -- switch and no commitment (ALARM_SUPPORT_SKIP_HYST_SCOPE: "defend"
+        -- = only away from defend_pill, "any" = any current goal).
+        c.hysteresis  = "none:alarm_support"
+        c.switch_flat = 0
+        c.commit_val  = 0
+        if not quiet and BRAIN_DEBUG_MODE then
+        end
+        if c.desc and c.desc ~= "" then
+          c.desc = c.desc .. string.format(" alarm_support_hyst{pill#%s: sw %.1f + cmt %.1f waived}",
+            tostring(c.goal._asp_id), _sw, effective_commit)
+        end
+      elseif _sw then
+        c.cost = c.cost + _sw + effective_commit
+        c.hysteresis = _hy
+        c.switch_flat = _sw
         c.commit_val  = effective_commit
         c._ab_commit  = _ab_commit
+        if cur_is_capture_base then c._cb_commit, c._cb_why = _cb_commit, _cb_why end
       end
       ::continue_hyst::
     end
@@ -19410,12 +21975,38 @@ local function goal_selection(state, world, info, quiet)
            and ((info.armour or 99) <= C.ARMOUR_LOW or (info.shells or 99) <= 0) then
           hist_pen = 0
         end
+        -- C.KILL_ME_WAIT_STICKY: our own kill_me_wait on a moved tile is the
+        -- current goal too. Its history is its own earlier wait tiles, not
+        -- a loop between goals. (The current-goal exemption above matches
+        -- on the tile, so it missed this row.)
+        if M.km_same_wait(c.goal, state.goal) then
+          c._km_sticky = c._km_sticky or { sw = 0, cmt = 0 }
+          c._km_sticky.hist = hist_pen
+          c._km_sticky.hk, c._km_sticky.ht = kind_count, target_count
+          hist_pen = 0
+        end
         if hist_pen > 0 then
           c.cost = c.cost + hist_pen
           c.hist_target = target_count
           c.hist_kind   = kind_count
         end
         ::continue_hist::
+      end
+    end
+
+    -- C.KILL_ME_WAIT_STICKY audit line: what the moved kill_me_wait row
+    -- would have paid under the old rule.
+    for _, c in ipairs(pool) do
+      local ks = c._km_sticky
+      if ks then
+        if not quiet and BRAIN_DEBUG_MODE then
+        end
+        if c.desc and c.desc ~= "" then
+          c.desc = c.desc .. string.format(
+            " km_sticky{same kill_me_wait, tile %d,%d -> %d,%d: sw %.1f + cmt %.1f + hist %.1f waived}",
+            state.goal.mx or -1, state.goal.my or -1, c.goal.mx or -1, c.goal.my or -1,
+            ks.sw or 0, ks.cmt or 0, ks.hist or 0)
+        end
       end
     end
 
@@ -19563,7 +22154,8 @@ local function goal_selection(state, world, info, quiet)
           if (c.goal.kind == state.goal.kind
               and c.goal.mx == state.goal.mx
               and c.goal.my == state.goal.my)
-             or M.pt2_same_take(c.goal, state.goal) then
+             or M.pt2_same_take(c.goal, state.goal)
+             or M.km_same_wait(c.goal, state.goal) then
             cur_entry = c
             break
           end
@@ -19600,7 +22192,9 @@ local function goal_selection(state, world, info, quiet)
             if pce and pce.goal and pce.cost
                and pce.goal.kind == state.goal.kind
                and pce.goal.mx == state.goal.mx
-               and pce.goal.my == state.goal.my then
+               and pce.goal.my == state.goal.my
+               -- C.HAUL_AVOID_COVER: a rejected current goal is not carried.
+               and not (C.HAUL_AVOID_COVER and M.HA.goal_why(state, world, info, state.goal)) then
               -- Carried-forward costs come straight from pool_cache, which is
               -- PRE-selection — so the suicider multiplier (applied in the pool
               -- pass above, which this entry missed) has to be re-applied here
@@ -20134,6 +22728,12 @@ function M.pick_goal(state, world, info, quiet)
     g = { kind = "explore", mx = cx, my = cy, wx = U.m2w(cx), wy = U.m2w(cy),
           _stay_fallback = true }
   end
+  -- HAUL_AVOID_COVER: pills aboard and no builder = the explore target and
+  -- route stay in our territory and out of pill fire, or the tank holds on
+  -- the safest friendly base (haul_avoid.lua M.explore_guard).
+  if C.HAUL_AVOID_COVER and g and g.kind == "explore" then
+    g = M.HA.explore_guard(state, world, info, g, quiet)
+  end
   return g
 end
 
@@ -20153,6 +22753,12 @@ M._pick_goal_inner = function(state, world, info, quiet)
     player_names = info.player_names,
     armour = info.armour, shells = info.shells,
   }
+  -- TEST_FORCE_GOAL (test only, test_force_goal.lua): a scenario's order
+  -- pins this bot to one goal. "" in every preset = never taken.
+  if C.TEST_FORCE_GOAL ~= "" then
+    local fg = require("test_force_goal").pick(state, world, info, quiet)
+    if fg then return fg end
+  end
   -- PING SUICIDE RUN (orders.lua). A human's bot-command + attack ping pair
   -- sent this tank at one pill until it or the pill dies. Nothing else is
   -- scored: no refuel, no flee, no shell or armour gate. The run's own end

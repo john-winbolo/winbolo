@@ -157,6 +157,118 @@ M.PILL_DANGER_ANGER = 200  -- additional penalty when fully angry (anger=1.0, qu
 -- Pillbox Tag sets 0.01 on every bot, so pills count almost nothing.
 -- 1.0 = no change (an ordinary game).
 M.PILL_DANGER_MULT  = 1.0  -- keel 1.0
+-- PILL_DANGER_LIVE_TERRAIN (2026-12-08, bug fix, HELM): the pill danger
+-- stamp reads each tile's terrain factor (16 / speed, hazard neighbour,
+-- tree hide) from the live map when it stamps (gh_threat.stamp_pill). Off
+-- (MAST, KEEL) = the factor cache built on the first think and refreshed
+-- only for tiles the brain saw change. A tile changed out of its sight kept
+-- its old factor: arena A's field, painted grass after the brain started,
+-- still priced as deep sea (x5.3), so every grass standoff cost about 4x the
+-- road band's and Alpha drove east round the pill in job 3 (tie5).
+M.PILL_DANGER_LIVE_TERRAIN = true  -- 2026-12-08
+-- CHARGE_SHOT_PILL_STOP (2026-12-08, bug fix, HELM): the charge (steering
+-- attack_pill_steer) fires, and picks its aim point, only on a shell line
+-- with no live pill before the target. Its shell test is a plain tile walk
+-- that stops at nothing, so a line through our own blocker pill passed:
+-- arena A job 2 (tie6), 13 shots into our blocker (136,123) until it died.
+-- Off (MAST, KEEL): the target on the walk is enough, as before.
+M.CHARGE_SHOT_PILL_STOP = true  -- 2026-12-08
+-- QUICK_REPAIR_LIVE_ENTRY (2026-12-08, bug fix, HELM): a quick repair of a
+-- LIVE blocker (top-up) counts the builder as in danger from the tick he
+-- steps onto the blocker square (the engine's walk, cpf_lgm_walk_path_wu),
+-- not from his arrival at its centre. A shell that hits the live pill
+-- explodes on that square, so it kills him there before he reaches the
+-- centre. The early rule (T_safe + margin) and the fire check's stay window
+-- start at that entry tick. Before: tie7 A take 2, send at t=1641 walk=39
+-- (centre 1681); he stepped onto (136,123) at 1674 and the target's last
+-- shot (fired 1643, landed 1675) killed him. Off (MAST, KEEL) = centre.
+M.QUICK_REPAIR_LIVE_ENTRY = true  -- 2026-12-08
+-- QUICK_REPAIR_SHELL_TILE_EXIT (2026-12-08, bug fix, HELM): the quick
+-- repair of a DEAD blocker waits for every hostile shell on its tile to
+-- LEAVE the tile (or end its life there), not only to enter it. A dead pill
+-- does not stop a shell; it flies on over the square for about 8 ticks, and
+-- the pill rebuilt in that time stops it at once: the blast kills the
+-- builder on the square. Before: lenovo_watch_oil 20261208_222708 bot0, send
+-- at t=4458 with T_safe=4472 (a neutral shell entered (134,133) at 4472);
+-- he rebuilt the pill at 4479 while that shell was still over the tile, and
+-- died. Off (MAST, KEEL) = the entry tick, as before.
+M.QUICK_REPAIR_SHELL_TILE_EXIT = true  -- 2026-12-08
+-- TAKE_COVER_NEED_SAFER_PICK (2026-12-09, bug fix, HELM): take_cover bids
+-- only when its pick is safer than where the tank stands (margin > 0). The
+-- haul / panic_no_build floor (cost 10) and the bad_ground bid (60 - margin)
+-- did not look at the margin, so they sent the tank to a WORSE tile.
+-- Before: lenovo_watch_oil 20261208_222708 bot1 t=89847 (brain tick, 29:57):
+-- at (126,125) beside enemy pill #9 (125,125), panic_no_build bid 10 for the
+-- sticky pick (125,124): safety -8.4 vs here -8.1 (margin -0.4), also
+-- beside #9. It beat flee_to_base (95.0), and the bot flipped take_cover /
+-- flee / refuel without reaching a safe place. Standing on the pick keeps
+-- the old hold rules. Off (MAST, KEEL) = the old bids. No new numbers.
+M.TAKE_COVER_NEED_SAFER_PICK = true  -- 2026-12-09
+-- TAKE_COVER_PATH_DANGER_W (2026-12-09, Andrew approved 0.05, HELM): the
+-- take_cover pick prices the pill-danger part of the travel at this weight;
+-- the terrain part keeps TAKE_COVER_W_TRAVEL (0.6).
+--   adj = safety - 0.6 * (travel - path_danger) - 0.05 * path_danger
+-- path_danger = what the path search added for pill danger on the way
+-- (cpathfinder.smart_cost_split). Before, the danger on the way counted at
+-- 0.6, 4x the exposure at the spot (W_EXPO 0.15), so a tile beside the pill
+-- beat a safe tile further off. lenovo_watch_oil 20261208_222708 bot1
+-- t=89847 (brain tick, 29:57): pick (125,124) beside #9, safety -8.4,
+-- travel 283; safe (126,134), safety 19.0, travel 539; old adj -178.2 vs
+-- -304.4. Break-even weight is about 0.07.
+-- TAKE_COVER_PATH_DANGER is the on/off switch; the weight stays a number,
+-- because a preset or cfg= token cannot put false into a number constant
+-- (init.lua _cfg_set refuses a type change). Off (MAST, KEEL) = the whole
+-- travel at 0.6, as before.
+M.TAKE_COVER_PATH_DANGER = true    -- 2026-12-09
+M.TAKE_COVER_PATH_DANGER_W = 0.05  -- 2026-12-09 Andrew
+-- TAKE_COVER_OUT_OF_RANGE (2026-12-09, Andrew via coordinator, HELM): a
+-- take_cover tile inside any enemy (hostile or neutral, alive) pill's
+-- range (PILL_RANGE_MAP, 9 squares) never wins over a tile outside every
+-- pill's range, and the sticky pick does not hold such a tile when the scan
+-- found an out-of-range one. No out-of-range tile = the old ranking.
+-- Why: with TAKE_COVER_PATH_DANGER_W alone, take_cover_safer_pick (ROOST)
+-- picked (126,128) beside #9 at t=97 (margin +7.9, path_danger 342) and
+-- held it to t=247; out of #9's range at f+401 (limit 300). Off (MAST,
+-- KEEL) = the old ranking. No new numbers.
+M.TAKE_COVER_OUT_OF_RANGE = true  -- 2026-12-09
+-- TAKE_COVER_LETHAL_PATH (2026-12-10, bug fix, HELM; needs
+-- TAKE_COVER_PATH_DANGER): take_cover never picks a tile whose path the
+-- tank cannot live through, and the danger on the way weighs more as the
+-- armour runs down. Engine facts only, no new numbers:
+--   ticks  = per path tile (the start tile left out) 256 / TERRAIN_SPEED,
+--            x1.41 on a diagonal step (the path search's own price)
+--   shots  = per enemy pill (hostile or neutral, alive, deployed):
+--            floor(ticks on tiles within its range (live pill_range,
+--            2048 wu = 8 squares) / its reload at its anger now)
+--            (pt2_start.pill_interval: 100 50 25 12 6, as PT2 finish lock)
+--   damage = sum of shots x the armour one shell takes (live hit_taken, 5)
+--   lethal = damage >= armour: the tile is rejected (lethal_path). Every
+--            tile lethal = no take_cover bid (reject lethal_path), so the
+--            other goals (refuel, the take, the fight) decide.
+--   weight = TAKE_COVER_PATH_DANGER_W x full armour / armour (0.05 at
+--            40, 0.10 at 20, 0.20 at 10); the sticky pick obeys both.
+-- Why: lenovo bench HELM vs MAST, DH-Oil Rig Corners (brain ticks):
+--   20261209_235434_2_helm100c_g016 bot1 t=29210: armour 20 beside angry
+--   enemy pill #14 (137,109); pick (128,110), travel 1079, path_danger
+--   1058 (98%), adj -70.4 at 0.05; dead at t=29261 on the way.
+--   20261209_235434_3_helm100c_g016 bot1 t=44697: armour 25 refuelling at
+--   base #10; pick (108,123), travel 1197, path_danger 1142 (95%); dead
+--   at t=44941, never left (110,114).
+-- Off (MAST, KEEL) = the old pick and the flat 0.05.
+M.TAKE_COVER_LETHAL_PATH = true  -- 2026-12-10
+-- TAKE_COVER_PRETEND_HAUL_MARGIN (2026-12-10, bug fix, HELM): the haul
+-- floor (TAKE_COVER_HAUL_FLOOR) for a HAUL_SHELL_SPLIT pretend carry (no
+-- pill aboard, a pill take in an earlier step, a shell coming) needs the
+-- pick to clear the calm danger margin TAKE_COVER_MIN_DANGER_MARGIN (8),
+-- as an untriggered move does. A pretend carry has no pill to save; the
+-- take is what is at stake. Below the margin the row falls through to the
+-- other triggers (bad_ground, calm, reject) as if haul had not fired.
+-- Why: 20261209_223606_4_helm100c_g010 bot0 t=71563 (brain tick, 23:52):
+-- armour 30, attack_pill #10 plan_position; HAUL_SHELL no_blocker pill#11
+-- pretend=true; take_cover bid 10 (hysteresis skipped) for (125,123),
+-- danger margin 0.7, and beat the take (184.2). The take was dropped.
+-- Off (MAST, KEEL) = the floor at any margin > 0.
+M.TAKE_COVER_PRETEND_HAUL_MARGIN = true  -- 2026-12-10
 -- Radial falloff at the edge of PILL_RANGE_MAP. 0.5 = 50% drop, so the
 -- rim reads as 50% of point-blank danger. The whole disk is in the
 -- pill's actual fire range; the earlier 1-d/(R+1) curve dropped to
@@ -184,6 +296,21 @@ M.BASE_INFLUENCE_RADIUS   = 12
 M.BASE_INFLUENCE_STRENGTH = 100
 M.PILL_INFLUENCE_RADIUS   = 8
 M.PILL_INFLUENCE_STRENGTH = 60
+-- 2026-12-07 (Andrew, shakedown Oil 20261207_020756_2 bot0 tick 53301): the
+-- enemy stole back base 13, which no enemy pill guards and which is easily
+-- taken back, yet its stamp (r12, 100) bent the front line deep into our
+-- side and pulled a pill placement there. "pills only, with bases used while
+-- the total live pills (both sides) is less than or under N", N = 4.
+-- Bases stamp influence only while the live pills on the map (friendly +
+-- hostile, not carried, not dead; neutral pills do not count) number this
+-- many or fewer. Above it, only pills stamp. The early game, with few pills,
+-- still gets a front line from the bases. One grid, so every influence
+-- reader changes with it (pill roles, placement, goal pricing x2/x0.5, take
+-- spots, standoff, haul, demine, double take). A value at or above the
+-- map's pill count (16 on most maps, 999 always) = bases always stamp,
+-- the old rule. Log effect: INF_CHANGE adds bases=on|off and live=N.
+-- PRESETS.mast and PRESETS.keel = 999.
+M.INF_BASES_MAX_LIVE_PILLS = 4
 -- Influence tail: grow each side's stamped cores outward over passable ground
 -- so unclaimed gaps between our pills/bases read as ours (and theirs as
 -- theirs), and the front line forms where the two tails meet instead of at
@@ -486,6 +613,18 @@ M.REFUEL_ENEMY_TANK_RANGE        = 40   -- tiles: hostile tank counts toward com
 M.REFUEL_MAX_ENEMY_TANKS_COUNTED = 2    -- cap on tanks counted in combat target
 M.REFUEL_DEPLETION_PENALTY = 80   -- max penalty for a base that can't get us above LOW thresholds
 M.REFUEL_OBS_STALE = 500  -- ignore observed stock older than this many ticks (base regenerates)
+-- REFUEL_BASE_USABLE_STOCK (bug fix 2026-12-05, debug session
+-- 20261205_115959_4_shakedown_bcb player 1 brain tick 77439): count a base's
+-- stock as what the engine will hand out, not what it holds.  bases.c
+-- basesRefueling gives armour only while base armour - base_armour_give (5)
+-- >= base_min_armour (10), so 10-14 armour gives none and 20 gives 10.
+-- HELM sat on its own base #15 holding 12-13 armour, gained nothing, and
+-- died at 0 armour (28 deaths over two Bob's Country Bunker games).  Used
+-- by the refuel score (supply_ratio), the refuel base rules (util.lua),
+-- a new reject when armour is the need and the base gives none, and the
+-- on-base leave checks.  false = raw stock (old rule); false in
+-- PRESETS.mast and PRESETS.keel.
+M.REFUEL_BASE_USABLE_STOCK = true
 -- Low-stock markup (author, 2026-09-03): a base that gets PAST the low_stock
 -- reject (it can supply at least one thing we need) but whose observed stock
 -- of a resource we DO need is below REFUEL_MIN_STOCK is 10% dearer for each
@@ -605,6 +744,29 @@ M.REFUEL_PAD_TANK_OFFSET = 0.7071
 -- (capture_base, attack_base, base_steal) is not changed. false = the old cost-only rule;
 -- false in PRESETS.mast and PRESETS.keel.
 M.REFUEL_PADHIT_REJECT = true
+-- REFUEL_PAD_PARK (Andrew 2026-12-05, Chew Toy 3 bot0 t=5400): bases #11
+-- (114,110) and #12 (112,115) were full and next to the tank at 20 armour,
+-- but each was 8.5-8.6 tiles from a neutral pill, so the pad-reach test
+-- called it hit (padhit x danger 1.33, danger ~420) and the tank drove 28
+-- tiles to base #10.  The pill reached only one corner of each tile.  With
+-- the knob on, each live hostile/neutral pill is classed per base by its
+-- tile-centre distance d (util.lua U.refuel_pad_park): d > 8 + 0.7071 cannot
+-- reach, d <= 8 - 0.7071 covers the whole tile, else partial.  A base whose
+-- reaching pills are all partial and which has a park point on the tile more
+-- than PILL_FIRE_RANGE + REFUEL_PARK_MARGIN from every one of them is priced
+-- as a pad no pill reaches (pill layer off, no x danger penalty, no
+-- REFUEL_PADHIT_REJECT, no angry-pill-at-base cost), and the tank parks on
+-- that point (steering.lua refuel branch).  false = the old whole-tile rule;
+-- false in PRESETS.mast and PRESETS.keel.
+M.REFUEL_PAD_PARK = true
+-- Driving leeway (tiles) past PILL_FIRE_RANGE that a park point must keep
+-- from every partial pill, so a tank that stops a little off the point is
+-- still out of range.  Used only with REFUEL_PAD_PARK.
+M.REFUEL_PARK_MARGIN = 0.15
+-- How far (tiles) the park grid stays in from the base tile's edges, so a
+-- tank that coasts a little past the point is still on the base tile.  Used
+-- only with REFUEL_PAD_PARK.
+M.REFUEL_PARK_EDGE_MARGIN = 0.15
 -- Danger/threat-term multiplier applied across goal cost formulas
 -- when state.cautious_mode is true (see init.lua).  Cautious mode
 -- triggers on conditions like "LGM dead AND carrying pills" ??? we
@@ -629,6 +791,21 @@ M.FLEE_DANGER_WEIGHT    = 80
 -- it at the real switch penalty (30) makes that label reflect the hysteresis
 -- refuel actually pays via goal_selection, instead of overstating it at 100.
 M.REFUEL_SWITCH_THRESHOLD = 30
+-- REFUEL_BASE_STICK_MARGIN (Andrew, Dec 10 2026): the refuel base choice
+-- keeps the current refuel / flee target unless another base is cheaper by
+-- MORE than this many cost points. Case: debug session
+-- 20261209_235434_1_helm100c_g016 bot1, brain ticks 10247-10797 (3.4-3.6
+-- min): the winner flipped between base #6 and base #14 at every replan (cost
+-- gaps 2-8). The tank stood on base #6's pad at 10397 and drove off; it
+-- refuelled at #14 about 600 ticks (12 s) later. The goal layer's switch
+-- penalty could not stop it: each refuel path hands goal selection only ONE
+-- refuel row (its cheapest base), so the current base was never a row there.
+-- Applied where the base is chosen, in both refuel paths (goals.lua
+-- nearest_resupply_base and finalize_pools pool 1). The kept base keeps its
+-- real cost (no discount), so refuel prices against other goals as before.
+-- Log: REFUEL_STICK keep=#cur cost=.. best=#other cost=.. margin=N.
+-- 0 = off (the old pick: cheapest base). PRESETS.mast and PRESETS.keel = 0.
+M.REFUEL_BASE_STICK_MARGIN = 15
 -- When fleeing at critical armour, reject any base with pill danger above this.
 -- A calm pill at 2 tiles produces danger ~12; two pills ~24.  Sitting at such a
 -- base with near-zero armour means death before the refuel completes.
@@ -965,12 +1142,155 @@ M.PPT_PILL_BLOCKERS_MAX = 2    -- cap on how many carried pillboxes the shield p
 -- Once per take; ends on the pickup(s), on GET_PILL_BLOCKERS_TIMEOUT_TICKS per
 -- pill, on a lost pill, on preemption, or when the take's target becomes the
 -- blitz target (checked every GET_PILL_BLOCKERS_BLITZ_CHECK_TICKS).
--- attack.lua M.gpb_*. Off = no change. Per bot: cfg=GET_PILL_BLOCKERS=true
-M.GET_PILL_BLOCKERS = false                    -- Andrew, 2026-12-04, experiment
-M.GET_PILL_BLOCKERS_RANGE = 10                 -- tiles (euclidean) from the tank; Andrew, 2026-12-04, experiment
+-- attack.lua M.gpb_*. Off = no change. HELM on 2026-12-05, off again
+-- 2026-12-10 (Andrew); PRESETS.mast and PRESETS.keel = false.
+M.GET_PILL_BLOCKERS = false                    -- Andrew, 2026-12-10: off in HELM (fetched a blocker the take did not need; g066 bot1 t=42256)
+M.GET_PILL_BLOCKERS_RANGE = 10                 -- tiles (euclidean) from the tank (or the target, GPB_RANGE_TANK_OR_TARGET); Andrew, 2026-12-04, experiment
 M.GET_PILL_BLOCKERS_FRONT_NEIGHBOUR_TILES = 3  -- tiles (euclidean); Andrew, 2026-12-04, experiment
 M.GET_PILL_BLOCKERS_TIMEOUT_TICKS = 750        -- brain ticks per pill (15 s at 50/s); Andrew, 2026-12-04, experiment
 M.GET_PILL_BLOCKERS_BLITZ_CHECK_TICKS = 25     -- brain ticks between blitz checks (0.5 s); Andrew, 2026-12-04, experiment
+-- GPB_RANGE_TANK_OR_TARGET (Andrew, 2026-12-05): a pill is in range when it
+-- is within GET_PILL_BLOCKERS_RANGE of the tank OR of the take's target pill.
+-- The worst placed pill of the union wins (distance is not a score term; the
+-- tie-break stays: nearer to the tank, then the lower id). false = the tank
+-- only (the old rule). PRESETS.mast and PRESETS.keel = false.
+M.GPB_RANGE_TANK_OR_TARGET = true              -- Andrew, 2026-12-05
+-- GPB_SOLO_BLITZ (Andrew, 2026-12-05): "a blitz means more than 1 tank". A
+-- blitz with only us on the take (blitz party count 1: no ally broadcasts
+-- attack_pill on the target past negotiation) is no blitz for the fetch gate,
+-- so the fetch may run. The periodic blitz check (GET_PILL_BLOCKERS_BLITZ_
+-- CHECK_TICKS) uses the same meaning: a member who joins mid-fetch ends the
+-- fetch ("blitz"). A committed soldier never counts as solo. false = any
+-- blitz skips (the old rule). PRESETS.mast and PRESETS.keel = false.
+M.GPB_SOLO_BLITZ = true                        -- Andrew, 2026-12-05
+-- GPB_TEAM_CAP (Andrew, 2026-12-05): a team-wide cap on pills in use as take
+-- blockers. in_use = for each team bot (us + allies from their broadcasts):
+-- its carried pills, up to PPT_PILL_BLOCKERS_MAX, while on an attack_pill
+-- take or a fetch, plus 1 for a fetch in progress. team_pills = our team's
+-- live placed pills + carried pills (our view + the carry= broadcasts).
+-- cap = floor(team_pills * GPB_TEAM_CAP_FRAC). A fetch starts only while
+-- in_use < cap and fetches at most min(PPT_PILL_BLOCKERS_MAX - carried,
+-- cap - in_use) pills. Also: those held pills and the _in_use blocker pills
+-- are left out of the pill portfolio counts (not utility; the utility
+-- target stays 0). false = no cap, the old counts. PRESETS.mast and
+-- PRESETS.keel = false.
+M.GPB_TEAM_CAP = true                          -- Andrew, 2026-12-05
+M.GPB_TEAM_CAP_FRAC = 0.25                     -- Andrew, 2026-12-05: cap = floor(team_pills * 0.25), round down
+-- GPB_REFUEL_FIRST (Andrew, 2026-12-05): when GET_PILL_BLOCKERS finds an
+-- eligible pill but skips only for shells ("no_shells"), the take goes to a
+-- usable friendly base first (attack.gpb_base: usable shell stock, no live
+-- hostile / neutral pill within PILL_FIRE_RANGE, no pool-1 reject, reachable),
+-- tops shells up to TANK_FULL_SHELLS (the refuel_at_base goal, in place), then
+-- resumes the take on the same target and GET_PILL_BLOCKERS decides once more.
+-- No usable base: the old skip. Log lines GPB_PLAN, GPB_REFUEL.
+-- false = the old skip. PRESETS.mast and PRESETS.keel = false.
+M.GPB_REFUEL_FIRST = true                      -- Andrew, 2026-12-05
+-- REPOS_NO_INTERRUPT_REFUEL (bug fix, Andrew, 2026-12-05; debug session
+-- 20261205_145101_2_shakedown_bcb bot1 t=44197): a pill reposition bid does
+-- not win while our goal is a refuel (refuel_at_base / flee_to_base) and our
+-- shells are below the reposition pill's health + SHELL_RESERVE (the reserve
+-- GET_PILL_BLOCKERS uses). Reject tag "low_shells_refuel".
+-- false = the old rule. PRESETS.mast and PRESETS.keel = false.
+M.REPOS_NO_INTERRUPT_REFUEL = true             -- Andrew, 2026-12-05
+-- REPOS_DEAD_PILL_PICKUP (bug fix, Andrew, 2026-12-05; debug session
+-- 20261205_213607_3_shakedown_bcb bot1 t=52618): our committed reposition
+-- pill (the approved one, single or REPOSITION_DOUBLE pill 2) needs no
+-- shells to pick up once it is dead, or once our shells in flight cover its
+-- health. The capture goal stays valid at 0 shells while the kill shell
+-- flies (init.lua), and the reposition pool does not reject it for
+-- cooldown / low_ammo / low_shells_refuel (goals.lua). Log REPOS_DEAD_PICKUP.
+-- false = the old rule (0 shells dropped the goal; the dead pill stayed).
+-- PRESETS.mast and PRESETS.keel = false.
+M.REPOS_DEAD_PILL_PICKUP = true                -- Andrew, 2026-12-05
+-- REPOSITION_HANDOFF_ON_DEFEND (bug fix, Andrew, 2026-12-06; debug session
+-- 20261205_233341_2_shakedown_oil bot1 t=33447): an approved reposition
+-- (LOCK, x0.5 influence = 15) beat the defend alarm on our pill #6 (212.5)
+-- and the pill was lost. With the knob on:
+--   * the approved / locked reposition row costs LOCK + the bid's travel
+--     term to the pill (PILL_REPOSITION_DISTANCE_W, no new weight);
+--   * a defend alarm ON for another friendly pill this replan, and the
+--     reposition pill not yet carried (alive, not in a tank, not the pair's
+--     pill 2 with pill 1 in hand): the holder hands the approval to an ally
+--     that is free and nearer the pill (/info rvh, ally answers /info rva),
+--     else keeps it (REPO_YIELD_DEFEND); either way its reposition row is
+--     out of the pool this replan (in reposition_shoot: the honest bid cost,
+--     no influence mult) and the defend row pays no switch / commitment.
+-- Logs REPO_HANDOFF and REPO_YIELD_DEFEND. false = the old rule.
+-- PRESETS.mast and PRESETS.keel = false.
+M.REPOSITION_HANDOFF_ON_DEFEND = true          -- Andrew, 2026-12-06
+-- GPB_TWO_WITH_REFUEL (Andrew, 2026-12-05): fetch 2 blockers when, at the
+-- fetch start, the team cap has room for 2, a 2nd eligible pill is within
+-- GET_PILL_BLOCKERS_RANGE of the 1st, a usable base makes the trip
+-- 2nd pill -> base -> standoff (or target) <= GPB_TWO_REFUEL_TRIP_TILES
+-- (euclidean tiles), and our placed front pills stay >= front target - 1.
+-- Then: fetch 1, fetch 2, top shells up at the base, take with 2 blockers.
+-- Short of shells for the 2nd pill: 1 blocker, refuel per GPB_REFUEL_FIRST.
+-- false = 1 blocker rules only. PRESETS.mast and PRESETS.keel = false.
+M.GPB_TWO_WITH_REFUEL = true                   -- Andrew, 2026-12-05
+M.GPB_TWO_REFUEL_TRIP_TILES = 40               -- Andrew, 2026-12-05: tiles, 2nd pill -> base -> standoff
+-- Brain ticks a GET_PILL_BLOCKERS refuel step may take before the take
+-- resumes with the shells it has (not set by Andrew; agent choice 2026-12-05).
+M.GPB_REFUEL_TIMEOUT_TICKS = 3000
+-- PILL_WAR_REAL (Andrew, 2026-12-05; debug session
+-- 20261205_145101_1_shakedown_bcb bot0 t=20200): the pill war zone
+-- (goals.lua detect_pill_war_zone) pairs a friendly pill with a hostile pill,
+-- or with a neutral pill only while it is "under attack": our own view saw
+-- its armour drop on the map (p.last_hit_tick; not in a tank, not a capture)
+-- within the last PILL_WAR_SHOT_TICKS. No such pair: no pill war (the
+-- callers' fallbacks). false = any neutral pill counts (the old rule).
+-- PRESETS.mast and PRESETS.keel = false.
+M.PILL_WAR_REAL = true                         -- Andrew, 2026-12-05
+M.PILL_WAR_SHOT_TICKS = 9000                   -- Andrew, 2026-12-05: 1:30
+-- PILL_WAR_BY_NEED (Andrew, 2026-12-06; debug session
+-- 20261205_233341_1_shakedown_chew bot0 t=12800): the pill war zone took the
+-- first friendly/hostile pair in table order (#3/#14, centre (120,140)),
+-- while our pill #13 stood next to enemy #15 with no friendly pill in range.
+-- On: of all pairs, pick the one whose friendly pill has the fewest other
+-- live friendly pills within PILL_FIRE_RANGE; then the closer pair; then the
+-- lower pill ids. Log PILL_WAR_PICK on change. false = the first pair (old).
+-- PRESETS.mast and PRESETS.keel = false.
+M.PILL_WAR_BY_NEED = true                      -- Andrew, 2026-12-06
+-- PILL_WAR_NEAR_TANK (Andrew, 2026-12-06): "when looking at pill wars to
+-- support, we should consider distance to the tank. driving to the far west
+-- is silly when pill 10 is right there and needs support". PILL_WAR_BY_NEED
+-- order becomes: fewest support, then the smallest straight-line distance
+-- from our tank square to the pair midpoint, then the pair distance, then
+-- the pill ids. false = the old order (no tank term). PRESETS.mast and
+-- PRESETS.keel = false.
+M.PILL_WAR_NEAR_TANK = true                    -- Andrew, 2026-12-06
+-- PILL_WAR_SUPPORT_RADIUS (Andrew, 2026-12-06: "Support = the number of our
+-- other live pills within 4 euclidean"): the PILL_WAR_BY_NEED support count
+-- (how many other live friendly pills stand near OUR pill of the pair) uses
+-- this straight-line radius in squares. nil = PILL_FIRE_RANGE (8), the old
+-- radius. PRESETS.mast and PRESETS.keel = 8.
+M.PILL_WAR_SUPPORT_RADIUS = 4                  -- Andrew, 2026-12-06
+-- REPO_APPROVAL_SWITCH (bug fix, Andrew, 2026-12-05; debug session
+-- 20261205_145101_4_shakedown_bcb bot0 t=87402-91903): (a) when the
+-- reposition bid wins the pool for a pill other than the one our held
+-- approval names, the old approval is dropped (log "approval pill#X dropped
+-- for pill#Y", REPO_VOTE_TBL ev=dropped; no recent-memory) and the vote for
+-- the new pill may open in the same pass. (b) a BID TIMEOUT for a pill we
+-- never opened a vote for, because our own state held the OPEN gate shut
+-- (approval held / our vote pending / a vote active), sets no fail cooldown.
+-- false = the old rules. PRESETS.mast and PRESETS.keel = false.
+M.REPO_APPROVAL_SWITCH = true                  -- Andrew, 2026-12-05
+-- REPOSITION_DOUBLE (Andrew, 2026-12-05: "if there are two pills that both
+-- need repositioning close by a vote can propose, move both at once").
+-- When our reposition bid wins the pool and the OPEN gate passes, look for a
+-- 2nd back pill (same eligibility as the 1st, own view) within
+-- REPOSITION_DOUBLE_RANGE tiles (euclidean) of the 1st. The pair needs:
+-- back surplus >= 2; front missing >= 2, or the front not short at all (the
+-- single has no front rule; its need is the back surplus, here 2); 0 carried
+-- pills (2 in hand at most, the single's "carrying" limit); shells for both
+-- pills, or a usable base (attack.gpb_base) on a trip pill 1 -> base -> pill 2
+-- of at most GPB_TWO_REFUEL_TRIP_TILES. ONE vote (rvo with the 2nd pill; a NO
+-- on either pill fails the pair; a NO only on pill 2 opens a single vote on
+-- pill 1 in the same pass, no fail cooldown). Then: pill 1 down + pick up,
+-- refuel if shells < pill 2 health, pill 2 down + pick up, place both.
+-- Log lines REPO_DOUBLE. false = single repositions only.
+-- PRESETS.mast and PRESETS.keel = false.
+M.REPOSITION_DOUBLE = true                     -- Andrew, 2026-12-05
+M.REPOSITION_DOUBLE_RANGE = 10                 -- Andrew, 2026-12-05: tiles, same value as GET_PILL_BLOCKERS_RANGE
 -- ── Pill take v2 (2026-11-16; pilltake_v2_old.lua) ──
 -- Master knob. On: the v2 evaluator picks the take's standoff, its blockers
 -- (built by build_walls) and, with PT2_CHAINS, a chain of pills that shoot
@@ -1029,6 +1349,35 @@ M.PT2_LINK_CUT_MIN_SHOTS = 10
 -- stands now beats cover the builder must make. false = the old order.
 -- KEEL / MAST: false.
 M.PT2_PREFER_EXISTING_COVER = true
+-- PT2_REUSE_EXISTING_BLOCKERS (2026-12-06, Andrew: "should try to use the
+-- existing blockers it just built a few minutes ago. why didn't it?";
+-- debug session 20261206_014555_1_shakedown_bcb, player 0, pill #8 at
+-- (107,106), tick 10645). v2 and its C port. Two points of the same safe
+-- and kills: a point that needs no new wall or pill drop (its cover stands
+-- now) beats a point that needs one, even outside the travel band. Before,
+-- the walls (108,108), (109,109), (110,110) stood, v2 found the point at
+-- 136 deg safe with no new wall, but its travel score (287) was not inside
+-- the band (6.25) of a point that built 3 new walls (138 + 3 x 10 = 168),
+-- so v2 picked that point and built 3 more walls. No new value.
+-- false = the old rank. KEEL / MAST: false.
+M.PT2_REUSE_EXISTING_BLOCKERS = true
+-- PT2_LOW_ARMOUR_COVER (Andrew, 2026-12-07; debug session
+-- 20261207_003915_1_shakedown_oil, bot1, tick 1347: armour 20, neutral
+-- pill #4 at 15 health, a double take 4-6 with need=10 have=5 build=2;
+-- the armour floor ATTACK_PILL_UNSAFE_ARMOUR_FLOOR 20 let it through).
+-- Our armour at or under PT2_LOW_ARMOUR_COVER_ARM and the goal pill at
+-- ATTACK_PILL_UNSAFE_HP_THRESHOLD health or more: each pill of the take
+-- needs PT2_LOW_ARMOUR_COVER_SHOTS of cover (15 = three walls). The single
+-- bar (PPT_COVER_TARGET_SHOTS) and the chain bar
+-- (PT2_CHAIN_BLOCKER_MIN_SHOTS) rise to it before the fight (plan,
+-- gather, approach, wall build; never in aim / charge / finish). No plan
+-- reaches it (no point, no build spot, no trees): the take ends and pool 6
+-- rejects the pill ("pt2_low_armour_cover") until we refuel, so the bot
+-- refuels. Lua only: the C copies read the bars from inp (pt2_attack.lua).
+-- false = the old bars. KEEL / MAST: false.
+M.PT2_LOW_ARMOUR_COVER = true                 -- Andrew, 2026-12-07
+M.PT2_LOW_ARMOUR_COVER_ARM = 20               -- Andrew, 2026-12-07: our armour <= this
+M.PT2_LOW_ARMOUR_COVER_SHOTS = 15             -- Andrew, 2026-12-07: cover shots per pill (3 walls x SHIELD_WALL_COVER_SHOTS 5)
 -- PT2_CHAINS_ONLY (S10, speed): the v2 runs whose answer counts only as a
 -- safe chain (a non-goal A in group_step, the pt2_dbl shadow runs) plan no
 -- single take. A ring with no safe chain stops the run ("no chain") when
@@ -1082,6 +1431,51 @@ M.PT2_FARTHEST_RING_RADII = { 7.4, 7.2, 7.0, 6.6 }
 -- wfar= and carried= on PT2_CMP and PT2_DRIVE. false = the old rank.
 -- KEEL / MAST: false.
 M.PT2_FAVOR_BLOCKER_PLACE = true
+-- PT2_STANDOFF_FIRST_BLOCKER (Andrew 2026-12-08, HELM): "the pill drop
+-- calculated only AFTER the existing, unmodified 'choose standoff point'
+-- and only THEN can it vary the standoff slightly like max 2 degrees each
+-- side to try to find a block that blocks the pill but doesn't block our
+-- shots." Carrying a pill: v2 picks the standoff with no carried pill (no
+-- pill drop in its plans, no PT2_FAVOR_BLOCKER_PLACE keys). Then, for a
+-- safe single take, the blocker search: the chosen point, then the points
+-- of the same ring at +-1 and +-2 degrees round the pill (the one nearer
+-- the tank first). At each, a pill drop on a square that blocks the
+-- pill's fire at the tank and is off our shot's lane (v2's slot and lane
+-- tests, then the plan's confirm). The first that works is the standoff;
+-- none = no blocker pill for this take, the first point stays.
+-- pilltake_v2.sfb, pt2_attack.lua. Log: PT2_SFB. Off (MAST, KEEL) = the
+-- pill drop planned at every ring point, as before.
+-- Blitz takes only (Andrew 2026-12-08: "I had actually meant ONLY for
+-- blitz, I did not intend anything to touch the solo takes v2"): a take of
+-- 2+ tanks (attack.lua blitz_2plus, pt2_attack.is_blitz2). Any other take
+-- runs as with this knob off.
+M.PT2_STANDOFF_FIRST_BLOCKER = true  -- Andrew 2026-12-08
+-- BLITZ_COMMANDER_JOIN_BLOCKER (Andrew 2026-12-08, HELM): a blitz
+-- commander plans its standoff as a solo take, so its plan had no blocker
+-- search (PT2_STANDOFF_FIRST_BLOCKER above runs on 2+ tank takes only).
+-- Andrew: the commander does not replan its standoff when the first
+-- soldier joins, "but it can nudge the same amount as soldiers do to get a
+-- better blocker if it wants". On: once per blitz, when the take becomes
+-- 2+ tanks while the commander is in approach or blitz_wait before GO,
+-- only the blocker search (pilltake_v2.sfb) at its standoff now, up to 2
+-- degrees each side on the same ring, with its carried pills. Found = that
+-- point and its pill-drop plan (a moved point passes the moved-spot test
+-- first); none = the standoff and plan stay. Needs
+-- PT2_STANDOFF_FIRST_BLOCKER. attack.lua M.blitz_cmdr_join_blocker,
+-- pt2_attack.cmdr_join_search. Log: PT2_SFB why=commander_join.
+-- Off (MAST, KEEL) = the commander keeps its solo plan.
+M.BLITZ_COMMANDER_JOIN_BLOCKER = true  -- Andrew 2026-12-08
+-- PT2_TIE_TANK_ANGLE (Andrew 2026-12-08, HELM): "All standoff points are
+-- considered, but a scoring should pick the one closest to the tank's
+-- current angle, all things being equal." Two points of the same safe and
+-- kills, both in the travel band and equal on the blocker place keys
+-- (bp_tier, wall_far, aimnb): the point whose bearing from its pill is
+-- nearer the tank's bearing from that pill wins, before the ring radius
+-- (PT2_FARTHEST_RING) and every later key. M.better, gh_pt2_v2.c better().
+-- Off (MAST, KEEL) = the old order (radius first).
+-- Every take, solo and blitz (Andrew 2026-12-08: "No bigger radius is not
+-- more important than position", "7.2 vs 7.4 is not much").
+M.PT2_TIE_TANK_ANGLE = true  -- Andrew 2026-12-08
 -- PT2_START_WHILE_BUILDING (Nov 23, Andrew's yes, E4): v2 and its caller.
 -- The take may start while the builder still builds the planned walls when
 -- the armour holds the shells that get through (pt2_start.lua):
@@ -1251,6 +1645,52 @@ M.PT2_FINISH_NO_COVER_MAX_ANGER = 0.95
 -- PT2_LEEWAY_MIN of the 8 points 32 wu around it; else the old way.
 -- false = the old way (KEEL / MAST).
 M.PT2_FAST_SETUP = true
+-- PT2_FAST_SETUP_UNDO_FRESH: when the fast setup plan fails at the in-range
+-- step after the approach went to S, the undo gives the old path an
+-- approach point made from the standoff now (the standoff pushed
+-- ATTACK_APPROACH_OFFSET further from the pill, attack.lua's own rule). The
+-- old undo put back the point saved when the approach began: often pill take
+-- v2's hold point for the wall build, which is over by then.
+-- 20261205_131558_1_shakedown_bcb bot1 t=13612: the tank at the standoff
+-- drove 7 squares south to (140.03,133.07). A bug fix (fast_setup.lua).
+-- false = the saved point (KEEL / MAST).
+M.PT2_FAST_SETUP_UNDO_FRESH = true
+-- PT2_FAST_SETUP_BLOCKED_REPLAN (2026-12-10, g066 bot1 t=42253, Andrew:
+-- "fix all 3 problems", problem 1). The standoff point F can sit so close
+-- to a solid square (a wall, a live pill: our own cover pill in g066) that
+-- the tank's box cannot reach it: g066's so=(126.06,138.33) is 15 wu from
+-- the cover pill #2's square. The run then stops off F (err_wu > the run's
+-- 12 wu stop tolerance), the shot from there misses, and the old path drove
+-- on to F for ever and never fired (PT2_FAST_SETUP_STOP shots=0 ->
+-- OLD:miss, then in_range_position while the target shot it, 40 -> 10
+-- armour). With this on, that stop counts as a blocked line: the angle is
+-- banned and the take plans again (blocked_line_replan, the same counter
+-- and limit as the other blocked-line replans). A stop on F that misses
+-- still goes the old way. false = the old way (KEEL / MAST).
+M.PT2_FAST_SETUP_BLOCKED_REPLAN = true
+-- PT2_FAST_SETUP_BODY_FIT (2026-12-10, Andrew: approved follow-up to
+-- PT2_FAST_SETUP_BLOCKED_REPLAN). The fast setup plan checks that the
+-- tank's body fits at the standoff F (and at the setup point S) before it
+-- drives there: the engine's own circle-vs-square test (tank.c
+-- tankNudgeBuildings: radius = the tank_hit_radius rule, 112 wu) against
+-- buildings, half buildings, live pills and hostile bases. Engine
+-- geometry, not a tuning number. F that does not fit: the angle is banned
+-- and the take plans again before the drive (PT2_FAST_SETUP_BODY_FIT_REPLAN);
+-- S that does not fit: the old way. PT2_FAST_SETUP_BLOCKED_REPLAN stays as
+-- the backup. false = no body check (KEEL / MAST).
+M.PT2_FAST_SETUP_BODY_FIT = true
+-- PT2_FAST_SETUP_BUILDER_SAFE (Andrew, 2026-12-06: "bot kills its own
+-- builder from a pill take, sloppy"). 20261205_233341_1_shakedown_oil bot0
+-- t=9427: during the fast setup run (substate in_range_position) a pill take
+-- v2 background wall sent the builder to (132,131), on pill #15's line to
+-- the tank; he was still walking there when #15's shell landed on him (9555).
+-- (1) The run's fire asks pt2_attack.builder_fire_hold itself (log what =
+-- "fs_fire"), so a held shot is not pressed, counted or logged as fired.
+-- (2) builder.lua sends no background wall while fast setup runs
+-- (goal._fs): it fires as shoot_pill does, and shoot_pill gets none. Log:
+-- PT2_START ... bg_wall=(x,y) fast setup phase=P -> hold. Needs
+-- PT2_START_BUILDER_SAFE for (1). false = the old rules (KEEL / MAST).
+M.PT2_FAST_SETUP_BUILDER_SAFE = true
 -- APPROACH_SKIP_RUNUP_ON_LANE (Nov 20, Andrew: "yes fix it"): the attack_pill
 -- approach step drives to a run-up point ATTACK_APPROACH_OFFSET tiles behind
 -- the standoff. When the tank is already on the firing lane at the standoff
@@ -1273,6 +1713,22 @@ M.APPROACH_SKIP_RUNUP_STOP_SPEED   = 4    -- the approach step's own SPEED_TOL
 -- blockers. When the test fails, the tank drives back (the old way).
 -- No numbers of its own. false = the shot test only (KEEL / MAST).
 M.APPROACH_SKIP_RUNUP_SHIELD_CHECK = true
+-- APPROACH_AVOID_BLOCKED_TILE (Dec 5 2026, bug fix): the attack_pill approach
+-- (setup) point must be on a square a tank can enter. The setup checks
+-- test terrain only, and a pill is an object, not terrain.
+-- 20261205_155332_1_shakedown_chew bot1 t=11375: the blitz soldier's setup
+-- (125.88,113.26) sat on friendly pill #8 at (125,113); the tank pushed into
+-- it for ~290 ticks, STUCK_ESCAPE blocked the target pill and the blitz
+-- was dropped. true: each approach tick, a point on a blocked square (a live
+-- pill of any owner, building, half building, deep sea off a boat, a
+-- hostile base a tank cannot drive over) moves at once, and a point the
+-- tank cannot centre on moves after 50 ticks with no approach progress
+-- while the tank is within 1.5 tiles of it, to the nearest point further
+-- back on the same travel line or on the same ring round the pill
+-- (approach_nudge.lua, log APPROACH_NUDGE). Up to 3 moves per approach; a
+-- pick that finds no point is not counted and waits 50 ticks to retry.
+-- false = the old way (KEEL / MAST).
+M.APPROACH_AVOID_BLOCKED_TILE = true
 -- SHOT_TRACK_OWN_SHELLS_ONLY: shot_tracker.lua keeps one of our shells "in
 -- flight" only while a shell that is not a pill's or an enemy's is near
 -- where it should be. The old match skipped only enemy shells, so a neutral
@@ -1401,6 +1857,205 @@ M.HAUL_SHELL_SPLIT = true
 -- bot1 t=8909..9574: held in aim on anger ~1.0, enemy tank shot it 20->0, no
 -- haul. Log: AIM_HOLD. false = the old rule. KEEL / MAST: false.
 M.HAUL_SPLIT_AIM_HOLD_EARLIER = true
+-- HAUL_AVOID_COVER (Andrew, 2026-12-05, HELM): pills aboard and no builder
+-- (haul level 1.0: carry >= 1 and our builder DEAD or MOVING) = stay in our
+-- own influence territory and out of pill fire (haul_avoid.lua).
+--   Goal reject: a candidate goal whose target square or route square is in
+--     the fire of a live hostile/neutral pill (Euclidean <= PILL_FIRE_RANGE,
+--     clear shell line) or on enemy ground (cpf.influence_at < 0) is
+--     rejected. Exempt: refuel_at_base, flee_to_base, take_cover,
+--     place_pill_strategic, rescue_lgm, defend_pill, kill_lgm, wait_for_lgm,
+--     kill_me_wait, attack_pill (pill take keeps its own haul rules),
+--     goto_tile, flee_pill, escape_water, and a chat order.
+--   Flee base: at any haul level > 0 the flee goes to the friendly base whose
+--     route has the fewest enemy-ground squares + covering pills (tie: lower
+--     path cost); the current flee base is kept unless another is strictly
+--     better.
+-- Debug session 20261205_202031_1_shakedown_chew bot0 t=4997..7199: 2 pills
+-- aboard, builder dead, it chose capture_base@143,126 under pills 4/5/6, was
+-- shot, then fled on a route through enemy ground and died with both pills.
+-- Logs: HAUL_AVOID_COVER, HAUL_FLEE_BASE. false = the old rule.
+-- KEEL / MAST: false.
+M.HAUL_AVOID_COVER = true
+-- HAUL_FLEE_REFUEL_STICKY (2026-12-06): pills aboard and the builder out on a
+-- job (alive, LGM_MOVING). The haul flee goes to the base the current
+-- refuel_at_base goal already drives to, and keeps that base while the flee
+-- goal holds. It does not re-choose by HAUL_AVOID_COVER route score
+-- (haul_avoid.lua M.flee_pick). A dead builder keeps the route-score pick.
+-- Why: with the builder in the tank the refuel scorer picks the base; with
+-- the builder out the haul flee picks it. The two disagreed, and every short
+-- builder job flipped the plan. Debug session
+-- 20261206_014555_1_shakedown_bcb bot0 t=18300..19181: 1 pill aboard,
+-- refuel_at_base #14 (118,114) won with the builder in; a tree repair job sent
+-- the builder out 5 ticks later; the haul flee then picked #15 (116,141),
+-- under the fire of pill #1. It flipped 8 times, never left, armour 10 -> 0.
+-- Log: HAUL_FLEE_BASE "sticky". false = the old pick. KEEL / MAST: false.
+M.HAUL_FLEE_REFUEL_STICKY = true
+-- HAUL_LOW_TREES_NO_ENGAGE (Andrew, 2026-12-06, HELM): "engaging without
+-- enough trees to panic build is stupid choice". A pill aboard, fewer trees
+-- than one pill place (PILL_PLACE_TREE_COST) and a visible enemy tank within
+-- the panic build range (OFF_BUILD_THREAT_RANGE, Euclidean squares) =
+--   * the haul fires (goals.lua haul_flee_eval, level at least 0.25):
+--     take_cover bids its haul floor and the flee is injected;
+--   * every attack_tank pool row is rejected (a human's order is kept);
+--   * the haul take_cover row and the flee_to_base row enter with no switch
+--     and no commitment (hyst=none:low_trees; history still applies).
+-- With PILL_PLACE_TREE_COST trees or more nothing changes. Debug session
+-- 20261206_140605_1_shakedown_chew bot1 t=20447: carry 1, trees 3, tank #2 at
+-- 5.3; attack_tank 61.3 beat the haul take_cover 122.7 (base 10 + switch 30 +
+-- commitment 75 + history); the in-combat guard drop then set place_pill and
+-- the place gate refused it (trees 3/4). Log: HAUL_LOW_TREES. false = the
+-- old rule. KEEL / MAST: false.
+M.HAUL_LOW_TREES_NO_ENGAGE = true
+-- HAUL_FLEE_HOLD_TICKS (Andrew, 2026-12-07, HELM): when a haul trigger fires
+-- the CRITICAL flee_to_base injection (goals.lua M.haul_flee_hold), the flee
+-- stays injected for this many brain ticks after the trigger ends (150 brain
+-- ticks = 3 s). It holds only while pills are aboard (haul level > 0), not in
+-- a pretend carry and not in a "KILL ME". A hold tick does not restart the
+-- count; only a new real trigger does. Carry 0 or the knob at 0 ends the hold.
+-- Only the flee injection uses the hold: take_cover and every other reader of
+-- the haul trigger are unchanged. Why: the shell trigger (HAUL_SHELL_SPLIT
+-- no blocker) is true only while a shell is in flight at us. Debug session
+-- g05 bot1 t=116832..116997: 1 pill aboard, builder in tank; a pill shell
+-- injected the flee; at the timer replan 116897 no shell was in flight (last
+-- hit 35 ticks before), no flee row was injected and capture_base beside an
+-- enemy pill won. Each later hit injected the flee again, but it lost on
+-- switch penalty + commitment. Log: HAUL_FLEE_HOLD. 0 = the old rule (no
+-- hold). KEEL / MAST: 0.
+M.HAUL_FLEE_HOLD_TICKS = 150
+-- KILL_LGM_STUCK / HAUL_STUCK_UNDER_FIRE / KILL_LGM_LOS_BASES (Andrew,
+-- 2026-12-05, HELM). Debug session 20261205_213607_4_shakedown_bcb bot1
+-- t=85498..85640: 2 pills aboard, builder in tank, kill_lgm on a builder 3
+-- squares south with a hostile base square between. kill_lgm priced it "LOS"
+-- (pathfinder.wall_hp_between ignores bases), steering halted in range, the
+-- fire gate saw the base block the shell and held fire. It sat on one square
+-- 85 ticks, never fired, pill #3 shot it 20 -> 0, the 2 pills were lost.
+-- Shared tracker (haul_avoid.lua M.tick, every think): "still" = the tank
+-- has not moved HA.STILL_MOVE_WU (24, steering STUCK_MOVE_WU) from its anchor;
+-- "fired" = shells went down; damage = state._last_damage_tick (armour down).
+-- KILL_LGM_STUCK: while kill_lgm is the goal, no progress (tank moved, shell
+-- fired, or the target builder STILL_MOVE_WU closer than its best) for
+-- KILL_LGM_STUCK_TICKS, or STUCK_UNDER_FIRE_TICKS when damage came within
+-- STUCK_UNDER_FIRE_TICKS = drop kill_lgm, block that builder for
+-- KILL_LGM_STUCK_BLOCK_TICKS (refresh_kill_lgm skips him) and force a
+-- replan. Any carry. Log: KILL_LGM_STUCK.
+-- HAUL_STUCK_UNDER_FIRE: carry >= 1, damage within STUCK_UNDER_FIRE_TICKS,
+-- still and no shell fired for STUCK_UNDER_FIRE_TICKS = haul level 1.0 and
+-- triggered (goals.lua haul_flee_eval), a forced replan, and a kill_lgm goal
+-- is dropped as above. Log: HAUL_STUCK_FIRE.
+-- KILL_LGM_LOS_BASES: kill_lgm's LOS test (refresh_kill_lgm LOS branch and
+-- standoff scan, steering's in-range halt, HAUL_KEEP_LGM_KILL) also counts a
+-- base square that stops our shell (U.base_tile_stops_tank_shell, the fire
+-- gate's rule). Blocked in range = drive to a standoff square, not halt.
+-- false = the old rules. KEEL / MAST: false.
+M.KILL_LGM_STUCK = true
+M.HAUL_STUCK_UNDER_FIRE = true
+M.KILL_LGM_LOS_BASES = true
+M.KILL_LGM_STUCK_TICKS = 100        -- approved Dec 6 (= steering STUCK_TICKS); 6,000 ticks = 1 min
+M.STUCK_UNDER_FIRE_TICKS = 40       -- approved Dec 6
+M.KILL_LGM_STUCK_BLOCK_TICKS = 300  -- approved Dec 6
+-- BUILDER_ENEMY_TANK_KEEPOUT (Andrew, 2026-12-06, HELM): "bots send out the
+-- builder right close by to an enemy tank, too aggressive". The builder is
+-- not sent on a trip (placement, builder pool jobs, every builder.decide
+-- send) when a visible enemy tank is within the keep-out radius (Euclidean
+-- squares; Andrew Dec 6, was Chebyshev) of the trip's target square or
+-- of the straight walk from our tank's square to it; a placement scan square within the radius is not a
+-- candidate. Radius per enemy: BOT for a player_bots slot, HUMAN otherwise.
+-- Exempt: a player's own place order (goal pill_place) and the emergency
+-- drop beside our tank (goal._place_forced: offensive_build / panic). No
+-- recall: a player brain cannot call the builder back. Debug session
+-- 20261205_233341_1_shakedown_oil bot0 t=4788: placement 2-3 squares from
+-- enemy tank p3, builder died at 4955, pill fell neutral on the spot.
+-- Module builder_keepout.lua. Log: BUILDER_KEEPOUT. false = the old rule.
+-- KEEL / MAST: false.
+M.BUILDER_ENEMY_TANK_KEEPOUT = true
+M.BUILDER_ENEMY_BOT_KEEPOUT_TILES = 6    -- Andrew 2026-12-06
+M.BUILDER_ENEMY_HUMAN_KEEPOUT_TILES = 6  -- Andrew 2026-12-06 (may go lower later)
+-- BUILDER_TRIP_LIMIT (Andrew, 2026-12-07, HELM): limit how far the builder
+-- is sent when a visible enemy tank could drive into gun range of his walk.
+-- Walk S = our tank -> the target square's centre, length L (tiles,
+-- Euclidean). d_min = the smallest distance from a visible enemy tank to S.
+-- Cover: our / allied live pills at P (the point of S nearest that enemy)
+-- within COVER_DEG of the direction P->enemy and closer to P than the enemy;
+-- d_eff = d_min + COVER_TILES * min(n, COVER_MAX). L_max = max(MIN_TILES,
+-- SLOPE * (d_eff - GUN_TILES) + OFFSET); d_eff >= FREE_TILES = no limit.
+-- Refuse when L > L_max. (Enemy on grass 12 wu/tick, man 16 wu/tick, gun
+-- range 7 tiles: the trip must end before the enemy can get within 7 of
+-- it.) Runs inside builder_keepout.lua with the keep-out (same call sites,
+-- same exemptions; both must pass). Log: BUILDER_TRIP_LIMIT.
+-- KEEL / MAST: false.
+M.BUILDER_TRIP_LIMIT = true            -- Andrew 2026-12-07
+M.BUILDER_TRIP_MIN_TILES = 2           -- Andrew 2026-12-07: shortest walk always allowed
+M.BUILDER_TRIP_SLOPE = 0.67            -- Andrew 2026-12-07: walk tiles per tile of d_eff past gun range
+M.BUILDER_TRIP_GUN_TILES = 7           -- Andrew 2026-12-07: tank gun range
+M.BUILDER_TRIP_OFFSET = 0.16           -- Andrew 2026-12-07
+M.BUILDER_TRIP_FREE_TILES = 23         -- Andrew 2026-12-07: d_eff at or past this = no limit
+M.BUILDER_TRIP_COVER_TILES = 3         -- Andrew 2026-12-07: d_eff bonus per covering pill
+M.BUILDER_TRIP_COVER_MAX = 2           -- Andrew 2026-12-07: covering pills counted at most
+M.BUILDER_TRIP_COVER_DEG = 30          -- Andrew 2026-12-07: max angle at P between P->enemy and P->pill
+-- BUILDER_TRIP_ALL_ENEMIES (Andrew, 2026-12-08, HELM): true = L_max for
+-- EVERY visible enemy tank (each with its own P, d, cover, d_eff) and the
+-- smallest (strictest) counts; the log names that enemy. false = only the
+-- enemy nearest the walk (the 2026-12-07 rule). KEEL / MAST: false.
+M.BUILDER_TRIP_ALL_ENEMIES = true      -- Andrew 2026-12-08
+-- BUILDER_TRIP_REPAIR_BONUS_TILES (Andrew, 2026-12-08): a pill repair (the
+-- builder pool's topup row: our or an allied damaged, live pill) may walk
+-- this many tiles more than L_max (the strictest enemy's with
+-- BUILDER_TRIP_ALL_ENEMIES); no limit stays no limit. Not for a rebuild of
+-- a dead pill, walls, farming or placements. Under BUILDER_TRIP_LIMIT (no
+-- knob of its own). Log: bonus= on the BUILDER_TRIP_LIMIT line.
+M.BUILDER_TRIP_REPAIR_BONUS_TILES = 3  -- Andrew 2026-12-08
+-- BUILDER_TRIP_RACE (Andrew, 2026-12-10, HELM): replaces the d_min / d_eff
+-- formula above (and the repair bonus) under BUILDER_TRIP_LIMIT; the 6-tile
+-- keep-out and the 11-tile leash stay. The builder's trip (walk out at the
+-- engine man speeds, lgm_build_ticks on the target, walk back) is raced
+-- against each visible enemy tank driving its A* path to the target at the
+-- engine tank speeds. A trip tile is danger when, at the builder's tick
+-- there, the enemy is within BUILDER_TRIP_GUN_TILES with a clear shot
+-- (steering.shot_path_clear). danger = danger tiles / trip tiles, worst
+-- enemy; send when danger <= MAX_DANGER. Push-back: our shells in flight
+-- (our / allied tanks', our / allied pills') passing within PUSH_NEAR_TILES
+-- of an enemy tank's centre push it along their averaged direction by
+-- min(PUSH_MAX, PUSH_PER_SHELL x shells) tiles before its A*. Case g066
+-- (20261210_051927_4_helm100d_g066) bot1 t=42891, pill #13 top-up refused.
+-- Module builder_keepout.lua. Log: BUILDER_TRIP_RACE. KEEL / MAST: false.
+M.BUILDER_TRIP_RACE = true                -- Andrew 2026-12-10
+M.BUILDER_TRIP_RACE_MAX_DANGER = 0.50     -- Andrew 2026-12-10: knob, may be tuned
+M.BUILDER_TRIP_PUSH_NEAR_TILES = 1        -- Andrew 2026-12-10: shell path within this of the enemy's centre
+M.BUILDER_TRIP_PUSH_MAX = 2               -- Andrew 2026-12-10: tiles (4+ shells)
+M.BUILDER_TRIP_PUSH_PER_SHELL = 0.5       -- Andrew 2026-12-10: tiles per shell
+-- BUILDER_TRIP_RACE_FAST (Andrew, 2026-12-10, HELM): CPU cuts for the race,
+-- see builder_keepout.lua race.far / race.drive_cache. Skip an enemy that
+-- cannot reach gun range of any trip tile in time at the top C.MAP_SPEED
+-- (exact); trace its drive only to the trip's last tick; keep each
+-- (enemy, target, our square) pushed start and drive for CACHE_TICKS brain
+-- ticks (50 = 1 s), the danger count reruns each call. Off = the race as
+-- before. KEEL / MAST: false.
+-- FAST also runs the enemy's drive as ONE C A* (cpf_cost_to with a cost cap
+-- from the trip's last tick and the enemy view: our green pills and live
+-- neutral pills give danger, pills we see as red give none, no mine penalty,
+-- no overlay). The enemy-view danger is a local ENEMY_GRID x ENEMY_GRID
+-- window centred on the trip target (0 outside it), built once per race
+-- evaluation and kept with the drive cache.
+M.BUILDER_TRIP_RACE_FAST = true           -- Andrew 2026-12-10
+M.BUILDER_TRIP_RACE_CACHE_TICKS = 50      -- Andrew 2026-12-10: 1 s (brain 3,000 = 1 min)
+M.BUILDER_TRIP_RACE_ENEMY_GRID = 15       -- Andrew 2026-12-10: squares per side
+-- BUILDER_TRIP_RACE_REACH (Andrew, 2026-12-10, HELM): the race's worst case
+-- (the enemy drives only to shoot the builder) in place of one A* path to
+-- the target. The builder's square every SAMPLE_TICKS brain ticks along
+-- the trip, plus the build square; per enemy ONE C flood (cpf_reach_flood)
+-- from its pushed start: every square it reaches by the trip's last tick,
+-- with the arrival tick (enemy view; danger adds cost, never closes a
+-- square). A sample is danger when a square reached by the sample's tick
+-- is within BUILDER_TRIP_GUN_TILES of it with a clear shot. danger =
+-- danger samples / samples, worst enemy; send when <= MAX_DANGER. The
+-- enemy-view danger is the union of ENEMY_GRID windows centred on each
+-- enemy start and each sample square (0 outside; still searched). Kept
+-- in the CACHE_TICKS drive cache. Module builder_keepout.lua
+-- (race.eval_reach). Log: BUILDER_TRIP_RACE_REACH (debug). Off = the A*
+-- race (FAST or the full one). KEEL / MAST: false.
+M.BUILDER_TRIP_RACE_REACH = true          -- Andrew 2026-12-10
+M.BUILDER_TRIP_RACE_SAMPLE_TICKS = 50     -- Andrew 2026-12-10: 1 s (brain 3,000 = 1 min)
 -- PT2_AIM_COOL_BY_BLOCKERS (Andrew, 2026-12-05, HELM): standing blockers of
 -- THIS take cut the aim block's anger cool-down wait (attack.lua
 -- M.aim_cool_hold / M.aim_cool_points). points = AIM_COOL_WALL_POINTS per
@@ -1428,6 +2083,140 @@ M.PT2_AIM_COOL_BY_BLOCKERS = true
 -- was our base, 250 ticks of BUILD dispatches, then replan. false = the old
 -- rules. KEEL / MAST: false.
 M.SHIELD_SLOT_FIXES = true
+-- BASE_SHIELD_REFUEL_KIND_FIX (2026-12-05, HELM): the proactive base
+-- shield (goals.lua: refuel_at_base won and the tank is on the base, a calm
+-- pill in range) set goal.base_shield and the wall square, but builder.lua
+-- set_mode only took base_shield mode for goal kind "none". The goal kind is
+-- "refuel_at_base", so the wall was never built. Debug session
+-- 20261205_131558_1_shakedown_bcb player0: pick=base_shield every tick from
+-- brain tick 2400 (wall (116,140) vs pill (117,135), anger 0, dist 7); the
+-- tank sat on the base with the builder home and 6 trees for about 150 brain
+-- ticks, then a shell landed (armour 40 -> 35). true: set_mode also takes
+-- refuel_at_base, when we have BASE_SHIELD_BUILD_COST trees and the tank
+-- keeps a square to drive off the base with the wall up (log
+-- BASE_SHIELD_NO_EXIT once per wall square). false = the old gate (the
+-- proactive wall never goes up). KEEL / MAST: false.
+M.BASE_SHIELD_REFUEL_KIND_FIX = true
+-- BASE_SHIELD_ANY_GOAL (2026-12-06): the base shield wall also goes up when
+-- the tank sits on a friendly base pad under flee_to_base (the pad is that
+-- goal's base) or under refuel_at_base (any friendly pad, also when the goal
+-- names a different base). builder.lua set_mode checks this each tick, with
+-- the same pill rules as the goals.lua shield (pill BASE_SHIELD_MIN_DIST+
+-- away; calm, or firing from 4+ tiles), BASE_SHIELD_BUILD_COST trees and a
+-- way off the pad. decide()'s took-damage shield also takes flee_to_base.
+-- Debug session 20261206_014555_1_shakedown_bcb bot0: from tick 18300 to
+-- 19181 the tank sat on base #15 (116,141) in the fire of pill #1
+-- (117,135), armour 10 -> 0, with 16-22 trees, while the goal flipped
+-- between flee_to_base #15 and refuel_at_base #14 (118,114). The wall
+-- (116,140) went up only when refuel_at_base #15 won at 19181. Log
+-- BASE_SHIELD_ANY_GOAL when it arms. false = the old rules (refuel_at_base
+-- on its own base, at a replan only). KEEL / MAST: false.
+M.BASE_SHIELD_ANY_GOAL = true
+-- BASE_SHIELD_CLOSE_PILL (2026-12-06): the BASE_SHIELD_ANY_GOAL wall also
+-- goes up against a pill closer than BASE_SHIELD_MIN_DIST, or a firing pill
+-- 3 away, when walls on squares next to the pad stop its shells to the
+-- whole pad. builder.lua base_shield_close_plan works this out with the
+-- engine's own shell walk to 25 points on the pad, and plans the fewest
+-- walls (one or two, each BASE_SHIELD_BUILD_COST trees). No plan (a pill
+-- next to the pad, or on a pad corner): no wall, BASE_SHIELD_CLOSE_SKIP
+-- logged. Log BASE_SHIELD_CLOSE when it arms. Debug session
+-- 20261206_014555_1_shakedown_bcb bot1: refuel_at_base #12 (102,131),
+-- pill #15 (101,132) on the pad corner, 8 trees, no wall; dead at 2410.
+-- Needs BASE_SHIELD_ANY_GOAL. false = the old pill rules. KEEL / MAST: false.
+M.BASE_SHIELD_CLOSE_PILL = true
+-- BASE_SHIELD_CLOSE_PARK (2026-12-06): when no BASE_SHIELD_CLOSE_PILL wall
+-- plan stops the shell to every park point on the pad, take the fewest
+-- walls (none, one, else two) that stop it to some points, and park the
+-- tank on the stopped point with the most stopped points around it on the
+-- 5x5 grid. The tank parks there under refuel_at_base and flee_to_base on
+-- that pad (steering.lua refuel_park_target) while the plan is live. Log
+-- BASE_SHIELD_CLOSE_PARK. Debug session 20261206_014555_1_shakedown_bcb
+-- bot1: pad #12 (102,131), pill #15 (101,132) on the pad corner; both corner
+-- walls left 7 of 25 points open, so no wall went up; dead at 2410. Andrew:
+-- build a wall in the open corner and park so the pill hits the wall.
+-- Needs BASE_SHIELD_CLOSE_PILL. false = the old rule (no wall, no park).
+-- KEEL / MAST: false.
+M.BASE_SHIELD_CLOSE_PARK = true
+-- BASE_SHIELD_SUSTAIN (2026-12-06): keep the base shield up for the whole
+-- refuel. Andrew: "It should sustain a recharge while grabbing trees as
+-- needed and rebuilding the wall to charge longer" and "without losing
+-- builder". Debug session 20261206_014555_1_shakedown_bcb. While the tank
+-- refuels (or fled) on a friendly pad behind a planned shield wall, the
+-- builder repairs a half wall (BASE_SHIELD_REPAIR_COST tree) and rebuilds a
+-- wall that is rubble or gone (BASE_SHIELD_BUILD_COST). When trees are under
+-- the cost of every planned wall, he harvests the nearest safe forest
+-- (radius and tries as the gather: LGM_DEPLOY_DIST_REFUEL, LGM_GATHER_RETRIES;
+-- never a forest next to the pad, since it can shield the pad). No forest
+-- he may harvest: no harvest and no park hold for it (the old rule).
+-- Safe: no forest square or straight walk square on a hostile pill's shell
+-- line to the tank (that line ends at a standing wall), no enemy tank
+-- keep-out (BUILDER_ENEMY_TANK_KEEPOUT), and no pill shell, in the air or
+-- fired later at the tank, lands on him on the trip (the take's builder trip
+-- model, pt2_attack.builder_trip_hit; a wall counts as up from the tick he
+-- reaches it). No safe trip: he waits in the tank and the tank keeps
+-- refuelling on its park point. Log BASE_SHIELD_SUSTAIN (build, repair,
+-- rebuild, farm, farm_return, hold, give_up). false = the old rules (no
+-- repair of a half wall, no harvest for the shield). KEEL / MAST: false.
+M.BASE_SHIELD_SUSTAIN = true
+-- BASE_SHIELD_V2_PLAN (2026-12-06): the base shield plan, second version
+-- (base_shield_v2.lua M.plan). Andrew allowed behaviour changes here, with
+-- one hard rule: never lose the builder, and "we'll always need just one
+-- square beside the tank". For every pill threat, at any distance and
+-- anger, it picks the park point first (one of the 25 pad grid points),
+-- then at most one new wall: the pad neighbour square that point's shell
+-- ray crosses. The park point and its in-grid neighbours (up to 8) must be
+-- covered: out of range (centre distance > pill range, util.c:316), a shell
+-- that misses, or a wall on the ray. No such point: the most covered
+-- neighbours. Tie-breaks: no new wall (out of range first, then a standing
+-- ring wall reused); no forest wall (weak cover: harvest, then build); the
+-- wall not on another hostile pill's ray; shortest builder walk (gt);
+-- nearest the grid centre. The wall keeps the tank a way off the pad.
+-- The pill's start gate (BASE_SHIELD_ANGRY_SKIP) needs BASE_SHIELD_V2_STAY. Only with the engine-exact shell
+-- walk (SHOT_SIM_ENGINE_EXACT). The park point stays live while the builder
+-- is out, and no harvest may cut its cover forest. No one-wall plan: the old
+-- rules. Log BASE_SHIELD_CLOSE_PARK (walls = every wall square counted),
+-- BASE_SHIELD_V2_SKIP. false = the old rules. KEEL / MAST: false.
+M.BASE_SHIELD_V2_PLAN = true
+-- BASE_SHIELD_V2_SCHED (2026-12-06): the sustain loop's builder schedule
+-- (builder.lua M.bsv2_sustain, base_shield_v2.lua track / gate / farm_ok).
+-- Needs BASE_SHIELD_SUSTAIN. Hits per wall square (kept across a replan),
+-- the pill interval measured from its last two fires (it overrides the
+-- anger model, also in the trip check), repair after hit
+-- BSV2_REPAIR_AT_HITS or of a half wall with an unknown count, the step-on
+-- 1-2 gt after a landing, the depth wall, the first build the tick after a
+-- shell lands on the tank, the tree reserve and one harvest trip. A held
+-- send keeps the builder in the tank (the recall). Log BASE_SHIELD_V2 (land).
+-- false = the BASE_SHIELD_SUSTAIN rules. KEEL / MAST: false.
+M.BASE_SHIELD_V2_SCHED = true
+-- BASE_SHIELD_V2_STAY (2026-12-06): stay or leave the shielded pad
+-- (base_shield_v2.lua M.verdict), and no shot at the shield pill while the
+-- sustain loop runs (M.hold_fire). Leave = the base is blocked for refuel
+-- for BSV2_LEAVE_HOLD_GT (util.set_blocked). Leave when: an enemy tank within
+-- TANK_COMBAT_ENGAGE_RANGE with a clear line; base armour under
+-- BSV2_BASE_GIVE_MIN with tank armour not full; interval under BSV2_LEAVE_IV;
+-- the last wall hit due with no repair possible; exposed and the hostile
+-- fire rate is at least one shell per base give (BSV2_BASE_GIVE_GT), or the
+-- base cannot cover the expected hits. Builder dead: stay for the shield's
+-- hits left x interval. No pill-take handover bonus (only a proposal).
+-- Log BASE_SHIELD_V2_LEAVE, BASE_SHIELD_V2_HOLD_FIRE. false = the old rules.
+-- KEEL / MAST: false.
+M.BASE_SHIELD_V2_STAY = true
+-- BASE_SHIELD_PILL_AT_PAD (2026-12-10, debug session
+-- 20261209_235434_3_helm100c_g016 bot0 15.5-15.8 min, base #10): the
+-- shield ends pill_gone only when its pill is dead, not hostile/neutral, in
+-- a tank, or out of PILL_RANGE_MAP of the PAD (world pill table). Before,
+-- it read the tank-range perception list: each hit pushed the tank 1 tile
+-- west, the pill dropped off at 10 steps, and the shield restarted on
+-- every hit. false = the old test. KEEL / MAST: false.
+M.BASE_SHIELD_PILL_AT_PAD = true
+-- BASE_SHIELD_NOFOREST_REJECT_TICKS (2026-12-10, Andrew approved 7 s; debug
+-- session 20261209_223606_9_helm100c_g010 bot0 t=185060, pad (137,130)):
+-- when the base shield gives up with no_forest, block that pad for refuel
+-- for this many brain ticks (builder.lua M.bss_no_forest_reject,
+-- U.set_blocked). Both refuel picks reject it and REFUEL_BASE_STICK_MARGIN
+-- does not keep it. Log BASE_SHIELD_NOFOREST_REJECT, BLOCK set,
+-- REFUEL_BLOCKED_DROP. 0 = off. KEEL / MAST: 0.
+M.BASE_SHIELD_NOFOREST_REJECT_TICKS = 350  -- 7 s
 M.AIM_COOL_WALL_POINTS = 5
 M.AIM_COOL_PILL_POINTS = 15
 M.AIM_COOL_FULL_POINTS = 15
@@ -1449,7 +2238,7 @@ M.AIM_FLOAT_ANGLE = true
 -- builder out or busy, too few trees, or no spot. The blitz no-build net
 -- (BLITZ_NO_BUILD_ACTIVE) does not block this drop. Log: SPARE_PILL_PANIC.
 -- 20261204_233909_2_helm_vs_mast_bcb bot0 t=26919-27244. KEEL / MAST: false.
-M.PANIC_BUILD_SPARE_PILL = true
+M.PANIC_BUILD_SPARE_PILL = false  -- Andrew, 2026-12-07: off (shakedown_oil bot0 t=19674 dropped a pill just before blitz GO)
 -- PLACE_FRONT_FALLBACK (Andrew, 2026-12-05, HELM): try the front first, then
 -- build as close to the front as we safely can (place_fallback.lua).
 --   Step 0: the normal strategic scan (eval_place_pill_strategic). The "front
@@ -1495,6 +2284,19 @@ M.PLACE_FRONT_FALLBACK_PICK_CACHE_TICKS = 25  -- brain ticks (0.5 s)
 -- LOW_ARMOUR_TICKS again).
 M.PLACE_FRONT_FALLBACK_LOW_ARMOUR_TICKS = 1500  -- brain ticks (30 s). Andrew approved 30 s on 2026-12-05: give refuel a chance first
 M.PLACE_FRONT_FALLBACK_LOW_ARMOUR_NEXT_TICKS = 500  -- brain ticks (10 s) from the previous low-armour drop. Andrew approved 10 s on 2026-12-05
+-- PLACE_FALLBACK_SPACING (bug fix 2026-12-05, Andrew): the step 1 fallback
+-- pick (place_fallback.pick) chose by depth behind the front and tank
+-- distance only, with no friendly pill spacing: it placed pills at
+-- (131,131) and (136,129) right beside our own pills, a pack of 6 around
+-- (137,129). true => a band tile whose nearest live friendly / allied pill
+-- (not in a tank, not dead; Manhattan, like the strategic scorer's spacing
+-- term) is >= STRATEGIC_PLACE_PILL_SPACING (PILL_PLACE_TURTLE_SPACING in
+-- turtle mode, the scorer's choice) beats every closer tile; then depth,
+-- tank distance, row, column as before. No spaced tile: the largest
+-- nearest-pill distance wins. Step 2 panic builds are not changed. Log:
+-- PLACE_FALLBACK ... own_pill_d=N spacing=N class=0|1 at the end. false =
+-- the old pick. False in PRESETS.mast and PRESETS.keel.
+M.PLACE_FALLBACK_SPACING = true
 -- PLACE_SCAN_PILL_LINE (Andrew, 2026-12-05, HELM): the strategic placement
 -- scan (eval_place_pill_strategic) also scores a second square of the same R
 -- around the pill line (place_line.lua). Pill line tile: our influence > 0
@@ -1524,6 +2326,26 @@ M.PLACE_SCAN_PILL_LINE = true
 -- the tank), and a RIVER square unless the pill health is <=
 -- STANDOFF_NO_WATER_PILL_HP. Helper: standoff_terrain.water_spot_rejected. Log:
 -- STANDOFF_WATER. false = the old picks. KEEL / MAST: false.
+-- STANDOFF_DRIVE_PILLS (Andrew, 2026-12-07; shakedown_oil bot1 t=19683): the
+-- drive line from the SETUP point to the standoff must be free of live pills.
+-- The terrain map never shows a pill (U.ttype is not T_PILLBOX on a pill
+-- square), so the old T_PILLBOX test on that line never matched: blitz
+-- soldier s1 parked at (142.85,137.53) with our live pill #6 on (141,136)
+-- between it and its standoff (141.38,135.32). With the knob on, the line
+-- is walked tile by tile (U.line_walk_tiles, no corner skip) and a live pill
+-- of any owner, a wall, a half wall or a hostile base on it blocks it.
+-- Checked in score_standoff, the BLITZ_SETUP_16DIR check and the blitz
+-- soldier's pick from the scan (blitz_pick_from_scan). Log:
+-- BLITZ_PICK_DRIVE_BLOCKED. false = the old checks. KEEL / MAST: false.
+M.STANDOFF_DRIVE_PILLS = true
+-- CHARGE_BLOCKED_REPLAN (Andrew, 2026-12-07; 20261207_003915_2_shakedown_oil
+-- bot1 t=23255): a charge that has not moved 0.1 tile for CHARGE_BLOCKED_TICKS
+-- while a live pill / wall / hostile base sits on the line from the tank to
+-- the standoff bans that angle and picks another spot (blocked_line_replan).
+-- Before: the tank pushed into our pill #9 for 128 ticks, then STUCK_FLEE.
+-- Log: CHARGE_BLOCKED_REPLAN. KEEL / MAST: false.
+M.CHARGE_BLOCKED_REPLAN = true
+M.CHARGE_BLOCKED_TICKS  = 50   -- 0.5 s with no movement
 M.STANDOFF_NO_WATER = true
 M.STANDOFF_NO_WATER_PILL_HP = 3   -- RIVER allowed when pill health <= this (BOAT / DEEPSEA never)
 -- STANDOFF_RIVER_LOWHP_PENALTY: a river standoff left in by the rule above
@@ -1760,6 +2582,36 @@ M.PT2_DBL_EVENT_FILE = ""
 -- discount: they cannot win at the discount price. false = every pill.
 -- KEEL / MAST: false.
 M.PT2_DBL_CAN_WIN = true
+-- PT2_DBL_CAN_WIN_FACTORS (bug fix Dec 8 2026: gate compares the same
+-- factored costs the pool-6 pick uses): with POOL6_PICK_WITH_FACTORS on,
+-- the PT2_DBL_CAN_WIN gate compares this pill's cost without the discount
+-- x PT2_DOUBLE_TAKE_MULT x its pick factors (phase weight x influence x
+-- neutral own ground) against the best other pool-6 cost x its pick
+-- factors (goals.pool6_pick_factors). false = raw costs, as before.
+-- KEEL / MAST: false.
+M.PT2_DBL_CAN_WIN_FACTORS = true
+-- PT2_DBL_NO_CROSS_INFLUENCE (Dec 5, Andrew's bug report: a double take
+-- 0 and 2 across an influence barrier, Oil Rig Corners shakedown): a pill
+-- take v2 chain may not hold a pill whose square is in enemy influence
+-- (cpathfinder influence_at < 0) unless one of our live pills (friendly or
+-- allied, health > 0, not carried) is within PILL_FIRE_RANGE (Euclidean)
+-- of it. Such a chain gets no PT2_DOUBLE_TAKE_DISCOUNT and is never
+-- planned: a barred target takes with chains off, a barred other pill is
+-- left out of the chain (inp.chain_skip). Single takes are not touched.
+-- No new number. pt2_dbl.lua (cross_bar, cross_inp); log PT2_DBL_SKIP.
+-- false = the old rule. PRESETS.mast and PRESETS.keel = false.
+M.PT2_DBL_NO_CROSS_INFLUENCE = true
+-- PT2_DBL_NEED_BUILDER (Dec 9, Andrew's bug report: a bot went for double
+-- takes with no builder): when our builder is dead (man_status = LGM_DEAD,
+-- the same test pt2_attack.build_inp uses for no_builder), a double take
+-- whose plan must build a blocker (a wall, or a carried pill to place) gets
+-- no PT2_DOUBLE_TAKE_DISCOUNT and gives no BLITZ_NO_DOUBLE_TAKE "shadow"
+-- sign. A double take that uses blockers already standing keeps its
+-- discount. The live take plans with no_builder already, so it plans no
+-- build then. No new number. pt2_dbl.lua (M.qualifies, why
+-- no_builder_build_needed); log PT2_DBL_NOBUILD. false = the old rule.
+-- PRESETS.mast and PRESETS.keel = false.
+M.PT2_DBL_NEED_BUILDER = true
 -- PT2_LIVE_SHELL (Nov 18, Andrew: rays must follow the engine's shell
 -- exactly): the v2 shadow's shell walks (shadow.lua cast / tank_shot and
 -- gh_pt2_old.c) use the live rules from info.rules (shell_speed,
@@ -2142,6 +2994,50 @@ M.PPT_LAST_WALL_EARLY_TICKS = 250
 M.BASE_SHIELD_MAX_ANGER = 0.3   -- pill anger must be below this
 M.BASE_SHIELD_MIN_DIST  = 3     -- pill must be 3+ tiles away
 M.BASE_SHIELD_BUILD_COST = 2    -- trees consumed to build the wall
+M.BASE_SHIELD_REPAIR_COST = 1   -- trees to repair a half wall (engine LGM_COST_REPAIRBUILDING, lgm.h)
+-- C.BASE_SHIELD_V2_* numbers (2026-12-06). Units: game ticks (gt, 20 ms);
+-- the brain thinks once per gt (state.tick + 1 per think, init.lua;
+-- src/bolo/internal/tank.h:122-126), so gt = brain ticks, factor 1.
+-- Wall life: a full wall takes 5 hits (the first makes it a half wall with
+-- life BUILDING_LIFE 4, building.h:49; each hit takes 1, rubble at 0,
+-- building.c:108-119). A map-start half wall takes 4.
+M.BSV2_WALL_LIFE         = 5
+M.BSV2_REPAIR_AT_HITS    = 4    -- Andrew Dec 6: repair after hit 4 (1 hit left), one trip to full
+M.BSV2_REPAIR_AT_HITS_SHORT = 3 -- fallback under BSV2_REPAIR_LATE_MIN_IV: repair after hit 3
+-- Interval for the hit-4 repair: step on STEP_ON_HI (2) + ONSQUARE_GT (35)
+-- + the fire-detect lag BSV2_FIRE_SAME_GT (3) + 10 gt spare = 50.
+M.BSV2_REPAIR_LATE_MIN_IV = 50
+M.BSV2_REPAIR_MIN_IV     = 45   -- spec: repair only with this interval or more (gt)
+M.BSV2_ONSQUARE_GT       = 35   -- spec: builder time on the wall square (lgm_build_ticks 20, lgm.c:1005, plus the step on and off)
+M.BSV2_STEP_ON_LO        = 1    -- spec: step onto the square 1..2 gt after a landing
+M.BSV2_STEP_ON_HI        = 2
+M.BSV2_LEAVE_IV          = 12   -- spec: under this interval (gt) the tank leaves the pad
+M.BSV2_TREE_RESERVE      = 3    -- spec: trees kept for the shield
+M.BSV2_TREE_TARGET       = 12   -- Dec 6: harvest in the repair gaps while under this (one gap trip
+                                --   gives lgm_gather_trees 4, a repair costs 1: 12 = 12 repairs or 6
+                                --   rebuilds banked if the forest goes; well under the 40 cap)
+M.BSV2_HARVEST_GT        = 44   -- Fable's figure for one harvest on the square (no engine line found)
+M.BSV2_FARM_TRIPS        = 1    -- Dec 6: harvest trips per gap between wall jobs (was 1 per shield):
+                                --   the builder is home most of the gap, the trees come in over the cycles
+M.BSV2_FARM_SPARE_GT     = 15   -- Dec 6: the gap trip ends this long before the repair walk must
+                                --   start: fire-detect lag BSV2_FIRE_SAME_GT 3 + 12 (~0.75 square
+                                --   of LGM walk, 16 gt a square) for a detour or a late turn back
+M.BSV2_BURST_CLEAR_WU    = 144  -- builder blast radius round a shell burst (lgm.c:642, 1679)
+M.BSV2_BASE_GIVE_GT      = 46   -- gt between base armour gives (BASE_REFUEL_ARMOUR, bases.h:78)
+M.BSV2_SHELL_GIVE_GT     = 7.5  -- gt between shell gives (BASE_REFUEL_SHELLS 7.5, bases.h:79; bases.c:2396 alternates 7 and 8)
+M.BSV2_ANGRY_RECHECK_GT  = 100  -- an angry-pill skip blocks the base at least this long before a re-check
+M.BSV2_BASE_GIVE_MIN     = 15   -- base armour needed for a give: BASE_MIN_ARMOUR 10 + BASE_ARMOUR_GIVE 5 (bases.h:71,75; bases.c:1244)
+M.BSV2_LEAVE_HOLD_GT     = 300  -- 6 s refuel block on a base we left
+M.BSV2_HOLD_FIRE_BRADS   = 16   -- no shot when the gun is this close to the shield pill (256 brads a turn)
+M.BSV2_RAY_CACHE_KEYS    = 8    -- pads x pills kept in the ray and plan caches
+M.BSV2_FIRE_SAME_GT      = 3    -- two fire readings this close are one fire
+M.BSV2_IV_MIN            = 6    -- shortest pill interval (pill_attack_min_ticks, live_physics.lua:53)
+-- Builder speed (wu/gt) by square for the straight-line walk fallback
+-- (bolo_map.h:93-101 MAP_MANSPEED_*; a zero square he builds on walks at
+-- the base speed 16, lgm.c:947-949). The game walk uses cpf_lgm_travel_ticks_map.
+M.BSV2_MAN_SPEED_ROAD    = 16
+M.BSV2_MAN_SPEED_FOREST  = 8
+M.BSV2_MAN_SPEED_SLOW    = 4
 
 -- Basic pill capture (bpc) ??? circle-strafe attack inspired by human play.
 -- Basic pill capture ??? "hardline" technique (from ErYan's replay):
@@ -2336,6 +3232,20 @@ M.STEAL_YIELD_RELEASE_GRACE = 60  -- ticks after a yield before a stealer's adve
 M.REFUEL_CLAIM_FAR_TILES       = 10
 M.GOAL_COMMITMENT_PER_TICK = 0.5   -- extra switch penalty per tick spent on current goal
 M.GOAL_COMMITMENT_CAP      = 75    -- max commitment penalty (reached after 150 ticks / 3s)
+-- COMMIT_RELEASE_ON_DONE (Andrew, 2026-12-05; 20261205_155332 shakedown chew
+-- bot1 t=14797): the bot sat ~300 ticks on refuel_at_base #2 with armour 40,
+-- shells 22-24 and a pill in hand. Its own refuel row said notlow, yet every
+-- challenger paid the full commitment (75) to leave, so place_pill_strategic
+-- (base 0.8) priced at 119.7 and lost. With this knob, while the CURRENT goal
+-- is refuel_at_base, shells > SHELLS_LOW and armour has reached the armour
+-- target the refuel block finishes at (state.armour_target, or ARMOUR_COMBAT
+-- under the yield-to-ally cap), or the tank stands on a goal base with no
+-- usable armour (goals.commit_release), the commitment is 0 for every
+-- candidate. Peer review PR #664: "not low" (armour > ARMOUR_LOW) left
+-- half filled and bounced after one hit. GOAL_SWITCH_PENALTY,
+-- GOAL_TARGET_SWITCH_PENALTY, the ratio bar and the history penalty stay.
+-- Log line: COMMIT_RELEASE. false = the old commitment (KEEL, MAST).
+M.COMMIT_RELEASE_ON_DONE   = true  -- Andrew, 2026-12-05
 M.REFUEL_FULL_COST_MULT    = 8.0   -- pool-1 cost multiplier ceiling when tank is between low and full thresholds; applied at goal-selection time so stale cache costs scale with current state. Ramp is QUADRATIC in fill (see refuel_shape): gentle when genuinely low (fill 0.3 ??? ~??1.6), punishing when nearly full (fill 0.9 ??? ~??6.7) so a near-full tank prices refuel out of contention against real goals (20260703_221238 t=24898: old linear ??3 gave a full-armour/60%-shells tank refuel at ~??2.2 ??? cheap enough to read as top priority). At max fullness the entry is skipped entirely.
 -- Refuel dynamic cost shaping (applied live every tick at competition time so
 -- the bot can peel off to a closer opportunity as armour/shells climb):
@@ -2510,6 +3420,17 @@ M.ATTACK_BASE_COMMITMENT_BONUS  = 250  -- extra commitment when mid-attack on a 
 -- over. GOAL_SWITCH_PENALTY and the plain commitment stay. KEEL and MAST:
 -- off (the bonus counted from the moment the goal was picked).
 M.ATTACK_BASE_COMMIT_AFTER_FIRST_SHOT = true
+-- CAPTURE_BASE_COMMIT_AFTER_SHOT (bug fix, Andrew, 2026-12-06; debug session
+-- 20261205_233341_2_shakedown_oil bot0 t=37550): Andrew: the capture bonus
+-- below "was meant to only happen once the bot started actually shooting the
+-- base". It was added for the whole drive to any base, from 20 tiles away.
+-- With the knob on, CAPTURE_BASE_COMMITMENT_BONUS counts only when this bot
+-- shot that base down itself: the capture_base goal is our attack_base on it
+-- with a shell fired, or our last shot at that base on attack_base was less
+-- than ATTACK_BASE_COMMIT_TICKS ago (goals.capture_base_commit_bonus). Else
+-- the plain commitment only. FINAL_SCORES shows cbcmt=. false = the old
+-- rule. PRESETS.mast and PRESETS.keel = false.
+M.CAPTURE_BASE_COMMIT_AFTER_SHOT = true        -- Andrew, 2026-12-06
 M.CAPTURE_BASE_COMMITMENT_BONUS = 250  -- extra commitment when mid-CAPTURE of a base (driving onto a neutral/ground-down base). Comparable to ATTACK_BASE: if you did the work to grind a base down, follow through and actually take it ??? don't let a normal-cost goal (another base/pill, non-critical refuel) steal it. No shell gate (capturing needs no ammo). Critical-armour flee still preempts via the urgent goal-override path.
 M.BLITZ_STANDOFF_SCORE_BUCKET   = 50   -- soldier blitz-standoff pick: ellipse spots are bucketed into score bands this wide; all spots in the best spot's band are the "best pool", and the soldier offers the one CLOSEST to its tank (least travel for ~equal shield quality) instead of the globally-top-scored far spot.
 -- Blitz spot line-of-sight margin (tiles), 2026-09-24. A blitz spot's shot line
@@ -2528,6 +3449,30 @@ M.BLITZ_SPOT_LOS_MARGIN         = 0.5
 -- soldier re-broadcasts its new spot and avoids the commander's. false = the
 -- tile centre and no angle, as before. KEEL false.
 M.BLITZ_SPOT_EXACT_ORIGIN       = true
+-- Blitz soldier waits for its full spot scan (Andrew Dec 8 2026, g06 case:
+-- I:/dh_oil50_20261208_1702/g06 bot0 t=4055 joined p1's blitz on pill #2
+-- before its full standoff scan was ready, offered the quick pick_standoff
+-- spot (122.5,117.5), kept it, and lost 10 armour there to neutral pills
+-- #10 and #11). true => while the scan is not ready, the negotiating soldier
+-- offers NO spot (no bes, no bd): it keeps cmdr + sqst "nego", so the
+-- commander keeps it pending (neither accepted nor rejected) until the spot
+-- arrives. After BLITZ_SPOT_PENDING_MAX_TICKS (or when the scan is
+-- blacklisted) it offers the quick spot as before. Log lines
+-- BLITZ_SPOT_PENDING / BLITZ_SPOT_PENDING_TIMEOUT (soldier),
+-- BLITZ_ARB_PENDING (commander). false = offer the quick spot at once.
+-- MAST and KEEL false.
+M.BLITZ_SPOT_WAIT_FOR_SCAN      = true
+-- Longest wait for the scan, in brain ticks (20 ms each). A normal full
+-- scan takes 6 ticks (72 angles, 12 per tick).
+M.BLITZ_SPOT_PENDING_MAX_TICKS  = 30   -- Andrew Dec 8 2026: 0.6 s = 30 brain ticks
+-- Blitz soldier moves to its scan spot (Andrew Dec 8 2026, same g06 case).
+-- true => a soldier that offered and committed the quick pick_standoff spot
+-- keeps driving the full scan; when the scan finishes with a different spot
+-- (over 0.5 tile away) it re-commits to the scan spot and re-broadcasts bes,
+-- so the commander re-checks it as usual. Not once the charge has started
+-- (goal._blitz_committed) and only in approach or blitz_wait. Log line
+-- BLITZ_SPOT_REPOSITION. false = keep the quick spot. MAST and KEEL false.
+M.BLITZ_SPOT_SCAN_REPOSITION    = true
 -- Blitz GO gate from the standoff (fix C), 2026-09-24. true => a blitz SOLDIER
 -- waiting at its SETUP point runs the GO-time shot check from its planned
 -- standoff float point (where the charge fires from), not from where it waits,
@@ -2594,6 +3539,15 @@ M.REFUEL_URGENCY_MIN       = 0.37  -- minimum urgency multiplier for refuel cost
 M.REFUEL_CRITICAL_NEED_MIN = 0.9   -- at/below ARMOUR_LOW, refuel need is at least this
 M.REFUEL_COST_MULT = 1.0  -- whole-cost multiplier on the "refuel" GOAL_GROUP (refuel_at_base + flee_to_base, the same group the pill-suicider surcharge exempts), applied at the ONE selection-layer choke point in goal_selection next to the phase weight / influence / suicider passes. 1.0 = no change. >1 makes a bot resupply less readily (it holds the line longer and dies more), <1 more readily. DEFAULT ONLY: a per-bot "refuel=X" BRAIN_INIT_ARG token replaces it, so read goals.refuel_mult()
 M.REFUEL_MIN_COST          = 25    -- routine-refuel cost floor: an on-base top-off otherwise collapses to ~4 and outbids free-pill grabs (20260703_210207 t=5747). Bypassed at ARMOUR_CRITICAL ??? survival refuel may enter the reserved <20 band.
+-- REFUEL_RECHARGED_FLOOR (Andrew, 2026-12-07; shakedown_oil bot0 t=3050):
+-- once armour is no longer low (> ARMOUR_LOW), the FINAL pool-1 refuel
+-- cost (after the deficit bonus and after the LGM-wait clamp) never goes
+-- below REFUEL_RECHARGED_FLOOR_COST. A tank on a pad with low shells and
+-- recharged armour otherwise scored ~5 (25 - 19.7 shell deficit) or 4
+-- (LGM-wait clamp) and sat while dead pills nearby cost 10. Applies after
+-- the LGM-wait clamp too (Andrew: option b). false = no floor (mast, keel).
+M.REFUEL_RECHARGED_FLOOR      = true   -- Andrew, 2026-12-07
+M.REFUEL_RECHARGED_FLOOR_COST = 11     -- Andrew, 2026-12-07: pool-1 cost floor when armour > ARMOUR_LOW
                                    -- (with squared urgency: floor cost at
                                    -- bscore ?? 0.37; e.g. bscore=60 ??? ~22)
 -- 2026-11-04 (Andrew): not-low refuel markup. When armour > ARMOUR_LOW AND
@@ -2690,6 +3644,17 @@ M.REPAIR_DEAD_BASE_COST          = 40    -- flat floor; keeps capture (???5 when
 M.REPAIR_DEAD_MIN_TREES          = 4     -- 0-HP rebuild needs LGM_COST_PILLREPAIR??4 wood; don't commit with less (engine would only partial-repair)
 -- distance curve on TILE distance (mdist): flat in the sweet zone, gentle to
 -- the knee, exponential beyond (cross-map repairs self-reject).
+-- REPAIR_DEAD_COST_EUCLID (2026-12-08, bug fix, HELM; Andrew's Dec 8 2026
+-- report: a dead pill's repair cost was "overly expensive"): the tile
+-- distance in compute_repair_dead_cost is the straight-line distance
+-- (U.edist), not Manhattan. The builder walks a straight line, and util.lua
+-- says reach distances use the straight line. Manhattan inflates diagonal
+-- trips, and past the knee every 2 tiles doubles the cost. Before: watch_oil
+-- 20261208_222708 bot1 t=13429, pill (126,140) from (143,115): Manhattan 42
+-- tiles, dist term 491,622; straight line 30.2 tiles. The same distance sets
+-- the all-grass walk baseline of the terrain surcharge. Off (MAST, KEEL) =
+-- Manhattan, as before.
+M.REPAIR_DEAD_COST_EUCLID        = true  -- 2026-12-08
 M.REPAIR_DEAD_SWEET_TILES        = 8     -- ~shooting distance: flat & attractive within
 M.REPAIR_DEAD_KNEE_TILES         = 14    -- gentle rise sweet..knee; exponential past
 M.REPAIR_DEAD_NEAR_W             = 4.8   -- cost per tile inside the sweet zone
@@ -2747,6 +3712,20 @@ M.ATTACK_BASE_STALL_WINDOW      = 50  -- ~1 s @ 50 Hz measurement window
 -- regardless of the trace, and let the fire fallback shoot once we face the base.
 M.ATTACK_BASE_POINTBLANK_WU   = 900   -- <= this (wu) = point-blank; ~3.5 tiles
 M.ATTACK_BASE_POINTBLANK_CORR = 12    -- brad; fire fallback once body within this of aim
+-- Own pill in the REAL shell lane (2026-12-06). The attack_base fire check
+-- simulates the shell at the gun's real angle, but it stopped only for an ally
+-- TANK in that lane: the shell sim is geometry only, so a live friendly pill
+-- between the tank and the base did not stop it, and the bot shelled its own
+-- pill to death (shakedown_oil 2026-12-05 bot1: pill #5 at (119,141), attack_base
+-- #9). The straight aim line (shot_path_clear) missed the pill by one tile;
+-- the body heading settled 1.9 brad off it, inside the turn deadband.
+-- true: a live friendly pill on the real lane before the base holds fire
+-- (log BASE_NOFIRE reason=friendly_pill_in_lane). When the heading has settled
+-- (it will not turn further) the shot counts as blocked, so the stall latch
+-- lets go and nav moves the tank; that tile is not picked again as the engage
+-- or point-blank tile for this goal. false: the old rule (fire through it).
+-- PRESETS.mast and PRESETS.keel = false.
+M.ATTACK_BASE_LANE_FRIENDLY_PILL = true
 
 -- Boat shoreline forward-alignment: while threading a shoreline afloat, sprint
 -- only when the heading will cross into the same next tile the steering wants;
@@ -2810,6 +3789,73 @@ M.LGM_ETA_DEPART_BUFFER    = 10  -- ticks: leave base this many ticks before LGM
 M.LGM_NEARBY_TILES         = 3   -- tiles: consider LGM "nearby" within this range
 M.LGM_NEARBY_ARRIVAL_TICKS = 60  -- ticks: if LGM arrives within this, skip rescue
 M.LGM_NEARBY_NOPACE_TICKS  = 30  -- ticks: if LGM arrives within this, don't slow down
+-- 2026-12-07 (Andrew): "We used to have the top speed lower for when lgm is
+-- out so it can catch up. can we add that back in if you have >= 1 pills in
+-- tank". steering.lua paces the tank to 0.7 x the builder's speed while he
+-- is out, but not while he farms, on a quick take repair, or on capture_pill
+-- and capture_base (races). true => with 1 or more pills in the tank, those
+-- four exemptions do not apply and the tank paces for him. The walled-in,
+-- rescue_lgm, escape_water and arriving-soon rules are unchanged.
+-- false => the exemptions apply whatever the tank carries (the old rule).
+-- Log effect: steer_why reads lgm_pacing on more ticks.
+-- PRESETS.mast and PRESETS.keel = false.
+M.LGM_PACE_WITH_PILLS = true
+-- 2026-12-08 (Andrew): "the tank only needs to slow down when the man is
+-- chasing after the tank and would not catch up otherwise". true => while
+-- the builder is out, steering.lgm_chase_pace decides the pacing: no cap
+-- while he walks out to his job square or works on it, and no cap while he
+-- walks back and the tank-man gap closes. The cap (0.7 x his speed) applies
+-- only while he walks back and the gap is above the smallest gap seen on
+-- this walk back (the tank drove away from him). This rule replaces the
+-- farm, quick-take, capture and LGM_PACE_WITH_PILLS tests. Kept: walled-in,
+-- rescue_lgm, escape_water, the boat full stop and the arriving-soon rule.
+-- Bridge: a road job on a river square that is the tank's square or its
+-- next path step keeps the cap while he walks out and builds.
+-- false => the old pacing decision. Log effect: steer_why reads lgm_pacing
+-- on fewer ticks. PRESETS.mast and PRESETS.keel = false.
+M.LGM_PACE_ONLY_CHASING = true
+-- Review round 4 (finding 14): once the chase cap is on, it stays on until
+-- the tank-man gap is this many world units (256 = 1 tile) below the
+-- smallest gap seen on the walk back, or the man is within this many world
+-- units of the tank (review round 5 finding 5: an exit also when the
+-- smallest gap is below the margin). 0 = the cap ends on the first tick
+-- the gap is at or below the smallest (as before): a tank faster than the
+-- man then sped up again at once and he trailed. Only read with
+-- LGM_PACE_ONLY_CHASING (false in MAST and KEEL).
+M.LGM_PACE_CHASE_MARGIN_WU = 128   -- Andrew Dec 8 2026: 0.5 tile
+-- 2026-12-08 (Andrew): capture trips run at full speed. true => a
+-- capture_pill or capture_base goal is never paced for the builder
+-- (steering.lgm_pace_cap), not even while he walks back and the gap grows,
+-- and not with pills aboard (LGM_PACE_WITH_PILLS). This puts back the old
+-- "captures are races" exemption that LGM_PACE_ONLY_CHASING replaced.
+-- Andrew 2026-12-08 (later): the exemption holds only while the target
+-- is within CAPTURE_PICKUP_TILES or the man is in the tank; a far capture
+-- with the man out is paced (CAPTURE_PICKUP_FIRST below). Farm and
+-- quick-take trips keep the LGM_PACE_ONLY_CHASING rule. Kept: the boat
+-- full stop and the arriving-soon rule. false => the old pacing decision.
+-- Log effect: steer_why reads lgm_pacing on fewer capture ticks.
+-- PRESETS.mast and PRESETS.keel = false.
+M.CAPTURE_FULL_SPEED = true
+-- 2026-12-08 (Andrew): pace, not full speed, on a far capture while the
+-- builder is out. A tank that drives across the map with the man running
+-- far behind leaves him open to snipes. true => while the man is out of
+-- the tank (LGM_MOVING) and the capture target is more than
+-- CAPTURE_PICKUP_TILES away (straight line, tank to target), the capture
+-- is not exempt from builder pacing (steering.capture_far_out). The tank
+-- keeps driving the capture (it does not turn back to meet him); with
+-- LGM_PACE_ONLY_CHASING it is capped at 0.7 x man speed only while he
+-- walks back and the gap grows, not while he goes out or works. With
+-- LGM_PACE_ONLY_CHASING off, the old rule paces the far capture while he
+-- is out (no capture, farm or quick-take exemption). Target within
+-- CAPTURE_PICKUP_TILES, or the man in the tank: full speed. The builder
+-- pool may still send him on jobs (tree farming etc.) during a capture.
+-- Not used for a stranded or walled-in man (rescue_lgm owns that), a sea
+-- harvest, a reposition / take fetch (_for_take), a kill grab or a PT2
+-- finish capture lock: those stay full speed.
+-- Log: CAPTURE_FAR_PACE start / end lines (debug mode).
+-- false => no far-capture pacing. PRESETS.mast and PRESETS.keel = false.
+M.CAPTURE_PICKUP_FIRST = true
+M.CAPTURE_PICKUP_TILES = 10   -- Andrew 2026-12-08: tiles, tank to target
 
 -- 2026-09-07: the rescue_lgm override's "don't drive off to fetch the man
 -- while we are being shot at" test. It used perc.under_fire, which is the
@@ -2853,7 +3899,34 @@ M.WAIT_LGM_DANGER_OK          = 0    -- threat.at at/below this counts as a safe
 M.WAIT_LGM_BETA_COST          = 6    -- cost per tile of extra LGM walk (~1/3 of tank per-tile travel: prefer sliding toward the LGM when safe)
 M.WAIT_LGM_DANGER_W           = 25   -- fallback weight per danger point when NO fully safe tile exists (pick least-bad)
 M.WAIT_LGM_HOLD_ARRIVAL_TICKS = 150  -- ~3s: LGM arriving sooner ??? hold despite danger (moving drags the pickup point) ??? unless low armour AND under fire
-M.ENEMY_LGM_RETURN_TICKS   = 3000     -- estimated ticks for enemy LGM to respawn (~60 sec)
+-- Dec 8 2026 (Andrew's order), case g06 of a DH-Oil Rig run, bot 0, tick
+-- 3682: the tank picked up a pill with its builder out 4 tiles away, inside
+-- the range of enemy pill #2 at (128,113). wait_for_lgm cost 115 (20 base +
+-- 95) beat attack_pill #2 (449), and pick_wait_spot's lgm_imminent hold kept
+-- the tank on its tile in pill range for 76 ticks.
+-- WAIT_LGM_NO_IMMINENT_HOLD: true = no lgm_imminent hold; the danger-aware
+--   spot pick runs even when the man arrives soon. false = the old hold.
+-- WAIT_LGM_DANGER_PENALTY: true = wait_for_lgm costs more for each live
+--   hostile/neutral pill that has the tank's current position in fire range
+--   (PILL_FIRE_RANGE tiles, pill tile centre to tank position). Per pill:
+--     dist_term  = linear from WAIT_LGM_PILL_PEN_NEAR at 1 tile (or closer)
+--                  down to WAIT_LGM_PILL_PEN_EDGE at PILL_FIRE_RANGE
+--     anger_mult = 1 + (WAIT_LGM_PILL_ANGER_MAX_MULT - 1) * anger
+--                  (the brain's own anger estimate, 0 calm .. 1 fully angry)
+--     term       = dist_term * anger_mult
+-- WAIT_LGM_WSIM_KILL_REJECT: true = when a pill has the tank in range, run
+--   the wsim dwell model (stand at the wait spot for the builder's arrival
+--   ticks, clamped WSIM_DWELL_MIN/MAX_TICKS) and reject wait_for_lgm on a
+--   predicted death, under the same WSIM_* rules as the attack goals.
+-- Numbers: Andrew Dec 8 2026.
+-- PRESETS.mast and PRESETS.keel set all three switches false.
+M.WAIT_LGM_NO_IMMINENT_HOLD    = true
+M.WAIT_LGM_DANGER_PENALTY      = true
+M.WAIT_LGM_WSIM_KILL_REJECT    = true
+M.WAIT_LGM_PILL_PEN_NEAR       = 500  -- Andrew Dec 8 2026: tank 1 tile from the pill
+M.WAIT_LGM_PILL_PEN_EDGE       = 20   -- Andrew Dec 8 2026: tank at the edge of pill range
+M.WAIT_LGM_PILL_ANGER_MAX_MULT = 5    -- Andrew Dec 8 2026: calm pill x1, fully angry x5
+M.ENEMY_LGM_RETURN_TICKS   = 3000    -- estimated ticks for enemy LGM to respawn (~60 sec)
 M.RESPAWN_CACHE_WIPE_DIST  = 12       -- tiles; if respawn point is farther than this from death point, wipe all distance-dependent caches
 M.ENEMY_LGM_DEAD_ATTACK_DISCOUNT = 0.5  -- multiply attack pill cost when enemy LGM is dead
 
@@ -3329,6 +4402,28 @@ M.PP_DEFAULT_BACK  = 0.20
 M.PP_DEFAULT_FRONT = 0.50
 M.PP_DEFAULT_AGGRO = 0.30
 M.PP_DEFAULT_UTIL  = 0
+-- PP_UTIL_PER_PILLS (Andrew, 2026-12-10, HELM): a number N > 0 makes the
+-- utility target ceil(total / N) pills (capped at total) in place of the
+-- utility share; the rest of the pills split over front / aggro / back by
+-- their shares (pill_portfolio.lua targets_for). 8 pills -> 1, 9 -> 2.
+-- Utility to aggro (M.u2a_on) still gives utility 0. 0 = off: the share
+-- rule above (PRESETS.mast and PRESETS.keel).
+M.PP_UTIL_PER_PILLS = 8  -- Andrew, 2026-12-10: utility target = ceil(total / 8)
+-- UTIL_RESERVE_TEAM_VIEW (bug fix 2026-12-10, scenario util_reserve_place,
+-- debug session 20261210_120846_1_final_util_reser_602c6c): two allies, 12
+-- team pills, utility target 2, p0 carried 2 and p1 carried 1. Each bot saw
+-- team utility 3 > 2 on its own; p1 placed at t=1447 and p0 (its 2-carry
+-- bypass) at t=1450, and the team ended at utility 1. true = the utility
+-- reserve tests count the pills that allies are about to put down as
+-- already placed (place_pending.team_util): an ally's pending placement
+-- (lgmd "P" builder trip; a place_pill_strategic goal from a lower player
+-- number), and every pill past the first in an ally's tank (the 2-carry
+-- bypass will place it). Read by the PLACE_HOLD_UTIL guard (goals.lua), the
+-- spare pill panic (builder.lua: placed only while team utility > target;
+-- before, it ran only when the target was 0, so never with
+-- PP_UTIL_PER_PILLS) and the pill line lone-pill skip (place_line.lua).
+-- false = each bot counts team utility alone (PRESETS.mast and keel).
+M.UTIL_RESERVE_TEAM_VIEW = true               -- bug fix 2026-12-10
 -- Win shares (FOCUS_SPIKE_WIN_SHARES, 2026-11-01 night, Andrew: "up the
 -- proportion of aggressive pills in those 'we could win if we spiked'
 -- situations"). While the base lead rule and the pill rule both pass (a rule
@@ -3700,6 +4795,13 @@ M.STRATEGIC_PLACE_CLOSE_TANK_DIST    = 7
 M.STRATEGIC_PLACE_CLOSE_TANK_PENALTY = 60
 M.STRATEGIC_PLACE_MAX_BASE_DIST       = 15    -- don't place pills too far from bases
 M.STRATEGIC_PLACE_DEFENSE_RADIUS      = 8     -- radius to count defending pills
+-- PLACE_DEFENSE_NEED_RADIUS (Andrew, 2026-12-06): the strategic placement
+-- sc2 "base defense need" term (eval scan and heatmap mirror only) counts
+-- friendly pills within this radius (Manhattan, count_pills_near) instead of
+-- STRATEGIC_PLACE_DEFENSE_RADIUS: a pill 5-8 away gave little real support,
+-- so the spot lost its underdefended bonus. The unguarded-base checks keep
+-- STRATEGIC_PLACE_DEFENSE_RADIUS. PRESETS.mast and PRESETS.keel = 8 (old).
+M.PLACE_DEFENSE_NEED_RADIUS = 4                -- tiles (Manhattan); Andrew, 2026-12-06
 M.STRATEGIC_PLACE_UNDERDEFENDED_BONUS = 50    -- bonus per missing defender (target: 2)
 M.STRATEGIC_PLACE_BEYOND_FRONT_PENALTY = 100  -- penalty for placing in enemy territory
 M.STRATEGIC_PLACE_FRONT_PROX_CAP      = 80    -- influence cap for front proximity bonus
@@ -3762,6 +4864,152 @@ M.LONG_BUILD_SEA_FREE = 0.25                   -- share of outer sea that costs 
 M.LONG_BUILD_SEA_MIN_COMPONENT = 400           -- tiles; Andrew, 2026-12-04
 M.LONG_BUILD_SEA_RESCAN_TICKS = 500            -- brain ticks between deep-sea recounts; Andrew, 2026-12-04
 M.LONG_BUILD_PENALTY_CAP = 120                 -- enm + sea; Andrew, 2026-12-04
+-- PLACE_SUPPORT_TERMS (Andrew, 2026-12-05; 20261205_155332 shakedown chew
+-- bot1 t=17597 picked (106,134): forest all round, deep sea a fifth of its
+-- fire disc): two terrain terms for the strategic placement scan
+-- (longbuild.lua), on every scan except turtle, never on a focused spike
+-- tile (deep) or a spike pair second. Urgent builds and short scans get them
+-- too (a spot's terrain does not depend on the hurry).
+--   dead     -DEAD_COVER_W x share of deep sea in the Euclidean r <= 8 disc
+--            (197 tiles; an off-map tile counts as deep sea, unknown not);
+--   fpocket  -FOREST_POCKET_W x share of forest in the r <= 3 disc (29 tiles).
+-- Each weight 0 = that term off. false = the old scan (KEEL, MAST).
+M.PLACE_SUPPORT_TERMS = true                   -- Andrew, 2026-12-05
+M.PLACE_DEAD_COVER_W = 60                      -- Andrew, 2026-12-05
+M.PLACE_FOREST_POCKET_W = 40                   -- Andrew, 2026-12-05
+-- PLACE_DEEP_SEA_PENALTY (Andrew, 2026-12-06): a pill next to deep sea
+-- covers less ground and is easy to reach by boat. Strategic placement term
+-- sea (sea_penalty.lua): d = straight-line distance (tile centres) from the
+-- candidate square to the nearest deep-sea square (C.T_DEEPSEA; an off-map
+-- square counts as deep sea, an unknown square does not: the same test as
+-- the PLACE_SUPPORT_TERMS dead term), searched within
+-- PLACE_DEEP_SEA_PENALTY_RADIUS only (dx*dx + dy*dy <= R*R).
+--   sea = -MAX x (MIN / MAX)^((d - 1) / (R - 1))
+-- (MAX 250, MIN 100, R 6: -250 x 0.4^((d - 1) / 5), "meant to be a pretty
+-- hefty penalty"): d=1 -250, sqrt2 -232.1, 2 -208.2, 3 -173.4, 4 -144.4,
+-- 5 -120.2, 6 -100; no deep sea within R = 0. Exempt (0): a square within
+-- PLACE_DEEP_SEA_EXEMPT_RADIUS (straight line) of any base (any owner) or
+-- any player start square (info.gameinfo.starts, BrainInfo num_starts /
+-- start_x / start_y; world.starts). Same squares as the dead term (not
+-- turtle, not a focused spike tile, not a spike pair second); it adds to
+-- dead, which is unchanged. false = no sea term. PRESETS.mast and
+-- PRESETS.keel = false.
+M.PLACE_DEEP_SEA_PENALTY = true                -- Andrew, 2026-12-06
+M.PLACE_DEEP_SEA_PENALTY_MAX = 250             -- penalty at d = 1; Andrew, 2026-12-06
+M.PLACE_DEEP_SEA_PENALTY_MIN = 100             -- penalty at d = RADIUS; Andrew, 2026-12-06: a hefty penalty out to R
+M.PLACE_DEEP_SEA_PENALTY_RADIUS = 6            -- tiles, deep-sea search; Andrew, 2026-12-06
+M.PLACE_DEEP_SEA_EXEMPT_RADIUS = 5             -- tiles, base / start exemption; Andrew, 2026-12-06
+-- PLACE_DEEP_SEA_REJECT (Andrew, 2026-12-06: "instead of -250 to -100 we
+-- should just straight-up reject those ones"): with PLACE_DEEP_SEA_PENALTY
+-- on, a square that would get a sea term (deep sea within RADIUS, not
+-- exempt; not turtle, not a focused spike tile, not a spike pair second)
+-- is not a placement candidate at all (eval scan and heatmap mirror), so
+-- the sea term never adds anything. One PLACE_DEEP_SEA_REJECT log line per
+-- scan. No candidate left = no scan pick, as for any other reject. false =
+-- the old behaviour: the square stays a candidate and gets -250 .. -100.
+-- KEEL / MAST: false.
+M.PLACE_DEEP_SEA_REJECT = true                 -- Andrew, 2026-12-06
+-- PLACE_ALARM_SUPPORT (Andrew, 2026-12-05; 20261205_155332 shakedown chew
+-- bot1 t=17697/18047/18079): friendly pill #0 (119,126) had its defend alarm
+-- ON (hostile #3 6 tiles off) while the bot carried 2 pills, and a cost-1
+-- strategic placement at (106,134), 13+ tiles away in a forest pocket, beat
+-- defend_pill every time; #0 died ~18184. With this knob, while a friendly
+-- pill's alarm is ON this replan (eval_defend_pill_alarm's DEFEND_ALARM_ON,
+-- held pills already rejected), the bot carries a pill and the placement is
+-- not urgent (place_urgent / panic / offensive build / spike pair paths are
+-- unchanged), the strategic scan is the 13x13 square around that pill (the
+-- one nearest the tank when several alarm) and only tiles within
+-- PLACE_ALARM_SUPPORT_RADIUS (Euclidean, tile centres) are candidates. All
+-- other terms and rejections apply. A tile with the alarm's attacking tank
+-- within PILL_FIRE_RANGE (Euclidean) gets + ATTACKER_BONUS. No such tile (or
+-- the best is under the min-score floor, tested with the bonus included): no
+-- placement row this replan, so defend_pill is not beaten by a placement.
+-- Latch (peer review PR #664): the place goal carries the pill as _als_id;
+-- while it is the current goal, that pill stays in the stash when its alarm
+-- is off only for too_close (inside DEFEND_ALARM_MIN_DIST), so the disc does
+-- not drop out at the 9-tile ring. false = the old scan (KEEL, MAST).
+M.PLACE_ALARM_SUPPORT = true                   -- Andrew, 2026-12-05
+M.PLACE_ALARM_SUPPORT_RADIUS = 6              -- tiles, Euclidean; Andrew, 2026-12-05
+M.PLACE_ALARM_SUPPORT_ATTACKER_BONUS = 60     -- Andrew, 2026-12-05
+-- ALARM_SUPPORT_PLACE (Andrew, 2026-12-10; debug session
+-- 20261210_051927_4_helm100d_g066 bot1 t=42897): our pill #13 had a full
+-- defend alarm and no support pill. bot1 sat at the 9-tile defend ring with
+-- 2 pills and placed nothing; #13 was lost. Trigger: a friendly pill with a
+-- defend alarm (low or full) and PSV2 support 0 (no other live pill of ours
+-- within PSV2_SUPPORT_R). Module alarm_support.lua.
+--   1. Placement-scan tiles within ALARM_SUPPORT_RADIUS (Euclidean) of that
+--      pill get + TILE_BONUS_FULL (full alarm) or + TILE_BONUS_LOW (low).
+--      The scan area does not change.
+--   2. A place_pill_strategic row picked with that bonus pays no type switch
+--      and no commitment while the trigger holds. SKIP_HYST_SCOPE "defend":
+--      only when the current goal is defend_pill; "any": any current goal.
+--   3. ALARM_SUPPORT_BG_PLACE: the tank keeps its goal and nav. The builder
+--      alone places a carried pill on the support pick when the pick is
+--      within ALARM_SUPPORT_BG_LEASH (leash distance) of the tank now. Builder
+--      in the tank, not in a boat, trees aboard, keep-out and trip limit
+--      (builder_keepout.refused), builder can reach, path danger check
+--      (place_tile_check). Never across the map. Log: ALARM_SUPPORT_BG.
+-- Logs: ALARM_SUPPORT_HYST, ALARM_SUPPORT_PICK. KEEL / MAST: false.
+M.ALARM_SUPPORT_PLACE = true                   -- Andrew, 2026-12-10
+M.ALARM_SUPPORT_TILE_BONUS_FULL = 120          -- Andrew, 2026-12-10: score, full alarm
+M.ALARM_SUPPORT_TILE_BONUS_LOW = 60            -- Andrew, 2026-12-10: score, low alarm
+M.ALARM_SUPPORT_RADIUS = 6                     -- Andrew, 2026-12-10: tiles, Euclidean, pill to tile
+M.ALARM_SUPPORT_SKIP_HYST_SCOPE = "defend"     -- Andrew, 2026-12-10: "defend" / "any"
+M.ALARM_SUPPORT_BG_PLACE = true                -- Andrew, 2026-12-10
+M.ALARM_SUPPORT_BG_LEASH = 11                  -- Andrew, 2026-12-10: tiles, leash distance
+-- PLACE_STRATEGIC_V2 (Andrew, 2026-12-06; Chew Toy 3 Corners bot0 t=30826):
+-- "place_pill_strategic v2" (place_strategic_v2.lua). Only how the scan
+-- picks a square for a front / aggro placement. "Our pills" = friendly and
+-- allied. Support of pill P = other live our pills within PSV2_SUPPORT_R.
+-- Focus list, first with a valid square wins:
+--   1 our front/aggro pills with 0 support (dead ones too);
+--   2 enemy pills / bases on the front/aggro line with no live our pill
+--     within PSV2_SUPPORT_R;
+--   3 our front/aggro pills with 1 support;
+--   4 the first front-line square on the ray tank -> enemy centre of mass.
+-- Ties: alarm FULL > LOW > none, nearer the tank, lower id. Candidates:
+-- PSV2_BAND_MIN..PSV2_BAND_MAX from the focus (focus 4: 0..BAND_MAX).
+-- Score = score_cell + PSV2_SUPPORT_K x (front/aggro our pills, dead or
+-- alive, with < 2 support, within BAND_MIN..BAND_MAX of the square); no
+-- sc4 clustering penalty in a focus. Every reject still applies. Front and
+-- aggro both low: both types are candidates in a focus. With the knob on,
+-- place_r is a hard limit (no pill-line / line-extra squares). No valid
+-- square in any focus: the normal scan. Logs PSV2.
+-- false = the old scan. PRESETS.mast and PRESETS.keel = false.
+M.PLACE_STRATEGIC_V2 = true                    -- Andrew, 2026-12-06
+M.PSV2_SUPPORT_R = 4.5                         -- Andrew, 2026-12-06: tiles, Euclidean, pill to pill
+M.PSV2_BAND_MIN = 2                            -- Andrew, 2026-12-06: tiles, focus to candidate
+M.PSV2_BAND_MAX = 4.5                          -- Andrew, 2026-12-06: tiles, focus to candidate
+M.PSV2_SUPPORT_K = 100                         -- Andrew, 2026-12-06: score per weak pill the square supports
+
+-- PLACE_ALLY_PENDING_AS_PILL (Andrew, 2026-12-05; 20261205_184430 shakedown
+-- oil: bot0 sent its builder to (126,114) at t=3839, bot1 knew at t=3841,
+-- yet at t=3897 bot1 picked (126,113) with the full "no pill here" credit).
+-- "the other bots need to operate like there's already a pill there (for
+-- place_pill_strategic; panic build can do as it wants)". true = in the
+-- strategic placement scan, an ally's pending strategic pill (builder out on
+-- the trip, lgmd "P"; or, from a lower player number, a broadcast
+-- place_pill_strategic goal) is a live friendly pill: pill counts, spacing,
+-- coverage, guardian and the portfolio counts (back/front/aggro, by the
+-- tile's role) all see it. A dead builder ("D") or a tile that already has
+-- the real pill does not count. Panic, forced and urgent builds do not use
+-- it. See place_pending.lua. false = the old scan (KEEL, MAST).
+M.PLACE_ALLY_PENDING_AS_PILL = true            -- Andrew, 2026-12-05
+
+-- PLACE_YIELD_TO_CLOSER_ALLY (Andrew, 2026-12-05; same shakedown, t=3747:
+-- bot1 at (137,109) carrying 2 was 27 path from (126,113); t=3800 bot0 at
+-- (138,124) carrying 1 picked (126,114) at A* 318). "bad idea to send it so
+-- far across the map when the closer ally is going to build it up there".
+-- true = strategic placement term 19: a tile gets -PLACE_ALLY_CLOSER_PENALTY
+-- when an ally that carries a pill (fresh slot, tank and builder not dead,
+-- tank in view) is closer to it (Manhattan, tank to tile) than our tank; a
+-- tie goes to the lower player number. One penalty per tile, not one per
+-- ally. No hard yield: the penalty decides. And when our own place goal is
+-- near an ally's broadcast place goal, the closer tank keeps its spot (the
+-- ally pending claim is not counted). Not on spike pairs or urgent, panic,
+-- forced builds. false = the old scan (KEEL, MAST).
+M.PLACE_YIELD_TO_CLOSER_ALLY = true            -- Andrew, 2026-12-05
+M.PLACE_ALLY_CLOSER_PENALTY = 200              -- PENDING Andrew's approval (proposed 2026-12-05)
 
 -- Pill war reinforcement
 M.STRATEGIC_PLACE_WAR_ZONE_BONUS          = 60   -- bonus for tiles near an active pill war
@@ -3968,6 +5216,16 @@ M.CAPTURE_ROUTE_MIN_TIER     = 6     -- skip the probe below this capacity tier 
 -- that the whole route. Beyond this the cheap Dijkstra slate cost stands, exactly
 -- as it did before the probe existed.
 M.CAPTURE_ROUTE_MAX_TILES    = 10    -- tank???pill Manhattan tiles; farther pills are never probed
+-- LONG ROUTES (Andrew, Dec 10, Dispatch #1515; g066 capture #11). true = a
+-- focus pill past CAPTURE_ROUTE_MAX_TILES is probed too: the same direct A*
+-- and wsim, the danger A* when the direct run is refused. A long route keeps
+-- the direct cost only when the sim and the traced path both reach the pill;
+-- a sim out of ticks (WSIM_MAX_TICKS) or a path that stops short is not
+-- proven safe, so the danger A* prices it. No new cap: the A* budget is
+-- CAPTURE_ROUTE_ASTAR_BUDGET and the sim is WSIM_MAX_TICKS. Logs
+-- CAPTURE_ROUTE_LONG and CAPTURE_PRICE. KEEL / MAST: false (the slate cost
+-- stands past the range, "NOT PROBED").
+M.CAPTURE_ROUTE_LONG_PRICE   = true
 
 -- Imminent-capture priority. A capturable (health==0) pill/base a few steps
 -- away is essentially a free pickup. Collapse its cost to a small positive
@@ -4117,6 +5375,13 @@ M.PILL_PLACE_TURTLE_SPACING = 2
 -- Tank combat
 M.TANK_COMBAT_ENABLED           = true
 M.TANK_COMBAT_MIN_SHELLS        = 10    -- don't engage with fewer shells
+-- ATTACK_TANK_CLOSE_ANY_SHELLS (Andrew, 2026-12-07): an enemy tank within
+-- ATTACK_TANK_CLOSE_RADIUS (Euclidean tiles, tank centre to tank centre) of
+-- our tank is not rejected for low shells (the TANK_COMBAT_MIN_SHELLS gate and
+-- the shells-on-arrival skip) unless we hold 0 shells. The low-shells cost
+-- penalty still applies. KEEL / MAST: false.
+M.ATTACK_TANK_CLOSE_ANY_SHELLS = true
+M.ATTACK_TANK_CLOSE_RADIUS     = 4.5
 M.TANK_COMBAT_MIN_ARMOUR        = 10    -- don't engage with less armour
 M.TANK_COMBAT_MAX_RANGE         = 15    -- only consider tanks within this many tiles
 M.TANK_COMBAT_AIM_BONUS         = 40    -- cost reduction if already aimed near target
@@ -4407,6 +5672,82 @@ M.LGM_FIRE_LOS_STRICT     = true
 -- the rest of lgm_build_ticks, then on his walk back the way he came
 -- (kill_lgm.stop_return_plan). false = the linear lead of his last walk.
 M.LGM_LEAD_STOP_RETURN    = true
+-- 2026-12-07 (Andrew; session 20261207_180326_4_oil50b_g05 bot 1,
+-- t=69264-69290): two kill-LGM misses.
+-- LGM_AIM_LEAD_AT_LAUNCH_SL: the fire check leads the man for the flight of
+-- the sight the shell really leaves with (lgm_aim.launch_impact), not the
+-- sight the lead was made for (kill_lgm.lead_for_T, same tier). Shot 1: lead
+-- for sight 8, shell left at sight 9 (5 ticks longer), missed by 178 wu.
+-- false = score the old lead point. KEEL / MAST: false.
+M.LGM_AIM_LEAD_AT_LAUNCH_SL = true
+-- LGM_AIM_TERRAIN_SPEED: the linear lead keeps the measured heading of a
+-- moving man but walks him at the engine speed of his tile (MAN_SPEED, 16
+-- wu a tick on grass and road; kill_lgm.terrain_speed_v). Shot 2: the
+-- measured v_y read 12.8 / 14.4 / 16.0, lead error 72 wu. A man below
+-- LGM_DEST_MIN_SPEED, or on a tile of speed 0, keeps the measured velocity.
+-- false = the measured velocity. KEEL / MAST: false.
+M.LGM_AIM_TERRAIN_SPEED   = true
+-- LGM_AIM_TERRAIN_SPEED_MIN_FRAC (2026-12-07, review): the tile speed
+-- replaces the measured speed only when the measured speed is at least
+-- this fraction of it; slower (he is slowing, turning or blocked) keeps
+-- the measured velocity. Andrew approved 2026-12-08.
+M.LGM_AIM_TERRAIN_SPEED_MIN_FRAC = 0.75   -- Andrew approved 2026-12-08
+-- LGM_FIRE_RETURN_HOLD (2026-12-07, Andrew): a man walking home
+-- (find_dest_pill why = "returning") heads for his tank, which moves, so his
+-- path bends and the straight lead is weak. When the burst-to-lead gap is
+-- above LGM_FIRE_RETURN_HOLD_WU and smaller than last tick's gap for the
+-- same man, hold the shot (the aim is still closing), at most
+-- LGM_FIRE_RETURN_HOLD_MAX_TICKS ticks in a row; then fire if still inside
+-- the fire check. A gap at or below the hold WU fires at once; a man not
+-- returning is never held (kill_lgm.return_hold). false = fire at once.
+-- KEEL / MAST: false.
+M.LGM_FIRE_RETURN_HOLD          = true
+M.LGM_FIRE_RETURN_HOLD_WU       = 100  -- wu: a gap at or below this fires at once
+M.LGM_FIRE_RETURN_HOLD_MAX_TICKS = 3   -- brain ticks: most holds in a row per man
+-- LGM_OWNER_BY_IDNUM (2026-12-07, Andrew): the engine gives an enemy LGM
+-- object the idnum of its owner's player number, the same idnum his tank
+-- object carries (players.c playersGetBrainLgmsInRect /
+-- playersGetBrainTanksInRect: both pass the player index). perception ties
+-- the man to the enemy tank with that id (near_tank_idnum = ob.idnum), so
+-- "his tank" is right even when another tank stood nearer at first
+-- sighting. false = the nearest enemy tank within 4 tiles on first
+-- sighting. KEEL / MAST: false.
+M.LGM_OWNER_BY_IDNUM      = true
+-- LGM_AIM_RETURN_PURSUIT (2026-12-07, Andrew): a man walking home
+-- (find_dest_pill why = "returning") with his tank visible this tick is led
+-- by a tick-by-tick sim (kill_lgm.return_pursuit_sim): his tank moves by its
+-- measured velocity, he walks toward it at the man speed of his tile, and he
+-- enters it inside lgm_return_tolerance (128 wu, lgm.c lgmReturn). New
+-- predict_aim tier "return_pursuit" in place of the linear tier; also in
+-- kill_lgm.lead_for_T. When he enters the tank before the burst, the fire
+-- check holds (status "enters_tank"). false = the linear tier.
+-- KEEL / MAST: false.
+M.LGM_AIM_RETURN_PURSUIT  = true
+-- LGM_PURSUIT_ENTER_MOVING_TICKS (2026-12-07, Andrew): with
+-- LGM_AIM_RETURN_PURSUIT, the "enters_tank" hold applies only when his tank
+-- has been moving (measured speed >= 1 wu per brain tick,
+-- kill_lgm.OWNER_MOVING_WU) for at least this many brain ticks in a row. A
+-- tank that just set off from rest measures ~0 velocity, so the sim walked
+-- him into a tank that was driving away (arena try2: hold on every tick, a
+-- 108-tick walk home, no shot). Below the streak the predicted entry is
+-- ignored and the shot is checked as normal at the pursuit aim point.
+-- Read only with LGM_AIM_RETURN_PURSUIT (false in KEEL / MAST).
+M.LGM_PURSUIT_ENTER_MOVING_TICKS = 10
+-- LGM_AIM_PURSUIT_TURN_BLEND (2026-12-08): with LGM_AIM_RETURN_PURSUIT, when
+-- his tank is turning (heading change above LGM_AIM_PURSUIT_TURN_BRADS
+-- brads per brain tick over the last 8 brain ticks it was seen,
+-- kill_lgm.note_owner_pos; heading = the tank object's frame x 16), the
+-- aim point = LGM_AIM_PURSUIT_TURN_WEIGHT x the pursuit point + (1 - weight)
+-- x the straight-line point (the dest_lock / linear tier the pursuit
+-- replaces). The pursuit sim moves his tank on its measured velocity, which
+-- a turn makes wrong (arena lgm_return_snipe scene B: the tank turns east
+-- 25 ticks after the shot). Also in kill_lgm.lead_for_T.
+-- false = the pursuit point alone. KEEL / MAST: false.
+M.LGM_AIM_PURSUIT_TURN_BLEND  = false
+-- Proposed 2026-12-08, awaiting Andrew (both numbers below). Read only with
+-- LGM_AIM_PURSUIT_TURN_BLEND.
+M.LGM_AIM_PURSUIT_TURN_BRADS  = 2    -- Andrew Dec 8 2026: 2 (was 1, below the 2-brad smallest measurable rate); brads per brain tick: "turning" above this
+M.LGM_AIM_PURSUIT_TURN_WEIGHT = 0.5  -- weight of the pursuit point while turning
 -- 2026-11-22: the same shell model (kill_lgm.shell_travel / sight_for, from
 -- info.rules: classic 128 * sight + 32 wu) for every other site that needs
 -- where a tank shell ends: the kill_mine and sea-pill detonate sight and
@@ -4422,6 +5763,20 @@ M.TEST_KEY_DELAY_THINKS   = 0
 -- chat which code pressed fire (lgm_aim.note_shot_source). Only the
 -- lgm_kill_lag arenas turn it on (cfg token). Off = no message.
 M.TEST_SHOT_SOURCE_SAY    = false
+-- TEST_FORCE_GOAL (test only, 2026-12-10): pins this bot to one goal for a
+-- scenario. "attack_pill:<mx>:<my>" = attack that pill (capture it when it
+-- dies) and let nothing else replace the goal: not refuel, flee, stuck or
+-- an attack abort (test_force_goal.lua). Set per bot with the init token
+-- cfg=TEST_FORCE_GOAL=attack_pill:122:131 (':' not ',' --
+-- the token parser splits on ',').  "" = off, in every preset.
+M.TEST_FORCE_GOAL         = ""
+-- TEST_GOAL_SAY (test only, 2026-12-10): the brain tells the arena in chat
+-- each goal change ("goalsay <tick>:<kind>:<target> ...",
+-- test_force_goal.say_goal). It reports only and changes no goal. The value
+-- is the chat's player mask (bit N = player N; the arena names an ally, so
+-- the enemy hears nothing); our own bit is dropped. Only the g066_defend_13
+-- arena turns it on (cfg token). 0 = off, no message.
+M.TEST_GOAL_SAY           = 0
 -- ── LGM destination aim (2026-09-25) ──────────────────────────────────────
 -- An enemy builder walks a straight line from where his tank stood to the
 -- CENTRE of the tile he was sent to (lgm.c lgmNewPrimaryRequest sets destX/Y
@@ -4525,7 +5880,10 @@ M.LGM_KILL_IMPROVED    = true
 -- than 128 wu from the predicted builder does not kill him.  KEEL: 64.
 -- 2026-11-30: 144, the classic builder kill circle from #668
 -- (lgm_blast_shape 2). Never below 144 (Andrew).
-M.LGM_KILL_FIRE_WU     = 144  -- wu: take the shot inside the engine's blast reach (the classic builder kill circle of 144, #668)
+-- 2026-12-07 (Andrew): 140, "use 140 to give just a bit of extra leeway"
+-- (4 wu inside the 144 kill circle for the aim error that is left).
+-- PRESETS.mast and PRESETS.keel keep their old values (144 / 64).
+M.LGM_KILL_FIRE_WU     = 140  -- wu: take the shot 4 wu inside the classic builder kill circle of 144 (#668)
 
 -- ── Aim target: a QUARTER tile (2026-09-13, Andrew) ───────────────────────
 -- LGM_KILL_FIRE_WU says when the shot is worth taking.  This says when the AIM
@@ -4983,6 +6341,30 @@ M.PILL_REPOSITION_UNPROTECTED_PENALTY = 100 -- extra cost when enemy tanks are n
 M.PILL_REPOSITION_DISTANCE_W          = 1.0  -- weight on Dijkstra travel cost tank->pill (closer = cheaper)
 M.PILL_REPOSITION_CARDINAL_ADJ_W      = 40   -- discount per FRIENDLY pill 1 tile away in a cardinal dir (N/S/E/W) ??? thin redundant clusters
 M.PILL_REPOSITION_BASE_PROTECT_W      = 120  -- penalty per friendly base the pill covers (within PILL_FIRE_RANGE) ??? a base-guard has a real job; more bases = more penalty (strong: one base pushes it out of winning range)
+-- REPOSITION_REQUIRE_BACK_SURPLUS (Andrew, Dec 10 2026; debug session
+-- 20261209_235434_1_helm100c_g016 bot0 t=18050: pill 13 was the only cover
+-- for 4 friendly bases, back 1/1, and the bot still moved it). On: no back pill
+-- can be the reposition pick while the back line is at or under its target
+-- (back_surplus <= 0). The R1 rule in eval_reposition_pill said this, but the
+-- pick loop never checked it. A committed move (lock, pair, handoff, dead-pill
+-- pickup) still finishes. Off: any back pill can be picked (old rule).
+M.REPOSITION_REQUIRE_BACK_SURPLUS = true
+-- REPOSITION_UNIQUE_COVER (Andrew, Dec 10 2026; same session, pills 2 and 12
+-- both guard base 10 and sit 1 tile apart on the diagonal). On, in
+-- reposition_pos_terms: base_pen counts only the friendly bases within
+-- PILL_FIRE_RANGE that no other live friendly/allied pill covers (unique
+-- bases) x PILL_REPOSITION_BASE_PROTECT_W; a shared base counts 0. The
+-- adjacency discount (PILL_REPOSITION_CARDINAL_ADJ_W) also counts the 4
+-- diagonal neighbours. Off: every covered base counts; N/S/E/W only (old rule).
+M.REPOSITION_UNIQUE_COVER = true
+-- REPOSITION_FRONT_ISOLATED (Andrew, Dec 10 2026): a FRONT pill may be the
+-- reposition pick too, but only when it is isolated (no other live
+-- friendly/allied pill within PILL_FIRE_RANGE), covers no friendly base
+-- within PILL_FIRE_RANGE, has no live hostile pill within
+-- PILL_REPOSITION_ENEMY_ACTIVITY_PILL_RANGE, no enemy tank within the
+-- reposition tank radius, and a fully decayed enemy-activity stamp. No
+-- back-surplus gate on it. Off: only back pills (old rule).
+M.REPOSITION_FRONT_ISOLATED = true
 -- Enemy-activity penalty: decays over DECAY_TICKS. Stamped per-tick whenever a
 -- hostile pill is within PILL_RANGE or a hostile LGM within LGM_RANGE of the
 -- pill (state._repo_enemy_activity[pid] = tick). Repositioning kills the pill
@@ -5253,6 +6635,13 @@ M.DEFEND_ALARM_WINDOW_TICKS   = 250  -- 5 s at 50 brain ticks/s (one think per 2
 M.DEFEND_ALARM_BUILD_RADIUS   = 4    -- cond 2b: stamp radius around a watched pill, in
                                      -- euclidean tiles.  The offset list is computed ONCE at
                                      -- module load (perception.lua ALARM_STAMP), never per tick.
+-- Andrew, 2026-12-06: 9 -> 4 (shakedown_oil _2 bot0 t=37600: the alarm for
+-- pill #15 went off at 8.6 tiles while bot0 drove past on capture_base, and
+-- the pill fell 15 ticks later). PRESETS.mast = 9.
+-- Andrew, 2026-12-07: 4 -> back to 9. With DEFEND_ALARM_CLOSE_BY_STATE on,
+-- condition 3 depends on the CURRENT goal: inside 9 the alarm is off only
+-- while we already defend the pill, so the 8.6-tile drive-past above now
+-- keeps the alarm on.
 M.DEFEND_ALARM_MIN_DIST       = 9    -- cond 3: we must be MORE than this many tiles from the
                                      -- pill.  Inside it there is nothing to travel to
                                      -- (reject `alarm_off:too_close`).
@@ -5270,6 +6659,49 @@ M.DEFEND_ALARM_MIN_DIST       = 9    -- cond 3: we must be MORE than this many t
 -- same status function in init.lua's goal-validity hook.  No PRESETS.keel
 -- entry: DEFEND_ALARM_MODE is false in keel, so none of this is read there.
 M.DEFEND_ALARM_WELL_DEFENDED  = true
+-- DEFEND_WD_COUNT_BY_TARGET (Andrew, 2026-12-05): the well-defended count
+-- (alarm condition 4 and the KEEL clamp) also counts an ally whose broadcast
+-- goal is defend_pill/repair_pill with broadcast `target` = this pill. Both
+-- goals carry target_id, so init.lua sends no mx/my for them and the mx/my
+-- match never fired in a real game: two bots both answered one attacker.
+-- While this bot is on defend_pill/repair_pill for the same pill, only a
+-- lower player number's claim counts. false = mx/my match only (2.2.1).
+M.DEFEND_WD_COUNT_BY_TARGET = true              -- Andrew, 2026-12-05
+-- DEFEND_ALARM_UNCOVERED_NO_HYST (bug fix, Andrew, 2026-12-06; debug session
+-- 20261205_233341_2_shakedown_oil bot0 t=37550): bot0 drove to capture base
+-- #14 while our pill #15, 9.5 tiles away, was shot. Its defend alarm row
+-- cost 34.5 but paid switch 30 + commitment 325 (389.4), so capture_base
+-- (62.6) won and the pill died. No ally was answering the alarm. With the
+-- knob on, an alarmed defend_pill row pays no switch and no commitment
+-- (hysteresis "none:alarm_uncovered") when no ally answers that pill: no
+-- ally on defend_pill / repair_pill for it and no ally placing a pill round
+-- it (the responders of the well-defended rule, goals.defend_alarm_responders).
+-- An ally on it, the close-interrupt row, or an attack_pill current goal:
+-- the normal rules. Logs DEFEND_UNCOVERED_NO_HYST. false = the old rule.
+-- PRESETS.mast and PRESETS.keel = false.
+M.DEFEND_ALARM_UNCOVERED_NO_HYST = true        -- Andrew, 2026-12-06
+-- DEFEND_ALARM_V2 (Andrew, 2026-12-06; Chew Toy 3 Corners bot0 t=30826):
+-- the defend_pill alarm's condition 1 (tank path) becomes an AIM test
+-- (defend_alarm_v2.lua): an enemy tank within DEFEND_ALARM_V2_AIM_TILES
+-- (Euclidean) whose facing wedge (+-AIM_HALF_DEG) touches the AIM_RADIUS
+-- circle round the pill, held AIM_HOLD_TICKS straight by the same tank,
+-- and kept AIM_OFF_TICKS after the aim stops. The LGM path is unchanged.
+-- Condition 2 (hit / build trigger) no longer rejects: without it the
+-- alarm is LOW and the row pays + NO_HIT_COST (+ NO_HIT_COST_MULTI instead
+-- when 2+ tanks pass condition 1); with it the alarm is FULL (no add). An
+-- uncovered LOW row pays LOW_SWITCH_MULT x (switch + commitment); FULL pays
+-- none (DEFEND_ALARM_UNCOVERED_NO_HYST). PLACE_ALARM_SUPPORT is off while
+-- this is on. REPOSITION_HANDOFF_ON_DEFEND sees LOW and FULL alarms.
+-- false = the old alarm. PRESETS.mast and PRESETS.keel = false.
+M.DEFEND_ALARM_V2 = true                       -- Andrew, 2026-12-06
+M.DEFEND_ALARM_V2_AIM_TILES = 10               -- Andrew, 2026-12-06: tiles, Euclidean, tank to pill
+M.DEFEND_ALARM_V2_AIM_RADIUS = 4.5             -- Andrew, 2026-12-06: tiles, circle round the pill
+M.DEFEND_ALARM_V2_AIM_HALF_DEG = 11.25         -- Andrew, 2026-12-06: degrees, half of one 16-step
+M.DEFEND_ALARM_V2_AIM_HOLD_TICKS = 50          -- Andrew, 2026-12-06: ticks of aim, same tank id
+M.DEFEND_ALARM_V2_AIM_OFF_TICKS = 50           -- Andrew, 2026-12-06: ticks kept after the aim stops
+M.DEFEND_ALARM_V2_NO_HIT_COST = 50             -- Andrew, 2026-12-06: LOW alarm add, one tank
+M.DEFEND_ALARM_V2_NO_HIT_COST_MULTI = 25       -- Andrew, 2026-12-06: LOW alarm add, 2+ tanks
+M.DEFEND_ALARM_V2_LOW_SWITCH_MULT = 0.5        -- Andrew, 2026-12-06: LOW uncovered row pays this x (switch + commitment)
 M.DEFEND_ALARM_BASE_COST      = 100  -- flat cost of an alarmed defend trip before the discount
 M.DEFEND_ALARM_HIT_DISCOUNT   = 10   -- subtracted per enemy hit counted in the window
 M.DEFEND_ALARM_MIN_COST       = 50   -- floor the discount can never go below
@@ -5292,6 +6724,63 @@ M.DEFEND_ALARM_DIJ_STOP_TILES = 9    -- stop summing per-tile Dijkstra cost once
 -- KEEL / MAST: false / 1.0 (too_close always rejects).
 M.DEFEND_ALARM_CLOSE_INTERRUPT  = true
 M.DEFEND_ALARM_CLOSE_TOTAL_MULT = 0.5  -- Andrew, 2026-11-18
+-- CLOSE BY STATE (Andrew, 2026-12-07).  Replaces the close interrupt above
+-- (M.defend_close_interrupt returns nil while this is on).  Game g06: the
+-- interrupt's "defend_pill/held" clause never ended, the plain defend_pill
+-- drove onto the pill square and drew a neighbouring enemy pill's fire onto
+-- our own pill.  Condition 3 now depends on the CURRENT goal:
+--   * inside DEFEND_ALARM_MIN_DIST the alarm is off (too_close) ONLY while
+--     the current goal already defends pill P (goals.lua
+--     M.defend_close_by_state): attack_tank on the alarm's enemy or on any
+--     enemy tank within DEFEND_ALARM_ENEMY_TILES of P; kill_lgm on an enemy
+--     builder within ENEMY_TILES of P; defend_pill on P in the heat sub-mode;
+--     repair_pill on P; place_pill_strategic with its spot within 4.5 tiles
+--     of P; our builder out on a wall/pill build within 4.5 tiles of P.
+--   * any other goal: the alarm stays ON at any distance, priced the normal
+--     way (the Dijkstra part already stops DIJ_STOP_TILES out).
+--   * a plain defend_pill on P (no heat) inside MIN_DIST has ARRIVED: the
+--     alarm turns off, the goal ends, and the pill holds its alarm off for
+--     DEFEND_ALARM_ARRIVE_HOLD_TICKS (any goal), so we do not pick it again
+--     at once.
+-- KEEL / MAST: false (MIN_DIST rejects too_close, the close interrupt
+-- rules as before).
+M.DEFEND_ALARM_CLOSE_BY_STATE    = true
+M.DEFEND_ALARM_ARRIVE_HOLD_TICKS = 50   -- brain ticks (100 game ticks = 1 s). Andrew, 2026-12-07. KEEL / MAST: 0
+-- MINIMUM HOLD (Andrew, 2026-12-09).  Once the alarm turns ON for a pill, it
+-- stays on for at least this many brain ticks while the pill is alive and
+-- still ours, whatever the alarm test says in that time (no enemy in range,
+-- too close, arrive hold).  The pill dying or changing owner ends the hold
+-- at once.  A pill that allies already cover (the alarm test counts it
+-- well defended, a.wd_held) is never held: the alarm goes off as without
+-- the hold (Dec 9 2026, d2ef43cb9).  Game 20261209_185641_3_helm10b_g08 bot0: the
+-- alarm went off 32 ticks after it turned on, with an enemy tank 9.9 tiles
+-- away and an enemy builder about to wall beside the pill.
+-- 250 brain ticks = 5 s (3,000 brain ticks = 1 min).  KEEL / MAST: 0 (no hold).
+M.DEFEND_ALARM_MIN_HOLD = 250
+-- THREAT HOLD (Andrew approved 10 tiles, 2026-12-10).  After the minimum
+-- hold, an ARRIVED off reason (arrive_hold, or too_close arrived) does not
+-- turn the alarm off while a clear threat is within this many euclidean
+-- tiles of the pill (the DEFEND_WELL_DEFENDED_RADIUS metric): an enemy tank
+-- or enemy builder seen this tick, or an enemy build inside the alarm window
+-- with the builder seen inside it.  Never when allies cover the pill
+-- (well defended) or the current goal already defends it (kill_lgm,
+-- attack_tank, ... per DEFEND_ALARM_CLOSE_BY_STATE).  The alarm only keeps
+-- defend_pill in the pool at its normal price.  Game g08 2026-12-10,
+-- defend_pill t=60390-60422: arrive_hold turned the alarm off with an enemy
+-- tank 9.9 tiles away and an enemy builder 31 ticks from a wall beside the
+-- pill.  Log DEFEND_ALARM_THREAT_HOLD, threat_hold(...) on DEFEND_ALARM_ON.
+-- goals.lua M.defend_threat_hold.  KEEL / MAST: 0 (off).
+M.DEFEND_ALARM_THREAT_TILES = 10
+-- STAY SPOT (Andrew 2026-12-10).  The nav target of a defend_pill goal is
+-- always a safe square inside DEFEND_ARRIVE_RADIUS (euclidean) of the pill,
+-- not the pill square: inside the radius, our own square when no enemy pill
+-- reaches it, else the nearest reachable safe square in the radius; outside
+-- the radius, the nearest reachable safe square in the radius.  None: the
+-- pill square.  The goal itself (mx/my, cost, alarm) does not change, and
+-- the alarm and its holds never change the nav.  Game g066_defend_13_final
+-- p1 drove onto the pill square beside enemy pill #10 and died in its fire.
+-- Log DEFEND_STAY.  goals.lua M.defend_stay_spot.  KEEL / MAST: false.
+M.DEFEND_STAY_SPOT = true
 -- ALARM HEAT (Andrew, Nov 18).  While we hold an alarm-mode defend_pill goal
 -- for pill D and enemy tank E is at D, heat a friendly pill with the
 -- attack_tank heat volley (attack.lua defend_heat_steer; same rules as
@@ -5308,6 +6797,14 @@ M.DEFEND_ALARM_CLOSE_TOTAL_MULT = 0.5  -- Andrew, 2026-11-18
 -- count as alarm hits (perception.lua, HEAT_SELF_STAMP_TICKS).
 -- KEEL / MAST: false.  The two numeric knobs need no keel / mast entry: the
 -- master is off there, so they are never read.
+-- Hysteresis for the stay spot (Andrew 2026-12-10).  Once a defend_pill
+-- goal has been inside DEFEND_ARRIVE_RADIUS of its pill, the tank may roam
+-- out to this euclidean distance with no pull-back (from=roam).  Beyond it,
+-- the nav target is again the nearest safe square inside
+-- DEFEND_ARRIVE_RADIUS (from=out).  Also the search radius for a new spot
+-- when we are hit on the current one (why=under_fire).  Unused when
+-- DEFEND_STAY_SPOT is off (KEEL / MAST).
+M.DEFEND_STAY_ROAM_RADIUS = 12
 -- ALARM LGM (Andrew, 2026-12-04).  A hostile LGM seen THIS TICK within
 -- DEFEND_ALARM_LGM_TILES of the pill satisfies condition 1 when no hostile
 -- tank is visible inside DEFEND_ALARM_ENEMY_TILES.  Real game: the enemy tank
@@ -5512,6 +7009,15 @@ M.WSIM_DRIVE_WHILE_SLIDING = true
 -- (at least 1 inside half range). A parked tank takes full damage either way.
 M.WSIM_HIT_FULL_DIST = 2  -- Andrew, 2026-11-21
 M.WSIM_HIT_FAR_FRAC  = 0.4  -- Andrew, 2026-11-21
+-- WSIM_PILL_COOLDOWN_STEP (2026-12-06, G4): the C world sim's calm-down of
+-- a pill. The engine adds 1 to the pill's speed (its reload) when the
+-- cooldown runs out, and starts a new cooldown of pill_cooldown_ticks while
+-- speed < pill_attack_ticks (pillbox.c:744-751, 988-993). The old sim
+-- doubled the speed once and stopped (brain_worldsim.c:839-846), so a pill
+-- calmed far too fast. true = the engine rule (wsim_set_fixes field
+-- pill_cooldown_step; an older exe ignores it). false = the old doubling.
+-- KEEL / MAST: false.
+M.WSIM_PILL_COOLDOWN_STEP = true
 -- WSIM_CAPTURE_EXIT_MAX (C): capture_pill sims (the goal pool sim and the
 -- CAPTURE_ROUTE sim) drive ON to the pill square (the pickup is instant,
 -- no dwell), then back along the incoming path, at most this many squares
@@ -5584,7 +7090,8 @@ M.WSIM_TRUNCATED_COST       = 25
 --   eval_iv    : ticks between step_eval_queue pops (1=every tick).
 --   wsim       : sims top-N of the merged ~9-entry pool[]. nil=all, false=skip.
 --   place_r    : caps STRATEGIC_PLACE_SEARCH_RADIUS for the pool-8 placement
---                scan. 2 at every tier (PLACE_R_FLAT, Andrew's yes Dec 4).
+--                scan. 12 at every tier (PLACE_R_FLAT; Andrew Dec 4: 2,
+--                Andrew Dec 6: "change place_r to 12 for helm").
 --                Before: 12 at the top tiers, down to 2 under CPU load.
 --   tank_step  : eval_attack_tank standoff scan step in degrees (default 5).
 --   dbl_cache / dbl_evals / dbl_spread / dbl_split :
@@ -5609,20 +7116,21 @@ M.WSIM_TRUNCATED_COST       = 25
 --                coverage stays similar but per-scan cost drops.
 -- =========================================================================
 M.BRAIN_CAPACITY_LEVELS = {
-  [10] = { dij_short=500, dij_long=560, scan_step=5,  pp_spread=1,  ttl_mult=1.0, eval_iv=1, wsim=nil,   place_r=2, tank_step=5,  sb_positions=28, sb_step=0.5, dbl_cache=250, dbl_evals=1, dbl_spread=5, dbl_split=10, pt2_eval="v2", pt2_angle_step=1 },
-  [9]  = { dij_short=500, dij_long=450, scan_step=5,  pp_spread=6,  ttl_mult=1.0, eval_iv=1, wsim=nil,   place_r=2, tank_step=5,  sb_positions=28, sb_step=0.5, dbl_cache=250, dbl_evals=1, dbl_spread=6, dbl_split=12, pt2_eval="v2", pt2_angle_step=2 },
-  [8]  = { dij_short=450, dij_long=350, scan_step=10, pp_spread=12, ttl_mult=1.1, eval_iv=1, wsim=5,     place_r=2, tank_step=10, sb_positions=28, sb_step=0.5, dbl_cache=250, dbl_evals=1, dbl_spread=7, dbl_split=14, pt2_eval="v2", pt2_angle_step=2 },
-  [7]  = { dij_short=400, dij_long=275, scan_step=10, pp_spread=17, ttl_mult=1.3, eval_iv=1, wsim=5,     place_r=2, tank_step=10, sb_positions=28, sb_step=0.5, dbl_cache=250, dbl_evals=1, dbl_spread=8, dbl_split=16, pt2_eval="v2", pt2_angle_step=2 },
-  [6]  = { dij_short=400, dij_long=200, scan_step=20, pp_spread=22, ttl_mult=1.5, eval_iv=2, wsim=3,     place_r=2, tank_step=10, sb_positions=28, sb_step=0.5, dbl_cache=250, dbl_evals=1, dbl_spread=10, dbl_split=20, pt2_eval="old", pt2_angle_step=2 },
-  [5]  = { dij_short=400, dij_long=150, scan_step=20, pp_spread=28, ttl_mult=1.7, eval_iv=2, wsim=3,     place_r=2, tank_step=20, sb_positions=28, sb_step=0.5, dbl_cache=250, dbl_evals=1, dbl_spread=12, dbl_split=24, pt2_eval="old", pt2_angle_step=2 },
-  [4]  = { dij_short=400, dij_long=100, scan_step=20, pp_spread=33, ttl_mult=2.0, eval_iv=3, wsim=1,     place_r=2, tank_step=20, sb_positions=28, sb_step=0.5, dbl_cache=250, dbl_evals=1, dbl_spread=14, dbl_split=28, pt2_eval="old", pt2_angle_step=2 },
-  [3]  = { dij_short=400, dij_long=75,  scan_step=45, pp_spread=39, ttl_mult=2.5, eval_iv=3, wsim=1,     place_r=2, tank_step=45, sb_positions=28, sb_step=0.5, dbl_cache=250, dbl_evals=1, dbl_spread=16, dbl_split=32, pt2_eval="old", pt2_angle_step=2 },
-  [2]  = { dij_short=400, dij_long=50,  scan_step=45, pp_spread=44, ttl_mult=3.0, eval_iv=4, wsim=false, place_r=2, tank_step=45, sb_positions=28, sb_step=0.5, dbl_cache=250, dbl_evals=1, dbl_spread=20, dbl_split=40, pt2_eval="old", pt2_angle_step=2 },
-  [1]  = { dij_short=400, dij_long=25,  scan_step=45, pp_spread=50, ttl_mult=4.0, eval_iv=5, wsim=false, place_r=2, tank_step=45, sb_positions=28, sb_step=0.5, dbl_cache=250, dbl_evals=1, dbl_spread=25, dbl_split=50, pt2_eval="old", pt2_angle_step=2 },
+  [10] = { dij_short=500, dij_long=560, scan_step=5,  pp_spread=1,  ttl_mult=1.0, eval_iv=1, wsim=nil,   place_r=12, tank_step=5,  sb_positions=28, sb_step=0.5, dbl_cache=250, dbl_evals=1, dbl_spread=5, dbl_split=10, pt2_eval="v2", pt2_angle_step=1 },
+  [9]  = { dij_short=500, dij_long=450, scan_step=5,  pp_spread=6,  ttl_mult=1.0, eval_iv=1, wsim=nil,   place_r=12, tank_step=5,  sb_positions=28, sb_step=0.5, dbl_cache=250, dbl_evals=1, dbl_spread=6, dbl_split=12, pt2_eval="v2", pt2_angle_step=2 },
+  [8]  = { dij_short=450, dij_long=350, scan_step=10, pp_spread=12, ttl_mult=1.1, eval_iv=1, wsim=5,     place_r=12, tank_step=10, sb_positions=28, sb_step=0.5, dbl_cache=250, dbl_evals=1, dbl_spread=7, dbl_split=14, pt2_eval="v2", pt2_angle_step=2 },
+  [7]  = { dij_short=400, dij_long=275, scan_step=10, pp_spread=17, ttl_mult=1.3, eval_iv=1, wsim=5,     place_r=12, tank_step=10, sb_positions=28, sb_step=0.5, dbl_cache=250, dbl_evals=1, dbl_spread=8, dbl_split=16, pt2_eval="v2", pt2_angle_step=2 },
+  [6]  = { dij_short=400, dij_long=200, scan_step=20, pp_spread=22, ttl_mult=1.5, eval_iv=2, wsim=3,     place_r=12, tank_step=10, sb_positions=28, sb_step=0.5, dbl_cache=250, dbl_evals=1, dbl_spread=10, dbl_split=20, pt2_eval="old", pt2_angle_step=2 },
+  [5]  = { dij_short=400, dij_long=150, scan_step=20, pp_spread=28, ttl_mult=1.7, eval_iv=2, wsim=3,     place_r=12, tank_step=20, sb_positions=28, sb_step=0.5, dbl_cache=250, dbl_evals=1, dbl_spread=12, dbl_split=24, pt2_eval="old", pt2_angle_step=2 },
+  [4]  = { dij_short=400, dij_long=100, scan_step=20, pp_spread=33, ttl_mult=2.0, eval_iv=3, wsim=1,     place_r=12, tank_step=20, sb_positions=28, sb_step=0.5, dbl_cache=250, dbl_evals=1, dbl_spread=14, dbl_split=28, pt2_eval="old", pt2_angle_step=2 },
+  [3]  = { dij_short=400, dij_long=75,  scan_step=45, pp_spread=39, ttl_mult=2.5, eval_iv=3, wsim=1,     place_r=12, tank_step=45, sb_positions=28, sb_step=0.5, dbl_cache=250, dbl_evals=1, dbl_spread=16, dbl_split=32, pt2_eval="old", pt2_angle_step=2 },
+  [2]  = { dij_short=400, dij_long=50,  scan_step=45, pp_spread=44, ttl_mult=3.0, eval_iv=4, wsim=false, place_r=12, tank_step=45, sb_positions=28, sb_step=0.5, dbl_cache=250, dbl_evals=1, dbl_spread=20, dbl_split=40, pt2_eval="old", pt2_angle_step=2 },
+  [1]  = { dij_short=400, dij_long=25,  scan_step=45, pp_spread=50, ttl_mult=4.0, eval_iv=5, wsim=false, place_r=12, tank_step=45, sb_positions=28, sb_step=0.5, dbl_cache=250, dbl_evals=1, dbl_spread=25, dbl_split=50, pt2_eval="old", pt2_angle_step=2 },
 }
 
 -- PLACE_R_FLAT (Dec 4, Andrew's yes): the pool-8 placement scan radius is
--- place_r = 2 at every tier (the rows above). Bench: DH-Oil Rig Corners 2v2,
+-- the same at every tier (the rows above): 2 from Dec 4, 12 from Dec 6
+-- (Andrew: "change place_r to 12 for helm"). Bench: DH-Oil Rig Corners 2v2,
 -- 400 games, place_r 2 vs 12 won 240-157-3 (60%, p about 0.00003); Bob's
 -- Country Bunker agreed (54-41). false: the old per-tier radius in
 -- PLACE_R_OLD_ROWS (MAST: 2.2.1 had 12 at tiers 10 and 9, down to 2 at tier
@@ -5926,7 +7434,10 @@ M.SQUAD_BLITZ_WAIT_TIMEOUT  = 1500 -- ticks (~30s) hard backstop: a soldier hold
 M.SQUAD_BLITZ_PROGRESS_CHECK = 250  -- ticks (~5s): commander re-checks soldier approach this often in blitz_wait; if the closest still-coming soldier got closer since last check, the ready-timeout is extended by another PROGRESS_CHECK (keep waiting on a tank that's still closing; stop extending once it stalls). Also the size of the grace a near-deadline "where are you?" query (SQUAD_BLITZ_QUERY_LEAD) buys an unseen-but-closing soldier.
 M.SQUAD_BLITZ_BD_REFRESH_TICKS = 500  -- ticks (~10s): how often a COMMITTED, still-approaching soldier recomputes its broadcast walk distance (bd) as a FALLBACK signal. The commander measures visible soldiers' progress itself every tick from their live tank positions, so this slow, >=1-tile-quantized broadcast only matters when a soldier is out of the commander's perception ??? kept coarse to avoid /info spam. A direct commander query (bwq) force-refreshes it immediately when it's about to matter (see SQUAD_BLITZ_QUERY_LEAD).
 M.SQUAD_BLITZ_QUERY_LEAD = 50  -- ticks (~1s): when the blitz_wait GO timeout is this close to firing AND a still-pending soldier is out of the commander's sight (so it's relying on that soldier's coarse broadcast bd), the commander broadcasts a "where are you now?" query (bwq). The soldier answers by force-refreshing bd this tick; if the fresh answer shows it's still closing, the commander grants one more PROGRESS_CHECK window instead of giving up.
-M.SQUAD_BLITZ_CLASH_TILES = 2   -- two standoffs within this EUCLIDEAN distance (tiles) conflict; the commander makes the nearer/junior soldier repick so spots stay >= this far apart
+-- Andrew Dec 8 2026: 1.5 tiles (was 2; g06 session 2 bot1 t=23953: its
+-- spots north of pill #5 were 0.65, 1.29 and 1.93 tiles from the commander's,
+-- so the re-pick went south into enemy ground).  MAST keeps 2.
+M.SQUAD_BLITZ_CLASH_TILES = 1.5 -- two standoffs within this EUCLIDEAN distance (tiles) conflict; the commander makes the nearer/junior soldier repick so spots stay >= this far apart
 M.SQUAD_BLITZ_PREEMPT_TANK_TILES = 10  -- a committed blitz only yields to attack_tank when the hostile tank is within this many tiles of us (close enough to actually threaten); farther tanks don't break the blitz
 M.BLITZ_MIN_SUICIDERS = 0  -- at GO the commander designates random SOLDIERS as temporary pill_suiciders until at least this many members of the blitz are suiciders, counting those already suiciders by token or slate (and counting the commander itself); never a bot that already is one, and the commander designates ITSELF only when the soldiers cannot cover the minimum. 0 = never designate = today's behaviour. DEFAULT ONLY: a per-bot "blitzsuiciders=N" BRAIN_INIT_ARG token replaces it, so read squad.blitz_min_suiciders()
 M.BLITZ_SUICIDER_MAX_TICKS = 1600  -- ticks (~32s) hard backstop on a blitz-designated suicider: 2 x SQUAD_BLITZ_READY_TIMEOUT (550) plus a ~500-tick charge window. The designation normally ends when the blitz does (pill dead/taken, take abandoned, commander gone, death); this is the "nothing ever told us" floor so a bot can't stay a suicider for the rest of the game
@@ -5947,6 +7458,119 @@ M.BLITZ_SWERVE_ONLY_WHEN_HIT = true   -- default ON; KEEL false
 M.BLITZ_ONLY_WHEN_HIT_MIN    = 3      -- committed-blitzer threshold (self + allies on the same pill)
 M.BLITZ_ABORT_BUILD_ON_READY = true  -- if a soldier JOINS while the commander is mid build_walls (laying its guard pills/shield), abandon the remaining blocks and rally NOW (build_walls -> blitz_wait, unshielded charge route). The joiner's simultaneous overwhelm replaces the shield as protection ??? same routing as if the joiner had answered before the in-position decision. Off = finish the shield first, then rally (original behavior).
 M.BLITZ_MIN_READY_TO_CHARGE = 2  -- (used with BLITZ_ABORT_BUILD_ON_READY) DEFAULT ONLY, see SQUAD_BLITZ_GO_EARLY_READY: minimum READY blitzers ??? total tanks in position and aimed (rdy=1) ??? required before the commander abandons the build and charges. The commander itself always counts as 1 (it's at its standoff). 2 = commander + one ready soldier; a still-approaching 3rd is left to keep closing and joins the charge when it arrives. Default 2 = original abort-on-join behavior.
+-- BLITZ_BLOCKER_PILL (Andrew, 2026-12-07, HELM): in a blitz, a member that
+-- carries a pill builds it as a BLOCKER pill on the target pill's fire line
+-- to its own standoff, off its own shot and off the other members' charge
+-- and drive lines, and off their aims (an ally may move to another corner
+-- or the centre within SQUAD_BLITZ_AIM_TOL). The build starts when the last
+-- member's ETA <= man walk + LGM_BUILD_TIME (last ourselves: our own ETA,
+-- so the man leaves while our tank still drives in; Andrew 2026-12-08).
+-- The square goes out as "/info bbk <pill> <mx> <my> <st>"; allies re-aim
+-- around it. The commander holds GO while a blocker is starting or building
+-- (or planned and still buildable in the time left), up to
+-- BLITZ_BLOCKER_TIMEOUT_TICKS, then charges as today. With the blocker up,
+-- the member fires from cover (goal._bbk_cover).
+-- BLITZ_ABORT_BUILD_ON_READY does not touch this build (it acts only in
+-- build_walls). blitz_blocker.lua. Log: BLITZ_BLOCKER. Off (MAST, KEEL) =
+-- none of this runs: no state, no logs, no messages.
+M.BLITZ_BLOCKER_PILL = true            -- Andrew 2026-12-07
+-- BLITZ_BLOCKER_TIMEOUT_TICKS (Andrew, 2026-12-07): the longest the
+-- commander holds GO for a blocker pill, in brain ticks (50 = 1 s),
+-- counted from its first GO verdict (all other members ready).
+-- Was 100 (2 s): a man walk + build of 144-167 ticks never fit it.
+M.BLITZ_BLOCKER_TIMEOUT_TICKS = 175    -- Andrew 2026-12-08: 3.5 s
+-- BLITZ_BLOCKER_NO_DISPATCH_TICKS (Andrew, 2026-12-08): a blocker in phase
+-- start whose build order did not go out in this many brain ticks
+-- (150 = 3 s; the man stayed out on another job) is cancelled.
+M.BLITZ_BLOCKER_NO_DISPATCH_TICKS = 150  -- Andrew approved 2026-12-08
+-- BLITZ_COVER_ONLY_AT_STANDOFF (Andrew 2026-12-08 (delegated decision,
+-- review), HELM): a member with its blocker pill up fires from cover at GO
+-- (blitz_blocker.fire_from_cover) only when it was already parked in
+-- blitz_wait before the GO tick. A GO on its first blitz_wait tick (it was
+-- still driving in when the set was ready: early GO en route) charges and
+-- fires while driving, as without the blocker. Arena A take 4: the cover
+-- creep (slow drive, stop, aim) took ~177 ticks to the first shot while the
+-- soldier charged alone. blitz_blocker.lua. Log: BLITZ_BLOCKER ... why=
+-- cover_skip_en_route. Off (MAST, KEEL) = fire from cover at every GO.
+M.BLITZ_COVER_ONLY_AT_STANDOFF = true  -- Andrew 2026-12-08
+-- BLITZ_BLOCKER_SPOT_NO_MOVE (Andrew 2026-12-08, HELM): a soldier builds
+-- its blocker pill only on a square that works for both tanks' spots with
+-- no move: the commander's GO gate (shell walk + LOS margin, its aim set)
+-- passes from the commander's live position once it is parked in
+-- blitz_wait, and our own aim from our standoff passes the commander's
+-- spot test. No commander in our view (no state heard for this take) = no
+-- pick (why=no_cmdr_view); commander still driving in = plan from its
+-- run-up ray, no build order until it parks (why=cmdr_moving), then a
+-- re-pick from its live position. After GO a blocker being built or built
+-- stays in our bbk broadcast, so the commander's arbitration still leaves
+-- our own square out. Arena A take 1 (coverG): our view of the commander
+-- was stale at the pick, (139,125) blocked its GO line (t=676 replan),
+-- and the bbk clear at GO got our spot rejected (t=788 re-pick).
+-- blitz_blocker.lua. Off (MAST, KEEL) = the 9acf4a400 behaviour.
+M.BLITZ_BLOCKER_SPOT_NO_MOVE = true  -- Andrew 2026-12-08
+-- BLITZ_BLOCKER_READY_UNSEEN_CMDR (2026-12-08, bug fix, HELM): with
+-- BLITZ_BLOCKER_SPOT_NO_MOVE on, a commander that broadcasts a ready
+-- substate (blitz_wait) but whose tank is not in our view counts as parked:
+-- its GO gate is tested from its run-up ray (it waits on that ray and will
+-- not move before GO), and the build order may go out. Before, "parked"
+-- needed its tank in our view, so the wait (why=cmdr_moving) never ended
+-- and held its GO until the hold ran out: arena A job 3 (tie), commander
+-- parked at (148,120), soldier at (130,126), GO held 156 ticks.
+-- blitz_blocker.lua. Off (MAST, KEEL) = parked only when seen stopped.
+M.BLITZ_BLOCKER_READY_UNSEEN_CMDR = true  -- 2026-12-08
+-- BLITZ_BLOCKER_QUICK_REPAIR (Andrew 2026-12-08, bug fix, HELM): "whoever
+-- build the blocker should be quick-repairing it". In a blitz the tank whose
+-- man built the take's blocker pill owns its quick repair, commander or
+-- soldier. Its square counts as a take blocker for quick_repair.lua
+-- pick_blocker even when no take marks the tile _in_use; a pill on an
+-- ally's blitz blocker square ("b"/"d" on bbk) is left to that ally, so two
+-- men are never sent. The send timing rules (T_safe, margin, wood, certain
+-- death) do not change. Before: the blitz blocker square is in no shield
+-- scan, so it was never _in_use and arena A job 3 sent no repair while the
+-- blocker went 15 -> 5. Off (MAST, KEEL) = _in_use blockers only.
+M.BLITZ_BLOCKER_QUICK_REPAIR = true  -- 2026-12-08
+-- QUICK_REPAIR_OWN_SHELL_EXACT (2026-12-08, bug fix, HELM): with
+-- QUICK_REPAIR_SKIP_OWN_FIRE, our own shell counts as "at the target" by the
+-- engine's own flight and pill hit test: flown from our pose on its fire
+-- tick (tank place, float tank angle, gunsight) by the engine's shell walk
+-- (quick_repair.fired_shell_hits); with no pose, an integer replay from the
+-- snapshot (quick_repair.engine_shell_reaches). The float walk used the
+-- shell's 8-bit angle and missed shells that hit the target on their last
+-- move, so they stamped our blocker as friendly fire and the pool refused
+-- its quick repair (arena A job 3, tie3). Off (MAST, KEEL) = the float walk.
+M.QUICK_REPAIR_OWN_SHELL_EXACT = true  -- 2026-12-08
+-- BLITZ_SOLDIER_SKIP_SOLO_BUILD (Andrew 2026-12-08, HELM): a blitz soldier
+-- that is committed commits its negotiated spot from its own solo take's
+-- build substates too (gather_trees, detree, build_walls), not only from
+-- plan_position / approach, and goes straight to the blitz. Before, a
+-- soldier that entered gather_trees while it negotiated stalled there until
+-- the 250-tick no-progress exit (arena A job 4). attack.lua
+-- blitz_soldier_precommit_sub. Log: BLITZ_SOLDIER_SKIP_SOLO_BUILD.
+-- Off (MAST, KEEL) = plan_position and approach only, as before.
+M.BLITZ_SOLDIER_SKIP_SOLO_BUILD = true  -- Andrew 2026-12-08
+-- INFO_EXTRA_KEEP_HANDSHAKE (Andrew 2026-12-08, HELM): an ally key that
+-- arrives on its own verb (set_handshake in ally_state.lua: brj, bac, pblk,
+-- bwl) is not evicted by that ally's next "/info extra", which carries only
+-- the extra slate. Before, merge_info dropped every key the extra did not
+-- carry, so these keys were lost a few ticks after they arrived (arena A:
+-- pblk rx t=508, gone at t=511; a commander that sends pblk and extra in the
+-- same batch loses it at once). A kept key still leaves on its own clear
+-- message, or at an /info extra once it is older than its keep window
+-- (ally_state HS_KEEP_TICKS: brj/bac 25 ticks, pblk/bwl 650 ticks).
+-- Off (MAST, KEEL) = the old eviction.
+M.INFO_EXTRA_KEEP_HANDSHAKE = true     -- Andrew 2026-12-08
+-- BLITZ_CANCEL_CLEARS_ACCEPT (bug found in blitz_safety_S2 Dec 8 2026,
+-- HELM): a soldier stays committed after its commander cancels the take.
+-- The commander's last accept (bac) stays in the soldier's ally slot: its
+-- 25-tick age limit (ally_state HS_KEEP_TICKS.bac) is checked only when an
+-- /info extra arrives, and bcc cleared only the call. squad.update still
+-- sees the accept, so the soldier drives on (S2: p0 t=484..1207, lost
+-- armour, died). On: (a) bcc also clears the sender's bac; (b) squad.update
+-- ignores a bac older than HS_KEEP_TICKS.bac; (c) in plan_position /
+-- approach a committed soldier drops the take when the commander is not on
+-- it (attack.blitz_cmdr_on_take, the blitz_wait test) and has no open call
+-- on the pill. Log: BLITZ_CMDR_OFF_TAKE. Off (MAST, KEEL) = as before.
+M.BLITZ_CANCEL_CLEARS_ACCEPT = true    -- Andrew 2026-12-08
 -- ── DIFFICULTY (Stage 3 Pass A) control-flow knobs ───────────────────────
 -- All default to the NO-OP value so Hard (MODE_LEVELS.default.hard = {}) stays
 -- bit-for-bit today's brain; Easy/Medium set them in MODE_LEVELS below. Read on
@@ -6101,6 +7725,22 @@ M.PLACE_PILL_BEHIND_ONLY = false -- true => inside a live blitz window a NEW
                            -- pill - tank) <= 0. Same three sites as above.
                            -- No effect outside a blitz window. false = any
                            -- side. KEEL false.
+-- STRATEGIC_PLACE_DURING_ATTACK_PILL (bug fix 2026-12-05, 20261205_131558
+-- bcb bot1 t=20945): bot1 was on attack_pill #3 (131,130), a neutral pill,
+-- carrying 2 pills, from t=20608 to t=20960 and placed neither. Two gates
+-- dropped the regular strategic build: eval_place_pill_strategic returned
+-- nil on an attack_pill goal ("don't interrupt active combat goals"), and
+-- the blitz window (BLITZ_NO_BUILD_ACTIVE) refused every new pill though the
+-- tank was 16+ tiles from the pill. Andrew's ruling: while attacking a pill
+-- with pills aboard, build them with the regular strategic build.
+-- true => (a) on an attack_pill goal with >= 1 pill carried, the regular
+-- strategic placement is scored and competes; (b) the blitz window does not
+-- refuse a new pill (strategic scan and the set_mode net) while the tank is
+-- outside PILL_FIRE_RANGE of the blitz pill (builder.blitz_build_exempt).
+-- The send-time man-safety checks (certain death, the man-path test when on)
+-- still apply. false = the old gates (2.2.1). False in PRESETS.mast and
+-- PRESETS.keel.
+M.STRATEGIC_PLACE_DURING_ATTACK_PILL = true
 M.SQUAD_KILL_RECOVER = true -- true => squad.update snapshots its per-tick
                            -- outputs (squad_cmdr, squad_blitz_target, ...) and,
                            -- when a budget kill cut it short, the next tick
@@ -6283,6 +7923,29 @@ M.PLACE_DISPATCH_IMDANGER = 30   -- imdanger at/below this => dispatch
 M.PLACE_DISPATCH_MAX_DIST = 15   -- tiles: furthest we will send the builder on a
                                  -- trigger. Beyond this the walk is too long to
                                  -- be worth committing to (it cannot be recalled).
+-- PLACE_COVERAGE_DRIVE_CLOSER (Andrew, 2026-12-07; 20261207_003915_2_shakedown_oil
+-- bot1 t=27997): on the "coverage" trigger only, the tank drives on and sends
+-- the builder from PLACE_COVERAGE_SEND_DIST (leash distance) or from the first
+-- square a hostile pill covers, whichever comes first. A shorter walk gives
+-- enemy tanks less time to shoot the builder. KEEL / MAST: false.
+M.PLACE_COVERAGE_DRIVE_CLOSER = true
+M.PLACE_COVERAGE_SEND_DIST    = 5    -- tiles
+-- WSIM_PLACE_SEND_POINT (Andrew, 2026-12-10; debug session
+-- 20261210_051927_4_helm100d_g066 bot1 t=42707-42847): the world sim of a
+-- place_pill_strategic row drove the tank ONTO the drop square (124,132),
+-- 3 tiles from enemy pill #10, and parked it there for the dwell. It said
+-- KILL (+100,000) and the support pill for our pill #13 lost every replan.
+-- The real dispatch (builder.set_mode) never drives onto a covered square.
+-- With this on, when the drop square is covered by a hostile pill (the
+-- "coverage" test of builder.dispatch_trigger), the sim path ends at the
+-- builder's send point: the first square (the tank's own square first) whose
+-- leash distance to the drop square is <= PLACE_COVERAGE_SEND_DIST, or that
+-- a hostile pill covers too, within PLACE_DISPATCH_MAX_DIST. The dwell (the
+-- builder's walk out, the build and the walk back) is then served there.
+-- PLACE_COVERAGE_DRIVE_CLOSER off: the send point is the first square within
+-- PLACE_DISPATCH_MAX_DIST, as that dispatch sends. No new number.
+-- false = the sim drives onto the drop square. KEEL / MAST: false.
+M.WSIM_PLACE_SEND_POINT = true                 -- Andrew, 2026-12-10
 
 -- The LGM danger gate, neutralised rather than deleted at its call site: a
 -- threshold nothing exceeds, so the path sample is never taken for a placement.
@@ -6304,6 +7967,46 @@ M.PLACE_GIVEUP_BLOCK_TICKS  = 600  -- 12s the abandoned tile stays blocked.
                                    -- CURRENT position, so unreachable is not a
                                    -- property of the tile -- from six tiles east
                                    -- the answer may flip. Hence a timed block.
+-- PLACE_UNREACH_DRIVE_UP (bug fix 2026-12-05, 20261205_131558 bcb bot1
+-- t=19847): the tank sat on its base at (137,121) with 2 pills, east of a
+-- river. Each covered drop spot west of it, 13-16 tiles out, fired the
+-- "coverage" long send; the man's walk sim cannot cross the river, so the
+-- gate read reach=false and gave up "unreachable" on the first tick, though
+-- the tank's A* to the spot succeeded. Five spots were blocked in 20 ticks
+-- and no pill was placed. true => when the only trigger is "coverage" and
+-- the tank is not on the spot, decide() does not give up: the tank drives
+-- closer and the man goes when he can reach (builder.place_drive_up). The
+-- PLACE_REFUSE_GIVEUP_TICKS count restarts each time the tank gets closer,
+-- so a tank that cannot get closer still gives up ("refused").
+-- false = give up "unreachable" at once (2.2.1). False in PRESETS.mast and
+-- PRESETS.keel.
+M.PLACE_UNREACH_DRIVE_UP = true
+
+-- PLACE_LINE_CENTRE_OUT_OF_FIRE (bug fix 2026-12-05, 20261205_131558 bcb
+-- bot1 t=19847): tank on its base at (137,121), 2 pills. The pill line
+-- square centred on (130,127), next to neutral pill #3 (131,130), so every
+-- line spot was in its fire and the pick (129,126) won only because nothing
+-- better was scanned; the front forest between us and hostile bases #6 /
+-- #14 (x 127..132, y 113..122) was never scored. true => with
+-- PLACE_SCAN_PILL_LINE on and a line square scanned, one more square of the
+-- same R around the band tile nearest the same point that is out of fire of
+-- every live hostile / neutral pill (Euclidean <= PILL_FIRE_RANGE, tile
+-- centres). The old line square stays; the scores pick the winner. No extra
+-- square when that tile is the old centre or more than half of its square
+-- is already scanned. Log: PLACE_LINE_EXTRA / PLACE_LINE_EXTRA_SKIP /
+-- PLACE_LINE_EXTRA_BEST. false = the line square only (old rule). False in
+-- PRESETS.mast and PRESETS.keel.
+M.PLACE_LINE_CENTRE_OUT_OF_FIRE = true
+
+-- PLACE_SC9_EUCLID_FIRE (bug fix 2026-12-05, 20261205_131558 bcb bot1
+-- t=19847): sc9, the enemy pill term of the placement score, called a tile
+-- "in danger" at Manhattan <= STRATEGIC_PLACE_ENEMY_PILL_DANGER_RANGE (7) to
+-- the nearest live hostile / neutral pill. Pill fire is Euclidean <=
+-- PILL_FIRE_RANGE (8): a tile (+5,+5) from a pill is in fire but got the
+-- +40 sweet-spot bonus. true => in danger = Euclidean <= PILL_FIRE_RANGE
+-- (tile centres) to any such pill; the term values do not change. false =
+-- the Manhattan test (old rule). False in PRESETS.mast and PRESETS.keel.
+M.PLACE_SC9_EUCLID_FIRE = true
 
 -- Map-edge band. minesExistPos returns TRUE unconditionally inside it
 -- (global.h MAP_MINE_EDGE_*), so the engine refuses ANY build there, mine or
@@ -6847,6 +8550,28 @@ M.BUILDER_POOL_RETURN_PREDICT_MAX_TICKS = 400
 -- since driven away from, so a snap is needed; 2 tiles is tight enough that a
 -- chain left over from an abandoned goal cannot be mistaken for a live one.
 M.BUILDER_POOL_RETURN_PREDICT_ROUTE_SNAP = 2
+-- BUILDER_POOL_RETURN_PREDICT_LIVE_ROUTE (2026-12-08, Andrew, HELM): walk the
+-- route steering drives THIS tick. state.pf.path_chain can be an old A*
+-- trace: steering takes cpf.trace_path() (the last A* search, which stays
+-- "done" until the next one) before the Dijkstra trace. Arena fwd_bias M2A
+-- s1: a 1-tile A* search at t=1148 left path_chain = {109,126} for the rest
+-- of the game, so every prediction said "no_route" and the man's chase after
+-- the tank going east was never priced. On: a chain that does not hold
+-- steering's next step (pf.next_mx/my) is replaced by the Dijkstra trace to
+-- pf.dest when that holds it, else no prediction (builder_pool.live_chain).
+-- On the tick the Dijkstra is rebuilt it has no trace (M2A s1: every
+-- t = 1 mod 10); the last good trace to the same pf.dest serves then.
+-- Off (MAST, KEEL) = path_chain as it is.
+M.BUILDER_POOL_RETURN_PREDICT_LIVE_ROUTE = true
+-- BUILDER_POOL_RETURN_PREDICT_CHASE (2026-12-08, Andrew, HELM): price the
+-- walk back as a chase. The tank keeps driving its route while the man walks
+-- back, paced only while it pulls away (LGM_PACE_ONLY_CHASING, 0.7 x his
+-- speed as in steering.lua); back = when he catches it on the route, or
+-- reaches the route end (builder_pool.chase_back). M2A s1 t=2154: back 57
+-- (walk to the tank's square at out + build) against 231 really walked.
+-- BP_DISPATCH: chase=<how>@(x,y) back_old= back_chase=.
+-- Off (MAST, KEEL) = back is the walk to the tank's square at out + build.
+M.BUILDER_POOL_RETURN_PREDICT_CHASE = true
 
 -- ── Value: the front-distance clock ──────────────────────────────────────
 -- A dead pill AT the contact line is ticking -- the enemy is right there and
@@ -6905,6 +8630,25 @@ M.BUILDER_POOL_FARM_URGENCY    = 12
 -- unchanged; with one bucket every tile lands in it and the same tile wins).
 -- Any other value is read as 1.
 M.BUILDER_POOL_FARM_SECTORS    = 4
+-- BUILDER_FORWARD_BIAS (2026-12-07, Andrew): keep the builder ahead of the
+-- tank, not behind it. builder_pool.travel_dir gives the tank's travel
+-- direction: toward the route point BUILDER_FORWARD_PATH_TILES tiles ahead
+-- (state.pf.path_chain), else the tank's heading when it moved in the last
+-- 8 ticks, else none.
+--   Farm rows: the trip cost (tripcost{}) x fwd{}, from the angle between
+--     the travel direction and tank->forest: <= 45 deg x
+--     BUILDER_FORWARD_FARM_AHEAD, 45-135 deg x 1.0, > 135 deg x
+--     BUILDER_FORWARD_FARM_BEHIND.
+--   Slow-terrain road (init.lua state.slow_build): of the tank's tile and
+--     the next 2 route tiles that are slow terrain, the FARTHEST one the man
+--     can walk to and build on (LGM_BUILD_TIME) before the tank gets there.
+--     None: the tank's own tile, as before. Logs SLOW_BUILD_FWD on change.
+-- false = the old rows and the old road tile. PRESETS.mast and PRESETS.keel
+-- = false.
+M.BUILDER_FORWARD_BIAS         = true
+M.BUILDER_FORWARD_PATH_TILES   = 3     -- route point this many tiles ahead
+M.BUILDER_FORWARD_FARM_AHEAD   = 0.7   -- tripcost x this, forest <= 45 deg ahead
+M.BUILDER_FORWARD_FARM_BEHIND  = 1.5   -- tripcost x this, forest > 135 deg (behind)
 M.BUILDER_POOL_TOPUP_PER_HP    = 6    -- + this per point of missing armour on a top-up, so
                                       -- a 4/15 pill outbids a 14/15 one
 M.BUILDER_POOL_TOPUP_MIN_MISSING = 4  -- don't walk out for less than one tree's worth
@@ -6924,6 +8668,19 @@ M.BUILDER_POOL_TOPUP_MIN_MISSING = 4  -- don't walk out for less than one tree's
 -- alone 7.3% (+83%). The target was about +20%, so only REPAIR_BOOST is on.
 M.REPAIR_SMALL_TOPUP                   = false
 M.BUILDER_POOL_TOPUP_MIN_MISSING_SMALL = 2
+-- REPAIR_SPLIT_TOPUP_MIN_ALWAYS (Andrew, Dec 10 2026): builder_can_repair
+-- (the repair_pill split) applies the pool's topup minimum for EVERY bot,
+-- not only one with a human ally under REPAIR_SMALL_TOPUP. A live pill
+-- missing less than BUILDER_POOL_TOPUP_MIN_MISSING gets no pool row, so the
+-- split must not take the tank goal's row to INF for it: the repair_pill goal
+-- keeps it, drives to the standoff point and sends the builder from there.
+-- Case: debug session 20261209_235434_1_helm100c_g016 bot1, pill #3 at 12/15
+-- (missing 3) from brain tick 10280 to 17643 (3.4-5.9 min). The goal won,
+-- the split took the row to INF before the tank reached the standoff point,
+-- and the pool had cands=0. The loop repeated about 25 times; never repaired.
+-- Log: REPAIR_SPLIT ... KEEP small_topup missing=N min=M.
+-- false = the old hand-off. PRESETS.mast and PRESETS.keel = false.
+M.REPAIR_SPLIT_TOPUP_MIN_ALWAYS = true
 
 -- ── Trip and danger: what the job COSTS ──────────────────────────────────
 --   cost = TRIP_W * round_trip_ticks + DANGER_W * threat_at_target
@@ -7183,6 +8940,18 @@ M.LGM_STRANDED_BLESS_DISPATCH = true
 -- home again (log LGM_STRANDED_CLEAR). Before, the flag stayed set until he
 -- was back in the tank. false = the old way (KEEL / MAST).
 M.LGM_STRANDED_RECHECK = true
+-- LGM_FROZEN_FETCH (Dec 5 2026, shakedown 20261205_184430 oil, bot1: the
+-- builder stuck on the edge of our own pill square for 32,000 ticks while
+-- the bot waited; Andrew: "he just needs to drive up to it"). A builder out
+-- walking whose reported place has not changed for LGM_FROZEN_TICKS brain
+-- ticks is stranded, whatever the walk sim says (lgm_bless.update_frozen).
+-- The flag holds until he is back in the tank or has walked more than
+-- LGM_FROZEN_RELEASE_WU away, so the stranded recheck cannot clear it.
+-- rescue_lgm then drives the tank to him and lgmReturn takes him in at
+-- 128 wu. false = the old way (KEEL / MAST).
+M.LGM_FROZEN_FETCH = true
+M.LGM_FROZEN_TICKS = 150          -- 3 s; a job takes LGM_BUILD_TIME 20 ticks
+M.LGM_FROZEN_RELEASE_WU = 384     -- 1.5 squares; the slide along a pill edge is less
 -- How far the "prison" check looks from the builder, in map squares, each
 -- way. 2 = a 5x5 box centred on him: the walkable floor he is shut in may
 -- reach 2 squares from him, and a walkable square farther out means "not
@@ -7200,6 +8969,25 @@ M.FIRE_BLOCK_TIMING_SLACK_TICKS = 1
 M.BUILDER_POOL_TREES_REBUILD = 4  -- = REPAIR_DEAD_MIN_TREES / LGM_COST_PILLREPAIR x 4
 M.BUILDER_POOL_TREES_TOPUP   = 1  -- one tree = PILL_REPAIR_AMOUNT(4) armour
 M.BUILDER_POOL_TREES_FARM    = 0  -- a farm trip SPENDS nothing, it brings wood home
+-- BUILDER_DEAD_REBUILD_NO_BASE_RESERVE (bug fix, Andrew, 2026-12-05; debug
+-- session 20261205_213607_4_shakedown_bcb bot0 t=75678): a builder-pool
+-- rebuild row for a DEAD friendly/allied pill drops the base TREE_RESERVE
+-- from its tree reserve check. The pills / goal / sea parts still count.
+-- Rebuilding a dead pill is the job the base reserve keeps wood for; with
+-- 5 trees, need 4 and base 4 the old check (5 - 4 < 4) refused it and the
+-- pill stayed dead. Damaged-pill top-ups and other rows keep the full
+-- reserve. Log BP_DEAD_REBUILD_RESERVE. false = the old rule.
+-- PRESETS.mast and PRESETS.keel = false.
+M.BUILDER_DEAD_REBUILD_NO_BASE_RESERVE = true   -- Andrew, 2026-12-05
+-- BUILDER_PILL_REPAIR_NO_TREE_RESERVE (bug fix, Andrew, 2026-12-08; debug
+-- session 20261208_222708_1_lenovo_watch_oil bot0): "Trees reserve should
+-- never be a reason not to repair a pillbox." A builder-pool rebuild or
+-- top-up row for a friendly/allied pill ignores the WHOLE tree reserve
+-- (base, pills, goal and sea parts). It still needs its own trees_need.
+-- Seen: BP_DENY job=topup (126,140) tree_reserve(8,11,4) at t=12250 and
+-- job=rebuild tree_reserve(46,11,4) at t=12542, with 11 trees in the tank.
+-- false = the old rule. PRESETS.mast and PRESETS.keel = false.
+M.BUILDER_PILL_REPAIR_NO_TREE_RESERVE = true   -- Andrew, 2026-12-08
 
 -- ── Substate classes ─────────────────────────────────────────────────────
 -- ONE table, keyed by substate name (they are unique enough across goals that
@@ -7348,6 +9136,50 @@ M.LGM_SHELL_HULL_TRACK = true
 -- How near (world units) a shell's straight path must come to our tank
 -- before LGM_SHELL_HULL_TRACK runs the c-sim. 768 = 3 squares.
 M.LGM_SHELL_HULL_TRACK_NEAR_WU = 768
+-- 2026-12-10 (helm100c_g016 bot0, tick 3253): the builder went to farm the
+-- forest (142,120) while the tank fled north. A pill shell ran out beside
+-- him at 3304 and killed him; the certain-death check let him go. Its walk
+-- was not the engine's: it walked the forest at 16 (the engine: 8), it
+-- walked him home the same steps in reverse to where the tank stood, and
+-- it had him in the tank 5 ticks before the shell ended. The engine walks
+-- him straight at the moving tank and takes him in only within 128 of it.
+-- true => danger.lgm_certain_death walks him as lgm.c does: the target
+-- square is blessed only when its man speed is 0, he stands
+-- rules.lgm_build_ticks for every job, then walks home at the tank's place
+-- each tick (its nav path, M.our_track, or where it stands when it has no
+-- path), and he is out until within 128 of it on each axis. A shell's end
+-- of life is tested on its last move tick too (the server's builder check
+-- in that game tested him there). The forest he farms stops no shell after
+-- his stand (it is grass then). false => the old walk.
+-- 2026-12-10 (later): the caller names the job (farm, road, wall, boat,
+-- mine, pill, repair). The target square is as the job leaves it from his
+-- arrival tick (lgm.c lgmDoWork runs on arrival, before the stand): a farm
+-- is grass, a road a road, a wall a building, a pill or a repair a live
+-- pill, a boat a boat; a mine leaves the forest, and it stops shells. A
+-- road, wall or pill order on a forest is a farm (lgmCheckNewRequest).
+-- Every job stands rules.lgm_build_ticks (the engine has one time). No job
+-- named: as above. danger.lgm_shell_gate walks him the same way (EW.begin).
+-- Callers that name the job: the builder pool (row.type), the quick repair,
+-- the blitz blocker, and builder.lua's send_refused (each send site's job,
+-- builder.lua SEND_SITE_JOB; 2026-12-10, PR #664 review round 6).
+-- Log effect: BUILDER_CERTAIN_DEATH ends walk_home=track or walk_home=still,
+-- then job=<kind> when the job is named.
+-- PRESETS.mast and PRESETS.keel = false.
+M.BUILDER_CERTAIN_DEATH_ENGINE_WALK = true
+-- 2026-12-07 (shakedown Oil, 20261207_020756_1 bot0, tick 2790): a pill's
+-- shell flew into the forest square the builder stood on and killed him. The
+-- engine counts a shell's hit on a forest or a boat as a hit on that square
+-- (shells.c outSquareHit): the shell stops there, and a builder anywhere on
+-- the square dies. danger.lgm_certain_death has a check for this since
+-- 88e98ee50 (Nov 7), but that check reads C.BLAST_TERRAIN_SQUARE_HIT, and
+-- this constant was never set, so the shell flew on through the forest in
+-- the prediction and the send was allowed.
+-- true => a shell ends on a forest or a boat square in the certain-death
+-- prediction, and the builder test uses the square rule (how "terrain").
+-- false => the shell flies through (the old check). Log effect: more
+-- BUILDER_CERTAIN_DEATH lines, with "terrain" as the ending.
+-- PRESETS.mast and PRESETS.keel = false.
+M.BLAST_TERRAIN_SQUARE_HIT = true
 -- Andrew, same order: "That said, let's avoid just idle tree harvesting when
 -- under fire once we have a minimum level of trees in tank (no need to risk
 -- it). This should be behind another feature flag type thing"
@@ -7819,6 +9651,19 @@ M.KILL_ME_EXECUTE_TILES = 12
 -- challenger has to be 10% cheaper than the ally already claiming the request
 -- before it takes the job over.
 M.ALLY_CLAIMED_STEAL_FRAC_KILLME = 0.10
+-- KILL_ME_WAIT_STICKY (bug fix, Andrew, 2026-12-06; debug session
+-- 20261205_233341_1_shakedown_chew bot1 t=8647): bot1 waited at armour 5
+-- with 3 pills and no builder. Ally bot0 had claimed it and was shooting it.
+-- At the replan the cover picker chose a new wait tile (129,144) instead of
+-- (128,146). The pool then priced that row as a new target: switch 15 +
+-- commitment 50 + history 150 (its own ten earlier wait tiles). It cost
+-- 222.5, refuel_at_base won at 69.4, the token dropped and bot0 left. With
+-- the knob on, a kill_me_wait row is the same goal as the kill_me_wait we
+-- hold, on any tile: no target switch, no commitment, no history penalty.
+-- While an ally claims us, the row also keeps the tile we hold, so the wait
+-- tile stops moving under the claimant. Logs KILL_ME_STICKY.
+-- false = the old rule. PRESETS.mast and PRESETS.keel = false.
+M.KILL_ME_WAIT_STICKY = true                   -- Andrew, 2026-12-06
 
 -- ══════════════════════════════════════════════════════════════════════════
 -- BOT COMMANDS (chat orders) — stage 1
@@ -8152,13 +9997,91 @@ M.ORDER_GOAL_KIND_FIX = true         -- keel false
 M.HUMAN_DECOY_AWARE         = true   -- keel false
 M.HUMAN_DECOY_MIN_BLOCK     = 0.5    -- keel 0.5 (moot; master off)
 M.HUMAN_DECOY_HOLD_TICKS    = 150    -- keel 150 (moot)
-M.HUMAN_DECOY_MIN_TILES     = 2      -- keel 5 (moot)
+-- Andrew Dec 8 2026: 1.5 tiles (was 2; g06 bot1 t=3930 re-picked off a
+-- good spot when ally p0 passed 1.78 tiles from it).  MAST keeps 2.
+M.HUMAN_DECOY_MIN_TILES     = 1.5    -- keel 5 (moot); mast 2
 M.HUMAN_DECOY_SPACING_COST  = 10     -- keel 10 (moot)
 M.HUMAN_DECOY_BEHIND_COST   = 20     -- keel 20 (moot)
 M.HUMAN_DECOY_BEHIND_MARGIN = 0.5    -- keel 0.5 (moot)
 M.HUMAN_DECOY_REPICK_TICKS  = 50     -- keel 50 (moot)
 M.HUMAN_DECOY_PROJECTED     = true   -- keel false
 M.HUMAN_DECOY_REPICK_MAX    = 1      -- keel 0
+-- Re-pick only when we are near our spot (Andrew Dec 8 2026, g06 case:
+-- I:/dh_oil50_20261208_1702/g06 bot1 t=3930 was ~21 tiles from its good
+-- spot (121.5,111.0) on pill #2 when ally p0 drove past 1.78 tiles from it;
+-- the re-pick's hard rule then left only (135,113) in enemy ground, and p0
+-- was gone 2 s later).  true => HUMAN_DECOY_REPICK (decoy and stopped-ally
+-- causes) waits while our own tank is more than
+-- HUMAN_DECOY_REPICK_SELF_RANGE tiles (straight) from the current spot.
+-- Nothing is counted while it waits.  Log line HUMAN_DECOY_REPICK_DEFER
+-- (at most once per 100 ticks).  false = re-pick at any distance, as
+-- before.  MAST and KEEL false.
+M.HUMAN_DECOY_REPICK_SELF_GATE  = true
+-- Andrew Dec 8 2026: 5 tiles.
+M.HUMAN_DECOY_REPICK_SELF_RANGE = 5
+-- No blitz without a safe standoff (Andrew Dec 8 2026, g06 case:
+-- I:/dh_oil50_20261208_1702/g06 bot1 t=3930, blitz commander on pill #2:
+-- the decoy re-pick left 4 spots and the winner (135,113) was in enemy
+-- ground; enemy tank #3 was later seen at (143,115) and bot 1 was shot up).
+-- true => at the commander's plan_position pick (the first pick and the
+-- human-decoy / ally re-pick), a candidate spot is UNSAFE when (A or C)
+-- and B:  A = a live pill other than the target that is not ours (hostile
+-- or neutral) has the spot in PILL_FIRE_RANGE;  B = enemy ground (the
+-- pick's influence term "infl" > 0);  C = an enemy tank we see is within
+-- BLITZ_REJECT_ENEMY_TANK_RANGE tiles.  Every candidate unsafe: the
+-- commander clears the take (the call closes, soldiers leave), the pill is
+-- held off the pool for PP_BLACKLIST_TICKS, and pick_goal re-plans.  One
+-- safe candidate: the pick is as before.  Not after GO.  Log lines
+-- BLITZ_SPOT_UNSAFE and BLITZ_REJECT_NO_SAFE_SPOT.  false = as before.
+-- MAST and KEEL false.
+-- This knob OR BLITZ_SPOT_RECHECK turns on two more commander tests (one
+-- gate, attack.lua M.blitz_cmdr_spot_safety_on): the first-pick safe filter
+-- (the first pick keeps only the safe candidates, same ranking, log line
+-- BLITZ_SAFE_FIRST_PICK; none safe = the give-up above) and the moved-spot
+-- test (PPT pull, shield winner, approach skip: an unsafe move is dropped,
+-- log lines BLITZ_PPT_PULL_UNSAFE / BLITZ_MOVED_SPOT_UNSAFE).
+M.BLITZ_REJECT_NO_SAFE_SPOT     = true
+M.BLITZ_REJECT_ENEMY_TANK_RANGE = 8   -- Andrew Dec 8 2026: 8 tiles
+-- Part A only with a direct shot (Andrew Dec 8 2026): a pill in
+-- PILL_FIRE_RANGE of the spot counts for A only when its shell reaches the
+-- spot (the C shell simulation, pill shot, pill tile to spot tile; a wall or
+-- a live pill in between stops it, a base never stops a pill shell).
+-- Used by every caller of the unsafe test (the commander pick, the soldier
+-- pick, the re-check on the way).  false = range only.  MAST and KEEL false.
+M.BLITZ_STANDOFF_SAFETY_LOS     = true
+-- Re-check the blitz standoff on the way (Andrew Dec 8 2026; g06 session 1
+-- bot1 t=4460: commander spot (135.9,113.5), enemy tank #3 seen at
+-- (143,115); g06 session 2 bot1 t=24250: soldier spot (137.37,134.21),
+-- enemy tank #2 at (129,134)).  The test is the BLITZ_REJECT_NO_SAFE_SPOT
+-- one (M.blitz_spot_unsafe: (A or C) and B), with B read again at the spot.
+-- true => before GO, while a blitz commander or committed soldier drives
+-- to its spot (approach) or waits there (blitz_wait), the spot is tested
+-- once every BLITZ_SPOT_RECHECK_TICKS.  Unsafe:
+--   commander: plan a new spot among the SAFE candidates (same ranking);
+--     none safe => give the blitz up as BLITZ_REJECT_NO_SAFE_SPOT does;
+--   soldier: pick a new safe spot from the scan, or leave the blitz
+--     (BLITZ_SOLDIER_LEAVE_UNSAFE; the pill is held off for PP_BLACKLIST_TICKS).
+-- Log line BLITZ_SPOT_RECHECK.  false = as before.  MAST and KEEL false.
+-- This knob OR BLITZ_REJECT_NO_SAFE_SPOT also turns on the commander's
+-- first-pick safe filter and moved-spot test (see BLITZ_REJECT_NO_SAFE_SPOT).
+M.BLITZ_SPOT_RECHECK        = true
+M.BLITZ_SPOT_RECHECK_TICKS  = 25   -- Andrew Dec 8 2026: 0.5 s = 25 brain ticks
+-- Soldiers test their own standoff too (Andrew Dec 8 2026): the blitz spot
+-- pick (negotiation, the quick pick_standoff spot, the scan reposition)
+-- skips unsafe spots; no safe spot => the soldier leaves the blitz
+-- (BLITZ_SOLDIER_LEAVE_UNSAFE) and the pill is held off for
+-- PP_BLACKLIST_TICKS.  false = as before.  MAST and KEEL false.
+M.BLITZ_SOLDIER_SPOT_SAFETY = true
+-- After a blitz is given up as unsafe (the commander finds no safe spot, at
+-- the pick or in the re-check; a soldier leaves because its spot is unsafe),
+-- this bot's pool-6 cost for that pill is multiplied by
+-- BLITZ_UNSAFE_PENALTY_MULT for BLITZ_UNSAFE_PENALTY_TICKS from the reject
+-- tick ("unsafe_rej" term in the pool row), so it does not rejoin at once.
+-- The PP_BLACKLIST_TICKS hard skip still runs too.  false = as before.
+-- MAST and KEEL false.
+M.BLITZ_UNSAFE_PENALTY       = true
+M.BLITZ_UNSAFE_PENALTY_MULT  = 2      -- Andrew Dec 8 2026: 2x for 20 s
+M.BLITZ_UNSAFE_PENALTY_TICKS = 1000   -- Andrew Dec 8 2026: 20 s = 1000 brain ticks
 -- 2026-10-14 (Andrew, PR #510 review item 3): THE STANDOFF IS NEVER ON AN
 -- ALLY.  Every standoff pick (pill takes: pick_standoff, the blitz spot pick,
 -- plan_position; tank attacks: evaluate_tank_standoff), decoy or not:
@@ -8656,6 +10579,23 @@ M.CHARGE_NOW_IGNORE_SAFETY    = true  -- keel false
 -- lands nothing. true = today.
 M.SOLO_SHELL_ABORT = true
 
+-- SHOOT_PILL_ABORT_FIX (2026-12-06, bot bug, Andrew ordered the fix; debug
+-- session 20261206_014555_1_shakedown_bcb, player 0, pill #8 at (107,106),
+-- t=10072). The shell check in shoot_pill and charge dropped a take that was
+-- landing: "obstacles=1 hp=15 needed=16 have=15 inflight=0". Two faults:
+--   1. Our shell fired at 10046 was one step from the tree at (109,108) and
+--      cleared it, but the tree still counted as 1 shot to clear.
+--   2. Our shells fired at 10059 and 10072 were in the air toward the pill
+--      (they hit it at 10110 and 10123), but they counted as 0 in flight,
+--      because the tree still stood on their line.
+-- true: each shell in the air, oldest first, lands on the first tree or wall
+-- on its line that still needs hits; a square that gets the hits it needs
+-- costs no more shots, and later shells fly on through it. Same hit costs
+-- as before (tree 1, wall 5, half wall 4); no new value. Logs
+-- SHOOT_PILL_ABORT_FIX_KEEP / CHARGE_ABORT_FIX_KEEP when this keeps a take
+-- the old count would drop. false = the old count. KEEL / MAST: false.
+M.SHOOT_PILL_ABORT_FIX = true
+
 -- A HUMAN SHOOTING THE PILL = CHARGE NOW (2026-10-02, Andrew).  A bot with
 -- an attack_pill goal (ordered or its own) that sees a human team-mate
 -- shooting at that pill (orders.note_human_shooting: a shell that human
@@ -8714,6 +10654,89 @@ M.ORDER_HINT_ESCORT_TILES = 3
 -- not match the constant it replaces.
 M.PRESETS = {
   keel = {
+    -- 2026-12-07 (Andrew): no blocker pill in a blitz (BLITZ_BLOCKER_PILL
+    -- comment).
+    BLITZ_BLOCKER_PILL = false,
+    -- 2026-12-08 (Andrew): offer the quick spot at once and keep it
+    -- (BLITZ_SPOT_WAIT_FOR_SCAN / BLITZ_SPOT_SCAN_REPOSITION comments).
+    BLITZ_SPOT_WAIT_FOR_SCAN = false,
+    BLITZ_SPOT_SCAN_REPOSITION = false,
+    -- 2026-12-08 (Andrew): fire from cover at every GO
+    -- (BLITZ_COVER_ONLY_AT_STANDOFF comment).
+    BLITZ_COVER_ONLY_AT_STANDOFF = false,
+    -- 2026-12-08 (Andrew): blocker square picked as before, bbk cleared
+    -- at GO (BLITZ_BLOCKER_SPOT_NO_MOVE comment).
+    BLITZ_BLOCKER_SPOT_NO_MOVE = false,
+    -- 2026-12-08: parked only when seen stopped
+    -- (BLITZ_BLOCKER_READY_UNSEEN_CMDR comment).
+    BLITZ_BLOCKER_READY_UNSEEN_CMDR = false,
+    -- 2026-12-08: _in_use blockers only (BLITZ_BLOCKER_QUICK_REPAIR comment).
+    BLITZ_BLOCKER_QUICK_REPAIR = false,
+    -- 2026-12-08: the float walk (QUICK_REPAIR_OWN_SHELL_EXACT comment).
+    QUICK_REPAIR_OWN_SHELL_EXACT = false,
+    -- 2026-12-08: the cached terrain factor (PILL_DANGER_LIVE_TERRAIN comment).
+    PILL_DANGER_LIVE_TERRAIN = false,
+    -- 2026-12-08: the charge shot test (CHARGE_SHOT_PILL_STOP comment).
+    CHARGE_SHOT_PILL_STOP = false,
+    -- 2026-12-08: arrival at the centre (QUICK_REPAIR_LIVE_ENTRY comment).
+    QUICK_REPAIR_LIVE_ENTRY = false,
+    -- 2026-12-08: the entry tick (QUICK_REPAIR_SHELL_TILE_EXIT comment).
+    QUICK_REPAIR_SHELL_TILE_EXIT = false,
+    -- 2026-12-09: the old take_cover bids (TAKE_COVER_NEED_SAFER_PICK comment).
+    TAKE_COVER_NEED_SAFER_PICK = false,
+    -- 2026-12-09: the whole travel at 0.6 (TAKE_COVER_PATH_DANGER_W comment).
+    TAKE_COVER_PATH_DANGER = false,
+    -- 2026-12-09: the old ranking (TAKE_COVER_OUT_OF_RANGE comment).
+    TAKE_COVER_OUT_OF_RANGE = false,
+    -- 2026-12-10: no lethal path test (TAKE_COVER_LETHAL_PATH comment).
+    TAKE_COVER_LETHAL_PATH = false,
+    -- 2026-12-10: the pretend haul floor at any margin
+    -- (TAKE_COVER_PRETEND_HAUL_MARGIN comment).
+    TAKE_COVER_PRETEND_HAUL_MARGIN = false,
+    -- 2026-12-08 (Andrew): Manhattan repair-dead distance
+    -- (REPAIR_DEAD_COST_EUCLID comment).
+    REPAIR_DEAD_COST_EUCLID = false,
+    -- 2026-12-08 (Andrew): the lgm_imminent hold and no pill penalty on
+    -- wait_for_lgm (WAIT_LGM_NO_IMMINENT_HOLD comment).
+    WAIT_LGM_NO_IMMINENT_HOLD = false,
+    WAIT_LGM_DANGER_PENALTY = false,
+    WAIT_LGM_WSIM_KILL_REJECT = false,
+    -- 2026-12-08 (Andrew): re-pick at any distance
+    -- (HUMAN_DECOY_REPICK_SELF_GATE comment).
+    HUMAN_DECOY_REPICK_SELF_GATE = false,
+    -- 2026-12-08 (Andrew): blitz with any spot
+    -- (BLITZ_REJECT_NO_SAFE_SPOT comment).
+    BLITZ_REJECT_NO_SAFE_SPOT = false,
+    -- 2026-12-08 (Andrew): no spot re-check, soldiers blitz from any spot
+    -- (BLITZ_SPOT_RECHECK, BLITZ_SOLDIER_SPOT_SAFETY comments).
+    BLITZ_SPOT_RECHECK = false,
+    BLITZ_SOLDIER_SPOT_SAFETY = false,
+    BLITZ_STANDOFF_SAFETY_LOS = false,
+    BLITZ_UNSAFE_PENALTY = false,
+    -- 2026-12-08: blitz standoffs stay 2 tiles apart, as before the 1.5
+    -- change (SQUAD_BLITZ_CLASH_TILES comment).
+    SQUAD_BLITZ_CLASH_TILES = 2,
+    -- 2026-12-08 (Andrew): the pill drop planned at every ring point
+    -- (PT2_STANDOFF_FIRST_BLOCKER comment).
+    PT2_STANDOFF_FIRST_BLOCKER = false,
+    -- 2026-12-08 (Andrew): the commander keeps its solo plan when a
+    -- soldier joins (BLITZ_COMMANDER_JOIN_BLOCKER comment).
+    BLITZ_COMMANDER_JOIN_BLOCKER = false,
+    -- 2026-12-08 (Andrew): the ring radius before the tank's angle
+    -- (PT2_TIE_TANK_ANGLE comment).
+    PT2_TIE_TANK_ANGLE = false,
+    -- 2026-12-08 (Andrew): a committed soldier stays in its solo build
+    -- substate (BLITZ_SOLDIER_SKIP_SOLO_BUILD comment).
+    BLITZ_SOLDIER_SKIP_SOLO_BUILD = false,
+    -- 2026-12-08 (Andrew): an ally's /info extra evicts its handshake keys,
+    -- as before (INFO_EXTRA_KEEP_HANDSHAKE comment).
+    INFO_EXTRA_KEEP_HANDSHAKE = false,
+    -- 2026-12-08: a soldier stays committed after bcc, as before
+    -- (BLITZ_CANCEL_CLEARS_ACCEPT comment).
+    BLITZ_CANCEL_CLEARS_ACCEPT = false,
+    -- 2026-12-07: no forward bias on farm rows and the slow-terrain road
+    -- (BUILDER_FORWARD_BIAS comment).
+    BUILDER_FORWARD_BIAS = false,
     -- 2026-12-05: forest shot fires straight ahead with no first-hit test,
     -- as before (FOREST_SHOT_FIRST_HIT comment).
     FOREST_SHOT_FIRST_HIT = false,
@@ -8893,6 +10916,16 @@ M.PRESETS = {
     --   goal (close interrupt), total x0.5. KEEL: too_close always rejects.
     DEFEND_ALARM_CLOSE_INTERRUPT  = false,
     DEFEND_ALARM_CLOSE_TOTAL_MULT = 1.0,
+    --   2026-12-07: inside MIN_DIST the alarm is off only while the current
+    --   goal defends the pill; arrive hold 1 s. KEEL: too_close always rejects.
+    DEFEND_ALARM_CLOSE_BY_STATE    = false,
+    DEFEND_ALARM_ARRIVE_HOLD_TICKS = 0,
+    --   2026-12-09: alarm stays on 5 s once on. KEEL: no hold.
+    DEFEND_ALARM_MIN_HOLD          = 0,
+    --   2026-12-10: a threat near the pill keeps an arrived alarm on. KEEL: off.
+    DEFEND_ALARM_THREAT_TILES      = 0,
+    --   2026-12-10: defend_pill stays out of enemy pill fire. KEEL: off.
+    DEFEND_STAY_SPOT               = false,
     --   2026-11-18: alarm defend heats D or a neighbour pill. KEEL: no heat.
     --   (DEFEND_HEAT_NEAR_ENEMY_* need no entry: unread with this off.)
     DEFEND_ALARM_HEAT             = false,
@@ -8900,8 +10933,72 @@ M.PRESETS = {
     DEFEND_ALARM_LGM              = false,
     --   2026-12-04: experiment, fetch own pills as take blockers. KEEL: none.
     GET_PILL_BLOCKERS             = false,
+    --   2026-12-05: GPB range union, solo blitz, team cap. KEEL: none.
+    GPB_RANGE_TANK_OR_TARGET      = false,
+    GPB_SOLO_BLITZ                = false,
+    GPB_TEAM_CAP                  = false,
+    --   2026-12-05: GPB refuel first, two blockers with a refuel, no
+    --   reposition over a low-shell refuel. KEEL: none.
+    GPB_REFUEL_FIRST              = false,
+    GPB_TWO_WITH_REFUEL           = false,
+    REPOS_NO_INTERRUPT_REFUEL     = false,
+    DEFEND_STAY_ROAM_RADIUS        = 12,     -- unused: DEFEND_STAY_SPOT off
+    --   2026-12-05: 0 shells dropped a reposition with the kill shell in flight.
+    REPOS_DEAD_PILL_PICKUP        = false,
+    --   2026-12-06: an approved reposition beat a defend alarm; lock had no travel.
+    REPOSITION_HANDOFF_ON_DEFEND  = false,
+    --   2026-12-05: a neutral pill makes a pill war only when seen shot.
+    PILL_WAR_REAL                 = false,
+    --   2026-12-06: the war zone took the first pill pair, not the neediest.
+    PILL_WAR_BY_NEED              = false,
+    --   2026-12-06: sc2 base defense need counted friendly pills within 8, not 4.
+    PLACE_DEFENSE_NEED_RADIUS     = 8,
+    --   2026-12-06: the war zone pick ignored the distance to our tank.
+    PILL_WAR_NEAR_TANK            = false,
+    --   2026-12-06: war zone support counted friendly pills within 8.
+    PILL_WAR_SUPPORT_RADIUS       = 8,
+    --   2026-12-05: a won reposition bid replaces a held approval.
+    REPO_APPROVAL_SWITCH          = false,
+    --   2026-12-05: one vote moves two close back pills. KEEL: none.
+    REPOSITION_DOUBLE             = false,
     --   2026-12-04: long regular builds score enm/fcov/sea. KEEL: no such terms.
     LONG_BUILD_TERMS              = false,
+    --   2026-12-05: placement dead-cover / forest-pocket terms. KEEL: none.
+    PLACE_SUPPORT_TERMS           = false,
+    --   2026-12-06: placement deep-sea proximity term. KEEL: none.
+    PLACE_DEEP_SEA_PENALTY        = false,
+    --   2026-12-06: reject squares the deep-sea term would penalise. KEEL: none.
+    PLACE_DEEP_SEA_REJECT         = false,
+    --   2026-12-05: alarmed pill pulls placement to within 6 of it. KEEL: none.
+    PLACE_ALARM_SUPPORT           = false,
+    --   2026-12-05: well-defended counts defend/repair claims by target. KEEL: mx/my only.
+    DEFEND_WD_COUNT_BY_TARGET     = false,
+    --   2026-12-06: uncovered defend alarm pays no switch/commitment. KEEL: none.
+    DEFEND_ALARM_UNCOVERED_NO_HYST = false,
+    --   2026-12-06: defend alarm aim test + LOW level. KEEL: none.
+    DEFEND_ALARM_V2               = false,
+    --   2026-12-06: placement focus list (weak pills first). KEEL: none.
+    PLACE_STRATEGIC_V2            = false,
+    --   2026-12-06: capture_base bonus only after our own shot. KEEL: whole drive.
+    CAPTURE_BASE_COMMIT_AFTER_SHOT = false,
+    --   2026-12-06: a moved kill_me_wait tile is the same goal. KEEL: a new target.
+    KILL_ME_WAIT_STICKY           = false,
+    --   2026-12-07: refuel cost floor 11 once armour is not low. KEEL: none.
+    REFUEL_RECHARGED_FLOOR        = false,
+    --   2026-12-07: live pills block the setup-to-standoff drive line. KEEL: none.
+    STANDOFF_DRIVE_PILLS          = false,
+    --   2026-12-07: a charge stuck on a blocked drive line re-picks its spot. KEEL: none.
+    CHARGE_BLOCKED_REPLAN         = false,
+    --   2026-12-07: covered placement spot: drive closer before the send. KEEL: none.
+    PLACE_COVERAGE_DRIVE_CLOSER   = false,
+    --   2026-12-10: place row wsim ends at the builder send point. KEEL: drove onto the spot.
+    WSIM_PLACE_SEND_POINT         = false,
+    --   2026-12-10: alarm support placement (bonus, no hysteresis, background). KEEL: none.
+    ALARM_SUPPORT_PLACE           = false,
+    --   2026-12-07: close enemy tank, no low-shells reject. KEEL: none.
+    ATTACK_TANK_CLOSE_ANY_SHELLS  = false,
+    --   2026-12-05: refuel commitment released when not low. KEEL: none.
+    COMMIT_RELEASE_ON_DONE        = false,
     -- 2026-09-05: raised to 3, i.e. the default blitz party went 2..2 -> 2..4.
     SQUAD_MAX_SIZE                = 1,
     -- 2026-09-10: undamaged committed blitzers hold proactive swerves once 3+
@@ -8934,6 +11031,8 @@ M.PRESETS = {
     -- 2026-11-03: the fresh-kill claim ends when capture_pill's direct-route
     -- probe says the grab is LETHAL. KEEL kept the claim through it.
     KILL_PICKUP_LETHAL_EXIT       = false,
+    --   2026-12-10: the capture route probe prices long routes. KEEL: not probed.
+    CAPTURE_ROUTE_LONG_PRICE      = false,
     -- 2026-11-03: a LETHAL verdict on the claimed body forces a replan at
     -- once. KEEL waited for the next replan.
     KILL_PICKUP_LETHAL_REPLAN     = false,
@@ -9086,6 +11185,12 @@ M.PRESETS = {
     -- home mirrored the walk out, as if the tank had stood still, which priced
     -- a forest ahead of a moving tank exactly like one behind it.
     BUILDER_POOL_RETURN_PREDICT = false,
+    -- 2026-12-08 (Andrew): path_chain as it is, even an old A* trace
+    -- (BUILDER_POOL_RETURN_PREDICT_LIVE_ROUTE comment).
+    BUILDER_POOL_RETURN_PREDICT_LIVE_ROUTE = false,
+    -- 2026-12-08 (Andrew): back = the walk to the tank's square at out +
+    -- build (BUILDER_POOL_RETURN_PREDICT_CHASE comment).
+    BUILDER_POOL_RETURN_PREDICT_CHASE = false,
     -- 2026-09-06: the global cliff brake's heading ray now also tests the two
     -- tiles a 64 wu sample hop cut across when it changed BOTH axes. KEEL only
     -- looked up the tile each sample landed in, so on the DH-Oil Rig staircase
@@ -9431,6 +11536,14 @@ M.PRESETS = {
     --   square (or, 2026-11-16, a live pill square) is shot free (killed).
     --   KEEL waited for him.
     LGM_WALLED_KILL = false,
+    --   2026-12-05: a builder who has not moved for 3 s is fetched by the
+    --   tank. KEEL waited for him.
+    LGM_FROZEN_FETCH = false,
+    --   2026-12-05: an ally's pending strategic pill counts as built in the
+    --   placement scan, and a tile an ally with a pill is closer to scores
+    --   lower. KEEL did not look at ally claims or ally tanks.
+    PLACE_ALLY_PENDING_AS_PILL = false,
+    PLACE_YIELD_TO_CLOSER_ALLY = false,
     --   2026-11-16: pool 6 picks its pill on the full factors (phase weight,
     --   influence, neutral-own-ground). KEEL picked on raw cost.
     POOL6_PICK_WITH_FACTORS = false,
@@ -9441,6 +11554,8 @@ M.PRESETS = {
     PT2_LINK_COVERS_PREV = false,
     PT2_LINK_CLEAR_FRONT = false,
     PT2_PREFER_EXISTING_COVER = false,
+    PT2_REUSE_EXISTING_BLOCKERS = false,
+    PT2_LOW_ARMOUR_COVER = false,
     PT2_CHAINS_ONLY = false,
     PT2_AIM_POINTS = 5,
     PT2_AIM_AVOID_CHAIN_NEIGHBOUR = false,
@@ -9459,6 +11574,14 @@ M.PRESETS = {
     PT2_FINISH_NO_COVER_MAX_ANGER = -1,
     --   2026-11-18: no fast setup run (old rule).
     PT2_FAST_SETUP = false,
+    --   2026-12-05: the fast setup undo puts back the saved approach point (old rule).
+    PT2_FAST_SETUP_UNDO_FRESH = false,
+    --   2026-12-10: a fast setup run stopped off an unreachable standoff goes the old way (old rule).
+    PT2_FAST_SETUP_BLOCKED_REPLAN = false,
+    --   2026-12-10: no tank body check at the fast setup standoff (old rule).
+    PT2_FAST_SETUP_BODY_FIT = false,
+    --   2026-12-06: fast setup's run fire and background walls skip the builder check (old rule).
+    PT2_FAST_SETUP_BUILDER_SAFE = false,
     --   2026-11-18: a neutral pill's shell can keep our shell in flight (old rule).
     SHOT_TRACK_OWN_SHELLS_ONLY = false,
     PF_DANGER_INITIAL_LOAD = false,
@@ -9470,14 +11593,70 @@ M.PRESETS = {
     HAUL_SHELL_SPLIT = false,
     -- 2026-12-05: aim holding on anger / first repair is past the point of no return (old rule).
     HAUL_SPLIT_AIM_HOLD_EARLIER = false,
+    -- 2026-12-05: hauling with no builder could take any goal; flee went to the cheapest base (old rule).
+    HAUL_AVOID_COVER = false,
+    -- 2026-12-06: the haul flee re-chose its base with the builder out on a job (old rule).
+    HAUL_FLEE_REFUEL_STICKY = false,
+    -- 2026-12-10: the repair split handed a pill missing < 4 hp to a pool with no row for it (old rule).
+    REPAIR_SPLIT_TOPUP_MIN_ALWAYS = false,
+    -- 2026-12-10: the refuel base choice kept no current base; the cheapest base won (old rule).
+    REFUEL_BASE_STICK_MARGIN = 0,
+    -- 2026-12-10: any back pill could be the reposition pick with no back surplus (old rule).
+    REPOSITION_REQUIRE_BACK_SURPLUS = false,
+    -- 2026-12-10: the reposition base guard counted every covered base; N/S/E/W neighbours only (old rule).
+    REPOSITION_UNIQUE_COVER = false,
+    -- 2026-12-10: no front pill could be the reposition pick (old rule).
+    REPOSITION_FRONT_ISOLATED = false,
+    -- 2026-12-06: a pill aboard with too few trees for a panic place could still engage a close tank (old rule).
+    HAUL_LOW_TREES_NO_ENGAGE = false,
+    -- 2026-12-07: the haul flee was injected only while its trigger held (old rule).
+    HAUL_FLEE_HOLD_TICKS = 0,
+    -- 2026-12-05: no kill_lgm stuck drop, no stuck-under-fire haul, bases not in kill_lgm LOS (old rules).
+    KILL_LGM_STUCK = false,
+    HAUL_STUCK_UNDER_FIRE = false,
+    KILL_LGM_LOS_BASES = false,
+    -- 2026-12-06: the builder went out with an enemy tank by his target (old rule).
+    BUILDER_ENEMY_TANK_KEEPOUT = false,
+    -- 2026-12-07 (Andrew): no builder trip limit near a visible enemy tank (old rule).
+    BUILDER_TRIP_LIMIT = false,
+    -- 2026-12-08 (Andrew): the trip limit used only the enemy nearest the walk.
+    BUILDER_TRIP_ALL_ENEMIES = false,
+    -- 2026-12-10 (Andrew): the trip limit was the d_min / d_eff formula, no enemy race.
+    BUILDER_TRIP_RACE = false,
+    BUILDER_TRIP_RACE_FAST = false,
+    BUILDER_TRIP_RACE_REACH = false,
+    -- 2026-12-05: a dead-pill rebuild row keeps the base tree reserve (old rule).
+    BUILDER_DEAD_REBUILD_NO_BASE_RESERVE = false,
+    -- 2026-12-08: the tree reserve could refuse a pill rebuild / top-up row.
+    BUILDER_PILL_REPAIR_NO_TREE_RESERVE = false,
     -- 2026-12-05: blockers do not cut the anger cool-down wait (old 0.65 gate).
     PT2_AIM_COOL_BY_BLOCKERS = false,
     -- 2026-12-05: a base square can be a shield slot; own blitz line stops a pill blocker (old rules).
     SHIELD_SLOT_FIXES = false,
+    -- 2026-12-05: the proactive base shield wall is never built (old set_mode gate).
+    BASE_SHIELD_REFUEL_KIND_FIX = false,
+    -- 2026-12-06: base shield only for refuel_at_base on its own base, at a replan (old rule).
+    BASE_SHIELD_ANY_GOAL = false,
+    -- 2026-12-06: no base shield against a pill closer than 3, or firing from 3 (old rule).
+    BASE_SHIELD_CLOSE_PILL = false,
+    -- 2026-12-06: no part-cover wall and park point for a close pill (old rule).
+    BASE_SHIELD_CLOSE_PARK = false,
+    -- 2026-12-06: no half-wall repair and no tree harvest for the base shield (old rule).
+    BASE_SHIELD_SUSTAIN = false,
+    -- 2026-12-06: base shield v2 off: no park-first one-wall plan (old rule).
+    BASE_SHIELD_V2_PLAN = false,
+    -- 2026-12-06: base shield v2 off: no builder shell-gap schedule (old rule).
+    BASE_SHIELD_V2_SCHED = false,
+    -- 2026-12-06: base shield v2 off: no stay/leave verdict, no hold fire (old rule).
+    BASE_SHIELD_V2_STAY = false,
+    -- 2026-12-10: the shield pill test reads the tank-range perception list (old rule).
+    BASE_SHIELD_PILL_AT_PAD = false,
+    -- 2026-12-10: no refuel block on a pad after a no_forest shield give-up.
+    BASE_SHIELD_NOFOREST_REJECT_TICKS = 0,
+    -- 2026-12-06: the world sim pill cooldown doubles the interval (old rule).
+    WSIM_PILL_COOLDOWN_STEP = false,
     -- 2026-12-05: heading checks on the floored info.direction (old rule).
     AIM_FLOAT_ANGLE = false,
-    -- 2026-12-05: a carried pill with no job stays in the tank (old rule).
-    PANIC_BUILD_SPARE_PILL = false,
     -- 2026-12-05: no front fallback; a pill with no front spot stays aboard (old rule).
     PLACE_FRONT_FALLBACK = false,
     -- 2026-12-05: the placement scan is the tank square only (old rule).
@@ -9486,20 +11665,41 @@ M.PRESETS = {
     STANDOFF_NO_WATER = false,
     -- 2026-12-05: lgm_trip walks only from the centre of the tank's square (old rule).
     LGM_TRIP_REAL_START = false,
+    -- 2026-12-05: an unreachable covered drop spot is given up at once (old rule).
+    PLACE_UNREACH_DRIVE_UP = false,
+    -- 2026-12-05: no extra out-of-fire pill line square (old rule).
+    PLACE_LINE_CENTRE_OUT_OF_FIRE = false,
+    -- 2026-12-05: sc9 "in danger" = Manhattan <= 7 to the nearest pill (old rule).
+    PLACE_SC9_EUCLID_FIRE = false,
+    -- 2026-12-05: no strategic build on attack_pill / in a blitz window (old rule).
+    STRATEGIC_PLACE_DURING_ATTACK_PILL = false,
     -- 2026-12-05: the terrain-repair dispatch never re-checked builder reach (old rule).
     TREPAIR_REACH_CHECK = false,
     -- 2026-12-05: a refuel base a live pill reaches only cost more (old rule).
     REFUEL_PADHIT_REJECT = false,
+    -- 2026-12-05: a pill that reaches part of a refuel base counts against the whole base (old rule).
+    REFUEL_PAD_PARK = false,
+    -- 2026-12-05: a base's raw stock counted, even armour it cannot give (old rule).
+    REFUEL_BASE_USABLE_STOCK = false,
+    -- 2026-12-05: the fallback pill pick had no friendly pill spacing (old rule).
+    PLACE_FALLBACK_SPACING = false,
     -- 2026-12-05: the wsim re-sort could undo a hysteresis stick (old rule).
     HYST_STICK_HOLDS = false,
     -- 2026-12-04: the old 20/45/20/15 portfolio (15% utility reserve).
     PP_DEFAULT_FRONT = 0.45,
     PP_DEFAULT_AGGRO = 0.20,
     PP_DEFAULT_UTIL = 0.15,
+    -- 2026-12-10: keep the 15% share rule (no ceil(total / 8) utility target).
+    PP_UTIL_PER_PILLS = 0,
+    UTIL_RESERVE_TEAM_VIEW = false,
     PT2_DOUBLE_TAKE_DISCOUNT = false,
     PT2_DBL_SPLIT = false,
     PT2_DBL_PART_LEAVE_REST = false,
     PT2_DBL_CAN_WIN = false,
+    PT2_DBL_CAN_WIN_FACTORS = false,
+    PT2_DBL_NO_CROSS_INFLUENCE = false,
+    --   2026-12-09: no discount on a double take that must build with the builder dead.
+    PT2_DBL_NEED_BUILDER = false,
     PT2_LIVE_SHELL = false,
     SHOT_SIM_ENGINE_EXACT = false,
     PT2_TANKSHOT_BLOCKERS = false,
@@ -9516,6 +11716,8 @@ M.PRESETS = {
     REPAIR_BOOST = false,
     DEFEND_BOOST = false,
     APPROACH_SKIP_RUNUP_ON_LANE = false,
+    -- 2026-12-05: the approach point could sit on a pill / wall square (old rule).
+    APPROACH_AVOID_BLOCKED_TILE = false,
     APPROACH_SKIP_RUNUP_SHIELD_CHECK = false,
     LGM_STRANDED_BLESS_DISPATCH = false,
     LGM_STRANDED_RECHECK = false,
@@ -9555,6 +11757,14 @@ M.PRESETS = {
     LGM_SHELL_MODEL_RULES    = false,
     LGM_FIRE_LOS_STRICT      = false,
     LGM_LEAD_STOP_RETURN     = false,
+    --   2026-12-07: the lead for the lead sight's flight, measured man speed.
+    LGM_AIM_LEAD_AT_LAUNCH_SL = false,
+    LGM_AIM_TERRAIN_SPEED    = false,
+    LGM_FIRE_RETURN_HOLD     = false,
+    --   2026-12-07: owner = nearest tank at first sighting; linear lead home.
+    LGM_OWNER_BY_IDNUM       = false,
+    LGM_AIM_RETURN_PURSUIT   = false,
+    LGM_AIM_PURSUIT_TURN_BLEND = false,
     --   2026-11-22: drive-by tank shots at any sight, no reach test.
     DRIVEBY_REQUIRE_REACH    = false,
     DRIVEBY_YIELD_LGM_KILL   = false,
@@ -9587,6 +11797,8 @@ M.PRESETS = {
     PT2_FINISH_CAPTURE_LOCK = false,
     --   2026-11-17: a dead pill blocks v1's shot-path checks (old rule).
     SHOT_PATH_SKIP_DEAD_PILLS = false,
+    --   2026-12-06: trees our shells in flight will clear still count (old rule).
+    SHOOT_PILL_ABORT_FIX = false,
     --   2026-11-17: the kill_hardline gate tested again after plan_position.
     KILL_HARDLINE_RECHECK = false,
     --   2026-11-16: neutral live pill in our ground x0.75. KEEL: x1.
@@ -9594,12 +11806,34 @@ M.PRESETS = {
     --   2026-11-16: the attack_base commitment bonus counts only after the
     --   first shell at the base. KEEL counted it from the start of the goal.
     ATTACK_BASE_COMMIT_AFTER_FIRST_SHOT = false,
+    --   2026-12-06: a live friendly pill in the real shell lane to the
+    --   base holds fire. KEEL fired through it.
+    ATTACK_BASE_LANE_FRIENDLY_PILL = false,
     --   2026-11-04: a tank's shell is a kill when it kills the builder at
     --   any rewind 1..13. KEEL tested rewind 1 only.
     BUILDER_CERTAIN_DEATH_REWIND_MAX = 1,
     --   2026-12-05: the certain-death check drives our tank along its nav
     --   path for the hull test. KEEL held the tank still.
     LGM_SHELL_HULL_TRACK          = false,
+    --   2026-12-10: the certain-death check walks the builder as the
+    --   engine does. KEEL walked the walk sim's path out and back.
+    BUILDER_CERTAIN_DEATH_ENGINE_WALK = false,
+    --   2026-12-07: a shell stops on a forest or boat square in the
+    --   certain-death test. KEEL let it fly through.
+    BLAST_TERRAIN_SQUARE_HIT      = false,
+    --   2026-12-07: pace for the builder with 1+ pills aboard. KEEL kept
+    --   the farm, quick-take and capture exemptions.
+    LGM_PACE_WITH_PILLS           = false,
+    --   2026-12-08: pace for the builder only while he chases the tank on
+    --   his walk back. KEEL paced for the whole errand.
+    LGM_PACE_ONLY_CHASING         = false,
+    --   2026-12-08: captures near or with the man in never paced for
+    --   the builder; a far capture with him out is paced. KEEL had neither.
+    CAPTURE_FULL_SPEED            = false,
+    CAPTURE_PICKUP_FIRST          = false,
+    --   2026-12-07: bases stamp influence only while live pills <= 4.
+    --   KEEL: bases always stamp.
+    INF_BASES_MAX_LIVE_PILLS      = 999,
     --   2026-11-04: no idle tree harvest while under fire with enough trees.
     --   KEEL harvested whenever the other checks allowed.
     BUILDER_NO_IDLE_FARM_UNDER_FIRE = false,
@@ -9837,13 +12071,127 @@ end
 --     (the old behaviour, or off).
 -- A sub-value that is read only while its master switch is on is not here
 -- when the master is off here (the FOCUS_SPIKE_* values under
--- FOCUS_SPIKE_ENABLED, and LGM_KILL_FIRE_WU, CAPTURE_LGM_HUNT_TRACK_TILES and
--- CAPTURE_LGM_HUNT_PICK_NEAREST_PILL under LGM_KILL_IMPROVED). So
+-- FOCUS_SPIKE_ENABLED, and CAPTURE_LGM_HUNT_TRACK_TILES and
+-- CAPTURE_LGM_HUNT_PICK_NEAREST_PILL under LGM_KILL_IMPROVED; LGM_KILL_FIRE_WU
+-- is here at 144, its value before 2026-12-07, so the 140 stays HELM's). So
 -- `preset=mast cfg=<master>=true` tests the feature with today's values.
 -- RULE: every new behaviour knob adds its MAST value (the 2.2.1 behaviour)
 -- here, in the same commit that adds the knob. test_preset_mast.lua checks
 -- the 2.2.1 defaults.
 M.PRESETS.mast = {
+  -- Added after 2.2.1 (2026-12-07, Andrew): 2.2.1 built no blocker pill in
+  -- a blitz (BLITZ_BLOCKER_PILL comment).
+  BLITZ_BLOCKER_PILL                = false,
+  -- Added after 2.2.1 (2026-12-08, Andrew): 2.2.1 offered the quick spot at
+  -- once and kept it (BLITZ_SPOT_WAIT_FOR_SCAN comment).
+  BLITZ_SPOT_WAIT_FOR_SCAN          = false,
+  BLITZ_SPOT_SCAN_REPOSITION        = false,
+  -- Added after 2.2.1 (2026-12-08, Andrew): 2.2.1 had no blocker pill, so
+  -- no cover rule (BLITZ_COVER_ONLY_AT_STANDOFF comment).
+  BLITZ_COVER_ONLY_AT_STANDOFF      = false,
+  -- Added after 2.2.1 (2026-12-08, Andrew): 2.2.1 had no blocker pill, so
+  -- no blocker spot rule (BLITZ_BLOCKER_SPOT_NO_MOVE comment).
+  BLITZ_BLOCKER_SPOT_NO_MOVE        = false,
+  -- Added after 2.2.1 (2026-12-08): 2.2.1 had no blocker pill
+  -- (BLITZ_BLOCKER_READY_UNSEEN_CMDR comment).
+  BLITZ_BLOCKER_READY_UNSEEN_CMDR   = false,
+  -- Added after 2.2.1 (2026-12-08): 2.2.1 had no blocker pill
+  -- (BLITZ_BLOCKER_QUICK_REPAIR comment).
+  BLITZ_BLOCKER_QUICK_REPAIR        = false,
+  -- Added after 2.2.1 (2026-12-08): 2.2.1 had no quick repair
+  -- (QUICK_REPAIR_OWN_SHELL_EXACT comment).
+  QUICK_REPAIR_OWN_SHELL_EXACT      = false,
+  -- Added after 2.2.1 (2026-12-08): 2.2.1 stamped with the cached terrain
+  -- factor (PILL_DANGER_LIVE_TERRAIN comment).
+  PILL_DANGER_LIVE_TERRAIN          = false,
+  -- Added after 2.2.1 (2026-12-08): 2.2.1's charge fired through its own
+  -- pills (CHARGE_SHOT_PILL_STOP comment).
+  CHARGE_SHOT_PILL_STOP             = false,
+  -- Added after 2.2.1 (2026-12-08): 2.2.1 had no quick repair
+  -- (QUICK_REPAIR_LIVE_ENTRY comment).
+  QUICK_REPAIR_LIVE_ENTRY           = false,
+  -- Added after 2.2.1 (2026-12-08): 2.2.1 had no quick repair
+  -- (QUICK_REPAIR_SHELL_TILE_EXIT comment).
+  QUICK_REPAIR_SHELL_TILE_EXIT      = false,
+  -- Added after 2.2.1 (2026-12-09): 2.2.1 bid the take_cover floor for a
+  -- pick that was not safer (TAKE_COVER_NEED_SAFER_PICK comment).
+  TAKE_COVER_NEED_SAFER_PICK        = false,
+  -- Added after 2.2.1 (2026-12-09, Andrew): 2.2.1 priced the danger on the
+  -- way at 0.6 (TAKE_COVER_PATH_DANGER_W comment).
+  TAKE_COVER_PATH_DANGER            = false,
+  -- Added after 2.2.1 (2026-12-09): 2.2.1 let a tile in a pill's range win
+  -- (TAKE_COVER_OUT_OF_RANGE comment).
+  TAKE_COVER_OUT_OF_RANGE           = false,
+  -- Added after 2.2.1 (2026-12-10): 2.2.1 picked a cover tile through
+  -- lethal pill fire (TAKE_COVER_LETHAL_PATH comment).
+  TAKE_COVER_LETHAL_PATH            = false,
+  -- Added after 2.2.1 (2026-12-10): 2.2.1 bid the pretend haul floor at any
+  -- margin (TAKE_COVER_PRETEND_HAUL_MARGIN comment).
+  TAKE_COVER_PRETEND_HAUL_MARGIN    = false,
+  -- Added after 2.2.1 (2026-12-08, Andrew): 2.2.1 priced a dead pill's
+  -- repair on Manhattan distance (REPAIR_DEAD_COST_EUCLID comment).
+  REPAIR_DEAD_COST_EUCLID           = false,
+  -- Added after 2.2.1 (2026-12-08, Andrew): 2.2.1 held on lgm_imminent and
+  -- had no pill penalty on wait_for_lgm (WAIT_LGM_NO_IMMINENT_HOLD comment).
+  WAIT_LGM_NO_IMMINENT_HOLD         = false,
+  WAIT_LGM_DANGER_PENALTY           = false,
+  WAIT_LGM_WSIM_KILL_REJECT         = false,
+  -- Added after 2.2.1 (2026-12-08, Andrew): 2.2.1 re-picked at any
+  -- distance (HUMAN_DECOY_REPICK_SELF_GATE comment).
+  HUMAN_DECOY_REPICK_SELF_GATE      = false,
+  -- Added after 2.2.1 (2026-12-08, Andrew): 2.2.1 blitzed from any spot
+  -- (BLITZ_REJECT_NO_SAFE_SPOT comment).
+  BLITZ_REJECT_NO_SAFE_SPOT         = false,
+  -- Added after 2.2.1 (2026-12-08, Andrew): 2.2.1 never re-checked the
+  -- spot on the way and soldiers blitzed from any spot
+  -- (BLITZ_SPOT_RECHECK, BLITZ_SOLDIER_SPOT_SAFETY comments).
+  BLITZ_SPOT_RECHECK                = false,
+  BLITZ_SOLDIER_SPOT_SAFETY         = false,
+  -- Added after 2.2.1 (2026-12-08, Andrew): range only for part A
+  -- (BLITZ_STANDOFF_SAFETY_LOS comment).
+  BLITZ_STANDOFF_SAFETY_LOS         = false,
+  -- Added after 2.2.1 (2026-12-08, Andrew): no cost penalty after an unsafe
+  -- blitz reject (BLITZ_UNSAFE_PENALTY comment).
+  BLITZ_UNSAFE_PENALTY              = false,
+  -- Added after 2.2.1 (2026-12-08, Andrew): 2.2.1 spaced 2 tiles from
+  -- a human or ally (HUMAN_DECOY_MIN_TILES comment).
+  HUMAN_DECOY_MIN_TILES             = 2,
+  -- Added after 2.2.1 (2026-12-08, Andrew): 2.2.1 kept blitz spots 2
+  -- tiles apart (SQUAD_BLITZ_CLASH_TILES comment).
+  SQUAD_BLITZ_CLASH_TILES           = 2,
+  -- Added after 2.2.1 (2026-12-08, Andrew): 2.2.1 had no pill take v2
+  -- (PT2_STANDOFF_FIRST_BLOCKER comment).
+  PT2_STANDOFF_FIRST_BLOCKER        = false,
+  -- Added after 2.2.1 (2026-12-08, Andrew): 2.2.1 had no pill take v2
+  -- (BLITZ_COMMANDER_JOIN_BLOCKER comment).
+  BLITZ_COMMANDER_JOIN_BLOCKER      = false,
+  -- Added after 2.2.1 (2026-12-08, Andrew): 2.2.1 had no pill take v2
+  -- (PT2_TIE_TANK_ANGLE comment).
+  PT2_TIE_TANK_ANGLE                = false,
+  -- Added after 2.2.1 (2026-12-08, Andrew): in 2.2.1 a committed soldier
+  -- stayed in its solo build substate (BLITZ_SOLDIER_SKIP_SOLO_BUILD).
+  BLITZ_SOLDIER_SKIP_SOLO_BUILD     = false,
+  -- Added after 2.2.1 (2026-12-08, Andrew): in 2.2.1 an ally's /info extra
+  -- evicted its handshake keys (INFO_EXTRA_KEEP_HANDSHAKE comment).
+  INFO_EXTRA_KEEP_HANDSHAKE         = false,
+  -- Added after 2.2.1 (2026-12-08): in 2.2.1 a soldier stayed committed
+  -- after bcc (BLITZ_CANCEL_CLEARS_ACCEPT comment).
+  BLITZ_CANCEL_CLEARS_ACCEPT        = false,
+  -- Added after 2.2.1 (2026-12-05): 2.2.1 had no pill take v2 chains
+  -- (PT2_DBL_NO_CROSS_INFLUENCE comment).
+  PT2_DBL_NO_CROSS_INFLUENCE        = false,
+  -- Added after 2.2.1 (2026-12-09): 2.2.1 gave the double-take discount
+  -- with the builder dead (PT2_DBL_NEED_BUILDER comment).
+  PT2_DBL_NEED_BUILDER              = false,
+  -- Added after 2.2.1 (2026-12-07): 2.2.1 had no forward bias on farm rows
+  -- or the slow-terrain road (BUILDER_FORWARD_BIAS comment).
+  BUILDER_FORWARD_BIAS              = false,
+  -- Added after 2.2.1 (2026-12-08, Andrew): 2.2.1 walked path_chain as it
+  -- was (BUILDER_POOL_RETURN_PREDICT_LIVE_ROUTE comment).
+  BUILDER_POOL_RETURN_PREDICT_LIVE_ROUTE = false,
+  -- Added after 2.2.1 (2026-12-08, Andrew): 2.2.1 priced no chase
+  -- (BUILDER_POOL_RETURN_PREDICT_CHASE comment).
+  BUILDER_POOL_RETURN_PREDICT_CHASE = false,
   -- Added after 2.2.1 (2026-12-05): 2.2.1 fired the forest shot with no
   -- first-hit test (FOREST_SHOT_FIRST_HIT comment).
   FOREST_SHOT_FIRST_HIT             = false,
@@ -9855,6 +12203,7 @@ M.PRESETS.mast = {
   -- Added after 2.2.1: the 2.2.1 behaviour.
   ATK_REPRICE_EVENTS                = false,
   ATTACK_BASE_COMMIT_AFTER_FIRST_SHOT = false,
+  ATTACK_BASE_LANE_FRIENDLY_PILL    = false,
   BLITZ_SETUP_16DIR                 = false,
   BLOCKER_MIN_LANE_BRAD             = 0,
   BUILDER_CERTAIN_DEATH_REWIND_MAX  = 1,
@@ -9876,6 +12225,7 @@ M.PRESETS.mast = {
   FOCUS_SPIKE_ENABLED               = false,
   GC_MODE                           = "auto",
   KILL_PICKUP_LETHAL_EXIT           = false,
+  CAPTURE_ROUTE_LONG_PRICE          = false,  -- 2026-12-10: 2.2.1 never probed past CAPTURE_ROUTE_MAX_TILES
   KILL_PICKUP_CLAIM_CHAIN           = false,  -- 2.2.1 claimed one pill only
   KILL_HARDLINE_RECHECK             = false,
   KILL_PICKUP_LETHAL_REPLAN         = false,
@@ -9900,6 +12250,8 @@ M.PRESETS.mast = {
   PT2_LINK_COVERS_PREV              = false,
   PT2_LINK_CLEAR_FRONT              = false,  -- 2.2.1 had no pill take v2
   PT2_PREFER_EXISTING_COVER         = false,  -- 2.2.1 had no pill take v2
+  PT2_REUSE_EXISTING_BLOCKERS       = false,  -- 2.2.1 had no pill take v2
+  PT2_LOW_ARMOUR_COVER              = false,  -- 2.2.1 had no pill take v2
   PT2_CHAINS_ONLY                   = false,  -- 2.2.1 had no pill take v2
   PT2_AIM_POINTS                    = 5,      -- 2.2.1 had no pill take v2
   PT2_AIM_AVOID_CHAIN_NEIGHBOUR     = false,  -- 2.2.1 had no pill take v2
@@ -9916,6 +12268,10 @@ M.PRESETS.mast = {
   PT2_TRAVEL_BAND_TICKS             = 0,
   PT2_FINISH_NO_COVER_MAX_ANGER     = -1,
   PT2_FAST_SETUP                    = false,
+  PT2_FAST_SETUP_UNDO_FRESH         = false,  -- 2.2.1 had no fast setup
+  PT2_FAST_SETUP_BLOCKED_REPLAN     = false,  -- 2.2.1 had no fast setup
+  PT2_FAST_SETUP_BODY_FIT           = false,  -- 2.2.1 had no fast setup
+  PT2_FAST_SETUP_BUILDER_SAFE       = false,  -- 2.2.1 had no fast setup
   SHOT_TRACK_OWN_SHELLS_ONLY        = false,
   PF_DANGER_INITIAL_LOAD            = false,  -- 2.2.1 copied danger only on rebuild
   PT2_HAUL_KEEP_TAKE                = false,  -- 2.2.1 had no pill take v2
@@ -9948,6 +12304,7 @@ M.PRESETS.mast = {
   PT2_TIER_STRIDE                   = false,  -- 2.2.1 had no pill take v2
   PLACE_R_FLAT                      = false,  -- 2.2.1 place_r: 12 at tier 10, down to 2 at tier 1
   PT2_DBL_CAN_WIN                   = false,  -- 2.2.1 had no pill take v2
+  PT2_DBL_CAN_WIN_FACTORS           = false,  -- 2.2.1 had no pill take v2
   PT2_LIVE_SHELL                    = false,  -- 2.2.1 had no pill take v2
   SHOT_SIM_ENGINE_EXACT             = false,  -- 2.2.1 shot sim: atan2 pill angle, 128 box
   PT2_TANKSHOT_BLOCKERS             = false,  -- 2.2.1 had no pill take v2
@@ -9958,9 +12315,13 @@ M.PRESETS.mast = {
   REPAIR_BOOST                      = false,  -- 2.2.1 had no repair boost
   DEFEND_BOOST                      = false,  -- 2.2.1 had no defend boost
   APPROACH_SKIP_RUNUP_ON_LANE       = false,  -- 2.2.1 drove back to the run-up point
+  APPROACH_AVOID_BLOCKED_TILE       = false,  -- 2.2.1: the approach point could sit on a pill / wall square
   APPROACH_SKIP_RUNUP_SHIELD_CHECK  = false,  -- 2.2.1 had no run-up skip
   LGM_STRANDED_BLESS_DISPATCH       = false,  -- 2.2.1 had no bless in the stranded walk
   LGM_STRANDED_RECHECK              = false,  -- 2.2.1 kept the stranded flag until home
+  LGM_FROZEN_FETCH                  = false,  -- 2.2.1 waited for a builder who never moved
+  PLACE_ALLY_PENDING_AS_PILL        = false,  -- 2.2.1 did not count an ally's pending pill
+  PLACE_YIELD_TO_CLOSER_ALLY        = false,  -- 2.2.1 did not mark down tiles a closer ally would take
   PT2_CHAIN_CLAIM                   = false,  -- 2.2.1 had no pill take v2
   PT2_C_EVAL                        = false,  -- 2.2.1 had no pill take v2
   PT2_C_STANDABLE                   = false,  -- 2.2.1 had no pill take v2
@@ -9988,6 +12349,13 @@ M.PRESETS.mast = {
   LGM_SHELL_MODEL_RULES             = false,  -- 2.2.1: shell bursts at 128 * sight
   LGM_FIRE_LOS_STRICT               = false,  -- 2.2.1: line check stops at the man's tile
   LGM_LEAD_STOP_RETURN              = false,  -- 2.2.1: no stop-and-return lead
+  LGM_AIM_LEAD_AT_LAUNCH_SL         = false,  -- 2.2.1: lead for the lead sight's flight
+  LGM_AIM_TERRAIN_SPEED             = false,  -- 2.2.1: measured man velocity
+  LGM_FIRE_RETURN_HOLD              = false,  -- 2.2.1: no hold on a returning man
+  LGM_OWNER_BY_IDNUM                = false,  -- 2.2.1: owner = nearest tank at first sighting
+  LGM_AIM_RETURN_PURSUIT            = false,  -- 2.2.1: linear lead for a man walking home
+  LGM_AIM_PURSUIT_TURN_BLEND        = false,  -- 2.2.1: no pursuit, so no blend
+  LGM_KILL_FIRE_WU                  = 144,    -- before 2026-12-07 (read only with LGM_KILL_IMPROVED)
   DRIVEBY_REQUIRE_REACH             = false,  -- 2.2.1: drive-by tank shots at any sight
   DRIVEBY_YIELD_LGM_KILL            = false,  -- 2.2.1: drive-by shots with a man in range
   SHELL_MODEL_RULES_ALL             = false,  -- 2.2.1: other shell sites at 128 * sight
@@ -10010,10 +12378,49 @@ M.PRESETS.mast = {
   PT2_FINISH_CAPTURE_LOCK           = false,
   DEFEND_ALARM_CLOSE_INTERRUPT      = false,
   DEFEND_ALARM_CLOSE_TOTAL_MULT     = 1.0,
+  DEFEND_ALARM_CLOSE_BY_STATE       = false,  -- 2.2.1: too_close at MIN_DIST whatever the goal
+  DEFEND_ALARM_ARRIVE_HOLD_TICKS    = 0,      -- 2.2.1 had no arrive hold
+  DEFEND_ALARM_MIN_HOLD             = 0,      -- 2.2.1: the alarm went off the tick a condition failed
+  DEFEND_ALARM_THREAT_TILES         = 0,      -- 2026-12-10: 2.2.1 had no threat hold on an arrived alarm
+  DEFEND_STAY_SPOT                  = false,  -- 2026-12-10: 2.2.1 drove to the pill square
   DEFEND_ALARM_HEAT                 = false,
+  DEFEND_ALARM_MIN_DIST             = 9,      -- 2.2.1 dropped the alarm inside 9 tiles
   DEFEND_ALARM_LGM                  = false,  -- 2.2.1: only a hostile tank raises the alarm
   GET_PILL_BLOCKERS                 = false,  -- 2.2.1 fetched no pill for a take (experiment)
+  GPB_RANGE_TANK_OR_TARGET          = false,  -- 2.2.1 fetched no pill for a take
+  GPB_SOLO_BLITZ                    = false,  -- 2.2.1 fetched no pill for a take
+  GPB_TEAM_CAP                      = false,  -- 2.2.1 had no blocker cap; held pills counted as utility
+  GPB_REFUEL_FIRST                  = false,  -- 2.2.1 fetched no pill for a take
+  GPB_TWO_WITH_REFUEL               = false,  -- 2.2.1 fetched no pill for a take
+  REPOS_NO_INTERRUPT_REFUEL         = false,  -- 2.2.1: a reposition bid could end a refuel at any shell count
+  REPOS_DEAD_PILL_PICKUP            = false,  -- 2.2.1: 0 shells dropped a reposition; the dead pill stayed
+  REPOSITION_HANDOFF_ON_DEFEND      = false,  -- 2.2.1: a flat-LOCK reposition beat a defend alarm
+  PILL_WAR_REAL                     = false,  -- 2.2.1: any neutral pill near our pill made a pill war
+  PILL_WAR_BY_NEED                  = false,  -- 2.2.1: the war zone was the first pill pair in table order
+  PLACE_DEFENSE_NEED_RADIUS         = 8,      -- 2.2.1: sc2 counted friendly pills within 8 (STRATEGIC_PLACE_DEFENSE_RADIUS)
+  PILL_WAR_NEAR_TANK                = false,  -- 2.2.1: the war zone pick ignored the distance to our tank
+  PILL_WAR_SUPPORT_RADIUS           = 8,      -- 2.2.1: war zone support counted friendly pills within PILL_FIRE_RANGE 8
+  REPO_APPROVAL_SWITCH              = false,  -- 2.2.1: a held approval blocked the vote for a newly won bid
+  REPOSITION_DOUBLE                 = false,  -- 2.2.1 moved one pill per vote
   LONG_BUILD_TERMS                  = false,  -- 2.2.1 had no enm/fcov/sea placement terms
+  PLACE_SUPPORT_TERMS               = false,  -- 2.2.1 had no dead-cover/forest-pocket placement terms
+  PLACE_DEEP_SEA_PENALTY            = false,  -- 2.2.1 had no deep-sea proximity placement term
+  PLACE_DEEP_SEA_REJECT             = false,  -- 2.2.1 never rejected a square for nearby deep sea
+  PLACE_ALARM_SUPPORT               = false,  -- 2.2.1 placement ignored a defend alarm
+  DEFEND_WD_COUNT_BY_TARGET         = false,  -- 2.2.1 well-defended matched defend/repair claims by mx/my only
+  DEFEND_ALARM_UNCOVERED_NO_HYST    = false,  -- 2.2.1: an alarm nobody answered still paid switch + commitment
+  DEFEND_ALARM_V2                   = false,  -- 2.2.1: alarm needed a tank within 11 + a hit / build trigger
+  PLACE_STRATEGIC_V2                = false,  -- 2.2.1: placement scan had no weak-pill focus list
+  CAPTURE_BASE_COMMIT_AFTER_SHOT    = false,  -- 2.2.1: the capture bonus held for the whole drive to any base
+  KILL_ME_WAIT_STICKY               = false,  -- 2.2.1: a moved kill_me_wait tile paid switch + commitment + history
+  REFUEL_RECHARGED_FLOOR            = false,  -- 2.2.1: an on-pad refuel with armour not low could fall to ~4
+  STANDOFF_DRIVE_PILLS              = false,  -- 2.2.1: a pill on the setup-to-standoff drive line did not block it
+  CHARGE_BLOCKED_REPLAN             = false,  -- 2.2.1: a charge stuck on a blocker waited for STUCK_FLEE
+  PLACE_COVERAGE_DRIVE_CLOSER       = false,  -- 2.2.1 sent the builder up to 15 tiles to a covered spot
+  WSIM_PLACE_SEND_POINT             = false,  -- 2026-12-10: 2.2.1's place wsim drove onto the drop square
+  ALARM_SUPPORT_PLACE               = false,  -- 2026-12-10: 2.2.1 had no alarm support placement
+  ATTACK_TANK_CLOSE_ANY_SHELLS      = false,  -- 2.2.1 rejected attack_tank below 10 shells at any range
+  COMMIT_RELEASE_ON_DONE            = false,  -- 2.2.1 kept the full commitment on a stocked refuel
   TAKE_COVER_HAUL_SETUP_NO_HYST     = false,
   TAKE_COVER_CALM_LEVELS            = false,  -- 2.2.1 calm gate: far ring in full, need 8, no carry/builder/shell levels
   QUICK_REPAIR_ON_TAKE             = false,
@@ -10023,6 +12430,7 @@ M.PRESETS.mast = {
   REPAIR_LOW_DMG_MULT_MAX           = 1.0,
   REPAIR_STANDOFF_ENABLED           = false,
   REPLAN_OFFSET_MODE                = "random",
+  SHOOT_PILL_ABORT_FIX              = false,  -- 2026-12-06 bug fix, 2.2.1 counted the old way
   SHOT_PATH_SKIP_DEAD_PILLS         = false,
   SPIKE_PEN_SKIP_MAX_SHOTS          = 0,
   SPIKE_REPAIR_PRIORITY             = false,
@@ -10035,21 +12443,67 @@ M.PRESETS.mast = {
   HAUL_ONE_PILL_BRAVE               = false,  -- 2.2.1: 1 pill aboard hauled on any pill stamp
   HAUL_SHELL_SPLIT                  = false,  -- 2.2.1 had one haul shell rule, 1 pill + builder in tank = level 0
   HAUL_SPLIT_AIM_HOLD_EARLIER       = false,  -- 2.2.1: a take in aim was always past the point of no return
+  HAUL_AVOID_COVER                  = false,  -- 2.2.1: hauling with no builder took any goal; flee to the cheapest base
+  HAUL_FLEE_REFUEL_STICKY           = false,  -- 2.2.1: the haul flee did not keep the refuel base
+  REPAIR_SPLIT_TOPUP_MIN_ALWAYS     = false,  -- 2.2.1: the repair split handed small topups to a pool with no row
+  REFUEL_BASE_STICK_MARGIN          = 0,      -- 2.2.1: the refuel base choice kept no current base; the cheapest won
+  REPOSITION_REQUIRE_BACK_SURPLUS   = false,  -- 2.2.1: any back pill could be the reposition pick with no back surplus
+  REPOSITION_UNIQUE_COVER           = false,  -- 2.2.1: reposition base guard counted every covered base; N/S/E/W only
+  REPOSITION_FRONT_ISOLATED         = false,  -- 2.2.1: no front pill could be the reposition pick
+  HAUL_LOW_TREES_NO_ENGAGE          = false,  -- 2.2.1: carry with < 4 trees could engage a close tank
+  HAUL_FLEE_HOLD_TICKS              = 0,      -- 2.2.1: the haul flee was injected only while its trigger held
+  KILL_LGM_STUCK                    = false,  -- 2.2.1: kill_lgm had no stuck drop
+  HAUL_STUCK_UNDER_FIRE             = false,  -- 2.2.1: still + shot with pills aboard did not haul
+  KILL_LGM_LOS_BASES                = false,  -- 2.2.1: kill_lgm's LOS test ignored bases
+  BUILDER_ENEMY_TANK_KEEPOUT        = false,  -- 2.2.1 sent the builder with an enemy tank by his target
+  BUILDER_TRIP_LIMIT                = false,  -- 2026-12-07 Andrew: 2.2.1 had no trip limit near an enemy tank
+  BUILDER_TRIP_ALL_ENEMIES          = false,  -- 2026-12-08 Andrew: the trip limit used only the enemy nearest the walk
+  BUILDER_TRIP_RACE                 = false,  -- 2026-12-10 Andrew: 2.2.1 had no enemy race for a builder trip
+  BUILDER_TRIP_RACE_FAST            = false,  -- 2026-12-10 Andrew: 2.2.1 had no enemy race for a builder trip
+  BUILDER_TRIP_RACE_REACH           = false,  -- 2026-12-10 Andrew: 2.2.1 had no enemy race for a builder trip
+  BUILDER_DEAD_REBUILD_NO_BASE_RESERVE = false,  -- 2.2.1: the base tree reserve blocked a dead-pill rebuild
+  BUILDER_PILL_REPAIR_NO_TREE_RESERVE = false,  -- 2.2.1: the tree reserve could refuse a pill repair
   PT2_AIM_COOL_BY_BLOCKERS          = false,  -- 2.2.1: blockers never cut the anger cool-down wait
   SHIELD_SLOT_FIXES                 = false,  -- 2.2.1: a base square could be a shield slot
+  BASE_SHIELD_REFUEL_KIND_FIX       = false,  -- 2.2.1 never built the proactive base shield wall
+  BASE_SHIELD_ANY_GOAL              = false,  -- 2.2.1: no base shield for flee_to_base or another base's refuel
+  BASE_SHIELD_CLOSE_PILL            = false,  -- 2.2.1: no base shield against a pill closer than 3, or firing from 3
+  BASE_SHIELD_CLOSE_PARK            = false,  -- 2.2.1: no part-cover wall and park point for a close pill
+  BASE_SHIELD_SUSTAIN               = false,  -- 2.2.1: no half-wall repair and no tree harvest for the base shield
+  BASE_SHIELD_V2_PLAN               = false,  -- 2026-12-06: 2.2.1 had no park-first one-wall plan
+  BASE_SHIELD_V2_SCHED              = false,  -- 2026-12-06: 2.2.1 had no builder shell-gap schedule
+  BASE_SHIELD_V2_STAY               = false,  -- 2026-12-06: 2.2.1 had no stay/leave verdict or hold fire
+  BASE_SHIELD_PILL_AT_PAD           = false,  -- 2026-12-10: 2.2.1 read the shield pill from the tank-range list
+  BASE_SHIELD_NOFOREST_REJECT_TICKS = 0,      -- 2026-12-10: 2.2.1 had no refuel block after a no_forest give-up
+  WSIM_PILL_COOLDOWN_STEP           = false,  -- 2026-12-06: 2.2.1 world sim doubled the pill interval on cooldown
   AIM_FLOAT_ANGLE                   = false,  -- 2.2.1 aimed with the floored info.direction
-  PANIC_BUILD_SPARE_PILL            = false,  -- 2.2.1 kept a carried pill with no job in the tank
   PLACE_FRONT_FALLBACK              = false,  -- 2.2.1 kept carrying when the scan found no spot
   PLACE_SCAN_PILL_LINE              = false,  -- 2.2.1 scanned the tank square only
   STANDOFF_NO_WATER                 = false,  -- 2.2.1: standoffs could sit on boat / river / deep sea
   LGM_TRIP_REAL_START               = false,  -- 2.2.1: lgm_trip walked only from the centre of the tank's square
+  PLACE_UNREACH_DRIVE_UP            = false,  -- 2.2.1 gave up an unreachable covered drop spot at once
+  PLACE_LINE_CENTRE_OUT_OF_FIRE     = false,  -- 2.2.1 scanned no extra out-of-fire pill line square
+  PLACE_SC9_EUCLID_FIRE             = false,  -- 2.2.1: sc9 "in danger" = Manhattan <= 7 to the nearest pill
+  STRATEGIC_PLACE_DURING_ATTACK_PILL = false, -- 2.2.1: no strategic build on attack_pill / in a blitz window
   TREPAIR_REACH_CHECK               = false,  -- 2.2.1: the terrain-repair dispatch never re-checked builder reach
   REFUEL_PADHIT_REJECT              = false,  -- 2.2.1: a refuel base a live pill reaches only cost more
+  REFUEL_PAD_PARK                   = false,  -- 2.2.1: a pill reaching part of a refuel base counted against the whole base
+  REFUEL_BASE_USABLE_STOCK          = false,  -- 2.2.1: a base's raw stock counted, even armour it cannot give
+  PLACE_FALLBACK_SPACING            = false,  -- 2.2.1 had no fallback pick (PLACE_FRONT_FALLBACK); old pick had no pill spacing
   HYST_STICK_HOLDS                  = false,  -- 2.2.1: the wsim re-sort could undo a hysteresis stick
   LGM_SHELL_HULL_TRACK              = false,  -- 2.2.1: the certain-death hull test held our tank still
+  BUILDER_CERTAIN_DEATH_ENGINE_WALK = false,  -- 2.2.1: the certain-death walk was the walk sim's, out and back
+  BLAST_TERRAIN_SQUARE_HIT          = false,  -- 2.2.1: certain-death shells flew through forest and boats
+  LGM_PACE_WITH_PILLS               = false,  -- 2.2.1: no builder pacing while farming or capturing, pills or not
+  LGM_PACE_ONLY_CHASING             = false,  -- 2.2.1: paced for the whole builder errand, not only his chase back
+  CAPTURE_FULL_SPEED                = false,  -- 2.2.1: captures followed the pacing rule above
+  CAPTURE_PICKUP_FIRST              = false,  -- 2.2.1: no far-capture pacing rule (captures followed the rule above)
+  INF_BASES_MAX_LIVE_PILLS          = 999,    -- 2.2.1: bases always stamped influence
   PP_DEFAULT_FRONT                  = 0.45,   -- 2.2.1 portfolio 20/45/20/15
   PP_DEFAULT_AGGRO                  = 0.20,
   PP_DEFAULT_UTIL                   = 0.15,   -- 2.2.1 held a 15% utility reserve in tanks
+  PP_UTIL_PER_PILLS                 = 0,      -- 2.2.1 kept the share rule (no ceil(total / 8) utility target)
+  UTIL_RESERVE_TEAM_VIEW            = false,  -- 2.2.1 counted team utility per bot, alone
 }
 
 -- ── SIDE SETTINGS (2026-09-29, Andrew; Virus) ─────────────────────────

@@ -204,6 +204,10 @@ do
   local G = require("goals")
   local save_dir = C.CAPTURE_ROUTE_DIRECT
   C.CAPTURE_ROUTE_DIRECT = true
+  -- The range gate is what drops the verdict here; CAPTURE_ROUTE_LONG_PRICE
+  -- would probe the far pill instead (test_capture_route_long.lua).
+  local save_long = C.CAPTURE_ROUTE_LONG_PRICE
+  C.CAPTURE_ROUTE_LONG_PRICE = false
   local pill = { mx = 140, my = 100 }
   local key = pill.my * 256 + pill.mx
   local function probe(st)
@@ -222,6 +226,7 @@ do
   local st4 = { _capacity_tier = 5, _capacity = L[5] }
   check("tier 5, no override: probe stops (the old rule)", probe(st4) == true)
   C.CAPTURE_ROUTE_DIRECT = save_dir
+  C.CAPTURE_ROUTE_LONG_PRICE = save_long
 
   -- ── 4. "" = off ──────────────────────────────────────────────────────
   C.BENCH_ROW_OVERRIDE = ""

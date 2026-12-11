@@ -69,6 +69,19 @@ function M.draw(viz, world, state, info)
     end
   end
 
+  -- C.PLACE_ALLY_PENDING_AS_PILL: the ally pending pills the last strategic
+  -- scan counted as built (place_pending.last: the scan's own list, with the
+  -- role it gave each). They count here as they did in the scan; the ratio
+  -- line marks them "(+N pending)". Knob off or no recent scan: nil.
+  local pend = require("place_pending").last(state, 50)
+  local pend_n = { back = 0, front = 0, aggro = 0 }
+  if pend then
+    for _, e in ipairs(pend) do
+      if counts[e.cat] ~= nil then counts[e.cat] = counts[e.cat] + 1 end
+      if pend_n[e.cat] ~= nil then pend_n[e.cat] = pend_n[e.cat] + 1 end
+    end
+  end
+
   -- Targets over the full pool (back/front/aggro/util incl. carried).
   local placed_total = counts.back + counts.front + counts.aggro
   local targets = PP.targets(placed_total + counts.utility)
@@ -91,9 +104,12 @@ function M.draw(viz, world, state, info)
 
   -- Ratio line: have/target per category; missing (deficit) shown as (-N).
   do
-    local bd = (need.back  > 0) and string.format("(-%d)", need.back)  or ""
-    local fd = (need.front > 0) and string.format("(-%d)", need.front) or ""
-    local ad = (need.aggro > 0) and string.format("(-%d)", need.aggro) or ""
+    local function pd(cat)
+      return pend_n[cat] > 0 and string.format(" (+%d pending)", pend_n[cat]) or ""
+    end
+    local bd = ((need.back  > 0) and string.format("(-%d)", need.back)  or "") .. pd("back")
+    local fd = ((need.front > 0) and string.format("(-%d)", need.front) or "") .. pd("front")
+    local ad = ((need.aggro > 0) and string.format("(-%d)", need.aggro) or "") .. pd("aggro")
     y = y + dy
   end
 
@@ -101,6 +117,19 @@ function M.draw(viz, world, state, info)
     local c = COLORS[r.key] or { 200, 200, 200 }
     local deep = (r.key == "aggro" and r.inf and r.inf < AGGRO_OVEREXTENDED_INF) and " !deep" or ""
     y = y + dy
+  end
+
+  -- Pending rows, and on the map a hollow square in the role colour with
+  -- "pN" (the ally whose builder or goal claims the tile).
+  if pend then
+    for _, e in ipairs(pend) do
+      local c = COLORS[e.cat] or { 200, 200, 200 }
+      y = y + dy
+      if viz.rect then
+      end
+      if viz.text then
+      end
+    end
   end
 
   -- "Building" intent: when the followed bot holds a pill and has chosen a

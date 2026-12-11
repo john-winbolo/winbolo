@@ -182,6 +182,17 @@ local function repair_threatened(state, info)
   return false
 end
 
+-- True when (mx, my) is a wall square of the live base-shield plan
+-- (state._bss.walls, builder.lua base_shield_sustain).
+local function bss_wall_square(state, mx, my)
+  local S = state._bss
+  if not (S and S.walls) then return false end
+  for _, w in ipairs(S.walls) do
+    if w.mx == mx and w.my == my then return true end
+  end
+  return false
+end
+
 -- Nearest repairable tile within TREPAIR_RADIUS, or nil.
 local function find_repair_target(state, world, info)
   local now = state.tick or 0
@@ -233,6 +244,10 @@ local function find_repair_target(state, world, info)
           elseif cd and cd[k] and cd[k] > now then rej = "cooldown"
           elseif not ok then rej = "open water"
           elseif mx2 == tmx and my2 == tmy then rej = "under tank"
+          -- C.BASE_SHIELD_V2_SCHED: a base-shield wall square is the
+          -- loop's. The builder builds the wall on the rubble or crater
+          -- itself; a road there first is a wasted trip.
+          elseif C.BASE_SHIELD_V2_SCHED and bss_wall_square(state, mx2, my2) then rej = "shield wall square"
           -- Dynamic reserve (lazy require; builder never requires demine, so
           -- no cycle): terrain repair is a luxury road too — don't pave with
           -- trees an imminent pill place/repair needs.
@@ -278,6 +293,8 @@ end
 -- kill_mine back to the saved goal, or — when a shootable mine / repairable
 -- tile exists over an interruptible goal — pushes a kill_mine goal (mines
 -- first) or starts a parallel repair job.
+M._find_repair_target = find_repair_target   -- tests
+
 function M.update(state, world, info)
   local now = state.tick or 0
   local g = state.goal

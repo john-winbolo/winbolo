@@ -165,6 +165,15 @@ local function get_formula_inner(e)
   -- Bot-command ORDER reject row. While this bot holds a chat order every
   -- other STRATEGIC candidate stays in its pool but is priced out, so the
   -- panel still shows what it would have cost and who took the decision away.
+  -- C.HAUL_AVOID_COVER (haul_avoid.lua cache_pass): pills aboard, no builder.
+  if e._reject == "haul_avoid_cover" then
+    return reject_with_breakdown(e,
+      string.format("REJECT haul_avoid_cover @(%d,%d)", e._mx or 0, e._my or 0),
+      string.format("reject:haul_avoid_cover — pills aboard and no builder (HAUL_AVOID_COVER %s): %s."
+        .. " The target or a route square is in hostile/neutral pill fire (<= PILL_FIRE_RANGE{%d}, clear line)"
+        .. " or on enemy ground (influence < 0)",
+        tostring(C.HAUL_AVOID_COVER), tostring(e._haul_why), C.PILL_FIRE_RANGE or 8))
+  end
   if e._reject == "order" then
     return reject_with_breakdown(e, "REJECT order",
       string.format("reject:order — %s's order %s #%s, %d s left",
@@ -217,6 +226,24 @@ local function get_formula_inner(e)
       string.format("reject:armour_too_low — arm=%d (need >= %d) vs pillHP=%d (>= %d)",
         e._armour_at_reject or 0, C.ATTACK_PILL_UNSAFE_ARMOUR_FLOOR,
         e._pillhp_at_reject or 0, C.ATTACK_PILL_UNSAFE_HP_THRESHOLD))
+  end
+  if e._reject == "pt2_low_armour_cover" then
+    -- PT2_LOW_ARMOUR_COVER (pt2_attack.low_arm_fail / low_arm_pool)
+    local r = e._lac or {}
+    local det
+    if r.why == "trees" then
+      det = string.format("walls need trees, had %d, gather failed", r.trees or 0)
+    elseif r.need then
+      det = string.format("best point have=%s need=%s kills=%s", tostring(r.have), tostring(r.need), tostring(r.kills))
+    else
+      det = "no point"
+    end
+    return reject_with_breakdown(e,
+      string.format("REJECT pt2_low_armour_cover @(%d,%d)", e._mx or 0, e._my or 0),
+      string.format("reject:pt2_low_armour_cover — arm=%d (<= %d) vs pillHP=%d (>= %d): no take plan reaches %d blocker shots per pill (%s, at t=%d arm=%d); held until armour rises or the pill changes",
+        e._armour_at_reject or 0, C.PT2_LOW_ARMOUR_COVER_ARM or 20,
+        r.hp or 0, C.ATTACK_PILL_UNSAFE_HP_THRESHOLD,
+        C.PT2_LOW_ARMOUR_COVER_SHOTS or 15, det, r.tick or 0, r.arm or 0))
   end
   if e._reject == "carry_armour_too_low" then
     return reject_with_breakdown(e,
@@ -289,7 +316,26 @@ local function get_formula_inner(e)
                               tostring(e._pad_pill), e._pad_dist or 0, _pad_thresh))
         or string.format(" padhit{#%s reaches: %.1f <= %.2f}",
                          tostring(e._pad_pill), e._pad_dist or 0, _pad_thresh))
-      if e._pad_safe then
+      if e._park_safe then
+        -- C.REFUEL_PAD_PARK (goals.lua refuel_pad_park_pass): the pills that
+        -- reach this tile reach only part of it, and the tank parks out of
+        -- their range, so the pad is priced as one no pill reaches.
+        _pad_token = string.format(" parksafe{park (%.2f,%.2f) margin %.2f}",
+                                   e._park_tx or 0, e._park_ty or 0, e._park_margin or 0)
+        _d_danger = _d_danger .. string.format(
+          " -- PARK SAFE: every pill that reaches this base tile reaches only "
+          .. "part of it (tile-centre distance between %.0f[PILL_FIRE_RANGE] -/+ "
+          .. "%.4f[REFUEL_PAD_TANK_OFFSET]), and the park point (%.2f,%.2f), "
+          .. "%.2f[REFUEL_PARK_EDGE_MARGIN] tiles or more inside the tile edges, "
+          .. "is %.2f tiles past fire range of the nearest of them (> "
+          .. "%.2f[REFUEL_PARK_MARGIN]). The tank parks there, so the whole PILL "
+          .. "layer (%.1f) was REMOVED from threat.at() and danger_val is the "
+          .. "TANK-layer remainder %.1f (REFUEL_PAD_PARK).",
+          C.PILL_FIRE_RANGE or 8, C.REFUEL_PAD_TANK_OFFSET or 0.7071,
+          e._park_tx or 0, e._park_ty or 0, C.REFUEL_PARK_EDGE_MARGIN or 0.15,
+          e._park_margin or 0, C.REFUEL_PARK_MARGIN or 0.15,
+          e._pad_removed or 0, e._dv or 0)
+      elseif e._pad_safe then
         _d_danger = _d_danger .. string.format(
           " -- PAD SAFE: %s, so the whole PILL layer (%.1f) was REMOVED from "
           .. "threat.at() and danger_val is the TANK-layer remainder %.1f. "
@@ -312,6 +358,15 @@ local function get_formula_inner(e)
           .. "(no fractional scaling -- we do not pick where on the tile we stop).",
           tostring(e._pad_pill), e._pad_dist or 0,
           C.PILL_FIRE_RANGE or 8, C.REFUEL_PAD_TANK_OFFSET or 0.7071, _pad_thresh)
+        -- C.REFUEL_PAD_PARK looked for a safe park point and found none.
+        if e._park_cls == "full" then
+          _d_danger = _d_danger .. " REFUEL_PAD_PARK: a pill covers the whole tile, no park point."
+        elseif e._park_cls == "partial" then
+          _d_danger = _d_danger .. string.format(
+            " REFUEL_PAD_PARK: no park point on the tile is more than "
+            .. "%.2f[REFUEL_PARK_MARGIN] past fire range (best %.2f).",
+            C.REFUEL_PARK_MARGIN or 0.15, e._park_margin or 0)
+        end
       end
     end
     local _d_stale   = fmt_stale_detail(e._age, e._stale)
@@ -561,6 +616,13 @@ local function get_formula_inner(e)
       and string.format("recent abort due to enemy LGM near pill — %.2fx multiplier, %dt (~%.1fs) remaining",
             e._danger_mult, e._danger_left or 0, (e._danger_left or 0) / 50.0)
       or "no recent LGM-near-pill abort on this target"
+    -- C.BLITZ_UNSAFE_PENALTY: whole-cost multiplier after an unsafe blitz reject.
+    if e._unsafe_rej_mult then
+      _danger_term = _danger_term .. string.format(" * unsafe_rej{x%g %dt left}",
+        e._unsafe_rej_mult, e._unsafe_rej_left or 0)
+      _d_danger = _d_danger .. string.format("; unsafe_rej: we gave up a blitz on this pill as unsafe — x%g (BLITZ_UNSAFE_PENALTY_MULT) for %dt more (BLITZ_UNSAFE_PENALTY_TICKS=%d)",
+        e._unsafe_rej_mult, e._unsafe_rej_left or 0, C.BLITZ_UNSAFE_PENALTY_TICKS or 1000)
+    end
     local _atk_tank_term = e._atk_tank_pen and string.format(" + atk_tank{%d}", e._atk_tank_pen) or ""
     local _d_atk_tank = e._atk_tank_pen
       and string.format("a non-rejected enemy tank is present this eval → flat +%d on every attack_pill (prefer fighting the tank over chipping pills)", e._atk_tank_pen)
@@ -614,7 +676,18 @@ local function get_formula_inner(e)
     local db = e._dbl
     local _db_spot, _db_trav, _db_diff, _db_xf, _db_term = "", "", "", "", ""
     local _d_dbl = "no safe double take cached for this pill → x1.0"
-    if not db and e._dbl_block then
+    if not db and e._dbl_block and e._dbl_block.why == "cross_influence" then
+      -- PT2_DBL_NO_CROSS_INFLUENCE: a chain pill is in enemy influence with
+      -- none of our pills in fire range of it
+      _db_term = string.format(" x dbl{blocked: #%d across the front}", e._dbl_block.pid or -1)
+      _d_dbl = string.format("PT2_DBL_NO_CROSS_INFLUENCE=%s: chain pill #%d is in enemy influence (%.1f) with none of our pills within PILL_FIRE_RANGE=%d of it → no double take, x1.0",
+        tostring(C.PT2_DBL_NO_CROSS_INFLUENCE), e._dbl_block.pid or -1, e._dbl_block.inf or 0, C.PILL_FIRE_RANGE or 8)
+    elseif not db and e._dbl_block and e._dbl_block.why == "no_builder_build_needed" then
+      -- PT2_DBL_NEED_BUILDER: builder dead and the plan must build a blocker
+      _db_term = " x dbl{blocked: no builder, build needed}"
+      _d_dbl = string.format("PT2_DBL_NEED_BUILDER=%s: pill take v2 has a safe double take here, but it must build %d wall(s) and place %d pill(s) and our builder is dead → no discount, x1.0",
+        tostring(C.PT2_DBL_NEED_BUILDER), e._dbl_block.walls or 0, e._dbl_block.pills or 0)
+    elseif not db and e._dbl_block then
       -- PT2_CHAIN_CLAIM: a safe double take exists but an ally claims a chain pill
       _db_term = string.format(" x dbl{blocked: #%d claimed by p%d}", e._dbl_block.pid, e._dbl_block.by)
       _d_dbl = string.format("pill take v2 has a safe double take here, but chain pill #%d is claimed by ally p%d → no discount, x1.0",
@@ -1122,6 +1195,7 @@ local function get_formula(e)
   if e._reject == "ally_claimed"
      or e._reject == "order"
      or e._reject == "armour_too_low"
+     or e._reject == "pt2_low_armour_cover"
      or e._reject == "blitz_only"
      or e._reject == "ally_pill_take_priority" then
     return f
@@ -1364,11 +1438,13 @@ function M.bp_score_terms(row)
   local urg_name = (row.type == "farm") and "urg" or "topup_hp"
   return string.format(
     "bp_score{%s} = bp_base{%.0f} + %s{%.0f} + front{%.0f} = value{%.0f}"
-    .. " - trip_w{%.2f} x trip{%st} = tripcost{%.0f}"
+    .. " - trip_w{%.2f} x trip{%st}%s = tripcost{%.0f}"
     .. " - danger_w{%.2f} x bp_danger{%.0f} = dangercost{%.0f}%s%s%s",
     score_str, row.v_base or 0, urg_name, row.v_hp or 0, row.v_front or 0,
     row.value or 0,
-    C.BUILDER_POOL_TRIP_W or 0.5, tostring(row.trip or "-"), row.c_trip or 0,
+    C.BUILDER_POOL_TRIP_W or 0.5, tostring(row.trip or "-"),
+    -- C.BUILDER_FORWARD_BIAS (2026-12-07): x fwd{} on a farm row; absent off.
+    row.fwd and string.format(" x fwd{%.2f}", row.fwd) or "", row.c_trip or 0,
     C.BUILDER_POOL_DANGER_W or 1.5, row.danger or 0, row.c_danger or 0,
     goal_chips(row) .. spike_chips(row), force_chips(row), leg_chips(row))
 end
@@ -1512,13 +1588,18 @@ function M.bp_row_formula(row)
     .. " 'all' = BUILDER_POOL_FARM_SECTORS is 1 (one row, nearest anywhere).",
     C.BUILDER_POOL_LEASH or 8) or nil
   local tail = string.format(
-    " %s trees need %d, have %d, reserved %d. leash %d, dist %s, front_dist %d.%s",
+    " %s trees need %d, have %d, reserved %d%s. leash %d, dist %s, front_dist %d.%s",
     row.forced
       and "FORCED (PING_DEFEND_REPAIR): MIN_SCORE, leash, tree reserve,"
           .. " reserve_eta and mode_owned are waived; the safety gates still apply."
       or string.format("Fires only if score >= BUILDER_POOL_MIN_SCORE(%d) and no"
                        .. " gate rejects.", MIN),
     row.trees_need or 0, row.f_trees or 0, row.f_reserve or 0,
+    row.r_drop and (row.r_drop_all
+      and string.format(" (tree reserve %d dropped: pill repair,"
+                        .. " BUILDER_PILL_REPAIR_NO_TREE_RESERVE)", row.r_drop)
+      or string.format(" (base TREE_RESERVE %d dropped: dead pill,"
+                       .. " BUILDER_DEAD_REBUILD_NO_BASE_RESERVE)", row.r_drop)) or "",
     row.leash or C.BUILDER_POOL_LEASH or 8, row.dist and fmt_ld(row.dist) or "-1", fd,
     reject and (" REJECTED: " .. reject) or " ACCEPTED.")
   local segs
@@ -1578,8 +1659,9 @@ function M.bp_row_formula(row)
       trip_seg,
       out_seg, build_seg, back_seg, pred_seg, predsrc_seg,
       string.format("trip_w:BUILDER_POOL_TRIP_W(%.2f) = points per round-trip tick", tw),
-      string.format("tripcost:trip_w(%.2f) x trip(%s) = %.0f",
-        tw, tostring(trip or "-"), row.c_trip or 0),
+      string.format("tripcost:trip_w(%.2f) x trip(%s)%s = %.0f",
+        tw, tostring(trip or "-"),
+        row.fwd and string.format(" x fwd(%.2f)", row.fwd) or "", row.c_trip or 0),
       string.format("bp_danger:threat.at(%d,%d) = %.0f (hostile pills/tanks with the tile in range)",
         row.mx, row.my, dgr),
       string.format("danger_w:BUILDER_POOL_DANGER_W(%.2f) = points per danger unit", dw),
@@ -1673,6 +1755,17 @@ function M.bp_row_formula(row)
            .. " load and the engine spends only what the damage needs.")
   end
   if wedge_seg then segs[#segs + 1] = wedge_seg end
+  -- C.BUILDER_FORWARD_BIAS (2026-12-07): the farm row's fwd{} factor.
+  if row.fwd then
+    segs[#segs + 1] = string.format(
+      "fwd:angle between the tank's travel direction (%s) and tank->forest = %s;"
+      .. " <= 45 deg BUILDER_FORWARD_FARM_AHEAD(%.2f), 45-135 deg 1.00,"
+      .. " > 135 deg BUILDER_FORWARD_FARM_BEHIND(%.2f); no direction 1.00. = %.2f",
+      tostring(row.fwd_src or "none"),
+      row.fwd_deg and string.format("%.0f deg", row.fwd_deg) or "none",
+      C.BUILDER_FORWARD_FARM_AHEAD or 0.7, C.BUILDER_FORWARD_FARM_BEHIND or 1.5,
+      row.fwd)
+  end
   return short .. "||" .. table.concat(segs, "|")
 end
 
@@ -2194,6 +2287,23 @@ local function render_state(state, K)
         blitz = (pname == "attack_pill") and is_blitz_pill(r.id) or false,
       }
     end
+    -- A pool the last replan left out of the competition (refuel already at
+    -- target, blocked destination, blacklisted shape, cooldown) still keeps
+    -- its scored rows. Draw them rejected so a cheap row never looks like a
+    -- contender it never was. The full reason goes on the formula popup.
+    local excl = state._pool_excluded and state._pool_excluded[idx]
+    if excl then
+      local tag = excl:match("^refuel at target") and "refuel_at_target"
+                  or "not_competing"
+      for _, rr in ipairs(rows) do
+        if not rr.reject then
+          rr.reject = tag
+          local f = rr.formula or ""
+          rr.formula = f .. (f:find("||", 1, true) and "|" or " ||")
+                       .. "excluded:" .. excl
+        end
+      end
+    end
     -- Winner = the pool's ACTUAL selected candidate, not merely the raw-cheapest
     -- rolling row — otherwise a sibling that's raw-cheaper but loses on
     -- penalties / current-goal commitment takes the WINNERS slot and the real
@@ -2437,6 +2547,30 @@ local function render_state(state, K)
         detail_map[#detail_map + 1] = string.format(
           "abcommit:attack_base bonus in the commitment = %d (%s)", gc.ab_commit,
           gc.ab_commit > 0 and "a shell has gone at the base" or "held back: no shell at the base yet")
+      end
+      -- CAPTURE_BASE_COMMIT_AFTER_SHOT: the capture_base bonus inside the
+      -- commitment (0 = held back, we did not shoot this base down).
+      if gc and gc.cb_why then
+        local cbw = (gc.cb_why == "ab_goal") and "this goal was our attack_base on the base and a shell left the tank"
+          or (gc.cb_why == "shot") and "our last shot at this base on attack_base was less than ATTACK_BASE_COMMIT_TICKS ago"
+          or (gc.cb_why == "knob_off") and string.format("CAPTURE_BASE_COMMIT_AFTER_SHOT is %s: the bonus counts on the whole drive", tostring(C.CAPTURE_BASE_COMMIT_AFTER_SHOT))
+          or "held back: we did not shoot this base down, so the plain commitment only"
+        detail_map[#detail_map + 1] = string.format(
+          "cbcommit:capture_base bonus in the commitment = %d (%s)", gc.cb_commit or 0, cbw)
+      end
+      -- DEFEND_ALARM_UNCOVERED_NO_HYST: why this defend alarm row pays sw 0 + cmt 0.
+      if gc and gc.hyst == "none:alarm_uncovered" then
+        detail_map[#detail_map + 1] = string.format(
+          "hyst:none:alarm_uncovered -- DEFEND_ALARM_UNCOVERED_NO_HYST (%s). No ally answers this pill's alarm (no ally on defend_pill / repair_pill for it, no ally placing a pill round it), so the row pays switch(0) + commit(0) instead of switch %.0f + commit %.0f, and skips the GOAL_SWITCH_RATIO bar. Once defend_pill is the goal, other rows pay the normal switch + commitment to displace it.",
+          tostring(C.DEFEND_ALARM_UNCOVERED_NO_HYST), gc.uncov_sw_was or 0, gc.uncov_cmt_was or 0)
+      end
+      -- DEFEND_ALARM_V2: a LOW alarm pays half of them instead.
+      if gc and gc.hyst == "half:alarm_low_uncovered" then
+        local m = C.DEFEND_ALARM_V2_LOW_SWITCH_MULT or 0.5
+        detail_map[#detail_map + 1] = string.format(
+          "hyst:half:alarm_low_uncovered -- DEFEND_ALARM_V2 LOW alarm (no hit / build trigger), no ally answers it: the row pays (switch %.0f + commit %.0f) x %.2f = %.1f (DEFEND_ALARM_V2_LOW_SWITCH_MULT), and skips the GOAL_SWITCH_RATIO bar like the FULL uncovered row.",
+          gc.uncov_sw_was or 0, gc.uncov_cmt_was or 0, m,
+          ((gc.uncov_sw_was or 0) + (gc.uncov_cmt_was or 0)) * m)
       end
 
       -- LOADED, BUILDER-LESS surcharge. The LAST multiplier applied to the
@@ -2987,11 +3121,13 @@ M.C_NAMES = {
   "ALLY_CLAIMED_STEAL_FRAC_CAPTURE",
   "ANGER_ATTACK_THRESHOLD",
   "ANGER_COST_PER_TICK",
+  "APPROACH_AVOID_BLOCKED_TILE",
   "ARMOUR_CRITICAL",
   "ARMOUR_LOW",
   "ATTACK_BASE_EXTRA_COST",
   "ATTACK_BASE_FRIENDLY_COVER_FLOOR",
   "ATTACK_BASE_FRIENDLY_COVER_MULT",
+  "ATTACK_BASE_LANE_FRIENDLY_PILL",
   "ATTACK_BASE_THREAT_WEIGHT",
   "ATTACK_PILL_STANDOFF",
   "ATTACK_PILL_UNSAFE_ARMOUR_FLOOR",
@@ -3002,11 +3138,69 @@ M.C_NAMES = {
   "BASE_MARKUP_STALE",
   "BASE_PANEL_MAX",
   "BASE_SHELL_DAMAGE",
+  "BASE_SHIELD_ANY_GOAL",
+  "BASE_SHIELD_CLOSE_PARK",
+  "BASE_SHIELD_CLOSE_PILL",
+  "BASE_SHIELD_SUSTAIN",
+  "BASE_SHIELD_V2_PLAN",
+  "BASE_SHIELD_V2_SCHED",
+  "BASE_SHIELD_V2_STAY",
+  "BASE_SHIELD_PILL_AT_PAD",      -- 2026-12-10
+  "BASE_SHIELD_NOFOREST_REJECT_TICKS", -- 2026-12-10
   "BASE_STEAL_COST",
   "BASE_STEAL_MAX_ARMOUR",
   "BASE_STEAL_MIN_ARMOUR",
   "BASE_STEAL_OBS_STALE",
   "BASE_STEAL_RANGE",
+  "BLITZ_BLOCKER_PILL",            -- 2026-12-07 Andrew
+  "BLITZ_BLOCKER_TIMEOUT_TICKS",   -- 2026-12-07 Andrew
+  "BLITZ_BLOCKER_NO_DISPATCH_TICKS",  -- 2026-12-08 Andrew
+  "BLITZ_SOLDIER_SKIP_SOLO_BUILD",  -- 2026-12-08 Andrew
+  "BLITZ_COVER_ONLY_AT_STANDOFF",   -- 2026-12-08 Andrew
+  "BLITZ_BLOCKER_SPOT_NO_MOVE",     -- 2026-12-08 Andrew
+  "BLITZ_BLOCKER_READY_UNSEEN_CMDR",  -- 2026-12-08
+  "BLITZ_BLOCKER_QUICK_REPAIR",  -- 2026-12-08
+  "BLITZ_SPOT_WAIT_FOR_SCAN",      -- 2026-12-08 Andrew
+  "BLITZ_SPOT_PENDING_MAX_TICKS",  -- 2026-12-08 Andrew
+  "BLITZ_SPOT_SCAN_REPOSITION",    -- 2026-12-08 Andrew
+  "HUMAN_DECOY_REPICK_SELF_GATE",  -- 2026-12-08 Andrew
+  "HUMAN_DECOY_REPICK_SELF_RANGE", -- 2026-12-08 Andrew
+  "HUMAN_DECOY_MIN_TILES",        -- 2026-12-08 Andrew
+  "SQUAD_BLITZ_CLASH_TILES",      -- 2026-12-08 Andrew
+  "BLITZ_REJECT_NO_SAFE_SPOT",     -- 2026-12-08 Andrew
+  "BLITZ_REJECT_ENEMY_TANK_RANGE", -- 2026-12-08 Andrew
+  "BLITZ_SPOT_RECHECK",            -- 2026-12-08 Andrew
+  "BLITZ_SPOT_RECHECK_TICKS",      -- 2026-12-08 proposed
+  "BLITZ_SOLDIER_SPOT_SAFETY",     -- 2026-12-08 Andrew
+  "BLITZ_STANDOFF_SAFETY_LOS",     -- 2026-12-08 Andrew
+  "BLITZ_UNSAFE_PENALTY",          -- 2026-12-08 Andrew
+  "BLITZ_UNSAFE_PENALTY_MULT",     -- 2026-12-08 Andrew
+  "BLITZ_UNSAFE_PENALTY_TICKS",    -- 2026-12-08 Andrew
+  "QUICK_REPAIR_OWN_SHELL_EXACT",  -- 2026-12-08
+  "PILL_DANGER_LIVE_TERRAIN",  -- 2026-12-08
+  "CHARGE_SHOT_PILL_STOP",  -- 2026-12-08
+  "QUICK_REPAIR_LIVE_ENTRY",  -- 2026-12-08
+  "QUICK_REPAIR_SHELL_TILE_EXIT",  -- 2026-12-08
+  "TAKE_COVER_NEED_SAFER_PICK",  -- 2026-12-09
+  "TAKE_COVER_PATH_DANGER",      -- 2026-12-09
+  "TAKE_COVER_PATH_DANGER_W",    -- 2026-12-09 Andrew
+  "TAKE_COVER_OUT_OF_RANGE",     -- 2026-12-09
+  "TAKE_COVER_LETHAL_PATH",      -- 2026-12-10
+  "TAKE_COVER_PRETEND_HAUL_MARGIN", -- 2026-12-10
+  "REPAIR_DEAD_COST_EUCLID",       -- 2026-12-08 Andrew
+  "PT2_STANDOFF_FIRST_BLOCKER",     -- 2026-12-08 Andrew
+  "BLITZ_COMMANDER_JOIN_BLOCKER",   -- 2026-12-08 Andrew
+  "BLITZ_CANCEL_CLEARS_ACCEPT",     -- 2026-12-08 Andrew
+  "PT2_TIE_TANK_ANGLE",             -- 2026-12-08 Andrew
+  "BUILDER_DEAD_REBUILD_NO_BASE_RESERVE",
+  "BUILDER_PILL_REPAIR_NO_TREE_RESERVE",  -- 2026-12-08 Andrew
+  "BUILDER_ENEMY_BOT_KEEPOUT_TILES",
+  "BUILDER_ENEMY_HUMAN_KEEPOUT_TILES",
+  "BUILDER_ENEMY_TANK_KEEPOUT",
+  "BUILDER_FORWARD_BIAS",
+  "BUILDER_FORWARD_FARM_AHEAD",
+  "BUILDER_FORWARD_FARM_BEHIND",
+  "BUILDER_FORWARD_PATH_TILES",
   "BUILDER_POOL_DANGER_W",
   "BUILDER_POOL_FARM_LOW_TREES",
   "BUILDER_POOL_FARM_URGENCY",
@@ -3021,8 +3215,32 @@ M.C_NAMES = {
   "BUILDER_POOL_REPAIR_TRIP_W",
   "BUILDER_POOL_RETURN_PREDICT",
   "BUILDER_POOL_RETURN_PREDICT_MAX_TICKS",
+  "BUILDER_POOL_RETURN_PREDICT_LIVE_ROUTE",  -- 2026-12-08 Andrew
+  "BUILDER_POOL_RETURN_PREDICT_CHASE",       -- 2026-12-08 Andrew
   "BUILDER_POOL_TOPUP_PER_HP",
   "BUILDER_POOL_TRIP_W",
+  "BUILDER_TRIP_ALL_ENEMIES",
+  "BUILDER_TRIP_COVER_DEG",
+  "BUILDER_TRIP_COVER_MAX",
+  "BUILDER_TRIP_COVER_TILES",
+  "BUILDER_TRIP_FREE_TILES",
+  "BUILDER_TRIP_GUN_TILES",
+  "BUILDER_TRIP_LIMIT",
+  "BUILDER_TRIP_MIN_TILES",
+  "BUILDER_TRIP_OFFSET",
+  "BUILDER_TRIP_PUSH_MAX",             -- 2026-12-10 Andrew
+  "BUILDER_TRIP_PUSH_NEAR_TILES",      -- 2026-12-10 Andrew
+  "BUILDER_TRIP_PUSH_PER_SHELL",       -- 2026-12-10 Andrew
+  "BUILDER_TRIP_RACE",                 -- 2026-12-10 Andrew
+  "BUILDER_TRIP_RACE_CACHE_TICKS",     -- 2026-12-10 Andrew
+  "BUILDER_TRIP_RACE_ENEMY_GRID",      -- 2026-12-10 Andrew
+  "BUILDER_TRIP_RACE_FAST",            -- 2026-12-10 Andrew
+  "BUILDER_TRIP_RACE_MAX_DANGER",      -- 2026-12-10 Andrew
+  "BUILDER_TRIP_RACE_REACH",           -- 2026-12-10 Andrew
+  "BUILDER_TRIP_RACE_SAMPLE_TICKS",    -- 2026-12-10 Andrew
+  "BUILDER_TRIP_REPAIR_BONUS_TILES",   -- 2026-12-08 Andrew
+  "BUILDER_TRIP_SLOPE",
+  "CAPTURE_BASE_COMMIT_AFTER_SHOT",
   "CAPTURE_BASE_EXTRA_COST",
   "CAPTURE_CLUSTER_DIVISOR_MAX",
   "CAPTURE_CLUSTER_GUARD_MAX",
@@ -3039,16 +3257,68 @@ M.C_NAMES = {
   "CAPTURE_PILL_DANGER_SCALE",
   "CAPTURE_PILL_DIST_SCALE",
   "CAPTURE_ROUTE_MAX_TILES",
+  "CAPTURE_ROUTE_LONG_PRICE",       -- 2026-12-10
   "CAUTIOUS_MODE_MULT",
+  "COMMIT_RELEASE_ON_DONE",
   "CONTESTED_BASE_PENALTY",
   "CONTESTED_BASE_RANGE",
+  "DEFEND_ALARM_ARRIVE_HOLD_TICKS",
+  "DEFEND_ALARM_MIN_HOLD",
+  "DEFEND_ALARM_THREAT_TILES",    -- 2026-12-10
+  "DEFEND_STAY_SPOT",             -- 2026-12-10
+  "DEFEND_ALARM_CLOSE_BY_STATE",
+  "DEFEND_ALARM_CLOSE_INTERRUPT",
+  "DEFEND_STAY_ROAM_RADIUS",      -- 2026-12-10
+  "DEFEND_ALARM_V2_LOW_SWITCH_MULT",
+  "DEFEND_ALARM_UNCOVERED_NO_HYST",
+  "DEFEND_ALARM_V2",
+  "DEFEND_WD_COUNT_BY_TARGET",
   "FOCUS_OTHER_COST_MULT",
   "GOAL_REPLAN_INTERVAL",
   "GOAL_SWITCH_RATIO",
+  "HAUL_AVOID_COVER",
+  "HAUL_FLEE_HOLD_TICKS",
+  "HAUL_FLEE_REFUEL_STICKY",
+  "HAUL_LOW_TREES_NO_ENGAGE",
+  "HAUL_STUCK_UNDER_FIRE",
   "IMMINENT_CAPTURE_FLOOR",
+  "INFO_EXTRA_KEEP_HANDSHAKE",     -- 2026-12-08 Andrew
+  "KILL_LGM_LOS_BASES",
+  "KILL_LGM_STUCK",
+  "KILL_LGM_STUCK_BLOCK_TICKS",
+  "KILL_LGM_STUCK_TICKS",
   "KILL_ME_SHELL_MARGIN",
+  "KILL_ME_WAIT_STICKY",
+  "REFUEL_RECHARGED_FLOOR",
+  "STANDOFF_DRIVE_PILLS",
+  "CHARGE_BLOCKED_REPLAN",
+  "PLACE_COVERAGE_DRIVE_CLOSER",
+  "WSIM_PLACE_SEND_POINT",         -- 2026-12-10
+  "ALARM_SUPPORT_PLACE",           -- 2026-12-10
+  "BLAST_TERRAIN_SQUARE_HIT",
+  "LGM_PACE_WITH_PILLS",
+  "LGM_PACE_ONLY_CHASING",
+  "LGM_PACE_CHASE_MARGIN_WU",   -- 2026-12-08 Andrew
+  "CAPTURE_FULL_SPEED",
+  "CAPTURE_PICKUP_FIRST",
+  "CAPTURE_PICKUP_TILES",
+  "INF_BASES_MAX_LIVE_PILLS",
+  "ATTACK_TANK_CLOSE_ANY_SHELLS",
+  "LGM_AIM_LEAD_AT_LAUNCH_SL",
+  "LGM_AIM_TERRAIN_SPEED",
+  "LGM_AIM_TERRAIN_SPEED_MIN_FRAC",  -- 2026-12-07
+  "LGM_FIRE_RETURN_HOLD",
+  "LGM_FIRE_RETURN_HOLD_WU",
+  "LGM_FIRE_RETURN_HOLD_MAX_TICKS",
+  "LGM_OWNER_BY_IDNUM",
+  "LGM_AIM_RETURN_PURSUIT",
+  "LGM_PURSUIT_ENTER_MOVING_TICKS",
+  "LGM_AIM_PURSUIT_TURN_BLEND",
+  "LGM_AIM_PURSUIT_TURN_BRADS",
+  "LGM_AIM_PURSUIT_TURN_WEIGHT",
   "LGM_BUILD_TIME",
   "LGM_DEAD",
+  "LGM_FROZEN_FETCH",
   "LGM_INTANK",
   "LGM_MOVING",
   "MAP_SPEED",
@@ -3060,8 +3330,30 @@ M.C_NAMES = {
   "PILL_RANGE_MAP",
   "PILL_SUICIDER_DEFEND_MULT",
   "PILL_SUICIDER_OTHER_MULT",
+  "PILL_WAR_BY_NEED",
+  "PILL_WAR_NEAR_TANK",
+  "PILL_WAR_SUPPORT_RADIUS",
   "PING_DEFEND_REPAIR_RANGE",
+  "PLACE_ALARM_SUPPORT",
+  "PLACE_ALLY_CLOSER_PENALTY",
+  "PLACE_ALLY_PENDING_AS_PILL",
+  "PLACE_DEEP_SEA_PENALTY",
+  "PLACE_DEEP_SEA_REJECT",
+  "PLACE_DEFENSE_NEED_RADIUS",
+  "PLACE_STRATEGIC_V2",
+  "PLACE_SUPPORT_TERMS",
+  "PLACE_YIELD_TO_CLOSER_ALLY",
   "PT2_DBL_CACHE_TICKS",
+  "PT2_DBL_CAN_WIN_FACTORS",
+  "PT2_DBL_NEED_BUILDER",
+  "PT2_DBL_NO_CROSS_INFLUENCE",
+  "PT2_FAST_SETUP_BLOCKED_REPLAN",
+  "PT2_FAST_SETUP_BODY_FIT",
+  "PT2_FAST_SETUP_BUILDER_SAFE",
+  "PT2_LOW_ARMOUR_COVER",
+  "PT2_LOW_ARMOUR_COVER_ARM",
+  "PT2_LOW_ARMOUR_COVER_SHOTS",
+  "PT2_REUSE_EXISTING_BLOCKERS",
   "REFUEL_BASE_COST",
   "REFUEL_DANGER_PENALTY",
   "REFUEL_DANGER_WEIGHT",
@@ -3074,11 +3366,15 @@ M.C_NAMES = {
   "REFUEL_MIN_STOCK",
   "REFUEL_OBS_STALE",
   "REFUEL_PAD_TANK_OFFSET",
+  "REFUEL_PARK_EDGE_MARGIN",
+  "REFUEL_PARK_MARGIN",
   "REFUEL_SHARE_LOCAL_K",
   "REFUEL_SHARE_LOCAL_TILES",
   "REFUEL_SHARE_RATIO_K",
   "REFUEL_SHARE_SCARCITY_CAP",
   "REFUEL_URGENCY_MIN",
+  "REPOSITION_HANDOFF_ON_DEFEND",
+  "REPOS_DEAD_PILL_PICKUP",
   "SEA_COVER_MARGIN_CALM_WU",
   "SEA_COVER_MARGIN_HOT_WU",
   "SEA_PILL_COST_FLOOR",
@@ -3092,6 +3388,7 @@ M.C_NAMES = {
   "SEA_TREES_RADIUS",
   "SHELLS_LOW",
   "SHELL_RESERVE",
+  "SHOOT_PILL_ABORT_FIX",
   "SPIKE_CARE_TICKS",
   "SPIKE_PEN_SKIP_MAX_SHOTS",
   "SPIKE_PILL_DISCOUNT",
@@ -3100,15 +3397,23 @@ M.C_NAMES = {
   "STALE_PENALTY_PER_TICK",
   "STALE_PENALTY_START",
   "STEAL_YIELD_BLOCK",
+  "STUCK_UNDER_FIRE_TICKS",
   "TANK_COMBAT_ENGAGE_RANGE",
   "TANK_COMBAT_LOS_BASE_COST",
   "TANK_COMBAT_LOS_COST_PER_TILE",
   "TANK_COMBAT_MAX_RANGE",
   "TANK_COMBAT_MIN_SHELLS",
   "TANK_SHELL_DAMAGE",
+  "WAIT_LGM_DANGER_PENALTY",
+  "WAIT_LGM_NO_IMMINENT_HOLD",
+  "WAIT_LGM_PILL_ANGER_MAX_MULT",
+  "WAIT_LGM_PILL_PEN_EDGE",
+  "WAIT_LGM_PILL_PEN_NEAR",
+  "WAIT_LGM_WSIM_KILL_REJECT",
   "WOUNDED_FINISH_DECAY_TICKS",
   "WOUNDED_FINISH_OTHER_PENALTY",
   "WOUNDED_FINISH_THRESHOLD",
+  "WSIM_PILL_COOLDOWN_STEP",
 }
 
 return M

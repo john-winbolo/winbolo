@@ -186,10 +186,23 @@ end
 --   min_t         run length when no pill reaches the line (wu)
 --   ring_wu       leeway ring radius; lee_min: leeway points needed
 --   standable(mx, my), drive_ok(sx, sy, fx, fy) (wu)
+--   body_fit(x, y)  optional (C.PT2_FAST_SETUP_BODY_FIT): true when the
+--                   tank's body fits at (x, y) wu; else false, mx, my of
+--                   the solid square in the way (M.body_fit)
 -- Returns plan or nil, why, rec.
 function M.plan(env, inp)
   local rec = {}
   local fx, fy = inp.fx, inp.fy
+  -- PT2_FAST_SETUP_BODY_FIT: a standoff the tank's body cannot reach is no
+  -- plan at all (the run would stop off it and miss). First, so the
+  -- refusal is "body_fit" whatever else would fail.
+  if inp.body_fit then
+    local fit, bmx, bmy = inp.body_fit(fx, fy)
+    if not fit then
+      rec.bf_mx, rec.bf_my = bmx, bmy
+      return nil, "body_fit", rec
+    end
+  end
   local ac = bearing(fx, fy, inp.pcx, inp.pcy)
   rec.lane_why = {}
   local ang, lo, hi = M.final_angle(env, fx, fy, inp.a0, ac, rec.lane_why)
@@ -214,6 +227,13 @@ function M.plan(env, inp)
     return nil, "setup_dir_mismatch", rec
   end
   if not inp.standable(floor(sx / 256), floor(sy / 256)) then return nil, "setup_square", rec end
+  if inp.body_fit then
+    local fit, bmx, bmy = inp.body_fit(sx, sy)
+    if not fit then
+      rec.bf_mx, rec.bf_my = bmx, bmy
+      return nil, "setup_body_fit", rec
+    end
+  end
   if not inp.drive_ok(sx, sy, fx, fy) then return nil, "drive_blocked", rec end
   -- Qualify: the shot from F, then the leeway ring.
   local ok, why = M.shot_ok(env, fx, fy, ang)
@@ -309,6 +329,57 @@ local function standable_fn(world)
   end
 end
 
+-- PT2_FAST_SETUP_BODY_FIT: does the tank's body fit with its centre at
+-- (cx, cy) wu? The engine's own test, copied: src/bolo/tank.c
+-- tankNudgeBuildings, the default circle-vs-square resolver (tank.c:377-421;
+-- the tank_collision_mac rule is off by default, sim_rules.c:258). The tank
+-- is a circle of radius R = the tank_hit_radius rule (tank.c:384; classic
+-- TANK_HIT_RADIUS = 112 wu, tank.h:107). Each solid square of the 3 x 3
+-- around the centre's square is the box [m*256, m*256 + 256] on each axis;
+-- the engine pushes the tank out when the closest point of the box is
+-- nearer than R (d2 < R*R, tank.c:403). solid(mx, my): the engine's solid
+-- squares (tankBuildingCollision, tank.c:183). Returns true, or false, mx,
+-- my of the first solid square in the way.
+function M.body_fit(cx, cy, R, solid)
+  local cmx, cmy = floor(cx / 256), floor(cy / 256)
+  local R2 = R * R
+  for gy = cmy - 1, cmy + 1 do
+    for gx = cmx - 1, cmx + 1 do
+      if gx >= 0 and gy >= 0 and gx <= 255 and gy <= 255 and solid(gx, gy) then
+        local minx, miny = gx * 256, gy * 256
+        local qx = cx < minx and minx or (cx > minx + 256 and minx + 256 or cx)
+        local qy = cy < miny and miny or (cy > miny + 256 and miny + 256 or cy)
+        local dx, dy = cx - qx, cy - qy
+        if dx * dx + dy * dy < R2 then return false, gx, gy end
+      end
+    end
+  end
+  return true
+end
+
+-- The engine's solid squares for our tank (tank.c:183
+-- tankBuildingCollision): a building or half building; a pill with armour
+-- left; a base we cannot drive on (basesCantDrive: not ours, not neutral,
+-- armour above the capture armour; here: a hostile base, as drive_ok_fn).
+-- A pillbox square with no pill known counts as solid.
+local function solid_fn(world)
+  local PC = require("pill_cover")
+  return function(mx, my)
+    local tt = U.ttype(mx, my)
+    if tt == C.T_BUILDING or tt == C.T_HALFBUILD then return true end
+    local p = PC.pill_on_square(world, mx, my)
+    if p then
+      if (p.health or 0) > 0 and not p.in_tank then return true end
+    elseif tt == C.T_PILLBOX then
+      return true
+    end
+    local be = world and world.base_at and world.base_at[my * 256 + mx]
+    if be and be.base and be.base.owner == "hostile" then return true end
+    return false
+  end
+end
+M._solid_fn = solid_fn   -- unit tests
+
 -- The refusal tally for the log: "miss:16,pill:2" (sorted), "-" for none.
 function M.why_tally(t)
   if not t then return "-" end
@@ -344,7 +415,18 @@ local function plan_from_world(stage, goal, info, world, now, obs_fn)
     standable = standable_fn(world),
     drive_ok = drive_ok_fn(world),
   }
+  if C.PT2_FAST_SETUP_BODY_FIT then
+    local R = (info.rules and info.rules.tank_hit_radius) or C.TANK_HIT_RADIUS_WU or 112
+    local solid = solid_fn(world)
+    inp.body_fit = function(x, y) return M.body_fit(x, y, R, solid) end
+  end
   local plan, why, rec = M.plan(env, inp)
+  -- PT2_FAST_SETUP_BODY_FIT: the standoff itself is out of the tank's
+  -- reach, so the old path cannot use it either: attack.lua bans the angle
+  -- and plans the take again (goal._fs_body_fit).
+  if why == "body_fit" then
+    goal._fs_body_fit = { stage = stage, fx = fx, fy = fy, mx = rec.bf_mx, my = rec.bf_my }
+  end
   if plan then
     plan.pills = inp.pills
     plan.range = SH.PILL_RANGE
@@ -379,21 +461,52 @@ function M.approach_for_goal(state, goal, info, world, now, obs_fn)
   goal._fs_appr = saved
 end
 
+-- The old path's approach point from the standoff the goal has now: the
+-- standoff pushed ATTACK_APPROACH_OFFSET tiles further from the pill
+-- centre, the same rule as attack.lua's approach step (APPROACH_RECOVER)
+-- and the shield adopt. Returns fx, fy, mx, my, or nil with no standoff.
+function M.old_approach_point(goal)
+  if not (goal.standoff_fx or goal.standoff_mx) or not goal.mx then return nil end
+  local sfx = goal.standoff_fx or (goal.standoff_mx + 0.5)
+  local sfy = goal.standoff_fy or (goal.standoff_my + 0.5)
+  local dx, dy = sfx - (goal.mx + 0.5), sfy - (goal.my + 0.5)
+  local d = sqrt(dx * dx + dy * dy)
+  if d <= 0.01 then
+    return sfx, sfy, goal.standoff_mx or U.mclamp(floor(sfx)), goal.standoff_my or U.mclamp(floor(sfy))
+  end
+  local off = C.ATTACK_APPROACH_OFFSET or 2.25
+  local fx, fy = sfx + dx / d * off, sfy + dy / d * off
+  return fx, fy, U.mclamp(floor(fx)), U.mclamp(floor(fy))
+end
+
 -- The plan failed after the approach went to S: put the old approach point
 -- back and run the approach again, so from here the take is the old path,
 -- as if fast setup had never moved the approach. Fast setup stays off for
 -- the rest of this goal. Returns true when it did that.
+-- C.PT2_FAST_SETUP_UNDO_FRESH: the old point is made again from the
+-- standoff now (M.old_approach_point), not the point saved when the
+-- approach began. The saved point is often pill take v2's hold point, where
+-- the tank waits for walls that now stand; the undo runs after build_walls.
+-- (20261205_131558_1_shakedown_bcb bot1 t=13612: the tank at the standoff
+-- drove 7 squares south to the saved hold point (140.03,133.07).)
 local function undo_approach(goal, info, now)
   local saved = goal._fs_appr
   goal._fs_appr = nil
   if not (saved and goal.approach_fx == saved.sfx and goal.approach_fy == saved.sfy) then
     return false
   end
-  goal.approach_fx, goal.approach_fy = saved.fx, saved.fy
-  goal.approach_mx, goal.approach_my = saved.mx, saved.my
+  local fx, fy, mx, my = saved.fx, saved.fy, saved.mx, saved.my
+  local src = "saved"
+  if C.PT2_FAST_SETUP_UNDO_FRESH then
+    local nfx, nfy, nmx, nmy = M.old_approach_point(goal)
+    if nfx then fx, fy, mx, my, src = nfx, nfy, nmx, nmy, "fresh" end
+  end
+  goal.approach_fx, goal.approach_fy = fx, fy
+  goal.approach_mx, goal.approach_my = mx, my
   goal._fs_off = true
   goal._approach_start = nil
   goal.substate = "approach"
+  local function f2(v) return v and string.format("%.2f", v) or "-" end
   return true
 end
 
@@ -545,9 +658,26 @@ function M.attack_tick(state, goal, info, world, now, obs_fn)
       to_shoot_pill(goal, info, now)
       return true
     end
+    -- PT2_FAST_SETUP_BLOCKED_REPLAN: stopped off F and the shot misses: F is
+    -- out of the tank's reach (a solid square beside it), so the old path
+    -- would drive at it for ever. attack.lua bans the angle and plans again.
+    if C.PT2_FAST_SETUP_BLOCKED_REPLAN and err > DIST_TOL then
+      goal._fs_blocked = { err = err, t = now }
+    end
     return false
   end
   return true
+end
+
+-- PT2_FAST_SETUP_BUILDER_SAFE: hold the run's fire while our builder is out
+-- on a take wall and a pill shell would kill him on the rest of his trip
+-- with the tank firing (pt2_attack.builder_fire_hold, the shoot_pill hold,
+-- logged as "fs_fire"). The tank keeps driving and aiming; the fire waits.
+-- Asked before U.fire_hold_block, so a held shot does not start its timer.
+function M.builder_hold(state, goal, world, info)
+  if not C.PT2_FAST_SETUP_BUILDER_SAFE then return false end
+  return require("pt2_attack").builder_fire_hold(state, goal, world, info,
+                                                 state.tick or 0, "fs_fire")
 end
 
 -- steering.lua's in_range_position with goal._fs set, phases turn and run
@@ -563,6 +693,7 @@ function M.steer(state, world, info, goal)
   -- Fire: the test passed this tick and no turn key last tick.
   local fire = false
   if fs.fire_ok and not fs.turned_prev and info.shells > C.SHELL_RESERVE
+     and not M.builder_hold(state, goal, world, info)
      and not U.fire_hold_block(state, C.FIRE_HOLD_TICKS) then
     local p = goal.target_id and world.pills and world.pills[goal.target_id]
     local hp = p and (p.health or 0) or 0

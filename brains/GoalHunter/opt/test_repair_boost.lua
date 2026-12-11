@@ -139,7 +139,11 @@ do
   check("off: topup_min_missing 4", BP.topup_min_missing() == 4, BP.topup_min_missing())
   check("off: 3 missing -> no row", #rows_for(12) == 0, #rows_for(12))
   check("off: 4 missing -> topup row", rows_for(11)[1] and rows_for(11)[1].type == "topup")
+  -- The old hand-off needs REPAIR_SPLIT_TOPUP_MIN_ALWAYS off too (Dec 10
+  -- 2026; test_repair_split_small_topup.lua covers it on).
+  C.REPAIR_SPLIT_TOPUP_MIN_ALWAYS = false
   check("off: builder_can_repair 1 missing -> yes (old hand-off)", can(14) ~= nil)
+  C.REPAIR_SPLIT_TOPUP_MIN_ALWAYS = true
   C.REPAIR_SMALL_TOPUP = true
   -- Spike care keeps its own minimum (SPIKE_REPAIR_MIN_MISSING).
   C.FOCUS_SPIKE_ENABLED, C.SPIKE_REPAIR_PRIORITY = true, true

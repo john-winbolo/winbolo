@@ -311,8 +311,38 @@ local function note_eng_hit(p, info, tick, lost)
 end
 M.note_eng_hit = note_eng_hit   -- unit tests
 
+-- The map's live player start squares: info.gameinfo.starts = { x1, y1,
+-- x2, y2, ... } (braincore.c; map squares, the same space as the bases').
+-- world.starts = { { mx =, my = }, ... }, rebuilt only when the list
+-- changes. nil from an engine that predates it. (Andrew, 2026-12-06: the
+-- placement sea term exempts squares near a start.)
+local function note_starts(world, info)
+  local g = info.gameinfo
+  local s = g and g.starts
+  if s == nil then world.starts = nil; return end
+  local cur = world.starts
+  local n = math.floor(#s / 2)
+  local same = cur ~= nil and #cur == n
+  if same then
+    for i = 1, n do
+      local e = cur[i]
+      if e.mx ~= s[2 * i - 1] or e.my ~= s[2 * i] then same = false; break end
+    end
+  end
+  if not same then
+    local list = {}
+    for i = 1, n do list[i] = { mx = s[2 * i - 1], my = s[2 * i] } end
+    world.starts = list
+  end
+end
+M._note_starts = note_starts   -- unit tests
+
 function M.update(world, info, tick)
   world.tick = tick  -- store for staleness reporting
+  note_starts(world, info)
+  -- C.PLACE_ALLY_PENDING_AS_PILL: a placement scan killed part way (budget)
+  -- can leave its pending pills in world.pills; take them out here.
+  if world._ppv then require("place_pending").clear(world) end
   note_on_map(world, info)
 
   local obj_count = 0
@@ -878,11 +908,18 @@ function M.process_events(world, info, state)
       if pn ~= nil then
         state.tank_dead_at = state.tank_dead_at or {}
         state.tank_dead_at[pn] = tick or 0
+        -- Review round 4 (finding 12): the dead tank's blitz blocker
+        -- broadcast ("/info bbk") is gone with its take.
+        local BBK = package.loaded["blitz_blocker"]
+        if type(BBK) == "table" and BBK.rx_clear then BBK.rx_clear(pn) end
       end
 
     elseif ev.type == EVENT_PLAYER_LEAVE and d then
       -- data: [playerNum]
       -- Player left; downstream systems will notice missing objects.
+      -- Review round 4 (finding 12): drop its blitz blocker broadcast.
+      local BBK = package.loaded["blitz_blocker"]
+      if type(BBK) == "table" and BBK.rx_clear and d[1] ~= nil then BBK.rx_clear(d[1]) end
 
     elseif ev.type == (EVENT_SOUND_SHOOT or 16) and d and d[4] == 255 then
       -- data: [soundId, pan, band, firingPlayer]. A shot with firing player

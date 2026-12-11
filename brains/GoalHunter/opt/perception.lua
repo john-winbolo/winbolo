@@ -675,14 +675,10 @@ function M.update(state, world, info)
           seen_since = best_match.seen_since
           near_tank_idnum = best_match.near_tank_idnum
         end
-        -- First sighting: associate with the nearest visible enemy tank.
-        if near_tank_idnum == nil then
-          local best_t_d = 4 * 256  -- 4 tile tolerance
-          for _, et in ipairs(enemy_tanks) do
-            local md = math.abs(et.wx - ob.x) + math.abs(et.wy - ob.y)
-            if md < best_t_d then best_t_d = md; near_tank_idnum = et.id end
-          end
-        end
+        -- His tank (kill_lgm.owner_tank_id): C.LGM_OWNER_BY_IDNUM = the
+        -- enemy tank with id == ob.idnum (2026-12-07); off = the nearest
+        -- enemy tank within 4 tiles on first sighting.
+        near_tank_idnum = kill_lgm.owner_tank_id(ob, near_tank_idnum, enemy_tanks)
         local _ent = {
           mx = lmx, my = lmy,
           wx = ob.x, wy = ob.y,
@@ -724,7 +720,10 @@ function M.update(state, world, info)
             end
             -- LGM_DEST_HOLD_FIRE: his tank's last known position, for the
             -- walk off the pill tile after the build (predict_dest_hold).
-            if C.LGM_DEST_HOLD_FIRE then kill_lgm.note_owner_pos(h, _ent, enemy_tanks) end
+            -- C.LGM_AIM_RETURN_PURSUIT reads it too (with his tank's velocity).
+            if C.LGM_DEST_HOLD_FIRE or C.LGM_AIM_RETURN_PURSUIT then
+              kill_lgm.note_owner_pos(h, _ent, enemy_tanks, now)
+            end
           end
         end
         local aim_wx, aim_wy, sl, ft, d_wu, tier = kill_lgm.predict_aim(
@@ -738,6 +737,8 @@ function M.update(state, world, info)
         _ent.flight_ticks     = ft
         _ent.predicted_dist_wu = d_wu
         _ent.predict_tier     = tier
+        -- C.LGM_AIM_RETURN_PURSUIT: his walk home behind his moving tank.
+        _ent.pursuit = h and h.pursuit or nil
         -- LGM_DEST_HOLD_FIRE: the fire gates hold the trigger on this flag.
         -- Only predict_aim's hold branch sets tier dest_pill_hold, so the
         -- flag is false with the knob (or LGM_DEST_AIM) off.
@@ -1325,6 +1326,10 @@ function M.update(state, world, info)
   end
 
   state.perc = perc
+  -- C.DEFEND_ALARM_V2 (Andrew, 2026-12-06): the per-tick aim streaks
+  -- (defend_alarm_v2.lua), after perc.enemy_tanks is this tick's list.
+  -- Knob off: not called.
+  if C.DEFEND_ALARM_V2 then require("defend_alarm_v2").tick(state, world, now or 0) end
 end
 
 -- Friendly-fire repair guard: stamp any friendly pill a friendly shot (own OR
@@ -1360,13 +1365,16 @@ function M.stamp_friendly_fire(state, world, info, now)
   if _qr_g and _qr_g.kind == "attack_pill" and _qr_g.mx and _qr_g.my then
     _qr_tmx, _qr_tmy = _qr_g.mx, _qr_g.my
   end
+  if _qr_skip and C.QUICK_REPAIR_OWN_SHELL_EXACT then
+    require("quick_repair").note_fire_pose(state, info, now)
+  end
   for _, ob in ipairs(info.objects) do
     if ob.type == 1 and ob.info == 0 then  -- 1 = OBJECT_SHOT, 0 = SHELLS_BRAIN_FRIENDLY
       fshot_tiles = fshot_tiles or {}
       local k = U.mkey(bit.rshift(ob.x, 8), bit.rshift(ob.y, 8))
       fshot_tiles[k] = true
       if _qr_skip and not (_qr_tmx and require("quick_repair").own_shell_at_target(
-                             ob, info.player_number, _qr_tmx, _qr_tmy)) then
+                             ob, info.player_number, _qr_tmx, _qr_tmy, info.gunrange, state, now)) then
         fshot_other = fshot_other or {}
         fshot_other[k] = true
       end

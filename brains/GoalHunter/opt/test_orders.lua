@@ -8120,8 +8120,8 @@ do
         and C.PRESETS.keel.HUMAN_DECOY_BEHIND_COST == 20 and C.PRESETS.keel.HUMAN_DECOY_BEHIND_MARGIN == 0.5
         and C.PRESETS.keel.HUMAN_DECOY_REPICK_TICKS == 50, "?")
   -- 2026-10-14 (PR #510 review item 3).
-  check("item 3 knobs live: projected, MIN_TILES 2, one re-pick, ally rule on",
-        C.HUMAN_DECOY_PROJECTED == true and C.HUMAN_DECOY_MIN_TILES == 2
+  check("item 3 knobs live: projected, MIN_TILES 1.5, one re-pick, ally rule on",
+        C.HUMAN_DECOY_PROJECTED == true and C.HUMAN_DECOY_MIN_TILES == 1.5 and C.PRESETS.mast.HUMAN_DECOY_MIN_TILES == 2
         and C.HUMAN_DECOY_REPICK_MAX == 1 and C.STANDOFF_AVOID_HUMAN_TILES == 1
         and C.STANDOFF_AVOID_ALLY_BOT == true and C.HUMAN_DECOY_SPACING_COST == 10, "?")
   check("item 3 knobs keel: straight distance, no limit, no ally rule",
@@ -8372,6 +8372,10 @@ do
   -- do block: the locals limit.
   ;(function()
     local P = ATTACK.hd_proj_dist
+    -- These cases were written for 2 tiles (HUMAN_DECOY_MIN_TILES is 1.5
+    -- since Dec 8 2026); pin 2 here, restore at the end.
+    local sv_min_tiles = C.HUMAN_DECOY_MIN_TILES
+    C.HUMAN_DECOY_MIN_TILES = 2
     -- Pill (20,20), centre (20.5,20.5), R = PILL_FIRE_RANGE = 8.
     check("proj: same angle, different radius: 0",
           math.abs(P(20, 20, 23.5, 20.5, 27.5, 20.5)) < 1e-9, tostring(P(20, 20, 23.5, 20.5, 27.5, 20.5)))
@@ -8407,6 +8411,11 @@ do
 
     -- THE RE-PICK.  The bot heads for (16.5,15.5), 0.89 projected tiles
     -- from the human.  Spot B (25.5,15.5) is 90 degrees round: far.
+    -- These test the trigger itself, so the own-tank range gate
+    -- (HUMAN_DECOY_REPICK_SELF_GATE; our tank is at (10,10), 8.5 tiles from
+    -- the spot) is off here.  The gate has its own tests below.
+    local sv_self_gate = C.HUMAN_DECOY_REPICK_SELF_GATE
+    C.HUMAN_DECOY_REPICK_SELF_GATE = false
     local function rbot(spots)
       local b = dbot(); chk(b, 100)
       local g = b.st.goal
@@ -8480,6 +8489,46 @@ do
     g.standoff_fx, g.standoff_fy = 27.5, 13.5
     step(b, g, 200)
     check("re-pick: projected on: a spot 90 degrees round does not", g.substate == "approach", tostring(g.substate))
+    C.HUMAN_DECOY_REPICK_SELF_GATE = sv_self_gate
+
+    -- THE OWN-TANK RANGE GATE (Andrew Dec 8 2026, g06 bot1 t=3930).  The
+    -- human is 0.89 projected tiles from the spot (16.5,15.5), so the
+    -- re-pick wants to fire.  It waits while our tank is more than
+    -- HUMAN_DECOY_REPICK_SELF_RANGE (5) tiles from the spot.
+    ;(function()
+      check("self gate: on live, range 5; mast and keel off",
+            C.HUMAN_DECOY_REPICK_SELF_GATE == true and C.HUMAN_DECOY_REPICK_SELF_RANGE == 5
+            and C.PRESETS.mast.HUMAN_DECOY_REPICK_SELF_GATE == false
+            and C.PRESETS.keel.HUMAN_DECOY_REPICK_SELF_GATE == false, "?")
+      local function at(bb, fx, fy)
+        bb.inf.tankx, bb.inf.tanky = math.floor(fx * 256), math.floor(fy * 256)
+      end
+      -- Far: tank (10.5,10.5), 8.6 tiles off.  No re-pick, nothing counted.
+      local bb, gg = rbot({ near, far })
+      at(bb, 10.5, 10.5)
+      step(bb, gg, 200)
+      check("self gate: our tank 8.6 tiles off: no re-pick, nothing counted",
+            gg.substate == "approach" and gg._hd_repicks == nil and gg._hd_hard == nil
+            and bb.st._human_decoy.repick_t == nil, tostring(gg.substate))
+      -- Just outside: 5.1 tiles straight east of the spot.
+      at(bb, 21.6, 15.5)
+      step(bb, gg, 210)
+      check("self gate: 5.1 tiles off: still no re-pick", gg.substate == "approach", tostring(gg.substate))
+      -- Near: 4.9 tiles off, the next think: the re-pick as before.
+      at(bb, 21.4, 15.5)
+      step(bb, gg, 220)
+      check("self gate: 4.9 tiles off: the re-pick, with the hard rule",
+            gg.substate == "plan_position" and gg._hd_hard == true and gg._hd_repicks == 1,
+            tostring(gg.substate))
+      -- Gate off: far away re-picks at once, as before.
+      C.HUMAN_DECOY_REPICK_SELF_GATE = false
+      bb, gg = rbot({ near, far })
+      at(bb, 10.5, 10.5)
+      step(bb, gg, 200)
+      check("self gate off: 8.6 tiles off: the re-pick, as before",
+            gg.substate == "plan_position" and gg._hd_repicks == 1, tostring(gg.substate))
+      C.HUMAN_DECOY_REPICK_SELF_GATE = sv_self_gate
+    end)()
 
     -- THE HARD RULE IN THE BLITZ PICK.  Spot near (best score) and far.
     local sv_margin = C.BLITZ_SPOT_LOS_MARGIN
@@ -8608,6 +8657,7 @@ do
     for _ = 1, 5 do ATTACK._ally_spot_repick(a.st, ag, a.inf) end
     check("ally re-pick: keel (0): never", ag.substate == "approach", tostring(ag.substate))
     C.STANDOFF_AVOID_HUMAN_TILES = 1
+    C.HUMAN_DECOY_MIN_TILES = sv_min_tiles
   end)()
 
   -- KEEL: master off, nothing is touched and nothing is read.
