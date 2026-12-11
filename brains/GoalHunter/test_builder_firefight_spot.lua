@@ -283,8 +283,25 @@ do
     function(mx, my) if mx == L[1].mx and my == L[1].my then return "next_shot" end end)
   check("extra rejects the first: the second", x2 == L[2].mx and y2 == L[2].my,
         string.format("%s,%s", tostring(x2), tostring(y2)))
-  local x3, n = B.firefight_spot(st, w, inf, 1000, function() return true end, EX, EY)
+  local x3, _, _, n = B.firefight_spot(st, w, inf, 1000, function() return true end, EX, EY)
   check("all refused: nil, every candidate asked", x3 == nil and n and n > 20, n)
+  -- A refused square's steer (danger.pill_send_check side effect) is undone;
+  -- the sent square's stays.
+  st._send_steer = nil
+  local k = 0
+  local x4, y4 = B.firefight_spot(st, w, inf, 1000, function(site, mx, my)
+    k = k + 1
+    st._send_steer = { mx = mx, my = my }
+    return k < 3
+  end, EX, EY)
+  check("refused squares leave no steer; the sent one keeps its own",
+        st._send_steer and st._send_steer.mx == x4 and st._send_steer.my == y4
+        and x4 == L[3].mx and y4 == L[3].my,
+        st._send_steer and string.format("%d,%d", st._send_steer.mx, st._send_steer.my))
+  B.firefight_spot(st, w, inf, 1000, function(site, mx, my)
+    st._send_steer = { mx = mx, my = my }; return true end, EX, EY)
+  check("all refused: the steer from before the search stays",
+        st._send_steer and st._send_steer.mx == x4 and st._send_steer.my == y4)
 end
 
 print(string.format("\n%d passed, %d failed", pass, fail))

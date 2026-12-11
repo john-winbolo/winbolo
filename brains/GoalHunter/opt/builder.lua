@@ -431,33 +431,59 @@ function M.firefight_spot(state, world, info, now, refuse, emx, emy, skip_mx, sk
   local blitz_lines = state and sq.blitz_shot_lines(state, world, now, info.player_number)
   local edge = C.MAP_EDGE_BAND
   local tried = 0
+  local rej = {}
+  local function no(why) rej[why] = (rej[why] or 0) + 1 end
   for _, c in ipairs(M.firefight_spot_order(tmx, tmy, emx, emy)) do
     local cx, cy = c.mx, c.my
-    local ok = not (cx == skip_mx and cy == skip_my)
-    if ok then
-      local blk_until = blocked and blocked[cy * C.MAP_W + cx] or nil
-      ok = not (blk_until and now < blk_until) and U.is_placeable(cx, cy, world)
-    end
-    if ok then
-      local tt = U.ttype(cx, cy)
-      ok = tt == C.T_GRASS or tt == C.T_ROAD or tt == C.T_SWAMP
-           or tt == C.T_RUBBLE or tt == C.T_CRATER
-    end
-    ok = ok and not (cx <= edge or cx >= C.MAP_W - edge or cy <= edge or cy >= C.MAP_W - edge)
-    ok = ok and bit.band(U.traw(cx, cy), TERRAIN_MINE_FLAG) == 0
-    ok = ok and not M.place_tile_check(state, world, info, cx, cy, now, true)
-    ok = ok and PF.wall_hp_between(tmx, tmy, cx, cy) == 0
-    ok = ok and not (blitz_lines and sq.tile_on_blitz_line(world, blitz_lines, cx, cy, now))
-    ok = ok and lgm_walk_from_tank(info, tmx, tmy, cx, cy) ~= -1
-    ok = ok and not (extra and extra(cx, cy))
-    if ok then
+    local blk_until = blocked and blocked[cy * C.MAP_W + cx] or nil
+    local tt = U.ttype(cx, cy)
+    if cx == skip_mx and cy == skip_my then no("refused")
+    elseif blk_until and now < blk_until then no("blocked")
+    elseif not U.is_placeable(cx, cy, world) then no("not_placeable")
+    elseif not (tt == C.T_GRASS or tt == C.T_ROAD or tt == C.T_SWAMP
+                or tt == C.T_RUBBLE or tt == C.T_CRATER) then no("terrain")
+    elseif cx <= edge or cx >= C.MAP_W - edge or cy <= edge or cy >= C.MAP_W - edge then no("edge")
+    elseif bit.band(U.traw(cx, cy), TERRAIN_MINE_FLAG) ~= 0 then no("mine")
+    elseif M.place_tile_check(state, world, info, cx, cy, now, true) then no("tile_check")
+    elseif PF.wall_hp_between(tmx, tmy, cx, cy) ~= 0 then no("wall_between")
+    elseif blitz_lines and sq.tile_on_blitz_line(world, blitz_lines, cx, cy, now) then no("blitz_line")
+    elseif lgm_walk_from_tank(info, tmx, tmy, cx, cy) == -1 then no("unreachable")
+    elseif extra and extra(cx, cy) then no("extra")
+    else
       tried = tried + 1
+      -- The pill shot check may leave a tank steer for the square it was
+      -- asked about (danger.pill_send_check, state._send_steer). Only the
+      -- square we send keeps one: a refused square's steer is undone.
+      local steer = state and state._send_steer
       if not refuse("place_pill", cx, cy) then
-        return cx, cy, c.deg, tried
+        return cx, cy, c.deg, tried, rej
+      end
+      if state then state._send_steer = steer end
+      no("send_check")
+      -- The first square the send check refused, and why: the log's
+      -- "first=" (the bail record send_refused leaves on the state).
+      if not rej.first then
+        local nd = state and state._builder_no_dispatch
+        local h = state and state._builder_last_hit
+        rej.first = string.format("(%d,%d)%s", cx, cy,
+          h and string.format(":%s+%dt", tostring(h.how), h.t or -1)
+          or (nd and (":" .. tostring(nd.why)) or ""))
       end
     end
   end
-  return nil, tried
+  return nil, nil, nil, tried, rej
+end
+
+-- "why=n ..." of a firefight_spot reject tally, in a fixed order, for the log.
+function M.firefight_rej_str(rej)
+  if not rej then return "" end
+  local keys = {}
+  for k in pairs(rej) do if k ~= "first" then keys[#keys + 1] = k end end
+  table.sort(keys)
+  local out = {}
+  for _, k in ipairs(keys) do out[#out + 1] = k .. "=" .. rej[k] end
+  if rej.first then out[#out + 1] = "first=" .. rej.first end
+  return table.concat(out, " ")
 end
 
 -- Should the builder be sent from where we stand, rather than the tank driving
@@ -2353,6 +2379,7 @@ function M.pill_fire_exempt(state, site)
 end
 
 local function send_refused(state, world, info, now, site, x, y, job, quiet)
+  state._builder_last_hit = nil
   -- C.BUILDER_ENEMY_TANK_KEEPOUT (builder_keepout.lua): a visible enemy tank
   -- within the keep-out radius of the target or the walk = no send. Asked
   -- whatever BUILDER_SEND_CERTAIN_DEATH_ONLY says. Exempt: a player's own
@@ -2387,6 +2414,7 @@ local function send_refused(state, world, info, now, site, x, y, job, quiet)
   local hit = danger.lgm_certain_death(world, info, x, y,
                                       job or SEND_SITE_JOB[site])
   if not hit then return false end
+  state._builder_last_hit = hit
   -- quiet: a candidate-spot search (M.firefight_spot) asks many squares in
   -- one tick; only the spot it keeps or the plain send logs.
   if not quiet then danger.log_certain_death(now, site, x, y, hit) end
@@ -3150,8 +3178,8 @@ M._decide_inner = function(state, world, info, now)
         local function quiet(site, x, y, job)
           return send_refused(state, world, info, now, site, x, y, job, true)
         end
-        local fx, fy, deg, n = M.firefight_spot(state, world, info, now, quiet,
-                                                et.mx, et.my, px, py)
+        local fx, fy, deg, n, rej = M.firefight_spot(state, world, info, now, quiet,
+                                                     et.mx, et.my, px, py)
         if not fx then
           state._builder_no_dispatch = saved
           return nil
