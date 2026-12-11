@@ -5188,6 +5188,22 @@ M.DEFENSIVE_BUILD_MAX_DIST     = 5    -- tiles from tank (outer bound)
 -- enemy closes 4 more tiles. Also deliberately distinct from the odds rings' 15.
 M.OFF_BUILD_THREAT_RANGE       = 8
 M.DEFENSIVE_BUILD_ANGLE_OFFSET = 32   -- ??45?? in WinBolo 256-unit circle
+-- BUILDER_FIREFIGHT_SPOT (Andrew 2026-12-11, hvm1211 g06 bot2 t14992: "that
+-- bot just sat there taking tank damage and didn't build safely"). The
+-- emergency drop beside our tank (goal._place_forced: offensive / panic
+-- build) picks one spot toward the enemy tank; the send check refused it 97
+-- ticks in a row (shell_will_hit) while the tank lost 20 armour. true = when
+-- that send is refused and an enemy tank is in view, builder.firefight_spot
+-- tries every square DEFENSIVE_BUILD_MIN_DIST..MAX_DIST round the tank,
+-- ordered by bearing: behind (enemy -> our tank, carried on) +-
+-- BUILDER_FIREFIGHT_SPOT_ANGLE_DEG first, then outwards, the side toward the
+-- enemy last; the first square the guard-spot tests and the send checks
+-- pass gets the pill. false = no retry (the tank waits for the one spot).
+-- Log: BUILDER_FIREFIGHT_SPOT. KEEL / MAST: false.
+M.BUILDER_FIREFIGHT_SPOT = true
+-- Andrew 2026-12-11: "at ~30 degrees off from directly behind the line from
+-- enemy tank to our tank is usually pretty safe".
+M.BUILDER_FIREFIGHT_SPOT_ANGLE_DEG = 30
 -- Support-pill veto: a healthy friendly/allied pill within this radius IS the
 -- guard an offensive build would drop ??? skip building another beside it. A pill
 -- at or below MIN_HP is nearly dead and doesn't count (build the replacement
@@ -12101,6 +12117,8 @@ M.PRESETS = {
     -- 2026-12-11: an ally claim tie in the cost band goes to the shorter
     -- path. KEEL: the lower player number.
     ALLY_CLAIM_TIE_ETA            = false,
+    -- 2026-12-11: no other-spot retry for a refused emergency drop.
+    BUILDER_FIREFIGHT_SPOT        = false,
   },
   -- nolgm_off: RUDDER as it stood BEFORE the loaded, builder-less work
   -- (2026-09-08) -- every knob that work added, at its pre-change value, and
@@ -12723,6 +12741,7 @@ M.PRESETS.mast = {
   PP_UTIL_PER_PILLS                 = 0,      -- 2.2.1 kept the share rule (no ceil(total / 8) utility target)
   UTIL_RESERVE_TEAM_VIEW            = false,  -- 2.2.1 counted team utility per bot, alone
   ALLY_CLAIM_TIE_ETA                = false,  -- 2.2.1: a claim tie in the cost band went to the lower player number
+  BUILDER_FIREFIGHT_SPOT            = false,  -- 2.2.1: a refused emergency drop waited for its one spot
 }
 
 -- ── SIDE SETTINGS (2026-09-29, Andrew; Virus) ─────────────────────────
