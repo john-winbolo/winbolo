@@ -9371,6 +9371,20 @@ M.BUILDER_CERTAIN_DEATH_ENGINE_WALK = true
 -- false => in the tank on errand tick 0 (the old check).
 -- PRESETS.mast and PRESETS.keel = false.
 M.BUILDER_CERTAIN_DEATH_OUT_AT_SEND = true
+-- 2026-12-11 (hvm1211 g06 bot2, brain tick 9307): a quick repair sent the
+-- builder while a pill shell aimed at our tank was in flight. Our tank was
+-- stuck on rubble facing south, away from its path. The hull track
+-- (LGM_SHELL_HULL_TRACK, danger.our_track) drove it straight down the path
+-- with no turn, so the shell missed the predicted hull and the check let
+-- him go. The real tank stayed put; the shell ended on it beside him and
+-- killed him.
+-- true => danger.our_track runs the c-sim with real turn on
+-- (cworldsim.set_real_turn, as danger.our_track_long does): the tank turns
+-- from its heading at the terrain's turn rate under the turn speed cap,
+-- and moves on its 16-way heading. false => it heads straight down the
+-- path (the old track). The certain-death check and its walk home use it.
+-- PRESETS.mast and PRESETS.keel = false.
+M.BUILDER_CERTAIN_DEATH_TURN_TRACK = true
 -- 2026-12-07 (shakedown Oil, 20261207_020756_1 bot0, tick 2790): a pill's
 -- shell flew into the forest square the builder stood on and killed him. The
 -- engine counts a shell's hit on a forest or a boat as a hit on that square
@@ -12044,6 +12058,7 @@ M.PRESETS = {
     --   2026-12-11: the certain-death check has the builder out at his
     --   start place on the send tick. KEEL had him in the tank then.
     BUILDER_CERTAIN_DEATH_OUT_AT_SEND = false,
+    BUILDER_CERTAIN_DEATH_TURN_TRACK = false,
     --   2026-12-07: a shell stops on a forest or boat square in the
     --   certain-death test. KEEL let it fly through.
     BLAST_TERRAIN_SQUARE_HIT      = false,
@@ -12729,6 +12744,7 @@ M.PRESETS.mast = {
   LGM_SHELL_HULL_TRACK              = false,  -- 2.2.1: the certain-death hull test held our tank still
   BUILDER_CERTAIN_DEATH_ENGINE_WALK = false,  -- 2.2.1: the certain-death walk was the walk sim's, out and back
   BUILDER_CERTAIN_DEATH_OUT_AT_SEND = false,  -- 2.2.1: the certain-death check had him in the tank on the send tick
+  BUILDER_CERTAIN_DEATH_TURN_TRACK  = false,  -- 2.2.1: the certain-death hull track did not turn
   BLAST_TERRAIN_SQUARE_HIT          = false,  -- 2.2.1: certain-death shells flew through forest and boats
   LGM_PACE_WITH_PILLS               = false,  -- 2.2.1: no builder pacing while farming or capturing, pills or not
   LGM_PACE_ONLY_CHASING             = false,  -- 2.2.1: paced for the whole builder errand, not only his chase back
