@@ -2869,7 +2869,7 @@ renderer directory that are, with the one ImGui file named below:
 `map_colours.c`, `map_markers.c`, `map_terrain.c`, `mapview.c`,
 `dialogs/dialog_quit.cpp`,
 `workshop_sync.c`, `input_source.c`, `news_image_budget.cpp`,
-`dialogs/clip_gif_core.c`, `dialogs/wbn_browser_sort.c`,
+`dialogs/clip_gif_core.c`,
 `newswire_slide.c`, `sim_rules_phrase.c`, `tutorial_tokens.c`,
 `gfx_settings.c`, `gfx_prefs.c`, `tank_label.c` and
 `tank_label_live.c`.
@@ -2905,13 +2905,10 @@ or device of its own either: it is handed its renderer, as
 `sim_rules_phrase.c` is the words a player reads beside a sim rule's
 value, built from lang table strings; `tests/unit/test_sim_rules_desc.c`
 and `test_sim_rules_describe.c` drive it.
-`dialogs/wbn_browser_sort.c` is the sort rule of the WinBolo.net log
-browser's results table, plain C with no SDL, and
-`tests/unit/test_wbn_browser_sort.c` drives it.
 `dialogs/dialog_quit.cpp` is the odd one by directory and not by
 rule: it is one of the files under `dialogs/` that hold no ImGui
-(`dialogs/clip_gif_core.c` and `dialogs/wbn_browser_sort.c` are two
-more on this list), and it is there so that
+(`dialogs/clip_gif_core.c` is another
+on this list), and it is there so that
 `dialogQuitClassify` — what a quit means to
 whichever dialog is up — can be driven from a test with hand-built
 events instead of a window (see "Standalone ImGui dialogs" below).
