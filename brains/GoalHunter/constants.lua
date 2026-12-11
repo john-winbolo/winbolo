@@ -9215,10 +9215,10 @@ M.BUILDER_SEND_CERTAIN_DEATH_ONLY = true
 -- (ping + 10) / 20 ticks late and tries each fire tick +- half of that.
 -- No tuning numbers: engine constants and rules only (see danger.lua).
 -- Exempt: goal pill_place, the forced place beside the tank
--- (goal._place_forced), the deep-sea pill harvest (sea_mine / sea_boat),
--- the forced wall-shield slot of a pill take, the base shield sustain loop,
--- a quick repair of a take blocker (pool row.quick) and the blitz blocker
--- (blitz_blocker.build_cmd).
+-- (goal._place_forced), the deep-sea pill harvest (sea_mine / sea_boat).
+-- Checked like every send (Andrew 2026-12-11): the forced wall-shield slot
+-- of a pill take, the base shield sustain loop (+ farm), a quick repair of
+-- a take blocker (pool row.quick) and the blitz blocker.
 -- Log: BUILDER_PILL_SHOT_PRED t= refuse|close site= job= dest= pill=#id
 -- shot_tick= hit_tick= miss_dist= how= lag= jit= trip= shells=, once per
 -- refusal or close call; pool rows read BP_DENY reason pill_shot(...).

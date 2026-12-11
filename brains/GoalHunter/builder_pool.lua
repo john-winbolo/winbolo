@@ -2748,10 +2748,11 @@ end
 
 -- C.BUILDER_HOLD_UNDER_PILL_FIRE: the winner gate's pill-shot test for one
 -- row (danger.pill_shot_predict on the row's target and job). A quick
--- repair row (C.QUICK_REPAIR_ON_TAKE) is exempt. A refused row gets
--- row.reject "pill_shot(...)"; true. Knob off: false, no work.
+-- repair row (C.QUICK_REPAIR_ON_TAKE) is checked too (Andrew 2026-12-11).
+-- A refused row gets row.reject "pill_shot(...)"; true. Knob off: false,
+-- no work.
 function M.pill_fire_reject(state, world, info, now, row)
-  if not C.BUILDER_HOLD_UNDER_PILL_FIRE or row.quick then return false end
+  if not C.BUILDER_HOLD_UNDER_PILL_FIRE then return false end
   local res = danger.pill_send_check(state, world, info, now, "pool:" .. tostring(row.type),
                                      row.type, row.mx, row.my)
   if not (res and res.hit) then return false end
@@ -3128,9 +3129,8 @@ function M.update(state, world, info, now)
   -- perfectly clear of the same round.
   local winner = nil
   -- C.BUILDER_HOLD_UNDER_PILL_FIRE: a row whose trip a predicted pill shot
-  -- hits is rejected (M.pill_fire_reject); a quick repair of a take blocker
-  -- (C.QUICK_REPAIR_ON_TAKE: that send is made for the take, under the
-  -- target pill's fire) is not.
+  -- hits is rejected (M.pill_fire_reject), a quick repair of a take blocker
+  -- (C.QUICK_REPAIR_ON_TAKE) too.
   if can_send then
     for _, row in ipairs(rows) do
       -- C.BUILDER_ENEMY_TANK_KEEPOUT (builder_keepout.lua): a visible enemy
