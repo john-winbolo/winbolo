@@ -880,6 +880,16 @@ bool clientSimNetLobbyMapChangeBusy(const ClientSim *cs) {
   return transportUdpClientMapChangeBusy((Transport *)&cs->transport);
 }
 
+/* === The WinBolo.net server key === */
+
+bool clientSimGetWbnServerKey(const ClientSim *cs, char *out, size_t outSize) {
+  if (out == NULL || outSize == 0) return false;
+  out[0] = '\0';
+  if (cs == NULL || !cs->hasTransport || !cs->isUdpTransport) return false;
+  return transportUdpClientGetWbnServerKey((Transport *)&cs->transport, out,
+                                           outSize);
+}
+
 /* === Last completed round's replay log === */
 
 int clientSimGetRoundLogState(const ClientSim *cs) {

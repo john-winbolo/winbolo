@@ -2141,7 +2141,23 @@ STR_DLGPLAYERS_HINT_SELECT=동맹 대상으로 선택
 STR_DLGPLAYERS_COL_PING=핑
 STR_PLAYER_TIP_CHAT_SHOWN=채팅 표시됨 — 클릭하면 이 플레이어의 채팅을 음소거해요
 STR_PLAYER_TIP_CHAT_MUTED=채팅 음소거됨 — 클릭하면 이 플레이어의 채팅 음소거를 해제해요
-STR_DLGLOBBY_TOOLTIP_PLAYER_ACTIONS=이 플레이어 차단 또는 차단 해제
+STR_DLGLOBBY_TOOLTIP_PLAYER_ACTIONS=이 플레이어 차단, 차단 해제 또는 신고
+
+# Report: the button beside Block, and the reason choice it opens
+STR_REPORT_BUTTON=신고
+STR_REPORT_TIP=이 플레이어를 WinBolo.net에 신고해요. 플레이어와 이 게임이 채워진 신고 양식을 브라우저에서 열어요.
+STR_REPORT_TITLE={player} 신고
+STR_REPORT_PICK_REASON=어떤 문제인가요? 신고 양식이 브라우저에서 열리고, 거기서 자세한 내용을 추가할 수 있어요.
+STR_REPORT_REASON_CHAT=채팅
+STR_REPORT_REASON_VOICE=음성
+STR_REPORT_REASON_NAME=이름
+STR_REPORT_REASON_CHEATING=부정행위
+STR_REPORT_REASON_OTHER=기타
+STR_REPORT_OPENED=브라우저에서 신고 양식을 열었어요.
+STR_REPORT_OPEN_FAILED=신고 양식을 열 수 없어요. www.winbolo.net/report 에서 이 플레이어를 신고할 수 있어요.
+STR_REPORT_SUGGEST_BLOCK=이 플레이어를 차단할 수도 있어요. 차단하면 채팅, 음성, 핑이 더 이상 전달되지 않아요.
+STR_REPORT_BLOCKED=이 플레이어는 차단되었어요.
+
 STR_DLGWBN_SELECTPROMPT=세부 정보를 보려면 게임을 선택하세요
 STR_DLGLOBBY_LASTROUND_TITLE=지난 라운드
 STR_DLGLOBBY_LASTROUND_COL_NAME=이름

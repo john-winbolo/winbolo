@@ -2142,7 +2142,23 @@ STR_DLGPLAYERS_HINT_SELECT=Välj för allians
 STR_DLGPLAYERS_COL_PING=Ping
 STR_PLAYER_TIP_CHAT_SHOWN=Chatten visas — klicka för att tysta den här spelarens chatt
 STR_PLAYER_TIP_CHAT_MUTED=Chatten är tystad — klicka för att slå på den här spelarens chatt
-STR_DLGLOBBY_TOOLTIP_PLAYER_ACTIONS=Blockera eller avblockera den här spelaren
+STR_DLGLOBBY_TOOLTIP_PLAYER_ACTIONS=Blockera, avblockera eller anmäl den här spelaren
+
+# Report: the button beside Block, and the reason choice it opens
+STR_REPORT_BUTTON=Anmäl
+STR_REPORT_TIP=Anmäl den här spelaren till WinBolo.net. Öppnar anmälningsformuläret i webbläsaren med spelaren och det här spelet redan ifyllda.
+STR_REPORT_TITLE=Anmäl {player}
+STR_REPORT_PICK_REASON=Vad är problemet? Anmälningsformuläret öppnas i webbläsaren, där du kan lägga till detaljerna.
+STR_REPORT_REASON_CHAT=Chatt
+STR_REPORT_REASON_VOICE=Röst
+STR_REPORT_REASON_NAME=Namn
+STR_REPORT_REASON_CHEATING=Fusk
+STR_REPORT_REASON_OTHER=Annat
+STR_REPORT_OPENED=Anmälningsformuläret har öppnats i webbläsaren.
+STR_REPORT_OPEN_FAILED=Anmälningsformuläret kunde inte öppnas. Du kan anmäla spelaren på www.winbolo.net/report.
+STR_REPORT_SUGGEST_BLOCK=Du kan också blockera spelaren, så att chatt, röst och pingar från hen inte längre når dig.
+STR_REPORT_BLOCKED=Den här spelaren är blockerad.
+
 STR_DLGWBN_SELECTPROMPT=Välj ett spel för att visa dess detaljer
 STR_DLGLOBBY_LASTROUND_TITLE=Senaste omgången
 STR_DLGLOBBY_LASTROUND_COL_NAME=Namn

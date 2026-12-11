@@ -46,6 +46,7 @@
 #include "imgui_keysetup.h"  /* imguiKeySetupOpenInGame — the push-to-talk row's Change button */
 #include "imgui_settings.h"  /* imguiSettingsVoice* — the shared voice controls */
 #include "imgui_mute_widgets.h"  /* imguiPushDangerButton — the Block button */
+#include "imgui_report_player.h" /* reportPlayerStart / Render — Report, beside Block */
 #include "../../wb_theme.h"  /* g_theme / wbThemeColor — team tints, tag pills */
 extern "C" {
 #include "client_sim.h"      /* ClientSim + lobby getters; MAX_TANKS, BrainList, PingBand */
@@ -2856,6 +2857,9 @@ void lobbyRenderTeamGroupedPlayers(ClientSim *cs,
     /* Connected spectators, listed below the teams + unassigned tray. */
     renderSpectatorGroup(cs, myPlayerNum, s);
 
+    /* Report's reason choice, when a player's Report was pressed. */
+    reportPlayerRender(cs);
+
     /* Deferred-open kick-confirm modal. OpenPopup must happen in the
      * same ID scope as BeginPopupModal, so we set a flag inside the
      * team child windows and pop it open here at the outer scope. */
@@ -2917,9 +2921,10 @@ void lobbyRenderTeamGroupedPlayers(ClientSim *cs,
 /* ── Another player's Block sub-row ───────────────────────────────
  * Under a player's row, opened from the toggle after their mute cells:
  * Block / Unblock, which sets or clears their chat, voice and pings together
- * in the saved mute list, the same button the in-game players panel's open
- * row has. While they are not blocked it says what Block does; a list with
- * no room left says so in red. */
+ * in the saved mute list, and Report, which opens WinBolo.net's report form
+ * for them: the same buttons the in-game players panel's open row has. While
+ * they are not blocked it says what Block does; a list with no room left says
+ * so in red. */
 static void renderPlayerBlockRow(ClientSim *cs, int slot, float s,
                                  float contentW) {
     const float indent = 28.0f * s;
@@ -2936,6 +2941,21 @@ static void renderPlayerBlockRow(ClientSim *cs, int slot, float s,
             cs, (unsigned char)slot, SAVED_MUTE_ALL, !blocked);
     }
     imguiPopButtonColours();
+    imguiHandOnHover();
+    ImGui::SameLine();
+    char reportLabel[96];
+    SDL_snprintf(reportLabel, sizeof(reportLabel), "%s##lobbyreport%d",
+                 langGetText(STR_REPORT_BUTTON), slot);
+    if (ImGui::Button(reportLabel)) {
+        /* The name and badge as this list shows them: the verified badge is
+         * left off in a single-player or LAN game. */
+        const ClientLobbySlot *who = clientSimGetLobbySlot(cs, (BYTE)slot);
+        const bool verifiedShown =
+            (who->clientFlags & PLAYER_FLAG_WBN_VERIFIED) != 0 &&
+            !clientSimIsSinglePlayer(cs) && !clientSimIsLanOnly(cs);
+        reportPlayerStart(cs, slot, who->playerName, verifiedShown);
+    }
+    imguiHelpTooltip(langGetText(STR_REPORT_TIP));
     imguiHandOnHover();
     /* The sub-row draws in the table's first column, so the wrap is set
      * against the panel's width rather than that column's. */

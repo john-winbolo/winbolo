@@ -2140,7 +2140,23 @@ STR_DLGPLAYERS_HINT_SELECT=选为结盟对象
 STR_DLGPLAYERS_COL_PING=延迟
 STR_PLAYER_TIP_CHAT_SHOWN=聊天已显示 — 点击可屏蔽该玩家的聊天
 STR_PLAYER_TIP_CHAT_MUTED=聊天已屏蔽 — 点击可取消屏蔽该玩家的聊天
-STR_DLGLOBBY_TOOLTIP_PLAYER_ACTIONS=屏蔽或取消屏蔽该玩家
+STR_DLGLOBBY_TOOLTIP_PLAYER_ACTIONS=屏蔽、取消屏蔽或举报该玩家
+
+# Report: the button beside Block, and the reason choice it opens
+STR_REPORT_BUTTON=举报
+STR_REPORT_TIP=向 WinBolo.net 举报该玩家。在浏览器中打开举报表单，玩家和本局游戏已填好。
+STR_REPORT_TITLE=举报 {player}
+STR_REPORT_PICK_REASON=是什么问题？举报表单会在浏览器中打开，你可以在那里补充详情。
+STR_REPORT_REASON_CHAT=聊天
+STR_REPORT_REASON_VOICE=语音
+STR_REPORT_REASON_NAME=名称
+STR_REPORT_REASON_CHEATING=作弊
+STR_REPORT_REASON_OTHER=其他
+STR_REPORT_OPENED=已在浏览器中打开举报表单。
+STR_REPORT_OPEN_FAILED=无法打开举报表单。你可以在 www.winbolo.net/report 举报该玩家。
+STR_REPORT_SUGGEST_BLOCK=你也可以屏蔽该玩家，这样就不会再收到其聊天、语音和标记。
+STR_REPORT_BLOCKED=该玩家已被屏蔽。
+
 STR_DLGWBN_SELECTPROMPT=选择一局游戏以查看详情
 STR_DLGLOBBY_LASTROUND_TITLE=上一局
 STR_DLGLOBBY_LASTROUND_COL_NAME=名称

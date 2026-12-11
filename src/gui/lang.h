@@ -2775,6 +2775,20 @@
 #define STR_PLAYER_TIP_CHAT_SHOWN               4117
 #define STR_PLAYER_TIP_CHAT_MUTED               4118
 #define STR_DLGLOBBY_TOOLTIP_PLAYER_ACTIONS     4119
+/* Report: the button beside Block, and the reason choice it opens */
+#define STR_REPORT_BUTTON                       4600
+#define STR_REPORT_TIP                          4601
+#define STR_REPORT_TITLE                        4602
+#define STR_REPORT_PICK_REASON                  4603
+#define STR_REPORT_REASON_CHAT                  4604
+#define STR_REPORT_REASON_VOICE                 4605
+#define STR_REPORT_REASON_NAME                  4606
+#define STR_REPORT_REASON_CHEATING              4607
+#define STR_REPORT_REASON_OTHER                 4608
+#define STR_REPORT_OPENED                       4609
+#define STR_REPORT_OPEN_FAILED                  4610
+#define STR_REPORT_SUGGEST_BLOCK                4611
+#define STR_REPORT_BLOCKED                      4612
 
 /* Players menu — open the players panel */
 #define STR_MENU_PLAYERS_PANEL                  2058
