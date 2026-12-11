@@ -997,6 +997,12 @@ struct ServerSim {
      * first client built each interval consume it and starve the rest. */
     uint32_t     lastFullSyncTick[MAX_TANKS];
 
+    /* The sim tick of the last snapshot built for each recipient that carried
+     * the pill list, on a full sync or between two (PILL_LIST_INTERVAL). No
+     * reset of its own: everything that forces a full sync zeroes
+     * lastFullSyncTick, and a full sync carries the list and writes this. */
+    uint32_t     lastPillListTick[MAX_TANKS];
+
     /* viewPolicyDecay: last sim tick the player's tank was within
      * VIEW_DECAY_NEAR_TILES of the item. 0 = never (not viewable). */
     uint32_t     pillNearTick[MAX_TANKS][MAX_PILLS];
