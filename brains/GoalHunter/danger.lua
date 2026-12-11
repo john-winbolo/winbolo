@@ -1857,10 +1857,15 @@ M._tank_at = tank_at
 -- gap between two such shots is the pill's reload then (pillsUpdate:
 -- reload counts up to speed, then it fires). p._pf_last: the last shot
 -- seen; p._pf_gap: the gap before it. A shot that hit something before we
--- saw it makes one gap twice as long; the next shot puts it right.
+-- saw it makes one gap twice as long; the next shot puts it right. A gap
+-- over pill_attack_ticks (the slowest a pill reloads) is a pill with no
+-- target for a while, not its reload: the old gap stays.
 function M.note_pill_fire(world, info, now)
   if not (world and world.pills and info and info.objects) then return end
   local QR = require("quick_repair")
+  local x = require("live_physics").context(info, M._LPX) or {}
+  M._LPX = x
+  local slow = x.pill_attack_ticks or 100
   local lead = QR.shell_lead(info)
   local near = (lead + 0.5) * C.SHELL_SPEED
   for _, ob in ipairs(info.objects) do
@@ -1873,7 +1878,9 @@ function M.note_pill_fire(world, info, now)
             local vx =  U.bsin_f(ob.angle or 0) * C.SHELL_SPEED
             local vy = -U.bcos_f(ob.angle or 0) * C.SHELL_SPEED
             if k <= lead and QR.ticks_to_tile(ob.x + 0.0, ob.y + 0.0, -vx, -vy, p.mx, p.my, lead + 1) then
-              if p._pf_last and now > p._pf_last then p._pf_gap = now - p._pf_last end
+              if p._pf_last and now > p._pf_last and now - p._pf_last <= slow then
+                p._pf_gap = now - p._pf_last
+              end
               p._pf_last = now
               break
             end
