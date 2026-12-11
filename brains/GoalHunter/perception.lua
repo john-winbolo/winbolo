@@ -186,6 +186,7 @@ function M.update(state, world, info)
   local pill_threats = {}
   local nearest_hostile_pill = nil
   local nearest_hostile_pill_dist = math.huge
+  local pill_threat_euclid = C.PILL_THREATS_EUCLID
   local friendly_pills_damaged = 0
   local friendly_pill_count = 0
   local dead_neutral_pill_count = 0
@@ -219,7 +220,10 @@ function M.update(state, world, info)
         elseif p.owner == "neutral" then
           neutral_pill_count = neutral_pill_count + 1
         end
-        local d = U.mdist(tmx, tmy, p.mx, p.my)
+        -- C.PILL_THREATS_EUCLID: straight-line distance (a (5,5) pill is
+        -- 7.07, in range); false = the old Manhattan distance.
+        local d = pill_threat_euclid and U.edist(tmx, tmy, p.mx, p.my)
+                  or U.mdist(tmx, tmy, p.mx, p.my)
         -- Track nearest hostile/neutral pill (any distance)
         if d < nearest_hostile_pill_dist then
           nearest_hostile_pill_dist = d

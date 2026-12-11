@@ -1568,13 +1568,15 @@ function M.base_shield_sustain(state, world, info, goal, b)
   -- perception list. Each pill hit pushed the tank 1 tile west off the
   -- pad; at 10 steps from the tank the pill left pill_threats and the
   -- shield ended pill_gone and restarted on every hit.
+  -- C.PILL_THREATS_EUCLID: the pad range is straight-line, as the pick's.
   if S.pill and C.BASE_SHIELD_PILL_AT_PAD then
     local live = false
     for _, p in pairs(world and world.pills or {}) do
       if p.mx == S.pill.mx and p.my == S.pill.my then
         live = (p.health or 0) > 0 and not p.in_tank
                and (p.owner == "hostile" or p.owner == "neutral")
-               and U.mdist(S.bmx, S.bmy, p.mx, p.my) <= C.PILL_RANGE_MAP
+               and (C.PILL_THREATS_EUCLID and U.edist(S.bmx, S.bmy, p.mx, p.my)
+                    or U.mdist(S.bmx, S.bmy, p.mx, p.my)) <= C.PILL_RANGE_MAP
         break
       end
     end
