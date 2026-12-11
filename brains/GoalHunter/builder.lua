@@ -1753,10 +1753,20 @@ function M.base_shield_sustain(state, world, info, goal, b)
              and require("live_physics").context(info, {}) or nil
   if C.BASE_SHIELD_V2_SCHED then BSV2.track(state, world, info, S, now, x2) end
   if C.BASE_SHIELD_V2_STAY then
-    local why_leave = BSV2.verdict(state, world, info, S, BSV2.base_armour(info), now, x2)
-    if why_leave then
+    local barm = BSV2.base_armour(info)
+    local why_leave = BSV2.verdict(state, world, info, S, barm, now, x2)
+    -- C.PAD_LEAVE_SURVIVE_TURN: a leave under pill fire (not an enemy tank)
+    -- waits on the pad while the exit hits take more than the armour and
+    -- staying still gains armour (BSV2.leave_hold); the sustain loop below
+    -- keeps refuelling and repairing meanwhile.
+    if why_leave and C.PAD_LEAVE_SURVIVE_TURN and why_leave ~= "enemy_tank"
+       and BSV2.leave_hold(state, info, S, barm, now, x2, "bsv2", why_leave, nil) then
+      -- held: PAD_LEAVE_HOLD logged on change
+    elseif why_leave then
       BSV2.leave(state, tmx, tmy, why_leave, now)
       M.bss_log(state, "leave", "why=" .. why_leave, true)
+    elseif C.PAD_LEAVE_SURVIVE_TURN then
+      BSV2.leave_hold_reset(state, "bsv2")
     end
   end
   -- C.REFUEL_ANGRY_PILL_MOVE (refuel_angry_move.lua): the shield pill is

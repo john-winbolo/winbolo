@@ -136,6 +136,7 @@ function M.step(state, world, info, S, now, x)
   local angry, I, calm = M.angry(state, S, x, now)
   if not angry then
     S.angry_ck, S.angry_pick, S.angry_why, S.angry_log = nil, nil, nil, nil
+    if C.PAD_LEAVE_SURVIVE_TURN then require("base_shield_v2").leave_hold_reset(state, "angry_move") end
     return false
   end
   -- Re-check on each pill fire and each builder status change: anger and
@@ -153,6 +154,15 @@ function M.step(state, world, info, S, now, x)
         tostring(S.angry_why), S.angry_chip or ""))
     end
     return false
+  end
+  -- C.PAD_LEAVE_SURVIVE_TURN: stay on the pad (the sustain loop keeps
+  -- refuelling and repairing) while the hits of the exit toward the safer
+  -- base take more than the armour and staying still gains armour.
+  if C.PAD_LEAVE_SURVIVE_TURN then
+    local BSV2 = require("base_shield_v2")
+    if BSV2.leave_hold(state, info, S, BSV2.base_armour(info), now, x, "angry_move", "angry", e.b) then
+      return false
+    end
   end
   if info.man_status == C.LGM_MOVING then
     if changed(S, e.id) and BRAIN_DEBUG_MODE then

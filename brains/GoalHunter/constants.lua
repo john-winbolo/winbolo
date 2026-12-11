@@ -3219,6 +3219,25 @@ M.BSV2_LEAVE_HOLD_GT     = 300  -- 6 s refuel block on a base we left
 -- re-sim keeps the old path when the new one gets him shot. false => wait
 -- for the refuel pass (old). KEEL / MAST: false.
 M.BSV2_LEAVE_DROP_GOAL   = true
+-- PAD_LEAVE_SURVIVE_TURN (2026-12-11, Andrew picked option A: "leave only
+-- if the tank can survive the turn"). With BSV2_LEAVE_DROP_GOAL the tank
+-- left the pad at once on a BASE_SHIELD_V2_LEAVE why=last_hit, and the
+-- exit (a ~180 degree turn on the pad next to the pill, then the drive out
+-- of range) cost more armour than it had: arenas ex11_iv42 (left at armour
+-- 8, died) and ex11_lagr (left at 4, one hit killed it; off refuelled to 6
+-- and lived ~150 thinks longer); the angry-pill move (REFUEL_ANGRY_PILL_MOVE)
+-- in ex10_safe_on left at 10, arrived at 5. true => before a pad leave
+-- under pill fire (the base shield leave verdict, except enemy_tank, and the
+-- angry-pill move) estimate the hits that land on the tank during the exit
+-- (base_shield_v2 M.exit_estimate: turn at the engine turn rate and ramp,
+-- drive out of the pill's range, the pill's interval and last fire, the
+-- front wall's hits left take the shells of the turn). When the armour
+-- cannot take them and staying still gains armour (the front wall stands,
+-- the base can give), stay on the pad and keep refuelling (and repairing)
+-- until it can. Once the leave is allowed, BSV2_LEAVE_DROP_GOAL still drops
+-- the goal at once. No new numbers. false => leave at once (old). KEEL /
+-- MAST: false.
+M.PAD_LEAVE_SURVIVE_TURN = true
 M.BSV2_HOLD_FIRE_BRADS   = 16   -- no shot when the gun is this close to the shield pill (256 brads a turn)
 M.BSV2_RAY_CACHE_KEYS    = 8    -- pads x pills kept in the ray and plan caches
 M.BSV2_FIRE_SAME_GT      = 3    -- two fire readings this close are one fire
@@ -12193,6 +12212,8 @@ M.PRESETS = {
     BUILDER_STEER_NO_DEST_SQUARE = false,
     -- 2026-12-11: a base shield leave waits for the refuel pass to drop the goal (old rule).
     BSV2_LEAVE_DROP_GOAL = false,
+    -- 2026-12-11: a pad leave under pill fire does not wait for armour to survive the exit (old rule).
+    PAD_LEAVE_SURVIVE_TURN = false,
     -- 2026-12-10: no refuel block on a pad after a no_forest shield give-up.
     BASE_SHIELD_NOFOREST_REJECT_TICKS = 0,
     -- 2026-12-06: the world sim pill cooldown doubles the interval (old rule).
@@ -13050,6 +13071,7 @@ M.PRESETS.mast = {
   REFUEL_ANGRY_PILL_MOVE            = false,  -- 2026-12-11: 2.2.1 had no base shield, so no angry-pill move
   BUILDER_STEER_NO_DEST_SQUARE      = false,  -- 2026-12-11: 2.2.1 had no send steer
   BSV2_LEAVE_DROP_GOAL              = false,  -- 2026-12-11: 2.2.1 had no base shield leave
+  PAD_LEAVE_SURVIVE_TURN            = false,  -- 2026-12-11: 2.2.1 had no base shield leave, so no exit-hit check
   BASE_SHIELD_NOFOREST_REJECT_TICKS = 0,      -- 2026-12-10: 2.2.1 had no refuel block after a no_forest give-up
   WSIM_PILL_COOLDOWN_STEP           = false,  -- 2026-12-06: 2.2.1 world sim doubled the pill interval on cooldown
   AIM_FLOAT_ANGLE                   = false,  -- 2.2.1 aimed with the floored info.direction
