@@ -886,8 +886,11 @@ local function nearest_resupply_base(world, tmx, tmy, in_boat, ammo, state, info
         -- bound, because a diagonal step costs 1.41, not 2.
         -- C.REFUEL_CARRY_SAFE_BASE on (carrying): no early exit, every base
         -- is priced (a far padsafe or far own base can win, rule C).
+        -- A C.REFUEL_ANGRY_PILL_MOVE pin (state._refuel_angry): no early
+        -- exit either, the pinned base must be priced.
         if best_score ~= math.huge and U.rdist(tmx, tmy, b.mx, b.my) > best_score
-           and not M.refuel_carry_safe_on(info) then
+           and not M.refuel_carry_safe_on(info)
+           and not (state and state._refuel_angry) then
           goto skip
         end
         local travel = smart_cost(KIND_NORMAL, tmx, tmy, b.mx, b.my, in_boat and 1 or 0,
@@ -1070,6 +1073,20 @@ local function nearest_resupply_base(world, tmx, tmy, in_boat, ammo, state, info
     if e then
       best_score, best_id, best = e.score, e.id, e.b
       carry_chip = chip
+    end
+  end
+  -- C.REFUEL_ANGRY_PILL_MOVE: we left an angry-pill pad for a safer base
+  -- (refuel_angry_move.lua); keep that base while it stays usable.
+  if C.REFUEL_ANGRY_PILL_MOVE then
+    local pin = require("refuel_angry_move").pin(state, now, tmx, tmy)
+    if pin ~= nil and pin ~= best_id then
+      for _, cd in ipairs(candidates) do
+        if cd.id == pin and not cd.reject and (cd.score or -1) >= 0 and world.bases[cd.id] then
+          best_score, best_id, best = cd.score, cd.id, world.bases[cd.id]
+          carry_chip = carry_chip .. string.format(" angrymove{pin #%s}", tostring(pin))
+          break
+        end
+      end
     end
   end
   return best, best_id, best_score, candidates
@@ -19248,6 +19265,29 @@ function M.finalize_pools(state, world, info)
     if e then
       pr1.best_id, pr1.best_cost, pr1.best_obj = e.id, e.cost, e.b
       carry_chip = chip
+    end
+  end
+  -- C.REFUEL_ANGRY_PILL_MOVE: we left an angry-pill pad for a safer base
+  -- (refuel_angry_move.lua); keep that base while it is usable (no
+  -- _reject, a finite cost, not blocked).
+  if C.REFUEL_ANGRY_PILL_MOVE and pr1 and pr1.candidates then
+    local pin = require("refuel_angry_move").pin(state, now, tmx, tmy)
+    if pin ~= nil and pin ~= pr1.best_id then
+      local pc_, po_ = math.huge, nil
+      for _, cand in ipairs(pr1.candidates) do
+        if cand.id == pin then
+          local ce = state.cost_cache and state.cost_cache["1:" .. tostring(cand.id)]
+          local o = cand.obj or (world.bases and world.bases[cand.id])
+          if o and ce and not ce._reject and type(cand.cost) == "number" and cand.cost < pc_
+             and not M.refuel_pad_blocked(state, o.mx, o.my) then
+            pc_, po_ = cand.cost, o
+          end
+        end
+      end
+      if po_ then
+        local ra = state._refuel_angry
+        pr1.best_id, pr1.best_cost, pr1.best_obj = pin, pc_, po_
+      end
     end
   end
   -- Decisive refuel diagnostic: distinguishes the three "no refuel winner"
