@@ -1,6 +1,6 @@
 -- g06_free_pill -- a dead pill of our own with no fire on the way should be
--- picked up before a refuel trip. EXPECTED FAIL: the fix (proposed knob
--- CAPTURE_FREE_PILL_WSIM) is not built; its numbers wait for Andrew.
+-- picked up before a refuel trip. The fix: knob CAPTURE_FREE_PILL_WSIM
+-- (2026-12-11; HELM on, MAST and KEEL off).
 --
 -- THE INCIDENT. Debug session 20261211_084947_1_hvm1211_g06_part1of29,
 -- bot2 (HELM, brain 7f727bdcb), brain tick 4613. Our pill #0 lay dead at
@@ -31,14 +31,15 @@
 --
 -- THE VERDICT: GRAB <= GRAB_LIMIT (400 brain ticks, 8 s; test-only
 -- threshold) over WATCH (1500 brain ticks). The drive from the base to #0
--- takes about 250 brain ticks. At 7f727bdcb and at the current head the bot
--- first refuels (armour 20 -> 40, shells 0 -> 12) and grabs #0 at 479, so
--- the arena is marked expect=fail until the fix is approved and built.
+-- takes about 250 brain ticks on the road (longer with the turn off the
+-- base into forest). At 7f727bdcb the bot first refuels (armour 20 -> 40,
+-- shells 0 -> 12) and grabs #0 at 479: FAIL. With CAPTURE_FREE_PILL_WSIM
+-- the capture is priced 8 at the first probe and the bot leaves with 0
+-- shells: PASS.
 --
 -- One arena frame is one brain tick (the hook tick steps by 2).
 --
 -- GATE: ticks=6000 bots=1 ai=yesfull gametype=open
--- GATE: expect=fail free-pill pricing fix (CAPTURE_FREE_PILL_WSIM) awaits Andrew's numbers
 
 local US, THEM = 0, 1
 local FREE = { 124, 113 }

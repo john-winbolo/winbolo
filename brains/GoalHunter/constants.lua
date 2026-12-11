@@ -333,6 +333,29 @@ M.TAKE_COVER_PRETEND_HAUL_MARGIN = true  -- 2026-12-10
 -- exemption was skipped, and DEFEND_ALARM_ON fired at t=22591 (FULL).
 -- Off (MAST, KEEL) = the old rule. No new numbers.
 M.DEFEND_ALARM_ALLY_SHELL_EXEMPT = true  -- 2026-12-11
+-- CAPTURE_FREE_PILL_WSIM (2026-12-11, bug fix, HELM; Andrew): a dead pill
+-- whose capture trip the world sim says we survive is priced as free.
+-- "Free" needs three things, all from the capture route probe (goals.lua
+-- capture_route_probe), which runs the wsim for the pool-4 leader only:
+--   (1) the sim reaches the pill square, and the damage taken on the way
+--       IN is no larger than our armour now (the engine kills a tank only
+--       when damage > armour, tank.c; arriving at 0 armour is OK). The
+--       exit leg is not checked: the bot can panic-build after the grab.
+--   (2) no enemy tank's path to the pill is <= ours +
+--       CAPTURE_FREE_PILL_RIVAL_MARGIN tiles.
+--   (3) the pill is dead and not carried.
+-- When free, the capture cost is min(cost, CAPTURE_FREE_PILL_COST_CAP),
+-- also after the ground influence multiplier. A pill that turns free
+-- asks for a replan at once (not at the next GOAL_REPLAN_INTERVAL).
+-- Why: 20261211_084947_1_hvm1211_g06 bot2 t=4613 (brain tick, 1:32): our
+-- dead pill #0 (124,113) was 12 path tiles away; the probe said "wsim
+-- dmg=0 killed=false", but capture cost 11.5 lost to an on-base refuel
+-- (11.0). The bot left at t=4979 and took the pill at about t=5316,
+-- in a fight with enemy p1 on the pill square (armour 40 to 5).
+-- Off (MAST, KEEL) = the wsim verdict picks the route only, not the price.
+M.CAPTURE_FREE_PILL_WSIM = true  -- 2026-12-11
+M.CAPTURE_FREE_PILL_RIVAL_MARGIN = 3  -- tiles; Andrew 2026-12-11
+M.CAPTURE_FREE_PILL_COST_CAP = 8      -- Andrew 2026-12-11; beats kill_lgm on purpose
 -- Radial falloff at the edge of PILL_RANGE_MAP. 0.5 = 50% drop, so the
 -- rim reads as 50% of point-blank danger. The whole disk is in the
 -- pill's actual fire range; the earlier 1-d/(R+1) curve dropped to
@@ -10972,6 +10995,9 @@ M.PRESETS = {
     -- 2026-12-11: an ally shell can read as an enemy tank hit
     -- (DEFEND_ALARM_ALLY_SHELL_EXEMPT comment).
     DEFEND_ALARM_ALLY_SHELL_EXEMPT = false,
+    -- 2026-12-11: the wsim verdict does not price a capture
+    -- (CAPTURE_FREE_PILL_WSIM comment).
+    CAPTURE_FREE_PILL_WSIM = false,
     -- 2026-12-08 (Andrew): Manhattan repair-dead distance
     -- (REPAIR_DEAD_COST_EUCLID comment).
     REPAIR_DEAD_COST_EUCLID = false,
@@ -12440,6 +12466,9 @@ M.PRESETS.mast = {
   -- Added after 2.2.1 (2026-12-11): 2.2.1 could count an ally's shell as an
   -- enemy tank hit (DEFEND_ALARM_ALLY_SHELL_EXEMPT comment).
   DEFEND_ALARM_ALLY_SHELL_EXEMPT    = false,
+  -- Added after 2.2.1 (2026-12-11, Andrew): 2.2.1 priced a capture without
+  -- the wsim verdict (CAPTURE_FREE_PILL_WSIM comment).
+  CAPTURE_FREE_PILL_WSIM            = false,
   -- Added after 2.2.1 (2026-12-08, Andrew): 2.2.1 priced a dead pill's
   -- repair on Manhattan distance (REPAIR_DEAD_COST_EUCLID comment).
   REPAIR_DEAD_COST_EUCLID           = false,
