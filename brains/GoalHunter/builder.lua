@@ -372,6 +372,102 @@ function M.guard_build_spot(world, info, tmx, tmy, threat_mx, threat_my, state)
   return best_cx, best_cy, best_tier, cands, best_cls
 end
 
+-- C.BUILDER_FIREFIGHT_SPOT (Andrew 2026-12-11, hvm1211 g06 bot2 t14992):
+-- under tank fire the emergency drop (goal._place_forced) kept one spot
+-- between our tank and the enemy, and the send check refused it 97 ticks in
+-- a row (shell_will_hit) while the tank lost 20 armour. Andrew: "at ~30
+-- degrees off from directly behind the line from enemy tank to our tank is
+-- usually pretty safe".
+--
+-- firefight_spot_order: every square around the tank from
+-- DEFENSIVE_BUILD_MIN_DIST to DEFENSIVE_BUILD_MAX_DIST (euclid, rounded),
+-- ordered by how far its bearing is from BUILDER_FIREFIGHT_SPOT_ANGLE_DEG off
+-- "behind" (the bearing enemy -> our tank, carried on past the tank): the two
+-- squares at behind +-30 first, then outwards in angle on both sides, the
+-- side toward the enemy last. Ties: nearer first, then by position (the
+-- order is fixed run to run). Pure: no world reads.
+function M.firefight_spot_order(tmx, tmy, emx, emy)
+  local behind = U.aim_at_f(emx, emy, tmx, tmy)
+  local want = C.BUILDER_FIREFIGHT_SPOT_ANGLE_DEG or 30
+  local lo, hi = C.DEFENSIVE_BUILD_MIN_DIST or 1, C.DEFENSIVE_BUILD_MAX_DIST or 5
+  local list = {}
+  for dy = -hi, hi do
+    for dx = -hi, hi do
+      local d = math.floor(math.sqrt(dx * dx + dy * dy) + 0.5)
+      if d >= lo and d <= hi then
+        local a = U.aim_at_f(tmx, tmy, tmx + dx, tmy + dy)
+        local off = (a - behind) % 256
+        if off >= 128 then off = off - 256 end
+        local deg = math.abs(off) * 360 / 256
+        list[#list + 1] = { mx = U.mclamp(tmx + dx), my = U.mclamp(tmy + dy), dist = d,
+                            deg = deg, key = math.abs(deg - want) }
+      end
+    end
+  end
+  table.sort(list, function(a, b)
+    if math.abs(a.key - b.key) > 1e-6 then return a.key < b.key end
+    if a.dist ~= b.dist then return a.dist < b.dist end
+    if a.my ~= b.my then return a.my < b.my end
+    return a.mx < b.mx
+  end)
+  return list
+end
+
+-- firefight_enemy: the nearest visible enemy tank (state.perc.enemy_tanks,
+-- the same list the offensive / panic build reads), as { mx, my }, or nil.
+function M.firefight_enemy(state, info)
+  local best, bd = nil, math.huge
+  for _, et in ipairs((state.perc and state.perc.enemy_tanks) or {}) do
+    if et.mx and et.my and (et.dist or 0) < bd then best, bd = et, et.dist or 0 end
+  end
+  return best
+end
+
+-- firefight_spot: the first square in firefight_spot_order that a pill can go
+-- on (the guard-spot tests: not blocked, placeable, the new-pill tile check,
+-- grass / road / swamp / rubble / crater, no wall between, no mine, not in
+-- the map-edge band, not on a blitz line, the builder can walk there) AND
+-- that the send checks pass (refuse(site, x, y) false: the enemy-tank
+-- keep-out, the pill shot hold, the certain-death check). skip_mx/skip_my:
+-- the spot just refused. Returns mx, my, deg, n_tried or nil, n_tried.
+-- `extra`: an optional extra test fn(mx, my) -> reason or nil, the plug-in
+-- point for a predictor of the enemy tank's next shots (not built here).
+function M.firefight_spot(state, world, info, now, refuse, emx, emy, skip_mx, skip_my, extra)
+  local tmx, tmy = bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8)
+  local blocked = state and state.blocked or nil
+  local sq = require("squad")
+  local blitz_lines = state and sq.blitz_shot_lines(state, world, now, info.player_number)
+  local edge = C.MAP_EDGE_BAND
+  local tried = 0
+  for _, c in ipairs(M.firefight_spot_order(tmx, tmy, emx, emy)) do
+    local cx, cy = c.mx, c.my
+    local ok = not (cx == skip_mx and cy == skip_my)
+    if ok then
+      local blk_until = blocked and blocked[cy * C.MAP_W + cx] or nil
+      ok = not (blk_until and now < blk_until) and U.is_placeable(cx, cy, world)
+    end
+    if ok then
+      local tt = U.ttype(cx, cy)
+      ok = tt == C.T_GRASS or tt == C.T_ROAD or tt == C.T_SWAMP
+           or tt == C.T_RUBBLE or tt == C.T_CRATER
+    end
+    ok = ok and not (cx <= edge or cx >= C.MAP_W - edge or cy <= edge or cy >= C.MAP_W - edge)
+    ok = ok and bit.band(U.traw(cx, cy), TERRAIN_MINE_FLAG) == 0
+    ok = ok and not M.place_tile_check(state, world, info, cx, cy, now, true)
+    ok = ok and PF.wall_hp_between(tmx, tmy, cx, cy) == 0
+    ok = ok and not (blitz_lines and sq.tile_on_blitz_line(world, blitz_lines, cx, cy, now))
+    ok = ok and lgm_walk_from_tank(info, tmx, tmy, cx, cy) ~= -1
+    ok = ok and not (extra and extra(cx, cy))
+    if ok then
+      tried = tried + 1
+      if not refuse("place_pill", cx, cy) then
+        return cx, cy, c.deg, tried
+      end
+    end
+  end
+  return nil, tried
+end
+
 -- Should the builder be sent from where we stand, rather than the tank driving
 -- onto the spot first? Any ONE of three:
 --
@@ -2308,7 +2404,7 @@ function M.pill_fire_exempt(state, site)
   return false
 end
 
-local function send_refused(state, world, info, now, site, x, y, job)
+local function send_refused(state, world, info, now, site, x, y, job, quiet)
   -- C.BUILDER_ENEMY_TANK_KEEPOUT (builder_keepout.lua): a visible enemy tank
   -- within the keep-out radius of the target or the walk = no send. Asked
   -- whatever BUILDER_SEND_CERTAIN_DEATH_ONLY says. Exempt: a player's own
@@ -2343,7 +2439,9 @@ local function send_refused(state, world, info, now, site, x, y, job)
   local hit = danger.lgm_certain_death(world, info, x, y,
                                       job or SEND_SITE_JOB[site])
   if not hit then return false end
-  danger.log_certain_death(now, site, x, y, hit)
+  -- quiet: a candidate-spot search (M.firefight_spot) asks many squares in
+  -- one tick; only the spot it keeps or the plain send logs.
+  if not quiet then danger.log_certain_death(now, site, x, y, hit) end
   state._builder_no_dispatch = { tick = now, why = "shell_will_hit",
                                  site = site,
                                  mode = state.builder and state.builder.mode }
@@ -3126,7 +3224,34 @@ M._decide_inner = function(state, world, info, now)
       b.place_gate_fails or 0, C.PLACE_REFUSE_GIVEUP_TICKS or 100))
 
     if gate_ok then
-      if refuse("place_pill", px, py) then return nil end
+      if refuse("place_pill", px, py) then
+        -- C.BUILDER_FIREFIGHT_SPOT: the emergency drop beside our tank under
+        -- enemy tank fire. The spot was refused; try the other squares round
+        -- the tank, behind +-BUILDER_FIREFIGHT_SPOT_ANGLE_DEG from the enemy
+        -- first, and send the first one the same checks pass.
+        local et = C.BUILDER_FIREFIGHT_SPOT and g and g._place_forced
+                   and M.firefight_enemy(state, info) or nil
+        if not et then return nil end
+        local saved = state._builder_no_dispatch
+        local function quiet(site, x, y, job)
+          return send_refused(state, world, info, now, site, x, y, job, true)
+        end
+        local fx, fy, deg, n = M.firefight_spot(state, world, info, now, quiet,
+                                                et.mx, et.my, px, py)
+        print2(string.format("BUILDER_FIREFIGHT_SPOT t=%d refused=(%d,%d) enemy=(%d,%d) tried=%d -> %s",
+          now, px, py, et.mx, et.my, n or 0,
+          fx and string.format("send (%d,%d) %.0fdeg off behind", fx, fy, deg) or "none"))
+        if not fx then
+          state._builder_no_dispatch = saved
+          return nil
+        end
+        state._builder_no_dispatch = nil
+        b.pill_target = { mx = fx, my = fy }
+        g.mx, g.my = fx, fy
+        log.reason("build", { mode = "place_pill", why = "firefight spot",
+                               pill_mx = fx, pill_my = fy })
+        return { x = fx, y = fy, action = BUILDMODE_PBOX }
+      end
       log.reason("build", { mode = "place_pill", why = "placing pill",
                              pill_mx = px, pill_my = py })
       return { x = px, y = py, action = BUILDMODE_PBOX }
