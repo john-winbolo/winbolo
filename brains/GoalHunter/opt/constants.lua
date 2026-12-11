@@ -3202,6 +3202,44 @@ M.BSV2_LEAVE_DROP_GOAL   = true
 -- the goal at once. No new numbers. false => leave at once (old). KEEL /
 -- MAST: false.
 M.PAD_LEAVE_SURVIVE_TURN = true
+-- BSV2_SHOVE_PARK_REF (2026-12-11, arena ex13_harvest_off): an ally's shell
+-- hit the tank on the pad (t=2715) and shoved it off the covered park
+-- point. From there the pill's ray missed the wall, so the harvest read "no
+-- wall standing yet: free to go" and sent the farm with no gap check; the
+-- wall fell with the builder away and the tank died on the pad. true =>
+-- the shield's life for the harvest timing (farm_ok, repair_due) and the
+-- stay/leave verdict is judged at the plan's park point (base_shield_v2
+-- M.front_ref; no park point: the standing plan wall with the fewest hits
+-- left); the shell landing (track, gate, exit estimate) still uses the
+-- tank. Steering already drives the tank back to the park point. No new
+-- numbers. false => the ray to the tank (old). KEEL / MAST: false.
+M.BSV2_SHOVE_PARK_REF    = true
+-- BSV2_OTHER_SHELLS (2026-12-11, arenas ex13_harvest_off / _helm): the
+-- shield loop counted only the shield pill's fires. An ally charging the
+-- pill fired down the pad's column: its shells took the half wall 3 hits
+-- between two pill fires and hit the tank (HELM: killed it on the pad).
+-- true => each visible non-pill shell is flown to its end (base_shield_v2
+-- M.watch_other_shells, what a player sees on screen); a landing on a ring
+-- half wall adds a hit (earlier repair, shorter wall life in the verdict:
+-- the pill's and their interval together); landings on the tank give an
+-- interval, and when it is BSV2_BASE_GIVE_GT or less (the base gives less
+-- than they take) the verdict leaves (why=other_shells), the exposed rule
+-- adds their rate, and PAD_LEAVE_SURVIVE_TURN does not hold (no gain). No
+-- new numbers. false => pill fire only (old). KEEL / MAST: false.
+M.BSV2_OTHER_SHELLS      = true
+-- BSV2_EXPOSED_REBUILD_FIT (2026-12-11, arenas ex12_iv42_on /
+-- ex12_lagr_on): after the wall's last hit the exposed tank stayed on the
+-- bare pad while the plan had a wall to build and the builder lived, but
+-- the send gate refused every gap (t=616 "rebuild why=gate quiet
+-- walk=15+35>42") until a pill shell killed it (t=736). true => the plan
+-- keeps the exposed tank only while a rebuild can pass the gate at this
+-- interval (base_shield_v2 M.rebuild_fits: iv >= repair_min_iv and walk +
+-- BSV2_ONSQUARE_GT <= iv - BSV2_STEP_ON_LO, or a forest square to clear, or
+-- no wall missing); else the unshielded rule decides (leave when the pills
+-- outshoot the base). PAD_LEAVE_SURVIVE_TURN never holds an exposed tank
+-- (no front wall: no gain), so the two cannot deadlock. No new numbers.
+-- false => stay while walls are planned (old). KEEL / MAST: false.
+M.BSV2_EXPOSED_REBUILD_FIT = true
 M.BSV2_HOLD_FIRE_BRADS   = 16   -- no shot when the gun is this close to the shield pill (256 brads a turn)
 M.BSV2_RAY_CACHE_KEYS    = 8    -- pads x pills kept in the ray and plan caches
 M.BSV2_FIRE_SAME_GT      = 3    -- two fire readings this close are one fire
@@ -12129,6 +12167,12 @@ M.PRESETS = {
     PAD_LEAVE_SURVIVE_TURN = false,
     -- 2026-12-11: a refuel pad hit counts only with a named (angry) fire source (old rule).
     REFUEL_FIRE_PAD_TIE = false,
+    -- 2026-12-11: the base shield's front wall is the ray to the tank, even when shoved (old rule).
+    BSV2_SHOVE_PARK_REF = false,
+    -- 2026-12-11: the base shield counts only the shield pill's shells (old rule).
+    BSV2_OTHER_SHELLS = false,
+    -- 2026-12-11: an exposed tank stays while walls are planned, fit or not (old rule).
+    BSV2_EXPOSED_REBUILD_FIT = false,
     -- 2026-12-10: no refuel block on a pad after a no_forest shield give-up.
     BASE_SHIELD_NOFOREST_REJECT_TICKS = 0,
     -- 2026-12-06: the world sim pill cooldown doubles the interval (old rule).
@@ -12988,6 +13032,9 @@ M.PRESETS.mast = {
   BSV2_LEAVE_DROP_GOAL              = false,  -- 2026-12-11: 2.2.1 had no base shield leave
   PAD_LEAVE_SURVIVE_TURN            = false,  -- 2026-12-11: 2.2.1 had no base shield leave, so no exit-hit check
   REFUEL_FIRE_PAD_TIE               = false,  -- 2026-12-11: 2.2.1 had no refuel abort under pill fire, so no pad-hit tie
+  BSV2_SHOVE_PARK_REF               = false,  -- 2026-12-11: 2.2.1 had no base shield harvest or verdict
+  BSV2_OTHER_SHELLS                 = false,  -- 2026-12-11: 2.2.1 had no base shield hit count
+  BSV2_EXPOSED_REBUILD_FIT          = false,  -- 2026-12-11: 2.2.1 had no base shield stay verdict
   BASE_SHIELD_NOFOREST_REJECT_TICKS = 0,      -- 2026-12-10: 2.2.1 had no refuel block after a no_forest give-up
   WSIM_PILL_COOLDOWN_STEP           = false,  -- 2026-12-06: 2.2.1 world sim doubled the pill interval on cooldown
   AIM_FLOAT_ANGLE                   = false,  -- 2.2.1 aimed with the floored info.direction

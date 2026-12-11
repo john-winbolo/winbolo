@@ -495,6 +495,147 @@ function M.land_square(pmx, pmy, wx, wy)
   return nil, math.max(1, math.ceil(sqrt(dx * dx + dy * dy) / spd))
 end
 
+-- ── C.BSV2_OTHER_SHELLS (2026-12-11, arenas ex13_harvest_off / _helm) ──
+-- Shells that are not the shield pill's: an ally charging the pill from
+-- behind the pad, an enemy tank far off, our own. The pill rhythm (M.track
+-- below) counts only the pill's fires, but these shells land on the ring
+-- wall and on the tank too (ex13_harvest_off: an ally's shells took the
+-- half wall 3 hits in 64 engine ticks between two pill fires; HELM: the
+-- tank died on the pad from them). A player sees them on screen: each
+-- visible OBJECT_SHOT not from a pill (owner 255) is flown on (SHELL_SPEED
+-- a think along its angle, its remaining life, as quick_repair
+-- shells_on_blocker) to where it ends: our tank's hit circle
+-- (TANK_HIT_RADIUS_WU; not our own shell), a ring wall square, or any other
+-- wall or live pill (then it is not ours to count). Its end tick (now +
+-- moves) is kept; the same shell is matched the next think by owner, angle
+-- and end within BSV2_FIRE_SAME_GT. When it is no longer seen at its end
+-- tick it landed:
+--   on a ring half wall: one more hit (as a pill landing; a full wall's
+--     first hit is the half wall seen, so it is not counted here);
+--   on the tank: a non-pill tank hit; the gap of the last two is its
+--     interval (v.oth_iv), and the armour drop it makes is not the pill's
+--     landing (v.hit_tank, the rebuild timing).
+-- Returns kind ("tank" / "wall"), key, moves; or nil.
+function M.other_shell_end(world, info, S, ob)
+  local life = ob.life
+  local N = C.LGM_SHELL_PREDICT_TICKS or 63
+  local moves = (type(life) == "number" and life >= 0 and life <= N) and life or N
+  local vx =  U.bsin_f(ob.angle or 0) * C.SHELL_SPEED
+  local vy = -U.bcos_f(ob.angle or 0) * C.SHELL_SPEED
+  local sx, sy = ob.x + 0.0, ob.y + 0.0
+  local own = (ob.owner ~= nil and ob.owner == info.player_number)
+  local R2 = (C.TANK_HIT_RADIUS_WU or 112) ^ 2
+  local tx, ty = info.tankx, info.tanky
+  for t = 1, moves do
+    sx, sy = sx + vx, sy + vy
+    if sx < 0x100 or sx > 0xFEFF or sy < 0x100 or sy > 0xFEFF then return nil end
+    if not own and tx then
+      local dx, dy = sx - tx, sy - ty
+      if dx * dx + dy * dy <= R2 then return "tank", nil, t end
+    end
+    local smx, smy = floor(sx / 256), floor(sy / 256)
+    local tt = U.ttype(smx, smy)
+    if tt == C.T_BUILDING or tt == C.T_HALFBUILD then
+      local k = smy * 256 + smx
+      for _, w in ipairs(S.walls) do
+        if w.mx == smx and w.my == smy then return "wall", k, t end
+      end
+      return nil
+    end
+    local lst = world and world.pill_at and world.pill_at[smy * 256 + smx]
+    if lst then
+      for i = 1, #lst do
+        local p = lst[i].pill
+        if p and (p.health or 0) > 0 and not p.in_tank then return nil end
+      end
+    end
+  end
+  return nil
+end
+
+-- One think of the watch (C.BSV2_OTHER_SHELLS). v = S.v2. Returns the tick
+-- of a non-pill tank hit counted this think (nil: none).
+function M.watch_other_shells(state, world, info, S, v, now)
+  local pend = v.oth_pend
+  if not pend then pend = {}; v.oth_pend = pend end
+  local same = C.BSV2_FIRE_SAME_GT or 3
+  local OS = rawget(_G, "OBJECT_SHOT") or 1
+  for _, ob in ipairs(info.objects or {}) do
+    if ob.type == OS and (ob.owner or 255) ~= 255 and ob.x and ob.y then
+      local kind, k, t = M.other_shell_end(world, info, S, ob)
+      if kind then
+        local T = now + t
+        local hit
+        for _, p in ipairs(pend) do
+          if p.seen ~= now and p.owner == ob.owner and p.angle == (ob.angle or 0)
+             and p.kind == kind and p.k == k and abs(p.T - T) <= same then
+            hit = p; break
+          end
+        end
+        if not hit then
+          hit = { owner = ob.owner, angle = ob.angle or 0, kind = kind, k = k }
+          pend[#pend + 1] = hit
+        end
+        hit.T, hit.seen = T, now
+        hit.tt = k and U.ttype(k % 256, floor(k / 256)) or nil
+      end
+    end
+  end
+  local H = hits_tab(state)
+  local tank_hit
+  for i = #pend, 1, -1 do
+    local p = pend[i]
+    if p.seen ~= now then
+      table.remove(pend, i)
+      if now >= p.T - same then
+        if p.kind == "wall" then
+          -- counted only on a half wall seen half at its last sighting
+          local n = H[p.k]
+          if p.tt == C.T_HALFBUILD and n and n >= 1 then
+            H[p.k] = math.min(C.BSV2_WALL_LIFE - 1, n + 1)
+          end
+          if v.ow1 and p.T - v.ow1 >= (C.BSV2_IV_MIN or 6) then v.ow_iv = p.T - v.ow1 end
+          if not v.ow1 or p.T > v.ow1 + same then v.ow1 = p.T end
+          M.log(state, "other_wall", string.format("from=p%s wall=(%d,%d) at=%d hits=%s iv=%s",
+            tostring(p.owner), p.k % 256, floor(p.k / 256), p.T, tostring(H[p.k]), tostring(v.ow_iv)))
+        else
+          if v.ot1 and p.T - v.ot1 >= (C.BSV2_IV_MIN or 6) then v.ot_iv = p.T - v.ot1 end
+          if not v.ot1 or p.T > v.ot1 + same then v.ot1 = p.T end
+          tank_hit = p.T
+          M.log(state, "other_tank", string.format("from=p%s at=%d iv=%s",
+            tostring(p.owner), p.T, tostring(v.ot_iv)))
+        end
+      end
+    end
+  end
+  return tank_hit
+end
+
+-- Is a non-pill shell landing on the tank now (counted, or still seen with
+-- its end) within BSV2_FIRE_SAME_GT? An armour drop then is its hit.
+function M.other_tank_landing_near(v, now)
+  local same = C.BSV2_FIRE_SAME_GT or 3
+  if v.ot1 and abs(now - v.ot1) <= same then return true end
+  for _, p in ipairs(v.oth_pend or {}) do
+    if p.kind == "tank" and abs(p.T - now) <= same then return true end
+  end
+  return false
+end
+
+-- The interval (gt) of the non-pill shells landing on the tank (kind
+-- "tank") or on the ring wall ("wall") while they come (the last within 3
+-- of its intervals, as M.firing for the pill); nil: none coming, or knob
+-- off.
+function M.other_iv(S, kind, now)
+  if not C.BSV2_OTHER_SHELLS then return nil end
+  local v = S and S.v2
+  if not v then return nil end
+  local iv, last
+  if kind == "tank" then iv, last = v.ot_iv, v.ot1 else iv, last = v.ow_iv, v.ow1 end
+  if not (iv and last) or now - last > 3 * iv then return nil end
+  return iv
+end
+
 -- Each tick while the loop runs (S = state._bss). Fire ticks of the shield
 -- pill (quick_repair.pill_next_fire: its youngest visible shell, or heard
 -- fire); a new fire is a landing on the square the shell ends on now (one
@@ -506,11 +647,21 @@ function M.track(state, world, info, S, now, x)
   local v = S.v2
   if not v then v = { land = {}, farm_trips = 0 }; S.v2 = v end
   v.t0 = v.t0 or now
+  -- C.BSV2_OTHER_SHELLS: non-pill shells on the ring wall and the tank.
+  local oth = false
+  if C.BSV2_OTHER_SHELLS then
+    M.watch_other_shells(state, world, info, S, v, now)
+    oth = M.other_tank_landing_near(v, now)
+  end
   -- A seen tank hit: the armour dropped while the pill fires. The engine's
   -- landing on the tank, seen the tick it happens (the predicted v.land_tank
   -- can be off by the fire-detect lag). The build gate opens on it.
+  -- C.BSV2_OTHER_SHELLS: a drop from a non-pill shell landing now is not
+  -- the pill's landing.
   local arm = info.armour
-  if arm and v.arm_prev and arm < v.arm_prev and v.f1
+  if oth and arm and v.arm_prev and arm < v.arm_prev then
+    M.log(state, "hit_other", string.format("armour=%d->%d", v.arm_prev, arm))
+  elseif arm and v.arm_prev and arm < v.arm_prev and v.f1
      and now - v.f1 <= (x.pill_attack_ticks or 100) then
     v.hit_tank = now
     M.log(state, "hit", string.format("armour=%d->%d", v.arm_prev, arm))
@@ -702,11 +853,44 @@ function M.gate(state, world, info, S, w, kind, now, x)
   return true
 end
 
+-- C.BSV2_SHOVE_PARK_REF (2026-12-11, arena ex13_harvest_off): the front
+-- wall for the shield's life, judged where the tank parks, not where a hit
+-- shoved it. A shell hit (an ally's shell on the pad, or a pill shell)
+-- pushes the tank off the covered point; steering drives it back
+-- (steering.lua bsc_park_target), but meanwhile the pill's ray from the
+-- tank misses the wall, and the harvest took "no wall standing" and went
+-- out with no gap check. Order: the wall on the ray to the tank; else the
+-- wall on the ray to the plan's park point (S.park); else (no park point)
+-- the standing plan wall with the fewest hits left. Returns the key, or nil
+-- (no wall stands). Knob off: the ray to the tank only.
+function M.front_ref(state, S, info)
+  local k = M.land_square(S.pill.mx, S.pill.my, info.tankx, info.tanky)
+  if k or not C.BSV2_SHOVE_PARK_REF then return k end
+  local pk = S.park
+  if pk and pk.wx and pk.wy then
+    return M.land_square(S.pill.mx, S.pill.my, pk.wx, pk.wy)
+  end
+  local best, bl
+  for _, w in ipairs(S.walls or {}) do
+    local l = M.hits_left(state, w.mx, w.my)
+    local tt = U.ttype(w.mx, w.my)
+    if l > 0 and (tt == C.T_BUILDING or tt == C.T_HALFBUILD) and (not bl or l < bl) then
+      best, bl = w.my * 256 + w.mx, l
+    end
+  end
+  return best
+end
+
 -- Hits left on the shield in front of the tank now (every standing square
 -- on its ray), and the front square key (nil: the tank is exposed).
-function M.shield_left(state, S, info)
+-- ref: true = the shield's life for the refuel (M.front_ref: the park point
+-- when a hit shoved the tank off it, C.BSV2_SHOVE_PARK_REF); nil = where
+-- the tank is now (where the next pill shell lands: the exit estimate).
+function M.shield_left(state, S, info, ref)
   if not (S and S.pill) then return 0, nil end
-  local k = M.land_square(S.pill.mx, S.pill.my, info.tankx, info.tanky)
+  local k
+  if ref then k = M.front_ref(state, S, info)
+  else k = M.land_square(S.pill.mx, S.pill.my, info.tankx, info.tanky) end
   if not k then return 0, nil end
   local n = 0
   for _, w in ipairs(S.walls) do
@@ -724,7 +908,7 @@ end
 -- only when seen half, so a shell in flight at a full wall is hit 1).
 -- Returns due, R, n (nil: no front wall).
 function M.repair_due(state, S, info, now, x)
-  local _, k = M.shield_left(state, S, info)
+  local _, k = M.shield_left(state, S, info, true)
   if not k then return nil end
   local I = M.interval(state, S, x, now)
   local R = M.repair_at_hits(I)
@@ -760,7 +944,7 @@ function M.farm_ok(state, S, info, fc, now, x)
   if not firing(S, I, now) then return true, nil, trip, nil end
   local due, R, n = M.repair_due(state, S, info, now, x)
   if not due then return true, nil, trip, nil end
-  local _, k = M.shield_left(state, S, info)
+  local _, k = M.shield_left(state, S, info, true)
   local walk_rep = M.walk_gt(tx, ty, k % 256, floor(k / 256))
   local gap = due + C.BSV2_STEP_ON_LO - walk_rep - now - C.BSV2_FARM_SPARE_GT
   if trip > gap then
@@ -779,6 +963,44 @@ function M.base_armour(info)
   end
   return nil
 end
+-- C.BSV2_EXPOSED_REBUILD_FIT (2026-12-11, arenas ex12_iv42_on /
+-- ex12_lagr_on): can a rebuild of the plan's wall pass the send gate
+-- (M.gate) at pill interval I? The exposed tank stayed on the bare pad
+-- because the plan had a wall to build and the builder lived, while the gate
+-- refused every gap (t=616 "rebuild why=gate quiet walk=15+35>42") until a
+-- pill shell killed it (t=736). Fits when: the pill is not firing (the gate
+-- opens); no plan wall is missing (every one stands: the tank only has to
+-- park behind it); or I >= M.repair_min_iv(info) (the builder's need on a
+-- wall square, with our order delay) and either a missing square is a
+-- forest (its clear goes through the repair gate, which that I passes) or
+-- the walk to a missing square plus BSV2_ONSQUARE_GT fits in the gap after a
+-- landing (I - BSV2_STEP_ON_LO, the gate's on_square test at the earliest
+-- step on). Returns true, or false and why.
+function M.rebuild_fits(state, world, info, S, I, now)
+  if not firing(S, I, now) then return true end
+  local missing = {}
+  for _, w in ipairs(S.walls) do
+    local tt = U.ttype(w.mx, w.my)
+    if tt ~= C.T_BUILDING and tt ~= C.T_HALFBUILD then missing[#missing + 1] = w end
+  end
+  if #missing == 0 then return true end
+  local min_iv = M.repair_min_iv(info)
+  if I < min_iv then return false, string.format("iv=%d<%d lag=%d", I, min_iv, M.lag_gt(info)) end
+  local tx, ty = info.tankx / 256, info.tanky / 256
+  local best
+  for _, w in ipairs(missing) do
+    if U.ttype(w.mx, w.my) == C.T_FOREST then return true end
+    if M.square_class(world, w.mx, w.my) == "can" then
+      local walk = M.walk_gt(tx, ty, w.mx, w.my)
+      if walk + C.BSV2_ONSQUARE_GT <= I - C.BSV2_STEP_ON_LO then return true end
+      if not best or walk < best.walk then best = { walk = walk, w = w } end
+    end
+  end
+  if not best then return false, "no_buildable_square" end
+  return false, string.format("walk=%d+%d>%d-%d wall=(%d,%d)", best.walk, C.BSV2_ONSQUARE_GT,
+    I, C.BSV2_STEP_ON_LO, best.w.mx, best.w.my)
+end
+
 function M.verdict(state, world, info, S, barm, now, x)
   local tx, ty = info.tankx, info.tanky
   -- an enemy tank near with a clear shot
@@ -803,28 +1025,43 @@ function M.verdict(state, world, info, S, barm, now, x)
   if barm and barm < C.BSV2_BASE_GIVE_MIN and (info.armour or 0) < full then
     return string.format("base_armour=%d<%d", barm, C.BSV2_BASE_GIVE_MIN)
   end
+  -- C.BSV2_OTHER_SHELLS: non-pill shells (an ally's line of fire at the
+  -- pill, a far enemy) land on the tank where no shield wall stops them.
+  -- When they come at least as often as the base gives armour
+  -- (BSV2_BASE_GIVE_GT, one give per hit of 5), the pad only loses: leave.
+  local oiv = S and M.other_iv(S, "tank", now)
+  if oiv and oiv <= C.BSV2_BASE_GIVE_GT then
+    return string.format("other_shells iv=%d<=%d", oiv, C.BSV2_BASE_GIVE_GT)
+  end
   local pk = S and S.park
   if pk and pk.out then return nil end
   local I = S and M.interval(state, S, x, now) or nil
   local v = S and S.v2
   if S and v and info.man_status == C.LGM_DEAD then
     if not v.dead_at then v.dead_at = now end
-    local left = M.shield_left(state, S, info)
+    local left = M.shield_left(state, S, info, true)
     if now - v.dead_at < left * I then return nil end
   elseif v then
     v.dead_at = nil
   end
-  local left, front = M.shield_left(state, S, info)
+  -- C.BSV2_SHOVE_PARK_REF: the front wall where the tank parks (a hit
+  -- shoved it off the covered point; steering drives it back).
+  local left, front = M.shield_left(state, S, info, true)
   if front and info.man_status ~= C.LGM_DEAD then
     if not firing(S, I, now) then return nil end
-    if I < M.repair_min_iv(info) then
+    -- C.BSV2_OTHER_SHELLS: non-pill shells on the wall too: the wall loses
+    -- a hit every Iw, the pill's and theirs together.
+    local Iw = I
+    local owiv = M.other_iv(S, "wall", now)
+    if owiv then Iw = floor(1 / (1 / I + 1 / owiv)) end
+    if Iw < M.repair_min_iv(info) then
       -- No repair in place at this interval. Stay while the hits left
       -- outlast the rest of the refuel (no entry give: already on the pad);
       -- else leave before the last hit (I < BSV2_LEAVE_IV: at once).
       local rest = M.refuel_need_gt(state, info, x) - C.BSV2_BASE_GIVE_GT
-      if left * I >= rest then return nil end
-      if I < C.BSV2_LEAVE_IV then return string.format("iv=%d<%d left=%d rest=%d", I, C.BSV2_LEAVE_IV, left, rest) end
-      if left <= 1 then return string.format("last_hit iv=%d rest=%d", I, rest) end
+      if left * Iw >= rest then return nil end
+      if Iw < C.BSV2_LEAVE_IV then return string.format("iv=%d<%d left=%d rest=%d", Iw, C.BSV2_LEAVE_IV, left, rest) end
+      if left <= 1 then return string.format("last_hit iv=%d rest=%d", Iw, rest) end
       return nil
     end
     if (info.trees or 0) < 1 and left <= 1 then return "no_trees_last_hit" end
@@ -832,11 +1069,39 @@ function M.verdict(state, world, info, S, barm, now, x)
   end
   -- The tank is exposed. A plan still building (S with walls to put up and
   -- a live builder) stays. Else the unshielded rule.
-  if S and #S.walls > 0 and info.man_status ~= C.LGM_DEAD then return nil end
+  -- C.BSV2_EXPOSED_REBUILD_FIT: the plan stays only while a rebuild can
+  -- pass the send gate at this interval (M.rebuild_fits); else the
+  -- unshielded rule decides (it leaves when the pill outshoots the base,
+  -- as at iv 42; it stays when the base still gains on a slow pill).
+  local nofit
+  if S and #S.walls > 0 and info.man_status ~= C.LGM_DEAD then
+    if not C.BSV2_EXPOSED_REBUILD_FIT then return nil end
+    local ok, why = M.rebuild_fits(state, world, info, S, I, now)
+    if ok then
+      if v then v.nofit = nil end
+      return nil
+    end
+    nofit = why
+    if v and v.nofit ~= why then
+      v.nofit = why
+      M.log(state, "no_rebuild_fit", string.format("iv=%d %s (unshielded rule decides)", I, tostring(why)))
+    end
+  end
+  local r = M.unshielded(state, world, info, S, barm, now, x, I, full)
+  if r and nofit then r = "no_rebuild(" .. nofit .. ") " .. r end
+  return r
+end
+
+-- The stay/leave rule for an exposed tank (M.verdict): the pills that reach
+-- the tank against the base's armour give. I: the shield pill's interval.
+function M.unshielded(state, world, info, S, barm, now, x, I, full)
+  local tx, ty = info.tankx, info.tanky
   local QR = require("quick_repair")
   local guns = QR.guns_at(world, tx / 256, ty / 256, (x.pill_range or 2048) / 256)
-  if #guns == 0 then return nil end
-  local rate = 0
+  -- C.BSV2_OTHER_SHELLS: non-pill shells on the tank add to the pills' rate.
+  local oiv = S and M.other_iv(S, "tank", now)
+  if #guns == 0 and not oiv then return nil end
+  local rate = oiv and 1 / oiv or 0
   for _, g in ipairs(guns) do
     local iv
     if S and S.pill and g.p.mx == S.pill.mx and g.p.my == S.pill.my then iv = I end
@@ -1087,9 +1352,12 @@ end
 -- a tank when a hit's damage is over its armour, tank.c tankApplyDamage),
 -- and staying still gains armour: the front wall stands (hits left) and the
 -- base can give (base armour BSV2_BASE_GIVE_MIN or more, or unknown), the
--- tank under full armour. Staying with no gain only loses more, so then
--- the leave goes. site: "bsv2" (the leave verdict, why = its reason) or
--- "angry_move" (dest = the safer base). barm: M.base_armour(info).
+-- tank under full armour (C.BSV2_OTHER_SHELLS: and no non-pill shells on
+-- the tank as often as the base gives). Staying with no gain only loses
+-- more, so then the leave goes. That is also the least-bad end of
+-- C.BSV2_EXPOSED_REBUILD_FIT: an exposed tank (no front wall) never holds.
+-- site: "bsv2" (the leave verdict, why = its reason) or "angry_move"
+-- (dest = the safer base). barm: M.base_armour(info).
 -- Logs PAD_LEAVE_HOLD / PAD_LEAVE_GO on change. Knob off: false.
 function M.leave_hold(state, info, S, barm, now, x, site, why, dest)
   if not (C.PAD_LEAVE_SURVIVE_TURN and S and S.pill and info.tankx) then return false end
@@ -1100,6 +1368,10 @@ function M.leave_hold(state, info, S, barm, now, x, site, why, dest)
   local survive = need <= arm
   local gain = e.front ~= nil and e.left >= 1 and arm < full
                and (barm == nil or barm >= C.BSV2_BASE_GIVE_MIN)
+  -- C.BSV2_OTHER_SHELLS: non-pill shells on the tank at least as often as
+  -- the base gives: staying loses armour too, so the leave goes.
+  local oiv = M.other_iv(S, "tank", now)
+  if oiv and oiv <= C.BSV2_BASE_GIVE_GT then gain = false end
   local hold = (not survive) and gain
   local go_why = survive and "survive" or "no_gain"
   local key = string.format("%s|%s|%d|%d", site, tostring(hold), e.hits, arm)

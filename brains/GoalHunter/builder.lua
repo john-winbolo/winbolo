@@ -2950,7 +2950,12 @@ function M.base_shield_sustain_decide(state, world, info, now, refuse)
     -- C.BASE_SHIELD_V2_SCHED: a gap harvest while a wall stands: the trip
     -- must end before the next repair walk (farm_ok); none standing yet:
     -- free to go, the trip check above times the shells.
-    local left = BSV2.shield_left(state, S, info)
+    -- C.BSV2_SHOVE_PARK_REF: "a wall stands" is judged where the tank
+    -- parks (BSV2.front_ref), so a hit that shoved the tank off the
+    -- covered point does not skip the gap check (ex13_harvest_off t=2716:
+    -- an ally's shell shoved it, left read 0, the farm went out and the
+    -- wall fell with the builder away).
+    local left = BSV2.shield_left(state, S, info, true)
     if left > 0 then
       local ok, why, trip, gap = BSV2.farm_ok(state, S, info, fc, now, x)
       if not ok then
