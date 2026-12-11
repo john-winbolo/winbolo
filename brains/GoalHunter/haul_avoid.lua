@@ -281,7 +281,8 @@ function M.flee_pick(state, world, info, tmx, tmy, boat, base, bid, bdist, cands
       local b = bases[c.id]
       if b and not c.reject and (c.score or -1) >= 0
          and (b.owner == "friendly" or c.id == bid) then
-        list[#list + 1] = { id = c.id, b = b, cost = (c.id == bid) and bdist or c.score }
+        list[#list + 1] = { id = c.id, b = b, cost = (c.id == bid) and bdist or c.score,
+                            travel = c.travel }
       end
     end
   end
@@ -290,7 +291,7 @@ function M.flee_pick(state, world, info, tmx, tmy, boat, base, bid, bdist, cands
     if not seen[id] and b.owner == "friendly" then
       local t = cpf.smart_cost(cpf.KIND_NORMAL, tmx, tmy, b.mx, b.my, boat and 1 or 0,
                                info.shells or 32, info.trees or 0, info.mines or 0, info.armour or 40)
-      if t and t < 1e29 then list[#list + 1] = { id = id, b = b, cost = t } end
+      if t and t < 1e29 then list[#list + 1] = { id = id, b = b, cost = t, travel = t } end
     end
   end
   if #list == 0 then return base, bid, bdist end
@@ -308,6 +309,22 @@ function M.flee_pick(state, world, info, tmx, tmy, boat, base, bid, bdist, cands
   end
   local kept = false
   if cur and best ~= cur and best.score >= cur.score then best = cur; kept = true end
+  -- C.REFUEL_CARRY_SAFE_BASE (goals.lua M.refuel_carry_choose): on the flee
+  -- path (base given), carrying pills, the rule may replace this pick, in
+  -- this function's order (route score, then cost). The sticky keep below
+  -- still wins.
+  local carry_note = ""
+  if base ~= nil then
+    local G = require("goals")
+    if G.refuel_carry_safe_on(info) then
+      for _, e in ipairs(list) do e.pad_safe = G.refuel_pad_safe(world, e.b.mx, e.b.my) end
+      local e, chip = G.refuel_carry_choose(state, info, list, best, function(x, y)
+        return x.score < y.score or (x.score == y.score and (x.cost < y.cost
+               or (x.cost == y.cost and x.id < y.id)))
+      end)
+      if e then best, kept, carry_note = e, false, chip end
+    end
+  end
   -- C.HAUL_FLEE_REFUEL_STICKY: the builder is out on a job (alive). Keep the
   -- base the refuel_at_base goal drives to, and keep it while the flee goal
   -- that came from it holds (goal._ha_sticky, set by the goals.lua flee
@@ -321,7 +338,7 @@ function M.flee_pick(state, world, info, tmx, tmy, boat, base, bid, bdist, cands
   end
   state._ha_flee_note = string.format(" haul_flee{#%s route=%d enemy=%d pills=%d%s}",
     tostring(best.id), best.score, best.enemy, best.np,
-    state._ha_flee_sticky and " sticky" or (kept and " kept" or ""))
+    state._ha_flee_sticky and " sticky" or (kept and " kept" or "")) .. carry_note
   local key = tostring(best.id) .. "|" .. tostring(bid) .. (state._ha_flee_sticky and "|s" or "")
   if key ~= state._ha_flee_key then
     state._ha_flee_key = key
