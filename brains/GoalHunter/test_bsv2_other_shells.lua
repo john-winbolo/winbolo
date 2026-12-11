@@ -10,7 +10,8 @@
 --   3. wall hits counted from visible shells (half wall only; a shell gone
 --      early is not counted; knob off: not counted).
 --   4. tank hits: interval; verdict leaves at iv <= BSV2_BASE_GIVE_GT; the
---      armour drop is hit_other, not the pill's landing.
+--      armour drop is hit_other, not the pill's landing; one ally landing
+--      explains one drop only (a pill hit 2 thinks later is the pill's).
 --   5. the wall interval with ally hits in the front branch.
 --   6. PAD_LEAVE_SURVIVE_TURN: no hold when the ally hits outpace the base.
 -- Run from this directory with the LuaJIT built beside the game:
@@ -343,6 +344,19 @@ do
   end)
   check("on: armour drop logged hit_other", log_has("hit_other pad=(102,131) armour=31->26") ~= nil, LOG[#LOG])
   check("on: not a pill landing (v.hit_tank nil)", Sc.v2.hit_tank == nil, Sc.v2.hit_tank)
+  -- ex14_harvs_on t=3065/3068: the pill's shell lands 3 thinks after the
+  -- ally's; one ally landing explains one drop only.
+  local tl = Sc.v2.otl and Sc.v2.otl.T
+  check("on: the ally landing is used", Sc.v2.otl and Sc.v2.otl.used == true, Sc.v2.otl and Sc.v2.otl.used)
+  local n0 = #LOG
+  Sc.v2.f1 = tl - 5
+  stc.tick = tl + 2
+  infoc.armour = infoc.armour - 5
+  V2.track(stc, worldc, infoc, Sc, tl + 2, X)
+  local again = false
+  for i = n0 + 1, #LOG do if LOG[i]:find("hit_other", 1, true) then again = true end end
+  check("on: a second drop 2 thinks later is not hit_other", not again, LOG[#LOG])
+  check("on: it is the pill's landing (v.hit_tank set)", Sc.v2.hit_tank == tl + 2, Sc.v2.hit_tank)
 end
 
 print("5. the wall interval with ally hits: verdict front branch")

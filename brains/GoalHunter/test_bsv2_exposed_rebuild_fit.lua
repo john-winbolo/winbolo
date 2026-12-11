@@ -232,7 +232,7 @@ do
   local why = V2.verdict(st, world, info, S, nil, NOW, X)
   check("on, iv 42, no fit: leave (pill outshoots the base)",
         why and why:find("^no_rebuild%(walk=15%+35>42%-1 wall=%(101,131%)%) rate="), why)
-  check("on: no_rebuild_fit logged", log_has("no_rebuild_fit pad=(102,131) iv=42 walk=15+35>42-1") ~= nil, LOG[#LOG])
+  check("on: no_rebuild_fit logged", log_has("no_rebuild_fit pad=(102,131) iv=42 why=walk=15+35>42-1") ~= nil, LOG[#LOG])
   local n0 = #LOG
   V2.verdict(st, world, info, S, nil, NOW + 1, X)
   local again = false
