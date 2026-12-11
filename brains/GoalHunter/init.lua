@@ -7200,6 +7200,18 @@ function Brain.think(info)
                 "steal: accepted p%d's request for pill #%d (%s < our %s %.0f)",
                 rq.from, rq.pid, tostring(rq.cost), cost_units, my_cost))
               reply, verdict = "sta", "challenger_cheaper"
+            elseif goals.steal_tie_accept(my_cost, goals.claim_eta(ce), rq.cost, rq.eta, selfpn, rq.from) then
+              -- C.ALLY_CLAIM_TIE_ETA: cost band (neither side meaningfully
+              -- cheaper) and the challenger's path to its firing spot is
+              -- shorter (the player number only on equal paths): accept and
+              -- yield for real.
+              local _, _why = goals.steal_tie_accept(my_cost, goals.claim_eta(ce), rq.cost, rq.eta, selfpn, rq.from)
+              state._steal_yielded = state._steal_yielded or {}
+              state._steal_yielded[rq.pid] = { to = rq.from, tick = now }
+              attack.clear_attack_goal(state, string.format(
+                "steal: accepted p%d's request for pill #%d (cost band, our %s)",
+                rq.from, rq.pid, _why))
+              reply, verdict = "sta", "challenger_shorter_path (" .. _why .. ")"
             else
               reply, verdict = "str", "we_re_cheap_enough"
             end
@@ -12397,6 +12409,14 @@ function Brain.think(info)
         end
       end
     end
+    -- C.ALLY_CLAIM_TIE_ETA: our path to the claim's firing spot, for an
+    -- ally's cost-band tie (goals.claim_eta). Drifts like cost, so it rides
+    -- cost's cadence and stays out of the change trigger.
+    if C.ALLY_CLAIM_TIE_ETA and state.goal and state.goal.kind == "attack_pill"
+       and state.goal.target_id and state.cost_cache then
+      local _eta = goals.claim_eta(state.cost_cache["6:" .. tostring(state.goal.target_id)])
+      if _eta then bse.eta = tostring(_eta) end
+    end
     local last_ext = state.last_broadcasted_state_extra
     if last_ext == nil then
       last_ext = {}; state.last_broadcasted_state_extra = last_ext
@@ -12405,9 +12425,9 @@ function Brain.think(info)
     -- cost-only change must not force a send.  Its own 1 Hz cadence
     -- (cost_due) drives those refreshes instead.
     local extras_differ = false
-    for k, v in pairs(bse)      do if k ~= "cost" and last_ext[k] ~= v then extras_differ = true break end end
+    for k, v in pairs(bse)      do if k ~= "cost" and k ~= "eta" and last_ext[k] ~= v then extras_differ = true break end end
     if not extras_differ then
-      for k, v in pairs(last_ext) do if k ~= "cost" and bse[k] ~= v then extras_differ = true break end end
+      for k, v in pairs(last_ext) do if k ~= "cost" and k ~= "eta" and bse[k] ~= v then extras_differ = true break end end
     end
     -- Send extras when nothing else is going out this tick and either the
     -- non-cost payload changed, the 1 Hz cost refresh is due, or the
