@@ -2366,7 +2366,17 @@ function M.pill_send_check(state, world, info, now, site, job, mx, my)
     local k = math.min(win, res.trk_n)
     if k >= 1 then
       local tmx, tmy = bit.rshift(res.trk[2 * k - 1], 8), bit.rshift(res.trk[2 * k], 8)
-      state._send_steer = { mx = tmx, my = tmy, until_t = now + win, nav = true,
+      -- The track's squares to the window end, for steering to follow.
+      local path, lmx, lmy = {}, -1, -1
+      for t = 1, k do
+        local smx, smy = bit.rshift(res.trk[2 * t - 1], 8), bit.rshift(res.trk[2 * t], 8)
+        if smx ~= lmx or smy ~= lmy then
+          path[#path + 1] = smx
+          path[#path + 1] = smy
+          lmx, lmy = smx, smy
+        end
+      end
+      state._send_steer = { mx = tmx, my = tmy, until_t = now + win, nav = true, path = path,
                             t0 = now, lag = res.lag or 0,
                             goal = { kind = "goto_tile", mx = tmx, my = tmy,
                                      wx = U.m2w(tmx), wy = U.m2w(tmy), target_id = -1,
