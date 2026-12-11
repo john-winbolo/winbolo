@@ -2239,13 +2239,12 @@ M._SEND_SITE_JOB = SEND_SITE_JOB
 -- C.BUILDER_HOLD_UNDER_PILL_FIRE: the sends the hold leaves alone. Each one
 -- exists to work under that fire: a player's own place order (goal
 -- pill_place) and the emergency drop beside our tank (goal._place_forced),
--- as for the keep-out; the deep-sea pill harvest (sea_mine / sea_boat); the
--- forced wall-shield slot of a pill take (wall_shield, not a background
--- wall); the base shield sustain loop (it times each trip against the
--- pill's shells itself, M.bss_trip_hit).
+-- as for the keep-out; the deep-sea pill harvest (sea_mine / sea_boat).
+-- The forced wall-shield slot of a pill take and the base shield sustain
+-- loop (+ its farm) are checked like every other send (Andrew 2026-12-11:
+-- none of the tactic sends skip the check).
 local PILL_FIRE_EXEMPT_SITE = {
   sea_mine = true, sea_boat = true,
-  base_shield_sustain = true, base_shield_sustain_farm = true,
 }
 function M.pill_fire_exempt(state, site)
   local g = state and state.goal
@@ -2253,7 +2252,6 @@ function M.pill_fire_exempt(state, site)
     return true
   end
   if PILL_FIRE_EXEMPT_SITE[site] then return true end
-  if site == "wall_shield" and not (state.builder and state.builder.bg_wall) then return true end
   return false
 end
 
