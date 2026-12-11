@@ -331,6 +331,15 @@ function M.edist(mx1, my1, mx2, my2)
   return math.sqrt(dx * dx + dy * dy)
 end
 
+-- Range distance for C.RANGE_EUCLID (2026-12-11): straight-line distance
+-- with the knob on, the old Manhattan distance with it off. Use it for
+-- every range cut, search radius, score distance or travel estimate.
+-- Keep mdist for neighbour tests (<= 1, == 1) and 4-way square walks.
+function M.rdist(mx1, my1, mx2, my2)
+  if C.RANGE_EUCLID then return M.edist(mx1, my1, mx2, my2) end
+  return M.mdist(mx1, my1, mx2, my2)
+end
+
 -- Builder walk limits: the builder leashes (builder_pool) and
 -- PLACE_DISPATCH_MAX_DIST (the long send). The engine's builder walks a
 -- straight line, so with C.BUILDER_LEASH_EUCLID (default true) every one of

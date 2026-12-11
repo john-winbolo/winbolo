@@ -2260,6 +2260,15 @@ M.BASE_SHIELD_PILL_AT_PAD = true
 -- shield does not end pill_gone for the pill the pick just took.
 -- false = the old Manhattan test. KEEL / MAST: false.
 M.PILL_THREATS_EUCLID = true
+-- RANGE_EUCLID (2026-12-11, Andrew: switch the Manhattan range tests to
+-- straight-line distance; "don't use manhattan"). Shells, tanks and
+-- builders move at any angle, so U.rdist measures straight-line distance
+-- for every range cut, search radius, score distance and travel estimate
+-- that used U.mdist (or a hand-written |dx|+|dy|, or max(|dx|,|dy|)).
+-- Neighbour tests (<= 1, == 1), side-square-only tests and 4-way square
+-- walks keep Manhattan. The limit values are unchanged. false = the old
+-- Manhattan / Chebyshev measure. KEEL / MAST: false.
+M.RANGE_EUCLID = true
 -- BASE_SHIELD_NOFOREST_REJECT_TICKS (2026-12-10, Andrew approved 7 s; debug
 -- session 20261209_223606_9_helm100c_g010 bot0 t=185060, pad (137,130)):
 -- when the base shield gives up with no_forest, block that pad for refuel
@@ -11975,6 +11984,7 @@ M.PRESETS = {
     BASE_SHIELD_PILL_AT_PAD = false,
     -- 2026-12-11: pill_threats measured with Manhattan distance (old rule).
     PILL_THREATS_EUCLID = false,
+    RANGE_EUCLID = false,
     -- 2026-12-10: no refuel block on a pad after a no_forest shield give-up.
     BASE_SHIELD_NOFOREST_REJECT_TICKS = 0,
     -- 2026-12-06: the world sim pill cooldown doubles the interval (old rule).
@@ -12824,6 +12834,7 @@ M.PRESETS.mast = {
   BASE_SHIELD_V2_STAY               = false,  -- 2026-12-06: 2.2.1 had no stay/leave verdict or hold fire
   BASE_SHIELD_PILL_AT_PAD           = false,  -- 2026-12-10: 2.2.1 read the shield pill from the tank-range list
   PILL_THREATS_EUCLID               = false,  -- 2026-12-11: 2.2.1 measured pill_threats with Manhattan distance
+  RANGE_EUCLID                      = false,  -- 2026-12-11: 2.2.1 measured ranges with Manhattan distance
   BASE_SHIELD_NOFOREST_REJECT_TICKS = 0,      -- 2026-12-10: 2.2.1 had no refuel block after a no_forest give-up
   WSIM_PILL_COOLDOWN_STEP           = false,  -- 2026-12-06: 2.2.1 world sim doubled the pill interval on cooldown
   AIM_FLOAT_ANGLE                   = false,  -- 2.2.1 aimed with the floored info.direction
