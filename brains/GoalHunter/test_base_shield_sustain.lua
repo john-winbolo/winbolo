@@ -354,16 +354,29 @@ end
 
 print("6. enemy tank near a forest")
 do
-  reset(true)
-  TER[131 * 256 + 106] = C.T_FOREST   -- 4 from the enemy at (110,131)
-  TER[129 * 256 + 99] = C.T_FOREST    -- 11 away
+  -- From the pad (102,131): (106,131) is 4 both ways; (99,129) is 5 in
+  -- Manhattan but 3.61 in straight line. With C.RANGE_EUCLID off (106,131)
+  -- is tried first and refused (BUILDER_KEEPOUT); with it on (99,129) is
+  -- the nearer one and is taken without trying (106,131).
+  local _range_euclid0 = C.RANGE_EUCLID
   local en = { { id = 3, mx = 110, my = 131 } }
-  local st, w, inf, goal = mk(101, 132, { anger = 1.0, trees = 0, enemies = en })
-  local c = step(st, w, inf, goal)
-  check("decide FARM (99,129), not (106,131)", is(c, BUILDMODE_FARM, 99, 129), fmt(c))
-  check("BUILDER_KEEPOUT logged for (106,131)", (function()
-    for i = 1, #LOG do if LOG[i]:find("BUILDER_KEEPOUT .*target=%(106,131%)") then return true end end
-  end)(), LOG[1])
+  local st, w, inf, goal, c
+  for _, eu in ipairs({ false, true }) do
+    C.RANGE_EUCLID = eu
+    local tag = eu and "[RANGE_EUCLID on] " or "[RANGE_EUCLID off] "
+    reset(true)
+    TER[131 * 256 + 106] = C.T_FOREST   -- 4 from the enemy at (110,131)
+    TER[129 * 256 + 99] = C.T_FOREST    -- 11 away
+    st, w, inf, goal = mk(101, 132, { anger = 1.0, trees = 0, enemies = en })
+    c = step(st, w, inf, goal)
+    check(tag .. "decide FARM (99,129), not (106,131)", is(c, BUILDMODE_FARM, 99, 129), fmt(c))
+    if not eu then
+      check(tag .. "BUILDER_KEEPOUT logged for (106,131)", (function()
+        for i = 1, #LOG do if LOG[i]:find("BUILDER_KEEPOUT .*target=%(106,131%)") then return true end end
+      end)(), LOG[1])
+    end
+  end
+  C.RANGE_EUCLID = _range_euclid0
   reset(true)
   TER[131 * 256 + 106] = C.T_FOREST
   st, w, inf, goal = mk(101, 132, { anger = 1.0, trees = 0, enemies = en })

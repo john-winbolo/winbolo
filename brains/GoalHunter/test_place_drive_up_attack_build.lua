@@ -160,8 +160,27 @@ do
   check("t=19847: no PLACE_GIVEUP", gave_up() == nil, gave_up())
   check("t=19847: goal kept", st.goal and st.goal.kind == "place_pill_strategic")
   check("t=19847: no command (man cannot reach yet)", cmd == nil, cmd and cmd.action)
-  check("PLACE_DRIVE_UP logged at pdist 13",
-        logged("^PLACE_DRIVE_UP t=19847 target=%(129,126%) tank=%(137,121%) pdist=13") ~= nil, LOG[#LOG])
+  -- (137,121) -> (129,126) is (8,5): 13 in Manhattan (C.RANGE_EUCLID off),
+  -- 9.43 in straight line (on; the log's %d prints 9).
+  local _pd = C.RANGE_EUCLID and 9 or 13
+  check("PLACE_DRIVE_UP logged at pdist " .. _pd,
+        logged("^PLACE_DRIVE_UP t=19847 target=%(129,126%) tank=%(137,121%) pdist=" .. _pd .. " ") ~= nil, LOG[#LOG])
+  do
+    -- Both knob values, from a fresh state each.
+    local _range_euclid0 = C.RANGE_EUCLID
+    local _log0 = LOG
+    for _, eu in ipairs({ false, true }) do
+      C.RANGE_EUCLID = eu
+      LOG = {}
+      local st2, w2, inf2 = mkA(137, 121)
+      step(st2, w2, inf2)
+      local want = eu and 9 or 13
+      check(string.format("[RANGE_EUCLID %s] PLACE_DRIVE_UP logged at pdist %d", eu and "on" or "off", want),
+            logged("^PLACE_DRIVE_UP t=19847 target=%(129,126%) tank=%(137,121%) pdist=" .. want .. " ") ~= nil, LOG[#LOG])
+    end
+    C.RANGE_EUCLID = _range_euclid0
+    LOG = _log0
+  end
   -- Tank crosses the river one tile every 60 ticks (slow, < 100 per tile).
   local path = { {136,121}, {135,122}, {134,122}, {133,123}, {132,123} }
   local x, y = 137, 121

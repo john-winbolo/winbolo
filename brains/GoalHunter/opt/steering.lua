@@ -1919,7 +1919,7 @@ local function capture_lgm_hunt(state, world, info, goal)
 
   -- Tolerance widens once we are nearly on top of the pill: a wide swing
   -- there costs almost no ground, and that is exactly where the builder is.
-  local tank_pill_d = U.mdist(bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8),
+  local tank_pill_d = U.rdist(bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8),
                               pmx, pmy)
   local tol = (tank_pill_d <= (C.CAPTURE_LGM_HUNT_NEAR_TILES or 4))
               and (C.CAPTURE_LGM_HUNT_TOL_NEAR_BRADS or 45)
@@ -3267,7 +3267,7 @@ local function tank_combat_steer(state, world, info, goal)
          and ob.idnum == km_pn then
         local omx, omy = bit.rshift(ob.x, 8), bit.rshift(ob.y, 8)
         target = { mx = omx, my = omy, wx = ob.x, wy = ob.y,
-                   dist = U.mdist(tmx, tmy, omx, omy),
+                   dist = U.rdist(tmx, tmy, omx, omy),
                    speed = ob.speed or 0,
                    vx = 0, vy = 0, svx = 0, svy = 0,
                    id = km_pn, obj = ob, km_ally = true }
@@ -3305,7 +3305,7 @@ local function tank_combat_steer(state, world, info, goal)
 
   if not target then
   for _, et in ipairs(cand_tanks) do
-    local d = U.mdist(et.mx, et.my, goal.mx, goal.my)
+    local d = U.rdist(et.mx, et.my, goal.mx, goal.my)
     if d < target_dist then
       target_dist = d
       target = et
@@ -3525,9 +3525,9 @@ local function tank_combat_steer(state, world, info, goal)
           local passable = (C.TERRAIN_COST_LAND[tt] or 9999) < 9999 and not U.is_water(tt)
           if passable and PF.wall_hp_between(sx, sy, target.mx, target.my) == 0 then
             -- Use Dijkstra cost (full danger) for real path cost, O(1) lookup.
-            -- Fall back to Manhattan if Dijkstra hasn't reached this tile.
+            -- Fall back to U.rdist (straight line) if Dijkstra hasn't reached this tile.
             local d = cpf.dijkstra_lookup_by_kind(cpf.KIND_NORMAL, sx, sy, 0)
-            if d >= 1e29 then d = U.mdist(tmx, tmy, sx, sy) * 10 end
+            if d >= 1e29 then d = U.rdist(tmx, tmy, sx, sy) * 10 end
             if d < best_nav_dist then
               best_nav_dist = d
               nav_mx, nav_my = sx, sy
@@ -4786,7 +4786,7 @@ local function steer_core(state, world, info, goal)
     local r = goal.sea_route
     local anchor, ad = 1, nil
     for i = 1, #r do
-      local d = U.mdist(tmx, tmy, r[i][1], r[i][2])
+      local d = U.rdist(tmx, tmy, r[i][1], r[i][2])
       if ad == nil or d < ad then ad, anchor = d, i end
     end
     local idx = math.min(#r, anchor + (C.SEA_ROUTE_LOOKAHEAD or 3))
@@ -4986,7 +4986,7 @@ local function steer_core(state, world, info, goal)
     -- the per-tick dijkstra slate (O(1) smart_cost_dij_only) — that's the
     -- cheapest point-blank spot a tank can actually get to. If NONE of the
     -- neighbours is reachable (base walled in / behind water), fall back to the
-    -- closest non-water adjacent tile by Manhattan (old behaviour).
+    -- closest non-water adjacent tile by U.rdist (old behaviour).
     if goal.kind == "attack_base" then
       local bmx, bmy = goal.mx, goal.my
       local bf = info.inboat and 1 or 0
@@ -5023,7 +5023,7 @@ local function steer_core(state, world, info, goal)
         for _, delta in ipairs({{-1,0},{1,0},{0,-1},{0,1}}) do
           local cx, cy = U.mclamp(bmx + delta[1]), U.mclamp(bmy + delta[2])
           if not U.is_water(U.ttype(cx, cy)) then
-            local d = math.abs(cx - tmx) + math.abs(cy - tmy)
+            local d = U.rdist(cx, cy, tmx, tmy)
             if d < best_d then best_d = d; best_amx, best_amy = cx, cy end
           end
         end
@@ -6216,7 +6216,7 @@ local function steer_core(state, world, info, goal)
           -- also DAMAGES the friendly pill, so firing past this would chip
           -- our own pill toward death. 12 leaves a safe buffer below full.
           if p.owner == "friendly" and p.health > 12 then
-            local pd = U.mdist(tmx, tmy, p.mx, p.my)
+            local pd = U.rdist(tmx, tmy, p.mx, p.my)
             if pd <= 6 then
               local aim = U.aim_at(info.tankx, info.tanky, U.m2w(p.mx), U.m2w(p.my))
               if math.abs(U.adiff(U.gun_angle(info), aim)) < 6 then

@@ -1215,19 +1215,28 @@ local function farm_case(dx, dy, fdx, fdy, opts)
   return cc, st, w, inf, goal
 end
 -- Forest at each distance and side, refuel_at_base, speed 0, pill (-2,0).
+-- The send distance is U.rdist: Manhattan with C.RANGE_EUCLID off (3rd
+-- field), straight line with it on (4th field, nil = same as the 3rd).
+-- (4,2) = 4.47 and (3,3) = 4.24 are inside 5 only in straight line.
+local _range_euclid0 = C.RANGE_EUCLID
+for _, eu in ipairs({ false, true }) do
+C.RANGE_EUCLID = eu
+local tag = eu and "[RANGE_EUCLID on] " or "[RANGE_EUCLID off] "
 for _, f in ipairs({
-  -- forest dx, dy, farm?
+  -- forest dx, dy, farm? (knob off), farm? (knob on, nil = same)
   { 2, 0, true }, { 0, -3, true }, { 4, 0, true }, { 0, 4, true }, { -4, 1, true }, { 3, 2, true },
-  { 1, 4, true }, { -2, -3, true }, { 4, 2, false }, { 3, 3, false }, { -4, -4, false }, { 5, 0, false },
-  { 0, -5, false }, { -6, 0, false },
+  { 1, 4, true }, { -2, -3, true }, { 4, 2, false, true }, { 3, 3, false, true }, { -4, -4, false },
+  { 5, 0, false }, { 0, -5, false }, { -6, 0, false },
 }) do
+  local want = f[3]
+  if eu and f[4] ~= nil then want = f[4] end
   for _, tr in ipairs({ 0, 1 }) do
     local cc, st, _, _, goal = farm_case(-2, 0, f[1], f[2], { trees = tr })
     local fx, fy = BMX + f[1], BMY + f[2]
-    local name = string.format("refuel, still, pill (-2,0), %d tree(s), forest (%d,%d) (%+d,%+d) mdist %d: ",
-      tr, fx, fy, f[1], f[2], math.abs(f[1]) + math.abs(f[2]))
+    local name = string.format("%srefuel, still, pill (-2,0), %d tree(s), forest (%d,%d) (%+d,%+d) mdist %d: ",
+      tag, tr, fx, fy, f[1], f[2], math.abs(f[1]) + math.abs(f[2]))
     check(name .. "no shield yet", st.builder.mode ~= "base_shield" and goal._bsc_park == nil, st.builder.mode)
-    if f[3] then
+    if want then
       check(name .. "FARM there", cc and cc.action == BUILDMODE_FARM and cc.x == fx and cc.y == fy, fmt(cc))
     else
       check(name .. "no FARM (out of reach)", not (cc and cc.action == BUILDMODE_FARM), fmt(cc))
@@ -1235,15 +1244,20 @@ for _, f in ipairs({
   end
 end
 -- Moving, or flee_to_base: the small box (2) and send distance 3.
-for _, f in ipairs({ { 2, 0, true }, { 0, 2, true }, { 2, 1, true }, { -1, -2, true }, { 2, 2, false }, { 3, 0, false } }) do
+-- (2,2) = 2.83 is inside 3 only in straight line.
+for _, f in ipairs({ { 2, 0, true }, { 0, 2, true }, { 2, 1, true }, { -1, -2, true }, { 2, 2, false, true }, { 3, 0, false } }) do
+  local want = f[3]
+  if eu and f[4] ~= nil then want = f[4] end
   local fx, fy = BMX + f[1], BMY + f[2]
   local cc = farm_case(-2, 0, f[1], f[2], { speed = 3 })
-  check(string.format("refuel, speed 3, forest (%+d,%+d): %s", f[1], f[2], f[3] and "FARM" or "no FARM"),
-        (cc ~= nil and cc.action == BUILDMODE_FARM and cc.x == fx and cc.y == fy) == f[3], fmt(cc))
+  check(string.format("%srefuel, speed 3, forest (%+d,%+d): %s", tag, f[1], f[2], want and "FARM" or "no FARM"),
+        (cc ~= nil and cc.action == BUILDMODE_FARM and cc.x == fx and cc.y == fy) == want, fmt(cc))
   cc = farm_case(-2, 0, f[1], f[2], { kind = "flee_to_base" })
-  check(string.format("flee_to_base, still, forest (%+d,%+d): %s", f[1], f[2], f[3] and "FARM" or "no FARM"),
-        (cc ~= nil and cc.action == BUILDMODE_FARM and cc.x == fx and cc.y == fy) == f[3], fmt(cc))
+  check(string.format("%sflee_to_base, still, forest (%+d,%+d): %s", tag, f[1], f[2], want and "FARM" or "no FARM"),
+        (cc ~= nil and cc.action == BUILDMODE_FARM and cc.x == fx and cc.y == fy) == want, fmt(cc))
 end
+end
+C.RANGE_EUCLID = _range_euclid0
 do
   -- Two forests: the nearer one (Manhattan) is cut first.
   local st, w, inf, goal = arm(-2, 0, { trees = 0 }, function()
