@@ -1446,7 +1446,9 @@ function M.our_track_long(world, info, ticks)
   if not path then return 0, TRACK_LONG end
   wsim.snapshot(world, info, path, nil)
   wsim.set_real_speed(true, info)
+  wsim.set_real_turn(true, info)   -- the tank turns from its heading
   local r = wsim.run(ticks)
+  wsim.set_real_turn(false)
   wsim.set_real_speed(false)
   local n = wsim.our_track_long(ticks, TRACK_LONG)
   m.n = n or 0
