@@ -1730,6 +1730,19 @@ function M.base_shield_sustain(state, world, info, goal, b)
       M.bss_log(state, "leave", "why=" .. why_leave, true)
     end
   end
+  -- C.REFUEL_ANGRY_PILL_MOVE (refuel_angry_move.lua): the shield pill is
+  -- angry and a safer base exists: hold the builder sends (he comes back
+  -- in first), then leave for that base; no more shield work on this pad.
+  if C.REFUEL_ANGRY_PILL_MOVE
+     and require("refuel_angry_move").step(state, world, info, S, now,
+           x2 or require("live_physics").context(info, {})) then
+    M.bss_log(state, "hold", "why=angry_move", true)
+    b.mode = "base_shield"
+    b.wall_target = nil
+    b.bss = { act = "hold", why = "angry_move",
+              need = C.BASE_SHIELD_V2_SCHED and C.BSV2_TREE_RESERVE or M.bss_reserve(S) }
+    return
+  end
   if C.BASE_SHIELD_V2_SCHED then return M.bsv2_sustain(state, world, info, b, S, now, x2) end
   local reserve = M.bss_reserve(S)
   b.need_trees = math.max(b.need_trees or 0, reserve)

@@ -2318,6 +2318,19 @@ M.REFUEL_CARRY_SAFE_BASE = true
 -- (rule B), and the "no base near" distance (rule C). Tiles, straight
 -- line from the tank (U.edist). Andrew 2026-12-11.
 M.REFUEL_CARRY_SAFE_MAX_EXTRA = 15  -- tiles, straight line from the tank; Andrew 2026-12-11
+-- REFUEL_ANGRY_PILL_MOVE (2026-12-11, Andrew): refuelling on a pad under
+-- base-shield cover, each repair of the wall costs 1 tree, and an angry
+-- pill (its interval under the calm 100 gt) lands often and burns trees
+-- fast. When the shield pill is angry, look for a safer base and leave
+-- only if one exists ("if there's nowhere else" stay and keep repairing,
+-- as before). A base counts when it is ours, padsafe, has stock for us,
+-- no ally claims it for refuel, and is in reach by the
+-- REFUEL_CARRY_SAFE_BASE rules (builder out: BUILDER_POOL_LEASH of his job
+-- spot; else REFUEL_CARRY_SAFE_MAX_EXTRA straight-line tiles with a path).
+-- The builder gets back into the tank first; then the pad is blocked, the
+-- refuel pick is pinned to the safer base and the shield work there stops.
+-- No new numbers. refuel_angry_move.lua. KEEL / MAST: false.
+M.REFUEL_ANGRY_PILL_MOVE = true
 -- BASE_SHIELD_NOFOREST_REJECT_TICKS (2026-12-10, Andrew approved 7 s; debug
 -- session 20261209_223606_9_helm100c_g010 bot0 t=185060, pad (137,130)):
 -- when the base shield gives up with no_forest, block that pad for refuel
@@ -12053,6 +12066,8 @@ M.PRESETS = {
     REFUEL_CARRY_SAFE_BASE = false,
     -- 2026-12-11: base shield repair after hit 3 under iv 50, no repair under iv 45 (old rule).
     BSV2_REPAIR_ONE_LEFT = false,
+    -- 2026-12-11: an angry shield pill does not move the refuel to a safer base (old rule).
+    REFUEL_ANGRY_PILL_MOVE = false,
     -- 2026-12-10: no refuel block on a pad after a no_forest shield give-up.
     BASE_SHIELD_NOFOREST_REJECT_TICKS = 0,
     -- 2026-12-06: the world sim pill cooldown doubles the interval (old rule).
@@ -12907,6 +12922,7 @@ M.PRESETS.mast = {
   REFUEL_FIRE_FALLBACK              = false,  -- 2026-12-11: 2.2.1 had no refuel abort or re-pick under pill fire
   REFUEL_CARRY_SAFE_BASE            = false,  -- 2026-12-11: 2.2.1 picked a carrying refuel base on cost alone
   BSV2_REPAIR_ONE_LEFT              = false,  -- 2026-12-11: 2.2.1 had no base shield repair (v2 off)
+  REFUEL_ANGRY_PILL_MOVE            = false,  -- 2026-12-11: 2.2.1 had no base shield, so no angry-pill move
   BASE_SHIELD_NOFOREST_REJECT_TICKS = 0,      -- 2026-12-10: 2.2.1 had no refuel block after a no_forest give-up
   WSIM_PILL_COOLDOWN_STEP           = false,  -- 2026-12-06: 2.2.1 world sim doubled the pill interval on cooldown
   AIM_FLOAT_ANGLE                   = false,  -- 2.2.1 aimed with the floored info.direction
