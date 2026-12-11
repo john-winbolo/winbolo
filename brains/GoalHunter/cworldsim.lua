@@ -333,6 +333,14 @@ function M.set_real_turn(on, info)
   else
     set(true, pct)
   end
+  -- steering.lua's turn speed cap (non-plow, cruise): past 10 bradians of
+  -- heading error the top speed ramps from the cruise cap down to the
+  -- floor over 70 more. Speeds in WU a tick (info.speed / 4).
+  local cap = rawget(_G, "wsim_set_turn_cap")
+  if type(cap) == "function" then
+    local U = require("util")
+    cap(U.nav_turn_cap(C.NAV_CRUISE_SPEED, C.NAV_TURN_CRUISE_SPEED) / 4, 10, 6 / 4)
+  end
   return true
 end
 

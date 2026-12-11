@@ -240,6 +240,14 @@ struct BrainWorldSim {
    * A waypoint is reached when the tank enters its square. */
   int           real_turn;
   float         turn_rate[16];         /* bradians/tick, by terrain type */
+  /* The turn speed cap (brainWorldSimSetTurnCap; 0 = off, the default and
+   * what a clear restores). With real_turn on: past turn_cap_start
+   * bradians of heading error the top speed is turn_cap_base times
+   * 1 - (error - start) / 70, at least turn_cap_floor; above the cap
+   * plus one the tank brakes. Mirrors steering.lua's turn cap. */
+  float         turn_cap_base;         /* WU/tick */
+  float         turn_cap_start;        /* bradians */
+  float         turn_cap_floor;        /* WU/tick */
 
   /* Cooperative abort flag (SDL_AtomicInt *). Polled at the per-tick
    * checkpoint in brainWorldSimRun. NULL disables polling. void * so
@@ -317,6 +325,8 @@ void brainWorldSimSetExitStart(BrainWorldSim *sim, int exit_start);
  * classic rule. A clear turns it off. */
 /* rates: 16 turn rates by terrain type, NULL = the classic rates; pct:
  * the tank's turn modifier (100 = none). */
+void brainWorldSimSetTurnCap(BrainWorldSim *sim, float base, float start,
+                             float floor_spd);
 void brainWorldSimSetRealTurn(BrainWorldSim *sim, int on, const float *rates,
                               int pct);
 void brainWorldSimSetRealSpeed(BrainWorldSim *sim, int on, float accel_rate,

@@ -87,7 +87,11 @@ end
 -- 16-way heading, and reaches a waypoint when it enters its square. After
 -- the path it stands.
 local WS = { path = nil, x = 0, y = 0, dir = 0, spd = 0, trk = {}, n = 0 }
-_G.wsim_clear = function() WS.path = nil end
+_G.wsim_clear = function() WS.path, WS.cap = nil, nil end
+-- The C turn speed cap (brainWorldSimSetTurnCap); a clear turns it off.
+_G.wsim_set_turn_cap = function(base, start, floor)
+  WS.cap = (base or 0) > 0 and { base, start or 10, floor or 0 } or nil
+end
 _G.wsim_add_pill = function() end
 _G.wsim_set_attack_target = function() end
 _G.wsim_add_tank = function(wx, wy, dir, speed, ours)
@@ -118,7 +122,12 @@ _G.wsim_run = function(max)
       else
         side = 0
       end
-      if spd > top then spd = math.max(0, spd - 0.25)
+      local brake_at = top
+      if WS.cap and math.abs(diff) > WS.cap[2] then
+        local cap = math.max(WS.cap[3], WS.cap[1] * (1 - math.min((math.abs(diff) - WS.cap[2]) / 70, 1)))
+        if cap < top then top, brake_at = cap, cap + 1 end
+      end
+      if spd > brake_at then spd = math.max(0, spd - 0.25)
       elseif spd < top then spd = math.min(top, spd + 0.25) end
       resid = resid + math.floor(spd)
       if resid >= 6 then

@@ -3608,6 +3608,16 @@ static int l_wsim_set_real_turn(lua_State *L) {
   return 0;
 }
 
+/* wsim_set_turn_cap(base, start, floor): the turn speed cap (WU/tick,
+ * bradians, WU/tick); base 0 = off. A clear turns it off. */
+static int l_wsim_set_turn_cap(lua_State *L) {
+  WSIM_GET(L);
+  brainWorldSimSetTurnCap(ws, (float)luaL_optnumber(L, 1, 0.0),
+                          (float)luaL_optnumber(L, 2, 10.0),
+                          (float)luaL_optnumber(L, 3, 0.0));
+  return 0;
+}
+
 static int l_wsim_run(lua_State *L) {
   WSimResult r;
   int i;
@@ -3759,6 +3769,7 @@ void brainCoreRegisterWorldSim(lua_State *L, BrainWorldSim **wsPtr) {
     { "wsim_set_exit_start",    l_wsim_set_exit_start },
     { "wsim_set_real_speed",    l_wsim_set_real_speed },
     { "wsim_set_real_turn",     l_wsim_set_real_turn },
+    { "wsim_set_turn_cap",      l_wsim_set_turn_cap },
     { "wsim_run",               l_wsim_run },
     { "wsim_our_track",         l_wsim_our_track },
     { "wsim_our_track_long",    l_wsim_our_track_long },
