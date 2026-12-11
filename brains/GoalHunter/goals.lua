@@ -12058,6 +12058,9 @@ local function capture_route_probe(state, world, info, pill, pid, tmx, tmy)
   local killed, damage = false, 0
   local exit_n, exit_dmg, exit_ticks = 0, 0, 0
   local truncated, shots = false, nil
+  -- CAPTURE_FREE_PILL_WSIM: the damage on the way IN (the exit leg taken
+  -- off) and whether the sim stood on the pill square. nil = no sim.
+  local into_dmg, into_arrived = nil, false
   if C.WSIM_ENABLED and path and #path >= 2 then
     -- WSIM_CAPTURE_EXIT_MAX: the sim drives on to the pill square (the A*
     -- goes to the square next to it) and then the exit leg, the same
@@ -12079,11 +12082,22 @@ local function capture_route_probe(state, world, info, pill, pid, tmx, tmy)
       exit_dmg = r.exit_damage or 0
       exit_ticks = r.exit_ticks or 0
     end
+    into_dmg = damage - exit_dmg
+    -- arrival = the tick the sim reached the end of the incoming leg: the
+    -- pill square with an exit leg, the square next to it without one.
+    -- (An exit leg with no pill in range ends the run there: exit_ticks 0.)
+    into_arrived = (r.arrival or -1) >= 0
   end
 
   ent = { id = pid, tick = now, tmx = tmx, tmy = tmy,
           direct_cost = cost, killed = killed, damage = damage,
           npath = __idiv(#path, 2) }
+  if C.CAPTURE_FREE_PILL_WSIM then
+    ent.into_dmg = into_dmg
+    ent.into_arrived = into_arrived
+    ent.dx, ent.dy = dx, dy
+    ent.rivals = M.capture_free_rivals(state, info, dx, dy, ent.npath)
+  end
   -- LOADED, BUILDER-LESS: the bar for "the direct route is fine" moves from
   -- "the sim says we SURVIVE it" to "the sim says nothing touches us". With a
   -- stack aboard and nobody to place it, armour is the only thing standing
@@ -12129,6 +12143,66 @@ local function capture_route_probe(state, world, info, pill, pid, tmx, tmy)
   end
 end
 M._capture_route_probe = capture_route_probe
+
+-- CAPTURE_FREE_PILL_WSIM: enemy tank path lengths to the capture square
+-- (dx,dy), measured once per probe. Chebyshev distance is a floor on the
+-- tile count of an 8-way path, so an enemy whose floor is already past our
+-- path + margin needs no A*. The others (few: they must be about as close
+-- as we are) get one direct A* each; an enemy with no route inside the A*
+-- budget is stored with n = -1 (counts as a rival).
+-- Returns { [tank id] = { n = tiles, mx, my } } or nil when none was close.
+function M.capture_free_rivals(state, info, dx, dy, npath)
+  local ets = state.perc and state.perc.enemy_tanks
+  if not ets or #ets == 0 then return nil end
+  local limit = npath + (C.CAPTURE_FREE_PILL_RIVAL_MARGIN or 3)
+  local out = nil
+  for _, et in ipairs(ets) do
+    if et.mx and U.cdist(et.mx, et.my, dx, dy) <= limit then
+      local n = -1
+      local cost, path = capture_route_astar(et.mx, et.my, dx, dy, info, 0)
+      if cost and cost < 1e29 and path and #path >= 2 then
+        -- The trace starts on the enemy's own square; drop it, as ours.
+        n = __idiv(#path, 2) - 1
+      end
+      out = out or {}
+      out[et.id or -1] = { n = n, mx = et.mx, my = et.my }
+    end
+  end
+  return out
+end
+
+-- CAPTURE_FREE_PILL_WSIM: is the probed capture of `obj` free now?
+-- ent = the pill's capture_route verdict (not stale). Returns ok, why.
+-- An enemy that moved since the probe keeps a floor of max(Chebyshev now,
+-- stored path - squares moved); one not seen at probe time is a rival if
+-- its Chebyshev floor is inside the margin.
+function M.capture_free_check(state, info, obj, ent)
+  if not ent or ent.into_dmg == nil then return false, "no_sim" end
+  if (obj.health or 0) ~= 0 or obj.in_tank or obj.carrier or obj._synth_carry then
+    return false, "not_dead"
+  end
+  if not ent.into_arrived then return false, "no_arrival" end
+  local arm = info.armour or 0
+  if ent.into_dmg > arm then return false, "lethal" end
+  local dx, dy = ent.dx or obj.mx, ent.dy or obj.my
+  local limit = (ent.npath or 0) + (C.CAPTURE_FREE_PILL_RIVAL_MARGIN or 3)
+  local ets = state.perc and state.perc.enemy_tanks
+  if ets then
+    for _, et in ipairs(ets) do
+      if et.mx then
+        local floor_n = U.cdist(et.mx, et.my, dx, dy)
+        if floor_n <= limit then
+          local rv = ent.rivals and ent.rivals[et.id or -1]
+          if not rv or rv.n < 0 then return false, "rival" end
+          local est = rv.n - U.cdist(et.mx, et.my, rv.mx, rv.my)
+          if est > floor_n then floor_n = est end
+          if floor_n <= limit then return false, "rival" end
+        end
+      end
+    end
+  end
+  return true, "free"
+end
 
 -- Long-route helpers (CAPTURE_ROUTE_LONG_PRICE). On M: goals.lua is at the
 -- top-level local cap.
@@ -12657,6 +12731,35 @@ local function compute_pool4_cost(state, world, info, obj, tmx, tmy)
       end
       c = c * _cl_guard_m
     end
+  end
+  -- CAPTURE_FREE_PILL_WSIM: the probe's wsim says the trip in is survivable
+  -- and no enemy is near enough to race us; price the grab at most
+  -- CAPTURE_FREE_PILL_COST_CAP. free_t marks the verdict for the pool's
+  -- influence pass, which caps the row again after its multiplier.
+  if C.CAPTURE_FREE_PILL_WSIM and _rent then
+    local ok, why = M.capture_free_check(state, info, obj, _rent)
+    local cap = C.CAPTURE_FREE_PILL_COST_CAP or 8
+    -- A pill that just became free asks for a replan now, not at the next
+    -- timer replan (GOAL_REPLAN_INTERVAL): the arena lost 47 ticks on base
+    -- to that wait. Once per change to free, and not when its capture is
+    -- already our goal.
+    if ok and not _rent.free_t then
+      local g = state.goal
+      if not (g and g.kind == "capture_pill" and g.mx == obj.mx and g.my == obj.my) then
+        state._force_replan_reason = state._force_replan_reason or "capture_free"
+      end
+    end
+    _rent.free_t = ok and (state.tick or 0) or nil
+    local _fk = tostring(_rent.tick) .. why
+    if _rent._flog ~= _fk then
+      _rent._flog = _fk
+      print2(string.format(
+        "CAPTURE_FREE t=%d pill@(%d,%d) %s into_dmg=%s arm=%d arrived=%s path=%d cost=%.1f -> %.1f",
+        state.tick or 0, obj.mx or -1, obj.my or -1, why, tostring(_rent.into_dmg),
+        info.armour or 0, tostring(_rent.into_arrived), _rent.npath or -1,
+        c, ok and math.min(c, cap) or c))
+    end
+    if ok and c > cap then c = cap end
   end
   -- One line per TICK (not per candidate) while the state holds, so a headless
   -- run can see all four capture changes without the pool panel. The four
@@ -22585,6 +22688,16 @@ local function goal_selection(state, world, info, quiet)
           if im ~= 1.0 then
             c.cost = c.cost * im
             c._inf_mult = im
+          end
+          -- CAPTURE_FREE_PILL_WSIM: a free capture stays at the cap in
+          -- enemy ground too (x2 must not lift it back over).
+          if C.CAPTURE_FREE_PILL_WSIM and c.goal.kind == "capture_pill" then
+            local cr = state.capture_route
+            local fe = cr and cr[c.goal.my * 256 + c.goal.mx]
+            local cap = C.CAPTURE_FREE_PILL_COST_CAP or 8
+            if fe and fe.free_t == (state.tick or 0) and c.cost > cap then
+              c.cost = cap
+            end
           end
           -- NEUTRAL_PILL_OWN_GROUND_FACTOR: a neutral live pill in our ground
           -- (attack_pill row, the bot's own pill record) costs x0.75 more, on
