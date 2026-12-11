@@ -175,6 +175,15 @@ check("move: pin until now + trip 40 + hold", st._refuel_angry and st._refuel_an
 local l = log_has("REFUEL_ANGRY_MOVE")
 check("move: log", l and l:find("pad=(100,100) pill=(101,103) iv=50<100 -> base#2 @(110,100) dist=10.0", 1, true)
       and l:find(" leave", 1, true), l)
+check("move: marks the pad for the goal drop (BSV2_LEAVE_DROP_GOAL)",
+      st._bsv2_leave and st._bsv2_leave.mx == PX and st._bsv2_leave.my == PY
+      and st._bsv2_leave.why == "angry_move", st._bsv2_leave and st._bsv2_leave.why)
+do
+  local BSV2 = require("base_shield_v2")
+  local lv = BSV2.leave_drops_goal(st, { kind = "refuel_at_base", mx = PX, my = PY }, NOW + 1)
+  check("move: init.lua goal check drops the refuel goal on the pad", lv ~= nil and lv.why == "angry_move")
+  st._bsv2_leave = { mx = PX, my = PY, t = NOW, why = "angry_move" }
+end
 st.tick = NOW + 1; clear_log()
 held = RAM.step(st, mkworld(), mkinfo(), S, NOW + 1, X)
 check("move: still holds next tick (no repairs)", held == true, held)
@@ -258,6 +267,22 @@ held, st = step(50)
 check("out far from job: stay", held == false and not blocked(st, PX, PY), held)
 l = log_has("REFUEL_ANGRY_STAY")
 check("out far: far=1", l and l:find("far=1", 1, true), l)
+
+print("builder hold during the trip")
+setup(110, 60); clear_log()
+held, st, S = step(50)
+clear_log()
+check("trip: hold the builder", RAM.hold_builder(st, NOW + 1, 103, 100) == true)
+check("trip: hold logged once", log_count("REFUEL_ANGRY_HOLD_BUILDER") == 1, log_count("REFUEL_ANGRY_HOLD_BUILDER"))
+RAM.hold_builder(st, NOW + 2, 104, 100)
+check("trip: no second hold log", log_count("REFUEL_ANGRY_HOLD_BUILDER") == 1, log_count("REFUEL_ANGRY_HOLD_BUILDER"))
+check("trip: arrival frees the builder", RAM.hold_builder(st, NOW + 3, 110, 100) == false and st._refuel_angry == nil)
+check("trip: no move, no hold", RAM.hold_builder(mkstate(), NOW, 100, 100) == false)
+C.BSV2_LEAVE_DROP_GOAL = false
+setup(110, 60); clear_log()
+held, st = step(50)
+check("drop-goal knob off: no pad mark", held == true and st._bsv2_leave == nil, st._bsv2_leave)
+C.BSV2_LEAVE_DROP_GOAL = true
 
 print("builder dead")
 setup(110, 60, nil, nil, nil, true); clear_log()
