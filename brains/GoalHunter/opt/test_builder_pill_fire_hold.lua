@@ -493,6 +493,12 @@ do
   check("a shell 6 steps out is a shot this tick", w.pills[0]._pf_last == NOW - 12, w.pills[0]._pf_last)
   danger.note_pill_fire(w, tinfo(TX, TY, new_shell), NOW - 6)
   check("two shots: gap 6", w.pills[0]._pf_gap == 6 and w.pills[0]._pf_last == NOW - 6, w.pills[0]._pf_gap)
+  local w2 = calm()
+  danger.note_pill_fire(w2, tinfo(TX, TY, new_shell), NOW - 400)
+  danger.note_pill_fire(w2, tinfo(TX, TY, new_shell), NOW - 394)
+  danger.note_pill_fire(w2, tinfo(TX, TY, new_shell), NOW - 6)
+  check("a gap over pill_attack_ticks (idle) keeps the old gap",
+        w2.pills[0]._pf_gap == 6 and w2.pills[0]._pf_last == NOW - 6, w2.pills[0]._pf_gap)
   local st = tstate()
   local a = predict(st, calm(), tinfo(TX, TY), 103, 132, "wall")
   local b = predict(st, w, tinfo(TX, TY), 103, 132, "wall")
