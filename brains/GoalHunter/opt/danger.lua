@@ -1446,7 +1446,9 @@ function M.our_track_long(world, info, ticks)
   if not path then return 0, TRACK_LONG end
   wsim.snapshot(world, info, path, nil)
   wsim.set_real_speed(true, info)
+  wsim.set_real_turn(true, info)   -- the tank turns from its heading
   local r = wsim.run(ticks)
+  wsim.set_real_turn(false)
   wsim.set_real_speed(false)
   local n = wsim.our_track_long(ticks, TRACK_LONG)
   m.n = n or 0
@@ -1517,6 +1519,7 @@ local function fly_shell(cx, ob, off, hp)
   local ew, trk_n, nt, lag = cx.ew, cx.trk_n, cx.nt, cx.lag or 0
   local TRACK = cx.trk or TRACK
   local KILL2, TANK_HIT2 = cx.KILL2, cx.TANK_HIT2
+  local MARGIN2 = cx.MARGIN2
   local life = ob.life
   local known_life = type(life) == "number" and life >= 0
   local moves = (known_life and life <= N) and life or N
@@ -1538,10 +1541,11 @@ local function fly_shell(cx, ob, off, hp)
     cx.end_x, cx.end_y, cx.end_t = ex, ey, e
     for r = r_lo, r_hi do
       local lx, ly = man_at(nw, dwell, e - r - lag, home_x, home_y)
-      if lx and blast_catches(world, lx, ly, ex, ey, KILL2,
-                              how == "pill" or how == "wall"
-                              or how == "terrain",
-                              ew and EW.dest_solid(e - lag, ex, ey)) then
+      if lx and (blast_catches(world, lx, ly, ex, ey, KILL2,
+                               how == "pill" or how == "wall"
+                               or how == "terrain",
+                               ew and EW.dest_solid(e - lag, ex, ey))
+                 or (MARGIN2 and (lx - ex) ^ 2 + (ly - ey) ^ 2 <= MARGIN2)) then
         local h = { t = e, sx = ex, sy = ey, lx = lx, ly = ly, src = src,
                  how = how, solid = (how == "wall" or how == "pill"
                                      or how == "base" or how == "terrain"),
@@ -2117,6 +2121,14 @@ function M.pill_shot_predict(state, world, info, now, dest_mx, dest_my, job, can
   end
   local cx = PRED_CX
   local KILL = C.LGM_SHELL_KILL_RADIUS_WU or 128
+  -- C.BUILDER_SEND_STEER_MARGIN_WU: with steering on, a blast within the
+  -- kill radius plus the margin of him is a hit too (the real tank is up
+  -- to a square off the c-sim track).
+  cx.MARGIN2 = nil
+  if math.floor(C.BUILDER_SEND_STEER_PATHS or 0) >= 1
+     and (C.BUILDER_SEND_STEER_MARGIN_WU or 0) > 0 then
+    cx.MARGIN2 = (KILL + C.BUILDER_SEND_STEER_MARGIN_WU) ^ 2
+  end
   cx.world, cx.info, cx.N = world, info, C.LGM_SHELL_PREDICT_TICKS or 63
   cx.KILL2, cx.TANK_HIT2 = KILL * KILL, (C.TANK_HIT_RADIUS_WU or 112) ^ 2
   cx.man_at, cx.nw, cx.dwell, cx.home_x, cx.home_y = man_at, nw, dwell, home_x, home_y
@@ -2128,7 +2140,7 @@ function M.pill_shot_predict(state, world, info, now, dest_mx, dest_my, job, can
   cx.miss = miss
   local dbg = BRAIN_DEBUG_MODE and {} or nil
   local res = { lag = total, jit = down, trip = trip, n = 0, shots = dbg,
-                tank_dmg = tdmg, trk_n = trk_n }
+                tank_dmg = tdmg, trk_n = trk_n, trk = trk }
 
   -- The shells in the air.
   for _, ob in ipairs(info.objects or {}) do
@@ -2321,19 +2333,60 @@ end
 -- state._send_steer = { mx, my, until_t, goal } (steering.lua drives to
 -- the candidate's last square until until_t: the steer window or the
 -- trip, whichever is shorter). Returns res; res.hit = refused.
+-- The squares of track trk (x1, y1, ...) over ticks 1..k, each once in
+-- order: the path steering follows (steering.lua M.steer).
+local function trk_squares(trk, k)
+  local path, lmx, lmy = {}, -1, -1
+  for t = 1, k do
+    local smx, smy = bit.rshift(trk[2 * t - 1], 8), bit.rshift(trk[2 * t], 8)
+    if smx ~= lmx or smy ~= lmy then
+      path[#path + 1] = smx
+      path[#path + 1] = smy
+      lmx, lmy = smx, smy
+    end
+  end
+  return path
+end
+
 function M.pill_send_check(state, world, info, now, site, job, mx, my)
   local cus = rawget(_G, "clock_us")
   local t0 = cus and cus() or nil
   local res = M.pill_shot_steer(state, world, info, now, mx, my, job)
   if res and t0 then res.us_all = cus() - t0 end
-  M.log_pill_shot_pred(state, now, site, job, mx, my, res)
   if res and res.steer then
     local c = res.steer
     local win = math.min(res.steer_ticks or 0, (res.trip or 0) + (res.lag or 0))
-    state._send_steer = { mx = c.mx, my = c.my, until_t = now + win, path = c.path,
+    -- Follow the candidate's simulated track (its squares), not its
+    -- waypoints: a nav route between far waypoints can leave the track.
+    local path = c.path
+    local k = math.min(win, c.n or 0)
+    if c.trk and k >= 1 then path = trk_squares(c.trk, k) end
+    state._send_steer = { mx = c.mx, my = c.my, until_t = now + win,
+                          path = path, t0 = now, lag = res.lag or 0,
                           goal = { kind = "goto_tile", mx = c.mx, my = c.my,
+                                   wx = U.m2w(c.mx), wy = U.m2w(c.my), target_id = -1,
                                    _send_steer = true } }
+  elseif res and not res.hit and (res.n or 0) > 0 and res.trk and (res.trk_n or 0) > 0
+         and math.floor(C.BUILDER_SEND_STEER_PATHS or 0) >= 1 then
+    -- A send on the nav path with pill shots predicted: the prediction is
+    -- safe only if the tank drives that path, so it does, for the steer
+    -- window or the trip: to the square the track has it on at that tick.
+    local S = math.floor((C.BUILDER_SEND_STEER_SECONDS or 5) * BRAIN_TICKS_PER_SEC)
+    local win = math.min(S, (res.trip or 0) + (res.lag or 0))
+    local k = math.min(win, res.trk_n)
+    if k >= 1 then
+      local tmx, tmy = bit.rshift(res.trk[2 * k - 1], 8), bit.rshift(res.trk[2 * k], 8)
+      -- The track's squares to the window end, for steering to follow.
+      local path = trk_squares(res.trk, k)
+      state._send_steer = { mx = tmx, my = tmy, until_t = now + win, nav = true,
+                            path = path, t0 = now, lag = res.lag or 0,
+                            goal = { kind = "goto_tile", mx = tmx, my = tmy,
+                                     wx = U.m2w(tmx), wy = U.m2w(tmy), target_id = -1,
+                                     _send_steer = true } }
+      res.nav_lock = state._send_steer
+    end
   end
+  M.log_pill_shot_pred(state, now, site, job, mx, my, res)
   return res
 end
 
@@ -2361,6 +2414,8 @@ function M.log_pill_shot_pred(state, now, site, job, mx, my, res)
   elseif res.miss then
     verdict, pill, f, e = "close", res.miss.pill, res.miss.f, res.miss.e
     d = (res.miss.d or 0) / 256
+  elseif res.nav_lock then
+    verdict, e, d = "lock", 0, 0
   else
     return
   end

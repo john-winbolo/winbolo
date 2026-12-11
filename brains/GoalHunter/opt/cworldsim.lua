@@ -327,11 +327,23 @@ function M.set_real_turn(on, info)
   local r = info and info.rules
   local m = info and info.mods
   local pct = (m and type(m.turn) == "number" and m.turn > 0) and m.turn or 100
+  -- A c-sim tick is a brain tick, and the tank turns twice the rule rate
+  -- in one (measured, p1 arena 2026-12-11: 2 bradians a brain tick on
+  -- grass, where the rule is 1).
+  pct = pct * 2
   if r and r.turn_grass then
     for i = 0, 15 do turn_rates[i] = TURN_RULE[i] and r[TURN_RULE[i]] or 0 end
     set(true, pct, turn_rates)
   else
     set(true, pct)
+  end
+  -- steering.lua's turn speed cap (non-plow, cruise): past 10 bradians of
+  -- heading error the top speed ramps from the cruise cap down to the
+  -- floor over 70 more. Speeds in WU a tick (info.speed / 4).
+  local cap = rawget(_G, "wsim_set_turn_cap")
+  if type(cap) == "function" then
+    local U = require("util")
+    cap(U.nav_turn_cap(C.NAV_CRUISE_SPEED, C.NAV_TURN_CRUISE_SPEED) / 4, 10, 6 / 4)
   end
   return true
 end
