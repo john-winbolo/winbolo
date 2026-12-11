@@ -9134,6 +9134,18 @@ M.BUILDER_SEND_CERTAIN_DEATH_ONLY = true
 -- refusal or close call; pool rows read BP_DENY reason pill_shot(...).
 -- false = today's sends. KEEL / MAST false.
 M.BUILDER_HOLD_UNDER_PILL_FIRE = true
+-- Steer instead of refuse (Andrew 2026-12-10), with BUILDER_HOLD_UNDER_PILL_FIRE
+-- only: when the prediction refuses a send with our tank on its nav path,
+-- try this many other tank paths over the steer window (danger.lua
+-- pill_shot_steer: away from the pill, then 90 degrees left and right, ...).
+-- Each is the same c-sim + shot prediction. One with no predicted hit
+-- (least tank damage first) sends him, and the tank drives that path for
+-- the window or the trip, whichever is shorter; then its nav again. None:
+-- refused. 0 = refuse only (the prediction alone). KEEL / MAST: the knob
+-- above is off, so none.
+M.BUILDER_SEND_STEER_PATHS = 2
+-- The steer window in seconds (50 brain ticks a second).
+M.BUILDER_SEND_STEER_SECONDS = 5
 -- The rewinds the certain-death check tries for a tank's shell: r = 1 .. this.
 -- The engine rewinds a human's shell by his measured view age (up to
 -- LAG_COMP_MAX_TICKS 14), minus SHELL_LGM_REWIND_LESS 1 against builders; the
@@ -11555,6 +11567,8 @@ M.PRESETS = {
     --   2026-12-10: the builder stays in while a hostile pill fires at the
     --   tank (P1). KEEL sent it on its old fire checks.
     BUILDER_HOLD_UNDER_PILL_FIRE  = false,
+    --   2026-12-10: a refused send tries other tank paths (steer).
+    BUILDER_SEND_STEER_PATHS      = 0,
     --   2026-11-14: fire is held when our shell would for sure kill our
     --   own or an ally's builder. KEEL fired anyway.
     FIRE_BLOCK_FRIENDLY_BUILDER = false,
@@ -12235,6 +12249,7 @@ M.PRESETS.mast = {
   BUILDER_CERTAIN_DEATH_REWIND_MAX  = 1,
   BUILDER_FREE_COMBAT_GOALS         = false,
   BUILDER_HOLD_UNDER_PILL_FIRE      = false,
+  BUILDER_SEND_STEER_PATHS          = 0,
   BUILDER_LEASH_EUCLID              = false,  -- Manhattan leash, as in 2.2.1
   BUILDER_NO_IDLE_FARM_UNDER_FIRE   = false,
   BUILDER_REPAIR_CLAIM_SHARE        = false,

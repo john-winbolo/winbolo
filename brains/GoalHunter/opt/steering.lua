@@ -6822,6 +6822,17 @@ function M.steer(state, world, info, goal)
      and (state.tick or 0) % C.EDGE_COST_REFRESH_THINKS == 0 then
     cpf.rebuild_edge_costs()
   end
+  -- C.BUILDER_SEND_STEER_PATHS: a builder send that steers the tank
+  -- (danger.pill_send_check) drives it to the candidate's last square until
+  -- the window ends; then the goal's own nav again.
+  local ss = state._send_steer
+  if ss then
+    if (state.tick or 0) >= ss.until_t then
+      state._send_steer = nil
+    else
+      goal = ss.goal
+    end
+  end
   local keys, taps = steer_core(state, world, info, goal)
   -- C.BASE_SHIELD_V2_STAY (2026-12-06): no shot at the shield pill while
   -- the sustain loop runs (the shell lands on our own wall).

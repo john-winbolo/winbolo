@@ -2277,10 +2277,11 @@ local function send_refused(state, world, info, now, site, x, y, job)
   -- C.BUILDER_HOLD_UNDER_PILL_FIRE: no send when a pill shot (one in the
   -- air, or one a pill is predicted to fire at the tank) kills him on his
   -- trip (danger.pill_shot_predict). Otherwise he goes, even under fire.
+  -- C.BUILDER_SEND_STEER_PATHS: first try other tank paths; one with no
+  -- predicted hit sends him and steers the tank (danger.pill_send_check).
   if C.BUILDER_HOLD_UNDER_PILL_FIRE and not M.pill_fire_exempt(state, site) then
     local j = job or SEND_SITE_JOB[site]
-    local res = danger.pill_shot_predict(state, world, info, now, x, y, j)
-    danger.log_pill_shot_pred(state, now, site, j, x, y, res)
+    local res = danger.pill_send_check(state, world, info, now, site, j, x, y)
     if res and res.hit then
       state._builder_no_dispatch = { tick = now, why = "pill_shot", site = site,
                                      mode = state.builder and state.builder.mode }
