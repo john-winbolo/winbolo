@@ -29,6 +29,7 @@ local FIELDS = {
   tank_step = "num", sb_positions = "num", sb_step = "num",
   dbl_cache = "num", dbl_evals = "num", dbl_spread = "num", dbl_split = "num",
   pt2_eval = "eval", pt2_angle_step = "num", capture_route = "route",
+  bo_resim_iv = "num",
 }
 M.FIELDS = FIELDS
 
