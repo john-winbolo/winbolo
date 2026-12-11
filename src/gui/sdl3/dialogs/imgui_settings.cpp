@@ -2213,10 +2213,13 @@ static void view3dEnableSwitch() {
        shown but cannot be changed, with the reason under it. */
 #if defined(__EMSCRIPTEN__)
     bool never = web3dCannotDraw();
+    /* On the web a tick the view could not follow can still be taken
+       off; only ticking it is kept from the player. */
+    ImGui::BeginDisabled(never && !view3d);
 #else
     bool never = sdl3DrawScene3dWhyNot() == SDL3DRAW_SCENE3D_NEVER;
-#endif
     ImGui::BeginDisabled(never);
+#endif
     if (settingsRowCheckbox("Enable 3D Renderer", &view3d,
                             "Shows the game in 3D with a camera that follows "
                             "your tank. F3 switches it, on the menu and in the "

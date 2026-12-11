@@ -55,6 +55,9 @@ static bool s_debounce;
 static unsigned s_intervalMs;
 static uint64_t s_lastChangeMs;
 static bool s_pendingChange;
+/* Held writes (prefsHoldWrites): how many holds are open. A set while one
+ * is changes the document without writing it. */
+static int s_holdWrites;
 /* A debounced write that failed is not tried again before this time, so a
  * file that cannot be written is not read and parsed on every frame. */
 static uint64_t s_retryAtMs;
@@ -245,6 +248,7 @@ void prefsInit(const char *jsonPath) {
     /* Re-init: drop any previous document first. */
     prefsDocFree(g_doc);
     g_doc = NULL;
+    s_holdWrites = 0;
     g_path[0] = '\0';
     prefsChangedClear();
     s_retryAtMs = 0;
@@ -363,7 +367,17 @@ int prefsSetString(const char *section, const char *key,
     /* Merge-on-save: the caller's prefsFlush does one write for all the
      * keys it set, not a read and a write of the file for each. */
     if (s_merge) return 1;
+    /* Held: the caller's prefsFlush writes the batch once. */
+    if (s_holdWrites > 0) return 1;
     return prefsWrite();
+}
+
+void prefsHoldWrites(bool hold) {
+    if (hold) {
+        s_holdWrites++;
+    } else if (s_holdWrites > 0) {
+        s_holdWrites--;
+    }
 }
 
 int prefsFlush(void) {

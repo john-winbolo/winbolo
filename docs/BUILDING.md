@@ -366,6 +366,16 @@ module to the system `python3`, which is what the build invokes. The Python
 `brotli` module is **not** needed — the subset fonts stay as `.otf`/`.ttf`, and
 the `brotli` apt package above supplies the CLI used by `wasm-dist`.
 
+The game client's 3D view draws through WebGPU with Emscripten's
+`emdawnwebgpu` port (`webgpu.h` and its JS library). The SDK fetches the port
+into its cache the first time a build uses it, so the first build needs
+network access.
+
+The 3D view's shaders are committed in the forms the web build compiles
+(`scene3d_shaders_wgsl.inc`, `scene3d_shaders_gles.inc`), so building needs no
+shader tools. Regenerating them after changing a shader needs `glslc`, `naga`
+and `spirv-cross`; see [TOOLS.md](TOOLS.md#toolsbuild_scene3d_shaderspy).
+
 ### CJK font subsetting
 
 The bundled Noto Sans CJK and Sarasa Mono Slab fonts are ~163 MB uncompressed
@@ -390,6 +400,15 @@ when a source font, the script, or `imgui_draw.cpp` changes.
 emcmake cmake -B build-wasm-game -S src/wasm -DCMAKE_BUILD_TYPE=Release
 cmake --build build-wasm-game -j$(nproc)
 ```
+
+`-DWINBOLO_WEB_GPU_TESTS=ON` adds the WebGPU test and developer modes: the
+test triangle and scenes, Scene3dShot, the shader test (which puts the 3D
+view's GLSL ES text, about 2.6 MB, in `winbolo.wasm`) and the page parameters
+that start them (`?gpu0`, `?gpu1`, `?gpu3d`, `?shadertest`; see
+[web-hosting.md](web-hosting.md#developer-page-parameters)). It also copies
+`webshader.html` and its scripts into the build directory. It is off by
+default, and a build for the site leaves it off; the player's 3D view is in
+the build either way.
 
 ### Build (log viewer)
 

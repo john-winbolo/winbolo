@@ -5115,6 +5115,18 @@ void clientSimNetStatusMessage(ClientSim *cs, char *messageStr) {
   clientMessageAdd(clientSimGetMessages(cs), networkStatus, (char *) "Network Status", messageStr);
 }
 
+void clientSimAssistantMessage(ClientSim *cs, const char *top,
+                               const char *bottom) {
+  char heading[256];
+  char line[256];
+  if (cs == NULL || top == NULL || bottom == NULL) {
+    return;
+  }
+  SDL_strlcpy(heading, top, sizeof(heading));
+  SDL_strlcpy(line, bottom, sizeof(line));
+  clientMessageAdd(clientSimGetMessages(cs), assistantMessage, heading, line);
+}
+
 void clientSimSetCursorPos(ClientSim *cs, BYTE posX, BYTE posY) {
   viewportSetCursor(clientSimViewportMut(cs), posX, posY);
 }

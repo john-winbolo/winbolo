@@ -32,6 +32,14 @@ include(${REPO_ROOT}/cmake/bolo_lib.cmake)
 include(${REPO_ROOT}/cmake/bolo_heights.cmake)
 include(${REPO_ROOT}/cmake/bolo_version.cmake)
 
+# The WebGPU test and developer modes: the test triangle (?gpu0), the test
+# scenes (?gpu1), Scene3dShot's pictures and the other ?gpu3d settings, and
+# the shader test (?shadertest=1, webshader.html). Off, none of their code,
+# data or page handling is built; the player's 3D view needs none of them.
+option(WINBOLO_WEB_GPU_TESTS
+       "Build the web client's WebGPU test pages and developer page parameters"
+       OFF)
+
 ###
 # Fetch dependencies (same versions as main build)
 #
@@ -412,20 +420,11 @@ set(WASM_SOURCES
     # finder polls for the reply each frame; wbn_serverlist.c parses it, with
     # its http.c fetch compiled out here.
     ${CMAKE_CURRENT_SOURCE_DIR}/finder_wasm.c
-    # The 3D view's shaders as GLSL ES 3.00, for the page's shader test
-    # (?shadertest=1, js/webshader.js); nothing in the game uses them.
-    ${CMAKE_CURRENT_SOURCE_DIR}/shadertest_wasm.c
-    # A WebGPU device and a test triangle drawn with it under the game's
-    # canvas, only in a page opened with ?gpu0 (webgpu_triangle.h).
+    # The page's WebGPU device, SDL's GPU functions on WebGPU (sdl_gpu_web.h)
+    # and the page canvas they show on.
     ${CMAKE_CURRENT_SOURCE_DIR}/webgpu_device.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/webgpu_triangle.c
-    # SDL's GPU functions on WebGPU (sdl_gpu_web.h), the page canvas they
-    # show on, and test scenes drawn with them only in a page opened with
-    # ?gpu1 (webgpu_test.c).
     ${CMAKE_CURRENT_SOURCE_DIR}/sdl_gpu_web.c
     ${CMAKE_CURRENT_SOURCE_DIR}/webgpu_page.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/webgpu_test.c
-    ${REPO_ROOT}/tests/sdl_gpu_web/gputest.c
     # The 3D view the player switches on in a game (web3d.c) and what is
     # drawn over it (web3d_imgui.cpp), with its sources in SCENE3D_SOURCES
     # below.
@@ -476,11 +475,9 @@ set(WASM_SOURCES
 
 # The 3D view: the files the desktop's scene3d library is made of
 # (SCENE3D_SOURCES in the top CMakeLists.txt, which this project cannot
-# read, so they are listed again here), and Scene3dShot, which draws a
-# fixed scene for comparing a picture with the desktop's (web3d.c calls
-# its main, renamed). They take sdl_gpu_web.h ahead of everything, and the
-# WGSL shaders in place of the desktop's (SCENE3D_SHADERS_WGSL,
-# scene3d_shaders_wgsl.inc).
+# read, so they are listed again here). They take sdl_gpu_web.h ahead of
+# everything, and the WGSL shaders in place of the desktop's
+# (SCENE3D_SHADERS_WGSL, scene3d_shaders_wgsl.inc).
 set(SCENE3D_DIR ${SRC_ROOT}/gui/sdl3/scene3d)
 set(SCENE3D_SOURCES
     ${SCENE3D_DIR}/scene3d_gpu.c
@@ -520,10 +517,28 @@ set(SCENE3D_SOURCES
     ${SCENE3D_DIR}/scene3d_photo.c
     # The skin's models for a view, as the desktop game's view has them.
     ${SRC_ROOT}/gui/sdl3/scene3d_skin_host.c
-    ${SRC_ROOT}/tools/scene3d_shot.c
-    # scene3d_gltf.c's writer and Scene3dShot's pictures.
+    # scene3d_gltf.c's writer, and Scene3dShot's pictures where it is built.
     ${SRC_ROOT}/third_party/stb/stb_image_write_impl.c
 )
+
+# The WebGPU test and developer modes (WINBOLO_WEB_GPU_TESTS above):
+#   shadertest_wasm.c   the 3D view's shaders as GLSL ES 3.00 for the
+#                       page's shader test (?shadertest=1, js/webshader.js)
+#   webgpu_triangle.c   a test triangle under the game's canvas (?gpu0)
+#   webgpu_test.c       test scenes drawn with SDL's GPU functions (?gpu1),
+#                       with tests/sdl_gpu_web/gputest.c
+#   scene3d_shot.c      Scene3dShot, which draws a fixed scene for comparing
+#                       a picture with the desktop's (?gpu3d=shot:...;
+#                       web3d.c calls its main, renamed)
+set(WEB_GPU_TEST_SOURCES)
+if(WINBOLO_WEB_GPU_TESTS)
+    set(WEB_GPU_TEST_SOURCES
+        ${CMAKE_CURRENT_SOURCE_DIR}/shadertest_wasm.c
+        ${CMAKE_CURRENT_SOURCE_DIR}/webgpu_triangle.c
+        ${CMAKE_CURRENT_SOURCE_DIR}/webgpu_test.c
+        ${REPO_ROOT}/tests/sdl_gpu_web/gputest.c
+        ${SRC_ROOT}/tools/scene3d_shot.c)
+endif()
 
 ###
 # Build the WASM executable
@@ -537,6 +552,7 @@ add_executable(winbolo
     ${LOGVIEWER_SOURCES}
     ${WASM_SOURCES}
     ${SCENE3D_SOURCES}
+    ${WEB_GPU_TEST_SOURCES}
 )
 
 target_include_directories(winbolo PRIVATE
@@ -561,13 +577,10 @@ bolo_apply_include_rules(winbolo gui)
 # lobby-background animation; mirror the main build's per-file grant.
 # server_stubs_wasm.c's local-only serverInstanceStartup calls
 # serverSimApplyInstanceConfig, declared in internal/server_sim_lifecycle.h.
-# web3d.c puts the 3D view's answers on the game's message line with
-# clientMessageAdd (internal/messages.h), under a "3D view" heading.
 bolo_grant_internal_source_access(winbolo
     ${SRC_ROOT}/bolo/transport_udp_client.c
     ${SRC_ROOT}/gui/sdl3/bg_game.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/server_stubs_wasm.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/web3d.c)
+    ${CMAKE_CURRENT_SOURCE_DIR}/server_stubs_wasm.c)
 
 target_compile_definitions(winbolo PRIVATE
     _GNU_SOURCE
@@ -590,6 +603,15 @@ target_compile_definitions(winbolo PRIVATE
 )
 target_compile_options(winbolo PRIVATE -Werror=undef -fno-common -include sys/types.h)
 target_link_options(winbolo PRIVATE "LINKER:--allow-multiple-definition")
+if(WINBOLO_WEB_GPU_TESTS)
+    # The page parameters of the test and developer modes, read before the
+    # game starts and replaces the page's address.
+    target_compile_definitions(winbolo PRIVATE WINBOLO_WEB_GPU_TESTS=1)
+    target_link_options(winbolo PRIVATE
+        "SHELL:--pre-js ${CMAKE_CURRENT_SOURCE_DIR}/web_gpu_tests.js")
+    set_property(TARGET winbolo APPEND PROPERTY
+        LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/web_gpu_tests.js")
+endif()
 
 # WebGPU through Emscripten's emdawnwebgpu port (webgpu.h and its JS
 # library), which the SDK fetches into its cache on first use. Only the
@@ -618,7 +640,9 @@ set_source_files_properties(${SCENE3D_SOURCES}
 # chooser's thumbnails); Scene3dShot's pictures take the real one under a
 # name of its own.
 set_source_files_properties(${SRC_ROOT}/tools/scene3d_shot.c
-    PROPERTIES COMPILE_DEFINITIONS "SCENE3D_SHADERS_WGSL=1;main=scene3dShotMain;SDL_Quit=web3dShotQuit;stbi_write_png=web3dShotWritePng")
+    PROPERTIES COMPILE_OPTIONS "${_webgpu_port};${_sdl_gpu_web}"
+               COMPILE_DEFINITIONS "SCENE3D_SHADERS_WGSL=1;main=scene3dShotMain;SDL_Quit=web3dShotQuit;stbi_write_png=web3dShotWritePng"
+               INCLUDE_DIRECTORIES "${SCENE3D_DIR};${CMAKE_CURRENT_SOURCE_DIR};${SRC_ROOT}/bolo/public;${SRC_ROOT}/third_party/stb")
 set_source_files_properties(${SRC_ROOT}/third_party/stb/stb_image_write_impl.c
     PROPERTIES COMPILE_DEFINITIONS "stbi_write_png=web3dShotWritePng")
 set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/web3d.c
@@ -745,6 +769,13 @@ else()
     set(WASM_DATA_PRELOAD "SHELL:--preload-file ${DATA_DIR}@/data")
 endif()
 
+# The functions the page calls into: the shader test's four only where the
+# test is built (WINBOLO_WEB_GPU_TESTS).
+set(_wasm_exports "'_main','_malloc','_free','_wbWasmWheel','_wbWasmResetHeldKeys','_wbWasmGuestNameCheck'")
+if(WINBOLO_WEB_GPU_TESTS)
+    string(APPEND _wasm_exports ",'_wbWasmShaderTestCount','_wbWasmShaderTestName','_wbWasmShaderTestStage','_wbWasmShaderTestSource'")
+endif()
+
 # Preload data files into the virtual filesystem
 target_link_options(winbolo PRIVATE
     ${WASM_DATA_PRELOAD}
@@ -758,7 +789,7 @@ target_link_options(winbolo PRIVATE
     "SHELL:--preload-file ${REPO_ROOT}/AUTHORS.md@/data/AUTHORS.md"
     # _malloc/_free + the string/value helpers are used by prefs_bridge_wasm.c's
     # EM_ASYNC_JS fetch transport to hand response bodies back to C.
-    "SHELL:-sEXPORTED_FUNCTIONS=['_main','_malloc','_free','_wbWasmWheel','_wbWasmResetHeldKeys','_wbWasmGuestNameCheck','_wbWasmShaderTestCount','_wbWasmShaderTestName','_wbWasmShaderTestStage','_wbWasmShaderTestSource']"
+    "SHELL:-sEXPORTED_FUNCTIONS=[${_wasm_exports}]"
     "SHELL:-sEXPORTED_RUNTIME_METHODS=['ccall','cwrap','lengthBytesUTF8','stringToUTF8','UTF8ToString','setValue']"
     -sALLOW_MEMORY_GROWTH=1
     "-sINITIAL_MEMORY=67108864"
@@ -810,10 +841,13 @@ set_target_properties(winbolo PROPERTIES
 # from /js/relay.js, and the favicon, loading-screen logo and link-preview
 # image under /img. They keep their paths under web/, so the build directory
 # serves the same URLs the site does. One command per file, each depending
-# on its source, so editing one re-copies it on the next build.
+# on its source, so editing one re-copies it on the next build. The shader
+# test's page and scripts only where the test is built.
 set(WEB_FILES_SRC_DIR "${CMAKE_CURRENT_SOURCE_DIR}/web")
-set(_web_files js/relay.js img/favicon.png img/wb2-logo.png img/wb2-og.jpg
-    js/webshader.js js/webshader_wgsl.js webshader.html)
+set(_web_files js/relay.js img/favicon.png img/wb2-logo.png img/wb2-og.jpg)
+if(WINBOLO_WEB_GPU_TESTS)
+    list(APPEND _web_files js/webshader.js js/webshader_wgsl.js webshader.html)
+endif()
 set(_web_files_out)
 foreach(_w IN LISTS _web_files)
     get_filename_component(_w_dir "${CMAKE_CURRENT_BINARY_DIR}/${_w}" DIRECTORY)
@@ -831,7 +865,7 @@ endforeach()
 # own and may be opened as a file, so reads them from a script rather than
 # from the game. Made from the same scene3d_shaders_gles.inc the game has.
 # Neither the test page nor its scripts go in wasm-dist below.
-if(Python3_FOUND)
+if(WINBOLO_WEB_GPU_TESTS AND Python3_FOUND)
     set(_gles_inc "${SRC_ROOT}/gui/sdl3/scene3d/scene3d_shaders_gles.inc")
     set(_gles_js "${CMAKE_CURRENT_BINARY_DIR}/js/webshader_sources.js")
     add_custom_command(

@@ -2007,6 +2007,12 @@ const ClientScnMarker *overviewSnapshotScnMarkers(const OverviewSnapshot *s);
 
 void         clientSimShowMessages(ClientSim *cs, BYTE msgType, bool isShown);
 void         clientSimNetStatusMessage(ClientSim *cs, char *messageStr);
+/* Puts a line on this client's own message line as the assistant's, under
+ * the heading top (a repeat of the last heading shows none), shown or hidden
+ * with the assistant's messages. Nothing is sent to the server. Both strings
+ * are copied; a longer one is cut at 255 bytes. */
+void         clientSimAssistantMessage(ClientSim *cs, const char *top,
+                                       const char *bottom);
 
 /* Submits a build request for the local LGM through InputPacket,
  * gated on tank armour and net status. */

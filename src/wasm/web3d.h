@@ -9,10 +9,10 @@
  * Purpose:
  *   The 3D view in the web client (web3d.c): switched on and
  *   off in a game with the 3D view key (F3 unless Key Setup
- *   changes it), or on from the start in a page opened with
- *   ?gpu3d=game; pictures for comparing with ?gpu3d=shot:.
- *   Until the player first switches it on no WebGPU device
- *   or canvas is made.
+ *   changes it). A build with WINBOLO_WEB_GPU_TESTS also
+ *   takes ?gpu3d=game, on from the start, and ?gpu3d=shot:,
+ *   pictures for comparing. Until the player first switches
+ *   it on no WebGPU device or canvas is made.
  *********************************************************/
 
 #ifndef WEB3D_H
@@ -36,9 +36,22 @@ bool web3dShowing(void);
    screen map) need not be. */
 bool web3dPictureUp(void);
 
+/* Whether the point, in window coordinates, is on the 3D picture while it
+   is up: a press there is the view's, not the classic view's. */
+bool web3dPictureCovers(float wx, float wy);
+
 /* Once a frame, from the page's loop: reads the page's parameter the first
    time, then does what it asks. */
 void web3dFrame(void);
+
+/* At the start of each of the page loop's frames, before anything draws:
+   web3dGameFrame draws once a frame however many places ask it to. */
+void web3dFrameBegin(void);
+
+/* A new game or map: the view lets go of the last one's ground and copy of
+   the game, as the desktop's does, and a server's refusal of the view ends
+   with it. */
+void web3dNewGame(void);
 
 /* Takes what the game's view draws from the game: call once a frame with
    the client mutex held, after the game's frame is drawn. Does nothing

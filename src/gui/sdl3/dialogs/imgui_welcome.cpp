@@ -55,7 +55,10 @@ extern "C" {
 #elif defined(__ANDROID__)
 #include "../../../android/android_drops.h"  /* androidDropsWelcomeResult */
 #elif defined(__EMSCRIPTEN__)
+#include "../../../wasm/web3d.h"  /* web3dFrame */
+#if defined(WINBOLO_WEB_GPU_TESTS)
 #include "../../../wasm/webgpu_triangle.h"  /* the page's WebGPU test */
+#endif
 #endif
 #include "imgui_keyboard.h" /* keyboardUpdate */
 
@@ -891,11 +894,16 @@ extern "C" int imguiWelcomeShow(void) {
             SDL_RenderFillRect(renderer, &overlayRect);
         }
 #ifdef __EMSCRIPTEN__
+#if defined(WINBOLO_WEB_GPU_TESTS)
         /* The web page's WebGPU test triangle (?gpu0), under this canvas:
            while it shows, the background is cleared to let it through
            under the menu. Nothing without the page's parameter. */
         webGpuTriangleClearBehind(renderer, NULL);
         webGpuTriangleFrame();
+#endif
+        /* The web's 3D view, out of a game here: its picture put away and
+           its switch and device kept up as in the page's own loop. */
+        web3dFrame();
 #endif
 
         ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), renderer);

@@ -190,7 +190,12 @@ struct SDL_GPUDevice {
   int openCommandBuffers;          /* acquired, not yet submitted */
   struct SDL_GPUTexture *destroyLater;
   struct SDL_GPUBuffer *destroyLaterBuffers;
+  struct SDL_GPUSampler *destroyLaterSamplers;
+  struct SDL_GPUGraphicsPipeline *destroyLaterPipelines;
   struct SDL_GPUCommandBuffer *freeCommandBuffers;
+  /* Downloads whose buffers the browser has still to map: each points back
+     at the device, which lets go of them all when it is destroyed. */
+  struct Download *inFlight;
   int downloadsInFlight;
   bool float32Filterable;
   bool depthClipControl;
@@ -225,6 +230,7 @@ struct SDL_GPUSampler {
   WGPUSampler sampler;
   Uint64 serial;
   bool comparison;
+  struct SDL_GPUSampler *nextLater;
 };
 
 struct SDL_GPUBuffer {
@@ -277,6 +283,7 @@ struct SDL_GPUGraphicsPipeline {
   bool oneAtATime; /* handed over one at a time */
   struct PipelineAsk *ask;               /* kept until handed over */
   struct SDL_GPUGraphicsPipeline *later; /* the next kept one */
+  struct SDL_GPUGraphicsPipeline *nextLater; /* released while recording */
 };
 
 /* A pipeline's description kept until it is handed to the browser
@@ -305,7 +312,8 @@ struct SDL_GPUComputePipeline {
 struct SDL_GPUFence {
   int userRefs;     /* 1 while the caller holds it */
   int outstanding;  /* answers the browser still owes */
-  bool failed;
+  bool failed;      /* the work, or a download, failed: waiting says so */
+  char why[160];    /* WebGPU's report, once failed */
 };
 
 typedef enum { OP_ENCODED, OP_WRITE_BUFFER, OP_WRITE_TEXTURE } OpKind;
@@ -325,7 +333,7 @@ typedef struct Op {
 
 typedef struct Download {
   WGPUBuffer readback;
-  Uint32 readbackSize;
+  Uint64 readbackSize;
   TransferBlock *block;
   Uint32 dstOffset;
   Uint32 rowBytes;     /* bytes of a row as the transfer buffer holds it */
@@ -334,8 +342,9 @@ typedef struct Download {
   Uint32 rows;         /* per layer */
   Uint32 layers;
   Uint32 dstLayerPitch;
-  SDL_GPUDevice *device;
+  SDL_GPUDevice *device; /* NULL once the device is destroyed */
   SDL_GPUFence *fence;
+  struct Download *prevInFlight, *nextInFlight;
 } Download;
 
 typedef struct UniformSlot {
@@ -747,10 +756,13 @@ SDL_GPUDevice *SDL_CreateGPUDevice(SDL_GPUShaderFormat format_flags,
 
 static void releaseTextureNow(SDL_GPUTexture *t);
 static void releaseBufferNow(SDL_GPUBuffer *b);
+static void releaseSamplerNow(SDL_GPUSampler *s);
+static void releasePipelineNow(SDL_GPUGraphicsPipeline *p);
 
-/* Textures and buffers released while a command buffer was being recorded
-   are destroyed once none is: a recorded use of a destroyed one would
-   fail. */
+/* Textures, buffers, samplers and pipelines released while a command
+   buffer was being recorded are let go of once none is: a recorded use of
+   a destroyed one would fail, and the command buffer still points at the
+   samplers and the pipeline it has bound. */
 static void destroyLaterIfIdle(SDL_GPUDevice *d) {
   if (d->openCommandBuffers > 0) return;
   while (d->destroyLater != NULL) {
@@ -763,15 +775,40 @@ static void destroyLaterIfIdle(SDL_GPUDevice *d) {
     d->destroyLaterBuffers = b->nextLater;
     releaseBufferNow(b);
   }
+  while (d->destroyLaterSamplers != NULL) {
+    SDL_GPUSampler *s = d->destroyLaterSamplers;
+    d->destroyLaterSamplers = s->nextLater;
+    releaseSamplerNow(s);
+  }
+  while (d->destroyLaterPipelines != NULL) {
+    SDL_GPUGraphicsPipeline *p = d->destroyLaterPipelines;
+    d->destroyLaterPipelines = p->nextLater;
+    releasePipelineNow(p);
+  }
+}
+
+/* Lets go of a cached bind group and the reference it holds on its
+   layout. */
+static void groupDrop(CachedGroup *g) {
+  if (g->group != NULL) wgpuBindGroupRelease(g->group);
+  if (g->layout != NULL) wgpuBindGroupLayoutRelease(g->layout);
+  SDL_zerop(g);
 }
 
 void SDL_DestroyGPUDevice(SDL_GPUDevice *device) {
   if (device == NULL) return;
   device->openCommandBuffers = 0;
   destroyLaterIfIdle(device);
-  for (int i = 0; i < WEBSDL_GROUP_CACHE; i++) {
-    if (device->groups[i].group) wgpuBindGroupRelease(device->groups[i].group);
+  /* Downloads the browser has still to map free their own memory when
+     their answer comes, and no longer count on the device. */
+  while (device->inFlight != NULL) {
+    struct Download *dl = device->inFlight;
+    device->inFlight = dl->nextInFlight;
+    dl->device = NULL;
+    dl->prevInFlight = dl->nextInFlight = NULL;
   }
+  device->downloadsInFlight = 0;
+  for (int i = 0; i < WEBSDL_GROUP_CACHE; i++) groupDrop(&device->groups[i]);
   while (device->freeBlocks != NULL) {
     UniformBlock *b = device->freeBlocks;
     device->freeBlocks = b->next;
@@ -1037,8 +1074,7 @@ static void purgeGroupsWith(SDL_GPUDevice *d, Uint64 serial) {
     if (g->group == NULL) continue;
     for (Uint32 k = 0; k < g->count; k++) {
       if ((g->keys[k] >> 2) == serial) {
-        wgpuBindGroupRelease(g->group);
-        SDL_zerop(g);
+        groupDrop(g);
         break;
       }
     }
@@ -1157,11 +1193,20 @@ SDL_GPUSampler *SDL_CreateGPUSampler(SDL_GPUDevice *device,
   return s;
 }
 
+static void releaseSamplerNow(SDL_GPUSampler *s) {
+  wgpuSamplerRelease(s->sampler);
+  SDL_free(s);
+}
+
 void SDL_ReleaseGPUSampler(SDL_GPUDevice *device, SDL_GPUSampler *sampler) {
   if (device == NULL || sampler == NULL) return;
   purgeGroupsWith(device, sampler->serial);
-  wgpuSamplerRelease(sampler->sampler);
-  SDL_free(sampler);
+  if (device->openCommandBuffers > 0) {
+    sampler->nextLater = device->destroyLaterSamplers;
+    device->destroyLaterSamplers = sampler;
+    return;
+  }
+  releaseSamplerNow(sampler);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1422,7 +1467,7 @@ static bool readDeclarations(SDL_GPUShader *s, const char *code, size_t size) {
       return SDL_SetError("Storage resources are not available in the web GPU layer");
     }
     if (uniform) {
-      if (group != uniGroup || binding >= WEBSDL_UNIFORM_SLOTS) {
+      if (group != uniGroup || binding < 0 || binding >= WEBSDL_UNIFORM_SLOTS) {
         return SDL_SetError("WGSL uniform at @group(%d) @binding(%d): a %s shader's "
                             "uniform slot n is @group(%d) @binding(n), n below %d",
                             group, binding,
@@ -1431,7 +1476,9 @@ static bool readDeclarations(SDL_GPUShader *s, const char *code, size_t size) {
       }
       continue;
     }
-    if (group != texGroup || binding >= 2 * WEBSDL_SLOTS) {
+    /* A binding outside the table (below 0 included) is refused before
+       its slot is looked up. */
+    if (group != texGroup || binding < 0 || binding >= 2 * WEBSDL_SLOTS) {
       return SDL_SetError("WGSL resource at @group(%d) @binding(%d): a %s shader's "
                           "texture slot n is @group(%d) @binding(2n), its sampler "
                           "@binding(2n + 1)",
@@ -2134,9 +2181,10 @@ SDL_GPUGraphicsPipeline *SDL_CreateGPUGraphicsPipeline(
       depth.stencilWriteMask = 0;
     }
     if (ci->rasterizer_state.enable_depth_bias) {
-      /* WebGPU's constant bias is a whole number, as SDL's WebGPU driver
-         takes it. */
-      depth.depthBias = (int32_t)ci->rasterizer_state.depth_bias_constant_factor;
+      /* WebGPU's constant bias is a whole number (an i32 in its
+         descriptor): rounded to the nearest, as SDL's Direct3D 12 driver
+         rounds it. Vulkan and Metal take the fraction as it is. */
+      depth.depthBias = (int32_t)SDL_lroundf(ci->rasterizer_state.depth_bias_constant_factor);
       depth.depthBiasSlopeScale = ci->rasterizer_state.depth_bias_slope_factor;
       depth.depthBiasClamp = ci->rasterizer_state.depth_bias_clamp;
     }
@@ -2194,18 +2242,27 @@ SDL_GPUGraphicsPipeline *SDL_CreateGPUGraphicsPipeline(
   return p;
 }
 
+static void releasePipelineNow(SDL_GPUGraphicsPipeline *p) {
+  wgpuBindGroupLayoutRelease(p->layout[0]);
+  wgpuBindGroupLayoutRelease(p->layout[1]);
+  p->layout[0] = p->layout[1] = NULL;
+  if (p->waiting) {
+    /* Let go of when the browser's answer comes. */
+    p->released = true;
+    return;
+  }
+  freePipeline(p);
+}
+
 void SDL_ReleaseGPUGraphicsPipeline(SDL_GPUDevice *device,
                                     SDL_GPUGraphicsPipeline *graphics_pipeline) {
   if (device == NULL || graphics_pipeline == NULL) return;
-  wgpuBindGroupLayoutRelease(graphics_pipeline->layout[0]);
-  wgpuBindGroupLayoutRelease(graphics_pipeline->layout[1]);
-  graphics_pipeline->layout[0] = graphics_pipeline->layout[1] = NULL;
-  if (graphics_pipeline->waiting) {
-    /* Let go of when the browser's answer comes. */
-    graphics_pipeline->released = true;
+  if (device->openCommandBuffers > 0) {
+    graphics_pipeline->nextLater = device->destroyLaterPipelines;
+    device->destroyLaterPipelines = graphics_pipeline;
     return;
   }
-  freePipeline(graphics_pipeline);
+  releasePipelineNow(graphics_pipeline);
 }
 
 /* ------------------------------------------------------------------ */
@@ -2315,7 +2372,7 @@ static UniformBlock *blockTake(SDL_GPUCommandBuffer *c) {
     desc.usage = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
     desc.size = WEBSDL_UNIFORM_BLOCK;
     b->buffer = wgpuDeviceCreateBuffer(d->device, &desc);
-    for (int s = 0; s < 2; s++) {
+    for (int s = 0; s < 2 && b->buffer != NULL; s++) {
       WGPUBindGroupEntry entries[WEBSDL_UNIFORM_SLOTS];
       for (int i = 0; i < WEBSDL_UNIFORM_SLOTS; i++) {
         WGPUBindGroupEntry e = WGPU_BIND_GROUP_ENTRY_INIT;
@@ -2331,12 +2388,17 @@ static UniformBlock *blockTake(SDL_GPUCommandBuffer *c) {
       gd.entries = entries;
       b->group[s] = wgpuDeviceCreateBindGroup(d->device, &gd);
     }
-    d->blocksMade++;
-    if (b->staging == NULL || b->buffer == NULL) {
+    if (b->staging == NULL || b->buffer == NULL || b->group[0] == NULL ||
+        b->group[1] == NULL) {
+      for (int s = 0; s < 2; s++) {
+        if (b->group[s] != NULL) wgpuBindGroupRelease(b->group[s]);
+      }
+      if (b->buffer != NULL) wgpuBufferRelease(b->buffer);
       SDL_free(b->staging);
       SDL_free(b);
       return NULL;
     }
+    d->blocksMade++;
   }
   b->used = 0;
   b->next = c->usedBlocks;
@@ -2429,6 +2491,29 @@ static void fenceSettle(SDL_GPUFence *f) {
   if (f->outstanding == 0 && f->userRefs == 0) SDL_free(f);
 }
 
+/* An error scope around a submit has been answered: a validation or
+   out-of-memory error in the work marks its fence failed, so waiting on it
+   says so rather than the downloads handing back what the transfer buffer
+   held before. */
+static void onSubmitScope(WGPUPopErrorScopeStatus status, WGPUErrorType type,
+                          WGPUStringView message, void *u1, void *u2) {
+  SDL_GPUFence *f = u1;
+  (void)u2;
+  if (f == NULL) return;
+  if (status == WGPUPopErrorScopeStatus_Success && type != WGPUErrorType_NoError) {
+    int len = (int)(message.length == WGPU_STRLEN ? SDL_strlen(message.data) : message.length);
+    if (!f->failed) {
+      SDL_snprintf(f->why, sizeof f->why, "%.*s", len, message.data ? message.data : "");
+    }
+    f->failed = true;
+    SDL_LogError(SDL_LOG_CATEGORY_GPU, "sdl_gpu_web: submitted work failed (%s): %.*s",
+                 type == WGPUErrorType_OutOfMemory ? "out of memory" : "error", len,
+                 message.data ? message.data : "");
+  }
+  f->outstanding--;
+  fenceSettle(f);
+}
+
 static SDL_GPUFence *submitWithFence(SDL_GPUCommandBuffer *c, bool wantFence, bool *okOut) {
   SDL_GPUDevice *d = c->device;
   SDL_GPUFence *f = NULL;
@@ -2439,8 +2524,24 @@ static SDL_GPUFence *submitWithFence(SDL_GPUCommandBuffer *c, bool wantFence, bo
       f->outstanding = 1;
     }
   }
+  /* Errors from the work handed to the queue land on the fence. */
+  bool scoped = f != NULL && !deviceLost(d);
+  if (scoped) {
+    wgpuDevicePushErrorScope(d->device, WGPUErrorFilter_OutOfMemory);
+    wgpuDevicePushErrorScope(d->device, WGPUErrorFilter_Validation);
+  }
   bool ok = commandBufferRun(c, f);
   commandBufferFree(c);
+  if (scoped) {
+    for (int i = 0; i < 2; i++) {
+      WGPUPopErrorScopeCallbackInfo info = WGPU_POP_ERROR_SCOPE_CALLBACK_INFO_INIT;
+      info.mode = WGPUCallbackMode_AllowSpontaneous;
+      info.callback = onSubmitScope;
+      info.userdata1 = f;
+      f->outstanding++;
+      wgpuDevicePopErrorScope(d->device, info);
+    }
+  }
   if (f != NULL) {
     if (ok) {
       WGPUQueueWorkDoneCallbackInfo info = WGPU_QUEUE_WORK_DONE_CALLBACK_INFO_INIT;
@@ -2956,12 +3057,19 @@ static bool texturesBind(SDL_GPUCommandBuffer *c, int stage) {
   CachedGroup *g = &d->groups[h & (WEBSDL_GROUP_CACHE - 1)];
   if (!(g->group != NULL && g->layout == layout && g->hash == h && g->count == n &&
         SDL_memcmp(g->keys, keys, n * sizeof keys[0]) == 0)) {
-    if (g->group != NULL) wgpuBindGroupRelease(g->group);
+    groupDrop(g);
     WGPUBindGroupDescriptor gd = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
     gd.layout = layout;
     gd.entryCount = n;
     gd.entries = entries;
     g->group = wgpuDeviceCreateBindGroup(d->device, &gd);
+    if (g->group == NULL) {
+      SDL_zerop(g);
+      return SDL_SetError("WebGPU could not make a bind group");
+    }
+    /* The cache compares layouts by address, so it holds a reference on
+       the layout: an address in use here is never reused for another. */
+    wgpuBindGroupLayoutAddRef(layout);
     g->layout = layout;
     g->hash = h;
     g->count = n;
@@ -3043,6 +3151,13 @@ SDL_GPURenderPass *SDL_BeginGPURenderPass(
       }
       a.resolveTarget = targetView(ti->resolve_texture, ti->resolve_mip_level,
                                    ti->resolve_layer);
+      /* The texture keeps its views (targetView), so nothing is let go of
+         here; a level or layer it does not have fails the pass. */
+      if (a.resolveTarget == NULL) {
+        SDL_SetError("Colour target %u: the resolve texture has no such level or layer",
+                     (unsigned)i);
+        return NULL;
+      }
     }
     if (a.view == NULL) {
       SDL_SetError("Colour target %u: no such level or layer", (unsigned)i);
@@ -3066,6 +3181,10 @@ SDL_GPURenderPass *SDL_BeginGPURenderPass(
       return NULL;
     }
     depth.view = targetView(di->texture, di->mip_level, di->layer);
+    if (depth.view == NULL) {
+      SDL_SetError("The depth target has no such level or layer");
+      return NULL;
+    }
     depth.depthLoadOp = loadOf(di->load_op);
     depth.depthStoreOp = storeOf(di->store_op);
     depth.depthClearValue = di->clear_depth;
@@ -3485,12 +3604,28 @@ static Download *downloadAdd(SDL_GPUCommandBuffer *c) {
   return dl;
 }
 
-static WGPUBuffer readbackBuffer(SDL_GPUDevice *d, Uint32 size) {
+/* size is a whole number of 4-byte words, checked against the device's
+   largest buffer (readbackFits). */
+static WGPUBuffer readbackBuffer(SDL_GPUDevice *d, Uint64 size) {
   WGPUBufferDescriptor desc = WGPU_BUFFER_DESCRIPTOR_INIT;
   desc.label = sv("SDL download");
   desc.usage = WGPUBufferUsage_MapRead | WGPUBufferUsage_CopyDst;
-  desc.size = alignUp(size, 4u);
+  desc.size = size;
   return wgpuDeviceCreateBuffer(d->device, &desc);
+}
+
+/* Whether a download of size bytes fits in one buffer of this device, and
+   in the 32-bit sizes the page's memory is addressed with. */
+static bool readbackFits(SDL_GPUDevice *d, Uint64 size) {
+  return size > 0 && size <= d->limits.maxBufferSize && size <= (Uint64)SDL_MAX_UINT32;
+}
+
+/* The bytes a texel of the aspect a download copies: a depth texture's
+   depth alone (WebGPU copies one aspect), which for Depth32FloatStencil8 is
+   its 4-byte float without the stencil byte. */
+static Uint32 copyTexelBytes(const FormatInfo *fi) {
+  if (fi->format == WGPUTextureFormat_Depth32FloatStencil8) return 4;
+  return fi->bytes;
 }
 
 void SDL_DownloadFromGPUTexture(SDL_GPUCopyPass *copy_pass,
@@ -3510,15 +3645,59 @@ void SDL_DownloadFromGPUTexture(SDL_GPUCopyPass *copy_pass,
     c->failed = true;
     return;
   }
-  Uint32 rowBytes = source->w * fi.bytes;
-  Uint32 padded = alignUp(rowBytes, 256u);
+  if (tex->samples > 1) {
+    SDL_SetError("A multisampled texture cannot be downloaded");
+    c->failed = true;
+    return;
+  }
+  /* The region must lie inside the level it names, as SDL's own drivers
+     check: a copy WebGPU refuses would leave the transfer buffer as it
+     was. */
   Uint32 layers = source->d ? source->d : 1;
+  if (source->mip_level >= tex->info.num_levels) {
+    SDL_SetError("Texture download from level %u of a texture with %u",
+                 (unsigned)source->mip_level, (unsigned)tex->info.num_levels);
+    c->failed = true;
+    return;
+  }
+  {
+    Uint32 lw = SDL_max(tex->info.width >> source->mip_level, 1u);
+    Uint32 lh = SDL_max(tex->info.height >> source->mip_level, 1u);
+    bool is3d = tex->info.type == SDL_GPU_TEXTURETYPE_3D;
+    Uint32 ld = is3d ? SDL_max(tex->info.layer_count_or_depth >> source->mip_level, 1u)
+                     : tex->layers;
+    Uint64 first = is3d ? source->z : source->layer;
+    if (source->w == 0 || source->h == 0 || (Uint64)source->x + source->w > lw ||
+        (Uint64)source->y + source->h > lh || first + layers > ld) {
+      SDL_SetError("Texture download region %u,%u,%u %ux%ux%u is outside level %u "
+                   "(%ux%ux%u)",
+                   (unsigned)source->x, (unsigned)source->y, (unsigned)first,
+                   (unsigned)source->w, (unsigned)source->h, (unsigned)layers,
+                   (unsigned)source->mip_level, (unsigned)lw, (unsigned)lh, (unsigned)ld);
+      c->failed = true;
+      return;
+    }
+  }
+  Uint32 texel = copyTexelBytes(&fi);
+  Uint64 rowBytes = (Uint64)source->w * texel;
+  Uint64 padded = (rowBytes + 255u) & ~(Uint64)255u;
   Uint32 dstRowPixels = destination->pixels_per_row ? destination->pixels_per_row : source->w;
   Uint32 dstRows = destination->rows_per_layer ? destination->rows_per_layer : source->h;
-  Uint64 need = (Uint64)dstRowPixels * fi.bytes * dstRows * (layers - 1) +
-                (Uint64)dstRowPixels * fi.bytes * (source->h - 1) + rowBytes;
-  if (destination->offset + need > t->size) {
+  Uint64 dstRowPitch = (Uint64)dstRowPixels * texel;
+  Uint64 dstLayerPitch = dstRowPitch * dstRows;
+  Uint64 need = dstLayerPitch * (layers - 1) + dstRowPitch * (source->h - 1) + rowBytes;
+  if (dstRowPixels < source->w || dstRows < source->h ||
+      (Uint64)destination->offset + need > t->size || dstLayerPitch > SDL_MAX_UINT32) {
     SDL_SetError("Texture download out of range of the transfer buffer");
+    c->failed = true;
+    return;
+  }
+  Uint64 readbackSize = padded * source->h * layers;
+  if (!readbackFits(c->device, readbackSize)) {
+    SDL_SetError("Texture download of %llu bytes is past this WebGPU device's largest "
+                 "buffer (%llu)",
+                 (unsigned long long)readbackSize,
+                 (unsigned long long)c->device->limits.maxBufferSize);
     c->failed = true;
     return;
   }
@@ -3527,17 +3706,23 @@ void SDL_DownloadFromGPUTexture(SDL_GPUCopyPass *copy_pass,
     c->failed = true;
     return;
   }
-  dl->readbackSize = padded * source->h * layers;
+  dl->readbackSize = readbackSize;
   dl->readback = readbackBuffer(c->device, dl->readbackSize);
+  if (dl->readback == NULL) {
+    c->numDownloads--;
+    SDL_SetError("WebGPU could not make the download's buffer");
+    c->failed = true;
+    return;
+  }
   dl->block = t->current;
   dl->block->pending++;
   dl->dstOffset = destination->offset;
-  dl->rowBytes = rowBytes;
-  dl->paddedRow = padded;
-  dl->dstRowPitch = dstRowPixels * fi.bytes;
+  dl->rowBytes = (Uint32)rowBytes;
+  dl->paddedRow = (Uint32)padded;
+  dl->dstRowPitch = (Uint32)dstRowPitch;
   dl->rows = source->h;
   dl->layers = layers;
-  dl->dstLayerPitch = dl->dstRowPitch * dstRows;
+  dl->dstLayerPitch = (Uint32)dstLayerPitch;
   dl->device = c->device;
   WGPUTexelCopyTextureInfo from = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
   from.texture = tex->texture;
@@ -3549,7 +3734,7 @@ void SDL_DownloadFromGPUTexture(SDL_GPUCopyPass *copy_pass,
   WGPUTexelCopyBufferInfo to = WGPU_TEXEL_COPY_BUFFER_INFO_INIT;
   to.buffer = dl->readback;
   to.layout.offset = 0;
-  to.layout.bytesPerRow = padded;
+  to.layout.bytesPerRow = (Uint32)padded;
   to.layout.rowsPerImage = source->h;
   WGPUExtent3D size = {source->w, source->h, layers};
   wgpuCommandEncoderCopyTextureToBuffer(encoderOf(c), &from, &to, &size);
@@ -3564,8 +3749,17 @@ void SDL_DownloadFromGPUBuffer(SDL_GPUCopyPass *copy_pass, const SDL_GPUBufferRe
   }
   SDL_GPUCommandBuffer *c = copy_pass->cmd;
   SDL_GPUTransferBuffer *t = destination->transfer_buffer;
-  if ((Uint64)destination->offset + source->size > t->size || source->offset % 4 != 0) {
+  if ((Uint64)destination->offset + source->size > t->size || source->offset % 4 != 0 ||
+      source->size == 0 ||
+      (Uint64)source->offset + (((Uint64)source->size + 3u) & ~(Uint64)3u) >
+          (((Uint64)source->buffer->size + 3u) & ~(Uint64)3u)) {
     SDL_SetError("Buffer download out of range or not at a 4-byte offset");
+    c->failed = true;
+    return;
+  }
+  Uint64 size = ((Uint64)source->size + 3u) & ~(Uint64)3u;
+  if (!readbackFits(c->device, size)) {
+    SDL_SetError("Buffer download past this WebGPU device's largest buffer");
     c->failed = true;
     return;
   }
@@ -3574,14 +3768,19 @@ void SDL_DownloadFromGPUBuffer(SDL_GPUCopyPass *copy_pass, const SDL_GPUBufferRe
     c->failed = true;
     return;
   }
-  Uint32 size = alignUp(source->size, 4u);
   dl->readbackSize = size;
   dl->readback = readbackBuffer(c->device, size);
+  if (dl->readback == NULL) {
+    c->numDownloads--;
+    SDL_SetError("WebGPU could not make the download's buffer");
+    c->failed = true;
+    return;
+  }
   dl->block = t->current;
   dl->block->pending++;
   dl->dstOffset = destination->offset;
   dl->rowBytes = source->size;
-  dl->paddedRow = size;
+  dl->paddedRow = (Uint32)size;
   dl->dstRowPitch = source->size;
   dl->rows = 1;
   dl->layers = 1;
@@ -3596,25 +3795,37 @@ static void onMapped(WGPUMapAsyncStatus status, WGPUStringView message, void *u1
   (void)message;
   (void)u2;
   if (status == WGPUMapAsyncStatus_Success) {
-    const Uint8 *src = wgpuBufferGetConstMappedRange(dl->readback, 0, dl->readbackSize);
+    const Uint8 *src =
+        wgpuBufferGetConstMappedRange(dl->readback, 0, (size_t)dl->readbackSize);
     if (src != NULL) {
       Uint8 *dst = dl->block->data + dl->dstOffset;
       for (Uint32 layer = 0; layer < dl->layers; layer++) {
         for (Uint32 row = 0; row < dl->rows; row++) {
-          SDL_memcpy(dst + layer * dl->dstLayerPitch + row * dl->dstRowPitch,
-                     src + (layer * dl->rows + row) * dl->paddedRow, dl->rowBytes);
+          SDL_memcpy(dst + (size_t)layer * dl->dstLayerPitch + (size_t)row * dl->dstRowPitch,
+                     src + ((size_t)layer * dl->rows + row) * dl->paddedRow, dl->rowBytes);
         }
       }
     }
     wgpuBufferUnmap(dl->readback);
-  } else if (dl->fence != NULL) {
+  } else if (dl->fence != NULL && !dl->fence->failed) {
     dl->fence->failed = true;
+    SDL_snprintf(dl->fence->why, sizeof dl->fence->why, "a download was not mapped (%d)",
+                 (int)status);
   }
   wgpuBufferRelease(dl->readback);
   dl->block->pending--;
   blockSettle(dl->block);
-  if (dl->device != NULL && dl->device->downloadsInFlight > 0) {
-    dl->device->downloadsInFlight--;
+  /* The device, unless it has been destroyed meanwhile (which cleared
+     dl->device), no longer waits on this one. */
+  SDL_GPUDevice *d = dl->device;
+  if (d != NULL) {
+    if (dl->prevInFlight != NULL) {
+      dl->prevInFlight->nextInFlight = dl->nextInFlight;
+    } else {
+      d->inFlight = dl->nextInFlight;
+    }
+    if (dl->nextInFlight != NULL) dl->nextInFlight->prevInFlight = dl->prevInFlight;
+    if (d->downloadsInFlight > 0) d->downloadsInFlight--;
   }
   if (dl->fence != NULL) {
     dl->fence->outstanding--;
@@ -3639,12 +3850,18 @@ static void downloadsStart(SDL_GPUCommandBuffer *c, SDL_GPUFence *fence) {
     *dl = c->downloads[i];
     dl->fence = fence;
     fence->outstanding++;
-    c->device->downloadsInFlight++;
+    SDL_GPUDevice *d = c->device;
+    dl->device = d;
+    dl->prevInFlight = NULL;
+    dl->nextInFlight = d->inFlight;
+    if (d->inFlight != NULL) d->inFlight->prevInFlight = dl;
+    d->inFlight = dl;
+    d->downloadsInFlight++;
     WGPUBufferMapCallbackInfo info = WGPU_BUFFER_MAP_CALLBACK_INFO_INIT;
     info.mode = WGPUCallbackMode_AllowSpontaneous;
     info.callback = onMapped;
     info.userdata1 = dl;
-    wgpuBufferMapAsync(dl->readback, WGPUMapMode_Read, 0, dl->readbackSize, info);
+    wgpuBufferMapAsync(dl->readback, WGPUMapMode_Read, 0, (size_t)dl->readbackSize, info);
   }
   c->numDownloads = 0;
 }
@@ -3711,10 +3928,22 @@ bool SDL_WaitForGPUFences(SDL_GPUDevice *device, bool wait_all,
   for (;;) {
     if (deviceLost(device)) return failLost();
     Uint32 done = 0;
+    const SDL_GPUFence *failed = NULL;
     for (Uint32 i = 0; i < num_fences; i++) {
-      if (fences[i]->outstanding == 0) done++;
+      if (fences[i]->outstanding == 0) {
+        done++;
+        if (fences[i]->failed && failed == NULL) failed = fences[i];
+      }
     }
-    if ((wait_all && done == num_fences) || (!wait_all && done > 0)) return true;
+    if ((wait_all && done == num_fences) || (!wait_all && done > 0)) {
+      /* Work WebGPU refused (or a download it could not map) is a failure
+         of the wait, with the error set, as a device lost is. */
+      if (failed != NULL) {
+        return SDL_SetError("The GPU's work failed: %s",
+                            failed->why[0] != '\0' ? failed->why : "WebGPU refused it");
+      }
+      return true;
+    }
     if (!waitAMoment(since)) break;
   }
   return SDL_SetError("The GPU's work was not done in time, or this page cannot "

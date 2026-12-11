@@ -1906,6 +1906,10 @@ void sdl3DrawHandleEvent(ClientSim *cs, SDL_Event *ev) {
       /* Nor while the 3D scene covers the play field: the scene drives the
          build cursor from the square it picks under the pointer. */
       if (scene3dInClassic()) break;
+#if defined(__EMSCRIPTEN__)
+      /* The web's 3D picture likewise (src/wasm/web3d.c). */
+      if (web3dPictureUp()) break;
+#endif
       classicPointerAt(cs, ev->motion.x, ev->motion.y,
                        ev->motion.xrel != 0.0f || ev->motion.yrel != 0.0f);
       break;
@@ -1921,6 +1925,14 @@ void sdl3DrawHandleEvent(ClientSim *cs, SDL_Event *ev) {
          their clicks. */
       bool scene3dField = scene3dInClassic();
       if (scene3dField && scene3dClassicCovers(ev->button.x, ev->button.y)) break;
+#if defined(__EMSCRIPTEN__)
+      /* The web's 3D picture the same way (src/wasm/web3d.c), a finger's
+         press on it included: the classic square under it is hidden. */
+      if (web3dPictureUp()) {
+        if (web3dPictureCovers(ev->button.x, ev->button.y)) break;
+        scene3dField = true;
+      }
+#endif
       /* A finger has no resting position for the view to scroll under, so a
          press it makes (SDL's mouse press from a touch) points at its square
          and builds there at once: the press is also the hand moving to it.
@@ -7519,6 +7531,10 @@ void sdl3DrawNewGame(buildSelect value) {
   scene3dViewReset(gScene3dView);
   /* And its respawn clock the tank's last state. */
   SDL_zero(gScene3dRespawn);
+#endif
+#if defined(__EMSCRIPTEN__)
+  /* The web's 3D view the same way (src/wasm/web3d.c). */
+  web3dNewGame();
 #endif
   /* Its copy of the map memory goes with it. The copy is refreshed when the
      memory's change count differs from the one it was taken at, and each

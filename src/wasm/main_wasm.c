@@ -64,7 +64,9 @@
 #include "../server/server_lifecycle.h"  /* serverInstanceTick */
 #include "cJSON.h"
 #include "gamefront_wasm.h"
+#if defined(WINBOLO_WEB_GPU_TESTS)
 #include "webgpu_triangle.h"
+#endif
 #include "web3d.h"
 
 #include <sys/stat.h>
@@ -430,10 +432,19 @@ static void main_loop_iteration(void) {
    * of rendering (see below). */
   tick = SDL_GetTicks();
   bool gameViewDrawn = false;
+  /* The 3D view's picture is drawn once in the frame (web3d.h), from the
+     full screen map's frame or below. */
+  web3dFrameBegin();
+  /* A game the lobby goes on to keeps its ClientSim, so the view's reset
+     for a new game or map comes as the lobby is left. */
+  static bool inLobbyBefore = false;
   clientFrontCpuBegin(CLIENT_FRONT_CPU_GRAPHICS);
   clientMutexWaitFor();
   if (finishedLoop == FALSE && !s_connFailed) {
-    if (cs != NULL && clientSimIsInLobby(cs)) {
+    bool inLobby = cs != NULL && clientSimIsInLobby(cs);
+    if (inLobbyBefore && !inLobby) web3dNewGame();
+    inLobbyBefore = inLobby;
+    if (inLobby) {
       /* In the lobby there is no game to show: clientRenderFrame would take
        * its netLobby branch and paint the whole download-screen chrome, which
        * then ghosts through the 97%-opaque ##LobbyBg the ImGui pass draws on
@@ -469,6 +480,7 @@ static void main_loop_iteration(void) {
   sdl3DrawFlushOverviewInWindow();
   clientFrontCpuEnd();
 
+#if defined(WINBOLO_WEB_GPU_TESTS)
   /* The WebGPU test triangle (?gpu0, webgpu_triangle.h): while it shows,
    * the game's 15x15 view is cleared to let it through, under the panels
    * and the ImGui windows drawn next. */
@@ -483,6 +495,8 @@ static void main_loop_iteration(void) {
     }
   }
   webGpuTriangleFrame();
+#endif
+  web3dFrame();
 
   /* The 3D view, while the player has it on or it is being prepared
    * (web3d.h), in the same place, under the panels and the ImGui windows
@@ -1076,7 +1090,7 @@ int main(int argc, char *argv[]) {
   /* Initialise the in-memory preferences document. The MEMFS path is a scratch
    * backing only — persistence is the WinBolo.net API (prefs_bridge_wasm.c),
    * not the browser filesystem. */
-  prefsInit("/WinBolo.json");
+  prefsInit(WASM_PREFS_PATH);
 
   /* Voice runs for the life of the process. It comes up before
    * gameFrontWasmStart, as on desktop. This platform has no capture or
@@ -1384,6 +1398,8 @@ void wasmApplyJoinPrefs(const char *prefsJson, int len) {
       }
     }
   }
+  /* The 3D view's defaults give way to the player's own keys. */
+  gameFrontWasmView3dKeysGiveWay(&keys, cJSON_IsObject(k) ? k : NULL);
 
   cJSON *m = cJSON_GetObjectItemCaseSensitive(root, "MENU");
   if (cJSON_IsObject(m)) {

@@ -154,6 +154,7 @@ int run_prefs_api_roundtrip(void);
 int run_prefs_api_defaults(void);
 int run_prefs_api_corrupt_backup(void);
 int run_prefs_api_debounce(void);
+int run_prefs_api_hold_writes(void);
 int run_prefs_api_shutdown_flush(void);
 int run_prefs_api_upload_excludes_local(void);
 int run_prefs_api_sync_dirty(void);

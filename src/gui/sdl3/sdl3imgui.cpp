@@ -3991,23 +3991,33 @@ static void view3dHint(ImDrawList *dl, float rx, float ry, float rw, float rh,
  * window, which the picture fills at picScale of the window's pixels to one
  * of its own. clearArea is the part no panel covers, as left, top, right and
  * bottom from (rx, ry), where the arrows keep to: NULL for all of it, as in
- * the classic view, where the panels lie outside the picture. The keys note
- * (view3dHint) is the desktop's alone: it names the camera's moves off the
- * tank and the look round, which the web's view does not have. */
+ * the classic view, where the panels lie outside the picture. panels holds
+ * the panels over the picture the same way, the build strip, the status
+ * column and the newswire in that order, panelCount of them (0 with NULL):
+ * a mark under one is not drawn. The keys note (view3dHint) is the
+ * desktop's alone: it names the camera's moves off the tank and the look
+ * round, which the web's view does not have. */
 extern "C" void sdl3ImguiView3dMarksDraw(void *drawList, ClientSim *cs,
                                          const Scene3dView *view, float rx,
                                          float ry, float rw, float rh,
                                          float picScale,
-                                         const float *clearArea) {
+                                         const float *clearArea,
+                                         const float (*panels)[4],
+                                         int panelCount) {
     ImDrawList *dl = (ImDrawList *)drawList;
     if (dl == nullptr || view == nullptr) return;
     float clear[4] = { 0.0f, 0.0f, rw, rh };
     if (clearArea != nullptr) SDL_memcpy(clear, clearArea, sizeof(clear));
+    SDL_zeroa(s_view3dPanel);
+    for (int i = 0; panels != nullptr && i < panelCount && i < VIEW3D_PANELS; i++) {
+        SDL_memcpy(s_view3dPanel[i], panels[i], sizeof(s_view3dPanel[i]));
+    }
     s_view3dPicScale = picScale > 0.0f ? picScale : 1.0f;
     dl->PushClipRect(ImVec2(rx, ry), ImVec2(rx + rw, ry + rh), true);
     view3dHud(cs, dl, view, rx, ry, rw, rh, clear);
     dl->PopClipRect();
     s_view3dPicScale = 1.0f;
+    SDL_zeroa(s_view3dPanel);
 }
 #endif
 

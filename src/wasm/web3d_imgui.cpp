@@ -29,7 +29,9 @@ extern "C" {
 #include "../gui/sdl3/scene3d/scene3d_view.h"
 }
 
-static bool s_hooked;
+/* The interface frame drawn over: each ImGui context the page makes (the
+   welcome dialog's, then one for each game) takes the hook afresh. */
+static ImGuiContext *s_hookedContext;
 
 /* Drawn by the desktop's code, which the web build compiles for them
    (sdl3imgui.cpp): the preparation's slim bar and the marks over the
@@ -41,7 +43,8 @@ extern "C" void sdl3ImguiView3dPrepBarDraw(void *drawList, float alpha, int step
 extern "C" void sdl3ImguiView3dMarksDraw(void *drawList, ClientSim *cs,
                                          const Scene3dView *view, float rx, float ry,
                                          float rw, float rh, float picScale,
-                                         const float *clearArea);
+                                         const float *clearArea, const float (*panels)[4],
+                                         int panelCount);
 /* Whether the pointer is on the picture where it fills the full screen
    map's frame, off the frame's panels (sdl3imgui.cpp). */
 extern "C" bool sdl3ImguiFramePointerOnScene(void);
@@ -96,6 +99,10 @@ static void drawOverlays(ImDrawList *dl) {
   if (view == NULL) return;
   float panels[WEB3D_PANELS][4], clear[4];
   int panelCount = framePanels(&r, panels, clear);
+  /* The panels in the interface's units, for the marks drawn below; the
+     labels take them in the picture's pixels. */
+  float panelsShown[WEB3D_PANELS][4];
+  SDL_memcpy(panelsShown, panels, sizeof panelsShown);
   /* The outlines and labels stay off the panels. */
   dl->PushClipRect(ImVec2(r.x + clear[0], r.y + clear[1]), ImVec2(r.x + clear[2], r.y + clear[3]),
                    true);
@@ -156,7 +163,8 @@ static void drawOverlays(ImDrawList *dl) {
   }
   dl->PopClipRect();
   sdl3ImguiView3dMarksDraw(dl, web3dOverlaySim(), view, r.x, r.y, r.w, r.h, kx,
-                           panelCount > 0 ? clear : NULL);
+                           panelCount > 0 ? clear : NULL,
+                           panelCount > 0 ? (const float(*)[4])panelsShown : NULL, panelCount);
 }
 
 static void frameBegun(ImGuiContext *ctx, ImGuiContextHook *hook) {
@@ -172,15 +180,26 @@ static void frameBegun(ImGuiContext *ctx, ImGuiContextHook *hook) {
   }
 }
 
+/* Whether ctx already has the hook: a context made at the address of one
+   that was destroyed is a new one, without it. */
+static bool hookedIn(ImGuiContext *ctx) {
+  for (int i = 0; i < ctx->Hooks.Size; i++) {
+    if (ctx->Hooks[i].Callback == frameBegun) return true;
+  }
+  return false;
+}
+
 extern "C" void web3dImguiFrame(void) {
-  if (s_hooked) return;
   ImGuiContext *ctx = ImGui::GetCurrentContext();
   if (ctx == NULL) return;
-  ImGuiContextHook hook;
-  hook.Type = ImGuiContextHookType_NewFramePost;
-  hook.Callback = frameBegun;
-  ImGui::AddContextHook(ctx, &hook);
-  s_hooked = true;
+  if (ctx == s_hookedContext && hookedIn(ctx)) return;
+  if (!hookedIn(ctx)) {
+    ImGuiContextHook hook;
+    hook.Type = ImGuiContextHookType_NewFramePost;
+    hook.Callback = frameBegun;
+    ImGui::AddContextHook(ctx, &hook);
+  }
+  s_hookedContext = ctx;
 }
 
 extern "C" bool web3dImguiWantsMouse(void) {

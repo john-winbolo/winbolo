@@ -31,6 +31,7 @@
 #include <stdio.h>
 
 #include "webgpu_device.h"
+#include "../gui/sdl3/sdl3draw.h" /* sdl3DrawGetWindow */
 
 #define PAGE_CANVAS_SELECTOR "#wbgpu3d"
 
@@ -83,25 +84,69 @@ EM_JS(int, webGpuPageFitCanvasJs, (void), {
 });
 
 static bool s_canvasShown;
+static bool s_canvasMade;
 
-void webGpuPageMakeCanvas(void) { webGpuPageMakeCanvasJs(); }
+/* The canvas once: it stays on the page for good. */
+static void makeCanvas(void) {
+  if (s_canvasMade) return;
+  webGpuPageMakeCanvasJs();
+  s_canvasMade = true;
+}
+
+void webGpuPageMakeCanvas(void) { makeCanvas(); }
 
 void webGpuPageShowCanvas(bool shown) {
-  webGpuPageMakeCanvasJs();
+  makeCanvas();
   webGpuPageShowCanvasJs(shown ? 1 : 0);
   s_canvasShown = shown;
 }
 
+/* The last fit, and what it was made for: SDL's window's size, its pixels
+   to a point, and when. The canvas is placed again only when one of those
+   changes, or once a second whatever happens, which also catches a move
+   or a page change SDL's window does not see. */
+#define PAGE_FIT_REFRESH_MS 1000u
+static bool s_fitHave;
+static int s_fitW, s_fitH;
+static int s_fitWinW, s_fitWinH;
+static float s_fitDensity;
+static Uint64 s_fitAt;
+
 bool webGpuPageFitCanvas(int *width, int *height) {
+  SDL_Window *win = sdl3DrawGetWindow();
+  int winW = 0, winH = 0;
+  float density = 1.0f;
+  if (win != NULL) {
+    SDL_GetWindowSize(win, &winW, &winH);
+    density = SDL_GetWindowPixelDensity(win);
+  }
+  Uint64 now = SDL_GetTicks();
+  if (s_fitHave && win != NULL && winW == s_fitWinW && winH == s_fitWinH &&
+      density == s_fitDensity && now - s_fitAt < PAGE_FIT_REFRESH_MS) {
+    *width = s_fitW;
+    *height = s_fitH;
+    return true;
+  }
   int packed = webGpuPageFitCanvasJs();
-  if (packed == 0) return false;
-  *width = (packed >> 16) & 0xFFFF;
-  *height = packed & 0xFFFF;
+  if (packed == 0) {
+    /* Hidden, or not laid out yet: asked again next time. */
+    s_fitHave = false;
+    return false;
+  }
+  s_fitW = (packed >> 16) & 0xFFFF;
+  s_fitH = packed & 0xFFFF;
+  s_fitWinW = winW;
+  s_fitWinH = winH;
+  s_fitDensity = density;
+  s_fitAt = now;
+  s_fitHave = true;
+  *width = s_fitW;
+  *height = s_fitH;
   return true;
 }
 
 void webGpuPageRequestDevice(void) {
-  webGpuPageMakeCanvasJs();
+  makeCanvas();
   webGpuDeviceRequest(PAGE_CANVAS_SELECTOR);
 }
 
@@ -140,6 +185,31 @@ static WGPURenderPipeline s_pipeline;
 static WGPUBindGroupLayout s_layout;
 static WGPUSampler s_sampler;
 
+/* The bind group of the last picture shown, kept while the picture's view
+   is the same: a reference is held on the view, so its address is not
+   reused for another while it is kept. */
+static WGPUBindGroup s_group;
+static WGPUTextureView s_groupView;
+
+static void groupForget(void) {
+  if (s_group != NULL) wgpuBindGroupRelease(s_group);
+  if (s_groupView != NULL) wgpuTextureViewRelease(s_groupView);
+  s_group = NULL;
+  s_groupView = NULL;
+}
+
+/* Lets go of the pipeline and everything made with it. */
+static void pipelineForget(void) {
+  groupForget();
+  if (s_pipeline != NULL) wgpuRenderPipelineRelease(s_pipeline);
+  if (s_layout != NULL) wgpuBindGroupLayoutRelease(s_layout);
+  if (s_sampler != NULL) wgpuSamplerRelease(s_sampler);
+  s_pipeline = NULL;
+  s_layout = NULL;
+  s_sampler = NULL;
+  s_pipelineDevice = NULL;
+}
+
 static WGPUStringView sv(const char *s) {
   WGPUStringView v;
   v.data = s;
@@ -148,7 +218,10 @@ static WGPUStringView sv(const char *s) {
 }
 
 static bool makePipeline(WGPUDevice device) {
-  if (s_pipeline != NULL && s_pipelineDevice == device) return true;
+  if (s_pipeline != NULL && s_sampler != NULL && s_pipelineDevice == device) return true;
+  /* Made afresh for another device, or after a failed making: what was
+     had is let go of first. */
+  pipelineForget();
   WGPUBindGroupLayoutEntry entries[2] = {WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT,
                                          WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT};
   entries[0].binding = 0;
@@ -162,10 +235,15 @@ static bool makePipeline(WGPUDevice device) {
   ld.entryCount = 2;
   ld.entries = entries;
   s_layout = wgpuDeviceCreateBindGroupLayout(device, &ld);
+  if (s_layout == NULL) return false;
   WGPUPipelineLayoutDescriptor pld = WGPU_PIPELINE_LAYOUT_DESCRIPTOR_INIT;
   pld.bindGroupLayoutCount = 1;
   pld.bindGroupLayouts = &s_layout;
   WGPUPipelineLayout layout = wgpuDeviceCreatePipelineLayout(device, &pld);
+  if (layout == NULL) {
+    pipelineForget();
+    return false;
+  }
 
   WGPUShaderSourceWGSL wgsl = WGPU_SHADER_SOURCE_WGSL_INIT;
   wgsl.code = sv(kShowWgsl);
@@ -173,6 +251,11 @@ static bool makePipeline(WGPUDevice device) {
   md.nextInChain = &wgsl.chain;
   md.label = sv("page picture");
   WGPUShaderModule module = wgpuDeviceCreateShaderModule(device, &md);
+  if (module == NULL) {
+    wgpuPipelineLayoutRelease(layout);
+    pipelineForget();
+    return false;
+  }
   WGPUColorTargetState target = WGPU_COLOR_TARGET_STATE_INIT;
   target.format = webGpuDeviceSurfaceFormat();
   WGPUFragmentState fragment = WGPU_FRAGMENT_STATE_INIT;
@@ -194,18 +277,16 @@ static bool makePipeline(WGPUDevice device) {
   sd.magFilter = WGPUFilterMode_Linear;
   sd.minFilter = WGPUFilterMode_Linear;
   s_sampler = wgpuDeviceCreateSampler(device, &sd);
+  if (s_pipeline == NULL || s_sampler == NULL) {
+    pipelineForget();
+    return false;
+  }
   s_pipelineDevice = device;
-  return s_pipeline != NULL && s_sampler != NULL;
+  return true;
 }
 
 void webGpuPageForgetDevice(void) {
-  if (s_pipeline != NULL) wgpuRenderPipelineRelease(s_pipeline);
-  if (s_layout != NULL) wgpuBindGroupLayoutRelease(s_layout);
-  if (s_sampler != NULL) wgpuSamplerRelease(s_sampler);
-  s_pipeline = NULL;
-  s_layout = NULL;
-  s_sampler = NULL;
-  s_pipelineDevice = NULL;
+  pipelineForget();
   webGpuDeviceForget();
 }
 
@@ -221,19 +302,27 @@ bool webGpuPageShowTextureIn(SDL_GPUDevice *device, SDL_GPUTexture *texture,
   if (wdevice == NULL || picture == NULL || !s_canvasShown) return false;
   if (!webGpuPageFitCanvas(&w, &h)) return false;
   if (!makePipeline(wdevice)) return false;
+  /* The bind group is made again only for another picture: the pipeline,
+     its layout and its sampler stay while the device does. */
+  if (s_group == NULL || s_groupView != picture) {
+    groupForget();
+    WGPUBindGroupEntry ge[2] = {WGPU_BIND_GROUP_ENTRY_INIT, WGPU_BIND_GROUP_ENTRY_INIT};
+    ge[0].binding = 0;
+    ge[0].textureView = picture;
+    ge[1].binding = 1;
+    ge[1].sampler = s_sampler;
+    WGPUBindGroupDescriptor gd = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
+    gd.layout = s_layout;
+    gd.entryCount = 2;
+    gd.entries = ge;
+    s_group = wgpuDeviceCreateBindGroup(wdevice, &gd);
+    if (s_group == NULL) return false;
+    wgpuTextureViewAddRef(picture);
+    s_groupView = picture;
+  }
   WGPUTextureView view = webGpuDeviceFrameBegin(w, h);
   if (view == NULL) return false;
-
-  WGPUBindGroupEntry ge[2] = {WGPU_BIND_GROUP_ENTRY_INIT, WGPU_BIND_GROUP_ENTRY_INIT};
-  ge[0].binding = 0;
-  ge[0].textureView = picture;
-  ge[1].binding = 1;
-  ge[1].sampler = s_sampler;
-  WGPUBindGroupDescriptor gd = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
-  gd.layout = s_layout;
-  gd.entryCount = 2;
-  gd.entries = ge;
-  WGPUBindGroup group = wgpuDeviceCreateBindGroup(wdevice, &gd);
+  WGPUBindGroup group = s_group;
 
   WGPURenderPassColorAttachment colour = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
   colour.view = view;
@@ -266,7 +355,6 @@ bool webGpuPageShowTextureIn(SDL_GPUDevice *device, SDL_GPUTexture *texture,
   wgpuCommandEncoderRelease(enc);
   wgpuQueueSubmit(webGpuDeviceQueue(), 1, &cmds);
   wgpuCommandBufferRelease(cmds);
-  wgpuBindGroupRelease(group);
   webGpuDeviceFrameEnd();
   return true;
 }

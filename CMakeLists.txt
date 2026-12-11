@@ -6242,6 +6242,7 @@ set(_unit_test_names
     prefs_api_defaults
     prefs_api_corrupt_backup
     prefs_api_debounce
+    prefs_api_hold_writes
     prefs_api_shutdown_flush
     prefs_api_upload_excludes_local
     prefs_api_sync_dirty

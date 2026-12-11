@@ -10,8 +10,9 @@
  *   The 3D view in the web client. In a game the player's
  *   3D view key (F3 unless Key Setup changes it) switches
  *   between it and the classic view, as described at "the
- *   game's view" below. A page opened with ?gpu3d=<what>
- *   asks for more:
+ *   game's view" below. In a build with
+ *   WINBOLO_WEB_GPU_TESTS (src/wasm/CMakeLists.txt), a page
+ *   opened with ?gpu3d=<what> asks for more:
  *     shot:<name>=<args>;<name>=<args>...
  *                   draws each picture with the desktop's
  *                   Scene3dShot (src/tools/scene3d_shot.c,
@@ -19,7 +20,10 @@
  *                   arguments separated by commas (a comma
  *                   inside one written as '~'), and sends
  *                   the PNG it wrote to the test server
- *                   (/__gpu3d/shot?name=), one by one
+ *                   (/__gpu3d/shot?name=), one by one; a
+ *                   name is letters, digits, '-', '_' and '.',
+ *                   and a picture at most SHOT_MOST_SIDE
+ *                   pixels a side
  *     game         the 3D view on from the first game, as if
  *                   the key had been pressed
  *   The value may also hold, anywhere in it: medium or high
@@ -47,11 +51,11 @@
 
 #include "../bolo/public/client_sim.h"
 #include "../bolo/public/global.h"
-#include "../bolo/internal/messages.h" /* clientMessageAdd */
 #include "../client_frontend/client_frontend_pause.h"
 #include "../gui/clientmutex.h"
 #include "../gui/gamefront.h"
 #include "../gui/input.h"
+#include "../gui/lang.h"
 #include "../gui/tiles.h"
 #include "../gui/sdl3/build_cursor.h"
 #include "../gui/sdl3/flags.h"
@@ -77,6 +81,7 @@
 
 extern ClientSim *humanSim;
 
+#if defined(WINBOLO_WEB_GPU_TESTS)
 /* Scene3dShot's main, renamed by the web build. */
 int scene3dShotMain(int argc, char **argv);
 
@@ -93,6 +98,7 @@ EM_JS(void, web3dPostJs, (const char *path, const void *data, int size), {
   var body = data ? HEAPU8.slice(data, data + size) : "";
   fetch(UTF8ToString(path), {method: "POST", body: body}).catch(function() {});
 });
+#endif
 
 EM_JS(double, web3dHeapBytesJs, (void), { return HEAP8.length; });
 
@@ -100,8 +106,10 @@ typedef enum { MODE_UNREAD, MODE_OFF, MODE_SHOT, MODE_GAME } Mode;
 
 static Mode s_mode = MODE_UNREAD;
 static char *s_setting;
+#if defined(WINBOLO_WEB_GPU_TESTS)
 static bool s_done;
 static void web3dReadQuality(const char *setting);
+#endif
 
 static void say(const char *fmt, ...) {
   char line[1024];
@@ -110,14 +118,17 @@ static void say(const char *fmt, ...) {
   SDL_vsnprintf(line, sizeof line - 1, fmt, ap);
   va_end(ap);
   printf("[gpu3d] %s\n", line);
+#if defined(WINBOLO_WEB_GPU_TESTS)
   /* Sent to the test server too when it is taking pictures or the setting
      asks for the log; a page served by anything else has nowhere to send it. */
   if (s_mode == MODE_SHOT || (s_setting != NULL && SDL_strstr(s_setting, "log") != NULL)) {
     SDL_strlcat(line, "\n", sizeof line);
     web3dPostJs("/__gpu3d/log", line, (int)SDL_strlen(line));
   }
+#endif
 }
 
+#if defined(WINBOLO_WEB_GPU_TESTS)
 static void finish(const char *how) {
   char body[256];
   s_done = true;
@@ -126,19 +137,23 @@ static void finish(const char *how) {
   web3dPostJs("/__gpu3d/done", body, (int)SDL_strlen(body));
 }
 
+#endif
+
 static void readSetting(void) {
-  int n = web3dSettingJs(NULL, 0);
   s_mode = MODE_OFF;
-  if (n <= 0) return;
-  s_setting = SDL_malloc((size_t)n + 1);
-  if (s_setting == NULL) return;
-  web3dSettingJs(s_setting, n + 1);
-  if (SDL_strncmp(s_setting, "shot:", 5) == 0) {
-    s_mode = MODE_SHOT;
-  } else if (SDL_strncmp(s_setting, "game", 4) == 0) {
-    s_mode = MODE_GAME;
+#if defined(WINBOLO_WEB_GPU_TESTS)
+  int n = web3dSettingJs(NULL, 0);
+  if (n > 0) s_setting = SDL_malloc((size_t)n + 1);
+  if (s_setting != NULL) {
+    web3dSettingJs(s_setting, n + 1);
+    if (SDL_strncmp(s_setting, "shot:", 5) == 0) {
+      s_mode = MODE_SHOT;
+    } else if (SDL_strncmp(s_setting, "game", 4) == 0) {
+      s_mode = MODE_GAME;
+    }
+    web3dReadQuality(s_setting);
   }
-  web3dReadQuality(s_setting);
+#endif
   /* The game's log keeps quiet by default (wb_log.c); the 3D view's own
      lines, its errors above all, are wanted on the console here. */
   SDL_SetLogPriority(SDL_LOG_CATEGORY_RENDER, s_mode == MODE_SHOT
@@ -146,13 +161,51 @@ static void readSetting(void) {
                                                   : SDL_LOG_PRIORITY_WARN);
   /* And the GPU layer's, which names each WebGPU error (sdl_gpu_web.c). */
   SDL_SetLogPriority(SDL_LOG_CATEGORY_GPU, SDL_LOG_PRIORITY_WARN);
-  say("page asked for '%s'", s_setting);
+  if (s_setting != NULL) say("page asked for '%s'", s_setting);
 }
 
 /* ---- pictures drawn by Scene3dShot ---- */
 
+#if defined(WINBOLO_WEB_GPU_TESTS)
 #define SHOT_DIR "/tmp/gpu3d"
 #define SHOT_MOST_ARGS 64
+#define SHOT_MOST_SIDE 4096 /* as shotArgsRefused says */
+#define SHOT_MOST_NAME 64
+
+/* Whether name will do for a picture's file and the address it is sent
+   to: 1 to SHOT_MOST_NAME letters, digits, '-', '_' and '.', and neither
+   "." nor "..". */
+static bool shotNameFits(const char *name) {
+  size_t n = SDL_strlen(name);
+  if (n == 0 || n > SHOT_MOST_NAME) return false;
+  if (SDL_strcmp(name, ".") == 0 || SDL_strcmp(name, "..") == 0) return false;
+  for (const char *c = name; *c != '\0'; c++) {
+    bool fits = (*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z') ||
+                (*c >= '0' && *c <= '9') || *c == '-' || *c == '_' || *c == '.';
+    if (!fits) return false;
+  }
+  return true;
+}
+
+/* Why Scene3dShot's arguments from the page are refused, or NULL: the
+   picture's file is the page's to name through its name alone (--out and
+   --terrain write files), and a picture is at most SHOT_MOST_SIDE pixels
+   a side. */
+static const char *shotArgsRefused(char **argv, int argc) {
+  for (int i = 1; i < argc; i++) {
+    if (SDL_strcmp(argv[i], "--out") == 0 || SDL_strcmp(argv[i], "--terrain") == 0) {
+      return "it names a file to write";
+    }
+    if (SDL_strcmp(argv[i], "--size") == 0) {
+      int w = 0, h = 0;
+      if (i + 1 >= argc || SDL_sscanf(argv[i + 1], "%dx%d", &w, &h) != 2 || w < 1 ||
+          h < 1 || w > SHOT_MOST_SIDE || h > SHOT_MOST_SIDE) {
+        return "its --size is not 1 to 4096 pixels a side";
+      }
+    }
+  }
+  return NULL;
+}
 
 /* Sends the PNG Scene3dShot wrote at path to the test server as name. */
 static bool sendPicture(const char *name, const char *path) {
@@ -178,6 +231,11 @@ static bool runShot(char *spec, int index) {
     name = spec;
     args = eq + 1;
   }
+  if (!shotNameFits(name)) {
+    say("shot %d refused: its name is not letters, digits, '-', '_' and '.' (at most %d)",
+        index, SHOT_MOST_NAME);
+    return false;
+  }
   char out[256];
   SDL_snprintf(out, sizeof out, SHOT_DIR "/%s.png", name);
   char *argv[SHOT_MOST_ARGS + 4];
@@ -193,6 +251,11 @@ static bool runShot(char *spec, int index) {
     }
     argv[argc++] = rest;
     rest = next;
+  }
+  const char *refused = shotArgsRefused(argv, argc);
+  if (refused != NULL) {
+    say("shot %d '%s' refused: %s", index, name, refused);
+    return false;
   }
   argv[argc++] = "--out";
   argv[argc++] = out;
@@ -239,6 +302,7 @@ static void shotFrame(void) {
   }
   finish(failed == 0 ? "ok" : "some-failed");
 }
+#endif /* WINBOLO_WEB_GPU_TESTS */
 
 /* ---- the game's view ----
 
@@ -269,9 +333,14 @@ static SDL_GPUDevice *s_device;
 static Scene3dView *s_view;
 static Scene3dSkinHost s_skin;
 static OverviewSnapshot *s_snap;
-static bool s_snapFilled;
+static bool s_snapFilled;   /* the last web3dGameTake filled s_snap */
 
 static bool s_want;         /* the switch has the 3D view on */
+/* This game's server keeps the view from its players: the switch stays as
+   the player left it and the view is not drawn until the next game. */
+static bool s_refused;
+static bool s_frameDrawn;   /* web3dGameFrame drew this frame (web3dFrameBegin) */
+static bool s_failSaid;     /* a render that gave no picture was said, until one does */
 static bool s_showing;      /* the 3D picture is up */
 static bool s_inGame;       /* a game frame since the last web3dFrame */
 static bool s_inGameLast;   /* ... and before that one */
@@ -355,15 +424,30 @@ static Uint64 s_lastNs;
 
 static double nowMs(void) { return emscripten_get_now(); }
 
+/* The line id in the player's language, with reason (or NULL) as its
+   {string1}, into out; the console has the reason whole where the line
+   has room for less of it. */
+static void sayWhy(char *out, size_t size, langid id, const char *reason) {
+  MessageArgs args;
+  SDL_zero(args);
+  if (reason != NULL) SDL_strlcpy(args.string1, reason, sizeof args.string1);
+  SDL_strlcpy(out, langGetTextFmt(id, &args), size);
+  if (reason != NULL && SDL_strlen(reason) >= sizeof args.string1) {
+    say("the reason in full: %s", reason);
+  }
+}
+
 /* The game's message line, as the switch's answer. */
-static void tell(ClientSim *cs, const char *text) {
-  char line[256];
+static void tellText(ClientSim *cs, const char *text) {
   say("%s", text);
   if (cs == NULL) return;
-  SDL_strlcpy(line, text, sizeof line);
   clientMutexWaitFor();
-  clientMessageAdd(clientSimGetMessages(cs), assistantMessage, "3D view", line);
+  clientSimAssistantMessage(cs, langGetText(STR_VIEW3D_WEB_HEADING), text);
   clientMutexRelease();
+}
+
+static void tell(ClientSim *cs, langid id) {
+  tellText(cs, langGetText(id));
 }
 
 /* The view's lines, its errors above all, on the console from now; every
@@ -374,12 +458,14 @@ static void logLines(void) {
   SDL_SetLogPriority(SDL_LOG_CATEGORY_GPU, all ? SDL_LOG_PRIORITY_DEBUG : SDL_LOG_PRIORITY_WARN);
 }
 
+#if defined(WINBOLO_WEB_GPU_TESTS)
 static void web3dReadQuality(const char *setting) {
   if (SDL_strstr(setting, "medium") != NULL) s_qualityForced = SCENE3D_VIEW_QUALITY_MEDIUM;
   if (SDL_strstr(setting, "high") != NULL) s_qualityForced = SCENE3D_VIEW_QUALITY_HIGH;
   if (SDL_strstr(setting, "msaa1") != NULL) s_samples = 1;
   if (SDL_strstr(setting, "tiles") != NULL) s_tilesForced = 1;
 }
+#endif
 
 /* The quality drawn: the player's (Settings, 3D), at most High, which is
    the most the web offers; Ultra and Custom, which a preferences document
@@ -393,7 +479,9 @@ static int qualityNow(void) {
 }
 
 /* Whether the view is wanted, kept in the player's 3D View setting too
-   (view3d_prefs.inc), so the next game opens as this one is left. */
+   (view3d_prefs.inc), so the next game opens as this one is left. Like the
+   rest of the 3D settings it stays on this device: this browser keeps it
+   between page loads (gamefront_wasm.c), and WinBolo.net never has it. */
 static bool s_settingSeen;  /* the 3D View setting the view last followed */
 
 static void setWant(bool on) {
@@ -403,6 +491,12 @@ static void setWant(bool on) {
     gameFrontView3d = on;
     gameFrontSaveCurrentPrefs();
   }
+}
+
+/* Whether the view is to be drawn: switched on, and not refused by this
+   game's server. */
+static bool viewWanted(void) {
+  return s_want && !s_refused;
 }
 
 static void hidePicture(void) {
@@ -436,13 +530,10 @@ static void teardown(void) {
   SDL_memset(s_tankPicture, 0, sizeof s_tankPicture);
 }
 
-/* The view cannot be had: the classic view stays, and the reason is kept
-   for the switch to give. */
-static void cannot(ClientSim *cs, const char *fmt, ...) {
-  va_list ap;
-  va_start(ap, fmt);
-  SDL_vsnprintf(s_why, sizeof s_why, fmt, ap);
-  va_end(ap);
+/* The view cannot be had: the classic view stays, and the reason (line id
+   with reason as its {string1}) is kept for the switch to give. */
+static void cannot(ClientSim *cs, langid id, const char *reason) {
+  sayWhy(s_why, sizeof s_why, id, reason);
   bool wanted = s_want;
   /* The setting stays as the player left it, as on the desktop where the
      view cannot be drawn: this browser cannot, another may. */
@@ -450,7 +541,7 @@ static void cannot(ClientSim *cs, const char *fmt, ...) {
   teardown();
   /* On the console always, for a report; on the message line when the
      player had asked for the view. */
-  if (wanted) tell(cs, s_why);
+  if (wanted) tellText(cs, s_why);
   else say("%s", s_why);
 }
 
@@ -487,7 +578,7 @@ static bool SDLCALL switchWatch(void *data, SDL_Event *ev) {
 
 static void switchOn(ClientSim *cs) {
   if (serverRefuses(cs)) {
-    tell(cs, "This server does not allow the 3D view.");
+    tell(cs, STR_VIEW3D_WEB_SERVER_REFUSES);
     return;
   }
   if (s_lost || s_why[0] != '\0' || webGpuPageDeviceFailed(NULL)) {
@@ -535,7 +626,7 @@ static bool deviceMade(ClientSim *cs) {
   if (s_device != NULL) return true;
   const char *why = NULL;
   if (webGpuPageDeviceFailed(&why)) {
-    cannot(cs, "The 3D view is not available: %s.", why);
+    cannot(cs, STR_VIEW3D_WEB_UNAVAILABLE, why);
     return false;
   }
   if (!webGpuPageDeviceReady()) {
@@ -563,7 +654,7 @@ static bool deviceMade(ClientSim *cs) {
   s_device = SDL_CreateGPUDeviceWithProperties(props);
   SDL_DestroyProperties(props);
   if (s_device == NULL) {
-    cannot(cs, "The 3D view is not available: %s.", SDL_GetError());
+    cannot(cs, STR_VIEW3D_WEB_UNAVAILABLE, SDL_GetError());
     return false;
   }
   /* What the views share on the device stays between them. */
@@ -575,7 +666,7 @@ static void prepStart(void) {
   bool models = !scene3dSkinHostModelsHeld();
   bool pipelines = !scene3dGpuSharedMade(s_device, s_samples);
   scene3dPrepStart(&s_prep, SCENE3D_PREP_SHOW_BAR, pipelines, models);
-  scene3dPrepSetWanted(&s_prep, s_want);
+  scene3dPrepSetWanted(&s_prep, viewWanted());
   s_pipelinesAsked = !pipelines;
   s_prepFile = s_prepFiles = 0;
   s_prepSynced = s_imagesRead = false;
@@ -594,7 +685,7 @@ static bool viewMade(ClientSim *cs, SDL_Renderer *renderer) {
   double began = nowMs();
   s_view = scene3dViewCreateSamples(s_device, renderer, s_samples);
   if (s_view == NULL) {
-    cannot(cs, "The 3D view is not available: it could not be made (%s).", SDL_GetError());
+    cannot(cs, STR_VIEW3D_WEB_NOT_MADE, SDL_GetError());
     return false;
   }
   s_madeAt = nowMs();
@@ -617,8 +708,7 @@ static void prepPipelines(ClientSim *cs, Uint64 began) {
       bool made = scene3dGpuMakingEnd(s_making);
       s_making = NULL;
       if (!made) {
-        cannot(cs, "The 3D view is not available: its shaders could not be made (%s).",
-               SDL_GetError());
+        cannot(cs, STR_VIEW3D_WEB_NO_SHADERS, SDL_GetError());
         return;
       }
     }
@@ -641,7 +731,7 @@ static void prepPipelines(ClientSim *cs, Uint64 began) {
       "for, %d refused",
       asked, b.lastMadeMs - b.firstAskedMs, b.failed - s_bgBefore.failed);
   if (b.failed > s_bgBefore.failed) {
-    cannot(cs, "The 3D view is not available: WebGPU would not build its pipelines.");
+    cannot(cs, STR_VIEW3D_WEB_NO_PIPELINES, NULL);
     return;
   }
   if (viewMade(cs, s_renderer)) scene3dPrepNext(&s_prep);
@@ -1047,7 +1137,10 @@ void web3dGameTake(ClientSim *cs) {
   if (s_mode == MODE_UNREAD) readSetting();
   if (s_mode == MODE_SHOT || cs == NULL) return;
   s_inGame = true;
-  if (!s_want && s_view == NULL && !scene3dPrepRunning(&s_prep)) return;
+  s_snapFilled = false;
+  /* Taken only while the view is drawn or prepared: with it off, a game
+     frame costs the classic view alone. */
+  if (!viewWanted() && !scene3dPrepRunning(&s_prep)) return;
   if (s_snap == NULL) s_snap = overviewSnapshotCreate();
   if (s_snap == NULL) return;
   clientSimFillOverviewSnapshot(cs, s_snap);
@@ -1084,19 +1177,50 @@ static void gameSay(double ms) {
   }
 }
 
+/* The picture is not shown this frame after all: the canvas under the 2D
+   one is hidden, and the full screen map is drawn in its place from the
+   next frame (web3dPictureUp). */
+static void noPicture(void) {
+  hidePicture();
+}
+
+void web3dFrameBegin(void) {
+  s_frameDrawn = false;
+}
+
+void web3dNewGame(void) {
+  /* As the desktop's view is for each game (sdl3DrawNewGame): its meshes
+     of the last game's ground go, and its copy of the game with them. */
+  scene3dViewReset(s_view);
+  overviewSnapshotDestroy(s_snap);
+  s_snap = NULL;
+  s_snapFilled = false;
+  /* And what it held of the player's tank and the last server. */
+  SDL_zero(s_deathHold);
+  s_ownArmour = 0;
+  s_refused = false;
+  s_camOpened = false;
+  s_hoverX = s_hoverY = -1;
+  s_clickWaiting = false;
+}
+
 void web3dGameFrame(SDL_Renderer *renderer, const SDL_FRect *rect) {
   if (s_mode == MODE_SHOT || renderer == NULL || rect == NULL || !s_snapFilled) return;
+  /* Once a frame, wherever it is asked for from. */
+  if (s_frameDrawn) return;
+  s_frameDrawn = true;
   ClientSim *cs = humanSim;
   s_renderer = renderer;
   s_rect = *rect;
   bool preparing = scene3dPrepRunning(&s_prep);
-  if (!s_want && !preparing) return;
-  if (s_want && serverRefuses(cs)) {
-    /* This server's game alone: the setting is kept for the next. */
-    s_want = false;
+  if (!viewWanted() && !preparing) return;
+  if (viewWanted() && serverRefuses(cs)) {
+    /* This server's game alone: the switch and the setting are kept for
+       the next game (web3dNewGame). */
+    s_refused = true;
     hidePicture();
     if (scene3dPrepRunning(&s_prep)) scene3dPrepSetWanted(&s_prep, false);
-    tell(cs, "This server does not allow the 3D view.");
+    tell(cs, STR_VIEW3D_WEB_SERVER_REFUSES);
     return;
   }
   if (!deviceMade(cs)) return;
@@ -1109,18 +1233,24 @@ void web3dGameFrame(SDL_Renderer *renderer, const SDL_FRect *rect) {
     if (scene3dPrepRunning(&s_prep) || s_view == NULL) return;
     if (s_prep.wanted) s_fadeFrom = nowMs();
   }
-  if (!s_want || s_view == NULL) return;
+  if (!viewWanted() || s_view == NULL) return;
 
   double began = nowMs();
   int outW = 0, outH = 0;
   SDL_GetCurrentRenderOutputSize(renderer, &outW, &outH);
   webGpuPageMakeCanvas();
   int cw = 0, ch = 0;
-  if (!webGpuPageFitCanvas(&cw, &ch) || outW <= 0 || outH <= 0) return;
+  if (!webGpuPageFitCanvas(&cw, &ch) || outW <= 0 || outH <= 0) {
+    noPicture();
+    return;
+  }
   /* The picture at the canvas's own pixels for the place it fills. */
   int w = (int)(rect->w * (float)cw / (float)outW + 0.5f);
   int h = (int)(rect->h * (float)ch / (float)outH + 0.5f);
-  if (w < 16 || h < 16) return;
+  if (w < 16 || h < 16) {
+    noPicture();
+    return;
+  }
   /* Under the black of the player's own death the classic view's black
      shows, as the 2D canvas is left as drawn. */
   if (scene3dDeathHoldBlack(&s_deathHold, s_black) &&
@@ -1143,9 +1273,13 @@ void web3dGameFrame(SDL_Renderer *renderer, const SDL_FRect *rect) {
                                            WEBSDL_PROP_TEXTURE_GPU_TEXTURE_POINTER, NULL)
                   : NULL;
   if (picture == NULL) {
-    if (s_showing) say("no picture this frame: %s", SDL_GetError());
+    /* Said once for each run of frames without a picture. */
+    if (!s_failSaid) say("no picture this frame: %s", SDL_GetError());
+    s_failSaid = true;
+    noPicture();
     return;
   }
+  s_failSaid = false;
   s_picW = w;
   s_picH = h;
   /* The classic view's squares come out of the 2D canvas, so the picture
@@ -1160,7 +1294,12 @@ void web3dGameFrame(SDL_Renderer *renderer, const SDL_FRect *rect) {
   SDL_SetRenderDrawColor(renderer, r, g, b, a);
   SDL_SetRenderDrawBlendMode(renderer, mode);
   if (!s_showing) webGpuPageShowCanvas(true);
-  if (!webGpuPageShowTextureIn(s_device, picture, rect, outW, outH)) return;
+  if (!webGpuPageShowTextureIn(s_device, picture, rect, outW, outH)) {
+    /* The canvas was put up for a first picture above. */
+    if (!s_showing) webGpuPageShowCanvas(false);
+    noPicture();
+    return;
+  }
   if (!s_showing) {
     s_showing = true;
     say("game picture shown %dx%d, %.1f ms after the press, %.1f ms after the view was made",
@@ -1218,7 +1357,12 @@ ClientSim *web3dOverlaySim(void) {
 bool web3dShowing(void) {
   if (s_mode == MODE_UNREAD) readSetting();
   if (s_mode == MODE_SHOT) return false;
-  return s_want || scene3dPrepRunning(&s_prep);
+  return viewWanted() || scene3dPrepRunning(&s_prep);
+}
+
+bool web3dPictureCovers(float wx, float wy) {
+  float px, py;
+  return web3dPictureUp() && toPicture(wx, wy, &px, &py);
 }
 
 bool web3dPictureUp(void) {
@@ -1227,10 +1371,12 @@ bool web3dPictureUp(void) {
 
 void web3dFrame(void) {
   if (s_mode == MODE_UNREAD) readSetting();
+#if defined(WINBOLO_WEB_GPU_TESTS)
   if (s_mode == MODE_SHOT) {
     shotFrame();
     return;
   }
+#endif
   if (!s_watching) {
     SDL_AddEventWatch(switchWatch, NULL);
     s_watching = true;
@@ -1264,7 +1410,10 @@ void web3dFrame(void) {
   /* A press of the switch acts in a game only. */
   if (s_switchPressed) {
     s_switchPressed = false;
-    if (s_inGame || s_inGameLast) {
+    if (s_refused && (s_inGame || s_inGameLast)) {
+      /* Refused by this game's server: the switch stays as it is. */
+      tell(cs, STR_VIEW3D_WEB_SERVER_REFUSES);
+    } else if (s_inGame || s_inGameLast) {
       if (s_want) switchOff();
       else switchOn(cs);
     }
@@ -1275,14 +1424,11 @@ void web3dFrame(void) {
     const char *why = NULL;
     webGpuPageDeviceFailed(&why);
     bool wanted = s_want;
-    SDL_snprintf(s_why, sizeof s_why,
-                 "The 3D view stopped: the graphics device was lost (%s). Press the "
-                 "3D view key to try again.",
-                 why);
+    sayWhy(s_why, sizeof s_why, STR_VIEW3D_WEB_DEVICE_LOST, why);
     s_want = false;
     teardown();
     s_lost = true;
-    if (wanted || s_showing) tell(cs, s_why);
+    if (wanted || s_showing) tellText(cs, s_why);
     else say("%s", s_why);
   }
   /* Out of the game (the menu, the lobby) the picture goes, and comes

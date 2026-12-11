@@ -51,6 +51,17 @@ typedef struct {
  * start. Returns FALSE if the window cannot be created. */
 bool gameFrontWasmSetup(keyItems *keys);
 
+/* The page's preferences document, in memory for the page (prefs.c). */
+#define WASM_PREFS_PATH "/WinBolo.json"
+
+/* The 3D view's keys after a preferences document's [KEYS] (kSection, a
+   cJSON object, or NULL where the document has none) is applied to keys:
+   a default the document does not name that another of the player's keys
+   already has is left unbound, and not written back while it stays so, as
+   on the desktop (gamefront.c, key_claims.h). */
+struct cJSON;
+void gameFrontWasmView3dKeysGiveWay(keyItems *keys, const struct cJSON *kSection);
+
 /* Make the menu's shared background game on a newly picked map and set it as
  * the shared one (bgGameGetShared). Leaves none and logs when it cannot be
  * made. main_wasm.c calls it, when there is none, each time the menu or the

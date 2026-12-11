@@ -4250,6 +4250,18 @@
 #define STR_VIEW3D_PREP_MODELS                   4325
 #define STR_VIEW3D_PREP_IMAGES                   4326
 #define STR_VIEW3D_PREP_GROUND                   4327
+/* The web client's 3D view on the game's message line: the heading its
+ * lines go under, the line when the game's server keeps the view from its
+ * players, the lines when the view cannot be had ({string1} the reason the
+ * browser or the graphics device gave), and the line when the graphics
+ * device is lost while the view is drawn ({string1} its reason). */
+#define STR_VIEW3D_WEB_HEADING                   4556
+#define STR_VIEW3D_WEB_SERVER_REFUSES            4557
+#define STR_VIEW3D_WEB_UNAVAILABLE               4558
+#define STR_VIEW3D_WEB_NOT_MADE                  4559
+#define STR_VIEW3D_WEB_NO_SHADERS                4560
+#define STR_VIEW3D_WEB_NO_PIPELINES              4561
+#define STR_VIEW3D_WEB_DEVICE_LOST               4562
 /* The 3D Renderer tab's Quality: the Custom choice, the Quality
  * details group with each value's name, tooltip and levels, the notes beside
  * them, the tank motion setting, and the benchmark's Custom quality: its
