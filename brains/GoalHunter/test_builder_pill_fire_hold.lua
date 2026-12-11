@@ -409,6 +409,42 @@ do
   check("a shell down x = 116 misses: send", r2 and not r2.hit, desc(r2))
 end
 
+-- ── 3b. out at the send (C.BUILDER_CERTAIN_DEATH_OUT_AT_SEND) ───────────
+-- The engine puts him down on the send tick. A tank's shell is tested
+-- against where he was r = 1 .. 13 ticks before its blast, so a blast on his
+-- errand tick 1 (r = 1) tests his start place on tick 0. The old model had
+-- him in the tank on tick 0 and missed it (hvm1211 g06 bot3 t4455). With
+-- ping lag his clock starts `lag` ticks late: the same case is a blast on
+-- tick lag + 1.
+print("3b. out at the send")
+do
+  LOG = {}
+  local st = tstate()
+  local tx, ty = 110 * 256 + 128, 132 * 256 + 128
+  local w = tworld({ 99, 120 })             -- the pill is out of range
+  local OUT = C.BUILDER_CERTAIN_DEATH_OUT_AT_SEND
+  -- Player 3's shell flies east at our tank along y = ty. From x0 it ends on
+  -- our hull (inside 112) on tick k: tx - 108 = x0 + 32 k. He walks west to
+  -- (108,132) from 16 west of the tank, about 92 from the blast.
+  local function run(out, k, ping)
+    C.BUILDER_CERTAIN_DEATH_OUT_AT_SEND = out
+    local inf = tinfo(tx, ty, { { tx - 108 - 32 * k, ty, 64, 3, 40 } }, ping)
+    local r = predict(st, w, inf, 108, 132, "road")
+    C.BUILDER_CERTAIN_DEATH_OUT_AT_SEND = OUT
+    return r
+  end
+  check("knob default on", OUT == true, OUT)
+  local r = run(true, 1, 0)
+  check("blast on tick 1, knob on: hit", r and r.hit and r.hit.f == nil, desc(r))
+  r = run(false, 1, 0)
+  check("blast on tick 1, knob off: send (the old bug)", r and not r.hit, desc(r))
+  -- ping 250: lag 13, so his tick 0 is errand tick 13 and r = 1 is tick 14.
+  r = run(true, 14, 250)
+  check("ping 250, blast on tick 14, knob on: hit", r and r.hit and r.hit.f == nil, desc(r))
+  r = run(false, 14, 250)
+  check("ping 250, blast on tick 14, knob off: send", r and not r.hit, desc(r))
+end
+
 -- ── 4. tank out of range: no shot ────────────────────────────────────────
 print("4. tank out of the pill's range")
 do

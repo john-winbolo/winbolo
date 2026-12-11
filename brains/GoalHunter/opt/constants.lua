@@ -9320,8 +9320,11 @@ M.BUILDER_CERTAIN_DEATH_ENGINE_WALK = true
 -- against where he was r = 1 .. REWIND_MAX ticks before the blast, and it
 -- had him in the tank on errand tick 0, so a blast on tick 1 was never
 -- tested on him. The engine puts him down on the send tick.
--- true => danger.lgm_certain_death has him at his start place
--- (danger.lgm_start_pos) on errand tick 0. Ticks before 0: in the tank.
+-- true => danger.lgm_certain_death and danger.pill_shot_predict (the
+-- BUILDER_HOLD_UNDER_PILL_FIRE check, also under ping lag) have him at his
+-- start place (danger.lgm_start_pos) on errand tick 0. Ticks before 0: in
+-- the tank. The world sim (brain_worldsim.c) already has him out on the
+-- dispatch tick; danger.lgm_shell_gate never asks tick 0.
 -- false => in the tank on errand tick 0 (the old check).
 -- PRESETS.mast and PRESETS.keel = false.
 M.BUILDER_CERTAIN_DEATH_OUT_AT_SEND = true
