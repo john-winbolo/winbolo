@@ -606,7 +606,7 @@ function M.place_drive_up(state, world, info, px, py, can_reach)
   return M.dispatch_trigger(state, world, px, py) == "coverage"
 end
 
--- C.PLACE_UNREACH_DRIVE_UP: true when the tank is closer (Manhattan) to the
+-- C.PLACE_UNREACH_DRIVE_UP: true when the tank is closer (U.rdist) to the
 -- drop spot than it has been since this spot was first refused. decide()
 -- then restarts the PLACE_REFUSE_GIVEUP_TICKS count, so the "refused"
 -- give-up fires only after that many ticks with no progress: a tank that
@@ -1862,7 +1862,9 @@ function M.set_mode(state, world, info, goal)
     -- decide()'s place_pill checks (lgm_can_reach etc.) still apply.
     -- The long send limit is a builder walk: measured with U.leash_dist
     -- (straight line under BUILDER_LEASH_EUCLID). pdist (Manhattan) stays for
-    -- the "on the spot" (<= 1) and PLACE_EMERGENCY_MAX_DIST tests.
+    -- the "on the spot" (<= 1) test. The PLACE_EMERGENCY_MAX_DIST test is a
+    -- builder walk too: U.rdist (straight line under C.RANGE_EUCLID, the old
+    -- Manhattan pdist with it off; 2026-12-11).
     local ldist = U.leash_dist(tmx, tmy, goal.mx, goal.my)
     local deep_send = goal._focus_spike and trigger == nil and pdist > 1
                       and ldist <= C.PLACE_DISPATCH_MAX_DIST
@@ -1893,7 +1895,7 @@ function M.set_mode(state, world, info, goal)
        and (threat.coverage_at(tmx, tmy) or 0) <= 0 then
       trig_send = false
     end
-    local close_enough = (goal._place_forced and pdist <= C.PLACE_EMERGENCY_MAX_DIST)
+    local close_enough = (goal._place_forced and U.rdist(tmx, tmy, goal.mx, goal.my) <= C.PLACE_EMERGENCY_MAX_DIST)
                          or trig_send
                          or pdist <= 1
                          or deep_send
@@ -2146,7 +2148,7 @@ local function nearest_forest_near(cx, cy, radius)
       local fx, fy = cx + dx, cy + dy
       if U.in_map(fx, fy) and U.ttype(fx, fy) == C.T_FOREST
          and U.stay_in(fx, fy) then   -- STAY_AREA: no tree outside (off = always true)
-        local d = U.mdist(cx, cy, fx, fy)
+        local d = U.rdist(cx, cy, fx, fy)
         if d < best_d then
           best_d = d; best_x = fx; best_y = fy
         end
@@ -2166,7 +2168,7 @@ local function nearby_forests(cx, cy, radius, max_n)
       local fx, fy = cx + dx, cy + dy
       if U.in_map(fx, fy) and U.ttype(fx, fy) == C.T_FOREST
          and U.stay_in(fx, fy) then   -- STAY_AREA: no tree outside (off = always true)
-        out[#out + 1] = { mx = fx, my = fy, d = U.mdist(cx, cy, fx, fy) }
+        out[#out + 1] = { mx = fx, my = fy, d = U.rdist(cx, cy, fx, fy) }
       end
     end
   end
@@ -2364,7 +2366,7 @@ local function nearest_onpath_forest(state, info, radius)
   local function check(ox, oy)
     local x, y, _ = nearest_forest_near(ox, oy, radius)
     if x then
-      local dtank = U.mdist(cx, cy, x, y)
+      local dtank = U.rdist(cx, cy, x, y)
       if dtank < best_d then
         best_d = dtank; best_x = x; best_y = y
       end
@@ -2403,7 +2405,7 @@ function M.road_tree_reserve(state, world, info)
     local worst  = 0
     for _, p in pairs(world.pills) do
       if p.owner == "friendly" and (p.health or maxhp) < maxhp
-         and U.mdist(tmx, tmy, p.mx, p.my) <= radius then
+         and U.rdist(tmx, tmy, p.mx, p.my) <= radius then
         local d = maxhp - (p.health or 0)
         if d > worst then worst = d end
       end
@@ -3036,7 +3038,7 @@ M._decide_inner = function(state, world, info, now)
     local angry_pill_close = false
     local pill_threats = state.perc and state.perc.pill_threats or {}
     for _, pt in ipairs(pill_threats) do
-      if pt.anger > 0.3 and U.mdist(bx, by, pt.pill.mx, pt.pill.my) <= 4 then
+      if pt.anger > 0.3 and U.rdist(bx, by, pt.pill.mx, pt.pill.my) <= 4 then
         angry_pill_close = true
         break
       end
@@ -3113,7 +3115,7 @@ M._decide_inner = function(state, world, info, now)
       local friendly_nearby = false
       for _, p in pairs(world.pills) do
         if p.owner == "friendly" and p.health > 0 then
-          if U.mdist(tmx, tmy, p.mx, p.my) <= C.TRAIL_DROP_NO_PILL_RADIUS then
+          if U.rdist(tmx, tmy, p.mx, p.my) <= C.TRAIL_DROP_NO_PILL_RADIUS then
             friendly_nearby = true
             break
           end
@@ -3238,7 +3240,7 @@ M._decide_inner = function(state, world, info, now)
     if drive_up then
       local dmx = bit.rshift(info.tankx, 8)
       local dmy = bit.rshift(info.tanky, 8)
-      local dpd = U.mdist(dmx, dmy, px, py)
+      local dpd = U.rdist(dmx, dmy, px, py)
       if M.place_drive_progress(b, gkey, dpd) then
         b.place_gate_fails = 0
       end
@@ -3391,7 +3393,7 @@ M._decide_inner = function(state, world, info, now)
         if sp_mx and pt.pill.mx == sp_mx and pt.pill.my == sp_my then
           goto next_pill_threat
         end
-        if pt.anger > 0.3 and U.mdist(wx, wy, pt.pill.mx, pt.pill.my) <= C.PILL_RANGE_MAP then
+        if pt.anger > 0.3 and U.rdist(wx, wy, pt.pill.mx, pt.pill.my) <= C.PILL_RANGE_MAP then
           angry_pill_close = true
           break
         end

@@ -184,13 +184,14 @@ local function own_pills(world, buf)
   return buf
 end
 
--- Nearest own pill distance, Manhattan (U.mdist: the strategic scorer's
--- spacing term, goals.lua nearest_friendly_pill_dist). math.huge = none.
+-- Nearest own pill distance, U.rdist (the strategic scorer's spacing
+-- term, goals.lua nearest_friendly_pill_dist; Manhattan with
+-- C.RANGE_EUCLID off). math.huge = none.
 local function own_pill_dist(cx, cy, own)
   local best = math.huge
   for i = 1, #own do
     local p = own[i]
-    local d = math.abs(cx - p.mx) + math.abs(cy - p.my)
+    local d = U.rdist(cx, cy, p.mx, p.my)
     if d < best then best = d end
   end
   return best

@@ -200,7 +200,7 @@ function M.find_dry_land(cur_mx, cur_my, state, now)
                and ct ~= C.T_BUILDING and ct ~= C.T_HALFBUILD then
               local bk = cy * C.MAP_W + cx
               if not (blocked and blocked[bk] and now and now < blocked[bk]) then
-                local d = U.mdist(cur_mx, cur_my, cx, cy)
+                local d = U.rdist(cur_mx, cur_my, cx, cy)
                 if d < any_d then
                   any_d = d; any_x = cx; any_y = cy
                 end

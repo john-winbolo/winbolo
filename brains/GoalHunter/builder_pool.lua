@@ -546,7 +546,7 @@ function M.farm_block_fwd(state, world, info, now, row, ctx)
             fx, fy, p, w, w0)
         elseif p > p0 + BLK_EPS then
           local alt = { type = "farm", id = -(fy * 256 + fx), mx = fx, my = fy,
-                        dist = U.mdist(tmx, tmy, fx, fy), leash = leash,
+                        dist = U.rdist(tmx, tmy, fx, fy), leash = leash,
                         out_of_leash = (math.abs(fx - tmx) > leash
                                         or math.abs(fy - tmy) > leash) or nil,
                         wedge = row.wedge, trees_need = row.trees_need,
@@ -1731,7 +1731,7 @@ function M.discover(state, world, info)
       for dx = -leash, leash do
         local fx, fy = tmx + dx, tmy + dy
         if U.in_map(fx, fy) and U.ttype(fx, fy) == C.T_FOREST then
-          local d = U.mdist(tmx, tmy, fx, fy)
+          local d = U.rdist(tmx, tmy, fx, fy)
           local w = 1
           if nw > 1 then
             local ax = dx < 0 and -dx or dx
@@ -3013,7 +3013,7 @@ function M.update(state, world, info, now)
   if force and not force_seen then
     local row = {
       type = "topup", id = force.tid, mx = force.mx, my = force.my,
-      dist = U.mdist(bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8),
+      dist = U.rdist(bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8),
                      force.mx, force.my),
       hp = force.hp, missing = force.missing, own = "friendly",
     }
@@ -3030,7 +3030,7 @@ function M.update(state, world, info, now)
     local row = {
       type = (quick.hp <= 0) and "rebuild" or "topup",
       id = quick.id or -1, mx = quick.mx, my = quick.my,
-      dist = U.mdist(bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8),
+      dist = U.rdist(bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8),
                      quick.mx, quick.my),
       hp = quick.hp, missing = maxhp - quick.hp, own = "friendly",
       trees_need = quick.trees_need, quick = true,
@@ -3056,7 +3056,7 @@ function M.update(state, world, info, now)
       local row = {
         type = (hp <= 0) and "rebuild" or "topup",
         id = lst[1].id or -1, mx = seed.mx, my = seed.my,
-        dist = U.mdist(bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8),
+        dist = U.rdist(bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8),
                        seed.mx, seed.my),
         hp = hp, missing = maxhp - hp, own = sp.owner,
         trees_need = (hp <= 0) and (C.BUILDER_POOL_TREES_REBUILD or 4)

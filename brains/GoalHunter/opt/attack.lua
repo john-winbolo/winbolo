@@ -1403,7 +1403,7 @@ function M.gpb_hold(state, new_goal, cur_mx, cur_my)
   local k = new_goal.kind
   if k == "flee_to_base" or k == "rescue_lgm" then return false end
   if (k == "attack_tank" or k == "kill_lgm")
-     and U.mdist(cur_mx, cur_my, new_goal.mx or 0, new_goal.my or 0)
+     and U.rdist(cur_mx, cur_my, new_goal.mx or 0, new_goal.my or 0)
          <= (C.ATTACK_BASE_PREEMPT_SHOOT_TILES or 8) then
     return false
   end
@@ -2599,7 +2599,7 @@ local function score_standoff(world, cx, cy, pill, info, orbit_radius)
     if (pm.mx ~= pill.mx or pm.my ~= pill.my)
        and (pm.owner == "hostile" or pm.owner == "neutral")
        and pm.health > 0 then
-      local d = U.mdist(cx, cy, pm.mx, pm.my)
+      local d = U.rdist(cx, cy, pm.mx, pm.my)
       if d <= C.PILL_RANGE_MAP then
         local proximity = 1.0 - d / (C.PILL_RANGE_MAP + 1)
         -- PILL_DANGER_MULT scales this as it scales the pill grid.
@@ -2641,7 +2641,7 @@ local function score_standoff(world, cx, cy, pill, info, orbit_radius)
       local ax = U.mclamp(math.floor(tmx + (cx - tmx) * t + 0.5))
       local ay = U.mclamp(math.floor(tmy + (cy - tmy) * t + 0.5))
       if SLOW_IN_RANGE[U.ttype(ax, ay)]
-         and U.mdist(ax, ay, pill.mx, pill.my) <= C.PILL_RANGE_MAP then
+         and U.rdist(ax, ay, pill.mx, pill.my) <= C.PILL_RANGE_MAP then
         approach_exposure = approach_exposure + C.APPROACH_SLOW_IN_RANGE_PEN
       end
     end
@@ -2721,9 +2721,9 @@ local function score_standoff(world, cx, cy, pill, info, orbit_radius)
   local fpill_behind_pen = 0
   for _, fp in pairs(world.pills) do
     if fp.owner == "friendly" and fp.health > 0 then
-      local d_fp_target = U.mdist(fp.mx, fp.my, pill.mx, pill.my)
-      local d_fp_us = U.mdist(fp.mx, fp.my, cx, cy)
-      local d_total = U.mdist(cx, cy, pill.mx, pill.my)
+      local d_fp_target = U.rdist(fp.mx, fp.my, pill.mx, pill.my)
+      local d_fp_us = U.rdist(fp.mx, fp.my, cx, cy)
+      local d_total = U.rdist(cx, cy, pill.mx, pill.my)
       if d_fp_target < (d_total - 1) and d_fp_us < d_total and d_fp_target >= 1 then
         -- Between us and the target, at least 1 tile inside our standoff
         -- radius (not flush against us) — real shield position.
@@ -2795,7 +2795,7 @@ function M.pick_standoff(world, info, pill, state, standoff_override, orbit_radi
          and not ST.skip(state, "pick_standoff", cx, cy, pill, nil) then
         seen[ck] = true
         -- Always track closest as fallback
-        local d = U.mdist(tmx, tmy, cx, cy)
+        local d = U.rdist(tmx, tmy, cx, cy)
         if d < fallback_dist then
           fallback_dist = d; fallback_mx = cx; fallback_my = cy
         end
@@ -3005,7 +3005,7 @@ local function pick_wall_shield(world, info, pill, state)
       if (pm.mx ~= pmx or pm.my ~= pmy)
          and (pm.owner == "hostile" or pm.owner == "neutral")
          and pm.health > 0 then
-        local d = U.mdist(smx, smy, pm.mx, pm.my)
+        local d = U.rdist(smx, smy, pm.mx, pm.my)
         if d <= C.PILL_RANGE_MAP then
           crossfire = crossfire + 1
         end
@@ -5471,7 +5471,7 @@ function M.evaluate_tank_standoff_ring8(et, tmx, tmy, info, world, state)
     -- to the winning standoff already captures the real travel cost — the
     -- standoff score should just pick the better LOCAL position, not
     -- double-count travel via the full Dijkstra cost.
-    local score_approach = U.mdist(tmx, tmy, mx, my) * 2
+    local score_approach = U.rdist(tmx, tmy, mx, my) * 2
     local score = score_danger + score_crossfire + terrain_penalty + score_approach
 
     scan_spots[#scan_spots + 1] = {
@@ -6191,7 +6191,7 @@ local function blitz_pick_from_scan(spots, state, tmx, tmy, wallset, pmx, pmy, w
   for _, e in ipairs(elig) do
     local sc = (e.s.total_score or 1e9) + (e.hd or 0)
     if sc >= lo and sc < hi then
-      local d = (tmx and tmy) and U.mdist(tmx, tmy, e.s.mx, e.s.my) or 0
+      local d = (tmx and tmy) and U.rdist(tmx, tmy, e.s.mx, e.s.my) or 0
       if not best_d or d < best_d then best_d = d; chosen = e end
     end
   end
@@ -7859,7 +7859,7 @@ local function update_attack_substate_body(goal, state, world, info)
          -- Blitz-only: a 1-HP rush is a solo attack unless the blitz already
          -- went GO, so it is not taken (BLITZ_ONLY_ABORT would drop it).
          and not (squad.blitz_only(state) and not goal._blitz_committed)
-         and U.mdist(bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8), pmx, pmy) <= (C.HARDLINE_ENGAGE_RANGE or 10) then
+         and U.rdist(bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8), pmx, pmy) <= (C.HARDLINE_ENGAGE_RANGE or 10) then
         goal._kill_rush = true
         goal.substate   = "kill_hardline"
         return
@@ -8941,7 +8941,7 @@ local function update_attack_substate_body(goal, state, world, info)
           or _khr_sub == "in_range_aim_pre" or _khr_sub == "in_range_aim"
           or _khr_sub == "in_range_aim_finetune") then
     local panger = pill.anger or 0
-    local dist = U.mdist(bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8), pmx, pmy)
+    local dist = U.rdist(bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8), pmx, pmy)
     local why = nil
     if info.armour < (C.ATTACK_RUSH_MIN_ARMOUR or 5) then why = "armour"
     elseif panger > (C.ATTACK_RUSH_MAX_ANGER or 0.34) then why = "anger"
@@ -10689,7 +10689,7 @@ local function update_attack_substate_body(goal, state, world, info)
       if pill and (pill.health or 0) == 1 and not goal._charge_now_careful
          and info.armour >= (C.ATTACK_RUSH_MIN_ARMOUR or 5)
          and anger <= (C.ATTACK_RUSH_MAX_ANGER or 0.34)
-         and U.mdist(bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8), pmx, pmy) <= (C.HARDLINE_ENGAGE_RANGE or 10) then
+         and U.rdist(bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8), pmx, pmy) <= (C.HARDLINE_ENGAGE_RANGE or 10) then
         goal.substate    = "kill_hardline"
         goal._kill_rush  = true
         goal._aim_locked = nil
@@ -13152,7 +13152,7 @@ return M
 
   if goal.substate == "engage" then
     if not goal.standoff_mx then return end
-    local sdist   = U.mdist(tmx, tmy, goal.standoff_mx, goal.standoff_my)
+    local sdist   = U.rdist(tmx, tmy, goal.standoff_mx, goal.standoff_my)
     local tank_tt = U.ttype(tmx, tmy)
     local hazard  = (tank_tt == C.T_RIVER or tank_tt == C.T_DEEPSEA
                      or tank_tt == C.T_BUILDING or tank_tt == C.T_HALFBUILD)

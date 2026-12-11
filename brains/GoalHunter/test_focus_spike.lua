@@ -18,6 +18,9 @@ package.path = "./?.lua;" .. package.path
 
 local C      = require("constants")
 local U      = require("util")
+-- The geometry below was written for Manhattan ranges: pin C.RANGE_EUCLID
+-- off. Section 3b runs a few cases with the knob on.
+C.RANGE_EUCLID = false
 local cpf    = require("cpathfinder")
 local threat = require("threat")
 local PP     = require("pill_portfolio")
@@ -124,6 +127,21 @@ do
         string.format("(%s,%s)+%s", a3.gmx, a3.gmy, a3.gn))
 end
 
+-- ── 1b. focus_spike_ctx with C.RANGE_EUCLID on ───────────────────────────
+-- (200,200)-(214,204) is Manhattan 18 (> 2 x 8 = 16) but straight line
+-- 14.56, so every base now has 2 near it; the tie goes to the lower tile id.
+do
+  C.RANGE_EUCLID = true
+  local W3 = { pills = {}, bases = {
+    [1] = base(10, 10, "hostile"), [2] = base(200, 200, "hostile"),
+    [3] = base(205, 200, "hostile"), [4] = base(214, 204, "hostile") } }
+  local a3 = G.focus_spike_ctx(W3)
+  check("RANGE_EUCLID on: group centre (200,200)+2 (tie, lower id)",
+        a3.gmx == 200 and a3.gmy == 200 and a3.gn == 2,
+        string.format("(%s,%s)+%s", a3.gmx, a3.gmy, a3.gn))
+  C.RANGE_EUCLID = false
+end
+
 -- ── 2. score_place_tile: term deltas, knob on vs off ─────────────────────
 print("goals.score_place_tile")
 local function score(world, on, mx, my, tmx, tmy)
@@ -198,6 +216,18 @@ check("on: goal says focused spike", r_on and r_on.goal._focus_spike == true
 check("on: _spot_sc7 uses 0.1",
       r_on and near(r_on.goal._spot_sc7,
         -U.mdist(60, 104, r_on.goal.mx, r_on.goal.my) * C.FOCUS_SPIKE_PLACE_TANK_DIST_WEIGHT))
+do
+  -- C.RANGE_EUCLID on: sc7 is the straight-line tank distance.
+  C.RANGE_EUCLID = true
+  local r_off_e = run_eval(false, WA)
+  local r_on_e  = run_eval(true, WA)
+  check("RANGE_EUCLID on, off: _spot_sc7 = straight line x 0.5",
+        r_off_e and near(r_off_e.goal._spot_sc7, -U.edist(60, 104, r_off_e.goal.mx, r_off_e.goal.my) * 0.5))
+  check("RANGE_EUCLID on, on: _spot_sc7 = straight line x FOCUS weight",
+        r_on_e and near(r_on_e.goal._spot_sc7,
+          -U.edist(60, 104, r_on_e.goal.mx, r_on_e.goal.my) * C.FOCUS_SPIKE_PLACE_TANK_DIST_WEIGHT))
+  C.RANGE_EUCLID = false
+end
 do
   -- Knob on but no aggro room (targets all back): no extra tiles at all.
   PP.set_targets(1, 0, 0, 0, "test")

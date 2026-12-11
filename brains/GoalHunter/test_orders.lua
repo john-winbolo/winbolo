@@ -7225,7 +7225,11 @@ do
   --   to_base   = (40+40)*4 = 320
   --   from_base = (30+20)*4 = 200
   --   detour    = 320 + 200 - 280 = 240, fill 30: total = 550
+  -- These numbers are Manhattan: C.RANGE_EUCLID off for this section; the
+  -- knob-on numbers are checked at its end.
   print("orders.lua -- bot order bids: the bid counts a refuel stop and a fight")
+  local sv_range_euclid = C.RANGE_EUCLID
+  C.RANGE_EUCLID = false
   local spec = { kind = "goto_tile", tkind = "here", mx = 20, my = 70, needs_shells = true }
   local function bid(extra, goal, sp)
     local st, w, inf = ST(), W(), I(extra)
@@ -7397,6 +7401,26 @@ do
         ra.st.orders.held ~= nil and rb.st.orders.held == nil,
         tostring(rb.st.orders.held and rb.st.orders.held.oid))
   C.ORDER_BID_STOP_AWARE = true
+  -- C.RANGE_EUCLID on: the fallback is straight line x 4.
+  --   path      = sqrt(10^2 + 60^2) x 4 = 243.3
+  --   to_base   = sqrt(40^2 + 40^2) x 4 = 226.3
+  --   from_base = sqrt(30^2 + 20^2) x 4 = 144.2
+  --   detour    = 226.3 + 144.2 - 243.3 = 127.2, fill 30
+  C.RANGE_EUCLID = true
+  do
+    local function near(a, b) return a and math.abs(a - b) < 0.05 end
+    local c3, t3 = bid()
+    check("RANGE_EUCLID on, full tank: the bid is the straight-line path (243.3)",
+          near(c3, 243.31) and t3.detour == 0, ORD.bid_terms_str(t3))
+    c3, t3 = bid({ shells = 5 })
+    if t3.est == "mdist" then
+      check("RANGE_EUCLID on, low shells: 243.3 + detour 127.2 + fill 30 = 400.5",
+            near(t3.to_base, 226.27) and near(t3.from_base, 144.22)
+            and near(t3.detour, 127.18) and t3.fill == 30 and near(c3, 400.49),
+            ORD.bid_terms_str(t3))
+    end
+  end
+  C.RANGE_EUCLID = sv_range_euclid
 
   -- ── 3a. SHOOTING A PILL IS BUSY ────────────────────────────────────────
   print("orders.lua -- bot order bids: a bot shooting a pill is busy")
@@ -8030,9 +8054,19 @@ do
     local st = BOT(1, 32, 32)
     local al = { st }
     local xo = own_job(st, 100, 35, 35)
+    -- (32,32) -> (30,40): Manhattan 10 x 4 = 40 with C.RANGE_EUCLID off,
+    -- straight line sqrt(68) x 4 = 32.98 with it on.
+    local sv_re = C.RANGE_EUCLID
+    C.RANGE_EUCLID = false
     local c0, t0 = ORD.handoff_bid(st.st, st.w, st.inf,
                                    { kind = "goto_tile", tkind = "here", mx = 30, my = 40 })
     check("penalty 0: the handoff bid is the plain bid", c0 == 40 and t0.hand == 0, tostring(c0))
+    C.RANGE_EUCLID = true
+    c0, t0 = ORD.handoff_bid(st.st, st.w, st.inf,
+                             { kind = "goto_tile", tkind = "here", mx = 30, my = 40 })
+    check("RANGE_EUCLID on, penalty 0: the handoff bid is the straight-line plain bid",
+          math.abs(c0 - 4 * math.sqrt(68)) < 1e-6 and t0.hand == 0, tostring(c0))
+    C.RANGE_EUCLID = sv_re
   end
   C.ORDER_HANDOFF_PENALTY = 15
 

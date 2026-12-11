@@ -294,7 +294,7 @@ function M.update(state, world, info)
       enemy_tank_count = enemy_tank_count + 1
       local omx = bit.rshift(ob.x, 8)
       local omy = bit.rshift(ob.y, 8)
-      local d = U.mdist(tmx, tmy, omx, omy)
+      local d = U.rdist(tmx, tmy, omx, omy)
 
       -- Match to closest previous-frame tank, then compute velocity by
       -- averaging position delta over the last N ticks of history. Raw
@@ -486,7 +486,7 @@ function M.update(state, world, info)
         track[id] = nil
       else
         ghost_tanks[#ghost_tanks + 1] = {
-          mx = gmx, my = gmy, dist = U.mdist(tmx, tmy, gmx, gmy),
+          mx = gmx, my = gmy, dist = U.rdist(tmx, tmy, gmx, gmy),
           obj = nil, id = id, speed = tr.speed or 0,
           wx = gwx, wy = gwy, vx = tr.vx or 0, vy = tr.vy or 0,
           svx = tr.vx or 0, svy = tr.vy or 0,
@@ -715,7 +715,7 @@ function M.update(state, world, info)
           idnum = ob.idnum,
           seen_since = seen_since,
           near_tank_idnum = near_tank_idnum,
-          dist = U.mdist(tmx, tmy, lmx, lmy),
+          dist = U.rdist(tmx, tmy, lmx, lmy),
         }
         -- Lead-predict for kill_lgm targeting.  EMA-smoothed velocity +
         -- convergence loop (D ↔ flight_ticks) produces the aim point and
@@ -1345,7 +1345,7 @@ function M.update(state, world, info)
     for dx = -radius, radius do
       local fx, fy = tmx + dx, tmy + dy
       if U.in_map(fx, fy) and U.ttype(fx, fy) == C.T_FOREST then
-        local d = U.mdist(tmx, tmy, fx, fy)
+        local d = U.rdist(tmx, tmy, fx, fy)
         if d < best_forest_d then
           best_forest_d = d
           best_forest_x = fx

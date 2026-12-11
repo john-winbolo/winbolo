@@ -220,6 +220,10 @@ end
 -- (40 -> -80) only for tiles in Euclidean fire with Manhattan >= 8. Every
 -- other term is the same, so the score delta is the sc9 delta.
 print("5. sc9 Euclidean fire test")
+-- The cases below use Manhattan pill distances (the sweet / far classes):
+-- C.RANGE_EUCLID off. Section 5b runs the knob on.
+local _range_euclid = C.RANGE_EUCLID
+C.RANGE_EUCLID = false
 do
   local w = case_world()
   local function score(x, y, on)
@@ -250,6 +254,37 @@ do
   check("carried hostile pill (in_tank) at Euclid 7.07: not in fire, delta 0",
         off and on and math.abs(on - off) < 1e-6,
         off and on and (on - off) or tostring(off) .. "/" .. tostring(on))
+end
+C.RANGE_EUCLID = _range_euclid
+
+-- ── 5b. sc9 with C.RANGE_EUCLID on ───────────────────────────────────────
+-- The pill distance is straight line now. With PLACE_SC9_EUCLID_FIRE off,
+-- danger is dist <= DANGER_RANGE (7), so 7.07 and 7.81 are not danger and
+-- not in the sweet band (8..11): they get the far bonus. Knob on: in fire.
+print("5b. sc9 with C.RANGE_EUCLID on")
+do
+  C.RANGE_EUCLID = true
+  local w = case_world()
+  local function score(x, y, on)
+    C.PLACE_SC9_EUCLID_FIRE = on
+    local s = ev(new_state(), w, { mx = x, my = y, sc7 = -1 })
+    C.PLACE_SC9_EUCLID_FIRE = true
+    return s
+  end
+  local far_to_danger = -(C.STRATEGIC_PLACE_ENEMY_PILL_DANGER_PEN + C.STRATEGIC_PLACE_ENEMY_PILL_FAR_BONUS)
+  local cases = {
+    { 150, 133, far_to_danger, "on: (+5,+5) 7.07: far -> danger" },
+    { 150, 132, 0,             "on: (+5,+4) 6.40: danger both ways" },
+    { 150, 134, far_to_danger, "on: (+5,+6) 7.81: far -> danger" },
+    { 150, 135, 0,             "on: (+5,+7) 8.60: out of fire, sweet both ways" },
+  }
+  for _, c in ipairs(cases) do
+    local off, on = score(c[1], c[2], false), score(c[1], c[2], true)
+    check(c[4] .. string.format(" delta %d", c[3]),
+          off and on and math.abs((on - off) - c[3]) < 1e-6,
+          off and on and (on - off) or tostring(off) .. "/" .. tostring(on))
+  end
+  C.RANGE_EUCLID = _range_euclid
 end
 
 print(string.format("\n%d passed, %d failed", pass, fail))

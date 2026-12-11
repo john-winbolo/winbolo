@@ -126,12 +126,22 @@ check("  no send@ in the desc", not d:find("send@"), d)
 
 -- g066: the drop square is covered by enemy pill #10.
 COV[132 * 256 + 124] = 1; COV[132 * 256 + 123] = 1; COV[133 * 256 + 122] = 1
+local _range_euclid = C.RANGE_EUCLID
+C.RANGE_EUCLID = false
 d = run()
 check("covered: path ends at the send point (120,135)", last(seen.path) == "120,135", last(seen.path))
-local walk = 4   -- Chebyshev (120,135) -> (124,132)
+local walk = 4   -- C.RANGE_EUCLID off: Chebyshev (120,135) -> (124,132)
 local want = math.max(C.WSIM_DWELL_MIN_TICKS, math.min(C.WSIM_DWELL_MAX_TICKS,
   2 * walk * C.WSIM_DWELL_TICKS_PER_TILE + C.WSIM_DWELL_BUILD_TICKS))
-check("  dwell priced from the send point", seen.dwell == want, seen.dwell .. " want " .. want)
+check("  off: dwell priced from the send point (Chebyshev walk 4)", seen.dwell == want, seen.dwell .. " want " .. want)
+C.RANGE_EUCLID = true
+d = run()
+check("  on: path still ends at the send point (120,135)", last(seen.path) == "120,135", last(seen.path))
+walk = 5         -- C.RANGE_EUCLID on: straight line (4,3) = 5
+want = math.max(C.WSIM_DWELL_MIN_TICKS, math.min(C.WSIM_DWELL_MAX_TICKS,
+  2 * walk * C.WSIM_DWELL_TICKS_PER_TILE + C.WSIM_DWELL_BUILD_TICKS))
+check("  on: dwell priced from the send point (straight walk 5)", seen.dwell == want, seen.dwell .. " want " .. want)
+C.RANGE_EUCLID = _range_euclid
 check("  desc says send@(120,135)", d:find("send@%(120,135%)") ~= nil, d)
 
 -- Tank already within 5: the sim sits on the tank square.

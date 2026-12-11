@@ -358,7 +358,7 @@ function M.explore_guard(state, world, info, g, quiet)
   for _, v in ipairs(keys) do
     local fx, fy = v % 256, math.floor(v / 256) % 256
     if (fx ~= g.mx or fy ~= g.my) and not visited[U.mkey(fx, fy)]
-       and U.mdist(tmx, tmy, fx, fy) >= C.MIN_EXPLORE_DIST and U.stay_in(fx, fy)
+       and U.rdist(tmx, tmy, fx, fy) >= C.MIN_EXPLORE_DIST and U.stay_in(fx, fy)
        and not M.goal_why(state, world, info, { kind = "explore", mx = fx, my = fy }) then
       state._ha_hold_key = nil
       return { kind = "explore", mx = fx, my = fy, wx = U.m2w(fx), wy = U.m2w(fy),

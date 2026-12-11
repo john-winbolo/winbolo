@@ -52,7 +52,7 @@ local function intercept_penalty_ttk(target_mx, target_my, target_hp, enemy_tank
   local ttk = target_hp * C.TTK_TICKS_PER_HIT
   local worst = 0
   for _, et in ipairs(enemy_tanks) do
-    local et_dist = U.mdist(et.mx, et.my, target_mx, target_my)
+    local et_dist = U.rdist(et.mx, et.my, target_mx, target_my)
     if et_dist <= C.INTERCEPT_MAX_RANGE then
       local espeed = math.max(et.speed, 0.5)
       local tti = et_dist / espeed
@@ -203,7 +203,9 @@ local function wsim_evaluate_goal(goal, world, info, attack_pill_idx, spot_mx, s
     local np = __idiv(#path, 2)
     if np > 0 then
       local ex, ey = path[2*np - 1], path[2*np]
-      walk = math.max(math.abs(gmx - ex), math.abs(gmy - ey))
+      -- C.RANGE_EUCLID: the builder walks a straight line; off = Chebyshev.
+      walk = C.RANGE_EUCLID and U.edist(gmx, gmy, ex, ey)
+             or math.max(math.abs(gmx - ex), math.abs(gmy - ey))
     end
     dwell = 2 * walk * C.WSIM_DWELL_TICKS_PER_TILE + C.WSIM_DWELL_BUILD_TICKS
     if dwell < C.WSIM_DWELL_MIN_TICKS then dwell = C.WSIM_DWELL_MIN_TICKS end
@@ -419,8 +421,8 @@ local function count_new_exposure_pills(world, spot_mx, spot_my, tmx, tmy, neutr
                        and (not neutral_needs_hot or (pm.anger or 0) > (C.PPT_ANGER_THRESHOLD or 0.34))
     if (pm.owner == "hostile" or neutral_ok) and (pm.health or 0) > 0
        and not pm.in_tank
-       and U.mdist(spot_mx, spot_my, pm.mx, pm.my) <= fr
-       and U.mdist(tmx, tmy, pm.mx, pm.my) > fr
+       and U.rdist(spot_mx, spot_my, pm.mx, pm.my) <= fr
+       and U.rdist(tmx, tmy, pm.mx, pm.my) > fr
        and PF.wall_hp_between(pm.mx, pm.my, spot_mx, spot_my) == 0 then
       n = n + 1
     end
@@ -634,8 +636,8 @@ end
 -- so the two can never drift apart.
 --
 --   * QUALIFY — a MOVING enemy tank (speed > 0, straight off TankSnapshot)
---     within CONTESTED_BASE_RANGE of the base. Distance is U.mdist
---     (Manhattan), matching the range test this replaced.
+--     within CONTESTED_BASE_RANGE of the base. Distance is U.rdist
+--     (straight line; Manhattan with C.RANGE_EUCLID off).
 --   * HANDLED — skip a tank entirely when an ALLY is already broadcasting an
 --     attack_tank goal against THAT tank id: someone owns that threat, and it
 --     shouldn't also scare us off our refuel. Ally goals arrive on the /info
@@ -682,7 +684,7 @@ local function contested_penalty(state, bmx, bmy, info, now)
   local sum, n, handled = 0, 0, 0
   for _, et in ipairs(ets) do
     if (et.speed or 0) > 0 then
-      local d = U.mdist(et.mx, et.my, bmx, bmy)
+      local d = U.rdist(et.mx, et.my, bmx, bmy)
       if d <= R then
         if ally_handling(et.id) then
           handled = handled + 1
@@ -785,8 +787,11 @@ local function nearest_resupply_base(world, tmx, tmy, in_boat, ammo, state, info
         goto skip
       end
       do
-        -- Manhattan early-exit: mdist is a lower bound on travel cost
-        if best_score ~= math.huge and U.mdist(tmx, tmy, b.mx, b.my) > best_score then
+        -- Early exit on a lower bound of the travel cost. C.RANGE_EUCLID on:
+        -- straight line, a true lower bound (tile cost >= 1, a diagonal step
+        -- costs 1.41). Off: Manhattan, the old test; it is NOT a strict lower
+        -- bound, because a diagonal step costs 1.41, not 2.
+        if best_score ~= math.huge and U.rdist(tmx, tmy, b.mx, b.my) > best_score then
           goto skip
         end
         local travel = smart_cost(KIND_NORMAL, tmx, tmy, b.mx, b.my, in_boat and 1 or 0,
@@ -1083,7 +1088,7 @@ local function refuel_shape(info, state, now)
       for pn, slot in ally_state.iter_active(now, C.SQUAD_ALLY_MAX_AGE or 1750) do
         local si = slot.info
         if pn ~= info.player_number and si and si.mx and si.my
-           and U.mdist(tx, ty, tonumber(si.mx) or tx, tonumber(si.my) or ty)
+           and U.rdist(tx, ty, tonumber(si.mx) or tx, tonumber(si.my) or ty)
                <= (C.REFUEL_SHARE_LOCAL_TILES or 20) then
           local_near = local_near + 1
         end
@@ -1377,7 +1382,7 @@ end
 
 -- CAPTURE_BASE_EXTRA_COST for one capture_base row, and whether it was
 -- waived. Returns extra, dist, free: extra is what the row pays (0 when
--- waived), dist the Manhattan tile distance from the tank to the base and
+-- waived), dist the U.rdist tile distance from the tank to the base and
 -- free the CAPTURE_BASE_EXTRA_FREE_DIST it was held against. dist is nil when
 -- the knob is 0, so there is no term at all (keel). A base within free tiles
 -- pays 0; free 0 means no waiver, the extra applies at every distance.
@@ -1386,7 +1391,7 @@ function M.capture_base_extra(tmx, tmy, bmx, bmy)
   local extra = C.CAPTURE_BASE_EXTRA_COST or 0
   if extra == 0 then return 0, nil, 0 end
   local free = C.CAPTURE_BASE_EXTRA_FREE_DIST or 0
-  local d = U.mdist(tmx, tmy, bmx, bmy)
+  local d = U.rdist(tmx, tmy, bmx, bmy)
   if free > 0 and d <= free then return 0, d, free end
   return extra, d, free
 end
@@ -1792,7 +1797,7 @@ function M.turtle_repick(state, world, coll, cands, price)
 end
 
 -- Is a dead pill near enough to the tank for the imminent-capture floor?
--- Returns ok, d, max: d is the Manhattan tile distance (U.mdist, the same
+-- Returns ok, d, max: d is the tile distance (U.rdist, the same
 -- measure as CAPTURE_ROUTE_MAX_TILES) and max is IMMINENT_CAPTURE_MAX_TILES.
 -- A max of 0, nil or false means no distance limit (the old rule); then ok is
 -- true and d is nil. Used for dead pills only, never for bases.
@@ -1800,7 +1805,7 @@ end
 function M.imminent_pill_in_range(tmx, tmy, pmx, pmy)
   local max = C.IMMINENT_CAPTURE_MAX_TILES
   if not max or max == 0 then return true, nil, nil end
-  local d = U.mdist(tmx, tmy, pmx, pmy)
+  local d = U.rdist(tmx, tmy, pmx, pmy)
   return d <= max, d, max
 end
 
@@ -2024,7 +2029,7 @@ local function compute_repair_dead_cost(state, world, info, pill, tmx, tmy)
   if enemy_tanks then
     local range = C.REPAIR_DEAD_SNIPE_RANGE or 8
     for _, et in ipairs(enemy_tanks) do
-      if U.mdist(et.mx, et.my, pill.mx, pill.my) <= range then snipe_n = snipe_n + 1 end
+      if U.rdist(et.mx, et.my, pill.mx, pill.my) <= range then snipe_n = snipe_n + 1 end
     end
     if snipe_n > 0 then
       local adv    = math.max(0, (state.perc and state.perc.team_advantage) or 0)
@@ -2174,10 +2179,10 @@ local function eval_repair_pill(state, world, info, tmx, tmy, boat, ammo)
       local soft_r = (C.PILL_FIRE_RANGE or 8)
                      + (C.PILL_REPOSITION_ENEMY_TANK_PAD or 5)
       local near_r = C.DEFEND_ENEMY_NEAR_RADIUS or 10
-      local our_d = U.mdist(tmx, tmy, pill.mx, pill.my)
+      local our_d = U.rdist(tmx, tmy, pill.mx, pill.my)
       for _, e in ipairs(enemy_tanks) do
         local ed = U.edist(e.mx, e.my, pill.mx, pill.my)
-        local md = U.mdist(e.mx, e.my, pill.mx, pill.my)
+        local md = U.rdist(e.mx, e.my, pill.mx, pill.my)
         if ed <= soft_r then
           rp_soft, rp_soft_id, rp_soft_d, rp_soft_why = true, e.id, ed, "in_range"
           break
@@ -2250,7 +2255,7 @@ end
 -- PILL_FIRE_RANGE of a friendly base — it shoots us while we sit refueling,
 -- denying the base until it's cleared. Shared by the live pool-6 cost in
 -- step_eval_queue, the attack_pill_adjustments mirror, and the spike_pills
--- map overlay. Recomputed at most once per tick (pills × bases mdist scan).
+-- map overlay. Recomputed at most once per tick (pills × bases rdist scan).
 --
 -- DECISIVENESS: what matters is whether killing THIS pill actually frees a
 -- base. cover = how many spikes sit on the pill's least-contested base;
@@ -2274,7 +2279,7 @@ local function refresh_spike_detection(state, world)
       local cnt = 0
       for _, p in pairs(world.pills) do
         if (p.owner == "hostile" or p.owner == "neutral") and p.health > 0
-           and U.mdist(p.mx, p.my, b.mx, b.my) <= C.PILL_FIRE_RANGE then
+           and U.rdist(p.mx, p.my, b.mx, b.my) <= C.PILL_FIRE_RANGE then
           cnt = cnt + 1
         end
       end
@@ -2292,7 +2297,7 @@ local function refresh_spike_detection(state, world)
         local n, bx, by, blist, mincov = 0, nil, nil, nil, math.huge
         for _, b in pairs(world.bases) do
           if b.owner == "friendly"
-             and U.mdist(p.mx, p.my, b.mx, b.my) <= C.PILL_FIRE_RANGE then
+             and U.rdist(p.mx, p.my, b.mx, b.my) <= C.PILL_FIRE_RANGE then
             n = n + 1
             if not bx then bx, by = b.mx, b.my end
             blist = blist or {}
@@ -2383,7 +2388,7 @@ local function attack_pill_adjustments(pill, pcost, state, world)
     if (pm.mx ~= pill.mx or pm.my ~= pill.my)
        and (pm.owner == "hostile" or pm.owner == "neutral")
        and pm.health > 0 then
-      local d = U.mdist(pill.mx, pill.my, pm.mx, pm.my)
+      local d = U.rdist(pill.mx, pill.my, pm.mx, pm.my)
       if d <= C.PILL_FIRE_RANGE + C.ATTACK_PILL_STANDOFF then
         local max_d = C.PILL_FIRE_RANGE + C.ATTACK_PILL_STANDOFF
         local proximity = 1.0 - d / (max_d + 1)
@@ -2652,7 +2657,7 @@ local function nearest_friendly_base_pos(world, mx, my)
   local bx, by = nil, nil
   for _, b in pairs(world.bases) do
     if b.owner == "friendly" then
-      local d = U.mdist(mx, my, b.mx, b.my)
+      local d = U.rdist(mx, my, b.mx, b.my)
       if d < best_d then best_d = d; bx = b.mx; by = b.my end
     end
   end
@@ -2663,7 +2668,7 @@ local function nearest_friendly_pill_dist(world, mx, my)
   local best_d = math.huge
   for _, p in pairs(world.pills) do
     if p.owner == "friendly" and p.health > 0 then
-      local d = U.mdist(mx, my, p.mx, p.my)
+      local d = U.rdist(mx, my, p.mx, p.my)
       if d < best_d then best_d = d end
     end
   end
@@ -2675,7 +2680,7 @@ local function count_pills_near(world, mx, my, radius, owner_filter)
   local count = 0
   for _, p in pairs(world.pills) do
     if p.health > 0 and p.owner == owner_filter then
-      if U.mdist(mx, my, p.mx, p.my) <= radius then
+      if U.rdist(mx, my, p.mx, p.my) <= radius then
         count = count + 1
       end
     end
@@ -2688,7 +2693,7 @@ end
 local function count_friendly_bases_near(world, mx, my, radius)
   local count = 0
   for _, b in pairs(world.bases) do
-    if b.owner == "friendly" and U.mdist(mx, my, b.mx, b.my) <= radius then
+    if b.owner == "friendly" and U.rdist(mx, my, b.mx, b.my) <= radius then
       count = count + 1
     end
   end
@@ -2701,7 +2706,7 @@ local function nearest_hostile_pill_pos(world, mx, my)
   local best_mx, best_my = nil, nil
   for _, p in pairs(world.pills) do
     if (p.owner == "hostile" or p.owner == "neutral") and p.health > 0 then
-      local d = U.mdist(mx, my, p.mx, p.my)
+      local d = U.rdist(mx, my, p.mx, p.my)
       if d < best_d then best_d = d; best_mx = p.mx; best_my = p.my end
     end
   end
@@ -2716,7 +2721,7 @@ end
 -- C.PILL_WAR_BY_NEED (Andrew, 2026-12-06): pick the pair whose friendly pill
 -- needs help most, not the first pair pairs() finds. Need = fewest other live
 -- friendly pills within PILL_FIRE_RANGE (straight line) of our pill; then the
--- closer pair (mdist); then the lower friendly id, then the lower hostile id.
+-- closer pair (rdist); then the lower friendly id, then the lower hostile id.
 -- Knob off: the first qualifying pair, as before. The pick is logged once per
 -- change (PILL_WAR_PICK; world._pwz_pick holds the last "f/h").
 -- C.PILL_WAR_NEAR_TANK (Andrew, 2026-12-06): tmx, tmy = our tank square
@@ -2743,7 +2748,7 @@ local function detect_pill_war_zone(world, tmx, tmy)
                                 and not hp.in_tank
                                 and now - hp.last_hit_tick <= win))))
            and hp.health > 0 then
-          local d = U.mdist(fp.mx, fp.my, hp.mx, hp.my)
+          local d = U.rdist(fp.mx, fp.my, hp.mx, hp.my)
           if d <= R * 2 then
             if not by_need then
               -- Midpoint of the two pills
@@ -2799,7 +2804,7 @@ local function nearest_hostile_base(world, mx, my)
   local best = nil
   for _, b in pairs(world.bases) do
     if b.owner == "hostile" then
-      local d = U.mdist(mx, my, b.mx, b.my)
+      local d = U.rdist(mx, my, b.mx, b.my)
       if d < best_d then best_d = d; best = b end
     end
   end
@@ -3186,7 +3191,7 @@ local function eval_attack_tank(state, world, info, tmx, tmy, boat, ammo)
         end
         breakdown[#breakdown + 1] = {
           id = rq.pn, mx = rq.mx, my = rq.my,
-          dist = U.mdist(tmx, tmy, rq.mx, rq.my), speed = 0,
+          dist = U.rdist(tmx, tmy, rq.mx, rq.my), speed = 0,
           path_cost = travel, base = C.KILL_ME_RESPONDER_BASE or 20,
           aim_bonus = 0, aim_diff = 0, crossfire = 0, wall_penalty = 0,
           low_shells_penalty = 0, tank_shells = info.shells,
@@ -3199,7 +3204,7 @@ local function eval_attack_tank(state, world, info, tmx, tmy, boat, ammo)
         }
         if not reject and cost < best_cost then
           best_cost = cost
-          best_tank = { mx = rq.mx, my = rq.my, dist = U.mdist(tmx, tmy, rq.mx, rq.my),
+          best_tank = { mx = rq.mx, my = rq.my, dist = U.rdist(tmx, tmy, rq.mx, rq.my),
                         id = rq.pn, speed = 0, km_ally_pn = rq.pn }
           best_claim = { pn = rq.pn, cost = cost }
         end
@@ -3299,9 +3304,9 @@ local function eval_attack_tank(state, world, info, tmx, tmy, boat, ammo)
      and not best_tank.km_ally_pn
      and LOCK_SUBS[state.goal.substate or ""]
      and best_tank.dist <= C.TANK_COMBAT_ENGAGE_RANGE then
-    local tank_to_pill = U.mdist(best_tank.mx, best_tank.my,
+    local tank_to_pill = U.rdist(best_tank.mx, best_tank.my,
                                  state.goal.mx, state.goal.my)
-    local our_to_pill  = U.mdist(tmx, tmy, state.goal.mx, state.goal.my)
+    local our_to_pill  = U.rdist(tmx, tmy, state.goal.mx, state.goal.my)
     if tank_to_pill > our_to_pill then
       best_cost = math.min(best_cost, 9)
       engage_break_lock = true
@@ -3421,7 +3426,7 @@ local function find_safe_forest(tmx, tmy)
       safe_cost = cost; safe_x = x; safe_y = y
     end
     if dgr < calm_dgr then calm_dgr = dgr; calm_x = x; calm_y = y end
-    local d = U.mdist(tmx, tmy, x, y)
+    local d = U.rdist(tmx, tmy, x, y)
     if d < near_d then near_d = d; near_x = x; near_y = y end
   end
   -- cheapest reachable forest that is NOT under pill fire
@@ -3461,7 +3466,7 @@ function M.turtle_home(world, tmx, tmy, fbx, fby)
   for _, p in pairs(world.pills) do
     if p.owner == "friendly" and p.health > 0 then
       local n  = count_pills_near(world, p.mx, p.my, C.PILL_FIRE_RANGE, "friendly")
-      local d  = U.mdist(tmx, tmy, p.mx, p.my)
+      local d  = U.rdist(tmx, tmy, p.mx, p.my)
       local id = p.my * 256 + p.mx
       if not best_mx or n > best_n
          or (n == best_n and (d < best_d or (d == best_d and id < best_id))) then
@@ -3516,7 +3521,7 @@ end
 -- table: hb = the hostile bases this bot has seen (world.bases, owner
 -- "hostile"), sorted by tile id (my*256+mx) so the scan order never depends
 -- on pairs() order; gmx/gmy/gn = the group centre, the hostile base with the
--- most other hostile bases within 2 x PILL_FIRE_RANGE (Manhattan; ties: the
+-- most other hostile bases within 2 x PILL_FIRE_RANGE (U.rdist; ties: the
 -- lower tile id), and that count. gmx is nil with no hostile base. The scan
 -- writes best_* and n_extra on it. On M, not a module local: this chunk is at
 -- Lua's 200-local cap.
@@ -3546,7 +3551,7 @@ function M.focus_spike_ctx(world, chk, state, tmx, tmy)
     ad.fmx, ad.fmy, ad.tmx, ad.tmy = chk.fmx, chk.fmy, tmx, tmy
     local eb = {}
     for i = 1, #hb do
-      if U.mdist(hb[i].mx, hb[i].my, chk.fmx, chk.fmy) > C.PILL_FIRE_RANGE then
+      if U.rdist(hb[i].mx, hb[i].my, chk.fmx, chk.fmy) > C.PILL_FIRE_RANGE then
         eb[#eb + 1] = hb[i]
       end
     end
@@ -3556,7 +3561,7 @@ function M.focus_spike_ctx(world, chk, state, tmx, tmy)
   for i = 1, #hb do
     local n = 0
     for j = 1, #hb do
-      if j ~= i and U.mdist(hb[i].mx, hb[i].my, hb[j].mx, hb[j].my) <= R2 then
+      if j ~= i and U.rdist(hb[i].mx, hb[i].my, hb[j].mx, hb[j].my) <= R2 then
         n = n + 1
       end
     end
@@ -3647,8 +3652,8 @@ M._eval_pps_body = function(state, world, info, tmx, tmy, boat, ammo, only)
         -- up to PLACE_DISPATCH_MAX_DIST out so the tank would not drive into
         -- enemy ground. Hold where the tank stands, not near the trip tile.
         hmx, hmy, hsrc = tmx, tmy, "focus_spike_stand"
-      elseif U.mdist(hmx, hmy, ft.mx, ft.my) > hold_r then
-        if U.mdist(tmx, tmy, ft.mx, ft.my) <= hold_r then
+      elseif U.rdist(hmx, hmy, ft.mx, ft.my) > hold_r then
+        if U.rdist(tmx, tmy, ft.mx, ft.my) <= hold_r then
           hmx, hmy, hsrc = tmx, tmy, "stand_fast"
         else
           hmx, hmy, hsrc = ft.mx, ft.my, "trip_tile"
@@ -3683,7 +3688,7 @@ M._eval_pps_body = function(state, world, info, tmx, tmy, boat, ammo, only)
                ft.mx, ft.my,
                ft.score_at_dispatch and string.format("%.0f", ft.score_at_dispatch) or "none",
                cost, hmx, hmy, hsrc,
-               U.mdist(tmx, tmy, ft.mx, ft.my), hold_r,
+               U.rdist(tmx, tmy, ft.mx, ft.my), hold_r,
                now - (ft.tick or now), org) or "",
         cands = {
           { id = ft.my * 256 + ft.mx, mx = hmx, my = hmy, cost = cost,
@@ -3741,7 +3746,7 @@ M._eval_pps_body = function(state, world, info, tmx, tmy, boat, ammo, only)
       state._seek_forest = { mx = fx, my = fy, tick = now, dgr = fdgr, fell_back = ffell }
     end
     if fx then
-      local d    = U.mdist(tmx, tmy, fx, fy)
+      local d    = U.rdist(tmx, tmy, fx, fy)
       local cost = math.max(
         (C.SEEK_TREES_BASE_COST or 40)
           - (info.carried_pills or 0) * (C.SEEK_TREES_CARRY_DISCOUNT or 6)
@@ -3853,7 +3858,7 @@ M._eval_pps_body = function(state, world, info, tmx, tmy, boat, ammo, only)
   end
   -- Check for dead pill nearby we'd want to capture → keep carrying
   for _, p in pairs(world.pills) do
-    if p.health == 0 and U.mdist(tmx, tmy, p.mx, p.my) <= C.STRATEGIC_PLACE_CARRY_CAPTURE_RANGE then
+    if p.health == 0 and U.rdist(tmx, tmy, p.mx, p.my) <= C.STRATEGIC_PLACE_CARRY_CAPTURE_RANGE then
       carry_value_penalty = carry_value_penalty + C.STRATEGIC_PLACE_CARRY_CAPTURE_PENALTY
       break
     end
@@ -3932,7 +3937,8 @@ M._eval_pps_body = function(state, world, info, tmx, tmy, boat, ammo, only)
     -- Distance protection: no need to panic-build if the nearest enemy tank is
     -- out of SHOOTING range — it can't actually hit us, so dropping a guard pill
     -- mid-carry is wasted. Euclidean (like the attack_tank pill-take guard);
-    -- et.dist is mdist, so recompute. Past the range, drop the trigger.
+    -- et.dist is Manhattan with C.RANGE_EUCLID off, so recompute. Past the
+    -- range, drop the trigger.
     if closest_et and not _panic then
       local _ex, _ey = closest_et.mx - tmx, closest_et.my - tmy
       local _ed = math.sqrt(_ex * _ex + _ey * _ey)
@@ -4522,7 +4528,7 @@ M._eval_pps_body = function(state, world, info, tmx, tmy, boat, ammo, only)
         local cmx, cmy = search_mx, search_my
         if deep and ad.gmx then cmx, cmy = ad.gmx, ad.gmy end
         if cmx then
-          local cdist = U.mdist(cx, cy, cmx, cmy)
+          local cdist = U.rdist(cx, cy, cmx, cmy)
           sc_center = math.max(0, (C.STRATEGIC_PLACE_CENTER_BIAS_CAP or 16) - cdist)
                       * (C.STRATEGIC_PLACE_CENTER_BIAS_WEIGHT or 4)
           score = score + sc_center
@@ -4530,7 +4536,7 @@ M._eval_pps_body = function(state, world, info, tmx, tmy, boat, ammo, only)
 
         -- 2. Base defense need. C.PLACE_DEFENSE_NEED_RADIUS (Andrew,
         --    2026-12-06): friendly pills counted within this radius
-        --    (Manhattan, count_pills_near); nil = STRATEGIC_PLACE_DEFENSE_RADIUS.
+        --    (U.rdist, count_pills_near); nil = STRATEGIC_PLACE_DEFENSE_RADIUS.
         do
           local base_pill_count = count_pills_near(world, cx, cy,
             C.PLACE_DEFENSE_NEED_RADIUS or C.STRATEGIC_PLACE_DEFENSE_RADIUS, "friendly")
@@ -4601,13 +4607,13 @@ M._eval_pps_body = function(state, world, info, tmx, tmy, boat, ammo, only)
         --    say nothing about the tile). Focused spike: FOCUS_SPIKE_PLACE_TANK_DIST_WEIGHT
         --    per tile, so the best spot wins, not the nearest one.
         sc7 = (only and only.sc7)
-              or (-U.mdist(tmx, tmy, cx, cy)
+              or (-U.rdist(tmx, tmy, cx, cy)
                   * (deep and C.FOCUS_SPIKE_PLACE_TANK_DIST_WEIGHT or 0.5))
         score = score + sc7
 
         -- 8. Offensive spike bonus
         if spike_base then
-          local hb_dist = U.mdist(cx, cy, spike_base.mx, spike_base.my)
+          local hb_dist = U.rdist(cx, cy, spike_base.mx, spike_base.my)
           if hb_dist <= 2 then
             sc8 = w_spk
             score = score + sc8
@@ -4652,7 +4658,7 @@ M._eval_pps_body = function(state, world, info, tmx, tmy, boat, ammo, only)
 
         -- 10. Pill war zone reinforcement (NEW)
         if wz_mx then
-          local wz_dist = U.mdist(cx, cy, wz_mx, wz_my)
+          local wz_dist = U.rdist(cx, cy, wz_mx, wz_my)
           if wz_dist <= 5 then
             sc10 = C.STRATEGIC_PLACE_WAR_ZONE_BONUS * (1.0 - wz_dist / 6.0)
             score = score + sc10
@@ -4696,7 +4702,7 @@ M._eval_pps_body = function(state, world, info, tmx, tmy, boat, ammo, only)
           if gtgt < 1 then gtgt = 1 end
           if gat < gtgt * gcap then
             for _, ub in ipairs(unguarded_bases) do
-              if U.mdist(cx, cy, ub.mx, ub.my) <= C.PILL_FIRE_RANGE then
+              if U.rdist(cx, cy, ub.mx, ub.my) <= C.PILL_FIRE_RANGE then
                 sc13 = sc13 + C.STRATEGIC_PLACE_GUARDIAN_BONUS
               end
             end
@@ -4705,12 +4711,12 @@ M._eval_pps_body = function(state, world, info, tmx, tmy, boat, ammo, only)
         end
 
         -- 14. Focused spike only: ebase = ENEMY_BASE_BONUS per hostile base
-        --     within PILL_FIRE_RANGE (Manhattan, as sc12/sc13); depth =
+        --     within PILL_FIRE_RANGE (U.rdist, as sc12/sc13); depth =
         --     DEPTH_WEIGHT per point of enemy influence, capped at DEPTH_CAP.
         if deep then
           -- Pair second: only hostile bases the first spike does not cover.
           for _, hb in ipairs(ad.hb_eb or ad.hb) do
-            if U.mdist(cx, cy, hb.mx, hb.my) <= C.PILL_FIRE_RANGE then
+            if U.rdist(cx, cy, hb.mx, hb.my) <= C.PILL_FIRE_RANGE then
               sc_ebase = sc_ebase + C.FOCUS_SPIKE_PLACE_ENEMY_BASE_BONUS
             end
           end
@@ -4771,16 +4777,16 @@ M._eval_pps_body = function(state, world, info, tmx, tmy, boat, ammo, only)
         end
 
         -- 19. C.PLACE_YIELD_TO_CLOSER_ALLY: -pen when an ally with a pill is
-        --     closer (Manhattan, tank to tile) than our tank. One penalty, the
+        --     closer (U.rdist, tank to tile) than our tank. One penalty, the
         --     largest, not one per ally. A tie goes to the lower player number.
         local sc_ally, ally_pn = nil, nil
         local cal = fnt.cal
         if cal then
           sc_ally = 0
-          local od = math.abs(cx - cal.tx) + math.abs(cy - cal.ty)
+          local od = U.rdist(cx, cy, cal.tx, cal.ty)
           for i = 1, #cal do
             local a = cal[i]
-            local d = math.abs(cx - a.mx) + math.abs(cy - a.my)
+            local d = U.rdist(cx, cy, a.mx, a.my)
             if d < od or (d == od and a.pn < cal.self_pn) then
               sc_ally, ally_pn = -cal.pen, a.pn
               break
@@ -5318,7 +5324,7 @@ M._eval_pps_body = function(state, world, info, tmx, tmy, boat, ammo, only)
              _asp_bonus  = (not pffr) and best_row and best_row.sc_asp or nil,
              _asp_level  = (not pffr) and best_row and best_row.asp_id
                            and fnt.asp.by_id[best_row.asp_id].level or nil,
-             _spot_sc7   = -U.mdist(tmx, tmy, best_mx, best_my)
+             _spot_sc7   = -U.rdist(tmx, tmy, best_mx, best_my)
                            * (deep_win and C.FOCUS_SPIKE_PLACE_TANK_DIST_WEIGHT or 0.5),
              -- C.LONG_BUILD_TERMS on: the scan's long-build gate (1 / 0), pinned
              -- on the trip so the harvest re-score uses the same gate. nil = off.
@@ -5487,7 +5493,7 @@ function M.draw_pill_spots(viz, state)
       -- Closeness gauge: how near the threat tank is (proxy for panic urgency).
       -- A 5-segment bar above the tank fills as the enemy closes; label shows the
       -- tile distance + percent. Uses the threat position already stashed above.
-      local td    = U.mdist(v.tank_mx, v.tank_my, v.threat_mx, v.threat_my)
+      local td    = U.rdist(v.tank_mx, v.tank_my, v.threat_mx, v.threat_my)
       local near  = C.PANIC_BUILD_NEAR_TILES or 12
       local close = math.max(0, math.min(1, 1 - td / near))
       local segs  = math.floor(close * 5 + 0.5)
@@ -5747,7 +5753,7 @@ function M.get_strategic_place_heatmap(state, world, info)
         if deep and ad.gmx then cmx, cmy = ad.gmx, ad.gmy end
         if cmx then
           score = score + math.max(0, (C.STRATEGIC_PLACE_CENTER_BIAS_CAP or 16)
-                                       - U.mdist(cx, cy, cmx, cmy))
+                                       - U.rdist(cx, cy, cmx, cmy))
                          * (C.STRATEGIC_PLACE_CENTER_BIAS_WEIGHT or 4)
         end
 
@@ -5795,11 +5801,11 @@ function M.get_strategic_place_heatmap(state, world, info)
         end
 
         score = score - threat.at(cx, cy) * w_thr
-        score = score - U.mdist(tmx, tmy, cx, cy)
+        score = score - U.rdist(tmx, tmy, cx, cy)
                         * (deep and C.FOCUS_SPIKE_PLACE_TANK_DIST_WEIGHT or 0.5)
 
         if spike_base then
-          if U.mdist(cx, cy, spike_base.mx, spike_base.my) <= 2 then
+          if U.rdist(cx, cy, spike_base.mx, spike_base.my) <= 2 then
             score = score + w_spk
           end
         end
@@ -5840,7 +5846,7 @@ function M.get_strategic_place_heatmap(state, world, info)
 
         -- 10. Pill war zone reinforcement
         if wz_mx then
-          local wz_dist = U.mdist(cx, cy, wz_mx, wz_my)
+          local wz_dist = U.rdist(cx, cy, wz_mx, wz_my)
           if wz_dist <= 5 then
             score = score + C.STRATEGIC_PLACE_WAR_ZONE_BONUS * (1.0 - wz_dist / 6.0)
           end
@@ -5857,14 +5863,14 @@ function M.get_strategic_place_heatmap(state, world, info)
                       + count_friendly_bases_near(world, cx, cy, C.PILL_FIRE_RANGE) * C.STRATEGIC_PLACE_COVERAGE_BASE_WEIGHT
         -- 13. Base-guardian (cover a currently-unguarded friendly base).
         for _, ub in ipairs(unguarded_bases) do
-          if U.mdist(cx, cy, ub.mx, ub.my) <= C.PILL_FIRE_RANGE then
+          if U.rdist(cx, cy, ub.mx, ub.my) <= C.PILL_FIRE_RANGE then
             score = score + C.STRATEGIC_PLACE_GUARDIAN_BONUS
           end
         end
         -- 14. Focused spike: ebase + depth (matches the eval scan).
         if deep then
           for _, hb in ipairs(ad.hb_eb or ad.hb) do
-            if U.mdist(cx, cy, hb.mx, hb.my) <= C.PILL_FIRE_RANGE then
+            if U.rdist(cx, cy, hb.mx, hb.my) <= C.PILL_FIRE_RANGE then
               score = score + C.FOCUS_SPIKE_PLACE_ENEMY_BASE_BONUS
             end
           end
@@ -5900,10 +5906,10 @@ function M.get_strategic_place_heatmap(state, world, info)
         end
         -- 19. C.PLACE_YIELD_TO_CLOSER_ALLY: closer ally penalty (matches the eval scan).
         if hm_cal then
-          local od = math.abs(cx - tmx) + math.abs(cy - tmy)
+          local od = U.rdist(cx, cy, tmx, tmy)
           for i = 1, #hm_cal do
             local a = hm_cal[i]
-            local d = math.abs(cx - a.mx) + math.abs(cy - a.my)
+            local d = U.rdist(cx, cy, a.mx, a.my)
             if d < od or (d == od and a.pn < hm_cal.self_pn) then
               score = score - hm_cal.pen
               break
@@ -6541,7 +6547,7 @@ local function defend_pill_score(state, world, info, p, travel, now, tmx, tmy)
       -- navigation brakes beside it) and SAY so on the row.
       local rmx, rmy, rsrc = defend_hold_tile(state, info, p)
       bd.watch_mx, bd.watch_my, bd.watch_src = rmx, rmy, rsrc
-      bd.repair_hold_dist = U.mdist(rmx, rmy, p.mx, p.my)
+      bd.repair_hold_dist = U.rdist(rmx, rmy, p.mx, p.my)
       bd.repair_dest = (bd.repair_hold_dist <= (C.REPAIR_DISPATCH_DIST_BASE or 5))
                        and "hold" or "pill_tile"
       return bd.cost, bd
@@ -6719,7 +6725,7 @@ local function defend_pill_score(state, world, info, p, travel, now, tmx, tmy)
     for _, q in pairs(world.pills) do
       if q ~= p and q.owner == "friendly" and (q.health or 0) > 0
          and not (q.in_tank or q.carrier or q._synth_carry)
-         and U.mdist(q.mx, q.my, p.mx, p.my) <= (C.PILL_FIRE_RANGE or 8) then
+         and U.rdist(q.mx, q.my, p.mx, p.my) <= (C.PILL_FIRE_RANGE or 8) then
         cover = cover + 1
       end
     end
@@ -7571,7 +7577,7 @@ local function defend_alarm_sel_preview(state, tmx, tmy, mx, my, cost, db)
   local pw_falloff = (type(_fot) == "table" and (_fot.defend_pill or _fot.default))
                      or (type(_fot) == "number" and _fot) or 40
   if pw ~= 1.0 then
-    local gd = U.mdist(tmx or 0, tmy or 0, mx, my)
+    local gd = U.rdist(tmx or 0, tmy or 0, mx, my)
     pw = 1.0 + (pw - 1.0) * (1 - math.min(1.0, gd / pw_falloff))
   end
   local im = 1.0
@@ -8026,7 +8032,7 @@ local function eval_defend_pill(state, world, info, tmx, tmy, boat, ammo)
     if not cost or cost >= math.huge then return "" end
     local pw = pw0
     if pw ~= 1.0 then
-      local gd = U.mdist(tmx or 0, tmy or 0, mx, my)
+      local gd = U.rdist(tmx or 0, tmy or 0, mx, my)
       pw = 1.0 + (pw - 1.0) * (1 - math.min(1.0, gd / pw_falloff))
     end
     local im = 1.0
@@ -8466,7 +8472,7 @@ function M.reposition_pos_terms(state, world, pid, p, cat, counts, targets,
   -- enemy-tank penalty (safety): hostile tanks loitering within range.
   local tanks_near = 0
   for _, et in ipairs(enemy_tanks) do
-    if U.mdist(p.mx, p.my, et.mx, et.my) <= tank_radius then tanks_near = tanks_near + 1 end
+    if U.rdist(p.mx, p.my, et.mx, et.my) <= tank_radius then tanks_near = tanks_near + 1 end
   end
   local tank_pen = tanks_near * (C.PILL_REPOSITION_ENEMY_TANK_W or 150)
 
@@ -8476,7 +8482,7 @@ function M.reposition_pos_terms(state, world, pid, p, cat, counts, targets,
 end
 
 -- C.REPOSITION_UNIQUE_COVER: per friendly base, the live friendly/allied
--- pills (not carried) within PILL_FIRE_RANGE (U.mdist, as
+-- pills (not carried) within PILL_FIRE_RANGE (U.rdist, as
 -- count_friendly_bases_near). Built once per tick and world, so a scan of N
 -- pills costs bases x pills once, not per pill.
 function M.repo_base_cover(state, world)
@@ -8491,7 +8497,7 @@ function M.repo_base_cover(state, world)
       for qid, q in pairs(world.pills or {}) do
         if (q.owner == "friendly" or q.owner == "allied") and (q.health or 0) > 0
            and not q.in_tank and not q.carrier and q.mx and q.my
-           and U.mdist(q.mx, q.my, b.mx, b.my) <= R then
+           and U.rdist(q.mx, q.my, b.mx, b.my) <= R then
           list[#list + 1] = qid
         end
       end
@@ -8511,14 +8517,14 @@ end
 --                 reposition_vote activity-stamp test)
 --   enemy_near    an enemy tank within tank_radius (tank_pen > 0) or the
 --                 enemy-activity stamp not decayed (act_pen > 0)
--- Ranges use U.mdist as count_friendly_bases_near; enemy_pill uses
+-- Ranges use U.rdist as count_friendly_bases_near; enemy_pill uses
 -- straight-line distance as the stamp does.
 function M.repo_front_iso_why(world, pid, p, act_pen, tank_pen)
   local R = C.PILL_FIRE_RANGE
   for qid, q in pairs(world.pills or {}) do
     if qid ~= pid and (q.owner == "friendly" or q.owner == "allied")
        and (q.health or 0) > 0 and not q.in_tank and not q.carrier and q.mx and q.my
-       and U.mdist(p.mx, p.my, q.mx, q.my) <= R then
+       and U.rdist(p.mx, p.my, q.mx, q.my) <= R then
       return "not_isolated"
     end
   end
@@ -8542,7 +8548,7 @@ function M.repo_unique_bases(state, world, pid, p)
   local n = 0
   for bid, list in pairs(cov) do
     local b = world.bases[bid]
-    if b and U.mdist(p.mx, p.my, b.mx, b.my) <= R then
+    if b and U.rdist(p.mx, p.my, b.mx, b.my) <= R then
       local other = false
       for _, qid in ipairs(list) do
         if qid ~= pid then other = true; break end
@@ -9236,7 +9242,7 @@ local function pick_wait_spot(state, info, tmx, tmy)
   end
   local ws = state._wait_spot
   if ws and (threat.at(ws.mx, ws.my) or 0) <= ok_thresh
-     and U.mdist(tmx, tmy, ws.mx, ws.my) <= 12
+     and U.rdist(tmx, tmy, ws.mx, ws.my) <= 12
      and ((state.tick or 0) - (ws.tick or 0)) <= 500 then
     return ws.mx, ws.my, "sticky"
   end
@@ -9258,7 +9264,7 @@ local function pick_wait_spot(state, info, tmx, tmy)
       return
     end
     local dgr = threat.at(cx, cy) or 0
-    local s = trav + beta * U.mdist(lmx, lmy, cx, cy)
+    local s = trav + beta * U.rdist(lmx, lmy, cx, cy)
     if dgr <= ok_thresh then
       if not best_s or s < best_s then best_s, best_mx, best_my = s, cx, cy end
       if dbg then dbg[#dbg + 1] = { mx = cx, my = cy, score = s } end
@@ -10681,7 +10687,7 @@ function M.find_cover_tile(state, world, info, tmx, tmy)
   local wp = world.pills or {}
   for i = 1, #ids do
     local p = wp[ids[i]]
-    if p and U.mdist(tmx, tmy, p.mx, p.my) <= pr then
+    if p and U.rdist(tmx, tmy, p.mx, p.my) <= pr then
       local src = "pill" .. tostring(ids[i])
       for dy = -1, 1 do
         for dx = -1, 1 do
@@ -10698,7 +10704,7 @@ function M.find_cover_tile(state, world, info, tmx, tmy)
   local wb = world.bases or {}
   for id, b in pairs(wb) do
     if b.owner == "friendly"
-       and U.mdist(tmx, tmy, b.mx, b.my) <= (C.TAKE_COVER_BASE_TILE_RANGE or 15) then
+       and U.rdist(tmx, tmy, b.mx, b.my) <= (C.TAKE_COVER_BASE_TILE_RANGE or 15) then
       bids[#bids + 1] = id
     end
   end
@@ -10917,7 +10923,7 @@ local function eval_take_cover(state, world, info, tmx, tmy, boat, ammo)
   -- destination out from under the pathfinder every replan.
   local cs = state._cover_spot
   if cs and (now - (cs.tick or 0)) <= (C.TAKE_COVER_STICKY_TICKS or 500)
-     and U.mdist(tmx, tmy, cs.mx, cs.my) <= (C.TAKE_COVER_STICKY_DIST or 12)
+     and U.rdist(tmx, tmy, cs.mx, cs.my) <= (C.TAKE_COVER_STICKY_DIST or 12)
      and tc_standable(cs.mx, cs.my, false)
      and not (cs.mx == best.mx and cs.my == best.my) then
     local s, t = tc_safety(state, world, info, cs.mx, cs.my, tmx, tmy)
@@ -11829,14 +11835,14 @@ local function capture_route_probe(state, world, info, pill, pid, tmx, tmy)
   if not state.capture_route then state.capture_route = {} end
   local key = pill.my * 256 + pill.mx
   -- RANGE GATE, before any A* work: only probe once we're reasonably close.
-  -- Same tank→pill Manhattan measure the intercept and free-pill terms below
+  -- Same tank→pill U.rdist measure the intercept and free-pill terms below
   -- use, so "10 tiles" means the same thing everywhere in pool 4. We DELETE any
   -- verdict instead of caching a "too far" one — both because a verdict earned
   -- while we were close must stop overriding the slate the moment we drive away,
   -- and because leaving nothing behind is what lets a pill that comes back into
   -- range get probed the same tick it crosses (capture_route_stale(nil) is true,
   -- so the probe runs immediately instead of honouring a cached refusal).
-  local gate_dist = U.mdist(tmx, tmy, pill.mx, pill.my)
+  local gate_dist = U.rdist(tmx, tmy, pill.mx, pill.my)
   -- CAPTURE_ROUTE_LONG_PRICE (Andrew, Dec 10, g066 capture #11): a pill past
   -- the range is probed too, the same way. Its verdict is "long" and only a
   -- COMPLETE direct run can keep the direct cost (M.capture_route_long_refuse).
@@ -12148,7 +12154,7 @@ local function build_pill_clusters(world, ids, R)
     local home = nil
     for ci = 1, #clusters do
       for _, t in ipairs(clusters[ci].tiles) do
-        if U.mdist(p.mx, p.my, t[1], t[2]) <= R then home = ci break end
+        if U.rdist(p.mx, p.my, t[1], t[2]) <= R then home = ci break end
       end
       if home then break end
     end
@@ -12425,10 +12431,10 @@ local function compute_pool4_cost(state, world, info, obj, tmx, tmy)
       return 1e30, 1e30, 1e30, 0
     end
   end
-  -- Tank→pill Manhattan distance. Hoisted above the DIRECT-ROUTE override
+  -- Tank→pill U.rdist distance. Hoisted above the DIRECT-ROUTE override
   -- because the probe's range gate measures the same way; the intercept and
   -- free-pill terms below reuse this one value.
-  local our_dist = U.mdist(tmx, tmy, obj.mx, obj.my)
+  local our_dist = U.rdist(tmx, tmy, obj.mx, obj.my)
   -- DIRECT-ROUTE override (capture_route_probe, above). For the FOCUS pill the
   -- probe has already decided between the danger-free direct A* run and the
   -- danger-weighted one; when it holds a verdict its cost REPLACES the slate
@@ -12473,12 +12479,12 @@ local function compute_pool4_cost(state, world, info, obj, tmx, tmy)
     _lgm_mult_src = "no_builder"
   end
   -- Intercept: an enemy tank close enough to beat us to the pill
-  -- (Manhattan dist ratio scaled by safety margin) bumps the cost.
+  -- (U.rdist dist ratio scaled by safety margin) bumps the cost.
   -- our_dist computed above (shared with the DIRECT-ROUTE range check).
   local intercept = 0
   local enemy_tanks = state.perc and state.perc.enemy_tanks or {}
   for _, et in ipairs(enemy_tanks) do
-    local et_dist = U.mdist(et.mx, et.my, obj.mx, obj.my)
+    local et_dist = U.rdist(et.mx, et.my, obj.mx, obj.my)
     if et_dist <= C.INTERCEPT_MAX_RANGE
        and our_dist > et_dist * C.INTERCEPT_SAFETY_MARGIN then
       local ratio = our_dist / math.max(1, et_dist)
@@ -12500,7 +12506,7 @@ local function compute_pool4_cost(state, world, info, obj, tmx, tmy)
   --   danger_bad: danger_val (pillbox crossfire + enemy-tank radius, already
   --     LOS/blocker/distance-reduced) / DANGER_FALLOFF. One covering pill keeps a
   --     strong bonus; ~two calm pills wash it out. our_dist is tank→pill
-  --     Manhattan (same measure as the intercept term above).
+  --     U.rdist (same measure as the intercept term above).
   local grab_range = C.TANK_COMBAT_ENGAGE_RANGE * C.CAPTURE_FREE_PILL_RANGE_MULT
   local dist_bad   = math.min(1, math.max(0, our_dist - grab_range) / C.CAPTURE_FREE_PILL_DIST_FALLOFF)
   local danger_bad = math.min(1, danger_val / C.CAPTURE_FREE_PILL_DANGER_FALLOFF)
@@ -13152,7 +13158,7 @@ local function refresh_base_steal(state, world, info)
   for _, id in ipairs(ids) do
     local b = world.bases[id]
     local a, age = base_armour_obs(b, now)
-    local d = U.mdist(tmx, tmy, b.mx, b.my)
+    local d = U.rdist(tmx, tmy, b.mx, b.my)
     -- n comes back from base_markup so the row's `n` and its `markup` can never
     -- disagree -- base_markup is the one place that decides a reading is not
     -- usable (never observed, or the EVENT_BASE_UPDATE armour-0 artefact) and
@@ -13347,7 +13353,7 @@ local function sea_count_safe_forest(state, world, info, smx, smy, tmx, tmy)
   local bx, by, bd = nil, nil, 1e9
   for my = math.max(0, smy - R), math.min(255, smy + R) do
     for mx = math.max(0, smx - R), math.min(255, smx + R) do
-      if U.mdist(mx, my, smx, smy) <= R or U.mdist(mx, my, tmx, tmy) <= R then
+      if U.rdist(mx, my, smx, smy) <= R or U.rdist(mx, my, tmx, tmy) <= R then
         if U.ttype(mx, my) == C.T_FOREST then
           -- COVERAGE FIRST, then the heat/threat gates. Order matters only for
           -- ATTRIBUTION, not for the verdict: the two sets a covered tile could
@@ -13373,9 +13379,9 @@ local function sea_count_safe_forest(state, world, info, smx, smy, tmx, tmy)
               -- INF only means "the slate has not expanded here yet"; a forest
               -- tile this close to a shore we can already reach is not really
               -- unreachable, so fall back to the geometric test.
-              if (tc and tc < 1e29) or U.mdist(mx, my, tmx, tmy) <= R then
+              if (tc and tc < 1e29) or U.rdist(mx, my, tmx, tmy) <= R then
                 n = n + 1
-                local d = U.mdist(mx, my, tmx, tmy)
+                local d = U.rdist(mx, my, tmx, tmy)
                 if d < bd or (d == bd and (my * 256 + mx) < ((by or 0) * 256 + (bx or 0))) then
                   bd = d; bx = mx; by = my
                 end
@@ -13723,7 +13729,7 @@ local function sea_plan_cluster(state, world, info, cl, tmx, tmy)
     for mx = x0, x1 do
       local cdist = 1e9
       for _, t in ipairs(cl.tiles) do
-        local d = U.mdist(mx, my, t[1], t[2])
+        local d = U.rdist(mx, my, t[1], t[2])
         if d < cdist then cdist = d end
       end
       if cdist <= MAXD and cdist > 0 then
@@ -13813,7 +13819,7 @@ local function sea_plan_cluster(state, world, info, cl, tmx, tmy)
               if not travel or travel >= 1e29 then
                 -- The slate has not expanded here yet; keep the candidate with
                 -- an estimate and let the winner pay for a real A*.
-                travel = U.mdist(tmx, tmy, tx2, ty2) * 16
+                travel = U.rdist(tmx, tmy, tx2, ty2) * 16
               end
             end
             if not reject
@@ -14054,7 +14060,7 @@ local function sea_plan_cluster(state, world, info, cl, tmx, tmy)
           -- Detour = the base leg plus the base->S leg, minus the direct run
           -- we would have made anyway. base->S is estimated as the straight
           -- tile distance at road cost; the term breakdown says so.
-          local back = U.mdist(b.mx, b.my, best_s.mx, best_s.my) * 16
+          local back = U.rdist(b.mx, b.my, best_s.mx, best_s.my) * 16
           local detour = math.max(0, c1 + back - travel)
           local better = (best_bc == nil)
                       or (tier > best_seen)
@@ -14424,7 +14430,7 @@ local function sea_pick_collect_target(state, world, sea, tmx, tmy)
         end
       end
       if route or not sea.covered then
-        local d = route and #route or U.mdist(tmx, tmy, p.mx, p.my)
+        local d = route and #route or U.rdist(tmx, tmy, p.mx, p.my)
         if bd == nil or d < bd or (d == bd and pid < best) then
           bd, best, broute = d, pid, route
         end
@@ -14904,7 +14910,7 @@ function M.rescore_nearby_bases(state, world, info, radius)
     local pr = state.pool_partial[pool_idx]
     if pr and pr.candidates then
       for _, cand in ipairs(pr.candidates) do
-        if not cand.reject and U.mdist(tmx, tmy, cand.mx, cand.my) <= radius then
+        if not cand.reject and U.rdist(tmx, tmy, cand.mx, cand.my) <= radius then
           -- Route to the cheapest adjacent tile for a live base, same as the
           -- incremental eval does, then pay a strict A* (bypassing dij-only).
           local obj = cand.obj or world.bases[cand.id]
@@ -15875,7 +15881,7 @@ function M.step_eval_queue(state, world, info)
       local pill_threats_p1 = (not _park_safe) and state.perc and state.perc.pill_threats or {}
       for _, pt in ipairs(pill_threats_p1) do
         if pt.anger and pt.anger > C.ANGRY_REFUEL_THRESHOLD
-           and pt.pill and U.mdist(pt.pill.mx, pt.pill.my, obj.mx, obj.my) <= C.PILL_FIRE_RANGE then
+           and pt.pill and U.rdist(pt.pill.mx, pt.pill.my, obj.mx, obj.my) <= C.PILL_FIRE_RANGE then
           contested_cost = math.max(contested_cost, C.ANGRY_PILL_AT_BASE_PENALTY)
           break
         end
@@ -16486,7 +16492,7 @@ function M.step_eval_queue(state, world, info)
           if (pm.mx ~= obj.mx or pm.my ~= obj.my)
              and (pm.owner == "hostile" or pm.owner == "neutral")
              and (pm.health or 0) > 0 then
-            local d = U.mdist(obj.mx, obj.my, pm.mx, pm.my)
+            local d = U.rdist(obj.mx, obj.my, pm.mx, pm.my)
             if d <= C.PILL_FIRE_RANGE + C.ATTACK_PILL_STANDOFF then
               local max_d = C.PILL_FIRE_RANGE + C.ATTACK_PILL_STANDOFF
               local proximity = 1.0 - d / (max_d + 1)
@@ -16831,10 +16837,10 @@ function M.step_eval_queue(state, world, info)
           local _soft_r = (C.PILL_FIRE_RANGE or 8)
                           + (C.PILL_REPOSITION_ENEMY_TANK_PAD or 5)
           local _near_r = C.DEFEND_ENEMY_NEAR_RADIUS or 10
-          local _our_d5 = U.mdist(tmx, tmy, obj.mx, obj.my)
+          local _our_d5 = U.rdist(tmx, tmy, obj.mx, obj.my)
           for _, _e5 in ipairs(_ets5) do
             local _ed5 = U.edist(_e5.mx, _e5.my, obj.mx, obj.my)
-            local _md5 = U.mdist(_e5.mx, _e5.my, obj.mx, obj.my)
+            local _md5 = U.rdist(_e5.mx, _e5.my, obj.mx, obj.my)
             if _ed5 <= _soft_r then
               _rp_soft, _rp_soft_id, _rp_soft_d = true, _e5.id, _ed5
               _rp_soft_why = "in_range"
@@ -17506,7 +17512,7 @@ local function sync_ally_claimed_rejects(state, info, panel_refresh)
             if amx then
               for _, ce in pairs(cache) do
                 if ce._p == 4 and ce._id and perc.deepsea_pill_ids[ce._id]
-                   and ce._mx and U.mdist(ce._mx, ce._my, amx, amy) <= R
+                   and ce._mx and U.rdist(ce._mx, ce._my, amx, amy) <= R
                    and not (ours and ours[ce._id]) then
                   sea_ally_claim = sea_ally_claim or {}
                   if sea_ally_claim[ce._id] == nil then
@@ -18325,7 +18331,7 @@ function M.phase_weight_at(phase_weights, pool_name, mx, my, info)
     local _fot = C.PHASE_WEIGHT_DIST_FALLOFF
     local _fo  = (type(_fot) == "table" and ((pool_name and _fot[pool_name]) or _fot.default))
                  or (type(_fot) == "number" and _fot) or 40
-    local _gd = U.mdist(bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8), mx, my)
+    local _gd = U.rdist(bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8), mx, my)
     local _f  = math.min(1.0, _gd / _fo)
     pw = 1.0 + (pw - 1.0) * (1 - _f)
   end
@@ -19692,7 +19698,7 @@ end
 --      last seen tile is within the pill range + ATK_REPRICE_TANK_PAD
 --      (8 + 2 = 10 tiles, Euclidean) of a live hostile/neutral pill.
 -- For 1 and 2 the affected pills are the live hostile/neutral pills within
--- PILL_FIRE_RANGE + ATTACK_PILL_STANDOFF (Manhattan, the xfire_cost reach)
+-- PILL_FIRE_RANGE + ATTACK_PILL_STANDOFF (U.rdist, the xfire_cost reach)
 -- of the changed pill, plus the changed pill itself. For 3 they are the live
 -- hostile/neutral pills inside that 10-tile circle.
 --
@@ -19802,7 +19808,7 @@ function M.note_reprice_events(state, world, info)
       end
       for oid, op in pairs(pills) do
         if oid ~= ch.id and attackable(op)
-           and U.mdist(op.mx, op.my, cp.mx, cp.my) <= reach then
+           and U.rdist(op.mx, op.my, cp.mx, cp.my) <= reach then
           add(oid, "near#" .. tostring(ch.id)); drop_diff[oid] = true
         end
       end
@@ -20963,7 +20969,7 @@ local function goal_selection(state, world, info, quiet)
     if info.man_status == C.LGM_MOVING then
       -- Alive but possibly stranded: check every 50 ticks
       local now = state.tick or 0
-      local lgm_dist = U.mdist(tmx, tmy, lgm_mx, lgm_my)
+      local lgm_dist = U.rdist(tmx, tmy, lgm_mx, lgm_my)
 
       -- During an active build dispatch (wall_shield mode in any of
       -- the build substates) the LGM is intentionally walking AWAY
@@ -21119,8 +21125,10 @@ local function goal_selection(state, world, info, quiet)
                and (C.RESCUE_WAIT_NEAR_CAPTURE_TILES or 0) > 0
                and state.goal and state.goal.kind == "capture_pill"
                and state.goal.mx and state.goal.my
-               and math.max(math.abs(state.goal.mx - tmx),
-                            math.abs(state.goal.my - tmy))
+               and (C.RANGE_EUCLID
+                    and U.edist(state.goal.mx, state.goal.my, tmx, tmy)
+                    or math.max(math.abs(state.goal.mx - tmx),
+                                math.abs(state.goal.my - tmy)))
                    <= C.RESCUE_WAIT_NEAR_CAPTURE_TILES then
           -- RESCUE_WAIT_NEAR_CAPTURE_TILES (Dec 4 2026): the current goal
           -- is a capture whose dead pill is a few tiles away. Let the
@@ -21128,8 +21136,11 @@ local function goal_selection(state, world, info, quiet)
           -- stranded flag stays set, so the rescue wins the first replan
           -- after the capture goal ends (pill picked up, carried off or
           -- gone). A walled builder never waits (branch above this test).
-          local d = math.max(math.abs(state.goal.mx - tmx),
-                             math.abs(state.goal.my - tmy))
+          -- C.RANGE_EUCLID: straight line; off = Chebyshev, the old test.
+          local d = C.RANGE_EUCLID
+                    and U.edist(state.goal.mx, state.goal.my, tmx, tmy)
+                    or math.max(math.abs(state.goal.mx - tmx),
+                                math.abs(state.goal.my - tmy))
           log.reason("goal", {
             pick = "rescue_lgm-deferred",
             why = string.format("finishing capture %d tiles away", d),
@@ -23670,7 +23681,7 @@ M._pick_goal_inner = function(state, world, info, quiet)
   local fx, fy = expl.best_frontier(state)
   -- STAY_AREA: a frontier square outside the area is popped like a too-close
   -- one (never explored). U.stay_in is always true when STAY_AREA is off.
-  while fx and (U.mdist(tmx, tmy, fx, fy) < C.MIN_EXPLORE_DIST
+  while fx and (U.rdist(tmx, tmy, fx, fy) < C.MIN_EXPLORE_DIST
                 or not U.stay_in(fx, fy)) do
     local nk = U.mkey(fx, fy)
     state.visited[nk]      = true
@@ -23680,7 +23691,7 @@ M._pick_goal_inner = function(state, world, info, quiet)
   end
 
   if fx then
-    local dist = U.mdist(tmx, tmy, fx, fy)
+    local dist = U.rdist(tmx, tmy, fx, fy)
     state.explore_breakdown = {
       mx = fx, my = fy, dist = dist,
       source = "frontier_heap",
@@ -23706,7 +23717,7 @@ M._pick_goal_inner = function(state, world, info, quiet)
                                               or C.TERRAIN_COST_LAND
               local tc = cost_table[tt] or 9999
               if tc < 100 then
-                local d = U.mdist(tmx, tmy, cx, cy)
+                local d = U.rdist(tmx, tmy, cx, cy)
                 if d < best_dist then
                   best_dist = d; best_fx = cx; best_fy = cy
                 end

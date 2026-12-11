@@ -292,7 +292,7 @@ function M.in_cool(state, mx, my, now)
   local S = state._spike
   if not S then return false end
   for _, c in ipairs(S.cool) do
-    if c.until_t > now and U.mdist(mx, my, c.mx, c.my) <= C.SPIKE_FAIL_COOLDOWN_RADIUS then
+    if c.until_t > now and U.rdist(mx, my, c.mx, c.my) <= C.SPIKE_FAIL_COOLDOWN_RADIUS then
       return true
     end
   end
@@ -538,7 +538,7 @@ local function scan_seen(S, world, now)
   for _, p in ipairs(fresh) do
     if not S.care[tkey(p.mx, p.my)] and PP.classify(p.mx, p.my, false) == "aggro" then
       for _, b in pairs(world.bases or {}) do
-        if b.owner == "hostile" and U.mdist(p.mx, p.my, b.mx, b.my) <= C.PILL_FIRE_RANGE then
+        if b.owner == "hostile" and U.rdist(p.mx, p.my, b.mx, b.my) <= C.PILL_FIRE_RANGE then
           tag(S, p.mx, p.my, now, "seen")
           print2(string.format(
             "SPIKE_CARE t=%d tag (%d,%d) src=seen (new friendly pill on an aggro tile, hostile base (%d,%d) within %d) care %dt",

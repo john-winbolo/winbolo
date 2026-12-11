@@ -3303,7 +3303,7 @@ function Brain.think(info)
         for _, ob in ipairs(info.objects or {}) do
           if ob.type == OBJECT_TANK and (bit.band(ob.info, OBJECT_HOSTILE)) == 0
              and ob.idnum == _claimed_by then
-            local d = U.mdist(tmx0, tmy0, bit.rshift(ob.x, 8), bit.rshift(ob.y, 8))
+            local d = U.rdist(tmx0, tmy0, bit.rshift(ob.x, 8), bit.rshift(ob.y, 8))
             if d <= (C.KILL_ME_EXECUTE_TILES or 12) then _exec = true end
             break
           end
@@ -4678,7 +4678,7 @@ function Brain.think(info)
     -- FIRING_SUBS substate. Drawn on ally_avoid_overlay via stamp() automatically.
     local function stamp_firing_lane(ox, oy, tx, ty)
       if not (ox and oy and tx and ty) then return end
-      if U.mdist(ox, oy, tx, ty) > 12 then return end
+      if U.rdist(ox, oy, tx, ty) > 12 then return end
       local ldx = ty - oy
       local ldy = -(tx - ox)
       local llen = math.max(1, math.sqrt(ldx * ldx + ldy * ldy))
@@ -7603,7 +7603,7 @@ function Brain.think(info)
               if s.hostile then
                 tank_died_seen = true     -- any visible enemy death
               elseif dead_pill_near
-                 and (math.abs(s.mx - cur_mx) + math.abs(s.my - cur_my)) <= ar then
+                 and U.rdist(s.mx, s.my, cur_mx, cur_my) <= ar then
                 tank_died_seen = true     -- nearby ally death AND a dropped pill to grab
               end
             end
@@ -7704,7 +7704,7 @@ function Brain.think(info)
       local near_id, near_d = nil, math.huge
       for i = 1, n_et do
         local e = ets[i]
-        local d = e.dist or math.huge     -- perception stores dist in TILES (U.mdist)
+        local d = e.dist or math.huge     -- perception stores dist in TILES (U.rdist: straight line with C.RANGE_EUCLID, Manhattan off)
         if d < near_d then near_d, near_id = d, e.id end
       end
       local st  = state._atk_interrupt_stamp
@@ -8370,13 +8370,13 @@ function Brain.think(info)
              and new_goal.kind ~= "flee_to_base"
              and new_goal.kind ~= "kill_lgm"
              and not (new_goal.kind == "attack_tank"
-                      and U.mdist(cur_mx, cur_my, new_goal.mx or 0, new_goal.my or 0)
+                      and U.rdist(cur_mx, cur_my, new_goal.mx or 0, new_goal.my or 0)
                           <= (C.SQUAD_BLITZ_PREEMPT_TANK_TILES or 10)) then
         new_goal = state.goal  -- hold the blitz against non-critical goals
       elseif base_commit_locked
              and new_goal.kind ~= "flee_to_base"
              and not ((new_goal.kind == "attack_tank" or new_goal.kind == "kill_lgm")
-                      and U.mdist(cur_mx, cur_my, new_goal.mx or 0, new_goal.my or 0)
+                      and U.rdist(cur_mx, cur_my, new_goal.mx or 0, new_goal.my or 0)
                           <= (C.ATTACK_BASE_PREEMPT_SHOOT_TILES or 8)) then
         -- Finish the base: only survival or a tank/LGM in shooting distance
         -- breaks the commit; a far tank/LGM doesn't pull us off the base.
@@ -10739,8 +10739,8 @@ function Brain.think(info)
       local dtx = bit.rshift(info.tankx, 8)
       local dty = bit.rshift(info.tanky, 8)
       local eta = state._repair_dispatch_eta
-        or (U.mdist(dtx, dty, build_cmd.x, build_cmd.y)
-            * (C.REPAIR_DEAD_GRASS_TICKS_PER_TILE or 16))
+        or math.floor(U.rdist(dtx, dty, build_cmd.x, build_cmd.y)
+            * (C.REPAIR_DEAD_GRASS_TICKS_PER_TILE or 16) + 0.5)  -- whole ticks (rdist can be a fraction)
       -- pbox: the man goes to build or repair a PILL there. The advert
       -- appends "P" so allies can treat the tile as a pending pill
       -- (squad.update_pending_pills). Readers of the first 8 chars are
@@ -10902,7 +10902,7 @@ function Brain.think(info)
         local nearest_bd = math.huge
         for _, b in pairs(world.bases) do
           if b.owner == "friendly" then
-            local bd = U.mdist(p.mx, p.my, b.mx, b.my)
+            local bd = U.rdist(p.mx, p.my, b.mx, b.my)
             if bd < nearest_bd then nearest_bd = bd end
           end
         end
@@ -10942,9 +10942,9 @@ function Brain.think(info)
     local smy = state.goal.standoff_my or (bit.rshift(info.tanky, 8))
     for _, fp in pairs(world.pills) do
       if fp.owner == "friendly" and fp.health > 0 then
-        local d_fp_target = U.mdist(fp.mx, fp.my, gmx, gmy)
-        local d_fp_us = U.mdist(fp.mx, fp.my, smx, smy)
-        local d_total = U.mdist(smx, smy, gmx, gmy)
+        local d_fp_target = U.rdist(fp.mx, fp.my, gmx, gmy)
+        local d_fp_us = U.rdist(fp.mx, fp.my, smx, smy)
+        local d_total = U.rdist(smx, smy, gmx, gmy)
         if d_fp_target < d_total and d_fp_us < d_total and d_fp_target >= 1 then
           -- This pill is between us and the target: shield icon
           viz.circle("friendly_pill_shield", fp.mx + 0.5, fp.my + 0.5, 0.5, 0, 200, 255, 180)

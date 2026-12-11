@@ -74,7 +74,7 @@ local function predict_shells(info, tick)
 
   for _, ob in ipairs(info.objects) do
     if ob.type == OBJECT_SHOT and (bit.band(ob.info, OBJECT_HOSTILE)) ~= 0
-       and math.abs((bit.rshift(ob.x, 8)) - tank_mx) + math.abs((bit.rshift(ob.y, 8)) - tank_my) <= 10 then
+       and U.rdist(bit.rshift(ob.x, 8), bit.rshift(ob.y, 8), tank_mx, tank_my) <= 10 then
       -- Use floats so we accumulate sub-tile fractions accurately
       local wx = ob.x + 0.0
       local wy = ob.y + 0.0
@@ -3425,7 +3425,7 @@ local function fb_track(tr, key, x, y, dcx, dcy, now, box_slack)
     tr.lastd = nil
   end
   if dcx then
-    local d = math.abs(x - dcx) + math.abs(y - dcy)
+    local d = U.rdist(x, y, dcx, dcy)   -- world units
     if fb_in_box(x, y, dcx, dcy, box_slack) then
       if not tr.arrive then tr.arrive = now end
     elseif tr.arrive then

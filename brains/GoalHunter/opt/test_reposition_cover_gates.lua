@@ -22,6 +22,9 @@ package.path = "./?.lua;" .. package.path
 
 local C      = require("constants")
 C.REPAIR_BOOST, C.REPAIR_SMALL_TOPUP = false, false
+-- The geometry below was written for Manhattan ranges (the mdist notes):
+-- pin C.RANGE_EUCLID off. The knob-on cases set it on and back.
+C.RANGE_EUCLID = false
 local U      = require("util")
 local cpf    = require("cpathfinder")
 local threat = require("threat")
@@ -292,6 +295,15 @@ do
   w = iso_world(); w.pills[22] = pill(64, 65, "friendly", "back")         -- mdist 9
   why = why_of(w)
   check("friendly pill at 9 tiles -> ok", why == "ok", why)
+  -- C.RANGE_EUCLID on: the same pill is 6.40 straight-line tiles away.
+  C.RANGE_EUCLID = true
+  w = iso_world(); w.pills[22] = pill(64, 65, "friendly", "back")         -- edist 6.40
+  why = why_of(w)
+  check("RANGE_EUCLID on: friendly pill at 6.40 tiles -> not_isolated", why == "not_isolated", why)
+  w = iso_world(); w.pills[22] = pill(66, 66, "friendly", "back")         -- edist 8.49, mdist 12
+  why = why_of(w)
+  check("RANGE_EUCLID on: friendly pill at 8.49 tiles -> ok", why == "ok", why)
+  C.RANGE_EUCLID = false
 
   w = iso_world(); w.bases[2] = base(66, 62, "friendly")                   -- mdist 8
   why = why_of(w)
