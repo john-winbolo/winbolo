@@ -924,6 +924,10 @@ local function cpf_path_to(state, info, dest_mx, dest_my)
     if not pf.path_chain or #pf.path_chain == 0 then
       pf.path_chain = cpf.dijkstra_trace_path(cpf.KIND_NORMAL, dest_mx, dest_my)
     end
+    -- The goal the chain was traced for (C.BUILDER_SEND_NAV_LOCK_GUARD:
+    -- danger.our_track_long gives no track from a chain of another goal).
+    pf.chain_goal_kind = state.goal and state.goal.kind
+    pf.chain_goal_tid = state.goal and state.goal.target_id
     if BRAIN_PROFILE then _path_trace_us = _path_trace_us + (clock_us() - _t_tr0) end
   elseif status == 0 then  -- running
     pf.status = "running"
@@ -970,6 +974,7 @@ local function cpf_path_to(state, info, dest_mx, dest_my)
       pf.status  = "done"
       pf.next_mx, pf.next_my = gx, gy
       pf.path_chain = { tmx, tmy, gx, gy }
+      pf.chain_goal_kind, pf.chain_goal_tid = g_ga.kind, g_ga.target_id
     end
   end
 
@@ -5146,6 +5151,8 @@ local function steer_core(state, world, info, goal)
         pf.next_mx, pf.next_my = nx, ny
         pf.age = 0
         pf.path_chain = cpf.dijkstra_trace_path(cpf.KIND_NORMAL, nav_mx, nav_my)
+        pf.chain_goal_kind = state.goal and state.goal.kind
+        pf.chain_goal_tid = state.goal and state.goal.target_id
       end
     end
     if not nx then
@@ -6827,11 +6834,11 @@ function M.steer(state, world, info, goal)
   -- the window ends; then the goal's own nav again. It ends early when
   -- the builder is in the tank past the command delay (the send did not
   -- go, or he is home).
+  -- C.BUILDER_SEND_NAV_LOCK_GUARD: it also ends when the goal changes kind
+  -- or target, and when our armour falls (danger.send_steer_end).
   local ss = state._send_steer
   if ss then
-    local t = state.tick or 0
-    if t >= ss.until_t
-       or (info.man_status == C.LGM_INTANK and t > (ss.t0 or t) + (ss.lag or 0) + 4) then
+    if require("danger").send_steer_end(state, info, state.tick or 0) then
       state._send_steer = nil
     else
       -- Follow the predicted path, not a nav route to its end: drive to

@@ -1449,6 +1449,22 @@ function M.our_track_long(world, info, ticks)
   if ticks > TRACK_LONG_MAX then ticks = TRACK_LONG_MAX end
   local now = st.tick or 0
   local chain = st.pf and st.pf.path_chain
+  -- C.BUILDER_SEND_NAV_LOCK_GUARD: a chain traced for another goal (the new
+  -- goal's search is still running) is not the path steering will drive:
+  -- no track, the tank stands (g06 bot2 t=7278: the attack_pill chain to
+  -- the tank's own square made a 237-tick lock there).
+  if C.BUILDER_SEND_NAV_LOCK_GUARD and chain and st.pf.chain_goal_kind then
+    local sg = st.goal
+    if not sg or sg.kind ~= st.pf.chain_goal_kind or sg.target_id ~= st.pf.chain_goal_tid then
+      if st._stale_chain_log ~= now then
+        st._stale_chain_log = now
+        print2(string.format("TRACK_STALE_CHAIN t=%d chain=%s#%s goal=%s#%s -> no track",
+               now, tostring(st.pf.chain_goal_kind), tostring(st.pf.chain_goal_tid),
+               tostring(sg and sg.kind), tostring(sg and sg.target_id)))
+      end
+      return 0, TRACK_LONG
+    end
+  end
   local m = long_memo
   if m.tick == now and m.chain == chain and m.ticks >= ticks then return m.n, TRACK_LONG end
   m.tick, m.chain, m.n, m.ticks, m.dmg = now, chain, 0, ticks, 0
@@ -2379,6 +2395,47 @@ local function trk_squares(trk, k)
   return path
 end
 
+-- Does the send-steer lock (state._send_steer) end on tick t? Returns why
+-- ("window", "home", "goal", "armour") or nil (it holds). steering.lua drops
+-- the lock on any why.
+--   window: t reached until_t (the steer window or the trip).
+--   home:   the builder is in the tank past the command delay (the send did
+--           not go, or he is home).
+--   C.BUILDER_SEND_NAV_LOCK_GUARD only:
+--   goal:   the goal changed kind or target (or square, for a goal with no
+--           target) since the lock;
+--   armour: our armour fell below its value at the lock (the prediction did
+--           not hold). Logs SEND_STEER_DROP.
+function M.send_steer_end(state, info, t)
+  local ss = state._send_steer
+  if not ss then return "none" end
+  if C.BUILDER_SEND_NAV_LOCK_GUARD then
+    local g0, sg = ss.goal_at, state.goal
+    local drop = nil
+    if g0 and (not sg or sg.kind ~= g0.kind or sg.target_id ~= g0.target_id
+               or ((g0.target_id == nil or g0.target_id < 0)
+                   and (sg.mx ~= g0.mx or sg.my ~= g0.my))) then
+      drop = "goal"
+    elseif ss.arm0 and (info.armour or 0) < ss.arm0 then
+      drop = "armour"
+    end
+    if drop then
+      print2(string.format(
+        "SEND_STEER_DROP t=%d why=%s lock=(%d,%d)@%d from=%d goal=%s#%s->%s#%s armour=%d->%d",
+        t, drop, ss.mx or -1, ss.my or -1, ss.until_t or -1, ss.t0 or -1,
+        tostring(g0 and g0.kind), tostring(g0 and g0.target_id),
+        tostring(sg and sg.kind), tostring(sg and sg.target_id),
+        ss.arm0 or -1, info.armour or -1))
+      return drop
+    end
+  end
+  if t >= ss.until_t then return "window" end
+  if info.man_status == C.LGM_INTANK and t > (ss.t0 or t) + (ss.lag or 0) + 4 then
+    return "home"
+  end
+  return nil
+end
+
 function M.pill_send_check(state, world, info, now, site, job, mx, my)
   local cus = rawget(_G, "clock_us")
   local t0 = cus and cus() or nil
@@ -2394,6 +2451,10 @@ function M.pill_send_check(state, world, info, now, site, job, mx, my)
     if c.trk and k >= 1 then path = trk_squares(c.trk, k) end
     state._send_steer = { mx = c.mx, my = c.my, until_t = now + win,
                           path = path, t0 = now, lag = res.lag or 0,
+                          goal_at = state.goal and { kind = state.goal.kind,
+                            target_id = state.goal.target_id,
+                            mx = state.goal.mx, my = state.goal.my },
+                          arm0 = info.armour,
                           goal = { kind = "goto_tile", mx = c.mx, my = c.my,
                                    wx = U.m2w(c.mx), wy = U.m2w(c.my), target_id = -1,
                                    _send_steer = true } }
@@ -2411,6 +2472,10 @@ function M.pill_send_check(state, world, info, now, site, job, mx, my)
       local path = trk_squares(res.trk, k)
       state._send_steer = { mx = tmx, my = tmy, until_t = now + win, nav = true,
                             path = path, t0 = now, lag = res.lag or 0,
+                            goal_at = state.goal and { kind = state.goal.kind,
+                              target_id = state.goal.target_id,
+                              mx = state.goal.mx, my = state.goal.my },
+                            arm0 = info.armour,
                             goal = { kind = "goto_tile", mx = tmx, my = tmy,
                                      wx = U.m2w(tmx), wy = U.m2w(tmy), target_id = -1,
                                      _send_steer = true } }

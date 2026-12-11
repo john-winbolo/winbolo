@@ -9259,6 +9259,23 @@ M.BUILDER_SEND_STEER_SECONDS = 5
 -- predicted 0.87 squares from him killed him), so a near miss steers or
 -- refuses. 0 = the kill radius only.
 M.BUILDER_SEND_STEER_MARGIN_WU = 128
+-- Send-steer lock guard (Andrew/Lead 2026-12-11; g06 bot2 brain t=7278-7515).
+-- A safe send with pill shots on the nav path locks the tank onto the
+-- c-sim track (danger.lua pill_send_check) for the trip. In g06 the track
+-- came from the previous goal's nav chain (the attack_pill route to its
+-- shoot square, the tank's own square): the new goal's search was still
+-- running. The tank parked there for 237 ticks under pill #3 and lost 10
+-- armour. true =>
+--   1. our_track_long gives no track (the tank stands, as with no chain)
+--      while the nav chain was traced to another square than the nav
+--      destination now (a stale chain), so no lock is made from it;
+--   2. a send-steer lock ends when the goal changes kind, target or square;
+--   3. a send-steer lock ends when our armour falls below its value at the
+--      lock.
+-- Log: SEND_STEER_DROP t= why=goal|armour, TRACK_STALE_CHAIN t=.
+-- No new numbers. false = the lock holds to its window end. KEEL / MAST:
+-- false.
+M.BUILDER_SEND_NAV_LOCK_GUARD = true
 -- The rewinds the certain-death check tries for a tank's shell: r = 1 .. this.
 -- The engine rewinds a human's shell by his measured view age (up to
 -- LAG_COMP_MAX_TICKS 14), minus SHELL_LGM_REWIND_LESS 1 against builders; the
@@ -11704,6 +11721,9 @@ M.PRESETS = {
     BUILDER_HOLD_UNDER_PILL_FIRE  = false,
     --   2026-12-10: a refused send tries other tank paths (steer).
     BUILDER_SEND_STEER_PATHS      = 0,
+    --   2026-12-11: the send-steer lock ends on a goal change or a hit,
+    --   and a stale nav chain makes no track. KEEL held it to the end.
+    BUILDER_SEND_NAV_LOCK_GUARD   = false,
     --   2026-11-14: fire is held when our shell would for sure kill our
     --   own or an ally's builder. KEEL fired anyway.
     FIRE_BLOCK_FRIENDLY_BUILDER = false,
@@ -12391,6 +12411,7 @@ M.PRESETS.mast = {
   BUILDER_FREE_COMBAT_GOALS         = false,
   BUILDER_HOLD_UNDER_PILL_FIRE      = false,
   BUILDER_SEND_STEER_PATHS          = 0,
+  BUILDER_SEND_NAV_LOCK_GUARD       = false,
   BUILDER_LEASH_EUCLID              = false,  -- Manhattan leash, as in 2.2.1
   BUILDER_NO_IDLE_FARM_UNDER_FIRE   = false,
   BUILDER_REPAIR_CLAIM_SHARE        = false,
