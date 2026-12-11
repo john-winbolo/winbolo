@@ -2296,6 +2296,17 @@ M.BASE_SHIELD_PICK_ORDER = true
 -- with fewer pills on it. No new numbers. refuel_fire_fallback.lua.
 -- false = the old refuel (no abort, no re-pick). KEEL / MAST: false.
 M.REFUEL_FIRE_FALLBACK = true
+-- REFUEL_FIRE_PAD_TIE (2026-12-11, Andrew ordered the fix). With
+-- REFUEL_FIRE_FALLBACK, a pad hit counted only when perception named the
+-- fire source, and it names only a pill with anger over 0.3; the anger
+-- rises only when that pill takes damage. A calm pill that nobody had shot
+-- hit the tank on the pad 6 times (armour 25 -> 1) with no abort and no
+-- shield (ex13 repro case B: the base shield had no plan). true => on the
+-- pad, a hit with no named source is tied to the pill that reaches the pad
+-- (the arrival reach test, nearest pill), so the abort / shield verdict
+-- runs. No new numbers. false => only a named source counts (old rule).
+-- KEEL / MAST: false.
+M.REFUEL_FIRE_PAD_TIE = true
 -- REFUEL_CARRY_SAFE_BASE (2026-12-11, Andrew approved): while our tank
 -- carries 1 or more pills, prefer a refuel base that no pill can shoot
 -- (padsafe: the pad reach test, or a base saved by its REFUEL_PAD_PARK
@@ -12116,6 +12127,8 @@ M.PRESETS = {
     BSV2_LEAVE_DROP_GOAL = false,
     -- 2026-12-11: a pad leave under pill fire does not wait for armour to survive the exit (old rule).
     PAD_LEAVE_SURVIVE_TURN = false,
+    -- 2026-12-11: a refuel pad hit counts only with a named (angry) fire source (old rule).
+    REFUEL_FIRE_PAD_TIE = false,
     -- 2026-12-10: no refuel block on a pad after a no_forest shield give-up.
     BASE_SHIELD_NOFOREST_REJECT_TICKS = 0,
     -- 2026-12-06: the world sim pill cooldown doubles the interval (old rule).
@@ -12974,6 +12987,7 @@ M.PRESETS.mast = {
   BUILDER_STEER_NO_DEST_SQUARE      = false,  -- 2026-12-11: 2.2.1 had no send steer
   BSV2_LEAVE_DROP_GOAL              = false,  -- 2026-12-11: 2.2.1 had no base shield leave
   PAD_LEAVE_SURVIVE_TURN            = false,  -- 2026-12-11: 2.2.1 had no base shield leave, so no exit-hit check
+  REFUEL_FIRE_PAD_TIE               = false,  -- 2026-12-11: 2.2.1 had no refuel abort under pill fire, so no pad-hit tie
   BASE_SHIELD_NOFOREST_REJECT_TICKS = 0,      -- 2026-12-10: 2.2.1 had no refuel block after a no_forest give-up
   WSIM_PILL_COOLDOWN_STEP           = false,  -- 2026-12-06: 2.2.1 world sim doubled the pill interval on cooldown
   AIM_FLOAT_ANGLE                   = false,  -- 2.2.1 aimed with the floored info.direction

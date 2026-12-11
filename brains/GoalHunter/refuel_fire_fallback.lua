@@ -8,7 +8,8 @@
 --
 -- ON THE PAD (the refuel_at_base goal square). Checked only on an event:
 --   * a pill hit: we lost armour this tick and perception names an angry
---     pill in range as the fire source (perc.fire_source_mx/my), or
+--     pill in range as the fire source (perc.fire_source_mx/my), or (with
+--     C.REFUEL_FIRE_PAD_TIE) a live hostile/neutral pill reaches the pad, or
 --   * arrival: the first tick on the pad, when a live hostile/neutral pill
 --     reaches the pad (the goals.lua refuel_pad_pill_reach test).
 -- The base shield (builder.lua base_shield_pick, base_shield_v2) already
@@ -65,6 +66,26 @@ function M.pill_hit(state)
   return nil
 end
 
+-- C.REFUEL_FIRE_PAD_TIE: the pill that hit us on the pad when perception
+-- names no fire source. perc.fire_source_mx/my is set only for a pill with
+-- anger over 0.3, and the anger model rises only when that pill itself takes
+-- damage, so a calm pill that nobody has shot can hit the tank on the pad
+-- again and again with no hit tied to it (the tank sat until it died). A
+-- hostile or neutral pill that reaches the pad (M.pad_reach, the same test
+-- as the arrival check) fires on any tank there, so the hit is tied to it
+-- (the nearest one when more than one reaches). Only what the player sees:
+-- the pills in world.pills. Returns a pill_threats-like row, or nil.
+function M.pad_hit(state, world, tmx, tmy)
+  if not C.REFUEL_FIRE_PAD_TIE or not state.took_damage_this_tick then return nil end
+  local reach, id, d = M.pad_reach(world, tmx, tmy)
+  if not reach then return nil end
+  local p = world.pills[id]
+  for _, pt in ipairs(state.perc and state.perc.pill_threats or {}) do
+    if pt.pill.mx == p.mx and pt.pill.my == p.my then return pt end
+  end
+  return { pill = p, id = id, dist = d, anger = p.anger or 0 }
+end
+
 -- Does a live hostile/neutral pill reach the pad? The goals.lua
 -- refuel_pad_pill_reach test (PILL_FIRE_RANGE + REFUEL_PAD_TANK_OFFSET,
 -- ties to the lower id), with the C.REFUEL_PAD_PARK safe park point taken
@@ -115,11 +136,23 @@ function M.shield_verdict(state, world, info, tmx, tmy, hit)
     return true, "wall_standing", det
   end
   if dead then return false, "builder_dead", string.format("pill=(%d,%d)", pill.mx, pill.my) end
+  -- New walls to build: the list (V2 and close plans), else the one side
+  -- square. Standing walls: the V2 plan lists every wall square of its
+  -- cover in park.wsq, the new one included; the rest stand already. Only
+  -- new walls cost trees here (a standing wall needs none to keep the plan).
   local nw = walls and #walls or 1
+  local ns = 0
+  if park and park.wsq then
+    local new = {}
+    for _, w in ipairs(walls or {}) do new[w.my * 256 + w.mx] = true end
+    for _, w in ipairs(park.wsq) do
+      if not new[w.my * 256 + w.mx] then ns = ns + 1 end
+    end
+  end
   local need = C.BASE_SHIELD_BUILD_COST * nw
   local trees = info.trees or 0
-  local det = string.format("pill=(%d,%d) dist=%.1f wall=(%s,%s) walls=%d park=%s trees=%d need=%d",
-    pill.mx, pill.my, pdist or 0, tostring(wx), tostring(wy), nw,
+  local det = string.format("pill=(%d,%d) dist=%.1f wall=(%s,%s) walls=%d new=%d standing=%d park=%s trees=%d need=%d",
+    pill.mx, pill.my, pdist or 0, tostring(wx), tostring(wy), nw + ns, nw, ns,
     park and string.format("(%.2f,%.2f)", park.tx or 0, park.ty or 0) or "-", trees, need)
   if trees < need and #B().bss_forests(tmx, tmy) == 0 then
     return false, "no_wood", det .. " forests=0"
@@ -138,10 +171,14 @@ local function on_pad(state, world, info, now, R, g, tmx, tmy)
   local key = U.mkey(tmx, tmy)
   local arrive = R.pad_key ~= key
   R.pad_key = key
-  local hit = M.pill_hit(state)
+  local hit, tie = M.pill_hit(state), ""
+  if not hit then
+    hit = M.pad_hit(state, world, tmx, tmy)
+    if hit then tie = "(pad)" end
+  end
   local trig
   if hit then
-    trig = "hit#" .. tostring(hit.id)
+    trig = "hit#" .. tostring(hit.id) .. tie
   elseif arrive then
     local reach, id, d = M.pad_reach(world, tmx, tmy)
     if not reach then return end
