@@ -112,6 +112,7 @@ local ALARM_HIT_RING = 24
 --
 -- Deterministic: the NEAREST muzzle wins and ties break on the lower pill id,
 -- so pairs() order never reaches the answer.
+local SHELL_NEUTRAL = 2  -- SHELLS_BRAIN_NEUTRAL (shells.h): pillbox fire
 local function shell_source_class(world, ob)
   local ux =  U.bsin(ob.direction) / 128
   local uy = -U.bcos(ob.direction) / 128
@@ -141,6 +142,30 @@ local function shell_source_class(world, ob)
   end
   if best_owner == "hostile" then return "epill", best_id end
   if best_owner == "neutral" then return "npill", best_id end
+  -- C.DEFEND_ALARM_ALLY_SHELL_EXEMPT: a shell labelled NEUTRAL (2) is pill
+  -- fire by definition (shells.c gives a pillbox's shell owner NEUTRAL), so
+  -- a back-ray miss must not turn it into "tank". Blame the nearest live
+  -- hostile/neutral pill whose range (PILLBOX_RANGE_WU) covers the shell,
+  -- at that pill's owner class; with none, "npill" (not an enemy hit).
+  if C.DEFEND_ALARM_ALLY_SHELL_EXEMPT and ob.info == SHELL_NEUTRAL then
+    local lim = C.PILLBOX_RANGE_WU or 2048
+    local lim2 = lim * lim
+    local bd2, bid, bowner = nil, nil, nil
+    for pid, p in pairs(world.pills) do
+      if (p.owner == "hostile" or p.owner == "neutral")
+         and (p.health or 0) > 0 and not p.in_tank then
+        local dx = U.m2w(p.mx) - ob.x
+        local dy = U.m2w(p.my) - ob.y
+        local d2 = dx * dx + dy * dy
+        if d2 <= lim2
+           and (bd2 == nil or d2 < bd2 or (d2 == bd2 and pid < bid)) then
+          bd2, bid, bowner = d2, pid, p.owner
+        end
+      end
+    end
+    if bowner == "hostile" then return "epill", bid end
+    return "npill", bid
+  end
   return "tank", nil
 end
 M.shell_source_class = shell_source_class
@@ -1247,8 +1272,15 @@ function M.update(state, world, info)
           -- all-friendly shell watch stamp (_ally_heat_tick), with no hostile
           -- shell seen, stays out of the ring: it would otherwise raise the
           -- alarm on a pill we heated, or mark it engaged mid-volley.
+          -- C.DEFEND_ALARM_ALLY_SHELL_EXEMPT: the same rule when the log DID
+          -- see a shell, unless that shell was an enemy tank's (src "tank":
+          -- with the neutral fix above only a HOSTILE-labelled shell gives
+          -- "tank"). Pill strays near the pill while an ally's (or our own)
+          -- shell lands must not turn the ally's hit into an enemy hit.
           local self_heat = false
-          if C.DEFEND_ALARM_HEAT and how ~= "shell" then
+          if C.DEFEND_ALARM_HEAT
+             and (how ~= "shell"
+                  or (C.DEFEND_ALARM_ALLY_SHELL_EXEMPT and src ~= "tank")) then
             local hs = C.HEAT_SELF_STAMP_TICKS or 150
             self_heat = (p._heat_shot_tick and (hit - p._heat_shot_tick) < hs)
                         or (p._ally_heat_tick and (hit - p._ally_heat_tick) < hs)

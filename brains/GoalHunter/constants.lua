@@ -269,6 +269,23 @@ M.TAKE_COVER_LETHAL_PATH = true  -- 2026-12-10
 -- danger margin 0.7, and beat the take (184.2). The take was dropped.
 -- Off (MAST, KEEL) = the floor at any margin > 0.
 M.TAKE_COVER_PRETEND_HAUL_MARGIN = true  -- 2026-12-10
+-- DEFEND_ALARM_ALLY_SHELL_EXEMPT (2026-12-11, bug fix, HELM; needs
+-- DEFEND_ALARM_HEAT): an ally's (or our own) shell that hits a team pill
+-- is not an enemy hit for the defend alarm, also when pill strays were
+-- near the pill at the time. Two parts (perception.lua):
+--   (a) shell_source_class never answers "tank" for a NEUTRAL-labelled
+--       shell (pillbox fire): a back-ray miss blames the nearest live
+--       hostile/neutral pill in range (PILLBOX_RANGE_WU), else "npill".
+--   (b) the own/ally heat exemption (_heat_shot_tick / _ally_heat_tick
+--       inside HEAT_SELF_STAMP_TICKS) also applies when the source log saw
+--       a shell (via=shell), unless that shell was an enemy tank's.
+-- Why: 20261211_084947_1_hvm1211_g06 bot3 t=22487 (brain tick, 7:29):
+-- ally bot2's HAUL_SHELL (fired t=22462 from (135,133)) hit our pill #14
+-- (131,131). Hostile pill #4's strays were near; one missed its back-ray
+-- and read as "tank", so PILL_HIT_SRC said src=tank via=shell, the ally
+-- exemption was skipped, and DEFEND_ALARM_ON fired at t=22591 (FULL).
+-- Off (MAST, KEEL) = the old rule. No new numbers.
+M.DEFEND_ALARM_ALLY_SHELL_EXEMPT = true  -- 2026-12-11
 -- Radial falloff at the edge of PILL_RANGE_MAP. 0.5 = 50% drop, so the
 -- rim reads as 50% of point-blank danger. The whole disk is in the
 -- pill's actual fire range; the earlier 1-d/(R+1) curve dropped to
@@ -10822,6 +10839,9 @@ M.PRESETS = {
     -- 2026-12-10: the pretend haul floor at any margin
     -- (TAKE_COVER_PRETEND_HAUL_MARGIN comment).
     TAKE_COVER_PRETEND_HAUL_MARGIN = false,
+    -- 2026-12-11: an ally shell can read as an enemy tank hit
+    -- (DEFEND_ALARM_ALLY_SHELL_EXEMPT comment).
+    DEFEND_ALARM_ALLY_SHELL_EXEMPT = false,
     -- 2026-12-08 (Andrew): Manhattan repair-dead distance
     -- (REPAIR_DEAD_COST_EUCLID comment).
     REPAIR_DEAD_COST_EUCLID = false,
@@ -12276,6 +12296,9 @@ M.PRESETS.mast = {
   -- Added after 2.2.1 (2026-12-10): 2.2.1 bid the pretend haul floor at any
   -- margin (TAKE_COVER_PRETEND_HAUL_MARGIN comment).
   TAKE_COVER_PRETEND_HAUL_MARGIN    = false,
+  -- Added after 2.2.1 (2026-12-11): 2.2.1 could count an ally's shell as an
+  -- enemy tank hit (DEFEND_ALARM_ALLY_SHELL_EXEMPT comment).
+  DEFEND_ALARM_ALLY_SHELL_EXEMPT    = false,
   -- Added after 2.2.1 (2026-12-08, Andrew): 2.2.1 priced a dead pill's
   -- repair on Manhattan distance (REPAIR_DEAD_COST_EUCLID comment).
   REPAIR_DEAD_COST_EUCLID           = false,
