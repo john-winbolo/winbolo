@@ -2752,9 +2752,8 @@ end
 -- row.reject "pill_shot(...)"; true. Knob off: false, no work.
 function M.pill_fire_reject(state, world, info, now, row)
   if not C.BUILDER_HOLD_UNDER_PILL_FIRE or row.quick then return false end
-  local res = danger.pill_shot_predict(state, world, info, now, row.mx, row.my, row.type)
-  danger.log_pill_shot_pred(state, now, "pool:" .. tostring(row.type), row.type,
-                            row.mx, row.my, res)
+  local res = danger.pill_send_check(state, world, info, now, "pool:" .. tostring(row.type),
+                                     row.type, row.mx, row.my)
   if not (res and res.hit) then return false end
   local h = res.hit
   row.reject = string.format("pill_shot(pill #%s fired %s ends +%dt %s)", tostring(h.pill),

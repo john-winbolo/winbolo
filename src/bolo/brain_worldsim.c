@@ -27,6 +27,7 @@
 
 #include "brain_worldsim.h"
 #include "sim_rules.h"
+#include "util.h"
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
@@ -344,6 +345,7 @@ void brainWorldSimClear(BrainWorldSim *sim) {
   sim->dwell_ticks = 0;
   sim->exit_start = 0;
   sim->real_speed = 0;
+  sim->real_turn = 0;
 
   memset(&sim->lgm, 0, sizeof(sim->lgm));
   sim->lgm.dispatch_tick = -1;
@@ -514,6 +516,40 @@ void brainWorldSimSetRealSpeed(BrainWorldSim *sim, int on, float accel_rate,
   sim->real_min_move = (min_move > 0) ? min_move : (int) classic.tank_min_move;
 }
 
+/* The classic turn rates by terrain type (bolo_map.c mapGetTurnRate). A
+ * pillbox square and a building turn at 0, as there. */
+static void wsim_classic_turn(float *out) {
+  SimRules classic;
+  int i;
+  simRulesClassic(&classic);
+  for (i = 0; i < 16; i++) out[i] = 0.0f;
+  out[1]  = classic.turn_river;
+  out[2]  = classic.turn_swamp;
+  out[3]  = classic.turn_crater;
+  out[4]  = classic.turn_road;
+  out[5]  = classic.turn_forest;
+  out[6]  = classic.turn_rubble;
+  out[7]  = classic.turn_grass;
+  out[9]  = classic.turn_boat;
+  out[10] = classic.turn_deep_sea;
+  out[11] = classic.turn_refuel_base;
+}
+
+void brainWorldSimSetRealTurn(BrainWorldSim *sim, int on, const float *rates,
+                              int pct) {
+  int i;
+  if (!sim) return;
+  sim->real_turn = on ? 1 : 0;
+  if (!on) return;
+  if (rates) {
+    for (i = 0; i < 16; i++) sim->turn_rate[i] = rates[i];
+  } else {
+    wsim_classic_turn(sim->turn_rate);
+  }
+  if (pct <= 0) pct = 100;
+  for (i = 0; i < 16; i++) sim->turn_rate[i] = sim->turn_rate[i] * pct / 100;
+}
+
 static int wsim_exit_clear(const BrainWorldSim *sim, const WSimTank *our) {
   int i;
   int r2 = sim->pill_range * sim->pill_range;
@@ -533,10 +569,10 @@ static int wsim_exit_clear(const BrainWorldSim *sim, const WSimTank *our) {
 /* ------------------------------------------------------------------ */
 
 /* Our tank's track: its position at the end of tick `tick` (1-based).
- * Each tick is written once; only the first WSIM_TRACK_MAX are kept. */
+ * Each tick is written once; only the first WSIM_TRACK_LONG_MAX are kept. */
 static void wsim_track_record(BrainWorldSim *sim, const WSimTank *our,
                               int tick) {
-  if (tick < 1 || tick > WSIM_TRACK_MAX || tick <= sim->track_n) return;
+  if (tick < 1 || tick > WSIM_TRACK_LONG_MAX || tick <= sim->track_n) return;
   sim->track_wx[tick - 1] = our->wx;
   sim->track_wy[tick - 1] = our->wy;
   sim->track_n = tick;
@@ -575,6 +611,11 @@ WSimResult brainWorldSimRun(BrainWorldSim *sim, int max_ticks) {
    * residual is not in BrainInfo, so it starts at 0. */
   float real_spd = 0.0f;
   int real_resid = 0;
+  /* Real turn: our heading (bradians), and the side and tick count of the
+   * turn in progress (tank.c firstLeft / firstRight). */
+  float turn_angle = 0.0f;
+  int turn_side = 0;
+  int turn_first = 0;
 
   memset(&result, 0, sizeof(result));
   result.arrival_tick = -1;
@@ -589,6 +630,7 @@ WSimResult brainWorldSimRun(BrainWorldSim *sim, int max_ticks) {
   our = &sim->tanks[sim->our_tank_idx];
   initial_armour = our->armour;
   real_spd = (float)our->speed / 4.0f;   /* BrainInfo speed is WU/tick * 4 */
+  turn_angle = (float)our->direction;
 
   for (tick = 1; tick <= max_ticks; tick++) {
     int i;
@@ -628,7 +670,62 @@ WSimResult brainWorldSimRun(BrainWorldSim *sim, int max_ticks) {
       if (spd > 0 && dist_sq > 0) {
         float dist = sqrtf((float)dist_sq);
         float move = spd;
-        if (sim->real_speed) {
+        int turning = sim->real_speed && sim->real_turn;
+        int turn_arrived = 0;
+        if (turning) {
+          /* tank.c tankTurn toward the waypoint centre, tankAccel with the
+           * accelerate key held, then the tankMoveUnified residual move on
+           * the 16-way heading. */
+          float rate = sim->turn_rate[terrain];
+          float want = (float)utilCalcAngle((WORLD)our->wx, (WORLD)our->wy,
+                                            (WORLD)dest_wx, (WORLD)dest_wy);
+          float diff = want - turn_angle;
+          while (diff > 128.0f) diff -= 256.0f;
+          while (diff <= -128.0f) diff += 256.0f;
+          if (diff != 0.0f) {
+            int side = (diff < 0.0f) ? -1 : 1;
+            float amt = rate;
+            if (side != turn_side) {
+              turn_side = side;
+              turn_first = 0;
+            }
+            if (turn_first < 6) {
+              turn_first++;
+              amt /= 8.0f;
+            }
+            if (fabsf(diff) <= amt) {
+              turn_angle = want;
+            } else {
+              turn_angle += (float)side * amt;
+            }
+            if (turn_angle < 0.0f) turn_angle += 256.0f;
+            if (turn_angle >= 256.0f) turn_angle -= 256.0f;
+          } else {
+            turn_side = 0;
+          }
+          if (real_spd > spd) {
+            real_spd -= sim->real_decel_rate;
+            if (real_spd < 0.0f) real_spd = 0.0f;
+          } else if (real_spd < spd) {
+            real_spd += sim->real_accel_rate;
+            if (real_spd > spd) real_spd = spd;
+          }
+          real_resid += (int)real_spd;
+          if (real_resid >= sim->real_min_move) {
+            int ax, ay;
+            utilCalcDistance(&ax, &ay, (TURNTYPE)utilGet16Dir((TURNTYPE)turn_angle),
+                             real_resid);
+            real_resid = 0;
+            /* The building nudge holds the tank, as the straight model. */
+            if (sim->terrain_speed[wsim_terrain_at(sim->map, our->wx + ax,
+                                                   our->wy + ay)] > 0.0f) {
+              our->wx += ax;
+              our->wy += ay;
+            }
+          }
+          turn_arrived = ((our->wx >> 8) == (dest_wx >> 8) &&
+                          (our->wy >> 8) == (dest_wy >> 8));
+        } else if (sim->real_speed) {
           /* tank.c tankAccel with the accelerate key held, then the
            * tankMoveUnified residual move. */
           if (real_spd > spd) {
@@ -646,7 +743,7 @@ WSimResult brainWorldSimRun(BrainWorldSim *sim, int max_ticks) {
             move = 0.0f;
           }
         }
-        if (sim->real_speed && move > 0.0f) {
+        if (!turning && sim->real_speed && move > 0.0f) {
           /* A step onto a square the tank cannot drive on (a building or a
            * half building: terrain_speed 0) does not happen: the engine's
            * building nudge (tank.c tankMoveUnified Step 4, circle mode)
@@ -657,10 +754,12 @@ WSimResult brainWorldSimRun(BrainWorldSim *sim, int max_ticks) {
             move = 0.0f;
           }
         }
-        if (move >= dist) {
+        if (turning ? turn_arrived : (move >= dist)) {
           /* Arrived at waypoint */
-          our->wx = dest_wx;
-          our->wy = dest_wy;
+          if (!turning) {
+            our->wx = dest_wx;
+            our->wy = dest_wy;
+          }
           path_idx++;
           if (path_idx >= incoming_end && result.arrival_tick < 0) {
             result.arrival_tick = (int16_t)tick;
@@ -680,7 +779,7 @@ WSimResult brainWorldSimRun(BrainWorldSim *sim, int max_ticks) {
              * park next to a hostile pillbox. */
             if (sim->dwell_ticks <= 0) goto done;
           }
-        } else {
+        } else if (!turning) {
           our->wx += (int)(dx * move / dist);
           our->wy += (int)(dy * move / dist);
         }

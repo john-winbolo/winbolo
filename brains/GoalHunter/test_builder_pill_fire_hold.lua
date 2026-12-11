@@ -19,6 +19,8 @@
 --   8. knob off: no prediction, no log.
 --   9. the pill's reload as we see it (danger.note_pill_fire): a calm
 --      pill seen firing every 6 ticks is predicted at 6, not 100.
+--  10. steer (C.BUILDER_SEND_STEER_PATHS): death 1 is sent with the tank
+--      on a candidate path; death 2 is refused (no candidate helps).
 --
 -- Run from this directory with the LuaJIT built beside the game:
 --   ../../build-own/_deps/luajit_src-src/src/luajit.exe test_builder_pill_fire_hold.lua
@@ -77,6 +79,65 @@ local function calc_dist(a, speed)
   return rnd(speed * math.cos(r)), rnd(speed * math.sin(r))
 end
 
+-- The c-sim, for the steer candidates (section 10): brain_worldsim.c with
+-- real speed and real turn. Our tank starts on its heading and speed,
+-- turns toward each waypoint centre (grass 1, forest 0.5 bradians a tick,
+-- an eighth for the first 6 ticks), speeds up 0.25 a tick to the square's
+-- top speed (grass 12, forest 6), moves its residual (6 or more) on the
+-- 16-way heading, and reaches a waypoint when it enters its square. After
+-- the path it stands.
+local WS = { path = nil, x = 0, y = 0, dir = 0, spd = 0, trk = {}, n = 0 }
+_G.wsim_clear = function() WS.path = nil end
+_G.wsim_add_pill = function() end
+_G.wsim_set_attack_target = function() end
+_G.wsim_add_tank = function(wx, wy, dir, speed, ours)
+  if ours then WS.x, WS.y, WS.dir, WS.spd = wx, wy, dir or 0, speed or 0 end
+end
+_G.wsim_set_path = function(p) WS.path = p end
+local function dir16(a)
+  if a <= 8 then return 0 end
+  return (math.ceil((a - 8) / 16) * 16) % 256
+end
+_G.wsim_run = function(max)
+  local x, y, wi, P = WS.x, WS.y, 1, WS.path or {}
+  local ang, spd, resid, side, first = WS.dir, WS.spd / 4, 0, 0, 0
+  for t = 1, max do
+    if wi <= #P / 2 then
+      local tx, ty = P[2 * wi - 1] * 256 + 128, P[2 * wi] * 256 + 128
+      local forest = FOREST[bit.rshift(y, 8) * 256 + bit.rshift(x, 8)]
+      local top, rate = forest and 6 or 12, forest and 0.5 or 1
+      local diff = calc_angle(x, y, tx, ty) - ang
+      while diff > 128 do diff = diff - 256 end
+      while diff <= -128 do diff = diff + 256 end
+      if diff ~= 0 then
+        local sd = diff < 0 and -1 or 1
+        if sd ~= side then side, first = sd, 0 end
+        if first < 6 then first = first + 1; rate = rate / 8 end
+        if math.abs(diff) <= rate then ang = ang + diff else ang = ang + sd * rate end
+        ang = ang % 256
+      else
+        side = 0
+      end
+      if spd > top then spd = math.max(0, spd - 0.25)
+      elseif spd < top then spd = math.min(top, spd + 0.25) end
+      resid = resid + math.floor(spd)
+      if resid >= 6 then
+        local ax, ay = calc_dist(dir16(ang), resid)
+        x, y, resid = x + ax, y + ay, 0
+      end
+      if bit.rshift(x, 8) == P[2 * wi - 1] and bit.rshift(y, 8) == P[2 * wi] then wi = wi + 1 end
+    end
+    WS.trk[2 * t - 1], WS.trk[2 * t] = x, y
+    WS.n = t
+  end
+  return { damage = 0 }
+end
+_G.wsim_our_track_long = function(max, out)
+  local n = math.min(max, WS.n)
+  for i = 1, 2 * n do out[i] = WS.trk[i] end
+  return n, out
+end
+
 -- The walk sim: a recorded walk (WALK_FIX) when set, else straight at the
 -- target centre at the square's man speed (lgmTravelTicksCore).
 local WALK_FIX
@@ -109,6 +170,7 @@ local danger  = require("danger")
 local builder = require("builder")
 local BP      = require("builder_pool")
 C.BUILDER_ENEMY_TANK_KEEPOUT = false        -- the keep-out has its own test
+C.BUILDER_SEND_STEER_PATHS = 0             -- sections 1-9: the prediction alone
 danger.lgm_certain_death = function() return nil end   -- its own test
 
 local pass, fail = 0, 0
@@ -504,6 +566,66 @@ do
   local b = predict(st, w, tinfo(TX, TY), 103, 132, "wall")
   check("calm pill, nothing seen: few shots", a and a.n <= 3, desc(a))
   check("seen reload 6: refused", b and b.hit and b.hit.pill == 0 and b.n > a.n, desc(b))
+end
+
+-- ── 10. steer the tank so the send can go ────────────────────────────────
+print("10. steer (BUILDER_SEND_STEER_PATHS)")
+do
+  LOG = {}
+  C.BUILDER_SEND_STEER_PATHS, C.BUILDER_SEND_STEER_SECONDS = 2, 5
+  -- Death 1: on its nav path the shot fired 37 ticks after the send kills
+  -- him; a candidate path moves the tank, the pill aims there, and the
+  -- shot misses: sent, and the tank steers.
+  local st = tstate(nil, 609)
+  st._pts = FIX1.track
+  WALK_FIX = FIX1.walk
+  track(st, st._pts)
+  local i1 = tinfo(FIX1.tankx, FIX1.tanky, FIX1.shells)
+  i1.direction, i1.speed = FIX1.tank_angle, FIX1.speed
+  local r = danger.pill_send_check(st, tworld(), i1, 609, "onpath_farm", "farm", 106, 129)
+  for i, c in ipairs(r and r.cands or {}) do
+    print(string.format("     cand %d off=%d to=(%d,%d) n=%s %s", i, c.off, c.mx, c.my, tostring(c.n),
+                        c.res and (c.res.hit and ("hit f=" .. tostring(c.res.hit.f) .. " t=" .. tostring(c.res.hit.t)) or "miss") or "?"))
+  end
+  check("death 1: candidates tried", r and r.cands and #r.cands >= 1, r and r.cands and #r.cands)
+  check("death 1: steered, sent", r and not r.hit and r.steer ~= nil, desc(r))
+  check("death 1: the nav path hit was the f=37 shot", r and r.nav_hit and r.nav_hit.f == 37,
+        r and r.nav_hit and r.nav_hit.f)
+  local ss = st._send_steer
+  check("death 1: the tank's steer orders", ss and ss.goal and ss.goal.kind == "goto_tile"
+        and r.steer and ss.mx == r.steer.mx and ss.until_t == 609 + math.min(250, r.trip + r.lag),
+        ss and ss.until_t)
+  check("death 1: steer log line", logged("^BUILDER_PILL_SHOT_PRED t=609 steer site=onpath_farm") ~= nil,
+        LOG[1])
+  check("death 1: candidate lines", logged("^BUILDER_PILL_SHOT_CAND t=609 cand=1") ~= nil
+        and logged(" chosen$") ~= nil, LOG[2])
+  -- Death 2: the shot fired 1 tick after the send hits the pill he
+  -- rebuilds beside him; no tank path changes that: refused.
+  LOG = {}
+  st = tstate(nil, 2287)
+  st._pts = FIX2.track
+  WALK_FIX = FIX2.walk
+  track(st, st._pts)
+  local i2 = tinfo(FIX2.tankx, FIX2.tanky, FIX2.shells)
+  i2.direction, i2.speed = FIX2.tank_angle, FIX2.speed
+  r = danger.pill_send_check(st, tworld(nil, true), i2, 2287, "trepair", "rebuild", 104, 133)
+  for i, c in ipairs(r and r.cands or {}) do
+    print(string.format("     cand %d off=%d to=(%d,%d) %s", i, c.off, c.mx, c.my,
+                        c.res and (c.res.hit and ("hit f=" .. tostring(c.res.hit.f)) or "miss") or "?"))
+  end
+  check("death 2: candidates tried", r and r.cands and #r.cands >= 1, r and r.cands and #r.cands)
+  check("death 2: every candidate hits: refused", r and r.hit and r.hit.f == 1 and not r.steer, desc(r))
+  check("death 2: no steer orders", st._send_steer == nil)
+  -- Paths 0: the prediction alone (no candidate).
+  C.BUILDER_SEND_STEER_PATHS = 0
+  st = tstate(nil, 609)
+  st._pts = FIX1.track
+  WALK_FIX = FIX1.walk
+  track(st, st._pts)
+  r = danger.pill_send_check(st, tworld(), tinfo(FIX1.tankx, FIX1.tanky, FIX1.shells), 609,
+                             "onpath_farm", "farm", 106, 129)
+  check("paths 0: refused, no candidate", r and r.hit and not r.cands, desc(r))
+  WALK_FIX = nil
 end
 
 print(string.format("\n%d passed, %d failed", pass, fail))
