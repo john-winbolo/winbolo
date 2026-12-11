@@ -9355,6 +9355,50 @@ M.BUILDER_SEND_STEER_MARGIN_WU = 128
 -- false => only a shell inside the hit radius ends on our tank.
 -- PRESETS.mast and PRESETS.keel = false.
 M.BUILDER_SEND_STEER_MARGIN_TANK = true
+-- A predicted pill shot ends at the first thing it hits, as the engine
+-- does (Andrew/Lead 2026-12-11, base shield sustain false alarms; arena
+-- ex2_bss_on brain t=775: 9 refusals "how=tank miss_dist=0.42"). The
+-- prediction (danger.lua fly_shell) puts a pill's new shell where it
+-- stands after its fire tick and tested squares only after each later
+-- move. That first square was never tested: pill (101,132) shot at our
+-- tank on the pad (102,131), the shell started on the wall square
+-- (101,131), its first move took it to the pad square, and the
+-- prediction flew it on to the tank, where the blast caught the builder
+-- walking out to repair that wall. The engine (shellsUpdate, then
+-- shellsCalcCollision on the moved shell) ends it on the wall; the
+-- tank's armour did not drop.
+-- true => a predicted pill shot is also tested on the square it stands
+-- on after its fire tick (a live pill but its own, our tank or another
+-- tank, a base that stops it, a wall, a half wall, a forest or a boat):
+-- the shell ends there.
+-- false => tested only after its first move (the old prediction).
+-- Shells already in the air are tested as before (the engine has tested
+-- the square they stand on). PRESETS.mast and PRESETS.keel = false.
+M.PILL_SHOT_PRED_FIRE_SQUARE = true
+-- The send margins as the engine kills (Andrew/Lead 2026-12-11, arena
+-- ex2_bss_on: with the fire-square fix the base shield sustain sends were
+-- still refused, by BUILDER_SEND_STEER_MARGIN_WU round a blast on the wall
+-- square and round a blast on the tank's front edge).
+-- true => with the margins on (BUILDER_SEND_STEER_PATHS >= 1 and
+-- BUILDER_SEND_STEER_MARGIN_WU > 0) the kill test in the pill shot
+-- prediction (danger.lua fly_shell) adds BUILDER_SEND_STEER_MARGIN_WU only
+-- where the engine can kill him:
+--   a. a blast on a solid square (a wall, a half wall, a live pill or a
+--      base square, or a shell's hit on the pill, wall or terrain there):
+--      no margin; only a builder on that square dies (lgm.c
+--      lgmBlastCatches).
+--   b. a hit on our tank ("tank", or "tank_near" with
+--      BUILDER_SEND_STEER_MARGIN_TANK): the blast stays where the shell
+--      stops, on the tank's side toward the shooter. The margin (for the
+--      real tank off its c-sim track, and for his steps off his plan)
+--      counts for a builder level with or in front of the tank's centre
+--      along the shell's flight, and for one walking back into the tank; a
+--      builder behind it, leaving by the back of the tank, is caught only
+--      inside the blast area (hitRulesBuilderCaught).
+--   c. any other blast on open ground: the margin as before.
+-- false => the margin counts round every blast. PRESETS.mast and
+-- PRESETS.keel = false.
+M.BUILDER_SEND_MARGIN_EXACT = true
 -- Send-steer lock guard (Andrew/Lead 2026-12-11; g06 bot2 brain t=7278-7515).
 -- A safe send with pill shots on the nav path locks the tank onto the
 -- c-sim track (danger.lua pill_send_check) for the trip. In g06 the track
@@ -11851,6 +11895,11 @@ M.PRESETS = {
     BUILDER_SEND_STEER_PATHS      = 0,
     --   2026-12-11: a shell near our tank's c-sim track may hit it.
     BUILDER_SEND_STEER_MARGIN_TANK = false,
+    --   2026-12-11: a predicted pill shot ends on the square it stands on
+    --   after its fire tick. KEEL tested it only after its first move.
+    PILL_SHOT_PRED_FIRE_SQUARE = false,
+    --   2026-12-11: the send margin only where the engine can kill him.
+    BUILDER_SEND_MARGIN_EXACT = false,
     --   2026-12-11: the send-steer lock ends on a goal change or a hit,
     --   and a stale nav chain makes no track. KEEL held it to the end.
     BUILDER_SEND_NAV_LOCK_GUARD   = false,
@@ -12552,6 +12601,8 @@ M.PRESETS.mast = {
   BUILDER_HOLD_UNDER_PILL_FIRE      = false,
   BUILDER_SEND_STEER_PATHS          = 0,
   BUILDER_SEND_STEER_MARGIN_TANK    = false,  -- 2.2.1 had no send steer or its margin
+  PILL_SHOT_PRED_FIRE_SQUARE        = false,  -- 2.2.1 had no pill shot prediction
+  BUILDER_SEND_MARGIN_EXACT         = false,  -- 2.2.1 had no send margin
   BUILDER_SEND_NAV_LOCK_GUARD       = false,
   ATTACK_PP_HOLD_SAFE_SPOT          = false,
   BUILDER_LEASH_EUCLID              = false,  -- Manhattan leash, as in 2.2.1

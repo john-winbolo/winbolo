@@ -23,6 +23,11 @@
 --      on a candidate path; death 2 is refused (no candidate helps).
 --  11. the steer margin on our tank (C.BUILDER_SEND_STEER_MARGIN_TANK):
 --      the panic-drop arena death, an enemy shell 118 wu off the track.
+--  12. a pill shot ends on the square it stands on after its fire tick
+--      (C.PILL_SHOT_PRED_FIRE_SQUARE): arena ex2_bss_on t=775, the
+--      half wall between the pill and the tank stops the shell.
+--  13. the send margins as the engine kills (C.BUILDER_SEND_MARGIN_EXACT):
+--      the ex2 wall send, a front hit with a back exit and a front exit.
 --
 -- Run from this directory with the LuaJIT built beside the game:
 --   ../../build-own/_deps/luajit_src-src/src/luajit.exe test_builder_pill_fire_hold.lua
@@ -59,7 +64,11 @@ for _, xy in ipairs({ { 104, 127 }, { 105, 127 }, { 104, 128 }, { 105, 128 }, { 
                       { 104, 129 }, { 105, 129 }, { 106, 129 } }) do
   FOREST[xy[2] * 256 + xy[1]] = true
 end
-_G.get_terrain = function(mx, my) return FOREST[my * 256 + mx] and 5 or 7 end
+-- TT[key]: a terrain code that overrides the grass and forest (section 12).
+local TT = {}
+_G.get_terrain = function(mx, my)
+  return TT[my * 256 + mx] or (FOREST[my * 256 + mx] and 5 or 7)
+end
 _G.cpf_lgm_man_speed = function(mx, my) return FOREST[my * 256 + mx] and 8 or 16 end
 
 -- util.c utilCalcAngle / utilCalcDistance, for the straight walk stub.
@@ -761,6 +770,124 @@ do
   C.BUILDER_SEND_STEER_PATHS, C.BUILDER_SEND_STEER_MARGIN_WU = paths, margin
   C.BUILDER_SEND_STEER_MARGIN_TANK = mt
   WALK_FIX = nil
+end
+
+-- ── 12. the shell ends on the square it stands on after its fire tick ──
+-- Arena ex2_bss_on (debug session 20261211_021848_1_ex1, brain t=775):
+-- pill #0 at (101,132) fires at our still tank on the base pad (102,131);
+-- the builder goes out to repair the half wall (101,131) between them. The
+-- shell stands on the wall square after its fire tick, and its first move
+-- takes it onto the pad square. The engine ends it on the wall (the tank's
+-- armour did not drop); the old prediction flew it on to the tank, and that
+-- blast caught the builder 0.42 squares off: 9 refusals, the wall fell.
+print("12. shell ends on its fire-tick square (PILL_SHOT_PRED_FIRE_SQUARE)")
+do
+  check("PILL_SHOT_PRED_FIRE_SQUARE default true", C.PILL_SHOT_PRED_FIRE_SQUARE == true)
+  check("PRESETS.keel off", C.PRESETS.keel.PILL_SHOT_PRED_FIRE_SQUARE == false)
+  check("PRESETS.mast off", C.PRESETS.mast.PILL_SHOT_PRED_FIRE_SQUARE == false)
+  local on0 = C.PILL_SHOT_PRED_FIRE_SQUARE
+  local tx, ty = 26224, 33621            -- the tank on the pad, as recorded
+  local WALL = 131 * 256 + 101
+  -- A calm pill that fired 94 ticks ago, reload 100: its next shot is on
+  -- errand tick 6, as in the arena (shot_tick 781 at t=775).
+  local function w12()
+    local p = { owner = "neutral", health = 15, mx = 101, my = 132,
+                _pf_last = NOW - 94, _pf_gap = 100 }
+    return { pills = { [0] = p }, pill_at = { [132 * 256 + 101] = { { pill = p } } } }
+  end
+  local function run(on, tt)
+    LOG = {}
+    C.PILL_SHOT_PRED_FIRE_SQUARE = on
+    TT[WALL] = tt
+    local st = tstate()
+    local r = predict(st, w12(), tinfo(tx, ty), 101, 131, "wall")
+    TT[WALL] = nil
+    return r
+  end
+  local r = run(false, C.T_HALFBUILD)
+  check("knob off: the shell flies through the wall to the tank, the blast catches him: refused",
+        r and r.hit and r.hit.pill == 0 and r.hit.how == "tank", desc(r))
+  r = run(true, C.T_HALFBUILD)
+  check("knob on: the shell ends on the half wall, he is not on it yet: sent",
+        r and not r.hit and r.n >= 1, desc(r))
+  r = run(true, C.T_BUILDING)
+  check("knob on, a full wall: sent", r and not r.hit and r.n >= 1, desc(r))
+  -- No wall on the square (a new wall to build there): nothing stops the
+  -- shell before the tank; it hits the tank and the blast catches him.
+  r = run(true, nil)
+  check("knob on, no wall: the shell reaches the tank, the blast catches him: refused",
+        r and r.hit and r.hit.pill == 0 and r.hit.how == "tank", desc(r))
+  C.PILL_SHOT_PRED_FIRE_SQUARE = on0
+end
+
+-- ── 13. the send margins as the engine kills (BUILDER_SEND_MARGIN_EXACT) ──
+-- With the steer on, BUILDER_SEND_STEER_MARGIN_WU (128) widened every blast.
+-- With the knob on: no margin round a blast on a solid square (only a
+-- builder on it dies), and round a hit on our tank only for a builder level
+-- with or in front of the tank's centre along the shell's flight.
+print("13. send margins as the engine kills (BUILDER_SEND_MARGIN_EXACT)")
+do
+  check("BUILDER_SEND_MARGIN_EXACT default true", C.BUILDER_SEND_MARGIN_EXACT == true)
+  check("PRESETS.keel off", C.PRESETS.keel.BUILDER_SEND_MARGIN_EXACT == false)
+  check("PRESETS.mast off", C.PRESETS.mast.BUILDER_SEND_MARGIN_EXACT == false)
+  local ex0, paths, mwu, mt = C.BUILDER_SEND_MARGIN_EXACT, C.BUILDER_SEND_STEER_PATHS,
+                              C.BUILDER_SEND_STEER_MARGIN_WU, C.BUILDER_SEND_STEER_MARGIN_TANK
+  C.BUILDER_SEND_STEER_PATHS, C.BUILDER_SEND_STEER_MARGIN_WU = 2, 128
+  C.BUILDER_SEND_STEER_MARGIN_TANK = true
+  -- ex2 wall layout (section 12), the margins on.
+  local WALL = 131 * 256 + 101
+  local function ex2(on)
+    LOG = {}
+    C.BUILDER_SEND_MARGIN_EXACT = on
+    TT[WALL] = C.T_HALFBUILD
+    local p = { owner = "neutral", health = 15, mx = 101, my = 132,
+                _pf_last = NOW - 94, _pf_gap = 100 }
+    local w = { pills = { [0] = p }, pill_at = { [132 * 256 + 101] = { { pill = p } } } }
+    local r = predict(tstate(), w, tinfo(26224, 33621), 101, 131, "wall")
+    TT[WALL] = nil
+    return r
+  end
+  local r = ex2(false)
+  check("ex2 wall, knob off: the margin round the wall blast refuses", r and r.hit and r.hit.pill == 0, desc(r))
+  r = ex2(true)
+  check("ex2 wall, knob on: he is not on the wall square: sent", r and not r.hit and r.n >= 1, desc(r))
+  -- A pill shell in the air flying east at our still tank (106,132); it
+  -- lands on the tank's west edge `k` moves from now. No pill in range.
+  local function front(on, k, dmx, dmy)
+    LOG = {}
+    C.BUILDER_SEND_MARGIN_EXACT = on
+    local sh = { { TX - 96 - 32 * k, TY, 64, 255, 40 } }
+    return predict(tstate(), { pills = {}, pill_at = {} }, tinfo(TX, TY, sh), dmx, dmy, "road")
+  end
+  -- Back exit: he walks east, away from the hit; on the hit tick he is
+  -- outside the blast area but inside the margin.
+  r = front(false, 4, 109, 132)
+  check("back exit, knob off: the margin refuses", r and r.hit and r.hit.f == nil, desc(r))
+  r = front(true, 4, 109, 132)
+  check("back exit, knob on: sent", r and not r.hit, desc(r))
+  -- Back exit, but the shell lands as he walks back into the tank
+  -- (panic_drop_tank_shell): the margin still counts.
+  local back_ok
+  for k = 30, 60 do
+    local r_on = front(true, k, 107, 132)
+    if r_on and r_on.hit and r_on.hit.lx then
+      local h = r_on.hit
+      local d2 = (h.lx - h.sx) ^ 2 + (h.ly - h.sy) ^ 2
+      if h.lx > TX and d2 > 144 * 144 then back_ok = r_on break end
+    end
+  end
+  check("back exit, walking home into the hit, knob on: refused", back_ok ~= nil, desc(back_ok))
+  -- Front exit: he walks west, toward the shell, in front of the tank.
+  r = front(true, 4, 103, 132)
+  check("front exit, knob on: refused", r and r.hit and r.hit.f == nil, desc(r))
+  r = front(false, 4, 103, 132)
+  check("front exit, knob off: refused", r and r.hit and r.hit.f == nil, desc(r))
+  -- Front exit into the blast area: refused with no margin at all.
+  C.BUILDER_SEND_STEER_PATHS = 0
+  r = front(true, 4, 103, 132)
+  check("front exit into the blast, no margins: refused", r and r.hit and r.hit.how == "tank", desc(r))
+  C.BUILDER_SEND_MARGIN_EXACT, C.BUILDER_SEND_STEER_PATHS = ex0, paths
+  C.BUILDER_SEND_STEER_MARGIN_WU, C.BUILDER_SEND_STEER_MARGIN_TANK = mwu, mt
 end
 
 print(string.format("\n%d passed, %d failed", pass, fail))

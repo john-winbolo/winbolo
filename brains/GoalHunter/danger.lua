@@ -1567,19 +1567,61 @@ local function fly_shell(cx, ob, off, hp)
   if hp then xs, ys, ax, ay = hp[1], hp[2], hp[3], hp[4] end
   local src = shell_src(ob)
   local ended = false
+  -- C.PILL_SHOT_PRED_FIRE_SQUARE: a predicted pill shot (hp) is
+  -- tested on the square it stands on after its fire tick too (t = 0, no
+  -- move): the engine tests the shell there. Its own pill does not stop it.
+  local t_lo = 1
+  local own_pill
+  if hp and C.PILL_SHOT_PRED_FIRE_SQUARE then
+    t_lo = 0
+    own_pill = world and world.pills and world.pills[ob.idnum]
+  end
   -- The builder test for a blast at (ex, ey) on flight tick t (errand tick
   -- off + t): a kill when any rewind r_lo .. r_hi kills him. lx, ly are his
   -- place at that r. His own errand clock runs `lag` ticks behind.
-  local function test(t, ex, ey, how)
+  -- tcx, tcy: for a hit on our tank ("tank", "tank_near"), its track
+  -- point on that tick (C.BUILDER_SEND_MARGIN_EXACT).
+  local exact = MARGIN2 and C.BUILDER_SEND_MARGIN_EXACT
+  local function test(t, ex, ey, how, tcx, tcy)
     local e = off + t
     cx.end_x, cx.end_y, cx.end_t = ex, ey, e
+    local sq_hit = how == "pill" or how == "wall" or how == "terrain"
+    local solid = ew and EW.dest_solid(e - lag, ex, ey)
     for r = r_lo, r_hi do
       local lx, ly = man_at(nw, dwell, e - r - lag, home_x, home_y)
-      if lx and (blast_catches(world, lx, ly, ex, ey, KILL2,
-                               how == "pill" or how == "wall"
-                               or how == "terrain",
-                               ew and EW.dest_solid(e - lag, ex, ey))
-                 or (MARGIN2 and (lx - ex) ^ 2 + (ly - ey) ^ 2 <= MARGIN2)) then
+      local caught = lx and blast_catches(world, lx, ly, ex, ey, KILL2, sq_hit, solid)
+      if lx and not caught and MARGIN2 and (lx - ex) ^ 2 + (ly - ey) ^ 2 <= MARGIN2 then
+        if not exact then
+          caught = true
+        elseif sq_hit or solid
+               or blast_square_solid(world, bit.rshift(math.floor(ex), 8),
+                                     bit.rshift(math.floor(ey), 8)) then
+          -- C.BUILDER_SEND_MARGIN_EXACT (a): a blast on a solid square
+          -- kills only a builder on that square (lgm.c lgmBlastCatches):
+          -- no margin.
+          caught = false
+        elseif tcx then
+          -- (b) a hit on our tank: the margin is for the real tank off
+          -- its track and for his own steps off his plan, and the shell
+          -- lands on the tank's side toward the shooter. A builder behind
+          -- the tank's centre along the shell's flight, and leaving it
+          -- (not nearer the centre than a tick before), gets no margin,
+          -- only the blast area. One walking back into the tank does: he
+          -- walks toward the blast (panic_drop_tank_shell).
+          local behind = (lx - tcx) * vx + (ly - tcy) * vy > 0
+          if behind then
+            local px, py = man_at(nw, dwell, e - r - lag - 1, home_x, home_y)
+            if px and (lx - tcx) ^ 2 + (ly - tcy) ^ 2
+                      < (px - tcx) ^ 2 + (py - tcy) ^ 2 then
+              behind = false
+            end
+          end
+          caught = not behind
+        else
+          caught = true                     -- (c) open ground: unchanged
+        end
+      end
+      if caught then
         local h = { t = e, sx = ex, sy = ey, lx = lx, ly = ly, src = src,
                  how = how, solid = (how == "wall" or how == "pill"
                                      or how == "base" or how == "terrain"),
@@ -1610,8 +1652,10 @@ local function fly_shell(cx, ob, off, hp)
     end
     return nil
   end
-  for t = 1, moves do
-    if xs then
+  for t = t_lo, moves do
+    if t == 0 then
+      -- C.PILL_SHOT_PRED_FIRE_SQUARE: where it stands now.
+    elseif xs then
       -- shellAdvance1Tick: whole world units out of the 1/256 accumulators.
       ax, ay = ax + xs, ay + ys
       local mx_, my_ = math.floor(ax / 256), math.floor(ay / 256)
@@ -1636,7 +1680,7 @@ local function fly_shell(cx, ob, off, hp)
     if lst then
       for i = 1, #lst do
         local p = lst[i].pill
-        if p and (p.health or 0) > 0 and not p.in_tank then
+        if p and (p.health or 0) > 0 and not p.in_tank and p ~= own_pill then
           hit, how = true, "pill"
           break
         end
@@ -1654,6 +1698,7 @@ local function fly_shell(cx, ob, off, hp)
     end
     -- (2) any tank but the shooter's. Our tank (i == 0) stands at its
     -- track point for errand tick e when there is a track.
+    local htx, hty
     for i = 0, nt - 1 do
       if TANKS[i * 3 + 3] ~= ob.owner then
         local tx, ty = TANKS[i * 3 + 1], TANKS[i * 3 + 2]
@@ -1667,18 +1712,19 @@ local function fly_shell(cx, ob, off, hp)
         if d2 < TANK_HIT2 then
           hit = true
           how = (i == 0) and "tank" or ("tank_p" .. tostring(TANKS[i * 3 + 3]))
+          if i == 0 then htx, hty = tx, ty end
           break
         end
         -- C.BUILDER_SEND_STEER_MARGIN_TANK: near our tank's track the real
         -- tank may be in its way: a blast here too, and the shell flies on.
         if i == 0 and TMARGIN2 and d2 < TMARGIN2 then
-          local h = test(t, sx, sy, "tank_near")
+          local h = test(t, sx, sy, "tank_near", tx, ty)
           if h then return h end
         end
       end
     end
     if hit then
-      local h = test(t, sx, sy, how)
+      local h = test(t, sx, sy, how, htx, hty)
       if h then return h end
       ended = true
       break
