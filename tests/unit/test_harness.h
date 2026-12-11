@@ -619,6 +619,9 @@ int run_local_map_index(void);
 int run_brain_crash_log_writes_file(void);
 int run_brain_crash_log_falls_back_to_luaptr(void);
 int run_brain_push_rules_written_on_change(void);
+/* info.ping_ms from ClientSim::brainPingMs (test_bot_host_brain_ping.c). */
+int run_bot_host_brain_ping_push(void);
+int run_bot_host_brain_ping_measured(void);
 int run_brain_bounds_tail_bad_steps(void);
 int run_brain_bounds_tail_bad_neutral(void);
 int run_brain_bounds_think_errors(void);
