@@ -2267,7 +2267,10 @@ M.PILL_THREATS_EUCLID = true
 -- that used U.mdist (or a hand-written |dx|+|dy|, or max(|dx|,|dy|)).
 -- Neighbour tests (<= 1, == 1), side-square-only tests and 4-way square
 -- walks keep Manhattan. The limit values are unchanged. false = the old
--- Manhattan / Chebyshev measure. KEEL / MAST: false.
+-- Manhattan / Chebyshev measure. KEEL / MAST: false. Kept on purpose:
+-- tank line-path step counts (exact for a line walk), the ORDER near-dead
+-- radius (orders are off), the kill-LGM standoff diamond (spot layout, not
+-- a range), place_line's square-scan test (exact for a square box).
 M.RANGE_EUCLID = true
 -- BASE_SHIELD_NOFOREST_REJECT_TICKS (2026-12-10, Andrew approved 7 s; debug
 -- session 20261209_223606_9_helm100c_g010 bot0 t=185060, pad (137,130)):
@@ -4217,7 +4220,7 @@ M.DRAIN_ARMOUR_MARGIN      = 3     -- extra armour buffer above flee threshold
 --   PENALTY x (1 - dist/RANGE)
 -- so a tank parked on the base costs the full PENALTY and one at the range edge
 -- costs nothing (was a flat step that treated 14 tiles like 0). Distance is
--- Manhattan (U.mdist), matching the range test. A tank an ALLY is already
+-- U.rdist, matching the range test. A tank an ALLY is already
 -- broadcasting an attack_tank goal against is skipped entirely ??? that threat is
 -- someone else's job and shouldn't also scare us off the pumps. The terms just
 -- add: no outnumbering multiplier (scaling by head count priced refuelling out
@@ -4467,7 +4470,7 @@ M.SPIKE_PAIR_WINDOW          = 300      -- ticks from the first landing to the s
 M.SPIKE_PAIR_COVER_DIST      = 8        -- tiles (euclid) between the two spikes, with LOS
 M.SPIKE_PAIR_SECOND_COST     = 1        -- pool cost of the second trip (wins the tank pool)
 M.SPIKE_FAIL_COOLDOWN        = 1500     -- ticks with no focused spike near a failed pair
-M.SPIKE_FAIL_COOLDOWN_RADIUS = 16       -- tiles (Manhattan) around the first spike
+M.SPIKE_FAIL_COOLDOWN_RADIUS = 16       -- tiles (U.rdist) around the first spike
 M.SPIKE_SYNC_TICKS           = 50       -- reserved for "team" (not built)
 M.SPIKE_JOIN_TIMEOUT         = 750      -- reserved for "team" (not built)
 -- PP_DEFAULT_* (Andrew, 2026-12-04, HELM: "the goal is to have almost 0
@@ -4885,7 +4888,7 @@ M.STRATEGIC_PLACE_DEFENSE_RADIUS      = 8     -- radius to count defending pills
 -- STRATEGIC_PLACE_DEFENSE_RADIUS: a pill 5-8 away gave little real support,
 -- so the spot lost its underdefended bonus. The unguarded-base checks keep
 -- STRATEGIC_PLACE_DEFENSE_RADIUS. PRESETS.mast and PRESETS.keel = 8 (old).
-M.PLACE_DEFENSE_NEED_RADIUS = 4                -- tiles (Manhattan); Andrew, 2026-12-06
+M.PLACE_DEFENSE_NEED_RADIUS = 4                -- tiles (U.rdist); Andrew, 2026-12-06
 M.STRATEGIC_PLACE_UNDERDEFENDED_BONUS = 50    -- bonus per missing defender (target: 2)
 M.STRATEGIC_PLACE_BEYOND_FRONT_PENALTY = 100  -- penalty for placing in enemy territory
 M.STRATEGIC_PLACE_FRONT_PROX_CAP      = 80    -- influence cap for front proximity bonus
@@ -5323,7 +5326,7 @@ M.CAPTURE_RACE_MODE_IMMINENT = true   -- also tag race_mode whenever imminent-ca
 M.CAPTURE_ROUTE_DIRECT       = true  -- master switch for the probe
 M.CAPTURE_ROUTE_ASTAR_BUDGET = 4000  -- A* node budget; matches compute_pool4_cost's land-only probe
 M.CAPTURE_ROUTE_TTL          = 100   -- ticks (~2 s) a verdict stays good before we re-probe
-M.CAPTURE_ROUTE_MOVE_TILES   = 6     -- re-probe once the tank is this far (Manhattan) from where we probed
+M.CAPTURE_ROUTE_MOVE_TILES   = 6     -- re-probe once the tank is this far (U.rdist) from where we probed
 M.CAPTURE_ROUTE_MIN_TIER     = 6     -- skip the probe below this capacity tier ??? the CPU is already hot
 -- Only probe once we are reasonably CLOSE (tank???pill Manhattan tiles, the same
 -- measure the pool-4 intercept and free-pill terms use). A far body is not worth
@@ -5333,7 +5336,7 @@ M.CAPTURE_ROUTE_MIN_TIER     = 6     -- skip the probe below this capacity tier 
 -- long path the wsim answers "do I die?" about the first fraction of it and calls
 -- that the whole route. Beyond this the cheap Dijkstra slate cost stands, exactly
 -- as it did before the probe existed.
-M.CAPTURE_ROUTE_MAX_TILES    = 10    -- tank???pill Manhattan tiles; farther pills are never probed
+M.CAPTURE_ROUTE_MAX_TILES    = 10    -- tank???pill U.rdist tiles; farther pills are never probed
 -- LONG ROUTES (Andrew, Dec 10, Dispatch #1515; g066 capture #11). true = a
 -- focus pill past CAPTURE_ROUTE_MAX_TILES is probed too: the same direct A*
 -- and wsim, the danger A* when the direct run is refused. A long route keeps
@@ -5359,7 +5362,7 @@ M.IMMINENT_CAPTURE_MIN_ARMOUR = 8    -- suppress override if armour below this (
 -- drops its own pill take for a far body, or a far bot wins the ally capture
 -- race against a near one. With this knob, the floor applies only when the
 -- pill is at most this many tiles from the tank. The tile distance is
--- Manhattan (U.mdist), the same measure as CAPTURE_ROUTE_MAX_TILES, so the
+-- U.rdist, the same measure as CAPTURE_ROUTE_MAX_TILES, so the
 -- "NOT-PROBED(21 tiles > 10)" text and this limit count tiles the same way.
 -- Bases do not use this limit (capture_base keeps the old rule).
 -- 0, nil or false = no distance limit (the old rule). PRESETS.mast uses 0.
@@ -8532,7 +8535,7 @@ M.ATTACK_BASE_LOG_CANDS            = 2    -- how many pool-7 candidates the
 -- from capturable.
 M.BASE_STEAL_MAX_ARMOUR = 24   -- fresh-observed engine armour at/below which a
                                -- base is "one push" from falling (<= 3 shells)
-M.BASE_STEAL_RANGE      = 6    -- tiles (manhattan) from the tank to the base
+M.BASE_STEAL_RANGE      = 6    -- tiles (U.rdist) from the tank to the base
 M.BASE_STEAL_COST       = 10   -- snap cost floor in the attack_base slot. Sits
                                -- above capture's IMMINENT_CAPTURE_FLOOR (5) and
                                -- below refuel's REFUEL_BASE_COST floor (25).
