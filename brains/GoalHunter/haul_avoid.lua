@@ -100,6 +100,7 @@ local function fires_on(p, mx, my, fr2)
   local dx, dy = p.mx - mx, p.my - my
   return dx * dx + dy * dy <= fr2 and PF.wall_hp_between(p.mx, p.my, mx, my) == 0
 end
+M.fires_on = fires_on   -- C.REFUEL_FIRE_FALLBACK route test (refuel_fire_fallback.lua)
 
 -- Why square (mx,my) is outside the haul's safe ground, or nil.
 function M.tile_why(pills, mx, my)

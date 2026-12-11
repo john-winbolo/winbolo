@@ -5247,6 +5247,9 @@ function Brain.think(info)
   -- stuck checks (haul_avoid.lua M.tick, reached through goals.HA: think()
   -- is at its upvalue cap). May set _force_replan_reason for this think.
   goals.HA.tick(state, info, now)
+  -- C.REFUEL_FIRE_FALLBACK: pill fire on the refuel pad (shield wait or
+  -- abort) or on the way there (re-pick the base). Knob off: no-op.
+  goals.RFF.tick(state, world, info, now)
   -- Peace list: a listed seat that just hurt us becomes a normal enemy for
   -- a while. No-op without a "peace=" token.
   attack.peace_update(state, info, now)
@@ -8048,6 +8051,9 @@ function Brain.think(info)
         -- Not on base yet, lock-in mode: hold position-based replans
         refuel_hold = true
       end
+      -- C.REFUEL_FIRE_FALLBACK: a pill shoots the pad and the base shield
+      -- can cover it: wait on the pad for the wall, no timer replan.
+      if refuel_needed and goals.RFF.holding(state, info) then refuel_hold = true end
 
       -- ── Refuel finished: RELEASE the goal, don't just flag a replan ──
       -- refuel_done below forces a replan every tick while refuel_at_base
