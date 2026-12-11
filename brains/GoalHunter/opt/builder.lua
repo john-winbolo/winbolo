@@ -1862,7 +1862,9 @@ function M.set_mode(state, world, info, goal)
     -- decide()'s place_pill checks (lgm_can_reach etc.) still apply.
     -- The long send limit is a builder walk: measured with U.leash_dist
     -- (straight line under BUILDER_LEASH_EUCLID). pdist (Manhattan) stays for
-    -- the "on the spot" (<= 1) and PLACE_EMERGENCY_MAX_DIST tests.
+    -- the "on the spot" (<= 1) test. The PLACE_EMERGENCY_MAX_DIST test is a
+    -- builder walk too: U.rdist (straight line under C.RANGE_EUCLID, the old
+    -- Manhattan pdist with it off; 2026-12-11).
     local ldist = U.leash_dist(tmx, tmy, goal.mx, goal.my)
     local deep_send = goal._focus_spike and trigger == nil and pdist > 1
                       and ldist <= C.PLACE_DISPATCH_MAX_DIST
@@ -1893,7 +1895,7 @@ function M.set_mode(state, world, info, goal)
        and (threat.coverage_at(tmx, tmy) or 0) <= 0 then
       trig_send = false
     end
-    local close_enough = (goal._place_forced and pdist <= C.PLACE_EMERGENCY_MAX_DIST)
+    local close_enough = (goal._place_forced and U.rdist(tmx, tmy, goal.mx, goal.my) <= C.PLACE_EMERGENCY_MAX_DIST)
                          or trig_send
                          or pdist <= 1
                          or deep_send
