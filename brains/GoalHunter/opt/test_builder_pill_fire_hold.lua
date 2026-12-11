@@ -1,24 +1,22 @@
 -- =========================================================================
 -- test_builder_pill_fire_hold.lua -- standalone unit tests (2026-12-10) for
--- C.BUILDER_HOLD_UNDER_PILL_FIRE (proposal P1: keep the builder in the tank
--- while a hostile pill fires at the tank). danger.pill_fire_hold,
+-- C.BUILDER_HOLD_UNDER_PILL_FIRE: predict where the hostile pills' shells
+-- land over the builder's trip (out, build, back) and refuse the send only
+-- when a predicted shell kills him. danger.pill_shot_predict,
 -- builder.lua send_refused, builder_pool.pill_fire_reject.
--- Arena p1_builder_out_under_pill_fire (849dfc487): with only the certain-
--- death check, the bot sent its builder to a tree (game 1218) and a road
--- repair (game 5228) while pill #1 shot the tank; both builders died.
+-- Arena p1_builder_out_under_pill_fire: with only the certain-death check
+-- the bot sent its builder to a tree (game 1218) and a pill rebuild (game
+-- 4574) while pill #0 shot the tank; both builders died.
 --   0. knobs: on by default, off in KEEL and MAST.
---   1. a hostile pill in range, threat above the limit: every errand site
---      is refused, bail "pill_fire", one log line per hold.
---   2. per-site limits: gather LGM_GATHER_MAX_DANGER, slow_build
---      LGM_DANGER_MED, water_build LGM_DANGER_HIGH.
---   3. no hold: our own pill in range, the hostile pill out of range, or
---      no threat at the tank.
---   4. exempt sends: goal pill_place, the forced place, sea_mine /
---      sea_boat, base shield sustain, the forced wall-shield slot.
---   5. builder pool: a row is rejected with reason pill_fire(...); a quick
---      repair row is not.
---   6. knob off: no hold, no log (today's sends).
--- No engine: lgm_certain_death is a stub (no shell), keep-out off.
+--   1. a predicted hit refuses: the builder walks into the pill's fire line.
+--   2. the same layout with the trip off the fire line sends (close log).
+--   3. a shell already in the air on his trip refuses.
+--   4. the tank out of the pill's range: no shot, send.
+--   5. the two arena deaths (recorded tank track, shells, builder walk):
+--      the prediction catches the shell that killed him.
+--   6. lag: ping_ms shifts the trip and widens each fire tick.
+--   7. exempt sends, the builder pool row, the quick repair row.
+--   8. knob off: no prediction, no log.
 --
 -- Run from this directory with the LuaJIT built beside the game:
 --   ../../build-own/_deps/luajit_src-src/src/luajit.exe test_builder_pill_fire_hold.lua
@@ -37,21 +35,79 @@ _G.print2 = cap
 _G.gh_threat = _G.gh_threat or setmetatable({}, { __index = function()
   return function() return 0 end
 end })
-_G.clock_us = _G.clock_us or function() return os.clock() * 1e6 end
+_G.clock_us = function() return os.clock() * 1e6 end
 _G.cpf_dijkstra_lookup_by_kind = function() return 10 end
 _G.cpf_dijkstra_trace_path_by_kind = function() return nil end
 _G.cpf_estimate_tank_travel_ticks = function() return 50 end
 _G.cpf_lgm_travel_ticks_map = function() return 10 end
 _G.KIND_NORMAL = 0
-_G.OBJECT_TANK, _G.OBJECT_SHOT = _G.OBJECT_TANK or 0, _G.OBJECT_SHOT or 1
-_G.OBJECT_HOSTILE = _G.OBJECT_HOSTILE or 1
+_G.OBJECT_TANK, _G.OBJECT_SHOT = 0, 1
+_G.OBJECT_HOSTILE = 1
+_G.TERRAIN_MASK, _G.TERRAIN_MINE_FLAG = 0x0F, 0x40
+if not math.atan2 then math.atan2 = function(y, x) return math.atan(y, x) end end
+
+-- Grass everywhere, and the forest beside the arena fight (recording
+-- keyframe): x 104..105 on y 127, x 104..106 on y 128..129.
+local FOREST = {}
+for _, xy in ipairs({ { 104, 127 }, { 105, 127 }, { 104, 128 }, { 105, 128 }, { 106, 128 },
+                      { 104, 129 }, { 105, 129 }, { 106, 129 } }) do
+  FOREST[xy[2] * 256 + xy[1]] = true
+end
+_G.get_terrain = function(mx, my) return FOREST[my * 256 + mx] and 5 or 7 end
+_G.cpf_lgm_man_speed = function(mx, my) return FOREST[my * 256 + mx] and 8 or 16 end
+
+-- util.c utilCalcAngle / utilCalcDistance, for the straight walk stub.
+local function calc_angle(x1, y1, x2, y2)
+  local gx, gy = math.abs(x2 - x1), math.abs(y2 - y1)
+  local a = math.atan(gx / gy)
+  a = (a / (2.0 * 3.14159)) * 360.0
+  a = (256.0 / 360.0) * a
+  if x2 - x1 <= 0 and y2 - y1 <= 0 then a = 256.0 - a
+  elseif x2 - x1 > 0 and y2 - y1 >= 0 then a = 128.0 - a
+  elseif x2 - x1 <= 0 and y2 - y1 >= 0 then a = a + 128.0 end
+  return a
+end
+local function rnd(v) return v >= 0 and math.floor(v + 0.5) or -math.floor(-v + 0.5) end
+local function calc_dist(a, speed)
+  a = a - 64
+  if a < 0 then a = a + 256.0 end
+  local r = (((360.0 / 256.0) * a) / 360.0) * (2.0 * 3.14159)
+  return rnd(speed * math.cos(r)), rnd(speed * math.sin(r))
+end
+
+-- The walk sim: a recorded walk (WALK_FIX) when set, else straight at the
+-- target centre at the square's man speed (lgmTravelTicksCore).
+local WALK_FIX
+_G.cpf_lgm_walk_path_wu = function(x, y, dmx, dmy, bx, by, maxt, stuck, out)
+  if WALK_FIX then
+    local n = #WALK_FIX / 2
+    for i = 1, 2 * n do out[i] = WALK_FIX[i] end
+    return n
+  end
+  local tx, ty = dmx * 256 + 128, dmy * 256 + 128
+  local n = 0
+  while n < maxt do
+    local mx, my = math.floor(x / 256), math.floor(y / 256)
+    local sp = (mx == bx and my == by) and 16 or cpf_lgm_man_speed(mx, my)
+    local ax, ay = calc_dist(calc_angle(x, y, tx, ty), sp)
+    x, y = x + ax, y + ay
+    n = n + 1
+    out[n * 2 - 1], out[n * 2] = x, y
+    if math.abs(x - tx) <= 16 and math.abs(y - ty) <= 16 then break end
+  end
+  return n
+end
+_G.cpf_lgm_walk_path = function(tmx, tmy, dmx, dmy, bx, by, maxt, stuck, out)
+  return cpf_lgm_walk_path_wu(tmx * 256 + 128, tmy * 256 + 128, dmx, dmy,
+                              bx, by, maxt, stuck, out)
+end
 
 local C       = require("constants")
 local danger  = require("danger")
 local builder = require("builder")
 local BP      = require("builder_pool")
 C.BUILDER_ENEMY_TANK_KEEPOUT = false        -- the keep-out has its own test
-danger.lgm_certain_death = function() return nil end   -- no shell in the air
+danger.lgm_certain_death = function() return nil end   -- its own test
 
 local pass, fail = 0, 0
 local function check(name, cond, got)
@@ -73,30 +129,142 @@ local function count(pat)
   return n
 end
 
--- ── Fixtures ─────────────────────────────────────────────────────────────
--- The arena layout: tank at (106,132), hostile pill #0 at (99,131) (7.1
--- squares: in range 8), our pill #1 at (104,133).
+-- ── Recorded fixtures (arena session 20261210_214646_1_p1fix_p1_builder,
+-- brainrec.btr): our tank and the shells in view on the send tick, our
+-- tank on each of the next 64 brain ticks (track), and the builder's walk
+-- out (one point per brain tick, to the stop on the target). Shells:
+-- { x, y, angle, owner, life }.
+local FIX1 = {
+  tankx = 27385, tanky = 33924, tank_angle = 205.7500, speed = 36,
+  shells = {
+    { 25821, 33727, 71, 255, 57 },
+  },
+  track = {
+    27377, 33921, 27369, 33918, 27361, 33915, 27354, 33912, 27347, 33909,
+    27341, 33903, 27335, 33897, 27330, 33892, 27325, 33887, 27320, 33882,
+    27315, 33877, 27311, 33873, 27307, 33869, 27305, 33863, 27303, 33857,
+    27303, 33857, 27299, 33848, 27299, 33848, 27295, 33839, 27295, 33839,
+    27292, 33832, 27292, 33832, 27292, 33824, 27292, 33824, 27292, 33818,
+    27292, 33818, 27292, 33812, 27292, 33812, 27292, 33806, 27292, 33806,
+    27295, 33799, 27295, 33799, 27298, 33792, 27298, 33792, 27302, 33783,
+    27302, 33783, 27306, 33774, 27310, 33770, 27314, 33766, 27318, 33762,
+    27322, 33758, 27327, 33753, 27332, 33748, 27337, 33743, 27342, 33738,
+    27348, 33732, 27354, 33726, 27360, 33720, 27366, 33714, 27372, 33708,
+    27378, 33702, 27386, 33699, 27394, 33696, 27402, 33693, 27410, 33690,
+    27419, 33686, 27428, 33682, 27437, 33678, 27446, 33674, 27456, 33674,
+    27498, 33674, 27532, 33674, 27560, 33674, 27584, 33674, 27605, 33674,
+    27623, 33674, 27639, 33674, 27653, 33678, 27665, 33682, 27676, 33686,
+    27686, 33690, 27696, 33694, 27706, 33698, 27715, 33702, 27756, 33707,
+    27786, 33714, 27809, 33720, 27828, 33726, 27844, 33732, 27857, 33738,
+    27868, 33744, 27878, 33750, 27887, 33756, 27892, 33763, 27896, 33769,
+    27900, 33775, 27904, 33781, 27907, 33787, 27909, 33793, 27911, 33799,
+    27913, 33805, 27913, 33811, 27913, 33811, 27913, 33821, 27913, 33821,
+    27913, 33831, 27913, 33831, 27913, 33841, 27913, 33841, 27909, 33851,
+    27909, 33851, 27905, 33861, 27905, 33861, 27901, 33871, 27899, 33877,
+    27897, 33883, 27895, 33889, 27890, 33894, 27885, 33899, 27880, 33904,
+    27875, 33909, 27869, 33915, 27863, 33921, 27857, 33927, 27851, 33933,
+    27843, 33936, 27835, 33939, 27827, 33942, 27819, 33945, 27810, 33949,
+    27801, 33953, 27792, 33957, 27783, 33961, 27772, 33961, 27761, 33961,
+    27750, 33961, 27739, 33961, 27727, 33961, 27715, 33961, 27703, 33961,
+  },
+  walk = {
+    27360, 33888, 27360, 33872, 27360, 33856, 27360, 33840, 27360, 33824,
+    27360, 33808, 27360, 33792, 27344, 33776, 27344, 33760, 27344, 33744,
+    27344, 33728, 27344, 33712, 27344, 33696, 27344, 33680, 27344, 33664,
+    27328, 33648, 27328, 33632, 27328, 33616, 27328, 33600, 27328, 33584,
+    27328, 33568, 27312, 33552, 27312, 33536, 27312, 33520, 27312, 33504,
+    27312, 33488, 27312, 33472, 27296, 33456, 27296, 33440, 27296, 33424,
+    27296, 33408, 27296, 33392, 27296, 33376, 27296, 33360, 27280, 33344,
+    27280, 33328, 27280, 33312, 27280, 33296, 27280, 33280, 27280, 33264,
+    27280, 33248, 27264, 33248, 27264, 33232, 27264, 33232, 27264, 33216,
+    27264, 33216, 27264, 33200, 27264, 33200, 27264, 33184, 27264, 33184,
+    27264, 33168, 27264, 33168, 27264, 33152,
+  },
+}
+local FIX2 = {
+  tankx = 27199, tanky = 34590, tank_angle = 213.0000, speed = 8,
+  shells = {
+    { 25781, 33829, 84, 255, 57 },
+    { 25950, 33920, 84, 255, 51 },
+    { 26120, 34010, 83, 255, 45 },
+    { 26289, 34100, 83, 255, 39 },
+    { 26460, 34188, 83, 255, 33 },
+  },
+  track = {
+    27199, 34590, 27199, 34590, 27193, 34588, 27193, 34588, 27193, 34588,
+    27187, 34586, 27187, 34586, 27187, 34586, 27181, 34584, 27181, 34584,
+    27181, 34584, 27177, 34580, 27177, 34580, 27177, 34580, 27173, 34576,
+    27173, 34576, 27173, 34576, 27169, 34572, 27169, 34572, 27169, 34572,
+    27169, 34572, 27164, 34567, 27192, 34582, 27212, 34593, 27223, 34597,
+    27234, 34603, 27242, 34607, 27244, 34606, 27248, 34608, 27251, 34609,
+    27247, 34608, 27275, 34623, 27295, 34634, 27304, 34640, 27315, 34646,
+    27323, 34650, 27323, 34651, 27327, 34653, 27330, 34654, 27326, 34653,
+    27354, 34668, 27374, 34679, 27383, 34685, 27394, 34691, 27402, 34695,
+    27401, 34695, 27405, 34697, 27402, 34696, 27430, 34711, 27443, 34719,
+    27458, 34727, 27462, 34730, 27470, 34734, 27467, 34733, 27471, 34735,
+    27465, 34732, 27461, 34731, 27483, 34744, 27497, 34753, 27506, 34759,
+    27511, 34762, 27513, 34763, 27513, 34763, 27511, 34762,
+  },
+  walk = {
+    27168, 34560, 27152, 34544, 27136, 34544, 27136, 34528, 27120, 34512,
+    27104, 34512, 27088, 34496, 27088, 34480, 27072, 34464, 27056, 34464,
+    27040, 34448, 27040, 34432, 27024, 34432, 27008, 34416, 26992, 34400,
+    26992, 34400, 26976, 34384, 26960, 34368, 26944, 34368, 26944, 34352,
+    26928, 34336, 26912, 34336, 26896, 34320, 26896, 34304, 26880, 34288,
+    26864, 34288, 26848, 34272, 26848, 34256, 26832, 34256, 26816, 34240,
+    26816, 34224, 26800, 34224, 26784, 34208, 26768, 34192,
+  },
+}
+
 local NOW = 609
-local TMX, TMY = 106, 132
-local function tinfo()
-  return { tankx = TMX * 256 + 128, tanky = TMY * 256 + 128,
-           man_status = C.LGM_INTANK, inboat = false, trees = 10,
-           player_number = 0, objects = {} }
+local function shells_of(list)
+  local objs = {}
+  for i, s in ipairs(list or {}) do
+    objs[#objs + 1] = { type = OBJECT_SHOT, x = s[1], y = s[2], angle = s[3],
+                        owner = s[4], life = s[5], info = OBJECT_HOSTILE, idnum = 100 + i }
+  end
+  return objs
 end
-local function tworld(hostile_at)
+local function tinfo(tx, ty, shells, ping)
+  return { tankx = tx, tanky = ty, man_status = C.LGM_INTANK, inboat = false,
+           trees = 10, player_number = 0, objects = shells_of(shells), ping_ms = ping }
+end
+-- Hostile pill #0 at (99,131), our pill #1 at (104,133) (dead when `dead1`).
+local function tworld(hostile_at, dead1)
   local h = hostile_at or { 99, 131 }
+  local p1 = { owner = "friendly", health = dead1 and 0 or 6, mx = 104, my = 133 }
   return { pills = {
-    [0] = { owner = "neutral", health = 15, mx = h[1], my = h[2] },
-    [1] = { owner = "friendly", health = 6, mx = 104, my = 133 },
-  } }
+    -- Angry: it fires every pill_attack_min_ticks (6), as in the arena.
+    [0] = { owner = "neutral", health = 15, mx = h[1], my = h[2], anger = 10, anger_tick = NOW },
+    [1] = p1,
+  }, pill_at = { [133 * 256 + 104] = { { pill = p1 } } } }
 end
-local function tstate(threat, goal)
-  return { tick = NOW, perc = { threat_at_tank = threat, enemy_tanks = {} },
-           goal = goal, builder = { mode = "opportunistic" } }
+local function tstate(goal, tick)
+  return { tick = tick or NOW, perc = { threat_at_tank = 0, enemy_tanks = {} },
+           goal = goal, builder = { mode = "opportunistic" }, pf = { path_chain = {} } }
 end
-local function refused(st, w, site, now, job)
-  return builder._send_refused(st, w, tinfo(), now or NOW, site, 106, 129, job)
+-- Our tank's planned track: none (still) or the n points pts.
+local function track(st, pts)
+  danger._test_track(st, pts and #pts / 2 or 0, pts or {})
 end
+local function predict(st, w, info, mx, my, job, now)
+  track(st, st._pts)
+  return danger.pill_shot_predict(st, w, info, now or NOW, mx, my, job)
+end
+local function refused(st, w, info, site, mx, my, job, now)
+  track(st, st._pts)
+  return builder._send_refused(st, w, info, now or NOW, site, mx, my, job)
+end
+local function desc(r)
+  if not r then return "nil" end
+  if r.hit then
+    return string.format("hit pill=%s f=%s t=%s", tostring(r.hit.pill), tostring(r.hit.f), tostring(r.hit.t))
+  end
+  return string.format("send miss=%s n=%d", r.miss and string.format("%.0f@%s", r.miss.d, tostring(r.miss.e)) or "-", r.n)
+end
+
+-- The still tank at (106,132), 7.1 squares from pill #0 (range 8).
+local TX, TY = 106 * 256 + 128, 132 * 256 + 128
 
 -- ── 0. knobs ─────────────────────────────────────────────────────────────
 print("0. knobs")
@@ -104,113 +272,201 @@ check("BUILDER_HOLD_UNDER_PILL_FIRE default true", C.BUILDER_HOLD_UNDER_PILL_FIR
 check("PRESETS.keel off", C.PRESETS.keel.BUILDER_HOLD_UNDER_PILL_FIRE == false)
 check("PRESETS.mast off", C.PRESETS.mast.BUILDER_HOLD_UNDER_PILL_FIRE == false)
 
--- ── 1. hostile pill firing: errands held ─────────────────────────────────
-print("1. hostile pill in range, threat above the limit")
+-- ── 1. predicted hit refuses ─────────────────────────────────────────────
+print("1. trip across the fire line: refused")
 do
-  for _, site in ipairs({ "road_ahead", "trepair", "onpath_farm", "place_pill",
-                          "trail_drop", "base_shield" }) do
-    LOG = {}
-    local st = tstate(site == "base_shield" and 90 or 5)
-    check(site .. " held", refused(st, tworld(), site) == true)
-    check(site .. " bail why=pill_fire",
-          st._builder_no_dispatch and st._builder_no_dispatch.why == "pill_fire",
-          st._builder_no_dispatch and st._builder_no_dispatch.why)
+  LOG = {}
+  local st = tstate()
+  local r = predict(st, tworld(), tinfo(TX, TY), 103, 132, "wall")
+  check("wall at (103,132) on the fire line: predicted hit by pill #0", r and r.hit and r.hit.pill == 0, desc(r))
+  check("the shot is a future one", r and r.hit and type(r.hit.f) == "number" and r.hit.f >= 1, desc(r))
+  check("send_refused", refused(st, tworld(), tinfo(TX, TY), "trepair", 103, 132, "wall") == true)
+  check("bail why=pill_shot", st._builder_no_dispatch and st._builder_no_dispatch.why == "pill_shot",
+        st._builder_no_dispatch and st._builder_no_dispatch.why)
+  local s = logged("^BUILDER_PILL_SHOT_PRED ")
+  check("refuse log line",
+        s and s:find("^BUILDER_PILL_SHOT_PRED t=609 refuse site=trepair job=wall dest=%(103,132%) pill=#0 shot_tick=%d+ hit_tick=%d+ miss_dist=%d+%.%d%d") ~= nil, s)
+  refused(st, tworld(), tinfo(TX, TY), "trepair", 103, 132, "wall", NOW + 1)
+  check("same refusal next tick: one line", count("^BUILDER_PILL_SHOT_PRED") == 1, count("^BUILDER_PILL_SHOT_PRED"))
+end
+
+-- ── 2. same layout, the fire stops before he is near it: send ───────────
+print("2. trip off the fire line: sent")
+do
+  LOG = {}
+  -- Our planned path: east at 8 WU a tick, out of pill #0's range (8
+  -- squares) after about 32 ticks; its last shells land on the tank long
+  -- before he walks home.
+  local st = tstate()
+  local pts = {}
+  for e = 1, 64 do pts[2 * e - 1], pts[2 * e] = TX + 8 * e, TY end
+  st._pts = pts
+  local r = predict(st, tworld(), tinfo(TX, TY), 103, 129, "wall")
+  check("wall at (103,129), off the fire line: no hit", r and not r.hit and r.n > 0, desc(r))
+  check("send_refused false", refused(st, tworld(), tinfo(TX, TY), "trepair", 103, 129, "wall") == false)
+  check("close log", logged("^BUILDER_PILL_SHOT_PRED t=609 close site=trepair job=wall dest=%(103,129%) pill=#0 ") ~= nil, LOG[1])
+  check("no refuse log", logged("refuse") == nil, LOG[1])
+  -- The same trip with the tank still under fire: a shell that hits the
+  -- tank blasts him as he walks back in (shellsBlastTestBuilder on every
+  -- tank hit, shells.c:464).
+  LOG = {}
+  local st2 = tstate()
+  local r2 = predict(st2, tworld(), tinfo(TX, TY), 103, 129, "wall")
+  check("still tank: the tank hit blasts him on the way back",
+        r2 and r2.hit and r2.hit.how == "tank" and r2.hit.t >= r2.trip - 10, desc(r2))
+end
+
+-- ── 3. a shell already in the air ────────────────────────────────────────
+print("3. shell in the air")
+do
+  LOG = {}
+  local st = tstate()
+  -- Pill out of range (tank 11 squares off); one shell flying south down
+  -- x = 110 at y 126, the builder walks east along y = 132 to (112,132).
+  local tx, ty = 110 * 256 + 128, 132 * 256 + 128
+  local w = tworld({ 99, 120 })
+  local r = predict(st, w, tinfo(tx, ty, { { 112 * 256 + 128, 126 * 256 + 128, 128, 255, 46 } }), 112, 132, "road")
+  check("in-air shell hits him", r and r.hit and r.hit.f == nil, desc(r))
+  check("refused", refused(st, w, tinfo(tx, ty, { { 112 * 256 + 128, 126 * 256 + 128, 128, 255, 46 } }),
+                           "trepair", 112, 132, "road") == true)
+  check("log shot_tick=air", logged("shot_tick=air") ~= nil, LOG[1])
+  local r2 = predict(st, w, tinfo(tx, ty, { { 116 * 256 + 128, 126 * 256 + 128, 128, 255, 46 } }), 112, 132, "road")
+  check("a shell down x = 116 misses: send", r2 and not r2.hit, desc(r2))
+end
+
+-- ── 4. tank out of range: no shot ────────────────────────────────────────
+print("4. tank out of the pill's range")
+do
+  LOG = {}
+  local st = tstate()
+  local w = tworld({ 99, 120 })                 -- 13 squares off
+  local r = predict(st, w, tinfo(TX, TY), 102, 132, "road")
+  check("no predicted shot", r and not r.hit and r.n == 0, desc(r))
+  check("sent", refused(st, w, tinfo(TX, TY), "trepair", 102, 132, "road") == false)
+end
+
+-- ── 5. the arena deaths ──────────────────────────────────────────────────
+print("5. arena deaths")
+do
+  LOG = {}
+  -- Death 1: brain 609 (it saw game frame 1216), trees at (106,129); the
+  -- killing shell left pill #0 at game 1290, 37 ticks after the send, and
+  -- landed at game 1414 beside him on his walk home.
+  local st = tstate(nil, 609)
+  st._pts = FIX1.track                      -- the tank's real path, whole trip
+  WALK_FIX = FIX1.walk
+  local r = predict(st, tworld(), tinfo(FIX1.tankx, FIX1.tanky, FIX1.shells), 106, 129, "farm", 609)
+  check("death 1: refused", r and r.hit and r.hit.pill == 0, desc(r))
+  check("death 1: the shell fired 37 ticks after the send", r and r.hit and r.hit.f == 37, desc(r))
+  check("death 1: it lands 99 ticks after the send (game 1414)", r and r.hit and r.hit.t == 99, desc(r))
+  -- Known gap: the c-sim track stops at 64 ticks (WSIM_TRACK_MAX); past it
+  -- the tank holds still, so he walks home to the wrong spot and the
+  -- predicted blast misses him by 152 WU (kill radius 128).
+  local p64 = {}
+  for i = 1, 128 do p64[i] = FIX1.track[i] end
+  st = tstate(nil, 609)
+  st._pts = p64
+  r = predict(st, tworld(), tinfo(FIX1.tankx, FIX1.tanky, FIX1.shells), 106, 129, "farm", 609)
+  check("death 1, 64-tick track: missed by 152 WU (known gap)",
+        r and not r.hit and r.miss and math.floor(r.miss.d + 0.5) == 152 and r.miss.f == 37,
+        desc(r))
+  -- Death 2: brain 2287 (it saw game frame 4572), rebuild of our pill
+  -- (104,133); the killing shell left pill #0 at game 4574, 1 tick after
+  -- the send, and hit the rebuilt pill beside him.
+  st = tstate(nil, 2287)
+  st._pts = FIX2.track
+  WALK_FIX = FIX2.walk
+  r = predict(st, tworld(nil, true), tinfo(FIX2.tankx, FIX2.tanky, FIX2.shells), 104, 133, "rebuild", 2287)
+  check("death 2: refused", r and r.hit and r.hit.pill == 0 and r.hit.solid, desc(r))
+  check("death 2: the shell fired 1 tick after the send", r and r.hit and r.hit.f == 1, desc(r))
+  WALK_FIX = nil
+end
+
+-- ── 6. lag ───────────────────────────────────────────────────────────────
+print("6. lag (info.ping_ms)")
+do
+  LOG = {}
+  -- 250 ms: (250 + 10) / 20 = 13 ticks (bot_manager.c botLagSplitFrames),
+  -- down 6.
+  local st = tstate()
+  local r0 = predict(st, tworld(), tinfo(TX, TY), 103, 132, "wall")
+  local r = predict(st, tworld(), tinfo(TX, TY, nil, 250), 103, 132, "wall")
+  check("ping 250: lag 13, jitter 6", r and r.lag == 13 and r.jit == 6, r and (r.lag .. "/" .. r.jit))
+  check("ping 0: no lag", r0 and r0.lag == 0 and r0.jit == 0, r0 and (r0.lag .. "/" .. r0.jit))
+  -- A shell in the air lands on (112,132) 62 ticks out. Without lag he has
+  -- left the square by then; 13 ticks late he still stands on it.
+  local tx, ty = 110 * 256 + 128, 132 * 256 + 128
+  local w = tworld({ 99, 120 })
+  local sh = { { 112 * 256 + 128, 124 * 256 + 128, 128, 255, 62 } }
+  local a = predict(st, w, tinfo(tx, ty, sh), 112, 132, "road")
+  local b = predict(st, w, tinfo(tx, ty, sh, 250), 112, 132, "road")
+  check("ping 0: the late shell misses him", a and not a.hit, desc(a))
+  check("ping 250: the same shell hits him", b and b.hit and b.hit.f == nil, desc(b))
+  refused(st, w, tinfo(tx, ty, sh, 250), "trepair", 112, 132, "road")
+  check("log lag=13 jit=6", logged("lag=13 jit=6") ~= nil, LOG[#LOG])
+  -- The jitter window tries each fire tick f - 6 .. f + 6.
+  local st2 = tstate()
+  local pts = {}
+  for e = 1, 64 do pts[2 * e - 1], pts[2 * e] = TX + 8 * e, TY end
+  st2._pts = pts
+  local c0 = predict(st2, tworld(), tinfo(TX, TY), 103, 129, "wall")
+  local c1 = predict(st2, tworld(), tinfo(TX, TY, nil, 250), 103, 129, "wall")
+  check("ping 250 tries more shots", c0 and c1 and c1.n > c0.n, c0 and c1 and (c0.n .. " -> " .. c1.n))
+end
+
+-- ── 7. exempt sends, builder pool ────────────────────────────────────────
+print("7. exempt sends, builder pool")
+do
+  LOG = {}
+  local function hits(st, site)
+    return refused(st, tworld(), tinfo(TX, TY), site, 103, 132, "wall")
   end
-  LOG = {}
-  local st = tstate(5)
-  refused(st, tworld(), "trepair")
-  local s = logged("^BUILDER_HOLD_PILL_FIRE ")
-  check("log line format",
-        s == "BUILDER_HOLD_PILL_FIRE t=609 site=trepair job=road dest=(106,129) pill=#0(99,131) threat_at_tank=5.0 > 0",
-        s)
-  refused(st, tworld(), "trepair", NOW + 1)
-  check("same hold next tick: one line", count("^BUILDER_HOLD_PILL_FIRE") == 1, count("^BUILDER_HOLD_PILL_FIRE"))
-  refused(st, tworld(), "trepair", NOW + 20)
-  check("logs again after a gap", count("^BUILDER_HOLD_PILL_FIRE") == 2, count("^BUILDER_HOLD_PILL_FIRE"))
-end
-
--- ── 2. per-site limits ───────────────────────────────────────────────────
-print("2. per-site limits")
-do
-  check("gather: threat 20 (= LGM_GATHER_MAX_DANGER) sends",
-        refused(tstate(C.LGM_GATHER_MAX_DANGER), tworld(), "gather") == false)
-  check("gather: threat 21 held", refused(tstate(C.LGM_GATHER_MAX_DANGER + 1), tworld(), "gather") == true)
-  check("slow_build: threat LGM_DANGER_MED sends",
-        refused(tstate(C.LGM_DANGER_MED), tworld(), "slow_build") == false)
-  check("slow_build: above MED held", refused(tstate(C.LGM_DANGER_MED + 1), tworld(), "slow_build") == true)
-  check("water_build: threat LGM_DANGER_HIGH sends",
-        refused(tstate(C.LGM_DANGER_HIGH), tworld(), "water_build") == false)
-  check("water_build: above HIGH held", refused(tstate(C.LGM_DANGER_HIGH + 1), tworld(), "water_build") == true)
-  check("onpath_farm: threat 1 > LGM_DANGER_LOW held", refused(tstate(1), tworld(), "onpath_farm") == true)
-end
-
--- ── 3. no hold ───────────────────────────────────────────────────────────
-print("3. no hold")
-do
-  LOG = {}
-  local w = tworld()
-  w.pills[0] = nil                                    -- only our pill in range
-  check("our pill only: sends", refused(tstate(30), w, "trepair") == false)
-  check("hostile pill 9 squares away: sends", refused(tstate(30), tworld({ 97, 132 }), "trepair") == false)
-  local wd = tworld()
-  wd.pills[0].health = 0
-  check("dead hostile pill: sends", refused(tstate(30), wd, "trepair") == false)
-  check("threat 0: sends", refused(tstate(0), tworld(), "trepair") == false)
-  check("no log", logged("BUILDER_HOLD_PILL_FIRE") == nil, LOG[1])
-end
-
--- ── 4. exempt sends ──────────────────────────────────────────────────────
-print("4. exempt sends")
-do
-  LOG = {}
-  check("goal pill_place", refused(tstate(30, { kind = "pill_place" }), tworld(), "place_pill") == false)
-  check("forced place beside the tank",
-        refused(tstate(30, { kind = "attack_tank", _place_forced = true }), tworld(), "place_pill") == false)
-  check("forced only exempts place_pill",
-        refused(tstate(30, { kind = "attack_tank", _place_forced = true }), tworld(), "trepair") == true)
+  check("goal pill_place", hits(tstate({ kind = "pill_place" }), "place_pill") == false)
+  check("forced place beside the tank", hits(tstate({ kind = "attack_tank", _place_forced = true }), "place_pill") == false)
+  check("forced only exempts place_pill", hits(tstate({ kind = "attack_tank", _place_forced = true }), "trepair") == true)
   LOG = {}
   for _, site in ipairs({ "sea_mine", "sea_boat", "base_shield_sustain", "base_shield_sustain_farm" }) do
-    check(site .. " sends", refused(tstate(100), tworld(), site) == false)
+    check(site .. " sends", hits(tstate(), site) == false)
   end
-  local st = tstate(100)
+  local st = tstate()
   st.builder.mode = "wall_shield"
-  check("forced wall_shield slot sends", refused(st, tworld(), "wall_shield", NOW, "wall") == false)
-  check("no log for exempt sends", logged("BUILDER_HOLD_PILL_FIRE") == nil, LOG[1])
+  check("forced wall_shield slot sends", hits(st, "wall_shield") == false)
+  check("no log for exempt sends", logged("BUILDER_PILL_SHOT_PRED") == nil, LOG[1])
   st.builder.bg_wall = true
-  check("background wall_shield wall above HIGH held", refused(st, tworld(), "wall_shield", NOW, "wall") == true)
-  local st2 = tstate(C.LGM_DANGER_HIGH)
-  st2.builder.mode, st2.builder.bg_wall = "wall_shield", true
-  check("background wall_shield wall at HIGH sends", refused(st2, tworld(), "wall_shield", NOW, "wall") == false)
-end
+  check("background wall_shield wall refused", hits(st, "wall_shield") == true)
 
--- ── 5. builder pool ──────────────────────────────────────────────────────
-print("5. builder pool")
-do
   LOG = {}
-  local st = tstate(5)
-  local h = danger.pill_fire_hold(st, tworld(), tinfo(), C.LGM_DANGER_LOW)
-  check("pill_fire_hold finds pill #0", h and h.id == 0 and h.mx == 99 and h.my == 131, h and h.id)
-  local row = { type = "rebuild", mx = 104, my = 133 }
-  check("row rejected", BP.pill_fire_reject(st, NOW, row, h) == true)
-  check("reason pill_fire(...)", row.reject == "pill_fire(pill #0 at (99,131) threat_at_tank=5.0)", row.reject)
-  check("reject_key", row.reject_key == "pill_fire:0", row.reject_key)
-  check("pool log line", logged("^BUILDER_HOLD_PILL_FIRE t=609 site=pool:rebuild job=rebuild dest=%(104,133%) pill=#0") ~= nil,
+  local row = { type = "wall", mx = 103, my = 132 }
+  track(tstate())
+  check("pool row rejected", BP.pill_fire_reject(tstate(), tworld(), tinfo(TX, TY), NOW, row) == true)
+  check("reason pill_shot(...)",
+        row.reject and row.reject:find("^pill_shot%(pill #0 fired %+%d+t ends %+%d+t %a+%)$") ~= nil, row.reject)
+  check("reject_key", row.reject_key == "pill_shot:0", row.reject_key)
+  check("pool log line", logged("^BUILDER_PILL_SHOT_PRED t=609 refuse site=pool:wall job=wall dest=%(103,132%) pill=#0") ~= nil,
         LOG[1])
-  local q = { type = "rebuild", mx = 104, my = 133, quick = true }
-  check("quick repair row not rejected", BP.pill_fire_reject(st, NOW, q, h) == false and q.reject == nil)
-  check("no hold: row not rejected", BP.pill_fire_reject(st, NOW, { type = "farm", mx = 1, my = 1 }, nil) == false)
+  local q = { type = "wall", mx = 103, my = 132, quick = true }
+  check("quick repair row not rejected", BP.pill_fire_reject(tstate(), tworld(), tinfo(TX, TY), NOW, q) == false and q.reject == nil)
+  local far = { type = "wall", mx = 103, my = 132 }
+  check("tank out of range: row kept",
+        BP.pill_fire_reject(tstate(), tworld({ 99, 120 }), tinfo(TX, TY), NOW, far) == false and far.reject == nil)
 end
 
--- ── 6. knob off ──────────────────────────────────────────────────────────
-print("6. knob off")
+-- ── 8. knob off ──────────────────────────────────────────────────────────
+print("8. knob off")
 do
   C.BUILDER_HOLD_UNDER_PILL_FIRE = false
   LOG = {}
-  check("pill_fire_hold nil", danger.pill_fire_hold(tstate(30), tworld(), tinfo(), 0) == nil)
+  local called = 0
+  local real = danger.pill_shot_predict
+  danger.pill_shot_predict = function(...) called = called + 1; return real(...) end
   for _, site in ipairs({ "road_ahead", "trepair", "onpath_farm", "gather", "place_pill", "slow_build" }) do
-    check(site .. " sends", refused(tstate(100), tworld(), site) == false)
+    check(site .. " sends", refused(tstate(), tworld(), tinfo(TX, TY), site, 103, 132, "wall") == false)
   end
-  check("no log", logged("BUILDER_HOLD_PILL_FIRE") == nil, LOG[1])
+  local row = { type = "wall", mx = 103, my = 132 }
+  check("pool row kept", BP.pill_fire_reject(tstate(), tworld(), tinfo(TX, TY), NOW, row) == false and row.reject == nil)
+  check("no prediction run", called == 0, called)
+  check("no log", logged("BUILDER_PILL_SHOT_PRED") == nil, LOG[1])
+  danger.pill_shot_predict = real
   C.BUILDER_HOLD_UNDER_PILL_FIRE = true
 end
 

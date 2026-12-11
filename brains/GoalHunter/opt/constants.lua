@@ -9111,24 +9111,28 @@ M.CAPTURE_PILL_BUILDER_FREE = true
 -- false = the old checks, and the pool's shell check is lgm_shell_gate.
 -- KEEL false.
 M.BUILDER_SEND_CERTAIN_DEATH_ONLY = true
--- Proposal P1 (Andrew 2026-12-10): keep the builder in the tank while a
--- hostile pill fires at the tank. With BUILDER_SEND_CERTAIN_DEATH_ONLY the
--- only fire check left on a send was certain death (a shell already in the
--- air), so the bot sent its builder out between a pill's shots and lost it
--- (turns_report g066; arena p1_builder_out_under_pill_fire). On: every send
--- (builder.lua send_refused, the builder pool's winner gate) is refused while
--- a live non-friendly pill has the tank in its fire range and
--- perc.threat_at_tank is above the site's old danger limit: gather
--- LGM_GATHER_MAX_DANGER, slow-terrain road LGM_DANGER_MED, drowning road and
--- shield walls LGM_DANGER_HIGH, every other send (pool jobs, trepair, road
--- ahead, on-path farm, place pill, trail drop) LGM_DANGER_LOW. Exempt: goal
--- pill_place, the forced place beside the tank (goal._place_forced), the
--- deep-sea pill harvest (sea_mine / sea_boat), the forced wall-shield slot of
--- a pill take, the base shield sustain loop, a quick repair of a take blocker
--- (pool row.quick) and the blitz blocker (blitz_blocker.build_cmd).
--- Log: BUILDER_HOLD_PILL_FIRE t= site= job= dest= pill=#id(x,y)
--- threat_at_tank=v > limit, once per hold; pool rows read BP_DENY reason
--- pill_fire(...). false = today's sends. KEEL / MAST false.
+-- Proposal P1 (Andrew 2026-12-10): no builder send into a pill's predicted
+-- shots. With BUILDER_SEND_CERTAIN_DEATH_ONLY the only fire check left on a
+-- send was certain death (a shell already in the air), so the bot sent its
+-- builder out between a pill's shots and lost it (turns_report g066; arena
+-- p1_builder_out_under_pill_fire). On: every send (builder.lua send_refused,
+-- the builder pool's winner gate) runs danger.pill_shot_predict over the
+-- builder's trip (out, build, back): each live non-friendly pill's coming
+-- shots at our tank (pillsUpdate fire cycle and range, pillsTargetTankMove
+-- aim, our c-sim track or a still tank), plus the shells in the air, flown
+-- by the certain-death shell model. A predicted blast that kills him =
+-- refused; else sent, even under fire. Lag: info.ping_ms starts the trip
+-- (ping + 10) / 20 ticks late and tries each fire tick +- half of that.
+-- No tuning numbers: engine constants and rules only (see danger.lua).
+-- Exempt: goal pill_place, the forced place beside the tank
+-- (goal._place_forced), the deep-sea pill harvest (sea_mine / sea_boat),
+-- the forced wall-shield slot of a pill take, the base shield sustain loop,
+-- a quick repair of a take blocker (pool row.quick) and the blitz blocker
+-- (blitz_blocker.build_cmd).
+-- Log: BUILDER_PILL_SHOT_PRED t= refuse|close site= job= dest= pill=#id
+-- shot_tick= hit_tick= miss_dist= how= lag= jit= trip= shells=, once per
+-- refusal or close call; pool rows read BP_DENY reason pill_shot(...).
+-- false = today's sends. KEEL / MAST false.
 M.BUILDER_HOLD_UNDER_PILL_FIRE = true
 -- The rewinds the certain-death check tries for a tank's shell: r = 1 .. this.
 -- The engine rewinds a human's shell by his measured view age (up to
