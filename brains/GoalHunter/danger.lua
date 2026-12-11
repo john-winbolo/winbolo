@@ -2129,6 +2129,11 @@ function M.pill_shot_predict(state, world, info, now, dest_mx, dest_my, job, can
   end
   local cx = PRED_CX
   local KILL = C.LGM_SHELL_KILL_RADIUS_WU or 128
+  -- C.BUILDER_SEND_STEER_MARGIN_WU: with steering on, a near miss is a hit
+  -- (the real tank is up to a square off the c-sim track).
+  if math.floor(C.BUILDER_SEND_STEER_PATHS or 0) >= 1 then
+    KILL = KILL + (C.BUILDER_SEND_STEER_MARGIN_WU or 0)
+  end
   cx.world, cx.info, cx.N = world, info, C.LGM_SHELL_PREDICT_TICKS or 63
   cx.KILL2, cx.TANK_HIT2 = KILL * KILL, (C.TANK_HIT_RADIUS_WU or 112) ^ 2
   cx.man_at, cx.nw, cx.dwell, cx.home_x, cx.home_y = man_at, nw, dwell, home_x, home_y

@@ -7709,9 +7709,12 @@ function M.lgm_pace_cap(state, info, goal)
   -- gap grows. With LGM_PACE_ONLY_CHASING off, the old rule paces it while
   -- he is out (the capture, farm and quick-take exemptions do not apply).
   local far_dist = C.CAPTURE_PICKUP_FIRST and M.capture_far_out(state, info, goal) or nil
-  local capture_free = C.CAPTURE_FULL_SPEED
-                       and (goal.kind == "capture_pill" or goal.kind == "capture_base")
-                       and not far_dist
+  -- A builder-send steer (danger.pill_send_check) is not paced: the shot
+  -- prediction cleared the send with the tank on that path at full speed.
+  local capture_free = (C.CAPTURE_FULL_SPEED
+                        and (goal.kind == "capture_pill" or goal.kind == "capture_base")
+                        and not far_dist)
+                       or goal._send_steer
   local pace_now
   if C.LGM_PACE_ONLY_CHASING then
     if not lgm_out then state._lgm_chase = nil end
