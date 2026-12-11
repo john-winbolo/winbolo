@@ -373,13 +373,15 @@ function M.process_message(sender, text, tick, state)
   --      periodic broadcast). Challenger backs off for STEAL_REQ_COOLDOWN.
   -- Addressee filtering happens in init.lua (comms doesn't know our pn).
   do
-    local pid, topn, cost = text:match("^/info stq (%d+) (%d+) (%-?%d+)$")
+    -- Optional 4th field (C.ALLY_CLAIM_TIE_ETA): the challenger's path to
+    -- its firing spot, for the holder's cost-band tie.
+    local pid, topn, cost, eta = text:match("^/info stq (%d+) (%d+) (%-?%d+) ?(%d*)$")
     if pid then
       if state then
         state._steal_reqs_in = state._steal_reqs_in or {}
         state._steal_reqs_in[#state._steal_reqs_in + 1] = {
           pid = tonumber(pid), to = tonumber(topn), from = sender,
-          cost = tonumber(cost), tick = tick }
+          cost = tonumber(cost), eta = tonumber(eta), tick = tick }
       end
       return
     end
