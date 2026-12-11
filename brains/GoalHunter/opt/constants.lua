@@ -9138,8 +9138,10 @@ M.BUILDER_SEND_CERTAIN_DEATH_ONLY = true
 -- refused; else sent, even under fire. Lag: info.ping_ms starts the trip
 -- (ping + 10) / 20 ticks late and tries each fire tick +- half of that.
 -- No tuning numbers: engine constants and rules only (see danger.lua).
--- Exempt: goal pill_place, the forced place beside the tank
--- (goal._place_forced), the deep-sea pill harvest (sea_mine / sea_boat).
+-- Exempt: goal pill_place and the deep-sea pill harvest (sea_mine /
+-- sea_boat). The forced place beside the tank (goal._place_forced) is
+-- checked too (2026-12-11, hvm1211 g06 bot3 t4455: the drop sent him into
+-- fire and he died); knob off, it is exempt as before.
 -- Checked like every send (Andrew 2026-12-11): the forced wall-shield slot
 -- of a pill take, the base shield sustain loop (+ farm), a quick repair of
 -- a take blocker (pool row.quick) and the blitz blocker.
@@ -9222,6 +9224,17 @@ M.LGM_SHELL_HULL_TRACK_NEAR_WU = 768
 -- then job=<kind> when the job is named.
 -- PRESETS.mast and PRESETS.keel = false.
 M.BUILDER_CERTAIN_DEATH_ENGINE_WALK = true
+-- 2026-12-11 (hvm1211 g06 bot3, brain tick 4455): the forced pill drop sent
+-- the builder while an enemy tank's shell was one tick from our tank. The
+-- shell landed beside him and killed him. The check tests a tank's shell
+-- against where he was r = 1 .. REWIND_MAX ticks before the blast, and it
+-- had him in the tank on errand tick 0, so a blast on tick 1 was never
+-- tested on him. The engine puts him down on the send tick.
+-- true => danger.lgm_certain_death has him at his start place
+-- (danger.lgm_start_pos) on errand tick 0. Ticks before 0: in the tank.
+-- false => in the tank on errand tick 0 (the old check).
+-- PRESETS.mast and PRESETS.keel = false.
+M.BUILDER_CERTAIN_DEATH_OUT_AT_SEND = true
 -- 2026-12-07 (shakedown Oil, 20261207_020756_1 bot0, tick 2790): a pill's
 -- shell flew into the forest square the builder stood on and killed him. The
 -- engine counts a shell's hit on a forest or a boat as a hit on that square
@@ -11879,6 +11892,9 @@ M.PRESETS = {
     --   2026-12-10: the certain-death check walks the builder as the
     --   engine does. KEEL walked the walk sim's path out and back.
     BUILDER_CERTAIN_DEATH_ENGINE_WALK = false,
+    --   2026-12-11: the certain-death check has the builder out at his
+    --   start place on the send tick. KEEL had him in the tank then.
+    BUILDER_CERTAIN_DEATH_OUT_AT_SEND = false,
     --   2026-12-07: a shell stops on a forest or boat square in the
     --   certain-death test. KEEL let it fly through.
     BLAST_TERRAIN_SQUARE_HIT      = false,
@@ -12559,6 +12575,7 @@ M.PRESETS.mast = {
   HYST_STICK_HOLDS                  = false,  -- 2.2.1: the wsim re-sort could undo a hysteresis stick
   LGM_SHELL_HULL_TRACK              = false,  -- 2.2.1: the certain-death hull test held our tank still
   BUILDER_CERTAIN_DEATH_ENGINE_WALK = false,  -- 2.2.1: the certain-death walk was the walk sim's, out and back
+  BUILDER_CERTAIN_DEATH_OUT_AT_SEND = false,  -- 2.2.1: the certain-death check had him in the tank on the send tick
   BLAST_TERRAIN_SQUARE_HIT          = false,  -- 2.2.1: certain-death shells flew through forest and boats
   LGM_PACE_WITH_PILLS               = false,  -- 2.2.1: no builder pacing while farming or capturing, pills or not
   LGM_PACE_ONLY_CHASING             = false,  -- 2.2.1: paced for the whole builder errand, not only his chase back
