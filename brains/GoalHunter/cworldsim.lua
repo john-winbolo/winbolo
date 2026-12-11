@@ -327,6 +327,10 @@ function M.set_real_turn(on, info)
   local r = info and info.rules
   local m = info and info.mods
   local pct = (m and type(m.turn) == "number" and m.turn > 0) and m.turn or 100
+  -- A c-sim tick is a brain tick, and the tank turns twice the rule rate
+  -- in one (measured, p1 arena 2026-12-11: 2 bradians a brain tick on
+  -- grass, where the rule is 1).
+  pct = pct * 2
   if r and r.turn_grass then
     for i = 0, 15 do turn_rates[i] = TURN_RULE[i] and r[TURN_RULE[i]] or 0 end
     set(true, pct, turn_rates)

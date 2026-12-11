@@ -88,6 +88,8 @@ end
 -- the path it stands.
 local WS = { path = nil, x = 0, y = 0, dir = 0, spd = 0, trk = {}, n = 0 }
 _G.wsim_clear = function() WS.path, WS.cap = nil, nil end
+-- The C real turn (brainWorldSimSetRealTurn): pct scales the turn rates.
+_G.wsim_set_real_turn = function(on, pct) WS.tpct = on and (pct or 100) or 100 end
 -- The C turn speed cap (brainWorldSimSetTurnCap); a clear turns it off.
 _G.wsim_set_turn_cap = function(base, start, floor)
   WS.cap = (base or 0) > 0 and { base, start or 10, floor or 0 } or nil
@@ -109,7 +111,7 @@ _G.wsim_run = function(max)
     if wi <= #P / 2 then
       local tx, ty = P[2 * wi - 1] * 256 + 128, P[2 * wi] * 256 + 128
       local forest = FOREST[bit.rshift(y, 8) * 256 + bit.rshift(x, 8)]
-      local top, rate = forest and 6 or 12, forest and 0.5 or 1
+      local top, rate = forest and 6 or 12, (forest and 0.5 or 1) * (WS.tpct or 100) / 100
       local diff = calc_angle(x, y, tx, ty) - ang
       while diff > 128 do diff = diff - 256 end
       while diff <= -128 do diff = diff + 256 end
@@ -606,7 +608,7 @@ do
   local ss = st._send_steer
   check("death 1: the tank's steer orders", ss and ss.goal and ss.goal.kind == "goto_tile"
         and ss.goal.wx == ss.mx * 256 + 128 and ss.goal.target_id == -1
-        and r.steer and ss.mx == r.steer.mx and ss.until_t == 609 + math.ceil(math.min(500, r.trip + r.lag) / 2),
+        and r.steer and ss.mx == r.steer.mx and ss.until_t == 609 + math.min(250, r.trip + r.lag),
         ss and ss.until_t)
   check("death 1: steer log line", logged("^BUILDER_PILL_SHOT_PRED t=609 steer site=onpath_farm") ~= nil,
         LOG[1])
