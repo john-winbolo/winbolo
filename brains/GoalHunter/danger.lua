@@ -2138,7 +2138,7 @@ function M.pill_shot_predict(state, world, info, now, dest_mx, dest_my, job, can
   cx.miss = miss
   local dbg = BRAIN_DEBUG_MODE and {} or nil
   local res = { lag = total, jit = down, trip = trip, n = 0, shots = dbg,
-                tank_dmg = tdmg, trk_n = trk_n }
+                tank_dmg = tdmg, trk_n = trk_n, trk = trk }
 
   -- The shells in the air.
   for _, ob in ipairs(info.objects or {}) do
@@ -2336,14 +2336,31 @@ function M.pill_send_check(state, world, info, now, site, job, mx, my)
   local t0 = cus and cus() or nil
   local res = M.pill_shot_steer(state, world, info, now, mx, my, job)
   if res and t0 then res.us_all = cus() - t0 end
-  M.log_pill_shot_pred(state, now, site, job, mx, my, res)
   if res and res.steer then
     local c = res.steer
     local win = math.min(res.steer_ticks or 0, (res.trip or 0) + (res.lag or 0))
     state._send_steer = { mx = c.mx, my = c.my, until_t = now + win, path = c.path,
+                          t0 = now, lag = res.lag or 0,
                           goal = { kind = "goto_tile", mx = c.mx, my = c.my,
                                    _send_steer = true } }
+  elseif res and not res.hit and (res.n or 0) > 0 and res.trk and (res.trk_n or 0) > 0
+         and math.floor(C.BUILDER_SEND_STEER_PATHS or 0) >= 1 then
+    -- A send on the nav path with pill shots predicted: the prediction is
+    -- safe only if the tank drives that path, so it does, for the steer
+    -- window or the trip: to the square the track has it on at that tick.
+    local S = math.floor((C.BUILDER_SEND_STEER_SECONDS or 5) * BRAIN_TICKS_PER_SEC)
+    local win = math.min(S, (res.trip or 0) + (res.lag or 0))
+    local k = math.min(win, res.trk_n)
+    if k >= 1 then
+      local tmx, tmy = bit.rshift(res.trk[2 * k - 1], 8), bit.rshift(res.trk[2 * k], 8)
+      state._send_steer = { mx = tmx, my = tmy, until_t = now + win, nav = true,
+                            t0 = now, lag = res.lag or 0,
+                            goal = { kind = "goto_tile", mx = tmx, my = tmy,
+                                     _send_steer = true } }
+      res.nav_lock = state._send_steer
+    end
   end
+  M.log_pill_shot_pred(state, now, site, job, mx, my, res)
   return res
 end
 
@@ -2371,6 +2388,8 @@ function M.log_pill_shot_pred(state, now, site, job, mx, my, res)
   elseif res.miss then
     verdict, pill, f, e = "close", res.miss.pill, res.miss.f, res.miss.e
     d = (res.miss.d or 0) / 256
+  elseif res.nav_lock then
+    verdict, e, d = "lock", 0, 0
   else
     return
   end
@@ -2406,6 +2425,16 @@ function M.log_pill_shot_pred(state, now, site, job, mx, my, res)
                              (res.steer == c) and 1 or 0, table.concat(pts, ";")))
       end
     end
+  end
+  if BRAIN_DEBUG_MODE and res.trk and (res.trk_n or 0) > 0 and not res.steer then
+    local pts = {}
+    for t = 1, res.trk_n, 4 do
+      pts[#pts + 1] = string.format("%d,%d", res.trk[2 * t - 1] or 0, res.trk[2 * t] or 0)
+    end
+    print2(string.format("BPSP_NAV t=%d lock=%s pts=%s", now or 0,
+                         res.nav_lock and string.format("(%d,%d)@%d", res.nav_lock.mx,
+                           res.nav_lock.my, res.nav_lock.until_t) or "none",
+                         table.concat(pts, ";")))
   end
   if BRAIN_DEBUG_MODE then
     for _, s in ipairs(res.shots or {}) do

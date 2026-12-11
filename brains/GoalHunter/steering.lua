@@ -7511,10 +7511,14 @@ function M.steer(state, world, info, goal)
   end
   -- C.BUILDER_SEND_STEER_PATHS: a builder send that steers the tank
   -- (danger.pill_send_check) drives it to the candidate's last square until
-  -- the window ends; then the goal's own nav again.
+  -- the window ends; then the goal's own nav again. It ends early when
+  -- the builder is in the tank past the command delay (the send did not
+  -- go, or he is home).
   local ss = state._send_steer
   if ss then
-    if (state.tick or 0) >= ss.until_t then
+    local t = state.tick or 0
+    if t >= ss.until_t
+       or (info.man_status == C.LGM_INTANK and t > (ss.t0 or t) + (ss.lag or 0) + 4) then
       state._send_steer = nil
     else
       goal = ss.goal
