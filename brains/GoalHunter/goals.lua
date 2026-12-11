@@ -18039,6 +18039,29 @@ local WSIM_SIM_KINDS = { capture_base=true, capture_pill=true,
 -- The `(raw)` unit tags stay on every handshake log line so the price a
 -- decision was made on is still stated outright -- here it is always `raw`.
 
+-- claim_eta -- our path to an attack_pill row's firing spot, as the "eta="
+-- a claim sends (C.ALLY_CLAIM_TIE_ETA): the row's _spot (Dijkstra path cost
+-- tank -> firing spot), rounded. nil when the row has no firing spot.
+function M.claim_eta(entry)
+  if not entry or not entry._spot_mx then return nil end
+  local s = tonumber(entry._spot)
+  if not s or s >= 1e29 then return nil end
+  return math.floor(s + 0.5)
+end
+
+-- steal_tie_accept -- the holder's side of C.ALLY_CLAIM_TIE_ETA on an stq.
+-- true (+ reason) when the costs are inside the ALLY_CLAIMED_STEAL_FRAC band
+-- and the challenger's path wins pt2_claim.tie_keep. Both paths must be
+-- known. The caller has already granted a meaningfully cheaper challenger.
+function M.steal_tie_accept(my_cost, my_eta, rq_cost, rq_eta, self_pn, from_pn)
+  if not C.ALLY_CLAIM_TIE_ETA or not (my_cost and rq_cost and my_eta and rq_eta) then
+    return false
+  end
+  if my_cost < rq_cost * (1 - (C.ALLY_CLAIMED_STEAL_FRAC or 0.10)) then return false end
+  local keep, why = require("pt2_claim").tie_keep(my_eta, rq_eta, self_pn, from_pn)
+  return not keep, why
+end
+
 -- steal_drain_requests -- decide which (if any) of this tick's candidate steal
 -- requests actually goes on the wire. Called from goal_selection, right after
 -- the competed ledger is rebuilt and the pool is sorted, NOT from the sync
@@ -18114,6 +18137,8 @@ function M.steal_drain_requests(state)
       state._steal_outbox[#state._steal_outbox + 1] =
         string.format("/info stq %d %d %d", r.pid, r.to,
                       math.floor(math.min(r.our_cost, 9999999) + 0.5))
+        -- C.ALLY_CLAIM_TIE_ETA: our path, for the holder's cost-band tie.
+        .. (r.eta and string.format(" %d", r.eta) or "")
       state._steal_req_verdict[r.pid] = string.format(
         "SENT t=%d: our %.1f(%s) vs p%d's %.1f, est competed %.1f vs winner %.1f, shape %s",
         now, r.our_cost, r.units, r.to, r.match_cost or -1, r.est,
@@ -18563,6 +18588,8 @@ local function sync_ally_claimed_rejects(state, info, panel_refresh)
       -- pill of the chain. match_chain = that ally's target when the match
       -- came from its chain list, not its target.
       local match_chain = nil
+      -- C.ALLY_CLAIM_TIE_ETA: the ally's path to its firing spot ("eta=").
+      local match_eta = nil
       local _PC = (pool_idx == 6 and e._id and C.PT2_CHAIN_CLAIM) and require("pt2_claim") or nil
       if _PC and not _PC.on() then _PC = nil end
       local tank_dead_at = state.tank_dead_at
@@ -18605,6 +18632,7 @@ local function sync_ally_claimed_rejects(state, info, panel_refresh)
               match_chain     = aid
               match_sub       = h.sub
               match_cost      = tonumber(h.cost)
+              match_eta       = tonumber(h.eta)
               match_pn        = ally_pn
               match_heartbeat = 1750 - (now - slot.last_tick)
               if match_heartbeat < 0 then match_heartbeat = 0 end
@@ -18621,6 +18649,7 @@ local function sync_ally_claimed_rejects(state, info, panel_refresh)
                 end
               end
               match_cost      = tonumber(h.cost)
+              match_eta       = tonumber(h.eta)
               match_pn        = ally_pn
               match_heartbeat = 1750 - (now - slot.last_tick)
               if match_heartbeat < 0 then match_heartbeat = 0 end
@@ -18701,7 +18730,8 @@ local function sync_ally_claimed_rejects(state, info, panel_refresh)
             -- our side as the ally sees it: our advertised cost
             local _bse = state.broadcast_state_extra
             local k, why = _PC.keep((_bse and tonumber(_bse.cost)) or our_cost, g.substate or "", true, match_cost, match_sub,
-                                    false, self_pn, match_pn)
+                                    false, self_pn, match_pn,
+                                    (_bse and tonumber(_bse.eta)) or M.claim_eta(e), match_eta)
             we_keep = k
             _reason = string.format("chain_claim p%d (chain of #%d): %s", match_pn, match_chain, why)
             if not k then
@@ -18761,6 +18791,15 @@ local function sync_ally_claimed_rejects(state, info, panel_refresh)
             elseif match_cost < our_cost * (1 - pool_steal_frac) then
               we_keep = false
               _reason = "dual_hold: they_meaningfully_cheaper -> abandon"
+            elseif C.ALLY_CLAIM_TIE_ETA then
+              -- Cost band: the shorter path to the firing spot keeps; the
+              -- player number only when the paths are equal. Our side is the
+              -- eta we advertise (what the ally compares), else this row's.
+              local _bse = state.broadcast_state_extra
+              local why
+              we_keep, why = require("pt2_claim").tie_keep(
+                (_bse and tonumber(_bse.eta)) or M.claim_eta(e), match_eta, self_pn, match_pn)
+              _reason = "dual_hold steal_band: " .. why
             else
               we_keep = (self_pn < match_pn)
               _reason = we_keep and "dual_hold steal_band: lower_id_keeps"
@@ -18791,7 +18830,19 @@ local function sync_ally_claimed_rejects(state, info, panel_refresh)
               _reason = "steal_granted by p" .. match_pn
             else
               we_keep = false
-              if match_cost ~= nil and our_cost < match_cost * (1 - pool_steal_frac) then
+              local we_cheaper = match_cost ~= nil and our_cost < match_cost * (1 - pool_steal_frac)
+              -- C.ALLY_CLAIM_TIE_ETA: inside the cost band (neither side
+              -- meaningfully cheaper) the shorter path to the firing spot
+              -- asks too; the holder applies the same rule to the request.
+              local our_eta = C.ALLY_CLAIM_TIE_ETA and M.claim_eta(e) or nil
+              local tie_why
+              -- Both paths must be known: with no path the holder keeps.
+              if not we_cheaper and our_eta and match_eta and match_cost ~= nil
+                 and not (match_cost < our_cost * (1 - pool_steal_frac)) then
+                local k, why = require("pt2_claim").tie_keep(our_eta, match_eta, self_pn, match_pn)
+                if k then tie_why = why end
+              end
+              if we_cheaper or tie_why then
                 local sent = state._steal_req_sent and state._steal_req_sent[e._id]
                 local rej  = state._steal_rejects and state._steal_rejects[e._id]
                 local cd   = C.STEAL_REQ_COOLDOWN or 150
@@ -18811,9 +18862,11 @@ local function sync_ally_claimed_rejects(state, info, panel_refresh)
                       pid = e._id, to = match_pn,
                       our_cost = our_cost, units = our_units,
                       raw = e.cost, match_cost = match_cost, tick = now,
+                      eta = our_eta,
                     }
                   end
-                  _reason = "steal_candidate (we_cheaper than p" .. match_pn
+                  _reason = (tie_why and ("steal_candidate (cost band, " .. tie_why .. " vs p" .. match_pn)
+                                      or ("steal_candidate (we_cheaper than p" .. match_pn))
                             .. ", pending the would-we-pick-it check)"
                 else
                   _reason = "steal_cooldown (we_cheaper, ask later)"

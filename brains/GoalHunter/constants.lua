@@ -3235,6 +3235,20 @@ M.ALLY_CLAIMED_STEAL_FRAC      = 0.10
 -- bot grabs it, the other re-routes for free. 0.01 = ">=1% cheaper steals".
 -- (The killer-priority window and reposition guards still trump this.)
 M.ALLY_CLAIMED_STEAL_FRAC_CAPTURE = 0.01
+-- ALLY_CLAIM_TIE_ETA (Andrew 2026-12-11, g06 bot3 t5081: "their costs were
+-- the same and bot3 is much closer"). Two attack_pill claims on one pill
+-- whose costs are inside the ALLY_CLAIMED_STEAL_FRAC band: the bot with the
+-- shorter path to its firing spot (cost_cache _spot, the Dijkstra path cost
+-- tank -> spot) wins. The lower player number decides only when both paths
+-- are equal. An engaged bot (past approach) still keeps the pill first.
+-- true = the claim sends its path as "eta=" on /info extra; a dual hold in
+-- the band settles by path; a challenger in the band with the shorter path
+-- asks for the pill (stq carries its path) and the holder grants it; the
+-- chain claim (pt2_claim.keep) settles its band the same way. false = the
+-- band goes to the lower player number (dual hold, chain claim) or stays
+-- with the holder (challenger). Log: SYNC_P6 / STEAL_REPLY / PCH_* reasons
+-- "eta". KEEL / MAST: false.
+M.ALLY_CLAIM_TIE_ETA = true
 -- 2026-10-11 (Andrew; Virus horde): true = an ally's claim on an attack_pill
 -- (pool 6) or attack_base (pool 7) target never rejects ours, so any number
 -- of bots may pick the same pill or base (goals.lua sync_ally_claimed_rejects,
@@ -12033,6 +12047,9 @@ M.PRESETS = {
     -- KEEL: neither.
     ATK_REPRICE_EVENTS            = false,
     REPAIR_GIVE_WAY               = false,
+    -- 2026-12-11: an ally claim tie in the cost band goes to the shorter
+    -- path. KEEL: the lower player number.
+    ALLY_CLAIM_TIE_ETA            = false,
   },
   -- nolgm_off: RUDDER as it stood BEFORE the loaded, builder-less work
   -- (2026-09-08) -- every knob that work added, at its pre-change value, and
@@ -12651,6 +12668,7 @@ M.PRESETS.mast = {
   PP_DEFAULT_UTIL                   = 0.15,   -- 2.2.1 held a 15% utility reserve in tanks
   PP_UTIL_PER_PILLS                 = 0,      -- 2.2.1 kept the share rule (no ceil(total / 8) utility target)
   UTIL_RESERVE_TEAM_VIEW            = false,  -- 2.2.1 counted team utility per bot, alone
+  ALLY_CLAIM_TIE_ETA                = false,  -- 2.2.1: a claim tie in the cost band went to the lower player number
 }
 
 -- ── SIDE SETTINGS (2026-09-29, Andrew; Virus) ─────────────────────────

@@ -95,9 +95,25 @@ local function engaged(sub)
 end
 M.engaged = engaged
 
+-- The cost-band tie (C.ALLY_CLAIM_TIE_ETA): the shorter path to the firing
+-- spot (the "eta=" each claim sends) wins; the lower player number decides
+-- only when both paths are equal or one is unknown. Both bots compute this
+-- with the sides swapped and get opposite answers. Returns keep, reason.
+function M.tie_keep(our_eta, ally_eta, self_pn, ally_pn)
+  if C.ALLY_CLAIM_TIE_ETA and our_eta and ally_eta and our_eta ~= ally_eta then
+    if our_eta < ally_eta then
+      return true, string.format("eta %d < %d: shorter_path_keeps", our_eta, ally_eta)
+    end
+    return false, string.format("eta %d > %d: longer_path_yields", our_eta, ally_eta)
+  end
+  return self_pn < ally_pn, self_pn < ally_pn and "lower_id_keeps" or "higher_id_yields"
+end
+
 -- Does our claim keep the pill against the ally's? Both bots compute this
--- with the sides swapped and get opposite answers.
-function M.keep(our_cost, our_sub, our_target, ally_cost, ally_sub, ally_target, self_pn, ally_pn)
+-- with the sides swapped and get opposite answers. our_eta / ally_eta: the
+-- claims' "eta=" (nil when unknown), read only for the cost-band tie.
+function M.keep(our_cost, our_sub, our_target, ally_cost, ally_sub, ally_target, self_pn, ally_pn,
+                our_eta, ally_eta)
   local eo, ea = engaged(our_sub), engaged(ally_sub)
   if eo ~= ea then return eo, eo and "we_engaged" or "ally_engaged" end
   if eo and our_target ~= ally_target then
@@ -108,7 +124,7 @@ function M.keep(our_cost, our_sub, our_target, ally_cost, ally_sub, ally_target,
     if our_cost < ally_cost * (1 - frac) then return true, "we_cheaper" end
     if ally_cost < our_cost * (1 - frac) then return false, "ally_cheaper" end
   end
-  return self_pn < ally_pn, self_pn < ally_pn and "lower_id_keeps" or "higher_id_yields"
+  return M.tie_keep(our_eta, ally_eta, self_pn, ally_pn)
 end
 
 local function ally_live(state, pn, slot)
@@ -153,11 +169,11 @@ function M.chain_ally_claimed(state, ids, now, self_pn)
   return nil
 end
 
--- Our side of the rule: the cost we advertise, our sub.
+-- Our side of the rule: the cost we advertise, our sub, our path ("eta=").
 local function our_bid(state)
   local bse = state.broadcast_state_extra
   local g = state.goal
-  return bse and tonumber(bse.cost), g and g.substate or ""
+  return bse and tonumber(bse.cost), g and g.substate or "", bse and tonumber(bse.eta)
 end
 
 -- Pills of the v2 input an ally holds against us: { [pill obj] = ally pn }.
@@ -165,13 +181,14 @@ end
 -- nil when nothing is skipped.
 function M.chain_skip(state, inp, now, self_pn)
   if not M.on() or not inp.ids then return nil end
-  local our_cost, our_sub = our_bid(state)
+  local our_cost, our_sub, our_eta = our_bid(state)
   local skip
   for _, p in ipairs(inp.pills or {}) do
     local pid = inp.ids[p]
     if pid and p ~= inp.A then
       each_claim(state, pid, now, self_pn, function(pn, h, is_t)
-        local keep, why = M.keep(our_cost, our_sub, false, tonumber(h.cost), h.sub, is_t, self_pn, pn)
+        local keep, why = M.keep(our_cost, our_sub, false, tonumber(h.cost), h.sub, is_t, self_pn, pn,
+                                 our_eta, tonumber(h.eta))
         if not keep then
           skip = skip or {}
           skip[p] = pn
@@ -215,7 +232,7 @@ function M.drop_lost(state, world, now, self_pn)
   if not g or g.kind ~= "attack_pill" then return nil end
   local ch = g._pt2
   if not ch or ch.mode ~= "HOLD" or not ch.ids then return nil end
-  local our_cost, our_sub = our_bid(state)
+  local our_cost, our_sub, our_eta = our_bid(state)
   local wp = world and world.pills or {}
   local lost, lost_by, lost_why, lost_h, lost_t
   for k = (ch.step or 1) + 1, #ch.ids do
@@ -224,7 +241,8 @@ function M.drop_lost(state, world, now, self_pn)
     if id and id ~= g.target_id and p and (p.owner == "hostile" or p.owner == "neutral")
        and (p.health or 0) > 0 and not p.in_tank then
       each_claim(state, id, now, self_pn, function(pn, h, is_t)
-        local keep, why = M.keep(our_cost, our_sub, false, tonumber(h.cost), h.sub, is_t, self_pn, pn)
+        local keep, why = M.keep(our_cost, our_sub, false, tonumber(h.cost), h.sub, is_t, self_pn, pn,
+                                 our_eta, tonumber(h.eta))
         if not keep then
           lost, lost_by, lost_why, lost_h, lost_t = id, pn, why, h, is_t
           return true
