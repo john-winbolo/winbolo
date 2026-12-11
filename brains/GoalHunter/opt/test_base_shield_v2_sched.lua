@@ -194,12 +194,16 @@ do
   V2.hits_tab(st)[WK] = 2
   check("hit 2: no repair", not V2.needs_repair(st, W.mx, W.my))
   V2.hits_tab(st)[WK] = 3
+  -- C.BSV2_REPAIR_ONE_LEFT off: the old hit-3 rule (test_bsv2_repair_one_left.lua has the new one)
+  local ONE_LEFT0 = C.BSV2_REPAIR_ONE_LEFT
+  C.BSV2_REPAIR_ONE_LEFT = false
   check("hit 3, no interval (short rule): 2 left, repair",
         V2.hits_left(st, W.mx, W.my) == 2 and V2.needs_repair(st, W.mx, W.my))
   check("hit 3, iv 100: no repair (wait for 1 hit left)", not V2.needs_repair(st, W.mx, W.my, 100))
   check("hit 3, iv 49 (< BSV2_REPAIR_LATE_MIN_IV 50): repair", V2.needs_repair(st, W.mx, W.my, 49))
   check("repair_at_hits: iv 50 -> 4, iv 49 -> 3, nil -> 3",
         V2.repair_at_hits(50) == 4 and V2.repair_at_hits(49) == 3 and V2.repair_at_hits(nil) == 3)
+  C.BSV2_REPAIR_ONE_LEFT = ONE_LEFT0
   V2.hits_tab(st)[WK] = 4
   check("hit 4, iv 100: 1 left, repair", V2.hits_left(st, W.mx, W.my) == 1
         and V2.needs_repair(st, W.mx, W.my, 100))
@@ -256,9 +260,12 @@ do
   check("repair, iv 50: sent only on arrival 1-2 gt after a landing", okn == 2 and sent[1] == 1 and sent[2] == 2,
         okn .. " " .. table.concat(sent, ","))
   S.v2.iv = 40
+  local ONE_LEFT1 = C.BSV2_REPAIR_ONE_LEFT
+  C.BSV2_REPAIR_ONE_LEFT = false   -- the old fixed gate 45
   local any = false
   for now = 1000, 1060 do if V2.gate(st, w, info, S, W, "repair", now, X) then any = true end end
-  check("repair, iv 40 < 45: never", not any)
+  check("repair, iv 40 < 45 (BSV2_REPAIR_ONE_LEFT off): never", not any)
+  C.BSV2_REPAIR_ONE_LEFT = ONE_LEFT1
   S.v2.iv = 50; S.v2.land[WK] = nil
   local ok, why = V2.gate(st, w, info, S, W, "repair", 1010, X)
   check("repair with no landing seen: wait", not ok and why == "no_landing_seen", why)
@@ -391,11 +398,20 @@ do
   ok, why = V2.farm_ok(st, S, info, fc, 1310, X)
   check("hit 4 (1 left): no trip", not ok, why)
   -- short interval: repair after hit 3; hit 2 landed 1000, iv 49 -> due 1049
+  -- (C.BSV2_REPAIR_ONE_LEFT off: the old rule)
+  local ONE_LEFT2 = C.BSV2_REPAIR_ONE_LEFT
+  C.BSV2_REPAIR_ONE_LEFT = false
   V2.hits_tab(st)[WK] = 2; S.v2.land[WK] = 1000; S.v2.iv = 49; S.v2.f1 = 990
   due, R = V2.repair_due(st, S, info, 1000, X)
   check("iv 49: repair at hit 3, due 1049", due == 1049 and R == 3, tostring(due) .. " R" .. tostring(R))
   ok = V2.farm_ok(st, S, info, fc, 1000, X)
   check("iv 49: no trip", not ok)
+  -- on: repair at hit 4 (1 left), due one interval later
+  C.BSV2_REPAIR_ONE_LEFT = true
+  due, R = V2.repair_due(st, S, info, 1000, X)
+  check("iv 49, BSV2_REPAIR_ONE_LEFT: repair at hit 4, due 1098", due == 1098 and R == 4,
+        tostring(due) .. " R" .. tostring(R))
+  C.BSV2_REPAIR_ONE_LEFT = ONE_LEFT2
   -- unknown count: due now
   V2.hits_tab(st)[WK] = -1; S.v2.iv = 100
   ok = V2.farm_ok(st, S, info, fc, 1000, X)
