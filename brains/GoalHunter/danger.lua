@@ -2133,8 +2133,12 @@ function M.pill_shot_predict(state, world, info, now, dest_mx, dest_my, job, can
     EW.man_at(nw + dwell + 1)
     trip = nw + dwell + (EW.home_k or (EW.ret_n + 1))
   end
+  -- C.BUILDER_CERTAIN_DEATH_OUT_AT_SEND: out at his start place on his
+  -- errand tick 0 (the lag shifts his clock, see fly_shell), not in the tank.
+  local out0 = C.BUILDER_CERTAIN_DEATH_OUT_AT_SEND
   local function man_at(_, _, t)
     if t > trip then return nil end
+    if t == 0 and out0 then return home_x, home_y end
     return EW.man_at(t)
   end
 
