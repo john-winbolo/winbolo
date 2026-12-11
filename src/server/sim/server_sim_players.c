@@ -104,6 +104,8 @@ void addPlayerInternal(ServerSim *sim, BYTE playerNum, const char *playerName,
     posHistoryInit(&sim->lgmPosHistory[playerNum]);
 
     sim->playerConnected[playerNum] = TRUE;
+    /* A seat taken while a round is running starts a stay in that round. */
+    serverSimRoundStayOpen(sim, playerNum);
     /* hadPlayersEver is not set here. Bots take their seat through this call
      * too, and at this point a new bot seat is not yet marked as a bot, so
      * setting it here would read every bot as a human player who joined. The
@@ -624,6 +626,10 @@ void serverSimRemovePlayer(ServerSim *sim, BYTE playerNum) {
                              sizeof(nameBuf), TRUE);
         snprintf(id->name, sizeof(id->name), "%s", nameBuf);
     }
+    /* And end the player's stay in the round, for the same reason: the
+     * round's result names everyone who was in it, and the name and the
+     * team are cleared below. */
+    serverSimRoundStayClose(sim, playerNum, wasBot);
 
     sim->playerConnected[playerNum] = FALSE;
     /* Drop any bot-config event still queued for this slot: the bot is gone,

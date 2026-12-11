@@ -4018,6 +4018,10 @@ void gameFrontShutdownServer(void) {
    * still-valid key; the shorter timeout keeps an unreachable server from
    * stalling the leave. serverInstanceShutdown's own quit follows harmlessly. */
   serverDedicatedLogStashCurrentRound();
+  /* The round the host is leaving has a result for WinBolo.net, and the
+   * session quit below is where it has to be posted from: one handed over
+   * later, in serverInstanceShutdown, would follow the quit and be refused. */
+  serverInstanceReportClosingRound(toFree);
   if (serverDedicatedLogHasPendingUpload() && winbolonetIsRunning()) {
     /* A bounded drain: the host is waiting on this leave, and an
      * unreachable WinBolo.net would otherwise hold it for as long as the

@@ -664,6 +664,21 @@ bool winbolonetThreadAddSessionRequest(const char *endpoint,
 }
 
 /*********************************************************
+*NAME:          winbolonetThreadAddGameOver
+*PURPOSE:
+*  Queues a finished round's server/game_over. Outside the
+*  backlog cap, as the quit behind it is: FALSE means the
+*  worker is not running.
+*********************************************************/
+bool winbolonetThreadAddGameOver(const char *json_body) {
+  if (json_body == NULL) {
+    return FALSE;
+  }
+  return enqueueJob(NULL, "server/game_over", json_body, TRUE, TRUE,
+                    WBN_JOB_GAME_OVER) != 0;
+}
+
+/*********************************************************
 *NAME:          winbolonetThreadAddJob
 *PURPOSE:
 *  Adds a request whose reply is kept for the caller.
@@ -869,6 +884,27 @@ static void runJob(wbnList job) {
   }
   if (job->kind == WBN_JOB_NONE) {
     fireRequest(job->host, job->endpoint, body, job->needs_bearer, NULL);
+    free(stamped);
+    return;
+  }
+  if (job->kind == WBN_JOB_GAME_OVER) {
+    /* One more post when the first got no reply or a 5xx, and none after a
+       4xx, whose answer would be the same. Both happen here, before the
+       worker takes the next job: that is the session's quit, and
+       WinBolo.net refuses a result that arrives after it. No result is
+       kept: nobody reads one, and the failure is logged in fireRequest. */
+    status = fireRequest(job->host, job->endpoint, body, job->needs_bearer, NULL);
+    if (status < 0 || status >= 500) {
+      WB_LOG_WARN(WB_LOG_CAT_NET, "WinBolo.net %s: posting once more",
+                  job->endpoint);
+      status = fireRequest(job->host, job->endpoint, body, job->needs_bearer,
+                           NULL);
+      if (status < 200 || status > 299) {
+        WB_LOG_WARN(WB_LOG_CAT_NET,
+                    "WinBolo.net %s: the round's result was not recorded",
+                    job->endpoint);
+      }
+    }
     free(stamped);
     return;
   }

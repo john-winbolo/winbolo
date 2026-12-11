@@ -1040,6 +1040,39 @@ int run_round_transition_tick_does_not_block(void);
 int run_round_transition_during_rotation_deferred(void);
 int run_round_transition_worker_down_sends_inline(void);
 int run_round_transition_failed_register_no_announce(void);
+/* The round's result ahead of the quit (also test_round_transition_tick.c).
+ * Every path that ends a round has handed WinBolo.net the round's result by
+ * the time the lifecycle asks for the session's quit: the game-over edge,
+ * the worker-down rotation, a rotation deferred behind a register, an empty
+ * server resetting or rotating, and the server closing. */
+int run_round_transition_game_over_ahead_of_quit(void);
+int run_round_transition_worker_down_game_over_first(void);
+int run_round_transition_deferred_keeps_game_over(void);
+int run_round_transition_empty_reset_reports(void);
+int run_round_transition_empty_rotation_reports(void);
+int run_round_transition_closing_reports(void);
+/* The result of a round, as WinBolo.net is told it (test_game_result.c):
+ * the reason and the winning teams for every way a round ends, and the list
+ * of every player's stays, leavers included. */
+int run_game_result_all_bases_alliance(void);
+int run_game_result_team_win(void);
+int run_game_result_surrender(void);
+int run_game_result_time_limit(void);
+int run_game_result_tick_limit(void);
+int run_game_result_vote_lobby(void);
+int run_game_result_limit_keeps_vote_reason(void);
+int run_game_result_abandoned(void);
+int run_game_result_scenario_winner(void);
+int run_game_result_scenario_no_winner(void);
+int run_game_result_bots_only(void);
+int run_game_result_no_lobby_reports(void);
+int run_game_result_server_empty_and_shutdown(void);
+int run_game_result_lobby_reports_nothing(void);
+int run_game_result_winner_on_no_team(void);
+int run_game_result_leave_and_rejoin_two_rows(void);
+int run_game_result_bot_removed_and_added(void);
+int run_game_result_stays_capped(void);
+int run_game_result_leave_after_end_not_a_leaver(void);
 
 /* Re-authentication off the tick thread (test_reauth_result.c). The reauth
  * captures the slot and queues client/verify; the reply stamps the slot on a
