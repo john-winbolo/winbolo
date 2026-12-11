@@ -2529,6 +2529,21 @@ function M.pill_shot_steer(state, world, info, now, mx, my, job)
   if not (res and res.hit) then return res end
   local n = math.floor(C.BUILDER_SEND_STEER_PATHS or 0)
   if n < 1 or info.inboat then return res end
+  -- C.BUILDER_STEER_NO_DEST_SQUARE (2026-12-11, ex9 lag200 bot0 t=1175):
+  -- the nav-path shot lands on his job's own square (a wall or pill he
+  -- builds there: a square hit, which kills him on that square only, see
+  -- C.BUILDER_SEND_MARGIN_EXACT). He stands on that square for the whole
+  -- job, so no tank path is tried: refused. A steer "miss" there hangs on
+  -- which side of the square's edge the pill's shell starts, and that
+  -- moves with a few ticks of the tank's start (t=1175 said miss with the
+  -- tank modelled still for the command delay; t=1176, the steer route
+  -- already driving, said hit; he died on the square at the hit tick).
+  local h0 = res.hit
+  if C.BUILDER_STEER_NO_DEST_SQUARE and h0.solid and h0.sx and bit.rshift(math.floor(h0.sx), 8) == mx
+     and bit.rshift(math.floor(h0.sy), 8) == my then
+    res.dest_sq = true
+    return res
+  end
   local ticks = math.floor((C.BUILDER_SEND_STEER_SECONDS or 5) * BRAIN_TICKS_PER_SEC)
   -- The pill whose shot kills him; a shell in the air: the nearest live
   -- hostile pill.

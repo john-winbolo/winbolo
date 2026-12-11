@@ -3161,6 +3161,17 @@ M.BSV2_SHELL_GIVE_GT     = 7.5  -- gt between shell gives (BASE_REFUEL_SHELLS 7.
 M.BSV2_ANGRY_RECHECK_GT  = 100  -- an angry-pill skip blocks the base at least this long before a re-check
 M.BSV2_BASE_GIVE_MIN     = 15   -- base armour needed for a give: BASE_MIN_ARMOUR 10 + BASE_ARMOUR_GIVE 5 (bases.h:71,75; bases.c:1244)
 M.BSV2_LEAVE_HOLD_GT     = 300  -- 6 s refuel block on a base we left
+-- BSV2_LEAVE_DROP_GOAL (2026-12-11, Andrew; ex9 iv42 off t=521..554, lag200
+-- on t=1181..1255): a BASE_SHIELD_V2_LEAVE blocked the pad, but the
+-- committed refuel_at_base goal stayed until a later refuel pass marked
+-- the base _reject=blocked (refuel_hold stops the timer replan), so the
+-- tank sat on the pad 33..74 thinks. true => the next think drops the
+-- committed refuel goal on that pad at once (REFUEL_GOAL_REJECT ...
+-- _reject=bsv2_leave) and replans. A builder who is out walks back to
+-- the tank as usual; while he is out, BUILDER_SIM_TANK_MOVE's goal-change
+-- re-sim keeps the old path when the new one gets him shot. false => wait
+-- for the refuel pass (old). KEEL / MAST: false.
+M.BSV2_LEAVE_DROP_GOAL   = true
 M.BSV2_HOLD_FIRE_BRADS   = 16   -- no shot when the gun is this close to the shield pill (256 brads a turn)
 M.BSV2_RAY_CACHE_KEYS    = 8    -- pads x pills kept in the ray and plan caches
 M.BSV2_FIRE_SAME_GT      = 3    -- two fire readings this close are one fire
@@ -9406,6 +9417,18 @@ M.PILL_SHOT_PRED_FIRE_SQUARE = true
 -- false => the margin counts round every blast. PRESETS.mast and
 -- PRESETS.keel = false.
 M.BUILDER_SEND_MARGIN_EXACT = true
+-- BUILDER_STEER_NO_DEST_SQUARE (2026-12-11, Andrew; ex9 lag200 bot0 t=1175:
+-- a steer verdict sent him to repair the shield wall, the next think
+-- refused the same send, and a pill shell landed on that wall square at
+-- the predicted hit tick and killed him). true => when the nav-path
+-- prediction's hit is a square hit (wall, pill, base, terrain) on the
+-- job's own square, no steer candidate is tried: the send is refused.
+-- He stands on that square for the whole job, and a hit there kills him
+-- there only (BUILDER_SEND_MARGIN_EXACT); a steer miss on it hangs on
+-- a few ticks of the tank's start. Log: BUILDER_PILL_SHOT_PRED ... refuse
+-- ... nosteer=dest_square. false => steer candidates as before. KEEL /
+-- MAST: false.
+M.BUILDER_STEER_NO_DEST_SQUARE = true
 -- Builder sim with our tank's own moves (Andrew/Lead 2026-12-11; the
 -- panic_drop_tank_shell deaths: an enemy shell hit our tank after the send
 -- and pushed it off its track, the tank then drove off (flee_to_base), and
@@ -12068,6 +12091,10 @@ M.PRESETS = {
     BSV2_REPAIR_ONE_LEFT = false,
     -- 2026-12-11: an angry shield pill does not move the refuel to a safer base (old rule).
     REFUEL_ANGRY_PILL_MOVE = false,
+    -- 2026-12-11: a steer may send him to a job square the nav-path shot lands on (old rule).
+    BUILDER_STEER_NO_DEST_SQUARE = false,
+    -- 2026-12-11: a base shield leave waits for the refuel pass to drop the goal (old rule).
+    BSV2_LEAVE_DROP_GOAL = false,
     -- 2026-12-10: no refuel block on a pad after a no_forest shield give-up.
     BASE_SHIELD_NOFOREST_REJECT_TICKS = 0,
     -- 2026-12-06: the world sim pill cooldown doubles the interval (old rule).
@@ -12923,6 +12950,8 @@ M.PRESETS.mast = {
   REFUEL_CARRY_SAFE_BASE            = false,  -- 2026-12-11: 2.2.1 picked a carrying refuel base on cost alone
   BSV2_REPAIR_ONE_LEFT              = false,  -- 2026-12-11: 2.2.1 had no base shield repair (v2 off)
   REFUEL_ANGRY_PILL_MOVE            = false,  -- 2026-12-11: 2.2.1 had no base shield, so no angry-pill move
+  BUILDER_STEER_NO_DEST_SQUARE      = false,  -- 2026-12-11: 2.2.1 had no send steer
+  BSV2_LEAVE_DROP_GOAL              = false,  -- 2026-12-11: 2.2.1 had no base shield leave
   BASE_SHIELD_NOFOREST_REJECT_TICKS = 0,      -- 2026-12-10: 2.2.1 had no refuel block after a no_forest give-up
   WSIM_PILL_COOLDOWN_STEP           = false,  -- 2026-12-06: 2.2.1 world sim doubled the pill interval on cooldown
   AIM_FLOAT_ANGLE                   = false,  -- 2.2.1 aimed with the floored info.direction

@@ -958,13 +958,37 @@ end
 
 -- Leave: block this base for refuel for BSV2_LEAVE_HOLD_GT (util.set_blocked,
 -- the same block goals.lua's refuel candidates skip), log once.
+-- C.BSV2_LEAVE_DROP_GOAL: every leave verdict also marks the pad for
+-- M.leave_drops_goal (init.lua's goal check on the next think).
 function M.leave(state, bmx, bmy, why, now)
+  if C.BSV2_LEAVE_DROP_GOAL then
+    state._bsv2_leave = { mx = bmx, my = bmy, t = now, why = why }
+  end
   local key = U.mkey(bmx, bmy)
   local until_t = now + C.BSV2_LEAVE_HOLD_GT
   if state.blocked and state.blocked[key] and state.blocked[key] > now then return end
   U.set_blocked(state, key, until_t, "base_shield_v2_leave")
   print2(string.format("BASE_SHIELD_V2_LEAVE t=%d pad=(%d,%d) why=%s until=%d",
     now, bmx, bmy, why, until_t))
+end
+
+-- C.BSV2_LEAVE_DROP_GOAL (2026-12-11; ex9 iv42 off t=521..554, lag200 on
+-- t=1181..1255): asked by init.lua's committed-goal check each think.
+-- Returns the leave mark ({ mx, my, t, why }) when the committed goal is a
+-- refuel at the pad the base shield loop left (M.leave) and the leave's
+-- refuel block on it still runs: the goal is dropped now, not when a later
+-- refuel pass marks the base blocked (refuel_hold stops the timer replan,
+-- so that pass came 33..74 thinks late while the tank sat on the pad).
+-- Else nil. The mark is used once. Knob off: nil.
+function M.leave_drops_goal(state, goal, now)
+  local lv = state._bsv2_leave
+  if not lv then return nil end
+  state._bsv2_leave = nil
+  if not (C.BSV2_LEAVE_DROP_GOAL and goal and goal.kind == "refuel_at_base") then return nil end
+  if goal.mx ~= lv.mx or goal.my ~= lv.my then return nil end
+  local key = U.mkey(lv.mx, lv.my)
+  if not (state.blocked and (state.blocked[key] or 0) > now) then return nil end
+  return lv
 end
 
 -- Do not fire at the shield pill while the loop runs: the shell would land

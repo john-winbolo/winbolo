@@ -7024,6 +7024,17 @@ function Brain.think(info)
           if BRAIN_DEBUG_MODE then print2(string.format("REFUEL_GOAL_REJECT t=%d base#%s @(%d,%d) now _reject=%s — abandoning committed refuel for replan", now, tostring(tid), gmx, gmy, tostring(ce._reject))) end
         end
       end
+      -- C.BSV2_LEAVE_DROP_GOAL: the base shield loop left this pad
+      -- (BASE_SHIELD_V2_LEAVE): drop the refuel goal now, not when a later
+      -- refuel pass marks the base blocked.
+      if state._bsv2_leave then
+        local lv = require("base_shield_v2").leave_drops_goal(state, state.goal, now)
+        if lv and goal_valid then
+          goal_valid = false
+          print2(string.format("REFUEL_GOAL_REJECT t=%d base#%s @(%d,%d) now _reject=bsv2_leave why=%s left=%d — abandoning committed refuel for replan",
+            now, tostring(state.goal.target_id), gmx, gmy, tostring(lv.why), lv.t))
+        end
+      end
     end
     if not goal_valid then
       if BRAIN_DEBUG_MODE then
