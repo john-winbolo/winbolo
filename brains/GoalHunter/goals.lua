@@ -24881,8 +24881,11 @@ local function goal_selection(state, world, info, quiet)
       if C.BASE_SHIELD_ANY_GOAL then
         shield_pill = nil
       else
-        order_ws = require("builder").base_shield_close_plan(state, world,
+        local why
+        order_ws, why = require("builder").base_shield_close_plan(state, world,
           shield_pill, tmx, tmy, shield_dist, true)
+        -- standing walls already cover the pad: no new side square
+        if why == "shielded" then shield_pill = nil end
         -- park only (no park here without BASE_SHIELD_ANY_GOAL): the side square
         if order_ws and not order_ws[1] then order_ws = nil end
       end

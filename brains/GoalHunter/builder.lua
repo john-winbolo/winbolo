@@ -1126,7 +1126,20 @@ function M.bsc_order_plan(state, world, pill, bmx, bmy, pdist, masks, key, quiet
     end
   end
   local open0 = bsc_open(masks, have)
-  if open0 == 0 then return nil end   -- already shielded
+  if open0 == 0 then
+    -- Already shielded: "shielded" plus the standing ring square nearest
+    -- the pill, so the far-pill rule keeps that wall (sustain) and does not
+    -- add the old side square too (ex7_pick_5_5 video, 2026-12-11).
+    local bx, by, bd = nil, nil, math.huge
+    for d = 1, 8 do
+      if bit.band(have, bit.lshift(1, d - 1)) ~= 0 then
+        local sx, sy = bmx + BSC_DX[d], bmy + BSC_DY[d]
+        local dd = (sx - pill.mx) ^ 2 + (sy - pill.my) ^ 2
+        if dd < bd then bx, by, bd = sx, sy, dd end
+      end
+    end
+    return nil, "shielded", bx, by
+  end
   local tcx, tcy = bmx + 0.5, bmy + 0.5
   local walk = {}
   local function rank(ds)
@@ -1251,14 +1264,17 @@ function M.base_shield_pick(state, tmx, tmy, world)
   -- (shielded already, or no wall covers a point), or no engine-exact shell
   -- walk (base_shield_v2.exact_sim): the side square below.
   local order = C.BASE_SHIELD_PICK_ORDER and world and BSV2.exact_sim()
+  local shielded
   for _, pt in ipairs(pill_threats) do
     if pt.dist >= C.BASE_SHIELD_MIN_DIST and pt.dist < shield_dist then
       if pt.anger < C.BASE_SHIELD_MAX_ANGER
          or (pt.anger > 0.3 and pt.dist >= 4) then
         shield_pill, shield_dist, walls, park = pt.pill, pt.dist, nil, nil
+        shielded = nil
         if order then
-          local w, pk = M.base_shield_close_plan(state, world, pt.pill, tmx, tmy, pt.dist, true)
-          if w then walls, park = w, pk end
+          local w, pk, sx, sy = M.base_shield_close_plan(state, world, pt.pill, tmx, tmy, pt.dist, true)
+          if w then walls, park = w, pk
+          elseif pk == "shielded" then shielded = { mx = sx, my = sy } end
         end
       elseif close and pt.anger > 0.3 then
         local w, pk = M.base_shield_close_plan(state, world, pt.pill, tmx, tmy, pt.dist)
@@ -1270,6 +1286,13 @@ function M.base_shield_pick(state, tmx, tmy, world)
     end
   end
   if not shield_pill then return nil end
+  if shielded and not walls then
+    -- Standing walls already cover the pad: no new wall; name one standing
+    -- wall so the sustain loop keeps it.
+    return nil, nil, nil, nil, nil, nil,
+      (C.BASE_SHIELD_SUSTAIN and shielded.mx)
+        and { pill = shield_pill, mx = shielded.mx, my = shielded.my } or nil
+  end
   if walls then
     local w1 = walls[1]
     return shield_pill, shield_dist, w1 and w1.mx, w1 and w1.my, walls, park
