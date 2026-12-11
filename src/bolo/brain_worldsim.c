@@ -346,6 +346,7 @@ void brainWorldSimClear(BrainWorldSim *sim) {
   sim->exit_start = 0;
   sim->real_speed = 0;
   sim->real_turn = 0;
+  sim->turn_cap_base = 0.0f;
 
   memset(&sim->lgm, 0, sizeof(sim->lgm));
   sim->lgm.dispatch_tick = -1;
@@ -535,6 +536,14 @@ static void wsim_classic_turn(float *out) {
   out[11] = classic.turn_refuel_base;
 }
 
+void brainWorldSimSetTurnCap(BrainWorldSim *sim, float base, float start,
+                             float floor_spd) {
+  if (!sim) return;
+  sim->turn_cap_base = base;
+  sim->turn_cap_start = start;
+  sim->turn_cap_floor = floor_spd;
+}
+
 void brainWorldSimSetRealTurn(BrainWorldSim *sim, int on, const float *rates,
                               int pct) {
   int i;
@@ -616,6 +625,10 @@ WSimResult brainWorldSimRun(BrainWorldSim *sim, int max_ticks) {
   float turn_angle = 0.0f;
   int turn_side = 0;
   int turn_first = 0;
+  /* Real turn: a pill shell pushes our tank when it lands, not when it is
+   * fired (the hit below is instant). Pushes wait here for their tick. */
+  struct { int tick; int32_t bx, by; float vx, vy; } push_q[8];
+  int push_n = 0;
 
   memset(&result, 0, sizeof(result));
   result.arrival_tick = -1;
@@ -703,12 +716,32 @@ WSimResult brainWorldSimRun(BrainWorldSim *sim, int max_ticks) {
           } else {
             turn_side = 0;
           }
-          if (real_spd > spd) {
-            real_spd -= sim->real_decel_rate;
-            if (real_spd < 0.0f) real_spd = 0.0f;
-          } else if (real_spd < spd) {
-            real_spd += sim->real_accel_rate;
-            if (real_spd > spd) real_spd = spd;
+          {
+            /* The turn speed cap: brake above cap + 1, else accelerate to
+             * the lower of the terrain speed and the cap. */
+            float top = spd;
+            float brake_at = spd;
+            if (sim->turn_cap_base > 0.0f) {
+              float err = fabsf(diff);
+              if (err > sim->turn_cap_start) {
+                float f = (err - sim->turn_cap_start) / 70.0f;
+                float cap;
+                if (f > 1.0f) f = 1.0f;
+                cap = sim->turn_cap_base * (1.0f - f);
+                if (cap < sim->turn_cap_floor) cap = sim->turn_cap_floor;
+                if (cap < top) {
+                  top = cap;
+                  brake_at = cap + 1.0f;
+                }
+              }
+            }
+            if (real_spd > brake_at) {
+              real_spd -= sim->real_decel_rate;
+              if (real_spd < 0.0f) real_spd = 0.0f;
+            } else if (real_spd < top) {
+              real_spd += sim->real_accel_rate;
+              if (real_spd > top) real_spd = top;
+            }
           }
           real_resid += (int)real_spd;
           if (real_resid >= sim->real_min_move) {
@@ -823,6 +856,21 @@ WSimResult brainWorldSimRun(BrainWorldSim *sim, int max_ticks) {
     /* ============================================================= */
     /* 2. APPLY KNOCKBACK SLIDE                                      */
     /* ============================================================= */
+    if (push_n > 0) {
+      int q, k = 0;
+      for (q = 0; q < push_n; q++) {
+        if (push_q[q].tick <= tick) {
+          /* A new hit replaces the push, as below. */
+          our->bump_x = push_q[q].bx;
+          our->bump_y = push_q[q].by;
+          our->slide_vx = push_q[q].vx;
+          our->slide_vy = push_q[q].vy;
+        } else {
+          push_q[k++] = push_q[q];
+        }
+      }
+      push_n = k;
+    }
     wsim_apply_slide(sim, our);
     wsim_apply_bump(sim, our);
 
@@ -1090,6 +1138,8 @@ WSimResult brainWorldSimRun(BrainWorldSim *sim, int max_ticks) {
               float adx = (float)(t->wx - pill_wx);
               float ady = (float)(t->wy - pill_wy);
               float ang = atan2f(adx, -ady);  /* bolo coords */
+              int32_t keep_bx = t->bump_x, keep_by = t->bump_y;
+              float keep_vx = t->slide_vx, keep_vy = t->slide_vy;
               if (sim->drive_while_sliding) {
                 /* tank.c tankShellKnockback (WinBolo push): the step
                  * along the shell angle, rounded like utilCalcDistance,
@@ -1102,6 +1152,23 @@ WSimResult brainWorldSimRun(BrainWorldSim *sim, int max_ticks) {
               } else {
                 t->slide_vx = WSIM_SLIDE_INITIAL_SPEED * sinf(ang);
                 t->slide_vy = WSIM_SLIDE_INITIAL_SPEED * (-cosf(ang));
+              }
+              if (sim->real_turn && t->is_ours) {
+                /* Queue the push for the tick the shell lands: the flight
+                 * at WSIM_SHELL_WU_PER_TICK. A full queue drops it. */
+                if (push_n < 8) {
+                  float fl = sqrtf((float)dsq) / (float)WSIM_SHELL_WU_PER_TICK;
+                  push_q[push_n].tick = tick + (int)ceilf(fl);
+                  push_q[push_n].bx = t->bump_x;
+                  push_q[push_n].by = t->bump_y;
+                  push_q[push_n].vx = t->slide_vx;
+                  push_q[push_n].vy = t->slide_vy;
+                  push_n++;
+                }
+                t->bump_x = keep_bx;
+                t->bump_y = keep_by;
+                t->slide_vx = keep_vx;
+                t->slide_vy = keep_vy;
               }
             }
 

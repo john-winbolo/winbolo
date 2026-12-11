@@ -7511,12 +7511,34 @@ function M.steer(state, world, info, goal)
   end
   -- C.BUILDER_SEND_STEER_PATHS: a builder send that steers the tank
   -- (danger.pill_send_check) drives it to the candidate's last square until
-  -- the window ends; then the goal's own nav again.
+  -- the window ends; then the goal's own nav again. It ends early when
+  -- the builder is in the tank past the command delay (the send did not
+  -- go, or he is home).
   local ss = state._send_steer
   if ss then
-    if (state.tick or 0) >= ss.until_t then
+    local t = state.tick or 0
+    if t >= ss.until_t
+       or (info.man_status == C.LGM_INTANK and t > (ss.t0 or t) + (ss.lag or 0) + 4) then
       state._send_steer = nil
     else
+      -- Follow the predicted path, not a nav route to its end: drive to
+      -- the path square 2 past the one nearest the tank.
+      local p = ss.path
+      if p and #p >= 4 then
+        local tmx, tmy = bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8)
+        local bj, bd = 1, nil
+        for j = 1, #p - 1, 2 do
+          local dx, dy = p[j] - tmx, p[j + 1] - tmy
+          local d = dx * dx + dy * dy
+          if not bd or d < bd then bj, bd = j, d end
+        end
+        local j = math.min(bj + 4, #p - 1)
+        local g = ss.goal
+        if g.mx ~= p[j] or g.my ~= p[j + 1] then
+          g.mx, g.my = p[j], p[j + 1]
+          g.wx, g.wy = U.m2w(p[j]), U.m2w(p[j + 1])
+        end
+      end
       goal = ss.goal
     end
   end
@@ -7705,9 +7727,12 @@ function M.lgm_pace_cap(state, info, goal)
   -- gap grows. With LGM_PACE_ONLY_CHASING off, the old rule paces it while
   -- he is out (the capture, farm and quick-take exemptions do not apply).
   local far_dist = C.CAPTURE_PICKUP_FIRST and M.capture_far_out(state, info, goal) or nil
-  local capture_free = C.CAPTURE_FULL_SPEED
-                       and (goal.kind == "capture_pill" or goal.kind == "capture_base")
-                       and not far_dist
+  -- A builder-send steer (danger.pill_send_check) is not paced: the shot
+  -- prediction cleared the send with the tank on that path at full speed.
+  local capture_free = (C.CAPTURE_FULL_SPEED
+                        and (goal.kind == "capture_pill" or goal.kind == "capture_base")
+                        and not far_dist)
+                       or goal._send_steer
   local pace_now
   if C.LGM_PACE_ONLY_CHASING then
     if not lgm_out then state._lgm_chase = nil end

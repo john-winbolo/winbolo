@@ -9236,6 +9236,13 @@ M.BUILDER_HOLD_UNDER_PILL_FIRE = true
 M.BUILDER_SEND_STEER_PATHS = 2
 -- The steer window in seconds (50 brain ticks a second).
 M.BUILDER_SEND_STEER_SECONDS = 5
+-- The steer kill margin in world units (256 = one square), with
+-- BUILDER_SEND_STEER_PATHS >= 1 only: the shot prediction counts a blast
+-- within the kill radius plus this of him as a hit. The real tank drives
+-- up to a square off the c-sim track (p1 arena, 2026-12-10: a blast
+-- predicted 0.87 squares from him killed him), so a near miss steers or
+-- refuses. 0 = the kill radius only.
+M.BUILDER_SEND_STEER_MARGIN_WU = 128
 -- The rewinds the certain-death check tries for a tank's shell: r = 1 .. this.
 -- The engine rewinds a human's shell by his measured view age (up to
 -- LAG_COMP_MAX_TICKS 14), minus SHELL_LGM_REWIND_LESS 1 against builders; the
