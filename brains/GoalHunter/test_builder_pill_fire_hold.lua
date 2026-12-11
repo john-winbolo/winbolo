@@ -593,6 +593,7 @@ do
         r and r.nav_hit and r.nav_hit.f)
   local ss = st._send_steer
   check("death 1: the tank's steer orders", ss and ss.goal and ss.goal.kind == "goto_tile"
+        and ss.goal.wx == ss.mx * 256 + 128 and ss.goal.target_id == -1
         and r.steer and ss.mx == r.steer.mx and ss.until_t == 609 + math.min(250, r.trip + r.lag),
         ss and ss.until_t)
   check("death 1: steer log line", logged("^BUILDER_PILL_SHOT_PRED t=609 steer site=onpath_farm") ~= nil,

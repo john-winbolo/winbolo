@@ -2342,6 +2342,7 @@ function M.pill_send_check(state, world, info, now, site, job, mx, my)
     state._send_steer = { mx = c.mx, my = c.my, until_t = now + win, path = c.path,
                           t0 = now, lag = res.lag or 0,
                           goal = { kind = "goto_tile", mx = c.mx, my = c.my,
+                                   wx = U.m2w(c.mx), wy = U.m2w(c.my), target_id = -1,
                                    _send_steer = true } }
   elseif res and not res.hit and (res.n or 0) > 0 and res.trk and (res.trk_n or 0) > 0
          and math.floor(C.BUILDER_SEND_STEER_PATHS or 0) >= 1 then
@@ -2356,6 +2357,7 @@ function M.pill_send_check(state, world, info, now, site, job, mx, my)
       state._send_steer = { mx = tmx, my = tmy, until_t = now + win, nav = true,
                             t0 = now, lag = res.lag or 0,
                             goal = { kind = "goto_tile", mx = tmx, my = tmy,
+                                     wx = U.m2w(tmx), wy = U.m2w(tmy), target_id = -1,
                                      _send_steer = true } }
       res.nav_lock = state._send_steer
     end
