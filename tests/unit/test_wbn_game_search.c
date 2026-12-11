@@ -865,3 +865,127 @@ int run_wbn_game_search_layout(void) {
   fails += expectTrue("short", !wbnGsWideLayout(80.0f, 27.9f));
   return fails;
 }
+
+/* The longest search there can be fits WBN_GS_QUERY_MAX: eight conditions,
+ * the three player lists full of 63-byte names that each hold a comma (so
+ * they go as name[]= entries) with every byte one that is percent-encoded,
+ * and both map conditions at their 63 bytes. */
+int run_wbn_game_search_query_longest(void) {
+  int fails = 0;
+  WbnGsConditions c;
+  static const char syms[WBN_GS_MAX_NAMES] = { '#', '$', '%', '&', '(', ')' };
+  static const wbnGsParam lists[3] = { WBN_GS_PLAYERS, WBN_GS_PLAYERS_ANY, WBN_GS_PLAYERS_NOT };
+
+  wbnGsInit(&c);
+  for (int l = 0; l < 3; l++) {
+    for (int i = 0; i < WBN_GS_MAX_NAMES; i++) {
+      /* ",<sym>" then 30 two-byte letters and "!": 63 bytes. */
+      char name[WBN_GS_NAME_LEN];
+      size_t at = 0;
+      name[at++] = ',';
+      name[at++] = syms[i];
+      for (int k = 0; k < 30; k++) { name[at++] = '\xC3'; name[at++] = '\xA9'; }
+      name[at++] = '!';
+      name[at] = '\0';
+      fails += expectTrue("name added", wbnGsAddName(&c.slot[lists[l]], name));
+    }
+    wbnGsMarkSet(&c, lists[l]);
+    fails += expectTrue("list valid", wbnGsSlotValid(lists[l], &c.slot[lists[l]]));
+  }
+  {
+    /* 31 two-byte letters and "!": 32 characters in 63 bytes. */
+    char map[WBN_GS_TEXT_LEN];
+    size_t at = 0;
+    for (int k = 0; k < 31; k++) { map[at++] = '\xC3'; map[at++] = '\xA9'; }
+    map[at++] = '!';
+    map[at] = '\0';
+    setText(&c, WBN_GS_MAP, map);
+    setText(&c, WBN_GS_MAP_LIKE, map);
+    fails += expectTrue("map valid", wbnGsSlotValid(WBN_GS_MAP, &c.slot[WBN_GS_MAP]));
+  }
+  c.slot[WBN_GS_TYPE_NOT].types = WBN_GS_TYPE_TOURNAMENT | WBN_GS_TYPE_STRICT | WBN_GS_TYPE_SCRIPTED;
+  wbnGsMarkSet(&c, WBN_GS_TYPE_NOT);
+  setDate(&c, WBN_GS_DATE_FROM, 2026, 10, 1);
+  setNumber(&c, WBN_GS_ACCOUNTS_MAX, 64);
+  fails += expectInt("eight conditions", wbnGsCount(&c), WBN_GS_MAX_CONDITIONS);
+
+  static char path[WBN_GS_QUERY_MAX + 16];
+  static char url[WBN_GS_QUERY_MAX + 64];
+  fails += expectTrue("path fits", wbnGsSearchPath(&c, WBN_GS_SORT_LONGEST, 1000000, 25, path, sizeof(path)));
+  fails += expectTrue("query within the limit", strlen(path) < WBN_GS_QUERY_MAX);
+  /* Longer than the 4096 the buffers once were. */
+  fails += expectTrue("query past 4096", strlen(path) > 4096);
+  fails += expectTrue("address fits", wbnGsWebsiteUrl(&c, WBN_GS_SORT_LONGEST, url, sizeof(url)));
+  fails += expectTrue("same as itself", wbnGsSame(&c, &c));
+  return fails;
+}
+
+/* The answer is not trusted: numbers too large or too small for their
+ * fields are moved inside them, and a games array longer than a page is
+ * read only as far as a page goes. */
+int run_wbn_game_search_parse_untrusted(void) {
+  int fails = 0;
+  WbnGsResult r;
+
+  wbnGsParseResponse(200,
+      "{\"games\":[{\"key\":\"0123456789abcdef0123456789abcdef\",\"map\":\"M\","
+      "\"num_players\":1e300,\"start_time\":1e300,\"end_time\":-1e300,"
+      "\"game_length_seconds\":-7,\"play_length_seconds\":-1e300,"
+      "\"log_size\":1e300,\"rating\":99,\"num_ratings\":1e300,"
+      "\"num_downloads\":-1e300,\"map_id\":-4,\"total_players\":-1e300,"
+      "\"account_players\":1e300,\"guests\":-3,\"length_seconds\":1e300}],"
+      "\"total\":-5,\"total_pages\":1e300,\"page\":-1e300,\"limit\":1e300,"
+      "\"max_results\":-1}",
+      -1, &r);
+  fails += expectInt("kind", r.kind, WBN_GS_RESULT_OK);
+  fails += expectInt("games", r.numGames, 1);
+  fails += expectInt("total", r.total, 0);
+  fails += expectInt("page", r.page, 1);
+  fails += expectInt("max results", r.maxResults, 0);
+  fails += expectTrue("pages in range", r.totalPages > 0 && r.totalPages <= 10000000);
+  fails += expectTrue("limit in range", r.limit > 0 && r.limit <= 10000000);
+  if (r.numGames == 1) {
+    const WbnGameEntry *e = &r.games[0];
+    fails += expectTrue("players in range", e->numPlayers > 0 && e->numPlayers <= 10000000);
+    fails += expectTrue("start in range", e->startTime > 0 && e->startTime <= 253402300799LL);
+    fails += expectInt("end", e->endTime, 0);
+    fails += expectInt("game length", e->gameLengthSeconds, 0);
+    fails += expectInt("play length", e->playLengthSeconds, -1);
+    fails += expectTrue("size in range", e->logSize > 0 && e->logSize <= (1LL << 40));
+    fails += expectTrue("rating at most 10", e->rating <= 10.0f && e->rating > 9.9f);
+    fails += expectInt("downloads", e->numDownloads, 0);
+    fails += expectInt("map id", e->mapId, 0);
+    fails += expectInt("total players", e->totalPlayers, -1);
+    fails += expectInt("guests", e->guests, 0);
+    fails += expectTrue("length in range", e->lengthSeconds > 0 && e->lengthSeconds <= 10000000);
+  }
+  wbnGsResultFree(&r);
+
+  /* 150 games in one answer: the first 100, a page's most, are read. */
+  {
+    size_t cap = 150 * 64 + 64;
+    char *body = (char *)malloc(cap);
+    size_t at = 0;
+    at += (size_t)snprintf(body + at, cap - at, "{\"games\":[");
+    for (int i = 0; i < 150; i++) {
+      at += (size_t)snprintf(body + at, cap - at, "%s{\"key\":\"%032x\"}", i ? "," : "", i + 1);
+    }
+    snprintf(body + at, cap - at, "]}");
+    wbnGsParseResponse(200, body, -1, &r);
+    free(body);
+    fails += expectInt("long kind", r.kind, WBN_GS_RESULT_OK);
+    fails += expectInt("long games", r.numGames, WBN_GS_MAX_LIMIT);
+    if (r.numGames == WBN_GS_MAX_LIMIT) {
+      fails += expectStr("long last key", r.games[WBN_GS_MAX_LIMIT - 1].key,
+                         "00000000000000000000000000000064");
+    }
+    wbnGsResultFree(&r);
+  }
+
+  /* An array of things that are not games lists nothing. */
+  wbnGsParseResponse(200, "{\"games\":[1,2,3,null,\"x\",{}]}", -1, &r);
+  fails += expectInt("junk kind", r.kind, WBN_GS_RESULT_OK);
+  fails += expectInt("junk games", r.numGames, 0);
+  wbnGsResultFree(&r);
+  return fails;
+}

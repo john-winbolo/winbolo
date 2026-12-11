@@ -185,7 +185,7 @@ int wbnGsOrdered(const WbnGsConditions *c, wbnGsParam out[WBN_GS_PARAM_COUNT]) {
 }
 
 bool wbnGsSame(const WbnGsConditions *a, const WbnGsConditions *b) {
-    char qa[4096], qb[4096];
+    char qa[WBN_GS_QUERY_MAX], qb[WBN_GS_QUERY_MAX];
     bool okA = wbnGsBuildQuery(a, WBN_GS_SORT_NEWEST, 1, 1, true, qa, sizeof(qa));
     bool okB = wbnGsBuildQuery(b, WBN_GS_SORT_NEWEST, 1, 1, true, qb, sizeof(qb));
     return okA && okB && strcmp(qa, qb) == 0;
@@ -419,7 +419,7 @@ bool wbnGsBuildQuery(const WbnGsConditions *c, wbnGsSort sort, int page,
         ok = appendKey(out, outLen, "sort", false) && ok;
         ok = appendRaw(out, outLen, wbnGsSortName(sort)) && ok;
         ok = appendInt(out, outLen, "page", page < 1 ? 1 : page) && ok;
-        ok = appendInt(out, outLen, "limit", limit < 1 ? 1 : (limit > 100 ? 100 : limit)) && ok;
+        ok = appendInt(out, outLen, "limit", limit < 1 ? 1 : (limit > WBN_GS_MAX_LIMIT ? WBN_GS_MAX_LIMIT : limit)) && ok;
     }
     return ok;
 }
@@ -435,7 +435,7 @@ bool wbnGsSearchPath(const WbnGsConditions *c, wbnGsSort sort, int page,
 
 bool wbnGsWebsiteUrl(const WbnGsConditions *c, wbnGsSort sort,
                      char *out, size_t outLen) {
-    char query[4096];
+    char query[WBN_GS_QUERY_MAX];
     if (!wbnGsBuildQuery(c, sort, 1, 1, true, query, sizeof(query))) return false;
     int n;
     if (query[0] != '\0') {
@@ -823,11 +823,30 @@ static void copyString(const cJSON *obj, const char *name, char *out, size_t out
     }
 }
 
-/* A number, or fallback when it is missing or null. */
-static double readNumber(const cJSON *obj, const char *name, double fallback) {
+/* The most a count, a length in seconds or a page number is read as. The
+ * server's real values are far below it; it keeps a wrong one inside an
+ * int, with room to multiply a page number by the page size. */
+#define READ_INT_MAX   10000000
+/* The latest time read: the end of the year 9999. */
+#define READ_TIME_MAX  INT64_C(253402300799)
+/* The largest log size read: 1 TiB. */
+#define READ_SIZE_MAX  (INT64_C(1) << 40)
+
+/* A number, or fallback when it is missing or null, kept between lo and
+ * hi. The server's JSON is not trusted: a number too large for the type it
+ * is read into cannot be cast, so it is moved to the nearest limit first.
+ * A value that is not a number at all (NaN) reads as lo. */
+static double readNumber(const cJSON *obj, const char *name, double fallback,
+                         double lo, double hi) {
     const cJSON *v = cJSON_GetObjectItemCaseSensitive(obj, name);
-    if (cJSON_IsNumber(v)) return v->valuedouble;
-    return fallback;
+    double d = cJSON_IsNumber(v) ? v->valuedouble : fallback;
+    if (!(d >= lo)) return lo;
+    if (d > hi) return hi;
+    return d;
+}
+
+static int readInt(const cJSON *obj, const char *name, int fallback, int lo) {
+    return (int)readNumber(obj, name, fallback, lo, READ_INT_MAX);
 }
 
 static int readNames(const cJSON *obj, const char *name,
@@ -860,33 +879,33 @@ void wbnGameEntryParse(const cJSON *obj, WbnGameEntry *e) {
     copyString(obj, "game_type", e->gameType, sizeof(e->gameType));
     copyString(obj, "version", e->version, sizeof(e->version));
     e->numNames = readNames(obj, "players", e->players, WBN_GE_MAX_NAMES);
-    e->numPlayers = (int)readNumber(obj, "num_players", 0);
-    e->startTime = (int64_t)readNumber(obj, "start_time", 0);
-    e->endTime = (int64_t)readNumber(obj, "end_time", 0);
-    e->gameLengthSeconds = (int)readNumber(obj, "game_length_seconds", 0);
-    e->playLengthSeconds = (int)readNumber(obj, "play_length_seconds", -1);
+    e->numPlayers = readInt(obj, "num_players", 0, 0);
+    e->startTime = (int64_t)readNumber(obj, "start_time", 0, 0, (double)READ_TIME_MAX);
+    e->endTime = (int64_t)readNumber(obj, "end_time", 0, 0, (double)READ_TIME_MAX);
+    e->gameLengthSeconds = readInt(obj, "game_length_seconds", 0, 0);
+    e->playLengthSeconds = readInt(obj, "play_length_seconds", -1, -1);
     e->logAvailable = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(obj, "log_available"));
-    e->logSize = (int64_t)readNumber(obj, "log_size", 0);
+    e->logSize = (int64_t)readNumber(obj, "log_size", 0, 0, (double)READ_SIZE_MAX);
     copyString(obj, "log_size_formatted", e->logSizeFormatted, sizeof(e->logSizeFormatted));
-    e->rating = (float)readNumber(obj, "rating", 0);
-    e->numRatings = (int)readNumber(obj, "num_ratings", 0);
-    e->numDownloads = (int)readNumber(obj, "num_downloads", 0);
-    e->mapId = (int)readNumber(obj, "map_id", 0);
+    e->rating = (float)readNumber(obj, "rating", 0, 0, WBN_GS_RATING_HIGH);
+    e->numRatings = readInt(obj, "num_ratings", 0, 0);
+    e->numDownloads = readInt(obj, "num_downloads", 0, 0);
+    e->mapId = readInt(obj, "map_id", 0, 0);
     copyString(obj, "map_md5", e->mapMd5, sizeof(e->mapMd5));
     copyString(obj, "game_type_key", e->gameTypeKey, sizeof(e->gameTypeKey));
-    e->totalPlayers = (int)readNumber(obj, "total_players", -1);
-    e->accountPlayers = (int)readNumber(obj, "account_players", -1);
+    e->totalPlayers = readInt(obj, "total_players", -1, -1);
+    e->accountPlayers = readInt(obj, "account_players", -1, -1);
     /* Players without an account: never below 0. A log from logs/... has
      * none of the three; given the other two, it is their difference. */
     const cJSON *guests = cJSON_GetObjectItemCaseSensitive(obj, "guests");
     if (cJSON_IsNumber(guests)) {
-        e->guests = guests->valuedouble > 0 ? (int)guests->valuedouble : 0;
+        e->guests = readInt(obj, "guests", 0, 0);
     } else if (e->totalPlayers >= 0 && e->accountPlayers >= 0) {
         e->guests = e->totalPlayers > e->accountPlayers ? e->totalPlayers - e->accountPlayers : 0;
     }
     e->numMatched = readNames(obj, "matched_players", e->matched,
                               (int)(sizeof(e->matched) / sizeof(e->matched[0])));
-    e->lengthSeconds = (int)readNumber(obj, "length_seconds", -1);
+    e->lengthSeconds = readInt(obj, "length_seconds", -1, -1);
     copyString(obj, "length_kind", e->lengthKind, sizeof(e->lengthKind));
     copyString(obj, "length_display", e->lengthDisplay, sizeof(e->lengthDisplay));
     copyString(obj, "download_path", e->downloadPath, sizeof(e->downloadPath));
@@ -968,7 +987,11 @@ void wbnGsParseResponse(int httpStatus, const char *body, int retryAfter,
         cJSON_Delete(json);
         return;
     }
+    /* The server puts at most WBN_GS_MAX_LIMIT games on a page. The array's
+     * length is not trusted to size the allocation: what is past that many
+     * is not read. */
     int n = cJSON_GetArraySize(arr);
+    if (n > WBN_GS_MAX_LIMIT) n = WBN_GS_MAX_LIMIT;
     if (n > 0) {
         out->games = (WbnGameEntry *)SDL_calloc((size_t)n, sizeof(WbnGameEntry));
         if (out->games == NULL) {
@@ -979,6 +1002,7 @@ void wbnGsParseResponse(int httpStatus, const char *body, int retryAfter,
     }
     const cJSON *it = NULL;
     cJSON_ArrayForEach(it, arr) {
+        if (out->numGames >= n) break;
         WbnGameEntry *e = &out->games[out->numGames];
         wbnGameEntryParse(it, e);
         /* The key goes into "logs/<key>", "logs/<key>/download" and the
@@ -988,11 +1012,11 @@ void wbnGsParseResponse(int httpStatus, const char *body, int retryAfter,
         out->numGames++;
     }
 
-    out->total = (int)readNumber(json, "total", out->numGames);
-    out->totalPages = (int)readNumber(json, "total_pages", out->numGames > 0 ? 1 : 0);
-    out->page = (int)readNumber(json, "page", 1);
-    out->limit = (int)readNumber(json, "limit", 0);
-    out->maxResults = (int)readNumber(json, "max_results", WBN_GS_MAX_RESULTS);
+    out->total = readInt(json, "total", out->numGames, 0);
+    out->totalPages = readInt(json, "total_pages", out->numGames > 0 ? 1 : 0, 0);
+    out->page = readInt(json, "page", 1, 1);
+    out->limit = readInt(json, "limit", 0, 0);
+    out->maxResults = readInt(json, "max_results", WBN_GS_MAX_RESULTS, 0);
     const cJSON *hn = cJSON_GetObjectItemCaseSensitive(json, "has_next");
     out->hasNext = cJSON_IsBool(hn) ? cJSON_IsTrue(hn) : (out->page < out->totalPages);
     out->totalCapped = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(json, "total_capped"));

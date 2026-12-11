@@ -613,33 +613,8 @@
 
 /* WBN Log Browser dialog */
 #define STR_DLGWBN_WINTITLE                 708
-#define STR_DLGWBN_TITLE                    709
-#define STR_DLGWBN_TAB_RECENT               710
-#define STR_DLGWBN_TAB_TOPRATED             711
-#define STR_DLGWBN_TAB_MOSTDOWNLOADED       712
-#define STR_DLGWBN_TAB_SEARCH               713
-#define STR_DLGWBN_LOADING                  714
-#define STR_DLGWBN_NOCONNECT                715
-#define STR_DLGWBN_MINPLAYERS               716
-#define STR_DLGWBN_SEARCHFILTERS            717
-#define STR_DLGWBN_HINT_PLAYER              718
-#define STR_DLGWBN_HINT_MAP                 719
-#define STR_DLGWBN_SEARCH_BTN               720
-#define STR_DLGWBN_ERROR                    721
-#define STR_DLGWBN_COL_MAP                  722
-#define STR_DLGWBN_COL_TYPE                 723
-#define STR_DLGWBN_COL_PLAYERS              724
 #define STR_DLGWBN_COL_RATING               725
-#define STR_DLGWBN_COL_SIZE                 726
-#define STR_DLGWBN_COL_DATE                 727
-#define STR_DLGWBN_PLAYERS_LBL              728
-#define STR_DLGWBN_NUMPLAYERS_FMT           729
-#define STR_DLGWBN_PLAYERS_OTHERS_FMT       2860
-#define STR_DLGWBN_PLAYERS_OTHER_ONE        2861
-#define STR_DLGWBN_DURATION                 730
 #define STR_DLGWBN_RATING                   731
-#define STR_DLGWBN_DOWNLOADS_FMT            732
-#define STR_DLGWBN_SIZE                     733
 #define STR_DLGWBN_COMMENTS_FMT             734
 #define STR_DLGWBN_NOCOMMENTS               735
 #define STR_DLGWBN_ADDCOMMENT               736
@@ -648,23 +623,12 @@
 #define STR_DLGWBN_POSTED                   739
 #define STR_DLGWBN_LOADINGDETAIL            740
 #define STR_DLGWBN_DOWNLOADING              741
-#define STR_DLGWBN_VIEWLOG                  742
 #define STR_DLGWBN_NOLOG                    743
-#define STR_DLGWBN_PREV                     744
-#define STR_DLGWBN_NEXT                     745
-#define STR_DLGWBN_PAGE                     746
 #define STR_DLGWBN_OPENFILE                 747
-#define STR_DLGWBN_PARSERR                  748
 #define STR_DLGWBN_NETERR                   749
-#define STR_DLGWBN_LOADERR                  750
-#define STR_DLGWBN_DOWNLOAD_FAILED          751
-#define STR_DLGWBN_NOSAVEPATH               752
 #define STR_DLGWBN_SELECTPROMPT             753
-#define STR_DLGWBN_FETCHERR                 754
-#define STR_DLGWBN_UNKNOWN_ERR              755
 #define STR_DLGWBN_FILEFILTER               756
 #define STR_DLGWBN_TAB_MYGAMES              1863
-#define STR_DLGWBN_MYGAMES_SIGNIN           1864
 #define STR_DLGWBN_MYGAMES_NONE             1865
 
 /* Game Logs: Find a game, My games and On this device (imgui_wbn_browser.cpp).

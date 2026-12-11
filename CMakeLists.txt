@@ -6398,6 +6398,8 @@ set(_unit_test_names
     wbn_game_search_dates
     wbn_game_search_chips
     wbn_game_search_layout
+    wbn_game_search_query_longest
+    wbn_game_search_parse_untrusted
     nav_outline_first_enter_shows
     nav_outline_first_space_shows
     nav_outline_first_arrow_shows

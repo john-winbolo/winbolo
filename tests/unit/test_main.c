@@ -873,6 +873,8 @@ static const UnitTestEntry s_tests[] = {
     { "wbn_game_search_dates", run_wbn_game_search_dates },
     { "wbn_game_search_chips", run_wbn_game_search_chips },
     { "wbn_game_search_layout", run_wbn_game_search_layout },
+    { "wbn_game_search_query_longest", run_wbn_game_search_query_longest },
+    { "wbn_game_search_parse_untrusted", run_wbn_game_search_parse_untrusted },
     { "nav_outline_first_enter_shows", run_nav_outline_first_enter_shows },
     { "nav_outline_first_space_shows", run_nav_outline_first_space_shows },
     { "nav_outline_first_arrow_shows", run_nav_outline_first_arrow_shows },

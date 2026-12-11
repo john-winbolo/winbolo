@@ -58,6 +58,14 @@ struct cJSON;
 #define WBN_GS_RATING_LOW       1    /* rating_min */
 #define WBN_GS_RATING_HIGH      10
 #define WBN_GS_MAX_RESULTS      500  /* matches a search pages through */
+#define WBN_GS_MAX_LIMIT        100  /* games on one page */
+
+/* Room for the longest query string the conditions can make, with its NUL.
+ * A search has at most 8 conditions. The longest are the three player
+ * lists as name[]= entries: 18 names of 63 bytes, each byte three
+ * characters once encoded, about 3,700 characters. The two map conditions
+ * add about 400 and the rest under 200. */
+#define WBN_GS_QUERY_MAX        8192
 
 #define WBN_GS_TEXT_LEN  64   /* a map name or map text, with its NUL */
 #define WBN_GS_NAME_LEN  64   /* a player name, with its NUL */
@@ -286,7 +294,8 @@ typedef struct {
 } WbnGameEntry;
 
 /* Reads one game or log object. Fields it lacks keep their "unknown"
- * values. guests is read as given, 0 when it is below 0, and worked out as
+ * values, and a number outside what the field can hold is moved to the
+ * nearest value it can. guests is read as given, 0 when it is below 0, and worked out as
  * totalPlayers less accountPlayers when only those two are given. */
 void wbnGameEntryParse(const struct cJSON *obj, WbnGameEntry *e);
 /* Whether name is one of the players the search matched (letter case
@@ -338,7 +347,10 @@ typedef struct {
  * -2 cancelled), body (may be NULL) and the Retry-After seconds (< 0 when
  * there was none). A page is read from "games", or from "logs" for the
  * logs/... lists, which page the same way. Games whose key is not 32 hex
- * digits are left out. */
+ * digits are left out, and so are games past the first
+ * WBN_GS_MAX_LIMIT, the most the server puts on a page. The paging numbers
+ * are kept inside their ranges: page is at least 1 and no count is below
+ * 0. */
 void wbnGsParseResponse(int httpStatus, const char *body, int retryAfter,
                         WbnGsResult *out);
 void wbnGsResultFree(WbnGsResult *r);

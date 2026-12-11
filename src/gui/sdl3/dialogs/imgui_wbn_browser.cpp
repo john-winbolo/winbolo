@@ -43,6 +43,7 @@
 #include <thread>
 #include <atomic>
 #include <mutex>
+#include <memory>
 #include <vector>
 #include <string>
 
@@ -148,6 +149,9 @@ struct ListState {
     bool capped = false;
     bool fetched = false;
     bool loading = false;
+    /* Counts each time rows is replaced or emptied, so what is worked out
+     * from the rows (Who else played) is redone only then. */
+    unsigned rowsGen = 0;
     /* The answer when it was not a page of games. */
     bool hasError = false;
     wbnGsResultKind errKind = WBN_GS_RESULT_OK;
@@ -168,6 +172,38 @@ struct DeviceFile {
     bool        download;  /* in <prefs>/wbn_logs, where earlier versions kept downloads */
     Uint64      size;
     SDL_Time    modified;
+};
+
+/* What a file picker answered. SDL calls back when the player has chosen,
+ * which can be after the dialog that opened the picker has closed, and on
+ * some platforms from another thread. The state is therefore shared: the
+ * callback holds one reference and the dialog the other, so whichever ends
+ * last frees it and the callback never writes into a dialog that is gone.
+ * done is set last, after path and ok. */
+struct PickerState {
+    char path[FILENAME_MAX] = {};
+    int  ok = 0;
+    std::atomic<int> done{0};
+};
+
+/* The callback of both pickers. userdata is a heap std::shared_ptr to the
+ * picker's PickerState, freed here. */
+void pickerCallback(void *userdata, const char *const *filelist, int) {
+    std::shared_ptr<PickerState> *ref = (std::shared_ptr<PickerState> *)userdata;
+    PickerState *st = ref->get();
+    if (filelist && filelist[0]) {
+        SDL_strlcpy(st->path, filelist[0], sizeof(st->path));
+        st->ok = 1;
+    }
+    st->done = 1;
+    delete ref;
+}
+
+/* One player in Who else played: the name and how many of the page's games
+ * they are in. */
+struct WhoCount {
+    std::string name;
+    int games;
 };
 
 /* Reads the comments of a logs/<key> answer. */
@@ -466,8 +502,8 @@ private:
     bool showCommentForm = false;
     int  selectAfterLoad = 0;    /* 1 the first row, 2 the last, after a page loads */
     bool focusList = false;      /* put the controller on the list's chosen row */
-    std::string pageFocusKey;
-    bool refocusName = false;    /* the player name box takes the keys again */    /* the game page whose first button has had the focus */
+    std::string pageFocusKey;    /* the game page whose first button has had the focus */
+    bool refocusName = false;    /* the player name box takes the keys again */
     std::string notice;          /* a short line under the list ("Link copied.") */
     Uint64 noticeUntil = 0;
     bool backRequested = false;
@@ -557,6 +593,11 @@ private:
     /* ---- Sort popup ---- */
     bool sortPopupRequest = false;
 
+    /* ---- Who else played: counted once for each page of rows ---- */
+    std::vector<WhoCount> whoCounts;
+    const ListState *whoList = nullptr;
+    unsigned whoGen = 0;
+
     /* ---- On this device ---- */
     std::vector<DeviceFile> files;
     bool filesScanned = false;
@@ -568,8 +609,9 @@ private:
     std::vector<DeviceFile> deleteTargets;
     bool deleteIsAll = false;
     std::string deleteFilter;      /* the Name contains text, for Delete all */
-    struct { char path[FILENAME_MAX]; volatile int done; int ok; } fileDlg = {};
-    struct { char path[FILENAME_MAX]; volatile int done; int ok; } saveDlg = {};
+    /* The Open File and Save a copy pickers; null when none is open. */
+    std::shared_ptr<PickerState> fileDlg;
+    std::shared_ptr<PickerState> saveDlg;
     WbnGameEntry saveEntry = {};
 
     /* ---- Steps ---- */
@@ -613,12 +655,12 @@ private:
     void drawList(ListState &L, float height, float width);
     bool drawGameRow(const GameRow &row, int index, bool selected, float width);
     void drawPager(ListState &L, bool compact);
-    void drawListStates(ListState &L, float height);
+    void drawListStates(ListState &L);
     void drawDetails(GameRow &row, bool page);
     void drawWhoElse(ListState &L);
     void drawActions(GameRow &row, bool column);
     void drawCommentForm(GameRow &row);
-    void drawDevice(float height);
+    void drawDevice();
     void drawFooter();
     void drawHints(bool gamePage);
     void drawEditor();
@@ -654,11 +696,10 @@ void Browser::startList(int v, int page) {
     req.token[0] = '\0';
     req.seq = ++listSeq[v];
     if (v == VIEW_FIND) {
-        char path[4096];
-        if (!wbnGsSearchPath(&cond, sort, page, PAGE_SIZE, path, sizeof(path))) {
-            /* Every value is capped, so this does not happen. */
-            return;
-        }
+        /* WBN_GS_QUERY_MAX holds the longest search there can be, so this
+         * does not fail. */
+        char path[WBN_GS_QUERY_MAX + 16];
+        if (!wbnGsSearchPath(&cond, sort, page, PAGE_SIZE, path, sizeof(path))) return;
         req.path = path;
     } else {
         char expiry[256];
@@ -667,10 +708,13 @@ void Browser::startList(int v, int page) {
     }
     L.loading = true;
     L.page = page;
-    if (listBusy) {
+    if (listBusy || listDone) {
         /* This one goes when the running one ends. A running request for
          * the same list is no longer wanted: it is stopped, and its answer
-         * is dropped by its seq. */
+         * is dropped by its seq. listDone: a request has ended and its
+         * answer has not been taken yet; starting another now would clear
+         * that flag and lose the answer, which may be the other list's.
+         * takeListResult takes it next frame and then starts this one. */
         if (runningView == v) listCancel = 1;
         pending[v] = req;
         pendingValid[v] = true;
@@ -751,6 +795,7 @@ void Browser::takeListResult() {
         std::string selKey;
         if (L.selected >= 0 && L.selected < (int)L.rows.size()) selKey = L.rows[L.selected].g.key;
         L.rows.clear();
+        L.rowsGen++;
         for (int i = 0; i < res.numGames; i++) {
             GameRow row;
             row.g = res.games[i];
@@ -785,6 +830,7 @@ void Browser::takeListResult() {
          * before would read as answers to this one. */
         L.hasError = true;
         L.rows.clear();
+        L.rowsGen++;
         L.selected = -1;
         L.total = 0;
         L.totalPages = 0;
@@ -944,14 +990,10 @@ void Browser::saveCopy(const WbnGameEntry &g) {
 #else
     if (!g.logAvailable || downloading) return;
     saveEntry = g;
-    saveDlg.done = 0;
-    saveDlg.ok = 0;
-    saveDlg.path[0] = '\0';
     static const SDL_DialogFileFilter filters[] = {
         { "WinBolo", "wbv" },
     };
-    struct Ctx { char *path; size_t size; volatile int *done; int *ok; };
-    Ctx *ctx = new Ctx{saveDlg.path, sizeof(saveDlg.path), &saveDlg.done, &saveDlg.ok};
+    saveDlg = std::make_shared<PickerState>();
     /* The map and the day, as a name the player can find again. */
     int y, m, d;
     wbnGsDateFromUnix(gameTime(g), &y, &m, &d);
@@ -961,15 +1003,8 @@ void Browser::saveCopy(const WbnGameEntry &g) {
     for (char *p = name; *p; p++) {
         if (strchr("\\/:*?\"<>|", *p)) *p = '_';
     }
-    SDL_ShowSaveFileDialog([](void *userdata, const char *const *filelist, int) {
-        Ctx *c = (Ctx *)userdata;
-        if (filelist && filelist[0]) {
-            SDL_strlcpy(c->path, filelist[0], c->size);
-            *c->ok = 1;
-        }
-        *c->done = 1;
-        delete c;
-    }, ctx, window, filters, 1, name);
+    SDL_ShowSaveFileDialog(pickerCallback, new std::shared_ptr<PickerState>(saveDlg),
+                           window, filters, 1, name);
 #endif
 }
 
@@ -1036,7 +1071,7 @@ void Browser::pasteSearchLink() {
     bool looksLikeSearch = clip && (strstr(clip, "games/search") || strchr(clip, '='));
     if (looksLikeSearch) n = wbnGsParseQuery(clip, &read, &readSort, &skipped);
     SDL_free(clip);
-    if (!looksLikeSearch || (n == 0 && skipped > 0) || (n == 0 && wbnGsCount(&read) == wbnGsCount(&cond) && readSort == sort && !looksLikeSearch)) {
+    if (!looksLikeSearch || (n == 0 && skipped > 0)) {
         setNotice(langGetText(STR_DLGWBN_PASTE_NONE));
         return;
     }
@@ -1652,10 +1687,9 @@ void Browser::drawList(ListState &L, float height, float width) {
     ImGui::EndChild();
 }
 
-void Browser::drawListStates(ListState &L, float height) {
+void Browser::drawListStates(ListState &L) {
     /* Drawn over the list box, centred. */
     ImVec2 boxMin = ImGui::GetItemRectMin(), boxMax = ImGui::GetItemRectMax();
-    (void)height;
     auto centreText = [&](const char *t, const ImVec4 &c) {
         float w = ImGui::CalcTextSize(t).x;
         float avail = boxMax.x - boxMin.x;
@@ -1684,16 +1718,10 @@ void Browser::drawListStates(ListState &L, float height) {
     };
 
     ImVec2 saved = ImGui::GetCursorScreenPos();
-    bool overlay = false;
     float midY = (boxMin.y + boxMax.y) * 0.5f;
 
-    if (L.loading && (L.rows.empty() || L.hasError || !L.fetched)) {
-        overlay = true;
-    }
     if (L.loading) {
         /* Spinner over the dimmed rows, with Cancel. */
-        ImDrawList *dl = ImGui::GetForegroundDrawList();
-        (void)dl;
         float r = E * 1.0f;
         ImVec2 c((boxMin.x + boxMax.x) * 0.5f, midY - E * 2.2f);
         imguiDrawSpinningShield(ImGui::GetWindowDrawList(), c, r * 0.8f, r,
@@ -1711,7 +1739,6 @@ void Browser::drawListStates(ListState &L, float height) {
         ImGui::SetCursorScreenPos(saved);
         return;
     }
-    (void)overlay;
 
     if (L.hasError) {
         ImGui::SetCursorScreenPos(ImVec2(boxMin.x, midY - E * 3.0f));
@@ -1982,22 +2009,27 @@ void Browser::drawCommentForm(GameRow &row) {
 /* Who else played: built from the players of the games on this page,
  * because the search has no list of its own for it. */
 void Browser::drawWhoElse(ListState &L) {
-    struct Count { std::string name; int games; };
-    std::vector<Count> counts;
-    for (const GameRow &row : L.rows) {
-        for (int i = 0; i < row.g.numNames; i++) {
-            const char *nm = row.g.players[i];
-            bool found = false;
-            for (Count &c : counts) {
-                if (SDL_strcasecmp(c.name.c_str(), nm) == 0) { c.games++; found = true; break; }
+    /* Counted when the list or its page of rows changes, not every frame. */
+    if (whoList != &L || whoGen != L.rowsGen) {
+        whoList = &L;
+        whoGen = L.rowsGen;
+        whoCounts.clear();
+        for (const GameRow &row : L.rows) {
+            for (int i = 0; i < row.g.numNames; i++) {
+                const char *nm = row.g.players[i];
+                bool found = false;
+                for (WhoCount &c : whoCounts) {
+                    if (SDL_strcasecmp(c.name.c_str(), nm) == 0) { c.games++; found = true; break; }
+                }
+                if (!found) whoCounts.push_back({ nm, 1 });
             }
-            if (!found) counts.push_back({ nm, 1 });
         }
+        std::sort(whoCounts.begin(), whoCounts.end(), [](const WhoCount &a, const WhoCount &b) {
+            if (a.games != b.games) return a.games > b.games;
+            return SDL_strcasecmp(a.name.c_str(), b.name.c_str()) < 0;
+        });
     }
-    std::sort(counts.begin(), counts.end(), [](const Count &a, const Count &b) {
-        if (a.games != b.games) return a.games > b.games;
-        return SDL_strcasecmp(a.name.c_str(), b.name.c_str()) < 0;
-    });
+    const std::vector<WhoCount> &counts = whoCounts;
     ImGui::TextColored(COL_DIM, "%s", langGetText(STR_DLGWBN_WHO_ON_PAGE));
     if (counts.empty()) {
         ImGui::TextColored(COL_DIM, "%s", langGetText(STR_DLGWBN_WHO_NONE));
@@ -2007,7 +2039,7 @@ void Browser::drawWhoElse(ListState &L) {
     float avail = ImGui::GetContentRegionAvail().x;
     int addIndex = -1;
     for (int i = 0; i < (int)counts.size(); i++) {
-        const Count &c = counts[i];
+        const WhoCount &c = counts[i];
         bool inSearch = false;
         for (int k = 0; k < all.numNames; k++) {
             if (SDL_strcasecmp(all.names[k], c.name.c_str()) == 0) inSearch = true;
@@ -2130,7 +2162,7 @@ void Browser::drawActions(GameRow &row, bool column) {
 
 /* ---------------------------------------------------------------- device */
 
-void Browser::drawDevice(float height) {
+void Browser::drawDevice() {
     if (!filesScanned) scanFiles();
     float rowH = touch ? SDL_max(44.0f * s, E * 2.8f) : E * 2.8f;
 #if !BOLO_MOBILE
@@ -2148,21 +2180,10 @@ void Browser::drawDevice(float height) {
         ImGui::SetCursorPosY(y);
         const char *lbl = langGetText(STR_DLGWBN_OPENFILE);
         if (button(lbl, ImVec2(ImGui::CalcTextSize(lbl).x + E * 1.2f, btnH), &COL_BTN)) {
-            fileDlg.done = 0;
-            fileDlg.ok = 0;
-            fileDlg.path[0] = '\0';
             static const SDL_DialogFileFilter filters[] = { { "WinBolo", "wbv" } };
-            struct Ctx { char *path; size_t size; volatile int *done; int *ok; };
-            Ctx *ctx = new Ctx{fileDlg.path, sizeof(fileDlg.path), &fileDlg.done, &fileDlg.ok};
-            SDL_ShowOpenFileDialog([](void *userdata, const char *const *filelist, int) {
-                Ctx *c = (Ctx *)userdata;
-                if (filelist && filelist[0]) {
-                    SDL_strlcpy(c->path, filelist[0], c->size);
-                    *c->ok = 1;
-                }
-                *c->done = 1;
-                delete c;
-            }, ctx, window, filters, 1, NULL, false);
+            fileDlg = std::make_shared<PickerState>();
+            SDL_ShowOpenFileDialog(pickerCallback, new std::shared_ptr<PickerState>(fileDlg),
+                                   window, filters, 1, NULL, false);
         }
     }
     ImGui::SameLine();
@@ -2173,7 +2194,7 @@ void Browser::drawDevice(float height) {
     }
 
     float actionsH = btnH + ImGui::GetStyle().ItemSpacing.y * 2;
-    float listH = ImGui::GetContentRegionAvail().y - actionsH - (height > 0 ? 0 : 0);
+    float listH = ImGui::GetContentRegionAvail().y - actionsH;
     if (listH < rowH * 2) listH = rowH * 2;
     ImGui::BeginChild("##Files", ImVec2(0, listH), ImGuiChildFlags_Borders | ImGuiChildFlags_NavFlattened);
     std::vector<int> shown = shownFiles();
@@ -2247,7 +2268,9 @@ void Browser::drawDevice(float height) {
     /* Delete all: what the name box leaves, and the label says so when it
      * leaves out some. */
     ImGui::SameLine();
-    std::string allLbl = shown.empty() ? std::string(langGetText(STR_DLGWBN_HINT_DELETE_ALL))
+    /* One recording shown: "Delete all", with no count, so the label never
+     * reads "Delete all 1"; the confirmation names that recording. */
+    std::string allLbl = shown.size() <= 1 ? std::string(langGetText(STR_DLGWBN_HINT_DELETE_ALL))
                        : fmt1(fileFilter[0] ? STR_DLGWBN_DELETE_SHOWN_FMT : STR_DLGWBN_DELETE_ALL_FMT,
                               (int)shown.size());
     if (shown.empty()) ImGui::BeginDisabled();
@@ -2357,7 +2380,11 @@ void Browser::openEditor(wbnGsField f, int param) {
     }
     SDL_strlcpy(mapInput, edit.text, sizeof(mapInput));
     nameInput[0] = '\0';
-    suggestions.clear();
+    {
+        /* The suggest thread writes the list under this lock. */
+        std::lock_guard<std::mutex> lock(suggestMtx);
+        suggestions.clear();
+    }
     suggestFor.clear();
     suggestWanted.clear();
 }
@@ -2721,7 +2748,7 @@ void Browser::drawSortPopup() {
         ImGui::SameLine();
         ImGui::SetCursorPosY(top);
         ImGui::BeginGroup();
-        char url[4096];
+        char url[WBN_GS_QUERY_MAX + 64];
         bool okUrl = wbnGsWebsiteUrl(&cond, sort, url, sizeof(url));
         if (button(langGetText(STR_DLGWBN_COPY_SEARCH), ImVec2(colW, btnH), &COL_BTN_PLAIN) && okUrl) {
             SDL_SetClipboardText(url);
@@ -2752,7 +2779,7 @@ void Browser::drawFooter() {
         const char *copy = langGetText(STR_DLGWBN_COPY_SEARCH);
         const char *open = langGetText(STR_DLGWBN_OPEN_SEARCH);
         const char *paste = langGetText(STR_DLGWBN_PASTE_SEARCH);
-        char url[4096];
+        char url[WBN_GS_QUERY_MAX + 64];
         bool okUrl = wbnGsWebsiteUrl(&cond, sort, url, sizeof(url));
         if (button(copy, ImVec2(ImGui::CalcTextSize(copy).x + E * 1.2f, btnH), &COL_BTN_PLAIN) && okUrl) {
             SDL_SetClipboardText(url);
@@ -2957,21 +2984,21 @@ WbnBrowserResult Browser::run() {
         takeListResult();
         takeDetailResult();
         takeDownloadResult();
-        if (fileDlg.done) {
-            fileDlg.done = 0;
-            if (fileDlg.ok) {
+        if (fileDlg && fileDlg->done) {
+            if (fileDlg->ok) {
                 finalResult.action = WBN_BROWSER_PLAY_FILE;
-                SDL_strlcpy(finalResult.filePath, fileDlg.path, sizeof(finalResult.filePath));
+                SDL_strlcpy(finalResult.filePath, fileDlg->path, sizeof(finalResult.filePath));
                 running = false;
             }
+            fileDlg.reset();
         }
-        if (saveDlg.done) {
-            saveDlg.done = 0;
-            if (saveDlg.ok) {
-                std::string dest = saveDlg.path;
+        if (saveDlg && saveDlg->done) {
+            if (saveDlg->ok) {
+                std::string dest = saveDlg->path;
                 if (dest.size() < 4 || SDL_strcasecmp(dest.c_str() + dest.size() - 4, ".wbv") != 0) dest += ".wbv";
                 startDownload(saveEntry, dest);
             }
+            saveDlg.reset();
         }
         if (commentPost && wbn_comments_post_done(commentPost)) {
             char msg[256];
@@ -3141,7 +3168,7 @@ WbnBrowserResult Browser::run() {
                 /* A narrow window has no footer row, only the hints. */
                 float footer = (wide ? btnH + ImGui::GetStyle().ItemSpacing.y * 2 : 0.0f) + hintH;
                 ImGui::BeginChild("##Device", ImVec2(0, ImGui::GetContentRegionAvail().y - footer), ImGuiChildFlags_NavFlattened);
-                drawDevice(0);
+                drawDevice();
                 ImGui::EndChild();
             } else if (view == VIEW_MINE && !signedIn()) {
                 /* Signed out: the sign-in prompt in place of the list. */
@@ -3167,7 +3194,7 @@ WbnBrowserResult Browser::run() {
                     float leftW = (bodyW - ImGui::GetStyle().ItemSpacing.x) * 0.58f;
                     ImGui::BeginGroup();
                     drawList(*L, listH, leftW);
-                    drawListStates(*L, listH);
+                    drawListStates(*L);
                     if (L->capped) {
                         ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + leftW);
                         ImGui::TextColored(COL_WARN, "%s", fmt1(STR_DLGWBN_CAPPED_FMT, L->maxResults).c_str());
@@ -3202,7 +3229,7 @@ WbnBrowserResult Browser::run() {
                     ImGui::EndChild();
                 } else {
                     drawList(*L, listH, 0);
-                    drawListStates(*L, listH);
+                    drawListStates(*L);
                     if (L->capped) {
                         ImGui::PushTextWrapPos(0.0f);
                         ImGui::TextColored(COL_WARN, "%s", fmt1(STR_DLGWBN_CAPPED_FMT, L->maxResults).c_str());

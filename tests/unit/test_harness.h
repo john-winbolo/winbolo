@@ -1792,6 +1792,10 @@ int run_wbn_game_search_parse_503(void);
 int run_wbn_game_search_dates(void);
 int run_wbn_game_search_chips(void);
 int run_wbn_game_search_layout(void);
+/* The longest search fits its buffers, and an answer's numbers and array
+ * length are kept inside what the fields and a page can hold. */
+int run_wbn_game_search_query_longest(void);
+int run_wbn_game_search_parse_untrusted(void);
 int run_nav_outline_first_enter_shows(void);
 int run_nav_outline_first_space_shows(void);
 int run_nav_outline_first_arrow_shows(void);
