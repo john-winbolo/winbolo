@@ -33,6 +33,9 @@ local cpf = require("cpathfinder")
 -- ── Engine stand-ins ─────────────────────────────────────────────────────
 U.ttype      = function() return C.T_ROAD end
 U.ttype_peek = function() return C.T_ROAD end
+-- No pill danger anywhere (the PP_HOLD_LGM wait spot, C.ATTACK_PP_HOLD_SAFE_SPOT,
+-- reads it): the hold stays where it is, as before.
+require("threat").at = function() return 0 end
 cpf.SHOT_TANK = cpf.SHOT_TANK or 0
 _G.cpf_lgm_travel_ticks_map = function() return 10 end
 _G.print2 = _G.print2 or function() end
