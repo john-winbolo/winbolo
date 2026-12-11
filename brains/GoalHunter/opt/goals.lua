@@ -621,6 +621,100 @@ function M.refuel_pad_pill_adjacent(world, mx, my)
   return true, best_id, string.format("padadj{#%s beside base}", tostring(best_id))
 end
 
+-- ── C.REFUEL_CARRY_SAFE_BASE (2026-12-11, Andrew approved) ──────────────
+-- true when the rule is on for this pick: knob on and we carry 1+ pills.
+-- On M, not module locals: this chunk is at Lua's 200-local cap.
+function M.refuel_carry_safe_on(info)
+  return C.REFUEL_CARRY_SAFE_BASE and info ~= nil
+         and (info.carried_pills or 0) >= 1 or false
+end
+
+-- The padsafe verdict both refuel paths print, for a caller with no pad
+-- data at hand (haul_avoid.lua M.flee_pick): the pad reach test, or the
+-- C.REFUEL_PAD_PARK park point (no REFUEL_PARK log line).
+function M.refuel_pad_safe(world, mx, my)
+  if not refuel_pad_pill_reach(world, mx, my) then return true end
+  if not C.REFUEL_PAD_PARK then return false end
+  local R = U.refuel_pad_park(world, mx, my)
+  return (R.cls == "partial" and R.safe) or false
+end
+
+-- A refuel path cost (travel) in drive tiles: path cost / one grass tile's
+-- path cost (C.TERRAIN_COST_LAND). The path cost also carries the route's
+-- terrain and danger weights, as the refuel cost does.
+function M.refuel_drive_tiles(travel)
+  if type(travel) ~= "number" or travel >= 1e29 then return math.huge end
+  return travel / ((C.TERRAIN_COST_LAND and C.TERRAIN_COST_LAND[C.T_GRASS]) or 2)
+end
+
+-- The builder's job spot while he is out (man_status LGM_MOVING): the tile
+-- he was sent to (state._lgm_dispatch, init.lua), where his walk back to
+-- the tank starts; else his own tile now. nil when he is in the tank (or
+-- dead: a new builder lands at the tank, so rule B applies).
+function M.refuel_carry_job_spot(state, info)
+  if not info or info.man_status ~= C.LGM_MOVING then return nil end
+  local d = state and state._lgm_dispatch
+  if d and d.x and d.y then return d.x, d.y, "job" end
+  if info.man_x and info.man_y then
+    return bit.rshift(info.man_x, 8), bit.rshift(info.man_y, 8), "man"
+  end
+  return nil
+end
+
+-- The rule, run AFTER today's pick (stick included). list: the usable
+-- bases, each { id, b (the base: mx, my, owner), travel (path cost),
+-- pad_safe }. old: today's pick (an entry of list, or nil). better(a, b):
+-- true when a ranks before b in today's cost order. Returns the entry to
+-- take and the log chip, or nil = keep today's pick.
+--   C. no entry within MAX_EXTRA drive tiles: friendly entries only, the
+--      eligible padsafe ones first, then cost (no drive limit).
+--   A. builder out: eligible padsafe = within BUILDER_POOL_LEASH
+--      (U.leash_dist) of his job spot; no drive limit.
+--   B. builder in: eligible padsafe = drive <= old drive + MAX_EXTRA.
+function M.refuel_carry_choose(state, info, list, old, better)
+  if not M.refuel_carry_safe_on(info) or not list or #list == 0 then return nil end
+  local extra = C.REFUEL_CARRY_SAFE_MAX_EXTRA or 15
+  local far = true
+  for _, e in ipairs(list) do
+    if M.refuel_drive_tiles(e.travel) <= extra then far = false; break end
+  end
+  local jx, jy, jwhy = M.refuel_carry_job_spot(state, info)
+  local leash = C.BUILDER_POOL_LEASH or 8
+  local old_drive = old and M.refuel_drive_tiles(old.travel) or math.huge
+  local function eligible(e)
+    if not e.pad_safe then return false end
+    if jx then return U.leash_dist(jx, jy, e.b.mx, e.b.my) <= leash end
+    if far then return true end
+    return M.refuel_drive_tiles(e.travel) <= old_drive + extra
+  end
+  local best, best_ok, mode
+  if far then
+    mode = "far"
+    for _, e in ipairs(list) do
+      if e.b.owner == "friendly" then
+        local ok = eligible(e)
+        if not best or (ok and not best_ok) or (ok == best_ok and better(e, best)) then
+          best, best_ok = e, ok
+        end
+      end
+    end
+  else
+    if not old or old.pad_safe then return nil end
+    mode = jx and "builder" or "extra"
+    for _, e in ipairs(list) do
+      if eligible(e) and (not best or better(e, best)) then best = e end
+    end
+  end
+  if not best or best == old then return nil end
+  local chip = string.format(" carrysafe{carry=%d %s pick #%s%s drive=%.1f over #%s%s drive=%s%s}",
+    info.carried_pills or 0, mode, tostring(best.id), best.pad_safe and " padsafe" or " padhit",
+    M.refuel_drive_tiles(best.travel), old and tostring(old.id) or "-",
+    old and (old.pad_safe and " padsafe" or " padhit") or "",
+    (old_drive < math.huge) and string.format("%.1f", old_drive) or "-",
+    jx and string.format(" %s=(%d,%d)", jwhy, jx, jy) or "")
+  return best, chip
+end
+
 -- Helper: find the best friendly or neutral base for resupply.
 -- danger_weight: REFUEL_DANGER_WEIGHT for normal top-up, FLEE_DANGER_WEIGHT
 --               when health is critical (scales pill-danger penalty steeply).
@@ -791,7 +885,10 @@ local function nearest_resupply_base(world, tmx, tmy, in_boat, ammo, state, info
         -- straight line, a true lower bound (tile cost >= 1, a diagonal step
         -- costs 1.41). Off: Manhattan, the old test; it is NOT a strict lower
         -- bound, because a diagonal step costs 1.41, not 2.
-        if best_score ~= math.huge and U.rdist(tmx, tmy, b.mx, b.my) > best_score then
+        -- C.REFUEL_CARRY_SAFE_BASE on (carrying): no early exit, every base
+        -- is priced (a far padsafe or far own base can win, rule C).
+        if best_score ~= math.huge and U.rdist(tmx, tmy, b.mx, b.my) > best_score
+           and not M.refuel_carry_safe_on(info) then
           goto skip
         end
         local travel = smart_cost(KIND_NORMAL, tmx, tmy, b.mx, b.my, in_boat and 1 or 0,
@@ -953,6 +1050,27 @@ local function nearest_resupply_base(world, tmx, tmy, in_boat, ammo, state, info
         end
         break
       end
+    end
+  end
+  -- C.REFUEL_CARRY_SAFE_BASE: carrying pills, the rule may replace today's
+  -- pick (above, stick included) with a padsafe or own base.
+  local carry_chip = ""
+  if best_id and M.refuel_carry_safe_on(info) then
+    local list, old = {}, nil
+    for _, cd in ipairs(candidates) do
+      if not cd.reject and (cd.score or -1) >= 0 and world.bases[cd.id] then
+        local e = { id = cd.id, b = world.bases[cd.id], travel = cd.travel,
+                    pad_safe = cd.pad_safe, score = cd.score }
+        list[#list + 1] = e
+        if cd.id == best_id then old = e end
+      end
+    end
+    local e, chip = M.refuel_carry_choose(state, info, list, old, function(x, y)
+      return x.score < y.score or (x.score == y.score and tostring(x.id) < tostring(y.id))
+    end)
+    if e then
+      best_score, best_id, best = e.score, e.id, e.b
+      carry_chip = chip
     end
   end
   return best, best_id, best_score, candidates
@@ -19102,6 +19220,35 @@ function M.finalize_pools(state, world, info)
       if kobj and M.refuel_stick(state, "pool1", ck.id, cc, pr1.best_id, pr1.best_cost) then
         pr1.best_id, pr1.best_cost, pr1.best_obj = ck.id, cc, kobj
       end
+    end
+  end
+  -- C.REFUEL_CARRY_SAFE_BASE: carrying pills, the rule may replace today's
+  -- pick (above, stick included) with a padsafe or own base. Usable = no
+  -- _reject, a finite cost, not blocked; one entry per base (cheapest).
+  local carry_chip
+  if pr1 and pr1.best_id and pr1.candidates and M.refuel_carry_safe_on(info) then
+    local list, by_id = {}, {}
+    for _, cand in ipairs(pr1.candidates) do
+      local ce = state.cost_cache and state.cost_cache["1:" .. tostring(cand.id)]
+      local o = cand.obj or (world.bases and world.bases[cand.id])
+      if o and ce and not ce._reject and type(cand.cost) == "number" and cand.cost < 1e29
+         and not (nf_blocked and nf_blocked(state, o.mx, o.my)) then
+        local e = by_id[cand.id]
+        if not e then
+          e = { id = cand.id, b = o, travel = ce.raw, pad_safe = ce._pad_safe and true or false,
+                cost = cand.cost }
+          by_id[cand.id] = e; list[#list + 1] = e
+        elseif cand.cost < e.cost then
+          e.cost = cand.cost
+        end
+      end
+    end
+    local e, chip = M.refuel_carry_choose(state, info, list, by_id[pr1.best_id], function(x, y)
+      return x.cost < y.cost or (x.cost == y.cost and tostring(x.id) < tostring(y.id))
+    end)
+    if e then
+      pr1.best_id, pr1.best_cost, pr1.best_obj = e.id, e.cost, e.b
+      carry_chip = chip
     end
   end
   -- Decisive refuel diagnostic: distinguishes the three "no refuel winner"

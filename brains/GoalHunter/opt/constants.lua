@@ -2343,6 +2343,29 @@ M.BASE_SHIELD_PICK_ORDER = true
 -- with fewer pills on it. No new numbers. refuel_fire_fallback.lua.
 -- false = the old refuel (no abort, no re-pick). KEEL / MAST: false.
 M.REFUEL_FIRE_FALLBACK = true
+-- REFUEL_CARRY_SAFE_BASE (2026-12-11, Andrew approved): while our tank
+-- carries 1 or more pills, prefer a refuel base that no pill can shoot
+-- (padsafe: the pad reach test, or a base saved by its REFUEL_PAD_PARK
+-- park point). Today's pick is made first; then:
+--   A. builder out on a job: a padsafe base counts only within
+--      BUILDER_POOL_LEASH (U.leash_dist) of his job spot; it wins with no
+--      drive limit. None that close = today's pick.
+--   B. builder in the tank: a padsafe base wins only if its drive is at
+--      most REFUEL_CARRY_SAFE_MAX_EXTRA tiles longer than the drive to
+--      today's pick. Else today's pick.
+--   C. no usable base within REFUEL_CARRY_SAFE_MAX_EXTRA drive tiles of
+--      the tank: the whole map's friendly bases, padsafe first, then cost.
+-- Cost decides inside each group. Not carrying = no change. Both refuel
+-- picks (goals.lua nearest_resupply_base and finalize_pools pool 1) and
+-- the haul flee pick (haul_avoid.lua M.flee_pick). Log chip:
+-- carrysafe{...}. KEEL / MAST: false.
+M.REFUEL_CARRY_SAFE_BASE = true
+-- How much longer (in drive tiles) the drive to a padsafe base may be than
+-- the drive to today's pick, when the builder is in the tank; also the
+-- "no base near" distance of rule C. Drive tiles = the refuel path cost
+-- divided by one grass tile's path cost (TERRAIN_COST_LAND). Andrew
+-- 2026-12-11.
+M.REFUEL_CARRY_SAFE_MAX_EXTRA = 15  -- tiles; Andrew 2026-12-11
 -- BASE_SHIELD_NOFOREST_REJECT_TICKS (2026-12-10, Andrew approved 7 s; debug
 -- session 20261209_223606_9_helm100c_g010 bot0 t=185060, pad (137,130)):
 -- when the base shield gives up with no_forest, block that pad for refuel
@@ -12114,6 +12137,8 @@ M.PRESETS = {
     BASE_SHIELD_PICK_ORDER = false,
     -- 2026-12-11: no refuel abort or re-pick under pill fire (old rule).
     REFUEL_FIRE_FALLBACK = false,
+    -- 2026-12-11: carrying pills, the refuel base pick ignores pad safety (old rule).
+    REFUEL_CARRY_SAFE_BASE = false,
     -- 2026-12-10: no refuel block on a pad after a no_forest shield give-up.
     BASE_SHIELD_NOFOREST_REJECT_TICKS = 0,
     -- 2026-12-06: the world sim pill cooldown doubles the interval (old rule).
@@ -12966,6 +12991,7 @@ M.PRESETS.mast = {
   RANGE_EUCLID                      = false,  -- 2026-12-11: 2.2.1 measured ranges with Manhattan distance
   BASE_SHIELD_PICK_ORDER            = false,  -- 2026-12-11: 2.2.1 had no ranked fallback base shield wall
   REFUEL_FIRE_FALLBACK              = false,  -- 2026-12-11: 2.2.1 had no refuel abort or re-pick under pill fire
+  REFUEL_CARRY_SAFE_BASE            = false,  -- 2026-12-11: 2.2.1 picked a carrying refuel base on cost alone
   BASE_SHIELD_NOFOREST_REJECT_TICKS = 0,      -- 2026-12-10: 2.2.1 had no refuel block after a no_forest give-up
   WSIM_PILL_COOLDOWN_STEP           = false,  -- 2026-12-06: 2.2.1 world sim doubled the pill interval on cooldown
   AIM_FLOAT_ANGLE                   = false,  -- 2.2.1 aimed with the floored info.direction
