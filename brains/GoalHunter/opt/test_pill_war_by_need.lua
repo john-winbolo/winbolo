@@ -26,6 +26,10 @@ local G = require("goals")
 -- section 8 tests C.PILL_WAR_SUPPORT_RADIUS = 4 (Andrew 2026-12-06).
 local SR_DEFAULT = C.PILL_WAR_SUPPORT_RADIUS
 C.PILL_WAR_SUPPORT_RADIUS = 8
+-- The sections below were written for Manhattan pair distances: pin
+-- C.RANGE_EUCLID off. The section after 1 re-runs it with the knob on.
+local RANGE_EUCLID_DEFAULT = C.RANGE_EUCLID
+C.RANGE_EUCLID = false
 
 local pass, fail = 0, 0
 local function check(name, cond, got)
@@ -111,6 +115,18 @@ do
   local _, _, f2, h2, s2 = run(w)
   check("#13 dead: #11/#2", f2 == 11 and h2 == 2, s2)
   check("change logged with was=#13/15", #logs == 2 and logs[2]:find("pair=#11/2", 1, true) and logs[2]:find("was=#13/15", 1, true), logs[2])
+end
+
+print("1b. t=12800, knob on, C.RANGE_EUCLID on (straight line)")
+do
+  C.RANGE_EUCLID = true
+  local w = world_t12800()
+  logs = {}
+  local x, y, f, h, s = run(w)
+  check("on: same pair #13/#15, mid (131,133)", f == 13 and h == 15 and x == 131 and y == 133, s)
+  -- The pair is one diagonal step apart: 1.41, logged with %d as 1.
+  check("on: PILL_WAR_PICK log says dist=1", #logs == 1 and logs[1]:find("pair=#13/15 mid=(131,133) support=0 dist=1 ", 1, true) ~= nil, logs[1])
+  C.RANGE_EUCLID = false
 end
 
 print("2. t=12800, knob off (old first-pair rule)")

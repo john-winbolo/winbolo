@@ -133,6 +133,9 @@ local function heat()
 end
 
 local W = C.STRATEGIC_PLACE_UNDERDEFENDED_BONUS
+-- The cases below are the Manhattan ones: C.RANGE_EUCLID off.
+local _range_euclid = C.RANGE_EUCLID
+C.RANGE_EUCLID = false
 do
   C.PLACE_DEFENSE_NEED_RADIUS = 8
   local e8, h8 = rescore(130, 128), heat()
@@ -168,6 +171,27 @@ do
     end
   end
   check(string.format("heatmap sc2 change = eval sc2 change on all %d scan squares", n), same and n == 81, n)
+end
+C.RANGE_EUCLID = _range_euclid
+
+print("3. C.RANGE_EUCLID on (straight line)")
+do
+  C.RANGE_EUCLID = true
+  -- (130,130): 3.61 to (133,128) and 4 to (130,134). Both count at r4, so
+  -- r4 and r8 both count 2 pills: no +W (Manhattan 5 left one out).
+  C.PLACE_DEFENSE_NEED_RADIUS = 4
+  local a = rescore(130, 130)
+  C.PLACE_DEFENSE_NEED_RADIUS = 8
+  local b = rescore(130, 130)
+  C.PLACE_DEFENSE_NEED_RADIUS = 4
+  check("(130,130) on: 3.61 and 4 both count at r4: r4 - r8 = 0", a and b and math.abs(a - b) < 1e-6, a and b and (a - b))
+  -- (130,128): 3 and 6 on the axes, the same as Manhattan: +W
+  local e4 = rescore(130, 128)
+  C.PLACE_DEFENSE_NEED_RADIUS = 8
+  local e8 = rescore(130, 128)
+  C.PLACE_DEFENSE_NEED_RADIUS = 4
+  check("(130,128) on: r4 - r8 = +W (axis pills, same as off)", e4 and e8 and math.abs((e4 - e8) - W) < 1e-6, e4 and e8 and (e4 - e8))
+  C.RANGE_EUCLID = _range_euclid
 end
 
 print(string.format("\n%d passed, %d failed", pass, fail))

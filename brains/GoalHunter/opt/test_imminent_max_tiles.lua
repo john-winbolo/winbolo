@@ -64,7 +64,9 @@ check("PRESETS.mast sets 0 (no limit, the 2.2.1 rule)",
 check("eval_capture_pill is pool 4", G._POOL_EVALUATOR_NAMES[4] == "eval_capture_pill",
       G._POOL_EVALUATOR_NAMES[4])
 
-print("imminent_pill_in_range")
+print("imminent_pill_in_range, C.RANGE_EUCLID off (Manhattan)")
+local _range_euclid = C.RANGE_EUCLID
+C.RANGE_EUCLID = false
 do
   local ok, d, mx = G.imminent_pill_in_range(120, 120, 123, 122)
   check("5 Manhattan tiles is in range", ok and d == 5 and mx == 5, tostring(ok) .. " " .. tostring(d))
@@ -72,6 +74,21 @@ do
   check("6 Manhattan tiles is out of range", (not ok) and d == 6, tostring(ok) .. " " .. tostring(d))
   ok, d = G.imminent_pill_in_range(120, 120, 140, 120)
   check("20 tiles is out of range", (not ok) and d == 20, tostring(ok) .. " " .. tostring(d))
+end
+C.RANGE_EUCLID = _range_euclid
+
+print("imminent_pill_in_range, C.RANGE_EUCLID on (straight line)")
+do
+  local saved = C.RANGE_EUCLID
+  C.RANGE_EUCLID = true
+  local ok, d = G.imminent_pill_in_range(120, 120, 124, 123)
+  check("5.0 straight-line tiles is in range", ok and d == 5, tostring(ok) .. " " .. tostring(d))
+  ok, d = G.imminent_pill_in_range(120, 120, 123, 123)
+  check("(3,3) = 4.24 is in range (Manhattan 6 was out)", ok and math.abs(d - math.sqrt(18)) < 1e-9,
+        tostring(ok) .. " " .. tostring(d))
+  ok, d = G.imminent_pill_in_range(120, 120, 124, 124)
+  check("(4,4) = 5.66 is out of range", (not ok) and d > 5, tostring(ok) .. " " .. tostring(d))
+  C.RANGE_EUCLID = saved
 end
 
 print("eval_capture_pill, knob 5")

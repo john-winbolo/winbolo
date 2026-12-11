@@ -87,8 +87,19 @@ print("phase weight (same formula as before)")
 local info = { tankx = 100 * 256 + 128, tanky = 100 * 256 + 128 }
 local PWm = C.PHASE_WEIGHTS.middle
 check("at the tank: 0.6", near(G.phase_weight_at(PWm, "attack_pill", 100, 100, info), 0.6))
-check("15 squares: 0.8", near(G.phase_weight_at(PWm, "attack_pill", 110, 105, info), 1 - 0.4 * 0.5))
-check("30+ squares: 1.0", near(G.phase_weight_at(PWm, "attack_pill", 130, 110, info), 1.0))
+do
+  -- C.RANGE_EUCLID off: Manhattan squares (the old measure).
+  local saved = C.RANGE_EUCLID
+  C.RANGE_EUCLID = false
+  check("off: 15 squares: 0.8", near(G.phase_weight_at(PWm, "attack_pill", 110, 105, info), 1 - 0.4 * 0.5))
+  check("off: 30+ squares: 1.0", near(G.phase_weight_at(PWm, "attack_pill", 130, 110, info), 1.0))
+  -- C.RANGE_EUCLID on: straight line. (110,105) = 11.18, (130,110) = 31.6.
+  C.RANGE_EUCLID = true
+  check("on: 11.18 squares", near(G.phase_weight_at(PWm, "attack_pill", 110, 105, info),
+                                  1 - 0.4 * (1 - math.sqrt(125) / 30)))
+  check("on: 30+ squares: 1.0", near(G.phase_weight_at(PWm, "attack_pill", 130, 110, info), 1.0))
+  C.RANGE_EUCLID = saved
+end
 check("no table: 1.0", G.phase_weight_at(nil, "attack_pill", 100, 100, info) == 1.0)
 
 -- The recorded game (20261116_002603 bot 2, t=30844), cut down: hostile
