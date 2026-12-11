@@ -1143,6 +1143,11 @@ bool lv_playersIsBot(BYTE playerNumber) {
   return (plrs.item[playerNumber].accountFlags & LV_PLAYER_FLAG_BOT) ? TRUE : FALSE;
 }
 
+BYTE lv_playersGetAccountFlags(BYTE playerNumber) {
+  if (playerNumber >= MAX_TANKS || !plrs.item[playerNumber].inUse) return 0;
+  return plrs.item[playerNumber].accountFlags;
+}
+
 /*********************************************************
 *NAME:          lv_playersGetLgmDetails
 *AUTHOR:        John Morrison

@@ -9,6 +9,7 @@ binaries (`WinBolo`, `WinBoloDS`, `LogViewer`, `MapEditor`, `WinBoloHeadless`,
 | Tool | What it's for |
 |------|---------------|
 | [`MakeTileTestMap`](#maketiletestmap) | Writes a `.map` exercising the terrain-shape lookups |
+| [`wbvsummary`](#wbvsummary) | Describes a `.wbv` recording as JSON, for WinBolo.net |
 | [`tools/dump_lang_en.py`](#toolsdump_lang_enpy) | Regenerates `data/lang/en.txt` and `lang_names.inc` |
 | [`tools/stamp_mod_updated.py`](#toolsstamp_mod_updatedpy) | Keeps the `updated` time of the shipped scenario scripts current |
 | [`tools/validate_lang.py`](#toolsvalidate_langpy) | Checks a translation against the English source |
@@ -247,9 +248,66 @@ doesn't define; passing it is an error.
 The log is append-only, so sessions accumulate; boundaries are found by
 `===TICK 1===` blocks and the latest is analysed by default.
 
+## wbvsummary
+
+`src/tools/wbvsummary/` — reads one `.wbv` recording and writes
+`summary.json` (players, teams, statistics, events, ownership, the result,
+awards and highlights for each round) and `tracks.json` (tank positions,
+map changes and the opening map of the main round). WinBolo.net runs it on
+every recording a game server uploads. It is headless: the log viewer's
+decoder (`src/logviewer`) with no window, plus `src/logviewer/lv_summary.c`.
+The output is described field by field in
+[summary-format.md](summary-format.md).
+
+```bash
+wbvsummary [--out-dir DIR] [--no-tracks] [--pretty]
+           [--max-inflated-mb N] [--max-events N] <file.wbv>
+wbvsummary --map <file.map>        # the map as the game loads it, with its canon_hash
+wbvsummary --version | --format-version
+```
+
+With `--out-dir` it writes `DIR/summary.json` and `DIR/tracks.json`, each
+to a new file of its own in `DIR` first (`.summary.json.XXXXXX`, so two runs
+sharing `DIR` do not write into each other's) and then renamed into place; a
+run that fails leaves neither name in place, not even an older run's file.
+Without it, `summary.json` goes to
+stdout and no tracks are written. Errors go to stderr as one
+`wbvsummary: ...` line. Exit codes: 0 done (a recording that stops part way
+is still 0, with `decode.status` "truncated"), 1 bad arguments, 2 the file
+cannot be read or is not a recording (or a map the game would refuse), 3 a
+`log.dat` version it does not know, 4 the recording cannot be decoded at
+all, 5 over a limit (the input file or `log.dat` larger than
+`--max-inflated-mb`, default 768), 6 the output cannot be written.
+
+Memory: the tool holds the input file, a copy of it for the decoder, and
+`log.dat` inflated, each of them at most `--max-inflated-mb`. A recording a
+server wrote is a few megabytes and inflates to a few tens. The most a
+crafted file can make the tool hold is about three times the limit (2.3 GB
+at the default), so a host that runs it on uploads sets the limit to what it
+can spare.
+
+Two ways to build it:
+
+```bash
+# In a normal tree, alongside everything else.
+cmake --build build --target wbvsummary
+
+# On its own: fetches only zlib and cJSON.
+cmake -B build-wbvsummary -S src/tools/wbvsummary -DCMAKE_BUILD_TYPE=Release
+cmake --build build-wbvsummary
+```
+
+The tests are the `wbvsummary_*` entries in `WinBoloUnitTests`: the goldens
+for each recording under `tests/fixtures/wbv` compared byte for byte,
+determinism, privacy (a version 0 recording carrying an address), `--map`
+against each fixture's map, the limits, a truncated log and the refusals.
+`tests/fuzz/fuzz_summary.c` fuzzes it; the standalone project builds it
+with `CC=clang` and `-DWBVSUMMARY_FUZZ=ON`, and a `WB_FUZZ` tree builds it
+too.
+
 ## Fixture capture entries
 
-Three entries in `WinBoloUnitTests` regenerate committed fixtures rather than
+Four entries in `WinBoloUnitTests` regenerate committed fixtures rather than
 assert anything. They are deliberately **omitted from CTest** and run only by
 name — running them rewrites files under `tests/fixtures/`, so check the diff
 afterwards.
@@ -258,13 +316,16 @@ afterwards.
 ./build/WinBoloUnitTests --test wire_corpus_capture      # tests/fixtures/wire/
 ./build/WinBoloUnitTests --test wbv_v2_capture           # tests/fixtures/wbv/spectator_v2.wbv
 ./build/WinBoloUnitTests --test spectator_seed_capture   # tests/fixtures/wbv/spectator_seed.bin
+./build/WinBoloUnitTests --test wbvsummary_capture       # tests/fixtures/wbv/*.summary.json, *.tracks.json
 ```
 
 `wire_corpus_capture` runs a loopback session to regenerate the wire corpus the
 differential codec test compares against. `wbv_v2_capture` drives the dedicated
 server's writer to rewrite the `.wbv` reader gate's v2 fixture.
 `spectator_seed_capture` captures a real ring keyframe and needs
-`WB_WBV_FIXTURE_DIR` set.
+`WB_WBV_FIXTURE_DIR` set. `wbvsummary_capture` rewrites the `wbvsummary`
+goldens that `wbvsummary_goldens` compares byte for byte, and needs
+`WB_WBV_FIXTURE_DIR` set too.
 
 Regenerating a fixture makes the test that reads it pass by construction, so
 only do it when the format genuinely changed, and say so in the commit.

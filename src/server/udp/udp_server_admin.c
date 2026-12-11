@@ -268,6 +268,9 @@ void serverDisconnectClient(ServerSim *sim, int idx, bool graceful) {
 
     /* Notify WinBolo.net that the player is leaving (must happen before
      * clearing the slot so the player key is still valid) */
+    /* The call empties the seat's key, and the round's result names this
+     * player by it, so the key is copied into the player's stay first. */
+    serverSimRoundStayKeepKey(sim, (BYTE)idx);
     winboloNetClientLeaveGame((BYTE)idx,
                               serverSimGetNumPlayers(sim),
                               serverSimGetNumNeutralBases(sim),

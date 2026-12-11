@@ -355,6 +355,14 @@ struct ClientSim {
      * ClientSim (clientSimAlloc calloc's it). */
     PlayerBitMap pingMutedByMe;
 
+    /* Per-target chat mute (bit N set = player N's chat lines are dropped on
+     * arrival, in the lobby and in a game). Client-only: the server is never
+     * told, and still sends the lines. Set from the saved mute list by
+     * mute_session.c whenever a slot's player changes. specChatMutedByMe is
+     * the same for the spectator roster, bit N for spectatorSlots[N]. */
+    PlayerBitMap chatMutedByMe;
+    uint32_t     specChatMutedByMe;
+
     /* Client render backstop against a flood of pings from one sender: a
      * per-sender ring of the wall-clock ms at which a ping from that sender
      * was last DRAWN, newest overwriting oldest. The EVENT_PING arm counts the

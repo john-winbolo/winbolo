@@ -390,6 +390,28 @@ int wbn_api_get_cancellable(const char *path, char **response_out,
 int wbn_api_get_public(const char *path, char **response_out);
 
 /*********************************************************
+*NAME:          wbn_api_get_public_cancellable
+*PURPOSE:
+* wbn_api_get_public that the caller may abort through
+* *cancel_flag (-2 is then returned, as for
+* wbn_api_get_cancellable) and that reports the answer's
+* Retry-After in seconds through *retry_after_out: -1 when
+* the answer had none, or the transport cannot read it (the
+* iOS and Android ones do not). For the game search, which
+* takes no signature or token and answers 429 with a
+* Retry-After.
+*
+*ARGUMENTS:
+* path            - API path after /api/v1/
+* response_out    - Receives heap-allocated response string (caller frees)
+* cancel_flag     - Polled during the transfer (NULL = no cancellation)
+* retry_after_out - Receives Retry-After seconds or -1 (may be NULL)
+*********************************************************/
+int wbn_api_get_public_cancellable(const char *path, char **response_out,
+                                   volatile int *cancel_flag,
+                                   int *retry_after_out);
+
+/*********************************************************
 *NAME:          wbn_api_get_bearer_cancellable
 *PURPOSE:
 * Like wbn_api_get_cancellable, but attaches Authorization:

@@ -134,6 +134,7 @@ int run_sp_local_map_repair(void);
 int run_sp_frame_queue_repairs_after_drop(void);
 int run_sp_frame_queue_resets_on_lobby(void);
 int run_sp_lobby_first_start_matches_second(void);
+int run_sp_lobby_start_is_silent(void);
 int run_sp_frame_queue_resets_on_map_change(void);
 int run_sp_frame_queue_keeps_departed_player_gone(void);
 int run_prefs_document_roundtrip(void);
@@ -144,6 +145,11 @@ int run_prefs_doc_defaults(void);
 int run_prefs_doc_special_chars(void);
 int run_prefs_doc_unknown_preserved(void);
 int run_prefs_doc_save_atomic(void);
+int run_mute_list_roundtrip(void);
+int run_mute_list_corrupt_file(void);
+int run_mute_list_cap(void);
+int run_mute_list_match_kinds(void);
+int run_mute_list_name_case(void);
 int run_prefs_api_roundtrip(void);
 int run_prefs_api_defaults(void);
 int run_prefs_api_corrupt_backup(void);
@@ -1045,6 +1051,39 @@ int run_round_transition_tick_does_not_block(void);
 int run_round_transition_during_rotation_deferred(void);
 int run_round_transition_worker_down_sends_inline(void);
 int run_round_transition_failed_register_no_announce(void);
+/* The round's result ahead of the quit (also test_round_transition_tick.c).
+ * Every path that ends a round has handed WinBolo.net the round's result by
+ * the time the lifecycle asks for the session's quit: the game-over edge,
+ * the worker-down rotation, a rotation deferred behind a register, an empty
+ * server resetting or rotating, and the server closing. */
+int run_round_transition_game_over_ahead_of_quit(void);
+int run_round_transition_worker_down_game_over_first(void);
+int run_round_transition_deferred_keeps_game_over(void);
+int run_round_transition_empty_reset_reports(void);
+int run_round_transition_empty_rotation_reports(void);
+int run_round_transition_closing_reports(void);
+/* The result of a round, as WinBolo.net is told it (test_game_result.c):
+ * the reason and the winning teams for every way a round ends, and the list
+ * of every player's stays, leavers included. */
+int run_game_result_all_bases_alliance(void);
+int run_game_result_team_win(void);
+int run_game_result_surrender(void);
+int run_game_result_time_limit(void);
+int run_game_result_tick_limit(void);
+int run_game_result_vote_lobby(void);
+int run_game_result_limit_keeps_vote_reason(void);
+int run_game_result_abandoned(void);
+int run_game_result_scenario_winner(void);
+int run_game_result_scenario_no_winner(void);
+int run_game_result_bots_only(void);
+int run_game_result_no_lobby_reports(void);
+int run_game_result_server_empty_and_shutdown(void);
+int run_game_result_lobby_reports_nothing(void);
+int run_game_result_winner_on_no_team(void);
+int run_game_result_leave_and_rejoin_two_rows(void);
+int run_game_result_bot_removed_and_added(void);
+int run_game_result_stays_capped(void);
+int run_game_result_leave_after_end_not_a_leaver(void);
 
 /* Re-authentication off the tick thread (test_reauth_result.c). The reauth
  * captures the slot and queues client/verify; the reply stamps the slot on a
@@ -1715,6 +1754,41 @@ int run_byte_order_pathfinder_blob(void);
  * dispatch-only, never run under CTest. */
 int run_wbv_fixture_summaries(void);
 int run_wbv_summary_capture(void);
+/* wbvsummary's JSON (test_wbv_summary_json.c): the committed goldens beside
+ * each fixture, two runs alike, no address in the output, the map hash, the
+ * inflate limit, a cut-off recording and files that are not recordings.
+ * wbvsummary_capture rewrites the goldens and is dispatch-only. */
+int run_wbvsummary_goldens(void);
+int run_wbvsummary_capture(void);
+int run_wbvsummary_determinism(void);
+int run_wbvsummary_privacy(void);
+int run_wbvsummary_map_hash(void);
+int run_wbvsummary_limits(void);
+int run_wbvsummary_truncated(void);
+int run_wbvsummary_rejects(void);
+/* wbvsummary on hand-built recordings, and its parts on their own
+ * (test_wbv_summary_cases.c). */
+int run_wbvsummary_track_round(void);
+int run_wbvsummary_seat_stays(void);
+int run_wbvsummary_account(void);
+int run_wbvsummary_seat_change_v1(void);
+int run_wbvsummary_map_scan(void);
+int run_wbvsummary_many_stays(void);
+int run_wbvsummary_scenario_winner(void);
+int run_wbvsummary_surrender_team(void);
+int run_wbvsummary_award_seats(void);
+int run_wbvsummary_clock_clamp(void);
+int run_wbvsummary_event_budget(void);
+int run_wbvsummary_time_limit(void);
+int run_wbvsummary_out_files(void);
+int run_wbvsummary_doc_size(void);
+int run_wbvsummary_time_capped(void);
+int run_wbvsummary_pill_kills(void);
+int run_wbvsummary_map_run_bounds(void);
+/* wbvsummary --map against the game's own map loader
+ * (test_wbv_summary_map_loader.c): a map file far from the middle, with
+ * items the loader moves and takes off, hashes as the game's loaded map. */
+int run_wbvsummary_map_as_game_loads(void);
 
 /* Highlight clip-time calibration anchors (test_lv_calibration.c): builds
  * synthetic v2 .wbv logs and asserts lv_walkFindBaseOwnerTimes resolves
@@ -1753,9 +1827,28 @@ int run_lv_same_map_runs(void);
 int run_lv_event_list_replay(void);
 int run_lv_event_list_pinned(void);
 
-/* WinBolo.net log browser table sort (test_wbn_browser_sort.c): each column's
- * key in both directions, ties and no sort in the server's order. */
-int run_wbn_browser_sort(void);
+/* WinBolo.net game search (test_wbn_game_search.c): the query string of every
+ * parameter, names with a comma, website addresses read back, the documented
+ * answers (a page, past the end, capped, 400, 429, 503), the two player
+ * counts, dates, chips and the Game Logs dialog's layout rule. */
+int run_wbn_game_search_query_params(void);
+int run_wbn_game_search_query_comma_names(void);
+int run_wbn_game_search_address_round_trip(void);
+int run_wbn_game_search_accounts(void);
+int run_wbn_game_search_parse_page(void);
+int run_wbn_game_search_parse_counts(void);
+int run_wbn_game_search_parse_empty_page(void);
+int run_wbn_game_search_parse_capped(void);
+int run_wbn_game_search_parse_400(void);
+int run_wbn_game_search_parse_429(void);
+int run_wbn_game_search_parse_503(void);
+int run_wbn_game_search_dates(void);
+int run_wbn_game_search_chips(void);
+int run_wbn_game_search_layout(void);
+/* The longest search fits its buffers, and an answer's numbers and array
+ * length are kept inside what the fields and a page can hold. */
+int run_wbn_game_search_query_longest(void);
+int run_wbn_game_search_parse_untrusted(void);
 int run_nav_outline_first_enter_shows(void);
 int run_nav_outline_first_space_shows(void);
 int run_nav_outline_first_arrow_shows(void);
@@ -3238,6 +3331,15 @@ int run_pill_shadow_crc_matches(void);
 int run_pill_shadow_blob_identical(void);
 int run_pill_shadow_fullsync_move_matches(void);
 int run_pill_shadow_withheld_crc_matches(void);
+/* A pillbox moved out of a recipient's sight: the terrain the resync blob's
+ * loader turns to road on the square the recipient holds for it comes back
+ * through the catch-up sweep, and the controls (in a tank, still on the
+ * square) leave the record alone. */
+int run_pill_shadow_moved_terrain_resent(void);
+int run_pill_shadow_in_tank_terrain_kept(void);
+int run_pill_shadow_on_square_terrain_kept(void);
+int run_pill_shadow_moved_revealed_converges(void);
+int run_pill_shadow_moved_no_blob_terrain_kept(void);
 
 /* Map-event culling over the loopback transport (test_loopback_map_cull.c): a
  * change a wire client cannot see is neither queued to it nor written into its

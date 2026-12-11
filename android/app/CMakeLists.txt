@@ -351,9 +351,8 @@ set(ANDROID_SOURCES
     ${PROJ_ROOT}/src/android/android_recordings.c
     ${PROJ_ROOT}/src/gui/sdl3/dialogs/imgui_welcome.cpp
     ${PROJ_ROOT}/src/gui/sdl3/dialogs/imgui_mapchooser.cpp
-    # Shared mobile UI (touch input, legacy players panel), as iOS compiles.
+    # Shared mobile UI (touch input), as iOS compiles.
     ${PROJ_ROOT}/src/gui/mobile/touch_input.c
-    ${PROJ_ROOT}/src/gui/mobile/players_panel.cpp
     # The mobile replay screens, as iOS compiles them: a downloaded game
     # played in the reel (in place of the modal viewer), the live spectator
     # feed in the reel (in place of the modal viewer's spectatorRun), and
@@ -379,6 +378,7 @@ set(ANDROID_SOURCES
     ${PROJ_ROOT}/src/winbolonet/wbn_serverlist.c
     ${PROJ_ROOT}/src/winbolonet/wbn_map.c
     ${PROJ_ROOT}/src/winbolonet/winbolonet_client.c
+    ${PROJ_ROOT}/src/winbolonet/wbn_game_search.c
     ${PROJ_ROOT}/src/winbolonet/winbolonet_server.c
     ${PROJ_ROOT}/src/winbolonet/wbn_comments.cpp
     ${PROJ_ROOT}/src/winbolonet/wbn_news.cpp
@@ -394,7 +394,6 @@ set(ANDROID_SOURCES
     ${PROJ_ROOT}/src/gui/sdl3/dialogs/imgui_star_rating.cpp
     ${PROJ_ROOT}/src/gui/sdl3/dialogs/lobby/lobby_rating.cpp
     ${PROJ_ROOT}/src/gui/sdl3/dialogs/imgui_wbn_browser.cpp
-    ${PROJ_ROOT}/src/gui/sdl3/dialogs/wbn_browser_sort.c
     ${PROJ_ROOT}/src/gui/sdl3/map_preview_fetch.cpp
     ${PROJ_ROOT}/src/gui/sdl3/local_map_index.c
     ${PROJ_ROOT}/src/gui/sdl3/wbn_map_source.cpp
@@ -424,6 +423,7 @@ set(ANDROID_SOURCES
     ${PROJ_ROOT}/src/gui/scn_panel_prefs.c
     ${PROJ_ROOT}/src/gui/sdl3/clientmutex.c
     ${PROJ_ROOT}/src/gui/sdl3/sdl3imgui.cpp
+    ${PROJ_ROOT}/src/gui/sdl3/players_panel.cpp
     ${PROJ_ROOT}/src/gui/sdl3/scenario_panel_draw.cpp
     ${PROJ_ROOT}/src/gui/sdl3/scenario_marker.c
     ${PROJ_ROOT}/src/gui/sdl3/imgui_steam_nav.cpp
@@ -512,6 +512,8 @@ set(ANDROID_SOURCES
     ${PROJ_ROOT}/src/client_frontend/client_frontend_pause_control.c
     ${PROJ_ROOT}/src/client_frontend/client_frontend_common.c
     ${PROJ_ROOT}/src/client_frontend/client_frontend_sp.c
+    ${PROJ_ROOT}/src/client_frontend/mute_list.c
+    ${PROJ_ROOT}/src/client_frontend/mute_session.c
     ${PROJ_ROOT}/src/gui/sdl3/bg_game.c
     ${PROJ_ROOT}/src/gui/sdl3/mapview.c
     ${PROJ_ROOT}/src/gui/sdl3/mapview_overlay.c

@@ -22,6 +22,39 @@ void serverSimStartGame(ServerSim *sim);
 void serverSimEnterLobby(ServerSim *sim);
 void serverSimReturnToLobby(ServerSim *sim);
 void serverSimEnterGameOver(ServerSim *sim);
+
+/* The round's result, for WinBolo.net (server/game_over). Defined in
+ * server_sim_result.c.
+ *
+ * serverSimRoundStaysBegin starts the round's list of stays with a stay for
+ * every seat that is taken; both round starts call it once the state reads
+ * running. serverSimRoundStayOpen adds one for a seat taken during the round
+ * and serverSimRoundStayClose ends the seat's stay when its player leaves,
+ * before the seat's name and team are cleared. Neither does anything outside
+ * a running round or for a seat with no stay to act on.
+ *
+ * serverSimRoundStayKeepKey copies the WinBolo.net key a seat holds into its
+ * stay. The server calls it just before winboloNetClientLeaveGame, which
+ * empties the seat's key.
+ *
+ * serverSimBuildGameResult fills out with the result of the round the sim
+ * is in or has just ended, for the reason given (a RETURN_REASON_* value).
+ * It reads the alliances, the teams, who owns what and the scenario's
+ * scores as they stand, so it is called before any of them is reset.
+ *
+ * serverSimReportGameOver builds the result and hands it to WinBolo.net,
+ * once per round: a second call for the same round does nothing, and nor
+ * does a call with no round running or just ended. The game-over edge
+ * calls it; the endings that never reach that edge (an empty server
+ * resetting or rotating, the server closing) call it themselves. */
+struct WbnGameResult;
+void serverSimRoundStaysBegin(ServerSim *sim);
+void serverSimRoundStayOpen(ServerSim *sim, BYTE playerNum);
+void serverSimRoundStayClose(ServerSim *sim, BYTE playerNum, bool wasBot);
+void serverSimRoundStayKeepKey(ServerSim *sim, BYTE playerNum);
+bool serverSimBuildGameResult(ServerSim *sim, uint8_t reason,
+                              struct WbnGameResult *out);
+void serverSimReportGameOver(ServerSim *sim, uint8_t reason);
 void serverSimLobbyCheckAllReady(ServerSim *sim);
 
 /* The lobby template, applied by the engine. Defined in

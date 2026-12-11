@@ -630,6 +630,41 @@ bool winboloNetIsPlayerParticipant(BYTE playerNum) {
   if (playerNum >= MAX_TANKS) return FALSE;
   return wbnStubPlayerKey[playerNum][0] != '\0' ? TRUE : FALSE;
 }
+/* The real one answers "" with WinBolo.net off; here the keys are whatever a
+ * test put in wbnStubPlayerKey, so a case can give a seat a key without
+ * settling a verify. */
+void winboloNetGetPlayerKey(BYTE playerNum, char *keyBuff) {
+  if (keyBuff == NULL) return;
+  keyBuff[0] = '\0';
+  if (playerNum >= MAX_TANKS) return;
+  SDL_strlcpy(keyBuff, wbnStubPlayerKey[playerNum], WINBOLONET_KEY_LEN);
+}
+
+/* winbolonetServerSetGameOver spy: the round-result cases read the last
+ * result the sim handed over and count the calls. The real one holds the
+ * result until the session's quit and each quit posts it first; here
+ * wbnStubGameOverHeld is that held state, and the two quits below record a
+ * "game_over" job ahead of their "quit" when it is set, so a lifecycle case
+ * reads the order the real module sends in. */
+int           wbnStubGameOverCalls = 0;
+bool          wbnStubGameOverHeld = FALSE;
+WbnGameResult wbnStubLastGameOver;
+
+static uint32_t wbnStubRecordJob(const char *what);
+
+void winbolonetServerSetGameOver(const WbnGameResult *result) {
+  if (wbnStubRunning != TRUE || result == NULL) return;
+  wbnStubGameOverCalls++;
+  wbnStubGameOverHeld = TRUE;
+  wbnStubLastGameOver = *result;
+}
+
+static void wbnStubSendHeldGameOver(void) {
+  if (wbnStubGameOverHeld == TRUE) {
+    wbnStubGameOverHeld = FALSE;
+    wbnStubRecordJob("game_over");
+  }
+}
 bool winboloNetVerifyClientKey(const char *playerKey, const char *playerName,
                                BYTE playerNum, char *errorMsg,
                                bool *hasSteam, bool *isSupporter) {
@@ -753,6 +788,7 @@ bool wbnStubWorkerRefuses = FALSE;
 void winbolonetEndSession(uint32_t drainMaxMs) {
   (void)drainMaxMs;
   wbnStubEndSessionCalls++;
+  wbnStubSendHeldGameOver();
   wbnStubRecordJob("quit");
 }
 
@@ -762,6 +798,7 @@ bool winbolonetQueueEndSession(void) {
      * caller sends the rotation itself. */
     return FALSE;
   }
+  wbnStubSendHeldGameOver();
   wbnStubRecordJob("quit");
   return TRUE;
 }

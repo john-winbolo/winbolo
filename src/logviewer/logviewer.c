@@ -1359,7 +1359,7 @@ static void lvHostReadGameSettings(void) {
 
     /* The 3D view's Hull Follows Travel, which the game takes up as soon as
        it changes. */
-    lv_platform_config_get_string("WINDOW", "3D View Hull Follows Travel", "No",
+    lv_platform_config_get_string("WINDOW", "3D View Hull Follows Travel", "Yes",
                                   line, sizeof(line));
     lv_view3dSetHullFollows(tolower((unsigned char)line[0]) == 'y');
 

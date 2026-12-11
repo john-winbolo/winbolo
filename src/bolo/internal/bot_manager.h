@@ -860,6 +860,24 @@ BYTE botManagerGetNumBots(const struct ServerSim *sim);
 bool botManagerIsBot(const struct ServerSim *sim, BYTE playerNum);
 
 /*********************************************************
+ *NAME:          botManagerSeatBrainName
+ *PURPOSE:
+ *  The name of the brain last loaded for a seat's bot, as
+ *  botManagerGetBotInfo gives it: "GoalHunter" for
+ *  Brains/GoalHunter/init.lua. Unlike botManagerGetBotInfo
+ *  it still answers while the bot is being removed, when
+ *  the seat no longer reads as an active bot. "" when no
+ *  brain was loaded for the seat.
+ *
+ *ARGUMENTS:
+ *  playerNum - Player slot to name the brain of
+ *  out       - Receives the name
+ *  outCap    - Size of out in bytes
+ *********************************************************/
+void botManagerSeatBrainName(const struct ServerSim *sim, BYTE playerNum,
+                             char *out, size_t outCap);
+
+/*********************************************************
  *NAME:          botManagerHasRunner
  *PURPOSE:
  *  Whether the pool holds a runner for this slot at all —

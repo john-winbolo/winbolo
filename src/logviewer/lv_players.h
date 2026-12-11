@@ -389,6 +389,11 @@ bool lv_playersIsInUse(BYTE playerNumber);
  * player, not a human). FALSE for unused slots and for human players. */
 bool lv_playersIsBot(BYTE playerNumber);
 
+/* The account flags the slot's log_PlayerJoined gave it (bit 0 signed in to
+ * WinBolo.net, bit 1 Steam, bit 5 bot); 0 for an unused slot, for a player
+ * the recording's snapshot brought in, and for a version 0 log. */
+BYTE lv_playersGetAccountFlags(BYTE playerNumber);
+
 /*********************************************************
 *NAME:          lv_playersGetLgmDetails
 *AUTHOR:        John Morrison

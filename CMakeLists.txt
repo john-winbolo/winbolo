@@ -1131,6 +1131,7 @@ set(IOS_SERVER_SOURCES
 set(IOS_GUI_SOURCES
     src/gui/sdl3/clientmutex.c
     src/gui/sdl3/sdl3imgui.cpp
+    src/gui/sdl3/players_panel.cpp
     src/gui/sdl3/scenario_panel_draw.cpp
     src/gui/sdl3/scenario_marker.c
     src/gui/sdl3/imgui_steam_nav.cpp
@@ -1228,10 +1229,9 @@ set(IOS_GUI_SOURCES
     src/gui/sdl3/wb_theme.cpp
 )
 
-# Shared mobile UI (touch input, legacy players panel for non-tablet mode)
+# Shared mobile UI (touch input)
 set(IOS_MOBILE_SOURCES
     src/gui/mobile/touch_input.c
-    src/gui/mobile/players_panel.cpp
 )
 
 # Lua brain scripts to bundle
@@ -1256,6 +1256,8 @@ add_executable(WinBoloIOS MACOSX_BUNDLE
     src/client_frontend/client_frontend_pause_control.c
     src/client_frontend/client_frontend_common.c
     src/client_frontend/client_frontend_sp.c
+    src/client_frontend/mute_list.c
+    src/client_frontend/mute_session.c
     src/bolo/lobby_bot_pools_json.c
     src/gui/sdl3/dialog_backend.c
     # PNG writer for the map chooser's thumbnail cache (imgui_mapchooser.cpp).
@@ -1461,6 +1463,7 @@ bolo_apply_include_rules(winbolonet_core runtime_only)
 
 add_library(winbolonet_client STATIC
     src/winbolonet/winbolonet_client.c
+    src/winbolonet/wbn_game_search.c
     src/winbolonet/wbn_comments.cpp
     src/winbolonet/wbn_news.cpp
     src/winbolonet/wbn_news_parser.cpp
@@ -1671,7 +1674,6 @@ target_link_libraries(WinBoloIOS PRIVATE server_round_log_static)
 # is already in the news and ratings block above.
 target_sources(WinBoloIOS PRIVATE
     src/gui/sdl3/dialogs/imgui_wbn_browser.cpp
-    src/gui/sdl3/dialogs/wbn_browser_sort.c
     src/gui/mobile/mobile_log_player.cpp
     # The live spectator feed in the reel, in place of the modal viewer's
     # spectatorRun.
@@ -2143,6 +2145,7 @@ bolo_apply_include_rules(winbolonet_server runtime_only)
 
 add_library(winbolonet_client STATIC
     src/winbolonet/winbolonet_client.c
+    src/winbolonet/wbn_game_search.c
     src/winbolonet/wbn_comments.cpp
     src/winbolonet/wbn_news.cpp
     src/winbolonet/wbn_news_parser.cpp
@@ -2163,7 +2166,7 @@ set(CLIENT_SOURCES
     src/gui/ui_mode.c
     src/gui/visibility_presets.c
     src/gui/scn_panel_prefs.c
-    src/gui/sdl3/clientmutex.c src/gui/sdl3/sdl3imgui.cpp src/gui/sdl3/imgui_steam_nav.cpp src/gui/sdl3/sdl3imgui_tablet.cpp src/gui/sdl3/luabrainshandler.c src/gui/sdl3/wb_theme.cpp
+    src/gui/sdl3/clientmutex.c src/gui/sdl3/sdl3imgui.cpp src/gui/sdl3/players_panel.cpp src/gui/sdl3/imgui_steam_nav.cpp src/gui/sdl3/sdl3imgui_tablet.cpp src/gui/sdl3/luabrainshandler.c src/gui/sdl3/wb_theme.cpp
     # The scenario panel's display list, drawn with ImGui's own 2D calls.
     # Written against ImGui, public/scenario_panel.h and the tile lookup in
     # sprite_positions.c alone, so the log viewer and the wasm target can
@@ -2191,9 +2194,11 @@ set(CLIENT_SOURCES
     src/client_frontend/client_frontend_pause_control.c
     src/client_frontend/client_frontend_common.c
     src/client_frontend/client_frontend_sp.c
+    # The saved mute list and its application to a game's players.
+    src/client_frontend/mute_list.c
+    src/client_frontend/mute_session.c
     src/gui/sdl3/dialog_backend.c src/gui/sdl3/dialogs/imgui_welcome.cpp src/gui/sdl3/dialogs/imgui_mapchooser.cpp src/gui/sdl3/dialogs/imgui_udpsetup.cpp src/gui/sdl3/dialogs/imgui_gamebrowser.cpp src/gui/sdl3/dialogs/imgui_setname.cpp src/gui/sdl3/dialogs/imgui_trackersetup.cpp src/gui/sdl3/dialogs/imgui_winbolonet.cpp src/gui/sdl3/dialogs/imgui_messagebox.cpp src/gui/sdl3/dialogs/imgui_keycap.cpp src/gui/sdl3/dialogs/imgui_lobby.cpp src/gui/sdl3/dialogs/lobby/lobby_assets.cpp src/gui/sdl3/dialogs/lobby/lobby_chat.cpp src/gui/sdl3/dialogs/lobby/lobby_settings.cpp src/gui/sdl3/dialogs/lobby/lobby_status.cpp src/gui/sdl3/dialogs/lobby/lobby_players.cpp src/gui/sdl3/dialogs/lobby/lobby_map_preview.cpp src/gui/sdl3/dialogs/lobby/lobby_commands.cpp src/gui/sdl3/dialogs/lobby/lobby_recap.cpp src/gui/sdl3/dialogs/lobby/lobby_rating.cpp src/gui/sdl3/dialogs/lobby/lobby_reel.cpp src/gui/sdl3/dialogs/lobby/lobby_clip_gif.cpp src/gui/sdl3/dialogs/clip_gif_capture.cpp src/gui/sdl3/dialogs/clip_gif_gallery.cpp src/gui/sdl3/dialogs/lobby/lobby_chooser.cpp src/gui/sdl3/dialogs/lobby/lobby_scenario_chooser.cpp src/gui/sdl3/dialogs/lobby/lobby_wbn_maps.cpp src/gui/sdl3/dialogs/imgui_settings.cpp src/gui/sdl3/dialogs/imgui_keysetup.cpp src/gui/sdl3/dialogs/imgui_deck_pause.cpp src/gui/sdl3/dialogs/imgui_tutorial_overlay.cpp src/gui/sdl3/dialogs/imgui_keyboard.cpp src/gui/sdl3/dialogs/imgui_quickchat.cpp src/gui/sdl3/dialogs/imgui_controller_prompt.cpp src/gui/sdl3/dialogs/imgui_controller_disconnect.cpp src/gui/sdl3/dialogs/imgui_onboarding.cpp src/gui/sdl3/dialogs/imgui_nav_outline.cpp src/gui/sdl3/dialogs/dialog_quit.cpp src/gui/sdl3/dialogs/imgui_wbn_browser.cpp src/gui/sdl3/dialogs/imgui_news.cpp src/gui/sdl3/dialogs/imgui_about.cpp src/gui/sdl3/dialogs/dialog_footer.cpp
     src/gui/sdl3/dialogs/imgui_star_rating.cpp
-    src/gui/sdl3/dialogs/wbn_browser_sort.c
     src/gui/sdl3/map_preview_popup.cpp
     src/gui/sdl3/lobby_start_list.cpp
     src/gui/sdl3/map_preview_view.cpp
@@ -2941,6 +2946,10 @@ list(FILTER LOGVIEWER_SOURCES EXCLUDE REGEX ".*logviewer/game_view_stubs\\.c$")
 # lv_fullscreen_game.c is client-only: it calls the game's full screen
 # command. The standalone has no game; its body of the function is in main.c.
 list(FILTER LOGVIEWER_SOURCES EXCLUDE REGEX ".*logviewer/lv_fullscreen_game\\.c$")
+# lv_summary.c is wbvsummary's (src/tools/wbvsummary/wbvsummary.cmake): the
+# viewer calls none of it, and it needs the SHA-256 source the viewer does
+# not compile, so with it in the glob the viewer does not link.
+list(FILTER LOGVIEWER_SOURCES EXCLUDE REGEX ".*logviewer/lv_summary\\.c$")
 # spectator_drain_stub.c is added explicitly to the LogViewer target below;
 # drop it from the glob so it is listed once. It stubs the spectator_drain.h
 # seam for the standalone (which carries spectatorRun but links no bolo sim).
@@ -2993,7 +3002,6 @@ set(LOGVIEWER_IMGUI_SOURCES
 # LOGVIEWER_LIB_SOURCES because the WinBolo client already links its own copy.
 set(LOGVIEWER_WBN_BROWSER_SOURCES
     src/gui/sdl3/dialogs/imgui_wbn_browser.cpp
-    src/gui/sdl3/dialogs/wbn_browser_sort.c
     src/gui/sdl3/dialogs/imgui_star_rating.cpp
     src/gui/sdl3/dialogs/dialog_footer.cpp
     src/gui/sdl3/dialogs/imgui_nav_outline.cpp
@@ -3200,6 +3208,18 @@ else()
             "${CMAKE_SOURCE_DIR}/data" "$<TARGET_FILE_DIR:LogViewer>/data"
         COMMENT "Copying LogViewer data files to output directory"
     )
+endif()
+
+# ---------------------------------------------------------------------------
+# wbvsummary: a recording described as JSON, for WinBolo.net
+# (docs/TOOLS.md). The log viewer's decoder with no window; links minizip
+# and cJSON and nothing else. src/tools/wbvsummary/CMakeLists.txt builds the
+# same target on its own.
+# ---------------------------------------------------------------------------
+
+if(NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    include(src/tools/wbvsummary/wbvsummary.cmake)
+    wbvsummary_add_target("${CMAKE_SOURCE_DIR}" "${WINBOLO_GIT_HASH}")
 endif()
 
 # ---------------------------------------------------------------------------
@@ -4337,6 +4357,8 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_sp_frame_queue.c
     tests/unit/test_prefs_roundtrip.c
     tests/unit/test_prefs_doc.c
+    tests/unit/test_mute_list.c
+    src/client_frontend/mute_list.c
     tests/unit/test_prefs_api.c
     tests/unit/test_prefs_merge.c
     src/common/prefs_doc.c
@@ -4867,6 +4889,10 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_maprotate_rotation.c
     tests/unit/test_autoclose_empty_server.c
     tests/unit/test_round_transition_tick.c
+    # The result of a round, as WinBolo.net is told it in server/game_over:
+    # the reason and the winning teams for every way a round ends, and the
+    # list of every player's stays in the round, leavers included.
+    tests/unit/test_game_result.c
     tests/unit/test_reauth_result.c
     tests/unit/test_wbn_deferred_join.c
     tests/unit/test_join_collision.c
@@ -5548,6 +5574,16 @@ set(WINBOLO_UNITTESTS_SOURCES
     # the viewer and its summary compared with <name>.summary; the same
     # file holds the on-demand capture that rewrites those summaries.
     tests/unit/test_wbv_fixture_summaries.c
+    # wbvsummary's summary.json and tracks.json against the committed goldens,
+    # with the privacy, map hash, limit and truncation checks.
+    tests/unit/test_wbv_summary_json.c
+    # wbvsummary on hand-built recordings; it includes lv_summary.c to reach
+    # its static functions, so lv_summary.c is not listed on its own.
+    tests/unit/test_wbv_summary_cases.c
+    # wbvsummary --map against the game's own map loader: a map file the
+    # loader moves and takes items off must hash as the game's loaded map.
+    tests/unit/test_wbv_summary_map_loader.c
+    src/tools/wbvsummary/write_outputs.c
     tests/unit/test_attribution_reader.c
     # The formats' little-endian fields (byte_order.h), pinned through their
     # writers and readers.
@@ -5577,8 +5613,9 @@ set(WINBOLO_UNITTESTS_SOURCES
     # Log viewer events panel list: replays after a seek back and pinned
     # lines (test_lv_event_list.c).
     tests/unit/test_lv_event_list.c
-    # WinBolo.net log browser table sort rule (test_wbn_browser_sort.c).
-    tests/unit/test_wbn_browser_sort.c
+    # The WinBolo.net game search's conditions, addresses and answers
+    # (test_wbn_game_search.c).
+    tests/unit/test_wbn_game_search.c
     # The focus outline's key rule: the first Enter, Space or arrow with the
     # outline hidden only shows it (test_nav_outline.cpp).
     tests/unit/test_nav_outline.cpp
@@ -5830,13 +5867,16 @@ set(WINBOLO_UNITTESTS_SOURCES
     src/logviewer/game_settings_blob.c
     # The text dump "Log Viewer.exe -dump" writes, for test_lv_dump.c.
     src/logviewer/lv_dump.c
+    # The SHA-256 wbvsummary's map hash uses (lv_summary.c is compiled by
+    # test_wbv_summary_cases.c, which includes it).
+    src/third_party/sha256/sha256.c
     src/logviewer/lv_spmap.c
     # The events panel's line list. Plain C with no ImGui headers, split out
     # of imgui_events.cpp so test_lv_event_list.c drives the code the panel
     # runs.
     src/logviewer/lv_event_list.c
-    # The WinBolo.net log browser's sort rule, for test_wbn_browser_sort.c.
-    src/gui/sdl3/dialogs/wbn_browser_sort.c
+    # The WinBolo.net game search, for test_wbn_game_search.c.
+    src/winbolonet/wbn_game_search.c
     # The focus outline, for test_nav_outline.cpp (needs imgui_backends).
     src/gui/sdl3/dialogs/imgui_nav_outline.cpp
     # The Controller Disconnected box and the tutorial message, for
@@ -6057,6 +6097,9 @@ target_compile_definitions(WinBoloUnitTests PRIVATE
     WB_DATA_MAPS_DIR="${CMAKE_SOURCE_DIR}/data/maps"
     # The 3D benchmark's recorded game and its description, as shipped.
     WB_BENCH_DATA_DIR="${CMAKE_SOURCE_DIR}/data/benchmark"
+    # Test-only maps that are not shipped: RespawnLoadoutTest keeps its
+    # script beside it here, where the map finds it as a shipped map does.
+    WB_SCENARIO_TEST_MAPS_DIR="${CMAKE_SOURCE_DIR}/tests/scenario/maps"
     # The scenario runtime's own sources. The trigger router is a .lua file
     # embedded in the binary by tools/embed_lua.py, which is run by hand, so
     # scenario_hooks_router_matches_source reads the .lua from here and holds
@@ -6179,6 +6222,7 @@ set(_unit_test_names
     sp_frame_queue_repairs_after_drop
     sp_frame_queue_resets_on_lobby
     sp_lobby_first_start_matches_second
+    sp_lobby_start_is_silent
     sp_frame_queue_resets_on_map_change
     sp_frame_queue_keeps_departed_player_gone
     prefs_document_roundtrip
@@ -6189,6 +6233,11 @@ set(_unit_test_names
     prefs_doc_special_chars
     prefs_doc_unknown_preserved
     prefs_doc_save_atomic
+    mute_list_roundtrip
+    mute_list_corrupt_file
+    mute_list_cap
+    mute_list_match_kinds
+    mute_list_name_case
     prefs_api_roundtrip
     prefs_api_defaults
     prefs_api_corrupt_backup
@@ -6804,7 +6853,22 @@ set(_unit_test_names
     lv_same_map_runs
     lv_event_list_replay
     lv_event_list_pinned
-    wbn_browser_sort
+    wbn_game_search_query_params
+    wbn_game_search_query_comma_names
+    wbn_game_search_address_round_trip
+    wbn_game_search_accounts
+    wbn_game_search_parse_page
+    wbn_game_search_parse_counts
+    wbn_game_search_parse_empty_page
+    wbn_game_search_parse_capped
+    wbn_game_search_parse_400
+    wbn_game_search_parse_429
+    wbn_game_search_parse_503
+    wbn_game_search_dates
+    wbn_game_search_chips
+    wbn_game_search_layout
+    wbn_game_search_query_longest
+    wbn_game_search_parse_untrusted
     nav_outline_first_enter_shows
     nav_outline_first_space_shows
     nav_outline_first_arrow_shows
@@ -7647,6 +7711,11 @@ set(_unit_test_names
     pill_shadow_blob_identical
     pill_shadow_fullsync_move_matches
     pill_shadow_withheld_crc_matches
+    pill_shadow_moved_terrain_resent
+    pill_shadow_in_tank_terrain_kept
+    pill_shadow_on_square_terrain_kept
+    pill_shadow_moved_revealed_converges
+    pill_shadow_moved_no_blob_terrain_kept
     loopback_map_cull
     loopback_map_cull_resync
     sound_delivery_wire_cull
@@ -7887,6 +7956,31 @@ set(_unit_test_names
     round_transition_during_rotation_deferred
     round_transition_worker_down_sends_inline
     round_transition_failed_register_no_announce
+    round_transition_game_over_ahead_of_quit
+    round_transition_worker_down_game_over_first
+    round_transition_deferred_keeps_game_over
+    round_transition_empty_reset_reports
+    round_transition_empty_rotation_reports
+    round_transition_closing_reports
+    game_result_all_bases_alliance
+    game_result_team_win
+    game_result_surrender
+    game_result_time_limit
+    game_result_tick_limit
+    game_result_vote_lobby
+    game_result_limit_keeps_vote_reason
+    game_result_abandoned
+    game_result_scenario_winner
+    game_result_scenario_no_winner
+    game_result_bots_only
+    game_result_no_lobby_reports
+    game_result_server_empty_and_shutdown
+    game_result_lobby_reports_nothing
+    game_result_winner_on_no_team
+    game_result_leave_and_rejoin_two_rows
+    game_result_bot_removed_and_added
+    game_result_stays_capped
+    game_result_leave_after_end_not_a_leaver
     reauth_result_after_slot_reuse_discarded
     reauth_result_stamps_slot
     reauth_repeat_while_verify_out_refused
@@ -8126,6 +8220,31 @@ set(_unit_test_names
     console_read_reports_eof
     console_read_timeout_then_eof
     wbv_fixture_summaries
+    wbvsummary_goldens
+    wbvsummary_determinism
+    wbvsummary_privacy
+    wbvsummary_map_hash
+    wbvsummary_limits
+    wbvsummary_truncated
+    wbvsummary_rejects
+    wbvsummary_track_round
+    wbvsummary_seat_stays
+    wbvsummary_account
+    wbvsummary_seat_change_v1
+    wbvsummary_map_scan
+    wbvsummary_many_stays
+    wbvsummary_scenario_winner
+    wbvsummary_surrender_team
+    wbvsummary_award_seats
+    wbvsummary_clock_clamp
+    wbvsummary_event_budget
+    wbvsummary_time_limit
+    wbvsummary_out_files
+    wbvsummary_doc_size
+    wbvsummary_time_capped
+    wbvsummary_pill_kills
+    wbvsummary_map_run_bounds
+    wbvsummary_map_as_game_loads
     tank_diagonal_steps_both_axes
     tank_mod_speed_caps_on_road
     tank_mod_speed_river_still_moves
@@ -9641,6 +9760,10 @@ endif()
 # wbv_summary_capture is omitted for the same reason: it (re)writes the
 # committed tests/fixtures/wbv/*.summary files that wbv_fixture_summaries
 # compares against, via `WinBoloUnitTests --test wbv_summary_capture`.
+# wbvsummary_capture is omitted for the same reason: it (re)writes the
+# committed tests/fixtures/wbv/*.summary.json and *.tracks.json files that
+# wbvsummary_goldens compares against.
+
 # Writes the 3D view's models and a sample piece of map as OBJ files and as
 # pictures from a software rasteriser, for looking at the meshes with no GPU.
 # Built on request only: cmake --build <dir> --target Scene3dDump.
@@ -9850,6 +9973,7 @@ set(_unit_test_on_demand
     spectator_seed_capture
     wbv_v2_capture
     wbv_summary_capture
+    wbvsummary_capture
 )
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
              "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/test_main.c")
@@ -9949,6 +10073,7 @@ add_executable(WinBoloWbnTests
     tests/wbn/test_wbn_announce.c
     tests/wbn/test_wbn_map_lookup_restarts_http.c
     tests/wbn/test_wbn_stop_during_lookup.c
+    tests/wbn/test_wbn_game_over.c
     src/bolo/global.c
     src/common/prefs.c
     src/common/prefs_doc.c
@@ -10065,6 +10190,38 @@ set_tests_properties(wbn.map_lookup_restarts_http PROPERTIES TIMEOUT 60)
 add_test(NAME wbn.stop_during_lookup
          COMMAND $<TARGET_FILE:WinBoloWbnTests> stop_during_lookup)
 set_tests_properties(wbn.stop_during_lookup PROPERTIES TIMEOUT 60)
+
+# server/game_over. The first builds request bodies and reads them back with
+# no network. The rest post a round's result and the session quit against one
+# listener and read the order they arrived in: on the worker, on the calling
+# thread with the worker gone, at shutdown, and across a rotation that waited
+# for a register. Three of them have the listener answer the first
+# server/game_over with a 500 and the last one with a 400. Nothing is held
+# but one register for 300 ms.
+add_test(NAME wbn.game_over_json
+         COMMAND $<TARGET_FILE:WinBoloWbnTests> game_over_json)
+set_tests_properties(wbn.game_over_json PROPERTIES TIMEOUT 30)
+add_test(NAME wbn.game_over_before_quit_queued
+         COMMAND $<TARGET_FILE:WinBoloWbnTests> game_over_before_quit_queued)
+set_tests_properties(wbn.game_over_before_quit_queued PROPERTIES TIMEOUT 60)
+add_test(NAME wbn.game_over_before_quit_on_caller
+         COMMAND $<TARGET_FILE:WinBoloWbnTests> game_over_before_quit_on_caller)
+set_tests_properties(wbn.game_over_before_quit_on_caller PROPERTIES TIMEOUT 60)
+add_test(NAME wbn.game_over_before_quit_goodbye
+         COMMAND $<TARGET_FILE:WinBoloWbnTests> game_over_before_quit_goodbye)
+set_tests_properties(wbn.game_over_before_quit_goodbye PROPERTIES TIMEOUT 60)
+add_test(NAME wbn.game_over_deferred_rotation
+         COMMAND $<TARGET_FILE:WinBoloWbnTests> game_over_deferred_rotation)
+set_tests_properties(wbn.game_over_deferred_rotation PROPERTIES TIMEOUT 60)
+add_test(NAME wbn.game_over_refused_not_repeated
+         COMMAND $<TARGET_FILE:WinBoloWbnTests> game_over_refused_not_repeated)
+set_tests_properties(wbn.game_over_refused_not_repeated PROPERTIES TIMEOUT 60)
+# A result still held when WinBolo.net is switched off (a register that got
+# no reply, or a teardown with it already off) is dropped, and the quit of
+# the next game registered in the same process carries no result.
+add_test(NAME wbn.game_over_dropped_when_switched_off
+         COMMAND $<TARGET_FILE:WinBoloWbnTests> game_over_dropped_when_switched_off)
+set_tests_properties(wbn.game_over_dropped_when_switched_off PROPERTIES TIMEOUT 60)
 
 # ---- Include-rule check: the scenario surface is invisible to a frontend --
 # src/bolo/scenario_api/ is on the include path of scenario_host, sim_owner
@@ -10266,6 +10423,23 @@ if(WB_FUZZ)
              COMMAND $<TARGET_FILE:fuzz_replay> -runs=0
                      ${WB_FUZZ_CORPUS_DIR}/replay ${WB_FUZZ_CRASH_DIR})
     set_tests_properties(fuzz.replay PROPERTIES TIMEOUT 120)
+
+    # wbvsummary describing a .wbv (lvSummaryRun). The same input as
+    # fuzz_replay, and seeded from its corpus, plus corpus/summary: inputs
+    # that carry an attribution.trk, and map files for the tool's --map
+    # (lvSummaryMapFile). Built from the tool's own source list
+    # (wbvsummary.cmake), so it links what the tool links and nothing more:
+    # no SDL, no bolo_static, no stubs.
+    add_executable(fuzz_summary tests/fuzz/fuzz_summary.c)
+    wbvsummary_add_sources(fuzz_summary "${CMAKE_SOURCE_DIR}")
+    target_compile_options(fuzz_summary PRIVATE -fcommon)
+    target_link_options(fuzz_summary PRIVATE -fsanitize=fuzzer)
+    set_flat_output(fuzz_summary "${CMAKE_BINARY_DIR}")
+    add_test(NAME fuzz.summary
+             COMMAND $<TARGET_FILE:fuzz_summary> -runs=0
+                     ${WB_FUZZ_CORPUS_DIR}/replay ${WB_FUZZ_CORPUS_DIR}/summary
+                     ${WB_FUZZ_CRASH_DIR})
+    set_tests_properties(fuzz.summary PROPERTIES TIMEOUT 120)
 
     # Tier 1 — the channel-mux frame parser (channelRecvFrame), the single
     # bounds-checked decode site the reliability rework collapsed every reliable
