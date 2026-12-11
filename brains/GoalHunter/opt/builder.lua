@@ -3016,6 +3016,14 @@ M._decide_inner = function(state, world, info, now)
   -- LGM must be in the tank and available
   if info.man_status ~= C.LGM_INTANK then return bail("lgm_not_in_tank") end
 
+  -- C.REFUEL_ANGRY_PILL_MOVE: no builder trip while the tank drives from an
+  -- angry-pill pad to the safer base (refuel_angry_move.lua).
+  if C.REFUEL_ANGRY_PILL_MOVE and state._refuel_angry
+     and require("refuel_angry_move").hold_builder(state, now,
+           bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8)) then
+    return bail("angry_move_trip")
+  end
+
   -- Never dispatch the LGM while in a boat.  The pacing slowdown drops
   -- the tank below disembark speed, stranding it on water.
   if info.inboat then return bail("inboat") end

@@ -162,9 +162,27 @@ function M.step(state, world, info, S, now, x)
   if type(trip) ~= "number" or trip < 0 then trip = 0 end
   local until_t = now + trip + C.BSV2_LEAVE_HOLD_GT
   U.set_blocked(state, U.mkey(S.bmx, S.bmy), until_t, "refuel_angry_move")
+  -- C.BSV2_LEAVE_DROP_GOAL: drop the committed refuel goal on this pad on
+  -- the next think (init.lua), as the shield leave does. Without it the tank
+  -- sat on the pad ~100 thinks until a refuel pass marked the pad blocked
+  -- (ex10_safe_on, 2026-12-11: move t=569, REFUEL_GOAL_REJECT t=672).
+  if C.BSV2_LEAVE_DROP_GOAL then
+    state._bsv2_leave = { mx = S.bmx, my = S.bmy, t = now, why = "angry_move" }
+  end
   state._refuel_angry = { id = e.id, mx = e.b.mx, my = e.b.my, until_t = until_t }
   S.angry_left = until_t
   S.angry_log = nil
+  return true
+end
+
+-- true while the move trip runs (the pin is live): the builder stays in the
+-- tank. builder.lua M._decide_inner asks this; logs once per move.
+-- ex10_safe_on (2026-12-11): after the move a terrain-repair job sent the
+-- builder to the rubble of the shield wall, next to the angry pill; the tank
+-- slowed for him in the pill's range and died.
+function M.hold_builder(state, now, tmx, tmy)
+  if M.pin(state, now, tmx, tmy) == nil then return false end
+  local ra = state._refuel_angry
   return true
 end
 
