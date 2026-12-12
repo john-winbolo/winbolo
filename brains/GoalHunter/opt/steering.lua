@@ -6893,6 +6893,13 @@ function M.steer(state, world, info, goal)
   if C.BASE_SHIELD_V2_STAY and keys and state._bss then
     keys, taps = require("base_shield_v2").hold_fire(state, info, keys, taps)
   end
+  -- C.PAD_EXIT_AWAY (2026-12-11): after a base shield pad leave, no step
+  -- toward the shield pill until the tank is out of its range
+  -- (base_shield_v2 M.exit_steer). Before the cliff masks below, so they
+  -- still brake at deep sea.
+  if C.PAD_EXIT_AWAY and state._pad_exit then
+    keys, taps = require("base_shield_v2").exit_steer(state, info, goal, keys, taps)
+  end
   -- C.BOAT_SHELL_DODGE: a boat turns and changes speed to get out of the way
   -- of a hostile shell that would hit it. Default false never enters.
   if C.BOAT_SHELL_DODGE and keys and info.inboat then

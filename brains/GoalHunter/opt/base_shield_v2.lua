@@ -559,6 +559,31 @@ function M.land_square(pmx, pmy, wx, wy)
   return nil, math.max(1, math.ceil(sqrt(dx * dx + dy * dy) / spd))
 end
 
+-- C.BASE_SHIELD_HIT_ON_LINE (2026-12-11): the pad's ring squares (one step
+-- from the pad, M.ring) that a shell from the pill at (pmx,pmy) to the
+-- tank at (wx,wy) (world units) flies over before it hits the tank, in
+-- flight order. This is the M.rays walk, to one point. A wall on one of
+-- them stops that shell; a wall on any other ring square does not.
+-- Returns nil when there is no engine-exact shell walk (M.exact_sim), and
+-- an empty list when the shell misses the tank or crosses no ring square.
+function M.ring_on_line(pmx, pmy, bmx, bmy, wx, wy)
+  if not M.exact_sim() then return nil end
+  local tiles = cpf.simulate_shot_with_tanks(pmx * 256 + 128, pmy * 256 + 128, wx, wy,
+    cpf.SHOT_PILL, 0, { { wx = wx, wy = wy, player_num = 0 } }, 255)
+  local out, seen, hit = {}, {}, false
+  for t = 1, #tiles do
+    local tl = tiles[t]
+    if tl.hit_type == cpf.SHOT_HIT_TANK then hit = true; break end
+    local sk = tl.my * 256 + tl.mx
+    if not seen[sk] and not (tl.mx == pmx and tl.my == pmy) and ring(bmx, bmy, sk) then
+      seen[sk] = true
+      out[#out + 1] = sk
+    end
+  end
+  if not hit then return {} end
+  return out
+end
+
 -- ── C.BSV2_OTHER_SHELLS (2026-12-11, arenas ex13_harvest_off / _helm) ──
 -- Shells that are not the shield pill's: an ally charging the pill from
 -- behind the pad, an enemy tank far off, our own. The pill rhythm (M.track
@@ -1292,9 +1317,12 @@ end
 -- the same block goals.lua's refuel candidates skip), log once.
 -- C.BSV2_LEAVE_DROP_GOAL: every leave verdict also marks the pad for
 -- M.leave_drops_goal (init.lua's goal check on the next think).
-function M.leave(state, bmx, bmy, why, now)
+function M.leave(state, bmx, bmy, why, now, S, info, x)
   if C.BSV2_LEAVE_DROP_GOAL then
     state._bsv2_leave = { mx = bmx, my = bmy, t = now, why = why }
+  end
+  if C.PAD_EXIT_AWAY and S and S.pill and info and info.tankx then
+    M.exit_mark(state, info, S, bmx, bmy, now, x)
   end
   local key = U.mkey(bmx, bmy)
   local until_t = now + C.BSV2_LEAVE_HOLD_GT
@@ -1454,6 +1482,113 @@ end
 function M.leave_hold_reset(state, site)
   local L = state._pad_leave_log
   if L then L[site] = nil end
+end
+
+-- ── C.PAD_EXIT_AWAY (2026-12-11, arena ex14_iv42_on) ──
+-- After BASE_SHIELD_SUSTAIN leave at t=605 the tank sat on the pad facing
+-- the wall square west of it, with the pill one square south-west. The
+-- next goal's route went east, a half turn. steer_core turned the short way
+-- (left, through south, which sweeps the nose across the pill) and drove
+-- forward while it turned (the target was 8 squares off, so no turn speed
+-- cap). The first move went west into the rubble square (101,131), toward
+-- the pill, and the tank died at (106,131) t=764.
+-- The exit phase: from the leave (M.leave) until the tank is out of the
+-- pill's range (M.in_range), or the exit time of M.exit_estimate has gone
+-- by (now + exit_gt at the leave), or the goal is the pill itself. While it
+-- runs, each think (steering.lua M.steer, after steer_core):
+--   * facing toward the pill (the heading within a quarter turn of the
+--     pill's bearing, so a move forward is a step toward it): no throttle
+--     (brake while rolling), and turn to the heading we want by the side
+--     whose sweep does not cross the pill's bearing;
+--   * the route's next square (state._steer_lx/ly, else the goal square)
+--     lies toward the pill: drive straight away from it (the exit bearing
+--     of M.exit_estimate) instead;
+--   * else the route's own keys, but a turn the long way round (the
+--     u-turn latch, state._uturn) is turned the short way, which never
+--     sweeps toward the pill from here.
+-- Only what a player sees: the pill's square and our tank. No new numbers.
+function M.exit_mark(state, info, S, bmx, bmy, now, x)
+  local X = state._pad_exit
+  if X and X.bmx == bmx and X.bmy == bmy and X.pmx == S.pill.mx and X.pmy == S.pill.my then
+    return
+  end
+  local e = M.exit_estimate(state, info, S, now, x, nil)
+  state._pad_exit = { pmx = S.pill.mx, pmy = S.pill.my, bmx = bmx, bmy = bmy,
+                      t = now, until_t = now + e.exit_gt, mode = nil }
+end
+
+-- Bearing (brads, 0 north, 64 east: U.aim_at_f) from (ax,ay) to (bx,by), world units.
+local function bearing(ax, ay, bx, by)
+  return (math.atan2(bx - ax, -(by - ay)) * 256 / C.TWO_PI) % 256
+end
+-- True when heading h has a part toward bearing tow (within a quarter turn).
+local function toward(h, tow)
+  return abs(U.adiff(h, tow)) < 64
+end
+
+function M.exit_steer(state, info, goal, keys, taps)
+  local X = state._pad_exit
+  if not X then return keys, taps end
+  local now = state.tick or 0
+  local tx, ty = info.tankx, info.tanky
+  local endwhy
+  if info.dead or not tx then endwhy = "dead"
+  elseif info.inboat then endwhy = "boat"
+  elseif now > X.until_t then endwhy = "time"
+  elseif not M.in_range(X.pmx, X.pmy, tx, ty) then endwhy = "out_of_range"
+  elseif goal and goal.mx == X.pmx and goal.my == X.pmy then endwhy = "goal_on_pill"
+  end
+  if endwhy then
+    state._pad_exit = nil
+    return keys, taps
+  end
+  if not keys then return keys, taps end
+  local pcx, pcy = X.pmx * 256 + 128, X.pmy * 256 + 128
+  local tow = bearing(tx, ty, pcx, pcy)
+  local away = (tow + 128) % 256
+  local f = info.tank_angle or info.direction or 0
+  local nx, ny = state._steer_lx, state._steer_ly
+  if not nx and goal and goal.mx then nx, ny = goal.mx, goal.my end
+  local want = nx and bearing(tx, ty, nx * 256 + 128, ny * 256 + 128) or away
+  local route_toward = toward(want, tow)
+  if route_toward then want = away end
+  local facing_toward = toward(f, tow)
+  local fi, wi = floor(f + 0.5) % 256, floor(want + 0.5) % 256
+  local corr = U.adiff(fi, wi)
+  local TURN = bit.bor(KEY_TURNLEFT, KEY_TURNRIGHT)
+  local mode
+  if facing_toward or route_toward then
+    -- The short way, unless it sweeps across the pill's bearing.
+    local side = corr >= 0 and 1 or -1
+    local cp = U.adiff(fi, floor(tow + 0.5) % 256)
+    if corr ~= 0 and (cp >= 0) == (corr >= 0) and abs(cp) < abs(corr) then side = -side end
+    keys = bit.band(keys, bit.bnot(bit.bor(TURN, KEY_FASTER, KEY_SLOWER)))
+    if taps then taps = bit.band(taps, bit.bnot(TURN)) end
+    if corr ~= 0 then keys = bit.bor(keys, side > 0 and KEY_TURNRIGHT or KEY_TURNLEFT) end
+    if facing_toward then
+      if (info.speed or 0) > 0 then keys = bit.bor(keys, KEY_SLOWER) end
+      mode = side > 0 and "pivot_right" or "pivot_left"
+    else
+      keys = bit.bor(keys, KEY_FASTER)
+      mode = "straight_away"
+    end
+    state._uturn = nil
+  else
+    mode = "route"
+    -- The route's keys; a turn the long way round goes the short way.
+    local kr = bit.band(keys, KEY_TURNRIGHT) ~= 0
+    local kl = bit.band(keys, KEY_TURNLEFT) ~= 0
+    if corr ~= 0 and ((kr and corr < 0) or (kl and corr > 0)) then
+      keys = bit.band(keys, bit.bnot(TURN))
+      keys = bit.bor(keys, corr > 0 and KEY_TURNRIGHT or KEY_TURNLEFT)
+      state._uturn = nil
+      mode = "route_short_turn"
+    end
+  end
+  if X.mode ~= mode then
+    X.mode = mode
+  end
+  return keys, taps
 end
 
 -- Do not fire at the shield pill while the loop runs: the shell would land

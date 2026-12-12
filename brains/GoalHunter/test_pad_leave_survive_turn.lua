@@ -227,7 +227,7 @@ do
   local f = io.open("builder.lua", "r")
   local src = f:read("*a"); f:close()
   local a = src:find('BSV2.leave_hold(state, info, S, barm, now, x2, "bsv2", why_leave, nil)', 1, true)
-  local b = src:find("BSV2.leave(state, tmx, tmy, why_leave, now)", 1, true)
+  local b = src:find("BSV2.leave(state, tmx, tmy, why_leave, now", 1, true)
   check("leave_hold asked before BSV2.leave", a and b and a < b, tostring(a) .. "/" .. tostring(b))
   check("enemy_tank exempt", src:find('why_leave ~= "enemy_tank"', 1, true) ~= nil)
   check("knob gate", src:find("why_leave and C.PAD_LEAVE_SURVIVE_TURN", 1, true) ~= nil)
