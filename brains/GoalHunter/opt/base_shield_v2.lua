@@ -255,6 +255,18 @@ function M.plan(state, world, pill, bmx, bmy, others)
     end
   end
   sig[#sig + 1] = table.concat(okeys, ",")
+  -- C.BSV2_PARK_BODY_FIT: the park pick reads the solid squares round the
+  -- pad (walls, live pills), not only those on the rays.
+  if C.BSV2_PARK_BODY_FIT then
+    local solid = require("fast_setup")._solid_fn(world)
+    local rs = {}
+    for dy = -1, 1 do
+      for dx = -1, 1 do
+        rs[#rs + 1] = solid(bmx + dx, bmy + dy) and "S" or "o"
+      end
+    end
+    sig[#sig + 1] = "#" .. table.concat(rs)
+  end
   local skey = table.concat(sig)
   local key = ((pill.my * 256 + pill.mx) * 256 + bmy) * 256 + bmx
   local pc = state._bsv2_plans
@@ -346,6 +358,33 @@ function M.plan_raw(state, world, pill, bmx, bmy, others, rays)
     return false
   end
   local walk_c, exit_c = {}, {}
+  -- C.BSV2_PARK_BODY_FIT: 0 when the tank's body fits at grid point k with
+  -- wall w (a ring square key, or nil) up, else 1. The engine's own test
+  -- (fast_setup M.body_fit: a circle of the tank_hit_radius rule against
+  -- the solid squares). Knob off: 0 for every point.
+  local fit_rank = function() return 0 end
+  if C.BSV2_PARK_BODY_FIT then
+    local FS = require("fast_setup")
+    local li = state and state._last_info
+    local R = (li and li.rules and li.rules.tank_hit_radius) or C.TANK_HIT_RADIUS_WU or 112
+    local solid0 = FS._solid_fn(world)
+    local cache = {}
+    fit_rank = function(k, w)
+      local ck = k * 65536 + (w or 0)
+      local r = cache[ck]
+      if r == nil then
+        local i, j = (k - 1) % 5, floor((k - 1) / 5)
+        local _, _, wx, wy = M.grid_point(bmx, bmy, i, j)
+        local solid = solid0
+        if w then
+          solid = function(mx, my) return (my * 256 + mx) == w or solid0(mx, my) end
+        end
+        r = FS.body_fit(wx, wy, R, solid) and 0 or 1
+        cache[ck] = r
+      end
+      return r
+    end
+  end
   -- the candidate walls: every buildable ring square on any ray
   local cands, seen = {}, {}
   for k = 1, 25 do
@@ -387,6 +426,23 @@ function M.plan_raw(state, world, pill, bmx, bmy, others, rays)
     end
   end
   if not best then return nil end
+  -- C.BSV2_PARK_BODY_FIT: the walls stay as picked; a park point the tank's
+  -- body cannot reach moves to the best covered point (same wall) where it
+  -- fits, by the same ranks (margin, then nearest the centre). None: kept.
+  if C.BSV2_PARK_BODY_FIT and fit_rank(best.j * 5 + best.i + 1, best.w) ~= 0 then
+    local fb, ft
+    for j = 0, 4 do
+      for i = 0, 4 do
+        local k = j * 5 + i + 1
+        if covered(k, best.w) and fit_rank(k, best.w) == 0 then
+          local m, nb = margin(i, j, best.w)
+          local t = { m == 8 and 0 or 1, 8 - m, (i - 2) * (i - 2) + (j - 2) * (j - 2), k }
+          if better(t, ft) then fb, ft = { i = i, j = j, w = best.w, m = m, nb = nb }, t end
+        end
+      end
+    end
+    if fb then best = fb end
+  end
   -- The record.
   local e, step = grid_es()
   local cov, ncov = 0, 0
@@ -413,6 +469,8 @@ function M.plan_raw(state, world, pill, bmx, bmy, others, rays)
     end
   end
   pk.wsq = wsq
+  -- C.BSV2_PARK_BODY_FIT: whether the tank's body fits at the park point.
+  if C.BSV2_PARK_BODY_FIT then pk.fit = (fit_rank(best.j * 5 + best.i + 1, best.w) == 0) end
   -- out: the park point and its neighbours need no wall (out of range or
   -- missed). free: no shell from this pill reaches any grid point.
   pk.out = (#wsq == 0) or nil

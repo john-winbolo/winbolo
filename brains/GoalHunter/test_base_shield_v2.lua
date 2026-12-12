@@ -141,7 +141,12 @@ local FV = require("focus_vote")
 FV.may_place = function() return true end
 FV.note_reserve = function() end
 local PILLSQ = {}
-require("pill_cover").pill_on_square = function(_, mx, my) return PILLSQ[my * 256 + mx] end
+-- A bare true marks a live pill (fast_setup's solid test reads a pill table).
+require("pill_cover").pill_on_square = function(_, mx, my)
+  local p = PILLSQ[my * 256 + mx]
+  if p == true then return { mx = mx, my = my, health = 15 } end
+  return p
+end
 cpf.influence_at = function() return 1 end
 danger.tank_fire_age = function() return nil, nil end
 danger.lgm_path_safe_enhanced = function() return true end
@@ -279,11 +284,19 @@ do
   -- Park (1,1) with W or (3,3) with S: 7 of 8 neighbours, only (2,2) open.
   -- Both tie on every rule; scan order takes (1,1). (3,3)+S is the old
   -- CLOSE_PARK answer.
+  -- C.BSV2_PARK_BODY_FIT: the tank's body (radius 112 wu) cannot reach
+  -- (1,1) or (3,3), 83 wu from the wall. The wall stays W; the park moves
+  -- to (2,1), 128 wu from it, margin 5 (test_bsv2_park_body_fit.lua).
   local pair = walls and walls[1] and (sq(walls[1]) .. "@" .. pk.i .. "," .. pk.j)
-  check("wall W + park (1,1), or wall S + park (3,3)",
-        pair == "(101,131)@1,1" or pair == "(102,132)@3,3", pair)
-  check("margin 7 of 8 (the best here: the centre shell has no ring square)",
-        pk and pk.margin == 7, pk and pk.margin)
+  if C.BSV2_PARK_BODY_FIT then
+    check("body fit: wall W + park (2,1)", pair == "(101,131)@2,1", pair)
+    check("body fit: margin 5 of 8", pk and pk.margin == 5, pk and pk.margin)
+  else
+    check("wall W + park (1,1), or wall S + park (3,3)",
+          pair == "(101,131)@1,1" or pair == "(102,132)@3,3", pair)
+    check("margin 7 of 8 (the best here: the centre shell has no ring square)",
+          pk and pk.margin == 7, pk and pk.margin)
+  end
   check("park point itself covered", pk and bit.band(pk.cov, bit.lshift(1, pk.j * 5 + pk.i)) ~= 0)
   print(string.format("     corner case: park grid (%d,%d), covered %d/25, margin %d/8",
     pk.i, pk.j, pk.ncov, pk.margin))
@@ -327,7 +340,19 @@ do
   end
   check("every 'none' offset is a pill on a pad neighbour square", touching)
   check("'none' = the 4 side squares", #nones == 4, #nones)
-  check("'part' = the 4 corner squares, margin 7", #parts == 4, #parts)
+  if C.BSV2_PARK_BODY_FIT then
+    -- C.BSV2_PARK_BODY_FIT: a full-margin point next to the wall is one the
+    -- tank's body cannot reach. The 4 corner squares drop to margin 5 (park
+    -- (2,1) style, 128 wu off the wall); 24 far diagonal pills drop to 7.
+    local m5, m7 = 0, 0
+    for _, s in ipairs(parts) do
+      if s:match("m5$") then m5 = m5 + 1 elseif s:match("m7$") then m7 = m7 + 1 end
+    end
+    check("body fit: 'part' = 4 corners at margin 5 + 24 at margin 7",
+          #parts == 28 and m5 == 4 and m7 == 24, #parts .. " m5=" .. m5 .. " m7=" .. m7)
+  else
+    check("'part' = the 4 corner squares, margin 7", #parts == 4, #parts)
+  end
 end
 
 print("5/6. reuse a standing ring wall")

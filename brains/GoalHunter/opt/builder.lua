@@ -1425,6 +1425,7 @@ function M.bsc_park_log(state, pk)
     pk.bmx, pk.bmy, pk.pmx, pk.pmy, table.concat(ws, "+"), pk.tx, pk.ty, pk.i, pk.j)
   if state._bsc_park_last == s then return end
   state._bsc_park_last = s
+  -- C.BSV2_PARK_BODY_FIT: fit=yes/no, the tank's body fits at the park point.
 end
 
 -- C.BASE_SHIELD_SUSTAIN (2026-12-06, debug session
