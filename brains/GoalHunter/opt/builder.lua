@@ -3543,6 +3543,14 @@ M._decide_inner = function(state, world, info, now)
         end
         local fx, fy, deg, n, rej = M.firefight_spot(state, world, info, now, quiet,
                                                      et.mx, et.my)
+        -- Log on change only: the guard spot, the enemy square or the
+        -- result moved since the last line (the tried count and the
+        -- refusals shuffle every tick, so they are not part of the key).
+        local ff_key = string.format("%d,%d,%d,%d,%s,%s", px, py, et.mx, et.my,
+                                     tostring(fx), tostring(fy))
+        if b._firefight_log_key ~= ff_key then
+          b._firefight_log_key = ff_key
+        end
         if fx then
           state._builder_no_dispatch = nil
           b.pill_target = { mx = fx, my = fy }

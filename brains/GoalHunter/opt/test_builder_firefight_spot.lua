@@ -285,6 +285,21 @@ do
         log_has("^BUILDER_FIREFIGHT_SPOT .*%-> guard spot .*looked=12 from=1 ") ~= nil, LOG[#LOG])
   check("  the shuffled cursor goes on at 9 (4 top + 8 walked)",
         st._ff_cur and st._ff_cur.i == 9, st._ff_cur and st._ff_cur.i)
+  -- The same guard spot, enemy and result next tick: no second line.
+  st._builder_no_dispatch = nil
+  st.tick = st.tick + 1
+  B.decide(st, w, inf, st.tick)
+  local nff = 0
+  for i = 1, #LOG do if LOG[i]:find("^BUILDER_FIREFIGHT_SPOT") then nff = nff + 1 end end
+  check("  same decision next tick: still one BUILDER_FIREFIGHT_SPOT line", nff == 1, nff)
+  -- The enemy moves: a new line.
+  st.perc.enemy_tanks = { { mx = EX + 1, my = EY, dist = 6 } }
+  st._builder_no_dispatch = nil
+  st.tick = st.tick + 1
+  B.decide(st, w, inf, st.tick)
+  nff = 0
+  for i = 1, #LOG do if LOG[i]:find("^BUILDER_FIREFIGHT_SPOT") then nff = nff + 1 end end
+  check("  enemy moved: a second line", nff == 2, nff)
 
   -- This tick's 12 squares refused, the guard spot fine: the guard spot.
   reset()
