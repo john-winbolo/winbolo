@@ -819,11 +819,11 @@ blocking is per-channel):
 
 | id | channel | flavor | carries |
 | --- | --- | --- | --- |
-| 0 | `CHANNEL_GAME` | message | reliable must-arrive game events: kills, mine reveals, server / assistant / LGM-lost text |
+| 0 | `CHANNEL_GAME` | message | reliable must-arrive game events: kills, mine reveals, pill and base captures, server / assistant / LGM-lost text |
 | 1 | `CHANNEL_MAP` | message | terrain-change events (`EVENT_MAP_CHANGE`), per recipient — a client on the wire is sent only the changes inside its own viewports; in-process clients take every change (see "Per-client terrain") |
 | 2 | `CHANNEL_CONTROL` | message | lobby / chat / alliance / phase control events |
 | 3 | `CHANNEL_BULK` | stream | map preview / upload / download / resync blobs |
-| 4 | `CHANNEL_GAME_EFFECT` | best-effort | ephemeral game events: sounds, explosions, captures, and pill/base state deltas |
+| 4 | `CHANNEL_GAME_EFFECT` | best-effort | ephemeral game events: sounds, explosions, and pill/base state deltas |
 
 A **message** channel delivers each `channelSend` as one whole logical message, in
 order, exactly once. A **stream** channel (`channelStreamSend`) appends to a byte
