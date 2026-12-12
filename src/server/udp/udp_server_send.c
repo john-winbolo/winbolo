@@ -144,7 +144,11 @@ void serverHandleInput(const uint8_t *buf, int len,
          * Dropping that one here is what makes the lockout permanent. */
         if (pkt.tick > serverSimGetLastProcessedInput(sim, clientIdx) ||
             serverSimInputWouldRebase(sim, (BYTE)clientIdx, pkt.tick)) {
-            if (udpServer.clients[clientIdx].inputsThisTick >= INPUT_REDUNDANCY_COUNT) break;
+            /* Over this tick's allowance: do not admit it, but keep reading.
+             * Leaving the loop here left pos inside the inputs not yet read,
+             * and those bytes were then handed to channelRecvFrame below as
+             * the trailer. */
+            if (udpServer.clients[clientIdx].inputsThisTick >= INPUT_REDUNDANCY_COUNT) continue;
             serverSimApplyInput(sim, &pkt);
             udpServer.clients[clientIdx].inputsThisTick++;
         }
