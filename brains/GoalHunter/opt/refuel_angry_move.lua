@@ -170,11 +170,8 @@ function M.step(state, world, info, S, now, x)
     -- of the two is logged (ally_claimed, then low_stock, then
     -- no_safe_base, the order find uses). Log only; debug builds only.
     S.angry_lwhy = S.angry_why
-       and require("goals").refuel_carry_job_spot(state, info) then
-      local _, wb = M.find(state, world, info, S, now, true)
-      local rank = { ally_claimed = 3, low_stock = 2, no_safe_base = 1 }
-      if wb and (rank[wb] or 0) > (rank[S.angry_why] or 0) then S.angry_lwhy = wb .. "(tank_reach)" end
-    end
+    -- One-line debug condition: lua_strip drops a BRAIN_DEBUG_MODE `if`
+    -- line by line, so a condition split over two lines broke opt/.
   end
   local e = S.angry_pick
   if not e then
