@@ -4865,6 +4865,9 @@ set(WINBOLO_UNITTESTS_SOURCES
     # holds keeps its owner while a held seat is fielded and taken off again,
     # with no full sync in the middle to cover a migration.
     tests/unit/test_loopback_scenario_seat.c
+    # A pillbox change whose update is lost on the wire: the next pill list
+    # puts the client right, well before the next full sync.
+    tests/unit/test_loopback_pill_list.c
     # A second player joining a lobby full of bots: the join replay's control
     # burst against the control channel's window.
     tests/unit/test_loopback_join_burst.c
@@ -7838,6 +7841,7 @@ set(_unit_test_names
     scenario_entity_add_out_null
     loopback_entity_change
     loopback_scenario_seat_keeps_pills
+    loopback_pill_list_recovers_lost_update
     loopback_join_lobby_burst
     loopback_join_small_lobby
     pill_armour_scale_classic_cap
