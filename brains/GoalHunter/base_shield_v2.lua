@@ -137,9 +137,14 @@ end
 -- build square a zero speed (wall, half wall) walks at 16 (lgm.c:948-949,
 -- the bless square). Straight line in 1/16-square steps from (fx,fy)
 -- (tiles) to the centre of (mx,my).
-local SPD = nil
+-- live_physics moves the three BSV2_MAN_SPEED_* values with the man_speed_*
+-- rules, so a changed value rebuilds the table.
+local SPD, SPD_KEY = nil, nil
 function M.man_speed(tt, dest)
-  if not SPD then
+  local key = (C.BSV2_MAN_SPEED_ROAD or 0) * 65536 + (C.BSV2_MAN_SPEED_FOREST or 0) * 256
+              + (C.BSV2_MAN_SPEED_SLOW or 0)
+  if not SPD or SPD_KEY ~= key then
+    SPD_KEY = key
     SPD = {
       [C.T_ROAD] = C.BSV2_MAN_SPEED_ROAD, [C.T_GRASS] = C.BSV2_MAN_SPEED_ROAD,
       [C.T_REFBASE] = C.BSV2_MAN_SPEED_ROAD, [C.T_BOAT] = C.BSV2_MAN_SPEED_ROAD,
@@ -1281,7 +1286,7 @@ function M.unshielded(state, world, info, S, barm, now, x, I, full)
   if barm then
     local hit = x.shell_damage or 5
     local deficit = math.max(0, full - (info.armour or 0))
-    local gives = (deficit / 5) / (1 - rate * give)
+    local gives = (deficit / M.armour_give(info)) / (1 - rate * give)
     local exp_hits = math.ceil(gives * give * rate)
     if barm < C.BSV2_BASE_GIVE_MIN + hit * exp_hits then
       return string.format("base_armour=%d<%d+%dx%d", barm, C.BSV2_BASE_GIVE_MIN, hit, exp_hits)
@@ -1325,9 +1330,22 @@ function M.refuel_need_gt(state, info, x)
   local st = state.shell_target or x.tank_full_shells or C.TANK_FULL_SHELLS
   local arm = math.max(0, at - (info.armour or 0))
   local sh = math.max(0, st - (info.shells or 0))
-  return math.ceil(C.BSV2_BASE_GIVE_GT + math.ceil(arm / 5) * C.BSV2_BASE_GIVE_GT
-                   + sh * C.BSV2_SHELL_GIVE_GT)
+  return math.ceil(C.BSV2_BASE_GIVE_GT + math.ceil(arm / M.armour_give(info)) * C.BSV2_BASE_GIVE_GT
+                   + math.ceil(sh / M.shells_give(info)) * C.BSV2_SHELL_GIVE_GT)
 end
+
+-- Armour and shells one base give hands over (rules.base_armour_give,
+-- rules.base_shells_give; bases.h BASE_ARMOUR_GIVE 5, BASE_SHELLS_GIVE 1).
+-- A missing rule, or 0, reads as the classic value: a base that gives
+-- nothing never fills the tank, and the model has no finite time for it.
+local function give_rule(info, k, dflt)
+  local r = info and info.rules
+  local v = r and r[k]
+  if type(v) == "number" and v > 0 then return v end
+  return dflt
+end
+function M.armour_give(info) return give_rule(info, "base_armour_give", 5) end
+function M.shells_give(info) return give_rule(info, "base_shells_give", 1) end
 
 -- The start test for one pill at interval I: true when the shield holds
 -- for the whole refuel: I >= M.repair_min_iv (repair in place works), or

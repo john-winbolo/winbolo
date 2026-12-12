@@ -150,8 +150,12 @@ restore()
 package.loaded["kill_lgm"] = nil
 local KL = require("kill_lgm")
 local first = KL.tuning()
-C.LGM_KILL_FIRE_WU = 999
 check("second call returns the cached table", KL.tuning() == first and KL.tuning().fire_wu == 140)
+-- live_physics moves the fire distances with the blast reach: a changed
+-- distance rebuilds the table.
+C.LGM_KILL_FIRE_WU = 999
+check("changed fire distance rebuilds the table", KL.tuning() ~= first and KL.tuning().fire_wu == 999,
+      KL.tuning().fire_wu)
 KL.reset_tuning()     -- what Brain.on_init does after a runtime preset= / cfg=
 check("reset_tuning: the next call reads the constants again",
       KL.tuning() ~= first and KL.tuning().fire_wu == 999, KL.tuning().fire_wu)

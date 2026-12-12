@@ -6661,6 +6661,7 @@ set(_unit_test_names
     brain_push_rules_written_on_change
     bot_host_brain_ping_push
     bot_host_brain_ping_measured
+    brain_push_rules_new_fields_reach_brain
     brain_bounds_tail_bad_steps
     brain_bounds_tail_bad_neutral
     brain_bounds_think_errors

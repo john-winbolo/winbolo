@@ -61,6 +61,13 @@ local CLASSIC = {
   man_speed_river = 0, man_speed_swamp = 4, man_speed_crater = 4,
   man_speed_rubble = 4, man_speed_boat = 16, man_speed_deep_sea = 0,
   man_speed_refuel_base = 16,
+  -- Shell flight, hits and the push (shells.c, tank.h).
+  shell_start_add = 5, pill_fire_length = 8.375, tank_hit_radius = 112,
+  tank_slide_step = 32, tank_bump_decay_shift = 2, tank_nudge_iterations = 5,
+  -- The builder (lgm.h) and the base refuel (bases.h).
+  lgm_cost_repair_building = 1, lgm_arrive_tolerance = 16,
+  base_min_armour = 10, base_armour_give = 5,
+  base_refuel_armour_ticks = 46, base_refuel_shells_ticks = 7.5,
 }
 M.CLASSIC = CLASSIC
 
@@ -78,6 +85,8 @@ local ZERO_OK = {
   speed_river = true, speed_swamp = true, speed_crater = true,
   speed_rubble = true, speed_boat = true, speed_deep_sea = true,
   speed_refuel_base = true,
+  shell_start_add = true, tank_slide_step = true, tank_bump_decay_shift = true,
+  lgm_cost_repair_building = true, base_min_armour = true, base_armour_give = true,
 }
 
 -- Terrain type -> the speed / man-speed rule that governs it.
@@ -473,6 +482,36 @@ local function ratio_f(rule)
   return function(b, x) return scale_f(b, x[rule], CLASSIC[rule]) end
 end
 
+-- shells.c shellLifeTicks: the ticks a pill's shell flies,
+-- 1 + floor(shell_life x pill_fire_length) - shell_start_add. Classic 63.
+local function pill_shell_ticks(x)
+  local t = 1 + floor(x.shell_life * x.pill_fire_length) - x.shell_start_add
+  if t < 0 then t = 0 end
+  return t
+end
+local CLASSIC_PILL_SHELL_TICKS = 63
+
+-- The builder blast's reach (util.lgm_open_blast_reach from the live rules):
+-- the lgm_blast_shape rule's circle or box, stopped at pill_range. Classic
+-- shape 2: 144.
+local CLASSIC_BLAST_REACH = 144
+local function blast_reach(x)
+  local s, r = x.lgm_blast_shape, nil
+  if s == 1 then r = C.LGM_BLAST_MAC_BOX_HALF_WU or 128
+  elseif s == 2 then r = C.LGM_BLAST_MAC_AREA_RADIUS_WU or 144
+  else r = C.LGM_SHELL_KILL_RADIUS_WU or 128 end
+  if x.pill_range < r then r = math.max(x.pill_range, 0) end
+  return r
+end
+-- A distance set against the classic reach keeps its margin to the live
+-- reach: b + (reach - 144), never below 0.
+local function blast_offset(b, x)
+  if type(b) ~= "number" then return b end
+  local r = blast_reach(x)
+  if r == CLASSIC_BLAST_REACH then return b end
+  return math.max(0, b + r - CLASSIC_BLAST_REACH)
+end
+
 local ENTRIES = {
   -- Full stocks (refuel targets, "base useless" tests, vulnerability).
   { "TANK_FULL_ARMOUR", "ARMOUR", direct("tank_full_armour") },
@@ -547,6 +586,19 @@ local ENTRIES = {
   { "PILL_FIRE_RANGE",      "PILL", ratio_f("pill_range") },
   { "ATTACK_PILL_RANGE",    "PILL", ratio_f("pill_range") },
   { "HARDLINE_ENGAGE_RANGE","PILL", ratio_f("pill_range") },
+  -- constants.lua copies PILL_FIRE_RANGE into this at load, so it needs
+  -- its own entry to follow the live range.
+  { "PLACE_FRONT_TARGET_RANGE", "PILL", ratio_f("pill_range") },
+  -- The danger stamp radius in tiles: pill_range / 256 + 1 (9 classic).
+  { "PILL_RANGE_MAP", "PILL",
+    function(b, x)
+      if x.pill_range == 2048 or type(b) ~= "number" then return b end
+      return b + floor(x.pill_range / 256) + 1 - 9
+    end },
+  -- base_shield_v2: the shortest pill interval.
+  { "BSV2_IV_MIN", "PILL", direct("pill_attack_min_ticks") },
+  -- decoy_getaway: wall damage per pill shell.
+  { "DECOY_GETAWAY_PILL_SHELL_DAMAGE", "PILL", direct("pill_shell_damage") },
   -- LIVE_PHYSICS_PILL_RANGE_WU: the sea-cover and shell-source tests use
   -- the engine's pill range in world units (pillbox.h PILLBOX_RANGE).
   { "PILLBOX_RANGE_WU",     "PILL", direct("pill_range"), "LIVE_PHYSICS_PILL_RANGE_WU" },
@@ -576,6 +628,16 @@ local ENTRIES = {
     end },
   { "BASE_MARKUP_STALE",    "BASE", ratio_int("base_regen_ticks") },
   { "BASE_STEAL_OBS_STALE", "BASE", ratio_int("base_regen_ticks") },
+  -- base_shield_v2 refuel model (bases.c basesRefueling): ticks between
+  -- armour gives and shell gives, and the base armour a give needs
+  -- (base_min_armour + base_armour_give, 15 classic).
+  { "BSV2_BASE_GIVE_GT",  "BASE", direct("base_refuel_armour_ticks") },
+  { "BSV2_SHELL_GIVE_GT", "BASE", direct("base_refuel_shells_ticks") },
+  { "BSV2_BASE_GIVE_MIN", "BASE",
+    function(b, x)
+      if x.base_min_armour == 10 and x.base_armour_give == 5 then return b end
+      return x.base_min_armour + x.base_armour_give
+    end },
 
   -- Builder.
   { "LGM_BUILD_TIME",         "LGM", ratio_int("lgm_build_ticks") },
@@ -584,6 +646,19 @@ local ENTRIES = {
   { "ROAD_RIVER_COST",        "LGM", direct("lgm_cost_road") },
   { "ROAD_BUILD_TERRAIN",     "LGM", road_cost_table },
   { "BASE_SHIELD_BUILD_COST", "LGM", direct("lgm_cost_building") },
+  { "BASE_SHIELD_REPAIR_COST", "LGM", direct("lgm_cost_repair_building") },
+  -- base_shield_v2: the builder's time on a wall square, build ticks plus
+  -- the step on and off (35 = 20 + 15 classic).
+  { "BSV2_ONSQUARE_GT", "LGM",
+    function(b, x)
+      if x.lgm_build_ticks == 20 or type(b) ~= "number" then return b end
+      return b + x.lgm_build_ticks - 20
+    end },
+  -- base_shield_v2's walk speeds: road (also grass, base, boat), forest,
+  -- and the slow squares (swamp, crater, rubble).
+  { "BSV2_MAN_SPEED_ROAD",   "LGM", direct("man_speed_road") },
+  { "BSV2_MAN_SPEED_FOREST", "LGM", direct("man_speed_forest") },
+  { "BSV2_MAN_SPEED_SLOW",   "LGM", direct("man_speed_swamp") },
   { "WALL_SHIELD_BUILD_COST", "LGM", direct("lgm_cost_building") },
   { "SEA_BOAT_TREES",         "LGM", direct("lgm_cost_boat") },
   { "SEA_MINE_TREES",         "LGM", direct("lgm_cost_mine") },
@@ -646,6 +721,8 @@ local ENTRIES = {
 
   -- Shell flight and gunsight.
   { "SHELL_SPEED",             "SHELL", ratio_f("shell_speed") },
+  -- The tank hit circle (tank_hit_radius) every shell test reads.
+  { "TANK_HIT_RADIUS_WU",      "SHELL", direct("tank_hit_radius") },
   { "TANK_COMBAT_SHELL_SPEED", "SHELL", ratio_f("shell_speed") },
   { "GUNSIGHT_MAX", "SHELL",
     function(b, x)
@@ -657,7 +734,11 @@ local ENTRIES = {
   -- and the builder shell gate's horizon scale with live / classic life.
   -- Step length already follows SHELL_SPEED above.
   { "SHELL_MAX_STEPS",         "SHELL", ratio_int("shell_life"), "LIVE_PHYSICS_SHELL_LIFE" },
-  { "LGM_SHELL_PREDICT_TICKS", "SHELL", ratio_int("shell_life"), "LIVE_PHYSICS_SHELL_LIFE" },
+  -- The pill shell's whole flight (shellLifeTicks), so it follows
+  -- pill_fire_length and shell_start_add as well as shell_life.
+  { "LGM_SHELL_PREDICT_TICKS", "SHELL",
+    function(b, x) return scale_int(b, pill_shell_ticks(x), CLASSIC_PILL_SHELL_TICKS) end,
+    "LIVE_PHYSICS_SHELL_LIFE" },
 
   -- Wall shots (src/bolo/building.c buildingAddItem): a full wall falls on
   -- hit building_life + 1; a half wall has 1..building_life hits left that
@@ -676,6 +757,12 @@ local ENTRIES = {
       return floor((x.building_life + 1) / 2)
     end },
   { "DECOY_GETAWAY_WALL_LIFE", "WALL", direct("building_life") },
+  -- base_shield_v2's full wall: building_life + 1 hits, as WALL_HP_FULL.
+  { "BSV2_WALL_LIFE", "WALL",
+    function(b, x)
+      if x.building_life == 4 or type(b) ~= "number" then return b end
+      return x.building_life + 1
+    end },
 
   -- The builder blast (src/bolo/internal/lgm.h lgmBlastOpenGroundCatches):
   -- the lgm_blast_shape rule's shape, stopped at pill_range. A value outside
@@ -693,6 +780,12 @@ local ENTRIES = {
       return 0
     end },
   { "LGM_BLAST_PILL_RANGE_WU", "BLAST", direct("pill_range") },
+  -- Distances set against the classic reach of 144: the builder-kill fire
+  -- checks (kill_lgm.tuning) and base_shield_v2's burst clearance.
+  { "LGM_KILL_FIRE_WU",     "BLAST", blast_offset },
+  { "KILL_LGM_FIRE_WU",     "BLAST", blast_offset },
+  { "LGM_ENGINE_KILL_WU",   "BLAST", blast_offset },
+  { "BSV2_BURST_CLEAR_WU",  "BLAST", blast_offset },
 }
 M.ENTRIES = ENTRIES
 
@@ -710,6 +803,7 @@ local pushed_cpf_cost  = {}
 local pushed_wsim_speed = {}
 local pushed_wsim_rules = nil
 local pushed_cpf_man = {}   -- terrain type (-1 = blessed) -> last man speed sent
+local pushed_cpf_arrive = nil   -- last arrival box sent (nil = classic 16)
 
 --- Forget everything (Brain.open, after cpf/wsim.configure()).
 function M.reset()
@@ -720,6 +814,7 @@ function M.reset()
   for k in pairs(pushed_wsim_speed) do pushed_wsim_speed[k] = nil end
   for k in pairs(pushed_cpf_man) do pushed_cpf_man[k] = nil end
   pushed_wsim_rules = nil
+  pushed_cpf_arrive = nil
 end
 
 local GROUP_KEY = {}
@@ -758,10 +853,15 @@ local WSIM_CLASSIC = {
   pill_attack_min_ticks = 6, pill_cooldown_ticks = 32, pill_hit_damage = 1,
   shoot_interval = 8, forest_range = 768,
   shell_speed = CLASSIC.shell_speed,
+  tank_slide_step = CLASSIC.tank_slide_step,
+  tank_bump_decay_shift = CLASSIC.tank_bump_decay_shift,
+  tank_nudge_iterations = CLASSIC.tank_nudge_iterations,
+  tank_hit_radius = CLASSIC.tank_hit_radius,
 }
 local WSIM_KEYS = { "shell_damage", "pill_range", "pill_attack_ticks",
   "pill_attack_min_ticks", "pill_cooldown_ticks", "pill_hit_damage",
-  "shoot_interval", "forest_range", "shell_speed" }
+  "shoot_interval", "forest_range", "shell_speed", "tank_slide_step",
+  "tank_bump_decay_shift", "tank_nudge_iterations", "tank_hit_radius" }
 
 local function push_c(x)
   -- x == nil restores the classic defaults (switch turned off).
@@ -798,6 +898,16 @@ local function push_c(x)
       set_man(-1, bv)
       pushed_cpf_man[-1] = bv
     end
+    -- The arrival box (lgm_arrive_tolerance), with the walk speeds.
+    local set_arrive = rawget(_G, "cpf_set_lgm_arrive")
+    if type(set_arrive) == "function" then
+      local av = walk_x and walk_x.lgm_arrive_tolerance or CLASSIC.lgm_arrive_tolerance
+      local ah = pushed_cpf_arrive or CLASSIC.lgm_arrive_tolerance
+      if av ~= ah then
+        set_arrive(av)
+        pushed_cpf_arrive = av
+      end
+    end
   end
   local ws = package.loaded["cworldsim"]
   if ws and ws.DEFAULTS then
@@ -817,6 +927,11 @@ local function push_c(x)
         shoot_interval = math.max(1, rnd(8 * x.reload / 13)),
         forest_range = x.tree_hide_distance,
         shell_speed = x.shell_speed,
+        -- the knockback and the engine push (brainWorldSimSetPushRules)
+        tank_slide_step = x.tank_slide_step,
+        tank_bump_decay_shift = x.tank_bump_decay_shift,
+        tank_nudge_iterations = x.tank_nudge_iterations,
+        tank_hit_radius = x.tank_hit_radius,
       }
     end
     local have = pushed_wsim_rules or WSIM_CLASSIC

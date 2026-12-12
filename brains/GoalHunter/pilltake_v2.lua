@@ -2041,7 +2041,7 @@ end
 local function rise_check(ctx, rec, ox, oy, exp)
   local inp = ctx.inp
   local chain, n = rec.chain, #rec.chain
-  local ts = PS.wall_ticks(ox, oy, rec.plan, ctx.lgm_ticks) or {}
+  local ts = PS.wall_ticks(ox, oy, rec.plan, ctx.lgm_ticks, inp.lgm_build_ticks) or {}
   local wt = {}
   for i, q in ipairs(rec.plan) do wt[q.my * 256 + q.mx] = ts[i] end
   local entries, keep = {}, {}
@@ -2083,7 +2083,7 @@ local function start_check(ctx, rec)
   if not plan or #plan == 0 then return end
   local ox = rec.omx or floor(rec.px / 256)
   local oy = rec.omy or floor(rec.py / 256)
-  local exp = PS.exposure_ticks(ox, oy, plan, ctx.lgm_ticks)
+  local exp = PS.exposure_ticks(ox, oy, plan, ctx.lgm_ticks, ctx.inp.lgm_build_ticks)
   -- E4-4: the builder cannot get to a wall: no start
   if not exp then
     rec.start_now, rec.exposure, rec.start_why = false, -1, "unreachable"
@@ -2123,7 +2123,7 @@ local function start_check(ctx, rec)
     shells, rec.start_chain = rise_check(ctx, rec, ox, oy, exp)
   end
   rec.exposure, rec.shells_through, rec.start_pills = exp, shells, pills
-  rec.start_now = PS.can_start(inp.armour, shells, inp.finish_min_armour)
+  rec.start_now = PS.can_start(inp.armour, shells, inp.finish_min_armour, inp.shell_armour)
   if not rec.start_now then rec.start_why = "armour" end
 end
 M._start_check = start_check
@@ -2475,7 +2475,7 @@ local function new_ctx(inp, A)
       return v or nil
     end
   end
-  ctx.tshell = shell_range(inp.env, SH.TANK_FIRE_LEN)
+  ctx.tshell = shell_range(inp.env, inp.env.tank_fire_len or SH.TANK_FIRE_LEN)
   ctx.pshell = shell_range(inp.env, inp.env.pill_fire_len or SH.PILL_FIRE_LEN)
   local cws = {}
   ctx.cw = function(X)

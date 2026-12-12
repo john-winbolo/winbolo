@@ -630,7 +630,8 @@ do
   check("build 30: WSIM_DWELL_BUILD_TICKS 30", C.WSIM_DWELL_BUILD_TICKS == 30, C.WSIM_DWELL_BUILD_TICKS)
   check("build 30: LGM_BUILD_TIME 30", C.LGM_BUILD_TIME == 30, C.LGM_BUILD_TIME)
   check("shell_life 16: SHELL_MAX_STEPS 128", C.SHELL_MAX_STEPS == 128, C.SHELL_MAX_STEPS)
-  check("shell_life 16: LGM_SHELL_PREDICT_TICKS 126", C.LGM_SHELL_PREDICT_TICKS == 126, C.LGM_SHELL_PREDICT_TICKS)
+  -- the pill shell's whole flight: 1 + floor(16 x 8.375) - 5 = 130 (63 classic)
+  check("shell_life 16: LGM_SHELL_PREDICT_TICKS 130", C.LGM_SHELL_PREDICT_TICKS == 130, C.LGM_SHELL_PREDICT_TICKS)
   check("pill_range 3072: PILLBOX_RANGE_WU 3072", C.PILLBOX_RANGE_WU == 3072, C.PILLBOX_RANGE_WU)
   check("man push: grass 12", #man_push(C.T_GRASS) == 1 and man_push(C.T_GRASS)[1] == 12, #calls.cpf_man)
   check("man push: refbase tile 24", #man_push(C.T_REFBASE) == 1 and man_push(C.T_REFBASE)[1] == 24, #calls.cpf_man)
@@ -734,6 +735,54 @@ do
   for _, k in ipairs(keys) do
     check("classic again: " .. k .. " is the original table", rawequal(C[k], before[k]), k)
   end
+end
+
+-- ---------------------------------------------------------------------------
+print("13. rules newly sent to the brain: hit circle, builder arrival, base refuel,")
+print("    wall life, blast reach, pill range map")
+do
+  local arrive = {}
+  _G.cpf_set_lgm_arrive = function(v) arrive[#arrive + 1] = v end
+  local C, LP = fresh()
+  local before = snapshot(C, LP)
+  -- Classic: nothing moves and the arrival box is not pushed.
+  LP.apply({ rules = classic_rules(), mods = classic_mods() })
+  unchanged("classic", C, LP, before)
+  check("classic: no arrival box push", #arrive == 0, #arrive)
+  local r = classic_rules()
+  r.tank_hit_radius = 96
+  r.lgm_arrive_tolerance = 24
+  r.building_life = 6
+  r.base_refuel_armour_ticks = 30
+  r.base_min_armour = 8
+  r.base_armour_give = 4
+  r.lgm_blast_shape = 0          -- the 128 circle
+  r.pill_range = 3072
+  r.lgm_build_ticks = 30
+  r.man_speed_forest = 6
+  r.pill_attack_min_ticks = 4
+  LP.apply({ rules = r, mods = classic_mods() })
+  check("TANK_HIT_RADIUS_WU 96", C.TANK_HIT_RADIUS_WU == 96, C.TANK_HIT_RADIUS_WU)
+  check("BSV2_WALL_LIFE 6 + 1 = 7", C.BSV2_WALL_LIFE == 7, C.BSV2_WALL_LIFE)
+  check("BSV2_BASE_GIVE_GT 30", C.BSV2_BASE_GIVE_GT == 30, C.BSV2_BASE_GIVE_GT)
+  check("BSV2_BASE_GIVE_MIN 8 + 4 = 12", C.BSV2_BASE_GIVE_MIN == 12, C.BSV2_BASE_GIVE_MIN)
+  check("BSV2_ONSQUARE_GT 35 + 10 = 45", C.BSV2_ONSQUARE_GT == 45, C.BSV2_ONSQUARE_GT)
+  check("BSV2_MAN_SPEED_FOREST 6", C.BSV2_MAN_SPEED_FOREST == 6, C.BSV2_MAN_SPEED_FOREST)
+  check("BSV2_IV_MIN 4", C.BSV2_IV_MIN == 4, C.BSV2_IV_MIN)
+  check("PILL_RANGE_MAP 3072 / 256 + 1 = 13", C.PILL_RANGE_MAP == 13, C.PILL_RANGE_MAP)
+  check("blast 128: LGM_KILL_FIRE_WU 140 - 16 = 124", C.LGM_KILL_FIRE_WU == 124, C.LGM_KILL_FIRE_WU)
+  check("blast 128: BSV2_BURST_CLEAR_WU 144 - 16 = 128", C.BSV2_BURST_CLEAR_WU == 128,
+        C.BSV2_BURST_CLEAR_WU)
+  local wr = calls.wsim_rules[#calls.wsim_rules] or {}
+  check("wsim rules carry tank_hit_radius 96", wr.tank_hit_radius == 96, wr.tank_hit_radius)
+  check("arrival box 24 pushed once", #arrive == 1 and arrive[1] == 24, arrive[1])
+  LP.apply({ rules = r, mods = classic_mods() })
+  check("same rules: no second arrival push", #arrive == 1, #arrive)
+  -- Back to classic: every constant comes back and the box goes back to 16.
+  LP.apply({ rules = classic_rules(), mods = classic_mods() })
+  unchanged("classic again", C, LP, before)
+  check("classic again: arrival box 16 pushed", arrive[#arrive] == 16, arrive[#arrive])
+  _G.cpf_set_lgm_arrive = nil
 end
 
 print(string.format("\n%d passed, %d failed", pass, fail))

@@ -941,6 +941,9 @@ function M.live_shell(env, r)
   env.shell_start_add = (type(a) == "number" and a >= 0) and a or nil
   env.tank_hit_r = pos(r.tank_hit_radius)
   env.pill_fire_len = pos(r.pill_fire_length)
+  -- our own shot flies the longest gunsight, gunsight_max / 2 squares
+  local g = pos(r.gunsight_max)
+  env.tank_fire_len = g and g / 2 or nil
   return env
 end
 
@@ -1005,7 +1008,7 @@ function M.knob_inp(C, inp)
   inp.travel_band_ticks = C.PT2_TRAVEL_BAND_TICKS or 0
   inp.travel_band      = inp.travel_band_ticks / inp.ticks_per_score
   inp.search_top       = 24               -- proposal, awaiting Andrew's value
-  inp.pill_range       = SH.PILL_RANGE
+  inp.pill_range       = C.PILLBOX_RANGE_WU or SH.PILL_RANGE   -- live pill_range
   inp.range_margin     = C.PT2_RANGE_MARGIN_WU or 128
   inp.blocker_min_dist = 1.0              -- attack_shield.BLOCKER_MIN_DIST
   inp.orth_only        = C.BLOCKER_ORTHOGONAL_ONLY and true or false

@@ -54,10 +54,38 @@ local floor, ceil, sqrt, max = math.floor, math.ceil, math.sqrt, math.max
 
 local M = {}
 
-M.LGM_BUILD_TIME     = 20   -- src/bolo/internal/lgm.h LGM_BUILD_TIME
+-- The classic rules, used when a caller has no live value (an older exe
+-- that does not send the rule):
+M.LGM_BUILD_TIME     = 20   -- rules.lgm_build_ticks (lgm.h LGM_BUILD_TIME)
 M.LGM_TICKS_PER_SQ   = 16   -- 256 wu / MAP_MANSPEED_TGRASS 16 wu per tick
 M.SHELL_ARMOUR       = 5    -- armour one pill shell takes off the tank
-M.HEAT_MAX_HITS      = 4    -- 100 -> 50 -> 25 -> 12 -> 6 (attack.lua)
+                            -- (live_physics context hit_taken)
+M.HEAT_MAX_HITS      = 4    -- 100 -> 50 -> 25 -> 12 -> 6 (M.heat_max_hits)
+
+-- The builder's build ticks from info.rules (lgm_build_ticks), else the
+-- classic M.LGM_BUILD_TIME. 0 reads as not sent, as live_physics reads it.
+function M.build_ticks(rules)
+  local v = rules and rules.lgm_build_ticks
+  if type(v) == "number" and v > 0 then return v end
+  return M.LGM_BUILD_TIME
+end
+
+-- Hits from a pill's full reload to its minimum: each hit divides the
+-- reload by the divisor, floored at the minimum (pillbox.c; M.engine_reload).
+-- Classic 100 / 6 / 2: 100 -> 50 -> 25 -> 12 -> 6, 4 hits.
+function M.heat_max_hits(attack_ticks, min_ticks, divisor)
+  local r = attack_ticks or 100
+  local lo = min_ticks or 6
+  local div = divisor or 2
+  if div < 2 then return M.HEAT_MAX_HITS end
+  local n = 0
+  while r > lo and n < 64 do
+    r = floor(r / div)
+    if r < lo then r = lo end
+    n = n + 1
+  end
+  return n
+end
 
 -- The knob (constants.lua PT2_START_ANGER_RISE); a caller may pass its own.
 function M.rise_on(rise)
@@ -74,19 +102,21 @@ end
 --             hits is one more hit; the 1e-6 keeps 2 x bump at 2). At 3
 --             or more hits the proxy is at its top (3 x 0.3333 = 1), so
 --             the pill may have had more: the minimum reload, HEAT_MAX_HITS.
-function M.anger_hits(anger, bump, rise)
+-- max_hits: the live ladder length (M.heat_max_hits), else HEAT_MAX_HITS.
+function M.anger_hits(anger, bump, rise, max_hits)
   bump = bump or 0.3333
+  max_hits = max_hits or M.HEAT_MAX_HITS
   if bump <= 0 then return 0, false end
   local a = anger or 0
   local hits
   if M.rise_on(rise) then
     hits = ceil(a / bump - 1e-6)
     if hits < 0 then hits = 0 end
-    if hits >= 3 then return M.HEAT_MAX_HITS, true end
+    if hits >= 3 then return max_hits, true end
     return hits, false
   end
   hits = floor(a / bump + 0.5)
-  if hits < 0 then hits = 0 elseif hits > M.HEAT_MAX_HITS then hits = M.HEAT_MAX_HITS end
+  if hits < 0 then hits = 0 elseif hits > max_hits then hits = max_hits end
   return hits, false
 end
 
@@ -144,7 +174,8 @@ end
 
 function M.pill_interval(anger, bump, attack_ticks, min_ticks, divisor, rise)
   local on = M.rise_on(rise)
-  local hits, at_min = M.anger_hits(anger, bump, on)
+  local hits, at_min = M.anger_hits(anger, bump, on,
+    M.heat_max_hits(attack_ticks, min_ticks, divisor))
   local r = attack_ticks or 100
   local lo = min_ticks or 6
   if at_min then
@@ -363,8 +394,10 @@ function M.flight_ticks(px, py, mx, my, shell_speed)
   return ceil(sqrt(dx * dx + dy * dy) / (shell_speed or 32))
 end
 
-function M.can_start(armour, shells, min_armour)
-  return (armour or 0) - shells * M.SHELL_ARMOUR >= (min_armour or 5)
+-- shell_armour: armour one pill shell takes off us (live_physics context
+-- hit_taken), else the classic M.SHELL_ARMOUR.
+function M.can_start(armour, shells, min_armour, shell_armour)
+  return (armour or 0) - shells * (shell_armour or M.SHELL_ARMOUR) >= (min_armour or 5)
 end
 
 return M

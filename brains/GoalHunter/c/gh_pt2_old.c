@@ -354,6 +354,7 @@ typedef struct {
     int    forest_transparent;
     /* the shell numbers (env.shell_speed ...; the classic ones when not given) */
     double sh_speed, sh_add, sh_life, sh_hit_r, pill_len;
+    double tank_len;   /* env.tank_fire_len (gunsight_max / 2), else PT2_TANK_FIRE_LEN */
     int    cg_on;      /* the ray table is used this evaluate */
     /* PT2_TANKSHOT_BLOCKERS: env.ts_boats, env.ts_tanks (x, y pairs) */
     int    ts_boats, ts_nt;
@@ -926,7 +927,7 @@ static int ts_tank_near(const Ev *e, double ox, double oy, double ax, double ay)
     double d = sqrt(dx * dx + dy * dy);
     if (!(d > 0)) return 1;
     double ux = dx / d, uy = dy / d;
-    double len = (e->sh_add + life_ticks(e, PT2_TANK_FIRE_LEN)) * e->sh_speed + 2;
+    double len = (e->sh_add + life_ticks(e, e->tank_len)) * e->sh_speed + 2;
     double m = e->sh_hit_r + 8 + e->sh_add;
     for (int i = 0; i < e->ts_nt; i++) {
         double px = e->ts_t[2 * i] - ox, py = e->ts_t[2 * i + 1] - oy;
@@ -949,7 +950,7 @@ static int tank_shot_walk(Ev *e, double ox, double oy, double ax, double ay, dou
     calc_distance_both(angle, e->sh_speed, &xa, &ya, &xs, &ys);
     Walk w;
     walk_init(&w, ox + e->sh_add * xa, oy + e->sh_add * ya, xs, ys);
-    double n = life_ticks(e, PT2_TANK_FIRE_LEN);
+    double n = life_ticks(e, e->tank_len);
     int nl = 0;
     double last_sq = -1;
     double omx = rsh8(ox), omy = rsh8(oy);
@@ -1250,7 +1251,7 @@ static int cg_build_tshot(const Ev *e, double ox, double oy, double ax, double a
     Walk w;
     walk_init(&w, ox + e->sh_add * xa, oy + e->sh_add * ya, xs, ys);
     if (!w.fast) return 0;
-    double n = life_ticks(e, PT2_TANK_FIRE_LEN);
+    double n = life_ticks(e, e->tank_len);
     if (n > 255) return 0;
     double last_sq = -1;
     int tgt = 0;
@@ -2422,6 +2423,7 @@ static int l_evaluate(lua_State *L) {
     e->sh_life = getnum(L, S_ENV, "shell_life", PT2_SHELL_LIFE, NULL);
     e->sh_hit_r = getnum(L, S_ENV, "tank_hit_r", PT2_TANK_HIT_R, NULL);
     e->pill_len = getnum(L, S_ENV, "pill_fire_len", PT2_PILL_FIRE_LEN, NULL);
+    e->tank_len = getnum(L, S_ENV, "tank_fire_len", PT2_TANK_FIRE_LEN, NULL);
     e->cg_on = cg_ready(e);
     e->ts_boats = getbool(L, S_ENV, "ts_boats");
     e->ts_nt = 0;
@@ -2757,12 +2759,13 @@ int naPt2OldTestWalk(int kind, const double sh[5], double sx, double sy, double 
     Ev ev;
     memset(&ev, 0, sizeof(ev));
     ev.sh_speed = sh[0]; ev.sh_add = sh[1]; ev.sh_life = sh[2]; ev.sh_hit_r = sh[3]; ev.pill_len = sh[4];
+    ev.tank_len = PT2_TANK_FIRE_LEN;
     double a = kind == 0 ? calc_angle(sx, sy, tx, ty) : tank_angle(sx, sy, tx, ty);
     double xa, ya, xs, ys;
     calc_distance_both(a, ev.sh_speed, &xa, &ya, &xs, &ys);
     Walk w;
     walk_init(&w, sx + ev.sh_add * xa, sy + ev.sh_add * ya, xs, ys);
-    double n = life_ticks(&ev, kind == 0 ? ev.pill_len : PT2_TANK_FIRE_LEN);
+    double n = life_ticks(&ev, kind == 0 ? ev.pill_len : ev.tank_len);
     double r = ev.sh_hit_r, r2 = r * r;
     double last_sq = -1;
     int k = 0;

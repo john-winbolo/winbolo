@@ -136,7 +136,8 @@ enum { K_NONE, K_WALL, K_HALF, K_BOAT, K_FOREST, K_ALLY, K_HOST };
 #define SLICE_PER_SURVIVOR 52
 #define S6_TRIES 32
 
-/* pt2_start.lua */
+/* pt2_start.lua (the build ticks and the armour a pill shell takes come
+ * from inp.lgm_build_ticks / inp.shell_armour, these when not given) */
 #define LGM_BUILD_TIME   20
 #define LGM_TICKS_PER_SQ 16
 #define SHELL_ARMOUR     5
@@ -1116,6 +1117,7 @@ struct St {
     double min_lane_brad;          /* BLOCKER_MIN_LANE_BRAD: aim_wide, 0 = off */
     int    has_pat, has_pamt, has_pad, has_pct, has_trl;
     double pill_attack_ticks, pill_attack_min_ticks, pill_angry_divisor, pill_cooldown_ticks, tank_reload;
+    double lgm_build_ticks, shell_armour;
     int    has_env_speed; double env_speed;
     int    aim9; int naims;
     int    wall_memo; double wall_memo_max; int wkey;
@@ -1126,6 +1128,7 @@ struct St {
     double e_wall_shots, e_half_wall_shots, e_boat_shots;
     int    forest_transparent;
     double sh_speed, sh_add, sh_life, sh_hit_r, pill_len;
+    double tank_len;   /* env.tank_fire_len (gunsight_max / 2), else PT2_TANK_FIRE_LEN */
     int    ts_boats, ts_nt;
     double ts_t[2 * PT2_TS_MAX_TANKS];
     /* the tanks one tank shot walk tests: the ones in its path box
@@ -2389,7 +2392,7 @@ static void wc_report(void) {
 
 /* idea 3: the evaluate's life and the kept origin square against fresh ones. */
 static void wc_life_origin_check(Ev *e, double n, double ox, double oy, double omx, double omy) {
-    double f[3] = { life_ticks(e, PT2_TANK_FIRE_LEN), rsh8(ox), rsh8(oy) }, k[3] = { n, omx, omy };
+    double f[3] = { life_ticks(e, e->tank_len), rsh8(ox), rsh8(oy) }, k[3] = { n, omx, omy };
     s_wc.lo_cmp++;
     if (memcmp(f, k, sizeof(f)) != 0) {
         s_wc.lo_bad++;
@@ -4631,22 +4634,35 @@ static WSOut *search_walls_all__p(Ev *e, Rec *rec, const Aims *aims) {
 static WSOut *search_walls_all(Ev *e, Rec *rec, const Aims *aims) { PB(P_search_walls_all); WSOut * r_ = search_walls_all__p(e, rec, aims); PE(); return r_; }
 
 /* ── Start check (pt2_start.lua) ────────────────────────────────────── */
-#define PS_SHELL_ARMOUR  5
-#define PS_HEAT_MAX_HITS 4
+
+/* PS.heat_max_hits: hits from the full reload to the minimum (each hit
+ * divides it, floored at the minimum). Classic 100 / 6 / 2: 4. */
+static double ps_heat_max_hits(double r, double lo, double div) {
+    double n = 0;
+    if (div < 2) return HEAT_MAX_HITS;
+    while (r > lo && n < 64) {
+        r = floor(r / div);
+        if (r < lo) r = lo;
+        n++;
+    }
+    return n;
+}
 
 static double ps_pill_interval__p(Ev *e, double anger) {
     int on = e->rise;
     double bump = e->anger_bump;
     double hits = 0; int at_min = 0;
+    double max_hits = ps_heat_max_hits(e->pill_attack_ticks, e->pill_attack_min_ticks,
+                                       e->pill_angry_divisor);
     if (!(bump <= 0)) {
         double a = anger;
         if (on) {
             hits = ceil(a / bump - 1e-6);
             if (hits < 0) hits = 0;
-            if (hits >= 3) { hits = PS_HEAT_MAX_HITS; at_min = 1; }
+            if (hits >= 3) { hits = max_hits; at_min = 1; }
         } else {
             hits = floor(a / bump + 0.5);
-            if (hits < 0) hits = 0; else if (hits > PS_HEAT_MAX_HITS) hits = PS_HEAT_MAX_HITS;
+            if (hits < 0) hits = 0; else if (hits > max_hits) hits = max_hits;
         }
     }
     double r = e->pill_attack_ticks, lo = e->pill_attack_min_ticks;
@@ -4755,7 +4771,7 @@ static double *wall_ticks__p(Ev *e, double ox, double oy, const Plan *walls) {
             double back, go;
             if (!trip_ticks(e, p->mx, p->my, tx, ty, 1, p->mx, p->my, &back)) return NULL;
             if (!trip_ticks(e, tx, ty, w->mx, w->my, 0, 0, 0, &go)) return NULL;
-            t = t + LGM_BUILD_TIME + back + go;
+            t = t + e->lgm_build_ticks + back + go;
         }
         out[i] = t;
     }
@@ -4916,7 +4932,7 @@ static void start_check__p(Ev *e, Rec *rec) {
     if (npl > 0 && e->rise) shells = rise_check(e, rec, ox, oy, exp);
     rec->exposure = exp; rec->shells_through = shells;
     rec->sp = pills; rec->n_sp = npl; rec->has_sp = 1;
-    rec->start_now = e->armour - shells * PS_SHELL_ARMOUR >= e->finish_min_armour;
+    rec->start_now = e->armour - shells * e->shell_armour >= e->finish_min_armour;
     if (!rec->start_now) rec->start_why = 2;
 }
 static void start_check(Ev *e, Rec *rec) { PB(P_start_check); start_check__p(e, rec); PE(); }
@@ -6211,6 +6227,8 @@ static void ev_read_inp__p(Ev *e) {
     e->pill_angry_divisor = getnum(L, S_INP, "pill_angry_divisor", 2, &e->has_pad);
     e->pill_cooldown_ticks = getnum(L, S_INP, "pill_cooldown_ticks", 32, &e->has_pct);
     e->tank_reload = getnum(L, S_INP, "tank_reload", 13, &e->has_trl);
+    e->lgm_build_ticks = getnum(L, S_INP, "lgm_build_ticks", LGM_BUILD_TIME, NULL);
+    e->shell_armour = getnum(L, S_INP, "shell_armour", SHELL_ARMOUR, NULL);
     e->env_speed = getnum(L, S_ENV, "shell_speed", 32, &e->has_env_speed);
     e->rise = (int)rise_on(L, S_INP);
     {
@@ -6235,9 +6253,10 @@ static void ev_read_inp__p(Ev *e) {
     e->sh_life = getnum(L, S_ENV, "shell_life", PT2_SHELL_LIFE, NULL);
     e->sh_hit_r = getnum(L, S_ENV, "tank_hit_r", PT2_TANK_HIT_R, NULL);
     e->pill_len = getnum(L, S_ENV, "pill_fire_len", PT2_PILL_FIRE_LEN, NULL);
+    e->tank_len = getnum(L, S_ENV, "tank_fire_len", PT2_TANK_FIRE_LEN, NULL);
     /* shell_range(env, len) for the tank and the pill */
     {
-        double lt = life_ticks(e, PT2_TANK_FIRE_LEN), lp = life_ticks(e, e->pill_len);
+        double lt = life_ticks(e, e->tank_len), lp = life_ticks(e, e->pill_len);
         e->ts_life = lt;
         e->tsm_ok = 0;
         e->ts_s1 = (e->sh_add + 1) * e->sh_speed; e->ts_slast = (e->sh_add + lt) * e->sh_speed;

@@ -626,6 +626,7 @@ int run_brain_push_rules_written_on_change(void);
 /* info.ping_ms from ClientSim::brainPingMs (test_bot_host_brain_ping.c). */
 int run_bot_host_brain_ping_push(void);
 int run_bot_host_brain_ping_measured(void);
+int run_brain_push_rules_new_fields_reach_brain(void);
 int run_brain_bounds_tail_bad_steps(void);
 int run_brain_bounds_tail_bad_neutral(void);
 int run_brain_bounds_think_errors(void);

@@ -677,7 +677,22 @@ typedef struct {
   I(pill_aim_mac) \
   I(lgm_return_tolerance) \
   I(lgm_boat_return_offset) \
-  I(man_dead_pill_terrain_speed)
+  I(man_dead_pill_terrain_speed) \
+  I(lgm_arrive_tolerance) \
+  I(lgm_cost_repair_building) \
+  I(base_min_armour) \
+  I(base_min_shells) \
+  I(base_min_mines) \
+  I(base_armour_give) \
+  I(base_shells_give) \
+  I(base_mines_give) \
+  I(base_refuel_armour_ticks) \
+  F(base_refuel_shells_ticks) \
+  F(base_refuel_mines_ticks) \
+  I(mine_damage_range) \
+  I(gunsight_min) \
+  I(pill_base_defend_range) \
+  I(tank_collision_distance)
 
 /* rules_last is compared with memcmp, which is only safe while BrainRules
  * has no padding bytes. The sum of the listed field sizes must equal the
@@ -3151,6 +3166,15 @@ static int l_cpf_set_man_speed(lua_State *L) {
   return 0;
 }
 
+/* cpf_set_lgm_arrive(tolerance) -- the man's arrival box half-size in world
+ * units (the lgm_arrive_tolerance rule) for the LGM walk sim. The pathfinder
+ * starts on the classic LGM_MAX_GOAL 16. */
+static int l_cpf_set_lgm_arrive(lua_State *L) {
+  CPF_GET(L);
+  brainPathfinderSetLgmArrive(pf, (int)luaL_checkinteger(L, 1));
+  return 0;
+}
+
 /* Mark every { mx, my } pair in the table at stack index `idx` with `mark`,
  * one of the brainPathfinderSetLgm* setters. Anything but a table is no
  * tiles. */
@@ -3414,6 +3438,7 @@ void brainCoreRegisterPathfinder(lua_State *L, BrainPathfinder **pfPtr) {
     { "cpf_lgm_man_speed",         l_cpf_lgm_man_speed },
     { "cpf_set_lgm_blocked",       l_cpf_set_lgm_blocked },
     { "cpf_set_man_speed",         l_cpf_set_man_speed },
+    { "cpf_set_lgm_arrive",        l_cpf_set_lgm_arrive },
     { "cpf_estimate_tank_travel_ticks", l_cpf_estimate_tank_travel_ticks },
     { "cpf_dijkstra_shells_at",    l_cpf_dijkstra_shells_at },
     { "cpf_astar_shells_at",       l_cpf_astar_shells_at },
@@ -3483,10 +3508,24 @@ static int l_wsim_set_terrain_speed(lua_State *L) {
 
 /* wsim_set_rules{ shell_damage=, pill_range=, pill_attack_ticks=,
  *   pill_attack_min_ticks=, pill_cooldown_ticks=, pill_hit_damage=,
- *   shoot_interval=, forest_range=, shell_speed= } -- push live rule numbers into the
- * forward model. A missing field (or 0) keeps the current value. */
+ *   shoot_interval=, forest_range=, shell_speed=, tank_slide_step=,
+ *   tank_bump_decay_shift=, tank_nudge_iterations=, tank_hit_radius= } --
+ * push live rule numbers into the forward model. A missing field (or 0)
+ * keeps the current value; tank_slide_step and tank_bump_decay_shift take
+ * 0 as a value and only a missing field keeps them. */
 static int brc_opt_field_int(lua_State *L, int idx, const char *key) {
   int v = 0;
+  lua_getfield(L, idx, key);
+  if (lua_isnumber(L, -1)) v = (int)lua_tointeger(L, -1);
+  lua_pop(L, 1);
+  return v;
+}
+
+/* The same with `missing` for an absent field, for a rule where 0 is a
+ * value. */
+static int brc_opt_field_int_or(lua_State *L, int idx, const char *key,
+                                int missing) {
+  int v = missing;
   lua_getfield(L, idx, key);
   if (lua_isnumber(L, -1)) v = (int)lua_tointeger(L, -1);
   lua_pop(L, 1);
@@ -3506,6 +3545,11 @@ static int l_wsim_set_rules(lua_State *L) {
                         brc_opt_field_int(L, 1, "shoot_interval"),
                         brc_opt_field_int(L, 1, "forest_range"));
   brainWorldSimSetShellSpeed(ws, brc_opt_field_int(L, 1, "shell_speed"));
+  brainWorldSimSetPushRules(ws,
+                            brc_opt_field_int_or(L, 1, "tank_slide_step", -1),
+                            brc_opt_field_int_or(L, 1, "tank_bump_decay_shift", -1),
+                            brc_opt_field_int(L, 1, "tank_nudge_iterations"),
+                            brc_opt_field_int(L, 1, "tank_hit_radius"));
   return 0;
 }
 

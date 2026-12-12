@@ -35,9 +35,9 @@ M.SHELL_SPEED      = 32
 M.SHELL_START_ADD  = 5
 M.SHELL_LIFE       = 8
 M.PILL_FIRE_LEN    = 8.5
-M.TANK_FIRE_LEN    = 7      -- GUNSIGHT_MAX 14 / 2
+M.TANK_FIRE_LEN    = 7      -- GUNSIGHT_MAX 14 / 2 (env.tank_fire_len: the live gunsight_max / 2)
 M.TANK_HIT_RADIUS  = 112
-M.PILL_RANGE       = 2048
+M.PILL_RANGE       = 2048   -- classic; callers read the live C.PILLBOX_RANGE_WU first
 
 -- Round a double to the nearest IEEE single (round half to even), as a C
 -- (float) cast does. LuaJIT numbers are doubles.
@@ -284,7 +284,7 @@ function M.tank_shot_angle(env, ox, oy, angle, tmx, tmy, extra, lane)
   local x = ox + add * xa
   local y = oy + add * ya
   local xc, yc = 0, 0
-  local n = M.life_ticks(M.TANK_FIRE_LEN, env)
+  local n = M.life_ticks(env.tank_fire_len or M.TANK_FIRE_LEN, env)
   local nl, last_sq = 0, -1
   local omx, omy = bit.rshift(ox, 8), bit.rshift(oy, 8)
   local ok, why = false, "short"

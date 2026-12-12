@@ -178,6 +178,10 @@ struct BrainPathfinder {
    * brainPathfinderSetManSpeed. Nobody pushing = the classic walk. */
   uint8_t  man_speed[16];
   uint8_t  man_speed_blessed;
+  /* The man arrives when he is within this many world units of his
+   * destination on both axes (the lgm_arrive_tolerance rule, classic
+   * LGM_MAX_GOAL 16). brainPathfinderSetLgmArrive sets it. */
+  uint8_t  lgm_arrive;
 
   /* Per-terrain-type tables (indexed 0..15) */
   float terrain_cost_table[16];      /* land mode costs */
@@ -891,6 +895,10 @@ void brainPathfinderSetLgmRoad(BrainPathfinder *pf, BYTE mx, BYTE my);
  * `type` is -1, for every LGM walk sim above. Speed is clamped to 0..255.
  * Out-of-range types are ignored. */
 void brainPathfinderSetManSpeed(BrainPathfinder *pf, int type, int speed);
+
+/* The man's arrival box half-size (the lgm_arrive_tolerance rule) for every
+ * LGM walk sim above. A value outside 1..255 is ignored. */
+void brainPathfinderSetLgmArrive(BrainPathfinder *pf, int tolerance);
 
 /* Tank travel-time estimation (straight-line, tick-by-tick simulation) */
 int brainPathfinderEstimateTankTravelTicks(BrainPathfinder *pf,

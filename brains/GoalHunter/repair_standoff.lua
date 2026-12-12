@@ -75,7 +75,9 @@ local sqrt, floor, huge = math.sqrt, math.floor, math.huge
 -- Fixed work limits (not tunables; they bound the CPU of one pick).
 M.REFRESH_TICKS   = 100   -- pick again at least this often (2 s)
 M.MAX_FULL_CHECKS = 40    -- walk sims + route checks per pick
-M.BODY_OFFSETS_WU = { 0, -112, 112, -56, 56 }   -- across the shell line
+M.BODY_OFFSETS_WU = { 0, -112, 112, -56, 56 }   -- across the shell line, at the
+                                                -- classic tank_hit_radius 112;
+                                                -- scaled by the live radius
 M.NEAR_LINE_TILES = 0.5   -- a cover square this close to the centre line
                           -- may stop a body line (112 wu = 0.44 tile)
 M.ROUTE_MAX_STEPS = 2048
@@ -307,7 +309,10 @@ function M.covered(ctx, t, mx, my)
   local owx, owy = U.m2w(t.mx), U.m2w(t.my)
   local cwx, cwy = U.m2w(mx), U.m2w(my)
   local used = {}
+  -- C.TANK_HIT_RADIUS_WU is live_physics's tank_hit_radius (1.0 classic).
+  local hk = (C.TANK_HIT_RADIUS_WU or 112) / 112
   for _, off in ipairs(M.BODY_OFFSETS_WU) do
+    off = off * hk
     local twx = floor(cwx + nx * off + 0.5)
     local twy = floor(cwy + ny * off + 0.5)
     local tiles = M.deps.shot(owx, owy, twx, twy)
