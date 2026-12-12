@@ -72,7 +72,7 @@ do
   end
   -- The two sites that pass their own job.
   check("base_shield_sustain passes its job",
-        src:find('refuse%("base_shield_sustain", w%.mx, w%.my,%s*\n%s*s%.kind == "clear" and "farm" or "wall"%)') ~= nil)
+        src:find('refuse%("base_shield_sustain", w%.mx, w%.my,%s*\n%s*s%.kind == "clear" and "farm" or %(s%.kind == "road" and "road" or "wall"%)%)') ~= nil)
   check("wall-shield slot passes its job",
         src:find('refuse%(b%.mode, wx, wy, can_pbox and "pill" or "wall"%)') ~= nil)
 end
