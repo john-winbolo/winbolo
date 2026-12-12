@@ -120,6 +120,8 @@ static size_t      s_bytes    = 0;
 static int         s_shutdown = 0;
 static int         s_writing  = 0;   /* writer holds a batch that is not on
                                         disk yet */
+static int         s_close_req = 0;  /* naOptLogCloseFiles wants every cached
+                                        handle closed */
 static gh_thread_t s_thread;
 static int         s_running  = 0;
 static char        s_main_path[2048] = "";
@@ -221,8 +223,9 @@ static void *writer_thread_fn(void *arg) {
     for (;;) {
         QEntry *batch, *e;
         int stop;
+        int closeNow;
         gh_mutex_lock(&s_mutex);
-        while (!s_head && !s_shutdown)
+        while (!s_head && !s_shutdown && !s_close_req)
             gh_cond_wait(&s_cond, &s_mutex);
         batch     = s_head;
         s_head    = s_tail = NULL;
@@ -249,7 +252,17 @@ static void *writer_thread_fn(void *arg) {
 
         files_flush();
 
+        /* A close request is served after the batch, so what was queued
+         * before it lands in the old files first. s_writing stays set until
+         * the handles are gone, which is what naOptLogCloseFiles waits on.
+         * The next append reopens its file (in "a" mode) as usual. */
         gh_mutex_lock(&s_mutex);
+        closeNow = s_close_req;
+        gh_mutex_unlock(&s_mutex);
+        if (closeNow) files_close();
+
+        gh_mutex_lock(&s_mutex);
+        if (closeNow) s_close_req = 0;
         s_writing = 0;
         gh_cond_broadcast(&s_drained);   /* wake naOptLogFlushSync */
         gh_mutex_unlock(&s_mutex);
@@ -275,6 +288,17 @@ void naOptLogFlushSync(void) {
     if (!s_running) return;
     gh_mutex_lock(&s_mutex);
     while (s_head || s_writing) {
+        gh_cond_signal(&s_cond);
+        gh_cond_wait(&s_drained, &s_mutex);
+    }
+    gh_mutex_unlock(&s_mutex);
+}
+
+void naOptLogCloseFiles(void) {
+    if (!s_running) return;
+    gh_mutex_lock(&s_mutex);
+    s_close_req = 1;
+    while (s_head || s_writing || s_close_req) {
         gh_cond_signal(&s_cond);
         gh_cond_wait(&s_drained, &s_mutex);
     }

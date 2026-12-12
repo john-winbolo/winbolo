@@ -1389,6 +1389,15 @@ static void (*s_log_flush_hook)(void) = NULL;
 
 void brainCoreSetLogFlushHook(void (*fn)(void)) { s_log_flush_hook = fn; }
 
+/* Set the same way; see brainCoreSetLogCloseHook. */
+static void (*s_log_close_hook)(void) = NULL;
+
+void brainCoreSetLogCloseHook(void (*fn)(void)) { s_log_close_hook = fn; }
+
+void brainCoreCloseLogFiles(void) {
+  if (s_log_close_hook) s_log_close_hook();
+}
+
 /* The end of the stderr crash line: what happened to the crash file. A host
  * not in brain debug mode writes no file at all, so the line must not name
  * one. A debug host whose fopen failed names the path it could not write.

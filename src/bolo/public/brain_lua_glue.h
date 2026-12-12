@@ -99,6 +99,10 @@ void brainCoreRegisterVizDetail(struct lua_State *L);
  * and not only on internal/braincore.h — that header is T2 and a frontend
  * never sees it. Full contract documented there. */
 void brainCoreSetLogFlushHook(void (*fn)(void));
+/* Close hook: the brain C library's naOptLogCloseFiles, so a -brain-debug
+ * host can rename a finished recording dir. Contract on internal/braincore.h. */
+void brainCoreSetLogCloseHook(void (*fn)(void));
+void brainCoreCloseLogFiles(void);
 /* Whether the host runs this brain in debug mode, which alone lets a crash
  * write files. The host says so here, out of the brain's reach, because the
  * brain can write its BRAIN_DEBUG_MODE and DEBUG_SESSION_DIR globals. */

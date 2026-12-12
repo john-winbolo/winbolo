@@ -40,6 +40,8 @@
 #include "mdns_advertise.h"
 #include "bot_manager.h"
 #include "brain_record.h"
+#include "brain_record_slice.h" /* the player jsonl slice at close */
+#include "brain_lua_glue.h"   /* brainCoreCloseLogFiles — before a block rename */
 #include "../winbolonet/winbolonet_core.h"
 #include "../common/mp_diag_log.h"
 #include "../common/wb_log.h"
@@ -897,22 +899,295 @@ static void serverLifecycleRotateRound(ServerSim *sim) {
 }
 
 /* ── Brain-debug recording session lifecycle (-braindebug) ─────────────────
- * Recording is split into fixed wall-clock BLOCKS so a long run produces a
- * sequence of bounded files instead of one giant .btr. Each block is its own
- * debug_sessions/<baseTS>_<N>/ dir: <baseTS> is the GAME's start time and <N>
- * is the 1-based 3-minute block, so block N began at baseTS + (N-1)*3 min
- * (just add 3 min per suffix to read the wall-clock of each). A new game
- * resets the base timestamp and block counter. */
-#define BRAINDBG_BLOCK_MS         (3u * 60u * 1000u)             /* 3-minute blocks */
+ * Recording is split into BLOCKS so a long run produces a sequence of bounded
+ * files instead of one giant .btr. A block ends after s_braindbgBlockTicks
+ * engine ticks of game time (-bd-block-ticks, default 10,500 = 1:45) or 3
+ * minutes of wall clock, whichever comes first: the tick limit gives every
+ * block the same stretch of game, and the wall-clock cap keeps a slow game
+ * from growing one huge block. Each block opens with a fresh .btr (header,
+ * legend, full map keyframe), its own brainrec_map.bin, perf log and print2
+ * logs, so it loads in BrainTest on its own the way a brainrec_split part
+ * does.
+ *
+ * Names: while the game runs, block N is debug_sessions/<baseTS>_<N>[_<label>]
+ * (<baseTS> is the GAME's start time) — BrainTest reads that shape and walks
+ * from block to block, so a crashed run's blocks load as they are. When the
+ * game's recording closes, the blocks are renamed into one series
+ * <baseTS>_1[_<label>]_part<K>of<N>. The rename waits until the brains have
+ * let go of the files (see s_braindbgPending). A new game resets the base
+ * timestamp and block counter. */
+#define BRAINDBG_BLOCK_MS         (3u * 60u * 1000u)             /* wall-clock cap per block */
 #define BRAINDBG_DISK_FLOOR_BYTES (30ULL * 1024 * 1024 * 1024)  /* stop recording below 30 GB free */
 #define BRAINDBG_DISK_CHECK_MS    5000u                         /* throttle the free-space syscall */
+#define BRAINDBG_ROOT             "debug_sessions"
+#define BRAINDBG_MAX_PENDING      16                            /* finished games awaiting rename */
 
 static bool   s_braindbgSessionOpen     = false;  /* a block is currently open */
 static int    s_braindbgBlockNum        = 0;      /* 1-based block index */
 static char   s_braindbgBaseTS[32]      = "";     /* game-start timestamp, shared by all blocks */
 static char   s_braindbgLabel[24]       = "";     /* optional session-name suffix (e.g. "autotest") */
 static Uint64 s_braindbgBlockStartMs    = 0;      /* SDL_GetTicks when this block opened */
+static uint32_t s_braindbgBlockStartTick = 0;     /* engine tick when this block opened */
+static uint32_t s_braindbgBlockTicks    = SERVER_BRAINDBG_BLOCK_TICKS_DEFAULT;
 static Uint64 s_braindbgLastDiskCheckMs = 0;
+
+/* Finished games whose blocks still carry their live names. The rename
+ * cannot run the moment a game's recording closes: every brain still has
+ * the last block as DEBUG_SESSION_DIR and holds its print2 / jsonl files
+ * open there, and Windows refuses to rename a dir with an open file in it
+ * (renaming it under a brain that is still writing would also send that
+ * brain's next write into a dir that no longer exists). So a closed game
+ * waits here, and is renamed once the next game's block 1 has taken the
+ * brains over, or at shutdown once the bots are gone. */
+typedef struct {
+  char ts[32];
+  char label[24];
+  int  blocks;
+} BraindbgSeries;
+static BraindbgSeries s_braindbgPending[BRAINDBG_MAX_PENDING];
+static int            s_braindbgPendingCount = 0;
+
+void serverLifecycleSetBraindbgBlockTicks(uint32_t ticks) {
+  s_braindbgBlockTicks = ticks;
+}
+
+uint32_t serverLifecycleGetBraindbgBlockTicks(void) {
+  return s_braindbgBlockTicks;
+}
+
+bool serverLifecycleBraindbgBlockDue(uint32_t ticksInBlock, uint32_t blockTicks,
+                                     uint64_t msInBlock) {
+  if (blockTicks > 0 && ticksInBlock >= blockTicks) {
+    return true;
+  }
+  return msInBlock >= BRAINDBG_BLOCK_MS;
+}
+
+void serverLifecycleBraindbgBlockName(char *out, size_t outSz, const char *root,
+                                      const char *ts, int block, const char *label,
+                                      int partK, int partN) {
+  /* The label goes AFTER the block number so the leading "<ts>" stays intact
+   * for BrainTest's name parser (braintest_loadbrowser_rename.c), and the
+   * part suffix ends the name, where that parser looks for it. A closed
+   * series is always block 1: the parser needs a block number, and one
+   * number for the whole game keeps it one family. */
+  const bool hasLabel = (label != NULL && label[0] != '\0');
+  if (partN > 0) {
+    if (hasLabel) {
+      snprintf(out, outSz, "%s/%s_1_%s_part%dof%d", root, ts, label, partK, partN);
+    } else {
+      snprintf(out, outSz, "%s/%s_1_part%dof%d", root, ts, partK, partN);
+    }
+  } else if (hasLabel) {
+    snprintf(out, outSz, "%s/%s_%d_%s", root, ts, block, label);
+  } else {
+    snprintf(out, outSz, "%s/%s_%d", root, ts, block);
+  }
+}
+
+static bool braindbgDirExists(const char *path) {
+  SDL_PathInfo info;
+  return SDL_GetPathInfo(path, &info) && info.type == SDL_PATHTYPE_DIRECTORY;
+}
+
+bool serverLifecycleBraindbgRenameSeries(const char *root, const char *ts,
+                                         const char *label, int blocks) {
+  bool all = true;
+  for (int k = 1; k <= blocks; k++) {
+    char from[FILENAME_MAX];
+    char to[FILENAME_MAX];
+    serverLifecycleBraindbgBlockName(from, sizeof(from), root, ts, k, label, 0, 0);
+    serverLifecycleBraindbgBlockName(to, sizeof(to), root, ts, k, label, k, blocks);
+    if (!braindbgDirExists(from)) {
+      /* Renamed by an earlier try, or never made (a failed create). */
+      continue;
+    }
+    if (braindbgDirExists(to)) {
+      fprintf(stderr, "brain_record: can't rename %s: %s already exists\n", from, to);
+      all = false;
+      continue;
+    }
+    if (!SDL_RenamePath(from, to)) {
+      all = false;
+      continue;
+    }
+  }
+  return all;
+}
+
+/* First "===TICK n===" in a print2 log and how many times its tick counter
+ * went backwards (a brain recreated mid-block). *first is -1 when the log has
+ * no tick at all. */
+static bool braindbgScanPrint2(const char *path, unsigned char *buf, long long *first,
+                               long long *last, int *restarts) {
+  *first = -1;
+  *last = -1;
+  *restarts = 0;
+  FILE *f = fopen(path, "rb");
+  if (!f) {
+    return false;
+  }
+  BrSliceLineScan sc;
+  brSliceLineInit(&sc, f, buf);
+  char *chunk;
+  size_t len, avail;
+  bool ls;
+  while (brSliceLineNext(&sc, &chunk, &len, &ls, &avail)) {
+    long long t = ls ? brSliceLineTick(BRSLICE_TICK_PRINT2, chunk, avail) : -1;
+    if (t < 0) {
+      continue;
+    }
+    if (*first < 0) {
+      *first = t;
+    } else if (t < *last) {
+      (*restarts)++;
+    }
+    *last = t;
+  }
+  fclose(f);
+  return true;
+}
+
+bool serverLifecycleBraindbgSliceJsonl(const char *root, const char *ts, const char *label,
+                                       int parts) {
+  /* Big: one path per part for brSliceTextFile. Only the host's tick
+   * thread and the shutdown path call this, never both at once. */
+  static char dsts[BRSLICE_MAX_PARTS][BRSLICE_PATH_MAX];
+  char dir1[FILENAME_MAX];
+  bool ok = true;
+
+  if (parts < 2) {
+    return true;  /* one part already holds the whole file */
+  }
+  if (parts > BRSLICE_MAX_PARTS) {
+    fprintf(stderr, "brain_record: %d parts is over %d; player jsonl stays whole in part 1\n",
+            parts, BRSLICE_MAX_PARTS);
+    return false;
+  }
+  serverLifecycleBraindbgBlockName(dir1, sizeof(dir1), root, ts, 1, label, 1, parts);
+  int n = 0;
+  char **names = SDL_GlobDirectory(dir1, "player*.jsonl", 0, &n);
+  if (!names) {
+    return true;  /* no jsonl (-bd-nojsonl) */
+  }
+  unsigned char *buf = (unsigned char *)malloc(BRSLICE_TEXT_BYTES);
+  if (!buf) {
+    SDL_free(names);
+    return false;
+  }
+  for (int i = 0; i < n; i++) {
+    int bot = atoi(names[i] + 6);  /* "player<N>.jsonl" */
+    BrSliceBotCuts cuts;
+    memset(&cuts, 0, sizeof(cuts));
+
+    /* Each part's own print2 log starts on the brain tick the block opened
+     * at (print2.reset_log runs as a block opens): that is the cut. A brain
+     * that restarts its tick counter moves the cut to a later run. */
+    int run = 0;
+    long long prevLast = -1;
+    for (int k = 1; k <= parts; k++) {
+      char dir[FILENAME_MAX], p2[FILENAME_MAX + 32];
+      long long first, last;
+      int restarts;
+      serverLifecycleBraindbgBlockName(dir, sizeof(dir), root, ts, k, label, k, parts);
+      SDL_snprintf(dsts[k - 1], sizeof(dsts[k - 1]), "%s/%s", dir, names[i]);
+      SDL_snprintf(p2, sizeof(p2), "%s/print2_bot%d.log", dir, bot);
+      braindbgScanPrint2(p2, buf, &first, &last, &restarts);
+      if (first >= 0 && prevLast >= 0 && first < prevLast) {
+        run++;  /* the brain restarted right at the block edge */
+      }
+      cuts.cut[k - 1].run = run;
+      cuts.cut[k - 1].tick = first;  /* -1 = no ticks: filled below */
+      if (first >= 0) {
+        run += restarts;
+        prevLast = last;
+      }
+    }
+    /* A part with no print2 ticks takes nothing: it shares the next cut. */
+    long long next = 0x7fffffffffffffffLL;
+    for (int k = parts - 1; k >= 1; k--) {
+      if (cuts.cut[k].tick < 0) {
+        cuts.cut[k].tick = next;
+        cuts.cut[k].run = (k + 1 < parts) ? cuts.cut[k + 1].run : cuts.cut[k].run;
+      } else {
+        next = cuts.cut[k].tick;
+      }
+    }
+
+    char whole[BRSLICE_PATH_MAX + 16];
+    SDL_snprintf(whole, sizeof(whole), "%s.whole", dsts[0]);
+    if (!SDL_RenamePath(dsts[0], whole)) {
+      ok = false;
+      continue;
+    }
+    BrSliceReport rep;
+    if (brSliceTextFile(whole, BRSLICE_TICK_JSONL, parts, NULL, &cuts, dsts, buf, &rep)) {
+      SDL_RemovePath(whole);
+    } else {
+      /* Put the whole file back; partial slices are dropped. */
+      for (int k = 0; k < parts; k++) {
+        SDL_RemovePath(dsts[k]);
+      }
+      SDL_RenamePath(whole, dsts[0]);
+      fprintf(stderr, "brain_record: could not slice %s/%s; it stays whole in part 1\n",
+              dir1, names[i]);
+      ok = false;
+    }
+  }
+  free(buf);
+  SDL_free(names);
+  return ok;
+}
+
+/* Try every waiting game once; keep the ones that still fail. */
+static void braindbgTryPending(bool lastTry) {
+  int keep = 0;
+  if (s_braindbgPendingCount == 0) {
+    return;
+  }
+  /* The brain log writer keeps its files open for good; shut them so the
+   * dirs can move. It reopens the current block's files on its next write. */
+  brainCoreCloseLogFiles();
+  for (int i = 0; i < s_braindbgPendingCount; i++) {
+    const BraindbgSeries *s = &s_braindbgPending[i];
+    if (serverLifecycleBraindbgRenameSeries(BRAINDBG_ROOT, s->ts, s->label, s->blocks)) {
+      serverLifecycleBraindbgSliceJsonl(BRAINDBG_ROOT, s->ts, s->label, s->blocks);
+      char first[FILENAME_MAX];
+      serverLifecycleBraindbgBlockName(first, sizeof(first), BRAINDBG_ROOT, s->ts, 1,
+                                       s->label, 1, s->blocks);
+      fprintf(stderr, "brain_record: game %s closed as %d part(s): %s ...\n",
+              s->ts, s->blocks, first);
+    } else {
+      if (lastTry) {
+        fprintf(stderr, "brain_record: could not rename every block of game %s; "
+                        "the rest keep their <ts>_<N> names (BrainTest loads both)\n",
+                s->ts);
+      }
+      s_braindbgPending[keep++] = *s;
+    }
+  }
+  s_braindbgPendingCount = lastTry ? 0 : keep;
+}
+
+/* Queue the game that is recording now for its rename. */
+static void braindbgQueueCurrentSeries(void) {
+  if (s_braindbgBlockNum < 1 || s_braindbgBaseTS[0] == '\0') {
+    return;
+  }
+  if (s_braindbgPendingCount == BRAINDBG_MAX_PENDING) {
+    /* Make room: the oldest game has had every chance its brains gave it. */
+    braindbgTryPending(false);
+    if (s_braindbgPendingCount == BRAINDBG_MAX_PENDING) {
+      memmove(&s_braindbgPending[0], &s_braindbgPending[1],
+              sizeof(s_braindbgPending[0]) * (BRAINDBG_MAX_PENDING - 1));
+      s_braindbgPendingCount--;
+    }
+  }
+  BraindbgSeries *s = &s_braindbgPending[s_braindbgPendingCount++];
+  memcpy(s->ts, s_braindbgBaseTS, sizeof(s->ts));
+  memcpy(s->label, s_braindbgLabel, sizeof(s->label));
+  s->blocks = s_braindbgBlockNum;
+}
 
 /* Free bytes on the volume holding debug_sessions/ (falls back to cwd). Returns
  * a huge value when it can't be determined, so an unknowable disk never aborts. */
@@ -932,23 +1207,17 @@ static unsigned long long serverLifecycleFreeDiskBytes(void) {
   return ~0ULL;  /* unknown — treat as plenty */
 }
 
-/* Open one recording block: debug_sessions/<baseTS>_<N>/. Finalizes any prior
- * block, creates the new dir, points the recorder at it, and (re)publishes
- * DEBUG_SESSION_DIR + resets print2 on every bot so their logs land in the new
- * block. Stamps the block start time. */
+/* Open one recording block: debug_sessions/<baseTS>_<N>[_<label>]/. Finalizes
+ * any prior block, creates the new dir, points the recorder at it, and
+ * (re)publishes DEBUG_SESSION_DIR + resets print2 on every bot so their logs
+ * land in the new block. Stamps the block's start time and engine tick. */
 static void serverLifecycleOpenBraindbgBlock(ServerSim *sim) {
   brainRecordEndGame();   /* close the prior block's .btr + reset recorder state */
 
   char dir[FILENAME_MAX];
-  /* Optional label is appended AFTER the block number so the leading
-   * "<baseTS>" stays intact for BrainTest's btParseDirTime() (duration) while
-   * still tagging the dir — e.g. debug_sessions/20260704_153000_1_autotest/. */
-  if (s_braindbgLabel[0]) {
-    snprintf(dir, sizeof(dir), "debug_sessions/%s_%d_%s",
-             s_braindbgBaseTS, s_braindbgBlockNum, s_braindbgLabel);
-  } else {
-    snprintf(dir, sizeof(dir), "debug_sessions/%s_%d", s_braindbgBaseTS, s_braindbgBlockNum);
-  }
+  /* e.g. debug_sessions/20260704_153000_1_autotest/ — see the name helper. */
+  serverLifecycleBraindbgBlockName(dir, sizeof(dir), BRAINDBG_ROOT, s_braindbgBaseTS,
+                                   s_braindbgBlockNum, s_braindbgLabel, 0, 0);
   if (!SDL_CreateDirectory(dir)) {
     fprintf(stderr, "brain_record: couldn't create %s (%s); recording off\n",
             dir, SDL_GetError());
@@ -965,7 +1234,13 @@ static void serverLifecycleOpenBraindbgBlock(ServerSim *sim) {
         "local ok,p=pcall(require,'print2'); if ok and p.reset_log then p.reset_log() end");
   }
   s_braindbgBlockStartMs = SDL_GetTicks();
-  fprintf(stderr, "brain_record: recording block -> %s\n", dir);
+  s_braindbgBlockStartTick = serverSimGetTick(sim);
+  fprintf(stderr, "brain_record: recording block -> %s (engine tick %u)\n",
+          dir, (unsigned)s_braindbgBlockStartTick);
+
+  /* Every bot now writes here, so an earlier game's blocks are free to take
+   * their part names. */
+  braindbgTryPending(false);
 }
 
 /* Start a new game's recording at block 1: stamp the base timestamp (the game's
@@ -1019,7 +1294,18 @@ static void lifecycleCloseBraindbgBlock(void) {
     brainRecordEndGame();
     brainRecordSetSessionDir(NULL);
     s_braindbgSessionOpen = false;
+    /* The game's blocks take their part names once the brains let go of
+     * the last one: at the next game's block 1, or at shutdown. */
+    braindbgQueueCurrentSeries();
   }
+}
+
+void serverLifecycleBraindbgFinishPending(void) {
+  /* A server stopped mid-game (console quit, Ctrl-C) never ran the
+   * game-over hook, so its game is still open: close it here. Its .btr is
+   * already shut (brainRecordShutdown); this only queues the rename. */
+  lifecycleCloseBraindbgBlock();
+  braindbgTryPending(true);
 }
 
 /* Game ended → close this game's recording block (the map-rotate restart
@@ -1217,9 +1503,13 @@ void serverInstanceTick(ServerSim *sim) {
           }
         }
       }
-      /* 3-minute block roll: finalize the current block and open the next,
-       * seamlessly (no game interruption). */
-      if (s_braindbgSessionOpen && (nowMs - s_braindbgBlockStartMs) >= BRAINDBG_BLOCK_MS) {
+      /* Block roll: finalize the current block and open the next, seamlessly
+       * (no game interruption), after s_braindbgBlockTicks engine ticks or
+       * the 3-minute wall-clock cap, whichever comes first. */
+      if (s_braindbgSessionOpen &&
+          serverLifecycleBraindbgBlockDue(serverSimGetTick(sim) - s_braindbgBlockStartTick,
+                                          s_braindbgBlockTicks,
+                                          nowMs - s_braindbgBlockStartMs)) {
         s_braindbgBlockNum++;
         serverLifecycleOpenBraindbgBlock(sim);
       }

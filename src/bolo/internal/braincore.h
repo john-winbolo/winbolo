@@ -305,6 +305,26 @@ int brc_traceback_msgh(lua_State *L);
 void brainCoreSetLogFlushHook(void (*fn)(void));
 
 /*********************************************************
+ *NAME:          brainCoreSetLogCloseHook / brainCoreCloseLogFiles
+ *PURPOSE:
+ *  The brain C bindings' log writer keeps its output files
+ *  open for the life of the process. A -brain-debug host
+ *  that renames a finished recording dir needs them shut
+ *  first (Windows will not rename a dir holding an open
+ *  file), so the frontend installs the writer's
+ *  close-everything entry point here, the same way as the
+ *  flush hook above, and the host calls
+ *  brainCoreCloseLogFiles. A no-op when none is installed.
+ *
+ *ARGUMENTS:
+ *  fn - close function, or NULL to clear. Must be safe to
+ *       call from any thread; the writer reopens a file on
+ *       its next append.
+ *********************************************************/
+void brainCoreSetLogCloseHook(void (*fn)(void));
+void brainCoreCloseLogFiles(void);
+
+/*********************************************************
  *NAME:          brainCoreSetHostDebugMode
  *PURPOSE:
  *  Says whether the host runs this brain in debug mode,

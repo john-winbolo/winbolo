@@ -3417,6 +3417,7 @@ endif()
 add_executable(brainrec_split
     src/tools/brainrec_split.c
     src/bolo/brain_record_walk.c
+    src/bolo/brain_record_slice.c
     src/bolo/brain_value_pack.c
     src/bolo/pool_render_host.c)
 bolo_apply_include_rules(brainrec_split runtime_only)
@@ -4643,6 +4644,10 @@ set(WINBOLO_UNITTESTS_SOURCES
     # throwaway dir tree under the working directory.
     tests/unit/test_loadbrowser_rename.c
     src/braintest/braintest_loadbrowser_rename.c
+    # -brain-debug recording blocks: the roll rule, the live / closed names
+    # (read back through the Load Session parser above), the rename and the
+    # player jsonl slice at close.
+    tests/unit/test_braindbg_blocks.c
     # Relay 0x01 metadata-frame parser (platform-neutral; the consume site
     # is emscripten-only but the parse compiles everywhere).
     tests/unit/test_proxy_meta_parse.c
@@ -6292,6 +6297,10 @@ set(_unit_test_names
     session_name_natural_sort
     session_ticks_recorder_note
     session_ticks_real_dirs
+    braindbg_block_due
+    braindbg_block_names
+    braindbg_block_rename
+    braindbg_block_slice_jsonl
     braintest_tank_status_dead
     braintest_tank_render_dead
     countdown_abort_publishes_phase

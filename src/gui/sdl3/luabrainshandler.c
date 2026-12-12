@@ -707,6 +707,9 @@ bool luaBrainInstanceCreate(LuaBrainInstance *inst, const char *path,
    * brain crash report is written after the queued print2 output, not before
    * it. Idempotent — every brain instance installs the same function. */
   brainCoreSetLogFlushHook(naOptLogFlushSync);
+  /* ... and the close entry point, so a -brain-debug server can rename a
+   * finished recording dir (server_lifecycle.c). */
+  brainCoreSetLogCloseHook(naOptLogCloseFiles);
   naAttackRegister(L);
   /* gh_pt2_old — pill take v2 evaluator in C (pilltake_v2_old.lua M.evaluate_lua). */
   naPt2OldRegister(L);
