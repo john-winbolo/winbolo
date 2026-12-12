@@ -956,7 +956,7 @@ WSimResult brainWorldSimRun(BrainWorldSim *sim, int max_ticks) {
             if (sim->turn_cap_base > 0.0f) {
               float err = fabsf(diff);
               if (err > sim->turn_cap_start) {
-                float f = (err - sim->turn_cap_start) / 70.0f;
+                float f = (err - sim->turn_cap_start) / WSIM_TURN_CAP_RAMP;
                 float cap;
                 if (f > 1.0f) f = 1.0f;
                 cap = sim->turn_cap_base * (1.0f - f);
@@ -1915,7 +1915,7 @@ static void wsim_dodge_plan_keys(const WSimDCtx *c, const WSimDTank *t,
     *turn = diff < 0.0f ? -1 : (diff > 0.0f ? 1 : 0);
     *want = w;
     if (in->turn_cap_base > 0.0f && fabsf(diff) > in->turn_cap_start) {
-      float f = (fabsf(diff) - in->turn_cap_start) / 70.0f;
+      float f = (fabsf(diff) - in->turn_cap_start) / WSIM_TURN_CAP_RAMP;
       float cap;
       if (f > 1.0f) f = 1.0f;
       cap = in->turn_cap_base * (1.0f - f);

@@ -608,6 +608,14 @@ end
 --   rushes can pass a higher value.
 -- min_speed: floor for braking (default 4).  ws_retreat passes lower.
 -- =========================================================================
+-- The turn speed cap's shape (steering.lua's turn cap, and the c-sim
+-- copies of it: cworldsim.set_real_turn, danger.lua bod_fill). Past START
+-- bradians of heading error the top speed falls from the base cap to FLOOR
+-- (speed units of info.speed) over RAMP more bradians. RAMP is the same
+-- number as WSIM_TURN_CAP_RAMP in src/bolo/internal/brain_worldsim.h.
+M.TURN_CAP_START = 10
+M.TURN_CAP_RAMP  = 70
+M.TURN_CAP_FLOOR = 6
 -- nav_turn_cap(nav_cap, turn_cap) — the speed a corner is taken at.
 -- nav_cap is a top-speed cap (C.NAV_TOP_SPEED / C.NAV_CRUISE_SPEED) and
 -- turn_cap its turn-radius twin (C.NAV_TURN_*). Normally the lower of the

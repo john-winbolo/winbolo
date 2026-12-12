@@ -3827,7 +3827,7 @@ local function bod_fill(state, world, info, now, last)
   st.horizon = last
   -- steering.lua's turn speed cap (as cworldsim.set_real_turn sends it).
   st.cap_base = U.nav_turn_cap(C.NAV_CRUISE_SPEED, C.NAV_TURN_CRUISE_SPEED) / 4
-  st.cap_start, st.cap_floor = 10, 6 / 4
+  st.cap_start, st.cap_floor = U.TURN_CAP_START, U.TURN_CAP_FLOOR / 4
   local path = bod_plan_path(world, info)
   local sp = bod_clear(st.path)
   if path then for i = 1, #path do sp[i] = path[i] end end

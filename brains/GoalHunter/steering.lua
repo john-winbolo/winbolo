@@ -6403,7 +6403,7 @@ local function steer_core(state, world, info, goal)
     local turn_base_cap = 0
     local turn_factor   = 1.0
     local turn_capped   = 256    -- after ramp, before distance ease
-    local ramp_start    = plow_through and 20 or 10
+    local ramp_start    = plow_through and 20 or U.TURN_CAP_START
     -- Hard distance gate: while target is >= 4 tiles out we keep the
     -- turn-cap OFF entirely (turn_max_speed stays 256 = full speed) for
     -- every goal type, plow or not. Inside 4 tiles the heading-error
@@ -6434,7 +6434,7 @@ local function steer_core(state, world, info, goal)
                         and U.nav_turn_cap(C.NAV_TOP_SPEED, C.NAV_TURN_TOP_SPEED)
                         or U.nav_turn_cap(C.NAV_CRUISE_SPEED, C.NAV_TURN_CRUISE_SPEED)
       end
-      turn_factor    = 1.0 - math.min((abs_corr - ramp_start) / 70.0, 1.0)
+      turn_factor    = 1.0 - math.min((abs_corr - ramp_start) / U.TURN_CAP_RAMP, 1.0)
       -- The floor keeps a hard-turning tank creeping forward rather than
       -- pivoting on the spot. On the 20260905_231835 bot3 drowning the nav
       -- target was a ~172 deg u-turn, turn_factor rounded to 0, and this
@@ -6442,7 +6442,7 @@ local function steer_core(state, world, info, goal)
       -- With C.TURN_CAP_UTURN_PIVOT the floor drops to 0 while the u-turn
       -- latch is committed THIS tick, so a committed u-turn pivots in place
       -- and only rolls again once the heading error is out of the ramp.
-      local turn_floor = 6
+      local turn_floor = U.TURN_CAP_FLOOR
       local uturn_pivot = C.TURN_CAP_UTURN_PIVOT
                           and state._uturn and state._uturn.t == state.tick
       if uturn_pivot then turn_floor = 0 end

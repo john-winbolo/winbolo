@@ -247,8 +247,9 @@ struct BrainWorldSim {
   /* The turn speed cap (brainWorldSimSetTurnCap; 0 = off, the default and
    * what a clear restores). With real_turn on: past turn_cap_start
    * bradians of heading error the top speed is turn_cap_base times
-   * 1 - (error - start) / 70, at least turn_cap_floor; above the cap
-   * plus one the tank brakes. Mirrors steering.lua's turn cap. */
+   * 1 - (error - start) / WSIM_TURN_CAP_RAMP, at least turn_cap_floor;
+   * above the cap plus one the tank brakes. Mirrors steering.lua's turn
+   * cap. */
   float         turn_cap_base;         /* WU/tick */
   float         turn_cap_start;        /* bradians */
   float         turn_cap_floor;        /* WU/tick */
@@ -373,6 +374,12 @@ void brainWorldSimSetExitStart(BrainWorldSim *sim, int exit_start);
  * classic rule. A clear turns it off. */
 /* rates: 16 turn rates by terrain type, NULL = the classic rates; pct:
  * the tank's turn modifier (100 = none). */
+/* The turn speed cap's ramp: past the start, the cap falls from the base
+ * to the floor over this many bradians of heading error. The same number
+ * as util.lua U.TURN_CAP_RAMP (steering.lua's turn cap); the start and the
+ * floor come from Lua (U.TURN_CAP_START, U.TURN_CAP_FLOOR). */
+#define WSIM_TURN_CAP_RAMP 70.0f
+
 void brainWorldSimSetTurnCap(BrainWorldSim *sim, float base, float start,
                              float floor_spd);
 void brainWorldSimSetRealTurn(BrainWorldSim *sim, int on, const float *rates,
