@@ -9644,6 +9644,14 @@ M.BUILDER_SEND_STEER_SECONDS = 5
 -- predicted 0.87 squares from him killed him), so a near miss steers or
 -- refuses. 0 = the kill radius only.
 M.BUILDER_SEND_STEER_MARGIN_WU = 128
+-- BUILDER_SEND_KILL_FROM_RULES (2026-12-12, Andrew: "Go ahead and use what
+-- you think"): true = the builder-send shot prediction (danger.lua, the send
+-- check and the builder-out dodge) takes its kill radius from the live
+-- blast reach (U.lgm_open_blast_reach: the lgm_blast_shape rule, 144 under
+-- classic rules), so the steer zone is 144 + BUILDER_SEND_STEER_MARGIN_WU
+-- = 272. false = the old fixed LGM_SHELL_KILL_RADIUS_WU 128 (zone 256).
+-- KEEL / MAST: false.
+M.BUILDER_SEND_KILL_FROM_RULES = true
 -- The steer margin on our tank too (Lead 2026-12-11, panic-drop arena,
 -- brain t=10621): the prediction ends an enemy shell on our tank only
 -- inside the tank hit radius of the c-sim track. The real tank drove 11
@@ -12434,6 +12442,8 @@ M.PRESETS = {
     BSV2_EXPOSED_REBUILD_FIT = false,
     -- 2026-12-11: the base shield park point may be a spot the tank's body cannot reach (old rule).
     BSV2_PARK_BODY_FIT = false,
+    -- 2026-12-12: the builder-send kill radius is the fixed 128 (old rule).
+    BUILDER_SEND_KILL_FROM_RULES = false,
     -- 2026-12-10: no refuel block on a pad after a no_forest shield give-up.
     BASE_SHIELD_NOFOREST_REJECT_TICKS = 0,
     -- 2026-12-06: the world sim pill cooldown doubles the interval (old rule).
@@ -13339,6 +13349,7 @@ M.PRESETS.mast = {
   UTIL_RESERVE_TEAM_VIEW            = false,  -- 2.2.1 counted team utility per bot, alone
   ALLY_CLAIM_TIE_ETA                = false,  -- 2.2.1: a claim tie in the cost band went to the lower player number
   BUILDER_FIREFIGHT_SPOT            = false,  -- 2.2.1: a refused emergency drop waited for its one spot
+  BUILDER_SEND_KILL_FROM_RULES      = false,  -- 2026-12-12: 2.2.1 had no send steer; the old fixed 128 kill radius
 }
 
 -- ── SIDE SETTINGS (2026-09-29, Andrew; Virus) ─────────────────────────

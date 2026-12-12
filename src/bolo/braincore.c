@@ -3509,7 +3509,8 @@ static int l_wsim_set_terrain_speed(lua_State *L) {
 /* wsim_set_rules{ shell_damage=, pill_range=, pill_attack_ticks=,
  *   pill_attack_min_ticks=, pill_cooldown_ticks=, pill_hit_damage=,
  *   shoot_interval=, forest_range=, shell_speed=, tank_slide_step=,
- *   tank_bump_decay_shift=, tank_nudge_iterations=, tank_hit_radius= } --
+ *   tank_bump_decay_shift=, tank_nudge_iterations=, tank_hit_radius=,
+ *   lgm_arrive_tolerance= } --
  * push live rule numbers into the forward model. A missing field (or 0)
  * keeps the current value; tank_slide_step and tank_bump_decay_shift take
  * 0 as a value and only a missing field keeps them. */
@@ -3550,6 +3551,7 @@ static int l_wsim_set_rules(lua_State *L) {
                             brc_opt_field_int_or(L, 1, "tank_bump_decay_shift", -1),
                             brc_opt_field_int(L, 1, "tank_nudge_iterations"),
                             brc_opt_field_int(L, 1, "tank_hit_radius"));
+  brainWorldSimSetLgmArrive(ws, brc_opt_field_int(L, 1, "lgm_arrive_tolerance"));
   return 0;
 }
 

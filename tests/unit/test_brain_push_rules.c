@@ -14,6 +14,10 @@
  *
  *   brain_push_rules_new_fields_reach_brain:
  *     changed rules copied by brainDataRulesFromSim reach info.rules.
+ *
+ *   brain_wsim_lgm_arrive_leeway:
+ *     the c-sim builder arrival distance is lgm_arrive_tolerance x
+ *     WSIM_LGM_ARRIVE_LEEWAY_MULT: 32 under classic 16, 48 under 24.
  */
 
 #include <string.h>
@@ -28,6 +32,7 @@
 #include "braincore.h"
 #include "brain_data.h"
 #include "sim_rules.h"
+#include "brain_worldsim.h"
 
 /* Push info and read info.<table>.<field> as an integer. Leaves the
  * stack as it was. */
@@ -201,5 +206,72 @@ int run_brain_push_rules_new_fields_reach_brain(void) {
 
     UT_ASSERT_MSG(lua_gettop(L) == 0, "stack not balanced: %d", lua_gettop(L));
     lua_close(L);
+    return 0;
+}
+
+/* ---- brain_wsim_lgm_arrive_leeway --------------------------------------
+ *
+ * The c-sim counts the builder arrived within lgm_arrive_tolerance x
+ * WSIM_LGM_ARRIVE_LEEWAY_MULT (2) of his goal: 32 WU under the classic 16,
+ * 48 under 24. A run with a still tank sends him one square east at 1 WU a
+ * tick; he arrives 16 ticks sooner with the box at 48 than at 32. */
+
+static BYTE wal_map[256 * 256];
+
+static int wal_arrival_tick(int tolerance) {
+    BrainWorldSim *ws = brainWorldSimCreate();
+    WSimResult r;
+    const int wx = (128 << 8) + 128, wy = (128 << 8) + 128;
+    if (ws == NULL) return -2;
+    brainWorldSimClear(ws);
+    brainWorldSimSetMap(ws, wal_map);
+    if (tolerance > 0) brainWorldSimSetLgmArrive(ws, tolerance);
+    brainWorldSimAddTank(ws, wx, wy, 0, 0, 1, 0, 40);
+    brainWorldSimSetLGM(ws, 0, 129, 128, 1);
+    r = brainWorldSimRun(ws, 400);
+    brainWorldSimDestroy(ws);
+    return (int) r.lgm_arrival_tick;
+}
+
+int run_brain_wsim_lgm_arrive_leeway(void) {
+    BrainWorldSim *ws;
+    SimRules classic;
+    int t_classic, t_24, t_back;
+
+    simRulesClassic(&classic);
+    UT_ASSERT_MSG(classic.lgm_arrive_tolerance == 16,
+                  "classic lgm_arrive_tolerance %d, want 16",
+                  (int) classic.lgm_arrive_tolerance);
+    memset(wal_map, 7 /* BGRASS */, sizeof(wal_map));
+    wsim_init_tables();
+
+    ws = brainWorldSimCreate();
+    UT_ASSERT_MSG(ws != NULL, "brainWorldSimCreate returned NULL");
+    UT_ASSERT_MSG(brainWorldSimLgmArriveDist(ws) == 32,
+                  "new sim: arrival %d, want 32", brainWorldSimLgmArriveDist(ws));
+    brainWorldSimSetLgmArrive(ws, 24);
+    UT_ASSERT_MSG(brainWorldSimLgmArriveDist(ws) == 48,
+                  "rule 24: arrival %d, want 48", brainWorldSimLgmArriveDist(ws));
+    brainWorldSimSetLgmArrive(ws, 0);   /* 0 keeps the current value */
+    UT_ASSERT_MSG(brainWorldSimLgmArriveDist(ws) == 48,
+                  "0 keeps: arrival %d, want 48", brainWorldSimLgmArriveDist(ws));
+    brainWorldSimClear(ws);             /* a clear keeps the rule */
+    UT_ASSERT_MSG(brainWorldSimLgmArriveDist(ws) == 48,
+                  "after clear: arrival %d, want 48", brainWorldSimLgmArriveDist(ws));
+    brainWorldSimSetLgmArrive(ws, 16);
+    UT_ASSERT_MSG(brainWorldSimLgmArriveDist(ws) == 32,
+                  "rule 16: arrival %d, want 32", brainWorldSimLgmArriveDist(ws));
+    brainWorldSimDestroy(ws);
+
+    /* In a run: he starts 256 WU off and walks 1 WU a tick. */
+    t_classic = wal_arrival_tick(0);
+    t_24 = wal_arrival_tick(24);
+    t_back = wal_arrival_tick(16);
+    UT_ASSERT_MSG(t_classic > 0 && t_24 > 0,
+                  "no arrival: classic %d, rule 24 %d", t_classic, t_24);
+    UT_ASSERT_MSG(t_classic - t_24 == 16,
+                  "arrival tick classic %d, rule 24 %d: want 16 ticks apart",
+                  t_classic, t_24);
+    UT_ASSERT_MSG(t_back == t_classic, "rule 16 %d, classic %d", t_back, t_classic);
     return 0;
 }

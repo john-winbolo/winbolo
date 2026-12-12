@@ -499,6 +499,7 @@ static const UnitTestEntry s_tests[] = {
     { "bot_host_brain_ping_push",                run_bot_host_brain_ping_push                },
     { "bot_host_brain_ping_measured",            run_bot_host_brain_ping_measured            },
     { "brain_push_rules_new_fields_reach_brain", run_brain_push_rules_new_fields_reach_brain },
+    { "brain_wsim_lgm_arrive_leeway",            run_brain_wsim_lgm_arrive_leeway            },
     { "brain_bounds_tail_bad_steps", run_brain_bounds_tail_bad_steps },
     { "brain_bounds_tail_bad_neutral", run_brain_bounds_tail_bad_neutral },
     { "brain_bounds_think_errors", run_brain_bounds_think_errors },
