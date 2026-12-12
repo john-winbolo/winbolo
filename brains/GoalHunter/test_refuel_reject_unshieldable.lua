@@ -323,6 +323,11 @@ do
   state.took_damage_this_tick = true
   RFF.tick(state, world, info, 5010)
   check("8b: hit aborts builder_dead", log_has("REFUEL_FIRE_ABORT.*why=builder_dead") ~= nil, LOG[#LOG])
+  check("8b: knob on: the pad is blocked 30 s (REFUEL_UNUSABLE_BLOCK_TICKS)",
+        state.blocked and state.blocked[U.mkey(140, 121)] == 5010 + C.REFUEL_UNUSABLE_BLOCK_TICKS
+          and C.REFUEL_UNUSABLE_BLOCK_TICKS == 1500,
+        state.blocked and state.blocked[U.mkey(140, 121)])
+  check("8b: abort log says block 1500", log_has("REFUEL_FIRE_ABORT.*%-> block 1500, replan") ~= nil, LOG[#LOG])
   check("8b: pad marked", state._rexnb_hit and state._rexnb_hit[U.mkey(140, 121)] == 14,
         state._rexnb_hit and state._rexnb_hit[U.mkey(140, 121)])
   local ex, id = G.refuel_unshieldable(state, world, info, 140, 121)
@@ -334,6 +339,9 @@ do
   RFF.tick(state, world, info, 5000)
   check("8c: knob off: arrival aborts builder_dead",
         log_has("REFUEL_FIRE_ABORT.*trig=reach#14.*why=builder_dead") ~= nil, LOG[1])
+  check("8c: knob off: the old 200-tick block",
+        state.blocked and state.blocked[U.mkey(140, 121)] == 5000 + RFF.BLOCK_TICKS and RFF.BLOCK_TICKS == 200,
+        state.blocked and state.blocked[U.mkey(140, 121)])
   C.REFUEL_REJECT_UNSHIELDABLE = KNOB
 
   -- 8d. Knob on, dead, clear line: the arrival abort stays.
@@ -342,6 +350,26 @@ do
   RFF.tick(state, world, info, 5000)
   check("8d: clear line: arrival aborts builder_dead",
         log_has("REFUEL_FIRE_ABORT.*trig=reach#14.*why=builder_dead") ~= nil, LOG[1])
+  check("8d: arrival abort: blocked 1500",
+        state.blocked and state.blocked[U.mkey(140, 121)] == 5000 + 1500,
+        state.blocked and state.blocked[U.mkey(140, 121)])
+
+  -- 8e. Knob on, builder alive, no wall spot (sea on the pill side) and a
+  -- hit: abort no_wall_spot, blocked 1500 (every give-up reason is unusable).
+  WALLS = { [121 * 256 + 139] = C.T_DEEPSEA, [122 * 256 + 139] = C.T_DEEPSEA,
+            [122 * 256 + 140] = C.T_DEEPSEA, [122 * 256 + 141] = C.T_DEEPSEA,
+            [121 * 256 + 141] = C.T_DEEPSEA }
+  local stub_pick = B.base_shield_pick
+  B.base_shield_pick = function() return nil end  -- the planner finds no wall square
+  state, world, info = pad(C.LGM_INTANK)
+  state.took_damage_this_tick = true
+  RFF.tick(state, world, info, 5000)
+  local ab = log_has("REFUEL_FIRE_ABORT.*why=no_wall_spot")
+  check("8e: live builder, no spot: abort with a block of 1500",
+        ab ~= nil and state.blocked and state.blocked[U.mkey(140, 121)] == 6500,
+        tostring(LOG[#LOG]))
+  B.base_shield_pick = stub_pick
+  WALLS = {}
 
   B.base_shield_pick, A.clear_attack_goal = old_pick, old_clear
 end

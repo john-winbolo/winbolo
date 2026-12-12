@@ -2325,6 +2325,14 @@ M.REFUEL_FIRE_PAD_TIE = true
 -- it 200 ticks and drove back again. No new numbers. goals.lua
 -- M.refuel_unshieldable. KEEL / MAST: false.
 M.REFUEL_REJECT_UNSHIELDABLE = true
+-- REFUEL_UNUSABLE_BLOCK_TICKS (2026-12-11, Andrew: "if we do try it and
+-- find it unusable we can block it for 30s or something"; 30 s approved).
+-- With REFUEL_REJECT_UNSHIELDABLE on, a refuel pad that refuel_fire_fallback
+-- finds unusable on arrival or on a hit (REFUEL_FIRE_ABORT why=builder_dead /
+-- no_wall_spot / no_wood) is blocked this long instead of
+-- refuel_fire_fallback.BLOCK_TICKS (200). Brain ticks: 3000 = 1 min, so
+-- 1500 = 30 s. Knob off: the old 200.
+M.REFUEL_UNUSABLE_BLOCK_TICKS = 1500
 -- REFUEL_CARRY_SAFE_BASE (2026-12-11, Andrew approved): while our tank
 -- carries 1 or more pills, prefer a refuel base that no pill can shoot
 -- (padsafe: the pad reach test, or a base saved by its REFUEL_PAD_PARK
