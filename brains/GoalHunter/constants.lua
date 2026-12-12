@@ -2354,6 +2354,24 @@ M.REFUEL_FIRE_FALLBACK = true
 -- runs. No new numbers. false => only a named source counts (old rule).
 -- KEEL / MAST: false.
 M.REFUEL_FIRE_PAD_TIE = true
+-- REFUEL_REJECT_UNSHIELDABLE (2026-12-11, Andrew: "With no builder, unless
+-- there are natural blockers, it should reject refuel on such a base." and
+-- "if we know we can't use blockers let's reject that base"). A refuel
+-- base is rejected when a live hostile/neutral pill shoots its pad (within
+-- PILL_FIRE_RANGE + REFUEL_PAD_TANK_OFFSET, with no wall or half wall in
+-- the shell line: a standing wall there is a natural blocker) and no
+-- blocker can stop it: our builder is dead (LGM_DEAD; a pad a pill hit us
+-- on while he was dead counts too; lifts when he is back), or no square
+-- beside the pad on the pill's side can take a wall (engine build rules:
+-- no boat, deep sea, pill or base; river takes a road, then the wall), or
+-- fewer trees than the walls need (BASE_SHIELD_BUILD_COST each, plus the
+-- river road ROAD_BUILD_TERRAIN[T_RIVER]) and no forest to harvest. Also:
+-- base_shield_pick's last-resort side square is never a pill, base or
+-- boat square. Old rule: the tank drove to the pad, aborted there
+-- (REFUEL_FIRE_ABORT why=builder_dead / no_wood / no_wall_spot), blocked
+-- it 200 ticks and drove back again. No new numbers. goals.lua
+-- M.refuel_unshieldable. KEEL / MAST: false.
+M.REFUEL_REJECT_UNSHIELDABLE = true
 -- REFUEL_CARRY_SAFE_BASE (2026-12-11, Andrew approved): while our tank
 -- carries 1 or more pills, prefer a refuel base that no pill can shoot
 -- (padsafe: the pad reach test, or a base saved by its REFUEL_PAD_PARK
@@ -12265,6 +12283,8 @@ M.PRESETS = {
     PAD_LEAVE_SURVIVE_TURN = false,
     -- 2026-12-11: a refuel pad hit counts only with a named (angry) fire source (old rule).
     REFUEL_FIRE_PAD_TIE = false,
+    -- 2026-12-11: a refuel pad a pill shoots that no blocker can cover is not rejected (old rule).
+    REFUEL_REJECT_UNSHIELDABLE = false,
     -- 2026-12-11: the base shield's front wall is the ray to the tank, even when shoved (old rule).
     BSV2_SHOVE_PARK_REF = false,
     -- 2026-12-11: the base shield counts only the shield pill's shells (old rule).
@@ -13130,6 +13150,7 @@ M.PRESETS.mast = {
   BSV2_LEAVE_DROP_GOAL              = false,  -- 2026-12-11: 2.2.1 had no base shield leave
   PAD_LEAVE_SURVIVE_TURN            = false,  -- 2026-12-11: 2.2.1 had no base shield leave, so no exit-hit check
   REFUEL_FIRE_PAD_TIE               = false,  -- 2026-12-11: 2.2.1 had no refuel abort under pill fire, so no pad-hit tie
+  REFUEL_REJECT_UNSHIELDABLE        = false,  -- 2026-12-11: 2.2.1 refuelled on a pad a pill shoots that no blocker could cover
   BSV2_SHOVE_PARK_REF               = false,  -- 2026-12-11: 2.2.1 had no base shield harvest or verdict
   BSV2_OTHER_SHELLS                 = false,  -- 2026-12-11: 2.2.1 had no base shield hit count
   BSV2_EXPOSED_REBUILD_FIT          = false,  -- 2026-12-11: 2.2.1 had no base shield stay verdict
