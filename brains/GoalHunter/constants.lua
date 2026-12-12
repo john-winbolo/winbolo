@@ -2701,6 +2701,22 @@ M.PT2_SPLIT_HEALTH_REFRESH = true
 -- SHIELD_SCAN_BLACKLIST_TRIES drops no longer end in GIVEUP why=drops.
 -- false: as before (MAST: 2.2.1 had no pill take v2).
 M.PT2_SPLIT_DROP_NO_GIVEUP = true
+-- PT2_SPLIT_FREEZE_FIX (Dec 12, Andrew: "Can you fix that freezing top
+-- priority"; 20261212_020921 Cyrus stood still 3:49-4:11 and 5:55-6:16):
+-- the split run's finish waits for est_fin_ms + PT2_SLICE_MIN_FREE_MS free
+-- time, and each wait moves est_fin_ms toward the last real finish. One
+-- slow finish (14.2 ms on a busy machine) froze the estimate above the
+-- tick's free time: the finish never ran, age drops restarted the run
+-- with no give-up (PT2_SPLIT_DROP_NO_GIVEUP) and the take held the tank.
+-- true =>
+--   A. a run dropped while its finish waited resets the finish estimate
+--      (est_fin_ms, fin_last_ms) to a fresh bot's (none), so the new
+--      run's finish starts with PT2_SLICE_MIN_FREE_MS free;
+--   B. drops of a run whose finish waited count to
+--      SHIELD_SCAN_BLACKLIST_TRIES even with PT2_SPLIT_DROP_NO_GIVEUP:
+--      then GIVEUP why=fin_wait, v1's plan, and the take moves.
+-- No new numbers. false => the old rules. KEEL / MAST: false.
+M.PT2_SPLIT_FREEZE_FIX = true
 -- PT2_SPLIT_FIRST (Nov 30, step 5): on a tick where a split take run is
 -- open, the double take shadow pump starts no new part (a part already
 -- started goes on). false: as before (MAST: 2.2.1 had no pill take v2).
@@ -12410,6 +12426,8 @@ M.PRESETS = {
     BSV2_REPAIR_AT_ONCE = false,
     -- 2026-12-11: a base shield no_reach hold waits on the base with no limit (old rule).
     BSV2_NO_REACH_LIMIT = false,
+    -- 2026-12-12: a split take run's finish estimate never resets; finish waits never give up (old rule).
+    PT2_SPLIT_FREEZE_FIX = false,
     -- 2026-12-11: a pad leave under pill fire does not wait for armour to survive the exit (old rule).
     PAD_LEAVE_SURVIVE_TURN = false,
     -- 2026-12-11: a refuel pad hit counts only with a named (angry) fire source (old rule).
@@ -13299,6 +13317,7 @@ M.PRESETS.mast = {
   BSV2_LEAVE_DROP_GOAL              = false,  -- 2026-12-11: 2.2.1 had no base shield leave
   BSV2_REPAIR_AT_ONCE               = false,  -- 2026-12-11: 2.2.1 had no base shield repair (v2 off)
   BSV2_NO_REACH_LIMIT               = false,  -- 2026-12-11: 2.2.1 had no base shield, so no no_reach wait
+  PT2_SPLIT_FREEZE_FIX              = false,  -- 2026-12-12: 2.2.1 had no pill take v2
   PAD_LEAVE_SURVIVE_TURN            = false,  -- 2026-12-11: 2.2.1 had no base shield leave, so no exit-hit check
   REFUEL_FIRE_PAD_TIE               = false,  -- 2026-12-11: 2.2.1 had no refuel abort under pill fire, so no pad-hit tie
   REFUEL_REJECT_UNSHIELDABLE        = false,  -- 2026-12-11: 2.2.1 refuelled on a pad a pill shoots that no blocker could cover

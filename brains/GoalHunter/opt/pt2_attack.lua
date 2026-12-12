@@ -1747,6 +1747,14 @@ function M.split_get(goal, pill, key, now)
   goal._pt2_split = nil
   goal._pt2_split_drops = (goal._pt2_split_drops or 0) + 1
   M.last_drop = why
+  -- PT2_SPLIT_FREEZE_FIX: the parts were done and the finish waited for
+  -- free time (or was killed): the next run starts with a fresh finish
+  -- estimate (split_step), and this drop counts to the give-up.
+  if C.PT2_SPLIT_FREEZE_FIX and sp.done and not sp.out
+     and ((sp.fin_waits or 0) > 0 or sp.in_part == "fin") then
+    goal._pt2_split_fin_drops = (goal._pt2_split_fin_drops or 0) + 1
+    goal._pt2_split_fin_reset = true
+  end
   return nil
 end
 
@@ -1787,6 +1795,7 @@ end
 local function giveup(goal, pill, sscan, now, why, sp)
   goal._pt2_split = nil
   goal._pt2_split_drops = nil
+  goal._pt2_split_fin_drops, goal._pt2_split_fin_reset = nil, nil
   if C.PILLTAKE_V2_EVALUATOR then goal._pt2 = nil end
   M.last_run = { parts = sp and sp.n or 0, work = sp and sp.work or 0, kills = sp and sp.n_kill or 0,
                  ticks = sp and now - sp.t0 or 0, giveup = why }
@@ -1960,6 +1969,19 @@ function M.split_step(sp, a, key)
     if not no_gu and (goal._pt2_split_drops or 0) >= tries then
       return giveup(goal, a.pill, a.sscan, now, "drops", nil), true
     end
+    -- PT2_SPLIT_FREEZE_FIX: runs dropped while the finish waited count to
+    -- the give-up with PT2_SPLIT_DROP_NO_GIVEUP too (v1's plan, the take
+    -- moves); a run after such a drop gets a fresh bot's finish estimate.
+    if C.PT2_SPLIT_FREEZE_FIX then
+      if (goal._pt2_split_fin_drops or 0) >= tries then
+        return giveup(goal, a.pill, a.sscan, now, "fin_wait", nil), true
+      end
+      if goal._pt2_split_fin_reset then
+        goal._pt2_split_fin_reset = nil
+        local t = a.state and a.state._v2_time
+        if t then t.est_fin_ms, t.fin_last_ms = nil, nil end
+      end
+    end
     -- the plan tick: v1 only (with PT2_V2_FIRST, nothing: v1_later, v1's
     -- scan runs only if v2 has no plan of its own)
     goal._pt2_split = { key = key, t0 = now, target_id = goal.target_id, owner = a.pill.owner,
@@ -2086,6 +2108,8 @@ function M.split_step(sp, a, key)
   -- waits for the next tick. Each wait moves the estimate a step toward the
   -- last real finish, so a high estimate (after a killed finish) cannot
   -- keep it waiting for good.
+  -- Note: a slow last finish (above the tick's free time) does freeze it;
+  -- PT2_SPLIT_FREEZE_FIX (split_get, the new-run branch above) ends that.
   local fst = C.PT2_SLICE_BY_TIME and a.state or nil
   local ft
   if fst then
@@ -2122,6 +2146,7 @@ function M.split_step(sp, a, key)
   end
   M.last_run = { parts = sp.n, work = sp.work, kills = sp.n_kill, ticks = now - sp.t0 }
   goal._pt2_split_drops = nil
+  goal._pt2_split_fin_drops, goal._pt2_split_fin_reset = nil, nil
   cprof_plan_end(now, a.pill)
   return out, true
 end

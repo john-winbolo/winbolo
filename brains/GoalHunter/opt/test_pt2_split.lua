@@ -1107,6 +1107,100 @@ do
   C.PT2_STANDOFF_FIRST_BLOCKER, C.PT2_TIE_TANK_ANGLE, _G._PRINT2_ENABLED = k_sfb, k_tie, p2
 end
 
+-- ── PT2_SPLIT_FREEZE_FIX: a slow last finish froze the finish estimate ───
+-- 20261212_020921 (Cyrus, bot2): one finish took 14.2 ms (fin_us=14205);
+-- after it est_fin_ms stayed 14.206 and a tick had only ~10-11 ms free, so
+-- the finish never ran: 323 age drops, 0 finishes, the take held the tank.
+-- Here: the logged numbers (est_fin_ms = fin_last_ms = 14.206, 10.5 ms
+-- free to the "split" deadline), time mode, PT2_SPLIT_DROP_NO_GIVEUP on.
+print("== PT2_SPLIT_FREEZE_FIX (logged numbers: est 14.206 ms, 10.5 ms free)")
+do
+  local PD = require("pt2_dbl")
+  C.PT2_EVALUATOR = "v2"
+  C.PT2_SLICE_BY_TIME = true
+  C.PT2_SPLIT_DROP_NO_GIVEUP = true
+  local k_fix = C.PT2_SPLIT_FREEZE_FIX
+  local clk = rawget(_G, "clock_us") or function() return math.floor(os.clock() * 1e6) end
+  local EST, FREE_MS = 14.206, 10.5
+  local function tight(env)
+    local t = PD._tstore(env.state)
+    t.margin_ms, t.rest_hi = 0, {}
+    env.state._think_t0_us = clk()
+    env.state._v2_tgt_us = FREE_MS * 1000
+    _G.brain = { targetMs = FREE_MS }
+  end
+  -- slow: each run's finish would be slow too (the estimate goes back to
+  -- 14.206 after each reset)
+  local function drive(on, slow, max)
+    C.PT2_SPLIT_FREEZE_FIX = on
+    local env = new_env(3, 100)
+    local t = PD._tstore(env.state)
+    t.est_fin_ms, t.fin_last_ms = EST, EST
+    PA.last_run = nil
+    local l0 = #lines
+    local res, held = {}, 0
+    for _ = 1, max do
+      if slow and t.est_fin_ms == nil then t.est_fin_ms, t.fin_last_ms = EST, EST end
+      tight(env)
+      local r = tick(env)
+      res[#res + 1] = r
+      if r == "set" or r == "idle" then break end
+      held = held + 1
+    end
+    local drops, fdrops = 0, 0
+    for i = l0 + 1, #lines do
+      if lines[i]:find("^PT2_SPLIT_DROP ") then drops = drops + 1 end
+      if lines[i]:find("^PT2_SPLIT_FIN_DROP ") then fdrops = fdrops + 1 end
+    end
+    return { env = env, res = res, last = res[#res], held = held, drops = drops, fdrops = fdrops, t = t }
+  end
+  local age = (C.SHIELD_SCAN_CACHE_TICKS or 25) + 2
+  local tries = C.SHIELD_SCAN_BLACKLIST_TRIES or 2
+
+  -- knob off: the freeze (the old rules)
+  local off = drive(false, false, 400)
+  check("off: no plan in 400 brain ticks (take held)", off.last == "wait" and off.env.goal._shield_scan_pending, off.last)
+  check("off: drops keep coming (>= 10)", off.drops >= 10, off.drops)
+  check("off: no finish ran", PA.last_run == nil, PA.last_run)
+  check("off: est_fin_ms stays 14.206", math.abs((off.t.est_fin_ms or 0) - EST) < 1e-6, off.t.est_fin_ms)
+  check("off: finish waits keep coming (>= 50)", (off.t.n_fin_wait or 0) >= 50, off.t.n_fin_wait)
+  check("off: no FIN_DROP lines", off.fdrops == 0, off.fdrops)
+
+  -- A. knob on: one drop, the estimate resets, the next run's finish runs
+  local on = drive(true, false, 400)
+  check("on: plan set", on.last == "set" and on.env.goal._shield_scan ~= nil, on.last)
+  check("on: v2's plan (the finish ran, no give-up)", PA.last_run and PA.last_run.giveup == nil
+        and on.env.goal._shield_scan.pt2 == true, PA.last_run and PA.last_run.giveup)
+  check("on: one drop, while the finish waited", on.drops == 1 and on.fdrops == 1, on.drops .. "/" .. on.fdrops)
+  check("on: held at most 2 runs", on.held <= 2 * age, on.held)
+  check("on: est_fin_ms is the new finish's", (on.t.est_fin_ms or EST) < EST and on.t.fin_last_ms ~= EST, on.t.est_fin_ms)
+  check("on: counters cleared", on.env.goal._pt2_split_fin_drops == nil and on.env.goal._pt2_split_fin_reset == nil, nil)
+
+  -- B. every finish too slow: off waits for good; on gives up after
+  -- SHIELD_SCAN_BLACKLIST_TRIES drops to v1's plan (the take moves)
+  local soff = drive(false, true, 400)
+  check("slow, off: no plan in 400 brain ticks", soff.last == "wait", soff.last)
+  local son = drive(true, true, 400)
+  check("slow, on: plan set", son.last == "set", son.last)
+  check("slow, on: GIVEUP why=fin_wait", PA.last_run and PA.last_run.giveup == "fin_wait", PA.last_run and PA.last_run.giveup)
+  check("slow, on: v1's plan", son.env.goal._shield_scan == son.env.v1, son.env.goal._shield_scan)
+  check("slow, on: TRIES finish drops", son.fdrops == tries and son.drops == tries, son.fdrops .. "/" .. son.drops)
+  check("slow, on: held at most TRIES + 1 runs", son.held <= (tries + 1) * age, son.held)
+  check("slow, on: GIVEUP line", find_line("^PT2_SPLIT_GIVEUP .*why=fin_wait") ~= nil, nil)
+  check("slow, on: counters cleared", son.env.goal._pt2_split_fin_drops == nil and son.env.goal._pt2_split_drops == nil, nil)
+
+  -- presets: KEEL and MAST keep the old rule
+  check("KEEL off", C.PRESETS.keel.PT2_SPLIT_FREEZE_FIX == false, C.PRESETS.keel.PT2_SPLIT_FREEZE_FIX)
+  check("MAST off", C.PRESETS.mast.PT2_SPLIT_FREEZE_FIX == false, C.PRESETS.mast.PT2_SPLIT_FREEZE_FIX)
+  check("HELM (default) on", k_fix == true, k_fix)
+
+  C.PT2_SPLIT_FREEZE_FIX = k_fix
+  C.PT2_SPLIT_DROP_NO_GIVEUP = false
+  C.PT2_SLICE_BY_TIME = false
+  C.PT2_EVALUATOR = "old"
+  _G.brain = { targetMs = 0 }
+end
+
 -- ── knob off: split_get finds nothing, after_scan unchanged ──────────────
 print("== knob off")
 do
