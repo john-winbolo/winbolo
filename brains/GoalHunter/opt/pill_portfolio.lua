@@ -498,7 +498,8 @@ function M.draw_roles(viz, world, tick)
   if not viz.is_on("pill_roles") or not viz.rect or not world or not world.pills then return end
   for _, p in pairs(world.pills) do
     if p.owner == "friendly" and (p.health or 0) > 0 then
-      local role = M.role_of(p, tick)
+      -- C.BRAIN_DEBUG_NO_FEEDBACK: peek, so the viz does not move the role cache.
+      local role = M.role_of(p, tick, false, C.BRAIN_DEBUG_NO_FEEDBACK == true)
       local c = _ROLE_COL[role] or { 200, 200, 200 }
       if viz.text then
       end

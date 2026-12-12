@@ -8977,7 +8977,7 @@ local function update_attack_substate_body(goal, state, world, info)
       -- (pt2_attack.split_step). The open run keeps v1's result, so v1 does
       -- not run again on those ticks; a stale run is dropped here.
       local _split_pa = C.PT2_AFTER_SCAN_SPLIT
-        and (C.PILLTAKE_V2_EVALUATOR or (BRAIN_DEBUG_MODE and C.PT2_SIDE_BY_SIDE_LOG))
+        and (C.PILLTAKE_V2_EVALUATOR or (BRAIN_DEBUG_MODE and C.PT2_SIDE_BY_SIDE_LOG and not C.BRAIN_DEBUG_NO_FEEDBACK))
         and require("pt2_attack") or nil
       local _split = _split_pa and _split_pa.split_get(goal, pill, _scan_key, _now) or nil
       -- Budget-kill blacklist. A scan the budget hook kills mid-run unwinds
@@ -9185,7 +9185,7 @@ local function update_attack_substate_body(goal, state, world, info)
       -- Pill take v2 (pt2_attack.lua). Master off: in a debug run, v2 runs on
       -- the same inputs and logs PT2_CMP; sscan comes back unchanged. Master
       -- on (C.PILLTAKE_V2_EVALUATOR): v2's safe plan replaces v1's.
-      if (C.PILLTAKE_V2_EVALUATOR or (BRAIN_DEBUG_MODE and C.PT2_SIDE_BY_SIDE_LOG)) and not _v1_only then
+      if (C.PILLTAKE_V2_EVALUATOR or (BRAIN_DEBUG_MODE and C.PT2_SIDE_BY_SIDE_LOG and not C.BRAIN_DEBUG_NO_FEEDBACK)) and not _v1_only then
         local _a = {
           state = state, goal = goal, info = info, world = world, pill = pill,
           sscan = sscan, no_builder = no_builder, npb = _num_pill_blockers,

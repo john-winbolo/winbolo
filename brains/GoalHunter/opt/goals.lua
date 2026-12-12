@@ -711,16 +711,9 @@ function M.refuel_shield_spot(world, pmx, pmy, bmx, bmy)
   if rx then return "river", rx, ry end
   return nil
 end
-function M.refuel_unshieldable(state, world, info, mx, my)
-  local dead = info ~= nil and info.man_status == C.LGM_DEAD
-  if not dead and state and state._rexnb_hit then state._rexnb_hit = nil end
-  if not C.REFUEL_REJECT_UNSHIELDABLE or not info then return false, nil, nil end
-  if dead then
-    local hit = state and state._rexnb_hit and state._rexnb_hit[U.mkey(mx, my)]
-    if hit then
-      return true, hit, string.format("unshieldable{builder_dead: #%s hit us here}", tostring(hit))
-    end
-  end
+-- The pills that shoot pad (mx,my) with an open shell line (the
+-- refuel_unshieldable rule above): sorted ids, or nil when none.
+function M.refuel_open_line_pills(world, mx, my)
   local thresh = (C.PILL_FIRE_RANGE or 8) + (C.REFUEL_PAD_TANK_OFFSET or 0.7071)
   local ids
   for id, p in pairs(world and world.pills or {}) do
@@ -733,8 +726,22 @@ function M.refuel_unshieldable(state, world, info, mx, my)
       ids[#ids + 1] = id
     end
   end
+  if ids then table.sort(ids) end
+  return ids
+end
+function M.refuel_unshieldable(state, world, info, mx, my)
+  local dead = info ~= nil and info.man_status == C.LGM_DEAD
+  if not dead and state and state._rexnb_hit then state._rexnb_hit = nil end
+  if not C.REFUEL_REJECT_UNSHIELDABLE or not info then return false, nil, nil end
+  if dead then
+    local hit = state and state._rexnb_hit and state._rexnb_hit[U.mkey(mx, my)]
+    if hit then
+      return true, hit, string.format("unshieldable{builder_dead: #%s hit us here}", tostring(hit))
+    end
+  end
+  local thresh = (C.PILL_FIRE_RANGE or 8) + (C.REFUEL_PAD_TANK_OFFSET or 0.7071)
+  local ids = M.refuel_open_line_pills(world, mx, my)
   if not ids then return false, nil, nil end
-  table.sort(ids)
   local pills = world.pills
   if dead then
     local p = pills[ids[1]]
@@ -760,6 +767,85 @@ function M.refuel_unshieldable(state, world, info, mx, my)
       trees, need, #ids, nriver)
   end
   return false, nil, nil
+end
+
+-- ── C.REFUEL_SHIELDED_PRICE (2026-12-12, Andrew approved) ───────────────
+-- Andrew: "it should only count if the pill anger is low enough that it's
+-- a valid move ... let's just treat bases with 2 or more pills in range
+-- how it is now". Refuel pool (REFUEL_P1) price of an own base whose pad
+-- one pill shoots, when the base shield would stop it on arrival:
+--   1. exactly one pill shoots the pad with an open shell line
+--      (M.refuel_open_line_pills; a pill behind a standing wall or half
+--      wall does not count). 2 or more: old price.
+--   2. the shield can go up: M.refuel_unshieldable says so (builder alive,
+--      a wall square, trees or forest).
+--   3. the shield arm would take this pill: builder.bsv2_pick (the same
+--      pick builder.base_shield_pick runs on the pad) on the pills the
+--      tank would see there (builder.bsv2_pad_threats) names it.
+--   4. its anger allows the trick: base_shield_v2.pill_angry_skip (the
+--      BASE_SHIELD_ANGRY_SKIP start test) says not angry by our arrival.
+-- Then that pill's danger term comes off the pad danger (its own
+-- threat.pill_contrib stamp; other pills and tanks stay) and the wall trip
+-- goes on: per planned wall, builder walk there and back (pk.walk gt each
+-- way) + BSV2_ONSQUARE_GT on the square (+ BSV2_HARVEST_GT for a forest
+-- square, + BSV2_ONSQUARE_GT for the river road), in builder grass tiles
+-- (REPAIR_DEAD_GRASS_TICKS_PER_TILE gt a tile, the pool-5 builder walk
+-- price). No new wall in the plan (a standing wall, park only): trip 0.
+-- Needs REFUEL_REJECT_UNSHIELDABLE, BASE_SHIELD_ANY_GOAL,
+-- BASE_SHIELD_V2_PLAN and BASE_SHIELD_V2_STAY (the arm and the anger test
+-- it copies); else old price. Returns nil (knob off, or no pill shoots
+-- the pad: no chip), false, chip (old price; why), or true, r: r.rest
+-- (pad danger without the pill), r.cost, r.chip, r.pill.
+-- On M, not module locals: this chunk is at Lua's 200-local cap.
+function M.refuel_shield_price(state, world, info, obj, tmx, tmy, now)
+  if not C.REFUEL_SHIELDED_PRICE or not info then return nil end
+  local mx, my = obj.mx, obj.my
+  local ids = M.refuel_open_line_pills(world, mx, my)
+  if not ids then return nil end
+  local function skip(why) return false, " shieldprice_skip{" .. why .. "}" end
+  for _, k in ipairs({ "REFUEL_REJECT_UNSHIELDABLE", "BASE_SHIELD_ANY_GOAL",
+                       "BASE_SHIELD_V2_PLAN", "BASE_SHIELD_V2_STAY" }) do
+    if not C[k] then return skip("needs " .. k) end
+  end
+  local BSV2 = require("base_shield_v2")
+  if not BSV2.exact_sim() then return skip("no engine-exact shell walk") end
+  if obj.owner ~= "friendly" then return skip("not our base") end
+  if #ids >= 2 then return skip(string.format("%d pills with open lines", #ids)) end
+  local pid = ids[1]
+  local p = world.pills[pid]
+  local un, _, uchip = M.refuel_unshieldable(state, world, info, mx, my)
+  if un then return skip(uchip or "unshieldable") end
+  local B = require("builder")
+  local sp, _, walls, pk, none = B.bsv2_pick(state, world, B.bsv2_pad_threats(world, mx, my), mx, my)
+  if sp ~= p then
+    if sp then
+      return skip(string.format("shield picks pill at (%d,%d) first", sp.mx, sp.my))
+    end
+    return skip(none and "no wall plan" or "no shell reaches the pad")
+  end
+  local anger = require("pt2_attack").anger_now(p, now)
+  local angry, I, _, Ia = BSV2.pill_angry_skip(state, world, info, mx, my, p, tmx, tmy, now)
+  if angry then
+    return skip(string.format("pill#%s anger %.2f iv_arrive %d: too angry", tostring(pid), anger, Ia or I or 0))
+  end
+  local gt = 0
+  for _ = 1, #walls do
+    gt = gt + 2 * (pk.walk or 0) + C.BSV2_ONSQUARE_GT
+    if pk.forest then gt = gt + C.BSV2_HARVEST_GT end
+    if pk.river then gt = gt + C.BSV2_ONSQUARE_GT end
+  end
+  local cost = gt / (C.REPAIR_DEAD_GRASS_TICKS_PER_TILE or 16)
+  local tk = my * 256 + mx
+  local rest = threat.tank_grid and threat.tank_grid[tk] or 0
+  local pk_self = p.my * 256 + p.mx
+  for key, contrib in pairs(threat.pill_contrib or {}) do
+    if key ~= pk_self then rest = rest + (contrib[tk] or 0) end
+  end
+  return true, {
+    pill = p, rest = rest, cost = cost,
+    chip = string.format(" shieldprice{pill#%s anger %.2f iv %d walls %d trip %dgt cost %.1f}",
+      tostring(pid), anger, Ia or I or 0, #walls, gt, cost),
+  }
 end
 
 -- ── C.REFUEL_CARRY_SAFE_BASE (2026-12-11, Andrew approved) ──────────────
@@ -15672,6 +15758,20 @@ function M.step_eval_queue(state, world, info)
       -- and constants.lua CAUTIOUS_MODE_MULT).  When the bot is
       -- in cautious mode, danger terms get pumped so exposure costs
       -- much more — biases hard toward safer refuel candidates.
+      -- C.REFUEL_SHIELDED_PRICE (M.refuel_shield_price): one calm pill
+      -- shoots the pad and the base shield would stop it: its danger comes
+      -- off and the wall trip goes on (_sp_cost, in the sum below).
+      local _sp_ok, _sp_r, _sp_cost, _sp_chip = nil, nil, 0, ""
+      if not _pad_safe then
+        _sp_ok, _sp_r = M.refuel_shield_price(state, world, info, obj, tmx, tmy, now)
+        if _sp_ok then
+          danger_val = _sp_r.rest
+          _sp_cost = _sp_r.cost
+          _sp_chip = _sp_r.chip
+        elseif _sp_ok == false then
+          _sp_chip = _sp_r
+        end
+      end
       local _lgm_mult = state.cautious_mode and C.CAUTIOUS_MODE_MULT or 1
       local danger_cost = danger_val * C.REFUEL_DANGER_WEIGHT * _lgm_mult
 
@@ -15715,6 +15815,7 @@ function M.step_eval_queue(state, world, info)
       local pill_threats_p1 = (not _park_safe) and state.perc and state.perc.pill_threats or {}
       for _, pt in ipairs(pill_threats_p1) do
         if pt.anger and pt.anger > C.ANGRY_REFUEL_THRESHOLD
+           and not (_sp_ok and pt.pill == _sp_r.pill)
            and pt.pill and U.rdist(pt.pill.mx, pt.pill.my, obj.mx, obj.my) <= C.PILL_FIRE_RANGE then
           contested_cost = math.max(contested_cost, C.ANGRY_PILL_AT_BASE_PENALTY)
           break
@@ -15728,7 +15829,7 @@ function M.step_eval_queue(state, world, info)
       local hysteresis_cost = 0
       -- Floor the TOTAL at REFUEL_BASE_COST so no discount can drive refuel
       -- negative and dominate cheap cross-pool goals (dead pills etc).
-      local score = raw_cost + C.REFUEL_BASE_COST + danger_cost + stale_cost + contested_cost + hysteresis_cost + depletion_cost
+      local score = raw_cost + C.REFUEL_BASE_COST + danger_cost + stale_cost + contested_cost + hysteresis_cost + depletion_cost + _sp_cost
       score = math.max(score, C.REFUEL_BASE_COST)
       -- Danger PENALTY (was a safe discount): an EXPOSED base (danger_val > 0)
       -- multiplies its cost so refueling out in the open is less attractive — a
@@ -15859,6 +15960,7 @@ function M.step_eval_queue(state, world, info)
         _hop = (_hop_cost > 0) and _hop_cost or nil,
         _low_mult = (_low_mult ~= 1.0) and _low_mult or nil,
         _low_d = _low_d,
+        _shield_price = _sp_ok and _sp_cost or nil,
       }
 
       pr.candidates[#pr.candidates + 1] = {

@@ -172,6 +172,7 @@ function M.step(state, world, info, S, now, x)
     S.angry_lwhy = S.angry_why
     -- One-line debug condition: lua_strip drops a BRAIN_DEBUG_MODE `if`
     -- line by line, so a condition split over two lines broke opt/.
+    -- BRAIN_DEBUG_NO_FEEDBACK: no such find (its A* fallback is charged work).
   end
   local e = S.angry_pick
   if not e then

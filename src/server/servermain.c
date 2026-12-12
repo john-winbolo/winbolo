@@ -1120,6 +1120,12 @@ void printArgs() {
   fprintf(stderr, "                 size matters more than exact per-tick panel history.\n");
   fprintf(stderr, "  -bd-noprint2 - no print2_bot<N>.log lines\n");
   fprintf(stderr, "  -bd-nojsonl  - no brain_p<N>.jsonl / player<N>.jsonl behavior traces\n");
+  fprintf(stderr, "  -bd-block-ticks N - start a new recording block every N engine ticks of\n");
+  fprintf(stderr, "                 game time (default 10500 = 1:45), or after 3 min of wall\n");
+  fprintf(stderr, "                 clock, whichever comes first; 0 = wall clock only. When\n");
+  fprintf(stderr, "                 the game ends the blocks are renamed into one series\n");
+  fprintf(stderr, "                 <ts>_1[_<label>]_part<K>of<N> (after a crash they keep\n");
+  fprintf(stderr, "                 their <ts>_<N>[_<label>] names; BrainTest loads both).\n");
   fprintf(stderr, "                A braindbg_perf.log (per-250-tick phase costs + achieved Hz)\n");
   fprintf(stderr, "                is always written to the session dir for diagnosis.\n");
   fprintf(stderr, "-brain-profile-log - Profile the PRODUCTION (opt/) brain: BRAIN_PROFILE on, writes\n");
@@ -4087,6 +4093,26 @@ int main(int argc, char **argv) {
        * running tick (server_lifecycle.c) — so lobby time never enters the
        * timeline and every game gets its own fresh, tick-0-anchored dir.
        * BrainTest detects a loadable winbolods session by brainrec.btr. */
+      if (profileLog || brainDebug) {
+        /* -bd-block-ticks N: engine ticks of game time per recording block
+         * (default 10,500 = 1:45); 0 = the 3-minute wall-clock cap alone. */
+        int btArg = findArg(argc, argv, "bd-block-ticks");
+        if (btArg == ARG_NOT_FOUND) btArg = findArg(argc, argv, "-bd-block-ticks");
+        if (btArg != ARG_NOT_FOUND && btArg < argc && argv[btArg]) {
+          char *end = NULL;
+          long v = strtol((const char *)argv[btArg], &end, 10);
+          if (end != NULL && *end == '\0' && v >= 0 && v <= 100000000L) {
+            serverLifecycleSetBraindbgBlockTicks((uint32_t)v);
+          } else {
+            fprintf(stderr, "-bd-block-ticks: bad value '%s'; keeping %u\n",
+                    (const char *)argv[btArg],
+                    (unsigned)serverLifecycleGetBraindbgBlockTicks());
+          }
+        }
+        fprintf(stderr, "-brain-debug blocks: %u engine ticks or 3 min wall clock, "
+                        "whichever first (0 = wall clock only)\n",
+                (unsigned)serverLifecycleGetBraindbgBlockTicks());
+      }
       if (profileLog) {
         /* Profile the PRODUCTION brain. luaBrainsSetProfile is the SAME shared
          * setter BrainTest uses (luabrainshandler.c, reached via bot_manager),
@@ -4201,8 +4227,9 @@ int main(int argc, char **argv) {
         }
         brainRecordSetEnabled(true);   /* arm; dir + file open at game start */
         fprintf(stderr, "Bot brain debug mode ON (print2 + brainrec.btr; a fresh "
-                        "debug_sessions/<TS>_<N>/ per game, rolled into 3-min "
-                        "blocks (_1,_2,...). Use a base -brain path, not opt/, so "
+                        "debug_sessions/<TS>_<N>/ per game, rolled into blocks "
+                        "(_1,_2,...) and renamed <TS>_1_part<K>of<N> when the "
+                        "game ends. Use a base -brain path, not opt/, so "
                         "print2 isn't stripped)\n");
       }
       /* 0 = no allying; 1 to MAX_TANKS - 1 = team to place bots on. Team
@@ -4624,6 +4651,9 @@ int main(int argc, char **argv) {
   serverSimMapDirDestroy(serverSim);
   scenarioHostDetach(scenarioHost);
   serverSimDestroy(serverSim);
+  /* -brain-debug: the bots are gone, so their log files are shut; give the
+   * recorded games' blocks their part names. No-op without recording. */
+  serverLifecycleBraindbgFinishPending();
   if (g_serverTickLock != NULL) {
     SDL_DestroyMutex(g_serverTickLock);
     g_serverTickLock = NULL;

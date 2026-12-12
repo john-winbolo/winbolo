@@ -28,6 +28,7 @@ add_library(bolo_static STATIC
     brain_gc.c
     brain_list.c
     brain_overlay.c
+    brain_record_slice.c
     brain_record.c
     brain_record_dij.c
     brain_record_body.c

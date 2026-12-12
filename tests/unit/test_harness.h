@@ -1528,6 +1528,14 @@ int run_pool_render_json_and_bad_blocks(void);
 int run_session_ticks_recorder_note(void);
 int run_session_ticks_real_dirs(void);
 
+/* -brain-debug recording blocks (test_braindbg_blocks.c): the roll rule
+ * (engine ticks or the 3-minute wall-clock cap), the live and closed dir
+ * names as BrainTest parses them, and the rename into one part series. */
+int run_braindbg_block_due(void);
+int run_braindbg_block_names(void);
+int run_braindbg_block_rename(void);
+int run_braindbg_block_slice_jsonl(void);
+
 /* BrainTest does not draw a dead tank (test_braintest_tank_dead.c): the
  * playback rule on a recorded tankStatus, and serverSimGetTankRender's
  * alive flag for a tank in its respawn wait or destroyed. */

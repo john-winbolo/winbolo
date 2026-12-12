@@ -26,6 +26,9 @@ if math.atan2 then
 end
 
 local C   = require("constants")
+-- These checks test the old debug path (the side-by-side v2 run, keep_all,
+-- v1 first, the tank-reach STAY log): BRAIN_DEBUG_NO_FEEDBACK off.
+C.BRAIN_DEBUG_NO_FEEDBACK = false
 -- these tests stub pilltake_v2_old: run the old evaluator (pt2_eval)
 C.PT2_EVALUATOR = "old"
 local U   = require("util")

@@ -1372,37 +1372,57 @@ function M.start_skip(state, world, info, b, tmx, tmy, now)
   local guns = QR.guns_at(world, b.mx + 0.5, b.my + 0.5, (x.pill_range or 2048) / 256)
   if #guns == 0 then return false end
   local need = M.refuel_need_gt(state, info, x)
-  local arrive
+  local ctx = { x = x, need = need }
   for _, g in ipairs(guns) do
     local p = g.p
-    local I, src = M.est_interval(state, p, now, x)
-    if not M.sustainable(I, need, nil, info) then
-      if not arrive then
-        arrive = 0
-        if tmx and not (tmx == b.mx and tmy == b.my) then
-          local t = cpf.estimate_tank_travel_ticks(tmx, tmy, b.mx, b.my, info.inboat and 1 or 0)
-          if t and t > 0 then arrive = t end
-        end
-      end
-      local Ia, srca = M.est_interval(state, p, now + arrive, x)
-      if not M.sustainable(Ia, need, nil, info) then
-        -- a park point with no wall (out of range or missed) needs no trick
-        local _, pk = M.plan(state, world, p, b.mx, b.my, nil)
-        if not (pk and pk.out) then
-          local target = math.min(M.repair_min_iv(info), math.ceil(need / C.BSV2_WALL_LIFE))
-          local calm = math.max(0, target - Ia) * (x.pill_cooldown_ticks or 32)
-          local until_t = now + arrive + math.max(calm, C.BSV2_ANGRY_RECHECK_GT)
-          U.set_blocked(state, U.mkey(b.mx, b.my), until_t, "base_shield_angry_skip")
-          print2(string.format(
-            "BASE_SHIELD_ANGRY_SKIP t=%d base=(%d,%d) pill=(%d,%d) anger=%.2f iv_now=%d(%s) iv_arrive=%d(%s) arrive=+%d need=%d hits=%d calm_at=%d",
-            now, b.mx, b.my, p.mx, p.my, require("pt2_attack").anger_now(p, now), I, src,
-            Ia, srca, arrive, need, C.BSV2_WALL_LIFE, until_t))
-          return true
-        end
-      end
+    local angry, I, src, Ia, srca, arrive = M.pill_angry_skip(state, world, info, b.mx, b.my, p, tmx, tmy, now, ctx)
+    if angry then
+      local target = math.min(M.repair_min_iv(info), math.ceil(need / C.BSV2_WALL_LIFE))
+      local calm = math.max(0, target - Ia) * (x.pill_cooldown_ticks or 32)
+      local until_t = now + arrive + math.max(calm, C.BSV2_ANGRY_RECHECK_GT)
+      U.set_blocked(state, U.mkey(b.mx, b.my), until_t, "base_shield_angry_skip")
+      print2(string.format(
+        "BASE_SHIELD_ANGRY_SKIP t=%d base=(%d,%d) pill=(%d,%d) anger=%.2f iv_now=%d(%s) iv_arrive=%d(%s) arrive=+%d need=%d hits=%d calm_at=%d",
+        now, b.mx, b.my, p.mx, p.my, require("pt2_attack").anger_now(p, now), I, src,
+        Ia, srca, arrive, need, C.BSV2_WALL_LIFE, until_t))
+      return true
     end
   end
   return false
+end
+
+-- start_skip's test for one pill p on pad (bmx,bmy), with no side effects.
+-- Also used by goals.lua M.refuel_shield_price (C.REFUEL_SHIELDED_PRICE),
+-- so the refuel price takes the same anger verdict as the shield start.
+-- true when the pill is too angry for the wall trick: its interval is not
+-- sustainable now and not by our arrival (tank travel from (tmx,tmy)),
+-- and the pad has no park point that needs no wall. ctx (optional,
+-- shared across pills of one pad): x = live_physics context, need =
+-- refuel_need_gt, arrive (filled on first use). Returns angry, I, src, Ia,
+-- srca, arrive (Ia, srca, arrive nil when the pill is calm now).
+function M.pill_angry_skip(state, world, info, bmx, bmy, p, tmx, tmy, now, ctx)
+  ctx = ctx or {}
+  local x = ctx.x
+  if not x then x = require("live_physics").context(info, {}); ctx.x = x end
+  local need = ctx.need
+  if not need then need = M.refuel_need_gt(state, info, x); ctx.need = need end
+  local I, src = M.est_interval(state, p, now, x)
+  if M.sustainable(I, need, nil, info) then return false, I, src end
+  local arrive = ctx.arrive
+  if not arrive then
+    arrive = 0
+    if tmx and not (tmx == bmx and tmy == bmy) then
+      local t = cpf.estimate_tank_travel_ticks(tmx, tmy, bmx, bmy, info.inboat and 1 or 0)
+      if t and t > 0 then arrive = t end
+    end
+    ctx.arrive = arrive
+  end
+  local Ia, srca = M.est_interval(state, p, now + arrive, x)
+  if M.sustainable(Ia, need, nil, info) then return false, I, src, Ia, srca, arrive end
+  -- a park point with no wall (out of range or missed) needs no trick
+  local _, pk = M.plan(state, world, p, bmx, bmy, nil)
+  if pk and pk.out then return false, I, src, Ia, srca, arrive end
+  return true, I, src, Ia, srca, arrive
 end
 
 -- Leave: block this base for refuel for BSV2_LEAVE_HOLD_GT (util.set_blocked,

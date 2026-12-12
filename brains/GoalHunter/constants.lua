@@ -1394,14 +1394,36 @@ M.REPOSITION_DOUBLE_RANGE = 10                 -- Andrew, 2026-12-05: tiles, sam
 -- KEEL / MAST: off.
 M.PILLTAKE_V2_EVALUATOR = true
 -- Debug only: with BRAIN_DEBUG_MODE and print2 on, run v2 next to v1 at each
--- shield scan and log one PT2_CMP line (no effect on play; the strip removes
--- the call from opt/, so prod never runs it).
+-- shield scan and log one PT2_CMP line (the strip removes the call from
+-- opt/, so prod never runs it). It did change play under the model clock
+-- (extra v2 work, split run ticks), so BRAIN_DEBUG_NO_FEEDBACK (on by
+-- default) turns it off.
 M.PT2_SIDE_BY_SIDE_LOG = true
 -- Debug only: a headless debug run (winbolods -brain-debug) records the
 -- pt2_* BrainTest layers, so a loaded session can show them. Each v2
 -- evaluation then also keeps every candidate and walks the shadow cells
 -- (pt2_shadow). No effect on play; the strip removes it from opt/.
 M.PT2_RECORD_LAYERS = true
+-- BRAIN_DEBUG_NO_FEEDBACK (2026-12-12, Andrew: "if you can find a way to
+-- make opt games deterministic that works"): a debug tool knob, not bot
+-- play. On: a -brain-debug game (viz, pool, jsonl, print2) plays the same
+-- game as the same command line without -brain-debug under the model clock
+-- (same snaps, same end). The debug work does nothing that changes a
+-- decision or adds pill take v2 / A* / Dijkstra work, which the model clock
+-- charges:
+--   * no side-by-side v2 run on a take v2 does not drive
+--     (PT2_SIDE_BY_SIDE_LOG; it also made the split run wait its ticks);
+--   * the pt2_* layers do not move v2 behind v1's shield.scan
+--     (PT2_V2_FIRST) and do not set keep_all (no lazy single takes);
+--   * no debug-only refuel_angry_move tank-reach find (A* fallback).
+--   * the pill_roles and pill_portfolio viz read pill roles with peek, so
+--     they do not move the 60 s role cache the reposition scan reads.
+-- The pt2_* layers still draw from v2's own result when v2 runs for play.
+-- Off: the old debug runs (more logs, not the production game). It changes
+-- nothing in a game without -brain-debug. PRESETS.mast and PRESETS.keel:
+-- not listed, so on (true) there too (test_preset_mast rule 1: a preset
+-- entry must differ from the default).
+M.BRAIN_DEBUG_NO_FEEDBACK = true
 -- Chains (N >= 2): a hostile pill met by the target's shells before they
 -- reach the tank is a link; the take then counts it as a kill. Off: v2 at
 -- N = 1 only (a link gives no credit). KEEL / MAST: false.
@@ -2413,6 +2435,26 @@ M.REFUEL_FIRE_PAD_TIE = true
 -- it 200 ticks and drove back again. No new numbers. goals.lua
 -- M.refuel_unshieldable. KEEL / MAST: false.
 M.REFUEL_REJECT_UNSHIELDABLE = true
+-- REFUEL_SHIELDED_PRICE (2026-12-12, Andrew: "REFUEL_SHIELDED_PRICE sounds
+-- good, but it should only count if the pill anger is low enough that it's
+-- a valid move ... for now, let's just treat bases with 2 or more pills in
+-- range how it is now"). Debug session 20261212_113145_1_g13_oil_helmloss
+-- part7of21 bot0, brain ticks 29850-30000: own base #3 (130,137), 48
+-- shells, was priced ~9,300-10,500 (danger 7368 from pill #8 at 7.1 tiles,
+-- which covers the whole pad) while the base shield could wall it off, so
+-- the tank left base #11 with 12/25 shells and never refuelled at #3. On:
+-- in the refuel pool price, an own base whose pad exactly ONE pill shoots
+-- with an open shell line, which the shield can stop (REFUEL_REJECT_
+-- UNSHIELDABLE test), which the shield arm would take (builder.bsv2_pick,
+-- the arm's own pick), and which is not too angry (base_shield_v2.
+-- pill_angry_skip, the BASE_SHIELD_ANGRY_SKIP start test) drops that pill's
+-- danger and adds the wall trip (builder walk there and back + time on the
+-- square, existing BSV2 / REPAIR_DEAD constants; no new numbers). 2 or more
+-- open-line pills: the old price. Log chip shieldprice{...} or
+-- shieldprice_skip{why} on REFUEL_P1. goals.lua M.refuel_shield_price.
+-- Needs REFUEL_REJECT_UNSHIELDABLE, BASE_SHIELD_ANY_GOAL, BASE_SHIELD_V2_PLAN
+-- and BASE_SHIELD_V2_STAY. KEEL / MAST: false.
+M.REFUEL_SHIELDED_PRICE = true
 -- REFUEL_UNUSABLE_BLOCK_TICKS (2026-12-11, Andrew: "if we do try it and
 -- find it unusable we can block it for 30s or something"; 30 s approved).
 -- With REFUEL_REJECT_UNSHIELDABLE on, a refuel pad that refuel_fire_fallback
@@ -12481,6 +12523,8 @@ M.PRESETS = {
     REFUEL_FIRE_PAD_TIE = false,
     -- 2026-12-11: a refuel pad a pill shoots that no blocker can cover is not rejected (old rule).
     REFUEL_REJECT_UNSHIELDABLE = false,
+    -- 2026-12-12: a pad one calm pill shoots keeps its full danger price, even when the base shield would stop it (old rule).
+    REFUEL_SHIELDED_PRICE = false,
     -- 2026-12-11: the base shield's front wall is the ray to the tank, even when shoved (old rule).
     BSV2_SHOVE_PARK_REF = false,
     -- 2026-12-11: the on-hit base shield wall is the ring square nearest the pill's angle (old rule).
@@ -13368,6 +13412,7 @@ M.PRESETS.mast = {
   PAD_LEAVE_SURVIVE_TURN            = false,  -- 2026-12-11: 2.2.1 had no base shield leave, so no exit-hit check
   REFUEL_FIRE_PAD_TIE               = false,  -- 2026-12-11: 2.2.1 had no refuel abort under pill fire, so no pad-hit tie
   REFUEL_REJECT_UNSHIELDABLE        = false,  -- 2026-12-11: 2.2.1 refuelled on a pad a pill shoots that no blocker could cover
+  REFUEL_SHIELDED_PRICE             = false,  -- 2026-12-12: 2.2.1 had no base shield, so no shielded refuel price
   BSV2_SHOVE_PARK_REF               = false,  -- 2026-12-11: 2.2.1 had no base shield harvest or verdict
   BASE_SHIELD_HIT_ON_LINE           = false,  -- 2026-12-11: 2.2.1 put the on-hit base shield wall at the pill's angle
   PAD_EXIT_AWAY                     = false,  -- 2026-12-11: 2.2.1 had no base shield leave, so no pad exit steer
