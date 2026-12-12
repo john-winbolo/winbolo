@@ -33,6 +33,8 @@
 --  15. our own move while he is out (C.BUILDER_SIM_TANK_MOVE): a goal
 --      change whose plan kills him keeps the old path; runs on a goal
 --      change and every BUILDER_OUT_RESIM_EVERY ticks only.
+--  16. the kill radius from the rules (C.BUILDER_SEND_KILL_FROM_RULES): a
+--      blast 268 wu from him is outside 128 + 128 and inside 144 + 128.
 --
 -- Run from this directory with the LuaJIT built beside the game:
 --   ../../build-own/_deps/luajit_src-src/src/luajit.exe test_builder_pill_fire_hold.lua
@@ -1088,6 +1090,44 @@ do
   C.BUILDER_OUT_DODGE = dodge0
 end
 for k, v in pairs(FOREST0) do FOREST[k] = v end
+
+
+-- ── 16. the kill radius from the rules (BUILDER_SEND_KILL_FROM_RULES) ───
+-- The steer zone round a blast is the kill radius plus
+-- BUILDER_SEND_STEER_MARGIN_WU (128). Knob off: the fixed 128, zone 256.
+-- Knob on: the live blast reach (U.lgm_open_blast_reach; shape 2, 144),
+-- zone 272. A pill shell in the air lands 268 wu from him (dest (108,132)).
+print("16. kill radius from the rules (BUILDER_SEND_KILL_FROM_RULES)")
+do
+  local U = require("util")
+  check("BUILDER_SEND_KILL_FROM_RULES default true", C.BUILDER_SEND_KILL_FROM_RULES == true)
+  check("  PRESETS.mast off", C.PRESETS.mast.BUILDER_SEND_KILL_FROM_RULES == false)
+  check("  PRESETS.keel off", C.PRESETS.keel.BUILDER_SEND_KILL_FROM_RULES == false)
+  local k0, paths, mwu, shape0 = C.BUILDER_SEND_KILL_FROM_RULES, C.BUILDER_SEND_STEER_PATHS,
+                                 C.BUILDER_SEND_STEER_MARGIN_WU, C.LGM_BLAST_SHAPE
+  C.BUILDER_SEND_STEER_PATHS, C.BUILDER_SEND_STEER_MARGIN_WU = 2, 128
+  local function run(on)
+    LOG = {}
+    C.BUILDER_SEND_KILL_FROM_RULES = on
+    local sh = { { TX - 64, TY - 264, 64, 255, 2 } }
+    return predict(tstate(), { pills = {}, pill_at = {} }, tinfo(TX, TY, sh), 108, 132, "road")
+  end
+  check("classic blast reach 144", U.lgm_open_blast_reach() == 144, U.lgm_open_blast_reach())
+  local r = run(false)
+  check("knob off (KILL 128, zone 256): the 268 wu blast misses: sent",
+        r and not r.hit and r.miss and math.floor(r.miss.d + 0.5) == 268, desc(r))
+  r = run(true)
+  check("knob on (KILL 144, zone 272): the 268 wu blast is a hit: refused",
+        r and r.hit and r.hit.how == "expiry", desc(r))
+  -- The 128 circle rule (shape 0): the reach is 128 again, zone 256.
+  C.LGM_BLAST_SHAPE = 0
+  check("shape 0: blast reach 128", U.lgm_open_blast_reach() == 128, U.lgm_open_blast_reach())
+  r = run(true)
+  check("knob on, shape 0 (KILL 128): sent", r and not r.hit, desc(r))
+  C.LGM_BLAST_SHAPE = shape0
+  C.BUILDER_SEND_KILL_FROM_RULES, C.BUILDER_SEND_STEER_PATHS = k0, paths
+  C.BUILDER_SEND_STEER_MARGIN_WU = mwu
+end
 
 print(string.format("\n%d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)

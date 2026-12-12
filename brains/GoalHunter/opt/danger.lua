@@ -2405,6 +2405,8 @@ function M.pill_shot_predict(state, world, info, now, dest_mx, dest_my, job, can
 
   local cx = PRED_CX
   local KILL = C.LGM_SHELL_KILL_RADIUS_WU or 128
+  -- C.BUILDER_SEND_KILL_FROM_RULES: the live blast reach (144 classic).
+  if C.BUILDER_SEND_KILL_FROM_RULES then KILL = U.lgm_open_blast_reach() end
   -- C.BUILDER_SEND_STEER_MARGIN_WU: with steering on, a blast within the
   -- kill radius plus the margin of him is a hit too (the real tank is up
   -- to a square off the c-sim track).
@@ -3543,6 +3545,8 @@ function M.builder_out_plan_hit(state, world, info, now)
   BO.trk_n, BO.trk = trk_n, trk
   local cx = BO_CX
   local KILL = C.LGM_SHELL_KILL_RADIUS_WU or 128
+  -- C.BUILDER_SEND_KILL_FROM_RULES: the live blast reach (144 classic).
+  if C.BUILDER_SEND_KILL_FROM_RULES then KILL = U.lgm_open_blast_reach() end
   cx.MARGIN2, cx.TMARGIN2 = nil, nil
   if math.floor(C.BUILDER_SEND_STEER_PATHS or 0) >= 1
      and (C.BUILDER_SEND_STEER_MARGIN_WU or 0) > 0 then
