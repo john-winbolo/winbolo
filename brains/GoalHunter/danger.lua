@@ -954,6 +954,14 @@ end
 local function walk_home(x, y, t0, steps, dmx, dmy, trk_n, trk, still_x,
                          still_y, onboat, refuel, dest_speed)
   local n = 0
+  -- C.BUILDER_SIM_STUCK_BLESS: his own square has man speed 0 (the wall he
+  -- built) and is not the blessed one: bless it, as lgmReturnStepCore does
+  -- with the engine's blessX/blessY; the bless ends when he steps off it.
+  local sbx, sby = -1, -1
+  if C.BUILDER_SIM_STUCK_BLESS and not onboat then
+    local bmx, bmy = bit.rshift(x, 8), bit.rshift(y, 8)
+    if home_man_speed(bmx, bmy, dmx, dmy, dest_speed) <= 0 then sbx, sby = bmx, bmy end
+  end
   for k = 1, steps do
     local tx, ty = still_x, still_y
     if trk_n > 0 then
@@ -964,17 +972,24 @@ local function walk_home(x, y, t0, steps, dmx, dmy, trk_n, trk, still_x,
     if x == tx and y == ty then return n, k end
     local a = eng_angle(x, y, tx, ty)
     local bmx, bmy = bit.rshift(x, 8), bit.rshift(y, 8)
-    local speed = onboat and refuel or home_man_speed(bmx, bmy, dmx, dmy, dest_speed)
+    local speed
+    if onboat or (bmx == sbx and bmy == sby) then speed = refuel
+    else speed = home_man_speed(bmx, bmy, dmx, dmy, dest_speed) end
     local xa, ya = eng_step(a, speed)
     local nbmx = bit.rshift(x + xa, 8)
     local nbmy = bit.rshift(y + ya, 8)
-    if onboat or home_man_speed(bmx, nbmy, dmx, dmy, dest_speed) > 0 then
+    if onboat or home_man_speed(bmx, nbmy, dmx, dmy, dest_speed) > 0
+       or (bmx == sbx and nbmy == sby) then
       y = y + ya
     else
       nbmy = bmy
     end
-    if onboat or home_man_speed(nbmx, nbmy, dmx, dmy, dest_speed) > 0 then
+    if onboat or home_man_speed(nbmx, nbmy, dmx, dmy, dest_speed) > 0
+       or (nbmx == sbx and nbmy == sby) then
       x = x + xa
+    end
+    if sbx >= 0 and (bit.rshift(x, 8) ~= sbx or bit.rshift(y, 8) ~= sby) then
+      sbx, sby = -1, -1
     end
     if math.abs(x - tx) <= LGM_RETURN_MAX_GOAL
        and math.abs(y - ty) <= LGM_RETURN_MAX_GOAL then
@@ -985,6 +1000,8 @@ local function walk_home(x, y, t0, steps, dmx, dmy, trk_n, trk, still_x,
   end
   return n, nil
 end
+
+M._walk_home, M._RET = walk_home, RET   -- tests (test_bod_lag_fix.lua)
 
 -- man_at_cd with the engine's walk home: RET instead of the walk out in
 -- reverse, and in the tank only from step home_k on.
@@ -3303,12 +3320,13 @@ local function fb_in_box(x, y, cx, cy, slack)
 end
 
 -- Fill TL from tick `t0` with a walk from (sx, sy) to square (mx, my).
+-- (bx, by): the blessed square (default: the target square).
 -- Returns the next free tick, the last place and whether he got there.
-local function fb_walk(t0, last, sx, sy, mx, my)
+local function fb_walk(t0, last, sx, sy, mx, my, bx, by)
   local need = last - t0 + 1
   if need <= 0 then return t0, sx, sy, false end
   if type(cpf_lgm_walk_path_wu) ~= "function" then return t0, sx, sy, false end
-  local n = cpf_lgm_walk_path_wu(math.floor(sx), math.floor(sy), mx, my, mx, my,
+  local n = cpf_lgm_walk_path_wu(math.floor(sx), math.floor(sy), mx, my, bx or mx, by or my,
                                  need, C.BUILDER_POOL_LGM_STUCK_TICKS or 150, WB) or 0
   local x, y = sx, sy
   local t = t0
@@ -3357,8 +3375,15 @@ local function fb_timeline(last, x, y, phase, dmx, dmy, dwell, home_mx, home_my)
     fb_hold(t, last, x, y)
     return "back_nohome", t
   end
+  -- C.BUILDER_SIM_STUCK_BLESS: he stands on a square with man speed 0
+  -- (the wall he built): that square is his blessed one (walk_home above).
+  local bx, by = nil, nil
+  if C.BUILDER_SIM_STUCK_BLESS and type(cpf_lgm_man_speed) == "function" then
+    local smx, smy = bit.rshift(math.floor(x), 8), bit.rshift(math.floor(y), 8)
+    if (cpf_lgm_man_speed(smx, smy) or 1) <= 0 then bx, by = smx, smy end
+  end
   local home
-  t, x, y, home = fb_walk(t, last, x, y, home_mx, home_my)
+  t, x, y, home = fb_walk(t, last, x, y, home_mx, home_my, bx, by)
   if home then fb_hold(t, last, false, false)
   else fb_hold(t, last, x, y) end
   return "back"
@@ -3842,6 +3867,9 @@ local function bod_fill(state, world, info, now, last)
       st.bless_x, st.bless_y = disp.x, disp.y
     end
   end
+  -- C.BUILDER_SIM_STUCK_BLESS: the C walk home blesses his own square when
+  -- no square is blessed and his square has man speed 0.
+  st.stuck_bless = C.BUILDER_SIM_STUCK_BLESS and 1 or 0
   local ping = tonumber(info.ping_ms) or 0
   if ping < 0 then ping = 0 end
   st.jitter_down = math.floor(math.floor((ping + 10) / 20) / 2)
@@ -3926,6 +3954,8 @@ local function bod_fill(state, world, info, now, last)
   end
   return model
 end
+
+M._bod_fill, M._BOD_ST = bod_fill, BOD_ST   -- tests (test_bod_lag_fix.lua)
 
 -- Tests: where shell ob blows up on our tank's track (trk_n, trk; 0 = it
 -- stands at info.tankx, tanky), with no builder out: x, y, errand tick.

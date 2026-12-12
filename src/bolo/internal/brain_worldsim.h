@@ -495,6 +495,10 @@ typedef struct {
   int go_n;
   int32_t go_x[WSIM_DODGE_MAX_WALK], go_y[WSIM_DODGE_MAX_WALK];
   uint8_t bless_x, bless_y;  /* his blessed square on the way home */
+  /* GoalHunter C.BUILDER_SIM_STUCK_BLESS: 1 = on the way home with no
+   * blessed square, a square with man speed 0 under him is blessed (the
+   * wall he just built; the engine blesses his job square). 0: he stays. */
+  int stuck_bless;
   /* The input delay: each pill shot is also tried this many ticks early
    * and late (ghost shells: they test our builder, they push nothing). */
   int jitter_down;
@@ -564,6 +568,8 @@ int brainWorldSimDodge(BrainWorldSim *sim, const WSimDodgeIn *in,
 
 /* Our tank after ticks 1 .. n of the last run (the engine-match tests). */
 int brainWorldSimDodgeTrack(const BrainWorldSim *sim, int n, int32_t *wx, int32_t *wy);
+/* Our builder after ticks 1 .. n of the last run (the engine-match tests). */
+int brainWorldSimDodgeManTrack(const BrainWorldSim *sim, int n, int32_t *wx, int32_t *wy);
 
 /* The reach filter's counts from the last brainWorldSimDodge run. */
 int brainWorldSimDodgeKept(const BrainWorldSim *sim, int *kept, int *dropped);

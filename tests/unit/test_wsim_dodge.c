@@ -33,6 +33,10 @@
  *   run_wsim_dodge_blast_back  - the builder walks back to a driving tank
  *       under pill fire and a blast kills him on the way
  *   run_wsim_dodge_expiry      - a shell ends its life beside the builder
+ *   run_wsim_dodge_stuck_bless - the builder walks home from the wall he
+ *       just built (the engine blesses his job square; the brain run has
+ *       no record of it and blesses the speed-0 square under him,
+ *       GoalHunter C.BUILDER_SIM_STUCK_BLESS); off, he stays on the wall
  *
  * Turning is not compared: the first tick of a turn crosses a gunsight
  * pixel (tank.c tankVisibleTurn), and the brain does not see the gunsight.
@@ -142,6 +146,9 @@ typedef struct {
   int man_back;          /* walking home (else standing at his stand) */
   int want_dead;         /* 1 he dies, 0 he lives, -1 either */
   int want_hits;         /* the tank is hit (some armour lost) */
+  int man_wall;          /* a building under the builder, his job square
+                          * (blessed in the engine); his track is compared */
+  int stuck_bless;       /* WSimDodgeIn.stuck_bless */
 } WdCase;
 
 static BYTE wd_map[256 * 256];
@@ -189,6 +196,8 @@ static int wd_case(const WdCase *k, int set) {
   int ox, oy, x, y, i, t, eng_dead = -1, n;
   WORLD tx0, ty0;
   int32_t ex[WD_TICKS], ey[WD_TICKS], cx[WD_TICKS], cy[WD_TICKS];
+  int32_t emx[WD_TICKS], emy[WD_TICKS], bmx[WD_TICKS], bmy[WD_TICKS];
+  int eng_home = -1;
   BYTE arm0, arm1, s1, m1, t1;
   pillboxes pb;
   const char *sn = WD_SETS[set].name;
@@ -242,6 +251,12 @@ static int wd_case(const WdCase *k, int set) {
     (*man)->y = (WORLD) (ty0 + k->man_dy);
     (*man)->blessX = 0;
     (*man)->blessY = 0;
+    if (k->man_wall) {
+      BYTE wmx = (BYTE) ((*man)->x >> 8), wmy = (BYTE) ((*man)->y >> 8);
+      mapSetPos(gs, &gs->mp, wmx, wmy, BUILDING, FALSE, FALSE);
+      (*man)->blessX = wmx;
+      (*man)->blessY = wmy;
+    }
     if (k->man_back) {
       (*man)->state = LGM_STATE_RETURN;
       (*man)->waitTime = 0;
@@ -279,6 +294,7 @@ static int wd_case(const WdCase *k, int set) {
   in->phase = k->man_back ? WSIM_DODGE_BACK : WSIM_DODGE_DWELL;
   in->dwell_left = WD_BIG_WAIT + 1;
   in->rewind_max = 1;
+  in->stuck_bless = k->stuck_bless;
   {
     shells q = gs->shs;
     while (q != NULL && in->n_shells < WSIM_DODGE_MAX_SHELLS) {
@@ -308,6 +324,7 @@ static int wd_case(const WdCase *k, int set) {
   brainWorldSimSetMap(ws, wd_map);
   UT_ASSERT_MSG(brainWorldSimDodge(ws, in, &cand, &out) == 1, "%s/%s: the run did not run", k->name, sn);
   n = brainWorldSimDodgeTrack(ws, out.ticks, cx, cy);
+  brainWorldSimDodgeManTrack(ws, out.ticks, bmx, bmy);
   brainWorldSimDestroy(ws);
   free(in);
 
@@ -322,6 +339,9 @@ static int wd_case(const WdCase *k, int set) {
     ex[t] = (int32_t) wx;
     ey[t] = (int32_t) wy;
     lgmUpdate(gs, &gs->lgmen[0], &gs->tanks[0]);
+    emx[t] = (int32_t) gs->lgmen[0]->x;
+    emy[t] = (int32_t) gs->lgmen[0]->y;
+    if (eng_home < 0 && gs->lgmen[0]->inTank) eng_home = t + 1;
     pillsUpdate(gs, gs->tanks, conn, MAX_TANKS);
     tanksArray[0] = gs->tanks[0];
     lgmPtrs[0] = &gs->lgmen[0];
@@ -356,6 +376,24 @@ static int wd_case(const WdCase *k, int set) {
                 k->name, sn, (int) arm0 - (int) arm1, out.damage);
   if (k->want_hits) {
     UT_ASSERT_MSG(out.hits > 0, "%s/%s: no shell hit the tank", k->name, sn);
+  }
+  /* The builder's walk home off the wall: the engine's track, or (no
+   * stuck bless) the brain run keeps him on his start place. */
+  if (k->man_wall) {
+    int last = (eng_home > 0) ? eng_home - 1 : WD_TICKS;
+    UT_ASSERT_MSG(eng_home > 0, "%s/%s: the engine builder never got home", k->name, sn);
+    for (t = 0; t < last && t < out.ticks; t++) {
+      if (k->stuck_bless) {
+        UT_ASSERT_MSG(emx[t] == bmx[t] && emy[t] == bmy[t],
+                      "%s/%s: tick %d the engine builder is at (%d,%d), the brain run (%d,%d)",
+                      k->name, sn, t + 1, (int) emx[t], (int) emy[t], (int) bmx[t], (int) bmy[t]);
+      } else {
+        UT_ASSERT_MSG(bmx[t] == (int32_t) (WORLD) (tx0 + k->man_dx) &&
+                      bmy[t] == (int32_t) (WORLD) (ty0 + k->man_dy),
+                      "%s/%s: tick %d no stuck bless, the brain builder moved to (%d,%d)",
+                      k->name, sn, t + 1, (int) bmx[t], (int) bmy[t]);
+      }
+    }
   }
   return 0;
 }
@@ -504,6 +542,24 @@ int run_wsim_dodge_blast_back(void) {
   k.man_back = 1;
   k.want_dead = -1;
   k.want_hits = 1;
+  return wd_all_sets(&k);
+}
+
+int run_wsim_dodge_stuck_bless(void) {
+  WdCase k;
+  memset(&k, 0, sizeof(k));
+  k.name = "stuck_bless";
+  k.dir = TANK_NORTH;
+  k.tb = TNONE;
+  k.man_dx = -300;   /* one square west of the tank: his new wall */
+  k.man_dy = 40;
+  k.man_back = 1;
+  k.man_wall = 1;
+  k.want_dead = 0;
+  k.stuck_bless = 1;
+  if (wd_all_sets(&k) != 0) return 1;
+  k.name = "stuck_bless_off";
+  k.stuck_bless = 0;
   return wd_all_sets(&k);
 }
 
