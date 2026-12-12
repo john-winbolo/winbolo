@@ -195,15 +195,16 @@ do
   check("hit 2: no repair", not V2.needs_repair(st, W.mx, W.my))
   V2.hits_tab(st)[WK] = 3
   -- C.BSV2_REPAIR_ONE_LEFT off: the old hit-3 rule (test_bsv2_repair_one_left.lua has the new one)
-  local ONE_LEFT0 = C.BSV2_REPAIR_ONE_LEFT
+  local ONE_LEFT0, AT_ONCE0 = C.BSV2_REPAIR_ONE_LEFT, C.BSV2_REPAIR_AT_ONCE
   C.BSV2_REPAIR_ONE_LEFT = false
+  C.BSV2_REPAIR_AT_ONCE = false   -- test_bsv2_repair_at_once.lua has the send-early rule
   check("hit 3, no interval (short rule): 2 left, repair",
         V2.hits_left(st, W.mx, W.my) == 2 and V2.needs_repair(st, W.mx, W.my))
   check("hit 3, iv 100: no repair (wait for 1 hit left)", not V2.needs_repair(st, W.mx, W.my, 100))
   check("hit 3, iv 49 (< BSV2_REPAIR_LATE_MIN_IV 50): repair", V2.needs_repair(st, W.mx, W.my, 49))
   check("repair_at_hits: iv 50 -> 4, iv 49 -> 3, nil -> 3",
         V2.repair_at_hits(50) == 4 and V2.repair_at_hits(49) == 3 and V2.repair_at_hits(nil) == 3)
-  C.BSV2_REPAIR_ONE_LEFT = ONE_LEFT0
+  C.BSV2_REPAIR_ONE_LEFT, C.BSV2_REPAIR_AT_ONCE = ONE_LEFT0, AT_ONCE0
   V2.hits_tab(st)[WK] = 4
   check("hit 4, iv 100: 1 left, repair", V2.hits_left(st, W.mx, W.my) == 1
         and V2.needs_repair(st, W.mx, W.my, 100))

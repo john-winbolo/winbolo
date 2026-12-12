@@ -195,7 +195,10 @@ do
   TER[WK] = C.T_HALFBUILD
   V2.hits_tab(st)[WK] = 3
   C.BSV2_REPAIR_ONE_LEFT = true
+  local AT_ONCE0 = C.BSV2_REPAIR_AT_ONCE
+  C.BSV2_REPAIR_AT_ONCE = false   -- test_bsv2_repair_at_once.lua has the send-early rule
   check("on: hit 3, iv 46: no repair yet", not V2.needs_repair(st, W.mx, W.my, 46))
+  C.BSV2_REPAIR_AT_ONCE = AT_ONCE0
   C.BSV2_REPAIR_ONE_LEFT = false
   check("off: hit 3, iv 46: repair", V2.needs_repair(st, W.mx, W.my, 46))
   V2.hits_tab(st)[WK] = 4

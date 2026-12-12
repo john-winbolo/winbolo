@@ -3204,6 +3204,30 @@ M.BSV2_REPAIR_MIN_IV     = 45   -- spec: repair only with this interval or more 
 -- numbers. false = the old rule (hit 3 under BSV2_REPAIR_LATE_MIN_IV, gate
 -- 45). KEEL / MAST: false.
 M.BSV2_REPAIR_ONE_LEFT   = true
+-- BSV2_REPAIR_AT_ONCE (2026-12-11, Andrew: "just make it repair after the
+-- fourth wall hit"; arenas ex9_iv42_on / ex9_iv47_on). The hit-4 repair
+-- must put the builder on the wall square just after hit 4 lands and off
+-- it before hit 5. With the pill beside the wall the shell lands in its
+-- fire tick (it starts shell_start_add steps out), so the brain sees hit 4
+-- only after it landed, and the walk (15) plus the time on the square
+-- (35) does not fit before hit 5 (42). The old gate waited for the hit-4
+-- count, then sent in the gap before hit 5 (t=601, hit 5 at 606): the man
+-- came to rubble and died on the rebuilt wall. true => (base_shield_v2
+-- M.needs_repair, M.gate, M.track, M.verdict):
+--   * a half wall with BSV2_REPAIR_AT_HITS - 1 hits is repair work, and
+--     the gate sends when the man steps on just after the landing of hit
+--     BSV2_REPAIR_AT_HITS (the gate's own step-on window, timed from the
+--     last landing plus the interval): the send can come before that hit
+--     lands;
+--   * no repair send whose step-on follows a landing that leaves the wall
+--     rubble (a late send): the man waits in the tank;
+--   * the fire that is seen in the same tick as the full wall turns half
+--     (the shell landed in its fire tick) is that first hit, not a second
+--     one (it was counted twice, so the repair came one hit early);
+--   * a no_rebuild leave waits while the builder is out (he walks back to
+--     a tank on the pad, not to one driving away).
+-- No new numbers. false => the old rules. KEEL / MAST: false.
+M.BSV2_REPAIR_AT_ONCE    = true
 M.BSV2_ONSQUARE_GT       = 35   -- spec: builder time on the wall square (lgm_build_ticks 20, lgm.c:1005, plus the step on and off)
 M.BSV2_STEP_ON_LO        = 1    -- spec: step onto the square 1..2 gt after a landing
 M.BSV2_STEP_ON_HI        = 2
@@ -12273,6 +12297,8 @@ M.PRESETS = {
     BUILDER_STEER_NO_DEST_SQUARE = false,
     -- 2026-12-11: a base shield leave waits for the refuel pass to drop the goal (old rule).
     BSV2_LEAVE_DROP_GOAL = false,
+    -- 2026-12-11: base shield hit-4 repair waits for the hit-4 count; late sends allowed (old rule).
+    BSV2_REPAIR_AT_ONCE = false,
     -- 2026-12-11: a pad leave under pill fire does not wait for armour to survive the exit (old rule).
     PAD_LEAVE_SURVIVE_TURN = false,
     -- 2026-12-11: a refuel pad hit counts only with a named (angry) fire source (old rule).
@@ -13151,6 +13177,7 @@ M.PRESETS.mast = {
   REFUEL_ANGRY_PILL_MOVE            = false,  -- 2026-12-11: 2.2.1 had no base shield, so no angry-pill move
   BUILDER_STEER_NO_DEST_SQUARE      = false,  -- 2026-12-11: 2.2.1 had no send steer
   BSV2_LEAVE_DROP_GOAL              = false,  -- 2026-12-11: 2.2.1 had no base shield leave
+  BSV2_REPAIR_AT_ONCE               = false,  -- 2026-12-11: 2.2.1 had no base shield repair (v2 off)
   PAD_LEAVE_SURVIVE_TURN            = false,  -- 2026-12-11: 2.2.1 had no base shield leave, so no exit-hit check
   REFUEL_FIRE_PAD_TIE               = false,  -- 2026-12-11: 2.2.1 had no refuel abort under pill fire, so no pad-hit tie
   REFUEL_REJECT_UNSHIELDABLE        = false,  -- 2026-12-11: 2.2.1 refuelled on a pad a pill shoots that no blocker could cover
