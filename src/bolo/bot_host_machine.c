@@ -278,6 +278,11 @@ bool botHostSlotSetAllowed(bool playerHost, int owner, int player) {
     return playerHost && owner >= 0 && player == owner;
 }
 
+int botHostMaxSlotsFloor(bool ownComputer, int floor) {
+    if (ownComputer || floor < 0) return 0;
+    return floor;
+}
+
 int botHostDynamicForRun(int dynamic, bool seed, bool luaSeed,
                          bool noBudgetKill) {
     if (seed && luaSeed && noBudgetKill) return 0;

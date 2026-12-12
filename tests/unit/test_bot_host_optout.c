@@ -996,5 +996,14 @@ int run_bot_host_slot_owner_only(void) {
     /* A Bot Host program's row: nobody, the host owner included. */
     UT_ASSERT(!botHostSlotSetAllowed(false, 0, 0));
     UT_ASSERT(!botHostSlotSetAllowed(false, -1, 0));
+    /* The off switch takes no floor: the player's own computer may go to
+     * 0 at any moment, whatever floor the server sends (16 included). Any
+     * other row keeps the floor. */
+    UT_ASSERT(botHostMaxSlotsFloor(true, 4) == 0);
+    UT_ASSERT(botHostMaxSlotsFloor(true, 16) == 0);
+    UT_ASSERT(botHostMaxSlotsFloor(true, 0) == 0);
+    UT_ASSERT(botHostMaxSlotsFloor(false, 4) == 4);
+    UT_ASSERT(botHostMaxSlotsFloor(false, 0) == 0);
+    UT_ASSERT(botHostMaxSlotsFloor(false, -1) == 0);
     return 0;
 }

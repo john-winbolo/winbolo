@@ -701,10 +701,12 @@ static void renderBotHostMaxBox(int idx, const ClientBotHostRow *r,
     ImGui::TextDisabled("%s", langGetText(STR_DLGLOBBY_BOTHOST_MAX_LABEL));
     ImGui::SameLine();
     /* The slot floor: the bots this host runs that the other places have
-     * no room for. An old server sends none (0). */
+     * no room for. An old server sends none (0). The player's own box
+     * takes none: it is the off switch, so 0 stays one pick away. */
+    const int slotFloor = botHostMaxSlotsFloor(own, (int)r->slotFloor);
     char floorTip[256];
     lobbySlotFloorTip(floorTip, sizeof(floorTip), false,
-                      (int)r->slotFloorBots, (int)r->slotFloor);
+                      (int)r->slotFloorBots, slotFloor);
     /* The capacity bands: full up to fits, less up to the host brain's
      * "less capacity" top (none from an older server or host). */
     const int less = (r->rowLimitsHave && r->limitLess > 0)
@@ -714,7 +716,7 @@ static void renderBotHostMaxBox(int idx, const ClientBotHostRow *r,
                        sizeof(limitedTip));
     const int v = lobbyBotSlotsCombo("##bothostmax", value, preview, fits,
                                      own, tip, false, overTip,
-                                     (int)r->slotFloor, floorTip, less,
+                                     slotFloor, floorTip, less,
                                      lessTip, limitedTip);
     if (v >= 0 && own) {
         char text[16];

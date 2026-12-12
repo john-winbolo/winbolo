@@ -999,8 +999,14 @@ int serverBotHostSetSlotOverride(ServerSim *sim, int row, int value,
                 hc->name, player);
         return BOT_HOST_SLOT_SET_LOCKED;
     }
+    /* Only a player's own computer gets here, and its Max slots is the
+     * off switch: botHostMaxSlotsFloor gives it no floor, so no value is
+     * refused for one. The bots over the new value go back to the
+     * server. */
     if (value >= 0 && value <= MAX_TANKS &&
-        botHostSlotFloorRefuses(value, botHostFloor[row + 1],
+        botHostSlotFloorRefuses(value,
+                                botHostMaxSlotsFloor(hc->playerHost,
+                                                     botHostFloor[row + 1]),
                                 botHostEffSlots(row))) {
         fprintf(stderr, "[bothost] Bot Host \"%s\": slot change to %d by "
                         "player %d refused (it runs %d bots and the other "
