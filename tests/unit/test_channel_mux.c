@@ -2607,6 +2607,253 @@ done:
     return 0;
 }
 
+/* ---- segments held for the application are not a gap ---- */
+
+/* A receiver takes segments off a channel when its application asks for them,
+ * which can be after they arrive: the client leaves the map and game segments
+ * of a standalone frame for its next snapshot's drain. Its ack in between
+ * names the delivery point, with everything after it already buffered and in
+ * order. Nothing is missing, so the sender must not resend: reporting those
+ * held segments as a gap made the server send every map change that rode a
+ * standalone frame a second time.
+ *
+ * A segment that really is missing behind held ones is still reported, and
+ * the tail is resent before the retransmit timeout as before. */
+static int t_held_segments_are_not_a_gap(void) {
+    ChannelMux *a = (ChannelMux *)malloc(sizeof(*a));
+    ChannelMux *b = (ChannelMux *)malloc(sizeof(*b));
+    uint8_t frame[MAXFRAME];
+    uint8_t out[CHANNEL_MAX_SEG];
+    uint8_t msg[4];
+    uint16_t olen;
+    uint32_t i;
+    uint32_t delivered = 0;
+    int la, lb;
+    const char *why = "allocation failed";
+    const uint8_t ch = CHANNEL_MAP;
+    if (!a || !b) {
+        goto done;
+    }
+    channelMuxInit(a);
+    channelMuxInit(b);
+
+    /* tick 0: six messages in one frame, all of them reach b. */
+    channelTick(a, 0, LINK_RTT_MS);
+    channelTick(b, 0, LINK_RTT_MS);
+    why = "could not send the first six messages";
+    for (i = 0; i < 6; i++) {
+        putIdx(msg, i);
+        if (!channelSend(a, ch, msg, 4)) {
+            goto done;
+        }
+    }
+    la = channelBuildFrame(a, frame, FRAME_BUDGET);
+    if (parseSegCount(frame, la) != 6) {
+        goto done;
+    }
+    channelRecvFrame(b, frame, la);
+
+    /* b's application takes two and leaves four on the channel. */
+    why = "the first two messages were not delivered in order";
+    for (i = 0; i < 2; i++) {
+        if (!channelReceive(b, ch, out, &olen) || getIdx(out) != delivered) {
+            goto done;
+        }
+        delivered++;
+    }
+    if (b->ch[ch].expectedSeq != 2 || b->ch[ch].recvHighestSeq != 6) {
+        goto done;
+    }
+
+    /* tick 1: b's ack reaches a. It acknowledges two; the four b holds are
+     * no reason to send anything again. */
+    channelTick(a, 1, LINK_RTT_MS);
+    channelTick(b, 1, LINK_RTT_MS);
+    lb = channelBuildFrame(b, frame, FRAME_BUDGET);
+    channelRecvFrame(a, frame, lb);
+    why = "segments held in order past the delivery point were reported as a "
+          "gap, and the sender rewound to resend them";
+    if (a->ch[ch].ackedSeq != 2 || a->ch[ch].txNext != a->ch[ch].nextSeq ||
+        a->ch[ch].nakIssued) {
+        goto done;
+    }
+    la = channelBuildFrame(a, frame, FRAME_BUDGET);
+    if (parseSegCount(frame, la) != 0) {
+        goto done;
+    }
+
+    /* tick 2: three more, a frame each. The middle one is lost, so b now has
+     * a real hole (seq 7) behind the four it is still holding. */
+    channelTick(a, 2, LINK_RTT_MS);
+    channelTick(b, 2, LINK_RTT_MS);
+    why = "could not send the three later messages";
+    for (i = 6; i < 9; i++) {
+        putIdx(msg, i);
+        if (!channelSend(a, ch, msg, 4)) {
+            goto done;
+        }
+        la = channelBuildFrame(a, frame, FRAME_BUDGET);
+        if (parseSegCount(frame, la) != 1) {
+            goto done;
+        }
+        if (i != 7) {
+            channelRecvFrame(b, frame, la);
+        }
+    }
+
+    /* tick 3 (below the timeout of 4): b's ack still names seq 2, and this
+     * time it reports the hole. a rewinds and resends its unacked tail. */
+    channelTick(a, 3, LINK_RTT_MS);
+    channelTick(b, 3, LINK_RTT_MS);
+    lb = channelBuildFrame(b, frame, FRAME_BUDGET);
+    channelRecvFrame(a, frame, lb);
+    why = "a segment missing behind held ones was not reported as a gap";
+    if (a->ch[ch].ackedSeq != 2 || a->ch[ch].txNext != 2 ||
+        !a->ch[ch].nakIssued) {
+        goto done;
+    }
+    la = channelBuildFrame(a, frame, FRAME_BUDGET);
+    channelRecvFrame(b, frame, la);
+    why = "the resent tail did not deliver every message in order";
+    while (channelReceive(b, ch, out, &olen)) {
+        if (getIdx(out) != delivered) {
+            goto done;
+        }
+        delivered++;
+    }
+    if (delivered != 9 || b->ch[ch].expectedSeq != 9) {
+        goto done;
+    }
+    if (checkSendInvariants(a, a->ch[ch].window)) {
+        why = "send-side invariants broken";
+        goto done;
+    }
+    why = NULL;
+done:
+    free(a);
+    free(b);
+    if (why != NULL) {
+        UT_FAIL("%s", why);
+    }
+    return 0;
+}
+
+/* ---- taking held segments off the channel acknowledges them ---- */
+
+/* The ack names the delivery point, and the receiver moves that point when
+ * its application takes segments, not when they arrive. An ack sent while
+ * segments were still held is out of date as soon as they are taken, and if
+ * nothing else arrives on the channel there was no reason left to send
+ * another: the sender kept the segments in its window until its retransmit
+ * timeout, resent them, and only that drew the ack. The window they held was
+ * closed to new messages in the meantime.
+ *
+ * Six messages arrive, two are taken, the ack for two goes out. The other
+ * four are then taken with no new traffic on the channel. The next frame must
+ * carry the ack for all six, before the timeout, with nothing resent. */
+static int t_delivery_of_held_segments_is_acked(void) {
+    ChannelMux *a = (ChannelMux *)malloc(sizeof(*a));
+    ChannelMux *b = (ChannelMux *)malloc(sizeof(*b));
+    uint8_t frame[MAXFRAME];
+    uint8_t out[CHANNEL_MAX_SEG];
+    uint8_t msg[4];
+    uint16_t olen;
+    uint32_t i;
+    uint32_t delivered = 0;
+    int la, lb;
+    const char *why = "allocation failed";
+    const uint8_t ch = CHANNEL_MAP;
+    if (!a || !b) {
+        goto done;
+    }
+    channelMuxInit(a);
+    channelMuxInit(b);
+
+    /* tick 0: six messages in one frame, all of them reach b. */
+    channelTick(a, 0, LINK_RTT_MS);
+    channelTick(b, 0, LINK_RTT_MS);
+    why = "could not send six messages in one frame";
+    for (i = 0; i < 6; i++) {
+        putIdx(msg, i);
+        if (!channelSend(a, ch, msg, 4)) {
+            goto done;
+        }
+    }
+    la = channelBuildFrame(a, frame, FRAME_BUDGET);
+    if (parseSegCount(frame, la) != 6) {
+        goto done;
+    }
+    channelRecvFrame(b, frame, la);
+
+    /* b's application takes two; tick 1 carries the ack for those. */
+    why = "the first two messages were not delivered and acknowledged";
+    for (i = 0; i < 2; i++) {
+        if (!channelReceive(b, ch, out, &olen) || getIdx(out) != delivered) {
+            goto done;
+        }
+        delivered++;
+    }
+    channelTick(a, 1, LINK_RTT_MS);
+    channelTick(b, 1, LINK_RTT_MS);
+    lb = channelBuildFrame(b, frame, FRAME_BUDGET);
+    channelRecvFrame(a, frame, lb);
+    if (a->ch[ch].ackedSeq != 2) {
+        goto done;
+    }
+
+    /* b's application takes the four it was holding. Nothing new has
+     * arrived on the channel since the last ack. */
+    why = "the four held messages were not delivered in order";
+    while (channelReceive(b, ch, out, &olen)) {
+        if (getIdx(out) != delivered) {
+            goto done;
+        }
+        delivered++;
+    }
+    if (delivered != 6) {
+        goto done;
+    }
+
+    /* tick 2 (below the timeout of 4): b's next frame says so. */
+    channelTick(a, 2, LINK_RTT_MS);
+    channelTick(b, 2, LINK_RTT_MS);
+    lb = channelBuildFrame(b, frame, FRAME_BUDGET);
+    channelRecvFrame(a, frame, lb);
+    why = "segments taken off the channel after the last ack were never "
+          "acknowledged: the sender still holds them and will resend them "
+          "at its timeout";
+    if (a->ch[ch].ackedSeq != 6) {
+        goto done;
+    }
+
+    /* Nothing is left to resend, at the timeout or after it, and b has
+     * nothing more to say either. */
+    why = "the sender resent segments that had been acknowledged";
+    channelTick(a, 6, LINK_RTT_MS);
+    channelTick(b, 6, LINK_RTT_MS);
+    la = channelBuildFrame(a, frame, FRAME_BUDGET);
+    if (parseSegCount(frame, la) != 0) {
+        goto done;
+    }
+    why = "the receiver sent a second ack with nothing new to report";
+    lb = channelBuildFrame(b, frame, FRAME_BUDGET);
+    if (lb < 1 || frame[0] != 0) {
+        goto done;
+    }
+    if (checkSendInvariants(a, a->ch[ch].window)) {
+        why = "send-side invariants broken";
+        goto done;
+    }
+    why = NULL;
+done:
+    free(a);
+    free(b);
+    if (why != NULL) {
+        UT_FAIL("%s", why);
+    }
+    return 0;
+}
+
 int run_channel_mux(void) {
     /* The control channel must carry its sequence space straight across a
      * lobby->running phase change with no reset; that is the load-bearing
@@ -2708,6 +2955,12 @@ int run_channel_mux(void) {
         return 1;
     }
     if (t_fast_retransmit()) {
+        return 1;
+    }
+    if (t_held_segments_are_not_a_gap()) {
+        return 1;
+    }
+    if (t_delivery_of_held_segments_is_acked()) {
         return 1;
     }
     if (t_soak()) {

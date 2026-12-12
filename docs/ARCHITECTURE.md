@@ -819,11 +819,11 @@ blocking is per-channel):
 
 | id | channel | flavor | carries |
 | --- | --- | --- | --- |
-| 0 | `CHANNEL_GAME` | message | reliable must-arrive game events: kills, mine reveals, server / assistant / LGM-lost text |
+| 0 | `CHANNEL_GAME` | message | reliable must-arrive game events: kills, mine reveals, pill and base captures, server / assistant / LGM-lost text |
 | 1 | `CHANNEL_MAP` | message | terrain-change events (`EVENT_MAP_CHANGE`), per recipient — a client on the wire is sent only the changes inside its own viewports; in-process clients take every change (see "Per-client terrain") |
 | 2 | `CHANNEL_CONTROL` | message | lobby / chat / alliance / phase control events |
 | 3 | `CHANNEL_BULK` | stream | map preview / upload / download / resync blobs |
-| 4 | `CHANNEL_GAME_EFFECT` | best-effort | ephemeral game events: sounds, explosions, captures, and pill/base state deltas |
+| 4 | `CHANNEL_GAME_EFFECT` | best-effort | ephemeral game events: sounds, explosions, and pill/base state deltas |
 
 A **message** channel delivers each `channelSend` as one whole logical message, in
 order, exactly once. A **stream** channel (`channelStreamSend`) appends to a byte
@@ -859,8 +859,10 @@ cumulative ack ("received everything below `ackedSeq`"), full-tail-resend on a
 per-channel retransmit timeout (RTO derived from the ping RTT), window-bounded so a
 resend re-sends at most one window, and a receive-side reorder buffer so a
 jitter-reordered early segment is held and delivered in order rather than dropped.
-Each ack record also carries `highestSeen`, an exclusive upper bound on what the
-receiver has buffered on that channel; when `highestSeen > ackedSeq` a segment past
+Each ack record also carries `highestSeen`: an exclusive upper bound on what the
+receiver has buffered on that channel when a segment below that bound is missing,
+and `ackedSeq` otherwise (segments that have arrived in order and are waiting for
+the application to take them are not a gap). When `highestSeen > ackedSeq` a segment past
 the in-order point is missing, so the sender rewinds and retransmits its unacked
 tail immediately (~1 RTT) — a NAK fast-retransmit — instead of waiting out the RTO,
 which stays as the backstop. A caught-up channel sends nothing — no steady-state
