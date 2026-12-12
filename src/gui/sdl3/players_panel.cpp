@@ -48,6 +48,7 @@ extern "C" {
 
 #include "dialogs/imgui_dialog_utils.h"
 #include "dialogs/imgui_mute_widgets.h"
+#include "dialogs/imgui_report_player.h"
 #include "dialogs/dialog_footer.h"
 
 /* winbolo.c: the server's Allow New Players switch the footer offers. */
@@ -90,6 +91,9 @@ static float s_footerH = 0.0f;
 static bool s_blockFailed = false;
 
 bool playersPanelCloseOpenRow(void) {
+    /* B or Escape over Report's window is that window's: it closes itself,
+     * and the row under it stays open. */
+    if (reportPlayerTakeCancel()) return true;
     if (s_openRow < 0) return false;
     s_focusRowNext = s_openRow;
     s_openRow = -1;
@@ -712,11 +716,11 @@ static bool volumeSlider(const char *id, int *pct, int maxPct, float w, float h)
  * walks them; what they set goes into the saved mute list. Chat and voice
  * are muted from the row's own toggles, so they have no buttons here.
  *
- * Three groups: Hide / Show pings, the volume, and Block with room kept to
- * its right for a Report button. They share one line where they fit, Block
- * at the right end. Where they do not, Hide pings takes the first line and
- * the volume and Block the next, Block still at the right; and on a strip
- * too narrow even for that, each group has its own line. */
+ * Three groups: Hide / Show pings, the volume, and Block with Report to its
+ * right. They share one line where they fit, Block and Report at the right
+ * end. Where they do not, Hide pings takes the first line and the volume and
+ * Block and Report the next, still at the right; and on a strip too narrow
+ * even for that, each group has its own line. */
 static void drawOpenStrip(PanelLayout *L, int slot) {
     struct ClientSim *cs = L->cs;
     const PlayersPanelSlot *s = &L->slots[slot];
@@ -763,7 +767,10 @@ static void drawOpenStrip(PanelLayout *L, int slot) {
     const bool blocked = (saved & SAVED_MUTE_ALL) == SAVED_MUTE_ALL;
     const char *blockLabel = langGetText(blocked ? STR_BLOCKED_UNBLOCK : STR_BLOCKED_BLOCK);
     const float blockW = isBot ? 0.0f : buttonW(blockLabel);
-    const float reportRoom = isBot ? 0.0f : L->em * 6.0f;
+    /* Report, after Block: WinBolo.net's report form for this player. */
+    const char *reportLabel = langGetText(STR_REPORT_BUTTON);
+    const float reportW = isBot ? 0.0f : buttonW(reportLabel);
+    const float reportRoom = isBot ? 0.0f : gap + reportW;
     /* Block sits at least an em clear of whatever is before it. */
     const float blockLead = isBot ? 0.0f : L->em;
 
@@ -854,8 +861,7 @@ static void drawOpenStrip(PanelLayout *L, int slot) {
     }
 #endif
 
-    /* Block / Unblock, at the right end of its line, the Report room kept
-     * clear after it. */
+    /* Block / Unblock and Report, at the right end of their line. */
     if (!isBot) {
         if (!oneLine && !volBlockShare) newLine();
         else if (!oneLine && !hasVolume) newLine();
@@ -871,6 +877,18 @@ static void drawOpenStrip(PanelLayout *L, int slot) {
         }
         imguiPopButtonColours();
         if (!blocked) imguiHelpTooltip(langGetText(STR_DLGPLAYERS_TIP_BLOCK));
+        imguiHandOnHover();
+        ImGui::SameLine(0.0f, gap);
+        if (ImGui::Button(reportLabel, ImVec2(0, btnH))) {
+            /* The name alone: the row adds the player's location to it. */
+            char bare[PLAYER_NAME_LEN];
+            if (!clientSimGetPlayerNameOf(cs, (BYTE)slot, bare, sizeof(bare))) {
+                SDL_strlcpy(bare, s->name ? s->name : "", sizeof(bare));
+            }
+            reportPlayerStart(cs, slot, bare,
+                              (s->flags & PLAYER_FLAG_WBN_VERIFIED) != 0);
+        }
+        imguiHelpTooltip(langGetText(STR_REPORT_TIP));
         imguiHandOnHover();
     }
     y += btnH;
@@ -1415,6 +1433,9 @@ static void renderContent(struct ClientSim *cs, bool *open) {
 
     drawFooter(cs, compactFooter);
     if (hints) drawControllerHints();
+
+    /* Report's reason choice, when a row's Report was pressed. */
+    reportPlayerRender(cs);
 }
 
 void playersPanelRenderContent(struct ClientSim *cs) {

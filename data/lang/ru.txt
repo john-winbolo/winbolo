@@ -2141,7 +2141,23 @@ STR_DLGPLAYERS_HINT_SELECT=Выбрать для союза
 STR_DLGPLAYERS_COL_PING=Пинг
 STR_PLAYER_TIP_CHAT_SHOWN=Чат показан — нажмите, чтобы заглушить чат этого игрока
 STR_PLAYER_TIP_CHAT_MUTED=Чат заглушён — нажмите, чтобы включить чат этого игрока
-STR_DLGLOBBY_TOOLTIP_PLAYER_ACTIONS=Заблокировать или разблокировать этого игрока
+STR_DLGLOBBY_TOOLTIP_PLAYER_ACTIONS=Заблокировать, разблокировать или пожаловаться на этого игрока
+
+# Report: the button beside Block, and the reason choice it opens
+STR_REPORT_BUTTON=Пожаловаться
+STR_REPORT_TIP=Пожаловаться на этого игрока в WinBolo.net. Открывает форму жалобы в браузере, где игрок и эта игра уже указаны.
+STR_REPORT_TITLE=Пожаловаться на {player}
+STR_REPORT_PICK_REASON=В чём проблема? Форма жалобы откроется в браузере, там можно добавить подробности.
+STR_REPORT_REASON_CHAT=Чат
+STR_REPORT_REASON_VOICE=Голос
+STR_REPORT_REASON_NAME=Имя
+STR_REPORT_REASON_CHEATING=Читерство
+STR_REPORT_REASON_OTHER=Другое
+STR_REPORT_OPENED=Форма жалобы открыта в браузере.
+STR_REPORT_OPEN_FAILED=Не удалось открыть форму жалобы. Пожаловаться на этого игрока можно на www.winbolo.net/report.
+STR_REPORT_SUGGEST_BLOCK=Вы также можете заблокировать этого игрока, чтобы его чат, голос и пинги больше до вас не доходили.
+STR_REPORT_BLOCKED=Этот игрок заблокирован.
+
 STR_DLGWBN_SELECTPROMPT=Выберите игру, чтобы увидеть её детали
 STR_DLGLOBBY_LASTROUND_TITLE=Последний раунд
 STR_DLGLOBBY_LASTROUND_COL_NAME=Имя

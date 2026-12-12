@@ -423,6 +423,7 @@ set(ANDROID_SOURCES
     ${PROJ_ROOT}/src/gui/sdl3/clientmutex.c
     ${PROJ_ROOT}/src/gui/sdl3/sdl3imgui.cpp
     ${PROJ_ROOT}/src/gui/sdl3/players_panel.cpp
+    ${PROJ_ROOT}/src/gui/sdl3/dialogs/imgui_report_player.cpp
     ${PROJ_ROOT}/src/gui/sdl3/scenario_panel_draw.cpp
     ${PROJ_ROOT}/src/gui/sdl3/scenario_marker.c
     ${PROJ_ROOT}/src/gui/sdl3/imgui_steam_nav.cpp
@@ -510,6 +511,7 @@ set(ANDROID_SOURCES
     ${PROJ_ROOT}/src/client_frontend/client_frontend_sp.c
     ${PROJ_ROOT}/src/client_frontend/mute_list.c
     ${PROJ_ROOT}/src/client_frontend/mute_session.c
+    ${PROJ_ROOT}/src/client_frontend/report_link.c
     ${PROJ_ROOT}/src/gui/sdl3/bg_game.c
     ${PROJ_ROOT}/src/gui/sdl3/mapview.c
     ${PROJ_ROOT}/src/gui/sdl3/mapview_overlay.c

@@ -459,6 +459,10 @@ void transportUdpClientGetVoiceChannelStats(Transport *t, uint32_t *outSent,
                                             uint32_t *outRingDropped,
                                             uint32_t *outBudgetSkipped);
 
+/* The WinBolo.net server key held for the connected server, copied into
+ * out (outSize bytes); "" when there is none. Returns whether there is one. */
+bool transportUdpClientGetWbnServerKey(Transport *t, char *out, size_t outSize);
+
 /* Returns the server's reject reason string after a failed join.
  * Returns NULL if no reject reason is available. */
 const char *transportUdpClientGetJoinRejectReason(Transport *t);
