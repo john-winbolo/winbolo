@@ -7217,20 +7217,22 @@ function Brain.think(info)
                 "steal: accepted p%d's request for pill #%d (%s < our %s %.0f)",
                 rq.from, rq.pid, tostring(rq.cost), cost_units, my_cost))
               reply, verdict = "sta", "challenger_cheaper"
-            elseif goals.steal_tie_accept(my_cost, goals.claim_eta(ce), rq.cost, rq.eta, selfpn, rq.from) then
-              -- C.ALLY_CLAIM_TIE_ETA: cost band (neither side meaningfully
-              -- cheaper) and the challenger's path to its firing spot is
-              -- shorter (the player number only on equal paths): accept and
-              -- yield for real.
-              local _, _why = goals.steal_tie_accept(my_cost, goals.claim_eta(ce), rq.cost, rq.eta, selfpn, rq.from)
-              state._steal_yielded = state._steal_yielded or {}
-              state._steal_yielded[rq.pid] = { to = rq.from, tick = now }
-              attack.clear_attack_goal(state, string.format(
-                "steal: accepted p%d's request for pill #%d (cost band, our %s)",
-                rq.from, rq.pid, _why))
-              reply, verdict = "sta", "challenger_shorter_path (" .. _why .. ")"
             else
-              reply, verdict = "str", "we_re_cheap_enough"
+              local tie_ok, _why = goals.steal_tie_accept(my_cost, goals.claim_eta(ce), rq.cost, rq.eta, selfpn, rq.from)
+              if tie_ok then
+                -- C.ALLY_CLAIM_TIE_ETA: cost band (neither side meaningfully
+                -- cheaper) and the challenger's path to its firing spot is
+                -- shorter (the player number only on equal paths): accept and
+                -- yield for real.
+                state._steal_yielded = state._steal_yielded or {}
+                state._steal_yielded[rq.pid] = { to = rq.from, tick = now }
+                attack.clear_attack_goal(state, string.format(
+                  "steal: accepted p%d's request for pill #%d (cost band, our %s)",
+                  rq.from, rq.pid, _why))
+                reply, verdict = "sta", "challenger_shorter_path (" .. _why .. ")"
+              else
+                reply, verdict = "str", "we_re_cheap_enough"
+              end
             end
             if reply then
               state._steal_outbox = state._steal_outbox or {}
