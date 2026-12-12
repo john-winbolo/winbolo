@@ -243,7 +243,10 @@ int run_stall_mine_duplicate_not_relaid(void) {
 }
 
 /* 4. Fire is excluded from carry-forward: a stale-dropped fire-only entry
- *    creates no pending state, but the marker still advances to its tick. */
+ *    creates no pending state and leaves the action marker where it was. The
+ *    marker moves only for an entry that had a mine or build order to take:
+ *    one that moved for nothing would hide an order on a lower-numbered
+ *    entry dequeued after it. */
 int run_stall_fire_not_harvested(void) {
     ServerSim *sim = ut_make_running_sim("FireDrop");
     UT_ASSERT_MSG(sim != NULL, "ut_make_running_sim returned NULL");
@@ -266,7 +269,7 @@ int run_stall_fire_not_harvested(void) {
      * rebase can take and the slot is left where the stall put it. That
      * keeps 14 at or below lastProcessedInput, so it drops as stale and goes
      * through the harvest path, where fire is excluded: nothing is made
-     * pending, but 14 > lastActionAppliedTick so the marker advances to 14.
+     * pending, and with nothing taken from it the marker stays at 0.
      * 15 applies fresh and is a keys (odd) tick, which never moves the
      * marker. */
     sa_feed(sim, 14, 0, INPUT_ACTION_FIRE, 0, 0, 0);
@@ -276,8 +279,9 @@ int run_stall_fire_not_harvested(void) {
                   "fire must not be harvested into pending actions");
     UT_ASSERT_MSG(sim->pendingHarvestBuildAction[SA_SLOT] == 0,
                   "no pending build from a fire-only entry");
-    UT_ASSERT_MSG(sim->lastActionAppliedTick[SA_SLOT] == 14,
-                  "marker must advance to the dropped fire tick, got %u",
+    UT_ASSERT_MSG(sim->lastActionAppliedTick[SA_SLOT] == 0,
+                  "a stale entry with nothing to harvest must not move the "
+                  "marker, got %u",
                   sim->lastActionAppliedTick[SA_SLOT]);
 
     serverSimDestroy(sim);

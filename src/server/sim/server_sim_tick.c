@@ -585,10 +585,22 @@ static bool serverSimDequeueFresh(ServerSim *sim, BYTE count, InputPacket *out) 
          * an ordinary redundant duplicate of an already-applied action
          * (ignore it). Fire is deliberately excluded — it is
          * level-triggered and reload-gated, so re-issuing it carries no
-         * benefit and only adds state. Mine + build only. */
+         * benefit and only adds state. Mine + build only.
+         *
+         * The marker moves only for an entry something was harvested from.
+         * Entries do not always come off in tick order: a client that has
+         * fallen behind with no measured ping numbers a keys input above the
+         * game input that follows it, so a stale keys input can be dequeued
+         * ahead of a stale game input one tick below it. If the keys input,
+         * with nothing to harvest, moved the marker to its own tick, the
+         * mine or build on the game input read as already executed and was
+         * dropped. An entry with nothing to harvest has no duplicate to
+         * guard against, so it needs no marker. */
         if (out->tick > sim->lastActionAppliedTick[count]) {
+            bool harvested = FALSE;
             if (out->actions & INPUT_ACTION_LAY_MINE) {
                 sim->pendingHarvestActions[count] |= INPUT_ACTION_LAY_MINE;
+                harvested = TRUE;
             }
             if (out->buildAction != 0) {
                 /* A later harvested build overwrites an earlier pending
@@ -596,8 +608,11 @@ static bool serverSimDequeueFresh(ServerSim *sim, BYTE count, InputPacket *out) 
                 sim->pendingHarvestBuildAction[count] = out->buildAction;
                 sim->pendingHarvestBuildX[count] = out->buildX;
                 sim->pendingHarvestBuildY[count] = out->buildY;
+                harvested = TRUE;
             }
-            sim->lastActionAppliedTick[count] = out->tick;
+            if (harvested) {
+                sim->lastActionAppliedTick[count] = out->tick;
+            }
         }
         sim->statDroppedStaleInputs[count]++;  /* stale/duplicate entry discarded */
         if (out->buttons != sim->lastInputButtons[count] &&
