@@ -1,146 +1,125 @@
--- TEST_FORCE_GOAL: a test-only order that pins one bot to one goal.
+-- =========================================================================
+-- test_force_goal.lua -- standalone unit tests (2026-12-10) for
+-- force_goal.lua (C.TEST_FORCE_GOAL, the scenario-only goal pin):
+--   * the knob is "" by default and no preset sets it
+--   * parse takes attack_pill:<mx>:<my> and <mx>,<my>, and capture_pill the
+--     same way, nothing else
+--   * pick: off = nil; hostile or neutral alive = attack_pill; dead =
+--     capture_pill; ours or gone = nil; the live goal table is kept
+--   * lock: puts a replaced goal back as attack_pill / plan_position, keeps
+--     a goal that already matches, follows the pill by id after it moves
+-- No engine.
 --
--- A scenario sets it per bot with the init token
---   cfg=TEST_FORCE_GOAL=attack_pill:<mx>,<my>
--- (or attack_pill:<mx>:<my> -- the init-token parser splits tokens on ',' and
--- ';', so a scenario's token string must use the ':' form) and the bot then
--- attacks that pill and nothing else. It exists so a
--- scenario can replay a real game's attack (g066 #13, Dec 10) without the
--- attacker's own goal scoring wandering off: the test is about how the
--- OTHER side reacts, so the attacker must keep coming.
---
--- Two entry points, both inert while C.TEST_FORCE_GOAL is "" (the default;
--- a string, not nil, so the cfg token parser accepts a string for it):
---   M.pick(state, world, info, quiet)  goals._pick_goal_inner asks it first;
---                                      a goal here wins every replan.
---   M.lock(state, world, info, now)    init.lua calls it every think, just
---                                      before the attack substate update, so
---                                      a flee, refuel, stuck escape or
---                                      clear_attack_goal that replaced the
---                                      goal since the last think is undone.
---
--- What the order means, by the pill's state (the pill is found by its square
--- on the first think and followed by id after that, so a move after capture
--- does not lose it):
---   hostile or neutral, alive  -> attack_pill on it
---   dead (health 0, on map)    -> capture_pill on it (the capture is part of
---                                 the attack; Lead, Dec 10)
---   ours, or in a tank         -> no forced goal: the normal brain runs (it
---                                 places the pill). If the pill turns hostile
---                                 again the attack resumes.
--- No C mirror: goal selection is Lua only (c/ has no pick_goal).
-local bit = require("bitcompat")
-local C = require("constants")
-local U = require("util")
-local print2 = require("print2")
+-- Run from this directory with the LuaJIT built beside the game:
+--   ../../build/_deps/luajit_src-src/src/luajit.exe test_force_goal.lua
+-- =========================================================================
 
-local M = {}
+package.path = "./?.lua;" .. package.path
 
--- Answers kind, mx, my or nil for a spec string. attack_pill and
--- capture_pill are taken and mean the same order (the pill's state picks the
--- goal, below); capture_pill:<mx>:<my> reads better for a dead pill (g066
--- capture #11 arena, Dec 10).
-function M.parse(spec)
-  if type(spec) ~= "string" then return nil end
-  local kind, mx, my = spec:match("^(%a+_pill):(%d+)[,:](%d+)$")
-  if kind ~= "attack_pill" and kind ~= "capture_pill" then return nil end
-  return kind, tonumber(mx), tonumber(my)
+local C   = require("constants")
+local TFG = require("force_goal")
+
+local pass, fail = 0, 0
+local function check(name, cond, got)
+  if cond then pass = pass + 1; print("  ok   " .. name)
+  else fail = fail + 1; print(string.format("  FAIL %s   (got %s)", name, tostring(got))) end
 end
 
-local function S(state)
-  local s = state._tfg
-  if not s or s.spec ~= C.TEST_FORCE_GOAL then
-    local kind, mx, my = M.parse(C.TEST_FORCE_GOAL)
-    s = { spec = C.TEST_FORCE_GOAL, kind = kind, mx = mx, my = my }
-    state._tfg = s
-    if not kind then
-    end
-  end
-  return s
+print("knob")
+check("off by default", C.TEST_FORCE_GOAL == "")
+local set_in = nil
+for name, p in pairs(C.PRESETS) do
+  if type(p) == "table" and p.TEST_FORCE_GOAL ~= nil then set_in = name end
+end
+check("no preset sets it", set_in == nil, set_in)
+
+print("parse")
+local k, x, y = TFG.parse("attack_pill:122:131")
+check("colon form", k == "attack_pill" and x == 122 and y == 131)
+k, x, y = TFG.parse("attack_pill:122,131")
+check("comma form", k == "attack_pill" and x == 122 and y == 131)
+k, x, y = TFG.parse("capture_pill:118:131")
+check("capture_pill taken", k == "capture_pill" and x == 118 and y == 131)
+check("other kind refused", TFG.parse("defend_pill:1:2") == nil)
+check("junk refused", TFG.parse("attack_pill:a:2") == nil)
+check("non-string refused", TFG.parse(nil) == nil)
+
+local function mkworld(owner, hp, mx, my)
+  return { pills = { [13] = { mx = mx or 122, my = my or 131, owner = owner, health = hp },
+                     [10] = { mx = 121, my = 132, owner = "hostile", health = 8 } } }
+end
+local function mkstate()
+  return { tick = 100, goal = { kind = "defend_pill", mx = 122, my = 131 },
+           pf = { status = "done" } }
 end
 
--- The pill the order names: by id once known, else by square.
-local function find_pill(s, world)
-  local pills = world and world.pills
-  if not pills then return nil end
-  if s.tid and pills[s.tid] then return pills[s.tid], s.tid end
-  for id, p in pairs(pills) do
-    if p.mx == s.mx and p.my == s.my then
-      s.tid = id
-      return p, id
-    end
-  end
-  return nil
-end
+print("pick")
+C.TEST_FORCE_GOAL = ""
+check("off = nil", TFG.pick(mkstate(), mkworld("hostile", 15), {}, true) == nil)
+C.TEST_FORCE_GOAL = "attack_pill:122:131"
+local st = mkstate()
+local g = TFG.pick(st, mkworld("hostile", 15), {}, true)
+check("hostile alive = attack_pill", g and g.kind == "attack_pill" and g.mx == 122 and g.my == 131
+      and g.target_id == 13, g and g.kind)
+check("neutral alive = attack_pill", (TFG.pick(mkstate(), mkworld("neutral", 15), {}, true) or {}).kind == "attack_pill")
+g = TFG.pick(mkstate(), mkworld("hostile", 0), {}, true)
+check("dead = capture_pill", g and g.kind == "capture_pill", g and g.kind)
+check("ours = nil", TFG.pick(mkstate(), mkworld("friendly", 15), {}, true) == nil)
+check("allied (in a tank) = nil", TFG.pick(mkstate(), mkworld("allied", 15), {}, true) == nil)
+check("no pill on the square = nil", TFG.pick(mkstate(), { pills = {} }, {}, true) == nil)
+st = mkstate()
+st.goal = { kind = "attack_pill", mx = 122, my = 131, substate = "shoot_pill" }
+check("live goal table kept", TFG.pick(st, mkworld("hostile", 9), {}, true) == st.goal)
 
--- The goal the order wants this think, or nil (no order, or the pill is ours).
-function M.want(state, world)
-  if (C.TEST_FORCE_GOAL or "") == "" then return nil end
-  local s = S(state)
-  if not s.kind then return nil end
-  local p, id = find_pill(s, world)
-  if not p then return nil end
-  local own = p.owner
-  if own ~= "hostile" and own ~= "neutral" then return nil end
-  local kind = (p.health or 0) > 0 and "attack_pill" or "capture_pill"
-  return { kind = kind, mx = p.mx, my = p.my, wx = U.m2w(p.mx), wy = U.m2w(p.my),
-           target_id = id, _test_forced = true }
-end
+print("lock")
+st = mkstate()
+check("replaces defend_pill", TFG.lock(st, mkworld("hostile", 15), {}, 200) == true)
+check("now attack_pill plan_position", st.goal.kind == "attack_pill" and st.goal.substate == "plan_position",
+      st.goal.substate)
+check("goal_set_tick stamped", st.goal_set_tick == 200)
+check("pf reset", st.pf.status == "idle")
+st.goal.substate = "shoot_pill"
+check("matching goal kept", TFG.lock(st, mkworld("hostile", 15), {}, 201) == false
+      and st.goal.substate == "shoot_pill")
+st.goal = { kind = "none", mx = 0, my = 0 }
+check("cleared goal put back", TFG.lock(st, mkworld("hostile", 15), {}, 202) == true
+      and st.goal.kind == "attack_pill")
+st.goal = { kind = "refuel_at_base", mx = 5, my = 5 }
+TFG.lock(st, mkworld("hostile", 0), {}, 203)
+check("dead pill: lock to capture_pill", st.goal.kind == "capture_pill", st.goal.kind)
+st.goal = { kind = "place_pill_strategic", mx = 5, my = 5 }
+check("pill ours: no lock", TFG.lock(st, mkworld("friendly", 15), {}, 204) == false
+      and st.goal.kind == "place_pill_strategic")
+-- The pill was found by square at first; after a move it is followed by id.
+TFG.lock(st, mkworld("hostile", 15, 140, 90), {}, 205)
+check("followed by id after a move", st.goal.kind == "attack_pill" and st.goal.mx == 140 and st.goal.my == 90,
+      st.goal.mx)
+C.TEST_FORCE_GOAL = "bogus"
+st = mkstate()
+check("bad spec = no lock", TFG.lock(st, mkworld("hostile", 15), {}, 206) == false)
+C.TEST_FORCE_GOAL = ""
 
-local function same(g, w)
-  return g and w and g.kind == w.kind and g.mx == w.mx and g.my == w.my
-end
+-- TEST_GOAL_SAY: off = nothing; on = each goal change queued and said.
+st = { player_number = 1, goal = { kind = "attack_pill", target_id = 13 } }
+local m, d = TFG.say_goal(st, 300, nil, 0)
+check("goal say off: no line", m == nil and st._tgs == nil)
+C.TEST_GOAL_SAY = 0x0D        -- p0, p2, p3; we are p1
+m, d = TFG.say_goal(st, 301, nil, 0)
+check("goal say: first goal told", m == "goalsay 301:attack_pill:13", m)
+check("goal say: to the mask less our own bit", d == 0x0D, d)
+m = TFG.say_goal(st, 302, nil, 0)
+check("goal say: same goal not told again", m == nil, m)
+st.goal = { kind = "defend_pill", target_id = 13 }
+m = TFG.say_goal(st, 303, "busy", 7)
+check("goal say: waits while the think has a message", m == "busy")
+st.goal = nil
+m = TFG.say_goal(st, 304, nil, 0)
+check("goal say: queued changes in one line", m == "goalsay 303:defend_pill:13 304:none:-1", m)
+check("goal say: goal untouched", st.goal == nil)
+C.TEST_GOAL_SAY = 0x02        -- only our own bit: off
+st.goal = { kind = "flee_to_base", target_id = 3 }
+check("goal say: own bit only = off", TFG.say_goal(st, 305, nil, 0) == nil)
+C.TEST_GOAL_SAY = 0
 
-function M.pick(state, world, info, quiet)
-  local w = M.want(state, world)
-  if not w then return nil end
-  if same(state.goal, w) then return state.goal end
-  if not quiet then
-  end
-  return w
-end
-
-function M.lock(state, world, info, now)
-  local w = M.want(state, world)
-  if not w or same(state.goal, w) then return false end
-  local was = state.goal and state.goal.kind or "nil"
-  w.substate = w.kind == "attack_pill" and "plan_position" or nil
-  state.goal = w
-  state.goal_set_tick = now
-  if state.pf then state.pf.status = "idle" end
-  return true
-end
-
--- C.TEST_GOAL_SAY (test only, default false): tell the arena each goal
--- change in chat, so a scenario can order a goal against its own events
--- (a scenario cannot read a bot's goal). Each change of kind or target is
--- queued as "<tick>:<kind>:<target>"; the queue goes out in one line,
---   "goalsay <item> <item> ...",
--- to the players in the C.TEST_GOAL_SAY mask less our own (a line to our
--- own player only is a local echo and never reaches the server), when the
--- think has no message of its own.
--- It only reports: it never changes a goal. Returns send_msg, msg_dest.
-local GOAL_SAY_MAX_LEN = 120
-function M.say_goal(state, now, send_msg, msg_dest)
-  local mask = bit.band(C.TEST_GOAL_SAY or 0, bit.bnot(bit.lshift(1, state.player_number or 0)))
-  if mask == 0 then return send_msg, msg_dest end
-  local s = state._tgs
-  if not s then s = { q = {} }; state._tgs = s end
-  local g = state.goal
-  local key = g and string.format("%s:%s", g.kind or "none", tostring(g.target_id or -1))
-              or "none:-1"
-  if key ~= s.last then
-    s.last = key
-    s.q[#s.q + 1] = string.format("%d:%s", now or 0, key)
-  end
-  if send_msg or #s.q == 0 then return send_msg, msg_dest end
-  local parts, len = {}, 8
-  while #s.q > 0 and len + #s.q[1] + 1 <= GOAL_SAY_MAX_LEN do
-    len = len + #s.q[1] + 1
-    parts[#parts + 1] = table.remove(s.q, 1)
-  end
-  if #parts == 0 then table.remove(s.q, 1); return send_msg, msg_dest end
-  return "goalsay " .. table.concat(parts, " "), mask
-end
-
-return M
+print(string.format("\n%d passed, %d failed", pass, fail))
+if fail > 0 then os.exit(1) end

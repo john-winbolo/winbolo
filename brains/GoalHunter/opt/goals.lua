@@ -23299,10 +23299,10 @@ M._pick_goal_inner = function(state, world, info, quiet)
     player_names = info.player_names,
     armour = info.armour, shells = info.shells,
   }
-  -- TEST_FORCE_GOAL (test only, test_force_goal.lua): a scenario's order
+  -- TEST_FORCE_GOAL (test only, force_goal.lua): a scenario's order
   -- pins this bot to one goal. "" in every preset = never taken.
   if C.TEST_FORCE_GOAL ~= "" then
-    local fg = require("test_force_goal").pick(state, world, info, quiet)
+    local fg = require("force_goal").pick(state, world, info, quiet)
     if fg then return fg end
   end
   -- PING SUICIDE RUN (orders.lua). A human's bot-command + attack ping pair

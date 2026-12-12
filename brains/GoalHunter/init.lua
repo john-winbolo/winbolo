@@ -8595,7 +8595,7 @@ function Brain.think(info)
   ORD.human_shooting_charge(state, world, info, now)
   ORD.charge_now_check(state, world, info, now)
   -- TEST_FORCE_GOAL (test only): put a replaced forced goal back.
-  if C.TEST_FORCE_GOAL ~= "" then require("test_force_goal").lock(state, world, info, now) end
+  if C.TEST_FORCE_GOAL ~= "" then require("force_goal").lock(state, world, info, now) end
   attack.update_attack_substate(state.goal, state, world, info)
   local t_as1 = BRAIN_PROFILE and clock_us() or 0
   if BRAIN_PROFILE then
@@ -12730,7 +12730,7 @@ function Brain.think(info)
     send_msg, msg_dest = LA.note_shot_source(state, info, keys, taps, now, send_msg, msg_dest)
     -- C.TEST_GOAL_SAY (test only): goal changes, told to the arena in chat.
     if C.TEST_GOAL_SAY ~= 0 then
-      send_msg, msg_dest = require("test_force_goal").say_goal(state, now, send_msg, msg_dest)
+      send_msg, msg_dest = require("force_goal").say_goal(state, now, send_msg, msg_dest)
     end
     keys, taps = LA.note_sent(state, info, keys, taps, now)
   end

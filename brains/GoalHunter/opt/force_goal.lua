@@ -1,0 +1,146 @@
+-- TEST_FORCE_GOAL: a test-only order that pins one bot to one goal.
+--
+-- A scenario sets it per bot with the init token
+--   cfg=TEST_FORCE_GOAL=attack_pill:<mx>,<my>
+-- (or attack_pill:<mx>:<my> -- the init-token parser splits tokens on ',' and
+-- ';', so a scenario's token string must use the ':' form) and the bot then
+-- attacks that pill and nothing else. It exists so a
+-- scenario can replay a real game's attack (g066 #13, Dec 10) without the
+-- attacker's own goal scoring wandering off: the test is about how the
+-- OTHER side reacts, so the attacker must keep coming.
+--
+-- Two entry points, both inert while C.TEST_FORCE_GOAL is "" (the default;
+-- a string, not nil, so the cfg token parser accepts a string for it):
+--   M.pick(state, world, info, quiet)  goals._pick_goal_inner asks it first;
+--                                      a goal here wins every replan.
+--   M.lock(state, world, info, now)    init.lua calls it every think, just
+--                                      before the attack substate update, so
+--                                      a flee, refuel, stuck escape or
+--                                      clear_attack_goal that replaced the
+--                                      goal since the last think is undone.
+--
+-- What the order means, by the pill's state (the pill is found by its square
+-- on the first think and followed by id after that, so a move after capture
+-- does not lose it):
+--   hostile or neutral, alive  -> attack_pill on it
+--   dead (health 0, on map)    -> capture_pill on it (the capture is part of
+--                                 the attack; Lead, Dec 10)
+--   ours, or in a tank         -> no forced goal: the normal brain runs (it
+--                                 places the pill). If the pill turns hostile
+--                                 again the attack resumes.
+-- No C mirror: goal selection is Lua only (c/ has no pick_goal).
+local bit = require("bitcompat")
+local C = require("constants")
+local U = require("util")
+local print2 = require("print2")
+
+local M = {}
+
+-- Answers kind, mx, my or nil for a spec string. attack_pill and
+-- capture_pill are taken and mean the same order (the pill's state picks the
+-- goal, below); capture_pill:<mx>:<my> reads better for a dead pill (g066
+-- capture #11 arena, Dec 10).
+function M.parse(spec)
+  if type(spec) ~= "string" then return nil end
+  local kind, mx, my = spec:match("^(%a+_pill):(%d+)[,:](%d+)$")
+  if kind ~= "attack_pill" and kind ~= "capture_pill" then return nil end
+  return kind, tonumber(mx), tonumber(my)
+end
+
+local function S(state)
+  local s = state._tfg
+  if not s or s.spec ~= C.TEST_FORCE_GOAL then
+    local kind, mx, my = M.parse(C.TEST_FORCE_GOAL)
+    s = { spec = C.TEST_FORCE_GOAL, kind = kind, mx = mx, my = my }
+    state._tfg = s
+    if not kind then
+    end
+  end
+  return s
+end
+
+-- The pill the order names: by id once known, else by square.
+local function find_pill(s, world)
+  local pills = world and world.pills
+  if not pills then return nil end
+  if s.tid and pills[s.tid] then return pills[s.tid], s.tid end
+  for id, p in pairs(pills) do
+    if p.mx == s.mx and p.my == s.my then
+      s.tid = id
+      return p, id
+    end
+  end
+  return nil
+end
+
+-- The goal the order wants this think, or nil (no order, or the pill is ours).
+function M.want(state, world)
+  if (C.TEST_FORCE_GOAL or "") == "" then return nil end
+  local s = S(state)
+  if not s.kind then return nil end
+  local p, id = find_pill(s, world)
+  if not p then return nil end
+  local own = p.owner
+  if own ~= "hostile" and own ~= "neutral" then return nil end
+  local kind = (p.health or 0) > 0 and "attack_pill" or "capture_pill"
+  return { kind = kind, mx = p.mx, my = p.my, wx = U.m2w(p.mx), wy = U.m2w(p.my),
+           target_id = id, _test_forced = true }
+end
+
+local function same(g, w)
+  return g and w and g.kind == w.kind and g.mx == w.mx and g.my == w.my
+end
+
+function M.pick(state, world, info, quiet)
+  local w = M.want(state, world)
+  if not w then return nil end
+  if same(state.goal, w) then return state.goal end
+  if not quiet then
+  end
+  return w
+end
+
+function M.lock(state, world, info, now)
+  local w = M.want(state, world)
+  if not w or same(state.goal, w) then return false end
+  local was = state.goal and state.goal.kind or "nil"
+  w.substate = w.kind == "attack_pill" and "plan_position" or nil
+  state.goal = w
+  state.goal_set_tick = now
+  if state.pf then state.pf.status = "idle" end
+  return true
+end
+
+-- C.TEST_GOAL_SAY (test only, default false): tell the arena each goal
+-- change in chat, so a scenario can order a goal against its own events
+-- (a scenario cannot read a bot's goal). Each change of kind or target is
+-- queued as "<tick>:<kind>:<target>"; the queue goes out in one line,
+--   "goalsay <item> <item> ...",
+-- to the players in the C.TEST_GOAL_SAY mask less our own (a line to our
+-- own player only is a local echo and never reaches the server), when the
+-- think has no message of its own.
+-- It only reports: it never changes a goal. Returns send_msg, msg_dest.
+local GOAL_SAY_MAX_LEN = 120
+function M.say_goal(state, now, send_msg, msg_dest)
+  local mask = bit.band(C.TEST_GOAL_SAY or 0, bit.bnot(bit.lshift(1, state.player_number or 0)))
+  if mask == 0 then return send_msg, msg_dest end
+  local s = state._tgs
+  if not s then s = { q = {} }; state._tgs = s end
+  local g = state.goal
+  local key = g and string.format("%s:%s", g.kind or "none", tostring(g.target_id or -1))
+              or "none:-1"
+  if key ~= s.last then
+    s.last = key
+    s.q[#s.q + 1] = string.format("%d:%s", now or 0, key)
+  end
+  if send_msg or #s.q == 0 then return send_msg, msg_dest end
+  local parts, len = {}, 8
+  while #s.q > 0 and len + #s.q[1] + 1 <= GOAL_SAY_MAX_LEN do
+    len = len + #s.q[1] + 1
+    parts[#parts + 1] = table.remove(s.q, 1)
+  end
+  if #parts == 0 then table.remove(s.q, 1); return send_msg, msg_dest end
+  return "goalsay " .. table.concat(parts, " "), mask
+end
+
+return M

@@ -48,7 +48,7 @@
 -- empty).
 --
 -- THE ATTACK. p2 and p3 run GoalHunter with the test-only order
--- cfg=TEST_FORCE_GOAL=attack_pill:122:131 (test_force_goal.lua): they
+-- cfg=TEST_FORCE_GOAL=attack_pill:122:131 (force_goal.lua): they
 -- attack #13 and nothing replaces that goal, so the test does not depend on
 -- the enemy's own scoring. Once #13 is theirs the order is idle and their
 -- normal brain runs. They run preset=mast, as in g066 (HELM p0-1, MAST
