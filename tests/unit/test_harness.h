@@ -1443,6 +1443,7 @@ int run_starts_side_spread_two_teams_one_side(void);
 int run_starts_side_spread_unsided_team_confined(void);
 int run_starts_side_unsided_team_takes_far_side(void);
 int run_starts_side_shared_side_anchor_stays_on_side(void);
+int run_starts_side_random_first_start(void);
 
 /* Team start sides on the lobby server (test_lobby_team_side_dispatch.c).
  * The team-meta side clamp and its client mirror, the re-pick of every
@@ -1489,6 +1490,10 @@ int run_lobby_ds_bot_default_brain(void);
 /* -nolobby -teamsides: teams 1 and 2 get the default pair, and the
  * re-placed tanks start on their team's side. */
 int run_lobby_default_sides_nolobby_teamsides(void);
+int run_lobby_default_sides_near_square_rule(void);
+int run_lobby_default_sides_random_pair(void);
+int run_lobby_default_sides_random_map_change(void);
+int run_lobby_default_sides_random_joiner_start(void);
 
 /* Team start sides end to end (test_starts_side_integration.c): lobby
  * reservations, the batch's side table and the spawn scatter put a north
