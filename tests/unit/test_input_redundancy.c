@@ -43,6 +43,11 @@
 #include "transport_udp_internal.h"  /* CLIENT_INPUT_RING_SIZE, UDP_MAX_SEND, pack/unpack */
 #include "game_sim.h"                /* GameSim.tanks[] */
 #include "tank.h"                    /* tankSetMines / tankGetMines */
+#include "lgm.h"                     /* struct lgmObj, LGM_* builder states */
+#include "bolo_map.h"                /* mapGetPos */
+#include "pillbox.h"                 /* pillsExistPos */
+#include "bases.h"                   /* basesExistPos */
+#include "mines.h"                   /* minesExistPos */
 #include "client_sim.h"
 #include "client_net.h"              /* clientSimNetRecordInput / SendInput */
 #include "client_connect_state.h"
@@ -684,6 +689,30 @@ static int check_sim_stale_empty_input_keeps_order(void) {
 #define REUSE_BUFFER_TARGET  3  /* jitter buffer depth the first pair waits behind */
 #define REUSE_HARVEST_MAX   20  /* frames of keys inputs for the order to come off */
 
+/* A forest square with no base, pillbox or mine on it and not under the
+ * tank: a target the server accepts a tree-farming order for. */
+static bool reuse_find_forest(GameSim *gs, BYTE slot, BYTE *ox, BYTE *oy) {
+    BYTE tx = tankGetMX(&gs->tanks[slot]);
+    BYTE ty = tankGetMY(&gs->tanks[slot]);
+    int x, y;
+    for (y = 2; y < 254; y++) {
+        for (x = 2; x < 254; x++) {
+            if ((BYTE)x == tx && (BYTE)y == ty) {
+                continue;
+            }
+            if (mapGetPos(&gs->mp, (BYTE)x, (BYTE)y) == FOREST &&
+                !basesExistPos(&gs->bs, (BYTE)x, (BYTE)y) &&
+                !pillsExistPos(&gs->pb, (BYTE)x, (BYTE)y) &&
+                !minesExistPos(&gs->mns, &gs->mp, (BYTE)x, (BYTE)y)) {
+                *ox = (BYTE)x;
+                *oy = (BYTE)y;
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 /* A build order on a reused tick number, from the review of the intake copy
  * test. A client that has fallen behind with no measured ping numbers its
  * inputs off the server's last processed tick, so until that tick moves it
@@ -698,20 +727,37 @@ static int check_sim_stale_empty_input_keeps_order(void) {
  * the order as a copy of one already carried out, and it is dropped.
  *
  * After the pair only keys inputs are sent until the order shows as pending,
- * for the reason given at check_udp_out_of_order_behind_buffer. */
+ * for the reason given at check_udp_out_of_order_behind_buffer.
+ *
+ * The order is to farm a forest square, one the server accepts. A pending
+ * order is cleared when it is carried onto an input and also when it is
+ * thrown away as no longer valid, so the pending slot going empty shows
+ * nothing: the builder has to be sent out. */
 static int check_udp_reused_tick_keeps_build_order(void) {
     LoopbackHarness h;
     ServerSim *sim;
     GameSim *gs;
     BYTE slot;
+    BYTE fx = 0, fy = 0;
     uint32_t t = 1, lpi0, lpi, keysTick, gameTick, k;
     uint8_t depth, pendingBuild;
-    bool harvested = false;
+    bool harvested = false, sentOut = false;
     int i;
 
     if (ooo_start(&h, "ReusedTick", 0x1519u, /*lockstep*/ true,
                   &sim, &gs, &slot, &t) != 0) {
         return 1;
+    }
+    if (!reuse_find_forest(gs, slot, &fx, &fy)) {
+        loopbackHarnessStop(&h);
+        UT_FAIL("no plain forest square on the map to farm");
+    }
+    if (gs->lgmen[slot]->isDead != FALSE ||
+        gs->lgmen[slot]->action != LGM_IDLE) {
+        unsigned action = (unsigned)gs->lgmen[slot]->action;
+        loopbackHarnessStop(&h);
+        UT_FAIL("the builder is not alive and idle to begin with (action %u)",
+                action);
     }
     if (!ooo_run_queue_empty(&h, sim, slot)) {
         loopbackHarnessStop(&h);
@@ -737,8 +783,7 @@ static int check_udp_reused_tick_keeps_build_order(void) {
                 (unsigned)depth);
     }
     ooo_feed_frame_build(&h, keysTick, gameTick, INPUT_ACTION_FIRE,
-                         /*buildAction*/ 1, tankGetMX(&gs->tanks[slot]),
-                         tankGetMY(&gs->tanks[slot]));
+                         /*buildAction*/ 1 /* farm trees */, fx, fy);
     loopbackHarnessPump(&h);
     lpi   = sim->lastProcessedInput[slot];
     depth = (uint8_t)(sim->inputQueueHead[slot] - sim->inputQueueTail[slot]);
@@ -766,11 +811,21 @@ static int check_udp_reused_tick_keeps_build_order(void) {
                 (unsigned)gameTick, (unsigned)marker);
     }
 
-    /* Back to whole frames: the first game input carries the order. */
+    if (gs->lgmen[slot]->action != LGM_IDLE) {
+        loopbackHarnessStop(&h);
+        UT_FAIL("the builder was sent out before a game input could have "
+                "carried the order");
+    }
+
+    /* Back to whole frames: the first game input carries the order, and the
+     * builder sets off for the forest square. */
     for (i = 0; i < OOO_SETTLE_FRAMES; i++) {
         k = ooo_next_keys_tick(sim, slot);
         ooo_feed_frame(&h, k, k + 1, 0);
         loopbackHarnessPump(&h);
+        if (gs->lgmen[slot]->action == LGM_TREE_REQUEST) {
+            sentOut = true;
+        }
     }
     pendingBuild = sim->pendingHarvestBuildAction[slot];
     loopbackHarnessStop(&h);
@@ -778,6 +833,10 @@ static int check_udp_reused_tick_keeps_build_order(void) {
     UT_ASSERT_MSG(pendingBuild == 0,
                   "the harvested build order was never carried onto a game "
                   "input");
+    UT_ASSERT_MSG(sentOut,
+                  "the build order was taken up but never reached the "
+                  "builder: he was not sent to farm (%u,%u)",
+                  (unsigned)fx, (unsigned)fy);
     return 0;
 }
 
