@@ -13156,6 +13156,7 @@ M.PRESETS.mast = {
   DEFEND_ALARM_MIN_HOLD             = 0,      -- 2.2.1: the alarm went off the tick a condition failed
   DEFEND_ALARM_THREAT_TILES         = 0,      -- 2026-12-10: 2.2.1 had no threat hold on an arrived alarm
   DEFEND_STAY_SPOT                  = false,  -- 2026-12-10: 2.2.1 drove to the pill square
+  DEFEND_STAY_ROAM_RADIUS           = 12,     -- unused: DEFEND_STAY_SPOT off
   DEFEND_ALARM_HEAT                 = false,
   DEFEND_ALARM_MIN_DIST             = 9,      -- 2.2.1 dropped the alarm inside 9 tiles
   DEFEND_ALARM_LGM                  = false,  -- 2.2.1: only a hostile tank raises the alarm
