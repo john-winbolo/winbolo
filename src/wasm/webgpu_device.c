@@ -35,6 +35,11 @@ static WGPUDevice s_device;
 static WGPUQueue s_queue;
 static WGPUSurface s_surface;
 static WGPUTextureFormat s_format = WGPUTextureFormat_Undefined;
+#if defined(WINBOLO_WEB_GPU_TESTS)
+static bool s_wantTimestamps;
+
+void webGpuDeviceWantTimestamps(void) { s_wantTimestamps = true; }
+#endif
 
 /* Counted up by each webGpuDeviceForget, and carried by every callback, so
    an answer about a device let go of is not taken for the one asked for
@@ -223,11 +228,26 @@ static void onAdapter(WGPURequestAdapterStatus status, WGPUAdapter adapter,
       WGPUFeatureName_TextureCompressionBC,
       WGPUFeatureName_RG11B10UfloatRenderable,
   };
+#if defined(WINBOLO_WEB_GPU_TESTS)
+  static WGPUFeatureName features[sizeof wanted / sizeof wanted[0] + 1];
+#else
   static WGPUFeatureName features[sizeof wanted / sizeof wanted[0]];
+#endif
   size_t featureCount = 0;
   for (size_t i = 0; i < sizeof wanted / sizeof wanted[0]; i++) {
     if (wgpuAdapterHasFeature(adapter, wanted[i])) features[featureCount++] = wanted[i];
   }
+#if defined(WINBOLO_WEB_GPU_TESTS)
+  /* Timestamps for the GPU time of each pass (webGpuDeviceWantTimestamps). */
+  if (s_wantTimestamps && wgpuAdapterHasFeature(adapter, WGPUFeatureName_TimestampQuery)) {
+    features[featureCount++] = WGPUFeatureName_TimestampQuery;
+  }
+  printf("[webgpu] timestamp queries: %s\n",
+         !s_wantTimestamps ? "not asked for"
+         : wgpuAdapterHasFeature(adapter, WGPUFeatureName_TimestampQuery)
+             ? "asked for"
+             : "the adapter has none");
+#endif
   desc.requiredFeatureCount = featureCount;
   desc.requiredFeatures = features;
   desc.label = sv("winbolo device");

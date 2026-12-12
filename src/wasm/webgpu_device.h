@@ -60,6 +60,13 @@ const char *webGpuDeviceAdapterInfo(void);
    first. */
 void webGpuDeviceForget(void);
 
+#if defined(WINBOLO_WEB_GPU_TESTS)
+/* Asks for the adapter's timestamp queries with the device, where it has
+   them, for the GPU time of each pass (sdl_gpu_web.c's pass timing).
+   Called before webGpuDeviceRequest. */
+void webGpuDeviceWantTimestamps(void);
+#endif
+
 /* NULL until the state is ready. */
 WGPUDevice webGpuDeviceGet(void);
 WGPUQueue webGpuDeviceQueue(void);

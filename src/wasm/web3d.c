@@ -26,9 +26,13 @@
  *                   pixels a side
  *     game         the 3D view on from the first game, as if
  *                   the key had been pressed
- *   The value may also hold, anywhere in it: medium or high
- *   for that quality (the player's, from Settings, 3D,
+ *   The value may also hold, anywhere in it: low, medium or
+ *   high for that quality (the player's, from Settings, 3D,
  *   otherwise); tiles for the ground from the classic tiles;
+ *   gputime for the GPU time of each render pass in the
+ *   page's globalThis.wbGpuTime; nomirror for the float
+ *   copies of depth textures not brought up to date (the
+ *   picture is then wrong, for timing the frame without them);
  *   msaa1 for one sample a pixel rather than four; debug for
  *   every line of the GPU layer; together for the pipelines
  *   handed to the browser all at once rather than one at a
@@ -78,6 +82,9 @@
 #include "../gui/sdl3/view3d_setting.h"
 #include "sdl_gpu_web_internal.h"
 #include "webgpu_page.h"
+#if defined(WINBOLO_WEB_GPU_TESTS)
+#include "webgpu_device.h"
+#endif
 
 extern ClientSim *humanSim;
 
@@ -460,10 +467,17 @@ static void logLines(void) {
 
 #if defined(WINBOLO_WEB_GPU_TESTS)
 static void web3dReadQuality(const char *setting) {
+  if (SDL_strstr(setting, "low") != NULL) s_qualityForced = SCENE3D_VIEW_QUALITY_LOW;
   if (SDL_strstr(setting, "medium") != NULL) s_qualityForced = SCENE3D_VIEW_QUALITY_MEDIUM;
   if (SDL_strstr(setting, "high") != NULL) s_qualityForced = SCENE3D_VIEW_QUALITY_HIGH;
   if (SDL_strstr(setting, "msaa1") != NULL) s_samples = 1;
   if (SDL_strstr(setting, "tiles") != NULL) s_tilesForced = 1;
+  /* gputime: the GPU time of each render pass, kept in the page's
+     globalThis.wbGpuTime (sdl_gpu_web_internal.h); nomirror: the float
+     copies of depth textures left as they are, the picture then wrong. */
+  bool timing = SDL_strstr(setting, "gputime") != NULL;
+  if (timing) webGpuDeviceWantTimestamps();
+  webSdlGpuTestTiming(timing, SDL_strstr(setting, "nomirror") != NULL);
 }
 #endif
 
@@ -1300,6 +1314,9 @@ void web3dGameFrame(SDL_Renderer *renderer, const SDL_FRect *rect) {
     noPicture();
     return;
   }
+#if defined(WINBOLO_WEB_GPU_TESTS)
+  webSdlGpuTimeFrame(s_device);
+#endif
   if (!s_showing) {
     s_showing = true;
     say("game picture shown %dx%d, %.1f ms after the press, %.1f ms after the view was made",

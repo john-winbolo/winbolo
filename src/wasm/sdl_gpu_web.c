@@ -795,6 +795,11 @@ static void groupDrop(CachedGroup *g) {
   SDL_zerop(g);
 }
 
+#if defined(WINBOLO_WEB_GPU_TESTS)
+static bool timeDeviceIs(const SDL_GPUDevice *device);
+static void timeSlotsRelease(void);
+#endif
+
 void SDL_DestroyGPUDevice(SDL_GPUDevice *device) {
   if (device == NULL) return;
   device->openCommandBuffers = 0;
@@ -836,6 +841,9 @@ void SDL_DestroyGPUDevice(SDL_GPUDevice *device) {
   }
   if (device->mirrorPipeline) wgpuRenderPipelineRelease(device->mirrorPipeline);
   if (device->mirrorLayout) wgpuBindGroupLayoutRelease(device->mirrorLayout);
+#if defined(WINBOLO_WEB_GPU_TESTS)
+  if (timeDeviceIs(device)) timeSlotsRelease();
+#endif
   wgpuBindGroupRelease(device->emptyGroup);
   wgpuBindGroupLayoutRelease(device->emptyLayout);
   wgpuBindGroupLayoutRelease(device->uniformLayout[0]);
@@ -2754,6 +2762,193 @@ static bool uniformsBind(SDL_GPUCommandBuffer *c, int stage, bool force) {
   return true;
 }
 
+#if defined(WINBOLO_WEB_GPU_TESTS)
+/* ------------------------------------------------------------------ */
+/* Pass timing (test builds, webSdlGpuTestTiming)                       */
+/* ------------------------------------------------------------------ */
+
+/* Each render pass of a frame writes a timestamp as it begins and ends
+   into the frame's query set; at the frame's end (webSdlGpuTimeFrame) the
+   set is resolved and copied into a buffer the browser maps once the GPU
+   is done, and each pass's time goes to the page as
+   globalThis.wbGpuTime.rows, with the kind of pass it was in
+   globalThis.wbGpuTime.kinds. A few frames' sets are in flight at once,
+   so nothing waits; a frame that finds none free is not timed. */
+#define TIME_SLOTS 8
+#define TIME_PASSES 128
+#define TIME_KIND 64
+
+typedef struct TimeSlot {
+  WGPUQuerySet queries;
+  WGPUBuffer resolved;
+  WGPUBuffer read;
+  int passes;
+  bool mapping;
+  bool partial;          /* a pass of its frame went untimed */
+  Uint32 frame;
+  char kind[TIME_PASSES][TIME_KIND];
+} TimeSlot;
+
+static bool s_timing;          /* the page asked for pass times */
+static bool s_skipMirrors;     /* the page asked for no float copies */
+static SDL_GPUDevice *s_timeDevice;
+static TimeSlot s_timeSlots[TIME_SLOTS];
+static int s_timeNow = -1;     /* the slot this frame's passes go into */
+static bool s_timeMissed;      /* a pass of this frame found no slot */
+static Uint32 s_timeFrame;
+
+EM_JS(void, timeKeepPass, (int frame, const char *kind, double ns), {
+  var t = globalThis.wbGpuTime || (globalThis.wbGpuTime = {kinds: [], rows: [], mirrors: []});
+  var k = UTF8ToString(kind);
+  var i = t.kinds.indexOf(k);
+  if (i < 0) { i = t.kinds.length; t.kinds.push(k); }
+  if (!t.open || t.open.f !== frame) t.open = {f: frame, p: []};
+  t.open.p.push([i, ns]);
+});
+
+EM_JS(void, timeKeepFrame, (int frame, double spanNs, int passes, int bad, int partial), {
+  var t = globalThis.wbGpuTime || (globalThis.wbGpuTime = {kinds: [], rows: [], mirrors: []});
+  var p = (t.open && t.open.f === frame) ? t.open.p : [];
+  t.open = null;
+  t.rows.push({f: frame, span: spanNs, n: passes, bad: bad, partial: partial, p: p,
+               at: performance.now()});
+});
+
+EM_JS(void, timeKeepMirror, (int w, int h), {
+  var t = globalThis.wbGpuTime || (globalThis.wbGpuTime = {kinds: [], rows: [], mirrors: []});
+  t.mirrors.push({w: w, h: h, bytes: w * h * 4, at: performance.now()});
+});
+
+void webSdlGpuTestTiming(bool timing, bool skipMirrors) {
+  s_timing = timing;
+  s_skipMirrors = skipMirrors;
+}
+
+static bool timeDeviceIs(const SDL_GPUDevice *device) { return s_timeDevice == device; }
+
+static void timeSlotsRelease(void) {
+  for (int i = 0; i < TIME_SLOTS; i++) {
+    TimeSlot *t = &s_timeSlots[i];
+    if (t->queries) wgpuQuerySetRelease(t->queries);
+    if (t->resolved) wgpuBufferRelease(t->resolved);
+    if (t->read) wgpuBufferRelease(t->read);
+    SDL_zerop(t);
+  }
+  s_timeNow = -1;
+  s_timeDevice = NULL;
+}
+
+static bool timeSlotsMake(SDL_GPUDevice *d) {
+  if (s_timeDevice == d) return true;
+  if (s_timeDevice != NULL) return false;
+  if (!wgpuDeviceHasFeature(d->device, WGPUFeatureName_TimestampQuery)) return false;
+  for (int i = 0; i < TIME_SLOTS; i++) {
+    TimeSlot *t = &s_timeSlots[i];
+    WGPUQuerySetDescriptor qd = WGPU_QUERY_SET_DESCRIPTOR_INIT;
+    qd.type = WGPUQueryType_Timestamp;
+    qd.count = TIME_PASSES * 2;
+    t->queries = wgpuDeviceCreateQuerySet(d->device, &qd);
+    WGPUBufferDescriptor bd = WGPU_BUFFER_DESCRIPTOR_INIT;
+    bd.size = TIME_PASSES * 2 * sizeof(Uint64);
+    bd.usage = WGPUBufferUsage_QueryResolve | WGPUBufferUsage_CopySrc;
+    t->resolved = wgpuDeviceCreateBuffer(d->device, &bd);
+    bd.usage = WGPUBufferUsage_MapRead | WGPUBufferUsage_CopyDst;
+    t->read = wgpuDeviceCreateBuffer(d->device, &bd);
+  }
+  s_timeDevice = d;
+  SDL_Log("sdl_gpu_web: timing each render pass with timestamp queries");
+  return true;
+}
+
+/* The timestamp writes for a pass of kind beginning now, into out, or NULL
+   when it is not timed. */
+static const WGPUPassTimestampWrites *timeWrites(SDL_GPUDevice *d, const char *kind,
+                                                 WGPUPassTimestampWrites *out) {
+  if (!s_timing || !timeSlotsMake(d)) return NULL;
+  if (s_timeNow < 0) {
+    for (int i = 0; i < TIME_SLOTS; i++) {
+      if (!s_timeSlots[i].mapping) {
+        s_timeNow = i;
+        s_timeSlots[i].passes = 0;
+        s_timeSlots[i].partial = s_timeMissed;
+        break;
+      }
+    }
+  }
+  if (s_timeNow < 0 || s_timeSlots[s_timeNow].passes >= TIME_PASSES) {
+    s_timeMissed = true;
+    if (s_timeNow >= 0) s_timeSlots[s_timeNow].partial = true;
+    return NULL;
+  }
+  TimeSlot *t = &s_timeSlots[s_timeNow];
+  int n = t->passes++;
+  SDL_strlcpy(t->kind[n], kind, TIME_KIND);
+  WGPUPassTimestampWrites init = WGPU_PASS_TIMESTAMP_WRITES_INIT;
+  *out = init;
+  out->querySet = t->queries;
+  out->beginningOfPassWriteIndex = (Uint32)n * 2u;
+  out->endOfPassWriteIndex = (Uint32)n * 2u + 1u;
+  return out;
+}
+
+static void onTimesMapped(WGPUMapAsyncStatus status, WGPUStringView message, void *u1,
+                          void *u2) {
+  (void)message;
+  (void)u2;
+  TimeSlot *t = &s_timeSlots[(int)(intptr_t)u1];
+  if (status == WGPUMapAsyncStatus_Success) {
+    const Uint64 *q = wgpuBufferGetConstMappedRange(t->read, 0,
+                                                    (size_t)t->passes * 2 * sizeof(Uint64));
+    if (q != NULL) {
+      Uint64 first = 0, last = 0;
+      int bad = 0;
+      for (int i = 0; i < t->passes; i++) {
+        Uint64 b = q[i * 2], e = q[i * 2 + 1];
+        if (b == 0 || e < b) {
+          bad++;
+          timeKeepPass((int)t->frame, t->kind[i], -1.0);
+          continue;
+        }
+        if (first == 0 || b < first) first = b;
+        if (e > last) last = e;
+        timeKeepPass((int)t->frame, t->kind[i], (double)(e - b));
+      }
+      timeKeepFrame((int)t->frame, first != 0 ? (double)(last - first) : -1.0, t->passes,
+                    bad, t->partial ? 1 : 0);
+    }
+    wgpuBufferUnmap(t->read);
+  }
+  t->mapping = false;
+}
+
+void webSdlGpuTimeFrame(SDL_GPUDevice *d) {
+  s_timeFrame++;
+  if (!s_timing || d == NULL || s_timeDevice != d || deviceLost(d)) return;
+  s_timeMissed = false;
+  if (s_timeNow < 0) return;
+  TimeSlot *t = &s_timeSlots[s_timeNow];
+  if (t->passes == 0) return;
+  WGPUCommandEncoder enc = wgpuDeviceCreateCommandEncoder(d->device, NULL);
+  wgpuCommandEncoderResolveQuerySet(enc, t->queries, 0, (Uint32)t->passes * 2u, t->resolved,
+                                    0);
+  wgpuCommandEncoderCopyBufferToBuffer(enc, t->resolved, 0, t->read, 0,
+                                       (Uint64)t->passes * 2u * sizeof(Uint64));
+  WGPUCommandBuffer cmds = wgpuCommandEncoderFinish(enc, NULL);
+  wgpuCommandEncoderRelease(enc);
+  wgpuQueueSubmit(d->queue, 1, &cmds);
+  wgpuCommandBufferRelease(cmds);
+  t->mapping = true;
+  t->frame = s_timeFrame;
+  WGPUBufferMapCallbackInfo info = WGPU_BUFFER_MAP_CALLBACK_INFO_INIT;
+  info.mode = WGPUCallbackMode_AllowSpontaneous;
+  info.callback = onTimesMapped;
+  info.userdata1 = (void *)(intptr_t)s_timeNow;
+  wgpuBufferMapAsync(t->read, WGPUMapMode_Read, 0, (size_t)t->passes * 2 * sizeof(Uint64),
+                     info);
+  s_timeNow = -1;
+}
+#endif /* WINBOLO_WEB_GPU_TESTS */
+
 /* ------------------------------------------------------------------ */
 /* Stand-ins and depth mirrors                                          */
 /* ------------------------------------------------------------------ */
@@ -2823,6 +3018,9 @@ static bool mirrorMake(SDL_GPUDevice *d, SDL_GPUTexture *t) {
     info.num_levels = 1;
     t->mirror = SDL_CreateGPUTexture(d, &info);
     if (t->mirror == NULL) return false;
+#if defined(WINBOLO_WEB_GPU_TESTS)
+    if (s_timing) timeKeepMirror((int)info.width, (int)info.height);
+#endif
     WGPUTextureViewDescriptor vd = WGPU_TEXTURE_VIEW_DESCRIPTOR_INIT;
     vd.dimension = WGPUTextureViewDimension_2D;
     vd.mipLevelCount = 1;
@@ -2851,6 +3049,13 @@ static void mirrorDraw(SDL_GPUDevice *d, SDL_GPUTexture *t, WGPUCommandEncoder e
   WGPURenderPassDescriptor pd = WGPU_RENDER_PASS_DESCRIPTOR_INIT;
   pd.colorAttachmentCount = 1;
   pd.colorAttachments = &colour;
+#if defined(WINBOLO_WEB_GPU_TESTS)
+  WGPUPassTimestampWrites times;
+  char kind[TIME_KIND];
+  SDL_snprintf(kind, sizeof kind, "mirror %ux%u", (unsigned)t->info.width,
+               (unsigned)t->info.height);
+  pd.timestampWrites = timeWrites(d, kind, &times);
+#endif
   WGPURenderPassEncoder pass = wgpuCommandEncoderBeginRenderPass(encoder, &pd);
   wgpuRenderPassEncoderSetPipeline(pass, d->mirrorPipeline);
   wgpuRenderPassEncoderSetBindGroup(pass, 0, t->mirrorGroup, 0, NULL);
@@ -3199,6 +3404,32 @@ SDL_GPURenderPass *SDL_BeginGPURenderPass(
       c->passDepth = di->texture;
     }
   }
+#if defined(WINBOLO_WEB_GPU_TESTS)
+  /* The pass's kind for its time: its targets' sizes, formats and samples. */
+  WGPUPassTimestampWrites times;
+  char kind[TIME_KIND];
+  kind[0] = '\0';
+  if (s_timing) {
+    if (num_color_targets > 0) {
+      const SDL_GPUTexture *ct = color_target_infos[0].texture;
+      SDL_snprintf(kind, sizeof kind, "colour%u %ux%u f%d s%u", (unsigned)num_color_targets,
+                   (unsigned)(ct->info.width >> color_target_infos[0].mip_level),
+                   (unsigned)(ct->info.height >> color_target_infos[0].mip_level),
+                   (int)ct->info.format, (unsigned)ct->samples);
+    } else {
+      SDL_strlcpy(kind, "depth only", sizeof kind);
+    }
+    if (depth_stencil_target_info != NULL) {
+      char more[32];
+      SDL_snprintf(more, sizeof more, " +depth %ux%u s%u",
+                   (unsigned)depth_stencil_target_info->texture->info.width,
+                   (unsigned)depth_stencil_target_info->texture->info.height,
+                   (unsigned)depth_stencil_target_info->texture->samples);
+      SDL_strlcat(kind, more, sizeof kind);
+    }
+    desc.timestampWrites = timeWrites(c->device, kind, &times);
+  }
+#endif
   c->pass = wgpuCommandEncoderBeginRenderPass(encoderOf(c), &desc);
   c->encoderUsed = true;
   c->pipeline = NULL;
@@ -3425,6 +3656,11 @@ void SDL_EndGPURenderPass(SDL_GPURenderPass *render_pass) {
   c->pipeline = NULL;
   SDL_GPUTexture *t = c->passDepth;
   c->passDepth = NULL;
+#if defined(WINBOLO_WEB_GPU_TESTS)
+  /* The page asked for the float copies to be left as they are, to time
+     the frame without them (the picture is then wrong). */
+  if (s_skipMirrors) t = NULL;
+#endif
   /* A depth texture drawn here that a shader reads as a float texture
      (or that no shader has read yet) gets its float copy redone. */
   if (t != NULL && (t->mirrorWanted || !t->everBound) &&

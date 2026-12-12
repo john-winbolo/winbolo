@@ -48,4 +48,18 @@ void webSdlGpuBackgroundPipelines(WebSdlGpuBackground *out);
 void webSdlGpuCounts(SDL_GPUDevice *device, int *uniformBlocks, int *bindGroups,
                      int *commandBuffers);
 
+#if defined(WINBOLO_WEB_GPU_TESTS)
+/* For measuring the GPU time of the 3D view's passes: timing writes a
+   timestamp at the start and end of each render pass (on a device made
+   with timestamp queries, webGpuDeviceWantTimestamps) and gives each
+   frame's pass times to the page as globalThis.wbGpuTime; skipMirrors
+   leaves the float copies of depth textures as they are after the pass
+   that draws into them, so the picture that reads them is wrong. */
+void webSdlGpuTestTiming(bool timing, bool skipMirrors);
+
+/* The end of a frame of the 3D view, once its work is submitted: the
+   frame's pass times are asked for. */
+void webSdlGpuTimeFrame(SDL_GPUDevice *device);
+#endif
+
 #endif /* SDL_GPU_WEB_INTERNAL_H */

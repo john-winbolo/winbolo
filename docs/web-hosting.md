@@ -125,7 +125,7 @@ The player's 3D view (the 3D view key in a game) needs none of them.
 |-----------|--------------|
 | `?gpu0=1` | A WebGPU test triangle under the game's canvas, switched with F3; `?gpu0=shown` starts with it shown |
 | `?gpu1=<scene>` | Test scenes drawn through SDL's GPU functions on WebGPU (`webgpu_test.c`) |
-| `?gpu3d=<what>` | `shot:<name>=<args>;...` draws pictures with Scene3dShot and POSTs them to the test server under `/__gpu3d/`; `game` starts with the 3D view on. `medium`, `high`, `tiles`, `msaa1`, `debug`, `together` and `log` anywhere in the value change what it draws and logs (`src/wasm/web3d.c`) |
+| `?gpu3d=<what>` | `shot:<name>=<args>;...` draws pictures with Scene3dShot and POSTs them to the test server under `/__gpu3d/`; `game` starts with the 3D view on. `low`, `medium`, `high`, `tiles`, `msaa1`, `debug`, `together` and `log` anywhere in the value change what it draws and logs; `gputime` times each render pass on the GPU into the page's `globalThis.wbGpuTime`, and `nomirror` leaves the float copies of depth textures out of date (`src/wasm/web3d.c`) |
 | `?shadertest=1` | Compiles the 3D view's shaders in a panel over the page and shows the results |
 
 Shot picture names may hold only letters, digits, `-`, `_` and `.`, and the
