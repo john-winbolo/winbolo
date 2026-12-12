@@ -666,7 +666,8 @@ static uint64_t unpackConnId(const uint8_t *buf) {
 }
 
 /* Build an input packet into buf, returns length.
- * Wire layout: [header 8][connId 8][count 1][29-byte inputs…]. */
+ * Wire layout: [header 8][connId 8][count 1][21-byte inputs…]
+ * (INPUT_PACKET_WIRE_SIZE each). */
 static int buildInputPacket(TransportUdpClientCtx *c, uint8_t *buf) {
     int offset;
     int i, count;
@@ -1621,10 +1622,10 @@ static void clientSimApplyControlOrdered(TransportUdpClientCtx *c,
 
 /* Map resync (desync recovery) timing/limits. localTick runs at 100/s. */
 #define MAP_RESYNC_REQUEST_RESEND_TICKS 75   /* ~0.75s between request resends */
-#define MAP_RESYNC_GRACE_TICKS         1000  /* ~10s = 2 full-sync intervals */
+#define MAP_RESYNC_GRACE_TICKS         1000  /* ~10s = 4 full-sync intervals */
 #define MAP_RESYNC_MAX_ATTEMPTS        10    /* give up + disconnect after this */
 /* Require this many consecutive full-sync checksum mismatches before requesting
- * a resync. Full-syncs are FULL_SYNC_INTERVAL ticks apart (~5s), while a
+ * a resync. Full-syncs are FULL_SYNC_INTERVAL ticks apart (~2.5s), while a
  * transient divergence from in-flight reliable CHANNEL_MAP events self-resolves
  * within ~1 RTT — far inside a single full-sync — so a short debounce drops the
  * spurious resync yet still recovers a divergence that genuinely persists. */
