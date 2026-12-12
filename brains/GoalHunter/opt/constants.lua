@@ -2931,6 +2931,29 @@ M.PT2_DBL_NO_CROSS_INFLUENCE = true
 -- no_builder_build_needed); log PT2_DBL_NOBUILD. false = the old rule.
 -- PRESETS.mast and PRESETS.keel = false.
 M.PT2_DBL_NEED_BUILDER = true
+-- NEUTRAL_PAIR_TAKE (2026-12-12, Andrew: "as a human the OBVIOUS correct
+-- move here is to take pills 12 & 13 ... 12 and 13 are even neutrals and
+-- even a double take so it should have been priced cheaper"). Debug session
+-- 20261212_113145_1_g13_oil_helmloss_part9of21 bot 1 (Sonny), brain ticks
+-- ~36,900-41,350: two adjacent neutral pills cost 388 / 315 in pool 6,
+-- about 94 of each being crossfire from the other pill, and the double
+-- take never qualified (shadow run: no safe chain, "unsafe"), so the bot
+-- shot an enemy base instead. On: in the pool-6 row of a live neutral pill
+-- with a live neutral pill one square away (8 neighbours), when the double
+-- take discount did not qualify, the partner's crossfire leaves the row
+-- (the partner is the next take, not a bystander) and the row cost is
+-- multiplied by NEUTRAL_PAIR_MULT. No chain is needed. A partner an ally
+-- claims (PT2_CHAIN_CLAIM test) gives no pair price. The take itself is
+-- not changed. goals.lua M.neutral_pair_partner; log NPAIR_ROW.
+-- Arena tests/scenario/neutralpair_a_off / _on. PRESETS.mast and
+-- PRESETS.keel = false.
+M.NEUTRAL_PAIR_TAKE = true
+-- NEUTRAL_PAIR_MULT: the pair price multiplier. false = use
+-- PT2_DOUBLE_TAKE_MULT (option a, no new number). A number = its own
+-- multiplier (option b; proposed 0.6, the double-take value, because one
+-- trip gains two pills). Not approved as a number yet: keep false until
+-- Andrew picks.
+M.NEUTRAL_PAIR_MULT = false
 -- PT2_LIVE_SHELL (Nov 18, Andrew: rays must follow the engine's shell
 -- exactly): the v2 shadow's shell walks (shadow.lua cast / tank_shot and
 -- gh_pt2_old.c) use the live rules from info.rules (shell_speed,
@@ -12588,6 +12611,8 @@ M.PRESETS = {
     PT2_DBL_NO_CROSS_INFLUENCE = false,
     --   2026-12-09: no discount on a double take that must build with the builder dead.
     PT2_DBL_NEED_BUILDER = false,
+    -- 2026-12-12: an adjacent neutral pill pair is priced as two single takes (old rule).
+    NEUTRAL_PAIR_TAKE = false,
     PT2_LIVE_SHELL = false,
     SHOT_SIM_ENGINE_EXACT = false,
     PT2_TANKSHOT_BLOCKERS = false,
@@ -13087,6 +13112,9 @@ M.PRESETS.mast = {
   -- Added after 2.2.1 (2026-12-09): 2.2.1 gave the double-take discount
   -- with the builder dead (PT2_DBL_NEED_BUILDER comment).
   PT2_DBL_NEED_BUILDER              = false,
+  -- Added after 2.2.1 (2026-12-12): 2.2.1 priced a neutral pill pair as
+  -- two single takes (NEUTRAL_PAIR_TAKE comment).
+  NEUTRAL_PAIR_TAKE                 = false,
   -- Added after 2.2.1 (2026-12-07): 2.2.1 had no forward bias on farm rows
   -- or the slow-terrain road (BUILDER_FORWARD_BIAS comment).
   BUILDER_FORWARD_BIAS              = false,

@@ -16088,6 +16088,17 @@ function M.step_eval_queue(state, world, info)
         D.charge(state, now, clock_us() - t0)
         if BRAIN_PROFILE then M._sqz_add("p6/dbl_get", clock_us() - t0) end
       end
+      -- NEUTRAL_PAIR_TAKE (constants.lua): a neutral target with a live
+      -- neutral pill next to it is priced as one trip for both. No safe
+      -- chain needed. Only when the double take above did not qualify.
+      local _npair = nil
+      if pool_idx == 6 and not _dbl and C.NEUTRAL_PAIR_TAKE then
+        local _np_pid = M.neutral_pair_partner(state, world, info, id, obj, now)
+        if _np_pid then
+          _npair = { set = { [_np_pid] = true }, pid = _np_pid,
+                     mult = M.neutral_pair_mult(), xfire_ex = 0 }
+        end
+      end
       if pool_idx == 6 then
         -- Quick difficulty scan + best spot cost.
         -- Cache the scan per pill — result only changes when pill HP or
@@ -16435,6 +16446,8 @@ function M.step_eval_queue(state, world, info)
               local xf = C.GOAL_CROSSFIRE_PENALTY * (C.CROSSFIRE_MULT or 1) * proximity
               if _dbl and _dbl.set[_pid] then
                 _dbl.xfire_ex = _dbl.xfire_ex + xf
+              elseif _npair and _npair.set[_pid] then
+                _npair.xfire_ex = _npair.xfire_ex + xf
               else
                 xfire_cost = xfire_cost + xf
               end
@@ -16595,6 +16608,9 @@ function M.step_eval_queue(state, world, info)
       if spike_pen_mult ~= 1.0 then c = c * spike_pen_mult end
       if _dbl and c < 1e29 then
         c = c * _dbl.mult
+      end
+      if _npair and c < 1e29 then
+        c = c * _npair.mult
       end
 
       -- danger_nearby multiplier (pool 6 only): if this pill was recently
@@ -17034,6 +17050,8 @@ function M.step_eval_queue(state, world, info)
                                 pills = _dbl.e.pills, blk = _dbl.e.blk,
                                 age = _dbl.age, diff1 = _dbl.diff1, xfire_ex = _dbl.xfire_ex,
                                 spot_ex = _dbl.spot_ex, travel_ex = _dbl.travel_ex } or nil
+        entry._npair = _npair and { mult = _npair.mult, pid = _npair.pid,
+                                    xfire_ex = _npair.xfire_ex } or nil
       elseif pool_idx == 7 then
         entry._base=base_extra; entry._tv=_threat_val; entry._thr=threat_cost
         entry._lgm_mult=_p7_lgm_mult
@@ -18317,6 +18335,42 @@ end
 --   this pill x M.pool6_pick_factors now, the other rows x the factor
 --   product the last pick cached (state._p6_pf), else computed now.
 -- full = the pill's last cost_cache cost without the discount.
+-- NEUTRAL_PAIR_TAKE: the pair multiplier. NEUTRAL_PAIR_MULT false = the
+-- double-take multiplier (PT2_DOUBLE_TAKE_MULT); a number = its own.
+function M.neutral_pair_mult()
+  local m = C.NEUTRAL_PAIR_MULT
+  if type(m) == "number" then return m end
+  return C.PT2_DOUBLE_TAKE_MULT or 0.6
+end
+
+-- NEUTRAL_PAIR_TAKE: the partner of pill `id` (obj), or nil. The target must
+-- be a live neutral pill on the map; the partner is a live neutral pill on
+-- the map one square from it (8 neighbours). Two or more such pills: the
+-- lowest id (stable). A partner an ally claims (PT2_CHAIN_CLAIM's test)
+-- gives no pair.
+function M.npair_live_neutral(p)
+  return p and p.owner == "neutral" and (p.health or 0) > 0
+         and not (p.in_tank or p.carrier or p._synth_carry)
+end
+function M.neutral_pair_partner(state, world, info, id, obj, now)
+  local live_neutral = M.npair_live_neutral
+  if not C.NEUTRAL_PAIR_TAKE or not live_neutral(obj) then return nil end
+  local best
+  for pid, p in pairs((world and world.pills) or {}) do
+    if pid ~= id and p ~= obj and live_neutral(p)
+       and math.abs(p.mx - obj.mx) <= 1 and math.abs(p.my - obj.my) <= 1
+       and (best == nil or pid < best) then
+      best = pid
+    end
+  end
+  if best ~= nil and C.PT2_CHAIN_CLAIM and state then
+    local claimed = require("pt2_claim").chain_ally_claimed(state, { id, best }, now or 0,
+                                                           (info and info.player_number) or -1)
+    if claimed then return nil end
+  end
+  return best
+end
+
 function M.gate_dbl_can_win(state, world, info, id, obj, now)
   local cc = state.cost_cache
   local prev = cc and cc["6:" .. id]
@@ -18324,6 +18378,7 @@ function M.gate_dbl_can_win(state, world, info, id, obj, now)
   local mine = g and g.kind == "attack_pill" and g.target_id == id
   if not prev or mine or (prev.cost or math.huge) >= 1e29 then return true end
   local full = prev.cost / ((prev._dbl and prev._dbl.mult) or 1)
+                         / ((prev._npair and prev._npair.mult) or 1)
   local mult = C.PT2_DOUBLE_TAKE_MULT or 0.6
   -- Review round 4 (finding 17): the factored compare also runs when only
   -- NEUTRAL_PILL_OWN_GROUND_FACTOR is active, as the pick does then
@@ -18552,6 +18607,7 @@ local function apply_blitz_target(state, info)
     if e._p == 6 and e._id == tgt and e.cost then
       e.cost              = C.SQUAD_BLITZ_COST or 30
       if e._dbl then e._dbl.skip = "blitz" end   -- PT2_DOUBLE_TAKE_DISCOUNT: a fixed cost
+      if e._npair then e._npair.skip = "blitz" end   -- NEUTRAL_PAIR_TAKE: the same
       e._reject           = nil   -- committed: converge on the commander's pill
       e._reject_remaining = 0
       e._blitz            = true
@@ -18735,6 +18791,11 @@ local function apply_blitz_join_discount(state, info, world)
                 if not fresh and e._dbl and not e._dbl.skip then
                   base = base / e._dbl.mult
                   e._dbl.skip = "blitz"
+                end
+                -- NEUTRAL_PAIR_TAKE: the same for the pair multiplier.
+                if not fresh and e._npair and not e._npair.skip then
+                  base = base / e._npair.mult
+                  e._npair.skip = "blitz"
                 end
               end
               e.cost              = base * factor
