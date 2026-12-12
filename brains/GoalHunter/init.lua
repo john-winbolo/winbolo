@@ -5222,6 +5222,12 @@ function Brain.think(info)
   if info.armour < (state._prev_armour or info.armour) then
     state.took_damage_this_tick = true
     state._last_damage_tick = now
+    -- ATTACK_TANK_PILL_LETHAL_SEEN_RATE: the last 4 hits (brain tick,
+    -- armour lost) for goals.attack_tank_pill_lethal.
+    local hl = state._hit_log or {}
+    hl[#hl + 1] = { t = now, lost = (state._prev_armour or info.armour) - info.armour }
+    if #hl > 4 then table.remove(hl, 1) end
+    state._hit_log = hl
   end
   state._prev_armour = info.armour
   -- C.KILL_LGM_STUCK / C.HAUL_STUCK_UNDER_FIRE: still / fire tracker and the
@@ -6946,6 +6952,27 @@ function Brain.think(info)
         goal_valid = false
         if state.pool_cache then state.pool_cache[9] = nil end
       end
+      -- ATTACK_TANK_PILL_LETHAL: the pills that reach us would kill us before
+      -- we kill the target (goals.attack_tank_pill_lethal). Checked every
+      -- tick so the fight ends now, not at the next re-plan. Not for a
+      -- human's `attack <tank>` order.
+      if goal_valid and C.ATTACK_TANK_PILL_LETHAL and state.perc and state.perc.enemy_tanks
+         and not (C.BOT_COMMANDS_ENABLED and state._order and state._order.kind == "attack_tank"
+                  and state._order.tid == state.goal.target_id) then
+        for _, et in ipairs(state.perc.enemy_tanks) do
+          if et.id == state.goal.target_id then
+            local pl = goals.attack_tank_pill_lethal(state, world, info,
+              bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8), et)
+            if pl and pl.lethal then
+              goal_valid = false
+              if state.pool_cache then state.pool_cache[9] = nil end
+              print2(string.format("ATK_PILL_LETHAL_DROP t=%d tank=%s ttl=%.0f fight=%.0f armour=%d pills=%d rate=%.4f seen=%.4f",
+                state.tick or 0, tostring(et.id), pl.ttl, pl.fight, info.armour or 0, pl.n, pl.rate, pl.seen))
+            end
+            break
+          end
+        end
+      end
       -- Also disengage if outgunned — but NOT during the opening phase,
       -- where we stay aggressive regardless of armour/shells.
       if state.phase ~= "opening"
@@ -7293,10 +7320,9 @@ function Brain.think(info)
       if repositioning or not state.last_team_reposition_tick then
         state.last_team_reposition_tick = now
       end
-      if state._self_was_repositioning and not self_repos then
-        state._reposition_cooldown_tick = now   -- our reposition just ended → start cooldown
-      end
-      state._self_was_repositioning = self_repos
+      -- our reposition just ended → start cooldown (C.REPOS_APPROVAL_RESUME:
+      -- not while the vote approval is held; reposition_vote.cooldown_edge)
+      reposition_vote.cooldown_edge(state, self_repos, now)
     end
 
     -- Self reposition repair-block: while OUR goal is moving a pill (and for

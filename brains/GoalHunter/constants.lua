@@ -5932,6 +5932,37 @@ M.TANK_COMBAT_MIN_SHELLS        = 10    -- don't engage with fewer shells
 -- penalty still applies. KEEL / MAST: false.
 M.ATTACK_TANK_CLOSE_ANY_SHELLS = true
 M.ATTACK_TANK_CLOSE_RADIUS     = 4.5
+-- ATTACK_TANK_PILL_LETHAL (2026-12-12, bug fix, HELM): an attack_tank
+-- candidate is judged against the enemy pills that reach our square.
+-- Engine facts only, no new numbers (goals.lua M.attack_tank_pill_lethal):
+--   ttl   = armour / sum over those pills of hit_taken (5) / its reload at
+--           its anger now (pt2_start.pill_interval: 100 50 25 12 6 engine
+--           ticks), in engine ticks
+--   fight = tank_kill_shells (8: the enemy's armour is not visible, so
+--           full) x our reload (13) + (distance - TANK_COMBAT_ENGAGE_RANGE)
+--           squares x 256 / TERRAIN_SPEED of our square
+--   ttl < fight: the candidate is rejected (REJECT{pill_lethal ttl= fight=},
+--           log ATK_PILL_LETHAL) and a live attack_tank goal on that tank is
+--           dropped at once (init.lua goal check, ATK_PILL_LETHAL_DROP).
+--   else: the existing threat.at(square) term x full armour / armour.
+-- A human's `attack <tank>` order is not judged. Why: debug session
+-- 20261212_113145_1_g13_oil_helmloss_part9of21 bot 1 (Sonny), brain ticks
+-- 41,447-41,548: armour 30 inside MAST pill #2's range, the LOS fast-engage
+-- price (45, 33 at armour 10) beat take_cover every re-plan; the pill term
+-- was a flat threat.at; dead to the pill (shell_pill). Arena
+-- tests/scenario/attacklethal_a_off / _on. PRESETS.mast and PRESETS.keel
+-- = false.
+M.ATTACK_TANK_PILL_LETHAL = true
+-- ATTACK_TANK_PILL_LETHAL_SEEN_RATE (2026-12-12, HELM; only with the knob
+-- above): the pill rate above uses the anger proxy, which moves only when
+-- we SEE the pill's armour drop. In the case the pill was angry (hits
+-- every ~22 engine ticks) but the proxy said calm (here_pill_at 7), so the
+-- test alone would not have fired. With this on, rate = max(the pill sum,
+-- how fast our own armour is falling now): the last hits that follow each
+-- other within one calm pill reload (pill_attack_ticks). No new number.
+-- It counts every source (a tank's shells too). PRESETS.mast / keel =
+-- false.
+M.ATTACK_TANK_PILL_LETHAL_SEEN_RATE = true
 M.TANK_COMBAT_MIN_ARMOUR        = 10    -- don't engage with less armour
 M.TANK_COMBAT_MAX_RANGE         = 15    -- only consider tanks within this many tiles
 M.TANK_COMBAT_AIM_BONUS         = 40    -- cost reduction if already aimed near target
@@ -6992,6 +7023,19 @@ M.REPOSITION_APPROVED_COST              = 80   -- fixed reposition cost for the 
 M.REPOSITION_VOTE_RESULT_LATCH_TICKS    = 120  -- keep the vote-result panel on screen this long after resolve so it's readable
 M.REPOS_GUARD_TTL                       = 1500 -- ~30s: reposition-target tiles stay repair/defend/rebuild-proof this long past the last refresh (refreshed every tick while the move runs, so this is the tail AFTER the vote pass / goal broadcast stops ??? generous so slow pickups and comms gaps can't let a rebuild slip in)
 M.REPOS_PLACE_EXCLUDE_RADIUS            = 5    -- tiles: place_pill_strategic refuses candidate tiles within this of a live _repos_guard entry ??? the pickup CREATED the coverage hole the scorer wants to fill, so without this the vacated tile re-wins and the pill is rebuilt where it stood (20260704_022107 t=5625)
+-- REPOS_APPROVAL_RESUME (bug fix, Andrew, 2026-12-12; debug session
+-- 20261212_113145_1_g13_oil_helmloss_part9of21 bot1, brain ticks
+-- 40054-40855): a passed swap vote (pills #11 + #1) lost its goal to
+-- take_cover / defend / attack_base. The interrupt ended "our reposition",
+-- so init.lua started PILL_REPOSITION_COOLDOWN_TICKS, and the approved row
+-- then got REJECT{cooldown} until the approval ran out: no swap. On: a goal
+-- interrupt while the approval (state._repo_approved_pid) is held does not
+-- start the cooldown (it starts when the approval is gone unresumed), and
+-- the approved pill's row skips the cooldown reject and is the row offered
+-- after the interrupt. The approval TTL and its expiry are unchanged; the
+-- lgm_busy reject still waits for the builder. No new numbers. KEEL / MAST:
+-- false.
+M.REPOS_APPROVAL_RESUME = true
 -- Exponential "redundant pill" discount: the MORE friendly pills already cover a
 -- pill, the exponentially cheaper it is to move (a redundant back pill is the
 -- best thing to relocate). disc = min(CAP, W * (BASE^covering_pills - 1)),
@@ -12548,6 +12592,8 @@ M.PRESETS = {
     REFUEL_REJECT_UNSHIELDABLE = false,
     -- 2026-12-12: a pad one calm pill shoots keeps its full danger price, even when the base shield would stop it (old rule).
     REFUEL_SHIELDED_PRICE = false,
+    -- 2026-12-12: a goal interrupt during a held swap approval starts the cooldown; the approved row gets REJECT{cooldown} (old rule).
+    REPOS_APPROVAL_RESUME = false,
     -- 2026-12-11: the base shield's front wall is the ray to the tank, even when shoved (old rule).
     BSV2_SHOVE_PARK_REF = false,
     -- 2026-12-11: the on-hit base shield wall is the ring square nearest the pill's angle (old rule).
@@ -12613,6 +12659,9 @@ M.PRESETS = {
     PT2_DBL_NEED_BUILDER = false,
     -- 2026-12-12: an adjacent neutral pill pair is priced as two single takes (old rule).
     NEUTRAL_PAIR_TAKE = false,
+    -- 2026-12-12: no pill lethal test on attack_tank (flat threat term).
+    ATTACK_TANK_PILL_LETHAL = false,
+    ATTACK_TANK_PILL_LETHAL_SEEN_RATE = false,
     PT2_LIVE_SHELL = false,
     SHOT_SIM_ENGINE_EXACT = false,
     PT2_TANKSHOT_BLOCKERS = false,
@@ -13115,6 +13164,10 @@ M.PRESETS.mast = {
   -- Added after 2.2.1 (2026-12-12): 2.2.1 priced a neutral pill pair as
   -- two single takes (NEUTRAL_PAIR_TAKE comment).
   NEUTRAL_PAIR_TAKE                 = false,
+  -- Added after 2.2.1 (2026-12-12): 2.2.1 fought a tank inside an enemy
+  -- pill's range at any armour (ATTACK_TANK_PILL_LETHAL comment).
+  ATTACK_TANK_PILL_LETHAL           = false,
+  ATTACK_TANK_PILL_LETHAL_SEEN_RATE = false,
   -- Added after 2.2.1 (2026-12-07): 2.2.1 had no forward bias on farm rows
   -- or the slow-terrain road (BUILDER_FORWARD_BIAS comment).
   BUILDER_FORWARD_BIAS              = false,
@@ -13441,6 +13494,7 @@ M.PRESETS.mast = {
   REFUEL_FIRE_PAD_TIE               = false,  -- 2026-12-11: 2.2.1 had no refuel abort under pill fire, so no pad-hit tie
   REFUEL_REJECT_UNSHIELDABLE        = false,  -- 2026-12-11: 2.2.1 refuelled on a pad a pill shoots that no blocker could cover
   REFUEL_SHIELDED_PRICE             = false,  -- 2026-12-12: 2.2.1 had no base shield, so no shielded refuel price
+  REPOS_APPROVAL_RESUME             = false,  -- 2026-12-12: 2.2.1 started the swap cooldown on any interrupt
   BSV2_SHOVE_PARK_REF               = false,  -- 2026-12-11: 2.2.1 had no base shield harvest or verdict
   BASE_SHIELD_HIT_ON_LINE           = false,  -- 2026-12-11: 2.2.1 put the on-hit base shield wall at the pill's angle
   PAD_EXIT_AWAY                     = false,  -- 2026-12-11: 2.2.1 had no base shield leave, so no pad exit steer

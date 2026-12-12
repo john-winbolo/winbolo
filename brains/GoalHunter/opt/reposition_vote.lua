@@ -514,6 +514,30 @@ end
 -- we're past the shoot-down and carrying/replacing it (goals.lua's
 -- "finishing_swap" — the approval is cleared on consumption but the move is very
 -- much still happening, and the recent-memory window should time from its END).
+-- Per-bot reposition cooldown start (init.lua, every tick). self_repos =
+-- M.is_reposition_active for THIS bot. When it goes true -> false our
+-- reposition ended: stamp state._reposition_cooldown_tick (goals.lua's
+-- "cooldown" reject reads it). C.REPOS_APPROVAL_RESUME: a goal interrupt
+-- while the vote approval is still held is a pause, not an end; the
+-- stamp waits (state._repo_cd_deferred) until the approval is gone
+-- (consumed, expired, switched) without the move resuming.
+function M.cooldown_edge(state, self_repos, now)
+  if state._self_was_repositioning and not self_repos then
+    if C.REPOS_APPROVAL_RESUME and state._repo_approved_pid then
+      state._repo_cd_deferred = true
+    else
+      state._reposition_cooldown_tick = now
+    end
+  end
+  if self_repos then
+    state._repo_cd_deferred = nil
+  elseif state._repo_cd_deferred and not state._repo_approved_pid then
+    state._repo_cd_deferred = nil
+    state._reposition_cooldown_tick = now
+  end
+  state._self_was_repositioning = self_repos
+end
+
 function M.is_reposition_active(state, world)
   local g = state.goal
   if not (g and g.kind == "capture_pill" and g.reposition) then return false end
