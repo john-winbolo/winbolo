@@ -1241,13 +1241,13 @@ static int btLoadSession(BrainTestApp *app, const char *path) {
     }
     free(dijScratch);
     if (brainRecDijStoreHasData(&g_dijStore)) {
-        fprintf(stderr, "Load session: recorded Dijkstra box (%dx%d) in %d of %d frames, "
-                        "%zu bytes
-", BRAINREC_DIJ_BOX, BRAINREC_DIJ_BOX,
+        fprintf(stderr,
+                "Load session: recorded Dijkstra box (%dx%d) in %d of %d frames, %zu bytes\n",
+                BRAINREC_DIJ_BOX, BRAINREC_DIJ_BOX,
                 g_dijStore.framesWithData, loaded, g_dijStore.len);
     } else {
-        fprintf(stderr, "Load session: no recorded Dijkstra box (brainrec v%u)
-",
+        fprintf(stderr,
+                "Load session: no recorded Dijkstra box (brainrec v%u)\n",
                 (unsigned)hdr.version);
     }
     if (brainRecInTruncated(g))
