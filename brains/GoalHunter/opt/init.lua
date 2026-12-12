@@ -3766,8 +3766,12 @@ function Brain.think(info)
   -- leaves it false, so the next think builds the grid again; the skip uses
   -- only a complete grid. C.INF_SKIP false: build it on every think.
   -- cpf.inf_stamps_same runs either way, so its key list stays current.
+  -- C.INF_GHOST_STAMP: ghosts of our picked-up pills (reposition_vote.lua).
+  -- While one is live (or on the think one ends) the grid is built again.
+  state._inf_gh_live = reposition_vote.ghost_update(state, world, now)
   state._inf_skip = cpf.inf_stamps_same(state, world)
     and C.INF_SKIP and state._inf_done
+    and not state._inf_gh_live
     and not (C.EXPAND_ENABLED
              and (now - (state._tail_tick or -1e9)) >= (C.EXPAND_REFRESH_TICKS or 250))
   if not state._inf_skip then state._inf_done = false; cpf.clear_influence() end
@@ -3808,6 +3812,11 @@ function Brain.think(info)
         _nsig = _nsig + (id * 9173 + 3 + pm.mx * 7 + pm.my * 13)
       end
     end
+  end
+  if state._inf_gh_live then
+    -- Ghost stamps; their signature joins the tail's (_nsig), not _inf_sig.
+    _nsig = _nsig + reposition_vote.ghost_stamp(state, now,
+      (not state._inf_skip) and cpf.stamp_influence or nil)
   end
   if BRAIN_PROFILE then opt.zone("inf", "stamps") end
   -- INF_CHANGE: fire only on ticks where the stamped set (and thus the grid)

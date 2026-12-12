@@ -550,6 +550,96 @@ function M.cooldown_edge(state, self_repos, now)
   state._self_was_repositioning = self_repos
 end
 
+-- C.INF_GHOST_STAMP: ghost influence stamps for pills our team picked up.
+-- state._inf_ghosts = { [pid] = { mx, my, t0 } } (nil = none live)
+-- state._inf_gh_prev = { [pid] = mkey } -- last square of each of our pills
+--   seen on the map (any health), so a pickup knows the tile it left.
+-- A pill on the map that is ours ("friendly": our own or an ally's
+-- deployed pill) and is next seen in a tank as "friendly" (we carry it) or
+-- "allied" (an ally carries it) starts a ghost at the tile it left. In a
+-- tank as "hostile" (the enemy took it): no ghost, and a live one ends.
+-- A ghost ends when that pill is back on the map (placed) or when
+-- INF_GHOST_FADE_TICKS have passed. Own-team knowledge only: the pill's
+-- owner and in-tank flag, which every player sees.
+-- Returns true while any ghost is live, and on the think a ghost ends
+-- (init.lua then builds the influence grid again: the ghost's strength
+-- changes each think, and an ended ghost must leave the grid).
+function M.ghost_update(state, world, now)
+  if not C.INF_GHOST_STAMP then
+    state._inf_ghosts, state._inf_gh_prev = nil, nil
+    return false
+  end
+  local prev = state._inf_gh_prev
+  if not prev then prev = {}; state._inf_gh_prev = prev end
+  local gh = state._inf_ghosts
+  local fade = C.INF_GHOST_FADE_TICKS or 1500
+  local ended = false
+  for pid, p in pairs(world.pills) do
+    if p.in_tank then
+      local g = gh and gh[pid]
+      if p.owner == "hostile" then
+        if g then
+          gh[pid] = nil
+          ended = true
+          print2(string.format("INF_GHOST t=%d end pill#%d@(%d,%d) why=enemy_took", now, pid, g.mx, g.my))
+        end
+      elseif not g and prev[pid] then
+        local k = prev[pid]
+        local mx = k % 256
+        g = { mx = mx, my = (k - mx) / 256, t0 = now }
+        gh = gh or {}
+        gh[pid] = g
+        state._inf_ghosts = gh
+        print2(string.format("INF_GHOST t=%d start pill#%d@(%d,%d) carrier=%s fade=%d",
+          now, pid, g.mx, g.my, tostring(p.owner), fade))
+      end
+      prev[pid] = nil
+    else
+      local g = gh and gh[pid]
+      if g then
+        gh[pid] = nil
+        ended = true
+        print2(string.format("INF_GHOST t=%d end pill#%d@(%d,%d) why=placed at (%d,%d) age=%d",
+          now, pid, g.mx, g.my, p.mx or -1, p.my or -1, now - g.t0))
+      end
+      if p.owner == "friendly" and not p.pos_unknown and p.mx and p.my then
+        prev[pid] = p.my * 256 + p.mx
+      else
+        prev[pid] = nil
+      end
+    end
+  end
+  if gh then
+    for pid, g in pairs(gh) do
+      if now - g.t0 >= fade then
+        gh[pid] = nil
+        ended = true
+        print2(string.format("INF_GHOST t=%d end pill#%d@(%d,%d) why=faded", now, pid, g.mx, g.my))
+      end
+    end
+    if next(gh) == nil then state._inf_ghosts = nil end
+  end
+  return state._inf_ghosts ~= nil or ended
+end
+
+-- Stamps the live ghosts (after the real stamps; the grid adds them up).
+-- Strength = PILL_INFLUENCE_STRENGTH x (1 - age / INF_GHOST_FADE_TICKS),
+-- rounded. stamp = cpf.stamp_influence, or nil to stamp nothing. Returns a
+-- signature term for the influence tail: it changes only when a ghost
+-- starts or ends; the tail's EXPAND_REFRESH_TICKS backstop follows the fade.
+function M.ghost_stamp(state, now, stamp)
+  local gh = state._inf_ghosts
+  if not gh then return 0 end
+  local fade = C.INF_GHOST_FADE_TICKS or 1500
+  local sig = 0
+  for pid, g in pairs(gh) do
+    local s = math.floor(C.PILL_INFLUENCE_STRENGTH * (1 - (now - g.t0) / fade) + 0.5)
+    if s > 0 and stamp then stamp(g.mx, g.my, C.PILL_INFLUENCE_RADIUS, s) end
+    sig = sig + (pid * 7919 + 5 + g.mx * 7 + g.my * 13)
+  end
+  return sig
+end
+
 function M.is_reposition_active(state, world)
   local g = state.goal
   if not (g and g.kind == "capture_pill" and g.reposition) then return false end
