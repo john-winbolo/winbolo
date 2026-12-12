@@ -28,6 +28,7 @@
 
 extern "C" {
 #include "../../lang.h"
+#include "../../gamefront.h"     /* gameFrontIsSupporter */
 #include "../sdl3draw.h"          /* sdl3DrawGetRenderer */
 }
 
@@ -515,6 +516,12 @@ static void renderAboutModalBody(void) {
     ImGui::TextUnformatted(langGetText(STR_DLGABOUT_BOLOCOPYRIGHT));
     ImGui::Dummy(ImVec2(0.0f, ImGui::GetTextLineHeight() * 0.6f));
     ImGui::TextUnformatted(langGetText(STR_DLGABOUT_ADDITIONAL_PROG));
+    if (gameFrontIsSupporter()) {
+        /* Supporter gold, as the WinBolo.net shield tints it. */
+        ImGui::Spacing();
+        ImGui::TextColored(ImVec4(1.0f, 214.0f / 255.0f, 51.0f / 255.0f, 1.0f),
+                           "%s", langGetText(STR_SUPPORTER_THANKS));
+    }
 
     ImGui::Spacing();
     ImGui::TextLinkOpenURL("www.winbolo.com", "https://www.winbolo.com/");

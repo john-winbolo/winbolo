@@ -237,6 +237,28 @@ Then open `build-ios/winbolo.xcodeproj` in Xcode, select the `WinBoloIOS` target
 
 Note: The iOS build does not use libcurl (network features use platform stubs).
 
+### Supporter purchases
+
+The Supporter item is a non-consumable in-app purchase, handled with
+StoreKit 2 in `src/gui/ios/ios_store.swift` (built as the
+`winbolo_store_apple` static library) and reached from C through
+`src/store/store_apple.c`. Its product identifier is the
+`supporterProductID` constant in `ios_store.swift`,
+`com.winbolo.ios.supporter`, which must match the product created for the
+app in App Store Connect.
+
+To try a purchase without App Store Connect, create a StoreKit
+configuration file in Xcode (File > New > File > StoreKit Configuration
+File), add a non-consumable with that identifier, and choose the file under
+Product > Scheme > Edit Scheme > Run > Options > StoreKit Configuration.
+Transactions made that way are signed with a local Xcode certificate, not
+by the App Store, so a claim built from one is not a real App Store proof.
+
+When the player is signed in to WinBolo.net, a purchase or restore is
+attached to the account: the client posts the verified transaction's signed
+JWS to `POST /api/v1/supporter/claim`. Signed out, Supporter status comes
+from the purchase on the device.
+
 ## Android
 
 ### Requirements
@@ -329,6 +351,30 @@ What matters when driving it from a shell:
 - The emulator's NAT passes no multicast, so LAN search and advertising cannot
   be seen there, and `10.0.2.2` reaches a server in WSL2 over TCP only; a
   WinBoloDS in WSL is joined by the WSL interface's address.
+
+### Supporter purchases
+
+The Supporter item is a one-time product that is bought once and kept
+(acknowledged, never consumed), handled with the Play Billing Library in
+`android/app/src/main/java/com/winbolo/android/WinBoloBilling.java` and
+reached from C through `src/store/store_google.c`. Its product identifier
+is the `SUPPORTER_PRODUCT_ID` constant in `WinBoloBilling.java`,
+`supporter`, which must match the one-time product created for the app in
+Play Console.
+
+Play answers billing calls only for a build it knows: one with the
+package name `com.winbolo.android`, signed with the upload key, whose
+version has been uploaded to a Play Console testing track (internal
+testing is enough), with the product active. A purchase is tried from a
+Google account that is on the track's tester list, and listing the same
+account under Play Console's licence testers gives it test payment methods
+that charge nothing. Any other build runs, but shows no price and no way
+to buy.
+
+When the player is signed in to WinBolo.net, a purchase is attached to the
+account: the client posts the purchase token to
+`POST /api/v1/supporter/claim`. Signed out, Supporter status comes from
+the purchase on the device.
 
 ### WinBolo.net signing key
 

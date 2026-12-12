@@ -1200,6 +1200,7 @@ set(IOS_GUI_SOURCES
     src/gui/sdl3/dialogs/lobby/lobby_scenario_chooser.cpp
     src/gui/sdl3/dialogs/lobby/lobby_wbn_maps.cpp
     src/gui/sdl3/dialogs/imgui_settings.cpp
+    src/gui/sdl3/dialogs/imgui_supporter.cpp
     src/gui/sdl3/dialogs/imgui_keysetup.cpp
     src/gui/sdl3/dialogs/imgui_deck_pause.cpp
     src/gui/sdl3/dialogs/imgui_tutorial_overlay.cpp
@@ -1437,6 +1438,7 @@ add_library(winbolonet_core STATIC
     src/winbolonet/wbn_prefs_sync.c
     src/winbolonet/wbn_serverlist.c
     src/winbolonet/wbn_map.c
+    src/winbolonet/wbn_supporter.c
     src/third_party/tweetnacl/tweetnacl.c
 )
 set_source_files_properties(src/winbolonet/http_nsurl.m
@@ -1735,6 +1737,38 @@ bolo_grant_internal_source_access(WinBoloIOS
     src/mapeditor/mapeditor_validate.c)
 
 target_sources(WinBoloIOS PRIVATE src/steam/steam_wrapper_stub.c)
+# The Supporter item is sold as an App Store in-app purchase. StoreKit 2 is
+# Swift only, so ios_store.swift does the StoreKit work and exports plain C
+# functions (@_cdecl), and store_apple.c builds store.h on them; nothing
+# includes a generated Swift header.
+#
+# The Swift is a static library of its own rather than a source of
+# WinBoloIOS: every target in this directory inherits the -Wall/-Wextra of
+# add_compile_options above, WinBoloIOS adds -fcommon, and its definitions
+# carry values (WINBOLO_VERSION="..."), none of which swiftc accepts. The
+# library's options and definitions are emptied for the same reason. As a
+# library its file is also compiled with -parse-as-library, so it adds no
+# main() beside the one SDL supplies.
+enable_language(Swift)
+add_library(winbolo_store_apple STATIC src/gui/ios/ios_store.swift)
+set_property(TARGET winbolo_store_apple PROPERTY COMPILE_OPTIONS "")
+set_property(TARGET winbolo_store_apple PROPERTY COMPILE_DEFINITIONS "")
+set_target_properties(winbolo_store_apple PROPERTIES
+    XCODE_ATTRIBUTE_SWIFT_VERSION "5.0"
+    XCODE_ATTRIBUTE_IPHONEOS_DEPLOYMENT_TARGET "15.0"
+)
+target_link_libraries(winbolo_store_apple PUBLIC "-framework StoreKit")
+target_sources(WinBoloIOS PRIVATE src/store/store_apple.c)
+target_link_libraries(WinBoloIOS PRIVATE winbolo_store_apple
+    "-framework StoreKit"
+    # WinBoloIOS has no Swift source of its own, so Xcode does not run its
+    # Swift link step, which would add these. The Swift runtime itself is
+    # in iOS; the compatibility shims the Swift objects ask for are in the
+    # toolchain (see the Sentry block below, which adds the same two).
+    "-L$(TOOLCHAIN_DIR)/usr/lib/swift/$(PLATFORM_NAME)"
+    "-L$(SDKROOT)/usr/lib/swift"
+    "-lswiftCompatibility56")
+source_group("iOS" FILES src/gui/ios/ios_store.swift src/store/store_apple.c)
 target_sources(WinBoloIOS PRIVATE src/common/wb_log.c)
 target_sources(WinBoloIOS PRIVATE src/common/md5.c)
 target_sources(WinBoloIOS PRIVATE src/common/mp_diag_log.c)
@@ -2089,6 +2123,7 @@ add_library(winbolonet_core STATIC
     src/winbolonet/wbn_prefs_sync.c
     src/winbolonet/wbn_serverlist.c
     src/winbolonet/wbn_map.c
+    src/winbolonet/wbn_supporter.c
 )
 target_include_directories(winbolonet_core PRIVATE
     ${cjson_SOURCE_DIR}
@@ -2103,7 +2138,9 @@ add_library(winbolonet_server STATIC
 target_include_directories(winbolonet_server PRIVATE
     ${cjson_SOURCE_DIR}
 )
-target_link_libraries(winbolonet_server PRIVATE SDL3::SDL3)
+# wbn_supporter.c lives in winbolonet_core, which some binaries list
+# ahead of this library; naming it here puts it after on their link line.
+target_link_libraries(winbolonet_server PRIVATE SDL3::SDL3 winbolonet_core)
 target_compile_definitions(winbolonet_server PRIVATE
     # The "version" field of the server/register post.
     WINBOLO_DISPLAY_VERSION="${WINBOLO_DISPLAY_VERSION}"
@@ -2123,7 +2160,9 @@ add_library(winbolonet_client STATIC
 target_include_directories(winbolonet_client PRIVATE
     ${cjson_SOURCE_DIR}
 )
-target_link_libraries(winbolonet_client PRIVATE SDL3::SDL3)
+# wbn_supporter.c lives in winbolonet_core, which some binaries list
+# ahead of this library; naming it here puts it after on their link line.
+target_link_libraries(winbolonet_client PRIVATE SDL3::SDL3 winbolonet_core)
 bolo_apply_include_rules(winbolonet_client runtime_only)
 
 # ---------------------------------------------------------------------------
@@ -2164,7 +2203,7 @@ set(CLIENT_SOURCES
     src/client_frontend/mute_session.c
     # The address of WinBolo.net's report form for a player.
     src/client_frontend/report_link.c
-    src/gui/sdl3/dialog_backend.c src/gui/sdl3/dialogs/imgui_welcome.cpp src/gui/sdl3/dialogs/imgui_mapchooser.cpp src/gui/sdl3/dialogs/imgui_udpsetup.cpp src/gui/sdl3/dialogs/imgui_gamebrowser.cpp src/gui/sdl3/dialogs/imgui_setname.cpp src/gui/sdl3/dialogs/imgui_trackersetup.cpp src/gui/sdl3/dialogs/imgui_winbolonet.cpp src/gui/sdl3/dialogs/imgui_messagebox.cpp src/gui/sdl3/dialogs/imgui_keycap.cpp src/gui/sdl3/dialogs/imgui_lobby.cpp src/gui/sdl3/dialogs/lobby/lobby_assets.cpp src/gui/sdl3/dialogs/lobby/lobby_chat.cpp src/gui/sdl3/dialogs/lobby/lobby_settings.cpp src/gui/sdl3/dialogs/lobby/lobby_status.cpp src/gui/sdl3/dialogs/lobby/lobby_players.cpp src/gui/sdl3/dialogs/lobby/lobby_map_preview.cpp src/gui/sdl3/dialogs/lobby/lobby_commands.cpp src/gui/sdl3/dialogs/lobby/lobby_recap.cpp src/gui/sdl3/dialogs/lobby/lobby_rating.cpp src/gui/sdl3/dialogs/lobby/lobby_reel.cpp src/gui/sdl3/dialogs/lobby/lobby_clip_gif.cpp src/gui/sdl3/dialogs/clip_gif_capture.cpp src/gui/sdl3/dialogs/clip_gif_gallery.cpp src/gui/sdl3/dialogs/lobby/lobby_chooser.cpp src/gui/sdl3/dialogs/lobby/lobby_scenario_chooser.cpp src/gui/sdl3/dialogs/lobby/lobby_wbn_maps.cpp src/gui/sdl3/dialogs/imgui_settings.cpp src/gui/sdl3/dialogs/imgui_keysetup.cpp src/gui/sdl3/dialogs/imgui_deck_pause.cpp src/gui/sdl3/dialogs/imgui_tutorial_overlay.cpp src/gui/sdl3/dialogs/imgui_keyboard.cpp src/gui/sdl3/dialogs/imgui_quickchat.cpp src/gui/sdl3/dialogs/imgui_controller_prompt.cpp src/gui/sdl3/dialogs/imgui_controller_disconnect.cpp src/gui/sdl3/dialogs/imgui_onboarding.cpp src/gui/sdl3/dialogs/imgui_nav_outline.cpp src/gui/sdl3/dialogs/dialog_quit.cpp src/gui/sdl3/dialogs/imgui_wbn_browser.cpp src/gui/sdl3/dialogs/imgui_news.cpp src/gui/sdl3/dialogs/imgui_about.cpp src/gui/sdl3/dialogs/dialog_footer.cpp
+    src/gui/sdl3/dialog_backend.c src/gui/sdl3/dialogs/imgui_welcome.cpp src/gui/sdl3/dialogs/imgui_mapchooser.cpp src/gui/sdl3/dialogs/imgui_udpsetup.cpp src/gui/sdl3/dialogs/imgui_gamebrowser.cpp src/gui/sdl3/dialogs/imgui_setname.cpp src/gui/sdl3/dialogs/imgui_trackersetup.cpp src/gui/sdl3/dialogs/imgui_winbolonet.cpp src/gui/sdl3/dialogs/imgui_messagebox.cpp src/gui/sdl3/dialogs/imgui_keycap.cpp src/gui/sdl3/dialogs/imgui_lobby.cpp src/gui/sdl3/dialogs/lobby/lobby_assets.cpp src/gui/sdl3/dialogs/lobby/lobby_chat.cpp src/gui/sdl3/dialogs/lobby/lobby_settings.cpp src/gui/sdl3/dialogs/lobby/lobby_status.cpp src/gui/sdl3/dialogs/lobby/lobby_players.cpp src/gui/sdl3/dialogs/lobby/lobby_map_preview.cpp src/gui/sdl3/dialogs/lobby/lobby_commands.cpp src/gui/sdl3/dialogs/lobby/lobby_recap.cpp src/gui/sdl3/dialogs/lobby/lobby_rating.cpp src/gui/sdl3/dialogs/lobby/lobby_reel.cpp src/gui/sdl3/dialogs/lobby/lobby_clip_gif.cpp src/gui/sdl3/dialogs/clip_gif_capture.cpp src/gui/sdl3/dialogs/clip_gif_gallery.cpp src/gui/sdl3/dialogs/lobby/lobby_chooser.cpp src/gui/sdl3/dialogs/lobby/lobby_scenario_chooser.cpp src/gui/sdl3/dialogs/lobby/lobby_wbn_maps.cpp src/gui/sdl3/dialogs/imgui_settings.cpp src/gui/sdl3/dialogs/imgui_supporter.cpp src/gui/sdl3/dialogs/imgui_keysetup.cpp src/gui/sdl3/dialogs/imgui_deck_pause.cpp src/gui/sdl3/dialogs/imgui_tutorial_overlay.cpp src/gui/sdl3/dialogs/imgui_keyboard.cpp src/gui/sdl3/dialogs/imgui_quickchat.cpp src/gui/sdl3/dialogs/imgui_controller_prompt.cpp src/gui/sdl3/dialogs/imgui_controller_disconnect.cpp src/gui/sdl3/dialogs/imgui_onboarding.cpp src/gui/sdl3/dialogs/imgui_nav_outline.cpp src/gui/sdl3/dialogs/dialog_quit.cpp src/gui/sdl3/dialogs/imgui_wbn_browser.cpp src/gui/sdl3/dialogs/imgui_news.cpp src/gui/sdl3/dialogs/imgui_about.cpp src/gui/sdl3/dialogs/dialog_footer.cpp
     src/gui/sdl3/dialogs/imgui_star_rating.cpp
     src/gui/sdl3/map_preview_popup.cpp
     src/gui/sdl3/lobby_start_list.cpp
@@ -2524,12 +2563,15 @@ if(EXISTS "${STEAMWORKS_SDK_DIR}/public/steam/steam_api.h")
         IMPORTED_IMPLIB "${STEAMWORKS_SDK_DIR}/redistributable_bin/win64/steam_api64.lib"
         INTERFACE_INCLUDE_DIRECTORIES "${STEAMWORKS_SDK_DIR}/public"
     )
-    target_sources(WinBolo PRIVATE src/steam/steam_wrapper.cpp)
+    target_sources(WinBolo PRIVATE src/steam/steam_wrapper.cpp
+        # The Supporter item is sold as a Steam DLC on a Steam build.
+        src/store/store_steam.c)
     target_compile_definitions(WinBolo PRIVATE HAVE_STEAM=1)
     target_link_libraries(WinBolo PRIVATE steam_api)
     message(STATUS "Steamworks SDK found — Steam integration enabled")
 else()
-    target_sources(WinBolo PRIVATE src/steam/steam_wrapper_stub.c)
+    target_sources(WinBolo PRIVATE src/steam/steam_wrapper_stub.c
+        src/store/store_stub.c)
     message(STATUS "Steamworks SDK not found — Steam integration disabled (stubs)")
 endif()
 
@@ -4580,6 +4622,10 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_scenario_settings.c
     tests/unit/test_wbn_bearer_state.c
     tests/unit/test_wbn_rekey_codec.c
+    # WinBolo.net's Supporter fields and the client's claim decision.
+    tests/unit/test_wbn_supporter.c
+    # The server's Supporter rule for a connection's clientFlags.
+    tests/unit/test_player_client_flags_merge.c
     tests/unit/test_wbn_news_parse.cpp
     # Unwrapping linked thumbnails in news bodies for imgui_markdown.
     tests/unit/test_wbn_news_markdown.cpp
@@ -5316,6 +5362,8 @@ set(WINBOLO_UNITTESTS_SOURCES
     src/winbolonet/wbn_prefs_sync.c
     src/winbolonet/wbn_serverlist.c
     src/winbolonet/wbn_map.c
+    # The Supporter reply readers and claim decision (test_wbn_supporter.c).
+    src/winbolonet/wbn_supporter.c
     # transport_udp_client.c stays per-target because of HAVE_STEAM
     # gating (it's excluded from bolo_static for that reason). Linked
     # here without HAVE_STEAM so client_net.c's transportUdpClient*
@@ -6175,6 +6223,8 @@ set(_unit_test_names
     lobby_map_search_chunked
     wbn_bearer_state
     wbn_rekey_codec
+    wbn_supporter
+    player_client_flags_merge
     wbn_news_parse
     wbn_news_markdown
     news_image_budget

@@ -176,9 +176,8 @@ bool winbolonetCreateServer(char *mapName, unsigned short port, BYTE gameType, B
 * errorMsg    - Buffer for error message on failure
 * hasSteam    - Output: set TRUE if the WBN response declares
 *               a linked Steam identity
-* isSupporter - Output: set TRUE iff the WBN response declares
-*               Supporter status (currently always FALSE —
-*               DLC field not yet exposed by WBN).
+* isSupporter - Output: set TRUE iff the WBN response's
+*               "supporter" is true; FALSE when it is absent.
 *********************************************************/
 bool winboloNetVerifyClientKey(const char *playerKey, const char *playerName, BYTE playerNum, char *errorMsg, bool *hasSteam, bool *isSupporter);
 
@@ -253,9 +252,11 @@ bool winbolonetApplyVerifyResult(int status, const char *response,
 * playerKeyOut  - Output: the code's player_key for this game,
 *                 buffer >= WINBOLONET_KEY_LEN; "" when the reply
 *                 has none; may be NULL
+* isSupporterOut - Output: TRUE iff the response's "supporter"
+*                 is true; FALSE on entry; may be NULL
 * errorMsg      - Buffer (>= 256) for error message on failure
 *********************************************************/
-bool winboloNetVerifyJoinCode(const char *joinCode, char *playerNameOut, bool *isLoggedInOut, char *countryOut, int *userIdOut, char *playerKeyOut, char *errorMsg);
+bool winboloNetVerifyJoinCode(const char *joinCode, char *playerNameOut, bool *isLoggedInOut, char *countryOut, int *userIdOut, char *playerKeyOut, bool *isSupporterOut, char *errorMsg);
 
 /*********************************************************
 *NAME:          winbolonetQueueVerifyJoinCode
@@ -295,6 +296,7 @@ uint32_t winbolonetQueueVerifyJoinCode(const char *joinCode);
 * playerKeyOut  - Output: the code's player_key for this game,
 *                 buffer >= WINBOLONET_KEY_LEN; "" when the reply
 *                 has none; may be NULL
+* isSupporterOut - Output: as winboloNetVerifyJoinCode
 * errorMsg      - Buffer (>= 256) for error message on failure
 *********************************************************/
 bool winbolonetApplyVerifyJoinCodeResult(int status, const char *response,
@@ -302,6 +304,7 @@ bool winbolonetApplyVerifyJoinCodeResult(int status, const char *response,
                                          bool *isLoggedInOut,
                                          char *countryOut, int *userIdOut,
                                          char *playerKeyOut,
+                                         bool *isSupporterOut,
                                          char *errorMsg);
 
 /*********************************************************

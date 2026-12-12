@@ -1355,10 +1355,18 @@ void gameFrontGetWinbolonetToken(char *token, char *expiry) {
   strcpy(expiry, gameFrontWbnTokenExpiry);
 }
 
+/* The signed-in account's Supporter answer; cleared on sign-out. */
+static WbnSupporterInfo gameFrontWbnSupporter;
+
+void gameFrontSetWinbolonetSupporter(const WbnSupporterInfo *s) {
+  if (s) gameFrontWbnSupporter = *s;
+}
+
 void gameFrontClearWinbolonetToken(void) {
   gameFrontWbnToken[0] = '\0';
   gameFrontWbnTokenExpiry[0] = '\0';
   gameFrontWbnUse = FALSE;
+  memset(&gameFrontWbnSupporter, 0, sizeof(gameFrontWbnSupporter));
 }
 
 bool gameFrontGetWinbolonetUse(void) {
@@ -1414,11 +1422,13 @@ void gameFrontResetPrefsSyncSession(void) { }
 
 void gameFrontApplySteamAuthResult(const char *token, const char *expiry,
                                    const char *playerName, int rank,
-                                   int rankTotal, const WbnStats *stats) {
+                                   int rankTotal, const WbnStats *stats,
+                                   const WbnSupporterInfo *supporter) {
   gameFrontSetWinbolonetToken(token, expiry);
   gameFrontSetWbnAuthMethod("steam");
   gameFrontSetWinbolonetRank(rank, rankTotal);
   gameFrontSetWinbolonetStats(stats);
+  gameFrontSetWinbolonetSupporter(supporter);
   if (playerName && playerName[0] != '\0') {
     gameFrontSetPlayerName((char *)playerName);
   }
@@ -1658,10 +1668,23 @@ void gameFrontGetVisibilitySettings(VisibilitySettings *out) {
 void gameFrontSetSteamPresenceMenu(void)           { }
 void gameFrontSetSteamPresenceLobby(ClientSim *cs) { (void)cs; }
 
-/* Supporter shield. Desktop resolves this from Steam DLC ownership, and the
- * WinBolo.net account flag isn't plumbed to the client yet, so the web build
- * has nothing to check. */
-bool gameFrontIsSupporter(void) { return FALSE; }
+/* Supporter state. The web build sells through no store and has no
+ * WinBolo.net calls of its own, so it keeps whatever answer it is handed
+ * and never claims anything. */
+void gameFrontGetWinbolonetSupporter(WbnSupporterInfo *out) {
+  if (out) *out = gameFrontWbnSupporter;
+}
+
+void gameFrontClaimSupporter(void) { }
+
+WbnClaimResult gameFrontGetSupporterClaimResult(bool *inFlight) {
+  if (inFlight) *inFlight = FALSE;
+  return WBN_CLAIM_NONE;
+}
+
+bool gameFrontIsSupporter(void) {
+  return gameFrontWbnUse && gameFrontWbnSupporter.supporter;
+}
 
 /* Auto-join is the Steam-invite hand-off into the UDP setup dialog; nothing
  * requests one in the browser, so the dialog never auto-fires Join. */

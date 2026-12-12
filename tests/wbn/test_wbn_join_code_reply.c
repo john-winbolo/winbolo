@@ -46,7 +46,8 @@ static bool jcrRead(int status, const char *body, char *name, bool *loggedIn,
   int userId = -1;
   errorMsg[0] = '\0';
   return winbolonetApplyVerifyJoinCodeResult(status, body, name, loggedIn,
-                                             country, &userId, key, errorMsg);
+                                             country, &userId, key, NULL,
+                                             errorMsg);
 }
 
 bool wbnTestJoinCodeReply(void) {

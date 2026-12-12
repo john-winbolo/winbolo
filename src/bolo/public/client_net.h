@@ -141,6 +141,11 @@ void        clientSimSetAskRejoin(ClientSim *cs, bool ask);
  * then checked with WinBolo.net before the server seats it. Call it after
  * clientSimCreate and before clientSimConnectUdp. */
 void        clientSimSetSignInFirst(ClientSim *cs, bool on);
+/* on true makes the next UDP JOIN carry PLAYER_FLAG_SUPPORTER in its client
+ * hints. The frontend passes its store's local answer; a server that has
+ * the player verified by WinBolo.net ignores the hint and asks WinBolo.net
+ * instead. Call it after clientSimCreate and before clientSimConnectUdp. */
+void        clientSimSetSupporterHint(ClientSim *cs, bool on);
 BYTE        clientSimGetServerPlayerNum(const ClientSim *cs);
 const BYTE *clientSimGetServerMapData(const ClientSim *cs, int *outLen);
 /* serverTick of the frame interp is currently displaying (second-newest applied

@@ -1196,6 +1196,11 @@ struct ClientSim {
      * before clientSimConnectUdp; only the desktop GUI client sets it. */
     bool signInFirst;
 
+    /* True when the store this client was bought through reports the
+     * Supporter item owned, so the JOIN's hints carry PLAYER_FLAG_SUPPORTER.
+     * Set by clientSimSetSupporterHint before clientSimConnectUdp. */
+    bool supporterHint;
+
     /* In-process server bound by clientSimConnectLocal{,Passive}. NULL
      * for UDP and disconnected clients. Read by the local-transport
      * branch of CTRL_LOBBY_MAP_CHANGE to fetch the freshly-compressed
@@ -1331,6 +1336,9 @@ bool                    clientSimGetAskRejoin(const ClientSim *cs);
 /* Whether the JOIN carries JOIN_FLAG_SIGN_IN_FIRST; see
  * clientSimSetSignInFirst. */
 bool                    clientSimGetSignInFirst(const ClientSim *cs);
+/* Whether the JOIN's hints carry PLAYER_FLAG_SUPPORTER; see
+ * clientSimSetSupporterHint. */
+bool                    clientSimGetSupporterHint(const ClientSim *cs);
 
 /* One bit per player slot: the remote tanks this client currently believes
  * are alive. The client holds no tanks[] object for anyone but itself, so a

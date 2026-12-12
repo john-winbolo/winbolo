@@ -586,7 +586,7 @@ static NSImage *macMenubarTintedUiIcon(NSString *basename, NSColor *tint) {
 @interface WBPlayerSlotView : NSView {
     NSImage  *_flagImage;          /* full-colour, drawn as-is */
     NSString *_platformBasename;   /* ui-icon name; tinted at draw time */
-    BOOL      _platformGold;       /* verified && supporter → gold tint */
+    BOOL      _platformGold;       /* supporter → gold tint */
     BOOL      _hasWbn;             /* draw shield.svg tinted */
     BOOL      _hasSteam;           /* draw steam.svg tinted */
     NSString *_name;
@@ -610,7 +610,10 @@ static NSImage *macMenubarTintedUiIcon(NSString *basename, NSColor *tint) {
      * no WBN/Steam badges (a bot can never be either). */
     _flagImage        = isBot ? nil : macMenubarFlagIcon(slot->country);
     _platformBasename = isBot ? @"brain" : macMenubarPlatformBasename(slot->ptype);
-    _platformGold     = (!isBot && verified && supporter) ? YES : NO;
+    /* Gold on the Supporter flag alone, as the in-game players panel
+     * draws it: the server already decides whether a verified player may
+     * carry it (WinBolo.net's answer) or an unverified one (its store). */
+    _platformGold     = (!isBot && supporter) ? YES : NO;
     _hasWbn           = (!isBot && verified) ? YES : NO;
     _hasSteam         = (!isBot && linked)   ? YES : NO;
     _name             = slot->name[0] ? [NSString stringWithUTF8String:slot->name] : @"";
@@ -685,7 +688,7 @@ static NSImage *macMenubarTintedUiIcon(NSString *basename, NSColor *tint) {
     }
     x += 16.0 + 4.0;
 
-    /* Platform icon 14x14. Gold-tinted for verified supporters (held
+    /* Platform icon 14x14. Gold-tinted for supporters (held
      * constant across highlight so the supporter cue stays distinct);
      * otherwise tracks the row's text colour. */
     if (_platformBasename) {

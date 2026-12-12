@@ -2442,6 +2442,25 @@
 #define STR_DLGWBN_CREATE_BROWSER           1459
 /* My Stats dialog: link that opens the account deletion page on the website */
 #define STR_DLGWBN_DELETE_ACCOUNT           4050
+/* Settings, General: the Supporter section (imgui_supporter.cpp), and the
+ * About dialog's Supporter line (STR_SUPPORTER_THANKS). No string names a
+ * store: the same text ships in every build. STR_SUPPORTER_BUY_PRICE_FMT:
+ * {string1} = the store's price. */
+#define STR_SUPPORTER_HEADING               4613
+#define STR_SUPPORTER_THANKS                4614
+#define STR_SUPPORTER_NOT_YET               4615
+#define STR_SUPPORTER_BUY                   4616
+#define STR_SUPPORTER_BUY_PRICE_FMT         4617
+#define STR_SUPPORTER_OPEN_STORE            4618
+#define STR_SUPPORTER_RESTORE               4619
+#define STR_SUPPORTER_BUYING                4620
+#define STR_SUPPORTER_RESTORING             4621
+#define STR_SUPPORTER_BOUGHT                4622
+#define STR_SUPPORTER_RESTORED              4623
+#define STR_SUPPORTER_BUY_FAILED            4624
+#define STR_SUPPORTER_RESTORE_NONE          4625
+#define STR_SUPPORTER_OTHER_ACCOUNT         4626
+#define STR_SUPPORTER_ATTACHING             4627
 #define STR_DLGWBN_EMAIL                    1460
 #define STR_DLGWBN_OR                       1461
 #define STR_DLGWBN_ERR_STEAM_TICKET         1462

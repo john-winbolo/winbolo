@@ -112,6 +112,18 @@ bool wbnRekeyTargetSelected(bool connected, bool wbnWasVerified) {
     return connected && wbnWasVerified;
 }
 
+uint8_t playerClientFlagsMerge(uint8_t clientHints, bool wbnVerified,
+                               bool wbnSteamLinked, bool wbnSupporter) {
+    uint8_t flags = (uint8_t)(clientHints & PLAYER_CLIENT_HINT_MASK);
+    if (wbnVerified) {
+        flags = (uint8_t)(flags & ~PLAYER_FLAG_SUPPORTER);
+        flags |= PLAYER_FLAG_WBN_VERIFIED;
+        if (wbnSteamLinked) flags |= PLAYER_FLAG_WBN_STEAM_LINKED;
+        if (wbnSupporter)   flags |= PLAYER_FLAG_SUPPORTER;
+    }
+    return flags;
+}
+
 JoinCollisionVerdict joinCollisionDecide(bool incomingWillAuth,
                                          bool existingIsVerified) {
     if (existingIsVerified) return JOIN_COLLISION_REJECT_VERIFIED;
@@ -1306,10 +1318,8 @@ void serverHandleJoinRequest(const uint8_t *buf, int len,
      * single CTRL_PLAYER_JOIN fans out with name, country, clientType,
      * and clientFlags all populated. */
     {
-        uint8_t flags = clientHints & PLAYER_CLIENT_HINT_MASK;
-        if (incomingIsWBN)                  flags |= PLAYER_FLAG_WBN_VERIFIED;
-        if (incomingIsWBN && wbnHasSteam)   flags |= PLAYER_FLAG_WBN_STEAM_LINKED;
-        if (incomingIsWBN && wbnIsSupporter) flags |= PLAYER_FLAG_SUPPORTER;
+        uint8_t flags = playerClientFlagsMerge(clientHints, incomingIsWBN,
+                                               wbnHasSteam, wbnIsSupporter);
         /* Durable cross-round signal for the rekey-rotation gate: set it
          * definitively here (true for a WBN joiner, false otherwise) so a
          * non-WBN client reusing a slot can't inherit a stale true. */

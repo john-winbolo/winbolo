@@ -606,6 +606,8 @@ int run_script_list_client_apply(void);
 int run_lobby_map_search_chunked(void);
 int run_wbn_bearer_state(void);
 int run_wbn_rekey_codec(void);
+int run_wbn_supporter(void);
+int run_player_client_flags_merge(void);
 int run_wbn_news_parse(void);
 int run_wbn_news_markdown(void);
 int run_news_image_budget(void);

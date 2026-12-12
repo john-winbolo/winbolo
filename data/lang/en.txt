@@ -2222,6 +2222,21 @@ STR_DLGWBN_CREATE_BROWSER=Create a standalone account in your browser
 
 # My Stats dialog: link that opens the account deletion page on the website
 STR_DLGWBN_DELETE_ACCOUNT=Delete your account on winbolo.net
+STR_SUPPORTER_HEADING=Supporter
+STR_SUPPORTER_THANKS=You are a Supporter. Thank you for supporting WinBolo!
+STR_SUPPORTER_NOT_YET=Become a Supporter to help keep WinBolo running.
+STR_SUPPORTER_BUY=Become a Supporter
+STR_SUPPORTER_BUY_PRICE_FMT=Become a Supporter ({string1})
+STR_SUPPORTER_OPEN_STORE=Open the Supporter store page
+STR_SUPPORTER_RESTORE=Restore Purchases
+STR_SUPPORTER_BUYING=Waiting for the store...
+STR_SUPPORTER_RESTORING=Checking your purchases...
+STR_SUPPORTER_BOUGHT=Thank you! Your Supporter purchase is complete.
+STR_SUPPORTER_RESTORED=Your Supporter purchase has been restored.
+STR_SUPPORTER_BUY_FAILED=The purchase did not go through.
+STR_SUPPORTER_RESTORE_NONE=No Supporter purchase was found.
+STR_SUPPORTER_OTHER_ACCOUNT=This purchase is already attached to a different WinBolo.net account. It still makes you a Supporter on this device while you are signed out.
+STR_SUPPORTER_ATTACHING=Attaching your purchase to your WinBolo.net account...
 STR_DLGWBN_EMAIL=Email:
 STR_DLGWBN_OR=or
 STR_DLGWBN_ERR_STEAM_TICKET=Steam couldn't verify your account. Please try again.
