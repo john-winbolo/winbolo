@@ -167,7 +167,7 @@ int run_pf_reach_flood(void) {
     grass_speed(sp);
 
     /* Open grass: 10 squares east = 10 x 256 / 12 ticks; start at 0. */
-    n = brainPathfinderReachFlood(pf, 100, 100, sp, 400.0f, NULL, 0);
+    n = brainPathfinderReachFlood(pf, 100, 100, sp, 400.0f, NULL, 0, 0);
     UT_ASSERT(n > 100 && n == pf->reach_n);
     UT_ASSERT(reach_at(pf, 100, 100) == 0.0f);
     t = reach_at(pf, 110, 100);
@@ -176,7 +176,7 @@ int run_pf_reach_flood(void) {
     UT_ASSERT_MSG(fabsf(t - 5.0f * 1.41f * 256.0f / 12.0f) < 0.01f, "5 diagonal at %g", t);
 
     /* The cap: nothing past it. 150 ticks = 7.03 squares east. */
-    n = brainPathfinderReachFlood(pf, 100, 100, sp, 150.0f, NULL, 0);
+    n = brainPathfinderReachFlood(pf, 100, 100, sp, 150.0f, NULL, 0, 0);
     UT_ASSERT(reach_at(pf, 107, 100) > 0.0f && reach_at(pf, 108, 100) < 0.0f);
     for (x = 0; x < n; x++) UT_ASSERT(pf->reach_t[x] <= 150.0f);
 
@@ -184,13 +184,13 @@ int run_pf_reach_flood(void) {
      * square (100,102) north is reached round the east end, later than a
      * straight drive would be; (100,105) (wall) never. */
     for (x = 80; x <= 110; x++) g_map[105 * MAPSZ + x] = TT_BUILDING_T;
-    brainPathfinderReachFlood(pf, 100, 108, sp, 1000.0f, NULL, 0);
+    brainPathfinderReachFlood(pf, 100, 108, sp, 1000.0f, NULL, 0, 0);
     t_wall = reach_at(pf, 100, 102);
     UT_ASSERT_MSG(t_wall > 20.0f * 256.0f / 12.0f, "round the end at %g", t_wall);
     UT_ASSERT(reach_at(pf, 100, 105) < 0.0f);
     UT_ASSERT(reach_at(pf, 111, 105) > 0.0f);
     /* Too short a cap for the way round: not reached. */
-    brainPathfinderReachFlood(pf, 100, 108, sp, 6.0f * 256.0f / 12.0f, NULL, 0);
+    brainPathfinderReachFlood(pf, 100, 108, sp, 6.0f * 256.0f / 12.0f, NULL, 0, 0);
     UT_ASSERT(reach_at(pf, 100, 102) < 0.0f);
     for (x = 80; x <= 110; x++) g_map[105 * MAPSZ + x] = TT_GRASS;
 
@@ -199,14 +199,14 @@ int run_pf_reach_flood(void) {
     {
         int32_t blk[3] = { 99 * MAPSZ + 103, 100 * MAPSZ + 103, 101 * MAPSZ + 103 };
         float t_open;
-        brainPathfinderReachFlood(pf, 100, 100, sp, 400.0f, NULL, 0);
+        brainPathfinderReachFlood(pf, 100, 100, sp, 400.0f, NULL, 0, 0);
         t_open = reach_at(pf, 106, 100);
-        brainPathfinderReachFlood(pf, 100, 100, sp, 400.0f, blk, 3);
+        brainPathfinderReachFlood(pf, 100, 100, sp, 400.0f, blk, 3, 0);
         UT_ASSERT(reach_at(pf, 103, 100) < 0.0f && reach_at(pf, 103, 99) < 0.0f);
         UT_ASSERT_MSG(reach_at(pf, 106, 100) > t_open + 1.0f, "round the pills: %g vs %g",
                       reach_at(pf, 106, 100), t_open);
         /* The block marks are cleared: the next flood without it is open. */
-        brainPathfinderReachFlood(pf, 100, 100, sp, 400.0f, NULL, 0);
+        brainPathfinderReachFlood(pf, 100, 100, sp, 400.0f, NULL, 0, 0);
         UT_ASSERT(reach_at(pf, 103, 100) > 0.0f);
     }
 
@@ -216,7 +216,7 @@ int run_pf_reach_flood(void) {
     for (x = 0; x < 64 * 64; x++) win[x] = 60000.0f;
     brainPathfinderLoadEnemyDangerWindow(pf, 70, 70, 64, win);
     UT_ASSERT(view_cost(pf, 100, 100, 110, 100, -1.0f, 1) >= 1e29f);
-    brainPathfinderReachFlood(pf, 100, 100, sp, 400.0f, NULL, 0);
+    brainPathfinderReachFlood(pf, 100, 100, sp, 400.0f, NULL, 0, 0);
     t = reach_at(pf, 110, 100);
     UT_ASSERT_MSG(fabsf(t - 10.0f * 256.0f / 12.0f) < 0.01f, "danger: 10 east at %g", t);
     brainPathfinderLoadEnemyDangerWindow(pf, 0, 0, 0, NULL);
@@ -225,10 +225,32 @@ int run_pf_reach_flood(void) {
      * cheapest way to (110,100) goes through the gap, so it arrives later. */
     for (x = 0; x < 64 * 64; x++) win[x] = ((x % 64) == 105 - 70 && (x / 64) != 110 - 70) ? 2000.0f : 0.0f;
     brainPathfinderLoadEnemyDangerWindow(pf, 70, 70, 64, win);
-    brainPathfinderReachFlood(pf, 100, 100, sp, 1000.0f, NULL, 0);
+    brainPathfinderReachFlood(pf, 100, 100, sp, 1000.0f, NULL, 0, 0);
     t = reach_at(pf, 110, 100);
     UT_ASSERT_MSG(t > 10.0f * 256.0f / 12.0f + 1.0f, "steered round the band: %g", t);
     UT_ASSERT(reach_at(pf, 105, 100) > 0.0f);
+    /* time_order (C.TRIP_RACE_REACH_TIME_ORDER): ordered by drive time,
+     * the band does not steer it; the straight drive is the fastest. */
+    brainPathfinderReachFlood(pf, 100, 100, sp, 1000.0f, NULL, 0, 1);
+    t = reach_at(pf, 110, 100);
+    UT_ASSERT_MSG(fabsf(t - 10.0f * 256.0f / 12.0f) < 0.01f, "time order: 10 east at %g", t);
+    /* Every square is at its fastest drive, never later than the cost order
+     * gives it, and the cap still holds. */
+    {
+        static float t_cost[MAPSZ * MAPSZ];
+        int k, n_cost, n_time;
+        for (k = 0; k < MAPSZ * MAPSZ; k++) t_cost[k] = -1.0f;
+        n_cost = brainPathfinderReachFlood(pf, 100, 100, sp, 300.0f, NULL, 0, 0);
+        for (k = 0; k < n_cost; k++) t_cost[pf->reach_sq[k]] = pf->reach_t[k];
+        n_time = brainPathfinderReachFlood(pf, 100, 100, sp, 300.0f, NULL, 0, 1);
+        UT_ASSERT_MSG(n_time >= n_cost, "time order lists %d < cost order %d", n_time, n_cost);
+        for (k = 0; k < n_time; k++) {
+            float tc = t_cost[pf->reach_sq[k]];
+            UT_ASSERT(pf->reach_t[k] <= 300.0f);
+            UT_ASSERT_MSG(tc < 0.0f || pf->reach_t[k] <= tc + 0.01f, "sq %d: %g > %g",
+                          pf->reach_sq[k], pf->reach_t[k], tc);
+        }
+    }
     brainPathfinderLoadEnemyDangerWindow(pf, 0, 0, 0, NULL);
     brainPathfinderDestroy(pf);
     return 0;

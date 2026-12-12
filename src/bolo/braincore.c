@@ -2313,13 +2313,15 @@ static int l_cpf_load_enemy_danger(lua_State *L) {
   return 0;
 }
 
-/* cpf_reach_flood(sx, sy, t_cap, speed[, block]) -> { [y * 256 + x] = tick }, n
+/* cpf_reach_flood(sx, sy, t_cap, speed[, block[, time_order]]) -> { [y * 256 + x] = tick }, n
  * GoalHunter BUILDER_TRIP_RACE_REACH: every square an enemy tank on
  * square (sx, sy) can drive to by tick t_cap, with its arrival tick
  * (brainPathfinderReachFlood; enemy-view cost from the loaded windows,
  * the armour drain never closes a square). speed: table by terrain type
  * 0..15, wu per tick (C.MAP_SPEED). block: optional array of squares
- * (y * 256 + x) no tank drives onto (live pills); at most 1024 are read. */
+ * (y * 256 + x) no tank drives onto (live pills); at most 1024 are read.
+ * time_order: true or nonzero = order the flood by drive time
+ * (C.TRIP_RACE_REACH_TIME_ORDER); missing or false = by cost. */
 static int l_cpf_reach_flood(lua_State *L) {
   CPF_GET(L);
   int sx = (int)luaL_checkinteger(L, 1);
@@ -2342,7 +2344,8 @@ static int l_cpf_reach_flood(lua_State *L) {
     speed[i] = lua_isnumber(L, -1) ? (float)lua_tonumber(L, -1) : 0.0f;
     lua_pop(L, 1);
   }
-  n = brainPathfinderReachFlood(pf, sx, sy, speed, t_cap, block, nb);
+  int time_order = lua_isnumber(L, 6) ? (lua_tointeger(L, 6) != 0) : lua_toboolean(L, 6);
+  n = brainPathfinderReachFlood(pf, sx, sy, speed, t_cap, block, nb, time_order);
   lua_createtable(L, 0, n);
   for (i = 0; i < n; i++) {
     lua_pushnumber(L, (double)pf->reach_t[i]);

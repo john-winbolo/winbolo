@@ -2006,7 +2006,8 @@ void brainPathfinderAddEnemyDangerWindow(BrainPathfinder *pf, int x0, int y0,
 
 int brainPathfinderReachFlood(BrainPathfinder *pf, int sx, int sy,
                               const float speed[16], float t_cap,
-                              const int32_t *block, int nblock) {
+                              const int32_t *block, int nblock,
+                              int time_order) {
   int src_ni, n = 0;
   float *tm;
   if (!pf || !pf->map || !speed) return 0;
@@ -2091,7 +2092,9 @@ int brainPathfinderReachFlood(BrainPathfinder *pf, int sx, int sy,
         if (nt > t_cap) continue;
         ni = node_idx(nx, ny, onBoat);
         if (get_closed(pf, ni)) continue;
-        ng = pf->g_cost[ci] + tc * DMUL8[d];
+        /* time_order: the heap key is the drive time itself, so a square
+         * closes on its fastest path and the cut (t_cap) matches the order. */
+        ng = time_order ? nt : pf->g_cost[ci] + tc * DMUL8[d];
         if (ng >= get_g_cost(pf, ni)) continue;
         stamp_node(pf, ni);
         pf->g_cost[ni] = ng;

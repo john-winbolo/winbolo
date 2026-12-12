@@ -787,11 +787,20 @@ void brainPathfinderAddEnemyDangerWindow(BrainPathfinder *pf, int x0, int y0,
  * may be NULL): squares a tank cannot drive onto (live pills: the pf map
  * has them as their pedestal terrain); shut like a speed-0 square, corners
  * too. Not bounded by area: only by t_cap.
+ * time_order 0: as above; the heap is ordered by cost but cut by drive
+ * time, so a square closes on its cheapest path and a faster, costlier one
+ * is lost: the ticks are upper bounds and a square reached only that way is
+ * missed. time_order 1 (GoalHunter C.TRIP_RACE_REACH_TIME_ORDER): the heap
+ * is ordered by drive time, so each tick is the fastest drive and every
+ * square reachable by t_cap is listed; the enemy-view danger then only
+ * sets which squares are passable (it never closes one), it no longer
+ * steers the path.
  * Returns the reached square count (start included, tick 0); the squares
  * are in pf->reach_sq / pf->reach_t in arrival order of the search. */
 int brainPathfinderReachFlood(BrainPathfinder *pf, int sx, int sy,
                               const float speed[16], float t_cap,
-                              const int32_t *block, int nblock);
+                              const int32_t *block, int nblock,
+                              int time_order);
 
 /* Cost estimation (straight-line sample) */
 float brainPathfinderEstimateCost(BrainPathfinder *pf,

@@ -164,8 +164,9 @@ end
 -- cpf_reach_flood: the C flood's rule (brainPathfinderReachFlood): ordered
 -- by cost (step + enemy-view danger / 100), arrival = drive ticks
 -- (step x 256 x mean of 1 / speed of the two squares), no step past t_cap.
+-- time_order (C.TRIP_RACE_REACH_TIME_ORDER): ordered by the drive ticks.
 local FLOODS = 0
-_G.cpf_reach_flood = function(sx, sy, t_cap, speed)
+_G.cpf_reach_flood = function(sx, sy, t_cap, speed, block, time_order)
   FLOODS = FLOODS + 1
   local function sp(x, y) return speed[bit.band(get_terrain(x, y), 0x0F)] or 0 end
   local k0 = sy * 256 + sx
@@ -188,7 +189,7 @@ _G.cpf_reach_flood = function(sx, sy, t_cap, speed)
             local sn = sp(x + ox, y + oy)
             local step = (ox ~= 0 and oy ~= 0) and 1.41 or 1
             local nt = tm[bk] + step * 256 * 0.5 * (1 / sc + 1 / sn)
-            local ng = g[bk] + step + (ENEMY_WIN[nk] or 0) / 100
+            local ng = time_order and nt or (g[bk] + step + (ENEMY_WIN[nk] or 0) / 100)
             if sc > 0 and sn > 0 and nt <= t_cap and not done[nk] and (not g[nk] or ng < g[nk]) then
               g[nk] = ng; tm[nk] = nt; open[#open + 1] = nk
             end

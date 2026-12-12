@@ -2103,6 +2103,17 @@ M.BUILDER_TRIP_RACE_ENEMY_GRID = 15       -- Andrew 2026-12-10: squares per side
 -- race (FAST or the full one). KEEL / MAST: false.
 M.BUILDER_TRIP_RACE_REACH = true          -- Andrew 2026-12-10
 M.BUILDER_TRIP_RACE_SAMPLE_TICKS = 50     -- Andrew 2026-12-10: 1 s (brain 3,000 = 1 min)
+-- TRIP_RACE_REACH_TIME_ORDER (Fable review round 7, finding 6). The
+-- BUILDER_TRIP_RACE_REACH flood ordered its squares by enemy-view cost but
+-- cut them by drive time: a square closed on its cheapest path, and a
+-- faster path with more cost was lost, so the race could think an enemy
+-- needs more time than it does. true => the flood is ordered by drive time
+-- (brainPathfinderReachFlood time_order): each tick is the enemy's fastest
+-- drive and every square it can reach by the trip's last tick is listed.
+-- The enemy-view danger no longer steers the flood (it never closed a
+-- square). No new numbers. false => ordered by cost (the old flood).
+-- PRESETS.mast and PRESETS.keel = false.
+M.TRIP_RACE_REACH_TIME_ORDER = true
 -- PT2_AIM_COOL_BY_BLOCKERS (Andrew, 2026-12-05, HELM): standing blockers of
 -- THIS take cut the aim block's anger cool-down wait (attack.lua
 -- M.aim_cool_hold / M.aim_cool_points). points = AIM_COOL_WALL_POINTS per
@@ -12336,6 +12347,8 @@ M.PRESETS = {
     BUILDER_TRIP_RACE = false,
     BUILDER_TRIP_RACE_FAST = false,
     BUILDER_TRIP_RACE_REACH = false,
+    --   Fable round 7: the reach flood ordered by cost (cut by time).
+    TRIP_RACE_REACH_TIME_ORDER = false,
     -- 2026-12-05: a dead-pill rebuild row keeps the base tree reserve (old rule).
     BUILDER_DEAD_REBUILD_NO_BASE_RESERVE = false,
     -- 2026-12-08: the tree reserve could refuse a pill rebuild / top-up row.
@@ -13247,6 +13260,7 @@ M.PRESETS.mast = {
   BUILDER_TRIP_RACE                 = false,  -- 2026-12-10 Andrew: 2.2.1 had no enemy race for a builder trip
   BUILDER_TRIP_RACE_FAST            = false,  -- 2026-12-10 Andrew: 2.2.1 had no enemy race for a builder trip
   BUILDER_TRIP_RACE_REACH           = false,  -- 2026-12-10 Andrew: 2.2.1 had no enemy race for a builder trip
+  TRIP_RACE_REACH_TIME_ORDER        = false,  -- 2.2.1 had no enemy race for a builder trip
   BUILDER_DEAD_REBUILD_NO_BASE_RESERVE = false,  -- 2.2.1: the base tree reserve blocked a dead-pill rebuild
   BUILDER_PILL_REPAIR_NO_TREE_RESERVE = false,  -- 2.2.1: the tree reserve could refuse a pill repair
   PT2_AIM_COOL_BY_BLOCKERS          = false,  -- 2.2.1: blockers never cut the anger cool-down wait

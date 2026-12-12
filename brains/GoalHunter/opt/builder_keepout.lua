@@ -1051,7 +1051,8 @@ function race.eval_reach(state, world, info, list, mx, my)
             if (pm.health or 0) > 0 and pm.mx then block[#block + 1] = pm.my * 256 + pm.mx end
           end
         end
-        ce.reach, ce.reach_n = cpf_reach_flood(math.floor(ce.px), math.floor(ce.py), T, speed, block)
+        ce.reach, ce.reach_n = cpf_reach_flood(math.floor(ce.px), math.floor(ce.py), T, speed, block,
+                                               C.TRIP_RACE_REACH_TIME_ORDER and true or false)
         ce.flood_us = f0 and (clock() - f0) or 0
         ce.shoot = nil   -- a new flood: its shooters are stale
         ce.win_us, ce.union, ce.t_flood = win_us, union, T
