@@ -977,6 +977,24 @@ do
   check("window 15 x 15 centred on the target, 2 shooters, 1 shield",
         w and w[1] == 103 and w[2] == 121 and w[3] == 15
         and got.n == 2 and got.on == 1, got and (got.n .. "/" .. got.on))
+  -- C.TRIP_RACE_OWNER_AGREE: a carried pill is skipped, "allied" is ours.
+  local agree0 = C.TRIP_RACE_OWNER_AGREE
+  local agree_pills = { pills = {
+    { mx = 112, my = 130, owner = "friendly", health = 8 },
+    { mx = 113, my = 130, owner = "friendly", health = 8, in_tank = true },
+    { mx = 114, my = 130, owner = "allied", health = 8 },
+    { mx = 105, my = 125, owner = "hostile", health = 8 },
+    { mx = 104, my = 125, owner = "hostile", health = 8, in_tank = true },
+  } }
+  C.TRIP_RACE_OWNER_AGREE = true
+  R.enemy_window(agree_pills, 110, 128)
+  check("owner agree on: carried pills skipped, allied counts (2 shooters, 1 shield)",
+        got.n == 2 and got.on == 1, got.n .. "/" .. got.on)
+  C.TRIP_RACE_OWNER_AGREE = false
+  R.enemy_window(agree_pills, 110, 128)
+  check("owner agree off: the old window (2 friendly shooters, 2 shields)",
+        got.n == 2 and got.on == 2 and got.px[2] == 113, got.n .. "/" .. got.on)
+  C.TRIP_RACE_OWNER_AGREE = agree0
 
   -- Red pill beside the drive: no detour. Our green pill: a detour.
   clear_map()

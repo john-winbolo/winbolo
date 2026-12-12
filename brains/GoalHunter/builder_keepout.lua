@@ -476,10 +476,14 @@ function race.enemy_window(world, mx, my)
   if type(g) ~= "table" or type(g.enemy_view_window) ~= "function" then return false end
   local px, py, pa, ph, n = {}, {}, {}, {}, 0
   local ox, oy, on = {}, {}, 0
+  -- C.TRIP_RACE_OWNER_AGREE: the same owner rule as the shell test in
+  -- race.enemies (a carried pill is skipped, "allied" is ours).
+  local agree = C.TRIP_RACE_OWNER_AGREE
   for _, pm in pairs((world and world.pills) or {}) do
     local hp = pm.health or 0
-    if hp > 0 then
-      if pm.owner == "friendly" or pm.owner == "neutral" then
+    if hp > 0 and not (agree and pm.in_tank) then
+      if pm.owner == "friendly" or pm.owner == "neutral"
+         or (agree and pm.owner == "allied") then
         n = n + 1
         px[n], py[n], pa[n], ph[n] = pm.mx, pm.my, pm.anger or 0, hp
       elseif pm.owner == "hostile" then

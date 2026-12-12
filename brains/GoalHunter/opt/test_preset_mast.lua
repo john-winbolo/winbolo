@@ -1404,6 +1404,7 @@ end
 -- purpose (Andrew), so MAST stays off when the default flips later.
 local PINNED = {
   GET_PILL_BLOCKERS = true,   -- Andrew, 2026-12-04, experiment
+  DEFEND_STAY_ROAM_RADIUS = true,  -- review round 7: MAST pins the roam radius (test_defend_stay_spot)
 }
 print("1. entries")
 do

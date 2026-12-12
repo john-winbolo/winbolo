@@ -2114,6 +2114,17 @@ M.BUILDER_TRIP_RACE_SAMPLE_TICKS = 50     -- Andrew 2026-12-10: 1 s (brain 3,000
 -- square). No new numbers. false => ordered by cost (the old flood).
 -- PRESETS.mast and PRESETS.keel = false.
 M.TRIP_RACE_REACH_TIME_ORDER = true
+-- TRIP_RACE_OWNER_AGREE (Fable review round 7, finding 12). The enemy-view
+-- danger window (race.enemy_window) and the "our shell" test
+-- (race.enemies, the pill a shell came from) read pill owners two ways:
+-- the window took every pill with armour, carried ones too, and only
+-- "friendly"/"neutral" as danger; the shell test took only pills on the
+-- ground and also "allied". true => the window uses the shell test's rule:
+-- a pill carried in a tank (in_tank) is skipped (it does not fire and does
+-- not shield), and "allied" counts as ours. Neutral pills stay danger to
+-- the enemy. No new numbers. false => the old window. PRESETS.mast and
+-- PRESETS.keel = false.
+M.TRIP_RACE_OWNER_AGREE = true
 -- PT2_AIM_COOL_BY_BLOCKERS (Andrew, 2026-12-05, HELM): standing blockers of
 -- THIS take cut the aim block's anger cool-down wait (attack.lua
 -- M.aim_cool_hold / M.aim_cool_points). points = AIM_COOL_WALL_POINTS per
@@ -12349,6 +12360,7 @@ M.PRESETS = {
     BUILDER_TRIP_RACE_REACH = false,
     --   Fable round 7: the reach flood ordered by cost (cut by time).
     TRIP_RACE_REACH_TIME_ORDER = false,
+    TRIP_RACE_OWNER_AGREE = false,
     -- 2026-12-05: a dead-pill rebuild row keeps the base tree reserve (old rule).
     BUILDER_DEAD_REBUILD_NO_BASE_RESERVE = false,
     -- 2026-12-08: the tree reserve could refuse a pill rebuild / top-up row.
@@ -13261,6 +13273,7 @@ M.PRESETS.mast = {
   BUILDER_TRIP_RACE_FAST            = false,  -- 2026-12-10 Andrew: 2.2.1 had no enemy race for a builder trip
   BUILDER_TRIP_RACE_REACH           = false,  -- 2026-12-10 Andrew: 2.2.1 had no enemy race for a builder trip
   TRIP_RACE_REACH_TIME_ORDER        = false,  -- 2.2.1 had no enemy race for a builder trip
+  TRIP_RACE_OWNER_AGREE             = false,  -- 2.2.1 had no enemy race for a builder trip
   BUILDER_DEAD_REBUILD_NO_BASE_RESERVE = false,  -- 2.2.1: the base tree reserve blocked a dead-pill rebuild
   BUILDER_PILL_REPAIR_NO_TREE_RESERVE = false,  -- 2.2.1: the tree reserve could refuse a pill repair
   PT2_AIM_COOL_BY_BLOCKERS          = false,  -- 2.2.1: blockers never cut the anger cool-down wait
