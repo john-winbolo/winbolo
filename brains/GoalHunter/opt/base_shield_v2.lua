@@ -741,6 +741,22 @@ function M.other_iv(S, kind, now)
   return iv
 end
 
+-- C.BSV2_REPAIR_AT_ONCE: does a shell from pill p aimed at our tank land
+-- on the wall square k in its fire tick? It starts M.shell_lead steps out
+-- (quick_repair.shell_on_square, first tick 0). Pill at (101,132), wall
+-- (101,131): yes.
+function M.lands_at_fire(p, info, k, x)
+  local QR = require("quick_repair")
+  local gx, gy = p.mx + 0.5, p.my + 0.5
+  local ax, ay = info.tankx / 256 - gx, info.tanky / 256 - gy
+  local al = sqrt(ax * ax + ay * ay)
+  if al < 0.01 then return false end
+  local range = ((x and x.pill_range) or 2048) / 256
+  local a = QR.shell_on_square(gx, gy, ax / al, ay / al, k % 256, floor(k / 256), 0, range,
+    QR.shell_lead(info))
+  return a == 0
+end
+
 -- Each tick while the loop runs (S = state._bss). Fire ticks of the shield
 -- pill (quick_repair.pill_next_fire: its youngest visible shell, or heard
 -- fire); a new fire is a landing on the square the shell ends on now (one
@@ -780,7 +796,11 @@ function M.track(state, world, info, S, now, x)
     elseif tt == C.T_HALFBUILD then
       -- full wall seen (0), now half: its first hit landed (1). Never seen
       -- full: unknown (-1).
-      if H[k] == 0 then H[k] = 1 elseif not H[k] then H[k] = -1 end
+      if H[k] == 0 then
+        H[k] = 1
+        -- C.BSV2_REPAIR_AT_ONCE: the tick the first hit was seen
+        if C.BSV2_REPAIR_AT_ONCE then v.half_at = v.half_at or {}; v.half_at[k] = now end
+      elseif not H[k] then H[k] = -1 end
     elseif tt ~= C.T_FOREST then H[k] = nil end
   end
   if not S.pill then return end
@@ -808,7 +828,13 @@ function M.track(state, world, info, S, now, x)
         -- the next tick, so the half wall read "unknown" and was repaired
         -- after hit 2.
         local n = H[k]
-        if n and n >= 1 and U.ttype(k % 256, floor(k / 256)) == C.T_HALFBUILD then
+        -- C.BSV2_REPAIR_AT_ONCE: a shell that lands in its fire tick (the
+        -- pill beside the wall: it starts shell_start_add steps out) is
+        -- seen with the full wall already half; that hit is the 1 just
+        -- counted above, not one more.
+        local same = C.BSV2_REPAIR_AT_ONCE and v.half_at and v.half_at[k] == now
+          and M.lands_at_fire(p, info, k, x)
+        if n and n >= 1 and not same and U.ttype(k % 256, floor(k / 256)) == C.T_HALFBUILD then
           H[k] = math.min(C.BSV2_WALL_LIFE - 1, n + 1)
         end
         v.last_k = k
@@ -887,10 +913,14 @@ function M.repair_min_iv(info)
 end
 
 -- Repair needed on a half wall (hit repair_at_hits(I)+, or unknown).
+-- C.BSV2_REPAIR_AT_ONCE: from one hit before (M.gate sends only when the
+-- man steps on just after the landing of hit repair_at_hits(I)).
 function M.needs_repair(state, mx, my, I)
   if U.ttype(mx, my) ~= C.T_HALFBUILD then return false end
   local n = hits_tab(state)[my * 256 + mx]
-  return n == nil or n < 0 or n >= M.repair_at_hits(I)
+  local R = M.repair_at_hits(I)
+  if C.BSV2_REPAIR_AT_ONCE then R = R - 1 end
+  return n == nil or n < 0 or n >= R
 end
 
 -- The send gate for a build order to w (kind: repair, clear, build,
@@ -920,6 +950,24 @@ function M.gate(state, world, info, S, w, kind, now, x)
     local r = (now + walk - L) % I
     if r < C.BSV2_STEP_ON_LO or r > C.BSV2_STEP_ON_HI then
       return false, string.format("gap r=%d walk=%d iv=%d", r, walk, I)
+    end
+    -- C.BSV2_REPAIR_AT_ONCE: the hits on the wall at the landing the man
+    -- steps on after (the count n holds the landing at L; each interval
+    -- after it is one more). A repair steps on after the landing of hit
+    -- repair_at_hits(I) (sent before it lands, when need be); never after
+    -- a landing that leaves the wall rubble (a late send: wait in the tank).
+    if C.BSV2_REPAIR_AT_ONCE and kind == "repair" then
+      local n = hits_tab(state)[k]
+      if n and n >= 0 then
+        local nA = n + floor((now + walk - L) / I)
+        local R = M.repair_at_hits(I)
+        if nA < R then
+          return false, string.format("early hits_at_step=%d<%d r=%d walk=%d iv=%d", nA, R, r, walk, I)
+        end
+        if nA >= C.BSV2_WALL_LIFE then
+          return false, string.format("late hits_at_step=%d>=%d r=%d walk=%d iv=%d", nA, C.BSV2_WALL_LIFE, r, walk, I)
+        end
+      end
     end
     return true
   end
@@ -1195,7 +1243,18 @@ function M.verdict(state, world, info, S, barm, now, x)
     end
   end
   local r = M.unshielded(state, world, info, S, barm, now, x, I, full)
-  if r and nofit then r = "no_rebuild(" .. nofit .. ") " .. r end
+  if r and nofit then
+    -- C.BSV2_REPAIR_AT_ONCE: the builder is out: the tank waits on the pad
+    -- for him (he walks back to it, not after a tank driving off).
+    if C.BSV2_REPAIR_AT_ONCE and info.man_status ~= C.LGM_INTANK then
+      if v and v.wait_man ~= now - 1 then
+        M.log(state, "wait_builder", string.format("why=no_rebuild(%s) %s", tostring(nofit), r))
+      end
+      if v then v.wait_man = now end
+      return nil
+    end
+    r = "no_rebuild(" .. nofit .. ") " .. r
+  end
   return r
 end
 
