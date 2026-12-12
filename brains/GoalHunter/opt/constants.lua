@@ -9686,6 +9686,15 @@ M.BUILDER_OUT_RESIM_EVERY   = 50    -- 1 s
 -- BUILDER_OUT_RESIM_EVERY ticks.
 -- PRESETS.mast and PRESETS.keel = false.
 M.BUILDER_OUT_DODGE = true
+-- BUILDER_OUT_DODGE_PLAN_FALLBACK (Fable review round 7, finding 5). When
+-- the plan kills our builder and no held input is clean, the old pick took
+-- the input whose kill is latest among the inputs only, so it could swap to
+-- an input that kills him sooner than the plan. true => the plan's kill
+-- tick is the mark to beat: an input is picked only when its kill is
+-- strictly later; else the plan is kept (rule "keep"; C:
+-- brainWorldSimDodgePick, Lua: danger.lua M._bod_pick). No new numbers.
+-- false => the old pick. PRESETS.mast and PRESETS.keel = false.
+M.BUILDER_OUT_DODGE_PLAN_FALLBACK = true
 -- LGM_DISPATCH_KEEP_SEEN (Andrew 2026-12-12, "Yes, fix it"; arena
 -- ex9_lag_on with -brain-lag-ms 100, brain t=951-1006). The dispatch
 -- record (state._lgm_dispatch, init.lua) was cleared 1 + D thinks after
@@ -12220,6 +12229,8 @@ M.PRESETS = {
     --   re-sim looks 250 ticks ahead.
     BUILDER_OUT_DODGE = false,
     BUILDER_OUT_RESIM_HORIZON = 250,
+    --   Fable round 7: with no clean input, the latest kill of the inputs.
+    BUILDER_OUT_DODGE_PLAN_FALLBACK = false,
     --   2026-12-12: the dispatch record clears 1 + D thinks after the order.
     LGM_DISPATCH_KEEP_SEEN = false,
     --   2026-12-12: the walk-home sims leave a builder on a speed-0 square.
@@ -12974,6 +12985,7 @@ M.PRESETS.mast = {
   BUILDER_SEND_MARGIN_EXACT         = false,  -- 2.2.1 had no send margin
   BUILDER_SIM_TANK_MOVE             = false,  -- 2.2.1 had no send sim
   BUILDER_OUT_DODGE                 = false,  -- 2.2.1 had no builder-out dodge
+  BUILDER_OUT_DODGE_PLAN_FALLBACK   = false,  -- 2.2.1 had no builder-out dodge
   LGM_DISPATCH_KEEP_SEEN            = false,  -- 2026-12-12: 2.2.1 cleared the dispatch record 1 + D thinks after the order
   BUILDER_SIM_STUCK_BLESS           = false,  -- 2026-12-12: 2.2.1 had no builder-out walk-home sim
   BUILDER_OUT_DODGE_SHIELD_HOLD     = false,  -- 2026-12-12: 2.2.1 had no builder-out dodge

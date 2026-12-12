@@ -3734,6 +3734,7 @@ static int l_wsim_set_turn_cap(lua_State *L) {
  *   horizon, path = { mx, my, ... }, cap_base, cap_start, cap_floor,
  *   man_x, man_y, phase (0 go, 1 dwell, 2 back), dest_mx, dest_my,
  *   dwell_left, go = { x, y, ... }, bless_x, bless_y, stuck_bless,
+ *   plan_fallback,
  *   jitter_down, rewind_max,
  *   shells = { x, y, angle, life, owner, pill, onboat, base_class, id, ... },
  *   pills  = { mx, my, alive, fires, reload, wait, id, ... },
@@ -3741,7 +3742,8 @@ static int l_wsim_set_turn_cap(lua_State *L) {
  *   tanks  = { x, y, player, ... },
  *   cands  = { plan, turn, accel, ... } (the plan first),
  *   out    = { {}, {}, ... } (one table per candidate, filled in).
- * Returns pick (1-based; nil = none), rule (0 plan, 1 clean, 2 latest),
+ * Returns pick (1-based; nil = none), rule (0 plan, 1 clean, 2 latest,
+ * 3 keep),
  * runs, kept, dropped. */
 static int brc_dodge_num(lua_State *L, int idx, const char *key, double dflt) {
   double v = dflt;
@@ -3830,6 +3832,7 @@ static int l_wsim_dodge(lua_State *L) {
   in->bless_x     = (uint8_t) brc_dodge_num(L, 3, "bless_x", 0);
   in->bless_y     = (uint8_t) brc_dodge_num(L, 3, "bless_y", 0);
   in->stuck_bless = brc_dodge_num(L, 3, "stuck_bless", 0) != 0;
+  in->plan_fallback = brc_dodge_num(L, 3, "plan_fallback", 0) != 0;
   in->jitter_down = brc_dodge_num(L, 3, "jitter_down", 0);
   in->rewind_max  = brc_dodge_num(L, 3, "rewind_max", 1);
 

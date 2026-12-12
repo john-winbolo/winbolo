@@ -2313,6 +2313,7 @@ int run_wsim_dodge_blast(void);
 int run_wsim_dodge_blast_back(void);
 int run_wsim_dodge_expiry(void);
 int run_wsim_dodge_stuck_bless(void);
+int run_wsim_dodge_choose(void);
 
 /* The destroyed state on the wire (test_tank_status_wire.c): tankStatus
  * carries TANK_STATUS_DEAD (in the respawn wait) and TANK_STATUS_DESTROYED

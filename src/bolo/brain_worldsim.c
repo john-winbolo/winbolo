@@ -2400,11 +2400,40 @@ int brainWorldSimDodgeKept(const BrainWorldSim *sim, int *kept, int *dropped) {
   return 1;
 }
 
+int brainWorldSimDodgeChoose(const WSimDodgeOut *outs, int n_run,
+                             int plan_fallback, int *rule) {
+  int i, pick = -1, best_dmg = 0, best_tick = -1;
+  /* The clean input with the least damage, the first on a tie. */
+  for (i = 1; i < n_run; i++) {
+    if (!outs[i].dead && (pick < 0 || outs[i].damage < best_dmg)) {
+      pick = i;
+      best_dmg = outs[i].damage;
+    }
+  }
+  if (pick >= 0) {
+    *rule = WSIM_DODGE_RULE_CLEAN;
+    return pick;
+  }
+  /* None clean: the latest kill, the first on a tie. With plan_fallback
+   * the plan's kill is the mark to beat: an input that dies no later than
+   * the plan is no better, so the plan is kept. */
+  if (plan_fallback) best_tick = outs[0].tick;
+  for (i = 1; i < n_run; i++) {
+    if (outs[i].tick > best_tick) {
+      pick = i;
+      best_tick = outs[i].tick;
+    }
+  }
+  *rule = (plan_fallback && pick < 0) ? WSIM_DODGE_RULE_KEEP
+                                      : WSIM_DODGE_RULE_LATEST;
+  return pick;
+}
+
 int brainWorldSimDodgePick(BrainWorldSim *sim, const WSimDodgeIn *in,
                            const WSimDodgeCand *cands, int n_cands,
                            WSimDodgeOut *outs, int *n_run, int *rule,
                            int *kept, int *dropped) {
-  int i, pick = -1, best_dmg = 0, best_tick = -1;
+  int i;
   *n_run = 0;
   *rule = WSIM_DODGE_RULE_PLAN;
   if (kept) *kept = 0;
@@ -2418,24 +2447,5 @@ int brainWorldSimDodgePick(BrainWorldSim *sim, const WSimDodgeIn *in,
     if (!brainWorldSimDodge(sim, in, &cands[i], &outs[i])) break;
     *n_run = i + 1;
   }
-  /* The clean input with the least damage, the first on a tie. */
-  for (i = 1; i < *n_run; i++) {
-    if (!outs[i].dead && (pick < 0 || outs[i].damage < best_dmg)) {
-      pick = i;
-      best_dmg = outs[i].damage;
-    }
-  }
-  if (pick >= 0) {
-    *rule = WSIM_DODGE_RULE_CLEAN;
-    return pick;
-  }
-  /* None clean: the latest kill, the first on a tie. */
-  for (i = 1; i < *n_run; i++) {
-    if (outs[i].tick > best_tick) {
-      pick = i;
-      best_tick = outs[i].tick;
-    }
-  }
-  *rule = WSIM_DODGE_RULE_LATEST;
-  return pick;
+  return brainWorldSimDodgeChoose(outs, *n_run, in->plan_fallback, rule);
 }

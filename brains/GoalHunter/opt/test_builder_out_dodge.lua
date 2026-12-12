@@ -132,6 +132,28 @@ do
   i, rule = danger._bod_pick({ { name = "plan", hit = { t = 5 } }, { name = "a", dmg = 0 },
                                { name = "b", hit = { t = 9 }, dmg = 0 } })
   check("_bod_pick: clean", i == 2 and rule == "clean")
+
+  -- BUILDER_OUT_DODGE_PLAN_FALLBACK: none clean, the plan's kill is the mark.
+  local none_later = { { name = "plan", hit = { t = 40 } }, { name = "a", hit = { t = 30 } },
+                       { name = "b", hit = { t = 40 } } }
+  local one_later = { { name = "plan", hit = { t = 40 } }, { name = "a", hit = { t = 30 } },
+                      { name = "b", hit = { t = 41 } }, { name = "c", hit = { t = 41 } } }
+  local saved = C.BUILDER_OUT_DODGE_PLAN_FALLBACK
+  C.BUILDER_OUT_DODGE_PLAN_FALLBACK = true
+  i, rule = danger._bod_pick(none_later)
+  check("fallback on: none later than the plan: keep it", i == nil and rule == "keep", tostring(i) .. " " .. rule)
+  i, rule = danger._bod_pick(one_later)
+  check("fallback on: strictly later, the first (b)", i == 3 and rule == "latest", tostring(i) .. " " .. rule)
+  C.BUILDER_OUT_DODGE_PLAN_FALLBACK = false
+  i, rule = danger._bod_pick(none_later)
+  check("fallback off: the latest of the inputs (b)", i == 3 and rule == "latest", tostring(i) .. " " .. rule)
+  i, rule = danger._bod_pick({ { name = "plan", hit = { t = 40 } }, { name = "a", hit = { t = 10 } } })
+  check("fallback off: an earlier kill is still picked (a)", i == 2 and rule == "latest", tostring(i) .. " " .. rule)
+  C.BUILDER_OUT_DODGE_PLAN_FALLBACK = saved
+  check("HELM BUILDER_OUT_DODGE_PLAN_FALLBACK = true", C.BUILDER_OUT_DODGE_PLAN_FALLBACK == true)
+  check("mast/keel BUILDER_OUT_DODGE_PLAN_FALLBACK = false",
+        C.PRESETS.mast.BUILDER_OUT_DODGE_PLAN_FALLBACK == false
+        and C.PRESETS.keel.BUILDER_OUT_DODGE_PLAN_FALLBACK == false)
 end
 
 print("3. the log")

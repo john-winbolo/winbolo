@@ -3870,6 +3870,7 @@ local function bod_fill(state, world, info, now, last)
   -- C.BUILDER_SIM_STUCK_BLESS: the C walk home blesses his own square when
   -- no square is blessed and his square has man speed 0.
   st.stuck_bless = C.BUILDER_SIM_STUCK_BLESS and 1 or 0
+  st.plan_fallback = C.BUILDER_OUT_DODGE_PLAN_FALLBACK and 1 or 0
   local ping = tonumber(info.ping_ms) or 0
   if ping < 0 then ping = 0 end
   st.jitter_down = math.floor(math.floor((ping + 10) / 20) / 2)
@@ -3977,26 +3978,32 @@ end
 -- C run picks with the same rule (brainWorldSimDodgePick). The plan clean:
 -- nil (normal driving). Else the clean input with the least tank damage
 -- (the first on a tie), rule "clean"; none clean: the input whose kill is
--- latest (the first on a tie), rule "latest". Returns the index into res
--- and the rule.
+-- latest (the first on a tie), rule "latest". With
+-- C.BUILDER_OUT_DODGE_PLAN_FALLBACK the plan's kill is the mark to beat:
+-- only an input whose kill is strictly later than the plan's is picked,
+-- else nil, rule "keep" (the plan). Returns the index into res and the rule.
 function M._bod_pick(res)
   if not res[1].hit then return nil, "plan" end
+  local fallback = C.BUILDER_OUT_DODGE_PLAN_FALLBACK
   local pick, late = nil, nil
   for i = 2, #res do
     local r = res[i]
     if not r.hit then
       if not pick or r.dmg < res[pick].dmg then pick = i end
+    elseif fallback then
+      if r.hit.t > (late and res[late].hit.t or res[1].hit.t) then late = i end
     elseif not late or r.hit.t > res[late].hit.t then
       late = i
     end
   end
   if pick then return pick, "clean" end
+  if fallback and not late then return nil, "keep" end
   return late, "latest"
 end
 -- Tests: stub the candidate runs (fn(cand) -> hit, dmg).
 M._bod_eval_hook = nil
 
-local BOD_RULE = { [0] = "plan", "clean", "latest" }
+local BOD_RULE = { [0] = "plan", "clean", "latest", "keep" }
 
 -- M.builder_out_dodge(state, world, info, now) -> cand or nil, plan hit:
 -- one re-sim. nil = the plan is clean (or no sim): normal driving.

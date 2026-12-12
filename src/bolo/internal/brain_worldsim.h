@@ -499,6 +499,11 @@ typedef struct {
    * blessed square, a square with man speed 0 under him is blessed (the
    * wall he just built; the engine blesses his job square). 0: he stays. */
   int stuck_bless;
+  /* GoalHunter C.BUILDER_OUT_DODGE_PLAN_FALLBACK: 1 = with no clean
+   * input, an input is picked only when its kill is strictly later than
+   * the plan's; else the plan is kept (RULE_KEEP). 0: the latest kill of
+   * the inputs, the plan not counted. */
+  int plan_fallback;
   /* The input delay: each pill shot is also tried this many ticks early
    * and late (ghost shells: they test our builder, they push nothing). */
   int jitter_down;
@@ -577,12 +582,21 @@ int brainWorldSimDodgeKept(const BrainWorldSim *sim, int *kept, int *dropped);
 #define WSIM_DODGE_RULE_PLAN   0   /* the plan is clean: no pick */
 #define WSIM_DODGE_RULE_CLEAN  1   /* the clean input with least damage */
 #define WSIM_DODGE_RULE_LATEST 2   /* none clean: the latest kill */
+#define WSIM_DODGE_RULE_KEEP   3   /* none clean, none later than the plan */
 
 /* The candidates (cands[0] the plan) and the pick: the plan clean = no
  * pick (-1, RULE_PLAN) and no other run; else the clean input with the
  * least tank damage (the first on a tie), else the input whose kill is
- * latest (the first on a tie). outs[i] for i < *n_run. kept / dropped:
+ * latest (the first on a tie); with in->plan_fallback, only an input
+ * whose kill is strictly later than the plan's, else no pick (-1,
+ * RULE_KEEP). outs[i] for i < *n_run. kept / dropped:
  * the shells and pills the reach filter kept and dropped. */
+/* The pick from runs already made (outs[0] the plan, which kills him):
+ * brainWorldSimDodgePick's rule, without the runs. Returns the index
+ * (-1 none) and sets *rule (RULE_CLEAN, RULE_LATEST or RULE_KEEP). */
+int brainWorldSimDodgeChoose(const WSimDodgeOut *outs, int n_run,
+                             int plan_fallback, int *rule);
+
 int brainWorldSimDodgePick(BrainWorldSim *sim, const WSimDodgeIn *in,
                            const WSimDodgeCand *cands, int n_cands,
                            WSimDodgeOut *outs, int *n_run, int *rule,

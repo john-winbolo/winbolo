@@ -6849,6 +6849,7 @@ set(_unit_test_names
     wsim_dodge_blast_back
     wsim_dodge_expiry
     wsim_dodge_stuck_bless
+    wsim_dodge_choose
     tank_status_wire_bits
     tank_status_wire_start_find_round_trip
     two_clients_full_sync_independent

@@ -37,6 +37,9 @@
  *       just built (the engine blesses his job square; the brain run has
  *       no record of it and blesses the speed-0 square under him,
  *       GoalHunter C.BUILDER_SIM_STUCK_BLESS); off, he stays on the wall
+ *   run_wsim_dodge_choose      - the pick from runs made (no engine): with
+ *       no clean input, plan_fallback keeps the plan unless an input dies
+ *       strictly later (GoalHunter C.BUILDER_OUT_DODGE_PLAN_FALLBACK)
  *
  * Turning is not compared: the first tick of a turn crosses a gunsight
  * pixel (tank.c tankVisibleTurn), and the brain does not see the gunsight.
@@ -580,4 +583,47 @@ int run_wsim_dodge_expiry(void) {
   k.man_dy = 768;
   k.want_dead = -1;
   return wd_all_sets(&k);
+}
+
+/* The pick from runs already made. outs[0] is the plan, which kills him. */
+static void wd_out(WSimDodgeOut *o, int dead, int tick, int damage) {
+  memset(o, 0, sizeof(*o));
+  o->dead = dead;
+  o->tick = tick;
+  o->damage = damage;
+}
+
+int run_wsim_dodge_choose(void) {
+  WSimDodgeOut o[4];
+  int rule = -1, pick;
+
+  /* A clean input: the knob does not matter. */
+  wd_out(&o[0], 1, 40, 0); wd_out(&o[1], 1, 30, 0);
+  wd_out(&o[2], 0, 0, 3);  wd_out(&o[3], 0, 0, 1);
+  pick = brainWorldSimDodgeChoose(o, 4, 1, &rule);
+  UT_ASSERT_MSG(pick == 3 && rule == WSIM_DODGE_RULE_CLEAN, "clean on: pick %d rule %d", pick, rule);
+  pick = brainWorldSimDodgeChoose(o, 4, 0, &rule);
+  UT_ASSERT_MSG(pick == 3 && rule == WSIM_DODGE_RULE_CLEAN, "clean off: pick %d rule %d", pick, rule);
+
+  /* None clean, none later than the plan (40): on keeps the plan, off
+   * takes the latest of the inputs (the first on a tie). */
+  wd_out(&o[1], 1, 30, 0); wd_out(&o[2], 1, 40, 0); wd_out(&o[3], 1, 12, 0);
+  pick = brainWorldSimDodgeChoose(o, 4, 1, &rule);
+  UT_ASSERT_MSG(pick == -1 && rule == WSIM_DODGE_RULE_KEEP, "none later on: pick %d rule %d", pick, rule);
+  pick = brainWorldSimDodgeChoose(o, 4, 0, &rule);
+  UT_ASSERT_MSG(pick == 2 && rule == WSIM_DODGE_RULE_LATEST, "none later off: pick %d rule %d", pick, rule);
+
+  /* One input dies strictly later: both pick it. */
+  wd_out(&o[3], 1, 41, 0);
+  pick = brainWorldSimDodgeChoose(o, 4, 1, &rule);
+  UT_ASSERT_MSG(pick == 3 && rule == WSIM_DODGE_RULE_LATEST, "later on: pick %d rule %d", pick, rule);
+  pick = brainWorldSimDodgeChoose(o, 4, 0, &rule);
+  UT_ASSERT_MSG(pick == 3 && rule == WSIM_DODGE_RULE_LATEST, "later off: pick %d rule %d", pick, rule);
+
+  /* Only the plan ran. */
+  pick = brainWorldSimDodgeChoose(o, 1, 1, &rule);
+  UT_ASSERT_MSG(pick == -1 && rule == WSIM_DODGE_RULE_KEEP, "plan only on: pick %d rule %d", pick, rule);
+  pick = brainWorldSimDodgeChoose(o, 1, 0, &rule);
+  UT_ASSERT_MSG(pick == -1 && rule == WSIM_DODGE_RULE_LATEST, "plan only off: pick %d rule %d", pick, rule);
+  return 0;
 }

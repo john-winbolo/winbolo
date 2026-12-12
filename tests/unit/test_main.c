@@ -1414,6 +1414,7 @@ static const UnitTestEntry s_tests[] = {
     { "wsim_dodge_blast_back", run_wsim_dodge_blast_back },
     { "wsim_dodge_expiry", run_wsim_dodge_expiry },
     { "wsim_dodge_stuck_bless", run_wsim_dodge_stuck_bless },
+    { "wsim_dodge_choose", run_wsim_dodge_choose },
     { "tank_status_wire_bits",                   run_tank_status_wire_bits                   },
     { "tank_status_wire_start_find_round_trip",  run_tank_status_wire_start_find_round_trip  },
     { "two_clients_full_sync_independent",       run_two_clients_full_sync_independent       },
