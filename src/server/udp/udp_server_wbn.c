@@ -187,7 +187,9 @@ void transportUdpServerBroadcastWbnRekey(ServerSim *sim) {
             }
             continue;
         }
-        if (!wbnRekeyTargetSelected(c->connected, c->wbnWasVerified))
+        /* A Bot Host bot connection never holds a WBN key. */
+        if (!wbnRekeyTargetSelected(c->connected && !c->botSlot,
+                                    c->wbnWasVerified))
             continue;
         transportUdpServerSendWbnRekey(c);
         wbnJoinArm(&c->wbnJoin, udpServer.tickCount,
@@ -761,6 +763,7 @@ static void udpServerStampReauth(ServerSim *sim, const WbnReauthCtx *rc,
             for (s = 0; s < MAX_TANKS; s++) {
                 if (s == (int)slot) continue;
                 if (!udpServer.clients[s].connected) continue;
+                if (udpServer.clients[s].botSlot) continue;
                 if (playerNameCompare(udpServer.clients[s].playerName,
                                       desired) == 0) {
                     holder = s;

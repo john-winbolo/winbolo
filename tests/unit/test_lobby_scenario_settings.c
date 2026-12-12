@@ -83,9 +83,10 @@
  * + hostSlot 1 + viewPolicy 3 + viewDecay 6 + classic 1
  * + alliesInTrees 1 + voice 1 + overview 1 + lineOfSight 1
  * + smartPingsOff 1 + modsOff 1 + positionalSound 1
- * + pillsStartHeated 1 + heatedPillCount 1 + pausesPerPlayer 1  = 31
+ * + pillsStartHeated 1 + heatedPillCount 1 + pausesPerPlayer 1
+ * + hostBotCapacity 1                                          = 32
  */
-#define LS_PLAIN_BODY_LEN 86
+#define LS_PLAIN_BODY_LEN 87
 
 /* The three strings the scripted cases carry, and what each costs on the
  * wire: a one-byte length and that many bytes, no terminator. */
@@ -148,6 +149,7 @@ static void lsFillPlain(ControlEvent *evt) {
     evt->u.lobbySettings.lobbyPillsStartHeated    = true;
     evt->u.lobbySettings.lobbyHeatedPillCount     = 12;
     evt->u.lobbySettings.lobbyPausesPerPlayer     = 3;
+    evt->u.lobbySettings.lobbyHostBotCapacity     = 5;
 }
 
 /* The same bytes the fill above should produce, written out by index. Every
@@ -206,6 +208,7 @@ static void lsWantPlain(uint8_t *want) {
     want[83] = 1;                   /* pillsStartHeated */
     want[84] = 12;                  /* heatedPillCount */
     want[85] = 3;                   /* pausesPerPlayer */
+    want[86] = 5;                   /* hostBotCapacity */
 }
 
 /* Where the first byte that differs is, or -1 when they match. */
@@ -294,37 +297,37 @@ int run_lobby_scenario_settings_scripted_bytes(void) {
     want[pos++] = LS_SCN_DESC_LEN;
     memcpy(want + pos, LS_SCN_DESC, LS_SCN_DESC_LEN);
     pos += LS_SCN_DESC_LEN;
-    /* 86 + source 1 + extraTeams 1 + (1 + 4) + (1 + 8) + (1 + 8) = 111. The
+    /* 87 + source 1 + extraTeams 1 + (1 + 4) + (1 + 8) + (1 + 8) = 112. The
        whole tail sits one byte later each time a byte joins the base, because
        the tail follows the base. Nothing inside the tail moved against
        anything else in it. */
-    UT_ASSERT_MSG(pos == 111,
-                  "the base game type should be at offset 111, not %u",
+    UT_ASSERT_MSG(pos == 112,
+                  "the base game type should be at offset 112, not %u",
                   (unsigned)pos);
     want[pos++] = (uint8_t)gameStrictTournament;
     /* And the kind last of all. Zero here: this event is a scenario, which
        is what a sender that predates the byte can only have been. */
-    UT_ASSERT_MSG(pos == 112,
-                  "the scenario kind should be at offset 112, not %u",
+    UT_ASSERT_MSG(pos == 113,
+                  "the scenario kind should be at offset 113, not %u",
                   (unsigned)pos);
     want[pos++] = 0;
     /* And bound behind the kind. False here: lsFillPlain leaves it clear,
        and a sender that predates the byte can only have meant false. */
-    UT_ASSERT_MSG(pos == 113,
-                  "the bound flag should be at offset 113, not %u",
+    UT_ASSERT_MSG(pos == 114,
+                  "the bound flag should be at offset 114, not %u",
                   (unsigned)pos);
     want[pos++] = 0;
     /* And the script mode behind bound: 1, since the event above says this
        server runs its scripts without the sandbox. */
-    UT_ASSERT_MSG(pos == 114,
-                  "the unsafe flag should be at offset 114, not %u",
+    UT_ASSERT_MSG(pos == 115,
+                  "the unsafe flag should be at offset 115, not %u",
                   (unsigned)pos);
     want[pos++] = 1;
     /* And needs_bots behind unsafe. Zero here: lsFillPlain leaves it
        clear, and this is the byte a decoder reads as 1 when it is absent,
        so a zero written in the right place is what shows. */
-    UT_ASSERT_MSG(pos == 115,
-                  "the needs-bots flag should be at offset 115, not %u",
+    UT_ASSERT_MSG(pos == 116,
+                  "the needs-bots flag should be at offset 116, not %u",
                   (unsigned)pos);
     want[pos++] = 0;
     UT_ASSERT_MSG(pos == LS_SCRIPTED_BODY_LEN,

@@ -598,7 +598,7 @@ static const double kTickMs = 1000.0 / 50.0;
  * reserve and its value for the first frames of a round. -brain-sim-reserve
  * auto (the default) measures the frame instead (botManagerRecordFrameMs);
  * -brain-sim-reserve <ms> fixes it. */
-static const double kReservedSimMs = 6.0;
+static const double kReservedSimMs = BOT_RUNNER_SERVER_SIM_RESERVE_MS;
 static const double kSimReserveFloorMs = 1.0;
 static const double kSimReserveGain = 1.5;      /* reserve = 1.5 x env + 0.5 */
 static const double kSimReserveOffsetMs = 0.5;
@@ -811,9 +811,17 @@ const char *botManagerLastKillSite(struct lua_State *L) {
     return bot->killSite;
 }
 
+/* The Bot Host has no ServerSim: its brains read the count of bots it runs. */
+static int botHostActiveBots = 0;
+
+void botManagerSetHostActiveBots(int count) {
+    botHostActiveBots = count;
+}
+
 int botManagerActiveBotCountForLua(struct lua_State *L) {
     BotContext *bot = botFromLua((lua_State *)L);
-    if (bot == NULL || bot->sim == NULL) return 0;
+    if (bot == NULL) return 0;
+    if (bot->sim == NULL) return botHostActiveBots;
     return botManagerGetActiveBotCount(bot->sim);
 }
 
@@ -830,7 +838,7 @@ int botManagerActiveBotCountForLua(struct lua_State *L) {
  *
  * For aiFull bots: refresh the entire 256x256 map every tick (~0.1ms).
  * For other AI modes: refresh only the visible rect around the tank. */
-static void botUpdateBrainMap(BotContext *bot, ServerSim *sim) {
+static void botUpdateBrainMap(BotContext *bot, GameSim *gs) {
     BYTE tx, ty;
     BYTE left, right, top, bottom;
     int x, y;
@@ -841,8 +849,6 @@ static void botUpdateBrainMap(BotContext *bot, ServerSim *sim) {
 
     tx = tankGetMX(&MY_TANK(bot->cs));
     ty = tankGetMY(&MY_TANK(bot->cs));
-
-    GameSim *gs = serverSimGetGameSim(sim);
 
     if (bot->ai == aiFull) {
         /* aiFull: refresh full map every tick from server */
@@ -1241,10 +1247,6 @@ static double botPerBotTargetMs(const ServerSim *sim, int activeBots,
     if (sim == NULL || activeBots <= 0) {
         return kTickMs;
     }
-    double brainBudget = kTickMs - sim->botMgr.serialMsEwma - reserveMs - kSafetyMs;
-    if (brainBudget < 1.0) {
-        brainBudget = 1.0;
-    }
     /* Parallelism comes from the live worker pool (N workers + the
      * producer running one job inline = N+1 runners). Read the pool size
      * directly as ground truth rather than relying solely on the per-sim
@@ -1258,12 +1260,8 @@ static double botPerBotTargetMs(const ServerSim *sim, int activeBots,
     if (sim->botMgr.threadsConfig > runners) {
         runners = sim->botMgr.threadsConfig;
     }
-    double perBot = brainBudget * (double)runners
-                    / (double)activeBots;
-    if (perBot > brainBudget) {
-        perBot = brainBudget;
-    }
-    return perBot;
+    return botRunnerTargetMsReserve(sim->botMgr.serialMsEwma,
+                                    reserveMs, runners, activeBots);
 }
 
 /* The target the brains are given: the live reserve (-brain-sim-reserve). */
@@ -1520,10 +1518,9 @@ void botInitArgAppendForBrainPath(char *arg, size_t argSz,
  * Called from both brain-create paths (add and reload), so a bot picks the
  * mode and difficulty up at the round start after the host changed them in
  * the lobby (botManagerOnGameStart reloads every brain). */
-static void botManagerStageInitArg(struct ServerSim *sim, BYTE playerNum,
-                                   const char *brainPath) {
-    char arg[BRAIN_INIT_ARG_MAX];
-    const char *staged = luaBrainsPeekNextInitArg();
+void botManagerBuildInitArg(struct ServerSim *sim, BYTE playerNum,
+                            const char *brainPath, const char *staged,
+                            char *arg, size_t argSz) {
     uint8_t modeIdx  = 0;
     uint8_t levelIdx = BOT_DIFFICULTY_HARD;
 
@@ -1531,7 +1528,7 @@ static void botManagerStageInitArg(struct ServerSim *sim, BYTE playerNum,
         modeIdx  = sim->botConfigs[playerNum].mode;
         levelIdx = sim->botConfigs[playerNum].difficulty;
     }
-    SDL_strlcpy(arg, (staged != NULL) ? staged : "", sizeof(arg));
+    SDL_strlcpy(arg, (staged != NULL) ? staged : "", argSz);
     /* Only a brain that SHIPS a modes.txt gets the tokens. The manifest is
      * the brain saying "I read mode= and difficulty=". A brain without one
      * (the scripted tests/brains/ *.lua, a third-party brain) may treat its
@@ -1539,8 +1536,16 @@ static void botManagerStageInitArg(struct ServerSim *sim, BYTE playerNum,
      * nothing else — and appending to it would break that parse. Such a
      * brain still shows the synthesized Default mode in the lobby; picking
      * a level there changes nothing, which is the honest outcome. */
-    botInitArgAppendForBrainPath(arg, sizeof(arg), brainPath, modeIdx,
+    botInitArgAppendForBrainPath(arg, argSz, brainPath, modeIdx,
                                  levelIdx, (int)playerNum);
+}
+
+static void botManagerStageInitArg(struct ServerSim *sim, BYTE playerNum,
+                                   const char *brainPath) {
+    char arg[BRAIN_INIT_ARG_MAX];
+
+    botManagerBuildInitArg(sim, playerNum, brainPath,
+                           luaBrainsPeekNextInitArg(), arg, sizeof(arg));
     luaBrainsSetNextInitArg(arg);
     /* One stderr line per brain creation naming the arg the brain is about
      * to read. A brain's own print() goes nowhere in a headless game, so
@@ -1576,6 +1581,22 @@ static void botManagerBrainNameFromPath(const char *brainPath,
     /* The directory segment, with a stripped opt/ copy named for the brain
      * above it ("Brains/GoalHunter/opt/init.lua" -> "GoalHunter"). */
     brainListNameFromPath(brainPath, out, outCap);
+}
+
+void botRunnerWireBrain(BotContext *bot) {
+    if (bot->brain.L != NULL) {
+        *(BotContext **)lua_getextraspace(bot->brain.L) = bot;
+    }
+    SDL_SetAtomicInt(&bot->abort_flag, 0);
+    bot->thinkDeadlineCounter = 0;
+    bot->killSite[0] = '\0';
+    bot->wasKilled = false;
+    if (bot->brain.pathfinder != NULL) {
+        brainPathfinderSetAbortFlag(bot->brain.pathfinder, &bot->abort_flag);
+    }
+    if (bot->brain.worldsim != NULL) {
+        brainWorldSimSetAbortFlag(bot->brain.worldsim, &bot->abort_flag);
+    }
 }
 
 /* Tear down a bot's brain instance and re-load it from `brainPath`.
@@ -1620,19 +1641,7 @@ static bool botManagerReloadBrain(ServerSim *sim, BotContext *bot,
         return false;
     }
 
-    if (bot->brain.L != NULL) {
-        *(BotContext **)lua_getextraspace(bot->brain.L) = bot;
-    }
-    SDL_SetAtomicInt(&bot->abort_flag, 0);
-    bot->thinkDeadlineCounter = 0;
-    bot->killSite[0] = '\0';
-    bot->wasKilled = false;
-    if (bot->brain.pathfinder != NULL) {
-        brainPathfinderSetAbortFlag(bot->brain.pathfinder, &bot->abort_flag);
-    }
-    if (bot->brain.worldsim != NULL) {
-        brainWorldSimSetAbortFlag(bot->brain.worldsim, &bot->abort_flag);
-    }
+    botRunnerWireBrain(bot);
     WB_LOG_INFO(WB_LOG_CAT_SIM,
             "botManager: bot %d reloaded with brain '%s'",
             (int)bot->playerNum, brainName);
@@ -1652,6 +1661,15 @@ bool botManagerSetBrainIdx(ServerSim *sim, BYTE playerNum,
     brainPath = serverSimGetBrainPathForIdx(sim, brainIdx);
     if (brainPath == NULL) return false;
     if (SDL_strcasecmp(sim->botMgr.bots[playerNum].brainPath, brainPath) == 0) {
+        return true;
+    }
+    if (sim->botMgr.bots[playerNum].remote ||
+        sim->botMgr.bots[playerNum].heldNoRoom) {
+        /* The brain is on a Bot Host, or held for no room. The path is the
+           seat's record; the Bot Host side sees it change and has the host
+           rebuild, or builds it when the seat resumes. */
+        SDL_strlcpy(sim->botMgr.bots[playerNum].brainPath, brainPath,
+                    sizeof(sim->botMgr.bots[playerNum].brainPath));
         return true;
     }
     return botManagerReloadBrain(sim, &sim->botMgr.bots[playerNum], brainPath);
@@ -1758,6 +1776,11 @@ static void botHandLiveSessionDir(ServerSim *sim, BotContext *bot,
     botManagerExecLua(sim, playerNum,
         "local ok,p=pcall(require,'print2'); "
         "if ok and p.reset_log then p.reset_log() end");
+  /* The brain's jsonl follows it too, for a runner whose logger opened in
+   * an earlier block. */
+  botManagerExecLua(sim, playerNum,
+        "local ok,l=pcall(require,'logger'); "
+        "if ok and type(l)=='table' and l.reopen_in_session_dir then l.reopen_in_session_dir() end");
 }
 
 /* Hand a parked runner back to the seat it belongs to. The ClientSim, the
@@ -2050,24 +2073,7 @@ static bool botBuildRunner(ServerSim *sim, BotContext *bot,
      * cpf_/wsim_/NA bindings can recover bot->abort_flag and
      * bot->thinkDeadlineCounter from a bare lua_State without per-
      * binding plumbing. Set exactly once here. */
-    if (bot->brain.L != NULL) {
-        *(BotContext **)lua_getextraspace(bot->brain.L) = bot;
-    }
-    SDL_SetAtomicInt(&bot->abort_flag, 0);
-    bot->thinkDeadlineCounter = 0;
-    bot->killSite[0] = '\0';
-    bot->wasKilled = false;
-
-    /* Wire the abort flag through to the C pathfinder/worldsim so their
-     * inner search loops can poll it without going back through Lua.
-     * Pointer outlives the bot — both structs are owned by bot->brain
-     * and torn down before the BotContext is reused. */
-    if (bot->brain.pathfinder != NULL) {
-        brainPathfinderSetAbortFlag(bot->brain.pathfinder, &bot->abort_flag);
-    }
-    if (bot->brain.worldsim != NULL) {
-        brainWorldSimSetAbortFlag(bot->brain.worldsim, &bot->abort_flag);
-    }
+    botRunnerWireBrain(bot);
 
     /* The table this VM came into the world reading, kept apart from the
        live one so a later game.bot_init cannot move the park key out from
@@ -2285,20 +2291,26 @@ static bool botSyncSnapshotForJob(BotJobCtx *j) {
                               j->pills, j->hdr.pillCount,
                               j->events, j->hdr.reliableEventCount,
                               bot->playerNum);
-    botDropDisplayExplosions(bot->cs);
 
     if (lag != NULL && lag->captured > 0) {
         /* Put back the brain map as the server's terrain left it last frame,
-         * so the refresh below builds on the live map, not the late one. */
+         * so the refresh in botRunnerPrepareThink builds on the live map,
+         * not the late one. */
         memcpy(clientSimGetBrainMap(bot->cs),
                lag->frames[(lag->captured - 1) % BOT_LAG_RING].brainMap,
                sizeof(lagCur->brainMap));
     }
-    if (bot->ai == aiFull && bot->brain.isFirst) {
-        /* Full map on first tick */
-        screenBrainMapFillFromMap(bot->cs, &gs->mp, &gs->mns);
+
+    /* The tank's modifiers come from the ServerSim, which is immutable
+     * during the brain phase. */
+    {
+        TankModifiers mods;
+        memset(&mods, 0, sizeof(mods));
+        if (bot->playerNum < MAX_TANKS && gs->tanks[bot->playerNum] != NULL) {
+            tankGetModifiers(gs->tanks[bot->playerNum], &mods);
+        }
+        botRunnerPrepareThink(bot, gs, &mods);
     }
-    botUpdateBrainMap(bot, sim);
     if (lag != NULL) {
         /* Keep this frame's map, and show the brain the one as old as the
          * snapshot it read. */
@@ -2308,31 +2320,37 @@ static bool botSyncSnapshotForJob(BotJobCtx *j) {
                sizeof(lagSeen->brainMap));
         lag->captured++;
     }
+    return true;
+}
 
-    /* Hand the pathfinder this tank's acceleration modifier and this sim's
+void botRunnerPrepareThink(BotContext *bot, GameSim *world,
+                           const TankModifiers *mods) {
+    botDropDisplayExplosions(bot->cs);
+
+    if (bot->ai == aiFull && bot->brain.isFirst) {
+        /* Full map on first tick */
+        screenBrainMapFillFromMap(bot->cs, &world->mp, &world->mns);
+    }
+    botUpdateBrainMap(bot, world);
+
+    /* Hand the pathfinder this tank's acceleration modifier and the game's
      * rules before the think, so cpf_predict_stop brakes at the rate the
      * engine will and the shot simulator flies the shell the engine will
-     * fire, rather than the classic ones. Read from the ServerSim, which is
-     * immutable during the brain phase. */
+     * fire, rather than the classic ones. */
     if (bot->brain.pathfinder != NULL) {
-        TankModifiers mods;
-        memset(&mods, 0, sizeof(mods));
-        if (bot->playerNum < MAX_TANKS && gs->tanks[bot->playerNum] != NULL) {
-            tankGetModifiers(gs->tanks[bot->playerNum], &mods);
-        }
-        brainPathfinderSetAccelPct(bot->brain.pathfinder, mods.accel);
+        brainPathfinderSetAccelPct(bot->brain.pathfinder, mods->accel);
         brainPathfinderSetMoveRules(bot->brain.pathfinder,
-                                    gs->rules.tank_brake_rate,
-                                    gs->rules.tank_decel_rate,
-                                    gs->rules.tank_min_move);
+                                    world->rules.tank_brake_rate,
+                                    world->rules.tank_decel_rate,
+                                    world->rules.tank_min_move);
         brainPathfinderSetShellRules(bot->brain.pathfinder,
-                                     gs->rules.shell_life,
-                                     gs->rules.shell_speed,
-                                     gs->rules.shell_start_add,
-                                     gs->rules.gunsight_max);
+                                     world->rules.shell_life,
+                                     world->rules.shell_speed,
+                                     world->rules.shell_start_add,
+                                     world->rules.gunsight_max);
         brainPathfinderSetShotRules(bot->brain.pathfinder,
-                                    gs->rules.pill_fire_length,
-                                    gs->rules.tank_hit_radius);
+                                    world->rules.pill_fire_length,
+                                    world->rules.tank_hit_radius);
     }
 
     /* NOTE: dead tanks (waiting to respawn) used to skip the think entirely.
@@ -2350,16 +2368,14 @@ static bool botSyncSnapshotForJob(BotJobCtx *j) {
             (*bi)->action = 0;
         }
     }
-    return true;
 }
 
 /* Run brain.think for the bot, with the count hook already armed and
  * a deadline already populated by the wrapper. Single return point in
  * the wrapper guarantees the hook is uninstalled regardless of which
  * exit path this function takes. */
-static void runBotThinkJobImpl(BotJobCtx *j, BotContext *bot, Uint64 t0) {
-    ServerSim *sim = j->sim;
-
+static void runBotThinkJobImpl(BotJobCtx *j, BotContext *bot, Uint64 t0,
+                               uint32_t tick) {
     bool ok = luaBrainInstanceTick(&bot->brain);
     Uint64 t1 = SDL_GetPerformanceCounter();
 
@@ -2429,11 +2445,11 @@ static void runBotThinkJobImpl(BotJobCtx *j, BotContext *bot, Uint64 t0) {
 
     /* Build both InputPackets into per-bot scratch — packets are
      * thread-local to this ctx so two workers cannot collide. */
-    bool firstIsGame = (serverSimGetTick(sim) % 2) == 0;
+    bool firstIsGame = (tick % 2) == 0;
     /* -brain-lag-ms: number the inputs for the half-steps they will land
      * on, s_brainLagUp frames on (two half-steps a frame, so the parity is
      * the same). No change when the option is off. */
-    uint32_t sendTick = serverSimGetTick(sim);
+    uint32_t sendTick = tick;
     if (bot->lag != NULL) {
         sendTick += 2u * (uint32_t)s_brainLagUp;
     }
@@ -2501,32 +2517,8 @@ static void runBotPausedJob(BotJobCtx *j, BotContext *bot) {
     j->hasInput = true;
 }
 
-static void runBotThinkJob(int botIndex, void *userData) {
-    ServerSim *sim = (ServerSim *)userData;
-    BotJobCtx *j = &sim->botMgr.jobs[botIndex];
+void botRunnerThink(BotJobCtx *j, double targetMs, uint32_t tick) {
     BotContext *bot = j->bot;
-
-    /* Pull this bot's snapshot, sync its ClientSim, and refresh its
-     * brain map — formerly serial Stage-1 work, now parallelised here.
-     * A dead bot (respawn wait) syncs state but skips the think. Runs
-     * before t0/hook so its cost lands in the brain-phase wall-clock,
-     * not the per-bot think deadline (lastThinkMs stays brain-only). */
-    if (!botSyncSnapshotForJob(j)) {
-        return;
-    }
-
-    /* Read once: the flag only changes on the producer thread between
-     * ticks, under the server mutex. */
-    if (sim->botMgr.paused) {
-        if (j->poolJson) { free(j->poolJson); j->poolJson = NULL; }
-        runBotPausedJob(j, bot);
-        return;
-    }
-
-    /* Optional pre-think hook (BrainTest viz). NULL in WinBoloDS.
-     * Set once at host init and never modified after, so reading the
-     * function pointer here from a worker thread is safe. */
-    if (sim->botMgr.preThinkHook) sim->botMgr.preThinkHook(botIndex);
 
     /* Compute this bot's absolute deadline and arm the count hook
      * before the tick. Capturing t0 here (after the pre-think hook)
@@ -2534,7 +2526,7 @@ static void runBotThinkJob(int botIndex, void *userData) {
     Uint64 t0   = SDL_GetPerformanceCounter();
     Uint64 freq = SDL_GetPerformanceFrequency();
     bot->thinkDeadlineCounter =
-        t0 + (Uint64)(sim->botMgr.lastTargetMs * (double)freq / 1000.0);
+        t0 + (Uint64)(targetMs * (double)freq / 1000.0);
     bot->killByModel = 0;
     /* Think-start gap measure (log only): t0 on the real us clock and this
      * thread's CPU time at t0. */
@@ -2549,6 +2541,10 @@ static void runBotThinkJob(int botIndex, void *userData) {
     }
 #endif
 
+    /* Model clock study and -brain-model-clock (bot pool only: a Bot Host
+     * never turns g_brainUnitsOn on, so this is inert there). The bot's
+     * slot is its playerNum. */
+    int botIndex = (int)bot->playerNum;
     uint64_t mcCpu0 = 0;
     int mcGc0 = 0;
     if (g_brainUnitsOn) {
@@ -2595,7 +2591,7 @@ static void runBotThinkJob(int botIndex, void *userData) {
     }
     double callUs0 = brainClockUs();
 
-    runBotThinkJobImpl(j, bot, t0);
+    runBotThinkJobImpl(j, bot, t0, tick);
 
     /* The gap parts of this think, for the next one (brain.gap_*). Stamps
      * from before this think's t0 belong to another think: not valid. */
@@ -2664,6 +2660,88 @@ static void runBotThinkJob(int botIndex, void *userData) {
         lua_sethook(bot->brain.L, NULL, 0, 0);
     }
 #endif
+}
+
+void botRunnerBeginTick(BotContext *bot, double targetMs, int pinTier,
+                        int hostTier) {
+    /* wasKilled is a one-tick edge signal: pass the persisted flag
+     * from the previous tick, then reset so it does not stick. The
+     * worker may set bot->wasKilled = true again if the count hook
+     * fires this tick. */
+    /* -brain-model-clock: the brain sees model times (bot pool only;
+     * g_modelClockOn is never on in a Bot Host). */
+    luaBrainSetTickInputs(&bot->brain,
+                          g_modelClockOn ? bot->mcLastModelMs : bot->lastThinkMs,
+                          g_modelClockOn ? s_mcTargetMs : targetMs,
+                          bot->wasKilled, pinTier, hostTier);
+    bot->wasKilled = false;
+    /* Clean abort flag so the worker starts each tick unflagged.
+     * Atomic store pairs with the worker's atomic load on the
+     * other side of the pool's release/acquire on dispatch. */
+    SDL_SetAtomicInt(&bot->abort_flag, 0);
+}
+
+double botRunnerTargetMs(double serialMsEwma, int runners, int activeBots) {
+    return botRunnerTargetMsReserve(serialMsEwma, kReservedSimMs, runners,
+                                    activeBots);
+}
+
+double botRunnerTargetMsReserve(double serialMsEwma, double reservedSimMs,
+                                int runners, int activeBots) {
+    if (s_slowMoDebug) {
+        return BOT_SLOWMO_BUDGET_MS;
+    }
+    if (activeBots <= 0) {
+        return kTickMs;
+    }
+    double brainBudget = kTickMs - serialMsEwma - reservedSimMs - kSafetyMs;
+    if (brainBudget < 1.0) {
+        brainBudget = 1.0;
+    }
+    double perBot = brainBudget * (double)runners / (double)activeBots;
+    if (perBot > brainBudget) {
+        perBot = brainBudget;
+    }
+    return perBot;
+}
+
+int botRunnerRunnersKeepOne(int runners) {
+    return runners > 1 ? runners - 1 : 1;
+}
+
+double botRunnerEwma(double prev, double sample) {
+    if (prev <= 0.0) return sample;
+    return 0.1 * sample + 0.9 * prev;
+}
+
+static void runBotThinkJob(int botIndex, void *userData) {
+    ServerSim *sim = (ServerSim *)userData;
+    BotJobCtx *j = &sim->botMgr.jobs[botIndex];
+    BotContext *bot = j->bot;
+
+    /* Pull this bot's snapshot, sync its ClientSim, and refresh its
+     * brain map — formerly serial Stage-1 work, now parallelised here.
+     * A dead bot (respawn wait) syncs state but skips the think. Runs
+     * before t0/hook so its cost lands in the brain-phase wall-clock,
+     * not the per-bot think deadline (lastThinkMs stays brain-only). */
+    if (!botSyncSnapshotForJob(j)) {
+        return;
+    }
+
+    /* Read once: the flag only changes on the producer thread between
+     * ticks, under the server mutex. */
+    if (sim->botMgr.paused) {
+        if (j->poolJson) { free(j->poolJson); j->poolJson = NULL; }
+        runBotPausedJob(j, bot);
+        return;
+    }
+
+    /* Optional pre-think hook (BrainTest viz). NULL in WinBoloDS.
+     * Set once at host init and never modified after, so reading the
+     * function pointer here from a worker thread is safe. */
+    if (sim->botMgr.preThinkHook) sim->botMgr.preThinkHook(botIndex);
+
+    botRunnerThink(j, sim->botMgr.lastTargetMs, serverSimGetTick(sim));
 
     /* Pool-JSON prefetch (parallel): when the recorder will want this
      * bot's pool breakdown this tick, build it HERE on the worker — the
@@ -2761,6 +2839,10 @@ void botManagerTick(ServerSim *sim, aiType ai) {
         BotContext *bot = &sim->botMgr.bots[i];
         if (!bot->active) continue;
         if (gs->tanks[i] == NULL) continue;
+        /* A seat whose brain runs on a Bot Host thinks there, and a held
+         * seat has no brain to think with. Neither takes a share of the
+         * budget. */
+        if (bot->remote || bot->held) continue;
 
         BotJobCtx *j = &sim->botMgr.jobs[i];
         j->bot = bot;
@@ -2821,22 +2903,8 @@ void botManagerTick(ServerSim *sim, aiType ai) {
             fprintf(stderr, "bot %d: capacity tier pinned to %d for the whole game (%s)\n",
                     i, pin, s_playerTierPin[i] != 0 ? "-brain-tier-player" : "-brain-tier");
         }
-        /* wasKilled is a one-tick edge signal: pass the persisted flag
-         * from the previous tick, then reset so it does not stick. The
-         * worker may set sim->botMgr.bots[i].wasKilled = true again
-         * below if the count hook fires this tick. */
-        luaBrainSetTickInputs(&sim->botMgr.bots[i].brain,
-                              g_modelClockOn ? sim->botMgr.bots[i].mcLastModelMs
-                                             : sim->botMgr.bots[i].lastThinkMs,
-                              g_modelClockOn ? s_mcTargetMs : sim->botMgr.lastTargetMs,
-                              sim->botMgr.bots[i].wasKilled,
-                              pin,
-                              sim->botMgr.hostTier.tier);
-        sim->botMgr.bots[i].wasKilled = false;
-        /* Clean abort flag so the worker starts each tick unflagged.
-         * Atomic store pairs with the worker's atomic load on the
-         * other side of the pool's release/acquire on dispatch. */
-        SDL_SetAtomicInt(&sim->botMgr.bots[i].abort_flag, 0);
+        botRunnerBeginTick(&sim->botMgr.bots[i], sim->botMgr.lastTargetMs, pin,
+                           sim->botMgr.hostTier.tier);
     }
 
     /* ---- Stage 2: brain tick (parallel via pool, serial on first tick) ----
@@ -2952,6 +3020,16 @@ void botManagerTick(ServerSim *sim, aiType ai) {
         if (j->poolJson) {
             brainRecordStashPoolJson((BYTE)i, j->poolJson);
             j->poolJson = NULL;
+        }
+
+        /* The think time for the lobby's CPU estimate: only a think that
+         * ran (a dead bot's worker returns before it). */
+        {
+            BotContext *tb = &sim->botMgr.bots[i];
+            if (tb->thinkCount != tb->thinkCountSeen) {
+                tb->thinkCountSeen = tb->thinkCount;
+                sim->botMgr.thinkMsTotal += tb->lastThinkMs;
+            }
         }
 
         /* Fan out this bot's deferred internal (dest=0) messages into every
@@ -3103,6 +3181,7 @@ void botManagerOnGameStart(ServerSim *sim) {
      * their host tier values again. */
     botManagerHostTierReset(&sim->botMgr.hostTier, serverSimGetTick(sim));
     sim->botMgr.hostCfgSet = false;
+    sim->botMgr.gameStarts++;
     for (i = 0; i < MAX_TANKS; i++) {
         BotContext *bot = &sim->botMgr.bots[i];
         bot->tierPinLogged = false;
@@ -3164,12 +3243,38 @@ void botManagerOnGameStart(ServerSim *sim) {
             bot->brain.isFirst = true;
             continue;
         }
+        /* A seat held because no place has a slot for it stays held: it
+         * gets its brain when the Bot Host side finds it room. */
+        if (bot->heldNoRoom) continue;
+        /* A seat on a Bot Host gets its fresh brain there. The hook sends
+         * the host the reload; false means the seat is no longer on a host
+         * and is rebuilt here like any other. */
+        if (bot->remote) {
+            if (sim->botMgr.remoteHooks.roundStart != NULL &&
+                sim->botMgr.remoteHooks.roundStart(
+                    sim->botMgr.remoteHooks.ctx, i)) {
+                continue;
+            }
+            bot->remote = false;
+            bot->remoteStatsValid = false;
+        }
         if (!botManagerReloadBrain(sim, bot, bot->brainPath)) {
+            if (bot->held) {
+                /* Came back from a Bot Host and still cannot be built: it
+                 * keeps its seat and its stats and waits for the next
+                 * round start. */
+                WB_LOG_WARN(WB_LOG_CAT_SIM,
+                        "botManager: held bot %d still has no brain",
+                        (int)i);
+                continue;
+            }
             WB_LOG_WARN(WB_LOG_CAT_SIM,
                     "botManager: bot %d could not get a fresh brain for the new round; removing it",
                     (int)i);
             botManagerRemoveBot(sim, i);
+            continue;
         }
+        bot->held = false;
     }
 }
 
@@ -3214,6 +3319,14 @@ void botManagerDeliverInternalMessage(ServerSim *sim, BYTE fromPlayer,
          * see it. botMgr only has entries for managed bot slots so
          * `active` doubles as a "this is a bot we host" gate. */
         if (!bc->active || bc->cs == NULL) continue;
+        if (bc->remote) {
+            if (sim->botMgr.remoteHooks.teamMsg != NULL) {
+                sim->botMgr.remoteHooks.teamMsg(sim->botMgr.remoteHooks.ctx,
+                                                i, fromPlayer, msg);
+                delivered++;
+            }
+            continue;
+        }
         MessageState *ms = clientSimGetMessages(bc->cs);
         if (ms == NULL) continue;
         /* messageInboxPushLine does the Pascal-stringify and the clamp — the
@@ -3344,6 +3457,20 @@ void botManagerRemoveBot(ServerSim *sim, BYTE playerNum) {
     bot = &sim->botMgr.bots[playerNum];
     if (!bot->active) return;
 
+    /* A seat on a Bot Host, or on its way to one: the host is told to let it
+     * go and its bot connection is released without a word, before the seat
+     * itself goes. The hook does nothing for a seat no host was offered. */
+    if (sim->botMgr.remoteHooks.released != NULL) {
+        sim->botMgr.remoteHooks.released(sim->botMgr.remoteHooks.ctx,
+                                         playerNum);
+    }
+    if (bot->remote) {
+        bot->remote = false;
+        bot->remoteStatsValid = false;
+    }
+    bot->held = false;
+    bot->heldNoRoom = false;
+
     /* Deactivate FIRST: serverSimRemovePlayer below publishes and can
      * re-enter walkers (all-ready checks, scenario hooks) that iterate
      * active bots — none of them may see this half-torn-down context
@@ -3368,6 +3495,20 @@ void botManagerRemoveBotKeepSeat(ServerSim *sim, BYTE playerNum) {
     if (sim == NULL || playerNum >= MAX_TANKS) return;
     bot = &sim->botMgr.bots[playerNum];
     if (!bot->active) return;
+
+    /* A parked runner keeps its brain for the next fielding, so a seat on a
+     * Bot Host comes back in-process first and parks like any other. */
+    if (sim->botMgr.remoteHooks.released != NULL) {
+        sim->botMgr.remoteHooks.released(sim->botMgr.remoteHooks.ctx,
+                                         playerNum);
+    }
+    if (bot->remote) {
+        (void)botManagerClearRemote(sim, playerNum);
+    } else if (bot->heldNoRoom) {
+        /* A seat held for no room parks with a brain too: a parked runner
+         * thinks nothing, and the next fielding counts it again. */
+        (void)botManagerResumeHeld(sim, playerNum);
+    }
 
     /* Deactivate first, for the same reason botManagerRemoveBot does:
      * nothing the park reaches may walk a context that is still active. */
@@ -3567,6 +3708,7 @@ bool botManagerGetBotInfo(const ServerSim *sim, BYTE playerNum, BotInfo *out) {
         if (sim->botMgr.bots[i].active) active++;
     }
 
+    memset(out, 0, sizeof(*out));
     out->isBot        = true;
     /* A bot with a live brain thinks whatever the game's computer tank
      * setting is: bot->ai is that setting (it decides how much of the map
@@ -3579,6 +3721,39 @@ bool botManagerGetBotInfo(const ServerSim *sim, BYTE playerNum, BotInfo *out) {
     out->targetMs     = botLivePerBotTargetMs(sim, active);
     out->overrunCount = bot->overrunCount;
     out->thinkCount   = bot->thinkCount;
+    out->remote       = bot->remote;
+    out->held         = bot->held;
+    if (bot->remote) {
+        /* The think runs on the Bot Host; its last report is the truth. */
+        out->hasBrain = true;
+        if (bot->remoteStatsValid) {
+            const CmdBotStats *st = &bot->remoteStats;
+            out->lastThinkMs  = st->lastThinkTenths / 10.0;
+            out->avgThinkMs   = st->avgThinkTenths / 10.0;
+            out->maxThinkMs   = st->maxThinkTenths / 10.0;
+            out->targetMs     = st->targetTenths / 10.0;
+            out->overrunCount = st->overrunCount;
+            out->thinkCount   = st->thinkCount;
+            out->killCount    = st->killCount;
+            out->tier         = st->tier;
+            SDL_strlcpy(out->hostName, st->hostName, sizeof(out->hostName));
+        } else {
+            out->lastThinkMs  = 0.0;
+            out->maxThinkMs   = 0.0;
+            out->overrunCount = 0;
+            out->thinkCount   = 0;
+        }
+        /* The host's name as the lobby's rows show it, from the server's
+         * own table, so a seat has it before the host's first report. */
+        if (sim->botMgr.remoteHooks.hostName != NULL) {
+            char name[sizeof(out->hostName)];
+            if (sim->botMgr.remoteHooks.hostName(sim->botMgr.remoteHooks.ctx,
+                                                 playerNum, name,
+                                                 sizeof(name))) {
+                SDL_strlcpy(out->hostName, name, sizeof(out->hostName));
+            }
+        }
+    }
 
     /* Brain identity: basename of the brain script path (multiple bots
      * commonly share one brain, so the player display name is the wrong
@@ -3596,6 +3771,8 @@ void botManagerGetPoolStats(const ServerSim *sim, BotPoolStats *out) {
     if (out == NULL) return;
     if (sim == NULL) {
         memset(out, 0, sizeof(*out));
+        out->brainCapacity = -1;
+        out->hostBotCapacity = -1;
         return;
     }
 
@@ -3603,8 +3780,13 @@ void botManagerGetPoolStats(const ServerSim *sim, BotPoolStats *out) {
     uint32_t totalOverruns = 0;
     uint32_t totalThinks   = 0;
     double   maxThinkMs    = 0.0;
+    int      capacity      = -1;
     for (int i = 0; i < MAX_TANKS; i++) {
         if (sim->botMgr.bots[i].active) {
+            int c = sim->botMgr.bots[i].brain.capacity;
+            if (c >= 0 && (capacity < 0 || c < capacity)) {
+                capacity = c;
+            }
             active++;
             totalOverruns += sim->botMgr.bots[i].overrunCount;
             totalThinks   += sim->botMgr.bots[i].thinkCount;
@@ -3627,6 +3809,8 @@ void botManagerGetPoolStats(const ServerSim *sim, BotPoolStats *out) {
     out->maxThinkMs       = maxThinkMs;
     out->totalOverruns    = totalOverruns;
     out->totalThinks      = totalThinks;
+    out->brainCapacity    = capacity;
+    out->hostBotCapacity  = serverSimGetHostBotCapacity(sim);
 }
 
 int botManagerGetActiveBotCount(const ServerSim *sim) {
@@ -3725,8 +3909,17 @@ bool botManagerExecLua(ServerSim *sim, BYTE playerNum, const char *src) {
        any of them. The two lines below are what actually decide whether
        there is a state to run in. */
     if (!botManagerHasRunner(sim, playerNum)) return false;
+    if (sim->botMgr.bots[playerNum].remote) {
+        WB_LOG_INFO(WB_LOG_CAT_LUA,
+                    "[bothost] Lua for bot %d: not available for remote bot",
+                    (int)playerNum);
+        return false;
+    }
     if (!sim->botMgr.bots[playerNum].brain.running) return false;
-    lua_State *L = sim->botMgr.bots[playerNum].brain.L;
+    return botBrainExecLua(sim->botMgr.bots[playerNum].brain.L, src);
+}
+
+bool botBrainExecLua(lua_State *L, const char *src) {
     if (!L || !src) return false;
     /* Compile + run a chunk of Lua in this bot's state. Used by
      * BrainTest to push viz toggle state into the brain's globals
@@ -3747,6 +3940,14 @@ bool botManagerScenarioHint(ServerSim *sim, BYTE playerNum,
     char err[256];
     if (sim == NULL || playerNum >= MAX_TANKS) return false;
     if (!sim->botMgr.bots[playerNum].active) return false;
+    if (sim->botMgr.bots[playerNum].remote) {
+        /* The brain is on a Bot Host: the hint goes there, and the host's
+           brain answers it the same way. */
+        if (hint == NULL || sim->botMgr.remoteHooks.hint == NULL) return false;
+        sim->botMgr.remoteHooks.hint(sim->botMgr.remoteHooks.ctx, playerNum,
+                                     hint);
+        return true;
+    }
     if (!sim->botMgr.bots[playerNum].brain.running) return false;
     lua_State *L = sim->botMgr.bots[playerNum].brain.L;
     if (!L || !hint) return false;
@@ -3777,6 +3978,12 @@ bool botManagerSetLuaGlobalString(ServerSim *sim, BYTE playerNum,
     /* Parked counts here too, and for the same reason: see botManagerExecLua
        above. This is the call the session-dir publish actually goes through. */
     if (!botManagerHasRunner(sim, playerNum)) return false;
+    if (sim->botMgr.bots[playerNum].remote) {
+        WB_LOG_INFO(WB_LOG_CAT_LUA,
+                    "[bothost] Lua for bot %d: not available for remote bot",
+                    (int)playerNum);
+        return false;
+    }
     if (!sim->botMgr.bots[playerNum].brain.running) return false;
     lua_State *L = sim->botMgr.bots[playerNum].brain.L;
     if (!L || !name || !value) return false;
@@ -3828,6 +4035,16 @@ bool botManagerSetBotInitTable(ServerSim *sim, BYTE playerNum,
         bot->initTable = *init;
     } else {
         scnTableClear(&bot->initTable);
+    }
+
+    if (bot->remote) {
+        /* The brain is on a Bot Host. The host is sent the new table and
+           runs the same on_init update there. */
+        if (sim->botMgr.remoteHooks.initTable != NULL) {
+            sim->botMgr.remoteHooks.initTable(sim->botMgr.remoteHooks.ctx,
+                                              playerNum);
+        }
+        return true;
     }
 
     if (!bot->brain.running || bot->brain.L == NULL) {
@@ -3906,8 +4123,17 @@ const ScnTable *botManagerGetBotInitTable(ServerSim *sim, BYTE playerNum) {
 char *botManagerEvalLuaString(ServerSim *sim, BYTE playerNum, const char *src) {
     if (sim == NULL || playerNum >= MAX_TANKS) return NULL;
     if (!sim->botMgr.bots[playerNum].active) return NULL;
+    if (sim->botMgr.bots[playerNum].remote) {
+        WB_LOG_INFO(WB_LOG_CAT_LUA,
+                    "[bothost] Lua eval for bot %d: not available for remote bot",
+                    (int)playerNum);
+        return NULL;
+    }
     if (!sim->botMgr.bots[playerNum].brain.running) return NULL;
-    lua_State *L = sim->botMgr.bots[playerNum].brain.L;
+    return botBrainEvalLuaString(sim->botMgr.bots[playerNum].brain.L, src);
+}
+
+char *botBrainEvalLuaString(lua_State *L, const char *src) {
     if (!L || !src) return NULL;
     /* Caller-owned heap copy of whatever string the chunk returns.
      * On any error path (compile fail, runtime fail, non-string
@@ -3921,8 +4147,8 @@ char *botManagerEvalLuaString(ServerSim *sim, BYTE playerNum, const char *src) {
     if (luaL_loadstring(L, src) != LUA_OK) {
         Uint64 now = SDL_GetTicks();
         if (now - sLastErrLogMs > 2000) {
-            WB_LOG_WARN(WB_LOG_CAT_LUA, "brain %d: panel eval compile error: %s",
-                    playerNum, lua_tostring(L, -1));
+            WB_LOG_WARN(WB_LOG_CAT_LUA, "brain: panel eval compile error: %s",
+                    lua_tostring(L, -1));
             sLastErrLogMs = now;
         }
         lua_pop(L, 1);
@@ -3931,8 +4157,8 @@ char *botManagerEvalLuaString(ServerSim *sim, BYTE playerNum, const char *src) {
     if (lua_pcall(L, 0, 1, 0) != LUA_OK) {
         Uint64 now = SDL_GetTicks();
         if (now - sLastErrLogMs > 2000) {
-            WB_LOG_WARN(WB_LOG_CAT_LUA, "brain %d: panel eval runtime error: %s",
-                    playerNum, lua_tostring(L, -1));
+            WB_LOG_WARN(WB_LOG_CAT_LUA, "brain: panel eval runtime error: %s",
+                    lua_tostring(L, -1));
             sLastErrLogMs = now;
         }
         lua_pop(L, 1);
@@ -3981,11 +4207,13 @@ static int luaReadIntField(lua_State *L, int tblIdx, const char *key) {
 
 bool botManagerGetGoalInfo(const ServerSim *sim, BYTE playerNum,
                            BrainGoalInfo *out) {
-    lua_State *L;
     if (sim == NULL || playerNum >= MAX_TANKS) return false;
     if (!sim->botMgr.bots[playerNum].active) return false;
-    L = sim->botMgr.bots[playerNum].brain.L;
-    if (!L) return false;
+    return botBrainGetGoalInfo(sim->botMgr.bots[playerNum].brain.L, out);
+}
+
+bool botBrainGetGoalInfo(lua_State *L, BrainGoalInfo *out) {
+    if (!L || !out) return false;
 
     memset(out, 0, sizeof(BrainGoalInfo));
 
@@ -4048,4 +4276,232 @@ bool botManagerGetGoalInfo(const ServerSim *sim, BYTE playerNum,
 
     lua_pop(L, 2); /* pop result table + Brain table */
     return true;
+}
+
+/* ------------------------------------------------------------------ */
+/* Bot Host seats                                                      */
+/* ------------------------------------------------------------------ */
+
+void botManagerSetRemoteHooks(ServerSim *sim, const BotRemoteHooks *hooks) {
+    if (sim == NULL) return;
+    if (hooks != NULL) {
+        sim->botMgr.remoteHooks = *hooks;
+    } else {
+        memset(&sim->botMgr.remoteHooks, 0, sizeof(sim->botMgr.remoteHooks));
+    }
+}
+
+uint32_t botManagerGameStarts(const ServerSim *sim) {
+    return sim != NULL ? sim->botMgr.gameStarts : 0;
+}
+
+double botManagerThinkMsTotal(const ServerSim *sim) {
+    return sim != NULL ? sim->botMgr.thinkMsTotal : 0.0;
+}
+
+bool botManagerDefaultDebugMode(const ServerSim *sim) {
+    return sim != NULL && sim->botMgr.defaultDebugMode;
+}
+
+bool botManagerIsRemote(const ServerSim *sim, BYTE playerNum) {
+    if (sim == NULL || playerNum >= MAX_TANKS) return false;
+    return sim->botMgr.bots[playerNum].active &&
+           sim->botMgr.bots[playerNum].remote;
+}
+
+bool botManagerIsHeld(const ServerSim *sim, BYTE playerNum) {
+    if (sim == NULL || playerNum >= MAX_TANKS) return false;
+    return sim->botMgr.bots[playerNum].active &&
+           sim->botMgr.bots[playerNum].held;
+}
+
+bool botManagerIsHeldNoRoom(const ServerSim *sim, BYTE playerNum) {
+    if (sim == NULL || playerNum >= MAX_TANKS) return false;
+    return sim->botMgr.bots[playerNum].active &&
+           sim->botMgr.bots[playerNum].heldNoRoom;
+}
+
+const char *botManagerGetBrainPath(const ServerSim *sim, BYTE playerNum) {
+    if (sim == NULL || playerNum >= MAX_TANKS) return NULL;
+    if (!sim->botMgr.bots[playerNum].active) return NULL;
+    return sim->botMgr.bots[playerNum].brainPath;
+}
+
+aiType botManagerGetBotAi(const ServerSim *sim, BYTE playerNum) {
+    if (sim == NULL || playerNum >= MAX_TANKS) return aiNone;
+    return sim->botMgr.bots[playerNum].ai;
+}
+
+bool botManagerSetRemote(ServerSim *sim, BYTE playerNum) {
+    BotContext *bot;
+
+    if (sim == NULL || playerNum >= MAX_TANKS) return false;
+    bot = &sim->botMgr.bots[playerNum];
+    if (!bot->active || bot->parked || bot->remote) return false;
+
+    /* The brain goes; everything that makes the seat a seat stays: the
+       player, the tank, the ClientSim and its control subscription. Those
+       are what the seat comes back to when the host goes away. */
+    if (bot->brain.L != NULL || bot->brain.running) {
+        luaBrainInstanceDestroy(&bot->brain);
+    }
+    SDL_SetAtomicInt(&bot->abort_flag, 0);
+    bot->thinkDeadlineCounter = 0;
+    bot->killSite[0]          = '\0';
+    bot->wasKilled            = false;
+    bot->consecutiveCrashes   = 0;
+    bot->remote               = true;
+    bot->held                 = false;
+    bot->heldNoRoom           = false;
+    bot->remoteStatsValid     = false;
+    memset(&bot->remoteStats, 0, sizeof(bot->remoteStats));
+    {
+        BotJobCtx *j = &sim->botMgr.jobs[playerNum];
+        j->pendingCmdCount = 0;
+        j->pendingInternalMsgCount = 0;
+        if (j->poolJson != NULL) {
+            free(j->poolJson);
+            j->poolJson = NULL;
+        }
+    }
+    WB_LOG_INFO(WB_LOG_CAT_SIM, "[bothost] bot %d now runs on a Bot Host",
+                (int)playerNum);
+    return true;
+}
+
+static bool botManagerBuildHere(ServerSim *sim, BotContext *bot,
+                                BYTE playerNum, const char *from);
+
+bool botManagerClearRemote(ServerSim *sim, BYTE playerNum) {
+    BotContext *bot;
+
+    if (sim == NULL || playerNum >= MAX_TANKS) return false;
+    bot = &sim->botMgr.bots[playerNum];
+    if (!bot->active || !bot->remote) return false;
+
+    bot->remote           = false;
+    bot->remoteStatsValid = false;
+    return botManagerBuildHere(sim, bot, playerNum, "back from its Bot Host");
+}
+
+/* Builds the brain of a seat that had none here (it ran on a Bot Host, or
+ * was held for no room). False leaves the seat held until the next round
+ * start. */
+static bool botManagerBuildHere(ServerSim *sim, BotContext *bot,
+                                BYTE playerNum, const char *from) {
+    bot->heldNoRoom = false;
+    /* The ClientSim pulled no snapshots while the seat had no brain here, so
+       its world is as old as the hand-over. Bring it back the way a resumed
+       runner comes back: the map, the own tank and the prediction state. */
+    if (bot->cs != NULL && botLoadMapFromServer(bot, sim)) {
+        GameSim *bgs = clientSimGetGameSim(bot->cs);
+        if (MY_TANK(bot->cs) != NULL) {
+            tankDestroy(bgs, &MY_TANK(bot->cs));
+            MY_TANK(bot->cs) = NULL;
+        }
+        tankCreate(bgs, &MY_TANK(bot->cs));
+        clientStateCreate(&bot->cs->clientState);
+        bot->cs->errX     = 0.0f;
+        bot->cs->errY     = 0.0f;
+        bot->cs->errAngle = 0.0f;
+        botManagerSyncClientAlliances(sim);
+    }
+
+    if (bot->cs == NULL || bot->brainPath[0] == '\0' ||
+        !botManagerReloadBrain(sim, bot, bot->brainPath)) {
+        /* No brain here either. The seat keeps its tank, its name and its
+           score, and is built again at the next round start. */
+        bot->held = true;
+        WB_LOG_WARN(WB_LOG_CAT_SIM,
+                    "[bothost] bot %d %s but its brain could not be built "
+                    "here; seat held",
+                    (int)playerNum, from);
+        return false;
+    }
+    bot->held = false;
+    botHandLiveSessionDir(sim, bot, playerNum);
+    WB_LOG_INFO(WB_LOG_CAT_SIM, "[bothost] bot %d back in-process",
+                (int)playerNum);
+    return true;
+}
+
+bool botManagerHoldNoRoom(ServerSim *sim, BYTE playerNum) {
+    BotContext *bot;
+
+    if (sim == NULL || playerNum >= MAX_TANKS) return false;
+    bot = &sim->botMgr.bots[playerNum];
+    if (!bot->active || bot->parked || bot->heldNoRoom) return false;
+
+    /* The brain goes, as for a seat that moves to a Bot Host; the seat
+       stays. A seat that was on a host has no brain here already. */
+    if (bot->brain.L != NULL || bot->brain.running) {
+        luaBrainInstanceDestroy(&bot->brain);
+    }
+    SDL_SetAtomicInt(&bot->abort_flag, 0);
+    bot->thinkDeadlineCounter = 0;
+    bot->killSite[0]          = '\0';
+    bot->wasKilled            = false;
+    bot->consecutiveCrashes   = 0;
+    bot->remote               = false;
+    bot->remoteStatsValid     = false;
+    memset(&bot->remoteStats, 0, sizeof(bot->remoteStats));
+    bot->held                 = true;
+    bot->heldNoRoom           = true;
+    {
+        BotJobCtx *j = &sim->botMgr.jobs[playerNum];
+        j->pendingCmdCount = 0;
+        j->pendingInternalMsgCount = 0;
+        if (j->poolJson != NULL) {
+            free(j->poolJson);
+            j->poolJson = NULL;
+        }
+    }
+    /* The tank stops: with no input the server goes on with the last
+       buttons it had, so those go, and so does any input still queued. */
+    sim->inputQueueTail[playerNum]            = sim->inputQueueHead[playerNum];
+    sim->lastInputButtons[playerNum]          = 0;
+    sim->pendingHarvestActions[playerNum]     = 0;
+    sim->pendingHarvestBuildAction[playerNum] = 0;
+    WB_LOG_INFO(WB_LOG_CAT_SIM,
+                "[bothost] bot %d held: no place has a slot for its brain",
+                (int)playerNum);
+    return true;
+}
+
+bool botManagerResumeHeld(ServerSim *sim, BYTE playerNum) {
+    BotContext *bot;
+
+    if (sim == NULL || playerNum >= MAX_TANKS) return false;
+    bot = &sim->botMgr.bots[playerNum];
+    if (!bot->active || !bot->heldNoRoom) return false;
+    return botManagerBuildHere(sim, bot, playerNum, "resumed");
+}
+
+bool botManagerRemotePingAllowed(ServerSim *sim, BYTE playerNum) {
+    BotContext *bot;
+    uint32_t    now;
+
+    if (sim == NULL || playerNum >= MAX_TANKS) return false;
+    bot = &sim->botMgr.bots[playerNum];
+    if (!bot->active || !bot->remote) return false;
+    /* The same gap botManagerQueuePing holds an in-process bot to. */
+    now = serverSimGetTick(sim);
+    if (bot->lastPingTick != 0 &&
+        (now + 1 - bot->lastPingTick) < BOT_PING_MIN_GAP_TICKS) {
+        return false;
+    }
+    bot->lastPingTick = now + 1;
+    return true;
+}
+
+void botManagerSetRemoteStats(ServerSim *sim, BYTE playerNum,
+                              const CmdBotStats *st) {
+    BotContext *bot;
+
+    if (sim == NULL || st == NULL || playerNum >= MAX_TANKS) return;
+    bot = &sim->botMgr.bots[playerNum];
+    if (!bot->active || !bot->remote) return;
+    bot->remoteStats      = *st;
+    bot->remoteStats.hostName[sizeof(bot->remoteStats.hostName) - 1] = '\0';
+    bot->remoteStatsValid = true;
 }

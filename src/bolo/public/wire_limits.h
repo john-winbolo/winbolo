@@ -198,13 +198,34 @@ typedef enum {
                                  * every pillbox at the normal interval.
                                  * The server puts it back to its own
                                  * default on every map change. */
-    LST_PAUSES_PER_PLAYER = 19  /* 1 byte count, 0 to
+    LST_PAUSES_PER_PLAYER = 19, /* 1 byte count, 0 to
                                  * SIM_PAUSES_PER_PLAYER_MAX (pause_state.h):
                                  * how many times each human player may
                                  * pause the game in one game. Zero, the
                                  * default, means players cannot pause. A
                                  * byte above the top is refused. No lock
                                  * bit. */
+    LST_SERVER_BOT_SLOTS  = 20, /* 1 byte, 0..16: how many bots the
+                                 * server runs in its own process (its
+                                 * slots in the bot placement and its part
+                                 * of the Add Bot limit). Above 16 is
+                                 * refused, and so is any change while
+                                 * -botcapacity locks it. The one setting
+                                 * taken while a game runs too, and one
+                                 * that does not clear the ready marks:
+                                 * it is about the server, not the round.
+                                 * An older server drops it as unknown.
+                                 * CTRL_SERVER_BOT_SLOTS carries the value
+                                 * back. */
+    LST_BOT_HOST_SLOTS    = 21  /* 2 bytes: [row][value]: the slot
+                                 * override of Bot Host row `row`, 0 up
+                                 * to the slots the host reports, or 0xFF
+                                 * for none. It only lowers. Taken while a
+                                 * game runs too, and it leaves the ready
+                                 * marks alone, as LST_SERVER_BOT_SLOTS.
+                                 * Refused while -bothost-slots locks the
+                                 * row. CTRL_BOT_HOST_ROW_SLOTS carries the
+                                 * value back. */
 } LobbySettingType;
 
 #endif /* WIRE_LIMITS_H */

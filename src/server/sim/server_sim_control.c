@@ -307,6 +307,8 @@ void serverSimFillLobbySettingsEvent(ServerSim *sim, ControlEvent *evt) {
     evt->u.lobbySettings.lobbyHeatedPillCount =
         pillsCountHeated(&sim->sim, &sim->sim.pb);
     evt->u.lobbySettings.lobbyPausesPerPlayer = sim->pause.perPlayer;
+    evt->u.lobbySettings.lobbyHostBotCapacity =
+        lobbyHostBotCapacityToWire(serverSimGetGameBotLimit(sim));
     /* What the lobby's scenario is, straight off what whoever attached it
        told the sim. A lobby with none leaves the source at lobbyScenarioNone
        and the strings empty, which is what keeps those bytes off the wire. */
@@ -1017,6 +1019,11 @@ static void serverSimSyncSubscriber(
 
     memset(&evt, 0, sizeof(evt));
     serverSimFillLobbySettingsEvent(sim, &evt);
+    deliver(ctx, &evt);
+
+    /* The lobby's Server bot slots, after the settings (an older client
+     * skips it). */
+    serverSimFillServerBotSlotsEvent(sim, &evt);
     deliver(ctx, &evt);
 
     /* The lobby's script list, straight behind the settings that name its

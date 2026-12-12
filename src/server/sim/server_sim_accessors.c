@@ -34,6 +34,7 @@
 #include "wire_limits.h"   /* LobbySettingType, LOBBY_LOCK_* for serverSimGetSettingLockBit */
 #include "server_sim_internal.h"
 #include "lobby_bot_pools.h"
+#include "bot_manager.h"   /* botManagerIsBot / IsRemote / IsHeldNoRoom */
 #include "start_sides.h"            /* START_SIDE_ANY, START_SIDE_COUNT for serverSimGetLobbySide */
 #include "server_sim_lifecycle.h"   /* lobbyAutoUnreadyOnChange — the setters that clear ready state */
 
@@ -888,6 +889,10 @@ uint32_t serverSimGetSettingLockBit(uint8_t lstSettingType) {
         case LST_POSITIONAL_SOUND:  return LOBBY_LOCK_POSITIONAL_SOUND;
         case LST_PILLS_START_HEATED: return LOBBY_LOCK_PILLS_HEATED;
         case LST_PAUSES_PER_PLAYER: return 0u;  /* no lock bit */
+        /* No lock bit: -botcapacity locks it (serverBotSlotsLocked). */
+        case LST_SERVER_BOT_SLOTS:  return 0u;
+        /* No lock bit: -bothost-slots locks a row. */
+        case LST_BOT_HOST_SLOTS:    return 0u;
         default:                    return 0xFFFFFFFFu;  /* unknown setting */
     }
 }
@@ -1383,9 +1388,154 @@ BYTE serverSimGetMaxPlayers(const ServerSim *sim) {
     return (sim->maxPlayers > 0) ? sim->maxPlayers : (BYTE)MAX_TANKS;
 }
 
-BYTE serverSimGetMaxBots(const ServerSim *sim) {
+int serverSimGetHostBotCapacity(const ServerSim *sim) {
+    if (sim == NULL) return SERVER_HOST_BOT_CAPACITY_NONE;
+    if (sim->serverBotSlots >= 0) return sim->serverBotSlots;
+    return sim->hostBotCapacity;
+}
+
+int serverSimGetHostBotCapacityRecommended(const ServerSim *sim) {
+    if (sim == NULL) return SERVER_HOST_BOT_CAPACITY_NONE;
+    return sim->hostBotCapacity;
+}
+
+int serverSimGetServerBotSlots(const ServerSim *sim) {
+    return sim ? sim->serverBotSlots : -1;
+}
+
+bool serverSimIsServerBotSlotsLocked(const ServerSim *sim) {
+    return sim ? sim->serverBotSlotsLocked : false;
+}
+
+bool serverSimSetServerBotSlots(ServerSim *sim, int slots) {
+    if (sim == NULL || sim->serverBotSlotsLocked) return false;
+    if (slots < 0 || slots > MAX_TANKS) return false;
+    if (sim->serverBotSlots != slots) {
+        sim->serverBotSlots = slots;
+        serverSimPublishLobbySettings(sim);
+    }
+    return true;
+}
+
+void serverSimLockServerBotSlots(ServerSim *sim, int slots) {
+    if (sim == NULL) return;
+    if (slots < 0) slots = 0;
+    if (slots > MAX_TANKS) slots = MAX_TANKS;
+    sim->serverBotSlots = slots;
+    sim->serverBotSlotsLocked = true;
+    serverSimPublishLobbySettings(sim);
+}
+
+void serverSimSetServerBotSlotsFloor(ServerSim *sim, int floor, int bots) {
+    ControlEvent evt;
+    if (sim == NULL) return;
+    if (floor < 0) floor = 0;
+    if (floor > MAX_TANKS) floor = MAX_TANKS;
+    if (bots < 0) bots = 0;
+    if (bots > MAX_TANKS) bots = MAX_TANKS;
+    if (sim->serverBotSlotsFloor == floor && sim->serverBotSlotsBots == bots) {
+        return;
+    }
+    sim->serverBotSlotsFloor = floor;
+    sim->serverBotSlotsBots = bots;
+    /* Only this event: the other settings did not change. */
+    serverSimFillServerBotSlotsEvent(sim, &evt);
+    serverSimPublishControl(sim, &evt);
+}
+
+int serverSimGetServerBotSlotsFloor(const ServerSim *sim) {
+    return sim ? sim->serverBotSlotsFloor : 0;
+}
+
+int serverSimCountProcessBots(const ServerSim *sim) {
+    int s, n = 0;
     if (sim == NULL) return 0;
-    return sim->maxBots;
+    for (s = 0; s < MAX_TANKS; s++) {
+        if (!botManagerIsBot(sim, (BYTE)s)) continue;
+        if (botManagerIsRemote(sim, (BYTE)s)) continue;
+        if (botManagerIsHeldNoRoom(sim, (BYTE)s)) continue;
+        n++;
+    }
+    return n;
+}
+
+void serverSimFillServerBotSlotsEvent(const ServerSim *sim,
+                                      ControlEvent *evt) {
+    memset(evt, 0, sizeof(*evt));
+    evt->type = CTRL_SERVER_BOT_SLOTS;
+    if (sim == NULL) {
+        evt->u.serverBotSlots.value = LOBBY_HOST_BOT_CAPACITY_WIRE_NONE;
+        evt->u.serverBotSlots.recommended = LOBBY_HOST_BOT_CAPACITY_WIRE_NONE;
+        return;
+    }
+    evt->u.serverBotSlots.value =
+        lobbyHostBotCapacityToWire(serverSimGetHostBotCapacity(sim));
+    evt->u.serverBotSlots.recommended =
+        lobbyHostBotCapacityToWire(sim->hostBotCapacity);
+    evt->u.serverBotSlots.locked = sim->serverBotSlotsLocked ? 1 : 0;
+    evt->u.serverBotSlots.floor = (uint8_t)sim->serverBotSlotsFloor;
+    evt->u.serverBotSlots.bots = (uint8_t)sim->serverBotSlotsBots;
+    evt->u.serverBotSlots.less =
+        sim->hostBotCapacityLess > 0 && sim->hostBotCapacity >= 0
+            ? (uint8_t)sim->hostBotCapacityLess : 0u;
+}
+
+void serverSimSetHostBotCapacityLess(ServerSim *sim, int less) {
+    ControlEvent evt;
+    if (sim == NULL) return;
+    if (less <= 0) less = -1;
+    if (less > MAX_TANKS) less = MAX_TANKS;
+    if (sim->hostBotCapacityLess == less) return;
+    sim->hostBotCapacityLess = less;
+    serverSimFillServerBotSlotsEvent(sim, &evt);
+    serverSimPublishControl(sim, &evt);
+}
+
+int serverSimGetHostBotCapacityLess(const ServerSim *sim) {
+    return sim ? sim->hostBotCapacityLess : -1;
+}
+
+void serverSimSetHostBotCapacity(ServerSim *sim, int capacity) {
+    if (sim == NULL) return;
+    /* Anything else below 0 is no cap; above 16 is 16, the most seats. */
+    if (capacity < 0 && capacity != SERVER_HOST_BOT_CAPACITY_MEASURING) {
+        capacity = SERVER_HOST_BOT_CAPACITY_NONE;
+    } else if (capacity > MAX_TANKS) {
+        capacity = MAX_TANKS;
+    }
+    if (sim->hostBotCapacity == capacity) return;
+    sim->hostBotCapacity = capacity;
+    serverSimPublishLobbySettings(sim);
+}
+
+int serverSimGetGameBotLimit(const ServerSim *sim) {
+    if (sim == NULL) return SERVER_HOST_BOT_CAPACITY_NONE;
+    if (sim->gameBotLimitSet) return sim->gameBotLimit;
+    return serverSimGetHostBotCapacity(sim);
+}
+
+void serverSimSetGameBotLimit(ServerSim *sim, int limit, bool set) {
+    int before;
+    if (sim == NULL) return;
+    if (limit < 0 && limit != SERVER_HOST_BOT_CAPACITY_MEASURING) {
+        limit = SERVER_HOST_BOT_CAPACITY_NONE;
+    } else if (limit > MAX_TANKS) {
+        limit = MAX_TANKS;
+    }
+    before = serverSimGetGameBotLimit(sim);
+    sim->gameBotLimitSet = set;
+    sim->gameBotLimit = set ? limit : SERVER_HOST_BOT_CAPACITY_NONE;
+    if (serverSimGetGameBotLimit(sim) != before) {
+        serverSimPublishLobbySettings(sim);
+    }
+}
+
+bool serverSimHostBotCapacityAllowsAdd(int capacity, int lobbyBots) {
+    /* The capacity is a warning only (the lobby's Server bot slots box):
+     * an add past it goes on. Only the CPU test's wait holds an add; the
+     * lobby's Server bot slots end that wait. */
+    (void)lobbyBots;
+    return capacity != SERVER_HOST_BOT_CAPACITY_MEASURING;
 }
 
 BYTE serverSimGetMaxSpectators(const ServerSim *sim) {

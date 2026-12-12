@@ -92,7 +92,11 @@ typedef enum {
     /* PACKET_PLAYER_PAUSE. A human player asking to pause the whole game,
      * or to resume it, under the Pauses per player rules
      * (serverSimPlayerPause). */
-    CMD_PLAYER_PAUSE
+    CMD_PLAYER_PAUSE,
+    /* Bot Host bot connections only; the server refuses both from any other
+     * connection. */
+    CMD_BOT_TEAM_MSG,
+    CMD_BOT_STATS
 } ClientCommandType;
 
 /* Reject codes returned by serverSimApplyCommand. The dispatcher
@@ -120,8 +124,8 @@ typedef enum {
     CMD_REJECT_NAME_MIXED_SCRIPTS,
     CMD_REJECT_NAME_INVALID,
     CMD_REJECT_NAME_TAKEN,
-    /* Lobby add-bot refused because the server's -maxbots cap is
-     * already reached. Surfaced to the host via the reject toast as a
+    /* Lobby add-bot refused because the game bot limit is already
+     * reached, or the CPU speed test is still running. Surfaced to the host via the reject toast as a
      * dedicated "bot limit reached" line rather than the generic
      * CMD_REJECT_INVALID. */
     CMD_REJECT_BOT_LIMIT,
@@ -130,7 +134,21 @@ typedef enum {
      * toast says the scenario decides it rather than the generic
      * "invalid", which tells a host nothing about a setting that was
      * theirs a map ago. Appended: the values ride the wire. */
-    CMD_REJECT_SCENARIO
+    CMD_REJECT_SCENARIO,
+    /* A lobby Add Bot, or a lobby team move, onto a team the map's
+     * scenario does not allow: a new team while the scenario's policy says
+     * no extra teams. A refused Add Bot is refused whole, so no bot is made
+     * and no seat is taken; a refused move leaves the seat where it was.
+     * Appended like
+     * the one above. A client older than this value has no line for it
+     * and its toast shows the generic "rejected" line. */
+    CMD_REJECT_SCENARIO_TEAM,
+    /* A lower Server bot slots, or a lower slot override of a Bot Host
+     * row, below its slot floor: the place runs more bots than the new
+     * value and the other places have no room for the extra ones
+     * (botHostSlotFloorRefuses). Appended like the two above; an older
+     * client shows the generic "rejected" line. */
+    CMD_REJECT_SLOT_FLOOR
 } CmdResult;
 
 /* CMD_TEAM_SET — set the team number for a lobby slot. Sender must
@@ -534,6 +552,31 @@ typedef struct {
     uint16_t worldY;
 } CmdPing;
 
+/* CMD_BOT_TEAM_MSG — a bot team message from a brain running on a Bot Host.
+ * The server takes it only from a Bot Host bot connection and fans it out to
+ * the sending bot's allied bots, wherever their brains run. Humans never
+ * receive it. text is never empty. */
+#define CMD_BOT_TEAM_MSG_LEN   (PACKET_MAX_CHAT_MESSAGE + 2)
+typedef struct {
+    char text[CMD_BOT_TEAM_MSG_LEN];
+} CmdBotTeamMsg;
+
+/* CMD_BOT_STATS — a Bot Host bot's think statistics, sent about once a second
+ * from its bot connection. Times are in tenths of a millisecond. The server
+ * shows them in the operator's info and status output. */
+#define CMD_BOT_STATS_HOST_LEN 32
+typedef struct {
+    uint16_t lastThinkTenths;
+    uint16_t avgThinkTenths;
+    uint16_t maxThinkTenths;
+    uint16_t targetTenths;
+    uint32_t thinkCount;
+    uint32_t overrunCount;
+    uint32_t killCount;     /* thinks cut short by the time budget */
+    uint8_t  tier;          /* the brain's tier this tick, 0 for unknown */
+    char     hostName[CMD_BOT_STATS_HOST_LEN];
+} CmdBotStats;
+
 /* ClientCommand — variant tag + payload that travels client→server.
  *
  * cmdSeq: per-command sequence number assigned by the client; used
@@ -585,6 +628,8 @@ typedef struct ClientCommand {
         CmdSetScriptSetting    setScriptSetting;
         CmdPauseSet            pauseSet;
         CmdPlayerPause         playerPause;
+        CmdBotTeamMsg          botTeamMsg;
+        CmdBotStats            botStats;
     } u;
 } ClientCommand;
 

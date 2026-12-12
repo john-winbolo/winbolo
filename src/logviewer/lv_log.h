@@ -132,9 +132,13 @@ log_VoiceEveryone,   // whether a scenario sent the round's voice to every playe
 log_MapName,         // the name of the map the round is played on, as a pascal string. Written when the round starts; the header's name is the map loaded when the log opened, which a lobby can change (layout in docs/replay-format.md)
 log_PlayerLag,       // one player's network lag: opt1=player, short1=round-trip time in ms, opt2=the rewind computed from that player's last input, which a shell fired then would use, in 20 ms entries. Written about once a second, when a value changes by a clear amount, at the round's first entry and at each snapshot (layout in docs/replay-format.md)
 log_OverrunStats,    // the server's timing and each bot's overruns, the numbers the console's overrun lines print: a payload of short1 bytes (overrun_record.h). Written every 30 seconds of the round, and when the round's log closes (layout in docs/replay-format.md)
-/* Code 73 is reserved for log_BotHostData. log_BuilderCheck has the fixed
-   code 74, whether or not a build has a record with code 73. */
+log_BotHostData,     // what the server's bot placement measured and chose for each host: a payload of short1 bytes (bothost_record.h). Written only when the server runs with -record-bothost-data (layout in docs/replay-format.md)
+/* Code 73 is log_BotHostData, which another branch adds after
+   log_OverrunStats: log_BuilderCheck keeps 74 so the two never meet. */
 log_BuilderCheck = 74, // what the server tested when a shell's blast came near a builder who was out, and what it found: a payload of short1 bytes (builder_check_record.h). Written to the .wbv only, never to the spectator stream (layout in docs/replay-format.md)
+/* Codes 73 and 74 are log_BotHostData and log_BuilderCheck, which other
+   branches add after log_OverrunStats: log_SlowTick keeps 75 so they never
+   meet. */
 log_SlowTick = 75,   // one server frame that took more than 20 ms, or started late, and the time of each of its parts: a payload of short1 bytes (slow_tick_record.h). Written after each such frame, in the next entry, to the .wbv only, never to the spectator stream (layout in docs/replay-format.md)
 log_Pause = 76,      // a pause of the bots or of the whole game began, or a single player game was stopped: a payload of short1 bytes, target, who and reason (pause_record.h). Written to the .wbv and the spectator stream (layout in docs/replay-format.md)
 log_Resume = 77      // that pause ended: a payload of short1 bytes, target, who, reason and the wall time it lasted in ms (pause_record.h). Written to the .wbv and the spectator stream (layout in docs/replay-format.md)

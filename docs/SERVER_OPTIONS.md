@@ -24,6 +24,7 @@ must be quoted.
 - [Script uploads](#script-uploads)
 - [Network and ports](#network-and-ports)
 - [Bots and brains](#bots-and-brains)
+- [Bot Hosts](#bot-hosts)
 - [Bot names](#bot-names)
 - [Teams](#teams)
 - [Brain debugging and profiling](#brain-debugging-and-profiling)
@@ -255,8 +256,11 @@ players add bots when `-ai` is not `no`. `-bots` does not change `-ai`.
 
 | Option | Value | Default | What it does |
 |---|---|---|---|
-| `-bots <N>` | `0` to `16` | `0` | Number of bots the server adds when it starts. They run the `-brain` brain, or the default brain (see below). A number above 16 means 16; with `-maxbots` the number is cut to that limit, with a warning. On a ranked server (`-ranked`) the server prints `Warning: -bots <N> ignored: a ranked game has no bots` and adds none. |
-| `-maxbots <N>` | `0` to `16` | `0` (no limit) | Most bots in the lobby. Limits players' Add Bot requests and `-bots`. A negative number or one above 16 means no limit. |
+| `-bots <N>` | `0` to `16` | `0` | Number of bots the server adds when it starts. They run the `-brain` brain, or the default brain (see below). A number above 16 means 16. `-botcapacity` and `-maxbots` do not limit it. A bot with no team from `-allybots` or `-teams` gets its team from the lobby's join rule when it is created, the same as a bot added in the lobby. On a ranked server (`-ranked`) the server prints `Warning: -bots <N> ignored: a ranked game has no bots` and adds none. |
+| `-botcapacity <N>` | `0` to `16` | from the CPU test | The most bots the server runs in its own process (its bot slots); `0` means none. Skips the CPU speed test. Without it the server runs the 2 s test the first time its lobby opens (once for each version; the result is stored, and `WINBOLO_CPU_SPEED_FILE` names the file) and asks the bot brain. Players see a warning when Add Bot goes past it, but it does not stop them; `-bots` and scenario bots are not capped. It locks the lobby's Server bot slots at N. With Bot Hosts, bots past the server's slots go to a host with room (see [Bot Hosts](#bot-hosts)). |
+| `-maxbots <N>` | `0` to `16` | none | Another name for `-botcapacity <N>`: the same setting and the same range. It is not a limit on the bots in the game. When both are given, `-botcapacity` wins, and a note says so. |
+| `-botcapacity-max <N>` | `0` to `16` | `-botcapacity` when given, else logical CPUs - 1 | With dynamic slots (`-bothost-dynamic-slots 1`), the server's ceiling for its own bots. |
+| `-cputest` | none | off | Runs the 2 s CPU speed test (a fixed workload on one thread, then on every logical core), prints one line to read and one line of JSON, and exits without starting a server. Exits 0 when every check value matched, 1 when not. |
 | `-brain <path>` | path to a brain's `init.lua` | see below | The brain every bot runs. |
 | `-mode <key>` | a mode key from the brain's `modes.txt` | see below | Mode for the `-bots` bots. Passed to the brain as a `mode=<key>` token. A key the brain does not declare, or no value, prints a warning and uses the default. |
 | `-difficulty <key>` | a level key of the mode, or `easy`, `medium`, `hard` | the mode's own default | Difficulty for the `-bots` bots. Passed to the brain as a `difficulty=<key>` token. A word that is not a level of the mode prints a warning and uses the default. |
@@ -283,6 +287,57 @@ so a scenario that names its own game type decides it.
 under [Teams](#teams) and the options under
 [Brain debugging and profiling](#brain-debugging-and-profiling) only take
 effect when the server has a brain, given with `-brain` or found as above.
+
+## Bot Hosts
+
+A Bot Host runs some of the server's bots on another computer: a
+`WinBoloBotHost` program, or the Bot Host built into each player's client.
+The server places each bot on itself or on a host with room, and moves bots
+when a place is slow. A player's client offers the bots its computer can
+run, and gives them back when the player leaves; a player turns it off with
+Max slots 0.
+
+| Option | Value | Default | What it does |
+|---|---|---|---|
+| `-bothostkey <key>` | up to 64 characters | none | Lets `WinBoloBotHost` programs that give this key run this server's bots. |
+| `-bothosts <ip[:port],...>` | a list, `@file` or a file name | none | The `WinBoloBotHost` programs this server may use. A file has one entry per line, with `#` comments. The port is the host's `--listen` port. The server asks them for free slots at start, after each game and when a player joins an empty lobby. With `-bothostkey` too, a listed host must also give the key; without it the list alone is the proof. IPv4 only. |
+| `-noplayerbothosts` | none | off | Does not let players' clients run this server's bots. |
+| `-bothost-slots <name>=<n>` | `0` to `16` | none | Gives Bot Host `<name>` (its listed name, or the player's name for a player's own host) at most n bots. It can only lower the slots the host offers, and it locks that host's lobby slot box. Give each host once; several flags are allowed. The game bot limit (lobby Add Bot) is the server's bot slots plus each Bot Host's; a host on the same computer as the server or as another counted host counts 0. |
+| `-bothost-code <official\|custom>` | `official`, `custom` | `official` | `official`: no brain file goes to a Bot Host, and a bot runs on a host only when the host's own install holds its brain, file for file. `custom`: hosts download this server's brain files (a player's built-in host built to run only official brains still takes none). |
+| `-bothost-enforce-server-limit <0\|1>` | `0`, `1` | `1` | `1`: no bot is placed on the server past its own slots, and a bot past them moves to a good Bot Host with a slot. With no such host every bot runs on the server, and the players are told once that the bots may play worse. The one exception: while a game with no scenario runs, a bot that comes back from a Bot Host (for example when the player whose computer ran it leaves) past the server's limit (its bot slots, or the `-bots` count when that is more) is frozen, and leaves the game after 60 s frozen. The bot frozen longest runs again first when the server or a Bot Host has a slot. `0`: the placement puts bots on the server past its slots. |
+| `-bothost-stale-keys-ms <ms>` | number | `500` | A Bot Host bot that gets no input for this long lets go of its keys (its tank stops turning and driving) until input comes again. `0` turns it off. |
+| `-bothost-nomove` | none | off | No bot moves between the server and the Bot Hosts while a game runs: each bot is placed once and stays there. A fall-back to the server still happens. For brain-debug games. |
+| `-bothost-spread-even` | none | off | The old even spread: bots also move between hosts that run them well, to even out their counts and lag. Without it a bot stays where it runs well, and only the rest go to Bot Hosts. |
+| `-bothost-small-slots <n>` | number | `2` | A Bot Host with n slots or fewer fills a little later. |
+| `-bothost-small-bias <f>` | `0` to `1` | `0.25` | How many slots fewer such a host counts. |
+| `-bothost-lag-ref-ms <ms>` | number | `100` | Lag counted in bot placement: a host scores 1 + lag / ms times more. `0`: lag is not counted. |
+| `-bothost-lag-max-ms <ms>` | number | `300` | A host with more lag gets no new bots while one with less has room. `0`: no ceiling. |
+| `-bothost-overrun-pct <f>` | percent | `0.5` | The target rate: a host whose bots overrun more than f% of their thinks in the window gives one bot to a better host, and its limit drops to its bots - 1 for the game. `0` turns the check off. |
+| `-bothost-overrun-emergency-pct <f>` | percent | `5` | At f% or more, a bot may move to any host below the target rate or at half the source rate, with no stay time. `0`: no emergency rule. |
+| `-bothost-overrun-gain <f>` | number | `0.5` | A bot with m moves needs a target at most f^(m+1) times the source rate. |
+| `-bothost-overrun-stay-secs <s>` | seconds | `30` | After its first move a bot stays s seconds before the next. |
+| `-bothost-overrun-stay-factor <f>` | number | `2` | Each further move multiplies that stay time by f. |
+| `-bothost-overrun-window-secs <s>` | seconds | `30` | The rate is the overruns over the thinks of the last s seconds. |
+| `-bothost-overrun-step-secs <s>` | seconds | `30` | At most one move or raise per host in this time. A host over the target rate waits s / (rate / target) between moves. |
+| `-bothost-overrun-step-min-secs <s>` | seconds | `5` | The shortest wait between two moves off one host. A value at or above the step time gives the fixed step time. |
+| `-bothost-free-batch <0\|1>` | `0`, `1` | `1` | `1`: a host whose free CPU is short by n bots gives up to n bots in one step. `0`: one bot a step. |
+| `-bothost-free-sample-secs <s>` | seconds | `5` | How often the free CPU of each host computer is read. |
+| `-bothost-free-history-secs <s>` | seconds | `300` | How much free CPU history is kept for a raise. |
+| `-bothost-dynamic-slots <0\|1>` | `0`, `1` | `1` | `1`: each place (the server, each Bot Host) has a live bot limit between its start and its ceiling. It goes up while the place has free CPU, low lag and no overruns, and down by the overrun rules. `0`: fixed slots. Off in a determinism run (`-seed` with `-brain-lua-seed` and `-brain-no-budget-kill`). |
+| `-bothost-dynamic-above-limit <0\|1>` | `0`, `1` | `0` | `0`: a live limit stops at the chosen limit (the lobby's Server bot slots or Max slots, or the brain's answer); only bots with no room under any limit go past one, to the place with the most CPU room. `1`: a limit may go up to the old ceiling (`-botcapacity-max`, a Bot Host program's `--slots-max`). |
+| `-bothost-client-start <N>` | `0` to `16` | `2` | The bots a player's computer starts a game with. `0`: its Max slots. |
+| `-bothost-raise-reserve-pct <p>` | percent | `25` | The server and each Bot Host program try to keep p% CPU free: no raise and no new bot that would take the free CPU under it; under it, one bot each step time goes to a place with room. A Bot Host's `--cpu-reserve` is used for that host. With no room the bots stay and may push the CPU past it. |
+| `-bothost-client-reserve-pct <p>` | percent | `25` | The same for a player's computer. |
+| `-bothost-reserve-recent-secs <s>` | seconds | `10` | A place is under its reserve only when the free CPU average of its full window and of its last s seconds are both under it, so a short dip that has ended moves no bot. `0`: only the full window. |
+| `-bothost-raise-lag-max-ms <ms>` | number | `200` | No raise for a host with more lag. `0`: no lag check. |
+| `-bothost-raise-step <N>` | number | `2` | The most bots one raise adds. |
+| `-bothost-raise-after-cut-secs <s>` | seconds | `120` | No raise within s seconds of a step down. |
+| `-bothost-carry-limit <0\|1>` | `0`, `1` | `1` | `1`: a place's limit carries into the next game. `0`: each game starts at the start. |
+| `-bothost-keel` | none | off | The KEEL values of all the dynamic slot options above (fixed slots, no reserve). An option given as well still counts. |
+| `-record-bothost-data` | none | off | Writes the bot placement probes, free CPU readings and decisions into the round log (`.wbv`). |
+
+Every Bot Host must be built from the same version as the server: the Bot
+Host packets and control messages change between versions.
 
 ## Bot names
 

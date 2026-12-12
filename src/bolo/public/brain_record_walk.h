@@ -105,6 +105,11 @@ BrainRecWalkStatus brainRecWalkFrame(BrainRecReader *r, BrainRecFrameInfo *out);
 bool brainRecWalkFileTicks(const char *btrPath, uint32_t *firstTick,
                            uint32_t *lastTick, uint64_t *frames,
                            bool (*cancelled)(void *ctx), void *cancelCtx);
+/* Point r at an open .btr container reader (brain_record_io.h), so a
+ * caller walks a zstd or a gzip file the same way. r->version is left 0
+ * for brainRecWalkPreamble to fill. */
+struct BrainRecIn;
+void brainRecWalkReaderFromIn(BrainRecReader *r, struct BrainRecIn *in);
 
 #ifdef __cplusplus
 }
