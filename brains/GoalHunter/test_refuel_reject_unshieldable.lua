@@ -470,6 +470,22 @@ do
     { trees = 4, man_status = C.LGM_INTANK }, 140, 121, true)
   check("15: river wall, 4 trees: shield", ok == true, tostring(why) .. " " .. tostring(det))
   B.base_shield_pick, B.bss_forests = old_pick, old_forests
+  -- a river square the man cannot walk to (walk sim -1) takes no road:
+  -- the planner and the spot share base_shield_v2.river_reach_ok
+  check("15: no walk sim: river reachable", BSV2.river_reach_ok(140, 121, 141, 122) == true)
+  -- E and S of the pad deep sea: SE (river) is the only spot
+  WALLS[121 * 256 + 141] = C.T_DEEPSEA
+  WALLS[122 * 256 + 140] = C.T_DEEPSEA
+  local reach = -1
+  _G.cpf_lgm_travel_ticks_map = function() return reach end
+  check("15: walk sim -1: river not reachable", BSV2.river_reach_ok(140, 121, 141, 122) == false)
+  check("15: the spot skips an unreachable river square",
+        G.refuel_shield_spot(w, 145, 126, 140, 121) == nil, tostring(G.refuel_shield_spot(w, 145, 126, 140, 121)))
+  reach = 40
+  local k, sx, sy = G.refuel_shield_spot(w, 145, 126, 140, 121)
+  check("15: walk sim 40: the spot takes the river square", k == "river" and sx == 141 and sy == 122,
+        tostring(k) .. " " .. tostring(sx) .. "," .. tostring(sy))
+  _G.cpf_lgm_travel_ticks_map = nil
   WALLS = {}
 end
 
