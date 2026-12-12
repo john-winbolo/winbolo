@@ -1099,6 +1099,7 @@ bool gameFrontWasmStart(const char *cmdLine, keyItems *keys,
         cfg.password          = password;
         cfg.lobbyEnabled      = true;
         cfg.emptyResetEnabled = true;
+        cfg.randomStartSides  = true;
         cfg.hasPassword       = (password[0] != '\0');
       }
       /* A game that skips the lobby starts its round inside the startup, so
