@@ -243,6 +243,26 @@ typedef struct {
 	int32_t shell_start_add;
 	int32_t tank_hit_radius;
 	float   pill_fire_length;
+	/* A shell hit's push and the building nudge (tank.c tankShellKnockback,
+	   tankMoveUnified, tankNudgeBuildings). */
+	int32_t tank_slide_step;
+	int32_t tank_bump_decay_shift;
+	int32_t tank_slide_mac;
+	int32_t tank_slide_armour_bonus;
+	int32_t tank_nudge_iterations;
+	int32_t tank_nudge_threshold;
+	int32_t tank_nudge_amount;
+	int32_t tank_collision_mac;
+	float   tank_wall_glide;
+	/* How a pill leads a moving tank (pillbox.c pillsTargetTank). */
+	int32_t pill_aim_iterations;
+	int32_t pill_massage_range;
+	float   pill_massage_cosine;
+	int32_t pill_aim_mac;
+	/* The builder's walk home (lgm.c lgmReturn, bolo_map.c mapGetManSpeed). */
+	int32_t lgm_return_tolerance;
+	int32_t lgm_boat_return_offset;
+	int32_t man_dead_pill_terrain_speed;
 } BrainRules;
 
 /* This tank's own modifiers, each a percent of the classic figure. The

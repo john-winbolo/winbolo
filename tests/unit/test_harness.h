@@ -2145,6 +2145,16 @@ int run_wsim_hold_push_brake(void);
 int run_wsim_hold_push_building(void);
 int run_wsim_hold_push_two_hits(void);
 
+/* The brain's one-pass dodge run against the engine (test_wsim_dodge.c). */
+int run_wsim_dodge_still(void);
+int run_wsim_dodge_moving(void);
+int run_wsim_dodge_two_hits(void);
+int run_wsim_dodge_pill(void);
+int run_wsim_dodge_pill_moving(void);
+int run_wsim_dodge_blast(void);
+int run_wsim_dodge_blast_back(void);
+int run_wsim_dodge_expiry(void);
+
 /* The destroyed state on the wire (test_tank_status_wire.c): tankStatus
  * carries TANK_STATUS_DEAD (in the respawn wait) and TANK_STATUS_DESTROYED
  * (destroyed, not yet respawned) to every recipient, and armour is a plain

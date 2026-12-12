@@ -28,6 +28,12 @@
 #include "brain_worldsim.h"
 #include "sim_rules.h"
 #include "util.h"
+#include "tank.h"
+#include "pillbox.h"
+#include "shells.h"
+#include "lgm.h"
+#include "bolo_map.h"
+#include "hit_rules.h"
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
@@ -289,6 +295,7 @@ BrainWorldSim *brainWorldSimCreate(void) {
   sim->pill_cooldown_ticks   = classic.pill_cooldown_ticks;
   sim->tank_slide_step       = classic.tank_slide_step;
   sim->tank_bump_decay_shift = classic.tank_bump_decay_shift;
+  sim->shell_speed           = (int) classic.shell_speed;
   sim->drive_while_sliding   = 0;
   sim->pill_cooldown_step    = 0;
   sim->hold_hit_radius       = (int) classic.tank_hit_radius;
@@ -318,6 +325,7 @@ BrainWorldSim *brainWorldSimCreate(void) {
 }
 
 void brainWorldSimDestroy(BrainWorldSim *sim) {
+  if (sim) free(sim->dodge);
   free(sim);
 }
 
@@ -396,6 +404,10 @@ void brainWorldSimSetRules(BrainWorldSim *sim, int shell_damage, int pill_range,
     sim->tank_shoot_interval = shoot_interval;
   }
   if (forest_range > 0)          sim->forest_range = forest_range;
+}
+
+void brainWorldSimSetShellSpeed(BrainWorldSim *sim, int shell_speed) {
+  if (sim && shell_speed > 0) sim->shell_speed = shell_speed;
 }
 
 int brainWorldSimHitDamage(const BrainWorldSim *sim, int dsq) {
@@ -1357,9 +1369,9 @@ WSimResult brainWorldSimRun(BrainWorldSim *sim, int max_ticks) {
                 t->slide_vy = keep_vy;
               } else if (sim->real_turn && t->is_ours) {
                 /* Queue the push for the tick the shell lands: the flight
-                 * at WSIM_SHELL_WU_PER_TICK. A full queue drops it. */
+                 * at the shell_speed rule. A full queue drops it. */
                 if (push_n < 8) {
-                  float fl = sqrtf((float)dsq) / (float)WSIM_SHELL_WU_PER_TICK;
+                  float fl = sqrtf((float)dsq) / (float)sim->shell_speed;
                   push_q[push_n].tick = tick + (int)ceilf(fl);
                   push_q[push_n].bx = t->bump_x;
                   push_q[push_n].by = t->bump_y;
@@ -1500,4 +1512,879 @@ done:
   }
 
   return result;
+}
+
+/* ================================================================== */
+/* Builder-out dodge: one pass, tick by tick (brainWorldSimDodge)      */
+/* ================================================================== */
+/* Each tick runs the engine's game-tick order (server_sim_tick.c:
+ * tankUpdate, then lgmUpdate, pillsUpdate, shellsUpdate) on what the
+ * brain sees:
+ *   1. our tank: tank.c tankTurn / tankAccel / tankMoveUnified Steps 2-4
+ *      (the push and the wall glide through tankBumpStep, tankBumpDecay,
+ *      tankStepSlide and tankNudgeAndGlide, the engine's own helpers);
+ *   2. our builder: his walk out and his stand as the brain planned them,
+ *      then lgm.c lgmReturn's walk home (lgmReturnStepCore);
+ *   3. the pills: pillbox.c pillsUpdate's reload and first-sight timing,
+ *      as seen, and its aim (pillsAimCore), firing a shell;
+ *   4. the shells: shells.c shellsUpdate (shellAdvance1Tick, then
+ *      shellsCalcCollision's pill / tank / base / terrain order); a hit on
+ *      our tank damages it and pushes it (tankKnockbackPush); every
+ *      explosion asks lgm.c lgmBlastCatches (hitRulesBuilderCaught)
+ *      whether it catches our builder, and the first that does ends the
+ *      run.
+ * Every number comes from the rules the run is given. */
+
+#define WSIM_DODGE_MAX_TICKS 256
+
+typedef struct {
+  int32_t x, y;
+  int32_t xacc, yacc, xstep, ystep;
+  float   angle;
+  int     len;         /* moves left; -1 = not known */
+  uint8_t owner, pill, onboat, base_class, src;
+  int32_t id;
+  int     fire_tick;
+} WSimDShell;
+
+struct WSimDodgeRun {
+  WSimDShell sh[WSIM_DODGE_LIVE_MAX];
+  int n;
+  /* Our tank after tick t's tankUpdate ([0] = now). */
+  int32_t tx[WSIM_DODGE_MAX_TICKS + 1], ty[WSIM_DODGE_MAX_TICKS + 1];
+  float   tang[WSIM_DODGE_MAX_TICKS + 1], tspd[WSIM_DODGE_MAX_TICKS + 1];
+  uint8_t tobs[WSIM_DODGE_MAX_TICKS + 1];
+  /* Our builder after tick t's lgmUpdate, and whether he is out. */
+  int32_t mx[WSIM_DODGE_MAX_TICKS + 1], my[WSIM_DODGE_MAX_TICKS + 1];
+  uint8_t mout[WSIM_DODGE_MAX_TICKS + 1];
+  uint8_t keep_shell[WSIM_DODGE_MAX_SHELLS];
+  uint8_t keep_pill[WSIM_DODGE_MAX_PILLS];
+  int kept, dropped;
+};
+
+typedef struct {
+  const BrainWorldSim *sim;
+  const WSimDodgeIn *in;
+  int onboat;          /* our tank is on a boat */
+} WSimDCtx;
+
+static int wsim_dodge_pill_at(const WSimDodgeIn *in, int mx, int my) {
+  int i;
+  for (i = 0; i < in->n_pills; i++) {
+    if (in->pills[i].mx == mx && in->pills[i].my == my) return i;
+  }
+  return -1;
+}
+
+static int wsim_dodge_base_at(const WSimDodgeIn *in, int mx, int my) {
+  int i;
+  for (i = 0; i < in->n_bases; i++) {
+    if (in->bases[i].mx == mx && in->bases[i].my == my) return i;
+  }
+  return -1;
+}
+
+/* The brain's terrain nibble (BrainInfo map: 0 building .. 12 pillbox). */
+static int wsim_dodge_nibble(const BrainWorldSim *sim, int mx, int my) {
+  if (mx < 0 || my < 0 || mx > 255 || my > 255 || !sim->map) return 10;
+  return sim->map[(my << 8) | mx] & 0x0F;
+}
+
+/* bolo_map.c mapGetSpeed on what the brain sees. Under a dead pill the
+ * brain sees only the pill, so the square plays as road. */
+static int wsim_dodge_raw_cap(const WSimDCtx *c, int mx, int my) {
+  const BrainRules *r = c->in->rules;
+  int p = wsim_dodge_pill_at(c->in, mx, my);
+  int b;
+  if (p >= 0) {
+    if (c->in->pills[p].alive) return MAP_SPEED_TPILLBOX;
+    return c->onboat ? (BYTE) r->speed_boat : (BYTE) r->speed_road;
+  }
+  b = wsim_dodge_base_at(c->in, mx, my);
+  if (b >= 0) return c->in->bases[b].tank_ok ? (BYTE) r->speed_refuel_base : 0;
+  if (c->onboat) return (BYTE) r->speed_boat;
+  switch (wsim_dodge_nibble(c->sim, mx, my)) {
+  case 0:  return MAP_SPEED_TBUILDING;
+  case 1:  return (BYTE) r->speed_river;
+  case 2:  return (BYTE) r->speed_swamp;
+  case 3:  return (BYTE) r->speed_crater;
+  case 4:  return (BYTE) r->speed_road;
+  case 5:  return (BYTE) r->speed_forest;
+  case 6:  return (BYTE) r->speed_rubble;
+  case 7:  return (BYTE) r->speed_grass;
+  case 8:  return MAP_SPEED_THALFBUILDING;
+  case 9:  return (BYTE) r->speed_boat;
+  case 11: return 0;
+  case 12: return MAP_SPEED_TPILLBOX;
+  default: return (BYTE) r->speed_deep_sea;
+  }
+}
+
+/* tank.c tankAccel's cap: the terrain cap with our speed modifier. */
+static int wsim_dodge_cap(const WSimDCtx *c, int mx, int my) {
+  int raw = wsim_dodge_raw_cap(c, mx, my);
+  int d = (raw * tankModPct((unsigned) c->in->mod_speed)) / 100;
+  if (raw > 0 && d < 1) d = 1;
+  if (d > TANK_MOD_SPEED_CAP_MAX) d = TANK_MOD_SPEED_CAP_MAX;
+  return d;
+}
+
+/* bolo_map.c mapGetTurnRate on what the brain sees. */
+static TURNTYPE wsim_dodge_turn_rate(const WSimDCtx *c, int mx, int my) {
+  const BrainRules *r = c->in->rules;
+  int p = wsim_dodge_pill_at(c->in, mx, my);
+  int b;
+  if (p >= 0) {
+    if (c->in->pills[p].alive) return MAP_TURN_TPILLBOX;
+    return (TURNTYPE) r->turn_road;
+  }
+  b = wsim_dodge_base_at(c->in, mx, my);
+  if (b >= 0) return c->in->bases[b].tank_ok ? (TURNTYPE) r->turn_refuel_base : 0;
+  switch (wsim_dodge_nibble(c->sim, mx, my)) {
+  case 0:  return MAP_TURN_TBUILDING;
+  case 1:  return c->onboat ? (TURNTYPE) r->turn_boat : (TURNTYPE) r->turn_river;
+  case 2:  return (TURNTYPE) r->turn_swamp;
+  case 3:  return (TURNTYPE) r->turn_crater;
+  case 4:  return (TURNTYPE) r->turn_road;
+  case 5:  return (TURNTYPE) r->turn_forest;
+  case 6:  return (TURNTYPE) r->turn_rubble;
+  case 7:  return (TURNTYPE) r->turn_grass;
+  case 8:  return MAP_TURN_THALFBUILDING;
+  case 9:  return (TURNTYPE) r->turn_boat;
+  case 11: return 0;
+  case 12: return MAP_TURN_TPILLBOX;
+  default: return c->onboat ? (TURNTYPE) r->turn_boat : (TURNTYPE) r->turn_deep_sea;
+  }
+}
+
+/* bolo_map.c mapGetManSpeed on what the brain sees (LgmManSpeedFn). */
+static int wsim_dodge_man_speed(void *ctx, BYTE mx, BYTE my) {
+  const WSimDCtx *c = (const WSimDCtx *) ctx;
+  const BrainRules *r = c->in->rules;
+  int p = wsim_dodge_pill_at(c->in, mx, my);
+  int b;
+  if (p >= 0) {
+    if (c->in->pills[p].alive) return MAP_MANSPEED_TPILLBOX;
+    /* man_dead_pill_terrain_speed 0: road; else the terrain under it,
+     * which the brain does not see: road as well. */
+    return (BYTE) r->man_speed_road;
+  }
+  b = wsim_dodge_base_at(c->in, mx, my);
+  if (b >= 0) return c->in->bases[b].man_ok ? (BYTE) r->man_speed_refuel_base : 0;
+  switch (wsim_dodge_nibble(c->sim, mx, my)) {
+  case 0:  return MAP_MANSPEED_TBUILDING;
+  case 1:  return (BYTE) r->man_speed_river;
+  case 2:  return (BYTE) r->man_speed_swamp;
+  case 3:  return (BYTE) r->man_speed_crater;
+  case 4:  return (BYTE) r->man_speed_road;
+  case 5:  return (BYTE) r->man_speed_forest;
+  case 6:  return (BYTE) r->man_speed_rubble;
+  case 7:  return (BYTE) r->man_speed_grass;
+  case 8:  return MAP_MANSPEED_THALFBUILDING;
+  case 9:  return (BYTE) r->man_speed_boat;
+  case 11: case 12: return 0;
+  default: return (BYTE) r->man_speed_deep_sea;
+  }
+}
+
+/* tank.c tankBuildingCollision on what the brain sees (TankSolidFn). */
+static bool wsim_dodge_solid(void *ctx, WORLD x, WORLD y, bool firstBump,
+                             BumpInfo *bumptype) {
+  const WSimDCtx *c = (const WSimDCtx *) ctx;
+  int mx = x >> 8, my = y >> 8;
+  int t = wsim_dodge_nibble(c->sim, mx, my);
+  int p, b;
+  (void) firstBump;
+  (void) bumptype;
+  if (t == 0 || t == 8) return TRUE;
+  p = wsim_dodge_pill_at(c->in, mx, my);
+  if (p >= 0 && c->in->pills[p].alive) return TRUE;
+  b = wsim_dodge_base_at(c->in, mx, my);
+  if (b >= 0 && !c->in->bases[b].tank_ok) return TRUE;
+  return FALSE;
+}
+
+/* pillbox.c pillsAimMovesEngine: our tank's predicted step happens. */
+static bool wsim_dodge_aim_moves(void *ctx, BYTE mx, BYTE my) {
+  return wsim_dodge_raw_cap((const WSimDCtx *) ctx, mx, my) > 0;
+}
+
+/* bolo_map.c mapIsPassable for a shell, on the brain's nibble. */
+static int wsim_dodge_passable(int t, int onboat) {
+  switch (t) {
+  case 0: case 5: case 8: case 9: return 0;
+  case 1: case 3: case 10:        return 1;
+  case 2: case 4: case 6: case 7: return !onboat;
+  default:                        return 1;   /* 11 / 12: the lists decide */
+  }
+}
+
+/* lgm.c lgmBlastCatches: does an explosion at (wx, wy) catch a builder at
+ * (lx, ly)? */
+static int wsim_dodge_catches(const WSimDCtx *c, int32_t lx, int32_t ly,
+                              int32_t wx, int32_t wy, int square_hit) {
+  int mx = (wx >> 8) & 0xFF, my = (wy >> 8) & 0xFF;
+  int t = wsim_dodge_nibble(c->sim, mx, my);
+  int p = wsim_dodge_pill_at(c->in, mx, my);
+  int solid = square_hit || t == 0 || t == 8 ||
+              (p >= 0 && c->in->pills[p].alive) ||
+              wsim_dodge_base_at(c->in, mx, my) >= 0;
+  int on = ((lx >> 8) == mx && (ly >> 8) == my);
+  return hitRulesBuilderCaught(solid != 0, on != 0,
+                               (double) ((long) wx - (long) lx),
+                               (double) ((long) wy - (long) ly),
+                               c->in->rules->lgm_blast_shape,
+                               c->in->rules->pill_range) ? 1 : 0;
+}
+
+/* Our tank, kept across ticks as tank.c keeps it. */
+typedef struct {
+  int32_t x, y;
+  TURNTYPE angle;
+  SPEEDTYPE speed;
+  int resid;
+  int first_l, first_r;
+  int32_t bump_x, bump_y;
+  double slide_x, slide_y, retention;
+  int armour, destroyed, obstructed, onboat;
+} WSimDTank;
+
+/* tank.c tankTurn, once. */
+static void wsim_dodge_turn(WSimDTank *t, TURNTYPE rate, int turn) {
+  TURNTYPE amt;
+  if (turn < 0) {
+    amt = rate;
+    if (t->first_l < 6) { t->first_l++; amt /= 8; }
+    t->angle -= amt;
+    if (t->angle < 0) t->angle = (TURNTYPE) (BRADIANS_MAX + t->angle);
+  } else {
+    t->first_l = 0;
+  }
+  if (turn > 0) {
+    amt = rate;
+    if (t->first_r < 6) { t->first_r++; amt /= 8; }
+    t->angle += amt;
+    if (t->angle > BRADIANS_MAX) t->angle = (TURNTYPE) (t->angle - BRADIANS_MAX);
+  } else {
+    t->first_r = 0;
+  }
+}
+
+static float wsim_dodge_wrap(float d) {
+  while (d > 128.0f) d -= 256.0f;
+  while (d <= -128.0f) d += 256.0f;
+  return d;
+}
+
+/* One tankUpdate of our tank with the keys held: tankTurn (on the keys
+ * tick and the game tick), tankAccel, then tankMoveUnified Steps 2-4.
+ * want >= 0 (the plan) stops a turn at that heading. */
+static void wsim_dodge_tank_tick(const WSimDCtx *c, WSimDTank *t, int turn,
+                                 int accel, float want) {
+  const BrainRules *r = c->in->rules;
+  int bmx = (t->x >> 8) & 0xFF, bmy = (t->y >> 8) & 0xFF;
+  int accelPct = tankModPct((unsigned) c->in->mod_accel);
+  TURNTYPE rate = wsim_dodge_turn_rate(c, bmx, bmy) *
+                  tankModPct((unsigned) c->in->mod_turn) / 100;
+  int k, xa = 0, ya = 0, moved = 0;
+  WORLD obsMask = r->tank_collision_mac ? 0xFFF8 : TANK_GRID_MASK;
+  WORLD sx = (WORLD) ((WORLD) t->x & obsMask), sy = (WORLD) ((WORLD) t->y & obsMask);
+  if (t->destroyed) return;
+  for (k = 0; k < 2; k++) {
+    TURNTYPE before = t->angle;
+    wsim_dodge_turn(t, rate, turn);
+    if (want >= 0.0f && turn != 0) {
+      /* The plan's steering stops at the heading it wants. */
+      float d0 = wsim_dodge_wrap(want - before);
+      float d1 = wsim_dodge_wrap(want - t->angle);
+      if ((d0 >= 0.0f) != (d1 >= 0.0f) || d1 == 0.0f) {
+        t->angle = want;
+        turn = 0;
+      }
+    }
+  }
+  {
+    /* tank.c tankAccel. */
+    int displace = wsim_dodge_cap(c, bmx, bmy);
+    SPEEDTYPE terrainDecel = (SPEEDTYPE) (r->tank_decel_rate * accelPct / 100);
+    SPEEDTYPE slowKeyRate = (SPEEDTYPE) (r->tank_brake_rate * accelPct / 100);
+    if (accel < 0 || t->speed > displace) {
+      SPEEDTYPE sub = t->speed;
+      if (t->speed > displace) sub = (SPEEDTYPE) (t->speed - terrainDecel);
+      if (accel < 0) sub -= slowKeyRate;
+      if (sub > t->speed) {
+        t->speed = 0;
+      } else {
+        t->speed = sub;
+        if (t->speed < 0) t->speed = 0;
+      }
+    } else if (t->speed < displace && accel > 0) {
+      t->speed += r->tank_accel_rate * accelPct / 100;
+      if (t->speed > displace) t->speed = (SPEEDTYPE) displace;
+    }
+  }
+  /* Step 2: the move on the 16-way heading. */
+  t->resid = (BYTE) (t->resid + (BYTE) t->speed);
+  if (t->resid >= r->tank_min_move) {
+    utilCalcDistance(&xa, &ya, (TURNTYPE) utilGet16Dir(t->angle), t->resid);
+    t->x = (WORLD) (t->x + xa);
+    t->y = (WORLD) (t->y + ya);
+    moved = 1;
+    t->resid = 0;
+  }
+  /* Step 3: the push. */
+  t->x = (WORLD) (t->x + tankBumpStep(t->bump_x));
+  t->y = (WORLD) (t->y + tankBumpStep(t->bump_y));
+  t->bump_x = tankBumpDecay(t->bump_x, r->tank_bump_decay_shift);
+  t->bump_y = tankBumpDecay(t->bump_y, r->tank_bump_decay_shift);
+  if (t->slide_x != 0 || t->slide_y != 0) {
+    t->x = (WORLD) (t->x + tankStepSlide(&t->slide_x, t->retention));
+    t->y = (WORLD) (t->y + tankStepSlide(&t->slide_y, t->retention));
+  }
+  /* Step 4: the building nudge and the wall glide. */
+  {
+    WORLD nx = (WORLD) t->x, ny = (WORLD) t->y;
+    BumpInfo bt = tankNudgeAndGlide(r->tank_collision_mac != 0,
+                                    (int) r->tank_hit_radius,
+                                    r->tank_wall_glide, t->angle,
+                                    (int) r->tank_nudge_iterations,
+                                    xa, ya, &nx, &ny,
+                                    wsim_dodge_solid, (void *) c);
+    t->x = nx;
+    t->y = ny;
+    if (moved) {
+      t->obstructed = (bt & BumpInfo_SolidWall) &&
+                      ((nx & obsMask) == sx) && ((ny & obsMask) == sy);
+    }
+  }
+}
+
+/* The plan's keys this tick: steer at the waypoint with the turn speed cap
+ * (wsim_set_turn_cap), and the brake once the path is done. */
+static void wsim_dodge_plan_keys(const WSimDCtx *c, const WSimDTank *t,
+                                 int *idx, int *turn, int *accel,
+                                 float *want) {
+  const WSimDodgeIn *in = c->in;
+  while (*idx < in->n_path &&
+         ((t->x >> 8) & 0xFF) == in->path[*idx].mx &&
+         ((t->y >> 8) & 0xFF) == in->path[*idx].my) {
+    (*idx)++;
+  }
+  if (*idx >= in->n_path) {
+    *turn = 0;
+    *accel = -1;
+    *want = -1.0f;
+    return;
+  }
+  {
+    int dx = (in->path[*idx].mx << 8) + 128, dy = (in->path[*idx].my << 8) + 128;
+    float w = (float) utilCalcAngle((WORLD) t->x, (WORLD) t->y, (WORLD) dx, (WORLD) dy);
+    float diff = wsim_dodge_wrap(w - t->angle);
+    int bmx = (t->x >> 8) & 0xFF, bmy = (t->y >> 8) & 0xFF;
+    float top = (float) wsim_dodge_cap(c, bmx, bmy);
+    *turn = diff < 0.0f ? -1 : (diff > 0.0f ? 1 : 0);
+    *want = w;
+    if (in->turn_cap_base > 0.0f && fabsf(diff) > in->turn_cap_start) {
+      float f = (fabsf(diff) - in->turn_cap_start) / 70.0f;
+      float cap;
+      if (f > 1.0f) f = 1.0f;
+      cap = in->turn_cap_base * (1.0f - f);
+      if (cap < in->turn_cap_floor) cap = in->turn_cap_floor;
+      if (cap < top) {
+        *accel = (t->speed > cap + 1.0f) ? -1 : (t->speed < cap ? 1 : 0);
+        return;
+      }
+    }
+    *accel = 1;
+  }
+}
+
+/* shells.c shellsCalcCollision after one shellAdvance1Tick: 0 = flies on,
+ * else WSIM_DODGE_HOW_*. *square_hit as the engine sets it; *our_hit: the
+ * shell hit our tank. */
+static int wsim_dodge_shell_hits(const WSimDCtx *c, const WSimDShell *s,
+                                 int32_t nx, int32_t ny,
+                                 int32_t our_x, int32_t our_y, int our_live,
+                                 int *square_hit, int *our_hit) {
+  const WSimDodgeIn *in = c->in;
+  int mx = (nx >> 8) & 0xFF, my = (ny >> 8) & 0xFF;
+  int p = wsim_dodge_pill_at(in, mx, my);
+  int b, i, best = 256, who = -1;
+  WORLD R = (WORLD) in->rules->tank_hit_radius;
+  *square_hit = 0;
+  *our_hit = 0;
+  /* A live pill (not the pill that fired it). */
+  if (p >= 0 && in->pills[p].alive && s->pill != p) {
+    *square_hit = 1;
+    return WSIM_DODGE_HOW_PILL;
+  }
+  /* The tanks in player order, never the one that fired it. */
+  if (our_live && s->owner != in->player &&
+      utilIsTankHit((WORLD) our_x, (WORLD) our_y, 0, (WORLD) nx, (WORLD) ny, 0, R)) {
+    best = in->player;
+    who = -2;
+  }
+  for (i = 0; i < in->n_tanks; i++) {
+    const WSimDodgeTank *o = &in->tanks[i];
+    if (o->player == s->owner || o->player >= best) continue;
+    if (utilIsTankHit((WORLD) o->x, (WORLD) o->y, 0, (WORLD) nx, (WORLD) ny, 0, R)) {
+      best = o->player;
+      who = i;
+    }
+  }
+  if (who == -2) { *our_hit = 1; return WSIM_DODGE_HOW_TANK; }
+  if (who >= 0) return WSIM_DODGE_HOW_TANK_P;
+  b = wsim_dodge_base_at(in, mx, my);
+  if (b >= 0) {
+    if (s->onboat || in->bases[b].stops[s->base_class & 3]) return WSIM_DODGE_HOW_BASE;
+    return 0;
+  }
+  {
+    int t = wsim_dodge_nibble(c->sim, mx, my);
+    if (!wsim_dodge_passable(t, s->onboat)) {
+      *square_hit = (t != 4);
+      return WSIM_DODGE_HOW_WALL;
+    }
+  }
+  return 0;
+}
+
+static void wsim_dodge_add_shell(struct WSimDodgeRun *run, const BrainRules *r,
+                                 int32_t x, int32_t y, float angle, int len,
+                                 uint8_t owner, uint8_t pill, uint8_t onboat,
+                                 uint8_t base_class, uint8_t src, int32_t id,
+                                 int fire_tick) {
+  WSimDShell *s;
+  if (run->n >= WSIM_DODGE_LIVE_MAX) return;
+  s = &run->sh[run->n++];
+  memset(s, 0, sizeof(*s));
+  s->x = x; s->y = y; s->angle = angle; s->len = len;
+  s->owner = owner; s->pill = pill; s->onboat = onboat;
+  s->base_class = base_class; s->src = src; s->id = id;
+  s->fire_tick = fire_tick;
+  utilCalcDistanceHP(&s->xstep, &s->ystep, (TURNTYPE) angle, (int) r->shell_speed);
+}
+
+/* pillsUpdate's shot: pillsAimCore at our tank as it was after tick
+ * aim_tick, spawned as shellsAddItem spawns it. */
+static int wsim_dodge_fire(const WSimDCtx *c, struct WSimDodgeRun *run, int pi,
+                           int fire_tick, int aim_tick, uint8_t src) {
+  const BrainRules *r = c->in->rules;
+  const WSimDodgePill *p = &c->in->pills[pi];
+  PillAimRules ar;
+  WORLD px = (WORLD) ((p->mx << 8) + MAP_SQUARE_MIDDLE);
+  WORLD py = (WORLD) ((p->my << 8) + MAP_SQUARE_MIDDLE);
+  WORLD sx, sy;
+  TURNTYPE dir;
+  int n0 = run->n;
+  ar.aim_mac = (int) r->pill_aim_mac;
+  ar.massage_range = (int) r->pill_massage_range;
+  ar.massage_cosine = r->pill_massage_cosine;
+  ar.aim_iterations = (int) r->pill_aim_iterations;
+  ar.shell_speed = (int) r->shell_speed;
+  ar.shell_start_add = (int) r->shell_start_add;
+  ar.tank_hit_radius = (int) r->tank_hit_radius;
+  dir = pillsAimCore(&ar, px, py, (WORLD) run->tx[aim_tick], (WORLD) run->ty[aim_tick],
+                     (TURNTYPE) utilGet16Dir(run->tang[aim_tick]),
+                     (BYTE) run->tspd[aim_tick], run->tobs[aim_tick] != 0,
+                     wsim_dodge_aim_moves, (void *) c);
+  shellSpawnPos(px, py, dir, (int) r->shell_speed, (int) r->shell_start_add, &sx, &sy);
+  wsim_dodge_add_shell(run, r, sx, sy, dir,
+                       shellLifeTicks(r->pill_fire_length, (int) r->shell_life,
+                                      (int) r->shell_start_add),
+                       0xFF, (uint8_t) pi, 0, WSIM_DODGE_BASE_PILL, src, p->id,
+                       fire_tick);
+  return run->n > n0;
+}
+
+static double wsim_dodge_seg_dist(double ax, double ay, double bx, double by,
+                                  double px, double py) {
+  double vx = bx - ax, vy = by - ay, l2 = vx * vx + vy * vy, u = 0.0;
+  if (l2 > 0.0) {
+    u = ((px - ax) * vx + (py - ay) * vy) / l2;
+    if (u < 0.0) u = 0.0; else if (u > 1.0) u = 1.0;
+  }
+  vx = ax + u * vx - px;
+  vy = ay + u * vy - py;
+  return sqrt(vx * vx + vy * vy);
+}
+
+/* The reach filter: rules-only bounds on how far our builder, our tank and
+ * a shell can get over the horizon. */
+static void wsim_dodge_filter(const WSimDodgeIn *in, struct WSimDodgeRun *run) {
+  const BrainRules *r = in->rules;
+  int h = in->horizon, i, man_max = 0, cap_max = 0;
+  int man[10], spd[10];
+  double man_reach, tank_reach, tank_move, blast;
+  man[0] = r->man_speed_road; man[1] = r->man_speed_grass; man[2] = r->man_speed_forest;
+  man[3] = r->man_speed_river; man[4] = r->man_speed_swamp; man[5] = r->man_speed_crater;
+  man[6] = r->man_speed_rubble; man[7] = r->man_speed_boat; man[8] = r->man_speed_deep_sea;
+  man[9] = r->man_speed_refuel_base;
+  spd[0] = r->speed_road; spd[1] = r->speed_grass; spd[2] = r->speed_forest;
+  spd[3] = r->speed_river; spd[4] = r->speed_swamp; spd[5] = r->speed_crater;
+  spd[6] = r->speed_rubble; spd[7] = r->speed_boat; spd[8] = r->speed_deep_sea;
+  spd[9] = r->speed_refuel_base;
+  for (i = 0; i < 10; i++) {
+    int d = ((BYTE) spd[i] * tankModPct((unsigned) in->mod_speed)) / 100;
+    if (d > TANK_MOD_SPEED_CAP_MAX) d = TANK_MOD_SPEED_CAP_MAX;
+    if ((BYTE) man[i] > man_max) man_max = (BYTE) man[i];
+    if (d > cap_max) cap_max = d;
+  }
+  /* A blast reaches his whole square on a solid square (its far corner),
+   * and at most the pill_range rule on open ground. */
+  blast = sqrt(2.0) * WSIM_WU_PER_TILE;
+  if (r->pill_range > blast) blast = r->pill_range;
+  man_reach = (double) man_max * h + blast;
+  for (i = 0; i < in->go_n; i++) {
+    /* His walk out: each of its places, then his walk from there. */
+    double dx = (double) in->go_x[i] - in->man_x, dy = (double) in->go_y[i] - in->man_y;
+    double d = sqrt(dx * dx + dy * dy) + (double) man_max * h + blast;
+    if (d > man_reach) man_reach = d;
+  }
+  /* Our tank: its top speed, the largest push a hit gives in one tick
+   * (tank_slide_step and the armour bonus) and the nudge out of a wall
+   * (tank_hit_radius), each tick. */
+  tank_move = (double) (cap_max + r->tank_slide_step + r->tank_slide_armour_bonus +
+                        r->tank_hit_radius) * h;
+  tank_reach = tank_move + r->tank_hit_radius + blast;
+  run->kept = 0;
+  run->dropped = 0;
+  for (i = 0; i < in->n_shells && i < WSIM_DODGE_MAX_SHELLS; i++) {
+    const WSimDodgeShell *s = &in->shells[i];
+    int moves = (s->life >= 0 && s->life < h) ? s->life : h;
+    int ex, ey;
+    double dm, dt;
+    utilCalcDistance(&ex, &ey, (TURNTYPE) s->angle, (int) r->shell_speed * moves);
+    dm = wsim_dodge_seg_dist(s->x, s->y, s->x + ex, s->y + ey, in->man_x, in->man_y);
+    dt = wsim_dodge_seg_dist(s->x, s->y, s->x + ex, s->y + ey, in->tank_x, in->tank_y);
+    run->keep_shell[i] = (uint8_t) (dm <= man_reach || dt <= tank_reach);
+    if (run->keep_shell[i]) run->kept++; else run->dropped++;
+  }
+  for (i = 0; i < in->n_pills && i < WSIM_DODGE_MAX_PILLS; i++) {
+    const WSimDodgePill *p = &in->pills[i];
+    double dx = (double) ((p->mx << 8) + MAP_SQUARE_MIDDLE) - in->tank_x;
+    double dy = (double) ((p->my << 8) + MAP_SQUARE_MIDDLE) - in->tank_y;
+    if (!p->fires || !p->alive) { run->keep_pill[i] = 0; continue; }
+    /* A pill fires only at our tank within pill_range. */
+    run->keep_pill[i] = (uint8_t) (sqrt(dx * dx + dy * dy) <= r->pill_range + tank_move);
+    if (run->keep_pill[i]) run->kept++; else run->dropped++;
+  }
+}
+
+/* A shell's end: the blast against our builder. A pill's shell catches
+ * him where he is now; a tank's shell where he was 1 .. rewind_max ticks
+ * ago (its owner's input delay, which the brain does not see). */
+static int wsim_dodge_blast(const WSimDCtx *c, const struct WSimDodgeRun *run,
+                            const WSimDShell *s, int e, int how,
+                            int32_t bx, int32_t by, int sq, WSimDodgeOut *out) {
+  int rw, r0 = (s->owner == 0xFF) ? 0 : 1;
+  int r1 = (s->owner == 0xFF) ? 0 : c->in->rewind_max;
+  for (rw = r0; rw <= r1; rw++) {
+    int at = e - rw < 0 ? 0 : e - rw;
+    if (!run->mout[at]) continue;
+    if (wsim_dodge_catches(c, run->mx[at], run->my[at], bx, by, sq)) {
+      out->dead = 1;
+      out->tick = e;
+      out->how = how;
+      out->src = s->src;
+      out->src_id = s->id;
+      out->fire_tick = s->fire_tick;
+      out->rewind = rw;
+      out->blast_x = bx; out->blast_y = by;
+      out->man_x = run->mx[at]; out->man_y = run->my[at];
+      out->ticks = e;
+      return 1;
+    }
+  }
+  return 0;
+}
+
+int brainWorldSimDodge(BrainWorldSim *sim, const WSimDodgeIn *in,
+                       const WSimDodgeCand *cand, WSimDodgeOut *out) {
+  struct WSimDodgeRun *run;
+  const BrainRules *r;
+  WSimDCtx c;
+  WSimDTank t;
+  int h, e, i, path_idx = 0;
+  int phase, dwell, man_home = 0, dmg;
+  WORLD lx, ly;
+  BYTE bless_x, bless_y;
+  int16_t pr[WSIM_DODGE_MAX_PILLS];
+  uint8_t pjs[WSIM_DODGE_MAX_PILLS];
+  /* Late ghosts: a pill's shot tried 1 .. jitter_down ticks after it. */
+  struct { int pill; int tick; } late[256];
+  int n_late = 0;
+
+  if (!sim || !in || !cand || !out || !in->rules) return 0;
+  memset(out, 0, sizeof(*out));
+  out->tick = -1;
+  if (!sim->dodge) {
+    sim->dodge = (struct WSimDodgeRun *) calloc(1, sizeof(struct WSimDodgeRun));
+    if (!sim->dodge) return 0;
+  }
+  run = sim->dodge;
+  r = in->rules;
+  h = in->horizon;
+  if (h > WSIM_DODGE_MAX_TICKS) h = WSIM_DODGE_MAX_TICKS;
+  if (h < 1) return 0;
+  c.sim = sim;
+  c.in = in;
+  c.onboat = in->tank_onboat;
+
+  /* One shell's price on our tank: tank.c tankDamageAmount with a dealt
+   * of 100 (a pill, or a tank whose modifier the brain does not see). */
+  dmg = (int) (((int64_t) r->shell_damage * 100 *
+                tankModPct((unsigned) in->mod_taken) * 100 + 500000) / 1000000);
+  if (dmg > 255) dmg = 255;
+
+  wsim_dodge_filter(in, run);
+
+  memset(&t, 0, sizeof(t));
+  t.x = in->tank_x; t.y = in->tank_y;
+  t.angle = (TURNTYPE) in->tank_dir;
+  t.speed = (SPEEDTYPE) in->tank_speed / 4.0f;
+  t.armour = in->tank_armour;
+  t.destroyed = in->tank_armour <= 0;
+  t.onboat = in->tank_onboat;
+  run->tx[0] = t.x; run->ty[0] = t.y; run->tang[0] = t.angle;
+  run->tspd[0] = t.speed; run->tobs[0] = 0;
+
+  lx = (WORLD) in->man_x; ly = (WORLD) in->man_y;
+  bless_x = in->bless_x; bless_y = in->bless_y;
+  phase = in->phase;
+  dwell = in->dwell_left;
+  run->mx[0] = lx; run->my[0] = ly; run->mout[0] = 1;
+
+  /* The engine's list holds the newest shell first; the run steps from
+   * the end of sh[] down, so the oldest goes in first. */
+  run->n = 0;
+  for (i = in->n_shells - 1; i >= 0; i--) {
+    const WSimDodgeShell *s = &in->shells[i];
+    if (i >= WSIM_DODGE_MAX_SHELLS || !run->keep_shell[i]) continue;
+    wsim_dodge_add_shell(run, r, s->x, s->y, s->angle, s->life, s->owner,
+                         s->pill, s->onboat, s->base_class, WSIM_DODGE_SRC_AIR,
+                         s->id, 0);
+  }
+  for (i = 0; i < in->n_pills && i < WSIM_DODGE_MAX_PILLS; i++) {
+    const WSimDodgePill *p = &in->pills[i];
+    double amt;
+    int R = p->reload;
+    WORLD px = (WORLD) ((p->mx << 8) + MAP_SQUARE_MIDDLE);
+    WORLD py = (WORLD) ((p->my << 8) + MAP_SQUARE_MIDDLE);
+    /* pillbox.c pillsUpdate: the reload counts up whether a tank is in
+     * range or not, and justSeen is cleared only on a ready tick with no
+     * target. A pill still reloading has fired or first seen a tank since
+     * (both set justSeen), so it fires on its first ready tick in range. A
+     * ready pill has justSeen only while our tank is in its range now. */
+    pr[i] = (int16_t) (R - p->wait < 0 ? 0 : R - p->wait);
+    pjs[i] = (uint8_t) (p->wait > 1 ||
+                        (!t.destroyed &&
+                         utilIsItemInRange(px, py, (WORLD) t.x, (WORLD) t.y,
+                                           (WORLD) r->pill_range, &amt)));
+  }
+
+  for (e = 1; e <= h; e++) {
+    int turn = cand->turn, accel = cand->accel;
+    float want = -1.0f;
+
+    /* 1. tankUpdate. */
+    if (cand->plan) wsim_dodge_plan_keys(&c, &t, &path_idx, &turn, &accel, &want);
+    wsim_dodge_tank_tick(&c, &t, turn, accel, want);
+    run->tx[e] = t.x; run->ty[e] = t.y; run->tang[e] = t.angle;
+    run->tspd[e] = t.speed; run->tobs[e] = (uint8_t) t.obstructed;
+
+    /* 2. lgmUpdate: our builder. */
+    if (!man_home) {
+      if (phase == WSIM_DODGE_GO) {
+        if (e <= in->go_n) {
+          lx = (WORLD) in->go_x[e - 1];
+          ly = (WORLD) in->go_y[e - 1];
+        }
+        if (e >= in->go_n) phase = WSIM_DODGE_DWELL;
+      } else if (phase == WSIM_DODGE_DWELL) {
+        if (--dwell <= 0) phase = WSIM_DODGE_BACK;
+      } else if (!t.destroyed && t.x != 0 && t.y != 0) {
+        /* lgm.c lgmReturn (lgmCheckTankBoat, then lgmReturnStepCore). */
+        int off = r->lgm_boat_return_offset;
+        int dx = t.x - lx, dy = t.y - ly;
+        bool boat = t.onboat && (dx < 0 ? -dx : dx) < off && (dy < 0 ? -dy : dy) < off;
+        TURNTYPE ang = utilCalcAngle(lx, ly, (WORLD) t.x, (WORLD) t.y);
+        BYTE obs = 0;
+        int tol = r->lgm_return_tolerance;
+        lgmReturnStepCore(&lx, &ly, &bless_x, &bless_y, ang, boat,
+                          (int) r->man_speed_refuel_base,
+                          wsim_dodge_man_speed, (void *) &c, &obs);
+        if ((int) lx - t.x >= -tol && (int) lx - t.x <= tol &&
+            (int) ly - t.y >= -tol && (int) ly - t.y <= tol) {
+          man_home = 1;
+        }
+      }
+    }
+    run->mx[e] = lx; run->my[e] = ly; run->mout[e] = (uint8_t) !man_home;
+
+    /* 3. pillsUpdate. */
+    for (i = 0; i < in->n_pills && i < WSIM_DODGE_MAX_PILLS; i++) {
+      const WSimDodgePill *p = &in->pills[i];
+      double amt;
+      WORLD px, py;
+      if (!run->keep_pill[i]) continue;
+      if (pr[i] < p->reload) pr[i]++;
+      if (pr[i] < p->reload) continue;
+      px = (WORLD) ((p->mx << 8) + MAP_SQUARE_MIDDLE);
+      py = (WORLD) ((p->my << 8) + MAP_SQUARE_MIDDLE);
+      if (t.destroyed ||
+          !utilIsItemInRange(px, py, (WORLD) t.x, (WORLD) t.y, (WORLD) r->pill_range, &amt)) {
+        pjs[i] = 0;
+        continue;
+      }
+      if (pjs[i]) {
+        int j;
+        wsim_dodge_fire(&c, run, i, e, e, WSIM_DODGE_SRC_PILL);
+        for (j = 1; j <= in->jitter_down; j++) {
+          /* Early: fired j ticks before, at our tank then, and j moves
+           * on by now. */
+          int at = e - j < 0 ? 0 : e - j;
+          if (wsim_dodge_fire(&c, run, i, e - j, at, WSIM_DODGE_SRC_GHOST)) {
+            WSimDShell *g = &run->sh[run->n - 1];
+            int m, gone = 0;
+            for (m = 0; m < j && g->len != 0; m++) {
+              WORLD gx = (WORLD) g->x, gy = (WORLD) g->y;
+              int sq, oh, tk = at + m + 1 > e ? e : at + m + 1;
+              shellAdvance1Tick(&gx, &gy, &g->xacc, &g->yacc, g->xstep, g->ystep);
+              if (wsim_dodge_shell_hits(&c, g, gx, gy, run->tx[tk], run->ty[tk],
+                                        !t.destroyed, &sq, &oh)) {
+                gone = 1;
+                break;
+              }
+              g->x = gx; g->y = gy;
+              if (g->len > 0) g->len--;
+            }
+            if (gone) run->n--;
+          }
+          if (n_late < (int) (sizeof(late) / sizeof(late[0])) && e + j <= h) {
+            late[n_late].pill = i;
+            late[n_late].tick = e + j;
+            n_late++;
+          }
+        }
+      }
+      pjs[i] = 1;
+      pr[i] = 0;
+    }
+    for (i = 0; i < n_late; i++) {
+      if (late[i].tick == e) {
+        wsim_dodge_fire(&c, run, late[i].pill, e, e, WSIM_DODGE_SRC_GHOST);
+      }
+    }
+
+    /* 4. shellsUpdate, the newest shell first. */
+    for (i = run->n - 1; i >= 0; i--) {
+      WSimDShell *s = &run->sh[i];
+      int how, sq = 0, oh = 0;
+      int32_t bx, by;
+      if (s->len == 0) {
+        /* Its life is spent: it ends where it is (shells.c expiry). */
+        how = WSIM_DODGE_HOW_EXPIRY;
+        bx = s->x; by = s->y;
+      } else {
+        WORLD nx = (WORLD) s->x, ny = (WORLD) s->y;
+        shellAdvance1Tick(&nx, &ny, &s->xacc, &s->yacc, s->xstep, s->ystep);
+        how = wsim_dodge_shell_hits(&c, s, nx, ny, t.x, t.y, !t.destroyed, &sq, &oh);
+        bx = nx; by = ny;
+        if (!how) {
+          s->x = nx; s->y = ny;
+          if (s->len > 0) s->len--;
+          continue;
+        }
+      }
+      if (oh && s->src != WSIM_DODGE_SRC_GHOST) {
+        /* tank.c tankIsTankHitAtPosition: the damage, then the push on a
+         * tank that lives; a new hit replaces the push. */
+        int before = t.armour;
+        out->hits++;
+        out->damage += (dmg < before ? dmg : before);
+        t.armour -= dmg;
+        if (t.onboat) { t.onboat = 0; c.onboat = 0; t.speed = 0; }
+        if (t.armour <= 0) {
+          t.armour = 0;
+          t.destroyed = 1;
+        } else {
+          TankPush push;
+          tankKnockbackPush((int) r->tank_slide_mac, (int) r->tank_slide_step,
+                            (int) r->tank_full_armour, (int) r->tank_slide_armour_bonus,
+                            (int) r->tank_bump_decay_shift, (TURNTYPE) s->angle,
+                            (BYTE) before, &push);
+          t.bump_x = push.bumpX; t.bump_y = push.bumpY;
+          t.slide_x = push.slideX; t.slide_y = push.slideY;
+          t.retention = push.slideRetention;
+        }
+      }
+      if (wsim_dodge_blast(&c, run, s, e, how, bx, by, sq, out)) return 1;
+      /* The shell is gone; the ones after it were stepped already. */
+      memmove(&run->sh[i], &run->sh[i + 1], (size_t) (run->n - i - 1) * sizeof(WSimDShell));
+      run->n--;
+    }
+    out->ticks = e;
+  }
+  return 1;
+}
+
+/* Our tank after ticks 1 .. n of the last brainWorldSimDodge run (n no
+ * more than the ticks it ran: WSimDodgeOut.ticks). */
+int brainWorldSimDodgeTrack(const BrainWorldSim *sim, int n, int32_t *wx, int32_t *wy) {
+  int i;
+  if (!sim || !sim->dodge) return 0;
+  if (n > WSIM_DODGE_MAX_TICKS) n = WSIM_DODGE_MAX_TICKS;
+  for (i = 0; i < n; i++) {
+    wx[i] = sim->dodge->tx[i + 1];
+    wy[i] = sim->dodge->ty[i + 1];
+  }
+  return n;
+}
+
+int brainWorldSimDodgeKept(const BrainWorldSim *sim, int *kept, int *dropped) {
+  if (!sim || !sim->dodge) return 0;
+  if (kept) *kept = sim->dodge->kept;
+  if (dropped) *dropped = sim->dodge->dropped;
+  return 1;
+}
+
+int brainWorldSimDodgePick(BrainWorldSim *sim, const WSimDodgeIn *in,
+                           const WSimDodgeCand *cands, int n_cands,
+                           WSimDodgeOut *outs, int *n_run, int *rule,
+                           int *kept, int *dropped) {
+  int i, pick = -1, best_dmg = 0, best_tick = -1;
+  *n_run = 0;
+  *rule = WSIM_DODGE_RULE_PLAN;
+  if (kept) *kept = 0;
+  if (dropped) *dropped = 0;
+  if (n_cands < 1) return -1;
+  if (!brainWorldSimDodge(sim, in, &cands[0], &outs[0])) return -1;
+  *n_run = 1;
+  brainWorldSimDodgeKept(sim, kept, dropped);
+  if (!outs[0].dead) return -1;
+  for (i = 1; i < n_cands; i++) {
+    if (!brainWorldSimDodge(sim, in, &cands[i], &outs[i])) break;
+    *n_run = i + 1;
+  }
+  /* The clean input with the least damage, the first on a tie. */
+  for (i = 1; i < *n_run; i++) {
+    if (!outs[i].dead && (pick < 0 || outs[i].damage < best_dmg)) {
+      pick = i;
+      best_dmg = outs[i].damage;
+    }
+  }
+  if (pick >= 0) {
+    *rule = WSIM_DODGE_RULE_CLEAN;
+    return pick;
+  }
+  /* None clean: the latest kill, the first on a tie. */
+  for (i = 1; i < *n_run; i++) {
+    if (outs[i].tick > best_tick) {
+      pick = i;
+      best_tick = outs[i].tick;
+    }
+  }
+  *rule = WSIM_DODGE_RULE_LATEST;
+  return pick;
 }
