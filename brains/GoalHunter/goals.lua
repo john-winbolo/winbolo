@@ -9324,6 +9324,19 @@ local function eval_reposition_pill(state, world, info, tmx, tmy, boat, ammo, sc
     end
   end
 
+  -- C.REPOS_APPROVAL_RESUME: after a goal interrupt the held approval names
+  -- the pill, as the lock forces a committed one, so the row the team
+  -- approved is the row that comes back (our best candidate may differ).
+  -- Only after an interrupt (state._repo_cd_deferred, init.lua), so
+  -- REPO_APPROVAL_SWITCH before the move starts is untouched.
+  if C.REPOS_APPROVAL_RESUME and not repos_locked and not dbl_p2 and not repos_pickup
+     and state._repo_cd_deferred and state._repo_approved_pid ~= nil then
+    local lp = world.pills[state._repo_approved_pid]
+    if lp and lp.owner == "friendly" and (lp.health or 0) > 0 and not lp.in_tank then
+      best_pill, best_pid = lp, state._repo_approved_pid
+    end
+  end
+
   local approved  = (state._repo_approved_pid ~= nil) and (best_pid ~= nil)
                     and (state._repo_approved_pid == best_pid)
   local my_voting = state._repo_my_vote and best_pid and state._repo_my_vote.pid == best_pid
@@ -9353,7 +9366,8 @@ local function eval_reposition_pill(state, world, info, tmx, tmy, boat, ammo, sc
     -- Distinguish "back line is at/under target" (the common, healthy case)
     -- from genuinely having no friendly pills, so the pool viz reads clearly.
     reject = (back_surplus <= 0) and "no_back_surplus" or "no_team_pills"
-  elseif not repos_locked and not dbl_p2 and not repos_pickup and state._reposition_cooldown_tick
+  elseif not repos_locked and not dbl_p2 and not repos_pickup
+         and not (C.REPOS_APPROVAL_RESUME and approved) and state._reposition_cooldown_tick
          and ((state.tick or 0) - state._reposition_cooldown_tick)
              < (C.PILL_REPOSITION_COOLDOWN_TICKS or 0) then
     -- Per-bot rate limit: we just finished (or bailed on) a reposition. Hold off

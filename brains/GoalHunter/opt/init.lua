@@ -5877,10 +5877,9 @@ function Brain.think(info)
       if repositioning or not state.last_team_reposition_tick then
         state.last_team_reposition_tick = now
       end
-      if state._self_was_repositioning and not self_repos then
-        state._reposition_cooldown_tick = now   -- our reposition just ended → start cooldown
-      end
-      state._self_was_repositioning = self_repos
+      -- our reposition just ended → start cooldown (C.REPOS_APPROVAL_RESUME:
+      -- not while the vote approval is held; reposition_vote.cooldown_edge)
+      reposition_vote.cooldown_edge(state, self_repos, now)
     end
 
     -- Self reposition repair-block: while OUR goal is moving a pill (and for
