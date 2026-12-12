@@ -3228,6 +3228,23 @@ M.BSV2_REPAIR_ONE_LEFT   = true
 --     a tank on the pad, not to one driving away).
 -- No new numbers. false => the old rules. KEEL / MAST: false.
 M.BSV2_REPAIR_AT_ONCE    = true
+-- BSV2_NO_REACH_LIMIT (2026-12-11, Andrew: "2s seems good"; arenas
+-- ex21_noreach_on / _off). While the tank refuels on a base behind a planned base
+-- shield wall, the wall job can be held with why=no_reach (no walk path
+-- for the builder to the wall square, builder.lua
+-- base_shield_sustain_decide). Nothing ended that wait: the tank sat on
+-- the base while the pill hit it (ex16_riverNW, armour 25 -> 3). true =>
+-- BSV2_NO_REACH_WAIT_GT brain ticks after the first no_reach hold the
+-- tank gives up on the wall: BSV2.leave (the tank leaves, the old refuel
+-- rules), and the base is blocked REFUEL_UNUSABLE_BLOCK_TICKS (the 30 s
+-- unusable-base block, refuel_fire_fallback.abort_block_ticks). The v2
+-- schedule holds the job why=gate between shell gaps, so the reach check
+-- runs only a tick or two each pill interval: those gate holds keep the
+-- count. It resets when the wall passes the reach check (sent, or held
+-- refused / shell_due), the wall stands, or the tank leaves the base.
+-- false => the old rule (wait). KEEL / MAST: false.
+M.BSV2_NO_REACH_LIMIT    = true
+M.BSV2_NO_REACH_WAIT_GT  = 100  -- Andrew Dec 11, "2s seems good"; 50 brain ticks = 1 s
 M.BSV2_ONSQUARE_GT       = 35   -- spec: builder time on the wall square (lgm_build_ticks 20, lgm.c:1005, plus the step on and off)
 M.BSV2_STEP_ON_LO        = 1    -- spec: step onto the square 1..2 gt after a landing
 M.BSV2_STEP_ON_HI        = 2
@@ -12299,6 +12316,8 @@ M.PRESETS = {
     BSV2_LEAVE_DROP_GOAL = false,
     -- 2026-12-11: base shield hit-4 repair waits for the hit-4 count; late sends allowed (old rule).
     BSV2_REPAIR_AT_ONCE = false,
+    -- 2026-12-11: a base shield no_reach hold waits on the base with no limit (old rule).
+    BSV2_NO_REACH_LIMIT = false,
     -- 2026-12-11: a pad leave under pill fire does not wait for armour to survive the exit (old rule).
     PAD_LEAVE_SURVIVE_TURN = false,
     -- 2026-12-11: a refuel pad hit counts only with a named (angry) fire source (old rule).
@@ -13178,6 +13197,7 @@ M.PRESETS.mast = {
   BUILDER_STEER_NO_DEST_SQUARE      = false,  -- 2026-12-11: 2.2.1 had no send steer
   BSV2_LEAVE_DROP_GOAL              = false,  -- 2026-12-11: 2.2.1 had no base shield leave
   BSV2_REPAIR_AT_ONCE               = false,  -- 2026-12-11: 2.2.1 had no base shield repair (v2 off)
+  BSV2_NO_REACH_LIMIT               = false,  -- 2026-12-11: 2.2.1 had no base shield, so no no_reach wait
   PAD_LEAVE_SURVIVE_TURN            = false,  -- 2026-12-11: 2.2.1 had no base shield leave, so no exit-hit check
   REFUEL_FIRE_PAD_TIE               = false,  -- 2026-12-11: 2.2.1 had no refuel abort under pill fire, so no pad-hit tie
   REFUEL_REJECT_UNSHIELDABLE        = false,  -- 2026-12-11: 2.2.1 refuelled on a pad a pill shoots that no blocker could cover

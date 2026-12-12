@@ -1634,6 +1634,29 @@ function M.bsv2_sustain(state, world, info, b, S, now, x)
             need = act == "farm" and C.BSV2_TREE_TARGET or reserve, v2 = true }
 end
 
+-- C.BSV2_NO_REACH_LIMIT (2026-12-11, Andrew: "2s seems good"): called once
+-- a think from M.base_shield_sustain, before decide(). decide() sets
+-- S.nr_since (the first think the wall job was held why=no_reach) and
+-- S.nr_wall (that wall square's key), and clears them when the wall passes
+-- the reach check (the job goes out, or is held refused / shell_due). The
+-- holds between (why=gate: the v2 schedule waits for the shell gap, so
+-- decide() sees the job only a tick or two each pill interval; off_park)
+-- keep the count: the job cannot go out. The wall square built (a wall
+-- stands) resets it; the tank off the base ends S, so it resets too.
+-- Returns the brain ticks since the first no_reach hold when that reaches
+-- BSV2_NO_REACH_WAIT_GT, else nil.
+function M.bsv2_no_reach_limit(S, now)
+  if not S.nr_since then return nil end
+  local k = S.nr_wall
+  if k and U.ttype(k % 256, math.floor(k / 256)) == C.T_BUILDING then
+    S.nr_since, S.nr_wall, S.nr_left = nil, nil, nil
+    return nil
+  end
+  local waited = now - S.nr_since
+  if waited < C.BSV2_NO_REACH_WAIT_GT then return nil end
+  return waited
+end
+
 function M.base_shield_sustain(state, world, info, goal, b)
   local S = state._bss
   local kind = goal.kind
@@ -1766,6 +1789,22 @@ function M.base_shield_sustain(state, world, info, goal, b)
   local now = state.tick or 0
   local x2 = (C.BASE_SHIELD_V2_SCHED or C.BASE_SHIELD_V2_STAY)
              and require("live_physics").context(info, {}) or nil
+  -- C.BSV2_NO_REACH_LIMIT: the wall job held no_reach too long: give up
+  -- on the wall, leave the base, block it as unusable.
+  if C.BSV2_NO_REACH_LIMIT then
+    local waited = M.bsv2_no_reach_limit(S, now)
+    if waited and not S.nr_left then
+      S.nr_left = true
+      local key = U.mkey(S.bmx, S.bmy)
+      local until_t = now + require("refuel_fire_fallback").abort_block_ticks()
+      if not (state.blocked and (state.blocked[key] or 0) >= until_t) then
+        U.set_blocked(state, key, until_t, "bsv2_no_reach_limit")
+      end
+      BSV2.leave(state, S.bmx, S.bmy, "no_reach_limit", now, S, info,
+        x2 or require("live_physics").context(info, {}))
+      M.bss_log(state, "leave", string.format("why=no_reach_limit waited=%d", waited), true)
+    end
+  end
   if C.BASE_SHIELD_V2_SCHED then BSV2.track(state, world, info, S, now, x2) end
   if C.BASE_SHIELD_V2_STAY then
     local barm = BSV2.base_armour(info)
@@ -2934,8 +2973,14 @@ function M.base_shield_sustain_decide(state, world, info, now, refuse)
     local tt = U.ttype(w.mx, w.my)
     if not lgm_can_reach(info, w.mx, w.my) then
       M.bss_log(state, "hold", string.format("%s wall=(%d,%d) why=no_reach", s.kind, w.mx, w.my), true)
+      -- C.BSV2_NO_REACH_LIMIT: the hold's start (M.bsv2_no_reach_limit)
+      if C.BSV2_NO_REACH_LIMIT then
+        S.nr_since = S.nr_since or now
+        S.nr_wall = w.my * 256 + w.mx
+      end
       return nil
     end
+    if C.BSV2_NO_REACH_LIMIT then S.nr_since, S.nr_wall, S.nr_left = nil, nil, nil end
     if refuse("base_shield_sustain", w.mx, w.my,
               s.kind == "clear" and "farm" or (s.kind == "road" and "road" or "wall")) then
       M.bss_log(state, "hold", string.format("%s wall=(%d,%d) why=refused(%s)", s.kind, w.mx, w.my,
