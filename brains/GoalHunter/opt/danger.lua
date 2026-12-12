@@ -3978,6 +3978,19 @@ function M.bo_dodge_keys(state, info, keys, taps, now)
   return keys, taps
 end
 
+-- C.BUILDER_OUT_DODGE_SHIELD_HOLD: is the tank parked on its base shield
+-- park point? The close plan's park point is live for this goal
+-- (goal._bsc_park, builder.lua base_shield_any_goal, set each tick), the
+-- tank has arrived there (goal._bsc_arrived, steering.lua bsc_park_target)
+-- and it is on that base.
+function M.on_shield_park(info, goal)
+  local P = goal and goal._bsc_park
+  if not (P and goal._bsc_arrived and P.bmx and info.tankx and info.tanky) then
+    return false
+  end
+  return bit.rshift(info.tankx, 8) == P.bmx and bit.rshift(info.tanky, 8) == P.bmy
+end
+
 function M.builder_move_veto(state, world, info, goal, now, ss_why)
   if info.man_status ~= C.LGM_MOVING then
     state._bo_plan = nil
@@ -4007,6 +4020,14 @@ function M.builder_move_veto(state, world, info, goal, now, ss_why)
   local changed = bp.key ~= key
   local due = now >= bp.next_t
   local ss = state._send_steer
+  if dodge and C.BUILDER_OUT_DODGE_SHIELD_HOLD and M.on_shield_park(info, goal) then
+    -- The tank holds its base shield park point: no dodge, no held keys.
+    if changed or due then
+      bp.key, bp.next_t = key, now + every
+    end
+    state._bo_keys = nil
+    return false
+  end
   if dodge then
     -- Each run tests the plan steering drives now (the send-steer lock's
     -- path too); no lock is made or kept.

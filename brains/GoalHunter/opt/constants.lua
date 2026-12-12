@@ -9705,6 +9705,15 @@ M.LGM_DISPATCH_KEEP_SEEN = true
 -- No new numbers. false => the old walk (he stays). PRESETS.mast and
 -- PRESETS.keel = false.
 M.BUILDER_SIM_STUCK_BLESS = true
+-- BUILDER_OUT_DODGE_SHIELD_HOLD (Andrew 2026-12-12; arena ex9_lag_on).
+-- While the tank is parked on a base shield park point (steering.lua
+-- bsc_park_target: goal._bsc_park live and goal._bsc_arrived, the tank on
+-- that base), builder_move_veto does not run the builder-out dodge: the
+-- tank holds its covered park point. The base shield send already times the
+-- builder's trip to the pill's shots (BUILDER_PILL_SHOT_PRED). No new
+-- numbers. false => the dodge runs there too. PRESETS.mast and PRESETS.keel
+-- = false.
+M.BUILDER_OUT_DODGE_SHIELD_HOLD = true
 -- Send-steer lock guard (Andrew/Lead 2026-12-11; g06 bot2 brain t=7278-7515).
 -- A safe send with pill shots on the nav path locks the tank onto the
 -- c-sim track (danger.lua pill_send_check) for the trip. In g06 the track
@@ -12208,6 +12217,8 @@ M.PRESETS = {
     LGM_DISPATCH_KEEP_SEEN = false,
     --   2026-12-12: the walk-home sims leave a builder on a speed-0 square.
     BUILDER_SIM_STUCK_BLESS = false,
+    --   2026-12-12: the builder-out dodge runs on a base shield park point.
+    BUILDER_OUT_DODGE_SHIELD_HOLD = false,
     --   2026-12-11: the send-steer lock ends on a goal change or a hit,
     --   and a stale nav chain makes no track. KEEL held it to the end.
     BUILDER_SEND_NAV_LOCK_GUARD   = false,
@@ -12958,6 +12969,7 @@ M.PRESETS.mast = {
   BUILDER_OUT_DODGE                 = false,  -- 2.2.1 had no builder-out dodge
   LGM_DISPATCH_KEEP_SEEN            = false,  -- 2026-12-12: 2.2.1 cleared the dispatch record 1 + D thinks after the order
   BUILDER_SIM_STUCK_BLESS           = false,  -- 2026-12-12: 2.2.1 had no builder-out walk-home sim
+  BUILDER_OUT_DODGE_SHIELD_HOLD     = false,  -- 2026-12-12: 2.2.1 had no builder-out dodge
   BUILDER_OUT_RESIM_HORIZON         = 250,
   BUILDER_SEND_NAV_LOCK_GUARD       = false,
   ATTACK_PP_HOLD_SAFE_SPOT          = false,
