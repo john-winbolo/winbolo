@@ -291,6 +291,9 @@ BrainWorldSim *brainWorldSimCreate(void) {
   sim->tank_bump_decay_shift = classic.tank_bump_decay_shift;
   sim->drive_while_sliding   = 0;
   sim->pill_cooldown_step    = 0;
+  sim->hold_hit_radius       = (int) classic.tank_hit_radius;
+  sim->hold_nudge_iter       = (int) classic.tank_nudge_iterations;
+  sim->hold_brake_rate       = (float) classic.tank_brake_rate;
   sim->hit_full_dist         = 0.0f;
   sim->hit_far_frac          = 0.0f;
   sim->lgm.dispatch_tick     = -1;   /* no builder out, as brainWorldSimClear */
@@ -347,6 +350,10 @@ void brainWorldSimClear(BrainWorldSim *sim) {
   sim->real_speed = 0;
   sim->real_turn = 0;
   sim->turn_cap_base = 0.0f;
+  sim->hold_keys = 0;
+  sim->engine_push = 0;
+  sim->hold_push_n = 0;
+  sim->hold_solid_n = 0;
 
   memset(&sim->lgm, 0, sizeof(sim->lgm));
   sim->lgm.dispatch_tick = -1;
@@ -559,6 +566,184 @@ void brainWorldSimSetRealTurn(BrainWorldSim *sim, int on, const float *rates,
   for (i = 0; i < 16; i++) sim->turn_rate[i] = sim->turn_rate[i] * pct / 100;
 }
 
+void brainWorldSimSetHoldKeys(BrainWorldSim *sim, int on, int turn, int accel,
+                              float brake_rate) {
+  SimRules classic;
+  if (!sim) return;
+  simRulesClassic(&classic);
+  sim->hold_keys = on ? 1 : 0;
+  sim->hold_turn = (turn < 0) ? -1 : (turn > 0 ? 1 : 0);
+  sim->hold_accel = (accel < 0) ? -1 : (accel > 0 ? 1 : 0);
+  sim->hold_brake_rate = (brake_rate > 0.0f) ? brake_rate
+                                             : (float) classic.tank_brake_rate;
+}
+
+void brainWorldSimSetEnginePush(BrainWorldSim *sim, int on, int hit_radius,
+                                int nudge_iter) {
+  SimRules classic;
+  if (!sim) return;
+  simRulesClassic(&classic);
+  sim->engine_push = on ? 1 : 0;
+  sim->hold_hit_radius = (hit_radius > 0) ? hit_radius
+                                          : (int) classic.tank_hit_radius;
+  sim->hold_nudge_iter = (nudge_iter > 0) ? nudge_iter
+                                          : (int) classic.tank_nudge_iterations;
+}
+
+void brainWorldSimAddPush(BrainWorldSim *sim, int tick, float angle) {
+  if (!sim || sim->hold_push_n >= WSIM_MAX_HITS) return;
+  sim->hold_push_tick[sim->hold_push_n] = tick;
+  sim->hold_push_angle[sim->hold_push_n] = angle;
+  sim->hold_push_n++;
+}
+
+void brainWorldSimAddHoldSolid(BrainWorldSim *sim, int mx, int my) {
+  if (!sim || sim->hold_solid_n >= 2 * WSIM_MAX_PILLS) return;
+  if (mx < 0 || my < 0 || mx > 255 || my > 255) return;
+  sim->hold_solid_mx[sim->hold_solid_n] = (uint8_t)mx;
+  sim->hold_solid_my[sim->hold_solid_n] = (uint8_t)my;
+  sim->hold_solid_n++;
+}
+
+/* Hold keys: a square tank.c tankBuildingCollision calls solid, as far as
+ * the brain knows it: a building or half building, or a hold_solid square. */
+static int wsim_hold_solid(const BrainWorldSim *sim, int gx, int gy) {
+  int t, i;
+  if (gx < 0 || gy < 0 || gx > 255 || gy > 255) return 0;
+  t = sim->map ? (sim->map[(gy << 8) | gx] & 0x0F) : 7;
+  if (t == 0 || t == 8) return 1;
+  for (i = 0; i < sim->hold_solid_n; i++) {
+    if (sim->hold_solid_mx[i] == gx && sim->hold_solid_my[i] == gy) return 1;
+  }
+  return 0;
+}
+
+/* Hold keys: tank.c tankNudgeBuildings, circle mode, on our tank. */
+static void wsim_hold_nudge(const BrainWorldSim *sim, WSimTank *our) {
+  const int R = sim->hold_hit_radius;
+  const int TILE = 256;
+  int cx = our->wx, cy = our->wy;
+  int pass;
+  for (pass = 0; pass < sim->hold_nudge_iter; pass++) {
+    int cmx = cx >> 8, cmy = cy >> 8;
+    int moved = 0, gx, gy;
+    for (gy = cmy - 1; gy <= cmy + 1; gy++) {
+      for (gx = cmx - 1; gx <= cmx + 1; gx++) {
+        int minX, maxX, minY, maxY, qx, qy, dx, dy, d2;
+        if (!wsim_hold_solid(sim, gx, gy)) continue;
+        minX = gx << 8; maxX = minX + TILE;
+        minY = gy << 8; maxY = minY + TILE;
+        qx = cx < minX ? minX : (cx > maxX ? maxX : cx);
+        qy = cy < minY ? minY : (cy > maxY ? maxY : cy);
+        dx = cx - qx; dy = cy - qy;
+        d2 = dx * dx + dy * dy;
+        if (d2 >= R * R) continue;
+        if (d2 > 0) {
+          float dist = sqrtf((float)d2);
+          float scale = ((float)R - dist) / dist;
+          cx += (int)(dx * scale);
+          cy += (int)(dy * scale);
+        } else {
+          int pL = cx - minX, pR = maxX - cx, pT = cy - minY, pB = maxY - cy;
+          int m = pL, ax = 0;
+          if (pR < m) { m = pR; ax = 1; }
+          if (pT < m) { m = pT; ax = 2; }
+          if (pB < m) { m = pB; ax = 3; }
+          if      (ax == 0) cx -= (m + R);
+          else if (ax == 1) cx += (m + R);
+          else if (ax == 2) cy -= (m + R);
+          else              cy += (m + R);
+        }
+        moved = 1;
+      }
+    }
+    if (!moved) break;
+  }
+  if (cx < 0) cx = 0; else if (cx > 65535) cx = 65535;
+  if (cy < 0) cy = 0; else if (cy > 65535) cy = 65535;
+  our->wx = cx;
+  our->wy = cy;
+}
+
+/* Hold keys: one tick of our tank's drive (tank.c tankTurn twice,
+ * tankAccel, tankMoveUnified Step 2; wsim_engine_push_step does Steps
+ * 3-4). spd, resid, ang, first_l, first_r are the tank's speed (WU/tick),
+ * move residual, heading (bradians) and turn ramp counts, kept across
+ * ticks by the caller. */
+static void wsim_hold_step(BrainWorldSim *sim, WSimTank *our,
+                           float *spd, int *resid, float *ang,
+                           int *first_l, int *first_r) {
+  int terrain = wsim_terrain_at(sim->map, our->wx, our->wy);
+  float cap = sim->terrain_speed[terrain];
+  int k;
+  /* tankTurn on the keys tick and on the game tick. */
+  for (k = 0; k < 2; k++) {
+    float amt = sim->turn_rate[terrain] / 2.0f;
+    if (sim->hold_turn < 0) {
+      if (*first_l < 6) { (*first_l)++; amt /= 8.0f; }
+      *ang -= amt;
+      if (*ang < 0.0f) *ang += 256.0f;
+    } else {
+      *first_l = 0;
+    }
+    if (sim->hold_turn > 0) {
+      if (*first_r < 6) { (*first_r)++; amt /= 8.0f; }
+      *ang += amt;
+      if (*ang > 256.0f) *ang -= 256.0f;
+    } else {
+      *first_r = 0;
+    }
+  }
+  /* tankAccel. */
+  if (sim->hold_accel < 0 || *spd > cap) {
+    float sub = *spd;
+    if (*spd > cap) sub = *spd - sim->real_decel_rate;
+    if (sim->hold_accel < 0) sub -= sim->hold_brake_rate;
+    if (sub > *spd) {
+      *spd = 0.0f;
+    } else {
+      *spd = sub;
+      if (*spd < 0.0f) *spd = 0.0f;
+    }
+  } else if (*spd < cap && sim->hold_accel > 0) {
+    *spd += sim->real_accel_rate;
+    if (*spd > cap) *spd = cap;
+  }
+  /* Step 2: the residual move on the 16-way heading. */
+  *resid += (int)*spd;
+  if (*resid >= sim->real_min_move) {
+    int ax, ay;
+    utilCalcDistance(&ax, &ay, (TURNTYPE)utilGet16Dir((TURNTYPE)*ang), *resid);
+    our->wx += ax;
+    our->wy += ay;
+    *resid = 0;
+  }
+}
+
+/* Engine push (hold keys, or brainWorldSimSetEnginePush): our tank's push
+ * after its drive this tick (tank.c tankMoveUnified Steps 3-4). */
+static void wsim_engine_push_step(BrainWorldSim *sim, WSimTank *our, int tick) {
+  int k;
+  /* A hit on the tick before sets the push (tankShellKnockback runs in
+   * shellsUpdate, after this tank's move); a new hit replaces it. */
+  for (k = 0; k < sim->hold_push_n; k++) {
+    if (sim->hold_push_tick[k] == tick - 1) {
+      int nx, ny;
+      utilCalcDistance(&nx, &ny, (TURNTYPE)sim->hold_push_angle[k],
+                       sim->tank_slide_step);
+      our->bump_x = nx * 512;
+      our->bump_y = ny * 512;
+    }
+  }
+  /* Step 3: the push, with no stop of its own. */
+  our->wx += wsim_bump_step(our->bump_x);
+  our->wy += wsim_bump_step(our->bump_y);
+  our->bump_x = wsim_bump_decay(our->bump_x, sim->tank_bump_decay_shift);
+  our->bump_y = wsim_bump_decay(our->bump_y, sim->tank_bump_decay_shift);
+  /* Step 4: the building nudge stops the move and the push. */
+  wsim_hold_nudge(sim, our);
+}
+
 static int wsim_exit_clear(const BrainWorldSim *sim, const WSimTank *our) {
   int i;
   int r2 = sim->pill_range * sim->pill_range;
@@ -629,6 +814,8 @@ WSimResult brainWorldSimRun(BrainWorldSim *sim, int max_ticks) {
    * fired (the hit below is instant). Pushes wait here for their tick. */
   struct { int tick; int32_t bx, by; float vx, vy; } push_q[8];
   int push_n = 0;
+  /* Hold keys: the turn ramp counts (tank.c firstLeft / firstRight). */
+  int hold_first_l = 0, hold_first_r = 0;
 
   memset(&result, 0, sizeof(result));
   result.arrival_tick = -1;
@@ -670,8 +857,12 @@ WSimResult brainWorldSimRun(BrainWorldSim *sim, int max_ticks) {
     /* ============================================================= */
     /* With drive_while_sliding the tank drives while a push moves it, as
      * in the game (tank.c: Step 2 drive, then Step 3 the push). */
-    if (path_idx < sim->num_path &&
-        (sim->drive_while_sliding || !wsim_sliding(our))) {
+    if (sim->hold_keys) {
+      wsim_hold_step(sim, our, &real_spd, &real_resid, &turn_angle,
+                     &hold_first_l, &hold_first_r);
+    } else if (path_idx < sim->num_path &&
+        (sim->drive_while_sliding || sim->engine_push ||
+         !wsim_sliding(our))) {
       int dest_wx = (sim->path[path_idx].mx << 8) + 128;
       int dest_wy = (sim->path[path_idx].my << 8) + 128;
       int terrain = wsim_terrain_at(sim->map, our->wx, our->wy);
@@ -810,7 +1001,8 @@ WSimResult brainWorldSimRun(BrainWorldSim *sim, int max_ticks) {
              * the tank now stands on the spot and the pills keep firing,
              * which is the part of the trip that actually kills bots that
              * park next to a hostile pillbox. */
-            if (sim->dwell_ticks <= 0) goto done;
+            /* Engine push: the tank stands there and the run goes on. */
+            if (sim->dwell_ticks <= 0 && !sim->engine_push) goto done;
           }
         } else if (!turning) {
           our->wx += (int)(dx * move / dist);
@@ -871,13 +1063,17 @@ WSimResult brainWorldSimRun(BrainWorldSim *sim, int max_ticks) {
       }
       push_n = k;
     }
-    wsim_apply_slide(sim, our);
-    wsim_apply_bump(sim, our);
+    if (sim->hold_keys || sim->engine_push) {
+      wsim_engine_push_step(sim, our, tick);
+    } else {
+      wsim_apply_slide(sim, our);
+      wsim_apply_bump(sim, our);
+    }
 
     /* 2b. Proximity arrival — pill knockback can prevent exact waypoint
      * arrival, trapping the tank in a push-approach loop until death.
      * If we're within 1 tile of the final waypoint, count as arrived. */
-    if (path_idx < incoming_end && result.arrival_tick < 0) {
+    if (!sim->hold_keys && path_idx < incoming_end && result.arrival_tick < 0) {
       int last_idx = incoming_end - 1;
       int final_wx = (sim->path[last_idx].mx << 8) + 128;
       int final_wy = (sim->path[last_idx].my << 8) + 128;
@@ -892,7 +1088,7 @@ WSimResult brainWorldSimRun(BrainWorldSim *sim, int max_ticks) {
           exit_armour0 = our->armour;
           path_idx = incoming_end;  /* drive the exit leg from here */
         }
-        if (sim->dwell_ticks <= 0 && !in_exit) goto done;
+        if (sim->dwell_ticks <= 0 && !in_exit && !sim->engine_push) goto done;
         /* Dwelling: retire the rest of the path so the tank stops
          * advancing and holds here (section 1's dwell-hold branch keys
          * off path_idx >= num_path). Close enough is arrived. */
@@ -1153,7 +1349,13 @@ WSimResult brainWorldSimRun(BrainWorldSim *sim, int max_ticks) {
                 t->slide_vx = WSIM_SLIDE_INITIAL_SPEED * sinf(ang);
                 t->slide_vy = WSIM_SLIDE_INITIAL_SPEED * (-cosf(ang));
               }
-              if (sim->real_turn && t->is_ours) {
+              if ((sim->hold_keys || sim->engine_push) && t->is_ours) {
+                /* Engine push: only hold_push pushes our tank. */
+                t->bump_x = keep_bx;
+                t->bump_y = keep_by;
+                t->slide_vx = keep_vx;
+                t->slide_vy = keep_vy;
+              } else if (sim->real_turn && t->is_ours) {
                 /* Queue the push for the tick the shell lands: the flight
                  * at WSIM_SHELL_WU_PER_TICK. A full queue drops it. */
                 if (push_n < 8) {
@@ -1245,7 +1447,7 @@ WSimResult brainWorldSimRun(BrainWorldSim *sim, int max_ticks) {
      * arrival_tick .. arrival_tick + N - 1. Without it, N would buy N+1.
      * With dwell_ticks == 0 the test stays the tautology `tick - arrival
      * + 1 >= 0`, so the no-dwell condition is unchanged. */
-    if (path_idx >= sim->num_path &&
+    if (!sim->hold_keys && !sim->engine_push && path_idx >= sim->num_path &&
         (result.arrival_tick < 0 ||
          tick - result.arrival_tick + 1 >= sim->dwell_ticks) &&
         (sim->lgm.dispatch_tick < 0 || sim->lgm.active >= 2)) {

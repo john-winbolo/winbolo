@@ -6888,6 +6888,11 @@ function M.steer(state, world, info, goal)
     end
   end
   local keys, taps = steer_core(state, world, info, goal)
+  -- C.BUILDER_OUT_DODGE (2026-12-11): the held input while our builder is
+  -- out (danger.builder_move_veto picked it).
+  if C.BUILDER_OUT_DODGE and C.BUILDER_SIM_TANK_MOVE and keys and state._bo_keys then
+    keys, taps = require("danger").bo_dodge_keys(state, info, keys, taps, state.tick or 0)
+  end
   -- C.BASE_SHIELD_V2_STAY (2026-12-06): no shot at the shield pill while
   -- the sustain loop runs (the shell lands on our own wall).
   if C.BASE_SHIELD_V2_STAY and keys and state._bss then

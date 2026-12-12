@@ -3616,6 +3616,49 @@ static int l_wsim_set_real_speed(lua_State *L) {
   return 0;
 }
 
+/* wsim_set_hold_keys(on [, turn, accel, brake_rate]) -- our tank holds
+ * fixed keys for the whole run instead of driving its path (see
+ * BrainWorldSim::hold_keys). turn: -1 left, 0 none, 1 right; accel: 1
+ * accelerate, 0 none, -1 brake. A missing or non-positive rate takes the
+ * classic rule. Call it after wsim_set_real_speed and wsim_set_real_turn
+ * (it uses their rates). */
+static int l_wsim_set_hold_keys(lua_State *L) {
+  WSIM_GET(L);
+  brainWorldSimSetHoldKeys(ws, lua_toboolean(L, 1),
+                           (int)luaL_optinteger(L, 2, 0),
+                           (int)luaL_optinteger(L, 3, 0),
+                           (float)luaL_optnumber(L, 4, 0.0));
+  return 0;
+}
+
+/* wsim_set_engine_push(on [, hit_radius, nudge_iter]) -- the engine's
+ * push and building nudge on our tank (see BrainWorldSim::engine_push). */
+static int l_wsim_set_engine_push(lua_State *L) {
+  WSIM_GET(L);
+  brainWorldSimSetEnginePush(ws, lua_toboolean(L, 1),
+                             (int)luaL_optinteger(L, 2, 0),
+                             (int)luaL_optinteger(L, 3, 0));
+  return 0;
+}
+
+/* wsim_add_push(tick, angle) -- a shell hit on our tank on run tick `tick`
+ * from shell angle `angle` (bradians), for hold keys. */
+static int l_wsim_add_push(lua_State *L) {
+  WSIM_GET(L);
+  brainWorldSimAddPush(ws, (int)luaL_checkinteger(L, 1),
+                       (float)luaL_checknumber(L, 2));
+  return 0;
+}
+
+/* wsim_add_hold_solid(mx, my) -- a square the hold-keys building nudge
+ * treats as solid (a live pill, a base our tank cannot drive on). */
+static int l_wsim_add_hold_solid(lua_State *L) {
+  WSIM_GET(L);
+  brainWorldSimAddHoldSolid(ws, (int)luaL_checkinteger(L, 1),
+                            (int)luaL_checkinteger(L, 2));
+  return 0;
+}
+
 /* wsim_set_real_turn(on [, pct [, rates]]): pct = the tank's turn
  * modifier (100 = none); rates = a table of 16 turn rates by terrain type
  * (index 0..15), nil = the classic rates. */
@@ -3798,6 +3841,10 @@ void brainCoreRegisterWorldSim(lua_State *L, BrainWorldSim **wsPtr) {
     { "wsim_set_real_speed",    l_wsim_set_real_speed },
     { "wsim_set_real_turn",     l_wsim_set_real_turn },
     { "wsim_set_turn_cap",      l_wsim_set_turn_cap },
+    { "wsim_set_hold_keys",     l_wsim_set_hold_keys },
+    { "wsim_set_engine_push",   l_wsim_set_engine_push },
+    { "wsim_add_push",          l_wsim_add_push },
+    { "wsim_add_hold_solid",    l_wsim_add_hold_solid },
     { "wsim_run",               l_wsim_run },
     { "wsim_our_track",         l_wsim_our_track },
     { "wsim_our_track_long",    l_wsim_our_track_long },

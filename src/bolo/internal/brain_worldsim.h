@@ -252,6 +252,41 @@ struct BrainWorldSim {
   float         turn_cap_start;        /* bradians */
   float         turn_cap_floor;        /* WU/tick */
 
+  /* Hold keys (brainWorldSimSetHoldKeys, C.BUILDER_OUT_DODGE). 0 (the
+   * default, and what a clear restores) drives our tank along its path.
+   * On, with real_speed and real_turn set for their rates: our tank
+   * ignores the path and holds the same keys every tick, as the engine
+   * does (tank.c): two tankTurn calls a tick (the keys tick and the game
+   * tick), each turn_rate / 2 with the first 6 calls to one side at an
+   * eighth; tankAccel with the accelerate key, the brake key
+   * (hold_brake_rate more off) or neither; the tankMoveUnified residual
+   * move on the 16-way heading; then the WinBolo push (bump, tank.c
+   * tankBumpStep / tankBumpDecay, no axis stop); then the circle building
+   * nudge (tankNudgeBuildings: radius hold_hit_radius, hold_nudge_iter
+   * passes, against building and half building squares and the
+   * hold_solid squares). A shell hit on our tank comes only from
+   * hold_push: hit tick and shell angle; the push (tank_slide_step along
+   * the angle, in 512ths) is set for the next tick, as tankShellKnockback
+   * after shellsUpdate. The pills' own hits take armour but do not push.
+   * The run goes to max_ticks (or our death): no path ends it.
+   * engine_push (brainWorldSimSetEnginePush): the same push and nudge on
+   * our tank in path mode (after its drive), for the plan's track. Hold
+   * keys implies it. A clear turns both off and drops the pushes and the
+   * solid squares; the radius and pass count survive it. */
+  int           hold_keys;
+  int           engine_push;
+  int           hold_turn;             /* -1 left, 0 none, +1 right */
+  int           hold_accel;            /* +1 accelerate, 0 none, -1 brake */
+  float         hold_brake_rate;       /* WU/tick per tick (tank_brake_rate) */
+  int           hold_hit_radius;       /* WU (tank_hit_radius) */
+  int           hold_nudge_iter;       /* passes (tank_nudge_iterations) */
+  int           hold_push_n;
+  int           hold_push_tick[WSIM_MAX_HITS];
+  float         hold_push_angle[WSIM_MAX_HITS];
+  int           hold_solid_n;
+  uint8_t       hold_solid_mx[2 * WSIM_MAX_PILLS];
+  uint8_t       hold_solid_my[2 * WSIM_MAX_PILLS];
+
   /* Cooperative abort flag (SDL_AtomicInt *). Polled at the per-tick
    * checkpoint in brainWorldSimRun. NULL disables polling. void * so
    * this header doesn't pull in SDL3 — the .c file casts on read. */
@@ -334,6 +369,24 @@ void brainWorldSimSetRealTurn(BrainWorldSim *sim, int on, const float *rates,
                               int pct);
 void brainWorldSimSetRealSpeed(BrainWorldSim *sim, int on, float accel_rate,
                                float decel_rate, int min_move);
+
+/* Hold keys for the next run (see the BrainWorldSim hold fields). turn:
+ * -1 left, 0 none, +1 right; accel: +1 accelerate, 0 none, -1 brake. A
+ * brake rate <= 0 takes the classic rule. Set real
+ * speed and real turn first. A clear turns it off and drops the pushes
+ * and the solid squares. */
+void brainWorldSimSetHoldKeys(BrainWorldSim *sim, int on, int turn, int accel,
+                              float brake_rate);
+/* The engine push on our tank in any mode (see BrainWorldSim::engine_push).
+ * A radius or pass count <= 0 takes the classic rule. */
+void brainWorldSimSetEnginePush(BrainWorldSim *sim, int on, int hit_radius,
+                                int nudge_iter);
+/* A shell hit on our tank on run tick `tick` from shell angle `angle`
+ * (bradians), for hold keys. A full list drops it. */
+void brainWorldSimAddPush(BrainWorldSim *sim, int tick, float angle);
+/* A square the hold-keys nudge treats as solid (a live pill, a base our
+ * tank cannot drive on). A full list drops it. */
+void brainWorldSimAddHoldSolid(BrainWorldSim *sim, int mx, int my);
 
 /*********************************************************
  * Run simulation
