@@ -4133,6 +4133,25 @@ end
 
 local metrics_mod = nil
 
+-- init.lua: may the dispatch record (state._lgm_dispatch) go? Called while
+-- the builder reads as in the tank. Old rule: 1 + D thinks after the order
+-- (D = quick_repair.lag_d, the key delay). C.LGM_DISPATCH_KEEP_SEEN: once
+-- fire_block has seen him out on this errand (own.seen_out) he is back now;
+-- an order not seen acted on waits the view's age as well (info.ping_ms as
+-- the engine splits it, the pill shot prediction's `down`).
+function M.dispatch_done(state, info, now)
+  local disp = state._lgm_dispatch
+  if not disp then return true end
+  local age = now - (disp.tick or 0)
+  local bound = 1 + require("quick_repair").lag_d(state)
+  if not C.LGM_DISPATCH_KEEP_SEEN then return age > bound end
+  local fb = state._fire_block
+  if fb and fb.own and fb.own.seen_out == disp.tick then return true end
+  local ping = tonumber(info and info.ping_ms) or 0
+  if ping < 0 then ping = 0 end
+  return age > bound + math.floor(math.floor((ping + 10) / 20) / 2)
+end
+
 function M.fire_block(state, world, info, keys, taps, now)
   if not C.FIRE_BLOCK_FRIENDLY_BUILDER then return keys, taps end
   local fb = state._fire_block

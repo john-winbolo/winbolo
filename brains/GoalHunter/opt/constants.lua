@@ -9679,6 +9679,20 @@ M.BUILDER_OUT_RESIM_EVERY   = 50    -- 1 s
 -- BUILDER_OUT_RESIM_EVERY ticks.
 -- PRESETS.mast and PRESETS.keel = false.
 M.BUILDER_OUT_DODGE = true
+-- LGM_DISPATCH_KEEP_SEEN (Andrew 2026-12-12, "Yes, fix it"; arena
+-- ex9_lag_on with -brain-lag-ms 100, brain t=951-1006). The dispatch
+-- record (state._lgm_dispatch, init.lua) was cleared 1 + D thinks after
+-- the order (D = quick_repair.lag_d, the key delay) while the builder still
+-- read as in the tank. Under lag the brain sees him leave later (the order's
+-- trip plus the view's age), so the record was gone before he was seen out:
+-- every builder-out model then took the "back" branch (no walk out, no stand).
+-- true => the record stays until the brain has seen the builder out on that
+-- errand (danger.fire_block own.seen_out) and back in the tank. An order he
+-- never acts on is cleared at 1 + D + the view's age in thinks (info.ping_ms
+-- split as the engine does: ((ping + 10) / 20) / 2, the pill shot
+-- prediction's `down`). No new numbers. false => the old clear.
+-- PRESETS.mast and PRESETS.keel = false.
+M.LGM_DISPATCH_KEEP_SEEN = true
 -- Send-steer lock guard (Andrew/Lead 2026-12-11; g06 bot2 brain t=7278-7515).
 -- A safe send with pill shots on the nav path locks the tank onto the
 -- c-sim track (danger.lua pill_send_check) for the trip. In g06 the track
@@ -12178,6 +12192,8 @@ M.PRESETS = {
     --   re-sim looks 250 ticks ahead.
     BUILDER_OUT_DODGE = false,
     BUILDER_OUT_RESIM_HORIZON = 250,
+    --   2026-12-12: the dispatch record clears 1 + D thinks after the order.
+    LGM_DISPATCH_KEEP_SEEN = false,
     --   2026-12-11: the send-steer lock ends on a goal change or a hit,
     --   and a stale nav chain makes no track. KEEL held it to the end.
     BUILDER_SEND_NAV_LOCK_GUARD   = false,
@@ -12926,6 +12942,7 @@ M.PRESETS.mast = {
   BUILDER_SEND_MARGIN_EXACT         = false,  -- 2.2.1 had no send margin
   BUILDER_SIM_TANK_MOVE             = false,  -- 2.2.1 had no send sim
   BUILDER_OUT_DODGE                 = false,  -- 2.2.1 had no builder-out dodge
+  LGM_DISPATCH_KEEP_SEEN            = false,  -- 2026-12-12: 2.2.1 cleared the dispatch record 1 + D thinks after the order
   BUILDER_OUT_RESIM_HORIZON         = 250,
   BUILDER_SEND_NAV_LOCK_GUARD       = false,
   ATTACK_PP_HOLD_SAFE_SPOT          = false,
