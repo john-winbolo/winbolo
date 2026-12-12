@@ -713,7 +713,6 @@ static const UnitTestEntry s_tests[] = {
       run_bot_host_place_keep_batch_cpu_limit },
     { "bot_host_enforce_over_warns", run_bot_host_enforce_over_warns },
     { "bot_host_enforce_good_host", run_bot_host_enforce_good_host },
-    { "bot_host_freeze_came_back", run_bot_host_freeze_came_back },
     { "bot_host_enforce_off_keeps_fall_back",
       run_bot_host_enforce_off_keeps_fall_back },
     { "bot_host_overrun_window_rate", run_bot_host_overrun_window_rate },

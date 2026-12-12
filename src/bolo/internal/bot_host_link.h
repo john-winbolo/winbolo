@@ -898,58 +898,6 @@ void botHostOverWarnInit(BotHostOverWarn *w);
 bool botHostOverWarnStep(BotHostOverWarn *w, int serverBots, int serverSlots,
                          bool hostTakes);
 
-/* ---- Bots that came back past the server's slots ----------------------- */
-
-/* With -bothost-enforce-server-limit on, while a game runs with no
- * scenario: a bot that comes back to the server from a Bot Host (its host
- * left, for example when the player who ran it leaves) does not run past
- * the server's limit. The limit is the server's bot slots (the lobby's
- * Server bot slots, -botcapacity), or the -bots count when that is more.
- *
- * While the server runs more bots than its limit and no Bot Host can take
- * one, a bot that came back is frozen: its brain goes and its tank stops.
- * A frozen bot that waits dropTicks running ticks (60 s) leaves the game.
- * The longest-frozen bot runs again first: when the server has room under
- * its limit, or when a Bot Host can take a bot (one each step, which the
- * spread then moves there). Only a bot that came back is frozen: a bot
- * added past the slots in the lobby or by Add Bot runs, with the warning
- * (BotHostOverWarn). When the game stops running every frozen bot runs
- * again (botHostFreezeNewGame). */
-#define BOT_HOST_FREEZE_SEATS      32
-#define BOT_HOST_FREEZE_DROP_TICKS 3000   /* 60 s at 50 ticks a second */
-
-typedef enum {
-    BOT_HOST_FREEZE_NONE = 0,
-    BOT_HOST_FREEZE_FREEZE,   /* stop the bot: no brain, no keys */
-    BOT_HOST_FREEZE_RESUME,   /* the bot runs on the server again */
-    BOT_HOST_FREEZE_DROP      /* the bot leaves the game */
-} BotHostFreezeAct;
-
-typedef struct {
-    bool     came[BOT_HOST_FREEZE_SEATS];     /* came back from a host */
-    bool     frozen[BOT_HOST_FREEZE_SEATS];
-    uint32_t frozenAt[BOT_HOST_FREEZE_SEATS]; /* running tick it froze */
-} BotHostFreeze;
-
-void botHostFreezeInit(BotHostFreeze *f);
-/* Seat s came back to the server from a Bot Host while the game runs. */
-void botHostFreezeNoteCame(BotHostFreeze *f, int s);
-bool botHostFreezeIsFrozen(const BotHostFreeze *f, int s);
-/* The game stopped running: every seat starts again. out[s] is
- * BOT_HOST_FREEZE_RESUME for each seat that was frozen (n seats). Returns
- * the count of those. */
-int  botHostFreezeNewGame(BotHostFreeze *f, BotHostFreezeAct *out, int n);
-/* One step while the game runs, at running tick now. serverBot[s]: seat s
- * is a bot the server runs or holds (not on a host); a frozen seat stays
- * one until its bot leaves. serverBots: the server's running bots (frozen
- * ones not counted). limit: the server's limit. hostTakes: a good Bot Host
- * has a slot (or an offer waits). out[s] gets the action for seat s.
- * Returns the count of actions. */
-int  botHostFreezeStep(BotHostFreeze *f, const bool *serverBot, int n,
-                       int serverBots, int limit, bool hostTakes,
-                       uint32_t now, uint32_t dropTicks,
-                       BotHostFreezeAct *out);
-
 /* ---- The lobby's wait for a Bot Host's brain files --------------------- */
 
 /* While a Bot Host gets the server's brain files the lobby waits for it

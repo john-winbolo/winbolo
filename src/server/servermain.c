@@ -1108,11 +1108,9 @@ void printArgs() {
   fprintf(stderr, "                given as well still counts\n");
   fprintf(stderr, "-record-bothost-data - write the bot placement probes, free CPU readings and decisions into the round log (.wbv)\n");
   fprintf(stderr, "-bothost-enforce-server-limit <0|1> - 1: no bot is placed on the server past its own slots, and a\n");
-  fprintf(stderr, "                bot past them moves to a good Bot Host with a slot. With no such host every bot\n");
-  fprintf(stderr, "                runs on the server, and the players are told once that the bots may play worse. But\n");
-  fprintf(stderr, "                in a running game with no scenario, a bot that comes back from a Bot Host past the\n");
-  fprintf(stderr, "                server's limit (its slots, or -bots N when more) is frozen, and leaves after 60 s\n");
-  fprintf(stderr, "                frozen. 0: the placement puts bots on the server past its slots, as before\n");
+  fprintf(stderr, "                bot past them moves to a good Bot Host with a slot. No bot is ever held: with no such\n");
+  fprintf(stderr, "                host every bot runs on the server, and the players are told once that the bots may\n");
+  fprintf(stderr, "                play worse. 0: the placement puts bots on the server past its slots, as before\n");
   fprintf(stderr, "                (default 1)\n");
   fprintf(stderr, "-bothost-code <official|custom> - official: no brain file goes to a Bot Host; a bot runs on a\n");
   fprintf(stderr, "                host only when the host's own install holds its brain, file for file. custom: hosts\n");
@@ -3725,9 +3723,6 @@ int main(int argc, char **argv) {
                       "bots\n", numBots);
       numBots = 0;
     }
-    /* -bots N: with Bot Hosts, the server's limit for bots that come back
-     * from a host is at least N. */
-    transportUdpServerSetBotHostStartBots(numBots);
     if (brainPath[0] != '\0') {
       int i;
       /* Brain debug / profiling flags. Canonical names are -brain-debug and

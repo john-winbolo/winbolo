@@ -945,16 +945,11 @@ void transportUdpServerSetBotHostRecord(bool on);
 void transportUdpServerSetBotHostSpreadEven(bool on);
 /* -bothost-enforce-server-limit <0|1>: 1 (the default), the placement puts
  * no bot on the server past its own slots, and a bot past them moves to a
- * good Bot Host with a slot. With no such host every bot runs on the
- * server, and the players are told once that the bots may play worse; but
- * in a running game with no scenario a bot that comes back from a Bot Host
- * past the server's limit is frozen, and leaves after 60 s frozen. 0, the
- * placement puts bots on the server past its slots, as before. */
+ * good Bot Host with a slot. No bot is held: with no such host every bot
+ * runs on the server, and the players are told once that the bots may play
+ * worse. 0, the placement puts bots on the server past its slots, as
+ * before. */
 void transportUdpServerSetBotHostEnforceServerLimit(bool on);
-/* -bots N: with -bothost-enforce-server-limit on, the server's limit for
- * bots that come back from a Bot Host in a running game is at least N (its
- * slots otherwise). 0 (the default) adds nothing. */
-void transportUdpServerSetBotHostStartBots(int n);
 /* -bothost-code official|custom. Official (false, the default): the
  * server sends no brain file to any Bot Host and places a bot only on a host
  * whose install holds its brain, file for file. Custom (true): hosts
