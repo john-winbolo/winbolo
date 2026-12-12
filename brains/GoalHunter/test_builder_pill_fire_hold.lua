@@ -937,13 +937,18 @@ do
   check("BUILDER_SIM_TANK_MOVE default true", C.BUILDER_SIM_TANK_MOVE == true)
   check("PRESETS.keel off", C.PRESETS.keel.BUILDER_SIM_TANK_MOVE == false)
   check("PRESETS.mast off", C.PRESETS.mast.BUILDER_SIM_TANK_MOVE == false)
-  check("BUILDER_OUT_RESIM_HORIZON 250", C.BUILDER_OUT_RESIM_HORIZON == 250)
+  check("BUILDER_OUT_RESIM_HORIZON 100", C.BUILDER_OUT_RESIM_HORIZON == 100)
   check("BUILDER_OUT_RESIM_EVERY 50", C.BUILDER_OUT_RESIM_EVERY == 50)
-  local all50 = true
+  check("PRESETS.keel horizon 250", C.PRESETS.keel.BUILDER_OUT_RESIM_HORIZON == 250)
+  check("PRESETS.mast horizon 250", C.PRESETS.mast.BUILDER_OUT_RESIM_HORIZON == 250)
+  check("BUILDER_OUT_DODGE default true", C.BUILDER_OUT_DODGE == true)
+  check("PRESETS.keel dodge off", C.PRESETS.keel.BUILDER_OUT_DODGE == false)
+  check("PRESETS.mast dodge off", C.PRESETS.mast.BUILDER_OUT_DODGE == false)
+  local all5 = true
   for lv = 1, 10 do
-    if C.BRAIN_CAPACITY_LEVELS[lv].bo_resim_iv ~= 50 then all50 = false end
+    if C.BRAIN_CAPACITY_LEVELS[lv].bo_resim_iv ~= 5 then all5 = false end
   end
-  check("every tier row: bo_resim_iv 50", all50)
+  check("every tier row: bo_resim_iv 5", all5)
   local W = { pills = {}, pill_at = {} }
   -- One shell of p2 flying west (192) hits the still tank's east edge on
   -- tick 20; the push moves it west from tick 21.
@@ -991,6 +996,9 @@ end
 -- BUILDER_OUT_RESIM_EVERY ticks (the tier row's bo_resim_iv), not every tick.
 print("15. own move while he is out (BUILDER_SIM_TANK_MOVE)")
 do
+  -- The old re-sim (the lock on the old path): BUILDER_OUT_DODGE off.
+  local dodge0 = C.BUILDER_OUT_DODGE
+  C.BUILDER_OUT_DODGE = false
   local W = { pills = {}, pill_at = {} }
   local CS = { TX + 20, TY - 112 - 32 * 10, 128, 2, 20 }
   local WEST = {}
@@ -1054,21 +1062,30 @@ do
   check("not due yet: no run", count("^BUILDER_RESIM") == n0)
   danger.builder_move_veto(st, W, out_info(), st.goal, 1005 + 50, nil)
   check("due: one run", count("^BUILDER_RESIM") == n0 + 1)
-  -- The capacity tier row's bo_resim_iv wins over the knob: the run at
-  -- +50 sets the next one +100 on.
+  -- BUILDER_OUT_DODGE off: the capacity tier row's bo_resim_iv is not
+  -- used; BUILDER_OUT_RESIM_EVERY (50) runs.
   st._capacity = { bo_resim_iv = 100 }
   danger.builder_move_veto(st, W, out_info(), st.goal, 1105, nil)
-  check("tier row bo_resim_iv 100: due at the old +50", count("^BUILDER_RESIM") == n0 + 2)
+  check("dodge off, tier row 100: due at +50", count("^BUILDER_RESIM") == n0 + 2)
   danger.builder_move_veto(st, W, out_info(), st.goal, 1155, nil)
-  check("tier row bo_resim_iv 100: not due at +50", count("^BUILDER_RESIM") == n0 + 2)
+  check("dodge off, tier row 100: due at +50 again", count("^BUILDER_RESIM") == n0 + 3)
+  -- BUILDER_OUT_DODGE on: the tier row's bo_resim_iv wins; the run at +50
+  -- sets the next one +100 on.
+  C.BUILDER_OUT_DODGE = true
   danger.builder_move_veto(st, W, out_info(), st.goal, 1205, nil)
-  check("tier row bo_resim_iv 100: due at +100", count("^BUILDER_RESIM") == n0 + 3)
+  check("dodge on, tier row 100: due at the old +50", count("^BUILDER_RESIM") == n0 + 4)
+  danger.builder_move_veto(st, W, out_info(), st.goal, 1255, nil)
+  check("dodge on, tier row 100: not due at +50", count("^BUILDER_RESIM") == n0 + 4)
+  danger.builder_move_veto(st, W, out_info(), st.goal, 1305, nil)
+  check("dodge on, tier row 100: due at +100", count("^BUILDER_RESIM") == n0 + 5)
+  C.BUILDER_OUT_DODGE = false
   st._capacity = nil
   -- Builder home: the plan record clears.
   local info = out_info()
   info.man_status = C.LGM_INTANK
-  danger.builder_move_veto(st, W, info, st.goal, 1300, nil)
+  danger.builder_move_veto(st, W, info, st.goal, 1400, nil)
   check("home: plan record cleared", st._bo_plan == nil)
+  C.BUILDER_OUT_DODGE = dodge0
 end
 for k, v in pairs(FOREST0) do FOREST[k] = v end
 

@@ -2135,6 +2135,16 @@ int run_tank_knockback_rules_respawn(void);
 int run_tank_mine_sweep_follows_heading(void);
 int run_tank_knockback_mac_off_ignores_bonus(void);
 
+/* The c-sim's hold-keys mode against the engine (test_wsim_hold_push.c):
+ * the same tank, held keys and shell hits in tankUpdate and in
+ * brainWorldSimRun give the same place on every tick, the push
+ * (tankShellKnockback) and the building nudge included. */
+int run_wsim_hold_push_still(void);
+int run_wsim_hold_push_driving(void);
+int run_wsim_hold_push_brake(void);
+int run_wsim_hold_push_building(void);
+int run_wsim_hold_push_two_hits(void);
+
 /* The destroyed state on the wire (test_tank_status_wire.c): tankStatus
  * carries TANK_STATUS_DEAD (in the respawn wait) and TANK_STATUS_DESTROYED
  * (destroyed, not yet respawned) to every recipient, and armour is a plain

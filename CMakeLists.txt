@@ -4714,6 +4714,7 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_tank_alliance_unfielded.c
     tests/unit/test_tank_death_state.c
     tests/unit/test_tank_knockback.c
+    tests/unit/test_wsim_hold_push.c
     tests/unit/test_tank_mine_sweep.c
     tests/unit/test_tank_status_wire.c
     tests/unit/test_voice_flags.c
@@ -6694,6 +6695,11 @@ set(_unit_test_names
     tank_knockback_rules_respawn
     tank_mine_sweep_follows_heading
     tank_knockback_mac_off_ignores_bonus
+    wsim_hold_push_still
+    wsim_hold_push_driving
+    wsim_hold_push_brake
+    wsim_hold_push_building
+    wsim_hold_push_two_hits
     tank_status_wire_bits
     tank_status_wire_start_find_round_trip
     two_clients_full_sync_independent
