@@ -4335,6 +4335,14 @@ M._eval_pps_body = function(state, world, info, tmx, tmy, boat, ammo, only)
   -- aggressive / 0% util, MAST 20/45/20/15; read live from PP.TARGET_*, which a
   -- per-bot "portfolio=" init arg may replace).
   local pf_counts  = PP.counts(world, state.tick)
+  -- C.REPOS_PLACE_FROM_VOTE: placing a moved pill (a swap, or a dead own
+  -- pill picked up) uses the balance from the start of the move, and
+  -- near_repos_origin bans its old tile and the 8 squares around it
+  -- (the heatmap mirror takes the balance only). A state field, not a
+  -- local (this function is near its local cap).
+  state._repo_pv_ban = C.REPOS_PLACE_FROM_VOTE and (info.carried_pills or 0) > 0
+    and require("reposition_vote").place_vote_ctx(state) or nil
+  if state._repo_pv_ban then pf_counts = state._repo_pv_ban.counts end
   local pf_total   = pf_counts.back + pf_counts.front + pf_counts.aggro
   -- Project the back/front/aggro targets over the pills we actually have to
   -- place (built + THIS tank's carried hoard), not just +1. A category is
@@ -4342,6 +4350,8 @@ M._eval_pps_body = function(state, world, info, tmx, tmy, boat, ammo, only)
   -- hoard can fill back/front/aggro up to the live target ratio instead of being
   -- carried forever when every category was "full" at the old +1 projection.
   local pf_place_n = math.max(1, info.carried_pills or 1)
+  -- The frozen balance already counts the moved pill (in its old role).
+  if state._repo_pv_ban then pf_place_n = pf_place_n - 1 end
   local pf_targets = PP.targets(pf_total + pf_place_n)
   -- Biggest category deficit → placement is cheaper (more urgent) when our
   -- pill types are out of ratio, and 0 when balanced.
@@ -4472,6 +4482,11 @@ M._eval_pps_body = function(state, world, info, tmx, tmy, boat, ammo, only)
   -- (20260704_022107 t=5625, pill#3 @(137,117)). _repos_guard carries every
   -- in-flight/recent reposition tile (ours AND allies'), ~30s past the move.
   local function near_repos_origin(cx, cy)
+    local pvb = state._repo_pv_ban
+    if pvb and ((math.abs(cx - pvb.ox) <= 1 and math.abs(cy - pvb.oy) <= 1)
+                or (pvb.behind and pvb.behind[cy * 256 + cx])) then
+      return true
+    end
     local g = state._repos_guard
     if not g then return false end
     local RG    = C.REPOS_PLACE_EXCLUDE_RADIUS or 5
@@ -6122,6 +6137,14 @@ function M.get_strategic_place_heatmap(state, world, info)
   -- proximity, strategic-center bias, and the portfolio/coverage/guardian
   -- terms. (Kept in sync by hand — if you change the eval scan, change this.)
   local pf_counts  = PP.counts(world, state.tick)
+  -- C.REPOS_PLACE_FROM_VOTE: placing a moved pill (a swap, or a dead own
+  -- pill picked up) uses the balance from the start of the move, and
+  -- near_repos_origin bans its old tile and the 8 squares around it
+  -- (the heatmap mirror takes the balance only). A state field, not a
+  -- local (this function is near its local cap).
+  state._repo_pv_ban = C.REPOS_PLACE_FROM_VOTE and (info.carried_pills or 0) > 0
+    and require("reposition_vote").place_vote_ctx(state) or nil
+  if state._repo_pv_ban then pf_counts = state._repo_pv_ban.counts end
   local pf_total   = pf_counts.back + pf_counts.front + pf_counts.aggro
   -- Project the back/front/aggro targets over the pills we actually have to
   -- place (built + THIS tank's carried hoard), not just +1. A category is
@@ -6129,6 +6152,8 @@ function M.get_strategic_place_heatmap(state, world, info)
   -- hoard can fill back/front/aggro up to the live target ratio instead of being
   -- carried forever when every category was "full" at the old +1 projection.
   local pf_place_n = math.max(1, info.carried_pills or 1)
+  -- The frozen balance already counts the moved pill (in its old role).
+  if state._repo_pv_ban then pf_place_n = pf_place_n - 1 end
   local pf_targets = PP.targets(pf_total + pf_place_n)
   local unguarded_bases = {}
   for _, b in pairs(world.bases) do
