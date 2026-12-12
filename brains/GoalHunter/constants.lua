@@ -2392,6 +2392,20 @@ M.REFUEL_REJECT_UNSHIELDABLE = true
 -- refuel_fire_fallback.BLOCK_TICKS (200). Brain ticks: 3000 = 1 min, so
 -- 1500 = 30 s. Knob off: the old 200.
 M.REFUEL_UNUSABLE_BLOCK_TICKS = 1500
+-- BASE_SHIELD_HIT_ON_LINE (2026-12-11, Andrew ordered the fix; arenas
+-- ex17_seablock_off / ex17_seablockE_off). When a pill hit the tank on a
+-- refuel pad, the on-hit base shield (builder.lua decide, "Priority 0.5")
+-- took the free square beside the pad closest in angle to the pill, with
+-- no check that it was on any shell line. With deep sea on the pill-side
+-- squares it built on the far side (east at t=970, south at t=1172): walls
+-- that blocked nothing. true => only a square beside the pad that the
+-- pill's shell to the tank flies over (base_shield_v2 M.ring_on_line, the
+-- same shell walk as the v2 plan) can take the wall; pill, base, boat and
+-- deep sea squares are out, a river square takes a road first (trees for
+-- both: BASE_SHIELD_BUILD_COST + ROAD_RIVER_COST). None: no wall, and the
+-- refuel fire check gives up the pad (why=no_wall_spot). No new numbers.
+-- false => the angle pick (old). KEEL / MAST: false.
+M.BASE_SHIELD_HIT_ON_LINE = true
 -- REFUEL_CARRY_SAFE_BASE (2026-12-11, Andrew approved): while our tank
 -- carries 1 or more pills, prefer a refuel base that no pill can shoot
 -- (padsafe: the pad reach test, or a base saved by its REFUEL_PAD_PARK
@@ -3287,6 +3301,22 @@ M.BSV2_LEAVE_DROP_GOAL   = true
 -- the goal at once. No new numbers. false => leave at once (old). KEEL /
 -- MAST: false.
 M.PAD_LEAVE_SURVIVE_TURN = true
+-- PAD_EXIT_AWAY (2026-12-11, Andrew ordered the fix; arena ex14_iv42_on).
+-- After a base shield leave (BASE_SHIELD_SUSTAIN leave, t=605) the tank
+-- faced the wall square west of the pad with the pill one square
+-- south-west. The new route went east (a half turn); the tank turned the
+-- short way, across the pill, and drove forward while it turned, so its
+-- first move went west into (101,131), toward the pill; it died at
+-- (106,131) t=764. true => from the leave until the tank is out of the
+-- pill's range (or the exit time of base_shield_v2 M.exit_estimate is
+-- over): no throttle while the tank faces toward the pill (brake, turn on
+-- the spot by the side that does not sweep across the pill), drive
+-- straight away from the pill when the route's next square lies toward it,
+-- and turn the short way when the route turns the long way round
+-- (base_shield_v2 M.exit_steer, from steering.lua M.steer). Only the pill's
+-- square and our own tank. No new numbers. false => the route's keys (old).
+-- KEEL / MAST: false.
+M.PAD_EXIT_AWAY = true
 -- BSV2_SHOVE_PARK_REF (2026-12-11, arena ex13_harvest_off): an ally's shell
 -- hit the tank on the pad (t=2715) and shoved it off the covered park
 -- point. From there the pill's ray missed the wall, so the harvest read "no
@@ -12323,6 +12353,10 @@ M.PRESETS = {
     REFUEL_REJECT_UNSHIELDABLE = false,
     -- 2026-12-11: the base shield's front wall is the ray to the tank, even when shoved (old rule).
     BSV2_SHOVE_PARK_REF = false,
+    -- 2026-12-11: the on-hit base shield wall is the ring square nearest the pill's angle (old rule).
+    BASE_SHIELD_HIT_ON_LINE = false,
+    -- 2026-12-11: a base shield pad exit follows the route's keys, even toward the pill (old rule).
+    PAD_EXIT_AWAY = false,
     -- 2026-12-11: the base shield counts only the shield pill's shells (old rule).
     BSV2_OTHER_SHELLS = false,
     -- 2026-12-11: an exposed tank stays while walls are planned, fit or not (old rule).
@@ -13191,6 +13225,8 @@ M.PRESETS.mast = {
   REFUEL_FIRE_PAD_TIE               = false,  -- 2026-12-11: 2.2.1 had no refuel abort under pill fire, so no pad-hit tie
   REFUEL_REJECT_UNSHIELDABLE        = false,  -- 2026-12-11: 2.2.1 refuelled on a pad a pill shoots that no blocker could cover
   BSV2_SHOVE_PARK_REF               = false,  -- 2026-12-11: 2.2.1 had no base shield harvest or verdict
+  BASE_SHIELD_HIT_ON_LINE           = false,  -- 2026-12-11: 2.2.1 put the on-hit base shield wall at the pill's angle
+  PAD_EXIT_AWAY                     = false,  -- 2026-12-11: 2.2.1 had no base shield leave, so no pad exit steer
   BSV2_OTHER_SHELLS                 = false,  -- 2026-12-11: 2.2.1 had no base shield hit count
   BSV2_EXPOSED_REBUILD_FIT          = false,  -- 2026-12-11: 2.2.1 had no base shield stay verdict
   BSV2_PARK_BODY_FIT                = false,  -- 2026-12-11: 2.2.1 had no base shield park point

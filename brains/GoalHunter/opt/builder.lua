@@ -1748,7 +1748,7 @@ function M.base_shield_sustain(state, world, info, goal, b)
        and BSV2.leave_hold(state, info, S, barm, now, x2, "bsv2", why_leave, nil) then
       -- held: PAD_LEAVE_HOLD logged on change
     elseif why_leave then
-      BSV2.leave(state, tmx, tmy, why_leave, now)
+      BSV2.leave(state, tmx, tmy, why_leave, now, S, info, x2)
       M.bss_log(state, "leave", "why=" .. why_leave, true)
     elseif C.PAD_LEAVE_SURVIVE_TURN then
       BSV2.leave_hold_reset(state, "bsv2")
@@ -3200,11 +3200,36 @@ M._decide_inner = function(state, world, info, now)
         -- blocks the line from pill to base (smallest angle to pill direction)
         local pill_dir = math.atan(pm.mx - bmx, -(pm.my - bmy))
         local best_wx, best_wy, best_score = nil, nil, math.huge
+        -- C.BASE_SHIELD_HIT_ON_LINE (2026-12-11, arenas ex17_seablock_off /
+        -- ex17_seablockE_off): only a ring square the pill's shell to the
+        -- tank flies over (BSV2.ring_on_line, the base_shield_v2 shell walk)
+        -- can take the wall; the angle pick alone put it on the far side
+        -- of the pad (east, then south) where it stopped nothing. Pill,
+        -- base, boat and deep sea squares are out (goals.refuel_shield_square,
+        -- the engine build rules); a river square takes a road, then the
+        -- wall (the trees for both). No square on the line: no wall, and
+        -- the refuel fire check (refuel_fire_fallback) gives up the pad
+        -- with why=no_wall_spot. No engine-exact walk: the old pick.
+        local on_line, line_n
+        if C.BASE_SHIELD_HIT_ON_LINE and info.tankx then
+          local l = BSV2.ring_on_line(pm.mx, pm.my, bmx, bmy, info.tankx, info.tanky)
+          if l then
+            on_line, line_n = {}, #l
+            for _, sk in ipairs(l) do on_line[sk] = true end
+          end
+        end
         for d = 1, 8 do
           local wx, wy = bmx + DX8[d], bmy + DY8[d]
           if U.in_map(wx, wy) then
             local wtt = U.ttype(wx, wy)
-            if not BAD_TERRAIN_FOR_WALL[wtt] then
+            local usable = not BAD_TERRAIN_FOR_WALL[wtt]
+            if on_line then
+              local cls = on_line[wy * 256 + wx]
+                and require("goals").refuel_shield_square(world, wx, wy) or nil
+              usable = (cls == "land" and usable)
+                or (cls == "river" and info.trees >= C.BASE_SHIELD_BUILD_COST + C.ROAD_RIVER_COST)
+            end
+            if usable then
               -- Score: how well does this tile block the pill's line to the base?
               -- Lower = better blocker (closer to the pill direction from base)
               local tile_dir = math.atan(wx - bmx, -(wy - bmy))
@@ -3216,6 +3241,8 @@ M._decide_inner = function(state, world, info, now)
               end
             end
           end
+        end
+        if on_line then
         end
         if best_wx and lgm_can_reach(info, best_wx, best_wy) then
           b.mode = "base_shield"
@@ -3579,6 +3606,12 @@ M._decide_inner = function(state, world, info, now)
     if wtt ~= C.T_BUILDING and wtt ~= C.T_HALFBUILD and not on_pill and not on_base then
       local cost = b.mode == "base_shield" and C.BASE_SHIELD_BUILD_COST
                                              or C.WALL_SHIELD_BUILD_COST
+      -- C.BASE_SHIELD_HIT_ON_LINE: a river square (the on-hit pick may
+      -- take one) needs a road first (a wall order on river is a boat,
+      -- lgm.c:377), so the trees for both.
+      local river_road = C.BASE_SHIELD_HIT_ON_LINE and b.mode == "base_shield"
+                         and wtt == C.T_RIVER
+      if river_road then cost = cost + C.ROAD_RIVER_COST end
       -- Check for angry pills close to the wall tile — if a pill has woken up
       -- (e.g., another player provoked it) the LGM will die in transit.
       -- Exclude the TARGET pill (wall_shield) and the pill we're shielding
@@ -3715,6 +3748,12 @@ M._decide_inner = function(state, world, info, now)
         -- separate LGM round-trips, but the wall_shield idx in attack.lua
         -- only advances on T_BUILDING/T_HALFBUILD so it'll keep
         -- targeting the same tile until the wall is genuinely up.
+        if river_road then
+          log.reason("build", { mode = b.mode, why = "road on river before wall",
+                                wall_mx = wx, wall_my = wy })
+          state._wall_shield_dispatch = { tick = now, wx = wx, wy = wy, action = "ROAD" }
+          return { x = wx, y = wy, action = BUILDMODE_ROAD }
+        end
         if wtt == C.T_FOREST then
           log.reason("build", { mode = b.mode, why = "harvest forest before wall",
                                 wall_mx = wx, wall_my = wy })
