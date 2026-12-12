@@ -414,15 +414,17 @@ function M.pill_next_fire(p, info, now, x)
   local KLK = require("pt2_kill_lock")
   local PA = require("pt2_attack")
   local last
+  -- The live shell speed (a mod may change it).
+  local ss = (x and x.shell_speed) or C.SHELL_SPEED
   for _, ob in ipairs(objs) do
     if ob.type == OBJECT_SHOT and (ob.owner or 255) == 255 and (ob.info or 0) ~= 0 then
-      local vx =  U.bsin_f(ob.angle or 0) * C.SHELL_SPEED
-      local vy = -U.bcos_f(ob.angle or 0) * C.SHELL_SPEED
+      local vx =  U.bsin_f(ob.angle or 0) * ss
+      local vy = -U.bcos_f(ob.angle or 0) * ss
       if M.ticks_to_tile(ob.x + 0.0, ob.y + 0.0, -vx, -vy, p.mx, p.my, N) then
         -- Its line runs back to this pill: it is this many steps out, and
         -- it was M.shell_lead steps out at the end of its fire tick.
         local ddx, ddy = ob.x - (p.mx * 256 + 128), ob.y - (p.my * 256 + 128)
-        local k = math.floor(math.sqrt(ddx * ddx + ddy * ddy) / C.SHELL_SPEED + 0.5)
+        local k = math.floor(math.sqrt(ddx * ddx + ddy * ddy) / ss + 0.5)
         k = math.max(0, k - M.shell_lead(info))
         if not last or now - k > last then last = now - k end
       end

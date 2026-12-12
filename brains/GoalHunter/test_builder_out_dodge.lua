@@ -139,10 +139,10 @@ do
   dodge({ plan = { t = 59 }, straight = { t = 30 }, left = {}, right = { t = 44 }, brake = {} })
   local l = last("^BUILDER_OUT_DODGE")
   check("one line", count("^BUILDER_OUT_DODGE") == 1)
-  check("line shape", l and l:match("^BUILDER_OUT_DODGE t=500 cands=plan:hit@%+59,straight:hit@%+30,left:ok,right:hit@%+44,brake:ok pick=left rule=clean us=%-?%d+$") ~= nil, l)
+  check("line shape", l and l:match("^BUILDER_OUT_DODGE t=500 cands=plan:hit@%+59,straight:hit@%+30,left:ok,right:hit@%+44,brake:ok pick=left rule=clean kept=%d+ dropped=%d+ us=%-?%d+$") ~= nil, l)
   dodge({})
   l = last("^BUILDER_OUT_DODGE")
-  check("plan clean line", l and l:match("^BUILDER_OUT_DODGE t=500 cands=plan:ok pick=plan rule=plan us=") ~= nil, l)
+  check("plan clean line", l and l:match("^BUILDER_OUT_DODGE t=500 cands=plan:ok pick=plan rule=plan kept=0 dropped=0 us=") ~= nil, l)
 end
 
 print("4. the veto and the held keys")

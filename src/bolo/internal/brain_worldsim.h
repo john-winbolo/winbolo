@@ -31,6 +31,7 @@
 #define BRAIN_WORLDSIM_H
 
 #include "global.h"
+#include "brain.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -55,7 +56,7 @@ typedef struct BrainWorldSim BrainWorldSim;
 #define WSIM_TRACK_LONG_MAX 288
 /* Shell speed, WU a sim tick (the classic rule): the real turn model's
  * push delay (a shell pushes our tank when it lands). */
-#define WSIM_SHELL_WU_PER_TICK 32
+/* (The shell speed is BrainWorldSim.shell_speed, the shell_speed rule.) */
 
 typedef struct {
   uint8_t  mx, my;
@@ -297,6 +298,12 @@ struct BrainWorldSim {
    * WSIM_TRACK_LONG_MAX ticks of the last run (wsim_our_track gives the
    * first WSIM_TRACK_MAX). track_n is how many ticks were
    * recorded; a run resets it. Output only: nothing in the run reads it. */
+  /* Builder-out dodge (brainWorldSimDodge): its scratch, made on the
+   * first dodge run and freed by brainWorldSimDestroy. */
+  struct WSimDodgeRun *dodge;
+  /* The shell_speed rule (WU a tick): the old real-turn push waits the
+   * shell's flight at this speed. */
+  int           shell_speed;
   int32_t       track_wx[WSIM_TRACK_LONG_MAX];
   int32_t       track_wy[WSIM_TRACK_LONG_MAX];
   int           track_n;
@@ -397,6 +404,163 @@ WSimResult brainWorldSimRun(BrainWorldSim *sim, int max_ticks);
  * (tick 1 first) into wx / wy and returns how many. 0 = none recorded. */
 int brainWorldSimOurTrack(const BrainWorldSim *sim, int max_ticks,
                           int32_t *wx, int32_t *wy);
+
+/* ------------------------------------------------------------------ */
+/* Builder-out dodge (GoalHunter C.BUILDER_OUT_DODGE): one pass, tick by  */
+/* tick, of our tank, our builder, the pills and every shell, in the      */
+/* engine's own order (server_sim_tick.c: tankUpdate, lgmUpdate,          */
+/* pillsUpdate, shellsUpdate). Every physics number comes from the live   */
+/* rules (BrainRules, info.rules); what the brain cannot see (a pill's    */
+/* reload counter, a shell's sub-unit accumulator) comes from what it saw.*/
+/* ------------------------------------------------------------------ */
+#define WSIM_DODGE_MAX_SHELLS 128   /* shells in the air at the start */
+#define WSIM_DODGE_MAX_PILLS   32   /* pills on the ground */
+#define WSIM_DODGE_MAX_BASES   32
+#define WSIM_DODGE_MAX_TANKS   16   /* other tanks */
+#define WSIM_DODGE_MAX_WALK   128   /* his walk out, one place a tick */
+#define WSIM_DODGE_MAX_CANDS    8
+#define WSIM_DODGE_LIVE_MAX   512   /* shells alive in one run */
+
+/* A shell in the air now, as the brain sees it. */
+typedef struct {
+  int32_t x, y;        /* WORLD, now */
+  float   angle;       /* bradians */
+  int16_t life;        /* moves left (the engine's length); -1 = not known */
+  uint8_t owner;       /* player number; 0xFF = a pill's shell */
+  uint8_t pill;        /* a pill's shell: index into pills[]; 0xFF = none */
+  uint8_t onboat;      /* fired from a boat (shells.c mapIsPassable) */
+  uint8_t base_class;  /* WSIM_DODGE_BASE_*: which base stop flag applies */
+  int32_t id;          /* for the log */
+} WSimDodgeShell;
+
+#define WSIM_DODGE_BASE_PILL    0  /* a pill's shell */
+#define WSIM_DODGE_BASE_OURS    1  /* our tank's shell */
+#define WSIM_DODGE_BASE_HOSTILE 2  /* a hostile tank's shell */
+#define WSIM_DODGE_BASE_OTHER   3  /* any other tank's shell */
+
+/* A pill on the ground. */
+typedef struct {
+  uint8_t mx, my;
+  uint8_t alive;       /* armour > 0 (pillsHitSlot, pillsDeadPos) */
+  uint8_t fires;       /* alive and shoots at our tank */
+  int16_t reload;      /* its fire interval as seen (ticks) */
+  int16_t wait;        /* ticks from now to its next possible shot (>= 1) */
+  int32_t id;
+} WSimDodgePill;
+
+/* A base: whether it stops each class of shell (shellsCalcCollision
+ * basesCanHit), whether our tank may drive on it (basesCantDrive) and
+ * whether our builder may walk on it (mapGetManSpeed). */
+typedef struct {
+  uint8_t mx, my;
+  uint8_t stops[4];
+  uint8_t tank_ok;
+  uint8_t man_ok;
+} WSimDodgeBase;
+
+typedef struct {
+  int32_t x, y;
+  uint8_t player;
+} WSimDodgeTank;
+
+#define WSIM_DODGE_GO    0
+#define WSIM_DODGE_DWELL 1
+#define WSIM_DODGE_BACK  2
+
+typedef struct {
+  const BrainRules *rules;   /* the live rules (info.rules) */
+  int mod_speed, mod_accel, mod_turn, mod_taken;  /* info.mods (0 = 100) */
+  int player;                /* our player number */
+  int32_t tank_x, tank_y;    /* our tank now */
+  int tank_dir;              /* bradians */
+  int tank_speed;            /* info.speed (WU a tick * 4) */
+  int tank_armour;
+  int tank_onboat;
+  int horizon;               /* ticks */
+  /* The plan's path, and the steering turn cap it drives with. */
+  WSimPathPoint path[WSIM_MAX_PATH];
+  int n_path;
+  float turn_cap_base, turn_cap_start, turn_cap_floor;
+  /* Our builder: where he is now, his errand phase, the spot, the ticks
+   * of his stand left (phases GO and DWELL: the lgm_build_ticks rule for a
+   * stand not begun), his walk out (phase GO, one place a
+   * tick from tick 1, brainPathfinderLgmWalkPath). */
+  int32_t man_x, man_y;
+  int phase;
+  uint8_t dest_mx, dest_my;
+  int dwell_left;
+  int go_n;
+  int32_t go_x[WSIM_DODGE_MAX_WALK], go_y[WSIM_DODGE_MAX_WALK];
+  uint8_t bless_x, bless_y;  /* his blessed square on the way home */
+  /* The input delay: each pill shot is also tried this many ticks early
+   * and late (ghost shells: they test our builder, they push nothing). */
+  int jitter_down;
+  /* A tank's shell tests our builder rewound 1 .. rewind_max ticks. */
+  int rewind_max;
+  WSimDodgeShell shells[WSIM_DODGE_MAX_SHELLS]; int n_shells;
+  WSimDodgePill  pills[WSIM_DODGE_MAX_PILLS];   int n_pills;
+  WSimDodgeBase  bases[WSIM_DODGE_MAX_BASES];   int n_bases;
+  WSimDodgeTank  tanks[WSIM_DODGE_MAX_TANKS];   int n_tanks;
+} WSimDodgeIn;
+
+/* One candidate: the plan (drives path[]), or keys held the whole run. */
+typedef struct {
+  int plan;
+  int turn;   /* -1 left, 0 none, 1 right */
+  int accel;  /* 1 accelerate, 0 none, -1 brake */
+} WSimDodgeCand;
+
+#define WSIM_DODGE_HOW_PILL    1
+#define WSIM_DODGE_HOW_TANK    2   /* our tank */
+#define WSIM_DODGE_HOW_TANK_P  3   /* another tank */
+#define WSIM_DODGE_HOW_BASE    4
+#define WSIM_DODGE_HOW_WALL    5   /* terrain the shell cannot cross */
+#define WSIM_DODGE_HOW_EXPIRY  6
+
+#define WSIM_DODGE_SRC_AIR   0   /* a shell in the air at the start */
+#define WSIM_DODGE_SRC_PILL  1   /* a pill's shot */
+#define WSIM_DODGE_SRC_GHOST 2   /* a pill's shot tried early or late */
+
+typedef struct {
+  int dead;          /* the run kills our builder */
+  int tick;          /* the tick he dies on */
+  int how;           /* WSIM_DODGE_HOW_* */
+  int src;           /* WSIM_DODGE_SRC_* */
+  int32_t src_id;    /* the shell id (SRC_AIR) or the pill id */
+  int fire_tick;     /* a pill shot's fire tick */
+  int rewind;
+  int32_t blast_x, blast_y, man_x, man_y;
+  int damage;        /* armour our tank loses */
+  int hits;          /* shells that hit our tank */
+  int ticks;         /* ticks run */
+} WSimDodgeOut;
+
+/* The shell_speed rule for the old real-turn push queue (<= 0 keeps). */
+void brainWorldSimSetShellSpeed(BrainWorldSim *sim, int shell_speed);
+
+/* Runs one candidate. Returns 0 when the input cannot be run. */
+int brainWorldSimDodge(BrainWorldSim *sim, const WSimDodgeIn *in,
+                       const WSimDodgeCand *cand, WSimDodgeOut *out);
+
+/* Our tank after ticks 1 .. n of the last run (the engine-match tests). */
+int brainWorldSimDodgeTrack(const BrainWorldSim *sim, int n, int32_t *wx, int32_t *wy);
+
+/* The reach filter's counts from the last brainWorldSimDodge run. */
+int brainWorldSimDodgeKept(const BrainWorldSim *sim, int *kept, int *dropped);
+
+#define WSIM_DODGE_RULE_PLAN   0   /* the plan is clean: no pick */
+#define WSIM_DODGE_RULE_CLEAN  1   /* the clean input with least damage */
+#define WSIM_DODGE_RULE_LATEST 2   /* none clean: the latest kill */
+
+/* The candidates (cands[0] the plan) and the pick: the plan clean = no
+ * pick (-1, RULE_PLAN) and no other run; else the clean input with the
+ * least tank damage (the first on a tie), else the input whose kill is
+ * latest (the first on a tie). outs[i] for i < *n_run. kept / dropped:
+ * the shells and pills the reach filter kept and dropped. */
+int brainWorldSimDodgePick(BrainWorldSim *sim, const WSimDodgeIn *in,
+                           const WSimDodgeCand *cands, int n_cands,
+                           WSimDodgeOut *outs, int *n_run, int *rule,
+                           int *kept, int *dropped);
 
 #ifdef __cplusplus
 }

@@ -2185,21 +2185,25 @@ end
 
 -- The fire ticks (errand ticks 1 .. h_end) of pill p, as pillsUpdate.
 local FIRE = {}
-local function pill_fire_ticks(p, info, now, x, h_end, trk_n, range2, trk)
+-- Pill p's fire interval as we see it and its next possible shot tick
+-- (pill_fire_ticks; C.BUILDER_OUT_DODGE sends both to the C run).
+local function pill_reload_seen(p, info, now, x)
   local QR = require("quick_repair")
   local _, reload, last = QR.pill_next_fire(p, info, now, x)
   local pcx, pcy = p.mx * 256 + 128, p.my * 256 + 128
   -- The spacing of its shells in view.
   local lead = QR.shell_lead(info)
+  -- The live shell speed (a mod may change it).
+  local ss = (x and x.shell_speed) or C.SHELL_SPEED
   local seen, ns = {}, 0
   for _, ob in ipairs(info.objects or {}) do
     if ob.type == OBJECT_SHOT and (ob.owner or 255) == 255 and (ob.info or 0) ~= 0 then
-      local vx =  U.bsin_f(ob.angle or 0) * C.SHELL_SPEED
-      local vy = -U.bcos_f(ob.angle or 0) * C.SHELL_SPEED
+      local vx =  U.bsin_f(ob.angle or 0) * ss
+      local vy = -U.bcos_f(ob.angle or 0) * ss
       if QR.ticks_to_tile(ob.x + 0.0, ob.y + 0.0, -vx, -vy, p.mx, p.my,
                           C.LGM_SHELL_PREDICT_TICKS or 63) then
         local ddx, ddy = ob.x - pcx, ob.y - pcy
-        local k = math.floor(math.sqrt(ddx * ddx + ddy * ddy) / C.SHELL_SPEED + 0.5)
+        local k = math.floor(math.sqrt(ddx * ddx + ddy * ddy) / ss + 0.5)
         ns = ns + 1
         seen[ns] = now - math.max(0, k - lead)
       end
@@ -2221,6 +2225,12 @@ local function pill_fire_ticks(p, info, now, x, h_end, trk_n, range2, trk)
   if p._pf_last and p._pf_last <= now and (not last or p._pf_last > last) then last = p._pf_last end
   local nxt = now + 1
   if last and last + R > nxt then nxt = last + R end
+  return R, nxt
+end
+
+local function pill_fire_ticks(p, info, now, x, h_end, trk_n, range2, trk)
+  local R, nxt = pill_reload_seen(p, info, now, x)
+  local pcx, pcy = p.mx * 256 + 128, p.my * 256 + 128
   local function in_range(e)
     local tx, ty = tank_at(info, trk_n, e, trk)
     local dx, dy = tx - pcx, ty - pcy
@@ -3614,17 +3624,12 @@ end
 -- -------------------------------------------------------------------------
 -- C.BUILDER_OUT_DODGE (Andrew 2026-12-11): while our builder is out, the
 -- re-sim tests the tank's plan, and when it kills him, 4 held inputs from
--- the tank's heading now (BOD_CANDS). Each candidate is a c-sim run of our
--- tank (real speed and turn) with the engine's shell push and building
--- nudge (wsim_set_engine_push): the plan drives the nav chain, an input
--- holds its keys (wsim_set_hold_keys). The shells that hit the tank push
--- it: the shells in the air and the pills' coming shots (fly_shell probe),
--- the earliest hit first, each push from the tick after its hit, until no
--- new hit. Then the send check's test on the pushed track: each shell in
--- the air and each coming pill shot flown at the tank and at our builder
--- (his timeline and the engine's walk home to that track; the kill radius
--- plus BUILDER_SEND_STEER_MARGIN_WU). A candidate's hit: the earliest
--- blast that kills him.
+-- the tank's heading now (BOD_CANDS). The whole test is one C call
+-- (wsim_dodge, brain_worldsim.c brainWorldSimDodgePick): each candidate
+-- runs once, tick by tick in the engine's order (our tank, our builder,
+-- the pills, the shells), with every number from info.rules, and stops on
+-- the first blast that kills him. C picks the input. Lua sends what our
+-- player sees and prints the line.
 -- -------------------------------------------------------------------------
 local BOD_PLAN = { name = "plan", plan = true }
 local BOD_CANDS = {
@@ -3633,8 +3638,14 @@ local BOD_CANDS = {
   { name = "right",    turn = 1,  accel = 1 },
   { name = "brake",    turn = 0,  accel = -1 },
 }
-local BOD_PT, BOD_PA, BOD_USED = {}, {}, {}
-local BOD_CX = {}
+-- wsim_dodge's candidates: { plan, turn, accel } each, the plan first.
+local BOD_CAND_KEYS = { 1, 0, 0,  0, 0, 1,  0, -1, 1,  0, 1, 1,  0, 0, -1 }
+local BOD_HOW = { "pill", "tank", "tank_p", "base", "wall", "expiry" }
+local BOD_SRC = { [0] = "air", "pill", "ghost" }
+local BOD_ST = { path = {}, go = {}, shells = {}, pills = {}, bases = {},
+                 tanks = {}, cands = BOD_CAND_KEYS, out = {} }
+local BOD_PILL_IDS, BOD_PILL_IX = {}, {}
+local BOD_OB = {}
 
 -- The nav chain our_track_long drives (its stale-chain guard), or nil.
 local function bod_plan_path(world, info)
@@ -3650,107 +3661,153 @@ local function bod_plan_path(world, info)
   return track_path(world, info, chain, 256)
 end
 
--- One candidate's c-sim run with the first np pushes (BOD_PT / BOD_PA):
--- n, trk, damage. The plan with no chain: the tank brakes where it is.
-local function bod_track(world, info, cand, ticks, np, path)
-  cand.trk = cand.trk or {}
-  if ticks > TRACK_LONG_MAX then ticks = TRACK_LONG_MAX end
-  wsim.snapshot(world, info, path, nil)
-  wsim.set_real_speed(true, info)
-  wsim.set_real_turn(true, info)
+local function bod_clear(t)
+  for i = #t, 1, -1 do t[i] = nil end
+  return t
+end
+
+local function bod_pill_live(p)
+  return (p.health or 0) > 0 and not p.in_tank and not p.carrier and p.mx ~= nil
+end
+
+-- Fills BOD_ST with what our player sees. False when it cannot run.
+local function bod_fill(state, world, info, now, last)
+  local st = BOD_ST
   local rules = info.rules or {}
-  wsim_set_engine_push(true, rules.tank_hit_radius or 0, rules.tank_nudge_iterations or 0)
-  for _, p in pairs(world.pills or {}) do
-    if (p.health or 0) > 0 and not p.in_tank and not p.carrier and p.mx then
-      wsim_add_hold_solid(p.mx, p.my)
+  local fb = state and state._fire_block
+  local own = fb and fb.own
+  local disp = state and state._lgm_dispatch
+  st.player = info.player_number or 0
+  st.tank_x, st.tank_y = info.tankx, info.tanky
+  st.tank_dir, st.tank_speed = info.direction or 0, info.speed or 0
+  st.tank_armour = info.armour or 0
+  st.tank_onboat = info.inboat and 1 or 0
+  st.horizon = last
+  -- steering.lua's turn speed cap (as cworldsim.set_real_turn sends it).
+  st.cap_base = U.nav_turn_cap(C.NAV_CRUISE_SPEED, C.NAV_TURN_CRUISE_SPEED) / 4
+  st.cap_start, st.cap_floor = 10, 6 / 4
+  local path = bod_plan_path(world, info)
+  local sp = bod_clear(st.path)
+  if path then for i = 1, #path do sp[i] = path[i] end end
+
+  -- Our builder: his errand phase from the dispatch we sent.
+  st.man_x, st.man_y = info.man_x, info.man_y
+  local dwell_full = rules.lgm_build_ticks or 0
+  local go = bod_clear(st.go)
+  st.dest_mx, st.dest_my = disp and disp.x or 0, disp and disp.y or 0
+  st.bless_x, st.bless_y = 0, 0
+  local model
+  if own and own.hist_tick and now - own.hist_tick <= 1 and disp
+     and not own.back and own.key == disp.tick then
+    st.bless_x, st.bless_y = disp.x, disp.y
+    if own.arrive then
+      model, st.phase = "dwell", 1
+      st.dwell_left = math.max(0, dwell_full - (now - own.arrive))
+    else
+      model, st.phase, st.dwell_left = "go", 0, dwell_full
+      local n = 0
+      if type(cpf_lgm_walk_path_wu) == "function" then
+        n = cpf_lgm_walk_path_wu(math.floor(info.man_x), math.floor(info.man_y),
+                                 disp.x, disp.y, disp.x, disp.y, math.min(last, 128),
+                                 C.BUILDER_POOL_LGM_STUCK_TICKS or 150, WB) or 0
+      end
+      for i = 1, 2 * n do go[i] = WB[i] end
+      local ex, ey = info.man_x, info.man_y
+      if n > 0 then ex, ey = WB[2 * n - 1], WB[2 * n] end
+      if not fb_in_box(ex, ey, disp.x * 256 + 128, disp.y * 256 + 128) then
+        -- Stuck, or the window ends first: he stays where the walk ends.
+        st.dwell_left = last + 1
+      end
     end
-  end
-  for _, b in pairs(world.bases or {}) do
-    if b.owner == "hostile" and (b.health or 1) > 0 and b.mx then
-      wsim_add_hold_solid(b.mx, b.my)
-    end
-  end
-  for i = 1, np do wsim_add_push(BOD_PT[i], BOD_PA[i]) end
-  if path then
-    -- On arrival it stands there (and drives back onto it after a push).
-    wsim.set_dwell(ticks)
   else
-    local m = info.mods
-    local pct = (m and type(m.accel) == "number" and m.accel > 0) and m.accel or 100
-    local turn, accel = cand.turn or 0, cand.accel or -1
-    wsim_set_hold_keys(true, turn, accel, (rules.tank_brake_rate or 0) * pct / 100)
+    model, st.phase, st.dwell_left = "back", 2, 0
+    if disp and bit.rshift(info.man_x, 8) == disp.x and bit.rshift(info.man_y, 8) == disp.y then
+      st.bless_x, st.bless_y = disp.x, disp.y
+    end
   end
-  local r = wsim.run(ticks)
-  wsim_set_hold_keys(false)
-  wsim_set_engine_push(false)
-  wsim.set_real_turn(false)
-  wsim.set_real_speed(false)
-  local n = wsim.our_track_long(ticks, cand.trk) or 0
-  return n, cand.trk, (type(r) == "table" and r.damage) or 0
-end
+  local ping = tonumber(info.ping_ms) or 0
+  if ping < 0 then ping = 0 end
+  st.jitter_down = math.floor(math.floor((ping + 10) / 20) / 2)
+  st.rewind_max = math.max(1, math.floor(C.BUILDER_CERTAIN_DEATH_REWIND_MAX or 1))
 
--- The earliest shell hit on our tank at errand tick tmin or later, of the
--- shells not in BOD_USED: tick, key, shell angle; nil = none.
-local function bod_first_knock(cx, world, info, now, sp, tmin)
-  cx.probe = true
-  local bt, bk, ba = nil, nil, nil
-  for i, ob in ipairs(info.objects or {}) do
-    local k = "a" .. i
-    if ob.type == OBJECT_SHOT and not BOD_USED[k] then
-      local h = fly_shell(cx, ob, 0, nil)
-      if h and h.t >= tmin and (not bt or h.t < bt) then bt, bk, ba = h.t, k, ob.angle or 0 end
-    end
-  end
-  pill_shots_each(world, info, now, sp.x, sp.h_end, cx.trk_n, cx.trk, sp.range2,
-                  sp.down, sp.ss, sp.sa, sp.rad, sp.life0, function(ob, f, id, hp)
-    local k = tostring(id) .. "@" .. f
-    if BOD_USED[k] then return false end
-    local h = fly_shell(cx, ob, f, hp)
-    if h and h.t >= tmin and (not bt or h.t < bt) then bt, bk, ba = h.t, k, ob.angle end
-    return false
+  -- The pills, in pill order.
+  local ids = bod_clear(BOD_PILL_IDS)
+  for id in pairs(world.pills or {}) do ids[#ids + 1] = id end
+  table.sort(ids, function(a, b)
+    if type(a) == "number" and type(b) == "number" then return a < b end
+    return tostring(a) < tostring(b)
   end)
-  cx.probe = nil
-  return bt, bk, ba
-end
+  local x = require("live_physics").context(info, M._LPX) or {}
+  M._LPX = x
+  local pl = bod_clear(st.pills)
+  local ix = BOD_PILL_IX
+  for k in pairs(ix) do ix[k] = nil end
+  for i, id in ipairs(ids) do
+    local p = world.pills[id]
+    local live = bod_pill_live(p)
+    local fires = live and p.owner ~= "friendly" and p.owner ~= "allied"
+    local R, wait = 1, 1
+    if fires then
+      local nxt
+      R, nxt = pill_reload_seen(p, info, now, x)
+      wait = math.max(1, nxt - now)
+    end
+    local b = #pl
+    pl[b + 1], pl[b + 2] = p.mx or 0, p.my or 0
+    pl[b + 3], pl[b + 4] = live and 1 or 0, fires and 1 or 0
+    pl[b + 5], pl[b + 6], pl[b + 7] = R, wait, type(id) == "number" and id or i
+    if p.mx then ix[p.my * 256 + p.mx] = i - 1 end
+  end
 
--- One candidate: the earliest kill of our builder (fly_shell's h) or nil,
--- and the tank damage of its c-sim run.
-local function bod_eval(world, info, now, cand, last, sp, path)
-  local cx = BOD_CX
-  for k in pairs(BOD_USED) do BOD_USED[k] = nil end
-  local np, tmin = 0, 0
-  local n, trk, dmg = bod_track(world, info, cand, last, 0, path)
-  while true do
-    cx.trk_n, cx.trk = n, trk
-    local t, k, a = bod_first_knock(cx, world, info, now, sp, tmin)
-    if not t then break end
-    BOD_USED[k] = true
-    np = np + 1
-    BOD_PT[np], BOD_PA[np] = t, a
-    tmin = t
-    n, trk, dmg = bod_track(world, info, cand, last, np, path)
-  end
-  -- The send check's test on the pushed track.
-  BO.trk_n, BO.trk, BO.made = n, trk, false
-  cx.trk_n, cx.trk = n, trk
-  local best = nil
-  for _, ob in ipairs(info.objects or {}) do
-    if ob.type == OBJECT_SHOT then
-      local h = fly_shell(cx, ob, 0, nil)
-      if h and (not best or h.t < best.t) then best = h end
+  -- The bases: which shells each stops, and whether our tank and builder
+  -- may go on it (a hostile base with armour is a wall to both).
+  local bs = bod_clear(st.bases)
+  local ob = BOD_OB
+  for _, b in pairs(world.bases or {}) do
+    if b.mx then
+      local n = #bs
+      local ok = not (b.owner == "hostile" and (b.health or 1) > 0)
+      bs[n + 1], bs[n + 2] = b.mx, b.my
+      ob.owner, ob.info = 255, 0
+      bs[n + 3] = base_stops_for_sure(world, info, ob, b.mx, b.my) and 1 or 0
+      ob.owner, ob.info = st.player, 0
+      bs[n + 4] = base_stops_for_sure(world, info, ob, b.mx, b.my) and 1 or 0
+      ob.owner, ob.info = -1, OBJECT_HOSTILE
+      bs[n + 5] = base_stops_for_sure(world, info, ob, b.mx, b.my) and 1 or 0
+      ob.owner, ob.info = -1, 0
+      bs[n + 6] = base_stops_for_sure(world, info, ob, b.mx, b.my) and 1 or 0
+      bs[n + 7], bs[n + 8] = ok and 1 or 0, ok and 1 or 0
     end
   end
-  pill_shots_each(world, info, now, sp.x, sp.h_end, n, trk, sp.range2,
-                  sp.down, sp.ss, sp.sa, sp.rad, sp.life0, function(ob, f, id, hp)
-    local h = fly_shell(cx, ob, f, hp)
-    if h and (not best or h.t < best.t) then
-      h.pill, h.f = id, f
-      best = h
+
+  -- The shells in the air and the other tanks.
+  local sh = bod_clear(st.shells)
+  local tk = bod_clear(st.tanks)
+  local our_boat = U.tank_shell_on_boat(world) and 1 or 0
+  for _, o in ipairs(info.objects or {}) do
+    if o.type == OBJECT_SHOT and o.x and o.y then
+      local owner = o.owner or 255
+      local cls = 3
+      if owner == 255 then cls = 0
+      elseif owner == st.player then cls = 1
+      elseif bit.band(o.info or 0, OBJECT_HOSTILE) ~= 0 then cls = 2 end
+      -- A pill's shell still on a live pill's square came from that pill.
+      local pi = 255
+      if owner == 255 then
+        local k = ix[bit.rshift(o.y, 8) * 256 + bit.rshift(o.x, 8)]
+        if k then pi = k end
+      end
+      local life = (type(o.life) == "number" and o.life >= 0) and o.life or -1
+      local n = #sh
+      sh[n + 1], sh[n + 2], sh[n + 3], sh[n + 4] = o.x, o.y, o.angle or 0, life
+      sh[n + 5], sh[n + 6], sh[n + 7] = owner, pi, cls == 1 and our_boat or 0
+      sh[n + 8], sh[n + 9] = cls, o.idnum or 0
+    elseif o.type == OBJECT_TANK and o.x and o.y then
+      local n = #tk
+      tk[n + 1], tk[n + 2], tk[n + 3] = o.x, o.y, o.idnum or 255
     end
-    return false
-  end)
-  cand.pushes = np
-  return best, dmg
+  end
+  return model
 end
 
 -- Tests: where shell ob blows up on our tank's track (trk_n, trk; 0 = it
@@ -3769,10 +3826,12 @@ function M._bod_blast(world, info, ob, trk_n, trk)
 end
 
 -- The pick from the candidates' results (res[i] = { name, hit, dmg }, the
--- plan first). The plan clean: nil (normal driving). Else the clean input
--- with the least tank damage (the first on a tie), rule "clean"; none
--- clean: the input whose kill is latest (the first on a tie), rule
--- "latest". Returns the index into res and the rule.
+-- plan first), for the stubbed runs of the tests (M._bod_eval_hook); the
+-- C run picks with the same rule (brainWorldSimDodgePick). The plan clean:
+-- nil (normal driving). Else the clean input with the least tank damage
+-- (the first on a tie), rule "clean"; none clean: the input whose kill is
+-- latest (the first on a tie), rule "latest". Returns the index into res
+-- and the rule.
 function M._bod_pick(res)
   if not res[1].hit then return nil, "plan" end
   local pick, late = nil, nil
@@ -3790,108 +3849,68 @@ end
 -- Tests: stub the candidate runs (fn(cand) -> hit, dmg).
 M._bod_eval_hook = nil
 
+local BOD_RULE = { [0] = "plan", "clean", "latest" }
+
 -- M.builder_out_dodge(state, world, info, now) -> cand or nil, plan hit:
 -- one re-sim. nil = the plan is clean (or no sim): normal driving.
 local BOD_RES = {}
 function M.builder_out_dodge(state, world, info, now)
   if info.man_status ~= C.LGM_MOVING or not info.man_x or not info.man_y then return nil end
   local hook = M._bod_eval_hook
-  if not hook and (type(cpf_lgm_walk_path_wu) ~= "function"
-                   or type(rawget(_G, "wsim_set_engine_push")) ~= "function") then
+  local run = rawget(_G, "wsim_dodge")
+  if not hook and (type(run) ~= "function" or type(info.rules) ~= "table") then
     return nil
   end
   local cus = rawget(_G, "clock_us")
   local t0 = cus and cus() or nil
   local res = BOD_RES
   for i = #res, 1, -1 do res[i] = nil end
-  local eval
+  local pi, rule
+  local kept, dropped = 0, 0
   if hook then
-    eval = hook
+    local h, dmg = hook(BOD_PLAN)
+    res[1] = { name = "plan", hit = h, dmg = dmg or 0 }
+    if h then
+      for i, c in ipairs(BOD_CANDS) do
+        local hc, dc = hook(c)
+        res[i + 1] = { name = c.name, hit = hc, dmg = dc or 0, cand = c }
+      end
+    end
+    pi, rule = M._bod_pick(res)
   else
     local N = C.LGM_SHELL_PREDICT_TICKS or 63
-    local fb = state and state._fire_block
-    local own = fb and fb.own
-    local disp = state._lgm_dispatch
-    local rules = info.rules or {}
-    local dwell_full = rules.lgm_build_ticks or C.LGM_BUILD_TIME or 20
     local last = math.max(N + 1, math.floor(C.BUILDER_OUT_RESIM_HORIZON or 250))
-    local model, t_back
-    if own and own.hist_tick and now - own.hist_tick <= 1 and disp
-       and not own.back and own.key == disp.tick then
-      if own.arrive then
-        model, t_back = fb_timeline(last, info.man_x, info.man_y, "dwell", disp.x, disp.y,
-                                    dwell_full - (now - own.arrive), nil, nil)
-      else
-        model, t_back = fb_timeline(last, info.man_x, info.man_y, "go", disp.x, disp.y,
-                                    dwell_full, nil, nil)
+    local model = bod_fill(state, world, info, now, last)
+    local st = BOD_ST
+    local ok, p, r, nr, k, d = pcall(run, info.rules, info.mods or {}, st)
+    if not ok then
+      return nil
+    end
+    kept, dropped = k or 0, d or 0
+    for i = 1, nr or 0 do
+      local o = st.out[i]
+      local hit = nil
+      if o.dead then
+        hit = { t = o.tick, how = BOD_HOW[o.how] or tostring(o.how),
+                src = BOD_SRC[o.src], shell_id = o.src_id, f = o.fire_tick,
+                rewind = o.rewind, sx = o.blast_x, sy = o.blast_y,
+                lx = o.man_x, ly = o.man_y, model = model }
+        if o.src ~= 0 then hit.pill = o.src_id end
       end
-    else
-      model, t_back = fb_timeline(last, info.man_x, info.man_y, "back", nil, nil, 0, nil, nil)
+      local c = (i == 1) and BOD_PLAN or BOD_CANDS[i - 1]
+      res[i] = { name = c.name, hit = hit, dmg = o.damage or 0,
+                 cand = (i > 1) and c or nil }
     end
-    BO.t_back, BO.made, BO.n, BO.info = t_back, false, last, info
-    BO.dmx, BO.dmy = disp and disp.x or -1, disp and disp.y or -1
-    local nt = 1
-    TANKS[1], TANKS[2], TANKS[3] = info.tankx, info.tanky, info.player_number
-    for _, ob in ipairs(info.objects or {}) do
-      if ob.type == OBJECT_TANK and ob.x and ob.y then
-        TANKS[nt * 3 + 1], TANKS[nt * 3 + 2], TANKS[nt * 3 + 3] = ob.x, ob.y, ob.idnum
-        nt = nt + 1
-      end
-    end
-    local cx = BOD_CX
-    local KILL = C.LGM_SHELL_KILL_RADIUS_WU or 128
-    cx.MARGIN2, cx.TMARGIN2 = nil, nil
-    if math.floor(C.BUILDER_SEND_STEER_PATHS or 0) >= 1
-       and (C.BUILDER_SEND_STEER_MARGIN_WU or 0) > 0 then
-      cx.MARGIN2 = (KILL + C.BUILDER_SEND_STEER_MARGIN_WU) ^ 2
-      if C.BUILDER_SEND_STEER_MARGIN_TANK then
-        cx.TMARGIN2 = ((C.TANK_HIT_RADIUS_WU or 112) + C.BUILDER_SEND_STEER_MARGIN_WU) ^ 2
-      end
-    end
-    cx.world, cx.info, cx.N = world, info, N
-    cx.KILL2, cx.TANK_HIT2 = KILL * KILL, (C.TANK_HIT_RADIUS_WU or 112) ^ 2
-    cx.man_at, cx.nw, cx.dwell, cx.home_x, cx.home_y = bo_man_at, 0, 0, info.man_x, info.man_y
-    cx.ew, cx.nt = nil, nt
-    cx.rewind_max = math.max(1, math.floor(C.BUILDER_CERTAIN_DEATH_REWIND_MAX or 1))
-    cx.dest_mx, cx.dest_my, cx.lag, cx.quiet, cx.miss = BO.dmx, BO.dmy, 0, true, nil
-    -- The pills' shot numbers, as M.pill_shot_predict.
-    local x = require("live_physics").context(info, M._LPX) or {}
-    M._LPX = x
-    local ss = (type(rules.shell_speed) == "number" and rules.shell_speed > 0) and rules.shell_speed or 32
-    local sa = (type(rules.shell_start_add) == "number" and rules.shell_start_add >= 0) and rules.shell_start_add or 5
-    local rad = (type(rules.tank_hit_radius) == "number" and rules.tank_hit_radius > 0) and rules.tank_hit_radius or 112
-    local slife = (type(rules.shell_life) == "number" and rules.shell_life > 0) and rules.shell_life or 8
-    local flen = (type(rules.pill_fire_length) == "number" and rules.pill_fire_length > 0) and rules.pill_fire_length or 8.375
-    local range = x.pill_range or 2048
-    local ping = tonumber(info.ping_ms) or 0
-    if ping < 0 then ping = 0 end
-    local sp = { x = x, h_end = last, range2 = range * range,
-                 down = math.floor(math.floor((ping + 10) / 20) / 2),
-                 ss = ss, sa = sa, rad = rad,
-                 life0 = 1 + math.floor(slife * flen) - sa - 1 }
-    local path = bod_plan_path(world, info)
-    eval = function(cand)
-      local h, dmg = bod_eval(world, info, now, cand, last, sp, cand.plan and path or nil)
-      if h then h.model = model end
-      return h, dmg
-    end
+    if not res[1] then return nil end
+    pi, rule = p, BOD_RULE[r] or tostring(r)
   end
-  local h, dmg = eval(BOD_PLAN)
-  res[1] = { name = "plan", hit = h, dmg = dmg or 0 }
-  if h then
-    for i, c in ipairs(BOD_CANDS) do
-      local hc, dc = eval(c)
-      res[i + 1] = { name = c.name, hit = hc, dmg = dc or 0, cand = c }
-    end
-  end
-  local pi, rule = M._bod_pick(res)
   local us = t0 and (cus() - t0) or -1
   local parts = {}
   for i, r in ipairs(res) do
     parts[i] = r.name .. ":" .. (r.hit and ("hit@+" .. tostring(r.hit.t)) or "ok")
   end
   M._bod_last_us = us
-  return pi and res[pi].cand or nil, h
+  return pi and res[pi].cand or nil, res[1].hit
 end
 
 -- C.BUILDER_OUT_DODGE: one re-sim (M.builder_out_dodge). The picked input

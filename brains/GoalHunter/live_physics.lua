@@ -757,10 +757,11 @@ local WSIM_CLASSIC = {
   shell_damage = 5, pill_range = 2048, pill_attack_ticks = 100,
   pill_attack_min_ticks = 6, pill_cooldown_ticks = 32, pill_hit_damage = 1,
   shoot_interval = 8, forest_range = 768,
+  shell_speed = CLASSIC.shell_speed,
 }
 local WSIM_KEYS = { "shell_damage", "pill_range", "pill_attack_ticks",
   "pill_attack_min_ticks", "pill_cooldown_ticks", "pill_hit_damage",
-  "shoot_interval", "forest_range" }
+  "shoot_interval", "forest_range", "shell_speed" }
 
 local function push_c(x)
   -- x == nil restores the classic defaults (switch turned off).
@@ -815,6 +816,7 @@ local function push_c(x)
         pill_hit_damage = x.pill_shell_damage,
         shoot_interval = math.max(1, rnd(8 * x.reload / 13)),
         forest_range = x.tree_hide_distance,
+        shell_speed = x.shell_speed,
       }
     end
     local have = pushed_wsim_rules or WSIM_CLASSIC

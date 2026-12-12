@@ -408,6 +408,13 @@ void lgmMoveAway(struct GameSim *sim, lgm *lgman, tank *tnk);
 *  tnk    - Pointer to the tank structure
 *********************************************************/
 void lgmReturn(struct GameSim *sim, lgm *lgman, tank *tnk);
+/* One tick of the walk home (lgmReturn without its on-top branch), shared
+ * by the engine and the brain's c-sim. speedFn is mapGetManSpeed for the
+ * square. Returns the speed he walked at. */
+typedef int (*LgmManSpeedFn)(void *ctx, BYTE mx, BYTE my);
+int lgmReturnStepCore(WORLD *x, WORLD *y, BYTE *blessX, BYTE *blessY,
+                      TURNTYPE angle, bool onBoat, int refuelSpeed,
+                      LgmManSpeedFn speedFn, void *ctx, BYTE *obstructed);
 
 /*********************************************************
 *NAME:          lgmDoWork

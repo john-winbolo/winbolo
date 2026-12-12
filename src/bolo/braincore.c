@@ -661,7 +661,23 @@ typedef struct {
   I(lgm_blast_shape) \
   I(shell_start_add) \
   I(tank_hit_radius) \
-  F(pill_fire_length)
+  F(pill_fire_length) \
+  I(tank_slide_step) \
+  I(tank_bump_decay_shift) \
+  I(tank_slide_mac) \
+  I(tank_slide_armour_bonus) \
+  I(tank_nudge_iterations) \
+  I(tank_nudge_threshold) \
+  I(tank_nudge_amount) \
+  I(tank_collision_mac) \
+  F(tank_wall_glide) \
+  I(pill_aim_iterations) \
+  I(pill_massage_range) \
+  F(pill_massage_cosine) \
+  I(pill_aim_mac) \
+  I(lgm_return_tolerance) \
+  I(lgm_boat_return_offset) \
+  I(man_dead_pill_terrain_speed)
 
 /* rules_last is compared with memcmp, which is only safe while BrainRules
  * has no padding bytes. The sum of the listed field sizes must equal the
@@ -3467,7 +3483,7 @@ static int l_wsim_set_terrain_speed(lua_State *L) {
 
 /* wsim_set_rules{ shell_damage=, pill_range=, pill_attack_ticks=,
  *   pill_attack_min_ticks=, pill_cooldown_ticks=, pill_hit_damage=,
- *   shoot_interval=, forest_range= } -- push live rule numbers into the
+ *   shoot_interval=, forest_range=, shell_speed= } -- push live rule numbers into the
  * forward model. A missing field (or 0) keeps the current value. */
 static int brc_opt_field_int(lua_State *L, int idx, const char *key) {
   int v = 0;
@@ -3489,6 +3505,7 @@ static int l_wsim_set_rules(lua_State *L) {
                         brc_opt_field_int(L, 1, "pill_hit_damage"),
                         brc_opt_field_int(L, 1, "shoot_interval"),
                         brc_opt_field_int(L, 1, "forest_range"));
+  brainWorldSimSetShellSpeed(ws, brc_opt_field_int(L, 1, "shell_speed"));
   return 0;
 }
 
@@ -3689,6 +3706,223 @@ static int l_wsim_set_turn_cap(lua_State *L) {
   return 0;
 }
 
+/* wsim_dodge(rules, mods, st) -- C.BUILDER_OUT_DODGE: the one-pass run of
+ * each candidate (brainWorldSimDodgePick). rules: info.rules (every
+ * BrainRules field; a missing one is an error). mods: info.mods. st:
+ *   player, tank_x, tank_y, tank_dir, tank_speed, tank_armour, tank_onboat,
+ *   horizon, path = { mx, my, ... }, cap_base, cap_start, cap_floor,
+ *   man_x, man_y, phase (0 go, 1 dwell, 2 back), dest_mx, dest_my,
+ *   dwell_left, go = { x, y, ... }, bless_x, bless_y, jitter_down,
+ *   rewind_max,
+ *   shells = { x, y, angle, life, owner, pill, onboat, base_class, id, ... },
+ *   pills  = { mx, my, alive, fires, reload, wait, id, ... },
+ *   bases  = { mx, my, stop0, stop1, stop2, stop3, tank_ok, man_ok, ... },
+ *   tanks  = { x, y, player, ... },
+ *   cands  = { plan, turn, accel, ... } (the plan first),
+ *   out    = { {}, {}, ... } (one table per candidate, filled in).
+ * Returns pick (1-based; nil = none), rule (0 plan, 1 clean, 2 latest),
+ * runs, kept, dropped. */
+static int brc_dodge_num(lua_State *L, int idx, const char *key, double dflt) {
+  double v = dflt;
+  lua_getfield(L, idx, key);
+  if (lua_isnumber(L, -1)) v = lua_tonumber(L, -1);
+  lua_pop(L, 1);
+  return (int) v;
+}
+
+static double brc_dodge_numf(lua_State *L, int idx, const char *key) {
+  double v = 0.0;
+  lua_getfield(L, idx, key);
+  if (lua_isnumber(L, -1)) v = lua_tonumber(L, -1);
+  lua_pop(L, 1);
+  return v;
+}
+
+/* The array st[key] (a table of numbers): its length, and it left on the
+ * stack top (pop it after). 0 and a nil on top when missing. */
+static int brc_dodge_arr(lua_State *L, int idx, const char *key) {
+  lua_getfield(L, idx, key);
+  if (!lua_istable(L, -1)) return 0;
+  return (int) lua_objlen(L, -1);
+}
+
+static double brc_dodge_at(lua_State *L, int i) {
+  double v;
+  lua_rawgeti(L, -1, i);
+  v = lua_isnumber(L, -1) ? lua_tonumber(L, -1) : 0.0;
+  lua_pop(L, 1);
+  return v;
+}
+
+static int brc_dodge_rule_missing(lua_State *L, const char *f) {
+  return luaL_error(L, "wsim_dodge: rules.%s is missing", f);
+}
+
+static int l_wsim_dodge(lua_State *L) {
+  BrainRules rules;
+  WSimDodgeIn *in;
+  WSimDodgeCand cands[WSIM_DODGE_MAX_CANDS];
+  WSimDodgeOut outs[WSIM_DODGE_MAX_CANDS];
+  int n, i, nc = 0, n_run = 0, rule = 0, kept = 0, dropped = 0, pick;
+  WSIM_GET(L);
+  luaL_checktype(L, 1, LUA_TTABLE);
+  luaL_checktype(L, 2, LUA_TTABLE);
+  luaL_checktype(L, 3, LUA_TTABLE);
+
+  memset(&rules, 0, sizeof(rules));
+#define BRC_DODGE_I(f) \
+  lua_getfield(L, 1, #f); \
+  if (!lua_isnumber(L, -1)) return brc_dodge_rule_missing(L, #f); \
+  rules.f = (int32_t) lua_tointeger(L, -1); lua_pop(L, 1);
+#define BRC_DODGE_F(f) \
+  lua_getfield(L, 1, #f); \
+  if (!lua_isnumber(L, -1)) return brc_dodge_rule_missing(L, #f); \
+  rules.f = (float) lua_tonumber(L, -1); lua_pop(L, 1);
+  BRC_RULES_FIELDS(BRC_DODGE_I, BRC_DODGE_F)
+#undef BRC_DODGE_I
+#undef BRC_DODGE_F
+
+  in = (WSimDodgeIn *) calloc(1, sizeof(*in));
+  if (!in) return 0;
+  in->rules = &rules;
+  in->mod_speed = brc_dodge_num(L, 2, "speed", 0);
+  in->mod_accel = brc_dodge_num(L, 2, "accel", 0);
+  in->mod_turn  = brc_dodge_num(L, 2, "turn", 0);
+  in->mod_taken = brc_dodge_num(L, 2, "taken", 0);
+  in->player      = brc_dodge_num(L, 3, "player", 0);
+  in->tank_x      = brc_dodge_num(L, 3, "tank_x", 0);
+  in->tank_y      = brc_dodge_num(L, 3, "tank_y", 0);
+  in->tank_dir    = brc_dodge_num(L, 3, "tank_dir", 0);
+  in->tank_speed  = brc_dodge_num(L, 3, "tank_speed", 0);
+  in->tank_armour = brc_dodge_num(L, 3, "tank_armour", 0);
+  in->tank_onboat = brc_dodge_num(L, 3, "tank_onboat", 0);
+  in->horizon     = brc_dodge_num(L, 3, "horizon", 0);
+  in->turn_cap_base  = (float) brc_dodge_numf(L, 3, "cap_base");
+  in->turn_cap_start = (float) brc_dodge_numf(L, 3, "cap_start");
+  in->turn_cap_floor = (float) brc_dodge_numf(L, 3, "cap_floor");
+  in->man_x       = brc_dodge_num(L, 3, "man_x", 0);
+  in->man_y       = brc_dodge_num(L, 3, "man_y", 0);
+  in->phase       = brc_dodge_num(L, 3, "phase", WSIM_DODGE_BACK);
+  in->dest_mx     = (uint8_t) brc_dodge_num(L, 3, "dest_mx", 0);
+  in->dest_my     = (uint8_t) brc_dodge_num(L, 3, "dest_my", 0);
+  in->dwell_left  = brc_dodge_num(L, 3, "dwell_left", 0);
+  in->bless_x     = (uint8_t) brc_dodge_num(L, 3, "bless_x", 0);
+  in->bless_y     = (uint8_t) brc_dodge_num(L, 3, "bless_y", 0);
+  in->jitter_down = brc_dodge_num(L, 3, "jitter_down", 0);
+  in->rewind_max  = brc_dodge_num(L, 3, "rewind_max", 1);
+
+  n = brc_dodge_arr(L, 3, "path") / 2;
+  for (i = 0; i < n && i < WSIM_MAX_PATH; i++) {
+    in->path[i].mx = (uint8_t) brc_dodge_at(L, 2 * i + 1);
+    in->path[i].my = (uint8_t) brc_dodge_at(L, 2 * i + 2);
+    in->n_path = i + 1;
+  }
+  lua_pop(L, 1);
+  n = brc_dodge_arr(L, 3, "go") / 2;
+  for (i = 0; i < n && i < WSIM_DODGE_MAX_WALK; i++) {
+    in->go_x[i] = (int32_t) brc_dodge_at(L, 2 * i + 1);
+    in->go_y[i] = (int32_t) brc_dodge_at(L, 2 * i + 2);
+    in->go_n = i + 1;
+  }
+  lua_pop(L, 1);
+  n = brc_dodge_arr(L, 3, "shells") / 9;
+  for (i = 0; i < n && i < WSIM_DODGE_MAX_SHELLS; i++) {
+    WSimDodgeShell *s = &in->shells[i];
+    int b = 9 * i;
+    s->x = (int32_t) brc_dodge_at(L, b + 1);
+    s->y = (int32_t) brc_dodge_at(L, b + 2);
+    s->angle = (float) brc_dodge_at(L, b + 3);
+    s->life = (int16_t) brc_dodge_at(L, b + 4);
+    s->owner = (uint8_t) brc_dodge_at(L, b + 5);
+    s->pill = (uint8_t) brc_dodge_at(L, b + 6);
+    s->onboat = (uint8_t) brc_dodge_at(L, b + 7);
+    s->base_class = (uint8_t) brc_dodge_at(L, b + 8);
+    s->id = (int32_t) brc_dodge_at(L, b + 9);
+    in->n_shells = i + 1;
+  }
+  lua_pop(L, 1);
+  n = brc_dodge_arr(L, 3, "pills") / 7;
+  for (i = 0; i < n && i < WSIM_DODGE_MAX_PILLS; i++) {
+    WSimDodgePill *p = &in->pills[i];
+    int b = 7 * i;
+    p->mx = (uint8_t) brc_dodge_at(L, b + 1);
+    p->my = (uint8_t) brc_dodge_at(L, b + 2);
+    p->alive = (uint8_t) brc_dodge_at(L, b + 3);
+    p->fires = (uint8_t) brc_dodge_at(L, b + 4);
+    p->reload = (int16_t) brc_dodge_at(L, b + 5);
+    p->wait = (int16_t) brc_dodge_at(L, b + 6);
+    p->id = (int32_t) brc_dodge_at(L, b + 7);
+    in->n_pills = i + 1;
+  }
+  lua_pop(L, 1);
+  n = brc_dodge_arr(L, 3, "bases") / 8;
+  for (i = 0; i < n && i < WSIM_DODGE_MAX_BASES; i++) {
+    WSimDodgeBase *b = &in->bases[i];
+    int k = 8 * i;
+    b->mx = (uint8_t) brc_dodge_at(L, k + 1);
+    b->my = (uint8_t) brc_dodge_at(L, k + 2);
+    b->stops[0] = (uint8_t) brc_dodge_at(L, k + 3);
+    b->stops[1] = (uint8_t) brc_dodge_at(L, k + 4);
+    b->stops[2] = (uint8_t) brc_dodge_at(L, k + 5);
+    b->stops[3] = (uint8_t) brc_dodge_at(L, k + 6);
+    b->tank_ok = (uint8_t) brc_dodge_at(L, k + 7);
+    b->man_ok = (uint8_t) brc_dodge_at(L, k + 8);
+    in->n_bases = i + 1;
+  }
+  lua_pop(L, 1);
+  n = brc_dodge_arr(L, 3, "tanks") / 3;
+  for (i = 0; i < n && i < WSIM_DODGE_MAX_TANKS; i++) {
+    in->tanks[i].x = (int32_t) brc_dodge_at(L, 3 * i + 1);
+    in->tanks[i].y = (int32_t) brc_dodge_at(L, 3 * i + 2);
+    in->tanks[i].player = (uint8_t) brc_dodge_at(L, 3 * i + 3);
+    in->n_tanks = i + 1;
+  }
+  lua_pop(L, 1);
+  n = brc_dodge_arr(L, 3, "cands") / 3;
+  for (i = 0; i < n && i < WSIM_DODGE_MAX_CANDS; i++) {
+    cands[i].plan = (int) brc_dodge_at(L, 3 * i + 1);
+    cands[i].turn = (int) brc_dodge_at(L, 3 * i + 2);
+    cands[i].accel = (int) brc_dodge_at(L, 3 * i + 3);
+    nc = i + 1;
+  }
+  lua_pop(L, 1);
+
+  memset(outs, 0, sizeof(outs));
+  pick = brainWorldSimDodgePick(ws, in, cands, nc, outs, &n_run, &rule, &kept, &dropped);
+  free(in);
+
+  lua_getfield(L, 3, "out");
+  if (lua_istable(L, -1)) {
+    for (i = 0; i < n_run; i++) {
+      const WSimDodgeOut *o = &outs[i];
+      lua_rawgeti(L, -1, i + 1);
+      if (!lua_istable(L, -1)) {
+        lua_pop(L, 1);
+        lua_createtable(L, 0, 13);
+        lua_pushvalue(L, -1);
+        lua_rawseti(L, -3, i + 1);
+      }
+#define BRC_DODGE_OUT(f) lua_pushinteger(L, o->f); lua_setfield(L, -2, #f);
+      lua_pushboolean(L, o->dead); lua_setfield(L, -2, "dead");
+      BRC_DODGE_OUT(tick) BRC_DODGE_OUT(how) BRC_DODGE_OUT(src)
+      BRC_DODGE_OUT(src_id) BRC_DODGE_OUT(fire_tick) BRC_DODGE_OUT(rewind)
+      BRC_DODGE_OUT(blast_x) BRC_DODGE_OUT(blast_y) BRC_DODGE_OUT(man_x)
+      BRC_DODGE_OUT(man_y) BRC_DODGE_OUT(damage) BRC_DODGE_OUT(hits)
+      BRC_DODGE_OUT(ticks)
+#undef BRC_DODGE_OUT
+      lua_pop(L, 1);
+    }
+  }
+  lua_pop(L, 1);
+
+  if (pick >= 0) lua_pushinteger(L, pick + 1); else lua_pushnil(L);
+  lua_pushinteger(L, rule);
+  lua_pushinteger(L, n_run);
+  lua_pushinteger(L, kept);
+  lua_pushinteger(L, dropped);
+  return 5;
+}
+
 static int l_wsim_run(lua_State *L) {
   WSimResult r;
   int i;
@@ -3845,6 +4079,7 @@ void brainCoreRegisterWorldSim(lua_State *L, BrainWorldSim **wsPtr) {
     { "wsim_set_engine_push",   l_wsim_set_engine_push },
     { "wsim_add_push",          l_wsim_add_push },
     { "wsim_add_hold_solid",    l_wsim_add_hold_solid },
+    { "wsim_dodge",             l_wsim_dodge },
     { "wsim_run",               l_wsim_run },
     { "wsim_our_track",         l_wsim_our_track },
     { "wsim_our_track_long",    l_wsim_our_track_long },

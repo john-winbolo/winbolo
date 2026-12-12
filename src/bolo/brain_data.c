@@ -83,6 +83,105 @@
 /* BrainInfo start_x / start_y hold every start (brain.h). */
 BOLO_STATIC_ASSERT(BRAIN_MAX_STARTS == MAX_STARTS, brain_max_starts_matches_max_starts);
 
+/* The rules view of a sim's rules: each BrainRules field from the
+ * SimRules field of the same name (brainDataMakeInfo; the brain c-sim
+ * tests build their rules here too). */
+void brainDataRulesFromSim(const struct SimRules *r, BrainRules *out) {
+  out->tank_reload_ticks = r->tank_reload_ticks;
+  out->tank_full_shells = r->tank_full_shells;
+  out->tank_full_mines = r->tank_full_mines;
+  out->tank_full_trees = r->tank_full_trees;
+  out->tank_full_armour = r->tank_full_armour;
+  out->tank_death_ticks = r->tank_death_ticks;
+  out->tank_water_ticks = r->tank_water_ticks;
+  out->mine_damage = r->mine_damage;
+  out->just_fired_ticks = r->just_fired_ticks;
+  out->tank_min_move = r->tank_min_move;
+  out->tank_accel_rate = r->tank_accel_rate;
+  out->tank_decel_rate = r->tank_decel_rate;
+  out->tank_brake_rate = r->tank_brake_rate;
+  out->tank_autoslow_rate = r->tank_autoslow_rate;
+  out->speed_road = r->speed_road;
+  out->speed_grass = r->speed_grass;
+  out->speed_forest = r->speed_forest;
+  out->speed_river = r->speed_river;
+  out->speed_swamp = r->speed_swamp;
+  out->speed_crater = r->speed_crater;
+  out->speed_rubble = r->speed_rubble;
+  out->speed_boat = r->speed_boat;
+  out->speed_deep_sea = r->speed_deep_sea;
+  out->speed_refuel_base = r->speed_refuel_base;
+  out->turn_road = r->turn_road;
+  out->turn_grass = r->turn_grass;
+  out->turn_forest = r->turn_forest;
+  out->turn_river = r->turn_river;
+  out->turn_swamp = r->turn_swamp;
+  out->turn_crater = r->turn_crater;
+  out->turn_rubble = r->turn_rubble;
+  out->turn_boat = r->turn_boat;
+  out->turn_deep_sea = r->turn_deep_sea;
+  out->turn_refuel_base = r->turn_refuel_base;
+  out->pill_max_armour = r->pill_max_armour;
+  out->pill_attack_ticks = r->pill_attack_ticks;
+  out->pill_attack_min_ticks = r->pill_attack_min_ticks;
+  out->base_full_armour = r->base_full_armour;
+  out->base_full_shells = r->base_full_shells;
+  out->base_full_mines = r->base_full_mines;
+  out->shell_damage = r->shell_damage;
+  out->shell_life = r->shell_life;
+  out->shell_speed = r->shell_speed;
+  out->gunsight_max = r->gunsight_max;
+  out->tree_hide_distance = r->tree_hide_distance;
+  out->pill_cooldown_ticks = r->pill_cooldown_ticks;
+  out->pill_repair_amount = r->pill_repair_amount;
+  out->pill_range = r->pill_range;
+  out->pill_shell_damage = r->pill_shell_damage;
+  out->pill_angry_divisor = r->pill_angry_divisor;
+  out->base_capture_armour = r->base_capture_armour;
+  out->base_hit_armour = r->base_hit_armour;
+  out->base_regen_ticks = r->base_regen_ticks;
+  out->lgm_build_ticks = r->lgm_build_ticks;
+  out->lgm_cost_road = r->lgm_cost_road;
+  out->lgm_cost_building = r->lgm_cost_building;
+  out->lgm_cost_pill_repair = r->lgm_cost_pill_repair;
+  out->lgm_cost_boat = r->lgm_cost_boat;
+  out->lgm_cost_pill_new = r->lgm_cost_pill_new;
+  out->lgm_cost_mine = r->lgm_cost_mine;
+  out->lgm_gather_trees = r->lgm_gather_trees;
+  out->lgm_helicopter_speed = r->lgm_helicopter_speed;
+  out->man_speed_road = r->man_speed_road;
+  out->man_speed_grass = r->man_speed_grass;
+  out->man_speed_forest = r->man_speed_forest;
+  out->man_speed_river = r->man_speed_river;
+  out->man_speed_swamp = r->man_speed_swamp;
+  out->man_speed_crater = r->man_speed_crater;
+  out->man_speed_rubble = r->man_speed_rubble;
+  out->man_speed_boat = r->man_speed_boat;
+  out->man_speed_deep_sea = r->man_speed_deep_sea;
+  out->man_speed_refuel_base = r->man_speed_refuel_base;
+  out->building_life = r->building_life;
+  out->lgm_blast_shape = r->lgm_blast_shape;
+  out->shell_start_add = r->shell_start_add;
+  out->tank_hit_radius = r->tank_hit_radius;
+  out->pill_fire_length = r->pill_fire_length;
+  out->tank_slide_step = r->tank_slide_step;
+  out->tank_bump_decay_shift = r->tank_bump_decay_shift;
+  out->tank_slide_mac = r->tank_slide_mac;
+  out->tank_slide_armour_bonus = r->tank_slide_armour_bonus;
+  out->tank_nudge_iterations = r->tank_nudge_iterations;
+  out->tank_nudge_threshold = r->tank_nudge_threshold;
+  out->tank_nudge_amount = r->tank_nudge_amount;
+  out->tank_collision_mac = r->tank_collision_mac;
+  out->tank_wall_glide = r->tank_wall_glide;
+  out->pill_aim_iterations = r->pill_aim_iterations;
+  out->pill_massage_range = r->pill_massage_range;
+  out->pill_massage_cosine = r->pill_massage_cosine;
+  out->pill_aim_mac = r->pill_aim_mac;
+  out->lgm_return_tolerance = r->lgm_return_tolerance;
+  out->lgm_boat_return_offset = r->lgm_boat_return_offset;
+  out->man_dead_pill_terrain_speed = r->man_dead_pill_terrain_speed;
+}
+
 /*********************************************************
 *NAME:          brainDataMakeViewData
 *AUTHOR:        John Morrison
@@ -286,83 +385,7 @@ void brainDataMakeInfo(ClientSim *csPtr, BrainInfo *value, bool first, aiType ai
   /* The rules view: the gameplay numbers this sim is running on, copied
      once per tick so a brain reads the same values the engine acts on
      rather than the classic ones it used to be able to assume. */
-  value->rules.tank_reload_ticks  = gs->rules.tank_reload_ticks;
-  value->rules.tank_full_shells   = gs->rules.tank_full_shells;
-  value->rules.tank_full_mines    = gs->rules.tank_full_mines;
-  value->rules.tank_full_trees    = gs->rules.tank_full_trees;
-  value->rules.tank_full_armour   = gs->rules.tank_full_armour;
-  value->rules.tank_death_ticks   = gs->rules.tank_death_ticks;
-  value->rules.tank_water_ticks   = gs->rules.tank_water_ticks;
-  value->rules.mine_damage        = gs->rules.mine_damage;
-  value->rules.just_fired_ticks   = gs->rules.just_fired_ticks;
-  value->rules.tank_min_move      = gs->rules.tank_min_move;
-  value->rules.tank_accel_rate    = gs->rules.tank_accel_rate;
-  value->rules.tank_decel_rate    = gs->rules.tank_decel_rate;
-  value->rules.tank_brake_rate    = gs->rules.tank_brake_rate;
-  value->rules.tank_autoslow_rate = gs->rules.tank_autoslow_rate;
-  value->rules.speed_road         = gs->rules.speed_road;
-  value->rules.speed_grass        = gs->rules.speed_grass;
-  value->rules.speed_forest       = gs->rules.speed_forest;
-  value->rules.speed_river        = gs->rules.speed_river;
-  value->rules.speed_swamp        = gs->rules.speed_swamp;
-  value->rules.speed_crater       = gs->rules.speed_crater;
-  value->rules.speed_rubble       = gs->rules.speed_rubble;
-  value->rules.speed_boat         = gs->rules.speed_boat;
-  value->rules.speed_deep_sea     = gs->rules.speed_deep_sea;
-  value->rules.speed_refuel_base  = gs->rules.speed_refuel_base;
-  value->rules.turn_road          = gs->rules.turn_road;
-  value->rules.turn_grass         = gs->rules.turn_grass;
-  value->rules.turn_forest        = gs->rules.turn_forest;
-  value->rules.turn_river         = gs->rules.turn_river;
-  value->rules.turn_swamp         = gs->rules.turn_swamp;
-  value->rules.turn_crater        = gs->rules.turn_crater;
-  value->rules.turn_rubble        = gs->rules.turn_rubble;
-  value->rules.turn_boat          = gs->rules.turn_boat;
-  value->rules.turn_deep_sea      = gs->rules.turn_deep_sea;
-  value->rules.turn_refuel_base   = gs->rules.turn_refuel_base;
-  value->rules.pill_max_armour       = gs->rules.pill_max_armour;
-  value->rules.pill_attack_ticks     = gs->rules.pill_attack_ticks;
-  value->rules.pill_attack_min_ticks = gs->rules.pill_attack_min_ticks;
-  value->rules.base_full_armour      = gs->rules.base_full_armour;
-  value->rules.base_full_shells      = gs->rules.base_full_shells;
-  value->rules.base_full_mines       = gs->rules.base_full_mines;
-  value->rules.shell_damage          = gs->rules.shell_damage;
-  value->rules.shell_life            = gs->rules.shell_life;
-  value->rules.shell_speed           = gs->rules.shell_speed;
-  value->rules.gunsight_max          = gs->rules.gunsight_max;
-  value->rules.tree_hide_distance    = gs->rules.tree_hide_distance;
-  value->rules.pill_cooldown_ticks   = gs->rules.pill_cooldown_ticks;
-  value->rules.pill_repair_amount    = gs->rules.pill_repair_amount;
-  value->rules.pill_range            = gs->rules.pill_range;
-  value->rules.pill_shell_damage     = gs->rules.pill_shell_damage;
-  value->rules.pill_angry_divisor    = gs->rules.pill_angry_divisor;
-  value->rules.base_capture_armour   = gs->rules.base_capture_armour;
-  value->rules.base_hit_armour       = gs->rules.base_hit_armour;
-  value->rules.base_regen_ticks      = gs->rules.base_regen_ticks;
-  value->rules.lgm_build_ticks       = gs->rules.lgm_build_ticks;
-  value->rules.lgm_cost_road         = gs->rules.lgm_cost_road;
-  value->rules.lgm_cost_building     = gs->rules.lgm_cost_building;
-  value->rules.lgm_cost_pill_repair  = gs->rules.lgm_cost_pill_repair;
-  value->rules.lgm_cost_boat         = gs->rules.lgm_cost_boat;
-  value->rules.lgm_cost_pill_new     = gs->rules.lgm_cost_pill_new;
-  value->rules.lgm_cost_mine         = gs->rules.lgm_cost_mine;
-  value->rules.lgm_gather_trees      = gs->rules.lgm_gather_trees;
-  value->rules.lgm_helicopter_speed  = gs->rules.lgm_helicopter_speed;
-  value->rules.man_speed_road        = gs->rules.man_speed_road;
-  value->rules.man_speed_grass       = gs->rules.man_speed_grass;
-  value->rules.man_speed_forest      = gs->rules.man_speed_forest;
-  value->rules.man_speed_river       = gs->rules.man_speed_river;
-  value->rules.man_speed_swamp       = gs->rules.man_speed_swamp;
-  value->rules.man_speed_crater      = gs->rules.man_speed_crater;
-  value->rules.man_speed_rubble      = gs->rules.man_speed_rubble;
-  value->rules.man_speed_boat        = gs->rules.man_speed_boat;
-  value->rules.man_speed_deep_sea    = gs->rules.man_speed_deep_sea;
-  value->rules.man_speed_refuel_base = gs->rules.man_speed_refuel_base;
-  value->rules.building_life         = gs->rules.building_life;
-  value->rules.lgm_blast_shape       = gs->rules.lgm_blast_shape;
-  value->rules.shell_start_add       = gs->rules.shell_start_add;
-  value->rules.tank_hit_radius       = gs->rules.tank_hit_radius;
-  value->rules.pill_fire_length      = gs->rules.pill_fire_length;
+  brainDataRulesFromSim(&gs->rules, &value->rules);
 
   /* This tank's own modifiers, 0 ("classic") resolved to 100, and the
      reload interval the engine gives it. The owning client receives its
