@@ -157,6 +157,10 @@ function M.shield_verdict(state, world, info, tmx, tmy, hit)
     end
   end
   local need = C.BASE_SHIELD_BUILD_COST * nw
+  -- C.BSV2_WATER_WALL: a river wall square needs its road first.
+  for _, w in ipairs(walls or {}) do
+    if U.ttype(w.mx, w.my) == C.T_RIVER then need = need + C.ROAD_BUILD_TERRAIN[C.T_RIVER] end
+  end
   local trees = info.trees or 0
   local det = string.format("pill=(%d,%d) dist=%.1f wall=(%s,%s) walls=%d new=%d standing=%d park=%s trees=%d need=%d",
     pill.mx, pill.my, pdist or 0, tostring(wx), tostring(wy), nw + ns, nw, ns,

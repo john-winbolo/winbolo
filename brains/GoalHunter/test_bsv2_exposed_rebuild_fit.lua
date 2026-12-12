@@ -211,9 +211,19 @@ do
   info.ping_ms = nil
   TER[WK] = C.T_FOREST
   check("forest on the wall square: fits (clear it)", V2.rebuild_fits(st, world, info, S, 42, NOW) == true)
-  TER[WK] = C.T_RIVER
+  TER[WK] = C.T_DEEPSEA
   local ok4, why4 = V2.rebuild_fits(st, world, info, S, 42, NOW)
   check("no buildable square: no fit", ok4 == false and why4 == "no_buildable_square", why4)
+  -- C.BSV2_WATER_WALL (2026-12-11): a river square takes a road, then the
+  -- wall, so it is buildable (the walk decides); off: the old no fit.
+  TER[WK] = C.T_RIVER
+  local ok5, why5 = V2.rebuild_fits(st, world, info, S, 42, NOW)
+  check("river with water walls: buildable (walk decides)", ok5 == false and why5 ~= "no_buildable_square", why5)
+  local ww = C.BSV2_WATER_WALL
+  C.BSV2_WATER_WALL = false
+  ok5, why5 = V2.rebuild_fits(st, world, info, S, 42, NOW)
+  check("river, water walls off: no buildable square", ok5 == false and why5 == "no_buildable_square", why5)
+  C.BSV2_WATER_WALL = ww
   TER[WK] = C.T_GRASS
   S.v2.f1 = NOW - 200
   check("pill not firing: fits", V2.rebuild_fits(st, world, info, S, 42, NOW) == true)

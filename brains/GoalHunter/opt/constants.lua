@@ -2228,6 +2228,18 @@ M.BASE_SHIELD_V2_PLAN = true
 -- send keeps the builder in the tank (the recall). Log BASE_SHIELD_V2 (land).
 -- false = the BASE_SHIELD_SUSTAIN rules. KEEL / MAST: false.
 M.BASE_SHIELD_V2_SCHED = true
+-- BSV2_WATER_WALL (2026-12-11, Andrew: "water should get road then
+-- blockers"). base_shield_v2.square_class: a swamp square takes a wall
+-- ("can"; the engine builds a wall on swamp, lgm.c), and a river square is
+-- "river": the builder lays a road on it first (BUILDMODE_ROAD,
+-- ROAD_BUILD_TERRAIN[T_RIVER] trees), then the wall (a wall order on a
+-- river builds a boat, so never a wall order there). The plan ranks a river
+-- square with a forest square (extra work); the tree need counts the road
+-- (refuel_fire_fallback shield_verdict, goals.lua refuel_unshieldable,
+-- which uses square_class too). Only the v2 plan builds on a river; the
+-- close plan (bsc_order_plan) and the side square still skip it.
+-- false = the old rule: river and swamp take no wall. KEEL / MAST: false.
+M.BSV2_WATER_WALL = true
 -- BASE_SHIELD_V2_STAY (2026-12-06): stay or leave the shielded pad
 -- (base_shield_v2.lua M.verdict), and no shot at the shield pill while the
 -- sustain loop runs (M.hold_fire). Leave = the base is blocked for refuel
@@ -12168,6 +12180,8 @@ M.PRESETS = {
     BASE_SHIELD_V2_PLAN = false,
     -- 2026-12-06: base shield v2 off: no builder shell-gap schedule (old rule).
     BASE_SHIELD_V2_SCHED = false,
+    -- 2026-12-11: river and swamp take no base shield wall (old rule).
+    BSV2_WATER_WALL = false,
     -- 2026-12-06: base shield v2 off: no stay/leave verdict, no hold fire (old rule).
     BASE_SHIELD_V2_STAY = false,
     -- 2026-12-10: the shield pill test reads the tank-range perception list (old rule).
@@ -13047,6 +13061,7 @@ M.PRESETS.mast = {
   BASE_SHIELD_SUSTAIN               = false,  -- 2.2.1: no half-wall repair and no tree harvest for the base shield
   BASE_SHIELD_V2_PLAN               = false,  -- 2026-12-06: 2.2.1 had no park-first one-wall plan
   BASE_SHIELD_V2_SCHED              = false,  -- 2026-12-06: 2.2.1 had no builder shell-gap schedule
+  BSV2_WATER_WALL                   = false,  -- 2026-12-11: 2.2.1 built no base shield wall on river or swamp
   BASE_SHIELD_V2_STAY               = false,  -- 2026-12-06: 2.2.1 had no stay/leave verdict or hold fire
   BASE_SHIELD_PILL_AT_PAD           = false,  -- 2026-12-10: 2.2.1 read the shield pill from the tank-range list
   PILL_THREATS_EUCLID               = false,  -- 2026-12-11: 2.2.1 measured pill_threats with Manhattan distance

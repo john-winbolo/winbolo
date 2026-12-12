@@ -1365,8 +1365,9 @@ local function base_shield_any_goal(state, world, info, goal, b)
     goal._bsc_park = park
     M.bsc_park_log(state, park)
     -- A forest wall square is harvested first (the sustain loop's "clear"
-    -- order), so no dispatch from here.
-    if #walls == 0 or park.forest then return end
+    -- order), so no dispatch from here. C.BSV2_WATER_WALL: a river wall
+    -- square gets its road first (the sustain loop's "road" order).
+    if #walls == 0 or park.forest or park.river then return end
   end
   if park and #walls == 0 then
     -- C.BASE_SHIELD_CLOSE_PARK: the walls are up; only the park point.
@@ -1513,6 +1514,10 @@ function M.bsv2_work(state, world, S, I)
     elseif tt == C.T_FOREST then
       -- only the v2 plan puts a forest square in the walls (its new wall)
       return w, 0, "clear"
+    elseif tt == C.T_RIVER and BSV2.square_class(world, w.mx, w.my) == "river" then
+      -- C.BSV2_WATER_WALL: the road first (a wall order on a river builds
+      -- a boat); the square is then road and takes the wall.
+      return w, C.ROAD_BUILD_TERRAIN[C.T_RIVER], "road"
     elseif tt ~= C.T_BUILDING and BSV2.square_class(world, w.mx, w.my) == "can" then
       return w, C.BASE_SHIELD_BUILD_COST, S.built[k] and "rebuild" or "build"
     end
@@ -2876,7 +2881,7 @@ function M.base_shield_sustain_decide(state, world, info, now, refuse)
       return nil
     end
     if refuse("base_shield_sustain", w.mx, w.my,
-              s.kind == "clear" and "farm" or "wall") then
+              s.kind == "clear" and "farm" or (s.kind == "road" and "road" or "wall")) then
       M.bss_log(state, "hold", string.format("%s wall=(%d,%d) why=refused(%s)", s.kind, w.mx, w.my,
         tostring(state._builder_no_dispatch and state._builder_no_dispatch.why)), true)
       return nil
@@ -2894,6 +2899,10 @@ function M.base_shield_sustain_decide(state, world, info, now, refuse)
       -- C.BASE_SHIELD_V2_SCHED: harvest the forest wall square, then build.
       state._bsv2_clear_ok = w.my * 256 + w.mx
       return { x = w.mx, y = w.my, action = BUILDMODE_FARM }
+    end
+    if s.kind == "road" then
+      -- C.BSV2_WATER_WALL: the road on the river wall square, then the wall.
+      return { x = w.mx, y = w.my, action = BUILDMODE_ROAD }
     end
     state._wall_shield_dispatch = { tick = now, wx = w.mx, wy = w.my, action = "BUILD" }
     return { x = w.mx, y = w.my, action = BUILDMODE_BUILD }

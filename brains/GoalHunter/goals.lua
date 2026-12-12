@@ -694,7 +694,12 @@ function M.refuel_shield_square(world, mx, my)
       if not p.in_tank and p.mx == mx and p.my == my then return nil end
     end
   end
-  if tt == C.T_RIVER then return "river" end
+  -- The planner's own square rule (base_shield_v2.square_class: mines,
+  -- and with C.BSV2_WATER_WALL off no river or swamp), so the pick and the
+  -- plan agree on which squares can take a wall.
+  local sc = require("base_shield_v2").square_class(world or {}, mx, my)
+  if sc == nil then return nil end
+  if sc == "river" then return "river" end
   return "land"
 end
 function M.refuel_shield_spot(world, pmx, pmy, bmx, bmy)
