@@ -3,10 +3,11 @@
  * brain_record_slice — cut a -brain-debug companion log (print2, player
  * jsonl, perf, killbot) into time-ordered parts.
  *
- * Shared by brainrec_split (which cuts a whole session after the game) and
- * the server's -brain-debug recorder (which slices the player jsonl across
- * the blocks of a game when the game closes). Every function streams through
- * a caller's BRSLICE_TEXT_BYTES buffer and never holds a whole file.
+ * The server's -brain-debug recorder uses it to slice a player jsonl that a
+ * closed game left whole in its first block across the game's parts. The
+ * rules are brainrec_split's (src/tools/brainrec_split.c), which keeps its
+ * own copy. Every function streams through a caller's BRSLICE_TEXT_BYTES
+ * buffer and never holds a whole file.
  */
 #ifndef BRAIN_RECORD_SLICE_H
 #define BRAIN_RECORD_SLICE_H

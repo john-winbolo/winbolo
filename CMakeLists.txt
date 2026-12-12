@@ -3417,7 +3417,6 @@ endif()
 add_executable(brainrec_split
     src/tools/brainrec_split.c
     src/bolo/brain_record_walk.c
-    src/bolo/brain_record_slice.c
     src/bolo/brain_value_pack.c
     src/bolo/pool_render_host.c)
 bolo_apply_include_rules(brainrec_split runtime_only)

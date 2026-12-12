@@ -60,7 +60,6 @@
 #include "brain_record_walk.h"
 #include "pool_render_host.h"
 #include "brain_record_ticks.h"
-#include "brain_record_slice.h"
 #include "brain_value_pack.h"
 
 #ifdef _WIN32
@@ -68,13 +67,13 @@
 #include <psapi.h>
 #endif
 
-#define SPLIT_PATH_MAX      BRSLICE_PATH_MAX
-#define SPLIT_MAX_PARTS     BRSLICE_MAX_PARTS
+#define SPLIT_PATH_MAX      1024
+#define SPLIT_MAX_PARTS     64
 #define SPLIT_MAX_BOTS      64
 #define SPLIT_MAX_RUNS      512
 #define SPLIT_COPY_BYTES    (256 * 1024)   /* frame-copy window */
-#define SPLIT_TEXT_BYTES    BRSLICE_TEXT_BYTES   /* companion-log window */
-#define SPLIT_LINE_PREFIX   BRSLICE_LINE_PREFIX  /* bytes of a line needed to read its tick */
+#define SPLIT_TEXT_BYTES    (1024 * 1024)  /* companion-log window */
+#define SPLIT_LINE_PREFIX   256            /* bytes of a line needed to read its tick */
 
 /* ---- Byte source for the shared walker ---------------------------------- */
 
@@ -191,12 +190,92 @@ static bool frameIxPush(FrameIxList *l, uint32_t tick, bool keyframe) {
     return true;
 }
 
-/* ---- Small filesystem helpers ------------------------------------------- */
+/* ---- Companion-log classification --------------------------------------- */
+
+/* Which tick counter a companion log is stamped with. The .btr is the only
+ * file in engine ticks apart from the two server-side logs; everything the
+ * brains write is in brain ticks. */
+typedef enum {
+    TICK_NONE = 0,   /* no tick markers — copied whole into every part */
+    TICK_PRINT2,     /* "===TICK <n>==="            brain ticks */
+    TICK_JSONL,      /* {"type":"tick","t":<n>,     brain ticks */
+    TICK_KILLBOT,    /* "... tick=<n> bot=<n> ..."  engine ticks */
+    TICK_PERF,       /* "PERF t=<n> ..."            engine ticks */
+    TICK_PERFTICKS   /* {"tick":<n>,"bot":<n>,      engine ticks */
+} TickKind;
+
+static bool hasPrefix(const char *s, const char *pre) {
+    size_t n = strlen(pre);
+    return strncmp(s, pre, n) == 0;
+}
 
 static bool hasSuffix(const char *s, const char *suf) {
     size_t ls = strlen(s), lf = strlen(suf);
     return ls >= lf && strcmp(s + ls - lf, suf) == 0;
 }
+
+static TickKind classifyCompanion(const char *name) {
+    if (hasPrefix(name, "print2_bot") && hasSuffix(name, ".log")) return TICK_PRINT2;
+    if (hasPrefix(name, "player")     && hasSuffix(name, ".jsonl")) return TICK_JSONL;
+    if (strcmp(name, "killbot.log") == 0)          return TICK_KILLBOT;
+    if (strcmp(name, "braindbg_perf.log") == 0)    return TICK_PERF;
+    if (strcmp(name, "performance.ticks.log") == 0) return TICK_PERFTICKS;
+    return TICK_NONE;
+}
+
+static bool tickKindIsEngine(TickKind k) {
+    return k == TICK_KILLBOT || k == TICK_PERF || k == TICK_PERFTICKS;
+}
+
+/* ---- Line tick parsing (bounded — never runs off the read window) -------- */
+
+static long long scanNumber(const char *p, size_t avail) {
+    long long v = 0;
+    size_t i = 0;
+    while (i < avail && p[i] >= '0' && p[i] <= '9') {
+        if (v > 100000000000LL) return -1;   /* not a tick; ignore */
+        v = v * 10 + (p[i] - '0');
+        i++;
+    }
+    return i ? v : -1;
+}
+
+static bool windowStartsWith(const char *p, size_t avail, const char *lit) {
+    size_t n = strlen(lit);
+    return avail >= n && memcmp(p, lit, n) == 0;
+}
+
+/* Tick of the line starting at p, or -1 if this line carries none. */
+static long long parseLineTick(TickKind kind, const char *p, size_t avail) {
+    switch (kind) {
+        case TICK_PRINT2:
+            if (!windowStartsWith(p, avail, "===TICK ")) return -1;
+            return scanNumber(p + 8, avail - 8);
+        case TICK_JSONL:
+            if (!windowStartsWith(p, avail, "{\"type\":\"tick\",\"t\":")) return -1;
+            return scanNumber(p + 19, avail - 19);
+        case TICK_PERFTICKS:
+            if (!windowStartsWith(p, avail, "{\"tick\":")) return -1;
+            return scanNumber(p + 8, avail - 8);
+        case TICK_PERF:
+            if (!windowStartsWith(p, avail, "PERF t=")) return -1;
+            return scanNumber(p + 7, avail - 7);
+        case TICK_KILLBOT: {
+            /* "[<timestamp>] tick=<n> bot=<n> ..." — the stamp is fixed
+             * width but searching is cheaper to keep correct. */
+            size_t lim = avail < SPLIT_LINE_PREFIX ? avail : SPLIT_LINE_PREFIX;
+            for (size_t i = 0; i + 5 <= lim; i++) {
+                if (p[i] == '\n') break;
+                if (memcmp(p + i, "tick=", 5) == 0) return scanNumber(p + i + 5, lim - i - 5);
+            }
+            return -1;
+        }
+        default:
+            return -1;
+    }
+}
+
+/* ---- Small filesystem helpers ------------------------------------------- */
 
 static bool pathExists(const char *path) {
     SDL_PathInfo pi;
@@ -251,6 +330,66 @@ static bool copyFileWhole(const char *src, const char *dst, unsigned char *buf, 
     return ok;
 }
 
+/* ---- Line scanner -------------------------------------------------------- */
+
+/* Hands a text file out in whole lines through a fixed window, so both the
+ * analysis pass and the slicing pass see the same line boundaries and neither
+ * has to hold the file. A line longer than the window comes out in pieces;
+ * only the first piece reports isLineStart. */
+typedef struct {
+    FILE          *fp;
+    unsigned char *buf;
+    size_t         len, pos;
+    bool           eof;
+    bool           atLineStart;
+} LineScan;
+
+static void lineScanInit(LineScan *s, FILE *fp, unsigned char *buf) {
+    s->fp  = fp;
+    s->buf = buf;
+    s->len = 0;
+    s->pos = 0;
+    s->eof = false;
+    s->atLineStart = true;
+}
+
+static bool lineScanNext(LineScan *s, char **chunk, size_t *chunkLen,
+                         bool *isLineStart, size_t *avail) {
+    for (;;) {
+        if (s->pos < s->len) {
+            size_t have = s->len - s->pos;
+            char  *p    = (char *)s->buf + s->pos;
+            bool   ls   = s->atLineStart;
+            /* At a line start, don't hand anything out until enough of the
+             * line is in the window for the caller to read its tick. */
+            bool needMore = ls && have < SPLIT_LINE_PREFIX && !s->eof;
+            if (!needMore) {
+                char *nl = (char *)memchr(p, '\n', have);
+                if (nl || s->eof || have >= SPLIT_TEXT_BYTES) {
+                    size_t n = nl ? (size_t)(nl - p) + 1 : have;
+                    *chunk = p;
+                    *chunkLen = n;
+                    *isLineStart = ls;
+                    *avail = have;
+                    s->pos += n;
+                    s->atLineStart = (nl != NULL);
+                    return true;
+                }
+            }
+        }
+        if (s->eof && s->pos >= s->len) return false;
+        if (s->pos > 0) {
+            memmove(s->buf, s->buf + s->pos, s->len - s->pos);
+            s->len -= s->pos;
+            s->pos  = 0;
+        }
+        if (s->eof) continue;   /* bytes left with no newline — emit them next */
+        size_t got = fread(s->buf + s->len, 1, SPLIT_TEXT_BYTES - s->len, s->fp);
+        if (got == 0) s->eof = true;
+        else          s->len += got;
+    }
+}
+
 /* ---- Brain-tick runs ----------------------------------------------------- */
 
 /* A brain's tick counter is state.tick in its own Lua state, so it restarts at
@@ -271,6 +410,18 @@ typedef struct {
     long long maxTick;
     bool      haveStart;
 } RunInfo;
+
+/* Where a part boundary falls in a brain log: run index plus brain tick. */
+typedef struct {
+    int       run;
+    long long tick;
+} BrainCut;
+
+typedef struct {
+    BrainCut cut[SPLIT_MAX_PARTS];
+    int      runs;
+    bool     valid;
+} BotCuts;
 
 /* Engine ticks of each killbot.log entry, per bot. */
 typedef struct {
@@ -301,18 +452,18 @@ static bool killAnchorsPush(KillAnchors *ka, int bot, long long tick) {
 static bool loadKillAnchors(const char *path, KillAnchors *ka, unsigned char *buf) {
     FILE *fp = fopen(path, "rb");
     if (!fp) return false;
-    BrSliceLineScan s;
-    brSliceLineInit(&s, fp, buf);
+    LineScan s;
+    lineScanInit(&s, fp, buf);
     char *chunk; size_t clen, avail; bool ls;
     bool ok = true;
-    while (ok && brSliceLineNext(&s, &chunk, &clen, &ls, &avail)) {
+    while (ok && lineScanNext(&s, &chunk, &clen, &ls, &avail)) {
         if (!ls) continue;
         size_t lim = avail < SPLIT_LINE_PREFIX ? avail : SPLIT_LINE_PREFIX;
         long long tick = -1, bot = -1;
         for (size_t i = 0; i + 5 <= lim; i++) {
             if (chunk[i] == '\n') break;
-            if (tick < 0 && memcmp(chunk + i, "tick=", 5) == 0) tick = brSliceScanNumber(chunk + i + 5, lim - i - 5);
-            if (bot  < 0 && memcmp(chunk + i, "bot=",  4) == 0) bot  = brSliceScanNumber(chunk + i + 4, lim - i - 4);
+            if (tick < 0 && memcmp(chunk + i, "tick=", 5) == 0) tick = scanNumber(chunk + i + 5, lim - i - 5);
+            if (bot  < 0 && memcmp(chunk + i, "bot=",  4) == 0) bot  = scanNumber(chunk + i + 4, lim - i - 4);
             if (tick >= 0 && bot >= 0) break;
         }
         if (tick >= 0 && bot >= 0) ok = killAnchorsPush(ka, (int)bot, tick);
@@ -333,13 +484,13 @@ static bool lineIsTickKilled(const char *p, size_t avail) {
 /* Pass over one brain log to find its runs: where each restart happens, how
  * far each run's tick counter got, and (from the kill anchors) which engine
  * tick each run started at. Returns the run count, or -1. */
-static int scanBrainRuns(const char *path, BrSliceKind kind, const long long *anchorE,
+static int scanBrainRuns(const char *path, TickKind kind, const long long *anchorE,
                          int nAnchors, long long firstEngineTick,
                          RunInfo *runs, unsigned char *buf) {
     FILE *fp = fopen(path, "rb");
     if (!fp) return -1;
-    BrSliceLineScan s;
-    brSliceLineInit(&s, fp, buf);
+    LineScan s;
+    lineScanInit(&s, fp, buf);
 
     memset(runs, 0, (size_t)SPLIT_MAX_RUNS * sizeof *runs);
     int nRuns = 1;
@@ -347,16 +498,16 @@ static int scanBrainRuns(const char *path, BrSliceKind kind, const long long *an
     int kills = 0;
 
     char *chunk; size_t clen, avail; bool ls;
-    while (brSliceLineNext(&s, &chunk, &clen, &ls, &avail)) {
+    while (lineScanNext(&s, &chunk, &clen, &ls, &avail)) {
         if (!ls) continue;
-        long long t = brSliceLineTick(kind, chunk, avail);
+        long long t = parseLineTick(kind, chunk, avail);
         if (t >= 0) {
             if (prevTick >= 0 && t < prevTick && nRuns < SPLIT_MAX_RUNS) nRuns++;
             prevTick = curTick = t;
             if (t > runs[nRuns - 1].maxTick) runs[nRuns - 1].maxTick = t;
             continue;
         }
-        if (kind == BRSLICE_TICK_PRINT2 && curTick >= 0 && lineIsTickKilled(chunk, avail)) {
+        if (kind == TICK_PRINT2 && curTick >= 0 && lineIsTickKilled(chunk, avail)) {
             if (!runs[nRuns - 1].haveStart && kills < nAnchors) {
                 runs[nRuns - 1].startEngine = anchorE[kills] - 2 * (curTick - 1);
                 runs[nRuns - 1].haveStart = true;
@@ -381,7 +532,7 @@ static int scanBrainRuns(const char *path, BrSliceKind kind, const long long *an
 
 /* Turn the parts' engine-tick boundaries into (run, brain tick) cut points. */
 static void computeBrainCuts(const RunInfo *runs, int nRuns, int nParts,
-                             const long long *partStartEngine, BrSliceBotCuts *out) {
+                             const long long *partStartEngine, BotCuts *out) {
     memset(out, 0, sizeof *out);
     out->runs = nRuns;
     out->valid = true;
@@ -407,6 +558,89 @@ static void computeBrainCuts(const RunInfo *runs, int nRuns, int nParts,
         out->cut[p].run  = r;
         out->cut[p].tick = b;
     }
+}
+
+/* ---- Companion slicing --------------------------------------------------- */
+
+typedef struct {
+    long long lines;
+    long long firstTick[SPLIT_MAX_PARTS];
+    long long lastTick[SPLIT_MAX_PARTS];
+    int       firstRun[SPLIT_MAX_PARTS];
+    int       lastRun[SPLIT_MAX_PARTS];
+    long long partLines[SPLIT_MAX_PARTS];
+} SliceReport;
+
+/* Stream one tick-stamped log into the part its lines belong to. Parts are
+ * contiguous in time, so this is a single forward pass. Lines before the
+ * first tick marker stay with part 1.
+ *
+ * Engine-tick logs (killbot, perf) compare their tick straight against
+ * partStartEngine; brain logs compare (run, tick) against the cut points,
+ * because their tick counter restarts. */
+static bool sliceTextFile(const char *inPath, TickKind kind, int nParts,
+                          const long long *partStartEngine, const BotCuts *cuts,
+                          char outPaths[SPLIT_MAX_PARTS][SPLIT_PATH_MAX],
+                          unsigned char *buf, SliceReport *rep) {
+    FILE *in = fopen(inPath, "rb");
+    if (!in) return false;
+    FILE *out = fopen(outPaths[0], "wb");
+    if (!out) { fclose(in); return false; }
+
+    memset(rep, 0, sizeof *rep);
+    for (int p = 0; p < nParts; p++) { rep->firstTick[p] = -1; rep->lastTick[p] = -1; }
+
+    LineScan s;
+    lineScanInit(&s, in, buf);
+    int  cur = 0, runIdx = 0;
+    long long prevTick = -1;
+    bool ok = true;
+    char *chunk; size_t clen, avail; bool ls;
+
+    while (ok && lineScanNext(&s, &chunk, &clen, &ls, &avail)) {
+        if (ls) {
+            rep->lines++;
+            long long t = parseLineTick(kind, chunk, avail);
+            if (t >= 0) {
+                if (prevTick >= 0 && t < prevTick) runIdx++;
+                prevTick = t;
+                for (;;) {
+                    if (cur + 1 >= nParts) break;
+                    bool past;
+                    if (cuts) {
+                        const BrainCut *c = &cuts->cut[cur + 1];
+                        past = (runIdx > c->run) || (runIdx == c->run && t >= c->tick);
+                    } else {
+                        past = (t >= partStartEngine[cur + 1]);
+                    }
+                    if (!past) break;
+                    if (fclose(out) != 0) ok = false;
+                    cur++;
+                    out = fopen(outPaths[cur], "wb");
+                    if (!out) { ok = false; break; }
+                }
+                if (!ok) break;
+                if (rep->firstTick[cur] < 0) { rep->firstTick[cur] = t; rep->firstRun[cur] = runIdx; }
+                rep->lastTick[cur] = t;
+                rep->lastRun[cur]  = runIdx;
+            }
+            rep->partLines[cur]++;
+        }
+        if (fwrite(chunk, 1, clen, out) != clen) { ok = false; break; }
+    }
+
+    if (ferror(in)) ok = false;
+    fclose(in);
+    if (out && fclose(out) != 0) ok = false;
+
+    /* Parts the log never reached still need an (empty) file, so a part
+     * directory never looks like it is missing a bot's log. */
+    for (int p = cur + 1; p < nParts && ok; p++) {
+        FILE *f = fopen(outPaths[p], "wb");
+        if (!f) { ok = false; break; }
+        fclose(f);
+    }
+    return ok;
 }
 
 /* ---- Passes -------------------------------------------------------------- */
@@ -851,7 +1085,7 @@ int main(int argc, char **argv) {
         SDL_snprintf(killPath, sizeof killPath, "%s/killbot.log", inputPath);
         bool haveAnchors = loadKillAnchors(killPath, &anchors, textBuf);
 
-        static BrSliceBotCuts botCuts[SPLIT_MAX_BOTS];
+        static BotCuts botCuts[SPLIT_MAX_BOTS];
         static RunInfo runs[SPLIT_MAX_RUNS];
         memset(botCuts, 0, sizeof botCuts);
 
@@ -877,8 +1111,8 @@ int main(int argc, char **argv) {
                 /* The source's tick note describes the whole file; each part
                  * gets its own below, after its verify walk. */
                 if (strcmp(entries[e], BRAINREC_TICKS_FILENAME) == 0) continue;
-                BrSliceKind kind = brSliceClassify(entries[e]);
-                bool isPrint2 = (kind == BRSLICE_TICK_PRINT2);
+                TickKind kind = classifyCompanion(entries[e]);
+                bool isPrint2 = (kind == TICK_PRINT2);
                 if (order == 0 && !isPrint2) continue;
                 if (order == 1 && isPrint2)  continue;
 
@@ -890,7 +1124,7 @@ int main(int argc, char **argv) {
                 for (int p = 0; p < parts; p++)
                     SDL_snprintf(dsts[p], sizeof dsts[p], "%s/%s", partDir[p], entries[e]);
 
-                if (kind == BRSLICE_TICK_NONE) {
+                if (kind == TICK_NONE) {
                     for (int p = 0; p < parts && ok; p++) {
                         if (!copyFileWhole(src, dsts[p], textBuf, SPLIT_TEXT_BYTES)) {
                             fprintf(stderr, "brainrec_split: copy failed for %s\n", entries[e]);
@@ -902,9 +1136,9 @@ int main(int argc, char **argv) {
                     continue;
                 }
 
-                const BrSliceBotCuts *cuts = NULL;
-                BrSliceBotCuts shifted;
-                if (!brSliceKindIsEngine(kind)) {
+                const BotCuts *cuts = NULL;
+                BotCuts shifted;
+                if (!tickKindIsEngine(kind)) {
                     int bot = isPrint2 ? atoi(entries[e] + strlen("print2_bot"))
                                        : atoi(entries[e] + strlen("player"));
                     if (bot < 0 || bot >= SPLIT_MAX_BOTS) bot = 0;
@@ -941,14 +1175,14 @@ int main(int argc, char **argv) {
                     }
                 }
 
-                BrSliceReport rep;
-                if (!brSliceTextFile(src, kind, parts, startEngine, cuts, dsts, textBuf, &rep)) {
+                SliceReport rep;
+                if (!sliceTextFile(src, kind, parts, startEngine, cuts, dsts, textBuf, &rep)) {
                     fprintf(stderr, "brainrec_split: slice failed for %s\n", entries[e]);
                     ok = false;
                     break;
                 }
                 printf("  %-24s %s ticks, %lld lines:", entries[e],
-                       brSliceKindIsEngine(kind) ? "engine" : "brain", rep.lines);
+                       tickKindIsEngine(kind) ? "engine" : "brain", rep.lines);
                 long long sum = 0;
                 for (int p = 0; p < parts; p++) {
                     sum += rep.partLines[p];

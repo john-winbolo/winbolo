@@ -18,7 +18,8 @@
  *     and (Windows) a block with an open file stays put until it is closed;
  *   - the player jsonl slice at close: part K takes the rows from the first
  *     tick of part K's own print2 log, the header rows stay in part 1, and
- *     a part with no print2 ticks gets an empty file.
+ *     a part with no print2 ticks gets an empty file; when a later part
+ *     already has its own jsonl, nothing is cut.
  */
 
 #include <SDL3/SDL.h>
@@ -205,11 +206,12 @@ static long bdFileText(const char *path, char *out, size_t cap) {
 }
 
 static void bdSliceCleanup(void) {
-    const char *files[] = { "player1.jsonl", "player1.jsonl.whole", "print2_bot1.log" };
+    const char *files[] = { "player1.jsonl", "player1.jsonl.whole", "player1.jsonl.gz",
+                            "print2_bot1.log" };
     char d[300], p[400];
     for (int k = 1; k <= 3; k++) {
         serverLifecycleBraindbgBlockName(d, sizeof d, BDSROOT, BDTS, k, "", k, 3);
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0; i < 4; i++) {
             SDL_snprintf(p, sizeof p, "%s/%s", d, files[i]);
             SDL_RemovePath(p);
         }
@@ -257,6 +259,24 @@ int run_braindbg_block_slice_jsonl(void) {
     UT_ASSERT_MSG(bdFileText(p, text, sizeof text) == 0, "part 3 not empty: %s", text);
     SDL_snprintf(p, sizeof p, "%s/player1.jsonl.whole", d[0]);
     UT_ASSERT_MSG(!SDL_GetPathInfo(p, NULL), "the whole copy was left behind");
+
+    /* A logger that moved its jsonl into each block left one in a later part
+     * (here compressed): nothing is cut, part 1 keeps its own file. */
+    for (int k = 0; k < 3; k++) {
+        SDL_snprintf(p, sizeof p, "%s/player1.jsonl", d[k]);
+        SDL_RemovePath(p);
+    }
+    SDL_snprintf(p, sizeof p, "%s/player1.jsonl", d[0]);
+    UT_ASSERT(bdWrite(p, "{\"type\":\"tick\",\"t\":1}\n{\"type\":\"tick\",\"t\":5}\n"));
+    SDL_snprintf(p, sizeof p, "%s/player1.jsonl.gz", d[1]);
+    UT_ASSERT(bdWrite(p, "gz"));
+    UT_ASSERT(serverLifecycleBraindbgSliceJsonl(BDSROOT, BDTS, "", 3));
+    SDL_snprintf(p, sizeof p, "%s/player1.jsonl", d[0]);
+    UT_ASSERT(bdFileText(p, text, sizeof text) >= 0);
+    UT_ASSERT_MSG(strcmp(text, "{\"type\":\"tick\",\"t\":1}\n{\"type\":\"tick\",\"t\":5}\n") == 0,
+                  "part 1 was cut: %s", text);
+    SDL_snprintf(p, sizeof p, "%s/player1.jsonl", d[1]);
+    UT_ASSERT_MSG(!SDL_GetPathInfo(p, NULL), "part 2 got a sliced jsonl");
 
     bdSliceCleanup();
     return 0;

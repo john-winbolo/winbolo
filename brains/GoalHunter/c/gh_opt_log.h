@@ -39,14 +39,13 @@ void naOptLogRegister(lua_State *L);
 void naOptLogFlushSync(void);
 
 /*
- * Write everything enqueued so far, then close every cached output handle
- * (the writer keeps up to GH_FILE_CACHE files open for the life of the
- * process). The next append reopens its file. Safe from any thread and a
- * no-op when the writer isn't running. Installed as braincore's log-close
- * hook (brainCoreSetLogCloseHook) so a -brain-debug host can rename a
- * finished recording dir: Windows refuses to rename a dir that holds an open
- * file.
+ * naOptLogFlushSync, then close every output file the writer keeps open. The
+ * next append opens its file again. Safe from any thread and a no-op when the
+ * writer isn't running. Installed as braincore's log release hook
+ * (brainCoreSetLogReleaseHook): the server calls it after it moves the bots'
+ * logs to a new -brain-debug block, so the old block's files are closed
+ * before they are compressed.
  */
-void naOptLogCloseFiles(void);
+void naOptLogReleaseFiles(void);
 
 #endif /* GH_OPT_LOG_H */

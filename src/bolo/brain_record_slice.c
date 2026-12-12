@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /*
- * brain_record_slice.c — see brain_record_slice.h. Moved here from
+ * brain_record_slice.c — see brain_record_slice.h. Taken from
  * src/tools/brainrec_split.c so the server's recorder slices logs the same
  * way the splitter does.
  */
