@@ -995,6 +995,24 @@ int botHostOverrunLimit(const BotHostOverrunState *st, int slots) {
     return st->limit;
 }
 
+int botHostLiveTableSlots(const BotHostOverrunState *st,
+                          const BotHostOverrunCfg *cfg, int slots,
+                          int extra, int ceiling) {
+    int lim;
+    if (slots < 0) slots = 0;
+    if (!botHostOverrunDynamic(st, cfg)) {
+        return botHostOverrunLimit(st, slots);
+    }
+    /* The server's live limit may be above its own slots. */
+    if (st->limit > slots) slots = st->limit;
+    lim = botHostOverrunLimit(st, slots);
+    if (extra > 0) {
+        lim += extra;
+        if (lim > ceiling) lim = ceiling;
+    }
+    return lim;
+}
+
 static int ovrClamp(int v, int lo, int hi) {
     return v < lo ? lo : v > hi ? hi : v;
 }

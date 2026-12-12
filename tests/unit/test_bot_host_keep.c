@@ -1163,6 +1163,45 @@ int run_bot_host_slot_floor(void) {
     UT_ASSERT(!botHostSlotFloorRefuses(2, 4, 2));   /* the value in use */
     UT_ASSERT(botHostSlotFloorRefuses(3, 4, -1));   /* no value yet */
     UT_ASSERT(!botHostSlotFloorRefuses(0, 0, 6));   /* no floor */
+
+    /* The floor counts room under each place's live limit, not its
+     * offered ceiling. Server 3 of 3; host 1 offers 8, live limit 2, runs
+     * 2: it has no room, so the server's floor is its 3 bots. */
+    {
+        BotHostOverrunState st;
+        BotHostOverrunCfg cfg;
+        botHostOverrunCfgDefaults(&cfg);
+        cfg.dynamic = true;
+        botHostOverrunReset(&st);
+        /* No limit: the slots as given. */
+        UT_ASSERT(botHostLiveTableSlots(&st, &cfg, 8, 0, 8) == 8);
+        st.start = 2;
+        st.limit = 2;
+        UT_ASSERT(botHostLiveTableSlots(&st, &cfg, 8, 0, 8) == 2);
+        /* An extra past the chosen limit, never above the ceiling. */
+        UT_ASSERT(botHostLiveTableSlots(&st, &cfg, 8, 3, 8) == 5);
+        UT_ASSERT(botHostLiveTableSlots(&st, &cfg, 8, 9, 8) == 8);
+        /* The server's live limit above its own slots counts. */
+        st.limit = 6;
+        UT_ASSERT(botHostLiveTableSlots(&st, &cfg, 3, 0, 8) == 6);
+        /* Not dynamic: a lowered limit (an overrun cut) still counts,
+         * a higher one does not. */
+        cfg.dynamic = false;
+        st.limit = 2;
+        UT_ASSERT(botHostLiveTableSlots(&st, &cfg, 8, 3, 8) == 2);
+        st.limit = 6;
+        UT_ASSERT(botHostLiveTableSlots(&st, &cfg, 3, 0, 8) == 3);
+
+        memset(h, 0, sizeof(h));
+        h[0].slots = 3; h[0].bots = 3; h[0].open = true;
+        h[1].bots = 2; h[1].open = true;
+        cfg.dynamic = true;
+        st.limit = 2;
+        h[1].slots = 8;   /* the offered ceiling: 6 room, floor 0 */
+        UT_ASSERT(botHostPlaceSlotFloor(h, 2, 0) == 0);
+        h[1].slots = botHostLiveTableSlots(&st, &cfg, 8, 0, 8);
+        UT_ASSERT(botHostPlaceSlotFloor(h, 2, 0) == 3);
+    }
     return 0;
 }
 

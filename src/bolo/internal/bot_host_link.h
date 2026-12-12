@@ -686,6 +686,15 @@ double botHostOverrunWaitSecs(const BotHostOverrunCfg *cfg, double ratePct);
 bool botHostOverrunScaled(const BotHostOverrunCfg *cfg);
 /* The slots placement counts for a host that reports slots. */
 int  botHostOverrunLimit(const BotHostOverrunState *st, int slots);
+/* The slots a place has now in the placement table: its slots (the offered
+ * ceiling, or the server's own slots) cut to its live limit. With dynamic
+ * slots the live limit counts even above the server's own slots, and extra
+ * bots past the chosen limit (botHostDynCapExtra) add to it, never above
+ * ceiling. The slot floor counts room elsewhere with this, not with the
+ * offered ceiling. */
+int  botHostLiveTableSlots(const BotHostOverrunState *st,
+                           const BotHostOverrunCfg *cfg, int slots,
+                           int extra, int ceiling);
 /* One probe (one second). rep may be NULL. */
 BotHostOverrunAction botHostOverrunProbe(BotHostOverrunState *st,
                                          const BotHostOverrunCfg *cfg,

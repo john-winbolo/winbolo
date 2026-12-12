@@ -5574,7 +5574,9 @@ static void botHostPlaceStep(ServerSim *sim, ServerState st) {
 /* The slot floor of every place, each tick: the table the placement
  * counts room in (each connected host's slots after its override and
  * same-computer group, open when it takes bots now; the server with its
- * own slots), then botHostPlaceSlotFloor for each. The server's floor goes
+ * own slots), cut to each place's live limit as the placement does
+ * (botHostLiveTableSlots: a host offers its ceiling, but room past its
+ * live limit is no room), then botHostPlaceSlotFloor for each. The server's floor goes
  * to the sim, which sends it with CTRL_SERVER_BOT_SLOTS; each Bot Host's
  * goes with its CTRL_BOT_HOST_ROW_SLOTS. With no Bot Host (single player
  * too) the server's floor is all its bots. */
@@ -5591,6 +5593,13 @@ static void botHostUpdateFloors(ServerSim *sim) {
     hosts[0].slots = botHostServerSlots(sim);
     hosts[0].bots = serverBotHostServerBots(sim);
     hosts[0].open = true;
+    botHostOvrEnsure();
+    for (h = 0; h <= MAX_BOT_HOSTS; h++) {
+        if (h > 0 && !udpServer.botHosts[h - 1].connected) continue;
+        hosts[h].slots = botHostLiveTableSlots(
+            &botHostOvr[h], botHostOvrConfig(), hosts[h].slots,
+            botHostDynExtra[h], botHostDynOldCeil[h]);
+    }
     for (h = 0; h <= MAX_BOT_HOSTS; h++) {
         int bots = hosts[h].bots;
         if (bots > MAX_TANKS) bots = MAX_TANKS;
