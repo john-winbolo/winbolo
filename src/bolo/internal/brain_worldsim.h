@@ -304,6 +304,9 @@ struct BrainWorldSim {
   /* The shell_speed rule (WU a tick): the old real-turn push waits the
    * shell's flight at this speed. */
   int           shell_speed;
+  /* The lgm_arrive_tolerance rule (WU, classic 16): the builder's arrival
+   * box is this times WSIM_LGM_ARRIVE_LEEWAY_MULT. */
+  int           lgm_arrive_tolerance;
   int32_t       track_wx[WSIM_TRACK_LONG_MAX];
   int32_t       track_wy[WSIM_TRACK_LONG_MAX];
   int           track_n;
@@ -545,6 +548,15 @@ void brainWorldSimSetShellSpeed(BrainWorldSim *sim, int shell_speed);
 void brainWorldSimSetPushRules(BrainWorldSim *sim, int slide_step,
                                int bump_decay_shift, int nudge_iter,
                                int hit_radius);
+
+/* The lgm_arrive_tolerance rule (WU) for the builder's arrival in a run
+ * (below 1 keeps the current one; a new sim holds the classic 16, a clear
+ * keeps it). */
+void brainWorldSimSetLgmArrive(BrainWorldSim *sim, int tolerance);
+
+/* The distance (WU) at which a run counts the builder arrived: the rule
+ * times WSIM_LGM_ARRIVE_LEEWAY_MULT (classic 16 x 2 = 32). */
+int brainWorldSimLgmArriveDist(const BrainWorldSim *sim);
 
 /* Runs one candidate. Returns 0 when the input cannot be run. */
 int brainWorldSimDodge(BrainWorldSim *sim, const WSimDodgeIn *in,

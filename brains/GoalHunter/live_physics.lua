@@ -857,11 +857,13 @@ local WSIM_CLASSIC = {
   tank_bump_decay_shift = CLASSIC.tank_bump_decay_shift,
   tank_nudge_iterations = CLASSIC.tank_nudge_iterations,
   tank_hit_radius = CLASSIC.tank_hit_radius,
+  lgm_arrive_tolerance = CLASSIC.lgm_arrive_tolerance,
 }
 local WSIM_KEYS = { "shell_damage", "pill_range", "pill_attack_ticks",
   "pill_attack_min_ticks", "pill_cooldown_ticks", "pill_hit_damage",
   "shoot_interval", "forest_range", "shell_speed", "tank_slide_step",
-  "tank_bump_decay_shift", "tank_nudge_iterations", "tank_hit_radius" }
+  "tank_bump_decay_shift", "tank_nudge_iterations", "tank_hit_radius",
+  "lgm_arrive_tolerance" }
 
 local function push_c(x)
   -- x == nil restores the classic defaults (switch turned off).
@@ -932,7 +934,18 @@ local function push_c(x)
         tank_bump_decay_shift = x.tank_bump_decay_shift,
         tank_nudge_iterations = x.tank_nudge_iterations,
         tank_hit_radius = x.tank_hit_radius,
+        lgm_arrive_tolerance = CLASSIC.lgm_arrive_tolerance,
       }
+    end
+    -- The c-sim's builder arrival (rule x WSIM_LGM_ARRIVE_LEEWAY_MULT 2 in
+    -- brain_worldsim.c) follows the arrival box the walk sim gets above.
+    local arrive_x = (x and group_on("LGM") and C.LIVE_PHYSICS_LGM_WALK == true) and x or nil
+    local arrive = arrive_x and arrive_x.lgm_arrive_tolerance or CLASSIC.lgm_arrive_tolerance
+    if want.lgm_arrive_tolerance ~= arrive then
+      local copy = {}
+      for k, v in pairs(want) do copy[k] = v end
+      copy.lgm_arrive_tolerance = arrive
+      want = copy
     end
     local have = pushed_wsim_rules or WSIM_CLASSIC
     local differ = false

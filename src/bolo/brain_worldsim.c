@@ -44,7 +44,11 @@
 #define WSIM_SLIDE_FRICTION      0.80f /* velocity multiplier per tick */
 #define WSIM_SLIDE_STOP_THRESH   0.5f  /* stop sliding below this speed */
 #define WSIM_PILL_FOREST_RANGE 768 /* 3 tiles — pills can't see into forest beyond this */
-#define WSIM_LGM_ARRIVE_DIST 32   /* WU threshold for LGM arrival */
+/* Leeway over the engine's builder arrival tolerance (the
+ * lgm_arrive_tolerance rule): the c-sim counts the builder arrived within
+ * this many times the rule. 2 x 16 = 32, the old fixed value. Andrew,
+ * Dec 12. */
+#define WSIM_LGM_ARRIVE_LEEWAY_MULT 2
 #define WSIM_WU_PER_TILE    256
 
 /* Bolo direction table (256 entries): dx, dy per unit.
@@ -296,6 +300,7 @@ BrainWorldSim *brainWorldSimCreate(void) {
   sim->tank_slide_step       = classic.tank_slide_step;
   sim->tank_bump_decay_shift = classic.tank_bump_decay_shift;
   sim->shell_speed           = (int) classic.shell_speed;
+  sim->lgm_arrive_tolerance  = (int) classic.lgm_arrive_tolerance;
   sim->drive_while_sliding   = 0;
   sim->pill_cooldown_step    = 0;
   sim->hold_hit_radius       = (int) classic.tank_hit_radius;
@@ -418,6 +423,16 @@ void brainWorldSimSetPushRules(BrainWorldSim *sim, int slide_step,
   if (bump_decay_shift >= 0) sim->tank_bump_decay_shift = bump_decay_shift;
   if (nudge_iter > 0)        sim->hold_nudge_iter = nudge_iter;
   if (hit_radius > 0)        sim->hold_hit_radius = hit_radius;
+}
+
+void brainWorldSimSetLgmArrive(BrainWorldSim *sim, int tolerance) {
+  if (sim && tolerance > 0) sim->lgm_arrive_tolerance = tolerance;
+}
+
+int brainWorldSimLgmArriveDist(const BrainWorldSim *sim) {
+  int tol = (sim && sim->lgm_arrive_tolerance > 0) ? sim->lgm_arrive_tolerance
+                                                   : LGM_MAX_GOAL;
+  return tol * WSIM_LGM_ARRIVE_LEEWAY_MULT;
 }
 
 int brainWorldSimHitDamage(const BrainWorldSim *sim, int dsq) {
@@ -1178,7 +1193,8 @@ WSimResult brainWorldSimRun(BrainWorldSim *sim, int max_ticks) {
       int ldx = sim->lgm.dest_wx - sim->lgm.wx;
       int ldy = sim->lgm.dest_wy - sim->lgm.wy;
       int ldist_sq = ldx * ldx + ldy * ldy;
-      if (ldist_sq <= WSIM_LGM_ARRIVE_DIST * WSIM_LGM_ARRIVE_DIST) {
+      int arrive = brainWorldSimLgmArriveDist(sim);
+      if (ldist_sq <= arrive * arrive) {
         sim->lgm.active = 2;
         result.lgm_arrival_tick = (int16_t)tick;
       } else {

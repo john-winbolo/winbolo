@@ -775,6 +775,8 @@ do
         C.BSV2_BURST_CLEAR_WU)
   local wr = calls.wsim_rules[#calls.wsim_rules] or {}
   check("wsim rules carry tank_hit_radius 96", wr.tank_hit_radius == 96, wr.tank_hit_radius)
+  check("wsim rules carry lgm_arrive_tolerance 24", wr.lgm_arrive_tolerance == 24,
+        wr.lgm_arrive_tolerance)
   check("arrival box 24 pushed once", #arrive == 1 and arrive[1] == 24, arrive[1])
   LP.apply({ rules = r, mods = classic_mods() })
   check("same rules: no second arrival push", #arrive == 1, #arrive)
@@ -782,6 +784,9 @@ do
   LP.apply({ rules = classic_rules(), mods = classic_mods() })
   unchanged("classic again", C, LP, before)
   check("classic again: arrival box 16 pushed", arrive[#arrive] == 16, arrive[#arrive])
+  local wr2 = calls.wsim_rules[#calls.wsim_rules] or {}
+  check("classic again: wsim lgm_arrive_tolerance 16", wr2.lgm_arrive_tolerance == 16,
+        wr2.lgm_arrive_tolerance)
   _G.cpf_set_lgm_arrive = nil
 end
 
