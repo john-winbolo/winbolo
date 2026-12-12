@@ -1451,8 +1451,10 @@ function M.bsc_park_log(state, pk)
     pk.bmx, pk.bmy, pk.pmx, pk.pmy, table.concat(ws, "+"), pk.tx, pk.ty, pk.i, pk.j)
   if state._bsc_park_last == s then return end
   state._bsc_park_last = s
-  print2(string.format("BASE_SHIELD_CLOSE_PARK t=%d %s covered=%d/%d nbrs=%d",
-    state.tick or 0, s, pk.ncov, pk.n, pk.nb))
+  -- C.BSV2_PARK_BODY_FIT: fit=yes/no, the tank's body fits at the park point.
+  print2(string.format("BASE_SHIELD_CLOSE_PARK t=%d %s covered=%d/%d nbrs=%d%s",
+    state.tick or 0, s, pk.ncov, pk.n, pk.nb,
+    pk.fit == nil and "" or (pk.fit and " fit=yes" or " fit=no")))
 end
 
 -- C.BASE_SHIELD_SUSTAIN (2026-12-06, debug session

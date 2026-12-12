@@ -3278,6 +3278,20 @@ M.BSV2_OTHER_SHELLS      = true
 -- (no front wall: no gain), so the two cannot deadlock. No new numbers.
 -- false => stay while walls are planned (old). KEEL / MAST: false.
 M.BSV2_EXPOSED_REBUILD_FIT = true
+-- BSV2_PARK_BODY_FIT (2026-12-11, arena ex14_harv_on t=2238-2440): the
+-- plan's park point was grid (1,1), (102.325, 131.325) on pad (102,131),
+-- 83 wu from the wall (101,131). The tank is a circle of the tank_hit_radius
+-- rule (112 wu) that the engine pushes out of every solid square (tank.c
+-- tankNudgeBuildings), so it can never get there: it sat pressed on the
+-- wall at x 102.438 (grid (2,1)) and never counted as arrived. When the
+-- tank left that spot (a goal change, a shove), steering chased the point
+-- it cannot reach and drove circles on the pad while the pill's shells hit
+-- it. true => the plan ranks first the grid points where the tank's body
+-- fits (fast_setup M.body_fit: walls, half walls, live pills, hostile
+-- bases, and the plan's own wall square counted as solid); with none, the
+-- old pick. Engine geometry, no new numbers. false => the old pick (it can
+-- name a point the tank cannot reach). KEEL / MAST: false.
+M.BSV2_PARK_BODY_FIT     = true
 M.BSV2_HOLD_FIRE_BRADS   = 16   -- no shot when the gun is this close to the shield pill (256 brads a turn)
 M.BSV2_RAY_CACHE_KEYS    = 8    -- pads x pills kept in the ray and plan caches
 M.BSV2_FIRE_SAME_GT      = 3    -- two fire readings this close are one fire
@@ -12215,6 +12229,8 @@ M.PRESETS = {
     BSV2_OTHER_SHELLS = false,
     -- 2026-12-11: an exposed tank stays while walls are planned, fit or not (old rule).
     BSV2_EXPOSED_REBUILD_FIT = false,
+    -- 2026-12-11: the base shield park point may be a spot the tank's body cannot reach (old rule).
+    BSV2_PARK_BODY_FIT = false,
     -- 2026-12-10: no refuel block on a pad after a no_forest shield give-up.
     BASE_SHIELD_NOFOREST_REJECT_TICKS = 0,
     -- 2026-12-06: the world sim pill cooldown doubles the interval (old rule).
@@ -13079,6 +13095,7 @@ M.PRESETS.mast = {
   BSV2_SHOVE_PARK_REF               = false,  -- 2026-12-11: 2.2.1 had no base shield harvest or verdict
   BSV2_OTHER_SHELLS                 = false,  -- 2026-12-11: 2.2.1 had no base shield hit count
   BSV2_EXPOSED_REBUILD_FIT          = false,  -- 2026-12-11: 2.2.1 had no base shield stay verdict
+  BSV2_PARK_BODY_FIT                = false,  -- 2026-12-11: 2.2.1 had no base shield park point
   BASE_SHIELD_NOFOREST_REJECT_TICKS = 0,      -- 2026-12-10: 2.2.1 had no refuel block after a no_forest give-up
   WSIM_PILL_COOLDOWN_STEP           = false,  -- 2026-12-06: 2.2.1 world sim doubled the pill interval on cooldown
   AIM_FLOAT_ANGLE                   = false,  -- 2.2.1 aimed with the floored info.direction
