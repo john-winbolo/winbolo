@@ -1312,6 +1312,14 @@ function M.base_shield_pick(state, tmx, tmy, world)
       C.BASE_SHIELD_SUSTAIN and { pill = shield_pill, mx = wx, my = wy } or nil
   end
   if wtt == C.T_RIVER or wtt == C.T_DEEPSEA then return nil end
+  -- C.REFUEL_REJECT_UNSHIELDABLE: no wall on a square that holds a pill
+  -- (any owner), a base or a boat (engine lgm.c LGM_BUILDING_REQUEST); the
+  -- old test let this side square be one (Andrew 2026-12-11: "an enemy
+  -- pillbox or enemy base is unpassable").
+  if C.REFUEL_REJECT_UNSHIELDABLE
+     and require("goals").refuel_shield_square(world, wx, wy) == nil then
+    return nil
+  end
   return shield_pill, shield_dist, wx, wy
 end
 

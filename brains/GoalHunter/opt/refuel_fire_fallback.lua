@@ -177,11 +177,25 @@ local function on_pad(state, world, info, now, R, g, tmx, tmy)
     if hit then tie = "(pad)" end
   end
   local trig
+  -- C.REFUEL_REJECT_UNSHIELDABLE: with the builder dead the refuel pick
+  -- rejects a pad a pill can shoot, unless a standing wall blocks the
+  -- shell line (goals.lua refuel_unshieldable). Arrival on a pad that
+  -- rule lets through is left alone; only a real hit decides. A hit marks
+  -- the pad (state._rexnb_hit) so the rule rejects it until the builder is
+  -- back: the line test said it was safe, the hit says it is not.
+  local rexnb = C.REFUEL_REJECT_UNSHIELDABLE and info.man_status == C.LGM_DEAD
   if hit then
     trig = "hit#" .. tostring(hit.id) .. tie
+    if rexnb then
+      state._rexnb_hit = state._rexnb_hit or {}
+      state._rexnb_hit[key] = hit.id
+    end
   elseif arrive then
     local reach, id, d = M.pad_reach(world, tmx, tmy)
     if not reach then return end
+    if rexnb and not require("goals").refuel_unshieldable(state, world, info, tmx, tmy) then
+      return
+    end
     trig = string.format("reach#%s@%.1f", tostring(id), d)
   else
     return

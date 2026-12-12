@@ -621,6 +621,137 @@ function M.refuel_pad_pill_adjacent(world, mx, my)
   return true, best_id, string.format("padadj{#%s beside base}", tostring(best_id))
 end
 
+-- C.REFUEL_REJECT_UNSHIELDABLE (2026-12-11, Andrew: "With no builder,
+-- unless there are natural blockers, it should reject refuel on such a
+-- base." and "if we know we can't use blockers let's reject that base").
+-- A refuel base is rejected when a pill shoots its pad and we know at pick
+-- time that no blocker can stop it.
+-- A pill shoots the pad when it is live, deployed, hostile or neutral (the
+-- refuel_pad_pill_reach filter), within the same pad reach distance
+-- (PILL_FIRE_RANGE + REFUEL_PAD_TANK_OFFSET), and the shell line from its
+-- tile to the base tile has no wall or half wall on it (PF.wall_hp_between
+-- == 0, the line haul_avoid's fire test uses). A wall that already stands
+-- in that line is a natural blocker: that pill does not count.
+-- The reasons, in this order (the refuel_fire_fallback shield_verdict
+-- reasons, decided before the trip instead of on the pad):
+--   builder_dead  our builder is dead (man_status LGM_DEAD): no wall can go
+--                 up. A pad where a pill hit our tank while he was dead
+--                 (refuel_fire_fallback.lua sets state._rexnb_hit) counts
+--                 too, whatever the line says. Lifts when he is back.
+--   no_wall_spot  for one shooting pill, no square beside the pad on its
+--                 side can take a wall (M.refuel_shield_spot: the engine
+--                 build rules; river takes a road, then the wall).
+--   no_wood       fewer trees than the walls need (BASE_SHIELD_BUILD_COST
+--                 a wall, plus the river road, ROAD_BUILD_TERRAIN[T_RIVER],
+--                 when the only spot is river) and no forest the builder
+--                 may harvest (builder.bss_forests), as shield_verdict.
+-- Only what the player sees: world.pills, world.bases and the map. Ties go
+-- to the lowest pill id. Returns unshieldable, id, chip (the reject tag and
+-- log text). Cheap: per pad, one pass over the pills; per shooting pill, up
+-- to 3 squares; bss_forests only when the trees fall short.
+-- On M, not module locals: this chunk is at Lua's 200-local cap.
+
+-- Can a wall beside pad (bmx,bmy) stop pill (pmx,pmy)? The squares on the
+-- pad's 8-ring that the pill's shells enter the pad through: the three on
+-- its side (the side square and both corners when the pill is straight
+-- out, else the two side squares and the corner). A pill on the ring
+-- straight beside the pad has no square between (nil); a pill on a ring
+-- corner leaves the two side squares. Engine build rules (lgm.c
+-- LGM_BUILDING_REQUEST / LGM_ROAD_REQUEST): no wall on a boat, deep sea, a
+-- pill or a base; a river square takes a road first, then the wall. A wall
+-- or half wall standing there already is a spot too. Returns "land",
+-- "river" or nil, and the square (land first, then river; ring order).
+function M.refuel_shield_square(world, mx, my)
+  if not U.in_map(mx, my) then return nil end
+  local tt = U.ttype(mx, my)
+  if tt == C.T_BOAT or tt == C.T_DEEPSEA or tt == C.T_PILLBOX then return nil end
+  if world then
+    if world.base_at then
+      if world.base_at[U.mkey(mx, my)] then return nil end
+    else
+      for _, b in pairs(world.bases or {}) do
+        if b.mx == mx and b.my == my then return nil end
+      end
+    end
+    for _, p in pairs(world.pills or {}) do
+      if not p.in_tank and p.mx == mx and p.my == my then return nil end
+    end
+  end
+  if tt == C.T_RIVER then return "river" end
+  return "land"
+end
+function M.refuel_shield_spot(world, pmx, pmy, bmx, bmy)
+  local dx, dy = pmx - bmx, pmy - bmy
+  local sx = (dx > 0 and 1) or (dx < 0 and -1) or 0
+  local sy = (dy > 0 and 1) or (dy < 0 and -1) or 0
+  local c
+  if math.max(math.abs(dx), math.abs(dy)) <= 1 then
+    if sx == 0 or sy == 0 then return nil end      -- straight beside: nothing between
+    c = { sx, 0, 0, sy }
+  elseif sx == 0 then c = { -1, sy, 0, sy, 1, sy }
+  elseif sy == 0 then c = { sx, -1, sx, 0, sx, 1 }
+  else c = { sx, 0, sx, sy, 0, sy } end
+  local rx, ry
+  for i = 1, #c, 2 do
+    local x, y = bmx + c[i], bmy + c[i + 1]
+    local k = M.refuel_shield_square(world, x, y)
+    if k == "land" then return "land", x, y end
+    if k == "river" and not rx then rx, ry = x, y end
+  end
+  if rx then return "river", rx, ry end
+  return nil
+end
+function M.refuel_unshieldable(state, world, info, mx, my)
+  local dead = info ~= nil and info.man_status == C.LGM_DEAD
+  if not dead and state and state._rexnb_hit then state._rexnb_hit = nil end
+  if not C.REFUEL_REJECT_UNSHIELDABLE or not info then return false, nil, nil end
+  if dead then
+    local hit = state and state._rexnb_hit and state._rexnb_hit[U.mkey(mx, my)]
+    if hit then
+      return true, hit, string.format("unshieldable{builder_dead: #%s hit us here}", tostring(hit))
+    end
+  end
+  local thresh = (C.PILL_FIRE_RANGE or 8) + (C.REFUEL_PAD_TANK_OFFSET or 0.7071)
+  local ids
+  for id, p in pairs(world and world.pills or {}) do
+    if (p.owner == "hostile" or p.owner == "neutral")
+       and (p.health or 0) > 0
+       and not p.in_tank and not p.carrier and not p._synth_carry
+       and p.mx and p.my and U.edist(p.mx, p.my, mx, my) <= thresh
+       and PF.wall_hp_between(p.mx, p.my, mx, my) == 0 then
+      ids = ids or {}
+      ids[#ids + 1] = id
+    end
+  end
+  if not ids then return false, nil, nil end
+  table.sort(ids)
+  local pills = world.pills
+  if dead then
+    local p = pills[ids[1]]
+    return true, ids[1], string.format("unshieldable{builder_dead: #%s at %.1f <= %.2f, clear line}",
+      tostring(ids[1]), U.edist(p.mx, p.my, mx, my), thresh)
+  end
+  local need, wall = 0, C.BASE_SHIELD_BUILD_COST or 2
+  local road = (C.ROAD_BUILD_TERRAIN and C.ROAD_BUILD_TERRAIN[C.T_RIVER]) or 2
+  local nriver = 0
+  for _, id in ipairs(ids) do
+    local p = pills[id]
+    local kind = M.refuel_shield_spot(world, p.mx, p.my, mx, my)
+    if not kind then
+      return true, id, string.format("unshieldable{no_wall_spot: #%s at (%d,%d), no square beside the pad can take a wall}",
+        tostring(id), p.mx, p.my)
+    end
+    need = need + wall
+    if kind == "river" then need = need + road; nriver = nriver + 1 end
+  end
+  local trees = info.trees or 0
+  if trees < need and #require("builder").bss_forests(mx, my) == 0 then
+    return true, ids[1], string.format("unshieldable{no_wood: trees=%d need=%d (walls=%d river_roads=%d) forests=0}",
+      trees, need, #ids, nriver)
+  end
+  return false, nil, nil
+end
+
 -- ── C.REFUEL_CARRY_SAFE_BASE (2026-12-11, Andrew approved) ──────────────
 -- true when the rule is on for this pick: knob on and we carry 1+ pills.
 -- On M, not module locals: this chunk is at Lua's 200-local cap.
@@ -922,6 +1053,12 @@ local function nearest_resupply_base(world, tmx, tmy, in_boat, ammo, state, info
         local _adj, _adj_id, _chip = false, nil, nil
         if C.REFUEL_PADHIT_REJECT and not _park_safe then
           _adj, _adj_id, _chip = M.refuel_pad_pill_adjacent(world, b.mx, b.my)
+        end
+        -- C.REFUEL_REJECT_UNSHIELDABLE: a pill shoots the pad and no blocker
+        -- can stop it (M.refuel_unshieldable: builder dead, no wall spot, no
+        -- wood).
+        if not _adj and not _park_safe then
+          _adj, _adj_id, _chip = M.refuel_unshieldable(state, world, info, b.mx, b.my)
         end
         if _adj then
           candidates[#candidates + 1] = {
@@ -15502,6 +15639,12 @@ function M.step_eval_queue(state, world, info)
       local _adj, _adj_id, _rj = false, nil, nil
       if C.REFUEL_PADHIT_REJECT and not _park_safe then
         _adj, _adj_id, _rj = M.refuel_pad_pill_adjacent(world, obj.mx, obj.my)
+      end
+      -- C.REFUEL_REJECT_UNSHIELDABLE: a pill shoots the pad and no blocker
+      -- can stop it (builder dead, no wall spot, no wood). Same INF row and _reject
+      -- tag, so init.lua also ends a committed refuel_at_base on this base.
+      if not _adj and not _park_safe then
+        _adj, _adj_id, _rj = M.refuel_unshieldable(state, world, info, obj.mx, obj.my)
       end
       if _adj then
         state.cost_cache[cache_key] = {

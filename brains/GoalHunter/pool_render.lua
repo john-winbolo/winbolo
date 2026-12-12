@@ -285,6 +285,10 @@ local function get_formula_inner(e)
         -- padadj chip itself.
         or (e._reject:sub(1, 7) == "padadj{"
             and "a live hostile/neutral pill is directly beside the base, N/S/E/W (REFUEL_PADHIT_REJECT)")
+        -- C.REFUEL_REJECT_UNSHIELDABLE (goals.lua refuel_unshieldable):
+        -- the tag is its chip.
+        or (e._reject:sub(1, 13) == "unshieldable{"
+            and "a pill shoots the pad and no blocker can stop it: builder dead, no wall spot or no wood (REFUEL_REJECT_UNSHIELDABLE)")
         or e._reject
       e.formula = string.format(
         "REJECT %s%s @(%d,%d)||reject:%s%s — %s",
