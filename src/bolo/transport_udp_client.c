@@ -3382,14 +3382,22 @@ static void udpClientProcessPacket(TransportUdpClientCtx *c,
          * MAX_SNAPSHOT_EVENTS. A running tick can send about twice that
          * across the two channels, and what a drain leaves in the effect
          * channel's 64-deep ring is evicted by the next tick's burst rather
-         * than waiting like a reliable segment does. */
+         * than waiting like a reliable segment does.
+         *
+         * The two drains share the one snapshotEvents array, so each takes
+         * an event off its channel only while the array has room for it:
+         * the game drain counts what is already staged, the map drain
+         * counts the game events as well. An event taken off a channel has
+         * been acknowledged and is never sent again, so one the splice then
+         * had no room for was lost for good; one left on its channel is
+         * drained with the next snapshot. */
         {
             GameEvent chanGameEv[MAX_SNAPSHOT_EVENTS];
             uint8_t chanBuf[CHANNEL_MAX_SEG];
             uint16_t chanLen;
             int chanCount = 0;
             int mapTailCount;
-            while (chanCount < MAX_SNAPSHOT_EVENTS &&
+            while (eventTailStartIdx + chanCount < MAX_SNAPSHOT_EVENTS &&
                    channelReceive(&c->channelMux, CHANNEL_GAME, chanBuf, &chanLen)) {
                 if (unpackGameEvent(chanBuf, chanLen, &chanGameEv[chanCount]) > 0) {
                     chanCount++;
@@ -3400,7 +3408,7 @@ static void udpClientProcessPacket(TransportUdpClientCtx *c,
              * splice places ahead of them (game-then-map order). Drop any event
              * tagged older than the installed map generation — a stale change a
              * resync already superseded. */
-            while (newEventCount < MAX_SNAPSHOT_EVENTS &&
+            while (newEventCount + chanCount < MAX_SNAPSHOT_EVENTS &&
                    channelReceive(&c->channelMux, CHANNEL_MAP, chanBuf, &chanLen)) {
                 GameEvent mapEv;
                 uint32_t evGen;
