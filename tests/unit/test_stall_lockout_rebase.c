@@ -92,10 +92,12 @@ static void slr_feed(ServerSim *sim, uint32_t tick, uint8_t buttons,
 
 /* The server's intake check, mirrored from the input loop in
  * transport_udp_server: an input reaches the sim only when it is strictly
- * newer than the last processed tick, or when it is the one that breaks a
- * lockout. Returns TRUE when the input was handed to serverSimApplyInput. */
+ * newer than the last processed tick and not a copy of one already queued,
+ * or when it is the one that breaks a lockout. Returns TRUE when the input
+ * was handed to serverSimApplyInput. */
 static bool slr_deliver(ServerSim *sim, const InputPacket *pkt) {
-    if (pkt->tick > serverSimGetLastProcessedInput(sim, SLR_SLOT) ||
+    if ((pkt->tick > serverSimGetLastProcessedInput(sim, SLR_SLOT) &&
+         !serverSimInputIsQueued(sim, pkt)) ||
         serverSimInputWouldRebase(sim, SLR_SLOT, pkt->tick)) {
         serverSimApplyInput(sim, pkt);
         return TRUE;

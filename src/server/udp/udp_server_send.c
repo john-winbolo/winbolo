@@ -53,6 +53,7 @@
 #include "server_sim.h"      /* ServerSim, ServerState, serverStateRunning,
                               * serverSimGetState, serverSimApplyInput,
                               * serverSimGetLastProcessedInput,
+                              * serverSimInputIsQueued,
                               * serverSimBuildSnapshot */
 #include "channel_mux.h"     /* channelRecvFrame, channelSend, channelTick,
                               * channelBuildFrame, CHANNEL_MAP,
@@ -137,12 +138,25 @@ void serverHandleInput(const uint8_t *buf, int len,
          * control events CHANNEL_CONTROL, both acked on the channel frame
          * trailer ingested below. */
 
-        /* Only apply if this is a newer input than what we last processed,
-         * or if it is the one that breaks a stall-advance lockout: a tick
-         * this client has never sent before, arriving stale because the slot
-         * has been stall-advanced past everything the client has produced.
-         * Dropping that one here is what makes the lockout permanent. */
-        if (pkt.tick > serverSimGetLastProcessedInput(sim, clientIdx) ||
+        /* Only apply if this is a newer input than what we last processed
+         * and not a copy of one already queued, or if it is the one that
+         * breaks a stall-advance lockout: a tick this client has never sent
+         * before, arriving stale because the slot has been stall-advanced
+         * past everything the client has produced. Dropping that one here is
+         * what makes the lockout permanent.
+         *
+         * The copy test is what keeps the redundancy resends out. Each tick
+         * rides in several packets, and a tick that is queued but not yet
+         * processed still passes the last-processed test, so without it
+         * every copy took a queue slot and loss with jitter overflowed the
+         * queue. It asks for the same input, not for a tick number below
+         * the newest queued: tick numbers do not always arrive in order. A
+         * client that has fallen behind with no measured ping numbers a
+         * keys input above the game input that follows it
+         * (clientBuildInputPacket), and that game input has to reach the
+         * queue for the dequeue to carry its mine or build order on. */
+        if ((pkt.tick > serverSimGetLastProcessedInput(sim, clientIdx) &&
+             !serverSimInputIsQueued(sim, &pkt)) ||
             serverSimInputWouldRebase(sim, (BYTE)clientIdx, pkt.tick)) {
             if (udpServer.clients[clientIdx].inputsThisTick >= INPUT_REDUNDANCY_COUNT) break;
             serverSimApplyInput(sim, &pkt);
