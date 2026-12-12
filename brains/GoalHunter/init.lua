@@ -4977,6 +4977,8 @@ function Brain.think(info)
   -- C.INF_GHOST_STAMP: ghosts of our picked-up pills (reposition_vote.lua).
   -- While one is live (or on the think one ends) the grid is built again.
   state._inf_gh_live = reposition_vote.ghost_update(state, world, now)
+  -- C.REPOS_PLACE_FROM_VOTE: origin + vote-time balance of a moved pill.
+  reposition_vote.place_vote_update(state, world, now)
   state._inf_skip = cpf.inf_stamps_same(state, world)
     and C.INF_SKIP and state._inf_done
     and not state._inf_gh_live

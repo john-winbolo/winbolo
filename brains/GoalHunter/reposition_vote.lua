@@ -640,6 +640,108 @@ function M.ghost_stamp(state, now, stamp)
   return sig
 end
 
+-- C.REPOS_PLACE_FROM_VOTE (the alternative to INF_GHOST_STAMP; HELM off):
+-- remember where a moved pill stood and the pill balance at the start of
+-- the move, and place it with that balance, never on its old tile or the 8
+-- squares around it, nor on a square that was behind the front at the
+-- start of the move (within PILL_INFLUENCE_RADIUS of the old tile).
+-- state._repo_pv = { [pid] = { ox, oy, t, counts, src, carried, behind } }
+--   src "vote": our swap approval (the vote-time balance: PP.counts while
+--               the pill still stands, before it is shot down).
+--   src "dead": one of our own pills lies dead on the map (a builder pickup
+--               of a dead own pill moves it too); its balance counts the
+--               pill in its last role.
+-- carried: the pill is in our tank. The entry ends when the pill is back on
+-- the map (placed), when the enemy or an ally holds it, when a swap's
+-- approval goes without the pickup, or when a dead pill is alive again.
+-- Own-team knowledge only (owner, health, in-tank flag, our approval).
+function M.place_vote_update(state, world, now)
+  if not C.REPOS_PLACE_FROM_VOTE then
+    state._repo_pv = nil
+    return
+  end
+  local pv = state._repo_pv
+  local apid = state._repo_approved_pid
+  local d = state._repo_dbl
+  for pid, p in pairs(world.pills) do
+    local e = pv and pv[pid]
+    if p.in_tank then
+      if e and p.owner == "friendly" then
+        if not e.carried then
+          e.carried = true
+          print2(string.format("REPOS_PLACE_VOTE t=%d carried pill#%d origin=(%d,%d) src=%s back=%d front=%d aggro=%d",
+            now, pid, e.ox, e.oy, e.src, e.counts.back or 0, e.counts.front or 0, e.counts.aggro or 0))
+        end
+      elseif e then
+        pv[pid] = nil
+        print2(string.format("REPOS_PLACE_VOTE t=%d end pill#%d origin=(%d,%d) why=other_carrier", now, pid, e.ox, e.oy))
+      end
+    elseif p.owner == "friendly" and p.mx and p.my and not p.pos_unknown then
+      local alive = (p.health or 0) > 0
+      local voted = alive and (pid == apid or (d and pid == d.p2 and d.phase == "p2"))
+      if e and e.carried then
+        pv[pid] = nil
+        print2(string.format("REPOS_PLACE_VOTE t=%d end pill#%d origin=(%d,%d) why=placed at (%d,%d)",
+          now, pid, e.ox, e.oy, p.mx, p.my))
+        e = nil
+      elseif e and ((e.src == "vote" and alive and not voted) or (e.src == "dead" and alive)) then
+        pv[pid] = nil
+        print2(string.format("REPOS_PLACE_VOTE t=%d end pill#%d origin=(%d,%d) why=%s",
+          now, pid, e.ox, e.oy, e.src == "vote" and "approval_gone" or "alive_again"))
+        e = nil
+      end
+      if not e and (voted or not alive) then
+        local PP = require("pill_portfolio")
+        local c = PP.counts(world, now, true)
+        local counts = { back = c.back, front = c.front, aggro = c.aggro, utility = c.utility }
+        local src = voted and "vote" or "dead"
+        if not alive then
+          local r = p.role or "back"
+          counts[r] = (counts[r] or 0) + 1
+        end
+        -- The vote-time front near the old tile: squares within
+        -- PILL_INFLUENCE_RADIUS (the hole the pickup makes) that were our
+        -- ground and not on the front band. The grid here is the last
+        -- think's (built before this pill left it). Placing this pill
+        -- refuses them (near_repos_origin), so it does not go behind the
+        -- front it stood at.
+        local behind, cpf = {}, require("cpathfinder")
+        local R = C.PILL_INFLUENCE_RADIUS
+        for y = p.my - R, p.my + R do
+          for x = p.mx - R, p.mx + R do
+            if x >= 1 and x <= 254 and y >= 1 and y <= 254
+               and (cpf.influence_at(x, y) or 0) > 0 and not PP.on_front_line(x, y) then
+              behind[y * 256 + x] = true
+            end
+          end
+        end
+        pv = pv or {}
+        pv[pid] = { ox = p.mx, oy = p.my, t = now, counts = counts, src = src, behind = behind }
+        state._repo_pv = pv
+        print2(string.format("REPOS_PLACE_VOTE t=%d start pill#%d origin=(%d,%d) src=%s back=%d front=%d aggro=%d",
+          now, pid, p.mx, p.my, src, counts.back or 0, counts.front or 0, counts.aggro or 0))
+      elseif e and not e.carried then
+        e.ox, e.oy = p.mx, p.my
+      end
+    elseif e then
+      pv[pid] = nil
+      print2(string.format("REPOS_PLACE_VOTE t=%d end pill#%d origin=(%d,%d) why=lost", now, pid, e.ox, e.oy))
+    end
+  end
+  if pv and next(pv) == nil then state._repo_pv = nil end
+end
+
+-- The move to place now: the carried entry that started first (nil = none).
+function M.place_vote_ctx(state)
+  local pv = state._repo_pv
+  if not pv then return nil end
+  local best
+  for _, e in pairs(pv) do
+    if e.carried and (not best or e.t < best.t) then best = e end
+  end
+  return best
+end
+
 function M.is_reposition_active(state, world)
   local g = state.goal
   if not (g and g.kind == "capture_pill" and g.reposition) then return false end

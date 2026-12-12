@@ -7003,6 +7003,19 @@ M.REPOS_APPROVAL_RESUME = true
 M.INF_GHOST_STAMP = true
 -- AWAITS ANDREW: 1500 = REPOSITION_VOTE_APPROVAL_TTL; other option 3000 = PILL_ROLE_REEVAL_TICKS
 M.INF_GHOST_FADE_TICKS = 1500
+-- REPOS_PLACE_FROM_VOTE (Andrew, 2026-12-12; the alternative to
+-- INF_GHOST_STAMP for the same problem, built so the two can be compared):
+-- remember a moved pill's old tile and the pill balance (PP.counts) at the
+-- start of the move: the swap vote's approval, or the think one of our own
+-- pills is seen dead on the map. Placing that pill uses the frozen balance
+-- (place_pill_strategic's pf_counts). The old tile, its 8 neighbours and
+-- the squares that were behind the front at the start of the move (our
+-- ground, not on the band, within PILL_INFLUENCE_RADIUS of the old tile)
+-- are banned as place spots (near_repos_origin, also in the place
+-- fallback). No new numbers.
+-- reposition_vote.place_vote_update / place_vote_ctx. HELM, KEEL, MAST: false
+-- (MAST gets it from this default; PRESETS.mast lists only changed knobs).
+M.REPOS_PLACE_FROM_VOTE = false
 -- Exponential "redundant pill" discount: the MORE friendly pills already cover a
 -- pill, the exponentially cheaper it is to move (a redundant back pill is the
 -- best thing to relocate). disc = min(CAP, W * (BASE^covering_pills - 1)),
@@ -12563,6 +12576,8 @@ M.PRESETS = {
     REPOS_APPROVAL_RESUME = false,
     -- 2026-12-12: a picked-up own pill stops stamping influence at once; no ghost stamp at its old tile (old rule).
     INF_GHOST_STAMP = false,
+    -- 2026-12-12: no frozen vote-time balance, no origin ban (old rule).
+    REPOS_PLACE_FROM_VOTE = false,
     -- 2026-12-11: the base shield's front wall is the ray to the tank, even when shoved (old rule).
     BSV2_SHOVE_PARK_REF = false,
     -- 2026-12-11: the on-hit base shield wall is the ring square nearest the pill's angle (old rule).
