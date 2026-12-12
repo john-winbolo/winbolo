@@ -1715,5 +1715,15 @@ int run_brainrec_host_upload_waits_for_game_end(void) {
     UT_ASSERT_MSG(uploadAtEnd == 1, "UPLOAD at game over %d", uploadAtEnd);
     UT_ASSERT(!owedAfter);
     UT_ASSERT_MSG(holdNext == 2, "HOLD at the next game start %d", holdNext);
+
+    /* When the server counts as between games. A map rotation starts the
+     * next game inside the tick that ends one, so it never is: it uploads
+     * while a game runs, or its blocks would wait for ever. */
+    UT_ASSERT(serverBotRecUploadsNow((int)serverStateLobby, false));
+    UT_ASSERT(serverBotRecUploadsNow((int)serverStateGameOver, false));
+    UT_ASSERT(!serverBotRecUploadsNow((int)serverStateRunning, false));
+    UT_ASSERT(!serverBotRecUploadsNow((int)serverStateCountdown, false));
+    UT_ASSERT(serverBotRecUploadsNow((int)serverStateRunning, true));
+    UT_ASSERT(serverBotRecUploadsNow((int)serverStateLobby, true));
     return 0;
 }

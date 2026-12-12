@@ -5888,9 +5888,10 @@ void serverServiceBotHosts(ServerSim *sim) {
         }
         botHostServiceFiles(sim, h);
     }
-    /* Uploads and merges only between games: game over and the lobby. */
-    serverBotRecService(sim, st == serverStateLobby ||
-                                 st == serverStateGameOver);
+    /* Uploads and merges only between games: game over and the lobby.
+     * A map rotation is never between games, so it uploads as it goes. */
+    serverBotRecService(sim, serverBotRecUploadsNow(
+                                 (int)st, serverSimIsMapRotateEnabled(sim)));
     botHostUpdateFloors(sim);
     botHostBroadcastRows();
 

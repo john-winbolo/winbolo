@@ -1086,6 +1086,14 @@ void serverBotRecDrainBulk(int h);
  * finish merges. betweenGames: the server is in its lobby or at game over;
  * only then are hosts asked to UPLOAD and merges started. */
 void serverBotRecService(struct ServerSim *sim, bool betweenGames);
+/* The betweenGames answer for serverBotRecService. state: the server's
+ * ServerState now. True in the lobby and at game over. With a map rotation
+ * (mapRotate) always true: the rotation starts the next game inside the
+ * tick that ends one, so the server is never seen between games, and a
+ * block that waited for that would never be sent. Such a server uploads
+ * and merges while a game runs, as before uploads waited for a game's
+ * end. */
+bool serverBotRecUploadsNow(int state, bool mapRotate);
 /* The server went back to its lobby: hosts send their finished blocks. */
 void serverBotRecOnLobby(void);
 /* A game started: each host is told to HOLD (stop an upload under way). */

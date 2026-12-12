@@ -25,8 +25,10 @@
  *      before HOLD meant "stop" ignores it (or only slows
  *      down) and sends on during the game; that is accepted,
  *      and its merge still waits for the game's end. With a
- *      map rotation and no lobby, one game follows the next
- *      in one tick, so the blocks wait for a lobby;
+ *      map rotation, one game follows the next in one tick
+ *      and the server is never between games, so such a
+ *      server asks for uploads and merges while a game runs
+ *      (serverBotRecUploadsNow);
  *    - a host sends each file of a block in
  *      BULK_KIND_REC_CHUNK pieces and then DONE;
  *    - the server stages the files in
@@ -782,6 +784,11 @@ static uint8_t recOpenFlags(int *poolMode) {
     /* No BOT_HOST_REC_F_POOL_RAW: this server records the pool as JSON and
      * its reader takes only JSON, so the hosts record JSON too. */
     return f;
+}
+
+bool serverBotRecUploadsNow(int state, bool mapRotate) {
+    if (mapRotate) return true;
+    return state == (int)serverStateLobby || state == (int)serverStateGameOver;
 }
 
 void serverBotRecService(ServerSim *sim, bool betweenGames) {
