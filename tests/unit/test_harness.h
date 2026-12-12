@@ -4316,6 +4316,11 @@ int run_loopback_entity_change(void);
  * middle to cover a migration. */
 int run_loopback_scenario_seat_keeps_pills(void);
 
+/* A pillbox change whose update is lost, over the real loopback transport
+ * (test_loopback_pill_list.c): the client is put right by the next pill list,
+ * with no full sync in the window. */
+int run_loopback_pill_list_recovers_lost_update(void);
+
 /* A second player joining a lobby full of bots over the real loopback
  * transport (test_loopback_join_burst.c): the join replay's control burst
  * against the control channel's window, with every bot seat filled and with

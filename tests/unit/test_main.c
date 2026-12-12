@@ -2325,6 +2325,7 @@ static const UnitTestEntry s_tests[] = {
     { "scenario_entity_add_out_null", run_scenario_entity_add_out_null },
     { "loopback_entity_change",                  run_loopback_entity_change                  },
     { "loopback_scenario_seat_keeps_pills",      run_loopback_scenario_seat_keeps_pills      },
+    { "loopback_pill_list_recovers_lost_update", run_loopback_pill_list_recovers_lost_update },
     { "loopback_join_lobby_burst",               run_loopback_join_lobby_burst               },
     { "loopback_join_small_lobby",               run_loopback_join_small_lobby               },
     { "pill_armour_scale_classic_cap",           run_pill_armour_scale_classic_cap           },
