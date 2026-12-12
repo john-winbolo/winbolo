@@ -634,6 +634,8 @@ int run_local_map_index(void);
 int run_brain_crash_log_writes_file(void);
 int run_brain_crash_log_falls_back_to_luaptr(void);
 int run_brain_push_rules_written_on_change(void);
+int run_brain_push_rules_new_fields_reach_brain(void);
+int run_brain_wsim_lgm_arrive_leeway(void);
 int run_brain_bounds_tail_bad_steps(void);
 int run_brain_bounds_tail_bad_neutral(void);
 int run_brain_bounds_think_errors(void);
@@ -658,6 +660,8 @@ int run_brain_sandbox_hostile_loaders_removed(void);
 int run_brain_sandbox_hostile_astar_log_removed(void);
 int run_brain_sandbox_hostile_file_jail(void);
 int run_brain_sandbox_hostile_off_map_terrain(void);
+int run_brain_sandbox_hostile_pack_encode(void);
+int run_brain_sandbox_hostile_pack_decode(void);
 int run_brain_sandbox_jit_limits(void);
 int run_brain_sandbox_luajit_no_ffi(void);
 int run_brain_msgh_budget_kill_no_traceback(void);
@@ -712,6 +716,37 @@ int run_bolo_rand_golden_sequence(void);
 int run_pf_dijkstra_no_solid_corner_cut(void);
 int run_pf_astar_no_solid_corner_cut(void);
 int run_pf_costto_no_solid_corner_cut(void);
+/* cost_to's per-search cap (best node kept) and enemy view (GoalHunter
+ * BUILDER_TRIP_RACE_FAST; test_pf_cost_cap_enemy_view.c). */
+int run_pf_cost_to_cap_best_node(void);
+int run_pf_cost_to_enemy_view(void);
+/* The reach flood (GoalHunter BUILDER_TRIP_RACE_REACH): arrival ticks by
+ * drive time, the time cap, round a wall end, danger never closes a
+ * square; enemy-view windows added as a union and cleared together. */
+int run_pf_reach_flood(void);
+int run_pf_enemy_danger_union(void);
+/* A tank on foot on a land -> boat -> sea route steps toward the boat, not
+ * along the sea part (test_pf_foot_boat_route.c, 20261103_095144_1 bot0). */
+int run_pf_foot_next_step_goes_to_boat(void);
+/* Same file: a slate rooted in a boat with the tank now on foot (stale root)
+ * keeps the old pick, the route's next square (seed 330 bot1 t=184). */
+int run_pf_foot_stale_boat_root_keeps_route(void);
+/* The Dijkstra slate root pays the turn cost from the tank heading when
+ * "start_heading" is on; off, every cost matches the old slate
+ * (test_pf_start_heading.c, player 2 brain ticks 2147-2328). */
+int run_pf_start_heading_first_step_goes_ahead(void);
+int run_pf_start_heading_off_keeps_old_costs(void);
+/* Route keep (test_pf_route_keep.c): the saved route priced again matches
+ * the slate cost, and the keep check gives g_new, g_keep and its skip codes
+ * (player 2 brain ticks 1524-2266). */
+int run_pf_route_keep_reprice_matches_slate(void);
+int run_pf_route_keep_check_values(void);
+/* Off-chain next step (test_pf_offchain_root.c): the fallback pick does not
+ * turn back to a stale slate root unless the root is the cheapest way
+ * (player 2 brain ticks 1663-2147). */
+int run_pf_offchain_lowest_g_not_root(void);
+int run_pf_offchain_chain_rank_not_root(void);
+int run_pf_offchain_dead_end_keeps_root(void);
 /* The Dijkstra edge cost grid follows squares that change on the brain's map
  * after it was built (test_pf_edge_cost_sync.c). Regression for
  * 20261103_165532_1 player 2 ticks 6555-6762: a diagonal between a half wall
@@ -722,6 +757,37 @@ int run_pf_edge_sync_matches_full_rebuild(void);
 /* Bench, a no-op unless WB_BENCH=1 (test_bench_decoy_step.c): the per-think
  * cost of decoy_getaway's blocker step on the decoy square. */
 int run_bench_decoy_step_first(void);
+/* GoalHunter shield scan: a pill of any owner on our own outgoing shell path
+ * blocks the aim (test_shield_outgoing_pill.c). */
+int run_shield_outgoing_pill_blocks(void);
+/* GoalHunter shield scan: a friendly pill is worth floor(health / 5) walls
+ * of cover (knob PILL_COVER_BY_HEALTH, test_shield_pill_cover.c). */
+int run_shield_pill_cover_walls(void);
+/* GoalHunter clear-aim test: gh_attack.c and attack.lua keep the same aims
+ * with the minimum clear lane (knob BLOCKER_MIN_LANE_BRAD,
+ * test_gh_attack_lane_parity.c). */
+int run_gh_attack_lane_parity(void);
+/* GoalHunter knob STANDOFF_NO_WATER: the C copies in gh_shield_stamp.c and
+ * gh_attack.c against standoff_terrain.lua and the Lua pill sweep
+ * (test_gh_standoff_water_parity.c). */
+int run_gh_standoff_water_parity(void);
+/* Pill take v2 evaluator: gh_pt2_old.c against pilltake_v2_old.lua
+ * (test_gh_pt2_old_parity.c). */
+int run_gh_pt2_old_parity(void);
+/* The pill take v2 evaluator in C against pilltake_v2.lua
+ * (test_gh_pt2_v2_parity.c). */
+int run_gh_pt2_v2_parity(void);
+/* The square jump math of the v2 tank shot walk (test_gh_pt2_walk_jump.c). */
+int run_gh_pt2_walk_jump(void);
+/* The reuse key of that walk (test_gh_pt2_walk_reuse.c). */
+int run_gh_pt2_walk_reuse(void);
+/* The change ticks of that walk by adds (test_gh_pt2_walk_dda.c). */
+int run_gh_pt2_walk_dda(void);
+/* The builder reach flood against the builder walk on real maps
+ * (test_lgm_reach_flood.c). */
+int run_lgm_reach_flood(void);
+/* Speed check of gh_pt2_old on recorded inputs; runs only with WB_PT2_BENCH set. */
+int run_gh_pt2_bench(void);
 int run_pf_tail_reaches_radius_and_stops(void);
 int run_pf_tail_blocked_by_wall_and_sea(void);
 int run_pf_tail_neutral_zone_slows(void);
@@ -740,6 +806,7 @@ int run_loadbrowser_rename_splits_names(void);
 int run_loadbrowser_rename_family_plan(void);
 int run_loadbrowser_rename_rejections(void);
 int run_loadbrowser_rename_applies(void);
+int run_session_name_natural_sort(void);
 
 int run_net_impair(void);
 /* srvImpairPeer with lanonly on and off (test_srv_impair_peer.c). */
@@ -978,6 +1045,20 @@ int run_internal_msg_skips_non_allied_bot(void);
 int run_internal_msg_skips_inactive_bot_slot(void);
 int run_internal_msg_handles_oversized_body(void);
 int run_internal_msg_null_inputs_are_noop(void);
+/* The per-bot target's sim reserve (test_bot_sim_reserve.c). */
+int run_bot_sim_reserve_envelope_and_clamp(void);
+int run_bot_sim_reserve_auto_warmup_and_round_reset(void);
+/* The host tier and the per-player tier pin (test_bot_host_tier.c). */
+int run_bot_host_tier_drop_hold(void);
+int run_bot_host_tier_raise_hold(void);
+int run_bot_host_tier_hold_band(void);
+int run_bot_host_tier_round_reset(void);
+int run_bot_host_tier_cheaper_equal_cost(void);
+int run_bot_host_tier_cheaper_real_savings(void);
+int run_bot_tier_player_pin_store(void);
+/* The model budget kill (test_bot_model_kill.c). */
+int run_bot_model_kill_decision_and_flag(void);
+int run_bot_model_kill_fixed_so_far(void);
 
 /* Subscriber-arm orphan regressions (test_subscriber_arm_orphans.c).
  * Each captures a side effect that was orphaned when its standalone
@@ -1231,6 +1312,29 @@ int run_entity_record_seek_lands_on_the_right_liveness(void);
  * number, and the -brain-debug recording carries the same masks per frame. */
 int run_brain_removed_items_info_masks(void);
 int run_brain_removed_items_recording_masks(void);
+int run_pool_render_raw_matches_old_json(void);
+int run_pool_render_json_and_bad_blocks(void);
+
+/* The game length BrainTest's Load Session list shows (test_session_ticks.c):
+ * the recorder's brainrec_ticks.txt note, the full-walk fallback and the
+ * cache file. real_dirs checks real recordings named in
+ * WINBOLO_SESSION_TICKS_DIRS and passes when that is unset. */
+int run_session_ticks_recorder_note(void);
+int run_session_ticks_real_dirs(void);
+
+/* -brain-debug recording blocks (test_braindbg_blocks.c): the roll rule
+ * (engine ticks or the 3-minute wall-clock cap), the live and closed dir
+ * names as BrainTest parses them, and the rename into one part series. */
+int run_braindbg_block_due(void);
+int run_braindbg_block_names(void);
+int run_braindbg_block_rename(void);
+int run_braindbg_block_slice_jsonl(void);
+
+/* BrainTest does not draw a dead tank (test_braintest_tank_dead.c): the
+ * playback rule on a recorded tankStatus, and serverSimGetTankRender's
+ * alive flag for a tank in its respawn wait or destroyed. */
+int run_braintest_tank_status_dead(void);
+int run_braintest_tank_render_dead(void);
 
 /* The entity-sync control event (test_entity_sync.c). CTRL_ENTITY_SYNC
  * carries three 16-bit masks, one per item list, saying which indices hold
@@ -1382,6 +1486,9 @@ int run_lobby_default_sides_same_side_pick_kept(void);
 int run_lobby_ds_bot_team_naming_pools(void);
 int run_lobby_ds_bot_start_teams(void);
 int run_lobby_ds_bot_default_brain(void);
+/* -nolobby -teamsides: teams 1 and 2 get the default pair, and the
+ * re-placed tanks start on their team's side. */
+int run_lobby_default_sides_nolobby_teamsides(void);
 
 /* Team start sides end to end (test_starts_side_integration.c): lobby
  * reservations, the batch's side table and the spawn scatter put a north
@@ -1665,6 +1772,23 @@ int run_replay_v1_pill_health_nibble(void);
  * the frames are raw snapshot structs and the structs changed size. The check
  * every reader shares has to refuse it rather than walk it. */
 int run_brainrec_version_rejects_old(void);
+/* The recorded Dijkstra box in brainrec v8 (test_brainrec_dij.c): only
+ * changed nodes are written, unreached nodes and unused boat nodes never,
+ * a new search resets the slate, a keyframe seek equals a full replay, and
+ * a v7 file without the block still loads. The danger box in the same
+ * block writes changed cells only, and a 0 only to clear a cell. */
+int run_brainrec_dij_changed_only(void);
+int run_brainrec_dij_boat_layer(void);
+int run_brainrec_dij_reset_on_new_start(void);
+int run_brainrec_dij_keyframe_equals_replay(void);
+int run_brainrec_dij_old_file_loads(void);
+int run_brainrec_dij_danger_box(void);
+int run_brainrec_dij_src_heading(void);
+
+/* A session keeps its own map (test_brainrec_session_map.c): the map saved
+ * beside brainrec.btr reads back whole and loads with every base where the
+ * recorded terrain has it, also for a map that is off centre. */
+int run_brainrec_session_map_roundtrip(void);
 
 /* Viewer-side decode of per-tank stocks (test_lv_tank_stocks.c): hand-built
  * snapshot bodies and forward records through lv_specSeedLoad /
@@ -2177,6 +2301,28 @@ int run_tank_knockback_rules_respawn(void);
 int run_tank_mine_sweep_follows_heading(void);
 int run_tank_knockback_mac_off_ignores_bonus(void);
 
+/* The c-sim's hold-keys mode against the engine (test_wsim_hold_push.c):
+ * the same tank, held keys and shell hits in tankUpdate and in
+ * brainWorldSimRun give the same place on every tick, the push
+ * (tankShellKnockback) and the building nudge included. */
+int run_wsim_hold_push_still(void);
+int run_wsim_hold_push_driving(void);
+int run_wsim_hold_push_brake(void);
+int run_wsim_hold_push_building(void);
+int run_wsim_hold_push_two_hits(void);
+
+/* The brain's one-pass dodge run against the engine (test_wsim_dodge.c). */
+int run_wsim_dodge_still(void);
+int run_wsim_dodge_moving(void);
+int run_wsim_dodge_two_hits(void);
+int run_wsim_dodge_pill(void);
+int run_wsim_dodge_pill_moving(void);
+int run_wsim_dodge_blast(void);
+int run_wsim_dodge_blast_back(void);
+int run_wsim_dodge_expiry(void);
+int run_wsim_dodge_stuck_bless(void);
+int run_wsim_dodge_choose(void);
+
 /* The destroyed state on the wire (test_tank_status_wire.c): tankStatus
  * carries TANK_STATUS_DEAD (in the respawn wait) and TANK_STATUS_DESTROYED
  * (destroyed, not yet respawned) to every recipient, and armour is a plain
@@ -2205,9 +2351,10 @@ int run_viewport_floor(void);
  * losing the ammo, sends a tank hit to the player hit at any range, and drops
  * manLayingMineNear once its dist is past SDIST_SOFT; the delivered payload
  * carries a pan and a dist for a human recipient — never the sound's map
- * square, in or out of its viewport rects — while a bot keeps the square, and
- * so does a local slot flagged through serverSimSetSoundSquares until the flag
- * is cleared; and soundPanAndDist, over every offset out to 40 squares, gives
+ * square, in or out of its viewport rects — and a bot-manager bot is sent the
+ * same pan and dist, while a local slot flagged through
+ * serverSimSetSoundSquares keeps the square until the flag is cleared; and
+ * soundPanAndDist, over every offset out to 40 squares, gives
  * only the nine pans and eight band tops, keeps the near/far split and the
  * range cull, and mirrors east and west; with positional sound off
  * soundPickOffer sends a human pan 0 and only a near or far dist. */
@@ -2928,6 +3075,11 @@ int run_obs_events_pill_killed(void);
 int run_sim_rules_shell_flight_follows(void);
 int run_sim_rules_brain_shot_follows(void);
 int run_sim_rules_worldsim_pill_follows(void);
+int run_wsim_fix_drive_while_sliding(void);
+int run_wsim_fix_hit_damage(void);
+int run_wsim_fix_capture_exit(void);
+int run_wsim_our_track(void);
+int run_wsim_real_speed(void);
 int run_sim_rules_boat_speed_follows(void);
 int run_sim_rules_obs_reload_follows(void);
 
@@ -3493,6 +3645,9 @@ int run_bot_init_arg_difficulty_token(void);
 int run_bot_init_arg_mode_tokens(void);
 int run_bot_init_arg_opt_brain_path(void);
 int run_bot_difficulty_names(void);
+/* -brain-lag-ms frame split (test_bot_init_arg.c): botLagSplitFrames
+ * rounds a round trip to frames and splits it down/up, clamped. */
+int run_bot_lag_split_frames(void);
 
 /* mDNS LAN discovery (test_mdns_discovery.c): unicast-loopback round-trip of
  * the advertiser builder + browser parse path, asserting the SRV port, the
@@ -4334,6 +4489,13 @@ int run_lobby_template_no_mode_leaves_config(void);
 int run_lobby_template_seat_new_seat_base(void);
 int run_lobby_template_add_bot_takes_template(void);
 
+/* Lobby bots on a held team (test_lobby_held_team_bots.c): Add Bot and a
+ * move onto a fielded = false team make a held seat; off it, an ordinary
+ * bot; a scenario with every team fielded is unchanged. */
+int run_lobby_held_add_bot_seats_held(void);
+int run_lobby_held_move_on_and_off(void);
+int run_lobby_held_all_fielded_unchanged(void);
+
 /* A lobby map change (test_lobby_map_keeps_bots.c): the bots, their names,
  * teams and difficulties, and the host's script list all surviving a change
  * of map made through the lobby's own command. */
@@ -4787,6 +4949,13 @@ int run_scenario_lua_announce_position(void);
 int run_scenario_lua_popup(void);
 int run_scenario_lua_wall_shots(void);
 int run_scenario_lua_acting_rows_refuse_a_check(void);
+
+/* Lua collection after the think (test_brain_gc.c). */
+int run_brain_gc_auto_leaves_collector(void);
+int run_brain_gc_slack_steps_in_free_time(void);
+int run_brain_gc_slack_no_free_time_no_steps(void);
+int run_brain_gc_slack_heap_limits(void);
+int run_brain_gc_slack_step_time(void);
 
 /* The state a scenario runs in (test_scenario_sandbox.c): the names the
  * whitelist takes and the ones it keeps, the precompiled chunk the loader
@@ -5644,6 +5813,7 @@ int run_scenario_hint_records(void);
 int run_bot_init_table_two_bots_keep_own(void);
 int run_bot_init_table_empty_when_none(void);
 int run_bot_init_arg_text_to_table(void);
+int run_bot_init_cfg_tokens_all_count(void);
 
 /* New data for a bot already playing (test_scenario_bot_init.c): the op
  * lands a tick later and replaces the table whole, every refusal in the

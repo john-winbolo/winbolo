@@ -5841,22 +5841,31 @@ print("decoy_getaway.lua -- the decoy getaway")
   -- gives a live brain.
   EVENT_SOUND = EVENT_SOUND or 8
   SND_SHOT_BUILDING_NEAR = SND_SHOT_BUILDING_NEAR or 4
-  local function hit(b, w, t)
-    b.inf.events = { { type = EVENT_SOUND, data = { SND_SHOT_BUILDING_NEAR, w.mx, w.my, 0xFF } } }
+  -- pos: the lobby's positional sound option (info.gameinfo); on unless
+  -- false is given.  The bot hears only the pan and band (M.hear): the
+  -- event carries what the server sends every player, the pan (a signed
+  -- byte) and the band from the tank (world.heard_square gives the same
+  -- numbers as soundPickOffer), or no event out of range.
+  local function hit(b, w, t, pos)
+    b.inf.gameinfo = { positional_sound = pos ~= false }
+    local pan, band = require("world").heard_square(b.inf, w.mx, w.my)
+    b.inf.events = pan and { { type = EVENT_SOUND, data = { SND_SHOT_BUILDING_NEAR, pan % 256, band, 0xFF } } } or {}
     lock(b, t)
-    b.inf.events = nil
+    b.inf.events, b.inf.gameinfo = nil, nil
   end
   local function lastb(hb) return hb.ga.blk and hb.ga.blk.list and hb.ga.blk.list[1] end
 
-  -- A FULL WALL, the last blocker: 5 - 0 = 5 shots, it holds.
+  -- A FULL WALL, the last blocker: building_life + 1 - 0 shots (the rule;
+  -- 5 - 0 = 5 at the classic 4), it holds.
+  local FULL = C.DECOY_GETAWAY_WALL_LIFE + 1
   local b, hb = on_sq1(200)
   check("blocker rig: parked on square 1 after the hit, trigger hit",
         held(hb) and hb.ga.trigs[1] == "hit", tostring(hb.ga.phase))
   TMAP[K(W1)] = C.T_BUILDING
   lock(b, 205); lock(b, 206)
-  check("a full wall: 5 - 0 = 5 shots > 2, it holds",
-        held(hb) and hb.ga.blk and hb.ga.blk.shots == 5 and hb.ga.blk.id == 5 and hb.ga.blk.why == "last"
-        and #hb.ga.blk.list == 1 and lastb(hb).kind == "wall" and lastb(hb).start == 5 and lastb(hb).hits == 0,
+  check("a full wall: building_life + 1 = 5 shots, 5 - 0 = 5 > 2, it holds",
+        FULL == 5 and held(hb) and hb.ga.blk and hb.ga.blk.shots == FULL and hb.ga.blk.id == 5 and hb.ga.blk.why == "last"
+        and #hb.ga.blk.list == 1 and lastb(hb).kind == "wall" and lastb(hb).start == FULL and lastb(hb).hits == 0,
         tostring(hb.ga.blk and hb.ga.blk.shots))
   if drawn then
     local rb = { text = {} }
@@ -5902,6 +5911,68 @@ print("decoy_getaway.lua -- the decoy getaway")
   hit(b, W1, 256)
   check("the first shell's sound and its damaged change are 1 hit: 4 shots",
         held(hb) and hb.ga.blk.shots == 4 and lastb(hb).hits == 1, tostring(hb.ga.blk.shots))
+
+  -- POSITIONAL SOUND OFF: a human hears only near or far, centred.  A
+  -- wall-hit 5 squares east of the last wall is near too, so it is heard as
+  -- that wall's hit; with the option on its pan differs and it is not.
+  b, hb = on_sq1(260)
+  TMAP[K(W1)] = C.T_BUILDING
+  lock(b, 265)
+  hit(b, { mx = W1.mx + 5, my = W1.my }, 266, true)
+  check("positional sound on: a wall-hit 5 squares east has another pan, not counted",
+        held(hb) and hb.ga.blk.shots == 5 and lastb(hb).hits == 0, tostring(hb.ga.blk.shots))
+  hit(b, { mx = W1.mx + 5, my = W1.my }, 267, false)
+  check("positional sound off: the same sound is near and centred, 1 hit: 4 shots",
+        held(hb) and hb.ga.blk.shots == 4 and lastb(hb).hits == 1, tostring(hb.ga.blk.shots))
+
+  -- A LEDGER WALL THAT IS GONE (round 6 nit 3): two ledger walls side by
+  -- side give the same pan and band (pan 0 at 0 and 1 square east, band
+  -- 10), so a hit is not counted while both stand.  The think one is seen
+  -- gone it still counts (the shell can be the one that took it); after
+  -- that only the standing wall counts, so its hit is counted.  Seen
+  -- standing again (rebuilt), the gone wall gets a new entry.
+  do
+    local WA, WB = { mx = 100, my = 90 }, { mx = 101, my = 90 }
+    local inf = { tankx = 100 * 256 + 128, tanky = 100 * 256 + 128,
+                  gameinfo = { positional_sound = true } }
+    local pan, band = require("world").heard_square(inf, WA.mx, WA.my)
+    local pb, bb = require("world").heard_square(inf, WB.mx, WB.my)
+    local ev = { { type = EVENT_SOUND, data = { SND_SHOT_BUILDING_NEAR, pan % 256, band, 0xFF } } }
+    local led = {}
+    TMAP[K(WA)], TMAP[K(WB)] = C.T_BUILDING, C.T_BUILDING
+    GA.led_entry(led, { mx = WA.mx, my = WA.my, kind = "wall" })
+    GA.led_entry(led, { mx = WB.mx, my = WB.my, kind = "wall" })
+    check("gone rig: both walls give pan 0 band 10", pan == 0 and pb == 0 and band == 10 and bb == 10,
+          tostring(pan) .. " " .. tostring(pb) .. " " .. tostring(band) .. " " .. tostring(bb))
+    local n1 = GA.hear(led, ev, 1, inf)
+    check("both walls stand: the hit is shared, none counted", n1 == 0, tostring(n1))
+    TMAP[K(WB)] = C.T_RUBBLE
+    local n2 = GA.hear(led, ev, 2, inf)
+    check("the think wall B is seen gone: it still counts, none counted", n2 == 0
+          and led[K(WB)].gone_t == 2, tostring(n2))
+    local n3 = GA.hear(led, ev, 3, inf)
+    check("after that: only wall A stands, its hit is counted", n3 == 1 and led[K(WA)].hits == 1
+          and led[K(WB)].hits == 0, tostring(n3))
+    TMAP[K(WB)] = C.T_BUILDING
+    -- Rebuilt and seen by M.hear before M.led_entry (round 7 nit 1): it is
+    -- a candidate again, so the hit is shared again and none is counted.
+    local oldB = led[K(WB)]
+    local n4 = GA.hear(led, ev, 4, inf)
+    check("wall B rebuilt, seen by hear: a new entry, a candidate again, none counted",
+          n4 == 0 and led[K(WB)] ~= oldB and led[K(WB)].gone_t == nil and led[K(WB)].hits == 0
+          and led[K(WB)].park == "wall" and led[K(WA)].hits == 1, tostring(n4))
+    local e = GA.led_entry(led, { mx = WB.mx, my = WB.my, kind = "wall" })
+    check("wall B rebuilt: a new entry, standing", e.gone_t == nil and e.hits == 0 and led[K(WB)] == e, "?")
+    -- Gone again, then rebuilt damaged: the new entry is a damaged wall.
+    TMAP[K(WB)] = C.T_RUBBLE
+    GA.hear(led, {}, 5, inf)
+    TMAP[K(WB)] = C.T_HALFBUILD
+    GA.hear(led, {}, 6, inf)
+    local eb = led[K(WB)]
+    check("wall B rebuilt damaged: a new entry, park wall_damaged, 1 shot",
+          eb.gone_t == nil and eb.park == "wall_damaged" and eb.start == 1 and eb.dmg_seen == true, "?")
+    TMAP[K(WA)], TMAP[K(WB)] = nil, nil
+  end
 
   -- A HIT IN THE THINK THE WALL BECOMES THE LAST BLOCKER: the ledger entry
   -- is made before the sounds are heard, so the hit counts: 5 - 1 = 4.
@@ -6007,14 +6078,20 @@ print("decoy_getaway.lua -- the decoy getaway")
         moved(hb, b) and hb.ga.blk.shots == 2, tostring(hb.ga.blk.shots))
   b.w.pills[8], b.w.pill_at = nil, nil
 
-  -- WALL_LIFE: a building_life of 1 makes a full wall 2 shots.
-  C.DECOY_GETAWAY_WALL_LIFE = 1
+  -- WALL_LIFE: a building_life of 1 (the live rule, through
+  -- live_physics.apply) makes a full wall 2 shots.
+  local LPW = require("live_physics")
+  LPW.apply({ rules = { building_life = 1 } })
+  check("WALL_LIFE from the rule: building_life 1 gives wall life 1", C.DECOY_GETAWAY_WALL_LIFE == 1,
+        tostring(C.DECOY_GETAWAY_WALL_LIFE))
   b, hb = on_sq1(540)
   TMAP[K(W1)] = C.T_BUILDING
   lock(b, 545)
   check("WALL_LIFE 1: a full wall is 2 shots, it moves", moved(hb, b) and hb.ga.blk.shots == 2,
         tostring(hb.ga.blk.shots))
-  C.DECOY_GETAWAY_WALL_LIFE = 4
+  LPW.apply({ rules = {} })
+  check("WALL_LIFE: no building_life sent falls back to 4", C.DECOY_GETAWAY_WALL_LIFE == 4,
+        tostring(C.DECOY_GETAWAY_WALL_LIFE))
 
   -- THE CLOSEST PILL ONLY.  A full wall on pill 5's line (d = 5.39, 5
   -- shots); pill 6 at (22,32) (d = 7, in range) has an open line.  Only pill
@@ -6251,7 +6328,9 @@ print("decoy_getaway.lua -- the decoy getaway")
     return b, b.st.orders.held
   end
   local function sound(b, t)
-    b.inf.events = { { type = EVENT_SOUND, data = { SND_SHOT_BUILDING_NEAR, 126, 113, 0xFF } } }
+    -- The server's form: the pan and band of (126, 113) from the tank.
+    local pan, band = require("world").heard_square(b.inf, 126, 113)
+    b.inf.events = pan and { { type = EVENT_SOUND, data = { SND_SHOT_BUILDING_NEAR, pan % 256, band, 0xFF } } } or {}
     lock(b, t)
     b.inf.events = nil
   end
@@ -7146,7 +7225,11 @@ do
   --   to_base   = (40+40)*4 = 320
   --   from_base = (30+20)*4 = 200
   --   detour    = 320 + 200 - 280 = 240, fill 30: total = 550
+  -- These numbers are Manhattan: C.RANGE_EUCLID off for this section; the
+  -- knob-on numbers are checked at its end.
   print("orders.lua -- bot order bids: the bid counts a refuel stop and a fight")
+  local sv_range_euclid = C.RANGE_EUCLID
+  C.RANGE_EUCLID = false
   local spec = { kind = "goto_tile", tkind = "here", mx = 20, my = 70, needs_shells = true }
   local function bid(extra, goal, sp)
     local st, w, inf = ST(), W(), I(extra)
@@ -7318,6 +7401,26 @@ do
         ra.st.orders.held ~= nil and rb.st.orders.held == nil,
         tostring(rb.st.orders.held and rb.st.orders.held.oid))
   C.ORDER_BID_STOP_AWARE = true
+  -- C.RANGE_EUCLID on: the fallback is straight line x 4.
+  --   path      = sqrt(10^2 + 60^2) x 4 = 243.3
+  --   to_base   = sqrt(40^2 + 40^2) x 4 = 226.3
+  --   from_base = sqrt(30^2 + 20^2) x 4 = 144.2
+  --   detour    = 226.3 + 144.2 - 243.3 = 127.2, fill 30
+  C.RANGE_EUCLID = true
+  do
+    local function near(a, b) return a and math.abs(a - b) < 0.05 end
+    local c3, t3 = bid()
+    check("RANGE_EUCLID on, full tank: the bid is the straight-line path (243.3)",
+          near(c3, 243.31) and t3.detour == 0, ORD.bid_terms_str(t3))
+    c3, t3 = bid({ shells = 5 })
+    if t3.est == "mdist" then
+      check("RANGE_EUCLID on, low shells: 243.3 + detour 127.2 + fill 30 = 400.5",
+            near(t3.to_base, 226.27) and near(t3.from_base, 144.22)
+            and near(t3.detour, 127.18) and t3.fill == 30 and near(c3, 400.49),
+            ORD.bid_terms_str(t3))
+    end
+  end
+  C.RANGE_EUCLID = sv_range_euclid
 
   -- ── 3a. SHOOTING A PILL IS BUSY ────────────────────────────────────────
   print("orders.lua -- bot order bids: a bot shooting a pill is busy")
@@ -7951,9 +8054,19 @@ do
     local st = BOT(1, 32, 32)
     local al = { st }
     local xo = own_job(st, 100, 35, 35)
+    -- (32,32) -> (30,40): Manhattan 10 x 4 = 40 with C.RANGE_EUCLID off,
+    -- straight line sqrt(68) x 4 = 32.98 with it on.
+    local sv_re = C.RANGE_EUCLID
+    C.RANGE_EUCLID = false
     local c0, t0 = ORD.handoff_bid(st.st, st.w, st.inf,
                                    { kind = "goto_tile", tkind = "here", mx = 30, my = 40 })
     check("penalty 0: the handoff bid is the plain bid", c0 == 40 and t0.hand == 0, tostring(c0))
+    C.RANGE_EUCLID = true
+    c0, t0 = ORD.handoff_bid(st.st, st.w, st.inf,
+                             { kind = "goto_tile", tkind = "here", mx = 30, my = 40 })
+    check("RANGE_EUCLID on, penalty 0: the handoff bid is the straight-line plain bid",
+          math.abs(c0 - 4 * math.sqrt(68)) < 1e-6 and t0.hand == 0, tostring(c0))
+    C.RANGE_EUCLID = sv_re
   end
   C.ORDER_HANDOFF_PENALTY = 15
 
@@ -8041,8 +8154,8 @@ do
         and C.PRESETS.keel.HUMAN_DECOY_BEHIND_COST == 20 and C.PRESETS.keel.HUMAN_DECOY_BEHIND_MARGIN == 0.5
         and C.PRESETS.keel.HUMAN_DECOY_REPICK_TICKS == 50, "?")
   -- 2026-10-14 (PR #510 review item 3).
-  check("item 3 knobs live: projected, MIN_TILES 2, one re-pick, ally rule on",
-        C.HUMAN_DECOY_PROJECTED == true and C.HUMAN_DECOY_MIN_TILES == 2
+  check("item 3 knobs live: projected, MIN_TILES 1.5, one re-pick, ally rule on",
+        C.HUMAN_DECOY_PROJECTED == true and C.HUMAN_DECOY_MIN_TILES == 1.5 and C.PRESETS.mast.HUMAN_DECOY_MIN_TILES == 2
         and C.HUMAN_DECOY_REPICK_MAX == 1 and C.STANDOFF_AVOID_HUMAN_TILES == 1
         and C.STANDOFF_AVOID_ALLY_BOT == true and C.HUMAN_DECOY_SPACING_COST == 10, "?")
   check("item 3 knobs keel: straight distance, no limit, no ally rule",
@@ -8293,6 +8406,10 @@ do
   -- do block: the locals limit.
   ;(function()
     local P = ATTACK.hd_proj_dist
+    -- These cases were written for 2 tiles (HUMAN_DECOY_MIN_TILES is 1.5
+    -- since Dec 8 2026); pin 2 here, restore at the end.
+    local sv_min_tiles = C.HUMAN_DECOY_MIN_TILES
+    C.HUMAN_DECOY_MIN_TILES = 2
     -- Pill (20,20), centre (20.5,20.5), R = PILL_FIRE_RANGE = 8.
     check("proj: same angle, different radius: 0",
           math.abs(P(20, 20, 23.5, 20.5, 27.5, 20.5)) < 1e-9, tostring(P(20, 20, 23.5, 20.5, 27.5, 20.5)))
@@ -8328,6 +8445,11 @@ do
 
     -- THE RE-PICK.  The bot heads for (16.5,15.5), 0.89 projected tiles
     -- from the human.  Spot B (25.5,15.5) is 90 degrees round: far.
+    -- These test the trigger itself, so the own-tank range gate
+    -- (HUMAN_DECOY_REPICK_SELF_GATE; our tank is at (10,10), 8.5 tiles from
+    -- the spot) is off here.  The gate has its own tests below.
+    local sv_self_gate = C.HUMAN_DECOY_REPICK_SELF_GATE
+    C.HUMAN_DECOY_REPICK_SELF_GATE = false
     local function rbot(spots)
       local b = dbot(); chk(b, 100)
       local g = b.st.goal
@@ -8401,10 +8523,54 @@ do
     g.standoff_fx, g.standoff_fy = 27.5, 13.5
     step(b, g, 200)
     check("re-pick: projected on: a spot 90 degrees round does not", g.substate == "approach", tostring(g.substate))
+    C.HUMAN_DECOY_REPICK_SELF_GATE = sv_self_gate
+
+    -- THE OWN-TANK RANGE GATE (Andrew Dec 8 2026, g06 bot1 t=3930).  The
+    -- human is 0.89 projected tiles from the spot (16.5,15.5), so the
+    -- re-pick wants to fire.  It waits while our tank is more than
+    -- HUMAN_DECOY_REPICK_SELF_RANGE (5) tiles from the spot.
+    ;(function()
+      check("self gate: on live, range 5; mast and keel off",
+            C.HUMAN_DECOY_REPICK_SELF_GATE == true and C.HUMAN_DECOY_REPICK_SELF_RANGE == 5
+            and C.PRESETS.mast.HUMAN_DECOY_REPICK_SELF_GATE == false
+            and C.PRESETS.keel.HUMAN_DECOY_REPICK_SELF_GATE == false, "?")
+      local function at(bb, fx, fy)
+        bb.inf.tankx, bb.inf.tanky = math.floor(fx * 256), math.floor(fy * 256)
+      end
+      -- Far: tank (10.5,10.5), 8.6 tiles off.  No re-pick, nothing counted.
+      local bb, gg = rbot({ near, far })
+      at(bb, 10.5, 10.5)
+      step(bb, gg, 200)
+      check("self gate: our tank 8.6 tiles off: no re-pick, nothing counted",
+            gg.substate == "approach" and gg._hd_repicks == nil and gg._hd_hard == nil
+            and bb.st._human_decoy.repick_t == nil, tostring(gg.substate))
+      -- Just outside: 5.1 tiles straight east of the spot.
+      at(bb, 21.6, 15.5)
+      step(bb, gg, 210)
+      check("self gate: 5.1 tiles off: still no re-pick", gg.substate == "approach", tostring(gg.substate))
+      -- Near: 4.9 tiles off, the next think: the re-pick as before.
+      at(bb, 21.4, 15.5)
+      step(bb, gg, 220)
+      check("self gate: 4.9 tiles off: the re-pick, with the hard rule",
+            gg.substate == "plan_position" and gg._hd_hard == true and gg._hd_repicks == 1,
+            tostring(gg.substate))
+      -- Gate off: far away re-picks at once, as before.
+      C.HUMAN_DECOY_REPICK_SELF_GATE = false
+      bb, gg = rbot({ near, far })
+      at(bb, 10.5, 10.5)
+      step(bb, gg, 200)
+      check("self gate off: 8.6 tiles off: the re-pick, as before",
+            gg.substate == "plan_position" and gg._hd_repicks == 1, tostring(gg.substate))
+      C.HUMAN_DECOY_REPICK_SELF_GATE = sv_self_gate
+    end)()
 
     -- THE HARD RULE IN THE BLITZ PICK.  Spot near (best score) and far.
     local sv_margin = C.BLITZ_SPOT_LOS_MARGIN
     C.BLITZ_SPOT_LOS_MARGIN = 0
+    -- C.STANDOFF_NO_WATER reads the terrain under each spot: grass map.
+    local sv_gt0, sv_tm0 = _G.get_terrain, _G.TERRAIN_MASK
+    _G.get_terrain = function() return C.T_GRASS end
+    _G.TERRAIN_MASK = 0x0F
     local function bspots()
       return {
         { mx = 12, my = 12, cx = 12.5, cy = 12.5, has_los = true, total_score = 0, aim_wx = 5248, aim_wy = 5248 },
@@ -8455,6 +8621,7 @@ do
     check("ally rule: keel (both off): a human on A: A", mx == 12 and ATTACK.standoff_allies(b.inf) == nil, tostring(mx))
     C.STANDOFF_AVOID_HUMAN_TILES, C.STANDOFF_AVOID_ALLY_BOT = 1, true
     C.BLITZ_SPOT_LOS_MARGIN = sv_margin
+    _G.get_terrain, _G.TERRAIN_MASK = sv_gt0, sv_tm0
 
     -- THE ALLY RULE IN THE TANK STANDOFF.  Grass everywhere; cost = the
     -- Manhattan distance from our tank at (10,10).  Enemy at (30,10), R 7:
@@ -8524,6 +8691,7 @@ do
     for _ = 1, 5 do ATTACK._ally_spot_repick(a.st, ag, a.inf) end
     check("ally re-pick: keel (0): never", ag.substate == "approach", tostring(ag.substate))
     C.STANDOFF_AVOID_HUMAN_TILES = 1
+    C.HUMAN_DECOY_MIN_TILES = sv_min_tiles
   end)()
 
   -- KEEL: master off, nothing is touched and nothing is read.
@@ -8689,6 +8857,64 @@ do
 
   check("the shared constants were not touched by the fresh brains",
         C.FIGHT_COST_MULT == 1.0, tostring(C.FIGHT_COST_MULT))
+end
+
+-- ─────────────────────────────────────────────────────────────────────────
+-- REPAIR_FRIENDLY_FIRE_REJECT_TICKS (2026-11-01): how long a friendly shell
+-- near our pill blocks its repair. Default 50 (1 s), KEEL 400 (8 s). Runs
+-- init.lua's real chunk-load parse against a fresh constants.lua, as above.
+-- ─────────────────────────────────────────────────────────────────────────
+print("\n== REPAIR_FRIENDLY_FIRE_REJECT_TICKS knob ==")
+do
+  local saved_init, saved_arg = rawget(_G, "BRAIN_INIT"), rawget(_G, "BRAIN_INIT_ARG")
+  local STOP = {}
+  local function new_brain(arg)
+    local freshC = dofile("constants.lua")
+    rawset(_G, "BRAIN_INIT", nil)
+    rawset(_G, "BRAIN_INIT_ARG", arg)
+    local chunk = assert(loadfile("init.lua"))
+    local env = setmetatable({
+      require = function(m)
+        if m == "constants" then return freshC end
+        if m == "bitcompat" then return require(m) end
+        error(STOP)
+      end,
+    }, { __index = _G, __newindex = _G })
+    setfenv(chunk, env)
+    local ok, err = pcall(chunk)
+    rawset(_G, "BRAIN_INIT", saved_init)
+    rawset(_G, "BRAIN_INIT_ARG", saved_arg)
+    return freshC, (not ok and err == STOP)
+  end
+
+  check("default is 50 ticks (1 s)",
+        C.REPAIR_FRIENDLY_FIRE_REJECT_TICKS == 50, tostring(C.REPAIR_FRIENDLY_FIRE_REJECT_TICKS))
+  check("PRESETS.keel lists 400",
+        C.PRESETS.keel.REPAIR_FRIENDLY_FIRE_REJECT_TICKS == 400,
+        tostring(C.PRESETS.keel.REPAIR_FRIENDLY_FIRE_REJECT_TICKS))
+
+  local fc, reached = new_brain(nil)
+  check("no tokens: a new brain has 50",
+        reached and fc.REPAIR_FRIENDLY_FIRE_REJECT_TICKS == 50,
+        tostring(fc.REPAIR_FRIENDLY_FIRE_REJECT_TICKS))
+
+  fc, reached = new_brain("cfg=REPAIR_FRIENDLY_FIRE_REJECT_TICKS=125")
+  check("cfg=REPAIR_FRIENDLY_FIRE_REJECT_TICKS=125 sets 125",
+        reached and fc.REPAIR_FRIENDLY_FIRE_REJECT_TICKS == 125,
+        tostring(fc.REPAIR_FRIENDLY_FIRE_REJECT_TICKS))
+
+  fc, reached = new_brain("preset=keel")
+  check("preset=keel gives 400",
+        reached and fc.REPAIR_FRIENDLY_FIRE_REJECT_TICKS == 400,
+        tostring(fc.REPAIR_FRIENDLY_FIRE_REJECT_TICKS))
+
+  fc, reached = new_brain("cfg=REPAIR_FRIENDLY_FIRE_REJECT_TICKS=10;preset=keel")
+  check("cfg= beats preset=keel whatever the order",
+        reached and fc.REPAIR_FRIENDLY_FIRE_REJECT_TICKS == 10,
+        tostring(fc.REPAIR_FRIENDLY_FIRE_REJECT_TICKS))
+
+  check("the shared constants were not touched by the fresh brains",
+        C.REPAIR_FRIENDLY_FIRE_REJECT_TICKS == 50, tostring(C.REPAIR_FRIENDLY_FIRE_REJECT_TICKS))
 end
 
 -- ─────────────────────────────────────────────────────────────────────────
@@ -9145,6 +9371,69 @@ end
   C.STUCK_COLLAPSE_NEEDS_CLIP, C.STUCK_COLLAPSE_BRAKE = saved.clip, saved.brake
   UT.reset()
 end)()
+
+-- ── KILL_HARDLINE_RECHECK ───────────────────────────────────────────────
+-- plan_position tests the kill_hardline gate once. With the knob on, a take
+-- in approach / aim / in_range_* tests it again each think, so a tank that
+-- planned from far off rushes the 1-HP pill once it is in range.
+print("attack.lua -- KILL_HARDLINE_RECHECK")
+do
+  local saved = C.KILL_HARDLINE_RECHECK
+  local function rig(tmx, sub)
+    local r = BOT(1, tmx, 20)
+    local p = r.w.pills[5]
+    p.health, p.anger = 1, 0
+    r.w.pill_at = { [20 * 256 + 20] = { { id = 5, pill = p } } }
+    r.st.tick = 500
+    local g = { kind = "attack_pill", target_id = 5, mx = 20, my = 20, substate = sub,
+                _kill_rush_decided = true,
+                standoff_mx = 14, standoff_my = 20, standoff_fx = 14.5, standoff_fy = 20.5 }
+    r.st.goal = g
+    return r, g
+  end
+  -- A case that does not switch runs on into code that needs the engine
+  -- (cpf_simulate_shot); the re-check comes before it, so only the substate
+  -- it leaves counts.
+  local function step(g, r) pcall(ATTACK.update_attack_substate, g, r.st, r.w, r.inf) end
+  check("knob default on", C.KILL_HARDLINE_RECHECK == true, tostring(C.KILL_HARDLINE_RECHECK))
+  check("knob keel false", C.PRESETS.keel.KILL_HARDLINE_RECHECK == false)
+  check("knob mast false", C.PRESETS.mast.KILL_HARDLINE_RECHECK == false)
+  C.KILL_HARDLINE_RECHECK = true
+  for _, sub in ipairs({ "approach", "aim", "in_range_position", "in_range_aim_pre",
+                         "in_range_aim", "in_range_aim_finetune" }) do
+    local r, g = rig(15, sub)
+    ATTACK.update_attack_substate(g, r.st, r.w, r.inf)
+    check("knob on, " .. sub .. ", 1-HP calm pill 5 squares off: kill_hardline",
+          g.substate == "kill_hardline" and g._kill_rush == true, tostring(g.substate))
+  end
+  local r, g = rig(15, "build_walls")
+  step(g, r)
+  check("knob on, build_walls: no switch", g.substate ~= "kill_hardline", tostring(g.substate))
+  r, g = rig(5, "approach")                     -- 15 squares off > HARDLINE_ENGAGE_RANGE
+  step(g, r)
+  check("knob on, out of HARDLINE_ENGAGE_RANGE: no switch", g.substate ~= "kill_hardline", tostring(g.substate))
+  r, g = rig(15, "approach")
+  r.w.pills[5].anger = 0.9
+  step(g, r)
+  check("knob on, angry pill: no switch", g.substate ~= "kill_hardline", tostring(g.substate))
+  r, g = rig(15, "approach")
+  r.inf.armour = 2
+  step(g, r)
+  check("knob on, armour below ATTACK_RUSH_MIN_ARMOUR: no switch", g.substate ~= "kill_hardline", tostring(g.substate))
+  r, g = rig(15, "approach")
+  g._charge_now_careful = true
+  step(g, r)
+  check("knob on, fell back from kill_hardline (careful): no switch", g.substate ~= "kill_hardline", tostring(g.substate))
+  r, g = rig(15, "approach")
+  r.w.pills[5].health = 4
+  step(g, r)
+  check("knob on, pill at 4 HP: no switch", g.substate ~= "kill_hardline", tostring(g.substate))
+  C.KILL_HARDLINE_RECHECK = false
+  r, g = rig(15, "approach")
+  step(g, r)
+  check("knob off: decided once, approach stays", g.substate ~= "kill_hardline", tostring(g.substate))
+  C.KILL_HARDLINE_RECHECK = saved
+end
 
 print(string.format("\n%d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)

@@ -38,6 +38,7 @@
 #endif
 
 #include "global.h"
+#include "pool_render_host.h"  /* poolRenderDupBrainString */
 #include "bolo_map.h"
 #include "pillbox.h"
 #include "bases.h"
@@ -61,6 +62,7 @@
 #include "screenbrainmap.h"
 #include "input_packet.h"
 #include "bot_manager.h"
+#include "brain_gc.h"
 #include "bot_worker_pool.h"
 #include "brain_list.h"    /* brainListLoadModesForPath — the mode/level keys */
 #include "brain_worldsim.h"
@@ -72,6 +74,413 @@
 #include "server_sim_internal.h"
 #include "brain_record.h"
 #include "../gui/sdl3/luabrainshandler.h"
+
+#include "brain_units.h"
+#if defined(_WIN32)
+/* The model clock study's thread CPU read, declared here to keep
+ * windows.h out of this file. */
+__declspec(dllimport) int __stdcall QueryThreadCycleTime(void *thread, unsigned long long *cycles);
+__declspec(dllimport) void * __stdcall GetCurrentThread(void);
+#endif
+#if defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))
+#include <intrin.h>
+#endif
+
+/* ---- Model clock study (log only; WINBOLO_MODELCLOCK_LOG=<file>) ----
+ * See brain_units.h. Per think: wall ms, thread CPU ms, Lua hook fires,
+ * Lua heap KB delta and the C unit counts. Written by the producer after
+ * the brain phase, so the workers only fill per-bot slots. */
+int g_brainUnitsOn = 0;
+BU_TLS uint32_t g_brainUnits[BU_N];
+static BU_TLS uint32_t t_buHookFires;
+typedef struct {
+    int      valid;
+    double   wallMs;
+    uint64_t cpu;        /* thread cycles (Windows) or ns (POSIX) */
+    uint32_t hook;
+    int      gcKb;
+    int      dead;       /* the tank was dead this think */
+    uint64_t modelNs;    /* this think's model ns (the chosen profile; strong, speed 1.0, when off) */
+    uint32_t u[BU_N];
+} BotModelClockRec;
+static BotModelClockRec s_mc[MAX_TANKS];
+static int    s_mcProbed[MAX_TANKS];
+static FILE  *s_mcLog = NULL;
+static int    s_mcInit = 0;
+/* WINBOLO_MODELCLOCK_NOHOOK=1 (with the log on): skip the budget count
+ * hook, to measure what the hook costs a think. Test runs only: with no
+ * hook the budget kill cannot fire (use -brain-no-budget-kill). */
+static int    s_mcNoHook = 0;
+static double s_mcCpuPerMs = 1.0;   /* cycles per ms (Windows), ns per ms else */
+
+/* ---- Model clock (-brain-model-clock <profile>; measurement runs only) ----
+ * The brain's clocks read model time: per think, (the cost table's fixed
+ * cost, or its dead cost for a dead tank, + sum of unit cost x the C work
+ * counts so far) x the profile's speed. Integer picoseconds and ns only,
+ * so the same seeded game gives the same model times on any PC and any
+ * -threads. A think starts at max(tick x 20 ms, the bot's last think end)
+ * on the model clock; outside a think (brain.open, producer calls) the
+ * brain reads the tick's model time. */
+#include "brain_cost_table.h"
+int g_modelClockOn = 0;
+static const BctProfile *s_mcProfile = &kBctProfiles[0];  /* strong (speed 1.0): the log's model column when off */
+static BU_TLS int      t_mcInThink;
+static BU_TLS int      t_mcDead;
+static BU_TLS uint64_t t_mcBaseNs;
+static uint64_t        s_mcIdleNs;     /* producer-written before dispatch */
+static double          s_mcTargetMs;   /* model brain.targetMs this tick */
+/* -brain-model-kill on|off: the budget kill on model time. -1 = not set
+ * (on with the model clock), 0 = off, 1 = on. s_mcKillNs is this tick's
+ * model kill limit (the model target in ns), 0 when the model kill is off;
+ * producer-written before dispatch, like s_mcTargetMs. */
+static int             s_mcKillMode = -1;
+static uint64_t        s_mcKillNs;
+/* Per runner, during a think with a model kill limit: the think's unit
+ * model ps so far (the unit costs of botMcModelNs's sum, kept as the units
+ * come in; the kill adds botMcFixedSoFarPs) and the brain to stop. */
+BU_TLS int              g_buKillArmed;
+static BU_TLS uint64_t  t_mcAccPs;
+static BU_TLS lua_State *t_mcKillL;
+static void brainBudgetHook(lua_State *L, lua_Debug *ar);
+
+static uint64_t botMcModelNs(const uint32_t *u, int dead) {
+    uint64_t ps = dead ? kBctDeadPs : kBctFixedPs;
+    for (int k = 0; k < BU_N; k++) {
+        if (kBctUnitPs[k] != 0) ps += kBctUnitPs[k] * (uint64_t)u[k];
+    }
+    /* ps x speedMilli / 1000 = host ps; / 1000 = ns */
+    return ps * (uint64_t)s_mcProfile->speedMilli / 1000000ull;
+}
+
+double brainClockUs(void) {
+    if (!g_modelClockOn) {
+        Uint64 now  = SDL_GetPerformanceCounter();
+        Uint64 freq = SDL_GetPerformanceFrequency();
+        return (double)now / (double)freq * 1000000.0;
+    }
+    if (t_mcInThink) {
+        return (double)(t_mcBaseNs + botMcModelNs(g_brainUnits, t_mcDead)) / 1000.0;
+    }
+    return (double)s_mcIdleNs / 1000.0;
+}
+
+int botManagerSetModelClock(const char *profile) {
+    for (int k = 0; k < BCT_N_PROFILES; k++) {
+        if (profile != NULL && strcmp(profile, kBctProfiles[k].name) == 0) {
+            s_mcProfile = &kBctProfiles[k];
+            g_modelClockOn = 1;
+            g_brainUnitsOn = 1;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+const char *botManagerModelClockProfiles(void) {
+    static char buf[256];
+    buf[0] = '\0';
+    for (int k = 0; k < BCT_N_PROFILES; k++) {
+        if (k) strncat(buf, ", ", sizeof(buf) - strlen(buf) - 1);
+        strncat(buf, kBctProfiles[k].name, sizeof(buf) - strlen(buf) - 1);
+        if (!kBctProfiles[k].measured) strncat(buf, " (not measured)", sizeof(buf) - strlen(buf) - 1);
+    }
+    return buf;
+}
+
+int botManagerGetModelClockOn(void) { return g_modelClockOn; }
+
+int botManagerSetModelKill(const char *spec) {
+    if (spec == NULL) return 0;
+    if (strcmp(spec, "on") == 0)  { s_mcKillMode = 1; return 1; }
+    if (strcmp(spec, "off") == 0) { s_mcKillMode = 0; return 1; }
+    return 0;
+}
+
+int botManagerGetModelKillOn(void) {
+    return g_modelClockOn && s_mcKillMode != 0;
+}
+
+uint64_t botManagerModelKillLimitNs(double targetMs) {
+    if (!(targetMs > 0.0)) return 0;
+    return (uint64_t)(targetMs * 1000000.0 + 0.5);
+}
+
+int botManagerModelKillDue(uint64_t elapsedNs, uint64_t limitNs) {
+    return limitNs != 0 && elapsedNs >= limitNs;
+}
+
+/* The model ns of a ps sum (botMcModelNs's last step). */
+static uint64_t botMcPsToNs(uint64_t ps) {
+    return ps * (uint64_t)s_mcProfile->speedMilli / 1000000ull;
+}
+
+/* The model kill's share of the fixed (or dead) think cost so far. The
+ * fixed cost is the fit's intercept: the think's plain Lua work, which the
+ * C work counts do not see. On a real host that time passes over the whole
+ * think, so the real kill (wall elapsed against the target) lands after
+ * the think has done part of it. Charged up front, it made the model kill
+ * land earlier than that, by up to the fixed cost x speed (3.09 ms on
+ * weak); with a target at or below it, every think died on its first
+ * instruction and no bot acted. So the kill charges it as the think runs:
+ * in proportion to the Lua instructions so far (the budget hook's fires,
+ * 1000 instructions each, the JIT off), full at the instruction count of a
+ * typical think. The counts are the median of the thinks the model kill
+ * did not stop in a weak DH-Oil Rig 2v2 game (seed 20261130, lua seed 42,
+ * 2026-11-30): alive 187 (p10 82, p90 227), dead about 13. Instruction
+ * counts only, so the kill place is the same in every run. The model ms
+ * the brain reads (brainClockUs, brain.lastThinkMs) still has the whole
+ * fixed cost: only the kill decision changes. */
+#define BOT_MC_SPREAD_FIRES_ALIVE 187u
+#define BOT_MC_SPREAD_FIRES_DEAD  13u
+uint64_t botManagerModelFixedSoFarPs(uint32_t hookFires, int dead) {
+    uint64_t full = dead ? kBctDeadPs : kBctFixedPs;
+    uint64_t k = dead ? BOT_MC_SPREAD_FIRES_DEAD : BOT_MC_SPREAD_FIRES_ALIVE;
+    uint64_t f = hookFires;
+    return (f >= k) ? full : full * f / k;
+}
+static uint64_t botMcFixedSoFarPs(void) {
+    return botManagerModelFixedSoFarPs(t_buHookFires, t_mcDead);
+}
+
+/* The think's model ns for the kill: the units so far plus the fixed share
+ * above (botMcModelNs with botMcFixedSoFarPs in place of the fixed cost;
+ * the same table and the same rounding as botMcUnitsStep's running sum). */
+static uint64_t botMcKillNs(const uint32_t *u) {
+    uint64_t ps = botMcFixedSoFarPs();
+    for (int k = 0; k < BU_N; k++) {
+        if (kBctUnitPs[k] != 0) ps += kBctUnitPs[k] * (uint64_t)u[k];
+    }
+    return botMcPsToNs(ps);
+}
+
+/* The think has reached its model limit: disarm and make the budget hook
+ * fire on the next Lua instruction. The hook then sees the same sum
+ * (botMcModelNs) at or past the limit and raises tick_budget_exceeded.
+ * lua_sethook only sets the hook fields, so this is safe from inside a C
+ * binding. */
+static void botMcKillReached(void) {
+    g_buKillArmed = 0;
+    if (t_mcKillL != NULL) lua_sethook(t_mcKillL, brainBudgetHook, LUA_MASKCOUNT, 1);
+}
+
+/* The model kill raises only at a safe point: no C binding of the brain
+ * is part way through its work below the Lua code that runs now. A brain
+ * C module (gh_pt2_v2.c and others) can call Lua callbacks from inside a
+ * binding. An error raised in such a callback longjmps through the C code
+ * and can leave its state half made (a cache entry with a NULL value, for
+ * example), which crashes the next think. So while a C function other
+ * than the safe built-ins (pcall, xpcall, coroutine.resume) is on the
+ * stack above the bottom frame, the
+ * hook waits. The count-1 hook stays on, so the kill raises on the first
+ * Lua instruction after that C function returns. That point depends only
+ * on the instruction flow, so it is the same in every run. The safe list
+ * is read once per runner thread (no allocation, so no GC effect).
+ *
+ * The safe list is for PUC Lua only. Under LuaJIT pcall, xpcall and
+ * coroutine.resume are assembler fast functions: lua_tocfunction gives NULL
+ * for them (lj_api.c), so the list stays empty, and botMcInBrainC skips
+ * them by its f == NULL test (as it does every fast function). The result
+ * is the same on both. */
+static BU_TLS lua_CFunction t_mcSafeCf[4];
+static BU_TLS int           t_mcSafeN = -1;
+
+static void botMcSafeInit(lua_State *L) {
+    int top = lua_gettop(L);
+    t_mcSafeN = 0;
+    lua_getglobal(L, "pcall");
+    lua_getglobal(L, "xpcall");
+    lua_getglobal(L, "coroutine");
+    if (lua_istable(L, -1)) lua_getfield(L, -1, "resume");
+    for (int i = top + 1; i <= lua_gettop(L) && t_mcSafeN < 4; i++) {
+        lua_CFunction f = lua_tocfunction(L, i);
+        if (f != NULL) t_mcSafeCf[t_mcSafeN++] = f;
+    }
+    lua_settop(L, top);
+}
+
+static int botMcInBrainC(lua_State *L) {
+    lua_Debug d;
+    for (int lv = 1; lua_getstack(L, lv, &d); lv++) {
+        lua_Debug below;
+        if (!lua_getstack(L, lv + 1, &below)) break;   /* the bottom frame */
+        if (!lua_getinfo(L, "f", &d)) continue;
+        lua_CFunction f = lua_tocfunction(L, -1);
+        lua_pop(L, 1);
+        if (f == NULL) continue;
+        int safe = 0;
+        for (int i = 0; i < t_mcSafeN; i++) {
+            if (t_mcSafeCf[i] == f) { safe = 1; break; }
+        }
+        if (!safe) return 1;
+    }
+    return 0;
+}
+
+void botMcUnitsStep(int unit, uint32_t n) {
+    if (unit < 0 || unit >= BU_N) return;
+    t_mcAccPs += kBctUnitPs[unit] * (uint64_t)n;
+    if (botManagerModelKillDue(botMcPsToNs(t_mcAccPs + botMcFixedSoFarPs()), s_mcKillNs)) botMcKillReached();
+}
+
+static uint64_t botMcThreadCpu(void) {
+#if defined(_WIN32)
+    unsigned long long c = 0;
+    QueryThreadCycleTime(GetCurrentThread(), &c);
+    return (uint64_t)c;
+#else
+    struct timespec ts;
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
+    return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+#endif
+}
+
+static void botMcInit(void) {
+    if (s_mcInit) return;
+    s_mcInit = 1;
+    const char *path = getenv("WINBOLO_MODELCLOCK_LOG");
+    if ((path == NULL || path[0] == '\0') && g_modelClockOn) path = "modelclock.log";
+    if (path == NULL || path[0] == '\0') return;
+    s_mcLog = fopen(path, "w");
+    if (s_mcLog == NULL) return;
+#if defined(_WIN32)
+    /* QueryThreadCycleTime counts TSC ticks: find the TSC rate against
+     * the performance counter over about 100 ms. */
+    {
+        Uint64 q0 = SDL_GetPerformanceCounter();
+#if defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))
+        uint64_t c0 = __rdtsc();
+        SDL_Delay(100);
+        uint64_t c1 = __rdtsc();
+#else
+        uint64_t c0 = 0, c1 = 0;
+        SDL_Delay(100);
+#endif
+        Uint64 q1 = SDL_GetPerformanceCounter();
+        double ms = (double)(q1 - q0) * 1000.0 / (double)SDL_GetPerformanceFrequency();
+        if (ms > 0 && c1 > c0) s_mcCpuPerMs = (double)(c1 - c0) / ms;
+    }
+#else
+    s_mcCpuPerMs = 1e6;
+#endif
+    fprintf(s_mcLog, "# modelclock v2 cpu_per_ms=%.1f units=%d (u: idx:count, 0..95 pt2 P_*, 96 pf_pop, 97 dij_pop, 98 pt2 begin, 99 pt2 step)\n",
+            s_mcCpuPerMs, BU_N);
+    if (g_modelClockOn) {
+        fprintf(s_mcLog, "# model clock profile=%s speed_milli=%u runners=%d serial_us=%u measured=%d table_host=\"%s\" table_commit=%s\n",
+                s_mcProfile->name, s_mcProfile->speedMilli, s_mcProfile->runners,
+                s_mcProfile->serialUs, s_mcProfile->measured, BCT_CALIB_HOST, BCT_CALIB_COMMIT);
+    } else {
+        fprintf(s_mcLog, "# model clock off: model_us = the strong (speed 1.0) profile's model (log only), tgt_ms = the real target\n");
+    }
+    fprintf(s_mcLog, "# tick bot wall_ms cpu_ms hook gc_kb dead model_us tgt_ms tier dbl_parts u...\n");
+    {
+        const char *nh = getenv("WINBOLO_MODELCLOCK_NOHOOK");
+        s_mcNoHook = (nh != NULL && nh[0] == '1');
+        if (s_mcNoHook) fprintf(s_mcLog, "# nohook: the budget count hook is off\n");
+    }
+    fflush(s_mcLog);
+    g_brainUnitsOn = 1;
+}
+
+static void botMcProbe(int i, lua_State *L) {
+    /* Once per bot: name the VM this brain really runs on, and with
+     * WINBOLO_MODELCLOCK_JITOFF=1 turn the JIT off (a test of the
+     * count hook with no compiled traces; slower, same game). Runs
+     * here on the producer, after the brain phase. */
+    if (s_mcLog != NULL && i >= 0 && i < MAX_TANKS && !s_mcProbed[i] && L != NULL) {
+        const char *jo = getenv("WINBOLO_MODELCLOCK_JITOFF");
+        const char *src = (jo != NULL && jo[0] == '1')
+            ? "if jit then jit.off() jit.flush() end local t = jit and {jit.status()} or {} "
+              "return (jit and (jit.version .. ' status=' .. tostring(t[1]))) or _VERSION"
+            : "local t = jit and {jit.status()} or {} "
+              "return (jit and (jit.version .. ' status=' .. tostring(t[1]))) or _VERSION";
+        int top = lua_gettop(L);
+        const char *vm = "?";
+        if (luaL_loadstring(L, src) == 0 && lua_pcall(L, 0, 1, 0) == 0 && lua_isstring(L, -1)) {
+            vm = lua_tostring(L, -1);
+        }
+        fprintf(s_mcLog, "# vm bot=%d %s\n", i, vm);
+        lua_settop(L, top);
+        s_mcProbed[i] = 1;
+    }
+}
+
+/* Log only: the brain's capacity tier and its double take part count
+ * (GoalHunter: the `state` upvalue of brain.get_capacity_state_json;
+ * state._capacity_tier, state._pt2_dbl.n_parts). Raw reads with keys the
+ * brain's own code already interned, so it allocates nothing. -1 when the
+ * brain has no such state. */
+static void botMcBrainStats(lua_State *L, int *tier, double *dblParts) {
+    *tier = -1;
+    *dblParts = -1;
+    if (L == NULL) return;
+    int top = lua_gettop(L);
+    brainCoreGetGlobalRaw(L, "brain");
+    if (lua_istable(L, -1)) {
+        lua_pushliteral(L, "get_capacity_state_json");
+        lua_rawget(L, -2);
+        if (lua_isfunction(L, -1)) {
+            for (int u = 1; u < 64; u++) {
+                const char *nm = lua_getupvalue(L, -1, u);
+                if (nm == NULL) break;
+                if (lua_istable(L, -1)) {
+                    lua_pushliteral(L, "tick");
+                    lua_rawget(L, -2);
+                    int isState = lua_isnumber(L, -1);
+                    lua_pop(L, 1);
+                    if (isState) {
+                        lua_pushliteral(L, "_capacity_tier");
+                        lua_rawget(L, -2);
+                        *tier = lua_isnumber(L, -1) ? (int)lua_tonumber(L, -1) : 0;
+                        lua_pop(L, 1);
+                        lua_pushliteral(L, "_pt2_dbl");
+                        lua_rawget(L, -2);
+                        if (lua_istable(L, -1)) {
+                            lua_pushliteral(L, "n_parts");
+                            lua_rawget(L, -2);
+                            *dblParts = lua_isnumber(L, -1) ? lua_tonumber(L, -1) : 0;
+                            lua_pop(L, 1);
+                        } else {
+                            *dblParts = 0;
+                        }
+                        lua_pop(L, 2);
+                        break;
+                    }
+                }
+                lua_pop(L, 1);
+            }
+        }
+    }
+    lua_settop(L, top);
+}
+
+static void botMcWrite(ServerSim *sim, const int *idx, int n) {
+    if (s_mcLog == NULL) return;
+    unsigned long tick = (unsigned long)serverSimGetTick(sim);
+    if (tick % 600 == 0) {
+        fprintf(s_mcLog, "# serial tick=%lu ms=%.4f\n", tick, sim->botMgr.serialMsEwma);
+    }
+    for (int k = 0; k < n; k++) {
+        int i = idx[k];
+        if (i < 0 || i >= MAX_TANKS || !s_mc[i].valid) continue;
+        BotModelClockRec *r = &s_mc[i];
+        BotContext *bot = &sim->botMgr.bots[i];
+        int tier;
+        double parts;
+        botMcBrainStats(bot->brain.L, &tier, &parts);
+        double dParts = (parts >= 0 && bot->mcDblParts >= 0 && parts >= bot->mcDblParts)
+                        ? parts - bot->mcDblParts : 0;
+        bot->mcDblParts = parts;
+        fprintf(s_mcLog, "%lu %d %.4f %.4f %u %d %d %.3f %.4f %d %.0f", tick, i, r->wallMs,
+                (double)r->cpu / s_mcCpuPerMs, r->hook, r->gcKb, r->dead,
+                (double)r->modelNs / 1000.0,
+                g_modelClockOn ? s_mcTargetMs : sim->botMgr.lastTargetMs, tier, dParts);
+        for (int u = 0; u < BU_N; u++) {
+            if (r->u[u]) fprintf(s_mcLog, " %d:%u", u, r->u[u]);
+        }
+        fputc('\n', s_mcLog);
+        r->valid = 0;
+    }
+}
 
 /* View size for brain map updates — 15x15 centered on tank */
 #define BOT_VIEW_HALF 7
@@ -182,11 +591,22 @@ static void applyPendingThreadResize(ServerSim *sim) {
 static const double kAlpha = 0.1;
 /* Server tick target: 50 Hz → 20 ms. */
 static const double kTickMs = 1000.0 / 50.0;
-/* Conservative reserve for serverSimTick × 2 plus mutex acquire/release.
- * The EWMA only measures the serial stages inside botManagerTick itself,
- * so this fills in for the rest of serverInstanceTick. Refine via direct
- * measurement from server_lifecycle.c if profiling shows a mismatch. */
+/* Sim reserve: the ms the per-bot target keeps back for the rest of the
+ * frame (serverSimTick x 2, serial, network, mutex). The serial EWMA only
+ * measures the serial stages inside botManagerTick itself. kReservedSimMs is
+ * the old fixed reserve (a guess, never measured): the cap of the auto
+ * reserve and its value for the first frames of a round. -brain-sim-reserve
+ * auto (the default) measures the frame instead (botManagerRecordFrameMs);
+ * -brain-sim-reserve <ms> fixes it. */
 static const double kReservedSimMs = 6.0;
+static const double kSimReserveFloorMs = 1.0;
+static const double kSimReserveGain = 1.5;      /* reserve = 1.5 x env + 0.5 */
+static const double kSimReserveOffsetMs = 0.5;
+static const double kSimReserveEnvDown = 0.02;  /* env falls 2% of the gap per frame */
+#define BOT_SIM_RESERVE_WARMUP_FRAMES 50u
+/* < 0 = auto; else the fixed reserve in ms. Process-global, like the model
+ * clock and slow-mo toggles. */
+static double s_simReserveFixedMs = -1.0;
 /* Headroom subtracted from the per-tick budget. */
 static const double kSafetyMs = 2.0;
 
@@ -219,6 +639,9 @@ static int s_slowMoDebug = 0;
  * cadence -- so runs diverge from the first tick. 0 = leave alone. */
 static int    s_brainTierOverride = 0;
 static long   s_brainLuaSeed      = 0;
+/* -brain-tier-player <player>:<tier> (test only): a pinned tier per player
+ * (0 = none). Wins over s_brainTierOverride and the host tier. */
+static int    s_playerTierPin[MAX_TANKS];
 
 void botManagerSetPreThinkHook(ServerSim *sim,
                                void (*hook)(int playerNum)) {
@@ -234,16 +657,54 @@ static BotContext *botFromLua(lua_State *L) {
     return slot ? *(BotContext **)slot : NULL;
 }
 
+/* The module name for a kill site: the file name of the chunk, with no
+ * folders. short_src cuts a long chunk name at LUA_IDSIZE from the left,
+ * so a Bot Host brain (chunk "/home/.../bothost_cache/<hash>/goals.lua")
+ * printed as "[string "/home/andrew/winbolo-test/build-bh/bothost_ca..."]"
+ * and the module was lost. A chunk whose source is code, not a name (it
+ * holds a new line), keeps short_src. Returns a pointer into loc. */
+static const char *brainKillSiteName(const lua_Debug *loc) {
+    const char *src = loc->source;
+    const char *base;
+    const char *p;
+    if (src == NULL || src[0] == '\0') return loc->short_src;
+    if (src[0] == '@' || src[0] == '=') src++;
+    if (strchr(src, '\n') != NULL) return loc->short_src;
+    base = src;
+    for (p = src; *p != '\0'; p++) {
+        if (*p == '/' || *p == '\\') base = p + 1;
+    }
+    return base[0] != '\0' ? base : loc->short_src;
+}
+
 /* Lua count hook installed for the duration of brain.think(). Fires
  * every ~1000 VM instructions; checks the per-bot deadline and, on
  * overrun, sets abort_flag and longjmps out via luaL_error. */
 static void brainBudgetHook(lua_State *L, lua_Debug *ar) {
     (void)ar;
+    t_buHookFires++;   /* model clock study count (log only) */
     BotContext *bot = botFromLua(L);
     if (bot == NULL) return;
     Uint64 now = SDL_GetPerformanceCounter();
-    if (now >= bot->thinkDeadlineCounter) {
+    /* -brain-model-kill: the same kill on model time. The think's model
+     * elapsed (what brain.lastThinkMs reads next tick) is checked against
+     * the model target (brain.targetMs), as the real kill checks wall
+     * elapsed against the real target. Model time only, so the kill lands
+     * on the same instruction in every run of a seeded game. The wall
+     * deadline (the no-kill 1000 ms) still stops a hung think. */
+    int wallDue = now >= bot->thinkDeadlineCounter;
+    int modelDue = !wallDue && s_mcKillNs != 0 && t_mcInThink &&
+                   botManagerModelKillDue(botMcKillNs(g_brainUnits), s_mcKillNs);
+    /* The model kill waits for a safe point (botMcInBrainC). The fixed
+     * share can bring it due here (not on a unit count): set the count-1
+     * hook, so the wait ends on the first instruction after the C call. */
+    if (modelDue && botMcInBrainC(L)) { botMcKillReached(); return; }
+    if (wallDue || modelDue) {
         SDL_SetAtomicInt(&bot->abort_flag, 1);
+        /* Which limit fired, for killbot.log and the warning: the model
+         * kill, or the wall deadline (with the model clock on that is the
+         * 1000 ms hang stop, not a model kill). */
+        bot->killByModel = modelDue ? 1 : 0;
         /* Record where the budget ran out, allocation-free, into per-bot
          * storage. braincore.c's killed branch reads it back via
          * botManagerLastKillSite() to head the partial print2 flush, and
@@ -253,7 +714,7 @@ static void brainBudgetHook(lua_State *L, lua_Debug *ar) {
             lua_Debug loc;
             if (lua_getstack(L, 0, &loc) && lua_getinfo(L, "Sl", &loc)) {
                 SDL_snprintf(bot->killSite, sizeof(bot->killSite), "%s:%d",
-                             loc.short_src, loc.currentline);
+                             brainKillSiteName(&loc), loc.currentline);
             } else {
                 bot->killSite[0] = '\0';
             }
@@ -320,16 +781,19 @@ static void botLogKill(ServerSim *sim, int botIndex) {
     /* Kill site captured by brainBudgetHook ("<short_src>:<line>"). Empty
      * when the hook couldn't resolve a frame — suppress the " at " then. */
     const char *killSite = bot->killSite;
+    /* A model kill is on model time: log model ms. A wall deadline stop
+     * (the 1000 ms hang stop when the model clock is on) logs wall ms. */
+    int    model  = bot->killByModel != 0;
+    double took   = model ? bot->mcLastModelMs : bot->lastThinkMs;
+    double budget = model ? s_mcTargetMs : sim->botMgr.lastTargetMs;
 
     fprintf(f,
-            "[%s] tick=%u bot=%d KILLED: took=%.2fms budget=%.2fms "
+            "[%s] tick=%u bot=%d KILLED%s: took=%.2fms budget=%.2fms "
             "over=%.2fms (%.0f%% of budget) overruns=%u%s%s\n",
             ts, (unsigned)serverSimGetTick(sim), botIndex,
-            bot->lastThinkMs, sim->botMgr.lastTargetMs,
-            bot->lastThinkMs - sim->botMgr.lastTargetMs,
-            sim->botMgr.lastTargetMs > 0.0
-                ? (bot->lastThinkMs / sim->botMgr.lastTargetMs) * 100.0
-                : 0.0,
+            model ? " (model)" : "",
+            took, budget, took - budget,
+            budget > 0.0 ? (took / budget) * 100.0 : 0.0,
             (unsigned)bot->overrunCount,
             killSite[0] ? " at " : "", killSite);
     fclose(f);
@@ -464,6 +928,131 @@ void botManagerSetBrainTierOverride(int tier) {
 }
 int  botManagerGetBrainTierOverride(void) { return s_brainTierOverride; }
 
+bool botManagerSetBrainTierPlayer(int player, int tier) {
+    if (player < 0 || player >= MAX_TANKS || tier < 0 || tier > 10) return false;
+    s_playerTierPin[player] = tier;
+    return true;
+}
+int  botManagerGetBrainTierPlayer(int player) {
+    if (player < 0 || player >= MAX_TANKS) return 0;
+    return s_playerTierPin[player];
+}
+
+/* ---- Host tier (CAPACITY_HOST_TIER) ---------------------------------- */
+
+#define BOT_HOST_TIER_TICKS_PER_S 50.0
+#define BOT_HOST_TIER_ALPHA       0.2   /* same smoothing as CAPACITY_EWMA_ALPHA */
+#define BOT_HOST_TIER_KILL_MULT   1.5   /* same charge as CAPACITY_KILLED_COST_MULT */
+
+void botManagerHostTierReset(BotHostTier *h, uint32_t tick) {
+    if (h == NULL) return;
+    memset(h, 0, sizeof(*h));
+    h->tier = 10;
+    h->calmSinceTick = tick;
+}
+
+/* Cheaper-only test for a drop from h->tier to h->tier - 1. A lower tier
+ * with a value must be at least cheaperMin under the current tier. A lower
+ * tier with no value yet is a probe: allowed from tier 10, or when the step
+ * that brought the host down to this tier was itself cheaper. So under a
+ * load that costs the same at every tier the host probes one tier, sees it
+ * saves nothing, and stops there. */
+static bool botHostTierDropIsCheaper(const BotHostTier *h, const BotHostTierCfg *cfg) {
+    int t = h->tier;
+    double keep = 1.0 - cfg->cheaperMin;
+    if (cfg->cheaperOnly == 0.0) return true;
+    if (h->tierSeen[t - 1]) {
+        return h->tierRatio[t - 1] < h->tierRatio[t] * keep;
+    }
+    if (t >= 10 || !h->tierSeen[t + 1]) return true;
+    return h->tierRatio[t] < h->tierRatio[t + 1] * keep;
+}
+
+int botManagerHostTierStep(BotHostTier *h, const BotHostTierCfg *cfg,
+                           double ratio, uint32_t tick) {
+    uint32_t dropTicks, raiseTicks;
+    if (h == NULL || cfg == NULL) return 10;
+    if (h->tier < 1 || h->tier > 10) botManagerHostTierReset(h, tick);
+    if (!h->seeded) {
+        h->ratioEwma = ratio;
+        h->seeded = true;
+    } else {
+        h->ratioEwma = h->ratioEwma * (1.0 - BOT_HOST_TIER_ALPHA) + ratio * BOT_HOST_TIER_ALPHA;
+    }
+    dropTicks  = (uint32_t)(cfg->dropHoldS  * BOT_HOST_TIER_TICKS_PER_S + 0.5);
+    raiseTicks = (uint32_t)(cfg->raiseHoldS * BOT_HOST_TIER_TICKS_PER_S + 0.5);
+    /* Cheaper-only: this tick's ratio was measured at the current tier. */
+    if (h->tierSeen[h->tier]) {
+        h->tierRatio[h->tier] = h->tierRatio[h->tier] * (1.0 - BOT_HOST_TIER_ALPHA)
+                              + ratio * BOT_HOST_TIER_ALPHA;
+    } else {
+        h->tierRatio[h->tier] = ratio;
+        h->tierSeen[h->tier] = true;
+    }
+    if (h->ratioEwma > cfg->dropRatio) {
+        /* A drop condition: the raise clock starts again. A drop that is not
+         * cheaper does not happen and does not start the drop hold. */
+        h->calmSinceTick = tick;
+        if (h->tier > 1 && (!h->dropped || tick - h->lastDropTick >= dropTicks)
+            && botHostTierDropIsCheaper(h, cfg)) {
+            h->tier--;
+            h->lastDropTick = tick;
+            h->dropped = true;
+        }
+    } else if (h->ratioEwma < cfg->raiseRatio && h->tier < 10
+               && tick - h->calmSinceTick >= raiseTicks) {
+        h->tier++;
+        h->calmSinceTick = tick;   /* the next raise waits raiseHoldS again */
+    }
+    return h->tier;
+}
+
+/* Feed this tick's host load into the host tier, before the tick inputs go
+ * to the brains. The load is the average over the bots that have thought
+ * this round of (last think ms / target ms), with the same ms the brains
+ * read (model ms under the model clock) and a budget-killed think charged at
+ * least 1.5 x the target, as the brain charges it. */
+static void botHostTierUpdate(ServerSim *sim, int activeCount) {
+    BotManager *bm = &sim->botMgr;
+    double tgt = g_modelClockOn ? s_mcTargetMs : bm->lastTargetMs;
+    double sum = 0.0;
+    int n = 0;
+    int k;
+    for (k = 0; k < activeCount; k++) {
+        BotContext *bot = &bm->bots[bm->jobIndices[k]];
+        double ms;
+        if (!bm->hostCfgSet) {
+            double v[6];
+            if (luaBrainGetHostTierCfg(&bot->brain, v)) {
+                bm->hostCfg.dropHoldS   = v[0];
+                bm->hostCfg.raiseHoldS  = v[1];
+                bm->hostCfg.dropRatio   = v[2];
+                bm->hostCfg.raiseRatio  = v[3];
+                bm->hostCfg.cheaperOnly = v[4];
+                bm->hostCfg.cheaperMin  = v[5];
+                bm->hostCfgSet = true;
+            }
+        }
+        if (bot->thinkCount == 0) continue;
+        ms = g_modelClockOn ? bot->mcLastModelMs : bot->lastThinkMs;
+        if (ms <= 0.0) continue;
+        if (bot->wasKilled && ms < tgt * BOT_HOST_TIER_KILL_MULT) ms = tgt * BOT_HOST_TIER_KILL_MULT;
+        if (tgt > 0.0) {
+            sum += ms / tgt;
+            n++;
+        }
+    }
+    if (n == 0) return;
+    {
+        int prev = bm->hostTier.tier;
+        int t = botManagerHostTierStep(&bm->hostTier, &bm->hostCfg, sum / n, serverSimGetTick(sim));
+        if (t != prev && prev >= 1 && prev <= 10) {
+            WB_LOG_INFO(WB_LOG_CAT_LUA, "host tier %d -> %d (smoothed ratio %.2f, %d bots)",
+                        prev, t, bm->hostTier.ratioEwma, n);
+        }
+    }
+}
+
 void botManagerSetBrainLuaSeed(long seed) {
     s_brainLuaSeed = seed;
     /* Forwarded to the brain handler, which applies it inside
@@ -474,7 +1063,174 @@ void botManagerSetBrainLuaSeed(long seed) {
 }
 long botManagerGetBrainLuaSeed(void)      { return s_brainLuaSeed; }
 
-double botManagerComputePerBotTargetMs(const ServerSim *sim, int activeBots) {
+/* ---- -brain-lag-ms (test only) ----
+ * An in-server brain normally reads the snapshot built this frame and its
+ * inputs are queued for the very next half-steps: zero lag. With a round
+ * trip set, each bot keeps a ring of the snapshots (and brain maps) it was
+ * "sent" and reads the one s_brainLagDown frames old, and keeps its inputs
+ * in a queue until s_brainLagUp frames have passed. Everything is counted
+ * in frames, so a seeded run stays one canonical game. */
+static int s_brainLagMs   = 0;
+static int s_brainLagDown = 0;   /* frames a snapshot is old when read */
+static int s_brainLagUp   = 0;   /* frames an input waits before it lands */
+
+/* Ring of captured frames. Must hold the down leg plus the frame being
+ * captured: BOT_LAG_MAX_RTT_MS is 30 frames, so at most 15 down. */
+#define BOT_LAG_RING 16
+/* Inputs in flight: two a frame, at most 15 frames up. */
+#define BOT_LAG_INQ  64
+
+typedef struct {
+    SnapshotHeader      hdr;
+    TankSnapshot        tanks[MAX_TANKS];
+    ShellSnapshot       shells[MAX_SNAPSHOT_SHELLS];
+    TkExplosionSnapshot tkExplosions[MAX_SNAPSHOT_TK_EXPLOSIONS];
+    BaseSnapshot        bases[MAX_SNAPSHOT_BASES];
+    PillSnapshot        pills[MAX_SNAPSHOT_PILLS];
+    GameEvent           events[MAX_SNAPSHOT_EVENTS];
+    /* The brain map as the server's terrain made it this frame. */
+    BYTE                brainMap[MAP_ARRAY_SIZE][MAP_ARRAY_SIZE];
+} BotLagFrame;
+
+struct BotLagState {
+    BotLagFrame frames[BOT_LAG_RING];
+    uint32_t    captured;            /* frames captured since the last reset */
+    InputPacket inq[BOT_LAG_INQ];
+    uint32_t    inqHead;
+    uint32_t    inqCount;
+};
+
+void botLagSplitFrames(int rttMs, int *downFrames, int *upFrames) {
+    int total;
+    if (rttMs < 0) rttMs = 0;
+    if (rttMs > BOT_LAG_MAX_RTT_MS) rttMs = BOT_LAG_MAX_RTT_MS;
+    total = (rttMs + 10) / 20;
+    if (downFrames != NULL) *downFrames = total / 2;
+    if (upFrames != NULL)   *upFrames   = total - total / 2;
+}
+
+void botManagerSetBrainLagMs(int rttMs) {
+    if (rttMs < 0) rttMs = 0;
+    if (rttMs > BOT_LAG_MAX_RTT_MS) rttMs = BOT_LAG_MAX_RTT_MS;
+    s_brainLagMs = rttMs;
+    botLagSplitFrames(rttMs, &s_brainLagDown, &s_brainLagUp);
+}
+int botManagerGetBrainLagMs(void) { return s_brainLagMs; }
+
+/* The bot's lag state, made on first use; NULL when the option is off. */
+static struct BotLagState *botLagState(BotContext *bot) {
+    if (s_brainLagMs <= 0) return NULL;
+    if (bot->lag == NULL) {
+        bot->lag = (struct BotLagState *)calloc(1, sizeof(struct BotLagState));
+    }
+    return bot->lag;
+}
+
+/* Forget what is in flight: a new round or a new life on a parked runner
+ * must not read the last world's snapshots or land its inputs. */
+static void botLagReset(BotContext *bot) {
+    if (bot->lag != NULL) {
+        bot->lag->captured = 0;
+        bot->lag->inqHead  = 0;
+        bot->lag->inqCount = 0;
+    }
+}
+
+/* Producer thread, under the mutex: hand the server every queued input
+ * whose half-step is next (tick <= now + 1, the two ticks the zero-lag path
+ * sends each frame), and keep the slot's ping at the round trip so the
+ * server's fallback rewind and its view margin match a client's. */
+static void botLagReleaseInputs(ServerSim *sim, BotContext *bot) {
+    struct BotLagState *lag = bot->lag;
+    uint32_t now = serverSimGetTick(sim);
+    while (lag->inqCount > 0) {
+        InputPacket *p = &lag->inq[lag->inqHead];
+        if (p->tick > now + 1) break;
+        bot->transport.sendInput(bot->transport.ctx, p);
+        lag->inqHead = (lag->inqHead + 1) % BOT_LAG_INQ;
+        lag->inqCount--;
+    }
+    if (bot->playerNum < MAX_TANKS) {
+        sim->playerPing[bot->playerNum] = (uint16_t)s_brainLagMs;
+    }
+}
+
+static void botLagQueueInput(BotContext *bot, const InputPacket *pkt) {
+    struct BotLagState *lag = bot->lag;
+    if (lag->inqCount == BOT_LAG_INQ) {
+        /* Cannot happen at BOT_LAG_MAX_RTT_MS; never drop an input. */
+        bot->transport.sendInput(bot->transport.ctx, pkt);
+        return;
+    }
+    lag->inq[(lag->inqHead + lag->inqCount) % BOT_LAG_INQ] = *pkt;
+    lag->inqCount++;
+}
+
+int botManagerSetSimReserve(const char *spec) {
+    if (spec == NULL || spec[0] == '\0') return 0;
+    if (strcmp(spec, "auto") == 0) {
+        s_simReserveFixedMs = -1.0;
+        return 1;
+    }
+    char *end = NULL;
+    double ms = strtod(spec, &end);
+    if (end == spec || *end != '\0' || !(ms >= 0.0 && ms <= kTickMs)) return 0;
+    s_simReserveFixedMs = ms;
+    return 1;
+}
+
+double botManagerSimReserveEnvStep(double env, double sampleMs) {
+    if (sampleMs > env) return sampleMs;
+    return env + kSimReserveEnvDown * (sampleMs - env);
+}
+
+double botManagerSimReserveFromEnv(double envMs) {
+    double r = kSimReserveGain * envMs + kSimReserveOffsetMs;
+    if (r < kSimReserveFloorMs) r = kSimReserveFloorMs;
+    if (r > kReservedSimMs) r = kReservedSimMs;
+    return r;
+}
+
+uint32_t botManagerModelSimReserveUs(uint32_t speedMilli) {
+    /* 1.5 x (300 us x speed) + 500 us, speed = speedMilli / 1000. */
+    uint32_t us = (uint32_t)(450ull * (uint64_t)speedMilli / 1000ull) + 500u;
+    if (us < 1000u) us = 1000u;
+    if (us > 6000u) us = 6000u;
+    return us;
+}
+
+void botManagerRecordFrameMs(ServerSim *sim, double frameWorkMs) {
+    if (sim == NULL) return;
+    double nonBrain = frameWorkMs - sim->botMgr.lastBrainPhaseMs;
+    if (nonBrain < 0.0) nonBrain = 0.0;
+    sim->botMgr.nonBrainEnvMs =
+        botManagerSimReserveEnvStep(sim->botMgr.nonBrainEnvMs, nonBrain);
+    if (sim->botMgr.reserveFrames < 0xFFFFFFFFu) sim->botMgr.reserveFrames++;
+}
+
+/* The live (wall-clock) reserve: fixed, or auto from the envelope. */
+static double botLiveSimReserveMs(const ServerSim *sim) {
+    if (s_simReserveFixedMs >= 0.0) return s_simReserveFixedMs;
+    if (sim->botMgr.reserveFrames < BOT_SIM_RESERVE_WARMUP_FRAMES) return kReservedSimMs;
+    return botManagerSimReserveFromEnv(sim->botMgr.nonBrainEnvMs);
+}
+
+/* The model clock's reserve: fixed, or the profile's (no wall clock, so the
+ * same seeded game stays the same game on any PC). */
+static double botMcSimReserveMs(void) {
+    if (s_simReserveFixedMs >= 0.0) return s_simReserveFixedMs;
+    return (double)botManagerModelSimReserveUs(s_mcProfile->speedMilli) / 1000.0;
+}
+
+double botManagerGetSimReserveMs(const ServerSim *sim) {
+    if (g_modelClockOn) return botMcSimReserveMs();
+    if (sim == NULL) return kReservedSimMs;
+    return botLiveSimReserveMs(sim);
+}
+
+/* The per-bot target with the given sim reserve. */
+static double botPerBotTargetMs(const ServerSim *sim, int activeBots,
+                                double reserveMs) {
     /* Slow-motion debug: hand out an oversized budget so the brain runs its
      * full tier and is never budget-killed. The same value drives the deadline
      * (no truncation) and the brain's targetMs (top tier). BrainTest paces the
@@ -485,7 +1241,7 @@ double botManagerComputePerBotTargetMs(const ServerSim *sim, int activeBots) {
     if (sim == NULL || activeBots <= 0) {
         return kTickMs;
     }
-    double brainBudget = kTickMs - sim->botMgr.serialMsEwma - kReservedSimMs - kSafetyMs;
+    double brainBudget = kTickMs - sim->botMgr.serialMsEwma - reserveMs - kSafetyMs;
     if (brainBudget < 1.0) {
         brainBudget = 1.0;
     }
@@ -507,6 +1263,40 @@ double botManagerComputePerBotTargetMs(const ServerSim *sim, int activeBots) {
     if (perBot > brainBudget) {
         perBot = brainBudget;
     }
+    return perBot;
+}
+
+/* The target the brains are given: the live reserve (-brain-sim-reserve). */
+static double botLivePerBotTargetMs(const ServerSim *sim, int activeBots) {
+    return botPerBotTargetMs(sim, activeBots,
+                             sim != NULL ? botLiveSimReserveMs(sim) : kReservedSimMs);
+}
+
+/* Bot-count estimates (the lobby's bot host rows) keep the fixed 6 ms
+ * reserve, so they do not move with the live reserve. */
+double botManagerComputePerBotTargetMs(const ServerSim *sim, int activeBots) {
+    return botPerBotTargetMs(sim, activeBots, kReservedSimMs);
+}
+
+void botManagerSetFrameStart(ServerSim *sim, uint64_t counter) {
+    if (sim == NULL) return;
+    sim->botMgr.frameStartCounter = counter;
+}
+
+/* -brain-model-clock: the real per-bot target formula with the profile's
+ * numbers: (20 - serial - reserve - 2) x runners / active bots, capped at
+ * the budget. serial is a fixed per-profile term (the desktop's measured
+ * serial EWMA x speed), not this PC's EWMA, reserve is the profile's fixed
+ * reserve (or -brain-sim-reserve <ms>), not this PC's measured one, and
+ * runners come from the profile, not this PC's pool, so the target is the
+ * same on any PC. */
+static double botMcTargetMs(int activeBots) {
+    if (activeBots <= 0) return kTickMs;
+    double brainBudget = kTickMs - (double)s_mcProfile->serialUs / 1000.0
+                         - botMcSimReserveMs() - kSafetyMs;
+    if (brainBudget < 1.0) brainBudget = 1.0;
+    double perBot = brainBudget * (double)s_mcProfile->runners / (double)activeBots;
+    if (perBot > brainBudget) perBot = brainBudget;
     return perBot;
 }
 
@@ -579,6 +1369,13 @@ void botManagerInitInSim(BotManager *bm, ServerSim *sim, int threads) {
     memset(bm, 0, sizeof(*bm));
     bm->sim = sim;
     bm->pendingThreads = -1;
+    botManagerHostTierReset(&bm->hostTier, 0);
+    bm->hostCfg.dropHoldS  = 1.0;
+    bm->hostCfg.raiseHoldS = 10.0;
+    bm->hostCfg.dropRatio  = 1.2;
+    bm->hostCfg.raiseRatio = 0.7;
+    bm->hostCfg.cheaperOnly = 1.0;
+    bm->hostCfg.cheaperMin  = 0.05;
     if (threads <= 0) {
         int pool = botWorkerPoolGetSize();
         bm->threadsConfig = (pool > 0) ? pool + 1 : 1;
@@ -1032,6 +1829,7 @@ static bool botResumeParkedRunner(ServerSim *sim, BotContext *bot,
         MY_TANK(bot->cs) = NULL;
     }
     tankCreate(clientSimGetGameSim(bot->cs), &MY_TANK(bot->cs));
+    botLagReset(bot);
 
     /* Prediction state as a fresh ClientSim has it: hasPredictedTank FALSE,
        the input history ring empty and its tick counters back to 0, so the
@@ -1440,6 +2238,9 @@ static bool botSyncSnapshotForJob(BotJobCtx *j) {
     BotContext *bot = j->bot;
     ServerSim *sim  = j->sim;
     GameSim *gs     = serverSimGetGameSim(sim);
+    struct BotLagState *lag = botLagState(bot);
+    BotLagFrame *lagCur  = NULL;
+    BotLagFrame *lagSeen = NULL;
 
     bot->transport.getSnapshot(bot->transport.ctx, bot->playerNum,
                                &j->hdr, j->tanks, MAX_TANKS,
@@ -1448,6 +2249,33 @@ static bool botSyncSnapshotForJob(BotJobCtx *j) {
                                j->bases, MAX_SNAPSHOT_BASES,
                                j->pills, MAX_SNAPSHOT_PILLS,
                                j->events, MAX_SNAPSHOT_EVENTS);
+
+    if (lag != NULL) {
+        /* -brain-lag-ms: this frame's snapshot goes into the ring as "sent",
+         * and the bot reads the one sent s_brainLagDown frames ago (the
+         * oldest it has, for the first frames of a round). */
+        uint32_t back = (lag->captured < (uint32_t)s_brainLagDown)
+                            ? lag->captured : (uint32_t)s_brainLagDown;
+        lagCur  = &lag->frames[lag->captured % BOT_LAG_RING];
+        lagSeen = &lag->frames[(lag->captured - back) % BOT_LAG_RING];
+        lagCur->hdr = j->hdr;
+        memcpy(lagCur->tanks, j->tanks, sizeof(j->tanks));
+        memcpy(lagCur->shells, j->shells, sizeof(j->shells));
+        memcpy(lagCur->tkExplosions, j->tkExplosions, sizeof(j->tkExplosions));
+        memcpy(lagCur->bases, j->bases, sizeof(j->bases));
+        memcpy(lagCur->pills, j->pills, sizeof(j->pills));
+        memcpy(lagCur->events, j->events, sizeof(j->events));
+        if (lagSeen != lagCur) {
+            j->hdr = lagSeen->hdr;
+            memcpy(j->tanks, lagSeen->tanks, sizeof(j->tanks));
+            memcpy(j->shells, lagSeen->shells, sizeof(j->shells));
+            memcpy(j->tkExplosions, lagSeen->tkExplosions, sizeof(j->tkExplosions));
+            memcpy(j->bases, lagSeen->bases, sizeof(j->bases));
+            memcpy(j->pills, lagSeen->pills, sizeof(j->pills));
+            memcpy(j->events, lagSeen->events, sizeof(j->events));
+        }
+        bot->cs->brainPingMs = (uint16_t)s_brainLagMs;
+    }
 
     clientSimSyncFromSnapshot(bot->cs, &j->hdr,
                               j->tanks, j->hdr.tankCount,
@@ -1459,11 +2287,27 @@ static bool botSyncSnapshotForJob(BotJobCtx *j) {
                               bot->playerNum);
     botDropDisplayExplosions(bot->cs);
 
+    if (lag != NULL && lag->captured > 0) {
+        /* Put back the brain map as the server's terrain left it last frame,
+         * so the refresh below builds on the live map, not the late one. */
+        memcpy(clientSimGetBrainMap(bot->cs),
+               lag->frames[(lag->captured - 1) % BOT_LAG_RING].brainMap,
+               sizeof(lagCur->brainMap));
+    }
     if (bot->ai == aiFull && bot->brain.isFirst) {
         /* Full map on first tick */
         screenBrainMapFillFromMap(bot->cs, &gs->mp, &gs->mns);
     }
     botUpdateBrainMap(bot, sim);
+    if (lag != NULL) {
+        /* Keep this frame's map, and show the brain the one as old as the
+         * snapshot it read. */
+        memcpy(lagCur->brainMap, clientSimGetBrainMap(bot->cs),
+               sizeof(lagCur->brainMap));
+        memcpy(clientSimGetBrainMap(bot->cs), lagSeen->brainMap,
+               sizeof(lagSeen->brainMap));
+        lag->captured++;
+    }
 
     /* Hand the pathfinder this tank's acceleration modifier and this sim's
      * rules before the think, so cpf_predict_stop brakes at the rate the
@@ -1486,6 +2330,9 @@ static bool botSyncSnapshotForJob(BotJobCtx *j) {
                                      gs->rules.shell_speed,
                                      gs->rules.shell_start_add,
                                      gs->rules.gunsight_max);
+        brainPathfinderSetShotRules(bot->brain.pathfinder,
+                                    gs->rules.pill_fire_length,
+                                    gs->rules.tank_hit_radius);
     }
 
     /* NOTE: dead tanks (waiting to respawn) used to skip the think entirely.
@@ -1583,12 +2430,39 @@ static void runBotThinkJobImpl(BotJobCtx *j, BotContext *bot, Uint64 t0) {
     /* Build both InputPackets into per-bot scratch — packets are
      * thread-local to this ctx so two workers cannot collide. */
     bool firstIsGame = (serverSimGetTick(sim) % 2) == 0;
+    /* -brain-lag-ms: number the inputs for the half-steps they will land
+     * on, s_brainLagUp frames on (two half-steps a frame, so the parity is
+     * the same). No change when the option is off. */
+    uint32_t sendTick = serverSimGetTick(sim);
+    if (bot->lag != NULL) {
+        sendTick += 2u * (uint32_t)s_brainLagUp;
+    }
     clientBuildInputPacket(bot->cs, &j->pkt1, 0, FALSE, FALSE,
                              TRUE, firstIsGame, bot->playerNum,
-                             serverSimGetTick(sim));
+                             sendTick);
     clientBuildInputPacket(bot->cs, &j->pkt2, 0, FALSE, FALSE,
                              TRUE, !firstIsGame, bot->playerNum,
-                             serverSimGetTick(sim) + 1);
+                             sendTick + 1);
+    if (bot->lag != NULL) {
+        /* As a UDP client does: stamp the view age and the ping, then
+         * predict the own tank over both inputs, in tick order, so the
+         * next think sees it where these inputs will put it. The next
+         * snapshot's reconcile replays whatever the server has not yet
+         * applied. */
+        InputPacket *pk[2];
+        int n;
+        pk[0] = &j->pkt1;
+        pk[1] = &j->pkt2;
+        for (n = 0; n < 2; n++) {
+            pk[n]->viewTick = clientSimGetViewTick(bot->cs);
+            pk[n]->pingMs   = (uint16_t)s_brainLagMs;
+            if ((pk[n]->tick % 2) == 1) {
+                clientSimKeysTick(bot->cs, pk[n]);
+            } else {
+                clientSimGameTick(bot->cs, pk[n], TRUE);
+            }
+        }
+    }
     j->hasInput = true;
 }
 
@@ -1661,16 +2535,126 @@ static void runBotThinkJob(int botIndex, void *userData) {
     Uint64 freq = SDL_GetPerformanceFrequency();
     bot->thinkDeadlineCounter =
         t0 + (Uint64)(sim->botMgr.lastTargetMs * (double)freq / 1000.0);
+    bot->killByModel = 0;
+    /* Think-start gap measure (log only): t0 on the real us clock and this
+     * thread's CPU time at t0. */
+    double gapT0Us  = (double)t0 / (double)freq * 1000000.0;
+    double gapCpu0  = brainThreadCpuUs();
 
     /* Install for brain.think() only — brain.open() (one-time init,
      * called from luaBrainInstanceCreate) is allowed to be unbounded. */
 #if BRAIN_BUDGET_ENFORCE
-    if (bot->brain.L != NULL) {
+    if (bot->brain.L != NULL && !s_mcNoHook) {
         lua_sethook(bot->brain.L, brainBudgetHook, LUA_MASKCOUNT, 1000);
     }
 #endif
 
+    uint64_t mcCpu0 = 0;
+    int mcGc0 = 0;
+    if (g_brainUnitsOn) {
+        memset(g_brainUnits, 0, sizeof(g_brainUnits));
+        t_buHookFires = 0;
+        if (bot->brain.L != NULL) mcGc0 = lua_gc(bot->brain.L, LUA_GCCOUNT, 0);
+        t_mcDead = bot->brain.bInfo.dead ? 1 : 0;
+        if (g_modelClockOn) {
+            t_mcBaseNs = (bot->mcEndNs > s_mcIdleNs) ? bot->mcEndNs : s_mcIdleNs;
+            t_mcInThink = 1;
+#if BRAIN_BUDGET_ENFORCE
+            /* -brain-model-kill: watch the units for the limit (only
+             * with the budget hook on; it is what raises the kill). */
+            if (s_mcKillNs != 0 && bot->brain.L != NULL && !s_mcNoHook) {
+                t_mcAccPs = 0;   /* units only; the fixed share is botMcFixedSoFarPs */
+                t_mcKillL = bot->brain.L;
+                if (t_mcSafeN < 0) botMcSafeInit(t_mcKillL);
+                g_buKillArmed = 1;
+                if (botManagerModelKillDue(botMcPsToNs(t_mcAccPs), s_mcKillNs)) {
+                    botMcKillReached();
+                }
+            }
+#endif
+        }
+        mcCpu0 = botMcThreadCpu();
+    }
+
+    /* The kill deadline in brainClockUs units, for the brain's own slicer
+     * (brain.deadline_us): the real deadline above, or with the model clock
+     * the think's model start plus its model kill limit (the target when the
+     * model kill is off). Also the last think's Lua return time and the C
+     * time after it (brain.last_ret_us / last_post_us). */
+    {
+        double dlUs;
+        if (g_modelClockOn && g_brainUnitsOn) {
+            uint64_t lim = s_mcKillNs != 0 ? s_mcKillNs
+                                           : (uint64_t)(s_mcTargetMs * 1000000.0);
+            dlUs = (double)(t_mcBaseNs + lim) / 1000.0;
+        } else {
+            dlUs = (double)bot->thinkDeadlineCounter / (double)freq * 1000000.0;
+        }
+        luaBrainSetDeadline(&bot->brain, dlUs, bot->lastRetUs, bot->lastPostUs);
+        luaBrainSetGap(&bot->brain, &bot->lastGap);
+    }
+    double callUs0 = brainClockUs();
+
     runBotThinkJobImpl(j, bot, t0);
+
+    /* The gap parts of this think, for the next one (brain.gap_*). Stamps
+     * from before this think's t0 belong to another think: not valid. */
+    {
+        LuaBrainGap *g = &bot->lastGap;
+        double cu = brainCoreLastCallRealUs();
+        memset(g, 0, sizeof(*g));
+        if (cu >= gapT0Us && bot->brain.gapEnterUs >= gapT0Us &&
+            bot->brain.gapMapUs >= bot->brain.gapInfoUs && cu >= bot->brain.gapMapUs) {
+            double cc = brainCoreLastCallCpuUs();
+            g->preUs  = bot->brain.gapEnterUs - gapT0Us;
+            g->infoUs = bot->brain.gapInfoUs - bot->brain.gapEnterUs;
+            g->mapUs  = bot->brain.gapMapUs - bot->brain.gapInfoUs;
+            g->pushUs = cu - bot->brain.gapMapUs;
+            g->wallUs = cu - gapT0Us;
+            g->cpuUs  = (gapCpu0 >= 0.0 && cc >= gapCpu0) ? cc - gapCpu0 : -1.0;
+            g->callUs = cu;
+            g->valid  = 1;
+        }
+        g->coast = bot->brain.pathfinder != NULL
+                       ? brainPathfinderCoastalBuilds(bot->brain.pathfinder) : 0;
+    }
+
+    /* Measured before the model clock leaves the think, so both ends are on
+     * the same clock as brain.deadline_us. A return time from before this
+     * think is another think's on this thread (no Lua call ran): none. */
+    bot->lastRetUs = brainCoreLastReturnUs();
+    if (bot->lastRetUs < callUs0) {
+        bot->lastRetUs = 0;
+        bot->lastPostUs = 0;
+    } else {
+        bot->lastPostUs = brainClockUs() - bot->lastRetUs;
+        if (bot->lastPostUs < 0) bot->lastPostUs = 0;
+    }
+
+    if (g_brainUnitsOn) {
+        uint64_t mns = botMcModelNs(g_brainUnits, t_mcDead);
+        if (g_modelClockOn) {
+            t_mcInThink = 0;
+            g_buKillArmed = 0;
+            t_mcKillL = NULL;
+            bot->mcEndNs = t_mcBaseNs + mns;
+            bot->mcLastModelMs = (double)mns / 1000000.0;
+        }
+        if (botIndex >= 0 && botIndex < MAX_TANKS) {
+            s_mc[botIndex].dead = t_mcDead;
+            s_mc[botIndex].modelNs = mns;
+        }
+    }
+
+    if (g_brainUnitsOn && botIndex >= 0 && botIndex < MAX_TANKS) {
+        BotModelClockRec *r = &s_mc[botIndex];
+        r->cpu = botMcThreadCpu() - mcCpu0;
+        r->wallMs = bot->lastThinkMs;
+        r->hook = t_buHookFires;
+        r->gcKb = (bot->brain.L != NULL) ? lua_gc(bot->brain.L, LUA_GCCOUNT, 0) - mcGc0 : 0;
+        memcpy(r->u, g_brainUnits, sizeof(r->u));
+        r->valid = 1;
+    }
 
     /* Single uninstall point. Leaking the hook into the next tick would
      * fire against a stale deadline and abort spuriously, so this must
@@ -1692,12 +2676,55 @@ static void runBotThinkJob(int botIndex, void *userData) {
      * brain_record in stage 3. */
     if (j->poolJson) { free(j->poolJson); j->poolJson = NULL; }
     if (!j->wasKilled && brainRecordPoolCaptureWanted(sim, bot->playerNum)) {
+        uint64_t _tp0 = SDL_GetPerformanceCounter();
         j->poolJson = botManagerEvalLuaString(sim, bot->playerNum,
-                          "return brain.get_pool_breakdown_json()");
+                          brainRecordPoolExpr());
+        brainRecordAddPoolEvalMs(bot->playerNum,
+            (double)(SDL_GetPerformanceCounter() - _tp0) * 1000.0
+            / (double)SDL_GetPerformanceFrequency());
+    }
+
+    /* With more bots than runners, a queued bot would wait behind this
+     * GC; the tick runs it after all thinks instead (runBotGcJob). */
+    if (!sim->botMgr.deferGc) {
+        botRunnerCollectGarbage(bot);
     }
 
     if (sim->botMgr.preThinkHook) sim->botMgr.preThinkHook(-1);
 }
+
+/* The after-think GC of one bot, run after every think of the frame (bots >
+ * runners). Its window ends at the frame deadline, and is never longer than
+ * a think target from when it starts, as the in-job GC window was never
+ * longer than the bot's target; brainGcAfterThink keeps its own margin and
+ * its forced-collection rules. */
+static void runBotGcJob(int botIndex, void *userData) {
+    ServerSim *sim = (ServerSim *)userData;
+    BotContext *bot = sim->botMgr.jobs[botIndex].bot;
+    if (bot == NULL || bot->brain.L == NULL || !bot->brain.running) return;
+    Uint64 now = SDL_GetPerformanceCounter();
+    Uint64 cap = now + (Uint64)(sim->botMgr.lastTargetMs *
+                                (double)SDL_GetPerformanceFrequency() / 1000.0);
+    Uint64 deadline = sim->botMgr.gcDeadlineCounter;
+    if (cap < deadline) deadline = cap;
+    brainGcAfterThink(bot->brain.L, deadline, (int)bot->playerNum, NULL);
+}
+
+void botRunnerCollectGarbage(BotContext *bot) {
+    /* Lua collection in the time this bot has left before its think
+     * deadline (brain_gc.c), for a brain that asked for it. After the think
+     * and after the pool capture, so it is never in lastThinkMs and never
+     * under the budget hook; it ends BRAIN_GC_MARGIN_MS before the deadline,
+     * so the bot's share of the tick is not made longer. */
+    if (bot->brain.L != NULL && bot->brain.running) {
+        brainGcAfterThink(bot->brain.L, bot->thinkDeadlineCounter,
+                          (int)bot->playerNum, NULL);
+    }
+}
+
+/* The bot-comms debug log's flush and close (defined beside botMsgDebugLog). */
+static void botMsgDebugLogFlush(void);
+static void botMsgDebugLogClose(void);
 
 void botManagerTick(ServerSim *sim, aiType ai) {
     int activeCount = 0;
@@ -1751,18 +2778,60 @@ void botManagerTick(ServerSim *sim, aiType ai) {
      * Saved into sim->botMgr.lastTargetMs so the input-send overrun check
      * below (and any future server info command) reads the same value
      * the brains were given. */
-    sim->botMgr.lastTargetMs = botManagerComputePerBotTargetMs(sim, activeCount);
+    sim->botMgr.lastTargetMs = botLivePerBotTargetMs(sim, activeCount);
+    sim->botMgr.lastReserveMs = botManagerGetSimReserveMs(sim);
+    botMcInit();
+    if (g_modelClockOn) {
+        /* Model time: the brain plans on the profile's host. The real
+         * lastTargetMs (the slow-mo 1000 ms) still drives the watchdog. */
+        s_mcIdleNs   = (uint64_t)serverSimGetTick(sim) * 20000000ull;
+        s_mcTargetMs = botMcTargetMs(activeCount);
+        s_mcKillNs   = botManagerGetModelKillOn()
+                       ? botManagerModelKillLimitNs(s_mcTargetMs) : 0;
+        /* A model target at or below the fixed think cost: an alive think
+         * of a typical length or more (BOT_MC_SPREAD_FIRES_ALIVE hook fires)
+         * is killed part way, at the fire where the share charged so far
+         * (botMcFixedSoFarPs) and its C work reach the target. A shorter
+         * think with little C work can end with no kill. Said once. */
+        {
+            static int s_mcLowWarned = 0;
+            if (s_mcKillNs != 0 && !s_mcLowWarned && s_mcKillNs <= botMcPsToNs(kBctFixedPs)) {
+                s_mcLowWarned = 1;
+                WB_LOG_WARN(WB_LOG_CAT_LUA,
+                            "model clock: the model target %.2f ms is at or below the fixed think cost "
+                            "%.2f ms (%d bots); a think of %u or more hook fires is killed part way, "
+                            "a shorter one with little C work can end with no kill",
+                            s_mcTargetMs, (double)botMcPsToNs(kBctFixedPs) / 1000000.0, activeCount,
+                            BOT_MC_SPREAD_FIRES_ALIVE);
+            }
+        }
+    }
+    /* The host tier reads this tick's wasKilled flags, so it runs before
+     * the loop below clears them. */
+    botHostTierUpdate(sim, activeCount);
     for (int k = 0; k < activeCount; k++) {
         int i = sim->botMgr.jobIndices[k];
+        /* A pinned tier: -brain-tier-player for this player, else -brain-tier.
+         * It holds for the whole game; the brain applies it over every other
+         * rule. Said once per bot per round on stderr, so a bench can show
+         * which tier each player ran at. */
+        int pin = s_playerTierPin[i] != 0 ? s_playerTierPin[i] : s_brainTierOverride;
+        if (pin != 0 && !sim->botMgr.bots[i].tierPinLogged) {
+            sim->botMgr.bots[i].tierPinLogged = true;
+            fprintf(stderr, "bot %d: capacity tier pinned to %d for the whole game (%s)\n",
+                    i, pin, s_playerTierPin[i] != 0 ? "-brain-tier-player" : "-brain-tier");
+        }
         /* wasKilled is a one-tick edge signal: pass the persisted flag
          * from the previous tick, then reset so it does not stick. The
          * worker may set sim->botMgr.bots[i].wasKilled = true again
          * below if the count hook fires this tick. */
         luaBrainSetTickInputs(&sim->botMgr.bots[i].brain,
-                              sim->botMgr.bots[i].lastThinkMs,
-                              sim->botMgr.lastTargetMs,
+                              g_modelClockOn ? sim->botMgr.bots[i].mcLastModelMs
+                                             : sim->botMgr.bots[i].lastThinkMs,
+                              g_modelClockOn ? s_mcTargetMs : sim->botMgr.lastTargetMs,
                               sim->botMgr.bots[i].wasKilled,
-                              s_brainTierOverride);
+                              pin,
+                              sim->botMgr.hostTier.tier);
         sim->botMgr.bots[i].wasKilled = false;
         /* Clean abort flag so the worker starts each tick unflagged.
          * Atomic store pairs with the worker's atomic load on the
@@ -1784,6 +2853,39 @@ void botManagerTick(ServerSim *sim, aiType ai) {
             break;
         }
     }
+    /* The frame's start: the host's (before the sim tick), else ours.
+     * Taken once so a stale value never carries into the next frame. */
+    Uint64 frameStart = sim->botMgr.frameStartCounter != 0
+                        ? (Uint64)sim->botMgr.frameStartCounter : setupStart;
+    sim->botMgr.frameStartCounter = 0;
+
+    /* More bots than runners: the after-think GC leaves the think jobs, so
+     * no queued think waits behind another bot's GC. Not under slow-mo or
+     * the model clock (their targets are not wall time), and not on a
+     * first tick (serial). */
+    int runners = botWorkerPoolGetSize() + 1;
+    if (sim->botMgr.threadsConfig > runners) runners = sim->botMgr.threadsConfig;
+    sim->botMgr.deferGc = !anyFirstTick && !s_slowMoDebug && !g_modelClockOn &&
+                          activeCount > runners;
+
+    /* Longest-first (LPT) dispatch order by each bot's last think, ties by
+     * slot, so a long think starts early instead of last. Only the start
+     * order changes: each job is one bot's own work, and every serial
+     * stage below still walks jobIndices in slot order. */
+    for (int k = 0; k < activeCount; k++) {
+        int i = sim->botMgr.jobIndices[k];
+        double ms = sim->botMgr.bots[i].lastThinkMs;
+        int m = k;
+        while (m > 0) {
+            int o = sim->botMgr.dispatchOrder[m - 1];
+            double oms = sim->botMgr.bots[o].lastThinkMs;
+            if (oms > ms || (oms == ms && o < i)) break;
+            sim->botMgr.dispatchOrder[m] = o;
+            m--;
+        }
+        sim->botMgr.dispatchOrder[m] = i;
+    }
+
     Uint64 brainStart = SDL_GetPerformanceCounter();
     if (anyFirstTick) {
         for (int k = 0; k < activeCount; k++) {
@@ -1793,10 +2895,38 @@ void botManagerTick(ServerSim *sim, aiType ai) {
         /* botWorkerPoolRun has its own serial fallback when the pool
          * has 0 workers, so the panel resize-to-1 case Just Works
          * without an extra check here. */
-        botWorkerPoolRun(sim->botMgr.jobIndices, activeCount,
+        botWorkerPoolRun(sim->botMgr.dispatchOrder, activeCount,
                          runBotThinkJob, sim);
+        if (sim->botMgr.deferGc) {
+            /* Every think is done: GC on the free runners, up to the frame
+             * deadline: 20 ms from the frame start, less the sim reserve
+             * this frame's thinks kept free and the safety margin, so the
+             * GC never takes the reserve. Inside the brain phase, as the
+             * in-job GC was. */
+            double freqD = (double)SDL_GetPerformanceFrequency();
+            double gcMs = kTickMs - sim->botMgr.lastReserveMs - kSafetyMs;
+            if (gcMs < 0.0) gcMs = 0.0;
+            sim->botMgr.gcDeadlineCounter =
+                frameStart + (Uint64)(gcMs * freqD / 1000.0);
+            /* The GC list starts one bot further on each frame, so the bots
+             * at the end of the think order (the shortest thinks) are not
+             * always the last to get a runner before the deadline. */
+            int gcOrder[MAX_TANKS];
+            int rot = (int)(serverSimGetTick(sim) % (unsigned)activeCount);
+            for (int k = 0; k < activeCount; k++) {
+                gcOrder[k] = sim->botMgr.dispatchOrder[(k + rot) % activeCount];
+            }
+            botWorkerPoolRun(gcOrder, activeCount, runBotGcJob, sim);
+        }
     }
     Uint64 brainEnd = SDL_GetPerformanceCounter();
+    if (s_mcLog != NULL) {
+        for (int k = 0; k < activeCount; k++) {
+            int i = sim->botMgr.jobIndices[k];
+            botMcProbe(i, sim->botMgr.bots[i].brain.L);
+        }
+    }
+    botMcWrite(sim, sim->botMgr.jobIndices, activeCount);
 
     /* ---- Stage 3: input dispatch (serial, on producer thread) ----
      * The pool's signal/wait pair on each worker's done semaphore acts
@@ -1806,6 +2936,13 @@ void botManagerTick(ServerSim *sim, aiType ai) {
     for (int k = 0; k < activeCount; k++) {
         int i = sim->botMgr.jobIndices[k];
         BotJobCtx *j = &sim->botMgr.jobs[i];
+
+        /* -brain-lag-ms: land the inputs whose time has come, whatever this
+         * frame's think did (a dead or killed think sends nothing new, but
+         * what it sent earlier is still in flight). */
+        if (sim->botMgr.bots[i].lag != NULL) {
+            botLagReleaseInputs(sim, &sim->botMgr.bots[i]);
+        }
 
         /* Hand the worker-prefetched pool JSON (built in parallel on the
          * bot's own worker, right after its think) to the recorder BEFORE
@@ -1875,8 +3012,10 @@ void botManagerTick(ServerSim *sim, aiType ai) {
             botLogKill(sim, i);
             if ((serverSimGetTick(sim) - sim->botMgr.bots[i].lastOverrunWarnTick) > 50) {
                 WB_LOG_WARN(WB_LOG_CAT_LUA,
-                            "bot %d think aborted (budget %.1fms exceeded; overruns=%u)",
-                            i, sim->botMgr.lastTargetMs, sim->botMgr.bots[i].overrunCount);
+                            "bot %d think aborted (%sbudget %.1fms exceeded; overruns=%u)",
+                            i, sim->botMgr.bots[i].killByModel ? "model " : "",
+                            sim->botMgr.bots[i].killByModel ? s_mcTargetMs : sim->botMgr.lastTargetMs,
+                            sim->botMgr.bots[i].overrunCount);
                 sim->botMgr.bots[i].lastOverrunWarnTick = serverSimGetTick(sim);
             }
             continue;
@@ -1885,8 +3024,14 @@ void botManagerTick(ServerSim *sim, aiType ai) {
             continue;
         }
 
-        sim->botMgr.bots[i].transport.sendInput(sim->botMgr.bots[i].transport.ctx, &j->pkt1);
-        sim->botMgr.bots[i].transport.sendInput(sim->botMgr.bots[i].transport.ctx, &j->pkt2);
+        if (sim->botMgr.bots[i].lag != NULL) {
+            botLagQueueInput(&sim->botMgr.bots[i], &j->pkt1);
+            botLagQueueInput(&sim->botMgr.bots[i], &j->pkt2);
+            botLagReleaseInputs(sim, &sim->botMgr.bots[i]);
+        } else {
+            sim->botMgr.bots[i].transport.sendInput(sim->botMgr.bots[i].transport.ctx, &j->pkt1);
+            sim->botMgr.bots[i].transport.sendInput(sim->botMgr.bots[i].transport.ctx, &j->pkt2);
+        }
 
         /* Drain any commands the worker queued via
          * botManagerQueueingChatSendCallback.  We're on the producer
@@ -1940,14 +3085,27 @@ void botManagerTick(ServerSim *sim, aiType ai) {
      * decision data for a paused bot. */
     brainRecordTick(sim);
 
+    /* Bot-comms debug log (-braindebug only): write out this tick's buffered
+     * lines here, outside every bot's timed think. */
+    botMsgDebugLogFlush();
+
     (void)ai;
 }
 
 void botManagerOnGameStart(ServerSim *sim) {
     BYTE i;
     if (sim == NULL) return;
+    /* Round start: the sim reserve goes back to the fixed 6 ms for the first
+     * frames while the envelope collects this round's frames. */
+    sim->botMgr.nonBrainEnvMs = 0.0;
+    sim->botMgr.reserveFrames = 0;
+    /* Round start: the host tier starts again at 10, and the brains send
+     * their host tier values again. */
+    botManagerHostTierReset(&sim->botMgr.hostTier, serverSimGetTick(sim));
+    sim->botMgr.hostCfgSet = false;
     for (i = 0; i < MAX_TANKS; i++) {
         BotContext *bot = &sim->botMgr.bots[i];
+        bot->tierPinLogged = false;
         /* A parked runner is not this function's to deal with. It is released
          * at the round END (serverSimReturnToLobby, the rotation and the
          * empty reset), not here: this runs only when the pool already holds
@@ -1964,6 +3122,7 @@ void botManagerOnGameStart(ServerSim *sim) {
         bot->overrunCount = 0;
         bot->thinkCount   = 0;
         bot->maxThinkMs   = 0.0;
+        botLagReset(bot);
 
         /* Reload the bot's ClientSim map from the server (map was reset) */
         if (!botLoadMapFromServer(bot, sim)) {
@@ -2077,6 +3236,8 @@ void botManagerDeliverInternalMessage(ServerSim *sim, BYTE fromPlayer,
  * with — botManagerRemoveBot takes it out of the game, and
  * botManagerRemoveBotKeepSeat leaves it in the roster. */
 static void botTearDownRunner(ServerSim *sim, BotContext *bot) {
+    free(bot->lag);
+    bot->lag = NULL;
     luaBrainInstanceDestroy(&bot->brain);
     serverSimUnregisterSubscriber(sim, bot->controlSub);
     bot->controlSub = SUBSCRIBER_HANDLE_INVALID;
@@ -2238,6 +3399,7 @@ void botManagerDestroy(ServerSim *sim) {
             botManagerReleaseParkedRunner(sim, i);
         }
     }
+    botMsgDebugLogClose();
 }
 
 BYTE botManagerGetNumBots(const ServerSim *sim) {
@@ -2414,7 +3576,7 @@ bool botManagerGetBotInfo(const ServerSim *sim, BYTE playerNum, BotInfo *out) {
     out->hasBrain     = bot->brain.running;
     out->lastThinkMs  = bot->lastThinkMs;
     out->maxThinkMs   = bot->maxThinkMs;
-    out->targetMs     = botManagerComputePerBotTargetMs(sim, active);
+    out->targetMs     = botLivePerBotTargetMs(sim, active);
     out->overrunCount = bot->overrunCount;
     out->thinkCount   = bot->thinkCount;
 
@@ -2455,7 +3617,10 @@ void botManagerGetPoolStats(const ServerSim *sim, BotPoolStats *out) {
     out->workerCount      = botWorkerPoolGetSize();
     out->activeBots       = active;
     out->ewmaSerialMs     = sim->botMgr.serialMsEwma;
-    out->currentTargetMs  = botManagerComputePerBotTargetMs(sim, active);
+    out->currentTargetMs  = botLivePerBotTargetMs(sim, active);
+    out->currentReserveMs = botManagerGetSimReserveMs(sim);
+    out->lastTargetMs     = sim->botMgr.lastTargetMs;
+    out->lastReserveMs    = sim->botMgr.lastReserveMs;
     out->lastBrainPhaseMs = sim->botMgr.lastBrainPhaseMs;
     out->ewmaBrainPhaseMs = sim->botMgr.brainPhaseMsEwma;
     out->lastSerialMs     = sim->botMgr.lastSerialMs;
@@ -2475,26 +3640,65 @@ int botManagerGetActiveBotCount(const ServerSim *sim) {
 
 /* Gate + sink for the bot-comms debug log. Enabled by SetDefaultDebugMode
  * (-braindebug). Appends one line per call to botmsg_debug.log in the CWD;
- * a no-op when off, so production pays nothing. Opened per-call (low volume:
- * a few /info messages per second across all bots) to avoid a held handle. */
+ * a no-op when off, so production pays nothing.
+ *
+ * The inbox line comes once per bot per tick (about 70k lines a game), and it
+ * is written from inside each bot's timed think. So the file is opened once
+ * (on the first line, so no empty file when nothing is logged) with a 64 KB
+ * buffer, and botManagerTick flushes it on the main thread after the bot
+ * phase. A mutex keeps whole lines in time order across the worker threads.
+ * botManagerDestroy (and turning the log off) closes it; the next line opens
+ * it again in append mode. */
 static bool g_botMsgDebugLog = false;
+static SDL_Mutex *g_botMsgLogMutex = NULL;
+static FILE *g_botMsgLogFile = NULL;
+static char g_botMsgLogBuf[64 * 1024];
 
 void botMsgDebugLog(const char *fmt, ...) {
-    if (!g_botMsgDebugLog) return;
-    FILE *f = fopen("botmsg_debug.log", "a");
-    if (f == NULL) return;
-    va_list ap;
-    va_start(ap, fmt);
-    vfprintf(f, fmt, ap);
-    va_end(ap);
-    fputc('\n', f);
-    fclose(f);
+    if (!g_botMsgDebugLog || g_botMsgLogMutex == NULL) return;
+    SDL_LockMutex(g_botMsgLogMutex);
+    if (g_botMsgLogFile == NULL) {
+        g_botMsgLogFile = fopen("botmsg_debug.log", "a");
+        if (g_botMsgLogFile != NULL) {
+            setvbuf(g_botMsgLogFile, g_botMsgLogBuf, _IOFBF, sizeof(g_botMsgLogBuf));
+        }
+    }
+    if (g_botMsgLogFile != NULL) {
+        va_list ap;
+        va_start(ap, fmt);
+        vfprintf(g_botMsgLogFile, fmt, ap);
+        va_end(ap);
+        fputc('\n', g_botMsgLogFile);
+    }
+    SDL_UnlockMutex(g_botMsgLogMutex);
+}
+
+/* Main thread, after the bot phase of each tick: write out the buffered lines
+ * so the file stays current while the game runs. */
+static void botMsgDebugLogFlush(void) {
+    if (g_botMsgLogMutex == NULL) return;
+    SDL_LockMutex(g_botMsgLogMutex);
+    if (g_botMsgLogFile != NULL) fflush(g_botMsgLogFile);
+    SDL_UnlockMutex(g_botMsgLogMutex);
+}
+
+static void botMsgDebugLogClose(void) {
+    if (g_botMsgLogMutex == NULL) return;
+    SDL_LockMutex(g_botMsgLogMutex);
+    if (g_botMsgLogFile != NULL) {
+        fclose(g_botMsgLogFile);
+        g_botMsgLogFile = NULL;
+    }
+    SDL_UnlockMutex(g_botMsgLogMutex);
 }
 
 void botManagerSetDefaultDebugMode(ServerSim *sim, bool enabled) {
     if (sim == NULL) return;
     sim->botMgr.defaultDebugMode = enabled;
     sim->botMgr.brainDebugMode   = enabled;
+    /* Made here, on the main thread, before any bot thinks with the log on. */
+    if (enabled && g_botMsgLogMutex == NULL) g_botMsgLogMutex = SDL_CreateMutex();
+    if (!enabled) botMsgDebugLogClose();
     g_botMsgDebugLog             = enabled;
 }
 
@@ -2736,12 +3940,12 @@ char *botManagerEvalLuaString(ServerSim *sim, BYTE playerNum, const char *src) {
     }
     char *result = NULL;
     if (lua_isstring(L, -1)) {
-        const char *s = lua_tostring(L, -1);
-        if (s) {
-            size_t n = strlen(s);
-            result = (char *)malloc(n + 1);
-            if (result) memcpy(result, s, n + 1);
-        }
+        size_t len = 0;
+        const char *s = lua_tolstring(L, -1, &len);
+        /* A raw pool block holds NUL bytes; this escapes them so the C
+         * string keeps the whole block (see pool_render_host.h). Any other
+         * string is copied as before. */
+        if (s) result = poolRenderDupBrainString(s, len);
     }
     lua_pop(L, 1);
     return result;

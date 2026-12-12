@@ -40,6 +40,15 @@
 #include <unistd.h>
 #define brc_getpid() getpid()
 #endif
+#if defined(_WIN32)
+/* brainThreadCpuUs's thread CPU read, declared here (as in bot_manager.c)
+ * to keep windows.h out of this file. */
+__declspec(dllimport) int __stdcall QueryThreadCycleTime(void *thread, unsigned long long *cycles);
+__declspec(dllimport) void * __stdcall GetCurrentThread(void);
+#endif
+#if defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))
+#include <intrin.h>
+#endif
 
 #include <lua.h>
 #include <lualib.h>
@@ -57,6 +66,7 @@
  * used to label the partial print2 flush on the kill path below. Same
  * static lib (bolo_static), so no new link dependency. */
 #include "bot_manager.h"
+#include "brain_units.h"  /* brainClockUs: the model clock (-brain-model-clock) */
 #include "tank.h"  /* tankModPct. The movement rates themselves arrive on
                     * the pathfinder each think, so the stop predictor and
                     * the engine cannot drift apart */
@@ -78,12 +88,17 @@ static int l_bt_yield(lua_State *L) {
 }
 
 static int l_clock_us(lua_State *L) {
-  Uint64 now  = SDL_GetPerformanceCounter();
-  Uint64 freq = SDL_GetPerformanceFrequency();
-  /* Return microseconds as a Lua number (double has 53 bits of mantissa,
-   * good for ~285 years of microseconds before precision loss). */
-  double us = (double)now / (double)freq * 1000000.0;
-  lua_pushnumber(L, us);
+  /* Microseconds as a Lua number (double has 53 bits of mantissa, good
+   * for ~285 years of microseconds before precision loss). The real
+   * high-resolution clock, or with -brain-model-clock the model clock. */
+  lua_pushnumber(L, brainClockUs());
+  return 1;
+}
+
+/* os.clock under -brain-model-clock: model seconds, so the model clock is
+ * the only clock the brain sees. */
+static int l_model_os_clock(lua_State *L) {
+  lua_pushnumber(L, brainClockUs() / 1000000.0);
   return 1;
 }
 
@@ -153,7 +168,22 @@ void brainCoreSetInitTable(lua_State *L, const ScnTable *init) {
   lua_createtable(L, 0, n);
   for (i = 0; i < n; i++) {
     if (init->kv[i].key[0] == '\0') continue;
-    lua_pushstring(L, init->kv[i].value);
+    /* A key the table holds more than once (the -bot-init text keeps each
+     * cfg=NAME=VALUE token as its own pair) becomes one field that reads
+     * back as the original tokens: "A=1;cfg=B=2". A brain that flattens
+     * BRAIN_INIT to "key=value" text and splits it on ';' then sees
+     * cfg=A=1;cfg=B=2, every token, in the order written. */
+    lua_getfield(L, -1, init->kv[i].key);
+    if (lua_isstring(L, -1)) {
+      lua_pushliteral(L, ";");
+      lua_pushstring(L, init->kv[i].key);
+      lua_pushliteral(L, "=");
+      lua_pushstring(L, init->kv[i].value);
+      lua_concat(L, 5);
+    } else {
+      lua_pop(L, 1);
+      lua_pushstring(L, init->kv[i].value);
+    }
     lua_setfield(L, -2, init->kv[i].key);
   }
   brainCoreSetGlobalRaw(L, "BRAIN_INIT");
@@ -397,6 +427,14 @@ void brainCoreRegisterConstants(lua_State *L) {
 
   /* High-resolution timer for profiling */
   lua_pushcfunction(L, l_clock_us);       lua_setglobal(L, "clock_us");
+  if (g_modelClockOn) {
+    lua_getglobal(L, "os");
+    if (lua_istable(L, -1)) {
+      lua_pushcfunction(L, l_model_os_clock);
+      lua_setfield(L, -2, "clock");
+    }
+    lua_pop(L, 1);
+  }
 
   /* bt_yield() — calls the host event-pump callback if set.
    * BrainTest registers SDL_PumpEvents so Brain.open() stays responsive.
@@ -620,7 +658,41 @@ typedef struct {
   I(man_speed_deep_sea) \
   I(man_speed_refuel_base) \
   I(building_life) \
-  I(lgm_blast_shape)
+  I(lgm_blast_shape) \
+  I(shell_start_add) \
+  I(tank_hit_radius) \
+  F(pill_fire_length) \
+  I(tank_slide_step) \
+  I(tank_bump_decay_shift) \
+  I(tank_slide_mac) \
+  I(tank_slide_armour_bonus) \
+  I(tank_nudge_iterations) \
+  I(tank_nudge_threshold) \
+  I(tank_nudge_amount) \
+  I(tank_collision_mac) \
+  F(tank_wall_glide) \
+  I(pill_aim_iterations) \
+  I(pill_massage_range) \
+  F(pill_massage_cosine) \
+  I(pill_aim_mac) \
+  I(lgm_return_tolerance) \
+  I(lgm_boat_return_offset) \
+  I(man_dead_pill_terrain_speed) \
+  I(lgm_arrive_tolerance) \
+  I(lgm_cost_repair_building) \
+  I(base_min_armour) \
+  I(base_min_shells) \
+  I(base_min_mines) \
+  I(base_armour_give) \
+  I(base_shells_give) \
+  I(base_mines_give) \
+  I(base_refuel_armour_ticks) \
+  F(base_refuel_shells_ticks) \
+  F(base_refuel_mines_ticks) \
+  I(mine_damage_range) \
+  I(gunsight_min) \
+  I(pill_base_defend_range) \
+  I(tank_collision_distance)
 
 /* rules_last is compared with memcmp, which is only safe while BrainRules
  * has no padding bytes. The sum of the listed field sizes must equal the
@@ -823,6 +895,10 @@ void brainCorePushInfo(lua_State *L, const BrainInfo *info) {
        *   owner — the firing player's number, NEUTRAL (0xFF) for a pillbox;
        *   life  — remaining flight in ENGINE ticks (shells.h `length`); at
        *           SHELL_SPEED 32 WU/tick that is 32 x life WU of flight left.
+       * TODO (Andrew, Nov 24): a human cannot see who fired a shell. Consider
+       * hiding `owner` from the regular "allow bots" AI level (aiYes) and
+       * giving it only to the levels that are told to give bots an
+       * advantage. Kept for now.
        * Written for every object (0 on non-shells) because the element tables
        * are reused across ticks — a stale `life` on a slot that now holds a
        * tank would be a lie. */
@@ -917,6 +993,32 @@ void brainCorePushInfo(lua_State *L, const BrainInfo *info) {
     lua_pushboolean(L, info->gameinfo.assist_AI);         lua_setfield(L, -2, "assist_ai");
     lua_pushinteger(L, info->gameinfo.start_delay);       lua_setfield(L, -2, "start_delay");
     lua_pushinteger(L, info->gameinfo.time_limit);        lua_setfield(L, -2, "time_limit");
+    /* The lobby's positional sound option, as a human player's client has
+     * it: off, a human hears only near or far of each sound (no side). */
+    lua_pushboolean(L, info->positional_sound);           lua_setfield(L, -2, "positional_sound");
+    /* The map's live start squares: gameinfo.starts = { x1, y1, x2, y2,
+     * ... } (map squares, as the bases'). A persistent table, overwritten
+     * in place; slots past the count are cleared. */
+    {
+      int i;
+      int n = info->num_starts;
+      if (n > BRAIN_MAX_STARTS) n = BRAIN_MAX_STARTS;
+      lua_getfield(L, -1, "starts");
+      if (!lua_istable(L, -1)) {
+        lua_pop(L, 1);
+        lua_createtable(L, 2 * BRAIN_MAX_STARTS, 0);
+        lua_pushvalue(L, -1);
+        lua_setfield(L, -3, "starts");
+      }
+      for (i = 0; i < n; i++) {
+        lua_pushinteger(L, info->start_x[i]); lua_rawseti(L, -2, 2 * i + 1);
+        lua_pushinteger(L, info->start_y[i]); lua_rawseti(L, -2, 2 * i + 2);
+      }
+      for (i = 2 * n + 1; i <= 2 * BRAIN_MAX_STARTS; i++) {
+        lua_pushnil(L); lua_rawseti(L, -2, i);
+      }
+      lua_pop(L, 1);
+    }
     lua_pop(L, 1);
   }
 
@@ -935,6 +1037,12 @@ void brainCorePushInfo(lua_State *L, const BrainInfo *info) {
    * state for a clean respawn; it should early-return without acting. */
   lua_pushboolean(L, info->dead);
   lua_setfield(L, -2, "dead");
+  /* The round trip under the test option -brain-lag-ms. Pushed only when
+   * set, so a game without it builds the very same info table. */
+  if (info->ping_ms != 0) {
+    lua_pushinteger(L, info->ping_ms);
+    lua_setfield(L, -2, "ping_ms");
+  }
 
   /* The rules this sim runs on (info.rules) and this tank's own modifiers
    * (info.mods, percent, 100 = classic) — persistent tables, overwritten in
@@ -1281,6 +1389,15 @@ static void (*s_log_flush_hook)(void) = NULL;
 
 void brainCoreSetLogFlushHook(void (*fn)(void)) { s_log_flush_hook = fn; }
 
+/* Set the same way; see brainCoreSetLogCloseHook. */
+static void (*s_log_close_hook)(void) = NULL;
+
+void brainCoreSetLogCloseHook(void (*fn)(void)) { s_log_close_hook = fn; }
+
+void brainCoreCloseLogFiles(void) {
+  if (s_log_close_hook) s_log_close_hook();
+}
+
 /* The end of the stderr crash line: what happened to the crash file. A host
  * not in brain debug mode writes no file at all, so the line must not name
  * one. A debug host whose fopen failed names the path it could not write.
@@ -1489,6 +1606,62 @@ static void brc_finish_kill(lua_State *L, int top) {
   lua_settop(L, top);
 }
 
+/* brainClockUs at the return of this thread's last brain.think() Lua call. */
+static BU_TLS double t_brcRetUs;
+double brainCoreLastReturnUs(void) { return t_brcRetUs; }
+
+/* Think-start gap measure (log only): the real clock and this thread's CPU
+ * time just before the last brain.think() lua_pcall on this thread. */
+static BU_TLS double t_brcCallRealUs;
+static BU_TLS double t_brcCallCpuUs;
+double brainCoreLastCallRealUs(void) { return t_brcCallRealUs; }
+double brainCoreLastCallCpuUs(void) { return t_brcCallCpuUs; }
+
+double brainRealUs(void) {
+  return (double)SDL_GetPerformanceCounter() / (double)SDL_GetPerformanceFrequency() * 1000000.0;
+}
+
+#if defined(_WIN32) && defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))
+/* QueryThreadCycleTime counts TSC ticks. The TSC rate comes from the TSC
+ * and the performance counter since the first call (no wait): unknown (-1)
+ * for the first 200 ms of the process. */
+static SDL_AtomicInt s_tscAnchorSet;
+static volatile uint64_t s_tscAnchor, s_qpcAnchor;
+static volatile double s_tscPerUs;
+#endif
+
+double brainThreadCpuUs(void) {
+#if defined(_WIN32) && defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))
+  unsigned long long c = 0;
+  double r = s_tscPerUs;
+  if (r <= 0.0) {
+    Uint64 q = SDL_GetPerformanceCounter();
+    uint64_t tsc = __rdtsc();
+    if (SDL_CompareAndSwapAtomicInt(&s_tscAnchorSet, 0, 1)) {
+      s_qpcAnchor = q;
+      s_tscAnchor = tsc;
+      SDL_SetAtomicInt(&s_tscAnchorSet, 2);
+      return -1.0;
+    }
+    if (SDL_GetAtomicInt(&s_tscAnchorSet) != 2) return -1.0;
+    {
+      double us = (double)(q - s_qpcAnchor) / (double)SDL_GetPerformanceFrequency() * 1000000.0;
+      if (us < 200000.0) return -1.0;
+      r = (double)(tsc - s_tscAnchor) / us;
+      if (us >= 2000000.0) s_tscPerUs = r;  /* fixed from 2 s on */
+    }
+  }
+  QueryThreadCycleTime(GetCurrentThread(), &c);
+  return (double)c / r;
+#elif defined(_WIN32)
+  return -1.0;
+#else
+  struct timespec ts;
+  if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts) != 0) return -1.0;
+  return (double)ts.tv_sec * 1000000.0 + (double)ts.tv_nsec / 1000.0;
+#endif
+}
+
 static bool brc_call_think(lua_State *L, BrainInfo *info, bool *out_killed) {
   int top = lua_gettop(L);
 
@@ -1532,7 +1705,11 @@ static bool brc_call_think(lua_State *L, BrainInfo *info, bool *out_killed) {
 
   brainCorePushInfo(L, info);                 /* [brain, msgh, think, info] */
 
-  if (lua_pcall(L, 1, 1, msgh_idx) != LUA_OK) {
+  t_brcCallRealUs = brainRealUs();
+  t_brcCallCpuUs = brainThreadCpuUs();
+  int callRc = lua_pcall(L, 1, 1, msgh_idx);
+  t_brcRetUs = brainClockUs();
+  if (callRc != LUA_OK) {
     const char *errMsg = lua_tostring(L, -1);
     /* Budget-hook sentinel: Lua prepends "<chunkname>:<line>: " to
      * luaL_error messages, so the suffix is the stable match point.
@@ -1898,6 +2075,63 @@ static int l_cpf_influence_at(lua_State *L) {
   return 1;
 }
 
+/* pill_portfolio.lua's front tests in C (PP_FRONT_C), on the same grid
+ * as cpf_influence_at. A square's numbers are truncated to integers as
+ * luaL_checkinteger does in cpf_influence_at. */
+static int cpfOnFrontLine(BrainPathfinder *pf, double tx, double ty) {
+  if (tx < 1 || tx > 254 || ty < 1 || ty > 254) return 0;
+  int x = (int)tx, y = (int)ty;
+  int v = brainPathfinderInfluenceAt(pf, x, y);
+  if (v == 0) return 0;
+  int n = brainPathfinderInfluenceAt(pf, x, (int)(ty - 1));
+  int s = brainPathfinderInfluenceAt(pf, x, (int)(ty + 1));
+  int w = brainPathfinderInfluenceAt(pf, (int)(tx - 1), y);
+  int e = brainPathfinderInfluenceAt(pf, (int)(tx + 1), y);
+  if (v > 0) return n < 0 || s < 0 || w < 0 || e < 0;
+  return n > 0 || s > 0 || w > 0 || e > 0;
+}
+
+/* cpf_on_front_line(tx, ty) -> bool: PP.on_front_line */
+static int l_cpf_on_front_line(lua_State *L) {
+  CPF_GET(L);
+  lua_pushboolean(L, cpfOnFrontLine(pf, luaL_checknumber(L, 1), luaL_checknumber(L, 2)));
+  return 1;
+}
+
+/* cpf_near_front(mx, my, r) -> bool: PP.near_front, the same loops
+ * (dy, then dx, from -r to r by 1) */
+static int l_cpf_near_front(lua_State *L) {
+  CPF_GET(L);
+  double mx = luaL_checknumber(L, 1), my = luaL_checknumber(L, 2);
+  double r = luaL_checknumber(L, 3);
+  double r2 = r * r;
+  for (double dy = -r; dy <= r; dy += 1) {
+    for (double dx = -r; dx <= r; dx += 1) {
+      if (dx * dx + dy * dy <= r2 && cpfOnFrontLine(pf, mx + dx, my + dy)) {
+        lua_pushboolean(L, 1);
+        return 1;
+      }
+    }
+  }
+  lua_pushboolean(L, 0);
+  return 1;
+}
+
+/* cpf_neg_neighbours(mx, my) -> n: how many of the 8 squares around
+ * (mx, my) have influence < 0 (PP after_front) */
+static int l_cpf_neg_neighbours(lua_State *L) {
+  CPF_GET(L);
+  double mx = luaL_checknumber(L, 1), my = luaL_checknumber(L, 2);
+  int neg = 0;
+  for (int dy = -1; dy <= 1; dy++)
+    for (int dx = -1; dx <= 1; dx++)
+      if (!(dx == 0 && dy == 0)
+          && brainPathfinderInfluenceAt(pf, (int)(mx + dx), (int)(my + dy)) < 0)
+        neg++;
+  lua_pushinteger(L, neg);
+  return 1;
+}
+
 static int l_cpf_clear_neutral_zones(lua_State *L) {
   CPF_GET(L);
   brainPathfinderClearNeutralZones(pf);
@@ -2001,6 +2235,11 @@ static int l_cpf_cost_to(lua_State *L) {
   int armour = (int)luaL_checkinteger(L, 9);
   int budget = (int)luaL_optinteger(L, 10, 4000);
   int allow_boat = (int)luaL_optinteger(L, 11, 1);
+  /* Optional 12/13 (GoalHunter trip race): max_cost (nil = no cap) and
+   * enemy_view (truthy = price tiles as an enemy tank sees them). Both
+   * absent = the CostToEx search exactly. */
+  float max_cost = lua_isnoneornil(L, 12) ? -1.0f : (float)luaL_checknumber(L, 12);
+  int enemy_view = lua_toboolean(L, 13);
 
   /* Capture Lua traceback so the astar log shows who called this.
    * Only when logging is actually enabled — building a traceback string
@@ -2024,11 +2263,105 @@ static int l_cpf_cost_to(lua_State *L) {
     lua_pop(L, 1);  /* debug table */
   }
 
-  float cost = brainPathfinderCostToEx(pf, sx, sy, dx, dy, in_boat,
-                                        shells, trees, mines, armour,
-                                        budget, allow_boat);
+  float cost = (max_cost < 0.0f && !enemy_view)
+    ? brainPathfinderCostToEx(pf, sx, sy, dx, dy, in_boat,
+                              shells, trees, mines, armour,
+                              budget, allow_boat)
+    : brainPathfinderCostToView(pf, sx, sy, dx, dy, in_boat,
+                                shells, trees, mines, armour,
+                                budget, allow_boat, max_cost, enemy_view);
   lua_pushnumber(L, (double)cost);
   return 1;
+}
+
+/* cpf_last_search_best() -> x, y, g | nil
+ * The last capped cpf_cost_to's closed node nearest its destination (by
+ * the search heuristic; ties: the lower cost). nil after an uncapped
+ * search. Trace to it with cpf_trace_last_search(x, y). */
+static int l_cpf_last_search_best(lua_State *L) {
+  CPF_GET(L);
+  int x, y;
+  float g;
+  if (!brainPathfinderLastSearchBest(pf, &x, &y, &g)) {
+    lua_pushnil(L);
+    return 1;
+  }
+  lua_pushinteger(L, x);
+  lua_pushinteger(L, y);
+  lua_pushnumber(L, (double)g);
+  return 3;
+}
+
+/* cpf_load_enemy_danger(x0, y0, size, vals[, add]) -- vals nil = clear only
+ * Loads the enemy-view danger window (row-major size x size from
+ * (x0, y0)) used by cpf_cost_to(..., enemy_view = true) and
+ * cpf_reach_flood; every square outside the window(s) has 0 enemy-view
+ * danger. size is capped at 64. add truthy (BUILDER_TRIP_RACE_REACH): put
+ * this window on top of the loaded ones (a union) instead of clearing
+ * them first. */
+static int l_cpf_load_enemy_danger(lua_State *L) {
+  CPF_GET(L);
+  int x0 = (int)luaL_checkinteger(L, 1);
+  int y0 = (int)luaL_checkinteger(L, 2);
+  int size = (int)luaL_checkinteger(L, 3);
+  float vals[64 * 64];
+  if (size > 64) size = 64;
+  if (size <= 0 || !lua_istable(L, 4)) {
+    brainPathfinderLoadEnemyDangerWindow(pf, 0, 0, 0, NULL);
+    return 0;
+  }
+  for (int i = 0; i < size * size; i++) {
+    lua_rawgeti(L, 4, i + 1);
+    vals[i] = (float)lua_tonumber(L, -1);
+    lua_pop(L, 1);
+  }
+  if (lua_toboolean(L, 5))
+    brainPathfinderAddEnemyDangerWindow(pf, x0, y0, size, vals);
+  else
+    brainPathfinderLoadEnemyDangerWindow(pf, x0, y0, size, vals);
+  return 0;
+}
+
+/* cpf_reach_flood(sx, sy, t_cap, speed[, block[, time_order]]) -> { [y * 256 + x] = tick }, n
+ * GoalHunter BUILDER_TRIP_RACE_REACH: every square an enemy tank on
+ * square (sx, sy) can drive to by tick t_cap, with its arrival tick
+ * (brainPathfinderReachFlood; enemy-view cost from the loaded windows,
+ * the armour drain never closes a square). speed: table by terrain type
+ * 0..15, wu per tick (C.MAP_SPEED). block: optional array of squares
+ * (y * 256 + x) no tank drives onto (live pills); at most 1024 are read.
+ * time_order: true or nonzero = order the flood by drive time
+ * (C.TRIP_RACE_REACH_TIME_ORDER); missing or false = by cost. */
+static int l_cpf_reach_flood(lua_State *L) {
+  CPF_GET(L);
+  int sx = (int)luaL_checkinteger(L, 1);
+  int sy = (int)luaL_checkinteger(L, 2);
+  float t_cap = (float)luaL_checknumber(L, 3);
+  float speed[16];
+  int32_t block[1024];
+  int n, i, nb = 0;
+  luaL_checktype(L, 4, LUA_TTABLE);
+  if (lua_istable(L, 5)) {
+    int len = (int)lua_objlen(L, 5);
+    for (i = 1; i <= len && nb < 1024; i++) {
+      lua_rawgeti(L, 5, i);
+      if (lua_isnumber(L, -1)) block[nb++] = (int32_t)lua_tointeger(L, -1);
+      lua_pop(L, 1);
+    }
+  }
+  for (i = 0; i < 16; i++) {
+    lua_rawgeti(L, 4, i);
+    speed[i] = lua_isnumber(L, -1) ? (float)lua_tonumber(L, -1) : 0.0f;
+    lua_pop(L, 1);
+  }
+  int time_order = lua_isnumber(L, 6) ? (lua_tointeger(L, 6) != 0) : lua_toboolean(L, 6);
+  n = brainPathfinderReachFlood(pf, sx, sy, speed, t_cap, block, nb, time_order);
+  lua_createtable(L, 0, n);
+  for (i = 0; i < n; i++) {
+    lua_pushnumber(L, (double)pf->reach_t[i]);
+    lua_rawseti(L, -2, pf->reach_sq[i]);
+  }
+  lua_pushinteger(L, n);
+  return 2;
 }
 
 static int l_cpf_cost_to_reset(lua_State *L) {
@@ -2081,9 +2414,11 @@ static int l_cpf_dijkstra_from(lua_State *L) {
 }
 
 /* cpf_dijkstra_start(slate, tick, sx, sy, in_boat, shells, trees, mines, armour,
- *                    max_cost, exact, danger_scale, kind[, allow_boat])
+ *                    max_cost, exact, danger_scale, kind[, allow_boat[, heading]])
  * allow_boat defaults to 1 (boat transitions enabled). Pass 0 to restrict
- * the search to land nodes only (no T_BOAT pickup, no water expansion). */
+ * the search to land nodes only (no T_BOAT pickup, no water expansion).
+ * heading: the tank's Bolo direction 0..255 at the root. Used only while
+ * the "start_heading" config key is on; nil or absent = no heading. */
 static int l_cpf_dijkstra_start(lua_State *L) {
   CPF_GET(L);
   int slate = (int)luaL_checkinteger(L, 1);
@@ -2110,6 +2445,10 @@ static int l_cpf_dijkstra_start(lua_State *L) {
   brainPathfinderDijkstraStart(pf, slate, tick, sx, sy, in_boat,
                                 shells, trees, mines, armour,
                                 max_cost, exact, danger_scale, kind, allow_boat);
+  if (!lua_isnoneornil(L, 15)) {
+    brainPathfinderDijkstraSetSourceHeading(pf, slate,
+                                            (int)luaL_checkinteger(L, 15));
+  }
   return 0;
 }
 
@@ -2269,6 +2608,67 @@ static int l_cpf_sea_veto(lua_State *L) {
   return 7;
 }
 
+/* cpf_dijkstra_answer() → slate, started_tick, version, fresh, mode or nil
+ *
+ * Which slate gave the last cpf_dijkstra_next_step answer (route keep,
+ * GoalHunter PF_REROUTE_KEEP_MARGIN). nil when that call gave no step.
+ * fresh: true when the most recently started slate of the kind answered.
+ * mode: 1 chain step, 2 veer, 3 chain-rank pick off the chain, 4 lowest-g
+ * neighbour off the chain. */
+static int l_cpf_dijkstra_answer(lua_State *L) {
+  CPF_GET(L);
+  if (!pf->ns_valid) {
+    lua_pushnil(L);
+    return 1;
+  }
+  lua_pushinteger(L, pf->ns_slate);
+  lua_pushinteger(L, (lua_Integer)pf->ns_started);
+  lua_pushinteger(L, (lua_Integer)pf->ns_version);
+  lua_pushboolean(L, pf->ns_fresh);
+  lua_pushinteger(L, pf->ns_mode);
+  return 5;
+}
+
+/* cpf_dijkstra_route_save() → length of the saved route (0 = none)
+ * Saves the chain of the last cpf_dijkstra_next_step answer. */
+static int l_cpf_dijkstra_route_save(lua_State *L) {
+  CPF_GET(L);
+  lua_pushinteger(L, brainPathfinderDijkstraRouteSave(pf));
+  return 1;
+}
+
+/* cpf_dijkstra_route_reprice(x, y) → cost of the saved route from (x,y) to
+ * its destination with the current grids (about 1e30 when (x,y) is not on
+ * it). */
+static int l_cpf_dijkstra_route_reprice(lua_State *L) {
+  CPF_GET(L);
+  int x = (int)luaL_checkinteger(L, 1);
+  int y = (int)luaL_checkinteger(L, 2);
+  lua_pushnumber(L, (double)brainPathfinderDijkstraRouteReprice(pf, x, y));
+  return 1;
+}
+
+/* cpf_dijkstra_keep_check(tx, ty, ox, oy, dx, dy) → rc, g_new, g_keep
+ * rc 0: g_new and g_keep are set. rc 1..5: a reason not to keep the old
+ * step (see brainPathfinderDijkstraKeepCheck); g_new and g_keep are 0. */
+static int l_cpf_dijkstra_keep_check(lua_State *L) {
+  CPF_GET(L);
+  int tx = (int)luaL_checkinteger(L, 1);
+  int ty = (int)luaL_checkinteger(L, 2);
+  int ox = (int)luaL_checkinteger(L, 3);
+  int oy = (int)luaL_checkinteger(L, 4);
+  int dx = (int)luaL_checkinteger(L, 5);
+  int dy = (int)luaL_checkinteger(L, 6);
+  float g_new = 0.0f, g_keep = 0.0f;
+  int rc = brainPathfinderDijkstraKeepCheck(pf, tx, ty, ox, oy, dx, dy,
+                                            &g_new, &g_keep);
+  if (rc != 0) { g_new = 0.0f; g_keep = 0.0f; }
+  lua_pushinteger(L, rc);
+  lua_pushnumber(L, (double)g_new);
+  lua_pushnumber(L, (double)g_keep);
+  return 3;
+}
+
 /* cpf_dijkstra_trace_path(kind, dx, dy) → flat array {x1,y1,x2,y2,...} or nil */
 static int l_cpf_dijkstra_trace_path(lua_State *L) {
   CPF_GET(L);
@@ -2290,20 +2690,28 @@ static int l_cpf_dijkstra_trace_path(lua_State *L) {
   return 1;
 }
 
-/* cpf_dijkstra_trace_path_by_kind(kind, dx, dy) → flat array {x1,y1,...} or nil.
+/* cpf_dijkstra_trace_path_by_kind(kind, dx, dy [, max_steps]) → flat array
+ * {x1,y1,...} or nil.
  * Multi-slate: walks slates of given kind in recency order, picks the
  * first where (dx,dy) is reachable, traces from THAT slate. Use when
  * the cost was found via lookup_by_kind's older-slate fallback — the
  * single-slate trace_path picks "best" which may be a newer slate that
- * hasn't reached (dx,dy) yet, returning nil. */
+ * hasn't reached (dx,dy) yet, returning nil.
+ * max_steps (optional, default 64, at most 2048): the path is cut to its
+ * first max_steps tiles from the source. The focused spike route risk
+ * (focus_vote.lua) asks for the whole path to the stand place. */
+#define CPF_TRACE_MAX_STEPS 2048
 static int l_cpf_dijkstra_trace_path_by_kind(lua_State *L) {
   CPF_GET(L);
   int kind = (int)luaL_checkinteger(L, 1);
   int dx   = (int)luaL_checkinteger(L, 2);
   int dy   = (int)luaL_checkinteger(L, 3);
-  int path_x[64], path_y[64];
+  int max_steps = (int)luaL_optinteger(L, 4, 64);
+  if (max_steps < 1) max_steps = 1;
+  if (max_steps > CPF_TRACE_MAX_STEPS) max_steps = CPF_TRACE_MAX_STEPS;
+  int path_x[CPF_TRACE_MAX_STEPS], path_y[CPF_TRACE_MAX_STEPS];
   int n = brainPathfinderDijkstraTracePathByKind(pf, kind, dx, dy,
-                                                  path_x, path_y, 64);
+                                                  path_x, path_y, max_steps);
   if (n <= 0) { lua_pushnil(L); return 1; }
   lua_createtable(L, n * 2, 0);
   for (int i = 0; i < n; i++) {
@@ -2405,6 +2813,8 @@ static int l_cpf_simulate_shot(lua_State *L) {
   WORLD ty = (WORLD)luaL_checkinteger(L, 4);
   int shooter   = (int)luaL_optinteger(L, 5, BRAIN_SHOT_SHOOTER_TANK);
   int sight_len = (int)luaL_optinteger(L, 6, 0);
+  /* 7: SHOT_SIM_ENGINE_EXACT, when given (cpathfinder.lua passes it). */
+  if (!lua_isnoneornil(L, 7)) brainPathfinderSetShotSimExact(pf, lua_toboolean(L, 7));
 
   BrainShotTile tiles[64];
   int n = brainPathfinderSimulateShot(pf, ox, oy, tx, ty, shooter, sight_len,
@@ -2435,6 +2845,8 @@ static int l_cpf_simulate_shot_angle(lua_State *L) {
   float angle  = (float)luaL_checknumber(L, 3);
   int shooter  = (int)luaL_optinteger(L, 4, BRAIN_SHOT_SHOOTER_TANK);
   int sight_len= (int)luaL_optinteger(L, 5, 0);
+  /* 6: SHOT_SIM_ENGINE_EXACT, when given (cpathfinder.lua passes it). */
+  if (!lua_isnoneornil(L, 6)) brainPathfinderSetShotSimExact(pf, lua_toboolean(L, 6));
 
   BrainShotTile tiles[64];
   int n = brainPathfinderSimulateShotAngle(pf, ox, oy, angle, shooter, sight_len,
@@ -2552,6 +2964,8 @@ static int l_cpf_simulate_shot_with_tanks(lua_State *L) {
   int sight_len  = (int)luaL_optinteger(L, 6, 0);
   luaL_checktype(L, 7, LUA_TTABLE);
   uint8_t owner  = (uint8_t)luaL_checkinteger(L, 8);
+  /* 9: SHOT_SIM_ENGINE_EXACT, when given (cpathfinder.lua passes it). */
+  if (!lua_isnoneornil(L, 9)) brainPathfinderSetShotSimExact(pf, lua_toboolean(L, 9));
 
   /* Read tanks table */
   BrainShotTankPos tanks[MAX_TANKS];
@@ -2678,6 +3092,54 @@ static int l_cpf_lgm_walk_path(lua_State *L) {
   return 1;
 }
 
+/* cpf_lgm_walk_path_wu(sx, sy, dmx, dmy, blessX, blessY, maxTicks,
+ *                      stuckTicks, out) -> n
+ *
+ * cpf_lgm_walk_path with the start in WORLD units (sx, sy) instead of a map
+ * square. The engine starts the builder on the tank's own position moved
+ * towards his target (lgm.c lgmApplyStartOffset), which can be most of a
+ * square away from the centre the map form starts on. Same walk, same flat
+ * pair list in `out`. */
+static int l_cpf_lgm_walk_path_wu(lua_State *L) {
+  CPF_GET(L);
+  WORLD sx = (WORLD)luaL_checkinteger(L, 1);
+  WORLD sy = (WORLD)luaL_checkinteger(L, 2);
+  BYTE dmx = (BYTE)luaL_checkinteger(L, 3);
+  BYTE dmy = (BYTE)luaL_checkinteger(L, 4);
+  BYTE blessX = (BYTE)luaL_checkinteger(L, 5);
+  BYTE blessY = (BYTE)luaL_checkinteger(L, 6);
+  int maxTicks = (int)luaL_checkinteger(L, 7);
+  int stuckTicks = (int)luaL_checkinteger(L, 8);
+  WORLD px[BRAIN_LGM_WALK_PATH_MAX];
+  WORLD py[BRAIN_LGM_WALK_PATH_MAX];
+  int n, i;
+  luaL_checktype(L, 9, LUA_TTABLE);
+  if (maxTicks < 0) maxTicks = 0;
+  if (maxTicks > BRAIN_LGM_WALK_PATH_MAX) maxTicks = BRAIN_LGM_WALK_PATH_MAX;
+  n = brainPathfinderLgmWalkPath(pf, sx, sy, dmx, dmy, blessX, blessY,
+                                  maxTicks, stuckTicks, px, py, maxTicks);
+  for (i = 0; i < n; i++) {
+    lua_pushinteger(L, px[i]); lua_rawseti(L, 9, i * 2 + 1);
+    lua_pushinteger(L, py[i]); lua_rawseti(L, 9, i * 2 + 2);
+  }
+  lua_pushinteger(L, n);
+  return 1;
+}
+
+/* cpf_lgm_man_speed(mx, my) -> speed
+ *
+ * The builder's walk speed on square (mx, my) as the LGM walk sim sees it
+ * (terrain speed, 0 on a square stamped LGM-impassable). 0 = he cannot walk
+ * there. Lets the brain ask the same "can he step there" question the
+ * engine's start offset asks. */
+static int l_cpf_lgm_man_speed(lua_State *L) {
+  CPF_GET(L);
+  BYTE mx = (BYTE)luaL_checkinteger(L, 1);
+  BYTE my = (BYTE)luaL_checkinteger(L, 2);
+  lua_pushinteger(L, brainPathfinderLgmManSpeed(pf, mx, my));
+  return 1;
+}
+
 /* cpf_set_man_speed(type, speed) -- the man's walk speed on terrain `type`
  * (0..15), or on his blessed tile when `type` is -1, for the LGM walk sim
  * (cpf_lgm_travel_ticks*, cpf_lgm_walk_path). The pathfinder starts on the
@@ -2687,6 +3149,15 @@ static int l_cpf_set_man_speed(lua_State *L) {
   int type  = (int)luaL_checkinteger(L, 1);
   int speed = (int)luaL_checkinteger(L, 2);
   brainPathfinderSetManSpeed(pf, type, speed);
+  return 0;
+}
+
+/* cpf_set_lgm_arrive(tolerance) -- the man's arrival box half-size in world
+ * units (the lgm_arrive_tolerance rule) for the LGM walk sim. The pathfinder
+ * starts on the classic LGM_MAX_GOAL 16. */
+static int l_cpf_set_lgm_arrive(lua_State *L) {
+  CPF_GET(L);
+  brainPathfinderSetLgmArrive(pf, (int)luaL_checkinteger(L, 1));
   return 0;
 }
 
@@ -2903,6 +3374,9 @@ void brainCoreRegisterPathfinder(lua_State *L, BrainPathfinder **pfPtr) {
     { "cpf_clear_influence",   l_cpf_clear_influence },
     { "cpf_stamp_influence",   l_cpf_stamp_influence },
     { "cpf_influence_at",      l_cpf_influence_at },
+    { "cpf_on_front_line",     l_cpf_on_front_line },
+    { "cpf_near_front",        l_cpf_near_front },
+    { "cpf_neg_neighbours",    l_cpf_neg_neighbours },
     { "cpf_clear_neutral_zones",    l_cpf_clear_neutral_zones },
     { "cpf_stamp_neutral_zone",     l_cpf_stamp_neutral_zone },
     { "cpf_rebuild_influence_tail", l_cpf_rebuild_influence_tail },
@@ -2911,6 +3385,9 @@ void brainCoreRegisterPathfinder(lua_State *L, BrainPathfinder **pfPtr) {
     { "cpf_influence_tail_stats",   l_cpf_influence_tail_stats },
     { "cpf_path_to",           l_cpf_path_to },
     { "cpf_cost_to",           l_cpf_cost_to },
+    { "cpf_last_search_best",  l_cpf_last_search_best },
+    { "cpf_load_enemy_danger", l_cpf_load_enemy_danger },
+    { "cpf_reach_flood",       l_cpf_reach_flood },
     { "cpf_cost_to_reset",     l_cpf_cost_to_reset },
     { "cpf_cost_to_incremental", l_cpf_cost_to_incremental },
     { "cpf_dijkstra_from",     l_cpf_dijkstra_from },
@@ -2920,6 +3397,10 @@ void brainCoreRegisterPathfinder(lua_State *L, BrainPathfinder **pfPtr) {
     { "cpf_dijkstra_lookup_by_kind", l_cpf_dijkstra_lookup_by_kind },
     { "cpf_dijkstra_lookup_subtract_by_kind", l_cpf_dijkstra_lookup_subtract_by_kind },
     { "cpf_dijkstra_next_step",     l_cpf_dijkstra_next_step },
+    { "cpf_dijkstra_answer",        l_cpf_dijkstra_answer },
+    { "cpf_dijkstra_route_save",    l_cpf_dijkstra_route_save },
+    { "cpf_dijkstra_route_reprice", l_cpf_dijkstra_route_reprice },
+    { "cpf_dijkstra_keep_check",    l_cpf_dijkstra_keep_check },
     { "cpf_sea_veto",               l_cpf_sea_veto },
     { "cpf_dijkstra_trace_path",    l_cpf_dijkstra_trace_path },
     { "cpf_dijkstra_trace_path_by_kind", l_cpf_dijkstra_trace_path_by_kind },
@@ -2937,8 +3418,11 @@ void brainCoreRegisterPathfinder(lua_State *L, BrainPathfinder **pfPtr) {
     { "cpf_lgm_travel_ticks",      l_cpf_lgm_travel_ticks },
     { "cpf_lgm_travel_ticks_map",  l_cpf_lgm_travel_ticks_map },
     { "cpf_lgm_walk_path",         l_cpf_lgm_walk_path },
+    { "cpf_lgm_walk_path_wu",      l_cpf_lgm_walk_path_wu },
+    { "cpf_lgm_man_speed",         l_cpf_lgm_man_speed },
     { "cpf_set_lgm_blocked",       l_cpf_set_lgm_blocked },
     { "cpf_set_man_speed",         l_cpf_set_man_speed },
+    { "cpf_set_lgm_arrive",        l_cpf_set_lgm_arrive },
     { "cpf_estimate_tank_travel_ticks", l_cpf_estimate_tank_travel_ticks },
     { "cpf_dijkstra_shells_at",    l_cpf_dijkstra_shells_at },
     { "cpf_astar_shells_at",       l_cpf_astar_shells_at },
@@ -2974,6 +3458,15 @@ BrainPathfinder *brainCoreGetPathfinder(lua_State *L) {
   return (ppf != NULL) ? *ppf : NULL;
 }
 
+BrainPathfinder *brainCoreLgmWalkPathfinder(lua_State *L, int idx) {
+  BrainPathfinder **ppf;
+  if (lua_tocfunction(L, idx) != l_cpf_lgm_travel_ticks_map) return NULL;
+  if (lua_getupvalue(L, idx, 1) == NULL) return NULL;
+  ppf = (BrainPathfinder **)lua_touserdata(L, -1);
+  lua_pop(L, 1);
+  return (ppf != NULL) ? *ppf : NULL;
+}
+
 /* ------------------------------------------------------------------ */
 /* C World Simulator Lua wrappers (wsim_* globals)                     */
 /* ------------------------------------------------------------------ */
@@ -2999,10 +3492,25 @@ static int l_wsim_set_terrain_speed(lua_State *L) {
 
 /* wsim_set_rules{ shell_damage=, pill_range=, pill_attack_ticks=,
  *   pill_attack_min_ticks=, pill_cooldown_ticks=, pill_hit_damage=,
- *   shoot_interval=, forest_range= } -- push live rule numbers into the
- * forward model. A missing field (or 0) keeps the current value. */
+ *   shoot_interval=, forest_range=, shell_speed=, tank_slide_step=,
+ *   tank_bump_decay_shift=, tank_nudge_iterations=, tank_hit_radius=,
+ *   lgm_arrive_tolerance= } --
+ * push live rule numbers into the forward model. A missing field (or 0)
+ * keeps the current value; tank_slide_step and tank_bump_decay_shift take
+ * 0 as a value and only a missing field keeps them. */
 static int brc_opt_field_int(lua_State *L, int idx, const char *key) {
   int v = 0;
+  lua_getfield(L, idx, key);
+  if (lua_isnumber(L, -1)) v = (int)lua_tointeger(L, -1);
+  lua_pop(L, 1);
+  return v;
+}
+
+/* The same with `missing` for an absent field, for a rule where 0 is a
+ * value. */
+static int brc_opt_field_int_or(lua_State *L, int idx, const char *key,
+                                int missing) {
+  int v = missing;
   lua_getfield(L, idx, key);
   if (lua_isnumber(L, -1)) v = (int)lua_tointeger(L, -1);
   lua_pop(L, 1);
@@ -3021,6 +3529,38 @@ static int l_wsim_set_rules(lua_State *L) {
                         brc_opt_field_int(L, 1, "pill_hit_damage"),
                         brc_opt_field_int(L, 1, "shoot_interval"),
                         brc_opt_field_int(L, 1, "forest_range"));
+  brainWorldSimSetShellSpeed(ws, brc_opt_field_int(L, 1, "shell_speed"));
+  brainWorldSimSetPushRules(ws,
+                            brc_opt_field_int_or(L, 1, "tank_slide_step", -1),
+                            brc_opt_field_int_or(L, 1, "tank_bump_decay_shift", -1),
+                            brc_opt_field_int(L, 1, "tank_nudge_iterations"),
+                            brc_opt_field_int(L, 1, "tank_hit_radius"));
+  brainWorldSimSetLgmArrive(ws, brc_opt_field_int(L, 1, "lgm_arrive_tolerance"));
+  return 0;
+}
+
+/* wsim_set_fixes{ drive_while_sliding=bool, hit_full_dist=squares,
+ *   hit_far_frac=0..1 } -- the knob fixes of the forward model (see
+ * BrainWorldSim). A missing field is the old value (false / 0). */
+static int l_wsim_set_fixes(lua_State *L) {
+  int drive;
+  float full = 0.0f, far_frac = 0.0f;
+  WSIM_GET(L);
+  luaL_checktype(L, 1, LUA_TTABLE);
+  lua_getfield(L, 1, "drive_while_sliding");
+  drive = lua_toboolean(L, -1);
+  lua_pop(L, 1);
+  lua_getfield(L, 1, "hit_full_dist");
+  if (lua_isnumber(L, -1)) full = (float)lua_tonumber(L, -1);
+  lua_pop(L, 1);
+  lua_getfield(L, 1, "hit_far_frac");
+  if (lua_isnumber(L, -1)) far_frac = (float)lua_tonumber(L, -1);
+  lua_pop(L, 1);
+  brainWorldSimSetFixes(ws, drive, full, far_frac);
+  /* pill_cooldown_step (WSIM_PILL_COOLDOWN_STEP): missing = old model. */
+  lua_getfield(L, 1, "pill_cooldown_step");
+  brainWorldSimSetCooldownStep(ws, lua_toboolean(L, -1));
+  lua_pop(L, 1);
   return 0;
 }
 
@@ -3099,6 +3639,327 @@ static int l_wsim_set_dwell(lua_State *L) {
   return 0;
 }
 
+/* wsim_set_exit_start(n) -- path waypoints 1..n are the incoming path
+ * (the arrival is waypoint n), the rest are the exit leg (see
+ * BrainWorldSim::exit_start). 0 (the default, restored by wsim_clear) =
+ * no exit leg. Call it after wsim_set_path. */
+static int l_wsim_set_exit_start(lua_State *L) {
+  WSIM_GET(L);
+  brainWorldSimSetExitStart(ws, (int)luaL_optinteger(L, 1, 0));
+  return 0;
+}
+
+/* wsim_set_real_speed(on [, accel_rate, decel_rate, min_move]) -- our tank
+ * starts at its BrainInfo speed and speeds up or slows down at the engine's
+ * rates (see BrainWorldSim::real_speed). Off (the default, restored by
+ * wsim_clear) = the old model. A missing or non-positive rate takes the
+ * classic rule. Call it after the snapshot (its wsim_clear turns it off). */
+static int l_wsim_set_real_speed(lua_State *L) {
+  WSIM_GET(L);
+  brainWorldSimSetRealSpeed(ws, lua_toboolean(L, 1),
+                            (float)luaL_optnumber(L, 2, 0.0),
+                            (float)luaL_optnumber(L, 3, 0.0),
+                            (int)luaL_optinteger(L, 4, 0));
+  return 0;
+}
+
+/* Test-only today: no brain Lua calls the four hold-keys / engine-push
+ * bindings below (see brainWorldSimSetHoldKeys). */
+
+/* wsim_set_hold_keys(on [, turn, accel, brake_rate]) -- our tank holds
+ * fixed keys for the whole run instead of driving its path (see
+ * BrainWorldSim::hold_keys). turn: -1 left, 0 none, 1 right; accel: 1
+ * accelerate, 0 none, -1 brake. A missing or non-positive rate takes the
+ * classic rule. Call it after wsim_set_real_speed and wsim_set_real_turn
+ * (it uses their rates). */
+static int l_wsim_set_hold_keys(lua_State *L) {
+  WSIM_GET(L);
+  brainWorldSimSetHoldKeys(ws, lua_toboolean(L, 1),
+                           (int)luaL_optinteger(L, 2, 0),
+                           (int)luaL_optinteger(L, 3, 0),
+                           (float)luaL_optnumber(L, 4, 0.0));
+  return 0;
+}
+
+/* wsim_set_engine_push(on [, hit_radius, nudge_iter]) -- the engine's
+ * push and building nudge on our tank (see BrainWorldSim::engine_push). */
+static int l_wsim_set_engine_push(lua_State *L) {
+  WSIM_GET(L);
+  brainWorldSimSetEnginePush(ws, lua_toboolean(L, 1),
+                             (int)luaL_optinteger(L, 2, 0),
+                             (int)luaL_optinteger(L, 3, 0));
+  return 0;
+}
+
+/* wsim_add_push(tick, angle) -- a shell hit on our tank on run tick `tick`
+ * from shell angle `angle` (bradians), for hold keys. */
+static int l_wsim_add_push(lua_State *L) {
+  WSIM_GET(L);
+  brainWorldSimAddPush(ws, (int)luaL_checkinteger(L, 1),
+                       (float)luaL_checknumber(L, 2));
+  return 0;
+}
+
+/* wsim_add_hold_solid(mx, my) -- a square the hold-keys building nudge
+ * treats as solid (a live pill, a base our tank cannot drive on). */
+static int l_wsim_add_hold_solid(lua_State *L) {
+  WSIM_GET(L);
+  brainWorldSimAddHoldSolid(ws, (int)luaL_checkinteger(L, 1),
+                            (int)luaL_checkinteger(L, 2));
+  return 0;
+}
+
+/* wsim_set_real_turn(on [, pct [, rates]]): pct = the tank's turn
+ * modifier (100 = none); rates = a table of 16 turn rates by terrain type
+ * (index 0..15), nil = the classic rates. */
+static int l_wsim_set_real_turn(lua_State *L) {
+  float rates[16];
+  int i, have = 0;
+  WSIM_GET(L);
+  if (lua_istable(L, 3)) {
+    for (i = 0; i < 16; i++) {
+      lua_rawgeti(L, 3, i);
+      rates[i] = (float)luaL_optnumber(L, -1, 0.0);
+      lua_pop(L, 1);
+    }
+    have = 1;
+  }
+  brainWorldSimSetRealTurn(ws, lua_toboolean(L, 1), have ? rates : NULL,
+                           (int)luaL_optinteger(L, 2, 100));
+  return 0;
+}
+
+/* wsim_set_turn_cap(base, start, floor): the turn speed cap (WU/tick,
+ * bradians, WU/tick); base 0 = off. A clear turns it off. */
+static int l_wsim_set_turn_cap(lua_State *L) {
+  WSIM_GET(L);
+  brainWorldSimSetTurnCap(ws, (float)luaL_optnumber(L, 1, 0.0),
+                          (float)luaL_optnumber(L, 2, 10.0),
+                          (float)luaL_optnumber(L, 3, 0.0));
+  return 0;
+}
+
+/* wsim_dodge(rules, mods, st) -- C.BUILDER_OUT_DODGE: the one-pass run of
+ * each candidate (brainWorldSimDodgePick). rules: info.rules (every
+ * BrainRules field; a missing one is an error). mods: info.mods. st:
+ *   player, tank_x, tank_y, tank_dir, tank_speed, tank_armour, tank_onboat,
+ *   horizon, path = { mx, my, ... }, cap_base, cap_start, cap_floor,
+ *   man_x, man_y, phase (0 go, 1 dwell, 2 back), dest_mx, dest_my,
+ *   dwell_left, go = { x, y, ... }, bless_x, bless_y, stuck_bless,
+ *   plan_fallback,
+ *   jitter_down, rewind_max,
+ *   shells = { x, y, angle, life, owner, pill, onboat, base_class, id, ... },
+ *   pills  = { mx, my, alive, fires, reload, wait, id, ... },
+ *   bases  = { mx, my, stop0, stop1, stop2, stop3, tank_ok, man_ok, ... },
+ *   tanks  = { x, y, player, ... },
+ *   cands  = { plan, turn, accel, ... } (the plan first),
+ *   out    = { {}, {}, ... } (one table per candidate, filled in).
+ * Returns pick (1-based; nil = none), rule (0 plan, 1 clean, 2 latest,
+ * 3 keep),
+ * runs, kept, dropped. */
+static int brc_dodge_num(lua_State *L, int idx, const char *key, double dflt) {
+  double v = dflt;
+  lua_getfield(L, idx, key);
+  if (lua_isnumber(L, -1)) v = lua_tonumber(L, -1);
+  lua_pop(L, 1);
+  return (int) v;
+}
+
+static double brc_dodge_numf(lua_State *L, int idx, const char *key) {
+  double v = 0.0;
+  lua_getfield(L, idx, key);
+  if (lua_isnumber(L, -1)) v = lua_tonumber(L, -1);
+  lua_pop(L, 1);
+  return v;
+}
+
+/* The array st[key] (a table of numbers): its length, and it left on the
+ * stack top (pop it after). 0 and a nil on top when missing. */
+static int brc_dodge_arr(lua_State *L, int idx, const char *key) {
+  lua_getfield(L, idx, key);
+  if (!lua_istable(L, -1)) return 0;
+  return (int) lua_objlen(L, -1);
+}
+
+static double brc_dodge_at(lua_State *L, int i) {
+  double v;
+  lua_rawgeti(L, -1, i);
+  v = lua_isnumber(L, -1) ? lua_tonumber(L, -1) : 0.0;
+  lua_pop(L, 1);
+  return v;
+}
+
+static int brc_dodge_rule_missing(lua_State *L, const char *f) {
+  return luaL_error(L, "wsim_dodge: rules.%s is missing", f);
+}
+
+static int l_wsim_dodge(lua_State *L) {
+  BrainRules rules;
+  WSimDodgeIn *in;
+  WSimDodgeCand cands[WSIM_DODGE_MAX_CANDS];
+  WSimDodgeOut outs[WSIM_DODGE_MAX_CANDS];
+  int n, i, nc = 0, n_run = 0, rule = 0, kept = 0, dropped = 0, pick;
+  WSIM_GET(L);
+  luaL_checktype(L, 1, LUA_TTABLE);
+  luaL_checktype(L, 2, LUA_TTABLE);
+  luaL_checktype(L, 3, LUA_TTABLE);
+
+  memset(&rules, 0, sizeof(rules));
+#define BRC_DODGE_I(f) \
+  lua_getfield(L, 1, #f); \
+  if (!lua_isnumber(L, -1)) return brc_dodge_rule_missing(L, #f); \
+  rules.f = (int32_t) lua_tointeger(L, -1); lua_pop(L, 1);
+#define BRC_DODGE_F(f) \
+  lua_getfield(L, 1, #f); \
+  if (!lua_isnumber(L, -1)) return brc_dodge_rule_missing(L, #f); \
+  rules.f = (float) lua_tonumber(L, -1); lua_pop(L, 1);
+  BRC_RULES_FIELDS(BRC_DODGE_I, BRC_DODGE_F)
+#undef BRC_DODGE_I
+#undef BRC_DODGE_F
+
+  in = (WSimDodgeIn *) calloc(1, sizeof(*in));
+  if (!in) return 0;
+  in->rules = &rules;
+  in->mod_speed = brc_dodge_num(L, 2, "speed", 0);
+  in->mod_accel = brc_dodge_num(L, 2, "accel", 0);
+  in->mod_turn  = brc_dodge_num(L, 2, "turn", 0);
+  in->mod_taken = brc_dodge_num(L, 2, "taken", 0);
+  in->player      = brc_dodge_num(L, 3, "player", 0);
+  in->tank_x      = brc_dodge_num(L, 3, "tank_x", 0);
+  in->tank_y      = brc_dodge_num(L, 3, "tank_y", 0);
+  in->tank_dir    = brc_dodge_num(L, 3, "tank_dir", 0);
+  in->tank_speed  = brc_dodge_num(L, 3, "tank_speed", 0);
+  in->tank_armour = brc_dodge_num(L, 3, "tank_armour", 0);
+  in->tank_onboat = brc_dodge_num(L, 3, "tank_onboat", 0);
+  in->horizon     = brc_dodge_num(L, 3, "horizon", 0);
+  in->turn_cap_base  = (float) brc_dodge_numf(L, 3, "cap_base");
+  in->turn_cap_start = (float) brc_dodge_numf(L, 3, "cap_start");
+  in->turn_cap_floor = (float) brc_dodge_numf(L, 3, "cap_floor");
+  in->man_x       = brc_dodge_num(L, 3, "man_x", 0);
+  in->man_y       = brc_dodge_num(L, 3, "man_y", 0);
+  in->phase       = brc_dodge_num(L, 3, "phase", WSIM_DODGE_BACK);
+  in->dest_mx     = (uint8_t) brc_dodge_num(L, 3, "dest_mx", 0);
+  in->dest_my     = (uint8_t) brc_dodge_num(L, 3, "dest_my", 0);
+  in->dwell_left  = brc_dodge_num(L, 3, "dwell_left", 0);
+  in->bless_x     = (uint8_t) brc_dodge_num(L, 3, "bless_x", 0);
+  in->bless_y     = (uint8_t) brc_dodge_num(L, 3, "bless_y", 0);
+  in->stuck_bless = brc_dodge_num(L, 3, "stuck_bless", 0) != 0;
+  in->plan_fallback = brc_dodge_num(L, 3, "plan_fallback", 0) != 0;
+  in->jitter_down = brc_dodge_num(L, 3, "jitter_down", 0);
+  in->rewind_max  = brc_dodge_num(L, 3, "rewind_max", 1);
+
+  n = brc_dodge_arr(L, 3, "path") / 2;
+  for (i = 0; i < n && i < WSIM_MAX_PATH; i++) {
+    in->path[i].mx = (uint8_t) brc_dodge_at(L, 2 * i + 1);
+    in->path[i].my = (uint8_t) brc_dodge_at(L, 2 * i + 2);
+    in->n_path = i + 1;
+  }
+  lua_pop(L, 1);
+  n = brc_dodge_arr(L, 3, "go") / 2;
+  for (i = 0; i < n && i < WSIM_DODGE_MAX_WALK; i++) {
+    in->go_x[i] = (int32_t) brc_dodge_at(L, 2 * i + 1);
+    in->go_y[i] = (int32_t) brc_dodge_at(L, 2 * i + 2);
+    in->go_n = i + 1;
+  }
+  lua_pop(L, 1);
+  n = brc_dodge_arr(L, 3, "shells") / 9;
+  for (i = 0; i < n && i < WSIM_DODGE_MAX_SHELLS; i++) {
+    WSimDodgeShell *s = &in->shells[i];
+    int b = 9 * i;
+    s->x = (int32_t) brc_dodge_at(L, b + 1);
+    s->y = (int32_t) brc_dodge_at(L, b + 2);
+    s->angle = (float) brc_dodge_at(L, b + 3);
+    s->life = (int16_t) brc_dodge_at(L, b + 4);
+    s->owner = (uint8_t) brc_dodge_at(L, b + 5);
+    s->pill = (uint8_t) brc_dodge_at(L, b + 6);
+    s->onboat = (uint8_t) brc_dodge_at(L, b + 7);
+    s->base_class = (uint8_t) brc_dodge_at(L, b + 8);
+    s->id = (int32_t) brc_dodge_at(L, b + 9);
+    in->n_shells = i + 1;
+  }
+  lua_pop(L, 1);
+  n = brc_dodge_arr(L, 3, "pills") / 7;
+  for (i = 0; i < n && i < WSIM_DODGE_MAX_PILLS; i++) {
+    WSimDodgePill *p = &in->pills[i];
+    int b = 7 * i;
+    p->mx = (uint8_t) brc_dodge_at(L, b + 1);
+    p->my = (uint8_t) brc_dodge_at(L, b + 2);
+    p->alive = (uint8_t) brc_dodge_at(L, b + 3);
+    p->fires = (uint8_t) brc_dodge_at(L, b + 4);
+    p->reload = (int16_t) brc_dodge_at(L, b + 5);
+    p->wait = (int16_t) brc_dodge_at(L, b + 6);
+    p->id = (int32_t) brc_dodge_at(L, b + 7);
+    in->n_pills = i + 1;
+  }
+  lua_pop(L, 1);
+  n = brc_dodge_arr(L, 3, "bases") / 8;
+  for (i = 0; i < n && i < WSIM_DODGE_MAX_BASES; i++) {
+    WSimDodgeBase *b = &in->bases[i];
+    int k = 8 * i;
+    b->mx = (uint8_t) brc_dodge_at(L, k + 1);
+    b->my = (uint8_t) brc_dodge_at(L, k + 2);
+    b->stops[0] = (uint8_t) brc_dodge_at(L, k + 3);
+    b->stops[1] = (uint8_t) brc_dodge_at(L, k + 4);
+    b->stops[2] = (uint8_t) brc_dodge_at(L, k + 5);
+    b->stops[3] = (uint8_t) brc_dodge_at(L, k + 6);
+    b->tank_ok = (uint8_t) brc_dodge_at(L, k + 7);
+    b->man_ok = (uint8_t) brc_dodge_at(L, k + 8);
+    in->n_bases = i + 1;
+  }
+  lua_pop(L, 1);
+  n = brc_dodge_arr(L, 3, "tanks") / 3;
+  for (i = 0; i < n && i < WSIM_DODGE_MAX_TANKS; i++) {
+    in->tanks[i].x = (int32_t) brc_dodge_at(L, 3 * i + 1);
+    in->tanks[i].y = (int32_t) brc_dodge_at(L, 3 * i + 2);
+    in->tanks[i].player = (uint8_t) brc_dodge_at(L, 3 * i + 3);
+    in->n_tanks = i + 1;
+  }
+  lua_pop(L, 1);
+  n = brc_dodge_arr(L, 3, "cands") / 3;
+  for (i = 0; i < n && i < WSIM_DODGE_MAX_CANDS; i++) {
+    cands[i].plan = (int) brc_dodge_at(L, 3 * i + 1);
+    cands[i].turn = (int) brc_dodge_at(L, 3 * i + 2);
+    cands[i].accel = (int) brc_dodge_at(L, 3 * i + 3);
+    nc = i + 1;
+  }
+  lua_pop(L, 1);
+
+  memset(outs, 0, sizeof(outs));
+  pick = brainWorldSimDodgePick(ws, in, cands, nc, outs, &n_run, &rule, &kept, &dropped);
+  free(in);
+
+  lua_getfield(L, 3, "out");
+  if (lua_istable(L, -1)) {
+    for (i = 0; i < n_run; i++) {
+      const WSimDodgeOut *o = &outs[i];
+      lua_rawgeti(L, -1, i + 1);
+      if (!lua_istable(L, -1)) {
+        lua_pop(L, 1);
+        lua_createtable(L, 0, 13);
+        lua_pushvalue(L, -1);
+        lua_rawseti(L, -3, i + 1);
+      }
+#define BRC_DODGE_OUT(f) lua_pushinteger(L, o->f); lua_setfield(L, -2, #f);
+      lua_pushboolean(L, o->dead); lua_setfield(L, -2, "dead");
+      BRC_DODGE_OUT(tick) BRC_DODGE_OUT(how) BRC_DODGE_OUT(src)
+      BRC_DODGE_OUT(src_id) BRC_DODGE_OUT(fire_tick) BRC_DODGE_OUT(rewind)
+      BRC_DODGE_OUT(blast_x) BRC_DODGE_OUT(blast_y) BRC_DODGE_OUT(man_x)
+      BRC_DODGE_OUT(man_y) BRC_DODGE_OUT(damage) BRC_DODGE_OUT(hits)
+      BRC_DODGE_OUT(ticks)
+#undef BRC_DODGE_OUT
+      lua_pop(L, 1);
+    }
+  }
+  lua_pop(L, 1);
+
+  if (pick >= 0) lua_pushinteger(L, pick + 1); else lua_pushnil(L);
+  lua_pushinteger(L, rule);
+  lua_pushinteger(L, n_run);
+  lua_pushinteger(L, kept);
+  lua_pushinteger(L, dropped);
+  return 5;
+}
+
 static int l_wsim_run(lua_State *L) {
   WSimResult r;
   int i;
@@ -3120,6 +3981,12 @@ static int l_wsim_run(lua_State *L) {
    * tell drive damage from dwell damage. 0 when no dwell was requested. */
   lua_pushinteger(L, r.damage_during_dwell);
   lua_setfield(L, -2, "dwell_damage");
+
+  /* Exit leg: its damage (a subset of `damage`) and its ticks. */
+  lua_pushinteger(L, r.exit_damage);
+  lua_setfield(L, -2, "exit_damage");
+  lua_pushinteger(L, r.exit_ticks);
+  lua_setfield(L, -2, "exit_ticks");
 
   lua_pushinteger(L, r.ticks_simulated);
   lua_setfield(L, -2, "ticks");
@@ -3187,18 +4054,72 @@ static int l_wsim_run(lua_State *L) {
   return 1;
 }
 
+/* Push our tank's track from the last wsim_run, at most `cap` ticks: see
+ * wsim_our_track below. */
+static int wsim_push_track(lua_State *L, BrainWorldSim *ws, int cap) {
+  int32_t wx[WSIM_TRACK_LONG_MAX], wy[WSIM_TRACK_LONG_MAX];
+  int n, i, max_ticks;
+  max_ticks = (int)luaL_optinteger(L, 1, cap);
+  if (max_ticks > cap) max_ticks = cap;
+  n = brainWorldSimOurTrack(ws, max_ticks, wx, wy);
+  if (lua_istable(L, 2)) {
+    lua_pushvalue(L, 2);
+  } else {
+    lua_createtable(L, n * 2, 0);
+  }
+  for (i = 0; i < n; i++) {
+    lua_pushinteger(L, wx[i]);
+    lua_rawseti(L, -2, 2 * i + 1);
+    lua_pushinteger(L, wy[i]);
+    lua_rawseti(L, -2, 2 * i + 2);
+  }
+  lua_pushinteger(L, n);
+  lua_insert(L, -2);
+  return 2;
+}
+
+/* wsim_our_track(max_ticks [, out]) -> n, out -- our tank's track from the
+ * last wsim_run: out[2t-1], out[2t] = its world x, y at the end of sim tick
+ * t, for t = 1 .. n (n <= max_ticks, n <= WSIM_TRACK_MAX). `out` is reused
+ * when given (no table per call); a new one is made when it is not. Entries
+ * past 2n are left as they were. C.LGM_SHELL_HULL_TRACK. */
+static int l_wsim_our_track(lua_State *L) {
+  WSIM_GET(L);
+  return wsim_push_track(L, ws, WSIM_TRACK_MAX);
+}
+
+/* wsim_our_track_long(max_ticks [, out]) -> n, out -- as wsim_our_track,
+ * up to WSIM_TRACK_LONG_MAX ticks: the whole builder trip, for the pill
+ * shot prediction (C.BUILDER_HOLD_UNDER_PILL_FIRE) only. */
+static int l_wsim_our_track_long(lua_State *L) {
+  WSIM_GET(L);
+  return wsim_push_track(L, ws, WSIM_TRACK_LONG_MAX);
+}
+
 void brainCoreRegisterWorldSim(lua_State *L, BrainWorldSim **wsPtr) {
   static const struct { const char *name; lua_CFunction func; } funcs[] = {
     { "wsim_clear",             l_wsim_clear },
     { "wsim_set_terrain_speed", l_wsim_set_terrain_speed },
     { "wsim_set_rules",         l_wsim_set_rules },
+    { "wsim_set_fixes",         l_wsim_set_fixes },
     { "wsim_add_pill",          l_wsim_add_pill },
     { "wsim_add_tank",          l_wsim_add_tank },
     { "wsim_set_path",          l_wsim_set_path },
     { "wsim_set_attack_target", l_wsim_set_attack_target },
     { "wsim_set_lgm",           l_wsim_set_lgm },
     { "wsim_set_dwell",         l_wsim_set_dwell },
+    { "wsim_set_exit_start",    l_wsim_set_exit_start },
+    { "wsim_set_real_speed",    l_wsim_set_real_speed },
+    { "wsim_set_real_turn",     l_wsim_set_real_turn },
+    { "wsim_set_turn_cap",      l_wsim_set_turn_cap },
+    { "wsim_set_hold_keys",     l_wsim_set_hold_keys },
+    { "wsim_set_engine_push",   l_wsim_set_engine_push },
+    { "wsim_add_push",          l_wsim_add_push },
+    { "wsim_add_hold_solid",    l_wsim_add_hold_solid },
+    { "wsim_dodge",             l_wsim_dodge },
     { "wsim_run",               l_wsim_run },
+    { "wsim_our_track",         l_wsim_our_track },
+    { "wsim_our_track_long",    l_wsim_our_track_long },
     { NULL, NULL }
   };
   int i;

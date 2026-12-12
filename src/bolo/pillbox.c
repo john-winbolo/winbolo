@@ -1272,8 +1272,8 @@ static int32_t pillsMacCeil256(int32_t value) {
 *  speed      - The tank's speed
 *  obstructed - Whether the tank's last move was blocked
 *********************************************************/
-static TURNTYPE pillsTargetTankMac(WORLD px, WORLD py, WORLD tx, WORLD ty,
-                                  TURNTYPE heading, BYTE speed, bool obstructed) {
+TURNTYPE pillsTargetTankMac(WORLD px, WORLD py, WORLD tx, WORLD ty,
+                           TURNTYPE heading, BYTE speed, bool obstructed) {
   const int distance = pillsMacRange(px, py, tx, ty);
   /* A heading exactly halfway between two of the sixteen directions counts
    * as the lower one, the way the tank drives. */
@@ -1322,16 +1322,16 @@ static TURNTYPE pillsTargetTankMac(WORLD px, WORLD py, WORLD tx, WORLD ty,
 *  boatExitSpeed - Speed at which that tank leaves a boat
 *  obstructed - Whether the target's last move was blocked
 *********************************************************/
-TURNTYPE pillsTargetTank(GameSim *sim, map *mp, pillboxes *pb, bases *bs, WORLD xValue, WORLD yValue, WORLD tankX, WORLD tankY, TURNTYPE angle, BYTE speed, bool onBoat, BYTE boatExitSpeed, bool obstructed) {
+TURNTYPE pillsAimCore(const PillAimRules *r, WORLD xValue, WORLD yValue, WORLD tankX, WORLD tankY, TURNTYPE angle, BYTE speed, bool obstructed, PillAimMovesFn moves, void *ctx) {
   TURNTYPE returnValue; /* Value to return */
 
-  if (sim->rules.pill_aim_mac != 0) {
+  if (r->aim_mac != 0) {
     return pillsTargetTankMac(xValue, yValue, tankX, tankY, angle, speed, obstructed);
   }
   if (speed == 0) {
     returnValue = utilCalcAngle(xValue, yValue, tankX, tankY);
-  } else if (sim->rules.pill_massage_range <= 0) {
-    returnValue = pillsTargetTankMove(sim, mp, pb, bs, xValue, yValue, tankX, tankY, angle, speed, onBoat, boatExitSpeed);
+  } else if (r->massage_range <= 0) {
+    returnValue = pillsTargetTankMoveCore(r, xValue, yValue, tankX, tankY, angle, speed, moves, ctx);
   } else {
     /* The "pillmassage" aim. Inside pill_massage_range the forward
        prediction the original formula makes (tank_steps = speed *
@@ -1343,7 +1343,7 @@ TURNTYPE pillsTargetTank(GameSim *sim, map *mp, pillboxes *pb, bases *bs, WORLD 
     long diffY = (long)tankY - (long)yValue;
     double dist = sqrt((double)(diffX * diffX + diffY * diffY));
 
-    if (dist < (double)sim->rules.pill_massage_range) {
+    if (dist < (double)r->massage_range) {
       int tankDirX, tankDirY;
       utilCalcDistance(&tankDirX, &tankDirY, angle, speed);
 
@@ -1354,8 +1354,8 @@ TURNTYPE pillsTargetTank(GameSim *sim, map *mp, pillboxes *pb, bases *bs, WORLD 
       double dirMag = sqrt((double)(tankDirX * tankDirX + tankDirY * tankDirY));
       double cosAngle = (dirMag > 0.0 && dist > 0.0) ? dot / (dirMag * dist) : 1.0;
 
-      if (fabs(cosAngle) > (double)sim->rules.pill_massage_cosine) {
-        returnValue = pillsTargetTankMove(sim, mp, pb, bs, xValue, yValue, tankX, tankY, angle, speed, onBoat, boatExitSpeed);
+      if (fabs(cosAngle) > (double)r->massage_cosine) {
+        returnValue = pillsTargetTankMoveCore(r, xValue, yValue, tankX, tankY, angle, speed, moves, ctx);
       } else {
         long tank_steps = ((long)speed * ((long)(dist + 0.5) - 16)) >> 2;
         long predictedX = (long)tankX + tank_steps * (long)tankDirX;
@@ -1363,11 +1363,52 @@ TURNTYPE pillsTargetTank(GameSim *sim, map *mp, pillboxes *pb, bases *bs, WORLD 
         returnValue = utilCalcAngle(xValue, yValue, (WORLD)predictedX, (WORLD)predictedY);
       }
     } else {
-      returnValue = pillsTargetTankMove(sim, mp, pb, bs, xValue, yValue, tankX, tankY, angle, speed, onBoat, boatExitSpeed);
+      returnValue = pillsTargetTankMoveCore(r, xValue, yValue, tankX, tankY, angle, speed, moves, ctx);
     }
   }
 
   return returnValue;
+}
+
+/* The engine's aim-square test for pillsTargetTankMoveCore: whether the
+ * target tank's predicted step onto (mx, my) happens (mapGetSpeed, and a
+ * boat leaving water only at boatExitSpeed). */
+typedef struct {
+  GameSim *sim;
+  map *mp;
+  pillboxes *pb;
+  bases *bs;
+  bool onBoat;
+  BYTE speed;
+  BYTE boatExitSpeed;
+} PillAimCtx;
+
+static bool pillsAimMovesEngine(void *ctx, BYTE mx, BYTE my) {
+  PillAimCtx *c = (PillAimCtx *)ctx;
+  bool isLand = mapIsLand(c->mp, c->pb, c->bs, mx, my);
+  return mapGetSpeed(c->sim, c->mp, c->pb, c->bs, mx, my, c->onBoat, c->sim->viewPlayer) > 0 &&
+         (c->onBoat == FALSE || (c->onBoat == TRUE && isLand == FALSE) ||
+          (c->onBoat == TRUE && isLand == TRUE && c->speed >= c->boatExitSpeed));
+}
+
+void pillsAimRulesFrom(const SimRules *rules, PillAimRules *out) {
+  out->aim_mac = (int) rules->pill_aim_mac;
+  out->massage_range = (int) rules->pill_massage_range;
+  out->massage_cosine = rules->pill_massage_cosine;
+  out->aim_iterations = (int) rules->pill_aim_iterations;
+  out->shell_speed = (int) rules->shell_speed;
+  out->shell_start_add = (int) rules->shell_start_add;
+  out->tank_hit_radius = (int) rules->tank_hit_radius;
+}
+
+TURNTYPE pillsTargetTank(GameSim *sim, map *mp, pillboxes *pb, bases *bs, WORLD xValue, WORLD yValue, WORLD tankX, WORLD tankY, TURNTYPE angle, BYTE speed, bool onBoat, BYTE boatExitSpeed, bool obstructed) {
+  PillAimRules r;
+  PillAimCtx c;
+  pillsAimRulesFrom(&sim->rules, &r);
+  c.sim = sim; c.mp = mp; c.pb = pb; c.bs = bs;
+  c.onBoat = onBoat; c.speed = speed; c.boatExitSpeed = boatExitSpeed;
+  return pillsAimCore(&r, xValue, yValue, tankX, tankY, angle, speed, obstructed,
+                      pillsAimMovesEngine, &c);
 }
 
 /*********************************************************
@@ -1390,7 +1431,7 @@ TURNTYPE pillsTargetTank(GameSim *sim, map *mp, pillboxes *pb, bases *bs, WORLD 
 *  onBoat - Is the tank on a boat
 *  boatExitSpeed - Speed at which that tank leaves a boat
 *********************************************************/
-TURNTYPE pillsTargetTankMove(GameSim *sim, map *mp, pillboxes *pb, bases *bs, WORLD xValue, WORLD yValue, WORLD tankX, WORLD tankY, TURNTYPE angle, BYTE speed, bool onBoat, BYTE boatExitSpeed) {
+TURNTYPE pillsTargetTankMoveCore(const PillAimRules *r, WORLD xValue, WORLD yValue, WORLD tankX, WORLD tankY, TURNTYPE angle, BYTE speed, PillAimMovesFn moves, void *ctx) {
   TURNTYPE returnValue; /* Value to return */
   TURNTYPE estimate;    /* Current Estimate */
   int count;            /* Looping Variable: an int, as pill_aim_iterations
@@ -1409,7 +1450,6 @@ TURNTYPE pillsTargetTankMove(GameSim *sim, map *mp, pillboxes *pb, bases *bs, WO
   int shellAddY;        /* Tank add Y */
   WORLD shellX;         /* Shell X location */
   WORLD shellY;         /* Shell Y locatiopn */
-  bool isLand;          /* Is this square land */
 
   found = FALSE;
   count = 1;
@@ -1425,13 +1465,13 @@ TURNTYPE pillsTargetTankMove(GameSim *sim, map *mp, pillboxes *pb, bases *bs, WO
      not at bearing 0 */
   returnValue = estimate;
   /* Calculate distance */
-  utilCalcDistance(&shellAddX, &shellAddY, estimate, sim->rules.shell_speed);
+  utilCalcDistance(&shellAddX, &shellAddY, estimate, r->shell_speed);
   shellX = (WORLD) (xValue + shellAddX);
   shellY = (WORLD) (yValue + shellAddY);
   
-  while (found == FALSE && count < sim->rules.pill_aim_iterations) {
+  while (found == FALSE && count < r->aim_iterations) {
     if ((utilIsTankHit(tankX, tankY, angle, shellX, shellY, estimate,
-                       (WORLD) sim->rules.tank_hit_radius)) == TRUE  ) {
+                       (WORLD) r->tank_hit_radius)) == TRUE  ) {
       found = TRUE;
       returnValue = estimate;
     }
@@ -1463,27 +1503,35 @@ TURNTYPE pillsTargetTankMove(GameSim *sim, map *mp, pillboxes *pb, bases *bs, WO
     bmx = (BYTE) tankTestAddX;
     bmy = (BYTE) tankTestAddY;
 
-    isLand = mapIsLand(mp, pb,bs, bmx, newbmy);
-    if (mapGetSpeed(sim,mp,pb,bs,bmx,newbmy, onBoat, sim->viewPlayer) > 0 && (onBoat == FALSE || (onBoat == TRUE && isLand == FALSE) || (onBoat == TRUE && isLand == TRUE && speed >= boatExitSpeed))) {
+    if (moves(ctx, bmx, newbmy)) {
       tankY = (WORLD) (tankY + tankAddY);
     }
 
-    isLand = mapIsLand(mp, pb,bs, newbmx, bmy);
-    if (mapGetSpeed(sim,mp,pb,bs,newbmx,bmy, onBoat, sim->viewPlayer) > 0 && (onBoat == FALSE || (onBoat == TRUE && isLand == FALSE) || (onBoat == TRUE && isLand == TRUE && speed >= boatExitSpeed))) {
+    if (moves(ctx, newbmx, bmy)) {
       tankX = (WORLD) (tankX + tankAddX);
     }
     
     estimate = utilCalcAngle(xValue, yValue, tankX,tankY);
-    utilCalcDistance(&shellAddX, &shellAddY, estimate, sim->rules.shell_speed);    
+    utilCalcDistance(&shellAddX, &shellAddY, estimate, r->shell_speed);    
     /* The shell starts shell_start_add steps out (shellApplyStartOffset),
        so that is where the count steps it has flown are counted from */
-    shellX = (WORLD) (xValue + ((count + sim->rules.shell_start_add) * shellAddX));
-    shellY = (WORLD) (yValue + ((count + sim->rules.shell_start_add) * shellAddY));
+    shellX = (WORLD) (xValue + ((count + r->shell_start_add) * shellAddX));
+    shellY = (WORLD) (yValue + ((count + r->shell_start_add) * shellAddY));
     /* Set it anyway */
     returnValue = estimate;
   }
 
   return returnValue;
+}
+
+TURNTYPE pillsTargetTankMove(GameSim *sim, map *mp, pillboxes *pb, bases *bs, WORLD xValue, WORLD yValue, WORLD tankX, WORLD tankY, TURNTYPE angle, BYTE speed, bool onBoat, BYTE boatExitSpeed) {
+  PillAimRules r;
+  PillAimCtx c;
+  pillsAimRulesFrom(&sim->rules, &r);
+  c.sim = sim; c.mp = mp; c.pb = pb; c.bs = bs;
+  c.onBoat = onBoat; c.speed = speed; c.boatExitSpeed = boatExitSpeed;
+  return pillsTargetTankMoveCore(&r, xValue, yValue, tankX, tankY, angle, speed,
+                                 pillsAimMovesEngine, &c);
 } 
 
 /*********************************************************

@@ -103,10 +103,13 @@
 #include "gh_shield_stamp.h"
 #include "gh_opt_log.h"
 #include "gh_attack.h"
+#include "gh_pt2_old.h"
+#include "gh_pt2_v2.h"
 #include "../clientmutex.h"
 #include "../gamefront.h"
 #include "luabrainshandler.h"
 #include "brain_sandbox.h"
+#include "brain_value_pack.h"
 
 
 /* ------------------------------------------------------------------ */
@@ -125,6 +128,7 @@ static char s_run_script_path[1024] = "";
  * luaBrainInstanceCreate without threading an argument through every caller --
  * the same shape the debug-mode default uses. */
 static long s_defaultRandomSeed = 0;
+static int  s_defaultJitOff     = 0;   /* luaBrainSetDefaultJitOff */
 static void seedRandomOnState(lua_State *L, long seed);
 
 static int s_profile     = 0;
@@ -501,6 +505,18 @@ bool luaBrainInstanceCreate(LuaBrainInstance *inst, const char *path,
 
   luaL_openlibs(L);
 
+  /* -brain-model-kill: LuaJIT calls no count hook inside compiled code,
+   * so with the JIT on the model kill would land where a trace happens to
+   * end, which differs between runs. With the JIT off the hook fires on
+   * every instruction it is due. Before any brain code runs; no-op under
+   * PUC Lua. */
+  if (s_defaultJitOff) {
+    if (luaL_loadstring(L, "if jit then jit.off() jit.flush() end") == 0) {
+      (void)lua_pcall(L, 0, 0, 0);
+    }
+    lua_settop(L, 0);
+  }
+
   /* Replace stock print() (writes to stdout) with one that routes brain
    * output through wb_log, so brains stay silent unless WINBOLO_LOG asks
    * for them. */
@@ -508,6 +524,10 @@ bool luaBrainInstanceCreate(LuaBrainInstance *inst, const char *path,
   lua_setglobal(L, "print");
 
   brainCoreRegisterConstants(L);
+  /* brain_value_encode(value) -> string: packs plain data for the raw pool
+   * capture (brains/GoalHunter/pool_render.lua). The brain gets this one
+   * function, not LuaJIT's string.buffer, which the sandbox keeps out. */
+  brainValueRegisterEncode(L);
 
   /* Signal to the brain whether it's running under BrainTest (debug) or
    * a release host (WinBolo / WinBoloDS).  Brains use this to skip debug
@@ -687,7 +707,14 @@ bool luaBrainInstanceCreate(LuaBrainInstance *inst, const char *path,
    * brain crash report is written after the queued print2 output, not before
    * it. Idempotent — every brain instance installs the same function. */
   brainCoreSetLogFlushHook(naOptLogFlushSync);
+  /* ... and the close entry point, so a -brain-debug server can rename a
+   * finished recording dir (server_lifecycle.c). */
+  brainCoreSetLogCloseHook(naOptLogCloseFiles);
   naAttackRegister(L);
+  /* gh_pt2_old — pill take v2 evaluator in C (pilltake_v2_old.lua M.evaluate_lua). */
+  naPt2OldRegister(L);
+  /* gh_pt2_v2 — pill take v2 evaluator in C (pilltake_v2.lua M.evaluate_lua). */
+  naPt2V2Register(L);
 
   /* Compute brain directory once at function scope so it can be reused for
    * the SDL searcher, BRAIN_DIR global, and opt/ detection below. */
@@ -935,12 +962,18 @@ bool luaBrainInstanceCreate(LuaBrainInstance *inst, const char *path,
   return true;
 }
 
+/* The real clock in us (never the model clock), for the gap stamps. */
+static double lbhRealUs(void) {
+  return (double)SDL_GetPerformanceCounter() / (double)SDL_GetPerformanceFrequency() * 1000000.0;
+}
+
 bool luaBrainInstanceTick(LuaBrainInstance *inst) {
   bool ok;
 
   if (!inst->running) {
     return false;
   }
+  inst->gapEnterUs = lbhRealUs();
 
 #if defined(WB_LUAJIT_MACOS_JIT_GUARD)
   /* LuaJIT's hardened-runtime path toggles per-thread JIT write
@@ -962,6 +995,7 @@ bool luaBrainInstanceTick(LuaBrainInstance *inst) {
                     *clientSimGetAllowComputerTanks(inst->cs));
   inst->isFirst = false;
   inst->bInfo.operation = BRAIN_THINK;
+  inst->gapInfoUs = lbhRealUs();
 
   inst->worldPtr = inst->bInfo.theWorld;
   if (inst->pathfinder) {
@@ -970,6 +1004,7 @@ bool luaBrainInstanceTick(LuaBrainInstance *inst) {
   if (inst->worldsim) {
     brainWorldSimSetMap(inst->worldsim, inst->bInfo.theWorld);
   }
+  inst->gapMapUs = lbhRealUs();
   /* wasKilled is recorded on the instance so the caller (bot_manager
    * runBotThinkJobImpl) can disambiguate the budget-abort recovery
    * path from a real Lua error after the call returns. Reset to false
@@ -997,7 +1032,8 @@ void luaBrainSetTickInputs(LuaBrainInstance *inst,
                            double lastThinkMs,
                            double targetMs,
                            bool   wasKilled,
-                           int    tierOverride) {
+                           int    tierOverride,
+                           int    hostTier) {
     lua_State *L;
     int top;
 
@@ -1039,10 +1075,112 @@ void luaBrainSetTickInputs(LuaBrainInstance *inst,
     lua_pushstring(L, "wasKilled");
     lua_pushboolean(L, wasKilled ? 1 : 0);
     lua_rawset(L, -3);
+    if (hostTier >= 1 && hostTier <= 10) {
+        lua_pushstring(L, "host_tier");
+        lua_pushinteger(L, hostTier);
+        lua_rawset(L, -3);
+    }
+    lua_settop(L, top);
+}
+
+bool luaBrainGetHostTierCfg(LuaBrainInstance *inst, double out[6]) {
+    static const char *const names[6] = { "host_drop_hold_s", "host_raise_hold_s",
+                                          "host_drop_ratio", "host_raise_ratio",
+                                          "host_drop_cheaper_only", "host_drop_cheaper_min" };
+    lua_State *L;
+    int top, i;
+    bool ok = true;
+
+    if (inst == NULL || out == NULL || !inst->running || inst->L == NULL) {
+        return false;
+    }
+    L = inst->L;
+    top = lua_gettop(L);
+    brainCoreGetGlobalRaw(L, "brain");
+    if (!lua_istable(L, -1)) {
+        lua_settop(L, top);
+        return false;
+    }
+    /* Raw, like luaBrainSetTickInputs: outside any lua_pcall. */
+    for (i = 0; i < 6 && ok; i++) {
+        lua_pushstring(L, names[i]);
+        lua_rawget(L, -2);
+        if (lua_type(L, -1) == LUA_TNUMBER) {
+            out[i] = lua_tonumber(L, -1);
+        } else {
+            ok = false;
+        }
+        lua_pop(L, 1);
+    }
+    lua_settop(L, top);
+    return ok;
+}
+
+void luaBrainSetDeadline(LuaBrainInstance *inst, double deadlineUs,
+                         double lastRetUs, double lastPostUs) {
+    lua_State *L;
+    int top;
+
+    if (inst == NULL || !inst->running || inst->L == NULL) {
+        return;
+    }
+    L = inst->L;
+    top = lua_gettop(L);
+    brainCoreGetGlobalRaw(L, "brain");
+    if (!lua_istable(L, -1)) {
+        lua_settop(L, top);
+        return;
+    }
+    /* Raw, like luaBrainSetTickInputs: outside any lua_pcall. */
+    lua_pushstring(L, "deadline_us");
+    lua_pushnumber(L, deadlineUs);
+    lua_rawset(L, -3);
+    lua_pushstring(L, "last_ret_us");
+    lua_pushnumber(L, lastRetUs);
+    lua_rawset(L, -3);
+    lua_pushstring(L, "last_post_us");
+    lua_pushnumber(L, lastPostUs);
+    lua_rawset(L, -3);
+    lua_settop(L, top);
+}
+
+void luaBrainSetGap(LuaBrainInstance *inst, const LuaBrainGap *g) {
+    lua_State *L;
+    int top;
+    static const char *const names[] = { "gap_pre_us", "gap_info_us", "gap_map_us", "gap_push_us",
+                                         "gap_wall_us", "gap_cpu_us", "gap_call_us" };
+    double v[7];
+    int i;
+
+    if (inst == NULL || g == NULL || !inst->running || inst->L == NULL) {
+        return;
+    }
+    L = inst->L;
+    top = lua_gettop(L);
+    brainCoreGetGlobalRaw(L, "brain");
+    if (!lua_istable(L, -1)) {
+        lua_settop(L, top);
+        return;
+    }
+    v[0] = g->preUs; v[1] = g->infoUs; v[2] = g->mapUs; v[3] = g->pushUs;
+    v[4] = g->wallUs; v[5] = g->cpuUs; v[6] = g->callUs;
+    /* Raw, like luaBrainSetTickInputs: outside any lua_pcall. */
+    for (i = 0; i < 7; i++) {
+        lua_pushstring(L, names[i]);
+        lua_pushnumber(L, v[i]);
+        lua_rawset(L, -3);
+    }
+    lua_pushstring(L, "gap_coast");
+    lua_pushinteger(L, g->coast);
+    lua_rawset(L, -3);
+    lua_pushstring(L, "gap_valid");
+    lua_pushinteger(L, g->valid);
+    lua_rawset(L, -3);
     lua_settop(L, top);
 }
 
 void luaBrainSetDefaultRandomSeed(long base) { s_defaultRandomSeed = base; }
+void luaBrainSetDefaultJitOff(int off) { s_defaultJitOff = off ? 1 : 0; }
 
 void luaBrainSeedRandom(LuaBrainInstance *inst, long seed) {
     if (inst == NULL) return;

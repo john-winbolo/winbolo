@@ -1,0 +1,6 @@
+-- blitz_safety_S4 -- S1 plus a wall that stops the cover pills' shells to the squares west of T: expect a GO on T and no give-up of T.
+-- See blitz_safety_S1 for the arena, the scenes and the verdict.
+--
+-- GATE: ticks=7000 bots=0 ai=yesfull gametype=open include=tests/scenario/blitz_safety_S1.scenario.lua
+-- GATE: print2=BLITZ_GO\s,BLITZ_SPOT_UNSAFE.*clear=no@
+-- GATE: print2_not=BLITZ_REJECT_NO_SAFE_SPOT\st=\d+\spill=#0\s

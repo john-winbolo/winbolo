@@ -52,6 +52,7 @@ typedef struct MLBrainInstance MLBrainInstance;
 BrainPathfinder *brainPathfinderCreate(void);
 void             brainPathfinderDestroy(BrainPathfinder *pf);
 void             brainPathfinderSetMap(BrainPathfinder *pf, const BYTE *map);
+int              brainPathfinderCoastalBuilds(const BrainPathfinder *pf);
 void             brainPathfinderDijkstraPreheat(BrainPathfinder *pf);
 
 /* ---- World-sim lifecycle (brain_worldsim.c) ---- */
@@ -78,6 +79,13 @@ void brainCoreRegisterPathfinder(struct lua_State *L, BrainPathfinder **pfPtr);
  * down; callers must handle that the way the cpf_* wrappers do. */
 #define BRAINCORE_PATHFINDER_REGKEY "braincore_pathfinder"
 BrainPathfinder *brainCoreGetPathfinder(struct lua_State *L);
+/* The pathfinder the value at stack index `idx` walks on, when that value
+ * is braincore's cpf_lgm_travel_ticks_map C function; NULL for any other
+ * value, or when its pathfinder is gone. Lets brain C run that same walk
+ * (brainPathfinderLgmTravelTicksMap) itself, with the answer the Lua call
+ * would give, and keep the Lua call when a test or a replay put its own
+ * function in that global. */
+BrainPathfinder *brainCoreLgmWalkPathfinder(struct lua_State *L, int idx);
 void brainCoreRegisterWorldSim(struct lua_State *L, BrainWorldSim **wsPtr);
 void brainCoreRegisterOverlay(struct lua_State *L, OverlayCmdBuffer **bufPtr);
 void brainCoreRegisterVizRegister(struct lua_State *L);
@@ -91,6 +99,10 @@ void brainCoreRegisterVizDetail(struct lua_State *L);
  * and not only on internal/braincore.h — that header is T2 and a frontend
  * never sees it. Full contract documented there. */
 void brainCoreSetLogFlushHook(void (*fn)(void));
+/* Close hook: the brain C library's naOptLogCloseFiles, so a -brain-debug
+ * host can rename a finished recording dir. Contract on internal/braincore.h. */
+void brainCoreSetLogCloseHook(void (*fn)(void));
+void brainCoreCloseLogFiles(void);
 /* Whether the host runs this brain in debug mode, which alone lets a crash
  * write files. The host says so here, out of the brain's reach, because the
  * brain can write its BRAIN_DEBUG_MODE and DEBUG_SESSION_DIR globals. */

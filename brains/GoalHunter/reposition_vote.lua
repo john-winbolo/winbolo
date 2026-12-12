@@ -78,6 +78,11 @@ end
 -- rejects in goals.eval_reposition_pill, but evaluated fresh every tick (the
 -- position scan that built the candidate only runs ~every 50t on a quiet tick).
 local function can_carry_now(state, info)
+  -- C.REPOSITION_DOUBLE: pill 2 of a passed pair (phase "p2", pill 1 in
+  -- hand) needs only shells for pill 2's health, and the per-bot cooldown
+  -- (stamped when the pill 1 goal ended) does not hold it.
+  local dbl = C.REPOSITION_DOUBLE == true and state._repo_dbl
+  local p2  = dbl and dbl.phase == "p2"
   -- One carried pill (the PLACE_HOLD_UTIL utility reserve) must NOT lock the
   -- bot out of repositioning: the engine multi-carries fine and the swap
   -- returns to one carried after the re-drop. Requiring 0 made any bot
@@ -87,13 +92,289 @@ local function can_carry_now(state, info)
   if (info.carried_pills or 0) >= 2 then return false end
   if info.man_status ~= C.LGM_INTANK then return false end
   if info.inboat then return false end
-  if (info.shells or 0) < (C.PILL_REPOSITION_MIN_SHELLS or 15) then return false end
+  if p2 then
+    if (info.shells or 0) < (dbl.p2hp or C.PILL_REPOSITION_MIN_SHELLS or 15) then return false end
+  elseif (info.shells or 0) < (C.PILL_REPOSITION_MIN_SHELLS or 15) then return false end
   if state.phase == "opening" and not C.PILL_REPOSITION_IN_OPENING then return false end
-  if state._reposition_cooldown_tick
+  if not p2 and state._reposition_cooldown_tick
      and (state.tick or 0) - state._reposition_cooldown_tick < (C.PILL_REPOSITION_COOLDOWN_TICKS or 0) then
     return false
   end
   return true
+end
+
+-- C.REPOS_DEAD_PILL_PICKUP (bug fix, Andrew, 2026-12-05; debug session
+-- 20261205_213607_3_shakedown_bcb bot1 t=52618): the committed reposition
+-- pill (the approval: a single move, or REPOSITION_DOUBLE pill 2 after
+-- dbl_go_p2) needs no shells to finish. Returns pid, pill, why, in_flight
+-- when the pill is on the ground and either dead ("dead") or alive with
+-- our in-flight shells >= its health at 0 shells ("kill_shell_in_flight").
+-- nil otherwise. The approval, not state.goal, names the target, so the
+-- answer holds on the tick the goal is cleared. init.lua keeps the capture
+-- goal valid with it; goals.lua's reposition pool lifts its shell gates.
+-- Logs REPOS_DEAD_PICKUP once per pill and why.
+function M.dead_pickup(state, world, info)
+  if not C.REPOS_DEAD_PILL_PICKUP then return nil end
+  local pid = state._repo_approved_pid
+  if not pid then
+    state._repos_dpu_key = nil
+    return nil
+  end
+  local p = world and world.pills and world.pills[pid]
+  if not p or p.in_tank or p.owner == "hostile" then return nil end
+  local hp = p.health or 0
+  local why, n = nil, 0
+  if hp <= 0 then
+    why = "dead"
+  elseif p.owner == "friendly" and (info.shells or 0) <= 0 then
+    n = require("shot_tracker").in_flight_count()
+    if n >= hp then why = "kill_shell_in_flight" end
+  end
+  if not why then return nil end
+  local key = pid .. ":" .. why
+  if state._repos_dpu_key ~= key then
+    state._repos_dpu_key = key
+    print2(string.format("REPOS_DEAD_PICKUP t=%d pill#%d@(%d,%d) why=%s hp=%d shells=%d in_flight=%d goal=%s",
+           state.tick or 0, pid, p.mx or -1, p.my or -1, why, hp, info.shells or 0, n,
+           tostring(state.goal and state.goal.kind)))
+  end
+  return pid, p, why, n
+end
+
+-- ── C.REPOSITION_DOUBLE (Andrew, 2026-12-05) ─────────────────────────────
+-- state._repo_dbl = the passed pair we carry out (nil = none):
+--   p1, p2 (pill ids), p2mx/p2my, p2hp, carried0 (carried at the vote),
+--   phase: "p1"     approval = p1; shoot it down (the normal single move)
+--          "pickup" p1 consumed (rvx sent); wait until it is in our tank
+--          "refuel" shells < p2 health: the refuel step at a usable base
+--                   (attack.gpb_base), state.goal = d.fg (_repo_dbl = true)
+--          "p2"     approval = p2; shoot it down; consumed -> pair done
+--   t (phase start tick), base_id, fg (the refuel step goal).
+-- Placement holds while phase is pickup / refuel / p2 (goals.lua), so both
+-- pills are placed after pill 2 is in the tank.
+local DBL_CORE = { kind = true, mx = true, my = true, wx = true, wy = true, target_id = true }
+
+local function dbl_log(now, d, what)
+  print2(string.format("REPO_DOUBLE t=%d pill#%s+#%s %s", now, tostring(d.p1), tostring(d.p2), what))
+end
+
+-- Ends the pair early: pill 2's approval (if held) and its guard go; a
+-- refuel step still running becomes a plain refuel. Pill 1 (if it is in our
+-- tank) is placed by the normal strategic placement.
+local function dbl_release(state, world, now, why)
+  local d = state._repo_dbl
+  if not d then return end
+  dbl_log(now, d, string.format("release why=%s phase=%s", why, tostring(d.phase)))
+  if state._repo_approved_pid ~= nil and state._repo_approved_pid == d.p2 then
+    state._repo_approved_pid  = nil
+    state._repo_approved_used = nil
+    local p = world and world.pills and world.pills[d.p2]
+    if p and p.mx and state._repos_guard then state._repos_guard[p.my * 256 + p.mx] = nil end
+  end
+  local g = state.goal
+  if g and g._repo_dbl then g._repo_dbl = nil; g._repo_dbl_sh = nil end
+  state._repo_dbl = nil
+end
+
+-- Pill 2's turn: the vote's approval moves to pill 2 (fresh TTL); goals.lua
+-- forces pill 2 as the reposition pill and bids it at the lock cost.
+local function dbl_go_p2(state, now)
+  local d = state._repo_dbl
+  d.phase, d.t = "p2", now
+  state._repo_approved_pid  = d.p2
+  state._repo_approved_tick = now
+  state._repo_approved_used = 0
+  state._force_replan_reason = "repo_double"
+  dbl_log(now, d, "step=p2")
+end
+
+-- The refuel step: state.goal becomes refuel_at_base at base b (in place
+-- when the goal is pill 1's capture or "none", as GET_PILL_BLOCKERS does).
+-- init.lua's refuel block fills to g._repo_dbl_sh (attack.gpb_refuel_shells)
+-- and ends the step through attack.gpb_end; attack.gpb_hold keeps it.
+local function dbl_refuel_go(state, info, now, bid, b, why)
+  local d = state._repo_dbl
+  local g = state.goal
+  if g and (g.kind == "none" or (g.kind == "capture_pill" and g.target_id == d.p1)) then
+    for k in pairs(g) do
+      if not DBL_CORE[k] then g[k] = nil end
+    end
+  else
+    g = {}
+    state.goal = g
+  end
+  g.kind      = "refuel_at_base"
+  g.mx, g.my  = b.mx, b.my
+  g.wx, g.wy  = U.m2w(b.mx), U.m2w(b.my)
+  g.target_id = bid
+  g._repo_dbl    = true
+  g._repo_dbl_sh = C.TANK_FULL_SHELLS or 40
+  state.goal_set_tick = now
+  d.phase, d.t, d.fg, d.base_id = "refuel", now, g, bid
+  dbl_log(now, d, string.format("step=refuel base=#%s why=%s shells=%d p2hp=%d",
+          tostring(bid), why, info.shells or 0, d.p2hp or 0))
+end
+
+-- Each tick (M.update, after the approval watch): moves the pair along.
+local function dbl_tick(state, world, info, now)
+  local d = state._repo_dbl
+  if not d then return end
+  if C.REPOSITION_DOUBLE ~= true then dbl_release(state, world, now, "knob_off"); return end
+  local carried = info.carried_pills or 0
+  if d.phase == "p1" then
+    if state._repo_approved_pid ~= d.p1 then dbl_release(state, world, now, "p1_lost") end
+    return
+  end
+  local p2 = world.pills and world.pills[d.p2]
+  if d.phase == "p2" then
+    if state._repo_approved_pid ~= d.p2 then dbl_release(state, world, now, "p2_lost"); return end
+    if carried <= d.carried0 then dbl_release(state, world, now, "pill1_not_carried"); return end
+    if not (p2 and p2.owner == "friendly") then dbl_release(state, world, now, "p2_gone"); return end
+    d.p2hp = p2.health or 0
+    return
+  end
+  if not (p2 and p2.owner == "friendly" and (p2.health or 0) > 0 and not p2.in_tank
+          and not p2._in_use and not p2._take_pend) then
+    dbl_release(state, world, now, "p2_gone")
+    return
+  end
+  d.p2hp = p2.health or 0
+  local shells = info.shells or 0
+  if d.phase == "pickup" then
+    if carried > d.carried0 then
+      if shells >= d.p2hp then
+        dbl_go_p2(state, now)
+        return
+      end
+      local tmx, tmy = bit.rshift(info.tankx or 0, 8), bit.rshift(info.tanky or 0, 8)
+      local bid, b = require("attack").gpb_base(state, world, info, now, tmx, tmy,
+                                                p2.mx, p2.my, d.p2hp - shells)
+      if bid then
+        dbl_refuel_go(state, info, now, bid, b, "shells")
+      else
+        dbl_release(state, world, now, "shells/" .. tostring(b))
+      end
+    elseif now - d.t > (C.PILL_REPOSITION_LOCK_TICKS or 750) then
+      dbl_release(state, world, now, "pickup_timeout")
+    end
+    return
+  end
+  if d.phase == "refuel" then
+    if carried <= d.carried0 then dbl_release(state, world, now, "pill1_not_carried"); return end
+    local g = state.goal
+    local step_on = g ~= nil and g == d.fg and g._repo_dbl and g.kind == "refuel_at_base"
+    if step_on and shells >= (g._repo_dbl_sh or 40) then
+      -- full: the step ends here (init.lua's refuel release may end it first,
+      -- through attack.gpb_end)
+      for k in pairs(g) do
+        if not DBL_CORE[k] then g[k] = nil end
+      end
+      g.kind, g.mx, g.my, g.wx, g.wy, g.target_id = "none", 0, 0, 0, 0, nil
+      step_on = false
+    end
+    if not step_on and shells >= d.p2hp then
+      dbl_go_p2(state, now)
+    elseif now - d.t > (C.GPB_REFUEL_TIMEOUT_TICKS or 3000) then
+      if shells >= d.p2hp then dbl_go_p2(state, now)
+      else dbl_release(state, world, now, "refuel_timeout") end
+    end
+  end
+end
+
+-- C.REPOSITION_DOUBLE: the 2nd pill for a vote on cand (our won bid), own
+-- view only. Checks in order: pair-wide back surplus >= 2 ("low_surplus"),
+-- front missing not exactly 1 ("front": >= 2 fills two front slots, <= 0
+-- is the single's rule, which has no front test, applied for 2), 0 carried
+-- ("carry"); then each other candidate of the cached scan (eligible as the
+-- 1st is: back, not just built, not ally-claimed, alive, not in use), best
+-- score first: not vetoed on a recent pair vote ("vote"), not guard-marked
+-- ("guard"), within REPOSITION_DOUBLE_RANGE of pill 1 ("range"), shells for
+-- both pills or a usable base (attack.gpb_base) with trip pill 1 -> base ->
+-- pill 2 <= GPB_TWO_REFUEL_TRIP_TILES ("shells/<why>").
+-- Returns pick (pid2, mx2, my2, hp2, d, plan, base_id, trip) or nil, then
+-- why ("ok" or the reason) and r (log fields; r.rej = rejected candidates).
+function M.double_pick(state, world, info, now, cand)
+  local sc = state._repo_score
+  local r = { rej = {} }
+  local counts  = (sc and sc.counts) or {}
+  local targets = (sc and sc.targets) or {}
+  r.back_s  = (counts.back or 0) - (targets.back or 0)
+  r.front_m = (targets.front or 0) - (counts.front or 0)
+  r.carried = info.carried_pills or 0
+  r.shells  = info.shells or 0
+  local veto = state._repo_dbl_veto
+  if veto and now - veto.tick >= (C.REPOSITION_VOTE_FAIL_COOLDOWN or 1500) then
+    state._repo_dbl_veto = nil
+    veto = nil
+  end
+  if not sc then return nil, "no_scan", r end
+  if veto and veto.p1 == cand.pid then return nil, "vote", r end
+  if r.back_s < 2 then return nil, "low_surplus", r end
+  -- C.REPOSITION_FRONT_ISOLATED: a pair is two BACK pills; an isolated front
+  -- pick goes alone.
+  if cand.front_iso then return nil, "front_iso", r end
+  if r.front_m == 1 then return nil, "front", r end
+  if r.carried ~= 0 then return nil, "carry", r end
+  local p1 = world.pills[cand.pid]
+  if not p1 then return nil, "pill1", r end
+  local p1hp  = p1.health or 0
+  local range = C.REPOSITION_DOUBLE_RANGE or 10
+  local guard = state._repos_guard
+  local why   = "none"
+  for _, c in ipairs(sc.cands or {}) do
+    local lp = world.pills[c.pid]
+    if c.pid ~= cand.pid and c.eligible and not c.front_iso and lp and (lp.health or 0) > 0 and not lp.in_tank
+       and not lp._in_use and not lp._take_pend then
+      local cwhy, pick
+      local d = tdist(p1.mx, p1.my, lp.mx, lp.my)
+      if veto and veto.p2 == c.pid then
+        cwhy = "vote"
+      elseif guard and (guard[lp.my * 256 + lp.mx] or 0) > now then
+        cwhy = "guard"
+      elseif d > range then
+        cwhy = string.format("range(%.1f)", d)
+      else
+        local hp2 = lp.health or 0
+        if r.shells >= p1hp + hp2 then
+          pick = { pid2 = c.pid, mx2 = lp.mx, my2 = lp.my, hp2 = hp2, d = d, plan = "straight" }
+        else
+          local bid, b, trip = require("attack").gpb_base(state, world, info, now,
+                                 p1.mx, p1.my, lp.mx, lp.my, hp2 - math.max(0, r.shells - p1hp))
+          if not bid then
+            cwhy = "shells/" .. tostring(b)
+          elseif trip > (C.GPB_TWO_REFUEL_TRIP_TILES or 40) then
+            cwhy = string.format("shells/trip(%.1f)", trip)
+          else
+            pick = { pid2 = c.pid, mx2 = lp.mx, my2 = lp.my, hp2 = hp2, d = d, plan = "refuel",
+                     base_id = bid, trip = trip }
+          end
+        end
+      end
+      if pick then pick.hp1 = p1hp; return pick, "ok", r end
+      -- why: the first reject inside the range; "range" only when every
+      -- candidate is out of range.
+      local cw = cwhy:match("^[%a_]+") or cwhy
+      if why == "none" or (why == "range" and cw ~= "range") then why = cw end
+      r.rej[#r.rej + 1] = "#" .. tostring(c.pid) .. ":" .. cwhy
+    end
+  end
+  return nil, why, r
+end
+
+-- REPO_DOUBLE: one line per pair decision at an OPEN.
+local function dbl_pick_log(now, cand, pk, why, r)
+  local rej = (#r.rej > 0) and table.concat(r.rej, ",") or "-"
+  if pk then
+    print2(string.format(
+      "REPO_DOUBLE t=%d pill#%d+#%d pick d=%.1f plan=%s base=#%s trip=%s back_surplus=%d front_missing=%d carried=%d shells=%d need=%d rej=%s",
+      now, cand.pid, pk.pid2, pk.d, pk.plan, tostring(pk.base_id or "-"),
+      pk.trip and string.format("%.1f", pk.trip) or "-", r.back_s, r.front_m, r.carried, r.shells,
+      pk.hp1 + pk.hp2, rej))
+  else
+    print2(string.format(
+      "REPO_DOUBLE t=%d pill#%d single why=%s back_surplus=%s front_missing=%s carried=%d shells=%d rej=%s",
+      now, cand.pid, tostring(why), tostring(r.back_s), tostring(r.front_m), r.carried, r.shells, rej))
+  end
 end
 
 -- Friendly DEPLOYED pills (health>0) within fire range of (mx,my), excluding pid.
@@ -274,7 +555,13 @@ local function evaluate_vote(state, world, info, now, prop)
     return true, "human_allies", { humans = humans }
   end
 
-  if p and p._in_use then return true, "blocker" end
+  if p and (p._in_use or p._take_pend) then return true, "blocker" end
+
+  -- C.REPOSITION_DOUBLE: a pill of the pair WE are moving is ours to move.
+  local dbl = C.REPOSITION_DOUBLE == true and state._repo_dbl
+  if dbl and (prop.pid == dbl.p1 or prop.pid == dbl.p2) then
+    return true, "double_held"
+  end
 
   -- Freshly placed pills are OFF LIMITS for a minute. A pill that just went
   -- down is the product of a decision someone made seconds ago (a strategic
@@ -329,8 +616,10 @@ local function evaluate_vote(state, world, info, now, prop)
     end
   end
 
+  -- prop.other: the pair's other pill (C.REPOSITION_DOUBLE); our own best
+  -- candidate being that pill is no better candidate.
   local mine = state._repo_candidate
-  if mine and mine.pid ~= prop.pid and mine.can_carry
+  if mine and mine.pid ~= prop.pid and mine.pid ~= prop.other and mine.can_carry
      and (mine.score or math.huge) < (prop.score or math.huge) then
     return true, "better_candidate", gate
   end
@@ -360,7 +649,16 @@ function M.check_bid_timeout(state, world, now)
                  and not M.is_reposition_active(state, world)
   if not is_bid then
     state._repo_bid_tick, state._repo_bid_pid = nil, nil
+    state._repo_bid_opened, state._repo_bid_selfblock = nil, nil
     return false
+  end
+  -- C.REPO_APPROVAL_SWITCH: the opened / self-blocked marks (M.update, OPEN
+  -- gate) belong to one bid pill; a mark for another pill is stale.
+  if state._repo_bid_opened ~= nil and state._repo_bid_opened ~= g.target_id then
+    state._repo_bid_opened = nil
+  end
+  if state._repo_bid_selfblock ~= nil and state._repo_bid_selfblock ~= g.target_id then
+    state._repo_bid_selfblock = nil
   end
   if state._repo_bid_tick == nil or state._repo_bid_pid ~= g.target_id then
     state._repo_bid_tick, state._repo_bid_pid = now, g.target_id
@@ -373,16 +671,189 @@ function M.check_bid_timeout(state, world, now)
   local mv = state._repo_my_vote
   if mv and mv.pid == g.target_id and (now - mv.open_tick) < limit then return false end
   if (now - state._repo_bid_tick) < limit then return false end
-  print2(string.format(
-    "REPO_VOTE t=%d BID TIMEOUT pill#%d — no approval in %dt, dropping the goal (fail cooldown %dt)",
-    now, g.target_id, now - state._repo_bid_tick,
-    C.REPOSITION_VOTE_FAIL_COOLDOWN or 1500))
-  print2(string.format("REPO_VOTE_TBL t=%d ev=bid_timeout pid=%d age=%d",
-         now, g.target_id, now - state._repo_bid_tick))
-  state._repo_fail_tick = now
+  -- C.REPO_APPROVAL_SWITCH (bug fix, Andrew, 2026-12-05): a bid whose vote we
+  -- never opened, because our own state blocked the OPEN gate (an approval
+  -- held, our vote pending, a vote active), did not fail a vote: no fail
+  -- cooldown. A timeout after a vote we opened keeps the cooldown.
+  local selfblock = C.REPO_APPROVAL_SWITCH == true
+                    and state._repo_bid_opened ~= g.target_id
+                    and state._repo_bid_selfblock == g.target_id
+  if selfblock then
+    print2(string.format(
+      "REPO_VOTE t=%d BID TIMEOUT pill#%d — no approval in %dt, dropping the goal (no vote opened: own block, no fail cooldown)",
+      now, g.target_id, now - state._repo_bid_tick))
+    print2(string.format("REPO_VOTE_TBL t=%d ev=bid_timeout pid=%d age=%d cooldown=0",
+           now, g.target_id, now - state._repo_bid_tick))
+  else
+    print2(string.format(
+      "REPO_VOTE t=%d BID TIMEOUT pill#%d — no approval in %dt, dropping the goal (fail cooldown %dt)",
+      now, g.target_id, now - state._repo_bid_tick,
+      C.REPOSITION_VOTE_FAIL_COOLDOWN or 1500))
+    print2(string.format("REPO_VOTE_TBL t=%d ev=bid_timeout pid=%d age=%d",
+           now, g.target_id, now - state._repo_bid_tick))
+    state._repo_fail_tick = now
+  end
+  state._repo_bid_opened, state._repo_bid_selfblock = nil, nil
   state._repo_bid_tick, state._repo_bid_pid = nil, nil
   state._repo_my_vote = nil
   return true
+end
+
+-- -------------------------------------------------------------------------
+-- C.REPOSITION_HANDOFF_ON_DEFEND (bug fix, Andrew, 2026-12-06; debug session
+-- 20261205_233341_2_shakedown_oil bot1 t=33447): the holder of an approved
+-- reposition has a defend alarm ON for another friendly pill. It offers the
+-- approval to the nearest FREE ally that is nearer the reposition pill than
+-- the holder (/info rvh <pid> <to_pn>); the ally takes it or not
+-- (/info rva <pid> <1|0>). On a 1 the holder drops its approval and the
+-- ally's goals.lua reposition pool locks on the handed pill. On a 0, or no
+-- answer within REPOSITION_VOTE_WINDOW_TICKS + 30 (the rule for a silent
+-- proposer), the holder keeps the approval and that ally is not asked again
+-- for this pill. Ally positions: our own view (info.objects, the allied
+-- tanks, as tanks_near reads them). "Free": its /info state slate.
+-- -------------------------------------------------------------------------
+local HO_BUSY = { defend_pill = true, flee_to_base = true, refuel_at_base = true,
+                  rescue_lgm = true, capture_pill = true, kill_lgm = true,
+                  attack_tank = true, take_cover = true }
+
+-- One rule for the ally's slate (holder side) and our own goal (receiver
+-- side): not low on armour / shells, not repositioning, not in a blitz, not
+-- on a busy goal, and an attack_pill only in a set-up step (no shell at the
+-- pill yet, goals.ATTACK_PILL_SETUP_SUBS). Returns ok, why.
+local function ho_free(kind, sub, low, repos, sqst)
+  if low then return false, "low" end
+  if repos then return false, "repos" end
+  if sqst == "blitz" or sqst == "join" then return false, "blitz" end
+  if kind and HO_BUSY[kind] then return false, "goal:" .. kind end
+  if kind == "attack_pill" and not (sub and require("goals").ATTACK_PILL_SETUP_SUBS[sub]) then
+    return false, "attack_pill:" .. tostring(sub)
+  end
+  return true, nil
+end
+
+-- Nearest free ally nearer the pill than us. Returns pn, d_from, d_to or nil.
+function M.handoff_pick(state, info, pill, refused)
+  local now = state.tick or 0
+  local self_pn = info.player_number
+  local d_from = tdist(bit.rshift(info.tankx or 0, 8), bit.rshift(info.tanky or 0, 8),
+                       pill.mx, pill.my)
+  local best, best_d = nil, nil
+  for _, ob in ipairs(info.objects or {}) do
+    local pn = ob.idnum
+    if ob.type == OBJECT_TANK and bit.band(ob.info, OBJECT_HOSTILE) == 0
+       and pn ~= self_pn and not (refused and refused[pn])
+       and ally_state.is_fresh(pn, now, 1750) then
+      local d = tdist(bit.rshift(ob.x, 8), bit.rshift(ob.y, 8), pill.mx, pill.my)
+      local ai = ally_state.get(pn).info or {}
+      if d < d_from and (not best_d or d < best_d)
+         and ho_free(ai.goal, ai.sub, ai.low == "1", ai.repos == "1", ai.sqst) then
+        best, best_d = pn, d
+      end
+    end
+  end
+  if best then return best, d_from, best_d end
+  return nil
+end
+
+-- Holder side, called by goals.lua's reposition pool on a replan with the
+-- alarm on. Returns the ally pn the offer is out to (pending), or nil when
+-- no ally can take it (the holder keeps the approval).
+function M.handoff_offer(state, world, info, pid, pill, dpid)
+  local now = state.tick or 0
+  local ho = state._repo_ho
+  if not ho or ho.pid ~= pid then
+    ho = { pid = pid, refused = {} }
+    state._repo_ho = ho
+  end
+  if ho.to and (now - ho.tick) > ((C.REPOSITION_VOTE_WINDOW_TICKS or 10) + 30) then
+    print2(string.format("REPO_HANDOFF t=%d pid=%d from=p%s to=p%s why=defend#%s st=no_answer",
+           now, pid, tostring(info.player_number), tostring(ho.to), tostring(ho.dpid)))
+    ho.refused[ho.to] = true
+    ho.to = nil
+  end
+  if ho.to then return ho.to end
+  local to, d_from, d_to = M.handoff_pick(state, info, pill, ho.refused)
+  if not to then return nil end
+  ho.to, ho.tick, ho.dpid = to, now, dpid
+  state._repo_outbox = state._repo_outbox or {}
+  state._repo_outbox[#state._repo_outbox + 1] = string.format("/info rvh %d %d", pid, to)
+  print2(string.format("REPO_HANDOFF t=%d pid=%d from=p%s to=p%s why=defend#%s dist_from=%.1f dist_to=%.1f st=offer",
+         now, pid, tostring(info.player_number), tostring(to), tostring(dpid), d_from, d_to))
+  return to
+end
+
+-- Both sides of the handshake, every tick from M.update. tx = its queue.
+local function handoff_rx(state, world, info, now, tx)
+  local self_pn = info.player_number
+  -- Receiver: an offer addressed to us.
+  local offers = state._repo_rx_ho
+  if offers then
+    for _, o in ipairs(offers) do
+      if o.to == self_pn then
+        local ok, why = C.REPOSITION_HANDOFF_ON_DEFEND == true, "knob_off"
+        local p = world.pills and world.pills[o.pid]
+        if ok and not (p and p.owner == "friendly" and (p.health or 0) > 0
+                       and not p.in_tank and not p.carrier) then
+          ok, why = false, "pill_gone"
+        elseif ok and (state._repo_approved_pid or state._repo_my_vote or state._repo_dbl) then
+          ok, why = false, "own_vote"
+        elseif ok and not can_carry_now(state, info) then
+          ok, why = false, "cannot_carry"
+        elseif ok then
+          -- Our own goal, by the same rule; "low" = the /info state low=1
+          -- lines. An attack_pill counts as set-up only with no shell at
+          -- the pill yet (goals.attack_pill_in_setup, its shot marks too).
+          local g = state.goal
+          local low = (info.armour or 0) < (C.ARMOUR_COMBAT or 30)
+                      or (info.shells or 0) < (C.SHELLS_COMBAT or 30)
+          if g and g.kind == "attack_pill" then
+            ok, why = ho_free(nil, nil, low, false, state.squad_status)
+            if ok and not require("goals").attack_pill_in_setup(g) then
+              ok, why = false, "attack_pill:" .. tostring(g.substate)
+            end
+          else
+            ok, why = ho_free(g and g.kind, g and g.substate, low, false, state.squad_status)
+          end
+        end
+        if ok then
+          state._repo_approved_pid  = o.pid
+          state._repo_approved_tick = now
+          state._repo_approved_used = 0
+          state._repo_handoff_in    = o.pid
+          print2(string.format("REPO_VOTE_TBL t=%d ev=handoff pid=%d by=p%s from=p%s",
+                 now, o.pid, tostring(self_pn), tostring(o.from)))
+        end
+        tx(string.format("/info rva %d %d", o.pid, ok and 1 or 0))
+        print2(string.format("REPO_HANDOFF t=%d pid=%d from=p%s to=p%s st=%s%s",
+               now, o.pid, tostring(o.from), tostring(self_pn),
+               ok and "accept" or "refuse", ok and "" or (" why=" .. tostring(why))))
+      end
+    end
+    state._repo_rx_ho = nil
+  end
+  -- Holder: the answer to our offer.
+  local answers = state._repo_rx_hoa
+  if answers then
+    local ho = state._repo_ho
+    for _, a in ipairs(answers) do
+      if ho and ho.to and a.from == ho.to and a.pid == ho.pid then
+        if a.ok and state._repo_approved_pid == ho.pid then
+          state._repo_approved_pid  = nil
+          state._repo_approved_used = nil
+          state._reposition_lock_tick = nil
+          print2(string.format("REPO_HANDOFF t=%d pid=%d from=p%s to=p%s why=defend#%s st=accepted",
+                 now, ho.pid, tostring(self_pn), tostring(ho.to), tostring(ho.dpid)))
+          ho.to = nil
+        else
+          print2(string.format("REPO_HANDOFF t=%d pid=%d from=p%s to=p%s why=defend#%s st=refused",
+                 now, ho.pid, tostring(self_pn), tostring(ho.to), tostring(ho.dpid)))
+          ho.refused[ho.to] = true
+          ho.to = nil
+        end
+      end
+    end
+    state._repo_rx_hoa = nil
+  end
 end
 
 -- -------------------------------------------------------------------------
@@ -405,6 +876,9 @@ function M.update(state, world, info, now)
 
   local WINDOW  = C.REPOSITION_VOTE_WINDOW_TICKS or 10
   local self_pn = info.player_number
+
+  -- C.REPOSITION_HANDOFF_ON_DEFEND: offers to us and answers to our offer.
+  if state._repo_rx_ho or state._repo_rx_hoa then handoff_rx(state, world, info, now, tx) end
 
   -- Refresh carry-eligibility on the cached candidate (+ top-N for the viz)
   -- every tick — the position scan that built them runs only periodically.
@@ -559,8 +1033,31 @@ function M.update(state, world, info, now)
                  now, op.pid, tostring(op.from)))
           state._repo_my_vote = nil
         end
-        local is_no, reason, gate = evaluate_vote(state, world, info, now, op)
-        tx(is_no and ("/info rvn " .. op.pid) or ("/info rvy " .. op.pid))
+        local is_no, reason, gate
+        local only2 = false
+        if C.REPOSITION_DOUBLE == true and op.pid2 then
+          -- Pair vote: the same NO rules on each pill; pill 2 only when
+          -- pill 1 passes. A NO on pill 2 only says so (rvn <pid> <pid2>),
+          -- so the proposer may fall back to a single vote on pill 1.
+          is_no, reason, gate = evaluate_vote(state, world, info, now,
+            { pid = op.pid, mx = op.mx, my = op.my, score = op.score, other = op.pid2 })
+          if not is_no then
+            local r2, g2
+            is_no, r2, g2 = evaluate_vote(state, world, info, now,
+              { pid = op.pid2, mx = op.mx2, my = op.my2, score = op.score, other = op.pid })
+            if is_no then
+              only2, reason, gate = true, "pill2:" .. tostring(r2), g2
+            end
+          end
+        else
+          -- Knob off (or a single vote): pill 1 only, the old ballot.
+          is_no, reason, gate = evaluate_vote(state, world, info, now, op)
+        end
+        if is_no and only2 then
+          tx(string.format("/info rvn %d %d", op.pid, op.pid2))
+        else
+          tx(is_no and ("/info rvn " .. op.pid) or ("/info rvy " .. op.pid))
+        end
         -- Remember our own ballot + WHY (we never receive our own vote back, so the
         -- votes visualizer reads our reason from here).
         state._repo_my_ballot = { pid = op.pid, no = is_no, reason = reason, tick = now }
@@ -568,13 +1065,15 @@ function M.update(state, world, info, now)
         -- set the recent-memory and how stale it is — that's the pair you need to
         -- tell a real team-wide pacing veto from a self-inflicted one.
         local _why = ""
-        if reason == "recent_repo" then
+        -- "pill2:<reason>" (C.REPOSITION_DOUBLE): the detail of the pill 2 rule.
+        local _rb = (string.gsub(reason, "^pill2:", ""))
+        if _rb == "recent_repo" then
           _why = string.format(" src=p%s age=%d",
                                tostring(state._repo_last_seen_src),
                                now - (state._repo_last_seen_tick or now))
-        elseif reason == "human_allies" and gate then
+        elseif _rb == "human_allies" and gate then
           _why = string.format(" humans=%d", gate.humans)
-        elseif reason == "just_built" and gate then
+        elseif _rb == "just_built" and gate then
           _why = string.format(" placed_age=%d limit=%d", gate.age, gate.limit)
         elseif gate then
           -- The proximity gates ran: show the census that decided them AND
@@ -597,8 +1096,10 @@ function M.update(state, world, info, now)
           end
           _why = string.format(" enemies=%s allies=%s R=%s", _en, _al, _rng)
         end
-        print2(string.format("REPO_VOTE t=%d cast %s on pill#%d (from p%s) reason=%s score=%d urgent=%s%s",
-               now, is_no and "NO" or "YES", op.pid, tostring(op.from), reason,
+        print2(string.format("REPO_VOTE t=%d cast %s on pill#%d%s (from p%s) reason=%s score=%d urgent=%s%s",
+               now, is_no and "NO" or "YES", op.pid,
+               (C.REPOSITION_DOUBLE == true and op.pid2) and ("+#" .. op.pid2) or "",
+               tostring(op.from), reason,
                math.floor(op.score or 0),
                tostring((op.score or 0) < (C.REPOSITION_URGENT_SCORE or 0)), _why))
         print2(string.format("REPO_VOTE_TBL t=%d ev=ballot pid=%d from=p%s by=p%s vote=%s reason=%s",
@@ -621,6 +1122,8 @@ function M.update(state, world, info, now)
         if v.pid == mv.pid and v.tick >= mv.open_tick then
           if v.no then
             mv.no_set = mv.no_set or {}; mv.no_set[pn] = true
+            -- C.REPOSITION_DOUBLE: a NO not about pill 2 only is a NO on pill 1.
+            if not (mv.pid2 and v.no2 == mv.pid2) then mv.no_p1 = true end
           else
             mv.yes_set = mv.yes_set or {}; mv.yes_set[pn] = true
           end
@@ -653,10 +1156,29 @@ function M.update(state, world, info, now)
         -- _repo_last_seen_tick / last_team_reposition_tick are NOT set here
         -- any more — they now mark CONSUMPTION (the pill actually taken),
         -- so an unusable approval doesn't blackout the team's proposals.
+        -- C.REPOSITION_DOUBLE: the pair passed; pill 1 first (dbl_tick).
+        if mv.pid2 then
+          state._repo_dbl = { p1 = mv.pid, p2 = mv.pid2, p2mx = mv.mx2, p2my = mv.my2,
+                              p2hp = mv.hp2, phase = "p1", t = now,
+                              carried0 = info.carried_pills or 0, plan = mv.plan }
+          dbl_log(now, state._repo_dbl, string.format("passed step=p1 plan=%s", tostring(mv.plan)))
+        end
+      elseif mv.pid2 and not mv.no_p1 then
+        -- C.REPOSITION_DOUBLE: every NO was about pill 2 only. No fail
+        -- cooldown: the pair (pill 1, pill 2) is vetoed for FAIL_COOLDOWN
+        -- (M.double_pick), so the OPEN gate below may open a single vote on
+        -- pill 1 in this same pass.
+        state._repo_dbl_veto = { p1 = mv.pid, p2 = mv.pid2, tick = now }
+        print2(string.format("REPO_DOUBLE t=%d pill#%d+#%d vote failed on pill 2 only (no=%d) — single vote on pill#%d may open now",
+               now, mv.pid, mv.pid2, no_n, mv.pid))
       else
         -- 30/30 pacing: our own fail also starts the team-wide hold (the
         -- receivers start theirs from the rvr result broadcast).
         state._repo_fail_tick = now
+        if mv.pid2 then
+          print2(string.format("REPO_DOUBLE t=%d pill#%d+#%d vote failed on pill 1 (no=%d)",
+                 now, mv.pid, mv.pid2, no_n))
+        end
       end
       print2(string.format("REPO_VOTE_TBL t=%d ev=resolve pid=%d from=p%s pass=%s no=%d score=%.0f",
              now, mv.pid, tostring(self_pn), tostring(pass), no_n, mv.score or 0))
@@ -700,6 +1222,17 @@ function M.update(state, world, info, now)
       -- window where an ally that missed our repos=1 heartbeats opens a doomed
       -- vote we then veto with recent_repo. Sent before we clear the pid below.
       tx(string.format("/info rvx %d %d", state._repo_approved_pid, now))
+      -- C.REPOSITION_DOUBLE: one rvx per pill. The pair is ONE vote and one
+      -- move for the pacing, and the shared clock is a max, so pill 2's rvx
+      -- restarts the window at the pair's last shoot-down.
+      local d = state._repo_dbl
+      if d and d.phase == "p1" and d.p1 == state._repo_approved_pid then
+        d.phase, d.t = "pickup", now
+        dbl_log(now, d, "pill 1 consumed step=pickup")
+      elseif d and d.phase == "p2" and d.p2 == state._repo_approved_pid then
+        dbl_log(now, d, "pill 2 consumed — pair done, place both")
+        state._repo_dbl = nil
+      end
       state._repo_approved_pid  = nil
       state._repo_approved_used = nil
     else
@@ -724,13 +1257,52 @@ function M.update(state, world, info, now)
     end
   end
 
+  -- 3b. C.REPOSITION_DOUBLE: move a passed pair along (dbl_tick).
+  if state._repo_dbl then dbl_tick(state, world, info, now) end
+
   -- 4. Maybe OPEN a new vote. 30/30 pacing:
   --   * one MOVE per RECENT_MEMORY (~30s), timed from consumption/observed
   --     execution — URGENT (negative-score) candidates bypass this;
   --   * any FAILED vote (ours or observed) holds ALL proposals for
   --     FAIL_COOLDOWN (~30s) — no bypass; the NO reasons haven't changed.
   --   * never propose a pill that's guard-marked (someone's move in flight).
-  if not state._repo_my_vote and not state._repo_active and not state._repo_approved_pid then
+  --
+  -- C.REPO_APPROVAL_SWITCH (bug fix, Andrew, 2026-12-05; debug session
+  -- 20261205_145101_4_shakedown_bcb bot0 t=87402-91903): the reposition bid
+  -- WON the pool for a pill other than the one our held approval names. The
+  -- old approval is dropped (it never executed: no recent-memory, no rvx), so
+  -- the vote for the new pill can open below in this same pass. Without it the
+  -- held approval blocked the OPEN gate and the bid timed out.
+  local sw_g = state.goal
+  if C.REPO_APPROVAL_SWITCH == true and state._repo_approved_pid
+     and sw_g and sw_g.kind == "capture_pill" and sw_g.reposition and sw_g.target_id
+     and sw_g.target_id ~= state._repo_approved_pid
+     -- C.REPOSITION_DOUBLE: pill 1's goal (its pickup) while pill 2 holds
+     -- the approval is our own pair, not a new bid.
+     and not (state._repo_dbl and sw_g.target_id == state._repo_dbl.p1) then
+    local old = state._repo_approved_pid
+    print2(string.format("REPO_VOTE t=%d approval pill#%d dropped for pill#%d (bid won the pool)",
+           now, old, sw_g.target_id))
+    print2(string.format("REPO_VOTE_TBL t=%d ev=dropped pid=%d by=p%s for=%d",
+           now, old, tostring(self_pn), sw_g.target_id))
+    local op = world.pills and world.pills[old]
+    if op and state._repos_guard and op.mx and op.my then
+      state._repos_guard[op.my * 256 + op.mx] = nil
+    end
+    state._repo_approved_pid  = nil
+    state._repo_approved_used = nil
+  end
+  -- C.REPO_APPROVAL_SWITCH: mark the bid pill when our own state holds the
+  -- OPEN gate shut while the bid holds the pool (check_bid_timeout reads it).
+  if C.REPO_APPROVAL_SWITCH == true and sw_g and sw_g.kind == "capture_pill"
+     and sw_g.reposition and sw_g.target_id
+     and state._repo_approved_pid ~= sw_g.target_id
+     and (state._repo_my_vote or state._repo_active or state._repo_approved_pid) then
+    state._repo_bid_selfblock = sw_g.target_id
+  end
+  -- C.REPOSITION_DOUBLE: no new vote while our pair runs.
+  if not state._repo_my_vote and not state._repo_active and not state._repo_approved_pid
+     and not state._repo_dbl then
     local cand    = state._repo_candidate
     local fail_ok = not state._repo_fail_tick
                     or (now - state._repo_fail_tick) >= (C.REPOSITION_VOTE_FAIL_COOLDOWN or 1500)
@@ -751,14 +1323,30 @@ function M.update(state, world, info, now)
     local humans_ok = human_ally_block(info, state) == 0
     if cand and won_pool and cand.can_carry and fail_ok and (mem_ok or urgent)
        and not guarded and humans_ok then
-      tx(string.format("/info rvo %d %d %d %d", cand.pid, cand.mx, cand.my, math.floor(cand.score or 0)))
+      -- C.REPOSITION_DOUBLE: a 2nd pill rides the same vote (M.double_pick).
+      local pk
+      if C.REPOSITION_DOUBLE == true then
+        local why, r
+        pk, why, r = M.double_pick(state, world, info, now, cand)
+        dbl_pick_log(now, cand, pk, why, r)
+      end
+      if pk then
+        tx(string.format("/info rvo %d %d %d %d %d %d %d", cand.pid, cand.mx, cand.my,
+                         math.floor(cand.score or 0), pk.pid2, pk.mx2, pk.my2))
+      else
+        tx(string.format("/info rvo %d %d %d %d", cand.pid, cand.mx, cand.my, math.floor(cand.score or 0)))
+      end
       state._repo_my_vote = { pid = cand.pid, mx = cand.mx, my = cand.my, score = cand.score,
-                              open_tick = now, no = 0 }
-      print2(string.format("REPO_VOTE t=%d OPEN pill#%d @(%d,%d) score=%d",
-             now, cand.pid, cand.mx, cand.my, math.floor(cand.score or 0)))
-      print2(string.format("REPO_VOTE_TBL t=%d ev=open pid=%d from=p%s mx=%d my=%d score=%d urgent=%s",
+                              open_tick = now, no = 0,
+                              pid2 = pk and pk.pid2, mx2 = pk and pk.mx2, my2 = pk and pk.my2,
+                              hp2 = pk and pk.hp2, plan = pk and pk.plan }
+      state._repo_bid_opened = cand.pid   -- C.REPO_APPROVAL_SWITCH (check_bid_timeout)
+      print2(string.format("REPO_VOTE t=%d OPEN pill#%d%s @(%d,%d) score=%d",
+             now, cand.pid, pk and ("+#" .. pk.pid2) or "", cand.mx, cand.my, math.floor(cand.score or 0)))
+      print2(string.format("REPO_VOTE_TBL t=%d ev=open pid=%d from=p%s mx=%d my=%d score=%d urgent=%s%s",
              now, cand.pid, tostring(self_pn), cand.mx, cand.my,
-             math.floor(cand.score or 0), tostring(urgent or false)))
+             math.floor(cand.score or 0), tostring(urgent or false),
+             pk and (" pid2=" .. pk.pid2) or ""))
     end
   end
 
@@ -800,6 +1388,7 @@ function M.draw(state, world, info, now)
     for _, c in ipairs(state._repo_topN) do
       local px, py = c.mx + 0.5, c.my + 0.5
       local is_winner = c.eligible and not shown_winner
+                          and not (state._repo_surplus_block and not c.front_iso)  -- C.REPOSITION_REQUIRE_BACK_SURPLUS
       if is_winner then shown_winner = true end
       local r, g, b
       if not c.eligible   then r, g, b = 110, 110, 120
@@ -884,6 +1473,7 @@ function M.draw(state, world, info, now)
         local c = tn[i]
         y = y + dy
         local is_winner = c.eligible and not shown_winner
+                          and not (state._repo_surplus_block and not c.front_iso)  -- C.REPOSITION_REQUIRE_BACK_SURPLUS
         if is_winner then shown_winner = true end
         local r, g, b
         if not c.eligible then r, g, b = 140, 140, 150

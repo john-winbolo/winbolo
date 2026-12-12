@@ -197,7 +197,8 @@ end
 -- 2026-09-25). An ally is FREE when it is live (active slot, not dead since
 -- its last broadcast) and in NO blitz. In a blitz means any of:
 --   call   it has an open call of its own (state.blitz_calls[pn])
---   cmdr   it is a commander on a take (broadcast sqst "blitz")
+--   cmdr   it is a commander on a take (broadcast sqst "blitz", or "dbl"
+--          for a double take with no blitz, C.BLITZ_NO_DOUBLE_TAKE)
 --   C<n>   it answers commander n: committed (cmdr set, sqst "join") or
 --          negotiating (cmdr set, sqst "nego" -> shown "nego:C<n>")
 --   bac    a live ally commander lists it in its bac accept list
@@ -233,7 +234,7 @@ function M.free_ally_count(state, now, self_pn)
         local cm = tonumber(h.cmdr or "")
         local st
         if calls and calls[pn] then st = "call"
-        elseif h.sqst == "blitz" then st = "cmdr"
+        elseif h.sqst == "blitz" or h.sqst == "dbl" then st = "cmdr"
         elseif cm and h.sqst == "nego" then st = "nego:C" .. cm
         elseif cm then st = "C" .. cm
         elseif accepted and accepted[pn] then st = "bac:C" .. accepted[pn]
@@ -595,6 +596,13 @@ function M.reset_blitz_state(state)
   state._blitz_new_call         = nil
   state._blitz_offer_pill       = nil
   state._blitz_pill_reject      = nil
+  -- Review round 4 (finding 19): the quick-spot fallback offer, the
+  -- soldier's wait-for-scan record (an old `since` skipped the wait), the
+  -- commander's pending-arbitration stamps, and the spot re-check clock.
+  state._blitz_offer_fallback   = nil
+  state._blitz_spot_pending     = nil
+  state._blitz_arb_pending      = nil
+  state._bsr_tick               = nil
   -- Blitz-designated suicider is per-take and per-life: a respawn must not come
   -- back still suiciding for a blitz that ended while it was dead. The pending
   -- send queue goes too — those designations were for the previous life's take.
@@ -809,7 +817,13 @@ function M.availability(state, info, help_target_id)
     ok, reason = false, "na"
   else
     local g = state.goal
-    if g and g.kind == "attack_pill" and help_target_id and g.target_id == help_target_id then
+    -- C.BLITZ_NO_DOUBLE_TAKE: our own take on the pill is a double take
+    -- (pt2_dbl.no_blitz; attack.lua latches it every tick of the take).
+    -- No world here: the latch and the take's own plan decide.
+    if C.BLITZ_NO_DOUBLE_TAKE and g and g.kind == "attack_pill"
+       and require("pt2_dbl").no_blitz(state, g, nil, info, state.tick or 0) then
+      ok, reason = false, "dbl"
+    elseif g and g.kind == "attack_pill" and help_target_id and g.target_id == help_target_id then
       ok, reason = true, nil
     else
       ok, reason = false, "bz"
@@ -868,13 +882,29 @@ local _ARB_AIM_Y = { 128, 1, 1, 254, 254 }
 -- aim set shield.AIM_OFFSETS_TILE_FIRE, shell test aim_line_trees, plus the
 -- tapering line margin. Blocked unless one aim point passes both. 0 (KEEL) =
 -- this function's own copy below, unchanged.
-local function blitz_spot_shot_blocked(world, sfx, sfy, pmx, pmy, now, pn, quiet)
+-- own_k (C.BLITZ_BLOCKER_PILL, arena fix 2026-12-08): the packed square of
+-- that soldier's own blocker pill, left out of the LOS margin (as the GO
+-- gate leaves out our own); nil = every blocker counts, as before.
+-- Waste fix 2026-12-08 (arena A take 1, t=334-336): the square is left out
+-- of the shell walk too (skip_key). Only the margin skipped it, so every
+-- aim failed the shell test on the soldier's pending pill and the spot was
+-- rejected with no reject line. The soldier picked its aim with that square
+-- as a block (blitz_blocker.pick_square), so its own aim does not need it.
+-- A shell-only reject with own_k now prints BLITZ_SPOT_SHELL_REJECT.
+local function blitz_spot_shot_blocked(world, sfx, sfy, pmx, pmy, now, pn, quiet, own_k)
   local ox = math.floor(sfx * 256 + 0.5)
   local oy = math.floor(sfy * 256 + 0.5)
+  local omx, omy = bit.rshift(ox, 8), bit.rshift(oy, 8)  -- spot tile: boat or land shot
   local margin = C.BLITZ_SPOT_LOS_MARGIN or 0
   if margin > 0 then
+    local ctx = nil
+    if own_k then
+      ctx = SM.new_ctx(world, pmx, pmy)
+      ctx.memo[own_k] = false
+    end
     local idx = SM.clear_aim_margin(ox, oy, pmx, pmy, world, margin,
-      { site = "arb_p" .. tostring(pn), tick = now, spot_fx = sfx, spot_fy = sfy, quiet = quiet })
+      { site = "arb_p" .. tostring(pn), tick = now, spot_fx = sfx, spot_fy = sfy, quiet = quiet, ctx = ctx,
+        skip_key = own_k, log_shell = own_k ~= nil })
     return idx == nil
   end
   -- Clear if ANY aim point (pill center or a corner) has an unobstructed shell
@@ -888,8 +918,7 @@ local function blitz_spot_shot_blocked(world, sfx, sfy, pmx, pmy, now, pn, quiet
         if t.mx == pmx and t.my == pmy then reached = true; break end
         local tt = U.ttype(t.mx, t.my)
         if tt == C.T_BUILDING or tt == C.T_HALFBUILD then blocked = true; break end
-        local be = world and world.base_at and world.base_at[t.my * 256 + t.mx]
-        if be and be.base then blocked = true; break end
+        if U.base_tile_stops_tank_shell(world, t.mx, t.my, omx, omy) then blocked = true; break end
         if SM.pending_pill_at(world, t.mx, t.my) then blocked = true; break end
         local plist = world and world.pill_at and world.pill_at[t.my * 256 + t.mx]
         if plist then for _, e in ipairs(plist) do local pp = e.id and world.pills[e.id]; if pp and not pp.in_tank and (pp.health or 0) > 0 and pp.mx == t.mx and pp.my == t.my then blocked = true; break end end end
@@ -1157,6 +1186,22 @@ function M.blitz_arbitrate(state, info, now, self_pn)
           now, tostring(pn), tostring(slot.info.bes):sub(1, 40),
           tostring(state.goal and state.goal.mx), tostring(state.goal and state.goal.my), BES_MAX_PILL_DIST))
       end
+      -- C.BLITZ_SPOT_WAIT_FOR_SCAN (Andrew Dec 8 2026, g06): a negotiating
+      -- soldier with no bes is still running its full spot scan. It stays
+      -- in the roster as pending (not answered: neither accepted nor
+      -- rejected) until its spot arrives; log the wait once per stretch.
+      if C.BLITZ_SPOT_WAIT_FOR_SCAN and BRAIN_DEBUG_MODE then
+        state._blitz_arb_pending = state._blitz_arb_pending or {}
+        if slot.info.sqst == "nego" and not slot.info.bes then
+          if not state._blitz_arb_pending[pn] then
+            state._blitz_arb_pending[pn] = now
+            print2(string.format("BLITZ_ARB_PENDING t=%d p%s negotiating, spot pending (scan not ready) -- waiting for its bes", now, tostring(pn)))
+          end
+        elseif state._blitz_arb_pending[pn] then
+          print2(string.format("BLITZ_ARB_PENDING t=%d p%s spot arrived after %dt bes=%s", now, tostring(pn), now - state._blitz_arb_pending[pn], tostring(slot.info.bes)))
+          state._blitz_arb_pending[pn] = nil
+        end
+      end
       parts[#parts + 1] = { pn = pn, fx = fx, fy = fy,
                             bd = tonumber(slot.info.bd or ""),
                             committed = (slot.info.sub == "blitz_wait") or (slot.info.rdy == "1") }
@@ -1218,9 +1263,16 @@ function M.blitz_arbitrate(state, info, now, self_pn)
   local gmx = state.goal and state.goal.mx
   local gmy = state.goal and state.goal.my
   if gmx then
+    -- C.BLITZ_BLOCKER_PILL (arena fix 2026-12-08, smoke4_C t=3064): a
+    -- soldier's own blocker square (its bbk) sits on its centre line by
+    -- design; it is left out of the margin, or we reject its spot every
+    -- tick while its man builds.
+    local BBK = C.BLITZ_BLOCKER_PILL and require("blitz_blocker")
+    local tpid = state.goal and state.goal.target_id
     for _, p in ipairs(parts) do
       if p.fx and p.pn ~= self_pn and not reject[p.pn]
-         and blitz_spot_shot_blocked(state.world, p.fx, p.fy, gmx, gmy, now, p.pn) then
+         and blitz_spot_shot_blocked(state.world, p.fx, p.fy, gmx, gmy, now, p.pn, nil,
+                                     BBK and BBK.ally_square_key(p.pn, tpid, now) or nil) then
         reject[p.pn] = true
         if BRAIN_DEBUG_MODE then print2(string.format("BLITZ_ARB_REJECT t=%d loser=p%s reason=shot_blocked spot=(%.2f,%.2f) pill=(%d,%d) margin=%.2f (our shield walls / a pill block the soldier's line%s)", now, tostring(p.pn), p.fx, p.fy, gmx, gmy, C.BLITZ_SPOT_LOS_MARGIN or 0, (C.BLITZ_SPOT_LOS_MARGIN or 0) > 0 and ", or fail the LOS margin: see BLITZ_SPOT_MARGIN_REJECT" or "")) end
       end
@@ -1882,7 +1934,11 @@ update_body = function(state, info, now, world)
   state._blitz_switch_to = nil
   if role == M.ROLE_COMMANDER and state.goal and state.goal.kind == "attack_pill"
      and (state.goal.substate == "approach" or state.goal.substate == "plan_position")
-     and state.goal.target_id and state.blitz_calls and state.cost_cache then
+     and state.goal.target_id and state.blitz_calls and state.cost_cache
+     -- C.BLITZ_NO_DOUBLE_TAKE: a double take (pt2_dbl.no_blitz) is not
+     -- dropped to help a blitz on another pill.
+     and not (C.BLITZ_NO_DOUBLE_TAKE
+              and require("pt2_dbl").no_blitz(state, state.goal, world, info, now)) then
     local mine = state.cost_cache["6:" .. state.goal.target_id]
     local my_cost = mine and mine.cost
     if my_cost then
@@ -1928,13 +1984,37 @@ update_body = function(state, info, now, world)
     end
   elseif role == M.ROLE_COMMANDER then
     local g = state.goal
-    if g and g.kind == "attack_pill" and g.target_id then
+    -- C.BLITZ_NO_DOUBLE_TAKE: a take under a double-take plan
+    -- (pt2_dbl.no_blitz) is no blitz. No ask, no call, no roster; the
+    -- status "dbl" tells committed soldiers to leave (soldier branch below).
+    local _dbl = g and C.BLITZ_NO_DOUBLE_TAKE
+                 and require("pt2_dbl").no_blitz(state, g, world, info, now)
+    if _dbl then
+      state.squad_status       = "dbl"
+      state.squad_blitz_roster = nil
+      state.squad_blitz_reject = nil
+      state.squad_blitz_accept = nil
+      if BRAIN_DEBUG_MODE and state._blitz_dbl_said ~= g then
+        state._blitz_dbl_said = g
+        print2(string.format("BLITZ_NO_DBL t=%d pill=#%s why=%s -- double take, no blitz call",
+          now, tostring(g.target_id), tostring(_dbl)))
+      end
+    elseif g and g.kind == "attack_pill" and g.target_id then
       state.squad_help_target  = g.target_id   -- commander's attack_pill IS the ask
       state.squad_blitz_target = g.target_id
       state.squad_status       = "blitz"
       -- Arbitrate standoff conflicts among answering soldiers (+ self): the
       -- FURTHER-traveling tank keeps a contested spot, the closer one is told to
       -- repick (broadcast via brj). Builds the answer roster for the viz.
+      M.blitz_arbitrate(state, info, now, self_pn)
+    elseif g and g._for_take and g.kind == "capture_pill" then
+      -- GET_PILL_BLOCKERS (C.GET_PILL_BLOCKERS): fetching our own pill for
+      -- the take on pill _for_take. The take stays the ask, so the blitz
+      -- stays open; attack.gpb_tick sees squad_blitz_target and ends the
+      -- fetch for the blitz plan.
+      state.squad_help_target  = g._for_take
+      state.squad_blitz_target = g._for_take
+      state.squad_status       = "blitz"
       M.blitz_arbitrate(state, info, now, self_pn)
     else
       state.squad_blitz_roster = nil
@@ -1967,7 +2047,7 @@ update_body = function(state, info, now, world)
       local rej = pill_rej and pill_rej[call.pill]
       if pp and not (rej and now < rej) then
         cmd_info[cmdr] = { target = call.pill,
-                           dist = math.abs(pp.mx - tmx) + math.abs(pp.my - tmy) }
+                           dist = U.rdist(pp.mx, pp.my, tmx, tmy) }
       end
     end
     -- pill_attackers[pill] = total tanks already committed to attacking/
@@ -2016,10 +2096,23 @@ update_body = function(state, info, now, world)
       local call       = state.blitz_calls and state.blitz_calls[acc]
       local accepts_us = false
       local bac        = cslot and cslot.info and cslot.info.bac
+      -- C.BLITZ_CANCEL_CLEARS_ACCEPT (bug found in blitz_safety_S2 Dec 8
+      -- 2026): an accept older than its keep window (HS_KEEP_TICKS.bac) is
+      -- stale. merge_info drops it only when an /info extra arrives, so a
+      -- commander that sends none would keep us committed for ever.
+      if bac and C.BLITZ_CANCEL_CLEARS_ACCEPT then
+        local bt = cslot.hs and cslot.hs.bac
+        if bt and now - bt > ally_state.HS_KEEP_TICKS.bac then bac = nil end
+      end
       if bac then for s in tostring(bac):gmatch("%d+") do if tonumber(s) == self_pn then accepts_us = true break end end end
       local goal_ok = cslot and cslot.info
                       and (cslot.info.goal == "attack_pill" or cslot.info.goal == "capture_pill")
-      if cslot and cslot.active and not cdead and (call or accepts_us or goal_ok) then
+      -- C.BLITZ_NO_DOUBLE_TAKE: the commander says "dbl" (its take is a
+      -- double take, no blitz): it does not lead us, whatever else is stale.
+      local cmdr_dbl = C.BLITZ_NO_DOUBLE_TAKE and cslot and cslot.info
+                       and cslot.info.sqst == "dbl"
+      if cslot and cslot.active and not cdead and not cmdr_dbl
+         and (call or accepts_us or goal_ok) then
         -- Commander still leading. But if OUR OWN goal got pulled off the blitz
         -- (a reactive attack_tank, a flee, a refuel, kill_lgm, etc.) we must
         -- LEAVE the squad so the commander stops counting us — clearing
@@ -2066,7 +2159,7 @@ update_body = function(state, info, now, world)
           return role
         end
       else
-        if BRAIN_DEBUG_MODE then print2(string.format("BLITZ_UNCOMMIT t=%d C%s gone/changed", now, tostring(acc))) end
+        if BRAIN_DEBUG_MODE then print2(string.format("BLITZ_UNCOMMIT t=%d C%s gone/changed%s", now, tostring(acc), cmdr_dbl and " (commander on a double take)" or "")) end
         state.squad_blitz_accepted = nil  -- commander gone → uncommit, free to renegotiate
       end
     end
@@ -2217,6 +2310,7 @@ local STATUS_TEXT = {
   blitz = "blitz", join = "joining", free = "free", full = "squad full",
   lh = "no:low_hp", na = "no:no_ammo", bz = "no:busy",
   blitz_negotiating = "negotiating",
+  dbl = "double take",   -- C.BLITZ_NO_DOUBLE_TAKE: own double take, no blitz
 }
 
 -- Right-side roster HUD, grouped into squads. Always-on (raw overlay binding,
@@ -2416,16 +2510,22 @@ function M.draw_roster(state, info, now)
 end
 
 -- help_range: the call-out range for a commander's pill take — the region in
--- which a soldier will answer (join the blitz). The join gate is MANHATTAN
--- distance from the soldier's tank to the commander's PILL <= SQUAD_HELP_RANGE,
--- so this draws a diamond (not a circle) of that radius around each blitzing
--- commander's pill: self (from state.goal) + allied commanders (from broadcast).
+-- which a soldier will answer (join the blitz). The join gate is U.rdist
+-- from the soldier's tank to the commander's PILL <= SQUAD_HELP_RANGE: a
+-- circle with C.RANGE_EUCLID, a diamond (Manhattan) with it off. This draws
+-- that shape around each blitzing commander's pill: self (from state.goal)
+-- + allied commanders (from broadcast).
 function M.draw_help_range(state, info, now, world)
   if not viz.is_on("help_range") or not viz.line then return end
   local rng = C.SQUAD_HELP_RANGE or 30
   local function diamond(pmx, pmy, label, cr, cg, cb)
     local n, e, s, w = pmy - rng, pmx + rng, pmy + rng, pmx - rng
     local cx, cy = pmx + 0.5, pmy + 0.5
+    if C.RANGE_EUCLID and viz.circle then
+      viz.circle("help_range", cx, cy, rng, cr, cg, cb, 170)
+      if viz.text then viz.text("help_range", cx, n + 0.2, label, "center", cr, cg, cb, 220) end
+      return
+    end
     viz.line("help_range", cx, n + 0.5, e + 0.5, cy, cr, cg, cb, 170)
     viz.line("help_range", e + 0.5, cy, cx, s + 0.5, cr, cg, cb, 170)
     viz.line("help_range", cx, s + 0.5, w + 0.5, cy, cr, cg, cb, 170)
@@ -2508,7 +2608,7 @@ function M.blitz_ready_status(state, now, self_pn, info)
           local p = pos_by_pn and pos_by_pn[pn]
           if p and h.bes then
             local bx, by = M.parse_bes(h.bes)   -- 2026-09-26: nil-safe
-            if bx then bd = U.mdist(p.mx, p.my, bx, by); seen = true end
+            if bx then bd = U.rdist(p.mx, p.my, bx, by); seen = true end
           end
           if not bd then bd = tonumber(h.bd or "") end
           if not seen then any_unseen = true end
@@ -2759,7 +2859,7 @@ function M.draw_blitz_call(state, info, now)
 end
 
 -- True if we're leading an OPEN blitz call and at least one allied soldier is
--- positioned to answer it: in help range (Manhattan tank->our pill) of our
+-- positioned to answer it: in help range (U.rdist tank->our pill) of our
 -- pill, a free slot in our squad, and not already committed to another
 -- commander. Drives the roster panel's "Waiting..." vs idle text.
 function M.blitz_has_joiner(state, info, now)
@@ -2802,7 +2902,7 @@ function M.blitz_has_joiner(state, info, now)
       local committed_elsewhere = h.cmdr and tonumber(h.cmdr) ~= self_pn
       if h.role == "s" and not committed_elsewhere then
         local p = pos[pn]
-        if p and (math.abs(p.mx - pmx) + math.abs(p.my - pmy)) <= rng then
+        if p and U.rdist(p.mx, p.my, pmx, pmy) <= rng then
           return true
         end
       end
@@ -3068,7 +3168,8 @@ function M.draw_blitz_joinable(state, info, world, now)
     -- longer exists, and FULL/busy stay as status TEXT (still green).
     local dist, disc, r, g2, b = "-", "-", 120, 230, 120
     if pp then
-      dist = tostring(math.abs(pp.mx - tmx) + math.abs(pp.my - tmy))
+      local cd = U.rdist(pp.mx, pp.my, tmx, tmy)
+      dist = C.RANGE_EUCLID and string.format("%.1f", cd) or tostring(cd)
       -- Join-discount multiplier the goal pool would apply to this call (mirror
       -- of goals.blitz_join_factor — keep in sync): exponential on the dijkstra
       -- path cost to the pill, MIN at 0 → 1.00 (no discount) at FULL_TILES.
@@ -3133,7 +3234,7 @@ function M.draw_blitz_comm(state, info, world, now)
     for s in string.gmatch(state.squad_blitz_accept or "", "%d+") do accepted[tonumber(s)] = true end
     for _, e in ipairs(state.squad_blitz_roster or {}) do rostered[e.pn] = e end
     for pn, p in pairs(pos) do
-      if pn ~= self_pn and (math.abs(p[1] - g.mx) + math.abs(p[2] - g.my)) <= rng then
+      if pn ~= self_pn and U.rdist(p[1], p[2], g.mx, g.my) <= rng then
         local e = rostered[pn]
         local r, gn, b = 230, 230, 60                   -- yellow: call out, no answer
         if e and e.rejected then r, gn, b = 230, 60, 60 -- red: declined (No) — shown, not hidden

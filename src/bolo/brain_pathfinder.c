@@ -47,6 +47,7 @@
 #include <zlib.h>
 
 #include "brain_pathfinder.h"
+#include "brain_units.h"
 #include "util.h"
 #include "lgm.h"
 #include "sim_rules.h"
@@ -56,8 +57,7 @@
 
 /* High-res microseconds via SDL — same source as the Lua-side clock_us */
 static double bp_now_us(void) {
-  return (double)SDL_GetPerformanceCounter() /
-         (double)SDL_GetPerformanceFrequency() * 1000000.0;
+  return brainClockUs();   /* the model clock under -brain-model-clock */
 }
 
 /* ------------------------------------------------------------------ */
@@ -186,6 +186,7 @@ static void heap_push(BrainPathfinder *pf, float f, uint16_t x, uint16_t y, uint
 }
 
 static BrainPFHeapEntry heap_pop(BrainPathfinder *pf) {
+  BU_ADD(BU_PF_POP, 1);  /* model clock study count (log only) */
   BrainPFHeapEntry *h = pf->heap;
   BrainPFHeapEntry result = h[0];
   int n = --pf->open_count;
@@ -262,6 +263,7 @@ static void slate_heap_push(DijkstraSlate *s, float f, uint16_t x, uint16_t y, u
 }
 
 static BrainPFHeapEntry slate_heap_pop(DijkstraSlate *s) {
+  BU_ADD(BU_DIJ_POP, 1);  /* model clock study count (log only) */
   BrainPFHeapEntry *h = s->heap;
   int32_t *pos = s->heap_pos;
   BrainPFHeapEntry result = h[0];
@@ -384,6 +386,7 @@ static void lgmSeedManSpeed(BrainPathfinder *pf);
 BrainPathfinder *brainPathfinderCreate(void) {
   BrainPathfinder *pf = (BrainPathfinder *)calloc(1, sizeof(BrainPathfinder));
   if (!pf) return NULL;
+  pf->last_best_x = -1;
 
   pf->heap = (BrainPFHeapEntry *)malloc(sizeof(BrainPFHeapEntry) * HEAP_INITIAL_CAPACITY);
   if (!pf->heap) {
@@ -419,6 +422,9 @@ BrainPathfinder *brainPathfinderCreate(void) {
   pf->shell_speed = classic.shell_speed;
   pf->shell_start_add = classic.shell_start_add;
   pf->gunsight_max = classic.gunsight_max;
+  pf->pill_fire_length = classic.pill_fire_length;
+  pf->tank_hit_radius = classic.tank_hit_radius;
+  pf->shot_sim_exact = 1;
   lgmSeedManSpeed(pf);
 
   /* Resource drain config */
@@ -504,6 +510,10 @@ BrainPathfinder *brainPathfinderCreate(void) {
 
 void brainPathfinderDestroy(BrainPathfinder *pf) {
   if (!pf) return;
+  free(pf->cap_g);
+  free(pf->reach_sq);
+  free(pf->reach_t);
+  free(pf->reach_seen);
   free(pf->heap);
   free(pf->edge_cost);
   for (int i = 0; i < DIJKSTRA_NUM_SLATES; i++) {
@@ -598,9 +608,14 @@ void brainPathfinderSetMap(BrainPathfinder *pf, const BYTE *map) {
     if (pf->coastal_mask_map != map) {
       brainPathfinderBuildCoastalMask(pf, map);
       pf->coastal_mask_map = map;
+      pf->coastal_builds++;
     }
     pf->map = map;
   }
+}
+
+int brainPathfinderCoastalBuilds(const BrainPathfinder *pf) {
+  return pf ? pf->coastal_builds : 0;
 }
 
 void brainPathfinderSetAbortFlag(BrainPathfinder *pf, void *flag) {
@@ -627,6 +642,51 @@ void brainPathfinderSetShellRules(BrainPathfinder *pf, int32_t shellLife,
   pf->shell_speed = shellSpeed;
   pf->shell_start_add = shellStartAdd;
   pf->gunsight_max = gunsightMax;
+}
+
+void brainPathfinderSetShotRules(BrainPathfinder *pf, float pillFireLength,
+                                 int32_t tankHitRadius) {
+  if (pf == NULL) return;
+  pf->pill_fire_length = pillFireLength;
+  pf->tank_hit_radius = tankHitRadius;
+}
+
+void brainPathfinderSetShotSimExact(BrainPathfinder *pf, int exact) {
+  if (pf == NULL) return;
+  pf->shot_sim_exact = exact ? 1 : 0;
+}
+
+/* The length a shell flies, in map squares, the way each shooter's fire
+ * code hands it to shellsAddItem: a pill's pill_fire_length (pillbox.c),
+ * a tank's sightLen / 2 in TURNTYPE (float) sums (tank.c), so an odd
+ * sightLen gives half a square. exact 0 is the old answer: the
+ * PILLBOX_FIRE_DISTANCE constant, and with whole_squares (the old tank
+ * test) the int sums (int)PILLBOX_FIRE_DISTANCE and sightLen / 2. */
+static float shot_len_units(const BrainPathfinder *pf, int shooter_type,
+                            int sight_len, int whole_squares) {
+  int sl = (sight_len > 0) ? sight_len : (int) pf->gunsight_max;
+  if (pf->shot_sim_exact) {
+    if (shooter_type == BRAIN_SHOT_SHOOTER_PILL) return pf->pill_fire_length;
+    return (TURNTYPE) sl / (TURNTYPE) 2;
+  }
+  if (whole_squares) {
+    if (shooter_type == BRAIN_SHOT_SHOOTER_PILL) return (float)(int)PILLBOX_FIRE_DISTANCE;
+    return (float)(sl / 2);
+  }
+  if (shooter_type == BRAIN_SHOT_SHOOTER_PILL) return PILLBOX_FIRE_DISTANCE;
+  return sl / 2.0f;
+}
+
+/* The angle each shooter fires at a target point: a pill aims with
+ * utilCalcAngle (pillsTargetTank), a tank's shell goes at the tank's
+ * float angle, which shellAngleFromTarget gives for a target point.
+ * exact 0 is the old answer: shellAngleFromTarget for both. */
+static TURNTYPE shot_angle_to(const BrainPathfinder *pf, int shooter_type,
+                              WORLD ox, WORLD oy, WORLD tx, WORLD ty) {
+  if (pf->shot_sim_exact && shooter_type == BRAIN_SHOT_SHOOTER_PILL) {
+    return utilCalcAngle(ox, oy, tx, ty);
+  }
+  return shellAngleFromTarget(ox, oy, tx, ty);
 }
 
 /* One-line check used by the inner search loops. NULL flag → never
@@ -708,6 +768,7 @@ void brainPathfinderSetConfig(BrainPathfinder *pf, const char *key, float value)
   else if (strcmp(key, "road_build_danger_max") == 0) pf->road_build_danger_max = value;
   else if (strcmp(key, "nextstep_foot_sea_rule") == 0) pf->nextstep_foot_sea_rule = value;
   else if (strcmp(key, "nextstep_chain_veer") == 0) pf->nextstep_chain_veer = value;
+  else if (strcmp(key, "start_heading") == 0) pf->start_heading = value;
 }
 
 /*********************************************************
@@ -1265,13 +1326,13 @@ static float wall_escalation_mult(const BrainPathfinder *pf, int walls_so_far) {
 /* Compute the cost to enter tile (nx, ny) given the current boat state.
  * Returns the movement cost, fills resource usage outputs and new_boat.
  * Returns COST_INF for impassable tiles or resource-constrained tiles. */
-static float compute_cost(BrainPathfinder *pf, int nx, int ny,
+static inline float compute_cost_view(BrainPathfinder *pf, int nx, int ny,
                            int cur_boat,
                            int shells_left, int trees_left,
                            int mines_left, int armour_left,
                            int *shells_used, int *trees_used,
                            int *mines_used, int *armour_used,
-                           int *new_boat) {
+                           int *new_boat, const int enemy_view) {
   int midx = ny * MAP_SIZE + nx;
   uint8_t raw = pf->map[midx];
   uint8_t type = raw & 0x0F;
@@ -1299,8 +1360,9 @@ static float compute_cost(BrainPathfinder *pf, int nx, int ny,
           && pf->wall_shoot_cost < WALL_NO_SHOOT_COST) {
         /* Add danger at the wall tile — you take pill fire while shooting it.
          * Use speed=3 (stopped/slow while shooting). */
-        float wall_danger = (float)pf->danger_grid[midx] * pf->danger_scale
-                          * (16.0f / 3.0f);
+        float wall_danger = (float)(enemy_view ? pf->enemy_danger_grid[midx]
+                                               : pf->danger_grid[midx])
+                          * pf->danger_scale * (16.0f / 3.0f);
         *shells_used = wall_shoot_shells;
         return pf->wall_shoot_cost + wall_danger;
       }
@@ -1309,20 +1371,24 @@ static float compute_cost(BrainPathfinder *pf, int nx, int ny,
   }
 
   /* Mine penalty */
-  if (raw & 0x80) { /* TERRAIN_MINE bit */
+  if ((raw & 0x80) && !enemy_view) { /* TERRAIN_MINE bit (our knowledge) */
     base += pf->mine_penalty;
   }
 
   /* Danger scaling by terrain speed.
    * In a boat on water, we move at the boat's speed, so danger exposure
    * time is much lower than the base terrain speed suggests. */
-  danger = (float)pf->danger_grid[midx] + (float)pf->danger_offset_grid[midx];
+  if (enemy_view) {
+    danger = (float)pf->enemy_danger_grid[midx];
+  } else {
+    danger = (float)pf->danger_grid[midx] + (float)pf->danger_offset_grid[midx];
+  }
   if (danger < 0.0f) danger = 0.0f;
   speed = pf->terrain_speed_table[type];
   if (onBoat && is_water_tile(type)) {
     speed = pf->terrain_speed_table[TT_BOAT];
   }
-  overlay = (float)pf->overlay_grid[midx];
+  overlay = enemy_view ? 0.0f : (float)pf->overlay_grid[midx];
 
   cost = base + danger * pf->danger_scale * (16.0f / fmaxf(speed, 0.1f)) + overlay;
 
@@ -1383,6 +1449,19 @@ static float compute_cost(BrainPathfinder *pf, int nx, int ny,
   }
 
   return cost;
+}
+
+/* Our own view (every search but an enemy-view cost_to). */
+static float compute_cost(BrainPathfinder *pf, int nx, int ny,
+                           int cur_boat,
+                           int shells_left, int trees_left,
+                           int mines_left, int armour_left,
+                           int *shells_used, int *trees_used,
+                           int *mines_used, int *armour_used,
+                           int *new_boat) {
+  return compute_cost_view(pf, nx, ny, cur_boat, shells_left, trees_left,
+                           mines_left, armour_left, shells_used, trees_used,
+                           mines_used, armour_used, new_boat, 0);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1842,7 +1921,209 @@ float brainPathfinderCostToEx(BrainPathfinder *pf,
                                int in_boat, int shells, int trees,
                                int mines, int armour, int budget,
                                int allow_boat) {
+  return brainPathfinderCostToView(pf, sx, sy, dx, dy, in_boat, shells, trees,
+                                   mines, armour, budget, allow_boat, -1.0f, 0);
+}
+
+int brainPathfinderLastSearchBest(const BrainPathfinder *pf,
+                                  int *x, int *y, float *g) {
+  if (!pf || pf->last_best_x < 0) return 0;
+  if (x) *x = pf->last_best_x;
+  if (y) *y = pf->last_best_y;
+  if (g) *g = pf->last_best_g;
+  return 1;
+}
+
+void brainPathfinderLoadEnemyDangerWindow(BrainPathfinder *pf, int x0, int y0,
+                                          int size, const float *vals) {
+  int wx, wy, k;
+  if (!pf) return;
+  for (wy = 0; wy < pf->enemy_win_size; wy++) {
+    for (wx = 0; wx < pf->enemy_win_size; wx++) {
+      int x = pf->enemy_win_x0 + wx, y = pf->enemy_win_y0 + wy;
+      if (x >= 0 && x < MAP_SIZE && y >= 0 && y < MAP_SIZE)
+        pf->enemy_danger_grid[y * MAP_SIZE + x] = 0;
+    }
+  }
+  pf->enemy_win_size = 0;
+  if (pf->enemy_more_n > ENEMY_WIN_MORE_MAX) {
+    memset(pf->enemy_danger_grid, 0, sizeof(pf->enemy_danger_grid));
+  } else {
+    for (k = 0; k < pf->enemy_more_n; k++) {
+      for (wy = 0; wy < pf->enemy_more_size[k]; wy++) {
+        for (wx = 0; wx < pf->enemy_more_size[k]; wx++) {
+          int x = pf->enemy_more_x0[k] + wx, y = pf->enemy_more_y0[k] + wy;
+          if (x >= 0 && x < MAP_SIZE && y >= 0 && y < MAP_SIZE)
+            pf->enemy_danger_grid[y * MAP_SIZE + x] = 0;
+        }
+      }
+    }
+  }
+  pf->enemy_more_n = 0;
+  if (!vals || size <= 0) return;
+  pf->enemy_win_x0 = x0;
+  pf->enemy_win_y0 = y0;
+  pf->enemy_win_size = size;
+  for (wy = 0; wy < size; wy++) {
+    for (wx = 0; wx < size; wx++) {
+      int x = x0 + wx, y = y0 + wy;
+      int v = (int)(vals[wy * size + wx] + 0.5f);
+      if (x < 0 || x >= MAP_SIZE || y < 0 || y >= MAP_SIZE) continue;
+      if (v < 0) v = 0;
+      if (v > 65535) v = 65535;
+      pf->enemy_danger_grid[y * MAP_SIZE + x] = (uint16_t)v;
+    }
+  }
+}
+
+void brainPathfinderAddEnemyDangerWindow(BrainPathfinder *pf, int x0, int y0,
+                                         int size, const float *vals) {
+  int wx, wy, k;
+  if (!pf || !vals || size <= 0) return;
+  if (pf->enemy_win_size == 0 && pf->enemy_more_n == 0) {
+    brainPathfinderLoadEnemyDangerWindow(pf, x0, y0, size, vals);
+    return;
+  }
+  k = pf->enemy_more_n++;
+  if (k < ENEMY_WIN_MORE_MAX) {
+    pf->enemy_more_x0[k] = x0;
+    pf->enemy_more_y0[k] = y0;
+    pf->enemy_more_size[k] = size;
+  } else {
+    pf->enemy_more_n = ENEMY_WIN_MORE_MAX + 1;   /* clear = whole grid */
+  }
+  for (wy = 0; wy < size; wy++) {
+    for (wx = 0; wx < size; wx++) {
+      int x = x0 + wx, y = y0 + wy;
+      int v = (int)(vals[wy * size + wx] + 0.5f);
+      if (x < 0 || x >= MAP_SIZE || y < 0 || y >= MAP_SIZE) continue;
+      if (v < 0) v = 0;
+      if (v > 65535) v = 65535;
+      pf->enemy_danger_grid[y * MAP_SIZE + x] = (uint16_t)v;
+    }
+  }
+}
+
+int brainPathfinderReachFlood(BrainPathfinder *pf, int sx, int sy,
+                              const float speed[16], float t_cap,
+                              const int32_t *block, int nblock,
+                              int time_order) {
+  int src_ni, n = 0;
+  float *tm;
+  if (!pf || !pf->map || !speed) return 0;
+  if (sx < 0 || sx > 255 || sy < 0 || sy > 255) return 0;
+  if (!pf->cap_g) {
+    pf->cap_g = (float *)malloc(sizeof(float) * NODE_COUNT);
+    if (!pf->cap_g) return 0;
+  }
+  if (!pf->reach_sq) pf->reach_sq = (int32_t *)malloc(sizeof(int32_t) * MAP_SIZE * MAP_SIZE);
+  if (!pf->reach_t) pf->reach_t = (float *)malloc(sizeof(float) * MAP_SIZE * MAP_SIZE);
+  if (!pf->reach_seen) pf->reach_seen = (uint8_t *)calloc(MAP_SIZE * MAP_SIZE, 1);
+  if (!pf->reach_sq || !pf->reach_t || !pf->reach_seen) return 0;
+  tm = pf->cap_g;           /* drive time per node (the capped search's scratch) */
+  pf->reach_n = 0;
+  pf->last_best_x = -1;
+
+  epoch_bump(pf);
+  src_ni = node_idx(sx, sy, 0);
+  stamp_node(pf, src_ni);
+  pf->g_cost[src_ni] = 0.0f;
+  tm[src_ni] = 0.0f;
+  heap_clear(pf);
+  heap_push(pf, 0.0f, (uint16_t)sx, (uint16_t)sy, 0);
+
+  /* A square is listed once, on its first close (foot or boat layer):
+   * reach_seen marks it (1), and is cleared again for the listed squares.
+   * Blocked squares are marked 2 for the flood and cleared after it. */
+  {
+    uint8_t *seen = pf->reach_seen;
+    int k;
+    for (k = 0; block && k < nblock; k++) {
+      if (block[k] >= 0 && block[k] < MAP_SIZE * MAP_SIZE && block[k] != sy * MAP_SIZE + sx)
+        seen[block[k]] = 2;
+    }
+    while (pf->open_count > 0) {
+      BrainPFHeapEntry entry = heap_pop(pf);
+      int cx = entry.x, cy = entry.y, cur_boat = entry.boat;
+      int ci = node_idx(cx, cy, cur_boat);
+      int cur_type, d;
+      float sp_c;
+      if (BRAIN_PF_ABORTED(pf)) break;
+      if (get_closed(pf, ci)) continue;
+      closed_set(pf->closed, ci);
+      if (!seen[map_idx(ci)]) {
+        seen[map_idx(ci)] = 1;
+        pf->reach_sq[n] = map_idx(ci);
+        pf->reach_t[n] = tm[ci];
+        n++;
+      }
+      cur_type = pf->map[cy * MAP_SIZE + cx] & 0x0F;
+      sp_c = (cur_boat && is_water_tile(cur_type)) ? speed[TT_BOAT] : speed[cur_type];
+      if (sp_c <= 0.0f) continue;
+      for (d = 0; d < 8; d++) {
+        int nx = cx + DX8[d], ny = cy + DY8[d];
+        int ni, su, tu, mu, au, onBoat, ntype;
+        float tc, sp_n, nt, ng;
+        if (nx < 0 || nx > 255 || ny < 0 || ny > 255) continue;
+        if (seen[ny * MAP_SIZE + nx] == 2) continue;
+        if (DX8[d] != 0 && DY8[d] != 0) {
+          int ax = pf->map[(cy * MAP_SIZE) + (cx + DX8[d])] & 0x0F;
+          int ay = pf->map[((cy + DY8[d]) * MAP_SIZE) + cx] & 0x0F;
+          float spx = pf->terrain_speed_table[ax];
+          float spy = pf->terrain_speed_table[ay];
+          if (seen[cy * MAP_SIZE + cx + DX8[d]] == 2) spx = 0.0f;
+          if (seen[(cy + DY8[d]) * MAP_SIZE + cx] == 2) spy = 0.0f;
+          if (!cur_boat) {
+            if (spx == 0.0f || spy == 0.0f) continue;
+            if (ax == TT_DEEPSEA || ay == TT_DEEPSEA) continue;
+          } else {
+            if (spx == 0.0f && spy == 0.0f) continue;
+            if (!is_water_tile(ax) && ax != TT_BOAT) continue;
+            if (!is_water_tile(ay) && ay != TT_BOAT) continue;
+          }
+        }
+        tc = compute_cost_view(pf, nx, ny, cur_boat, 0, 0, 0, 32767,
+                               &su, &tu, &mu, &au, &onBoat, 1);
+        if (tc >= COST_INF) continue;
+        ntype = pf->map[ny * MAP_SIZE + nx] & 0x0F;
+        sp_n = (onBoat && is_water_tile(ntype)) ? speed[TT_BOAT] : speed[ntype];
+        if (sp_n <= 0.0f) continue;
+        nt = tm[ci] + DMUL8[d] * 256.0f * 0.5f * (1.0f / sp_c + 1.0f / sp_n);
+        if (nt > t_cap) continue;
+        ni = node_idx(nx, ny, onBoat);
+        if (get_closed(pf, ni)) continue;
+        /* time_order: the heap key is the drive time itself, so a square
+         * closes on its fastest path and the cut (t_cap) matches the order. */
+        ng = time_order ? nt : pf->g_cost[ci] + tc * DMUL8[d];
+        if (ng >= get_g_cost(pf, ni)) continue;
+        stamp_node(pf, ni);
+        pf->g_cost[ni] = ng;
+        tm[ni] = nt;
+        heap_push(pf, ng, (uint16_t)nx, (uint16_t)ny, (uint8_t)onBoat);
+      }
+    }
+    for (k = 0; k < n; k++) seen[pf->reach_sq[k]] = 0;
+    for (k = 0; block && k < nblock; k++) {
+      if (block[k] >= 0 && block[k] < MAP_SIZE * MAP_SIZE) seen[block[k]] = 0;
+    }
+  }
+  pf->reach_n = n;
+  /* Invalidate main search so next path_to() starts fresh */
+  pf->status = -1;
+  pf->dest_x = -1;
+  pf->dest_y = -1;
+  return n;
+}
+
+float brainPathfinderCostToView(BrainPathfinder *pf,
+                                 int sx, int sy, int dx, int dy,
+                                 int in_boat, int shells, int trees,
+                                 int mines, int armour, int budget,
+                                 int allow_boat, float max_cost,
+                                 int enemy_view) {
   int src_ni, dest_tile, expanded;
+  int capped = max_cost >= 0.0f;
+  float best_h = 0.0f, tc_turn, cap_step = 0.0f;
   float result;
   FILE *alog = astar_log;
 
@@ -1866,6 +2147,7 @@ float brainPathfinderCostToEx(BrainPathfinder *pf,
                       sx,sy,dx,dy,(void*)pf,pf?(void*)pf->map:NULL);
     return COST_INF;
   }
+  pf->last_best_x = -1;
 
   if (alog) {
     int src_type = pf->map[sy * MAP_SIZE + sx] & 0x0F;
@@ -1923,6 +2205,19 @@ float brainPathfinderCostToEx(BrainPathfinder *pf,
   t1 = bp_now_us();
   t_init_us = t1 - t0;
 
+  pf->last_best_x = -1;
+  if (capped && !pf->cap_g) {
+    pf->cap_g = (float *)malloc(sizeof(float) * NODE_COUNT);
+    if (!pf->cap_g) capped = 0;   /* no memory: search uncapped */
+  }
+  if (capped) {
+    pf->cap_g[src_ni] = 0.0f;
+    pf->last_best_x = sx;
+    pf->last_best_y = sy;
+    pf->last_best_g = 0.0f;
+    best_h = heuristic(sx, sy, dx, dy);
+  }
+
   expanded = 0;
   result = COST_INF;
 
@@ -1944,6 +2239,16 @@ float brainPathfinderCostToEx(BrainPathfinder *pf,
     if (get_closed(pf, ci)) { n_stale_pops++; continue; }
     closed_set(pf->closed, ci);
     expanded++;
+
+    if (capped) {
+      float h = heuristic(cx, cy, dx, dy);
+      if (h < best_h || (h == best_h && pf->g_cost[ci] < pf->last_best_g)) {
+        best_h = h;
+        pf->last_best_x = cx;
+        pf->last_best_y = cy;
+        pf->last_best_g = pf->g_cost[ci];
+      }
+    }
 
     if (alog) {
       int tile_type = pf->map[cy * MAP_SIZE + cx] & 0x0F;
@@ -1995,10 +2300,15 @@ float brainPathfinderCostToEx(BrainPathfinder *pf,
         if (cur_boat && (!is_water_tile(adj_y_type) && adj_y_type != TT_BOAT)) { n_neigh_diag++; continue; }
       }
 
-      tc = compute_cost(pf, nx, ny, cur_boat,
-                         cur_shells, cur_trees, cur_mines, cur_armour,
-                         &shells_used, &trees_used, &mines_used, &armour_used,
-                         &onBoat);
+      tc = enemy_view
+           ? compute_cost_view(pf, nx, ny, cur_boat,
+                               cur_shells, cur_trees, cur_mines, cur_armour,
+                               &shells_used, &trees_used, &mines_used, &armour_used,
+                               &onBoat, 1)
+           : compute_cost(pf, nx, ny, cur_boat,
+                          cur_shells, cur_trees, cur_mines, cur_armour,
+                          &shells_used, &trees_used, &mines_used, &armour_used,
+                          &onBoat);
       if (alog) {
         int n_type = pf->map[ny * MAP_SIZE + nx] & 0x0F;
         uint16_t n_ov = pf->overlay_grid[ny * MAP_SIZE + nx];
@@ -2014,18 +2324,32 @@ float brainPathfinderCostToEx(BrainPathfinder *pf,
       if (get_closed(pf, ni)) { n_neigh_closed++; continue; }
 
       /* Turn penalty */
+      tc_turn = 0.0f;
       if (cur_dir != 0xFF && cur_dir != d) {
         int tsteps = dir_steps(cur_dir, d);
         if (tsteps > 0) {
-          tc += (float)tsteps * pf->turn_cost;
+          tc_turn = (float)tsteps * pf->turn_cost;
+          tc += tc_turn;
         }
       }
 
       new_g = pf->g_cost[ci] + tc * DMUL8[d];
+      if (capped) {
+        /* Drive part of the step: the terrain cost (a wall shot at its
+         * shoot cost) plus the turn, without danger, mines or overlay. */
+        uint8_t ttype = pf->map[ny * MAP_SIZE + nx] & 0x0F;
+        float tb = onBoat ? pf->terrain_cost_boat_table[ttype]
+                          : pf->terrain_cost_table[ttype];
+        if (tb >= WALL_THRESHOLD) tb = pf->wall_shoot_cost;
+        tb += tc_turn;
+        cap_step = pf->cap_g[ci] + tb * DMUL8[d];
+        if (cap_step > max_cost) { n_neigh_worse++; continue; }
+      }
       if (new_g >= get_g_cost(pf, ni)) { n_neigh_worse++; continue; }
 
       stamp_node(pf, ni);
       pf->g_cost[ni] = new_g;
+      if (capped) pf->cap_g[ni] = cap_step;
       pf->shells_at[ni] = (int16_t)(cur_shells - shells_used);
       pf->trees_at[ni] = (int16_t)(cur_trees - trees_used);
       pf->mines_at[ni] = (int16_t)(cur_mines - mines_used);
@@ -2392,6 +2716,8 @@ void brainPathfinderDijkstraStart(BrainPathfinder *pf, int slate, uint32_t tick,
   s->version++;
   s->started_tick   = tick;
   s->completed_tick = 0;
+  s->has_src_heading = 0; /* set by brainPathfinderDijkstraSetSourceHeading */
+  s->src_heading     = 0;
 
   if (dijkstra_log) {
     fprintf(dijkstra_log,
@@ -2400,6 +2726,16 @@ void brainPathfinderDijkstraStart(BrainPathfinder *pf, int slate, uint32_t tick,
       s->max_cost, exact, shells, danger_scale);
     fflush(dijkstra_log);
   }
+}
+
+void brainPathfinderDijkstraSetSourceHeading(BrainPathfinder *pf, int slate,
+                                              int heading) {
+  if (!pf) return;
+  if (slate < 0 || slate >= DIJKSTRA_NUM_SLATES) return;
+  if (pf->start_heading == 0.0f) return; /* off: the root keeps no heading */
+  DijkstraSlate *s = &pf->dij_slates[slate];
+  s->has_src_heading = 1;
+  s->src_heading     = heading & 0xFF;
 }
 
 int brainPathfinderDijkstraStep(BrainPathfinder *pf, int slate, uint32_t tick, int budget) {
@@ -2443,6 +2779,26 @@ int brainPathfinderDijkstraStep(BrainPathfinder *pf, int slate, uint32_t tick, i
       int diff = abs(a - b);
       if (diff > 4) diff = 8 - diff;
       turn_lut[a][b] = (float)diff * turn_cost;
+    }
+  }
+  /* Turn cost of the root's first steps from the tank heading (start_heading
+   * on). The tank heading is a Bolo direction 0..255, 0 = north, clockwise,
+   * the same order as DX8/DY8, so grid direction = heading / 32 rounded. A
+   * heading half way between two grid directions (heading % 32 == 16, one of
+   * the tank's 16 directions) takes the lower of the two turn_lut entries. */
+  float src_turn[8];
+  int has_src_turn = s->has_src_heading;
+  if (has_src_turn) {
+    int h = s->src_heading & 0xFF;
+    int lo = (h >> 5) & 7;
+    int hi = (lo + 1) & 7;
+    int nearest = ((h + 16) >> 5) & 7;
+    for (int d = 0; d < 8; d++) {
+      if ((h & 31) == 16) {
+        src_turn[d] = fminf(turn_lut[lo][d], turn_lut[hi][d]);
+      } else {
+        src_turn[d] = turn_lut[nearest][d];
+      }
     }
   }
 
@@ -2560,8 +2916,10 @@ int brainPathfinderDijkstraStep(BrainPathfinder *pf, int slate, uint32_t tick, i
       int ni = node_idx(nx, ny, next_boat);
       if (closed_test(closed, ni)) continue;
 
-      /* Turn penalty — LUT entry for d==cur_dir is 0, so no explicit guard needed. */
+      /* Turn penalty — LUT entry for d==cur_dir is 0, so no explicit guard needed.
+       * The root (0xFF) pays from the tank heading when the slate has one. */
       if (cur_dir != 0xFF) tc += turn_lut[cur_dir][d];
+      else if (has_src_turn) tc += src_turn[d];
 
       float new_g = g[ci] + tc * DMUL8[d];
       if (has_cap && new_g > max_cost) continue;
@@ -2671,6 +3029,8 @@ void brainPathfinderDijkstraCopySlate(BrainPathfinder *pf, int src, int dst) {
   d->version        = s->version;
   d->started_tick   = s->started_tick;
   d->completed_tick = s->completed_tick;
+  d->has_src_heading = s->has_src_heading;
+  d->src_heading     = s->src_heading;
 
   /* Clear the heap — dst won't be stepped so we don't need it */
   slate_heap_clear(d);
@@ -2983,9 +3343,16 @@ static float tile_hazard(const BrainPathfinder *pf, const DijkstraSlate *s,
  * when its hazard (tile_hazard: danger, overlay, mine) is more than the
  * hazard of the chain tile it touches plus the plain terrain cost of the
  * step. A tile ON the chain always passes: the path already pays it. The
- * chain-rank order among the rest is unchanged. */
+ * chain-rank order among the rest is unchanged.
+ *
+ * Layer bound (2026-11-03): k_min is the lowest chain index the tank may
+ * match. A tank on foot can only reach the land part of the route up to and
+ * including the boarding square; chain tiles nearer the destination are sea
+ * or land after the landing. 20261103_095144_1 bot0 t=1385: on foot next to
+ * its boat, the pick took coast tiles beside the SEA part of the route and
+ * the tank circled at (101,125). */
 static int chain_rank_pick(const BrainPathfinder *pf, const DijkstraSlate *s,
-                           const int *chain, int limit,
+                           const int *chain, int k_min, int limit,
                            int sx, int sy, int dx, int dy,
                            const int *obstacles, int n_obstacles,
                            int foot_rule, int *out_x, int *out_y) {
@@ -3007,7 +3374,7 @@ static int chain_rank_pick(const BrainPathfinder *pf, const DijkstraSlate *s,
     float step_ec = pf->edge_cost ? pf->edge_cost[s_node * 8 + d] : 0.0f;
     if (step_ec >= COST_INF) continue;
     int k_hit = -1, on = 0;
-    for (int k = 0; k < limit && k < best_k + 1; k++) {
+    for (int k = k_min; k < limit && k < best_k + 1; k++) {
       int cdx = node_x(chain[k]) - ax, cdy = node_y(chain[k]) - ay;
       if (cdx >= -1 && cdx <= 1 && cdy >= -1 && cdy <= 1) {
         k_hit = k;
@@ -3036,6 +3403,110 @@ static int chain_rank_pick(const BrainPathfinder *pf, const DijkstraSlate *s,
   return 1;
 }
 
+/* Stale-root guard for the off-chain fallbacks (always on, a bug fix).
+ *
+ * Why: the slate restarts on the tank's tile only every few ticks. When the
+ * tank moves onto a square that is not on the traced chain before then, the
+ * fallbacks below can send it back: the lowest-g pick takes the root itself
+ * (g = 0), and the chain-rank pick, when its hazard bound refuses the squares
+ * ahead, takes a square that touches only the chain behind the tank (the
+ * root, or a square next to it). The tank turns back. Debug session
+ * 20261103_165532_1_v3_anchor_helm_s205, player 2, brain ticks 1663, 1703,
+ * 1860, 1880, 2146-2147.
+ *
+ * What: for each legal neighbour a of the tank (in bounds, legal on foot when
+ * foot_rule, step from the tank not COST_INF), find
+ *   - the lowest chain index it is on or next to (k_min and up), and
+ *   - its score = step cost (tank -> a) + cost to go from a, where the cost
+ *     to go is g(dest) - g(c) for a chain square a = c, and
+ *     step(a -> c) + g(dest) - g(c) for a square next to a chain square c
+ *     (the best such c).
+ * Step costs are edge cost + hazard (tile_hazard), times the diagonal factor;
+ * a live obstacle adds `penalty`. The fallback's pick (*px,*py) is replaced
+ * by the lowest score when the pick is the slate root (and not the
+ * destination), or when the pick touches the chain only further from the
+ * destination than another legal neighbour does. The root stays possible:
+ * it wins only when going back through it is the cheapest way to the
+ * destination, for example from a dead end. Returns 1 when the pick was
+ * replaced. Cost: 8 x chain length compares, only on a fallback tick. */
+static int offchain_repick(const BrainPathfinder *pf, const DijkstraSlate *s,
+                           const int *chain, int k_min, int chain_len,
+                           int sx, int sy, int dx, int dy,
+                           const int *obstacles, int n_obstacles,
+                           float penalty, int foot_rule,
+                           int *px, int *py) {
+  if (chain_len <= 0 || !pf->edge_cost) return 0;
+  int is_root = (*px == s->src_x && *py == s->src_y)
+                && !(*px == dx && *py == dy);
+  float g_dst = s->g_cost[chain[0]];
+  float sgl = s->g_cost[node_idx(sx, sy, 0)];
+  float sgb = s->g_cost[node_idx(sx, sy, 1)];
+  int s_boat = (foot_rule || !(sgb < sgl)) ? 0 : 1;
+  int s_node = node_idx(sx, sy, s_boat);
+  float best = COST_INF, best_d2 = 1e30f;
+  int bx = -1, by = -1;
+  int k_best = chain_len, k_pick = chain_len;
+  for (int d = 0; d < 8; d++) {
+    int ax = sx + DX8[d], ay = sy + DY8[d];
+    if (ax < 0 || ax > 255 || ay < 0 || ay > 255) continue;
+    if (foot_rule && !foot_step_ok(pf, sx, sy, ax, ay)) continue;
+    float ec = pf->edge_cost[s_node * 8 + d];
+    if (ec >= COST_INF) continue;
+    float step = (ec + tile_hazard(pf, s, ax, ay, s_boat)) * DMUL8[d];
+    if (obs_contains(obstacles, n_obstacles, ax, ay)) step += penalty;
+    int a_node = node_idx(ax, ay, s_boat);
+    float to_go = COST_INF;
+    int k_touch = chain_len;
+    for (int k = k_min; k < chain_len; k++) {
+      int cx = node_x(chain[k]), cy = node_y(chain[k]);
+      int ddx = cx - ax, ddy = cy - ay;
+      if (ddx < -1 || ddx > 1 || ddy < -1 || ddy > 1) continue;
+      if (k < k_touch) k_touch = k;
+      float gc = s->g_cost[chain[k]];
+      if (gc >= COST_INF) continue;
+      float rest = g_dst - gc;
+      if (ddx != 0 || ddy != 0) {
+        int e = 0;
+        for (int q = 0; q < 8; q++) {
+          if (DX8[q] == ddx && DY8[q] == ddy) { e = q; break; }
+        }
+        float ec2 = pf->edge_cost[a_node * 8 + e];
+        if (ec2 >= COST_INF) continue;
+        int c_boat = (chain[k] >= BOAT_OFFSET) ? 1 : 0;
+        rest += (ec2 + tile_hazard(pf, s, cx, cy, c_boat)) * DMUL8[e];
+      }
+      if (rest < to_go) to_go = rest;
+    }
+    if (ax == *px && ay == *py) k_pick = k_touch;
+    if (to_go >= COST_INF) continue;
+    if (k_touch < k_best) k_best = k_touch;
+    float score = step + to_go;
+    float d2 = (float)((ax - dx) * (ax - dx) + (ay - dy) * (ay - dy));
+    if (score < best - 1e-3f || (score < best + 1e-3f && d2 < best_d2)) {
+      best = score; best_d2 = d2; bx = ax; by = ay;
+    }
+  }
+  if (!is_root && k_pick <= k_best) return 0;
+  if (bx < 0 || (bx == *px && by == *py)) return 0;
+  *px = bx;
+  *py = by;
+  return 1;
+}
+
+/* Record which slate gave the next step (see ns_* in brain_pathfinder.h).
+ * The chain itself is already in pf->ns_chain: the trace writes there. */
+static void note_answer(BrainPathfinder *pf, int slate, int si,
+                        int chain_len, int mode) {
+  const DijkstraSlate *s = &pf->dij_slates[slate];
+  pf->ns_valid     = 1;
+  pf->ns_slate     = slate;
+  pf->ns_fresh     = (si == 0);
+  pf->ns_mode      = mode;
+  pf->ns_started   = s->started_tick;
+  pf->ns_version   = s->version;
+  pf->ns_chain_len = chain_len;
+}
+
 int brainPathfinderDijkstraNextStep(BrainPathfinder *pf, int kind,
                                      int sx, int sy,
                                      int dx, int dy,
@@ -3043,6 +3514,7 @@ int brainPathfinderDijkstraNextStep(BrainPathfinder *pf, int kind,
                                      float penalty, int tank_in_boat,
                                      int *out_next_x, int *out_next_y) {
   if (!pf) return 0;
+  pf->ns_valid = 0;
   if (dx < 0 || dx > 255 || dy < 0 || dy > 255) return 0;
   if (out_next_x) *out_next_x = -1;
   if (out_next_y) *out_next_y = -1;
@@ -3083,8 +3555,10 @@ int brainPathfinderDijkstraNextStep(BrainPathfinder *pf, int kind,
     int cur_ni = (c_boat < c_land) ? ni_boat : ni_land;
 
     /* Trace backwards from destination toward source.
-     * Build a reversed chain and find where (sx,sy) appears. */
-    int chain[512];
+     * Build a reversed chain and find where (sx,sy) appears. The chain goes
+     * into pf->ns_chain so the route keep can save the answering slate's
+     * chain without tracing it again. */
+    int *chain = pf->ns_chain;
     int chain_len = 0;
     int steps = 0;
     while (steps++ < NODE_COUNT && chain_len < 512) {
@@ -3099,6 +3573,24 @@ int brainPathfinderDijkstraNextStep(BrainPathfinder *pf, int kind,
       cur_ni = node_idx(px, py, parent_boat);
     }
 
+    /* Lowest chain index a tank on foot can reach: the first boat-layer node
+     * from the source end (the boarding square). Sea tiles and land after
+     * the landing come before it and are only reachable in the boat. A tank
+     * in a boat keeps the whole chain (k_min = 0).
+     *
+     * Only when the slate root is on foot too. A slate rooted in a boat with
+     * the tank now on foot is a stale root (the tank has just landed and the
+     * slate has not restarted): the boarding square is the root itself, often
+     * deep sea, and the land the tank stands on is "after the landing". The
+     * limit would then turn the tank back to the root, so keep the whole
+     * chain (k_min = 0, the old behaviour). Seed 330 bot1 t=184-185. */
+    int k_min = 0;
+    if (!((tank_in_boat >= 0) ? tank_in_boat : s->in_boat) && !s->in_boat) {
+      for (int k = chain_len - 1; k >= 0; k--) {
+        if (chain[k] >= BOAT_OFFSET) { k_min = k; break; }
+      }
+    }
+
     /* chain[0] = destination, chain[chain_len-1] = source (or near it).
      * Find (sx,sy) in the chain and return the immediate next tile
      * (chain[i-1]). Previously this compacted straight runs into a
@@ -3107,7 +3599,7 @@ int brainPathfinderDijkstraNextStep(BrainPathfinder *pf, int kind,
      * as a far waypoint instead of the adjacent tile. The Lua-side
      * path_lookahead already handles LOS-based skipping in steering,
      * so this C-side compaction was redundant — removed. */
-    for (int i = chain_len - 1; i >= 0; i--) {
+    for (int i = chain_len - 1; i >= k_min; i--) {
       if (node_x(chain[i]) == sx && node_y(chain[i]) == sy) {
         if (i <= 0) return 0; /* Already at destination */
         int nnx = node_x(chain[i - 1]);
@@ -3133,7 +3625,8 @@ int brainPathfinderDijkstraNextStep(BrainPathfinder *pf, int kind,
           float best_d2  = 1e30f;
           /* Chain-rank veer: only chain tiles AHEAD of the tank (index < i). */
           int chain_ok = (pf->nextstep_chain_veer != 0.0f)
-                         && chain_rank_pick(pf, s, chain, i, sx, sy, dx, dy,
+                         && chain_rank_pick(pf, s, chain, k_min, i,
+                                            sx, sy, dx, dy,
                                             obstacles, n_obstacles, foot_rule,
                                             &nnx, &nny);
           for (int d = 0; d < 8 && !chain_ok; d++) {
@@ -3180,6 +3673,7 @@ int brainPathfinderDijkstraNextStep(BrainPathfinder *pf, int kind,
             note_sea_veto(pf, sx, sy, veer_rej_x, veer_rej_y, nnx, nny);
           }
         }
+        note_answer(pf, order[si], si, chain_len, need_veer ? 2 : 1);
         if (out_next_x) *out_next_x = nnx;
         if (out_next_y) *out_next_y = nny;
         return 1;
@@ -3199,8 +3693,11 @@ int brainPathfinderDijkstraNextStep(BrainPathfinder *pf, int kind,
      * back to the slate root). No neighbour touches the chain: old pick. */
     if (pf->nextstep_chain_veer != 0.0f) {
       int cx = -1, cy = -1;
-      if (chain_rank_pick(pf, s, chain, chain_len, sx, sy, dx, dy,
+      if (chain_rank_pick(pf, s, chain, k_min, chain_len, sx, sy, dx, dy,
                           obstacles, n_obstacles, foot_rule, &cx, &cy)) {
+        offchain_repick(pf, s, chain, k_min, chain_len, sx, sy, dx, dy,
+                        obstacles, n_obstacles, penalty, foot_rule, &cx, &cy);
+        note_answer(pf, order[si], si, chain_len, 3);
         if (out_next_x) *out_next_x = cx;
         if (out_next_y) *out_next_y = cy;
         return 1;
@@ -3251,11 +3748,170 @@ int brainPathfinderDijkstraNextStep(BrainPathfinder *pf, int kind,
       note_sea_veto(pf, sx, sy, veto_x, veto_y, best_nx, best_ny);
     }
     if (best_nx >= 0) {
+      offchain_repick(pf, s, chain, k_min, chain_len, sx, sy, dx, dy,
+                      obstacles, n_obstacles, penalty, foot_rule,
+                      &best_nx, &best_ny);
+      note_answer(pf, order[si], si, chain_len, 4);
       if (out_next_x) *out_next_x = best_nx;
       if (out_next_y) *out_next_y = best_ny;
       return 1;
     }
   }
+  return 0;
+}
+
+/*********************************************************
+ * Route keep (GoalHunter PF_REROUTE_KEEP_MARGIN / PF_REROUTE_KEEP_FRAC).
+ *
+ * The slates are rooted at the tank, and each new slate can pick a different
+ * first step from a route of near equal cost, so the tank turned from one to
+ * the other and drove in circles (debug session
+ * 20261103_165532_1_v3_anchor_helm_s205, player 2, brain ticks 1524-2266).
+ * The brain saves the route it follows and, when a new slate wants another
+ * first step, asks KeepCheck what the old route costs now. The decision
+ * (margin) is in the brain: cpathfinder.lua M.route_keep.
+ *********************************************************/
+
+int brainPathfinderDijkstraRouteSave(BrainPathfinder *pf) {
+  if (!pf) return 0;
+  if (!pf->ns_valid || pf->ns_chain_len <= 0) {
+    pf->keep_len = 0;
+    return 0;
+  }
+  const DijkstraSlate *s = &pf->dij_slates[pf->ns_slate];
+  memcpy(pf->keep_chain, pf->ns_chain,
+         (size_t)pf->ns_chain_len * sizeof(pf->ns_chain[0]));
+  pf->keep_len          = pf->ns_chain_len;
+  pf->keep_exact        = s->exact;
+  pf->keep_danger_scale = s->danger_scale;
+  return pf->keep_len;
+}
+
+/* Direction index 0..7 (DX8/DY8 order) of a one-square step, or -1. */
+static int step_dir(int ddx, int ddy) {
+  for (int d = 0; d < 8; d++) {
+    if (DX8[d] == ddx && DY8[d] == ddy) return d;
+  }
+  return -1;
+}
+
+/* Cost of one step from node from_ni in direction d, with the arrival
+ * direction cur_dir at from_ni (0xFF = none), priced with the current grids.
+ * Same formula as the normal and wall-shoot branches of the slate expansion
+ * in brainPathfinderDijkstraStep. Two differences, both because the route is
+ * priced without the shells the slate tracked: no shell pruning, and the
+ * wall-break escalation counts only the walls broken on this part of the
+ * route (*walls, from 0). Returns COST_INF when the step cannot be made. */
+static float route_step_cost(const BrainPathfinder *pf, int exact,
+                             float danger_scale, int from_ni, int d,
+                             int cur_dir, int *walls) {
+  int cur_boat = (from_ni >= BOAT_OFFSET) ? 1 : 0;
+  float ec = pf->edge_cost[from_ni * 8 + d];
+  if (ec >= COST_INF) return COST_INF;
+  int nx = node_x(from_ni) + DX8[d];
+  int ny = node_y(from_ni) + DY8[d];
+  if (nx < 0 || nx > 255 || ny < 0 || ny > 255) return COST_INF;
+  int nm = ny * MAP_SIZE + nx;
+  int n_type = pf->map[nm] & 0x0F;
+  int next_boat = next_boat_state(cur_boat, n_type);
+  float tc;
+  if (!next_boat && (n_type == TT_BUILDING || n_type == TT_HALFBUILD)) {
+    float wall_danger = (float)pf->danger_grid[nm] * danger_scale
+                      * (16.0f / fmaxf(3.0f, 0.1f));
+    tc = ec + wall_danger;
+    if (exact) {
+      tc *= wall_escalation_mult(pf, *walls);
+      (*walls)++;
+    }
+  } else {
+    float danger = (float)pf->danger_grid[nm] + (float)pf->danger_offset_grid[nm];
+    if (danger < 0.0f) danger = 0.0f;
+    float spd = (next_boat && is_water_tile(n_type))
+                ? pf->terrain_speed_table[TT_BOAT]
+                : pf->terrain_speed_table[n_type];
+    float inv_spd = 16.0f / fmaxf(spd, 0.1f);
+    tc = ec + danger * danger_scale * inv_spd + (float)pf->overlay_grid[nm];
+    if (pf->map[nm] & 0x80) tc += pf->mine_penalty;
+    if (!next_boat && n_type == TT_RIVER && pf->water_drain_rate > 0.0f) {
+      float wd = pf->water_drain_rate;
+      tc += wd * pf->shell_loss_cost;
+      tc += wd * pf->mine_loss_cost;
+    }
+    if (!next_boat && danger < pf->road_build_danger_max
+        && (n_type == TT_SWAMP || n_type == TT_CRATER
+            || n_type == TT_RUBBLE || n_type == TT_RIVER)) {
+      if (tc > pf->road_build_cost) tc = pf->road_build_cost;
+    }
+  }
+  if (cur_dir != 0xFF) {
+    int diff = abs(cur_dir - d);
+    if (diff > 4) diff = 8 - diff;
+    tc += (float)diff * pf->turn_cost;
+  }
+  return tc * DMUL8[d];
+}
+
+float brainPathfinderDijkstraRouteReprice(const BrainPathfinder *pf,
+                                          int fx, int fy) {
+  if (!pf || !pf->edge_cost || !pf->map || pf->keep_len <= 0) return COST_INF;
+  const int *chain = pf->keep_chain;
+  int len = pf->keep_len;
+  /* From the root end, as NextStep finds the tank. */
+  int k = -1;
+  for (int i = len - 1; i >= 0; i--) {
+    if (node_x(chain[i]) == fx && node_y(chain[i]) == fy) { k = i; break; }
+  }
+  if (k < 0) return COST_INF;
+  int cur_dir = 0xFF;
+  if (k + 1 < len) {
+    cur_dir = step_dir(node_x(chain[k]) - node_x(chain[k + 1]),
+                       node_y(chain[k]) - node_y(chain[k + 1]));
+    if (cur_dir < 0) cur_dir = 0xFF;
+  }
+  float total = 0.0f;
+  int walls = 0;
+  for (int i = k; i > 0; i--) {
+    int d = step_dir(node_x(chain[i - 1]) - node_x(chain[i]),
+                     node_y(chain[i - 1]) - node_y(chain[i]));
+    if (d < 0) return COST_INF;
+    float c = route_step_cost(pf, pf->keep_exact, pf->keep_danger_scale,
+                              chain[i], d, cur_dir, &walls);
+    if (c >= COST_INF) return COST_INF;
+    total += c;
+    cur_dir = d;
+  }
+  return total;
+}
+
+int brainPathfinderDijkstraKeepCheck(const BrainPathfinder *pf,
+                                     int tx, int ty, int ox, int oy,
+                                     int dx, int dy,
+                                     float *g_new, float *g_keep) {
+  if (!pf || !pf->ns_valid || pf->ns_chain_len <= 0) return 1;
+  if (tx < 0 || tx > 255 || ty < 0 || ty > 255) return 1;
+  if (ox < 0 || ox > 255 || oy < 0 || oy > 255) return 4;
+  if (!pf->ns_fresh) return 2;
+  if (pf->overlay_grid[oy * MAP_SIZE + ox] >= 32767) return 3;
+  const DijkstraSlate *s = &pf->dij_slates[pf->ns_slate];
+  if (!s->g_cost) return 1;
+  float gt = fminf(s->g_cost[node_idx(tx, ty, 0)], s->g_cost[node_idx(tx, ty, 1)]);
+  float go = fminf(s->g_cost[node_idx(ox, oy, 0)], s->g_cost[node_idx(ox, oy, 1)]);
+  float gd = s->g_cost[pf->ns_chain[0]];
+  if (go >= COST_INF) return 4;
+  if (gt >= COST_INF) gt = 0.0f; /* tank on no layer of this slate: from the root */
+  int end = pf->keep_len > 0 ? pf->keep_chain[0] : -1;
+  if (end < 0 || node_x(end) != dx || node_y(end) != dy) return 5;
+  float rep = brainPathfinderDijkstraRouteReprice(pf, ox, oy);
+  if (rep >= COST_INF) return 5;
+  /* g is cost from the slate root. The slate restarts on the tank's tile, so
+   * the root is normally the tank (gt = 0); otherwise these are the costs
+   * from the tank's place on the slate, never below 0. */
+  float to_old = go - gt;
+  float to_dst = gd - gt;
+  if (to_old < 0.0f) to_old = 0.0f;
+  if (to_dst < 0.0f) to_dst = 0.0f;
+  if (g_new)  *g_new  = to_dst;
+  if (g_keep) *g_keep = to_old + rep;
   return 0;
 }
 
@@ -3952,6 +4608,12 @@ static BYTE lgmGetBrainManSpeed(BrainPathfinder *pf, BYTE mx, BYTE my) {
 static void lgmSeedManSpeed(BrainPathfinder *pf) {
   memcpy(pf->man_speed, lgm_man_speed, sizeof(pf->man_speed));
   pf->man_speed_blessed = MAP_MANSPEED_TREFBASE;
+  pf->lgm_arrive = LGM_MAX_GOAL;
+}
+
+void brainPathfinderSetLgmArrive(BrainPathfinder *pf, int tolerance) {
+  if (!pf || tolerance < 1 || tolerance > 255) return;
+  pf->lgm_arrive = (uint8_t)tolerance;
 }
 
 void brainPathfinderSetManSpeed(BrainPathfinder *pf, int type, int speed) {
@@ -4098,8 +4760,11 @@ static int lgmTravelTicksCore(BrainPathfinder *pf,
     {
       int diffx = (int)x - (int)dx;
       int diffy = (int)y - (int)dy;
-      if (diffx >= LGM_MIN_GOAL && diffx <= LGM_MAX_GOAL &&
-          diffy >= LGM_MIN_GOAL && diffy <= LGM_MAX_GOAL) {
+      /* lgm.c: within lgm_arrive_tolerance on both axes (classic
+       * LGM_MIN_GOAL .. LGM_MAX_GOAL, -16 .. 16). */
+      int tol = (int)pf->lgm_arrive;
+      if (diffx >= -tol && diffx <= tol &&
+          diffy >= -tol && diffy <= tol) {
         return tick;
       }
     }
@@ -4141,6 +4806,57 @@ int brainPathfinderLgmWalkPathMap(BrainPathfinder *pf,
   lgmTravelTicksCore(pf, sx, sy, dx, dy, blessX, blessY,
                      maxTicks, stuckTicks, pathX, pathY, pathMax, &n);
   return n;
+}
+
+int brainPathfinderLgmWalkPath(BrainPathfinder *pf,
+                                WORLD sx, WORLD sy, BYTE dmx, BYTE dmy,
+                                BYTE blessX, BYTE blessY,
+                                int maxTicks, int stuckTicks,
+                                WORLD *pathX, WORLD *pathY, int pathMax) {
+  WORLD dx = ((WORLD)dmx << TANK_SHIFT_MAPSIZE) + MAP_SQUARE_MIDDLE;
+  WORLD dy = ((WORLD)dmy << TANK_SHIFT_MAPSIZE) + MAP_SQUARE_MIDDLE;
+  int n = 0;
+  lgmTravelTicksCore(pf, sx, sy, dx, dy, blessX, blessY,
+                     maxTicks, stuckTicks, pathX, pathY, pathMax, &n);
+  return n;
+}
+
+int brainPathfinderLgmManSpeed(BrainPathfinder *pf, BYTE mx, BYTE my) {
+  if (!pf || !pf->map) return 0;
+  return (int)lgmGetBrainManSpeed(pf, mx, my);
+}
+
+int brainPathfinderLgmReachFlood(BrainPathfinder *pf, BYTE smx, BYTE smy,
+                                 BYTE blessX, BYTE blessY, uint8_t *mark) {
+  uint16_t *queue;
+  int head = 0, tail = 0, count;
+  static const int dx[4] = { 1, -1, 0, 0 };
+  static const int dy[4] = { 0, 0, 1, -1 };
+  if (!pf || !pf->map || !mark) return -1;
+  queue = (uint16_t *)malloc(sizeof(uint16_t) * MAP_SIZE * MAP_SIZE);
+  if (!queue) return -1;
+  memset(mark, 0, MAP_SIZE * MAP_SIZE);
+  mark[smy * MAP_SIZE + smx] = 1;
+  queue[tail++] = (uint16_t)(smy * MAP_SIZE + smx);
+  count = 1;
+  while (head < tail) {
+    int i = queue[head++];
+    BYTE x = (BYTE)(i % MAP_SIZE), y = (BYTE)(i / MAP_SIZE);
+    int d;
+    if ((head & 1023) == 0 && BRAIN_PF_ABORTED(pf)) { free(queue); return -1; }
+    for (d = 0; d < 4; d++) {
+      BYTE nx = (BYTE)(x + dx[d]), ny = (BYTE)(y + dy[d]);
+      int ni = ny * MAP_SIZE + nx;
+      if (mark[ni]) continue;
+      if (lgmGetBrainManSpeed(pf, nx, ny) > 0 || (nx == blessX && ny == blessY)) {
+        mark[ni] = 1;
+        queue[tail++] = (uint16_t)ni;
+        count++;
+      }
+    }
+  }
+  free(queue);
+  return count;
 }
 
 /* ------------------------------------------------------------------ */
@@ -4275,13 +4991,7 @@ static int simulate_shot_walk(const BrainPathfinder *pf,
    * half-tile. For PILL shooter the engine passes PILLBOX_FIRE_DISTANCE
    * (8.375) directly. Keep len_units float so shellLifeTicks sees the
    * same fractional value the engine does. */
-  float len_units;
-  if (shooter_type == BRAIN_SHOT_SHOOTER_PILL) {
-    len_units = PILLBOX_FIRE_DISTANCE;
-  } else {
-    int sl = (sight_len > 0) ? sight_len : (int) pf->gunsight_max;
-    len_units = sl / 2.0f;
-  }
+  float len_units = shot_len_units(pf, shooter_type, sight_len, 0);
 
   /* Spawn position + lifetime budget come from shells.c so the
    * simulator can never drift from the engine's actual shell. The
@@ -4369,18 +5079,14 @@ static int simulate_shot_walk_tanks(const BrainPathfinder *pf,
                                      BrainShotTile *out_tiles, int max_tiles) {
   if (out_tiles == NULL || max_tiles <= 0) return 0;
 
-  int len_units;
-  if (shooter_type == BRAIN_SHOT_SHOOTER_PILL) {
-    len_units = (int)PILLBOX_FIRE_DISTANCE;
-  } else {
-    int sl = (sight_len > 0) ? sight_len : (int) pf->gunsight_max;
-    len_units = sl / 2;
-  }
+  float len_units = shot_len_units(pf, shooter_type, sight_len, 1);
+  const int exact = pf->shot_sim_exact;
+  const WORLD hitR = (WORLD) pf->tank_hit_radius;
 
   WORLD x, y;
   shellSpawnPos(origin_wx, origin_wy, angle, (int) pf->shell_speed,
                 (int) pf->shell_start_add, &x, &y);
-  int ticks = shellLifeTicks((float) len_units, (int) pf->shell_life,
+  int ticks = shellLifeTicks(len_units, (int) pf->shell_life,
                              (int) pf->shell_start_add);
 
   int32_t xStep = 0, yStep = 0;
@@ -4426,11 +5132,15 @@ static int simulate_shot_walk_tanks(const BrainPathfinder *pf,
     x = (WORLD)((int)x + xMove);
     y = (WORLD)((int)y + yMove);
 
-    /* Tank hitbox check — 128 wu box, same as tankIsTankHit */
+    /* Tank hit test: the engine's own (utilIsTankHit, the test
+     * tankShellInHitZone makes), or the old 128 box. */
     for (int i = 0; i < num_tanks; i++) {
       if (tanks[i].player_num == owner_player) continue;
-      if (abs((int)tanks[i].wx - (int)x) < 128 &&
-          abs((int)tanks[i].wy - (int)y) < 128) {
+      bool in_zone = exact
+          ? utilIsTankHit(tanks[i].wx, tanks[i].wy, 0, x, y, 0, hitR)
+          : (abs((int)tanks[i].wx - (int)x) < 128 &&
+             abs((int)tanks[i].wy - (int)y) < 128);
+      if (in_zone) {
         int mx = (int)((unsigned)x >> TANK_SHIFT_MAPSIZE);
         int my = (int)((unsigned)y >> TANK_SHIFT_MAPSIZE);
         out_tiles[count].mx = (uint8_t)mx;
@@ -4468,10 +5178,9 @@ int brainPathfinderSimulateShot(const BrainPathfinder *pf,
                                  BrainShotTile *out_tiles, int max_tiles) {
   if (pf == NULL || out_tiles == NULL || max_tiles <= 0) return 0;
   if (origin_wx == target_wx && origin_wy == target_wy) return 0;
-  /* Angle conversion lives in shells.c so both engine and brain use
-   * the same int rounding. */
-  TURNTYPE angle = shellAngleFromTarget(origin_wx, origin_wy,
-                                        target_wx, target_wy);
+  /* The angle each shooter's own fire code uses (shells.c / util.c). */
+  TURNTYPE angle = shot_angle_to(pf, shooter_type, origin_wx, origin_wy,
+                                 target_wx, target_wy);
   return simulate_shot_walk(pf, origin_wx, origin_wy, angle,
                             shooter_type, sight_len,
                             out_tiles, max_tiles);
@@ -4489,6 +5198,12 @@ int brainPathfinderSimulateShotAngle(const BrainPathfinder *pf,
    * uses a 256-entry sin/cos table internally but interpolates at
    * the call site for sub-brad accuracy. */
   float a = fmodf(fmodf(angle, 256.0f) + 256.0f, 256.0f);
+  /* An angle already in range goes in as it is, as the engine fires it.
+   * The wrap above is not exact for one: a + 256 rounds off the low bits
+   * of a small angle, and utilCalcAngle gives exactly 256 for a target
+   * due north of a pill (BRADIANS_MAX - 0), which the pill fires at 256,
+   * not 0. Both give other steps. */
+  if (pf->shot_sim_exact && angle >= 0.0f && angle <= 256.0f) a = angle;
   return simulate_shot_walk(pf, origin_wx, origin_wy, (TURNTYPE)a,
                             shooter_type, sight_len,
                             out_tiles, max_tiles);
@@ -4504,8 +5219,8 @@ int brainPathfinderSimulateShotWithTanks(const BrainPathfinder *pf,
                                           BrainShotTile *out_tiles, int max_tiles) {
   if (pf == NULL || out_tiles == NULL || max_tiles <= 0) return 0;
   if (origin_wx == target_wx && origin_wy == target_wy) return 0;
-  TURNTYPE angle = shellAngleFromTarget(origin_wx, origin_wy,
-                                        target_wx, target_wy);
+  TURNTYPE angle = shot_angle_to(pf, shooter_type, origin_wx, origin_wy,
+                                 target_wx, target_wy);
   return simulate_shot_walk_tanks(pf, origin_wx, origin_wy, angle,
                                   shooter_type, sight_len,
                                   tanks, num_tanks, owner_player,

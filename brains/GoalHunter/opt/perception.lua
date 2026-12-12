@@ -15,6 +15,7 @@ local danger   = require("danger")
 local threat   = require("threat")
 local kill_lgm = require("kill_lgm")
 local print2   = require("print2")
+local LB       = require("longbuild")   -- C.LONG_BUILD_TERMS memory + sea mask
 
 local M = {}
 
@@ -68,6 +69,25 @@ do
     end
   end
 end
+-- DEFEND_ALARM_LGM (Andrew, 2026-12-04): the wider disc the build watch
+-- sweeps while that knob is on, radius max(BUILD_RADIUS, LGM_TILES) = 5.
+-- Same flat layout.  Condition 2b still counts only builds inside
+-- BUILD_RADIUS; the outer ring feeds only the LGM path's _alarm_lgm_build.
+local ALARM_STAMP_LGM = {}
+local ALARM_STAMP_LGM_N = 0
+do
+  local R = math.max(C.DEFEND_ALARM_BUILD_RADIUS or 4, C.DEFEND_ALARM_LGM_TILES or 5)
+  local Ri = math.ceil(R)
+  for dy = -Ri, Ri do
+    for dx = -Ri, Ri do
+      if dx * dx + dy * dy <= R * R then
+        ALARM_STAMP_LGM[ALARM_STAMP_LGM_N + 1] = dx
+        ALARM_STAMP_LGM[ALARM_STAMP_LGM_N + 2] = dy
+        ALARM_STAMP_LGM_N = ALARM_STAMP_LGM_N + 2
+      end
+    end
+  end
+end
 -- Snapshot sentinel for "a deployed HOSTILE pill stands on this tile".  Kept
 -- out of the 0..13 terrain range so one number per tile carries both facts.
 local ALARM_HOSTILE_PILL = 100
@@ -92,6 +112,7 @@ local ALARM_HIT_RING = 24
 --
 -- Deterministic: the NEAREST muzzle wins and ties break on the lower pill id,
 -- so pairs() order never reaches the answer.
+local SHELL_NEUTRAL = 2  -- SHELLS_BRAIN_NEUTRAL (shells.h): pillbox fire
 local function shell_source_class(world, ob)
   local ux =  U.bsin(ob.direction) / 128
   local uy = -U.bcos(ob.direction) / 128
@@ -121,6 +142,30 @@ local function shell_source_class(world, ob)
   end
   if best_owner == "hostile" then return "epill", best_id end
   if best_owner == "neutral" then return "npill", best_id end
+  -- C.DEFEND_ALARM_ALLY_SHELL_EXEMPT: a shell labelled NEUTRAL (2) is pill
+  -- fire by definition (shells.c gives a pillbox's shell owner NEUTRAL), so
+  -- a back-ray miss must not turn it into "tank". Blame the nearest live
+  -- hostile/neutral pill whose range (PILLBOX_RANGE_WU) covers the shell,
+  -- at that pill's owner class; with none, "npill" (not an enemy hit).
+  if C.DEFEND_ALARM_ALLY_SHELL_EXEMPT and ob.info == SHELL_NEUTRAL then
+    local lim = C.PILLBOX_RANGE_WU or 2048
+    local lim2 = lim * lim
+    local bd2, bid, bowner = nil, nil, nil
+    for pid, p in pairs(world.pills) do
+      if (p.owner == "hostile" or p.owner == "neutral")
+         and (p.health or 0) > 0 and not p.in_tank then
+        local dx = U.m2w(p.mx) - ob.x
+        local dy = U.m2w(p.my) - ob.y
+        local d2 = dx * dx + dy * dy
+        if d2 <= lim2
+           and (bd2 == nil or d2 < bd2 or (d2 == bd2 and pid < bid)) then
+          bd2, bid, bowner = d2, pid, p.owner
+        end
+      end
+    end
+    if bowner == "hostile" then return "epill", bid end
+    return "npill", bid
+  end
   return "tank", nil
 end
 M.shell_source_class = shell_source_class
@@ -141,6 +186,7 @@ function M.update(state, world, info)
   local pill_threats = {}
   local nearest_hostile_pill = nil
   local nearest_hostile_pill_dist = math.huge
+  local pill_threat_euclid = C.PILL_THREATS_EUCLID
   local friendly_pills_damaged = 0
   local friendly_pill_count = 0
   local dead_neutral_pill_count = 0
@@ -174,7 +220,10 @@ function M.update(state, world, info)
         elseif p.owner == "neutral" then
           neutral_pill_count = neutral_pill_count + 1
         end
-        local d = U.mdist(tmx, tmy, p.mx, p.my)
+        -- C.PILL_THREATS_EUCLID: straight-line distance (a (5,5) pill is
+        -- 7.07, in range); false = the old Manhattan distance.
+        local d = pill_threat_euclid and U.edist(tmx, tmy, p.mx, p.my)
+                  or U.mdist(tmx, tmy, p.mx, p.my)
         -- Track nearest hostile/neutral pill (any distance)
         if d < nearest_hostile_pill_dist then
           nearest_hostile_pill_dist = d
@@ -245,7 +294,7 @@ function M.update(state, world, info)
       enemy_tank_count = enemy_tank_count + 1
       local omx = bit.rshift(ob.x, 8)
       local omy = bit.rshift(ob.y, 8)
-      local d = U.mdist(tmx, tmy, omx, omy)
+      local d = U.rdist(tmx, tmy, omx, omy)
 
       -- Match to closest previous-frame tank, then compute velocity by
       -- averaging position delta over the last N ticks of history. Raw
@@ -437,7 +486,7 @@ function M.update(state, world, info)
         track[id] = nil
       else
         ghost_tanks[#ghost_tanks + 1] = {
-          mx = gmx, my = gmy, dist = U.mdist(tmx, tmy, gmx, gmy),
+          mx = gmx, my = gmy, dist = U.rdist(tmx, tmy, gmx, gmy),
           obj = nil, id = id, speed = tr.speed or 0,
           wx = gwx, wy = gwy, vx = tr.vx or 0, vy = tr.vy or 0,
           svx = tr.vx or 0, svy = tr.vy or 0,
@@ -455,6 +504,9 @@ function M.update(state, world, info)
   perc.enemy_tank_count = enemy_tank_count
   perc.enemy_tanks = enemy_tanks
   perc.ghost_tanks = ghost_tanks
+  -- C.LONG_BUILD_TERMS: remember the enemy tanks seen this tick and run one
+  -- slice of the outer-sea mask job (longbuild.lua). Off = never called.
+  if C.LONG_BUILD_TERMS then LB.tick(state, enemy_tanks) end
 
   -- ----- Enemy LGM tracking: detect parachutes (dead enemy LGM) -----
   local enemy_lgm_sightings = state._enemy_lgm_sightings or {}
@@ -598,47 +650,8 @@ function M.update(state, world, info)
     cpf.set_lgm_blocked(blocked, road)
   end
 
-  -- Friendly-fire repair guard: stamp any friendly pill a friendly shot (own OR
-  -- ally) is sitting on / right next to, so eval_repair_pill won't heal a pill
-  -- the team is shooting down to reposition. Observing the actual bullet is more
-  -- reliable than the repos broadcast (no latency) AND covers our OWN shots, so
-  -- we don't heal the pill we were just about to move.
-  --
-  -- A SHELL'S `info` IS AN ENUM, NOT A BITFIELD (2026-09-06 fix). The C side
-  -- fills it from shells.h's SHELLS_BRAIN_* -- FRIENDLY 0, HOSTILE 1,
-  -- NEUTRAL 2 (brain_data.c:493-497, shells.c:1199-1203) -- so the only
-  -- friendly value is 0. This test used to read
-  -- `bit.band(ob.info, OBJECT_HOSTILE) == 0`, the predicate for a TANK's info
-  -- byte, which is also true of NEUTRAL(2): every round a neutral pillbox
-  -- fired counted as our own team's friendly fire, and any friendly pill
-  -- within one tile of that round's flight path went unrepairable for
-  -- REPAIR_FRIENDLY_FIRE_REJECT_TICKS (400) -- refreshed by the next round,
-  -- so in practice forever while a neutral pill was shooting past it. The two
-  -- other shell scans in this file already read the enum correctly
-  -- (`ob.info == SHELL_FRIENDLY`, SHELL_FRIENDLY = 0); this one now matches.
-  -- cheb<=1 window absorbs fast shells skipping a tile between snapshot ticks.
-  local fshot_tiles = nil
-  for _, ob in ipairs(info.objects) do
-    if ob.type == 1 and ob.info == 0 then  -- 1 = OBJECT_SHOT, 0 = SHELLS_BRAIN_FRIENDLY
-      fshot_tiles = fshot_tiles or {}
-      fshot_tiles[U.mkey(bit.rshift(ob.x, 8), bit.rshift(ob.y, 8))] = true
-    end
-  end
-  if fshot_tiles then
-    for _, p in pairs(world.pills) do
-      if p.owner == "friendly" and p.health > 0 and not p.in_tank then
-        for ddy = -1, 1 do
-          for ddx = -1, 1 do
-            local nx, ny = p.mx + ddx, p.my + ddy
-            if nx >= 0 and nx <= 255 and ny >= 0 and ny <= 255
-               and fshot_tiles[U.mkey(nx, ny)] then
-              p._friendly_shot_tick = now
-            end
-          end
-        end
-      end
-    end
-  end
+  -- Friendly-fire repair guard (M.stamp_friendly_fire below).
+  M.stamp_friendly_fire(state, world, info, now)
 
   -- ----- Allied LGM protection (aIndy: avoid driving over allied LGMs) -----
   -- ----- Enemy LGM tracking (live sightings in 15x15 view) --------------
@@ -656,6 +669,11 @@ function M.update(state, world, info)
   local prev_enemy_lgms = state._prev_enemy_lgms or state._elgm_buf_b
   local enemy_lgms = (prev_enemy_lgms == state._elgm_buf_a) and state._elgm_buf_b
                                                              or state._elgm_buf_a
+  -- The shell rules for the kill-LGM and capture-LGM-hunt aim
+  -- (C.LGM_SHELL_MODEL_RULES; kill_lgm keeps the classic values when a
+  -- host sends none). Every think, before predict_aim.
+  kill_lgm.set_rules(info.rules)
+  danger.set_rules(info.rules)
   local n_lgm = 0
   for _, ob in ipairs(info.objects) do
     if ob.type == OBJECT_BUILDMAN then
@@ -687,14 +705,10 @@ function M.update(state, world, info)
           seen_since = best_match.seen_since
           near_tank_idnum = best_match.near_tank_idnum
         end
-        -- First sighting: associate with the nearest visible enemy tank.
-        if near_tank_idnum == nil then
-          local best_t_d = 4 * 256  -- 4 tile tolerance
-          for _, et in ipairs(enemy_tanks) do
-            local md = math.abs(et.wx - ob.x) + math.abs(et.wy - ob.y)
-            if md < best_t_d then best_t_d = md; near_tank_idnum = et.id end
-          end
-        end
+        -- His tank (kill_lgm.owner_tank_id): C.LGM_OWNER_BY_IDNUM = the
+        -- enemy tank with id == ob.idnum (2026-12-07); off = the nearest
+        -- enemy tank within 4 tiles on first sighting.
+        near_tank_idnum = kill_lgm.owner_tank_id(ob, near_tank_idnum, enemy_tanks)
         local _ent = {
           mx = lmx, my = lmy,
           wx = ob.x, wy = ob.y,
@@ -702,7 +716,7 @@ function M.update(state, world, info)
           idnum = ob.idnum,
           seen_since = seen_since,
           near_tank_idnum = near_tank_idnum,
-          dist = U.mdist(tmx, tmy, lmx, lmy),
+          dist = U.rdist(tmx, tmy, lmx, lmy),
         }
         -- Lead-predict for kill_lgm targeting.  EMA-smoothed velocity +
         -- convergence loop (D ↔ flight_ticks) produces the aim point and
@@ -720,9 +734,31 @@ function M.update(state, world, info)
           _ent.dest_wy     = h.dest_wy
           _ent.dest_locked = h.dest_locked
           _ent.lock_status = h.lock_status
+          -- LGM_DEST_AIM: straight-line walk into a dead hostile pill?  The
+          -- lock rides h (read by predict_aim below) and the entry (overlay).
+          -- Knob off: never run, h.dest_pill stays nil, old aim exactly.
+          if C.LGM_DEST_AIM then
+            local dp, ray, why = kill_lgm.find_dest_pill(h, _ent, world.pills, enemy_tanks, now)
+            h.dest_pill = dp
+            _ent.dest_pill, _ent.dest_ray, _ent.dest_why = dp, ray, why
+            -- LGM_DEST_PASS_THROUGH: the pill he just walked through (not his job).
+            _ent.dest_passed = h.dest_passed
+            local passed_now = h.dest_pass_tick == now and h.dest_pass_id or nil
+            local log_key = dp and ("lock#" .. tostring(dp.id)) or why
+            if h.dest_log_key ~= log_key or passed_now then
+              h.dest_log_key = log_key
+            end
+            -- LGM_DEST_HOLD_FIRE: his tank's last known position, for the
+            -- walk off the pill tile after the build (predict_dest_hold).
+            -- C.LGM_AIM_RETURN_PURSUIT reads it too (with his tank's velocity).
+            if C.LGM_DEST_HOLD_FIRE or C.LGM_AIM_RETURN_PURSUIT then
+              kill_lgm.note_owner_pos(h, _ent, enemy_tanks, now)
+            end
+          end
         end
         local aim_wx, aim_wy, sl, ft, d_wu, tier = kill_lgm.predict_aim(
           info.tankx, info.tanky, _ent, h)
+        _ent.stop_return = h and h.stop_return or nil   -- LGM_LEAD_STOP_RETURN
         _ent.predicted_wx     = aim_wx
         _ent.predicted_wy     = aim_wy
         _ent.predicted_mx     = bit.rshift(math.floor(aim_wx), 8)
@@ -731,6 +767,14 @@ function M.update(state, world, info)
         _ent.flight_ticks     = ft
         _ent.predicted_dist_wu = d_wu
         _ent.predict_tier     = tier
+        -- C.LGM_AIM_RETURN_PURSUIT: his walk home behind his moving tank.
+        _ent.pursuit = h and h.pursuit or nil
+        -- LGM_DEST_HOLD_FIRE: the fire gates hold the trigger on this flag.
+        -- Only predict_aim's hold branch sets tier dest_pill_hold, so the
+        -- flag is false with the knob (or LGM_DEST_AIM) off.
+        _ent.dest_hold   = (tier == "dest_pill_hold")
+        _ent.dest_timing = h and h.dest_timing or nil
+        _ent.dest_intercept = h and h.dest_intercept or nil   -- LGM_DEST_INTERCEPT
         n_lgm = n_lgm + 1
         enemy_lgms[n_lgm] = _ent
       end
@@ -827,6 +871,15 @@ function M.update(state, world, info)
     local er2  = er * er
     local br   = C.DEFEND_ALARM_BUILD_RADIUS or 4
     local br2  = br * br
+    -- DEFEND_ALARM_LGM (Andrew, 2026-12-04): a hostile LGM within lr of the
+    -- pill THIS tick also puts it on the watch list, and the sweep then uses
+    -- the wider ALARM_STAMP_LGM disc.  Knob off: lgm_on false, every line
+    -- below runs exactly as before.
+    local lgm_on = C.DEFEND_ALARM_LGM and true or false
+    local lr   = C.DEFEND_ALARM_LGM_TILES or 5
+    local lr2  = lr * lr
+    local stamp, stamp_n = ALARM_STAMP, ALARM_STAMP_N
+    if lgm_on then stamp, stamp_n = ALARM_STAMP_LGM, ALARM_STAMP_LGM_N end
     -- Tile -> deployed HOSTILE pill, built once for the whole sweep.
     local hostile_tiles = nil
     for _, p in pairs(world.pills) do
@@ -842,12 +895,33 @@ function M.update(state, world, info)
           local ddx, ddy = e.mx - p.mx, e.my - p.my
           if ddx * ddx + ddy * ddy <= er2 then watched = true; break end
         end
-        if not watched then
+        -- DEFEND_ALARM_LGM: the nearest hostile LGM seen THIS tick within lr.
+        -- Ties go to the lower list index (the info.objects order).
+        local lgm_watch = false
+        if lgm_on then
+          local best_d2 = nil
+          for i = 1, n_lgm do
+            local e = enemy_lgms[i]
+            local ddx, ddy = e.mx - p.mx, e.my - p.my
+            local d2 = ddx * ddx + ddy * ddy
+            if d2 <= lr2 and (best_d2 == nil or d2 < best_d2) then
+              best_d2 = d2
+              p._alarm_lgm5_mx, p._alarm_lgm5_my = e.mx, e.my
+            end
+          end
+          if best_d2 then
+            lgm_watch = true
+            p._alarm_lgm5_tick = now
+          end
+        end
+        if not (watched or lgm_watch) then
           -- Off the watch list: keep the snapshot (cheap, bounded by the pill
           -- count) but mark it stale so the next sweep re-primes.
           p._alarm_watch_gap = true
         else
-          p._alarm_watch_tick = now
+          -- _alarm_watch_tick stays "a hostile TANK was in the ring" (the
+          -- viz draws the stamp from it); an LGM-only watch does not set it.
+          if watched then p._alarm_watch_tick = now end
           -- Hostile LGM inside the stamp — trigger 2b's attribution, and the
           -- gate on the terrain sweep below.  This scan runs EVERY watched
           -- tick and is NOT gated by anything: it walks the enemy-LGM list the
@@ -886,8 +960,15 @@ function M.update(state, world, info)
         -- tick and only diffs from the next — the same rule as the
         -- watching-gap case, so a change that happened while we were not
         -- looking is never reported as new.
-        local lgm_fresh = watched and p._alarm_lgm_tick
-                          and (now - p._alarm_lgm_tick) <= win
+        -- DEFEND_ALARM_LGM: an LGM-only watch counts as watching, and a
+        -- hostile LGM seen within lr inside the window also opens the gate.
+        -- Knob off: lgm_watch is false and _alarm_lgm5_tick is never set, so
+        -- this is the old predicate.
+        watched = watched or lgm_watch
+        local lgm_fresh = watched and ((p._alarm_lgm_tick
+                          and (now - p._alarm_lgm_tick) <= win)
+                          or (lgm_on and p._alarm_lgm5_tick
+                          and (now - p._alarm_lgm5_tick) <= win))
         if watched and not lgm_fresh then
           p._alarm_watch_gap = true
         elseif lgm_fresh then
@@ -904,9 +985,10 @@ function M.update(state, world, info)
           local prime = (snap == nil) or p._alarm_watch_gap
           if snap == nil then snap = {}; p._alarm_terr = snap end
           p._alarm_watch_gap = nil
-          for i = 1, ALARM_STAMP_N, 2 do
-            local sx = p.mx + ALARM_STAMP[i]
-            local sy = p.my + ALARM_STAMP[i + 1]
+          for i = 1, stamp_n, 2 do
+            local odx, ody = stamp[i], stamp[i + 1]
+            local sx = p.mx + odx
+            local sy = p.my + ody
             if U.in_map(sx, sy) then
               local key = sy * 256 + sx
               local cur = hostile_tiles[key] and ALARM_HOSTILE_PILL
@@ -917,7 +999,16 @@ function M.update(state, world, info)
                   local what = (cur == ALARM_HOSTILE_PILL) and "epill"
                                or ALARM_BUILT_TT[cur]
                   if what then
-                    p._alarm_build = { t = now, mx = sx, my = sy, what = what }
+                    local od2 = odx * odx + ody * ody
+                    -- Condition 2b: inside BUILD_RADIUS only, as before.
+                    if od2 <= br2 then
+                      p._alarm_build = { t = now, mx = sx, my = sy, what = what }
+                    end
+                    -- DEFEND_ALARM_LGM: the LGM path's "new wall/pill within
+                    -- LGM_TILES" evidence.
+                    if lgm_on and od2 <= lr2 then
+                      p._alarm_lgm_build = { t = now, mx = sx, my = sy, what = what }
+                    end
                   end
                 end
               end
@@ -973,6 +1064,33 @@ function M.update(state, world, info)
           end
           p._ally_heat_tick = now
         elseif h.other > 0 then
+        end
+      end
+    end
+  end
+
+  -- ----- Defend alarm heat: hostile shell at a team pill RIGHT NOW -----
+  -- C.DEFEND_ALARM_HEAT (Andrew, Nov 18).  attack.lua's defend heat calls
+  -- the defended pill ENGAGED, and never heats it, while an enemy hit it in
+  -- the alarm window OR a shell labelled SHELLS_BRAIN_HOSTILE (1, an enemy
+  -- TANK's shell) is within HEAT_ALLY_SHELL_RADIUS of it this tick.  Only the
+  -- hostile label counts: pill fire is labelled NEUTRAL (shells.c gives a
+  -- pill's shell owner NEUTRAL), so counting neutral would mark the pill
+  -- engaged every time it fires back at the tank.  Friendly AND allied pills
+  -- (the alarm defends both).  Stamp only; read by attack.defend_heat_engaged.
+  if C.DEFEND_ALARM_HEAT then
+    local SHELL_HOSTILE = 1   -- SHELLS_BRAIN_HOSTILE (shells.h)
+    local r = C.HEAT_ALLY_SHELL_RADIUS or 2
+    for _, ob in ipairs(info.objects) do
+      if ob.type == OBJECT_SHOT and ob.info == SHELL_HOSTILE then
+        local smx = bit.rshift(ob.x, 8)
+        local smy = bit.rshift(ob.y, 8)
+        for _, p in pairs(world.pills) do
+          if (p.owner == "friendly" or p.owner == "allied")
+             and not (p.in_tank or p.carrier or p._synth_carry)
+             and math.abs(p.mx - smx) <= r and math.abs(p.my - smy) <= r then
+            p._hostile_shell_tick = now
+          end
         end
       end
     end
@@ -1104,7 +1222,32 @@ function M.update(state, world, info)
           --   npill — a NEUTRAL pillbox's stray        -> NOT an enemy, ignored
           -- Compacted to the window on write and capped, so it needs no
           -- per-tick sweep of its own.
-          if C.DEFEND_ALARM_MODE and (src == "tank" or src == "epill") then
+          -- C.DEFEND_ALARM_HEAT: OUR OWN heat shell (or an ally's) must not
+          -- count.  With no hostile shell logged at the pill (how ~= "shell")
+          -- the fallback blames a nearby enemy tank ("presence_tank"), and
+          -- during a defend heat an enemy tank IS near.  So a hit inside
+          -- HEAT_SELF_STAMP_TICKS of our heat shot (_heat_shot_tick) or of an
+          -- all-friendly shell watch stamp (_ally_heat_tick), with no hostile
+          -- shell seen, stays out of the ring: it would otherwise raise the
+          -- alarm on a pill we heated, or mark it engaged mid-volley.
+          -- C.DEFEND_ALARM_ALLY_SHELL_EXEMPT: the same rule when the log DID
+          -- see a shell, unless that shell was an enemy tank's (src "tank":
+          -- with the neutral fix above only a HOSTILE-labelled shell gives
+          -- "tank"). Pill strays near the pill while an ally's (or our own)
+          -- shell lands must not turn the ally's hit into an enemy hit.
+          local self_heat = false
+          if C.DEFEND_ALARM_HEAT
+             and (how ~= "shell"
+                  or (C.DEFEND_ALARM_ALLY_SHELL_EXEMPT and src ~= "tank")) then
+            local hs = C.HEAT_SELF_STAMP_TICKS or 150
+            self_heat = (p._heat_shot_tick and (hit - p._heat_shot_tick) < hs)
+                        or (p._ally_heat_tick and (hit - p._ally_heat_tick) < hs)
+                        or false
+            if self_heat then
+            end
+          end
+          if C.DEFEND_ALARM_MODE and (src == "tank" or src == "epill")
+             and not self_heat then
             local ring = p._alarm_hits
             if not ring then ring = {}; p._alarm_hits = ring end
             local win = C.DEFEND_ALARM_WINDOW_TICKS or 250
@@ -1162,7 +1305,9 @@ function M.update(state, world, info)
     for id, b in pairs(world.bases) do
       if b.mx == bmx and b.my == bmy then
         b.obs_shells = info.base.shells or 0
-        b.obs_armour = info.base.armour or 0
+        -- info.base.armour is raw / 5; obs_armour holds RAW armour (util.lua
+        -- base_armour_steps), the same unit EVENT_BASE_STOCK writes.
+        b.obs_armour = U.base_armour_raw_from_info(info.base.armour or 0, b.obs_armour)
         b.obs_tick   = now
         break
       end
@@ -1201,7 +1346,7 @@ function M.update(state, world, info)
     for dx = -radius, radius do
       local fx, fy = tmx + dx, tmy + dy
       if U.in_map(fx, fy) and U.ttype(fx, fy) == C.T_FOREST then
-        local d = U.mdist(tmx, tmy, fx, fy)
+        local d = U.rdist(tmx, tmy, fx, fy)
         if d < best_forest_d then
           best_forest_d = d
           best_forest_x = fx
@@ -1218,6 +1363,76 @@ function M.update(state, world, info)
   end
 
   state.perc = perc
+  -- C.DEFEND_ALARM_V2 (Andrew, 2026-12-06): the per-tick aim streaks
+  -- (defend_alarm_v2.lua), after perc.enemy_tanks is this tick's list.
+  -- Knob off: not called.
+  if C.DEFEND_ALARM_V2 then require("defend_alarm_v2").tick(state, world, now or 0) end
+end
+
+-- Friendly-fire repair guard: stamp any friendly pill a friendly shot (own OR
+-- ally) is sitting on / right next to, so eval_repair_pill won't heal a pill
+-- the team is shooting down to reposition. Observing the actual bullet is more
+-- reliable than the repos broadcast (no latency) AND covers our OWN shots, so
+-- we don't heal the pill we were just about to move.
+--
+-- A SHELL'S `info` IS AN ENUM, NOT A BITFIELD (2026-09-06 fix). The C side
+-- fills it from shells.h's SHELLS_BRAIN_* -- FRIENDLY 0, HOSTILE 1,
+-- NEUTRAL 2 (brain_data.c:493-497, shells.c:1199-1203) -- so the only
+-- friendly value is 0. This test used to read
+-- `bit.band(ob.info, OBJECT_HOSTILE) == 0`, the predicate for a TANK's info
+-- byte, which is also true of NEUTRAL(2): every round a neutral pillbox
+-- fired counted as our own team's friendly fire, and any friendly pill
+-- within one tile of that round's flight path went unrepairable for
+-- REPAIR_FRIENDLY_FIRE_REJECT_TICKS (then 400; 50 since 2026-11-01) -- refreshed by the next round,
+-- so in practice forever while a neutral pill was shooting past it. The two
+-- other shell scans in this file already read the enum correctly
+-- (`ob.info == SHELL_FRIENDLY`, SHELL_FRIENDLY = 0); this one now matches.
+-- cheb<=1 window absorbs fast shells skipping a tile between snapshot ticks.
+-- C.QUICK_REPAIR_SKIP_OWN_FIRE (2026-11-22): a second stamp,
+-- p._friendly_shot_other_tick, from every friendly shell EXCEPT our own
+-- tank's shells on their way to the take target (quick_repair
+-- .own_shell_at_target). Only the quick repair row reads it
+-- (builder_pool pill_blocked); every other path reads the first stamp,
+-- which still counts every friendly shell.
+function M.stamp_friendly_fire(state, world, info, now)
+  local fshot_tiles, fshot_other = nil, nil
+  local _qr_skip = C.QUICK_REPAIR_SKIP_OWN_FIRE and C.QUICK_REPAIR_ON_TAKE
+  local _qr_g = _qr_skip and state.goal
+  local _qr_tmx, _qr_tmy
+  if _qr_g and _qr_g.kind == "attack_pill" and _qr_g.mx and _qr_g.my then
+    _qr_tmx, _qr_tmy = _qr_g.mx, _qr_g.my
+  end
+  if _qr_skip and C.QUICK_REPAIR_OWN_SHELL_EXACT then
+    require("quick_repair").note_fire_pose(state, info, now)
+  end
+  for _, ob in ipairs(info.objects) do
+    if ob.type == 1 and ob.info == 0 then  -- 1 = OBJECT_SHOT, 0 = SHELLS_BRAIN_FRIENDLY
+      fshot_tiles = fshot_tiles or {}
+      local k = U.mkey(bit.rshift(ob.x, 8), bit.rshift(ob.y, 8))
+      fshot_tiles[k] = true
+      if _qr_skip and not (_qr_tmx and require("quick_repair").own_shell_at_target(
+                             ob, info.player_number, _qr_tmx, _qr_tmy, info.gunrange, state, now)) then
+        fshot_other = fshot_other or {}
+        fshot_other[k] = true
+      end
+    end
+  end
+  if fshot_tiles then
+    for _, p in pairs(world.pills) do
+      if p.owner == "friendly" and p.health > 0 and not p.in_tank then
+        for ddy = -1, 1 do
+          for ddx = -1, 1 do
+            local nx, ny = p.mx + ddx, p.my + ddy
+            if nx >= 0 and nx <= 255 and ny >= 0 and ny <= 255 then
+              local k = U.mkey(nx, ny)
+              if fshot_tiles[k] then p._friendly_shot_tick = now end
+              if fshot_other and fshot_other[k] then p._friendly_shot_other_tick = now end
+            end
+          end
+        end
+      end
+    end
+  end
 end
 
 return M

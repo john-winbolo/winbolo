@@ -214,7 +214,7 @@ void serverSimSetSoundSquares(ServerSim *sim, BYTE playerNum, bool keep) {
 
 bool serverSimRecipientKeepsSoundSquares(ServerSim *sim, BYTE playerNum) {
     if (sim == NULL || playerNum >= MAX_TANKS) return false;
-    return serverSimIsBot(sim, playerNum) || sim->soundSquares[playerNum];
+    return sim->soundSquares[playerNum];
 }
 
 static int serverSimGetShells(ServerSim *sim, ShellSnapshot *out, int maxOut,
@@ -1668,11 +1668,12 @@ void serverSimBuildSnapshot(ServerSim *sim, BYTE clientIdx,
             clientMY = (BYTE)(cwy >> 8);
         }
 
-        /* A human recipient is sent a pan and a dist in place of each
-         * sound's map square. A recipient that reads the square keeps it — a
-         * bot's observation builder turns it into a relative position vector,
-         * and so does the gym agent's — and so does the recording path, which
-         * has no client to withhold anything from. Which sounds reach the
+        /* A recipient is sent a pan and a dist in place of each sound's map
+         * square, a bot-manager bot as a human: a bot hears only what a
+         * player would. A slot marked through serverSimSetSoundSquares keeps
+         * the square — the gym agent's observation turns it into a relative
+         * position vector — and so does the recording path, which has no
+         * client to withhold anything from. Which sounds reach the
          * recipient at all is decided inside soundPickOffer, shared with the
          * UDP drain. */
         bool keepSquare = noCull ||

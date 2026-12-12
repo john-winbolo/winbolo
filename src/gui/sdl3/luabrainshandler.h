@@ -333,7 +333,27 @@ typedef struct {
      * path and the real-error remove-the-bot path. Reset to false at
      * the top of each tick. */
     bool wasKilled;
+    /* Think-start gap measure (log only): the real clock (us) at
+     * luaBrainInstanceTick's entry, after brainDataMakeInfo and after the
+     * pathfinder / world sim map set, in the most recent tick. */
+    double gapEnterUs;
+    double gapInfoUs;
+    double gapMapUs;
 } LuaBrainInstance;
+
+/* The last think's C time before its Lua call, in parts (us, real clock;
+ * log only). Written to the brain's table by luaBrainSetGap. */
+typedef struct {
+    double preUs;    /* host t0 to luaBrainInstanceTick entry */
+    double infoUs;   /* brainDataMakeInfo */
+    double mapUs;    /* brainPathfinderSetMap + brainWorldSimSetMap */
+    double pushUs;   /* map set to just before the Lua call (info push) */
+    double wallUs;   /* host t0 to just before the Lua call */
+    double cpuUs;    /* this thread's CPU time over the same span; -1 unknown */
+    double callUs;   /* the real clock just before the Lua call */
+    int    coast;    /* coastal mask builds so far on this brain */
+    int    valid;    /* 1 when the last think reached its Lua call */
+} LuaBrainGap;
 
 /*********************************************************
 *NAME:          luaBrainInstanceCreate
@@ -582,12 +602,59 @@ void luaBrainInstanceDestroy(LuaBrainInstance *inst);
 *  tierOverride (1..10) pins the brain's capacity tier by setting
 *  the _BT_TIER_OVERRIDE global the brain already honours; 0 clears
 *  it and restores the dynamic controller.
+*
+*  hostTier (1..10) is written as brain.host_tier: the one tier the
+*  host picked for all its bots (CAPACITY_HOST_TIER). Anything else
+*  writes nothing.
 *********************************************************/
 void luaBrainSetTickInputs(LuaBrainInstance *inst,
                            double lastThinkMs,
                            double targetMs,
                            bool   wasKilled,
-                           int    tierOverride);
+                           int    tierOverride,
+                           int    hostTier);
+
+/*********************************************************
+*NAME:          luaBrainGetHostTierCfg
+*PURPOSE:
+*  Reads the host tier values a brain sent on its brain table:
+*  out[0] brain.host_drop_hold_s, out[1] host_raise_hold_s,
+*  out[2] host_drop_ratio, out[3] host_raise_ratio,
+*  out[4] host_drop_cheaper_only (0/1), out[5]
+*  host_drop_cheaper_min. False (out
+*  partly written) when the brain has not sent all four.
+*  Producer-thread only, like luaBrainSetTickInputs.
+*********************************************************/
+bool luaBrainGetHostTierCfg(LuaBrainInstance *inst, double out[6]);
+
+/*********************************************************
+*NAME:          luaBrainSetDeadline
+*PURPOSE:
+*  Writes this think's kill deadline and the last think's
+*  return times onto the brain's Lua table, all in brainClockUs
+*  units (us):
+*    brain.deadline_us  - the clock value at which this think is
+*                         killed (real or model clock)
+*    brain.last_ret_us  - the clock when the last think's Lua
+*                         call returned
+*    brain.last_post_us - the C time after that return up to the
+*                         last think's end
+*  Called on the bot's worker just before the think, on the
+*  brain's own lua_State. Raw writes; stack-balanced.
+*********************************************************/
+void luaBrainSetDeadline(LuaBrainInstance *inst, double deadlineUs,
+                         double lastRetUs, double lastPostUs);
+
+/*********************************************************
+*NAME:          luaBrainSetGap
+*PURPOSE:
+*  Writes the last think's C time before its Lua call onto the
+*  brain's table (log only): brain.gap_pre_us, gap_info_us,
+*  gap_map_us, gap_push_us, gap_wall_us, gap_cpu_us, gap_call_us,
+*  gap_coast, gap_valid. Called on the bot's worker before the
+*  think, next to luaBrainSetDeadline. Raw writes; stack-balanced.
+*********************************************************/
+void luaBrainSetGap(LuaBrainInstance *inst, const LuaBrainGap *g);
 
 /*********************************************************
 *NAME:          luaBrainSeedRandom
@@ -613,6 +680,16 @@ void luaBrainSeedRandom(LuaBrainInstance *inst, long seed);
 *  what needs to be reproducible.
 *********************************************************/
 void luaBrainSetDefaultRandomSeed(long base);
+
+/*********************************************************
+*NAME:          luaBrainSetDefaultJitOff
+*PURPOSE:
+*  1: each new brain VM turns the LuaJIT JIT off before any brain code
+*  runs (-brain-model-kill, so the count hook is never skipped inside
+*  compiled code). 0 (the default) leaves the VM alone. No-op under
+*  PUC Lua.
+*********************************************************/
+void luaBrainSetDefaultJitOff(int off);
 
 /*********************************************************
 *NAME:          luaBrainInstanceSetDebugMode

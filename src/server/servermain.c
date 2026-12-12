@@ -835,6 +835,9 @@ void printArgs() {
 
   fprintf(stderr, "\nLobby & host:\n");
   fprintf(stderr, "-nolobby      - Skip lobby, start game immediately (backward-compatible mode)\n");
+  fprintf(stderr, "-teamsides    - With -nolobby: put teams 1 and 2 on the start sides a\n");
+  fprintf(stderr, "                lobby gives them (north/south, or east/west on a wide\n");
+  fprintf(stderr, "                map). Without it, -nolobby teams have no side.\n");
   fprintf(stderr, "-autolock     - Start with auto-lock-on-game-start enabled\n");
   fprintf(stderr, "-ranked       - Start with the lobby flagged Ranked (also forces auto-lock-on-game-start)\n");
   fprintf(stderr, "-openhost     - Start with Open Host on so any connected player can edit lobby settings\n");
@@ -993,6 +996,11 @@ void printArgs() {
   fprintf(stderr, "  -bd-noviz    - don't emit/record visualizer overlays (brainrec.btr stays\n");
   fprintf(stderr, "                 loadable, just without viz frames)\n");
   fprintf(stderr, "  -bd-nopool   - skip the pool-breakdown JSON capture entirely\n");
+  fprintf(stderr, "  -bd-pool-format raw|json - how each pool block is recorded. raw\n");
+  fprintf(stderr, "                 (default): the brain copies the values the panel needs,\n");
+  fprintf(stderr, "                 and BrainTest builds the panel text when it shows the\n");
+  fprintf(stderr, "                 recording (much less tick time). json: the brain builds\n");
+  fprintf(stderr, "                 the finished panel JSON on every tick, as before.\n");
   fprintf(stderr, "  -bd-pool-rr  - round-robin pool capture (ONE bot per tick) instead of the\n");
   fprintf(stderr, "                 default every-bot-every-tick. Same 50 Hz either way (the JSON\n");
   fprintf(stderr, "                 builds run on the bot workers); rr records ~1/botCount the\n");
@@ -1000,6 +1008,12 @@ void printArgs() {
   fprintf(stderr, "                 size matters more than exact per-tick panel history.\n");
   fprintf(stderr, "  -bd-noprint2 - no print2_bot<N>.log lines\n");
   fprintf(stderr, "  -bd-nojsonl  - no brain_p<N>.jsonl / player<N>.jsonl behavior traces\n");
+  fprintf(stderr, "  -bd-block-ticks N - start a new recording block every N engine ticks of\n");
+  fprintf(stderr, "                 game time (default 10500 = 1:45), or after 3 min of wall\n");
+  fprintf(stderr, "                 clock, whichever comes first; 0 = wall clock only. When\n");
+  fprintf(stderr, "                 the game ends the blocks are renamed into one series\n");
+  fprintf(stderr, "                 <ts>_1[_<label>]_part<K>of<N> (after a crash they keep\n");
+  fprintf(stderr, "                 their <ts>_<N>[_<label>] names; BrainTest loads both).\n");
   fprintf(stderr, "                A braindbg_perf.log (per-250-tick phase costs + achieved Hz)\n");
   fprintf(stderr, "                is always written to the session dir for diagnosis.\n");
   fprintf(stderr, "-brain-profile-log - Profile the PRODUCTION (opt/) brain: BRAIN_PROFILE on, writes\n");
@@ -1121,9 +1135,19 @@ void printArgs() {
   fprintf(stderr, "                measurements, so the same seed yields different tiers -- and\n");
   fprintf(stderr, "                a different tier is a different brain. Timing telemetry still\n");
   fprintf(stderr, "                reports real values.\n");
+  fprintf(stderr, "-brain-tier-player <player>:<tier> - Test only, repeatable: pin one\n");
+  fprintf(stderr, "                player's capacity tier (1..10) for the whole game, e.g.\n");
+  fprintf(stderr, "                -brain-tier-player 0:7 -brain-tier-player 1:9. The player is\n");
+  fprintf(stderr, "                0-based, as the server logs print it (\"bot N\"). Wins over\n");
+  fprintf(stderr, "                -brain-tier and the host tier for that player.\n");
   fprintf(stderr, "-brain-lua-seed <N> - Seed each brain's Lua math.random with N + player\n");
   fprintf(stderr, "                number. Without it PUC-Lua auto-seeds per process and runs\n");
   fprintf(stderr, "                diverge from the first tick.\n");
+  fprintf(stderr, "-brain-lag-ms <rtt> - Test only: in-server brains play as clients with\n");
+  fprintf(stderr, "                this round trip (0..600). Snapshots and terrain reach the\n");
+  fprintf(stderr, "                brain rtt/2 late, its inputs reach the server rtt/2 late,\n");
+  fprintf(stderr, "                it predicts its own tank, its shots get the client rewind\n");
+  fprintf(stderr, "                and info.ping_ms = rtt. 0 = no lag (the default).\n");
   fprintf(stderr, "-brain-no-budget-kill - Give each brain a 1000 ms budget so the watchdog\n");
   fprintf(stderr, "                never truncates a think. Still finite, so a hung brain is\n");
   fprintf(stderr, "                still aborted. For measurement runs; pair with -threads 1.\n");
@@ -1131,6 +1155,35 @@ void printArgs() {
   fprintf(stderr, "                crashes every tick stays in the game instead of being\n");
   fprintf(stderr, "                removed. Wanted for measurement (a kick is a huge fork),\n");
   fprintf(stderr, "                surprising on a live server.\n");
+  fprintf(stderr, "-brain-model-clock <profile> - Measurement runs only. Does what\n");
+  fprintf(stderr, "                -brain-no-budget-kill does, and the brain's clocks (clock_us,\n");
+  fprintf(stderr, "                os.clock, brain.lastThinkMs, brain.targetMs) read MODEL time:\n");
+  fprintf(stderr, "                the C work counts x the cost table (src/bolo/brain_cost_table.h)\n");
+  fprintf(stderr, "                x the profile's speed. A seeded game is then the same game on\n");
+  fprintf(stderr, "                any PC and any -threads, and the brain plans as on that host.\n");
+  fprintf(stderr, "                Profiles: %s. Each is one measured machine:\n", botManagerModelClockProfiles());
+  fprintf(stderr, "                strong = Ryzen 5 5600 (speed 1.0, 12 runners), medium =\n");
+  fprintf(stderr, "                i5-6600 (1.27x, 4 runners), weak = i5-3317U (2.32x, 4 runners).\n");
+  fprintf(stderr, "                Real CPU and wall ms go to WINBOLO_MODELCLOCK_LOG (default\n");
+  fprintf(stderr, "                modelclock.log). Off by default; never for real play.\n");
+  fprintf(stderr, "-brain-model-kill on|off - With -brain-model-clock only. on (the\n");
+  fprintf(stderr, "                default with the model clock): kill a think when its MODEL\n");
+  fprintf(stderr, "                elapsed time reaches the model brain.targetMs: the real\n");
+  fprintf(stderr, "                budget kill's rule on model time, so a seeded game shows\n");
+  fprintf(stderr, "                slow-host kills, the same in every run. off: no think is\n");
+  fprintf(stderr, "                killed (model runs as before this option). With on,\n");
+  fprintf(stderr, "                the brains run with the LuaJIT JIT off (the hook must fire).\n");
+  fprintf(stderr, "-brain-sim-reserve auto|<ms> - The ms each frame's per-bot brain target\n");
+  fprintf(stderr, "                keeps back for the frame's non-brain work (sim, serial,\n");
+  fprintf(stderr, "                network, mutex): target = (20 - serial - reserve - 2) x\n");
+  fprintf(stderr, "                runners / bots. auto (the default) measures it: env = the\n");
+  fprintf(stderr, "                frame's non-brain ms, up at once, down 2%% per frame;\n");
+  fprintf(stderr, "                reserve = 1.5 x env + 0.5, clamped to 1..6 ms; 6 ms for\n");
+  fprintf(stderr, "                the first 50 frames of a round. With -brain-model-clock,\n");
+  fprintf(stderr, "                auto is a fixed reserve per profile (1.5 x 0.3 ms x speed\n");
+  fprintf(stderr, "                + 0.5, clamped to 1..6: strong 1.00, medium 1.07, weak\n");
+  fprintf(stderr, "                1.54 ms). <ms> = that fixed reserve (0..20); 6 = the old\n");
+  fprintf(stderr, "                fixed reserve.\n");
   fprintf(stderr, "-asap         - Run game ticks back-to-back instead of one per 20 ms of\n");
   fprintf(stderr, "                wall clock. The simulation is unchanged (same ticks, same\n");
   fprintf(stderr, "                order, same -ticks/-snapinterval counting); it just stops\n");
@@ -2840,6 +2893,14 @@ int main(int argc, char **argv) {
   if (skipLobby) {
     emptyResetEnabled = false;
   }
+  /* -teamsides: a no-lobby start puts teams 1 and 2 on the default side
+   * pair, as a lobby start does. A lobby server already does this, so the
+   * flag does nothing there. */
+  bool teamSidesNoLobby = (argExist(argc, argv, "teamsides") == TRUE);
+  if (teamSidesNoLobby && !skipLobby) {
+    fprintf(stderr, "Note: -teamsides has an effect only with -nolobby; "
+                    "a lobby already gives teams 1 and 2 their sides\n");
+  }
   /* The setting is read once a frame from the first frame on, so the game
    * the startup below begins is already held. A lobby server never sets
    * it. emptyResetEnabled was turned off above for a no-lobby server, so
@@ -3015,11 +3076,43 @@ int main(int argc, char **argv) {
         fprintf(stderr, "Brain capacity tier pinned to %d "
                         "(dynamic controller disabled)\n", tier);
       }
+      /* -brain-tier-player <player>:<tier>, repeatable (test only): pin one
+       * player's tier for the whole game. Wins over -brain-tier and over the
+       * host tier for that player. */
+      {
+        int ai;
+        for (ai = 0; ai + 1 < argc; ai++) {
+          int pl = -1, tr = -1;
+          char extra;
+          if (!argIsFlag((char *)argv[ai], "brain-tier-player")) continue;
+          if (sscanf((char *)argv[ai + 1], "%d:%d%c", &pl, &tr, &extra) != 2
+              || tr < 1 || tr > 10 || !botManagerSetBrainTierPlayer(pl, tr)) {
+            fprintf(stderr, "-brain-tier-player must be <player 0..%d>:<tier 1..10> (got %s)\n",
+                    MAX_TANKS - 1, (char *)argv[ai + 1]);
+            return 0;
+          }
+          fprintf(stderr, "Brain capacity tier of player %d pinned to %d\n", pl, tr);
+        }
+      }
       argNum = findArg(argc, argv, "brain-lua-seed");
       if (argNum != ARG_NOT_FOUND) {
         long ls = strtol((char *)argv[argNum], NULL, 0);
         botManagerSetBrainLuaSeed(ls);
         fprintf(stderr, "Brain math.random seeded from %ld (+ player number)\n", ls);
+      }
+      argNum = findArg(argc, argv, "brain-lag-ms");
+      if (argNum != ARG_NOT_FOUND) {
+        int rtt = atoi((char *)argv[argNum]);
+        int down = 0, up = 0;
+        if (rtt < 0 || rtt > BOT_LAG_MAX_RTT_MS) {
+          fprintf(stderr, "-brain-lag-ms must be 0..%d (got %d)\n",
+                  BOT_LAG_MAX_RTT_MS, rtt);
+          return 0;
+        }
+        botManagerSetBrainLagMs(rtt);
+        botLagSplitFrames(rtt, &down, &up);
+        fprintf(stderr, "Brain lag: round trip %d ms = snapshots %d frame(s) "
+                        "late, inputs %d frame(s) late\n", rtt, down, up);
       }
       /* NOTE: argExist prepends the "-" itself — passing the name with a
        * leading dash made it look for "--brain-no-budget-kill" and the flag
@@ -3035,6 +3128,49 @@ int main(int argc, char **argv) {
         botManagerSetSlowMoDebug(1);
         fprintf(stderr, "Brain budget kill disabled (1000 ms per-bot budget); "
                         "consecutive-crash kick also suppressed\n");
+      }
+      argNum = findArg(argc, argv, "brain-sim-reserve");
+      if (argNum != ARG_NOT_FOUND) {
+        if (!botManagerSetSimReserve((char *)argv[argNum])) {
+          fprintf(stderr, "-brain-sim-reserve: expected auto or a ms value 0..20 (got '%s')\n",
+                  (char *)argv[argNum]);
+          return 0;
+        }
+        fprintf(stderr, "Brain sim reserve: %s%s\n", (char *)argv[argNum],
+                strcmp((char *)argv[argNum], "auto") == 0 ? "" : " ms (fixed)");
+      }
+      argNum = findArg(argc, argv, "brain-model-clock");
+      if (argNum != ARG_NOT_FOUND) {
+        if (!botManagerSetModelClock((char *)argv[argNum])) {
+          fprintf(stderr, "-brain-model-clock: unknown profile '%s' (profiles: %s)\n",
+                  (char *)argv[argNum], botManagerModelClockProfiles());
+          return 0;
+        }
+        /* The no-kill watchdog of -brain-no-budget-kill: never truncate a
+         * think, no consecutive-crash kick. */
+        botManagerSetSlowMoDebug(1);
+        fprintf(stderr, "Brain model clock on, profile %s: the brain plans on "
+                        "model time; wall-time budget kill and crash kick off\n",
+                (char *)argv[argNum]);
+      }
+      argNum = findArg(argc, argv, "brain-model-kill");
+      if (argNum != ARG_NOT_FOUND) {
+        if (!botManagerSetModelKill((char *)argv[argNum])) {
+          fprintf(stderr, "-brain-model-kill: expected on or off (got '%s')\n",
+                  (char *)argv[argNum]);
+          return 0;
+        }
+        if (!botManagerGetModelClockOn()) {
+          fprintf(stderr, "-brain-model-kill: no effect without -brain-model-clock\n");
+        }
+      }
+      /* The model kill needs the JIT off (the hook must fire). */
+      luaBrainSetDefaultJitOff(botManagerGetModelKillOn());
+      if (botManagerGetModelClockOn()) {
+        fprintf(stderr, "Brain model kill %s\n",
+                botManagerGetModelKillOn()
+                    ? "on: a think is killed when its model time reaches the model target"
+                    : "off: no think is killed");
       }
     }
     if (!botManagerInit(threadsArg)) {
@@ -3173,6 +3309,7 @@ int main(int argc, char **argv) {
     instCfg.noScriptSharing             =
         (argExist(argc, argv, "noscriptsharing") == TRUE);
     instCfg.skipLobby           = skipLobby;
+    instCfg.teamSidesNoLobby    = skipLobby && teamSidesNoLobby;
     instCfg.emptyResetEnabled   = emptyResetEnabled;
     instCfg.hasPassword         = (pass[0] != '\0');
     instCfg.botBrainPath        = (brainPath[0] != '\0') ? brainPath : NULL;
@@ -3459,6 +3596,26 @@ int main(int argc, char **argv) {
        * running tick (server_lifecycle.c) — so lobby time never enters the
        * timeline and every game gets its own fresh, tick-0-anchored dir.
        * BrainTest detects a loadable winbolods session by brainrec.btr. */
+      if (profileLog || brainDebug) {
+        /* -bd-block-ticks N: engine ticks of game time per recording block
+         * (default 10,500 = 1:45); 0 = the 3-minute wall-clock cap alone. */
+        int btArg = findArg(argc, argv, "bd-block-ticks");
+        if (btArg == ARG_NOT_FOUND) btArg = findArg(argc, argv, "-bd-block-ticks");
+        if (btArg != ARG_NOT_FOUND && btArg < argc && argv[btArg]) {
+          char *end = NULL;
+          long v = strtol((const char *)argv[btArg], &end, 10);
+          if (end != NULL && *end == '\0' && v >= 0 && v <= 100000000L) {
+            serverLifecycleSetBraindbgBlockTicks((uint32_t)v);
+          } else {
+            fprintf(stderr, "-bd-block-ticks: bad value '%s'; keeping %u\n",
+                    (const char *)argv[btArg],
+                    (unsigned)serverLifecycleGetBraindbgBlockTicks());
+          }
+        }
+        fprintf(stderr, "-brain-debug blocks: %u engine ticks or 3 min wall clock, "
+                        "whichever first (0 = wall clock only)\n",
+                (unsigned)serverLifecycleGetBraindbgBlockTicks());
+      }
       if (profileLog) {
         /* Profile the PRODUCTION brain. luaBrainsSetProfile is the SAME shared
          * setter BrainTest uses (luabrainshandler.c, reached via bot_manager),
@@ -3534,10 +3691,25 @@ int main(int argc, char **argv) {
           int poolMode = bdNoPool ? 0 : (bdPoolRR ? 1 : 2);
           luaBrainsSetDebugParts(!bdNoPrint2, !bdNoPool, !bdNoViz, !bdNoJsonl);
           brainRecordSetParts(!bdNoViz, poolMode);
-          fprintf(stderr, "-brain-debug streams: viz=%s pool=%s print2=%s jsonl=%s\n",
+          {
+            int fmtArg = findArg(argc, argv, "bd-pool-format");
+            if (fmtArg == ARG_NOT_FOUND) fmtArg = findArg(argc, argv, "-bd-pool-format");
+            int fmt = BRAINREC_POOL_FORMAT_RAW;
+            if (fmtArg != ARG_NOT_FOUND && fmtArg < argc && argv[fmtArg]) {
+              const char *v = (const char *)argv[fmtArg];
+              if (SDL_strcasecmp(v, "json") == 0) {
+                fmt = BRAINREC_POOL_FORMAT_JSON;
+              } else if (SDL_strcasecmp(v, "raw") != 0) {
+                fprintf(stderr, "-bd-pool-format: unknown value '%s' (use raw or json); using raw\n", v);
+              }
+            }
+            brainRecordSetPoolFormat(fmt);
+          }
+          fprintf(stderr, "-brain-debug streams: viz=%s pool=%s pool_format=%s print2=%s jsonl=%s\n",
                   bdNoViz ? "OFF" : "on",
                   bdNoPool ? "OFF" : (bdPoolRR ? "round-robin (1 bot/tick)"
                                                : "full (every bot every tick)"),
+                  (brainRecordGetPoolFormat() == BRAINREC_POOL_FORMAT_JSON) ? "json" : "raw",
                   bdNoPrint2 ? "OFF" : "on", bdNoJsonl ? "OFF" : "on");
         }
         /* print2 is stripped from the opt/ brain SOURCE, so running an opt/
@@ -3558,8 +3730,9 @@ int main(int argc, char **argv) {
         }
         brainRecordSetEnabled(true);   /* arm; dir + file open at game start */
         fprintf(stderr, "Bot brain debug mode ON (print2 + brainrec.btr; a fresh "
-                        "debug_sessions/<TS>_<N>/ per game, rolled into 15-min "
-                        "blocks (_1,_2,...). Use a base -brain path, not opt/, so "
+                        "debug_sessions/<TS>_<N>/ per game, rolled into blocks "
+                        "(_1,_2,...) and renamed <TS>_1_part<K>of<N> when the "
+                        "game ends. Use a base -brain path, not opt/, so "
                         "print2 isn't stripped)\n");
       }
       /* 0 = no allying; 1 to MAX_TANKS - 1 = team to place bots on. Team
@@ -3802,6 +3975,16 @@ int main(int argc, char **argv) {
        * on the other team's. Only a lobby server has reservations: a
        * -nolobby round is already running here and this does nothing. */
       serverSimRepickAllLobbyStarts(serverSim);
+      /* -teamsides: the round started before the bots were added, so every
+       * bot took a start with no team and no side. Teams 1 and 2 now have
+       * their default sides, and the teams are final. Place every tank
+       * again, so each team starts on its own side. The game timer has not
+       * started yet, so no tick has run. */
+      if (skipLobby && teamSidesNoLobby && numBots > 0) {
+        serverSimReassignStarts(serverSim);
+        fprintf(stderr, "-teamsides: teams 1 and 2 start on the default side "
+                        "pair for this map\n");
+      }
     } else if (numBots > 0) {
       fprintf(stderr, "Warning: -bots specified but no -brain path given, and "
                       "no default brain (Brains/GoalHunter/init.lua) was "
@@ -3915,6 +4098,9 @@ int main(int argc, char **argv) {
   serverSimMapDirDestroy(serverSim);
   scenarioHostDetach(scenarioHost);
   serverSimDestroy(serverSim);
+  /* -brain-debug: the bots are gone, so their log files are shut; give the
+   * recorded games' blocks their part names. No-op without recording. */
+  serverLifecycleBraindbgFinishPending();
   if (g_serverTickLock != NULL) {
     SDL_DestroyMutex(g_serverTickLock);
     g_serverTickLock = NULL;

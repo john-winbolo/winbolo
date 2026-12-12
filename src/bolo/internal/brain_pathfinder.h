@@ -83,6 +83,13 @@ typedef struct {
   uint32_t version;
   uint32_t started_tick;   /* tick passed to Start; identifies "recency" for lookups */
   uint32_t completed_tick; /* tick when done flipped true; 0 while running */
+  /* Tank heading at the slate root, set by
+   * brainPathfinderDijkstraSetSourceHeading only while the "start_heading"
+   * config key is on. has_src_heading 0 = no heading (the old behaviour: the
+   * root's first steps pay no turn cost). src_heading is the Bolo direction
+   * 0..255 (0 = north, clockwise), read when the slate was started. */
+  int      has_src_heading;
+  int      src_heading;
 } DijkstraSlate;
 
 /* Per-instance pathfinder state */
@@ -113,12 +120,44 @@ struct BrainPathfinder {
    * rebuild only runs on a stamp-set change or every EXPAND_REFRESH_TICKS). */
   uint8_t  deep_margin_mask[65536];
   int16_t  danger_offset_grid[65536]; /* per-search danger adjustment (negative = subtract) */
+  /* Enemy-view pill danger (GoalHunter BUILDER_TRIP_RACE_FAST): the danger
+   * an ENEMY tank takes from the pills that shoot it (ours and live
+   * neutrals), on one local window loaded by
+   * brainPathfinderLoadEnemyDangerWindow; 0 outside the window. Read only
+   * by a search run with enemy_view = 1; danger_grid stays our own view. */
+  uint16_t enemy_danger_grid[65536];
+  int enemy_win_x0, enemy_win_y0, enemy_win_size; /* size 0 = none loaded */
+  /* BUILDER_TRIP_RACE_REACH: more windows added on top of the first one
+   * (brainPathfinderAddEnemyDangerWindow), cleared with it. n_more past
+   * ENEMY_WIN_MORE_MAX = the whole grid is cleared. */
+#define ENEMY_WIN_MORE_MAX 64
+  int enemy_more_x0[ENEMY_WIN_MORE_MAX], enemy_more_y0[ENEMY_WIN_MORE_MAX];
+  int enemy_more_size[ENEMY_WIN_MORE_MAX];
+  int enemy_more_n;
+  /* BUILDER_TRIP_RACE_REACH flood result (brainPathfinderReachFlood):
+   * reach_n squares (map index y * 256 + x) with their arrival tick.
+   * Allocated on the first flood (65536 each). */
+  int32_t *reach_sq;
+  float *reach_t;
+  uint8_t *reach_seen;      /* scratch, all 0 between floods */
+  int reach_n;
+  /* The last capped search (brainPathfinderCostToView with max_cost >= 0):
+   * the closed node nearest the destination by the search heuristic (ties:
+   * the lower cost). last_best_x = -1 after an uncapped search. */
+  int last_best_x, last_best_y;
+  float last_best_g;
+  /* Capped search scratch (NODE_COUNT floats, allocated on the first capped
+   * search): the drive cost to each node along its best path with the
+   * terrain cost and turns only (no danger, mines, overlay or water drain),
+   * the part of the cost that measures drive time. The cap is on this. */
+  float *cap_g;
   /* Coastal boat band: 1 where a water/boat tile lies within
    * BRAINPF_COASTAL_BAND euclidean tiles of land. Lets the land-only SHORT
    * Dijkstra slate take near-shore boat shortcuts without expanding the open
    * ocean. Computed once per map in brainPathfinderSetMap. */
   uint8_t  coastal_boat_mask[65536];
   const BYTE *coastal_mask_map;       /* map ptr the mask was computed for (recompute on change) */
+  int coastal_builds;                 /* coastal mask builds so far (log only) */
   /* LGM overlay: 0 = the terrain decides, BRAIN_PF_LGM_BLOCKED = a wall,
    * BRAIN_PF_LGM_ROAD = road speed (a dead pillbox). Stamped by the brain
    * each tick with live pills and enemy bases the LGM can't walk onto —
@@ -133,6 +172,10 @@ struct BrainPathfinder {
    * brainPathfinderSetManSpeed. Nobody pushing = the classic walk. */
   uint8_t  man_speed[16];
   uint8_t  man_speed_blessed;
+  /* The man arrives when he is within this many world units of his
+   * destination on both axes (the lgm_arrive_tolerance rule, classic
+   * LGM_MAX_GOAL 16). brainPathfinderSetLgmArrive sets it. */
+  uint8_t  lgm_arrive;
 
   /* Per-terrain-type tables (indexed 0..15) */
   float terrain_cost_table[16];      /* land mode costs */
@@ -179,6 +222,13 @@ struct BrainPathfinder {
    * touches the chain ahead. Set from Lua via
    * cpf_set_config("nextstep_chain_veer", 1). */
   float nextstep_chain_veer;
+  /* start_heading: 0 = off (historical behaviour), non-zero = on. The
+   * Dijkstra slate root has no arrival direction, so its first steps paid no
+   * turn cost and a full reverse was as cheap as straight ahead. When on,
+   * brainPathfinderDijkstraSetSourceHeading records the tank heading on the
+   * slate and the root's first steps pay the same turn_lut cost as any other
+   * step. Set from Lua via cpf_set_config("start_heading", 1). */
+  float start_heading;
 
   /* Last tile the rule above vetoed, for the brain's debug print only.
    * sea_veto_seq increments on every veto, so the Lua wrapper can tell a
@@ -188,6 +238,32 @@ struct BrainPathfinder {
   int16_t  sea_veto_from_x, sea_veto_from_y;
   int16_t  sea_veto_rej_x,  sea_veto_rej_y;
   int16_t  sea_veto_pick_x, sea_veto_pick_y;
+
+  /* Last answer of brainPathfinderDijkstraNextStep, for the route keep
+   * (GoalHunter PF_REROUTE_KEEP_MARGIN / PF_REROUTE_KEEP_FRAC). Written on
+   * every call; no decision in this file reads it. ns_valid 0 = the last
+   * call gave no step. ns_slate is the slate that answered, ns_fresh 1 when
+   * it was the most recently started slate of the kind (0 = a newer slate
+   * has not reached the destination yet and an older one answered).
+   * ns_mode: 1 = step on the traced chain, 2 = veer round an obstacle,
+   * 3 = chain-rank pick with the tank off the chain, 4 = lowest-g neighbour
+   * with the tank off the chain. ns_chain holds the traced chain of that
+   * slate, destination first (ns_chain[0]) toward the root. */
+  int      ns_valid;
+  int      ns_slate;
+  int      ns_fresh;
+  int      ns_mode;
+  uint32_t ns_started;
+  uint32_t ns_version;
+  int      ns_chain_len;
+  int      ns_chain[512];
+  /* Route saved by brainPathfinderDijkstraRouteSave from the ns_* answer:
+   * the chain the tank was following, priced again later with the current
+   * grids by brainPathfinderDijkstraRouteReprice. */
+  int      keep_len;
+  int      keep_exact;
+  float    keep_danger_scale;
+  int      keep_chain[512];
 
   /* A* working state — doubled for boat/land state pairs.
    * Node index = (boat ? 65536 : 0) + y*256 + x
@@ -290,6 +366,17 @@ struct BrainPathfinder {
   int32_t shell_speed;
   int32_t shell_start_add;
   int32_t gunsight_max;
+  /* The rest of the shell rules the shot simulator reads: the length a
+   * pill's shell flies (pill_fire_length) and the circle a shell must
+   * reach to hit a tank (tank_hit_radius). Pushed beside the ones above. */
+  float   pill_fire_length;
+  int32_t tank_hit_radius;
+  /* 1 (default): the shot simulator flies the engine's own shell for each
+   * shooter (pill: utilCalcAngle and pill_fire_length; tanks hit on the
+   * engine's hit zone). 0: the old answers (atan2 angle for both shooters,
+   * PILLBOX_FIRE_DISTANCE, a 128 box and whole-square lengths in the tank
+   * test), for the presets that keep the old bot (SHOT_SIM_ENGINE_EXACT). */
+  int32_t shot_sim_exact;
 
   /* ── Incremental Dijkstra slates ──
    * Each slate holds the full state of one Dijkstra search. The brain
@@ -307,6 +394,8 @@ struct BrainPathfinder {
 BrainPathfinder *brainPathfinderCreate(void);
 void brainPathfinderDestroy(BrainPathfinder *pf);
 void brainPathfinderSetMap(BrainPathfinder *pf, const BYTE *map);
+/* Coastal mask builds so far on this pathfinder (log only). */
+int brainPathfinderCoastalBuilds(const BrainPathfinder *pf);
 
 /* Set the cooperative abort flag the inner A* / Dijkstra loops poll.
  * `flag` is an SDL_AtomicInt * (void * here so callers without SDL
@@ -330,6 +419,15 @@ void brainPathfinderSetMoveRules(BrainPathfinder *pf, float brakeRate,
 void brainPathfinderSetShellRules(BrainPathfinder *pf, int32_t shellLife,
                                   int32_t shellSpeed, int32_t shellStartAdd,
                                   int32_t gunsightMax);
+
+/* Push the length a pill's shell flies and the tank hit circle, from the
+ * same place as the shell rules above. */
+void brainPathfinderSetShotRules(BrainPathfinder *pf, float pillFireLength,
+                                 int32_t tankHitRadius);
+
+/* Pick the engine-exact shot simulator (1, the default) or the old one
+ * (0). The Lua shot calls set it from SHOT_SIM_ENGINE_EXACT. */
+void brainPathfinderSetShotSimExact(BrainPathfinder *pf, int exact);
 
 /*
  * Eagerly allocate the per-slate working arrays for every slate AND touch
@@ -400,7 +498,43 @@ void  brainPathfinderDijkstraStart(BrainPathfinder *pf, int slate, uint32_t tick
                                     int shells, int trees, int mines, int armour,
                                     float max_cost, int exact,
                                     float danger_scale, int kind, int allow_boat);
+/* Give the slate root the tank heading (Bolo direction 0..255) so its first
+ * steps pay the turn cost. Call right after Start, before the first Step.
+ * Does nothing unless the "start_heading" config key is on; Start clears it. */
+void  brainPathfinderDijkstraSetSourceHeading(BrainPathfinder *pf, int slate,
+                                               int heading);
 int   brainPathfinderDijkstraStep(BrainPathfinder *pf, int slate, uint32_t tick, int budget);
+
+/* Route keep (GoalHunter PF_REROUTE_KEEP_MARGIN). See the ns_* and keep_*
+ * fields above.
+ *
+ * RouteSave: copy the chain of the last NextStep answer into the saved
+ * route. Returns its length, 0 when the last call gave no step.
+ *
+ * RouteReprice: cost of the saved route from tile (fx,fy) to its end (the
+ * destination), priced again with the current edge costs, danger, overlay
+ * and mines, by the same formula as the slate expansion, including the turn
+ * cost at each square (the turn at (fx,fy) itself is priced from the
+ * direction the route arrived there). COST_INF when (fx,fy) is not on the
+ * saved route or a step can no longer be made. O(route length, max 512).
+ *
+ * KeepCheck: compare the last NextStep answer (the new slate) with keeping
+ * the old step (ox,oy) from tank tile (tx,ty), destination (dx,dy).
+ *   *g_new  = new slate cost from the tank to the destination;
+ *   *g_keep = new slate cost from the tank to (ox,oy)
+ *             + RouteReprice(ox,oy).
+ * Returns 0 when both values are set, else a reason not to keep:
+ *   1 no answer, 2 an older slate answered (the newest has not reached the
+ *   destination), 3 (ox,oy) has overlay 32767, 4 (ox,oy) is not reached by
+ *   the new slate, 5 (ox,oy) is not on the saved route or the saved route
+ *   ends somewhere else. */
+int   brainPathfinderDijkstraRouteSave(BrainPathfinder *pf);
+float brainPathfinderDijkstraRouteReprice(const BrainPathfinder *pf,
+                                          int fx, int fy);
+int   brainPathfinderDijkstraKeepCheck(const BrainPathfinder *pf,
+                                       int tx, int ty, int ox, int oy,
+                                       int dx, int dy,
+                                       float *g_new, float *g_keep);
 float brainPathfinderDijkstraCostAt(BrainPathfinder *pf, int slate,
                                      int x, int y, int boat);
 int   brainPathfinderDijkstraStatus(BrainPathfinder *pf, int slate,
@@ -609,6 +743,65 @@ float brainPathfinderCostToEx(BrainPathfinder *pf,
                                int mines, int armour, int budget,
                                int allow_boat);
 
+/* CostToEx with two per-search options (GoalHunter trip race):
+ *   max_cost >= 0: a node whose cost would exceed it is not opened; the
+ *     closed node nearest the destination is kept for
+ *     brainPathfinderLastSearchBest. max_cost < 0 = no cap.
+ *   enemy_view = 1: price tiles as an enemy tank sees them: pill danger
+ *     from enemy_danger_grid (no danger_grid, no danger_offset_grid), no
+ *     overlay, no mine penalty. Terrain, walls and water stay.
+ * max_cost < 0 and enemy_view = 0 is exactly CostToEx. */
+float brainPathfinderCostToView(BrainPathfinder *pf,
+                                 int sx, int sy, int dx, int dy,
+                                 int in_boat, int shells, int trees,
+                                 int mines, int armour, int budget,
+                                 int allow_boat, float max_cost,
+                                 int enemy_view);
+
+/* The last capped search's nearest closed node; returns 0 when none. */
+int brainPathfinderLastSearchBest(const BrainPathfinder *pf,
+                                  int *x, int *y, float *g);
+
+/* Clear the last enemy-view window and load a new size x size one with its
+ * top-left square at (x0, y0): vals row-major, same rounding as
+ * brainPathfinderSetDanger. vals NULL or size 0 = clear only. */
+void brainPathfinderLoadEnemyDangerWindow(BrainPathfinder *pf, int x0, int y0,
+                                          int size, const float *vals);
+
+/* Add one more size x size enemy-view window on top of the loaded ones
+ * (no clear first; a square in two windows takes the later value). The
+ * next brainPathfinderLoadEnemyDangerWindow clears all of them. */
+void brainPathfinderAddEnemyDangerWindow(BrainPathfinder *pf, int x0, int y0,
+                                         int size, const float *vals);
+
+/* GoalHunter BUILDER_TRIP_RACE_REACH: every square an ENEMY tank starting
+ * on foot at (sx, sy) can reach by drive tick t_cap, with its arrival tick.
+ * One Dijkstra ordered by the enemy-view cost (compute_cost_view: terrain,
+ * the enemy-view danger window, no mine penalty, no overlay, 0 shells so a
+ * wall stays shut, no turn cost); the armour drain never closes a square
+ * (danger only adds cost). A square's arrival tick is the drive time along
+ * its cheapest path that arrives by t_cap: per step DMUL8 x 256 x the mean
+ * of 1 / speed of the two squares (speed[16]: wu per tick by terrain type,
+ * the boat's speed (speed[TT_BOAT]) on water in a boat); a step onto a
+ * square of speed 0 is not taken. block (nblock map indices y * 256 + x,
+ * may be NULL): squares a tank cannot drive onto (live pills: the pf map
+ * has them as their pedestal terrain); shut like a speed-0 square, corners
+ * too. Not bounded by area: only by t_cap.
+ * time_order 0: as above; the heap is ordered by cost but cut by drive
+ * time, so a square closes on its cheapest path and a faster, costlier one
+ * is lost: the ticks are upper bounds and a square reached only that way is
+ * missed. time_order 1 (GoalHunter C.TRIP_RACE_REACH_TIME_ORDER): the heap
+ * is ordered by drive time, so each tick is the fastest drive and every
+ * square reachable by t_cap is listed; the enemy-view danger then only
+ * sets which squares are passable (it never closes one), it no longer
+ * steers the path.
+ * Returns the reached square count (start included, tick 0); the squares
+ * are in pf->reach_sq / pf->reach_t in arrival order of the search. */
+int brainPathfinderReachFlood(BrainPathfinder *pf, int sx, int sy,
+                              const float speed[16], float t_cap,
+                              const int32_t *block, int nblock,
+                              int time_order);
+
 /* Cost estimation (straight-line sample) */
 float brainPathfinderEstimateCost(BrainPathfinder *pf,
                                    int sx, int sy, int dx, int dy, int in_boat);
@@ -644,6 +837,40 @@ int brainPathfinderLgmWalkPathMap(BrainPathfinder *pf,
                                    int maxTicks, int stuckTicks,
                                    WORLD *pathX, WORLD *pathY, int pathMax);
 
+/* The same walk again, from a start given in WORLD units instead of a map
+ * square's centre. The engine puts the builder down on the tank's own
+ * position moved LGM_START_OFFSET towards his target (lgm.c
+ * lgmApplyStartOffset), not on the centre of the tank's square; a caller
+ * that needs where he is tick by tick starts him there. The destination is
+ * still the centre of square (dmx, dmy), as lgmNewPrimaryRequest sets it. */
+int brainPathfinderLgmWalkPath(BrainPathfinder *pf,
+                                WORLD sx, WORLD sy, BYTE dmx, BYTE dmy,
+                                BYTE blessX, BYTE blessY,
+                                int maxTicks, int stuckTicks,
+                                WORLD *pathX, WORLD *pathY, int pathMax);
+
+/* The man's speed on square (mx, my) as every LGM walk sim above sees it:
+ * the terrain speed, or 0 on a square marked LGM-impassable. 0 means he
+ * cannot walk there. */
+int brainPathfinderLgmManSpeed(BrainPathfinder *pf, BYTE mx, BYTE my);
+
+/* The squares the LGM walk above could ever end on, from start (smx, smy):
+ * one flood over the squares he can step onto (man speed > 0, or the
+ * blessed square), 4-way, with the map's edge wrapping as the walk's
+ * BYTE square maths does. mark[my * 256 + mx] is set to 1 on each
+ * such square and 0 on the rest (256 * 256 bytes). Returns the
+ * count of marked squares, or -1 (mark not filled) with no map, no memory,
+ * or an abort.
+ *
+ * It is NOT the same answer as the walk. The walk is not a search: each
+ * tick the man heads straight at the target and slides along what stops
+ * him, so he can get stuck on a square the flood reaches. What holds is
+ * one way only: a square left at 0 is one the walk never reaches
+ * (brainPathfinderLgmTravelTicksMap gives -1 for it, start square apart);
+ * a square at 1 may be reached or not. */
+int brainPathfinderLgmReachFlood(BrainPathfinder *pf, BYTE smx, BYTE smy,
+                                 BYTE blessX, BYTE blessY, uint8_t *mark);
+
 /* LGM overlay: clear all, then mark (mx,my) tiles the LGM can't cross
  * (live pills, enemy bases) and tiles he crosses at road speed whatever the
  * terrain (dead pills: mapGetManSpeed with man_dead_pill_terrain_speed 0).
@@ -661,6 +888,10 @@ void brainPathfinderSetLgmRoad(BrainPathfinder *pf, BYTE mx, BYTE my);
  * `type` is -1, for every LGM walk sim above. Speed is clamped to 0..255.
  * Out-of-range types are ignored. */
 void brainPathfinderSetManSpeed(BrainPathfinder *pf, int type, int speed);
+
+/* The man's arrival box half-size (the lgm_arrive_tolerance rule) for every
+ * LGM walk sim above. A value outside 1..255 is ignored. */
+void brainPathfinderSetLgmArrive(BrainPathfinder *pf, int tolerance);
 
 /* Tank travel-time estimation (straight-line, tick-by-tick simulation) */
 int brainPathfinderEstimateTankTravelTicks(BrainPathfinder *pf,
@@ -738,7 +969,12 @@ typedef struct {
  * shooter_type: BRAIN_SHOT_SHOOTER_TANK or BRAIN_SHOT_SHOOTER_PILL.
  * sight_len:    tank's sightLen (1..gunsight_max). Pass 0 to use
  *               the pathfinder's gunsight_max. Ignored when
- *               shooter_type is PILL.
+ *               shooter_type is PILL (the pill's shell flies
+ *               pill_fire_length).
+ *
+ * The angle is the one each shooter's own code fires at: utilCalcAngle
+ * for a pill (pillsTargetTank), shellAngleFromTarget for a tank (when
+ * shot_sim_exact is 0, shellAngleFromTarget for both).
  *
  * Returns 0 if pf is NULL, origin == target, out_tiles is NULL, or
  * max_tiles<=0. Stops early (returning max_tiles) if the buffer fills. */
@@ -763,10 +999,13 @@ int brainPathfinderSimulateShotAngle(const BrainPathfinder *pf,
 
 /* Same as brainPathfinderSimulateShot but also checks for tank hits.
  * Tank positions are passed via tanks/num_tanks. When the shell enters
- * the 128 wu hitbox of a tank, a hit_type=1 entry is emitted at that
- * point in the sequence (interspersed with tile entries). The shell
- * stops on the first tank hit (same as the engine). owner_player is
- * the firing player — own tank is excluded from hit checks. */
+ * a tank's hit zone (utilIsTankHit with tank_hit_radius: the engine's
+ * circle, or its 128 box under BOLO_LEGACY_SQUARE_COLLISION), a
+ * hit_type=1 entry is emitted at that point in the sequence
+ * (interspersed with tile entries). The shell stops on the first tank
+ * hit (same as the engine). owner_player is the firing player — own
+ * tank is excluded from hit checks. With shot_sim_exact 0 the test is
+ * the old 128 box. */
 int brainPathfinderSimulateShotWithTanks(const BrainPathfinder *pf,
                                           WORLD origin_wx, WORLD origin_wy,
                                           WORLD target_wx, WORLD target_wy,

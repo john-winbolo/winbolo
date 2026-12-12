@@ -12,11 +12,13 @@ local log    = require("logger")
 local threat = require("threat")
 local danger = require("danger")
 local shot_tracker = require("shot_tracker")
+local QR = require("quick_repair")   -- C.QUICK_REPAIR_ON_TAKE: shell landing ticks
 local shield = require("attack_shield")
 local viz    = require("viz")
 local squad      = require("squad")
 local ally_state = require("ally_state")
 local SM         = require("spot_margin")  -- blitz spot LOS margin (2026-09-24)
+local ST         = require("standoff_terrain")  -- C.STANDOFF_NO_WATER (2026-12-05)
 
 local smart_cost = cpf.smart_cost
 local KIND_PILL   = cpf.KIND_PILL
@@ -24,6 +26,7 @@ local KIND_NORMAL = cpf.KIND_NORMAL
 
 local print2 = require("print2")
 local opt    = require("optimize")
+local KL     = require("kill_lgm")   -- shell model (C.SHELL_MODEL_RULES_ALL)
 -- clock_us is registered as a C global. Cache the upvalue and provide
 -- a no-op fallback so unit-test runs without the C host don't crash.
 local clock_us = clock_us or function() return 0 end
@@ -64,11 +67,16 @@ local BLITZ_EARLY_GO_ENROUTE_SUBS = {
 -- -1=RIGHT-sample) and goal._swerve_viz for the HUD overlay.
 -- Called from BOTH the legacy aim->swerve path AND PPT shoot_pill->
 -- swerve so PPT doesn't fall back to a random direction.
-local function compute_best_swerve_dir(goal, world, pmx, pmy, tmx, tmy)
+-- swerve_side_scores: the two sides' scores, with the hazards apart from
+-- the cover (C.SWERVE_AVOID_REPAIR_SIDE reads a side as terrain-blocked when
+-- it has a hazard: a -10 out-of-range tile on its sample line, or the deep-
+-- water retreat penalty). The sums are exactly the old scores. nil when the
+-- tank sits on the pill. quick_repair.side_scores is this function.
+local function swerve_side_scores(world, pmx, pmy, tmx, tmy, is_ppt)
   local dx = pmx - tmx
   local dy = pmy - tmy
   local len = math.sqrt(dx * dx + dy * dy)
-  if len <= 0.01 then return end
+  if len <= 0.01 then return nil end
   local ux, uy = dx / len, dy / len
   local tcx, tcy = tmx + 0.5, tmy + 0.5
   local pcx, pcy = pmx + 0.5, pmy + 0.5
@@ -102,6 +110,7 @@ local function compute_best_swerve_dir(goal, world, pmx, pmy, tmx, tmy)
   end
   local function count_cover(fx0, fy0)
     local n = 0
+    local hz = 0
     U.line_walk(fx0, fy0, pcx, pcy, function(bx, by)
       if not U.in_map(bx, by) then return end
       local tt = U.ttype(bx, by)
@@ -130,23 +139,23 @@ local function compute_best_swerve_dir(goal, world, pmx, pmy, tmx, tmy)
         if tt == C.T_BUILDING or tt == C.T_HALFBUILD
            or tt == C.T_RIVER  or tt == C.T_DEEPSEA
            or tt == C.T_SWAMP  or tt == C.T_RUBBLE then
-          n = n - 10
+          n = n - 10; hz = hz + 1
         end
-        if friendly_pill then n = n - 10 end
-        if enemy_base then n = n - 10 end
+        if friendly_pill then n = n - 10; hz = hz + 1 end
+        if enemy_base then n = n - 10; hz = hz + 1 end
       end
     end)
-    return n
+    return n, hz
   end
 
-  local left_cover  = count_cover(lfx, lfy)
-  local right_cover = count_cover(rfx, rfy)
+  local left_cover,  left_hz  = count_cover(lfx, lfy)
+  local right_cover, right_hz = count_cover(rfx, rfy)
 
   -- Deep-water penalty on the swerve retreat path. The tank swerves
   -- perpendicular then retreats outward from standoff to the setup
   -- circle. Check each side's retreat line (from standoff radius to
   -- approach radius along the swerve direction) for deep water.
-  local standoff_r = goal._is_ppt and C.PPT_STANDOFF or C.ATTACK_PILL_STANDOFF
+  local standoff_r = is_ppt and C.PPT_STANDOFF or C.ATTACK_PILL_STANDOFF
   local setup_r    = standoff_r + C.ATTACK_APPROACH_OFFSET
   local DEEP_WATER_PENALTY = -50
   local function check_retreat_deepsea(perp_x, perp_y)
@@ -169,15 +178,30 @@ local function compute_best_swerve_dir(goal, world, pmx, pmy, tmx, tmy)
     return penalty
   end
 
-  left_cover  = left_cover  + check_retreat_deepsea(-uy, ux)
-  right_cover = right_cover + check_retreat_deepsea(uy, -ux)
+  local left_deep  = check_retreat_deepsea(-uy, ux)
+  local right_deep = check_retreat_deepsea(uy, -ux)
+  left_cover  = left_cover  + left_deep
+  right_cover = right_cover + right_deep
 
-  goal._best_swerve_dir = left_cover >= right_cover and 1 or -1
-  goal._swerve_viz = {
+  return {
     lfx = lfx, lfy = lfy, left_cover = left_cover,
     rfx = rfx, rfy = rfy, right_cover = right_cover,
-    chosen = goal._best_swerve_dir,
+    left_hazard  = left_hz > 0 or left_deep < 0,
+    right_hazard = right_hz > 0 or right_deep < 0,
     pcx = pcx, pcy = pcy,
+  }
+end
+QR.side_scores = swerve_side_scores
+
+local function compute_best_swerve_dir(goal, world, pmx, pmy, tmx, tmy)
+  local sc = swerve_side_scores(world, pmx, pmy, tmx, tmy, goal._is_ppt)
+  if not sc then return end
+  goal._best_swerve_dir = sc.left_cover >= sc.right_cover and 1 or -1
+  goal._swerve_viz = {
+    lfx = sc.lfx, lfy = sc.lfy, left_cover = sc.left_cover,
+    rfx = sc.rfx, rfy = sc.rfy, right_cover = sc.right_cover,
+    chosen = goal._best_swerve_dir,
+    pcx = sc.pcx, pcy = sc.pcy,
   }
 end
 
@@ -221,10 +245,32 @@ local function enter_swerve(goal, world, state, info, pmx, pmy, mode)
     goal._swerve_turn_ticks_left = C.SWERVE_DEFENSIVE_TURN_TICKS
     goal._swerve_pill_dead       = false
   end
+  -- PT2_FINISH_SWERVE_TURN_TICKS (Andrew, Nov 17): a swerve on pill take
+  -- v2's finish path (1-health pill, still angry, no cover) starts with
+  -- this many turn ticks, whatever the mode. 0 = old rule.
+  local _fin_turn = C.PT2_FINISH_SWERVE_TURN_TICKS or 0
+  if _fin_turn > 0 and goal._pt2 and goal._pt2.finish then
+    goal._swerve_turn_ticks_left = _fin_turn
+    if (goal._swerve_ticks_left or 0) < _fin_turn then
+      goal._swerve_ticks_left = _fin_turn
+    end
+  end
   if not goal._best_swerve_dir then
     compute_best_swerve_dir(goal, world, pmx, pmy, tmx, tmy)
   end
   goal._swerve_dir = goal._best_swerve_dir or ((now % 2 == 0) and 1 or -1)
+  -- C.SWERVE_AVOID_REPAIR_SIDE: the side committed at the quick repair's
+  -- send while that repair runs, else the one clean unblocked side when a
+  -- take blocker is damaged; nil keeps the cover pick
+  -- (quick_repair.swerve_repair_side, which logs SWERVE_REPAIR_SIDE). The
+  -- terrain is read fresh here, where the swerve starts.
+  if C.SWERVE_AVOID_REPAIR_SIDE then
+    local sc = swerve_side_scores(world, pmx, pmy, tmx, tmy, goal._is_ppt)
+    local haz = sc and { left = sc.left_hazard, right = sc.right_hazard } or nil
+    local d = QR.swerve_repair_side(state, world, info, goal, pmx, pmy, haz,
+                                    goal._swerve_dir, now)
+    if d then goal._swerve_dir = d end
+  end
   goal._engage_hits = nil
   -- Re-baseline the charge defensive-swerve counters so a charge RESUMED after
   -- this swerve starts fresh (no instant re-swerve from the old accumulated hits).
@@ -383,13 +429,20 @@ local function mark_kill_pickup(state, id, mx, my, now)
     -- Re-stamp (e.g. swerve done): keep the LARGEST size seen. By now the
     -- other members may already be on capture_pill, so a fresh count is low.
     if sz and sz > (kp.squad_n or 1) then kp.squad_n = sz end
+    if C.KILL_PICKUP_CLAIM_CHAIN and not kp.chain then
+      kp.chain = require("pt2_claim").chain_partners(state, id)
+    end
     return
   end
   -- created_tick = first time we claimed THIS pill (absolute commitment cap,
   -- since the grabber refreshes kill_tick while driving in). kill_tick is the
   -- rolling TTL anchor. squad_n = blitz size at kill time (1 = solo / rule off).
+  -- chain (KILL_PICKUP_CLAIM_CHAIN) = the other pills of the double take we
+  -- sent on "/info pch"; the claim covers them too while they are dead.
+  local chain = nil
+  if C.KILL_PICKUP_CLAIM_CHAIN then chain = require("pt2_claim").chain_partners(state, id) end
   state.kill_pickup = { id = id, mx = mx, my = my, kill_tick = now, created_tick = now,
-                        squad_n = sz or 1 }
+                        squad_n = sz or 1, chain = chain }
 end
 M.mark_kill_pickup = mark_kill_pickup
 
@@ -496,6 +549,867 @@ local function suicider_kill_handoff(goal, state, world, info, now, site, reason
   end
 end
 
+-- =========================================================================
+-- GET_PILL_BLOCKERS (Andrew, 2026-12-04, experiment; C.GET_PILL_BLOCKERS).
+-- A step of an attack_pill take, run once from plan_position when the plan
+-- is known, is not a blitz, and we carry fewer than PPT_PILL_BLOCKERS_MAX
+-- pills. It fetches our own worst placed pill near the tank as a blocker,
+-- then resumes the take on the SAME target and plans again with it.
+-- The fetch is the EXISTING capture_pill goal with goal._for_take = the take's
+-- target id. It is a local capture, not a reposition: no team vote and no
+-- placement afterwards. The shoot-down of our own (live) pill reuses the
+-- reposition shoot phase (steering.lua reposition_steer, gate widened to
+-- _for_take, vote skipped); the pickup is the normal capture pickup.
+-- While it runs, our own repair of the pill is blocked (init.lua
+-- _reposition_block) and its tile goes out on pblk (current_blocker_tiles).
+-- state._gpb holds the fetch; M.gpb_tick ends it (one result line per exit).
+--   Eligible: our deployed pills within GET_PILL_BLOCKERS_RANGE tiles of the
+--   tank (euclidean), BACK role, or FRONT role with another friendly pill
+--   within GET_PILL_BLOCKERS_FRONT_NEIGHBOUR_TILES; never aggro / utility,
+--   the target, a take blocker (_in_use / _take_pend), an ally's reposition
+--   pill, or a pill with an enemy tank or a hostile / neutral pill within
+--   PILL_FIRE_RANGE of it. Worst placed = the LOWEST reposition position
+--   score (goals.reposition_pos_terms, "lower = more worth moving").
+-- Off when a human ally plays (the reposition gate, goals.lua
+-- eval_reposition_pill): a fetch moves our pill like a reposition does.
+-- Every function here runs only with the knob on (M.gpb_team also runs with
+-- C.GPB_TEAM_CAP alone: init.lua marks held pills for the portfolio counts).
+-- 2026-12-05 (Andrew): C.GPB_RANGE_TANK_OR_TARGET (in range of the tank OR
+-- the target), C.GPB_SOLO_BLITZ (a blitz is 2+ tanks), C.GPB_TEAM_CAP (team
+-- cap on pills held as take blockers, M.gpb_team).
+-- =========================================================================
+
+-- Shells the take still needs after the fetch: the target's HP + reserve.
+function M.gpb_shells_need(world, tid)
+  local tp = tid and world.pills and world.pills[tid]
+  return ((tp and tp.health) or 0) + (C.SHELL_RESERVE or 0)
+end
+
+-- Another live friendly / allied deployed pill within r tiles (euclidean).
+function M.gpb_has_neighbour(world, pid, p, r)
+  local r2 = r * r
+  for oid, op in pairs(world.pills) do
+    if oid ~= pid and (op.owner == "friendly" or op.owner == "allied")
+       and (op.health or 0) > 0 and not op.in_tank then
+      local dx, dy = op.mx - p.mx, op.my - p.my
+      if dx * dx + dy * dy <= r2 then return true end
+    end
+  end
+  return false
+end
+
+-- An enemy tank or a live hostile / neutral pill within r tiles of p.
+-- Our own view only: state.perc.enemy_tanks and world.pills.
+function M.gpb_covered(state, world, p, r)
+  local r2 = r * r
+  for _, et in ipairs((state.perc and state.perc.enemy_tanks) or {}) do
+    if et.mx and et.my then
+      local dx, dy = et.mx - p.mx, et.my - p.my
+      if dx * dx + dy * dy <= r2 then return "tank" end
+    end
+  end
+  for _, hp in pairs(world.pills) do
+    if (hp.owner == "hostile" or hp.owner == "neutral")
+       and (hp.health or 0) > 0 and not hp.in_tank then
+      local dx, dy = hp.mx - p.mx, hp.my - p.my
+      if dx * dx + dy * dy <= r2 then return "pill" end
+    end
+  end
+  return nil
+end
+
+-- Every eligible pill (every rule but shells), best placed first: the
+-- LOWEST reposition position score, ties the nearer pill (tank distance),
+-- then the lower id. Each entry: pid, mx, my, cat, score, d, src, hp and
+-- sh_ok (the 1-blocker shells rule below). Also returns the portfolio counts
+-- and targets the scan used. tid = the take's target.
+function M.gpb_cands(state, world, info, tid, now)
+  local PP = require("pill_portfolio")
+  local G  = require("goals")
+  local tmx = bit.rshift(info.tankx, 8)
+  local tmy = bit.rshift(info.tanky, 8)
+  local range  = C.GET_PILL_BLOCKERS_RANGE or 10
+  -- C.GPB_RANGE_TANK_OR_TARGET: also in range of the take's target pill.
+  local tgp = C.GPB_RANGE_TANK_OR_TARGET and tid and world.pills[tid] or nil
+  local gmx, gmy = tgp and tgp.mx, tgp and tgp.my
+  local nb_r   = C.GET_PILL_BLOCKERS_FRONT_NEIGHBOUR_TILES or 3
+  local fire_r = C.PILL_FIRE_RANGE or 8
+  local need   = M.gpb_shells_need(world, tid)
+  -- The same inputs eval_reposition_pill's scan feeds reposition_pos_terms.
+  -- peek: read roles without writing the role cache.
+  local counts  = PP.counts(world, now, true)
+  local targets = PP.targets(counts.back + counts.front + counts.aggro + counts.utility)
+  local enemy_tanks = (state.perc and state.perc.enemy_tanks) or {}
+  local tank_radius = C.PILL_FIRE_RANGE + (C.PILL_REPOSITION_ENEMY_TANK_PAD or 5)
+  local enemy_act   = state._repo_enemy_activity or {}
+  local ally_dem    = state._ally_demolish_tiles
+  local list = {}
+  for pid, p in pairs(world.pills) do
+    if p.owner == "friendly" and (p.health or 0) > 0 and not p.in_tank
+       and pid ~= tid and not p._in_use and not p._take_pend
+       and not (ally_dem and ally_dem[p.my * C.MAP_W + p.mx]) then
+      local dx, dy = p.mx - tmx, p.my - tmy
+      local d = math.sqrt(dx * dx + dy * dy)
+      local src = (d <= range) and "tank" or nil
+      if gmx then
+        local ex, ey = p.mx - gmx, p.my - gmy
+        if ex * ex + ey * ey <= range * range then
+          src = src and "both" or "target"
+        end
+      end
+      if src then
+        local cat = PP.role_of(p, now, false, true)
+        local ok = (cat == "back")
+                   or (cat == "front" and M.gpb_has_neighbour(world, pid, p, nb_r))
+        if ok and M.gpb_covered(state, world, p, fire_r) then ok = false end
+        if ok then
+          local pos = G.reposition_pos_terms(state, world, pid, p, cat, counts, targets,
+                                             enemy_tanks, tank_radius, enemy_act)
+          list[#list + 1] = { pid = pid, mx = p.mx, my = p.my, cat = cat, score = pos,
+                              d = d, src = src, hp = p.health or 0,
+                              sh_ok = (info.shells or 0) - (p.health or 0) >= need }
+        end
+      end
+    end
+  end
+  -- Ties: the nearer pill, then the lower id (no walk-order effect).
+  table.sort(list, function(a, b)
+    if a.score ~= b.score then return a.score < b.score end
+    if a.d ~= b.d then return a.d < b.d end
+    return tostring(a.pid) < tostring(b.pid)
+  end)
+  return list, counts, targets
+end
+
+-- The eligible pill with the lowest reposition position score, or nil and
+-- the skip reason ("none_in_range" / "no_shells"). tid = the take's target.
+-- Shells (the ONLY shells check, at pick time): after we shoot this pill
+-- down from its current health (our own view), the shells left must still
+-- cover the target: shells - pill_health >= target_health + SHELL_RESERVE.
+function M.gpb_pick(state, world, info, tid, now)
+  local list = M.gpb_cands(state, world, info, tid, now)
+  for _, c in ipairs(list) do
+    if c.sh_ok then return c end
+  end
+  if #list > 0 then return nil, "no_shells" end
+  return nil, "none_in_range"
+end
+
+-- C.GPB_TEAM_CAP: pills our team holds as take blockers, and our team's pills.
+-- Our own view plus the team broadcasts only (ally_state: goal, target,
+-- carry=, pblk). Per team bot:
+--   held  = its carried pills, up to PPT_PILL_BLOCKERS_MAX, while it is on an
+--           attack_pill take or a fetch (carried pills a take drops as
+--           blockers; pills a fetch already picked up);
+--   fetch = 1 while a fetch runs (ours: state._gpb or a capture_pill with
+--           _for_take; an ally's: a capture_pill of a team pill whose tile is
+--           on its pblk, as current_blocker_tiles sends it).
+-- in_use = the sum of held + fetch. team_pills = live placed friendly pills +
+-- carried friendly / allied pills (as PP.counts sees them).
+-- Returns in_use, team_pills, cap, held (set of carried pill ids held for a
+-- take, the lowest ids first; init.lua marks them _blk_held for PP.counts).
+function M.gpb_team(state, world, info, now)
+  local max = C.PPT_PILL_BLOCKERS_MAX or 2
+  local self_pn = info.player_number
+  local in_use, team_pills = 0, 0
+  local carried_by = {}   -- pn -> sorted list of carried pill ids
+  for id, p in pairs(world.pills) do
+    if p.in_tank then
+      if p.owner == "friendly" or p.owner == "allied" then
+        team_pills = team_pills + 1
+        local pn = p.owner_player
+        if pn then
+          local l = carried_by[pn]
+          if not l then l = {}; carried_by[pn] = l end
+          l[#l + 1] = id
+        end
+      end
+    elseif p.owner == "friendly" and (p.health or 0) > 0 then
+      team_pills = team_pills + 1
+    end
+  end
+  local held = nil
+  local function hold(pn, n_carried)
+    local n = math.min(n_carried, max)
+    in_use = in_use + n
+    local l = carried_by[pn]
+    if l and n > 0 then
+      table.sort(l, function(a, b) return tostring(a) < tostring(b) end)
+      held = held or {}
+      for i = 1, math.min(n, #l) do held[l[i]] = true end
+    end
+  end
+  -- Us.
+  local g = state.goal
+  -- A refuel step (C.GPB_REFUEL_FIRST / C.GPB_TWO_WITH_REFUEL) fetches no
+  -- pill: it counts as a fetch only when a fetch may follow it (rerun); its
+  -- carried pills stay held.
+  local gf = state._gpb
+  local fetching = (gf ~= nil and (gf.phase ~= "refuel" or gf.rerun ~= nil))
+                   or (g and g.kind == "capture_pill" and g._for_take ~= nil)
+  if fetching then in_use = in_use + 1 end
+  if fetching or gf ~= nil or (g and g.kind == "attack_pill") then
+    hold(self_pn, info.carried_pills or 0)
+  elseif C.REPOSITION_DOUBLE == true and state._repo_dbl
+         and state._repo_dbl.phase ~= "p1" then
+    -- C.REPOSITION_DOUBLE: the pair's pills in our tank are in use while
+    -- carried (counted, not marked _blk_held: they stay utility for the
+    -- placement that follows). Our own view only.
+    in_use = in_use + math.min(info.carried_pills or 0, max)
+  end
+  -- Allies (their broadcasts).
+  local dead = state.tank_dead_at
+  for pn, slot in ally_state.iter_active(now, C.SQUAD_ALLY_MAX_AGE or 1750) do
+    local h = slot.info
+    if pn ~= self_pn and h
+       and not (dead and dead[pn] and dead[pn] > (slot.last_tick or 0)) then
+      local ncar = 0
+      if h.carry then
+        for _ in tostring(h.carry):gmatch("%d+") do ncar = ncar + 1 end
+      end
+      local afetch = false
+      if h.goal == "capture_pill" and h.pblk then
+        local tp = world.pills[tonumber(h.target or "")]
+        if tp and tp.owner == "friendly" and not tp.in_tank and tp.mx then
+          local key = tostring(tp.my * 256 + tp.mx)
+          for s in string.gmatch(h.pblk, "%d+") do
+            if s == key then afetch = true; break end
+          end
+        end
+      end
+      if afetch then in_use = in_use + 1 end
+      if afetch or h.goal == "attack_pill" then hold(pn, ncar) end
+    end
+  end
+  local cap = math.floor(team_pills * (C.GPB_TEAM_CAP_FRAC or 0.25))
+  return in_use, team_pills, cap, held
+end
+
+-- One line per decision. g = the fetch (state._gpb) or nil for a skip.
+-- tm = the team cap numbers ({ in_use, team_pills, cap }) or nil;
+-- bn = the blitz party count when C.GPB_SOLO_BLITZ let a solo blitz fetch.
+function M.gpb_log(now, tid, g, result, info, tm, bn)
+  if not BRAIN_DEBUG_MODE then return end
+  tm = tm or (g and g.tm)
+  bn = bn or (g and g.blitz_n)
+  local ex = ""
+  if tm then
+    ex = string.format(" in_use=%d team_pills=%d cap=%d", tm.in_use, tm.team_pills, tm.cap)
+  end
+  if bn then ex = ex .. string.format(" blitz_n=%d", bn) end
+  if g then
+  else
+  end
+end
+
+-- C.GPB_SOLO_BLITZ: tanks on the blitz of pill tid (us + allies on it past
+-- negotiation, blitz_party_count), or nil when the knob is off or we are a
+-- committed soldier (never solo). A count of 1 = no blitz for the fetch.
+function M.gpb_blitz_n(state, info, tid, now)
+  if not C.GPB_SOLO_BLITZ or state.squad_blitz_accepted then return nil end
+  return blitz_party_count(state, now, info.player_number or -1, tid)
+end
+
+-- A soldier's "is my commander still on this take?" test: it has a
+-- commander (squad_cmdr), the commander's tank is not dead since its last
+-- message, and its broadcast goal is attack_pill on our pill. blitz_wait
+-- uses it; with C.BLITZ_CANCEL_CLEARS_ACCEPT the plan_position / approach
+-- drop check uses it too (bug found in blitz_safety_S2 Dec 8 2026).
+function M.blitz_cmdr_on_take(state, target_id)
+  local cmdr  = state.squad_cmdr
+  local cslot = cmdr and ally_state.get(cmdr) or nil
+  local cdead = cmdr and state.tank_dead_at and state.tank_dead_at[cmdr]
+                and cslot and state.tank_dead_at[cmdr] > (cslot.last_tick or 0)
+  local con_take = cslot and cslot.active and cslot.info
+                   and cslot.info.goal == "attack_pill"
+                   and tonumber(cslot.info.target or "") == target_id
+  return (cmdr and not cdead and con_take) and true or false
+end
+
+-- C.BLITZ_CANCEL_CLEARS_ACCEPT (PR #664 review round 6, finding 2): the
+-- commander's bac accept list names self_pn and is fresh (no older than
+-- ally_state.HS_KEEP_TICKS.bac), the live signal squad.update trusts when
+-- the /info state goal is stale. The commander sends bac each tick only
+-- while its goal is a take (squad.update, commander branch). A goal that
+-- names a different pill wins: the commander moved to that take.
+function M.blitz_cmdr_accepts_us(state, target_id, self_pn, now)
+  local cmdr  = state.squad_cmdr
+  local cslot = cmdr and ally_state.get(cmdr) or nil
+  if not (cslot and cslot.active and cslot.info and self_pn and now) then return false end
+  if state.tank_dead_at and state.tank_dead_at[cmdr]
+     and state.tank_dead_at[cmdr] > (cslot.last_tick or 0) then return false end
+  local bac = cslot.info.bac
+  local bt  = cslot.hs and cslot.hs.bac
+  if not bac or not bt or now - bt > ally_state.HS_KEEP_TICKS.bac then return false end
+  local g = cslot.info.goal
+  if (g == "attack_pill" or g == "capture_pill")
+     and tonumber(cslot.info.target or "") ~= target_id then return false end
+  for s in tostring(bac):gmatch("%d+") do
+    if tonumber(s) == self_pn then return true end
+  end
+  return false
+end
+
+-- plan_position's blitz adopt test, shared with the fetch's blitz check
+-- (M.gpb_tick): this take's target is the squad's blitz target.
+function M.blitz_adopt_ready(state, target_id, blitz_solo)
+  return state.squad_blitz_target and target_id == state.squad_blitz_target
+         and not blitz_solo
+end
+
+-- Make g (state.goal, mutated in place) the fetch of pill f for take f.tid.
+local function gpb_aim(g, f)
+  g.kind      = "capture_pill"
+  g._for_take = f.tid
+  g.mx, g.my  = f.mx, f.my
+  g.wx, g.wy  = U.m2w(f.mx), U.m2w(f.my)
+  g.target_id = f.pid
+  g.substate  = nil
+end
+
+-- ── GET_PILL_BLOCKERS refuel step and 2 blockers (Andrew, 2026-12-05) ────
+-- C.GPB_REFUEL_FIRST: a "no_shells" skip goes to a usable base first, tops
+-- shells up, and resumes the take; GET_PILL_BLOCKERS decides once more then.
+-- C.GPB_TWO_WITH_REFUEL: fetch 2 pills, top shells up at a near base, then
+-- take with 2 blockers (M.gpb_two_check). The refuel step is the existing
+-- refuel_at_base goal, made IN PLACE (as the fetch is) with _for_take = the
+-- take's target, so the replan hold (M.gpb_hold) keeps it and it is not an
+-- abandoned take. state._gpb.phase = "refuel" while it runs; it ends on full
+-- shells (M.gpb_tick, or init.lua's refuel release), a dry base (init.lua),
+-- GPB_REFUEL_TIMEOUT_TICKS, or preemption.
+
+-- A usable friendly base to top shells up at, our own view only:
+--   friendly; not blocked; no fresh pool-1 reject (cost_cache "1:id":
+--   depleted / pad beside a pill / ally claim / ...); the refuel stock rules
+--   (U.refuel_base_verdict, usable stock per C.REFUEL_BASE_USABLE_STOCK); a
+--   fresh stock reading gives >= need_sh shells; no live hostile / neutral
+--   pill within PILL_FIRE_RANGE (euclidean) of the base; reachable on our
+--   Dijkstra field. trip = euclidean tiles (fx,fy) -> base -> (tx,ty).
+-- Returns id, base, trip of the shortest trip (ties: lower id), or nil and
+-- the reason the last base failed ("no_base" when there is none at all).
+function M.gpb_base(state, world, info, now, fx, fy, tx, ty, need_sh)
+  local fire_r2 = (C.PILL_FIRE_RANGE or 8) ^ 2
+  local stale = C.REFUEL_OBS_STALE or 500
+  local best_id, best_b, best_trip
+  local why = "no_base"
+  for id, b in pairs(world.bases or {}) do
+    if b.owner == "friendly" and b.mx and b.my then
+      local r
+      local bk = U.mkey(b.mx, b.my)
+      if state.blocked and state.blocked[bk] and now < state.blocked[bk] then r = "base_blocked" end
+      local ce = state.cost_cache and state.cost_cache["1:" .. tostring(id)]
+      if not r and ce and ce._reject and now - (ce.tick or 0) < stale then r = "base_reject" end
+      if not r and U.refuel_base_verdict(b, false, true, now) then r = "base_stock" end
+      if not r and b.obs_tick and now - b.obs_tick < stale
+         and U.base_usable_shells(b.obs_shells) < need_sh then
+        r = "base_stock"
+      end
+      if not r then
+        for _, hp in pairs(world.pills) do
+          if (hp.owner == "hostile" or hp.owner == "neutral")
+             and (hp.health or 0) > 0 and not hp.in_tank and hp.mx then
+            local dx, dy = hp.mx - b.mx, hp.my - b.my
+            if dx * dx + dy * dy <= fire_r2 then r = "base_pill"; break end
+          end
+        end
+      end
+      if not r then
+        local c = cpf.smart_cost_dij_only(cpf.KIND_NORMAL, b.mx, b.my, (info.inboat and 1) or 0)
+        if not c or c >= 1e29 then r = "base_path" end
+      end
+      if r then
+        why = r
+      else
+        local trip = U.edist(fx, fy, b.mx, b.my) + U.edist(b.mx, b.my, tx, ty)
+        if not best_trip or trip < best_trip
+           or (trip == best_trip and tostring(id) < tostring(best_id)) then
+          best_id, best_b, best_trip = id, b, trip
+        end
+      end
+    end
+  end
+  if best_id then return best_id, best_b, best_trip end
+  return nil, why
+end
+
+-- C.GPB_TWO_WITH_REFUEL: the 2-blocker checks, once at the fetch start, in
+-- Andrew's order: cap (room for 2: PPT_PILL_BLOCKERS_MAX - carried and the
+-- team cap), pill2 (the best placed other eligible pill within
+-- GET_PILL_BLOCKERS_RANGE of the 1st), fuel (M.gpb_base from the 2nd pill to
+-- the standoff point, or the target with no standoff, need = shells to full
+-- after both shoot-downs; trip <= GPB_TWO_REFUEL_TRIP_TILES), front (placed
+-- front pills after both are taken >= front target - 1); then shells for the
+-- 1st shoot-down (else the first step cannot run). list / counts / targets
+-- from M.gpb_cands. Returns r (always: the log fields) and "ok" or the first
+-- failed check.
+function M.gpb_two_check(state, world, info, tid, goal, now, tm, carried, list, counts, targets)
+  local max = C.PPT_PILL_BLOCKERS_MAX or 2
+  local room = max - carried
+  if tm then room = math.min(room, tm.cap - tm.in_use) end
+  local r = {}
+  if room < 2 then return r, "cap" end
+  local p1 = list[1]
+  if not p1 then return r, "none_in_range" end
+  local range = C.GET_PILL_BLOCKERS_RANGE or 10
+  local p2
+  for i = 2, #list do
+    local c = list[i]
+    if U.edist(c.mx, c.my, p1.mx, p1.my) <= range then p2 = c; break end
+  end
+  if not p2 then return r, "pill2" end
+  r.p1, r.p2 = p1, p2
+  r.pill2_d = U.edist(p2.mx, p2.my, p1.mx, p1.my)
+  local nf = ((p1.cat == "front") and 1 or 0) + ((p2.cat == "front") and 1 or 0)
+  r.front, r.front_t = (counts.front or 0) - nf, targets.front or 0
+  local tp = world.pills[tid]
+  local tx = goal.standoff_mx or (tp and tp.mx) or goal.mx
+  local ty = goal.standoff_my or (tp and tp.my) or goal.my
+  r.tx, r.ty = tx, ty
+  local shells = info.shells or 0
+  local full = C.TANK_FULL_SHELLS or 40
+  local need_sh = full - math.max(0, shells - p1.hp - p2.hp)
+  local bid, b, trip = M.gpb_base(state, world, info, now, p2.mx, p2.my, tx, ty, need_sh)
+  if not bid then return r, b end
+  r.base_id, r.base, r.trip = bid, b, trip
+  if trip > (C.GPB_TWO_REFUEL_TRIP_TILES or 40) then return r, "trip" end
+  if r.front < r.front_t - 1 then return r, "front" end
+  if shells < p1.hp then return r, "shells_p1" end
+  return r, "ok"
+end
+
+-- GPB_PLAN: one line per fetch decision (with C.GPB_REFUEL_FIRST or
+-- C.GPB_TWO_WITH_REFUEL on). n = blockers planned (0, 1, 2); why = "ok" or
+-- the first failed check (n=0: the skip reason); step = what starts now.
+function M.gpb_plan_log(now, tid, n, why, r, info, step)
+  if not BRAIN_DEBUG_MODE then return end
+  r = r or {}
+end
+
+-- GPB_REFUEL: one line when the refuel step starts and one when it ends.
+function M.gpb_refuel_log(now, f, what, info)
+  if not BRAIN_DEBUG_MODE then return end
+end
+
+-- Clears our fetch marks on the pill f last fetched (own repair block +
+-- demolish tile) so it can be repaired again.
+function M.gpb_clear_marks(state, f)
+  if not f.mx then return end
+  local key = f.my * C.MAP_W + f.mx
+  local rb = state._reposition_block
+  if rb and rb.tiles and rb.tiles[key] then state._reposition_block = nil end
+  if state._demolish_mx == f.mx and state._demolish_my == f.my then
+    state._demolish_mx, state._demolish_my, state._demolish_tick = nil, nil, nil
+  end
+end
+
+-- Turns g (state.goal, mutated in place) into the refuel step of fetch f at
+-- base bid / b. rerun = GET_PILL_BLOCKERS decides once more when the take
+-- resumes (refuel first, or the 2-pill plan cut to 1 for shells); why = the
+-- step's cause (refuel_first / two / fallback).
+function M.gpb_refuel_go(state, info, f, g, bid, b, now, rerun, why)
+  for k in pairs(g) do
+    if not CORE_GOAL_FIELDS[k] then g[k] = nil end
+  end
+  g.kind      = "refuel_at_base"
+  g.mx, g.my  = b.mx, b.my
+  g.wx, g.wy  = U.m2w(b.mx), U.m2w(b.my)
+  g.target_id = bid
+  g._for_take = f.tid
+  g.substate  = nil
+  f.phase   = "refuel"
+  f.base_id = bid
+  f.sh_goal = C.TANK_FULL_SHELLS or 40
+  f.rerun   = rerun and true or nil
+  f.rwhy    = why
+  f.start   = now
+  f.fg      = g
+  state.goal_set_tick = now
+  M.gpb_refuel_log(now, f, "start", info)
+end
+
+-- The refuel step's shell goal while it runs (state.goal is the step), else
+-- nil. init.lua's refuel block reads it: the step fills to this, not to the
+-- dynamic shell target, and ends through M.gpb_end, not the refuel release.
+function M.gpb_refuel_shells(state)
+  local f = state._gpb
+  local g = state.goal
+  if f and f.phase == "refuel" and g == f.fg and g.kind == "refuel_at_base" then
+    return f.sh_goal
+  end
+  -- C.REPOSITION_DOUBLE: the pair's refuel step between pill 1 and pill 2
+  -- (reposition_vote.lua) uses the same init.lua hooks.
+  if not f and g and g._repo_dbl and g.kind == "refuel_at_base" then
+    return g._repo_dbl_sh
+  end
+  return nil
+end
+
+-- After a refuel step's need is known: the refuel step from the tank to the
+-- take (rerun), or nil when no usable base passes. need = shells to full.
+local function gpb_refuel_from_tank(state, world, info, f, g, now, why)
+  local tmx = bit.rshift(info.tankx, 8)
+  local tmy = bit.rshift(info.tanky, 8)
+  local full = C.TANK_FULL_SHELLS or 40
+  local bid, b = M.gpb_base(state, world, info, now, tmx, tmy, f.tox or f.tmx, f.toy or f.tmy,
+                            full - (info.shells or 0))
+  if not bid then return nil, b end
+  M.gpb_refuel_go(state, info, f, g, bid, b, now, why ~= "two", why)
+  return true
+end
+
+-- Called once per take from plan_position, when the plan is ready. Answers
+-- true when it turned the goal into the fetch (the caller returns).
+function M.gpb_start(state, world, info, goal, now)
+  goal._gpb_done = true
+  local tid = goal.target_id
+  -- Once per take, also when the goal table is made again for the same pill
+  -- (a replan re-adopts the take): one decision per target per minute.
+  -- A take resumed after a refuel step with rerun (memo.after_refuel)
+  -- decides once more, and may not refuel first again.
+  local memo = state._gpb_memo
+  local rerun = memo and memo.tid == tid and memo.after_refuel or false
+  if memo and memo.tid == tid and now - memo.tick < 6000 and not rerun then return false end
+  state._gpb_memo = { tid = tid, tick = now }
+  local carried = info.carried_pills or 0
+  local max = C.PPT_PILL_BLOCKERS_MAX or 2
+  local skip
+  local chain_n = 0
+  local plan_on = C.GPB_REFUEL_FIRST or C.GPB_TWO_WITH_REFUEL
+  -- C.GPB_SOLO_BLITZ: a blitz with only us on it is no blitz here.
+  local blitz = goal._blitz or goal._blitz_committed
+  local blitz_n = blitz and M.gpb_blitz_n(state, info, tid, now) or nil
+  if blitz_n and blitz_n <= 1 then blitz = false else blitz_n = nil end
+  -- C.GPB_TEAM_CAP: the team's held blockers against the cap.
+  local tm
+  if C.GPB_TEAM_CAP then
+    local iu, tp, cap = M.gpb_team(state, world, info, now)
+    tm = { in_use = iu, team_pills = tp, cap = cap }
+  end
+  if goal._pt2 and goal._pt2.ids then
+    for _ in pairs(goal._pt2.ids) do chain_n = chain_n + 1 end
+  end
+  -- A human ally plays: off, as reposition is (goals.lua eval_reposition_pill).
+  if squad.reposition_human_blocked(state) and U.human_ally_count(info) > 0 then
+    skip = "human_ally"
+  elseif blitz then skip = "blitz"
+  elseif chain_n >= 2 then skip = "double_take"
+  elseif goal._charge_now then skip = "charge_now"
+  -- A take with no wall shield plan uses no blockers (build_walls needs both).
+  elseif not (goal._is_ppt and goal._shield_scan) then skip = "no_ppt"
+  elseif info.inboat then skip = "inboat"
+  elseif carried >= max then skip = "carrying"
+  elseif tm and tm.in_use >= tm.cap then skip = "team_cap"
+  end
+  local f, r2, why2, refuel_b, refuel_id, refuel_trip, refuel_why
+  local n = 0
+  if not skip then
+    local list, counts, targets = M.gpb_cands(state, world, info, tid, now)
+    -- C.GPB_TWO_WITH_REFUEL: 2 blockers when every check passes.
+    if C.GPB_TWO_WITH_REFUEL then
+      r2, why2 = M.gpb_two_check(state, world, info, tid, goal, now, tm, carried,
+                                 list, counts, targets)
+      if why2 == "ok" then f = r2.p1; n = 2 end
+    end
+    if not f then
+      for _, c in ipairs(list) do
+        if c.sh_ok then f = c; n = 1; break end
+      end
+    end
+    if not f then
+      skip = (#list > 0) and "no_shells" or "none_in_range"
+      -- C.GPB_REFUEL_FIRST: short of shells only -> refuel first.
+      if skip == "no_shells" and C.GPB_REFUEL_FIRST and not rerun then
+        local tmx = bit.rshift(info.tankx, 8)
+        local tmy = bit.rshift(info.tanky, 8)
+        local tpp = world.pills[tid]
+        local tx = goal.standoff_mx or (tpp and tpp.mx) or goal.mx
+        local ty = goal.standoff_my or (tpp and tpp.my) or goal.my
+        refuel_id, refuel_b, refuel_trip = M.gpb_base(state, world, info, now, tmx, tmy, tx, ty,
+                                                     (C.TANK_FULL_SHELLS or 40) - (info.shells or 0))
+        if refuel_id then n = 1 else refuel_why = refuel_b; refuel_b = nil end
+      end
+    end
+  end
+  if skip then
+    M.gpb_log(now, tid, nil, skip, info, tm, blitz_n)
+    if not refuel_b then
+      if plan_on then
+        -- no_shells/<the base check that failed> when refuel first found no base
+        local why = refuel_why and (skip .. "/" .. refuel_why) or skip
+        M.gpb_plan_log(now, tid, 0, why, r2, info, "skip")
+      end
+      return false
+    end
+  end
+  if plan_on then
+    local rl = r2
+    if refuel_b then
+      rl = { base_id = refuel_id, trip = refuel_trip,
+             front = r2 and r2.front, front_t = r2 and r2.front_t, pill2_d = r2 and r2.pill2_d }
+    end
+    M.gpb_plan_log(now, tid, n, why2 or "two_off", rl, info,
+                   refuel_b and "refuel_first" or "fetch")
+  end
+  local tpp = world.pills[tid]
+  local fx = {
+    tid = tid, plan_n = n,
+    tox = goal.standoff_mx or (tpp and tpp.mx) or goal.mx,
+    toy = goal.standoff_my or (tpp and tpp.my) or goal.my,
+  }
+  if f then
+    for k, v in pairs(f) do fx[k] = v end
+  end
+  f = fx
+  f.tmx, f.tmy = goal.mx, goal.my
+  f.left, f.got = max - carried, 0
+  if tm then f.left = math.min(f.left, tm.cap - tm.in_use) end
+  f.tm, f.blitz_n = tm, blitz_n
+  f.start, f.carried0 = now, carried
+  f.blitz_tick = now
+  f.blitz_solo = goal._blitz_solo
+  if n == 2 then f.p2 = r2.p2 end
+  -- The take becomes a capture_pill of our own pill (or the refuel step),
+  -- IN PLACE: the decision-snapshot rollback in init.lua treats goal table
+  -- identity as the decision (as handoff_to_capture_pill does).
+  for k in pairs(goal) do
+    if not CORE_GOAL_FIELDS[k] then goal[k] = nil end
+  end
+  state._gpb = f
+  if refuel_b then
+    f.pid, f.mx, f.my = nil, nil, nil
+    M.gpb_refuel_go(state, info, f, goal, refuel_id, refuel_b, now, true, "refuel_first")
+    return true
+  end
+  gpb_aim(goal, f)
+  f.fg = goal
+  state.goal_set_tick = now
+  M.gpb_log(now, tid, f, "start", info)
+  return true
+end
+
+-- Ends the fetch (or its refuel step): logs the one result line, clears our
+-- fetch marks (own repair block + demolish tile) so the pill can be
+-- repaired again, and, unless another goal preempted it or we died, turns
+-- the goal back into the take on the same target (pinned: _gpb_resume) in
+-- plan_position. The goal is mutated in place: the fetch goal, or a "none"
+-- goal left by the capture pickup. A refuel step with rerun lets
+-- GET_PILL_BLOCKERS decide once more on the resumed take.
+function M.gpb_end(state, world, info, now, result)
+  local f = state._gpb
+  if not f then
+    -- C.REPOSITION_DOUBLE: init.lua ends the pair's refuel step here (full,
+    -- or the base gives no more). The goal becomes "none" in place; the
+    -- pair (reposition_vote.lua) goes on to pill 2 when shells cover it.
+    local g = state.goal
+    if g and g._repo_dbl and g.kind == "refuel_at_base" then
+      for k in pairs(g) do
+        if not CORE_GOAL_FIELDS[k] then g[k] = nil end
+      end
+      g.kind, g.mx, g.my, g.wx, g.wy, g.target_id = "none", 0, 0, 0, 0, nil
+      state.goal_set_tick = now
+    end
+    return
+  end
+  state._gpb = nil
+  if f.phase == "refuel" then
+    M.gpb_refuel_log(now, f, "end result=" .. tostring(result), info)
+  else
+    M.gpb_log(now, f.tid, f, result, info)
+    M.gpb_clear_marks(state, f)
+  end
+  local g = state.goal
+  if result == "died" or result == "preempted" or not g then return end
+  if g ~= f.fg and g.kind ~= "none" then return end
+  for k in pairs(g) do
+    if not CORE_GOAL_FIELDS[k] then g[k] = nil end
+  end
+  local tp = world and world.pills and world.pills[f.tid]
+  local tmx = (tp and tp.mx) or f.tmx
+  local tmy = (tp and tp.my) or f.tmy
+  g.kind      = "attack_pill"
+  g.mx, g.my  = tmx, tmy
+  g.wx, g.wy  = U.m2w(tmx), U.m2w(tmy)
+  g.target_id = f.tid
+  g.substate  = "plan_position"
+  g._gpb_done   = true
+  g._gpb_resume = true
+  if f.phase == "refuel" and f.rerun then
+    g._gpb_done = nil
+    state._gpb_memo = { tid = f.tid, tick = now, after_refuel = true }
+  end
+  state.goal_set_tick = now
+end
+
+-- C.GPB_TWO_WITH_REFUEL: after a pickup of a 2-pill plan. Pill 1: fetch the
+-- planned 2nd pill if it is still eligible and our shells cover its health;
+-- else 1 blocker: take now if shells cover the target, else refuel per
+-- C.GPB_REFUEL_FIRST (rerun). Pill 2: the refuel step (no rerun) unless
+-- shells are full. No usable base: the take resumes now ("done").
+local function gpb_two_next(state, world, info, now, f, g, carried)
+  if g ~= f.fg then
+    for k in pairs(g) do
+      if not CORE_GOAL_FIELDS[k] then g[k] = nil end
+    end
+    f.fg = g
+  end
+  local shells = info.shells or 0
+  if f.got == 1 and f.p2 then
+    local nf
+    if f.left > 0 and carried < (C.PPT_PILL_BLOCKERS_MAX or 2) then
+      for _, c in ipairs(M.gpb_cands(state, world, info, f.tid, now)) do
+        if c.pid == f.p2.pid then nf = c; break end
+      end
+    end
+    if nf and shells >= nf.hp then
+      for k, v in pairs(nf) do f[k] = v end
+      f.start, f.carried0 = now, carried
+      gpb_aim(g, f)
+      M.gpb_log(now, f.tid, f, "next", info)
+      return
+    end
+    -- 1 blocker from here on.
+    M.gpb_log(now, f.tid, f, nf and "p2_no_shells" or "p2_gone", info)
+    if shells < M.gpb_shells_need(world, f.tid) and C.GPB_REFUEL_FIRST then
+      M.gpb_clear_marks(state, f)
+      if gpb_refuel_from_tank(state, world, info, f, g, now, "fallback") then return end
+    end
+    M.gpb_end(state, world, info, now, "done")
+    return
+  end
+  -- Both pills in: top shells up, then the take with 2 blockers.
+  if shells < (C.TANK_FULL_SHELLS or 40) then
+    M.gpb_log(now, f.tid, f, "refuel", info)
+    M.gpb_clear_marks(state, f)
+    if gpb_refuel_from_tank(state, world, info, f, g, now, "two") then return end
+    -- no usable base now: the take resumes with what we have
+  end
+  M.gpb_end(state, world, info, now, "done")
+end
+
+-- The refuel step, each think: ends on full shells, timeout, or when the
+-- goal is no longer the step (preempted; a step cleared in place resumes).
+local function gpb_refuel_tick(state, world, info, now)
+  local f = state._gpb
+  local g = state.goal
+  if g ~= f.fg or not g or g.kind ~= "refuel_at_base" or g._for_take ~= f.tid then
+    if g and g == f.fg and g.kind == "none" then
+      M.gpb_end(state, world, info, now, "refuel_cleared")
+    else
+      M.gpb_end(state, world, info, now, "preempted")
+    end
+    return
+  end
+  if (info.shells or 0) >= (f.sh_goal or 40) then
+    M.gpb_end(state, world, info, now, "refueled")
+    return
+  end
+  if now - f.start > (C.GPB_REFUEL_TIMEOUT_TICKS or 3000) then
+    M.gpb_end(state, world, info, now, "refuel_timeout")
+  end
+end
+
+-- Each think while a fetch runs (init.lua, before goal validation): the
+-- fetch ends on pickup (next pill or done), preemption, timeout, a lost
+-- pill, or a blitz on the take's target (checked every
+-- GET_PILL_BLOCKERS_BLITZ_CHECK_TICKS with plan_position's own test).
+-- A refuel step runs gpb_refuel_tick instead (no blitz check: the take
+-- resumes on full shells and plan_position adopts a blitz then).
+function M.gpb_tick(state, world, info, now)
+  local f = state._gpb
+  if f.phase == "refuel" then
+    gpb_refuel_tick(state, world, info, now)
+    return
+  end
+  local g = state.goal
+  local carried = info.carried_pills or 0
+  if carried > f.carried0 then
+    f.got = f.got + 1
+    f.left = f.left - 1
+    M.gpb_log(now, f.tid, f, "picked", info)
+    -- C.GPB_TWO_WITH_REFUEL: the 2-pill plan's next step.
+    if f.plan_n == 2 and g and (g == f.fg or g.kind == "none") then
+      gpb_two_next(state, world, info, now, f, g, carried)
+      return
+    end
+    -- The capture pickup may have left the goal "none" (in place or new).
+    if g and (g == f.fg or g.kind == "none")
+       and f.left > 0 and carried < (C.PPT_PILL_BLOCKERS_MAX or 2) then
+      local nf, why = M.gpb_pick(state, world, info, f.tid, now)
+      if nf then
+        for k, v in pairs(nf) do f[k] = v end
+        f.start, f.carried0 = now, carried
+        if g ~= f.fg then
+          for k in pairs(g) do
+            if not CORE_GOAL_FIELDS[k] then g[k] = nil end
+          end
+          f.fg = g
+        end
+        gpb_aim(g, f)
+        M.gpb_log(now, f.tid, f, "next", info)
+        return
+      end
+      M.gpb_log(now, f.tid, nil, why, info)
+    end
+    M.gpb_end(state, world, info, now, "done")
+    return
+  end
+  if g ~= f.fg or g.kind ~= "capture_pill" or g._for_take ~= f.tid then
+    M.gpb_end(state, world, info, now, "preempted")
+    return
+  end
+  if now - f.start > (C.GET_PILL_BLOCKERS_TIMEOUT_TICKS or 750) then
+    M.gpb_end(state, world, info, now, "timeout")
+    return
+  end
+  local p = world.pills and world.pills[f.pid]
+  -- Gone, carried by another tank, or no longer ours.
+  if not p or p.in_tank or (p.owner ~= "friendly" and (p.health or 0) > 0) then
+    M.gpb_end(state, world, info, now, "lost")
+    return
+  end
+  -- init.lua's capture_pill validation drops a shoot-down of a live pill with
+  -- no shells or a dead LGM (the reposition rule); end here first so the
+  -- take resumes.
+  if (p.health or 0) > 0 then
+    if (info.shells or 0) <= 0 then
+      M.gpb_end(state, world, info, now, "out_of_shells")
+      return
+    end
+    if info.man_status == C.LGM_DEAD then
+      M.gpb_end(state, world, info, now, "lgm_dead")
+      return
+    end
+  end
+  if now - f.blitz_tick >= (C.GET_PILL_BLOCKERS_BLITZ_CHECK_TICKS or 25) then
+    f.blitz_tick = now
+    if M.blitz_adopt_ready(state, f.tid, f.blitz_solo) then
+      -- C.GPB_SOLO_BLITZ: only a blitz of 2+ tanks ends the fetch (a member
+      -- joined); us alone on it is no blitz.
+      local bn = M.gpb_blitz_n(state, info, f.tid, now)
+      if not bn or bn > 1 then
+        if bn then f.blitz_n = bn end
+        -- plan_position adopts the blitz on its first tick (goal._blitz).
+        M.gpb_end(state, world, info, now, "blitz")
+      end
+    end
+  end
+end
+
+-- init.lua replan hold: true keeps the fetch goal against new_goal. Only
+-- survival, an LGM rescue, or a tank / LGM in shooting distance breaks it.
+function M.gpb_hold(state, new_goal, cur_mx, cur_my)
+  -- C.REPOSITION_DOUBLE: the pair's refuel step is held the same way.
+  if not state._gpb and not (state.goal and state.goal._repo_dbl) then return false end
+  local k = new_goal.kind
+  if k == "flee_to_base" or k == "rescue_lgm" then return false end
+  if (k == "attack_tank" or k == "kill_lgm")
+     and U.rdist(cur_mx, cur_my, new_goal.mx or 0, new_goal.my or 0)
+         <= (C.ATTACK_BASE_PREEMPT_SHOOT_TILES or 8) then
+    return false
+  end
+  return true
+end
+
 M.enter_swerve      = enter_swerve
 
 local _EMPTY = {}
@@ -518,6 +1432,11 @@ local _EMPTY = {}
 -- Returns a list of packed tile indices (the shared empty table when not in a take).
 function M.current_blocker_tiles(state, world)
   local g = state and state.goal
+  -- GET_PILL_BLOCKERS: the own pill a take is fetching (capture_pill with
+  -- _for_take, M.gpb_start) is a blocker of that take.
+  if g and g._for_take and g.kind == "capture_pill" and g.mx and g.my then
+    return { g.my * 256 + g.mx }
+  end
   if not g or g.kind ~= "attack_pill" then return _EMPTY end
   local w = g._shield_scan and g._shield_scan.best
   local aim = w and w.best_aim_idx and w.aims and w.aims[w.best_aim_idx] or nil
@@ -538,6 +1457,200 @@ function M.current_blocker_tiles(state, world)
     for _, b in ipairs(aim.potential_blockers) do add(b) end
   end
   return out or _EMPTY
+end
+
+-- PT2_AIM_COOL_BY_BLOCKERS (Andrew, 2026-12-05): the blockers of THIS take
+-- that stand now. The take's blocker squares are the chosen aim of its shield
+-- scan (aim.blockers: walls and friendly pills already on the firing line;
+-- aim.potential_blockers: the squares it builds on; the two lists never share
+-- a square). With no chosen aim, the wall build queue (goal._wall_build_list,
+-- a copy of potential_blockers) is read instead. A live (health > 0) friendly
+-- or allied pill on a square is a pill, else a building / half building is a
+-- wall. Reads the existing lists only: no pathfinding, no LOS, no tables.
+-- Returns walls, pills, points (AIM_COOL_WALL_POINTS per wall +
+-- AIM_COOL_PILL_POINTS per pill).
+local function aim_cool_square(world, b)
+  if not b or not b.mx or not b.my then return 0, 0 end
+  local lst = world and world.pill_at and world.pill_at[b.my * 256 + b.mx]
+  for j = 1, lst and #lst or 0 do
+    local p = lst[j].pill
+    if p and (p.owner == "friendly" or p.owner == "allied")
+       and not p.in_tank and not p.carrier and (p.health or 0) > 0 then
+      return 0, 1
+    end
+  end
+  local tt = U.ttype(b.mx, b.my)
+  if tt == C.T_BUILDING or tt == C.T_HALFBUILD then return 1, 0 end
+  return 0, 0
+end
+local function aim_cool_list(world, list, walls, pills)
+  for i = 1, list and #list or 0 do
+    local w1, p1 = aim_cool_square(world, list[i])
+    walls, pills = walls + w1, pills + p1
+  end
+  return walls, pills
+end
+function M.aim_cool_points(goal, world)
+  local walls, pills = 0, 0
+  local w = goal and goal._shield_scan and goal._shield_scan.best
+  local aim = w and w.best_aim_idx and w.aims and w.aims[w.best_aim_idx] or nil
+  if aim then
+    walls, pills = aim_cool_list(world, aim.blockers, walls, pills)
+    walls, pills = aim_cool_list(world, aim.potential_blockers, walls, pills)
+  elseif goal then
+    walls, pills = aim_cool_list(world, goal._wall_build_list, walls, pills)
+  end
+  local points = walls * (C.AIM_COOL_WALL_POINTS or 5) + pills * (C.AIM_COOL_PILL_POINTS or 15)
+  return walls, pills, points
+end
+
+-- PT2_AIM_COOL_BY_BLOCKERS: the aim block's anger cool-down gate, called
+-- only while anger > 0.65 would hold. frac = min(1, points / full); the hold
+-- goes on while anger > 0.65 + (start - 0.65) * frac, where start = the pill
+-- anger when this hold began (goal._aim_cool.start; a hold not seen for over
+-- 2 ticks starts again; goal._aim_cool is one table per goal, made on the
+-- first hold and reused; the aim block ends a hold with ac.tick = nil). Recomputed every tick, so a lost blocker
+-- raises the wait again. AIM_COOL log line when the points change. Returns
+-- true to hold.
+function M.aim_cool_hold(goal, world, anger, now)
+  local ac = goal._aim_cool
+  if not ac then
+    ac = {}
+    goal._aim_cool = ac
+  end
+  if not ac.tick or now - ac.tick > 2 then
+    ac.start, ac.points = anger, nil
+  end
+  ac.tick = now
+  local walls, pills, points = M.aim_cool_points(goal, world)
+  local frac = math.min(1, points / math.max(1, C.AIM_COOL_FULL_POINTS or 15))
+  local need = 0.65 + (ac.start - 0.65) * frac
+  if ac.points ~= points then
+    ac.points = points
+  end
+  return anger > need
+end
+
+-- PT2_BLOCKER_MARK (Nov 24, owner's yes: "if a bot is using a built pill as
+-- a blocker it needs to communicate that"). The take blocker TILES this bot
+-- broadcasts (pblk) and marks _in_use (init.lua), so reposition (ours and
+-- the allies') does not shoot a pill a take needs. The union of:
+--   * current_blocker_tiles: the attack_pill goal's own scan (v1 or v2);
+--   * the chain latch (state._take_blk): the last non-empty current set,
+--     kept while the goal is attack_pill / capture_pill on a chain pill (or
+--     no goal, for the replan tick) between the kills and captures of the
+--     same chain. It ends when every chain pill is ours, carried or gone,
+--     when an attack_pill on a pill outside the chain starts, or when any
+--     other goal starts (the take was dropped). When no chain pill is still
+--     alive (every kill is done) the latch tiles turn soft (see below): the
+--     blocker has no job, so it is not "utility" any more, but reposition
+--     still leaves it alone until the captures end (arena diag_n t=843).
+--     Arena c20 (Nov 24): a hard latch through the capture of the two dead
+--     pills kept our placed blocker "utility", so the pill portfolio saw
+--     util=2 > reserve=1 and the bot drove off to place the captured pill
+--     (beside_sw t=806, +740 ticks);
+--   * the pending plan: the best (lowest cost) live pool-6 row in
+--     state.cost_cache, when it is priced by a double-take shadow plan
+--     (entry._dbl.blk, pt2_dbl.fill_entry: the ally pills on its rays and
+--     the squares where it places a pill). This covers the ticks before
+--     the take is the goal (gap_w arena, Nov 24: reposition shot the
+--     take's ally blocker at brain t=15). A pending tile is a soft mark:
+--     it goes out on pblk and stops our reposition (pill._take_pend), but
+--     it does not set our own _in_use, so it does not change the pill
+--     portfolio roles (arena a3 carry_diag_sw t=351: a pending mark on the
+--     ally pill made util=2 and the bot placed its carried pill).
+-- false = current_blocker_tiles only. MAST: false.
+-- Returns a sorted list of packed tiles (my*256+mx), or the shared empty
+-- table, and a set of the tiles that only the pending plan gives (or nil).
+local function chain_state(world, ids)
+  local open, alive = false, false
+  for _, id in pairs(ids) do
+    local p = world.pills and world.pills[id]
+    if p and not p.in_tank and p.owner ~= "friendly" and p.owner ~= "allied" then
+      open = true
+      if (p.health or 0) > 0 then alive = true end
+    end
+  end
+  return open, alive
+end
+
+function M.take_blocker_tiles(state, world)
+  local cur = M.current_blocker_tiles(state, world)
+  if not C.PT2_BLOCKER_MARK then
+    state._take_blk = nil
+    return cur
+  end
+  local g = state.goal
+  local L = state._take_blk
+  if g and g.kind == "attack_pill" and g.target_id then
+    if #cur > 0 then
+      -- Two latches swap (no new tables each think of a take; nothing
+      -- outside this function holds them): the spare is cleared and filled,
+      -- then made the latch in one store.  A budget kill in the fill leaves
+      -- the old latch whole.  A kill between the two stores leaves the
+      -- spare the same table as the latch: it is then made new once.
+      local S = state._take_blk_spare
+      if not S or S == L then S = { ids = {}, set = {} } end
+      local ids, set = S.ids, S.set
+      for k in pairs(ids) do ids[k] = nil end
+      for k in pairs(set) do set[k] = nil end
+      local chain = g._pt2 and g._pt2.ids
+      if chain then for k, id in pairs(chain) do ids[k] = id end end
+      ids[#ids + 1] = g.target_id
+      for _, id in pairs(ids) do set[id] = true end
+      S.tiles = cur
+      state._take_blk = S
+      state._take_blk_spare = L
+      L = S
+    elseif L and not L.set[g.target_id] then
+      L = nil
+      state._take_blk = nil
+    end
+  end
+  local hard = L   -- latch tiles that still set _in_use
+  if L then
+    local open, alive = chain_state(world, L.ids)
+    local idle = not g or g.kind == "none"
+    local on_chain = g and (g.kind == "attack_pill" or g.kind == "capture_pill")
+      and g.target_id and L.set[g.target_id]
+    if not open or not (idle or on_chain) then
+      L = nil
+      state._take_blk = nil
+    end
+    hard = L and alive and L or nil
+  end
+  local pend
+  -- The lowest cost; a tie goes to the lower key, so the pick does not
+  -- depend on the table's walk order.
+  local best, bcost, bkey = nil, 1e29, nil
+  for k, ce in pairs(state.cost_cache or _EMPTY) do
+    if ce._p == 6 and not ce._reject and ce.cost
+       and (ce.cost < bcost or (ce.cost == bcost and best and tostring(k) < bkey)) then
+      best, bcost, bkey = ce, ce.cost, tostring(k)
+    end
+  end
+  if best and best._dbl and not best._dbl.skip then pend = best._dbl.blk end
+  if not L and not pend then return cur end
+  local seen, out = {}, {}
+  local function add(list)
+    if not list then return end
+    for _, ti in ipairs(list) do
+      if not seen[ti] then seen[ti] = true; out[#out + 1] = ti end
+    end
+  end
+  add(cur); add(hard and hard.tiles)
+  local soft
+  local function add_soft(list)
+    if not list then return end
+    for _, ti in ipairs(list) do
+      if not seen[ti] then soft = soft or {}; soft[ti] = true end
+    end
+    add(list)
+  end
+  add_soft(L and L.tiles); add_soft(pend)
+  if #out == 0 then return _EMPTY end
+  table.sort(out)
+  return out, soft
 end
 
 -- Shield WALL tiles this take is BUILDING, broadcast (bwl) ONLY while in
@@ -831,8 +1944,7 @@ local function standoff_shot_obstacle(goal, pill, world)
     target_wx, target_wy = goal.aim_wx, goal.aim_wy
   elseif goal._shield_scan and goal._shield_scan.best then
     local w   = goal._shield_scan.best
-    local off = shield.AIM_OFFSETS_TILE_FIRE[w.best_aim_idx or 1]
-                or shield.AIM_OFFSETS_TILE_FIRE[1]
+    local off = shield.fire_aim(w.best_aim_idx or 1)
     target_wx = (bit.lshift(pmx, 8)) + math.floor(off[1] * 256)
     target_wy = (bit.lshift(pmy, 8)) + math.floor(off[2] * 256)
   else
@@ -855,7 +1967,8 @@ local function standoff_shot_obstacle(goal, pill, world)
       local plist = world.pill_at and world.pill_at[t.my * 256 + t.mx]
       if plist then
         for _, e in ipairs(plist) do
-          if e.pill then
+          -- SHOT_PATH_SKIP_DEAD_PILLS: a dead pill lets the shell pass
+          if U.pill_entry_stops_shell(world, e, t.mx, t.my) then
             return string.format("pill at (%d,%d) in shot path", t.mx, t.my)
           end
         end
@@ -887,7 +2000,16 @@ end
 -- target pill tile. Returns (shots_needed, reason_str) where
 -- shots_needed is the extra shots to clear the path (0 = clear path),
 -- or (math.huge, reason) if an impassable obstacle (other pillbox) blocks.
-local function shot_path_obstacle_count(info, goal, world, aim_wx, aim_wy, from_wx, from_wy)
+--
+-- Optional quiet (8th arg): no SHOT_REACH_DBG line when the shell misses the
+-- pill. The finetune lane sampler (M.finetune_lane_target) tests many angles
+-- that miss on purpose.
+--
+-- Optional clear (9th arg, C.SHOOT_PILL_ABORT_FIX): square index -> hits our
+-- shells in flight will put on that tree / wall (update_shot_accounting's
+-- goal._clear_hits). A square costs only the shots it still needs after
+-- those hits. The 4th return is the count without that credit (the old rule).
+local function shot_path_obstacle_count(info, goal, world, aim_wx, aim_wy, from_wx, from_wy, quiet, clear)
   local pmx, pmy = goal.mx, goal.my
   -- Fire the tank's LIVE float gun angle (info.tank_angle, straight from the
   -- engine's MY_TANK->angle) — bit-exact with the shot the engine will actually
@@ -922,7 +2044,7 @@ local function shot_path_obstacle_count(info, goal, world, aim_wx, aim_wy, from_
   if not tiles then return 0, "no sim" end
   local origin_mx = bit.rshift(ox, 8)
   local origin_my = bit.rshift(oy, 8)
-  local shots = 0
+  local shots, raw_shots = 0, 0
   local reached_pill = false
   local prev_mx, prev_my = nil, nil
   for _, t in ipairs(tiles) do
@@ -948,12 +2070,13 @@ local function shot_path_obstacle_count(info, goal, world, aim_wx, aim_wy, from_
     prev_mx, prev_my = t.mx, t.my
     if t.mx ~= origin_mx or t.my ~= origin_my then
       local tt = U.ttype(t.mx, t.my)
-      if tt == C.T_BUILDING then
-        shots = shots + 5                    -- 1 hit → halfbuild + 4 life
-      elseif tt == C.T_HALFBUILD then
-        shots = shots + 4                    -- worst case: life=4
-      elseif tt == C.T_FOREST then
-        shots = shots + 1
+      local cost = (tt == C.T_BUILDING and 5)      -- 1 hit → halfbuild + 4 life
+                or (tt == C.T_HALFBUILD and 4)     -- worst case: life=4
+                or (tt == C.T_FOREST and 1) or 0
+      if cost > 0 then
+        raw_shots = raw_shots + cost
+        local inbound = clear and clear[t.my * 256 + t.mx] or 0
+        if inbound < cost then shots = shots + (cost - inbound) end
       else
         local plist = world.pill_at and world.pill_at[t.my * 256 + t.mx]
         if plist then
@@ -974,10 +2097,46 @@ local function shot_path_obstacle_count(info, goal, world, aim_wx, aim_wy, from_
       end
     end
   end
-  if not reached_pill then
+  if not reached_pill and not quiet then
     local lastt = tiles[#tiles]
   end
-  return shots, nil, reached_pill
+  return shots, nil, reached_pill, raw_shots
+end
+M._shot_path_obstacle_count = shot_path_obstacle_count   -- unit tests
+
+-- CLEAR_TURN_TAP_PROGRESS: the clear lane around the gun from where the tank
+-- stands now. An angle is clear when its shell (same sim and gun range as the
+-- finetune on_pill test) crosses the pill square and shot_path_obstacle_count
+-- finds no live pill before it. The lane is sampled once per tank position on
+-- a grid around the gun angle (aim_lane.lua) and kept in goal._ft_lane; a new
+-- sample is taken when the tank moves, the pill changes or the gun leaves the
+-- middle half of the window. Returns (nearest clear angle, abs error in brad)
+-- or nil when no sampled angle is clear.
+function M.finetune_lane_target(info, goal, world, angle_f)
+  local AL = require("aim_lane")
+  local lane = goal._ft_lane
+  if not lane or lane.x ~= info.tankx or lane.y ~= info.tanky
+     or lane.pmx ~= goal.mx or lane.pmy ~= goal.my
+     or math.abs(AL.adiff(lane.base, angle_f)) > lane.n * lane.step / 2 then
+    local pmx, pmy = goal.mx, goal.my
+    local probe = setmetatable({}, { __index = info })
+    lane = AL.scan(function(a)
+      local path = cpf.simulate_shot_angle(info.tankx, info.tanky, a,
+                                           cpf.SHOT_TANK, info.gunrange or 14)
+      local on = false
+      if path then
+        for _, t in ipairs(path) do
+          if t.mx == pmx and t.my == pmy then on = true; break end
+        end
+      end
+      if not on then return false end
+      probe.tank_angle = a
+      return shot_path_obstacle_count(probe, goal, world, nil, nil, nil, nil, true) ~= math.huge
+    end, angle_f)
+    lane.x, lane.y, lane.pmx, lane.pmy = info.tankx, info.tanky, pmx, pmy
+    goal._ft_lane = lane
+  end
+  return AL.nearest(lane, angle_f)
 end
 
 -- Ban the approach angle we are CURRENTLY using on this pill (the 5° bucket of
@@ -1053,7 +2212,7 @@ end
 -- (cpf.simulate_shot — same physics as the engine, the authoritative "what tiles
 -- does this shell actually cover" answer) rather than a naive grid line. The shot
 -- is clear iff the simulated trajectory REACHES the pill tile; if it stops short
--- on a wall, a hostile base, or another pillbox, the shell hits that instead — a
+-- on a wall, a base that stops it, or another pillbox, the shell hits that instead — a
 -- take from such a standoff would just shell the obstacle (e.g. an enemy base
 -- between us and the pill). Endpoints excluded. Shared by score_standoff AND
 -- pick_standoff's fallback so EVERY chosen standoff is verified to have a real
@@ -1070,10 +2229,10 @@ local function standoff_clear_shot(world, cx, cy, pill)
       return true  -- shell trajectory reaches the target pill → clear shot
     end
     if not (t.mx == cx and t.my == cy) then  -- skip our own (origin) tile
-      -- A base of ANY owner (hostile/friendly/neutral) is solid and stops the
-      -- shell before it reaches the pill.
-      local bentry = world.base_at and world.base_at[t.my * 256 + t.mx]
-      if bentry and bentry.base then return false end
+      -- A base stops the shell before it reaches the pill only under the
+      -- engine rule (U.base_stops_tank_shell): from land, our own, allied
+      -- and neutral bases do not.
+      if U.base_tile_stops_tank_shell(world, t.mx, t.my, cx, cy) then return false end
       -- A wall stops the shell.
       local tt = U.ttype(t.mx, t.my)
       if tt == C.T_BUILDING or tt == C.T_HALFBUILD then return false end
@@ -1270,6 +2429,37 @@ function M.human_decoy_txt(cost, space, behind, d_sh, d_sp, d_hp)
     C.HUMAN_DECOY_BEHIND_MARGIN or 0, d_sp or 0)
 end
 
+-- C.STANDOFF_DRIVE_PILLS: true when the drive line (x0,y0)-(x1,y1) from a
+-- SETUP point to a standoff is blocked by a wall, a half wall, a live pill
+-- (any owner; the terrain map never shows pills) or a hostile base. The
+-- square (skip_mx, skip_my) (the standoff square) is not tested. Returns
+-- blocked, mx, my, what.
+function M.drive_line_blocked(world, x0, y0, x1, y1, skip_mx, skip_my)
+  local bmx, bmy, what
+  U.line_walk_tiles(x0, y0, x1, y1, function(lx, ly)
+    if lx == skip_mx and ly == skip_my then return nil end
+    local wt = U.ttype(lx, ly)
+    if wt == C.T_BUILDING or wt == C.T_HALFBUILD or wt == C.T_PILLBOX then
+      bmx, bmy, what = lx, ly, "wall"; return true
+    end
+    local key = ly * 256 + lx
+    local be = world and world.base_at and world.base_at[key]
+    if be and be.base and be.base.owner == "hostile" then
+      bmx, bmy, what = lx, ly, "base"; return true
+    end
+    local plist = world and world.pill_at and world.pill_at[key]
+    if plist then
+      for _, e in ipairs(plist) do
+        if e.pill and (e.pill.health or 0) > 0 then
+          bmx, bmy, what = lx, ly, "pill#" .. tostring(e.pill.id); return true
+        end
+      end
+    end
+    return nil
+  end)
+  return bmx ~= nil, bmx, bmy, what
+end
+
 local function score_standoff(world, cx, cy, pill, info, orbit_radius)
   if not U.in_map(cx, cy) then return math.huge end
 
@@ -1289,6 +2479,11 @@ local function score_standoff(world, cx, cy, pill, info, orbit_radius)
     local sfx = (pill.mx + 0.5) + ux * setup_dist
     local sfy = (pill.my + 0.5) + uy * setup_dist
     local drive_blocked = false
+    if C.STANDOFF_DRIVE_PILLS then
+      if M.drive_line_blocked(world, sfx, sfy, cx + 0.5, cy + 0.5, cx, cy) then
+        return math.huge
+      end
+    end
     U.line_walk(sfx, sfy, cx + 0.5, cy + 0.5, function(wx, wy)
       if wx == cx and wy == cy then return end  -- standoff tile itself is fine
       local wt = U.ttype(wx, wy)
@@ -1310,6 +2505,11 @@ local function score_standoff(world, cx, cy, pill, info, orbit_radius)
   local tt        = U.ttype(cx, cy)
   local land_cost = C.TERRAIN_COST_LAND[tt] or 9999
 
+  -- C.STANDOFF_NO_WATER: never a boat or deep sea square, and a river square
+  -- only when the pill is nearly dead (pick_standoff skips these squares
+  -- before it scores them; this keeps any other caller honest too).
+  if ST.water_spot_rejected(cx, cy, pill) then return math.huge end
+
   -- Walls/impassable non-water: completely unusable
   if land_cost >= 9999 and not U.is_water(tt) then
     return math.huge
@@ -1329,7 +2529,12 @@ local function score_standoff(world, cx, cy, pill, info, orbit_radius)
   -- penalise heavily because the boat can be destroyed by return fire and
   -- the tank ends up stranded in open water.
   local water_pen = 0
-  if tt == C.T_RIVER   then water_pen = 150 end
+  if tt == C.T_RIVER   then
+    -- C.STANDOFF_NO_WATER: a river standoff is left only for a nearly dead
+    -- pill, and it pays C.STANDOFF_RIVER_LOWHP_PENALTY (default 150 = the old
+    -- value). Knob off: 150 as before.
+    water_pen = C.STANDOFF_NO_WATER and (C.STANDOFF_RIVER_LOWHP_PENALTY or 150) or 150
+  end
   if tt == C.T_DEEPSEA then water_pen = 300 end
 
   -- Pushback: terrain in the direction the tank gets shoved when hit.
@@ -1394,7 +2599,7 @@ local function score_standoff(world, cx, cy, pill, info, orbit_radius)
     if (pm.mx ~= pill.mx or pm.my ~= pill.my)
        and (pm.owner == "hostile" or pm.owner == "neutral")
        and pm.health > 0 then
-      local d = U.mdist(cx, cy, pm.mx, pm.my)
+      local d = U.rdist(cx, cy, pm.mx, pm.my)
       if d <= C.PILL_RANGE_MAP then
         local proximity = 1.0 - d / (C.PILL_RANGE_MAP + 1)
         -- PILL_DANGER_MULT scales this as it scales the pill grid.
@@ -1436,7 +2641,7 @@ local function score_standoff(world, cx, cy, pill, info, orbit_radius)
       local ax = U.mclamp(math.floor(tmx + (cx - tmx) * t + 0.5))
       local ay = U.mclamp(math.floor(tmy + (cy - tmy) * t + 0.5))
       if SLOW_IN_RANGE[U.ttype(ax, ay)]
-         and U.mdist(ax, ay, pill.mx, pill.my) <= C.PILL_RANGE_MAP then
+         and U.rdist(ax, ay, pill.mx, pill.my) <= C.PILL_RANGE_MAP then
         approach_exposure = approach_exposure + C.APPROACH_SLOW_IN_RANGE_PEN
       end
     end
@@ -1516,9 +2721,9 @@ local function score_standoff(world, cx, cy, pill, info, orbit_radius)
   local fpill_behind_pen = 0
   for _, fp in pairs(world.pills) do
     if fp.owner == "friendly" and fp.health > 0 then
-      local d_fp_target = U.mdist(fp.mx, fp.my, pill.mx, pill.my)
-      local d_fp_us = U.mdist(fp.mx, fp.my, cx, cy)
-      local d_total = U.mdist(cx, cy, pill.mx, pill.my)
+      local d_fp_target = U.rdist(fp.mx, fp.my, pill.mx, pill.my)
+      local d_fp_us = U.rdist(fp.mx, fp.my, cx, cy)
+      local d_total = U.rdist(cx, cy, pill.mx, pill.my)
       if d_fp_target < (d_total - 1) and d_fp_us < d_total and d_fp_target >= 1 then
         -- Between us and the target, at least 1 tile inside our standoff
         -- radius (not flush against us) — real shield position.
@@ -1534,6 +2739,8 @@ local function score_standoff(world, cx, cy, pill, info, orbit_radius)
        + approach_exposure + orbit_pen + threat_pen + influence_pen
        + fpill_behind_pen - fpill_barrier_bonus
 end
+
+M._score_standoff = score_standoff   -- unit tests (test_standoff_no_water)
 
 -- Enumerate candidate standoff positions around `pill` and pick the best scored one.
 -- Samples multiple radii (max range down to max-2) so that if the ring at exactly
@@ -1582,10 +2789,13 @@ function M.pick_standoff(world, info, pill, state, standoff_override, orbit_radi
       local ck = U.mkey(cx, cy)
       -- STAY_AREA (C.STAY_AREA): no standoff outside the area (off = always in).
       if not seen[ck] and not (state and state._blitz_reject and state._blitz_reject[ck])
-         and U.stay_in(cx, cy) then
+         and U.stay_in(cx, cy)
+         -- C.STANDOFF_NO_WATER: a boat / deep sea / (pill not nearly dead)
+         -- river square is no candidate, not even the closest fallback.
+         and not ST.skip(state, "pick_standoff", cx, cy, pill, nil) then
         seen[ck] = true
         -- Always track closest as fallback
-        local d = U.mdist(tmx, tmy, cx, cy)
+        local d = U.rdist(tmx, tmy, cx, cy)
         if d < fallback_dist then
           fallback_dist = d; fallback_mx = cx; fallback_my = cy
         end
@@ -1795,7 +3005,7 @@ local function pick_wall_shield(world, info, pill, state)
       if (pm.mx ~= pmx or pm.my ~= pmy)
          and (pm.owner == "hostile" or pm.owner == "neutral")
          and pm.health > 0 then
-        local d = U.mdist(smx, smy, pm.mx, pm.my)
+        local d = U.rdist(smx, smy, pm.mx, pm.my)
         if d <= C.PILL_RANGE_MAP then
           crossfire = crossfire + 1
         end
@@ -2085,7 +3295,9 @@ do
         end
         out[#out+1] = "},\n"
       end
-      out[#out+1] = "},\n"
+      -- close aims, then the [deg] entry (one brace here left the file
+      -- unloadable, so every brain start computed the stamps again)
+      out[#out+1] = "}},\n"
     end
     out[#out+1] = "}\n"
     return table.concat(out)
@@ -2166,6 +3378,7 @@ if gh_attack then
     t_swamp        = C.T_SWAMP,
     t_river        = C.T_RIVER,
     t_pillbox      = C.T_PILLBOX,
+    t_boat         = C.T_BOAT,      -- STANDOFF_NO_WATER (sweep arg 10)
     passable       = _passable,
     aim_offsets    = shield.AIM_OFFSETS_TILE_FIRE,
   })
@@ -2194,14 +3407,16 @@ local _SLATE_ORDER = { 0, 1, 2, 3 }
 --      (TTL = 250 ticks / 5 s), the chunk call returns "cached" — no
 --      work done, plan_position uses the cached spots.
 --   3. Otherwise, M.evaluate_pill_difficulty processes one chunk
---      (ceil(72 / pp_spread) angles).  Progress lives in
---      state._pill_eval_progress[pid].
+--      (ceil(72 / pp_spread) angles, at most PP_ANGLES_PER_TICK_CAP).
+--      Progress lives in state._pill_eval_progress[pid].
 --   4. When the cursor reaches 360 the sweep finalizes — result
 --      stored at state._pill_eval_cache[pid], progress entry cleared.
 --
--- pp_spread = 1 (tier 10): one chunk = all 72 angles → single tick.
--- pp_spread = 50 (tier 1): one chunk =  ceil(72/50) = 2 angles → ~36
--- ticks (~0.72 s) wall-clock per sweep.
+-- With PP_ANGLES_PER_TICK_CAP = 12, tiers 10 (pp_spread 1) and 9
+-- (pp_spread 6) both do 12 angles per tick: 6 ticks per sweep.
+-- pp_spread = 12 (tier 8): 6 angles per tick, 12 ticks per sweep.
+-- pp_spread = 50 (tier 1): ceil(72/50) = 2 angles per tick, 36 ticks
+-- (~0.72 s) per sweep.
 -- =========================================================================
 local _PILL_EVAL_CACHE_TTL = 250  -- ticks (5 s @ 50 Hz)
 
@@ -2587,7 +3802,8 @@ end
 -- back as one of three things:
 --   CLEAR       shell reaches the pill tile with nothing in between
 --   TREES_ONLY  only forest in the way — we can shoot the trees down first
---   BLOCKED     a live deployed pill of ANY owner, a base of any owner, or a
+--   BLOCKED     a live deployed pill of ANY owner, a base that stops the shell
+--               (U.base_stops_tank_shell), or a
 --               built wall / half-wall stops the shell, or it never gets there
 -- A wall counts as BLOCKED even though we could shell it down: the planner has
 -- a whole circle of angles to choose from, so there is no reason to take a line
@@ -2605,6 +3821,21 @@ end
 --
 -- Returns aim_idx, aim_wx, aim_wy (world units), aim_trees — or nil when every
 -- aim point is blocked, and the caller must drop the spot.
+
+-- C.BLOCKER_MIN_LANE_BRAD: is the clear lane from (ox,oy) to the aim point
+-- (awx,awy) (all world units) at least min_brad wide on both sides of the aim
+-- angle? A gun angle is clear when spot_margin's shell test
+-- (SM.angle_line_trees: the same blockers as aim_line_trees) reaches the pill.
+-- Samples every 1/16 brad out to min_brad each side (aim_lane.wide_enough).
+-- Returns (ok, left, right, aim_angle).
+function M.aim_lane_wide(ox, oy, pmx, pmy, world, awx, awy, min_brad)
+  local omx, omy = bit.rshift(ox, 8), bit.rshift(oy, 8)
+  local a0 = U.aim_at_f(ox / 256.0, oy / 256.0, awx / 256.0, awy / 256.0) % 256
+  local ok, left, right = require("aim_lane").wide_enough(function(a)
+    return SM.angle_line_trees(ox, oy, omx, omy, pmx, pmy, world, a) ~= nil
+  end, a0, min_brad)
+  return ok, left, right, a0
+end
 
 -- One aim point, one shell simulation. Returns the forest-tile count on the
 -- line (0 = perfectly clear) plus the aim point in world units, or nil when the
@@ -2628,16 +3859,28 @@ local aim_line_trees = SM.aim_line_trees
 -- comes back clear, even if another point has fewer trees. Callers pass the aim
 -- the take is already committed to, so a line that is still fine does not get
 -- swapped out from under a gun that is halfway through turning onto it.
-local function clear_aim_from_world(ox, oy, pmx, pmy, world, prefer_idx)
+--
+-- min_lane (optional, brad): also require the clear lane around the aim to be
+-- at least this wide on both sides (C.BLOCKER_MIN_LANE_BRAD, M.aim_lane_wide).
+-- An aim with a narrower lane counts as blocked. nil or 0 = the old test.
+local function clear_aim_from_world(ox, oy, pmx, pmy, world, prefer_idx, min_lane)
   local omx, omy = bit.rshift(ox, 8), bit.rshift(oy, 8)
-  if prefer_idx and shield.AIM_OFFSETS_TILE_FIRE[prefer_idx] then
-    local trees, awx, awy = aim_line_trees(ox, oy, omx, omy, pmx, pmy, world, prefer_idx)
+  local function line(i)
+    local trees, awx, awy = aim_line_trees(ox, oy, omx, omy, pmx, pmy, world, i)
+    if trees and min_lane and min_lane > 0
+       and not M.aim_lane_wide(ox, oy, pmx, pmy, world, awx, awy, min_lane) then
+      return nil
+    end
+    return trees, awx, awy
+  end
+  if prefer_idx and shield.AIM_OFFSETS_TILE_FIRE9[prefer_idx] then
+    local trees, awx, awy = line(prefer_idx)
     if trees then return prefer_idx, awx, awy, trees end
   end
   local best_i, best_trees, best_wx, best_wy = nil, nil, nil, nil
   for i = 1, 5 do
     if i ~= prefer_idx then
-      local trees, awx, awy = aim_line_trees(ox, oy, omx, omy, pmx, pmy, world, i)
+      local trees, awx, awy = line(i)
       if trees then
         if i == 1 and trees == 0 then
           return 1, awx, awy, 0            -- clear centre: one simulation, done
@@ -2653,10 +3896,14 @@ local function clear_aim_from_world(ox, oy, pmx, pmy, world, prefer_idx)
   return best_i, best_wx, best_wy, best_trees
 end
 
+M._clear_aim_from_world = clear_aim_from_world   -- unit tests
+
+-- The spot sweep in plan_position. C.BLOCKER_MIN_LANE_BRAD > 0 also asks for
+-- a clear lane that wide around the aim (0 = the old test).
 local function spot_clear_aim(sfx, sfy, pmx, pmy, world)
   return clear_aim_from_world(math.floor(sfx * 256 + 0.5),
                               math.floor(sfy * 256 + 0.5),
-                              pmx, pmy, world)
+                              pmx, pmy, world, nil, C.BLOCKER_MIN_LANE_BRAD or 0)
 end
 
 -- ── Blocked-line ladder ──────────────────────────────────────────────────
@@ -2685,13 +3932,17 @@ end
 -- charge / aim / engage read aim_wx/aim_wy through planned_aim_tile — set only
 -- half and the gun keeps turning onto the line we just rejected.
 local function set_goal_aim(goal, pmx, pmy, idx, awx, awy)
-  local off = shield.AIM_OFFSETS_TILE_FIRE[idx] or shield.AIM_OFFSETS_TILE_FIRE[1]
+  local off = shield.fire_aim(idx)
   goal.aim_idx = idx
   goal.aim_wx  = awx
   goal.aim_wy  = awy
   goal.aim_mx  = pmx + off[1]
   goal.aim_my  = pmy + off[2]
 end
+-- For pt2_attack.chain_next (pill take v2 chains), which re-aims at the next
+-- chain pill from the same spot.
+M._clear_aim_from_world = clear_aim_from_world
+M._set_goal_aim         = set_goal_aim
 
 -- Step 1. Returns:
 --   "ok"      a clear aim was found (already written onto the goal) — carry on
@@ -2723,6 +3974,99 @@ local function try_reaim(state, goal, world, ox, oy, pmx, pmy, now, tag, obstacl
   if w and w.aims and w.aims[idx] then w.best_aim_idx = idx end
   return "ok"
 end
+
+-- C.CHARGE_LEEWAY (2026-11-03): where the charge will stop. The charge
+-- steering (steering.lua, non-PPT stop decision) brakes when the predicted
+-- brake-now stop (cpf.predict_stop) comes within the engage distance of the
+-- pill: the charge spot's distance, or CHARGE_SUICIDE_STANDOFF for an ammo
+-- starved tank. So:
+--   * the brake-now stop is already inside that distance: it stops there
+--     ("brake");
+--   * else it stops where its travel line first comes to that distance
+--     ("ring"). The engine moves a tank in 16 directions only (dir16), so
+--     the travel line is dir16 of the facing, not the facing itself;
+--   * the travel line never comes that close: the brake-now stop ("brake").
+-- Returns (wx, wy, how) in world units.
+function M.charge_stop_point(state, goal, info, pmx, pmy)
+  local tmx, tmy = bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8)
+  local tcap = (C.TERRAIN_SPEED and C.TERRAIN_SPEED[U.ttype(tmx, tmy)]) or 16
+  local ang_f = info.tank_angle or info.direction or 0
+  local psx, psy = cpf.predict_stop(info.tankx, info.tanky, ang_f,
+                                    (info.speed or 0) / 4, tcap)
+  if not psx then return info.tankx, info.tanky, "here" end
+  local pwx, pwy = U.m2w(pmx), U.m2w(pmy)
+  local sfx = goal.standoff_fx or (pmx + 0.5)
+  local sfy = goal.standoff_fy or (pmy + 0.5)
+  local R
+  if state and state.ammo_deprived == true then
+    R = (C.CHARGE_SUICIDE_STANDOFF or 1.5) * 256
+  else
+    R = U.wdist(math.floor(sfx * 256 + 0.5), math.floor(sfy * 256 + 0.5), pwx, pwy)
+  end
+  if U.wdist(psx, psy, pwx, pwy) <= R then return psx, psy, "brake" end
+  local a = M._dir16(ang_f) * C.TWO_PI / 256   -- dir16 is defined further down
+  local ux, uy = math.sin(a), -math.cos(a)
+  local wx, wy = info.tankx - pwx, info.tanky - pwy
+  local b = wx * ux + wy * uy
+  local disc = b * b - (wx * wx + wy * wy - R * R)
+  if disc >= 0 then
+    local d = -b - math.sqrt(disc)
+    if d >= 0 then
+      return math.floor(info.tankx + d * ux + 0.5),
+             math.floor(info.tanky + d * uy + 0.5), "ring"
+    end
+  end
+  return psx, psy, "brake"
+end
+
+-- C.CHARGE_LEEWAY: the charge's step 1, in place of try_reaim. Andrew's rule:
+-- the take is fine as long as ONE aim on the pill (centre or a corner) hits it
+-- clear from where the tank will be. The 5 aims are tested from the stop
+-- point (M.charge_stop_point) while the tank moves, else from where it
+-- stands. Each aim is "clear", "blocked" (wall, base or pill in the way) or
+-- "short" (the shell dies before the pill with nothing in the way); from the
+-- live position a moving tank's lines often fall short, and that is no
+-- reason to give the spot up. Same rate limit and site key as try_reaim.
+-- Returns:
+--   "ok"      an aim is clear (written onto the goal) -- keep charging
+--   "wait"    tested too recently -- keep charging
+--   "go_on"   no aim clear yet, but not at the spot -- keep charging
+--   "blocked" at the spot and no aim clear -- caller bans and replans
+local function charge_leeway(state, goal, world, info, pmx, pmy, now, at_spot, obstacle)
+  local key  = "_reaim_tick_CHARGE"
+  local last = goal[key]
+  if last and (now - last) < (C.BLOCKED_AIM_RETRY_TICKS or 10) then return "wait" end
+  goal[key] = now
+  local moving = (info.speed or 0) > 1
+  local ox, oy, how = info.tankx, info.tanky, "stopped"
+  if moving then ox, oy, how = M.charge_stop_point(state, goal, info, pmx, pmy) end
+  local omx, omy = bit.rshift(ox, 8), bit.rshift(oy, 8)
+  local cur = goal.aim_idx
+  local cls, trs, wxs, wys = {}, {}, {}, {}
+  local pick = nil
+  for i = 1, 5 do
+    cls[i], trs[i], wxs[i], wys[i] = SM.aim_line_class(ox, oy, omx, omy, pmx, pmy, world, i)
+    if cls[i] == "clear" and (pick == nil or trs[i] < trs[pick]) then pick = i end
+  end
+  if cur and cls[cur] == "clear" then pick = cur end
+  local decision
+  if pick then
+    decision = (pick == cur) and "keep" or "switch"
+    if pick ~= cur then
+      set_goal_aim(goal, pmx, pmy, pick, wxs[pick], wys[pick])
+      local w = goal._shield_scan and goal._shield_scan.best
+      if w and w.aims and w.aims[pick] then w.best_aim_idx = pick end
+    end
+  elseif at_spot then
+    decision = "ban"
+  else
+    decision = "go_on"
+  end
+  if pick then return "ok" end
+  if at_spot then return "blocked" end
+  return "go_on"
+end
+M._charge_leeway = charge_leeway   -- unit tests
 
 -- Step 2. Count this SPOT as tried, ban the approach angle (the blocker is a
 -- pill — it will not move, so replanning onto the same line just loops) and
@@ -2763,6 +4107,16 @@ local function reset_to_plan_position(state, goal)
   goal._blitz_wait_entry        = nil
   goal._blitz_follow_logged     = nil
   state.squad_blitz_in_position = nil
+  -- BLITZ_BLOCKER_PILL (2026-12-08): a new spot makes the blocker record
+  -- stale. Several blockers per take are OK (Andrew): the record from the
+  -- old spot (planned, building, built or cancelled) is cleared, so a fresh
+  -- plan can start at the new standoff while we still carry a pill. A pill
+  -- already built at the old spot stays where it is. The GO-hold budget
+  -- stays per take (blitz_blocker.on_replan). Waste fix 2026-12-08: a
+  -- blocker whose build order is out (the man cannot be recalled) is kept.
+  if C.BLITZ_BLOCKER_PILL then
+    require("blitz_blocker").on_replan(goal, state.tick)
+  end
   -- A re-entered charge has to start its own accounting. Left set, the stall
   -- backstop would still be measuring progress against the FIRST charge and
   -- could fire the moment we arrive at the new spot. (commit_soak_finish is
@@ -2778,6 +4132,15 @@ local function reset_to_plan_position(state, goal)
   goal._reaim_tick_SHOOT_PILL   = nil
   goal._reaim_tick_BLITZ_GO     = nil
   goal._reaim_tick_SANITY       = nil
+  -- The next plan_position tick is a fresh entry: its cleanup clears the old
+  -- spot (standoff_*, approach_*, _chosen_deg, aim_*, through_walls, ...).
+  -- A caller that runs while that cleanup flag is still set (the shield scan
+  -- lane check inside plan_position, or a replan on the first tick after
+  -- plan_position) otherwise keeps the old standoff. The angle ban drops the
+  -- sweep cache, so the new sweep takes some ticks, and the 3-tick move to
+  -- approach saw the old standoff and drove to the banned spot with no
+  -- shield scan (bot2 t=5123..5127).
+  goal._plan_position_cleared   = nil
 end
 
 -- THE HUMAN WALKS ONTO OUR SPOT (C.HUMAN_DECOY_AWARE).  While a human-decoy
@@ -2910,6 +4273,23 @@ local function human_decoy_repick(state, goal, world, info)
     if not a then return end
     why = "ally p" .. tostring(a.pn)
   end
+  -- C.HUMAN_DECOY_REPICK_SELF_GATE (Andrew Dec 8 2026, g06 bot1 t=3930):
+  -- no re-pick while our own tank is more than HUMAN_DECOY_REPICK_SELF_RANGE
+  -- tiles from the current spot.  A tank driving past the spot far ahead of
+  -- us is gone before we get there.  Nothing is counted or stamped here, so
+  -- the re-pick runs as before once we are in range.
+  if C.HUMAN_DECOY_REPICK_SELF_GATE and info and info.tankx and info.tanky then
+    local range = C.HUMAN_DECOY_REPICK_SELF_RANGE or 5
+    local sdx = info.tankx / 256 - goal.standoff_fx
+    local sdy = info.tanky / 256 - goal.standoff_fy
+    local d_self = math.sqrt(sdx * sdx + sdy * sdy)
+    if d_self > range then
+      if _G._PRINT2_ENABLED and now - (f.defer_log_t or -1e9) >= 100 then
+        f.defer_log_t = now
+      end
+      return
+    end
+  end
   local max = C.HUMAN_DECOY_REPICK_MAX or 0
   if max > 0 and (goal._hd_repicks or 0) >= max then return end
   f.repick_t = now
@@ -2959,9 +4339,38 @@ local function blocked_line_replan(state, goal, pmx, pmy, now)
     end
     return true, bucket, tries
   end
+  -- Pill take v2 retarget (pt2_attack finish): the take shoots another pill
+  -- of the goal pill's group. The ban stays on the pill shot (pmx, pmy), but
+  -- the new plan is for the goal pill again, as the first plan was. Left on
+  -- the shot pill, the next plan used that pill's v1 scan ring (green filter)
+  -- and dropped the good spots near the goal pill (c13 gap_e Nov 24: the tank
+  -- drove to the far side of the group).
+  local gt = goal._pt2 and goal._pt2.goal_target
+  if gt and gt.id ~= nil and (goal.mx ~= gt.mx or goal.my ~= gt.my) then
+    goal.mx, goal.my, goal.target_id = gt.mx, gt.my, gt.id
+  end
   reset_to_plan_position(state, goal)
   return false, bucket, tries
 end
+M._reset_to_plan_position = reset_to_plan_position   -- unit tests
+
+-- PT2_FAST_SETUP_BODY_FIT: fast setup found the standoff out of the
+-- tank's reach (fast_setup.lua plan_from_world sets goal._fs_body_fit).
+-- The old path would drive at it for ever, so ban this angle and plan the
+-- take again, as for a blocked line. Returns true when it did.
+local function fs_body_fit_replan(state, goal, pmx, pmy, now)
+  local bf = goal._fs_body_fit
+  if not bf then return false end
+  goal._fs_body_fit = nil
+  goal._fs = nil
+  local sofx, sofy = goal.standoff_fx or -1, goal.standoff_fy or -1
+  local abandon, bucket, tries = blocked_line_replan(state, goal, pmx, pmy, now)
+  if abandon then
+    clear_attack_goal(state, "fast setup: standoff out of the tank's reach")
+  end
+  return true
+end
+M._blocked_line_replan    = blocked_line_replan      -- unit tests
 
 -- Blitz GO gate origin, world units (C.BLITZ_GO_GATE_FROM_STANDOFF, fix C,
 -- 2026-09-24). A blitz SOLDIER waits at its SETUP point, 2.25 tiles behind its
@@ -2986,6 +4395,12 @@ local function blitz_go_margin(state, goal, world, ox, oy, pmx, pmy, now)
   local margin = C.BLITZ_SPOT_LOS_MARGIN or 0
   if margin <= 0 then return nil end
   local ctx = SM.new_ctx(world, pmx, pmy)
+  -- BLITZ_BLOCKER_PILL (review round 2, 2026-12-08): our own blocker sits
+  -- next to our line by design, so only its square is left out of the
+  -- margin test. Every other blocker still counts. Arena fix 2026-12-08:
+  -- also while its pill is pending (start, build), not only built.
+  local own_k = C.BLITZ_BLOCKER_PILL and require("blitz_blocker").own_square_key(goal)
+  if own_k then ctx.memo[own_k] = false end
   local awx = goal.aim_wx or bit.bor((bit.lshift(pmx, 8)), 128)
   local awy = goal.aim_wy or bit.bor((bit.lshift(pmy, 8)), 128)
   local ok, f = SM.line_margin(ctx, ox / 256.0, oy / 256.0, awx / 256.0, awy / 256.0, margin)
@@ -3000,6 +4415,7 @@ local function blitz_go_margin(state, goal, world, ox, oy, pmx, pmy, now)
   if w and w.aims and w.aims[idx] then w.best_aim_idx = idx end
   return nil
 end
+M._blitz_go_margin = blitz_go_margin   -- unit tests
 
 -- Known blitz spots a soldier's own plan_position pick must keep clear of
 -- (C.BLITZ_NOSPOT_RENEGOTIATE, 2026-09-25 evening). Recorded case: after a
@@ -3340,8 +4756,13 @@ end
 local _parity_lua_only = false
 
 
+-- dbl (PT2_DOUBLE_TAKE_DISCOUNT, pt2_dbl.lua): nil, or a double take's
+-- exclusions { contrib = A's contrib plus every other chain pill's, summed
+-- per tile (scan B subtracts it in place of A's alone), cov_excl = {tile_key
+-- = n} other chain pills whose disk covers the tile (scan A takes n off the
+-- coverage) }. C and Lua read the same two tables.
 function M.evaluate_pill_difficulty(pill, world, detailed, scan_step, phase, state, tmx, tmy,
-                                     start_deg, end_deg, acc)
+                                     start_deg, end_deg, acc, dbl)
   -- Per-section diagnostic accumulators. Sub-µs to update; enables
   -- breakdown of where the ~2 ms first-eval cost lives. Logged via
   -- optimize.log when total > 1 ms.
@@ -3371,20 +4792,33 @@ function M.evaluate_pill_difficulty(pill, world, detailed, scan_step, phase, sta
     -- what selects the C parity evaluator -- GoalHunter 1.5 / 1.6 link the
     -- same C object and still pass a bare pill_at, which keeps them on the
     -- frozen legacy evaluator.
+    U.mark_base_shell_pass(world)   -- C reads base._shell_pass_land
     gh_attack.sync_pill_at(world, pmx, pmy)
     local phase_not_opening = (phase and phase ~= "opening") and true or false
     local self_contrib = threat.pill_contrib and threat.pill_contrib[pmy * 256 + pmx] or nil
+    if dbl then self_contrib = dbl.contrib end
+    -- C.BLOCKER_MIN_LANE_BRAD is read here on every call (not at
+    -- init_stamps), so a cfg= override reaches the C clear-aim test too.
     local c_score, c_mx, c_my, c_deg = gh_attack.evaluate_pill_difficulty(
       pmx, pmy, step_deg, phase_not_opening,
-      tmx or -1, tmy or -1, self_contrib)
-    if c_mx >= 0 then
+      tmx or -1, tmy or -1, self_contrib, C.BLOCKER_MIN_LANE_BRAD or 0,
+      dbl and dbl.cov_excl or nil,
+      -- arg 10: C.STANDOFF_NO_WATER, the C sweep skips boat squares too
+      -- (river / deep sea are never passable there), as the Lua sweep below.
+      C.STANDOFF_NO_WATER and true or false)
+    -- C.STANDOFF_NO_WATER, belt and braces: the C sweep skips boat squares
+    -- itself (arg 10), so this only fires on an older exe that ignores the
+    -- arg. Then a C winner on a boat (or water) square falls through to the
+    -- Lua sweep below, which skips those squares and takes the next best spot.
+    local c_water = c_mx >= 0 and ST.skip(state, "pill_eval_c", c_mx, c_my, pill, nil)
+    if c_mx >= 0 and not c_water then
       return c_score, nil, { mx = c_mx, my = c_my, deg = c_deg, score = c_score }
-    elseif not C.ATTACK_PILL_WALL_FALLBACK then
+    elseif not c_water and not C.ATTACK_PILL_WALL_FALLBACK then
       return math.huge, nil, nil
     end
     -- No spot from C and the wall pass is on: the C sweep has no wall pass,
     -- so run the Lua sweep below with built walls counted as shells.
-    acc.walls = true
+    if not c_water then acc.walls = true end
   end
   -- Wall pass (C.ATTACK_PILL_WALL_FALLBACK): built walls do not block a spot's
   -- line, they add the shells needed to shoot through them (see
@@ -3439,6 +4873,8 @@ function M.evaluate_pill_difficulty(pill, world, detailed, scan_step, phase, sta
   local _ttype       = U.ttype
   local _in_map      = U.in_map
   local _self_pcontrib = threat.pill_contrib[pmy * 256 + pmx]
+  local _cov_excl = nil
+  if dbl then _self_pcontrib, _cov_excl = dbl.contrib, dbl.cov_excl end
   local _t_prefetch_us = 0
 
   -- Chunked range: [start_deg, end_deg] step step_deg. Single-shot
@@ -3462,6 +4898,9 @@ function M.evaluate_pill_difficulty(pill, world, detailed, scan_step, phase, sta
     local tt = U.ttype(mx, my)
     local passable = (C.TERRAIN_COST_LAND[tt] or 9999) < 9999 and not U.is_water(tt)
     if not passable then goto next_spot end
+    -- C.STANDOFF_NO_WATER: no spot on a boat square (a shell fired from a boat
+    -- stops on the first land square). River / deep sea are already out above.
+    if ST.skip(state, "pill_eval", mx, my, pill, nil) then goto next_spot end
 
     -- LOS test: use precomputed stamp (intermediate tiles the ray crosses
     -- from the spot to each of 5 aim points on the pill). Any clear aim
@@ -3584,6 +5023,7 @@ function M.evaluate_pill_difficulty(pill, world, detailed, scan_step, phase, sta
           local off = stamp[i]
           if off.proj <= 0 then
             local cov = _cov_grid_at and _cov_grid_at(_base_key + off.key_offset) or 0
+            if _cov_excl then cov = cov - (_cov_excl[_base_key + off.key_offset] or 0) end
             if cov > max_coverage then max_coverage = cov end
           end
         end
@@ -3595,6 +5035,7 @@ function M.evaluate_pill_difficulty(pill, world, detailed, scan_step, phase, sta
               local sx2, sy2 = mx + dx2, my + dy2
               if tile_in_ellipse(sx2, sy2) and _in_map(sx2, sy2) then
                 local cov = _cov_grid_at and _cov_grid_at(sy2 * 256 + sx2) or 0
+                if _cov_excl then cov = cov - (_cov_excl[sy2 * 256 + sx2] or 0) end
                 if cov > max_coverage then max_coverage = cov end
               end
             end
@@ -3796,7 +5237,7 @@ function M.evaluate_pill_difficulty(pill, world, detailed, scan_step, phase, sta
     wacc.walls = true
     wacc._single = true
     return M.evaluate_pill_difficulty(pill, world, detailed, scan_step, phase, state,
-                                      tmx, tmy, nil, nil, wacc)
+                                      tmx, tmy, nil, nil, wacc, dbl)
   end
   return f_score, f_spots, f_best
 end
@@ -4030,7 +5471,7 @@ function M.evaluate_tank_standoff_ring8(et, tmx, tmy, info, world, state)
     -- to the winning standoff already captures the real travel cost — the
     -- standoff score should just pick the better LOCAL position, not
     -- double-count travel via the full Dijkstra cost.
-    local score_approach = U.mdist(tmx, tmy, mx, my) * 2
+    local score_approach = U.rdist(tmx, tmy, mx, my) * 2
     local score = score_danger + score_crossfire + terrain_penalty + score_approach
 
     scan_spots[#scan_spots + 1] = {
@@ -4150,19 +5591,43 @@ end
 -- and goal._on_target_misses (shots that died without landing on the pill).
 -- For each newly-detected miss, bump goal._bullets_needed by one so the
 -- charge/engage swerve trigger waits for a replacement shot.
-local function update_shot_accounting(goal, world)
+-- C.QUICK_REPAIR_ON_TAKE (2026-11-04): also records goal._on_target_land, the
+-- landing tick (brain ticks) of each counted in-flight shell, for
+-- quick_repair.kill_tick's T_kill. `now` stamps the list (_on_target_land_tick).
+local function update_shot_accounting(goal, world, now)
   if not goal._attack_start_tick then
     goal._on_target_fired  = 0
     goal._on_target_misses = 0
+    goal._on_target_land   = nil
     return
   end
+  local land = C.QUICK_REPAIR_ON_TAKE and {} or nil
+  -- C.PT2_FINISH_CAPTURE_LOCK: the finish path keeps each on-target shell
+  -- in flight with its landing tick, so pt2_kill_lock.lua can find the
+  -- kill shell and how long it has left.
+  local kl_shells = (C.PT2_FINISH_CAPTURE_LOCK and goal._pt2
+                     and goal._pt2.finish) and {} or nil
   local pmx, pmy = goal.mx, goal.my
   local pwx = (pmx + 0.5) * 256
   local pwy = (pmy + 0.5) * 256
   local hit_tol_wu = 384        -- death within 1.5 tiles counts as a hit
   local hit2 = hit_tol_wu * hit_tol_wu
   local fired, on_target_fired, on_target_in_flight, misses = 0, 0, 0, 0
+  local last_fire_tick = nil
+  -- C.SHOOT_PILL_ABORT_FIX: the hits our in-flight shells will put on each
+  -- tree / wall square (square index -> shells), oldest shell first. An
+  -- older shell is ahead in the lane, so it reaches the square first. Once a
+  -- square has the hits it needs (tree 1, wall 5, half wall 4: the costs
+  -- shot_path_obstacle_count uses), the next shell flies on through it.
+  -- raw_in_flight is the count the old rule gives (every tree stops it), for
+  -- the SHOOT_PILL_ABORT_FIX log line.
+  local clear_hits = C.SHOOT_PILL_ABORT_FIX and {} or nil
+  local raw_in_flight = 0
   for _, s in ipairs(shot_tracker.shots) do
+    -- The gun's reload runs from our newest shot, in this attack or not.
+    if not last_fire_tick or s.fire_tick > last_fire_tick then
+      last_fire_tick = s.fire_tick
+    end
     if s.fire_tick >= goal._attack_start_tick then
       -- Total shots fired during this attack (any direction).
       fired = fired + 1
@@ -4174,6 +5639,8 @@ local function update_shot_accounting(goal, world)
       -- clip the corner of an adjacent tile no longer counts.
       local sm = math.sqrt(s.step_x * s.step_x + s.step_y * s.step_y)
       local on_target = false
+      local passed_clear = false   -- flew through a square an older shell clears
+      local real, real_k
       if sm > 0 then
         -- Project a target point far down the firing direction so
         -- simulate_shot traces the full trajectory's range. Round to
@@ -4182,14 +5649,32 @@ local function update_shot_accounting(goal, world)
         local far = 14 * 256
         local tx_w = math.floor(s.fire_fx + s.step_x * (far / sm) + 0.5)
         local ty_w = math.floor(s.fire_fy + s.step_y * (far / sm) + 0.5)
-        local path = cpf.simulate_shot(s.fire_fx, s.fire_fy, tx_w, ty_w,
-                                       cpf.SHOT_TANK, 14)
+        -- run_c7 (c6 beside_e t=675): a shell in flight that the tracker
+        -- sees this tick walks on from where the engine has it
+        -- (quick_repair.shell_real_walk). The sim shell from the tank at the
+        -- byte direction ended one square beside pill (125,118), at
+        -- (125,119), so the three shells that killed it were not counted.
+        local path = s.status == "in_flight" and s.real_tick == now
+                     and QR.shell_real_walk(s) or nil
+        real = path
+        -- run_c9 (diag_se t=698): a shell not matched this tick flies from
+        -- the tank at the exact (float) fire angle, as the engine fires it.
+        -- The byte direction counted a shell at 209.6 as on target, the kill
+        -- lock swerved on it, and it missed by one square.
+        if not path and s.tank_fx and s.tank_fy and s.angle and cpf.simulate_shot_angle then
+          path = cpf.simulate_shot_angle(s.tank_fx, s.tank_fy, s.angle, cpf.SHOT_TANK, 14)
+        end
+        if not path then
+          path = cpf.simulate_shot(s.fire_fx, s.fire_fy, tx_w, ty_w,
+                                   cpf.SHOT_TANK, 14)
+        end
         if path then
           local o_mx = math.floor(s.fire_fx / 256)
           local o_my = math.floor(s.fire_fy / 256)
           for _, t in ipairs(path) do
             if t.mx == pmx and t.my == pmy then
               on_target = true
+              if real then real_k = t.k end
               break
             end
             -- A tree, wall, or another live pillbox between the muzzle and
@@ -4202,7 +5687,21 @@ local function update_shot_accounting(goal, world)
             if t.mx ~= o_mx or t.my ~= o_my then
               local tt = U.ttype(t.mx, t.my)
               if tt == C.T_FOREST or tt == C.T_BUILDING or tt == C.T_HALFBUILD then
-                break
+                -- C.SHOOT_PILL_ABORT_FIX (BCB shakedown 20261206_014555_1,
+                -- player 0, t=10072): the shell fired at 10046 was one step
+                -- from the tree at (109,108) and cleared it; the shells fired
+                -- at 10059 and 10072 then flew on and hit the pill at 10110
+                -- and 10123. The old rule stopped all three at the tree.
+                if not (clear_hits and s.status == "in_flight") then break end
+                local idx = t.my * 256 + t.mx
+                local need = (tt == C.T_FOREST) and 1
+                             or (tt == C.T_HALFBUILD and 4 or 5)
+                local got = clear_hits[idx] or 0
+                if got < need then
+                  clear_hits[idx] = got + 1   -- this shell lands on the square
+                  break
+                end
+                passed_clear = true          -- older shells clear it first
               end
               local plist = world.pill_at and world.pill_at[t.my * 256 + t.mx]
               if plist then
@@ -4220,6 +5719,14 @@ local function update_shot_accounting(goal, world)
         on_target_fired = on_target_fired + 1
         if s.status == "in_flight" then
           on_target_in_flight = on_target_in_flight + 1
+          if not passed_clear then raw_in_flight = raw_in_flight + 1 end
+          if land or kl_shells then
+            local lt = real_k and (now + real_k) or QR.shot_land_tick(s, pmx, pmy, now)
+            -- run_c7: the sim says it reaches the pill; a graze still lands
+            local llt = lt or QR.shot_near_tick(s, pmx, pmy, now)
+            if llt and land then land[#land + 1] = llt end
+            if kl_shells then kl_shells[#kl_shells + 1] = { s = s, land = llt or lt } end
+          end
         elseif s.status == "dead" then
           local ddx = s.dead_fx - pwx
           local ddy = s.dead_fy - pwy
@@ -4240,6 +5747,139 @@ local function update_shot_accounting(goal, world)
   goal._on_target_fired     = on_target_fired
   goal._on_target_in_flight = on_target_in_flight
   goal._on_target_misses    = misses
+  goal._on_target_land      = land
+  goal._on_target_land_tick = now
+  -- run_c9: the tick of our newest shot, for the reload already counted down
+  -- in quick_repair.kill_tick.
+  goal._last_fire_tick      = last_fire_tick
+  goal._on_target_shells      = kl_shells
+  goal._on_target_shells_tick = kl_shells and now or nil
+  -- C.SHOOT_PILL_ABORT_FIX: read by the shoot_pill / charge shell checks.
+  goal._clear_hits             = clear_hits
+  goal._clear_hits_tick        = clear_hits and now or nil
+  goal._on_target_in_flight_raw = raw_in_flight
+end
+M._update_shot_accounting = update_shot_accounting   -- unit tests
+
+-- C.BLITZ_SETUP_16DIR (2026-11-03): the engine moves a tank in 16 directions
+-- only (tank.c: ang = utilGet16Dir(angle), then utilCalcDistance(ang)). The
+-- charge turns the tank to face the aim point and drives forward, so the
+-- tank travels along utilGet16Dir(facing), not along the line to the aim.
+-- A setup point on the radial line (spot -> away from the pill) then puts
+-- the charge on a line that misses the spot: debug session 20261103_192602
+-- part 2, player 2, t=9570-9636, facing 248 moved north only and the tank
+-- ended 0.5 tile right of the spot.
+--
+-- dir16 is utilGet16Dir (util.c) for a float angle in brads: an angle in
+-- (c-8, c+8] gives c. (The Mac movement rule rounds a half sector up
+-- instead; the brain cannot see that rule, so the default rule is used.)
+local function dir16(a)
+  a = a % 256
+  if a <= 8 or a > 248 then return 0 end
+  return math.ceil((a - 8) / 16) * 16
+end
+M._dir16 = dir16
+
+-- Facing noise at the edge of a 16-direction sector, in brads. On the line
+-- F - t*u(D) the bearing to the aim moves from near D (at the setup) to the
+-- spot bearing (at the spot), so it moves TOWARD the sector edge and the
+-- tank's facing lags behind it on the D side: the charge only turns when
+-- |corr| > 1 (steering.lua attack_pill_steer fine taps), so it never leads
+-- the aim by more than the size of one fine turn step. The knob
+-- C.BLITZ_SETUP_16DIR_EDGE_BRAD (0.5) covers that step and float noise. The
+-- recorded case sits 0.89 brad from the edge.
+
+-- The setup point on the 16-direction travel line that ends on the spot the
+-- charge stops at. Returns new_fx, new_fy, rec; new_fx is nil on a fallback
+-- (rec.reason says why). rec carries the values the log line prints.
+--
+--   final spot F: the charge's first tick pulls the standoff to the
+--     ATTACK_PILL_STANDOFF_CHARGE ring along the same bearing (steering.lua,
+--     goal._charge_pulled). BLITZ_ENGAGE_SYNC only copies that pulled
+--     standoff into the broadcast spot, so this pull is the only move. We
+--     predict it here and leave the pull where it is.
+--   D: dir16 of the bearing F -> planned aim. A point P = F - t*u(D) has a
+--     bearing to the aim between D and that bearing (the sum of two vectors
+--     lies between them), so for every t > 0 the facing from P rounds to D
+--     too, and the charge travels along D all the way to F. The only risk is
+--     facing noise at a sector edge (C.BLITZ_SETUP_16DIR_EDGE_BRAD): then fall back.
+--   t: the setup stays on the same ring as today (setup_dist from the pill
+--     centre), so the point only moves around the ring and never nearer the
+--     pill. Here t is about 2.65 (the 2.25 offset plus the 0.4 pull).
+--   checks: the same rules the current setup line gets in score_standoff
+--     (standable land tile; no building, half-building, pillbox or hostile
+--     base on the drive line to the spot), and threat.at no higher than at
+--     the current setup point. A failed check keeps the current point.
+function M.blitz_setup_16dir(world, goal, pcx, pcy, setup_dist, old_fx, old_fy)
+  local rec = { old_fx = old_fx, old_fy = old_fy }
+  local edge = C.BLITZ_SETUP_16DIR_EDGE_BRAD or 0.5
+  local sfx, sfy = goal.standoff_fx, goal.standoff_fy
+  if not (sfx and sfy) then rec.reason = "no_spot"; return nil, nil, rec end
+  local fx, fy = sfx, sfy
+  if not goal._charge_pulled then
+    local dx, dy = sfx - pcx, sfy - pcy
+    local d = math.sqrt(dx * dx + dy * dy)
+    if d > 0.001 then
+      local R2 = C.ATTACK_PILL_STANDOFF_CHARGE or 7.0
+      fx, fy = pcx + dx / d * R2, pcy + dy / d * R2
+    end
+  end
+  rec.spot_fx, rec.spot_fy = fx, fy
+  local ax = goal.aim_wx and goal.aim_wx / 256.0 or goal.aim_mx or pcx
+  local ay = goal.aim_wy and goal.aim_wy / 256.0 or goal.aim_my or pcy
+  rec.aim_fx, rec.aim_fy = ax, ay
+  local brg = U.aim_at_f(fx, fy, ax, ay) % 256
+  local D = dir16(brg)
+  rec.bearing, rec.D = brg, D
+  if 8 - math.abs(U.adiff(D, brg)) < edge then
+    rec.reason = "near_boundary"; return nil, nil, rec
+  end
+  local rad = D * C.TWO_PI / 256
+  local ux, uy = math.sin(rad), -math.cos(rad)   -- engine: 0 = north, 64 = east
+  -- P = F - t*u on the ring |P - pc| = setup_dist, t > 0.
+  local wx, wy = fx - pcx, fy - pcy
+  local wu = wx * ux + wy * uy
+  local disc = wu * wu - (wx * wx + wy * wy) + setup_dist * setup_dist
+  if disc < 0 then rec.reason = "no_ring"; return nil, nil, rec end
+  local t = wu + math.sqrt(disc)
+  if t <= 0.01 then rec.reason = "no_ring"; return nil, nil, rec end
+  local nfx, nfy = fx - t * ux, fy - t * uy
+  rec.new_fx, rec.new_fy, rec.L = nfx, nfy, t
+  -- The facing from the new point must round to D as well (true by the
+  -- geometry above; checked so a rounding case falls back, not drives off).
+  local sbrg = U.aim_at_f(nfx, nfy, ax, ay) % 256
+  rec.setup_bearing = sbrg
+  if dir16(sbrg) ~= D or 8 - math.abs(U.adiff(D, sbrg)) < edge then
+    rec.reason = "setup_dir_mismatch"; return nil, nil, rec
+  end
+  local nmx, nmy = math.floor(nfx), math.floor(nfy)
+  if not U.in_map(nmx, nmy) then rec.reason = "off_map"; return nil, nil, rec end
+  local tt = U.ttype(nmx, nmy)
+  if U.is_water(tt) or (C.TERRAIN_COST_LAND[tt] or 9999) >= 9999 then
+    rec.reason = "not_passable"; return nil, nil, rec
+  end
+  local smx, smy = math.floor(fx), math.floor(fy)
+  local blocked = false
+  if C.STANDOFF_DRIVE_PILLS and M.drive_line_blocked(world, nfx, nfy, fx, fy, smx, smy) then
+    rec.reason = "drive_blocked"; return nil, nil, rec
+  end
+  U.line_walk(nfx, nfy, fx, fy, function(lx, ly)
+    if lx == smx and ly == smy then return end  -- the spot tile itself is fine
+    local wt = U.ttype(lx, ly)
+    if wt == C.T_BUILDING or wt == C.T_HALFBUILD or wt == C.T_PILLBOX then
+      blocked = true; return true
+    end
+    local be = world and world.base_at and world.base_at[ly * 256 + lx]
+    if be and be.base and be.base.owner == "hostile" then
+      blocked = true; return true
+    end
+  end)
+  if blocked then rec.reason = "drive_blocked"; return nil, nil, rec end
+  local th_new = threat.at(nmx, nmy)
+  local th_old = threat.at(math.floor(old_fx), math.floor(old_fy))
+  rec.th_new, rec.th_old = th_new, th_old
+  if th_new > th_old then rec.reason = "more_danger"; return nil, nil, rec end
+  return nfx, nfy, rec
 end
 
 -- Commit a soldier's blitz take from the NEGOTIATED engage spot. The squad
@@ -4250,6 +5890,23 @@ end
 -- pill) via the shared `approach` substate, exactly like a regular non-PPT
 -- take — NOT the standoff tile itself. Returns true on commit, false if no
 -- spot could be resolved (caller falls back to a normal plan_position take).
+-- Substates a blitz SOLDIER commits its negotiated spot from: plan_position
+-- and approach. C.BLITZ_SOLDIER_SKIP_SOLO_BUILD (Andrew 2026-12-08, HELM):
+-- also from its own solo take's build substates (gather_trees, detree,
+-- build_walls). A soldier on the blitz pill plans its own take while it
+-- negotiates and can enter gather_trees; once committed, the commit never ran
+-- from there and it stalled until the 250-tick no-progress exit (arena A job
+-- 4, bot1: gather_trees t=3560, bac t=3561, BLITZ_COMMIT only t=3812).
+-- Off = plan_position and approach only.
+function M.blitz_soldier_precommit_sub(sub)
+  if sub == "plan_position" or sub == "approach" then return true end
+  if C.BLITZ_SOLDIER_SKIP_SOLO_BUILD
+     and (sub == "gather_trees" or sub == "detree" or sub == "build_walls") then
+    return true
+  end
+  return false
+end
+
 local function blitz_commit_negotiated(goal, state, world, info, pmx, pmy)
   local smx, smy = state.squad_blitz_engage_mx, state.squad_blitz_engage_my
   -- No negotiated engage spot (the ellipse scan produced none) → DO NOT commit a
@@ -4293,6 +5950,14 @@ local function blitz_commit_negotiated(goal, state, world, info, pmx, pmy)
     local setup_dist = (C.ATTACK_PILL_STANDOFF or 7.4) + (C.ATTACK_APPROACH_OFFSET or 2.25)
     goal.approach_fx = (pmx + 0.5) + ux * setup_dist
     goal.approach_fy = (pmy + 0.5) + uy * setup_dist
+    -- C.BLITZ_SETUP_16DIR: move the setup onto the 16-direction travel line
+    -- that ends on the spot the charge stops at (M.blitz_setup_16dir).
+    if C.BLITZ_SETUP_16DIR then
+      local nfx, nfy, r = M.blitz_setup_16dir(world, goal, pmx + 0.5, pmy + 0.5,
+        setup_dist, goal.approach_fx, goal.approach_fy)
+      local function f2(v) return v and string.format("%.2f", v) or "-" end
+      if nfx then goal.approach_fx, goal.approach_fy = nfx, nfy end
+    end
     goal.approach_mx = U.mclamp(math.floor(goal.approach_fx))
     goal.approach_my = U.mclamp(math.floor(goal.approach_fy))
   else
@@ -4305,6 +5970,7 @@ local function blitz_commit_negotiated(goal, state, world, info, pmx, pmy)
   goal.substate = "approach"
   return true
 end
+M._blitz_commit_negotiated = blitz_commit_negotiated  -- for tests
 
 -- Parallel blitz-soldier standoff OFFER (pre-commit, runs while the soldier is
 -- on its normal goal). For a soldier negotiating with a commander (squad layer
@@ -4330,11 +5996,13 @@ local _AIM_OFFS = { {128,128}, {1,1}, {254,1}, {1,254}, {254,254} }
 
 -- First aim point whose shell path from spot float (sfx,sfy) REACHES pill
 -- (pmx,pmy) crossing no tile in `wallset` (packed my*256+mx — a commander's
--- broadcast bwl shield walls) and no world wall / base / live pill. Returns the
+-- broadcast bwl shield walls) and no world wall / live pill / base that stops
+-- the shell (U.base_stops_tank_shell). Returns the
 -- aim point as float tile coords (aim_fx, aim_fy), or nil if every aim is blocked.
 local function blitz_clear_aim(sfx, sfy, pmx, pmy, wallset, world)
   local ox = math.floor(sfx * 256 + 0.5)
   local oy = math.floor(sfy * 256 + 0.5)
+  local omx, omy = bit.rshift(ox, 8), bit.rshift(oy, 8)  -- spot tile: boat or land shot
   for _, a in ipairs(_AIM_OFFS) do
     local tiles = cpf.simulate_shot(ox, oy, bit.bor((bit.lshift(pmx, 8)), a[1]), bit.bor((bit.lshift(pmy, 8)), a[2]), cpf.SHOT_TANK, 0)
     if tiles then
@@ -4344,8 +6012,7 @@ local function blitz_clear_aim(sfx, sfy, pmx, pmy, wallset, world)
         if wallset and wallset[t.my * 256 + t.mx] then blocked = true; break end
         local tt = U.ttype(t.mx, t.my)
         if tt == C.T_BUILDING or tt == C.T_HALFBUILD then blocked = true; break end
-        local be = world and world.base_at and world.base_at[t.my * 256 + t.mx]
-        if be and be.base then blocked = true; break end
+        if U.base_tile_stops_tank_shell(world, t.mx, t.my, omx, omy) then blocked = true; break end
         if SM.pending_pill_at(world, t.mx, t.my) then blocked = true; break end
         local plist = world and world.pill_at and world.pill_at[t.my * 256 + t.mx]
         if plist then for _, e in ipairs(plist) do local pp = e.id and world.pills[e.id]; if pp and not pp.in_tank and (pp.health or 0) > 0 and pp.mx == t.mx and pp.my == t.my then blocked = true; break end end end
@@ -4356,6 +6023,9 @@ local function blitz_clear_aim(sfx, sfy, pmx, pmy, wallset, world)
   end
   return nil
 end
+-- C.BLITZ_BLOCKER_PILL (Andrew, 2026-12-07): blitz_blocker.lua reads both.
+M._blitz_clear_aim = blitz_clear_aim
+M._BLITZ_AIM_OFFS  = _AIM_OFFS
 
 -- When `wallset` (commander's bwl shield walls) is non-empty, a spot is eligible
 -- only if it has a wall-CLEAR aim point (center or a corner) — mandatory, per the
@@ -4377,7 +6047,7 @@ end
 -- Returns smx, smy, afx, afy, sfx, sfy, deg -- or nil, reason. reason "margin"
 -- means spots existed but the margin rejected them all (the caller must not
 -- fall back to pick_standoff, which knows nothing about the margin).
-local function blitz_pick_from_scan(spots, state, tmx, tmy, wallset, pmx, pmy, world, info)
+local function blitz_pick_from_scan(spots, state, tmx, tmy, wallset, pmx, pmy, world, info, safe_pid)
   if not spots then return nil end
   local rej = state._blitz_reject
   local need_clear = wallset and next(wallset) ~= nil
@@ -4387,13 +6057,36 @@ local function blitz_pick_from_scan(spots, state, tmx, tmy, wallset, pmx, pmy, w
   local n_mrej = 0
   -- Eligible spots (LOS, not rejected, and — when walling — a wall-clear aim).
   local elig = {}
+  -- C.STANDOFF_NO_WATER: the target pill (for the river exception).
+  local wpill = C.STANDOFF_NO_WATER and world and world.pill_at
+                and M.find_pill_at(world, pmx, pmy) or nil
   for _, s in ipairs(spots) do
-    if s.has_los and s.mx and not (rej and rej[U.mkey(s.mx, s.my)]) then
+    if s.has_los and s.mx and not (rej and rej[U.mkey(s.mx, s.my)])
+       -- C.STANDOFF_NO_WATER: no engage spot (bes) on a boat / water square.
+       and not ST.skip(state, "blitz_pick", s.mx, s.my, wpill, state.goal and state.goal.target_id) then
       local sfx, sfy = s.mx + 0.5, s.my + 0.5
       if exact and s.cx and s.cy then sfx, sfy = s.cx, s.cy end
       local afx, afy
       local ok = true
-      if margin > 0 then
+      -- C.STANDOFF_DRIVE_PILLS: the soldier holds at the SETUP point (same
+      -- radius as blitz_commit_negotiated) and charges to this spot on GO;
+      -- a live pill, wall or hostile base on that line blocks the charge.
+      if C.STANDOFF_DRIVE_PILLS then
+        local pcx, pcy = pmx + 0.5, pmy + 0.5
+        local dx, dy = sfx - pcx, sfy - pcy
+        local dl = math.sqrt(dx * dx + dy * dy)
+        if dl > 0.01 then
+          local sd = (C.ATTACK_PILL_STANDOFF or 7.4) + (C.ATTACK_APPROACH_OFFSET or 2.25)
+          local qx, qy = pcx + dx / dl * sd, pcy + dy / dl * sd
+          local bl, bmx, bmy, what = M.drive_line_blocked(world, qx, qy, sfx, sfy, s.mx, s.my)
+          if bl then
+            ok = false
+            if _G._PRINT2_ENABLED then
+            end
+          end
+        end
+      end
+      if ok and margin > 0 then
         -- The scan shell-tested s.aim_idx from (s.cx,s.cy) with no shield walls:
         -- trust it only when we test from that same point without walls.
         local trusted = (exact and s.cx and not need_clear) and s.aim_idx or nil
@@ -4405,10 +6098,10 @@ local function blitz_pick_from_scan(spots, state, tmx, tmy, wallset, pmx, pmy, w
             site = "pick", tick = state.tick })
         if idx then afx, afy = awx / 256.0, awy / 256.0
         else ok = false; n_mrej = n_mrej + 1 end
-      elseif need_clear then
+      elseif ok and need_clear then
         afx, afy = blitz_clear_aim(sfx, sfy, pmx, pmy, wallset, world)
         ok = afx ~= nil
-      elseif s.aim_wx and s.aim_wy then
+      elseif ok and s.aim_wx and s.aim_wy then
         -- No commander walls to dodge, so take the aim the spot scan already
         -- proved is shootable from here instead of defaulting to the centre.
         afx, afy = s.aim_wx / 256.0, s.aim_wy / 256.0
@@ -4421,6 +6114,30 @@ local function blitz_pick_from_scan(spots, state, tmx, tmy, wallset, pmx, pmy, w
       return nil, "margin"
     end
     return nil
+  end
+  -- C.BLITZ_SOLDIER_SPOT_SAFETY / C.BLITZ_SPOT_RECHECK (Andrew Dec 8 2026):
+  -- safe_pid set = skip the spots M.blitz_spot_unsafe calls unsafe (the
+  -- ground B read fresh here).  None safe = no spot ("unsafe"): the soldier
+  -- leaves the blitz.  safe_pid nil = as before.
+  if safe_pid ~= nil then
+    local keep, n_bad, first_txt = {}, 0, nil
+    for _, e in ipairs(elig) do
+      local bad, why, apid, ad, eid, ed, adj, ptxt =
+        M.blitz_spot_unsafe_at(state, world, safe_pid, e.s.mx, e.s.my, e.sfx, e.sfy)
+      if bad then
+        n_bad = n_bad + 1
+        if not first_txt and _G._PRINT2_ENABLED then
+          first_txt = string.format("(%.2f,%.2f) %s", e.sfx, e.sfy,
+            M.blitz_unsafe_txt(why, adj, apid, ad, eid, ed, ptxt))
+        end
+      else
+        keep[#keep + 1] = e
+      end
+    end
+    if n_bad > 0 and _G._PRINT2_ENABLED then
+    end
+    if #keep == 0 then return nil, "unsafe" end
+    elig = keep
   end
   -- 2026-10-14 (Andrew, PR #510 review item 3): the ally rule and the decoy
   -- re-pick's hard rule (M.standoff_spot_level).  Keep the eligible spots of
@@ -4474,7 +6191,7 @@ local function blitz_pick_from_scan(spots, state, tmx, tmy, wallset, pmx, pmy, w
   for _, e in ipairs(elig) do
     local sc = (e.s.total_score or 1e9) + (e.hd or 0)
     if sc >= lo and sc < hi then
-      local d = (tmx and tmy) and U.mdist(tmx, tmy, e.s.mx, e.s.my) or 0
+      local d = (tmx and tmy) and U.rdist(tmx, tmy, e.s.mx, e.s.my) or 0
       if not best_d or d < best_d then best_d = d; chosen = e end
     end
   end
@@ -4489,6 +6206,618 @@ local function blitz_pick_from_scan(spots, state, tmx, tmy, wallset, pmx, pmy, w
 end
 
 M._blitz_pick_from_scan = blitz_pick_from_scan   -- unit tests
+
+-- C.BLITZ_REJECT_NO_SAFE_SPOT (Andrew Dec 8 2026, g06 bot1 t=3930): is a
+-- blitz commander's standoff candidate UNSAFE?  Unsafe = (A or C) and B:
+--   A. a live pill other than the target that is not ours (hostile or
+--      neutral) has the spot in its fire range (C.PILL_FIRE_RANGE, straight);
+--   B. the spot is on enemy ground: plan_position's influence term
+--      s._infl_adj > 0 (cpf.influence_at < 0, the "infl 5" of
+--      HUMAN_DECOY_CAND);
+--   C. an enemy tank we can see (state.perc.enemy_tanks, own view) is within
+--      C.BLITZ_REJECT_ENEMY_TANK_RANGE tiles (straight) of the spot.
+-- C.BLITZ_STANDOFF_SAFETY_LOS (Andrew Dec 8 2026): A counts only when the
+-- pill has a direct shot at the spot -- M.blitz_pill_shot_clear.
+-- s = a plan_position spot (mx, my, cx, cy, _infl_adj).  Returns
+-- unsafe, why ("A", "C", "AC" or nil), pill id, pill dist, tank id, tank dist,
+-- and (print2 on only) the in-range pills as "id/dist/clear=yes|no@(x,y)what".
+
+-- C.BLITZ_STANDOFF_SAFETY_LOS: can the pill at (pmx,pmy) shell the spot tile
+-- (smx,smy)?  The C shell simulation (cpf.simulate_shot, SHOT_PILL: the
+-- pill's own aim and range) from the pill tile centre to the spot tile
+-- centre, read like standoff_clear_shot with the PILL rules: a wall
+-- (T_BUILDING / T_HALFBUILD) or a live pill (any owner) in between stops it;
+-- a base never does (a pill shell's owner is NEUTRAL, so the engine's
+-- basesCanHit is always false: U.base_stops_pill_shell).  The shell reaches
+-- the spot tile, or ends with no blocker, = clear.  No simulation = clear
+-- (part A as before).  Cached per (pill, spot tile) for the tick.
+-- Returns clear, blocker mx, blocker my, blocker kind ("wall" / "pill#id").
+function M.blitz_pill_shot_clear(state, world, pid, p, smx, smy)
+  local now = state and state.tick or 0
+  local cache = state and state._bsl_cache
+  if not cache or cache.tick ~= now then
+    cache = { tick = now }
+    if state then state._bsl_cache = cache end
+  end
+  local key = pid * 65536 + smy * 256 + smx
+  local e = cache[key]
+  if e then return e[1], e[2], e[3], e[4] end
+  local ok, tiles = pcall(cpf.simulate_shot,
+    p.mx * 256 + 128, p.my * 256 + 128, smx * 256 + 128, smy * 256 + 128,
+    cpf.SHOT_PILL or 1, 0)
+  local clear, bmx, bmy, what = true, nil, nil, nil
+  if ok and tiles then
+    for _, t in ipairs(tiles) do
+      if t.mx == smx and t.my == smy then break end   -- reached the spot
+      if not (t.mx == p.mx and t.my == p.my) then
+        local tt = U.ttype(t.mx, t.my)
+        if tt == C.T_BUILDING or tt == C.T_HALFBUILD then
+          clear, bmx, bmy, what = false, t.mx, t.my, "wall"
+          break
+        end
+        if U.base_stops_pill_shell() then   -- never (engine rule); kept for symmetry
+          clear, bmx, bmy, what = false, t.mx, t.my, "base"
+          break
+        end
+        local plist = world.pill_at and world.pill_at[t.my * 256 + t.mx]
+        if plist then
+          for _, pe in ipairs(plist) do
+            local q = pe.id and world.pills[pe.id]
+            if q and not q.in_tank and (q.health or 0) > 0 and q.mx == t.mx and q.my == t.my then
+              clear, bmx, bmy, what = false, t.mx, t.my, "pill#" .. tostring(pe.id)
+              break
+            end
+          end
+          if not clear then break end
+        end
+      end
+    end
+  end
+  cache[key] = { clear, bmx, bmy, what }
+  return clear, bmx, bmy, what
+end
+
+function M.blitz_spot_unsafe(state, world, tid, s)
+  if not ((s._infl_adj or 0) > 0) then return false end   -- B fails
+  local fx, fy = s.cx or (s.mx + 0.5), s.cy or (s.my + 0.5)
+  local a_pid, a_d
+  local pr = C.PILL_FIRE_RANGE or 8
+  local los = C.BLITZ_STANDOFF_SAFETY_LOS
+  local ptxt
+  for pid, p in pairs((world and world.pills) or {}) do
+    if pid ~= tid and (p.health or 0) > 0 and not p.in_tank
+       and (p.owner == "hostile" or p.owner == "neutral") then
+      local dx, dy = fx - (p.mx + 0.5), fy - (p.my + 0.5)
+      local d = math.sqrt(dx * dx + dy * dy)
+      if d <= pr then
+        local clear, bmx, bmy, what = true, nil, nil, nil
+        if los then clear, bmx, bmy, what = M.blitz_pill_shot_clear(state, world, pid, p, s.mx, s.my) end
+        if _G._PRINT2_ENABLED then
+          local one = string.format("%s/%.1f/clear=%s", tostring(pid), d,
+            not los and "n/a" or (clear and "yes" or string.format("no@(%d,%d)%s", bmx, bmy, what)))
+          ptxt = ptxt and (ptxt .. "," .. one) or one
+        end
+        if clear and (not a_d or d < a_d) then a_pid, a_d = pid, d end
+      end
+    end
+  end
+  local c_id, c_d
+  local tr = C.BLITZ_REJECT_ENEMY_TANK_RANGE or 8
+  for _, et in ipairs((state.perc and state.perc.enemy_tanks) or {}) do
+    local ex = et.wx and et.wx / 256 or ((et.mx or 0) + 0.5)
+    local ey = et.wy and et.wy / 256 or ((et.my or 0) + 0.5)
+    local dx, dy = fx - ex, fy - ey
+    local d = math.sqrt(dx * dx + dy * dy)
+    if d <= tr and (not c_d or d < c_d) then c_id, c_d = et.id, d end
+  end
+  if not (a_d or c_d) then return false, nil, nil, nil, nil, nil, ptxt end
+  return true, (a_d and "A" or "") .. (c_d and "C" or ""), a_pid, a_d, c_id, c_d, ptxt
+end
+
+-- True when every candidate in `cands` is UNSAFE (M.blitz_spot_unsafe), so
+-- the blitz commander gives the blitz up.  Only for a blitz commander's own
+-- pre-GO take with C.BLITZ_REJECT_NO_SAFE_SPOT on; false otherwise, and
+-- false when one candidate is safe (the pick then runs exactly as before).
+-- One BLITZ_SPOT_UNSAFE line per unsafe candidate (print2 only).
+function M.blitz_reject_no_safe_spot(state, world, goal, cands)
+  if not C.BLITZ_REJECT_NO_SAFE_SPOT then return false end
+  if not (goal and goal._blitz and goal._blitz_cmdr) or goal._blitz_solo
+     or goal._blitz_committed then
+    return false
+  end
+  if not cands or #cands == 0 then return false end
+  local all = true
+  for _, s in ipairs(cands) do
+    local bad, why, pid, pd, eid, ed, ptxt = M.blitz_spot_unsafe(state, world, goal.target_id, s)
+    if bad then
+      if _G._PRINT2_ENABLED then
+      end
+    else
+      all = false
+    end
+  end
+  return all
+end
+
+-- C.BLITZ_SPOT_RECHECK / C.BLITZ_SOLDIER_SPOT_SAFETY (Andrew Dec 8 2026):
+-- plan_position's influence term for tile (mx,my): -5 own ground, +5 enemy
+-- ground, 0 neither (B is "> 0").
+function M.blitz_infl_adj(mx, my)
+  local infl = cpf.influence_at(mx, my) or 0
+  if infl > 0 then return -5 elseif infl < 0 then return 5 end
+  return 0
+end
+
+-- M.blitz_spot_unsafe for a spot that is not a fresh plan_position spot
+-- (a soldier's scan spot or committed standoff): B is read now.  Returns the
+-- blitz_spot_unsafe values plus the influence term.
+function M.blitz_spot_unsafe_at(state, world, tid, mx, my, fx, fy)
+  local adj = M.blitz_infl_adj(mx, my)
+  local bad, why, apid, ad, eid, ed, ptxt = M.blitz_spot_unsafe(state, world, tid,
+    { mx = mx, my = my, cx = fx or (mx + 0.5), cy = fy or (my + 0.5), _infl_adj = adj })
+  return bad, why, apid, ad, eid, ed, adj, ptxt
+end
+
+-- The commander's spot-safety gate (review round 5, finding 8): one gate for
+-- the first-pick safe filter in plan_position and the moved-spot test below.
+-- Either knob turns both on.
+function M.blitz_cmdr_spot_safety_on()
+  return (C.BLITZ_SPOT_RECHECK or C.BLITZ_REJECT_NO_SAFE_SPOT) and true or false
+end
+
+-- Andrew Dec 8 2026 ("just test the moved spot too"): a blitz standoff that
+-- passed the unsafe test at the pick can still be moved afterwards (the PPT
+-- pull to the PPT_STANDOFF circle, the shield scan's winner, approach_skip's
+-- run-up skip).  Test the moved spot (nfx,nfy) the same way; true = unsafe,
+-- the caller drops the move and keeps the original spot (ofx,ofy).
+-- Gate: M.blitz_cmdr_spot_safety_on() (C.BLITZ_SPOT_RECHECK or
+-- C.BLITZ_REJECT_NO_SAFE_SPOT) for the commander, the same gate as the
+-- first-pick safe filter; C.BLITZ_SOLDIER_SPOT_SAFETY for a soldier; knob off, not a blitz, solo
+-- fall-back or after GO = false (old behaviour).  Log line `tag`
+-- (BLITZ_PPT_PULL_UNSAFE for the pull, BLITZ_MOVED_SPOT_UNSAFE otherwise).
+function M.blitz_moved_spot_unsafe(state, world, goal, tag, src, ofx, ofy, nfx, nfy)
+  if not (goal and goal._blitz) or goal._blitz_solo or goal._blitz_committed then return false end
+  local cmdr = goal._blitz_cmdr and true or false
+  if cmdr then
+    if not M.blitz_cmdr_spot_safety_on() then return false end
+  elseif not C.BLITZ_SOLDIER_SPOT_SAFETY then
+    return false
+  end
+  local nmx, nmy = U.mclamp(math.floor(nfx)), U.mclamp(math.floor(nfy))
+  local bad, why, apid, ad, eid, ed, adj, ptxt =
+    M.blitz_spot_unsafe_at(state, world, goal.target_id, nmx, nmy, nfx, nfy)
+  if not bad then return false end
+  if _G._PRINT2_ENABLED then
+  end
+  return true
+end
+
+-- For PPT, pull the chosen standoff in from 7.4 to 7.0 (scan_radius) along
+-- the same angle the planner picked. evaluate_pill_difficulty already laid
+-- the standoff on the 7.4 circle; rescaling keeps the angle and just trims
+-- the radius.  Skipped when the pulled square is water (C.STANDOFF_NO_WATER)
+-- or, on a blitz, unsafe (M.blitz_moved_spot_unsafe).  Returns true when it
+-- moved the standoff.
+function M.ppt_pull_standoff(state, world, goal, pill, pmx, pmy, scan_radius)
+  if not (goal._is_ppt and goal.standoff_fx and goal.standoff_fy) then return false end
+  local cdx = goal.standoff_fx - (pmx + 0.5)
+  local cdy = goal.standoff_fy - (pmy + 0.5)
+  local clen = math.sqrt(cdx * cdx + cdy * cdy)
+  if clen <= 0.01 then return false end
+  local scale = scan_radius / clen
+  local nfx = (pmx + 0.5) + cdx * scale
+  local nfy = (pmy + 0.5) + cdy * scale
+  -- C.STANDOFF_NO_WATER: a pull that lands on a boat / water square
+  -- keeps the sweep's own (land) spot.
+  if ST.skip(state, "ppt_pull", U.mclamp(math.floor(nfx)), U.mclamp(math.floor(nfy)), pill, goal.target_id) then
+    return false
+  end
+  if M.blitz_moved_spot_unsafe(state, world, goal, "BLITZ_PPT_PULL_UNSAFE", "ppt_pull",
+                               goal.standoff_fx, goal.standoff_fy, nfx, nfy) then
+    return false
+  end
+  goal.standoff_fx = nfx
+  goal.standoff_fy = nfy
+  goal.standoff_mx = U.mclamp(math.floor(goal.standoff_fx))
+  goal.standoff_my = U.mclamp(math.floor(goal.standoff_fy))
+  return true
+end
+
+-- C.BLITZ_UNSAFE_PENALTY (Andrew Dec 8 2026: 2x for 20 s): after a blitz on
+-- pill pid is given up as unsafe (commander: no safe spot; soldier: leaves
+-- for an unsafe spot), this bot's pool-6 cost for the pill is multiplied by
+-- BLITZ_UNSAFE_PENALTY_MULT for BLITZ_UNSAFE_PENALTY_TICKS (goals.lua, the
+-- "unsafe_rej" term).  Own memory: state._blitz_unsafe_pen[pid] = expiry tick.
+function M.blitz_unsafe_penalty_mark(state, pid, now)
+  if not C.BLITZ_UNSAFE_PENALTY or pid == nil then return end
+  state._blitz_unsafe_pen = state._blitz_unsafe_pen or {}
+  state._blitz_unsafe_pen[pid] = now + (C.BLITZ_UNSAFE_PENALTY_TICKS or 1000)
+end
+
+-- "A+B infl 5 pill=7/5.0 tank=-/- in_range=[7/5.0/clear=yes]" for the logs.
+function M.blitz_unsafe_txt(why, adj, apid, ad, eid, ed, ptxt)
+  return string.format("%s+B infl %d pill=%s/%s tank=%s/%s in_range=[%s]", tostring(why), adj or 0,
+    tostring(apid), ad and string.format("%.1f", ad) or "-",
+    tostring(eid), ed and string.format("%.2f", ed) or "-", ptxt or "")
+end
+
+-- A blitz soldier leaves the blitz because it has no safe spot
+-- (C.BLITZ_SOLDIER_SPOT_SAFETY / C.BLITZ_SPOT_RECHECK).  The existing drop-out
+-- signals: no accept (our cmdr broadcast goes, the commander's roster drops
+-- us next tick, as BLITZ_LEAVE) and no negotiation.  The pill is held off
+-- the pool (_pp_blacklist) and off the call list (_blitz_pill_reject) for
+-- PP_BLACKLIST_TICKS, so we do not rejoin at once.  The caller clears the
+-- goal when it is the blitz take (or the blitz-ended check does it).
+function M.blitz_soldier_leave_unsafe(state, pid, now, where, txt)
+  local hold = C.PP_BLACKLIST_TICKS or 500
+  local cmdr = state.squad_blitz_accepted or state.squad_negotiate_cmdr
+  if pid ~= nil then
+    state._pp_blacklist = state._pp_blacklist or {}
+    state._pp_blacklist[pid] = now + hold
+    state._blitz_pill_reject = state._blitz_pill_reject or {}
+    local old = state._blitz_pill_reject[pid]
+    if not old or old < now + hold then state._blitz_pill_reject[pid] = now + hold end
+  end
+  state.squad_blitz_accepted   = nil
+  state._blitz_commit_tick     = nil
+  state.squad_negotiate_cmdr   = nil
+  state.squad_negotiate_pill   = nil
+  state.squad_blitz_engage_mx, state.squad_blitz_engage_my = nil, nil
+  state.squad_blitz_engage_fx, state.squad_blitz_engage_fy = nil, nil
+  state.squad_blitz_engage_deg = nil
+  state.squad_blitz_aim_fx, state.squad_blitz_aim_fy = nil, nil
+  state.squad_blitz_bd         = nil
+  state.squad_blitz_in_position = nil
+  state._blitz_offer_fallback  = nil
+  state._blitz_offer_pill      = nil
+  if cmdr then state._blitz_comm_reject = { tick = now, cmdr = cmdr, reason = "unsafe" } end
+  M.blitz_unsafe_penalty_mark(state, pid, now)
+end
+
+-- C.BLITZ_SPOT_SCAN_REPOSITION (Andrew Dec 8 2026, g06 bot0 t=4055): a
+-- soldier that offered (and committed) the quick pick_standoff spot because
+-- its full scan was not ready keeps driving the scan. When the scan finishes
+-- with a spot over 0.5 tile from the quick one, re-commit to the scan spot;
+-- the new bes goes out and the commander's arbiter re-checks it as usual.
+-- state._blitz_offer_fallback = { pid, mx, my } marks the quick spot (set in
+-- blitz_negotiate). Not once the charge started (goal._blitz_committed), and
+-- only from approach or blitz_wait. Returns "wait", "keep", "moved" or nil.
+-- Review round 5 (finding 3): one blitz scan chunk per tick per pill. The
+-- soldier's re-check (M.blitz_spot_recheck) and this reposition can both
+-- want the scan in the same tick; the second caller gets the first one's
+-- result and runs no chunk.
+local function blitz_scan_chunk_once(state, world, info, tmx, tmy, pid, pill, now)
+  if state._bsc_tick == now and state._bsc_pid == pid then return state._bsc_res end
+  local res = M.advance_pill_eval_chunk(state, world, info, tmx, tmy, pid, pill)
+  state._bsc_tick, state._bsc_pid, state._bsc_res = now, pid, res
+  return res
+end
+M._blitz_scan_chunk_once = blitz_scan_chunk_once  -- for tests
+
+function M.blitz_spot_reposition(state, world, info, now)
+  local fb = state._blitz_offer_fallback
+  if not fb then return nil end
+  if not C.BLITZ_SPOT_SCAN_REPOSITION then state._blitz_offer_fallback = nil; return nil end
+  local goal = state.goal
+  -- Accepted but the goal has not switched to the take yet: wait.
+  if not (goal and goal.kind == "attack_pill" and goal._blitz_started
+          and goal.target_id == fb.pid) then return "wait" end
+  local function drop(why)
+    state._blitz_offer_fallback = nil
+    return "keep"
+  end
+  if goal._blitz_committed then return drop("charge started") end
+  -- Another path (brj replan) already moved us off the quick spot.
+  if goal.standoff_mx ~= fb.mx or goal.standoff_my ~= fb.my then return drop("spot already changed") end
+  local sub = goal.substate
+  if sub ~= "approach" and sub ~= "blitz_wait" then return "wait" end
+  local pill = world and world.pills and world.pills[fb.pid]
+  if not pill then return drop("pill gone") end
+  local tmx, tmy = bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8)
+  local status = blitz_scan_chunk_once(state, world, info, tmx, tmy, fb.pid, pill, now)
+  if status == "blacklisted" then return drop("scan blacklisted") end
+  local cached = state._pill_eval_cache and state._pill_eval_cache[fb.pid]
+  if not (cached and cached.spots) then return "wait" end
+  local wallset
+  local bwl = state.squad_blitz_accepted and ally_state.get_key(state.squad_blitz_accepted, "bwl")
+  if bwl and bwl ~= "" then
+    wallset = {}
+    for s in string.gmatch(bwl, "%d+") do wallset[tonumber(s)] = true end
+  end
+  local smx, smy, aim_fx, aim_fy, spot_fx, spot_fy, spot_deg =
+    blitz_pick_from_scan(cached.spots, state, tmx, tmy, wallset, pill.mx, pill.my, world, info,
+                         C.BLITZ_SOLDIER_SPOT_SAFETY and fb.pid or nil)
+  if not smx and smy == "unsafe" then
+    -- C.BLITZ_SOLDIER_SPOT_SAFETY: the full scan has no safe spot: leave.
+    -- The blitz-ended check clears the take on the next update.
+    state._blitz_offer_fallback = nil
+    M.blitz_soldier_leave_unsafe(state, fb.pid, now, "reposition", "no safe scan spot")
+    return "left"
+  end
+  if not smx then return drop("scan found no spot") end
+  local ofx = state.squad_blitz_engage_fx or (fb.mx + 0.5)
+  local ofy = state.squad_blitz_engage_fy or (fb.my + 0.5)
+  local nfx, nfy = spot_fx or (smx + 0.5), spot_fy or (smy + 0.5)
+  local d = math.sqrt((nfx - ofx) ^ 2 + (nfy - ofy) ^ 2)
+  if d <= 0.5 then return drop(string.format("scan spot (%.2f,%.2f) only %.2f away", nfx, nfy, d)) end
+  state._blitz_offer_fallback = nil
+  state.squad_blitz_engage_mx, state.squad_blitz_engage_my = smx, smy
+  if C.BLITZ_SPOT_EXACT_ORIGIN then
+    state.squad_blitz_engage_fx, state.squad_blitz_engage_fy = spot_fx, spot_fy
+    state.squad_blitz_engage_deg = spot_deg
+  else
+    state.squad_blitz_engage_fx, state.squad_blitz_engage_fy = nil, nil
+    state.squad_blitz_engage_deg = nil
+  end
+  state.squad_blitz_aim_fx, state.squad_blitz_aim_fy = aim_fx, aim_fy
+  -- We leave the old spot: the wait/ready handshake starts again at the new one.
+  goal._blitz_ready_since       = nil
+  goal._blitz_wait_since        = nil
+  goal._blitz_wait_entry        = nil
+  goal._blitz_follow_logged     = nil
+  state.squad_blitz_in_position = nil
+  state.squad_blitz_aimed       = nil
+  if C.BLITZ_BLOCKER_PILL then
+    require("blitz_blocker").on_replan(goal, now)
+  end
+  blitz_commit_negotiated(goal, state, world, info, pill.mx, pill.my)
+  return "moved"
+end
+
+-- C.BLITZ_SPOT_RECHECK (Andrew Dec 8 2026; g06 s1 bot1 t=4460 commander,
+-- g06 s2 bot1 t=24250 soldier): while a blitz commander or committed soldier
+-- drives to its standoff (approach) or waits there (blitz_wait), before GO,
+-- test the spot with M.blitz_spot_unsafe (B read now) at most once per
+-- BLITZ_SPOT_RECHECK_TICKS.  Unsafe:
+--   commander: plan_position again with goal._bsr_safe_only (the pick keeps
+--     only the safe candidates, same ranking; none safe = give the blitz up);
+--   soldier: pick a safe spot from the scan and re-commit to it (the
+--     commander's arbiter checks the new bes as usual), else leave
+--     (M.blitz_soldier_leave_unsafe) and clear the take.
+-- Returns "none" (not checked), "keep", "repick", "leave", "wait" (soldier:
+-- unsafe, its scan is still running; tested again next tick).
+local BSR_SUBS = { approach = true, blitz_wait = true }
+function M.blitz_spot_recheck(state, world, info, goal, now)
+  if not C.BLITZ_SPOT_RECHECK then return "none" end
+  if not (goal and goal.kind == "attack_pill" and goal._blitz) then return "none" end
+  -- Review round 5 (finding 4): out of the test (charge started, or the
+  -- substate left approach / blitz_wait) ends a soldier's wait for its scan,
+  -- so a later unsafe test starts a new full wait.
+  if goal._blitz_solo or goal._blitz_committed or not BSR_SUBS[goal.substate] then
+    goal._bsr_scan_since = nil
+    return "none"
+  end
+  local cmdr = goal._blitz_cmdr and true or false
+  if not cmdr and not (goal._blitz_started and state.squad_blitz_accepted) then return "none" end
+  if not (goal.standoff_mx and goal.standoff_my) then return "none" end
+  if now - (state._bsr_tick or -1e9) < (C.BLITZ_SPOT_RECHECK_TICKS or 25) then return "none" end
+  state._bsr_tick = now
+  local pid = goal.target_id
+  local fx = goal.standoff_fx or (goal.standoff_mx + 0.5)
+  local fy = goal.standoff_fy or (goal.standoff_my + 0.5)
+  local bad, why, apid, ad, eid, ed, adj, ptxt =
+    M.blitz_spot_unsafe_at(state, world, pid, goal.standoff_mx, goal.standoff_my, fx, fy)
+  local role = cmdr and "c" or "s"
+  if not bad then
+    goal._bsr_scan_since = nil
+    return "keep"
+  end
+  local head = string.format("BLITZ_SPOT_RECHECK t=%d role=%s pill=#%s sub=%s spot=(%.2f,%.2f) unsafe %s",
+    now, role, tostring(pid), tostring(goal.substate), fx, fy,
+    M.blitz_unsafe_txt(why, adj, apid, ad, eid, ed, ptxt))
+  if cmdr then
+    -- Review round 4 (finding 9): the same rule as the human-decoy re-pick
+    -- (repick_allowed): a PPT take re-picks in approach only, so a
+    -- commander waiting for GO by its built shield walls (blitz_wait) does
+    -- not leave them; a ping-suicide take never re-picks. It keeps its spot.
+    if not repick_allowed(goal) then
+      return "keep"
+    end
+    reset_to_plan_position(state, goal)
+    goal._bsr_safe_only = true
+    return "repick"
+  end
+  -- Soldier: a safe spot from the scan, or leave.
+  -- Review round 4 (finding 16): only a scan inside its TTL is used. With
+  -- none (a quick-spot soldier, or an old one), the soldier keeps its spot
+  -- and the scan runs (one chunk per tick); the re-check runs again next
+  -- tick, up to BLITZ_SPOT_PENDING_MAX_TICKS (the same longest wait for a
+  -- scan as the offer); then, or with the scan blacklisted, it leaves.
+  local pill = world and world.pills and pid and world.pills[pid]
+  local smx, smy, aim_fx, aim_fy, spot_fx, spot_fy, spot_deg
+  if pill and info and info.tankx then
+    local tmx, tmy = bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8)
+    local function fresh()
+      local c = state._pill_eval_cache and state._pill_eval_cache[pid]
+      if c and c.spots and (c.tick == nil or now - c.tick <= _PILL_EVAL_CACHE_TTL) then return c end
+      return nil
+    end
+    local cached = fresh()
+    if not cached then
+      local res = blitz_scan_chunk_once(state, world, info, tmx, tmy, pid, pill, now)
+      cached = fresh()
+      if not cached and res ~= "blacklisted" then
+        goal._bsr_scan_since = goal._bsr_scan_since or now
+        if now - goal._bsr_scan_since < (C.BLITZ_SPOT_PENDING_MAX_TICKS or 30) then
+          state._bsr_tick = nil   -- test again next tick, while the scan runs
+          if _G._PRINT2_ENABLED then
+          end
+          return "wait"
+        end
+      end
+    end
+    goal._bsr_scan_since = nil
+    if cached and cached.spots then
+      local wallset
+      local bwl = ally_state.get_key(state.squad_blitz_accepted, "bwl")
+      if bwl and bwl ~= "" then
+        wallset = {}
+        for w in string.gmatch(bwl, "%d+") do wallset[tonumber(w)] = true end
+      end
+      smx, smy, aim_fx, aim_fy, spot_fx, spot_fy, spot_deg =
+        blitz_pick_from_scan(cached.spots, state, tmx, tmy, wallset, pill.mx, pill.my, world, info, pid)
+    end
+  end
+  if not smx then
+    M.blitz_soldier_leave_unsafe(state, pid, now, "recheck", "no safe spot")
+    clear_attack_goal(state, "blitz: soldier spot unsafe, no safe spot (leave)")
+    return "leave"
+  end
+  state._blitz_offer_fallback = nil
+  state.squad_blitz_engage_mx, state.squad_blitz_engage_my = smx, smy
+  if C.BLITZ_SPOT_EXACT_ORIGIN then
+    state.squad_blitz_engage_fx, state.squad_blitz_engage_fy = spot_fx, spot_fy
+    state.squad_blitz_engage_deg = spot_deg
+  else
+    state.squad_blitz_engage_fx, state.squad_blitz_engage_fy = nil, nil
+    state.squad_blitz_engage_deg = nil
+  end
+  state.squad_blitz_aim_fx, state.squad_blitz_aim_fy = aim_fx, aim_fy
+  -- We leave the old spot: the wait/ready handshake starts again at the new one.
+  goal._blitz_ready_since       = nil
+  goal._blitz_wait_since        = nil
+  goal._blitz_wait_entry        = nil
+  goal._blitz_follow_logged     = nil
+  state.squad_blitz_in_position = nil
+  state.squad_blitz_aimed       = nil
+  if C.BLITZ_BLOCKER_PILL then
+    require("blitz_blocker").on_replan(goal, now)
+  end
+  -- squad_blitz_engage_mx = smx was set above, so this commit always takes
+  -- (it fails only with no engage spot). Review round 5 (finding 4).
+  blitz_commit_negotiated(goal, state, world, info, pill.mx, pill.my)
+  return "repick"
+end
+
+-- C.BLITZ_COMMANDER_JOIN_BLOCKER (Andrew Dec 8 2026): a blitz commander
+-- plans its standoff as a solo take, before any soldier commits, so its
+-- plan had no blocker search (PT2_STANDOFF_FIRST_BLOCKER runs only on a
+-- take of 2+ tanks). Andrew: the commander does not plan its standoff
+-- again when the first soldier joins, "but it can nudge the same amount as
+-- soldiers do to get a better blocker if it wants".
+-- So, once per blitz, when the take becomes 2+ tanks (goal._pt2_blitz2)
+-- while the commander drives to its standoff (approach) or waits there
+-- (blitz_wait), before GO: only the blocker search (pt2_attack
+-- .cmdr_join_search), at the standoff now and up to 2 degrees each side on
+-- the same ring, with the carried pills. Found: that point and its plan
+-- with the pill drop are the take's (a moved point first passes the
+-- moved-spot test, M.blitz_moved_spot_unsafe; unsafe = keep). None: the
+-- standoff and plan stay as they are (no new take, no fallback replan).
+-- Returns "none" (not run), "keep" or "adopt".
+local CJ_SUBS = { approach = true, blitz_wait = true }
+function M.blitz_cmdr_join_blocker(state, world, info, goal, now)
+  if not (C.BLITZ_COMMANDER_JOIN_BLOCKER and C.PT2_STANDOFF_FIRST_BLOCKER
+          and C.PILLTAKE_V2_EVALUATOR) then return "none" end
+  if not (goal and goal.kind == "attack_pill" and goal._blitz and goal._blitz_cmdr) then return "none" end
+  if goal._blitz_solo or goal._blitz_committed or not CJ_SUBS[goal.substate] then return "none" end
+  if not goal._pt2_blitz2 then return "none" end
+  if goal._cj_sfb_done ~= nil and goal._cj_sfb_done == goal.target_id then return "none" end
+  if not (goal._is_ppt and goal._pt2 and goal._shield_scan and goal._shield_scan.pt2)
+     or goal._shield_scan_pending then return "none" end
+  local pill = world and world.pills and goal.target_id and world.pills[goal.target_id]
+  if not pill then return "none" end
+  -- once per blitz, also when the search below is cut by the tick budget
+  goal._cj_sfb_done = goal.target_id
+  local pn = info and info.player_number
+  local function line(what)
+    if _G._PRINT2_ENABLED then
+    end
+  end
+  local _pa = require("pt2_attack")
+  local ok, job, why = pcall(_pa.cmdr_join_search, state, goal, info, world, pill, now)
+  if not ok then
+    local msg = tostring(job)
+    if msg:find("tick_budget_exceeded", 1, true) then error(job, 0) end
+    print("[pt2] commander join blocker search error, plan kept: " .. msg)
+    line("res=error -> keep")
+    return "keep"
+  end
+  if not job then
+    line("res=" .. tostring(why) .. " -> keep")
+    return "keep"
+  end
+  local fin = job.fin
+  local pmx, pmy = pill.mx, pill.my
+  local ofx = goal.standoff_fx or (goal.standoff_mx + 0.5)
+  local ofy = goal.standoff_fy or (goal.standoff_my + 0.5)
+  local moved = math.abs(fin.cx - ofx) > 0.01 or math.abs(fin.cy - ofy) > 0.01
+  -- the moved point gets the same test as the PPT pull and the shield winner
+  if moved and M.blitz_moved_spot_unsafe(state, world, goal, "BLITZ_MOVED_SPOT_UNSAFE",
+       "commander_join", ofx, ofy, fin.cx, fin.cy) then
+    line(string.format("res=ok new=(%.2f,%.2f) unsafe -> keep", fin.cx, fin.cy))
+    return "keep"
+  end
+  -- the trees for the new plan's walls and pill drop: short = keep the plan
+  -- (at the standoff a short take builds nothing at all)
+  local pots = {}
+  for i, q in ipairs(fin.plan or {}) do pots[i] = { pt2_kind = q.kind } end
+  local trees_needed = _pa.plan_trees(pots)
+  if (info.trees or 0) < trees_needed then
+    line(string.format("res=ok trees=%d/%d -> keep", info.trees or 0, trees_needed))
+    return "keep"
+  end
+  -- C.BLOCKER_MIN_LANE_BRAD, as for the shield winner: a narrow lane = keep
+  local off = shield.fire_aim(fin.aim_idx or 1)
+  local awx = bit.lshift(pmx, 8) + math.floor(off[1] * 256)
+  local awy = bit.lshift(pmy, 8) + math.floor(off[2] * 256)
+  local mlb = C.BLOCKER_MIN_LANE_BRAD or 0
+  if mlb > 0 then
+    local lok = M.aim_lane_wide(math.floor(fin.cx * 256 + 0.5), math.floor(fin.cy * 256 + 0.5),
+                                pmx, pmy, world, awx, awy, mlb)
+    if not lok then
+      line(string.format("res=ok new=(%.2f,%.2f) lane narrow -> keep", fin.cx, fin.cy))
+      return "keep"
+    end
+  end
+  local sscan = _pa.cmdr_join_commit(job)
+  if not (sscan and sscan.best) then
+    line("res=ok commit=none -> keep")
+    return "keep"
+  end
+  local w = sscan.best
+  sscan.created_tick = now
+  if sscan.num_pill_blockers == nil then sscan.num_pill_blockers = job.a.npb end
+  goal._shield_scan = sscan
+  line(string.format("res=ok new=(%.2f,%.2f) deg=%.1f moved=%s plan=%d -> adopt",
+    w.cx, w.cy, w.deg or -1, tostring(moved), #(fin.plan or {})))
+  goal.standoff_mx, goal.standoff_my = w.mx, w.my
+  goal.standoff_fx, goal.standoff_fy = w.cx, w.cy
+  goal._chosen_deg = w.deg
+  goal._scan_tick = now
+  goal.aim_mx, goal.aim_my = pmx + off[1], pmy + off[2]
+  goal.aim_wx, goal.aim_wy = awx, awy
+  goal.aim_idx = fin.aim_idx or 1
+  if moved then
+    -- the approach point on the new bearing, or v2's hold point (as the
+    -- shield winner's adopt in plan_position)
+    local dxn, dyn = w.cx - (pmx + 0.5), w.cy - (pmy + 0.5)
+    local dn = math.sqrt(dxn * dxn + dyn * dyn)
+    if dn > 0.01 then
+      goal.approach_fx = w.cx + dxn / dn * C.ATTACK_APPROACH_OFFSET
+      goal.approach_fy = w.cy + dyn / dn * C.ATTACK_APPROACH_OFFSET
+    end
+    if sscan.hold and sscan.hold.safe then
+      goal.approach_fx, goal.approach_fy = sscan.hold.fx, sscan.hold.fy
+    end
+    goal.approach_mx = U.mclamp(math.floor(goal.approach_fx))
+    goal.approach_my = U.mclamp(math.floor(goal.approach_fy))
+    if C.BLITZ_BLOCKER_PILL then
+      require("blitz_blocker").on_replan(goal, now)
+    end
+  end
+  -- parked at the old plan: back to approach, so the arrival builds the new
+  -- plan (its pill drop); the wait/ready handshake starts again
+  if goal.substate == "blitz_wait" then
+    goal.substate = "approach"
+    goal._blitz_ready_since       = nil
+    goal._blitz_wait_since        = nil
+    goal._blitz_wait_entry        = nil
+    goal._blitz_follow_logged     = nil
+    state.squad_blitz_in_position = nil
+    state.squad_blitz_aimed       = nil
+  end
+  return "adopt"
+end
 
 function M.blitz_negotiate(state, world, info, now)
   local cmdr = state.squad_negotiate_cmdr
@@ -4532,7 +6861,11 @@ function M.blitz_negotiate(state, world, info, now)
           end
         end
       end
+      -- Committed on a quick spot: move to the full scan's spot once it is ready.
+      if state._blitz_offer_fallback then M.blitz_spot_reposition(state, world, info, now) end
     end
+    if not state.squad_blitz_accepted then state._blitz_offer_fallback = nil end
+    state._blitz_spot_pending = nil
     state._blitz_negotiate_scan = nil  -- not negotiating → drop the scan viz
     state._blitz_offer_pill = nil
     return
@@ -4561,7 +6894,7 @@ function M.blitz_negotiate(state, world, info, now)
   -- cache) and pick from its scored spots; stash them for the one-frame viz
   -- (blitz_negotiate_scan). Fall back to pick_standoff until the scan completes.
   local tmx, tmy = bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8)
-  M.advance_pill_eval_chunk(state, world, info, tmx, tmy, pid, pill)
+  local scan_status = M.advance_pill_eval_chunk(state, world, info, tmx, tmy, pid, pill)
   local cached = state._pill_eval_cache and state._pill_eval_cache[pid]
   -- Commander's shield walls (broadcast bwl only while it's in build_walls): route
   -- our engage spot + aim point AROUND them so our shell never strikes a friendly wall.
@@ -4575,8 +6908,9 @@ function M.blitz_negotiate(state, world, info, now)
   local smx, smy, aim_fx, aim_fy, spot_fx, spot_fy, spot_deg, nospot_why
   local scan_ready = cached and cached.spots
   if scan_ready then
-    smx, smy, aim_fx, aim_fy, spot_fx, spot_fy, spot_deg = blitz_pick_from_scan(cached.spots, state, tmx, tmy, wallset, pill.mx, pill.my, world, info)
-    if not smx then nospot_why = smy end   -- "margin" when the LOS margin rejected every spot
+    smx, smy, aim_fx, aim_fy, spot_fx, spot_fy, spot_deg = blitz_pick_from_scan(cached.spots, state, tmx, tmy, wallset, pill.mx, pill.my, world, info,
+                                                                                C.BLITZ_SOLDIER_SPOT_SAFETY and pid or nil)
+    if not smx then nospot_why = smy end   -- "margin" when the LOS margin rejected every spot; "unsafe" (BLITZ_SOLDIER_SPOT_SAFETY)
   end
   -- Fall back to pick_standoff only when the scan isn't ready yet OR there are no
   -- shield walls to dodge. If the commander IS walling and a READY scan found no
@@ -4584,9 +6918,55 @@ function M.blitz_negotiate(state, world, info, now)
   -- the no-spot path so we never commit a spot whose only shot crosses a friendly wall.
   -- Same for the LOS margin (C.BLITZ_SPOT_LOS_MARGIN): pick_standoff knows
   -- nothing about it, so a ready scan whose spots all failed the margin bails.
-  if not smx and not (scan_ready and (walls_active or nospot_why == "margin")) then
+  -- C.BLITZ_SPOT_WAIT_FOR_SCAN (Andrew Dec 8 2026, g06 bot0 t=4055): while
+  -- the full scan is not ready, offer NO spot (no bes, no bd). We still
+  -- broadcast cmdr + sqst "nego", so the commander holds us as pending (not
+  -- accepted, not rejected) until the spot arrives. After
+  -- BLITZ_SPOT_PENDING_MAX_TICKS, or when the scan is blacklisted (it will
+  -- never finish), offer the quick spot as before; BLITZ_SPOT_SCAN_REPOSITION
+  -- then moves us to the scan spot once the scan finishes.
+  if scan_ready then
+    state._blitz_spot_pending = nil
+  elseif C.BLITZ_SPOT_WAIT_FOR_SCAN and scan_status ~= "blacklisted" then
+    local pend = state._blitz_spot_pending
+    if not (pend and pend.pid == pid and pend.cmdr == cmdr) then
+      pend = { pid = pid, cmdr = cmdr, since = now }
+      state._blitz_spot_pending = pend
+      local sw = state._pill_eval_progress and state._pill_eval_progress[pid]
+    end
+    if (now - pend.since) < (C.BLITZ_SPOT_PENDING_MAX_TICKS or 30) then
+      state.squad_blitz_engage_mx, state.squad_blitz_engage_my = nil, nil
+      state.squad_blitz_engage_fx, state.squad_blitz_engage_fy = nil, nil
+      state.squad_blitz_engage_deg = nil
+      state.squad_blitz_aim_fx, state.squad_blitz_aim_fy = nil, nil
+      state.squad_blitz_bd = nil
+      state._blitz_offer_pill = nil
+      return
+    end
+    if not pend.timed_out then
+      pend.timed_out = true
+    end
+  end
+  local used_quick = false
+  if not smx and not (scan_ready and (walls_active or nospot_why == "margin" or nospot_why == "unsafe")) then
     smx, smy = M.pick_standoff(world, info, pill, state)
     spot_fx, spot_fy, spot_deg = nil, nil, nil   -- tile centre, no scan angle
+    used_quick = (smx ~= nil) and not scan_ready   -- the scan may still give a better spot
+    -- C.BLITZ_SOLDIER_SPOT_SAFETY: the quick spot is the only candidate.
+    if smx and C.BLITZ_SOLDIER_SPOT_SAFETY then
+      local bad, why, apid, ad, eid, ed, adj, ptxt = M.blitz_spot_unsafe_at(state, world, pid, smx, smy)
+      if bad then
+        nospot_why = "unsafe"
+        if _G._PRINT2_ENABLED then
+        end
+        smx, smy, used_quick = nil, nil, false
+      end
+    end
+  end
+  if not smx and nospot_why == "unsafe" then
+    -- C.BLITZ_SOLDIER_SPOT_SAFETY: no safe spot for this blitz: leave it.
+    M.blitz_soldier_leave_unsafe(state, pid, now, "pick", scan_ready and "no safe scan spot" or "quick spot unsafe")
+    return
   end
   if not smx then
     -- No appropriate standoff spot for this blitz pill: reject it for ~30s so the
@@ -4617,6 +6997,8 @@ function M.blitz_negotiate(state, world, info, now)
   state.squad_blitz_aim_fx, state.squad_blitz_aim_fy = aim_fx, aim_fy   -- wall-clear aim (nil = aim pill center)
   state._blitz_offer_pill = pid   -- mark the offer as made for this pill (hold it)
   state._blitz_offer_bwl = bwl or ""   -- commander's wall set we validated against (busts hold on change)
+  -- Quick spot offered: blitz_spot_reposition moves us to the scan spot later.
+  state._blitz_offer_fallback = used_quick and { pid = pid, mx = smx, my = smy } or nil
   state.squad_blitz_bd = math.floor((cpf.estimate_cost(tmx, tmy, smx, smy, 0) or 0) + 0.5)
   if state._blitz_call_rejected
      and (now - (state._blitz_repick_tick or -100000)) >= (C.SQUAD_BLITZ_REPICK_GAP or 30) then
@@ -4811,6 +7193,10 @@ local function update_attack_substate_body(goal, state, world, info)
   -- True multi-tank blitz? (commander + >= 1 committed soldier, or we're a
   -- soldier joining one.) Lets the take skip solo-only caution below.
   local blitz_2plus = goal._blitz and blitz_tank_count(goal, state, info) >= 2 or false
+  -- PT2_STANDOFF_FIRST_BLOCKER / PT2_TIE_TANK_ANGLE (Andrew 2026-12-08: "I
+  -- had actually meant ONLY for blitz"): pt2_attack.build_inp reads this
+  -- mark; with it unset the take's v2 run is the same as with both knobs off.
+  goal._pt2_blitz2 = blitz_2plus or nil
 
   -- Blitz "in position / aimed" status is a CURRENT-TICK fact, true only while
   -- actually sitting in blitz_wait (in position, facing the pill). Default-clear
@@ -4832,7 +7218,7 @@ local function update_attack_substate_body(goal, state, world, info)
 
   state._attack_substate_name = goal.substate
   -- Tally on-target shots and bump bullets_needed for any misses.
-  update_shot_accounting(goal, world)
+  update_shot_accounting(goal, world, state.tick)
 
   -- HUD: kill attempt indicator (top-left)
 
@@ -4926,7 +7312,10 @@ local function update_attack_substate_body(goal, state, world, info)
       local placed = false
       for _, wp in ipairs(goal._wall_build_list or {}) do
         local tt = U.ttype(wp.mx, wp.my)
-        if tt == C.T_BUILDING or tt == C.T_HALFBUILD or tt == C.T_PILLBOX then
+        -- A friendly pill worth a wall or more is a blocker too (the terrain
+        -- map does not show pills).
+        if tt == C.T_BUILDING or tt == C.T_HALFBUILD or tt == C.T_PILLBOX
+           or require("pill_cover").square_walls(world, wp.mx, wp.my) > 0 then
           placed = true; break
         end
       end
@@ -5006,6 +7395,28 @@ local function update_attack_substate_body(goal, state, world, info)
   -- transient bookkeeping gap (the commander's /info state target went stale while
   -- it only sent bac/pblk), NOT the commander leaving — don't drop our negotiated
   -- standoff over it (saw bot0 lose its approach spot exactly this way).
+  -- C.BLITZ_NO_DOUBLE_TAKE (2026-11-22): a take under a double-take plan
+  -- (pt2_dbl.no_blitz: the take's own v2 plan kills 2+ pills, or our
+  -- double-take cache qualifies on the pill) is never a blitz. Other tanks
+  -- at the pill pull its fire off the set directions the plan needs. Before
+  -- GO we drop the blitz and finish solo with the plan's walls and pills
+  -- (_blitz_solo: the existing solo-take latch). squad.update then opens no
+  -- call and says "dbl", so committed soldiers leave. A committed soldier
+  -- (squad_blitz_accepted) runs the commander's plan, not its own: no check.
+  if C.BLITZ_NO_DOUBLE_TAKE and not state.squad_blitz_accepted
+     and not goal._blitz_committed and not goal._blitz_solo
+     and require("pt2_dbl").no_blitz(state, goal, world, info, now) then
+    local _was = goal._blitz
+    goal._blitz      = false
+    goal._blitz_solo = true
+    if goal.substate == "blitz_wait" then
+      -- the degrade-to-solo path below does the same: re-approach so the
+      -- in-position decision builds the shield for a solo take
+      goal.substate = "approach"
+      goal._blitz_ready_since = nil
+      state.squad_blitz_in_position = nil
+    end
+  end
   local _cmdr_gone  = not state.squad_blitz_accepted
   local _retargeted = state.squad_blitz_target and goal.target_id ~= state.squad_blitz_target
   if goal._blitz and not goal._blitz_committed and _blitz_precommit
@@ -5018,11 +7429,34 @@ local function update_attack_substate_body(goal, state, world, info)
     clear_attack_goal(state, "blitz ended: commander gone / squad retargeted")
     return
   end
+  -- C.BLITZ_CANCEL_CLEARS_ACCEPT (bug found in blitz_safety_S2 Dec 8 2026):
+  -- a committed soldier still planning or driving to its spot runs the same
+  -- "commander on this take" test as blitz_wait, so a commander that went
+  -- to another goal or pill drops us now, not at blitz_wait. An open bco
+  -- call on our pill (blitz_calls, cleared by bcc) also counts as "on the
+  -- take": the commander's /info state goal can be stale. So does a fresh
+  -- bac that names us (M.blitz_cmdr_accepts_us, as squad.update reads it).
+  if C.BLITZ_CANCEL_CLEARS_ACCEPT and goal._blitz and not goal._blitz_committed
+     and not goal._blitz_cmdr and state.squad_blitz_accepted
+     and (goal.substate == "plan_position" or goal.substate == "approach")
+     and not M.blitz_cmdr_on_take(state, goal.target_id)
+     and not M.blitz_cmdr_accepts_us(state, goal.target_id,
+                                     info and info.player_number, now) then
+    local _call = state.blitz_calls and state.squad_cmdr
+                  and state.blitz_calls[state.squad_cmdr]
+    if not (_call and _call.pill == goal.target_id) then
+      state.squad_blitz_engage_mx, state.squad_blitz_engage_my = nil, nil
+      state.squad_blitz_engage_fx, state.squad_blitz_engage_fy = nil, nil
+      state.squad_blitz_engage_deg = nil
+      state.squad_blitz_in_position = nil
+      clear_attack_goal(state, "blitz ended: commander not on this take")
+      return
+    end
+  end
   -- _blitz_solo latches when a blitz falls back to a solo protected take (nobody
   -- joined by the time we were in position) so the blitz transition can't grab
   -- us again — we finish the take solo with the normal blocker/wall-shield plan.
-  if state.squad_blitz_target and goal.target_id == state.squad_blitz_target
-     and not goal._blitz_solo then
+  if M.blitz_adopt_ready(state, goal.target_id, goal._blitz_solo) then
     goal._blitz = true
     -- Latch commander-ness for this take. Reaching here with NO squad_cmdr can
     -- only mean we're the COMMANDER: a soldier's squad_blitz_target is always
@@ -5078,9 +7512,18 @@ local function update_attack_substate_body(goal, state, world, info)
       -- approach (picking a spot that clashes with the commander, since both use
       -- the same scorer) BEFORE the squad layer marks it committed. Re-committing
       -- here overrides that self-scan with the negotiated spot once committed.
-      local in_precommit = goal.substate == "plan_position" or goal.substate == "approach"
+      local in_precommit = M.blitz_soldier_precommit_sub(goal.substate)
       if in_precommit and not goal._blitz_started then
         goal._blitz_started = true
+        -- C.BLITZ_SOLDIER_SKIP_SOLO_BUILD: leaving our own solo build
+        -- substate for the blitz; drop its per-substate timers and list.
+        if goal.substate ~= "plan_position" and goal.substate ~= "approach" then
+          goal._trees_for_walls      = nil
+          goal._gather_start         = nil
+          goal._gather_last_progress = nil
+          goal._gather_last_trees    = nil
+          goal._wall_build_list      = nil
+        end
         if not blitz_commit_negotiated(goal, state, world, info, pmx, pmy) then
           -- No negotiated/derivable spot yet — retry the commit next tick.
           goal._blitz_started = nil
@@ -5103,6 +7546,16 @@ local function update_attack_substate_body(goal, state, world, info)
       goal._blitz_started = true
     end
   end
+
+  -- C.BLITZ_SPOT_RECHECK (Andrew Dec 8 2026): test the blitz standoff on the
+  -- way, before GO (M.blitz_spot_recheck).  "leave" cleared the take.
+  if C.BLITZ_SPOT_RECHECK and M.blitz_spot_recheck(state, world, info, goal, now) == "leave" then
+    return
+  end
+  -- C.BLITZ_COMMANDER_JOIN_BLOCKER (Andrew Dec 8 2026): the first soldier
+  -- joined: the commander's blocker search at its standoff, once
+  -- (M.blitz_cmdr_join_blocker).
+  if C.BLITZ_COMMANDER_JOIN_BLOCKER then M.blitz_cmdr_join_blocker(state, world, info, goal, now) end
 
   -- BLITZ-ONLY GATE ("blitzonly" flag / C.BLITZ_ONLY_PILL_ATTACKS, see
   -- squad.blitz_only). A take may sit in the pre-GO substates (the ones a
@@ -5238,18 +7691,46 @@ local function update_attack_substate_body(goal, state, world, info)
   -- had the stranded flag set.
   local _pp_hold_stranded = C.ATTACK_PP_HOLD_SKIP_STRANDED
                             and state.lgm_stranded or false
+  -- C.BLITZ_BLOCKER_PILL (waste fix 2026-12-08, arena A take 1): a blitz
+  -- member whose man is out on its blocker job does not wait for him; the
+  -- tank goes and he walks back to it (blitz_blocker.man_on_job). The hold
+  -- held the tank ~490 ticks after a BRJ replan.
+  local _pp_hold_bbk = C.BLITZ_BLOCKER_PILL and goal._blitz
+                       and goal.substate == "plan_position"
+                       and require("blitz_blocker").man_on_job(goal, info, state.tick or 0)
+  if _pp_hold_bbk and BRAIN_DEBUG_MODE and not goal._pp_hold_bbk_logged then
+    goal._pp_hold_bbk_logged = true
+  end
   if goal.substate == "plan_position"
      and not goal.scan_spots
      and not _hardline_candidate
      and not _pp_hold_stranded
+     and not _pp_hold_bbk
      -- A person's attack order past HUMAN_ATTACK_BLITZ_WAIT_MAX_S does not
      -- wait for the man: the tank goes and he walks back to it.
      and not goal._hcap_over
      and info.man_status ~= C.LGM_INTANK
      and info.man_status ~= C.LGM_DEAD then
+    -- C.ATTACK_PP_HOLD_SAFE_SPOT: wait on the wait_for_lgm spot, not in
+    -- place (steering.lua drives there). nil = brake where we are.
+    if C.ATTACK_PP_HOLD_SAFE_SPOT then
+      local tmx = bit.rshift(info.tankx, 8)
+      local tmy = bit.rshift(info.tanky, 8)
+      local wmx, wmy, why = require("goals").pick_wait_spot(state, info, tmx, tmy)
+      local sp = goal._pp_hold_spot
+      if why == "moved" or why == "sticky" then
+        if not sp or sp.mx ~= wmx or sp.my ~= wmy then
+          goal._pp_hold_spot = { mx = wmx, my = wmy }
+        end
+      elseif sp and not (sp.mx == tmx and sp.my == tmy) then
+        -- Here is safe (or no safe tile): stop where we are.
+        goal._pp_hold_spot = nil
+      end
+    end
     return  -- hold, don't advance plan_position until LGM is back
   end
   goal._pp_hold_since = nil
+  goal._pp_hold_spot = nil
   goal._pp_hold_print = nil
 
   -- Only log on substate transitions (avoid spamming every tick)
@@ -5275,6 +7756,11 @@ local function update_attack_substate_body(goal, state, world, info)
 
   -- Look up pill
   local pill = M.find_pill_at(world, pmx, pmy)
+  -- HAUL_SPLIT_AIM_HOLD_EARLIER: the take left aim with an aim-hold mark on
+  -- it; drop the mark (and print AIM_HOLD why=none).
+  if goal._aim_hold and goal.substate ~= "aim" then
+    require("goals").aim_hold_mark(goal, nil, now, pill, info)
+  end
 
   -- PPT eligibility is decided ONCE at goal start (plan_position's
   -- scan-once block sets _is_ppt from the initial pill HP). We used
@@ -5373,7 +7859,7 @@ local function update_attack_substate_body(goal, state, world, info)
          -- Blitz-only: a 1-HP rush is a solo attack unless the blitz already
          -- went GO, so it is not taken (BLITZ_ONLY_ABORT would drop it).
          and not (squad.blitz_only(state) and not goal._blitz_committed)
-         and U.mdist(bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8), pmx, pmy) <= (C.HARDLINE_ENGAGE_RANGE or 10) then
+         and U.rdist(bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8), pmx, pmy) <= (C.HARDLINE_ENGAGE_RANGE or 10) then
         goal._kill_rush = true
         goal.substate   = "kill_hardline"
         return
@@ -5394,9 +7880,9 @@ local function update_attack_substate_body(goal, state, world, info)
       -- acceptable; downstream shield scan + standoff selection still
       -- run fresh each time, picking up wall/blocker changes.
       -- Capacity-tier pp_spread: this is the heaviest single scan in
-      -- the brain (~9 ms at 5° × 72 angles). When the tier requests a
-      -- spread > 1 we coarsen to 45° — 8 angles via precomputed
-      -- stamps, ~1 ms.  Cache hit path skips both costs.
+      -- the brain (~9 ms at 5° × 72 angles). It always keeps all 72
+      -- angles at 5°; the tier only spreads them over more ticks
+      -- (see M.advance_pill_eval_chunk). Cache hit path skips it.
       -- Chunked plan_position angle sweep. State lives in
       -- state._pill_eval_progress[pid]; result lands in
       -- state._pill_eval_cache[pid] (TTL 250 ticks). No background
@@ -5505,6 +7991,17 @@ local function update_attack_substate_body(goal, state, world, info)
           end
           bz_skip = bz_skip or {}
           for s in pairs(az_skip) do bz_skip[s] = true end
+        end
+      end
+      -- C.STANDOFF_NO_WATER: a cached spot on a boat / deep sea square, or on a
+      -- river square while the pill is not nearly dead, is skipped, so the
+      -- next best spot is taken (none left = the no-candidates path below).
+      if C.STANDOFF_NO_WATER then
+        for _, s in ipairs(spots) do
+          if s.has_los and s.mx and ST.skip(state, "plan_position", s.mx, s.my, pill, pid) then
+            bz_skip = bz_skip or {}
+            bz_skip[s] = true
+          end
         end
       end
       -- 2026-10-14 (Andrew, PR #510 review item 3): the ally rule and the
@@ -5616,6 +8113,74 @@ local function update_attack_substate_body(goal, state, world, info)
             end
           end
         end
+      end
+      -- C.BLITZ_SPOT_RECHECK (Andrew Dec 8 2026): the commander's spot turned
+      -- unsafe on the way (M.blitz_spot_recheck).  Keep only the safe
+      -- candidates, same ranking; none safe = give the blitz up the same way
+      -- as BLITZ_REJECT_NO_SAFE_SPOT below.
+      local bsr_filtered, bsr_none_safe = false, false
+      do
+        local bsr_only = goal._bsr_safe_only
+        goal._bsr_safe_only = nil
+        if bsr_only and best and C.BLITZ_SPOT_RECHECK and goal._blitz and goal._blitz_cmdr
+           and not goal._blitz_solo and not goal._blitz_committed then
+          local safe = {}
+          for _, s in ipairs(greens) do
+            if not M.blitz_spot_unsafe(state, world, pid, s) then safe[#safe + 1] = s end
+          end
+          if #safe == 0 then
+            if pid ~= nil then
+              state._pp_blacklist = state._pp_blacklist or {}
+              state._pp_blacklist[pid] = (state.tick or 0) + (C.PP_BLACKLIST_TICKS or 500)
+            end
+            M.blitz_unsafe_penalty_mark(state, pid, state.tick or 0)
+            clear_attack_goal(state, string.format("blitz: spot turned unsafe, no safe standoff among %d spots", #greens))
+            return
+          end
+          if _G._PRINT2_ENABLED then
+          end
+          greens = safe
+          best = safe[1]
+          bsr_filtered = true
+        elseif best and not bsr_only and M.blitz_cmdr_spot_safety_on()
+           and goal._blitz and goal._blitz_cmdr
+           and not goal._blitz_solo and not goal._blitz_committed then
+          -- Fable round 4 finding 2: the first pick keeps only the safe
+          -- candidates too (same ranking), so the first re-check does not
+          -- force a re-plan.  Same gate as the moved-spot test
+          -- (M.blitz_cmdr_spot_safety_on, round 5 finding 8).  None safe = the BLITZ_REJECT_NO_SAFE_SPOT
+          -- give-up below (it runs on the full list and logs each spot).
+          local safe = {}
+          for _, s in ipairs(greens) do
+            if not M.blitz_spot_unsafe(state, world, pid, s) then safe[#safe + 1] = s end
+          end
+          if #safe > 0 then
+            if safe[1] ~= best and _G._PRINT2_ENABLED then
+            end
+            greens = safe
+            best = safe[1]
+            bsr_filtered = true
+          else
+            bsr_none_safe = true
+          end
+        end
+      end
+      -- C.BLITZ_REJECT_NO_SAFE_SPOT (Andrew Dec 8 2026, g06 bot1 t=3930): a
+      -- blitz commander whose every candidate is unsafe gives the blitz up.
+      -- Clearing the goal closes the call (init.lua sends bcc), so soldiers
+      -- drop out ("blitz ended: commander gone"), and pick_goal re-plans.
+      -- The pill stays out of the pool for PP_BLACKLIST_TICKS (the same
+      -- hold as BLITZ_GO_ABANDON) so the next pick does not re-adopt it.
+      if best and not bsr_filtered
+         and (M.blitz_reject_no_safe_spot(state, world, goal, greens)
+              or (bsr_none_safe and C.BLITZ_SPOT_RECHECK)) then
+        if pid ~= nil then
+          state._pp_blacklist = state._pp_blacklist or {}
+          state._pp_blacklist[pid] = (state.tick or 0) + (C.PP_BLACKLIST_TICKS or 500)
+        end
+        M.blitz_unsafe_penalty_mark(state, pid, state.tick or 0)
+        clear_attack_goal(state, string.format("blitz: no safe standoff among %d spots", #greens))
+        return
       end
 
       -- Log selection
@@ -5733,22 +8298,9 @@ local function update_attack_substate_body(goal, state, world, info)
         M.hd_ppt_skip(state, goal, pmx, pmy, pill_hp)
         local scan_radius = goal._is_ppt and C.PPT_STANDOFF
                             or C.ATTACK_PILL_STANDOFF
-        -- For PPT, pull the chosen standoff in from 7.4 to 7.0 along
-        -- the same angle the planner picked. evaluate_pill_difficulty
-        -- already laid the standoff on the 7.4 circle; rescaling keeps
-        -- the angle and just trims the radius.
-        if goal._is_ppt and goal.standoff_fx and goal.standoff_fy then
-          local cdx = goal.standoff_fx - (pmx + 0.5)
-          local cdy = goal.standoff_fy - (pmy + 0.5)
-          local clen = math.sqrt(cdx * cdx + cdy * cdy)
-          if clen > 0.01 then
-            local scale = scan_radius / clen
-            goal.standoff_fx = (pmx + 0.5) + cdx * scale
-            goal.standoff_fy = (pmy + 0.5) + cdy * scale
-            goal.standoff_mx = U.mclamp(math.floor(goal.standoff_fx))
-            goal.standoff_my = U.mclamp(math.floor(goal.standoff_fy))
-          end
-        end
+        -- For PPT, pull the chosen standoff in from 7.4 to 7.0 along the
+        -- planner's angle (M.ppt_pull_standoff; a blitz tests the pulled spot).
+        M.ppt_pull_standoff(state, world, goal, pill, pmx, pmy, scan_radius)
 
         -- Defer shield.scan to NEXT tick. The chunk-completion frame
         -- has already paid for the final pill_eval chunk + influence
@@ -5777,6 +8329,10 @@ local function update_attack_substate_body(goal, state, world, info)
         goal._shield_scan_pending =
           (not (state.is_pill_suicider or goal._human_near or C.PPT_NEVER
                 or M.hd_no_blockers(state, goal))) or nil
+        -- PT2_AFTER_SCAN_SPLIT: a new plan starts a new v2 run
+        goal._pt2_split = nil
+        goal._pt2_v1_need = nil
+        goal._pt2_sfb_off = nil
       else
         local smx, smy = M.pick_standoff(world, info, pill, state)
         -- C.BLITZ_NOSPOT_RENEGOTIATE: the geometric fallback gets the same
@@ -5869,6 +8425,13 @@ local function update_attack_substate_body(goal, state, world, info)
         _num_pill_blockers)
       local sscan
       local _sc = state._shield_scan_cache
+      -- PT2_AFTER_SCAN_SPLIT: v2 runs on the ticks after v1's scan, in parts
+      -- (pt2_attack.split_step). The open run keeps v1's result, so v1 does
+      -- not run again on those ticks; a stale run is dropped here.
+      local _split_pa = C.PT2_AFTER_SCAN_SPLIT
+        and (C.PILLTAKE_V2_EVALUATOR or (BRAIN_DEBUG_MODE and C.PT2_SIDE_BY_SIDE_LOG and not C.BRAIN_DEBUG_NO_FEEDBACK))
+        and require("pt2_attack") or nil
+      local _split = _split_pa and _split_pa.split_get(goal, pill, _scan_key, _now) or nil
       -- Budget-kill blacklist. A scan the budget hook kills mid-run unwinds
       -- the WHOLE think — no code after the call site executes, so the only
       -- way to notice repeated kills is a marker written BEFORE the call.
@@ -5883,12 +8446,70 @@ local function update_attack_substate_body(goal, state, world, info)
         _att = nil
         state._shield_scan_attempt = nil
       end
-      if _sc and _sc.key == _scan_key
-         and (_now - (_sc.tick or -1000000)) < (C.SHIELD_SCAN_CACHE_TICKS or 25) then
-        sscan = _sc.result
-      elseif _att and (_att.count or 0) >= (C.SHIELD_SCAN_BLACKLIST_TRIES or 2) then
-        sscan = nil
-      else
+      -- v1's shield.scan: v1's cache, the budget-kill blacklist, or the scan.
+      -- A local function so PT2_V2_FIRST can run it after v2 (below).
+      local _sc_hit = _sc and _sc.key == _scan_key
+         and (_now - (_sc.tick or -1000000)) < (C.SHIELD_SCAN_CACHE_TICKS or 25)
+      -- SHIELD_SCAN_SLICED (time mode): the scan runs in slices under the
+      -- "split" site's start rule and deadline (pt2_dbl), kept in
+      -- goal._sscan_job until done. It starts again only on a new scan key;
+      -- its result is cached with its start tick. No budget-kill blacklist:
+      -- a kill puts the unit back and the scan goes on next tick.
+      -- Returns shield.SCAN_WAIT until done.
+      local function _v1_scan_sliced()
+        local PDm = require("pt2_dbl")
+        local job = goal._sscan_job
+        if job and job.key ~= _scan_key then
+          job = nil
+        end
+        if not job then
+          job = { key = _scan_key, t0 = _now, waits = 0, args = { n = 15,
+            pill, world, goal.standoff_mx, goal.standoff_my, goal._chosen_deg or 0,
+            goal.standoff_fx, goal.standoff_fy, scan_radius, no_builder, info.armour,
+            _sb_pos, _sb_step, _num_pill_blockers,
+            state.banned_pill_angles and state.banned_pill_angles[pmy * 256 + pmx] or nil,
+            state.tick or 0 } }
+          goal._sscan_job = job
+        end
+        local t = PDm._tstore(state)
+        if t.mark_tick.split ~= _now then PDm.time_mark(state, "split", _now) end
+        if not PDm.time_free_ok(state, "split") then
+          job.waits = job.waits + 1
+          return shield.SCAN_WAIT
+        end
+        local dl = PDm.v2_deadline(state, "split")
+        local stop = dl - (C.PT2_SLICE_MIN_FREE_MS or 0) * 1000
+        PDm.v2_open(state, true)
+        local t0 = clock_us()
+        local r = shield.scan_slice(job, stop)
+        local us = clock_us() - t0
+        PDm.v2_open(state, false)
+        PDm.v2_add_us(state, us)
+        job.us = (job.us or 0) + us
+        if r == shield.SCAN_WAIT then
+          -- the slice ran to the deadline
+          if dl ~= math.huge then PDm.time_dl_used(state, "split") end
+          return r
+        end
+        goal._sscan_job = nil
+        state._shield_scan_cache = { key = _scan_key, result = r, tick = job.t0 }
+        return r
+      end
+      local _sliced = C.SHIELD_SCAN_SLICED and C.PT2_SLICE_BY_TIME
+      local function _v1_scan()
+        if _sc_hit then return _sc.result end
+        if _sliced then
+          local _ok, r = xpcall(_v1_scan_sliced, debug.traceback)
+          if _ok then return r end
+          local msg = tostring(r)
+          if msg:find("tick_budget_exceeded", 1, true) then error(r, 0) end
+          goal._sscan_job = nil
+          print(TAG .. " SHIELD SCAN CRASH:\n" .. msg)
+          return nil
+        end
+        if _att and (_att.count or 0) >= (C.SHIELD_SCAN_BLACKLIST_TRIES or 2) then
+          return nil
+        end
         if _att then
           _att.count = (_att.count or 0) + 1
           _att.tick  = _now
@@ -5920,8 +8541,8 @@ local function update_attack_substate_body(goal, state, world, info)
         end, debug.traceback)
         if _ok then
           state._shield_scan_attempt = nil
-          sscan = sscan_or_err
-          state._shield_scan_cache = { key = _scan_key, result = sscan, tick = _now }
+          state._shield_scan_cache = { key = _scan_key, result = sscan_or_err, tick = _now }
+          return sscan_or_err
         else
           local msg = tostring(sscan_or_err)
           -- Re-raise budget abort so the brain runtime sees its own signal
@@ -5936,16 +8557,93 @@ local function update_attack_substate_body(goal, state, world, info)
           -- budget-kill detector only.
           state._shield_scan_attempt = nil
           print(TAG .. " SHIELD SCAN CRASH:\n" .. msg)
-          sscan = nil
+          return nil
         end
       end
-      goal._shield_scan_pending = nil
+      -- PT2_V2_FIRST: v2 runs first and v1's scan only when v2 has no plan of
+      -- its own (pt2_attack.v2_first / v1_needed). _v1_later: v1 is still to
+      -- run. goal._pt2_v1_need: v2 already said no on this scan key, so a
+      -- budget kill in that scan goes straight back to the scan.
+      local _pa = require("pt2_attack")
+      local _v1_only = goal._pt2_v1_need ~= nil and goal._pt2_v1_need == _scan_key
+      local _v1_later = false
+      if _v1_only then
+        sscan = _v1_scan()
+        if sscan == shield.SCAN_WAIT then goto shield_split_wait end
+      elseif _split then
+        sscan = _split.sscan
+        _v1_later = _split.v1_later or false
+      elseif not _sc_hit and _pa.v2_first(goal) then
+        _v1_later = true
+      else
+        sscan = _v1_scan()
+        if sscan == shield.SCAN_WAIT then goto shield_split_wait end
+      end
+      -- PT2_AFTER_SCAN_SPLIT and C.SHIELD_SCAN_PENDING_SURVIVES_V2 (v2 in one
+      -- go): the flag stays until goal._shield_scan is set below, so a budget
+      -- kill in v2 keeps the take in its plan (pt2_attack.one_go).
+      local _keep_pending = require("pt2_attack").keeps_pending(_split_pa) or _v1_later
+      if not _keep_pending then goal._shield_scan_pending = nil end
+      -- Pill take v2 (pt2_attack.lua). Master off: in a debug run, v2 runs on
+      -- the same inputs and logs PT2_CMP; sscan comes back unchanged. Master
+      -- on (C.PILLTAKE_V2_EVALUATOR): v2's safe plan replaces v1's.
+      if (C.PILLTAKE_V2_EVALUATOR or (BRAIN_DEBUG_MODE and C.PT2_SIDE_BY_SIDE_LOG and not C.BRAIN_DEBUG_NO_FEEDBACK)) and not _v1_only then
+        local _a = {
+          state = state, goal = goal, info = info, world = world, pill = pill,
+          sscan = sscan, no_builder = no_builder, npb = _num_pill_blockers,
+          radius = scan_radius, now = now, v1_later = _v1_later }
+        -- PT2_LOW_ARMOUR_COVER: the rule for this plan (pt2_attack.low_arm_begin),
+        -- before v2's build_inp reads it
+        if C.PT2_LOW_ARMOUR_COVER then _pa.low_arm_begin(state, goal, info, pill, blitz_2plus) end
+        if _split_pa then
+          -- the plan tick runs v1 only (with PT2_V2_FIRST, nothing); v2's
+          -- parts run on the next ticks.
+          -- Until the run is done the take waits in its plan, as it does
+          -- before v1's answer.
+          local _out, _ready = _split_pa.split_step(_split, _a, _scan_key)
+          if not _ready then goto shield_split_wait end
+          sscan = _out
+        else
+          sscan = require("pt2_attack").one_go(_a, _scan_key)
+        end
+        -- PT2_LOW_ARMOUR_COVER: at low armour on a healthy pill, a take with
+        -- no v2 plan that reaches PT2_LOW_ARMOUR_COVER_SHOTS per pill is not
+        -- possible: no v1 fallback, the take ends and pool 6 rejects the pill
+        -- (pt2_attack.low_arm_pool), so the bot refuels instead.
+        if goal._pt2_lac and C.PILLTAKE_V2_EVALUATOR and goal._is_ppt and _pa.v1_needed(sscan) then
+          if _split_pa then _split_pa.split_done(goal) end
+          clear_attack_goal(state, "abort@plan_position — "
+            .. _pa.low_arm_fail(state, goal, info, pill, now, "no_plan"))
+          return
+        end
+        -- PT2_V2_FIRST: v2 found no safe point, erred or gave up: v1's scan
+        -- now, and the take goes on with v1's answer, as in the old order.
+        if _v1_later and _pa.v1_needed(sscan) then
+          if _split_pa then _split_pa.split_done(goal) end
+          goal._pt2_v1_need = _scan_key
+          sscan = _v1_scan()
+          if sscan == shield.SCAN_WAIT then goto shield_split_wait end
+        end
+        -- v2 picked another pill of the target's group to shoot (its chain
+        -- kills the target too): this take now aims at that pill.
+        if sscan and sscan.pt2_retarget and sscan.pill then
+          pill = sscan.pill
+          pmx, pmy = pill.mx, pill.my
+        end
+      end
       if sscan and (not sscan.best or (sscan.best.score or 0) <= 0) then
         goal._is_ppt = false
         sscan = nil
       end
-      if sscan then sscan.created_tick = now end
+      if sscan then
+        sscan.created_tick = now
+        -- approach_skip.shield_check: which planned squares are pill drops
+        if sscan.num_pill_blockers == nil then sscan.num_pill_blockers = _num_pill_blockers end
+      end
       goal._shield_scan = sscan
+      goal._pt2_v1_need = nil
+      if _keep_pending then goal._shield_scan_pending = nil end
+      if _split_pa then _split_pa.split_done(goal) end
       if sscan and sscan.best then
         local w = sscan.best
         -- Belt and braces on top of the filter inside shield.scan: never adopt a
@@ -5961,6 +8659,18 @@ local function update_attack_substate_body(goal, state, world, info)
           if _exp and (state.tick or 0) < _exp then
             w = nil
           end
+        end
+        -- C.STANDOFF_NO_WATER, belt and braces on top of the scans' own
+        -- filters (shield.scan, its C path, pill take v2's standable): never
+        -- adopt a winner on a boat / water square; keep the sweep standoff.
+        if w and w.mx and ST.skip(state, "shield_adopt", w.mx, w.my, pill, goal.target_id) then
+          w = nil
+        end
+        -- A blitz tests the shield winner too (Andrew Dec 8 2026, "just test
+        -- the moved spot too"): unsafe = keep the sweep standoff.
+        if w and w.cx and M.blitz_moved_spot_unsafe(state, world, goal, "BLITZ_MOVED_SPOT_UNSAFE",
+             "shield_adopt", goal.standoff_fx, goal.standoff_fy, w.cx, w.cy) then
+          w = nil
         end
         if w then
         goal.standoff_mx = w.mx
@@ -5979,8 +8689,15 @@ local function update_attack_substate_body(goal, state, world, info)
           goal.approach_mx = U.mclamp(math.floor(goal.approach_fx))
           goal.approach_my = U.mclamp(math.floor(goal.approach_fy))
         end
-        local off = shield.AIM_OFFSETS_TILE_FIRE[w.best_aim_idx or 1]
-                    or shield.AIM_OFFSETS_TILE_FIRE[1]
+        -- Pill take v2: the tank waits for its walls at the hold point (on
+        -- the same bearing, where no pill hits it with the cover that
+        -- stands now), not at the approach point.
+        if sscan.pt2 and sscan.hold and sscan.hold.safe then
+          goal.approach_fx, goal.approach_fy = sscan.hold.fx, sscan.hold.fy
+          goal.approach_mx = U.mclamp(math.floor(goal.approach_fx))
+          goal.approach_my = U.mclamp(math.floor(goal.approach_fy))
+        end
+        local off = shield.fire_aim(w.best_aim_idx or 1)
         goal.aim_mx = pmx + off[1]
         goal.aim_my = pmy + off[2]
         -- The shield scan moved the standoff, so the spot scan's aim is stale.
@@ -5989,8 +8706,30 @@ local function update_attack_substate_body(goal, state, world, info)
         goal.aim_wx  = bit.lshift(pmx, 8) + math.floor(off[1] * 256)
         goal.aim_wy  = bit.lshift(pmy, 8) + math.floor(off[2] * 256)
         goal.aim_idx = w.best_aim_idx or 1
+        -- C.BLOCKER_MIN_LANE_BRAD: the winner's aim needs a clear lane at least
+        -- this wide on both sides, from its firing spot. A narrower lane makes
+        -- the finetune chase a gap smaller than one tap (bot3 t=7281). Ban this
+        -- angle and plan again, the same way a pill on the line does; after
+        -- SANITY_PILL_REPLANS_MAX spots the take is given up.
+        local _mlb = C.BLOCKER_MIN_LANE_BRAD or 0
+        if _mlb > 0 then
+          local _ox = math.floor(w.cx * 256 + 0.5)
+          local _oy = math.floor(w.cy * 256 + 0.5)
+          local _ok, _l, _r, _a0 = M.aim_lane_wide(_ox, _oy, pmx, pmy, world,
+                                                   goal.aim_wx, goal.aim_wy, _mlb)
+          if not _ok then
+            local abandon, bucket, tries = blocked_line_replan(state, goal, pmx, pmy, now)
+            if bucket then
+            end
+            if abandon then
+              clear_attack_goal(state, "shield scan lane narrower than BLOCKER_MIN_LANE_BRAD on every tried angle")
+            end
+            return
+          end
+        end
         end  -- if w (winner not on a banned angle)
       end
+      ::shield_split_wait::
     end
 
     -- Transition to approach after 3 ticks. The old 50-tick (1s) hold was
@@ -6002,6 +8741,14 @@ local function update_attack_substate_body(goal, state, world, info)
       if not goal._plan_show_tick then
         goal._plan_show_tick = now
       elseif (now - goal._plan_show_tick) >= 3 then
+        -- GET_PILL_BLOCKERS (Andrew, 2026-12-04, experiment): the plan is
+        -- known; once per take, fetch our worst placed pill(s) as blockers
+        -- first (M.gpb_start: a capture_pill with _for_take). M.gpb_end
+        -- resumes the take on the same target, back here to plan again.
+        if C.GET_PILL_BLOCKERS and not goal._gpb_done
+           and M.gpb_start(state, world, info, goal, now) then
+          return
+        end
         -- Pre-flight tree check: PPT plans build wall_shields, each
         -- costs WALL_SHIELD_BUILD_COST trees. Better to gather BEFORE
         -- approaching — once at the standoff, the forest may be on the
@@ -6016,9 +8763,10 @@ local function update_attack_substate_body(goal, state, world, info)
           local w = goal._shield_scan.best
           local pots = w.best_aim_idx and w.aims[w.best_aim_idx]
                        and w.aims[w.best_aim_idx].potential_blockers
+          -- a planned pill drop (pt2_kind "pill") costs a pill's trees
           if pots and #pots > 0 then
             n_pots = #pots
-            trees_needed = n_pots * (C.WALL_SHIELD_BUILD_COST or 2)
+            trees_needed = require("pt2_attack").plan_trees(pots)
             if (info.trees or 0) < trees_needed then
               need_gather = true
             end
@@ -6082,6 +8830,11 @@ local function update_attack_substate_body(goal, state, world, info)
         local _prev = goal.substate
         goal._blitz_committed    = true
         goal._blitz_start_armour = info.armour or 0
+        -- BLITZ_BLOCKER_PILL (review round 3, 2026-12-08): the same
+        -- go_commit cancel as commit_fire (a clean log).
+        if C.BLITZ_BLOCKER_PILL then
+          require("blitz_blocker").on_commit(goal, info, now)
+        end
         goal._blitz_party        = blitz_party_count(state, now, info.player_number or -1, goal.target_id)
         goal._blitz_party_tick   = now
         goal._is_ppt             = false        -- charge FAST like the soldiers, not PPT creep
@@ -6149,6 +8902,14 @@ local function update_attack_substate_body(goal, state, world, info)
         clear_attack_goal(state, "abort@approach_entry — " .. unsafe)
         return
       end
+      -- PT2_LOW_ARMOUR_COVER: no trees for the walls is no cover at low
+      -- armour: no take without a shield, refuel instead.
+      if C.PT2_LOW_ARMOUR_COVER and goal._is_ppt
+         and require("pt2_attack").low_arm_cover(state, goal, info, pill, blitz_2plus) then
+        clear_attack_goal(state, "abort@gather_trees — "
+          .. require("pt2_attack").low_arm_fail(state, goal, info, pill, now, "trees"))
+        return
+      end
       goal.substate = "approach"
       goal._is_ppt = false
       goal._shield_scan = nil
@@ -6161,6 +8922,49 @@ local function update_attack_substate_body(goal, state, world, info)
       goal._gather_last_trees    = nil
     end
     -- Fall through to draw
+  end
+
+  -- ── KILL_HARDLINE_RECHECK ─────────────────────────────────────────
+  -- plan_position tests the kill_hardline gate once per goal. A tank
+  -- that was out of HARDLINE_ENGAGE_RANGE then never rushes the 1-HP pill
+  -- (Oil Rig, Nov 17: ~750 ticks around a 1-armour pill). With the knob on,
+  -- the same gate is tested again each think in the pre-shoot substates
+  -- (approach, aim, in_range_*); not build_walls / gather_trees / detree
+  -- (the builder is at work) and not blitz_wait or swerve. A goal that
+  -- fell back from kill_hardline (_charge_now_careful) never comes back.
+  -- Before the standoff shot-path check: kill_hardline does not use the
+  -- standoff line.
+  local _khr_sub = goal.substate
+  if C.KILL_HARDLINE_RECHECK and not goal._kill_rush and not goal._hardline_abort
+     and pill and (pill.health or 0) == 1 and not goal._charge_now_careful
+     and (_khr_sub == "approach" or _khr_sub == "aim" or _khr_sub == "in_range_position"
+          or _khr_sub == "in_range_aim_pre" or _khr_sub == "in_range_aim"
+          or _khr_sub == "in_range_aim_finetune") then
+    local panger = pill.anger or 0
+    local dist = U.rdist(bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8), pmx, pmy)
+    local why = nil
+    if info.armour < (C.ATTACK_RUSH_MIN_ARMOUR or 5) then why = "armour"
+    elseif panger > (C.ATTACK_RUSH_MAX_ANGER or 0.34) then why = "anger"
+    elseif squad.blitz_only(state) and not goal._blitz_committed then why = "blitz_only"
+    elseif dist > (C.HARDLINE_ENGAGE_RANGE or 10) then why = "dist" end
+    if not why then
+      goal._kill_rush_decided = true
+      goal._kill_rush  = true
+      goal._aim_locked = nil
+      goal.substate    = "kill_hardline"
+      return
+    end
+  end
+
+  -- ── PT2_FINISH_NO_COVER_MAX_ANGER re-plan ─────────────────────────
+  -- Pill take v2 driving: the take was planned before the 1-health pill
+  -- cooled to the finish anger (or the pill or our armour changed since).
+  -- Plan again, once per change (pt2_attack.finish_recheck). After the
+  -- kill_hardline recheck, so a calm pill still goes to kill_hardline.
+  if goal._is_ppt and C.PILLTAKE_V2_EVALUATOR
+     and require("pt2_attack").finish_recheck(goal, info, pill, now, _khr_sub) then
+    reset_to_plan_position(state, goal)
+    return
   end
 
   -- ══════════════════════════════════════════════════════════════════
@@ -6299,6 +9103,12 @@ local function update_attack_substate_body(goal, state, world, info)
   -- ══════════════════════════════════════════════════════════════════
   if goal.substate == "blitz_wait" then
     state.squad_blitz_in_position = true
+    -- C.BLITZ_COVER_ONLY_AT_STANDOFF (Andrew 2026-12-08 (delegated decision,
+    -- review)): note the first tick of this blitz_wait stay. Fire from cover
+    -- at GO needs a stay that began before the GO tick.
+    if C.BLITZ_BLOCKER_PILL and C.BLITZ_COVER_ONLY_AT_STANDOFF then
+      require("blitz_blocker").note_wait(goal, now)
+    end
     -- "Aimed" gate for our readiness report: we only tell the commander we're
     -- ready (rdy=1, broadcast in init.lua) once we're not just in position but
     -- actually FACING the pill within SQUAD_BLITZ_AIM_TOL brad. The blitz_wait
@@ -6311,7 +9121,7 @@ local function update_attack_substate_body(goal, state, world, info)
       local _atx = goal.aim_wx and (goal.aim_wx / 256.0) or (pmx + 0.5)
       local _aty = goal.aim_wy and (goal.aim_wy / 256.0) or (pmy + 0.5)
       local _ad = U.aim_at_f(info.tankx / 256.0, info.tanky / 256.0, _atx, _aty)
-      state.squad_blitz_aimed = math.abs(U.adiff(info.direction, _ad)) <= (C.SQUAD_BLITZ_AIM_TOL or 8)
+      state.squad_blitz_aimed = math.abs(U.adiff(U.gun_angle(info), _ad)) <= (C.SQUAD_BLITZ_AIM_TOL or 8)
     end
 
     -- Target pill gone (someone else killed it / it died) → nothing to GO for.
@@ -6320,6 +9130,12 @@ local function update_attack_substate_body(goal, state, world, info)
     if not (_wp and (_wp.health or 0) > 0) then
       clear_attack_goal(state, "blitz_wait: target pill gone")
       return
+    end
+
+    -- C.BLITZ_BLOCKER_PILL (Andrew, 2026-12-07): a carried pill becomes a
+    -- blocker pill, timed to the last member (blitz_blocker.lua).
+    if C.BLITZ_BLOCKER_PILL then
+      require("blitz_blocker").update(state, world, info, goal, pmx, pmy, now)
     end
 
     -- Commit to firing on GO. If we BUILT a shield (goal._blitz_shielded — only a
@@ -6381,6 +9197,8 @@ local function update_attack_substate_body(goal, state, world, info)
         -- Blitz LOS margin (C.BLITZ_SPOT_LOS_MARGIN > 0): the line must also
         -- keep its tapering distance from walls / pills / bases. Re-aims onto
         -- another aim point that passes both tests; nil when none does.
+        -- BLITZ_BLOCKER_PILL: blitz_go_margin leaves our own built blocker
+        -- square out of the test (review round 2, 2026-12-08).
         if go_obs ~= math.huge and goal._blitz then
           local mwhy = blitz_go_margin(state, goal, world, gox, goy, pmx, pmy, now)
           if mwhy then go_obs, go_why = math.huge, mwhy end
@@ -6410,6 +9228,11 @@ local function update_attack_substate_body(goal, state, world, info)
       end
       goal._blitz_committed    = true
       goal._blitz_start_armour = info.armour or 0  -- baseline for damage-gated swerve
+      -- BLITZ_BLOCKER_PILL (review round 2, 2026-12-08): at GO, a blocker
+      -- whose build order has not gone out (plan, start) is cancelled.
+      if C.BLITZ_BLOCKER_PILL then
+        require("blitz_blocker").on_commit(goal, info, now)
+      end
       goal._blitz_party        = blitz_party_count(state, now, info.player_number or -1, goal.target_id)
       goal._blitz_party_tick   = now
       if goal._blitz_shielded and goal._shield_scan then
@@ -6430,6 +9253,10 @@ local function update_attack_substate_body(goal, state, world, info)
         -- aim → in_range_aim_pre → in_range_aim → shoot_pill before it can fire;
         -- broadcasting GO now would send a lone late soldier charging in long
         -- before we're actually shooting from behind the shield to support it.
+      elseif C.BLITZ_BLOCKER_PILL and goal._bbk
+             and require("blitz_blocker").fire_from_cover(goal, world, now) then
+        -- BLITZ_BLOCKER_PILL (2026-12-07, Andrew): our blocker pill is up.
+        -- Fire from cover at our standoff behind it, no charge.
       else
         -- Overwhelm charge: no shield to thread around, so charge FAST like the
         -- soldiers. Clear _is_ppt — otherwise steering's charge uses the slow PPT
@@ -6626,6 +9453,13 @@ local function update_attack_substate_body(goal, state, world, info)
         clear_attack_goal(state, string.format("blitz_wait: READY_TIMEOUT short-handed (party=%d parked=%d < min=%d, ext=%d)", party, set_inwait, bmin, goal._blitz_only_ext_n or 0))
         return
       end
+      -- C.BLITZ_BLOCKER_PILL (Andrew, 2026-12-07): hold GO while a member's
+      -- blocker pill is planned or building, up to
+      -- BLITZ_BLOCKER_TIMEOUT_TICKS; then GO as today.
+      if verdict == "go" and C.BLITZ_BLOCKER_PILL
+         and require("blitz_blocker").go_hold(state, world, info, goal, pmx, pmy, now) then
+        return
+      end
       if verdict == "go" then
         state.squad_blitz_go = true        -- broadcast GO (bgo) in init.lua
         -- Same moment the quorum is met (NOT the short-handed abandon above):
@@ -6653,12 +9487,7 @@ local function update_attack_substate_body(goal, state, world, info)
       --     guarantee we don't stand frozen.
       local cmdr  = state.squad_cmdr
       local cslot = cmdr and ally_state.get(cmdr) or nil
-      local cdead = cmdr and state.tank_dead_at and state.tank_dead_at[cmdr]
-                    and cslot and state.tank_dead_at[cmdr] > (cslot.last_tick or 0)
-      local con_take = cslot and cslot.active and cslot.info
-                       and cslot.info.goal == "attack_pill"
-                       and tonumber(cslot.info.target or "") == goal.target_id
-      if not cmdr or cdead or not con_take then
+      if not M.blitz_cmdr_on_take(state, goal.target_id) then
         clear_attack_goal(state, "blitz_wait: commander gone/retargeted/dead")
         return
       end
@@ -6713,19 +9542,29 @@ local function update_attack_substate_body(goal, state, world, info)
   end
 
   if goal.substate == "approach" then
+    -- C.BLITZ_BLOCKER_PILL (Andrew, 2026-12-07): plan and time a blocker pill
+    -- while we drive in (blitz_blocker.lua; it returns at once off a blitz).
+    if C.BLITZ_BLOCKER_PILL then
+      require("blitz_blocker").update(state, world, info, goal, pmx, pmy, now)
+    end
     -- Armour minimums are re-enforced EVERY tick on approach, not just at join /
     -- build-walls entry: if we take fire on the way in and drop below the floor,
     -- ABORT the take instead of diving in weak.
-    --   * Carrying a pillbox is cautious mode — same floor as commanding
-    --     (SQUAD_COMMANDER_MIN_ARMOUR); don't risk the pill we're holding.
+    --   * Carrying a pillbox is cautious mode: CARRY_APPROACH_MIN_ARMOUR_ONE
+    --     with one pill, CARRY_APPROACH_MIN_ARMOUR_MANY with more (KEEL/MAST:
+    --     SQUAD_COMMANDER_MIN_ARMOUR, 30); don't risk the pills we're holding.
     --   * The pill-HP-relative unsafe floor (armour_unsafe_for_pill_take) still
     --     exempts a 2+ tank blitz, where the partner shares the incoming fire.
     --   * CHARGE NOW IGNORES SAFETY waives both floors.
-    if (info.carried_pills or 0) >= 1
-       and (info.armour or 0) < (C.SQUAD_COMMANDER_MIN_ARMOUR or 30)
+    local _carried = info.carried_pills or 0
+    local _carry_floor = (_carried >= 2)
+      and (C.CARRY_APPROACH_MIN_ARMOUR_MANY or C.SQUAD_COMMANDER_MIN_ARMOUR or 30)
+      or  (C.CARRY_APPROACH_MIN_ARMOUR_ONE or C.SQUAD_COMMANDER_MIN_ARMOUR or 30)
+    if _carried >= 1
+       and (info.armour or 0) < _carry_floor
        and not (goal._charge_now and C.CHARGE_NOW_IGNORE_SAFETY) then
-      clear_attack_goal(state, string.format("approach abort: carrying pill, armour %d < %d",
-        info.armour or 0, C.SQUAD_COMMANDER_MIN_ARMOUR or 30))
+      clear_attack_goal(state, string.format("approach abort: carrying %d pill(s), armour %d < %d",
+        _carried, info.armour or 0, _carry_floor))
       return
     end
     local _appr_unsafe = armour_unsafe_for_pill_take(info, pill and pill.health, blitz_2plus, goal)
@@ -6792,7 +9631,19 @@ local function update_attack_substate_body(goal, state, world, info)
         goal._approach_start = now
         goal._approach_last_progress = now
         goal._approach_last_dist = nil
+        if C.APPROACH_AVOID_BLOCKED_TILE then goal._approach_nudges = nil end
+        -- PT2_FAST_SETUP: a v2 take that qualifies drives to the fast
+        -- setup point S instead (fast_setup.lua approach_for_goal).
+        if C.PT2_FAST_SETUP and goal._is_ppt and goal._pt2 then
+          require("fast_setup").approach_for_goal(state, goal, info, world, now,
+                                                  shot_path_obstacle_count)
+          if fs_body_fit_replan(state, goal, pmx, pmy, now) then return end
+        end
       end
+      -- C.APPROACH_SKIP_RUNUP_ON_LANE (approach_skip.lua): the tank already
+      -- on the firing lane at the standoff does not drive a circle back to
+      -- the run-up point behind it.
+      require("approach_skip").check(goal, info, world, now, shot_path_obstacle_count, state)
 
       -- Reach the approach point (precise float, 1.5 tiles behind standoff).
       -- Tolerance: 64 wu (1/4 tile) AND speed <= 4.
@@ -6823,6 +9674,13 @@ local function update_attack_substate_body(goal, state, world, info)
           goal._plan_logged = nil
           return
         end
+      end
+      -- C.APPROACH_AVOID_BLOCKED_TILE (approach_nudge.lua): a setup point on
+      -- a square a tank cannot enter (a pill of any owner, a wall, deep sea,
+      -- a hostile base) moves to the nearest point on the same travel line
+      -- or the same ring. Log line APPROACH_NUDGE.
+      if C.APPROACH_AVOID_BLOCKED_TILE then
+        require("approach_nudge").check(goal, info, world, now, pmx, pmy)
       end
       local afx = goal.approach_fx or (goal.approach_mx + 0.5)
       local afy = goal.approach_fy or (goal.approach_my + 0.5)
@@ -6872,7 +9730,7 @@ local function update_attack_substate_body(goal, state, world, info)
       local FACE_TOL  = 7   -- brad (256 = full circle), ~9.8 deg
       local pill_dir  = U.aim_at_f(info.tankx / 256.0, info.tanky / 256.0,
                                    pmx + 0.5, pmy + 0.5)
-      local face_corr = U.adiff(info.direction, pill_dir)
+      local face_corr = U.adiff(U.gun_angle(info), pill_dir)
       local facing_ok = math.abs(face_corr) <= FACE_TOL
 
       -- HUD overlay near the tank: current distance + threshold so we
@@ -6935,8 +9793,7 @@ local function update_attack_substate_body(goal, state, world, info)
             -- charge/aim/engage to all use. (Done unconditionally here
             -- in case the standoff itself ends up being target_for_build
             -- — the original best-only path doesn't set aim_mx/my then.)
-            local off = shield.AIM_OFFSETS_TILE_FIRE[target_for_build.best_aim_idx]
-                        or shield.AIM_OFFSETS_TILE_FIRE[1]
+            local off = shield.fire_aim(target_for_build.best_aim_idx)
             goal.aim_mx = pmx + off[1]
             goal.aim_my = pmy + off[2]
             -- Same aim in world units, for the GO gate / steering / sanity check.
@@ -6961,7 +9818,6 @@ local function update_attack_substate_body(goal, state, world, info)
         -- if we're still short here, gathering would either be wasted
         -- (no nearby forest reachable from the standoff) or undoing
         -- the approach we just finished. Degrade to no-shield aim.
-        local cost_per_wall = C.WALL_SHIELD_BUILD_COST or 2
         local needs_build = pots and #pots > 0
         -- Wall-building is a PPT-only behavior. If the per-tick health
         -- check has demoted us to non-PPT (pill HP < threshold), the
@@ -6997,7 +9853,8 @@ local function update_attack_substate_body(goal, state, world, info)
           needs_build = false
           why_no_build = "charge now (attack ping) - no more blockers"
         end
-        local trees_needed = needs_build and (#pots * cost_per_wall) or 0
+        -- a planned pill drop (pt2_kind "pill") costs a pill's trees
+        local trees_needed = needs_build and require("pt2_attack").plan_trees(pots) or 0
         if needs_build and (info.trees or 0) < trees_needed then
           needs_build = false
           why_no_build = string.format("not enough trees (%d/%d for %d walls) at standoff",
@@ -7138,7 +9995,10 @@ local function update_attack_substate_body(goal, state, world, info)
         if goal._wall_build_list then
           for _, _p in ipairs(goal._wall_build_list) do
             local _tt = U.ttype(_p.mx, _p.my)
-            if _tt == C.T_BUILDING or _tt == C.T_HALFBUILD or _tt == C.T_PILLBOX then
+            -- A friendly pill worth a wall or more is a blocker too (the
+            -- terrain map does not show pills).
+            if _tt == C.T_BUILDING or _tt == C.T_HALFBUILD or _tt == C.T_PILLBOX
+               or require("pill_cover").square_walls(world, _p.mx, _p.my) > 0 then
               _have_blocker = true; break
             end
           end
@@ -7187,17 +10047,24 @@ local function update_attack_substate_body(goal, state, world, info)
       -- Snapshot initial tile types per slot so we can tell pre-existing cover
       -- from blockers we actually placed (used by the early-success gate — one
       -- newly-built blocker is enough — and the "0 BUILT" diagnostic banner).
+      -- A friendly pill worth at least one wall (pill_cover.lua) on a slot is
+      -- cover too: the terrain map does not show pills, so look for it.
       do
+        local PC = require("pill_cover")
         local initial_tt = {}
+        local initial_pw = {}
         local preexisting = 0
         for i, p in ipairs(sorted) do
           local tt0 = U.ttype(p.mx, p.my)
           initial_tt[i] = tt0
-          if tt0 == C.T_BUILDING or tt0 == C.T_HALFBUILD or tt0 == C.T_PILLBOX then
+          initial_pw[i] = PC.square_walls(world, p.mx, p.my)
+          if tt0 == C.T_BUILDING or tt0 == C.T_HALFBUILD or tt0 == C.T_PILLBOX
+             or initial_pw[i] > 0 then
             preexisting = preexisting + 1
           end
         end
         goal._wall_build_initial_tt   = initial_tt
+        goal._wall_build_initial_pw   = initial_pw
         goal._wall_build_preexisting  = preexisting
       end
       -- Reset the LGM-progress trackers too, otherwise they retain
@@ -7219,14 +10086,36 @@ local function update_attack_substate_body(goal, state, world, info)
     -- Skip walls that are already built (could be by us, ally, or just
     -- pre-existing terrain we re-checked). Counts as progress so the
     -- give-up timer resets.
+    local PC = require("pill_cover")
     while idx <= #list do
       local target = list[idx]
       local tt = U.ttype(target.mx, target.my)
-      -- T_PILLBOX too: a slot that got a pillbox dropped on it (by us
-      -- using one of the carried pills as a blocker) is just as valid
-      -- a shield as a wall — even better since the pillbox actively
-      -- shoots back. Advance past it.
-      if tt == C.T_BUILDING or tt == C.T_HALFBUILD or tt == C.T_PILLBOX then
+      -- A pill on the slot too (pill_cover.slot_done): a slot that got a
+      -- pillbox dropped on it (by us using one of the carried pills as a
+      -- blocker) is just as valid a shield as a wall — even better since
+      -- the pillbox actively shoots back. The terrain map does not show
+      -- pills, so the old T_PILLBOX test never matched and the loop waited
+      -- for a wall on the pill (player 0, ticks 15858-17090: pill #4 on
+      -- (140,127), "0 built" after 250 ticks, replan). Any pill counts here,
+      -- whatever its owner or health: no wall can go on it. Its cover is
+      -- counted below (5 * floor(health / 5) shots for a friendly pill).
+      -- PT2_START_BUILDER_SAFE: a take wall dropped for the builder's
+      -- safety (pt2_attack.shield_wall_ok) is passed over too.
+      if goal._pt2 and require("pt2_attack").shield_wall_skipped(goal, target.mx, target.my) then
+        idx = idx + 1
+        goal._wall_build_last_progress = now
+        goal._wall_idx_started = nil
+      elseif C.SHIELD_SLOT_FIXES and world.base_at
+             and world.base_at[target.my * C.MAP_W + target.mx] then
+        -- C.SHIELD_SLOT_FIXES: a base square is no slot (the engine refuses
+        -- a build there); pass it over, as a slot already done.
+        idx = idx + 1
+        goal._wall_build_last_progress = now
+        goal._wall_idx_started = nil
+      elseif PC.slot_done(world, target.mx, target.my, tt) then
+        if tt ~= C.T_BUILDING and tt ~= C.T_HALFBUILD and tt ~= C.T_PILLBOX then
+          local sp = PC.pill_on_square(world, target.mx, target.my)
+        end
         idx = idx + 1
         goal._wall_build_last_progress = now
         goal._wall_idx_started = nil  -- reset per-wall sub-timer
@@ -7335,13 +10224,17 @@ local function update_attack_substate_body(goal, state, world, info)
     -- wall or a dropped pillbox on a slot that wasn't cover when we started —
     -- end the build phase successfully instead of grinding through the rest of
     -- the queue. (Counts only T_BUILDING/T_PILLBOX, not a still-rising halfwall.)
+    -- A friendly pill worth at least one wall on a slot counts as a blocker
+    -- (pill_cover.slot_blocker).
     local newly_built = 0
     do
       local initial_tt = goal._wall_build_initial_tt or {}
+      local initial_pw = goal._wall_build_initial_pw or {}
       for i, p in ipairs(list) do
         local tt1 = U.ttype(p.mx, p.my)
-        local now_block = (tt1 == C.T_BUILDING or tt1 == C.T_PILLBOX)
+        local now_block = PC.slot_blocker(world, p.mx, p.my, tt1)
         local was_block = (initial_tt[i] == C.T_BUILDING or initial_tt[i] == C.T_HALFBUILD or initial_tt[i] == C.T_PILLBOX)
+                          or (initial_pw[i] or 0) > 0
         if now_block and not was_block then newly_built = newly_built + 1 end
       end
     end
@@ -7362,24 +10255,17 @@ local function update_attack_substate_body(goal, state, world, info)
     if built_enough and idx <= #list and not stalled then
     end
 
-    -- Cover-sufficient: a friendly pill blocker is worth 3 walls (PILLS_MAX_HEALTH
-    -- 15 vs WALL_HP_FULL 5 shots-to-break), matching the shield scorer. Sum the
-    -- current cover among the slots in shots and stop the build the moment it
-    -- reaches PPT_COVER_TARGET_SHOTS — so one dropped/pre-existing pill ends it
-    -- immediately, while a walls-only shield still builds out to three walls.
+    -- Cover-sufficient: a friendly pill on a slot is worth floor(health / 5)
+    -- walls of SHIELD_WALL_COVER_SHOTS (5) shots each (pill_cover.slot_cover_shots), so a
+    -- 15-health pill is 15 shots, a 10-health pill 10 and a 4-health pill 0.
+    -- Sum the current cover among the slots in shots and stop the build the
+    -- moment it reaches PPT_COVER_TARGET_SHOTS — so one full-health
+    -- dropped/pre-existing pill ends it immediately, a 10-health pill needs one
+    -- wall more, while a walls-only shield still builds out to three walls.
     -- Independent of the blitz gate (real cover is real cover, solo or not).
     local cover_shots = 0
     for _, p in ipairs(list) do
-      local tt1 = U.ttype(p.mx, p.my)
-      if tt1 == C.T_PILLBOX then
-        local fp = M.find_pill_at(world, p.mx, p.my)
-        if fp and (fp.owner == "friendly" or fp.owner == "allied")
-           and (fp.health or 0) > 0 then
-          cover_shots = cover_shots + (C.PILLS_MAX_HEALTH or 15)
-        end
-      elseif tt1 == C.T_BUILDING or tt1 == C.T_HALFBUILD then
-        cover_shots = cover_shots + (C.WALL_HP_FULL or 5)
-      end
+      cover_shots = cover_shots + PC.slot_cover_shots(world, p.mx, p.my, U.ttype(p.mx, p.my))
     end
     local cover_enough = cover_shots >= (C.PPT_COVER_TARGET_SHOTS or 15)
     if cover_enough and idx <= #list and not stalled then
@@ -7421,6 +10307,44 @@ local function update_attack_substate_body(goal, state, world, info)
       end
     end
 
+    -- Pill take v2 (goal._pt2, master on only): every planned wall must
+    -- stand in our map before the tank leaves the hold point to fire. No
+    -- early ends (one blocker, cover target, last wall in flight). When the
+    -- queue ends or stalls with a wall missing, ban this angle and plan
+    -- again (blocked_line_replan; SANITY_PILL_REPLANS_MAX gives up).
+    if goal._pt2 and not goal._charge_now then
+      -- PT2_START_BUILDER_SAFE: the walls dropped for the builder's safety
+      -- are not missing; the take goes on with the rest
+      local PA = require("pt2_attack")
+      local live = list
+      if goal._pt2_shield_skip then
+        live = {}
+        for _, p in ipairs(list) do
+          if not PA.shield_wall_skipped(goal, p.mx, p.my) then live[#live + 1] = p end
+        end
+      end
+      local missing = 0
+      for _, p in ipairs(live) do
+        if PC.slot_cover_shots(world, p.mx, p.my, U.ttype(p.mx, p.my)) <= 0 then missing = missing + 1 end
+      end
+      built_enough, cover_enough = false, false
+      goal._last_wall_early = nil
+      if missing == 0 then
+        if idx <= #list then
+        end
+        idx = #list + 1
+      elseif PA.start_now_check(goal, world, info, now, live) then
+        -- PT2_START_WHILE_BUILDING: the armour holds the shells that get
+        -- through; the builder builds the rest while the take goes on
+        idx = #list + 1
+      elseif idx > #list or stalled then
+        local abandon, bucket, tries = blocked_line_replan(state, goal, pmx, pmy, now)
+        if abandon then
+          clear_attack_goal(state, "pill take v2: planned walls could not be built")
+        end
+        return
+      end
+    end
     -- CHARGE NOW: stop building; what stands is the shield.
     if idx > #list or stalled or built_enough or goal._last_wall_early or cover_enough
        or goal._charge_now then
@@ -7515,6 +10439,40 @@ local function update_attack_substate_body(goal, state, world, info)
       end
     end
 
+    -- C.CHARGE_BLOCKED_REPLAN (Andrew, 2026-12-07; 20261207_003915_2_shakedown_oil
+    -- bot1 t=23255-23383): the tank pushes into a live pill / wall on its drive
+    -- line to the standoff and does not move. CHARGE_LEEWAY saw the obstacle
+    -- but kept the spot; STUCK_FLEE fired 128 ticks later and the soldier left
+    -- the blitz. Now: moved less than 0.1 tile for CHARGE_BLOCKED_TICKS while
+    -- the line from the tank to the standoff is blocked (M.drive_line_blocked)
+    -- -> ban the angle and pick another spot (blocked_line_replan; give up
+    -- after SANITY_PILL_REPLANS_MAX spots).
+    if C.CHARGE_BLOCKED_REPLAN and goal.standoff_fx and goal.standoff_fy then
+      local tfx, tfy = info.tankx / 256.0, info.tanky / 256.0
+      local lx, ly = goal._cbr_fx, goal._cbr_fy
+      if not lx or (tfx - lx) * (tfx - lx) + (tfy - ly) * (tfy - ly) > 0.01 then
+        goal._cbr_fx, goal._cbr_fy, goal._cbr_since = tfx, tfy, now
+      elseif now - (goal._cbr_since or now) >= (C.CHARGE_BLOCKED_TICKS or 50) then
+        local sfx, sfy = goal.standoff_fx, goal.standoff_fy
+        local smx, smy = math.floor(sfx), math.floor(sfy)
+        local far = (tfx - sfx) * (tfx - sfx) + (tfy - sfy) * (tfy - sfy) > 0.25
+        local bl, bmx, bmy, what = false, nil, nil, nil
+        if far then
+          bl, bmx, bmy, what = M.drive_line_blocked(world, tfx, tfy, sfx, sfy, smx, smy)
+        end
+        if bl then
+          goal._cbr_fx, goal._cbr_fy, goal._cbr_since = nil, nil, nil
+          local abandon, bucket, tries = blocked_line_replan(state, goal, pmx, pmy, now)
+          if abandon then
+            clear_attack_goal(state, "charge blocked on the drive line")
+            return
+          end
+          if goal._blitz then goal._blitz_brj_resync = true end
+          return
+        end
+      end
+    end
+
     -- Shot-path obstacle check: every tick, simulate the shell path
     -- and count obstacles. Updates _bullets_needed so the swerve
     -- trigger accounts for walls/trees that need clearing before the
@@ -7523,7 +10481,11 @@ local function update_attack_substate_body(goal, state, world, info)
     -- or insufficient ammo when the shot DOES reach.
     do
       local pill_hp_live = pill and pill.health or 0
-      local obstacle_shots, obstacle_reason, reached = shot_path_obstacle_count(info, goal, world)
+      -- C.SHOOT_PILL_ABORT_FIX: credit trees / walls our shells in flight
+      -- will clear (same as shoot_pill). raw_obs = the old count, for the log.
+      local obstacle_shots, obstacle_reason, reached, raw_obs = shot_path_obstacle_count(
+        info, goal, world, nil, nil, nil, nil, nil,
+        goal._clear_hits_tick == now and goal._clear_hits or nil)
       if obstacle_shots == math.huge then
         -- ── Step 0 of the blocked-line ladder: are we even there yet? ──
         -- loss_b6 bot3 t=9483: the blitz commander was 8 tiles short of its
@@ -7551,10 +10513,17 @@ local function update_attack_substate_body(goal, state, world, info)
             at_spot = (tdx * tdx + tdy * tdy) <= (qdx * qdx + qdy * qdy)
           end
         end
-        if at_spot then
+        if at_spot or C.CHARGE_LEEWAY then
           -- Step 1: try the pill's other aim points from where we are standing.
-          local ladder = try_reaim(state, goal, world, info.tankx, info.tanky,
-                                   pmx, pmy, now, "CHARGE", obstacle_reason)
+          -- C.CHARGE_LEEWAY: from where the tank will stop, while it is still
+          -- moving, and before it reaches the spot too (charge_leeway).
+          local ladder
+          if C.CHARGE_LEEWAY then
+            ladder = charge_leeway(state, goal, world, info, pmx, pmy, now, at_spot, obstacle_reason)
+          else
+            ladder = try_reaim(state, goal, world, info.tankx, info.tanky,
+                               pmx, pmy, now, "CHARGE", obstacle_reason)
+          end
           if ladder == "blocked" then
             -- Step 2: nothing on this pill is shootable from this spot. Ban the
             -- angle and go find another spot; only give the take up once
@@ -7580,6 +10549,11 @@ local function update_attack_substate_body(goal, state, world, info)
         -- reduced) so info.shells doesn't undercount and false-abort.
         local in_flight = goal._on_target_in_flight or 0
         local avail_shots = info.shells + in_flight
+        if C.SHOOT_PILL_ABORT_FIX and avail_shots >= total_needed
+           and info.shells + (goal._on_target_in_flight_raw or in_flight) < (raw_obs or obstacle_shots) + pill_hp_live
+           and goal._abort_fix_logged ~= info.shells then
+          goal._abort_fix_logged = info.shells   -- once per shell count, not every tick
+        end
         -- In a 2+ blitz, don't abort for insufficient ammo: the ally(ies) share the
         -- finishing shells, so the team's combined fire can drop the pill even when
         -- OUR magazine alone can't. Only a solo (or lone-"blitz"-of-one) take needs
@@ -7662,6 +10636,7 @@ local function update_attack_substate_body(goal, state, world, info)
       local _soak_ok = commit_soak_finish(goal, state, info)
       local _tank_finish = _soak_ok and (pill.health or 0) <= (C.TANK_FINISH_MAX_HP or 3)
                            and (pill.anger or 0) <= (C.TANK_FINISH_MAX_ANGER or 0.25)
+                           and not (goal._pt2 and goal._pt2.finish)  -- v2 finish: swerve stays on
       local _kill_locked = goal._kill_attempt and (goal._on_target_in_flight or 0) >= (pill.health or 0)
       local _hits_swerve = (goal._charge_hits_total or 0) >= (C.ATTACK_CURVE_AFTER_HITS or 3)
       -- "Blitz only when hit": an UNDAMAGED committed blitzer in a 3+ party holds
@@ -7690,6 +10665,18 @@ local function update_attack_substate_body(goal, state, world, info)
     if goal._aim_locked then
       compute_best_swerve_dir(goal, world, pmx, pmy, tmx, tmy)
 
+      -- PT2_REPAIR_BLOCKER_FIRST (owner's yes, Nov 24): a damaged built
+      -- blocker pill of this take is repaired to full before the first
+      -- shot. The tank waits here, at the approach point, while the repair
+      -- goes out or is on its way (quick_repair.lua first_hold); aim_tick
+      -- is bumped so the aim timeout does not fire meanwhile.
+      if require("quick_repair").first_hold(state, world, info, now, goal) then
+        goal.aim_tick = now
+        -- HAUL_SPLIT_AIM_HOLD_EARLIER: holding = an earlier take step.
+        if C.HAUL_SPLIT_AIM_HOLD_EARLIER then require("goals").aim_hold_mark(goal, "repair", now, pill, info) end
+        return
+      end
+
       -- Anger cool-down gate: don't commit to the take while the pill
       -- is still hot. We wait in aim until anger drops to <= 0.65.
       -- aim_tick is bumped each waiting tick so the 3-second aim
@@ -7702,16 +10689,29 @@ local function update_attack_substate_body(goal, state, world, info)
       if pill and (pill.health or 0) == 1 and not goal._charge_now_careful
          and info.armour >= (C.ATTACK_RUSH_MIN_ARMOUR or 5)
          and anger <= (C.ATTACK_RUSH_MAX_ANGER or 0.34)
-         and U.mdist(bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8), pmx, pmy) <= (C.HARDLINE_ENGAGE_RANGE or 10) then
+         and U.rdist(bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8), pmx, pmy) <= (C.HARDLINE_ENGAGE_RANGE or 10) then
         goal.substate    = "kill_hardline"
         goal._kill_rush  = true
         goal._aim_locked = nil
         return
       end
-      -- CHARGE NOW: no wait for the pill to cool.
-      if anger > 0.65 and not goal._charge_now then
+      -- CHARGE NOW: no wait for the pill to cool. Pill take v2's finish
+      -- (PT2_FINISH_NO_COVER_MAX_ANGER) picked this spot for a 1-health
+      -- pill at up to that anger: no wait either.
+      -- PT2_AIM_COOL_BY_BLOCKERS: standing blockers of this take cut the
+      -- wait (M.aim_cool_hold); the hold's start ends when the hold ends.
+      local _cool_hold = anger > 0.65 and not goal._charge_now and not (goal._pt2 and goal._pt2.finish)
+      if _cool_hold and C.PT2_AIM_COOL_BY_BLOCKERS then
+        _cool_hold = M.aim_cool_hold(goal, world, anger, now)
+      end
+      if not _cool_hold and goal._aim_cool then goal._aim_cool.tick = nil end
+      if _cool_hold then
         goal.aim_tick = now
+        -- HAUL_SPLIT_AIM_HOLD_EARLIER: holding = an earlier take step.
+        if C.HAUL_SPLIT_AIM_HOLD_EARLIER then require("goals").aim_hold_mark(goal, "anger", now, pill, info) end
       else
+      -- HAUL_SPLIT_AIM_HOLD_EARLIER: the hold is over, aim goes on.
+      if goal._aim_hold then require("goals").aim_hold_mark(goal, nil, now, pill, info) end
 
       -- Check for trees between tank and crosshairs (pill direction).
       -- Skip detree entirely for shielded pill takes — the shield scan
@@ -7729,11 +10729,20 @@ local function update_attack_substate_body(goal, state, world, info)
         goal._detree_shells_at_start = info.shells  -- baseline for actual shots fired
         goal._detree_shots_needed = trees
         print(string.format(TAG .. " ATTACK: aimed, clearing %d trees", trees))
-      elseif goal._is_ppt and goal._shield_scan then
+      elseif goal._is_ppt and goal._shield_scan and not (goal._pt2 and goal._pt2.finish) then
+        -- (A pill take v2 finish has no wall to line up behind, so it takes
+        -- the charge below: a fast drive in, then engage with the swerve.)
         -- Shielded: skip the aggressive charge — move carefully into
         -- range, re-aim precisely, then shoot.
         goal.substate = "in_range_position"
         goal._aim_locked = nil
+        -- PT2_FAST_SETUP (Andrew's spec, Nov 18): a v2 take that qualifies
+        -- drives onto the standoff already aimed (fast_setup.lua).
+        if C.PT2_FAST_SETUP then
+          goal._fs = require("fast_setup").plan_for_goal(state, goal, info, world, now,
+                                                         shot_path_obstacle_count)
+          if fs_body_fit_replan(state, goal, pmx, pmy, now) then return end
+        end
         print(TAG .. " ATTACK: shielded aimed, moving into firing range")
       else
         -- Demote-on-missing-scan: if we were PPT but lost the shield
@@ -7749,6 +10758,11 @@ local function update_attack_substate_body(goal, state, world, info)
         local unsafe = armour_unsafe_for_pill_take(info, pill and pill.health, blitz_2plus, goal)
         if unsafe then
           clear_attack_goal(state, "abort@charge_entry — " .. unsafe)
+          return
+        end
+        -- PT2_START_BUILDER_SAFE: no charge while the take's fire would
+        -- kill the builder out on a take wall; stay in aim, ask next tick.
+        if require("pt2_attack").builder_fire_hold(state, goal, world, info, now) then
           return
         end
         goal.substate = "charge"
@@ -7816,7 +10830,24 @@ local function update_attack_substate_body(goal, state, world, info)
   -- transition out.
   -- ══════════════════════════════════════════════════════════════════
   if goal.substate == "in_range_position" then
-    if not goal.standoff_mx then
+    -- PT2_FAST_SETUP: the setup run owns the tick while goal._fs is set
+    -- (fast_setup.lua); it returns false when it hands back to this code.
+    if goal._fs and require("fast_setup").attack_tick(state, goal, info, world, now,
+                                                      shot_path_obstacle_count) then
+      -- handled
+    elseif goal._fs_blocked then
+      -- PT2_FAST_SETUP_BLOCKED_REPLAN: the run stopped off its standoff and
+      -- the shot from there misses (fast_setup.attack_tick): the standoff
+      -- is out of reach, so ban this angle and plan again.
+      local fb = goal._fs_blocked
+      goal._fs_blocked = nil
+      local sofx, sofy = goal.standoff_fx or -1, goal.standoff_fy or -1
+      local abandon, bucket, tries = blocked_line_replan(state, goal, pmx, pmy, now)
+      if abandon then
+        clear_attack_goal(state, "fast setup: standoff out of reach")
+      end
+      return
+    elseif not goal.standoff_mx then
       goal.substate = "plan_position"
       goal.scan_spots = nil
       goal._shield_scan = nil
@@ -8045,8 +11076,33 @@ local function update_attack_substate_body(goal, state, world, info)
     if on_pill and not goal._finetune_reached_tap then
       goal._finetune_reached_tap = goal._finetune_taps or 0
     end
+    -- Turn-in limit. Knob off: every tick since the shot first reached the
+    -- pill counts. Knob on (C.CLEAR_TURN_TAP_PROGRESS): a tick that brings the
+    -- gun closer to the nearest clear angle than ever before in this finetune
+    -- does not count, with a hard cap of 2 x CLEAR_TURN_IN_TAPS ticks. Steering
+    -- then turns toward that clear angle (goal._finetune_lane_dir), not the
+    -- pill centre, so a tap that jumps past a narrow lane turns back to it.
+    local _ti_extra = (on_pill and goal._finetune_reached_tap)
+                      and ((goal._finetune_taps or 0) - goal._finetune_reached_tap) or 0
+    local _ti_give_up = on_pill and goal._finetune_reached_tap
+                        and _ti_extra >= CLEAR_TURN_IN_TAPS
+    goal._finetune_lane_dir = nil
+    if C.CLEAR_TURN_TAP_PROGRESS and on_pill and not _fine_clear
+       and goal._finetune_reached_tap then
+      local lane_dir, lane_err = M.finetune_lane_target(info, goal, world, angle_f)
+      goal._finetune_lane_dir = lane_dir
+      local _ti_raw
+      _ti_extra, _ti_raw, _ti_give_up = require("aim_lane").turn_in_step(
+        goal, goal._finetune_taps or 0, lane_err, CLEAR_TURN_IN_TAPS)
+    end
 
-    if on_pill and _fine_clear then
+    if on_pill and _fine_clear
+       and require("pt2_attack").builder_fire_hold(state, goal, world, info, now) then
+      -- PT2_START_BUILDER_SAFE: the builder is out on a take wall and the
+      -- take's fire would get him killed (a pill shell on his trip). Hold
+      -- the verified aim; ask again next tick. The finetune clock waits too.
+      goal._finetune_start = (goal._finetune_start or now) + 1
+    elseif on_pill and _fine_clear then
       -- Lock the verified angle as the new aim point so shoot_pill's
       -- corner-correction tap (steering.lua's shoot_pill block) doesn't
       -- pull the angle back toward the original shield-scan corner —
@@ -8076,12 +11132,11 @@ local function update_attack_substate_body(goal, state, world, info)
       print(string.format(TAG ..
         " ATTACK: finetune verified (angle %.2f, %d taps) — opening fire",
         angle_f, goal._finetune_taps or 0))
-    elseif on_pill and goal._finetune_reached_tap
-       and ((goal._finetune_taps or 0) - goal._finetune_reached_tap) >= CLEAR_TURN_IN_TAPS then
+    elseif _ti_give_up then
       -- Reached the pill but the blocker is still on the lane after a few more
       -- brad of turn-in — the lane is pinched (e.g. friendly pill + own walls
       -- straddle it). Give up here rather than firing a blocked shot.
-      local extra = (goal._finetune_taps or 0) - goal._finetune_reached_tap
+      local extra = _ti_extra
       print(string.format(TAG ..
         " ATTACK: reached pill but blocker won't clear after +%d turn-in taps (angle %.2f, pill@(%d,%d)) — aborting",
         extra, angle_f, pmx, pmy))
@@ -8150,13 +11205,26 @@ local function update_attack_substate_body(goal, state, world, info)
     do
       local first_shoot_tick = not goal._shoot_reach_checked
       goal._shoot_reach_checked = true
-      local obstacle_shots, obstacle_reason, reached = shot_path_obstacle_count(info, goal, world)
+      -- C.SHOOT_PILL_ABORT_FIX: a tree or wall our shells in flight will
+      -- clear costs no more shots (goal._clear_hits, this tick's
+      -- update_shot_accounting). raw_obs is the old count, for the log line.
+      local obstacle_shots, obstacle_reason, reached, raw_obs = shot_path_obstacle_count(
+        info, goal, world, nil, nil, nil, nil, nil,
+        goal._clear_hits_tick == now and goal._clear_hits or nil)
       local total_needed = obstacle_shots + pill_hp
       -- Credit shells already in flight toward the pill: they've left inventory
       -- but haven't reduced pill_hp yet, so info.shells alone undercounts our
       -- effective ammo and false-aborts a take that's actively landing shots.
       local in_flight = goal._on_target_in_flight or 0
       local avail_shots = info.shells + in_flight
+      -- C.SHOOT_PILL_ABORT_FIX: say so when the fix keeps a take the old
+      -- count would have dropped (old count: every tree stops a shell).
+      if C.SHOOT_PILL_ABORT_FIX and obstacle_shots ~= math.huge
+         and avail_shots >= total_needed
+         and info.shells + (goal._on_target_in_flight_raw or in_flight) < (raw_obs or obstacle_shots) + pill_hp
+         and goal._abort_fix_logged ~= info.shells then
+        goal._abort_fix_logged = info.shells   -- once per shell count, not every tick
+      end
       if obstacle_shots == math.huge then
         -- Blocked-line ladder (loss_b6 bot3 t=9483 is the charge-side twin).
         -- We are parked behind the shield at our engage spot, so a blocked line
@@ -8273,7 +11341,14 @@ local function update_attack_substate_body(goal, state, world, info)
     local tank_finish = soak_ok and pill and (pill.health or 0) > 0
                         and (pill.health or 0) <= (C.TANK_FINISH_MAX_HP or 3)
                         and (pill.anger or 0) <= (C.TANK_FINISH_MAX_ANGER or 0.25)
+                        and not (goal._pt2 and goal._pt2.finish)  -- v2 finish: swerve stays on
     if pill_hp <= 0 then
+      -- Pill take v2 chain (HOLD): the next pill of the chain is shot from
+      -- this same spot, so no swerve and no capture yet.
+      if goal._pt2 and C.PILLTAKE_V2_EVALUATOR
+         and require("pt2_attack").chain_next(state, goal, world, info, now) then
+        return
+      end
       -- Pill actually dead → kill swerve (rush to capture after).
       -- Pill-suicider: no swerve at all — run the post-kill capture handoff
       -- right here instead of after a swerve, then bail (goal is wiped).
@@ -8306,6 +11381,14 @@ local function update_attack_substate_body(goal, state, world, info)
     -- here: it returned above through suicider_kill_handoff, because a suicider
     -- does not swerve in ANY situation — not even the rush-to-capture one.
     if should_swerve and not pill_dead and state.is_pill_suicider then
+      should_swerve = false
+    end
+    -- Pill take v2 chain (HOLD): the spot is in the next pill's shadow only
+    -- while the tank stays on it, so the kill-locked swerve is not made while
+    -- a chain pill is still to come. Being hit still swerves.
+    if should_swerve and not pill_dead and goal._pt2 and C.PILLTAKE_V2_EVALUATOR
+       and goal._shoot_hits_total < C.ATTACK_CURVE_AFTER_HITS
+       and require("pt2_attack").has_next(goal, world) then
       should_swerve = false
     end
 
@@ -8364,6 +11447,7 @@ local function update_attack_substate_body(goal, state, world, info)
       local _tank_finish = _soak_ok and pill and (pill.health or 0) > 0
                            and (pill.health or 0) <= (C.TANK_FINISH_MAX_HP or 3)
                            and (pill.anger or 0) <= (C.TANK_FINISH_MAX_ANGER or 0.25)
+                           and not (goal._pt2 and goal._pt2.finish)  -- v2 finish: swerve stays on
       -- "Blitz only when hit": an UNDAMAGED committed blitzer in a 3+ party holds
       -- its proactive swerves. Folded into _kill_locked (kills that disjunct in
       -- BOTH should_swerve and the crosshairs_off branch) and added to the
@@ -8400,8 +11484,12 @@ local function update_attack_substate_body(goal, state, world, info)
       -- Float angle so the displayed crosshair matches the engine's
       -- actual firing direction; info.direction is a floor and would
       -- show the crosshair offset from the true shell path.
+      -- C.SHELL_MODEL_RULES_ALL: the burst of the longest sight from the
+      -- rules (off: 7.0 tiles, 128 * 14 wu).
+      local _ON = KL.all_on()
       local cx, cy = U.crosshair_at(info.tankx, info.tanky,
-                                    info.tank_angle or info.direction, 7.0)
+                                    info.tank_angle or info.direction,
+                                    KL.max_travel(_ON) / 256.0)
       local cdx, cdy = cx - (pmx + 0.5), cy - (pmy + 0.5)
       local crosshairs_off = math.sqrt(cdx * cdx + cdy * cdy) > 0.7
 
@@ -8559,11 +11647,33 @@ local function update_attack_substate_body(goal, state, world, info)
     if (goal._swerve_turn_ticks_left or 0) > 0 then
       goal._swerve_turn_ticks_left = goal._swerve_turn_ticks_left - 1
     end
+    -- PT2_FINISH_SWERVE_TURN_TICKS (Andrew, Nov 17): on pill take v2's
+    -- finish path the swerve ends when its turn ticks run out, not when the
+    -- shells stop. A dead pill goes to capture_pill; a live one with our
+    -- shells still on the way waits for them (the extend branch below);
+    -- else post_engage picks the next move.
+    if not finish and (C.PT2_FINISH_SWERVE_TURN_TICKS or 0) > 0
+       and goal._pt2 and goal._pt2.finish
+       and (goal._swerve_turn_ticks_left or 0) <= 0 then
+      finish = true
+    end
     goal._swerve_ticks_left = finish and 0 or 1
     if goal._swerve_ticks_left <= 0 then
       -- Swerve done — check if pill died.
       -- Detailed diagnostic logged BEFORE the dead-check so we can see
       -- exactly which state drove the decision. BRAIN_LOG_SWERVE gate.
+      -- C.PT2_FINISH_CAPTURE_LOCK (Andrew, Nov 17): on the finish path, when
+      -- the turn ticks are out, the pill lives and our kill shell is in the
+      -- air, drive to a dead pill for as long as the shell flies, if the
+      -- armour check passes (pt2_kill_lock.lua). Tried once per swerve; a
+      -- skip keeps the old wait (the extend branch below).
+      local _klock = nil
+      if C.PT2_FINISH_CAPTURE_LOCK and pill and pill.health > 0
+         and goal._pt2 and goal._pt2.finish and not goal._pt2_lock_tried
+         and (goal._swerve_turn_ticks_left or 0) <= 0
+         and (goal._on_target_in_flight or 0) >= pill.health then
+        _klock = require("pt2_kill_lock").try_start(state, world, info, goal, pill, now)
+      end
       if not pill or pill.health <= 0 then
         -- Drop the attack_pill goal, then hand it straight to capture_pill on
         -- the pill we just killed. The old behaviour left goal=none and waited
@@ -8582,6 +11692,10 @@ local function update_attack_substate_body(goal, state, world, info)
         else
           print(TAG .. " ATTACK: swerve done, pill dead — releasing to capture_pill")
         end
+      elseif _klock then
+        clear_attack_goal(state, "pt2 finish: capture lock while our kill shell flies")
+        require("pt2_kill_lock").install(state, world, info, _klock, now)
+        return
       elseif (goal._on_target_in_flight or 0) >= pill.health then
         -- Pill still alive but enough on-target shells are in flight
         -- to expect a kill. Don't drop into post_engage yet (it'd
@@ -8704,6 +11818,7 @@ local function update_attack_substate_body(goal, state, world, info)
   -- a different pill's candidate cluster — a take it's no longer on.
   -- (Followed-tank filtering is already handled by the host binding
   -- overlay_* only in the followed bot, so this is purely the pill guard.)
+  -- Pill take v2 layers (pt2_viz.lua): drawn from v2's kept result.
   local _ssc = goal._shield_scan
   if _ssc and _ssc.pill and _ssc.pill.mx == goal.mx and _ssc.pill.my == goal.my then
     shield.draw_overlay(_ssc, now)
@@ -8864,13 +11979,17 @@ local function update_attack_substate_body(goal, state, world, info)
   -- DRAW scan results every tick (persisted in goal.scan_spots)
   -- ══════════════════════════════════════════════════════════════════
 
-  -- ══════════════════════════════════════════════════════════════════
-  -- Persistent chosen-standoff marker: solid beige disc + pill id label.
-  -- Drawn every tick the attack goal has a standoff, so it stays visible
-  -- until the standoff is replaced (e.g. shield re-pick) or the goal ends.
-  -- Disc faked with concentric outline circles since the overlay primitive
-  -- has no fill mode.
-  -- ══════════════════════════════════════════════════════════════════
+end
+
+-- Persistent chosen-standoff marker: solid beige disc + pill id label.
+-- Drawn every tick the attack goal has a standoff, so it stays visible
+-- until the standoff is replaced (e.g. shield re-pick) or the goal ends.
+-- Disc faked with concentric outline circles since the overlay primitive
+-- has no fill mode. Drawn from M.update_attack_substate after the body, not
+-- at the body's end: the blitz_wait handler returns early every tick, so a
+-- parked blitz soldier / commander showed no marker
+-- (20261207_003915_1_shakedown_oil bot1 t=19683).
+local function draw_standoff_marker(goal)
   if goal.standoff_fx or goal.standoff_mx then
     local sfx = goal.standoff_fx or (goal.standoff_mx + 0.5)
     local sfy = goal.standoff_fy or (goal.standoff_my + 0.5)
@@ -8880,21 +11999,26 @@ local function update_attack_substate_body(goal, state, world, info)
     if goal.target_id then
     end
   end
-
 end
 
 -- A wall-pass take (goal.through_walls, C.ATTACK_PILL_WALL_FALLBACK) runs with
 -- spot_margin's walls_ok on, so every shell-line test it makes (re-aim ladder,
 -- blitz margin, spot checks) treats built walls as shells to spend. Off again
 -- on the way out; walls_reset at the top of each think covers a budget kill.
-local function walls_off(...)
+-- It also draws the standoff marker (draw_standoff_marker above).
+local function walls_off(goal, state, ...)
   SM.walls_ok = false
+  if goal and state.goal == goal then draw_standoff_marker(goal) end
   return ...
 end
 
 function M.update_attack_substate(goal, state, world, info)
+  -- C.PT2_FINISH_CAPTURE_LOCK: end the capture lock the tick it must end.
+  if state._pt2_lock then
+    require("pt2_kill_lock").update(state, world, info, state.tick or 0)
+  end
   SM.walls_ok = (goal and goal.through_walls) and true or false
-  return walls_off(update_attack_substate_body(goal, state, world, info))
+  return walls_off(goal, state, update_attack_substate_body(goal, state, world, info))
 end
 
 function M.walls_reset()
@@ -8959,13 +12083,16 @@ end
 local HEAT_MAX_HITS = 4
 
 -- Hits already landed on a pill, inferred from world.lua's anger proxy.
+-- The map is pt2_start.anger_hits (shared with the pill take start check
+-- and pt2_kill_lock); C.PT2_START_ANGER_RISE picks the rule there.
 local function heat_hits_landed(anger)
-  local bump = C.PILL_ANGER_BUMP or 0.3333
-  if bump <= 0 then return 0 end
-  local n = math.floor((anger or 0) / bump + 0.5)
-  if n < 0 then n = 0 elseif n > HEAT_MAX_HITS then n = HEAT_MAX_HITS end
+  local n = require("pt2_start").anger_hits(anger, C.PILL_ANGER_BUMP or 0.3333)
+  if n > HEAT_MAX_HITS then n = HEAT_MAX_HITS end
   return n
 end
+
+-- Exported for pt2_kill_lock.lua (the pill reload ladder).
+M.heat_hits_landed = heat_hits_landed
 
 -- Shells needed to take a pill at `anger` all the way to PILLBOX_MAX_FIRERATE.
 function M.heat_pill_shots_needed(anger)
@@ -9037,7 +12164,8 @@ local function heat_pill_select(state, world, info, goal, target, now, tmx, tmy,
   table.sort(ids)
 
   local d_us_enemy   = heat_tdist(tmx, tmy, target.mx, target.my)
-  local fire_range_wu = ((info.gunrange or 14) / 2.0) * 256
+  -- C.SHELL_MODEL_RULES_ALL: the burst from the rules (off: 128 * sight).
+  local fire_range_wu = KL.shell_travel(info.gunrange or 14, KL.all_on())
   local max_frac     = C.ATTACK_TANK_HEAT_MAX_FRAC or 0.75
   local min_hp       = C.ATTACK_TANK_HEAT_MIN_HP or 5
   local floor_mode   = (C.ATTACK_TANK_HEAT_CAP_MODE == "floor")
@@ -9134,6 +12262,12 @@ function M.heat_pill_reap(state, world, info, goal, now)
      and goal._heat_pid == act.pid then
     return
   end
+  -- The same for a defend_pill alarm volley (C.DEFEND_ALARM_HEAT): the defend
+  -- goal still holding it means M.defend_heat_steer owns the exit.
+  if act.defend and goal and act.goal == goal and goal.kind == "defend_pill"
+     and goal._heat_pid == act.pid then
+    return
+  end
 
   local pill  = world.pills and world.pills[act.pid] or nil
   local dead  = (not pill) or (pill.health or 0) <= 0
@@ -9149,7 +12283,11 @@ function M.heat_pill_reap(state, world, info, goal, now)
     goal._heat_hp0, goal._heat_shells0, goal._heat_start = nil, nil, nil
     goal._heat_allow, goal._heat_hold = nil, nil
     goal._heat_flight, goal._heat_fire_tick = nil, nil
-    if goal.substate == "heat_pill" then goal.substate = nil end
+    if goal.substate == "heat_pill"
+       or (goal._heat_sub and goal.substate == goal._heat_sub) then
+      goal.substate = nil
+    end
+    goal._heat_sub, goal._heat_cap_why, goal._heat_role = nil, nil, nil
   end
 end
 
@@ -9166,16 +12304,24 @@ end
 --
 -- los_fn is steering.lua's shot_path_clear -- the SAME reach-and-blocker test
 -- the fight loop uses to decide whether a shell would land on its target.
-function M.heat_pill_steer(state, world, info, goal, target, now, tmx, tmy, los_fn)
-  if not C.ATTACK_TANK_HEAT_PILL then return nil end
-  if not target or not los_fn then return nil end
+--
+-- The volley itself (continue / start) is shared with the defend_pill alarm
+-- heat (M.defend_heat_steer, C.DEFEND_ALARM_HEAT) through heat_volley_continue
+-- and heat_volley_start below; attack_tank's behaviour is unchanged.
 
+-- ── Finish / abandon an in-flight volley ──────────────────────────────
+-- Returns keys, taps while the volley runs.  When it ends it is closed out
+-- here (HEAT_EXIT, retry stamp, goal fields cleared) and the return is
+-- nil, done_reason, hits, fired.
+-- goal._heat_cap_why (set only by the defend heat) names a volley cut short
+-- of shots_needed by a cap other than health ("near_enemy_cap"); attack_tank
+-- never sets it, so its exits read hp_cap / hp_floor / maxed exactly as before.
+local function heat_volley_continue(state, world, info, goal, now, los_fn)
   local min_hp = C.ATTACK_TANK_HEAT_MIN_HP or 5
   local pid    = goal._heat_pid
   local pill   = pid and world.pills and world.pills[pid] or nil
 
-  -- ── Finish / abandon an in-flight volley ──────────────────────────────
-  if pid then
+  do
     local hits   = pill and ((goal._heat_hp0 or 0) - (pill.health or 0)) or 0
     local fired  = (goal._heat_shells0 or 0) - (info.shells or 0)
     local shots  = goal._heat_shots or 0
@@ -9214,7 +12360,8 @@ function M.heat_pill_steer(state, world, info, goal, target, now, tmx, tmy, los_
       -- is at PILLBOX_MAX_FIRERATE; otherwise its armour ran the volley short
       -- of that, named for the mode that did it (heat_allowed_shots).
       if shots < (goal._heat_need or shots) then
-        done = (C.ATTACK_TANK_HEAT_CAP_MODE == "floor") and "hp_floor" or "hp_cap"
+        done = goal._heat_cap_why
+               or ((C.ATTACK_TANK_HEAT_CAP_MODE == "floor") and "hp_floor" or "hp_cap")
       else
         done = "maxed"
       end
@@ -9241,7 +12388,7 @@ function M.heat_pill_steer(state, world, info, goal, target, now, tmx, tmy, los_
     if not done then
       local pill_wx, pill_wy = U.m2w(pill.mx), U.m2w(pill.my)
       local d_wu = U.wdist(info.tankx, info.tanky, pill_wx, pill_wy)
-      if d_wu > ((info.gunrange or 14) / 2.0) * 256 then
+      if d_wu > KL.shell_travel(info.gunrange or 14, KL.all_on()) then
         done = "out_of_range"
       elseif not los_fn(info, world, pill_wx, pill_wy, pill.mx, pill.my) then
         done = "lost_los"
@@ -9257,31 +12404,24 @@ function M.heat_pill_steer(state, world, info, goal, target, now, tmx, tmy, los_
       goal._heat_allow, goal._heat_hold = nil, nil
       goal._heat_flight, goal._heat_fire_tick = nil, nil
       goal._heat_need = nil
-      if goal.substate == "heat_pill" then goal.substate = nil end
-      return nil
+      if goal.substate == "heat_pill"
+         or (goal._heat_sub and goal.substate == goal._heat_sub) then
+        goal.substate = nil
+      end
+      goal._heat_sub, goal._heat_cap_why, goal._heat_role = nil, nil, nil
+      return nil, done, hits, fired
     end
 
     return M.heat_pill_fire(state, world, info, goal, pill, pid, hits,
                             goal._heat_shots or 0, now)
   end
+end
 
-  -- ── Consider starting a volley ────────────────────────────────────────
-  -- Heating pays only against an enemy that is actually THERE: a ghost is an
-  -- extrapolation, and the pill would burn our armour and shells at nothing.
-  -- (Same "live enemy" requirement the defend_pill heat gate applies through
-  -- C.HEAT_REQUIRE_ENEMY_RANGE.)
-  if target.ghost then return nil end
-  -- Never start one afloat. heat_pill_fire brakes the tank and holds it still
-  -- to aim, and a boated tank that stops is a boated tank that stays boated:
-  -- a measured run opened a volley at brain tick 12 while still sitting on its
-  -- spawn pond and spent 117 ticks firing from the water instead of coming
-  -- ashore. Getting onto land is always the better use of those ticks.
-  if info.inboat then return nil end
-
-  local cand = heat_pill_select(state, world, info, goal, target, now,
-                                tmx, tmy, los_fn)
-  if not cand then return nil end
-
+-- ── Start a volley on candidate `cand` ───────────────────────────────────
+-- cand = { id, pill, shots, need, hp, d_wu } as heat_pill_select builds it.
+-- `defend` (nil for attack_tank) is the defend-heat role label "D" / "N":
+-- it rides on the state mirror so the reaper can print DEFEND_HEAT_END.
+local function heat_volley_start(state, world, info, goal, cand, now, defend)
   goal._heat_pid     = cand.id
   goal._heat_shots   = cand.shots
   goal._heat_hp0     = cand.hp
@@ -9309,23 +12449,58 @@ function M.heat_pill_steer(state, world, info, goal, target, now, tmx, tmy, los_
   -- goal is replaced before it finishes (state outlives any goal table).
   state._heat_active = { pid = cand.id, goal = goal, shots = cand.shots,
                          need = cand.need, hp0 = cand.hp,
-                         shells0 = info.shells or 0 }
+                         shells0 = info.shells or 0, defend = defend }
   return M.heat_pill_fire(state, world, info, goal, cand.pill, cand.id, 0,
                           cand.shots, now)
+end
+
+-- Heat-pill executor.  Returns keys, taps while a volley is running (or
+-- starting) so attack_tank holds fire on E for those few ticks; returns nil
+-- when the fight should proceed normally.  (Full notes above
+-- heat_volley_continue.)
+function M.heat_pill_steer(state, world, info, goal, target, now, tmx, tmy, los_fn)
+  if not C.ATTACK_TANK_HEAT_PILL then return nil end
+  if not target or not los_fn then return nil end
+
+  if goal._heat_pid then
+    local k, t = heat_volley_continue(state, world, info, goal, now, los_fn)
+    if k then return k, t end
+    return nil
+  end
+
+  -- ── Consider starting a volley ────────────────────────────────────────
+  -- Heating pays only against an enemy that is actually THERE: a ghost is an
+  -- extrapolation, and the pill would burn our armour and shells at nothing.
+  -- (Same "live enemy" requirement the defend_pill heat gate applies through
+  -- C.HEAT_REQUIRE_ENEMY_RANGE.)
+  if target.ghost then return nil end
+  -- Never start one afloat. heat_pill_fire brakes the tank and holds it still
+  -- to aim, and a boated tank that stops is a boated tank that stays boated:
+  -- a measured run opened a volley at brain tick 12 while still sitting on its
+  -- spawn pond and spent 117 ticks firing from the water instead of coming
+  -- ashore. Getting onto land is always the better use of those ticks.
+  if info.inboat then return nil end
+
+  local cand = heat_pill_select(state, world, info, goal, target, now,
+                                tmx, tmy, los_fn)
+  if not cand then return nil end
+  return heat_volley_start(state, world, info, goal, cand, now, nil)
 end
 
 -- Aim at the pill and hold the trigger.  The engine's reload paces the
 -- shots; we stop when the observed armour drop says enough of them landed.
 function M.heat_pill_fire(state, world, info, goal, pill, pid, hits, shots, now)
   local keys, taps = 0, 0
-  goal.substate = "heat_pill"
+  -- attack_tank: "heat_pill".  The defend alarm heat sets goal._heat_sub to
+  -- "defend_heat_D" / "defend_heat_N" so the status line names the step.
+  goal.substate = goal._heat_sub or "heat_pill"
 
   if info.gunrange < C.GUNSIGHT_MAX then keys = bit.bor(keys, KEY_MORERANGE) end
   if info.speed > 0 then keys = bit.bor(keys, KEY_SLOWER) end
 
   local aim_dir = U.aim_at_f(info.tankx / 256.0, info.tanky / 256.0,
                              pill.mx + 0.5, pill.my + 0.5)
-  local corr = U.adiff(info.direction, aim_dir)
+  local corr = U.adiff(U.gun_angle(info), aim_dir)
   local h, t = U.aim_turn_bits(corr, 6, 1)
   keys = bit.bor(keys, h); taps = bit.bor(taps, t)
 
@@ -9347,6 +12522,247 @@ function M.heat_pill_fire(state, world, info, goal, pill, pid, hits, shots, now)
   end
 
   return keys, taps
+end
+
+-- =========================================================================
+-- defend_pill alarm heat (C.DEFEND_ALARM_HEAT, Andrew Nov 18)
+-- =========================================================================
+-- While we hold an ALARM-mode defend_pill goal for pill D and enemy tank E
+-- is at D, heat a friendly pill with the attack_tank volley machinery above
+-- (heat_volley_start / heat_volley_continue / heat_pill_fire: the same hit
+-- counting, miss allowance, MAX_TICKS ceiling, retry latch and
+-- _heat_shot_tick self stamp).
+--
+-- ENGAGED (D is under fire now) =
+--     an enemy hit on D inside DEFEND_ALARM_WINDOW_TICKS (alarm trigger 2a,
+--     the same _alarm_hits ring defend_alarm_status counts)
+--  OR a HOSTILE-labelled shell within HEAT_ALLY_SHELL_RADIUS of D this tick
+--     (perception stamps D._hostile_shell_tick).
+-- ENGAGED: D is never a target.  Only a NEIGHBOUR N (another friendly live
+--   pill) with E inside N's firing range (C.PILL_FIRE_RANGE, euclidean tiles
+--   pill -> E) can be heated.  No near-enemy cap.
+-- NOT ENGAGED: D or a neighbour.  If any live enemy tank is within
+--   DEFEND_HEAT_NEAR_ENEMY_TILES (euclidean) of the pill being heated, the
+--   volley is capped at DEFEND_HEAT_NEAR_ENEMY_MAX_SHOTS (min with the
+--   hp cap).
+-- Every candidate also passes the attack_tank heat rules: in OUR gun range
+-- now (so the volley never detours the defend trip), hp floor / proportional
+-- cap (heat_allowed_shots), anger < ATTACK_TANK_HEAT_MAX_FRAC, shots > 0,
+-- ATTACK_TANK_HEAT_RETRY_TICKS, shells >= shots + SHELL_RESERVE, clear LOS.
+-- (The attack_tank test "pill closer to E than we are" is NOT applied.)
+-- CHOICE: the candidate closest to E (euclidean tiles pill -> E); a tie goes
+-- to the one with more shots allowed, then the lower pill id.
+-- If D turns engaged mid-volley ON D, the volley is aborted at once.
+
+-- Enemy-attributed hits on pill p inside the alarm window.  Same count as
+-- goals.lua defend_alarm_hits (alarm trigger 2a).
+local function dh_alarm_hits(p, now)
+  local win  = C.DEFEND_ALARM_WINDOW_TICKS or 250
+  local ring = p._alarm_hits
+  local n = 0
+  if ring then
+    for i = 1, #ring do
+      local age = now - (ring[i].t or 0)
+      if age >= 0 and age <= win then n = n + 1 end
+    end
+  end
+  return n
+end
+
+-- Is the defended pill D engaged?  Returns engaged, hits_in_window, shell_now.
+function M.defend_heat_engaged(p, now)
+  if not p then return false, 0, false end
+  local n = dh_alarm_hits(p, now)
+  local shell = (p._hostile_shell_tick ~= nil) and (p._hostile_shell_tick == now)
+  return (n > 0) or shell, n, shell
+end
+
+-- E: the nearest LIVE hostile tank within DEFEND_ALARM_ENEMY_TILES of D
+-- (alarm condition 1's rule: nearest wins, ties to the lower tank id).
+function M.defend_heat_enemy(state, p)
+  local r  = C.DEFEND_ALARM_ENEMY_TILES or 11
+  local r2 = r * r
+  local best, best_d2 = nil, nil
+  for _, et in ipairs((state.perc and state.perc.enemy_tanks) or {}) do
+    local dx, dy = (et.mx or 0) - p.mx, (et.my or 0) - p.my
+    local d2 = dx * dx + dy * dy
+    if d2 <= r2 and (best_d2 == nil or d2 < best_d2
+                     or (d2 == best_d2 and (et.id or 0) < (best.id or 0))) then
+      best, best_d2 = et, d2
+    end
+  end
+  return best
+end
+
+-- Nearest live enemy tank (any, not only E) to pill p, euclidean tiles.
+local function dh_nearest_enemy(state, p)
+  local bd = nil
+  for _, et in ipairs((state.perc and state.perc.enemy_tanks) or {}) do
+    local d = heat_tdist(et.mx or 0, et.my or 0, p.mx, p.my)
+    if bd == nil or d < bd then bd = d end
+  end
+  return bd
+end
+
+-- The candidate scan.  Pure apart from los_fn and the print2 lines (quiet
+-- suppresses them), so test_defend_heat.lua drives it directly.
+-- Returns best (or nil) and the rows table (one per friendly live pill).
+function M.defend_heat_pick(state, world, info, d_id, E, engaged, now, los_fn, quiet)
+  local pills = world.pills
+  if not pills or not E then return nil, {} end
+  local ids = {}
+  for id in pairs(pills) do ids[#ids + 1] = id end
+  table.sort(ids)
+
+  -- C.SHELL_MODEL_RULES_ALL: the burst from the rules (off: 128 * sight).
+  local fire_range_wu = KL.shell_travel(info.gunrange or 14, KL.all_on())
+  local pill_range    = C.PILL_FIRE_RANGE or 8
+  local max_frac      = C.ATTACK_TANK_HEAT_MAX_FRAC or 0.75
+  local min_hp        = C.ATTACK_TANK_HEAT_MIN_HP or 5
+  local floor_mode    = (C.ATTACK_TANK_HEAT_CAP_MODE == "floor")
+  local retry_ticks   = C.ATTACK_TANK_HEAT_RETRY_TICKS or 150
+  local near_tiles    = C.DEFEND_HEAT_NEAR_ENEMY_TILES or 9
+  local near_max      = C.DEFEND_HEAT_NEAR_ENEMY_MAX_SHOTS or 2
+  local retry         = state._heat_pill_retry
+
+  local rows, best = {}, nil
+  for _, id in ipairs(ids) do
+    local p = pills[id]
+    if p and p.owner == "friendly" and (p.health or 0) > 0 and not p.in_tank then
+      local role   = (id == d_id) and "D" or "N"
+      local hp     = p.health or 0
+      local anger  = p.anger or 0
+      local d_pe   = heat_tdist(p.mx, p.my, E.mx or 0, E.my or 0)
+      local pill_wx, pill_wy = U.m2w(p.mx), U.m2w(p.my)
+      local d_wu   = U.wdist(info.tankx, info.tanky, pill_wx, pill_wy)
+      local need   = M.heat_pill_shots_needed(anger)
+      local allowed = heat_allowed_shots(hp)
+      local base   = (need < allowed) and need or allowed
+      local shots  = base
+      local near_d = dh_nearest_enemy(state, p)
+      local near_cap = false
+      if not engaged and near_d and near_d <= near_tiles and shots > near_max then
+        shots, near_cap = near_max, true
+      end
+      local reason, los = nil, nil
+      if role == "D" and engaged then
+        reason = "engaged_never_D"
+      elseif role == "N" and d_pe > pill_range then
+        reason = "enemy_out_of_pill_range"
+      elseif d_wu > fire_range_wu then
+        reason = "out_of_gun_range"
+      elseif floor_mode and hp < min_hp then
+        reason = "hp"
+      elseif (not floor_mode) and allowed <= 0 then
+        reason = "hp"
+      elseif anger >= max_frac then
+        reason = "already_hot"
+      elseif shots <= 0 then
+        reason = "no_shots_needed"
+      elseif retry and retry[id] and (now - retry[id]) < retry_ticks then
+        reason = "retry_wait"
+      elseif (info.shells or 0) < shots + (C.SHELL_RESERVE or 0) then
+        reason = "low_shells"
+      else
+        los = los_fn(info, world, pill_wx, pill_wy, p.mx, p.my)
+        if not los then reason = "no_los" end
+      end
+      local row = { id = id, pill = p, role = role, reason = reason,
+                    shots = shots, need = need, allowed = allowed, base = base,
+                    near_cap = near_cap, near_d = near_d, d_pe = d_pe,
+                    d_wu = d_wu, hp = hp, anger = anger, los = los }
+      rows[#rows + 1] = row
+
+      if reason and BRAIN_DEBUG_MODE and not quiet then
+        -- One line per verdict change per pill, like HEAT_PILL.
+        local seen = state._defend_heat_seen
+        if not seen then seen = {}; state._defend_heat_seen = seen end
+        local key = string.format("%s|%s|%d|%s", reason, role, shots, tostring(los))
+        if seen[id] ~= key then
+          seen[id] = key
+        end
+      end
+
+      if not reason then
+        if not best or d_pe < best.d_pe
+           or (d_pe == best.d_pe and shots > best.shots) then
+          best = row      -- ids ascend, so an exact tie keeps the lower id
+        end
+      end
+    end
+  end
+  return best, rows
+end
+
+-- Close out a defend volley without the HEAT_EXIT path (the engaged flip).
+local function dh_abort(state, goal, now)
+  local pid = goal._heat_pid
+  if pid then
+    state._heat_pill_retry = state._heat_pill_retry or {}
+    state._heat_pill_retry[pid] = now
+  end
+  state._heat_active = nil
+  goal._heat_pid, goal._heat_shots, goal._heat_need = nil, nil, nil
+  goal._heat_hp0, goal._heat_shells0, goal._heat_start = nil, nil, nil
+  goal._heat_allow, goal._heat_hold = nil, nil
+  goal._heat_flight, goal._heat_fire_tick = nil, nil
+  if goal._heat_sub and goal.substate == goal._heat_sub then goal.substate = nil end
+  goal._heat_sub, goal._heat_cap_why, goal._heat_role = nil, nil, nil
+end
+
+-- Defend heat executor, called from steering.lua's defend_pill branch every
+-- tick of an alarm-mode defend goal.  Returns keys, taps while a volley runs
+-- (the tank stops and aims: the trip waits); nil lets travel go on.
+function M.defend_heat_steer(state, world, info, goal, now, los_fn)
+  if not C.DEFEND_ALARM_HEAT then return nil end
+  if not goal or goal.kind ~= "defend_pill" or not goal.alarm or not los_fn then
+    return nil
+  end
+  local d_id = goal.target_id
+  local D = d_id and world.pills and world.pills[d_id] or nil
+  local engaged, nh, shell = M.defend_heat_engaged(D, now)
+
+  -- ── A volley is running ──
+  if goal._heat_pid then
+    if goal._heat_role == "D" and engaged then
+      local pid = goal._heat_pid
+      dh_abort(state, goal, now)
+      return nil
+    end
+    local role = goal._heat_role or "?"
+    local pid  = goal._heat_pid
+    local k, t, done, hits, fired = heat_volley_continue(state, world, info, goal, now, los_fn)
+    if k then return k, t end
+    return nil
+  end
+
+  -- ── Consider starting one ──
+  local why = nil
+  local E = D and M.defend_heat_enemy(state, D) or nil
+  if not D or (D.health or 0) <= 0 then why = "D_gone"
+  elseif not E then why = "no_enemy"
+  elseif E.ghost then why = "enemy_ghost"
+  elseif info.inboat then why = "in_boat"
+  end
+  if why then
+    return nil
+  end
+  -- An ALLIED D is never heated (the attack_tank rules heat friendly pills
+  -- only); its neighbours still can be: pick() only sees friendly pills, so
+  -- an allied d_id simply never matches a row.
+  local best, rows = M.defend_heat_pick(state, world, info, d_id, E, engaged,
+                                        now, los_fn, false)
+  if not best then
+    local w = (#rows == 0) and "no_friendly_pill" or "no_candidate"
+    return nil
+  end
+  state._defend_heat_why = nil
+  goal._heat_role    = best.role
+  goal._heat_sub     = "defend_heat_" .. best.role
+  -- A volley cut short of shots_needed by the near-enemy cap (not by health)
+  -- ends "near_enemy_cap"; one cut by health keeps hp_cap / hp_floor.
+  goal._heat_cap_why = (best.near_cap and best.shots < best.need) and "near_enemy_cap" or nil
+  return heat_volley_start(state, world, info, goal, best, now, best.role)
 end
 
 -- ── Peace list ("peace=1/3/4" init token, C.PEACE_*) ─────────────────────
@@ -9438,7 +12854,7 @@ return M
   -- ══════════════════════════════════════════════════════════════════
   if goal.substate == "aim" then
     local aim_dir = U.aim_at(info.tankx, info.tanky, goal.wx, goal.wy)
-    local corr = math.abs(U.adiff(info.direction, aim_dir))
+    local corr = math.abs(U.adiff(U.gun_angle(info), aim_dir))
     local clear = PF.wall_hp_between(tmx, tmy, pmx, pmy) == 0
     if corr < 4 and clear then
       goal.substate = "engage"
@@ -9736,7 +13152,7 @@ return M
 
   if goal.substate == "engage" then
     if not goal.standoff_mx then return end
-    local sdist   = U.mdist(tmx, tmy, goal.standoff_mx, goal.standoff_my)
+    local sdist   = U.rdist(tmx, tmy, goal.standoff_mx, goal.standoff_my)
     local tank_tt = U.ttype(tmx, tmy)
     local hazard  = (tank_tt == C.T_RIVER or tank_tt == C.T_DEEPSEA
                      or tank_tt == C.T_BUILDING or tank_tt == C.T_HALFBUILD)

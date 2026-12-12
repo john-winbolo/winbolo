@@ -63,6 +63,33 @@ The runner writes that file, unchanged, after the prelude's head and before
 the arena's own text, so the arena sees the script's globals and its
 `scenario` table and can wrap them. Two or more are separated by commas.
 
+THE BRAIN'S OWN LINES. A scenario cannot see a bot think, so an arena that
+is about a brain decision may name the print2 lines it expects:
+
+    -- GATE: print2=BLITZ_REJECT_NO_SAFE_SPOT,BLITZ_SPOT_UNSAFE
+    -- GATE: print2_not=BLITZ_REJECT_NO_SAFE_SPOT
+
+Each item is a regular expression with no spaces (`\s` stands in for one),
+items separated by commas. The server is then started with -brain-debug (added when the
+command line does not have it) and a debug-session label of its own:
+g_<name>, or <caller's WINBOLO_BRAINDBG_LABEL>_<name> when the caller set
+one, so arenas run in parallel never share a label. The server keeps 23
+characters of a label; a longer one is cut and ends in a short hash of the
+whole label, so two long names that start the same still differ. After the
+round the runner reads print2_bot*.log (or .zst) in every new
+debug_sessions/<time>_<block>_<label> folder under the build directory. A
+PASS turns into a FAIL when a print2= item is in no line, or a print2_not=
+item is in one. It is also a FAIL when the round wrote no debug session
+(for one, below the 30 GiB free-disk floor the server records none), and
+when a log is .zst and the zstandard module is not installed. The first
+line each item matched is written into the arena's log as "[gate] print2 ...".
+
+    -- GATE: brainrec=_unsafe_rej_mult
+
+does the same on the session's brain recording (brainrec.btr, gzip): each
+item must be in its bytes, for what the brain records but does not print
+(the pool rows' terms, for one).
+
 USAGE, from the repo root, where <dir> is the build directory holding
 WinBoloDS (left out, it is build-own):
 
@@ -75,6 +102,7 @@ Exit 0 when every arena that was meant to pass passed, 1 otherwise.
 
 import argparse
 import atexit
+import hashlib
 import os
 import re
 import shutil
@@ -113,6 +141,9 @@ DEFAULTS = {
     "allybots": None,
     "setting": None,
     "budget": "off",
+    "print2": None,
+    "print2_not": None,
+    "brainrec": None,
 }
 
 # The verdict helper a script= arena gets in place of the compat prelude. It
@@ -129,11 +160,32 @@ end
 
 PER_TEST_TIMEOUT_S = 10 * 60
 
+# The -brain every server is given, and words added to every server's command
+# line. Both are set by main() from --brain and --ds-args.
+BRAIN_INIT = os.path.join(ROOT, "brains", "GoalHunter", "init.lua")
+EXTRA_DS_ARGS = []
+
 # A script= arena is one chunk, and Lua allows 200 locals in one. The gate
 # stops above this many, a few short of the cap, so the message comes before
 # the loader error does.
 TOP_LEVEL_LOCALS_MAX = 195
 TOP_LOCAL_RE = re.compile(r"^local\s+(function\s+)?([^=]*)")
+
+
+# The server's debug-session label buffer holds 23 characters
+# (s_braindbgLabel[24] in src/server/server_lifecycle.c) and keeps only
+# [A-Za-z0-9_-].
+LABEL_MAX = 23
+
+
+def session_label(name, caller=None):
+    """The debug-session label of arena `name`: always names the arena."""
+    full = ((caller + "_") if caller else "g_") + name
+    full = re.sub(r"[^A-Za-z0-9_-]", "", full)
+    if len(full) <= LABEL_MAX:
+        return full
+    tag = hashlib.sha1(full.encode("utf-8")).hexdigest()[:6]
+    return full[:LABEL_MAX - len(tag) - 1] + "_" + tag
 
 
 def top_level_locals(text):
@@ -291,6 +343,9 @@ class Job(object):
         self.dt = None
         self.verdict = None      # "PASS" / "FAIL" / None
         self.why = ""
+        self.build_dir = None
+        self.label = None        # debug-session label (print2= arenas)
+        self.sessions_before = set()
 
     def prepare(self):
         self.work = tempfile.mkdtemp(prefix="scngate_" + self.name + "_")
@@ -392,8 +447,7 @@ class Job(object):
                "-nolobby",
                "-gametype", o["gametype"],
                "-bots", str(o["bots"]),
-               "-brain", os.path.join(ROOT, "brains", "GoalHunter",
-                                      "init.lua"),
+               "-brain", BRAIN_INIT,
                "-ai", o["ai"],
                "-seed", str(o["seed"]),
                "-ticks", str(o["ticks"]),
@@ -413,6 +467,7 @@ class Job(object):
         # all on team N, which a script that tests a team needs.
         if o.get("allybots") is not None:
             cmd += ["-allybots", str(o["allybots"])]
+        cmd += EXTRA_DS_ARGS
         # setting=id=value[,id=value] picks a value for one of the script's
         # own lobby settings, as -setting does.
         for st in (o.get("setting") or "").split(","):
@@ -425,11 +480,130 @@ class Job(object):
         self.bind_failed = False
         self.log = open(self.log_path, "w", encoding="utf-8", errors="replace")
         cmd = self.command(ds)
+        self.build_dir = build_dir
+        env = None
+        if self.wants_print2():
+            # THE BRAIN'S OWN LINES: record a debug session under a label.
+            if "-brain-debug" not in cmd:
+                cmd += ["-brain-debug"]
+            env = dict(os.environ)
+            self.label = session_label(self.name, env.get("WINBOLO_BRAINDBG_LABEL"))
+            env["WINBOLO_BRAINDBG_LABEL"] = self.label
+            self.sessions_before = set(self.session_dirs())
         self.log.write("[gate] " + " ".join(cmd) + "\n")
         self.log.flush()
         self.t0 = time.time()
         self.proc = subprocess.Popen(cmd, cwd=build_dir, stdout=self.log,
-                                     stderr=subprocess.STDOUT)
+                                     stderr=subprocess.STDOUT, env=env)
+
+    def wants_print2(self):
+        return bool(self.opts.get("print2") or self.opts.get("print2_not")
+                    or self.opts.get("brainrec"))
+
+    def session_dirs(self):
+        d = os.path.join(self.build_dir, "debug_sessions")
+        try:
+            return [n for n in os.listdir(d) if os.path.isdir(os.path.join(d, n))]
+        except OSError:
+            return []
+
+    def new_sessions(self):
+        # <YYYYMMDD>_<HHMMSS>_<block>_<label>: the whole label, not a suffix
+        # of another arena's label.
+        pat = re.compile(r"^\d{8}_\d{6}_\d+_" + re.escape(self.label) + "$")
+        return sorted(n for n in self.session_dirs()
+                      if n not in self.sessions_before and pat.match(n))
+
+    def brainrec_has(self, items):
+        """The items found in the round's brainrec.btr files."""
+        import gzip
+        base = os.path.join(self.build_dir, "debug_sessions")
+        found = set()
+        for n in self.new_sessions():
+            path = os.path.join(base, n, "brainrec.btr")
+            if not os.path.exists(path):
+                continue
+            try:
+                data = gzip.open(path).read()
+            except (OSError, EOFError):
+                continue
+            for w in items:
+                if re.search(w.encode("utf-8"), data):
+                    found.add(w)
+        return found
+
+    def print2_lines(self):
+        """(session file, line number, text) of every print2 line of the round.
+        A file that cannot be read goes into self.read_errors."""
+        base = os.path.join(self.build_dir, "debug_sessions")
+        self.read_errors = []
+        for n in self.new_sessions():
+            for f in sorted(os.listdir(os.path.join(base, n))):
+                if not f.startswith("print2_bot"):
+                    continue
+                path = os.path.join(base, n, f)
+                if f.endswith(".log"):
+                    with open(path, encoding="utf-8", errors="replace") as fh:
+                        text = fh.read()
+                elif f.endswith(".zst"):
+                    try:
+                        import zstandard
+                    except ImportError:
+                        self.read_errors.append(
+                            "cannot read %s: Python module zstandard is not "
+                            "installed (pip install zstandard)" % os.path.join(n, f))
+                        continue
+                    with open(path, "rb") as fh:
+                        text = zstandard.ZstdDecompressor().stream_reader(fh).read() \
+                            .decode("utf-8", "replace")
+                else:
+                    continue
+                for i, ln in enumerate(text.splitlines(), 1):
+                    yield os.path.join(n, f), i, ln
+
+    def check_print2(self):
+        """THE BRAIN'S OWN LINES: a PASS turns into a FAIL on a missing line."""
+        want = [w.strip() for w in (self.opts.get("print2") or "").split(",") if w.strip()]
+        never = [w.strip() for w in (self.opts.get("print2_not") or "").split(",") if w.strip()]
+        found = {}
+        for where, i, ln in self.print2_lines():
+            for w in want + never:
+                if w not in found and re.search(w, ln):
+                    found[w] = (where, i, ln.strip()[:300])
+        bad = []
+        sessions = self.new_sessions()
+        with open(self.log_path, "a", encoding="utf-8", errors="replace") as log:
+            # No session = nothing was checked: a print2_not= item would
+            # pass on no lines at all.
+            if not sessions:
+                log.write("[gate] print2 NO SESSION: no new debug_sessions/*_%s"
+                          " folder (below the 30 GiB disk floor?)\n" % self.label)
+                bad.append("no debug session with label " + self.label)
+            for e in self.read_errors:
+                log.write("[gate] print2 READ ERROR %s\n" % e)
+                bad.append(e)
+            for w in want:
+                if w in found:
+                    log.write("[gate] print2 ok %s: %s:%d %s\n" % ((w,) + found[w]))
+                else:
+                    log.write("[gate] print2 MISSING %s\n" % w)
+                    bad.append("no " + w)
+            for w in never:
+                if w in found:
+                    log.write("[gate] print2 UNWANTED %s: %s:%d %s\n" % ((w,) + found[w]))
+                    bad.append("has " + w)
+                else:
+                    log.write("[gate] print2 absent as wanted %s\n" % w)
+            rec = [w.strip() for w in (self.opts.get("brainrec") or "").split(",") if w.strip()]
+            if rec:
+                have = self.brainrec_has(rec)
+                for w in rec:
+                    log.write("[gate] brainrec %s %s\n" % ("ok" if w in have else "MISSING", w))
+                    if w not in have:
+                        bad.append("no " + w + " in brainrec")
+        if bad and self.verdict == "PASS":
+            self.verdict = "FAIL"
+            self.why = "print2: " + ", ".join(bad)
 
     def poll(self):
         rc = self.proc.poll()
@@ -446,6 +620,8 @@ class Job(object):
         self.dt = time.time() - self.t0
         self.log.close()
         self.read_verdict()
+        if self.wants_print2():
+            self.check_print2()
         if self.work and os.path.isdir(self.work):
             shutil.rmtree(self.work, ignore_errors=True)
         unstage_tutorials(self.staged)
@@ -511,7 +687,17 @@ def main():
     ap.add_argument("--build", default="build-own")
     ap.add_argument("--run-skipped", action="store_true",
                     help="run the arenas marked skip as well")
+    ap.add_argument("--brain", default=None,
+                    help="the -brain init.lua for -bots seats (default: "
+                         "brains/GoalHunter/init.lua of this checkout)")
+    ap.add_argument("--ds-args", default="",
+                    help="words added to every server's command line, "
+                         "e.g. \"-brain-debug -bd-noviz\"")
     args = ap.parse_args()
+    global BRAIN_INIT, EXTRA_DS_ARGS
+    if args.brain:
+        BRAIN_INIT = os.path.abspath(args.brain)
+    EXTRA_DS_ARGS = args.ds_args.split()
 
     build_dir = args.build
     if not os.path.isabs(build_dir):

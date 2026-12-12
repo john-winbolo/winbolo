@@ -11,6 +11,37 @@ if math.atan2 then
   math.atan = function(y, x) if x == nil then return _atan1(y) else return _atan2(y, x) end end
 end
 
+-- PT2_DG_SHADOW (degraded search study, log only): env
+-- WINBOLO_PT2_DG_SHADOW=1 runs the pt2_dgshadow searches. Their time is
+-- left out of clock_us (and of brain.lastThinkMs in Brain.think), so the
+-- game's own time checks see the think they see without the shadow.
+-- PT2_RING_SHADOW (ring study, log only) uses the same clock: env
+-- WINBOLO_PT2_RING_SHADOW=1 here, or the knob (constants, cfg=) after the
+-- cfg tokens below.
+local function _dg_clock_install()
+  if _G._dg_clock_on or not rawget(_G, "clock_us") then return end
+  local raw = clock_us
+  _G._dg_clock_on, _G._dg_hide_us, _G._dg_think_us, _G._dg_clock_raw = true, 0, 0, raw
+  _G.clock_us = function() return raw() - _G._dg_hide_us end
+end
+if os and os.getenv and os.getenv("WINBOLO_PT2_DG_SHADOW") == "1" and rawget(_G, "clock_us") then
+  _dg_clock_install()
+  _G._dg_shadow_on = true
+end
+-- PT2_RANK_DUMP (log only, pt2_rankdump): env WINBOLO_PT2_RANK_DUMP=1 in a
+-- -brain-debug game prints each finished pill take v2 plan's points (a
+-- keep_all copy of the search) and the M.better key that decided the pick.
+-- Its time is left out of clock_us as the shadows' is. BRAIN_DEBUG_MODE is
+-- set after this file loads, so pilltake_v2's job_done checks it.
+if os and os.getenv and os.getenv("WINBOLO_PT2_RANK_DUMP") == "1" and rawget(_G, "clock_us") then
+  _dg_clock_install()
+  _G._rk_dump_on = true
+end
+if os and os.getenv and os.getenv("WINBOLO_PT2_RING_SHADOW") == "1" and rawget(_G, "clock_us") then
+  _dg_clock_install()
+  _G._rs_env = true
+end
+
 -- =========================================================================
 -- GoalHunter/init.lua — Brain entry point (open/think/close/settings)
 -- =========================================================================
@@ -370,6 +401,19 @@ do
   _apply_cfg_tokens(rawget(_G, "BRAIN_INIT_ARG"), "init_arg", false)
 end
 
+-- PT2_RING_SHADOW (log only): the env var or the knob turns it on, before
+-- any module that keeps clock_us is loaded
+if _G._rs_env then C.PT2_RING_SHADOW = true end
+if C.PT2_RING_SHADOW and rawget(_G, "clock_us") then
+  _dg_clock_install()
+  _G._rs_shadow_on = true
+end
+-- PT2_ONE_RING_WALK_SHADOW (log only): the knob (cfg=) turns it on
+if C.PT2_ONE_RING_WALK_SHADOW and rawget(_G, "clock_us") then
+  _dg_clock_install()
+  _G._ow_shadow_on = true
+end
+
 local TAG     = "[" .. C.BRAIN_NAME .. "]"
 -- TAG-prefixed brain chatter (goal shifts, stuck warnings, command
 -- echoes) is wrapped in `if BRAIN_DEBUG_MODE then print(...) end` at
@@ -404,7 +448,6 @@ local percept  = require("perception")
 local strategy = require("strategy")
 local comms    = require("comms")
 local threat   = require("threat")
-local hearing  = require("hearing")
 local print2   = require("print2")
 local opt      = require("optimize")
 local prof     = require("profiler")
@@ -505,6 +548,9 @@ local TANK_COMBAT_STATIONARY_SUBS = {
 -- firing / the post-sequence hold are all intentional stillness.
 local DEFEND_HEAT_STATIONARY_SUBS = {
   heat_pill_aim=true, heat_pill_shoot=true, heat_done=true,
+  -- C.DEFEND_ALARM_HEAT volley (attack.defend_heat_steer): stopped, aiming
+  -- at the defended pill (D) or a neighbour pill (N).
+  defend_heat_D=true, defend_heat_N=true,
 }
 -- Substates during which a goal-change should preserve standoff/wall
 -- state (so a re-target doesn't drop in-progress geometry).
@@ -682,6 +728,18 @@ function Brain.viz_record_skip_csv()
   return viz.record_skip_idx_csv()
 end
 
+-- The recorded pool block: a cheap raw capture that pool_render.lua turns
+-- into the panel JSON later (in BrainTest, brainrec_split, or the brain).
+-- Returns the JSON when the capture cannot be packed (no brain_value_encode,
+-- or the capture throws), so the reader can always tell the two forms apart
+-- by the first byte ('{' = JSON).
+function Brain.get_pool_breakdown_raw()
+  if not BRAIN_POOL_VIZ then return Brain.get_pool_breakdown_json() end
+  local ok, result = pcall(goals.get_pool_breakdown_raw, state)
+  if ok then return result end
+  return Brain.get_pool_breakdown_json()
+end
+
 function Brain.get_pool_breakdown_json()
   if not BRAIN_POOL_VIZ then
     return string.format(
@@ -829,10 +887,34 @@ function Brain.open(info)
   -- without this drain they carry into the next tick, make its record bigger,
   -- and the bot is budget-killed every tick from then on. Each leg is pcall'd
   -- so a logger fault can't lose the print2 flush (and vice versa).
+  -- Third leg: a kill inside a module's first require leaves
+  -- package.loaded[name] holding the "loading" sentinel, and every later
+  -- require of that name fails with "loop or previous error loading module".
+  -- Clear such entries so the next think can load the module again. The
+  -- sentinel is a tagged value that LuaJIT 2.1 reports as a number (a light
+  -- userdata in PUC 5.1). A loaded module is a table, a function or true, so
+  -- only entries of other types are cleared.
   _G.brain_flush_killed = function(site)
     pcall(print2.flush_killed, site)
     if log.flush_killed then pcall(log.flush_killed, site) end
+    local loaded = package and package.loaded
+    if loaded then
+      for name, v in pairs(loaded) do
+        local t = type(v)
+        if t ~= "table" and t ~= "function" and t ~= "boolean" then
+          loaded[name] = nil
+        end
+      end
+    end
   end
+  -- Load here the modules that think() would otherwise require lazily on
+  -- first use. open has no time budget; think does, and a budget kill in the
+  -- middle of a first require breaks that module for the rest of the game
+  -- (see brain_flush_killed above). After this, the requires inside think
+  -- are only package.loaded lookups.
+  require("aim_lane")
+  require("bpc_bt")
+  if BRAIN_DEBUG_MODE then require("focus_viz") end
   opt("BEGIN Brain.open player=", info.player_number)
   print2("=== BRAIN STARTUP === player=", info.player_number,
          " name=", tostring(info.player_name),
@@ -849,6 +931,12 @@ function Brain.open(info)
   -- the measured values), and keep the 5.4 generational request for a PUC-Lua
   -- host, where setpause/setstepmul would flip the collector back to
   -- incremental. `jit` is the standard "am I on LuaJIT" probe.
+  --
+  -- C.GC_MODE "slack": the host stops the collector after the first think and
+  -- runs it in the free time after each think (src/bolo/brain_gc.c). It reads
+  -- the choice from this global. setpause / setstepmul only store numbers;
+  -- they do not start the collector again, so they stay in both modes.
+  _G.BRAIN_GC_MODE = C.GC_MODE
   if jit then
     collectgarbage("setpause",   C.GC_PAUSE)
     collectgarbage("setstepmul", C.GC_STEPMUL)
@@ -937,8 +1025,8 @@ function Brain.open(info)
   U.live_physics.apply(info)
   danger.reset()
   threat.reset()
-  hearing.reset()
   shot_tracker.reset()
+  goals.lb.reset()   -- C.LONG_BUILD_TERMS: enemy memory + outer-sea mask
   for i = #changes.terrain, 1, -1 do changes.terrain[i] = nil end
   local t_open_resets = BRAIN_PROFILE and clock_us() or 0
   if BRAIN_PROFILE then
@@ -979,6 +1067,22 @@ function Brain.open(info)
   state.player_name   = (info.player_names and info.player_names[info.player_number + 1]) or ""
   state.debug_log     = (state.player_name == "Bot 1" or info.player_number == 0)
   state.send_open_msg = true
+  -- BENCH_ROW_OVERRIDE (TEST ONLY, bench_row.lua): this bot's own copy of its
+  -- tier row with the bench's fields replaced, when the knob names this player.
+  -- Off ("") leaves state._bench_row nil and the tier rule unchanged.
+  do
+    local _br, _br_line, _br_warn = require("bench_row").setup(state, C, info.player_number)
+    if _br_line then
+      _INIT_CFG_LOG[#_INIT_CFG_LOG + 1] = _br_line
+      local e = io and io.stderr
+      if e then e:write(_br_line .. "\n") end
+    end
+    if _br_warn then
+      _cfg_warn_add("%s", _br_warn)
+      local e = io and io.stderr
+      if e then e:write(_br_warn .. "\n") end
+    end
+  end
 
   -- One line per life, naming the tick this brain starts counting from and
   -- the engine tick it was created at. This is the row that tells you which
@@ -1075,6 +1179,9 @@ function Brain.open(info)
   -- different player slots never replan on the same tick. The draw is made
   -- in both modes, so every later math.random value is the same as before.
   local replan_draw = math.random(0, C.GOAL_REPLAN_INTERVAL - 1)
+  -- Kept for builder.firefight_reshuffle: a value from the brain's seeded
+  -- math.random (-brain-lua-seed) without a second draw on the stream.
+  state.replan_draw = replan_draw
   if C.REPLAN_OFFSET_MODE == "slot" then
     local slot = info.player_number or 0
     state.replan_offset = math.floor(slot * C.GOAL_REPLAN_INTERVAL / 16 + 0.5)
@@ -1146,6 +1253,7 @@ function Brain.open(info)
   -- literal 0 makes everything the bot can see at birth look maximally stale
   -- once ticks are seeded from the engine clock. Identical at seed 0.
   W.update(world, info, state.tick)
+  U.note_shell_rules(world, info)
   local t_open_wupd = BRAIN_PROFILE and clock_us() or 0
   if BRAIN_PROFILE then
     opt(string.format("  W.update (initial) done %.2f ms", (t_open_wupd - t_open_wreset) / 1000))
@@ -1180,6 +1288,9 @@ function Brain.open(info)
     gh_shield.configure_scan({
       T_BUILDING       = C.T_BUILDING,
       T_HALFBUILD      = C.T_HALFBUILD,
+      T_RIVER          = C.T_RIVER,     -- STANDOFF_NO_WATER (scan_c args 27..30)
+      T_BOAT           = C.T_BOAT,
+      T_DEEPSEA        = C.T_DEEPSEA,
       NON_BUILDABLE    = { C.T_DEEPSEA, C.T_RIVER, C.T_SWAMP,
                            C.T_PILLBOX, C.T_REFBASE, C.T_BOAT },
       APPROACH_OFFSET  = C.ATTACK_APPROACH_OFFSET,
@@ -1564,6 +1675,13 @@ function Brain.on_init(t)
   state.force_pill_suicider = false
 
   _apply_cfg_tokens(flat, "on_init", true)
+  -- kill_lgm.tuning() caches the LGM-kill package values; a runtime preset=
+  -- or cfg= may just have changed them, so build that table again next use.
+  kill_lgm.reset_tuning()
+  -- The default pill portfolio shares are the C.PP_DEFAULT_* knobs, which
+  -- the preset=/cfg= above may just have changed (pill_portfolio read them
+  -- at load). Before the state tokens, so a portfolio= token still wins.
+  PP.refresh_defaults()
   local n = Brain.apply_init_tokens(state, flat)
 
   -- ORDER-style line, so a session log says what a bot was told and when.
@@ -1590,7 +1708,618 @@ end
 -- THINK
 -- =========================================================================
 
+-- Three debug-only overlays drawn from Brain.think, kept out of its body so
+-- think stays well under LuaJIT's function-size limit ("function too long
+-- for return fixup"). They are fields on Brain, not new locals, so think
+-- gains no upvalue (it is at the 60 cap). think checks each gate first.
+
+-- The clickable per-LGM detail panel (D inspector): prediction internals.
+function Brain._viz_lgm_detail(info)
+  for _, elm in ipairs(state.perc.enemy_lgms) do
+    local idtxt = tostring(elm.idnum or "?")
+    local did = "kill_lgm_track_" .. idtxt
+    local tier = elm.predict_tier or "linear"
+    local hdr  = string.format("LGM %s  tier=%s  ft=%d  off=%.0fwu",
+                               idtxt, tier, elm.flight_ticks or 0,
+                               elm.predicted_dist_wu or 0)
+    viz.detail_circle(did, elm.mx + 0.5, elm.my + 0.5, 0.5, hdr)
+    viz.detail_text(did, string.format(
+      "lock: %s", elm.lock_status or "?"))
+    viz.detail_text(did, string.format(
+      "vel: vx=%.2f vy=%.2f wu/tick  (10-tick finite-difference window)",
+      elm.v_ema_x or 0, elm.v_ema_y or 0))
+    viz.detail_text(did, string.format(
+      "lgm pos: wu=(%.0f,%.0f) tile=(%d,%d)",
+      elm.wx or 0, elm.wy or 0, elm.mx or 0, elm.my or 0))
+    viz.detail_text(did, string.format(
+      "predicted: wu=(%.0f,%.0f) tile=(%d,%d)",
+      elm.predicted_wx or 0, elm.predicted_wy or 0,
+      elm.predicted_mx or 0, elm.predicted_my or 0))
+    -- Full sample history (up to V_HISTORY_TICKS=32 ticks) so the
+    -- user can sanity-check the velocity calc by hand.
+    local h = state._enemy_lgm_history and state._enemy_lgm_history[elm.idnum]
+    if h and h.samples then
+      viz.detail_text(did, "")
+      viz.detail_text(did, string.format(
+        "samples (%d retained, ages in ticks; latest first):", #h.samples))
+      local now = state.tick or 0
+      for i = #h.samples, 1, -1 do
+        local s = h.samples[i]
+        local prev = h.samples[i - 1]
+        local delta_str = ""
+        if prev then
+          local dt  = s.tick - prev.tick
+          local dwx = s.wx - prev.wx
+          local dwy = s.wy - prev.wy
+          delta_str = string.format("  Δ=(%+d,%+d) over %d", dwx, dwy, dt)
+        end
+        viz.detail_text(did, string.format(
+          "  age=%-3d wu=(%5d,%5d) tile=(%3d,%3d)%s",
+          now - s.tick, s.wx, s.wy, bit.rshift(s.wx, 8), bit.rshift(s.wy, 8), delta_str))
+      end
+    end
+    viz.detail_text(did, "")
+    if tier == "linear" then
+      local D  = elm.predicted_dist_wu or 0
+      local T  = elm.flight_ticks or 0
+      local vx = elm.v_ema_x or 0
+      local vy = elm.v_ema_y or 0
+      local LS = kill_lgm.lead_scale()
+      local sx = vx * T * LS
+      local sy = vy * T * LS
+      local lwx = elm.wx or 0
+      local lwy = elm.wy or 0
+      -- D_now: distance from tank to LGM right now (input to sightLen)
+      local twx, twy = info.tankx, info.tanky
+      local d_now = math.sqrt((twx - lwx)^2 + (twy - lwy)^2)
+      local sl_now = kill_lgm.sight_for(d_now)
+      viz.detail_text(did, "linear lead — how each value was derived:")
+      viz.detail_text(did, "")
+      viz.detail_text(did, "1) velocity (10-tick finite difference over samples):")
+      viz.detail_text(did, "     v = (cur_pos - oldest_in_window_pos) / Δticks")
+      viz.detail_text(did, string.format(
+        "     vx = %.4f wu/tick      vy = %.4f wu/tick", vx, vy))
+      viz.detail_text(did, string.format(
+        "     |v|= %.4f wu/tick      bearing = atan2(vx,-vy) ≈ %.0f°",
+        math.sqrt(vx*vx + vy*vy),
+        math.deg(math.atan(vx, -vy))))
+      viz.detail_text(did, "")
+      viz.detail_text(did, "2) shell flight time from current tank→LGM distance:")
+      viz.detail_text(did, string.format(
+        "     D_now = |tank - lgm| = sqrt((%.0f-%.0f)² + (%.0f-%.0f)²) = %.0fwu",
+        twx, lwx, twy, lwy, d_now))
+      if C.LGM_SHELL_MODEL_RULES then
+        local SR = kill_lgm.SHELL_RULES
+        viz.detail_text(did, string.format(
+          "     sightLen = sight whose burst %d*(%d + L) is nearest D_now [2..%d] = %d",
+          SR.speed, SR.start_add, SR.sight_max, sl_now))
+        viz.detail_text(did, string.format(
+          "     L = 1 + floor(%d*sl/2) - %d; T = flight_ticks(sl) = L - 1 = %d sim-ticks",
+          SR.life, SR.start_add, T))
+      else
+        viz.detail_text(did, string.format(
+          "     sightLen = round(D_now / 128) clamped[2..14] = %d", sl_now))
+        viz.detail_text(did, string.format(
+          "     T = flight_ticks(sl) = 4*sl - 5 (shells.c:133, post-PR-77) = %d sim-ticks", T))
+      end
+      viz.detail_text(did, "")
+      viz.detail_text(did, "3) lead offset (KILL_LGM_LEAD_SCALE; 1.00 = textbook lead):")
+      viz.detail_text(did, string.format(
+        "     Δ = v * T * KILL_LGM_LEAD_SCALE(%.2f)", LS))
+      viz.detail_text(did, string.format(
+        "       = (%.4f, %.4f) * %d * %.2f", vx, vy, T, LS))
+      viz.detail_text(did, string.format(
+        "       = (%.1f, %.1f) wu", sx, sy))
+      viz.detail_text(did, "")
+      viz.detail_text(did, "4) projected position (pass 1):")
+      viz.detail_text(did, string.format(
+        "     pos1 = lgm + Δ = (%.0f,%.0f) + (%.1f,%.1f) = (%.0f,%.0f)",
+        lwx, lwy, sx, sy, lwx + sx, lwy + sy))
+      viz.detail_text(did, "")
+      viz.detail_text(did, "5) two-pass refit:")
+      viz.detail_text(did, "     T2 = flight_ticks(sight_for(|tank - pos1|))")
+      viz.detail_text(did, string.format(
+        "     if T2 > T1: aim = pos1 + v * (T2-T1) * %.2f", LS))
+      viz.detail_text(did, "     else:       aim = pos1")
+      viz.detail_text(did, string.format(
+        "     final aim shown on PRED ring: predicted=(%.0f,%.0f)",
+        elm.predicted_wx or 0, elm.predicted_wy or 0))
+    elseif tier == "stop_return" and elm.stop_return then
+      -- C.LGM_LEAD_STOP_RETURN: every term of the stop-and-return lead.
+      local sr = elm.stop_return
+      local LS = C.KILL_LGM_LEAD_SCALE
+      local t_lead = (sr.T or 0) * LS
+      viz.detail_text(did, "stop-and-return lead (he stopped after a walk: at work):")
+      viz.detail_text(did, string.format(
+        "  stopped at (%.0f,%.0f) for %d ticks; walk-out heading u=(%.2f,%.2f)",
+        sr.wx, sr.wy, sr.stood, sr.ux or 0, sr.uy or 0))
+      viz.detail_text(did, string.format(
+        "  left = stop tick - 1 + lgm_build_ticks %d - now = %d",
+        kill_lgm.SHELL_RULES.build, sr.left_raw or 0))
+      viz.detail_text(did, string.format(
+        "  T = flight_ticks(sight_for(|tank - aim|)) = %d (refit to the aim); t = T * %.2f = %.1f",
+        sr.T or 0, LS, t_lead))
+      if sr.overdue then
+        viz.detail_text(did, "  left < 0: overdue (he should have walked back) -> aim = where he stands")
+      elseif t_lead <= sr.left then
+        viz.detail_text(did, "  t <= left: he still stands there -> aim = where he stands")
+      else
+        viz.detail_text(did, string.format(
+          "  t > left: walked back round(t - left) = %d steps along -u (sim_forward_to_dest)",
+          math.floor(t_lead - sr.left + 0.5)))
+      end
+      viz.detail_text(did, string.format("  aim = (%.0f,%.0f)", sr.aim_wx or 0, sr.aim_wy or 0))
+    elseif tier == "dest_lock" then
+      local D  = elm.predicted_dist_wu or 0
+      local T  = elm.flight_ticks or 0
+      local DS = kill_lgm.lead_scale()
+      local sT = math.floor(T * DS + 0.5)
+      viz.detail_text(did, "destination-locked engine sim:")
+      viz.detail_text(did, string.format(
+        "  dest: wu=(%.0f,%.0f) (3-match ray to map edge)",
+        elm.dest_wx or 0, elm.dest_wy or 0))
+      viz.detail_text(did, string.format(
+        "  T = flight_ticks(sight_for(D=%.0fwu)) = %d sim-ticks", D, T))
+      viz.detail_text(did, string.format(
+        "  sim_T = round(T * KILL_LGM_LEAD_SCALE(%.2f)) = %d", DS, sT))
+      viz.detail_text(did, "  sim_forward_to_dest steps from lgm toward dest,")
+      viz.detail_text(did, "  each step: angle-to-dest * MAN_SPEED[tile], wall-slide on block")
+    elseif (tier == "dest_pill" or tier == "dest_pill_lead" or tier == "dest_pill_hold")
+           and elm.dest_pill and elm.dest_ray then
+      local dp, ray = elm.dest_pill, elm.dest_ray
+      local D  = elm.predicted_dist_wu or 0
+      local T  = elm.flight_ticks or 0
+      local DS = kill_lgm.lead_scale()
+      viz.detail_text(did, string.format("LGM_DEST_AIM: %s hostile pill on his heading (health %d):",
+                                         dp.live and "live damaged" or "dead", dp.health or 0))
+      viz.detail_text(did, string.format(
+        "  heading: chord (%.0f,%.0f)->(%.0f,%.0f) u=(%.2f,%.2f) speed=%.1f wu/tick",
+        ray.ax, ray.ay, ray.ox, ray.oy, ray.ux, ray.uy, ray.speed))
+      viz.detail_text(did, string.format(
+        "  pill #%s tile=(%d,%d) centre=(%.0f,%.0f) along=%.0fwu (max %.0f)",
+        tostring(dp.id), dp.mx, dp.my, dp.cx, dp.cy, dp.along, ray.len))
+      viz.detail_text(did, string.format(
+        "  perp=%.0fwu <= tol=max(PERP_WU %.0f, along %.0f * tan %.4f = %.0f) = %.0f",
+        dp.perp, ray.perp_wu, dp.along, ray.perp_tan, dp.along * ray.perp_tan, dp.tol))
+      local dt = elm.dest_timing
+      if dt then
+        -- LGM_DEST_HOLD_FIRE: every term of the fire / hold verdict.
+        viz.detail_text(did, string.format(
+          "  aim = pill centre; D=%.0fwu sl=sight_for(D)=%d T_full=flight_ticks(sl)=%d",
+          dt.D, dt.sl, dt.T_full))
+        viz.detail_text(did, string.format(
+          "  T_entry = first t>=1 with tank+shell_dist_at(t)wu inside the tile = %d",
+          dt.T_entry))
+        viz.detail_text(did, string.format(
+          "  steps = round(T * %.2f): s_full=%d s_entry=%d", DS, dt.s_full, dt.s_entry))
+        viz.detail_text(did, string.format(
+          "  man sim (one step per tick): on tile at s_enter=%s, arrives s_arrive=%s",
+          tostring(dt.s_enter), tostring(dt.s_arrive)))
+        viz.detail_text(did, string.format(
+          "  shell goes off at s_x=%d (T=%d): %s", dt.s_x, dt.T_x, dt.how))
+        if dt.s_arrive then
+          viz.detail_text(did, string.format(
+            "  walk-off: still on the tile %d steps after the build (%s)%s",
+            dt.s_exit, dt.exit_src == "mirror" and "mirror: s_arrive - s_enter, no tank position"
+                       or dt.exit_src == "tank" and "sim from centre toward his tank"
+                       or "sim from centre toward his tank's last seen position",
+            dt.exit_stalled and " STALLED on the tile" or ""))
+          viz.detail_text(did, string.format(
+            "  fire iff s_enter=%s <= s_x=%d <= s_arrive %d + %d (LGM_BUILD_TIME) + s_exit %d = %d  -> %s",
+            tostring(dt.s_enter), dt.s_x, dt.s_arrive, dt.dwell, dt.s_exit,
+            dt.s_arrive + dt.dwell + dt.s_exit,
+            dt.verdict == "fire" and "FIRE" or ("HOLDING FIRE (" .. dt.verdict .. ")")))
+        else
+          viz.detail_text(did, string.format(
+            "  fire iff s_enter=%s <= s_x=%d (no arrival in look-ahead: no late end)  -> %s",
+            tostring(dt.s_enter), dt.s_x,
+            dt.verdict == "fire" and "FIRE" or ("HOLDING FIRE (" .. dt.verdict .. ")")))
+        end
+      else
+        viz.detail_text(did, string.format(
+          "  T = flight_ticks(sight_for(D=%.0fwu)) = %d; sim_T = round(T * %.2f) = %d",
+          D, T, DS, math.floor(T * DS + 0.5)))
+        viz.detail_text(did, "  sim walks him to the pill centre (pill tile passable at")
+        viz.detail_text(did, "  MAN_SPEED_BLESSED) and holds him there once within 16 wu")
+      end
+      local di = elm.dest_intercept
+      if dt then
+        -- the hold verdict is the last line above
+      elseif di then
+        -- LGM_DEST_INTERCEPT: every term of the walk-in shot.
+        viz.detail_text(did, string.format(
+          "  INTERCEPT on his walk in: lead point (%.0f,%.0f) is off the pill tile (%d,%d)",
+          di.aim_wx, di.aim_wy, dp.mx, dp.my))
+        viz.detail_text(did, string.format(
+          "  reach: D=%.0fwu <= max_travel() = %d; sl=%d T=flight_ticks(sl)=%d",
+          di.D, kill_lgm.max_travel(), di.sl, di.T))
+        viz.detail_text(did, string.format(
+          "  shell meets him at step round(T * %.2f) = %d; on the pill tile at step %s",
+          DS, di.s_hit, tostring(di.s_enter)))
+        viz.detail_text(did, dp.live and "  live pill not on the shell line before the lead point"
+                                     or "  dead pill: does not stop the shell")
+      elseif tier == "dest_pill" then
+        viz.detail_text(did, "  impact on the pill tile -> aim = pill tile centre")
+      else
+        viz.detail_text(did, "  impact before he reaches the pill tile -> aim = lead point")
+      end
+    end
+  end
+end
+
+-- The kill_lgm_status overlay: per-LGM labels, lead prediction, dest pill,
+-- sim path and the HUD lines.
+function Brain._viz_kill_lgm_status()
+  local _STATUS_COLOR = {
+    shooting      = { 255,  80,  80, 240 },   -- red: firing this tick
+    ready_busy    = { 255, 200,  80, 220 },   -- amber: would fire but shoot key already used
+    off_aim       = { 200, 200, 200, 220 },   -- light gray
+    los_blocked   = { 160, 100, 220, 220 },   -- purple: wall in the way
+    dest_hold     = { 150, 150, 255, 220 },   -- LGM_DEST_HOLD_FIRE: aimed at his pill, trigger held
+    out_of_range  = { 130, 130, 130, 200 },
+    no_shells     = { 100, 100, 100, 200 },
+    in_boat       = { 100, 100, 100, 200 },
+  }
+  local _shooting_target
+  for _, ev in ipairs(state._kill_lgm_eval) do
+    local cx, cy = ev.mx + 0.5, ev.my + 0.5
+    local col = _STATUS_COLOR[ev.status] or _STATUS_COLOR.out_of_range
+    local label
+    if ev.aim_corr ~= nil then
+      -- off=N/M : N is the shell-explosion → predicted-LGM Euclidean
+      -- distance in wu, M is the kill-circle radius (fires when N≤M).
+      -- "—" when we never got far enough to compute (e.g. off_aim
+      -- quick-reject).
+      local off_str = ev.land_off_wu
+                      and string.format(" off=%.0f/%d", ev.land_off_wu,
+                                        kill_lgm.tuning().fire_wu)
+                      or ""
+      label = string.format("%s d=%.1f aim=%+d%s%s",
+                            ev.status, ev.dist or -1,
+                            math.floor(ev.aim_corr + 0.5),
+                            off_str,
+                            ev.los_blocked and " LOS✗" or "")
+    else
+      label = string.format("%s d=%.1f", ev.status, ev.dist or -1)
+    end
+    viz.text("kill_lgm_status", cx, cy + 0.5, label, "center",
+             col[1], col[2], col[3], col[4])
+    if ev.status == "shooting" then _shooting_target = ev end
+  end
+
+  -- Lead-prediction overlay: ring + line at the predicted impact tile
+  -- per LGM.  Tier color: yellow=linear (no dest), cyan=dest-lock
+  -- (3-match map-edge sim).
+  if BRAIN_DEBUG_MODE and viz.is_on("kill_lgm_predict") then
+    local TIER_COL = {
+      linear         = { 255, 220,  60 },
+      dest_lock      = {  80, 220, 255 },
+      dest_pill      = { 255,  80, 255 },  -- LGM_DEST_AIM: impact on the pill tile, aimed at its centre
+      dest_pill_lead = { 200, 140, 255 },  -- LGM_DEST_AIM: still walking to the pill at impact
+      dest_pill_hold = { 150, 150, 150 },  -- LGM_DEST_HOLD_FIRE: aimed at the pill, trigger held
+    }
+    for _, elm in ipairs(state.perc.enemy_lgms or {}) do
+      if elm.predicted_wx and elm.predicted_wy then
+        local lx = (elm.wx or 0) / 256
+        local ly = (elm.wy or 0) / 256
+        local px = elm.predicted_wx / 256
+        local py = elm.predicted_wy / 256
+        local col = TIER_COL[elm.predict_tier or "linear"] or TIER_COL.linear
+        local cr, cg, cb = col[1], col[2], col[3]
+        viz.line("kill_lgm_predict", lx, ly, px, py, cr, cg, cb, 200)
+        -- The predicted point IS the centre of the fire check, so draw the
+        -- check here: outer ring = the fire check in force (the impact
+        -- offset we will take a shot at), next = C.LGM_ENGINE_KILL_WU (what
+        -- the engine actually kills inside, lgm.c MAP_SQUARE_MIDDLE = 128
+        -- wu), innermost = the aim target while the package is on.
+        local _kt = kill_lgm.tuning()
+        viz.circle("kill_lgm_predict", px, py, _kt.fire_wu / 256.0,
+                   cr, cg, cb, 220)
+        viz.circle("kill_lgm_predict", px, py, _kt.engine_kill_wu / 256.0,
+                   cr, cg, cb, 150)
+        if _kt.aim_wu then
+          viz.circle("kill_lgm_predict", px, py, _kt.aim_wu / 256.0,
+                     cr, cg, cb, 110)
+        end
+        viz.circle("kill_lgm_predict", px, py, 0.10, cr, cg, cb, 255)
+        viz.text("kill_lgm_predict", px, py - 0.55,
+                 string.format("PRED ft=%d %s", elm.flight_ticks or 0,
+                               elm.predict_tier or "linear"),
+                 "center", cr, cg, cb, 230)
+      end
+    end
+  end
+
+  -- LGM_DEST_AIM overlay: the exact shape kill_lgm.find_dest_pill tested.
+  -- White = the oldest->newest chord of the fit window (the samples the
+  -- heading came from).  Thin line = the ray, LGM_DEST_RAY_TILES long.  The
+  -- two side lines = the pill-centre tolerance max(LGM_DEST_PERP_WU,
+  -- along * tan(LGM_DEST_PERP_DEG)): piecewise linear with ONE bend at
+  -- along = perp_wu / perp_tan, so three points per side draw it exactly.
+  -- Magenta tile + dot = the locked pill (its centre is what was tested and
+  -- what the aim snaps to).  No lock = the fallback reason under the man.
+  if BRAIN_DEBUG_MODE and viz.is_on("kill_lgm_dest_pill") then
+    for _, elm in ipairs(state.perc.enemy_lgms or {}) do
+      local ray = elm.dest_ray
+      if ray then
+        local ox, oy = ray.ox, ray.oy
+        viz.line("kill_lgm_dest_pill", ray.ax / 256, ray.ay / 256, ox / 256, oy / 256,
+                 255, 255, 255, 220)
+        local rr, rg, rb = 200, 140, 255
+        if elm.dest_pill then rr, rg, rb = 255, 80, 255 end
+        viz.line("kill_lgm_dest_pill", ox / 256, oy / 256,
+                 (ox + ray.ux * ray.len) / 256, (oy + ray.uy * ray.len) / 256,
+                 rr, rg, rb, 140)
+        local ts = { 0 }
+        local bend = (ray.perp_tan > 0) and (ray.perp_wu / ray.perp_tan) or math.huge
+        if bend < ray.len then ts[#ts + 1] = bend end
+        ts[#ts + 1] = ray.len
+        local nx, ny = -ray.uy, ray.ux
+        for side = -1, 1, 2 do
+          local px, py
+          for _, t in ipairs(ts) do
+            local w = math.max(ray.perp_wu, t * ray.perp_tan) * side
+            local qx = (ox + ray.ux * t + nx * w) / 256
+            local qy = (oy + ray.uy * t + ny * w) / 256
+            if px then
+              viz.line("kill_lgm_dest_pill", px, py, qx, qy, rr, rg, rb, 90)
+            end
+            px, py = qx, qy
+          end
+        end
+      end
+      -- LGM_DEST_PASS_THROUGH: pills he walked through (not his job), gray.
+      if elm.dest_passed then
+        for pid, pp in pairs(elm.dest_passed) do
+          viz.rect("kill_lgm_dest_pill", pp.mx, pp.my, pp.mx + 1, pp.my + 1,
+                   160, 160, 160, 200, false)
+          viz.text("kill_lgm_dest_pill", pp.mx + 0.5, pp.my + 0.5,
+                   string.format("PASSED pill#%s", tostring(pid)), "center", 160, 160, 160, 220)
+        end
+      end
+      local dp = elm.dest_pill
+      if dp then
+        viz.rect("kill_lgm_dest_pill", dp.mx, dp.my, dp.mx + 1, dp.my + 1,
+                 255, 80, 255, 230, false)
+        viz.circle("kill_lgm_dest_pill", dp.cx / 256, dp.cy / 256, 0.12, 255, 80, 255, 255)
+        viz.text("kill_lgm_dest_pill", dp.cx / 256, dp.cy / 256 - 0.75,
+                 string.format("DEST pill#%s perp=%.0f/%.0f", tostring(dp.id), dp.perp, dp.tol),
+                 "center", 255, 80, 255, 230)
+        -- LGM_DEST_HOLD_FIRE verdict: the shell-off step against his
+        -- on-tile window [s_enter, s_arrive + LGM_BUILD_TIME + s_exit]
+        -- (s_exit = walk-off steps still on the tile; exit source tank /
+        -- tank_last / mirror).
+        local dt = elm.dest_timing
+        if dt then
+          local hold = dt.verdict ~= "fire"
+          viz.text("kill_lgm_dest_pill", dp.cx / 256, dp.cy / 256 + 0.85,
+                   string.format("%s  off=%d on=[%s,%s+%d+%s] exit=%s%s",
+                                 hold and ("holding fire (" .. dt.verdict .. ")") or "FIRE window",
+                                 dt.s_x, tostring(dt.s_enter), tostring(dt.s_arrive), dt.dwell,
+                                 tostring(dt.s_exit), tostring(dt.exit_src),
+                                 dt.exit_stalled and " stalled" or ""),
+                   "center", hold and 150 or 255, hold and 150 or 80, 255, 230)
+        elseif elm.dest_intercept then
+          -- LGM_DEST_INTERCEPT: the walk-in shot, before the pill tile.
+          local di = elm.dest_intercept
+          viz.text("kill_lgm_dest_pill", dp.cx / 256, dp.cy / 256 + 0.85,
+                   string.format("INTERCEPT walk-in  hit step=%d  on-tile step=%s  D=%.0f",
+                                 di.s_hit, tostring(di.s_enter), di.D),
+                   "center", 255, 80, 255, 230)
+        end
+      elseif elm.dest_why then
+        viz.text("kill_lgm_dest_pill", (elm.wx or 0) / 256, (elm.wy or 0) / 256 + 0.8,
+                 "DEST " .. elm.dest_why, "center", 200, 140, 255, 200)
+      end
+    end
+  end
+
+  -- Forward-sim path overlay: dotted trail of the LGM's predicted
+  -- positions over the next flight_ticks, using the engine sim
+  -- (kill_lgm.sim_forward_to_dest).  Only drawn when predict_aim
+  -- picked the dest_lock tier — linear tier is a straight line, no
+  -- point dotting.
+  if BRAIN_DEBUG_MODE and viz.is_on("kill_lgm_sim_path") then
+    for _, elm in ipairs(state.perc.enemy_lgms or {}) do
+      local dest_wx, dest_wy
+      if elm.predict_tier == "dest_lock" and elm.dest_wx and elm.dest_wy then
+        dest_wx, dest_wy = elm.dest_wx, elm.dest_wy
+      end
+      if dest_wx then
+        local col_r, col_g, col_b = 80, 220, 255
+        -- Draw a faint line to the destination point itself.
+        viz.line("kill_lgm_sim_path",
+                 elm.wx / 256, elm.wy / 256,
+                 dest_wx / 256, dest_wy / 256,
+                 col_r, col_g, col_b, 70)
+        -- Then dot the simulated trajectory at 1-tick intervals
+        -- (kill_lgm.sim_forward_to_dest one step at a time).
+        local steps = math.min(elm.flight_ticks or 8, 24)
+        local cwx, cwy = elm.wx, elm.wy
+        for _ = 1, steps do
+          cwx, cwy = kill_lgm.sim_forward_to_dest(cwx, cwy, dest_wx, dest_wy, 1)
+          viz.circle("kill_lgm_sim_path", cwx / 256, cwy / 256,
+                     0.06, col_r, col_g, col_b, 200)
+        end
+      end
+    end
+  end
+
+  -- Detail panel was relocated out of this status block (it had been
+  -- accidentally gated on the kill_lgm_status viz toggle); now lives
+  -- standalone in its own BRAIN_DEBUG_MODE-gated block below.
+  if viz.hud_text then
+    local hud_msg, r, g, b
+    -- Mode tag: ENGAGE = halted+aiming this tick, ENGAGE* = sticky
+    -- but LGM out of range, APPROACH = driving to engage spot,
+    -- empty = goal isn't kill_lgm.
+    local mode_tag = ""
+    if state.goal and state.goal.kind == "kill_lgm" then
+      local in_engage = state._kill_lgm_halt == true
+      local sticky    = state._kill_lgm_engaged_id ~= nil
+                        and state._kill_lgm_engaged_id == state.goal.target_id
+      if in_engage then mode_tag = "[ENGAGE] "
+      elseif sticky then mode_tag = "[ENGAGE*] "
+      else mode_tag = "[APPROACH] " end
+    end
+    if _shooting_target then
+      hud_msg = string.format("KILL_LGM: %sSHOOTING lgm@(%d,%d) d=%.1f",
+                              mode_tag,
+                              _shooting_target.mx, _shooting_target.my,
+                              _shooting_target.dist or -1)
+      r, g, b = 255, 100, 100
+    else
+      -- pick worst-state to surface
+      local best = state._kill_lgm_eval[1]
+      for _, ev in ipairs(state._kill_lgm_eval) do
+        if best.status ~= "ready_busy" and ev.status == "ready_busy" then best = ev end
+      end
+      hud_msg = string.format("KILL_LGM: %s%s lgm@(%d,%d) d=%.1f",
+                              mode_tag,
+                              best.status, best.mx, best.my, best.dist or -1)
+      r, g, b = 220, 220, 100
+    end
+    viz.hud_text("kill_lgm_status", 8, 96, hud_msg, "topleft", r, g, b, 230)
+    -- 27-candidate search readout: shows which action combination
+    -- this tick's greedy descent picked + the resulting crosshair-
+    -- to-LGM error.  Replaces the old crosshair_drive line.
+    local s = state._kill_lgm_search
+    if s then
+      -- Decode the chosen key set into short labels.
+      local parts = {}
+      if (bit.band(s.keys, KEY_TURNLEFT))  ~= 0 then parts[#parts + 1] = "L"     end
+      if (bit.band(s.keys, KEY_TURNRIGHT)) ~= 0 then parts[#parts + 1] = "R"     end
+      if (bit.band(s.keys, KEY_FASTER))    ~= 0 then parts[#parts + 1] = "FWD"   end
+      if (bit.band(s.keys, KEY_SLOWER))    ~= 0 then parts[#parts + 1] = "BACK"  end
+      if (bit.band(s.keys, KEY_MORERANGE)) ~= 0 then parts[#parts + 1] = "GUN+"  end
+      if (bit.band(s.keys, KEY_LESSRANGE)) ~= 0 then parts[#parts + 1] = "GUN-"  end
+      local action = #parts > 0 and table.concat(parts, "+") or "(no action — aligned)"
+      viz.hud_text("kill_lgm_status", 8, 112,
+        string.format("  search: err=%.0fwu (%.1ft)  pick=[%s]",
+                      s.score, s.score / 256.0, action),
+        "topleft", 220, 220, 100, 230)
+      viz.hud_text("kill_lgm_status", 8, 124,
+        string.format("  state: dir=%d  speed=%d  gunrange=%d (→ %.1ft)",
+                      s.cur_dir, s.cur_speed, s.cur_gun,
+                      s.cur_gun / 2.0),
+        "topleft", 180, 180, 180, 220)
+    end
+  end
+end
+
+-- The kill_lgm_dest_target overlay (think checks its gate first).
+function Brain._viz_kill_lgm_dest_target(info)
+  local VID = "kill_lgm_dest_target"
+  local OR, OG, OB = 255, 120, 0     -- orange: not used by the other LGM overlays
+  local gate_by_id = {}
+  for _, ev in ipairs(state._kill_lgm_eval or {}) do
+    if ev.idnum ~= nil then gate_by_id[ev.idnum] = ev.status end
+  end
+  local tx, ty = info.tankx / 256, info.tanky / 256
+  for _, elm in ipairs(state.perc.enemy_lgms or {}) do
+    local dp = elm.dest_pill
+    if dp then
+      local mx, my = dp.mx, dp.my
+      local pcx, pcy = dp.cx / 256, dp.cy / 256
+      -- Tile: faint fill, then orange band framed by black on both sides.
+      viz.rect(VID, mx, my, mx + 1, my + 1, OR, OG, OB, 55, true)
+      local RINGS = { { -0.24, 0, 0, 0 }, { -0.18, OR, OG, OB }, { -0.12, OR, OG, OB },
+                      { -0.06, OR, OG, OB }, { 0.0, 0, 0, 0 } }
+      for _, rg in ipairs(RINGS) do
+        local d = rg[1]
+        viz.rect(VID, mx + d, my + d, mx + 1 - d, my + 1 - d, rg[2], rg[3], rg[4], 255, false)
+      end
+      -- Crosshair on the pill centre (the point the aim snaps to).
+      viz.line(VID, pcx - 0.35, pcy, pcx + 0.35, pcy, OR, OG, OB, 255)
+      viz.line(VID, pcx, pcy - 0.35, pcx, pcy + 0.35, OR, OG, OB, 255)
+      -- Enemy LGM -> pill: three parallel lines (bold) + arrowhead.
+      local lx, ly = (elm.wx or 0) / 256, (elm.wy or 0) / 256
+      local ddx, ddy = pcx - lx, pcy - ly
+      local dl = math.sqrt(ddx * ddx + ddy * ddy)
+      if dl > 0.01 then
+        local ux, uy = ddx / dl, ddy / dl
+        local nx, ny = -uy, ux
+        for k = -1, 1 do
+          local o = k * 0.04
+          viz.line(VID, lx + nx * o, ly + ny * o, pcx + nx * o, pcy + ny * o, OR, OG, OB, 255)
+        end
+        local hx, hy = pcx - ux * 0.5, pcy - uy * 0.5   -- arrow tip on the tile edge side
+        for side = -1, 1, 2 do
+          viz.line(VID, hx, hy, hx - ux * 0.4 + nx * 0.25 * side,
+                   hy - uy * 0.4 + ny * 0.25 * side, OR, OG, OB, 255)
+        end
+      end
+      viz.circle(VID, lx, ly, 0.3, OR, OG, OB, 255)
+      -- The fire gate's actual aim point this tick.
+      if elm.predicted_wx and elm.predicted_wy then
+        local ax, ay = elm.predicted_wx / 256, elm.predicted_wy / 256
+        viz.line(VID, ax - 0.2, ay - 0.2, ax + 0.2, ay + 0.2, 255, 255, 255, 255)
+        viz.line(VID, ax - 0.2, ay + 0.2, ax + 0.2, ay - 0.2, 255, 255, 255, 255)
+      end
+      -- This bot -> pill: dashed pale-orange line + ring on our tank.
+      local bdx, bdy = pcx - tx, pcy - ty
+      local bl = math.sqrt(bdx * bdx + bdy * bdy)
+      if bl > 0.01 then
+        local ux, uy = bdx / bl, bdy / bl
+        local t = 0
+        while t < bl do
+          local t2 = math.min(t + 0.3, bl)
+          viz.line(VID, tx + ux * t, ty + uy * t, tx + ux * t2, ty + uy * t2, 255, 190, 120, 180)
+          t = t + 0.6
+        end
+      end
+      viz.circle(VID, tx, ty, 0.8, 255, 190, 120, 220)
+      viz.text(VID, tx, ty - 1.0, string.format("LGM DEST -> pill #%s", tostring(dp.id)),
+               "center", 255, 190, 120, 230, 0.8)
+      -- Labels (kept clear of kill_lgm_dest_pill's lines at -0.75 / +0.85).
+      local tier = elm.predict_tier
+      local dt = elm.dest_timing
+      local what
+      if tier == "dest_pill_hold" then
+        what = "HOLD FIRE (" .. tostring(dt and dt.verdict or "?") .. ")"
+      elseif tier == "dest_pill" then
+        what = dt and "FIRE WINDOW" or "AIM CENTRE"
+      elseif tier == "dest_pill_lead" and elm.dest_intercept then
+        -- LGM_DEST_INTERCEPT: shell meets him before the pill tile.
+        what = string.format("INTERCEPT walk-in hit=%d on-tile=%s", elm.dest_intercept.s_hit,
+                             tostring(elm.dest_intercept.s_enter))
+      elseif tier == "dest_pill_lead" then
+        what = "LEAD (walking in)"
+      else
+        what = "old aim (" .. tostring(tier) .. ")"
+      end
+      -- The hold verdict's numbers: shell-off step and his on-tile window
+      -- [s_enter, s_arrive + LGM_BUILD_TIME + s_exit].
+      if dt and (tier == "dest_pill_hold" or tier == "dest_pill") then
+        what = what .. string.format(" off=%d on=[%s,%s]", dt.s_x, tostring(dt.s_enter),
+                                     dt.s_arrive and string.format("%d+%d+%d%s", dt.s_arrive, dt.dwell,
+                                       dt.s_exit, dt.exit_src == "mirror" and "m" or "") or "?")
+      end
+      local hp = (dp.health or 0) > 0 and ("hp " .. tostring(dp.health)) or "dead"
+      local gate = gate_by_id[elm.idnum]
+      viz.text(VID, pcx, pcy - 1.2,
+               string.format("LGM DEST  pill #%s  (%s)", tostring(dp.id),
+                             tostring(state.player_name or "?")),
+               "center", OR, OG, OB, 255)
+      viz.text(VID, pcx, pcy + 1.3,
+               string.format("%s | %s%s", hp, what, gate and (" | gate " .. gate) or ""),
+               "center", OR, OG, OB, 255)
+    elseif elm.dest_why then
+      viz.text(VID, (elm.wx or 0) / 256, (elm.wy or 0) / 256 + 1.25,
+               "no dest: " .. elm.dest_why, "center", 200, 160, 120, 180, 0.7)
+    end
+  end
+end
+
 function Brain.think(info)
+  -- PT2_DG_SHADOW, PT2_RING_SHADOW: the last think less its shadow time
+  if _G._dg_clock_on then
+    local br = _G.brain
+    if br and br.lastThinkMs and _G._dg_think_us > 0 then
+      br.lastThinkMs = math.max(0.001, br.lastThinkMs - _G._dg_think_us / 1000)
+    end
+    _G._dg_think_us = 0
+  end
   -- ── PERFORMANCE MARKER: START ──
   -- First instruction in Brain.think when --perf-log is on: capture
   -- a real tick-start clock so the Y panel can compute total_ms as
@@ -1603,14 +2332,24 @@ function Brain.think(info)
   -- Capture wall clock at think entry; the matching exit-time
   -- snapshot at the bottom drives the top-left tick-info HUD.  Debug-only:
   -- the sole reader is inside `if BRAIN_DEBUG_MODE`, so in opt/ this was one
-  -- os.clock() per think feeding nothing.
-  local _think_t0 = BRAIN_DEBUG_MODE and os.clock() or 0
+  -- clock read per think feeding nothing. clock_us, not os.clock: os.clock is
+  -- CPU time, and on Linux that is the whole process (every brain thread).
+  local _think_t0 = BRAIN_DEBUG_MODE and clock_us() or 0
+  -- PT2_DBL_SPLIT: this think's start, for the shadow job's safety net
+  -- (pt2_dbl may_part: this think so far plus a part under the target).
+  -- PT2_AFTER_SCAN_SPLIT: the same safety net for the split v2 parts.
+  if C.PT2_DBL_SPLIT or C.PT2_AFTER_SCAN_SPLIT then state._think_t0_us = clock_us() end
+  -- PT2_SLICE_BY_TIME: this think's target (state._v2_tgt_us) and the
+  -- margin's decay, for the v2 deadline (pt2_dbl.v2_deadline)
+  if C.PT2_SLICE_BY_TIME then require("pt2_dbl").time_think_start(state) end
   state.tick = state.tick + 1
   state._last_info = info
   attack.walls_reset()   -- wall-pass flag never outlives a budget-killed think
   -- Live rules -> physics constants, before anything reads C this think.
   -- Classic rules (or C.LIVE_PHYSICS false) change nothing.
   U.live_physics.apply(info)
+  -- Shell rules for the base-on-the-line checks (U.base_stops_tank_shell).
+  U.note_info(world, info)   -- + info.gun_angle (U.gun_angle, C.AIM_FLOAT_ANGLE)
   local now  = state.tick
   -- Ticks since THIS brain instance opened. `now` is seeded from the engine
   -- clock (see Brain.open), so it is NOT the age of the bot: a Survival wave
@@ -1748,15 +2487,19 @@ function Brain.think(info)
       -- Replan gating that a killed tick can spend without deciding anything:
       -- the replan rate floor, the attack_pill TANK PREEMPT edge stamp and its
       -- rate limiter, the one-shot warmup exit, the consumed blitz-call and
-      -- force-replan flags, and the reposition bid clock. Each of these is
-      -- read-then-consumed on the replan path, so a kill after the consume
-      -- silently swallows the event that would have driven the next decision.
+      -- force-replan flags, the kill-pickup lethal replan marker (rolled
+      -- back with the force flag, so a lost request is raised again), and
+      -- the reposition bid clock. Each of these is read-then-consumed on the
+      -- replan path, so a kill after the consume silently swallows the event
+      -- that would have driven the next decision.
       state._last_full_replan_tick = snap.last_full_replan_tick
       state._atk_interrupt_stamp   = snap.atk_interrupt_stamp
       state._last_atk_preempt_tick = snap.last_atk_preempt_tick
       state._warm_exit_done        = snap.warm_exit_done
       state._blitz_new_call        = snap.blitz_new_call
       state._force_replan_reason   = snap.force_replan_reason
+      state._kp_lethal_replan_tick = snap.kp_lethal_replan_tick
+      state._kp_lethal_replan_pid  = snap.kp_lethal_replan_pid
       state._repo_bid_tick         = snap.repo_bid_tick
       state._repo_bid_pid          = snap.repo_bid_pid
       print2(string.format(
@@ -1793,6 +2536,8 @@ function Brain.think(info)
       snap.warm_exit_done        = state._warm_exit_done
       snap.blitz_new_call        = state._blitz_new_call
       snap.force_replan_reason   = state._force_replan_reason
+      snap.kp_lethal_replan_tick = state._kp_lethal_replan_tick
+      snap.kp_lethal_replan_pid  = state._kp_lethal_replan_pid
       snap.repo_bid_tick         = state._repo_bid_tick
       snap.repo_bid_pid          = state._repo_bid_pid
     end
@@ -1980,37 +2725,10 @@ function Brain.think(info)
   -- already moved the tank to its respawn start, so info.tankx/y no longer
   -- point at the place it died. Everything written here is a file-level
   -- upvalue read only by the DEATH print2 below.
-  if BRAIN_DEBUG_MODE then
-    local _me = info.player_number
-    if info.events and _me ~= nil then
-      for _, _ev in ipairs(info.events) do
-        local _d = _ev.data
-        -- data = [killer, killed, deathCause, carriedPills]
-        if _ev.type == EVENT_TANK_KILLED and _d and _d[2] == _me then
-          _dbg_death.evt_cause  = _d[3]
-          _dbg_death.evt_killer = _d[1]
-          _dbg_death.evt_tick   = now
-          -- 4th data byte = how many pillboxes we were hauling when we died.
-          _dbg_death.evt_carry  = _d[4]
-        end
-      end
-    end
-    if not info.dead then
-      local _arm = info.armour or 0
-      if _dbg_death.alive_armour ~= nil and _arm < _dbg_death.alive_armour then
-        _dbg_death.drop_tick = now
-      end
-      _dbg_death.alive_tick   = now
-      _dbg_death.alive_mx     = bit.rshift((info.tankx or 0), 8)
-      _dbg_death.alive_my     = bit.rshift((info.tanky or 0), 8)
-      _dbg_death.alive_armour = _arm
-      -- Carried pills as of the last ALIVE tick: by the time info.dead is true
-      -- the haul is already on the ground, so this is the only in-brain view of
-      -- what the tank was carrying. The engine's own count rides on the kill
-      -- event (evt_carry) and is preferred when the event landed.
-      _dbg_death.alive_carry  = info.carried_pills or 0
-    end
-  end
+  -- U.death_log_observe (util.lua) does both. It also drops the record on a
+  -- slot move and skips a tick with no tank place, so a brain that takes
+  -- over an already dead tank logs no false DEATH at (0,0).
+  if BRAIN_DEBUG_MODE then U.death_log_observe(_dbg_death, info, now) end
 
   -- Open the optimize.log section timer at the EARLIEST possible point
   -- so prelude work (capacity tier calc, debug-mode viz refresh, the
@@ -2089,71 +2807,163 @@ function Brain.think(info)
                                  + ratio * C.CAPACITY_EWMA_ALPHA
     end
 
-    -- Kill streak: a kill cuts tiers only when it is at least the
-    -- CAPACITY_KILL_STREAK_N-th kill inside the last
-    -- CAPACITY_KILL_STREAK_WINDOW ticks (this one counted). N <= 1 (KEEL)
-    -- cuts on every kill and keeps no list.
-    local kill_cut = false
-    if killed then
-      local need = C.CAPACITY_KILL_STREAK_N or 1
-      if need <= 1 then
-        kill_cut = true
-      else
-        local kt = state._capacity_kill_ticks
-        if not kt then kt = {}; state._capacity_kill_ticks = kt end
-        local win = C.CAPACITY_KILL_STREAK_WINDOW or 100
-        local now_t = state.tick
-        local n = 0
-        for i = 1, #kt do
-          if now_t - kt[i] < win then n = n + 1; kt[n] = kt[i] end
+    -- The host tier (CAPACITY_HOST_TIER): one tier for every bot on this
+    -- host, from the host's average think load (bot_manager.c). nil when the
+    -- knob is off or the host did not send one (then the per-bot rule runs).
+    -- The brain sends the host its hold and cheaper-only values once.
+    local host_tier = nil
+    local pin = _G._BT_TIER_OVERRIDE
+    do
+      local B = _G.brain
+      if C.CAPACITY_HOST_TIER and B then
+        local h = B.host_tier
+        if type(h) == "number" and h >= 1 and h <= 10 then host_tier = math.floor(h) end
+        if not state._host_cfg_sent then
+          state._host_cfg_sent = true
+          B.host_drop_hold_s  = C.CAPACITY_HOST_DROP_HOLD_S or 1
+          B.host_raise_hold_s = C.CAPACITY_HOST_RAISE_HOLD_S or 10
+          B.host_drop_ratio   = C.CAPACITY_DROP_RATIO
+          B.host_raise_ratio  = C.CAPACITY_RAISE_RATIO
+          B.host_drop_cheaper_only = C.CAPACITY_DROP_CHEAPER_ONLY and 1 or 0
+          B.host_drop_cheaper_min  = C.CAPACITY_DROP_CHEAPER_MIN or 0
         end
-        for i = #kt, n + 1, -1 do kt[i] = nil end
-        n = n + 1
-        kt[n] = now_t
-        kill_cut = n >= need
       end
     end
 
+    -- Tier rule. test_capacity_kill_floor.lua and test_capacity_host_tier.lua
+    -- cut this block (from the next line to "End of the tier rule") out of
+    -- this file and run it, so they test the real code.
     local cur = prev_tier
-    if kill_cut then
-      cur = math.max(1, prev_tier - C.CAPACITY_KILLED_CUT)
-      state._tier_killed[prev_tier] = state.tick
-    elseif killed then
-      -- A kill below the streak count: hold the tier this tick.
-    elseif tgt_ms > 0 and last_ms > 0 then
-      local sm = state._capacity_ratio_ewma
-      if sm > C.CAPACITY_DROP_BIG_RATIO and cur > 1 then
-        cur = math.max(1, cur - 2)
-      elseif sm > C.CAPACITY_DROP_RATIO and cur > 1 then
-        cur = cur - 1
-      elseif cur < 10 then
-        local next_t = cur + 1
-        local k = state._tier_killed[next_t]
-        local recently_killed = k and (state.tick - k) < C.CAPACITY_KILLED_AVOID
-        if not recently_killed then
-          if sm < C.CAPACITY_RAISE_FREE_RATIO then
-            cur = next_t  -- big headroom: raise even without corroboration
-          elseif sm < C.CAPACITY_RAISE_RATIO then
-            local hist = state._tier_ms[next_t]
-            if not hist or hist < tgt_ms * C.CAPACITY_RAISE_HEADROOM then
-              cur = next_t  -- raise only if history shows next tier fits
+    if type(pin) == "number" and pin >= 1 and pin <= 10 then
+      -- A pinned tier (-brain-tier, -brain-tier-player, WINBOLO_BRAIN_TIER,
+      -- the BrainTest panel) holds for the whole game: no kill cut, no
+      -- kill-streak step, no ratio drop or raise, no host tier.
+      cur = math.floor(pin)
+    else
+      -- Holds are in thinks; a bot thinks once per game tick, 50 per second.
+      local now_t = state.tick
+
+      -- Kill streak: a kill cuts tiers only when it is at least the
+      -- CAPACITY_KILL_STREAK_N-th kill inside the last
+      -- CAPACITY_KILL_STREAK_WINDOW ticks (this one counted). N <= 1 (KEEL)
+      -- cuts on every kill and keeps no list.
+      local kill_cut = false
+      if killed then
+        local need = C.CAPACITY_KILL_STREAK_N or 1
+        if need <= 1 then
+          kill_cut = true
+        else
+          local kt = state._capacity_kill_ticks
+          if not kt then kt = {}; state._capacity_kill_ticks = kt end
+          local win = C.CAPACITY_KILL_STREAK_WINDOW or 100
+          local n = 0
+          for i = 1, #kt do
+            if now_t - kt[i] < win then n = n + 1; kt[n] = kt[i] end
+          end
+          for i = #kt, n + 1, -1 do kt[i] = nil end
+          n = n + 1
+          kt[n] = now_t
+          kill_cut = n >= need
+        end
+      end
+
+      if host_tier then
+        -- Host tier. A kill streak puts this one bot 1 tier under the host
+        -- tier (never more, never under CAPACITY_KILL_CUT_FLOOR) until the
+        -- streak window passes. CAPACITY_DROP_CHEAPER_ONLY: only when that
+        -- tier's own ms history is cheaper (or there is none yet).
+        if kill_cut then state._capacity_streak_tick = now_t end
+        cur = host_tier
+        local st = state._capacity_streak_tick
+        if st and now_t - st < (C.CAPACITY_KILL_STREAK_WINDOW or 100) and host_tier > 1 then
+          local low = host_tier - 1
+          local floor = C.CAPACITY_KILL_CUT_FLOOR or 0
+          if floor > 0 and low < floor then low = math.min(host_tier, floor) end
+          if low < host_tier and C.CAPACITY_DROP_CHEAPER_ONLY then
+            local base = state._tier_ms[host_tier]
+            local h = state._tier_ms[low]
+            if h and base and h >= base * (1 - (C.CAPACITY_DROP_CHEAPER_MIN or 0)) then
+              low = host_tier
+            end
+          end
+          cur = low
+        end
+      else
+        -- Per-bot rule. Anti-bounce holds (0 = off, MAST): after a drop no
+        -- raise for CAPACITY_RAISE_HOLD_S, after a raise no ratio drop for
+        -- CAPACITY_DROP_HOLD_S (a kill streak cut still drops).
+        local hold_r = (C.CAPACITY_RAISE_HOLD_S or 0) * 50
+        local hold_d = (C.CAPACITY_DROP_HOLD_S or 0) * 50
+        local ld = state._capacity_drop_tick
+        local lr = state._capacity_raise_tick
+        if kill_cut then
+          -- CAPACITY_KILL_CUT_FLOOR (0 = off): a kill streak does not take the
+          -- tier below the floor, and a tier at or below the floor is not marked
+          -- killed (so the raise path can come back to the floor tier). A tier
+          -- already below the floor (from the ratio rule) is held, never raised.
+          -- The ratio rule below can still go under the floor.
+          local floor = C.CAPACITY_KILL_CUT_FLOOR or 0
+          if floor > 0 then
+            cur = math.max(prev_tier - C.CAPACITY_KILLED_CUT, math.min(prev_tier, floor))
+            if cur < prev_tier then state._tier_killed[prev_tier] = state.tick end
+          else
+            cur = math.max(1, prev_tier - C.CAPACITY_KILLED_CUT)
+            state._tier_killed[prev_tier] = state.tick
+          end
+        elseif killed then
+          -- A kill below the streak count: hold the tier this tick.
+        elseif tgt_ms > 0 and last_ms > 0 then
+          local sm = state._capacity_ratio_ewma
+          local drop_n = 0
+          if sm > C.CAPACITY_DROP_BIG_RATIO and cur > 1 then
+            drop_n = 2
+          elseif sm > C.CAPACITY_DROP_RATIO and cur > 1 then
+            drop_n = 1
+          end
+          if drop_n > 0 then
+            if not (lr and hold_d > 0 and now_t - lr < hold_d) then
+              local to = math.max(1, cur - drop_n)
+              if C.CAPACITY_DROP_CHEAPER_ONLY then
+                -- Lowest cheaper tier first (cur-2 before cur-1); a tier with
+                -- no history counts as cheaper. None cheaper: stay.
+                local base = state._tier_ms[cur]
+                local keep = 1 - (C.CAPACITY_DROP_CHEAPER_MIN or 0)
+                local pick = cur
+                for t = to, cur - 1 do
+                  local h = state._tier_ms[t]
+                  if not h or not base or h < base * keep then pick = t; break end
+                end
+                to = pick
+              end
+              cur = to
+            end
+          elseif cur < 10 and not (ld and hold_r > 0 and now_t - ld < hold_r) then
+            local next_t = cur + 1
+            local k = state._tier_killed[next_t]
+            local recently_killed = k and (state.tick - k) < C.CAPACITY_KILLED_AVOID
+            if not recently_killed then
+              if sm < C.CAPACITY_RAISE_FREE_RATIO then
+                cur = next_t  -- big headroom: raise even without corroboration
+              elseif sm < C.CAPACITY_RAISE_RATIO then
+                local hist = state._tier_ms[next_t]
+                if not hist or hist < tgt_ms * C.CAPACITY_RAISE_HEADROOM then
+                  cur = next_t  -- raise only if history shows next tier fits
+                end
+              end
             end
           end
         end
+        if cur < prev_tier then state._capacity_drop_tick = now_t
+        elseif cur > prev_tier then state._capacity_raise_tick = now_t end
       end
     end
-
-    -- BrainTest panel override: when _G._BT_TIER_OVERRIDE is set
-    -- (integer 1..10), force the capacity tier to that value regardless
-    -- of the dynamic algorithm. Lets the user lock the bot into a
-    -- specific tier from the T-window for testing.
-    local _ovr = _G._BT_TIER_OVERRIDE
-    if type(_ovr) == "number" and _ovr >= 1 and _ovr <= 10 then
-      cur = math.floor(_ovr)
-    end
+    -- End of the tier rule.
 
     state._capacity_tier = cur
     state._capacity = C.BRAIN_CAPACITY_LEVELS[cur]
+    -- BENCH_ROW_OVERRIDE (TEST ONLY): this bot's copy of the row, set up in
+    -- Brain.open. Every row reader reads state._capacity.
+    if state._bench_row then state._capacity = state._bench_row.row(cur) end
 
     -- PROFILING LITE: stash the budget this tick was tiered against so the
     -- end-of-tick TICK_COST / NEAR_BUDGET lines can report ms-vs-target
@@ -2220,6 +3030,9 @@ function Brain.think(info)
     -- that skips it (escape_water etc.) would report stale stage times.
     state._plite_cp_prelude, state._plite_cp_replan, state._plite_cp_handler = nil, nil, nil
     print2("BEGIN bot tick=", now, " state.goal.kind = ", state.goal.kind, ", state.goal.substate = ", tostring(state.goal.substate))
+    -- PT2_KILL_GAP is made at the think start, before set_tick above
+    -- cleared the buffer; write it now (log only).
+    if state._pt2_kill_gap_line or state._pt2_gap_sample_line then require("pt2_dbl").emit_kill_gap(state) end
     -- TEST AID: log the never-refuel roll once, HERE — the roll runs far
     -- earlier (first think, ~line 830) but print2.set_bot only binds this bot's
     -- file just above, so logging up there drops the line. Gate the latch on
@@ -2258,6 +3071,34 @@ function Brain.think(info)
       end
       print2(string.format("[refuel] cost mult x%.2f (%s)",
                            goals.refuel_mult(), goals.refuel_mult_source))
+      -- The LGM-kill fire check actually in force for this bot: the shared
+      -- knob, the capture-hunt value (-1 = follow the shared knob), and the
+      -- engine's own kill radius for reference.  One line so a -brain-debug
+      -- log states which check produced (or refused) every LGM shot.
+      do
+        local _kt = kill_lgm.tuning()
+        print2(string.format(
+          "[kill_lgm] improved=%s (mode=%s difficulty=%s) fire check %d wu,"
+          .. " capture check %d wu (engine kills within %d wu)",
+          tostring(_kt.on), tostring(C.MODE), tostring(C.DIFFICULTY),
+          _kt.fire_wu, _kt.capture_fire_wu, _kt.engine_kill_wu))
+        print2(string.format(
+          "[kill_lgm] aim target %s wu, refine within %s%s",
+          tostring(_kt.aim_wu or "-"),
+          (_kt.aim_tiles == nil and "-")
+            or (_kt.aim_tiles > 0 and string.format("%g tiles of the man",
+                                                    _kt.aim_tiles))
+            or "any range (no limit)",
+          _kt.aim_throttle and " (refinement may use the throttle)"
+                            or " (refinement never touches the throttle)"))
+        print2(string.format(
+          "[kill_lgm] track %s, pick=%s, sight holds from %d steps",
+          _kt.track_wu and string.format("%.1f tiles from the tank",
+                                         _kt.track_wu / 256.0)
+                        or "along the heading (old admission)",
+          _kt.pick_near_pill and "nearest the pill" or "nearest the shell ray",
+          _kt.hold_min_steps))
+      end
       if state.ally_claim_dead_off then
         print2("[claims] claims_dead=off (init_arg) — pool 4 ignores allies' capture_pill claims on dead pills (no ally_claimed reject); pool 6 + refuel unchanged")
       end
@@ -2393,6 +3234,9 @@ function Brain.think(info)
     state.lgm_stranded = nil
     state.lgm_stranded_check_tick = nil
     state._lgm_stranded_factors = nil
+    state._lgm_frozen = nil   -- C.LGM_FROZEN_FETCH (lgm_bless.update_frozen)
+    state.lgm_walled = nil
+    state.lgm_walled_reload = nil
   end
 
   -- ── "KILL ME" bookkeeping (per tick, one table on `state`) ─────────────
@@ -2442,7 +3286,7 @@ function Brain.think(info)
         for _, ob in ipairs(info.objects or {}) do
           if ob.type == OBJECT_TANK and (bit.band(ob.info, OBJECT_HOSTILE)) == 0
              and ob.idnum == _claimed_by then
-            local d = U.mdist(tmx0, tmy0, bit.rshift(ob.x, 8), bit.rshift(ob.y, 8))
+            local d = U.rdist(tmx0, tmy0, bit.rshift(ob.x, 8), bit.rshift(ob.y, 8))
             if d <= (C.KILL_ME_EXECUTE_TILES or 12) then _exec = true end
             break
           end
@@ -2503,8 +3347,15 @@ function Brain.think(info)
     -- One DEATH line per death episode (DEBUG ONLY). First statement in the
     -- block on purpose: the resets below wipe state.goal, and the whole point
     -- of the line is to name the goal we died pursuing.
-    if BRAIN_DEBUG_MODE and not _dbg_death.reported then
+    if BRAIN_DEBUG_MODE and not _dbg_death.reported and not U.death_log_should_report(_dbg_death) then
+      -- This brain never saw its tank alive: it took over a tank that was
+      -- already dead (slot move or Bot Host handover). The old brain logged
+      -- that death; a DEATH line here would name (0,0) and no goal.
       _dbg_death.reported = true
+      print2(string.format("DEAD_AT_START t=%d no alive tick seen by this brain"
+        .. " (slot move or Bot Host handover): no DEATH line", now))
+    end
+    if BRAIN_DEBUG_MODE and not _dbg_death.reported then
       local _cause
       -- Prefer the ENGINE's cause. The event and the dead flag normally land
       -- in the same snapshot; a few ticks of slack covers a snapshot that
@@ -2557,6 +3408,7 @@ function Brain.think(info)
         tostring((_dbg_death.evt_tick ~= nil and (now - _dbg_death.evt_tick) <= 4
                   and _dbg_death.evt_carry) or "n/a"),
         tostring(_dbg_death.evt_killer), tostring(_dbg_death.alive_tick)))
+      U.death_log_reported(_dbg_death)
     end
     state.goal = { kind = "none", mx = 0, my = 0, wx = 0, wy = 0 }
     -- HAND THE CHAT ORDER BACK.  This block returns before ORD.update is ever
@@ -2571,6 +3423,8 @@ function Brain.think(info)
     -- instead. It also drops the goto lock, so the command goal cannot
     -- survive the death either.
     if C.BOT_COMMANDS_ENABLED then ORD.on_death(state, info) end
+    -- GET_PILL_BLOCKERS: a fetch in progress ends here (result=died).
+    if state._gpb then attack.gpb_end(state, nil, info, now, "died") end
     -- Wipe EVERY blitz/squad coordination field (negotiation, offers, rejects,
     -- roster, watchdog, broadcast latches, and the call registry) so we respawn
     -- with a clean slate instead of resuming a dead life's blitz. The registry
@@ -2591,6 +3445,9 @@ function Brain.think(info)
     -- died (last_tick = death tick); after respawn it sits there firing at the
     -- empty tile. Wiping the track means ghosts rebuild from fresh sightings.
     state._tank_track = nil
+    -- PT2_DBL_CAN_WIN_FACTORS: the pool-6 factor cache is from the dead life
+    -- (review round 4, finding 17); the next pick rebuilds it.
+    state._p6_pf = nil
     -- Blank ALL dijkstra slates to all-INF while we're dead, so we don't respawn
     -- serving stale PRE-DEATH path costs. The normal respawn reroot only fires
     -- the tick AFTER respawn-detect, leaving the first live tick with death-
@@ -2686,7 +3543,7 @@ function Brain.think(info)
         info.shells or 32, info.trees or 0,
         info.mines or 0, info.armour or 40,
         C.DIJKSTRA_SHORT_MAX_COST, C.DIJKSTRA_EXACT,
-        1.0, 0 --[[KIND_NORMAL]], in_boat_s)
+        1.0, 0 --[[KIND_NORMAL]], in_boat_s, info.direction)
     end
     cpf.dijkstra_step(0, now, C.DIJKSTRA_SHORT_BUDGET)
     if BRAIN_PROFILE then
@@ -2794,8 +3651,12 @@ function Brain.think(info)
     threat.update(state, world, info)
     -- Sync C danger grid so the cost heatmap stays accurate in manual mode.
     -- Batch-load only when threat actually rebuilt this tick.
-    if threat.rebuilt_this_tick then
+    -- PF_DANGER_INITIAL_LOAD: brain open and startup mode build the threat
+    -- grid without a copy, so calm pills never reach the pathfinder.
+    if threat.rebuilt_this_tick
+       or (C.PF_DANGER_INITIAL_LOAD and not state.pf_danger_loaded) then
       cpf.load_pill_danger_from_threat()
+      state.pf_danger_loaded = true
       metrics.inc("danger_reloads")
     else
       metrics.inc("danger_skips")
@@ -2923,11 +3784,12 @@ function Brain.think(info)
       -- sightLen is in half-tiles (see constants.lua GUNSIGHT_MAX
       -- comment): shell travels sightLen/2 map tiles.  At max
       -- gunrange=14 the shell lands 7 tiles away; at min gunrange=2
-      -- it lands 1 tile away.
+      -- it lands 1 tile away. C.SHELL_MODEL_RULES_ALL: the burst from the
+      -- rules (classic gunrange/2 + 1/8 tile).
       local twx, twy = info.tankx / 256.0, info.tanky / 256.0
-      local gun_range = (info.gunrange or 14) / 2.0
-      local aim_wx = twx + U.bsin_f(info.direction) * gun_range
-      local aim_wy = twy - U.bcos_f(info.direction) * gun_range
+      local gun_range = kill_lgm.shell_travel(info.gunrange or 14, kill_lgm.all_on()) / 256.0
+      local aim_wx = twx + U.bsin_f(info.gun_angle) * gun_range
+      local aim_wy = twy - U.bcos_f(info.gun_angle) * gun_range
       viz.line("tank_aim_marker", aim_wx - 0.3, aim_wy, aim_wx + 0.3, aim_wy, 255, 255, 0, 150)
       viz.line("tank_aim_marker", aim_wx, aim_wy - 0.3, aim_wx, aim_wy + 0.3, 255, 255, 0, 150)
     end -- BRAIN_DEBUG_MODE (manual mode)
@@ -3155,6 +4017,12 @@ function Brain.think(info)
           row(3, "FIRE_SUPPRESS",    f.fire_suppress)
           row(4, "STRANDED",         state.lgm_stranded == true)
           row(5, string.format("dist=%d", f.lgm_dist or -1), false)
+          row(6, (f.bless_mx and f.bless_mx > 0)
+                   and string.format("BLESS=(%d,%d) own job square (LGM_STRANDED_BLESS_DISPATCH)", f.bless_mx, f.bless_my)
+                   or "BLESS=none", f.bless_mx ~= nil and f.bless_mx > 0)
+          row(7, f.recheck_tick
+                   and string.format("RECHECK t=%d walk=%s (LGM_STRANDED_RECHECK)", f.recheck_tick, tostring(f.recheck_ticks))
+                   or "RECHECK=-", f.recheck_ticks ~= nil and f.recheck_ticks ~= -1)
         else
           -- No factor record yet — the rescue check hasn't run for
           -- this LGM trip. Render a placeholder so the user sees the
@@ -3310,6 +4178,7 @@ function Brain.think(info)
     -- --strip-block prefix so opt builds drop this entirely.
     if BRAIN_DEBUG_MODE and BRAIN_LOG_GOALS then
       local sub = (g.substate and g.substate ~= "" and g.substate ~= "-") and (" sub=" .. g.substate) or ""
+      if state._pt2_lock then sub = sub .. require("pt2_kill_lock").goal_tag(state, g) end
       print2(string.format("GOAL_CHANGE %s%s", goal_str, sub))
     end
     -- HUD draws (gated)
@@ -3450,6 +4319,9 @@ function Brain.think(info)
   -- Update world knowledge
   local t_wu0 = BRAIN_PROFILE and clock_us() or 0
   W.update(world, info, now)
+  -- HUMAN_PILL_YIELD: track allied humans and their dead-pill claims every
+  -- think (require, not a local: think() is at the upvalue cap).
+  if C.HUMAN_PILL_YIELD then require("human_intent").update(state, world, info, now) end
   local t_wu1 = BRAIN_PROFILE and clock_us() or 0
   if BRAIN_PROFILE then
     opt(string.format("  W.update done %.2f ms", (t_wu1 - t_wu0) / 1000))
@@ -3468,7 +4340,8 @@ function Brain.think(info)
   end
 
   -- Update shell-trajectory danger map
-  danger.update(info, now)
+  danger.update(info, now, state)  -- state: the nav chain for C.LGM_SHELL_HULL_TRACK
+  if C.BUILDER_HOLD_UNDER_PILL_FIRE then danger.note_pill_fire(world, info, now) end
 
   local t2 = clock_us()
   metrics.set("us_danger", t2 - t1)
@@ -3476,26 +4349,24 @@ function Brain.think(info)
     opt(string.format("danger done %.2f ms", (t2 - t1) / 1000))
   end
 
-  -- Process sound events into combat heat map
-  local t_hearing0 = BRAIN_PROFILE and clock_us() or 0
-  hearing.update(info, now)
-  local t_hearing1 = BRAIN_PROFILE and clock_us() or 0
-  if BRAIN_PROFILE then
-    opt(string.format("  hearing.update done %.2f ms", (t_hearing1 - t_hearing0) / 1000))
-  end
-
   -- Rebuild spatial threat grid (pill + tank layers, O(1) lookup for consumers)
+  local t_threat0 = BRAIN_PROFILE and clock_us() or 0
   threat.update(state, world, info)
   local t_threat_upd = BRAIN_PROFILE and clock_us() or 0
   if BRAIN_PROFILE then
-    opt(string.format("  threat.update done %.2f ms", (t_threat_upd - t_hearing1) / 1000))
+    opt(string.format("  threat.update done %.2f ms", (t_threat_upd - t_threat0) / 1000))
   end
 
   -- Populate C pathfinder danger grid from Lua threat grid (single source of
   -- truth). Batch-load the whole grid in one C call instead of ~13K per-tile
   -- cpf.set_danger calls, and only when threat.update actually rebuilt it.
-  if threat.rebuilt_this_tick then
+  -- PF_DANGER_INITIAL_LOAD: brain open and startup mode build the threat
+  -- grid with no copy. When pills stay calm the grid never rebuilds again,
+  -- so the pathfinder danger stays 0. Copy once on the first tick here.
+  if threat.rebuilt_this_tick
+     or (C.PF_DANGER_INITIAL_LOAD and not state.pf_danger_loaded) then
     cpf.load_pill_danger_from_threat()
+    state.pf_danger_loaded = true
     metrics.inc("danger_reloads")
   else
     metrics.inc("danger_skips")
@@ -3518,6 +4389,13 @@ function Brain.think(info)
     opt(string.format("  danger.scores done %.2f ms (vuln=%.1f imd=%.1f)",
       (t_scores - t_load_danger) / 1000, state.vuln, state.imdanger))
   end
+
+  -- Focused spike pairs and spike care (spike.lua, through goals.spike so
+  -- think() gets no new upvalue). A no-op with FOCUS_SPIKE_ENABLED and
+  -- SPIKE_REPAIR_PRIORITY both off.
+  if BRAIN_PROFILE then opt.zone_start("ptl") end
+  goals.spike.update(state, world, info, now)
+  if BRAIN_PROFILE then opt.zone("ptl", "spike.update") end
 
   -- ── Placement trip lifecycle ─────────────────────────────────────────────
   -- state._place_trip is set when a placement request goes out (after
@@ -3585,14 +4463,15 @@ function Brain.think(info)
             -- STRICT_NEED, surplus role, blocked).
             resume_score = goals.score_place_tile(state, world, info,
                                                   trip.mx, trip.my, trip.sc7_at_dispatch,
-                                                  trip.tank_mx, trip.tank_my)
+                                                  trip.tank_mx, trip.tank_my, trip.lng_at_dispatch)
             -- The live-tank number, for the log only: it is what this code used
             -- to compare, so both are printed and the change is auditable.
             local ltmx, ltmy = bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8)
             local full_score
             if trip.tank_mx and (trip.tank_mx ~= ltmx or trip.tank_my ~= ltmy) then
               full_score = goals.score_place_tile(state, world, info,
-                                                  trip.mx, trip.my, trip.sc7_at_dispatch)
+                                                  trip.mx, trip.my, trip.sc7_at_dispatch,
+                                                  nil, nil, trip.lng_at_dispatch)
             else
               full_score = resume_score   -- tank never moved: same question
             end
@@ -3661,6 +4540,7 @@ function Brain.think(info)
   -- pathfinder. Moved here (right after danger load) so all downstream
   -- goal evaluation sees fresh overlays — previously ran much later and
   -- A* queries during eval would hit stale impassable stamps from dead pills.
+  if BRAIN_PROFILE then opt.zone("ptl", "trip"); opt.zone_emit("ptl") end
   local t_trip_life = BRAIN_PROFILE and clock_us() or 0
   if BRAIN_PROFILE then
     opt(string.format("  placement trip lifecycle done %.2f ms",
@@ -3781,7 +4661,7 @@ function Brain.think(info)
     -- FIRING_SUBS substate. Drawn on ally_avoid_overlay via stamp() automatically.
     local function stamp_firing_lane(ox, oy, tx, ty)
       if not (ox and oy and tx and ty) then return end
-      if U.mdist(ox, oy, tx, ty) > 12 then return end
+      if U.rdist(ox, oy, tx, ty) > 12 then return end
       local ldx = ty - oy
       local ldy = -(tx - ox)
       local llen = math.max(1, math.sqrt(ldx * ldx + ldy * ldy))
@@ -4078,22 +4958,44 @@ function Brain.think(info)
   if BRAIN_PROFILE then
     opt(string.format("  pillcontrib export done %.2f ms", (t_pillcontrib - t_ally_avoid) / 1000))
   end
+  if BRAIN_PROFILE then opt.zone_start("inf") end
 
   -- Populate influence grid (friendly = positive, hostile = negative).
-  -- Rebuilt every tick — it's cheap and consumers expect fresh values.
-  cpf.clear_influence()
+  -- INF_SKIP: rebuilt only when it can change. cpf.inf_stamps_same compares
+  -- the exact stamp list (ids, sides, places, constants) with the last
+  -- think's. The same list means the same stamps and the same tail
+  -- signature, so the tail rebuild below can only be due by
+  -- EXPAND_REFRESH_TICKS. With no rebuild due, the grid left by the last
+  -- think's merge IS this think's grid (nothing else writes it), so the
+  -- clear, the stamps and the merge are skipped. A state field, not a
+  -- local: think is at its upvalue cap.
+  -- state._inf_done: the last build of the grid ran to its end (the stamps
+  -- and the tail merge). A budget kill between the clear and the merge
+  -- leaves it false, so the next think builds the grid again; the skip uses
+  -- only a complete grid. C.INF_SKIP false: build it on every think.
+  -- cpf.inf_stamps_same runs either way, so its key list stays current.
+  state._inf_skip = cpf.inf_stamps_same(state, world)
+    and C.INF_SKIP and state._inf_done
+    and not (C.EXPAND_ENABLED
+             and (now - (state._tail_tick or -1e9)) >= (C.EXPAND_REFRESH_TICKS or 250))
+  if not state._inf_skip then state._inf_done = false; cpf.clear_influence() end
   local _inf_bf, _inf_bh, _inf_pf, _inf_ph, _inf_sig = 0, 0, 0, 0, 0
   -- Neutral-pill signature for the influence tail below. Accumulated in the
   -- same pill walk as the friendly/hostile stamps rather than in a second
   -- pairs(world.pills) pass: it is a plain sum, so it does not depend on
   -- iteration order and folding the two walks together cannot change it.
   local _nsig = 0
+  -- C.INF_BASES_MAX_LIVE_PILLS (cpf.inf_use_bases): bases stamp only while
+  -- few pills are live. Its inputs (the knob and the live pill set) are in
+  -- cpf.inf_stamps_same's key list, so the skip above stays exact.
+  local _inf_ub, _inf_live = cpf.inf_use_bases(world)
   for id, b in pairs(world.bases) do
-    if b.owner == "friendly" then
-      cpf.stamp_influence(b.mx, b.my, C.BASE_INFLUENCE_RADIUS, C.BASE_INFLUENCE_STRENGTH)
+    if not _inf_ub then -- bases off: no stamp, no signature
+    elseif b.owner == "friendly" then
+      if not state._inf_skip then cpf.stamp_influence(b.mx, b.my, C.BASE_INFLUENCE_RADIUS, C.BASE_INFLUENCE_STRENGTH) end
       _inf_bf = _inf_bf + 1; _inf_sig = _inf_sig + (id * 131 + 1 + b.mx * 7 + b.my * 13)
     elseif b.owner == "hostile" then
-      cpf.stamp_influence(b.mx, b.my, C.BASE_INFLUENCE_RADIUS, -C.BASE_INFLUENCE_STRENGTH)
+      if not state._inf_skip then cpf.stamp_influence(b.mx, b.my, C.BASE_INFLUENCE_RADIUS, -C.BASE_INFLUENCE_STRENGTH) end
       _inf_bh = _inf_bh + 1; _inf_sig = _inf_sig + (id * 131 + 2 + b.mx * 7 + b.my * 13)
     end
   end
@@ -4103,10 +5005,10 @@ function Brain.think(info)
     -- position differs per ally.)
     if pm.health > 0 and not pm.in_tank then
       if pm.owner == "friendly" then
-        cpf.stamp_influence(pm.mx, pm.my, C.PILL_INFLUENCE_RADIUS, C.PILL_INFLUENCE_STRENGTH)
+        if not state._inf_skip then cpf.stamp_influence(pm.mx, pm.my, C.PILL_INFLUENCE_RADIUS, C.PILL_INFLUENCE_STRENGTH) end
         _inf_pf = _inf_pf + 1; _inf_sig = _inf_sig + (id * 9173 + 1 + pm.mx * 7 + pm.my * 13)
       elseif pm.owner == "hostile" then
-        cpf.stamp_influence(pm.mx, pm.my, C.PILL_INFLUENCE_RADIUS, -C.PILL_INFLUENCE_STRENGTH)
+        if not state._inf_skip then cpf.stamp_influence(pm.mx, pm.my, C.PILL_INFLUENCE_RADIUS, -C.PILL_INFLUENCE_STRENGTH) end
         _inf_ph = _inf_ph + 1; _inf_sig = _inf_sig + (id * 9173 + 2 + pm.mx * 7 + pm.my * 13)
       elseif pm.owner == "neutral" then
         -- No stamp (a neutral pill holds no ground for either side); it only
@@ -4115,12 +5017,14 @@ function Brain.think(info)
       end
     end
   end
+  if BRAIN_PROFILE then opt.zone("inf", "stamps") end
   -- INF_CHANGE: fire only on ticks where the stamped set (and thus the grid)
   -- actually changes. sig is position-sensitive, so two allies with identical
   -- grids share a sig — diff the fire-tick across allies to see convergence lag.
   if state._inf_last_sig ~= _inf_sig then
-    print2(string.format("INF_CHANGE t=%s pn=%s bf=%d bh=%d pf=%d ph=%d sig=%d (was %s)",
-      tostring(now), tostring(info.player_number), _inf_bf, _inf_bh, _inf_pf, _inf_ph, _inf_sig, tostring(state._inf_last_sig)))
+    print2(string.format("INF_CHANGE t=%s pn=%s bf=%d bh=%d pf=%d ph=%d sig=%d (was %s) bases=%s live=%d",
+      tostring(now), tostring(info.player_number), _inf_bf, _inf_bh, _inf_pf, _inf_ph, _inf_sig, tostring(state._inf_last_sig),
+      _inf_ub and "on" or "off", _inf_live))
     state._inf_last_sig = _inf_sig
   end
   -- Influence tail (constants.lua EXPAND_*). Rebuilt in C only when the
@@ -4150,6 +5054,9 @@ function Brain.think(info)
         now, _tsig, C.EXPAND_DEEP_MARGIN or 0, tostring(C.INFLUENCE_ENEMY_TAIL ~= false),
         (clock_us() - _t_tail) / 1000))
     end
+    if BRAIN_PROFILE then opt.zone("inf", "tail_rebuild") end
+    -- Merged on every think that restamped (INF_SKIP above skips only a
+    -- think whose stamps and tail are both unchanged). Before INF_SKIP:
     -- Merged unconditionally, even when _tsig says the tail is unchanged:
     -- cpf.clear_influence() above wipes influence_grid at the top of EVERY
     -- tick, so the merge is not re-applying an idempotent overlay, it is the
@@ -4158,7 +5065,8 @@ function Brain.think(info)
     -- which brainPathfinderInfluenceTailStats reads to report what the tail
     -- won this tick. Skipping it on an unchanged stamp set would drop the tail
     -- from the grid entirely, so it stays.
-    cpf.merge_influence_tail()
+    if not state._inf_skip then cpf.merge_influence_tail() end
+    if BRAIN_PROFILE then opt.zone("inf", "tail_merge") end
     -- What the tail did this rebuild: how much ground each side's tail
     -- covers, how much of it actually won the merge (was not already
     -- stamped), and the front line -- sign-change cells -- on the stamps
@@ -4197,6 +5105,8 @@ function Brain.think(info)
       end
     end
   end
+  -- The grid is complete: the stamps ran, and the tail merge when it is on.
+  state._inf_done = true
   -- KWDIAG (temporary): per-object allegiance + last_seen so allied bots can be
   -- diffed to find residual divergence and its cause (lag vs missed broadcast).
   -- Token: <id><cls><lastseen>; pills add 'T' when in_tank, 'A' if ally-sourced.
@@ -4226,6 +5136,7 @@ function Brain.think(info)
       print2(string.format("KWDIAG t=%s pn=%s B[%s] P[%s]", tostring(now), tostring(info.player_number), table.concat(_bp, ","), table.concat(_pp, ",")))
     end
   end
+  if BRAIN_PROFILE then opt.zone("inf", "rest"); opt.zone_emit("inf") end
   local t_influence = BRAIN_PROFILE and clock_us() or 0
   if BRAIN_PROFILE then
     opt(string.format("  influence stamp done %.2f ms", (t_influence - t_pillcontrib) / 1000))
@@ -4305,9 +5216,27 @@ function Brain.think(info)
     state._last_damage_tick = now
   end
   state._prev_armour = info.armour
+  -- C.KILL_LGM_STUCK / C.HAUL_STUCK_UNDER_FIRE: still / fire tracker and the
+  -- stuck checks (haul_avoid.lua M.tick, reached through goals.HA: think()
+  -- is at its upvalue cap). May set _force_replan_reason for this think.
+  goals.HA.tick(state, info, now)
+  -- C.REFUEL_FIRE_FALLBACK: pill fire on the refuel pad (shield wait or
+  -- abort) or on the way there (re-pick the base). Knob off: no-op.
+  goals.RFF.tick(state, world, info, now)
   -- Peace list: a listed seat that just hurt us becomes a normal enemy for
   -- a while. No-op without a "peace=" token.
   attack.peace_update(state, info, now)
+
+  -- attack_pill event re-price: a known pill died or changed owner, or an
+  -- enemy tank near a pill died. Marks the affected pool-6 entries for an
+  -- at-once re-price and asks for a fresh short slate below.
+  -- C.ATK_REPRICE_EVENTS off: no re-price, and the snapshot is dropped so
+  -- turning it on later starts with a fresh one.
+  if C.ATK_REPRICE_EVENTS then
+    goals.note_reprice_events(state, world, info)
+  else
+    state._atk_reprice_snap = nil
+  end
 
   -- ── Incremental Dijkstra scheduler ──
   --
@@ -4410,7 +5339,7 @@ function Brain.think(info)
         info.shells or 32, info.trees or 0,
         info.mines or 0, info.armour or 40,
         max_cost, C.DIJKSTRA_EXACT,
-        1.0, 0 --[[KIND_NORMAL]], allow_boat)
+        1.0, 0 --[[KIND_NORMAL]], allow_boat, info.direction)
       refresh_slate(idx)
       if BRAIN_DEBUG_MODE then print2(string.format(
         "dij START slate=%d max_cost=%.0f src=(%d,%d) boat=%d allow_boat=%d tick=%d",
@@ -4439,11 +5368,16 @@ function Brain.think(info)
     -- tactical decisions much more than stale long-range data.
     local function maybe_copy_and_restart(main_idx, backup_idx, interval,
                                           max_cost, boat, allow_boat,
-                                          wait_for_done)
+                                          wait_for_done, force)
       refresh_slate(main_idx)
       local s = d.slates[main_idx]
       local age = now - s.started_tick
-      local schedule_hit = age >= interval
+      -- force: goals.note_reprice_events saw the pill set change this tick,
+      -- so the slate must restart now from the current tank tile and the
+      -- rebuilt threat grid (not at the next 10-tick restart, and not
+      -- yielded to a replan tick).
+      if force and age <= 0 then force = false end
+      local schedule_hit = age >= interval or force
       -- `s.active` is in this test for the same reason it is in the yield
       -- guard below: an INACTIVE slate has never been started, so there is
       -- nothing to "keep stepping until it finishes" and no backup to serve
@@ -4464,7 +5398,7 @@ function Brain.think(info)
       -- snapshot doesn't stack on the goals block. Only when the slate is active
       -- (backup has coverage) and not overdue past MAX_DEFER; an inactive slate
       -- must start now since there's no backup to serve lookups.
-      if schedule_hit and s.active and predicted_replan
+      if schedule_hit and s.active and predicted_replan and not force
          and age < interval + DIJ_RESTART_MAX_DEFER then
         if BRAIN_DEBUG_MODE then print2(string.format("dij RESTART yield slate=%d age=%d (replan tick) t=%d", main_idx, age, now)) end
         return
@@ -4484,13 +5418,33 @@ function Brain.think(info)
       end
     end
 
+    -- Boat-change re-root: a landing or a boarding changes the layer the tank
+    -- is in, but the slates stay rooted in the old layer until their interval
+    -- runs out (the LONG one waits for done). 20261103_095144_1 bot0: re-rooted
+    -- in a boat at (109,110) after respawn, landed at t=1385 from deep sea (no
+    -- boat left behind), and costs and next steps kept using the boat-rooted
+    -- tree. Count only a change between squares at most one apart, so the
+    -- respawn jump (handled by the respawn re-root) is not counted twice. The
+    -- engine flag changes only on a real exit or on driving onto a boat
+    -- square, so this cannot repeat every tick.
+    local prev_boat = d.last_in_boat
+    if prev_boat ~= nil and prev_boat ~= in_boat and not state._dij_reroot
+       and math.abs(tmx - d.last_mx) <= 1 and math.abs(tmy - d.last_my) <= 1 then
+      state._dij_reroot = "boat"
+    end
+    d.last_in_boat, d.last_mx, d.last_my = in_boat, tmx, tmy
+
     -- Respawn re-root: restart ALL slates from the new spawn position now,
     -- instead of waiting out each slate's interval. Mains get stepped/filled
     -- below; the backups are re-seeded empty here so far-tile lookups fall back
     -- to "unknown" (fallback cost) rather than serving DEATH-rooted-cheap costs
     -- until a main completes and overwrites them via the normal copy.
     if state._dij_reroot then
+      local reroot_why = state._dij_reroot
       state._dij_reroot = nil
+      -- Route keep (C.PF_REROUTE_KEEP_MARGIN): never keep a step across a
+      -- re-root; the old route was planned from the old layer or life.
+      cpf.route_keep_reset()
       start_slate(SLATE_SHORT_MAIN,   C.DIJKSTRA_SHORT_MAX_COST, in_boat, in_boat)
       start_slate(SLATE_SHORT_BACKUP, C.DIJKSTRA_SHORT_MAX_COST, in_boat, in_boat)
       start_slate(SLATE_LONG_MAIN,    C.DIJKSTRA_MAX_COST,       in_boat, 1)
@@ -4500,7 +5454,13 @@ function Brain.think(info)
       -- main completes (see the step loop below), so the surface goes live in
       -- ~2.5s instead of waiting out the recompute interval (~15s of INF after
       -- a respawn). No special-case flag needed — it's the general behavior.
-      if BRAIN_DEBUG_MODE then print2(string.format("DIJ_REROOT t=%d src=(%d,%d) — all slates re-rooted after respawn", now, tmx, tmy)) end
+      if BRAIN_DEBUG_MODE then
+        if reroot_why == "boat" then
+          print2(string.format("DIJ_REROOT t=%d src=(%d,%d) boat %d->%d — slates re-rooted on boat change", now, tmx, tmy, prev_boat, in_boat))
+        else
+          print2(string.format("DIJ_REROOT t=%d src=(%d,%d) — all slates re-rooted after respawn", now, tmx, tmy))
+        end
+      end
     end
 
     -- Short: land-only unless on a boat. Long: always allow boat.
@@ -4509,7 +5469,8 @@ function Brain.think(info)
     -- finish within DIJKSTRA_RECOMPUTE_INTERVAL.
     maybe_copy_and_restart(SLATE_SHORT_MAIN, SLATE_SHORT_BACKUP,
                            C.DIJKSTRA_SHORT_INTERVAL, C.DIJKSTRA_SHORT_MAX_COST,
-                           in_boat, in_boat, false)
+                           in_boat, in_boat, false,
+                           state._dij_force_short == now)
     maybe_copy_and_restart(SLATE_LONG_MAIN, SLATE_LONG_BACKUP,
                            C.DIJKSTRA_RECOMPUTE_INTERVAL, C.DIJKSTRA_MAX_COST,
                            in_boat, 1, true)
@@ -4699,8 +5660,8 @@ function Brain.think(info)
   end
 
   -- Bot-command PINGS. The engine hands a teammate's smart ping to the brain
-  -- as an EVENT_PING in info.events (the same array world.process_events and
-  -- hearing.lua read); this is the one call that turns the BOT COMMAND kind
+  -- as an EVENT_PING in info.events (the same array world.process_events
+  -- reads); this is the one call that turns the BOT COMMAND kind
   -- into an order and the CAUTION kind into a cancel or a retreat. It runs
   -- before ORD.update so a ping's bid goes out on the same tick.
   ORD.on_events(state, world, info, now)
@@ -4882,6 +5843,9 @@ function Brain.think(info)
     state._warm_count     = 0
     state._warm_exit_done = nil
     state._eval_swept     = nil  -- new position: require a fresh full eval sweep
+    -- WARMUP_KEEP_QUEUE: the first replan after a respawn still rebuilds the
+    -- queue from the new position.
+    state._warm_need_rebuild = true
     -- Blitz-call registry: our knowledge of others' open calls is stale after a
     -- respawn (we ran no Lua while dead), and our own call is gone. Drop both
     -- and fire a discovery query so commanders re-announce their open calls.
@@ -4981,7 +5945,8 @@ function Brain.think(info)
     -- refuel_at_base only counts as stationary when actually parked on the base
     or (state.goal.kind == "refuel_at_base" and W.tank_on_friendly_base(world, info))
     -- Reposition: parked next to our own pill, deliberately shooting it down.
-    or (state.goal.kind == "capture_pill" and state.goal.reposition
+    -- GET_PILL_BLOCKERS (_for_take) uses the same shoot phase.
+    or (state.goal.kind == "capture_pill" and (state.goal.reposition or state.goal._for_take)
         and state.goal.substate == "reposition_shoot")
     -- Sea-pill harvest: parked on the firing spot while the LGM lays the mine
     -- / builds the boat, and while we shoot the mine.
@@ -5365,7 +6330,9 @@ function Brain.think(info)
     local slow_tt = not info.inboat and C.ROAD_BUILD_TERRAIN[tank_tt] or nil
     if slow_tt and info.man_status == C.LGM_INTANK
        and info.trees >= slow_tt + builder.road_tree_reserve(state, world, info) then
-      state.slow_build = { x = cur_mx, y = cur_my }
+      -- C.BUILDER_FORWARD_BIAS (2026-12-07): maybe a route tile ahead of the
+      -- tank instead (builder_pool.slow_build_tile); off = the tank's tile.
+      state.slow_build = bpool.slow_build_tile(state, world, info, now, cur_mx, cur_my)
     else
       state.slow_build = nil
     end
@@ -5578,6 +6545,10 @@ function Brain.think(info)
     -- the current goal.  If not, force an immediate replan rather than
     -- waiting for the periodic 25-tick cycle.  In aiFull mode the world
     -- data is fresh every tick so this reacts instantly.
+    -- GET_PILL_BLOCKERS: the fetch of our own pill for a take (a capture_pill
+    -- with _for_take). Ends it on pickup / timeout / lost pill / blitz /
+    -- preemption, prints one result line and resumes the take.
+    if state._gpb then attack.gpb_tick(state, world, info, now) end
     local t_gv0 = BRAIN_PROFILE and clock_us() or 0
     local goal_valid = true
     local gk = state.goal.kind
@@ -5661,7 +6632,8 @@ function Brain.think(info)
        -- gets invalidated the tick after selection and we ping-pong
        -- into attack_pill on a different target.
       if not p then
-        if state.goal.reposition then
+        -- GET_PILL_BLOCKERS: a _for_take fetch is the same shoot-down.
+        if state.goal.reposition or state.goal._for_take then
           -- Reposition: the target is our OWN live pill. We drive up to it
           -- (capture nav) and shoot it down (reposition_shoot substate);
           -- only once it's dead does the spatial-index lookup above find it
@@ -5672,8 +6644,15 @@ function Brain.think(info)
           -- then needs the LGM to pick it up. With no LGM that just leaves our
           -- own pill destroyed. (LGM_MOVING is fine — that's the LGM out doing
           -- the pickup; only LGM_DEAD means we can't finish.)
+          -- C.REPOS_DEAD_PILL_PICKUP (session 20261205_213607_3_shakedown_bcb
+          -- bot1 t=52618): 0 shells does not end a reposition whose last shell
+          -- is still in flight and covers the pill's health. The goal holds
+          -- until the pill dies, then the dead-pill pickup above runs.
           if not lp or lp.owner ~= "friendly" or (lp.health or 0) <= 0
-             or (info.shells or 0) <= 0
+             or ((info.shells or 0) <= 0
+                 and not (C.REPOS_DEAD_PILL_PICKUP and state.goal.reposition
+                          and require("reposition_vote").dead_pickup(state, world, info)
+                              == state.goal.target_id))
              or info.man_status == C.LGM_DEAD then
             goal_valid = false
           end
@@ -5776,6 +6755,14 @@ function Brain.think(info)
       -- forces the immediate replan.  Asked through the SAME
       -- goals.defend_alarm_status the pool row prints its reject reason from,
       -- so the panel and the drop can never be different statements.
+      -- CLOSE INTERRUPT (C.DEFEND_ALARM_CLOSE_INTERRUPT): a defend goal that
+      -- started inside MIN_DIST carries goal.close_interrupt, and the status
+      -- function waives too_close for it on the same pill, so it is not
+      -- dropped here the tick after it is installed; conditions 1, 2 and 4
+      -- still end it.
+      -- C.DEFEND_ALARM_CLOSE_BY_STATE (2026-12-07) replaces the interrupt: a
+      -- plain defend_pill inside MIN_DIST has ARRIVED, the status says off
+      -- here, and it stamps the pill's arrive hold (p._alarm_hold_until).
       if goal_valid and C.DEFEND_ALARM_MODE and p then
         local _al_on, _al_why = goals.defend_alarm_status(
           state, world, info, p, now,
@@ -5788,6 +6775,29 @@ function Brain.think(info)
             now, pmx, pmy, tostring(_al_why)))
         end
       end
+      -- C.DEFEND_STAY_SPOT (Andrew 2026-12-10): the nav target of a
+      -- defend_pill goal is always a safe square inside
+      -- DEFEND_ARRIVE_RADIUS of the pill (goals.defend_stay_spot), never the
+      -- pill square; none -> the pill square as before.  steering.lua reads
+      -- goal._stay_tick / _stay_mx/my.  Goal + distance only: the alarm and
+      -- its holds only decide whether defend_pill stays a goal (above).
+      if goal_valid and C.DEFEND_STAY_SPOT and p then
+        local g = state.goal
+        local tmx, tmy = bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8)
+        local smx, smy, swhy, sfrom = goals.defend_stay_spot(state, world, info, g, p, now)
+        if smx then
+          g._stay_mx, g._stay_my, g._stay_tick = smx, smy, now
+        end
+        local key = string.format("%s,%s,%s,%s", tostring(smx), tostring(smy), swhy, sfrom)
+        if g._stay_log ~= key or (now - (g._stay_log_tick or -1e9)) >= 50 then
+          g._stay_log, g._stay_log_tick = key, now
+          print2(string.format(
+            "DEFEND_STAY t=%d pill#%s at=(%d,%d) spot=%s why=%s dist=%.1f from=%s",
+            now, tostring(g.target_id), tmx, tmy,
+            smx and string.format("(%d,%d)", smx, smy) or "none(pill square)",
+            swhy, U.edist(tmx, tmy, p.mx, p.my), sfrom))
+        end
+      end
     elseif gk == "repair_pill" then
       local p = W.pill_at(world, gmx, gmy)
       -- Abort if our LGM is dead — no one to do the repair (the eval already
@@ -5795,6 +6805,24 @@ function Brain.think(info)
       -- the LGM is killed, so we don't sit on a pill we can't fix).
       if not p or p.owner ~= "friendly" or p.health >= C.PILLS_MAX_HEALTH
          or info.man_status == C.LGM_DEAD then goal_valid = false end
+      -- The tank cannot get there: give way (goals.repair_give_way_reason).
+      -- C.REPAIR_GIVE_WAY off: the goal never gives way for this.
+      if goal_valid and C.REPAIR_GIVE_WAY then
+        local why = goals.repair_give_way_reason(state, gmx, gmy, now)
+        local bk = U.mkey(gmx, gmy)
+        if why then
+          goal_valid = false
+          -- Keep the pill out of pool 5 for a short while, so the next
+          -- replan does not choose the same stuck goal again at once.
+          if why:sub(1, 6) == "pool5_" then
+            U.set_blocked(state, bk, now + (C.REPAIR_GIVE_WAY_BLOCK_TICKS or 200), "repair_give_way")
+          end
+          print2(string.format("REPAIR_GIVE_WAY t=%d pill@(%d,%d) tank=(%d,%d) man=%d reason=%s"
+            .. " -- the tank cannot get to the pill, dropping the goal",
+            now, gmx, gmy, bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8),
+            info.man_status or -1, why))
+        end
+      end
     elseif gk == "place_pill_strategic" and state.goal.follow_through then
       -- FOLLOW_THROUGH hold: goal.mx/my is a tile for the TANK to wait on, not
       -- a drop spot, so the "a friendly pill is already there" test below would
@@ -5803,13 +6831,25 @@ function Brain.think(info)
       -- as the harvest trip it follows -- the lifecycle block above already
       -- cleared _place_trip on the return, so this drops the goal on the same
       -- tick the resume dispatch takes over.
-      if not (state._place_trip and state._place_trip.harvest) then
+      -- A spike pair hold (spike.lua) is valid while the pair trip is out.
+      if not (state._place_trip and state._place_trip.harvest)
+         and not (state.goal.spike_hold and goals.spike.holding(state, info)) then
         goal_valid = false
       end
     elseif gk == "place_pill_strategic" then
       -- Invalid if we no longer carry a pill, or pill was placed at target
       if (info.carried_pills or 0) == 0 and info.man_status == C.LGM_INTANK then
         goal_valid = false
+      elseif state.goal._focus_spike and info.man_status ~= C.LGM_INTANK
+             and not (state._place_trip and state._place_trip.harvest) then
+        -- Focused spike spot (C.FOCUS_SPIKE_ENABLED): the builder is out on
+        -- the long send, so stop driving toward the spot. Replan now: the
+        -- pool picks what the tank does while it waits. (A harvest trip
+        -- keeps the goal: the follow-through row holds the tank.)
+        goal_valid = false
+        print2(string.format("FOCUS_SPIKE_PLACE_SENT t=%d spot=(%d,%d) tank=(%d,%d) man=%d -> builder out, drop the drive-in, replan",
+          now, gmx, gmy, bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8),
+          info.man_status or -1))
       else
         local p = W.pill_at(world, gmx, gmy)
         if p and p.owner == "friendly" and p.health > 0 then goal_valid = false end
@@ -5984,6 +7024,17 @@ function Brain.think(info)
           if BRAIN_DEBUG_MODE then print2(string.format("REFUEL_GOAL_REJECT t=%d base#%s @(%d,%d) now _reject=%s — abandoning committed refuel for replan", now, tostring(tid), gmx, gmy, tostring(ce._reject))) end
         end
       end
+      -- C.BSV2_LEAVE_DROP_GOAL: the base shield loop left this pad
+      -- (BASE_SHIELD_V2_LEAVE): drop the refuel goal now, not when a later
+      -- refuel pass marks the base blocked.
+      if state._bsv2_leave then
+        local lv = require("base_shield_v2").leave_drops_goal(state, state.goal, now)
+        if lv and goal_valid then
+          goal_valid = false
+          print2(string.format("REFUEL_GOAL_REJECT t=%d base#%s @(%d,%d) now _reject=bsv2_leave why=%s left=%d — abandoning committed refuel for replan",
+            now, tostring(state.goal.target_id), gmx, gmy, tostring(lv.why), lv.t))
+        end
+      end
     end
     if not goal_valid then
       if BRAIN_DEBUG_MODE then
@@ -6069,6 +7120,10 @@ function Brain.think(info)
     if goals.sync_ally_claimed_rejects then
       goals.sync_ally_claimed_rejects(state, info)
     end
+    -- HUMAN_PILL_YIELD: the goal's pill is now a human's claim. Drop the goal
+    -- (before goal selection, so the replan lands this tick), like the
+    -- ally_blocker yield below.
+    if C.HUMAN_PILL_YIELD then require("human_intent").drop_goal(state, now) end
 
     -- ── attack_pill steal negotiation (stq/sta/str) ──────────────────────
     -- Companion to sync_ally_claimed_rejects' pool-6 rules. Three duties:
@@ -6163,7 +7218,21 @@ function Brain.think(info)
                 rq.from, rq.pid, tostring(rq.cost), cost_units, my_cost))
               reply, verdict = "sta", "challenger_cheaper"
             else
-              reply, verdict = "str", "we_re_cheap_enough"
+              local tie_ok, _why = goals.steal_tie_accept(my_cost, goals.claim_eta(ce), rq.cost, rq.eta, selfpn, rq.from)
+              if tie_ok then
+                -- C.ALLY_CLAIM_TIE_ETA: cost band (neither side meaningfully
+                -- cheaper) and the challenger's path to its firing spot is
+                -- shorter (the player number only on equal paths): accept and
+                -- yield for real.
+                state._steal_yielded = state._steal_yielded or {}
+                state._steal_yielded[rq.pid] = { to = rq.from, tick = now }
+                attack.clear_attack_goal(state, string.format(
+                  "steal: accepted p%d's request for pill #%d (cost band, our %s)",
+                  rq.from, rq.pid, _why))
+                reply, verdict = "sta", "challenger_shorter_path (" .. _why .. ")"
+              else
+                reply, verdict = "str", "we_re_cheap_enough"
+              end
             end
             if reply then
               state._steal_outbox = state._steal_outbox or {}
@@ -6229,7 +7298,9 @@ function Brain.think(info)
     -- instant the pill dies (substate→nil) and leaves a window when the goal
     -- frees to 'none' and a damaged-pill repair suddenly wins (the bug at
     -- bot2 t=15138). Stamp the goal tile AND the target pill's actual tile.
-    if state.goal and state.goal.kind == "capture_pill" and state.goal.reposition then
+    -- GET_PILL_BLOCKERS: a _for_take fetch blocks the repair the same way.
+    if state.goal and state.goal.kind == "capture_pill"
+       and (state.goal.reposition or state.goal._for_take) then
       local rb = state._reposition_block or {}
       rb.tick  = now
       rb.tiles = {}
@@ -6272,7 +7343,9 @@ function Brain.think(info)
     local _ally_blk = nil   -- blocker TILES allies declared this tick (packed, for the yield check below)
     do
       local util = {}   -- packed-tile set; any friendly pill on one of these is _in_use
-      local mine = attack.current_blocker_tiles and attack.current_blocker_tiles(state, world) or nil
+      -- PT2_BLOCKER_MARK: the current take, its chain latch and the best
+      -- pending double-take plan (attack.take_blocker_tiles).
+      local mine, soft = attack.take_blocker_tiles(state, world)
       state._blocker_tiles = mine
       -- Shield WALL tiles we're building THIS tick (commander, build_walls only):
       -- broadcast separately (bwl) so blitz soldiers route their shot AROUND our
@@ -6280,7 +7353,7 @@ function Brain.think(info)
       -- protection) — these are the walls being laid, gated to build_walls.
       state._shield_wall_tiles = attack.current_shield_wall_tiles
         and attack.current_shield_wall_tiles(state, world) or nil
-      if mine then for _, ti in ipairs(mine) do util[ti] = true end end
+      if mine then for _, ti in ipairs(mine) do if not (soft and soft[ti]) then util[ti] = true end end end
       if ally_state.iter_active then
         for pn, slot in ally_state.iter_active(now, 1750) do
           if pn ~= info.player_number and slot.info and slot.info.pblk then
@@ -6292,8 +7365,19 @@ function Brain.think(info)
           end
         end
       end
-      for _, p in pairs(world.pills) do
-        p._in_use = util[p.my * 256 + p.mx] and true or nil
+      -- C.GPB_TEAM_CAP (Andrew, 2026-12-05): carried pills our team holds
+      -- for a take (attack.gpb_team) are _blk_held; PP.counts leaves them
+      -- and the _in_use pills out of the role balance (not utility).
+      local _held = nil
+      if C.GPB_TEAM_CAP then
+        local _, _, _, h = attack.gpb_team(state, world, info, now)
+        _held = h
+      end
+      for id, p in pairs(world.pills) do
+        local ti = p.my * 256 + p.mx
+        p._in_use = util[ti] and true or nil
+        p._take_pend = soft and soft[ti] or nil
+        p._blk_held = _held and _held[id] or nil
       end
     end
 
@@ -6321,6 +7405,46 @@ function Brain.think(info)
       print2(string.format("BLOCKER_YIELD t=%d goal=capture_pill pill=#%s declared blocker by ally — reject pool + clear goal", now, tostring(_bid)))
       state.goal = { kind = "none", mx = 0, my = 0, wx = 0, wy = 0 }
       state._force_replan_reason = "ally_blocker"
+    end
+
+    -- PT2_BLOCKER_MARK: the same yield for our OWN mark. A reposition that
+    -- started before our take plan marked its pill (gap_w arena, Nov 24: the
+    -- vote passed at t=16, the plan's row came at t=16) drops while the pill
+    -- still lives. The reposition pool skips an _in_use pill (goals.lua
+    -- eval_reposition_pill), so it does not come back.
+    do
+      local _g = state.goal
+      if C.PT2_BLOCKER_MARK and _g and _g.kind == "capture_pill" and _g.reposition
+         and _gt and _tp and (_tp.health or 0) > 0 and state._blocker_tiles then
+        for _, _ti in ipairs(state._blocker_tiles) do
+          if _ti == _gt then
+            state._reposition_lock_tick = nil
+            print2(string.format("BLOCKER_YIELD t=%d goal=capture_pill(reposition) pill=#%s is a blocker of our own take plan — clear goal", now, tostring(_bid)))
+            state.goal = { kind = "none", mx = 0, my = 0, wx = 0, wy = 0 }
+            state._force_replan_reason = "own_blocker"
+            break
+          end
+        end
+      end
+      -- Our passed reposition vote on a blocker of our own take: drop the
+      -- approval and its guard. The guard (reposition_vote.lua, refreshed
+      -- from the approval every tick) makes the builder pool refuse the
+      -- blocker's repair (dt_demo d1 beside_n, Nov 24: vote passed at t=16,
+      -- "skip:pool(discovery:repos)" at aim, approval consumed only at t=706).
+      local _ap = C.PT2_BLOCKER_MARK and state._repo_approved_pid
+      local _apl = _ap and world.pills and world.pills[_ap]
+      if _apl and (_apl.health or 0) > 0 and not _apl.in_tank and state._blocker_tiles then
+        local _at = _apl.my * 256 + _apl.mx
+        for _, _ti in ipairs(state._blocker_tiles) do
+          if _ti == _at then
+            print2(string.format("REPO_VOTE t=%d approval pill#%d dropped (blocker of our own take plan)", now, _ap))
+            state._repo_approved_pid  = nil
+            state._repo_approved_used = nil
+            if state._repos_guard then state._repos_guard[_at] = nil end
+            break
+          end
+        end
+      end
     end
 
     -- Unapproved reposition BID watchdog. steering refuses to demolish until the
@@ -6468,7 +7592,7 @@ function Brain.think(info)
               if s.hostile then
                 tank_died_seen = true     -- any visible enemy death
               elseif dead_pill_near
-                 and (math.abs(s.mx - cur_mx) + math.abs(s.my - cur_my)) <= ar then
+                 and U.rdist(s.mx, s.my, cur_mx, cur_my) <= ar then
                 tank_died_seen = true     -- nearby ally death AND a dropped pill to grab
               end
             end
@@ -6569,7 +7693,7 @@ function Brain.think(info)
       local near_id, near_d = nil, math.huge
       for i = 1, n_et do
         local e = ets[i]
-        local d = e.dist or math.huge     -- perception stores dist in TILES (U.mdist)
+        local d = e.dist or math.huge     -- perception stores dist in TILES (U.rdist: straight line with C.RANGE_EUCLID, Manhattan off)
         if d < near_d then near_d, near_id = d, e.id end
       end
       local st  = state._atk_interrupt_stamp
@@ -6732,6 +7856,12 @@ function Brain.think(info)
       end
       local need_armour = info.armour < armour_target
       local need_shells = info.shells < shell_target
+      -- GET_PILL_BLOCKERS refuel step (attack.gpb_refuel_shells, Andrew
+      -- 2026-12-05): shells fill to the step's goal (full), not the dynamic
+      -- target. No new local: think() is at its upvalue cap.
+      if attack.gpb_refuel_shells(state) then
+        need_shells = info.shells < attack.gpb_refuel_shells(state)
+      end
       -- Mines never hold the bot at base (REFUEL_MIN_MINES defaults 0). The
       -- mine-hoard surcharge in goals.lua handles "don't linger for mines".
       local need_mines  = info.mines < (C.REFUEL_MIN_MINES or 0)
@@ -6869,7 +7999,13 @@ function Brain.think(info)
          and (bit.rshift(info.tankx, 8)) == state.goal.mx and (bit.rshift(info.tanky, 8)) == state.goal.my then
         local LOW = 4
         local getting_something = false
-        if need_armour and (info.base.armour or 0) >= LOW then getting_something = true end
+        -- C.REFUEL_BASE_USABLE_STOCK: info.base.armour (steps of five) as
+        -- the armour the base can give.  10-14 raw (steps 2) gives none, so
+        -- the survival override below no longer holds us on it.
+        -- 20261205_115959_4_shakedown_bcb p1 t=77439: sat on base #15 at
+        -- 12 armour from t=77140, armour 25 -> 0.  Knob off: raw steps.
+        local base_arm_steps = U.base_info_usable_armour_steps(info.base.armour)
+        if need_armour and base_arm_steps >= LOW then getting_something = true end
         if need_shells and (info.base.shells or 0) >= LOW then getting_something = true end
         if need_mines  and (info.base.mines or 0) >= LOW then getting_something = true end
         -- Survival override: at/below ARMOUR_LOW, ANY armour left in the base
@@ -6878,10 +8014,14 @@ function Brain.think(info)
         -- makes the bot walk away from the 3 armour that would let it survive.
         -- A base that is genuinely EMPTY of armour still releases us: waiting
         -- forever at a dry base is worse than replanning.
-        if (info.armour or 99) <= C.ARMOUR_LOW and (info.base.armour or 0) > 0 then
+        if (info.armour or 99) <= C.ARMOUR_LOW and base_arm_steps > 0 then
           getting_something = true
         end
-        if not getting_something then
+        if not getting_something and attack.gpb_refuel_shells(state) then
+          -- GET_PILL_BLOCKERS refuel step: the base gives no more; the take
+          -- resumes with the shells we have (attack.gpb_end).
+          attack.gpb_end(state, world, info, now, "base_dry")
+        elseif not getting_something then
           local bk = U.mkey(state.goal.mx, state.goal.my)
           U.set_blocked(state, bk, now + 200, "refuel_base_depleted")
           attack.clear_attack_goal(state, "refuel: base depleted")
@@ -6897,6 +8037,9 @@ function Brain.think(info)
         -- Not on base yet, lock-in mode: hold position-based replans
         refuel_hold = true
       end
+      -- C.REFUEL_FIRE_FALLBACK: a pill shoots the pad and the base shield
+      -- can cover it: wait on the pad for the wall, no timer replan.
+      if refuel_needed and goals.RFF.holding(state, info) then refuel_hold = true end
 
       -- ── Refuel finished: RELEASE the goal, don't just flag a replan ──
       -- refuel_done below forces a replan every tick while refuel_at_base
@@ -6931,6 +8074,12 @@ function Brain.think(info)
       -- the lgm_wait_here test in goals.lua's pool-1 block; it also keeps
       -- build_eval_queue's "queue refuel while refuel_at_base is active"
       -- clause alive so pool 1 still has candidates to clamp.
+      -- GET_PILL_BLOCKERS refuel step: full -> the take resumes (attack.gpb_end),
+      -- not the refuel release.
+      if refuel_complete and attack.gpb_refuel_shells(state) then
+        attack.gpb_end(state, world, info, now, "refueled")
+        refuel_complete = false
+      end
       if refuel_complete then
         local on_goal_base = state.goal.mx and state.goal.my
           and (bit.rshift(info.tankx, 8)) == state.goal.mx
@@ -7000,6 +8149,8 @@ function Brain.think(info)
       -- still counted as a replan attempt, and must not be free to retry next
       -- tick. (The kill unwinds everything after this point.)
       state._last_full_replan_tick = now
+      local _rpf = goals._rpf  -- REPLAN_PROF (replan_prof.lua): log only
+      if _rpf and _rpf.want() then _rpf.begin(state, now) end
       if BRAIN_DEBUG_MODE then print2("ENTERING REPLAN") end
       -- Always use cached/partial data — never run the expensive
       -- fill_pool_cache.  The rolling queue refines over ~14 ticks.
@@ -7016,7 +8167,16 @@ function Brain.think(info)
       -- capture target, replanned, and repair_pill won because pool 4 was
       -- empty; the LGM rebuilt the corpse and the free pill was lost.
       if age <= 3 then print(TAG .. " tick=" .. now .. " calling build_eval_queue") end
-      if C.INCREMENTAL_REPLAN then
+      if C.WARMUP_KEEP_QUEUE and not (urgent_replan or refuel_done or force_replan)
+         and goals.warm_keep_queue(state) then
+        -- WARMUP_KEEP_QUEUE: a timer replan before warm keeps the queue and
+        -- its place (goals.warm_keep_queue has the rule).
+        if BRAIN_DEBUG_MODE then
+          print2(string.format("WARMUP_KEEP_QUEUE t=%d pos=%d/%d warm=%d/%d", now,
+            state.eval_queue_pos or 1, #state.eval_queue,
+            state._warm_count or 0, C.WARMUP_MIN_REAL_GOALS or 0))
+        end
+      elseif C.INCREMENTAL_REPLAN then
         -- Deferred mode still pays the one-cycle blindness for brand-new
         -- corpses; the spike-splitting tradeoff is explicit here.
         state._deferred_build_eval = true
@@ -7043,7 +8203,8 @@ function Brain.think(info)
         opt(string.format("  pick_goal done %.2f ms", (clock_us() - t_pg0) / 1000))
       end
       if BRAIN_DEBUG_MODE then print2("pick_goal -> ", new_goal and new_goal.kind or "nil",
-             " mx=", new_goal and new_goal.mx, " sub=", new_goal and new_goal.substate) end
+             " mx=", new_goal and new_goal.mx, " sub=", new_goal and new_goal.substate,
+             (new_goal and new_goal._pt2_lock) and " LOCK kill_shell" or "") end
       -- Dump all pool_cache winners with costs for diagnosing goal switches.
       -- Tier-gated: these per-candidate dumps are ~1 ms of string.format +
       -- print2 on a replan tick, which is exactly the tick the capacity
@@ -7169,10 +8330,12 @@ function Brain.think(info)
           and ((new_goal.heat   or false) == (state.goal.heat   or false))
           and ((new_goal.watch  or false) == (state.goal.watch  or false))
       end
-      local same_winner = new_goal and new_goal.kind == state.goal.kind
+      local same_winner = (new_goal and new_goal.kind == state.goal.kind
         and new_goal.mx == state.goal.mx and new_goal.my == state.goal.my
         and (new_goal.target_id or -1) == (state.goal.target_id or -1)
-        and _defend_action_same
+        and _defend_action_same)
+        -- pill take v2 retarget: the entry for the pill v1 picked is this take
+        or goals.pt2_same_take(new_goal, state.goal)
       if same_winner then
         new_goal = state.goal  -- re-affirmed current goal: no switch
       elseif swerving then
@@ -7199,16 +8362,22 @@ function Brain.think(info)
              and new_goal.kind ~= "flee_to_base"
              and new_goal.kind ~= "kill_lgm"
              and not (new_goal.kind == "attack_tank"
-                      and U.mdist(cur_mx, cur_my, new_goal.mx or 0, new_goal.my or 0)
+                      and U.rdist(cur_mx, cur_my, new_goal.mx or 0, new_goal.my or 0)
                           <= (C.SQUAD_BLITZ_PREEMPT_TANK_TILES or 10)) then
         new_goal = state.goal  -- hold the blitz against non-critical goals
       elseif base_commit_locked
              and new_goal.kind ~= "flee_to_base"
              and not ((new_goal.kind == "attack_tank" or new_goal.kind == "kill_lgm")
-                      and U.mdist(cur_mx, cur_my, new_goal.mx or 0, new_goal.my or 0)
+                      and U.rdist(cur_mx, cur_my, new_goal.mx or 0, new_goal.my or 0)
                           <= (C.ATTACK_BASE_PREEMPT_SHOOT_TILES or 8)) then
         -- Finish the base: only survival or a tank/LGM in shooting distance
         -- breaks the commit; a far tank/LGM doesn't pull us off the base.
+        new_goal = state.goal
+      elseif (state.goal._for_take or state.goal._repo_dbl)
+             and attack.gpb_hold(state, new_goal, cur_mx, cur_my) then
+        -- GET_PILL_BLOCKERS: finish fetching our own pill for the take; only
+        -- survival or a tank/LGM in shooting distance breaks it.
+        -- C.REPOSITION_DOUBLE: the pair's refuel step (goal._repo_dbl) too.
         new_goal = state.goal
       end
       -- Compare on (kind, mx, my, target_id). Without target_id in
@@ -7322,6 +8491,7 @@ function Brain.think(info)
         -- cost-related to carry across.
       -- (bpc_pill block removed — unified into attack_pill above)
       end
+      if goals._rpf and goals._rpf.is_active() then goals._rpf.finish(state, now) end
     end
 
     -- Legacy aIndy /info pt + /info gbt claim broadcasts removed:
@@ -7424,6 +8594,8 @@ function Brain.think(info)
   if state._suicide then ORD.suicide_lock(state, world, info, now) end
   ORD.human_shooting_charge(state, world, info, now)
   ORD.charge_now_check(state, world, info, now)
+  -- TEST_FORCE_GOAL (test only): put a replaced forced goal back.
+  if C.TEST_FORCE_GOAL ~= "" then require("force_goal").lock(state, world, info, now) end
   attack.update_attack_substate(state.goal, state, world, info)
   local t_as1 = BRAIN_PROFILE and clock_us() or 0
   if BRAIN_PROFILE then
@@ -7633,6 +8805,10 @@ function Brain.think(info)
   -- Keeps the covered-water no-go set alive for the whole boat trip, including
   -- the run home after the harvest plan itself has ended.
   goals.sea_nogo_tick(state, info)
+  -- REPAIR_STANDOFF (2026-11-03): pick or keep the repair_pill standoff
+  -- square before steering drives to it (the builder pool's feeder reads it
+  -- later this tick). Through bpool: think() has no free upvalue.
+  bpool.standoff_update(state, world, info, now)
   local keys, taps = steer.steer(state, world, info, state.goal)
   -- NO-GO WATER: SLOW DOWN EARLY, do not brake late.
   -- A boat's turn RATE is terrain-fixed, so its turn RADIUS grows with speed:
@@ -7800,9 +8976,10 @@ function Brain.think(info)
   -- Yellow crosshairs: ALWAYS on.  Position = actual shell-landing
   -- distance.  sightLen is in half-tiles (GUNSIGHT_MAX = 14 → 7 tile
   -- shot range), so shell travel in tiles = info.gunrange / 2.
+  -- C.SHELL_MODEL_RULES_ALL: the burst from the rules (classic + 1/8 tile).
   if BRAIN_DEBUG_MODE and viz.is_on("tank_aim_marker") then
-    local ax, ay = U.crosshair_at(info.tankx, info.tanky, info.direction,
-                                   (info.gunrange or 14) / 2.0)
+    local ax, ay = U.crosshair_at(info.tankx, info.tanky, info.gun_angle,
+                                   kill_lgm.shell_travel(info.gunrange or 14, kill_lgm.all_on()) / 256.0)
     local shooting = (bit.band(keys, KEY_SHOOT)) ~= 0
     local cg = shooting and 0 or 255
     viz.line("tank_aim_marker", ax - 0.3, ay, ax + 0.3, ay, 255, cg, 0, 150)
@@ -7833,7 +9010,7 @@ function Brain.think(info)
           -- Aim line to near-edge point (green=aimed, red=correcting)
           local aim_dir = U.aim_at(info.tankx, info.tanky,
                                    math.floor(aim_mx * 256), math.floor(aim_my * 256))
-          local corr = math.abs(U.adiff(info.direction, aim_dir))
+          local corr = math.abs(U.adiff(info.gun_angle, aim_dir))
           local ar = corr < 3 and 100 or 255
           local ag = corr < 3 and 255 or 100
           viz.line("pill_range_circle", twx, twy, aim_mx, aim_my, ar, ag, 100, 120)
@@ -8060,10 +9237,13 @@ function Brain.think(info)
 
   -- Opportunistic tank shot: fire at enemy tanks while doing other things.
   -- Only if not already in tank combat and not shooting at something else.
+  -- C.DRIVEBY_YIELD_LGM_KILL: not while the kill-LGM fire check below has a
+  -- builder in range (kill_lgm.man_in_fire_range).
   if state.goal.kind ~= "attack_tank"
      and (bit.band(keys, KEY_SHOOT)) == 0 and (bit.band(taps, KEY_SHOOT)) == 0
      and info.shells > C.SHELL_RESERVE
-     and not info.inboat then
+     and not info.inboat
+     and not (C.DRIVEBY_YIELD_LGM_KILL and kill_lgm.man_in_fire_range(state, info)) then
     local perc = state.perc
     if perc and perc.enemy_tanks then
       for _, et in ipairs(perc.enemy_tanks) do
@@ -8072,10 +9252,16 @@ function Brain.think(info)
           local et_wx = U.m2w(et.mx)
           local et_wy = U.m2w(et.my)
           local aim_dir = U.aim_at(info.tankx, info.tanky, et_wx, et_wy)
-          local aim_corr = U.adiff(info.direction, aim_dir)
+          local aim_corr = U.adiff(info.gun_angle, aim_dir)
+          -- C.DRIVEBY_REQUIRE_REACH: the shell at the present sight must
+          -- reach the tank (see steering.lua's drive-by shot).
           if math.abs(aim_corr) <= C.TANK_COMBAT_OPPORTUNISTIC_AIM
-             and _shot_path_clear_init(info, world, et_wx, et_wy, et.mx, et.my) then
+             and _shot_path_clear_init(info, world, et_wx, et_wy, et.mx, et.my,
+                                       nil, nil, nil, C.DRIVEBY_REQUIRE_REACH or nil, nil,
+                                       C.DRIVEBY_REQUIRE_REACH and info.gunrange or nil,
+                                       C.DRIVEBY_REQUIRE_REACH or nil) then
             taps = bit.bor(taps, KEY_SHOOT)
+            state._shot_src = "t"   -- C.TEST_SHOT_SOURCE_SAY
             log.event("opportunistic_tank_shot",
               string.format("at(%d,%d) dist=%d aim=%.0f",
                             et.mx, et.my, et.dist, aim_corr))
@@ -8169,8 +9355,19 @@ function Brain.think(info)
                                           aim_wx, aim_wy, elm.idnum,
                                           elm.v_ema_x, elm.v_ema_y)
         local target_sl = elm.target_sightLen
+        -- C.LGM_AIM_LEAD_AT_LAUNCH_SL (review 2026-12-07): the burst and
+        -- the launch-sight shift (kill_lgm.launch_burst) come BEFORE the
+        -- off_aim gate and the LOS test, so both test the shifted aim.
+        -- Off: launch_burst runs after them, as before (cur_sl nil here).
+        local cur_sl, explode_wx, explode_wy
+        if C.LGM_AIM_LEAD_AT_LAUNCH_SL then
+          cur_sl, explode_wx, explode_wy, aim_wx, aim_wy = kill_lgm.launch_burst(
+            state, info, now, keys, taps, elm, target_sl, aim_wx, aim_wy, _ev,
+            C.LGM_AIM_LAUNCH_POSE and steer.turn_rate_brads(info, U.ttype_peek(
+              math.floor(info.tankx / 256), math.floor(info.tanky / 256))) or nil)
+        end
         local aim_dir = U.aim_at(info.tankx, info.tanky, aim_wx, aim_wy)
-        local aim_corr = U.adiff(info.direction, aim_dir)
+        local aim_corr = U.adiff(info.gun_angle, aim_dir)
         _ev.aim_corr = aim_corr
         _ev.ttl = elm.flight_ticks
         _ev.aim_mx = bit.rshift(math.floor(aim_wx + 0.5), 8)
@@ -8188,7 +9385,12 @@ function Brain.think(info)
                             or ("t" .. elm.mx .. "," .. elm.my)
           local ce = los_cache[cache_key]
           local los_blocked
-          if ce and (now - ce.tick) < KILL_LGM_LOS_CHECK_INTERVAL then
+          -- C.LGM_FIRE_LOS_STRICT: kill_lgm.los_cache_ok and
+          -- kill_lgm.fire_line_blocked (the play-test case is there).
+          local aim_tmx = bit.rshift(math.floor(aim_wx), 8)
+          local aim_tmy = bit.rshift(math.floor(aim_wy), 8)
+          if kill_lgm.los_cache_ok(ce, now, KILL_LGM_LOS_CHECK_INTERVAL,
+                                   elm.mx, elm.my, aim_tmx, aim_tmy) then
             los_blocked = ce.blocked
           else
             los_blocked = false
@@ -8198,31 +9400,32 @@ function Brain.think(info)
                                                 cpf.SHOT_TANK or 0, 0)
             if tiles then
               local origin_mx, origin_my = bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8)
-              for ti = 1, #tiles do
-                local t = tiles[ti]
-                if t.mx == elm.mx and t.my == elm.my then break end
-                if not (t.mx == origin_mx and t.my == origin_my) then
-                  local tt = U.ttype(t.mx, t.my)
-                  if tt == C.T_BUILDING or tt == C.T_HALFBUILD then
-                    los_blocked = true; break
-                  end
-                  local plist = world.pill_at and world.pill_at[t.my * 256 + t.mx]
-                  if plist then
-                    for _, pe in ipairs(plist) do
-                      if pe.pill and pe.pill.health and pe.pill.health > 0 then
-                        los_blocked = true; break
-                      end
-                    end
-                    if los_blocked then break end
-                  end
-                  local bentry = world.base_at and world.base_at[t.my * 256 + t.mx]
-                  if bentry and bentry.base then  -- a base of ANY owner stops the shell
-                    los_blocked = true; break
+              -- LGM_DEST_AIM: aimed at the destination pill -> its tile is the
+              -- target, not a blocker (a live damaged pill would read as one).
+              local dpt = (elm.predict_tier == "dest_pill" or elm.predict_tier == "dest_pill_hold")
+                          and elm.dest_pill or nil
+              los_blocked = kill_lgm.fire_line_blocked(tiles, {
+                tank_wx = info.tankx, tank_wy = info.tanky, aim_wx = aim_wx, aim_wy = aim_wy,
+                origin_mx = origin_mx, origin_my = origin_my, man_mx = elm.mx, man_my = elm.my,
+                aim_mx = aim_tmx, aim_my = aim_tmy,
+                dest_mx = dpt and dpt.mx, dest_my = dpt and dpt.my,
+              }, function(mx, my)
+                local tt = U.ttype(mx, my)
+                if tt == C.T_BUILDING or tt == C.T_HALFBUILD then return true end
+                local plist = world.pill_at and world.pill_at[my * 256 + mx]
+                if plist then
+                  for _, pe in ipairs(plist) do
+                    if pe.pill and pe.pill.health and pe.pill.health > 0 then return true end
                   end
                 end
-              end
+                -- A base stops the shell only under the engine rule
+                -- (U.base_stops_tank_shell): our own, allied and neutral
+                -- bases do not stop a shot from land.
+                return U.base_tile_stops_tank_shell(world, mx, my, origin_mx, origin_my)
+              end)
             end
-            los_cache[cache_key] = { tick = now, blocked = los_blocked }
+            los_cache[cache_key] = { tick = now, blocked = los_blocked,
+                                     mmx = elm.mx, mmy = elm.my, amx = aim_tmx, amy = aim_tmy }
           end
           _ev.los_blocked = los_blocked
           -- Fire-gate: shell explosion point must land inside a
@@ -8230,33 +9433,113 @@ function Brain.think(info)
           -- LGM center.  Engine's kill radius is the full 128 wu
           -- (lgm.c:1321) but we tighten by half so we don't lean on
           -- splash — small prediction error still kills.  Shell
-          -- explodes at tank + 128*sl wu in the firing direction
-          -- (sl in half-tiles, so 128 wu/unit).
-          local cur_sl = info.gunrange or 14
-          local shell_travel_wu = 128 * cur_sl
-          local rad = (info.direction or 0) * C.TWO_PI / 256
-          local explode_wx = info.tankx + math.sin(rad) * shell_travel_wu
-          local explode_wy = info.tanky - math.cos(rad) * shell_travel_wu
+          -- explodes at tank + kill_lgm.shell_travel(sl) wu in the
+          -- firing direction (128*sl with C.LGM_SHELL_MODEL_RULES off;
+          -- 128*sl + 32 in the engine on the classic rules).
+          -- The burst (C.LGM_AIM_LAUNCH_POSE) and the launch-sight lead
+          -- (C.LGM_AIM_LEAD_AT_LAUNCH_SL; ev.enters for
+          -- C.LGM_AIM_RETURN_PURSUIT): kill_lgm.launch_burst. Already run
+          -- above the off_aim gate when LGM_AIM_LEAD_AT_LAUNCH_SL is on.
+          if not cur_sl then
+            cur_sl, explode_wx, explode_wy, aim_wx, aim_wy = kill_lgm.launch_burst(
+              state, info, now, keys, taps, elm, target_sl, aim_wx, aim_wy, _ev,
+              C.LGM_AIM_LAUNCH_POSE and steer.turn_rate_brads(info, U.ttype_peek(
+                math.floor(info.tankx / 256), math.floor(info.tanky / 256))) or nil)
+          end
           local ex_dx = explode_wx - aim_wx
           local ex_dy = explode_wy - aim_wy
           local impact_off = math.sqrt(ex_dx * ex_dx + ex_dy * ex_dy)
           _ev.gunrange     = cur_sl
           _ev.gunrange_off = target_sl and math.abs(cur_sl - target_sl) or 99
           _ev.land_off_wu  = impact_off
-          -- Fire when the burst lands within C.KILL_LGM_FIRE_WU of the
-          -- predicted man: the engine's full kill radius (128 wu).  KEEL
-          -- used 64, half of it, and held fire on shots that would kill.
-          local KILL_WU = C.KILL_LGM_FIRE_WU
+          -- Fire when the burst lands within kill_lgm.tuning().fire_wu of
+          -- the predicted man: C.LGM_KILL_FIRE_WU (128, the blast reach) while the
+          -- LGM-kill package is on (hard), else C.KILL_LGM_FIRE_WU, the
+          -- engine's full kill radius (128 wu).  KEEL used 64, half of it,
+          -- and held fire on shots that would kill.
+          local KILL_WU = kill_lgm.tuning().fire_wu
+          -- C.LGM_FIRE_RETURN_HOLD (2026-12-07): a man walking home (dest_why
+          -- "returning") bends his path toward a moving tank; while the gap
+          -- is above LGM_FIRE_RETURN_HOLD_WU and still shrinking, wait (at
+          -- most LGM_FIRE_RETURN_HOLD_MAX_TICKS ticks). kill_lgm.return_hold
+          -- keeps the last gap on his history entry.
+          if C.LGM_FIRE_RETURN_HOLD and not los_blocked
+             and not (C.LGM_DEST_HOLD_FIRE and elm.dest_hold) then
+            local _hist = state._enemy_lgm_history
+            _ev.ret_hold, _ev.ret_prev, _ev.ret_held = kill_lgm.return_hold(
+              _hist and elm.idnum and _hist[elm.idnum], elm.dest_why,
+              impact_off, now, KILL_WU)
+          end
+          -- Order of the checks (LGM_DEST_* and the LGM_KILL_* package both
+          -- act here, each behind its own knobs): 1. a wall in the way;
+          -- 2. LGM_DEST_HOLD_FIRE holds the trigger while the blast would
+          -- not go off with him on his destination pill's tile, whatever the
+          -- distance; 3. only then the distance check, KILL_WU from
+          -- kill_lgm.tuning() (LGM_KILL_FIRE_WU with LGM_KILL_IMPROVED on).
+          -- The aim point both use is elm.predicted_wx/wy from predict_aim
+          -- (the pill centre while LGM_DEST_AIM has a destination).
           if los_blocked then
             _ev.status = "los_blocked"
+          elseif C.LGM_DEST_HOLD_FIRE and elm.dest_hold then
+            -- LGM_DEST_HOLD_FIRE: the aim is on his destination pill but the
+            -- blast would not go off while he is on its tile.  Hold the
+            -- trigger; the crosshair driver below still aims at the pill.
+            _ev.status = "dest_hold"
           elseif impact_off > KILL_WU then
             _ev.status = "gunrange_off"
+          elseif C.LGM_AIM_RETURN_PURSUIT and _ev.enters
+                 and kill_lgm.pursuit_entry_holds(elm.pursuit) then
+            -- C.LGM_AIM_RETURN_PURSUIT: he is inside his tank before the
+            -- burst; the shell cannot kill him there. Only once his tank
+            -- has moved C.LGM_PURSUIT_ENTER_MOVING_TICKS ticks in a row
+            -- (kill_lgm.pursuit_entry_holds); else the entry is ignored.
+            _ev.status = "enters_tank"
+            -- One line when the hold starts (review 2026-12-07): not on a
+            -- tick that follows an enters_tank tick for the same man. The
+            -- last tick is kept on his history entry (no think upvalue).
+            local _eh = state._enemy_lgm_history
+            _eh = _eh and elm.idnum and _eh[elm.idnum]
+            if not (_eh and _eh.enters_hold_tick == now - 1) then
+              print2(string.format("LGM_FIRE_HOLD t=%d lgm=%s off=%d enters_tank k=%s T=%d why=returning",
+                now, tostring(elm.idnum), math.floor(impact_off + 0.5),
+                tostring(_ev.enter_k), _ev.lead_T or 0))
+            end
+            if _eh then _eh.enters_hold_tick = now end
+          elseif _ev.ret_hold then
+            -- C.LGM_FIRE_RETURN_HOLD: returning man, gap still closing.
+            -- Only a reported hold counts toward the MAX (review
+            -- 2026-12-07, kill_lgm.return_hold_taken).
+            local _rh = state._enemy_lgm_history
+            _ev.ret_held = kill_lgm.return_hold_taken(_rh and elm.idnum and _rh[elm.idnum])
+            _ev.status = "return_hold"
+            print2(string.format("LGM_FIRE_HOLD t=%d lgm=%s off=%d prev=%d held=%d why=returning",
+              now, tostring(elm.idnum), math.floor(impact_off + 0.5),
+              math.floor((_ev.ret_prev or 0) + 0.5), _ev.ret_held or 0))
+          elseif C.LGM_AIM_DELAY_CONFIRM and not require("lgm_aim").delay_confirmed(state) then
+            -- C.LGM_AIM_DELAY_CONFIRM: the delay D has too few samples yet.
+            _ev.status = "delay_unconfirmed"
           elseif _shoot_busy or _already_fired then
             _ev.status = "ready_busy"
           else
             _ev.status = "shooting"
             taps = bit.bor(taps, KEY_SHOOT)
+            state._shot_src = "k"   -- C.TEST_SHOT_SOURCE_SAY
             _already_fired = true
+            if C.LGM_AIM_LAUNCH_POSE then
+              require("lgm_aim").note_fire(state, now, keys, taps)
+            end
+            -- One line per shot the fire check passes: the man as seen,
+            -- his lead point, where this shell is scored to burst, and the
+            -- delay D, so a miss can be taken apart from the log alone.
+            print2(string.format(
+              "LGM_FIRE_CHECK t=%d man=(%.0f,%.0f) v=(%.1f,%.1f) aim=(%.0f,%.0f)"
+              .. " burst=(%.0f,%.0f) off=%.0f sl=%d D=%d tank=(%d,%d) dir=%s"
+              .. " lead_sl=%d launch_sl=%d T=%d",
+              now, elm.wx or 0, elm.wy or 0, elm.v_ema_x or 0, elm.v_ema_y or 0,
+              aim_wx, aim_wy, explode_wx, explode_wy, impact_off, cur_sl,
+              require("lgm_aim").delay(state), info.tankx, info.tanky,
+              tostring(info.tank_angle or info.direction),
+              target_sl or 0, cur_sl, _ev.lead_T or 0))
             log.event("kill_lgm_shot",
               string.format("lgm@(%d,%d) dist=%d aim=%.0f sl=%d/%d v=(%.1f,%.1f)",
                             elm.mx, elm.my, elm.dist, aim_corr,
@@ -8333,7 +9616,7 @@ function Brain.think(info)
     local SPEED_DELTA = C.KILL_LGM_SPEED_DELTA   -- 2 classic: speed units/tick when throttle held
     local GUN_DELTA   = 2   -- sightLen units/tick when range held
                             -- (2 input packets/tick @ 1 step each)
-    local cur_dir    = info.direction or 0
+    local cur_dir    = info.gun_angle or 0
     local cur_speed  = info.speed or 0
     local cur_gun    = info.gunrange or 14
     local tank_wx    = info.tankx
@@ -8377,8 +9660,25 @@ function Brain.think(info)
     local TWO_PI_OVER_256 = math.pi * 2 / 256
     local best_score = math.huge
     local best_keys  = 0
+    local best_taps  = 0
     local cands
     if BRAIN_DEBUG_MODE then cands = {} end
+    if C.LGM_AIM_KEYS_IN_FLIGHT or C.LGM_AIM_TURN_RULE or C.LGM_AIM_SEARCH_MOVE
+       or C.LGM_AIM_SIGHT_TAP then
+      -- lgm_aim.search (C.LGM_AIM_*): the same 27 moves (45 with sight
+      -- taps), planned from the pose after the keys still in flight, with
+      -- the engine's turn rate and ramp and the engine's move (speed / 4 wu
+      -- a think). See lgm_aim.lua.
+      local _rate = steer.turn_rate_brads(info, U.ttype_peek(
+        math.floor(tank_wx / 256), math.floor(tank_wy / 256)))
+      local _D
+      best_keys, best_taps, best_score, cands, _D = require("lgm_aim").search(
+        state, info, now, lgm_wx, lgm_wy, _rate, TURN_DELTA, SPEED_DELTA,
+        BRAIN_DEBUG_MODE and true or false)
+      TURNS = nil   -- the old loop below is skipped
+      if BRAIN_DEBUG_MODE then cur_dir = info.tank_angle or cur_dir end
+    end
+    if TURNS then
     for _, t in ipairs(TURNS) do
       local new_dir = (cur_dir + t.d) % 256
       local rad = new_dir * TWO_PI_OVER_256
@@ -8399,7 +9699,8 @@ function Brain.think(info)
           -- Crosshair = tank + (gunrange/2 tiles in heading dir),
           -- converted to wu (× 256).  sightLen is in half-tiles
           -- (see GUNSIGHT_MAX comment in constants.lua).
-          local cross_wu = (new_gun / 2.0) * 256
+          -- C.LGM_SHELL_MODEL_RULES: the engine's burst instead.
+          local cross_wu = kill_lgm.shell_travel(new_gun)
           local cross_wx = pred_tank_wx + sin_d * cross_wu
           local cross_wy = pred_tank_wy - cos_d * cross_wu
           local dx = cross_wx - lgm_wx
@@ -8421,11 +9722,16 @@ function Brain.think(info)
         end
       end
     end
+    end
     -- Override the action bits: clear the six we manage, set the
     -- winning combination.  Anything else (KEY_SHOOT, KEY_DROPMINE,
     -- etc.) is preserved.
     local CLEAR = bit.bor(bit.bor(bit.bor(bit.bor(bit.bor(KEY_TURNLEFT, KEY_TURNRIGHT), KEY_FASTER), KEY_SLOWER), KEY_MORERANGE), KEY_LESSRANGE)
     keys = bit.bor((bit.band(keys, bit.bnot(CLEAR))), best_keys)
+    if best_taps ~= 0 then
+      -- C.LGM_AIM_SIGHT_TAP: a one-step sight move goes in the taps.
+      taps = bit.bor(bit.band(taps, bit.bnot(CLEAR)), best_taps)
+    end
     if BRAIN_DEBUG_MODE then
       state._kill_lgm_search = {
         score  = best_score,
@@ -8474,22 +9780,33 @@ function Brain.think(info)
     -- upvalue count, and they close over info / world directly.
     --
     -- Drive the crosshair so the shell impact lands nearest a WORLD target point
-    -- (px_w, py_w in wu): impact for sightLen L sits 128*L wu ahead on the current
-    -- heading, so the best length is round(along/128).  Returns TWO keys (held,
+    -- (px_w, py_w in wu): impact for sightLen L sits kill_lgm.shell_travel(L) wu
+    -- ahead on the current heading (128*L with C.LGM_SHELL_MODEL_RULES off), so
+    -- the best length is kill_lgm.sight_for(along).  Returns TWO keys (held,
     -- tap): >1 sightLen unit to go closes fast with a HELD key (2 packets/think =
     -- 2 units); the FINAL unit is a TAP (one packet = one unit = 64 wu), because a
     -- held key moves in steps of 2 and strands us a unit short on odd offsets.
     local function capture_sight_step(px_w, py_w)
       local G = info.gunrange or 14
-      local rad = (info.direction or 0) * C.TWO_PI / 256
+      local rad = (info.gun_angle or 0) * C.TWO_PI / 256
       local hx, hy = math.sin(rad), -math.cos(rad)
       local along = (px_w - info.tankx) * hx + (py_w - info.tanky) * hy
-      local L = math.floor(along / 128 + 0.5)
-      if L < 2 then L = 2 elseif L > 14 then L = 14 end
+      -- C.LGM_SHELL_MODEL_RULES: the sight whose engine burst is nearest
+      -- (knob off: round(along / 128), 2..14, as before).
+      local L = kill_lgm.sight_for(along)
       if L == G then return 0, 0 end                                -- settled
       local key = (L > G) and KEY_MORERANGE or KEY_LESSRANGE
-      if math.abs(L - G) == 1 then return 0, key end                -- final unit: TAP
-      return key, 0                                                 -- >1 unit away: HELD
+      -- HOLD vs TAP.  A held key steps the engine every ENGINE tick while we
+      -- think every second tick and the engine applies our packet 2-3 ticks
+      -- late, so a hold always overshoots by a few units and the sight has to
+      -- come back.  C.CAPTURE_SIGHT_HOLD_MIN_STEPS (via kill_lgm.tuning()) is
+      -- the gap at which we still accept that trade; below it we TAP (one
+      -- packet = one unit).  =2 is the old behaviour (tap only the final
+      -- unit); a big number never holds.
+      if math.abs(L - G) < (kill_lgm.tuning().hold_min_steps or 2) then
+        return 0, key                                               -- close: TAP
+      end
+      return key, 0                                                 -- far: HELD
     end
     -- A man is "solid" to lgm.c's death check (in-tile-only kill, no splash) when
     -- he stands on a building, a half-build, a base, or a LIVE pill.  The engine
@@ -8543,17 +9860,42 @@ function Brain.think(info)
         -- candidate man, drive the sight onto him, and fire opportunistically.
 
         -- ── STEP 4: candidate selection ──────────────────────────────────
-        -- t = tank, h = heading unit.  For each hostile LGM within the shoot
-        -- radius (CAPTURE_LGM_HUNT_RADIUS) of the pill: along = (p-t).h (must be
-        -- ahead and within max shell travel = 7 tiles), perp = |h x (p-t)|.  Pick
-        -- MIN perp, tie-break smaller along.  p = the man's lead-predicted
+        -- t = tank, h = heading unit.  For every hostile LGM inside the shoot
+        -- radius (CAPTURE_LGM_HUNT_RADIUS) of the PILL we work out along =
+        -- (p-t).h and perp = |h x (p-t)|, where p is the man's lead-predicted
         -- position (perception's predict_aim output; one think of lag is fine).
-        local rad  = (info.direction or 0) * C.TWO_PI / 256
+        -- Both are still needed below -- along drives the sight, perp is the
+        -- open-ground kill test -- but WHICH men are admitted, and which one
+        -- wins, depend on the LGM-kill master switch (kill_lgm.tuning()):
+        --
+        --   package ON  : admitted when he is within KT.track_wu of the TANK,
+        --                 measured STRAIGHT.  The nose may point anywhere.  The
+        --                 old test was along-the-heading only, so while the nose
+        --                 was still swinging onto him he dropped out, the sight
+        --                 fell back to the pill hover, and the gunsight yo-yoed
+        --                 between two targets -- one for the nose, one for the
+        --                 sight.  A straight radius keeps ONE target through the
+        --                 whole turn.
+        --   package OFF : the old admission -- ahead of us (along > 0) and no
+        --                 further than max shell travel (7 tiles) along it.
+        --
+        -- RANKING with KT.pick_near_pill: the man whose PREDICTED point is
+        -- nearest the TARGET PILL, tie-break smaller perp.  The prediction, not
+        -- the live position, is what separates the two men who matter: one just
+        -- passing by is predicted AWAY from the pill, while one a little further
+        -- out but walking in to repair is predicted ONTO it.  Otherwise the old
+        -- rank: MIN perp, then along.
+        local KT = kill_lgm.tuning()
+        local rad  = (info.gun_angle or 0) * C.TWO_PI / 256
         local hx, hy = math.sin(rad), -math.cos(rad)
-        local MAX_ALONG = 14 * 128            -- sightLen 14 -> impact 7 tiles ahead
+        -- The longest shell (C.LGM_SHELL_MODEL_RULES: from the rules; knob
+        -- off: sightLen 14 -> impact 7 tiles ahead).
+        local MAX_ALONG = kill_lgm.max_travel()
         local R = C.CAPTURE_LGM_HUNT_RADIUS or 2
         local CIRCLE = C.CAPTURE_LGM_HUNT_CIRCLE
         local cand, cand_perp, cand_along = nil, math.huge, math.huge
+        local cand_pilld = math.huge          -- predicted point -> pill, wu (rank only)
+        local pcx, pcy = clh.pmx * 256 + 128, clh.pmy * 256 + 128
         if state.perc and state.perc.enemy_lgms then
           for _, elm in ipairs(state.perc.enemy_lgms) do
             local rdx = elm.mx - clh.pmx; if rdx < 0 then rdx = -rdx end
@@ -8570,9 +9912,27 @@ function Brain.think(info)
               local rx, ry = pwx - info.tankx, pwy - info.tanky
               local along = rx * hx + ry * hy
               local perp  = math.abs(hx * ry - hy * rx)
-              if along > 0 and along <= MAX_ALONG
-                 and (perp < cand_perp or (perp == cand_perp and along < cand_along)) then
-                cand, cand_perp, cand_along = elm, perp, along
+              local admit
+              if KT.track_wu then
+                admit = (rx * rx + ry * ry) <= KT.track_wu * KT.track_wu
+              else
+                admit = (along > 0 and along <= MAX_ALONG)
+              end
+              if admit then
+                local better
+                if KT.pick_near_pill then
+                  local qx, qy = pwx - pcx, pwy - pcy
+                  local pilld = math.sqrt(qx * qx + qy * qy)
+                  better = (pilld < cand_pilld)
+                           or (pilld == cand_pilld and perp < cand_perp)
+                  if better then cand_pilld = pilld end
+                else
+                  better = (perp < cand_perp)
+                           or (perp == cand_perp and along < cand_along)
+                end
+                if better then
+                  cand, cand_perp, cand_along = elm, perp, along
+                end
               end
             end
           end
@@ -8595,8 +9955,13 @@ function Brain.think(info)
         end
 
         -- ── STEP 4: sight drive (yield to any earlier range key this think) ─
+        -- With the package ON the sight follows the candidate from the moment he
+        -- is admitted, killable or not: he is the one target, and the sight and
+        -- the nose close on him together.  The pill hover is the fallback for NO
+        -- candidate at all.  With the package OFF, the old rule -- only a
+        -- killable man takes the sight.
         local tgt_wx, tgt_wy
-        if cand and killable then
+        if cand and (KT.on or killable) then
           tgt_wx, tgt_wy = (cand.predicted_wx or cand.wx), (cand.predicted_wy or cand.wy)
           clh.lgm_id = cand.idnum          -- so the debug gate line tracks this man
         else
@@ -8608,17 +9973,185 @@ function Brain.think(info)
             hk, tk = capture_sight_step(tgt_wx, tgt_wy)
           else
             local tsl = (cand and killable and cand.target_sightLen)
-                        or kill_lgm.sightlen_for(clh.dist_wu)
+                        or kill_lgm.sight_for(clh.dist_wu)
             hk = kill_lgm.gunrange_key(info.gunrange or 14, tsl)
           end
           keys = bit.bor(keys, hk)
           taps = bit.bor(taps, tk)
         end
 
+        -- ── STEP 4b: aim refinement to a QUARTER TILE (C.LGM_KILL_AIM_WU) ──
+        -- Shoot inside the blast reach, aim for a quarter tile.  While a candidate is being
+        -- hunted and the AIM ERROR -- the distance from the predicted impact
+        -- point to his predicted point -- is still above KT.aim_wu, every tick
+        -- picks the action that makes it smaller.  Nothing here delays or
+        -- suppresses a shot: STEP 5 runs next, reads the keys this block just
+        -- set (so its sl_eff is the refined length) and fires on THIS tick
+        -- whenever the error is inside the fire check.
+        --
+        -- What bounded the error before (no code ever "held" the aim; these are
+        -- floors):  the sight steps in 128 wu units along the ray, so the
+        -- along-ray residual alone is up to 64 wu at the best rounding; and
+        -- steering's turn deadband is a flat 2 brads, which at this shot's
+        -- 6-7 tile range is about 80 wu sideways.
+        --
+        -- The search is the shape of the kill_lgm goal's 27-candidate search:
+        -- for each (turn x throttle x sight) combination predict the tank one
+        -- THINK ahead, put the impact kill_lgm.shell_travel(sightLen) along the
+        -- new heading (128*sightLen with C.LGM_SHELL_MODEL_RULES off), score
+        -- by distance to the man, keep the minimum.  Which axes we are allowed
+        -- to move:
+        --   TURN     only when the hunt already owns the turn (steer "turn",
+        --            never the partial "nudge") and no U-turn is latched --
+        --            with the man behind us the turn is navigation's.  And
+        --            only outside the derived deadband, so the nose cannot
+        --            chatter: asin(aim_wu / dist) in brads, floored at 1 -- the
+        --            angle a quarter tile subtends at this range.
+        --   SIGHT    only when nobody asked for a range key this think (the
+        --            same yield rule STEP 4 uses).
+        --   THROTTLE only with C.LGM_KILL_AIM_THROTTLE (default OFF): a speed
+        --            step is worth ~2 wu of along-ray correction, and the
+        --            capture must never brake for the builder.
+        -- And only within C.LGM_KILL_AIM_TILES of the man (see below).
+        -- KT.aim_wu is nil with the package off, so none of this runs.
+        if KT.aim_wu and cand and tgt_wx then
+          local cur_dir = info.gun_angle or 0
+          local cur_gun = info.gunrange or 14
+          -- info.speed is the engine speed x4 (brain_data.c: tankGetSpeed*4),
+          -- and a think is two engine ticks, so one think of travel is
+          -- speed/4 * 2 = speed/2 wu.
+          local cur_spd = (info.speed or 0) / 2
+          local aim_dir  = U.aim_at(info.tankx, info.tanky, tgt_wx, tgt_wy)
+          local aim_corr = U.adiff(cur_dir, aim_dir)
+          local tdx, tdy = tgt_wx - info.tankx, tgt_wy - info.tanky
+          local dist = math.sqrt(tdx * tdx + tdy * tdy)
+          -- The error as it stands, at the length this tick will really fly at
+          -- (the same sl_eff rule STEP 5 uses: a range key in this packet is
+          -- applied before the shot).
+          local rk0 = bit.bor(keys, taps)
+          local sl0 = cur_gun
+          if bit.band(rk0, KEY_MORERANGE) ~= 0 then sl0 = cur_gun + 1
+          elseif bit.band(rk0, KEY_LESSRANGE) ~= 0 then sl0 = cur_gun - 1 end
+          local sl_hi = kill_lgm.max_sight()
+          if sl0 < 2 then sl0 = 2 elseif sl0 > sl_hi then sl0 = sl_hi end
+          local r0 = cur_dir * C.TWO_PI / 256
+          -- C.LGM_SHELL_MODEL_RULES: the engine burst (else 128 * sight).
+          local tr0 = kill_lgm.shell_travel(sl0)
+          local ex0 = info.tankx + math.sin(r0) * tr0 - tgt_wx
+          local ey0 = info.tanky - math.cos(r0) * tr0 - tgt_wy
+          clh.aim_err_wu = math.sqrt(ex0 * ex0 + ey0 * ey0)
+          clh.aim_wu     = KT.aim_wu
+          -- CLOSE ONLY (C.LGM_KILL_AIM_TILES).  Beyond this straight-line
+          -- distance to the man's predicted point the refinement stands down
+          -- and the hunt steers exactly as it did before the aim work: the
+          -- sight is already on him from STEP 4, the turn is only the nudge.
+          -- Far out the sharper turn goes on a lead point seconds away, it
+          -- bends the approach line to the corpse, and H1 held half the
+          -- hunting ticks for it.  0 = no limit.
+          local aim_range_wu = (KT.aim_tiles or 0) * 256
+          clh.aim_tiles = KT.aim_tiles
+          local in_aim_range = (aim_range_wu <= 0) or (dist <= aim_range_wu)
+          if in_aim_range and clh.aim_err_wu > KT.aim_wu then
+            local dband = 1
+            if dist > 0 then
+              local sn = KT.aim_wu / dist
+              if sn > 1 then sn = 1 end
+              dband = math.floor(math.asin(sn) * 256 / C.TWO_PI)
+              if dband < 1 then dband = 1 end
+            end
+            clh.aim_dband = dband
+            -- steer == "turn" only, never "nudge": the nudge is a DELIBERATELY
+            -- partial lean that keeps the plow-through line to the corpse (it
+            -- is what replaced the old full-aim pin), so pointing the nose all
+            -- the way at the man on a nudge tick would undo it.
+            local own_turn = (clh.steer == "turn")
+                             and state._uturn == nil
+                             and math.abs(aim_corr) > dband
+            local own_gun  = bit.band(bit.bor(keys, taps),
+                                      bit.bor(KEY_MORERANGE, KEY_LESSRANGE)) == 0
+            -- Action tables built once per bot (no per-tick garbage), same
+            -- reason as the kill_lgm search's move tables.
+            local at = state._clh_aim_tables
+            if not at then
+              at = {
+                TURNS = { { k = 0,             d =  0 },
+                          { k = KEY_TURNLEFT,  d = -6 },
+                          { k = KEY_TURNRIGHT, d =  6 } },
+                SPEEDS = { { k = 0,          d =  0 },
+                           { k = KEY_FASTER, d =  2 },
+                           { k = KEY_SLOWER, d = -2 } },
+                -- One unit, not two: the search only ever TAPS the sight, so a
+                -- refinement step can never overshoot the way a held key does.
+                -- The coarse close is still STEP 4's (it may hold), and this
+                -- axis is only ours on a think STEP 4 asked for nothing.
+                GUNS = { { k = 0,             d =  0 },
+                         { k = KEY_MORERANGE, d =  1 },
+                         { k = KEY_LESSRANGE, d = -1 } },
+              }
+              state._clh_aim_tables = at
+            end
+            local best, best_turn, best_spd, best_gun = math.huge, 0, 0, 0
+            for _, t in ipairs(at.TURNS) do
+              if t.k == 0 or own_turn then
+                local nd = (cur_dir + t.d) % 256
+                local rr = nd * C.TWO_PI / 256
+                local shx, shy = math.sin(rr), -math.cos(rr)
+                for _, sp in ipairs(at.SPEEDS) do
+                  if sp.k == 0 or KT.aim_throttle then
+                    local nsp = cur_spd + sp.d
+                    if nsp < 0 then nsp = 0 end
+                    local ptx = info.tankx + shx * nsp
+                    local pty = info.tanky + shy * nsp
+                    for _, g in ipairs(at.GUNS) do
+                      if g.k == 0 or own_gun then
+                        -- sl0, not cur_gun: a range key already in this packet
+                        -- is applied before the shot, so sl0 is the length the
+                        -- "hold the sight" candidate really flies at.
+                        local ng = sl0 + g.d
+                        if ng < 2 then ng = 2 elseif ng > sl_hi then ng = sl_hi end
+                        local trg = kill_lgm.shell_travel(ng)
+                        local dx = ptx + shx * trg - tgt_wx
+                        local dy = pty + shy * trg - tgt_wy
+                        local sc = dx * dx + dy * dy
+                        if sc < best then
+                          best, best_turn, best_spd, best_gun = sc, t.k, sp.k, g.k
+                        end
+                      end
+                    end
+                  end
+                end
+              end
+            end
+            clh.aim_pred_wu = math.sqrt(best)
+            -- Apply only the axes we were allowed to move.  A small heading
+            -- error gets a TAP (one packet, ~3 brads); a large one gets the key
+            -- HELD, the same split steering uses.
+            if own_turn and best_turn ~= 0 then
+              keys = bit.band(keys, bit.bnot(bit.bor(KEY_TURNLEFT, KEY_TURNRIGHT)))
+              taps = bit.band(taps, bit.bnot(bit.bor(KEY_TURNLEFT, KEY_TURNRIGHT)))
+              if math.abs(aim_corr) > 8 then keys = bit.bor(keys, best_turn)
+              else taps = bit.bor(taps, best_turn) end
+            end
+            if own_gun and best_gun ~= 0 then
+              taps = bit.bor(taps, best_gun)     -- one unit: never overshoot
+            end
+            if KT.aim_throttle and best_spd ~= 0 then
+              keys = bit.bor(keys, best_spd)
+            end
+          else
+            -- Nothing refined this tick (aim already inside the target, or the
+            -- man is beyond LGM_KILL_AIM_TILES).  Drop the search telemetry so
+            -- the decision line cannot report a deadband from an older tick.
+            clh.aim_dband, clh.aim_pred_wu = nil, nil
+          end
+        end
+
         -- ── STEP 5: opportunistic capture-target shot ─────────────────────
-        -- Fire when the predicted impact lands within CAPTURE_LGM_HUNT_FIRE_WU of
-        -- the man (open ground) or IN HIS EXACT TILE (solid square).  This is
-        -- capture-only and does NOT touch the shared kill_lgm 64-wu evaluator.
+        -- Fire when the predicted impact lands within the capture fire check
+        -- (KT.capture_fire_wu) of the man (open ground) or IN HIS EXACT TILE
+        -- (solid square).  With the LGM-kill package on, that is the SHARED
+        -- C.LGM_KILL_FIRE_WU unless CAPTURE_LGM_HUNT_FIRE_WU overrides it
+        -- (>= 0); -1, the default, means "follow the shared knob".
         -- Refire every reload-available tick, but cap consecutive misses.
         -- Refire identity is keyed on cand.seen_since, NOT idnum: perception's
         -- idnum churns frame-to-frame (identity is tracked by position match), so
@@ -8644,7 +10177,17 @@ function Brain.think(info)
         -- local capped = MAXM > 0 and cand and killable and refire
         --                and refire.id == cand.seen_since and (refire.misses or 0) >= MAXM
         local capped = false
+        -- Order of the checks (LGM_DEST_* and the LGM_KILL_* package both act
+        -- here, each behind its own knobs): first the candidate must be
+        -- killable from this heading (KT.perp_wu, the LGM_KILL_* package);
+        -- then LGM_DEST_HOLD_FIRE holds the trigger while the blast would not
+        -- go off with him on his destination pill's tile; only then the
+        -- impact check below (KT.capture_fire_wu, or his exact tile on a
+        -- solid square).  The sight and the STEP 4b aim refinement still
+        -- drive onto tgt_wx/wy (the pill centre while LGM_DEST_AIM has a
+        -- destination) during a hold, so the shot is ready when it opens.
         if cand and killable and not capped
+           and not (C.LGM_DEST_HOLD_FIRE and cand.dest_hold)  -- LGM_DEST_HOLD_FIRE: see the kill-LGM gate
            and not _no_shells and not _shoot_busy and not _already_fired
            and (bit.band(taps, KEY_SHOOT)) == 0
            and clh.dist_wu <= C.KILL_LGM_SHOOT_RANGE * 256 then
@@ -8660,12 +10203,15 @@ function Brain.think(info)
           local sl_eff = cur_sl
           if bit.band(rk, KEY_MORERANGE) ~= 0 then sl_eff = cur_sl + 1
           elseif bit.band(rk, KEY_LESSRANGE) ~= 0 then sl_eff = cur_sl - 1 end
-          if sl_eff < 2 then sl_eff = 2 elseif sl_eff > 14 then sl_eff = 14 end
+          local sl_hi5 = kill_lgm.max_sight()
+          if sl_eff < 2 then sl_eff = 2 elseif sl_eff > sl_hi5 then sl_eff = sl_hi5 end
+          -- C.LGM_SHELL_MODEL_RULES: the engine burst (else 128 * sight).
+          local tr_eff = kill_lgm.shell_travel(sl_eff)
           -- Predicted impact this tick: the end of the line, or the middle of
           -- the first forest or boat square on it, where the shell stops.
           -- sq_mx/sq_my: that stop is a hit on its square (the square rule).
           local ex_wx, ex_wy, sq_mx, sq_my = danger.capture_shot_end(
-            info.tankx, info.tanky, hx, hy, 128 * sl_eff)
+            info.tankx, info.tanky, hx, hy, tr_eff)
           local hit
           if sq_mx then
             hit = (sq_mx == cmx and sq_my == cmy)       -- the stop square only
@@ -8675,7 +10221,7 @@ function Brain.think(info)
             hit = (imx == cmx and imy == cmy)           -- exact-tile only
           else
             local ddx, ddy = ex_wx - tgt_wx, ex_wy - tgt_wy
-            hit = (math.sqrt(ddx * ddx + ddy * ddy) <= (C.CAPTURE_LGM_HUNT_FIRE_WU or 64))
+            hit = (math.sqrt(ddx * ddx + ddy * ddy) <= KT.capture_fire_wu)
           end
           if hit then
             -- LANE CHECK: shell path clear of friendly tanks/builders (mirror the
@@ -8778,7 +10324,7 @@ function Brain.think(info)
         -- No LGM in the radius (armour-rise trigger): keep the crosshair ON THE
         -- PILL we're sweeping (greedy sight-over-pill), parked on the corpse and
         -- ready to snap onto a man the instant one enters the radius.
-        local tsl = kill_lgm.sightlen_for(clh.dist_wu)
+        local tsl = kill_lgm.sight_for(clh.dist_wu)
         if C.CAPTURE_LGM_HUNT_SIGHT_ON_PILL then
           local hk, tk = capture_sight_step(clh.pmx * 256 + 128, clh.pmy * 256 + 128)
           keys = bit.bor(keys, hk)
@@ -8827,14 +10373,18 @@ function Brain.think(info)
            and (bit.band(taps, KEY_SHOOT)) == 0
            and lane_ok
            and clh.dist_wu <= C.KILL_LGM_SHOOT_RANGE * 256 then
-          -- Same impact-point gate the kill-LGM block uses: half a tile.
+          -- Impact-point check: the shared LGM-kill fire check while the
+          -- package is on, the old half tile (64 wu) while it is off
+          -- (kill_lgm.tuning().armour_fire_wu).
+          local _kt = kill_lgm.tuning()
           local cur_sl = info.gunrange or 14
-          local rad    = (info.direction or 0) * C.TWO_PI / 256
-          local ex_wx  = info.tankx + math.sin(rad) * 128 * cur_sl
-          local ex_wy  = info.tanky - math.cos(rad) * 128 * cur_sl
+          local rad    = (info.gun_angle or 0) * C.TWO_PI / 256
+          local cur_tr = kill_lgm.shell_travel(cur_sl)   -- C.LGM_SHELL_MODEL_RULES
+          local ex_wx  = info.tankx + math.sin(rad) * cur_tr
+          local ex_wy  = info.tanky - math.cos(rad) * cur_tr
           local ddx    = ex_wx - clh.aim_wx
           local ddy    = ex_wy - clh.aim_wy
-          if math.sqrt(ddx * ddx + ddy * ddy) <= 64 then
+          if math.sqrt(ddx * ddx + ddy * ddy) <= _kt.armour_fire_wu then
             taps = bit.bor(taps, KEY_SHOOT)
             _already_fired = true
             clh.verdict = "fire"
@@ -8849,6 +10399,28 @@ function Brain.think(info)
       -- silently does half its job.  The whole thing lives inside the
       -- BRAIN_DEBUG_MODE guard so lua_strip takes the eval scan out of the
       -- production copy with the print.
+      -- The candidate TRACK RADIUS, drawn around the tank on every hunt tick so
+      -- the picture is the admission test the code just ran: a man inside this
+      -- circle (and inside the pill's hunt radius) is trackable whatever way the
+      -- nose points.  Nothing is drawn while the package is off, because then
+      -- admission is the along-the-ray test and a circle would be wrong.
+      if BRAIN_DEBUG_MODE then
+        local _ktv = kill_lgm.tuning()
+        if _ktv.track_wu then
+          viz.circle("capture_lgm_track", info.tankx / 256.0, info.tanky / 256.0,
+                     _ktv.track_wu / 256.0, 120, 200, 160, 90, false, false)
+        end
+        -- The AIM-REFINEMENT range (C.LGM_KILL_AIM_TILES), drawn around the
+        -- tank on every hunt tick: a man inside this ring gets the quarter-tile
+        -- refinement, a man outside it gets the old steering and the sight
+        -- only.  Nothing is drawn with the package off (no refinement exists)
+        -- or with the knob at 0 (no limit, so there is no ring to draw).
+        if _ktv.aim_tiles and _ktv.aim_tiles > 0 then
+          viz.circle("capture_lgm_aim_range", info.tankx / 256.0,
+                     info.tanky / 256.0, _ktv.aim_tiles,
+                     210, 170, 110, 70, false, false)
+        end
+      end
       if BRAIN_DEBUG_MODE then
         local gate = "-"
         if clh.lgm_id and state._kill_lgm_eval then
@@ -8863,7 +10435,7 @@ function Brain.think(info)
           print2(string.format(
             "CAPTURE_LGM_HUNT t=%d pill=(%d,%d) src=%s lgm=(%s,%s) pd=%s d=%.1f"
             .. " nav=%s aim=%d err=%s tol=%d uturn=%s gun=%d spd=%d slower=%d"
-            .. " thr=%s steer=%s gate=%s verdict=%s",
+            .. " thr=%s steer=%s gate=%s verdict=%s aimerr=%s/%s dband=%s",
             now, clh.pmx, clh.pmy, clh.src,
             tostring(clh.lgm_mx), tostring(clh.lgm_my), tostring(clh.pill_d),
             clh.dist_wu / 256.0,
@@ -8871,7 +10443,9 @@ function Brain.think(info)
             clh.uturn and 1 or 0,
             info.gunrange or 0, info.speed or 0,
             ((bit.band(keys, KEY_SLOWER)) ~= 0) and 1 or 0,
-            tostring(clh.thr), clh.steer, gate, clh.verdict))
+            tostring(clh.thr), clh.steer, gate, clh.verdict,
+            clh.aim_err_wu and string.format("%.0f", clh.aim_err_wu) or "-",
+            tostring(clh.aim_wu or "-"), tostring(clh.aim_dband or "-")))
         end
       end
     elseif state._clh_verdict ~= nil then
@@ -9098,7 +10672,33 @@ function Brain.think(info)
     opt(string.format("  builder_pool.update done %.2f ms",
       (t_build_pool - t_build_setmode) / 1000))
   end
+  -- C.BLITZ_BLOCKER_PILL (review round 2, 2026-12-08): keep the builder
+  -- counters a PBOX command bumps, so the blocker's pill reserve can put
+  -- them back when it holds that command back (blitz_blocker.lua).
+  if C.BLITZ_BLOCKER_PILL then
+    require("blitz_blocker").pre_decide(state, world, info, now)
+  end
   local build_cmd = builder.decide(state, world, info, now)
+  -- FOCUS_SPIKE_ALL_AGGRO: while a plan is active every carried pill is for
+  -- the spike. A new pill goes only on this bot's picked spike spot; a repair
+  -- (a pill of ours on the tile) still goes. Every build path ends here, so
+  -- this stops any path the goal checks do not stop. A player's place order
+  -- (goal pill_place, commands.lua) is not stopped.
+  if build_cmd and build_cmd.action == BUILDMODE_PBOX and build_cmd.x and build_cmd.y
+     and not (state.goal and state.goal.kind == "pill_place") then
+    local FV = require("focus_vote")
+    if not FV.may_place(state, world, build_cmd.x, build_cmd.y) then
+      FV.note_reserve(state, info, build_cmd.x, build_cmd.y, now,
+        (state.builder and state.builder.mode) or "build")
+      build_cmd = nil
+    end
+  end
+  -- C.BLITZ_BLOCKER_PILL (Andrew, 2026-12-07): a blitz member's blocker pill
+  -- goes out here when it is due, and while it is planned another drop of
+  -- that one pill is held back (blitz_blocker.lua).
+  if C.BLITZ_BLOCKER_PILL then
+    build_cmd = require("blitz_blocker").build_cmd(state, world, info, now, build_cmd)
+  end
   -- Repair-pill completion: the builder dispatched the LGM onto a
   -- friendly damaged pill (engine auto-repairs on arrival). Clear the
   -- goal so this tick's downstream goal-tracking and next tick's
@@ -9131,15 +10731,19 @@ function Brain.think(info)
       local dtx = bit.rshift(info.tankx, 8)
       local dty = bit.rshift(info.tanky, 8)
       local eta = state._repair_dispatch_eta
-        or (U.mdist(dtx, dty, build_cmd.x, build_cmd.y)
-            * (C.REPAIR_DEAD_GRASS_TICKS_PER_TILE or 16))
+        or math.floor(U.rdist(dtx, dty, build_cmd.x, build_cmd.y)
+            * (C.REPAIR_DEAD_GRASS_TICKS_PER_TILE or 16) + 0.5)  -- whole ticks (rdist can be a fraction)
       -- pbox: the man goes to build or repair a PILL there. The advert
       -- appends "P" so allies can treat the tile as a pending pill
       -- (squad.update_pending_pills). Readers of the first 8 chars are
       -- unchanged.
       state._lgm_dispatch = { x = build_cmd.x, y = build_cmd.y,
                               eta_tick = now + eta, tick = now,
-                              pbox = (build_cmd.action == BUILDMODE_PBOX) or nil }
+                              pbox = (build_cmd.action == BUILDMODE_PBOX) or nil,
+                              -- the engine's blessX/blessY rule for this
+                              -- order (lgm_bless.lua), for the walk sims
+                              bless = require("lgm_bless").for_dispatch(
+                                build_cmd.action, build_cmd.x, build_cmd.y, world) }
       state._repair_dispatch_eta = nil
     end
     -- Placement trip flag. ONE record per placement dispatch (harvest or
@@ -9165,6 +10769,14 @@ function Brain.think(info)
         -- check alone -- there is no strategic score to hold it to.
         score_at_dispatch = on_goal and g._spot_score or nil,
         sc7_at_dispatch   = on_goal and g._spot_sc7 or nil,
+        -- PLACE_ENEMY_REACH: the spot's rch text for the line below (nil off).
+        rch_at_dispatch   = on_goal and g._spot_rch or nil,
+        -- C.LONG_BUILD_TERMS: the scan's long-build gate, 1 / 0 (nil off),
+        -- so the harvest re-score applies the same terms.
+        lng_at_dispatch   = on_goal and g._spot_lng or nil,
+        -- C.FOCUS_SPIKE_ENABLED: the follow-through hold stands fast
+        -- instead of driving near a deep trip tile (nil when off).
+        focus_spike = on_goal and g._focus_spike or nil,
         -- Where the tank stood when the builder left. The harvest re-score is
         -- asked FROM here (goals.score_place_tile's tank_mx/tank_my), so the
         -- margin measures the tile changing, not the tank moving.
@@ -9176,14 +10788,21 @@ function Brain.think(info)
         left = false,   -- set once the LGM is seen out of the tank
       }
       if state.builder.place_resume then state._place_resume = nil end
+      -- A focused spike (goal._spike_role, spike.lua): start or move its pair.
+      if on_goal and g._spike_role then
+        goals.spike.on_dispatch(state, g, build_cmd.x, build_cmd.y,
+          state._place_trip.tank_mx, state._place_trip.tank_my, now)
+      end
       -- One line per dispatch, on the edge (DISPATCH above repeats every tick
       -- the mode holds; this is the line to count).
-      print2(string.format("%s t=%d tile=(%d,%d) score=%s origin=%s carried=%d trees=%d",
+      print2(string.format("%s t=%d tile=(%d,%d) score=%s origin=%s carried=%d trees=%d%s",
         harvest and "HARVEST_SET" or "PLACE_TRIP_SET",
         now, build_cmd.x, build_cmd.y,
         state._place_trip.score_at_dispatch
           and string.format("%.1f", state._place_trip.score_at_dispatch) or "none",
-        state._place_trip.origin, info.carried_pills or 0, info.trees or 0))
+        state._place_trip.origin, info.carried_pills or 0, info.trees or 0,
+        state._place_trip.rch_at_dispatch
+          and (" rch=" .. state._place_trip.rch_at_dispatch) or ""))
     end
   end
 
@@ -9275,7 +10894,7 @@ function Brain.think(info)
         local nearest_bd = math.huge
         for _, b in pairs(world.bases) do
           if b.owner == "friendly" then
-            local bd = U.mdist(p.mx, p.my, b.mx, b.my)
+            local bd = U.rdist(p.mx, p.my, b.mx, b.my)
             if bd < nearest_bd then nearest_bd = bd end
           end
         end
@@ -9315,9 +10934,9 @@ function Brain.think(info)
     local smy = state.goal.standoff_my or (bit.rshift(info.tanky, 8))
     for _, fp in pairs(world.pills) do
       if fp.owner == "friendly" and fp.health > 0 then
-        local d_fp_target = U.mdist(fp.mx, fp.my, gmx, gmy)
-        local d_fp_us = U.mdist(fp.mx, fp.my, smx, smy)
-        local d_total = U.mdist(smx, smy, gmx, gmy)
+        local d_fp_target = U.rdist(fp.mx, fp.my, gmx, gmy)
+        local d_fp_us = U.rdist(fp.mx, fp.my, smx, smy)
+        local d_total = U.rdist(smx, smy, gmx, gmy)
         if d_fp_target < d_total and d_fp_us < d_total and d_fp_target >= 1 then
           -- This pill is between us and the target: shield icon
           viz.circle("friendly_pill_shield", fp.mx + 0.5, fp.my + 0.5, 0.5, 0, 200, 255, 180)
@@ -9374,124 +10993,7 @@ function Brain.think(info)
   -- tile with the D inspector open to see the panel.  Standalone in
   -- BRAIN_DEBUG_MODE — not gated on any specific viz toggle.
   if BRAIN_DEBUG_MODE and viz.detail_live and state.perc and state.perc.enemy_lgms then
-    for _, elm in ipairs(state.perc.enemy_lgms) do
-      local idtxt = tostring(elm.idnum or "?")
-      local did = "kill_lgm_track_" .. idtxt
-      local tier = elm.predict_tier or "linear"
-      local hdr  = string.format("LGM %s  tier=%s  ft=%d  off=%.0fwu",
-                                 idtxt, tier, elm.flight_ticks or 0,
-                                 elm.predicted_dist_wu or 0)
-      viz.detail_circle(did, elm.mx + 0.5, elm.my + 0.5, 0.5, hdr)
-      viz.detail_text(did, string.format(
-        "lock: %s", elm.lock_status or "?"))
-      viz.detail_text(did, string.format(
-        "vel: vx=%.2f vy=%.2f wu/tick  (10-tick finite-difference window)",
-        elm.v_ema_x or 0, elm.v_ema_y or 0))
-      viz.detail_text(did, string.format(
-        "lgm pos: wu=(%.0f,%.0f) tile=(%d,%d)",
-        elm.wx or 0, elm.wy or 0, elm.mx or 0, elm.my or 0))
-      viz.detail_text(did, string.format(
-        "predicted: wu=(%.0f,%.0f) tile=(%d,%d)",
-        elm.predicted_wx or 0, elm.predicted_wy or 0,
-        elm.predicted_mx or 0, elm.predicted_my or 0))
-      -- Full sample history (up to V_HISTORY_TICKS=32 ticks) so the
-      -- user can sanity-check the velocity calc by hand.
-      local h = state._enemy_lgm_history and state._enemy_lgm_history[elm.idnum]
-      if h and h.samples then
-        viz.detail_text(did, "")
-        viz.detail_text(did, string.format(
-          "samples (%d retained, ages in ticks; latest first):", #h.samples))
-        local now = state.tick or 0
-        for i = #h.samples, 1, -1 do
-          local s = h.samples[i]
-          local prev = h.samples[i - 1]
-          local delta_str = ""
-          if prev then
-            local dt  = s.tick - prev.tick
-            local dwx = s.wx - prev.wx
-            local dwy = s.wy - prev.wy
-            delta_str = string.format("  Δ=(%+d,%+d) over %d", dwx, dwy, dt)
-          end
-          viz.detail_text(did, string.format(
-            "  age=%-3d wu=(%5d,%5d) tile=(%3d,%3d)%s",
-            now - s.tick, s.wx, s.wy, bit.rshift(s.wx, 8), bit.rshift(s.wy, 8), delta_str))
-        end
-      end
-      viz.detail_text(did, "")
-      if tier == "linear" then
-        local D  = elm.predicted_dist_wu or 0
-        local T  = elm.flight_ticks or 0
-        local vx = elm.v_ema_x or 0
-        local vy = elm.v_ema_y or 0
-        local LS = kill_lgm.lead_scale()
-        local sx = vx * T * LS
-        local sy = vy * T * LS
-        local lwx = elm.wx or 0
-        local lwy = elm.wy or 0
-        -- D_now: distance from tank to LGM right now (input to sightLen)
-        local twx, twy = info.tankx, info.tanky
-        local d_now = math.sqrt((twx - lwx)^2 + (twy - lwy)^2)
-        local sl_now = math.floor(d_now / 128 + 0.5)
-        if sl_now < 2  then sl_now = 2  end
-        if sl_now > 14 then sl_now = 14 end
-        viz.detail_text(did, "linear lead — how each value was derived:")
-        viz.detail_text(did, "")
-        viz.detail_text(did, "1) velocity (10-tick finite difference over samples):")
-        viz.detail_text(did, "     v = (cur_pos - oldest_in_window_pos) / Δticks")
-        viz.detail_text(did, string.format(
-          "     vx = %.4f wu/tick      vy = %.4f wu/tick", vx, vy))
-        viz.detail_text(did, string.format(
-          "     |v|= %.4f wu/tick      bearing = atan2(vx,-vy) ≈ %.0f°",
-          math.sqrt(vx*vx + vy*vy),
-          math.deg(math.atan(vx, -vy))))
-        viz.detail_text(did, "")
-        viz.detail_text(did, "2) shell flight time from current tank→LGM distance:")
-        viz.detail_text(did, string.format(
-          "     D_now = |tank - lgm| = sqrt((%.0f-%.0f)² + (%.0f-%.0f)²) = %.0fwu",
-          twx, lwx, twy, lwy, d_now))
-        viz.detail_text(did, string.format(
-          "     sightLen = round(D_now / 128) clamped[2..14] = %d", sl_now))
-        viz.detail_text(did, string.format(
-          "     T = flight_ticks(sl) = 4*sl - 5 (shells.c:133, post-PR-77) = %d sim-ticks", T))
-        viz.detail_text(did, "")
-        viz.detail_text(did, "3) lead offset (KILL_LGM_LEAD_SCALE; 1.00 = textbook lead):")
-        viz.detail_text(did, string.format(
-          "     Δ = v * T * KILL_LGM_LEAD_SCALE(%.2f)", LS))
-        viz.detail_text(did, string.format(
-          "       = (%.4f, %.4f) * %d * %.2f", vx, vy, T, LS))
-        viz.detail_text(did, string.format(
-          "       = (%.1f, %.1f) wu", sx, sy))
-        viz.detail_text(did, "")
-        viz.detail_text(did, "4) projected position (pass 1):")
-        viz.detail_text(did, string.format(
-          "     pos1 = lgm + Δ = (%.0f,%.0f) + (%.1f,%.1f) = (%.0f,%.0f)",
-          lwx, lwy, sx, sy, lwx + sx, lwy + sy))
-        viz.detail_text(did, "")
-        viz.detail_text(did, "5) two-pass refit:")
-        viz.detail_text(did, "     T2 = flight_ticks(sightlen_for(|tank - pos1|))")
-        viz.detail_text(did, string.format(
-          "     if T2 > T1: aim = pos1 + v * (T2-T1) * %.2f", LS))
-        viz.detail_text(did, "     else:       aim = pos1")
-        viz.detail_text(did, string.format(
-          "     final aim shown on PRED ring: predicted=(%.0f,%.0f)",
-          elm.predicted_wx or 0, elm.predicted_wy or 0))
-      elseif tier == "dest_lock" then
-        local D  = elm.predicted_dist_wu or 0
-        local T  = elm.flight_ticks or 0
-        local DS = kill_lgm.lead_scale()
-        local sT = math.floor(T * DS + 0.5)
-        viz.detail_text(did, "destination-locked engine sim:")
-        viz.detail_text(did, string.format(
-          "  dest: wu=(%.0f,%.0f) (3-match ray to map edge)",
-          elm.dest_wx or 0, elm.dest_wy or 0))
-        viz.detail_text(did, string.format(
-          "  T = flight_ticks(sightlen_for(D=%.0fwu)) = %d sim-ticks", D, T))
-        viz.detail_text(did, string.format(
-          "  sim_T = round(T * KILL_LGM_LEAD_SCALE(%.2f)) = %d", DS, sT))
-        viz.detail_text(did, "  sim_forward_to_dest steps from lgm toward dest,")
-        viz.detail_text(did, "  each step: angle-to-dest * MAN_SPEED[tile], wall-slide on block")
-      end
-    end
+    Brain._viz_lgm_detail(info)
   end
 
   -- Kill-LGM status: per-LGM label under the marker showing the
@@ -9530,7 +11032,19 @@ function Brain.think(info)
           cr, cg, cb, label = 220, 80, 220, "APPROACH"
         end
         viz.line("kill_lgm_engage", twx, twy, sx, sy, cr, cg, cb, 200)
-        viz.circle("kill_lgm_engage", sx, sy, 0.45, cr, cg, cb, 230)
+        -- Rings sized from the live tuning, not a magic 0.45: outer = the fire
+        -- check we shoot at (kill_lgm.tuning().fire_wu), next = what the engine
+        -- actually kills inside (engine_kill_wu, lgm.c MAP_SQUARE_MIDDLE),
+        -- innermost = the aim target while the LGM-kill package is on.
+        local _kt = kill_lgm.tuning()
+        viz.circle("kill_lgm_engage", sx, sy, _kt.fire_wu / 256.0,
+                   cr, cg, cb, 230)
+        viz.circle("kill_lgm_engage", sx, sy, _kt.engine_kill_wu / 256.0,
+                   cr, cg, cb, 150)
+        if _kt.aim_wu then
+          viz.circle("kill_lgm_engage", sx, sy, _kt.aim_wu / 256.0,
+                     cr, cg, cb, 110)
+        end
         viz.circle("kill_lgm_engage", sx, sy, 0.08, cr, cg, cb, 255)
         viz.text("kill_lgm_engage", sx, sy + 0.6, label,
                  "center", cr, cg, cb, 255, 0.4)
@@ -9576,160 +11090,21 @@ function Brain.think(info)
     end
   end
 
+  -- LGM_DEST_AIM "which pill did this bot predict" overlay (Hard only: the
+  -- knobs are off at Medium/Easy, so elm.dest_pill is nil and nothing draws).
+  -- Orange + black nested boxes on elm.dest_pill -- the SAME table
+  -- predict_aim aims at and the fire gates hold on -- a bold line from the
+  -- enemy LGM to its centre, an X on the gate's actual aim point
+  -- (elm.predicted_wx/wy), a dashed line + ring from THIS tank so the
+  -- predicting bot is plain, and labels: pill id, bot name, dead / hp N,
+  -- hold/fire state and the kill-LGM gate status.  Own block (not inside
+  -- the kill_lgm_status one) so it draws whatever that toggle says.
+  if BRAIN_DEBUG_MODE and viz.is_on("kill_lgm_dest_target") then
+    Brain._viz_kill_lgm_dest_target(info)
+  end
+
   if state._kill_lgm_eval and #state._kill_lgm_eval > 0 and viz.is_on("kill_lgm_status") then
-    local _STATUS_COLOR = {
-      shooting      = { 255,  80,  80, 240 },   -- red: firing this tick
-      ready_busy    = { 255, 200,  80, 220 },   -- amber: would fire but shoot key already used
-      off_aim       = { 200, 200, 200, 220 },   -- light gray
-      los_blocked   = { 160, 100, 220, 220 },   -- purple: wall in the way
-      out_of_range  = { 130, 130, 130, 200 },
-      no_shells     = { 100, 100, 100, 200 },
-      in_boat       = { 100, 100, 100, 200 },
-    }
-    local _shooting_target
-    for _, ev in ipairs(state._kill_lgm_eval) do
-      local cx, cy = ev.mx + 0.5, ev.my + 0.5
-      local col = _STATUS_COLOR[ev.status] or _STATUS_COLOR.out_of_range
-      local label
-      if ev.aim_corr ~= nil then
-        -- off=N/M : N is the shell-explosion → predicted-LGM Euclidean
-        -- distance in wu, M is the kill-circle radius (fires when N≤M).
-        -- "—" when we never got far enough to compute (e.g. off_aim
-        -- quick-reject).
-        local off_str = ev.land_off_wu
-                        and string.format(" off=%.0f/%d", ev.land_off_wu, 64)
-                        or ""
-        label = string.format("%s d=%.1f aim=%+d%s%s",
-                              ev.status, ev.dist or -1,
-                              math.floor(ev.aim_corr + 0.5),
-                              off_str,
-                              ev.los_blocked and " LOS✗" or "")
-      else
-        label = string.format("%s d=%.1f", ev.status, ev.dist or -1)
-      end
-      viz.text("kill_lgm_status", cx, cy + 0.5, label, "center",
-               col[1], col[2], col[3], col[4])
-      if ev.status == "shooting" then _shooting_target = ev end
-    end
-
-    -- Lead-prediction overlay: ring + line at the predicted impact tile
-    -- per LGM.  Tier color: yellow=linear (no dest), cyan=dest-lock
-    -- (3-match map-edge sim).
-    if BRAIN_DEBUG_MODE and viz.is_on("kill_lgm_predict") then
-      local TIER_COL = {
-        linear    = { 255, 220,  60 },
-        dest_lock = {  80, 220, 255 },
-      }
-      for _, elm in ipairs(state.perc.enemy_lgms or {}) do
-        if elm.predicted_wx and elm.predicted_wy then
-          local lx = (elm.wx or 0) / 256
-          local ly = (elm.wy or 0) / 256
-          local px = elm.predicted_wx / 256
-          local py = elm.predicted_wy / 256
-          local col = TIER_COL[elm.predict_tier or "linear"] or TIER_COL.linear
-          local cr, cg, cb = col[1], col[2], col[3]
-          viz.line("kill_lgm_predict", lx, ly, px, py, cr, cg, cb, 200)
-          viz.circle("kill_lgm_predict", px, py, 0.45, cr, cg, cb, 220)
-          viz.circle("kill_lgm_predict", px, py, 0.10, cr, cg, cb, 255)
-          viz.text("kill_lgm_predict", px, py - 0.55,
-                   string.format("PRED ft=%d %s", elm.flight_ticks or 0,
-                                 elm.predict_tier or "linear"),
-                   "center", cr, cg, cb, 230)
-        end
-      end
-    end
-
-    -- Forward-sim path overlay: dotted trail of the LGM's predicted
-    -- positions over the next flight_ticks, using the engine sim
-    -- (kill_lgm.sim_forward_to_dest).  Only drawn when predict_aim
-    -- picked the dest_lock tier — linear tier is a straight line, no
-    -- point dotting.
-    if BRAIN_DEBUG_MODE and viz.is_on("kill_lgm_sim_path") then
-      for _, elm in ipairs(state.perc.enemy_lgms or {}) do
-        local dest_wx, dest_wy
-        if elm.predict_tier == "dest_lock" and elm.dest_wx and elm.dest_wy then
-          dest_wx, dest_wy = elm.dest_wx, elm.dest_wy
-        end
-        if dest_wx then
-          local col_r, col_g, col_b = 80, 220, 255
-          -- Draw a faint line to the destination point itself.
-          viz.line("kill_lgm_sim_path",
-                   elm.wx / 256, elm.wy / 256,
-                   dest_wx / 256, dest_wy / 256,
-                   col_r, col_g, col_b, 70)
-          -- Then dot the simulated trajectory at 1-tick intervals
-          -- (kill_lgm.sim_forward_to_dest one step at a time).
-          local steps = math.min(elm.flight_ticks or 8, 24)
-          local cwx, cwy = elm.wx, elm.wy
-          for _ = 1, steps do
-            cwx, cwy = kill_lgm.sim_forward_to_dest(cwx, cwy, dest_wx, dest_wy, 1)
-            viz.circle("kill_lgm_sim_path", cwx / 256, cwy / 256,
-                       0.06, col_r, col_g, col_b, 200)
-          end
-        end
-      end
-    end
-
-    -- Detail panel was relocated out of this status block (it had been
-    -- accidentally gated on the kill_lgm_status viz toggle); now lives
-    -- standalone in its own BRAIN_DEBUG_MODE-gated block below.
-    if viz.hud_text then
-      local hud_msg, r, g, b
-      -- Mode tag: ENGAGE = halted+aiming this tick, ENGAGE* = sticky
-      -- but LGM out of range, APPROACH = driving to engage spot,
-      -- empty = goal isn't kill_lgm.
-      local mode_tag = ""
-      if state.goal and state.goal.kind == "kill_lgm" then
-        local in_engage = state._kill_lgm_halt == true
-        local sticky    = state._kill_lgm_engaged_id ~= nil
-                          and state._kill_lgm_engaged_id == state.goal.target_id
-        if in_engage then mode_tag = "[ENGAGE] "
-        elseif sticky then mode_tag = "[ENGAGE*] "
-        else mode_tag = "[APPROACH] " end
-      end
-      if _shooting_target then
-        hud_msg = string.format("KILL_LGM: %sSHOOTING lgm@(%d,%d) d=%.1f",
-                                mode_tag,
-                                _shooting_target.mx, _shooting_target.my,
-                                _shooting_target.dist or -1)
-        r, g, b = 255, 100, 100
-      else
-        -- pick worst-state to surface
-        local best = state._kill_lgm_eval[1]
-        for _, ev in ipairs(state._kill_lgm_eval) do
-          if best.status ~= "ready_busy" and ev.status == "ready_busy" then best = ev end
-        end
-        hud_msg = string.format("KILL_LGM: %s%s lgm@(%d,%d) d=%.1f",
-                                mode_tag,
-                                best.status, best.mx, best.my, best.dist or -1)
-        r, g, b = 220, 220, 100
-      end
-      viz.hud_text("kill_lgm_status", 8, 96, hud_msg, "topleft", r, g, b, 230)
-      -- 27-candidate search readout: shows which action combination
-      -- this tick's greedy descent picked + the resulting crosshair-
-      -- to-LGM error.  Replaces the old crosshair_drive line.
-      local s = state._kill_lgm_search
-      if s then
-        -- Decode the chosen key set into short labels.
-        local parts = {}
-        if (bit.band(s.keys, KEY_TURNLEFT))  ~= 0 then parts[#parts + 1] = "L"     end
-        if (bit.band(s.keys, KEY_TURNRIGHT)) ~= 0 then parts[#parts + 1] = "R"     end
-        if (bit.band(s.keys, KEY_FASTER))    ~= 0 then parts[#parts + 1] = "FWD"   end
-        if (bit.band(s.keys, KEY_SLOWER))    ~= 0 then parts[#parts + 1] = "BACK"  end
-        if (bit.band(s.keys, KEY_MORERANGE)) ~= 0 then parts[#parts + 1] = "GUN+"  end
-        if (bit.band(s.keys, KEY_LESSRANGE)) ~= 0 then parts[#parts + 1] = "GUN-"  end
-        local action = #parts > 0 and table.concat(parts, "+") or "(no action — aligned)"
-        viz.hud_text("kill_lgm_status", 8, 112,
-          string.format("  search: err=%.0fwu (%.1ft)  pick=[%s]",
-                        s.score, s.score / 256.0, action),
-          "topleft", 220, 220, 100, 230)
-        viz.hud_text("kill_lgm_status", 8, 124,
-          string.format("  state: dir=%d  speed=%d  gunrange=%d (→ %.1ft)",
-                        s.cur_dir, s.cur_speed, s.cur_gun,
-                        s.cur_gun / 2.0),
-          "topleft", 180, 180, 180, 220)
-      end
-    end
+    Brain._viz_kill_lgm_status()
   end
 
 
@@ -9749,6 +11124,9 @@ function Brain.think(info)
     ally_state.draw(viz, state.tick, info.player_number, 1750)
     ally_state.draw_chat_log(viz, state.tick, info.player_number)
     reposition_vote.draw(state, world, info, state.tick)
+    -- Focused spike overlays (require, not a local: think() is at the upvalue cap).
+    require("focus_viz").draw(state, world, info, state.tick)
+    if C.HUMAN_PILL_YIELD then require("human_intent").draw(state, world, state.tick) end
     squad.draw_roster(state, info, state.tick)
     squad.draw_labels(state, info, state.tick)
     squad.draw_blitz(state, info, state.tick)
@@ -10253,7 +11631,7 @@ function Brain.think(info)
   -- C-side already renders tick + think_ms; keep this line tight
   -- with the brain-only bits: replan countdown, phase, current goal.
   if BRAIN_DEBUG_MODE then do
-    local _think_ms = (os.clock() - _think_t0) * 1000.0  -- unused but cheap; kept in case someone wants it
+    local _think_ms = (clock_us() - _think_t0) / 1000.0  -- unused but cheap; kept in case someone wants it
     local replan_left = C.GOAL_REPLAN_INTERVAL
         - ((now + state.replan_offset) % C.GOAL_REPLAN_INTERVAL)
     if replan_left == C.GOAL_REPLAN_INTERVAL then replan_left = 0 end
@@ -10513,6 +11891,14 @@ function Brain.think(info)
         bsi.mx = tostring(state.goal.mx)
         bsi.my = tostring(state.goal.my)
       end
+      -- C.PLACE_ALARM_SUPPORT: als = the alarmed pill this placement answers
+      -- (its world.pills key). Allies' defend_well_defended counts us as a
+      -- responder for that pill, so a second bot does not answer the same
+      -- attacker. 1-3 digits, about 7 bytes against the 128-byte cap.
+      if (C.PLACE_ALARM_SUPPORT and not C.DEFEND_ALARM_V2) and state.goal.kind == "place_pill_strategic"
+         and state.goal._als_id ~= nil then
+        bsi.als = tostring(state.goal._als_id)
+      end
     end
 
     -- Fresh-kill pickup claim (kg=pill id, kc=our capture_pill score for it).
@@ -10529,7 +11915,10 @@ function Brain.think(info)
     if state.kill_pickup and state.kill_pickup._grabbing then
       local kp = state.kill_pickup
       local p  = world.pills[kp.id]
-      bsi.kg = tostring(kp.id)
+      -- KILL_PICKUP_CLAIM_CHAIN: kg also lists the other dead pills of our
+      -- double take ("3,5"), about 2-3 bytes each against the 128-byte cap;
+      -- kc stays the score for the first pill.
+      bsi.kg = goals.kill_pickup_kg(world, kp)
       local kc = goals.kill_pickup_score(state, world, info, p)
       if not kc or kc >= 1e29 then kc = 1e9 end
       bsi.kc = string.format("%.0f", kc)
@@ -10747,7 +12136,10 @@ function Brain.think(info)
       if _g and _g.kind == "attack_pill" and not state.squad_cmdr
          and state.squad_role == squad.ROLE_COMMANDER
          and _g.target_id and _g.target_id >= 0
-         and squad.BLITZ_CALL_OPEN_SUB[_g.substate or ""] then
+         and squad.BLITZ_CALL_OPEN_SUB[_g.substate or ""]
+         -- C.BLITZ_NO_DOUBLE_TAKE: a double take holds no call; an open
+         -- one closes (bcc) on the tick the take latches it.
+         and not (C.BLITZ_NO_DOUBLE_TAKE and _g._blitz_dbl) then
         if _g._blitz or state._my_blitz_call == _g.target_id then
           cur_call = _g.target_id
         end
@@ -10830,7 +12222,7 @@ function Brain.think(info)
       local _pblk = (state._blocker_tiles and #state._blocker_tiles > 0)
         and table.concat(state._blocker_tiles, ",") or nil
       if _pblk ~= state._last_pblk_sent
-         or (_pblk and (now - (state._last_pblk_tick or -100000)) >= 300) then
+         or (_pblk and (now - (state._last_pblk_tick or -100000)) >= ally_state.HS_HEARTBEAT_TICKS) then
         local msg = _pblk and ("/info pblk " .. _pblk)
                     or (state._last_pblk_sent and "/info pblk")   -- now empty → clear
         if msg and try_send(msg, 0) then
@@ -10845,19 +12237,50 @@ function Brain.think(info)
     -- is in build_walls (current_shield_wall_tiles gates it). Blitz soldiers read
     -- it to route their engage spot + aim point AROUND our fresh shield walls.
     -- Change-detect + slow heartbeat, same shape as pblk; empty payload clears.
+    -- Bug fix 2026-12-08: a member that joined our blitz take since the last
+    -- tick gets our current bwl and bbk at once, not at the next 300-tick
+    -- heartbeat (blitz_blocker.new_member). A join with walls up keeps a
+    -- pending bwl resend until it goes out. Read with C.BLITZ_BLOCKER_PILL
+    -- on only (knob off = blitz_blocker never runs; MAST / KEEL unchanged).
+    local _bjoin = C.BLITZ_BLOCKER_PILL
+                   and require("blitz_blocker").new_member(state, info, now) or nil
     do
       local _bwl = (state._shield_wall_tiles and #state._shield_wall_tiles > 0)
         and table.concat(state._shield_wall_tiles, ",") or nil
-      if _bwl ~= state._last_bwl_sent
-         or (_bwl and (now - (state._last_bwl_tick or -100000)) >= 300) then
+      if _bjoin and _bwl then state._bwl_join_send = _bjoin end
+      if not _bwl then state._bwl_join_send = nil end
+      if _bwl ~= state._last_bwl_sent or (_bwl and state._bwl_join_send)
+         or (_bwl and (now - (state._last_bwl_tick or -100000)) >= ally_state.HS_HEARTBEAT_TICKS) then
         local msg = _bwl and ("/info bwl " .. _bwl)
                     or (state._last_bwl_sent and "/info bwl")   -- now empty → clear
         if msg and try_send(msg, 0) then
+          local _jn = state._bwl_join_send
+          state._bwl_join_send = nil
           state._last_bwl_sent = _bwl
           state._last_bwl_tick = now
-          print2(string.format("BLITZ_TX bwl t=%d %s", now, msg))
+          print2(string.format("BLITZ_TX bwl t=%d %s%s", now, msg,
+            _jn and string.format(" (joined p%d)", _jn) or ""))
         end
       end
+    end
+
+    -- C.BLITZ_BLOCKER_PILL (Andrew, 2026-12-07): our blocker pill square
+    -- (bbk "<pill> <mx> <my> <st>", st p/b/d), same shape as bwl: on change
+    -- + slow heartbeat; empty payload clears it on receivers.
+    -- Review round 2 (2026-12-08): a change (a new state or the clear) goes
+    -- out 3 more times, 5 ticks apart, so a lost message does not leave an
+    -- ally on the old state until the 300-tick heartbeat. Bug fix
+    -- 2026-12-08: also at once when a member joined (blitz_blocker.tx).
+    if C.BLITZ_BLOCKER_PILL then
+      require("blitz_blocker").tx(state, now, _bjoin, try_send)
+    end
+
+    -- PT2_CHAIN_CLAIM: a v2 chain claims all of its pills (pt2_claim.lua).
+    -- drop_lost first: a dropped plan sends the clear on this same tick.
+    if C.PT2_CHAIN_CLAIM then
+      local _pc = require("pt2_claim")
+      _pc.drop_lost(state, world, now, info.player_number or -1)
+      _pc.tx(state, world, now, try_send)
     end
 
     -- `cost` is NOT on the /info state slate (it drifts almost every tick
@@ -10930,10 +12353,23 @@ function Brain.think(info)
       -- 9th char "P" = a pill build/repair trip (pending pill for allies'
       -- blitz spot tests). Only with C.BLITZ_SPOT_PENDING_PILLS, so KEEL
       -- sends the old 8-char advert byte for byte.
-      if ld.pbox and C.BLITZ_SPOT_PENDING_PILLS then bse.lgmd = bse.lgmd .. "P" end
+      -- C.PLACE_ALLY_PENDING_AS_PILL also sends the "P" (allies count the
+      -- tile as a pill in their placement scan, place_pending.lua), and a
+      -- 10th char "D" while our builder is dead: the pill will not come.
+      -- Readers of the 9th char are unchanged.
+      if ld.pbox and (C.BLITZ_SPOT_PENDING_PILLS or C.PLACE_ALLY_PENDING_AS_PILL) then
+        bse.lgmd = bse.lgmd .. "P"
+        if C.PLACE_ALLY_PENDING_AS_PILL and info.man_status == C.LGM_DEAD then
+          bse.lgmd = bse.lgmd .. "D"
+        end
+      end
     else
+      -- C.QUICK_REPAIR_LAG_AWARE: the record stays D - 1 more thinks (D =
+      -- the key delay), as the man leaves the tank D thinks after the order.
+      -- C.LGM_DISPATCH_KEEP_SEEN: the record stays until the brain has seen
+      -- him out on this errand and back in (danger.dispatch_done).
       if state._lgm_dispatch and info.man_status == C.LGM_INTANK
-         and (now - (state._lgm_dispatch.tick or 0)) > 2 then
+         and require("danger").dispatch_done(state, info, now) then
         state._lgm_dispatch = nil  -- LGM home again; advert the clear
       end
       bse.lgmd = "-"
@@ -10945,6 +12381,9 @@ function Brain.think(info)
     -- allies must not duplicate. Five bots must not all rebuild one corpse.
     -- Format and arbitration: builder_pool.claim_advert / ally_claim_on.
     bse.bpj = bpool.claim_advert(state, now)
+    -- Spike care advert: spkd = "XXYYCCCC" per own spike under care (up to
+    -- two), or "-". nil (key not sent) with SPIKE_REPAIR_PRIORITY off.
+    bse.spkd = goals.spike.advert(state, now)
     -- ── "KILL ME" tokens ─────────────────────────────────────────────────
     -- km  = "XXYYAA"  our request: the tile we are parked on and our armour,
     --                 present ONLY while the kill_me_wait goal is held. The
@@ -10993,6 +12432,14 @@ function Brain.think(info)
         end
       end
     end
+    -- C.ALLY_CLAIM_TIE_ETA: our path to the claim's firing spot, for an
+    -- ally's cost-band tie (goals.claim_eta). Drifts like cost, so it rides
+    -- cost's cadence and stays out of the change trigger.
+    if C.ALLY_CLAIM_TIE_ETA and state.goal and state.goal.kind == "attack_pill"
+       and state.goal.target_id and state.cost_cache then
+      local _eta = goals.claim_eta(state.cost_cache["6:" .. tostring(state.goal.target_id)])
+      if _eta then bse.eta = tostring(_eta) end
+    end
     local last_ext = state.last_broadcasted_state_extra
     if last_ext == nil then
       last_ext = {}; state.last_broadcasted_state_extra = last_ext
@@ -11001,9 +12448,9 @@ function Brain.think(info)
     -- cost-only change must not force a send.  Its own 1 Hz cadence
     -- (cost_due) drives those refreshes instead.
     local extras_differ = false
-    for k, v in pairs(bse)      do if k ~= "cost" and last_ext[k] ~= v then extras_differ = true break end end
+    for k, v in pairs(bse)      do if k ~= "cost" and k ~= "eta" and last_ext[k] ~= v then extras_differ = true break end end
     if not extras_differ then
-      for k, v in pairs(last_ext) do if k ~= "cost" and bse[k] ~= v then extras_differ = true break end end
+      for k, v in pairs(last_ext) do if k ~= "cost" and k ~= "eta" and bse[k] ~= v then extras_differ = true break end end
     end
     -- Send extras when nothing else is going out this tick and either the
     -- non-cost payload changed, the 1 Hz cost refresh is due, or the
@@ -11259,19 +12706,64 @@ function Brain.think(info)
     end
   end
 
+  -- The last changes to the keys, before the log flush so their lines are
+  -- kept. ORD.decoy_keys takes the throttle off a DECOY hold standing on its
+  -- square, after everything that could have put it back (the kill_lgm
+  -- crosshair search picks KEY_FASTER as one of its moves). It never sets
+  -- KEY_SHOOT.
+  keys, taps = ORD.decoy_keys(state, info, keys, taps)
+  -- danger.fire_block: the one check every fire press goes through. If the
+  -- shell we would fire now will for sure kill our own builder or a seen
+  -- ally's builder (C.FIRE_BLOCK_FRIENDLY_BUILDER), the fire bit comes off
+  -- the held keys and the taps. Nothing after this line touches the keys.
+  keys, taps = danger.fire_block(state, world, info, keys, taps, now)
+  -- lgm_aim (C.LGM_AIM_*): on the think a kill-LGM shell is fired, put back
+  -- the sight / turn keys the fire check scored, so the shell leaves with the
+  -- pose it was approved for. Then record what this think sends (the keys in
+  -- flight and the delay measure). TEST_KEY_DELAY_THINKS (test only) holds
+  -- the keys back there. Both are a no-op with every LGM_AIM_* knob off.
+  do
+    local LA = require("lgm_aim")
+    keys, taps = LA.freeze_fire_keys(state, keys, taps, now)
+    -- C.TEST_SHOT_SOURCE_SAY (test only): which code pressed fire, told to
+    -- the arena in chat. Before note_sent: these are the think's own keys.
+    send_msg, msg_dest = LA.note_shot_source(state, info, keys, taps, now, send_msg, msg_dest)
+    -- C.TEST_GOAL_SAY (test only): goal changes, told to the arena in chat.
+    if C.TEST_GOAL_SAY ~= 0 then
+      send_msg, msg_dest = require("force_goal").say_goal(state, now, send_msg, msg_dest)
+    end
+    keys, taps = LA.note_sent(state, info, keys, taps, now)
+  end
+
   -- Audit hook: log EVERY real outbound message (at most one per tick). Grep
   -- "MSG_TX" across a session to audit actual /info bus traffic — cadence and
   -- content of state-slate, bes/bd, bco/bcc/bcq, replies, etc. (dest 0 = the
   -- ally/bot-only internal channel; a nonzero bitmask = specific recipients).
   if BRAIN_DEBUG_MODE and send_msg and send_msg ~= "" then print2(string.format("MSG_TX t=%d dest=%d msg=%s", now, msg_dest or 0, tostring(send_msg))) end
 
+  -- PT2_DBL_PUMP_AT_END: the shadow job's parts run here, last (skipped
+  -- while the pathfinder runs, as in goals.step_eval_queue)
+  if C.PT2_DBL_PUMP_AT_END and state._pt2_dbl and not (state.pf and state.pf.status == "running") then
+    local PD = require("pt2_dbl")
+    if PD.pump_at_end() and C.PT2_DOUBLE_TAKE_DISCOUNT then PD.pump_end(state, world, info, now) end
+  end
+  -- PT2_DBL_PART_LEAVE_REST: the rest-of-think sample for the shadow parts.
+  if C.PT2_DBL_PART_LEAVE_REST and state._pt2_dbl then
+    require("pt2_dbl").note_think_end(state, now)
+  end
+  -- PT2_SLICE_BY_TIME: the rest-of-think samples of the v2 sites
+  if C.PT2_SLICE_BY_TIME and state._v2_time then
+    require("pt2_dbl").time_think_end(state, now)
+  end
+
   -- ── PROFILING LITE: TICK_COST / NEAR_BUDGET ─────────────────────────────
   -- Sits immediately before print2.flush() so it measures as much of the
   -- tick as can still be logged, and so the evidence lands in the buffer of
   -- the tick BEFORE a budget kill (a killed tick loses its whole buffer).
   --
-  -- Clock: print2.elapsed_ms() — the same os.clock origin behind every
-  -- "[x.xxms]" line prefix in this log, so TICK_COST lines up with them.
+  -- Clock: print2.elapsed_ms() — the same wall-clock origin (clock_us) behind
+  -- every "[x.xxms]" line prefix in this log, so TICK_COST lines up with them.
+  -- Debug output only: no decision reads it.
   --
   -- Happy path cost: one clock read + one string.format. NEAR_BUDGET's
   -- extra format only runs when the tick is already near its budget.
@@ -11315,14 +12807,13 @@ function Brain.think(info)
   -- Anything still set at the next think's top means that think was killed.
   state._think_attempt = nil
 
+  -- PT2_REST_TAIL: the tail sample (end pump's exit to here), last
+  if C.PT2_REST_TAIL and state._v2_time then require("pt2_dbl").time_tail_end(state, now) end
+
   -- Output. ORD.out_ping takes ONE queued smart ping off state.orders and
   -- writes ping_kind / ping_x / ping_y into this table; the engine turns it
   -- into a CMD_PING from this bot's own player slot. It is written as a call
   -- around the table so think needs no extra local and no extra upvalue.
-  -- ORD.decoy_keys takes the throttle off a DECOY hold standing on its
-  -- square, after everything that could have put it back (the kill_lgm
-  -- crosshair search picks KEY_FASTER as one of its moves).
-  keys, taps = ORD.decoy_keys(state, info, keys, taps)
   return ORD.out_ping(state, {
     holdkeys    = keys,
     tapkeys     = taps,

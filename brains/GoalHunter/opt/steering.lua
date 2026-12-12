@@ -14,6 +14,7 @@ local viz = require("viz")
 local opt = require("optimize")
 local threat = require("threat")
 local bpool = require("builder_pool")   -- capture_lgm_hunt: ally claim on the pill tile
+local KL = require("kill_lgm")          -- shell model (C.SHELL_MODEL_RULES_ALL)
 local print2 = require("print2")
 -- attack.lua owns the attack_tank heat-pill decision (selection, shots_needed
 -- from the engine's speed-halving ladder, volley termination). Required LAZILY
@@ -77,7 +78,8 @@ local nav_turn_speed = U.nav_turn_speed
 -- max_walls (default 0): how many walls the shot may cross and still count as
 -- "clear". 0 = the legacy strict behavior (any wall blocks). >0 lets the path
 -- cross that many walls (e.g. attack_base grinds 1 wall down) while STILL
--- blocking on pillboxes (any owner), bases, and allied tanks — anywhere on the
+-- blocking on pillboxes (any owner), bases that stop the shell
+-- (U.base_stops_tank_shell), and allied tanks — anywhere on the
 -- line, including beyond a within-budget wall.
 -- src_wx/src_wy: optional shot origin (defaults to the tank). Lets callers test
 --   whether a shot FROM SOME OTHER TILE would reach the target (e.g. scoring a
@@ -89,7 +91,28 @@ local nav_turn_speed = U.nav_turn_speed
 --   Used by the "kill me" delivery, where hitting that ally is the whole
 --   point. Every other allied tank still blocks, so a delivery shot is still
 --   refused when a DIFFERENT team-mate wanders into the lane.
-local function shot_path_clear(info, world, target_wx, target_wy, target_mx, target_my, max_walls, src_wx, src_wy, require_reach, allow_ally_pn)
+-- sight: the gun's sight length for the shell walk (info.gunrange); nil or
+--   0 = the longest sight (GUNSIGHT_MAX), as before. With require_reach, a
+--   shell whose burst falls short of the target is then refused.
+-- hostile_hit_reaches: when true, a shell that hits a hostile tank on the
+--   way counts as reaching the target (the drive-by shot at an enemy tank:
+--   the shell meets the tank's hitbox before it reaches the tank's tile).
+-- ATTACK_BASE_COMMIT_AFTER_FIRST_SHOT (2026-11-16): has a shell gone at the
+-- goal's base? The attack_base shoot block stores the shell count in
+-- goal._ab_shoot_shells on the tick it presses fire. On a later tick, fewer
+-- shells means that shell left the tank: goal._ab_shot_fired is set and
+-- stays set for the rest of this goal (goal_selection then adds
+-- ATTACK_BASE_COMMITMENT_BONUS). A fire press that a later check took back
+-- leaves the count unchanged, so it does not count.
+function M.note_base_shot(state, goal, info)
+  if goal and goal.kind == "attack_base" and goal._ab_shoot_shells
+     and not goal._ab_shot_fired
+     and (info.shells or 0) < goal._ab_shoot_shells then
+    goal._ab_shot_fired = true
+  end
+end
+
+local function shot_path_clear(info, world, target_wx, target_wy, target_mx, target_my, max_walls, src_wx, src_wy, require_reach, allow_ally_pn, sight, hostile_hit_reaches)
   max_walls = max_walls or 0
   local ox = src_wx or info.tankx
   local oy = src_wy or info.tanky
@@ -112,13 +135,13 @@ local function shot_path_clear(info, world, target_wx, target_wy, target_mx, tar
   if #tank_positions > 0 then
     tiles = cpf.simulate_shot_with_tanks(ox, oy,
                                          target_wx, target_wy,
-                                         cpf.SHOT_TANK, 0,
+                                         cpf.SHOT_TANK, sight or 0,
                                          tank_positions,
                                          info.player_number or 255)
   else
     tiles = cpf.simulate_shot(ox, oy,
                               target_wx, target_wy,
-                              cpf.SHOT_TANK, 0)
+                              cpf.SHOT_TANK, sight or 0)
   end
   if not tiles then return true end
   local origin_mx = bit.rshift(ox, 8)
@@ -155,6 +178,8 @@ local function shot_path_clear(info, world, target_wx, target_wy, target_mx, tar
         blocked = true
         block_reason = string.format("allied_tank#%d", st.hit_id or 0)
         block_mx, block_my = st.mx, st.my
+      elseif hostile_hit_reaches then
+        reached = true
       end
       break
     end
@@ -190,8 +215,10 @@ local function shot_path_clear(info, world, target_wx, target_wy, target_mx, tar
         end
         if blocked then break end
       end
-      local bentry = world.base_at and world.base_at[st.my * 256 + st.mx]
-      if bentry and bentry.base then  -- a base of ANY owner stops the shell
+      -- A base stops the shell only under the engine rule
+      -- (U.base_stops_tank_shell): from land, our own, allied and neutral
+      -- bases do not.
+      if U.base_tile_stops_tank_shell(world, st.mx, st.my, origin_mx, origin_my) then
         blocked = true
         block_reason = "base"
         block_mx, block_my = st.mx, st.my
@@ -272,7 +299,10 @@ local function pick_base_engage_point(goal, state, world, info, rush_mx, rush_my
     local dx, dy = px - bmx, py - bmy
     local d = math.sqrt(dx * dx + dy * dy)
     -- in firing gate, off the base tile, crossfire within budget, and a real shot
-    if d >= 1.0 and d <= gate and threat.coverage_at(px, py) <= maxcf then
+    -- ATTACK_BASE_LANE_FRIENDLY_PILL: skip a tile where the real lane
+    -- crossed our own pill (M.ab_lane_friendly_pill marks it).
+    if d >= 1.0 and d <= gate and threat.coverage_at(px, py) <= maxcf
+       and not (goal._ab_lane_bad and goal._ab_lane_bad[py * 256 + px]) then
       if shot_path_clear(info, world, bwx, bwy, bmx, bmy, maxwalls,
                          U.m2w(px), U.m2w(py), true) and d < best_d then
         best_d, best_mx, best_my = d, px, py
@@ -281,6 +311,63 @@ local function pick_base_engage_point(goal, state, world, info, rush_mx, rush_my
   end
   goal._engage_mx, goal._engage_my = best_mx, best_my
   return best_mx, best_my
+end
+
+-- ATTACK_BASE_LANE_FRIENDLY_PILL (2026-12-06). Our own live pill in the REAL
+-- shell lane to the base: the lane the shell takes at the gun's current angle
+-- (cpf.simulate_shot_angle, the lane the attack_base fire check reads). The
+-- shell sim is geometry only: it does not stop at a pill, so the fire check
+-- must look. The engine stops a shell at any LIVE pill (pillsHitSlot: armour
+-- > 0, not in a tank), friendly too; a dead pill does not stop it, so a dead
+-- pill is not counted here.
+-- Counts a pill before the base tile when the lane reaches the base tile, or
+-- one no farther than the base when it does not (the point-blank fallback can
+-- fire on such a lane). Returns nil (knob off, clear lane), or
+--   { id, mx, my, settled }
+-- settled: the body is inside the attack_base turn deadband (|corr| <= 2
+-- brad, the tap rule in M.steer), so the tank will not turn off this lane.
+-- When settled, the tank's tile goes in goal._ab_lane_bad: the engage-point
+-- picker and the point-blank tile pick skip it for this goal, and the cached
+-- engage point is recomputed.
+function M.ab_lane_friendly_pill(info, world, goal, wdist_base)
+  if not C.ATTACK_BASE_LANE_FRIENDLY_PILL then return nil end
+  local p = cpf.simulate_shot_angle(info.tankx, info.tanky, U.gun_angle(info),
+                                    cpf.SHOT_TANK, info.gunrange or 14)
+  if not p or not world.pill_at or not world.pills then return nil end
+  local hit, reach_i = nil, nil
+  for i, t in ipairs(p) do
+    if t.mx == goal.mx and t.my == goal.my then reach_i = i; break end
+    if not hit then
+      local plist = world.pill_at[t.my * 256 + t.mx]
+      if plist then
+        for _, e in ipairs(plist) do
+          local pl = e.id and world.pills[e.id]
+          if pl and not pl.in_tank and (pl.health or 0) > 0
+             and pl.mx == t.mx and pl.my == t.my
+             and (pl.owner == "friendly" or pl.owner == "allied") then
+            hit = { id = e.id, mx = t.mx, my = t.my }
+            break
+          end
+        end
+      end
+    end
+  end
+  if not hit then return nil end
+  if not reach_i
+     and U.wdist(info.tankx, info.tanky, U.m2w(hit.mx), U.m2w(hit.my)) > wdist_base then
+    return nil   -- beyond the base on a lane that misses it
+  end
+  local corr = U.adiff(U.gun_angle(info), U.aim_at(info.tankx, info.tanky, goal.wx, goal.wy))
+  hit.settled = math.abs(corr) <= 2
+  if hit.settled then
+    local k = bit.rshift(info.tanky, 8) * 256 + bit.rshift(info.tankx, 8)
+    goal._ab_lane_bad = goal._ab_lane_bad or {}
+    if not goal._ab_lane_bad[k] then
+      goal._ab_lane_bad[k] = true
+      goal._engage_tick = nil   -- recompute the engage point without this tile
+    end
+  end
+  return hit
 end
 
 -- Per-tick accumulators feeding the nav-dispatch/path breakdown in the
@@ -366,8 +453,21 @@ local function order_hold_parked(state, goal, info)
 end
 M.order_hold_parked = order_hold_parked
 
+-- REPAIR_STANDOFF (2026-11-03): the standoff square for a repair_pill goal,
+-- or nil. Called through M so steer_core takes no new upvalue.
+function M.repair_standoff_nav(state, goal)
+  return bpool.RS.nav_target(state, goal)
+end
+
 local function intentionally_stationary(goal, info, state)
   if order_hold_parked(state, goal, info) then return true end
+  -- REPAIR_STANDOFF: parked on the standoff square on purpose (sending the
+  -- builder, or waiting while the builder is out).
+  if goal.kind == "repair_pill" and state and info and info.tankx
+     and bpool.RS.at_standoff(state, goal, bit.rshift(info.tankx, 8),
+                              bit.rshift(info.tanky, 8)) then
+    return true
+  end
   local s = goal.substate or ""
   if goal.kind == "attack_pill" and _ap_stationary[s] then return true end
   if goal.kind == "pill_place"  and _pp_stationary[s] then return true end
@@ -390,7 +490,7 @@ local function intentionally_stationary(goal, info, state)
   -- init.lua's stuck detector already exempts.  stuck_recovery clears the
   -- window while this is true, so a new one starts when the shooting ends.
   if C.STUCK_EXEMPT_REPOSITION_SHOOT and goal.kind == "capture_pill"
-     and goal.reposition and s == "reposition_shoot" then
+     and (goal.reposition or goal._for_take) and s == "reposition_shoot" then
     return true
   end
   -- Refueling: once parked ON (or right beside) the refuel base we sit still
@@ -541,7 +641,7 @@ local function stuck_recovery(state, info, goal)
   -- STUCK_MOVE_WU in one think (full speed is about 16).  So after
   -- STUCK_LOOKAHEAD_COLLAPSE_TICKS on one path step the collapse turned the
   -- tank back to its own square even while it drove onto the step.
-  -- pilltag_fort_last_shot seed 555: the guard, at rest one square west of
+  -- pilltag_fort_guard_kills_own_pillbox_to_keep_it seed 555: the guard, at rest one square west of
   -- his dead pill, drove at it, was turned away 27 thinks later still on his
   -- square, and circled until the hunter took the pill.  The collapse clock
   -- (acc_since) restarts each time the tank is STUCK_MOVE_WU closer than at
@@ -824,6 +924,10 @@ local function cpf_path_to(state, info, dest_mx, dest_my)
     if not pf.path_chain or #pf.path_chain == 0 then
       pf.path_chain = cpf.dijkstra_trace_path(cpf.KIND_NORMAL, dest_mx, dest_my)
     end
+    -- The goal the chain was traced for (C.BUILDER_SEND_NAV_LOCK_GUARD:
+    -- danger.our_track_long gives no track from a chain of another goal).
+    pf.chain_goal_kind = state.goal and state.goal.kind
+    pf.chain_goal_tid = state.goal and state.goal.target_id
     if BRAIN_PROFILE then _path_trace_us = _path_trace_us + (clock_us() - _t_tr0) end
   elseif status == 0 then  -- running
     pf.status = "running"
@@ -870,6 +974,7 @@ local function cpf_path_to(state, info, dest_mx, dest_my)
       pf.status  = "done"
       pf.next_mx, pf.next_my = gx, gy
       pf.path_chain = { tmx, tmy, gx, gy }
+      pf.chain_goal_kind, pf.chain_goal_tid = g_ga.kind, g_ga.target_id
     end
   end
 
@@ -1454,8 +1559,11 @@ end
 -- fire until it's dead or we run out of ammo. When the pill dies (or we're
 -- dry), it hands back to the normal capture pickup by returning nil.
 -- Returns nil while still approaching so the general nav drives us in.
+-- GET_PILL_BLOCKERS (C.GET_PILL_BLOCKERS): a capture_pill with _for_take
+-- (attack.gpb_start) fetches our own pill as a take blocker. It uses this
+-- shoot phase too, with no team vote (the approval gate below is skipped).
 local function reposition_steer(state, world, info, goal)
-  if goal.kind ~= "capture_pill" or not goal.reposition then return nil end
+  if goal.kind ~= "capture_pill" or not (goal.reposition or goal._for_take) then return nil end
   local pill = world.pills and world.pills[goal.target_id]
   -- Shoot phase over: pill gone / dead / no longer ours / out of ammo.
   -- Fall through so the normal capture pickup (or a replan) takes over.
@@ -1468,7 +1576,8 @@ local function reposition_steer(state, world, info, goal)
   -- Not in firing range yet → let general capture nav drive us right up.
   local pill_wx, pill_wy = U.m2w(goal.mx), U.m2w(goal.my)
   local dist          = U.wdist(info.tankx, info.tanky, pill_wx, pill_wy)
-  local fire_range_wu = ((info.gunrange or 14) / 2.0) * 256
+  -- C.SHELL_MODEL_RULES_ALL: the burst from the rules (off: 128 * sight).
+  local fire_range_wu = KL.shell_travel(info.gunrange or 14, KL.all_on())
   if dist > fire_range_wu then
     goal.substate = "approach"
     return nil
@@ -1489,7 +1598,7 @@ local function reposition_steer(state, world, info, goal)
   -- The bid may drive right up to the pill while the ~10-tick ballot runs
   -- (harmless), but firing must not start until state._repo_approved_pid grants
   -- this exact pill. On a failed vote the goal drops before we ever fire.
-  if state._repo_approved_pid ~= goal.target_id then
+  if not goal._for_take and state._repo_approved_pid ~= goal.target_id then
     goal.substate = "approach"
     return nil
   end
@@ -1508,7 +1617,7 @@ local function reposition_steer(state, world, info, goal)
   if info.speed > 0 then keys = bit.bor(keys, KEY_SLOWER) end
   local aim_dir = U.aim_at_f(info.tankx / 256.0, info.tanky / 256.0,
                              goal.mx + 0.5, goal.my + 0.5)
-  local corr    = U.adiff(info.direction, aim_dir)
+  local corr    = U.adiff(U.gun_angle(info), aim_dir)
   local h, t = U.aim_turn_bits(corr, 6, 1)
   keys = bit.bor(keys, h); taps = bit.bor(taps, t)
   -- los_clear was verified above (blocked → we kept approaching instead of
@@ -1520,6 +1629,10 @@ local function reposition_steer(state, world, info, goal)
   if math.abs(corr) <= 1 and (info.shells or 0) > 0 and los_clear
      and not U.fire_hold_block(state, C.FIRE_HOLD_TICKS) then
     keys = bit.bor(keys, KEY_SHOOT)
+    -- GET_PILL_BLOCKERS: our own shell is not an enemy siege (world.lua /
+    -- perception.lua skip the under-attack stamp and the defend alarm, as
+    -- for a heat shot).
+    if goal._for_take then pill._heat_shot_tick = state.tick or 0 end
   end
   return keys, taps
 end
@@ -1568,7 +1681,8 @@ local function defend_pill_steer(state, world, info, goal)
 
   local pill_wx, pill_wy = U.m2w(pill.mx), U.m2w(pill.my)
   local dist          = U.wdist(info.tankx, info.tanky, pill_wx, pill_wy)
-  local fire_range_wu = ((info.gunrange or 14) / 2.0) * 256
+  -- C.SHELL_MODEL_RULES_ALL: the burst from the rules (off: 128 * sight).
+  local fire_range_wu = KL.shell_travel(info.gunrange or 14, KL.all_on())
   local los_clear = dist <= fire_range_wu
     and shot_path_clear(info, world, pill_wx, pill_wy, pill.mx, pill.my)
   if not los_clear then
@@ -1582,7 +1696,7 @@ local function defend_pill_steer(state, world, info, goal)
   if info.speed > 0 then keys = bit.bor(keys, KEY_SLOWER) end
   local aim_dir = U.aim_at_f(info.tankx / 256.0, info.tanky / 256.0,
                              pill.mx + 0.5, pill.my + 0.5)
-  local corr = U.adiff(info.direction, aim_dir)
+  local corr = U.adiff(U.gun_angle(info), aim_dir)
   local h, t = U.aim_turn_bits(corr, 6, 1)
   keys = bit.bor(keys, h); taps = bit.bor(taps, t)
   if math.abs(corr) <= 1 then
@@ -1610,10 +1724,43 @@ end
 -- shell only detonates a mine when it ENDS on the mined square (engine
 -- fires minesExpAddItem at shell death: collision or range-expiry), so the
 -- fire gate mirrors kill_lgm's: the actual explosion point (tank +
--- 128*gunrange wu along the heading) must land within DEMINE_LAND_WU of
--- the mine tile center before the trigger is pulled.
+-- KL.shell_travel(gunrange) wu along the heading) must land within
+-- DEMINE_LAND_WU of the mine tile center before the trigger is pulled.
 -- =========================================================================
-local KL = require("kill_lgm")
+
+-- The mine shot (kill_mine and the sea-pill detonate): the sight whose
+-- burst is nearest the mine, and how far from the mine (wx, wy) a shell
+-- fired now, at the sight we hold now, bursts. C.SHELL_MODEL_RULES_ALL:
+-- the burst from the rules (classic 128 * sight + 32 wu); off: 128 * sight
+-- and round(dist / 128), as before. Returns target_sl, cur_sl, land_off.
+local function mine_shot(info, wx, wy)
+  local on = KL.all_on()
+  local dist = U.wdist(info.tankx, info.tanky, wx, wy)
+  local target_sl = KL.sight_for(dist, on)
+  local cur_sl = info.gunrange or 14
+  local travel = KL.shell_travel(cur_sl, on)
+  local rad    = (U.gun_angle(info) or 0) * C.TWO_PI / 256
+  local ex_wx  = info.tankx + math.sin(rad) * travel
+  local ex_wy  = info.tanky - math.cos(rad) * travel
+  local off_dx, off_dy = ex_wx - wx, ex_wy - wy
+  return target_sl, cur_sl, math.sqrt(off_dx * off_dx + off_dy * off_dy)
+end
+M.mine_shot = mine_shot
+
+-- C.TANK_COMBAT_FIRE_MAX_FLIGHT: how far out (wu) the lead point may be for
+-- the tank-combat shot. 64 wu of slack: the shell hits anywhere inside the
+-- target's hit circle. C.SHELL_MODEL_RULES_ALL: the shell's burst,
+-- KL.shell_travel (shell_speed * (shell_start_add + steps): the start offset
+-- counted, the start from the rules). Off: steps * shell_speed, with the
+-- start 5 and the start offset left out, as before.
+function M.combat_reach_wu(info)
+  if KL.all_on() then return KL.shell_travel(info.gunrange or 14, true) + 64 end
+  local r = info.rules
+  local life = (r and r.shell_life and r.shell_life > 0) and r.shell_life or 8
+  local spd  = (r and r.shell_speed and r.shell_speed > 0) and r.shell_speed or 32
+  local steps = 1 + math.floor(life * (info.gunrange or 14) / 2) - 5
+  return steps * spd + 64
+end
 
 -- =========================================================================
 -- Capture-pill LGM hunt (C.CAPTURE_LGM_HUNT).
@@ -1772,7 +1919,7 @@ local function capture_lgm_hunt(state, world, info, goal)
 
   -- Tolerance widens once we are nearly on top of the pill: a wide swing
   -- there costs almost no ground, and that is exactly where the builder is.
-  local tank_pill_d = U.mdist(bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8),
+  local tank_pill_d = U.rdist(bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8),
                               pmx, pmy)
   local tol = (tank_pill_d <= (C.CAPTURE_LGM_HUNT_NEAR_TILES or 4))
               and (C.CAPTURE_LGM_HUNT_TOL_NEAR_BRADS or 45)
@@ -1816,21 +1963,21 @@ local function demine_steer(state, world, info, goal)
   -- Heading: rotate in place toward the mine center.
   local aim_dir = U.aim_at_f(info.tankx / 256.0, info.tanky / 256.0,
                              goal.mx + 0.5, goal.my + 0.5)
-  local corr = U.adiff(info.direction, aim_dir)
+  local corr = U.adiff(U.gun_angle(info), aim_dir)
   local h, t = U.aim_turn_bits(corr, 6, 1)
   keys = bit.bor(keys, h); taps = bit.bor(taps, t)
   -- Gunsight length: pull the shell's end-of-life onto the mine's distance.
-  local target_sl = KL.sightlen_for(dist)
-  keys = bit.bor(keys, KL.gunrange_key(info.gunrange, target_sl))
   -- Fire only when the ACTUAL explosion point lands on the mine tile and
   -- nothing (wall / pill / base / ally) eats the shell on the way.
-  local cur_sl = info.gunrange or 14
-  local travel = 128 * cur_sl
-  local rad    = (info.direction or 0) * C.TWO_PI / 256
-  local ex_wx  = info.tankx + math.sin(rad) * travel
-  local ex_wy  = info.tanky - math.cos(rad) * travel
-  local off_dx, off_dy = ex_wx - wx, ex_wy - wy
-  local land_off = math.sqrt(off_dx * off_dx + off_dy * off_dy)
+  local target_sl, cur_sl, land_off = mine_shot(info, wx, wy)
+  -- The last unit is a TAP: a held key moves 2 units per think and steps
+  -- over a 1-unit gap (the same fix as the sea pill detonate below).
+  local gr_key = KL.gunrange_key(cur_sl, target_sl)
+  if math.abs(cur_sl - target_sl) <= 1 then
+    taps = bit.bor(taps, gr_key)
+  else
+    keys = bit.bor(keys, gr_key)
+  end
   -- ONE shot per flight: the shell takes dist/SHELL_SPEED (~4 ticks/tile)
   -- to reach the mine, and only its LANDING detonates it — extra shells
   -- fired while the first is in flight are pure waste. After firing, hold
@@ -1868,6 +2015,119 @@ local function planned_aim_tile(goal)
   return goal.aim_mx or (goal.mx + 0.5), goal.aim_my or (goal.my + 0.5)
 end
 
+-- C.CHARGE_SHOT_PILL_STOP (2026-12-08, bug fix, HELM): does the shell walk
+-- `path` (cpf.simulate_shot_angle tiles) reach the target pill (pmx, pmy)
+-- with no other live pill before it? The walk is a plain tile walk for the
+-- shell's whole length: it stops at nothing, so "the target is on the
+-- walk" alone also passes a line through our own blocker pill. Knob off:
+-- only "the target is on the walk", as before. The origin square is skipped.
+local function charge_path_reaches(world, path, pmx, pmy)
+  if not path then return false end
+  local stop = C.CHARGE_SHOT_PILL_STOP == true
+  for i, t in ipairs(path) do
+    if t.mx == pmx and t.my == pmy then return true end
+    if stop and i > 1 then
+      local plist = world and world.pill_at and world.pill_at[t.my * 256 + t.mx]
+      if plist then
+        for _, e in ipairs(plist) do
+          local p = e.id and world.pills and world.pills[e.id]
+          if p and not p.in_tank and (p.health or 0) > 0 and p.mx == t.mx and p.my == t.my then
+            return false
+          end
+        end
+      end
+    end
+  end
+  return false
+end
+
+-- C.STANDOFF_NO_WATER (2026-12-05): true when square (mx, my) is no place to
+-- stand and shoot the pill (boat / deep sea always; river unless the pill is
+-- nearly dead). standoff_terrain is required only with the knob on, so the
+-- knob off loads no new module and reads no terrain.
+local function standoff_water_skip(state, src, mx, my, pill, pid)
+  if not C.STANDOFF_NO_WATER then return false end
+  return require("standoff_terrain").skip(state, src, mx, my, pill, pid)
+end
+
+-- First non-PPT charge tick: pull the engage spot in from the planned 7.4-tile
+-- ring to ATTACK_PILL_STANDOFF_CHARGE (7.0) along the same bearing, so a spot
+-- that rounded just outside shell reach engages without an extra creep. PPT
+-- keeps its precisely-placed shielded standoff. Done at charge time (not plan)
+-- because a PPT can demote to non-PPT before/at charge entry — only pull once
+-- the charge is actually running non-PPT. Gated to fire once per attack.
+-- C.STANDOFF_NO_WATER: a pull that lands on a boat / water square keeps the
+-- planned (screened) spot. A river square is allowed for a nearly dead pill
+-- (STANDOFF_NO_WATER_PILL_HP) but is still worse than land (the other pickers
+-- charge it STANDOFF_RIVER_LOWHP_PENALTY): there is only one candidate here,
+-- so a pull onto river while the planned spot is on land keeps the planned
+-- spot. Planned spot also on river (or on no land): pull as before.
+local function charge_pull(state, world, goal)
+  local pcx, pcy = goal.mx + 0.5, goal.my + 0.5
+  local dx, dy = (goal.standoff_fx or pcx) - pcx, (goal.standoff_fy or pcy) - pcy
+  local d = math.sqrt(dx * dx + dy * dy)
+  if d > 0.001 then
+    local R2 = C.ATTACK_PILL_STANDOFF_CHARGE or 7.0
+    local nfx, nfy = pcx + dx / d * R2, pcy + dy / d * R2
+    local nmx, nmy = U.mclamp(math.floor(nfx)), U.mclamp(math.floor(nfy))
+    if not standoff_water_skip(state, "charge_pull", nmx, nmy,
+         world and world.pills and world.pills[goal.target_id], goal.target_id) then
+      local keep = false
+      if C.STANDOFF_NO_WATER and U.ttype(nmx, nmy) == C.T_RIVER then
+        local ptt = U.ttype(U.mclamp(math.floor(goal.standoff_fx or pcx)),
+                            U.mclamp(math.floor(goal.standoff_fy or pcy)))
+        keep = ptt ~= C.T_RIVER and ptt ~= C.T_BOAT and ptt ~= C.T_DEEPSEA
+        if keep and _G._PRINT2_ENABLED then
+        end
+      end
+      if not keep then
+        goal.standoff_fx = nfx
+        goal.standoff_fy = nfy
+      end
+    end
+  end
+  goal._charge_pulled = true
+end
+M._charge_pull = charge_pull   -- unit tests (test_standoff_no_water.lua)
+
+-- kill_hardline: a navigable tile beside the pill, nearest the bot first,
+-- skipping tiles prior ticks proved unreachable. C.STANDOFF_NO_WATER: no boat
+-- / deep sea tile, and a river tile only when the pill is nearly dead.
+-- A river tile left in is ranked after every land tile (two tiers: any land
+-- tile that qualifies beats every river tile; nearest first inside a tier).
+-- Why two tiers and not "distance + STANDOFF_RIVER_LOWHP_PENALTY": the 150
+-- is in score_standoff / shield-scan score units, which have no fixed size
+-- in world units. All eight tiles sit in the 3x3 ring round the pill, so
+-- their distances from the tank differ by at most the distance between two
+-- of them, 2*sqrt(2) tiles (about 724 WU). Any penalty of 724 WU or more
+-- therefore makes a land tile always win, and every such penalty gives the
+-- same pick as the two tiers: river only when no land tile qualifies. That
+-- is the effect the 150 has at the other sites in practice.
+local function hardline_pick_neighbour(state, goal, pill, info)
+  local pmx, pmy = pill.mx, pill.my
+  local best, bd, btier
+  for ddx = -1, 1 do
+    for ddy = -1, 1 do
+      if not (ddx == 0 and ddy == 0) then
+        local cx, cy = pmx + ddx, pmy + ddy
+        local k = cy * 256 + cx
+        if U.in_map(cx, cy) and not goal._hardline_bad[k]
+           and not standoff_water_skip(state, "kill_hardline", cx, cy, pill, goal.target_id) then
+          local d = U.wdist(info.tankx, info.tanky, U.m2w(cx), U.m2w(cy))
+          -- Knob off: every tile is tier 0 (the old nearest-first pick, no
+          -- terrain read).
+          local tier = (C.STANDOFF_NO_WATER and U.ttype(cx, cy) == C.T_RIVER) and 1 or 0
+          if not bd or tier < btier or (tier == btier and d < bd) then
+            bd = d; btier = tier; best = { mx = cx, my = cy }
+          end
+        end
+      end
+    end
+  end
+  return best
+end
+M._hardline_pick_neighbour = hardline_pick_neighbour   -- unit tests (test_standoff_no_water.lua)
+
 local function attack_pill_steer(state, world, info, goal)
   if goal.kind ~= "attack_pill" then return nil end
   local keys = 0
@@ -1878,7 +2138,7 @@ local function attack_pill_steer(state, world, info, goal)
     local aim_tx = goal.aim_mx or (goal.mx + 0.5)
     local aim_ty = goal.aim_my or (goal.my + 0.5)
     local aim_dir = U.aim_at_f(info.tankx / 256.0, info.tanky / 256.0, aim_tx, aim_ty)
-    local corr = U.adiff(info.direction, aim_dir)
+    local corr = U.adiff(U.gun_angle(info), aim_dir)
 
     do
       local h, t = U.aim_turn_bits(corr, 6, 1)
@@ -1912,22 +2172,10 @@ local function attack_pill_steer(state, world, info, goal)
     -- PPT_CHARGE_MAX_SPEED for PPT takes — that produced the spd=4 crawl.)
     local _charge_ppt = false
 
-    -- First non-PPT charge tick: pull the engage spot in from the planned 7.4-tile
-    -- ring to ATTACK_PILL_STANDOFF_CHARGE (7.0) along the same bearing, so a spot
-    -- that rounded just outside shell reach engages without an extra creep. PPT
-    -- keeps its precisely-placed shielded standoff. Done at charge time (not plan)
-    -- because a PPT can demote to non-PPT before/at charge entry — only pull once
-    -- the charge is actually running non-PPT. Gated to fire once per attack.
+    -- First non-PPT charge tick: pull the spot in to ATTACK_PILL_STANDOFF_CHARGE
+    -- (charge_pull above; it keeps the planned spot when the pull lands on water).
     if not _charge_ppt and not goal._charge_pulled then
-      local pcx, pcy = goal.mx + 0.5, goal.my + 0.5
-      local dx, dy = (goal.standoff_fx or pcx) - pcx, (goal.standoff_fy or pcy) - pcy
-      local d = math.sqrt(dx * dx + dy * dy)
-      if d > 0.001 then
-        local R2 = C.ATTACK_PILL_STANDOFF_CHARGE or 7.0
-        goal.standoff_fx = pcx + dx / d * R2
-        goal.standoff_fy = pcy + dy / d * R2
-      end
-      goal._charge_pulled = true
+      charge_pull(state, world, goal)
     end
 
     local sfx = goal.standoff_fx or (goal.mx + 0.5)
@@ -1967,17 +2215,12 @@ local function attack_pill_steer(state, world, info, goal)
         local ang = U.aim_at_f(info.tankx / 256.0, info.tanky / 256.0, c[1], c[2])
         local p = cpf.simulate_shot_angle(info.tankx, info.tanky, ang,
                                           cpf.SHOT_TANK, info.gunrange or 14)
-        local clear = false
-        if p then
-          for _, t in ipairs(p) do
-            if t.mx == goal.mx and t.my == goal.my then clear = true; break end
-          end
-        end
+        local clear = charge_path_reaches(world, p, goal.mx, goal.my)
         if clear then aim_tx, aim_ty = c[1], c[2]; break end
       end
     end
     local aim_dir = U.aim_at_f(info.tankx / 256.0, info.tanky / 256.0, aim_tx, aim_ty)
-    local corr = U.adiff(info.direction, aim_dir)
+    local corr = U.adiff(U.gun_angle(info), aim_dir)
 
     local charge_phase = "?"
     -- Braking from full speed covers ~0.25 tile. speed * 4 ≈ 64 wu at speed 16.
@@ -2021,12 +2264,7 @@ local function attack_pill_steer(state, world, info, goal)
       local angle_f = info.tank_angle or info.direction
       local path = cpf.simulate_shot_angle(info.tankx, info.tanky, angle_f,
                                             cpf.SHOT_TANK, info.gunrange or 14)
-      local hits_pill = false
-      if path then
-        for _, t in ipairs(path) do
-          if t.mx == goal.mx and t.my == goal.my then hits_pill = true; break end
-        end
-      end
+      local hits_pill = charge_path_reaches(world, path, goal.mx, goal.my)
       if hits_pill and not U.fire_hold_block(state, C.FIRE_HOLD_TICKS) then
         keys = bit.bor(keys, KEY_SHOOT)
         -- Pre-fire predictive swerve: if this on-target shot would be
@@ -2148,7 +2386,7 @@ local function attack_pill_steer(state, world, info, goal)
     -- centre — otherwise the charge that follows starts from the wrong heading.
     local aim_tx, aim_ty = planned_aim_tile(goal)
     local aim_dir = U.aim_at_f(info.tankx / 256.0, info.tanky / 256.0, aim_tx, aim_ty)
-    local corr = U.adiff(info.direction, aim_dir)
+    local corr = U.adiff(U.gun_angle(info), aim_dir)
 
     if     corr >  6 then keys = bit.bor(keys, KEY_TURNRIGHT)
     elseif corr < -6 then keys = bit.bor(keys, KEY_TURNLEFT)
@@ -2174,7 +2412,7 @@ local function attack_pill_steer(state, world, info, goal)
     -- to the near-edge point init.lua keeps in aim_mx/aim_my.
     local aim_tx, aim_ty = planned_aim_tile(goal)
     local aim_dir = U.aim_at_f(info.tankx / 256.0, info.tanky / 256.0, aim_tx, aim_ty)
-    local corr = U.adiff(info.direction, aim_dir)
+    local corr = U.adiff(U.gun_angle(info), aim_dir)
 
     do
       local h, t = U.aim_turn_bits(corr, 6, 1)
@@ -2243,7 +2481,7 @@ local function attack_pill_steer(state, world, info, goal)
     if info.speed > 0 then keys = bit.bor(keys, KEY_SLOWER) end
     local aim_dir = U.aim_at_f(info.tankx / 256.0, info.tanky / 256.0,
                                goal.mx + 0.5, goal.my + 0.5)
-    local h, t = U.aim_turn_bits(U.adiff(info.direction, aim_dir), 6, 1)
+    local h, t = U.aim_turn_bits(U.adiff(U.gun_angle(info), aim_dir), 6, 1)
     keys = bit.bor(keys, h); taps = bit.bor(taps, t)
     return keys, taps
   end
@@ -2255,7 +2493,21 @@ local function attack_pill_steer(state, world, info, goal)
   end
 
   -- ── plan_position: brake while planning ───────────────────────────
+  -- C.ATTACK_PP_HOLD_SAFE_SPOT: while attack.lua holds for the man out of
+  -- the tank (PP_HOLD_LGM), drive to the wait spot it picked, then brake.
   if goal.substate == "plan_position" then
+    local sp = C.ATTACK_PP_HOLD_SAFE_SPOT and goal._pp_hold_spot
+    if sp and not (bit.rshift(info.tankx, 8) == sp.mx and bit.rshift(info.tanky, 8) == sp.my) then
+      local nx, ny = cpf_path_to(state, info, sp.mx, sp.my)
+      if nx then
+        local move_dir = U.aim_at(info.tankx, info.tanky, U.m2w(nx), U.m2w(ny))
+        local corr = U.adiff(info.direction, move_dir)
+        local k, t = nav_turn_speed(corr, info.speed, C.NAV_TOP_SPEED)
+        keys = bit.bor(keys, k)
+        taps = bit.bor(taps, t)
+        return keys, taps
+      end
+    end
     if info.speed > 0 then keys = bit.bor(keys, KEY_SLOWER) end
     return keys, taps
   end
@@ -2270,7 +2522,7 @@ local function attack_pill_steer(state, world, info, goal)
     local aim_ty = goal.aim_my or (goal.my + 0.5)
     local aim_dir = U.aim_at_f(info.tankx / 256.0, info.tanky / 256.0,
                                aim_tx, aim_ty)
-    local corr = U.adiff(info.direction, aim_dir)
+    local corr = U.adiff(U.gun_angle(info), aim_dir)
     if     corr >  6 then keys = bit.bor(keys, KEY_TURNRIGHT)
     elseif corr < -6 then keys = bit.bor(keys, KEY_TURNLEFT)
     elseif corr >  1 then taps = bit.bor(taps, KEY_TURNRIGHT)
@@ -2292,10 +2544,23 @@ local function attack_pill_steer(state, world, info, goal)
   -- glacial), then brake earlier to compensate for the extra momentum
   -- so we still stop on the spot instead of overshooting like charge.
   if goal.substate == "in_range_position" then
+    -- PT2_FAST_SETUP (fast_setup.lua): the turn and run phases steer there;
+    -- the align phase is this creep, aimed at the setup point.
+    if goal._fs then
+      local k, t, fire = require("fast_setup").steer(state, world, info, goal)
+      if k then
+        if fire then
+          k = bit.bor(k, KEY_SHOOT)
+          predict_kill_shot_and_swerve(state, world, info, goal, goal.mx, goal.my)
+        end
+        return k, t
+      end
+    end
     local sfx = goal.standoff_fx or (goal.standoff_mx and (goal.standoff_mx + 0.5))
                                  or (goal.mx + 0.5)
     local sfy = goal.standoff_fy or (goal.standoff_my and (goal.standoff_my + 0.5))
                                  or (goal.my + 0.5)
+    if goal._fs then sfx, sfy = goal._fs.sx / 256, goal._fs.sy / 256 end
     local swx = math.floor(sfx * 256 + 0.5)
     local swy = math.floor(sfy * 256 + 0.5)
     local sdist = U.wdist(info.tankx, info.tanky, swx, swy)
@@ -2447,7 +2712,7 @@ local function attack_pill_steer(state, world, info, goal)
     end
     local aim_dir = U.aim_at_f(info.tankx / 256.0, info.tanky / 256.0,
                                aim_tx, aim_ty)
-    local corr = U.adiff(info.direction, aim_dir)
+    local corr = U.adiff(U.gun_angle(info), aim_dir)
     if     corr >  6 then keys = bit.bor(keys, KEY_TURNRIGHT)
     elseif corr < -6 then keys = bit.bor(keys, KEY_TURNLEFT)
     elseif corr >  1 then taps = bit.bor(taps, KEY_TURNRIGHT)
@@ -2511,7 +2776,15 @@ local function attack_pill_steer(state, world, info, goal)
       local pcy = (goal.my or 0) + 0.5
       local pdir = U.aim_at_f(info.tankx / 256.0, info.tanky / 256.0,
                               pcx, pcy)
-      local pcorr = U.adiff(info.direction, pdir)
+      local pcorr = U.adiff(U.gun_angle(info), pdir)
+      -- C.CLEAR_TURN_TAP_PROGRESS: while the shot reaches the pill but is not
+      -- clear, attack.lua names the nearest clear gun angle. Turn toward it
+      -- (float gun angle, since the lane can be narrower than one brad), so a
+      -- tap that jumps past a narrow lane turns back instead of going on to
+      -- the centre. nil when the knob is off: the old centre turn.
+      if goal._finetune_lane_dir then
+        pcorr = U.adiff(info.tank_angle or info.direction, goal._finetune_lane_dir)
+      end
       -- 3-tier turn (hold for big corrections, tap for fine):
       -- holds give continuous engine rotation; taps stay at /8 ramp
       -- speed PROVIDED the engine's firstLeft/firstRight counter
@@ -2589,7 +2862,7 @@ local function attack_pill_steer(state, world, info, goal)
     local aim_ty = goal.aim_my or (goal.my + 0.5)
     local aim_dir = U.aim_at_f(info.tankx / 256.0, info.tanky / 256.0,
                                aim_tx, aim_ty)
-    local corr = U.adiff(info.direction, aim_dir)
+    local corr = U.adiff(U.gun_angle(info), aim_dir)
     if     corr >  6 then keys = bit.bor(keys, KEY_TURNRIGHT)
     elseif corr < -6 then keys = bit.bor(keys, KEY_TURNLEFT)
     elseif corr >  1 then taps = bit.bor(taps, KEY_TURNRIGHT)
@@ -2683,7 +2956,7 @@ local function attack_pill_steer(state, world, info, goal)
           if info.speed > 0 then keys = bit.bor(keys, KEY_SLOWER) end
           local pdir = U.aim_at_f(info.tankx / 256.0, info.tanky / 256.0,
                                   goal.mx + 0.5, goal.my + 0.5)
-          local pcorr = U.adiff(info.direction, pdir)
+          local pcorr = U.adiff(U.gun_angle(info), pdir)
           -- Speed over precision: HOLD the fast-turn key (no taps) so the tank
           -- pivots to the pill as fast as the engine ramp allows. attack.lua
           -- completes the moment it sweeps within FACE_TOL (~10°), so the hard
@@ -2713,26 +2986,11 @@ local function attack_pill_steer(state, world, info, goal)
     -- any that prior ticks proved unreachable. Stick with the committed tile
     -- until it's blacklisted, so the incremental A* below isn't restarted
     -- every tick.
+    -- (hardline_pick_neighbour above; C.STANDOFF_NO_WATER skips water tiles.)
     goal._hardline_bad = goal._hardline_bad or {}
-    local function pick_neighbour()
-      local best, bd
-      for ddx = -1, 1 do
-        for ddy = -1, 1 do
-          if not (ddx == 0 and ddy == 0) then
-            local cx, cy = pmx + ddx, pmy + ddy
-            local k = cy * 256 + cx
-            if U.in_map(cx, cy) and not goal._hardline_bad[k] then
-              local d = U.wdist(info.tankx, info.tanky, U.m2w(cx), U.m2w(cy))
-              if not bd or d < bd then bd = d; best = { mx = cx, my = cy } end
-            end
-          end
-        end
-      end
-      return best
-    end
     if not goal._hardline_mx
        or goal._hardline_bad[goal._hardline_my * 256 + goal._hardline_mx] then
-      local c = pick_neighbour()
+      local c = hardline_pick_neighbour(state, goal, pill, info)
       if not c then
         goal._hardline_abort = "no navigable tile beside pill"
         if info.speed > 0 then keys = bit.bor(keys, KEY_SLOWER) end
@@ -2782,8 +3040,9 @@ local function attack_pill_steer(state, world, info, goal)
     -- Within (shoot distance + 1) tiles of the pill, fire whenever the shot
     -- will hit the pillbox and NOT a base / other pill / allied tank. Shells
     -- travel gunrange/2 map tiles; forests are shot through. shot_path_clear
-    -- is the same safety check used elsewhere.
-    local shoot_tiles = (info.gunrange or C.GUNSIGHT_MAX) / 2.0
+    -- is the same safety check used elsewhere. C.SHELL_MODEL_RULES_ALL: the
+    -- burst from the rules, in tiles (classic gunrange/2 + 1/8).
+    local shoot_tiles = KL.shell_travel(info.gunrange or C.GUNSIGHT_MAX, KL.all_on()) / 256.0
     local fire_w      = (shoot_tiles + 1.0) * 256.0
     local dist_to_pill = U.wdist(info.tankx, info.tanky, pill_wx, pill_wy)
     -- Only fire when actually POINTED at the pill (within tol). kill_hardline
@@ -2792,7 +3051,7 @@ local function attack_pill_steer(state, world, info, goal)
     -- pillbox (except the target) + ANY base + allied tanks, and lets enemy
     -- tanks through — so gating fire on alignment makes the shot we FIRE match
     -- the line we validated; we never kill a stray pill/base in passing.
-    local fire_corr = U.adiff(info.direction, U.aim_at(info.tankx, info.tanky, pill_wx, pill_wy))
+    local fire_corr = U.adiff(U.gun_angle(info), U.aim_at(info.tankx, info.tanky, pill_wx, pill_wy))
     local fire_tol  = C.HARDLINE_FIRE_AIM_TOL or 8
     local shot_clear = nil   -- shot_path_clear result, computed at most once
 
@@ -2920,7 +3179,7 @@ local function attack_pill_steer(state, world, info, goal)
           if btt == C.T_BUILDING or btt == C.T_HALFBUILD then wx_, wy_ = bx, by end
         end
         if wx_ then
-          local wcorr = U.adiff(info.direction,
+          local wcorr = U.adiff(U.gun_angle(info),
             U.aim_at(info.tankx, info.tanky, U.m2w(wx_), U.m2w(wy_)))
           k = bit.band(k, bit.bnot(bit.bor(KEY_FASTER, KEY_TURNLEFT, KEY_TURNRIGHT)))
           if info.speed > 0 then k = bit.bor(k, KEY_SLOWER) end
@@ -3008,7 +3267,7 @@ local function tank_combat_steer(state, world, info, goal)
          and ob.idnum == km_pn then
         local omx, omy = bit.rshift(ob.x, 8), bit.rshift(ob.y, 8)
         target = { mx = omx, my = omy, wx = ob.x, wy = ob.y,
-                   dist = U.mdist(tmx, tmy, omx, omy),
+                   dist = U.rdist(tmx, tmy, omx, omy),
                    speed = ob.speed or 0,
                    vx = 0, vy = 0, svx = 0, svy = 0,
                    id = km_pn, obj = ob, km_ally = true }
@@ -3046,7 +3305,7 @@ local function tank_combat_steer(state, world, info, goal)
 
   if not target then
   for _, et in ipairs(cand_tanks) do
-    local d = U.mdist(et.mx, et.my, goal.mx, goal.my)
+    local d = U.rdist(et.mx, et.my, goal.mx, goal.my)
     if d < target_dist then
       target_dist = d
       target = et
@@ -3266,9 +3525,9 @@ local function tank_combat_steer(state, world, info, goal)
           local passable = (C.TERRAIN_COST_LAND[tt] or 9999) < 9999 and not U.is_water(tt)
           if passable and PF.wall_hp_between(sx, sy, target.mx, target.my) == 0 then
             -- Use Dijkstra cost (full danger) for real path cost, O(1) lookup.
-            -- Fall back to Manhattan if Dijkstra hasn't reached this tile.
+            -- Fall back to U.rdist (straight line) if Dijkstra hasn't reached this tile.
             local d = cpf.dijkstra_lookup_by_kind(cpf.KIND_NORMAL, sx, sy, 0)
-            if d >= 1e29 then d = U.mdist(tmx, tmy, sx, sy) * 10 end
+            if d >= 1e29 then d = U.rdist(tmx, tmy, sx, sy) * 10 end
             if d < best_nav_dist then
               best_nav_dist = d
               nav_mx, nav_my = sx, sy
@@ -3295,7 +3554,7 @@ local function tank_combat_steer(state, world, info, goal)
         local wall_dist = U.wdist(info.tankx, info.tanky, wall_wx, wall_wy)
         if wall_dist < 768 then  -- within 3 tiles
           local aim_dir = U.aim_at(info.tankx, info.tanky, wall_wx, wall_wy)
-          local corr    = U.adiff(info.direction, aim_dir)
+          local corr    = U.adiff(U.gun_angle(info), aim_dir)
           if     corr >  10 then keys = bit.bor(keys, KEY_TURNRIGHT)
           elseif corr < -10 then keys = bit.bor(keys, KEY_TURNLEFT)
           elseif corr >   2 then taps = bit.bor(taps, KEY_TURNRIGHT)
@@ -3426,7 +3685,7 @@ local function tank_combat_steer(state, world, info, goal)
   --   cyan line       = shell flight path (our tank -> intercept)
 
   local aim_dir = U.aim_at(info.tankx, info.tanky, pred_wx, pred_wy)
-  local aim_corr = U.adiff(info.direction, aim_dir)
+  local aim_corr = U.adiff(U.gun_angle(info), aim_dir)
 
   -- Jink: periodic lateral offset to make us harder to hit
   -- Alternate direction every JINK_PERIOD ticks
@@ -3525,18 +3784,11 @@ local function tank_combat_steer(state, world, info, goal)
   goal._engage_stuck_mx = tmx
   goal._engage_stuck_my = tmy
   -- C.TANK_COMBAT_FIRE_MAX_FLIGHT: hold the shot when the lead point is past
-  -- where the shell dies. A shell lives 1 + shell_life * (gunsight / 2) -
-  -- SHELL_START_ADD (5) steps of shell_speed wu (src/bolo/shells.c
-  -- shellLifeTicks), from the live rules and the gunsight we hold now. 64 wu
-  -- of slack: the shell hits anywhere inside the target's hit circle.
+  -- where the shell dies (M.combat_reach_wu: the burst of the gunsight we
+  -- hold now, from the live rules, + 64 wu of slack).
   local _range_ok = true
   if C.TANK_COMBAT_FIRE_MAX_FLIGHT then
-    local r = info.rules
-    local life = (r and r.shell_life and r.shell_life > 0) and r.shell_life or 8
-    local spd  = (r and r.shell_speed and r.shell_speed > 0) and r.shell_speed or 32
-    local steps = 1 + math.floor(life * (info.gunrange or 14) / 2) - 5
-    local reach_wu = steps * spd + 64
-    _range_ok = U.wdist(info.tankx, info.tanky, pred_wx, pred_wy) <= reach_wu
+    _range_ok = U.wdist(info.tankx, info.tanky, pred_wx, pred_wy) <= M.combat_reach_wu(info)
   end
   local _gate_why = (not _aim_ok and "aim") or (not _shells_ok and "shells")
                     or (not _steady_ok and "steady") or (not _range_ok and "range") or nil
@@ -3707,10 +3959,269 @@ local function uturn_sweep_hits_sea(info, side)
   return false
 end
 
+-- C.FOREST_SHOT_FIRST_HIT: the first square a tank shell fired from land
+-- stops on, from the bot's own view. `path` is cpf.simulate_shot_angle's
+-- list; path[1] is the tank's own square and is skipped. The forest shot is
+-- fired only from a forest square, so if the engine does test that square
+-- (a tank near its back edge) the shell stops on forest there too: the
+-- answer is the same. The engine order (shells.c shellsCalcCollision): a
+-- live pill stops the shell; then a base square: a base that can be hit
+-- stops it, any other base lets it pass whatever the terrain; then the
+-- terrain (bolo_map.c mapIsPassable, onBoat FALSE): building, half
+-- building, forest and boat stop it, and any terrain number it does not
+-- list stops it too. Returns mx, my, kind ("forest", "boat", "building",
+-- "halfbuild", "pill", "base" or "t<n>"), or nil when the shell stops on
+-- nothing. ttype_fn: terrain read (default U.ttype; tests pass a stub).
+M.FOREST_SHOT_PASS = {
+  [C.T_RIVER] = true, [C.T_SWAMP] = true, [C.T_CRATER] = true,
+  [C.T_ROAD] = true, [C.T_RUBBLE] = true, [C.T_GRASS] = true,
+  [C.T_DEEPSEA] = true,
+}
+M.FOREST_SHOT_STOP_NAME = {
+  [C.T_FOREST] = "forest", [C.T_BOAT] = "boat",
+  [C.T_BUILDING] = "building", [C.T_HALFBUILD] = "halfbuild",
+}
+function M.forest_shot_first_hit(world, path, ttype_fn)
+  ttype_fn = ttype_fn or U.ttype
+  for i = 2, #(path or {}) do
+    local t = path[i]
+    local mx, my = t.mx, t.my
+    local k = my * 256 + mx
+    local plist = world and world.pill_at and world.pill_at[k]
+    if plist then
+      for _, e in ipairs(plist) do
+        if U.pill_entry_stops_shell(world, e, mx, my) then return mx, my, "pill" end
+      end
+    end
+    local be = world and world.base_at and world.base_at[k]
+    if be and be.base then
+      if U.base_stops_tank_shell(world, be.base, false) then return mx, my, "base" end
+    else
+      local tt = ttype_fn(mx, my)
+      if not M.FOREST_SHOT_PASS[tt] then
+        return mx, my, M.FOREST_SHOT_STOP_NAME[tt] or ("t" .. tostring(tt))
+      end
+    end
+  end
+  return nil
+end
+
+-- C.FOREST_SHOT_FIRST_HIT with lag: the shoot key lands some engine ticks
+-- after this think, and the tank moves and turns meanwhile. The lag is
+-- fast_setup.LAG_TICKS (4 engine ticks: the brain thinks every other engine
+-- tick and its keys land one think late), with fast_setup's movement model
+-- (info.speed / 4 wu per engine tick along the 16-direction of the heading).
+-- The turn is this think's turn key at the full turn rate (turn_rate_brads
+-- per think = 2 engine ticks); right turns raise the angle. Poses: k = 0..lag
+-- along the turn, plus the lag pose without the turn when a turn key is
+-- down. Every pose must stop on forest first.
+-- Returns ok, poses ({k, x, y, a, path, hx, hy, kind}), lag, bad (the first
+-- pose that fails, or nil). sim_fn(x, y, a) and ttype_fn: tests pass stubs.
+function M.forest_shot_lag_check(info, world, keys, sim_fn, ttype_fn)
+  local FS = require("fast_setup")
+  local lag = FS.LAG_TICKS or 4
+  sim_fn = sim_fn or function(x, y, a)
+    return cpf.simulate_shot_angle(x, y, a, cpf.SHOT_TANK, info.gunrange or 14)
+  end
+  local ttf = ttype_fn or U.ttype
+  local a0 = info.tank_angle or info.direction or 0
+  local espeed = (info.speed or 0) / 4
+  local tsign = 0
+  keys = keys or 0
+  if bit.band(keys, _G.KEY_TURNRIGHT or 0) ~= 0 then tsign = tsign + 1 end
+  if bit.band(keys, _G.KEY_TURNLEFT or 0) ~= 0 then tsign = tsign - 1 end
+  local rate = 0
+  if tsign ~= 0 then
+    rate = M.turn_rate_brads(info, ttf(bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8))) / 2
+  end
+  local function pose(k, turn)
+    -- Walk tick by tick: each engine tick turns, then moves along dir16.
+    local x, y, a = info.tankx, info.tanky, a0
+    for _ = 1, k do
+      a = (a + turn * rate) % 256
+      if espeed > 0 then
+        local d = a % 256
+        local d16 = (d <= 8 or d > 248) and 0 or math.ceil((d - 8) / 16) * 16
+        local ux, uy = FS.unit(d16)
+        x, y = x + ux * espeed, y + uy * espeed
+      end
+    end
+    return math.floor(x + 0.5), math.floor(y + 0.5), a
+  end
+  local plist = {}
+  for k = 0, lag do plist[#plist + 1] = { k = k, turn = tsign } end
+  if tsign ~= 0 then plist[#plist + 1] = { k = lag, turn = 0 } end
+  local poses, bad = {}, nil
+  for _, pp in ipairs(plist) do
+    local x, y, a = pose(pp.k, pp.turn)
+    local path = sim_fn(x, y, a)
+    local hx, hy, kind = M.forest_shot_first_hit(world, path, ttf)
+    local p = { k = pp.k, turn = pp.turn, x = x, y = y, a = a, path = path,
+                hx = hx, hy = hy, kind = kind or "none" }
+    poses[#poses + 1] = p
+    if not bad and p.kind ~= "forest" then bad = p end
+  end
+  return bad == nil, poses, lag, bad
+end
+
+-- C.STEER_TURN_CAP_NEXT_SQUARE: the tank's full turn rate in brads per think.
+-- The engine turns the tank twice per think (the keys tick and the game
+-- tick), each time by the terrain's turn rule x our turn modifier, so at
+-- turn rule 1 the tank turns 2 brads per think (recorded: 2 brads per think
+-- at speed 48). `tt` is the terrain under the tank; afloat on river or deep
+-- sea the boat rule applies, as in the engine. With live physics off (or
+-- its TURN group off) the classic rules are used.
+function M.turn_rate_brads(info, tt)
+  local LP = require("live_physics")
+  local rule = LP.TURN_RULE[tt] or "turn_road"
+  if info.inboat and (tt == C.T_RIVER or tt == C.T_DEEPSEA) then
+    rule = "turn_boat"
+  end
+  local rate = LP.CLASSIC[rule] or 1
+  local pct  = 100
+  if C.LIVE_PHYSICS == true and C.LIVE_PHYSICS_TURN == true then
+    local r = info.rules and info.rules[rule]
+    if type(r) == "number" and r == r and r > 0 then rate = r end
+    local m = info.mods and info.mods.turn
+    if type(m) == "number" and m > 0 then pct = m end
+  end
+  return 2 * rate * pct / 100
+end
+
+-- C.STEER_TURN_CAP_NEXT_SQUARE: the farthest a square can be and still be
+-- inside the tank's turning circle, for this speed, heading error and turn
+-- rate. Turn radius R = (speed / 4) / (rate x 2 pi / 256) wu (speed is the
+-- engine speed x 4; the tank moves speed / 4 wu per think). A point at
+-- distance d and heading error e is inside the circle on the side the tank
+-- turns to when d < 2 R sin(e). At an error of 64 brads (90 degrees) or more
+-- sin is taken as 1: a square behind the tank and nearer than one turn
+-- diameter is passed or circled before the turn ends. Returns reach, R.
+function M.next_square_reach(speed, abs_corr, rate)
+  if not speed or speed <= 0 or not rate or rate <= 0 then return 0, 0 end
+  local R = (speed / 4) / (rate * C.TWO_PI / 256)
+  local s = 1
+  if abs_corr < 64 then s = math.sin(abs_corr * C.TWO_PI / 256) end
+  return 2 * R * s, R
+end
+
+-- C.STEER_CAPTURE_TURN_CIRCLE_CAP: the highest speed (info.speed units, engine
+-- speed x 4) at which a point `dist` wu away and abs_corr brads off the nose
+-- is still on or outside the turning circle, so the tank can reach it without
+-- circling. It is next_square_reach solved for speed: dist = 2 R s, with R =
+-- (speed / 4) / (rate x 2 pi / 256) and s = sin(error), taken as 1 at 64 brads
+-- or more. A point straight ahead (s = 0) gives no cap (256).
+function M.turn_circle_speed(abs_corr, dist, rate)
+  if not dist or not rate or rate <= 0 then return 256 end
+  local s = 1
+  if abs_corr < 64 then s = math.sin(abs_corr * C.TWO_PI / 256) end
+  if s <= 0 then return 256 end
+  local speed = 4 * (rate * C.TWO_PI / 256) * dist / (2 * s)
+  if speed >= 256 then return 256 end
+  return math.floor(speed)
+end
+
+-- C.STEER_TURN_CAP_NEXT_SQUARE: true when the next route square (sq_dist wu
+-- away, abs_corr brads off the nose) is inside the turning circle at the
+-- current speed, so the tank cannot reach it without slowing. steer_core
+-- then applies its heading-error turn cap even with the goal 4+ tiles away.
+function M.turn_cap_next_square(info, tmx, tmy, abs_corr, sq_dist)
+  if not sq_dist then return false end
+  local rate = M.turn_rate_brads(info, U.ttype_peek(tmx, tmy))
+  local reach, R = M.next_square_reach(info.speed, abs_corr, rate)
+  local fire = sq_dist < reach
+  return fire
+end
+
+-- Whether steer_core's heading-error turn cap applies this think. The old
+-- rule: error past ramp_start and the target (dist_t, tiles) within 4 tiles.
+-- With C.STEER_TURN_CAP_NEXT_SQUARE also when the square the error is
+-- measured to (sq_dist wu) is inside the turning circle. Knob off: exactly
+-- the old rule, and the circle test is not run.
+function M.turn_cap_on(info, tmx, tmy, abs_corr, ramp_start, dist_t, sq_dist)
+  if abs_corr <= ramp_start then return false end
+  if dist_t < 4 then return true end
+  if C.STEER_TURN_CAP_NEXT_SQUARE ~= true then return false end
+  return M.turn_cap_next_square(info, tmx, tmy, abs_corr, sq_dist)
+end
+
 -- The whole of steering lives in steer_core; M.steer (bottom of this file) is
 -- a thin wrapper around it so there is ONE place every key leaves the module,
 -- whichever of the many `return`s inside produced it. See the
 -- C.CLIFF_STOP_MASK_ALL_GOALS block down there.
+-- C.REFUEL_PAD_PARK: where on the refuel base tile to park.  Called only
+-- while the tank is ON the goal base tile.  The first call for a goal object
+-- (and base) runs U.refuel_pad_park and stores the result on the goal, so it
+-- is stable for the goal's life: goal.park_wx/park_wy (wu), park_tx/park_ty
+-- (tiles), park_margin, park_pills (flat mx,my list of the partial pills).
+-- A base with no partial-only safe point gets no park point: nil, and the
+-- branch brakes on the tile as before.  Returns the world point to drive to
+-- while the tank is NOT yet out of every partial pill's range + margin; nil
+-- once it is (brake there).  One REFUEL_PARKED line per arrival.
+-- C.BASE_SHIELD_CLOSE_PARK: while builder.lua's close-pill plan is live
+-- for this pad (goal._bsc_park, set by set_mode on the tick before), the
+-- park point is the plan's covered point instead.
+function M.refuel_park_target(state, world, info, goal)
+  local P = goal._bsc_park
+  -- C.BASE_SHIELD_V2_PLAN: the v2 park point needs no CLOSE_PARK knob.
+  if P and not (C.BASE_SHIELD_CLOSE_PARK or (C.BASE_SHIELD_V2_PLAN and P.v2)) then P = nil end
+  if P and P.bmx == goal.mx and P.bmy == goal.my then
+    return M.bsc_park_target(state, info, goal, P)
+  end
+  if not C.REFUEL_PAD_PARK then return nil end
+  local key = goal.my * 256 + goal.mx
+  if goal._park_key ~= key then
+    goal._park_key = key
+    goal._park_arrived = nil
+    local R = U.refuel_pad_park(world, goal.mx, goal.my)
+    if R.cls == "partial" and R.safe then
+      goal.park_wx, goal.park_wy = R.wx, R.wy
+      goal.park_tx, goal.park_ty, goal.park_margin = R.tx, R.ty, R.margin
+      local pl = {}
+      for k = 1, R.n do
+        pl[#pl + 1] = R.pmx[k]; pl[#pl + 1] = R.pmy[k]
+      end
+      goal.park_pills = pl
+    else
+      goal.park_wx, goal.park_wy, goal.park_pills = nil, nil, nil
+      goal.park_tx, goal.park_ty, goal.park_margin = nil, nil, nil
+    end
+  end
+  if not goal.park_wx then return nil end
+  if U.refuel_park_clear(goal.park_pills, info.tankx, info.tanky) then
+    if not goal._park_arrived then
+      goal._park_arrived = true
+    end
+    return nil
+  end
+  -- Out of the safe part (not there yet, or coasted out): aim again.
+  goal._park_arrived = nil
+  return goal.park_wx, goal.park_wy
+end
+
+-- C.BASE_SHIELD_CLOSE_PARK: drive to the close-pill plan's park point P on
+-- the pad (builder.lua base_shield_close_plan). The tank has arrived when the
+-- nearest of the 25 grid points is the park point; it stays arrived while
+-- the nearest point is any covered point (P.cov), and aims again when it
+-- coasts onto an open one. Returns the world point to drive to, or nil
+-- (brake). One BASE_SHIELD_CLOSE_PARKED line per arrival (debug).
+function M.bsc_park_target(state, info, goal, P)
+  local function near(v, b)
+    local k = math.floor((v / 256 - b - P.e) / P.step + 0.5)
+    if k < 0 then return 0 elseif k > 4 then return 4 end
+    return k
+  end
+  local i, j = near(info.tankx, P.bmx), near(info.tanky, P.bmy)
+  local covered = bit.band(P.cov, bit.lshift(1, j * 5 + i)) ~= 0
+  if (i == P.i and j == P.j) or (goal._bsc_arrived and covered) then
+    if not goal._bsc_arrived then
+      goal._bsc_arrived = true
+    end
+    return nil
+  end
+  goal._bsc_arrived = nil
+  return P.wx, P.wy
+end
+
 local function steer_core(state, world, info, goal)
   local _t_steer_start = BRAIN_PROFILE and clock_us() or 0
   local _t_phase = _t_steer_start
@@ -4006,7 +4517,7 @@ local function steer_core(state, world, info, goal)
   -- Reposition shoot: once driven up to our own pill, stop and shoot it
   -- down. Returns nil while still approaching, so we fall through to the
   -- general capture navigation that drives us in.
-  if goal.kind == "capture_pill" and goal.reposition then
+  if goal.kind == "capture_pill" and (goal.reposition or goal._for_take) then
     local k, t = reposition_steer(state, world, info, goal)
     if k then
       if BRAIN_PROFILE then
@@ -4020,6 +4531,24 @@ local function steer_core(state, world, info, goal)
   -- Defend-pill heat: the ARRIVED-phase heat win (goal.heat) parks in
   -- range and tickles our own pill. Returns nil while approaching (or
   -- on a travel-phase defend goal), so generic nav drives us in.
+  -- Defend ALARM heat (C.DEFEND_ALARM_HEAT, Andrew Nov 18): on the way to
+  -- the alarmed pill, heat it or a neighbour pill when one is in our gun
+  -- range NOW (attack.defend_heat_steer).  It returns keys only while a
+  -- volley runs; nil (no candidate in range) lets the trip go on, so the
+  -- volley never makes the tank detour.
+  if goal.kind == "defend_pill" and goal.alarm and C.DEFEND_ALARM_HEAT then
+    local k, t = attack_mod().defend_heat_steer(state, world, info, goal,
+                                                state.tick or 0, shot_path_clear)
+    if k then
+      log.reason("steer", { mode = "defend_alarm_heat",
+        pill = goal._heat_pid, role = goal._heat_role, shots = goal._heat_shots })
+      if BRAIN_PROFILE then
+        opt(string.format("  steer/defend_alarm_heat done %.2f ms",
+                          (clock_us() - _t_phase) / 1000))
+      end
+      return k, t
+    end
+  end
   if goal.kind == "defend_pill" then
     local k, t = defend_pill_steer(state, world, info, goal)
     if k then
@@ -4175,6 +4704,20 @@ local function steer_core(state, world, info, goal)
     -- the firing block in init.lua to gate on aim_corr.
     local in_shooting_range = matched_elm and matched_elm.dist
                               and matched_elm.dist <= C.KILL_LGM_SHOOT_RANGE
+    -- C.KILL_LGM_LOS_BASES: a base that stops our shell between us and him
+    -- = not engaged (no halt): drive to refresh_kill_lgm's standoff square,
+    -- which is now scanned with the same base rule.  Debug session
+    -- 20261205_213607_4_shakedown_bcb bot1 t=85540: halted behind hostile
+    -- base (136,123), the fire gate held every shot, pill #3 killed it.
+    local los_base_blocked = false
+    if C.KILL_LGM_LOS_BASES and matched_elm then
+      los_base_blocked = require("kill_lgm").line_base_blocked(world, tmx, tmy,
+                                                               matched_elm.mx, matched_elm.my)
+      if los_base_blocked then
+        in_shooting_range = false
+        if state._kill_lgm_engaged_id == goal.target_id then state._kill_lgm_engaged_id = nil end
+      end
+    end
     -- Sticky engage: once we've crossed into shooting range for THIS
     -- LGM (same target_id), stay in engage mode even if the LGM later
     -- drifts back out of range.  Reverting to approach would brake the
@@ -4243,7 +4786,7 @@ local function steer_core(state, world, info, goal)
     local r = goal.sea_route
     local anchor, ad = 1, nil
     for i = 1, #r do
-      local d = U.mdist(tmx, tmy, r[i][1], r[i][2])
+      local d = U.rdist(tmx, tmy, r[i][1], r[i][2])
       if ad == nil or d < ad then ad, anchor = d, i end
     end
     local idx = math.min(#r, anchor + (C.SEA_ROUTE_LOOKAHEAD or 3))
@@ -4310,18 +4853,20 @@ local function steer_core(state, world, info, goal)
       local dist = U.wdist(info.tankx, info.tanky, swx, swy)
       local aim_dir = U.aim_at_f(info.tankx / 256.0, info.tanky / 256.0,
                                  S[1] + 0.5, S[2] + 0.5)
-      local corr = U.adiff(info.direction, aim_dir)
+      local corr = U.adiff(U.gun_angle(info), aim_dir)
       local h, t = U.aim_turn_bits(corr, 6, 1)
       keys = bit.bor(keys, h); taps = bit.bor(taps, t)
-      local target_sl = KL.sightlen_for(dist)
-      keys = bit.bor(keys, KL.gunrange_key(info.gunrange, target_sl))
-      local cur_sl = info.gunrange or 14
-      local travel = 128 * cur_sl
-      local rad    = (info.direction or 0) * C.TWO_PI / 256
-      local ex_wx  = info.tankx + math.sin(rad) * travel
-      local ex_wy  = info.tanky - math.cos(rad) * travel
-      local off_dx, off_dy = ex_wx - swx, ex_wy - swy
-      local land_off = math.sqrt(off_dx * off_dx + off_dy * off_dy)
+      local target_sl, cur_sl, land_off = mine_shot(info, swx, swy)
+      -- A HELD range key moves the sight 2 units per think, so a 1-unit gap
+      -- held steps over the best sight and back (8,6,8,6 for a best of 7)
+      -- and the shot never fires. The last unit is a TAP (one packet = one
+      -- unit), as init.lua capture_sight_step does.
+      local gr_key = KL.gunrange_key(cur_sl, target_sl)
+      if math.abs(cur_sl - target_sl) <= 1 then
+        taps = bit.bor(taps, gr_key)
+      else
+        keys = bit.bor(keys, gr_key)
+      end
       local now_t = state.tick or 0
       local in_flight = goal._sea_shot_eta and now_t < goal._sea_shot_eta
       -- Stop the moment the tile stops being dry land: the mine has gone off,
@@ -4410,6 +4955,23 @@ local function steer_core(state, world, info, goal)
       goal_dist = U.wdist(info.tankx, info.tanky, U.m2w(nav_mx), U.m2w(nav_my))
 
       -- Nav debug overlay (same as the generic navigate branch below)
+    elseif (C.REFUEL_PAD_PARK or C.BASE_SHIELD_CLOSE_PARK)
+           and goal.substate ~= "wait_for_ally" then
+      -- On the base tile.  C.REFUEL_PAD_PARK: when only part of the tile is
+      -- in pill range, drive to the safe park point inside it (same shape as
+      -- the generic "on the destination tile, steer to the point" step);
+      -- once out of range + REFUEL_PARK_MARGIN of every partial pill,
+      -- move_dir stays nil and the tank brakes.  The engine refuels anywhere
+      -- on the tile, so the refuel timer keeps running while it moves.
+      local pwx, pwy = M.refuel_park_target(state, world, info, goal)
+      if pwx then
+        move_dir    = U.aim_at(info.tankx, info.tanky, pwx, pwy)
+        target_dist = U.wdist(info.tankx, info.tanky, pwx, pwy)
+        goal_dist   = target_dist
+        -- Read by the next-goal lookahead below: no swerve to the next goal
+        -- while we drive to the park point on this tile.
+        goal._park_steer_tick = state.tick
+      end
     end
 
   elseif goal.kind ~= "none" then
@@ -4424,7 +4986,7 @@ local function steer_core(state, world, info, goal)
     -- the per-tick dijkstra slate (O(1) smart_cost_dij_only) — that's the
     -- cheapest point-blank spot a tank can actually get to. If NONE of the
     -- neighbours is reachable (base walled in / behind water), fall back to the
-    -- closest non-water adjacent tile by Manhattan (old behaviour).
+    -- closest non-water adjacent tile by U.rdist (old behaviour).
     if goal.kind == "attack_base" then
       local bmx, bmy = goal.mx, goal.my
       local bf = info.inboat and 1 or 0
@@ -4435,15 +4997,19 @@ local function steer_core(state, world, info, goal)
       -- the tank crawls around the base instead of firing (seen when a
       -- capture_base drive-over degrades to attack_base after the base
       -- restocked above capturable armour).
+      -- ATTACK_BASE_LANE_FRIENDLY_PILL: not a tile marked in goal._ab_lane_bad
+      -- (our own pill in the real shot lane from there).
       if math.abs(tmx - bmx) <= 1 and math.abs(tmy - bmy) <= 1
-         and not (tmx == bmx and tmy == bmy) then
+         and not (tmx == bmx and tmy == bmy)
+         and not (goal._ab_lane_bad and goal._ab_lane_bad[tmy * 256 + tmx]) then
         best_amx, best_amy = tmx, tmy
       else
       for dy = -1, 1 do
         for dx = -1, 1 do
           if dx ~= 0 or dy ~= 0 then
             local cx, cy = U.mclamp(bmx + dx), U.mclamp(bmy + dy)
-            if not U.is_water(U.ttype(cx, cy)) then
+            if not U.is_water(U.ttype(cx, cy))
+               and not (goal._ab_lane_bad and goal._ab_lane_bad[cy * 256 + cx]) then
               local c = cpf.smart_cost_dij_only(cpf.KIND_NORMAL, cx, cy, bf)
               if c and c < best_c then best_c = c; best_amx, best_amy = cx, cy end
             end
@@ -4457,7 +5023,7 @@ local function steer_core(state, world, info, goal)
         for _, delta in ipairs({{-1,0},{1,0},{0,-1},{0,1}}) do
           local cx, cy = U.mclamp(bmx + delta[1]), U.mclamp(bmy + delta[2])
           if not U.is_water(U.ttype(cx, cy)) then
-            local d = math.abs(cx - tmx) + math.abs(cy - tmy)
+            local d = U.rdist(cx, cy, tmx, tmy)
             if d < best_d then best_d = d; best_amx, best_amy = cx, cy end
           end
         end
@@ -4484,6 +5050,33 @@ local function steer_core(state, world, info, goal)
       nav_my = bit.rshift(info.man_y, 8)
       nav_wx = info.man_x
       nav_wy = info.man_y
+    end
+    -- C.DEFEND_STAY_SPOT: a defend_pill goal drives to (or stays on) the
+    -- safe square inside DEFEND_ARRIVE_RADIUS of the pill picked this tick
+    -- by the goal validity check (init.lua, goals.defend_stay_spot), not
+    -- onto the pill square.  The normal danger-aware path below takes it
+    -- there.  Goal + distance only; the alarm state plays no part.
+    if goal.kind == "defend_pill" and C.DEFEND_STAY_SPOT
+       and goal._stay_tick == state.tick and goal._stay_mx then
+      nav_mx, nav_my = goal._stay_mx, goal._stay_my
+      nav_wx, nav_wy = U.m2w(nav_mx), U.m2w(nav_my)
+    end
+    -- Focused spike spot, "cluster" rule: drive to the safest stand place
+    -- (goals.lua plan tile block, focus_vote.best_stand); builder.lua sends
+    -- the builder from there.
+    if goal.kind == "place_pill_strategic" and goal._focus_spike and goal._stand_mx then
+      nav_mx, nav_my = goal._stand_mx, goal._stand_my
+      nav_wx, nav_wy = U.m2w(nav_mx), U.m2w(nav_my)
+    end
+    -- REPAIR_STANDOFF (2026-11-03): a repair_pill goal drives to its standoff
+    -- square (repair_standoff.lua) and stops there; the repair feeder sends
+    -- the builder from it. No standoff: the pill square, as before.
+    if goal.kind == "repair_pill" then
+      local so_mx, so_my = M.repair_standoff_nav(state, goal)
+      if so_mx then
+        nav_mx, nav_my = so_mx, so_my
+        nav_wx, nav_wy = U.m2w(nav_mx), U.m2w(nav_my)
+      end
     end
     if goal.kind == "attack_pill" or goal.kind == "pill_place" then
       if goal.wall_shield and goal.substate == "approach" and goal.prebuild_mx then
@@ -4572,6 +5165,8 @@ local function steer_core(state, world, info, goal)
         pf.next_mx, pf.next_my = nx, ny
         pf.age = 0
         pf.path_chain = cpf.dijkstra_trace_path(cpf.KIND_NORMAL, nav_mx, nav_my)
+        pf.chain_goal_kind = state.goal and state.goal.kind
+        pf.chain_goal_tid = state.goal and state.goal.target_id
       end
     end
     if not nx then
@@ -4695,6 +5290,42 @@ local function steer_core(state, world, info, goal)
   -- turn-rate / threat-cap / final keys+taps decision block below).
   local _t_nav_apply_start = BRAIN_PROFILE and clock_us() or 0
 
+  -- LGM_WALLED_KILL "on_pill" (goals.lgm_walled_kind): our builder stands
+  -- on a live pill square. He cannot move and the tank cannot drive onto
+  -- the pill to fetch him, so the path search can only take us next to it.
+  -- Once we are within the reach the wall-clear below uses (768 wu, three
+  -- squares), stop, face his square and fire. The shell hits the pill and
+  -- kills him (lgm.c lgmBlastCatches); danger.fire_block lets it through,
+  -- and he parachutes home. Any owner: our own pill takes the hit too.
+  if goal.kind == "rescue_lgm" and state.lgm_walled == "on_pill"
+     and C.LGM_WALLED_KILL and (info.shells or 0) > 0 and info.man_x then
+    local pmx = bit.rshift(info.man_x, 8)
+    local pmy = bit.rshift(info.man_y, 8)
+    local pwx, pwy = U.m2w(pmx), U.m2w(pmy)
+    local pdist = U.wdist(info.tankx, info.tanky, pwx, pwy)
+    if pdist < 768 then
+      state.wall_clearing = true
+      local aim_dir = U.aim_at(info.tankx, info.tanky, pwx, pwy)
+      local corr    = U.adiff(U.gun_angle(info), aim_dir)
+      if     corr >  10 then keys = bit.bor(keys, KEY_TURNRIGHT)
+      elseif corr < -10 then keys = bit.bor(keys, KEY_TURNLEFT)
+      elseif corr >   2 then taps = bit.bor(taps, KEY_TURNRIGHT)
+      elseif corr <  -2 then taps = bit.bor(taps, KEY_TURNLEFT)
+      end
+      if info.speed > 0 then keys = bit.bor(keys, KEY_SLOWER) end
+      if math.abs(corr) < 8 then taps = bit.bor(taps, KEY_SHOOT) end
+      if state.tick % 10 == 0 then
+        log.reason("steer", {
+          mode = "lgm_on_pill_shoot",
+          pill_mx = pmx, pill_my = pmy,
+          pill_dist = pdist, aim_corr = corr,
+          firing = math.abs(corr) < 8,
+        })
+      end
+      return keys, taps
+    end
+  end
+
   -- No goal or idle: brake to a stop.
   -- When attack_in_range, skip the navigation block and fall through to
   -- the engage aim/shoot block below.
@@ -4702,6 +5333,7 @@ local function steer_core(state, world, info, goal)
   -- we're within shell range of the base, don't return early — fall through to
   -- the attack_base shooting block. Covers BOTH a point-blank rush (adjacent)
   -- and a crossfire-safe standoff engage point picked out at range.
+  M.note_base_shot(state, goal, info)
   local attack_base_engaging = (goal.kind == "attack_base" and move_dir == nil
     and U.wdist(info.tankx, info.tanky, goal.wx, goal.wy) <= (C.ATTACK_PILL_RANGE or 9.5) * 256)
   if move_dir == nil and not attack_in_range and not attack_base_engaging then
@@ -4772,7 +5404,7 @@ local function steer_core(state, world, info, goal)
               wall_clearing = true
               state.wall_clearing = true
               local aim_dir = U.aim_at(info.tankx, info.tanky, base_wx, base_wy)
-              local corr    = U.adiff(info.direction, aim_dir)
+              local corr    = U.adiff(U.gun_angle(info), aim_dir)
               if     corr >  10 then keys = bit.bor(keys, KEY_TURNRIGHT)
               elseif corr < -10 then keys = bit.bor(keys, KEY_TURNLEFT)
               elseif corr >   2 then taps = bit.bor(taps, KEY_TURNRIGHT)
@@ -4804,7 +5436,7 @@ local function steer_core(state, world, info, goal)
             wall_clearing = true
             state.wall_clearing = true
             local aim_dir = U.aim_at(info.tankx, info.tanky, wall_wx, wall_wy)
-            local corr    = U.adiff(info.direction, aim_dir)
+            local corr    = U.adiff(U.gun_angle(info), aim_dir)
 
             -- Turn to face the wall
             if     corr >  10 then keys = bit.bor(keys, KEY_TURNRIGHT)
@@ -4967,10 +5599,15 @@ local function steer_core(state, world, info, goal)
       -- ALWAYS-ON reference rings on the swept pill, EVERY capture_pill tick
       -- (not just while the hunt is engaged): the OUTER ring is the shoot/search
       -- radius (CAPTURE_LGM_HUNT_RADIUS) -- a hostile LGM inside it counts as on
-      -- this pill; the INNER ring is the fire distance (CAPTURE_LGM_HUNT_FIRE_WU,
-      -- in wu -> tiles).  NOTE the fire GATE in code is measured impact-to-MAN
-      -- (and exact-tile when he stands on a solid square), so this inner ring is
-      -- a distance REFERENCE drawn on the pill, not the literal gate centre.
+      -- this pill; the MIDDLE ring is the fire distance (the capture fire check
+      -- in force, kill_lgm.tuning().capture_fire_wu); the next ring is the
+      -- engine's real kill radius (C.LGM_ENGINE_KILL_WU, lgm.c
+      -- MAP_SQUARE_MIDDLE = 128 wu), and the INNERMOST is the aim target
+      -- (C.LGM_KILL_AIM_WU, only while the LGM-kill package is on), so the
+      -- picture shows what we shoot at, what we aim for, AND what would
+      -- actually kill.  NOTE the fire check in code is measured impact-to-MAN
+      -- (and exact-tile when he stands on a solid square), so these are
+      -- distance REFERENCES drawn on the pill, not the literal check centre.
     end
 
     if     turn_corr >  10 then keys = bit.bor(keys, KEY_TURNRIGHT)
@@ -5057,9 +5694,14 @@ local function steer_core(state, world, info, goal)
     }
     local sub = goal.substate
     local precise_landing = sub and PRECISE_SUBSTATES[sub]
+    -- Navigation's own heading error, before the lookahead below can swap
+    -- `correction` for the next goal's.  The turn keys above already steer by
+    -- it; C.STEER_CAPTURE_TURN_CIRCLE_CAP reads it for its speed cap.
+    local nav_corr = correction
     local lookahead_active = false
     if state.next_goal and eff_dist < brake_dist and not info.inboat
-       and not precise_landing then
+       and not precise_landing
+       and not (goal._park_steer_tick ~= nil and goal._park_steer_tick == state.tick) then
       local ng = state.next_goal
       move_dir   = U.aim_at(info.tankx, info.tanky, ng.wx, ng.wy)
       eff_dist   = U.wdist(info.tankx, info.tanky, ng.wx, ng.wy)
@@ -5171,7 +5813,7 @@ local function steer_core(state, world, info, goal)
     local turn_base_cap = 0
     local turn_factor   = 1.0
     local turn_capped   = 256    -- after ramp, before distance ease
-    local ramp_start    = plow_through and 20 or 10
+    local ramp_start    = plow_through and 20 or U.TURN_CAP_START
     -- Hard distance gate: while target is >= 4 tiles out we keep the
     -- turn-cap OFF entirely (turn_max_speed stays 256 = full speed) for
     -- every goal type, plow or not. Inside 4 tiles the heading-error
@@ -5182,7 +5824,13 @@ local function steer_core(state, world, info, goal)
     -- the map.
     local dist_t        = eff_dist / 256.0
     local plow_ease     = (dist_t >= 4) and 1.0 or 0.0  -- legacy var name kept for viz
-    if abs_corr > ramp_start and dist_t < 4 then
+    -- C.STEER_TURN_CAP_NEXT_SQUARE: past 4 tiles the cap also applies when
+    -- the square the heading error is measured to (the route square, or
+    -- next_goal under the lookahead) is inside the turning circle, so a tank
+    -- far from its goal no longer drives circles round that square. Small
+    -- heading wobble stays outside the circle and keeps full speed.
+    if M.turn_cap_on(info, tmx, tmy, abs_corr, ramp_start, dist_t,
+                     lookahead_active and eff_dist or target_dist) then
       if plow_through then
         turn_base_cap = (under_fire or race_mode)
                         and U.nav_turn_cap(C.NAV_TOP_SPEED, C.NAV_TURN_TOP_SPEED) * 2
@@ -5196,7 +5844,7 @@ local function steer_core(state, world, info, goal)
                         and U.nav_turn_cap(C.NAV_TOP_SPEED, C.NAV_TURN_TOP_SPEED)
                         or U.nav_turn_cap(C.NAV_CRUISE_SPEED, C.NAV_TURN_CRUISE_SPEED)
       end
-      turn_factor    = 1.0 - math.min((abs_corr - ramp_start) / 70.0, 1.0)
+      turn_factor    = 1.0 - math.min((abs_corr - ramp_start) / U.TURN_CAP_RAMP, 1.0)
       -- The floor keeps a hard-turning tank creeping forward rather than
       -- pivoting on the spot. On the 20260905_231835 bot3 drowning the nav
       -- target was a ~172 deg u-turn, turn_factor rounded to 0, and this
@@ -5204,12 +5852,43 @@ local function steer_core(state, world, info, goal)
       -- With C.TURN_CAP_UTURN_PIVOT the floor drops to 0 while the u-turn
       -- latch is committed THIS tick, so a committed u-turn pivots in place
       -- and only rolls again once the heading error is out of the ramp.
-      local turn_floor = 6
+      local turn_floor = U.TURN_CAP_FLOOR
       local uturn_pivot = C.TURN_CAP_UTURN_PIVOT
                           and state._uturn and state._uturn.t == state.tick
       if uturn_pivot then turn_floor = 0 end
       turn_capped    = math.max(turn_floor, math.floor(turn_factor * turn_base_cap))
       turn_max_speed = turn_capped
+    end
+    -- C.STEER_CAPTURE_TURN_CIRCLE_CAP (keel false, 2026-11-14): on the last
+    -- step of capture_pill, the pill's own square is the steering target and
+    -- the tank must drive over it.  The cap above is the plow one (twice the
+    -- cruise cap), and under the goal lookahead it reads the NEXT goal's
+    -- heading error and distance, so it was often off.  A tank already moving
+    -- when it came near a dead pill kept speed 44-48, its turning circle was
+    -- wider than the pill's distance, and it drove circles round the pill
+    -- (pilltag_guard_quickly_takes_prize_a_hunter_kills: player 0 one square
+    -- off, heading error 62-69 brads the whole time, while player 1 drove
+    -- straight onto it).  With this on, the speed is also capped at the
+    -- highest speed whose turning circle still reaches the square
+    -- (M.turn_circle_speed: the turning-circle test of
+    -- C.STEER_TURN_CAP_NEXT_SQUARE solved for speed), from navigation's own
+    -- heading error (the one the turn keys steer by).  Engine turn physics
+    -- only, no new value.  capture_pill only (not capture_base).
+    -- The cap is set 4 below the circle speed.  The plow brake below only
+    -- brakes when info.speed > turn_max_speed + 4, and info.speed moves in
+    -- steps of 4 (brain_data.c: engine speed x 4).  So with the cap at the
+    -- circle speed the tank settled up to 4 above it, and its circle was about
+    -- 41 wu wider than the formula.  4 = that brake band (one speed step).
+    if C.STEER_CAPTURE_TURN_CIRCLE_CAP and plow_through
+       and goal.kind == "capture_pill" and goal.mx
+       and state._steer_lx == goal.mx and state._steer_ly == goal.my then
+      local PLOW_BRAKE_BAND = 4  -- the "+ 4" in the plow brake tests below
+      local circle_cap = M.turn_circle_speed(math.abs(nav_corr), target_dist,
+        M.turn_rate_brads(info, U.ttype_peek(tmx, tmy)))
+      if circle_cap < 256 then
+        circle_cap = math.max(0, circle_cap - PLOW_BRAKE_BAND)
+      end
+      if circle_cap < turn_max_speed then turn_max_speed = circle_cap end
     end
 
     -- Plow-mode debug viz: two live lines below the tank (state + decision).
@@ -5236,43 +5915,9 @@ local function steer_core(state, world, info, goal)
     --                   plow with a far target this goes back to 256.
     -- ───────────────────────────────────────────────────────────────────────
 
-    -- Pace the LGM: if the builder is out on a *build* mission, limit tank
-    -- speed so we don't outrun him (important when building bridges).
-    -- Farming is excluded: the LGM walks ahead to chop a tree and returns;
-    -- the tank has no reason to slow down for that.
-    local lgm_out = info.man_status == C.LGM_MOVING
-    local lgm_is_farming = state.builder.last_action == BUILDMODE_FARM
-    local lgm_speed_cap = nil
-    -- capture_pill / capture_base are exempt: captures are races (builder.lua
-    -- already skips new repair/farm dispatches mid base-race for the same
-    -- reason), and the grab itself never needs the LGM — a dead pill or a
-    -- base is collected by driving onto it. Sprint to the objective and let
-    -- the LGM catch up while we sit on it. (Saw a capture_pill crawl at the
-    -- pace cap for 300+ ticks two tiles from a free pill because the builder
-    -- was out on an unrelated road job.)
-    if lgm_out and not lgm_is_farming and goal.kind ~= "escape_water"
-       and goal.kind ~= "rescue_lgm"
-       and goal.kind ~= "capture_pill" and goal.kind ~= "capture_base" then
-      -- Estimate LGM speed: use the terrain at the LGM's position
-      local man_mx = bit.rshift(info.man_x, 8)
-      local man_my = bit.rshift(info.man_y, 8)
-      local man_tt = U.ttype(man_mx, man_my)
-      local man_spd = C.MAN_SPEED[man_tt] or 0
-      -- If LGM is on his blessed build square, he moves at full speed
-      if man_spd == 0 then man_spd = C.MAN_SPEED_BLESSED end
-      lgm_speed_cap = man_spd
-    end
-
-    -- Smart LGM pickup: if LGM is nearby and arriving soon, adjust behavior.
-    -- In a boat: stop completely so LGM can reach us before we sail away.
-    -- Very close: don't pace at all, LGM will catch up naturally.
-    local lgm_nearby = state.builder and state.builder.lgm_nearby
-    if lgm_nearby and info.inboat then
-      lgm_speed_cap = 0  -- full stop in boat
-    elseif lgm_nearby and state.builder.lgm_arrival_ticks
-           and state.builder.lgm_arrival_ticks < C.LGM_NEARBY_NOPACE_TICKS then
-      lgm_speed_cap = nil  -- arriving imminently, don't slow down
-    end
+    -- Builder pacing: the man-speed cap for this tick, or nil (no cap); 0 =
+    -- the boat full stop. M.lgm_pace_cap (bottom of this file).
+    local lgm_speed_cap = M.lgm_pace_cap(state, info, goal)
 
     -- Slightly slower than the LGM so he can catch up
     local tank_pace = lgm_speed_cap and math.max(1, math.floor(lgm_speed_cap * 0.7))
@@ -5535,16 +6180,27 @@ local function steer_core(state, world, info, goal)
       local perc = state.perc or {}
       local shot_fired = false
 
-      -- Enemy tanks
-      if not shot_fired then
+      -- Enemy tanks. C.DRIVEBY_YIELD_LGM_KILL: not while the kill-LGM fire
+      -- check has a builder in range (kill_lgm.man_in_fire_range).
+      if not shot_fired
+         and not (C.DRIVEBY_YIELD_LGM_KILL
+                  and require("kill_lgm").man_in_fire_range(state, info)) then
         for _, et in ipairs(perc.enemy_tanks or {}) do
           if et.dist <= 8
              and not (state.peace and attack_mod().peace_spared(state, et.id)) then
             local aim = U.aim_at(info.tankx, info.tanky, U.m2w(et.mx), U.m2w(et.my))
-            if math.abs(U.adiff(info.direction, aim)) < 8
-               and shot_path_clear(info, world, U.m2w(et.mx), U.m2w(et.my), et.mx, et.my) then
+            -- C.DRIVEBY_REQUIRE_REACH: walk the shell at the present sight
+            -- and fire only when it reaches the tank (lgm_kill_lag_near,
+            -- 2026-11-22: at sight 2-4 the shell burst at 288-544 wu, short
+            -- of a tank 500-640 wu away). false = the longest sight, no reach.
+            local _dbr = C.DRIVEBY_REQUIRE_REACH
+            if math.abs(U.adiff(U.gun_angle(info), aim)) < 8
+               and shot_path_clear(info, world, U.m2w(et.mx), U.m2w(et.my), et.mx, et.my,
+                                   nil, nil, nil, _dbr or nil, nil,
+                                   _dbr and info.gunrange or nil, _dbr or nil) then
               taps = bit.bor(taps, KEY_SHOOT)
               shot_fired = true
+              state._shot_src = "n"   -- C.TEST_SHOT_SOURCE_SAY
               break
             end
           end
@@ -5560,10 +6216,10 @@ local function steer_core(state, world, info, goal)
           -- also DAMAGES the friendly pill, so firing past this would chip
           -- our own pill toward death. 12 leaves a safe buffer below full.
           if p.owner == "friendly" and p.health > 12 then
-            local pd = U.mdist(tmx, tmy, p.mx, p.my)
+            local pd = U.rdist(tmx, tmy, p.mx, p.my)
             if pd <= 6 then
               local aim = U.aim_at(info.tankx, info.tanky, U.m2w(p.mx), U.m2w(p.my))
-              if math.abs(U.adiff(info.direction, aim)) < 6 then
+              if math.abs(U.adiff(U.gun_angle(info), aim)) < 6 then
                 taps = bit.bor(taps, KEY_SHOOT)
                 shot_fired = true
                 break
@@ -5631,7 +6287,7 @@ local function steer_core(state, world, info, goal)
     local aim_wx = goal.aim_mx and math.floor(goal.aim_mx * 256) or goal.wx
     local aim_wy = goal.aim_my and math.floor(goal.aim_my * 256) or goal.wy
     local aim_dir = U.aim_at(info.tankx, info.tanky, aim_wx, aim_wy)
-    local corr    = U.adiff(info.direction, aim_dir)
+    local corr    = U.adiff(U.gun_angle(info), aim_dir)
 
     -- Gunsight at max range: shells travel further, hitting the pill from
     -- the greatest possible distance.
@@ -5695,9 +6351,18 @@ local function steer_core(state, world, info, goal)
     local wdist_base = U.wdist(info.tankx, info.tanky, goal.wx, goal.wy)
     local shot_ok = shot_path_clear(info, world, goal.wx, goal.wy, goal.mx, goal.my,
                                     C.ATTACK_BASE_MAX_WALLS or 1)
+    -- ATTACK_BASE_LANE_FRIENDLY_PILL: shot_path_clear checks the straight
+    -- line to the base, but the shell flies on the gun's real angle. Our own
+    -- live pill on THAT lane holds fire (below); once the heading has settled
+    -- on that lane the shot is blocked, so the stall latch lets go and nav
+    -- moves us (M.ab_lane_friendly_pill).
+    local lane_pill = (shot_ok and not info.inboat
+                       and wdist_base <= C.ATTACK_PILL_RANGE * 256)
+                      and M.ab_lane_friendly_pill(info, world, goal, wdist_base) or nil
+    if lane_pill and lane_pill.settled then shot_ok = false end
     if wdist_base <= C.ATTACK_PILL_RANGE * 256 and shot_ok and not info.inboat then
       local aim_dir = U.aim_at(info.tankx, info.tanky, goal.wx, goal.wy)
-      local corr    = U.adiff(info.direction, aim_dir)
+      local corr    = U.adiff(U.gun_angle(info), aim_dir)
 
       if info.gunrange < C.GUNSIGHT_MAX then
         keys = bit.bor(keys, KEY_MORERANGE)
@@ -5787,14 +6452,15 @@ local function steer_core(state, world, info, goal)
       -- toward dead-center (taps above) for tighter follow-up shots. Instead,
       -- simulate the shell at our CURRENT heading: if its trajectory crosses the
       -- base tile, that's good enough — shoot. The sim is bit-exact with the
-      -- engine and terminates at the first wall/pillbox/base, so "reaches the base
-      -- tile" already means no pillbox or OTHER base is in the way. We additionally
+      -- engine's shell FLIGHT but is geometry only: it does NOT stop at a
+      -- wall, pillbox or base (shot_ok above checks the straight aim line for
+      -- those; lane_pill checks THIS lane for our own pill). We additionally
       -- reject an ALLIED tank sitting in the lane (friendly fire). This kills the
       -- old corr<3 deadband that left the tank lined-up-enough but never firing.
       local firing = false
       local ally_in_lane = false
       do
-        local p = cpf.simulate_shot_angle(info.tankx, info.tanky, info.direction,
+        local p = cpf.simulate_shot_angle(info.tankx, info.tanky, U.gun_angle(info),
                                           cpf.SHOT_TANK, info.gunrange or 14)
         if p then
           local ally_tiles
@@ -5822,6 +6488,11 @@ local function steer_core(state, world, info, goal)
          and math.abs(corr) <= (C.ATTACK_BASE_POINTBLANK_CORR or 12) then
         firing = true
       end
+      -- ATTACK_BASE_LANE_FRIENDLY_PILL: our own live pill on the real lane
+      -- (heading not settled yet: keep turning, hold fire).
+      if lane_pill then
+        firing = false
+      end
       if firing then
         -- DIFFICULTY FIRE_HOLD_TICKS: pace base shelling too, but EXEMPT the
         -- close-out (base a few shots from neutral) — holding there can stall a
@@ -5835,6 +6506,9 @@ local function steer_core(state, world, info, goal)
         end
         if not _hold then
           keys = bit.bor(keys, KEY_SHOOT)
+          -- Shells now; a lower count on a later tick means the shell left
+          -- (M.note_base_shot).
+          if not goal._ab_shot_fired then goal._ab_shoot_shells = info.shells end
         end
       end
 
@@ -5890,7 +6564,7 @@ local function steer_core(state, world, info, goal)
         end
         local lgm_clear = true
         if occ then
-          local p = cpf.simulate_shot_angle(info.tankx, info.tanky, info.direction,
+          local p = cpf.simulate_shot_angle(info.tankx, info.tanky, U.gun_angle(info),
                                             cpf.SHOT_TANK, info.gunrange or 14)
           if p then
             for _, t in ipairs(p) do
@@ -5898,10 +6572,31 @@ local function steer_core(state, world, info, goal)
             end
           end
         end
-        if lgm_clear then
+        -- C.FOREST_SHOT_FIRST_HIT: fire only when the shell stops on forest
+        -- first, from this pose and from each pose the tank can reach before
+        -- the shoot key lands (steering.forest_shot_lag_check). A boat, wall,
+        -- pill or base ahead holds the shot (a shell turns a boat to river).
+        local fh_ok = true
+        if lgm_clear and C.FOREST_SHOT_FIRST_HIT then
+          local ok, poses, lag, bad = M.forest_shot_lag_check(info, world, keys)
+          if not ok then
+            fh_ok = false
+            if goal._forest_fh_hold_key ~= fkey then
+              goal._forest_fh_hold_key = fkey
+              local p0, pl = poses[1], nil
+              for _, p in ipairs(poses) do if p.k == lag and p.turn ~= 0 then pl = p end end
+              pl = pl or poses[#poses]
+              local function hs(p)
+                if not p or not p.hx then return string.format("none %s", p and p.kind or "none") end
+                return string.format("(%d,%d) %s", p.hx, p.hy, p.kind)
+              end
+            end
+          end
+        end
+        if lgm_clear and fh_ok then
           goal._forest_shot_key = fkey
           keys = bit.bor(keys, KEY_SHOOT)
-        elseif goal._forest_hold_key ~= fkey then
+        elseif not lgm_clear and goal._forest_hold_key ~= fkey then
           goal._forest_hold_key = fkey
         end
       end
@@ -6124,11 +6819,23 @@ function M.steer(state, world, info, goal)
   -- never paths through a wall). Sent only when the answer changes. Default
   -- 0 never enters this block (unless a bot_init just set it back to 0, and
   -- then it puts the cost back once).
-  if C.WALL_SHOOT_LIFE_MAX > 0 or state._walls_unshootable then
+  -- The wall cost follows the live building_life too (C.WALL_HP_FULL from
+  -- live_physics.lua): sent once when WALL_HP_FULL leaves 5, and when it
+  -- changes. Classic rules with the knob at 0 never enter.
+  local wall_full = C.WALL_HP_FULL
+  if C.WALL_SHOOT_LIFE_MAX > 0 or state._walls_unshootable
+     or wall_full ~= 5 or state._wall_cost_sent then
     local no_walls = not U.wall_shootable(info)
-    if state._walls_unshootable ~= no_walls then
+    local cost = no_walls and 1e6 or U.live_physics.wall_shoot_cost()
+    if state._walls_unshootable ~= no_walls or state._wall_cost_sent ~= cost then
       state._walls_unshootable = no_walls
-      cpf.set_config("wall_shoot_cost", no_walls and 1e6 or C.WALL_SHOOT_COST)
+      state._wall_cost_sent = cost
+      cpf.set_config("wall_shoot_cost", cost)
+    end
+    -- The shells the C pathfinder spends on a wall (configure default 5).
+    if (state._wall_shells_sent or 5) ~= wall_full then
+      state._wall_shells_sent = wall_full
+      cpf.set_config("wall_shoot_shells", wall_full)
     end
   end
   -- C.EDGE_COST_REFRESH_THINKS: see constants.lua. Default 0 never enters.
@@ -6136,7 +6843,68 @@ function M.steer(state, world, info, goal)
      and (state.tick or 0) % C.EDGE_COST_REFRESH_THINKS == 0 then
     cpf.rebuild_edge_costs()
   end
+  -- C.BUILDER_SEND_STEER_PATHS: a builder send that steers the tank
+  -- (danger.pill_send_check) drives it to the candidate's last square until
+  -- the window ends; then the goal's own nav again. It ends early when
+  -- the builder is in the tank past the command delay (the send did not
+  -- go, or he is home).
+  -- C.BUILDER_SEND_NAV_LOCK_GUARD: it also ends when the goal changes kind
+  -- or target, and when our armour falls (danger.send_steer_end).
+  -- C.BUILDER_SIM_TANK_MOVE: while our builder is out, a re-run of the
+  -- send sim on the tank's plan (every BUILDER_OUT_RESIM_EVERY ticks, and
+  -- on a goal change) keeps the old path when the new one kills him
+  -- (danger.builder_move_veto).
+  local ss = state._send_steer
+  local ss_why = ss and require("danger").send_steer_end(state, info, state.tick or 0) or nil
+  if C.BUILDER_SIM_TANK_MOVE then
+    if require("danger").builder_move_veto(state, world, info, goal, state.tick or 0, ss_why) then
+      ss_why = nil
+    end
+    ss = state._send_steer
+  end
+  if ss then
+    if ss_why then
+      state._send_steer = nil
+    else
+      -- Follow the predicted path, not a nav route to its end: drive to
+      -- the path square 2 past the one nearest the tank.
+      local p = ss.path
+      if p and #p >= 4 then
+        local tmx, tmy = bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8)
+        local bj, bd = 1, nil
+        for j = 1, #p - 1, 2 do
+          local dx, dy = p[j] - tmx, p[j + 1] - tmy
+          local d = dx * dx + dy * dy
+          if not bd or d < bd then bj, bd = j, d end
+        end
+        local j = math.min(bj + 4, #p - 1)
+        local g = ss.goal
+        if g.mx ~= p[j] or g.my ~= p[j + 1] then
+          g.mx, g.my = p[j], p[j + 1]
+          g.wx, g.wy = U.m2w(p[j]), U.m2w(p[j + 1])
+        end
+      end
+      goal = ss.goal
+    end
+  end
   local keys, taps = steer_core(state, world, info, goal)
+  -- C.BUILDER_OUT_DODGE (2026-12-11): the held input while our builder is
+  -- out (danger.builder_move_veto picked it).
+  if C.BUILDER_OUT_DODGE and C.BUILDER_SIM_TANK_MOVE and keys and state._bo_keys then
+    keys, taps = require("danger").bo_dodge_keys(state, info, keys, taps, state.tick or 0)
+  end
+  -- C.BASE_SHIELD_V2_STAY (2026-12-06): no shot at the shield pill while
+  -- the sustain loop runs (the shell lands on our own wall).
+  if C.BASE_SHIELD_V2_STAY and keys and state._bss then
+    keys, taps = require("base_shield_v2").hold_fire(state, info, keys, taps)
+  end
+  -- C.PAD_EXIT_AWAY (2026-12-11): after a base shield pad leave, no step
+  -- toward the shield pill until the tank is out of its range
+  -- (base_shield_v2 M.exit_steer). Before the cliff masks below, so they
+  -- still brake at deep sea.
+  if C.PAD_EXIT_AWAY and state._pad_exit then
+    keys, taps = require("base_shield_v2").exit_steer(state, info, goal, keys, taps)
+  end
   -- C.BOAT_SHELL_DODGE: a boat turns and changes speed to get out of the way
   -- of a hostile shell that would hit it. Default false never enters.
   if C.BOAT_SHELL_DODGE and keys and info.inboat then
@@ -6232,6 +7000,231 @@ function M.steer(state, world, info, goal)
     if (info.speed or 0) > 0 then keys = bit.bor(keys, KEY_SLOWER) end
   end
   return keys, taps
+end
+
+-- The builder pacing decision, moved out of steer_core unchanged so it can
+-- be tested (test_lgm_pace_chasing.lua). Returns the man speed the tank's
+-- cap is taken from (steer_core caps at 0.7 x this), 0 for the boat full
+-- stop, or nil for no cap.
+function M.lgm_pace_cap(state, info, goal)
+  -- Pace the LGM: if the builder is out on a *build* mission, limit tank
+  -- speed so we don't outrun him (important when building bridges).
+  -- Farming is excluded: the LGM walks ahead to chop a tree and returns;
+  -- the tank has no reason to slow down for that.
+  local lgm_out = info.man_status == C.LGM_MOVING
+  local lgm_is_farming = state.builder.last_action == BUILDMODE_FARM
+  local lgm_speed_cap = nil
+  -- capture_pill / capture_base are exempt: captures are races (builder.lua
+  -- already skips new repair/farm dispatches mid base-race for the same
+  -- reason), and the grab itself never needs the LGM — a dead pill or a
+  -- base is collected by driving onto it. Sprint to the objective and let
+  -- the LGM catch up while we sit on it. (Saw a capture_pill crawl at the
+  -- pace cap for 300+ ticks two tiles from a free pill because the builder
+  -- was out on an unrelated road job.)
+  -- LGM_WALLED_KILL: a walled-in builder (goals.lgm_walled_kind) cannot
+  -- follow the tank at all, so pacing for him only makes the trip for
+  -- shells crawl.
+  local lgm_walled = (C.LGM_WALLED_KILL and state.lgm_walled) and true or false
+  -- PT2_REPAIR_NO_PACE: a take's quick blocker repair before the first
+  -- shot (builder_pool row quick, quick_repair.pre_shoot) is a walk to a
+  -- pill beside the take and back to the tank; the
+  -- tank does not wait for him on its way in (attack.lua first_hold holds
+  -- the first shot for him). dt_demo d2 noc beside_n (Nov 24): the repair
+  -- went out at t=43 (walk 143), the paced tank reached aim at t=499; the
+  -- rule off (d0) reached it at t=315.
+  local bpj = state._bp_job
+  local quick_take = C.PT2_REPAIR_NO_PACE and bpj and bpj.quick
+                     and goal.kind == "attack_pill"
+                     and require("quick_repair").pre_shoot(goal)
+  -- C.LGM_PACE_WITH_PILLS: with 1+ pills in the tank, the builder's life
+  -- matters more than the race, so the farm, quick-take and capture
+  -- exemptions do not apply: the tank paces for him on every errand.
+  local pace_pills = C.LGM_PACE_WITH_PILLS and (info.carried_pills or 0) >= 1
+  -- C.LGM_PACE_ONLY_CHASING: pace only while he walks back and the gap
+  -- does not close (M.lgm_chase_pace). This replaces the farm, quick-take,
+  -- capture and pills tests above.
+  -- C.CAPTURE_FULL_SPEED (Andrew 2026-12-08): a capture is never paced,
+  -- in either rule, pills aboard or not. Under LGM_PACE_ONLY_CHASING the
+  -- chase record is still kept up to date (lgm_chase_pace runs first), so
+  -- the next goal reads the right phase.
+  -- C.CAPTURE_PICKUP_FIRST (Andrew 2026-12-08): a far capture with the man
+  -- out (M.capture_far_out) is not exempt: it is paced like any errand.
+  -- Under LGM_PACE_ONLY_CHASING that is only while he walks back and the
+  -- gap grows. With LGM_PACE_ONLY_CHASING off, the old rule paces it while
+  -- he is out (the capture, farm and quick-take exemptions do not apply).
+  local far_dist = C.CAPTURE_PICKUP_FIRST and M.capture_far_out(state, info, goal) or nil
+  -- A builder-send steer (danger.pill_send_check) is not paced: the shot
+  -- prediction cleared the send with the tank on that path at full speed.
+  local capture_free = (C.CAPTURE_FULL_SPEED
+                        and (goal.kind == "capture_pill" or goal.kind == "capture_base")
+                        and not far_dist)
+                       or goal._send_steer
+  local pace_now
+  if C.LGM_PACE_ONLY_CHASING then
+    if not lgm_out then state._lgm_chase = nil end
+    -- Review round 4 (finding 14): run the tracker on every tick he is out,
+    -- so tr.arrive / the walk back are seen on escape_water, rescue_lgm and
+    -- walled ticks too; the goal tests apply after.
+    local chase = lgm_out and M.lgm_chase_pace(state, info)
+    pace_now = lgm_out and goal.kind ~= "escape_water"
+               and not lgm_walled
+               and goal.kind ~= "rescue_lgm"
+               and chase
+               and not capture_free
+  else
+    pace_now = lgm_out and goal.kind ~= "escape_water"
+               and not lgm_walled
+               and goal.kind ~= "rescue_lgm"
+               and (pace_pills or far_dist
+                    or (not lgm_is_farming and not quick_take
+                        and goal.kind ~= "capture_pill" and goal.kind ~= "capture_base"))
+               and not capture_free
+  end
+  if pace_now then
+    -- Estimate LGM speed: use the terrain at the LGM's position
+    local man_mx = bit.rshift(info.man_x, 8)
+    local man_my = bit.rshift(info.man_y, 8)
+    local man_tt = U.ttype(man_mx, man_my)
+    local man_spd = C.MAN_SPEED[man_tt] or 0
+    -- If LGM is on his blessed build square, he moves at full speed
+    if man_spd == 0 then man_spd = C.MAN_SPEED_BLESSED end
+    lgm_speed_cap = man_spd
+  end
+
+  -- Smart LGM pickup: if LGM is nearby and arriving soon, adjust behavior.
+  -- In a boat: stop completely so LGM can reach us before we sail away.
+  -- Very close: don't pace at all, LGM will catch up naturally.
+  local lgm_nearby = state.builder and state.builder.lgm_nearby
+  if lgm_nearby and info.inboat then
+    lgm_speed_cap = 0  -- full stop in boat
+  elseif lgm_nearby and state.builder.lgm_arrival_ticks
+         and state.builder.lgm_arrival_ticks < C.LGM_NEARBY_NOPACE_TICKS then
+    lgm_speed_cap = nil  -- arriving imminently, don't slow down
+  end
+  if C.CAPTURE_PICKUP_FIRST then M.capture_far_pace_log(state, goal, far_dist, lgm_speed_cap) end
+  return lgm_speed_cap
+end
+
+-- C.CAPTURE_PICKUP_FIRST (Andrew 2026-12-08): is this a far capture with
+-- the builder out? Returns the straight-line distance in squares, tank to
+-- target, or nil. All must hold:
+--   * goal is capture_pill or capture_base, man out (LGM_MOVING)
+--   * target more than C.CAPTURE_PICKUP_TILES from the tank
+--   * not a sea harvest (goal.sea), a reposition or take fetch
+--     (goal.reposition / goal._for_take), a kill grab (goal.kill_grab) or
+--     a PT2 finish capture lock (state._pt2_lock): these stay full speed
+--   * man not stranded or walled in (the rescue_lgm goal owns that case)
+-- lgm_pace_cap then paces the capture for him (no CAPTURE_FULL_SPEED
+-- exemption). Within C.CAPTURE_PICKUP_TILES, or man in: full speed.
+function M.capture_far_out(state, info, goal)
+  local k = goal and goal.kind
+  if k ~= "capture_pill" and k ~= "capture_base" then return nil end
+  if info.man_status ~= C.LGM_MOVING or not info.man_x or not info.man_y then return nil end
+  if goal.sea or goal.reposition or goal._for_take or goal.kill_grab
+     or state._pt2_lock then return nil end
+  if state.lgm_stranded or state.lgm_walled then return nil end
+  if not goal.mx or not goal.my or not info.tankx or not info.tanky then return nil end
+  local dx = (goal.mx * 256 + 128 - info.tankx) / 256
+  local dy = (goal.my * 256 + 128 - info.tanky) / 256
+  local dist = math.sqrt(dx * dx + dy * dy)
+  if dist <= (C.CAPTURE_PICKUP_TILES or 10) then return nil end
+  return dist
+end
+
+-- C.CAPTURE_PICKUP_FIRST debug log: one CAPTURE_FAR_PACE line when a far
+-- capture starts being paced for the builder, one CAPTURE_FAR_PACE end
+-- line when it stops (debug mode). state._capture_far_pace holds the
+-- live run.
+function M.capture_far_pace_log(state, goal, far_dist, cap)
+  local fp = state._capture_far_pace
+  if far_dist and cap and cap > 0 then
+    if not fp or fp.kind ~= goal.kind or fp.mx ~= goal.mx or fp.my ~= goal.my then
+      state._capture_far_pace = { kind = goal.kind, mx = goal.mx, my = goal.my,
+                                  tick = state.tick or 0 }
+    end
+  elseif fp then
+    state._capture_far_pace = nil
+  end
+end
+
+-- C.LGM_PACE_ONLY_CHASING (Andrew 2026-12-08): does the tank wait for its
+-- builder this tick? Called each think while he is out (LGM_MOVING). The
+-- brain is not told the engine's going / returning state, so it is read
+-- from where he walks: danger.fb_track (the fire_block errand tracker)
+-- marks his arrival in the box round his job square and his walk back
+-- (left the box, or turned away before he got there). No job on record
+-- (no state._lgm_dispatch): he can only be walking back.
+--   out / work : no pacing. Bridge exception: a road job on a RIVER square
+--                that is the tank's square or its next path step keeps the
+--                cap, so the tank does not drive into the river first.
+--   back       : pace while the tank-man distance is above the smallest
+--                distance seen on this walk back. A closing gap sets a new
+--                smallest distance and is not paced; a gap that grows is
+--                paced until he has won it back. (A tick-to-tick test would
+--                settle at a gap that neither grows nor shrinks, and he
+--                would never catch up.)
+-- Returns pace (bool) and the phase ("out", "work", "bridge", "closing",
+-- "chase") for logs and tests. Record: state._lgm_chase, cleared by the
+-- caller while he is in the tank or dead.
+function M.lgm_chase_pace(state, info)
+  local mx, my = info.man_x, info.man_y
+  if not mx or not my then return false, "none" end
+  local tr = state._lgm_chase
+  if not tr then tr = {}; state._lgm_chase = tr end
+  local disp = state._lgm_dispatch
+  local key = disp and disp.tick or -1
+  if tr.key ~= key then tr.dmin = nil; tr.chasing = nil end
+  local track = require("danger").fb_track
+  if disp then
+    track(tr, key, mx, my, disp.x * 256 + 128, disp.y * 256 + 128, state.tick or 0, 0)
+  else
+    track(tr, key, mx, my, nil, nil, state.tick or 0, 0)
+    tr.back = true
+  end
+  if not tr.back then
+    tr.dmin = nil
+    tr.chasing = nil
+    if disp and U.ttype(disp.x, disp.y) == C.T_RIVER then
+      local tmx, tmy = bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8)
+      local pf = state.pf
+      if (disp.x == tmx and disp.y == tmy)
+         or (pf and pf.next_mx == disp.x and pf.next_my == disp.y) then
+        return true, "bridge"
+      end
+    end
+    return false, tr.arrive and "work" or "out"
+  end
+  local dx, dy = mx - info.tankx, my - info.tanky
+  local d = math.sqrt(dx * dx + dy * dy)
+  -- Review round 4 (finding 14): a chase keeps the cap until the gap is
+  -- C.LGM_PACE_CHASE_MARGIN_WU below the smallest gap (tr.chasing).
+  -- Review round 5 (finding 5): or until he is within the margin of the
+  -- tank, so a smallest gap below the margin still has an exit. Margin 0 =
+  -- the old rule: the cap ends when the gap is at or below the smallest.
+  -- The old rule is the one before round 4 (a0448ec8e^): it capped only
+  -- while d > dmin, so d == dmin is no cap. Round 4's d < dmin kept the cap
+  -- at d == dmin (a tank and builder both still stay capped); round 6
+  -- finding 6 test: margin 0 = the pre-round-4 rule on every tick.
+  if tr.chasing and tr.dmin then
+    local m = C.LGM_PACE_CHASE_MARGIN_WU or 0
+    local exit
+    if m > 0 then exit = d < tr.dmin - m or d <= m else exit = d <= tr.dmin end
+    if exit then
+      tr.chasing = nil
+      tr.dmin = d
+      return false, "closing"
+    end
+    return true, "chase"
+  end
+  if not tr.dmin or d < tr.dmin then
+    tr.dmin = d
+    return false, "closing"
+  end
+  if d > tr.dmin then
+    tr.chasing = true
+    return true, "chase"
+  end
+  return false, "closing"
 end
 
 return M

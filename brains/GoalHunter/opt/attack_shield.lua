@@ -26,6 +26,8 @@ local cpf = require("cpathfinder")
 local viz = require("viz")
 local print2   = require("print2")
 local opt      = require("optimize")
+local PC       = require("pill_cover")
+local ST       = require("standoff_terrain")  -- C.STANDOFF_NO_WATER (2026-12-05)
 local clock_us = clock_us or function() return 0 end
 
 local M = {}
@@ -131,6 +133,12 @@ do
     { t,        1.0 - t  },
     { 1.0 - t,  1.0 - t  },
   }
+  -- E3-15: v2's aims 6..9 (PT2_AIM_POINTS = 9, pilltake_v2.AIMS9: the
+  -- edge midpoints at 24 and 255 - 24 wu) for the overlay
+  M.AIM_OFFSETS_TILE[6] = { 0.5, M.AIM_INSET / 256.0 }
+  M.AIM_OFFSETS_TILE[7] = { (255 - M.AIM_INSET) / 256.0, 0.5 }
+  M.AIM_OFFSETS_TILE[8] = { 0.5, (255 - M.AIM_INSET) / 256.0 }
+  M.AIM_OFFSETS_TILE[9] = { M.AIM_INSET / 256.0, 0.5 }
   local f = M.AIM_INSET_FIRE / 256.0
   M.AIM_OFFSETS_TILE_FIRE = {
     { 0.5, 0.5 },
@@ -139,6 +147,19 @@ do
     { f,        1.0 - f  },
     { 1.0 - f,  1.0 - f  },
   }
+  -- PT2_AIM_POINTS = 9 (E3): the 5 above, then the edge midpoints (top,
+  -- right, bottom, left) at the same fire inset. Only the pill take v2 picks
+  -- aim 6..9 (pilltake_v2.AIMS9); the 5-aim loops keep the table above.
+  M.AIM_OFFSETS_TILE_FIRE9 = {}
+  for i, o in ipairs(M.AIM_OFFSETS_TILE_FIRE) do M.AIM_OFFSETS_TILE_FIRE9[i] = o end
+  M.AIM_OFFSETS_TILE_FIRE9[6] = { 0.5,      f        }
+  M.AIM_OFFSETS_TILE_FIRE9[7] = { 1.0 - f,  0.5      }
+  M.AIM_OFFSETS_TILE_FIRE9[8] = { 0.5,      1.0 - f  }
+  M.AIM_OFFSETS_TILE_FIRE9[9] = { f,        0.5      }
+end
+-- The fire offset of aim i (1..9), else the centre.
+function M.fire_aim(i)
+  return (i and M.AIM_OFFSETS_TILE_FIRE9[i]) or M.AIM_OFFSETS_TILE_FIRE[1]
 end
 M.AIM_NAMES = { "center", "TL", "TR", "BL", "BR" }
 -- Distinct colors for each aim (used by draw_overlay).
@@ -148,7 +169,17 @@ M.AIM_COLORS = {
   {  90, 230,  90, 220 },  -- 3: green
   { 110, 170, 255, 220 },  -- 4: blue
   { 230, 110, 230, 220 },  -- 5: magenta
+  -- E3-15: v2's aims 6..9 (top, right, bottom, left edge)
+  {  80, 220, 220, 220 },  -- 6: cyan
+  { 255, 160,  60, 220 },  -- 7: orange
+  { 200, 200, 200, 220 },  -- 8: grey
+  { 160, 120, 255, 220 },  -- 9: violet
 }
+-- v2's aim names 6..9, for the overlay only (AIM_NAMES stays 1..5)
+M.AIM_NAMES9 = { "center", "TL", "TR", "BL", "BR", "T", "R", "B", "L" }
+-- The highest aim index a scan may hold (v1: 5; v2: up to 9). The aims
+-- table of a v2 result holds only its best aim, so # is no length.
+M.AIM_MAX = 9
 
 -- ── Shield stamp cache — must be declared before score_aim/score_candidate ───
 -- Precomputed shot-path tile offsets (relative to pill) for every 0.25°
@@ -177,10 +208,20 @@ for _ni = 0, 32 do _NUDGE_IDX[_ni * 8] = _ni end
 -- precomp_out:   {mx=,my=} table list (from simulate_shot), or nil
 -- precomp_flat:  flat {dx1,dy1,...} relative to (pmx,pmy) for outgoing shot, or nil
 -- return_flat:   flat {dx1,dy1,...} relative to (pmx,pmy) for return-fire path, or nil
+-- score_aim cost record (step 4b measurement; no decision reads it). On only
+-- in a scan of a debug or profiled brain (M.scan sets _sap.on). Per scan:
+-- calls, total and max us, return-path spots looked at, builder walk calls
+-- (cpf.lgm_travel_ticks_map) and their us. A call >= _SAP_SLOW_US prints at
+-- once, so a scan that a budget kill stops still leaves its slow calls.
+local _sap = { on = false, n = 0, us = 0, max_us = 0, max_spots = 0, max_lgm = 0,
+               spots = 0, lgm = 0, lgm_us = 0, lgm_max_us = 0 }
+local _SAP_SLOW_US = 1000
 local function score_aim(spot_wx, spot_wy, origin_mx, origin_my,
                           pmx, pmy, pill_wx, pill_wy,
                           aim_offset, return_tiles_set, return_tiles_list,
                           world, no_builder, precomp_out, precomp_flat, return_flat)
+  local _sap_t0 = _sap.on and clock_us()
+  local _sap_spots, _sap_lgm, _sap_lgm_us = 0, 0, 0
   local target_wx = (bit.lshift(pmx, 8)) + aim_offset[1]
   local target_wy = (bit.lshift(pmy, 8)) + aim_offset[2]
 
@@ -205,15 +246,17 @@ local function score_aim(spot_wx, spot_wy, origin_mx, origin_my,
         local plist = world.pill_at and world.pill_at[tmy * 256 + tmx]
         if plist then
           for _, e in ipairs(plist) do
-            if e.pill and (e.pill.mx ~= pmx or e.pill.my ~= pmy) then
+            -- SHOT_PATH_SKIP_DEAD_PILLS: a dead pill lets the shell pass
+            if e.pill and (e.pill.mx ~= pmx or e.pill.my ~= pmy)
+               and U.pill_entry_stops_shell(world, e, tmx, tmy) then
               outgoing_blocked_by_wall = true
               break
             end
           end
         end
-        -- A base of ANY owner is solid and blocks the shot (same rule shot_path_clear uses).
-        local bentry = world.base_at and world.base_at[tmy * 256 + tmx]
-        if bentry and bentry.base then
+        -- A base blocks the shot only under the engine rule
+        -- (U.base_stops_tank_shell, the same rule shot_path_clear uses).
+        if U.base_tile_stops_tank_shell(world, tmx, tmy, origin_mx, origin_my) then
           outgoing_blocked_by_wall = true
         end
       end
@@ -236,15 +279,16 @@ local function score_aim(spot_wx, spot_wy, origin_mx, origin_my,
           local plist = world.pill_at and world.pill_at[t.my * 256 + t.mx]
           if plist then
             for _, e in ipairs(plist) do
-              if e.pill and (e.pill.mx ~= pmx or e.pill.my ~= pmy) then
+              if e.pill and (e.pill.mx ~= pmx or e.pill.my ~= pmy)
+                 and U.pill_entry_stops_shell(world, e, t.mx, t.my) then
                 outgoing_blocked_by_wall = true
                 break
               end
             end
           end
-          -- A base of ANY owner is solid and blocks the shot (matches shot_path_clear).
-          local bentry = world.base_at and world.base_at[t.my * 256 + t.mx]
-          if bentry and bentry.base then
+          -- A base blocks the shot only under the engine rule
+          -- (U.base_stops_tank_shell, matches shot_path_clear).
+          if U.base_tile_stops_tank_shell(world, t.mx, t.my, origin_mx, origin_my) then
             outgoing_blocked_by_wall = true
           end
         end
@@ -292,6 +336,7 @@ local function score_aim(spot_wx, spot_wy, origin_mx, origin_my,
         tmx, tmy = t.mx, t.my
       end
       local idx = tmy * 256 + tmx
+      _sap_spots = _sap_spots + 1
       if tmx == pmx and tmy == pmy then
         dbgadd(tmx, tmy, "skip", "pill tile")
       elseif C.BLOCKER_ORTHOGONAL_ONLY and
@@ -321,22 +366,45 @@ local function score_aim(spot_wx, spot_wy, origin_mx, origin_my,
           dbgadd(tmx, tmy, "skip", string.format("behind standoff (pdist=%.2f >= pill->standoff %.2f)", pdist, pill_to_standoff_d))
         else
           local kind = nil
-          local plist = world.pill_at and world.pill_at[idx]
-          if plist then
-            for _, e in ipairs(plist) do
-              if e.pill and e.pill.owner == "friendly" then
+          -- Knob PILL_COVER_BY_HEALTH: a pill on the square is a blocker only
+          -- when it is friendly and worth a wall or more (pill_cover.lua,
+          -- floor(health / 5)). Any other pill (enemy, neutral, dead, or a
+          -- friendly pill under 5 health) is not a blocker, and no wall can
+          -- go on it, so the square is skipped.
+          local pill_skip = nil
+          if C.PILL_COVER_BY_HEALTH then
+            local sp = PC.pill_on_square(world, tmx, tmy)
+            if sp then
+              local pw = PC.pill_walls(sp)
+              if pw >= 1 then
                 kind = "friendly_pill"
-                break
+              else
+                pill_skip = string.format("pill worth 0 walls (owner=%s hp=%s)",
+                  tostring(sp.owner), tostring(sp.health))
+              end
+            end
+          else
+            local plist = world.pill_at and world.pill_at[idx]
+            if plist then
+              for _, e in ipairs(plist) do
+                if e.pill and e.pill.owner == "friendly" then
+                  kind = "friendly_pill"
+                  break
+                end
               end
             end
           end
-          if not kind then
+          if pill_skip then
+            dbgadd(tmx, tmy, "skip", pill_skip)
+          elseif not kind then
             local tt = U.ttype(tmx, tmy)
             if tt == C.T_BUILDING then kind = "wall_full"
             elseif tt == C.T_HALFBUILD then kind = "wall_half"
             end
           end
-          if kind then
+          if pill_skip then
+            -- skipped above
+          elseif kind then
             actual_blockers[#actual_blockers + 1] =
               { mx = tmx, my = tmy, kind = kind }
             dbgadd(tmx, tmy, "ACTUAL", kind)
@@ -346,14 +414,28 @@ local function score_aim(spot_wx, spot_wy, origin_mx, origin_my,
               tt ~= C.T_DEEPSEA and tt ~= C.T_RIVER and
               tt ~= C.T_SWAMP   and tt ~= C.T_PILLBOX and
               tt ~= C.T_REFBASE and tt ~= C.T_BOAT
+            -- C.SHIELD_SLOT_FIXES: a base square is no slot (the map holds a
+            -- base as T_ROAD; the engine refuses a build on it).
+            local on_base = C.SHIELD_SLOT_FIXES and world and world.base_at
+                            and world.base_at[tmy * C.MAP_W + tmx] and true or false
+            if on_base then buildable = false end
             if no_builder then buildable = false end
             if not buildable then
-              dbgadd(tmx, tmy, "skip", no_builder and "no builder (LGM dead/unavailable)" or string.format("not buildable (terrain tt=%d)", tt))
+              dbgadd(tmx, tmy, "skip", no_builder and "no builder (LGM dead/unavailable)"
+                or (on_base and "not buildable (base)")
+                or string.format("not buildable (terrain tt=%d)", tt))
             else
               local reachable = true
               if math.abs(tmx - origin_mx) + math.abs(tmy - origin_my) > 1 then
+                local _lt0 = _sap_t0 and clock_us()
                 local ticks = cpf.lgm_travel_ticks_map(
                   origin_mx, origin_my, tmx, tmy, 0, 0, 2000, 150)
+                if _lt0 then
+                  local lus = clock_us() - _lt0
+                  _sap_lgm = _sap_lgm + 1
+                  _sap_lgm_us = _sap_lgm_us + lus
+                  if lus > _sap.lgm_max_us then _sap.lgm_max_us = lus end
+                end
                 reachable = ticks ~= -1
               end
               if reachable then
@@ -370,6 +452,19 @@ local function score_aim(spot_wx, spot_wy, origin_mx, origin_my,
           end
         end
       end
+    end
+  end
+  if _sap_t0 then
+    local us = clock_us() - _sap_t0
+    _sap.n = _sap.n + 1
+    _sap.us = _sap.us + us
+    _sap.spots = _sap.spots + _sap_spots
+    _sap.lgm = _sap.lgm + _sap_lgm
+    _sap.lgm_us = _sap.lgm_us + _sap_lgm_us
+    if us > _sap.max_us then _sap.max_us = us end
+    if _sap_spots > _sap.max_spots then _sap.max_spots = _sap_spots end
+    if _sap_lgm > _sap.max_lgm then _sap.max_lgm = _sap_lgm end
+    if us >= _SAP_SLOW_US and BRAIN_DEBUG_MODE then
     end
   end
   return out_tiles_result, outgoing_blocked_by_wall, actual_blockers, potential_blockers, unreachable_blockers, dbg
@@ -407,8 +502,16 @@ local function score_candidate(cand, pill, world, pill_wx, pill_wy, no_builder, 
 
   if not U.in_map(mx, my) then return cand end
   local tt = U.ttype(mx, my)
-  local passable = (C.TERRAIN_COST_LAND[tt] or 9999) < 9999 and not U.is_water(tt)
+  -- C.STANDOFF_NO_WATER on: the water rule is standoff_terrain's (as the C
+  -- scan_c has it), so a river square stays in here and ST.skip below drops
+  -- boat, deep sea, and river while the pill health is above
+  -- STANDOFF_NO_WATER_PILL_HP. A river square kept is scored as land and
+  -- pays STANDOFF_RIVER_LOWHP_PENALTY only in M._pick_best. Knob off: river
+  -- and deep sea are out here (the old rule).
+  local passable = (C.TERRAIN_COST_LAND[tt] or 9999) < 9999
+    and (C.STANDOFF_NO_WATER or not U.is_water(tt))
   if not passable then return cand end
+  if ST.skip(nil, "shield_scan", mx, my, pill, nil) then return cand end
   cand.valid_tile = true
 
   -- Use the candidate's actual sub-tile float position as the shooter
@@ -473,15 +576,24 @@ local function score_candidate(cand, pill, world, pill_wx, pill_wy, no_builder, 
     local aim_score = 0
     if not blocked then
       -- Weight cover by shots-to-break (mirrors the C scorer): a friendly pill
-      -- blocker is worth PILLS_MAX_HEALTH (15) vs a wall's WALL_HP_FULL (5), so
+      -- blocker is worth PILLS_MAX_HEALTH (15) vs a wall's SHIELD_WALL_COVER_SHOTS (5), so
       -- one pill on the path covers as much as a three-wall shield.
-      local pill_n = 0
+      -- Knob PILL_COVER_BY_HEALTH: a friendly pill is worth floor(health / 5)
+      -- walls instead (pill_cover.lua), so pill_walls sums those.
+      local pill_n, pill_walls = 0, 0
       for _, b in ipairs(actual_blockers) do
-        local plist = world.pill_at and world.pill_at[b.my * 256 + b.mx]
-        if plist then
-          for _, e in ipairs(plist) do
-            if e.pill and e.pill.owner == "friendly" and (e.pill.health or 0) > 0 then
-              pill_n = pill_n + 1; break
+        if C.PILL_COVER_BY_HEALTH then
+          if b.kind == "friendly_pill" then
+            pill_n = pill_n + 1
+            pill_walls = pill_walls + PC.square_walls(world, b.mx, b.my)
+          end
+        else
+          local plist = world.pill_at and world.pill_at[b.my * 256 + b.mx]
+          if plist then
+            for _, e in ipairs(plist) do
+              if e.pill and e.pill.owner == "friendly" and (e.pill.health or 0) > 0 then
+                pill_n = pill_n + 1; break
+              end
             end
           end
         end
@@ -489,13 +601,15 @@ local function score_candidate(cand, pill, world, pill_wx, pill_wy, no_builder, 
       -- Cover satisfices at PPT_COVER_TARGET_SHOTS — one friendly pill (15) is a
       -- full shield, so extra blockers add nothing and built_bonus/fewer-builds
       -- break the tie toward the minimal subset (mirrors the C scorer).
-      local WALL_W, PILL_W = C.WALL_HP_FULL or 5, C.PILLS_MAX_HEALTH or 15
+      local WALL_W, PILL_W = C.SHIELD_WALL_COVER_SHOTS or 5, C.PILLS_MAX_HEALTH or 15
       -- Of the buildable (potential) slots, assume up to num_pill_blockers become
       -- dropped pillboxes worth pill_we walls each; the rest are plain walls.
       local _we = pill_we or 3.0
       local _npb = num_pill_blockers or 0
       local pot_pill = (potential_n < _npb) and potential_n or _npb
-      local cover = PILL_W * pill_n + WALL_W * (actual_n - pill_n)
+      local pill_cover_shots = C.PILL_COVER_BY_HEALTH and (WALL_W * pill_walls)
+                               or (PILL_W * pill_n)
+      local cover = pill_cover_shots + WALL_W * (actual_n - pill_n)
                     + WALL_W * (potential_n - pot_pill) + (WALL_W * _we) * pot_pill
       local target = C.PPT_COVER_TARGET_SHOTS or 15
       if cover > target then cover = target end
@@ -575,6 +689,45 @@ local function any_ban_live(banned, now)
   return false
 end
 
+M._score_candidate = score_candidate   -- tests (test_standoff_no_water.lua)
+
+-- The best scored candidate (nil when none). Knob off: the highest score
+-- above 0, first one on a tie (the old pick). C.STANDOFF_NO_WATER on: the
+-- C scan_c pick (naShieldStandoffWaterPick): the same gate, then a boat /
+-- deep sea square, or a river square while the pill health is above
+-- STANDOFF_NO_WATER_PILL_HP, is out; a river square kept ranks by its score
+-- minus STANDOFF_RIVER_LOWHP_PENALTY. The first kept candidate takes the
+-- lead, a later one must rank strictly higher. c.score stays raw.
+function M._pick_best(candidates, pill)
+  local best
+  if not C.STANDOFF_NO_WATER then
+    for _, c in ipairs(candidates) do
+      -- Never crown a banned angle (only candidates[1] can be one -- the ring is
+      -- filtered above -- but the take must not be handed back the line it just
+      -- banned under any circumstances).
+      if not c.banned_angle and c.score > 0 and (not best or c.score > best.score) then
+        best = c
+      end
+    end
+    return best
+  end
+  local best_rank
+  local pen = C.STANDOFF_RIVER_LOWHP_PENALTY or 150
+  for _, c in ipairs(candidates) do
+    if not c.banned_angle and c.score > 0 then
+      local rej, tt = ST.water_spot_rejected(c.mx, c.my, pill)
+      if not rej then
+        local rank = c.score
+        if tt == C.T_RIVER then rank = rank - pen end
+        if not best or rank > best_rank then
+          best, best_rank = c, rank
+        end
+      end
+    end
+  end
+  return best
+end
+
 -- Build an empty candidate skeleton at the given (cx, cy, deg).
 local function make_candidate(cx, cy, deg, offset_deg, kind)
   return {
@@ -602,6 +755,9 @@ function M.scan(pill, world, standoff_mx, standoff_my, standoff_deg,
                 standoff_cx, standoff_cy, radius, no_builder, tank_armour,
                 positions, step_deg, num_pill_blockers, banned, ban_now)
   if not pill or not world then return { candidates = {}, best = nil } end
+  -- SHIELD_SCAN_SLICED: M.scan_slice runs this scan in a coroutine and sets
+  -- M._slice (nil in a one-call scan). See sl_unit below.
+  local SL = M._slice
   -- How many friendly pillboxes we can drop onto buildable slots (carried pills,
   -- capped by the caller). The combo scorer counts each as PILL_WE walls of cover.
   num_pill_blockers = num_pill_blockers or 0
@@ -675,15 +831,48 @@ function M.scan(pill, world, standoff_mx, standoff_my, standoff_deg,
       min_chain = math.min(min_chain + 1, 3)
     end
 
+    -- Only LIVE pills go in: a shell passes over a dead pill (pillsHitSlot
+    -- needs armour > 0), so a dead pill neither blocks our own shot nor
+    -- shields us. scan_c blocks an aim on any pill in this table that sits
+    -- on our outgoing path.
     local pill_table = {}
+    -- Knob PILL_COVER_BY_HEALTH (scan_c args 25/26): the health of each
+    -- pill_table entry, in the same order, and the squares of dead pills
+    -- (no shell stops on them, but no wall can go there). Off: nil, nil, and
+    -- scan_c scores exactly as before.
+    local by_hp = C.PILL_COVER_BY_HEALTH
+    local pill_hp_table = by_hp and {} or nil
+    local dead_pill_sq  = by_hp and {} or nil
     if world.pill_at then
       for _, plist in pairs(world.pill_at) do
         for _, e in ipairs(plist) do
-          if e.pill then
+          if e.pill and (e.pill.health or 0) > 0 then
             local p = e.pill
             pill_table[#pill_table+1] = p.mx
             pill_table[#pill_table+1] = p.my
             pill_table[#pill_table+1] = (p.owner == "friendly") and 1 or 0
+            if by_hp then pill_hp_table[#pill_hp_table+1] = PC.cover_health(p) end
+          elseif by_hp and e.pill and not e.pill.in_tank then
+            local p = e.pill
+            dead_pill_sq[#dead_pill_sq+1] = p.mx
+            dead_pill_sq[#dead_pill_sq+1] = p.my
+          end
+        end
+      end
+    end
+
+    -- C.SHIELD_SLOT_FIXES (scan_c arg 31): the base squares in the scan's
+    -- 17x17 box round the pill, flat {mx1,my1, ...}; no slot goes there.
+    -- nil = off (an older exe ignores the arg).
+    local base_sq = nil
+    if C.SHIELD_SLOT_FIXES and world.base_at then
+      base_sq = {}
+      for k in pairs(world.base_at) do
+        if type(k) == "number" then
+          local bx, by = k % C.MAP_W, math.floor(k / C.MAP_W)
+          if math.abs(bx - pmx) <= 8 and math.abs(by - pmy) <= 8 then
+            base_sq[#base_sq + 1] = bx
+            base_sq[#base_sq + 1] = by
           end
         end
       end
@@ -698,8 +887,23 @@ function M.scan(pill, world, standoff_mx, standoff_my, standoff_deg,
       n_fav, fs1, fb1, fs2, fb2, min_chain, max_bonus,
       NUM, SDG,
       num_pill_blockers, PILL_WE,
-      C.SHIELD_ADJ_FRIENDLY_PENALTY or 3)   -- arg 24: C mirror of the adjacency penalty
+      C.SHIELD_ADJ_FRIENDLY_PENALTY or 3,   -- arg 24: C mirror of the adjacency penalty
+      pill_hp_table, dead_pill_sq,          -- args 25/26: PILL_COVER_BY_HEALTH (nil = off)
+      -- args 27..30: C.STANDOFF_NO_WATER, the C copy of standoff_terrain's
+      -- rule (false = off, no terrain read). scan_c skips a boat / deep sea
+      -- winner, and a river one while the pill health is above
+      -- STANDOFF_NO_WATER_PILL_HP; a river candidate it keeps ranks by its
+      -- total minus STANDOFF_RIVER_LOWHP_PENALTY.
+      C.STANDOFF_NO_WATER and true or false, ST.pill_hp(pill),
+      C.STANDOFF_NO_WATER_PILL_HP or 3, C.STANDOFF_RIVER_LOWHP_PENALTY or 150,
+      base_sq)                              -- arg 31: SHIELD_SLOT_FIXES (nil = off)
 
+    -- C.STANDOFF_NO_WATER, belt and braces: scan_c applies the rule itself
+    -- (args 27..30), so this only fires on an older exe whose scan_c ignores
+    -- those args. Then the C winner falls through to the Lua path below.
+    if r and r[1] ~= 0 and ST.skip(nil, "shield_scan_c", r[4], r[5], pill, nil) then
+      r = nil
+    end
     if r then
       local standoff_cand = { cx = sx, cy = sy,
                                mx = standoff_mx or math.floor(sx),
@@ -786,6 +990,43 @@ function M.scan(pill, world, standoff_mx, standoff_my, standoff_deg,
   -- nudged aim, it uses the neighbor's position at the same nudge distance —
   -- pre-computed here as a full ring so no trajectory is simulated more than
   -- once per (nudge_wu, aim_idx) across all candidates.
+  -- SHIELD_SCAN_SLICED: the slate calls are kept in SL.buf and made in order
+  -- just before run_neighbor_bonus (another scan between two slices may use
+  -- the slate). One call: straight to gh_shield, as before.
+  local function slate_clear(n)
+    if SL then SL.buf[#SL.buf + 1] = { 0, n } else gh_shield.slate_clear(n) end
+  end
+  local function slate_set(...)
+    if SL then SL.buf[#SL.buf + 1] = { 1, ... } else gh_shield.slate_set(...) end
+  end
+  local function slate_set_nudge_used(ci, ai0, ni)
+    if SL then SL.buf[#SL.buf + 1] = { 2, ci, ai0, ni } else gh_shield.slate_set_nudge_used(ci, ai0, ni) end
+  end
+  -- SHIELD_SCAN_SLICED: one unit of work (fn(a1, a2)). A slice stops before
+  -- a unit when the slice's stop time (SL.stop) is past and the slice ran a
+  -- unit already. A budget kill inside a unit puts the unit back (its slate
+  -- calls are cut, undo() undoes its other writes), the slice ends with the
+  -- kill (M.scan_slice raises it again) and the unit runs again on the next
+  -- slice. Every unit writes only its own outputs, so a run again is the same.
+  local function sl_unit(undo, fn, a1, a2)
+    if not SL then return fn(a1, a2) end
+    while true do
+      if SL.ran and clock_us() >= SL.stop then coroutine.yield("slice") end
+      local n0 = #SL.buf
+      local ok, err = pcall(fn, a1, a2)
+      if ok then
+        SL.ran = true
+        SL.units = SL.units + 1
+        return
+      end
+      for i = #SL.buf, n0 + 1, -1 do SL.buf[i] = nil end
+      if undo then undo(a1, a2) end
+      if not tostring(err):find("tick_budget_exceeded", 1, true) then error(err, 0) end
+      SL.n_kill = SL.n_kill + 1
+      coroutine.yield("kill", err)
+    end
+  end
+
   local NUDGE_STEP_WU = 8    -- 0.03125 tiles per step (half a gu)
   local NUDGE_MAX_STEPS = 32 -- cap at 256 wu = 1 tile forward
 
@@ -825,7 +1066,7 @@ function M.scan(pill, world, standoff_mx, standoff_my, standoff_deg,
     if not ring_d then ring_d = {}; nudge_rings[nudge_wu] = ring_d end
     if ring_d[ai] then return ring_d[ai] end
     local aim_ring = {}
-    for ci, c in ipairs(candidates) do
+    local function ring_entry(ci, c)
       local nwx, nwy = nudge_origin(ci, nudge_wu)
       local nmx = math.floor(nwx / 256)
       local nmy = math.floor(nwy / 256)
@@ -873,7 +1114,7 @@ function M.scan(pill, world, standoff_mx, standoff_my, standoff_deg,
       -- Populate slate nudge slot for this (ci, nudge, ai).
       if gh_shield then
         local ni = __idiv(nudge_wu, NUDGE_STEP_WU)
-        gh_shield.slate_set(ci, ni, ai - 1, blk and true or false,
+        slate_set(ci, ni, ai - 1, blk and true or false,
           #a_list,
           a_list[1] and a_list[1].mx - pmx or 0, a_list[1] and a_list[1].my - pmy or 0,
           a_list[2] and a_list[2].mx - pmx or 0, a_list[2] and a_list[2].my - pmy or 0,
@@ -888,6 +1129,8 @@ function M.scan(pill, world, standoff_mx, standoff_my, standoff_deg,
           p_list[5] and p_list[5].mx - pmx or 0, p_list[5] and p_list[5].my - pmy or 0)
       end
     end
+    local function ring_undo(ci) aim_ring[ci] = nil end
+    for ci, c in ipairs(candidates) do sl_unit(ring_undo, ring_entry, ci, c) end
     ring_d[ai] = aim_ring
     return aim_ring
   end
@@ -901,10 +1144,15 @@ function M.scan(pill, world, standoff_mx, standoff_my, standoff_deg,
   end
   -- ── End nudge infrastructure ─────────────────────────────────────────────
 
-  if gh_shield then gh_shield.slate_clear(#candidates) end
+  if gh_shield then slate_clear(#candidates) end
 
   local _t_score_cands = clock_us()
-  for ci, c in ipairs(candidates) do
+  _sap.on = (BRAIN_DEBUG_MODE or BRAIN_PROFILE) and true or false
+  if _sap.on then
+    _sap.n, _sap.us, _sap.max_us, _sap.max_spots, _sap.max_lgm = 0, 0, 0, 0, 0
+    _sap.spots, _sap.lgm, _sap.lgm_us, _sap.lgm_max_us = 0, 0, 0, 0
+  end
+  local function cand_unit(ci, c)
     score_candidate(c, pill, world, pill_wx, pill_wy, no_builder, num_pill_blockers, PILL_WE)
     -- Populate slate with base (nudge=0) blocker data for neighbor bonus.
     if gh_shield then
@@ -912,7 +1160,7 @@ function M.scan(pill, world, standoff_mx, standoff_my, standoff_deg,
         local a = c.aims and c.aims[ai]
         if a then
           local act, pot = a.blockers or {}, a.potential_blockers or {}
-          gh_shield.slate_set(ci, 0, ai - 1, a.blocked and true or false,
+          slate_set(ci, 0, ai - 1, a.blocked and true or false,
             #act,
             act[1] and act[1].mx - pmx or 0, act[1] and act[1].my - pmy or 0,
             act[2] and act[2].mx - pmx or 0, act[2] and act[2].my - pmy or 0,
@@ -929,6 +1177,9 @@ function M.scan(pill, world, standoff_mx, standoff_my, standoff_deg,
       end
     end
   end
+  -- score_candidate writes every field of c again, so a unit put back by a
+  -- kill needs no undo
+  for ci, c in ipairs(candidates) do sl_unit(nil, cand_unit, ci, c) end
   local _t_nudge_start = clock_us()
 
   -- ── Nudge pass ───────────────────────────────────────────────────────────
@@ -992,7 +1243,7 @@ function M.scan(pill, world, standoff_mx, standoff_my, standoff_deg,
           }
           -- Record which nudge slot to use in the neighbor check.
           if gh_shield then
-            gh_shield.slate_set_nudge_used(ci, ai - 1, __idiv(found_wu, NUDGE_STEP_WU))
+            slate_set_nudge_used(ci, ai - 1, __idiv(found_wu, NUDGE_STEP_WU))
           end
         else
           -- Pill unreachable even at max nudge — discard this aim.
@@ -1034,6 +1285,16 @@ function M.scan(pill, world, standoff_mx, standoff_my, standoff_deg,
   local tier_label      = "NONE"
 
   if gh_shield then
+    sl_unit(nil, function()
+    -- SHIELD_SCAN_SLICED: the slate calls, in their order, then the bonus
+    -- (no stop point between them). A put back unit makes them again.
+    if SL then
+      for _, e in ipairs(SL.buf) do
+        if e[1] == 0 then gh_shield.slate_clear(e[2])
+        elseif e[1] == 1 then gh_shield.slate_set(unpack(e, 2))
+        else gh_shield.slate_set_nudge_used(e[2], e[3], e[4]) end
+      end
+    end
     -- ── C neighbor bonus ─────────────────────────────────────────────────
     if pill_hp >= M.WOUNDED_HP_FULL_MIN and pill_hp <= M.WOUNDED_HP_FULL_MAX then
       fav_bonus_by_size[M.WOUNDED_HP_FULL_FAV2_BLOCKERS] = M.WOUNDED_HP_FULL_BONUS2
@@ -1103,6 +1364,7 @@ function M.scan(pill, world, standoff_mx, standoff_my, standoff_deg,
         c.blockers_count  = 0
       end
     end
+    end)
 
   else
   -- ── Lua neighbor bonus (fallback when C slate not available) ─────────
@@ -1377,6 +1639,15 @@ function M.scan(pill, world, standoff_mx, standoff_my, standoff_deg,
   end  -- end else (Lua neighbor bonus fallback)
 
   local _t_end = clock_us()
+  if _sap.on then
+    _sap.on = false
+    local line = string.format(
+      "SHIELD_AIM_PROF cands=%d calls=%d mean_us=%.0f max_us=%d spots=%d max_spots=%d lgm=%d max_lgm=%d lgm_ms=%.2f lgm_max_us=%d aim_ms=%.2f scan_ms=%.2f",
+      #candidates, _sap.n, _sap.n > 0 and _sap.us / _sap.n or 0, _sap.max_us,
+      _sap.spots, _sap.max_spots, _sap.lgm, _sap.max_lgm, _sap.lgm_us / 1000,
+      _sap.lgm_max_us, _sap.us / 1000, (_t_end - _t_score_cands) / 1000)
+    if BRAIN_PROFILE_LOG then opt.append("optimize.log", "  " .. line) end
+  end
   if BRAIN_PROFILE_LOG then
     if _t_end - _t_score_cands > 3000 then
       opt.append("optimize.log", string.format(
@@ -1389,15 +1660,7 @@ function M.scan(pill, world, standoff_mx, standoff_my, standoff_deg,
     end
   end
 
-  local best
-  for _, c in ipairs(candidates) do
-    -- Never crown a banned angle (only candidates[1] can be one -- the ring is
-    -- filtered above -- but the take must not be handed back the line it just
-    -- banned under any circumstances).
-    if not c.banned_angle and c.score > 0 and (not best or c.score > best.score) then
-      best = c
-    end
-  end
+  local best = M._pick_best(candidates, pill)
 
   -- Diagnostic: what the winner committed to, plus the UNION of every tile ANY
   -- candidate/aim found usable as a blocker. A tile that "should" work shows up
@@ -1723,13 +1986,15 @@ function M.draw_overlay(scan, now_tick)
           elseif r:find("off map") then return "m"
           else return "?" end
         end
-        for ai2 = 1, #c.aims do
+        for ai2 = 1, M.AIM_MAX do
           local a2 = c.aims[ai2]
-          local nm = M.AIM_NAMES[ai2] or tostring(ai2)
-          local win = (ai2 == c.best_aim_idx) and "*" or " "
-          local parts = {}
-          for _, t in ipairs(a2.debug_tiles or {}) do
-            parts[#parts + 1] = string.format("(%d,%d)%s", t.mx, t.my, fate_code(t))
+          if a2 then
+            local nm = M.AIM_NAMES9[ai2] or tostring(ai2)
+            local win = (ai2 == c.best_aim_idx) and "*" or " "
+            local parts = {}
+            for _, t in ipairs(a2.debug_tiles or {}) do
+              parts[#parts + 1] = string.format("(%d,%d)%s", t.mx, t.my, fate_code(t))
+            end
           end
         end
       end
@@ -1814,7 +2079,7 @@ function M.draw_overlay(scan, now_tick)
     -- top of black. grey=unreachable, yellow=potential, green=actual.
     for _, c in ipairs(cand_list) do
       if c and c.aims then
-        for ai = 1, #c.aims do
+        for ai = 1, M.AIM_MAX do
           local a = c.aims[ai]
           if a then
             for _, b in ipairs(a.blockers or {}) do mark(b.mx, b.my, 3) end
@@ -1911,6 +2176,7 @@ function M.draw_overlay(scan, now_tick)
     -- always sees the AIM THAT WON, not just an arbitrary one.
     local pmx = scan.pill and scan.pill.mx or 0
     local pmy = scan.pill and scan.pill.my or 0
+    -- E3-15: v2's aims 6..9 draw at their own points and colours
     local show_idx = viz_target.best_aim_idx
                   or (viz_target.aims[1] and not viz_target.aims[1].blocked and 1)
                   or 1
@@ -1936,7 +2202,7 @@ function M.draw_overlay(scan, now_tick)
     -- so they read as a "found a real blocker here" emphasis.
     do
       local seen = {}
-      for ai = 1, #viz_target.aims do
+      for ai = 1, M.AIM_MAX do
         local a = viz_target.aims[ai]
         if a and a.blockers then
           for _, b in ipairs(a.blockers) do
@@ -1955,7 +2221,7 @@ function M.draw_overlay(scan, now_tick)
     -- a thin hollow border in the aim's color — these are the tiles
     -- where building a wall would actually help.
     local border_inset_step = 0.05
-    for ai = 1, #viz_target.aims do
+    for ai = 1, M.AIM_MAX do
       local a = viz_target.aims[ai]
       if a then
         local col = M.AIM_COLORS[ai]
@@ -1991,11 +2257,14 @@ function M.draw_overlay(scan, now_tick)
     -- spot still tells you how many slots could be filled.
     local lx = viz_target.cx + 0.6
     local ly = viz_target.cy - 0.5
-    for ai = 1, #M.AIM_NAMES do
+    -- E3-15: v1's five rows; a v2 aim 6..9 gets its row too
+    for ai = 1, M.AIM_MAX do
       local col = M.AIM_COLORS[ai]
       local a = viz_target.aims[ai]
-      local n_act = (a and a.blockers) and #a.blockers or 0
-      local n_pot = (a and a.potential_blockers) and #a.potential_blockers or 0
+      if ai <= #M.AIM_NAMES or a then
+        local n_act = (a and a.blockers) and #a.blockers or 0
+        local n_pot = (a and a.potential_blockers) and #a.potential_blockers or 0
+      end
     end
 
     -- Build-queue highlight: thick orange outline + 1-based build order
@@ -2024,6 +2293,72 @@ function M.draw_overlay(scan, now_tick)
       end
     end
   end
+end
+
+-- SHIELD_SCAN_SLICED: the shield scan in slices. job = { args = { n = 15,
+-- <M.scan's args> } } is kept by the caller (attack.lua keeps it in the
+-- goal) until the scan is done. One call runs one slice: the scan stops at
+-- stop_us (clock_us) after one unit or more (sl_unit in M.scan).
+-- Returns the scan result when done, or M.SCAN_WAIT. A budget kill in a unit
+-- is raised again here (the unit runs again on the next slice); a kill the
+-- units did not catch ends the coroutine, so the scan starts again from the
+-- start on the next call (job.restarts counts them).
+M.SCAN_WAIT = setmetatable({}, { __tostring = function() return "SCAN_WAIT" end })
+
+function M.scan_slice(job, stop_us)
+  if not job.co then
+    job.sl = { buf = {}, n_kill = 0, units = 0 }
+    local a = job.args
+    job.co = coroutine.create(function() return M.scan(unpack(a, 1, a.n)) end)
+    job.starts = (job.starts or 0) + 1
+  end
+  local sl = job.sl
+  sl.stop, sl.ran = stop_us, false
+  local prev = M._slice
+  M._slice = sl
+  local ok, r, err = coroutine.resume(job.co)
+  M._slice = prev
+  job.slices = (job.slices or 0) + 1
+  if ok and coroutine.status(job.co) == "dead" then
+    job.co = nil
+    job.kills = (job.kills or 0) + sl.n_kill
+    job.units = (job.units or 0) + sl.units
+    return r
+  end
+  if ok then
+    if r == "kill" then error(err, 0) end
+    return M.SCAN_WAIT
+  end
+  -- the coroutine died: start again next call
+  job.co = nil
+  job.kills = (job.kills or 0) + sl.n_kill
+  job.units = (job.units or 0) + sl.units
+  if tostring(r):find("tick_budget_exceeded", 1, true) then
+    job.restarts = (job.restarts or 0) + 1
+  end
+  error(r, 0)
+end
+
+
+-- C.BLITZ_BLOCKER_PILL (Andrew, 2026-12-07; blitz_blocker.lua): the blocker
+-- slots for one aim, from the same score_aim the shield scan uses. The pill's
+-- return-fire path to our standoff (spot_fx, spot_fy, float tiles), minus our
+-- outgoing lane for aim_offset (wu inside the pill tile), the standoff tile,
+-- squares behind the standoff or too near it, squares nobody can build on,
+-- and squares the man cannot reach from (omx, omy). Returns the potential
+-- (empty, buildable) slots as { {mx, my}, ... } and true when that aim's own
+-- shot is blocked (no slots then).
+function M.blitz_blocker_slots(world, pmx, pmy, spot_fx, spot_fy, omx, omy, aim_offset)
+  local pill_wx = bit.bor(bit.lshift(pmx, 8), 128)
+  local pill_wy = bit.bor(bit.lshift(pmy, 8), 128)
+  local spot_wx = math.floor(spot_fx * 256 + 0.5)
+  local spot_wy = math.floor(spot_fy * 256 + 0.5)
+  local ret = cpf.simulate_shot(pill_wx, pill_wy, spot_wx, spot_wy, cpf.SHOT_PILL, 0)
+  if not ret then return {}, false end
+  local _, blocked, _, pot = score_aim(spot_wx, spot_wy, omx, omy, pmx, pmy,
+    pill_wx, pill_wy, aim_offset, nil, ret, world, false)
+  if blocked then return {}, true end
+  return pot or {}, false
 end
 
 return M

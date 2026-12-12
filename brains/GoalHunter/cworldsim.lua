@@ -58,6 +58,149 @@ function M.configure(opts)
   end
 end
 
+-- The knob fixes last sent with wsim_set_fixes. A clear keeps them in the
+-- C sim, so they are sent again only when a knob value changes.
+local pushed_fixes = nil
+
+--- Send the world sim knob fixes (WSIM_DRIVE_WHILE_SLIDING,
+--- WSIM_HIT_FULL_DIST, WSIM_HIT_FAR_FRAC) when they change. An older exe
+--- without wsim_set_fixes keeps the old model.
+function M.push_fixes()
+  local set = rawget(_G, "wsim_set_fixes")
+  if type(set) ~= "function" then return end
+  local d = C.WSIM_DRIVE_WHILE_SLIDING and true or false
+  local f = C.WSIM_HIT_FULL_DIST or 0
+  local r = C.WSIM_HIT_FAR_FRAC or 0
+  -- WSIM_PILL_COOLDOWN_STEP (2026-12-06): the engine's +1 a cooldown.
+  local cs = C.WSIM_PILL_COOLDOWN_STEP and true or false
+  local p = pushed_fixes
+  if p and p[1] == d and p[2] == f and p[3] == r and p[4] == cs then return end
+  set({ drive_while_sliding = d, hit_full_dist = f, hit_far_frac = r,
+        pill_cooldown_step = cs })
+  pushed_fixes = { d, f, r, cs }
+end
+
+--- Forget what was sent (tests; a new sim).
+function M.reset_fixes()
+  pushed_fixes = nil
+end
+
+--- WSIM_CAPTURE_EXIT_MAX: the capture sim path. The incoming path ends ON
+--- the pill square (the pickup is instant): a path that ends next to it
+--- gets the pill square added. Then the exit leg: the incoming squares
+--- again in reverse, at most max_exit, back to the path start (the tank
+--- square too when it is next to the first waypoint). No square is made up.
+--- The C sim stops the exit leg when the tank is out of range of every pill
+--- that fired at it (wsim_set_exit_start).
+---
+--- @param path     table   flat {x1,y1,x2,y2,...}, after the tank square
+--- @param smx      number  tank square
+--- @param smy      number
+--- @param pmx      number  pill square
+--- @param pmy      number
+--- @param max_exit number  most exit squares
+--- @param cap      number|nil most waypoints in the result (default 250)
+--- @return table the new flat path, number incoming waypoints (the exit
+---   start for set_exit_start), number exit squares (0 = no exit leg)
+function M.capture_exit_path(path, smx, smy, pmx, pmy, max_exit, cap)
+  cap = cap or 250
+  local out = {}
+  local n = 0
+  local np = math.floor(#(path or {}) / 2)
+  for i = 1, np do
+    if n >= cap then break end
+    out[2 * n + 1] = path[2 * i - 1]
+    out[2 * n + 2] = path[2 * i]
+    n = n + 1
+  end
+  local function next_to(ax, ay, bx, by)
+    return math.abs(ax - bx) <= 1 and math.abs(ay - by) <= 1
+  end
+  if n == 0 then return out, 0, 0 end
+  if out[2 * n - 1] ~= pmx or out[2 * n] ~= pmy then
+    -- Onto the pill only from the square next to it, and only with room.
+    if n >= cap or not next_to(out[2 * n - 1], out[2 * n], pmx, pmy) then
+      return out, n, 0
+    end
+    out[2 * n + 1] = pmx
+    out[2 * n + 2] = pmy
+    n = n + 1
+  end
+  local incoming = n
+  local added = 0
+  for i = incoming - 1, 1, -1 do
+    if added >= max_exit or n >= cap then break end
+    out[2 * n + 1] = out[2 * i - 1]
+    out[2 * n + 2] = out[2 * i]
+    n = n + 1
+    added = added + 1
+  end
+  if added < max_exit and n < cap and smx and smy
+     and not (out[1] == smx and out[2] == smy)
+     and not (smx == pmx and smy == pmy)
+     and next_to(out[1], out[2], smx, smy) then
+    out[2 * n + 1] = smx
+    out[2 * n + 2] = smy
+    n = n + 1
+    added = added + 1
+  end
+  return out, incoming, added
+end
+
+--- WSIM_PLACE_SEND_POINT: the place sim path, cut at the builder's send
+--- point. Mirrors builder.set_mode (place_pill_strategic, "coverage"
+--- trigger): a square sends when its leash distance to the drop square is
+--- <= max_dist and either <= send_dist or the square itself is covered.
+--- The tank's own square is asked first, then the path in order; the path
+--- ends on the first square that sends. Pure: the caller passes the tests.
+---
+--- @param path      table    flat {x1,y1,x2,y2,...}, after the tank square
+--- @param smx       number   tank square
+--- @param smy       number
+--- @param gmx       number   drop square
+--- @param gmy       number
+--- @param covered   function (mx, my) -> true when a hostile pill covers it
+--- @param ldist     function (x1, y1, x2, y2) -> leash distance
+--- @param send_dist number   PLACE_COVERAGE_SEND_DIST
+--- @param max_dist  number   PLACE_DISPATCH_MAX_DIST
+--- @return table the path (cut, or the same table when no square sends),
+---   number|nil the waypoint it ends on (0 = the tank square, nil = no cut)
+function M.place_send_path(path, smx, smy, gmx, gmy, covered, ldist, send_dist, max_dist)
+  local function sends(x, y)
+    local d = ldist(x, y, gmx, gmy)
+    if d > max_dist then return false end
+    return d <= send_dist or covered(x, y)
+  end
+  if sends(smx, smy) then return { smx, smy }, 0 end
+  local np = math.floor(#(path or {}) / 2)
+  for i = 1, np do
+    if sends(path[2 * i - 1], path[2 * i]) then
+      if i == np then return path, i end
+      local out = {}
+      for k = 1, 2 * i do out[k] = path[k] end
+      return out, i
+    end
+  end
+  return path, nil
+end
+
+--- The goal pool damage cost with an exit leg:
+--- (damage - exit_damage) x weight + exit_damage x weight x exit_weight.
+--- exit_damage 0 gives damage x weight, the old cost.
+function M.damage_cost(damage, exit_damage, weight, exit_weight)
+  exit_damage = exit_damage or 0
+  if exit_damage == 0 then return damage * weight end
+  return (damage - exit_damage) * weight + exit_damage * weight * (exit_weight or 1)
+end
+
+--- Mark where the exit leg starts: waypoints 1..n are the incoming path.
+--- Call it after snapshot (a snapshot clears it). An older exe without
+--- wsim_set_exit_start runs the whole path as one drive.
+function M.set_exit_start(n)
+  local set = rawget(_G, "wsim_set_exit_start")
+  if type(set) == "function" then set(n or 0) end
+end
+
 --- Populate the simulator from the current world state.
 --- Call this before wsim.run().
 ---
@@ -67,6 +210,7 @@ end
 --- @param attack_pill_idx number|nil  Pill index we're shooting at, or nil
 function M.snapshot(world, info, path, attack_pill_idx)
   wsim_clear()
+  M.push_fixes()
 
   -- Add hostile/neutral pills with current anger
   local pill_sim_idx = 0
@@ -114,6 +258,96 @@ end
 ---                `damage` on a truncated run proves nothing.
 function M.run(max_ticks)
   return wsim_run(max_ticks or 300)
+end
+
+--- Our tank's track from the last run (C.LGM_SHELL_HULL_TRACK): out[2t-1],
+--- out[2t] are its world x, y at the end of sim tick t, t = 1 .. n, at most
+--- max_ticks (the C sim keeps 64). `out` is filled in place when given.
+--- Returns n and the table. An older exe without wsim_our_track gives 0.
+--- @param max_ticks number|nil  most ticks wanted (default 64)
+--- @param out table|nil  reused output table
+--- @return number n, table out
+function M.our_track(max_ticks, out)
+  local f = rawget(_G, "wsim_our_track")
+  if type(f) ~= "function" then return 0, out or {} end
+  return f(max_ticks or 64, out)
+end
+
+--- The same track, up to the whole builder trip (the C sim keeps
+--- WSIM_TRACK_LONG_MAX, 288, src/bolo/internal/brain_worldsim.h): for the
+--- builder pill shot prediction (C.BUILDER_HOLD_UNDER_PILL_FIRE) only.
+--- An older exe without wsim_our_track_long gives 0.
+--- @param max_ticks number  most ticks wanted
+--- @param out table|nil  reused output table
+--- @return number n, table out
+function M.our_track_long(max_ticks, out)
+  local f = rawget(_G, "wsim_our_track_long")
+  if type(f) ~= "function" then return 0, out or {} end
+  return f(max_ticks, out)
+end
+
+--- Real speed for our tank in the next run (C.LGM_SHELL_HULL_TRACK): it
+--- starts at info.speed and speeds up or slows down at the engine's rates
+--- (tank.c tankAccel + the tankMoveUnified residual move) instead of
+--- moving at terrain speed from tick 1. Call after M.snapshot: its
+--- wsim_clear turns it off, so the next caller gets the old model. Rates
+--- from info.rules and info.mods.accel; nil or 0 takes the classic rule.
+--- An older exe without wsim_set_real_speed keeps the old model.
+--- @param on boolean
+--- @param info table|nil  BrainInfo (rules, mods)
+--- @return boolean true when the exe has it
+function M.set_real_speed(on, info)
+  local set = rawget(_G, "wsim_set_real_speed")
+  if type(set) ~= "function" then return false end
+  if not on then set(false); return true end
+  local r = info and info.rules
+  local m = info and info.mods
+  local pct = (m and type(m.accel) == "number" and m.accel > 0) and m.accel or 100
+  local acc = (r and r.tank_accel_rate or 0) * pct / 100
+  local dec = (r and r.tank_decel_rate or 0) * pct / 100
+  set(true, acc, dec, r and r.tank_min_move or 0)
+  return true
+end
+
+-- Real turn (wsim_set_real_turn, the builder send steer): with real speed
+-- on, our tank turns toward each waypoint at the terrain's turn rate (the
+-- live rules, the tank's turn modifier) and moves on its 16-way heading.
+-- false = the old straight model. Returns false without the C function.
+local TURN_RULE = {
+  [C.T_RIVER] = "turn_river", [C.T_SWAMP] = "turn_swamp", [C.T_CRATER] = "turn_crater",
+  [C.T_ROAD] = "turn_road", [C.T_FOREST] = "turn_forest", [C.T_RUBBLE] = "turn_rubble",
+  [C.T_GRASS] = "turn_grass", [C.T_BOAT] = "turn_boat", [C.T_DEEPSEA] = "turn_deep_sea",
+  [C.T_REFBASE] = "turn_refuel_base",
+}
+local turn_rates = {}
+function M.set_real_turn(on, info)
+  local set = rawget(_G, "wsim_set_real_turn")
+  if type(set) ~= "function" then return false end
+  if not on then set(false); return true end
+  local r = info and info.rules
+  local m = info and info.mods
+  local pct = (m and type(m.turn) == "number" and m.turn > 0) and m.turn or 100
+  -- A c-sim tick is a brain tick, and the tank turns twice the rule rate
+  -- in one (measured, p1 arena 2026-12-11: 2 bradians a brain tick on
+  -- grass, where the rule is 1).
+  pct = pct * 2
+  if r and r.turn_grass then
+    for i = 0, 15 do turn_rates[i] = TURN_RULE[i] and r[TURN_RULE[i]] or 0 end
+    set(true, pct, turn_rates)
+  else
+    set(true, pct)
+  end
+  -- steering.lua's turn speed cap (non-plow, cruise): past U.TURN_CAP_START
+  -- bradians of heading error the top speed ramps from the cruise cap down
+  -- to U.TURN_CAP_FLOOR over U.TURN_CAP_RAMP more (C: WSIM_TURN_CAP_RAMP).
+  -- Speeds in WU a tick (info.speed / 4).
+  local cap = rawget(_G, "wsim_set_turn_cap")
+  if type(cap) == "function" then
+    local U = require("util")
+    cap(U.nav_turn_cap(C.NAV_CRUISE_SPEED, C.NAV_TURN_CRUISE_SPEED) / 4,
+        U.TURN_CAP_START, U.TURN_CAP_FLOOR / 4)
+  end
+  return true
 end
 
 -- Thin pass-through wrappers

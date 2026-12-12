@@ -56,9 +56,23 @@ local threat = require("threat")
 local PP     = require("pill_portfolio")
 local ally_state = require("ally_state")
 local print2 = require("print2")
+local PR     = require("pool_render")   -- the row / panel text
 local viz    = require("viz")
+local spike  = require("spike")   -- spike care (C.SPIKE_REPAIR_PRIORITY)
+local RS     = require("repair_standoff")  -- C.REPAIR_STANDOFF_ENABLED
+local QR     = require("quick_repair")     -- C.QUICK_REPAIR_ON_TAKE
 
 local M = {}
+-- Leaf zone timers for the profile (BRAIN_PROFILE only, optimize.zone*).
+local OPT = require("optimize")
+
+-- 2026-11-03 REPAIR_STANDOFF: pick (or keep) the repair_pill standoff square.
+-- init.lua calls this once per tick before steering; steering and the feeder
+-- read the record through M.RS.active.
+M.RS = RS
+function M.standoff_update(state, world, info, now)
+  return RS.update(state, world, info, now)
+end
 
 -- Deterministic type ordering for tie-breaks (and the claim wire format).
 local TYPE_RANK = { rebuild = 1, topup = 2, farm = 3 }
@@ -74,7 +88,7 @@ local WEDGE_NAME = { "N", "E", "S", "W" }
 -- repair_leash: how far a REBUILD/TOPUP target may sit from the tank.
 --
 -- Two leashes now, and every reader has to ask for the right one: repair rows
--- reach BUILDER_POOL_REPAIR_LEASH (11 tiles, Manhattan) under the linear
+-- reach BUILDER_POOL_REPAIR_LEASH (11 tiles, measured by M.leash_dist) under the linear
 -- formula, the farm row keeps BUILDER_POOL_LEASH (8). Gated on
 -- BUILDER_POOL_REPAIR_LINEAR so `preset=keel` puts BOTH back to 8 with one
 -- entry. Exported because goals.lua's REPAIR_SPLIT prints the number it hands
@@ -86,6 +100,25 @@ function M.repair_leash()
     return C.BUILDER_POOL_REPAIR_LEASH or 11
   end
   return C.BUILDER_POOL_LEASH or 8
+end
+
+-- -------------------------------------------------------------------------
+-- leash_dist: the distance every builder leash test measures, tank tile to
+-- target tile. The engine's builder walks a straight line, so with
+-- BUILDER_LEASH_EUCLID (default true) this is the straight-line distance:
+-- Manhattan said a pill on the diagonal was up to 41% further than the walk
+-- really is, and a dead pill at Euclid 8 / Manhattan 12 sat out_of_leash
+-- while the man could have reached it. false = the old Manhattan measure.
+-- The leash values (8, 11, 15) are unchanged.
+-- -------------------------------------------------------------------------
+function M.leash_dist(ax, ay, bx, by)
+  return U.leash_dist(ax, ay, bx, by)   -- the one builder walk measure (util.lua)
+end
+
+-- A leash distance for a log or panel line: one decimal when it is not a
+-- whole number (Euclid), the old integer text when it is (Manhattan).
+function M.fmt_ld(d)
+  return U.fmt_ld(d)
 end
 
 -- -------------------------------------------------------------------------
@@ -183,15 +216,87 @@ end
 -- left over from a goal the tank has since abandoned is not a plan, and
 -- predicting along it would be worse than not predicting at all.
 -- -------------------------------------------------------------------------
+-- live_chain (C.BUILDER_POOL_RETURN_PREDICT_LIVE_ROUTE, fix 2026-12-08):
+-- the route steering is driving THIS tick. state.pf.path_chain is not always
+-- that: steering.lua takes cpf.trace_path() first, which reads the LAST A*
+-- search, and only traces the Dijkstra when that is empty. An A* search that
+-- once finished stays "done" until the next A* search, and most navigation is
+-- Dijkstra now, so its old trace comes back for the rest of the game. Arena
+-- fwd_bias M2A s1: at t=1148 the tank asked for its own tile (109,126), the
+-- Dijkstra had no step, A* finished with the 1-tile path (109,126), and from
+-- then on every path_chain was that one point (6121 of 7256 ticks). At t=1371
+-- the tank at (119,126) drove to the base (139,126) on a 21-tile Dijkstra
+-- route, but the chain was {109,126}: "no_route", the tank predicted to stay,
+-- and the man's chase after it never priced.
+-- Current = the chain holds steering's next step this tick (pf.next_mx/my),
+-- the same test fwd_forecast makes. Not current: the Dijkstra trace to
+-- pf.dest (the slate the next step came from), when IT holds the next step.
+-- Neither: nil, so the forecast falls back to the tank's own tile.
+-- Returns chain-or-nil, source ("chain" / "dij" / a reason).
+local function chain_has(chain, x, y)
+  for i = 1, #chain - 1, 2 do
+    if chain[i] == x and chain[i + 1] == y then return true end
+  end
+  return false
+end
+local function live_chain(state, chain)
+  local pf = state.pf
+  if not pf or (pf.status ~= "done" and pf.status ~= "running") then
+    return nil, "pf_" .. tostring(pf and pf.status)
+  end
+  local nx, ny = pf.next_mx, pf.next_my
+  if not nx or nx < 0 then return nil, "no_next" end
+  if chain and #chain >= 4 and chain_has(chain, nx, ny) then return chain, "chain" end
+  local dx, dy = pf.dest_mx, pf.dest_my
+  if not dx or dx < 0 or type(cpf_dijkstra_trace_path) ~= "function" then
+    return nil, "no_dest"
+  end
+  local tr = cpf_dijkstra_trace_path(0, dx, dy)   -- 0 = cpf.KIND_NORMAL
+  if tr and #tr >= 4 and chain_has(tr, nx, ny) then
+    state._bp_last_trace = { dx = dx, dy = dy, tr = tr }
+    return tr, "dij"
+  end
+  -- The Dijkstra has no trace on the tick it is rebuilt (arena fwd_bias M2A
+  -- s1: nil on every tick t = 1 mod 10, and the pool dispatched on t=2161).
+  -- The last good trace to the same destination still serves while it holds
+  -- steering's next step.
+  local last = state._bp_last_trace
+  if tr == nil and last and last.dx == dx and last.dy == dy
+     and chain_has(last.tr, nx, ny) then
+    return last.tr, "dij_last"
+  end
+  return nil, "not_current"
+end
+M._live_chain = live_chain   -- unit tests
+
 local function route_forecast(state, info)
   local now = state.tick or 0
-  local chain = state.pf and state.pf.path_chain
+  local pf = state.pf
+  local chain = pf and pf.path_chain
   local memo = state._bp_route
-  if memo and memo.tick == now and memo.chain == chain then
+  -- LIVE_ROUTE: the answer also depends on steering's next step and the
+  -- destination (live_chain), which can change while the chain table stays.
+  local live = C.BUILDER_POOL_RETURN_PREDICT_LIVE_ROUTE
+  if memo and memo.tick == now and memo.chain == chain
+     and (not live or (pf and memo.st == pf.status and memo.nx == pf.next_mx
+                       and memo.ny == pf.next_my and memo.dx == pf.dest_mx
+                       and memo.dy == pf.dest_my)) then
     return memo.ok and memo or nil
   end
   memo = { tick = now, chain = chain, ok = false }
+  if live and pf then
+    memo.st, memo.nx, memo.ny = pf.status, pf.next_mx, pf.next_my
+    memo.dx, memo.dy = pf.dest_mx, pf.dest_my
+  end
   state._bp_route = memo
+  -- memo.chain stays steering's table (the memo key); the walk below may use
+  -- the live Dijkstra trace instead.
+  if live then
+    local src
+    chain, src = live_chain(state, chain)
+    memo.chain_src = src
+    if not chain then memo.why = "no_route_" .. src; return nil end
+  end
 
   local nwp = chain and math.floor(#chain / 2) or 0
   if nwp < 2 then memo.why = "no_route"; return nil end
@@ -260,6 +365,373 @@ local function route_str(fc)
 end
 
 -- -------------------------------------------------------------------------
+-- C.BUILDER_FORWARD_BIAS (2026-12-07, Andrew): keep the builder AHEAD of the
+-- tank. Three helpers, all inert with the knob off (their callers do not
+-- call them then):
+--   M.fwd_note        one position sample per tick (M.update calls it)
+--   M.travel_dir      the tank's travel direction, a unit vector or nil
+--   M.farm_fwd_factor the farm row's tripcost multiplier
+--   M.slow_build_tile the slow-terrain road tile (init.lua state.slow_build)
+-- -------------------------------------------------------------------------
+local FWD_MOVE_TICKS = 8   -- "moving" = the tank's position changed in this many ticks
+
+-- fwd_forecast (fix 2026-12-08, Andrew approved): route_forecast, but only
+-- when it is the tank's CURRENT route. state.pf.path_chain can be a trace of
+-- another search (cpf.trace_path reads the last A* run, which other callers
+-- also start): S3 swamp s5 t=3498, tank on (115,126) going east, next step
+-- (116,126), chain (139,126) -> ... -> (111,125) one row off and backwards;
+-- the snap (2 tiles) took it, and the "ahead" road went to (114,125), behind
+-- the tank. Current = the forecast's first step after the tank's tile is
+-- steering's next step this tick (state.pf.next_mx/my). Not current, or
+-- fewer than 2 points: nil, so the callers use their no-route answer (the
+-- tank's own tile; for travel_dir the heading).
+local function fwd_forecast(state, info)
+  local fc = route_forecast(state, info)
+  if not fc or fc.n < 2 then return nil end
+  local pf = state.pf
+  local nx, ny = pf.next_mx, pf.next_my
+  if not nx or nx < 0 or fc.x[2] ~= nx or fc.y[2] ~= ny then return nil end
+  return fc
+end
+M.fwd_forecast = fwd_forecast
+
+function M.fwd_note(state, info, now)
+  local h = state._bfwd_hist
+  if not h then h = {}; state._bfwd_hist = h end
+  local k = now % FWD_MOVE_TICKS + 1
+  local e = h[k]
+  if not e then e = {}; h[k] = e end
+  e.t, e.x, e.y = now, info.tankx, info.tanky
+end
+
+-- travel_dir: returns dx, dy (a unit vector in tile space, +y = south), src.
+--   1. "route":   toward the route point BUILDER_FORWARD_PATH_TILES tiles
+--                 ahead (fwd_forecast: the snapped state.pf.path_chain,
+--                 only when it is the current route), or the route's end
+--                 when it is shorter.
+--   2. "heading": the tank's angle (0 = N, clockwise, 256 per turn) when its
+--                 position changed in the last FWD_MOVE_TICKS ticks. With no
+--                 sample from those ticks, info.speed > 0 decides instead.
+--   3. nil, "none": the tank is not moving.
+-- Memoised per (tick, chain): steering replaces the chain between the
+-- slow-road pick (before steering) and the farm rows (after it).
+function M.travel_dir(state, info, now)
+  now = now or state.tick or 0
+  local chain = state.pf and state.pf.path_chain
+  local m = state._bfwd
+  if m and m.tick == now and m.chain == chain then return m.dx, m.dy, m.src end
+  m = { tick = now, chain = chain, src = "none" }
+  state._bfwd = m
+  local twx, twy = info.tankx / 256, info.tanky / 256
+  local fc = fwd_forecast(state, info)
+  if fc then
+    local want = C.BUILDER_FORWARD_PATH_TILES or 3
+    local x1, y1 = fc.x[1], fc.y[1]
+    local pick = fc.n
+    for i = 2, fc.n do
+      local ddx, ddy = fc.x[i] - x1, fc.y[i] - y1
+      if ddx * ddx + ddy * ddy >= want * want then pick = i; break end
+    end
+    local vx, vy = fc.x[pick] + 0.5 - twx, fc.y[pick] + 0.5 - twy
+    local len = math.sqrt(vx * vx + vy * vy)
+    if len > 1e-6 then
+      m.dx, m.dy, m.src, m.px, m.py = vx / len, vy / len, "route", fc.x[pick], fc.y[pick]
+      return m.dx, m.dy, m.src
+    end
+  end
+  local moved, seen = false, false
+  local h = state._bfwd_hist
+  if h then
+    for k = 1, FWD_MOVE_TICKS do
+      local e = h[k]
+      if e and e.t < now and now - e.t <= FWD_MOVE_TICKS then
+        seen = true
+        if e.x ~= info.tankx or e.y ~= info.tanky then moved = true; break end
+      end
+    end
+  end
+  if not seen then moved = (info.speed or 0) > 0 end
+  local a = info.tank_angle or info.direction
+  if moved and a then
+    local r = a * C.TWO_PI / 256
+    m.dx, m.dy, m.src = math.sin(r), -math.cos(r), "heading"
+  end
+  return m.dx, m.dy, m.src
+end
+
+-- farm_fwd_factor: the tripcost multiplier for a farm row's forest (fx, fy)
+-- from the angle between the travel direction and tank->forest:
+--   <= 45 deg  BUILDER_FORWARD_FARM_AHEAD (0.7)
+--   45..135    1.0
+--   > 135 deg  BUILDER_FORWARD_FARM_BEHIND (1.5)
+-- No travel direction, or the forest under the tank: 1.0.
+-- Returns factor, angle in degrees (nil when none), the direction's src.
+local COS45 = math.sqrt(0.5)
+function M.farm_fwd_factor(state, info, now, fx, fy)
+  local dx, dy, src = M.travel_dir(state, info, now)
+  if not dx then return 1.0, nil, src end
+  local vx, vy = fx + 0.5 - info.tankx / 256, fy + 0.5 - info.tanky / 256
+  local len = math.sqrt(vx * vx + vy * vy)
+  if len < 1e-6 then return 1.0, nil, src end
+  local c = (dx * vx + dy * vy) / len
+  if c > 1 then c = 1 elseif c < -1 then c = -1 end
+  local deg = math.deg(math.acos(c))
+  if c >= COS45 - 1e-9 then
+    return C.BUILDER_FORWARD_FARM_AHEAD or 0.7, deg, src
+  elseif c < -COS45 - 1e-9 then
+    return C.BUILDER_FORWARD_FARM_BEHIND or 1.5, deg, src
+  end
+  return 1.0, deg, src
+end
+
+-- farm_block_fwd (fix 2026-12-08, Andrew's M1 report): discovery offers the
+-- NEAREST forest square of each wedge, and farm_fwd_factor gives every
+-- square inside the 45 deg cone the same x0.7, so in a forest block the
+-- nearer square always won, even when the next one along the travel
+-- direction was only a little further. M1 s1 t=1148: tank (109,126) going
+-- east; (111,124) trip 112 x 0.70 score 24 dispatched; (112,124) trip 144
+-- x 0.70 score 13, below_min_score. Now: each 8-neighbour forest square of
+-- a passing farm row whose centre is further along the travel direction
+-- (dot product with M.travel_dir, from the tank's position) is scored as
+-- its own row with one more x BUILDER_FORWARD_FARM_AHEAD on its tripcost
+-- (it is ahead of the row's square; no new number). The best of them that
+-- passes every gate and scores >= the row replaces the row: with the same
+-- danger, that is trip(alt) x 0.7 <= trip(row) (144 x 0.7 = 101 <= 112).
+-- Ties between neighbours: the higher score, then further along, then the
+-- scan order (dy, dx ascending). One step only (the alt's own neighbours
+-- are not asked). No travel direction, or the row rejected: nil.
+-- Three checks (round 2, 2026-12-08; the fresh-opt arena runs: S2A trip 2
+-- stepped (109,128) -> (110,129) behind the tank, out 331 vs 183; M2A trip
+-- 1 stepped (117,128) -> (118,128) through the forest, out 208 vs 159 and
+-- no second trip). A neighbour is asked only when
+--   1. "behind": it is ahead of the tank's CURRENT position (along > 0);
+--   2. "wider":  it is no further from the tank's line of travel than the
+--                row's square (|cross(dir, square - tank)|);
+--   3. "forest_walk": the man's walk out to it (lgm_trip out ticks) is at
+--                most one grass tile (BUILDER_POOL_GRASS_TICKS_PER_TILE)
+--                longer than to the row's square. A walk through a forest
+--                square (man speed 8, not 16) costs more than that. The
+--                straight-line test would also refuse M1 (the line to
+--                (112,124) clips the corner of (111,124)); the walk sim
+--                says +16 there, M2A +32.
+-- 1 and 2 are tested before the walk sim; 3 after it.
+-- One FARM_BLK_FWD line per wedge each time its verdict changes; each
+-- neighbour names the check that blocked it.
+local BLK_EPS = 1e-9
+function M.farm_block_fwd(state, world, info, now, row, ctx)
+  if row.type ~= "farm" or row.reject or row.forced or not row.fwd_deg then return nil end
+  local dx, dy = M.travel_dir(state, info, now)
+  if not dx then return nil end
+  local twx, twy = info.tankx / 256, info.tanky / 256
+  local tmx, tmy = bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8)
+  local function along(x, y) return (x + 0.5 - twx) * dx + (y + 0.5 - twy) * dy end
+  local function wide(x, y) return math.abs((y + 0.5 - twy) * dx - (x + 0.5 - twx) * dy) end
+  local p0 = along(row.mx, row.my)
+  local w0 = wide(row.mx, row.my)
+  local step = C.BUILDER_POOL_GRASS_TICKS_PER_TILE or 16
+  local leash = row.leash or (C.BUILDER_POOL_LEASH or 8)
+  local best, best_p
+  local parts = {}
+  for oy = -1, 1 do
+    for ox = -1, 1 do
+      local fx, fy = row.mx + ox, row.my + oy
+      if (ox ~= 0 or oy ~= 0) and U.in_map(fx, fy)
+         and U.ttype(fx, fy) == C.T_FOREST then
+        local p = along(fx, fy)
+        local w = wide(fx, fy)
+        if p > p0 + BLK_EPS and p <= BLK_EPS then
+          parts[#parts + 1] = string.format("(%d,%d) along=%.2f blocked=behind", fx, fy, p)
+        elseif p > p0 + BLK_EPS and w > w0 + BLK_EPS then
+          parts[#parts + 1] = string.format("(%d,%d) along=%.2f wide=%.2f>%.2f blocked=wider",
+            fx, fy, p, w, w0)
+        elseif p > p0 + BLK_EPS then
+          local alt = { type = "farm", id = -(fy * 256 + fx), mx = fx, my = fy,
+                        dist = U.rdist(tmx, tmy, fx, fy), leash = leash,
+                        out_of_leash = (math.abs(fx - tmx) > leash
+                                        or math.abs(fy - tmy) > leash) or nil,
+                        wedge = row.wedge, trees_need = row.trees_need,
+                        blk_x = row.mx, blk_y = row.my }
+          M.score_row(state, world, info, now, alt, ctx)
+          local fwalk = alt.out_ticks and row.out_ticks
+                        and alt.out_ticks - row.out_ticks > step
+          parts[#parts + 1] = string.format("(%d,%d) along=%.2f out=%s/%s trip=%s fwd=%.2f score=%.0f %s",
+            fx, fy, p, tostring(alt.out_ticks), tostring(row.out_ticks),
+            tostring(alt.trip), alt.fwd or 1, alt.score or 0,
+            alt.reject and ("reject=" .. alt.reject)
+              or (fwalk and string.format("blocked=forest_walk(+%d>%d)",
+                                          alt.out_ticks - row.out_ticks, step))
+              or "ok")
+          if not alt.reject and not fwalk and alt.score >= row.score
+             and (not best or alt.score > best.score
+                  or (alt.score == best.score and p > best_p + BLK_EPS)) then
+            best, best_p = alt, p
+          end
+        end
+      end
+    end
+  end
+  if #parts > 0 then
+    -- Edge-triggered per wedge on the verdict (squares, trips, pick).
+    local key = string.format("%d,%d:%s:%s", row.mx, row.my, tostring(row.trip),
+      best and string.format("%d,%d,%s", best.mx, best.my, tostring(best.trip)) or "keep")
+    state._bp_blk_keys = state._bp_blk_keys or {}
+    local wk = row.wedge or "all"
+    if state._bp_blk_keys[wk] ~= key then
+      state._bp_blk_keys[wk] = key
+    end
+  end
+  return best
+end
+
+-- slow_build_pick: of the tank's tile (idx 0) and the next 2 route tiles
+-- (idx 1, 2), the FARTHEST slow-terrain tile (C.ROAD_BUILD_TERRAIN) the man
+-- can walk to and build on before the tank gets there:
+--   man = sum over legs of (leg/2) / MAN_SPEED[from tile]
+--                        + (leg/2) / MAN_SPEED[to tile]
+--   eta = sum over legs of leg / MAP_SPEED[to tile]   (the tank, as route_forecast)
+--   qualifies: man + LGM_BUILD_TIME < eta, and trees >= tile cost + reserve
+-- Legs run from the tank's world position through the route tile centres
+-- (WU; speeds are WU per brain tick). A tile the man cannot stand on (man
+-- speed 0) ends the scan. None qualifies, or no current route (fwd_forecast):
+-- the tank's own tile.
+--
+-- Net time gain (review 2026-12-07, same horizon review round 2
+-- 2026-12-08; no new number). When the tank's own tile is slow terrain AND
+-- buildable (C.ROAD_BUILD_TERRAIN, trees >= cost + reserve; init.lua only
+-- asks then), a tile ahead must also get the tank to the same point H no
+-- later than the own-tile road would. H = the far edge of the ahead tile j
+-- along the route (its centre when it is the last route tile). Each stretch
+-- of the way is priced at the speed of the tile it is in (MAP_SPEED; road
+-- = MAP_SPEED[road]):
+--   own_len = the first leg inside the own tile (tank -> where the line to
+--             the first route tile centre leaves it)
+--   in_1    = the rest of the first leg (inside route tile 1)
+--   in_k    = half the leg into route tile k (k >= 2)
+--   out_k   = half the leg out to the next route tile (0 = no next tile)
+--   X       = in_j + out_j (the stretch the ahead road turns into road)
+--   shared  = sum over the tiles k between (1 .. j-1) of (in_k + out_k) /
+--             MAP_SPEED[k], the same either way
+--   ahead time = own_len / MAP_SPEED[own] + shared + X / road
+--               (the tank crawls on, no stop; the man is done before it
+--               arrives: the qualify test above)
+--   own time   = man_out + LGM_BUILD_TIME + own_len / road + shared
+--               + X / MAP_SPEED[j]
+-- man_out = tank -> own tile centre / MAN_SPEED[own tile] (the man steps
+-- out; 0 at the centre). Ahead wins when ahead time <= own time. Both
+-- count their own road's gain over the same way, so neither side is
+-- favoured. Swamp (3) vs road (16) from the tile centre, X = 256:
+-- ahead 128/3 + 256/16 = 58.7, own 20 + 128/16 + 256/3 = 113.3: ahead.
+-- skip(x, y) (optional): true = never pick that tile ahead (slow_build_tile
+-- passes the enemy keep-out / trip-limit test).
+-- Returns x, y, idx, man ticks, eta ticks (0, 0 for the own tile), own
+-- time and ahead time to H (nil when not compared).
+local function own_tile_part(px, py, mx, my, cx, cy)
+  local dx, dy = cx - px, cy - py
+  local len = math.sqrt(dx * dx + dy * dy)
+  if len < 1e-6 then return 0 end
+  local t = 1
+  local x0, x1, y0, y1 = mx * 256, mx * 256 + 256, my * 256, my * 256 + 256
+  if dx > 0 then t = math.min(t, (x1 - px) / dx) elseif dx < 0 then t = math.min(t, (x0 - px) / dx) end
+  if dy > 0 then t = math.min(t, (y1 - py) / dy) elseif dy < 0 then t = math.min(t, (y0 - py) / dy) end
+  if t < 0 then t = 0 end
+  return t * len
+end
+
+function M.slow_build_pick(state, world, info, now, cur_mx, cur_my, skip)
+  local fc = fwd_forecast(state, info)
+  if not fc then return cur_mx, cur_my, 0, 0, 0 end
+  local B = package.loaded["builder"]
+  local rsv = (type(B) == "table" and B.road_tree_reserve)
+              and B.road_tree_reserve(state, world, info) or (C.TREE_RESERVE or 4)
+  local trees = info.trees or 0
+  local build = C.LGM_BUILD_TIME or 20
+  local bx, by, bi, bman, beta, bown, bahd = cur_mx, cur_my, 0, 0, 0, nil, nil
+  local px, py = info.tankx, info.tanky
+  local pmx, pmy = cur_mx, cur_my
+  local man, eta = 0, 0
+  -- The same-horizon compare (comment above). own_t0 / ahd_t0 = each
+  -- option's time over the own tile (own: man_out + build + own_len / road;
+  -- ahead: own_len / own speed); shared = the terrain time over the route
+  -- tiles before the ahead tile; nil own_t0 = the own tile is not slow and
+  -- buildable: no comparison, as before.
+  local own_tt = U.ttype(cur_mx, cur_my)
+  local own_cost = C.ROAD_BUILD_TERRAIN[own_tt]
+  local own_ts = C.MAP_SPEED[own_tt] or 0
+  local own_ms = C.MAN_SPEED[own_tt] or 0
+  local road_ts = C.MAP_SPEED[C.T_ROAD] or 16
+  local own_t0, ahd_t0, own_len
+  local shared = 0
+  if own_cost and trees >= own_cost + rsv and own_ts > 0 and fc.n >= 2 then
+    local ocx, ocy = cur_mx * 256 + 128, cur_my * 256 + 128
+    local odx, ody = ocx - px, ocy - py
+    local man_out = own_ms > 0 and math.sqrt(odx * odx + ody * ody) / own_ms or 0
+    own_len = own_tile_part(px, py, cur_mx, cur_my, fc.x[2] * 256 + 128, fc.y[2] * 256 + 128)
+    own_t0 = man_out + build + own_len / road_ts
+    ahd_t0 = own_len / own_ts
+  end
+  for i = 2, math.min(fc.n, 3) do
+    local nx, ny = fc.x[i], fc.y[i]
+    local cx, cy = nx * 256 + 128, ny * 256 + 128
+    local leg = math.sqrt((cx - px) * (cx - px) + (cy - py) * (cy - py))
+    local tt = U.ttype(nx, ny)
+    local ms_from = C.MAN_SPEED[U.ttype(pmx, pmy)] or 0
+    local ms_to = C.MAN_SPEED[tt] or 0
+    local ts = C.MAP_SPEED[tt] or 12
+    if ms_from <= 0 or ms_to <= 0 or ts <= 0 then break end
+    man = man + (leg / 2) / ms_from + (leg / 2) / ms_to
+    eta = eta + leg / ts
+    local cost = C.ROAD_BUILD_TERRAIN[tt]
+    -- Times to H (the far edge of this tile) for both options.
+    local own_h, ahd_h, x_len
+    if own_t0 then
+      local in_len = (i == 2) and (leg - own_len) or (leg / 2)
+      local out_len = 0
+      if i < fc.n then
+        local qx, qy = fc.x[i + 1] * 256 + 128, fc.y[i + 1] * 256 + 128
+        out_len = math.sqrt((qx - cx) * (qx - cx) + (qy - cy) * (qy - cy)) / 2
+      end
+      x_len = in_len + out_len
+      own_h = own_t0 + shared + x_len / ts
+      ahd_h = ahd_t0 + shared + x_len / road_ts
+    end
+    if cost and trees >= cost + rsv and man + build < eta
+       and (not own_t0 or ahd_h <= own_h)
+       and not (skip and skip(nx, ny)) then
+      bx, by, bi, bman, beta = nx, ny, i - 1, man, eta
+      bown, bahd = own_h, ahd_h
+    end
+    if own_t0 then shared = shared + x_len / ts end
+    px, py, pmx, pmy = cx, cy, nx, ny
+  end
+  return bx, by, bi, bman, beta, bown, bahd
+end
+
+-- slow_build_tile: init.lua's state.slow_build record. Knob off: the tank's
+-- own tile, exactly as before. Knob on: slow_build_pick, with one
+-- SLOW_BUILD_FWD line each time the pick changes.
+-- With C.BUILDER_TRIP_LIMIT on too (review 2026-12-07): a tile ahead that
+-- builder.lua's send check would refuse (builder_keepout.refused: the
+-- enemy keep-out, then the trip limit; nothing logged) is not picked, so
+-- the pick falls back to a nearer tile or the own tile. builder.lua has no
+-- fallback after refuse("slow_build"). A player's own place order (goal
+-- pill_place) is exempt there, so it is here too.
+function M.slow_build_tile(state, world, info, now, cur_mx, cur_my)
+  if not C.BUILDER_FORWARD_BIAS then return { x = cur_mx, y = cur_my } end
+  local skip
+  if C.BUILDER_TRIP_LIMIT and C.BUILDER_ENEMY_TANK_KEEPOUT
+     and not (state.goal and state.goal.kind == "pill_place") then
+    local KO = require("builder_keepout")
+    skip = function(x, y) return KO.refused(state, info, x, y) end
+  end
+  local x, y, idx, man, eta, own, ahd = M.slow_build_pick(state, world, info, now, cur_mx, cur_my, skip)
+  local key = (y * 256 + x) * 4 + idx
+  if state._sbf_key ~= key then
+    state._sbf_key = key
+  end
+  return { x = x, y = y }
+end
+
+-- -------------------------------------------------------------------------
 -- lgm_trip: outbound walk ticks (real sim), round trip, and reachability.
 --
 -- The wall-shield / repair dispatch walk-time math: the C tick-by-tick LGM sim
@@ -321,6 +793,113 @@ local MAN_WALKABLE = {
   [C.T_BOAT] = true, [C.T_REFBASE] = true, [C.T_UNKNOWN] = true,
 }
 
+-- -------------------------------------------------------------------------
+-- chase_back (C.BUILDER_POOL_RETURN_PREDICT_CHASE, 2026-12-08, Andrew): the
+-- walk back is a CHASE, not a walk to where the tank was. Arena fwd_bias
+-- M2A s1 t=2154: farm (118,128), tank going east on grass (MAP_SPEED 12)
+-- from (119,126), man on grass (MAN_SPEED 16). The old back leg walked him
+-- to (121,126), where the tank was at out + build (57 ticks); the tank had
+-- driven on, and he caught it at (132,126): out 287 ticks, not 113.
+-- The tank keeps driving the forecast route while he walks back. It is
+-- paced only while it pulls away (steering.lgm_chase_pace, LGM_PACE_ONLY_
+-- CHASING): while the tank is not slower than the man, its speed is capped
+-- at max(1, floor(0.7 x his speed)), the same cap steering.lua uses
+-- (tank_pace = floor(lgm_speed_cap * 0.7), ~line 6505; lgm_speed_cap is the
+-- MAN_SPEED of the man's square). Not paced where steering would not pace:
+-- escape_water, rescue_lgm, a walled-in man, and a capture within
+-- CAPTURE_PICKUP_TILES (CAPTURE_FULL_SPEED; steering.capture_far_out).
+-- Model, from R = out + build (the man starts back): he walks STRAIGHT at
+-- the meeting point, the way the game walks him at the tank, at the mean
+-- speed of the old back leg (256 x tiles from the job to the tank's square
+-- at R / back0 ticks, so a walk out of forest is slow). The tank is at its
+-- forecast spot at R and drives on along the route at MAP_SPEED of each
+-- square, paced as above when it is not slower than him. The meeting point
+-- is the first route point P where his straight walk to P takes no longer
+-- than the tank takes to get there (found per route square: the gap shrinks
+-- along a square once he gains, then a bisection). Past the route end (or
+-- the BUILDER_POOL_RETURN_PREDICT_MAX_TICKS horizon) the tank stops there:
+-- back = the later of his walk to it and its arrival.
+-- M2A s1 t=2154: back0 57, back 232 on (132,126); he walked 231. M1 s1
+-- t=2846: back0 31, back 65; he walked 82.
+-- Returns back (ticks from R), how ("caught" / "end"), and the square.
+local CHASE_PACE_FRAC = 0.7   -- steering.lua: tank_pace = floor(cap * 0.7); not a new number
+local function chase_paced(state, x, y)
+  local g = state.goal
+  local k = g and g.kind
+  if k == "escape_water" or k == "rescue_lgm" then return false end
+  if C.LGM_WALLED_KILL and state.lgm_walled then return false end
+  if C.CAPTURE_FULL_SPEED and (k == "capture_pill" or k == "capture_base") then
+    local far = C.CAPTURE_PICKUP_FIRST and g.mx and g.my
+                and not (g.sea or g.reposition or g._for_take or g.kill_grab
+                         or state._pt2_lock or state.lgm_stranded or state.lgm_walled)
+    if far then
+      local dx, dy = g.mx - x, g.my - y
+      far = math.sqrt(dx * dx + dy * dy) > (C.CAPTURE_PICKUP_TILES or 10)
+    end
+    if not far then return false end
+  end
+  return true
+end
+local function chase_back(state, fc, k, R, back0, mx, my)
+  local n = fc.n
+  -- Route distances from point k (WU).
+  local D = { [k] = 0 }
+  for j = k + 1, n do
+    local dx, dy = fc.x[j] - fc.x[j - 1], fc.y[j] - fc.y[j - 1]
+    D[j] = D[j - 1] + 256 * math.sqrt(dx * dx + dy * dy)
+  end
+  -- The tank at R: on segment tj (tj .. tj + 1), st WU past k.
+  local tj, st = k, 0
+  while tj < n and fc.t[tj + 1] <= R do tj = tj + 1 end
+  if tj >= n then
+    tj, st = n, D[n]
+  else
+    local t0, t1 = fc.t[tj], fc.t[tj + 1]
+    st = D[tj] + (D[tj + 1] - D[tj]) * math.max(0, (R - t0) / (t1 - t0))
+  end
+  -- His speed: the old back leg's mean.
+  local ax, ay = fc.x[k] - mx, fc.y[k] - my
+  local d0 = math.sqrt(ax * ax + ay * ay)
+  local vm = (back0 > 0 and d0 > 0) and 256 * d0 / back0
+             or C.MAN_SPEED_BLESSED
+  -- His straight-walk time to the route spot s WU past k, on segment j.
+  local function walk(j, s)
+    local f = (j < n and D[j + 1] > D[j]) and (s - D[j]) / (D[j + 1] - D[j]) or 0
+    local px = fc.x[j] + (j < n and (fc.x[j + 1] - fc.x[j]) * f or 0)
+    local py = fc.y[j] + (j < n and (fc.y[j + 1] - fc.y[j]) * f or 0)
+    local dx, dy = px - mx, py - my
+    return 256 * math.sqrt(dx * dx + dy * dy) / vm
+  end
+  local t = 0                       -- ticks since R, the tank at st
+  local j0 = tj
+  for j = j0, n - 1 do
+    local s0 = (j == j0) and st or D[j]
+    local tt = U.ttype(fc.x[j + 1], fc.y[j + 1])
+    local vt = C.MAP_SPEED[tt] or 0
+    if vt > 0 and vt >= vm and chase_paced(state, fc.x[j + 1], fc.y[j + 1]) then
+      vt = math.max(1, math.floor(vm * CHASE_PACE_FRAC))
+    end
+    if vt <= 0 then break end       -- the tank stops here
+    local s1 = D[j + 1]
+    local t1 = t + (s1 - s0) / vt
+    if walk(j, s0) <= t then return t, "caught", fc.x[j], fc.y[j] end
+    if walk(j, s1) <= t1 then
+      local lo, hi = s0, s1         -- walk > tank time at lo, <= at hi
+      for _ = 1, 16 do
+        local mid = 0.5 * (lo + hi)
+        if walk(j, mid) <= t + (mid - s0) / vt then hi = mid else lo = mid end
+      end
+      local back = t + (hi - s0) / vt
+      local cj = ((hi - D[j]) * 2 >= (s1 - D[j])) and j + 1 or j
+      return back, "caught", fc.x[cj], fc.y[cj]
+    end
+    t, tj = t1, j + 1
+  end
+  -- The tank stops at route point tj (the end, or ground it cannot drive).
+  return math.max(walk(tj, D[tj]), t), "end", fc.x[tj], fc.y[tj]
+end
+M._chase_back = chase_back   -- unit tests
+
 function M.lgm_trip(state, info, mx, my)
   local tmx = bit.rshift(info.tankx, 8)
   local tmy = bit.rshift(info.tanky, 8)
@@ -333,6 +912,26 @@ function M.lgm_trip(state, info, mx, my)
     out = cpf_lgm_travel_ticks_map(tmx, tmy, mx, my, mx, my,
                                    C.BUILDER_POOL_LGM_MAX_TICKS or 2000,
                                    C.BUILDER_POOL_LGM_STUCK_TICKS or 150)
+    -- The walk above starts the man on the CENTRE of the tank's square. The
+    -- engine puts him down at the tank's own world position, moved 16 WU
+    -- toward the job (lgm.c lgmApplyStartOffset, danger.lgm_start_pos). The
+    -- walk is a greedy straight line with a per-axis slide, so near a pocket
+    -- in the buildings the start point inside the square decides whether he
+    -- gets through. 20261204_221649 bot1 t=8322-8349: tank on (113,112), job
+    -- (117,121). From the centre he walked into the crater (115,115) with
+    -- buildings south and east and stuck; from where the engine puts him
+    -- down he arrived in about 204 ticks. So before calling the job
+    -- unreachable, walk it again from the real start. A walk that already
+    -- succeeded keeps its number.
+    -- C.LGM_TRIP_REAL_START false (MAST / KEEL): no second walk (old rule).
+    if C.LGM_TRIP_REAL_START and (out == nil or out < 0)
+       and type(cpf_lgm_travel_ticks) == "function" then
+      local sx, sy = danger.lgm_start_pos(info, mx, my)
+      out = cpf_lgm_travel_ticks(sx, sy, mx * 256 + 128, my * 256 + 128,
+                                 mx, my,
+                                 C.BUILDER_POOL_LGM_MAX_TICKS or 2000,
+                                 C.BUILDER_POOL_LGM_STUCK_TICKS or 150)
+    end
     if out == nil or out < 0 then return nil end
     if out == 0 then out = near end
   end
@@ -385,6 +984,15 @@ function M.lgm_trip(state, info, mx, my)
     -- number, and there is no second walk sim to pay for.
     det.src = "same"
     det.back = out
+    -- CHASE: a route that has not left the tank's square by R still moves
+    -- on while he walks back (horizon_too_short only; every other fallback
+    -- has no usable route).
+    if C.BUILDER_POOL_RETURN_PREDICT_CHASE and fc and det.fallback == "horizon_too_short" then
+      local cb, how, cx, cy = chase_back(state, fc, det.route_i, horizon, out, mx, my)
+      det.back_meet, det.chase, det.chase_x, det.chase_y = out, how, cx, cy
+      det.back = math.floor(cb + 0.5)
+      return out, out + build_t + det.back, det
+    end
     return out, out + build_t + out, det
   end
 
@@ -408,6 +1016,12 @@ function M.lgm_trip(state, info, mx, my)
   end
   det.back = back
   det.pred_mx, det.pred_my = pmx, pmy
+  if C.BUILDER_POOL_RETURN_PREDICT_CHASE then
+    local cb, how, cx, cy = chase_back(state, fc, det.route_i, horizon, back, mx, my)
+    det.back_meet, det.chase, det.chase_x, det.chase_y = back, how, cx, cy
+    back = math.floor(cb + 0.5)
+    det.back = back
+  end
   return out, out + build_t + back, det
 end
 
@@ -444,13 +1058,21 @@ function M.claim_advert(state, now)
   if not job then return "-" end
   local left = (job.claim_eta_tick or now) - now
   if left < 0 then left = 0 elseif left > 65535 then left = 65535 end
-  return string.format("%02X%02X%02X%04X%04X",
+  local s = string.format("%02X%02X%02X%04X%04X",
     bit.band(TYPE_RANK[job.type] or 0, 0xFF),
     bit.band(job.mx or 0, 0xFF), bit.band(job.my or 0, 0xFF),
     tick16(job.claim_tick), left)
+  -- C.BUILDER_REPAIR_CLAIM_SHARE: a repair claim also says WHEN our builder
+  -- reaches the pill (AAAA, arrival tick low 16 bits). Off, or a farm job:
+  -- the old 14 chars, byte for byte.
+  if C.BUILDER_REPAIR_CLAIM_SHARE and job.type ~= "farm" then
+    s = s .. string.format("%04X", tick16(job.arrive_tick or job.claim_eta_tick or now))
+  end
+  return s
 end
 
--- Parse one ally's bpj advert. Returns mx, my, type_rank, claim_tick16, eta.
+-- Parse one ally's bpj advert. Returns mx, my, type_rank, claim_tick16, eta,
+-- and arrive_tick16 (nil when the advert carries no arrival).
 local function parse_claim(s)
   if not s or s == "-" or #s < 14 then return nil end
   local tt = tonumber(string.sub(s, 1, 2), 16)
@@ -459,7 +1081,18 @@ local function parse_claim(s)
   local ct = tonumber(string.sub(s, 7, 10), 16)
   local et = tonumber(string.sub(s, 11, 14), 16)
   if not (tt and mx and my and ct and et) then return nil end
-  return mx, my, tt, ct, et
+  local at = (#s >= 18) and tonumber(string.sub(s, 15, 18), 16) or nil
+  return mx, my, tt, ct, et, at
+end
+M.parse_claim = parse_claim
+
+-- The old claim-tick rule for one ally claim: earlier claim wins; same tick
+-- breaks to the LOWER player number.
+local function claim_tick_wins(pn, cct, info, our_tick)
+  if cct == tick16(our_tick) then
+    return pn < (info.player_number or 0)
+  end
+  return claim_earlier(cct, our_tick)
 end
 
 -- Is an ALLY claiming this tile, and does their claim beat ours?
@@ -473,14 +1106,7 @@ function M.ally_claim_on(state, info, mx, my, now, our_tick)
       local h = slot.info
       local cmx, cmy, _ctt, cct, cet = parse_claim(h and h.bpj)
       if cmx and cmx == mx and cmy == my then
-        -- Earlier claim wins; same tick breaks to the LOWER player number.
-        local theirs_wins
-        if cct == tick16(our_tick) then
-          theirs_wins = pn < (info.player_number or 0)
-        else
-          theirs_wins = claim_earlier(cct, our_tick)
-        end
-        if theirs_wins then
+        if claim_tick_wins(pn, cct, info, our_tick) then
           local age = now - (slot.last_tick or now)
           local eta = cet - age
           if eta < 0 then eta = 0 end
@@ -492,6 +1118,85 @@ function M.ally_claim_on(state, info, mx, my, now, our_tick)
     end
   end
   return best
+end
+
+-- -------------------------------------------------------------------------
+-- Repair claims by ARRIVAL (C.BUILDER_REPAIR_CLAIM_SHARE).
+--
+-- The rule: an ally has sent (or is sending) its builder to repair this pill.
+-- We do not send ours when the ally's builder reaches the pill at the same
+-- tick or earlier than ours would. We may send ours when it would get there
+-- strictly earlier.
+--
+-- Our arrival: now + row.out_ticks, the pool's own outbound walk (the C walk
+-- sim from the tank). The ally's arrival: the AAAA tick on its bpj, which is
+-- the same number on its side -- dispatch tick + out_ticks, then now + the
+-- remaining walk while its builder walks out, frozen at the tick he first
+-- stands on the pill. Ticks are the shared engine tick, as the claim tick
+-- already is; both go over the wire as low 16 bits and are compared with the
+-- same half-range guard.
+--
+-- Expiry: a claim whose arrival tick is more than BUILDER_POOL_JOB_MAX_TICKS
+-- in the past is ignored. The claimant's own job record is dropped at
+-- dispatch + JOB_MAX_TICKS at the latest, and arrival is never before
+-- dispatch, so by then the claim cannot be live. The slot age
+-- (BUILDER_POOL_CLAIM_MAX_AGE) still applies on top, as for every claim.
+--
+-- An ally whose advert has no AAAA (KEEL, or an older brain) is judged by the
+-- old claim-tick rule, so a mixed team still never doubles up.
+--
+-- Returns nil when we may send, else { pn, eta, ctick, arrive, ours, by }.
+-- -------------------------------------------------------------------------
+local function signed16(d)
+  d = bit.band(d, 0xFFFF)
+  if d >= 32768 then d = d - 65536 end
+  return d
+end
+
+-- Log one yield/go verdict per (pill, ally, ally claim), not per tick.
+local function log_claim_verdict(state, now, row, pn, cct, verdict, ally_abs, ours)
+end
+
+function M.ally_repair_claim(state, info, row, now)
+  local best = nil
+  local ours = row.out_ticks and (now + row.out_ticks) or nil
+  local max_after = C.BUILDER_POOL_JOB_MAX_TICKS or 900
+  for pn, slot in ally_state.iter_active(now, C.BUILDER_POOL_CLAIM_MAX_AGE or 1750) do
+    if pn ~= info.player_number then
+      local h = slot.info
+      local cmx, cmy, _ctt, cct, cet, cat = parse_claim(h and h.bpj)
+      if cmx and cmx == row.mx and cmy == row.my then
+        local age = now - (slot.last_tick or now)
+        local eta = cet - age
+        if eta < 0 then eta = 0 end
+        local yield, ally_abs, by = false, nil, "claim_tick"
+        if cat and ours then
+          by = "arrive"
+          ally_abs = now + signed16(cat - now)
+          if now - ally_abs > max_after then
+            log_claim_verdict(state, now, row, pn, cct, "expired", ally_abs, ours)
+          elseif ally_abs <= ours then
+            yield = true
+            log_claim_verdict(state, now, row, pn, cct, "yield", ally_abs, ours)
+          else
+            log_claim_verdict(state, now, row, pn, cct, "go", ally_abs, ours)
+          end
+        else
+          yield = claim_tick_wins(pn, cct, info, now)
+        end
+        if yield and (not best or pn < best.pn) then
+          best = { pn = pn, eta = eta, ctick = cct, arrive = ally_abs,
+                   ours = ours, by = by }
+        end
+      end
+    end
+  end
+  return best
+end
+
+-- REPAIR_CLAIM_RX: one line when an ally's repair claim first shows up (a new
+-- claim tick or tile from that player). Read-only; debug logging only.
+function M.log_claims_rx(state, info, now)
 end
 
 -- -------------------------------------------------------------------------
@@ -611,6 +1316,12 @@ function M.tree_reserve(state, info, b)
   return base + pills + goal_need + sea + extra, base, pills, goal_need, sea
 end
 
+-- C.BUILDER_DEAD_REBUILD_NO_BASE_RESERVE: one line per dead pill each time
+-- its reserve numbers change (have / need / full / used), not per tick.
+-- Same BRAIN_DEBUG_MODE wrapping as log_ally_capture, for lua_strip.
+local function log_dead_rebuild_reserve(state, now, row, have, need, full, used)
+end
+
 -- -------------------------------------------------------------------------
 -- Eligibility: the POOL-WIDE half.
 --
@@ -655,7 +1366,11 @@ function M.eligibility(state, world, info, now)
     else
       local cls = sub and (C.BUILDER_POOL_SUBSTATE_CLASS or {})[sub] or nil
       d.class = cls
-      if cls == "fire" then
+      if cls == "fire" and C.BUILDER_SEND_CERTAIN_DEATH_ONLY then
+        -- Shells flying either way is not a refusal: the winner asks
+        -- danger.lgm_certain_death before it goes.
+        d.fire_exchange_waived = sub
+      elseif cls == "fire" then
         d.mode_ok, d.mode_reason = false, string.format("fire_exchange:%s", sub)
       elseif cls ~= "travel" then
         -- No substate at all: a defender parked and watching is the plan's
@@ -695,9 +1410,22 @@ function M.eligibility(state, world, info, now)
   local quiet = C.BUILDER_POOL_UNDER_FIRE_TICKS or 100
   d.fire_ok, d.fire_reason = true, nil
   if age ~= nil and age < quiet then
-    d.fire_ok, d.fire_reason = false, string.format("under_fire(%dt)", age)
+    if C.BUILDER_SEND_CERTAIN_DEATH_ONLY then
+      -- The fire clock is not a refusal: the winner asks
+      -- danger.lgm_certain_death before it goes.
+      d.under_fire_waived = age
+    else
+      d.fire_ok, d.fire_reason = false, string.format("under_fire(%dt)", age)
+    end
   end
 
+  -- 3. Spike pair (spike.lua, C.FOCUS_SPIKE_PAIR): the first spike landed
+  --    and the second trip is due, so the man waits for it. False with the
+  --    pair rule off.
+  if spike.second_pending(state) then
+    d.spike_wait = true
+    return false, "spike_pair_second", d
+  end
   if not d.mode_ok then return false, d.mode_reason, d end
   if not d.fire_ok then return false, d.fire_reason, d end
   return true, nil, d
@@ -726,7 +1454,41 @@ end
 -- rows: the panel should show that we can SEE the job and say why the man is
 -- not going (the tank goal repair_pill is what relocates for those).
 -- -------------------------------------------------------------------------
-local function pill_blocked(state, p)
+-- The friendly_fire refusal's stay window (2026-11-24, Andrew: "push the
+-- limit"; the same rule as quick_repair's Rule 2). The refusal holds for
+-- REPAIR_FRIENDLY_FIRE_REJECT_TICKS after the last friendly shell seen near
+-- the pill. For a DEAD pill it counts only when that hold still runs when the
+-- builder arrives (send + walk): shells fly over a dead pill, so the shells
+-- seen while he still walks do not meet him on the square. perception.lua
+-- stamps only live pills, so a dead pill's stamp is from before it died. A
+-- live pill keeps the plain refusal (the team shoots it to move it).
+-- run_c8 beside_e: the blocker died at 637 with a stamp of 636; the hold ran
+-- to 686, and the walk was 85 ticks, so the builder would arrive at 723.
+-- The waiver also needs the quick repair's own send checks to pass for this
+-- pill and this arrival (QR.dead_pill_send_ok: lgm_certain_death on the
+-- walk, tank_clear, Rule 2 in the stay window). The hold was the only shell
+-- test an ordinary discovery row had: run_c11 beside_n / beside_s waived it
+-- alone and sent the builder into a pill's shells that met the blocker on
+-- the tick he rebuilt it. With no take, or a failed check, the hold stays.
+-- walk: the walk ticks when the caller has them, else QR.walk_ticks.
+-- Returns the reason, or nil; the second value is the waive record (or, on
+-- a hold kept by a failed check, the check record).
+local function friendly_fire_hold(state, world, info, p, fs_tick, walk)
+  local now = state.tick or 0
+  local hold_end = fs_tick + (C.REPAIR_FRIENDLY_FIRE_REJECT_TICKS or 50)
+  if now >= hold_end then return nil end
+  if (p.health or 0) > 0 or not info then return "friendly_fire" end
+  walk = walk or QR.walk_ticks(info, p.mx, p.my)
+  if not walk then return "friendly_fire" end
+  local wa, wb = QR.stay_window(now + QR.lag_d(state) + walk)
+  if hold_end >= wa then return "friendly_fire" end
+  local ok, why = QR.dead_pill_send_ok(state, world, info, now, p, walk)
+  local rec = { stamp = fs_tick, hold_end = hold_end, wa = wa, wb = wb, why = why }
+  if not ok then return "friendly_fire", rec end
+  return nil, rec
+end
+
+local function pill_blocked(state, p, skip_take, info, walk, world)
   if state.blocked then
     local bk = U.mkey(p.mx, p.my)
     if state.blocked[bk] and (state.tick or 0) < state.blocked[bk] then return "blocked" end
@@ -742,11 +1504,23 @@ local function pill_blocked(state, p)
   -- p15 died to return fire at t=21471, and four trees would have made it a
   -- live friendly pill again -- restoring the shield the take is relying on
   -- AND denying the corpse to the enemy driver who took it 190 ticks later.
-  if p._in_use and (p.health or 0) > 0 then return "take_blocker" end
-  if p._friendly_shot_tick
-     and ((state.tick or 0) - p._friendly_shot_tick)
-         < (C.REPAIR_FRIENDLY_FIRE_REJECT_TICKS or 400) then
-    return "friendly_fire"
+  -- skip_take: the quick repair (C.QUICK_REPAIR_ON_TAKE) inside its window.
+  if p._in_use and (p.health or 0) > 0 and not skip_take then return "take_blocker" end
+  -- C.QUICK_REPAIR_SKIP_OWN_FIRE: the quick row reads the stamp that leaves
+  -- out our own tank's shells on their way to the take target
+  -- (perception.lua). Ally shells and our other shells still count.
+  local fs_tick = p._friendly_shot_tick
+  if skip_take and C.QUICK_REPAIR_SKIP_OWN_FIRE then fs_tick = p._friendly_shot_other_tick end
+  if fs_tick then
+    local ff, rec = friendly_fire_hold(state, world, info, p, fs_tick, walk)
+    if rec and BRAIN_DEBUG_MODE then
+      local key = string.format("%d:%d:%d:%s", p.mx, p.my, fs_tick, tostring(rec.why))
+      state._bp_ff_waive_log = state._bp_ff_waive_log or {}
+      if state._bp_ff_waive_log[skip_take and 1 or 0] ~= key then
+        state._bp_ff_waive_log[skip_take and 1 or 0] = key
+      end
+    end
+    if ff then return ff end
   end
   local g = state.goal
   if g and (g.kind == "capture_pill" or g.kind == "pill_place")
@@ -754,6 +1528,18 @@ local function pill_blocked(state, p)
     return "our_target"
   end
   return nil
+end
+
+-- The topup minimum (missing hp) for an ordinary discovered row:
+-- BUILDER_POOL_TOPUP_MIN_MISSING_SMALL under REPAIR_SMALL_TOPUP, else
+-- BUILDER_POOL_TOPUP_MIN_MISSING. discover and builder_can_repair both read
+-- it, so the pool-5 hand-off and the pool agree on what the pool will take.
+-- The small minimum applies only with a human ally (U.human_ally_boost).
+function M.topup_min_missing(info)
+  if C.REPAIR_SMALL_TOPUP and U.human_ally_boost(info) then
+    return C.BUILDER_POOL_TOPUP_MIN_MISSING_SMALL or 2
+  end
+  return C.BUILDER_POOL_TOPUP_MIN_MISSING or 4
 end
 
 function M.discover(state, world, info)
@@ -773,25 +1559,35 @@ function M.discover(state, world, info)
     -- for every one of them. The bpj claim is what keeps that from happening.
     if (p.owner == "friendly" or p.owner == "allied")
        and not p.in_tank and not p.carrier then
-      local d = U.mdist(tmx, tmy, p.mx, p.my)
-      if d <= rleash * 2 then
+      local d = M.leash_dist(tmx, tmy, p.mx, p.my)
+      -- Spike care (spike.lua): a spike pill tops up from
+      -- SPIKE_REPAIR_MIN_MISSING hp and reaches SPIKE_REPAIR_LEASH tiles.
+      -- nil with C.SPIKE_REPAIR_PRIORITY off: the rows are the old ones.
+      local spk = spike.care_at(state, p.mx, p.my, state.tick or 0)
+      local pleash = spk and math.max(rleash, C.SPIKE_REPAIR_LEASH) or rleash
+      local tmin = spk and C.SPIKE_REPAIR_MIN_MISSING
+                   or M.topup_min_missing(info)
+      if d <= pleash * 2 then
         local hp = p.health or 0
         local kind, need
         if hp <= 0 then
           kind, need = "rebuild", C.BUILDER_POOL_TREES_REBUILD or 4
-        elseif (maxhp - hp) >= (C.BUILDER_POOL_TOPUP_MIN_MISSING or 4) then
+        elseif (maxhp - hp) >= tmin then
           kind, need = "topup", math.max(C.BUILDER_POOL_TREES_TOPUP or 1,
                         math.ceil((maxhp - hp) / (C.PILL_REPAIR_AMOUNT or 4)))
         end
         if kind then
-          local blk = pill_blocked(state, p)
+          local blk = pill_blocked(state, p, nil, info, nil, world)
           out[#out + 1] = {
             type = kind, id = pid, mx = p.mx, my = p.my,
             dist = d, hp = hp, missing = maxhp - hp, own = p.owner,
             trees_need = need,
-            leash = rleash,                   -- the reach THIS row was measured against
+            leash = pleash,                   -- the reach THIS row was measured against
             hard = blk,                       -- discovery-level refusal, shown as REJECT
-            out_of_leash = (d > rleash) or nil,
+            out_of_leash = (d > pleash) or nil,
+            spike = spk and true or nil,      -- spike care: + SPIKE_REPAIR_BONUS
+            spike_t = spk and spk.t or nil,
+            spike_src = spk and spk.src or nil,
           }
         end
       end
@@ -831,7 +1627,7 @@ function M.discover(state, world, info)
       for dx = -leash, leash do
         local fx, fy = tmx + dx, tmy + dy
         if U.in_map(fx, fy) and U.ttype(fx, fy) == C.T_FOREST then
-          local d = U.mdist(tmx, tmy, fx, fy)
+          local d = U.rdist(tmx, tmy, fx, fy)
           local w = 1
           if nw > 1 then
             local ax = dx < 0 and -dx or dx
@@ -900,6 +1696,7 @@ function M.set_trip_legs(row, out_ticks, det)
     row.pred_mx, row.pred_my, row.pred_src = nil, nil, nil
     row.pred_why, row.pred_horizon = nil, nil
     row.pred_route_i, row.pred_route_n, row.pred_route_t = nil, nil, nil
+    row.back_meet, row.chase, row.chase_x, row.chase_y = nil, nil, nil, nil
     return
   end
   row.build_ticks  = det.build
@@ -912,6 +1709,9 @@ function M.set_trip_legs(row, out_ticks, det)
   row.pred_route_i = det.route_i
   row.pred_route_n = det.route_n
   row.pred_route_t = det.route_t
+  row.back_meet    = det.back_meet
+  row.chase        = det.chase
+  row.chase_x, row.chase_y = det.chase_x, det.chase_y
 end
 
 -- -------------------------------------------------------------------------
@@ -955,18 +1755,26 @@ function M.goal_weight(state, row)
   return w, src
 end
 
-local function apply_goal_weight(state, row)
+local function apply_goal_weight(state, row, info)
   -- A FORCED row (PING_DEFEND_REPAIR) is not weighted: its score gets the
   -- flat PING_DEFEND_REPAIR_BONUS instead (M.apply_force_bonus), and one
   -- adjustment per row keeps the printed chain a two-step sum.
   if row.forced then
     row.goal_w, row.goal_src, row.ping_by, row.ping_until = 1.0, nil, nil, nil
-    row.raw_score, row.goal_kind = nil, nil
+    row.raw_score, row.goal_kind, row.boost_w = nil, nil, nil
     return
   end
   local w, src = M.goal_weight(state, row)
   row.goal_w = w
   row.goal_src = src
+  -- REPAIR_BOOST: x REPAIR_BOOST_BUILDER_MULT on every topup / rebuild row,
+  -- on top of the goal / ping weight, only with a human ally
+  -- (U.human_ally_boost). row.boost_w is nil when it is off.
+  local bw = 1.0
+  if C.REPAIR_BOOST and row.type ~= "farm" and U.human_ally_boost(info) then
+    bw = C.REPAIR_BOOST_BUILDER_MULT or 1.2
+  end
+  row.boost_w = (bw ~= 1.0) and bw or nil
   -- The ping's sender and end tick, for the goal_w segment (row_formula has
   -- no state to read them from).
   local rp = (src == "ping") and state._repair_ping or nil
@@ -974,14 +1782,32 @@ local function apply_goal_weight(state, row)
   row.ping_until = rp and rp.until_tick or nil
   -- Never on the no-route sentinel: -1e9 is an ordering device, not a score,
   -- and scaling it would print arithmetic nobody can check.
-  if w ~= 1.0 and row.trip then
+  if (w ~= 1.0 or bw ~= 1.0) and row.trip then
     row.raw_score = row.score
-    row.score = row.score * w
+    row.score = row.score * w * bw
     -- Which goal claimed it, for the panel's goal_w segment. A plain field,
     -- not a debug-only one: the cold-path formula builder reads it back.
     row.goal_kind = state.goal and state.goal.kind or nil
   else
     row.raw_score, row.goal_kind = nil, nil
+  end
+end
+
+-- Spike care bonus: + SPIKE_REPAIR_BONUS on a spike pill's rebuild/topup
+-- row, after the goal weight (row.spike_pre = the score before it). Not on a
+-- forced row (its own flat bonus follows) or the no-route sentinel.
+local function apply_spike(state, row, now)
+  row.spike_pre, row.spike_bonus = nil, nil
+  if not row.spike or row.type == "farm" or row.forced or not row.trip then return end
+  row.spike_pre = row.score
+  row.spike_bonus = C.SPIKE_REPAIR_BONUS
+  row.score = row.score + row.spike_bonus
+  -- One line per (tile, type, hp), not one per tick.
+  state._spk_log = state._spk_log or {}
+  local k = row.my * 256 + row.mx
+  local lk = string.format("%s:%d", row.type, row.hp or 0)
+  if state._spk_log[k] ~= lk then
+    state._spk_log[k] = lk
   end
 end
 
@@ -1017,7 +1843,8 @@ function M.score_row(state, world, info, now, row, ctx)
     else
       row.c_trip, row.c_danger, row.score = 0, 0, -1e9
     end
-    apply_goal_weight(state, row)
+    apply_goal_weight(state, row, info)
+    apply_spike(state, row, now)
     return M.gate_row(state, world, info, now, row, ctx)
   end
 
@@ -1051,15 +1878,25 @@ function M.score_row(state, world, info, now, row, ctx)
   M.set_trip_legs(row, out_ticks, det)
   local dgr = threat.at(row.mx, row.my) or 0
   row.danger = dgr
+  -- C.BUILDER_FORWARD_BIAS: a forest ahead of the tank costs less trip, one
+  -- behind it more (M.farm_fwd_factor). row.fwd stays nil with the knob off.
+  if row.type == "farm" and C.BUILDER_FORWARD_BIAS then
+    row.fwd, row.fwd_deg, row.fwd_src = M.farm_fwd_factor(state, info, now, row.mx, row.my)
+    -- M.farm_block_fwd's square (row.blk_x/y = the row it steps from): one
+    -- more x BUILDER_FORWARD_FARM_AHEAD, the step being ahead of that row.
+    if row.blk_x then row.fwd = row.fwd * (C.BUILDER_FORWARD_FARM_AHEAD or 0.7) end
+  end
   if trip then
     row.c_trip   = (C.BUILDER_POOL_TRIP_W or 0.5) * trip
+    if row.fwd then row.c_trip = row.c_trip * row.fwd end
     row.c_danger = (C.BUILDER_POOL_DANGER_W or 1.5) * dgr
     row.score = row.value - row.c_trip - row.c_danger
   else
     row.c_trip, row.c_danger, row.score = 0, 0, -1e9
   end
 
-  apply_goal_weight(state, row)
+  apply_goal_weight(state, row, info)
+  apply_spike(state, row, now)
   return M.gate_row(state, world, info, now, row, ctx)
 end
 
@@ -1076,26 +1913,75 @@ function M.gate_row(state, world, info, now, row, ctx)
   -- ── per-candidate eligibility, in cost order (cheap tests first) ──────
   local reject = row.hard and ("discovery:" .. row.hard) or nil
   if not reject and row.out_of_leash then
-    reject = string.format("out_of_leash (%d > %d)", row.dist,
+    reject = string.format("out_of_leash (%.1f > %d)", row.dist,
                            row.leash or C.BUILDER_POOL_LEASH or 8)
   end
   if not reject and not trip then reject = "unreachable" end
+  -- The reserve THIS row is held to. C.BUILDER_DEAD_REBUILD_NO_BASE_RESERVE:
+  -- a rebuild of a DEAD friendly/allied pill drops the base TREE_RESERVE part
+  -- (ctx.r_base; only the ordinary ctx carries it -- the seed, quick and
+  -- forced contexts already reserve 0). The pills / goal / sea parts still
+  -- count. The base part is the wood kept back for jobs like this one.
+  local reserve = ctx.reserve or 0
+  local r_drop = 0
+  if C.BUILDER_DEAD_REBUILD_NO_BASE_RESERVE and row.type == "rebuild"
+     and (row.hp or 0) <= 0
+     and (row.own == "friendly" or row.own == "allied")
+     and (ctx.r_base or 0) > 0 then
+    r_drop = math.min(ctx.r_base, reserve)
+    reserve = reserve - r_drop
+  end
+  -- C.BUILDER_PILL_REPAIR_NO_TREE_RESERVE: a job that restores one of our
+  -- pills (rebuild or top-up of a friendly/allied pill) is what the tree
+  -- reserve keeps wood FOR, so no part of the reserve may refuse it. The
+  -- row still needs its own trees_need (have >= need).
+  local r_all = false
+  if C.BUILDER_PILL_REPAIR_NO_TREE_RESERVE
+     and (row.type == "rebuild" or row.type == "topup")
+     and (row.own == "friendly" or row.own == "allied")
+     and reserve > 0 then
+    r_drop = r_drop + reserve
+    reserve = 0
+    r_all = true
+  end
+  row.r_drop = r_drop > 0 and r_drop or nil
+  row.r_drop_all = r_all or nil
   if not reject then
     local have = info.trees or 0
     local need = row.trees_need or 0
+    if r_drop > 0 then
+      log_dead_rebuild_reserve(state, now, row, have, need, ctx.reserve, reserve)
+    end
     if row.forced == "repair" and have < need then
       -- The forced repair asks for its own one tree and nothing more; with
       -- none, ping_force's step is "harvest" and a farm row goes first.
       reject = string.format("no_wood(have %d < need %d)", have, need)
-    elseif row.type ~= "farm" and (have - ctx.reserve) < need then
-      reject = string.format("tree_reserve(%d,%d,%d)", ctx.reserve, have, need)
+    elseif row.type ~= "farm" and (have - reserve) < need then
+      reject = string.format("tree_reserve(%d,%d,%d)", reserve, have, need)
     end
   end
   if not reject then
-    local ac = M.ally_claim_on(state, info, row.mx, row.my, now, now)
-    if ac then
-      row.ally = ac
-      reject = string.format("ally_repairing (p%d eta %dt)", ac.pn, ac.eta)
+    if C.BUILDER_REPAIR_CLAIM_SHARE and row.type ~= "farm" then
+      -- Repair rows (normal, seeded, forced and quick alike) by ARRIVAL.
+      local ac = M.ally_repair_claim(state, info, row, now)
+      if ac then
+        row.ally = ac
+        if ac.by == "arrive" then
+          reject = string.format("ally_repairing (p%d arrives t%d <= ours t%d)",
+                                 ac.pn, ac.arrive, ac.ours)
+        else
+          reject = string.format("ally_repairing (p%d eta %dt)", ac.pn, ac.eta)
+        end
+        -- The ticks in the reason move as the builders walk; keep BP_DENY to
+        -- one line per ally.
+        row.reject_key = string.format("ally_repairing:p%d", ac.pn)
+      end
+    else
+      local ac = M.ally_claim_on(state, info, row.mx, row.my, now, now)
+      if ac then
+        row.ally = ac
+        reject = string.format("ally_repairing (p%d eta %dt)", ac.pn, ac.eta)
+      end
     end
   end
   -- An ally is coming to SCOOP this corpse (not to repair it). Rebuild only --
@@ -1118,6 +2004,17 @@ function M.gate_row(state, world, info, now, row, ctx)
   -- for "no wood" should not read "mode_owned" -- fixing the mode would not
   -- make it go).
   if not reject and not ctx.ok then reject = ctx.reason end
+  -- C.BUILDER_NO_IDLE_FARM_UNDER_FIRE: a farm row is an idle harvest, so it
+  -- waits out the fire once the tank holds the minimum. ctx.not_idle is the
+  -- ping-forced harvest, which is step 1 of a repair the human ordered.
+  if not reject and row.type == "farm" and not ctx.not_idle then
+    local fage, fmin = danger.idle_farm_blocked(state, info, now)
+    if fage then
+      reject = string.format("idle_farm_under_fire(%dt, trees %d >= %d)",
+                             fage, info.trees or 0, fmin)
+      row.reject_key = "idle_farm_under_fire"
+    end
+  end
   if not reject and ctx.reserve_eta then
     local need_t = (trip or 0) + (C.BUILDER_POOL_RESERVE_MARGIN or 40)
     if need_t > ctx.reserve_eta then
@@ -1136,6 +2033,9 @@ function M.gate_row(state, world, info, now, row, ctx)
   -- preset=keel.
   local skip_path = row.linear and true or false
   row.path_gate = not skip_path
+  -- BUILDER_SEND_CERTAIN_DEATH_ONLY: the danger sample is a fire check, so
+  -- it is off; the winner asks danger.lgm_certain_death instead.
+  if C.BUILDER_SEND_CERTAIN_DEATH_ONLY then skip_path = true end
   if not reject and not skip_path then
     if not danger.lgm_path_safe_enhanced(info, row.mx, row.my,
            C.BUILDER_POOL_PATH_DANGER or C.LGM_DANGER_MED, now, world) then
@@ -1156,7 +2056,7 @@ function M.gate_row(state, world, info, now, row, ctx)
   -- the row.  Everything else it prints is already a row field, so the string
   -- can be rebuilt later from the row alone.
   row.f_trees   = info.trees or 0
-  row.f_reserve = ctx.reserve
+  row.f_reserve = reserve
   -- Where the tank stood when this row's legs were measured. On the row for
   -- the same reason as the two above: pred{} is only hand-checkable if the
   -- START of the extrapolation is on the row beside its heading and speed.
@@ -1165,75 +2065,10 @@ function M.gate_row(state, world, info, now, row, ctx)
   return row
 end
 
--- -------------------------------------------------------------------------
--- score_terms: the one-line term breakdown, hand-checkable on its own.
---
--- THE RULE this obeys (the author's, standing): every factor in the formula
--- appears in the string, so the final number can be recomputed from the line
--- alone without opening constants.lua. Two shapes, one per formula:
---
---   linear  score 362 = hp_w(30) x missing(15) = 450 - trip_w(0.25) x trip(352t) = 88
---   legacy  val 184 - trip 95 - danger 0
---
--- ...plus, on the ONE row per tick that is the tank goal's own pill and only
--- when BUILDER_POOL_GOAL_PILL_BONUS is not 1, a third link on the end of the
--- chain: `= bp_raw{373} x goal_w{1.20}`, whose product is the bp_score{} at
--- the head. Absent on every other row, and on every row under preset=keel.
---
--- Used by BP_DISPATCH, BP_DENY's neighbours and the panel row, so all three
--- print the SAME arithmetic.
--- -------------------------------------------------------------------------
--- The trip's three legs as chips, appended to BOTH formulas so the printed
--- trip{} is never a number the reader has to take on trust: out{} + build{} +
--- back{} adds up to it, pred{} says where the return leg was walked TO, and on
--- a farm row wedge{} says which quarter of the leash square offered the tile.
---
--- Appended at the END, after tripcost{}, on purpose: tests/repair_priority_test
--- .py anchors LINEAR_RE at the start of this string, so anything inserted
--- ahead of tripcost{} breaks it. No "||" is ever produced here (the chip
--- parser splits the display half off at the first one) and no chip value
--- reaches 32 characters, which is the popup's limit.
-local function leg_chips(row)
-  local pred
-  if row.pred_mx then
-    pred = string.format("pred{%d,%d}", row.pred_mx, row.pred_my)
-  else
-    pred = "pred{same}"
-  end
-  local wedge = row.wedge and string.format(" wedge{%s}", row.wedge) or ""
-  return string.format(
-    " [legs out{%s} + build{%s} + back{%s} %s predsrc{%s}%s]",
-    tostring(row.out_ticks or "-"),
-    tostring(row.build_ticks or (C.LGM_BUILD_TIME or 20)),
-    tostring(row.back_ticks or "-"), pred,
-    tostring(row.pred_src or "-"), wedge)
-end
-
--- The goal-pill bonus, as the last link of the chain: the arithmetic above it
--- produces bp_raw{}, and bp_raw x goal_w is the bp_score{} at the head of the
--- line. Printed ONLY when the factor is not 1 -- a chip that always says x1 is
--- noise on every row of every game, and its absence means exactly "this row is
--- not the goal's pill" (or BUILDER_POOL_GOAL_PILL_BONUS is 1.0, e.g.
--- preset=keel), which is why the docs say so.
-local function goal_chips(row)
-  local w = row.goal_w or 1.0
-  if w == 1.0 then return "" end
-  return string.format(" = bp_raw{%.0f} x goal_w{%.2f}", row.raw_score or 0, w)
-end
-
--- The PING_DEFEND_REPAIR force, as the last link of the chain: the arithmetic
--- above it produces bp_raw{}, and bp_raw + ping_force is the bp_score{} at the
--- head of the line. forced{} names the step (repair / harvest). Absent on
--- every row that is not forced, and on every row with the knob off.
-local function force_chips(row)
-  if not row.forced then return "" end
-  if not row.force_bonus then
-    return string.format(" forced{%s}", row.forced)
-  end
-  return string.format(" = bp_raw{%.0f} + ping_force{%.0f} forced{%s}",
-                       row.raw_score or 0, row.force_bonus, row.forced)
-end
-
+-- score_terms (the one-line term breakdown, hand-checkable on its own) and
+-- its leg / goal / force chips live in pool_render.lua, with the rest of the
+-- pool panel text, so BP_DISPATCH, BP_DENY and the panel row print the SAME
+-- arithmetic.
 -- Adds PING_DEFEND_REPAIR_BONUS to a forced row's finished score. Never on
 -- the no-route sentinel (-1e9 is an ordering device, not a score).
 function M.apply_force_bonus(row)
@@ -1246,293 +2081,14 @@ function M.apply_force_bonus(row)
   end
 end
 
-function M.score_terms(row)
-  -- Every chip is word{value}: BrainTest's pool-grid detail popup parses
-  -- exactly that shape (pool_grid.cpp) into its term table, so the same
-  -- string is the hand-checkable log line AND the popup's term list.
-  local score_str = row.trip and string.format("%.0f", row.score or 0)
-                    or "n/a: no route"
-  if row.linear then
-    return string.format(
-      "bp_score{%s} = hp_w{%d} x missing{%d} = value{%.0f}"
-      .. " - trip_w{%.2f} x trip{%st} = tripcost{%.0f}%s%s%s",
-      score_str, row.v_hp_w or (C.BUILDER_POOL_REPAIR_HP_W or 30),
-      row.missing or 0, row.value or 0,
-      C.BUILDER_POOL_REPAIR_TRIP_W or 0.25, tostring(row.trip or "-"),
-      row.c_trip or 0, goal_chips(row), force_chips(row), leg_chips(row))
-  end
-  local urg_name = (row.type == "farm") and "urg" or "topup_hp"
-  return string.format(
-    "bp_score{%s} = bp_base{%.0f} + %s{%.0f} + front{%.0f} = value{%.0f}"
-    .. " - trip_w{%.2f} x trip{%st} = tripcost{%.0f}"
-    .. " - danger_w{%.2f} x bp_danger{%.0f} = dangercost{%.0f}%s%s%s",
-    score_str, row.v_base or 0, urg_name, row.v_hp or 0, row.v_front or 0,
-    row.value or 0,
-    C.BUILDER_POOL_TRIP_W or 0.5, tostring(row.trip or "-"), row.c_trip or 0,
-    C.BUILDER_POOL_DANGER_W or 1.5, row.danger or 0, row.c_danger or 0,
-    goal_chips(row), force_chips(row), leg_chips(row))
-end
+M.score_terms = PR.bp_score_terms
+-- The spike care chip (pre_spike{} + spike_care{}), also in pool_render.lua.
+M.spike_chips = PR.bp_spike_chips
 
--- -------------------------------------------------------------------------
--- The pool-grid detail string for one scored row: the short chip line before
--- "||" and, after it, one "name:computation" segment per chip (joined by
--- "|"), which the popup shows next to the chip's value and meaning.
---
--- COLD PATH.  This used to run inside score_row, so a ~35-argument
--- string.format (plus the label and score_str formats feeding it) executed for
--- every candidate on every tick even in production, where the only consumer --
--- M.panel_section, below, driving BrainTest's pool grid -- never asked for it.
--- It is built on demand instead; every chip is read straight back off the row,
--- so the text is byte-for-byte what score_row used to store.
--- -------------------------------------------------------------------------
-function M.row_formula(row)
-  local FMAX     = C.BUILDER_POOL_FRONT_MAX_TILES or 12
-  local fd       = row.front_dist or 0
-  local trip     = row.trip
-  local out_ticks = row.out_ticks
-  local dgr      = row.danger or 0
-  local reject   = row.reject
-  local MIN      = C.BUILDER_POOL_MIN_SCORE or 20
-  local label = (row.type == "farm")
-    and string.format("farm@(%d,%d)", row.mx, row.my)
-    or string.format("%s p#%d@(%d,%d) %s hp=%d/%d", row.type, row.id,
-                     row.mx, row.my, row.own or "?",
-                     row.hp or 0, C.PILLS_MAX_HEALTH or 15)
-  -- A row with no walkable route has no score to print: the sentinel that
-  -- sorts it last (-1e9) is an ordering device, not an arithmetic result, and
-  -- printing it as one ("= -1000000000") invites the reader to check a sum
-  -- that does not exist. Say what actually happened instead.
-  local score_str = trip and string.format("%.0f", row.score)
-                    or "n/a (no walkable route for the man)"
-  -- The goal-pill bonus, if this row has one: the tail of the arithmetic
-  -- chain, so the bp_score segment ends in the number that is actually on the
-  -- row rather than in the pre-bonus one.
-  local gw = row.goal_w or 1.0
-  local chain = score_str
-  if gw ~= 1.0 then
-    chain = string.format("bp_raw(%.0f) x goal_w(%.2f) = %s",
-                          row.raw_score or 0, gw, score_str)
-  elseif row.force_bonus then
-    chain = string.format("bp_raw(%.0f) + ping_force(%.0f) = %s",
-                          row.raw_score or 0, row.force_bonus, score_str)
-  end
-  local short = string.format("%s %s%s", label, M.score_terms(row),
-                              reject and (" REJECT " .. reject) or "")
-  local trip_seg = string.format(
-    "trip:out(%s) + build(%s) + back(%s) = %s brain ticks for the man"
-    .. " to walk out, build and walk back",
-    tostring(out_ticks or "-"),
-    tostring(row.build_ticks or (C.LGM_BUILD_TIME or 20)),
-    tostring(row.back_ticks or "-"), tostring(trip or "-"))
-  -- The legs, one segment per chip. Written once and spliced into both
-  -- formulas' segment lists, so a repair row and a farm row explain the walk
-  -- with the same words.
-  local out_seg = string.format(
-    "out:cpf_lgm_travel_ticks_map(tank -> (%d,%d), that tile BLESSED so a pill"
-    .. "/base on it does not self-block) = %s brain ticks. The straight-line"
-    .. " engine walk sim (brain_pathfinder.c lgmTravelTicksCore), not a path"
-    .. "finder -- a wall in the way reads STUCK and the row goes unreachable."
-    .. " A target 1 tile away or less skips the sim and is charged"
-    .. " BUILDER_POOL_GRASS_TICKS_PER_TILE(%d).",
-    row.mx, row.my, tostring(out_ticks or "-"),
-    C.BUILDER_POOL_GRASS_TICKS_PER_TILE or 16)
-  local build_seg = string.format(
-    "build:LGM_BUILD_TIME(%d) = brain ticks the man stands on the tile"
-    .. " building / repairing / chopping (lgm.h:84)",
-    C.LGM_BUILD_TIME or 20)
-  local back_seg, pred_seg, predsrc_seg
-  if not C.BUILDER_POOL_RETURN_PREDICT then
-    back_seg = string.format(
-      "back:BUILDER_POOL_RETURN_PREDICT is OFF, so the return leg is the"
-      .. " outbound leg mirrored -- out(%s) again, i.e. the tank is assumed to"
-      .. " wait on the spot.", tostring(out_ticks or "-"))
-    pred_seg = "pred:no prediction (BUILDER_POOL_RETURN_PREDICT off) -- the"
-      .. " walk home is measured back to the tank's CURRENT tile."
-  elseif row.pred_mx then
-    back_seg = string.format(
-      "back:cpf_lgm_travel_ticks_map((%d,%d) -> the PREDICTED tank tile"
-      .. " (%d,%d), the job tile BLESSED because he starts standing on it)"
-      .. " = %s brain ticks.",
-      row.mx, row.my, row.pred_mx, row.pred_my, tostring(row.back_ticks or "-"))
-    pred_seg = string.format(
-      "pred:tank(%d,%d) walked %s brain ticks forward along its OWN ROUTE"
-      .. " (state.pf.path_chain, waypoint %s of %s, reached at t=%s) at the"
-      .. " engine's per-terrain speed caps (C.MAP_SPEED, bolo_map.h"
-      .. " MAP_SPEED_T*; 256 WU a tile, 362 diagonally) -> tile (%d,%d)."
-      .. " Horizon = min(out + build, BUILDER_POOL_RETURN_PREDICT_MAX_TICKS(%d)).",
-      bit.rshift((row.f_tankx or 0), 8), bit.rshift((row.f_tanky or 0), 8),
-      tostring(row.pred_horizon or "-"), tostring(row.pred_route_i or "-"),
-      tostring(row.pred_route_n or "-"),
-      row.pred_route_t and string.format("%.0f", row.pred_route_t) or "-",
-      row.pred_mx, row.pred_my,
-      C.BUILDER_POOL_RETURN_PREDICT_MAX_TICKS or 400)
-  else
-    back_seg = string.format(
-      "back:the prediction FELL BACK to the tank's current tile (%s), so the"
-      .. " return leg is the outbound leg mirrored -- out(%s).",
-      tostring(row.pred_why or "-"), tostring(out_ticks or "-"))
-    pred_seg = string.format(
-      "pred:same tile as the tank -- fallback reason '%s'. no_route / "
-      .. "route_stale / route_ended / route_no_progress = the tank has no"
-      .. " committed route to walk (idle, or the chain belongs to a goal it has"
-      .. " left); horizon_too_short = it has one but cannot clear its own tile"
-      .. " inside out+build; off_map / unwalkable = the predicted tile is"
-      .. " water, a building or a live pill; back_unreachable = the walk sim"
-      .. " could not get the man from the job to it. Horizon was %s ticks.",
-      tostring(row.pred_why or "-"), tostring(row.pred_horizon or "-"))
-  end
-  predsrc_seg = string.format(
-    "predsrc:where pred{} came from. route = walked along state.pf.path_chain,"
-    .. " the route the navigator computed and steering is already driving"
-    .. " (nothing is re-searched here). same = a fallback landed on the tank's"
-    .. " own tile, which makes back == out, the pre-2026-09-06 number."
-    .. " off = BUILDER_POOL_RETURN_PREDICT is disabled. This row: %s.",
-    tostring(row.pred_src or "-"))
-  local wedge_seg = row.wedge and string.format(
-    "wedge:the 90-degree quarter of the BUILDER_POOL_LEASH(%d) square this"
-    .. " forest was the nearest in -- N/E/S/W, boundaries on the 45-degree"
-    .. " diagonals (abs(dx) > abs(dy) is E/W, otherwise N/S; the diagonal"
-    .. " itself goes to the vertical wedge). One row per wedge, so a nearer forest the"
-    .. " man cannot straight-line to loses to a clear one elsewhere."
-    .. " 'all' = BUILDER_POOL_FARM_SECTORS is 1 (one row, nearest anywhere).",
-    C.BUILDER_POOL_LEASH or 8) or nil
-  local tail = string.format(
-    " %s trees need %d, have %d, reserved %d. leash %d, dist %d, front_dist %d.%s",
-    row.forced
-      and "FORCED (PING_DEFEND_REPAIR): MIN_SCORE, leash, tree reserve,"
-          .. " reserve_eta and mode_owned are waived; the safety gates still apply."
-      or string.format("Fires only if score >= BUILDER_POOL_MIN_SCORE(%d) and no"
-                       .. " gate rejects.", MIN),
-    row.trees_need or 0, row.f_trees or 0, row.f_reserve or 0,
-    row.leash or C.BUILDER_POOL_LEASH or 8, row.dist or -1, fd,
-    reject and (" REJECTED: " .. reject) or " ACCEPTED.")
-  local segs
-  -- The linear repair row (BUILDER_POOL_REPAIR_LINEAR). Two terms and no
-  -- others, so the string is two terms and no others -- printing a front /
-  -- danger chip that scores nothing would invite the reader to check a sum
-  -- that is not the sum the code computed.
-  if row.linear then
-    local hp_w = row.v_hp_w or (C.BUILDER_POOL_REPAIR_HP_W or 30)
-    local tw   = C.BUILDER_POOL_REPAIR_TRIP_W or 0.25
-    segs = {
-      string.format("bp_score:value(%.0f) - tripcost(%.0f) = %s. NO danger term"
-        .. " (threat.at(%.0f) here is printed on the panel, not charged) and"
-        .. " NO path-safety gate on repair rows.%s",
-        row.value or 0, row.c_trip or 0, chain, dgr, tail),
-      string.format("hp_w:BUILDER_POOL_REPAIR_HP_W(%d) = points per missing hp", hp_w),
-      string.format("missing:PILLS_MAX_HEALTH(%d) - hp(%d) = %d",
-        C.PILLS_MAX_HEALTH or 15, row.hp or 0, row.missing or 0),
-      string.format("value:hp_w(%d) x missing(%d) = %.0f",
-        hp_w, row.missing or 0, row.value or 0),
-      trip_seg,
-      out_seg, build_seg, back_seg, pred_seg, predsrc_seg,
-      string.format("trip_w:BUILDER_POOL_REPAIR_TRIP_W(%.2f) = points per round-trip tick", tw),
-      string.format("tripcost:trip_w(%.2f) x trip(%s) = %.0f",
-        tw, tostring(trip or "-"), row.c_trip or 0),
-    }
-  else
-    local tw = C.BUILDER_POOL_TRIP_W or 0.5
-    local dw = C.BUILDER_POOL_DANGER_W or 1.5
-    local urg_seg
-    if row.type == "topup" then
-      urg_seg = string.format("topup_hp:BUILDER_POOL_TOPUP_PER_HP(%d) x missing(%d) = %.0f",
-        C.BUILDER_POOL_TOPUP_PER_HP or 6, row.missing or 0, row.v_hp or 0)
-    elseif row.type == "farm" then
-      urg_seg = string.format(
-        "urg:BUILDER_POOL_FARM_URGENCY(%d) x max(0, FARM_LOW_TREES(%d) - trees(%d)) = %.0f",
-        C.BUILDER_POOL_FARM_URGENCY or 12, C.BUILDER_POOL_FARM_LOW_TREES or 12,
-        row.f_trees or 0, row.v_hp or 0)
-    else
-      urg_seg = "topup_hp:no per-hp term on a rebuild row = 0"
-    end
-    local front_seg = (row.type == "farm")
-      and "front:no front clock on farm rows (a forest cannot be stolen) = 0"
-      or string.format(
-        "front:BUILDER_POOL_FRONT_URGENCY(%d) x max(0, FRONT_MAX(%d) - front_dist(%d)) / FRONT_MAX(%d) = %.0f",
-        C.BUILDER_POOL_FRONT_URGENCY or 120, FMAX, fd, FMAX, row.v_front or 0)
-    segs = {
-      string.format("bp_score:value(%.0f) - tripcost(%.0f) - dangercost(%.0f) = %s.%s",
-        row.value or 0, row.c_trip or 0, row.c_danger or 0, chain, tail),
-      string.format("bp_base:BUILDER_POOL_VALUE_%s(%.0f) = fixed value of this job type",
-        string.upper(row.type), row.v_base or 0),
-      urg_seg,
-      front_seg,
-      string.format("value:base(%.0f) + %s(%.0f) + front(%.0f) = %.0f",
-        row.v_base or 0, (row.type == "farm") and "urg" or "topup_hp",
-        row.v_hp or 0, row.v_front or 0, row.value or 0),
-      trip_seg,
-      out_seg, build_seg, back_seg, pred_seg, predsrc_seg,
-      string.format("trip_w:BUILDER_POOL_TRIP_W(%.2f) = points per round-trip tick", tw),
-      string.format("tripcost:trip_w(%.2f) x trip(%s) = %.0f",
-        tw, tostring(trip or "-"), row.c_trip or 0),
-      string.format("bp_danger:threat.at(%d,%d) = %.0f (hostile pills/tanks with the tile in range)",
-        row.mx, row.my, dgr),
-      string.format("danger_w:BUILDER_POOL_DANGER_W(%.2f) = points per danger unit", dw),
-      string.format("dangercost:danger_w(%.2f) x danger(%.0f) = %.0f",
-        dw, dgr, row.c_danger or 0),
-    }
-  end
-  -- The bonus's own two segments, on both formulas, only when it applied.
-  if gw ~= 1.0 then
-    segs[#segs + 1] = string.format(
-      "bp_raw:the score BEFORE the goal-pill bonus -- value(%.0f) minus the"
-      .. " costs above = %.0f. bp_raw x goal_w is the bp_score at the head of"
-      .. " the line.", row.value or 0, row.raw_score or 0)
-    if row.goal_src == "ping" then
-      segs[#segs + 1] = string.format(
-        "goal_w:BUILDER_POOL_PING_PILL_BONUS(%.2f) -- a human (p%s) bot-command"
-        .. " pinged this row's pill (#%s) and this bot took the order, so its whole score is multiplied by"
-        .. " it until t=%s, the pill is dead or fully repaired, or another of"
-        .. " our pills is pinged: %.0f x %.2f = %s. It replaces the goal-pill"
-        .. " bonus (the larger one is used, never both).",
-        gw, tostring(row.ping_by or "?"), tostring(row.id or "?"),
-        tostring(row.ping_until or "?"),
-        row.raw_score or 0, gw, score_str)
-    else
-      segs[#segs + 1] = string.format(
-        "goal_w:BUILDER_POOL_GOAL_PILL_BONUS(%.2f) -- this row's pill (#%s) IS"
-        .. " the tank goal's own target (%s target_id=%s), so its whole score is"
-        .. " multiplied by it: %.0f x %.2f = %s. The chip is absent on every"
-        .. " other row, and on every row when the bonus is 1.0 (preset=keel).",
-        gw, tostring(row.id or "?"),
-        tostring(row.goal_kind or "goal"), tostring(row.id or "?"),
-        row.raw_score or 0, gw, score_str)
-    end
-  end
-  -- The PING_DEFEND_REPAIR force's own segments, one per chip it prints.
-  if row.forced then
-    if row.force_bonus then
-      segs[#segs + 1] = string.format(
-        "bp_raw:the score BEFORE the ping force -- value(%.0f) minus the costs"
-        .. " above = %.0f. bp_raw + ping_force is the bp_score at the head of"
-        .. " the line.", row.value or 0, row.raw_score or 0)
-      segs[#segs + 1] = string.format(
-        "ping_force:PING_DEFEND_REPAIR_BONUS(%.0f) added to the score: %.0f +"
-        .. " %.0f = %s. It only lifts the row to the top of the panel; the"
-        .. " sort puts a forced row first whatever the numbers.",
-        row.force_bonus, row.raw_score or 0, row.force_bonus, score_str)
-    end
-    segs[#segs + 1] = string.format(
-      "forced:%s -- this bot holds a human (p%s) bot-command PING defend order"
-      .. " on our pill #%s (hp %s/%d), and the tank is %.1f tiles from it"
-      .. " (straight line) <= PING_DEFEND_REPAIR_RANGE(%d). %s The row ignores"
-      .. " the ping / goal-pill weight. It ends when the order ends, the pill is"
-      .. " full, dead or lost, or the tank is beyond the range.",
-      tostring(row.forced), tostring(row.force_by or "?"),
-      tostring(row.force_tid or "?"), tostring(row.force_hp or "?"),
-      C.PILLS_MAX_HEALTH or 15, row.force_dist or 0,
-      C.PING_DEFEND_REPAIR_RANGE or 10,
-      (row.forced == "harvest")
-        and "We carry no trees, so step 1 is this harvest: of the farm rows"
-            .. " that pass their own gates (path safety kept), the one with"
-            .. " the shortest walk out (out{}) is forced; the repair follows"
-            .. " when the man is home with wood."
-        or "Needs 1 tree (engine lgm_cost_pill_repair); the man takes a full"
-           .. " load and the engine spends only what the damage needs.")
-  end
-  if wedge_seg then segs[#segs + 1] = wedge_seg end
-  return short .. "||" .. table.concat(segs, "|")
-end
+-- The pool-grid detail string for one scored row (the short chip line, "||",
+-- then one "name:computation" segment per chip). Built on the panel's cold
+-- path from the row alone; the text lives in pool_render.lua.
+M.row_formula = PR.bp_row_formula
 
 -- Deterministic ordering: best score, then type rank (rebuild before topup
 -- before farm), then tile key. No pairs() order ever reaches this sort.
@@ -1560,6 +2116,9 @@ local function order_rows(rows)
     -- it (the repair and, with no wood, the harvest); the scores order them.
     local fa, fb = a.forced and 1 or 0, b.forced and 1 or 0
     if fa ~= fb then return fa > fb end
+    -- A QUICK row (C.QUICK_REPAIR_ON_TAKE) is next: its window is now.
+    local qa, qb = a.quick and 1 or 0, b.quick and 1 or 0
+    if qa ~= qb then return qa > qb end
     if seed_first then
       local sa, sb = a.seeded and 1 or 0, b.seeded and 1 or 0
       if sa ~= sb then return sa > sb end
@@ -1621,6 +2180,8 @@ function M.update_job(state, world, info, now)
   local man_my = bit.rshift(info.man_y or info.tanky, 8)
   if info.man_status == C.LGM_MOVING then
     if man_mx == job.mx and man_my == job.my then
+      -- The arrival tick freezes on the first tick he stands on the pill.
+      if not job.reached then job.arrive_tick = now end
       job.reached = true
       job.phase = "working"
     else
@@ -1648,6 +2209,8 @@ function M.update_job(state, world, info, now)
     if left == nil or left < 0 then left = 0 end
     job.eta = left
     job.claim_eta_tick = now + left
+    -- Outbound, the remaining walk IS the arrival estimate (the bpj AAAA).
+    if not job.reached then job.arrive_tick = now + left end
   end
 
   local age = now - (job.dispatch_tick or now)
@@ -1688,6 +2251,11 @@ function M.update_job(state, world, info, now)
   if outcome == "ok" then
   else
   end
+  -- QUICK_REPAIR_DONE / QUICK_REPAIR_ABORT: how a quick repair ended.
+  if job.quick then
+  end
+  -- REPAIR_CLAIM_CLEAR: the repair claim leaves with the job (bpj goes back
+  -- to "-" on the next /info extra send).
   state._bp_last = { type = job.type, mx = job.mx, my = job.my,
                      outcome = outcome, lgm_dead = dead or nil, tick = now }
   state._bp_job = nil
@@ -1763,7 +2331,7 @@ function M.repair_feeder(state, world, info, now)
 
   local tmx = bit.rshift(info.tankx, 8)
   local tmy = bit.rshift(info.tanky, 8)
-  local dist = U.mdist(tmx, tmy, px, py)
+  local dist = M.leash_dist(tmx, tmy, px, py)
   local DANGER_LOW     = C.REPAIR_DISPATCH_DANGER_LOW or 50
   local DANGER_HIGH    = C.REPAIR_DISPATCH_DANGER_HIGH or 150
   local DIST_BASE      = C.REPAIR_DISPATCH_DIST_BASE or 5
@@ -1794,6 +2362,15 @@ function M.repair_feeder(state, world, info, now)
   -- the ordinary side-quest path would still be denying mode_owned.
   local effective_max = math.max(blend_max, M.repair_leash())
   local in_range = dist <= effective_max
+  -- 2026-11-03 REPAIR_STANDOFF: a repair_pill goal with a standoff square
+  -- (repair_standoff.lua) sends the builder from that square and from no
+  -- other: the dispatch cap is REPAIR_DISPATCH_DIST_DANGEROUS, and the tank
+  -- has to be on the square. No standoff (mode push or clear): as before.
+  local _so = (src == "repair_pill") and RS.active(state, g) or nil
+  if _so then
+    effective_max = DIST_DANGEROUS
+    in_range = (tmx == _so.mx and tmy == _so.my) and dist <= effective_max
+  end
   local has_trees = (info.trees or 0) > 0
 
   local _tgt_pill
@@ -1810,7 +2387,9 @@ function M.repair_feeder(state, world, info, now)
     end
   end
   local under_fire_hold, _uf_age = false, nil
-  if C.REPAIR_HOLD_UNDER_FIRE_ENABLED then
+  -- BUILDER_SEND_CERTAIN_DEATH_ONLY: shells landing on the pill are not a
+  -- refusal; the pool's winner asks danger.lgm_certain_death.
+  if C.REPAIR_HOLD_UNDER_FIRE_ENABLED and not C.BUILDER_SEND_CERTAIN_DEATH_ONLY then
     local lh = _tgt_pill and _tgt_pill.last_hit_tick
     if lh and lh > 0 then
       _uf_age = (state.tick or 0) - lh
@@ -1950,15 +2529,60 @@ function M.builder_can_repair(state, world, info, p)
   local tmx = bit.rshift(info.tankx, 8)
   local tmy = bit.rshift(info.tanky, 8)
   local leash = M.repair_leash()
-  if U.mdist(tmx, tmy, p.mx, p.my) > leash then return nil end
+  -- Spike care: the same reach as the pool's spike rows (discover).
+  local spk = spike.care_at(state, p.mx, p.my, state.tick or 0)
+  if spk then
+    leash = math.max(leash, C.SPIKE_REPAIR_LEASH)
+  end
+  if M.leash_dist(tmx, tmy, p.mx, p.my) > leash then return nil end
   local maxhp = C.PILLS_MAX_HEALTH or 15
   local hp = p.health or 0
+  -- REPAIR_SMALL_TOPUP: the pool's own topup minimum (discover). A live pill
+  -- missing less than it gets no pool row, so handing it to the builder would
+  -- leave it with nobody; it stays a repair_pill tank goal row instead.
+  -- REPAIR_SPLIT_TOPUP_MIN_ALWAYS (Dec 10 2026): the same check for every
+  -- bot, not only one with a human ally under REPAIR_SMALL_TOPUP. Without it,
+  -- a bots-only team handed a pill missing 1-3 hp to a pool that has no row
+  -- for it (BUILDER_POOL_TOPUP_MIN_MISSING = 4), so nobody repaired it. Case:
+  -- debug session 20261209_235434_1_helm100c_g016 bot1, pill #3 at 12/15 from
+  -- brain tick 10280 to 17643 (3.4-5.9 min), never repaired.
+  if hp > 0 and ((C.REPAIR_SMALL_TOPUP and U.human_ally_boost(info))
+                 or C.REPAIR_SPLIT_TOPUP_MIN_ALWAYS) then
+    local tmin = spk and C.SPIKE_REPAIR_MIN_MISSING or M.topup_min_missing(info)
+    local missing = maxhp - hp
+    if missing < tmin then
+      -- Edge-triggered on the pill: one line when the keep starts.
+      local key = p.my * 256 + p.mx
+      state._rsplit_keep = state._rsplit_keep or {}
+      if state._rsplit_keep[key] ~= missing then
+        state._rsplit_keep[key] = missing
+      end
+      return nil
+    end
+  end
   local need = (hp <= 0) and (C.BUILDER_POOL_TREES_REBUILD or 4)
                or math.ceil((maxhp - hp) / (C.PILL_REPAIR_AMOUNT or 4))
   if (info.trees or 0) < need then return nil end
   local out = M.lgm_trip(state, info, p.mx, p.my)
   if not out then return nil end
   return out
+end
+
+-- C.BUILDER_HOLD_UNDER_PILL_FIRE: the winner gate's pill-shot test for one
+-- row (danger.pill_shot_predict on the row's target and job). A quick
+-- repair row (C.QUICK_REPAIR_ON_TAKE) is checked too (Andrew 2026-12-11).
+-- A refused row gets row.reject "pill_shot(...)"; true. Knob off: false,
+-- no work.
+function M.pill_fire_reject(state, world, info, now, row)
+  if not C.BUILDER_HOLD_UNDER_PILL_FIRE then return false end
+  local res = danger.pill_send_check(state, world, info, now, "pool:" .. tostring(row.type),
+                                     row.type, row.mx, row.my)
+  if not (res and res.hit) then return false end
+  local h = res.hit
+  row.reject = string.format("pill_shot(pill #%s fired %s ends +%dt %s)", tostring(h.pill),
+                             h.f and ("+" .. h.f .. "t") or "air", h.t or -1, tostring(h.how))
+  row.reject_key = "pill_shot:" .. tostring(h.pill)
+  return true
 end
 
 -- -------------------------------------------------------------------------
@@ -1971,9 +2595,17 @@ end
 -- has to show why. That is the always-show rule the other strips follow.
 -- -------------------------------------------------------------------------
 function M.update(state, world, info, now)
+  if BRAIN_PROFILE then OPT.zone_start("bp") end
+  if C.BUILDER_FORWARD_BIAS then M.fwd_note(state, info, now) end
   danger.update_fire_clock(state, info, now)
+  if BRAIN_PROFILE then OPT.zone("bp", "fire_clock") end
   M.update_job(state, world, info, now)
-  if not C.BUILDER_POOL_ENABLED then state._builder_pool = nil; return end
+  if BRAIN_PROFILE then OPT.zone("bp", "update_job") end
+  if not C.BUILDER_POOL_ENABLED then
+    state._builder_pool = nil
+    if BRAIN_PROFILE then OPT.zone_emit("bp") end
+    return
+  end
 
   -- Did LAST tick's winner actually go? The rung sits at Priority 1c, so
   -- decide() can return before ever reaching it -- the drowning road, the
@@ -1995,7 +2627,18 @@ function M.update(state, world, info, now)
   end
 
   state._bp_seed = nil
+  M.log_claims_rx(state, info, now)   -- REPAIR_CLAIM_RX (debug log only)
+  if BRAIN_PROFILE then OPT.zone("bp", "pre") end
   M.repair_feeder(state, world, info, now)
+  if BRAIN_PROFILE then OPT.zone("bp", "repair_feeder") end
+  -- C.QUICK_REPAIR_ON_TAKE: the take blocker's repair window (quick_repair.lua).
+  -- Only a "send" makes a quick row; every other answer leaves the pool as it
+  -- was, with the blocker refused (take_blocker) like before.
+  local quick = QR.evaluate(state, world, info, now)
+  if BRAIN_PROFILE then OPT.zone("bp", "quick_repair") end
+  if quick and quick.result ~= "send" then quick = nil end
+  local quick_pill = quick and world.pills and world.pills[quick.id] or nil
+  if quick and not quick_pill then quick = nil end
 
   local b = state.builder
   local goal = state.goal or {}
@@ -2005,6 +2648,7 @@ function M.update(state, world, info, now)
   -- everything below that reads `force` is skipped and the pool is unchanged.
   local force, force_why, force_dist = M.ping_force(state, world, info, now)
   M.log_force(state, info, now, force, force_why, force_dist)
+  if BRAIN_PROFILE then OPT.zone("bp", "reserve_elig_force") end
 
   local bp = {
     tick = now,
@@ -2056,7 +2700,7 @@ function M.update(state, world, info, now)
     bp.reserve_waived = "seeded_competes"
   end
 
-  local ctx = { ok = ok, reason = reason, reserve = reserve,
+  local ctx = { ok = ok, reason = reason, reserve = reserve, r_base = r_base,
                 reserve_eta = ctx_reserve_eta }
 
   -- A seeded job (repair_pill arrival / defend->repair handoff) is a row like
@@ -2102,6 +2746,16 @@ function M.update(state, world, info, now)
                      reserve = 0,
                      reserve_eta = nil }
 
+  -- The QUICK row's context (C.QUICK_REPAIR_ON_TAKE). quick_repair.evaluate
+  -- already answered the man, the wood, the window and certain death, so the
+  -- row waives the mode check (the take owns the builder), the fire clock, the
+  -- tree reserve, the goal's reserve_eta and MIN_SCORE. It keeps the spike
+  -- pair wait and every per-row reject in gate_row: `have >= need` wood,
+  -- unreachable, the ally claim and ally capture.
+  local quick_ctx = quick and { ok = not d.spike_wait, reason = "spike_pair_second",
+                                reserve = 0, reserve_eta = nil,
+                                waive_min = true, not_idle = true } or nil
+
   -- The FORCED row's context (PING_DEFEND_REPAIR). Like the seed's, it keeps
   -- the man-safety half of the eligibility stack -- the tank's under-fire
   -- clock AND a fire_exchange substate (shells flying either way) -- and drops
@@ -2115,12 +2769,15 @@ function M.update(state, world, info, now)
       fok, freason = false, d.mode_reason
     end
     force_ctx = { ok = fok, reason = freason, reserve = 0,
-                  reserve_eta = nil, waive_min = true }
+                  reserve_eta = nil, waive_min = true, not_idle = true }
   end
 
+  if BRAIN_PROFILE then OPT.zone("bp", "ctx") end
   local rows = M.discover(state, world, info)
+  if BRAIN_PROFILE then OPT.zone("bp", "discover") end
   local seed_seen = false
   local force_seen = false
+  local quick_seen = false
   for _, row in ipairs(rows) do
     local rctx = ctx
     if force and row.type ~= "farm" and row.id == force.tid then
@@ -2130,6 +2787,16 @@ function M.update(state, world, info, now)
       force_seen = true
       if seed and row.mx == seed.mx and row.my == seed.my then seed_seen = true end
       rctx = force_ctx
+    elseif quick and row.type ~= "farm" and row.mx == quick.mx
+           and row.my == quick.my then
+      -- The take blocker inside its repair window: the take_blocker refusal
+      -- and the leash are waived for this row on this tick. pill_blocked's
+      -- other reasons (blocked, repos, friendly_fire, our_target) still hold.
+      row.quick = true
+      row.hard = pill_blocked(state, quick_pill, true, info, quick.walk, world)
+      row.out_of_leash = nil
+      quick_seen = true
+      rctx = quick_ctx
     elseif seed and row.mx == seed.mx and row.my == seed.my then
       row.seeded = seed.src
       row.out_of_leash = nil
@@ -2140,6 +2807,17 @@ function M.update(state, world, info, now)
     M.score_row(state, world, info, now, row, rctx)
     if row.forced then M.apply_force_bonus(row) end
   end
+  -- C.BUILDER_FORWARD_BIAS: in a forest block, the square further along the
+  -- travel direction (M.farm_block_fwd). Farm rows are scored with ctx. Only
+  -- while the man can be sent (no extra walks while he is out).
+  if C.BUILDER_FORWARD_BIAS and can_send then
+    for i, row in ipairs(rows) do
+      if row.type == "farm" then
+        local alt = M.farm_block_fwd(state, world, info, now, row, ctx)
+        if alt then rows[i] = alt end
+      end
+    end
+  end
   -- The forced pill was not offered by discovery: it is missing less than
   -- BUILDER_POOL_TOPUP_MIN_MISSING. (Discovery reaches 2 x the repair leash,
   -- 22 tiles Manhattan, and 10 tiles straight line is at most 14 Manhattan,
@@ -2148,7 +2826,7 @@ function M.update(state, world, info, now)
   if force and not force_seen then
     local row = {
       type = "topup", id = force.tid, mx = force.mx, my = force.my,
-      dist = U.mdist(bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8),
+      dist = U.rdist(bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8),
                      force.mx, force.my),
       hp = force.hp, missing = force.missing, own = "friendly",
     }
@@ -2157,6 +2835,22 @@ function M.update(state, world, info, now)
     M.apply_force_bonus(row)
     rows[#rows + 1] = row
     if seed and seed.mx == force.mx and seed.my == force.my then seed_seen = true end
+  end
+  if quick and not quick_seen then
+    -- Discovery does not offer a blocker missing less than
+    -- BUILDER_POOL_TOPUP_MIN_MISSING; the quick repair wants any damage.
+    local maxhp = C.PILLS_MAX_HEALTH or 15
+    local row = {
+      type = (quick.hp <= 0) and "rebuild" or "topup",
+      id = quick.id or -1, mx = quick.mx, my = quick.my,
+      dist = U.rdist(bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8),
+                     quick.mx, quick.my),
+      hp = quick.hp, missing = maxhp - quick.hp, own = "friendly",
+      trees_need = quick.trees_need, quick = true,
+      hard = pill_blocked(state, quick_pill, true, info, quick.walk, world),
+    }
+    M.score_row(state, world, info, now, row, quick_ctx)
+    rows[#rows + 1] = row
   end
   if seed and not seed_seen then
     -- The feeder named a tile ordinary discovery does not offer. The common
@@ -2175,7 +2869,7 @@ function M.update(state, world, info, now)
       local row = {
         type = (hp <= 0) and "rebuild" or "topup",
         id = lst[1].id or -1, mx = seed.mx, my = seed.my,
-        dist = U.mdist(bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8),
+        dist = U.rdist(bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8),
                        seed.mx, seed.my),
         hp = hp, missing = maxhp - hp, own = sp.owner,
         trees_need = (hp <= 0) and (C.BUILDER_POOL_TREES_REBUILD or 4)
@@ -2227,8 +2921,10 @@ function M.update(state, world, info, now)
     end
     bp.force_harvest = best
   end
+  if BRAIN_PROFILE then OPT.zone("bp", "score_rows") end
   order_rows(rows)
   bp.rows = rows
+  if BRAIN_PROFILE then OPT.zone("bp", "order") end
 
   -- THE SHELL GATE. A HARD STOP at the moment of dispatch, not a score term,
   -- and deliberately the LAST thing asked: it is the only test here that flies
@@ -2241,10 +2937,32 @@ function M.update(state, world, info, now)
   -- next candidate, because a different target is a different walk and may be
   -- perfectly clear of the same round.
   local winner = nil
+  -- C.BUILDER_HOLD_UNDER_PILL_FIRE: a row whose trip a predicted pill shot
+  -- hits is rejected (M.pill_fire_reject), a quick repair of a take blocker
+  -- (C.QUICK_REPAIR_ON_TAKE) too.
   if can_send then
     for _, row in ipairs(rows) do
-      if not row.reject then
-        local hit = danger.lgm_shell_gate(world, info, row.mx, row.my)
+      -- C.BUILDER_ENEMY_TANK_KEEPOUT (builder_keepout.lua): a visible enemy
+      -- tank within the keep-out radius of the row's target or the walk
+      -- rejects the row (reason enemy_keepout) and the next row is asked.
+      if not row.reject
+         and not (C.BUILDER_ENEMY_TANK_KEEPOUT
+                  and require("builder_keepout").pool_deny(state, info, now, row))
+         and not M.pill_fire_reject(state, world, info, now, row) then
+        -- BUILDER_SEND_CERTAIN_DEATH_ONLY: the improved prediction, run
+        -- whatever BUILDER_POOL_SHELL_GATE says. Off: lgm_shell_gate.
+        -- A quick row always asks the certain-death prediction (its rule).
+        local cd = C.BUILDER_SEND_CERTAIN_DEATH_ONLY or row.quick
+        local hit
+        if cd then
+          hit = danger.lgm_certain_death(world, info, row.mx, row.my, row.type)
+          if hit then
+            danger.log_certain_death(now, "pool:" .. tostring(row.type),
+                                     row.mx, row.my, hit)
+          end
+        else
+          hit = danger.lgm_shell_gate(world, info, row.mx, row.my, row.type)
+        end
         if hit then
           row.shell_hit = hit
           -- Every factor the refusal turned on is on the line: WHOSE shell,
@@ -2353,6 +3071,7 @@ function M.update(state, world, info, now)
   end
 
   if winner then bp.dispatch = winner end
+  if BRAIN_PROFILE then OPT.zone("bp", "dispatch"); OPT.zone_emit("bp") end
   return bp
 end
 
@@ -2372,15 +3091,18 @@ function M.rung(state, world, info, now)
     phase = "outbound", claim_tick = now, dispatch_tick = now,
     eta = row.out_ticks, trip = row.trip,
     claim_eta_tick = now + (row.out_ticks or 0),
+    arrive_tick = now + (row.out_ticks or 0),
     trees_at_dispatch = info.trees or 0,
     hp_at_dispatch = row.hp or 0,
     seeded = row.seeded,
     forced = row.forced,
+    quick = row.quick,
   }
   if row.forced then
   end
   bp.job = state._bp_job
   bp.dispatch = nil
+  -- REPAIR_CLAIM_TX: the repair claim allies will read on our next bpj.
   local seed = state._bp_seed
   state._bp_seed = nil
   -- Feeder bookkeeping. A seeded repair is still a repair as far as the rest
@@ -2398,6 +3120,10 @@ function M.rung(state, world, info, now)
   -- because that half of the line is what the arena tests and a grep read, and
   -- the field ORDER up to front= is fixed by tests/repair_priority_test.py's
   -- DISP_RE -- so this goes on the end and nothing moves.
+  -- QUICK_REPAIR_SEND: one searchable line when the quick repair of a take
+  -- blocker (C.QUICK_REPAIR_ON_TAKE) actually sends the builder.
+  if row.quick then
+  end
   -- BP_PRED: the ROUTE the return leg was priced against, tile by tile, on the
   -- one tick it actually decided something. The trip on the dispatch line is
   -- only hand-checkable if the reader can see the path pred{} was read off --
@@ -2408,116 +3134,9 @@ function M.rung(state, world, info, now)
   return { x = row.mx, y = row.my, action = action }
 end
 
--- -------------------------------------------------------------------------
--- Panel section (pool_grid JSON, section BUILDER_POOL_PANEL_IDX).
---
--- NOT a new pool: 1..10 keep the 2x5 grid and 11..14 keep their strips, so old
--- recordings load unchanged. Three header lines then one row per candidate:
---
---   BUILDER  owner=attack_pill/wall_shield  (man out, eta 60)
---     eligibility: mode=idle-ish - under_fire=no(38t) - reserve_eta=110 - trees 14(res 8)
---     active: rebuild p15 (outbound, eta 44t)
---
--- Rows use the shared renderer (cost + formula short||long), so the long form
--- is hand-checkable exactly like every other pool row. cost is -score, because
--- the renderer sorts and colours ASCENDING (cheapest = best) and the pool
--- scores DESCENDING.
--- -------------------------------------------------------------------------
-function M.panel_section(state)
-  local bp = state._builder_pool
-  if not bp then return nil end
-  local hdr = {}
-  local job = bp.job
-  -- Name the actual obstacle rather than "unavailable": "the man is walking a
-  -- job", "he is dead", "we are afloat" and "he is out on a wall shield" are
-  -- four different situations and only one of them is the pool's doing.
-  local why_no_man = ""
-  if not bp.can_send then
-    if job then
-      why_no_man = string.format("  (man out on %s @(%d,%d), %s)",
-                                 job.type, job.mx, job.my, job.phase or "?")
-    elseif bp.man_status == C.LGM_DEAD then     why_no_man = "  (man dead)"
-    elseif bp.man_status == C.LGM_MOVING then   why_no_man = "  (man out, not on a pool job)"
-    elseif bp.inboat then                       why_no_man = "  (afloat)"
-    else                                        why_no_man = "  (man unavailable)" end
-  end
-  hdr[#hdr + 1] = string.format("owner=%s/%s%s%s",
-    bp.owner_kind, bp.owner_mode,
-    bp.owner_sub and ("/" .. bp.owner_sub) or "", why_no_man)
-  hdr[#hdr + 1] = string.format(
-    "eligibility: %s | under_fire=%s | reserve_eta=%s | trees %d (res %d = base %d + pills %d + goal %d + sea %d)",
-    bp.ok and "OK" or ("DENY " .. tostring(bp.reason)),
-    (bp.detail and bp.detail.fire_age)
-      and string.format("%dt ago (%s)", bp.detail.fire_age,
-                        tostring(bp.detail.fire_why)) or "never",
-    -- WAIVED is printed beside the number, never instead of it: the panel has
-    -- to show both what the goal asked for and that the pool did not charge
-    -- the other rows for it (BUILDER_POOL_SEEDED_COMPETES).
-    string.format("%s (%s)%s", tostring(bp.reserve_eta or "-"),
-                  tostring(bp.reserve_why or "none"),
-                  bp.reserve_waived
-                    and (" WAIVED: " .. bp.reserve_waived) or ""),
-    bp.trees, bp.reserve, bp.r_base, bp.r_pills, bp.r_goal, bp.r_sea)
-  if job then
-    hdr[#hdr + 1] = string.format("active: %s @(%d,%d) %s eta=%st claim=t%d%s",
-      job.type, job.mx, job.my, job.phase or "?",
-      tostring(job.eta or "-"), job.claim_tick or 0,
-      job.seeded and (" seeded_by=" .. tostring(job.seeded)) or "")
-  else
-    local last = state._bp_last
-    hdr[#hdr + 1] = last
-      and string.format("active: none (last %s @(%d,%d) %s at t%d%s)",
-                        last.type, last.mx, last.my, last.outcome, last.tick,
-                        last.lgm_dead and ", LGM killed" or "")
-      or "active: none"
-  end
-  -- The PING_DEFEND_REPAIR force, when a ping defend order is held (the
-  -- panel's fourth and last header line; pool_grid.cpp keeps four).
-  local f = bp.force
-  if f then
-    hdr[#hdr + 1] = string.format(
-      "PING REPAIR FORCED: pill #%d @(%d,%d) hp %d/%d from p%s, tank %.1f <= %d"
-      .. " tiles, step=%s%s",
-      f.tid, f.mx, f.my, f.hp, C.PILLS_MAX_HEALTH or 15, tostring(f.sender),
-      f.dist, f.range, f.step,
-      bp.force_wait and (", waiting: " .. bp.force_wait) or "")
-  elseif bp.force_why and bp.force_why ~= "no_ping_defend_order"
-         and bp.force_why ~= "knob_off" then
-    hdr[#hdr + 1] = string.format(
-      "ping repair: not forced (%s%s)", bp.force_why,
-      bp.force_dist and string.format(", tank %.1f tiles, range %d",
-                                      bp.force_dist,
-                                      C.PING_DEFEND_REPAIR_RANGE or 10) or "")
-  end
-
-  local rows = {}
-  local cap = C.BUILDER_POOL_PANEL_ROWS or 8
-  for i = 1, math.min(#bp.rows, cap) do
-    local r = bp.rows[i]
-    rows[#rows + 1] = {
-      id = (r.id and r.id >= 0) and r.id or (r.my * 256 + r.mx),
-      mx = r.mx, my = r.my,
-      -- Renderer convention: lower is better. The pool's score is
-      -- higher-is-better, so the row cost is its negation; a rejected row
-      -- shows INF like every other rejected row in the grid.
-      cost = r.reject and 1e30 or -(r.score or 0),
-      -- Built here, on the panel's cold path, rather than stored on the row by
-      -- score_row (see M.row_formula).
-      formula = M.row_formula(r),
-      stale = 0,
-      reject = r.reject and (r.reject:match("^[a-z_]+") or r.reject) or nil,
-      reject_remaining = 0,
-    }
-  end
-  return {
-    idx = C.BUILDER_POOL_PANEL_IDX or 15,
-    name = "BUILDER",
-    weight = 1.0,
-    winner_id = (bp.job and bp.job.pill_id) or -1,
-    hdr = hdr,
-    rows = rows,
-  }
-end
+-- Panel section (pool_grid JSON, section BUILDER_POOL_PANEL_IDX): built by
+-- pool_render.bp_panel_section from the capture of state._builder_pool.
+M.panel_section = PR.bp_panel_section
 
 -- -------------------------------------------------------------------------
 -- Map overlay for the SHELL GATE refusal — the picture of the arithmetic in
