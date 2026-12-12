@@ -1314,6 +1314,7 @@ static const UnitTestEntry s_tests[] = {
     { "choose_start_override_onto_other_reservation", run_choose_start_override_onto_other_reservation },
     { "choose_start_script_ignoring_lobby_unchanged", run_choose_start_script_ignoring_lobby_unchanged },
     { "input_redundancy",                        run_input_redundancy                        },
+    { "input_rate_limit_keeps_trailer",          run_input_rate_limit_keeps_trailer          },
     { "edge_send_predicate",                     run_edge_send_predicate                     },
     { "bases_closest_for_player",                run_bases_closest_for_player                },
     { "base_stock_visibility",                   run_base_stock_visibility                   },

@@ -2029,6 +2029,11 @@ int run_log_path_directory_arg_appends_wbv(void);
  * size bound, and sim-level dedup of redundant duplicate ticks. */
 int run_input_redundancy(void);
 
+/* The input rate limit and the channel trailer
+ * (test_input_rate_limit_trailer.c): a datagram whose inputs are refused
+ * because the per-tick allowance is used up still has its trailer read. */
+int run_input_rate_limit_keeps_trailer(void);
+
 /* Edge-send predicate (test_edge_send.c): udpInputEdgeChanged flags a
  * button/action change as an edge that promotes a recorded input to an
  * immediate send, while ignoring the per-send tick/ACK/ping stamps. */

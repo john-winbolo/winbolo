@@ -4680,6 +4680,7 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_starts_side_integration.c
     tests/unit/test_mod_lobby_starts.c
     tests/unit/test_input_redundancy.c
+    tests/unit/test_input_rate_limit_trailer.c
     tests/unit/test_edge_send.c
     tests/unit/test_stall_advance.c
     tests/unit/test_turn_release.c
@@ -6698,6 +6699,7 @@ set(_unit_test_names
     choose_start_override_onto_other_reservation
     choose_start_script_ignoring_lobby_unchanged
     input_redundancy
+    input_rate_limit_keeps_trailer
     bases_closest_for_player
     base_stock_visibility
     base_half_tick_per_sim_sequence
