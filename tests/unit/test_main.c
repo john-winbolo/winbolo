@@ -780,6 +780,7 @@ static const UnitTestEntry s_tests[] = {
     { "bot_host_dyn_determinism", run_bot_host_dyn_determinism },
     { "bot_host_limits_codec", run_bot_host_limits_codec },
     { "bot_host_slot_owner_only", run_bot_host_slot_owner_only },
+    { "bot_host_embed_server_ipv6", run_bot_host_embed_server_ipv6 },
     { "internal_msg_reaches_allied_bot",         run_internal_msg_reaches_allied_bot         },
     { "internal_msg_skips_sender_self",          run_internal_msg_skips_sender_self          },
     { "internal_msg_skips_non_allied_bot",       run_internal_msg_skips_non_allied_bot       },

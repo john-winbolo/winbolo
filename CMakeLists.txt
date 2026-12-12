@@ -6618,6 +6618,7 @@ set(_unit_test_names
     bot_host_dyn_determinism
     bot_host_limits_codec
     bot_host_slot_owner_only
+    bot_host_embed_server_ipv6
     internal_msg_skips_sender_self
     internal_msg_skips_non_allied_bot
     internal_msg_skips_inactive_bot_slot

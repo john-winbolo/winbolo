@@ -1114,6 +1114,7 @@ int run_bot_host_dyn_pct_off(void);
 int run_bot_host_dyn_determinism(void);
 int run_bot_host_limits_codec(void);
 int run_bot_host_slot_owner_only(void);
+int run_bot_host_embed_server_ipv6(void);
 
 /* Internal brain-message routing (test_brain_internal_msg_routing.c) —
  * pins botManagerDeliverInternalMessage: bot brains sending with

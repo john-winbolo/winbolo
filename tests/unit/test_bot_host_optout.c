@@ -66,6 +66,7 @@
 #include "common/prefs.h"
 #include "common/prefs_doc.h"
 #include "../../src/bothost/bothost_optout.h"
+#include "../../src/bothost/bothost_embed_addr.h"
 #include "test_harness.h"
 
 /* ================================================================
@@ -1005,5 +1006,49 @@ int run_bot_host_slot_owner_only(void) {
     UT_ASSERT(botHostMaxSlotsFloor(false, 4) == 4);
     UT_ASSERT(botHostMaxSlotsFloor(false, 0) == 0);
     UT_ASSERT(botHostMaxSlotsFloor(false, -1) == 0);
+    return 0;
+}
+
+/* ================================================================
+ * The server a player's built-in Bot Host dials, over IPv4 and IPv6
+ * ================================================================ */
+/* An IPv6 address from its text, with inet_pton (getaddrinfo needs the
+ * socket library started on Windows). */
+static int embedAddrV6(const char *text, BoloAddr *out) {
+    struct sockaddr_in6 sin6;
+    memset(&sin6, 0, sizeof(sin6));
+    sin6.sin6_family = AF_INET6;
+    sin6.sin6_port = htons(27500);
+    if (inet_pton(AF_INET6, text, &sin6.sin6_addr) != 1) return 0;
+    return boloAddrFromSockaddr((const struct sockaddr *)&sin6,
+                                (socklen_t)sizeof(sin6), out);
+}
+
+int run_bot_host_embed_server_ipv6(void) {
+    BoloAddr a;
+    char host[BOT_HOST_EMBED_HOST_LEN];
+
+    /* IPv6: the address itself, not 0.0.0.0, and it fits. */
+    UT_ASSERT(embedAddrV6("2001:db8::1", &a));
+    UT_ASSERT(botHostEmbedServerHostText(&a, host, sizeof(host)));
+    UT_ASSERT_MSG(strcmp(host, "2001:db8::1") == 0, "host %s", host);
+    /* The longest IPv6 text still fits. */
+    UT_ASSERT(embedAddrV6(
+        "2001:db8:1234:5678:9abc:def0:1234:5678", &a));
+    UT_ASSERT(botHostEmbedServerHostText(&a, host, sizeof(host)));
+    UT_ASSERT_MSG(strcmp(host, "2001:db8:1234:5678:9abc:def0:1234:5678") == 0,
+                  "host %s", host);
+    /* IPv4, plain and mapped: dotted IPv4. */
+    UT_ASSERT(boloAddrParseNumericHost("192.0.2.7", 27500, &a));
+    UT_ASSERT(botHostEmbedServerHostText(&a, host, sizeof(host)));
+    UT_ASSERT_MSG(strcmp(host, "192.0.2.7") == 0, "host %s", host);
+    UT_ASSERT(embedAddrV6("::ffff:192.0.2.8", &a));
+    UT_ASSERT(botHostEmbedServerHostText(&a, host, sizeof(host)));
+    UT_ASSERT_MSG(strcmp(host, "192.0.2.8") == 0, "host %s", host);
+    /* No address: no text, so the caller falls back. */
+    boloAddrClear(&a);
+    UT_ASSERT(!botHostEmbedServerHostText(&a, host, sizeof(host)));
+    UT_ASSERT(host[0] == 0);
+    UT_ASSERT(!botHostEmbedServerHostText(NULL, host, sizeof(host)));
     return 0;
 }

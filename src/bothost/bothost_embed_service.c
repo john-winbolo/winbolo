@@ -24,6 +24,7 @@
 
 #include "bothost_embed.h"
 #include "bothost_optout.h" /* botHostMaxRunsHost */
+#include "bothost_embed_addr.h" /* botHostEmbedServerHostText */
 #include "client_sim.h"     /* clientSimGetBotHostTicket, the server address */
 #include "control_event.h"  /* BOT_HOST_TICKET_LEN, BOT_HOST_BRAIN_NAME_LEN */
 #include "platform_types.h" /* BOLO_STATIC_ASSERT */
@@ -85,12 +86,18 @@ static void embedCacheDir(char *out, size_t outSize) {
 static void embedStartFor(struct ClientSim *cs, uint8_t player,
                           const uint8_t *ticket, const char *brain) {
     BotHostEmbedConfig cfg;
-    struct in_addr a = clientSimGetServerAddress(cs);
-    const uint8_t *ab = (const uint8_t *)&a;
-    char host[32], name[64], cache[1024];
+    BoloAddr addr;
+    char host[BOT_HOST_EMBED_HOST_LEN], name[64], cache[1024];
 
-    SDL_snprintf(host, sizeof(host), "%u.%u.%u.%u", (unsigned)ab[0],
-                 (unsigned)ab[1], (unsigned)ab[2], (unsigned)ab[3]);
+    /* The address the client joined, IPv4 or IPv6. The IPv4-only
+     * clientSimGetServerAddress gives 0.0.0.0 for an IPv6 server. */
+    if (!clientSimGetServerAddr(cs, &addr) ||
+        !botHostEmbedServerHostText(&addr, host, sizeof(host))) {
+        struct in_addr a = clientSimGetServerAddress(cs);
+        const uint8_t *ab = (const uint8_t *)&a;
+        SDL_snprintf(host, sizeof(host), "%u.%u.%u.%u", (unsigned)ab[0],
+                     (unsigned)ab[1], (unsigned)ab[2], (unsigned)ab[3]);
+    }
     name[0] = '\0';
     clientSimGetPlayerName(cs, name, sizeof(name));
     embedCacheDir(cache, sizeof(cache));
