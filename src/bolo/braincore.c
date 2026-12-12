@@ -3651,6 +3651,9 @@ static int l_wsim_set_real_speed(lua_State *L) {
   return 0;
 }
 
+/* Test-only today: no brain Lua calls the four hold-keys / engine-push
+ * bindings below (see brainWorldSimSetHoldKeys). */
+
 /* wsim_set_hold_keys(on [, turn, accel, brake_rate]) -- our tank holds
  * fixed keys for the whole run instead of driving its path (see
  * BrainWorldSim::hold_keys). turn: -1 left, 0 none, 1 right; accel: 1

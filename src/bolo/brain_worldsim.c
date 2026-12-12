@@ -603,6 +603,10 @@ void brainWorldSimSetRealTurn(BrainWorldSim *sim, int on, const float *rates,
   for (i = 0; i < 16; i++) sim->turn_rate[i] = sim->turn_rate[i] * pct / 100;
 }
 
+/* Test-only today: no brain Lua calls wsim_set_hold_keys,
+ * wsim_set_engine_push, wsim_add_push or wsim_add_hold_solid; only
+ * tests/unit/test_wsim_hold_push.c drives this hold-keys / engine-push
+ * path. Kept for later use. */
 void brainWorldSimSetHoldKeys(BrainWorldSim *sim, int on, int turn, int accel,
                               float brake_rate) {
   SimRules classic;
@@ -653,7 +657,8 @@ static int wsim_hold_solid(const BrainWorldSim *sim, int gx, int gy) {
   return 0;
 }
 
-/* Hold keys: tank.c tankNudgeBuildings, circle mode, on our tank. */
+/* Hold keys: tank.c tankNudgeBuildings, circle mode, on our tank.
+ * Test-only today (see brainWorldSimSetHoldKeys). */
 static void wsim_hold_nudge(const BrainWorldSim *sim, WSimTank *our) {
   const int R = sim->hold_hit_radius;
   const int TILE = 256;
@@ -704,7 +709,7 @@ static void wsim_hold_nudge(const BrainWorldSim *sim, WSimTank *our) {
  * tankAccel, tankMoveUnified Step 2; wsim_engine_push_step does Steps
  * 3-4). spd, resid, ang, first_l, first_r are the tank's speed (WU/tick),
  * move residual, heading (bradians) and turn ramp counts, kept across
- * ticks by the caller. */
+ * ticks by the caller. Test-only today (see brainWorldSimSetHoldKeys). */
 static void wsim_hold_step(BrainWorldSim *sim, WSimTank *our,
                            float *spd, int *resid, float *ang,
                            int *first_l, int *first_r) {
@@ -756,7 +761,8 @@ static void wsim_hold_step(BrainWorldSim *sim, WSimTank *our,
 }
 
 /* Engine push (hold keys, or brainWorldSimSetEnginePush): our tank's push
- * after its drive this tick (tank.c tankMoveUnified Steps 3-4). */
+ * after its drive this tick (tank.c tankMoveUnified Steps 3-4).
+ * Test-only today (see brainWorldSimSetHoldKeys). */
 static void wsim_engine_push_step(BrainWorldSim *sim, WSimTank *our, int tick) {
   int k;
   /* A hit on the tick before sets the push (tankShellKnockback runs in
