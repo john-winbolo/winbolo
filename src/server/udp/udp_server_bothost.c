@@ -232,11 +232,20 @@ static bool botHostSpreadEven;
  * on the server past its own slots, and a bot of a server over its slots
  * moves to a good Bot Host with a slot. With no such host every bot still
  * runs on the server, and the players are told once that the bots may play
- * worse (botHostOverStep). No bot is ever held for lack of a slot.
- * botHostOverWarn: that warning went out, and the server has not been back
- * to its slots or under since. */
+ * worse (botHostOverStep). botHostOverWarn: that warning went out, and the
+ * server has not been back to its slots or under since.
+ * The one exception: while a game with no scenario runs, a bot that came
+ * back from a Bot Host past the server's limit (its slots, or -bots N when
+ * that is more) is frozen, and leaves after 60 s frozen (botHostFreeze,
+ * bot_host_link.h). botHostFreezeTicks counts the running ticks for it. */
 static bool botHostEnforceServerLimit = true;
 static BotHostOverWarn botHostOverWarn;
+static BotHostFreeze botHostFreeze;
+static uint32_t botHostFreezeTicks;
+static uint32_t botHostFreezeLastTick;
+static bool botHostFreezeTickHave;
+/* -bots N: the server's limit is at least N. */
+static int botHostStartBots;
 /* -bothost-code official|custom. Official (the default): the server sends
  * no brain file to any Bot Host, and places a bot only on a host whose own
  * install holds the bot's brain, file for file. Custom: hosts download the
@@ -2685,6 +2694,11 @@ static void botSeatFallBack(ServerSim *sim, int s, const char *why,
 
     if (seat->state == BOT_SEAT_LOCAL) return;
     if (seat->host >= 0) hostName = udpServer.botHosts[seat->host].name;
+    /* Back while the game runs: past the server's limit it may be frozen
+     * (botHostOverStep). */
+    if (botHostPlace.lastSt == serverStateRunning) {
+        botHostFreezeNoteCame(&botHostFreeze, s);
+    }
     botSlotRelease(sim, s);
     wasRemote = botManagerIsRemote(sim, (BYTE)s);
     if (tellHost) botSeatSendUnassign(s);
@@ -3732,6 +3746,9 @@ void serverBotHostsReset(void) {
     /* The per-seat placement bookkeeping starts again with the seats. */
     memset(botSeatFitTick, 0, sizeof(botSeatFitTick));
     botHostOverWarnInit(&botHostOverWarn);
+    botHostFreezeInit(&botHostFreeze);
+    botHostFreezeTicks = 0;
+    botHostFreezeTickHave = false;
     memset(botHostBadGaveTick, 0, sizeof(botHostBadGaveTick));
     memset(botHostBadGave, 0, sizeof(botHostBadGave));
     for (s = 0; s < MAX_TANKS; s++) {
@@ -5029,6 +5046,12 @@ void transportUdpServerSetBotHostSpreadEven(bool on) {
     }
 }
 
+void transportUdpServerSetBotHostStartBots(int n) {
+    if (n < 0) n = 0;
+    if (n > MAX_TANKS) n = MAX_TANKS;
+    botHostStartBots = n;
+}
+
 void transportUdpServerSetBotHostEnforceServerLimit(bool on) {
     botHostEnforceServerLimit = on;
     fprintf(stderr, "[bothost] placement: the server's bot limit "
@@ -5231,21 +5254,75 @@ static void botHostTellAll(ServerSim *sim, langid id, int argCount,
     logAddEvent(log_MessageServer, 0, 0, 0, 0, 0, pstr);
 }
 
-/* -bothost-enforce-server-limit, each placement step. No bot is held for
- * lack of a slot: a bot that is held so gets its brain on the server again
- * at once. A server over its own slots while no good Bot Host can take a
- * bot, and no offer waits for an answer, keeps every bot running and tells
- * the players once (botHostOverWarnStep). While a host can take one, the
- * spread moves it there. raw: the slots as the places offer them; hosts:
- * the table the spread uses (the lowered limits, the bad places). */
+/* The frozen bots of botHostFreeze, one step: freeze, run again or drop
+ * each seat as the step says. */
+static void botHostFreezeApply(ServerSim *sim, const BotHostFreezeAct *act) {
+    int s;
+    for (s = 0; s < MAX_TANKS; s++) {
+        switch (act[s]) {
+        case BOT_HOST_FREEZE_FREEZE:
+            if (botManagerHoldNoRoom(sim, (BYTE)s)) {
+                fprintf(stderr, "[bothost] bot %d \"%s\" came back from a "
+                                "Bot Host past the server's limit and no "
+                                "host has a slot: frozen; it leaves in "
+                                "%d s unless a slot opens (game tick %u)\n",
+                        s, botSeatName(sim, s),
+                        BOT_HOST_FREEZE_DROP_TICKS / 50,
+                        (unsigned)serverSimGetTick(sim));
+            }
+            break;
+        case BOT_HOST_FREEZE_RESUME:
+            if (!botManagerIsHeldNoRoom(sim, (BYTE)s)) break;
+            fprintf(stderr, "[bothost] bot %d \"%s\" was frozen; a slot "
+                            "opened and it runs again\n",
+                    s, botSeatName(sim, s));
+            if (!botManagerResumeHeld(sim, (BYTE)s)) {
+                fprintf(stderr, "[bothost] bot %d held: its brain could not "
+                                "be built in-process\n", s);
+            }
+            break;
+        case BOT_HOST_FREEZE_DROP:
+            fprintf(stderr, "[bothost] bot %d \"%s\" was frozen %d s with "
+                            "no slot: it leaves the game (game tick %u)\n",
+                    s, botSeatName(sim, s), BOT_HOST_FREEZE_DROP_TICKS / 50,
+                    (unsigned)serverSimGetTick(sim));
+            serverSimRemoveBot(sim, (BYTE)s);
+            break;
+        default:
+            break;
+        }
+    }
+}
+
+/* -bothost-enforce-server-limit, each placement step. A server over its
+ * own slots while no good Bot Host can take a bot, and no offer waits for
+ * an answer, keeps its bots running and tells the players once
+ * (botHostOverWarnStep). While a host can take one, the spread moves it
+ * there. The exception is a bot that came back from a Bot Host while a
+ * game with no scenario runs: past the server's limit it is frozen, and
+ * after 60 s frozen it leaves (botHostFreeze). Any other bot held for lack
+ * of a slot gets its brain on the server again at once. raw: the slots as
+ * the places offer them; hosts: the table the spread uses (the lowered
+ * limits, the bad places). */
 static void botHostOverStep(ServerSim *sim, const BotHostPlaceHost *raw,
-                            const BotHostPlaceHost *hosts, bool anyPending) {
+                            const BotHostPlaceHost *hosts, bool anyPending,
+                            bool running) {
+    BotHostFreezeAct act[MAX_TANKS];
     bool hostTakes;
+    bool freezeOn = running &&
+                    sim->scenarioIdentity.source == lobbyScenarioNone;
+    int serverBots = raw[0].bots;
     int s;
 
+    if (!freezeOn) {
+        /* Not a running game with no scenario: no bot stays frozen. */
+        (void)botHostFreezeNewGame(&botHostFreeze, act, MAX_TANKS);
+        botHostFreezeTickHave = false;
+    }
     for (s = 0; s < MAX_TANKS; s++) {
         if (udpServer.botSeats[s].state != BOT_SEAT_LOCAL) continue;
         if (!botManagerIsHeldNoRoom(sim, (BYTE)s)) continue;
+        if (botHostFreezeIsFrozen(&botHostFreeze, s)) continue;
         fprintf(stderr, "[bothost] bot %d \"%s\" was held; it runs on the "
                         "server again\n", s, botSeatName(sim, s));
         if (!botManagerResumeHeld(sim, (BYTE)s)) {
@@ -5258,11 +5335,34 @@ static void botHostOverStep(ServerSim *sim, const BotHostPlaceHost *raw,
                 botHostPlaceGoodHost(hosts, 1 + MAX_BOT_HOSTS,
                                      botHostSmallSlots, botHostSmallBias,
                                      &botHostLag) >= 1;
-    if (botHostOverWarnStep(&botHostOverWarn, raw[0].bots, raw[0].slots,
+
+    if (freezeOn) {
+        bool serverBot[MAX_TANKS];
+        int limit = raw[0].slots;
+        if (botHostStartBots > limit) limit = botHostStartBots;
+        if (botHostFreezeTickHave) {
+            botHostFreezeTicks += udpServer.tickCount - botHostFreezeLastTick;
+        }
+        botHostFreezeLastTick = udpServer.tickCount;
+        botHostFreezeTickHave = true;
+        for (s = 0; s < MAX_TANKS; s++) {
+            serverBot[s] = udpServer.botSeats[s].state == BOT_SEAT_LOCAL &&
+                           botManagerIsBot(sim, (BYTE)s) &&
+                           !botManagerIsRemote(sim, (BYTE)s);
+        }
+        if (botHostFreezeStep(&botHostFreeze, serverBot, MAX_TANKS,
+                              raw[0].bots, limit, hostTakes,
+                              botHostFreezeTicks, BOT_HOST_FREEZE_DROP_TICKS,
+                              act) > 0) {
+            botHostFreezeApply(sim, act);
+            serverBots = serverBotHostServerBots(sim);
+        }
+    }
+    if (botHostOverWarnStep(&botHostOverWarn, serverBots, raw[0].slots,
                             hostTakes)) {
         char bots[12], slots[12];
         const char *args[4];
-        snprintf(bots, sizeof(bots), "%d", raw[0].bots);
+        snprintf(bots, sizeof(bots), "%d", serverBots);
         snprintf(slots, sizeof(slots), "%d", raw[0].slots);
         args[0] = "";
         args[1] = "";
@@ -5271,7 +5371,7 @@ static void botHostOverStep(ServerSim *sim, const BotHostPlaceHost *raw,
         fprintf(stderr, "[bothost] the server runs %d bots for its %d slots "
                         "and no Bot Host has a slot: every bot runs on the "
                         "server, and they may play worse (game tick %u)\n",
-                raw[0].bots, raw[0].slots, (unsigned)serverSimGetTick(sim));
+                serverBots, raw[0].slots, (unsigned)serverSimGetTick(sim));
         botHostTellAll(sim, STR_BOTHOST_OVER_SLOTS, 4, args);
     }
 }
@@ -5346,7 +5446,8 @@ static void botHostPlaceStep(ServerSim *sim, ServerState st) {
         if (seat->state == BOT_SEAT_LOCAL) {
             /* The spread looks only at a bot that may still be placed
              * (-bothost-nomove). A held bot runs nowhere: botHostOverStep
-             * gives it its brain on the server again. */
+             * gives it its brain on the server again, or keeps it frozen
+             * (a bot that came back past the server's limit). */
             if (botSeatLocalOfferable(sim, s) &&
                 !botManagerIsHeldNoRoom(sim, (BYTE)s) &&
                 botSeatMayMove(sim, s, running) &&
@@ -5469,7 +5570,7 @@ static void botHostPlaceStep(ServerSim *sim, ServerState st) {
      * no bot thinks, so every place counts as good there. */
     if (running) botHostPlaceMarkBad(hosts, badWhy, badShort, badRate);
     if (botHostEnforceServerLimit) {
-        botHostOverStep(sim, raw, hosts, anyPending);
+        botHostOverStep(sim, raw, hosts, anyPending, running);
     }
     if (!anyHost) return;
     if (!botHostPlaceRebalanceKeep(hosts, 1 + MAX_BOT_HOSTS,
