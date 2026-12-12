@@ -24,8 +24,10 @@
  *      carry must not fill the queue ahead of it,
  *   7. inputs waiting behind a part-filled jitter buffer are applied when
  *      the stall wait runs out, not passed by substitutes and dropped,
- *   8. and a stale input with nothing to take does not hide the mine on a
- *      lower-numbered input dequeued after it.
+ *   8. a stale input with nothing to take does not hide the mine on a
+ *      lower-numbered input dequeued after it,
+ *   9. and a build order on an input that reuses the tick number of one
+ *      already applied with fire held is still carried out.
  */
 
 #include <stdint.h>
@@ -499,7 +501,7 @@ static int check_udp_loss_burst_keeps_build_order(void) {
         }
         t += 2;
         loopbackHarnessPump(&h);
-        if (lost && loopbackHarnessDropNextLeft(&h, h.cs) != 0) {
+        if (lost && loopbackHarnessDropNextFromClientLeft(&h, h.cs) != 0) {
             loopbackHarnessStop(&h);
             UT_FAIL("the input datagram of frame %d was not dropped", frame);
         }
@@ -679,6 +681,106 @@ static int check_sim_stale_empty_input_keeps_order(void) {
     return 0;
 }
 
+#define REUSE_BUFFER_TARGET  3  /* jitter buffer depth the first pair waits behind */
+#define REUSE_HARVEST_MAX   20  /* frames of keys inputs for the order to come off */
+
+/* A build order on a reused tick number, from the review of the intake copy
+ * test. A client that has fallen behind with no measured ping numbers its
+ * inputs off the server's last processed tick, so until that tick moves it
+ * sends the same two numbers every frame. With fire held the first pair
+ * waits behind a jitter buffer target of three. The next frame's game input
+ * has the same number and a build order as well: a different input, so the
+ * intake admits it, and that third entry opens the buffer.
+ *
+ * The fire-only input is applied first. The one with the order is stale when
+ * it is dequeued, and that is where the order is taken up and carried onto
+ * the next game input. A marker moved to that tick by the shot alone reads
+ * the order as a copy of one already carried out, and it is dropped.
+ *
+ * After the pair only keys inputs are sent until the order shows as pending,
+ * for the reason given at check_udp_out_of_order_behind_buffer. */
+static int check_udp_reused_tick_keeps_build_order(void) {
+    LoopbackHarness h;
+    ServerSim *sim;
+    GameSim *gs;
+    BYTE slot;
+    uint32_t t = 1, lpi0, lpi, keysTick, gameTick, k;
+    uint8_t depth, pendingBuild;
+    bool harvested = false;
+    int i;
+
+    if (ooo_start(&h, "ReusedTick", 0x1519u, /*lockstep*/ true,
+                  &sim, &gs, &slot, &t) != 0) {
+        return 1;
+    }
+    if (!ooo_run_queue_empty(&h, sim, slot)) {
+        loopbackHarnessStop(&h);
+        UT_FAIL("the input queue never ran empty within %d pumps", OOO_EMPTY_MAX);
+    }
+    sim->jitterTarget[slot]      = REUSE_BUFFER_TARGET;
+    sim->jitterStableTicks[slot] = 0;
+    lpi0 = sim->lastProcessedInput[slot];
+
+    /* The pair with fire held, then the same numbers with the order added. */
+    keysTick = ooo_next_keys_tick(sim, slot);
+    gameTick = keysTick + 1;
+    ooo_feed_frame(&h, keysTick, gameTick, INPUT_ACTION_FIRE);
+    loopbackHarnessPump(&h);
+    lpi   = sim->lastProcessedInput[slot];
+    depth = (uint8_t)(sim->inputQueueHead[slot] - sim->inputQueueTail[slot]);
+    if (lpi != lpi0 || depth != 2) {
+        loopbackHarnessStop(&h);
+        UT_FAIL("the first pair (%u, %u) was not left waiting behind the "
+                "buffer (lastProcessedInput %u, expected %u; queue depth %u), "
+                "so nothing was tested", (unsigned)keysTick,
+                (unsigned)gameTick, (unsigned)lpi, (unsigned)lpi0,
+                (unsigned)depth);
+    }
+    ooo_feed_frame_build(&h, keysTick, gameTick, INPUT_ACTION_FIRE,
+                         /*buildAction*/ 1, tankGetMX(&gs->tanks[slot]),
+                         tankGetMY(&gs->tanks[slot]));
+    loopbackHarnessPump(&h);
+    lpi   = sim->lastProcessedInput[slot];
+    depth = (uint8_t)(sim->inputQueueHead[slot] - sim->inputQueueTail[slot]);
+    if (lpi != gameTick || depth != 1) {
+        loopbackHarnessStop(&h);
+        UT_FAIL("the fire-only pair was not applied with the input carrying "
+                "the order left queued behind it (lastProcessedInput %u, "
+                "expected %u; queue depth %u), so nothing was tested",
+                (unsigned)lpi, (unsigned)gameTick, (unsigned)depth);
+    }
+
+    /* Keys inputs only until the order comes off the queue. */
+    for (i = 0; i < REUSE_HARVEST_MAX && !harvested; i++) {
+        k = ooo_next_keys_tick(sim, slot);
+        ooo_feed_frame(&h, k, k + 2, 0);
+        loopbackHarnessPump(&h);
+        harvested = sim->pendingHarvestBuildAction[slot] != 0;
+    }
+    if (!harvested) {
+        uint32_t marker = sim->lastActionAppliedTick[slot];
+        loopbackHarnessStop(&h);
+        UT_FAIL("the build order on tick %u was dropped: the fire-only input "
+                "with the same number, applied first, made it read as "
+                "already carried out (action marker %u)",
+                (unsigned)gameTick, (unsigned)marker);
+    }
+
+    /* Back to whole frames: the first game input carries the order. */
+    for (i = 0; i < OOO_SETTLE_FRAMES; i++) {
+        k = ooo_next_keys_tick(sim, slot);
+        ooo_feed_frame(&h, k, k + 1, 0);
+        loopbackHarnessPump(&h);
+    }
+    pendingBuild = sim->pendingHarvestBuildAction[slot];
+    loopbackHarnessStop(&h);
+
+    UT_ASSERT_MSG(pendingBuild == 0,
+                  "the harvested build order was never carried onto a game "
+                  "input");
+    return 0;
+}
+
 int run_input_redundancy(void) {
     int rc;
     if ((rc = check_constants()) != 0) return rc;
@@ -689,5 +791,6 @@ int run_input_redundancy(void) {
     if ((rc = check_udp_loss_burst_keeps_build_order()) != 0) return rc;
     if ((rc = check_udp_refill_applies_queued_inputs()) != 0) return rc;
     if ((rc = check_sim_stale_empty_input_keeps_order()) != 0) return rc;
+    if ((rc = check_udp_reused_tick_keeps_build_order()) != 0) return rc;
     return 0;
 }

@@ -501,14 +501,23 @@ static void serverSimApplyOneInput(ServerSim *sim, BYTE count,
         }
     }
 
-    /* Action marker: a real apply that executed a one-shot (fire, mine,
-     * or build, all game-arm only) advances lastActionAppliedTick so a
-     * redundant duplicate of this same tick is later recognised as
-     * already-executed and not harvested. Substitutes never execute a
-     * one-shot, so they never touch the marker. */
+    /* Action marker: a real apply that executed a mine or build (both
+     * game-arm only) advances lastActionAppliedTick so a redundant
+     * duplicate of this same tick is later recognised as already-executed
+     * and not harvested. Substitutes never execute a one-shot, so they
+     * never touch the marker.
+     *
+     * A shot does not move it. Fire is never harvested, so a copy of a
+     * fire-only input has nothing the marker could guard. And one tick
+     * number can carry two different inputs: a client that has fallen
+     * behind with no measured ping sends the same numbers until the
+     * server's last processed tick moves. With fire held, the first input
+     * on a tick is fire-only; a later one on the same number that adds a
+     * mine or build order comes off stale, and a marker the shot had moved
+     * to that tick made the order read as already executed, so it was
+     * dropped. */
     if (!isSubstitute && !inputIsKeys) {
-        bool executedAction = (applied.actions & INPUT_ACTION_FIRE) ||
-                              (applied.actions & INPUT_ACTION_LAY_MINE) ||
+        bool executedAction = (applied.actions & INPUT_ACTION_LAY_MINE) ||
                               (applied.buildAction != 0);
         if (executedAction) {
             sim->lastActionAppliedTick[count] = applied.tick;

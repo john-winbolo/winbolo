@@ -796,7 +796,7 @@ struct ServerSim {
                                                   * the queue, applied or dropped */
     uint8_t      lastInputButtons[MAX_TANKS];    /* Last button bitmask for stall continuity */
     uint32_t     lastActionAppliedTick[MAX_TANKS]; /* newest input tick whose one-shot
-                                                    * action (fire/mine/build) was
+                                                    * action (mine/build) was
                                                     * executed or harvested */
     uint8_t      pendingHarvestActions[MAX_TANKS]; /* harvested LAY_MINE bit awaiting
                                                     * the next applied input */
