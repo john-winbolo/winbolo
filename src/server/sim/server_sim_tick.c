@@ -820,8 +820,8 @@ static void simRunHalfStep(ServerSim *sim) {
 
     /* Dequeue one input per player for this tick, skipping duplicates.
      * serverHandleInput keeps the redundant UDP copies of a queued tick out
-     * of the queue, but the in-process transport does not, and a stall
-     * substitute can pass a tick that is still queued.  Drain any
+     * of the queue, but the in-process transport does not, and an input can
+     * be numbered at or below one queued ahead of it.  Drain any
      * stale/duplicate entries so each tick number is only processed once. */
     for (count = 0; count < MAX_TANKS; count++) {
         hasInput[count] = FALSE;
@@ -838,7 +838,24 @@ static void simRunHalfStep(ServerSim *sim) {
          * buffering mode if the queue empties completely. */
         if (!sim->inputBufferFilled[count]) {
             if (queueDepth < sim->jitterTarget[count]) {
-                continue;  /* Still filling to adaptive target */
+                /* Still filling to adaptive target. The stall wait caps the
+                 * fill: if this half-step would substitute (the dry run has
+                 * reached STALL_ADVANCE_DRY_TICKS, see the stall branch
+                 * below) and the queue holds an input not yet processed,
+                 * stop filling and apply it. A substitute here would pass a
+                 * tick whose real input is sitting in the queue; that input
+                 * then comes off stale, and its movement, gunsight change
+                 * and shot are dropped. The queue holds each input once
+                 * (serverHandleInput keeps the copies out), so the depth
+                 * reaches a deep target no sooner than the inputs themselves
+                 * arrive, and a fill held up by one more late or lost packet
+                 * can outlast the wait. */
+                if (sim->lastProcessedInput[count] == 0 ||
+                    sim->sim.tanks[count] == NULL ||
+                    sim->inputDryTicks[count] < STALL_ADVANCE_DRY_TICKS ||
+                    serverSimFreshBacklog(sim, count) == 0) {
+                    continue;
+                }
             }
             sim->inputBufferFilled[count] = 1;
         }
