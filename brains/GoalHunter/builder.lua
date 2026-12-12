@@ -1228,6 +1228,48 @@ end
 -- C.BASE_SHIELD_CLOSE_PARK: a 6th value is the park point when the walls
 -- cover only part of the pad (the list can then be empty: walls all up,
 -- and wx, wy are nil).
+-- C.BASE_SHIELD_V2_PLAN pick, shared by base_shield_pick (the arm, on the
+-- pad) and goals.lua M.refuel_shield_price (C.REFUEL_SHIELDED_PRICE, the
+-- refuel price before the trip), so price and arm never disagree.
+-- threats: perception-shaped { pill, dist } rows (perc.pill_threats on the
+-- pad; M.bsv2_pad_threats for a pad we are not on). The nearest pill with
+-- a plan that some shell reaches wins. Returns pill, dist, walls, pk, or
+-- nil, nil, nil, nil, none (none: the first pill with no plan at all).
+function M.bsv2_pick(state, world, threats, bmx, bmy)
+  local others = {}
+  for _, pt in ipairs(threats) do others[#others + 1] = pt.pill end
+  local order = {}
+  for _, pt in ipairs(threats) do order[#order + 1] = pt end
+  table.sort(order, function(a, c)
+    if a.dist ~= c.dist then return a.dist < c.dist end
+    return (a.pill.my * 256 + a.pill.mx) < (c.pill.my * 256 + c.pill.mx)
+  end)
+  local none
+  for _, pt in ipairs(order) do
+    local w, pk = BSV2.plan(state, world, pt.pill, bmx, bmy, others)
+    if w and not pk.free then return pt.pill, pt.dist, w, pk end
+    if not w and not none then none = pt end
+  end
+  return nil, nil, nil, nil, none
+end
+
+-- The perc.pill_threats rows (perception.lua) a tank parked on pad
+-- (bmx,bmy) would see: live hostile/neutral pills within PILL_RANGE_MAP,
+-- the same distance rule (C.PILL_THREATS_EUCLID).
+function M.bsv2_pad_threats(world, bmx, bmy)
+  local out = {}
+  for id, p in pairs(world and world.pills or {}) do
+    if p.owner ~= "friendly" and p.owner ~= "allied" and (p.health or 0) > 0 then
+      local d = C.PILL_THREATS_EUCLID and U.edist(bmx, bmy, p.mx, p.my)
+                or U.mdist(bmx, bmy, p.mx, p.my)
+      if d <= C.PILL_RANGE_MAP then
+        out[#out + 1] = { pill = p, id = id, dist = d, anger = p.anger or 0 }
+      end
+    end
+  end
+  return out
+end
+
 function M.base_shield_pick(state, tmx, tmy, world)
   local shield_pill, shield_dist, walls, park = nil, math.huge, nil, nil
   local pill_threats = state.perc and state.perc.pill_threats or {}
@@ -1238,22 +1280,10 @@ function M.base_shield_pick(state, tmx, tmy, world)
   -- wins. A pill whose grid is all out of range or blocked needs nothing
   -- and is passed over. No plan for any pill: the old rules below.
   if C.BASE_SHIELD_V2_PLAN and world and BSV2.exact_sim() then
-    local others = {}
-    for _, pt in ipairs(pill_threats) do others[#others + 1] = pt.pill end
-    local order = {}
-    for _, pt in ipairs(pill_threats) do order[#order + 1] = pt end
-    table.sort(order, function(a, c)
-      if a.dist ~= c.dist then return a.dist < c.dist end
-      return (a.pill.my * 256 + a.pill.mx) < (c.pill.my * 256 + c.pill.mx)
-    end)
-    local none
-    for _, pt in ipairs(order) do
-      local w, pk = BSV2.plan(state, world, pt.pill, tmx, tmy, others)
-      if w and not pk.free then
-        local w1 = w[1]
-        return pt.pill, pt.dist, w1 and w1.mx, w1 and w1.my, w, pk
-      end
-      if not w and not none then none = pt end
+    local pill, dist, w, pk, none = M.bsv2_pick(state, world, pill_threats, tmx, tmy)
+    if pill then
+      local w1 = w[1]
+      return pill, dist, w1 and w1.mx, w1 and w1.my, w, pk
     end
     if not none then return nil end   -- every pill: no shell reaches the pad
     BSV2.skip_log(state, tmx, tmy, none)

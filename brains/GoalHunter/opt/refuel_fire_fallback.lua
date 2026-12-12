@@ -242,6 +242,23 @@ local function covering(pills, r)
   return n, first
 end
 
+-- C.REFUEL_SHIELDED_PRICE: the pill the refuel price swapped for a wall
+-- trip at the goal base, or nil (knob off, no such base, or no price).
+function M.shield_priced_pill(state, world, info, g, tmx, tmy, now)
+  if not C.REFUEL_SHIELDED_PRICE then return nil end
+  local obj = world.bases and g.target_id and world.bases[g.target_id]
+  if not (obj and obj.mx == g.mx and obj.my == g.my) then
+    obj = nil
+    for _, b in pairs(world.bases or {}) do
+      if b.mx == g.mx and b.my == g.my then obj = b; break end
+    end
+  end
+  if not obj then return nil end
+  local ok, r = require("goals").refuel_shield_price(state, world, info, obj, tmx, tmy, now)
+  if ok ~= true then return nil end
+  return r.pill
+end
+
 local function en_route(state, world, info, now, R, g, tmx, tmy)
   local hit = M.pill_hit(state)
   if hit and R.hit_seen[hit.id] then hit = nil end
@@ -255,6 +272,19 @@ local function en_route(state, world, info, now, R, g, tmx, tmy)
   local trig = hit and ("hit#" .. tostring(hit.id)) or "route"
   local pills = H.fire_pills(world)
   if #pills == 0 then return end
+  -- C.REFUEL_SHIELDED_PRICE: the refuel price already paid for a wall
+  -- against this base's one open-line pill (goals.refuel_shield_price),
+  -- so that pill does not count against the route here. Same function as
+  -- the price, so the price and this check never disagree.
+  local sp_pill = M.shield_priced_pill(state, world, info, g, tmx, tmy, now)
+  if sp_pill then
+    local kept = {}
+    for j = 1, #pills do
+      local p = pills[j]
+      if not (p.mx == sp_pill.mx and p.my == sp_pill.my) then kept[#kept + 1] = p end
+    end
+    pills = kept
+  end
   local n, first = covering(pills, r)
   if n == 0 then return end
   local best_id, best_n = nil, n

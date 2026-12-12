@@ -2388,6 +2388,26 @@ M.REFUEL_FIRE_PAD_TIE = true
 -- it 200 ticks and drove back again. No new numbers. goals.lua
 -- M.refuel_unshieldable. KEEL / MAST: false.
 M.REFUEL_REJECT_UNSHIELDABLE = true
+-- REFUEL_SHIELDED_PRICE (2026-12-12, Andrew: "REFUEL_SHIELDED_PRICE sounds
+-- good, but it should only count if the pill anger is low enough that it's
+-- a valid move ... for now, let's just treat bases with 2 or more pills in
+-- range how it is now"). Debug session 20261212_113145_1_g13_oil_helmloss
+-- part7of21 bot0, brain ticks 29850-30000: own base #3 (130,137), 48
+-- shells, was priced ~9,300-10,500 (danger 7368 from pill #8 at 7.1 tiles,
+-- which covers the whole pad) while the base shield could wall it off, so
+-- the tank left base #11 with 12/25 shells and never refuelled at #3. On:
+-- in the refuel pool price, an own base whose pad exactly ONE pill shoots
+-- with an open shell line, which the shield can stop (REFUEL_REJECT_
+-- UNSHIELDABLE test), which the shield arm would take (builder.bsv2_pick,
+-- the arm's own pick), and which is not too angry (base_shield_v2.
+-- pill_angry_skip, the BASE_SHIELD_ANGRY_SKIP start test) drops that pill's
+-- danger and adds the wall trip (builder walk there and back + time on the
+-- square, existing BSV2 / REPAIR_DEAD constants; no new numbers). 2 or more
+-- open-line pills: the old price. Log chip shieldprice{...} or
+-- shieldprice_skip{why} on REFUEL_P1. goals.lua M.refuel_shield_price.
+-- Needs REFUEL_REJECT_UNSHIELDABLE, BASE_SHIELD_ANY_GOAL, BASE_SHIELD_V2_PLAN
+-- and BASE_SHIELD_V2_STAY. KEEL / MAST: false.
+M.REFUEL_SHIELDED_PRICE = true
 -- REFUEL_UNUSABLE_BLOCK_TICKS (2026-12-11, Andrew: "if we do try it and
 -- find it unusable we can block it for 30s or something"; 30 s approved).
 -- With REFUEL_REJECT_UNSHIELDABLE on, a refuel pad that refuel_fire_fallback
@@ -12456,6 +12476,8 @@ M.PRESETS = {
     REFUEL_FIRE_PAD_TIE = false,
     -- 2026-12-11: a refuel pad a pill shoots that no blocker can cover is not rejected (old rule).
     REFUEL_REJECT_UNSHIELDABLE = false,
+    -- 2026-12-12: a pad one calm pill shoots keeps its full danger price, even when the base shield would stop it (old rule).
+    REFUEL_SHIELDED_PRICE = false,
     -- 2026-12-11: the base shield's front wall is the ray to the tank, even when shoved (old rule).
     BSV2_SHOVE_PARK_REF = false,
     -- 2026-12-11: the on-hit base shield wall is the ring square nearest the pill's angle (old rule).
@@ -13343,6 +13365,7 @@ M.PRESETS.mast = {
   PAD_LEAVE_SURVIVE_TURN            = false,  -- 2026-12-11: 2.2.1 had no base shield leave, so no exit-hit check
   REFUEL_FIRE_PAD_TIE               = false,  -- 2026-12-11: 2.2.1 had no refuel abort under pill fire, so no pad-hit tie
   REFUEL_REJECT_UNSHIELDABLE        = false,  -- 2026-12-11: 2.2.1 refuelled on a pad a pill shoots that no blocker could cover
+  REFUEL_SHIELDED_PRICE             = false,  -- 2026-12-12: 2.2.1 had no base shield, so no shielded refuel price
   BSV2_SHOVE_PARK_REF               = false,  -- 2026-12-11: 2.2.1 had no base shield harvest or verdict
   BASE_SHIELD_HIT_ON_LINE           = false,  -- 2026-12-11: 2.2.1 put the on-hit base shield wall at the pill's angle
   PAD_EXIT_AWAY                     = false,  -- 2026-12-11: 2.2.1 had no base shield leave, so no pad exit steer
