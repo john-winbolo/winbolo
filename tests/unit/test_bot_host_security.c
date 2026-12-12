@@ -205,11 +205,25 @@ int run_bot_host_token_allow_list(void) {
     scnTableClear(&t);
     UT_ASSERT(scnTableSet(&t, "mode ", "turtle"));
     UT_ASSERT(!botHostInitTableAllowed(&t));
-    /* A plain key written false is still nothing, so it still passes. */
+    /* A flag word written false is nothing, so it passes. Any other key
+     * written false is checked as key=false: it passes only when that
+     * token is on the list. The brain drops it either way. */
+    scnTableClear(&t);
+    UT_ASSERT(scnTableSet(&t, "horde", "false"));
+    UT_ASSERT(scnTableSet(&t, "noblitz", "0"));
+    UT_ASSERT(botHostInitTableAllowed(&t));
     scnTableClear(&t);
     UT_ASSERT(scnTableSet(&t, "difficulty", "false"));
-    UT_ASSERT(scnTableSet(&t, "horde", "false"));
     UT_ASSERT(botHostInitTableAllowed(&t));
+    scnTableClear(&t);
+    UT_ASSERT(scnTableSet(&t, "cfg", "false"));
+    UT_ASSERT(!botHostInitTableAllowed(&t));
+    scnTableClear(&t);
+    UT_ASSERT(scnTableSet(&t, "blitz", "false"));
+    UT_ASSERT(!botHostInitTableAllowed(&t));
+    scnTableClear(&t);
+    UT_ASSERT(scnTableSet(&t, "SOME_CONSTANT", "false"));
+    UT_ASSERT(!botHostInitTableAllowed(&t));
     return 0;
 }
 

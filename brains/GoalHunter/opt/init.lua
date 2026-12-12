@@ -144,15 +144,16 @@ local function _flatten_init_table(t)
     -- waves 1, 3 and 5) must stay k=v, or the parser drops it on the floor
     -- and the wave plays with the default. Found on the first wave, Sep 15.
     if _INIT_FLAG_WORDS[k] then
-      if v == true or v == "1" or v == "" then
+      if v == true or v == "1" or v == "" or v == "true" then
         toks[#toks + 1] = k
-      elseif v == false or v == "0" then
+      elseif v == false or v == "0" or v == "false" then
         -- off: no token
       else
         toks[#toks + 1] = k .. "=" .. v
       end
-    elseif v == false then
-      -- a non-flag written false: nothing to say
+    elseif v == false or v == "false" then
+      -- a non-flag written false: nothing to say. The server sends every
+      -- value as a string, so a false arrives as "false".
     else
       toks[#toks + 1] = k .. "=" .. v
     end

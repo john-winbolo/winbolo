@@ -74,8 +74,10 @@ bool botHostInitArgAllowed(const char *arg);
 /* True when the init table t, made into tokens the way the brain does
  * (_flatten_init_table: a flag word "1", "" or "true" is the bare word, "0"
  * or "false" is nothing, anything else is key=value), has only allowed
- * tokens. A value with ';' or ',' in it is split as the brain splits it.
- * NULL or an empty table is allowed. */
+ * tokens. Every key must be a plain name (letters, digits, '_'). A key that
+ * is not a flag word is checked as key=value even when the value is
+ * "false", which the brain drops. A value with ';' or ',' in it is split as
+ * the brain splits it. NULL or an empty table is allowed. */
 bool botHostInitTableAllowed(const ScnTable *t);
 
 /* ---- Placement --------------------------------------------------------- */
