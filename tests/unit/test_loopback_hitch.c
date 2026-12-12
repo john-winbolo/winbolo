@@ -124,7 +124,7 @@
  * slot's queue is drained in the burst's first tick (intake admits at most
  * INPUT_REDUNDANCY_COUNT inputs per tick, so 8 of the 40 pumps' worth get in)
  * and the recv queue is then empty for the remaining 39 ticks: that is 78
- * consecutive dry half-steps, against a STALL_ADVANCE_DRY_TICKS of 4. Well
+ * consecutive dry half-steps, against a STALL_ADVANCE_DRY_TICKS of 6. Well
  * past it with no reliance on exactly how many inputs the first tick took.
  * Larger would only lengthen the same run. */
 #define HITCH_PUMPS 40

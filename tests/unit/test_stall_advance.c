@@ -79,16 +79,18 @@ int run_stall_advances_processed_tick(void) {
 
     /* The first STALL_ADVANCE_DRY_TICKS dry half-steps wait without movement
      * (brief-trough handling), so the substitute only starts advancing
-     * once the dry run passes the threshold. Prime two empty frames to
-     * clear the wait window before measuring the steady +2-per-frame
-     * advance below. */
-    serverSimTick(sim);  /* dry 1,2: both wait */
-    serverSimTick(sim);  /* dry 3,4: both wait */
+     * once the dry run passes the threshold. Prime empty frames, two dry
+     * half-steps each and both waiting, to clear the wait window before
+     * measuring the steady +2-per-frame advance below. The threshold is
+     * even, so the window ends on a frame boundary. */
+    int n = 5, i;
+    for (i = 0; i < STALL_ADVANCE_DRY_TICKS / 2; i++) {
+        serverSimTick(sim);
+    }
 
     /* Empty frames: each serverSimTick is two half-steps, each of which
      * substitutes one held tick, so lastProcessedInput climbs by 2. */
     uint32_t before = sim->lastProcessedInput[SA_SLOT];
-    int n = 5, i;
     for (i = 0; i < n; i++) {
         uint32_t pre = sim->lastProcessedInput[SA_SLOT];
         serverSimTick(sim);

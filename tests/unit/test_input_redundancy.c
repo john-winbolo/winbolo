@@ -18,7 +18,10 @@
  *      before it,
  *   5. and a mine on that lower-numbered input is still taken up when the
  *      pair sat behind a part-filled jitter buffer until stall substitutes
- *      had passed both ticks.
+ *      had passed both ticks,
+ *   6. a build order still reaches the queue after a burst of lost packets
+ *      with the jitter buffer at its deepest: the copies the later packets
+ *      carry must not fill the queue ahead of it.
  */
 
 #include <stdint.h>
@@ -163,16 +166,26 @@ static bool ooo_have_tank(LoopbackHarness *h, void *user) {
 /* One frame as a frontend sends it: the keys input goes into the redundancy
  * ring and the game input is sent, so both leave in one datagram, keys
  * first. */
-static void ooo_feed_frame(LoopbackHarness *h, uint32_t keysTick,
-                           uint32_t gameTick, uint8_t gameActions) {
+static void ooo_feed_frame_build(LoopbackHarness *h, uint32_t keysTick,
+                                 uint32_t gameTick, uint8_t gameActions,
+                                 uint8_t buildAction, uint8_t buildX,
+                                 uint8_t buildY) {
     InputPacket pkt;
     memset(&pkt, 0, sizeof(pkt));
-    pkt.playerNum = clientSimGetMyPlayerNum(h->cs);
-    pkt.tick      = keysTick;
+    pkt.playerNum   = clientSimGetMyPlayerNum(h->cs);
+    pkt.tick        = keysTick;
     clientSimNetRecordInput(h->cs, &pkt);
-    pkt.tick      = gameTick;
-    pkt.actions   = gameActions;
+    pkt.tick        = gameTick;
+    pkt.actions     = gameActions;
+    pkt.buildAction = buildAction;
+    pkt.buildX      = buildX;
+    pkt.buildY      = buildY;
     clientSimNetSendInput(h->cs, &pkt);
+}
+
+static void ooo_feed_frame(LoopbackHarness *h, uint32_t keysTick,
+                           uint32_t gameTick, uint8_t gameActions) {
+    ooo_feed_frame_build(h, keysTick, gameTick, gameActions, 0, 0, 0);
 }
 
 /* A client that has fallen behind with no measured ping numbers its inputs
@@ -431,6 +444,86 @@ static int check_udp_out_of_order_behind_buffer(void) {
     return 0;
 }
 
+#define BURST_FRAMES      18  /* frames in the loss pattern */
+#define BURST_BUILD_FRAME  6  /* the frame whose game input carries the build */
+
+/* Is this frame's datagram one the pattern loses? Three in a row, five
+ * delivered, one more lost, then a clean link. */
+static bool burst_frame_is_lost(int frame) {
+    return frame <= 3 || frame == 9;
+}
+
+/* A burst of lost packets with the jitter buffer at its deepest, from the
+ * review of the longer stall wait. Three datagrams in a row are lost. The
+ * five after them each carry the eight newest inputs, so between them they
+ * deliver every input the burst held and several copies of each. The third
+ * of the five has a build order on its game input, and the datagram after
+ * the five is lost too, which makes those three the only ones that carry the
+ * order.
+ *
+ * The server sits out the burst without substituting (the wait is 60 ms, a
+ * burst of three is what it is sized for), so when the five arrive nothing
+ * of the burst has been processed and every copy is of a tick still to come.
+ * An intake that queues each of them fills the 16-slot queue with copies,
+ * and the input with the build order finds no room in any of its three
+ * datagrams. Intake keeps copies of a queued input out, so the queue holds
+ * each input once and the order gets in.
+ *
+ * The action marker moves only when a one-shot is executed or harvested, and
+ * the build is the only one this run commands. */
+static int check_udp_loss_burst_keeps_build_order(void) {
+    LoopbackHarness h;
+    ServerSim *sim;
+    GameSim *gs;
+    BYTE slot;
+    uint32_t t = 1, buildTick = 0, marker;
+    uint8_t pendingBuild;
+    int frame;
+
+    if (ooo_start(&h, "LossBurst", 0x1517u, /*lockstep*/ true,
+                  &sim, &gs, &slot, &t) != 0) {
+        return 1;
+    }
+    /* As deep as a spell of jitter takes the buffer, and not about to
+     * shrink back during the run. */
+    sim->jitterTarget[slot]      = JITTER_BUFFER_MAX;
+    sim->jitterStableTicks[slot] = 0;
+
+    for (frame = 1; frame <= BURST_FRAMES; frame++) {
+        bool lost = burst_frame_is_lost(frame);
+        if (lost) {
+            loopbackHarnessDropNextFromClient(&h, h.cs, PACKET_INPUT, 1);
+        }
+        if (frame == BURST_BUILD_FRAME) {
+            buildTick = t + 1;
+            ooo_feed_frame_build(&h, t, buildTick, 0, /*buildAction*/ 1,
+                                 tankGetMX(&gs->tanks[slot]),
+                                 tankGetMY(&gs->tanks[slot]));
+        } else {
+            ooo_feed_frame(&h, t, t + 1, 0);
+        }
+        t += 2;
+        loopbackHarnessPump(&h);
+        if (lost && loopbackHarnessDropNextLeft(&h, h.cs) != 0) {
+            loopbackHarnessStop(&h);
+            UT_FAIL("the input datagram of frame %d was not dropped", frame);
+        }
+    }
+
+    marker       = sim->lastActionAppliedTick[slot];
+    pendingBuild = sim->pendingHarvestBuildAction[slot];
+    loopbackHarnessStop(&h);
+
+    UT_ASSERT_MSG(marker >= buildTick,
+                  "the build order on tick %u never reached the server "
+                  "(action marker %u): the queue was full of copies when "
+                  "each of its three datagrams arrived",
+                  (unsigned)buildTick, (unsigned)marker);
+    UT_ASSERT_MSG(pendingBuild == 0,
+                  "the harvested build order was never carried onto an input");
+    return 0;
+}
+
 int run_input_redundancy(void) {
     int rc;
     if ((rc = check_constants()) != 0) return rc;
@@ -438,5 +531,6 @@ int run_input_redundancy(void) {
     if ((rc = check_sim_dedup()) != 0) return rc;
     if ((rc = check_udp_intake_out_of_order()) != 0) return rc;
     if ((rc = check_udp_out_of_order_behind_buffer()) != 0) return rc;
+    if ((rc = check_udp_loss_burst_keeps_build_order()) != 0) return rc;
     return 0;
 }
