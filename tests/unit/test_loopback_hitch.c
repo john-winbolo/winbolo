@@ -42,14 +42,12 @@
  *     server in turn.
  *
  * What it deliberately does not pin: anything about
- * statDroppedStaleInputs. Every input packet carries the newest
- * INPUT_REDUNDANCY_COUNT entries, intake admits an entry on
- * tick > lastProcessedInput, and the jitter buffer holds entries queued but
- * unapplied — so a redundant copy of a queued tick is admitted a second time
- * and dropped as stale at the dequeue. That happens on a perfectly healthy
- * slot (the dequeue loop says so, and test_input_redundancy asserts it), so
- * the counter neither reaches zero nor stops climbing after recovery. It is
- * reported in the failure messages for diagnosis and never tested.
+ * statDroppedStaleInputs. Intake keeps the redundant copies of a queued tick
+ * out of the queue, but stale drops still happen on the way to recovery: a
+ * rebase takes one entry and drops the backlog under it, and a substitute
+ * can pass a tick the jitter buffer still holds. So the counter neither
+ * reaches zero nor stops climbing after recovery. It is reported in the
+ * failure messages for diagnosis and never tested.
  *
  * Every input is built by clientBuildInputPacket and then handed to
  * clientSimNetSendInput, the way the headless producer does it: that function

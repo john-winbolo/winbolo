@@ -12,7 +12,13 @@
  *   2. a fully-populated InputPacket survives the wire roundtrip and a
  *      full redundancy window fits inside one UDP datagram,
  *   3. the sim discards redundant duplicate ticks as stale rather than
- *      re-applying them, while still advancing to the newest tick.
+ *      re-applying them, while still advancing to the newest tick,
+ *   4. the UDP intake, which keeps the redundant copies of a queued input
+ *      out of the queue, still admits an input numbered below the one
+ *      before it,
+ *   5. and a mine on that lower-numbered input is still taken up when the
+ *      pair sat behind a part-filled jitter buffer until stall substitutes
+ *      had passed both ticks.
  */
 
 #include <stdint.h>
@@ -26,7 +32,13 @@
 #include "input_packet.h"
 #include "netpacks.h"                /* INPUT_REDUNDANCY_COUNT, PACKET_HEADER_SIZE */
 #include "transport_udp_internal.h"  /* CLIENT_INPUT_RING_SIZE, UDP_MAX_SEND, pack/unpack */
+#include "game_sim.h"                /* GameSim.tanks[] */
+#include "tank.h"                    /* tankSetMines / tankGetMines */
+#include "client_sim.h"
+#include "client_net.h"              /* clientSimNetRecordInput / SendInput */
+#include "client_connect_state.h"
 #include "test_harness.h"
+#include "loopback_harness.h"
 
 /* The redundancy window must fit the queue/ring it flows through. */
 static int check_constants(void) {
@@ -132,10 +144,299 @@ static int check_sim_dedup(void) {
     return 0;
 }
 
+#define OOO_CONNECT_MAX      2000  /* join + map download */
+#define OOO_TANK_MAX          600  /* first tank-bearing snapshot */
+#define OOO_ESTABLISH_FRAMES   20  /* fills the jitter buffer and settles it */
+#define OOO_SETTLE_FRAMES      20  /* the pair's own redundancy window, and more */
+
+static bool ooo_connected(LoopbackHarness *h, void *user) {
+    (void)user;
+    return clientSimGetConnectState(h->cs) == CLIENT_CONNECT_CONNECTED;
+}
+
+static bool ooo_have_tank(LoopbackHarness *h, void *user) {
+    BYTE mx = 0, my = 0;
+    (void)user;
+    return clientSimGetMyTankMapPos(h->cs, &mx, &my) == TRUE;
+}
+
+/* One frame as a frontend sends it: the keys input goes into the redundancy
+ * ring and the game input is sent, so both leave in one datagram, keys
+ * first. */
+static void ooo_feed_frame(LoopbackHarness *h, uint32_t keysTick,
+                           uint32_t gameTick, uint8_t gameActions) {
+    InputPacket pkt;
+    memset(&pkt, 0, sizeof(pkt));
+    pkt.playerNum = clientSimGetMyPlayerNum(h->cs);
+    pkt.tick      = keysTick;
+    clientSimNetRecordInput(h->cs, &pkt);
+    pkt.tick      = gameTick;
+    pkt.actions   = gameActions;
+    clientSimNetSendInput(h->cs, &pkt);
+}
+
+/* A client that has fallen behind with no measured ping numbers its inputs
+ * off the server's last processed tick (clientBuildInputPacket), keeping a
+ * keys input odd and a game input even. When that tick is odd the keys input
+ * gets the number two past it and the game input after it the number one
+ * past it: with 13 processed, the pair goes out as 15 then 14. Intake has to
+ * queue the 14 although a newer tick is already queued. The 15 is applied
+ * first, so the 14 is stale when it is dequeued, and that is where a mine or
+ * build order on it is carried onto the next input. An intake that drops the
+ * 14 as old loses the order.
+ *
+ * Over the real transport, so the datagram goes through serverHandleInput.
+ * The inputs are hand-numbered: the pair is the wire sequence the client
+ * produces, without having to put a client into that state. */
+/* Start a loopback game for the out-of-order cases: connect, wait for the
+ * tank, give it mines and establish the input stream. *t is left at the next
+ * unused keys tick. Returns nonzero, with the harness stopped, on failure. */
+static int ooo_start(LoopbackHarness *h, const char *name, uint32_t seed,
+                     bool lockstep, ServerSim **simOut, GameSim **gsOut,
+                     BYTE *slotOut, uint32_t *t) {
+    ServerSim *sim;
+    GameSim *gs;
+    BYTE slot;
+    int frame;
+
+    UT_ASSERT_MSG(loopbackHarnessStart(h, name, /*lobbyMode*/ false,
+                                       /*impairSpec*/ NULL, seed),
+                  "harness start (out-of-order input) failed");
+    if (lockstep) {
+        loopbackHarnessUseVirtualClock(h, true);
+    }
+    if (loopbackHarnessPumpUntil(h, OOO_CONNECT_MAX, ooo_connected, NULL) < 0) {
+        loopbackHarnessStop(h);
+        UT_FAIL("client never reached CONNECTED within %d pumps", OOO_CONNECT_MAX);
+    }
+    if (loopbackHarnessPumpUntil(h, OOO_TANK_MAX, ooo_have_tank, NULL) < 0) {
+        loopbackHarnessStop(h);
+        UT_FAIL("client never got a tank within %d pumps", OOO_TANK_MAX);
+    }
+
+    sim  = h->sim;
+    slot = clientSimGetMyPlayerNum(h->cs);
+    gs   = serverSimGetGameSim(sim);
+    if (gs == NULL || slot >= MAX_TANKS || gs->tanks[slot] == NULL) {
+        loopbackHarnessStop(h);
+        UT_FAIL("the server has no tank for slot %u", (unsigned)slot);
+    }
+    tankSetMines(gs, &gs->tanks[slot], 40);
+
+    /* Establish the stream: keys on the odd tick, game on the even one. */
+    *t = 1;
+    for (frame = 0; frame < OOO_ESTABLISH_FRAMES; frame++) {
+        ooo_feed_frame(h, *t, *t + 1, 0);
+        *t += 2;
+        loopbackHarnessPump(h);
+    }
+    if (sim->lastProcessedInput[slot] == 0 ||
+        sim->lastActionAppliedTick[slot] != 0) {
+        uint32_t lpi = sim->lastProcessedInput[slot];
+        uint32_t marker = sim->lastActionAppliedTick[slot];
+        loopbackHarnessStop(h);
+        UT_FAIL("stream not established cleanly (lastProcessedInput %u, "
+                "action marker %u)", (unsigned)lpi, (unsigned)marker);
+    }
+    *simOut  = sim;
+    *gsOut   = gs;
+    *slotOut = slot;
+    return 0;
+}
+
+static int check_udp_intake_out_of_order(void) {
+    LoopbackHarness h;
+    ServerSim *sim;
+    GameSim *gs;
+    BYTE slot, minesBefore, minesAfter;
+    uint32_t t = 1, mineTick, marker;
+    uint8_t pending;
+    int frame;
+
+    if (ooo_start(&h, "OutOfOrder", 0x1514u, /*lockstep*/ false,
+                  &sim, &gs, &slot, &t) != 0) {
+        return 1;
+    }
+
+    /* The pair: the keys input numbered above the game input that follows
+     * it, and the mine on the game input. */
+    mineTick    = t + 1;
+    minesBefore = tankGetMines(&gs->tanks[slot]);
+    ooo_feed_frame(&h, t + 2, mineTick, INPUT_ACTION_LAY_MINE);
+    t += 4;
+    loopbackHarnessPump(&h);
+
+    /* Carry on in order. The pair rides in the next three datagrams too, so
+     * this also runs its redundant copies past the intake. */
+    for (frame = 0; frame < OOO_SETTLE_FRAMES; frame++) {
+        ooo_feed_frame(&h, t, t + 1, 0);
+        t += 2;
+        loopbackHarnessPump(&h);
+    }
+
+    marker     = sim->lastActionAppliedTick[slot];
+    pending    = sim->pendingHarvestActions[slot];
+    minesAfter = tankGetMines(&gs->tanks[slot]);
+    loopbackHarnessStop(&h);
+
+    /* The action marker only moves when a one-shot is executed or harvested,
+     * and the mine is the only one this run commands. Still at zero, the
+     * input that carried it never reached the queue. */
+    UT_ASSERT_MSG(marker >= mineTick,
+                  "the mine on tick %u, sent after tick %u, was never taken "
+                  "up (action marker %u)", (unsigned)mineTick,
+                  (unsigned)(mineTick + 1), (unsigned)marker);
+    UT_ASSERT_MSG((pending & INPUT_ACTION_LAY_MINE) == 0,
+                  "the harvested mine was never carried onto an input");
+    /* Whether the tile lets a mine be laid is the map's business; that the
+     * redundant copies did not lay a second one is this case's. */
+    UT_ASSERT_MSG((BYTE)(minesBefore - minesAfter) <= 1,
+                  "mine inventory dropped by more than one: %u -> %u",
+                  (unsigned)minesBefore, (unsigned)minesAfter);
+    return 0;
+}
+
+#define OOO_BUFFER_TARGET   5  /* jitter buffer depth the pair waits behind */
+#define OOO_EMPTY_MAX      10  /* pumps for the queue to run empty */
+#define OOO_PASS_MAX       20  /* pumps for substitutes to pass the pair */
+#define OOO_HARVEST_MAX    20  /* frames for the buffer to fill and drain */
+
+/* The lowest odd tick above the server's last processed one: where a client
+ * numbering off that tick puts its next keys input. */
+static uint32_t ooo_next_keys_tick(const ServerSim *sim, BYTE slot) {
+    uint32_t lpi = sim->lastProcessedInput[slot];
+    return (lpi % 2 == 0) ? lpi + 1 : lpi + 2;
+}
+
+/* The same pair, but arriving while the jitter buffer is refilling with a
+ * target above two. The client repeats those two tick numbers until the
+ * server moves on, and every repeat is a copy the intake keeps out, so the
+ * queue holds the pair and nothing else, below the target, and is not
+ * dequeued. The stream runs dry, the stall substitutes pass both ticks, and
+ * when the buffer does fill the pair comes off stale: the keys input first,
+ * then the game input with the mine.
+ *
+ * The keys input has nothing to harvest. It must not move the action marker,
+ * or the mine one tick below it reads as already carried out and is dropped.
+ *
+ * After the pair only keys inputs are sent until the mine shows as pending:
+ * a harvested mine is carried onto the next game input, which with a game
+ * input in the same server tick would be over before the test could see it. */
+static int check_udp_out_of_order_behind_buffer(void) {
+    LoopbackHarness h;
+    ServerSim *sim;
+    GameSim *gs;
+    BYTE slot, minesBefore, minesAfter;
+    uint32_t t = 1, keysTick, mineTick, marker, lpi, k;
+    uint8_t pending, depth;
+    bool harvested = false;
+    int i;
+
+    if (ooo_start(&h, "OutOfOrderBuf", 0x1516u, /*lockstep*/ true,
+                  &sim, &gs, &slot, &t) != 0) {
+        return 1;
+    }
+
+    /* Stop sending until the queue has run empty and the buffer is refilling,
+     * then deepen it as a spell of jitter would have. */
+    for (i = 0; i < OOO_EMPTY_MAX; i++) {
+        if (sim->inputQueueHead[slot] == sim->inputQueueTail[slot] &&
+            !sim->inputBufferFilled[slot]) {
+            break;
+        }
+        loopbackHarnessPump(&h);
+    }
+    if (i == OOO_EMPTY_MAX) {
+        loopbackHarnessStop(&h);
+        UT_FAIL("the input queue never ran empty within %d pumps", OOO_EMPTY_MAX);
+    }
+    sim->jitterTarget[slot] = OOO_BUFFER_TARGET;
+
+    /* The pair, numbered a few ticks clear of the last processed one so a
+     * substitute run before the datagram is read cannot make it stale on
+     * arrival. */
+    keysTick    = ooo_next_keys_tick(sim, slot) + 4;
+    mineTick    = keysTick - 1;
+    minesBefore = tankGetMines(&gs->tanks[slot]);
+    ooo_feed_frame(&h, keysTick, mineTick, INPUT_ACTION_LAY_MINE);
+
+    /* Nothing more is sent. The pair waits behind the buffer target while
+     * the substitutes run past it. */
+    for (i = 0; i < OOO_PASS_MAX; i++) {
+        loopbackHarnessPump(&h);
+        if (sim->lastProcessedInput[slot] >= keysTick) {
+            break;
+        }
+    }
+    lpi     = sim->lastProcessedInput[slot];
+    depth   = (uint8_t)(sim->inputQueueHead[slot] - sim->inputQueueTail[slot]);
+    marker  = sim->lastActionAppliedTick[slot];
+    pending = sim->pendingHarvestActions[slot];
+    if (lpi < keysTick || depth != 2 || marker != 0 || pending != 0) {
+        loopbackHarnessStop(&h);
+        UT_FAIL("the pair (%u then %u) was not left queued behind the buffer "
+                "while substitutes passed it: lastProcessedInput %u, queue "
+                "depth %u, action marker %u, pending %u, so nothing was tested",
+                (unsigned)keysTick, (unsigned)mineTick, (unsigned)lpi,
+                (unsigned)depth, (unsigned)marker, (unsigned)pending);
+    }
+
+    /* Keys inputs only, numbered off the last processed tick as the client
+     * numbers them, until the buffer fills and the pair is dequeued. */
+    for (i = 0; i < OOO_HARVEST_MAX && !harvested; i++) {
+        k = ooo_next_keys_tick(sim, slot);
+        ooo_feed_frame(&h, k, k + 2, 0);
+        loopbackHarnessPump(&h);
+        harvested =
+            (sim->pendingHarvestActions[slot] & INPUT_ACTION_LAY_MINE) != 0;
+    }
+    marker = sim->lastActionAppliedTick[slot];
+    depth  = (uint8_t)(sim->inputQueueHead[slot] - sim->inputQueueTail[slot]);
+    if (!harvested) {
+        loopbackHarnessStop(&h);
+        UT_FAIL("the mine on tick %u was dropped: the stale keys input %u "
+                "dequeued ahead of it had nothing to harvest but moved the "
+                "action marker past it (action marker %u, queue depth %u)",
+                (unsigned)mineTick, (unsigned)keysTick, (unsigned)marker,
+                (unsigned)depth);
+    }
+    if (marker != mineTick) {
+        loopbackHarnessStop(&h);
+        UT_FAIL("the mine on tick %u is pending but the action marker is %u",
+                (unsigned)mineTick, (unsigned)marker);
+    }
+
+    /* Back to whole frames: the first game input carries the mine. The
+     * pair's copies ride in these datagrams too and must not lay another. */
+    for (i = 0; i < OOO_SETTLE_FRAMES; i++) {
+        k = ooo_next_keys_tick(sim, slot);
+        ooo_feed_frame(&h, k, k + 1, 0);
+        loopbackHarnessPump(&h);
+    }
+
+    marker     = sim->lastActionAppliedTick[slot];
+    pending    = sim->pendingHarvestActions[slot];
+    minesAfter = tankGetMines(&gs->tanks[slot]);
+    loopbackHarnessStop(&h);
+
+    UT_ASSERT_MSG((pending & INPUT_ACTION_LAY_MINE) == 0,
+                  "the harvested mine was never carried onto a game input");
+    UT_ASSERT_MSG(marker > mineTick,
+                  "the action marker (%u) does not show the mine from tick %u "
+                  "being carried out on a later input", (unsigned)marker,
+                  (unsigned)mineTick);
+    UT_ASSERT_MSG((BYTE)(minesBefore - minesAfter) <= 1,
+                  "mine inventory dropped by more than one: %u -> %u",
+                  (unsigned)minesBefore, (unsigned)minesAfter);
+    return 0;
+}
+
 int run_input_redundancy(void) {
     int rc;
     if ((rc = check_constants()) != 0) return rc;
     if ((rc = check_wire_roundtrip()) != 0) return rc;
     if ((rc = check_sim_dedup()) != 0) return rc;
+    if ((rc = check_udp_intake_out_of_order()) != 0) return rc;
+    if ((rc = check_udp_out_of_order_behind_buffer()) != 0) return rc;
     return 0;
 }

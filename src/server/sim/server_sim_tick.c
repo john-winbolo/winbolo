@@ -819,10 +819,10 @@ static void simRunHalfStep(ServerSim *sim) {
     isKeysTick = (sim->tick % 2) == 1;
 
     /* Dequeue one input per player for this tick, skipping duplicates.
-     * Redundant UDP packets can queue the same tick number multiple times
-     * because serverHandleInput's dedup check uses lastProcessedInput which
-     * isn't updated until dequeue time.  Drain any stale/duplicate entries
-     * so each tick number is only processed once. */
+     * serverHandleInput keeps the redundant UDP copies of a queued tick out
+     * of the queue, but the in-process transport does not, and a stall
+     * substitute can pass a tick that is still queued.  Drain any
+     * stale/duplicate entries so each tick number is only processed once. */
     for (count = 0; count < MAX_TANKS; count++) {
         hasInput[count] = FALSE;
         if (!sim->playerConnected[count]) {
@@ -1600,6 +1600,64 @@ bool serverSimInputWouldRebase(const ServerSim *sim, BYTE n, uint32_t tick) {
            sim->inputDryTicks[n] > STALL_ADVANCE_DRY_TICKS;
 }
 
+/* The input as the queue stores it: every field a client may not set is
+ * masked off or zeroed. */
+static void serverSimSanitizeInput(const InputPacket *input, InputPacket *out) {
+    *out = *input;
+    out->buttons &= (INPUT_BTN_ACCEL | INPUT_BTN_DECEL | INPUT_BTN_LEFT | INPUT_BTN_RIGHT);
+    out->actions &= (INPUT_ACTION_FIRE | INPUT_ACTION_LAY_MINE);
+    /* buildAction is 1-based (0=none, 1=BsTrees..5=BsMine); zero out if invalid */
+    if (out->buildAction > 5) {
+        out->buildAction = 0;
+    }
+    /* flags: bit 0 = autoslow, bits 2-3 = gunsight adj (0=none, 1=increase, 2=decrease) */
+    {
+        uint8_t gsAdj = (out->flags & INPUT_FLAG_GUNSIGHT_MASK) >> INPUT_FLAG_GUNSIGHT_SHIFT;
+        if (gsAdj > 2) {
+            out->flags &= ~INPUT_FLAG_GUNSIGHT_MASK;
+        }
+        /* Mask off any undefined bits (keep only autoslow + gunsight) */
+        out->flags &= (INPUT_FLAG_AUTOSLOW | INPUT_FLAG_GUNSIGHT_MASK);
+    }
+}
+
+/* Is this input already in its slot's queue (server_sim.h)?
+ *
+ * The same input, not the same tick number. A redundancy resend is the
+ * client's ring entry packed again, so it matches the queued entry in every
+ * field compared here. Two different inputs can carry one tick number: a
+ * client that has fallen behind with no measured ping renumbers off
+ * lastProcessedInput, which stays where it is until the next snapshot. The
+ * second of those is admitted, as it was before intake tested for copies, so
+ * the dequeue still sees a mine or build order the first did not carry. */
+bool serverSimInputIsQueued(const ServerSim *sim, const InputPacket *input) {
+    BYTE p;
+    uint8_t i;
+    InputPacket want;
+    if (sim == NULL || input == NULL) {
+        return FALSE;
+    }
+    p = input->playerNum;
+    if (p >= MAX_TANKS || !sim->playerConnected[p]) {
+        return FALSE;
+    }
+    serverSimSanitizeInput(input, &want);
+    for (i = sim->inputQueueTail[p]; i != sim->inputQueueHead[p]; i++) {
+        const InputPacket *q =
+            &sim->inputQueue[p][i & (SERVER_INPUT_QUEUE_SIZE - 1)];
+        if (q->tick == want.tick &&
+            q->buttons == want.buttons &&
+            q->actions == want.actions &&
+            q->buildAction == want.buildAction &&
+            q->buildX == want.buildX &&
+            q->buildY == want.buildY &&
+            q->flags == want.flags) {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
 void serverSimApplyInput(ServerSim *sim, const InputPacket *input) {
     BYTE p = input->playerNum;
     uint8_t head, next;
@@ -1609,22 +1667,7 @@ void serverSimApplyInput(ServerSim *sim, const InputPacket *input) {
     }
 
     /* Sanitize input fields before queuing */
-    sanitized = *input;
-    sanitized.buttons &= (INPUT_BTN_ACCEL | INPUT_BTN_DECEL | INPUT_BTN_LEFT | INPUT_BTN_RIGHT);
-    sanitized.actions &= (INPUT_ACTION_FIRE | INPUT_ACTION_LAY_MINE);
-    /* buildAction is 1-based (0=none, 1=BsTrees..5=BsMine); zero out if invalid */
-    if (sanitized.buildAction > 5) {
-        sanitized.buildAction = 0;
-    }
-    /* flags: bit 0 = autoslow, bits 2-3 = gunsight adj (0=none, 1=increase, 2=decrease) */
-    {
-        uint8_t gsAdj = (sanitized.flags & INPUT_FLAG_GUNSIGHT_MASK) >> INPUT_FLAG_GUNSIGHT_SHIFT;
-        if (gsAdj > 2) {
-            sanitized.flags &= ~INPUT_FLAG_GUNSIGHT_MASK;
-        }
-        /* Mask off any undefined bits (keep only autoslow + gunsight) */
-        sanitized.flags &= (INPUT_FLAG_AUTOSLOW | INPUT_FLAG_GUNSIGHT_MASK);
-    }
+    serverSimSanitizeInput(input, &sanitized);
 
     /* Newest tick ever received for this slot, whatever becomes of the input
      * afterwards. Intake asks serverSimInputWouldRebase against it so the

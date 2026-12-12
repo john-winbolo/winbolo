@@ -2595,6 +2595,14 @@ const char *serverSimGetServerDescription(const ServerSim *sim);
 const LobbyPlayer *serverSimGetLobbyPlayer(const ServerSim *sim, BYTE n);
 bool               serverSimIsPlayerConnected(const ServerSim *sim, BYTE n);
 uint32_t           serverSimGetLastProcessedInput(const ServerSim *sim, BYTE n);
+/* True when the queue of the input's slot (input->playerNum) already holds
+ * this input: an entry with the same tick, buttons, actions, build order and
+ * flags, compared as the queue stores them. The input intake path asks this
+ * so the redundancy copies of a tick that is queued but not yet processed do
+ * not each take a queue slot. An input that only shares a tick number with a
+ * queued one, or sits below the newest queued tick, is not a copy. */
+bool               serverSimInputIsQueued(const ServerSim *sim,
+                                          const InputPacket *input);
 
 /* True when this input is the one that breaks a stall-advance lockout: a tick
  * strictly newer than anything the slot has ever received, arriving at or
