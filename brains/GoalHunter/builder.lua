@@ -3637,6 +3637,14 @@ M._decide_inner = function(state, world, info, now)
         -- Log on change only: the guard spot, the enemy square or the
         -- result moved since the last line (the tried count and the
         -- refusals shuffle every tick, so they are not part of the key).
+        -- A gap (a tick where this block did not run, as with the place
+        -- gate's PLACE_GATE_STALE_TICKS stamp) clears the key, so a repeat
+        -- of the same case later logs again.
+        if b._firefight_log_tick == nil
+           or (now - b._firefight_log_tick) > (C.PLACE_GATE_STALE_TICKS or 2) then
+          b._firefight_log_key = nil
+        end
+        b._firefight_log_tick = now
         local ff_key = string.format("%d,%d,%d,%d,%s,%s", px, py, et.mx, et.my,
                                      tostring(fx), tostring(fy))
         if b._firefight_log_key ~= ff_key then

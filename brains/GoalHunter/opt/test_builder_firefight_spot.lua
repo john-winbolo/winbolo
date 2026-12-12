@@ -300,6 +300,14 @@ do
   nff = 0
   for i = 1, #LOG do if LOG[i]:find("^BUILDER_FIREFIGHT_SPOT") then nff = nff + 1 end end
   check("  enemy moved: a second line", nff == 2, nff)
+  -- The block does not run for a while (gap past PLACE_GATE_STALE_TICKS),
+  -- then the same case comes back: the key was cleared, a third line.
+  st._builder_no_dispatch = nil
+  st.tick = st.tick + (C.PLACE_GATE_STALE_TICKS or 2) + 1
+  B.decide(st, w, inf, st.tick)
+  nff = 0
+  for i = 1, #LOG do if LOG[i]:find("^BUILDER_FIREFIGHT_SPOT") then nff = nff + 1 end end
+  check("  same case after a gap: a third line", nff == 3, nff)
 
   -- This tick's 12 squares refused, the guard spot fine: the guard spot.
   reset()

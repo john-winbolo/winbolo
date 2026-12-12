@@ -1405,6 +1405,8 @@ end
 local PINNED = {
   GET_PILL_BLOCKERS = true,   -- Andrew, 2026-12-04, experiment
   DEFEND_STAY_ROAM_RADIUS = true,  -- review round 7: MAST pins the roam radius (test_defend_stay_spot)
+  DEFEND_ALARM_MIN_DIST = true,    -- review round 8: MAST pins the value; equals today's default
+  LGM_AIM_PURSUIT_TURN_BLEND = true,  -- review round 8: MAST pins the value; equals today's default
 }
 print("1. entries")
 do

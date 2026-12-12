@@ -2057,7 +2057,7 @@ end
 -- LAG (info.ping_ms, the round trip; braincore.c:1011): the engine's split
 -- (botLagSplitFrames, bot_manager.c:1104) is total = (ping + 10) / 20
 -- game ticks (20 ms frames, one per brain tick; the world half-step the
--- shells and pills run on, server_sim_tick.c:1027), down = total / 2
+-- shells and pills run on, src/server/sim/server_sim_tick.c:1026), down = total / 2
 -- (the view's age), up = the rest (the command's trip). Everything is
 -- predicted from what the brain sees, so his errand starts `total` ticks
 -- after errand tick 0 (cx.lag). The pill's phase is known only to within
