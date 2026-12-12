@@ -110,7 +110,7 @@ end
 
 local function draw_light(cap)
   local inp = cap.inp
-  local range = SH.PILL_RANGE / 256
+  local range = (require("constants").PILLBOX_RANGE_WU or SH.PILL_RANGE) / 256
   -- shell reach: the start step plus a full life of steps
   local reach = (SH.SHELL_START_ADD + SH.life_ticks(SH.PILL_FIRE_LEN)) * SH.SHELL_SPEED / 256
   for _, p in ipairs(inp.pills) do

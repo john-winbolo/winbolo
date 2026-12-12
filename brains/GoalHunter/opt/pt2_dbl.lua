@@ -66,7 +66,7 @@ end
 -- (pill range + PT2_RANGE_MARGIN_WU, as V2.evaluate_group and the v2 ray
 -- list use).
 function M.has_partner(world, pill)
-  local pr = require("shadow").PILL_RANGE + (C.PT2_RANGE_MARGIN_WU or 128)
+  local pr = (C.PILLBOX_RANGE_WU or require("shadow").PILL_RANGE) + (C.PT2_RANGE_MARGIN_WU or 128)
   local pr2 = pr * pr
   for _, p in pairs(world.pills or {}) do
     if p ~= pill and live_enemy(p) then
@@ -125,7 +125,7 @@ end
 -- The chain-reach partners of pill A (live hostile or neutral), as ids
 -- (log only: the chain text of a barred target).
 local function partner_ids(world, A)
-  local pr = require("shadow").PILL_RANGE + (C.PT2_RANGE_MARGIN_WU or 128)
+  local pr = (C.PILLBOX_RANGE_WU or require("shadow").PILL_RANGE) + (C.PT2_RANGE_MARGIN_WU or 128)
   local pr2, out = pr * pr, {}
   for id, p in pairs(world.pills or {}) do
     if p ~= A and live_enemy(p) then
@@ -154,7 +154,7 @@ function M.cross_inp(state, world, inp, now)
     end
     return
   end
-  local pr = require("shadow").PILL_RANGE + (C.PT2_RANGE_MARGIN_WU or 128)
+  local pr = (C.PILLBOX_RANGE_WU or require("shadow").PILL_RANGE) + (C.PT2_RANGE_MARGIN_WU or 128)
   local pr2 = pr * pr
   local first_x, first_inf
   for _, p in ipairs(inp.pills or {}) do

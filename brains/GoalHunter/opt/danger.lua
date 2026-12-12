@@ -908,7 +908,7 @@ end
 -- the step. RET[2k-1], RET[2k] is his place after return step k.
 -- -------------------------------------------------------------------------
 local RET = {}
--- lgm.h LGM_RETURN_MAX_GOAL (rules.lgm_return_tolerance). An engine fact.
+-- lgm.h LGM_RETURN_MAX_GOAL; M.set_rules reads rules.lgm_return_tolerance.
 local LGM_RETURN_MAX_GOAL = 128
 
 -- util.c utilCalcAngle: bradians (0 = north, 64 = east) from 1 to 2.
@@ -1781,6 +1781,7 @@ end
 -- bump >> 9 (sign kept, tankBumpStep) and the magnitude loses
 -- (m >> tank_bump_decay_shift) + 1 (tankBumpDecay). The brain is not sent
 -- these two rules: their classic values (tank.h), as brain_worldsim.c's.
+-- M.set_rules reads rules.tank_slide_step / rules.tank_bump_decay_shift.
 -- -------------------------------------------------------------------------
 local TANK_SLIDE_STEP = 32        -- tank.h TANK_SLIDE
 local TANK_BUMP_DECAY_SHIFT = 2   -- tank.h TANK_BUMP_DECAY_SHIFT
@@ -2048,8 +2049,7 @@ end
 -- predicted shells, lag, jit, trip = his home tick }.
 -- -------------------------------------------------------------------------
 
--- pillbox.h:130 MAX_AIM_ITERATE (rules.pill_aim_iterations; the brain is
--- not sent it).
+-- pillbox.h:130 MAX_AIM_ITERATE; M.set_rules reads rules.pill_aim_iterations.
 local PILL_AIM_ITERATE = 200
 -- tank.h:174 TANK_SUBTRACT.
 local TANK_SUBTRACT = 128
@@ -4181,6 +4181,23 @@ function M.fire_block(state, world, info, keys, taps, now)
   fb.blocks = (fb.blocks or 0) + 1
   fb.last_block = now
   return keys, taps
+end
+
+-- The engine rules the models above read as module values: the builder's
+-- return box, the knockback step and decay, and the pill aim passes. Once a
+-- think (perception), from info.rules; a missing rule keeps the classic
+-- value (tank.h, lgm.h, pillbox.h). The slide step and the decay shift take
+-- 0 as a value.
+function M.set_rules(rules)
+  local function num(k, dflt, lo)
+    local v = rules and rules[k]
+    if type(v) == "number" and v >= lo then return v end
+    return dflt
+  end
+  LGM_RETURN_MAX_GOAL = num("lgm_return_tolerance", 128, 1)
+  TANK_SLIDE_STEP = num("tank_slide_step", 32, 0)
+  TANK_BUMP_DECAY_SHIFT = num("tank_bump_decay_shift", 2, 0)
+  PILL_AIM_ITERATE = num("pill_aim_iterations", 200, 1)
 end
 
 return M

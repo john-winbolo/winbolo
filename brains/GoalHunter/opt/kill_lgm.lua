@@ -148,7 +148,7 @@ end
 -- stops once within lgm_arrive_tolerance (LGM_MAX_GOAL, 16 wu) of the dest
 -- on both axes (lgm.c:838), and the sim stops there too, AT the dest.
 -- --------------------------------------------------------------------------
-local LGM_ARRIVE_WU = 16  -- lgm.h LGM_MAX_GOAL (sim_rules lgm_arrive_tolerance)
+local LGM_ARRIVE_WU = 16  -- lgm.h LGM_MAX_GOAL; M.set_rules reads lgm_arrive_tolerance
 
 function M.sim_forward_to_dest(lgm_wx, lgm_wy, dest_wx, dest_wy, T, bless_mx, bless_my)
   local wx, wy = lgm_wx, lgm_wy
@@ -689,6 +689,7 @@ end
 -- M.sightlen_for(distance_wu) / M.flight_ticks(sightLen) and the shell model
 -- --------------------------------------------------------------------------
 local MAX_SIGHTLEN = 14   -- longest gunsight (half tiles): a shell never flies past 14*128 wu
+                          -- (M.set_rules reads gunsight_max)
 M.MAX_SIGHTLEN = MAX_SIGHTLEN
 
 -- The old model (C.LGM_SHELL_MODEL_RULES false for the kill-LGM aim,
@@ -723,10 +724,11 @@ end
 -- with the classic table (sim_rules.c simRulesClassic) when a host sends
 -- none. No new numbers: the classic values only stand in for a missing rule.
 -- ret_tol: lgm_return_tolerance (C.LGM_AIM_RETURN_PURSUIT), the box half-size
--- in which a man walking home enters his tank (lgm.c lgmReturn). The brain
--- rules (braincore.c BRC_RULES_FIELDS) do not carry it today, so the classic
--- LGM_RETURN_MAX_GOAL (lgm.h, 16 * 8 = 128 wu) stands in.
-local SR = { speed = 32, life = 8, start_add = 5, sight_max = 14, build = 20, ret_tol = 128 }
+-- in which a man walking home enters his tank (lgm.c lgmReturn); classic
+-- LGM_RETURN_MAX_GOAL (lgm.h, 16 * 8 = 128 wu). arrive: lgm_arrive_tolerance,
+-- the box half-size of his arrival at a destination (lgm.h LGM_MAX_GOAL 16).
+local SR = { speed = 32, life = 8, start_add = 5, sight_max = 14, build = 20, ret_tol = 128,
+             arrive = 16 }
 M.SHELL_RULES = SR
 
 local function rule_num(r, k, dflt, lo)
@@ -742,6 +744,11 @@ function M.set_rules(rules)
   SR.sight_max = math.floor(rule_num(rules, "gunsight_max", 14, 2))
   SR.build     = rule_num(rules, "lgm_build_ticks", 20, 0)
   SR.ret_tol   = rule_num(rules, "lgm_return_tolerance", 128, 1)
+  SR.arrive    = rule_num(rules, "lgm_arrive_tolerance", 16, 1)
+  -- The module's own copies of the arrival box and the longest sight.
+  LGM_ARRIVE_WU = SR.arrive
+  MAX_SIGHTLEN = SR.sight_max
+  M.MAX_SIGHTLEN = MAX_SIGHTLEN
 end
 
 local function life_moves(sl)
@@ -977,7 +984,7 @@ end
 -- Time units: flight ticks x lead_scale() (C.KILL_LGM_LEAD_SCALE) = man sim steps, the same
 -- conversion predict_aim uses for the lead.
 -- --------------------------------------------------------------------------
-local DWELL_STEPS      = 20  -- lgm.h LGM_BUILD_TIME (sim_rules lgm_build_ticks)
+local DWELL_STEPS      = 20  -- lgm.h LGM_BUILD_TIME; the live lgm_build_ticks is SR.build
 M.DEST_DWELL_STEPS = DWELL_STEPS
 
 -- First flight tick (>= 1) at which a shell fired from the tank at the tile
@@ -1261,7 +1268,7 @@ function M.predict_dest_hold(tank_wx, tank_wy, lgm, h, pill)
     end
   elseif s_enter == nil or s_x < s_enter then
     verdict = "early"
-  elseif s_arrive and s_x > s_arrive + DWELL_STEPS + s_exit then
+  elseif s_arrive and s_x > s_arrive + SR.build + s_exit then
     verdict = "late"
   else
     verdict = "fire"
@@ -1273,7 +1280,7 @@ function M.predict_dest_hold(tank_wx, tank_wy, lgm, h, pill)
                       T_full = T_full, T_entry = T_entry, T_x = T_x,
                       s_full = s_full, s_entry = s_entry, s_x = s_x,
                       s_enter = s_enter, s_arrive = s_arrive,
-                      dwell = DWELL_STEPS, s_exit = s_exit, exit_src = exit_src,
+                      dwell = SR.build, s_exit = s_exit, exit_src = exit_src,
                       exit_stalled = exit_stalled, sl = sl, D = D }
   end
   return pill.cx + 0.0, pill.cy + 0.0, sl, T_x, D,
@@ -1973,7 +1980,13 @@ M.SPLASH_WU = SPLASH_WU
 local _tuning
 
 function M.tuning()
-  if _tuning then return _tuning end
+  -- live_physics moves the three fire distances with the blast reach, so a
+  -- changed value rebuilds the table.
+  if _tuning and _tuning._src_fire == C.LGM_KILL_FIRE_WU
+     and _tuning._src_keel == C.KILL_LGM_FIRE_WU
+     and _tuning._src_kill == C.LGM_ENGINE_KILL_WU then
+    return _tuning
+  end
   local on = C.LGM_KILL_IMPROVED and true or false
   -- Shared evaluator check: the package knob when on, else today's
   -- KILL_LGM_FIRE_WU (128, keel 64).
@@ -2017,6 +2030,8 @@ function M.tuning()
     -- the search never runs.
     aim_tiles       = on and (C.LGM_KILL_AIM_TILES or 5) or nil,
     aim_throttle    = on and (C.LGM_KILL_AIM_THROTTLE and true or false) or false,
+    _src_fire = C.LGM_KILL_FIRE_WU, _src_keel = C.KILL_LGM_FIRE_WU,
+    _src_kill = C.LGM_ENGINE_KILL_WU,
   }
   return _tuning
 end

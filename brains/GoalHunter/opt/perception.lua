@@ -673,6 +673,7 @@ function M.update(state, world, info)
   -- (C.LGM_SHELL_MODEL_RULES; kill_lgm keeps the classic values when a
   -- host sends none). Every think, before predict_aim.
   kill_lgm.set_rules(info.rules)
+  danger.set_rules(info.rules)
   local n_lgm = 0
   for _, ob in ipairs(info.objects) do
     if ob.type == OBJECT_BUILDMAN then

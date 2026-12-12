@@ -313,6 +313,8 @@ build_inp_body = function(state, goal, info, world, pill, no_builder, npb, radiu
     -- PT2_START_ANGER_RISE: the rest of the reload rules, our reload
     inp.pill_angry_divisor, inp.pill_cooldown_ticks = x.pill_angry_divisor, x.pill_cooldown_ticks
     inp.tank_reload = x.reload
+    -- the live build ticks and the armour one pill shell takes off us
+    inp.lgm_build_ticks, inp.shell_armour = x.lgm_build_ticks, x.hit_taken
     -- E4-5: the builder's own trips, as the hold check counts them
     inp.lgm_ticks = lgm_ticks
   end
@@ -979,7 +981,7 @@ end
 -- each later trip from the tank). A dead chain pill neither fires nor is
 -- hit.
 function M.rise_now(chain, world, info, now, walls, ox, oy, exp, x)
-  local ts = PS.wall_ticks(ox, oy, walls, lgm_ticks, nil,
+  local ts = PS.wall_ticks(ox, oy, walls, lgm_ticks, x and x.lgm_build_ticks,
     bit.rshift(info.tankx or 0, 8), bit.rshift(info.tanky or 0, 8)) or {}
   local wt = {}
   for i, w in ipairs(walls) do wt[w.my * 256 + w.mx] = ts[i] end
@@ -1146,7 +1148,7 @@ function M.builder_trip_hit(goal, world, info, now, walls, ox, oy, x, opts)
   local tmx, tmy = bit.rshift(info.tankx or 0, 8), bit.rshift(info.tanky or 0, 8)
   local legs, home = opts.legs, opts.home
   if not legs then
-    legs, home = PS.trip_timeline(ox, oy, walls, lgm_ticks, nil, tmx, tmy)
+    legs, home = PS.trip_timeline(ox, oy, walls, lgm_ticks, x and x.lgm_build_ticks, tmx, tmy)
   end
   if not legs or not home or home <= 0 then return nil end
   local st = goal._pt2 and goal._pt2.start
@@ -1335,15 +1337,16 @@ function M.current_trip(state, goal, world, info, now)
       return legs, home
     end
   end
+  local build = PS.build_ticks(info.rules)
   if not up and not on then
-    return PS.trip_timeline(mx, my, { { mx = d.wx, my = d.wy } }, lgm_ticks, nil, tmx, tmy)
+    return PS.trip_timeline(mx, my, { { mx = d.wx, my = d.wy } }, lgm_ticks, build, tmx, tmy)
   end
   local lx, ly = (info.man_x or 0) / 256.0, (info.man_y or 0) / 256.0
   local legs, t = {}, 0
   if on then
-    legs[1] = { t0 = 0, t1 = PS.LGM_BUILD_TIME, x0 = d.wx + 0.5, y0 = d.wy + 0.5,
+    legs[1] = { t0 = 0, t1 = build, x0 = d.wx + 0.5, y0 = d.wy + 0.5,
                 x1 = d.wx + 0.5, y1 = d.wy + 0.5, kind = "build", i = 1 }
-    t = PS.LGM_BUILD_TIME
+    t = build
     lx, ly = d.wx + 0.5, d.wy + 0.5
   end
   local back = PS.trip_ticks(mx, my, tmx, tmy, lgm_ticks, mx, my)
@@ -1477,12 +1480,12 @@ function M.start_now_check(goal, world, info, now, list)
     ox, oy = bit.rshift(info.tankx or 0, 8), bit.rshift(info.tanky or 0, 8)
   end
   -- E4-1: each later wall's order starts at the tank
-  local exp = PS.exposure_ticks(ox, oy, walls, lgm_ticks, nil,
+  local x = require("live_physics").context(info, {})
+  local exp = PS.exposure_ticks(ox, oy, walls, lgm_ticks, x.lgm_build_ticks,
     bit.rshift(info.tankx or 0, 8), bit.rshift(info.tanky or 0, 8))
   if not exp then
     return false
   end
-  local x = require("live_physics").context(info, {})
   local shells = 0
   if st.chain and PS.rise_on() then
     shells = M.rise_now(st.chain, world, info, now, walls, ox, oy, exp, x)
@@ -1501,7 +1504,7 @@ function M.start_now_check(goal, world, info, now, list)
   end
   end
   local armour = info.armour or 0
-  local ok = PS.can_start(armour, shells, C.ATTACK_RUSH_MIN_ARMOUR or 5)
+  local ok = PS.can_start(armour, shells, C.ATTACK_RUSH_MIN_ARMOUR or 5, x.hit_taken)
   -- PT2_START_BUILDER_SAFE: the armour holds, but would a pill shell kill
   -- the builder on his remaining wall trips?
   if ok and C.PT2_START_BUILDER_SAFE then
