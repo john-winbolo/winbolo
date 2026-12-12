@@ -5334,6 +5334,17 @@ uint16_t pingEwmaUpdate(PingEwma *e, uint16_t sample) {
     return (uint16_t)((e->valueQ8 + 128) >> 8);
 }
 
+bool transportUdpClientGetWbnServerKey(Transport *t, char *out, size_t outSize) {
+    TransportUdpClientCtx *c;
+    if (out == NULL || outSize == 0) return false;
+    out[0] = '\0';
+    if (t == NULL || t->ctx == NULL) return false;
+    c = (TransportUdpClientCtx *)t->ctx;
+    if (c->wbnServerKey[0] == '\0') return false;
+    snprintf(out, outSize, "%s", c->wbnServerKey);
+    return true;
+}
+
 uint16_t transportUdpClientGetPing(Transport *t) {
     TransportUdpClientCtx *c;
     if (t == NULL || t->ctx == NULL) return 0;

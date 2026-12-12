@@ -2209,6 +2209,17 @@ uint8_t clientSimGetPlayerAccountFlags(ClientSim *cs, BYTE playerNum) {
   return playersGetAccountFlags(&clientSimGetGameSim(cs)->plyrs, playerNum);
 }
 
+bool clientSimGetPlayerNameOf(ClientSim *cs, BYTE playerNum, char *dest,
+                              size_t destSize) {
+  if (dest == NULL || destSize == 0) return false;
+  dest[0] = '\0';
+  if (cs == NULL || playerNum >= MAX_TANKS) return false;
+  players plrs = clientSimGetGameSim(cs)->plyrs;
+  if (plrs == NULL || plrs->item[playerNum].inUse != TRUE) return false;
+  SDL_strlcpy(dest, plrs->item[playerNum].playerName, destSize);
+  return true;
+}
+
 void clientSimGetPlayerCountryCode(ClientSim *cs, BYTE playerNum, char *dest) {
   playersGetCountryCode(&clientSimGetGameSim(cs)->plyrs, playerNum, dest);
 }

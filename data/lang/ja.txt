@@ -2143,7 +2143,23 @@ STR_DLGPLAYERS_HINT_SELECT=同盟の対象に選ぶ
 STR_DLGPLAYERS_COL_PING=Ping
 STR_PLAYER_TIP_CHAT_SHOWN=チャット表示中 — クリックでこのプレイヤーのチャットをミュート
 STR_PLAYER_TIP_CHAT_MUTED=チャットミュート中 — クリックでこのプレイヤーのチャットのミュートを解除
-STR_DLGLOBBY_TOOLTIP_PLAYER_ACTIONS=このプレイヤーをブロックまたはブロック解除
+STR_DLGLOBBY_TOOLTIP_PLAYER_ACTIONS=このプレイヤーをブロック、ブロック解除、または通報
+
+# Report: the button beside Block, and the reason choice it opens
+STR_REPORT_BUTTON=通報
+STR_REPORT_TIP=このプレイヤーを WinBolo.net に通報します。プレイヤーとこのゲームが入力済みの通報フォームをブラウザで開きます。
+STR_REPORT_TITLE={player} を通報
+STR_REPORT_PICK_REASON=どんな問題ですか？通報フォームがブラウザで開き、そこで詳しい内容を追加できます。
+STR_REPORT_REASON_CHAT=チャット
+STR_REPORT_REASON_VOICE=ボイス
+STR_REPORT_REASON_NAME=名前
+STR_REPORT_REASON_CHEATING=チート
+STR_REPORT_REASON_OTHER=その他
+STR_REPORT_OPENED=通報フォームをブラウザで開きました。
+STR_REPORT_OPEN_FAILED=通報フォームを開けませんでした。www.winbolo.net/report からこのプレイヤーを通報できます。
+STR_REPORT_SUGGEST_BLOCK=このプレイヤーをブロックすることもできます。ブロックすると、チャット、ボイス、ピングが届かなくなります。
+STR_REPORT_BLOCKED=このプレイヤーはブロックされています。
+
 STR_DLGWBN_SELECTPROMPT=ゲームを選択して詳細を表示
 STR_DLGLOBBY_LASTROUND_TITLE=前回のラウンド
 STR_DLGLOBBY_LASTROUND_COL_NAME=名前

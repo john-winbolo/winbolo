@@ -540,6 +540,11 @@ uint8_t  clientSimGetPlayerClientType(ClientSim *cs, BYTE playerNum);
 void     clientSimGetPlayerLocation(ClientSim *cs, BYTE playerNum, char *dest,
                                     size_t destSize);
 uint8_t  clientSimGetPlayerAccountFlags(ClientSim *cs, BYTE playerNum);
+/* The player's name alone, without the location the players list adds to
+ * it, into dest (destSize bytes, NUL included). False, with dest "", when
+ * nobody is in that slot. */
+bool     clientSimGetPlayerNameOf(ClientSim *cs, BYTE playerNum, char *dest,
+                                  size_t destSize);
 void     clientSimGetPlayerCountryCode(ClientSim *cs, BYTE playerNum, char *dest);
 bool     clientSimIsPlayerAlly(ClientSim *cs, BYTE playerA, BYTE playerB);
 
