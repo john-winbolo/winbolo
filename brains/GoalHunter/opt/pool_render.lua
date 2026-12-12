@@ -2118,6 +2118,9 @@ local function render_state(state, K)
         b.tank_shells or 0, state._last_info and state._last_info.armour or 0,
         tostring(state._last_info and state._last_info.inboat or false), who)
     end
+    local plx = b.pl_ttl and string.format(
+      "; ATTACK_TANK_PILL_LETHAL ttl=%.0f fight=%.0f engine ticks, threat x%.2f (full armour / armour)",
+      b.pl_ttl, b.pl_fight or 0, b.pl_scale or 1) or ""
     if b.los_engage then
       return string.format(
         "LOS (los_base{%.0f} + dist{%.1f}*per_tile{%.0f} + low_sh{%.0f}) * boat{%.2f} + threat{%.0f} + far_preempt{%.0f} = %.0f" ..
@@ -2125,7 +2128,7 @@ local function render_state(state, K)
         C.TANK_COMBAT_LOS_BASE_COST, b.dist or 0, C.TANK_COMBAT_LOS_COST_PER_TILE,
         b.low_shells_penalty or 0, b.boat_mult or 1.0,
         b.tank_tile_threat or 0, b.far_preempt_pen or 0, b.cost or 0,
-        b.dist or 0, b.tank_shells or 0, b.aim_diff or 0)
+        b.dist or 0, b.tank_shells or 0, b.aim_diff or 0) .. plx
     end
     return string.format(
       "standoff->(%s,%s) (A* to standoff{%.0f} + base{%.0f} + wall{%.0f} + low_sh{%.0f} - aim{%.0f} + xfire{%.0f}) * boat{%.2f} + threat{%.0f} + far_preempt{%.0f} = %.0f" ..
@@ -2136,7 +2139,7 @@ local function render_state(state, K)
       b.boat_mult or 1.0, b.tank_tile_threat or 0, b.far_preempt_pen or 0, b.cost or 0,
       tostring(b.standoff_mx), tostring(b.standoff_my), b.mx or 0, b.my or 0,
       b.dist or 0, b.tank_shells or 0, tostring(b.shells_on_arrival),
-      b.aim_diff or 0, tostring(b.wall_hp), tostring(b.standoff_deg))
+      b.aim_diff or 0, tostring(b.wall_hp), tostring(b.standoff_deg)) .. plx
   end
 
   local function append_attack_tank_breakdown()
@@ -3138,6 +3141,8 @@ M.C_NAMES = {
   "ATTACK_PILL_UNSAFE_ARMOUR_FLOOR",
   "ATTACK_PILL_UNSAFE_HP_THRESHOLD",
   "ATTACK_TANK_CLOSE_ANY_SHELLS",
+  "ATTACK_TANK_PILL_LETHAL",     -- 2026-12-12
+  "ATTACK_TANK_PILL_LETHAL_SEEN_RATE", -- 2026-12-12
   "BASE_CAPTURE_ARMOUR",
   "BASE_FULL_ARMOUR",
   "BASE_FULL_SHELLS_TO_KILL",

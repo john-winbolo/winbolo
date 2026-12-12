@@ -2757,6 +2757,99 @@ local function new_pill_crossfire(world, spot_mx, spot_my, tmx, tmy)
   return base * n + step * (n * (n - 1) / 2)
 end
 
+-- ATTACK_TANK_PILL_LETHAL: can we kill tank `et` before the enemy pills
+-- that reach our tile kill us? Engine rates only (live_physics.context):
+--   rate  = sum over enemy pills (hostile or neutral, alive, deployed)
+--           within pill_range (2048 wu = 8 squares) of our square of
+--           hit_taken (5) / its reload at its anger now
+--           (pt2_start.pill_interval, the anger proxy decayed to now, as
+--           tc_path_damage): armour per engine tick.
+--   ttl   = our armour / rate (engine ticks).
+--   fight = tank_kill_shells (ceil(full armour 40 / hit_dealt 5) = 8: we
+--           cannot see the enemy's armour, so full) x our reload (13)
+--           + travel to firing range: (distance - TANK_COMBAT_ENGAGE_RANGE)
+--           squares x 256 / TERRAIN_SPEED of our square (engine ticks).
+-- ATTACK_TANK_PILL_LETHAL_SEEN_RATE (also on): the anger proxy only moves
+-- when we SEE the pill's armour drop, so a pill an ally (or anyone out of
+-- view) angered looks calm (case g13: here_pill_at 7 while hits came every
+-- ~22 engine ticks). Then rate = max(that sum, the rate our own armour
+-- is falling): the last hits in state._hit_log (init.lua) that follow
+-- each other within one calm pill reload (pill_attack_ticks, 100 engine
+-- ticks), the newest within one reload of now: armour lost after the
+-- first hit / the span. It counts every source (a tank's shells too).
+-- Returns nil when no enemy pill reaches our square, else a table
+-- { ttl, fight, rate, seen, n, shots, travel, lethal = ttl < fight }.
+function M.attack_tank_pill_lethal(state, world, info, tmx, tmy, et)
+  local x = require("live_physics").context(info, M._atl_lpx)
+  M._atl_lpx = x
+  local r = (x.pill_range or 2048) / 256
+  local r2 = r * r
+  local ids = {}
+  for id, p in pairs(world.pills or {}) do
+    if (p.owner == "hostile" or p.owner == "neutral")
+       and (p.health or 0) > 0
+       and not (p.in_tank or p.carrier or p._synth_carry) then
+      local dx, dy = p.mx - tmx, p.my - tmy
+      if dx * dx + dy * dy <= r2 then ids[#ids + 1] = id end
+    end
+  end
+  if #ids == 0 then return nil end
+  table.sort(ids)
+  local pi = require("pt2_start").pill_interval
+  local bump = C.PILL_ANGER_BUMP or 0.3333
+  local decay = C.PILL_ANGER_DECAY or 3000
+  local now = state.tick or 0
+  local hit = x.hit_taken or 5
+  local rate = 0
+  for k = 1, #ids do
+    local p = world.pills[ids[k]]
+    local a = p.anger or 0
+    if a > 0 then
+      local dt = now - (p.anger_tick or now)
+      if dt > 0 then a = a - dt / decay end
+      if a < 0 then a = 0 end
+    else
+      a = 0
+    end
+    rate = rate + hit / pi(a, bump, x.pill_attack_ticks,
+                           x.pill_attack_min_ticks, x.pill_angry_divisor)
+  end
+  -- Our own armour loss (brain ticks in the log; x 2 = engine ticks).
+  local seen = 0
+  local hl = state._hit_log
+  if C.ATTACK_TANK_PILL_LETHAL_SEEN_RATE and hl and #hl >= 2 then
+    local gap = (x.pill_attack_ticks or 100) / 2
+    if now - hl[#hl].t <= gap then
+      local k, lost = #hl, 0
+      while k > 1 and hl[k].t - hl[k - 1].t <= gap do
+        lost = lost + hl[k].lost
+        k = k - 1
+      end
+      local span = (hl[#hl].t - hl[k].t) * 2
+      if span > 0 and lost > 0 then seen = lost / span end
+    end
+  end
+  if seen > rate then rate = seen end
+  local ttl = (info.armour or 0) / rate
+  local shots = x.tank_kill_shells or 8
+  local d
+  if et.wx and et.wy and info.tankx and info.tanky then
+    d = math.sqrt((et.wx - info.tankx) ^ 2 + (et.wy - info.tanky) ^ 2) / 256
+  else
+    d = U.edist(tmx, tmy, et.mx, et.my)
+  end
+  local travel = 0
+  local range = C.TANK_COMBAT_ENGAGE_RANGE or 7
+  if d > range then
+    local spd = (C.TERRAIN_SPEED or {})[U.ttype(tmx, tmy)] or 16
+    if spd < 1 then spd = 1 end
+    travel = (d - range) * 256 / spd
+  end
+  local fight = shots * (x.reload or 13) + travel
+  return { ttl = ttl, fight = fight, rate = rate, seen = seen, n = #ids, shots = shots,
+           travel = travel, lethal = ttl < fight }
+end
+
 local function eval_attack_tank(state, world, info, tmx, tmy, boat, ammo)
   state.attack_tank_breakdown = nil
 
@@ -2980,6 +3073,34 @@ local function eval_attack_tank(state, world, info, tmx, tmy, boat, ammo)
       -- once per candidate (cheap O(1) lookup) outside any branch so it
       -- applies to both LOS and standoff engages.
       local tank_tile_threat = threat.at(tmx, tmy) or 0
+      -- ATTACK_TANK_PILL_LETHAL (constants.lua comment): an enemy pill
+      -- reaches our square. Dead before the fight is won = reject; else the
+      -- threat term above x full armour / armour (as TAKE_COVER_LETHAL_PATH).
+      -- A human's `attack <tank>` order is not judged.
+      local pl, pl_scale = nil, nil
+      if C.ATTACK_TANK_PILL_LETHAL
+         and not (C.BOT_COMMANDS_ENABLED and state._order
+                  and state._order.kind == "attack_tank" and state._order.tid == et.id) then
+        pl = M.attack_tank_pill_lethal(state, world, info, tmx, tmy, et)
+        if pl and pl.lethal then
+          local why = string.format("pill_lethal ttl=%d fight=%d", math.floor(pl.ttl), math.floor(pl.fight + 0.5))
+          breakdown[#breakdown + 1] = {
+            id = et.id, mx = et.mx, my = et.my, dist = et.dist, speed = et.speed,
+            path_cost = path_cost or 0, base = 0, aim_bonus = aim_bonus, aim_diff = aim_diff,
+            crossfire = crossfire, wall_penalty = wall_penalty,
+            low_shells_penalty = low_shells_penalty,
+            tank_shells = info.shells,
+            cost = 1e30, shells_on_arrival = shells_on_arrival or 0, skipped = why,
+            pl_ttl = pl.ttl, pl_fight = pl.fight,
+          }
+          goto continue_tanks
+        end
+        if pl then
+          local full = C.TANK_FULL_ARMOUR or 40
+          pl_scale = full / math.max(info.armour or full, 1)
+          tank_tile_threat = tank_tile_threat * pl_scale
+        end
+      end
       cost = cost + tank_tile_threat
 
       -- Ghost penalty: an extrapolated (out-of-sight) tank is a guess, so make
@@ -3018,6 +3139,7 @@ local function eval_attack_tank(state, world, info, tmx, tmy, boat, ammo)
         wall_hp = wall_hp, wall_penalty = wall_penalty,
         low_shells_penalty = low_shells_penalty, boat_mult = boat_mult,
         tank_tile_threat = tank_tile_threat, far_preempt_pen = far_preempt_pen,
+        pl_ttl = pl and pl.ttl, pl_fight = pl and pl.fight, pl_scale = pl_scale,
         tank_shells = info.shells,  -- stash for get_pool_breakdown detail
         cost = cost, shells_on_arrival = shells_on_arrival, los_engage = los_engage,
         standoff_mx = so_mx, standoff_my = so_my, standoff_score = so_score,

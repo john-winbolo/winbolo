@@ -5885,6 +5885,37 @@ M.TANK_COMBAT_MIN_SHELLS        = 10    -- don't engage with fewer shells
 -- penalty still applies. KEEL / MAST: false.
 M.ATTACK_TANK_CLOSE_ANY_SHELLS = true
 M.ATTACK_TANK_CLOSE_RADIUS     = 4.5
+-- ATTACK_TANK_PILL_LETHAL (2026-12-12, bug fix, HELM): an attack_tank
+-- candidate is judged against the enemy pills that reach our square.
+-- Engine facts only, no new numbers (goals.lua M.attack_tank_pill_lethal):
+--   ttl   = armour / sum over those pills of hit_taken (5) / its reload at
+--           its anger now (pt2_start.pill_interval: 100 50 25 12 6 engine
+--           ticks), in engine ticks
+--   fight = tank_kill_shells (8: the enemy's armour is not visible, so
+--           full) x our reload (13) + (distance - TANK_COMBAT_ENGAGE_RANGE)
+--           squares x 256 / TERRAIN_SPEED of our square
+--   ttl < fight: the candidate is rejected (REJECT{pill_lethal ttl= fight=},
+--           log ATK_PILL_LETHAL) and a live attack_tank goal on that tank is
+--           dropped at once (init.lua goal check, ATK_PILL_LETHAL_DROP).
+--   else: the existing threat.at(square) term x full armour / armour.
+-- A human's `attack <tank>` order is not judged. Why: debug session
+-- 20261212_113145_1_g13_oil_helmloss_part9of21 bot 1 (Sonny), brain ticks
+-- 41,447-41,548: armour 30 inside MAST pill #2's range, the LOS fast-engage
+-- price (45, 33 at armour 10) beat take_cover every re-plan; the pill term
+-- was a flat threat.at; dead to the pill (shell_pill). Arena
+-- tests/scenario/attacklethal_a_off / _on. PRESETS.mast and PRESETS.keel
+-- = false.
+M.ATTACK_TANK_PILL_LETHAL = true
+-- ATTACK_TANK_PILL_LETHAL_SEEN_RATE (2026-12-12, HELM; only with the knob
+-- above): the pill rate above uses the anger proxy, which moves only when
+-- we SEE the pill's armour drop. In the case the pill was angry (hits
+-- every ~22 engine ticks) but the proxy said calm (here_pill_at 7), so the
+-- test alone would not have fired. With this on, rate = max(the pill sum,
+-- how fast our own armour is falling now): the last hits that follow each
+-- other within one calm pill reload (pill_attack_ticks). No new number.
+-- It counts every source (a tank's shells too). PRESETS.mast / keel =
+-- false.
+M.ATTACK_TANK_PILL_LETHAL_SEEN_RATE = true
 M.TANK_COMBAT_MIN_ARMOUR        = 10    -- don't engage with less armour
 M.TANK_COMBAT_MAX_RANGE         = 15    -- only consider tanks within this many tiles
 M.TANK_COMBAT_AIM_BONUS         = 40    -- cost reduction if already aimed near target
@@ -12581,6 +12612,9 @@ M.PRESETS = {
     PT2_DBL_NEED_BUILDER = false,
     -- 2026-12-12: an adjacent neutral pill pair is priced as two single takes (old rule).
     NEUTRAL_PAIR_TAKE = false,
+    -- 2026-12-12: no pill lethal test on attack_tank (flat threat term).
+    ATTACK_TANK_PILL_LETHAL = false,
+    ATTACK_TANK_PILL_LETHAL_SEEN_RATE = false,
     PT2_LIVE_SHELL = false,
     SHOT_SIM_ENGINE_EXACT = false,
     PT2_TANKSHOT_BLOCKERS = false,
@@ -13083,6 +13117,10 @@ M.PRESETS.mast = {
   -- Added after 2.2.1 (2026-12-12): 2.2.1 priced a neutral pill pair as
   -- two single takes (NEUTRAL_PAIR_TAKE comment).
   NEUTRAL_PAIR_TAKE                 = false,
+  -- Added after 2.2.1 (2026-12-12): 2.2.1 fought a tank inside an enemy
+  -- pill's range at any armour (ATTACK_TANK_PILL_LETHAL comment).
+  ATTACK_TANK_PILL_LETHAL           = false,
+  ATTACK_TANK_PILL_LETHAL_SEEN_RATE = false,
   -- Added after 2.2.1 (2026-12-07): 2.2.1 had no forward bias on farm rows
   -- or the slow-terrain road (BUILDER_FORWARD_BIAS comment).
   BUILDER_FORWARD_BIAS              = false,
