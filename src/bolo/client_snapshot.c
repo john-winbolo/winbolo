@@ -807,12 +807,11 @@ static void clientApplyGameEventsInner(ClientSim *csPtr,
               }
               pillsSetNumPills(&csPtr->sim.pb, (BYTE)(idx + 1));
             }
-            /* Before the fields below, so the in-tank flag this reads is the
-             * one we held: a pill that was in a tank and is not any more,
-             * arriving without its square, has been put down somewhere we were
-             * never told about. */
+            /* What the update says about the pill's square: the two position
+             * bits decide it, and the server sets them for this recipient. */
             pillsUpdatePosState(&csPtr->sim.pb, idx,
                                 pillPosCurrentFromByte(events[i].data[4]),
+                                pillPosLeftFromByte(events[i].data[4]),
                                 pillInTankFromByte(events[i].data[4]));
             /* The square is written as sent — for a pill we cannot see it is
              * the one the server has us holding, which is what the checksum is
@@ -1309,11 +1308,18 @@ void clientApplySnapshot(ClientSim *csPtr,
              * tick's travel one way and then back. */
             tankSetResidualSpeed(&MY_TANK(csPtr), tanks[i].residualSpeed);
 
-            /* Replay unacknowledged inputs (suppress sounds/side effects) */
+            /* Replay unacknowledged inputs (suppress sounds/side effects).
+             * While the server's last CTRL_PAUSE_STATE says the whole game
+             * is paused, the server drops every input, so none is replayed:
+             * a replay would put the tank ahead of the server's still tank
+             * by the inputs still in flight. */
             csPtr->sim.isPredicting = TRUE;
             {
               uint32_t tick;
-              for (tick = csPtr->clientState.oldestUnacked; tick <= csPtr->clientState.newestInput; tick++) {
+              bool gamePaused = (csPtr->serverPauseFlags &
+                                 SIM_PAUSE_FLAG_GAME) != 0;
+              for (tick = csPtr->clientState.oldestUnacked;
+                   !gamePaused && tick <= csPtr->clientState.newestInput; tick++) {
                 uint8_t idx = tick & (CLIENT_INPUT_HISTORY_SIZE - 1);
                 InputPacket *histPkt = &csPtr->clientState.history[idx];
                 bool isKeysTick;
@@ -1663,11 +1669,11 @@ void clientApplySnapshot(ClientSim *csPtr,
       pillsSetNumPills(&csPtr->sim.pb, (BYTE)newCount);
     }
     for (i = 0; i < pillCount && i < MAX_PILLS; i++) {
-      /* Before the fields below, so the in-tank flag this reads is the one we
-       * held: a pill that was in a tank and is not any more, arriving without
-       * its square, has been put down somewhere we were never told about. */
+      /* What the full sync says about the pill's square: the two position bits
+       * decide it, and the server sets them for this recipient. */
       pillsUpdatePosState(&csPtr->sim.pb, (BYTE)i,
                           pillPosCurrentFromByte(pillSnaps[i].pillFlags),
+                          pillPosLeftFromByte(pillSnaps[i].pillFlags),
                           pillInTankFromByte(pillSnaps[i].pillFlags));
       /* The square is written as sent — for a pill we cannot see it is the one
        * the server has us holding, which is what the checksum is taken over.

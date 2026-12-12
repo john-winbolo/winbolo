@@ -355,6 +355,15 @@ typedef struct BotManager {
      * re-seeding, loop the server to death). */
     BYTE         removingBotSlot;
 
+    /* The bot pause (server_sim.h, SIM_PAUSE_BOTS), set by the sim's pause
+     * module. While it is on, botManagerTick still syncs each bot's view of
+     * the game, so the bot comes back with a current map, but it runs no
+     * brain think and arms no budget hook. Each bot is sent a brake-only
+     * input instead, so its tank slows to a stop and never fires. No think
+     * time, overrun or budget kill is counted, and no pool breakdown or
+     * decision record is taken. */
+    bool         paused;
+
     /* Total concurrent brain-tick runners including the producer thread.
      * Saved by botManagerInit after validation; read by the budget formula
      * to scale per-bot time when more bots than runners are active. */
@@ -952,6 +961,24 @@ BYTE botManagerGetNumBots(const struct ServerSim *sim);
  *  playerNum - Player slot to check
  *********************************************************/
 bool botManagerIsBot(const struct ServerSim *sim, BYTE playerNum);
+
+/*********************************************************
+ *NAME:          botManagerSeatBrainName
+ *PURPOSE:
+ *  The name of the brain last loaded for a seat's bot, as
+ *  botManagerGetBotInfo gives it: "GoalHunter" for
+ *  Brains/GoalHunter/init.lua. Unlike botManagerGetBotInfo
+ *  it still answers while the bot is being removed, when
+ *  the seat no longer reads as an active bot. "" when no
+ *  brain was loaded for the seat.
+ *
+ *ARGUMENTS:
+ *  playerNum - Player slot to name the brain of
+ *  out       - Receives the name
+ *  outCap    - Size of out in bytes
+ *********************************************************/
+void botManagerSeatBrainName(const struct ServerSim *sim, BYTE playerNum,
+                             char *out, size_t outCap);
 
 /*********************************************************
  *NAME:          botManagerHasRunner

@@ -303,6 +303,10 @@ void serverSimFillLobbySettingsEvent(ServerSim *sim, ControlEvent *evt) {
     evt->u.lobbySettings.lobbySmartPingsOff  = sim->smartPingsOff;
     evt->u.lobbySettings.lobbyModsOff        = sim->modsOff;
     evt->u.lobbySettings.lobbyPositionalSound = sim->positionalSound;
+    evt->u.lobbySettings.lobbyPillsStartHeated = sim->pillsStartHeated;
+    evt->u.lobbySettings.lobbyHeatedPillCount =
+        pillsCountHeated(&sim->sim, &sim->sim.pb);
+    evt->u.lobbySettings.lobbyPausesPerPlayer = sim->pause.perPlayer;
     /* What the lobby's scenario is, straight off what whoever attached it
        told the sim. A lobby with none leaves the source at lobbyScenarioNone
        and the strings empty, which is what keeps those bytes off the wire. */
@@ -1193,6 +1197,23 @@ static void serverSimSyncSubscriber(
             serverSimFillScenarioRulesEvent(sim, seq, &evt);
             deliver(ctx, &evt);
         }
+    }
+
+    /* The pause state, while a pause is on, so a client that joins a paused
+     * game shows the note and stops predicting its tank, and while the
+     * Pauses per player setting is above 0, so the joiner learns the
+     * setting, every player's pauses left and any cooldown. Nothing paused
+     * on a server where players cannot pause is a joiner's own starting
+     * value and needs no event, as with voice to everyone below. A joiner
+     * whose own count is not in this one (its tank comes later, at the
+     * start of the game) is sent the next event on the bus when the count
+     * changes. The ring's snapshot carries it too, and its readers skip a
+     * type they do not read. Placed ahead of the player-join roster for the
+     * reason the rules are. */
+    if (serverSimGetPauseFlags(sim) != 0 ||
+        serverSimGetPausesPerPlayer(sim) > 0) {
+        serverSimFillPauseStateEvent(sim, &evt);
+        deliver(ctx, &evt);
     }
 
     /* Voice to everyone, while a script has it on, so a client that joins

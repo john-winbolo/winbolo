@@ -37,8 +37,12 @@ void winboloNetClientLeaveGame(BYTE playerNum, BYTE numPlayers, BYTE freeBases, 
 
 void winbolonetGoodbye(void) { }
 
-void winbolonetServerSendTeams(BYTE *array, BYTE length, BYTE numTeams) {
-  (void)array; (void)length; (void)numTeams;
+/* The round's result (server/game_over): nothing to hold and no key to
+ * read with no WinBolo.net behind this build. */
+void winbolonetServerSetGameOver(const WbnGameResult *result) { (void)result; }
+void winboloNetGetPlayerKey(BYTE playerNum, char *keyBuff) {
+  (void)playerNum;
+  if (keyBuff) keyBuff[0] = '\0';
 }
 
 void winbolonetAddEvent(BYTE eventType, bool isServer, BYTE playerA, BYTE playerB, bool aIsBot, bool bIsBot) {
@@ -69,8 +73,9 @@ bool winboloNetVerifyClientKey(const char *playerKey, const char *playerName, BY
   return FALSE;
 }
 
-bool winboloNetVerifyJoinCode(const char *joinCode, char *playerNameOut, bool *isLoggedInOut, char *countryOut, int *userIdOut, char *errorMsg) {
+bool winboloNetVerifyJoinCode(const char *joinCode, char *playerNameOut, bool *isLoggedInOut, char *countryOut, int *userIdOut, char *playerKeyOut, char *errorMsg) {
   (void)joinCode;
+  if (playerKeyOut)  playerKeyOut[0]  = '\0';
   if (playerNameOut) playerNameOut[0] = '\0';
   if (isLoggedInOut) *isLoggedInOut   = FALSE;
   if (countryOut)    countryOut[0]    = '\0';
@@ -115,8 +120,10 @@ bool winbolonetApplyVerifyJoinCodeResult(int status, const char *response,
                                          char *playerNameOut,
                                          bool *isLoggedInOut,
                                          char *countryOut, int *userIdOut,
+                                         char *playerKeyOut,
                                          char *errorMsg) {
   (void)status; (void)response;
+  if (playerKeyOut)  playerKeyOut[0]  = '\0';
   if (playerNameOut) playerNameOut[0] = '\0';
   if (isLoggedInOut) *isLoggedInOut   = FALSE;
   if (countryOut)    countryOut[0]    = '\0';

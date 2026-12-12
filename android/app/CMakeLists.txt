@@ -25,12 +25,12 @@ include(FetchContent)
 
 FetchContent_Declare(
     sdl3
-    URL      https://github.com/libsdl-org/SDL/archive/refs/tags/release-3.4.14.tar.gz
+    URL      https://github.com/libsdl-org/SDL/archive/refs/tags/release-3.4.22.tar.gz
     SYSTEM
 )
 FetchContent_Declare(
     sdl3_ttf
-    URL      https://github.com/libsdl-org/SDL_ttf/archive/refs/tags/release-3.2.0.tar.gz
+    URL      https://github.com/libsdl-org/SDL_ttf/archive/refs/tags/release-3.2.2.tar.gz
     SYSTEM
 )
 # The same release the desktop, iOS and web builds pin. The docking branch
@@ -38,17 +38,17 @@ FetchContent_Declare(
 # still uses.
 FetchContent_Declare(
     imgui
-    URL      https://github.com/ocornut/imgui/archive/refs/tags/v1.92.9b-docking.tar.gz
+    URL      https://github.com/ocornut/imgui/archive/refs/tags/v1.93.1-docking.tar.gz
     SYSTEM
 )
 FetchContent_Declare(
     zlib
-    URL      https://github.com/madler/zlib/archive/refs/tags/v1.3.1.tar.gz
+    URL      https://github.com/madler/zlib/archive/refs/tags/v1.4.tar.gz
     SYSTEM
 )
 FetchContent_Declare(
     libmaxminddb
-    URL      https://github.com/maxmind/libmaxminddb/archive/refs/tags/1.12.2.tar.gz
+    URL      https://github.com/maxmind/libmaxminddb/archive/refs/tags/1.14.1.tar.gz
     SYSTEM
 )
 # cJSON, for the scenario manifest. scenario_static links it PRIVATE, which
@@ -59,7 +59,7 @@ FetchContent_Declare(
 FetchContent_Declare(
     cjson
     GIT_REPOSITORY https://github.com/DaveGamble/cJSON.git
-    GIT_TAG        v1.7.18
+    GIT_TAG        v1.7.19
     GIT_SHALLOW    TRUE
     SYSTEM
     EXCLUDE_FROM_ALL
@@ -81,9 +81,13 @@ set(SDLTTF_HARFBUZZ OFF CACHE BOOL "" FORCE)
 # Fetch freetype and make it available before SDL3_ttf configures
 FetchContent_Declare(
     freetype
-    URL      https://github.com/freetype/freetype/archive/refs/tags/VER-2-13-3.tar.gz
+    URL      https://github.com/freetype/freetype/archive/refs/tags/VER-2-15-0.tar.gz
     SYSTEM
 )
+# FreeType 2.14 added FT_DYNAMIC_HARFBUZZ, on by default, which builds in a
+# dlopen() of libharfbuzz at run time. The APK ships no HarfBuzz, so turn
+# HarfBuzz off as the build had it before (none was found on the NDK).
+set(FT_DISABLE_HARFBUZZ ON CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(freetype)
 
 # Set Freetype variables so SDL3_ttf's find_package(Freetype) succeeds
@@ -114,7 +118,15 @@ set(ENABLE_CJSON_TEST OFF CACHE BOOL "" FORCE)
 set(ENABLE_CJSON_INSTALL OFF CACHE BOOL "" FORCE)
 set(ENABLE_CJSON_UNINSTALL OFF CACHE BOOL "" FORCE)
 
+# zlib 1.4 builds a shared library, its tests (which join ctest) and
+# install rules unless told not to; only zlibstatic is linked.
+set(ZLIB_BUILD_TESTING OFF CACHE BOOL "" FORCE)
+set(ZLIB_BUILD_SHARED OFF CACHE BOOL "" FORCE)
+set(ZLIB_INSTALL OFF CACHE BOOL "" FORCE)
+
 FetchContent_MakeAvailable(sdl3 sdl3_ttf imgui zlib libmaxminddb cjson)
+include(${PROJ_ROOT}/cmake/bolo_zlib.cmake)
+bolo_zlib_use_configured_zconf()
 
 # ---------------------------------------------------------------------------
 # LuaJIT, for the bot brains, as the desktop builds run them: the commit the
@@ -188,7 +200,7 @@ target_compile_options(lua_static INTERFACE
 FetchContent_Declare(
     libplum
     GIT_REPOSITORY https://github.com/paullouisageneau/libplum.git
-    GIT_TAG        v0.5.3
+    GIT_TAG        v0.6.0
     GIT_SHALLOW    TRUE
     SYSTEM
     EXCLUDE_FROM_ALL
@@ -208,7 +220,7 @@ set_target_properties(plum PROPERTIES POSITION_INDEPENDENT_CODE ON)
 FetchContent_Declare(
     opus
     GIT_REPOSITORY https://github.com/xiph/opus.git
-    GIT_TAG        v1.5.2
+    GIT_TAG        v1.6.1
     GIT_SHALLOW    TRUE
     SYSTEM
     EXCLUDE_FROM_ALL
@@ -338,9 +350,8 @@ set(ANDROID_SOURCES
     ${PROJ_ROOT}/src/android/android_recordings.c
     ${PROJ_ROOT}/src/gui/sdl3/dialogs/imgui_welcome.cpp
     ${PROJ_ROOT}/src/gui/sdl3/dialogs/imgui_mapchooser.cpp
-    # Shared mobile UI (touch input, legacy players panel), as iOS compiles.
+    # Shared mobile UI (touch input), as iOS compiles.
     ${PROJ_ROOT}/src/gui/mobile/touch_input.c
-    ${PROJ_ROOT}/src/gui/mobile/players_panel.cpp
     # The mobile replay screens, as iOS compiles them: a downloaded game
     # played in the reel (in place of the modal viewer), the live spectator
     # feed in the reel (in place of the modal viewer's spectatorRun), and
@@ -366,6 +377,7 @@ set(ANDROID_SOURCES
     ${PROJ_ROOT}/src/winbolonet/wbn_serverlist.c
     ${PROJ_ROOT}/src/winbolonet/wbn_map.c
     ${PROJ_ROOT}/src/winbolonet/winbolonet_client.c
+    ${PROJ_ROOT}/src/winbolonet/wbn_game_search.c
     ${PROJ_ROOT}/src/winbolonet/winbolonet_server.c
     ${PROJ_ROOT}/src/winbolonet/wbn_comments.cpp
     ${PROJ_ROOT}/src/winbolonet/wbn_news.cpp
@@ -381,7 +393,6 @@ set(ANDROID_SOURCES
     ${PROJ_ROOT}/src/gui/sdl3/dialogs/imgui_star_rating.cpp
     ${PROJ_ROOT}/src/gui/sdl3/dialogs/lobby/lobby_rating.cpp
     ${PROJ_ROOT}/src/gui/sdl3/dialogs/imgui_wbn_browser.cpp
-    ${PROJ_ROOT}/src/gui/sdl3/dialogs/wbn_browser_sort.c
     ${PROJ_ROOT}/src/gui/sdl3/map_preview_fetch.cpp
     ${PROJ_ROOT}/src/gui/sdl3/local_map_index.c
     ${PROJ_ROOT}/src/gui/sdl3/wbn_map_source.cpp
@@ -411,6 +422,7 @@ set(ANDROID_SOURCES
     ${PROJ_ROOT}/src/gui/scn_panel_prefs.c
     ${PROJ_ROOT}/src/gui/sdl3/clientmutex.c
     ${PROJ_ROOT}/src/gui/sdl3/sdl3imgui.cpp
+    ${PROJ_ROOT}/src/gui/sdl3/players_panel.cpp
     ${PROJ_ROOT}/src/gui/sdl3/scenario_panel_draw.cpp
     ${PROJ_ROOT}/src/gui/sdl3/scenario_marker.c
     ${PROJ_ROOT}/src/gui/sdl3/imgui_steam_nav.cpp
@@ -478,6 +490,7 @@ set(ANDROID_SOURCES
     ${PROJ_ROOT}/src/gui/sdl3/wb_theme.cpp
     ${PROJ_ROOT}/src/gui/sdl3/map_colours.c
     ${PROJ_ROOT}/src/gui/sdl3/map_markers.c
+    ${PROJ_ROOT}/src/gui/sdl3/map_terrain.c
     ${PROJ_ROOT}/src/gui/sdl3/minimap_render.c
     ${PROJ_ROOT}/src/gui/sdl3/luabrainshandler.c
     ${PROJ_ROOT}/src/gui/sdl3/cursor.c
@@ -489,8 +502,14 @@ set(ANDROID_SOURCES
     # the tutorial sequencer, and the single-player lobby seeding.
     ${PROJ_ROOT}/src/client_frontend/client_frontend_connect.c
     ${PROJ_ROOT}/src/client_frontend/client_frontend_tick.c
+    ${PROJ_ROOT}/src/client_frontend/client_frontend_cpu.c
+    ${PROJ_ROOT}/src/client_frontend/frame_pacing.c
+    ${PROJ_ROOT}/src/client_frontend/client_frontend_pause.c
+    ${PROJ_ROOT}/src/client_frontend/client_frontend_pause_control.c
     ${PROJ_ROOT}/src/client_frontend/client_frontend_common.c
     ${PROJ_ROOT}/src/client_frontend/client_frontend_sp.c
+    ${PROJ_ROOT}/src/client_frontend/mute_list.c
+    ${PROJ_ROOT}/src/client_frontend/mute_session.c
     ${PROJ_ROOT}/src/gui/sdl3/bg_game.c
     ${PROJ_ROOT}/src/gui/sdl3/mapview.c
     ${PROJ_ROOT}/src/gui/sdl3/mapview_overlay.c
@@ -499,9 +518,11 @@ set(ANDROID_SOURCES
     ${PROJ_ROOT}/src/gui/sdl3/newswire_slide.c
     ${PROJ_ROOT}/src/gui/sdl3/sdl3draw_status.c
     ${PROJ_ROOT}/src/gui/sdl3/tank_label.c
+    ${PROJ_ROOT}/src/gui/sdl3/tank_label_live.c
     ${PROJ_ROOT}/src/gui/sdl3/tileloader.c
     ${PROJ_ROOT}/src/gui/sdl3/skin_source.c
     ${PROJ_ROOT}/src/gui/sdl3/gfx_settings.c
+    ${PROJ_ROOT}/src/gui/sdl3/gfx_prefs.c
     ${PROJ_ROOT}/src/gui/sdl3/sdl_bmp.c
     ${PROJ_ROOT}/src/gui/sdl3/input.c
     ${PROJ_ROOT}/src/gui/sdl3/input_touch.c
@@ -593,10 +614,6 @@ set(ANDROID_SOURCES
     ${PROJ_ROOT}/src/logviewer/lv_attribution.c
     ${PROJ_ROOT}/src/logviewer/snapshot.c
     ${PROJ_ROOT}/src/logviewer/screen.c
-    ${PROJ_ROOT}/src/logviewer/screencalc.c
-    ${PROJ_ROOT}/src/logviewer/screentank.c
-    ${PROJ_ROOT}/src/logviewer/screenlgm.c
-    ${PROJ_ROOT}/src/logviewer/screenbullet.c
     ${PROJ_ROOT}/src/logviewer/spec_seed_load.c
     ${PROJ_ROOT}/src/logviewer/lv_spec_feed.c
     ${PROJ_ROOT}/src/logviewer/players.c
@@ -612,6 +629,9 @@ set(ANDROID_SOURCES
     ${PROJ_ROOT}/src/logviewer/global.c
     ${PROJ_ROOT}/src/logviewer/util.c
     ${PROJ_ROOT}/src/logviewer/draw.c
+    # draw.c's way to the game's sprite drawers in mapview.c, which this
+    # target already compiles for the game.
+    ${PROJ_ROOT}/src/logviewer/lv_mapdraw.c
     ${PROJ_ROOT}/src/logviewer/game_view_stubs.c
     ${PROJ_ROOT}/src/logviewer/clientmutex.c
     ${PROJ_ROOT}/src/logviewer/dns.c

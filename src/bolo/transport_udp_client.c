@@ -4222,11 +4222,11 @@ static void udpClientProcessPacket(TransportUdpClientCtx *c,
         memcpy(c->wbnServerKey, newKey, sizeof(c->wbnServerKey));
         if (keyChanged) {
 #ifdef __EMSCRIPTEN__
-            /* Web slot: reauth re-presents the single-use join_code, so only do
-             * it for the initial key (the one delivery that verifies the code).
-             * On later return-to-lobby rotations the server re-stamps the web
-             * identity itself, so we just adopt the new key and hand it to JS to
-             * refresh the shareable URL — no reauth, no re-mint. */
+            /* Web slot: reauth presents the join_code, so only do it for the
+             * initial key (the one delivery that hands the server the code).
+             * The server keeps the code and verifies it again itself on later
+             * return-to-lobby rotations, so we just adopt the new key and hand
+             * it to JS to refresh the shareable URL — no reauth, no re-mint. */
             if (wasEmpty) {
                 udpClientSendWbnReauth(c);
             }
@@ -5087,6 +5087,22 @@ Transport transportUdpClientCreate(ClientSim *clientSim,
      * ends with CTRL_LOBBY_SYNC_COMPLETE, which re-sets it true. */
     if (c->clientSim != NULL) {
         c->clientSim->lobbySyncSettled = false;
+        /* Forget any pause state from an earlier connection. The server's
+         * join sync carries CTRL_PAUSE_STATE only while a pause is on or
+         * players may pause, so nothing else would clear it; such a
+         * server's sync sets it again. Nothing of the new sync can have been
+         * applied yet: no packet has been sent. */
+        c->clientSim->serverPauseFlags  = 0;
+        c->clientSim->serverPauseReason = SIM_PAUSE_REASON_NONE;
+        c->clientSim->serverPauseWho    = SIM_PAUSE_WHO_NONE;
+        c->clientSim->serverPauseTimeLeftSec  = 0;
+        c->clientSim->serverPauseCountdownSec = 0;
+        c->clientSim->serverPauseCooldownSec  = 0;
+        c->clientSim->serverPausesPerPlayer   = 0;
+        memset(c->clientSim->serverPausesLeft, 0,
+               sizeof(c->clientSim->serverPausesLeft));
+        c->clientSim->serverPauseArrivedMs    = 0;
+        c->clientSim->serverPauseEventCount = 0;
     }
     c->joinAttempts = 0;
     c->haveJoinCookie = false; /* acquire a cookie via PACKET_JOIN_CHALLENGE */

@@ -60,6 +60,7 @@
 #include "discovery.h"
 #include "global.h"
 #include "util.h"
+#include "word_filter.h"
 #include "../scn_panel_prefs.h"
 #include "gui_message.h"
 #include "frontend.h"
@@ -85,8 +86,14 @@
 #include "bg_game.h"
 #include "tutorial_maps.h"
 #include "client_frontend_common.h"  /* clientFrontTellScenarioPlayer */
+#include "frame_pacing.h"  /* FrameLimit, frameLimitFromPref, frameLimitToPref */
+/* Desktop only: iOS and Android build this file but not frame_limit.c. */
+#if !defined(__ANDROID__) && !defined(__IPHONEOS__) && !defined(__EMSCRIPTEN__)
+#include "frame_limit.h"   /* frameLimitEnter, frameLimitEnterSpectator, frameLimitLeave */
+#endif
 #include "skin_source.h"
 #include "gfx_settings.h"
+#include "gfx_prefs.h"
 
 #include "everard_map.h"
 #include "lobby_bot_pools.h"
@@ -104,7 +111,7 @@
 #include "../../common/prefs_doc.h"
 #include "../../steam/steam_wrapper.h"
 #include "../../mapeditor/mapeditor.h"
-#include "dialogs/imgui_settings.h"  /* imguiSettingsShowInEditor */
+#include "dialogs/imgui_settings.h"  /* imguiSettingsShowInTool */
 #include "mapgen.h"
 /* Forward declaration only — don't include logviewer.h to avoid type conflicts
    between src/logviewer/ and src/bolo/ headers (both define map, bases, etc.) */
@@ -113,6 +120,9 @@ void logViewerRun(struct SDL_Window *window, struct SDL_Renderer *renderer,
 void logViewerRunFromMemory(struct SDL_Window *window, struct SDL_Renderer *renderer,
                             uint8_t *zipData, size_t zipLen, bool fromMainMenu);
 bool logViewerAppQuitRequested(void);
+/* logViewerSetSettingsHandler: the one viewer header that can be included
+   here, as it brings in no other. */
+#include "../../logviewer/logviewer_settings.h"
 bool spectatorRun(struct SDL_Window *window, struct SDL_Renderer *renderer,
                   void *cs, const char *serverHost, uint16_t serverPort);
 
@@ -272,6 +282,7 @@ bool gameFrontUseNatTraversal = TRUE;
  * hard-coded listen-server behaviour plus the newly-exposed knobs. */
 unsigned short gameFrontHostingPort            = DEFAULT_UDP_PORT;
 bool           gameFrontHostingAllowSpec       = TRUE;
+bool           gameFrontHostingAllowGuests     = TRUE;
 bool           gameFrontHostingScripts         = TRUE;
 int            gameFrontHostingMaxSpec         = 16;
 int            gameFrontHostingSpecDelay       = HOSTING_SPEC_DELAY_DEFAULT_SECS;
@@ -582,6 +593,12 @@ void gameFrontSetServerPaused(bool paused) {
    * which is where the tick writes the times this forgets. */
   if (spServerPaused && !paused) {
     serverLifecycleSlowTickForget();
+  }
+  /* The recording's log_Pause and log_Resume of the freeze, on each edge.
+   * Every freeze reason comes through here, and a call that repeats the
+   * value writes nothing. */
+  if (spServerPaused != (paused ? true : false)) {
+    serverSimNoteSoloFreeze(spServerSim, paused);
   }
   spServerPaused = paused ? true : false;
   threadsReleaseMutex();
@@ -905,6 +922,8 @@ bool gameFrontStart(const char *cmdLine, keyItems *keys, bool isLoaded, ClientSi
                  "built-in assets; the choice is kept and applies once the "
                  "files are there", gameFrontSkinId);
   }
+  /* Where that skin's files are, for the standalone Log Viewer. */
+  gfxPrefsWriteSkinPath();
 
   /* Push the saved texture filter to the draw layer. There is no sheet
      yet; the mode is kept and applied when one is built. */
@@ -1335,6 +1354,75 @@ static bool pickRandomMap(char *out, size_t outLen) {
 #endif
 }
 
+#if !defined(__EMSCRIPTEN__)
+/* The Log Viewer and the live spectator run loops of their own on the game's
+ * window and renderer. On the desktop those loops follow the Frame rate
+ * setting, as the game loop does: the setting is entered before the session
+ * and left when it returns, which turns vsync back on for the menus, the
+ * WinBolo.net log browser and the lobby. The viewer's loops make the wait
+ * through logViewerFrameEndHook, which winbolo.c sets. Changing the choice in
+ * the Settings window opened from the viewer applies at once
+ * (windowSetFrameRate).
+ *
+ * A recording played from a file is not held at all with the choice
+ * Unlimited. A game watched as a spectator is held to the display's refresh
+ * rate with that choice (frameLimitEnterSpectator): its loop pumps the
+ * network client once or twice per frame, and that client counts its calls
+ * as time, so the loop must not run unheld.
+ *
+ * These run from the menus only, never from inside the game loop, which has
+ * left the setting before the menus are shown: neither enter function may be
+ * called while already entered. Every session the game starts goes through
+ * one of the three run functions below, so none can miss the leave.
+ *
+ * iOS and Android have viewers of their own (src/gui/mobile) and no Frame
+ * rate setting, so there the three calls are not compiled. */
+static void gameFrontViewerFrameLimitEnter(void) {
+#if !defined(__ANDROID__) && !defined(__IPHONEOS__)
+  frameLimitEnter((FrameLimit)frameRate);
+#endif
+}
+
+static void gameFrontSpectatorFrameLimitEnter(void) {
+#if !defined(__ANDROID__) && !defined(__IPHONEOS__)
+  frameLimitEnterSpectator((FrameLimit)frameRate);
+#endif
+}
+
+static void gameFrontViewerFrameLimitLeave(void) {
+#if !defined(__ANDROID__) && !defined(__IPHONEOS__)
+  frameLimitLeave();
+#endif
+}
+
+/* logViewerRun on the game's window. logPath NULL opens no recording. */
+static void gameFrontRunLogViewer(const char *logPath) {
+  gameFrontViewerFrameLimitEnter();
+  logViewerRun(sdl3DrawGetWindow(), sdl3DrawGetRenderer(), logPath, true);
+  gameFrontViewerFrameLimitLeave();
+}
+
+/* logViewerRunFromMemory on the game's window. The viewer takes ownership of
+ * zipData. */
+static void gameFrontRunLogViewerFromMemory(uint8_t *zipData, size_t zipLen) {
+  gameFrontViewerFrameLimitEnter();
+  logViewerRunFromMemory(sdl3DrawGetWindow(), sdl3DrawGetRenderer(),
+                         zipData, zipLen, true);
+  gameFrontViewerFrameLimitLeave();
+}
+
+/* spectatorRun on the game's window; returns what it returns. */
+static bool gameFrontRunSpectator(ClientSim *spectatorSim,
+                                  const char *serverHost, uint16_t serverPort) {
+  bool liveResumed;
+  gameFrontSpectatorFrameLimitEnter();
+  liveResumed = spectatorRun(sdl3DrawGetWindow(), sdl3DrawGetRenderer(),
+                             spectatorSim, serverHost, serverPort);
+  gameFrontViewerFrameLimitLeave();
+  return liveResumed;
+}
+#endif /* !__EMSCRIPTEN__ */
+
 static bool gameFrontDialogs(void) {
   bool done = FALSE;
   bool userQuit = FALSE;
@@ -1532,7 +1620,7 @@ static bool gameFrontDialogs(void) {
    welcome screen offers it; Android links stubs and offers none of these. */
 #if !defined(__EMSCRIPTEN__)
     case openMapEditor:
-      mapEditorSetSettingsHandler(imguiSettingsShowInEditor);
+      mapEditorSetSettingsHandler(imguiSettingsShowInTool);
       mapEditorRun(sdl3DrawGetWindow(), sdl3DrawGetRenderer(), NULL, true);
       /* The editor runs its own loop in WinBolo's window, so a quit taken
        * there stops with it.  Leaving the editor comes back to the welcome
@@ -1541,6 +1629,9 @@ static bool gameFrontDialogs(void) {
       dlgState = openWelcome;
       break;
     case openLogViewer: {
+      /* Settings in the viewer's menu opens the game's Settings window over
+       * the viewer, as it does over the map editor. */
+      logViewerSetSettingsHandler(imguiSettingsShowInTool);
       /* The browser opens again after the local viewer closes, so Open File
        * is a step inside the browser. Only iOS and Android return OPEN_LOCAL:
        * their logViewerRun with no path is the list of recordings on the
@@ -1556,7 +1647,7 @@ static bool gameFrontDialogs(void) {
         bool haveDropped = androidDropsTakeLog(dropped, sizeof(dropped));
 #endif
         if (haveDropped) {
-          logViewerRun(sdl3DrawGetWindow(), sdl3DrawGetRenderer(), dropped, true);
+          gameFrontRunLogViewer(dropped);
         }
       }
 #endif
@@ -1570,14 +1661,13 @@ static bool gameFrontDialogs(void) {
          * entry and restores it on exit, so no wrapping is needed here. */
         switch (wbnResult.action) {
         case WBN_BROWSER_PLAY_FILE:
-          logViewerRun(sdl3DrawGetWindow(), sdl3DrawGetRenderer(), wbnResult.filePath, true);
+          gameFrontRunLogViewer(wbnResult.filePath);
           break;
         case WBN_BROWSER_PLAY_MEMORY:
-          logViewerRunFromMemory(sdl3DrawGetWindow(), sdl3DrawGetRenderer(),
-                                 wbnResult.memoryData, wbnResult.memorySize, true);
+          gameFrontRunLogViewerFromMemory(wbnResult.memoryData, wbnResult.memorySize);
           break;
         case WBN_BROWSER_OPEN_LOCAL:
-          logViewerRun(sdl3DrawGetWindow(), sdl3DrawGetRenderer(), NULL, true);
+          gameFrontRunLogViewer(NULL);
           reopenBrowser = true;
           break;
         case WBN_BROWSER_CLOSE:
@@ -1680,9 +1770,8 @@ static bool gameFrontDialogs(void) {
             for (;;) {
               if (clientSimSpectatorIsLiveLobby(spectatorSim)) {
                 if (imguiLobbyShow(spectatorSim) != 1) break;
-              } else if (!spectatorRun(sdl3DrawGetWindow(), sdl3DrawGetRenderer(),
-                                       spectatorSim, gameFrontUdpAddress,
-                                       gameFrontTargetUdp)) {
+              } else if (!gameFrontRunSpectator(spectatorSim, gameFrontUdpAddress,
+                                                gameFrontTargetUdp)) {
                 break;
               }
             }
@@ -3056,6 +3145,11 @@ void gameFrontSetHostingAllowSpec(bool allow) {
   prefsSetString("HOSTING", "Allow Spectators", TRUEFALSE_TO_STR(allow));
 }
 
+void gameFrontSetHostingAllowGuests(bool allow) {
+  gameFrontHostingAllowGuests = allow;
+  prefsSetString("HOSTING", "Allow Guests", TRUEFALSE_TO_STR(allow));
+}
+
 /* The map chooser's question, answered by the scenario library. The editor
    builds the chooser without that library and stubs this to false. */
 bool mapChooserMapHasScript(const char *mapPath) {
@@ -3924,6 +4018,10 @@ void gameFrontShutdownServer(void) {
    * still-valid key; the shorter timeout keeps an unreachable server from
    * stalling the leave. serverInstanceShutdown's own quit follows harmlessly. */
   serverDedicatedLogStashCurrentRound();
+  /* The round the host is leaving has a result for WinBolo.net, and the
+   * session quit below is where it has to be posted from: one handed over
+   * later, in serverInstanceShutdown, would follow the quit and be refused. */
+  serverInstanceReportClosingRound(toFree);
   if (serverDedicatedLogHasPendingUpload() && winbolonetIsRunning()) {
     /* A bounded drain: the host is waiting on this leave, and an
      * unreachable WinBolo.net would otherwise hold it for as long as the
@@ -4347,6 +4445,9 @@ bool gameFrontSetupServer(void) {
   /* cfg is memset above, which would leave voiceMode at serverVoiceOn; this
    * line is what carries the [HOSTING] Voice pref to the server instead. */
   cfg.voiceMode           = (ServerVoiceMode)gameFrontHostingVoiceMode;
+  /* Whether logged-out web players may join. Only WinBolo.net reads it, so
+   * a Local game, which never registers there, carries it to no effect. */
+  cfg.allowGuests         = gameFrontHostingAllowGuests;
   /* What the game finder shows in place of this host's address. The LAN-only
    * block below leaves both alone: a LAN finder shows them too. */
   cfg.serverName          = gameFrontHostingServerName;
@@ -4558,6 +4659,8 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
   }
   prefsGetString("HOSTING", "Allow Spectators", "Yes", buff, FILENAME_MAX);
   gameFrontHostingAllowSpec = YESNO_TO_TRUEFALSE(buff[0]);
+  prefsGetString("HOSTING", "Allow Guests", "Yes", buff, FILENAME_MAX);
+  gameFrontHostingAllowGuests = YESNO_TO_TRUEFALSE(buff[0]);
   prefsGetString("HOSTING", "Run Map Scripts", "Yes", buff, FILENAME_MAX);
   gameFrontHostingScripts = YESNO_TO_TRUEFALSE(buff[0]);
   prefsGetString("HOSTING", "Script Upload Policy", "Off", buff, FILENAME_MAX);
@@ -4859,6 +4962,12 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
      saves its preferences does not apply the defaults a second time. */
   prefsSetString("KEYS", "Voice Defaults Applied", "Yes");
 
+  /* Pause game — the Pause key. A file written before the key existed has
+     no entry and takes the default; a file that holds 0 keeps it unbound. */
+  intToStr(DEFAULT_PAUSE, def, sizeof(def));
+  prefsGetString("KEYS", "Pause", def, buff, FILENAME_MAX);
+  keys->kiPause = atoi(buff);
+
   /* Smart ping — three menu chord slots and one per ping kind for the direct
      pings. Stored as the same packed int the rest of the section uses, so an
      older build reading a newer file just sees a number it does not recognise
@@ -4931,21 +5040,15 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
 
   /* Skin id.  Applied in gameFrontSetup before the tile sheet is built;
      an empty value keeps the built-in assets. */
-  prefsGetString("SETTINGS", "Skin", "", buff, FILENAME_MAX);
-  strncpy(gameFrontSkinId, buff, sizeof(gameFrontSkinId) - 1);
-  gameFrontSkinId[sizeof(gameFrontSkinId) - 1] = '\0';
+  gfxPrefsReadSkinId(gameFrontSkinId, sizeof(gameFrontSkinId));
 
   /* Graphics settings.  Tile detail is 0 Classic / 1 Match to Zoom /
      2 High Detail, animation smoothness 0 Classic / 1 Match Pixelation /
      2 Smooth, texture filter 0 Nearest / 1 Linear / 2 Pixel Art.  Only tile
      detail has a reader so far; the rest are kept so all four settings load
-     and save in one place. */
-  prefsGetString("SETTINGS", "TileDetail", "0", buff, FILENAME_MAX);
-  {
-    int v = atoi(buff);
-    if (v < (int)GFX_TILE_DETAIL_CLASSIC || v > (int)GFX_TILE_DETAIL_HIGH) v = 0;
-    gfxSetTileDetail((GfxTileDetail)v);
-  }
+     and save in one place.  The skin and tile detail are read through
+     gfx_prefs.c, which the standalone Log Viewer reads them with too. */
+  gfxPrefsReadTileDetail();
   prefsGetString("SETTINGS", "AnimSmoothness", "0", buff, FILENAME_MAX);
   {
     int v = atoi(buff);
@@ -5291,9 +5394,17 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
   gameFrontTrackerEnabled = YESNO_TO_TRUEFALSE(buff[0]);
 
   /* Menu Items */
-  intToStr(FRAME_RATE_30, def, sizeof(def));
-  prefsGetString("MENU", "Frame Rate", def, buff, FILENAME_MAX);
-  frameRate = atoi(buff);
+  /* The Frame rate choice is stored under "Frame Limit". "Frame Rate" is the
+   * key older versions wrote, a number with another meaning; it is read
+   * here only, to carry an old choice over when "Frame Limit" is absent,
+   * and is never written, so an older version reading the same file still
+   * finds its own value. */
+  {
+    char frameLimitBuf[32];
+    prefsGetString("MENU", "Frame Limit", "", frameLimitBuf, sizeof(frameLimitBuf));
+    prefsGetString("MENU", "Frame Rate", "0", buff, FILENAME_MAX);
+    frameRate = (int)frameLimitFromPref(frameLimitBuf, atoi(buff));
+  }
   /* Default ON for first-time players (no prefs file yet). Existing users
    * keep whatever "Show Gunsight" they already saved in their INI. */
   prefsGetString("MENU", "Show Gunsight", gunsightDefault, buff, FILENAME_MAX);
@@ -5318,6 +5429,9 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
   windowSetMasterVolume(atoi(buff));
   prefsGetString("MENU", "Show Newswire Messages", "Yes", buff, FILENAME_MAX);
   showNewswireMessages = YESNO_TO_TRUEFALSE(buff[0]);
+  /* The offensive word filter: on unless the player turned it off. */
+  prefsGetString("MENU", "Filter Offensive Words", "Yes", buff, FILENAME_MAX);
+  wordFilterSetEnabled(YESNO_TO_TRUEFALSE(buff[0]));
   prefsGetString("MENU", "Show Assistant Messages", "Yes", buff, FILENAME_MAX);
   showAssistantMessages = YESNO_TO_TRUEFALSE(buff[0]);
   prefsGetString("MENU", "Show AI Messages", "Yes", buff, FILENAME_MAX);
@@ -5630,6 +5744,8 @@ void gameFrontPutPrefs(keyItems *keys) {
   prefsSetString("HOSTING", "Port", buff);
   prefsSetString("HOSTING", "Allow Spectators",
                             TRUEFALSE_TO_STR(gameFrontHostingAllowSpec));
+  prefsSetString("HOSTING", "Allow Guests",
+                            TRUEFALSE_TO_STR(gameFrontHostingAllowGuests));
   prefsSetString("HOSTING", "Run Map Scripts",
                             TRUEFALSE_TO_STR(gameFrontHostingScripts));
   intToStr(gameFrontHostingMaxSpec, buff, sizeof(buff));
@@ -5741,6 +5857,10 @@ void gameFrontPutPrefs(keyItems *keys) {
   intToStr(keys->kiMuteMic, buff, sizeof(buff));
   prefsSetString("KEYS", "Mute Mic", buff);
 
+  /* Pause game — 0 is unbound, and round-trips as such. */
+  intToStr(keys->kiPause, buff, sizeof(buff));
+  prefsSetString("KEYS", "Pause", buff);
+
   /* Smart ping — the menu chords, then the per-kind direct ones. */
   {
     int pi;
@@ -5781,11 +5901,13 @@ void gameFrontPutPrefs(keyItems *keys) {
 
   /* Skin id the player chose, "" for the built-in assets.  The choice, not
      what loaded: a skin that cannot be read right now stays saved. */
-  prefsSetString("SETTINGS", "Skin", skinGetRequested());
+  prefsSetString(GFX_PREFS_SECTION, GFX_PREFS_SKIN_KEY, skinGetRequested());
+  /* Where the loaded skin's files are, for the standalone Log Viewer. */
+  gfxPrefsWriteSkinPath();
 
   /* Graphics settings.  Same keys the loader reads. */
   intToStr((int)gfxGetTileDetail(), buff, sizeof(buff));
-  prefsSetString("SETTINGS", "TileDetail", buff);
+  prefsSetString(GFX_PREFS_SECTION, GFX_PREFS_TILE_DETAIL_KEY, buff);
   intToStr((int)gfxGetAnimSmoothness(), buff, sizeof(buff));
   prefsSetString("SETTINGS", "AnimSmoothness", buff);
   prefsSetString("SETTINGS", "SmoothShells", TRUEFALSE_TO_STR(gfxGetSmoothShells()));
@@ -5874,8 +5996,7 @@ void gameFrontPutPrefs(keyItems *keys) {
   prefsSetString("TRACKER", "Enabled", TRUEFALSE_TO_STR(gameFrontTrackerEnabled));
 
   /* Menu Items */
-  intToStr(frameRate, buff, sizeof(buff));
-  prefsSetString("MENU", "Frame Rate", buff);
+  prefsSetString("MENU", "Frame Limit", frameLimitToPref((FrameLimit)frameRate));
   prefsSetString("MENU", "Show Gunsight", TRUEFALSE_TO_STR(showGunsight));
   prefsSetString("MENU", "Sound Effects", TRUEFALSE_TO_STR(soundEffects));
 #if !defined(__EMSCRIPTEN__)
@@ -5888,6 +6009,7 @@ void gameFrontPutPrefs(keyItems *keys) {
   intToStr(windowMasterVolume, buff, sizeof(buff));
   prefsSetString("MENU", "Master Volume", buff);
   prefsSetString("MENU", "Show Newswire Messages", TRUEFALSE_TO_STR(showNewswireMessages));
+  prefsSetString("MENU", "Filter Offensive Words", wordFilterIsEnabled() ? "Yes" : "No");
   prefsSetString("MENU", "Show Assistant Messages", TRUEFALSE_TO_STR(showAssistantMessages));
   prefsSetString("MENU", "Show AI Messages", TRUEFALSE_TO_STR(showAIMessages));
   prefsSetString("MENU", "Show Network Status Messages", TRUEFALSE_TO_STR(showNetworkStatusMessages));

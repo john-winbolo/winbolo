@@ -173,6 +173,15 @@ void lvMenuRender(struct LogViewerState *lv) {
             }
         }
 #endif
+        /* The game's Settings window, inside WinBolo only
+         * (lv_imgui_main_menu_has_settings). */
+        if (lv_imgui_main_menu_has_settings()) {
+            if (ImGui::Button(langGetText(STR_MENU_SETTINGS), btnSize)) {
+                lv_imgui_main_menu_request_settings();
+                ImGui::CloseCurrentPopup();
+                s_open = false;
+            }
+        }
         if (live) {
             /* Leave spectating, above, is the way out. */
         } else if (fromMainMenu) {

@@ -419,6 +419,10 @@ void frontEndDrawDownload(ClientSim *cs, bool justBlack) {
   (void)cs; (void)justBlack;
 }
 
+void frontEndDrawReturningToLobby(ClientSim *cs) {
+  (void)cs;
+}
+
 void frontEndAudioReturningToLobby(bool active) {
   (void)active;
 }
@@ -616,8 +620,23 @@ void winboloNetGetServerKey(char *keyBuff) {
     SDL_strlcpy(keyBuff, wbnStubServerKey, WINBOLONET_KEY_LEN);
   }
 }
+/* winboloNetClientLeaveGame spy: the web reauth cases watch these to prove a
+ * leave is posted for a slot that holds a key, and under which key. The real
+ * one posts client/leave only when the slot has a key, and reads it when it
+ * is called, so wbnStubLeaveCalls counts keyed leaves only and
+ * wbnStubLastLeaveKey is the key at that moment. */
+int  wbnStubLeaveCalls = 0;
+char wbnStubLastLeaveKey[WINBOLONET_KEY_LEN] = "";
+
 void winboloNetClientLeaveGame(BYTE playerNum, BYTE numPlayers, BYTE freeBases, BYTE freePills) {
-  (void)playerNum; (void)numPlayers; (void)freeBases; (void)freePills;
+  (void)numPlayers; (void)freeBases; (void)freePills;
+  if (playerNum < MAX_TANKS && wbnStubPlayerKey[playerNum][0] != '\0') {
+    wbnStubLeaveCalls++;
+    SDL_strlcpy(wbnStubLastLeaveKey, wbnStubPlayerKey[playerNum],
+                WINBOLONET_KEY_LEN);
+    /* The real one empties the slot's key once the leave is queued. */
+    wbnStubPlayerKey[playerNum][0] = '\0';
+  }
 }
 void winboloNetSendLock(bool isLocked) {
   wbnStubSendLockCalls++;
@@ -626,6 +645,41 @@ void winboloNetSendLock(bool isLocked) {
 bool winboloNetIsPlayerParticipant(BYTE playerNum) {
   if (playerNum >= MAX_TANKS) return FALSE;
   return wbnStubPlayerKey[playerNum][0] != '\0' ? TRUE : FALSE;
+}
+/* The real one answers "" with WinBolo.net off; here the keys are whatever a
+ * test put in wbnStubPlayerKey, so a case can give a seat a key without
+ * settling a verify. */
+void winboloNetGetPlayerKey(BYTE playerNum, char *keyBuff) {
+  if (keyBuff == NULL) return;
+  keyBuff[0] = '\0';
+  if (playerNum >= MAX_TANKS) return;
+  SDL_strlcpy(keyBuff, wbnStubPlayerKey[playerNum], WINBOLONET_KEY_LEN);
+}
+
+/* winbolonetServerSetGameOver spy: the round-result cases read the last
+ * result the sim handed over and count the calls. The real one holds the
+ * result until the session's quit and each quit posts it first; here
+ * wbnStubGameOverHeld is that held state, and the two quits below record a
+ * "game_over" job ahead of their "quit" when it is set, so a lifecycle case
+ * reads the order the real module sends in. */
+int           wbnStubGameOverCalls = 0;
+bool          wbnStubGameOverHeld = FALSE;
+WbnGameResult wbnStubLastGameOver;
+
+static uint32_t wbnStubRecordJob(const char *what);
+
+void winbolonetServerSetGameOver(const WbnGameResult *result) {
+  if (wbnStubRunning != TRUE || result == NULL) return;
+  wbnStubGameOverCalls++;
+  wbnStubGameOverHeld = TRUE;
+  wbnStubLastGameOver = *result;
+}
+
+static void wbnStubSendHeldGameOver(void) {
+  if (wbnStubGameOverHeld == TRUE) {
+    wbnStubGameOverHeld = FALSE;
+    wbnStubRecordJob("game_over");
+  }
 }
 bool winboloNetVerifyClientKey(const char *playerKey, const char *playerName,
                                BYTE playerNum, char *errorMsg,
@@ -637,8 +691,10 @@ bool winboloNetVerifyClientKey(const char *playerKey, const char *playerName,
 }
 bool winboloNetVerifyJoinCode(const char *joinCode, char *playerNameOut,
                               bool *isLoggedInOut, char *countryOut,
-                              int *userIdOut, char *errorMsg) {
+                              int *userIdOut, char *playerKeyOut,
+                              char *errorMsg) {
   (void)joinCode;
+  if (playerKeyOut)  playerKeyOut[0]  = '\0';
   if (playerNameOut) playerNameOut[0] = '\0';
   if (isLoggedInOut) *isLoggedInOut   = FALSE;
   if (countryOut)    countryOut[0]    = '\0';
@@ -748,6 +804,7 @@ bool wbnStubWorkerRefuses = FALSE;
 void winbolonetEndSession(uint32_t drainMaxMs) {
   (void)drainMaxMs;
   wbnStubEndSessionCalls++;
+  wbnStubSendHeldGameOver();
   wbnStubRecordJob("quit");
 }
 
@@ -757,6 +814,7 @@ bool winbolonetQueueEndSession(void) {
      * caller sends the rotation itself. */
     return FALSE;
   }
+  wbnStubSendHeldGameOver();
   wbnStubRecordJob("quit");
   return TRUE;
 }
@@ -872,7 +930,8 @@ uint32_t winbolonetThreadAddUpload(const char *fileName, const char *key) {
  * result-ready flag, so the drain below delivers either kind.
  *
  * wbnStubJoinCodeOk defaults FALSE, which is what winboloNetVerifyJoinCode
- * has always answered here. */
+ * has always answered here. wbnStubJoinCodePlayerKey is the player_key the
+ * reply carries, empty for a reply without one. */
 int      wbnStubJoinCodeQueueCalls = 0;
 char     wbnStubJoinCodeLast[128] = "";
 int      wbnStubApplyJoinCodeCalls = 0;
@@ -880,6 +939,7 @@ bool     wbnStubJoinCodeOk = FALSE;
 bool     wbnStubJoinCodeLoggedIn = FALSE;
 char     wbnStubJoinCodeName[PACKET_MAX_PLAYER_NAME] = "";
 char     wbnStubJoinCodeCountry[3] = "";
+char     wbnStubJoinCodePlayerKey[WINBOLONET_KEY_LEN] = "";
 
 uint32_t winbolonetQueueVerifyJoinCode(const char *joinCode) {
   wbnStubJoinCodeQueueCalls++;
@@ -893,9 +953,11 @@ bool winbolonetApplyVerifyJoinCodeResult(int status, const char *response,
                                          char *playerNameOut,
                                          bool *isLoggedInOut,
                                          char *countryOut, int *userIdOut,
+                                         char *playerKeyOut,
                                          char *errorMsg) {
   (void)status; (void)response;
   wbnStubApplyJoinCodeCalls++;
+  if (playerKeyOut)  playerKeyOut[0]  = '\0';
   if (playerNameOut) playerNameOut[0] = '\0';
   if (isLoggedInOut) *isLoggedInOut   = FALSE;
   if (countryOut)    countryOut[0]    = '\0';
@@ -911,6 +973,9 @@ bool winbolonetApplyVerifyJoinCodeResult(int status, const char *response,
   if (isLoggedInOut) *isLoggedInOut = wbnStubJoinCodeLoggedIn;
   if (countryOut)    SDL_strlcpy(countryOut, wbnStubJoinCodeCountry, 3);
   if (userIdOut)    *userIdOut = 4242;
+  if (playerKeyOut) {
+    SDL_strlcpy(playerKeyOut, wbnStubJoinCodePlayerKey, WINBOLONET_KEY_LEN);
+  }
   return TRUE;
 }
 

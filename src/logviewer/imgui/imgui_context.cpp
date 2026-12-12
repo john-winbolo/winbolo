@@ -11,6 +11,7 @@
 #include "imgui_context.h"
 #include "spectator_drain.h"   /* SPEC_PHASE_* discriminants for the badge */
 #include "imgui.h"
+#include "imgui_internal.h"    /* BringWindowToDisplayFront, OpenPopupStack — the pause note */
 #include "../../gui/imgui_theme.h"
 #include "../../gui/imgui_fonts.h"
 #include "../../gui/ui_mode.h"
@@ -109,6 +110,38 @@ void lv_imgui_context_shutdown(void) {
     }
     g_window = nullptr;
     g_renderer = nullptr;
+}
+
+/* The viewer's font, loaded again for the language as it is now. Between
+ * frames, with the viewer's context current. */
+static void lvRebuildFont(void) {
+    ImGui::GetIO().Fonts->Clear();
+    imguiLoadBoloFont(18.0f);
+}
+
+void lv_imgui_context_run_outside(void (*fn)(void)) {
+    ImGui::SetCurrentContext(nullptr);
+    fn();
+    if (!g_context) return;
+    ImGui::SetCurrentContext(g_context);
+
+    /* As the map editor does (mapEditorImguiRunOutside): the keys and
+     * buttons held when the window opened were let go inside it. */
+    ImGuiIO &io = ImGui::GetIO();
+    io.ClearInputKeys();
+    io.ClearInputMouse();
+    lvRebuildFont();
+}
+
+void lv_imgui_context_run_inside(void (*fn)(void)) {
+    ImGuiContext *outer = ImGui::GetCurrentContext();
+    if (!g_context) return;
+    ImGui::SetCurrentContext(g_context);
+    /* The language may have been changed in the window since the viewer's
+     * font was built, and a language with its own script needs its glyphs. */
+    lvRebuildFont();
+    fn();
+    ImGui::SetCurrentContext(outer);
 }
 
 void lv_imgui_context_newframe(void) {
@@ -257,6 +290,36 @@ void lv_imgui_center_message_at(const char* text, float x, float y, float w, flo
                  ImGuiWindowFlags_NoFocusOnAppearing);
     ImGui::TextUnformatted(text);
     ImGui::End();
+}
+
+void lv_imgui_server_pause_note_at(const char* line1, const char* line2,
+                                   float centreX, float top) {
+    if (!g_context || line1 == nullptr) return;
+    ImGui::SetCurrentContext(g_context);
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + centreX, vp->Pos.y + top + 8.0f),
+                            ImGuiCond_Always, ImVec2(0.5f, 0.0f));
+    ImGui::SetNextWindowBgAlpha(0.75f);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.0f, 0.0f, 0.0f, 1.0f));
+    if (ImGui::Begin("##server_pause_note", nullptr,
+                     ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs |
+                     ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
+                     ImGuiWindowFlags_AlwaysAutoResize |
+                     ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav |
+                     ImGuiWindowFlags_NoDocking)) {
+        /* In front of the panels, but not of an open popup, which has to stay
+         * in front of it (as the game client's note does). */
+        if (ImGui::GetCurrentContext()->OpenPopupStack.Size == 0) {
+            ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
+        }
+        const ImVec4 noteColour(1.0f, 0.9f, 0.47f, 1.0f);
+        ImGui::TextColored(noteColour, "%s", line1);
+        if (line2 != nullptr) {
+            ImGui::TextColored(noteColour, "%s", line2);
+        }
+    }
+    ImGui::End();
+    ImGui::PopStyleColor();
 }
 
 void lv_imgui_load_progress(const char* stageText, int step, int steps, float fraction) {

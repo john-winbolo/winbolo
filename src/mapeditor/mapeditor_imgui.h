@@ -49,6 +49,11 @@ bool mapEditorImguiProcessEvent(const SDL_Event *event);
 /* Returns true if ImGui wants to capture keyboard input this frame. */
 bool mapEditorImguiWantKeyboard(void);
 
+/* True while a text box has the caret or a popup (a modal, a menu) is open:
+ * the times the Settings key does nothing. Unlike WantKeyboard it is not
+ * left on by a panel that keyboard navigation has focused. */
+bool mapEditorImguiTypingOrPopup(void);
+
 /* Returns true if ImGui wants to capture mouse input this frame. */
 bool mapEditorImguiWantMouse(void);
 
@@ -129,11 +134,13 @@ void mapEditorImguiMenuBar(MapEditorMenuAction *action,
 
 /* Render the unsaved changes modal dialog.
  * Must be called every frame after OpenPopup("Unsaved Changes").
- * Returns: 0 = still open, 1 = Yes (save), 2 = No (discard), 3 = Cancel */
+ * Returns: 0 = still open, 1 = Yes (save), 2 = No (discard), 3 = Cancel.
+ * The title-bar X, and the error box opening over this one, return 3. */
 int mapEditorImguiUnsavedModal(void);
 
 /* Render an error modal dialog (e.g. validation errors).
- * Returns true when the user dismisses it. */
+ * Returns true when the user dismisses it with OK or the title-bar X, or
+ * when the unsaved-changes box opens over it. */
 bool mapEditorImguiErrorModal(const char *message);
 
 /* Render the status bar at the bottom of the window.

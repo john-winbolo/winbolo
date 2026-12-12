@@ -116,9 +116,16 @@ static bool reelTarget(void *user, SDL_Renderer **renderer,
     return true;
 }
 
+/* The reel's texture holds the map at more than one pixel an art pixel when
+ * the reel is zoomed in; the crop is in pixels of the map at 1x. */
+static int reelTexelScale(void *user) {
+    (void)user;
+    return lvEmbedTexelScale();
+}
+
 static const ClipGifReplay s_reelReplay = {
     NULL, reelProgress, reelIsPlaying, reelPlay, reelPause, reelSeek,
-    NULL, reelAdvance, reelTarget, reelScale, reelDrawNames
+    NULL, reelAdvance, reelTarget, reelScale, reelDrawNames, reelTexelScale
 };
 
 static ClipGifSession s_session = {};

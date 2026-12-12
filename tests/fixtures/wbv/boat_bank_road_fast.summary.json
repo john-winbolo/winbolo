@@ -1,0 +1,139 @@
+{
+  "format": 1,
+  "tool": {
+    "name": "wbvsummary",
+    "version": "1.0.0",
+    "git": "test"
+  },
+  "source": {
+    "log_version": 2,
+    "game_version": "2.0.3",
+    "wbn_key": "",
+    "created_unix": 1789090025,
+    "inflated_bytes": 2455,
+    "attribution": {"version": 2, "truncated": false},
+    "scripts": false
+  },
+  "decode": {
+    "status": "ok",
+    "stopped_ms": null,
+    "warnings": ["attribution_empty"]
+  },
+  "settings": {
+    "game_type": "open",
+    "hidden_mines": false,
+    "ai": "none",
+    "password": false,
+    "max_players": 16,
+    "time_limit_min": null,
+    "ranked": null,
+    "scenario": null
+  },
+  "log": {
+    "total_ms": 6000,
+    "main_round": 0
+  },
+  "rounds": [
+    {
+      "n": 1,
+      "map": {
+        "name": "Boat Bank",
+        "pills": 0,
+        "bases": 0,
+        "starts": 1,
+        "bounds": [119, 122, 133, 130],
+        "canon_hash": "3881eed006c5c7eca142f9f9729811120c0deb863ffd13ce23595b64067716f1"
+      },
+      "time": {
+        "start_ms": 20,
+        "end_ms": 6000,
+        "first_join_ms": 20,
+        "last_leave_ms": 6000,
+        "play_ms": 5980,
+        "empty_ms": 0,
+        "paused_ms": 0,
+        "clock": "approx"
+      },
+      "result": {
+        "reason": "none",
+        "winner_team": null,
+        "decided_ms": null
+      },
+      "teams": [
+        {"team": 1, "players": [0], "result": null, "pills_end": 0, "bases_end": 0}
+      ],
+      "players": [
+        {
+          "pid": 0,
+          "slot": 0,
+          "name": "HeadlessBot",
+          "bot": false,
+          "account": null,
+          "joined_ms": 20,
+          "left_ms": null,
+          "present_ms": 5980,
+          "team": 1,
+          "stats": {
+            "kills": 0,
+            "deaths": 0,
+            "deaths_tank": null,
+            "deaths_pillbox": null,
+            "deaths_mine": null,
+            "deaths_drown": null,
+            "deaths_other": null,
+            "suicides": null,
+            "builders_lost": 0,
+            "builder_kills": null,
+            "pill_captures": 0,
+            "pill_steals": 0,
+            "base_captures": 0,
+            "base_steals": 0,
+            "ally_captures": null,
+            "pills_placed": 0,
+            "pills_destroyed": null,
+            "pill_pickups": 0,
+            "trees_farmed": null,
+            "trees_wasted": null,
+            "mines_laid": null,
+            "shells_fired": null,
+            "shell_hits": null,
+            "damage_tanks": null,
+            "damage_pills": null,
+            "damage_bases": null,
+            "damage_taken": null,
+            "most_pills_dropped": null,
+            "distance": 10,
+            "alive_ms": 5980,
+            "idle_ms": 0,
+            "pills_end": 0,
+            "bases_end": 0,
+            "kills_of": null
+          }
+        }
+      ],
+      "ownership": {
+        "pills": [],
+        "bases": []
+      },
+      "held": {
+        "teams": [1],
+        "pills": [
+          [20, 0, 0],
+          [6000, 0, 0]
+        ],
+        "bases": [
+          [20, 0, 0],
+          [6000, 0, 0]
+        ]
+      },
+      "events": [
+        {"ms": 20, "type": "round_start"},
+        {"ms": 20, "type": "join", "a": 0},
+        {"ms": 6000, "type": "round_end"}
+      ],
+      "events_truncated": false,
+      "awards": [],
+      "highlights": []
+    }
+  ]
+}

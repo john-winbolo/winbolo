@@ -738,6 +738,26 @@ bool lv_mapWriteRuns(FILE *fp, map *value) {
 
 #define put_nibble(X) (!nibble_flag ? (nibble_flag = TRUE,  *nibble_data = (X)<<4) : (nibble_flag = FALSE, *nibble_data++ |= (X) & 0xF))
 
+/* A square as lv_mapPrepareRun reads it. A run ends at the first deep sea
+   square after it and each square is written as four bits, which every map
+   the game loaded allows: its last column is deep sea and every square is a
+   terrain kind. The map of a damaged recording need not be either. Without
+   this a row with no deep sea ran the column past 255 and back to 0, and the
+   run was written past the end of run->data. So the last column reads as
+   deep sea, and so does a square that is not a terrain kind. The last row,
+   which is never written, reads as deep sea too: the search for the next
+   run then stops at column 255 of it and the last run is the 4/255/255/255
+   that ends a map file, where land in that row left a run the game's reader
+   refuses. */
+static BYTE lv_mapRunPos(map *value, BYTE xValue, BYTE yValue) {
+  BYTE terrain;
+  if (xValue == 0xFF || yValue == MAP_ARRAY_LAST) {
+    return DEEP_SEA;
+  }
+  terrain = lv_mapGetPos(value, xValue, yValue);
+  return terrain > 0x0F ? DEEP_SEA : terrain;
+}
+
 /*********************************************************
 *NAME:          lv_mapPrepareRun
 *AUTHOR:        John Morrison
@@ -767,7 +787,7 @@ int32_t lv_mapPrepareRun(map *value, bmapRun *run, BYTE *xPos, BYTE *yPos) {
   nibble_data = run->data;
 	
 	/* Search for non-DEEPSEA terrain */
-  while (lv_mapGetPos(value, x, y) == DEEP_SEA) {
+  while (lv_mapRunPos(value, x, y) == DEEP_SEA) {
     if (x < 0xFF) {
       x++; 
     } else if (y < MAP_ARRAY_LAST) { 
@@ -779,13 +799,13 @@ int32_t lv_mapPrepareRun(map *value, bmapRun *run, BYTE *xPos, BYTE *yPos) {
   }
   run->startx = x;
 	if (y < MAP_ARRAY_LAST) {
-    terrain = lv_mapGetPos(value, x, y);
+    terrain = lv_mapRunPos(value, x, y);
 		while(terrain != DEEP_SEA) {
-			if (terrain == lv_mapGetPos(value, (BYTE) (x+1), y)){
+			if (terrain == lv_mapRunPos(value, (BYTE) (x+1), y)){
         /* Two squares are the same */
 				code = MAP_CODE_IDENTICAL_START;
 				x += MAP_CODE_IDENTICAL_SKIP;			/* skip over the two squares we have found */
-				while (code < MAP_CODE_IDENTICAL_END && lv_mapGetPos(value, x, y) == terrain) {
+				while (code < MAP_CODE_IDENTICAL_END && lv_mapRunPos(value, x, y) == terrain) {
           code++;
           x++;
         }
@@ -794,16 +814,16 @@ int32_t lv_mapPrepareRun(map *value, bmapRun *run, BYTE *xPos, BYTE *yPos) {
 			}	else {
 				BYTE code = 0;	/* code 0 means 1 individual square */
 				MAP_X ds = x++;	/* record where the difference run starts */
-				while (code < MAP_CODE_DIFFERENT_END  && lv_mapGetPos(value, x, y) != DEEP_SEA && lv_mapGetPos(value, x, y) != lv_mapGetPos(value, (BYTE) (x+1), y)) { 
+				while (code < MAP_CODE_DIFFERENT_END  && lv_mapRunPos(value, x, y) != DEEP_SEA && lv_mapRunPos(value, x, y) != lv_mapRunPos(value, (BYTE) (x+1), y)) { 
           code++; 
           x++;
         }
 				put_nibble(code);
         while (ds<x) {
-          put_nibble(lv_mapGetPos(value, ds++, y)); 
+          put_nibble(lv_mapRunPos(value, ds++, y)); 
         }
       }
-      terrain = lv_mapGetPos(value, x, y);
+      terrain = lv_mapRunPos(value, x, y);
 		}
     if (nibble_flag == TRUE) {
       put_nibble(0);	/* round it up to whole number of bytes */

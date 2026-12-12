@@ -32,13 +32,27 @@ extern "C" {
 /* Show the pre-game settings dialog as a blocking modal loop. */
 void imguiSettingsShow(void);
 
-/* The same dialog opened from the map editor inside WinBolo.  The editor's
- * window keeps its size and title, no background game is drawn, and the
- * tutorial button and the Controls tab (key setup) are left out.  The caller
- * owns the ImGui context it returns to: this makes and destroys its own.  A
- * quit taken while it is up is not acted on here; it is pushed back as
- * SDL_EVENT_QUIT for the editor to handle. */
-void imguiSettingsShowInEditor(void);
+/* The same dialog opened from a tool run inside WinBolo's window: the map
+ * editor or the Log Viewer (Watch a Log).  The window keeps its size and
+ * title, and the tutorial button and the Controls tab (key setup) are left
+ * out.  In place of the background game it draws backdrop, the tool's last
+ * frame, dimmed as the game is; with a NULL backdrop the background is plain.
+ * The caller owns the backdrop and the ImGui context it returns to: this
+ * makes and destroys its own context.  A quit taken while it is up is not
+ * acted on here; it is pushed back as SDL_EVENT_QUIT for the tool to
+ * handle.
+ *
+ * redraw, when not NULL, is called after a change of skin or Tile Detail,
+ * between this window's frames: the tool draws its frame again in the new
+ * look and returns it, to be drawn behind the window from then on, as the
+ * background game is redrawn behind the pre-game window.  It returns NULL to
+ * keep the backdrop it had.  The tool owns what it returns, and frees the
+ * backdrop it replaces.  It is called with this window's ImGui context
+ * current and must leave it current. */
+struct SDL_Texture;
+typedef struct SDL_Texture *(*SettingsBackdropRedrawFn)(void);
+void imguiSettingsShowInTool(struct SDL_Texture *backdrop,
+                             SettingsBackdropRedrawFn redraw);
 
 typedef struct SettingsRenderCtx {
     struct ClientSim *cs;       /* NULL pre-game; live sim in-game */
@@ -96,6 +110,12 @@ void imguiSettingsRenderLanguagePicker(LangFileEntry *entries, int count,
  * ctx->wantKeySetup when pressed; each shell launches key setup after the
  * frame in its own way.  In-game-only controls stay inline in that shell. */
 void imguiSettingsRenderControlsTab(SettingsRenderCtx *ctx);
+
+/* Render the shared Blocked players tab: the saved mute list with a switch
+ * each for chat, voice and pings, Remove, an add-by-WinBolo.net-name field,
+ * and the players seen this session with a Block button each. Every change
+ * is saved and applied to a game in progress as it is made. */
+void imguiSettingsRenderBlockedTab(SettingsRenderCtx *ctx);
 
 #if defined(WINBOLO_VOICE)
 /* Render the shared voice mode combo (off, push to talk, open mic).  The pick

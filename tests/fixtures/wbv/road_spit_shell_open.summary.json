@@ -1,0 +1,185 @@
+{
+  "format": 1,
+  "tool": {
+    "name": "wbvsummary",
+    "version": "1.0.0",
+    "git": "test"
+  },
+  "source": {
+    "log_version": 2,
+    "game_version": "2.0.3",
+    "wbn_key": "",
+    "created_unix": 1789057143,
+    "inflated_bytes": 11745,
+    "attribution": {"version": 2, "truncated": false},
+    "scripts": false
+  },
+  "decode": {
+    "status": "ok",
+    "stopped_ms": null,
+    "warnings": ["clock_approx"]
+  },
+  "settings": {
+    "game_type": "open",
+    "hidden_mines": false,
+    "ai": "none",
+    "password": false,
+    "max_players": 16,
+    "time_limit_min": null,
+    "ranked": null,
+    "scenario": null
+  },
+  "log": {
+    "total_ms": 30100,
+    "main_round": 0
+  },
+  "rounds": [
+    {
+      "n": 1,
+      "map": {
+        "name": "Road Spit Minefield",
+        "pills": 1,
+        "bases": 4,
+        "starts": 1,
+        "bounds": [116, 121, 137, 131],
+        "canon_hash": "4d50d5037ea7795ab9f177dc59aa92bb4326bb82d50cdc660b7f75552924fc75"
+      },
+      "time": {
+        "start_ms": 20,
+        "end_ms": 30100,
+        "first_join_ms": 20,
+        "last_leave_ms": 30100,
+        "play_ms": 30080,
+        "empty_ms": 0,
+        "paused_ms": 0,
+        "clock": "approx"
+      },
+      "result": {
+        "reason": "none",
+        "winner_team": null,
+        "decided_ms": null
+      },
+      "teams": [
+        {"team": 1, "players": [0], "result": null, "pills_end": 0, "bases_end": 1}
+      ],
+      "players": [
+        {
+          "pid": 0,
+          "slot": 0,
+          "name": "HeadlessBot",
+          "bot": false,
+          "account": null,
+          "joined_ms": 20,
+          "left_ms": null,
+          "present_ms": 30080,
+          "team": 1,
+          "stats": {
+            "kills": 0,
+            "deaths": 1,
+            "deaths_tank": 0,
+            "deaths_pillbox": 1,
+            "deaths_mine": 0,
+            "deaths_drown": 0,
+            "deaths_other": 0,
+            "suicides": 0,
+            "builders_lost": 0,
+            "builder_kills": 0,
+            "pill_captures": 0,
+            "pill_steals": 0,
+            "base_captures": 0,
+            "base_steals": 0,
+            "ally_captures": 0,
+            "pills_placed": 0,
+            "pills_destroyed": 0,
+            "pill_pickups": 0,
+            "trees_farmed": 0,
+            "trees_wasted": 40,
+            "mines_laid": 0,
+            "shells_fired": 0,
+            "shell_hits": 0,
+            "damage_tanks": 0,
+            "damage_pills": 0,
+            "damage_bases": 0,
+            "damage_taken": 40,
+            "most_pills_dropped": 0,
+            "distance": 18,
+            "alive_ms": 24860,
+            "idle_ms": 0,
+            "pills_end": 0,
+            "bases_end": 1,
+            "kills_of": []
+          }
+        }
+      ],
+      "ownership": {
+        "pills": [
+          {
+            "i": 0,
+            "x": 131,
+            "y": 121,
+            "changes": [
+              [20, -1, 0, 131, 121]
+            ]
+          }
+        ],
+        "bases": [
+          {
+            "i": 0,
+            "x": 136,
+            "y": 129,
+            "changes": [
+              [20, 0]
+            ]
+          },
+          {
+            "i": 1,
+            "x": 137,
+            "y": 129,
+            "changes": [
+              [20, -1]
+            ]
+          },
+          {
+            "i": 2,
+            "x": 136,
+            "y": 131,
+            "changes": [
+              [20, -1]
+            ]
+          },
+          {
+            "i": 3,
+            "x": 137,
+            "y": 131,
+            "changes": [
+              [20, -1]
+            ]
+          }
+        ]
+      },
+      "held": {
+        "teams": [1],
+        "pills": [
+          [20, 0, 1],
+          [30100, 0, 1]
+        ],
+        "bases": [
+          [20, 1, 3],
+          [30100, 1, 3]
+        ]
+      },
+      "events": [
+        {"ms": 20, "type": "round_start"},
+        {"ms": 20, "type": "join", "a": 0},
+        {"ms": 23180, "type": "kill", "a": -1, "b": 0, "x": 129, "y": 128, "cause": "pillbox", "carried": 0},
+        {"ms": 30100, "type": "round_end"}
+      ],
+      "events_truncated": false,
+      "awards": [
+        {"id": "most_deaths", "pid": 0, "subject_pid": null, "value": 1, "ratio": false},
+        {"id": "wasteful", "pid": 0, "subject_pid": null, "value": 40, "ratio": false}
+      ],
+      "highlights": []
+    }
+  ]
+}

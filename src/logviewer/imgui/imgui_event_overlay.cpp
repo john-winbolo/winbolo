@@ -49,6 +49,7 @@ extern "C" {
     void lv_windowSeekToEvent(uint32_t ms, int hasCell, int mapX, int mapY, int team);
     void lv_windowCentreOnEvent(uint32_t ms, int hasCell, int mapX, int mapY, int team);
     SDL_Texture *lv_drawGetTilesTexture(void);
+    int lv_drawGetSheetScale(void);
     SDL_Renderer *lv_drawGetSDLRenderer(void);
 }
 
@@ -308,6 +309,10 @@ static bool overlay_dead_picture(ImDrawList *dl, ImVec2 p0, ImVec2 p1, float alp
     if (tex == nullptr || !SDL_GetTextureSize(tex, &tw, &th) || tw <= 0.0f || th <= 0.0f) {
         return false;
     }
+    /* The sheet's size in pixels of the classic 1x layout, which the cell
+       below is in: the sheet is that layout lv_drawGetSheetScale times. */
+    tw /= (float)lv_drawGetSheetScale();
+    th /= (float)lv_drawGetSheetScale();
     dl->AddImage((ImTextureID)(size_t)tex, p0, p1,
                  ImVec2((float)STATUS_ITEM_DEAD_X / tw, (float)STATUS_ITEM_DEAD_Y / th),
                  ImVec2((float)(STATUS_ITEM_DEAD_X + STATUS_ITEM_SIZE_X) / tw,
@@ -395,7 +400,7 @@ void lv_event_marker_draw(ImDrawList *dl, int eventKind, int eventTeam, int even
         const float r = lvMarkerNoSignRadius(side, lineW);
         const float d = r * 0.70710678f;
         dl->AddCircle(mid, r, yellow, 0, lineW);
-        dl->AddLine(ImVec2(mid.x - d, mid.y - d), ImVec2(mid.x + d, mid.y + d), yellow, lineW);
+        dl->AddLine(ImVec2(mid.x - d, mid.y - d), ImVec2(mid.x + d, mid.y + d), yellow, lineW, ImDrawFlags_StrokeLegacy);
         return;
     }
     /* A plain icon, with the colour of the team as a line round it. */

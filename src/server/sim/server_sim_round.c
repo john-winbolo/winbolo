@@ -154,6 +154,8 @@ void serverSimResetLobbyToDefaults(ServerSim *sim) {
         sim->lineOfSight         = sim->originalLobbySettings.lineOfSight;
         sim->smartPingsOff       = sim->originalLobbySettings.smartPingsOff;
         sim->modsOff             = sim->originalLobbySettings.modsOff;
+        sim->pillsStartHeated    = sim->originalLobbySettings.pillsStartHeated;
+        sim->pause.perPlayer     = sim->originalLobbySettings.pausesPerPlayer;
     }
 
     /* A fresh lobby always starts with slot 0 as host, regardless of who
@@ -651,12 +653,21 @@ bool serverSimCheckGameWin(ServerSim *sim, bool printWinners) {
 }
 
 bool serverSimCheckAutoClose(ServerSim *sim) {
+    /* Only human players count (serverSimGetNumHumans). A server bot (and a
+     * Bot Host seat, once the server has Bot Host connections) keeps the
+     * world busy, but it is server configuration, not someone playing, and
+     * a spectator holds no player seat at all. Counting every connected
+     * seat meant a server with bots never read as empty, so -autoclose never
+     * quit and -maprotate never rotated after the last human player left.
+     * The latch is set only while a human player is here, so a server that
+     * only ever had bots never closes or rotates for being empty. */
+    BYTE numHumans = serverSimGetNumHumans(sim);
     if (!sim->hadPlayersEver) {
-        if (serverSimGetNumPlayers(sim) > 0) {
+        if (numHumans > 0) {
             sim->hadPlayersEver = TRUE;
         }
     } else {
-        if (serverSimGetNumPlayers(sim) == 0) {
+        if (numHumans == 0) {
             return TRUE;
         }
     }
@@ -814,6 +825,7 @@ void serverSimRefreshWbnLobbyInfo(ServerSim *sim) {
     info.allowNewPlayers = sim->allowNewPlayers ? true : false;
     info.allowSpectators = serverSimGetMaxSpectators(sim) > 0 ? true : false;
     info.autoLock        = sim->autoLockOnGameStart ? true : false;
+    info.allowGuests     = sim->allowGuests ? true : false;
     info.hasLobby        = serverSimIsLobbyEnabled(sim);
     info.timeLimit       = serverSimGetTimeLimit(sim) ? true : false;
     info.timeMinutes     = serverSimGetTimeMinutes(sim);
@@ -965,6 +977,7 @@ void serverSimReturnToLobby(ServerSim *sim) {
     BYTE i;
     bool savedConnected[MAX_TANKS];
     LobbyPlayer savedLobby[MAX_TANKS];
+    bool savedHadPlayersEver;
 
     if (!sim->lobbyEnabled) {
         return;
@@ -1018,6 +1031,8 @@ void serverSimReturnToLobby(ServerSim *sim) {
         savedConnected[i] = sim->playerConnected[i];
         savedLobby[i] = sim->lobbyPlayers[i];
     }
+    /* The reset clears the empty-server latch too; it is set again below. */
+    savedHadPlayersEver = sim->hadPlayersEver;
 
     /* Full world reset — reloads map from cached data */
     serverSimResetGameWorld(sim);
@@ -1063,7 +1078,20 @@ void serverSimReturnToLobby(ServerSim *sim) {
             playersClearSlot(&sim->sim.plyrs, i);
         }
     }
-    sim->hadPlayersEver = TRUE;
+    /* The empty-server latch counts human players only
+     * (serverSimCheckAutoClose). serverSimResetGameWorld above cleared it, so
+     * it is set again here when it was set before the reset, when the round
+     * that just ended had a human player in it, or when a human player is in
+     * the lobby now. Without the first two, -autoclose on a lobby server
+     * would not quit after the last human player left the round (the round
+     * ends, the game-over hold runs, and nobody is here to set it again), nor
+     * after every human player quit during the game-over hold. A round and a
+     * lobby of bots alone have had nobody to leave them, so they do not set
+     * it. */
+    if (savedHadPlayersEver || sim->roundHadHuman ||
+        serverSimGetNumHumans(sim) > 0) {
+        sim->hadPlayersEver = TRUE;
+    }
     sim->gameLength = sim->originalGameLength;
     /* A time limit the scenario's lobby block fixes holds over the reset. */
     serverSimScenarioApplyLobbyFixes(sim, false);
@@ -1436,6 +1464,10 @@ void serverSimResetGameWorld(ServerSim *sim) {
     memset(sim->rejoinTeam, 0, sizeof(sim->rejoinTeam));
     memset(sim->rejoinAwaitSignIn, 0, sizeof(sim->rejoinAwaitSignIn));
     memset(sim->rejoinJoinTeam, 0, sizeof(sim->rejoinJoinTeam));
+    /* And each player's count of pauses, the cooldown and a player's pause
+     * still on: every start of a game and the return to the lobby come
+     * through here. */
+    serverSimPauseResetGame(sim);
 
     /* 11. Reset player connection state and per-slot round/world state.
      * Connection identity (name, country, clientType, clientFlags, bot/WBN
@@ -1678,6 +1710,25 @@ static void serverSimResetScenarioSeats(ServerSim *sim) {
     }
 }
 
+/* Every pillbox the map starts faster than the normal interval, back at it,
+ * unless this game keeps the map's speeds: the rule pill_start_from_map, set
+ * by a script the map or the host brought, or the lobby's Pillboxes start
+ * heated option.
+ *
+ * Many maps hold a faster speed that nobody chose, and a game on one opened
+ * with pillboxes firing at about twice the normal rate for the first half
+ * minute. Both starts call this after the boot has written the game's rules,
+ * so the normal interval is that game's own, and before on_setup, so a
+ * script that writes a speed there still has the last word. It runs before
+ * the first tick and before the opening snapshot, which is what carries the
+ * speeds to every client. */
+static void serverSimCalmStartingPills(ServerSim *sim) {
+    if (sim->pillsStartHeated || sim->sim.rules.pill_start_from_map != 0) {
+        return;
+    }
+    pillsCalmAll(&sim->sim, &sim->sim.pb);
+}
+
 void serverSimStartGameInPlace(ServerSim *sim) {
     BYTE i;
 
@@ -1789,6 +1840,7 @@ void serverSimStartGameInPlace(ServerSim *sim) {
 
     sim->state = serverStateRunning;
     serverSimTrackStartTeams(sim);
+    serverSimRoundStaysBegin(sim);
 
     serverSimApplyAutoLockOnGameStart(sim);
 
@@ -1818,6 +1870,7 @@ void serverSimStartGameInPlace(ServerSim *sim) {
      * setup window is open across it, so the funnel takes the ops it
      * issues although the start has not finished; the publish below then
      * carries whatever rules those ops set. */
+    serverSimCalmStartingPills(sim);
     serverSimScenarioStartCall(sim, sim->scenarioRoundStart,
                                sim->scenarioRoundStartCtx);
 
@@ -1898,7 +1951,12 @@ void serverSimStartGame(ServerSim *sim) {
     for (i = 0; i < MAX_TANKS; i++) {
         sim->playerConnected[i] = savedConnected[i];
     }
-    sim->hadPlayersEver = TRUE;
+    /* Set only when a human player is in the round: a round of bots alone
+     * has had nobody to leave it (serverSimCheckAutoClose counts human
+     * players only). */
+    if (serverSimGetNumHumans(sim) > 0) {
+        sim->hadPlayersEver = TRUE;
+    }
 
     /* Seed jitter target from lobby ping — localhost players start at minimum
      * buffer depth instead of waiting for the adaptive algorithm to shrink.
@@ -1967,6 +2025,7 @@ void serverSimStartGame(ServerSim *sim) {
 
     sim->state = serverStateRunning;
     serverSimTrackStartTeams(sim);
+    serverSimRoundStaysBegin(sim);
     serverSimApplyAutoLockOnGameStart(sim);
     serverSimConsoleMessage("Game started!");
 
@@ -1975,6 +2034,7 @@ void serverSimStartGame(ServerSim *sim) {
      * running, and the setup window is open across the call so the funnel
      * takes the ops it issues. The publish below carries whatever rules
      * those ops set. */
+    serverSimCalmStartingPills(sim);
     serverSimScenarioStartCall(sim, sim->scenarioRoundStart,
                                sim->scenarioRoundStartCtx);
 
@@ -2059,10 +2119,12 @@ void serverSimMapRotateRound(ServerSim *sim) {
     serverSimScenarioApplyLobbyFixes(sim, false);
     sim->emptyResetTicks = -1;
 
-    /* serverSimStartGame latches hadPlayersEver = TRUE, which would make the
-     * lifecycle's empty-server check fire on the very next tick (the round
-     * starts with zero players) and rotate again immediately. Re-arm it so
-     * the empty trigger can only fire once someone joins and then leaves. */
+    /* serverSimStartGame sets hadPlayersEver when a human player is in the
+     * round. The lifecycle booted every human player first, so it should not
+     * be set here, but if it were, the lifecycle's empty-server check would
+     * fire on the very next tick and rotate again at once. Clear it so the
+     * empty trigger can only fire once a human player joins and then
+     * leaves. */
     sim->hadPlayersEver = FALSE;
 
     serverSimConsoleMessage("Map rotation: started new round.");
@@ -2273,6 +2335,13 @@ void serverSimResolveGameOver(ServerSim *sim) {
      * game over — dedicated server and in-process SP/host alike — runs the
      * identical branch. Lobby-less sims (e.g. background game) have no lobby
      * to return a message to. */
+
+    /* The round's result for WinBolo.net, first: a server with no lobby has
+     * one to report as well, and everything it reads (alliances, teams, who
+     * owns what, a scenario's line) is as the round left it here and reset
+     * by the return to the lobby. */
+    serverSimReportGameOver(sim, sim->returnToLobbyReason);
+
     if (!sim->lobbyEnabled) return;
 
     switch (sim->returnToLobbyReason) {
@@ -2309,6 +2378,10 @@ void serverSimResolveGameOver(ServerSim *sim) {
         break;
 
     case RETURN_REASON_BASE_WIN:
+    case RETURN_REASON_TIME_LIMIT:
+    case RETURN_REASON_TICK_LIMIT:
+    case RETURN_REASON_SERVER_EMPTY:
+    case RETURN_REASON_SHUTDOWN:
     case RETURN_REASON_NONE:
     default:
         /* An all-bases sweep, or a game-over with no countdown behind it

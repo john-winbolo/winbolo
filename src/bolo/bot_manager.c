@@ -2144,10 +2144,6 @@ bool botManagerAddBot(ServerSim *sim, BYTE playerNum,
 
     botResetContextForBuild(sim, bot, playerNum, brainPath, ai, init);
 
-    /* Read before the seat is taken, to be put back if the build below fails
-       — see the restore there. */
-    bool hadPlayersBefore = sim->hadPlayersEver;
-
     {
         /* The team goes in with the rest of the config rather than being
          * written onto the slot afterwards: serverSimAddBot writes it and
@@ -2172,13 +2168,12 @@ bool botManagerAddBot(ServerSim *sim, BYTE playerNum,
        The build takes back its own allocations; the roster is this call's. */
     if (!botBuildRunner(sim, bot, brainPath, brainName, ai)) {
         serverSimRemovePlayer(sim, playerNum);
-        /* Taking the seat latched hadPlayersEver, and giving it back does not
-           clear it — the empty-server checks would then read a bot that never
-           reached the field as a player who joined and left. A server whose
-           bots all fail to build (an unreadable brain) would close under
-           -autoclose, or rotate under -maprotate, on its first tick with
-           nobody having connected. */
-        sim->hadPlayersEver = hadPlayersBefore;
+        /* Taking a seat does not set hadPlayersEver (only a human player
+           seen by serverSimCheckAutoClose does), so there is nothing to put
+           back here: a server whose bots all fail to build (an unreadable
+           brain) does not close under -autoclose, or rotate under
+           -maprotate, with nobody having connected. The unit test
+           autoclose_failed_bot_add_leaves_check_armed checks this. */
         return false;
     }
 
@@ -2471,6 +2466,41 @@ static void runBotThinkJobImpl(BotJobCtx *j, BotContext *bot, Uint64 t0) {
     j->hasInput = true;
 }
 
+/* A bot's frame while the bots are paused (botMgr.paused). The sync before
+ * this has already cleared the brain keys and the build order, so nothing
+ * the brain asked for last frame carries over. The brain is not run, and no
+ * budget hook is armed, so the bot cannot be budget-killed; lastThinkMs and
+ * the think count stay as they were, so the resume starts from the last
+ * real think and has no backlog of time to make up. The tank is sent a
+ * brake-only input: an empty frame would make the server repeat the last
+ * held buttons and keep the tank driving and turning. A brake never fires,
+ * lays a mine or builds, and the builder does what the engine does with no
+ * orders. */
+static void runBotPausedJob(BotJobCtx *j, BotContext *bot) {
+    ServerSim *sim = j->sim;
+    /* A dead tank gets no input, as in the normal job: it cannot act. The
+     * normal job clears newTank after a think, so the brain sees a respawn
+     * once. No think runs here, so newTank is left for the first think
+     * after the resume to see. */
+    if (MY_TANK(bot->cs) == NULL ||
+        tankGetDeathWait(&MY_TANK(bot->cs)) > 0) {
+        return;
+    }
+    unsigned long hold = 0;
+    setkey(hold, KEY_slower);
+    *clientSimGetBrainHoldKeys(bot->cs) = (uint32_t)hold;
+    *clientSimGetBrainTapKeys(bot->cs) = 0;
+    bool firstIsGame = (serverSimGetTick(sim) % 2) == 0;
+    clientBuildInputPacket(bot->cs, &j->pkt1, 0, FALSE, FALSE,
+                             TRUE, firstIsGame, bot->playerNum,
+                             serverSimGetTick(sim));
+    clientBuildInputPacket(bot->cs, &j->pkt2, 0, FALSE, FALSE,
+                             TRUE, !firstIsGame, bot->playerNum,
+                             serverSimGetTick(sim) + 1);
+    *clientSimGetBrainHoldKeys(bot->cs) = 0;
+    j->hasInput = true;
+}
+
 static void runBotThinkJob(int botIndex, void *userData) {
     ServerSim *sim = (ServerSim *)userData;
     BotJobCtx *j = &sim->botMgr.jobs[botIndex];
@@ -2482,6 +2512,14 @@ static void runBotThinkJob(int botIndex, void *userData) {
      * before t0/hook so its cost lands in the brain-phase wall-clock,
      * not the per-bot think deadline (lastThinkMs stays brain-only). */
     if (!botSyncSnapshotForJob(j)) {
+        return;
+    }
+
+    /* Read once: the flag only changes on the producer thread between
+     * ticks, under the server mutex. */
+    if (sim->botMgr.paused) {
+        if (j->poolJson) { free(j->poolJson); j->poolJson = NULL; }
+        runBotPausedJob(j, bot);
         return;
     }
 
@@ -3011,7 +3049,7 @@ void botManagerTick(ServerSim *sim, aiType ai) {
          * bot->lastThinkMs which the worker wrote — visible here via
          * the pool's release/acquire on the done semaphore. */
         double ms = sim->botMgr.bots[i].lastThinkMs;
-        if (ms > sim->botMgr.lastTargetMs * 1.5) {
+        if (!sim->botMgr.paused && ms > sim->botMgr.lastTargetMs * 1.5) {
             sim->botMgr.bots[i].overrunCount++;
             if ((serverSimGetTick(sim) - sim->botMgr.bots[i].lastOverrunWarnTick) > 50) {
                 WB_LOG_WARN(WB_LOG_CAT_LUA,
@@ -3042,7 +3080,9 @@ void botManagerTick(ServerSim *sim, aiType ai) {
     /* Brain-decision recorder (winbolods -braindebug). Inert unless enabled.
      * Runs here, after the worker pool joined and input was dispatched, so
      * every bot's overlay buffer + Lua state is settled and single-thread
-     * safe to read/eval. */
+     * safe to read/eval. It runs while the bots are paused too, so the world
+     * (and a human's play) stays in the recording; brainRecordTick writes no
+     * decision data for a paused bot. */
     brainRecordTick(sim);
 
     /* Bot-comms debug log (-braindebug only): write out this tick's buffered
@@ -3464,6 +3504,51 @@ void botManagerSyncClientAlliances(ServerSim *sim) {
     (void)synced;
 }
 
+/* A brain's identity from its script path: the file's basename with .lua
+ * taken off, and for an init.lua the brain folder's name instead. */
+static void botBrainIdentityFromPath(const char *brainPath, char *out,
+                                     size_t outCap) {
+    const char *fwd  = strrchr(brainPath, '/');
+    const char *bwd  = strrchr(brainPath, '\\');
+    const char *sep  = fwd;
+    const char *base;
+    size_t blen;
+    if (bwd != NULL && (sep == NULL || bwd > sep)) {
+        sep = bwd;
+    }
+    base = (sep != NULL) ? sep + 1 : brainPath;
+    SDL_strlcpy(out, base, outCap);
+    blen = SDL_strlen(out);
+    if (blen >= 4 && SDL_strcasecmp(out + blen - 4, ".lua") == 0) {
+        out[blen - 4] = '\0';
+    }
+    /* Brains in this repo are conventionally laid out as
+     * brains/<Name>/init.lua. The bare basename in that case is
+     * "init", which is unhelpful — walk up to the parent directory
+     * for the actual brain identity. */
+    if (sep != NULL && SDL_strcmp(out, "init") == 0) {
+        /* brainListNameFromPath also names a stripped opt/ copy for the
+         * brain above it, so the [BOT] line reads GoalHunter, not opt. */
+        char parent[64];
+        if (brainListNameFromPath(brainPath, parent, sizeof(parent)) &&
+            parent[0] != '\0') {
+            SDL_strlcpy(out, parent, outCap);
+        }
+        /* If the parent-dir lookup fails (e.g. just "init.lua" with
+         * no parent), leave the name as "init" — still better than
+         * blank. */
+    }
+}
+
+void botManagerSeatBrainName(const ServerSim *sim, BYTE playerNum, char *out,
+                             size_t outCap) {
+    if (out == NULL || outCap == 0) return;
+    out[0] = '\0';
+    if (sim == NULL || playerNum >= MAX_TANKS) return;
+    if (sim->botMgr.bots[playerNum].brainPath[0] == '\0') return;
+    botBrainIdentityFromPath(sim->botMgr.bots[playerNum].brainPath, out, outCap);
+}
+
 bool botManagerGetBotInfo(const ServerSim *sim, BYTE playerNum, BotInfo *out) {
     if (out == NULL) return false;
     if (sim == NULL || playerNum >= MAX_TANKS ||
@@ -3499,35 +3584,8 @@ bool botManagerGetBotInfo(const ServerSim *sim, BYTE playerNum, BotInfo *out) {
      * commonly share one brain, so the player display name is the wrong
      * source — bot->brainPath was captured at botManagerAddBot time). */
     if (out->hasBrain && bot->brainPath[0] != '\0') {
-        const char *fwd  = strrchr(bot->brainPath, '/');
-        const char *bwd  = strrchr(bot->brainPath, '\\');
-        const char *sep  = fwd;
-        if (bwd != NULL && (sep == NULL || bwd > sep)) {
-            sep = bwd;
-        }
-        const char *base = (sep != NULL) ? sep + 1 : bot->brainPath;
-        SDL_strlcpy(out->brainName, base, sizeof(out->brainName));
-        size_t blen = SDL_strlen(out->brainName);
-        if (blen >= 4 &&
-            SDL_strcasecmp(out->brainName + blen - 4, ".lua") == 0) {
-            out->brainName[blen - 4] = '\0';
-        }
-        /* Brains in this repo are conventionally laid out as
-         * brains/<Name>/init.lua. The bare basename in that case is
-         * "init", which is unhelpful — walk up to the parent directory
-         * for the actual brain identity. */
-        if (sep != NULL && SDL_strcmp(out->brainName, "init") == 0) {
-            /* brainListNameFromPath also names a stripped opt/ copy for the
-             * brain above it, so the [BOT] line reads GoalHunter, not opt. */
-            char parent[sizeof(out->brainName)];
-            if (brainListNameFromPath(bot->brainPath, parent, sizeof(parent)) &&
-                parent[0] != '\0') {
-                SDL_strlcpy(out->brainName, parent, sizeof(out->brainName));
-            }
-            /* If the parent-dir lookup fails (e.g. just "init.lua" with
-             * no parent), leave brainName as "init" — still better than
-             * blank. */
-        }
+        botBrainIdentityFromPath(bot->brainPath, out->brainName,
+                                 sizeof(out->brainName));
     } else {
         SDL_strlcpy(out->brainName, "(none)", sizeof(out->brainName));
     }

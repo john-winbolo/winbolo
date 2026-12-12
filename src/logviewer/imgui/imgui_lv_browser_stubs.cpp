@@ -82,7 +82,7 @@ void imguiWinbolonetDrawSection(bool inGame) {
 void imguiWinbolonetOpenLoginPopup(void)   {}
 void imguiWinbolonetRenderLoginPopup(void) {}
 
-/* The My Games tab fetches logs/mine via winbolonetFetchMyLogs() in
+/* The Game Logs dialog's My games view fetches logs/mine via winbolonetFetchMyLogs() in
  * winbolonet_client.c. That TU's only reference into winbolonet_core is the
  * shared winboloNetRunning flag; defining it here resolves that reference so
  * the linker doesn't drag winbolonet_core.c.o (and its thread/events/allocator

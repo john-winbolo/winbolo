@@ -33,8 +33,8 @@
 #include "lv_global.h"
 
 #include "lv_allience.h"
-#include "lv_screentank.h"
-#include "lv_screenlgm.h"
+#include "screentank.h"   /* the game's tank list */
+#include "screenlgm.h"    /* the game's builder list */
 #include "lv_lag.h"
 
 /* Defines */
@@ -388,6 +388,11 @@ bool lv_playersIsInUse(BYTE playerNumber);
 /* Returns true when the slot's PLAYER_FLAG_BOT bit is set (brain-driven
  * player, not a human). FALSE for unused slots and for human players. */
 bool lv_playersIsBot(BYTE playerNumber);
+
+/* The account flags the slot's log_PlayerJoined gave it (bit 0 signed in to
+ * WinBolo.net, bit 1 Steam, bit 5 bot); 0 for an unused slot, for a player
+ * the recording's snapshot brought in, and for a version 0 log. */
+BYTE lv_playersGetAccountFlags(BYTE playerNumber);
 
 /*********************************************************
 *NAME:          lv_playersGetLgmDetails

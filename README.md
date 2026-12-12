@@ -94,7 +94,8 @@ from the in-game menu, without a separate server.
 
 [docs/SERVER_OPTIONS.md](docs/SERVER_OPTIONS.md) describes every server
 option: maps, lobby, bots and bot names, teams, uploads, logging and the
-testing options.
+testing options. It also describes the console commands that pause the
+game or the AI players.
 
 ## Tests
 

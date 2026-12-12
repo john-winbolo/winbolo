@@ -75,6 +75,10 @@ void winbolonetDestroy(bool isServer) {
     }
     httpDestroy();
   }
+  /* A round's result that was never posted: winbolonetGoodbye above posts
+   * and drops one, so this is a result held when WinBolo.net was already
+   * off, or with no session to quit. */
+  winbolonetServerDropGameOver();
   winbolonetEventsDestroy();
   winboloNetRunning = FALSE;
 }
@@ -91,6 +95,11 @@ void winbolonetGoodbye(void) {
 
   /* Send off final data */
   winbolonetServerUpdate(0, 0, 0, TRUE);
+
+  /* The result of a round that ended with the server, ahead of the quit:
+     WinBolo.net works the game out at the quit and refuses a result that
+     arrives after it. */
+  winbolonetServerPostHeldGameOver();
 
   /* Shutdown */
   body = cJSON_CreateObject();

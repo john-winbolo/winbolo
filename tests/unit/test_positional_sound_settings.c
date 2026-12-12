@@ -236,7 +236,10 @@ int run_positional_sound_lobby_event(void) {
     in.u.lobbySettings.lobbyPositionalSound = true;
     UT_ASSERT(benc(&in, NULL, body, sizeof(body), &len) == ENCODE_OK);
     memset(&out, 0, sizeof(out));
-    UT_ASSERT_MSG(bdec(body, len - 1, &out),
+    /* Three more bytes follow positional sound in the fixed part, the
+     * pillbox start pair and the pauses per player byte, so the cut is four
+     * bytes back. */
+    UT_ASSERT_MSG(bdec(body, len - 4, &out),
                   "a body with no positional-sound byte failed to decode");
     UT_ASSERT_MSG(!out.u.lobbySettings.lobbyPositionalSound,
                   "a body with no positional-sound byte must read as off");

@@ -26,6 +26,8 @@
 #include "mapeditor_export.h"
 #include "mapeditor_wbn_open.h"  /* meWbnOpen* — empty unless MAPEDITOR_WBN_OPEN (WinBolo client build) */
 #include "macos_pinch.h"
+#include "../gui/sdl3/settings_shortcut.h"  /* the Settings key */
+#include "../gui/sdl3/frame_readback.h"     /* frameReadBack */
 #if defined(__APPLE__) && !defined(__IPHONEOS__)  /* macOS menu bar; iOS draws the ImGui one */
 #include "platform/mac_menubar.h"
 #endif
@@ -63,6 +65,7 @@
 
 /* From tileloader.h */
 extern SDL_Surface *tileLoaderBuildSheet(int tileSize);
+extern int tileLoaderAtlasScaleFor(int drawZoom);
 /* From sdl3draw.h: moves when the skin or Tile Detail changes the tiles.
    The standalone editor has no skin picker, and its copy never moves. */
 extern unsigned int sdl3DrawGetTilesGeneration(void);
@@ -70,10 +73,6 @@ extern unsigned int sdl3DrawGetTilesGeneration(void);
 #define ME_MIN_ZOOM 1
 #define ME_MAX_ZOOM 16
 #define ME_SCROLL_SPEED 4
-/* Ceiling on how large the tile atlas is rasterized. At 4 the sheet is
-   1984x704 (5.6MB) and one rebuild rasterizes 307 SVGs; past that the extra
-   detail is beyond what the eye gets back out of a magnified tile. */
-#define ME_ATLAS_MAX_SCALE 4
 #define ME_MAX_RECENT_FILES 10
 #define ME_FILL_LIMIT 65536
 
@@ -352,9 +351,13 @@ typedef struct {
      * application both set quit, and embedded they mean different things:
      * one hands the window back to WinBolo, the other ends it. */
     bool  exitIsAppQuit;
-    /* Settings was picked; the settings window runs after this frame is
+    /* Settings was picked; the settings window runs after a frame is
      * presented, since it brings its own ImGui context. */
     bool  wantSettings;
+    /* One whole frame has been drawn since Settings was picked, so the menu
+     * the pick was made from has closed, and that frame, read back before it
+     * is presented, is the picture drawn behind the settings window. */
+    bool  settingsFrameReady;
 } MapEditorState;
 
 /* Read back by mapEditorAppQuitRequested() once the run has returned — the
@@ -369,6 +372,16 @@ static MapEditorSettingsFn s_settingsFn = NULL;
 
 void mapEditorSetSettingsHandler(MapEditorSettingsFn fn) {
     s_settingsFn = fn;
+}
+
+/* The editor's last frame, handed to the settings window to draw behind
+ * itself. Set only while that window runs. */
+static SDL_Texture *s_settingsBackdrop = NULL;
+
+/* What mapEditorImguiRunOutside runs: the host's settings window, with the
+ * editor's frame behind it. */
+static void meRunSettings(void) {
+    s_settingsFn(s_settingsBackdrop, NULL);
 }
 
 /* Read a neighbour tile for adjacency calculation, treating bases as ROAD
@@ -1187,23 +1200,15 @@ static float meScreenTilePixels(const MapEditorState *ed) {
     return (float)TILE_SIZE_X * (float)ed->zoomFactor * sub;
 }
 
-/* Atlas scale to rasterize at for a given render zoom. Capped, and reduced to
-   a divisor of the render zoom: whatever the atlas does not supply is made up
-   by magnifying it, and only a whole-number ratio magnifies evenly. A render
-   zoom of 6 takes a 3x atlas doubled, not a 4x atlas at 1.5:1. */
-static int meAtlasScaleFor(int renderZoom) {
-    int s = (renderZoom > ME_ATLAS_MAX_SCALE) ? ME_ATLAS_MAX_SCALE : renderZoom;
-    while (s > 1 && (renderZoom % s) != 0) s--;
-    return (s < 1) ? 1 : s;
-}
-
 /* Re-rasterize the tile atlas when the size a tile is drawn at changes. The
    sprites are SVG, so rasterizing at the drawn size keeps detail that
    magnifying a 16px sheet cannot recover — what sdl3LoadTiles already does for
-   the game with gZoomFactor. Costs one pass over 307 sprites, so it runs only
-   when the scale actually moves, and keeps the existing atlas on failure. */
+   the game with gZoomFactor. The scale comes from tileLoaderAtlasScaleFor, the
+   rule the menu background and the map preview use too. Costs one pass over
+   307 sprites, so it runs only when the scale actually moves, and keeps the
+   existing atlas on failure. */
 static void meEnsureAtlas(MapEditorState *ed, int renderZoom) {
-    int want = meAtlasScaleFor(renderZoom);
+    int want = tileLoaderAtlasScaleFor(renderZoom);
     unsigned int gen = sdl3DrawGetTilesGeneration();
     if (want == ed->sheetScale && ed->tilesTex &&
         gen == ed->tilesGeneration) return;
@@ -3360,6 +3365,14 @@ static bool meSaveAndPackForm(MapEditorState *ed, const char *path) {
     return true;
 }
 
+/* Adds ".map" to a path that does not already end in it (any case), when it fits. */
+static void meAppendMapExtension(char *path, size_t cap) {
+    size_t len = strlen(path);
+    if (len >= 4 && SDL_strcasecmp(path + len - 4, ".map") == 0) return;
+    if (len + 4 + 1 > cap) return;
+    memcpy(path + len, ".map", 5);
+}
+
 /* Process a completed file dialog result. */
 static void meHandleFileDialogResult(MapEditorState *ed) {
     ed->fileDialogGotResult = false;
@@ -3370,6 +3383,10 @@ static void meHandleFileDialogResult(MapEditorState *ed) {
     if (path[0] == '\0') {
         /* User cancelled the dialog */
         return;
+    }
+
+    if (op != FILE_OP_OPEN && op != FILE_OP_SAVE_SCENARIO_MOD) {
+        meAppendMapExtension(ed->fileDialogResult, ME_PATH_MAX);
     }
 
     switch (op) {
@@ -4185,6 +4202,20 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
 
             case SDL_EVENT_KEY_DOWN: {
                 if (ev.key.repeat) break;
+                /* Ctrl+, (Cmd+, on Apple) opens the host's Settings, as the
+                 * Options menu's item does. Ahead of the keyboard test below,
+                 * which a panel that keyboard navigation has focused leaves
+                 * on; the key is still refused while a text box has the
+                 * caret or a modal is up. On macOS the menu bar's Preferences
+                 * item takes Cmd+, before it gets here. */
+                if (s_settingsFn != NULL && !ed->wantSettings &&
+                    settingsShortcutMatches(ev.key.key == SDLK_COMMA,
+                                            ev.key.mod, ev.key.repeat,
+                                            mapEditorImguiTypingOrPopup(),
+                                            false)) {
+                    ed->wantSettings = true;
+                    break;
+                }
                 if (mapEditorImguiWantKeyboard()) break;
 
                 SDL_Keymod mod = SDL_GetModState();
@@ -4933,7 +4964,9 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
            current sampler (LINEAR by default), and the terrain palette draws
            tile icons straight out of this atlas. Re-assert NEAREST each frame
            or the zoomed canvas samples across atlas cell borders and shows a
-           dark grid between tiles. */
+           dark grid between tiles. ImGui 1.93 puts each texture's own mode
+           back after its render pass; this stays so the canvas does not
+           depend on that. */
         SDL_SetTextureScaleMode(ed->tilesTex, SDL_SCALEMODE_NEAREST);
 
         meRenderTiles(ed, renderW, renderH);
@@ -5800,17 +5833,39 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
 #endif
 
         mapEditorImguiRender();
+
+        /* Settings waits one frame after it is picked, so the frame read back
+         * here for its background no longer has the menu open in it. */
+        bool runSettings = false;
+        if (ed->wantSettings) {
+            if (s_settingsFn == NULL) {
+                ed->wantSettings = false;
+            } else if (ed->settingsFrameReady) {
+                runSettings = true;
+                /* NULL when it cannot be read back: the settings window
+                 * then draws its plain background. */
+                s_settingsBackdrop = frameReadBack(renderer);
+            } else {
+                ed->settingsFrameReady = true;
+            }
+        }
+
         SDL_RenderPresent(renderer);
 
-        if (ed->wantSettings) {
+        if (runSettings) {
             ed->wantSettings = false;
+            ed->settingsFrameReady = false;
 #if defined(__IPHONEOS__) || defined(__ANDROID__)
             meIosPresentationRestore(renderer);
-            mapEditorImguiRunOutside(s_settingsFn);
+            mapEditorImguiRunOutside(meRunSettings);
             meIosPresentationOff(renderer);
 #else
-            mapEditorImguiRunOutside(s_settingsFn);
+            mapEditorImguiRunOutside(meRunSettings);
 #endif
+            if (s_settingsBackdrop != NULL) {
+                SDL_DestroyTexture(s_settingsBackdrop);
+                s_settingsBackdrop = NULL;
+            }
 #if defined(__APPLE__) && !defined(__IPHONEOS__)  /* macOS menu bar; iOS draws the ImGui one */
             /* The menu bar stayed live while the settings window was up; a
              * second pick of Settings there would open it again at once. */

@@ -40,15 +40,22 @@ void lv_allienceDestroy(allience *value) {
   *value = 0;
 }
 
+/* A player number past the set's bits, which only a damaged recording
+   gives, is ignored: there is no such player. */
+#define LV_ALLIENCE_BITS ((BYTE)(sizeof(allience) * 8u))
+
 void lv_allienceAdd(allience *value, BYTE playerNum) {
+  if (playerNum >= LV_ALLIENCE_BITS) return;
   *value |= (allience)1u << playerNum;
 }
 
 void lv_allienceRemove(allience *value, BYTE playerNum) {
+  if (playerNum >= LV_ALLIENCE_BITS) return;
   *value &= ~((allience)1u << playerNum);
 }
 
 bool lv_allienceExist(allience *value, BYTE playerNum) {
+  if (playerNum >= LV_ALLIENCE_BITS) return FALSE;
   return ((*value >> playerNum) & 1u) ? TRUE : FALSE;
 }
 

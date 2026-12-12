@@ -29,6 +29,7 @@ on the host that is on main — `src/scenario/`, documented in
 |---|---|
 | `<name>.scenario.lua` | one arena: the set-up, and the verdict it says |
 | `maps/<name>.map` | the map that arena is played on |
+| `maps/RespawnLoadoutTest.map` and `.scenario.lua` | not an arena: a test map with its script beside it, which the unit test `scenario_details_fetch_respawn_loadout` loads |
 | `scenario_compat.lua` | the prelude that lets an arena keep the shape it was written in |
 | `run_gate.py` | runs them all and reports |
 

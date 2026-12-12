@@ -306,6 +306,45 @@ static void consoleOpMemReport(bool deep) {
   serverMemReportRequest(deep);
 }
 
+/* pausebots / resumebots / pausegame / resumegame and the status line. The
+   pause state is the sim's, so both take the mutex for the whole call. */
+static void consoleOpSetPause(int target, bool paused, char *msg, size_t msgLen) {
+  SimPauseTarget t = (target == 1) ? SIM_PAUSE_GAME : SIM_PAUSE_BOTS;
+  threadsWaitForMutex();
+  bool changed = serverSimSetManualPause(serverSim, t, paused,
+                                         SIM_PAUSE_WHO_CONSOLE);
+  /* resumegame also ends a player's pause: its countdown starts. */
+  bool countdown = (t == SIM_PAUSE_GAME && !paused) &&
+                   serverSimConsoleEndPlayerPause(serverSim);
+  /* Read under the same lock: a game that waits for a human player stays
+     paused after its manual pause ends. */
+  bool stillWaiting = serverSimIsPausedForEmpty(serverSim);
+  threadsReleaseMutex();
+  const char *what = (t == SIM_PAUSE_GAME) ? "game" : "AI players";
+  if (paused) {
+    snprintf(msg, msgLen, changed ? "Manual pause of the %s is on."
+                                  : "The %s already had a manual pause.", what);
+  } else if (countdown) {
+    snprintf(msg, msgLen, "%sThe player's pause ends: the game resumes in "
+                          "%d seconds.",
+             changed ? "Manual pause of the game is off. " : "",
+             SIM_TIMEOUT_COUNTDOWN_SECONDS);
+  } else if (!changed) {
+    snprintf(msg, msgLen, "The %s had no manual pause.", what);
+  } else if (t == SIM_PAUSE_GAME && stillWaiting) {
+    snprintf(msg, msgLen, "Manual pause of the game is off. The game stays "
+                          "paused until a human player joins.");
+  } else {
+    snprintf(msg, msgLen, "Manual pause of the %s is off.", what);
+  }
+}
+
+static void consoleOpPauseStatus(char *msg, size_t msgLen) {
+  threadsWaitForMutex();
+  serverSimFormatPauseStatus(serverSim, msg, msgLen);
+  threadsReleaseMutex();
+}
+
 /* Positional, and the struct's own comment says why the newest entry goes
    last rather than beside a relative. */
 static const ServerConsoleOps serverConsoleOps = {
@@ -318,7 +357,9 @@ static const ServerConsoleOps serverConsoleOps = {
   consoleOpKick,
   consoleOpSetHost,
   consoleOpReloadScenario,
-  consoleOpMemReport
+  consoleOpMemReport,
+  consoleOpSetPause,
+  consoleOpPauseStatus
 };
 
 
@@ -497,7 +538,11 @@ static void processCmdStdin(CmdStdin *cs) {
         }
 
         uint32_t serverTick = serverSimGetTick(serverSim);
-        if (cmd.tick > serverTick) {
+        /* Without the pause rule of cmdStdinLineDue, a line queued for a
+         * later tick would never come due in a paused game: a resume_game,
+         * an exit or a shutdown would wait for ever. */
+        if (!cmdStdinLineDue(cmd.tick, serverTick,
+                             serverSimIsGamePaused(serverSim))) {
 #ifdef _WIN32
             Sleep(isAsap ? 0 : 10);
 #else
@@ -516,6 +561,29 @@ static void processCmdStdin(CmdStdin *cs) {
             case CMD_OP_REAPPLY_ALLIANCES:
                 serverSimReapplyTeamAlliances(serverSim);
                 break;
+            case CMD_OP_PAUSE_BOTS:
+            case CMD_OP_RESUME_BOTS:
+            case CMD_OP_PAUSE_GAME:
+            case CMD_OP_RESUME_GAME: {
+                SimPauseTarget t = (cmd.op == CMD_OP_PAUSE_GAME ||
+                                    cmd.op == CMD_OP_RESUME_GAME)
+                                       ? SIM_PAUSE_GAME : SIM_PAUSE_BOTS;
+                bool on = (cmd.op == CMD_OP_PAUSE_BOTS ||
+                           cmd.op == CMD_OP_PAUSE_GAME);
+                (void)serverSimSetManualPause(serverSim, t, on,
+                                              SIM_PAUSE_WHO_CONSOLE);
+                /* As the console's resumegame: a player's pause ends too. */
+                if (cmd.op == CMD_OP_RESUME_GAME) {
+                    (void)serverSimConsoleEndPlayerPause(serverSim);
+                }
+                break;
+            }
+            case CMD_OP_PAUSE_STATUS: {
+                char line[256];
+                serverSimFormatPauseStatus(serverSim, line, sizeof(line));
+                fprintf(stderr, "cmd-stdin: pause status: %s\n", line);
+                break;
+            }
             case CMD_OP_SHUTDOWN:
             case CMD_OP_EXIT:
                 /* Both paths break the main loop. The cleanup code
@@ -773,14 +841,23 @@ void printArgs() {
   fprintf(stderr, "-autolock     - Start with auto-lock-on-game-start enabled\n");
   fprintf(stderr, "-ranked       - Start with the lobby flagged Ranked (also forces auto-lock-on-game-start)\n");
   fprintf(stderr, "-openhost     - Start with Open Host on so any connected player can edit lobby settings\n");
+  fprintf(stderr, "-noguests     - Do not let players who are not signed in to WinBolo.net join\n");
+  fprintf(stderr, "                from the web client as guests (they may by default).\n");
+  fprintf(stderr, "                WinBolo.net enforces it when it hands out join codes; it\n");
+  fprintf(stderr, "                cannot be changed from the lobby.\n");
   fprintf(stderr, "-firstjoinhost- On an empty dedicated server, promote the next joiner to host;\n");
   fprintf(stderr, "                slot re-opens when the host leaves\n");
+  fprintf(stderr, "-playerpauses <N> - The number of times each human player may pause the\n");
+  fprintf(stderr, "                game for everyone in one game, 0 to 3 (default 0: players\n");
+  fprintf(stderr, "                cannot pause). On a lobby server it is the starting value of\n");
+  fprintf(stderr, "                the lobby's Pauses per player setting, which the host can\n");
+  fprintf(stderr, "                change. Any other value is an error.\n");
   fprintf(stderr, "-lock <list>  - Comma-separated list of lobby settings to lock as read-only.\n");
   fprintf(stderr, "                Valid: gametype, ai, mines, timelimit (alias: limit),\n");
   fprintf(stderr, "                autolock, password, ranked, openhost, map, pillview,\n");
   fprintf(stderr, "                baseview, allyview, classicmode, alliesintrees,\n");
   fprintf(stderr, "                overviewwindow, lineofsight, smartpings, mods,\n");
-  fprintf(stderr, "                positionalsound.\n");
+  fprintf(stderr, "                positionalsound, mappillheat.\n");
   fprintf(stderr, "                Locking pillview, baseview, allyview, alliesintrees,\n");
   fprintf(stderr, "                overviewwindow, lineofsight or positionalsound also\n");
   fprintf(stderr, "                locks classicmode, which writes those values.\n");
@@ -817,6 +894,9 @@ void printArgs() {
   fprintf(stderr, "                and off under -classicmode.\n");
   fprintf(stderr, "-smartpingsoff- Refuse smart pings for the whole server. Off by default,\n");
   fprintf(stderr, "                i.e. pings are allowed. Not part of -classicmode.\n");
+  fprintf(stderr, "-mappillheat  - Start each pillbox at the fire rate its map gives it. Off by\n");
+  fprintf(stderr, "                default: every pillbox starts at the normal rate. A host\n");
+  fprintf(stderr, "                can change it for one map unless -lock mappillheat.\n");
   fprintf(stderr, "-classicmode  - Classic Bolo view: sets pillview key, baseview off and\n");
   fprintf(stderr, "                allyview off, overriding those three switches, turns\n");
   fprintf(stderr, "                allies in trees off, sets the overview window to classic\n");
@@ -964,17 +1044,45 @@ void printArgs() {
   fprintf(stderr, "-no-voice     - Alias for -voice off. Wins when both are given.\n");
 
   fprintf(stderr, "\nLifecycle & shutdown:\n");
-  fprintf(stderr, "-autoclose    - Automatically quit the server when all players have left\n");
-  fprintf(stderr, "                the game\n");
+  fprintf(stderr, "-autoclose    - Automatically quit the server when all human players have\n");
+  fprintf(stderr, "                left the game. Bots and spectators do not count: a server\n");
+  fprintf(stderr, "                with bots quits when its last human player leaves, and one\n");
+  fprintf(stderr, "                that only ever had bots never quits for being empty. With\n");
+  fprintf(stderr, "                -pausewhenempty it quits when the -emptyresetmins time is\n");
+  fprintf(stderr, "                up instead, also with -noemptyreset.\n");
   fprintf(stderr, "-quitonwin    - Quit server when a player/alliance wins\n");
-  fprintf(stderr, "-maprotate    - No-lobby map rotation: on a win or when the server empties,\n");
-  fprintf(stderr, "                boot all players, pick the next -mapdir map and restart a\n");
-  fprintf(stderr, "                fresh round. Never auto-quits (Ctrl-C / quit only). Implies\n");
-  fprintf(stderr, "                -nolobby and requires -mapdir.\n");
+  fprintf(stderr, "-maprotate    - No-lobby map rotation: on a win or when the last human\n");
+  fprintf(stderr, "                player leaves, boot all players, pick the next -mapdir map\n");
+  fprintf(stderr, "                and restart a fresh round. Bots and spectators do not count.\n");
+  fprintf(stderr, "                With -pausewhenempty the empty rotation waits for the\n");
+  fprintf(stderr, "                -emptyresetmins time, and with -noemptyreset too there is\n");
+  fprintf(stderr, "                no empty rotation: the game is paused where it stands.\n");
+  fprintf(stderr, "                Never auto-quits (Ctrl-C / quit only). Implies -nolobby\n");
+  fprintf(stderr, "                and requires -mapdir.\n");
   fprintf(stderr, "-noemptyreset - Disable automatic lobby reset when server is empty\n");
-  fprintf(stderr, "                (enabled by default, resets after 5 minutes)\n");
+  fprintf(stderr, "                (enabled by default, resets after 5 minutes). With\n");
+  fprintf(stderr, "                -pausewhenempty on a no-lobby server: no new game, the\n");
+  fprintf(stderr, "                game is paused where it stands when the empty time is up.\n");
   fprintf(stderr, "-emptyresetmins <N> - Minutes before empty server resets to lobby, 1 or\n");
-  fprintf(stderr, "                more (default: 5). 0 or a negative number keeps 5.\n");
+  fprintf(stderr, "                more (default: 5). 0 or a negative number keeps 5. With\n");
+  fprintf(stderr, "                -pausewhenempty on a no-lobby server: how long the game\n");
+  fprintf(stderr, "                runs on after the last human player leaves, before a new\n");
+  fprintf(stderr, "                game starts or -autoclose quits the server.\n");
+  fprintf(stderr, "-pausewhenempty - No-lobby servers only. The game starts paused and starts\n");
+  fprintf(stderr, "                when the first human player joins. Empty here means no\n");
+  fprintf(stderr, "                human player: bots and spectators do not count, unlike\n");
+  fprintf(stderr, "                the lobby empty reset, where bots count as players.\n");
+  fprintf(stderr, "                Without it, a no-lobby game starts at once and any bots\n");
+  fprintf(stderr, "                play from the start. A game that is waiting does not\n");
+  fprintf(stderr, "                advance, so -ticks and -ticklimit do not count down\n");
+  fprintf(stderr, "                until a human player joins. After the last human player\n");
+  fprintf(stderr, "                leaves, the game runs on for -emptyresetmins (default 5).\n");
+  fprintf(stderr, "                A human player who joins in that time plays on in the\n");
+  fprintf(stderr, "                same game. Then a new game starts and waits: on the next\n");
+  fprintf(stderr, "                map with -maprotate, on the same map without it. With\n");
+  fprintf(stderr, "                -autoclose (and no -maprotate) the server quits instead.\n");
+  fprintf(stderr, "                With -noemptyreset the game is paused where it stands\n");
+  fprintf(stderr, "                instead, unless -autoclose quits the server.\n");
   fprintf(stderr, "-ticks <N>    - Exit cleanly after N game-ticks of running play.\n");
   fprintf(stderr, "                \"0\" or omitted means unlimited (default).\n");
   fprintf(stderr, "-ticklimit <N> - End the current game (transition to GAME_OVER) after N\n");
@@ -2491,14 +2599,41 @@ int main(int argc, char **argv) {
 
   /* Empty reset configuration — on by default */
   bool emptyResetEnabled = (argExist(argc, argv, "noemptyreset") == FALSE);
+  /* The empty reset time, for the -pausewhenempty line below: the sim's
+   * default of 5 minutes unless -emptyresetmins gives another. */
+  int emptyResetMins = 5;
   {
     int argNum = findArg(argc, argv, "emptyresetmins");
     if (argNum != ARG_NOT_FOUND) {
       int mins = atoi((char *)argv[argNum]);
       if (mins > 0) {
         serverSimSetEmptyResetMinutes(serverSim, mins);
+        emptyResetMins = mins;
       }
     }
+  }
+  /* -pausewhenempty: applied below, once -nolobby is known. */
+  bool pauseWhenEmpty = (argExist(argc, argv, "pausewhenempty") == TRUE);
+
+  /* -playerpauses <N>: how many times each human player may pause the game
+   * in one game. Set here, before serverInstanceStartup, so the lobby
+   * snapshot captures it and an emptied lobby goes back to it. On a lobby
+   * server it is the setting's starting value. argExist, not findArg, so
+   * that -playerpauses with no number after it is an error too. */
+  if (argExist(argc, argv, "playerpauses") == TRUE) {
+    int pausesArg = findArg(argc, argv, "playerpauses");
+    const char *text = pausesArg != ARG_NOT_FOUND ? argv[pausesArg] : "";
+    char *end = NULL;
+    long v = strtol(text, &end, 10);
+    if (end == text || *end != '\0' || v < 0 || v > SIM_PAUSES_PER_PLAYER_MAX) {
+      fprintf(stderr, "Error: -playerpauses must be from 0 to %d, not '%s'\n",
+              SIM_PAUSES_PER_PLAYER_MAX, text);
+#ifdef USING_SDL
+      SDL_Quit();
+#endif
+      return 1;
+    }
+    serverSimSetPausesPerPlayer(serverSim, (uint8_t)v);
   }
 
   /* Lobby presets — set initial values for lobby toggles the host can
@@ -2509,6 +2644,10 @@ int main(int argc, char **argv) {
   bool autoLockOnGameStart = (argExist(argc, argv, "autolock") == TRUE);
   bool ranked              = (argExist(argc, argv, "ranked") == TRUE);
   bool openHost            = (argExist(argc, argv, "openhost") == TRUE);
+  /* Guests are allowed unless -noguests is given. It is not a lobby
+   * setting: it is only reported to WinBolo.net, which decides whether a
+   * logged-out web player may have a join code for this server. */
+  bool allowGuests         = (argExist(argc, argv, "noguests") == FALSE);
   if (argExist(argc, argv, "firstjoinhost") == TRUE) {
     serverSimSetFirstJoinerBecomesHost(serverSim, true);
   }
@@ -2563,13 +2702,15 @@ int main(int argc, char **argv) {
         else if (strcmp(lo, "smartpings") == 0) serverLocks |= LOBBY_LOCK_SMART_PINGS;
         else if (strcmp(lo, "mods") == 0)      serverLocks |= LOBBY_LOCK_MODS;
         else if (strcmp(lo, "positionalsound") == 0) serverLocks |= LOBBY_LOCK_POSITIONAL_SOUND;
+        else if (strcmp(lo, "mappillheat") == 0) serverLocks |= LOBBY_LOCK_PILLS_HEATED;
         else {
           fprintf(stderr,
                   "Warning: unknown -lock name '%s' (valid: gametype, "
                   "ai, mines, timelimit, autolock, password, ranked, "
                   "openhost, map, pillview, baseview, allyview, "
                   "classicmode, alliesintrees, overviewwindow, "
-                  "lineofsight, smartpings, mods, positionalsound)\n", lo);
+                  "lineofsight, smartpings, mods, positionalsound, "
+                  "mappillheat)\n", lo);
         }
       }
       /* Locking any visibility setting locks classicmode too, because
@@ -2723,6 +2864,14 @@ int main(int argc, char **argv) {
     serverSimSetSmartPingsOff(serverSim, true);
   }
 
+  /* -mappillheat: every game starts each pillbox at the speed its map file
+   * gives it. Set here for the same reason as -smartpingsoff above: the
+   * lobby snapshot has to capture it, because every map change puts the
+   * setting back to the snapshot's value. */
+  if (argExist(argc, argv, "mappillheat") == TRUE) {
+    serverSimSetPillsStartHeated(serverSim, true);
+  }
+
   /* -classicmode: the classic Bolo view. Applied after the three view
    * switches so it wins when both are on the same command line, and
    * before serverInstanceStartup so the lobby snapshot captures it.
@@ -2745,6 +2894,27 @@ int main(int argc, char **argv) {
   if (teamSidesNoLobby && !skipLobby) {
     fprintf(stderr, "Note: -teamsides has an effect only with -nolobby; "
                     "a lobby already gives teams 1 and 2 their sides\n");
+  }
+  /* The setting is read once a frame from the first frame on, so the game
+   * the startup below begins is already held. A lobby server never sets
+   * it. emptyResetEnabled was turned off above for a no-lobby server, so
+   * -noemptyreset is read from the command line again here: with it, the
+   * empty time ends in a pause where the game stands, not a new game. */
+  if (pauseWhenEmpty) {
+    if (skipLobby) {
+      bool newGame = (argExist(argc, argv, "noemptyreset") == FALSE);
+      serverSimSetPauseWhenEmpty(serverSim, true);
+      serverSimSetPauseWhenEmptyNewGame(serverSim, newGame);
+      bool quits = argExist(argc, argv, "autoclose") == TRUE && !mapRotate;
+      fprintf(stderr, "Pause when empty: the game starts when a human player "
+                      "joins. %d minute%s after the last human player leaves, %s\n",
+              emptyResetMins, emptyResetMins == 1 ? "" : "s",
+              quits     ? "the server quits (-autoclose)."
+              : newGame ? "a new game starts and waits."
+                        : "the game is paused (-noemptyreset).");
+    } else {
+      fprintf(stderr, "-pausewhenempty does nothing on a lobby server: the lobby already waits for players.\n");
+    }
   }
 
   /* -maprotate needs a -mapdir to rotate through. */
@@ -3141,6 +3311,7 @@ int main(int argc, char **argv) {
     instCfg.autoLockOnGameStart = autoLockOnGameStart;
     instCfg.ranked              = ranked;
     instCfg.openHost            = openHost;
+    instCfg.allowGuests         = allowGuests;
     instCfg.serverLocks         = serverLocks;
     {
       bool natPunchOptOut = (argExist(argc, argv, "no-natpunch") == TRUE);

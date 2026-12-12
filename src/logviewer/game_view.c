@@ -27,22 +27,26 @@
  *   This translation unit sees the bolo-side type names
  *   (screen, screenTanks, ...) via mapview.h. It must NOT
  *   include any logviewer / *.h that pulls in backend.h —
- *   the two define the same struct names with different
- *   layouts. State the file needs from LogViewerState
- *   reaches it via a small set of accessor functions
- *   declared `extern` below; the pointers they return are
- *   ABI-safe because mapview.c only goes through accessors
- *   (routed via bolo_shim.c) and never indexes the structs
- *   directly.
+ *   the two define some of the same struct names with
+ *   different layouts. State the file needs from
+ *   LogViewerState reaches it via a small set of accessor
+ *   functions declared `extern` below. The tank, builder
+ *   and shell lists are the game's own types on both sides,
+ *   so mapview.c draws them directly. The tile and mine
+ *   buffers are the viewer's: the ground is drawn with
+ *   mapTerrainDraw, whose square callback reads them only
+ *   through lv_screenGetPos and lv_screenIsMine.
  *********************************************************/
 
 #include <SDL3/SDL.h>
 #include <SDL3_ttf/SDL_ttf.h>
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 
 #include "global.h"
 #include "../gui/sdl3/mapview.h"
+#include "../gui/sdl3/map_terrain.h"  /* mapTerrainDraw -- the ground */
 #include "../gui/sdl3/sdl3draw_status.h"
 #include "../gui/sdl3/sdl_bmp.h"
 #include "../gui/positions.h"
@@ -50,9 +54,8 @@
 #include "../gui/ping_kinds.h"
 #include "../gui/sdl3/ping_icons.h"   /* pingIconsInit -- the replay shares the game's icons */
 #include "../gui/sdl3/ping_marker.h"  /* pingMarkerDraw */
-#include "scenario_panel.h"           /* SCN_MARKERS_MAX */
-#include "lv_scripts.h"               /* lv_screenGetScripts -- no backend.h */
-#include "lv_region_rect.h"           /* lvRegionScreenRect */
+#include "../gui/sdl3/tank_label.h"   /* TankLabelFacts -- the recording's, for each label */
+#include "lv_scripts.h"               /* LV_SCRIPTS_REGIONS_MAX -- no backend.h */
 #include "lv_ping_view.h"             /* LvPingShown */
 
 #include "game_view.h"
@@ -66,20 +69,23 @@
 /* --- Logviewer-side accessors. Declared extern (no logviewer header
  *     include) so this TU stays on bolo types. --- */
 extern int  lv_screenGetPings(LvPingShown *out, int max);
-/* lv_presentation.h and draw.h: a scenario marker's square for the followed
-   player, and the viewer's drawing of one. */
-extern bool lv_screenMarkerPlace(BYTE id, BYTE *mx, BYTE *my, BYTE *colour);
-extern void lv_drawScnMarker(SDL_Renderer *renderer, BYTE colour,
-                             float cx, float cy, float tileW, float tileH,
-                             uint32_t nowMs);
-/* draw.h and imgui_main_menu.h: a declared region's name and outline, and
-   whether Options -> Regions is on. */
+/* draw.h and imgui_main_menu.h: a declared region's name, and whether
+   Options -> Regions is on. */
 extern SDL_Texture *lv_drawRegionName(SDL_Renderer *renderer, TTF_Font *font,
                                       const char *name, int *outW, int *outH);
-extern void lv_drawRegion(SDL_Renderer *renderer, float x, float y,
-                          float w, float h, float tileH,
-                          SDL_Texture *name, int nameW, int nameH);
 extern bool lv_g_show_regions;
+/* draw.h: every scenario marker the followed player would see and every
+   declared region, placed from where map square (0, 0) lands and a square's
+   size. */
+extern void lv_drawScnMarkers(SDL_Renderer *renderer, float mapX, float mapY,
+                              float tileW, float tileH,
+                              const SDL_Rect *squares);
+extern void lv_drawRegions(SDL_Renderer *renderer, float mapX, float mapY,
+                           float tileW, float tileH, float viewX, float viewY,
+                           float viewW, float viewH,
+                           SDL_Texture *(*nameFor)(SDL_Renderer *renderer,
+                                                   int index, const char *name,
+                                                   int *outW, int *outH));
 
 /* The declared regions' names, rendered once and kept: this view is redrawn
  * every frame, where the overview renders its names only when it repaints. An
@@ -187,7 +193,31 @@ extern void lv_screenGetSubOffset(int *x, int *y);
  * near. */
 extern bool lv_screenNearBaseStock(BYTE slot, BYTE *shells, BYTE *mines, BYTE *armour);
 
+/* screen.c: the tile on a square of the viewer's tile buffer and whether a
+ * mine is shown there. The buffers are the viewer's own types, which this
+ * file cannot name, so they are passed as void *. */
+extern BYTE lv_screenGetPos(void *value, BYTE xValue, BYTE yValue);
+extern bool lv_screenIsMine(void *value, BYTE xValue, BYTE yValue);
+
 /* --- Module statics ----------------------------------------------- */
+
+/* The viewer's tile buffer and mine buffer, for the ground's square
+ * callback. */
+typedef struct {
+  void *view;
+  void *mines;
+} GvGroundSquares;
+
+/* What mapTerrainDraw draws on square (mx, my) of the back buffer: the tile
+ * the viewer's buffer holds and whether a mine is shown over it. Every
+ * square is drawn, so this never refuses one. */
+static bool gv_groundSquare(void *user, int mx, int my, unsigned char *tile,
+                            bool *mine) {
+  GvGroundSquares *squares = (GvGroundSquares *)user;
+  *tile = lv_screenGetPos(squares->view, (BYTE)mx, (BYTE)my);
+  *mine = lv_screenIsMine(squares->mines, (BYTE)mx, (BYTE)my);
+  return true;
+}
 
 /* Mirrors live-game openInGameFonts: 4 primary + 4 SlabK fallback. */
 #define GV_NUM_FONTS 8
@@ -790,36 +820,7 @@ void lv_drawOverviewPingsFlush(void) {
   tankLabelCacheFlush(&s_overviewPingNames);
 }
 
-/* --- Scenario map markers -----------------------------------------
- * The markers the camera tank's player would see, on the same squares the
- * pings use and with the same arithmetic. The view is redrawn every frame,
- * so they breathe on the wall clock whether the replay is playing or not. */
-static void gv_drawScnMarkers(SDL_Renderer *renderer,
-                              int originX, int originY, int tileW, int tileH,
-                              int edgeX, int edgeY) {
-  uint32_t now = (uint32_t)SDL_GetTicks();
-  BYTE id;
-
-  for (id = 0; id < SCN_MARKERS_MAX; id++) {
-    BYTE mx, my, colour;
-    float cx, cy;
-
-    if (!lv_screenMarkerPlace(id, &mx, &my, &colour)) continue;
-    cx = (float)originX
-       + ((float)mx + 0.5f - (float)(lv_screenGetXOffset() + 1)) * (float)tileW
-       - (float)edgeX;
-    cy = (float)originY
-       + ((float)my + 0.5f - (float)(lv_screenGetYOffset() + 1)) * (float)tileH
-       - (float)edgeY;
-    lv_drawScnMarker(renderer, colour, cx, cy, (float)tileW, (float)tileH, now);
-  }
-}
-
-/* --- Declared regions ---------------------------------------------
- * The regions the recording's scripts.json declares, while Options -> Regions
- * is on, placed with the pings' arithmetic: the view shows squares
- * xOffset+1 onward from (originX, originY), panned by edgeX/edgeY. Inside the
- * step-3 clip, so an outline or a name crossing the border is cut there. */
+/* --- Declared regions' names --------------------------------------- */
 static void gv_flushRegionNames(void) {
   int i;
 
@@ -833,46 +834,23 @@ static void gv_flushRegionNames(void) {
   }
 }
 
-static void gv_drawRegions(SDL_Renderer *renderer,
-                           int originX, int originY, int tileW, int tileH,
-                           int edgeX, int edgeY) {
-  const LvScripts *scripts = lv_screenGetScripts();
-  LvRegionView view;
-  int count, i;
+/* The name of the region at index as this view draws it, for lv_drawRegions:
+ * the kept texture while its name and the zoom match, otherwise rendered again
+ * in the label font. */
+static SDL_Texture *gv_regionName(SDL_Renderer *renderer, int index,
+                                  const char *name, int *outW, int *outH) {
+  GvRegionName *label = &s_regionNames[index];
 
-  if (!lv_g_show_regions || scripts == NULL) return;
-  count = scripts->regionCount;
-  if (count > LV_SCRIPTS_REGIONS_MAX) count = LV_SCRIPTS_REGIONS_MAX;
-  if (count <= 0) return;
-
-  view.mapX  = (float)originX - (float)edgeX
-             - (float)(lv_screenGetXOffset() + 1) * (float)tileW;
-  view.mapY  = (float)originY - (float)edgeY
-             - (float)(lv_screenGetYOffset() + 1) * (float)tileH;
-  view.tileW = (float)tileW;
-  view.tileH = (float)tileH;
-  view.viewX = (float)originX;
-  view.viewY = (float)originY;
-  view.viewW = (float)(MAIN_SCREEN_SIZE_X * tileW);
-  view.viewH = (float)(MAIN_SCREEN_SIZE_Y * tileH);
-
-  for (i = 0; i < count; i++) {
-    const LvScriptRegion *r = &scripts->regions[i];
-    GvRegionName *label = &s_regionNames[i];
-    LvRegionRect rect;
-
-    if (!lvRegionScreenRect(&view, r->x, r->y, r->w, r->h, &rect)) continue;
-
-    if (label->zoom != s_zoom || SDL_strcmp(label->name, r->name) != 0) {
-      if (label->tex != NULL) SDL_DestroyTexture(label->tex);
-      label->tex = lv_drawRegionName(renderer, s_fonts[3], r->name,
-                                     &label->w, &label->h);
-      label->zoom = s_zoom;
-      SDL_strlcpy(label->name, r->name, sizeof(label->name));
-    }
-    lv_drawRegion(renderer, rect.x, rect.y, rect.w, rect.h, (float)tileH,
-                  label->tex, label->w, label->h);
+  if (label->zoom != s_zoom || SDL_strcmp(label->name, name) != 0) {
+    if (label->tex != NULL) SDL_DestroyTexture(label->tex);
+    label->tex = lv_drawRegionName(renderer, s_fonts[3], name,
+                                   &label->w, &label->h);
+    label->zoom = s_zoom;
+    SDL_strlcpy(label->name, name, sizeof(label->name));
   }
+  *outW = label->w;
+  *outH = label->h;
+  return label->tex;
 }
 
 /* --- Frame assembly (mirrors sdl3DrawMainScreen step-for-step) ---- */
@@ -882,8 +860,6 @@ void lv_drawGameViewFrame(void *screenView, void *mineView,
   SDL_Renderer *renderer = lv_drawGetSDLRenderer();
   if (!renderer || s_zoom <= 0) return;
 
-  screen        *view    = (screen *)screenView;
-  screenMines   *mines   = (screenMines *)mineView;
   screenTanks   *tks     = (screenTanks *)tanks;
   screenBullets *shells  = (screenBullets *)bullets;
   screenLgm     *lgmList = (screenLgm *)lgms;
@@ -930,6 +906,8 @@ void lv_drawGameViewFrame(void *screenView, void *mineView,
   ctx.spritesTex = NULL;
   ctx.sprites    = NULL;
   ctx.precise    = NULL;
+  ctx.tankLook     = NULL;
+  ctx.tankLookUser = NULL;
 
   /* Set clip rect so the map render stays within the main view (no
    * spillover into the surrounding chrome from the 1-tile mapView
@@ -945,10 +923,28 @@ void lv_drawGameViewFrame(void *screenView, void *mineView,
     SDL_SetRenderClipRect(renderer, &clip);
   }
 
-  /* Step 3 — tiles. */
-  mapViewDrawTiles(&ctx, view, mines, NULL,
-                   originX, originY, tileW, tileH,
-                   edgeX, edgeY);
+  /* Step 3 — tiles and mines, every square of the back buffer, read from
+   * the viewer's own buffers. Square 0,0 lands one square up and left of
+   * the origin, less the edge, as in mapViewDrawTiles; no fog, as the
+   * replay has no hidden squares. */
+  {
+    GvGroundSquares squares;
+    MapTerrain terrain;
+    squares.view = screenView;
+    squares.mines = mineView;
+    SDL_zero(terrain);
+    terrain.renderer = renderer;
+    terrain.tiles = ctx.tilesTex;
+    terrain.sheetScale = ctx.sheetScale;
+    terrain.square = gv_groundSquare;
+    terrain.item = NULL;
+    terrain.user = &squares;
+    terrain.simple = false;
+    mapTerrainDraw(&terrain, 0, 0, MAIN_BACK_BUFFER_SIZE_X - 1,
+                   MAIN_BACK_BUFFER_SIZE_Y - 1,
+                   (float)(originX - tileW - edgeX),
+                   (float)(originY - tileH - edgeY), (float)tileW);
+  }
 
   /* Smart pings: on the ground, under everything that moves. Inside the
    * step-3 clip so a marker near the edge of the view is trimmed at the
@@ -957,11 +953,27 @@ void lv_drawGameViewFrame(void *screenView, void *mineView,
   gv_drawPings(renderer, originX, originY, tileW, tileH, edgeX, edgeY);
 
   /* A scenario's markers, on the ground beside the pings and inside the
-   * same clip. */
-  gv_drawScnMarkers(renderer, originX, originY, tileW, tileH, edgeX, edgeY);
+   * same clip: the markers the camera tank's player would see, placed with
+   * the pings' arithmetic. The view shows squares xOffset+1 onward from
+   * (originX, originY), panned by edgeX/edgeY, so square (0, 0) lands at
+   * (mapX, mapY). Every marker is drawn and the clip trims the ones off the
+   * view. The view is redrawn every frame, so they breathe on the wall
+   * clock whether the replay is playing or not. */
+  const float mapX = (float)originX - (float)edgeX
+                   - (float)(lv_screenGetXOffset() + 1) * (float)tileW;
+  const float mapY = (float)originY - (float)edgeY
+                   - (float)(lv_screenGetYOffset() + 1) * (float)tileH;
+  lv_drawScnMarkers(renderer, mapX, mapY, (float)tileW, (float)tileH, NULL);
 
-  /* The declared regions, on the ground beside the markers. */
-  gv_drawRegions(renderer, originX, originY, tileW, tileH, edgeX, edgeY);
+  /* The declared regions, on the ground beside the markers, while Options ->
+   * Regions is on. Inside the same clip, so an outline or a name crossing
+   * the border is cut there. */
+  if (lv_g_show_regions) {
+    lv_drawRegions(renderer, mapX, mapY, (float)tileW, (float)tileH,
+                   (float)originX, (float)originY,
+                   (float)(MAIN_SCREEN_SIZE_X * tileW),
+                   (float)(MAIN_SCREEN_SIZE_Y * tileH), gv_regionName);
+  }
 
   /* Steps 4-5 — sprites. lv_screenUpdate already populated tks/shells/
    * lgmList just before calling us via lv_drawMainScreen. */
@@ -1147,9 +1159,7 @@ void lv_drawGameViewFrame(void *screenView, void *mineView,
   /* Step 14 — tank labels for every visible non-camera, in-use, alive
    * tank (decision §2: "other tanks only" — camera tank's name is
    * already in the tanks status panel). Strategy (i): walk
-   * lv_playersIsInUse + lv_playersGetTankDetails directly. The
-   * playerNum=0 hardcode in the bolo_shim screenTanksGetItem adapter
-   * does not affect this path. */
+   * lv_playersIsInUse + lv_playersGetTankDetails directly. */
   {
     const BYTE viewOffX = lv_screenGetXOffset();
     const BYTE viewOffY = lv_screenGetYOffset();
@@ -1168,11 +1178,29 @@ void lv_drawGameViewFrame(void *screenView, void *mineView,
        * lv_playersMakeScreenName applies to the non-camera tank
        * labels — keeps both label paths visually consistent. */
       char name[PLAYER_NAME_LEN + 8];
-      if (lv_playersIsBot(slot)) {
+      const bool isBot = lv_playersIsBot(slot);
+      if (isBot) {
         snprintf(name, sizeof(name), "[AI] %s", rawName);
       } else {
         snprintf(name, sizeof(name), "%s", rawName);
       }
+
+      /* What the label says about the player, from the recording and never
+       * from the running game, whose slot of the same number holds somebody
+       * else. Self and ally are against the followed tank: self is set to the
+       * camera slot while this frame is drawn (logviewer.c, around
+       * lv_screenUpdate), so lv_playersScreenAllience answers from that
+       * player's alliances, as the Tanks panel above does. A recording holds
+       * no talking state, so there is no voice glyph. Long labels is what the
+       * viewer has always drawn with; the names here carry no location. */
+      TankLabelFacts facts;
+      memset(&facts, 0, sizeof(facts));
+      facts.isBot        = isBot;
+      facts.isAlly       = (lv_playersScreenAllience(slot) == tankAllie);
+      facts.isSelf       = (slot == camera);  /* false: skipped above */
+      facts.longLabels   = true;
+      facts.showMicIcons = false;
+      facts.voice        = TANK_LABEL_VOICE_NONE;
 
       BYTE rawMx = 0, rawMy = 0, rawPx = 0, rawPy = 0, frame = 0;
       bool onBoat = false;
@@ -1204,7 +1232,7 @@ void lv_drawGameViewFrame(void *screenView, void *mineView,
       if (sx < 0 || sx >= GV_SCREEN_TILES) continue;
       if (sy < 0 || sy >= GV_SCREEN_TILES) continue;
 
-      sdl3DrawTankLabel(name, slot, (BYTE)sx, (BYTE)sy, px, py);
+      sdl3DrawTankLabel(name, slot, &facts, (BYTE)sx, (BYTE)sy, px, py);
     }
   }
 

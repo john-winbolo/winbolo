@@ -104,7 +104,13 @@ void addPlayerInternal(ServerSim *sim, BYTE playerNum, const char *playerName,
     posHistoryInit(&sim->lgmPosHistory[playerNum]);
 
     sim->playerConnected[playerNum] = TRUE;
-    sim->hadPlayersEver = TRUE;
+    /* A seat taken while a round is running starts a stay in that round. */
+    serverSimRoundStayOpen(sim, playerNum);
+    /* hadPlayersEver is not set here. Bots take their seat through this call
+     * too, and at this point a new bot seat is not yet marked as a bot, so
+     * setting it here would read every bot as a human player who joined. The
+     * empty-server check (serverSimCheckAutoClose) sets it on its next call,
+     * when it sees a human player connected. */
 
     /* Initialize lobby player state. Default-team assignment (Layout A):
      *   slot 0 (host)             → team 1
@@ -404,6 +410,11 @@ void serverSimSetRejoinAddress(ServerSim *sim, BYTE playerNum, const BoloAddr *a
     }
 }
 
+void serverSimSetRejoinWeb(ServerSim *sim, BYTE playerNum, bool web) {
+    if (sim == NULL || playerNum >= MAX_TANKS) return;
+    sim->rejoinWeb[playerNum] = web;
+}
+
 void serverSimAddPlayer(ServerSim *sim, BYTE playerNum, const char *playerName, bool wantRejoin) {
     addPlayerInternal(sim, playerNum, playerName, NULL, wantRejoin);
     serverSimPlaceJoiner(sim, playerNum);
@@ -584,6 +595,11 @@ void serverSimRemovePlayer(ServerSim *sim, BYTE playerNum) {
         serverSimPublishControl(sim, &leaveEvt);
     }
 
+    /* The pauses this player used go with them, and a pause of the game
+     * they have on ends with them: its countdown starts now. Before the
+     * slot is cleared, so the console line can still name them. */
+    serverSimPauseNotePlayerLeft(sim, playerNum);
+
     /* The requests this player made and the ones made to them go with
      * them, so whoever takes the seat next cannot be allied by an accept
      * of a request they never made. */
@@ -610,6 +626,10 @@ void serverSimRemovePlayer(ServerSim *sim, BYTE playerNum) {
                              sizeof(nameBuf), TRUE);
         snprintf(id->name, sizeof(id->name), "%s", nameBuf);
     }
+    /* And end the player's stay in the round, for the same reason: the
+     * round's result names everyone who was in it, and the name and the
+     * team are cleared below. */
+    serverSimRoundStayClose(sim, playerNum, wasBot);
 
     sim->playerConnected[playerNum] = FALSE;
     /* Drop any bot-config event still queued for this slot: the bot is gone,
@@ -742,6 +762,12 @@ void serverSimRemovePlayer(ServerSim *sim, BYTE playerNum) {
             bool signedIn =
                 (playersGetClientFlags(&sim->sim.plyrs, playerNum) &
                  PLAYER_FLAG_WBN_VERIFIED) != 0;
+            /* A web player's address is its relay's, so the record must
+               never be matched by address. */
+            bool wasWeb =
+                playersGetClientType(&sim->sim.plyrs, playerNum) ==
+                    CLIENT_TYPE_WEB ||
+                sim->rejoinWeb[playerNum];
             if (!wasBot && sim->state == serverStateRunning) {
                 team = sim->lobbyPlayers[playerNum].teamNumber;
             }
@@ -750,7 +776,7 @@ void serverSimRemovePlayer(ServerSim *sim, BYTE playerNum) {
                 playersRejoinAddPlayer(pName, pillBits, baseBits, team,
                                        signedIn);
                 playersRejoinSetAddress(pName, signedIn,
-                                        &sim->rejoinAddr[playerNum]);
+                                        &sim->rejoinAddr[playerNum], wasWeb);
             }
         }
     }
@@ -759,6 +785,7 @@ void serverSimRemovePlayer(ServerSim *sim, BYTE playerNum) {
     sim->rejoinAwaitSignIn[playerNum] = false;
     sim->rejoinJoinTeam[playerNum] = 0;
     boloAddrClear(&sim->rejoinAddr[playerNum]);
+    sim->rejoinWeb[playerNum] = false;
 
     /* Migrate or neutralize pillboxes owned by the leaving player */
     {

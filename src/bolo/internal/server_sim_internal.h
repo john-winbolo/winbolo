@@ -65,6 +65,39 @@
 /* A scenario op ended the round: it brings its own lobby line and credits
  * nobody, so the base sweep neither speaks for it nor wins for it. */
 #define RETURN_REASON_SCENARIO    5
+/* Endings with no countdown behind them. The returning lobby is told what it
+ * is told for NONE; what they add is the reason WinBolo.net is given for the
+ * round (serverSimBuildGameResult). A limit sets its reason only when no
+ * other is set, so a round a passed vote was already ending stays the
+ * vote's. SHUTDOWN is never stored: the server passes it when it closes
+ * with a round running. */
+#define RETURN_REASON_TIME_LIMIT   6
+#define RETURN_REASON_TICK_LIMIT   7
+#define RETURN_REASON_SERVER_EMPTY 8
+#define RETURN_REASON_SHUTDOWN     9
+
+/* One unbroken spell of one player in one seat during a round. A player who
+ * leaves and comes back has two. The round's result names every one, so a
+ * player who left before the end is still in it. */
+#define ROUND_STAYS_MAX 64       /* WBN_GAME_RESULT_STAYS_MAX */
+#define ROUND_STAY_KEY_LEN 33    /* WINBOLONET_KEY_LEN */
+#define ROUND_STAY_BRAIN_LEN 64  /* WBN_GAME_RESULT_BRAIN_LEN */
+typedef struct {
+    bool     open;        /* the player is still in the seat: name, team and
+                           * the rest are read from the seat, not from here */
+    bool     left;        /* left while the round was running */
+    bool     bot;
+    bool     hasScore;    /* a scenario had written the seat a score */
+    uint8_t  slot;
+    uint8_t  team;        /* 0 for none */
+    int32_t  score;
+    uint32_t joinedTick;  /* sim->tick when the stay began */
+    uint32_t leftTick;    /* sim->tick when it ended; read only when left */
+    char     name[PLAYER_NAME_LEN];
+    char     brain[ROUND_STAY_BRAIN_LEN];     /* bots only */
+    char     playerKey[ROUND_STAY_KEY_LEN];   /* the WinBolo.net key the seat
+                                               * held when the player left */
+} RoundStay;
 
 /* roundLogStartTick before the round's first log entry has been written. Not a
  * plausible tick, so it doubles as the "not latched yet" flag. */
@@ -409,6 +442,10 @@ struct ServerSim {
     bool     allowNewPlayers;      /* live state — drives PACKET_LOCK_TOGGLE */
     bool     autoLockOnGameStart;  /* if true, set allowNewPlayers=false on game start */
     bool     savedAllowNewPlayers; /* what allowNewPlayers was before autoLockOnGameStart fired */
+    bool     allowGuests;          /* host lets logged-out web players join. Set at
+                                    * startup only (-noguests / the host setting);
+                                    * reported to WinBolo.net, which enforces it when
+                                    * it issues join codes. Not a lobby setting. */
     bool     ranked;               /* LST_RANKED — server enforces bots-off and
                                     * rejects gameType=Open while true. Toggle-on
                                     * also removes existing bots from teams. */
@@ -472,6 +509,12 @@ struct ServerSim {
                                     * sound is on and roughly how far; off
                                     * sends every sound centred, which is the
                                     * classic behaviour. */
+    bool     pillsStartHeated;     /* the game starts each pillbox at the
+                                    * speed the map file gives it. Off, the
+                                    * default, starts every pillbox at the
+                                    * normal interval. Put back to the
+                                    * operator's value on every map change,
+                                    * because it is a choice about one map. */
     uint8_t  overviewWindow;      /* OverviewWindow — which block of squares
                                     * the map overview keeps live round the
                                     * player's own tank. Expanded (0) is
@@ -574,6 +617,8 @@ struct ServerSim {
         uint8_t    lineOfSight;
         bool       smartPingsOff;
         bool       modsOff;
+        bool       pillsStartHeated;
+        uint8_t    pausesPerPlayer;
     } originalLobbySettings;
     bool         hadPlayersEver;     /* For auto-close detection */
     bool         roundHadHuman;      /* A human was present during this running
@@ -590,6 +635,87 @@ struct ServerSim {
     bool         emptyResetEnabled;  /* Reset to lobby when empty for emptyResetMinutes */
     int          emptyResetMinutes;  /* Minutes before empty reset (default 5) */
     int32_t      emptyResetTicks;    /* Countdown remaining in 20 ms frames, 50/s: serverSimCheckEmptyReset runs once a frame (-1 = not counting) */
+
+    /* The bot pause and the game pause (server_sim_pause.c). Each target
+     * has a manual pause from the server console or -cmd-stdin, which
+     * stays until a manual resume. The game has a second cause,
+     * waiting: with -pausewhenempty on a no-lobby server, a game that has
+     * not started stays paused while no human player is connected, and so
+     * does a game paused where it stands when the empty time ran out with
+     * -noemptyreset. frames counts every serverSimLocalTick call, so the
+     * seconds in the status are wall seconds, also while the game clock is
+     * stopped. */
+    struct {
+        bool     manual[SIM_PAUSE_TARGET_COUNT];
+        bool     whenEmpty;       /* the -pausewhenempty setting */
+        bool     waiting;         /* the game is paused because no human
+                                     player is connected */
+        bool     newGameWhenEmpty; /* when the empty time is up: start a new
+                                      game (true), or pause the game where
+                                      it stands (false, -noemptyreset) */
+        bool     gameHadHuman;    /* a human player has been connected
+                                     during this game */
+        int32_t  emptyFrames;     /* frames left of the empty time, counted
+                                     by serverSimPauseWhenEmptyCheck once a
+                                     frame; 0 or less = not counting (-1
+                                     when a count is stopped; a zeroed sim
+                                     has 0) */
+        uint32_t frames;          /* frames since the sim was made */
+        uint32_t sinceFrame[SIM_PAUSE_TARGET_COUNT]; /* frames at the start */
+        uint8_t  flags;           /* SIM_PAUSE_FLAG_* now on */
+        uint8_t  who[SIM_PAUSE_TARGET_COUNT]; /* the slot or SIM_PAUSE_WHO_*
+                                                 that turned the pause on */
+        /* The last CTRL_PAUSE_STATE published, in the terms compared for a
+         * change: the flags, reason and who; whether the countdown and the
+         * cooldown were running; the setting; each slot's pauses left. The
+         * sim is made zeroed, and an event with no flags always has reason
+         * none and who none, so while sentFlags is 0 those two are not
+         * compared. The seconds are not kept: the client counts them down. */
+        uint8_t  sentFlags;
+        uint8_t  sentReason;
+        uint8_t  sentWho;
+        bool     sentCountdown;
+        bool     sentCooldown;
+        uint8_t  sentPerPlayer;
+        uint8_t  sentPausesLeft[MAX_TANKS];
+        /* For the log_Pause and log_Resume records. heldReason is the
+         * SimPauseReason holding each target's pause after the last change
+         * (the reason a resume names); startMs the SDL_GetTicks time its
+         * flag came on (the length a resume gives). */
+        uint8_t  heldReason[SIM_PAUSE_TARGET_COUNT];
+        uint64_t startMs[SIM_PAUSE_TARGET_COUNT];
+        /* The single player freeze (serverSimNoteSoloFreeze): whether the
+         * game client has the ticks stopped, and since when. */
+        bool     soloFrozen;
+        uint64_t soloStartMs;
+        /* The Pauses per player setting, 0 to SIM_PAUSES_PER_PLAYER_MAX:
+         * how many times each human player may pause the game in one
+         * game. Set by -playerpauses and LST_PAUSES_PER_PLAYER. */
+        uint8_t  perPlayer;
+        /* A player's own pause of the game (serverSimPlayerPause), the
+         * game's third cause. Every count is in frames of
+         * serverSimPauseFrame. on stays true through the countdown; the
+         * game flag comes off with it. */
+        struct SimPlayerTimeout {
+            bool     on;              /* a player's pause holds the game */
+            uint8_t  slot;            /* the pauser */
+            uint32_t startFrame;      /* frames when it came on */
+            bool     counting;        /* its countdown has started */
+            uint32_t countdownFrames; /* paused frames of countdown left */
+            uint8_t  endReason;       /* SimPauseReason it ended for */
+            uint8_t  resumer;         /* the slot or SIM_PAUSE_WHO_* that
+                                         ended it, for the log_Resume */
+            uint32_t cooldownFrames;  /* frames left in which nobody may
+                                         pause */
+            /* The pauses the player in each slot has used in this game.
+             * A slot's count is set to 0 when its player leaves
+             * (serverSimPauseNotePlayerLeft), so the next player in the
+             * slot, or the same player joining again, has every pause;
+             * every count is set to 0 at each new game
+             * (serverSimPauseResetGame). */
+            uint8_t  used[MAX_TANKS];
+        } timeout;
+    } pause;
 
     /* Map reload — cached compressed map for between-round resets */
     BYTE        *cachedMapData;      /* Compressed map buffer (malloc'd) */
@@ -812,11 +938,15 @@ struct ServerSim {
     BYTE clientKnownPillY[MAX_TANKS][MAX_PILLS];
     bool clientKnownPillValid[MAX_TANKS];
 
-    /* Set when a pill moves while the slot cannot see it, so the square the
-     * slot holds for it is out of date. The tick that brings the pill back
-     * into one of the slot's view areas clears it and asks for a full sync,
-     * so the client is handed the new square at once rather than at the next
-     * FULL_SYNC_INTERVAL. Cleared by every seed. */
+    /* Set when a pill is carried, or is found off the square the slot holds
+     * while the slot cannot see it — the two things that make the client stop
+     * drawing it. It stays set until the pill is on the map in one of the
+     * slot's view areas: that tick clears it and asks for a full sync, so the
+     * client is handed the square at once rather than at the next
+     * FULL_SYNC_INTERVAL. A pill put back on the very square the slot holds
+     * does not clear it, since the client has no way to know that. While it is
+     * set and the pill is out of sight, the square goes out with
+     * PILL_POS_LEFT. Cleared by every seed. */
     bool clientPillRevealDue[MAX_TANKS][MAX_PILLS];
 
     /* The pill squares as they stood when the current map was installed — the
@@ -839,6 +969,14 @@ struct ServerSim {
     BaseSnapshot prevBases[MAX_SNAPSHOT_BASES];
     uint8_t      prevPillCount;
     uint8_t      prevBaseCount;
+
+    /* Set when a tank takes a pill, and cleared by the next pill comparison,
+     * which sends an update for that pill whether or not its record differs.
+     * A scenario can take a dead pill and put it back on its square with the
+     * same owner between two comparisons, and then nothing differs: the
+     * reveal is due and no update goes out to say so, so a player out of
+     * sight would go on drawing the pill until the next full sync. */
+    bool         pillUpdateOwed[MAX_PILLS];
 
     /* Per-recipient last closest base (1-based, or BASE_NOT_FOUND). When a
      * recipient's closest base changes, its current stock is pushed immediately
@@ -960,6 +1098,12 @@ struct ServerSim {
      * Cleared when the seat leaves. */
     BoloAddr     rejoinAddr[MAX_TANKS];
 
+    /* The person in each seat verified a web join code
+     * (serverSimSetRejoinWeb). With the seat's client type, it marks the
+     * rejoin record made when the seat leaves as a web player's, whose
+     * address is never matched. Cleared when the seat leaves. */
+    bool         rejoinWeb[MAX_TANKS];
+
     /* Bot configuration — cached from CLI args for lobby bot creation */
     char         botBrainPath[260];       /* Brain path for lobby bot creation */
     aiType       botAiType;               /* AI advantage level for bots */
@@ -1008,8 +1152,9 @@ struct ServerSim {
      * N" indicator off the value. */
     int32_t  returnToLobbyTicks;
     /* Why the current countdown is running, or why the round just ended —
-     * see RETURN_REASON_*. Decides the message the returning lobby gets and
-     * whether WinBolo.net win events are credited. Reset by
+     * see RETURN_REASON_*. Decides the message the returning lobby gets,
+     * whether WinBolo.net win events are credited and the reason in the
+     * round's result. Reset by
      * serverSimGameVoteResetAll. */
     uint8_t  returnToLobbyReason;
     /* The team that gave up, when returnToLobbyReason is SURRENDER. The
@@ -1194,6 +1339,16 @@ struct ServerSim {
     uint32_t         trackRecordCount; /* records appended this round */
     bool             trackTruncated;   /* set once ATTRIBUTION_TRACK_CAP_BYTES is hit */
     AttrSlotIdentity trackIdentity[MAX_TANKS]; /* snapshot at game-over freeze */
+    /* Who was in the running round and when, oldest stay first. Begun by
+     * each round start, added to by a join and closed by a leave. When a
+     * round has more stays than fit, the oldest finished one is dropped and
+     * roundStaysTruncated says so. */
+    RoundStay        roundStays[ROUND_STAYS_MAX];
+    uint8_t          roundStayCount;
+    bool             roundStaysTruncated;
+    uint32_t         roundStartTick;      /* sim->tick when the round began */
+    bool             roundResultReported; /* this round's result has been
+                                             handed to WinBolo.net */
     uint8_t          trackTeam[MAX_TANKS];     /* each seat's last ATTR_REC_TEAM
                                                   team; 0xFF before the first */
     bool             sidesMismatchLogged;      /* the running tick's sides
@@ -1743,6 +1898,17 @@ uint8_t serverSimScenarioRulesFragCount(const ServerSim *sim);
 void serverSimFillScenarioRulesEvent(const ServerSim *sim, uint8_t seq,
                                      struct ControlEvent *evt);
 
+/* Fill a CTRL_PAUSE_STATE event with the pause state now: the flags, and the
+ * reason and who of the game pause when it is on, else of the bot pause,
+ * else SIM_PAUSE_REASON_NONE and SIM_PAUSE_WHO_NONE; the time left and the
+ * countdown of a player's pause, the cooldown, the Pauses per player setting
+ * and each slot's pauses left. Defined in server_sim_pause.c, which
+ * publishes it on each change (see CTRL_PAUSE_STATE in control_event.h);
+ * the sync replay in server_sim_control.c delivers it to a joiner while a
+ * pause is on or the setting is above 0. */
+void serverSimFillPauseStateEvent(const ServerSim *sim,
+                                  struct ControlEvent *evt);
+
 /* The lobby's ordered script list: what it holds and what it is told.
  *
  * serverSimSetScriptList replaces the whole list. count is held at
@@ -1892,6 +2058,22 @@ void serverSimShadowTick(ServerSim *sim);
  * same point in the frame. */
 void serverSimPillShadowTick(ServerSim *sim);
 
+/* Mark a reveal due for every slot on a pill that has been lifted into a tank.
+ * The shadow tick does the same for a pill still carried when the frame ends;
+ * this is for one lifted and put down again inside a frame, which it never
+ * sees carried. Called at the lift itself, and again when the pill comparison
+ * finds a record in a tank and tells the clients so. */
+void serverSimPillShadowNoteCarried(ServerSim *sim, BYTE pillIdx);
+
+/* Record, for every slot, that a pill a scenario has just put on the map is on
+ * the square it was put on, with no reveal due. The add is announced to every
+ * client with that square in it, in or out of sight, so it is what each of
+ * them now holds. Without this a slot that cannot see the square goes on
+ * holding whatever the index had before — the square and the reveal mark of a
+ * pill since taken off the map, or nothing at all for an index the list has
+ * only just grown to — and the next thing it is sent contradicts the add. */
+void serverSimPillShadowNoteAdded(ServerSim *sim, BYTE pillIdx);
+
 /* Which slots the tick skips (shadowCulledSlots above). The UDP transport owns
  * this: it marks a slot on join and unmarks it on disconnect. Nothing else
  * should set it — an unmarked slot is one whose client is handed every map
@@ -1930,7 +2112,8 @@ bool serverSimPillPosVisible(ServerSim *sim, BYTE slot, BYTE pillIdx,
  * pill's armour, owner and in-tank flag between full syncs, so it is rewritten
  * and never dropped: the real square with the position-current bit set when the
  * recipient can see the pill, otherwise the square it already holds with the
- * bit clear. */
+ * bit clear — and the left-this-square bit set when the pill is on the map but
+ * no longer on that square. */
 void serverSimFogPillUpdateEvent(ServerSim *sim, BYTE slot, GameEvent *ev,
                                  const ViewportRect *vps, int numVps);
 
@@ -1970,7 +2153,15 @@ void serverSimResetPingState(ServerSim *sim);
  * downloads on join or resync comes from here, so it carries the terrain and
  * the pill list that client's snapshot checksum is computed over. Returns the
  * compressed length, or 0 if the blob does not fit outputCap bytes — nothing is
- * written past that capacity. */
+ * written past that capacity.
+ *
+ * It also writes the slot's terrain record. For each pillbox that has left the
+ * square the slot holds for it, the record takes what the client's map loader
+ * will leave on that square (road for a wall, half-wall, river or deep sea, and
+ * no mine), so the catch-up sweep sends the live terrain there once the square
+ * is in the slot's view. The record is left as it was when 0 is returned. A
+ * caller must send the blob it is given, or the record no longer says what the
+ * client holds. */
 int  serverSimGetCompressedMapFor(ServerSim *sim, BYTE slot, BYTE *output,
                                   int outputCap);
 

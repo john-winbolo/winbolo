@@ -68,6 +68,7 @@
 #include "mines.h"
 #include "labels.h"
 #include "players.h"
+#include "screen_prepare.h"  /* screenTanksPrepare, screenLgmPrepare */
 #include "tankexp.h"
 #include "log.h"
 #include "screenbrainmap.h"
@@ -584,6 +585,12 @@ void clientSimDestroy(ClientSim *cs) {
   free(cs);
 }
 
+/* True while the server's last CTRL_PAUSE_STATE says the whole game is
+ * paused. The server then moves nothing, so the client predicts nothing. */
+static bool clientSimServerGamePaused(const ClientSim *cs) {
+  return (cs->serverPauseFlags & SIM_PAUSE_FLAG_GAME) != 0;
+}
+
 /*********************************************************
  *NAME:          clientSimKeysTick
  *PURPOSE:
@@ -599,6 +606,10 @@ void clientSimKeysTick(ClientSim *cs, const InputPacket *pkt) {
     return;
   }
   clientStateRecordInput(&cs->clientState, pkt);
+  if (clientSimServerGamePaused(cs)) {
+    /* Recorded but not predicted, for the reason clientSimGameTick gives. */
+    return;
+  }
   clientStatePredictTick(cs, &cs->clientState, pkt, &MY_TANK(cs), &cs->sim, TRUE, FALSE);
 }
 
@@ -619,6 +630,13 @@ void clientSimGameTick(ClientSim *cs, const InputPacket *pkt, bool isBrain) {
   bool canFire = false;
 
   if (!cs->clientState.initialized || !cs->clientState.hasPredictedTank) {
+    return;
+  }
+  if (clientSimServerGamePaused(cs)) {
+    /* The server drops this input and counts it as processed, so it is
+     * recorded but not predicted: a predicted move would only be pulled
+     * back by the next snapshot, again and again while a key is held. */
+    clientStateRecordInput(&cs->clientState, pkt);
     return;
   }
 
@@ -2231,10 +2249,6 @@ void netSecond(void) {
   /* no-op — old ring protocol timing removed */
 }
 
-int netGetNetTime(void) {
-  return 0;
-}
-
 void netSendTrackerUpdate(void) {
   /* no-op — tracker update removed */
 }
@@ -2358,6 +2372,9 @@ bool clientSimIsMapSkipAvailable(const ClientSim *cs)     { return cs->mapSkipAv
 bool clientSimIsLobbyAvailable(const ClientSim *cs)       { return cs->lobbyAvailable; }
 bool clientSimIsMapSkipMyVote(const ClientSim *cs)        { return cs->mapSkipMyVote; }
 bool clientSimIsLobbyHiddenMines(const ClientSim *cs)     { return cs->lobbyHiddenMines; }
+bool clientSimIsLobbyPillsStartHeated(const ClientSim *cs) { return cs ? cs->lobbyPillsStartHeated : false; }
+uint8_t clientSimGetLobbyHeatedPillCount(const ClientSim *cs) { return cs ? cs->lobbyHeatedPillCount : 0; }
+uint8_t clientSimGetPausesPerPlayer(const ClientSim *cs) { return cs ? cs->lobbyPausesPerPlayer : 0; }
 /* The one place the stored negative is turned back into the positive
  * question every caller actually asks. A server that never sends the byte
  * leaves lobbySmartPingsOff false, so it reads as allowed. */
@@ -2677,6 +2694,76 @@ bool clientSimGetVoiceEveryone(const ClientSim *cs) {
   return cs->voiceEveryoneInRound;
 }
 
+uint8_t clientSimGetServerPauseFlags(const ClientSim *cs) {
+  if (cs == NULL) return 0;
+  return cs->serverPauseFlags;
+}
+
+uint8_t clientSimGetServerPauseReason(const ClientSim *cs) {
+  if (cs == NULL) return 0;
+  return cs->serverPauseReason;
+}
+
+uint8_t clientSimGetServerPauseWho(const ClientSim *cs) {
+  if (cs == NULL) return SIM_PAUSE_WHO_NONE;
+  return cs->serverPauseWho;
+}
+
+uint8_t clientSimGetServerPausesPerPlayer(const ClientSim *cs) {
+  if (cs == NULL) return 0;
+  return cs->serverPausesPerPlayer;
+}
+
+uint8_t clientSimGetPausesLeftOf(const ClientSim *cs, uint8_t slot) {
+  if (cs == NULL || slot >= MAX_TANKS) return 0;
+  return cs->serverPausesLeft[slot];
+}
+
+uint8_t clientSimGetMyPausesLeft(const ClientSim *cs) {
+  if (cs == NULL || cs->isSpectator) return 0;
+  return clientSimGetPausesLeftOf(cs, cs->myPlayerNum);
+}
+
+/* The whole seconds left of a time that had totalMs left when the pause
+ * event arrived, nowMs later; rounded up, so it reads 0 only once the time
+ * is over, and never below 0. A nowMs before the arrival counts as no time
+ * gone. */
+static uint32_t pauseSecondsLeft(const ClientSim *cs, uint64_t totalMs,
+                                 uint64_t nowMs) {
+  uint64_t gone = nowMs > cs->serverPauseArrivedMs
+                      ? nowMs - cs->serverPauseArrivedMs : 0;
+  if (gone >= totalMs) return 0;
+  return (uint32_t)((totalMs - gone + 999u) / 1000u);
+}
+
+uint32_t clientSimGetServerPauseSecondsLeft(const ClientSim *cs, uint64_t nowMs) {
+  if (cs == NULL) return 0;
+  return pauseSecondsLeft(cs, (uint64_t)cs->serverPauseTimeLeftSec * 1000u, nowMs);
+}
+
+uint32_t clientSimGetServerPauseCountdown(const ClientSim *cs, uint64_t nowMs) {
+  if (cs == NULL) return 0;
+  return pauseSecondsLeft(cs, (uint64_t)cs->serverPauseCountdownSec * 1000u, nowMs);
+}
+
+uint32_t clientSimGetServerPauseCooldown(const ClientSim *cs, uint64_t nowMs) {
+  if (cs == NULL) return 0;
+  return pauseSecondsLeft(cs, (uint64_t)cs->serverPauseCooldownSec * 1000u, nowMs);
+}
+
+uint32_t clientSimGetServerPauseOthersResumeIn(const ClientSim *cs, uint64_t nowMs) {
+  /* The time a player's pause had run when the event was sent is the
+   * longest pause less the time it had left. The server rounds its time
+   * left up, so this is at most the true time run, and the wait shown never
+   * ends before the server takes another player's resume. timeLeftSec is 0
+   * with no player's pause on and once its countdown has started. */
+  if (cs == NULL || cs->serverPauseTimeLeftSec == 0) return 0;
+  int64_t ranSec = (int64_t)SIM_TIMEOUT_MAX_SECONDS - (int64_t)cs->serverPauseTimeLeftSec;
+  int64_t waitSec = (int64_t)SIM_TIMEOUT_OTHERS_RESUME_SECONDS - ranSec;
+  if (waitSec <= 0) return 0;
+  return pauseSecondsLeft(cs, (uint64_t)waitSec * 1000u, nowMs);
+}
+
 bool clientSimIsMapSkipVote(const ClientSim *cs, BYTE n) {
   if (n >= 16) return false;
   return cs->mapSkipVotes[n];
@@ -2850,6 +2937,43 @@ bool clientSimIsPingMuted(const ClientSim *cs, uint8_t player) {
     return false;
   }
   return (cs->pingMutedByMe & ((PlayerBitMap)1u << player)) != 0;
+}
+
+void clientSimSetChatMuted(ClientSim *cs, uint8_t player, bool muted) {
+  if (cs == NULL || player >= MAX_TANKS) {
+    return;
+  }
+  if (muted) {
+    cs->chatMutedByMe |= (PlayerBitMap)1u << player;
+  } else {
+    cs->chatMutedByMe &= ~((PlayerBitMap)1u << player);
+  }
+}
+
+bool clientSimIsChatMuted(const ClientSim *cs, uint8_t player) {
+  if (cs == NULL || player >= MAX_TANKS) {
+    return false;
+  }
+  return (cs->chatMutedByMe & ((PlayerBitMap)1u << player)) != 0;
+}
+
+void clientSimSetSpectatorChatMuted(ClientSim *cs, uint8_t specIdx,
+                                    bool muted) {
+  if (cs == NULL || specIdx >= MAX_SPECTATORS || specIdx >= 32) {
+    return;
+  }
+  if (muted) {
+    cs->specChatMutedByMe |= (uint32_t)1u << specIdx;
+  } else {
+    cs->specChatMutedByMe &= ~((uint32_t)1u << specIdx);
+  }
+}
+
+bool clientSimIsSpectatorChatMuted(const ClientSim *cs, uint8_t specIdx) {
+  if (cs == NULL || specIdx >= MAX_SPECTATORS || specIdx >= 32) {
+    return false;
+  }
+  return (cs->specChatMutedByMe & ((uint32_t)1u << specIdx)) != 0;
 }
 
 const OverviewMap *clientSimGetOverviewMap(const ClientSim *cs) {
@@ -3201,6 +3325,10 @@ bool clientSimTransportTicksServer(const ClientSim *cs)         { return cs && c
 bool clientSimIsLanOnly(const ClientSim *cs)                    { return cs->isLanOnly; }
 void clientSimSetIsSinglePlayer(ClientSim *cs, bool v)          { cs->isSinglePlayer = v; }
 void clientSimSetIsLanOnly(ClientSim *cs, bool v)               { cs->isLanOnly = v; }
+
+bool clientSimWantsLobbyStartCue(const ClientSim *cs) {
+    return cs != NULL && cs->netStat == netRunning && !cs->isSinglePlayer;
+}
 
 bool     clientSimGetLobbyOpenHost(const ClientSim *cs)              { return cs->lobbyOpenHost; }
 BYTE     clientSimGetLobbyHostSlot(const ClientSim *cs)             { return cs ? cs->lobbyHostSlot : 0; }
@@ -4023,6 +4151,19 @@ bool specDrainLiveResumed(void *handle) {
   return clientSimSpectatorIsLiveLobby((const ClientSim *)handle);
 }
 
+void specDrainServerPause(void *handle, uint8_t *outFlags, uint8_t *outReason,
+                          uint32_t *outEventCount) {
+  const ClientSim *cs = (const ClientSim *)handle;
+  uint8_t flags = clientSimGetServerPauseFlags(cs);
+  /* A reason is only meaningful while something is paused. */
+  uint8_t reason = (flags != 0) ? clientSimGetServerPauseReason(cs) : 0;
+  if (outFlags != NULL) *outFlags = flags;
+  if (outReason != NULL) *outReason = reason;
+  if (outEventCount != NULL) {
+    *outEventCount = (cs != NULL) ? cs->serverPauseEventCount : 0;
+  }
+}
+
 bool specSeedDecodeInfo(const uint8_t *seed, size_t seedLen, SpecSeedInfo *out) {
   BYTE *scratch;
   const BYTE *ctrl = NULL;
@@ -4692,13 +4833,23 @@ void clientSimFillOverviewSnapshot(ClientSim *cs, OverviewSnapshot *s) {
       if (pillsIsActive(&gs->pb, i) == FALSE) {
         continue;
       }
-      l = &s->itemLabels[s->itemLabelCount++];
+      /* Nor is a pill known to have left the square its record still holds,
+       * or one being carried, whose record holds the square it was lifted
+       * from: the lookup by square passes over both, and that square is not
+       * where a label for either belongs. */
+      if (pillsGetPosState(&gs->pb, (BYTE)(i - 1)) == PILL_SQUARE_MOVED) {
+        continue;
+      }
       memset(&item, 0, sizeof(item));
       pillsGetPill(&gs->pb, &item, i);
+      if (item.inTank != FALSE) {
+        continue;
+      }
+      l = &s->itemLabels[s->itemLabelCount++];
       l->mapX   = item.x;
       l->mapY   = item.y;
       l->number = (BYTE)(pillsGetViewPillNum(&gs->pb, item.x, item.y,
-                                             FALSE, FALSE) - 1);
+                                             TRUE, FALSE) - 1);
       l->isBase = false;
     }
     n = basesGetNumBases(&gs->bs);
@@ -5152,7 +5303,10 @@ baseAlliance clientSimGetBaseAlliance(ClientSim *cs, BYTE baseNum) {
 }
 
 BYTE clientSimGetPillNumPos(ClientSim *cs, BYTE mx, BYTE my) {
-  return pillsGetViewPillNum(&clientSimGetGameSim(cs)->pb, (BYTE) (clientSimGetXOffset(cs) + mx), (BYTE) (clientSimGetYOffset(cs) + my), FALSE, FALSE);
+  /* A grounded pill only: a carried pill's record still holds the square it
+     was lifted from, and the number drawn there has to be that of the pill the
+     view draws on it, which is never a carried one. */
+  return pillsGetViewPillNum(&clientSimGetGameSim(cs)->pb, (BYTE) (clientSimGetXOffset(cs) + mx), (BYTE) (clientSimGetYOffset(cs) + my), TRUE, FALSE);
 }
 
 BYTE clientSimGetBaseNumPos(ClientSim *cs, BYTE mx, BYTE my) {

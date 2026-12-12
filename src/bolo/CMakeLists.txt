@@ -90,6 +90,7 @@ add_library(bolo_static STATIC
     screenbullet.c
     screencalc.c
     screenlgm.c
+    screen_prepare.c
     screentank.c
     scroll.c
     scroll_item_list.c
@@ -111,10 +112,12 @@ add_library(bolo_static STATIC
     treegrow.c
     udppackets.c
     util.c
+    util_dir.c
     viewport.c
     voice_segment.c
     voice_talker_select.c
     wbn_key_codec.c
+    word_filter.c
 )
 
 bolo_apply_include_rules(bolo_static sim_owner)

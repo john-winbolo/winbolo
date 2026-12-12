@@ -718,10 +718,10 @@ static bool lobbyVisibilityRowPick(const char *name, bool sel, bool disabled,
      * SetItemDefaultFocus on its Close button. */
     ImGui::PushItemFlag(ImGuiItemFlags_NoNavDefaultFocus, true);
     /* Never drawn as selected: the radio is what says which row is on, and
-     * a filled cell behind a checked radio says it twice. DontClosePopups so
+     * a filled cell behind a checked radio says it twice. NoAutoClosePopups so
      * clicking a preset row keeps the dialog open until Close or Esc. */
     if (ImGui::Selectable("##row", false,
-                          ImGuiSelectableFlags_DontClosePopups,
+                          ImGuiSelectableFlags_NoAutoClosePopups,
                           ImVec2(cellW, rowH))
         && !sel) {
         clicked = true;
@@ -1798,6 +1798,27 @@ void lobbyRenderGameSettingsBody(ClientSim *cs, int myPlayerNum, float s) {
         if (minesDisabled) ImGui::EndDisabled();
         if (minesLocked) lobbyRenderLockBadge();
 
+        /* Pillboxes start heated. Offered only on a map that has a pillbox
+         * faster than the normal rate, since on any other map the box
+         * changes nothing. Unticked is the default and the server puts it
+         * back to that on every map change. Same host and lock rules as
+         * Hidden Mines above. */
+        if (clientSimGetLobbyHeatedPillCount(cs) > 0) {
+            bool heatedLocked = (clientSimGetLobbyServerLocks(cs) & LOBBY_LOCK_PILLS_HEATED) != 0;
+            bool heatedV = clientSimIsLobbyPillsStartHeated(cs);
+            bool heatedDisabled = !effectiveHost || heatedLocked;
+            if (heatedDisabled) ImGui::BeginDisabled();
+            if (ImGui::Checkbox(langGetText(STR_DLGLOBBY_PILLS_HEATED_CB), &heatedV)) {
+                uint8_t v = heatedV ? 1 : 0;
+                lobbySendSetting(cs, LST_PILLS_START_HEATED, &v, 1);
+            }
+            if (heatedDisabled) ImGui::EndDisabled();
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+                ImGui::SetTooltip("%s", langGetText(STR_DLGLOBBY_PILLS_HEATED_TIP));
+            }
+            if (heatedLocked) lobbyRenderLockBadge();
+        }
+
         /* Smart pings. The checkbox is the positive question ("allow"),
          * which is why it reads through clientSimIsLobbyAllowSmartPings;
          * the wire field it sends is the negative one, so the byte is the
@@ -1812,6 +1833,59 @@ void lobbyRenderGameSettingsBody(ClientSim *cs, int myPlayerNum, float s) {
         }
         if (pingDisabled) ImGui::EndDisabled();
         if (pingLocked) lobbyRenderLockBadge();
+
+        /* Pauses per player: how many times each human player may pause the
+         * game in one game. Network games only: a single player game has its
+         * own pause with no count, and nobody else can join one. The same
+         * host rule as Hidden Mines above; the setting has no lock. The
+         * label drops to its own line when the column is too narrow for it
+         * and the combo side by side. */
+        if (!clientSimIsSinglePlayer(cs)) {
+            const char *pauseItems[SIM_PAUSES_PER_PLAYER_MAX + 1] = {
+                langGetText(STR_DLGLOBBY_PAUSES_NONE), "1", "2", "3",
+            };
+            const char *pauseLbl = langGetText(STR_DLGLOBBY_PAUSES_PER_PLAYER);
+            const ImGuiStyle &pst = ImGui::GetStyle();
+            int pauseCur = (int)clientSimGetPausesPerPlayer(cs);
+            if (pauseCur > SIM_PAUSES_PER_PLAYER_MAX) {
+                pauseCur = SIM_PAUSES_PER_PLAYER_MAX;
+            }
+            float pauseItemW = 0.0f;
+            for (int i = 0; i <= SIM_PAUSES_PER_PLAYER_MAX; i++) {
+                float w = ImGui::CalcTextSize(pauseItems[i]).x;
+                if (w > pauseItemW) pauseItemW = w;
+            }
+            float pauseComboW = pauseItemW + pst.FramePadding.x * 2.0f
+                              + ImGui::GetFrameHeight();
+            float pauseLblW = ImGui::CalcTextSize(pauseLbl).x;
+            bool  pauseStack = (pauseLblW + pst.ItemSpacing.x + pauseComboW)
+                               > ImGui::GetContentRegionAvail().x;
+            bool  pauseDisabled = !effectiveHost;
+
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(pauseLbl);
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("%s", langGetText(STR_DLGLOBBY_PAUSES_PER_PLAYER_TIP));
+            }
+            if (!pauseStack) ImGui::SameLine();
+            if (pauseDisabled) ImGui::BeginDisabled();
+            ImGui::SetNextItemWidth(pauseComboW);
+            if (ImGui::BeginCombo("##pausesPerPlayer", pauseItems[pauseCur])) {
+                for (int i = 0; i <= SIM_PAUSES_PER_PLAYER_MAX; i++) {
+                    bool selected = (i == pauseCur);
+                    if (ImGui::Selectable(pauseItems[i], selected) && !selected) {
+                        uint8_t v = (uint8_t)i;
+                        lobbySendSetting(cs, LST_PAUSES_PER_PLAYER, &v, 1);
+                    }
+                    if (selected) ImGui::SetItemDefaultFocus();
+                }
+                ImGui::EndCombo();
+            }
+            if (pauseDisabled) ImGui::EndDisabled();
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+                ImGui::SetTooltip("%s", langGetText(STR_DLGLOBBY_PAUSES_PER_PLAYER_TIP));
+            }
+        }
 
         /* "Allow all players to change settings" — toggles openHost
          * (the same flag that gates per-team manage-bots authority).

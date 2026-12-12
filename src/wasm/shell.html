@@ -81,6 +81,41 @@
             0%   { margin-left: -35%; }
             100% { margin-left: 100%; }
         }
+
+        /* Guest dialog, over the canvas like the loading overlay. Shown by
+           wbMintJoinCode when a logged-out player may join as a guest. */
+        .guest {
+            position: absolute; inset: 0;
+            display: flex; align-items: center; justify-content: center;
+            background: rgba(19,21,14,.82);
+        }
+        .guest.hidden { display: none; }
+        .guest form {
+            width: min(420px, 86vw);
+            display: flex; flex-direction: column; gap: .75rem;
+            padding: 1.25rem 1.5rem;
+            background: var(--surface2); border: 1px solid var(--border);
+            border-radius: 10px;
+            box-shadow: 0 8px 32px rgba(0,0,0,.6);
+        }
+        .guest p { line-height: 1.4; }
+        .guest label { font-size: .85rem; color: var(--muted); }
+        .guest input {
+            font: inherit; color: var(--text);
+            background: var(--bg); border: 1px solid var(--border);
+            border-radius: 6px; padding: .45rem .6rem;
+        }
+        .guest input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+        .guest .error { color: var(--accent); font-size: .9rem; min-height: 1.2em; }
+        .guest .buttons { display: flex; flex-wrap: wrap; gap: .5rem; justify-content: flex-end; }
+        .guest button {
+            font: inherit; color: var(--text); cursor: pointer;
+            background: var(--bg); border: 1px solid var(--border);
+            border-radius: 6px; padding: .45rem .9rem;
+        }
+        .guest button.primary { background: var(--accent); border-color: var(--accent); color: var(--bg); }
+        .guest button:disabled, .guest input:disabled { opacity: .5; cursor: default; }
+        .guest [hidden] { display: none; }
     </style>
     <script>
     /* Clean-URL support. The game reads its mode from window.location.search,
@@ -161,6 +196,24 @@
             <img class="logo" src="/img/wb2-logo.png" alt="WinBolo">
             <div id="status">Loading…</div>
             <div class="bar"><div id="bar-fill" class="indeterminate"></div></div>
+        </div>
+
+        <!-- Guest dialog. Its text comes from the game, translated, each time
+             it opens (wbGuestDialog). -->
+        <div id="guest" class="guest hidden" role="dialog" aria-modal="true"
+             aria-labelledby="guest-prompt">
+            <form id="guest-form" novalidate>
+                <p id="guest-prompt"></p>
+                <label id="guest-name-label" for="guest-name"></label>
+                <input id="guest-name" type="text" maxlength="32"
+                       autocomplete="nickname" spellcheck="false">
+                <div id="guest-error" class="error" aria-live="polite"></div>
+                <div class="buttons">
+                    <button type="button" id="guest-cancel"></button>
+                    <button type="button" id="guest-signin"></button>
+                    <button type="submit" id="guest-play" class="primary"></button>
+                </div>
+            </form>
         </div>
     </main>
 
@@ -335,48 +388,276 @@
                the page read /api/v1/me: mark the page signed out, so the
                account checks, the finder's "Sign in to join" and the prefs
                sync all see it, and stay here; the empty error lets the C
-               caller show its own translated message. */
-            wbMintJoinCode: function(gameKey, navigateOn401) {
-                return fetch('/api/join', {
-                    method: 'POST',
-                    credentials: 'same-origin',
-                    headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-                    body: JSON.stringify({ game_key: gameKey })
-                }).then(function(r) {
-                    if (r.status === 401) {
+               caller show its own translated message.
+
+               Guest play. opts.text holds the guest dialog's translated text;
+               without it there is no dialog and the above is all that
+               happens. opts.guest is 0 to ask without a name first, offering
+               the dialog only when a 401 says guest_allowed: true (a /join/
+               link opened signed out); 1 to open the dialog straight away
+               (the finder's Play as guest); 2 to ask again under the name the
+               last guest code of this join was minted for (a password retry),
+               opening the dialog only if that fails. player_name is sent only
+               after the player chose Play as guest. A guest mint resolves
+               with guest: true, and Cancel with cancelled: true. */
+            wbMintJoinCode: function(gameKey, navigateOn401, opts) {
+                var text = (opts && opts.text) ? opts.text : null;
+                var guestMode = (opts && opts.guest) ? opts.guest : 0;
+                var post = function(body) {
+                    return fetch('/api/join', {
+                        method: 'POST',
+                        credentials: 'same-origin',
+                        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+                        body: JSON.stringify(body)
+                    }).then(function(r) {
+                        return r.text().then(function(t) {
+                            var j = null, parsed = true;
+                            try { j = JSON.parse(t); } catch (e) { parsed = false; }
+                            return { status: r.status, json: j, parsed: parsed, body: t };
+                        });
+                    });
+                };
+                /* Route the game socket through the measured relay before
+                   resolving — the socket opens right after the C caller gets
+                   the code. Wait for the latency test (started at load or when
+                   the finder opened, so usually done; started here if neither
+                   ran) so the measured relay wins, not the default. */
+                var useCode = function(code, guest) {
+                    return Module.wbRelayProbe().then(function() {
+                        var region = window.WB_RELAY || WB_DEFAULT;
+                        Module.websocket.url = wbRelayWsUrl(region, code);
+                        return { status: 200, code: code, error: '', guest: guest };
+                    });
+                };
+                /* Any answer but a 401, as it always was read. */
+                var settle = function(res) {
+                    var code = '', error = '';
+                    var j = res.json;
+                    if (res.parsed) {
+                        if (j && j.join_code) { code = j.join_code; }
+                        if (j && j.error) { error = j.error; }
+                    } else {
+                        error = res.body;
+                    }
+                    if (res.status === 200 && code) {
+                        return useCode(code, false);
+                    }
+                    return { status: res.status, code: code, error: error };
+                };
+                /* The login, and back: to this address for a /join/ link, to
+                   the finder for a join the finder started (its /join/ address
+                   may be dead by the time the player is back). */
+                var signIn = function() {
+                    var back = navigateOn401 ? window.location.href
+                        : window.location.origin + Module.wbMenuUrl() + '?finder=1';
+                    window.location.href = 'https://www.winbolo.net/login?return=' +
+                        encodeURIComponent(back);
+                };
+                var guestFlow = function() {
+                    return Module.wbGuestDialog(gameKey, text, post, signIn)
+                        .then(function(res) {
+                            if (res.code) { return useCode(res.code, true); }
+                            return res;
+                        });
+                };
+
+                if (text && guestMode === 1) {
+                    return guestFlow();
+                }
+                if (text && guestMode === 2 && window.WB_GUEST_NAME) {
+                    return post({ game_key: gameKey, player_name: window.WB_GUEST_NAME })
+                        .then(function(res) {
+                            var j = res.json;
+                            if (res.status === 200 && j && j.join_code) {
+                                if (j.player_name) { window.WB_GUEST_NAME = j.player_name; }
+                                return useCode(j.join_code, true);
+                            }
+                            return guestFlow();
+                        }).catch(function() { return guestFlow(); });
+                }
+                return post({ game_key: gameKey }).then(function(res) {
+                    if (res.status === 401) {
                         if (!navigateOn401) {
                             window.WB_PREFS_AUTH = false;
                             window.WB_PREFS_NAME = '';
+                        }
+                        /* An older WinBolo.net sends no guest_allowed, which
+                           reads as false: today's answer, unchanged. */
+                        if (text && res.json && res.json.guest_allowed === true) {
+                            return guestFlow();
+                        }
+                        if (!navigateOn401) {
                             return { status: 401, code: '', error: '' };
                         }
-                        window.location.href = 'https://www.winbolo.net/login?return=' +
-                            encodeURIComponent(window.location.href);
+                        signIn();
                         return { status: 401, code: '', error: 'Sign in to join.' };
                     }
-                    return r.text().then(function(body) {
-                        var code = '', error = '';
-                        try {
-                            var j = JSON.parse(body);
-                            if (j && j.join_code) { code = j.join_code; }
-                            if (j && j.error) { error = j.error; }
-                        } catch (e) { error = body; }
-                        if (r.status === 200 && code) {
-                            // Route the game socket through the measured relay before
-                            // resolving — the socket opens right after the C caller
-                            // gets the code. Wait for the latency test (started at
-                            // load or when the finder opened, so usually done; started
-                            // here if neither ran) so the measured relay wins, not the
-                            // default.
-                            return Module.wbRelayProbe().then(function() {
-                                var region = window.WB_RELAY || WB_DEFAULT;
-                                Module.websocket.url = wbRelayWsUrl(region, code);
-                                return { status: 200, code: code, error: '' };
-                            });
-                        }
-                        return { status: r.status, code: code, error: error };
-                    });
+                    return settle(res);
                 }).catch(function() {
                     return { status: -1, code: '', error: 'Could not reach the server to get a join code.' };
+                });
+            },
+
+            /* The guest dialog, for wbMintJoinCode. Asks for a name (the last
+               guest name this browser used, from localStorage, filled in),
+               checks it with the game's own name rules (wbWasmGuestNameCheck)
+               and posts it until WinBolo.net hands out a code or the player
+               gives up. Resolves { code } with the join code, or the same
+               { status, code, error } a mint resolves with: cancelled: true
+               for Cancel, 401 for Sign in (the page is leaving for the
+               login), or WinBolo.net's own answer when it refuses the game
+               outright. A refused name, a busy service or a failed request
+               stays in the dialog with the reason shown.
+
+               The game's keyboard handler listens on the window and would
+               take the keys typed here, so the dialog stops them on their way
+               up; Enter plays and Escape cancels. The page is waiting inside
+               the mint the whole time, so the only call into the game is the
+               name check, which never waits. */
+            wbGuestDialog: function(gameKey, text, post, signIn) {
+                var el = document.getElementById('guest');
+                var form = document.getElementById('guest-form');
+                var input = document.getElementById('guest-name');
+                var errEl = document.getElementById('guest-error');
+                var label = document.getElementById('guest-name-label');
+                var playBtn = document.getElementById('guest-play');
+                var signInBtn = document.getElementById('guest-signin');
+                var cancelBtn = document.getElementById('guest-cancel');
+                var MAX_CHARS = 32;
+
+                document.getElementById('guest-prompt').textContent = text.prompt || '';
+                label.textContent = text.nameLabel || '';
+                playBtn.textContent = text.play || '';
+                signInBtn.textContent = text.signIn || '';
+                cancelBtn.textContent = text.cancel || '';
+                errEl.textContent = '';
+                label.hidden = false;
+                input.hidden = false;
+                playBtn.hidden = false;
+                var last = '';
+                try { last = window.localStorage.getItem('wbGuestName') || ''; }
+                catch (e) { last = ''; }
+                input.value = last;
+
+                /* The game's own rules, through the module. A failed call
+                   falls back to trimmed, not empty and not too long. */
+                var checkName = function(raw) {
+                    try {
+                        var r = Module.ccall('wbWasmGuestNameCheck', 'string',
+                                             ['string'], [raw]);
+                        if (typeof r === 'string' && r.length > 0) {
+                            return r.charAt(0) === 'N'
+                                ? { name: r.substring(1), error: '' }
+                                : { name: '', error: r.substring(1) };
+                        }
+                    } catch (e) {
+                        console.error('[join] guest name check failed', e);
+                    }
+                    var t = raw.trim();
+                    if (t.length === 0) { return { name: '', error: text.invalid || '' }; }
+                    if (Array.from(t).length > MAX_CHARS) {
+                        return { name: '', error: text.tooLong || '' };
+                    }
+                    return { name: t, error: '' };
+                };
+
+                return new Promise(function(resolve) {
+                    var busy = false;
+                    var setBusy = function(on) {
+                        busy = on;
+                        input.disabled = on;
+                        playBtn.disabled = on;
+                        signInBtn.disabled = on;
+                        cancelBtn.disabled = on;
+                    };
+                    var stopKeys = function(e) {
+                        e.stopPropagation();
+                        if (e.type === 'keydown' && e.key === 'Escape') {
+                            e.preventDefault();
+                            if (!busy) { finish({ status: -2, code: '', error: '', cancelled: true }); }
+                        }
+                    };
+                    var finish = function(res) {
+                        el.classList.add('hidden');
+                        el.removeEventListener('keydown', stopKeys);
+                        el.removeEventListener('keyup', stopKeys);
+                        el.removeEventListener('keypress', stopKeys);
+                        form.onsubmit = null;
+                        signInBtn.onclick = null;
+                        cancelBtn.onclick = null;
+                        setBusy(false);
+                        var canvas = document.getElementById('canvas');
+                        if (canvas) { canvas.focus(); }
+                        resolve(res);
+                    };
+                    var showError = function(msg) {
+                        errEl.textContent = msg || '';
+                    };
+                    /* The game will not take guests: leave only Sign in and
+                       Cancel. */
+                    var refuseGuests = function() {
+                        showError(text.notAllowed);
+                        label.hidden = true;
+                        input.hidden = true;
+                        playBtn.hidden = true;
+                        signInBtn.focus();
+                    };
+
+                    el.addEventListener('keydown', stopKeys);
+                    el.addEventListener('keyup', stopKeys);
+                    el.addEventListener('keypress', stopKeys);
+                    cancelBtn.onclick = function() {
+                        if (!busy) { finish({ status: -2, code: '', error: '', cancelled: true }); }
+                    };
+                    signInBtn.onclick = function() {
+                        if (busy) { return; }
+                        signIn();
+                        finish({ status: 401, code: '', error: '' });
+                    };
+                    form.onsubmit = function(e) {
+                        e.preventDefault();
+                        if (busy || playBtn.hidden) { return; }
+                        var checked = checkName(input.value);
+                        if (checked.error) {
+                            showError(checked.error);
+                            input.focus();
+                            return;
+                        }
+                        showError('');
+                        setBusy(true);
+                        post({ game_key: gameKey, player_name: checked.name }).then(function(res) {
+                            var j = res.json || {};
+                            setBusy(false);
+                            if (res.status === 200 && j.join_code) {
+                                try { window.localStorage.setItem('wbGuestName', checked.name); }
+                                catch (e) {}
+                                window.WB_GUEST = true;
+                                window.WB_GUEST_NAME = j.player_name || checked.name;
+                                finish({ code: j.join_code });
+                            } else if (res.status === 422) {
+                                showError(j.code === 'name_reserved' ? text.taken : text.invalid);
+                                input.focus();
+                                input.select();
+                            } else if (res.status === 429 || res.status === 503) {
+                                showError(text.tryLater);
+                                playBtn.focus();
+                            } else if (res.status === 403 && j.code === 'guests_not_allowed') {
+                                refuseGuests();
+                            } else {
+                                finish({ status: res.status,
+                                         code: '',
+                                         error: res.parsed ? (j.error || '') : res.body });
+                            }
+                        }).catch(function() {
+                            setBusy(false);
+                            showError(text.unreachable);
+                            playBtn.focus();
+                        });
+                    };
+
+                    el.classList.remove('hidden');
+                    input.focus();
+                    input.select();
                 });
             },
 
@@ -462,6 +743,10 @@
         /* Prevent the browser from intercepting Ctrl+key shortcuts so they
            reach the WASM SDL event loop instead. */
         document.addEventListener('keydown', function(e) {
+            /* Not while typing in the guest dialog, where Ctrl+A selects. */
+            if (e.target && e.target.closest && e.target.closest('#guest')) {
+                return;
+            }
             if (e.ctrlKey && !e.altKey && !e.metaKey) {
                 var k = e.key.toLowerCase();
                 /* The sdl3imgui.cpp Ctrl shortcuts, plus the keys pressed while

@@ -360,6 +360,13 @@ static void renderConsentDialog(void) {
             ImGui::CloseCurrentPopup();
         }
         ImGui::EndPopup();
+    } else if (s_consentOpenCalled) {
+        /* Closed without an answer: another popup opened in its place. Only
+         * the two buttons write [NEWS] AutoShow, so it is still "unset" and
+         * the question is asked again at the next launch, as it is for a
+         * player who quits without answering. Drop it for this run. */
+        s_consentOpen       = false;
+        s_consentOpenCalled = false;
     }
 }
 
@@ -422,7 +429,13 @@ static void renderItem(const WbnNewsItem &item, const NewsBody &body) {
     cfg.tooltipCallback = &newsTooltipCallback;
     cfg.formatCallback  = &newsMarkdownFormatCallback;
     cfg.userData        = const_cast<NewsBody *>(&body);
+    /* imgui_markdown underlines links with AddLine and was written for
+     * ImGui before 1.93. From 1.93 the same call draws the line half a
+     * pixel up and left, across two pixel rows. The vendored file is left
+     * as published, so the old line position is asked for here. */
+    ImGui::GetWindowDrawList()->PushDrawFlag(ImDrawFlags_StrokeLegacy, true);
     ImGui::Markdown(body.md.c_str(), body.md.size(), cfg);
+    ImGui::GetWindowDrawList()->PopDrawFlag();
 
     /* Comments link — TextLink renders without auto-opening so we can
      * route the click through our scheme-filtered helper rather than

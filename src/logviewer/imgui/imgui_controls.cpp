@@ -59,7 +59,6 @@ extern "C" {
     void lv_screenSpecJumpToLive(void);
     void lv_clientMutexWaitFor(void);
     void lv_clientMutexRelease(void);
-    void lv_drawDirtyScreen(void);
 }
 
 static LogViewerState *s_lv = nullptr;
@@ -246,9 +245,7 @@ static void seek_wheel_step(const ImVec2 &a, const ImVec2 &b) {
         lv_windowPause();
     }
     lv_clientMutexWaitFor();
-    lv_drawDirtyScreen();
     lv_screenSeekToTimeMs(step.targetMs);
-    lv_drawDirtyScreen();
     lv_clientMutexRelease();
     lv_windowNeedRedraw();
     if (wasPlaying) {

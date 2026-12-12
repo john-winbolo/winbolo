@@ -55,6 +55,7 @@
                             * fragment is pinned against it below */
 #include "control_event.h"
 #include "netpacks.h"
+#include "pause_state.h"   /* SIM_PAUSE_FLAG_* — the pause state's flags */
 #include "player_flags.h"  /* CLIENT_TYPE_COUNT / CLIENT_TYPE_UNKNOWN */
 #include "transport_udp_internal.h"
 
@@ -516,7 +517,8 @@ static EncodeResult encodeSpectatorChatBody(const ControlEvent *evt,
  *   [pillDecay 2 BE] [baseDecay 2 BE] [allyDecay 2 BE]
  *   [classicMode 1] [alliesInTrees 1] [voiceMode 1]
  *   [overviewWindow 1] [lineOfSight 1] [smartPingsOff 1] [modsOff 1]
- *   [positionalSound 1]
+ *   [positionalSound 1] [pillsStartHeated 1] [heatedPillCount 1]
+ *   [pausesPerPlayer 1]
  *
  * A new field goes where it belongs in the layout, and every field
  * after it moves; the sender and the receiver are built from the same
@@ -533,10 +535,11 @@ static EncodeResult encodeSpectatorChatBody(const ControlEvent *evt,
  * + hostSlot(1) + three view
  * policies(3) + three view decay seconds(6) + classicMode(1)
  * + alliesInTrees(1) + voiceMode(1) + overviewWindow(1) + lineOfSight(1)
- * + smartPingsOff(1) + modsOff(1) + positionalSound(1). */
+ * + smartPingsOff(1) + modsOff(1) + positionalSound(1)
+ * + pillsStartHeated(1) + heatedPillCount(1) + pausesPerPlayer(1). */
 #define LOBBY_SETTINGS_WIRE_PAYLOAD \
     (LOBBY_SETTINGS_WIRE_PAYLOAD_BASE + 4 + 1 + 1 + 4 + 1 + 3 + 6 + 1 + 1 + 1 \
-     + 1 + 1 + 1 + 1 + 1)
+     + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1)
 
 /* The scenario tail, written only when the lobby has one. A lobby with no
  * scenario writes exactly LOBBY_SETTINGS_WIRE_PAYLOAD bytes and nothing
@@ -550,7 +553,7 @@ static EncodeResult encodeSpectatorChatBody(const ControlEvent *evt,
  * so none of the offsets ahead of it move.
  *
  * Worst case measured: 1 + 1 + 64 + 128 + 256 + 1 + 1 + 1 + 1 + 1 = 455, on
- * top of LOBBY_SETTINGS_WIRE_PAYLOAD's 83, so 538 bytes against a 1021-byte
+ * top of LOBBY_SETTINGS_WIRE_PAYLOAD's 86, so 541 bytes against a 1021-byte
  * segment. The two asserts behind the encoder are what hold that. */
 #define LOBBY_SETTINGS_WIRE_SCENARIO_MAX                                   \
     (1 + 1 + (1 + (LOBBY_SCENARIO_NAME_LEN - 1))                           \
@@ -632,6 +635,12 @@ static EncodeResult encodeLobbySettingsBody(const ControlEvent *evt,
     buf[pos++] = evt->u.lobbySettings.lobbyModsOff ? 1 : 0;
     /* Plain sense: 1 means sounds carry a side and a banded distance. */
     buf[pos++] = evt->u.lobbySettings.lobbyPositionalSound ? 1 : 0;
+    /* Plain sense: 1 means the game keeps the map's pillbox speeds. Then
+     * how many of the lobby map's pillboxes start faster than normal. */
+    buf[pos++] = evt->u.lobbySettings.lobbyPillsStartHeated ? 1 : 0;
+    buf[pos++] = evt->u.lobbySettings.lobbyHeatedPillCount;
+    /* The Pauses per player count, 0 to SIM_PAUSES_PER_PLAYER_MAX. */
+    buf[pos++] = evt->u.lobbySettings.lobbyPausesPerPlayer;
     /* Nothing past here for a lobby with no scenario. */
     if (hasScenario) {
         buf[pos++] = (uint8_t)evt->u.lobbySettings.scenarioSource;
@@ -1595,6 +1604,52 @@ static bool decodeVoiceEveryoneBody(const uint8_t *buf, size_t len,
     memset(outEvt, 0, sizeof(*outEvt));
     outEvt->type = CTRL_VOICE_EVERYONE;
     outEvt->u.voiceEveryone.on = (buf[0] == 1);
+    return true;
+}
+
+/* CTRL_PAUSE_STATE body wire format (fixed length):
+ *   [flags 1] [reason 1] [who 1] [timeLeftSec 2] [countdownSec 1]
+ *   [cooldownSec 1] [pausesPerPlayer 1] [pausesLeft MAX_TANKS]
+ * Big-endian timeLeftSec; pausesLeft is one byte per player slot, slot 0
+ * first. A shorter body is refused. A longer one is read for its first
+ * PAUSE_STATE_BODY_PAYLOAD bytes. flags is kept to the two bits
+ * pause_state.h defines; the other fields are kept as they arrived.
+ * Delivered body-only on CHANNEL_CONTROL. */
+#define PAUSE_STATE_BODY_PAYLOAD (8 + MAX_TANKS)
+
+/* recipient: safe — ignored. */
+static EncodeResult encodePauseStateBody(const ControlEvent *evt,
+                                         const struct UdpServerClient *recipient,
+                                         uint8_t *buf, size_t bufCap,
+                                         size_t *outLen) {
+    (void)recipient;
+    if (bufCap < PAUSE_STATE_BODY_PAYLOAD) return ENCODE_OVERFLOW;
+    buf[0] = evt->u.pauseState.flags;
+    buf[1] = evt->u.pauseState.reason;
+    buf[2] = evt->u.pauseState.who;
+    packU16(buf + 3, evt->u.pauseState.timeLeftSec);
+    buf[5] = evt->u.pauseState.countdownSec;
+    buf[6] = evt->u.pauseState.cooldownSec;
+    buf[7] = evt->u.pauseState.pausesPerPlayer;
+    memcpy(buf + 8, evt->u.pauseState.pausesLeft, MAX_TANKS);
+    *outLen = PAUSE_STATE_BODY_PAYLOAD;
+    return ENCODE_OK;
+}
+
+static bool decodePauseStateBody(const uint8_t *buf, size_t len,
+                                 ControlEvent *outEvt) {
+    if (len < PAUSE_STATE_BODY_PAYLOAD) return false;
+    memset(outEvt, 0, sizeof(*outEvt));
+    outEvt->type = CTRL_PAUSE_STATE;
+    outEvt->u.pauseState.flags =
+        (uint8_t)(buf[0] & (SIM_PAUSE_FLAG_BOTS | SIM_PAUSE_FLAG_GAME));
+    outEvt->u.pauseState.reason          = buf[1];
+    outEvt->u.pauseState.who             = buf[2];
+    outEvt->u.pauseState.timeLeftSec     = unpackU16(buf + 3);
+    outEvt->u.pauseState.countdownSec    = buf[5];
+    outEvt->u.pauseState.cooldownSec     = buf[6];
+    outEvt->u.pauseState.pausesPerPlayer = buf[7];
+    memcpy(outEvt->u.pauseState.pausesLeft, buf + 8, MAX_TANKS);
     return true;
 }
 
@@ -2755,6 +2810,22 @@ static bool decodeLobbySettingsBody(const uint8_t *buf, size_t len,
      * A short body leaves it false, which sends every sound centred. */
     if (len >= pos + 1) {
         outEvt->u.lobbySettings.lobbyPositionalSound = buf[pos++] ? true : false;
+    }
+    /* Pillboxes start heated and the heated count, in the fixed part ahead
+     * of the scenario tail as well. A short body leaves both zero: every
+     * pillbox starts at the normal interval and the lobby offers nothing. */
+    if (len >= pos + 1) {
+        outEvt->u.lobbySettings.lobbyPillsStartHeated =
+            buf[pos++] ? true : false;
+    }
+    if (len >= pos + 1) {
+        outEvt->u.lobbySettings.lobbyHeatedPillCount = buf[pos++];
+    }
+    /* Pauses per player, the last byte of the fixed part. Stored raw; the
+     * client clamps it where it applies the event. A short body leaves it
+     * zero: players cannot pause. */
+    if (len >= pos + 1) {
+        outEvt->u.lobbySettings.lobbyPausesPerPlayer = buf[pos++];
     }
     /* The scenario tail. A body that stops here came from a lobby with no
      * scenario, and the memset above has already left every field of it
@@ -4015,6 +4086,7 @@ static const ControlEncodeBodyFn s_bodyEncoders[CTRL_EVENT_TYPE_COUNT] = {
     [CTRL_LOBBY_SCRIPT_SETTING]  = encodeLobbyScriptSettingBody,
     [CTRL_LOBBY_BRAIN_ANNOUNCE]  = encodeLobbyBrainAnnounceBody,
     [CTRL_LOBBY_BOT_POOL_INFO]   = encodeLobbyBotPoolInfoBody,
+    [CTRL_PAUSE_STATE]           = encodePauseStateBody,
 };
 
 static const ControlDecodeBodyFn s_bodyDecoders[CTRL_EVENT_TYPE_COUNT] = {
@@ -4073,6 +4145,7 @@ static const ControlDecodeBodyFn s_bodyDecoders[CTRL_EVENT_TYPE_COUNT] = {
     [CTRL_LOBBY_SCRIPT_SETTING]  = decodeLobbyScriptSettingBody,
     [CTRL_LOBBY_BRAIN_ANNOUNCE]  = decodeLobbyBrainAnnounceBody,
     [CTRL_LOBBY_BOT_POOL_INFO]   = decodeLobbyBotPoolInfoBody,
+    [CTRL_PAUSE_STATE]           = decodePauseStateBody,
 };
 
 ControlEncodeFn transportControlCodecEncoder(ControlEventType type) {
@@ -4195,6 +4268,7 @@ const char *controlEventTypeName(ControlEventType type) {
     case CTRL_SCN_STATUS:             return "CTRL_SCN_STATUS";
     case CTRL_VOICE_EVERYONE:         return "CTRL_VOICE_EVERYONE";
     case CTRL_SCN_POPUP:              return "CTRL_SCN_POPUP";
+    case CTRL_PAUSE_STATE:            return "CTRL_PAUSE_STATE";
     case CTRL_EVENT_TYPE_COUNT:
         break;
     }

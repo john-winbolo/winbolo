@@ -174,18 +174,21 @@ static bool sendAll(bolo_socket_t s, const char *data, size_t len) {
 /*********************************************************
 *NAME:          sendAnswer
 *PURPOSE:
-* Answers one request with a 200 and a JSON body. A
-* server/register gets the key and token pair the register
-* apply path reads; everything else gets {}. No
-* Connection: close, so the client decides whether the
+* Answers one request with a JSON body: a 200, or the
+* status the case asked this request to fail with. On a
+* 200 a server/register gets the key and token pair the
+* register apply path reads and everything else gets {}.
+* No Connection: close, so the client decides whether the
 * connection is kept.
 *********************************************************/
-static bool sendAnswer(bolo_socket_t s, const char *path) {
+static bool sendAnswer(bolo_socket_t s, const char *path, int status) {
   char body[256];
   char msg[512];
   int len;
 
-  if (strstr(path, "server/register") != NULL) {
+  if (status != 200) {
+    snprintf(body, sizeof(body), "{\"ok\":false,\"error\":\"test\"}");
+  } else if (strstr(path, "server/register") != NULL) {
     snprintf(body, sizeof(body),
              "{\"server_key\":\"%s\",\"server_token\":\"%s\"}",
              WBN_TEST_REGISTER_KEY, WBN_TEST_REGISTER_TOKEN);
@@ -193,11 +196,12 @@ static bool sendAnswer(bolo_socket_t s, const char *path) {
     snprintf(body, sizeof(body), "{}");
   }
   len = snprintf(msg, sizeof(msg),
-                 "HTTP/1.1 200 OK\r\n"
+                 "HTTP/1.1 %d %s\r\n"
                  "Content-Type: application/json\r\n"
                  "Content-Length: %u\r\n"
                  "\r\n"
                  "%s",
+                 status, (status == 200) ? "OK" : "Error",
                  (unsigned int)strlen(body), body);
   if (len <= 0) {
     return FALSE;
@@ -227,6 +231,7 @@ static bool answerRequests(WbnTestListener *ln, WbnTestConn *c) {
     size_t bodyLen;
     size_t kept;
     int    index;
+    int    status;
 
     if (hdrEnd == NULL) {
       return TRUE;
@@ -257,7 +262,13 @@ static bool answerRequests(WbnTestListener *ln, WbnTestConn *c) {
     if (ln->holdMs > 0) {
       SDL_Delay((Uint32)ln->holdMs);
     }
-    if (!sendAnswer(c->sock, path)) {
+    status = 200;
+    if (ln->failPath[0] != '\0' && strstr(path, ln->failPath) != NULL &&
+        SDL_GetAtomicInt(&ln->failLeft) > 0) {
+      SDL_AddAtomicInt(&ln->failLeft, -1);
+      status = ln->failStatus;
+    }
+    if (!sendAnswer(c->sock, path, status)) {
       return FALSE;
     }
     SDL_AddAtomicInt(&ln->requests, 1);
@@ -429,6 +440,16 @@ void wbnTestListenerStop(WbnTestListener *ln) {
   }
 }
 
+void wbnTestListenerFailNext(WbnTestListener *ln, const char *path,
+                             int status, int count) {
+  /* The count goes to 0 first and is raised last, so the listener thread
+   * never pairs a live count with a half-written path. */
+  SDL_SetAtomicInt(&ln->failLeft, 0);
+  snprintf(ln->failPath, sizeof(ln->failPath), "%s", path);
+  ln->failStatus = status;
+  SDL_SetAtomicInt(&ln->failLeft, count);
+}
+
 int wbnTestWaitForRequests(WbnTestListener *ln, int want, int timeoutMs) {
   int waited = 0;
 
@@ -478,6 +499,8 @@ int main(int argc, char **argv) {
     ok = wbnTestForcedUpdateFullQueue();
   } else if (strcmp(name, "scenario_fields") == 0) {
     ok = wbnTestScenarioFields();
+  } else if (strcmp(name, "join_code_reply") == 0) {
+    ok = wbnTestJoinCodeReply();
   } else if (strcmp(name, "announce_hosts_rule") == 0) {
     ok = wbnTestAnnounceHostsRule();
   } else if (strcmp(name, "api_url_for_host") == 0) {
@@ -490,14 +513,33 @@ int main(int argc, char **argv) {
     ok = wbnTestMapLookupRestartsHttp();
   } else if (strcmp(name, "stop_during_lookup") == 0) {
     ok = wbnTestStopDuringLookup();
+  } else if (strcmp(name, "game_over_json") == 0) {
+    ok = wbnTestGameOverJson();
+  } else if (strcmp(name, "game_over_before_quit_queued") == 0) {
+    ok = wbnTestGameOverBeforeQuitQueued();
+  } else if (strcmp(name, "game_over_before_quit_on_caller") == 0) {
+    ok = wbnTestGameOverBeforeQuitOnCaller();
+  } else if (strcmp(name, "game_over_before_quit_goodbye") == 0) {
+    ok = wbnTestGameOverBeforeQuitGoodbye();
+  } else if (strcmp(name, "game_over_deferred_rotation") == 0) {
+    ok = wbnTestGameOverDeferredRotation();
+  } else if (strcmp(name, "game_over_refused_not_repeated") == 0) {
+    ok = wbnTestGameOverRefusedNotRepeated();
+  } else if (strcmp(name, "game_over_dropped_when_switched_off") == 0) {
+    ok = wbnTestGameOverDroppedWhenSwitchedOff();
   } else {
     fprintf(stderr,
             "usage: %s posts_share_connection|leave_returns_at_once|"
             "worker_outlives_session|job_result_returns|log_upload_runs|"
             "key_stamped_at_fire_time|queue_cap_refuses_posts|"
-            "forced_update_full_queue|scenario_fields|announce_hosts_rule|"
+            "forced_update_full_queue|scenario_fields|join_code_reply|"
+            "announce_hosts_rule|"
             "api_url_for_host|hosted_job_host|announce_posts|"
-            "map_lookup_restarts_http|stop_during_lookup\n",
+            "map_lookup_restarts_http|stop_during_lookup|game_over_json|"
+            "game_over_before_quit_queued|game_over_before_quit_on_caller|"
+            "game_over_before_quit_goodbye|game_over_deferred_rotation|"
+            "game_over_refused_not_repeated|"
+            "game_over_dropped_when_switched_off\n",
             argv[0]);
     SDL_Quit();
     bolo_net_cleanup();

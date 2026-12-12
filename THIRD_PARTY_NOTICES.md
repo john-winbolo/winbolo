@@ -62,18 +62,18 @@ that can be combined with it, except the Steamworks SDK, which is covered by
 ## FetchContent Dependencies (downloaded at build time)
 
 ### SDL3 (Simple DirectMedia Layer)
-- Version: 3.4.14
+- Version: 3.4.22
 - License: Zlib
 - https://github.com/libsdl-org/SDL
 
 ### SDL3_ttf
-- Version: 3.2.0
+- Version: 3.2.2
 - License: Zlib
 - https://github.com/libsdl-org/SDL_ttf
 - Pulls in FreeType (FreeType License) and HarfBuzz (MIT)
 
 ### Dear ImGui
-- Version: v1.92.9b-docking (the wasm client and log viewer track the docking branch)
+- Version: v1.93.1-docking (the wasm client and log viewer track the docking branch)
 - License: MIT
 - https://github.com/ocornut/imgui
 
@@ -90,17 +90,17 @@ that can be combined with it, except the Steamworks SDK, which is covered by
 - Runs the bot brains. Not available on wasm or iOS.
 
 ### zlib (includes minizip)
-- Version: 1.3.1
+- Version: 1.4
 - License: Zlib
 - https://github.com/madler/zlib
 
 ### cJSON
-- Version: 1.7.18
+- Version: 1.7.19
 - License: MIT
 - https://github.com/DaveGamble/cJSON
 
 ### libopus
-- Version: 1.5.2
+- Version: 1.6.1
 - License: BSD 3-Clause, with the royalty-free patent licenses listed in its COPYING
 - https://github.com/xiph/opus
 - The voice chat codec, in the desktop and wasm clients. The dedicated server forwards encoded frames without decoding them and does not link it.
@@ -112,12 +112,12 @@ that can be combined with it, except the Steamworks SDK, which is covered by
 - Echo cancellation, noise suppression and automatic gain control on captured voice. Desktop client only — the browser gets these from getUserMedia.
 
 ### curl (Windows only; Linux/macOS use system libcurl)
-- Version: 8.12.1
+- Version: 8.23.0
 - License: MIT
 - https://github.com/curl/curl
 
 ### libmaxminddb (optional, for GeoIP)
-- Version: 1.12.2
+- Version: 1.14.1
 - License: Apache 2.0
 - https://github.com/maxmind/libmaxminddb
 
@@ -133,13 +133,13 @@ that can be combined with it, except the Steamworks SDK, which is covered by
   `THIRD_PARTY_NOTICES-onnxruntime.txt`, beside this file.
 
 ### libplum (optional, BOLO_PORTMAP; not built on iOS or wasm)
-- Version: 0.5.3
+- Version: 0.6.0
 - License: Mozilla Public License 2.0
 - https://github.com/paullouisageneau/libplum
 - UPnP / NAT-PMP / PCP port mapping for hosted servers
 
 ### sentry-native (optional, ENABLE_SENTRY; desktop)
-- Version: 0.14.2
+- Version: 0.17.7
 - License: MIT
 - https://github.com/getsentry/sentry-native
 - On Windows (MSVC) and Linux, sentry-native is built with its crashpad
@@ -155,7 +155,7 @@ that can be combined with it, except the Steamworks SDK, which is covered by
 - https://github.com/getsentry/mini_chromium
 
 ### sentry-cocoa (optional, ENABLE_SENTRY; iOS)
-- Version: 9.8.0
+- Version: 9.36.1
 - License: MIT
 - https://github.com/getsentry/sentry-cocoa
 
@@ -338,6 +338,14 @@ that can be combined with it, except the Steamworks SDK, which is covered by
 - https://github.com/microsoft/vscode-codicons
 - Author: Microsoft Corporation
 - github.svg is the icon as published (src/icons/github.svg), used for the repository link in the About box. github-outline.svg is a modified copy for the main menu: coordinates rounded and shifted on to a 24-unit grid, the cat stroked rather than filled, and the viewBox padded so the mark draws smaller.
+
+### List of Dirty, Naughty, Obscene, and Otherwise Bad Words
+- Location: src/third_party/ldnoobw/ (the lists as published), src/bolo/word_filter_data.inc (the table built from them, compiled into the game and the Log Viewer)
+- License: Creative Commons Attribution 4.0 International (CC BY 4.0), https://creativecommons.org/licenses/by/4.0/
+- https://github.com/LDNOOBW/List-of-Dirty-Naughty-Obscene-and-Otherwise-Bad-Words
+- Author: Shutterstock, Inc. and contributors
+- Version: commit 5faf2ba42d7b1c0977169ec3611df25a3c08eb13
+- The words the Hide Offensive Words setting hides in chat and player names. The files in src/third_party/ldnoobw/ are unmodified. The table is a modified copy, built by tools/gen_word_filter.py: it holds the English list, the lists of the languages the game is translated into, and the Arabic, Persian, Hindi and Thai lists; terms are lower-cased and merged, single Chinese, Japanese and Korean characters are dropped, and the terms in tools/word_filter_remove.txt are taken out.
 
 ### flag-icons
 - Location: data/flags/

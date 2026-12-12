@@ -43,10 +43,10 @@
 #include "tiles.h"
 #include "lv_pillbox.h"
 #include "lv_bases.h"
-#include "lv_screencalc.h"
-#include "lv_screentank.h"
-#include "lv_screenlgm.h"
-#include "lv_screenbullet.h"
+#include "screencalc.h"
+#include "screentank.h"
+#include "screenlgm.h"
+#include "screenbullet.h"
 #include "lv_starts.h"
 #include "lv_util.h"
 #include "lv_shells.h"
@@ -84,6 +84,7 @@
 #include "shell_lgm_rewind.h"     /* the builders' shorter rewind */
 #include "lv_server_check.h"      /* the Server Check of the hit boxes */
 #include "builder_check_record.h" /* log_BuilderCheck payload */
+#include "lv_pause_line.h"        /* log_Pause / log_Resume payloads and their lines */
 
 /* The middle of the visible map from the start of the view (defined with
  * lv_screenSetViewInset). */
@@ -2234,22 +2235,22 @@ int a = (scrY*(lv_screenGetSizeX()+1))+scrX ;
 
     switch (currentPos) {
     case ROAD:
-      returnValue = lv_screenCalcRoad(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
+      returnValue = screenCalcRoad(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
       break;
     case BUILDING:
-      returnValue = lv_screenCalcBuilding(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
+      returnValue = screenCalcBuilding(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
       break;
     case FOREST:
-      returnValue = lv_screenCalcForest(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
+      returnValue = screenCalcForest(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
       break;
     case RIVER:
-      returnValue = lv_screenCalcRiver(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
+      returnValue = screenCalcRiver(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
       break;
     case DEEP_SEA:
-      returnValue = lv_screenCalcDeepSea(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
+      returnValue = screenCalcDeepSea(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
       break;
     case BOAT:
-      returnValue = lv_screenCalcBoat(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
+      returnValue = screenCalcBoat(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
       break;
     default:
       returnValue = currentPos;
@@ -2480,9 +2481,9 @@ void lv_screenUpdate(updateType value) {
   shells lagShells = NULL;
 
 
-  lv_screenLgmCreate(&sl);
-  sb = lv_screenBulletsCreate();
-  lv_screenTanksCreate(&st);
+  screenLgmCreate(&sl);
+  sb = screenBulletsCreate();
+  screenTanksCreate(&st);
 
   if (g_lv->logLoaded == FALSE) {
     return;
@@ -2658,9 +2659,9 @@ void lv_screenUpdate(updateType value) {
   if (lagFrame != NULL) {
     lv_shellsDestroy(&lagShells);
   }
-  lv_screenTanksDestroy(&st);
-  lv_screenBulletsDestroy(&sb);
-  lv_screenLgmDestroy(&sl);
+  screenTanksDestroy(&st);
+  screenBulletsDestroy(&sb);
+  screenLgmDestroy(&sl);
 }
 
 /*********************************************************
@@ -3963,6 +3964,19 @@ static void lv_rosterTakePlayers(void) {
  * event line in place of the events panel. */
 static const LvDecodeObserver *s_observer = NULL;
 
+/* How playback of the open log ended (LV_PLAY_END_*, backend.h), and how
+ * many snapshots playback has read. Both start again at each load. */
+static int      s_playEnd       = LV_PLAY_END_NONE;
+static uint32_t s_snapshotsRead = 0;
+/* Whether the load's walk read the log through to its LOG_QUIT. */
+static bool     s_logEndsWithQuit = FALSE;
+
+int lv_screenPlayEnd(void) { return s_playEnd; }
+
+bool lv_screenLogEndsWithQuit(void) { return s_logEndsWithQuit; }
+
+uint32_t lv_screenSnapshotsRead(void) { return s_snapshotsRead; }
+
 void lv_screenSetObserver(const LvDecodeObserver *observer) {
   s_observer  = observer;
   s_eventScan = (observer != NULL) ? TRUE : FALSE;
@@ -4546,6 +4560,32 @@ void lv_screenProcessLog(unsigned short numEvents) {
         }
       }
       break;
+    case log_Pause:
+    case log_Resume:
+      /* A pause of the AI players or of the whole game began or ended: a
+         line of the events panel, of the game kind (lv_pause_line.h). Only a
+         framed file has them. A payload too short to be one is consumed and
+         ignored, and the frame's length below ends the record wherever the
+         read stopped. */
+      if (isV2) {
+        BYTE b[RESUME_RECORD_BYTES];
+        int want = (code == log_Pause) ? PAUSE_RECORD_BYTES : RESUME_RECORD_BYTES;
+        PauseRecord rec;
+        if (evLen >= want && logReadBytes(b, want) == want &&
+            (code == log_Pause ? pauseRecordDecodePause(b, want, &rec)
+                               : pauseRecordDecodeResume(b, want, &rec))) {
+          MessageArgs args;
+          langid lineId;
+          name[0] = '\0';
+          if (lvPauseWhoIsSlot(rec.who)) {
+            lv_playersGetPlayerName(rec.who, name, sizeof(name));
+          }
+          lineId = lvPauseLineChoose(&rec, code == log_Resume, name, &args);
+          lv_messageAdd(LV_EVK_GAME, networkMessage, MESSAGE_NETSERVER, lineId,
+                        &args);
+        }
+      }
+      break;
     case log_BaseSetOwner:
       logReadBytes(&opt1, 1);
       logReadBytes(&opt2, 1);
@@ -5041,8 +5081,10 @@ void lv_screenProcessLog(unsigned short numEvents) {
            leave the report, and the closing of the log, to the playback
            that reaches this byte for real. */
         g_lv->isPlaying = FALSE;
+        s_playEnd = LV_PLAY_END_BAD;
         count = numEvents;
       } else {
+        s_playEnd = LV_PLAY_END_BAD;
         lv_windowStop(TRUE);
         count = numEvents;
       }
@@ -5140,6 +5182,7 @@ bool lv_screenLogTick() {
            switch on a byte it never read on every tick from now on. */
         if (lv_screenSpecIsLiveMode() == FALSE) {
           g_lv->isPlaying = FALSE;
+          s_playEnd = LV_PLAY_END_SHORT;
           lv_messageAdd(LV_EVK_GAME, networkStatus, MESSAGE_NETSERVER, STR_LV_END_OF_LOG, NULL);
           if (s_eventScan == FALSE && s_scanGathers == FALSE) {
             lv_finished();
@@ -5153,6 +5196,7 @@ bool lv_screenLogTick() {
       switch (code) {
       case LOG_QUIT:
         g_lv->isPlaying = FALSE;
+        s_playEnd = LV_PLAY_END_QUIT;
         lv_messageAdd(LV_EVK_GAME, networkStatus, MESSAGE_NETSERVER, STR_LV_END_OF_LOG, NULL);
         /* The text dump and the load read to the end without playback
            having got there, so the host is not told it finished. */
@@ -5168,6 +5212,7 @@ bool lv_screenLogTick() {
           lv_wtCountTick(g_lv->timeRunning, FALSE);
         }
         snapshotTick = TRUE;
+        s_snapshotsRead++;
         lv_processSnapshot();
         returnValue = TRUE;
         break;
@@ -5320,7 +5365,7 @@ void lv_screenFollowCentredTank(void) {
    * host's blit origin comes from a snapshot taken at render time, so a camera
    * move that triggers no re-render would never reach the screen. Matters most
    * for the paused reel, where a focus jump is the only thing moving; during
-   * playback the sprites dirty the screen every tick anyway, so this costs
+   * playback the screen is drawn again every tick anyway, so this costs
    * nothing extra. Skipping the flag when nothing moved keeps a paused,
    * unfocused reel fully idle. */
   if ((BYTE)newOffX != g_lv->xOffset || (BYTE)newOffY != g_lv->yOffset ||
@@ -6280,6 +6325,7 @@ static struct {
   BYTE       savedKey;
   uint64_t   ticks;
   bool       done;
+  bool       sawQuit;
   bool       wantStart;
   uint32_t   startMs;
   LvLoadWalk w;
@@ -6328,6 +6374,7 @@ static bool lv_walkLoadStep(size_t maxBytes) {
       case LOG_QUIT:
         s_walk.ticks++;
         s_walk.done = TRUE;
+        s_walk.sawQuit = TRUE;
         break;
       case LOG_SNAPSHOT: {
         int numRuns = 0;
@@ -6392,6 +6439,7 @@ static void lv_walkLoadEnd(void) {
                                                          : (uint32_t)totalMs;
   }
   s_gameStartMs = s_walk.startMs;
+  s_logEndsWithQuit = s_walk.sawQuit;
   if (s_walk.w.framed) {
     lv_presIndexByKey();
   }
@@ -6924,6 +6972,9 @@ static void lv_screenHoverBaseReset(void);
 /* Drop the previous log and everything that belongs to it. */
 static void lv_screenLoadPrepare(void) {
   s_loadActive = FALSE;
+  s_playEnd = LV_PLAY_END_NONE;
+  s_snapshotsRead = 0;
+  s_logEndsWithQuit = FALSE;
   /* The old recording's base hover, so its selection cannot come back. */
   lv_screenHoverBaseReset();
   lv_blocksDestroy();
@@ -8229,7 +8280,7 @@ void lv_screenSelectItem(BYTE itemType, BYTE itemNum) {
    perspective is the viewer's "self" player (lv_players.h) with a mark that
    says it was picked on purpose. A second pick of the same player turns it
    off. A slot with no player in it changes nothing. The caller holds the
-   client mutex and marks the map for a redraw (lv_drawDirtyScreen). */
+   client mutex. */
 void lv_screenTogglePerspective(BYTE playerNum) {
   if (g_lv == NULL || g_lv->logLoaded == FALSE ||
       lv_playersIsInUse(playerNum) == FALSE) {

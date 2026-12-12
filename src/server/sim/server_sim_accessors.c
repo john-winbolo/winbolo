@@ -826,6 +826,14 @@ void serverSimSetAutoLockOnGameStart(ServerSim *sim, bool v) {
     if (sim) sim->autoLockOnGameStart = v;
 }
 
+bool serverSimGetAllowGuests(const ServerSim *sim) {
+    return sim ? sim->allowGuests : false;
+}
+
+void serverSimSetAllowGuests(ServerSim *sim, bool v) {
+    if (sim) sim->allowGuests = v;
+}
+
 bool serverSimGetOpenHost(const ServerSim *sim) {
     return sim ? sim->openHost : false;
 }
@@ -878,6 +886,8 @@ uint32_t serverSimGetSettingLockBit(uint8_t lstSettingType) {
         case LST_SMART_PINGS_OFF:   return LOBBY_LOCK_SMART_PINGS;
         case LST_MODS_OFF:          return LOBBY_LOCK_MODS;
         case LST_POSITIONAL_SOUND:  return LOBBY_LOCK_POSITIONAL_SOUND;
+        case LST_PILLS_START_HEATED: return LOBBY_LOCK_PILLS_HEATED;
+        case LST_PAUSES_PER_PLAYER: return 0u;  /* no lock bit */
         default:                    return 0xFFFFFFFFu;  /* unknown setting */
     }
 }
@@ -1291,6 +1301,17 @@ void serverSimSetHiddenMines(ServerSim *sim, bool hiddenMines) {
     if (sim->sim.mns != NULL) {
         minesSetAllowHiddenMines(&sim->sim.mns, hiddenMines);
     }
+}
+
+/* Plain sense: true keeps the map's pillbox speeds at the start of a game.
+ * false is what a sim nobody has configured holds and what a NULL sim
+ * answers. */
+void serverSimSetPillsStartHeated(ServerSim *sim, bool on) {
+    if (sim) sim->pillsStartHeated = on;
+}
+
+bool serverSimGetPillsStartHeated(const ServerSim *sim) {
+    return sim ? sim->pillsStartHeated : false;
 }
 
 /* Negative sense throughout — see the field in server_sim_internal.h.

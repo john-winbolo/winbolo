@@ -24,6 +24,19 @@ int lv_imgui_context_init(SDL_Window* window, SDL_Renderer* renderer);
 /* Shutdown ImGui context and cleanup resources */
 void lv_imgui_context_shutdown(void);
 
+/* Run fn, which brings its own ImGui context (the game's Settings window),
+ * with no context current, then make the viewer's current again with the
+ * input it held cleared and its font rebuilt, since fn may have changed the
+ * language. Call between frames. */
+void lv_imgui_context_run_outside(void (*fn)(void));
+
+/* Run fn, which draws a frame of the viewer, with the viewer's context
+ * current, from inside the window lv_imgui_context_run_outside runs, and
+ * then make that window's context current again. The viewer's font is
+ * rebuilt first, since the language may have been changed in the window.
+ * Call between that window's frames. */
+void lv_imgui_context_run_inside(void (*fn)(void));
+
 /* Begin a new ImGui frame - call at start of each frame */
 void lv_imgui_context_newframe(void);
 
@@ -67,6 +80,15 @@ void lv_imgui_center_message(const char* text);
  * pixels. The spectator's overview passes the part the map shows in, so the
  * label is not under a sidebar. */
 void lv_imgui_center_message_at(const char* text, float x, float y, float w, float h);
+
+/* The note a spectator sees while the server has paused the game or its AI
+ * players: up to two lines (line2 may be NULL) in a small dark box whose top
+ * middle is at centreX, top + 8 in window pixels. Drawn in front of the other
+ * windows, taking no keyboard or mouse input, with the look of the game
+ * client's pause note. Not the viewer's own playback Pause, which is the
+ * Controls panel's button. Call between newframe and render. */
+void lv_imgui_server_pause_note_at(const char* line1, const char* line2,
+                                   float centreX, float top);
 
 /* A centred window while a log opens: title, the stage it is at (step of
  * steps) and a bar showing how far through that stage it is. */

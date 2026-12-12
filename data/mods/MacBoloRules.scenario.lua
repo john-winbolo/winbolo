@@ -34,13 +34,6 @@
 -- shot every 5 ticks. WinBolo fires as the count runs out, and floors it
 -- at pill_attack_min_ticks, 6 by default. This part sets it to 5.
 --
--- Base defence. When a base is shot, every allied pillbox near it gets
--- angry and fires faster. WinBolo has always counted "near" as a square:
--- up to 9 map squares away on each axis, edge included, which reaches a
--- pillbox 9 across and 9 down, about 12.7 squares off. Mac Bolo counts it
--- as a circle of radius 7 with the edge left out, so a pillbox exactly 7
--- away, or at 5 across and 5 down, stays calm.
---
 -- Superbooms. A tank that dies carrying enough shells and mines goes up in
 -- a big explosion, which craters a 2 x 2 block and hurts any pillbox in
 -- it. WinBolo needs more than 20 shells and mines together; Mac Bolo needs
@@ -101,8 +94,6 @@
 --   pill_aim            pillbox aiming and massage (pill_aim_mac).
 --   pill_anger          angry pillbox fire rate
 --                       (pill_attack_min_ticks, 5).
---   base_defence        base defence circle (pill_base_defend_shape, with
---                       pill_base_defend_range 7).
 --   superboom           superboom threshold
 --                       (big_explosion_threshold, 60).
 --   parachute           parachute speed (lgm_helicopter_speed, 2).
@@ -134,12 +125,12 @@ scenario = {
   name = "Mac Bolo Rules",
   description = "Plays the Mac Bolo shell pushback, pillbox shell cap, " ..
                 "tank clearance, pillbox massage, angry pillbox fire " ..
-                "rate, base defence circle, superboom threshold, " ..
-                "parachute speed, builder blast box and spawn starts. " ..
+                "rate, superboom threshold, parachute speed, builder " ..
+                "blast box and spawn starts. " ..
                 "Each part can be turned off in the lobby.",
   api = 1,
   author = "WinBolo",
-  updated = "2026-11-23T14:25Z",
+  updated = "2026-12-03T13:36Z",
   kind = "mod",
   bound = false,
 
@@ -165,11 +156,6 @@ scenario = {
 
     -- Angry pillbox fire rate: Mac Bolo's fastest, a shot every 5 ticks.
     { id = "pill_anger", label = "Mac Bolo angry pillbox fire rate",
-      type = "bool", default = true },
-
-    -- Base defence: a circle of radius 7 round a shot base instead of a
-    -- square.
-    { id = "base_defence", label = "Mac Bolo base defence circle",
       type = "bool", default = true },
 
     -- Superbooms: Mac Bolo's threshold, more than 60 shells and mines.
@@ -213,7 +199,6 @@ local SHELL_CAP         = game.setting("shell_cap")
 local TANK_BOXES        = game.setting("tank_boxes")
 local PILL_AIM          = game.setting("pill_aim")
 local PILL_ANGER        = game.setting("pill_anger")
-local BASE_DEFENCE      = game.setting("base_defence")
 local SUPERBOOM         = game.setting("superboom")
 local PARACHUTE         = game.setting("parachute")
 local BUILDER_BLAST     = game.setting("builder_blast")
@@ -256,13 +241,6 @@ end
 if PILL_ANGER then
   -- Mac Bolo's fastest angry pillbox: a shot every 5 ticks.
   rules.pill_attack_min_ticks = 5
-end
-
-if BASE_DEFENCE then
-  -- 1 is a circle, 0 the classic square.
-  rules.pill_base_defend_shape = 1
-  -- A radius, with the edge left out.
-  rules.pill_base_defend_range = 7
 end
 
 if SUPERBOOM then

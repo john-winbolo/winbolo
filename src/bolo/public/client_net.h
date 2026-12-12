@@ -20,6 +20,7 @@
 #define CLIENT_NET_H
 
 #include <stddef.h>
+#include <stdint.h>
 
 #include "client_sim.h"
 #include "client_connect_state.h"
@@ -97,6 +98,22 @@ bool clientSimNetSyncSnapshot(ClientSim *cs);
  * timeouts).  No-op for the local transport.  Caller holds the client mutex. */
 void clientSimNetDrainSnapshots(ClientSim *cs);
 
+/* Total wall-clock time, in nanoseconds, this ClientSim has spent in its
+ * transport: the per-tick pump (receiving, decoding and applying packets,
+ * acks, resends, pings and timeouts), the render-time socket drain, input
+ * and command sends, and voice send and receive. The tick of a transport
+ * that steps the server itself (clientSimTransportTicksServer) is left
+ * out, as most of it is the server's simulation. Callers take the
+ * difference between two reads. 0 for NULL. */
+uint64_t clientSimNetGetBusyNs(const ClientSim *cs);
+
+/* True while one of the transport calls clientSimNetGetBusyNs times is
+ * running on this ClientSim. The total only grows when the outermost call
+ * returns, so a caller timing its own work from inside one (a panel drawn
+ * as a packet is applied) uses this to know that the total will take in
+ * that work too. False for NULL. */
+bool clientSimNetIsBusy(const ClientSim *cs);
+
 /* Per-render-frame seam (3.3 + 3.2): drains the freshest snapshots, advances
  * the adaptive display-delay controller from measured jitter, and recomputes
  * remote tanks' interpolated display positions against the render clock.
@@ -141,6 +158,20 @@ void clientSimNetSendPlayerMute(ClientSim *cs, BYTE targetPlayer, bool muted);
  * voice mute above: the server stops delivering that player's EVENT_PING
  * to this client. Session-scoped. */
 void clientSimNetSendPlayerPingMute(ClientSim *cs, BYTE targetPlayer, bool muted);
+/* A manual pause on or off (CMD_PAUSE_SET): target 0 = the bots, 1 = the
+ * whole game (SimPauseTarget). Nothing calls this at present: the server
+ * refuses the command from every player, and a server pauses from its
+ * console or its own -cmd-stdin. A server older than PACKET_PAUSE_SET
+ * cannot decode it: its command sequence for this client then stops, and it
+ * drops every later command from this client. */
+void clientSimNetSendPauseSet(ClientSim *cs, uint8_t target, bool paused);
+/* This player's own pause of the whole game (CMD_PLAYER_PAUSE): paused true
+ * asks to pause, false asks to resume. The server checks the Pauses per
+ * player setting and its rules and answers with an accept or a reject. A
+ * spectator sends nothing. A server older than PACKET_PLAYER_PAUSE cannot
+ * decode it: its command sequence for this client then stops, and it drops
+ * every later command from this client. */
+void clientSimNetSendPlayerPause(ClientSim *cs, bool paused);
 /* Report this client's own mic status. hasMic is voice enabled with an input
  * device open; selfMuted is having one but not transmitting. The server keeps
  * it in the sender's clientFlags and shows it to the players who could hear

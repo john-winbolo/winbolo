@@ -73,6 +73,11 @@ char *prefsDocSerializeExcluding(const PrefsDoc *doc,
  * fsync, rename over target. Clears dirty on success. 1 ok / 0 fail. */
 int prefsDocSave(PrefsDoc *doc, const char *path);
 
+/* The same atomic write prefsDocSave makes, for text that is not a PrefsDoc
+ * — another JSON file kept beside the preferences (MuteList.json). 1 ok /
+ * 0 fail; on a failure the file at path is left as it was. */
+int prefsDocWriteTextFile(const char *path, const char *text);
+
 /* Copy [section]/key into out (NUL-terminated, truncated to outSize),
  * or defaultVal if absent. Returns length copied excluding NUL,
  * mirroring GetPrivateProfileString. */

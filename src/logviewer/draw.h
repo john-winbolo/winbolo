@@ -116,57 +116,20 @@ void lv_drawMainScreen(screen *value, screenMines *mineView, screenTanks *tks, s
 int lv_drawGetFrameRate(void);
 
 /*********************************************************
-*NAME:          lv_drawShells
-*AUTHOR:        John Morrison
-*CREATION DATE: 26/12/98
-*LAST MODIFIED: 26/12/98
-*PURPOSE:
-*  Draws shells and explosions on the backbuffer.
-*
-*ARGUMENTS:
-*  sBullets - The screen Bullets data structure 
-*********************************************************/
-void lv_drawShells(screenBullets *sBullets);
-
-/*********************************************************
-*NAME:          lv_drawTanks
-*AUTHOR:        John Morrison
-*CREATION DATE: 6/1/99
-*LAST MODIFIED: 2/2/99
-*PURPOSE:
-*  Draws tanks on the backbuffer.
-*
-*ARGUMENTS:
-*  tks - The screen Tanks data structure 
-*********************************************************/
-void lv_drawTanks(screenTanks *tks);
-
-/*********************************************************
-*NAME:          lv_drawLGMs
-*AUTHOR:        John Morrison
-*CREATION DATE: 17/1/99
-*LAST MODIFIED: 17/1/99
-*PURPOSE:
-*  Draws the builder
-*
-*ARGUMENTS:
-*  lgms - The screenLgm data structure 
-*********************************************************/
-void lv_drawLGMs(screenLgm *lgms);
-
-/*********************************************************
 *NAME:          lv_drawTankLabelCount / lv_drawTankLabelGet
 *PURPOSE:
 *  The tank names for the world in the render target, drawn
 *  over the blit instead of into the target so they are
 *  rasterized at the size they appear. Count rasterizes them
-*  for a target drawn at `scale` screen pixels per target
-*  pixel and returns how many there are. Get gives one: a
-*  white texture of the name (tint it for the fill and the
-*  shadow), its top-left in target pixels and its pixel size;
-*  an out pointer may be NULL. A name keeps its texture across
-*  Count calls until it leaves the screen or the size changes.
-*  Both work on the screen's names (LV_TANK_LABELS_SCREEN).
+*  for a map drawn at `scale` screen pixels per pixel of the
+*  map at 1x (16 a square) and returns how many there are. Get
+*  gives one: a white texture of the name (tint it for the fill
+*  and the shadow), its top-left in pixels of the map at 1x
+*  (the render target's pixels divided by
+*  lv_windowGetZoomFactor) and its pixel size; an out pointer
+*  may be NULL. A name keeps its texture across Count calls
+*  until it leaves the screen or the size changes. Both work
+*  on the screen's names (LV_TANK_LABELS_SCREEN).
 *********************************************************/
 struct SDL_Texture;
 int  lv_drawTankLabelCount(float scale);
@@ -178,8 +141,9 @@ BYTE lv_drawTankLabelGet(int index, struct SDL_Texture **outTex, int *outX, int 
 *PURPOSE:
 *  Draws the names over an image of the render target on the
 *  current render target of the viewer's renderer: src is the
-*  part of the target the image holds, dst where it went,
-*  both in pixels of their textures. The names are rasterized
+*  part of the map the image holds, in pixels of the map at 1x
+*  (16 a square, whatever scale the target is drawn at), dst
+*  where it went, in pixels of its texture. The names are rasterized
 *  at dst->w / src->w and drawn in the game's look, grey over
 *  a black shadow. The viewer's own blit draws its names with
 *  this, and so does a GIF export over the frame it has drawn
@@ -196,12 +160,6 @@ typedef enum {
 struct SDL_FRect;
 void lv_drawTankLabelsOver(LvTankLabelUse use, const struct SDL_FRect *src,
                            const struct SDL_FRect *dst);
-
-void lv_drawDirtyScreen(void);
-
-/* True while the render target itself is the picture (a GIF capture): the
- * flying shells then go into the target instead of over the zoomed map. */
-void lv_drawSetShellsInTarget(bool on);
 
 /* The two small bars over each live tank on the map: its armour, and under
  * that its shells (lv_tank_bars.h). Off until set. Drawn over the map in the
@@ -239,6 +197,14 @@ BYTE lv_drawGetBaseNumbers(void);
  * view. */
 void lv_drawSetHitBoxes(BYTE on);
 BYTE lv_drawGetHitBoxes(void);
+
+/* Target pixels per art pixel: the scale the render target is drawn at, so
+ * a map square is 16 times this target pixels. It is the zoom the map has on
+ * the display (the zoom times the display's pixel density) rounded up, at
+ * least 1 and 1 below a zoom of 1, at most lv_drawGetSheetScale, and small
+ * enough that the target fits the renderer's largest texture
+ * (lv_target_scale.h). The target is made again when it changes. */
+BYTE lv_windowGetZoomFactor(void);
 
 /* The slot of the live tank drawn at a point of the window (in points, as
  * the mouse is), or -1 for none. The box tested is the tank's picture, and
@@ -317,8 +283,9 @@ void lv_drawSetEmbedViewport(int w, int h);
 *PURPOSE:
 *  Returns the render target's pixel dimensions, which are
 *  (sizeX+1, sizeY+1) tiles — one tile larger than the
-*  visible slice. An embedding host needs them to turn the
-*  visible slice into texture UVs. Out-params are optional.
+*  visible slice — at lv_windowGetZoomFactor pixels per art
+*  pixel. An embedding host needs them to turn the visible
+*  slice into texture UVs. Out-params are optional.
 *********************************************************/
 void lv_drawGetGameTargetSize(int *outW, int *outH);
 
@@ -327,7 +294,8 @@ void lv_drawGetGameTargetSize(int *outW, int *outH);
 *PURPOSE:
 *  The last blit of the map into the viewer's own window:
 *  the slice of the render target it took (src, x y w h in
-*  render-target pixels), where that slice went (dst, x y w
+*  render-target pixels, lv_windowGetZoomFactor of them to
+*  an art pixel), where that slice went (dst, x y w
 *  h in framebuffer pixels), and the framebuffer pixels to
 *  each window point. The recording mode's crop frame is
 *  drawn on that view and a GIF is read from it. False in
@@ -342,8 +310,11 @@ bool lv_drawGetMapBlit(float src[4], float dst[4], float *pxScale);
 *  Expose the unified SVG/PNG/BMP tile atlas (and its build
 *  scale) so the standalone game-view path (Phase D of
 *  plans/ctrailer.md) can construct a MapViewCtx pointing at
-*  the same atlas this module already maintains. Atlas scale
-*  is always 1.
+*  the same atlas this module already maintains. The atlas is
+*  built at 4 times the classic layout (64 px a square), or
+*  less when the renderer cannot hold it: a reader of a cell
+*  at (x, y, w, h) of the classic 1x layout multiplies all
+*  four by lv_drawGetSheetScale.
 *********************************************************/
 struct SDL_Texture* lv_drawGetTilesTexture(void);
 int lv_drawGetSheetScale(void);
@@ -427,6 +398,44 @@ void lv_drawRegion(struct SDL_Renderer *renderer, float x, float y,
                    struct SDL_Texture *name, int nameW, int nameH);
 
 /*********************************************************
+*NAME:          lv_drawScnMarkers
+*PURPOSE:
+*  Draws every scenario marker the followed player would
+*  see, in marker order, with lv_drawScnMarker. (mapX, mapY)
+*  is where the top-left corner of map square (0, 0) lands
+*  in the renderer's current coordinates, pan included, and
+*  tileW/tileH a square's size there. When squares is not
+*  NULL, a marker on a map square outside it (x, y, w, h in
+*  map squares) is skipped; NULL draws them all and leaves
+*  the trimming to the renderer's clip. The markers breathe
+*  on the wall clock.
+*********************************************************/
+void lv_drawScnMarkers(struct SDL_Renderer *renderer, float mapX, float mapY,
+                       float tileW, float tileH,
+                       const struct SDL_Rect *squares);
+
+/*********************************************************
+*NAME:          lv_drawRegions
+*PURPOSE:
+*  Draws every region the recording's scripts.json declares
+*  that lands on the view, in declaration order, with
+*  lv_drawRegion. (mapX, mapY) and tileW/tileH place map
+*  square (0, 0) as for lv_drawScnMarkers; (viewX, viewY,
+*  viewW, viewH) is the part of the renderer the view shows,
+*  and a region wholly outside it is skipped. nameFor gives
+*  the name texture for the region at index (its size in
+*  *outW, *outH), so each caller keeps its own rendered
+*  names and font; NULL draws no names. Does not read
+*  Options -> Regions: the caller does.
+*********************************************************/
+typedef struct SDL_Texture *(*LvRegionNameFn)(struct SDL_Renderer *renderer,
+                                              int index, const char *name,
+                                              int *outW, int *outH);
+void lv_drawRegions(struct SDL_Renderer *renderer, float mapX, float mapY,
+                    float tileW, float tileH, float viewX, float viewY,
+                    float viewW, float viewH, LvRegionNameFn nameFor);
+
+/*********************************************************
 *NAME:          lv_drawBlitGameTexture
 *PURPOSE:
 *  Blits the game render texture to the screen without
@@ -446,6 +455,16 @@ void lv_drawBlitGameTexture(void);
 void lv_drawResizeRenderTarget(void);
 
 /*********************************************************
+*NAME:          lv_drawForgetTerrain
+*PURPOSE:
+*  Marks the map's kept ground (the terrain texture) as
+*  lost, so the next redraw draws every square of it again.
+*  Called when the renderer reports that it reset its render
+*  targets or its device, which loses a target's contents.
+*********************************************************/
+void lv_drawForgetTerrain(void);
+
+/*********************************************************
 *NAME:          lv_drawSetupWithHandles
 *PURPOSE:
 *  Sets up drawing using externally-provided window/renderer
@@ -455,6 +474,11 @@ void lv_drawResizeRenderTarget(void);
 *  TRUE on success, FALSE on failure
 *********************************************************/
 BYTE lv_drawSetupWithHandles(struct SDL_Window *window, struct SDL_Renderer *renderer);
+
+/* Rebuild the tile atlas if the active skin or the Tile Detail changed since
+ * it was built (the game's Settings window, inside WinBolo). TRUE when it was
+ * rebuilt. */
+BYTE lv_drawReloadSkinTiles(void);
 
 /*********************************************************
 *NAME:          lv_drawGetTargetWidth / lv_drawGetTargetHeight

@@ -22,6 +22,10 @@
 #include "input_packet.h"   /* PING_KIND_* */
 #include "log.h"            /* logAddEvent, log_Ping */
 #include "slow_tick_record.h" /* log_SlowTick payload */
+#include "pause_record.h"     /* log_Pause and log_Resume payloads */
+#include "pause_state.h"      /* SIM_PAUSE_REASON_*, SIM_PAUSE_WHO_* */
+#include "lv_pause_line.h"    /* the events panel line of a pause record */
+#include "lv_spec_stall.h"    /* the spectator host's stall and wait choices */
 #include "test_harness.h"
 
 /* The whole dump file as one string, or NULL. The caller frees it. */
@@ -304,5 +308,212 @@ int run_lv_dump_slow_tick(void) {
     UT_ASSERT_MSG(strstr(text, "event ") != NULL && strstr(text, " kind=overrun") != NULL,
                   "the record's line is not of the overrun kind");
     free(text);
+    return 0;
+}
+
+/* A bot pause from slot 0 and its end from the console, recorded as the
+ * server writes them, then the dump: each record's line has its name and
+ * fields, and the records give events panel lines of the game kind. The unit
+ * tests load no language, so the text of a line is checked through the
+ * choice of line and its arguments (lv_pause_line.h): a resume after 92000 ms
+ * by a player names the player and "1:32", one from the console has its own
+ * line, and a reason the viewer does not know gets the plain line. */
+int run_lv_pause_event_lines(void) {
+    ReplayHarness h;
+    LvDumpOptions o;
+    PauseRecord   rec;
+    MessageArgs   args;
+    langid        id;
+    char          outPath[300];
+    char          len[LANG_MSGARG_STRING_LEN];
+    char         *text = NULL;
+    uint32_t      endTick = 0;
+    bool          recorded;
+    int           rc = -1;
+
+    memset(&h, 0, sizeof(h));
+    recorded = replayHarnessStartRecording(&h, "lv_pause_lines", "Tester");
+    if (recorded) {
+        replayHarnessTick(&h, 20);
+        serverSimSetManualPause(h.sim, SIM_PAUSE_BOTS, true, 0);
+        replayHarnessTick(&h, 20);
+        serverSimSetManualPause(h.sim, SIM_PAUSE_BOTS, false, SIM_PAUSE_WHO_CONSOLE);
+        replayHarnessTick(&h, 20);
+        endTick  = replayHarnessServerTick(&h);
+        recorded = replayHarnessStopRecording(&h);
+    }
+    if (recorded) {
+        snprintf(outPath, sizeof(outPath), "%s.dump.txt", h.path);
+        remove(outPath);
+        memset(&o, 0, sizeof(o));
+        o.logPath  = h.path;
+        o.haveTick = 1;
+        o.tick     = (endTick / 2u) & ~1u;
+        o.span     = (int)endTick;
+        rc         = lvDumpRun(&o);
+        text       = lvdReadAll(outPath);
+        remove(outPath);
+    }
+    replayHarnessStop(&h);
+    UT_ASSERT_MSG(recorded, "the round could not be recorded");
+    UT_ASSERT_MSG(rc == LV_DUMP_OK, "the dump failed with %d", rc);
+    UT_ASSERT_MSG(text != NULL, "the dump wrote no file");
+    UT_ASSERT_MSG(strstr(text, " kind=Pause code=76 len=3 target=0 who=0 reason=1 bytes=") != NULL,
+                  "the log_Pause line is not in the dump");
+    UT_ASSERT_MSG(strstr(text, " kind=Resume code=77 len=7 target=0 who=254 reason=1 length_ms=") != NULL,
+                  "the log_Resume line is not in the dump");
+    UT_ASSERT_MSG(strstr(text, "event ") != NULL && strstr(text, " kind=game") != NULL,
+                  "the records gave no events panel line of the game kind");
+    free(text);
+
+    /* A resume of the game by a player after 92000 ms. */
+    memset(&rec, 0, sizeof(rec));
+    rec.target   = PAUSE_RECORD_TARGET_GAME;
+    rec.who      = 3;
+    rec.reason   = SIM_PAUSE_REASON_MANUAL;
+    rec.lengthMs = 92000u;
+    id = lvPauseLineChoose(&rec, true, "Alice", &args);
+    UT_ASSERT_MSG(id == STR_LV_RESUME_GAME_BY, "resume by a player: line %u", (unsigned)id);
+    UT_ASSERT_MSG(strcmp(args.string1, "1:32") == 0, "length '%s' (want 1:32)", args.string1);
+    UT_ASSERT_MSG(strcmp(args.playerName, "Alice") == 0, "player '%s'", args.playerName);
+
+    /* A pause of the AI players from the console. */
+    rec.target = PAUSE_RECORD_TARGET_BOTS;
+    rec.who    = SIM_PAUSE_WHO_CONSOLE;
+    id = lvPauseLineChoose(&rec, false, NULL, &args);
+    UT_ASSERT_MSG(id == STR_LV_PAUSE_AI_CONSOLE, "pause from the console: line %u",
+                  (unsigned)id);
+
+    /* A reason the viewer does not know: the plain lines, with the length. */
+    rec.target = PAUSE_RECORD_TARGET_GAME;
+    rec.who    = SIM_PAUSE_WHO_NONE;
+    rec.reason = 99;
+    id = lvPauseLineChoose(&rec, true, NULL, &args);
+    UT_ASSERT_MSG(id == STR_LV_RESUME_GAME, "unknown reason, resume: line %u", (unsigned)id);
+    UT_ASSERT_MSG(strcmp(args.string1, "1:32") == 0, "length '%s' (want 1:32)", args.string1);
+    id = lvPauseLineChoose(&rec, false, NULL, &args);
+    UT_ASSERT_MSG(id == STR_LV_PAUSE_GAME, "unknown reason, pause: line %u", (unsigned)id);
+
+    /* From one hour, the hours go in front. */
+    lvPauseFormatLength(3727000u, len, sizeof(len));
+    UT_ASSERT_MSG(strcmp(len, "1:02:07") == 0, "length '%s' (want 1:02:07)", len);
+    return 0;
+}
+
+/* The lines of a player's own pause: by a player, ended by a player, from
+ * the console, by nobody when its game ended, at the time limit and when
+ * the pauser left. Each resume carries its length. */
+int run_lv_pause_line_player(void) {
+    PauseRecord rec;
+    MessageArgs args;
+    langid      id;
+
+    memset(&rec, 0, sizeof(rec));
+    rec.target   = PAUSE_RECORD_TARGET_GAME;
+    rec.who      = 2;
+    rec.reason   = SIM_PAUSE_REASON_PLAYER;
+    rec.lengthMs = 75000u;
+
+    id = lvPauseLineChoose(&rec, false, "Bob", &args);
+    UT_ASSERT_MSG(id == STR_LV_PAUSE_GAME_BY, "pause by a player: line %u", (unsigned)id);
+    UT_ASSERT_MSG(strcmp(args.playerName, "Bob") == 0, "player '%s'", args.playerName);
+
+    id = lvPauseLineChoose(&rec, true, "Bob", &args);
+    UT_ASSERT_MSG(id == STR_LV_RESUME_GAME_BY, "resume by a player: line %u", (unsigned)id);
+    UT_ASSERT_MSG(strcmp(args.playerName, "Bob") == 0, "player '%s'", args.playerName);
+    UT_ASSERT_MSG(strcmp(args.string1, "1:15") == 0, "length '%s' (want 1:15)", args.string1);
+
+    rec.who = SIM_PAUSE_WHO_CONSOLE;
+    id = lvPauseLineChoose(&rec, true, NULL, &args);
+    UT_ASSERT_MSG(id == STR_LV_RESUME_GAME_CONSOLE, "resume from the console: line %u",
+                  (unsigned)id);
+    UT_ASSERT(strcmp(args.string1, "1:15") == 0);
+
+    rec.who = SIM_PAUSE_WHO_NONE;
+    id = lvPauseLineChoose(&rec, true, NULL, &args);
+    UT_ASSERT_MSG(id == STR_LV_RESUME_GAME, "resume by nobody: line %u", (unsigned)id);
+    UT_ASSERT(strcmp(args.string1, "1:15") == 0);
+
+    rec.reason = SIM_PAUSE_REASON_TIME_LIMIT;
+    id = lvPauseLineChoose(&rec, true, NULL, &args);
+    UT_ASSERT_MSG(id == STR_LV_RESUME_GAME_TIME_LIMIT, "time limit: line %u", (unsigned)id);
+    UT_ASSERT(strcmp(args.string1, "1:15") == 0);
+
+    rec.reason = SIM_PAUSE_REASON_PAUSER_LEFT;
+    id = lvPauseLineChoose(&rec, true, NULL, &args);
+    UT_ASSERT_MSG(id == STR_LV_RESUME_GAME_PAUSER_LEFT, "pauser left: line %u", (unsigned)id);
+    UT_ASSERT(strcmp(args.string1, "1:15") == 0);
+    return 0;
+}
+
+/* The spectator host's stalled-feed decision (lv_spec_stall.h): silence for
+ * longer than the limit is a stall, and anything arriving (a record, a new
+ * countdown value, a pause state the server repeats while the game is
+ * paused) starts the wait again. */
+int run_lv_spec_feed_stalled(void) {
+    const uint32_t limit = 8000u;
+    uint32_t last = 1000u;
+
+    /* Not stalled at the limit, stalled past it. */
+    UT_ASSERT(!lvSpecFeedStalled(1000u + limit, &last, false, limit));
+    UT_ASSERT(lvSpecFeedStalled(1000u + limit + 1u, &last, false, limit));
+
+    /* Progress restarts the wait. */
+    last = 0u;
+    UT_ASSERT(!lvSpecFeedStalled(7000u, &last, true, limit));
+    UT_ASSERT(last == 7000u);
+    UT_ASSERT(!lvSpecFeedStalled(7000u + limit, &last, false, limit));
+    UT_ASSERT(lvSpecFeedStalled(7000u + limit + 1u, &last, false, limit));
+
+    /* Progress every 2 seconds for an hour (a long pause with its repeated
+     * pause state) is never a stall. */
+    last = 0u;
+    for (uint32_t t = 2000u; t <= 3600000u; t += 2000u) {
+        UT_ASSERT_MSG(!lvSpecFeedStalled(t, &last, true, limit),
+                      "stalled at %u ms with progress", (unsigned)t);
+    }
+    return 0;
+}
+
+/* The centre message while a spectator waits for its seed
+ * (lv_spec_stall.h): a lost connection first, then a countdown, then the
+ * pause line when the game is paused, else "connecting". */
+int run_lv_spec_wait_message(void) {
+    langid id = 0;
+
+    UT_ASSERT(lvSpecWaitChoose(false, false, SIM_PAUSE_FLAG_GAME,
+                               SIM_PAUSE_REASON_NO_HUMANS, &id) ==
+              LV_SPEC_WAIT_PAUSED);
+    UT_ASSERT_MSG(id == STR_PAUSE_NOTE_WAITING, "waiting server: line %u",
+                  (unsigned)id);
+
+    UT_ASSERT(lvSpecWaitChoose(false, false,
+                               SIM_PAUSE_FLAG_GAME | SIM_PAUSE_FLAG_BOTS,
+                               SIM_PAUSE_REASON_MANUAL, &id) ==
+              LV_SPEC_WAIT_PAUSED);
+    UT_ASSERT_MSG(id == STR_PAUSE_NOTE_GAME, "manual pause: line %u",
+                  (unsigned)id);
+
+    /* A bot pause alone does not stand in for "connecting". */
+    UT_ASSERT(lvSpecWaitChoose(false, false, SIM_PAUSE_FLAG_BOTS,
+                               SIM_PAUSE_REASON_MANUAL, &id) ==
+              LV_SPEC_WAIT_CONNECTING);
+    UT_ASSERT(id == STR_LV_SPEC_CONNECTING);
+
+    UT_ASSERT(lvSpecWaitChoose(false, false, 0, SIM_PAUSE_REASON_NONE, &id) ==
+              LV_SPEC_WAIT_CONNECTING);
+    UT_ASSERT(id == STR_LV_SPEC_CONNECTING);
+
+    /* A known countdown is shown, paused or not. */
+    UT_ASSERT(lvSpecWaitChoose(false, true, SIM_PAUSE_FLAG_GAME,
+                               SIM_PAUSE_REASON_NO_HUMANS, &id) ==
+              LV_SPEC_WAIT_COUNTDOWN);
+    UT_ASSERT(id == STR_LV_SPEC_BEGINS_IN_FMT);
+
+    /* A lost connection comes first. */
+    UT_ASSERT(lvSpecWaitChoose(true, true, SIM_PAUSE_FLAG_GAME,
+                               SIM_PAUSE_REASON_NO_HUMANS, &id) ==
+              LV_SPEC_WAIT_LOST);
+    UT_ASSERT(id == STR_LV_SPEC_CONNECTION_LOST);
     return 0;
 }

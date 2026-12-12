@@ -369,6 +369,27 @@ static bool         s_overrunConsolePrint = FALSE;
 static double s_lastSimMs = 0.0;
 static double s_simMsEwma = 0.0;
 
+/* serverLifecycleGetBusyNs's total. The tick's thread adds to it and the
+ * client's System Info panel reads it from the main thread, so both go
+ * through the spin lock: a 64-bit value is not read or written in one
+ * step everywhere. */
+static uint64_t    s_busyNs = 0;
+static SDL_SpinLock s_busyLock = 0;
+
+uint64_t serverLifecycleGetBusyNs(void) {
+  uint64_t ns;
+  SDL_LockSpinlock(&s_busyLock);
+  ns = s_busyNs;
+  SDL_UnlockSpinlock(&s_busyLock);
+  return ns;
+}
+
+static void serverLifecycleAddBusyNs(uint64_t ns) {
+  SDL_LockSpinlock(&s_busyLock);
+  s_busyNs += ns;
+  SDL_UnlockSpinlock(&s_busyLock);
+}
+
 void serverLifecycleRecordTickMs(double ms) {
   s_lastTickMs = ms;
   if (s_tickMsEwma <= 0.0) {
@@ -531,26 +552,30 @@ void serverLifecycleSlowTickGap(uint64_t tickStart, uint64_t tickEnd, double fre
   if (outPauseMs) *outPauseMs = pauseMs;
 }
 
-/* The log_SlowTick record for the frame that has just ended, when it took
- * more than 20 ms or started late (slowTickRecordReason). Called after the
- * frame's end is measured, so the record's own write is not part of the
- * time it reports; that cost falls in the next frame's "other". A normal
- * frame costs a few subtractions and two compares here. */
-static void serverLifecycleSlowTickCheck(uint32_t tick, Uint64 tickStart,
-                                         Uint64 tickEnd, double freq,
-                                         const SlowTickParts *parts) {
+bool serverLifecycleSlowTickCheck(uint32_t tick, uint64_t tickStart,
+                                  uint64_t tickEnd, double freq, bool gamePaused,
+                                  const SlowTickParts *parts) {
   double totalMs = serverLifecycleCountsMs(tickEnd - tickStart, freq);
   double gapMs;
   double pauseMs;
   uint8_t flags;
 
   if (!s_slowTickRecordOn) {
-    return;
+    return false;
   }
   serverLifecycleSlowTickGap(tickStart, tickEnd, freq, &gapMs, &pauseMs);
+  /* A frame of a paused game runs no tick, and only the tick's log write
+   * empties the event buffer, so a record added now would stay there for
+   * the whole pause. The frame is still the frame before for the next one
+   * (the gap call above), so the first frame after the resume is measured
+   * from the last paused frame and not from the last frame before the
+   * pause. */
+  if (gamePaused) {
+    return false;
+  }
   flags = slowTickRecordReason(totalMs, gapMs, pauseMs);
   if (flags == 0 || !logIsRecording()) {
-    return;
+    return false;
   }
   {
     SlowTickRecord rec;
@@ -562,8 +587,10 @@ static void serverLifecycleSlowTickCheck(uint32_t tick, Uint64 tickStart,
       threadsWaitForMutex();
       logAddEvent(log_SlowTick, 0, 0, 0, 0, (unsigned short)len, (char *)payload);
       threadsReleaseMutex();
+      return true;
     }
   }
+  return false;
 }
 
 /* The live delayed-stream ring for this instance, NULL when spectating is
@@ -799,6 +826,12 @@ bool serverInstanceStartup(ServerSim *sim, const ServerInstanceConfig *cfg) {
  * for us. serverDedicatedLogStashCurrentRound is idempotent (no-ops once the
  * log is stopped), so an extra call is harmless. */
 static void serverLifecycleRotateRound(ServerSim *sim) {
+  /* An empty server's rotation leaves a running round without the game-over
+   * edge, so the round's result for WinBolo.net is built here, before the
+   * world it reads is reset. After a win the edge has reported it already
+   * and this does nothing. */
+  serverSimReportGameOver(sim, RETURN_REASON_SERVER_EMPTY);
+
   /* Boot everyone first — the round is over and nobody carries forward. */
   if (instanceAcceptRemoteClients) {
     transportUdpServerDisconnectAll(sim);
@@ -1274,14 +1307,18 @@ void serverInstanceTick(ServerSim *sim) {
 
   /* Auto-close / empty-rotation check — works in any state but game over.
    * The shared serverSimCheckAutoClose latches hadPlayersEver and fires once
-   * the server empties after having had players. In map-rotation mode an empty
+   * the server has no human player after having had one; bots and
+   * spectators do not count. In map-rotation mode an empty
    * server rotates to a fresh round instead of shutting down; otherwise
    * -autoclose forces a no-lobby shutdown (no players to return to a lobby
    * for). Skipped in game over because the shutdown this triggers is already
    * under way: the console loop only notices serverSimIsTerminalGameOver on
    * its next poll, and without the skip every tick until then re-enters
-   * serverSimEnterGameOver and repeats its message. */
+   * serverSimEnterGameOver and repeats its message. Skipped with
+   * -pausewhenempty too: there the last human player leaving starts the
+   * empty time below, and the quit or the rotation happens when it is up. */
   if (sim->state != serverStateGameOver &&
+      !serverSimPauseWhenEmptyIsOn(sim) &&
       (sim->autoCloseOnEmpty || serverSimIsMapRotateEnabled(sim)) &&
       serverSimCheckAutoClose(sim)) {
     if (serverSimIsMapRotateEnabled(sim)) {
@@ -1292,7 +1329,35 @@ void serverInstanceTick(ServerSim *sim) {
       serverLifecycleRotateRound(sim);
     } else {
       sim->lobbyEnabled = FALSE;
+      sim->returnToLobbyReason = RETURN_REASON_SERVER_EMPTY;
       serverSimEnterGameOver(sim);
+    }
+  }
+
+  /* -pausewhenempty on a no-lobby server: the empty time after the last
+   * human player left a game that had one. The check above does not run
+   * with it on, so this is where -autoclose and -maprotate act. When the
+   * time is up, -autoclose (without -maprotate) quits the server the way
+   * the check above does. Otherwise a new game starts the way the
+   * empty-server rotation above starts one: the next -mapdir map with
+   * -maprotate, the same map loaded again without it. The new game is at
+   * tick 0 with no human player, so the next frame's serverSimPauseFrame
+   * makes it wait. With -noemptyreset and no quit, the check pauses the
+   * game where it stands and returns false. Empty here means no human
+   * player, so bots playing on do not stop the count. The lobby empty
+   * reset below needs a lobby and this needs none, so the two never both
+   * run. */
+  if (serverSimPauseWhenEmptyCheck(sim)) {
+    if (serverSimPauseWhenEmptyQuits(sim)) {
+      serverSimConsoleMessage("No human players. Closing the server.");
+      sim->lobbyEnabled = FALSE;
+      sim->returnToLobbyReason = RETURN_REASON_SERVER_EMPTY;
+      serverSimEnterGameOver(sim);
+    } else {
+      serverSimConsoleMessage("No human players. Starting a new game.");
+      /* As for the rotation above: no game-over hook on this path. */
+      lifecycleCloseBraindbgBlock();
+      serverLifecycleRotateRound(sim);
     }
   }
 
@@ -1321,6 +1386,9 @@ void serverInstanceTick(ServerSim *sim) {
     botManagerReleaseParkedRunners(sim);
     /* The same for the recording block: no game-over hook on this path. */
     lifecycleCloseBraindbgBlock();
+    /* And for the round's result for WinBolo.net, before the reset clears
+     * what it reads. The rotation below posts it ahead of the quit. */
+    serverSimReportGameOver(sim, RETURN_REASON_SERVER_EMPTY);
     serverSimResetGameWorld(sim);
     sim->state = serverStateLobby;
     sim->gameLength = sim->originalGameLength;
@@ -1463,6 +1531,11 @@ void serverInstanceTick(ServerSim *sim) {
     botManagerRecordFrameMs(sim, tickMs);
     serverTickProfWrite(sim, tickMs);
   }
+  {
+    Uint64 busy = tickEnd - tickStart;
+    busy = (busy > partLock) ? busy - partLock : 0;
+    serverLifecycleAddBusyNs((uint64_t)((double)busy * 1e9 / freq));
+  }
 
   /* The log_SlowTick record, for a frame that took more than 20 ms or
    * started late. The sim part is the two simulation steps less the
@@ -1487,21 +1560,46 @@ void serverInstanceTick(ServerSim *sim) {
     parts.scenario  = scenarioMs;
     parts.recording = serverLifecycleCountsMs(partRecording, freq) + logMs;
     parts.netSend   = serverLifecycleCountsMs(partSend, freq);
-    serverLifecycleSlowTickCheck(frameTick, tickStart, tickEnd, freq, &parts);
+    /* A frame of a paused game adds no record. The pause is read here, at
+     * the end of the frame, as the overrun check below reads it, so a pause
+     * turned on or off in this frame's receive step counts as its state at
+     * the end. That is right both ways: the frame that turned the pause on
+     * ran no tick and wrote no entry, and the frame that turned it off ran
+     * one. */
+    serverLifecycleSlowTickCheck(frameTick, tickStart, tickEnd, freq,
+                                 preTickState == serverStateRunning &&
+                                     serverSimIsGamePaused(sim),
+                                 &parts);
   }
 
   /* The overrun lines on the console, once a minute into the round and then
    * every five minutes, and the overrun record in the round log, every 30
    * seconds of the round. After the tick's own time is recorded, so they
    * include this frame and the work is not part of the time they report.
-   * Only a frame that ran the round counts. */
-  if (preTickState == serverStateRunning && sim->state == serverStateRunning) {
+   * Only a frame that ran the round counts, so a frame of a paused game,
+   * which ran no tick and wrote no log entry, does not. */
+  if (preTickState == serverStateRunning && sim->state == serverStateRunning &&
+      !serverSimIsGamePaused(sim)) {
     if (serverLifecycleCountRoundFrame()) {
       threadsWaitForMutex();
       serverLifecycleReportOverrunStats(sim);
       threadsReleaseMutex();
     }
   }
+}
+
+void serverInstanceReportClosingRound(ServerSim *sim) {
+  if (sim == NULL) {
+    return;
+  }
+  /* A round still running when the server closes has a result for
+   * WinBolo.net too, and so has one the server ended outside the tick (an
+   * emptied server with -autoclose), which never passed the game-over edge.
+   * A round whose result was reported at the edge is not reported again,
+   * and with no round running or just ended there is nothing to report. */
+  serverSimReportGameOver(sim, sim->state == serverStateGameOver
+                                 ? sim->returnToLobbyReason
+                                 : RETURN_REASON_SHUTDOWN);
 }
 
 void serverInstanceShutdown(ServerSim *sim) {
@@ -1522,6 +1620,8 @@ void serverInstanceShutdown(ServerSim *sim) {
     natPortMapRelease(&instancePortMap);
   }
   if (instanceUseWbn) {
+    /* winbolonetDestroy posts the result ahead of the session's quit. */
+    serverInstanceReportClosingRound(sim);
     winbolonetDestroy(TRUE);
   }
   if (instanceAcceptRemoteClients) {

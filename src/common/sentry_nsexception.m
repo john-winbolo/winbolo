@@ -94,8 +94,10 @@ static void uncaughtHandler(NSException *exception) {
 }
 
 static sentry_value_t onCrash(const sentry_ucontext_t *uctx,
-                              sentry_value_t event, void *closure) {
+                              sentry_value_t event, sentry_hint_t *hint,
+                              void *closure) {
     (void)uctx;
+    (void)hint;
     (void)closure;
     /* Only the SIGABRT that follows the recorded exception is that
      * exception. Any other signal arriving while the buffers are filled is

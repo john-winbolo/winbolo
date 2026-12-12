@@ -44,16 +44,6 @@ struct ClientSim;
 
 #define BOLO_SOUNDS_DLL "BoloSounds.bsd"
 
-/* Frame Rates */
-/* Numbers slightly off because of timer innacuracies */
-#define FRAME_RATE_10 19
-#define FRAME_RATE_12 23
-#define FRAME_RATE_15 28
-#define FRAME_RATE_20 37
-#define FRAME_RATE_30 55
-#define FRAME_RATE_50 82
-#define FRAME_RATE_60 111
-
 /* Zoom Factors */
 #define ZOOM_FACTOR_NORMAL 1
 #define ZOOM_FACTOR_DOUBLE 2
@@ -263,62 +253,6 @@ void windowFullScreenChoose(bool on);
 *********************************************************/
 void windowComputeAspectCorrectSize(int actualW, int actualH, int actualX, int actualY,
                                      int *outW, int *outH, int *outX, int *outY);
-
-/*********************************************************
-*NAME:          windowGetDrawTime
-*AUTHOR:        John Morrison
-*CREATION DATE: 30/1/99
-*LAST MODIFIED: 30/1/99
-*PURPOSE:
-*  Returns number of miliseconds spent drawing
-*  last second
-*
-*ARGUMENTS:
-*
-*********************************************************/
-int windowGetDrawTime(void);
-
-/*********************************************************
-*NAME:          windowGetNetTime
-*AUTHOR:        John Morrison
-*CREATION DATE: 23/2/99
-*LAST MODIFIED: 23/2/99
-*PURPOSE:
-*  Returns number of miliseconds spent doing network work
-*  last second
-*
-*ARGUMENTS:
-*
-*********************************************************/
-int windowGetNetTime(void);
-
-/*********************************************************
-*NAME:          windowGetAiTime
-*AUTHOR:        John Morrison
-*CREATION DATE: 26/11/99
-*LAST MODIFIED: 26/11/99
-*PURPOSE:
-*  Returns number of miliseconds spent doing ai work
-*  last second
-*
-*ARGUMENTS:
-*
-*********************************************************/
-int windowGetAiTime(void);
-
-/*********************************************************
-*NAME:          windowGetSimTime
-*AUTHOR:        John Morrison
-*CREATION DATE: 30/1/99
-*LAST MODIFIED: 30/1/99
-*PURPOSE:
-*  Returns number of miliseconds spent doing sim modelling
-*  last second
-*
-*ARGUMENTS:
-*
-*********************************************************/
-int windowGetSimTime(void);
 
 /*********************************************************
 *NAME:          windowGetKeys

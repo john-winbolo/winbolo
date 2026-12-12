@@ -35,3 +35,4 @@ bool serverInstanceStartup(ServerSim *sim, const ServerInstanceConfig *cfg) {
 
 void serverInstanceTick(ServerSim *sim) { (void)sim; }
 void serverInstanceShutdown(ServerSim *sim) { (void)sim; }
+void serverInstanceReportClosingRound(ServerSim *sim) { (void)sim; }

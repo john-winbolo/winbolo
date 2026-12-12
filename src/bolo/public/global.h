@@ -200,8 +200,9 @@ void efree(Generic object);
 #define BRADIAN_TO_RADIAN_FACTOR 0.024544
 #define RADIAN_TO_BRADIAN_FACTOR 40.743665
 
-/* Max Tanks in the game */
-#define MAX_TANKS 16
+/* Max Tanks in the game (MAX_TANKS) and the player name length
+   (PLAYER_NAME_LEN), shared with the log viewer's lv_global.h */
+#include "game_limits.h"
 
 /* Largest Value that will fill the WORLD data type */
 #define WORLD_MAX 65535
@@ -215,8 +216,7 @@ void efree(Generic object);
 /* Game time is set to -1 if it an untimed game */
 #define UNLIMITED_GAME_TIME -1
 
-/* Player Name string lengths */
-#define PLAYER_NAME_LEN 65
+/* Player Name string lengths (PLAYER_NAME_LEN is in game_limits.h) */
 #define PLAYER_NAME_LAST 64
 
 /* These are for the static view when a tank dies.  The static
@@ -272,7 +272,12 @@ void efree(Generic object);
  * mirror the original internal definitions byte-for-byte. */
 #define TANK_SHIFT_MAPSIZE   8   /* world>>8 = map square */
 #define TANK_SHIFT_RIGHT2    4   /* pixel<<4 = sub-square world units */
+#define TANK_SUBTRACT 128        /* half a square in world units: from a tank's centre to its picture's top left; internal/tank.h defines the same */
 #define TANK_SHIFT_PIXELSIZE 12  /* world>>12 = pixel position */
+
+/* The builder's frame number for the helicopter. Map renderers outside
+ * the sim (the log viewer) test a builder's frame against it. */
+#define LGM_HELICOPTER_FRAME 3
 
 /* Sprite-frame offset for shell explosions. Used by external
  * map renderers to compute the exploding-shell frame from a

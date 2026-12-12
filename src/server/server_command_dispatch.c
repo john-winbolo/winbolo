@@ -47,7 +47,8 @@
 #include "transport_udp.h"            /* transportUdpServerGetPlayerName,
                                          transportUdpServerSetBotName,
                                          transportUdpServerKickPlayer,
-                                         transportUdpServerSetVoiceMute */
+                                         transportUdpServerSetVoiceMute,
+                                         transportUdpServerGetClientType */
 #include "../winbolonet/winbolonet_server.h" /* winboloNetIsPlayerParticipant */
 #include "../winbolonet/winbolonet_core.h"   /* winbolonetIsRunning */
 
@@ -801,6 +802,13 @@ static CmdResult applyCommandInner(ServerSim *sim, int senderSlot,
         if (winboloNetIsPlayerParticipant((BYTE)senderSlot)) {
             return CMD_REJECT_BAD_STATE;
         }
+        /* A web slot's name is the one WinBolo.net gave its join code, guest
+         * or account, verified or not, so it is never the player's to change
+         * here. */
+        if (transportUdpServerGetClientType((BYTE)senderSlot) ==
+            CLIENT_TYPE_WEB) {
+            return CMD_REJECT_BAD_STATE;
+        }
         char validated[PACKET_MAX_PLAYER_NAME];
         PlayerNameValidationError vErr = PLAYER_NAME_OK;
         if (!playerNameValidate(p->newName, validated, sizeof(validated), &vErr)) {
@@ -841,6 +849,38 @@ static CmdResult applyCommandInner(ServerSim *sim, int senderSlot,
         }
         return CMD_OK;
     }
+    case CMD_PAUSE_SET:
+        /* The manual pause of the bots or of the whole game, asked for by a
+           client. It is refused from every sender and changes nothing: a
+           server pauses only from its own console or its own -cmd-stdin.
+           On a dedicated server the host slot is whoever sits in slot 0 or
+           joined first, no server option gives a player the admin flag, and
+           a manual pause stays until a manual resume, so a client that could
+           send this could leave a public server's game paused.
+           The case stays so the command still decodes and is answered: the
+           client's command sequence then advances and its later commands
+           are still taken. */
+        return CMD_REJECT_NOT_HOST;
+    case CMD_PLAYER_PAUSE:
+        /* A player's own pause or resume of the whole game. The rules are
+           the sim's (serverSimPlayerPause); each refusal is answered with the
+           nearest reject code: the setting at none and no pauses left as
+           LOCKED, a sender that is not a human player with a tank as
+           INVALID, the wrong state or a pause already on as BAD_STATE, and
+           the two waits (the cooldown, and another player's resume before
+           30 seconds) as COOLDOWN. */
+        switch (serverSimPlayerPause(sim, (uint8_t)senderSlot,
+                                     cmd->u.playerPause.paused)) {
+        case SIM_PLAYER_PAUSE_OK:          return CMD_OK;
+        case SIM_PLAYER_PAUSE_OFF:         return CMD_REJECT_LOCKED;
+        case SIM_PLAYER_PAUSE_NOT_PLAYER:  return CMD_REJECT_INVALID;
+        case SIM_PLAYER_PAUSE_NOT_IN_GAME: return CMD_REJECT_BAD_STATE;
+        case SIM_PLAYER_PAUSE_ALREADY:     return CMD_REJECT_BAD_STATE;
+        case SIM_PLAYER_PAUSE_NONE_LEFT:   return CMD_REJECT_LOCKED;
+        case SIM_PLAYER_PAUSE_COOLDOWN:    return CMD_REJECT_COOLDOWN;
+        case SIM_PLAYER_PAUSE_TOO_SOON:    return CMD_REJECT_COOLDOWN;
+        default:                           return CMD_REJECT_INVALID;
+        }
     case CMD_LOCK_TOGGLE: {
         if (!lobbyClientMayEdit(sim, senderSlot)) return CMD_REJECT_NOT_HOST;
         bool allow = cmd->u.lockToggle.allow;

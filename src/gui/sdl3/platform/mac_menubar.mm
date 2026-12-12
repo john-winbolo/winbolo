@@ -17,7 +17,7 @@
 /* Declared in sdl3imgui.cpp. Avoid pulling that header in here so this
  * compilation unit stays narrow. */
 extern "C" void sdl3ImguiShowAbout(void);
-extern "C" void sdl3ImguiShowSettings(void);
+extern "C" void sdl3ImguiOpenSettings(void);
 
 struct ClientSim;
 extern "C" void windowNewGame(void);
@@ -47,7 +47,6 @@ extern "C" void windowLabelOwnTank_toggle(struct ClientSim *cs);
 extern "C" void windowShowPillLabels_toggle(struct ClientSim *cs);
 extern "C" void windowShowBaseLabels_toggle(struct ClientSim *cs);
 
-extern "C" void sdl3ImguiSetFrameRate(int rate);
 extern "C" void sdl3ImguiSetZoom(int zoom);
 extern "C" void sdl3ImguiSetMessageLabelLen(struct ClientSim *cs, int len);
 extern "C" void sdl3ImguiSetTankLabelLen(struct ClientSim *cs, int len);
@@ -73,6 +72,7 @@ extern "C" void clientSimSetGameVoteWidgetVisible(struct ClientSim *cs,
 
 extern "C" void sdl3ImguiShowKeySetup(void);
 extern "C" void sdl3ImguiShowChangeName(void);
+extern "C" void sdl3ImguiTogglePauseGame(struct ClientSim *cs, bool keyRepeat);
 
 extern "C" void sdl3ImguiShowSendMsg(bool open);
 extern "C" void sdl3ImguiShowPlayersPanel(bool open);
@@ -103,7 +103,6 @@ static void *g_clientSim = NULL;
  * walked by mac_menubar_refresh() to mirror in-window state. Submenus
  * cache the NSMenu so the refresh can iterate items by tag rather than
  * caching one pointer per item. */
-static NSMenu     *s_frameRateMenu           = nil;
 static NSMenu     *s_windowSizeMenu          = nil;
 static NSMenu     *s_messageLabelsMenu       = nil;
 static NSMenu     *s_tankLabelsMenu          = nil;
@@ -123,6 +122,8 @@ static NSMenuItem *s_assistantMessagesItem   = nil;
 static NSMenuItem *s_aiMessagesItem          = nil;
 static NSMenuItem *s_networkStatusMessagesItem = nil;
 static NSMenuItem *s_networkDebugMessagesItem  = nil;
+static NSMenuItem *s_pauseGameSeparator      = nil;
+static NSMenuItem *s_pauseGameItem           = nil;
 static NSMenuItem *s_sysInfoItem             = nil;
 static NSMenuItem *s_netInfoItem             = nil;
 static NSMenuItem *s_gameInfoItem            = nil;
@@ -262,7 +263,6 @@ static NSImage *macMenubarTintedUiIcon(NSString *basename, NSColor *tint) {
 - (void)onLabelOwnTank:(id)sender;
 - (void)onPillboxLabels:(id)sender;
 - (void)onBaseLabels:(id)sender;
-- (void)onSetFrameRate:(id)sender;
 - (void)onSetZoom:(id)sender;
 - (void)onSetMessageLabel:(id)sender;
 - (void)onSetTankLabel:(id)sender;
@@ -280,6 +280,7 @@ static NSImage *macMenubarTintedUiIcon(NSString *basename, NSColor *tint) {
 - (void)onNetworkDebugMessages:(id)sender;
 - (void)onRequestAlliance:(id)sender;
 - (void)onLeaveAlliance:(id)sender;
+- (void)onPauseGame:(id)sender;
 - (void)onVoteReturnToLobby:(id)sender;
 - (void)onVoteSurrender:(id)sender;
 - (void)onShowSendMsg:(id)sender;
@@ -323,7 +324,9 @@ static NSImage *macMenubarTintedUiIcon(NSString *basename, NSColor *tint) {
 }
 - (void)onPreferences:(id)sender {
     (void)sender;
-    sdl3ImguiShowSettings();
+    /* Opens or brings forward, as the key does on the other platforms; on
+       the welcome screen it opens the welcome screen's Settings. */
+    sdl3ImguiOpenSettings();
 }
 - (void)onNewGame:(id)sender {
     (void)sender;
@@ -380,10 +383,6 @@ static NSImage *macMenubarTintedUiIcon(NSString *basename, NSColor *tint) {
 - (void)onBaseLabels:(id)sender {
     (void)sender;
     if (g_clientSim) windowShowBaseLabels_toggle((struct ClientSim *)g_clientSim);
-}
-- (void)onSetFrameRate:(id)sender {
-    NSMenuItem *item = (NSMenuItem *)sender;
-    sdl3ImguiSetFrameRate((int)[item tag]);
 }
 - (void)onSetZoom:(id)sender {
     NSMenuItem *item = (NSMenuItem *)sender;
@@ -456,6 +455,15 @@ static NSImage *macMenubarTintedUiIcon(NSString *basename, NSColor *tint) {
 - (void)onLeaveAlliance:(id)sender {
     (void)sender;
     if (g_clientSim) clientSimLeaveAllianceSelf((struct ClientSim *)g_clientSim);
+}
+- (void)onPauseGame:(id)sender {
+    (void)sender;
+    /* A held ⇧⌘G repeats the key equivalent; say so, since a network game
+     * must not send a resume straight after its pause. */
+    NSEvent *trigger = [NSApp currentEvent];
+    const bool keyRepeat = trigger != nil && [trigger type] == NSEventTypeKeyDown &&
+                           [trigger isARepeat];
+    if (g_clientSim) sdl3ImguiTogglePauseGame((struct ClientSim *)g_clientSim, keyRepeat);
 }
 /* Vote handlers — mirror the in-window Players menu vote items in
  * sdl3imgui.cpp. The send wrapper routes through clientSimSubmitCommand
@@ -980,42 +988,6 @@ void mac_menubar_install(struct SDL_Window *win, void *clientSim) {
     NSMenu *editMenu = [[NSMenu alloc] initWithTitle:LANG_STR(STR_MENU_EDIT)];
     [editItem setSubmenu:editMenu];
 
-    /* Frame Rate submenu — tag values are the FRAME_RATE_* macro values
-     * from src/gui/winbolo.h (timer-tick periods, not literal Hz). */
-    NSMenuItem *frameRateRoot = [editMenu addItemWithTitle:LANG_STR(STR_MENU_FRAME_RATE) action:nil keyEquivalent:@""];
-    NSMenu *frameRateMenu = [[NSMenu alloc] initWithTitle:LANG_STR(STR_MENU_FRAME_RATE)];
-    [frameRateRoot setSubmenu:frameRateMenu];
-
-    NSMenuItem *fr60 = [[NSMenuItem alloc] initWithTitle:@"60" action:@selector(onSetFrameRate:) keyEquivalent:@""];
-    [fr60 setTarget:g_bridge]; [fr60 setTag:111]; /* FRAME_RATE_60 */
-    [frameRateMenu addItem:fr60];
-
-    NSMenuItem *fr50 = [[NSMenuItem alloc] initWithTitle:@"50" action:@selector(onSetFrameRate:) keyEquivalent:@""];
-    [fr50 setTarget:g_bridge]; [fr50 setTag:82]; /* FRAME_RATE_50 */
-    [frameRateMenu addItem:fr50];
-
-    NSMenuItem *fr30 = [[NSMenuItem alloc] initWithTitle:@"30" action:@selector(onSetFrameRate:) keyEquivalent:@""];
-    [fr30 setTarget:g_bridge]; [fr30 setTag:55]; /* FRAME_RATE_30 */
-    [frameRateMenu addItem:fr30];
-
-    NSMenuItem *fr20 = [[NSMenuItem alloc] initWithTitle:@"20" action:@selector(onSetFrameRate:) keyEquivalent:@""];
-    [fr20 setTarget:g_bridge]; [fr20 setTag:37]; /* FRAME_RATE_20 */
-    [frameRateMenu addItem:fr20];
-
-    NSMenuItem *fr15 = [[NSMenuItem alloc] initWithTitle:@"15" action:@selector(onSetFrameRate:) keyEquivalent:@""];
-    [fr15 setTarget:g_bridge]; [fr15 setTag:28]; /* FRAME_RATE_15 */
-    [frameRateMenu addItem:fr15];
-
-    NSMenuItem *fr12 = [[NSMenuItem alloc] initWithTitle:@"12" action:@selector(onSetFrameRate:) keyEquivalent:@""];
-    [fr12 setTarget:g_bridge]; [fr12 setTag:23]; /* FRAME_RATE_12 */
-    [frameRateMenu addItem:fr12];
-
-    NSMenuItem *fr10 = [[NSMenuItem alloc] initWithTitle:@"10" action:@selector(onSetFrameRate:) keyEquivalent:@""];
-    [fr10 setTarget:g_bridge]; [fr10 setTag:19]; /* FRAME_RATE_10 */
-    [frameRateMenu addItem:fr10];
-
-    s_frameRateMenu = frameRateMenu;
-
     /* Window Size submenu — tag values are ZOOM_FACTOR_* macros. */
     NSMenuItem *windowSizeRoot = [editMenu addItemWithTitle:LANG_STR(STR_MENU_WINDOW_SIZE) action:nil keyEquivalent:@""];
     NSMenu *windowSizeMenu = [[NSMenu alloc] initWithTitle:LANG_STR(STR_MENU_WINDOW_SIZE)];
@@ -1283,6 +1255,26 @@ void mac_menubar_install(struct SDL_Window *win, void *clientSim) {
     [winBoloMenu addItem:leaveAllianceItem];
     s_winboloLeaveAllianceItem = leaveAllianceItem;
 
+    /* Pause Game — ⇧⌘G, last in the menu after its own separator. Both are
+     * hidden until mac_menubar_refresh() is told the item is shown (a single
+     * player game, or a network game where players may pause), and the
+     * refresh sets its title and whether it is greyed. */
+    NSMenuItem *pauseGameSeparator = [NSMenuItem separatorItem];
+    [pauseGameSeparator setHidden:YES];
+    [winBoloMenu addItem:pauseGameSeparator];
+    s_pauseGameSeparator = pauseGameSeparator;
+
+    NSMenuItem *pauseGameItem = [[NSMenuItem alloc]
+        initWithTitle:LANG_STR(STR_MENU_PAUSE_GAME)
+        action:@selector(onPauseGame:)
+        keyEquivalent:@"g"];
+    [pauseGameItem setKeyEquivalentModifierMask:NSEventModifierFlagCommand | NSEventModifierFlagShift];
+    [pauseGameItem setTarget:g_bridge];
+    [pauseGameItem setHidden:YES];
+    [pauseGameItem setEnabled:NO];
+    [winBoloMenu addItem:pauseGameItem];
+    s_pauseGameItem = pauseGameItem;
+
     /* Players menu — only the static items from the ImGui Players menu in
      * renderMenuBar(). The dynamic per-player list (alliance indicator,
      * flag, ping, name) stays in the in-window Players Panel; we don't
@@ -1319,7 +1311,7 @@ void mac_menubar_install(struct SDL_Window *win, void *clientSim) {
 
     [playersMenu addItem:[NSMenuItem separatorItem]];
 
-    /* The ImGui menu uses ImGuiSelectableFlags_DontClosePopups to allow
+    /* The ImGui menu uses ImGuiSelectableFlags_NoAutoClosePopups to allow
      * chaining several Select actions in one open; NSMenu has no
      * equivalent, so clicking dismisses the menu. Users can re-open it. */
     NSMenuItem *selectAllItem = [[NSMenuItem alloc]
@@ -1522,12 +1514,6 @@ void mac_menubar_refresh(const struct MacMenuState *s) {
         [s_smoothScrollingItem setState:(s->smoothScrolling ? NSControlStateValueOn : NSControlStateValueOff)];
     }
 
-    if (s_frameRateMenu) {
-        for (NSMenuItem *item in [s_frameRateMenu itemArray]) {
-            [item setState:(([item tag] == s->frameRate) ? NSControlStateValueOn : NSControlStateValueOff)];
-        }
-    }
-
     if (s_windowSizeMenu) {
         for (NSMenuItem *item in [s_windowSizeMenu itemArray]) {
             NSInteger tag = [item tag];
@@ -1606,6 +1592,22 @@ void mac_menubar_refresh(const struct MacMenuState *s) {
     if (s_winboloLeaveAllianceItem)   [s_winboloLeaveAllianceItem   setEnabled:canLeave];
     if (s_playersRequestAllianceItem) [s_playersRequestAllianceItem setEnabled:canRequest];
     if (s_playersLeaveAllianceItem)   [s_playersLeaveAllianceItem   setEnabled:canLeave];
+
+    /* Pause Game — shown, enabled and titled from the same control the
+     * in-window item is drawn from (populateMacMenuState), so the two bars
+     * agree. AppKit leaves a hidden item out of key equivalent matching; a
+     * hidden item is disabled as well so ⇧⌘G cannot reach the handler
+     * whatever AppKit does, and a greyed one takes no key equivalent. */
+    const BOOL pauseShown = s->pauseGameShown ? YES : NO;
+    if (s_pauseGameSeparator) [s_pauseGameSeparator setHidden:!pauseShown];
+    if (s_pauseGameItem) {
+        [s_pauseGameItem setHidden:!pauseShown];
+        [s_pauseGameItem setEnabled:(pauseShown && s->pauseGameEnabled) ? YES : NO];
+        NSString *pauseTitle = [NSString stringWithUTF8String:s->pauseGameTitle];
+        if (pauseTitle != nil && ![s_pauseGameItem.title isEqualToString:pauseTitle]) {
+            [s_pauseGameItem setTitle:pauseTitle];
+        }
+    }
 
     /* Vote gating — Return-to-lobby tracks `voteRunning`; Surrender
      * additionally needs exactly two active human teams and that we

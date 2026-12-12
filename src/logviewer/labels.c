@@ -31,6 +31,7 @@
 #include <string.h>
 #include "lv_global.h"
 #include "lv_labels.h"
+#include "../bolo/public/word_filter.h"
 
 static bool labelOwnTank = TRUE; /* Should own tank be labeled? */
 static labelLen labelMessage = lblShort; /* Should message labels be short? */
@@ -123,6 +124,9 @@ void lv_labelMakeTankLabel(char *res, char *name, char *loc, bool isOwn) {
   res[0] = '\0';
   if (labelTankLabel != lblNone && (isOwn == FALSE || (isOwn == TRUE && labelOwnTank == TRUE))) {
     strncat(res, name, FILENAME_MAX - 1);
+    /* The offensive word filter, on the name only, as in the game's
+     * labelMakeTankLabel. */
+    wordFilterApplyInPlace(res);
     if (labelTankLabel == lblLong) {
       strncat(res, LABEL_AT_SYMBOL, FILENAME_MAX - strlen(res) - 1);
       strncat(res, loc, FILENAME_MAX - strlen(res) - 1);

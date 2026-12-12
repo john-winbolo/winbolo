@@ -1,0 +1,168 @@
+{
+  "format": 1,
+  "tool": {
+    "name": "wbvsummary",
+    "version": "1.0.0",
+    "git": "test"
+  },
+  "source": {
+    "log_version": 3,
+    "game_version": "2.0.3",
+    "wbn_key": "",
+    "created_unix": 1789219283,
+    "inflated_bytes": 2750,
+    "attribution": {"version": 2, "truncated": false},
+    "scripts": false
+  },
+  "decode": {
+    "status": "ok",
+    "stopped_ms": null,
+    "warnings": ["clock_approx"]
+  },
+  "settings": {
+    "game_type": "open",
+    "hidden_mines": false,
+    "ai": "none",
+    "password": false,
+    "max_players": 16,
+    "time_limit_min": null,
+    "ranked": null,
+    "scenario": null
+  },
+  "log": {
+    "total_ms": 6640,
+    "main_round": 0
+  },
+  "rounds": [
+    {
+      "n": 1,
+      "map": {
+        "name": "Builder Yard",
+        "pills": 2,
+        "bases": 0,
+        "starts": 1,
+        "bounds": [116, 125, 136, 127],
+        "canon_hash": "74771380b9c5a48fdd8ff11402684cef16be41ed584a10ace0652b652bb6133b"
+      },
+      "time": {
+        "start_ms": 20,
+        "end_ms": 6640,
+        "first_join_ms": 20,
+        "last_leave_ms": 6640,
+        "play_ms": 6620,
+        "empty_ms": 0,
+        "paused_ms": 0,
+        "clock": "approx"
+      },
+      "result": {
+        "reason": "none",
+        "winner_team": null,
+        "decided_ms": null
+      },
+      "teams": [
+        {"team": 1, "players": [0], "result": null, "pills_end": 2, "bases_end": 0}
+      ],
+      "players": [
+        {
+          "pid": 0,
+          "slot": 0,
+          "name": "HeadlessBot",
+          "bot": false,
+          "account": null,
+          "joined_ms": 20,
+          "left_ms": null,
+          "present_ms": 6620,
+          "team": 1,
+          "stats": {
+            "kills": 0,
+            "deaths": 0,
+            "deaths_tank": 0,
+            "deaths_pillbox": 0,
+            "deaths_mine": 0,
+            "deaths_drown": 0,
+            "deaths_other": 0,
+            "suicides": 0,
+            "builders_lost": 0,
+            "builder_kills": 0,
+            "pill_captures": 1,
+            "pill_steals": 0,
+            "base_captures": 0,
+            "base_steals": 0,
+            "ally_captures": 0,
+            "pills_placed": 1,
+            "pills_destroyed": 0,
+            "pill_pickups": 1,
+            "trees_farmed": 0,
+            "trees_wasted": 0,
+            "mines_laid": 0,
+            "shells_fired": 0,
+            "shell_hits": 0,
+            "damage_tanks": 0,
+            "damage_pills": 0,
+            "damage_bases": 0,
+            "damage_taken": 0,
+            "most_pills_dropped": 0,
+            "distance": 9,
+            "alive_ms": 6620,
+            "idle_ms": 0,
+            "pills_end": 2,
+            "bases_end": 0,
+            "kills_of": []
+          }
+        }
+      ],
+      "ownership": {
+        "pills": [
+          {
+            "i": 0,
+            "x": 126,
+            "y": 125,
+            "changes": [
+              [20, 0, 0, 126, 125]
+            ]
+          },
+          {
+            "i": 1,
+            "x": 124,
+            "y": 126,
+            "changes": [
+              [20, -1, 2, 124, 126],
+              [3500, 0, 1, 124, 126],
+              [5660, 0, 0, 125, 125]
+            ]
+          }
+        ],
+        "bases": []
+      },
+      "held": {
+        "teams": [1],
+        "pills": [
+          [20, 1, 0],
+          [5660, 2, 0],
+          [6640, 2, 0]
+        ],
+        "bases": [
+          [20, 0, 0],
+          [6640, 0, 0]
+        ]
+      },
+      "events": [
+        {"ms": 20, "type": "round_start"},
+        {"ms": 20, "type": "join", "a": 0},
+        {"ms": 3500, "type": "pill_capture", "a": 0, "i": 1, "x": 124, "y": 126, "from": -1, "class": "neutral"},
+        {"ms": 3500, "type": "pill_pickup", "a": 0, "i": 1, "x": 124, "y": 126},
+        {"ms": 5660, "type": "pill_place", "a": 0, "i": 1, "x": 125, "y": 125},
+        {"ms": 6640, "type": "round_end"}
+      ],
+      "events_truncated": false,
+      "awards": [
+        {"id": "most_pill_captures", "pid": 0, "subject_pid": null, "value": 1, "ratio": false},
+        {"id": "survivor", "pid": 0, "subject_pid": null, "value": 100, "ratio": true},
+        {"id": "engineer", "pid": 0, "subject_pid": null, "value": 1, "ratio": false}
+      ],
+      "highlights": [
+        {"type": "award", "start_ms": 3060, "duration_ms": 2500, "x": 124, "y": 126, "a": 0, "b": null, "award": "most_pill_captures", "value": 1}
+      ]
+    }
+  ]
+}

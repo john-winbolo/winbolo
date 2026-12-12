@@ -197,6 +197,7 @@ static void parseServerEntry(const cJSON *src, WbnServerListEntry *dst) {
     dst->hasLobby        = readBoolField(src, "has_lobby");
     dst->allowNewPlayers = readBoolField(src, "allow_new_players");
     dst->autoLock        = readBoolField(src, "auto_lock");
+    dst->allowGuests     = readBoolField(src, "allow_guests");
     dst->allowSpectators = readBoolField(src, "allow_spectators");
     dst->classicMode     = readBoolField(src, "classicmode");
     dst->alliesInTrees   = readBoolField(src, "alliesintrees");

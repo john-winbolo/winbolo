@@ -31,6 +31,7 @@
 #include "backend.h"
 #include "spectator_drain.h"   /* dep-free seam: drive/drain the spectator feed */
 #include "lv_spec_feed.h"      /* the seed and record handling shared with the embed */
+#include "lv_spec_stall.h"     /* lvSpecFeedStalled, lvSpecWaitChoose */
 #include "spectator_input.h"   /* dep-free seam: read the controller for pan/zoom */
 #include "lv_global.h"
 #include "clientmutex.h"
@@ -48,6 +49,7 @@
 #include "lv_players.h"   /* the selected player, for the single-player map */
 #include "lv_spmap.h"
 #include "../gui/sdl3/gfx_settings.h"  /* the simplified view setting */
+#include "../gui/sdl3/frame_readback.h" /* the backdrop of the Settings window */
 
 #include <SDL3/SDL.h>
 
@@ -165,6 +167,23 @@ static bool s_pendingOpen = FALSE;
 #define LV_LOAD_FRAME_MS          30
 static bool   s_loading      = FALSE;
 static Uint64 s_loadStartMs  = 0;
+
+/* The game's Settings window, inside WinBolo (logViewerSetSettingsHandler).
+ * The menus' Settings item only notes the pick; the loop of logViewerRun
+ * takes it once that frame is drawn, sets s_settingsCapture so the next frame
+ * (which no longer has the menu open in it) is read back as the window's
+ * backdrop, and runs the window after that frame is presented. */
+static LogViewerSettingsFn s_settingsFn = NULL;
+static bool         s_settingsCapture = FALSE;
+static SDL_Texture *s_settingsBackdrop = NULL;
+/* A frame drawn from inside the Settings window (lvHostRedrawBackdrop): read
+ * back as its new backdrop and not presented, as the window presents its
+ * own frame over it. */
+static bool         s_settingsRedraw = FALSE;
+
+/* Called by the loops of logViewerRun and spectatorRun after each frame they
+ * present (logviewer.h). Null here; only WinBolo sets it. */
+void (*logViewerFrameEndHook)(void) = NULL;
 
 /* --------------------------------------------------------------------------
  * Helper: default team colour value for index
@@ -301,7 +320,6 @@ static void lvWindowJumpToEvent(uint32_t ms, int hasCell, int mapX, int mapY, in
         lv_windowPause();
     }
     lv_clientMutexWaitFor();
-    lv_drawDirtyScreen();
     lv_screenSeekToTimeMs(ms);
     if (hasCell && view == LV_JUMP_VIEW_CENTRE) {
         float startX, startY, lenX, lenY;
@@ -331,7 +349,6 @@ static void lvWindowJumpToEvent(uint32_t ms, int hasCell, int mapX, int mapY, in
     } else {
         lv_drawEventFlashCancel();
     }
-    lv_drawDirtyScreen();
     lv_clientMutexRelease();
     /* Only the game view puts its camera back on the followed tank. In the
      * overview the view is the user's: taking it to the camera slot's tank
@@ -387,9 +404,7 @@ void lv_windowCentreOnEvent(uint32_t ms, int hasCell, int mapX, int mapY, int te
  * again (lv_screenSpecFrameUpdate). */
 static void lvWindowFastForwardNow(void) {
     lv_clientMutexWaitFor();
-    lv_drawDirtyScreen();
     lv_screenFastForward();
-    lv_drawDirtyScreen();
     /* Defer the render to the flag consumer (embed: lvEmbedFrameTexture;
      * standalone: the main loop) so the repaint pairs with a fresh
      * blit-offset snapshot instead of tearing one frame — see
@@ -403,13 +418,11 @@ static void lvWindowFastForwardNow(void) {
 static void lvWindowRewindNow(int toKnown, uint32_t toMs) {
     char line[64];
     lv_clientMutexWaitFor();
-    lv_drawDirtyScreen();
     if (toKnown) {
         lv_screenRewindToMs(toMs);
     } else {
         lv_screenRewind();
     }
-    lv_drawDirtyScreen();
     /* Defer to the flag — see lvWindowFastForwardNow. */
     g_lv->wantScreenUpdate = TRUE;
     lv_screenGetTime(line);
@@ -424,9 +437,7 @@ static void lvWindowRewindNow(int toKnown, uint32_t toMs) {
 /* A seek of the seek bar with no animation: to ms, a log time. */
 static void lvWindowSeekNow(uint32_t ms) {
     lv_clientMutexWaitFor();
-    lv_drawDirtyScreen();
     lv_screenSeekToTimeMs(ms);
-    lv_drawDirtyScreen();
     /* Defer to the flag — see lvWindowFastForwardNow. */
     g_lv->wantScreenUpdate = TRUE;
     lv_clientMutexRelease();
@@ -595,9 +606,7 @@ static void lvJumpAnimFrame(void) {
         s_lvJump.shown = k;
         if (s_lvJump.back ? (stepMs < nowMs) : (stepMs > nowMs)) {
             Uint64 t0 = SDL_GetTicksNS();
-            lv_drawDirtyScreen();
             lv_screenSeekToTimeMs(stepMs);
-            lv_drawDirtyScreen();
             s_lvJump.serial = lv_screenSeekSerial();
             g_lv->wantScreenUpdate = TRUE;
             slow = (SDL_GetTicksNS() - t0) > (Uint64)LV_JUMP_ANIM_STEP_MAX_MS * 1000000u;
@@ -1309,6 +1318,23 @@ void lv_windowSaveLog(void) {
 /* --------------------------------------------------------------------------
  * Preferences
  * -------------------------------------------------------------------------- */
+/* The settings the viewer takes from the game's own [SETTINGS] section rather
+ * than keys of its own. Read when the viewer opens, and again when the game's
+ * Settings window, opened over the viewer inside WinBolo, closes. */
+static void lvHostReadGameSettings(void) {
+    char line[16];
+
+    /* The simplified view. Both read the same preferences document, and a
+       player who has asked for a readable zoomed-out map has asked once.
+
+       The game's sub-option, SimplifiedOverviewOnly, is not read: it chooses
+       between the Map Overview window and the full screen map, and this
+       viewer is neither. */
+    lv_platform_config_get_string("SETTINGS", "SimplifiedZoomOut", "Yes",
+                                  line, sizeof(line));
+    gfxSetSimplifiedZoomOut(tolower((unsigned char)line[0]) != 'n');
+}
+
 static void loadPreferences(void) {
     char line[FILENAME_MAX];
     char def[FILENAME_MAX];
@@ -1365,16 +1391,7 @@ static void loadPreferences(void) {
         g_lv->tc[16] = lvTeamColourStoredPref(LV_TEAM_COLOUR_NEUTRAL, atoi(val), marked);
     }
 
-    /* The simplified view, from the game's own [SETTINGS] section rather than
-       a key of this viewer's. Both read the same preferences document, and a
-       player who has asked for a readable zoomed-out map has asked once.
-
-       The game's sub-option, SimplifiedOverviewOnly, is not read: it chooses
-       between the Map Overview window and the full screen map, and this
-       viewer is neither. */
-    lv_platform_config_get_string("SETTINGS", "SimplifiedZoomOut", "Yes",
-                                  line, sizeof(line));
-    gfxSetSimplifiedZoomOut(tolower((unsigned char)line[0]) != 'n');
+    lvHostReadGameSettings();
 
     /* Playback Speed */
     lv_platform_config_get_string("LOGVIEWER", "Playback Speed", "1", val, sizeof(val));
@@ -1727,7 +1744,6 @@ static int lvHostSetup(SDL_Window *window, SDL_Renderer *renderer,
                 lv_screenSetSizeX((BYTE)newTilesX);
                 lv_screenSetSizeY((BYTE)newTilesY);
                 lv_drawResizeRenderTarget();
-                lv_drawDirtyScreen();
             }
         }
     }
@@ -1830,7 +1846,6 @@ void lv_windowToggleFullScreen(void) {
          * follows reads the size of the window. */
         SDL_SyncWindow(g_lv->window);
     }
-    lv_drawDirtyScreen();
     g_lv->wantScreenUpdate = TRUE;
 }
 
@@ -1872,7 +1887,6 @@ static void lvHostHandleFullScreenChange(const SDL_Event *e) {
         lv_drawGameViewSetup(zoom > 0 ? zoom : 3);
         lv_imgui_game_view_init_camera(g_lv);
     }
-    lv_drawDirtyScreen();
     g_lv->wantScreenUpdate = TRUE;
 }
 
@@ -1911,7 +1925,6 @@ static bool lvHostHandleGameViewKey(SDL_Event sdlEvent, bool allowToggle,
             g_lv->useTeamColours = g_lv->savedUseTeamColours;
         }
         g_lv->gameView = !g_lv->gameView;
-        lv_drawDirtyScreen();
         g_lv->wantScreenUpdate = TRUE;
         return TRUE;
     }
@@ -2042,9 +2055,7 @@ static bool lvHostHandleGameViewKey(SDL_Event sdlEvent, bool allowToggle,
         unsigned char wasPlaying = g_lv->playIsPlaying;
         if (wasPlaying) lv_windowPause();
         lv_clientMutexWaitFor();
-        lv_drawDirtyScreen();
         lv_screenSeekToTimeMs(targetMs);
-        lv_drawDirtyScreen();
         lv_clientMutexRelease();
         if (jump && g_lv->gameView) lv_imgui_game_view_init_camera(g_lv);
         lv_windowNeedRedraw();
@@ -2062,8 +2073,9 @@ static bool lvHostHandleGameViewKey(SDL_Event sdlEvent, bool allowToggle,
  * Snaps the window to the nearest zoom-effective tile boundary, updates the
  * screen tile counts and clamps the scroll offset, then recreates the
  * render-target texture (without which mouse-to-tile coordinates drift) and
- * marks the screen dirty. Game view drives a fixed window size, so a resize
- * there is ignored. Shared by logViewerRun and spectatorRun so the live
+ * asks for the screen to be drawn again. Game view drives a fixed window
+ * size, so a resize there is ignored. Shared by logViewerRun and
+ * spectatorRun so the live
  * spectator reflows its overview exactly like the standalone viewer.
  * -------------------------------------------------------------------------- */
 static void lvHostHandleResize(const SDL_Event *e) {
@@ -2131,8 +2143,49 @@ static void lvHostHandleResize(const SDL_Event *e) {
      * tile boundaries: a window resize carries no in-flight drag. */
     lv_screenSetSubOffset(0, 0);
     lv_drawResizeRenderTarget();
-    lv_drawDirtyScreen();
     g_lv->wantScreenUpdate = TRUE;
+}
+
+/* The note a live spectator sees while the server has paused the game or its
+ * AI players: the lines langPauseNoteLines chooses, NULL past the count.
+ * spectatorRun sets them each frame from the state the server last sent
+ * (specDrainServerPause) and clears them when it returns, so a log opened in
+ * the viewer never shows them. Shown as soon as the server pauses, not when
+ * the delayed picture reaches the pause. */
+static const char *s_specPauseLine[2];
+static int s_specPauseLineCount = 0;
+
+/* Set the lines above from the server's pause state, as specDrainServerPause
+ * read it off the spectator's client. show false sets none: a lost connection
+ * shows no note, since the state is no longer known, and neither does a wait
+ * whose centre message is already the pause line. */
+static void lvSpecSetServerPauseNote(uint8_t flags, uint8_t reason, bool show) {
+    langid ids[2];
+    int i;
+
+    if (!show) {
+        flags = 0;
+    }
+    s_specPauseLineCount = langPauseNoteLines(flags, reason, ids);
+    for (i = 0; i < 2; i++) {
+        s_specPauseLine[i] = (i < s_specPauseLineCount) ? langGetText(ids[i]) : NULL;
+    }
+}
+
+static void lvSpecClearServerPause(void) {
+    s_specPauseLineCount = 0;
+    s_specPauseLine[0] = NULL;
+    s_specPauseLine[1] = NULL;
+}
+
+/* Draw the server pause note, if there is one, with its top middle at
+ * centreX, top (window pixels). */
+static void lvSpecDrawServerPause(float centreX, float top) {
+    if (s_specPauseLineCount == 0) {
+        return;
+    }
+    lv_imgui_server_pause_note_at(s_specPauseLine[0], s_specPauseLine[1],
+                                  centreX, top);
 }
 
 /* --------------------------------------------------------------------------
@@ -2155,7 +2208,9 @@ static void lvHostHandleResize(const SDL_Event *e) {
  *   - the menu bar has only the items that cannot end the feed
  *     (imgui_main_menu.cpp);
  *   - the Comments panel is not drawn, because a feed has no WinBolo.net log;
- *   - the badge with the phase of the game is drawn in the corner of the map.
+ *   - the badge with the phase of the game is drawn in the corner of the map;
+ *   - the server's pause note, while there is one, is drawn at the top middle
+ *     of the map (below the menu bar in the game view).
  * In the game view a live feed also keeps the Controls panel, so the feed
  * can be moved through in time there too. */
 static void lvHostRenderFrame(const char *overlay) {
@@ -2189,9 +2244,7 @@ static void lvHostRenderFrame(const char *overlay) {
          * teams. Asked here, before the game view below borrows "self". */
         if (lv_playersHasPerspective() == TRUE) {
             lv_clientMutexWaitFor();
-            if (lv_screenCheckPerspective() == TRUE) {
-                lv_drawDirtyScreen();
-            }
+            lv_screenCheckPerspective();
             lv_clientMutexRelease();
         }
         if (g_lv->wantScreenUpdate == TRUE || g_lv->gameView) {
@@ -2209,19 +2262,6 @@ static void lvHostRenderFrame(const char *overlay) {
                 didSetSelf = TRUE;
             }
             lv_clientMutexWaitFor();
-            /* Overview repaint is incremental: the per-tile dirty cache
-             * (lv_drawLast) combined with each sprite's lv_drawMarkRedraw
-             * (tanks/shells/LGMs/labels) erases moving overlays, so only
-             * changed tiles repaint into the persistent render target.
-             * Forcing a full-screen dirty every frame instead repaints every
-             * visible tile — at a zoomed-out 255x255 viewport (e.g. fullscreen
-             * on a 4K display) that is ~65k tile blits per frame and stalls the
-             * render. Pan/zoom/resize already dirty the whole screen on demand.
-             * Game view renders directly (no render-target cache) and needs the
-             * full update each frame. */
-            if (g_lv->gameView) {
-                lv_drawDirtyScreen();
-            }
             lv_screenUpdate(redraw);
             lv_clientMutexRelease();
             g_lv->wantScreenUpdate = FALSE;
@@ -2236,7 +2276,12 @@ static void lvHostRenderFrame(const char *overlay) {
     /* This frame's share of a GIF being made (the GIF button of recording mode): the log
      * moves on and the map is drawn into its render target for each frame of
      * the GIF. After the map above and before the ImGui frame. */
-    lv_clip_gif_capture_step();
+    /* Not in a frame drawn again for the Settings window's backdrop
+     * (s_settingsRedraw): that frame only draws, and the log stays where it
+     * was paused. */
+    if (!s_settingsRedraw) {
+        lv_clip_gif_capture_step();
+    }
 
     /* Render ImGui UI */
     lv_imgui_context_newframe();
@@ -2313,6 +2358,12 @@ static void lvHostRenderFrame(const char *overlay) {
             lv_imgui_controls_window();
             lv_g_show_controls_window = save_ctrl;
             lv_imgui_spectator_badge(g_lv->gamePhase);
+            {
+                int winW = 0, winH = 0;
+                SDL_GetWindowSize(g_lv->window, &winW, &winH);
+                lvSpecDrawServerPause((float)winW * 0.5f,
+                                      lv_imgui_get_menu_bar_height());
+            }
         } else {
             /* No Controls panel for the GIF window to go over; this also
              * gives it View > Reset Window Positions. */
@@ -2425,6 +2476,11 @@ static void lvHostRenderFrame(const char *overlay) {
                 lv_imgui_center_message_at(overlay, mapX, mapY, mapW, mapH);
             }
         }
+        if (lv_screenSpecIsLiveMode()) {
+            float mapX, mapY, mapW, mapH;
+            lvHostMapArea(&mapX, &mapY, &mapW, &mapH);
+            lvSpecDrawServerPause(mapX + mapW * 0.5f, mapY);
+        }
         lv_g_reset_window_positions = false;
         /* Popup stacks over panels, under blocking modal dialogs. */
         if (compact) {
@@ -2432,7 +2488,11 @@ static void lvHostRenderFrame(const char *overlay) {
         }
         lv_imgui_zoom_label();
         lv_imgui_game_viewport_draw_marks();
-        lv_imgui_game_viewport_hover();
+        /* The pointer is the Settings window's while a frame is drawn again
+         * for its backdrop: nothing on the map is under it. */
+        if (!s_settingsRedraw) {
+            lv_imgui_game_viewport_hover();
+        }
         lvHostDrawLoadProgress();
         /* Recording mode's crop frame, a GIF's progress and the Clips
          * window. */
@@ -2440,10 +2500,30 @@ static void lvHostRenderFrame(const char *overlay) {
         lv_imgui_dialogs_render();
         lv_imgui_context_render();
 
-        lv_imgui_game_viewport_process_input();
+        if (!s_settingsRedraw) {
+            lv_imgui_game_viewport_process_input();
+        }
+    }
+
+    /* The frame the game's Settings window is drawn over (lvHostRunSettings),
+     * read back before it is presented. */
+    if (s_settingsCapture) {
+        s_settingsBackdrop = frameReadBack(g_lv->renderer);
+    } else if (s_settingsRedraw) {
+        SDL_Texture *frame = frameReadBack(g_lv->renderer);
+        if (frame != NULL) {
+            if (s_settingsBackdrop != NULL) SDL_DestroyTexture(s_settingsBackdrop);
+            s_settingsBackdrop = frame;
+        }
+        return;
     }
 
     SDL_RenderPresent(g_lv->renderer);
+    /* The host's wait between frames, if it has one. Only after a present:
+     * the frame drawn again for the Settings window's backdrop returned
+     * above, and that window's own loop makes its own wait. No mutex is held
+     * here, so the timer that plays the log runs on through the wait. */
+    if (logViewerFrameEndHook != NULL) logViewerFrameEndHook();
 }
 
 /* --------------------------------------------------------------------------
@@ -2519,14 +2599,128 @@ bool logViewerAppQuitRequested(void) {
     return s_appQuitRequested;
 }
 
+/* Return to main menu was picked in the macOS menu bar. Read only by
+ * lvHostRunSettings, which clears it before the Settings window opens. */
+static bool s_returnRequested = FALSE;
+
+void logViewerRequestReturn(void) {
+    SDL_Event quitEvent;
+    s_returnRequested = TRUE;
+    SDL_zero(quitEvent);
+    quitEvent.type = SDL_EVENT_QUIT;
+    SDL_PushEvent(&quitEvent);
+}
+
+void logViewerSetSettingsHandler(LogViewerSettingsFn fn) {
+    s_settingsFn = fn;
+}
+
+/* Take up what the game's Settings window may have changed that the viewer
+ * draws with: the skin and the Tile Detail (the tile atlas) and the
+ * simplified view, with the whole map drawn again. The language and the
+ * font come back with the viewer's ImGui context. */
+static void lvHostTakeUpSettings(void) {
+    lv_clientMutexWaitFor();
+    lv_drawReloadSkinTiles();
+    lvHostReadGameSettings();
+    lv_clientMutexRelease();
+    g_lv->wantScreenUpdate = TRUE;
+    lv_windowNeedRedraw();
+}
+
+/* What lv_imgui_context_run_inside runs for lvHostRedrawBackdrop. */
+static void lvHostDrawBackdropFrame(void) {
+    s_settingsRedraw = TRUE;
+    lvHostRenderFrame(NULL);
+    s_settingsRedraw = FALSE;
+}
+
+/* The Settings window's redraw (imguiSettingsShowInTool): after a change of
+ * skin or Tile Detail there, the viewer's frame drawn again in the new look,
+ * so the map behind the window changes as the pick is made. */
+static SDL_Texture *lvHostRedrawBackdrop(void) {
+    lvHostTakeUpSettings();
+    lv_imgui_context_run_inside(lvHostDrawBackdropFrame);
+    return s_settingsBackdrop;
+}
+
+/* What lv_imgui_context_run_outside runs: the host's settings window, with
+ * the viewer's frame behind it. */
+static void lvHostCallSettings(void) {
+    s_settingsFn(s_settingsBackdrop, lvHostRedrawBackdrop);
+}
+
+/* Run the game's Settings window over the viewer, then take up what it may
+ * have changed that the viewer draws with. Playback is paused while it is up
+ * and goes on afterwards: the viewer's frame is not drawn meanwhile. */
+static void lvHostRunSettings(void) {
+    bool wasPlaying = (g_lv->playIsPlaying == TRUE);
+    int  oldW = 0, oldH = 0, newW = 0, newH = 0;
+
+    if (wasPlaying) lv_windowPause();
+    SDL_GetWindowSize(g_lv->window, &oldW, &oldH);
+
+    s_returnRequested = FALSE;
+#ifdef __APPLE__
+    /* The menu bar would stay usable, and its items act on the viewer, which
+     * is not drawing or taking events meanwhile. */
+    lv_mac_menubar_set_enabled(false);
+#endif
+    lv_imgui_context_run_outside(lvHostCallSettings);
+#ifdef __APPLE__
+    lv_mac_menubar_set_enabled(true);
+#endif
+    if (s_settingsBackdrop != NULL) {
+        SDL_DestroyTexture(s_settingsBackdrop);
+        s_settingsBackdrop = NULL;
+    }
+
+    /* A quit taken while the window was up comes back as SDL_EVENT_QUIT. It
+     * meant the application (the window was closed), which a bare quit event
+     * does not say to this loop, unless it was Return to main menu picked in
+     * the macOS menu bar, which stays usable while the window is up
+     * (logViewerRequestReturn). */
+    if (SDL_HasEvent(SDL_EVENT_QUIT) && !s_returnRequested) {
+        s_appQuitRequested = TRUE;
+    }
+
+    lvHostTakeUpSettings();
+
+    /* The window's size can change while the window is up (full screen on the
+     * Display tab, or the window resized by hand), and its events went to the
+     * Settings window. Hand the viewer one for the size it is now. */
+    SDL_GetWindowSize(g_lv->window, &newW, &newH);
+    if (newW != oldW || newH != oldH) {
+        SDL_Event resized;
+        SDL_zero(resized);
+        resized.type = SDL_EVENT_WINDOW_RESIZED;
+        resized.window.windowID = SDL_GetWindowID(g_lv->window);
+        resized.window.data1 = newW;
+        resized.window.data2 = newH;
+        SDL_PushEvent(&resized);
+    }
+
+    if (wasPlaying) lv_windowPlay();
+
+    /* A second pick made while the window was up (the macOS menu bar stays
+     * live) would open it again at once. */
+    (void)lv_imgui_main_menu_take_settings_request();
+}
+
 void logViewerRun(SDL_Window *window, SDL_Renderer *renderer,
                   const char *logPath, bool fromMainMenu) {
     /* A quit belongs to the run that saw it — never to the next one. */
     s_appQuitRequested = FALSE;
 
+    /* Settings... in the menus while the host has a settings window. Before
+     * the setup, which builds the macOS menu bar. */
+    s_settingsCapture = FALSE;
+    lv_imgui_main_menu_set_has_settings(s_settingsFn != NULL);
+
     /* Bring up the decoder, platform layer, draw/ImGui/sound and preferences,
      * and size the screen to the window (shared with spectatorRun). */
     if (lvHostSetup(window, renderer, fromMainMenu) == FALSE) {
+        lv_imgui_main_menu_set_has_settings(FALSE);
         return;
     }
     /* The sidebars, and the defaults of the options a new user has not set.
@@ -2579,11 +2773,10 @@ void logViewerRun(SDL_Window *window, SDL_Renderer *renderer,
 
             if (sdlEvent.type == SDL_EVENT_RENDER_TARGETS_RESET ||
                 sdlEvent.type == SDL_EVENT_RENDER_DEVICE_RESET) {
-                lv_drawDirtyScreen();
+                lv_drawForgetTerrain();
             }
             if (sdlEvent.type == SDL_EVENT_WINDOW_EXPOSED ||
                 sdlEvent.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) {
-                lv_drawDirtyScreen();
                 g_lv->wantScreenUpdate = TRUE;
             }
             if (sdlEvent.type == SDL_EVENT_WINDOW_RESIZED) {
@@ -2646,6 +2839,21 @@ void logViewerRun(SDL_Window *window, SDL_Renderer *renderer,
         /* Render the current mode (block-grid / game view) and present. */
         lvHostRenderFrame(NULL);
 
+        /* Settings: picked in a frame now drawn, so the next frame is read
+         * back as the window's backdrop; read back, so the window runs,
+         * unless the viewer is closing. */
+        if (s_settingsCapture) {
+            s_settingsCapture = FALSE;
+            if (!g_lv->quit) {
+                lvHostRunSettings();
+            } else if (s_settingsBackdrop != NULL) {
+                SDL_DestroyTexture(s_settingsBackdrop);
+                s_settingsBackdrop = NULL;
+            }
+        } else if (lv_imgui_main_menu_take_settings_request() && s_settingsFn != NULL) {
+            s_settingsCapture = TRUE;
+        }
+
         /* Keep the saved layout no more than a moment behind the screen. */
         lvHostAutosave();
 
@@ -2672,6 +2880,7 @@ void logViewerRun(SDL_Window *window, SDL_Renderer *renderer,
     }
     savePreferences();
     lvHostTeardown();
+    lv_imgui_main_menu_set_has_settings(FALSE);
 }
 
 /* --------------------------------------------------------------------------
@@ -2766,6 +2975,11 @@ bool spectatorRun(SDL_Window *window, SDL_Renderer *renderer, void *cs,
      * caller reads it once we return. */
     s_appQuitRequested = FALSE;
 
+    /* No Settings item here: the feed is not paused for a window, and only
+     * the viewer's own loop opens one. */
+    s_settingsCapture = FALSE;
+    lv_imgui_main_menu_set_has_settings(FALSE);
+
     if (lvHostSetup(window, renderer, /* fromMainMenu */ TRUE) == FALSE) {
         return false;
     }
@@ -2783,17 +2997,27 @@ bool spectatorRun(SDL_Window *window, SDL_Renderer *renderer, void *cs,
      * normal liveness timeout never fires — the host times the wait itself.
      * lastProgressMs is bumped on any seam progress (a fresh countdown value, a
      * drained record); kSpecStallMs of dead air surfaces a recoverable
-     * "connection lost" the user can exit from. */
+     * "connection lost" the user can exit from. A new pause state is
+     * progress too: a paused game records no ticks, so no record and no new
+     * countdown value can arrive, and the server sends the pause state again
+     * every 2 seconds for as long as the game is paused. lastPauseEvents is
+     * the client's count of pause states seen on the previous pass; a count
+     * that has moved is progress (lvSpecFeedStalled). */
     const uint32_t kSpecStallMs = 8000;   /* ~8s with no feed progress */
     uint32_t lastProgressMs = SDL_GetTicks();
     uint32_t lastCountdown  = 0;
     bool     haveCountdown  = false;
     bool     connectionLost = false;
+    uint32_t lastPauseEvents = 0;
+    specDrainServerPause(cs, NULL, NULL, &lastPauseEvents);
 
     /* Await the captured seed: pump the transport and service events until the
      * seed is ready or the user quits. Show a "spectating begins in N" overlay
      * once the cold-start countdown arrives, a "connecting" placeholder before
-     * it, or "connection lost" if the feed stalls. When the feed stalls the seed
+     * it (or, with the game paused, the pause line: "Waiting for a player" on
+     * a server waiting for a human player at tick 0, which sends no
+     * countdown), or "connection lost" if the feed stalls (lvSpecWaitChoose).
+     * When the feed stalls the seed
      * never arrives, so this loop keeps showing the message until the user
      * quits. */
     while (!g_lv->quit && !specDrainSeedReady(cs)) {
@@ -2808,6 +3032,10 @@ bool spectatorRun(SDL_Window *window, SDL_Renderer *renderer, void *cs,
                 continue;
             }
             lv_imgui_context_handle_event(&sdlEvent);
+            if (sdlEvent.type == SDL_EVENT_RENDER_TARGETS_RESET ||
+                sdlEvent.type == SDL_EVENT_RENDER_DEVICE_RESET) {
+                lv_drawForgetTerrain();
+            }
             /* Esc is the back affordance: leave the spectator view (including
              * a stalled "connection lost" overlay) and return to the caller. */
             /* Embedded, this is WinBolo's window the viewer is drawing into;
@@ -2825,22 +3053,40 @@ bool spectatorRun(SDL_Window *window, SDL_Renderer *renderer, void *cs,
         }
 
         /* A changed countdown value (or its first arrival) is feed progress. */
+        bool countdownProgress = false;
         if (specDrainCountdown(cs, &remaining) &&
             (!haveCountdown || remaining != lastCountdown)) {
-            haveCountdown  = true;
-            lastCountdown  = remaining;
-            lastProgressMs = SDL_GetTicks();
+            haveCountdown     = true;
+            lastCountdown     = remaining;
+            countdownProgress = true;
         }
-        if (!connectionLost && (SDL_GetTicks() - lastProgressMs) > kSpecStallMs) {
+        /* The server's pause state, and a new one is progress: the server
+         * repeats it every 2 seconds while the game is paused. */
+        uint8_t  pauseFlags  = 0;
+        uint8_t  pauseReason = 0;
+        uint32_t pauseEvents = 0;
+        specDrainServerPause(cs, &pauseFlags, &pauseReason, &pauseEvents);
+        bool pauseProgress = (pauseEvents != lastPauseEvents);
+        lastPauseEvents = pauseEvents;
+        if (!connectionLost &&
+            lvSpecFeedStalled((uint32_t)SDL_GetTicks(), &lastProgressMs,
+                              countdownProgress || pauseProgress,
+                              kSpecStallMs)) {
             connectionLost = true;
         }
 
         SDL_SetRenderDrawColor(g_lv->renderer, 0, 0, 0, 255);
         SDL_RenderClear(g_lv->renderer);
         lv_imgui_context_newframe();
-        if (connectionLost) {
-            lv_imgui_center_message(langGetText(STR_LV_SPEC_CONNECTION_LOST));
-        } else if (haveCountdown) {
+        /* A server waiting at tick 0 for a human player has recorded no tick
+         * and sends no countdown, so with the game paused and no countdown the
+         * centre says what the spectator waits for, and the note at the top is
+         * left out so the same words are not shown twice. */
+        langid waitId;
+        LvSpecWaitKind waitKind = lvSpecWaitChoose(connectionLost, haveCountdown,
+                                                   pauseFlags, pauseReason,
+                                                   &waitId);
+        if (waitKind == LV_SPEC_WAIT_COUNTDOWN) {
             /* ~50 ticks/sec; round up so the last second shows "1", not "0". */
             uint32_t secs = (lastCountdown + 49) / 50;
             if (secs == 0) {
@@ -2853,10 +3099,23 @@ bool spectatorRun(SDL_Window *window, SDL_Renderer *renderer, void *cs,
                 lv_imgui_center_message(overlay);
             }
         } else {
-            lv_imgui_center_message(langGetText(STR_LV_SPEC_CONNECTING));
+            lv_imgui_center_message(langGetText(waitId));
+        }
+        /* The server's pause note, besides a countdown or "connecting": a
+         * paused game holds the countdown where it is. */
+        lvSpecSetServerPauseNote(pauseFlags, pauseReason,
+                                 waitKind == LV_SPEC_WAIT_COUNTDOWN ||
+                                 waitKind == LV_SPEC_WAIT_CONNECTING);
+        {
+            int winW = 0, winH = 0;
+            SDL_GetWindowSize(g_lv->window, &winW, &winH);
+            lvSpecDrawServerPause((float)winW * 0.5f, 0.0f);
         }
         lv_imgui_context_render();
         SDL_RenderPresent(g_lv->renderer);
+        /* The host's wait between frames, as after lvHostRenderFrame's
+         * present. */
+        if (logViewerFrameEndHook != NULL) logViewerFrameEndHook();
     }
 
     /* Seed the decoder and open in the block-grid overview. The seed load is
@@ -2875,7 +3134,6 @@ bool spectatorRun(SDL_Window *window, SDL_Renderer *renderer, void *cs,
         if (g_lv->isLoaded) {
             lvSpecApplyTitle(serverHost, serverPort);
 
-            lv_drawDirtyScreen();
             g_lv->wantScreenUpdate = TRUE;
             /* A delivered seed means the feed is alive: clear any await-phase
              * stall and restart the watchdog for the record stream. */
@@ -2950,11 +3208,10 @@ bool spectatorRun(SDL_Window *window, SDL_Renderer *renderer, void *cs,
             lv_imgui_context_handle_event(&sdlEvent);
             if (sdlEvent.type == SDL_EVENT_RENDER_TARGETS_RESET ||
                 sdlEvent.type == SDL_EVENT_RENDER_DEVICE_RESET) {
-                lv_drawDirtyScreen();
+                lv_drawForgetTerrain();
             }
             if (sdlEvent.type == SDL_EVENT_WINDOW_EXPOSED ||
                 sdlEvent.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) {
-                lv_drawDirtyScreen();
                 g_lv->wantScreenUpdate = TRUE;
             }
             /* Snap + reflow the overview on a drag-resize/maximize, matching
@@ -3040,7 +3297,6 @@ bool spectatorRun(SDL_Window *window, SDL_Renderer *renderer, void *cs,
                  * to the next frame's step. */
                 int newX = curX + lvZoomPanStep(panX * kPanSpeedPx / zoom, &specPanCarryX);
                 int newY = curY + lvZoomPanStep(panY * kPanSpeedPx / zoom, &specPanCarryY);
-                lv_drawDirtyScreen();
                 lv_screenPanToTotalPixels(newX, newY);
             }
             if (specInputPollZoom(&zoomDir)) {
@@ -3083,10 +3339,18 @@ bool spectatorRun(SDL_Window *window, SDL_Renderer *renderer, void *cs,
         }
         specDrainPump(cs);
 
-        if (drainedAny) {
-            lastProgressMs = SDL_GetTicks();
-        }
-        if (!connectionLost && (SDL_GetTicks() - lastProgressMs) > kSpecStallMs) {
+        /* A drained record is progress, and so is a new pause state: the
+         * server repeats it every 2 seconds while the game is paused, when
+         * no record can arrive. */
+        uint8_t  pauseFlags  = 0;
+        uint8_t  pauseReason = 0;
+        uint32_t pauseEvents = 0;
+        specDrainServerPause(cs, &pauseFlags, &pauseReason, &pauseEvents);
+        bool pauseProgress = (pauseEvents != lastPauseEvents);
+        lastPauseEvents = pauseEvents;
+        if (!connectionLost &&
+            lvSpecFeedStalled((uint32_t)SDL_GetTicks(), &lastProgressMs,
+                              drainedAny || pauseProgress, kSpecStallMs)) {
             connectionLost = true;
         }
 
@@ -3096,6 +3360,9 @@ bool spectatorRun(SDL_Window *window, SDL_Renderer *renderer, void *cs,
         lv_screenSpecFrameUpdate(SDL_GetTicks());
 
         g_lv->wantScreenUpdate = TRUE;
+
+        /* The server's pause note lvHostRenderFrame draws on the map. */
+        lvSpecSetServerPauseNote(pauseFlags, pauseReason, !connectionLost);
 
         /* Render the current mode via the shared dispatch. In game view it
          * keeps the Controls panel; in the block-grid overview it draws the
@@ -3112,6 +3379,8 @@ bool spectatorRun(SDL_Window *window, SDL_Renderer *renderer, void *cs,
     /* Leave live-DVR mode so the stream pump / transport revert to standalone
      * behaviour for any later log session in this process. */
     lv_screenSpecSetLiveMode(FALSE);
+    /* And drop the server's pause note, which belongs to this feed only. */
+    lvSpecClearServerPause();
 
     /* Restore the default gamepad UI nav the overview disabled while panning,
      * so any later log session in this process keeps controller focus nav. */

@@ -102,6 +102,7 @@
 #include <time.h>
 #include <stdatomic.h>
 #include <SDL3/SDL_atomic.h>
+#include <SDL3/SDL_mutex.h>
 #include <SDL3/SDL_thread.h>
 #include <SDL3/SDL_timer.h>
 #include <SDL3/SDL_system.h>
@@ -1471,6 +1472,15 @@ int wbn_api_get_cancellable(const char *path, char **response_out,
 
 int wbn_api_get_public(const char *path, char **response_out) {
   return wbn_api_get_impl(path, response_out, NULL, false, NULL, 0L, 0L);
+}
+
+/* The Retry-After header is not read on this transport: -1, and the
+ * caller waits its own default. */
+int wbn_api_get_public_cancellable(const char *path, char **response_out,
+                                   volatile int *cancel_flag,
+                                   int *retry_after_out) {
+  if (retry_after_out) *retry_after_out = -1;
+  return wbn_api_get_impl(path, response_out, cancel_flag, false, NULL, 0L, 0L);
 }
 
 int wbn_api_get_bearer_cancellable(const char *path, const char *bearerToken,

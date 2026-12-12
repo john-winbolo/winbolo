@@ -33,6 +33,7 @@
 #include "../gui/brainsHandler.h"
 #include "../gui/clientmutex.h"
 #include "../server/threads.h"  /* threadsCreate / threadsDestroy */
+#include "../server/server_lifecycle.h"  /* serverLifecycleGetBusyNs */
 #include "../server/mdns_advertise.h"  /* mdnsAdvertiseSetMulticastHold */
 #include "../gui/draw.h"
 #include "../gui/gamefront.h"
@@ -49,6 +50,8 @@
 #include "client_frontend_render.h"
 #include "client_frontend_common.h"
 #include "client_frontend_tick.h"
+#include "client_frontend_cpu.h"
+#include "frame_pacing.h"  /* FRAME_LIMIT_DISPLAY */
 #include "../gui/sdl3/luabrainshandler.h"
 #include "../gui/sdl3/dialog_backend.h"
 #include "../gui/sdl3/dialogs/imgui_messagebox.h"
@@ -66,7 +69,10 @@ extern ClientSim *humanSim;
  * Globals declared by winbolo.h / used by android_frontend.c
  * ------------------------------------------------------- */
 
-int frameRate = FRAME_RATE_30;
+/* The choice of the Frame rate setting, a FrameLimit (frame_pacing.h). The
+   setting is hidden on Android and this game loop keeps its own pace; the
+   value is here for the shared preferences code, which loads and saves it. */
+int frameRate = FRAME_LIMIT_DISPLAY;
 
 bool showGunsight = FALSE;
 bool soundEffects = TRUE;
@@ -96,14 +102,6 @@ bool isInMenu = FALSE;
 
 keyItems keys;
 
-/* Timing */
-DWORD dwSysFrameTotal = 0;
-DWORD dwSysFrame = 0;
-DWORD dwSysGameTotal = 0;
-DWORD dwSysGame = 0;
-DWORD dwSysBrainTotal = 0;
-DWORD dwSysBrain = 0;
-
 bool drawBusy = FALSE;
 bool winboloQuit = FALSE;
 bool finishedLoop = FALSE;
@@ -112,7 +110,6 @@ bool positionalSound = TRUE;     /* MENU / Positional Sound — sounds carry a s
 bool letterboxBarsGray = FALSE;  /* gray vs black letterbox bars (sdl3draw) */
 
 DWORD oldTick = 0;
-DWORD ttick = 0;
 time_t ticks = 0;
 
 /* Frame-based tick accumulator */
@@ -207,6 +204,8 @@ static void windowRunGameTick(ClientSim *cs);
 void windowTutorialPause(ClientSim *cs, bool active);
 void windowDeckPause(ClientSim *cs, bool active);
 void windowControllerLostPause(ClientSim *cs, bool active);
+void windowUserPause(ClientSim *cs, bool active);
+void windowSettingsPause(ClientSim *cs, bool active);
 void windowSuspendBackground(ClientSim *cs);
 void windowResumeForeground(ClientSim *cs);
 static void androidTouchSpace(int *tw, int *th);
@@ -287,9 +286,9 @@ static bool SDLCALL androidBackKeyFilter(void *userdata, SDL_Event *ev) {
 }
 
 /* -------------------------------------------------------
- * The solo-game freezes and the background suspend. The pause state, the
- * solo-session test and the hosted-server pause are in
- * client_frontend_common.c, one body with the desktop and iOS.
+ * The solo-game freezes and the background suspend. The pause state is in
+ * client_frontend_pause.c; the solo-session test and the hosted-server pause
+ * are in client_frontend_common.c, one body with the desktop and iOS.
  * ------------------------------------------------------- */
 
 /* One solo freeze's open or close edge, through the shared body. Closing
@@ -313,6 +312,14 @@ void windowDeckPause(ClientSim *cs, bool active) {
 }
 void windowTutorialPause(ClientSim *cs, bool active) {
   androidSoloPause(cs, CLIENT_FRONT_PAUSE_TUTORIAL, active);
+}
+/* The player's own pause of a single player game. Solo games only. */
+void windowUserPause(ClientSim *cs, bool active) {
+  androidSoloPause(cs, CLIENT_FRONT_PAUSE_USER, active);
+}
+/* The in-game Settings panel open in a single player game. Solo games only. */
+void windowSettingsPause(ClientSim *cs, bool active) {
+  androidSoloPause(cs, CLIENT_FRONT_PAUSE_SETTINGS, active);
 }
 
 /* The move to and from the background. The shared suspend pauses a solo
@@ -483,13 +490,13 @@ static void windowRunGameTick(ClientSim *cs) {
    * core (desktop, web and iOS call the same one); the brain run and the
    * per-second stat rollover below stay here in the driver.  The main loop
    * owns the catch-up, calling this once per owed half-step. */
-  ttick = SDL_GetTicks();
+  clientFrontCpuBegin(CLIENT_FRONT_CPU_SIM);
   if (clientFrontRunTickStep(cs)) {
     t2++;
     ticks++;
     used = TRUE;
   }
-  dwSysGame += (SDL_GetTicks() - ttick);
+  clientFrontCpuEnd();
 
   /* AI */
   if (used == TRUE && inBrain == FALSE && brainRunning == TRUE &&
@@ -497,9 +504,9 @@ static void windowRunGameTick(ClientSim *cs) {
     clientMutexWaitFor();
     inBrain = TRUE;
     clientMutexRelease();
-    ttick = SDL_GetTicks();
+    clientFrontCpuBegin(CLIENT_FRONT_CPU_AI);
     brainHandlerRun();
-    dwSysBrain += SDL_GetTicks() - ttick;
+    clientFrontCpuEnd();
     clientMutexWaitFor();
     inBrain = FALSE;
     clientMutexRelease();
@@ -507,12 +514,6 @@ static void windowRunGameTick(ClientSim *cs) {
 
   if (t2 >= 19) {
     netSecond();
-    dwSysFrameTotal = dwSysFrame;
-    dwSysGameTotal = dwSysGame;
-    dwSysBrainTotal = dwSysBrain;
-    dwSysBrain = 0;
-    dwSysFrame = 0;
-    dwSysGame = 0;
     t2 = 0;
   }
 }
@@ -997,8 +998,13 @@ android_game_start:
     androidMenuBackgroundEnd();
     windowSuspendBackground(cs);
   }
+  /* The System Info panel's CPU rows start from this game view. */
+  clientFrontCpuReset(cs, serverLifecycleGetBusyNs());
   while (!winboloQuit && !finishedLoop) {
     Uint64 frameCapStart = SDL_GetTicks();
+    /* Once a second, turn the time gathered into the CPU rows, in the
+       background too. */
+    clientFrontCpuSample(serverLifecycleGetBusyNs());
     /* In the background: no drawing, and no ticking unless this device
        hosts the game for other players. */
     if (paused) {
@@ -1087,6 +1093,7 @@ android_game_start:
 
     /* Render */
     tick = SDL_GetTicks();
+    clientFrontCpuBegin(CLIENT_FRONT_CPU_GRAPHICS);
     clientMutexWaitFor();
     if (finishedLoop == FALSE) {
       clientFrontRenderPrepare(cs, tick);
@@ -1096,7 +1103,7 @@ android_game_start:
     /* The in-window map overview draws from the snapshot the frame above
        filled, now that the lock is off. */
     sdl3DrawFlushOverviewInWindow();
-    dwSysFrame += (SDL_GetTicks() - tick);
+    clientFrontCpuEnd();
 
     /* The touch layout's overlay is drawn by sdl3ImguiPumpAndRender. */
     sdl3ImguiPumpAndRender(cs);
@@ -1116,6 +1123,8 @@ android_game_start:
   }
 
   s_lifecycleCs = NULL;
+  /* The rows stop reading this ClientSim, which may go from here. */
+  clientFrontCpuReset(NULL, serverLifecycleGetBusyNs());
 
   /* Release the remote talkers with the game they belong to - player
      numbers are handed out afresh next time, so a stale decoder would be
@@ -1166,6 +1175,8 @@ android_game_start:
   windowTutorialPause(NULL, false);
   windowDeckPause(NULL, false);
   windowControllerLostPause(NULL, false);
+  windowUserPause(NULL, false);
+  windowSettingsPause(NULL, false);
 
   if (!winboloQuit) {
     WB_LOG_INFO(WB_LOG_CAT_PLATFORM, "[Android] Returning to menu (windowNewGame)");

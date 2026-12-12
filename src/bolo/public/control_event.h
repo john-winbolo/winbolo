@@ -419,6 +419,39 @@ typedef enum {
      * Appended at the END, like every type above it: the tables in
      * transport_control_codec.c are indexed by this enum. */
     CTRL_SCN_POPUP,
+    /* CTRL_PAUSE_STATE — the server's pause state: which of the bot pause
+     * and the game pause are on, why and by whom, and the state of the
+     * players' own pauses (pause_state.h): the time a player's pause has
+     * left, its countdown, the cooldown after one, the Pauses per player
+     * setting and the pauses each player slot has left.
+     *
+     * Broadcast: nothing in it is private, and every slot's count is in it,
+     * so one event serves every receiver. Published to players once on each
+     * change of the flags, of the reason or who while a pause is on, of
+     * whether the countdown or the cooldown is running, of the setting or of
+     * any slot's count. The seconds are not a change: the client counts them
+     * down from the time the event arrived, so a player is never sent it on
+     * a timer, and the reliable channel keeps the last state until the next
+     * event. Replayed into a joining client's sync while a pause is on or
+     * while the setting is above 0. Spectators are not sent it through the
+     * bus (it is not in the spectator allowlist): serverServiceSpectators
+     * sends it to each spectator directly on its CHANNEL_CONTROL, once on
+     * each change of the flags, of the reason or who, or of whether the
+     * countdown is running, and once after it connects while a pause is on,
+     * in the live lobby and on the delayed feed alike, so a spectator learns
+     * of a pause when the server pauses rather than when its delayed picture
+     * reaches it. A spectator is also sent it again every 2 seconds while the
+     * whole game is paused: a paused game sends a spectator nothing else, and
+     * the repeat is the sign of life that keeps its connection (the server's
+     * spectator timeout, a network address translation mapping) and its
+     * viewer's stalled-feed watchdog working.
+     *
+     * Body-only on CHANNEL_CONTROL, 8 + MAX_TANKS bytes.
+     *
+     * Appended at the END, like every type above it: the tables in
+     * transport_control_codec.c are indexed by this enum, so it must stay
+     * last. */
+    CTRL_PAUSE_STATE,
     CTRL_EVENT_TYPE_COUNT   /* sentinel — must stay last */
 } ControlEventType;
 
@@ -897,6 +930,25 @@ typedef struct ControlEvent {
                                             * byte follows modsOff in the fixed
                                             * part; a body without it reads as
                                             * off, every sound centred. */
+            bool     lobbyPillsStartHeated; /* the game starts each pillbox at
+                                            * the speed the map file gives
+                                            * it. Its byte follows
+                                            * positionalSound in the fixed
+                                            * part; a body without it reads
+                                            * as off. */
+            uint8_t  lobbyHeatedPillCount; /* how many of the lobby map's
+                                            * pillboxes fire faster than the
+                                            * normal interval. The lobby
+                                            * offers the option above only
+                                            * when this is not zero. Its
+                                            * byte follows that one. */
+            uint8_t  lobbyPausesPerPlayer; /* the Pauses per player
+                                            * setting, 0 to
+                                            * SIM_PAUSES_PER_PLAYER_MAX.
+                                            * Its byte follows
+                                            * heatedPillCount in the fixed
+                                            * part; a body without it
+                                            * reads as 0, no pauses. */
             /* The scenario this lobby is running, if any. scenarioSource
              * none means there is none and the five fields below are empty:
              * a lobby with no scenario writes none of these bytes, so a
@@ -1417,6 +1469,30 @@ typedef struct ControlEvent {
             uint32_t id;
             uint32_t len;    /* compressed blob bytes, <= LOBBY_BOT_CATALOG_WIRE_MAX */
         } lobbyBotPoolInfo;
+
+        /* CTRL_PAUSE_STATE — the server's pause state; see the enum. The
+         * time fields are for a player's pause only, and still carry it when
+         * a manual pause is named as well. */
+        struct {
+            uint8_t  flags;                 /* SIM_PAUSE_FLAG_* now on */
+            uint8_t  reason;                /* SimPauseReason of the game pause when the
+                                               game flag is on, else of the bot pause,
+                                               else SIM_PAUSE_REASON_NONE */
+            uint8_t  who;                   /* the player slot that set that pause, or
+                                               SIM_PAUSE_WHO_*; for a player's pause,
+                                               the pauser's slot */
+            uint16_t timeLeftSec;           /* a player's pause: seconds until it ends by
+                                               itself; 0 = no limit, or the countdown has
+                                               started */
+            uint8_t  countdownSec;          /* seconds of the countdown before play starts
+                                               again; 0 = none */
+            uint8_t  cooldownSec;           /* seconds until a player may pause again after
+                                               the last player's pause; 0 = none */
+            uint8_t  pausesPerPlayer;       /* the server's setting; 0 = players cannot pause */
+            uint8_t  pausesLeft[MAX_TANKS]; /* for each player slot, the pauses that player
+                                               may still start; 0 for a slot that cannot
+                                               pause */
+        } pauseState;
     } u;
 } ControlEvent;
 

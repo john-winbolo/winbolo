@@ -63,6 +63,10 @@ void lv_imgui_events_set_complete(void);
 /* Game-view newswire accessors. Lifetimes are valid only for the
  * current frame; callers must not retain the returned pointer. */
 int          lv_imgui_events_get_count(void);
+/* text as it is shown, with the offensive word filter applied: text itself
+ * when the filter is off or changes nothing, else a short-lived copy, good
+ * for the draw it was read for. */
+const char  *lv_imgui_events_shown(const char *text);
 const char  *lv_imgui_events_get_text(int i);
 uint32_t     lv_imgui_events_get_time(int i);
 

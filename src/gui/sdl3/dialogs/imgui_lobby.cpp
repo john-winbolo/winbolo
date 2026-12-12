@@ -442,6 +442,11 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
        its brain can do, once, in team chat. */
     lobbyBotAnnouncePoll(cs);
 
+    /* The saved mutes, applied to whoever holds each slot. The blocking
+       lobby runs its own loop and never reaches the game's pump, which makes
+       the same call, so it is made here for both hosts. */
+    sdl3ImguiSyncMutes(cs);
+
     SDL_Window   *window   = sdl3DrawGetWindow();
     SDL_Renderer *renderer = sdl3DrawGetRenderer();
     if (!window || !renderer) return LOBBY_FRAME_CONTINUE;
@@ -2158,7 +2163,7 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
                     ImVec2(splitPos.x + kSplitterW * 0.5f, splitPos.y + leftFillH),
                     ImGui::GetColorU32(splitActive ? ImGuiCol_SeparatorActive
                                                    : ImGuiCol_SeparatorHovered),
-                    ImMax(2.0f, 2.0f * s));
+                    ImMax(2.0f, 2.0f * s), ImDrawFlags_StrokeLegacy);
             }
             if (splitActive) {
                 /* Mouse delta is real pixels; the offset is logical. Moves
@@ -3042,7 +3047,11 @@ extern "C" int imguiLobbyShow(ClientSim *cs) {
 
         /* Check for game start */
         if (clientSimGetNetStatus(cs) == netRunning) {
-            soundPlayEffect(lobbyGameStart);
+            /* Not in single player: it starts silently, as it has no
+             * countdown sound either. */
+            if (clientSimWantsLobbyStartCue(cs)) {
+                soundPlayEffect(lobbyGameStart);
+            }
             result = 1;
             running = false;
             break;

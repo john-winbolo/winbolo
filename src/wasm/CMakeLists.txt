@@ -41,18 +41,18 @@ set(SDLTTF_VENDORED ON CACHE BOOL "" FORCE)
 include(FetchContent)
 FetchContent_Declare(sdl3
     GIT_REPOSITORY https://github.com/libsdl-org/SDL.git
-    GIT_TAG        release-3.4.14
+    GIT_TAG        release-3.4.22
 )
 FetchContent_Declare(sdl3_ttf
     GIT_REPOSITORY https://github.com/libsdl-org/SDL_ttf.git
-    GIT_TAG        release-3.2.0
+    GIT_TAG        release-3.2.2
 )
 # The same release the desktop and iOS builds pin (CMakeLists.txt). The
 # docking branch head moves, and a reconfigure that fetched a newer one
 # dropped names the shared ImGui code still uses.
 FetchContent_Declare(imgui
     GIT_REPOSITORY https://github.com/ocornut/imgui.git
-    GIT_TAG        v1.92.9b-docking
+    GIT_TAG        v1.93.1-docking
     GIT_SHALLOW    TRUE
 )
 FetchContent_Declare(lua
@@ -61,25 +61,29 @@ FetchContent_Declare(lua
 )
 FetchContent_Declare(zlib
     GIT_REPOSITORY https://github.com/madler/zlib.git
-    GIT_TAG        v1.3.1
+    GIT_TAG        v1.4
 )
 FetchContent_Declare(cjson
     GIT_REPOSITORY https://github.com/DaveGamble/cJSON.git
-    GIT_TAG        v1.7.18
+    GIT_TAG        v1.7.19
     GIT_SHALLOW    TRUE
     SYSTEM
     EXCLUDE_FROM_ALL
 )
 FetchContent_Declare(opus
     GIT_REPOSITORY https://github.com/xiph/opus.git
-    GIT_TAG        v1.5.2
+    GIT_TAG        v1.6.1
     GIT_SHALLOW    TRUE
     SYSTEM
     EXCLUDE_FROM_ALL
 )
 
 # Disable all test/example targets from dependencies
-set(ZLIB_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+# zlib 1.4 builds a shared library, its tests (which join ctest) and
+# install rules unless told not to; only zlibstatic is linked.
+set(ZLIB_BUILD_TESTING OFF CACHE BOOL "" FORCE)
+set(ZLIB_BUILD_SHARED OFF CACHE BOOL "" FORCE)
+set(ZLIB_INSTALL OFF CACHE BOOL "" FORCE)
 set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
 set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
 set(SDL_TESTS OFF CACHE BOOL "" FORCE)
@@ -117,6 +121,8 @@ add_compile_options(-pthread)
 add_link_options(-pthread)
 
 FetchContent_MakeAvailable(sdl3 sdl3_ttf imgui lua zlib cjson opus)
+include(${REPO_ROOT}/cmake/bolo_zlib.cmake)
+bolo_zlib_use_configured_zconf()
 
 ###
 # nanosvg — header-only SVG parser/rasterizer (vendored)
@@ -213,6 +219,7 @@ set(GUI_SOURCES
     ${SRC_ROOT}/gui/visibility_presets.c
     ${SRC_ROOT}/gui/scn_panel_prefs.c
     ${SRC_ROOT}/gui/sdl3/sdl3imgui.cpp
+    ${SRC_ROOT}/gui/sdl3/players_panel.cpp
     ${SRC_ROOT}/gui/sdl3/imgui_steam_nav.cpp
     ${SRC_ROOT}/gui/sdl3/sdl3imgui_tablet.cpp
     # The scenario panel's display list and a scenario's map markers.
@@ -278,6 +285,7 @@ set(GUI_SOURCES
     # this target already has.
     ${SRC_ROOT}/gui/sdl3/map_colours.c
     ${SRC_ROOT}/gui/sdl3/map_markers.c
+    ${SRC_ROOT}/gui/sdl3/map_terrain.c
     ${SRC_ROOT}/gui/sdl3/sprite_positions.c
     ${SRC_ROOT}/gui/sdl3/tileloader.c
     ${SRC_ROOT}/gui/sdl3/skin_source.c
@@ -286,6 +294,7 @@ set(GUI_SOURCES
     ${SRC_ROOT}/gui/sdl3/newswire_slide.c
     ${SRC_ROOT}/gui/sdl3/sdl3draw_status.c
     ${SRC_ROOT}/gui/sdl3/tank_label.c
+    ${SRC_ROOT}/gui/sdl3/tank_label_live.c
     ${SRC_ROOT}/gui/sdl3/sdl_bmp.c
     ${SRC_ROOT}/gui/sdl3/input.c
     ${SRC_ROOT}/gui/sdl3/input_touch.c
@@ -347,10 +356,6 @@ set(LOGVIEWER_SOURCES
     ${SRC_ROOT}/logviewer/snapshot.c
     # Decode + screen assembly
     ${SRC_ROOT}/logviewer/screen.c
-    ${SRC_ROOT}/logviewer/screencalc.c
-    ${SRC_ROOT}/logviewer/screentank.c
-    ${SRC_ROOT}/logviewer/screenlgm.c
-    ${SRC_ROOT}/logviewer/screenbullet.c
     ${SRC_ROOT}/logviewer/spec_seed_load.c
     # The spectator seed and record routing lv_embed.c's embedded spectator
     # calls; nothing in the web client spectates, but lv_embed.c links it.
@@ -372,6 +377,9 @@ set(LOGVIEWER_SOURCES
     # that draw.c calls when LogViewerState::gameView is set — never in an
     # embed, which leaves it FALSE.
     ${SRC_ROOT}/logviewer/draw.c
+    # draw.c's way to the game's sprite drawers in mapview.c, which this
+    # target already compiles for the game.
+    ${SRC_ROOT}/logviewer/lv_mapdraw.c
     ${SRC_ROOT}/logviewer/game_view_stubs.c
     # Platform drivers, wasm variants
     ${SRC_ROOT}/logviewer/wasm/clientmutex_wasm.c
@@ -415,10 +423,18 @@ set(WASM_SOURCES
     # drift per platform).
     ${SRC_ROOT}/client_frontend/client_frontend_connect.c
     ${SRC_ROOT}/client_frontend/client_frontend_tick.c
+    ${SRC_ROOT}/client_frontend/client_frontend_cpu.c
+    ${SRC_ROOT}/client_frontend/frame_pacing.c
+    ${SRC_ROOT}/client_frontend/client_frontend_pause.c
+    ${SRC_ROOT}/client_frontend/client_frontend_pause_control.c
     ${SRC_ROOT}/client_frontend/client_frontend_common.c
     # The single-player lobby seeding the practice start shares with the
     # desktop's single-player start.
     ${SRC_ROOT}/client_frontend/client_frontend_sp.c
+    # The saved mute list, kept in localStorage here, and its application
+    # to a game's players.
+    ${SRC_ROOT}/client_frontend/mute_list.c
+    ${SRC_ROOT}/client_frontend/mute_session.c
     # Voice: the Opus wrappers and the client voice runtime, shared with the
     # desktop build. voice_wasm.c is this platform's half of voice_backend.h,
     # standing in for gui/sdl3/voice.c.
@@ -609,7 +625,7 @@ target_link_options(winbolo PRIVATE
     "SHELL:--preload-file ${REPO_ROOT}/AUTHORS.md@/data/AUTHORS.md"
     # _malloc/_free + the string/value helpers are used by prefs_bridge_wasm.c's
     # EM_ASYNC_JS fetch transport to hand response bodies back to C.
-    "SHELL:-sEXPORTED_FUNCTIONS=['_main','_malloc','_free','_wbWasmWheel','_wbWasmResetHeldKeys']"
+    "SHELL:-sEXPORTED_FUNCTIONS=['_main','_malloc','_free','_wbWasmWheel','_wbWasmResetHeldKeys','_wbWasmGuestNameCheck']"
     "SHELL:-sEXPORTED_RUNTIME_METHODS=['ccall','cwrap','lengthBytesUTF8','stringToUTF8','UTF8ToString','setValue']"
     -sALLOW_MEMORY_GROWTH=1
     "-sINITIAL_MEMORY=67108864"

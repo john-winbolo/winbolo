@@ -40,6 +40,7 @@
 #include "client_enums.h"    /* sndEffects, playerNumbers */
 #include "alliance_enums.h"
 
+struct ClientSim;
 
 /*********************************************************
 *NAME:          frontEndUpdateTankStatusBars

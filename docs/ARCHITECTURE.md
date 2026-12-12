@@ -12,9 +12,9 @@ document is the stable reference for the rules themselves.
 | Tier | Purpose | Representative headers |
 |---|---|---|
 | **T1 — Sim runtime (public API)** | The official front door to the simulation. Opaque handles; no direct struct access. | `server_sim.h`, `client_sim.h`, `client_net.h`, `client_enums.h`, `bolo_map_validate.h` |
-| **T2 — Sim internals** | Implementation details of the sim: state structs, wire protocol, sub-systems. | `tank.h`, `players.h`, `game_sim.h`, `allience.h`, `client_sim_internal.h`, `server_sim_internal.h`, `client_sim_control.h`, `bot_manager.h`, `shells.h`, `mines.h`, `lgm.h`, `viewport.h`, `bolo_packets.h`, `netpacks.h`, `transport_udp.h`, `bolo_map.h`, `starts.h`, `pillbox.h`, `bases.h` |
+| **T2 — Sim internals** | Implementation details of the sim: state structs, wire protocol, sub-systems. | `tank.h`, `players.h`, `game_sim.h`, `allience.h`, `client_sim_internal.h`, `server_sim_internal.h`, `client_sim_control.h`, `bot_manager.h`, `shells.h`, `mines.h`, `lgm.h`, `viewport.h`, `bolo_packets.h`, `netpacks.h`, `transport_udp.h`, `bolo_map.h`, `starts.h`, `pillbox.h`, `bases.h`, `screen_prepare.h` |
 | **T3 — Presentation data** | Read-only per-frame views the sim publishes for the renderer. | `viewport_types.h`, `client_render.h`, `client_ui_events.h`, `screentank.h`, `screenbullet.h`, `screenlgm.h`, `screencalc.h`, `frontend.h` |
-| **T4 — Shared leaves** | Plain types and constants, and the handful of resolvers over an opaque `GameSim` that sit beside them. | `types.h`, `global.h`, `tilenum.h`, `gametype.h`, `platform_types.h`, `bolo_addr.h` |
+| **T4 — Shared leaves** | Plain types and constants, and the handful of resolvers over an opaque `GameSim` that sit beside them. | `types.h`, `global.h`, `game_limits.h`, `tilenum.h`, `gametype.h`, `platform_types.h`, `bolo_addr.h` |
 
 ## Who may include what
 
@@ -34,12 +34,12 @@ document is the stable reference for the rules themselves.
 | `src/wasm/` | T1 + T3 + T4 | Web build of the desktop client — shares the `src/gui/sdl3/` ImGui UI and the shared sim-driving cores, forking only the driver: a blocking loop in `main` that waits on each browser animation frame through ASYNCIFY, in place of the SDL timer thread. The sim, the draw and the menus all run on the page's thread; bot brain thinks run on the bot worker pool's threads, as on desktop, which is why the build links with `-pthread` and the page must be cross-origin isolated. The menu and its dialogs run their own blocking loops on that same stack between games. Its practice game hosts a `ServerSim` in the page, ticked from that loop through `serverInstanceTick` in `server_stubs_wasm.c`, which runs the shared `serverSimLocalTick` sequence (see "Per-file T2 grants"), and records its rounds through `server_round_log_static`. See "Platform variants: share the logic, fork only the driver". |
 | `src/android/` | T1 + T3 + T4 | Mobile renderer; uses T3 like `src/gui/`. The Android client's driver, which shares the `src/gui/sdl3/` ImGui UI and the shared sim-driving cores and keeps only what is Android's own: `main_android.c` is a blocking loop with a wall-clock accumulator in place of the SDL timer thread, which at startup extracts the APK's data and brain trees into the app's files directory and makes it the working directory, so the shared code's relative `data/...` opens work as they do on the desktop; an SDL event watch on the lifecycle events keeps a hosted game's client ticking, without drawing, while the activity is in the background; and the JNI bridges to the Java side of the Android project: the WinBolo.net HTTP transport (`WinBoloHttp`, called from `src/winbolonet/http_jni.c`), the network kind for the mobile-data warning (`WinBoloNet`, `android_netpath.c`), the share sheet a recording or a clip GIF leaves the phone through (`android_share.c`), the phone-or-tablet class and the keyboard's height (`android_device.c`), the link or recording another app hands over (`android_drops.c`), and the microphone permission (`android_voice.c`). `android_frontend.c` keeps the `window*` set and the `frontEnd*` callbacks that draw. See "Platform variants" below. |
 | `src/gui/ios/` | T1 + T3 + T4 | Mobile renderer; uses T3 like `src/gui/`. |
-| `src/client_frontend/` | T1 + T3 + T4 | The shared sim-driving cores every client platform calls instead of keeping its own copy: `client_frontend_tick.c` (the alternating keys/game tick step), `client_frontend_connect.c` (the post-connect join/landing wait, as the blocking `clientFrontAwaitJoin` and the per-call `clientFrontAwaitJoinStep` it loops over), `client_frontend_common.c` (the sim-state-guarded `frontEnd*` bodies, the active-sim test `clientFrontIsActiveUiSim` that each driver's guarded callbacks make first, `clientFrontSaveMapAutoNamed` for a player with no file dialog, both declared in `client_frontend_common.h`), `client_frontend_sp.c` (the single-player lobby seeding). The voice runtime (`voice_*.c`) lives here too and is compiled by the targets that build voice. Not a library — the sources compile directly inside each frontend target (WinBolo, WinBoloIOS, android `main` and wasm `winbolo` take all four cores) under that target's `gui` profile, so they see only `public/`. See "Platform variants: share the logic, fork only the driver". |
-| `src/logviewer/` | T1 + T3 + T4 | Replays recorded games; uses T3 for the playback render path. The standalone `LogViewer` and the wasm log viewer compile `src/bolo/sim_rules.c` from source under a per-file T2 grant, since neither links `bolo_static`; that is the sim's own file rather than anything in this directory (see "Per-file T2 grants"). The lobby's replay reel is the embedded host `lv_embed.c`, which the web client, WinBoloIOS and Android `main` compile with the decoder and renderer but without the modal viewer `logviewer.c`; `lv_embed_stubs.c` stubs what the left-out viewer would provide, for all three. The mobile clients drive the viewer's dialogs through a driver of their own in place of the desktop one that shells out, `src/logviewer/ios/platform_dialogs_ios.c` and `src/logviewer/android/platform_dialogs_android.c`, play a game the WinBolo.net log browser downloads, or a recording on the phone, in the reel through the shared mobile screens `src/gui/mobile/mobile_log_player.cpp` and `mobile_recordings.cpp`, and watch a server's live delayed feed in the reel through `src/gui/mobile/mobile_spectator.cpp`. The recordings screen's platform half, behind `mobile_recordings_platform.h`, is `src/gui/ios/ios_recordings.cpp` on iOS (Documents and its Inbox, Copy to Files) and `src/android/android_recordings.c` on Android (the preferences directory and its incoming subdirectory, the share sheet). What a spectator host does with that feed's seed and records — load the seed, re-seed on a new segment, refresh the roster and phase on a keyframe, move the live head — is `lv_spec_feed.c`, the one body the modal viewer's `spectatorRun` (`logviewer.c`) and the embedded spectator in `lv_embed.c` both call. Those mobile screens reach the reel through `src/gui/sdl3/dialogs/lobby/lobby_reel.h`, the reel's public header, and not through the lobby's own `lobby_internal.h`, which includes it. |
+| `src/client_frontend/` | T1 + T3 + T4 | The shared sim-driving cores every client platform calls instead of keeping its own copy: `client_frontend_tick.c` (the alternating keys/game tick step), `client_frontend_connect.c` (the post-connect join/landing wait, as the blocking `clientFrontAwaitJoin` and the per-call `clientFrontAwaitJoinStep` it loops over), `client_frontend_common.c` (the sim-state-guarded `frontEnd*` bodies, the active-sim test `clientFrontIsActiveUiSim` that each driver's guarded callbacks make first, `clientFrontSaveMapAutoNamed` for a player with no file dialog, both declared in `client_frontend_common.h`), `client_frontend_sp.c` (the single-player lobby seeding), `client_frontend_pause.c` (the table of reasons a single player game is paused, with no display, sound or server dependency, so the unit tests link it and the web's page loop reads it), `client_frontend_pause_control.c` (`clientFrontPauseControl`, the one function that decides whether the player's pause control is hidden, greyed or enabled, and whether it pauses or resumes; the pause key, its shortcut, the Pause Game item in both menu bars and the pause note's Resume button all read it, so they cannot disagree), `client_frontend_cpu.c` (the CPU Usage rows of the System Info panel: each driver's main loop marks its drawing, simulation and brain work as slices and calls `clientFrontCpuSample` once per pass, and the panel reads the last second's percentages with `clientFrontCpuGet`), `frame_pacing.c` (the Frame rate setting's rules: which way each choice paces, the pacer's deadline, the pref strings; no SDL, so the unit tests link it), `mute_list.c` (the saved list of muted and blocked players and its `MuteList.json` text: plain data with no display, sound or network dependency, so the unit tests link it), `mute_session.c` (where that list is stored on each platform, and `muteSessionSync`, which each GUI frame calls to set every player slot's chat, voice and ping mutes from the list). The voice runtime (`voice_*.c`) lives here too and is compiled by the targets that build voice. Not a library — the sources compile directly inside each frontend target (WinBolo, WinBoloIOS, android `main` and wasm `winbolo` take all eight cores) under that target's `gui` profile, so they see only `public/`. See "Platform variants: share the logic, fork only the driver". |
+| `src/logviewer/` | T1 + T3 + T4 | Replays recorded games; uses T3 for the playback render path. The standalone `LogViewer` and the wasm log viewer compile `src/bolo/sim_rules.c` from source under a per-file T2 grant, since neither links `bolo_static`; that is the sim's own file rather than anything in this directory (see "Per-file T2 grants"). Both also compile `src/bolo/screencalc.c`, `screenbullet.c`, `screentank.c`, `screenlgm.c`, `global.c` and `util_dir.c` from source, the game's tile joining, its shell, tank and builder lists, the allocator those lists use and `utilGetDir`, the 16-step facing of an angle, which `mapview.c` and `lv_mapdraw.c` call; these include public headers only and take no grant. `wbvsummary` (`src/tools/wbvsummary/`, the recording-summary tool WinBolo.net runs) and its fuzz target `fuzz_summary` are the decoder with no window and no `bolo_static` either: `src/tools/wbvsummary/wbvsummary.cmake` puts both under the `runtime_only` profile and gives them the same per-file grant for `sim_rules.c`, in the main tree and in the tool's standalone project alike. The lobby's replay reel is the embedded host `lv_embed.c`, which the web client, WinBoloIOS and Android `main` compile with the decoder and renderer but without the modal viewer `logviewer.c`; `lv_embed_stubs.c` stubs what the left-out viewer would provide, for all three. The mobile clients drive the viewer's dialogs through a driver of their own in place of the desktop one that shells out, `src/logviewer/ios/platform_dialogs_ios.c` and `src/logviewer/android/platform_dialogs_android.c`, play a game the WinBolo.net log browser downloads, or a recording on the phone, in the reel through the shared mobile screens `src/gui/mobile/mobile_log_player.cpp` and `mobile_recordings.cpp`, and watch a server's live delayed feed in the reel through `src/gui/mobile/mobile_spectator.cpp`. The recordings screen's platform half, behind `mobile_recordings_platform.h`, is `src/gui/ios/ios_recordings.cpp` on iOS (Documents and its Inbox, Copy to Files) and `src/android/android_recordings.c` on Android (the preferences directory and its incoming subdirectory, the share sheet). What a spectator host does with that feed's seed and records — load the seed, re-seed on a new segment, refresh the roster and phase on a keyframe, move the live head — is `lv_spec_feed.c`, the one body the modal viewer's `spectatorRun` (`logviewer.c`) and the embedded spectator in `lv_embed.c` both call. Those mobile screens reach the reel through `src/gui/sdl3/dialogs/lobby/lobby_reel.h`, the reel's public header, and not through the lobby's own `lobby_internal.h`, which includes it. |
 | `src/winbolonet/winbolonet_core/` | T1 + T4 | Shared HTTP, async event queue, WBN key storage. Includes `server_sim.h` (T1) only. Linked by every WBN-aware binary. |
 | `src/winbolonet/winbolonet_server/` | T1 + T4 | Server tracker calls (`server/register`, `server/update`, lobby/map/teams/balance). Linked by binaries that run a server: WinBoloDS, WinBoloHeadless, SDL3 client (SP host), WinBoloIOS (SP, LAN and Internet host), Android `main` (SP host, and host of games other players join). |
 | `src/winbolonet/winbolonet_client/` | T4 | User auth, comments. Linked by binaries with a UI: SDL3 client, LogViewer, WinBoloIOS, Android `main`. |
-| `tests/unit/` | T1 + T2 + T3 + T4 | Privileged exception (see below) — in-process tests of bolo internals. Not shipped to players. Also links twenty-two leaf `src/gui/sdl3` files and the one ImGui file `dialogs/imgui_nav_outline.cpp`, which keep public-only access rather than borrowing this row's — see "Linked GUI sources" for the list and the rule a file has to meet. |
+| `tests/unit/` | T1 + T2 + T3 + T4 | Privileged exception (see below) — in-process tests of bolo internals. Not shipped to players. Also links twenty-seven leaf `src/gui/sdl3` files and the one ImGui file `dialogs/imgui_nav_outline.cpp`, which keep public-only access rather than borrowing this row's — see "Linked GUI sources" for the list and the rule a file has to meet. |
 | `tests/`, `tools/` | T1 + T3 + T4 (by default) | Not currently wired through a profile. Tests that legitimately need T2 belong inside `src/bolo/tests/` and link against bolo's own target. |
 
 **The enforced rule of thumb is two-tier**: outside `src/bolo/`, you get
@@ -625,6 +625,48 @@ serverSimTick(sim);                       /* advance world */
 serverSimBotTick(sim, aiYes);             /* run brains */
 /* Build and broadcast snapshots through the transport */
 ```
+
+**Pausing.** `src/server/sim/server_sim_pause.c` holds the server's
+pause of the bots and of the whole game. A game pause has three causes:
+the manual pause from the server console or its own `-cmd-stdin`, the
+wait for a human player (`-pausewhenempty`), and a player's own pause.
+`serverSimLocalTick` runs `serverSimPauseFrame` once a frame in every
+state, and while the game is paused runs `serverSimPausedGameFrame` in
+place of the bot tick and the sim tick, while the caller's network work
+goes on.
+The in-game votes go on in a paused game: `serverSimPausedGameFrame`
+runs `serverSimGameVoteTick` once a frame and takes two a frame off a
+passed vote's `returnToLobbyTicks`, as the two half-steps of a running
+frame would. When that reaches 0 it ends a player's pause
+(`serverSimPauseEndForGameOver`) and enters game over, and
+`serverSimLocalTick` runs the same game-over edge as after a running
+tick, so the game ends without a resume. A manual pause stays on.
+A player asks with `CMD_PLAYER_PAUSE` (packet 238), which the dispatcher
+hands to `serverSimPlayerPause`; it is apart from `CMD_PAUSE_SET`, which
+the server refuses from every player. The player's pause is kept in
+`pause.timeout`. Its timers (the 2 minute limit, the 30 seconds before
+another player may resume, the 3 second countdown that ends it with the
+game still paused, and the 60 second cooldown after it) are counted in
+server frames in `serverSimPauseFrame`, not in game ticks, since a
+paused game runs no tick. Each player's count of pauses is kept by
+player slot and set to zero when that slot's player leaves
+(`serverSimPauseNotePlayerLeft`, from `serverSimRemovePlayer`), so the
+next player in the slot, or the same player joining again, has every
+pause, and `serverSimResetGameWorld` clears the counts at the start of
+every game and the return to the lobby.
+Clients are told the state by `CTRL_PAUSE_STATE`, whose body is
+`8 + MAX_TANKS` bytes: the flags, the reason, who, the seconds the
+player's pause has left (2 bytes), the countdown, the cooldown, the
+Pauses per player setting, then one pauses-left byte per player slot,
+so one broadcast event serves every receiver. `publishPauseState`
+publishes it on a change of the flags, of the reason or who while a
+pause is on, of the countdown or the cooldown starting or ending, of
+the setting, or of any player's count, and checks after each pause
+change and once a frame; the seconds are not a change, because the
+client counts them down from the event's arrival. The join sync sends
+it while a pause is on or while the setting is above none. On the
+client, `clientFrontPauseControl` (`src/client_frontend/`) is the one
+function that decides what the pause controls show.
 
 **Subscribers — control event delivery.** Servers fan out
 `ControlEvent`s (alliance changes, player joins, phase transitions,
@@ -1283,6 +1325,18 @@ has happened since the round began; it is paid the differences by the sweep as
 its viewports cover the ground. A lobby or countdown joiner keeps the current
 map, which nothing has changed yet.
 
+**Building the blob also writes the copy, in one case.** The blob puts each
+pillbox on the square the slot holds for it, and `mapLoadCompressedMap` turns a
+wall, half-wall, river or deep sea under a pillbox on the map into road and
+takes the mine off a mined square. When the pillbox has left that square out of
+the slot's sight, the terrain there is real and the client loses it, while
+`mapCalcChecksum` treats the square as road on both ends, so the checksums
+agree. `serverSimGetCompressedMapFor` therefore writes the loader's result into
+the slot's copy for every such pillbox, so the copy says what the client holds
+after the load and the sweep sends the live terrain once the square is in view.
+A pillbox in a tank and a pillbox still on its square are left alone, and the
+copy is put back if no blob is produced.
+
 ## Adding a new server event
 
 A server event is anything authoritative the server decides happens
@@ -1447,7 +1501,8 @@ only source of truth for "byte-identical".
    `s_encoders[]` — has no callers outside the codec file itself.
    Every event added since the carrier landed is body-only:
    `CTRL_VIEW_TARGET`, `CTRL_SPECTATOR_CHAT`, `CTRL_ROUND_RATING_POSTED`,
-   `CTRL_STATS_SEED`, `CTRL_VOICE_TALKING`, `CTRL_VOICE_EVERYONE`.
+   `CTRL_STATS_SEED`, `CTRL_VOICE_TALKING`, `CTRL_VOICE_EVERYONE`,
+   `CTRL_PAUSE_STATE`.
 
    The encoder receives a per-recipient `UdpServerClient *recipient`.
    **Ignore it** — mark the function `/* recipient: safe — ignored. */`
@@ -1491,7 +1546,23 @@ only source of truth for "byte-identical".
    bitmap-carrying event touches. Some sites are deliberate non-entries
    — `serverSpectatorDeliverControl`'s allowlist is drop-by-default, so
    adding an event there is a decision about what spectators may see,
-   not a registration.
+   not a registration. The allowlist is not the only way an event
+   reaches a spectator: a spectator is a bus subscriber only in the
+   lobby and its countdown, and in a running game it is fed the
+   delayed ring and is not a subscriber. State that must reach a
+   spectator at once in every state is sent directly on the
+   spectator's own `CHANNEL_CONTROL` by the spectator service in
+   `src/server/udp/udp_server_spectator.c`, as the pause state is
+   (`serverSpectatorSendPauseState`), which keeps per-spectator "last
+   sent" state so it is sent once per change (of the flags, the reason,
+   who, or whether a player's pause countdown is running, so a
+   spectator also learns when a countdown starts), and sends the pause
+   state again every 2 seconds while the whole game is paused. A paused
+   game sends a spectator nothing else, so that repeat is the sign of
+   life that keeps the connection and the viewer's stalled-feed watchdog
+   working. Players are sent the pause state once per change and never
+   on a timer; "Pausing" under "Server" above lists what counts as a
+   change.
 
 6. **Add a body-codec round-trip test.** One file per event, following
    `tests/unit/test_view_target_codec.c`: resolve the functions through
@@ -1580,27 +1651,48 @@ in-use slot to a new subscriber. There is no separate roster packet.
 
 ### Compatibility rules
 
-**The wire is not frozen during development.** There are no deployed
-peers to keep compatible — the JOIN handshake gates on an exact
-version match, so every connected peer is running the same build by
-construction. In-place wire-layout changes are therefore fine now and
-are how the protocol evolves at this stage (the snapshot header and
-`InputPacket` were both shrunk in place when their dormant fields were
-retired). The two "never" rules below are the **post-freeze** policy —
-they become binding once the wire is locked for a public release, not
-before.
+Builds with different version numbers cannot play together, so the
+network format does not have to stay compatible from one version to
+the next. It is not frozen: later versions add features and change it.
 
-- Adding a `ControlEventType` variant is additive. Subscribers that
-  don't know about it fall through their `switch` default and ignore
-  it. Safe at any time.
-- Adding a wire packet ID is additive. A peer that doesn't understand
-  the new ID drops the packet on the floor. Safe at any time.
-- **Once frozen: never reorder, renumber, or repurpose an existing
-  wire packet ID**, and **never change an existing packet's on-wire
-  layout** — add a new packet ID instead. (The retired ids `187`/`188`
-  — the old `PACKET_CONTROL_TICK`/`PACKET_CONTROL_ACK` carrier — are
-  freed but kept reserved by preference so old captures and logs stay
-  unambiguous; reuse them only deliberately.)
+How that is enforced: a client sends its version number once, in its
+JOIN request, and the server refuses the join unless the number is
+exactly its own (`serverHandleJoinRequest` in
+`src/server/udp/udp_server_join.c`). A spectator joins the same way.
+Ordinary game packets do not carry a version; their 8-byte header is
+`'W'` `'B'`, the packet type, one unused byte and a 4-byte sequence
+number. The original `'Bolo'` header, which had the version in every
+packet, is left only on the server-info query. The version number is
+the numeric `WINBOLO_VERSION` in `cmake/bolo_version.cmake`; a display
+suffix such as "2.2.0a" is not part of it.
+
+What this allows: between releases, a packet's layout may be changed
+in place, a packet or event may be removed, and numbers may be reused.
+Every release is given a new version number, so players on an older
+release are turned away at the join and never see the new format.
+
+The one thing to watch: a build made from main keeps the last
+release's version number until the next release sets a new one. Such
+a build and the released game will accept each other's join, and they
+are not compatible. Do not run a build from main on a server that
+players of the released game can reach.
+
+What goes wrong if the two are mixed anyway:
+
+- A new control event added at the end of `ControlEventType` is skipped
+  by a client that does not know it. One added in the middle changes
+  the number of every event after it, and a client without the change
+  reads those as different events.
+- A new command sent to a server that does not know it is not just
+  ignored: the server stops accepting every later command from that
+  client. `PACKET_PAUSE_SET` is an example of such a command.
+- A new packet type that is not a command is ignored by a server that
+  does not know it, and nothing answers it.
+
+Recordings are different. A recording is kept and opened by later
+versions of the Log Viewer, and a viewer made before a record skips it
+by its framed length, so the recording format does stay readable.
+`docs/replay-format.md` describes it.
 
 ## Adding a new client→server command
 
@@ -2337,7 +2429,8 @@ queue already holds `WBN_WAITING_NONE_MAX` fire-and-forget posts, and
 the caller sends the post itself or drops it.
 
 The cap counts and refuses `WBN_JOB_NONE` posts alone. A register, a
-verify and an upload carry a kind and are never refused, and neither
+verify, an upload and a round's result carry a kind and are never
+refused, and neither
 are the two posts queued through `winbolonetThreadAddSessionRequest`:
 the round transition's `server/quit` and the forced `server/update`
 flush the tick sends just before it. Both of those have a caller that
@@ -2354,12 +2447,67 @@ a post that named the old session was refused.
 The round transition is three jobs in one order —
 `server/quit`, the round-log upload, `server/register` — queued by
 `serverLifecycleQueueRotation` at each of the three sites that end a
-round. Everything that needs the new key (the lobby update held dirty,
-the rekey broadcast to every participating client, the lock re-send)
+round, with the round's result ahead of them when there is one (see
+"The round's result" below). Everything that needs the new key (the
+lobby update held dirty, the rekey broadcast to every participating
+client, the lock re-send)
 waits for the register's completion handler, not for the tick that
 queued it. Only one register may be outstanding: a round that ends
 while one is out marks the rotation deferred, and the handler runs it
 against the key it has just installed.
+
+#### The round's result: `server/game_over`
+
+When a round ends the server tells WinBolo.net how: why it ended, which
+teams won, what each team held, and every stay of every player who was
+in the round, the ones who left before the end included. WinBolo.net
+works a game's result out when the session's `server/quit` arrives and
+refuses a result after it, so the result has to go first.
+
+The sim builds it and the WinBolo.net module sends it:
+
+- `server/sim/server_sim_result.c` keeps the round's list of stays
+  (`ServerSim.roundStays`, at most `ROUND_STAYS_MAX`): a row is opened
+  for each connected seat when the round starts and for each join
+  during it, and closed when the seat is cleared. The key WinBolo.net
+  issued a leaver is copied into the row by `serverSimRoundStayKeepKey`
+  just before `winboloNetClientLeaveGame` empties it.
+  `serverSimBuildGameResult` fills a `WbnGameResult` and
+  `serverSimReportGameOver` hands it over, once a round.
+- The reason is `returnToLobbyReason`, which every ending now sets:
+  the time limit and the two limits of ticks have reasons of their own,
+  and the endings that pass no game-over edge — an empty server
+  resetting or rotating, and the server closing
+  (`serverInstanceReportClosingRound`) — report with
+  `RETURN_REASON_SERVER_EMPTY` and `RETURN_REASON_SHUTDOWN`.
+- `winbolonetServerSetGameOver` turns the result into JSON and holds
+  it. Nothing is posted there. The three functions that post
+  `server/quit` send the held body first: `winbolonetQueueEndSession`
+  queues a `WBN_JOB_GAME_OVER` job ahead of the quit,
+  `winbolonetEndSession` and `winbolonetGoodbye` post it on their own
+  thread. A rotation deferred behind an outstanding register leaves the
+  body held until its quit is queued. If that register fails,
+  WinBolo.net is switched off and the held body is dropped
+  (`winbolonetServerDropGameOver`), as it is in `winbolonetDestroy`: a
+  body kept past that point would be posted at the quit of the next
+  game hosted in the same process, under that game's key.
+- On the worker the post is tried once more, at once, when it gets no
+  reply or a 5xx status. On the calling thread it is tried once more
+  after a 5xx only: that caller is the host leaving a game or the
+  server's tick, and each try at an unreachable WinBolo.net holds it
+  for the connect time. Neither tries again after a 4xx. The post's
+  failure does not hold the quit back.
+- In a name, a brain's name and a scenario's line, a byte that is not
+  well-formed UTF-8 is sent as `?`, so one bad name cannot have the
+  whole body refused.
+
+Two limits. A round that ends before the register queued by the round
+before it has answered reports every `player_key` as null: the quit
+before it emptied the keys, and the new ones are issued when that
+register answers. And a scenario can name a winning team nobody had a
+stay on; that team is in `winner_teams` with no row in `teams`.
+
+The `WIN` events of `server/update` are still sent.
 
 One verify per slot: the re-auth handler refuses a second
 `client/verify` for a slot while its first is outstanding. The packet
@@ -2545,6 +2693,23 @@ it ever riding the JOIN wire — JOIN starts anonymous (empty
 `wbnJoinKey`) and the slot becomes WBN-verified on the next
 snapshot tick. Both call sites are gated on
 `winbolonetIsRunning()` so non-WBN servers pay nothing.
+
+A web client is the exception to the re-auth half. It cannot mint a
+`player_key`; it presents the join code WinBolo.net gave it, once, in
+the `PACKET_WBN_REAUTH` that follows its first `PACKET_WBN_REKEY`.
+The server keeps that code and verifies it itself
+(`client/verify_join_code`, on the WinBolo.net worker): when the code
+arrives, every `WBN_WEB_REVERIFY_TICKS` (10 minutes) so the code does
+not expire, and after each session rotation. The first reply that
+succeeds gives the slot its name, country and, for an account, the
+verified flag; every reply that succeeds gives the slot's
+`player_key` for the current game. The rotation broadcast sends
+`PACKET_WBN_REKEY` to every connected web client, guest or account,
+so the page can keep its `/join/<key>` address current, and the web
+client does not re-auth on it. A reply of 404 ends the verifies for
+that connection; any other failure changes nothing on the slot and
+is tried again at the next interval. The code is in
+`src/server/udp/udp_server_wbn.c`.
 
 `PACKET_WBN_REKEY` sits alongside the existing wire-only
 exceptions (JOIN_ACCEPT, PONG):
@@ -2751,17 +2916,19 @@ releases with nothing coming off means the review has stopped, and
 the grant needs re-arguing rather than extending.
 
 **Linked GUI sources.** A second, narrower exception rides on the
-same target, and it is not a T2 grant. Twenty-two `src/gui/sdl3` files
+same target, and it is not a T2 grant. Twenty-seven `src/gui/sdl3` files
 are compiled *into* `WinBoloUnitTests`, the only files from a
 renderer directory that are, with the one ImGui file named below:
 `skin_source.c`, `tileloader.c`, `sdl_bmp.c`, `sound_variants.c`,
 `sound_mix.c`, `overview_camera.cpp`, `overview_fog.cpp`,
 `overview_hud_layout.cpp`, `sprite_positions.c`, `ring_band.c`,
-`map_colours.c`, `map_markers.c`, `dialogs/dialog_quit.cpp`,
+`map_colours.c`, `map_markers.c`, `map_terrain.c`, `mapview.c`,
+`dialogs/dialog_quit.cpp`,
 `workshop_sync.c`, `input_source.c`, `news_image_budget.cpp`,
-`dialogs/clip_gif_core.c`, `dialogs/wbn_browser_sort.c`,
-`newswire_slide.c`, `sim_rules_phrase.c`, `tutorial_tokens.c` and
-`gfx_settings.c`.
+`dialogs/clip_gif_core.c`,
+`newswire_slide.c`, `sim_rules_phrase.c`, `tutorial_tokens.c`,
+`gfx_settings.c`, `gfx_prefs.c`, `tank_label.c` and
+`tank_label_live.c`.
 Between them they hold skin lookup, the tile sheet
 builder, the BMP sheet reader, the sound variant naming, the
 effects mixer's step that scales one slot's samples by its left and
@@ -2781,16 +2948,23 @@ is the marker shapes themselves (the tank triangle, the pill disc and
 the base square), drawn with an `SDL_Renderer *` they are handed, as
 `sdl_bmp.c`'s upload calls are; `tests/unit/test_map_colours.c` and
 `test_map_markers.c` drive them.
+`map_terrain.c` is the ground of a map view, square by square: the
+tile from the sheet with a mine over it, or one flat colour a square
+with the pillbox and base markers over the ground. What is on each
+square comes from a callback the view passes, and it draws with the
+`SDL_Renderer *` it is handed; `tests/unit/test_map_terrain.c` draws
+it into a software renderer on a surface. `mapview.c` is the classic
+view's drawers for the ground, shells, tanks and builders, and the
+menu background's view of a `ServerSim`. It has no window, renderer
+or device of its own either: it is handed its renderer, as
+`map_markers.c` is.
 `sim_rules_phrase.c` is the words a player reads beside a sim rule's
 value, built from lang table strings; `tests/unit/test_sim_rules_desc.c`
 and `test_sim_rules_describe.c` drive it.
-`dialogs/wbn_browser_sort.c` is the sort rule of the WinBolo.net log
-browser's results table, plain C with no SDL, and
-`tests/unit/test_wbn_browser_sort.c` drives it.
 `dialogs/dialog_quit.cpp` is the odd one by directory and not by
 rule: it is one of the files under `dialogs/` that hold no ImGui
-(`dialogs/clip_gif_core.c` and `dialogs/wbn_browser_sort.c` are two
-more on this list), and it is there so that
+(`dialogs/clip_gif_core.c` is another
+on this list), and it is there so that
 `dialogQuitClassify` — what a quit means to
 whichever dialog is up — can be driven from a test with hand-built
 events instead of a window (see "Standalone ImGui dialogs" below).
@@ -2832,7 +3006,9 @@ playback, the capture loop, the progress window and where the GIF goes
 on each platform. Each host gives it its replay as a table of calls
 (`ClipGifReplay`), so the shared file needs nothing of the lobby or of
 the viewer. A frame is not read straight off the viewer's render
-target, which is 1x pixel art: `dialogs/clip_gif_frame.h` draws the
+target, which is pixel art at a whole number of target pixels an art
+pixel (`lv_windowGetZoomFactor`; the host gives it as `texelScale`, and
+the crop is in pixels of the map at 1x): `dialogs/clip_gif_frame.h` draws the
 crop into a texture of its own at the scale the screen shows it
 (`clipGifFrameScale`, the zoom times the pixel density, held between 1
 and 2), asks the host to draw the tank names over it as its screen
@@ -2844,7 +3020,25 @@ browser does: `stbiGifStreamOpen` in `src/third_party/stb` reads one
 frame at a time as each is shown and rewinds at the end, so the
 preview holds the file's bytes and five frames' worth of pixels
 however long the clip is, rather than every decoded frame at once.
-All twenty-two are each called directly by a test beside them;
+`gfx_prefs.c` reads the saved skin id and Tile Detail out of the
+preferences document for the game and the standalone Log Viewer, and
+saves and reads where the loaded skin's files are, which is how the
+viewer opens a Steam Workshop skin with no Steam connection; it calls
+the preferences reader, `gfx_settings.c` and `skin_source.c` and no
+SDL, and `tests/unit/test_gfx_prefs.c` drives it.
+`tank_label.c` is a tank's name on the map, with its flag or bot chip
+and its voice glyph, drawn with the `SDL_Renderer` and TTF face it is
+handed from the label text and a `TankLabelFacts` the caller fills; it
+asks nothing about the player itself. `tank_label_live.c` is
+`tankLabelFactsLive`, which fills those facts from the game's own
+players through `sdl3imgui.h` and `voice.h` accessors; the game clients
+compile it and the Log Viewer does not, since its game view fills the
+facts from the recording. `tests/unit/test_tank_label.c` compiles both
+into itself with `WINBOLO_VOICE` defined, as the game clients build
+them, answers their accessors and pictures with stubs, and draws labels
+into a software renderer on a surface; the test binary links SDL3_ttf
+for it.
+All twenty-seven are each called directly by a test beside them;
 `gfx_settings.c` is also here because `tileloader.c` calls it, and
 `test_fog_roads.c` drives it on its own.
 
@@ -2852,7 +3046,7 @@ They do not borrow the target's T2 access. They keep the `gui`
 profile's public-only rule. That is the rule which qualifies a file
 for this list: **a leaf a test can call with no display attached — no
 ImGui, and no window, renderer or audio device of its own.** Nothing
-here creates or holds one. One file outside the twenty-two is the single
+here creates or holds one. One file outside the twenty-seven is the single
 named exception to the "no ImGui" part; see the paragraph after this
 one. `sdl_bmp.c` marks where the boundary runs: its upload calls take
 an `SDL_Renderer *` they are handed, and the surface-level half the
@@ -2880,7 +3074,7 @@ The alternative, for the geometry files, was moving the maths into
 onto the sim purely to buy testability. Keeping them in the renderer
 and linking the leaf files is the smaller distortion of the two.
 
-**Rests on** each of the twenty-two still meeting that rule, so it is
+**Rests on** each of the twenty-seven still meeting that rule, so it is
 checked per file rather than for the group. One that gains an ImGui
 include, or that opens a renderer or a device of its own, has left the
 category, and the answer is to split the leaf back out — the link
@@ -3344,7 +3538,9 @@ that links no `bolo_static`:
 - `src/bolo/sim_rules.c` in the standalone `LogViewer` and the wasm
   log viewer — the viewers name rules and phrase changes from its
   tables. It calls nothing but libc; its internal includes are there
-  for the classic constants.
+  for the classic constants. `wbvsummary` and `fuzz_summary` compile
+  the same decoder files and take the same grant
+  (`src/tools/wbvsummary/wbvsummary.cmake`).
 
 This is not a third tier of privileged exception. The grants are a
 CMake-level workaround for archive packaging, not an architectural

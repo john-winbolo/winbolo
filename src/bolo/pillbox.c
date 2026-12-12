@@ -187,6 +187,11 @@ void pillsSetPill(GameSim *sim, pillboxes *value, pillbox *item, BYTE pillNum) {
     }
     if (item->speed != sim->rules.pill_attack_ticks) {
       (*value)->item[pillNum].coolDown = (BYTE) sim->rules.pill_cooldown_ticks;
+    } else {
+      /* Written at the normal interval, so there is nothing left to cool.
+         A countdown still running from a faster speed would otherwise add
+         one more tick and leave the pill at one past normal for good. */
+      (*value)->item[pillNum].coolDown = 0;
     }
     (((*value)->item[pillNum]).speed) = item->speed;
     (((*value)->item[pillNum]).inTank) = item->inTank;
@@ -1064,6 +1069,28 @@ static BYTE pillsArmourTile(GameSim *sim, BYTE armour, bool allied) {
 }
 
 /*********************************************************
+*NAME:          pillsIsPillTile
+*PURPOSE:
+*  Whether a tile number is one of the pillbox pictures,
+*  either colour and any armour. Read off the two arrays
+*  above rather than a range, because the pictures are not
+*  one run in the tile numbering.
+*
+*ARGUMENTS:
+*  tile - The tile number to test
+*********************************************************/
+bool pillsIsPillTile(BYTE tile) {
+  int level; /* Looping variable */
+
+  for (level = 0; level <= PILLS_MAX_ARMOUR; level++) {
+    if (tile == pillEvilTiles[level] || tile == pillGoodTiles[level]) {
+      return TRUE;
+    }
+  }
+  return FALSE;
+}
+
+/*********************************************************
 *NAME:          pillsGetScreenHealth
 *AUTHOR:        John Morrison
 *CREATION DATE: 30/10/98
@@ -1078,20 +1105,29 @@ static BYTE pillsArmourTile(GameSim *sim, BYTE armour, bool allied) {
 *********************************************************/
 BYTE pillsGetScreenHealth(GameSim *sim, pillboxes *value, BYTE xValue, BYTE yValue, BYTE viewPlayer) {
   bool done;        /* Finished searching */
+  bool found;       /* A pill on the square has answered */
   BYTE returnValue; /* Value to return */
   BYTE count;       /* Looping Variable */
 
   done = FALSE;
+  found = FALSE;
   count = 0;
   returnValue = PILL_EVIL_15;
 
   while (done == FALSE && count < ((*value)->numPills)) {
     /* The same skip pillsViewExistPos makes, which is asked first: two pills
-       on one square must not answer differently about which of them is there. */
+       on one square must not answer differently about which of them is there.
+       And the same choice pillsGetArmourPos makes between two that are both
+       eligible: the first answers unless it is only remembered there and a
+       later one is confirmed, so the pill drawn is the one a tank runs into. */
     if ((*value)->active[count] != FALSE && ((*value)->item[count].x) == xValue && ((*value)->item[count].y) == yValue && (*value)->item[count].inTank == FALSE
-        && ((*value)->posStale[count]) != PILL_SQUARE_MOVED) {
+        && ((*value)->posStale[count]) != PILL_SQUARE_MOVED
+        && (found == FALSE || ((*value)->posStale[count]) == PILL_SQUARE_CONFIRMED)) {
       /* Pillbox has been Hit */
-      done = TRUE;
+      found = TRUE;
+      if (((*value)->posStale[count]) == PILL_SQUARE_CONFIRMED) {
+        done = TRUE;
+      }
 
       returnValue = pillsArmourTile(
           sim, (*value)->item[count].armour,
@@ -1539,19 +1575,38 @@ bool pillsDeadPos(pillboxes *value, BYTE xValue, BYTE yValue) {
 
 /* The scan both pillsGetPillNum and pillsGetViewPillNum run. skipStale drops a
  * pill whose square this client has not been told is current, which is the
- * difference between the two. */
+ * difference between the two. A pill known to have left its square is dropped
+ * either way, as pillsScanExistPos and pillsGetScreenHealth drop it: the
+ * number drawn on a square has to belong to the pill drawn there, not to one
+ * that used to stand on it.
+ *
+ * The first match answers, unless it is only remembered on the square and a
+ * later one is on the ground there and confirmed: that one is the pill
+ * pillsGetScreenHealth draws and pillsGetArmourPos makes solid. With skipStale
+ * every match is confirmed, and on a server every square is, so there the
+ * first match answers as it always has. */
 static BYTE pillsScanPillNum(pillboxes *value, BYTE xValue, BYTE yValue, bool careInTank, bool inTank, bool skipStale) {
   BYTE returnValue; /* Value to return */
   BYTE count;       /* Looping Variable */
+  bool confirmed;   /* This pill's square is confirmed */
 
   returnValue = PILL_NOT_FOUND-1;
   count = 0;
   while (count < ((*value)->numPills)) {
     if ((*value)->active[count] != FALSE && ((*value)->item[count].x) == xValue && ((*value)->item[count].y) == yValue
+        && ((*value)->posStale[count]) != PILL_SQUARE_MOVED
         && (skipStale == FALSE || ((*value)->posStale[count]) == 0)) {
       if (careInTank == FALSE || ((*value)->item[count].inTank == inTank)) {
-        returnValue = (BYTE) (count+1);
-        count = (*value)->numPills;
+        confirmed = (bool)(((*value)->posStale[count]) == PILL_SQUARE_CONFIRMED);
+        if (returnValue == PILL_NOT_FOUND-1) {
+          returnValue = (BYTE) (count+1);
+          if (confirmed == TRUE) {
+            count = (*value)->numPills;
+          }
+        } else if (confirmed == TRUE && (*value)->item[count].inTank == FALSE) {
+          returnValue = (BYTE) (count+1);
+          count = (*value)->numPills;
+        }
       }
     }
     count++;
@@ -1594,6 +1649,8 @@ BYTE pillsGetPillNum(pillboxes *value, BYTE xValue, BYTE yValue, bool careInTank
 *  camera and the displays use this so a pill you have lost
 *  sight of stays selectable and stays drawn where you last
 *  saw it.
+*  A pill known to have left that square is passed over,
+*  as the sprite lookup passes over it.
 *
 *ARGUMENTS:
 *  value      - Pointer to the pillbox structure
@@ -1654,35 +1711,44 @@ BYTE pillsGetPosState(pillboxes *value, BYTE pillNum) {
 *LAST MODIFIED: 5/9/26
 *PURPOSE:
 *  Folds one arriving pill update into that pill's square
-*  state. Call it before writing the new inTank, so the
-*  in-tank flag it reads is the one this client held.
+*  state, from the two position bits and the in-tank flag
+*  that arrived with it.
 *
 *ARGUMENTS:
 *  value      - Pointer to the pillbox structure
 *  pillNum    - Pillbox index, 0 based
 *  posCurrent - The position-current bit off the wire
+*  posLeft    - The left-this-square bit off the wire
 *  nowInTank  - The in-tank flag that arrived
 *********************************************************/
 void pillsUpdatePosState(pillboxes *value, BYTE pillNum, bool posCurrent,
-                         bool nowInTank) {
-  bool wasInTank; /* The in-tank flag this client held */
-
+                         bool posLeft, bool nowInTank) {
   if (pillNum >= MAX_PILLS) {
     return;
   }
 
-  wasInTank = (*value)->item[pillNum].inTank;
   if (posCurrent == TRUE) {
     /* The square arrived with the update, so it is where the pill is —
        whatever we believed about it before. */
     (*value)->posStale[pillNum] = PILL_SQUARE_CONFIRMED;
-  } else if (wasInTank == TRUE && nowInTank == FALSE) {
-    /* It has been put down, and we were not told where. The square we hold is
-       the one it was picked up from, which it is no longer on. */
+  } else if (posLeft == TRUE) {
+    /* The server says the pill is on the map and has left the square we hold
+       since we were given it: put down out of our sight, or moved before we
+       joined, or before a fresh map put every square back to confirmed. */
     (*value)->posStale[pillNum] = PILL_SQUARE_MOVED;
-  } else if ((*value)->posStale[pillNum] != PILL_SQUARE_MOVED) {
-    /* Nothing new about the square. Only a confirmed one clears the moved
-       state, so an unconfirmed update cannot talk us back into drawing it. */
+  } else if (nowInTank == FALSE ||
+             (*value)->posStale[pillNum] != PILL_SQUARE_MOVED) {
+    /* On the map with neither bit set: the server holds that the pill has not
+       left the square it sent, and it sets the left bit whenever that is in
+       doubt, so the square is good — also when we had it down as moved, and
+       also when the last we heard was that it was in a tank. Both happen when
+       the update that confirmed the square was lost, or was built after we had
+       driven out of sight again; the server has it as delivered and will not
+       send it twice, so without this the pill would stay off the map until we
+       next saw it. Nothing here is worked out from the in-tank flag coming
+       and going: the server's two bits are the whole of it. A carried pill's
+       update says nothing about its square either way, and leaves a moved one
+       moved. */
     (*value)->posStale[pillNum] = PILL_SQUARE_REMEMBERED;
   }
 }
@@ -2004,9 +2070,23 @@ BYTE pillsGetArmourPos(pillboxes *value, BYTE mx, BYTE my) {
   returnValue = PILL_NOT_FOUND;
   count = 0;
   while (count < ((*value)->numPills)) {
-    if ((*value)->active[count] != FALSE && ((*value)->item[count].x) == mx && ((*value)->item[count].y) == my && ((*value)->item[count].inTank) == FALSE) {
-      returnValue = (*value)->item[count].armour;
-      count = (*value)->numPills;
+    /* A pill known to have left the square is passed over, as every other
+       lookup by square passes over it: its record still holds the square, and
+       the armour asked for is that of the pill standing there now. Answering
+       with the one that left made a tank's collision test read a live pill
+       that had taken the square as the dead one that used to be on it. A pill
+       whose square is confirmed wins over one that is only remembered there,
+       for the same reason: the confirmed one is the solid one. A server holds
+       every square as confirmed, so there the first match still answers. */
+    if ((*value)->active[count] != FALSE && ((*value)->item[count].x) == mx && ((*value)->item[count].y) == my && ((*value)->item[count].inTank) == FALSE
+        && ((*value)->posStale[count]) != PILL_SQUARE_MOVED) {
+      if (returnValue == PILL_NOT_FOUND ||
+          ((*value)->posStale[count]) == PILL_SQUARE_CONFIRMED) {
+        returnValue = (*value)->item[count].armour;
+      }
+      if (((*value)->posStale[count]) == PILL_SQUARE_CONFIRMED) {
+        count = (*value)->numPills;
+      }
     }
     count++;
   }
@@ -2339,6 +2419,69 @@ void pillsClampToRules(GameSim *sim, pillboxes *value) {
 }
 
 /*********************************************************
+*NAME:          pillsCountHeated
+*AUTHOR:        John Morrison
+*CREATION DATE: 1/12/26
+*LAST MODIFIED: 1/12/26
+*PURPOSE:
+*  Returns how many pillboxes fire faster than the normal
+*  interval, pill_attack_ticks. A map can start a pillbox
+*  that way, and the lobby tells the host how many do.
+*
+*ARGUMENTS:
+*  sim   - Pointer to the game sim
+*  value - Pointer to the pillboxes structure
+*********************************************************/
+BYTE pillsCountHeated(GameSim *sim, pillboxes *value) {
+  BYTE count;
+  BYTE heated = 0;
+
+  if (sim == NULL || value == NULL || *value == NULL) {
+    return 0;
+  }
+  for (count = 0; count < (*value)->numPills; count++) {
+    if ((*value)->item[count].speed < sim->rules.pill_attack_ticks) {
+      heated++;
+    }
+  }
+  return heated;
+}
+
+/*********************************************************
+*NAME:          pillsCalmAll
+*AUTHOR:        John Morrison
+*CREATION DATE: 1/12/26
+*LAST MODIFIED: 1/12/26
+*PURPOSE:
+*  Puts every pillbox that fires faster than the normal
+*  interval back at it, pill_attack_ticks, and stops its
+*  cooldown. Called once as a game starts unless the game
+*  is keeping the speeds the map file holds. Returns how
+*  many pillboxes were changed.
+*
+*ARGUMENTS:
+*  sim   - Pointer to the game sim
+*  value - Pointer to the pillboxes structure
+*********************************************************/
+BYTE pillsCalmAll(GameSim *sim, pillboxes *value) {
+  BYTE count;
+  BYTE changed = 0;
+
+  if (sim == NULL || value == NULL || *value == NULL) {
+    return 0;
+  }
+  for (count = 0; count < (*value)->numPills; count++) {
+    pillbox *item = &((*value)->item[count]);
+    if (item->speed < sim->rules.pill_attack_ticks) {
+      item->speed = (BYTE) sim->rules.pill_attack_ticks;
+      item->coolDown = 0;
+      changed++;
+    }
+  }
+  return changed;
+}
+
+/*********************************************************
 *NAME:          pillsFillToRules
 *PURPOSE:
 *  Brings every pillbox up to the armour cap this sim runs
@@ -2381,10 +2524,12 @@ void pillsSetPillCompressData(pillboxes *value, BYTE *buff, int dataLen) {
   /* The copy above stops at the wire format, so the position-current flags
    * still describe whatever list was here before. Every square in the blob is
    * one this client was given, so start them all current and let the next
-   * snapshot say which of them the pill has moved off. That does mean a pill
-   * that really has moved counts as solid for up to a full-sync interval after
-   * a mid-game resync; the other default would make every pill on the map
-   * non-solid for the same window, including the one you are driving at. */
+   * full sync say which of them the pill has moved off — its left-this-square
+   * bit is what says so, since the pickup that would have told us is already
+   * in the past. The server sends one as soon as it knows this install has
+   * happened, so a pill that really has moved counts as solid only until that
+   * arrives; the other default would make every pill on the map non-solid for
+   * the same window, including the one you are driving at. */
   memset((*value)->posStale, 0, sizeof((*value)->posStale));
   /* The live flags sit past the wire format too, so they also still describe
      whatever list was here before. A blob is a map, and every pill a map

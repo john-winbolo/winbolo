@@ -74,6 +74,7 @@ enum KeySetupField {
     ksScrollUp, ksScrollDown, ksScrollLeft, ksScrollRight,
     ksQuickTree, ksQuickRoad, ksQuickWall, ksQuickPillbox, ksQuickMine,
     ksPushToTalk, ksMuteMic,
+    ksPause,
 };
 
 static keyItems      s_keys;
@@ -116,6 +117,7 @@ static int *fieldPtr(KeySetupField f, keyItems *ki) {
         case ksQuickMine:   return &ki->kiQuickMine;
         case ksPushToTalk:  return &ki->kiPushToTalk;
         case ksMuteMic:     return &ki->kiMuteMic;
+        case ksPause:       return &ki->kiPause;
         default:            return nullptr;
     }
 }
@@ -625,6 +627,12 @@ static void renderKeyRows(float extraFooterReserve = 0.0f) {
             keyRow(langGetText(STR_DLGKEYSETUP_WALL),         ksQuickWall);
             keyRow(langGetText(STR_DLGKEYSETUP_QUICKPILLBOX), ksQuickPillbox);
             keyRow(langGetText(STR_DLGKEYSETUP_QUICKMINE),    ksQuickMine);
+            endSection();
+
+            /* Pauses and resumes a single player game; does nothing in a
+               network game. */
+            section(langGetText(STR_DLGSETTINGS_GAME));
+            keyRow(langGetText(STR_DLGKEYSETUP_PAUSE), ksPause);
             endSection();
 
 #if defined(WINBOLO_VOICE)
@@ -1175,9 +1183,20 @@ extern "C" void imguiKeySetupRenderInGamePopup(struct ClientSim *cs) {
      * showing" guard read by imguiKeySetupOpenInGame; reset it whenever the
      * modal is no longer open (X, Escape, or click-through) so a later
      * Ctrl+K can reopen it. */
+    const bool wasOpen = s_inGameOpen;
     if (!ImGui::BeginPopupModal(title, &s_inGameOpen,
                                 ImGuiWindowFlags_NoResize |
                                 ImGuiWindowFlags_NoMove)) {
+        /* Closed without OK or Cancel: by its X, or by another popup opening
+         * in its place. A row still waiting for a key, mouse button or pad
+         * button would take the next one pressed in the game, so stop
+         * waiting. (OK and Cancel are greyed out while a row waits, so this
+         * is the only way the box can close with one armed.) */
+        if (wasOpen) {
+            s_waiting       = ksNone;
+            s_pingWaitSlot  = -1;
+            s_padWaitAction = -1;
+        }
         s_inGameOpen = false;
         return;
     }

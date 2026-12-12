@@ -33,8 +33,9 @@
 #define SCREEN_CALC_H
 
 
-/* Includes */
-#include "global.h"
+/* Includes. BYTE and the tile numbers only, so the Log Viewer's files,
+   which have their own global.h, can include this header too. */
+#include "platform_types.h"
 #include "tilenum.h"
 
 /* Prototypes */

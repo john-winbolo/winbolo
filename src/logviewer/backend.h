@@ -32,10 +32,10 @@
 #define _BACKEND_H
 
 #include "lv_global.h"
-#include "lv_screenlgm.h"
-#include "lv_screenbullet.h"
+#include "screenlgm.h"       /* screenLgm, the game's builder list */
+#include "screenbullet.h"    /* screenBullets, the game's shell list */
 #include "lv_pillbox.h"
-#include "lv_screentank.h"
+#include "screentank.h"      /* screenTanks, the game's tank list */
 #include "lv_save_name.h"   /* LvRosterRow */
 #include "lv_ping_view.h"   /* LvPingShown */
 #include "lv_lag.h"         /* LvPlayerLag */
@@ -43,6 +43,16 @@
 #include "lv_early_blast.h" /* LvEarlyBlastStats */
 #include "lv_overrun.h"     /* LvOverrunNow */
 #include "lv_slowtick.h"    /* LvSlowTickNow */
+
+/* The viewer calls the game's tank, builder and shell lists (screentank.h,
+   screenlgm.h and screenbullet.h, above) and the game's tile joining
+   (screencalc.h, in screen.c), whose .c files are
+   compiled with the game's global.h. A viewer C file gets bool from
+   <stdbool.h> through platform_types.h, which lv_global.h includes before
+   its own "typedef BYTE bool" (skipped, as stdbool.h defines bool), so
+   both sides use the same type. This check stops the build if the
+   viewer's bool ever stops being one byte. */
+BOLO_STATIC_ASSERT(sizeof(bool) == 1, viewer_bool_is_one_byte);
 
 /* Defines */
 
@@ -667,6 +677,26 @@ typedef struct {
 } LvDecodeObserver;
 void lv_screenSetObserver(const LvDecodeObserver *observer);
 
+/* How playback of the open log ended: not yet, at its LOG_QUIT, when its
+ * bytes ran out with no LOG_QUIT, or at a record of a kind an unframed (v0
+ * or v1) log cannot skip. A recording read to LOG_QUIT is whole; the other
+ * two stopped part way. */
+#define LV_PLAY_END_NONE  0
+#define LV_PLAY_END_QUIT  1
+#define LV_PLAY_END_SHORT 2
+#define LV_PLAY_END_BAD   3
+int lv_screenPlayEnd(void);
+
+/* Whether the load read the log through to its LOG_QUIT, which says the
+ * file is whole even where playback stops short of it (at the
+ * LV_TOTAL_TIME_MAX_MS cap). */
+bool lv_screenLogEndsWithQuit(void);
+
+/* How many snapshots playback has read since the log was loaded, the one
+ * the load consumes not counted. A round's world arrives as a snapshot, so a
+ * reader that steps through the log sees one start from this. */
+uint32_t lv_screenSnapshotsRead(void);
+
 bool lv_screenCloseLog();
 void lv_screenFastForward();
 void lv_screenRewind();
@@ -840,8 +870,7 @@ int lv_screenHasTankStock(void);
 /* The perspective: show the game as one player sees it. Toggle turns it on
  * for the player in a slot, or off when that player has it already; Clear
  * goes back to all teams; Check turns it off when its player is gone and
- * returns TRUE when it did. Hold the client mutex, and mark the map for a
- * redraw (lv_drawDirtyScreen) after a change. */
+ * returns TRUE when it did. Hold the client mutex. */
 void lv_screenTogglePerspective(BYTE playerNum);
 int  lv_screenPerspectivePlayer(void);
 void lv_screenClearPerspective(void);
@@ -900,8 +929,7 @@ int lv_screenSlowTickCount(void);
  * is no longer in the slot is turned off. Status gives the chosen player's
  * name, the delay at the playhead, and whether the map draws the delayed
  * places (FALSE while the history has no frame that old); FALSE when the
- * view is off. Hold the client mutex, and mark the map for a redraw
- * (lv_drawDirtyScreen) after a change. */
+ * view is off. Hold the client mutex. */
 void lv_screenLagViewSet(int slot);
 int  lv_screenLagViewSlot(void);
 bool lv_screenLagViewStatus(char *name, size_t nameSize, int *behindMs, bool *drawn);

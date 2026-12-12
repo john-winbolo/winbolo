@@ -66,6 +66,22 @@
  * at all. */
 #define WBN_REAUTH_HOLD_TICKS 1750
 
+/* How often a connected web slot's join code is verified again.  The code
+ * expires when WinBolo.net has not verified it for 30 minutes, so a third of
+ * that leaves two more tries before a failed one costs the code.  30000
+ * ticks is 10 minutes @ 50 Hz. */
+#define WBN_WEB_REVERIFY_TICKS 30000
+
+/* How soon a web slot's join code is verified again after a verify failed
+ * and no verify has succeeded yet on the connection.  Until one succeeds the
+ * slot has no name from WinBolo.net and no verified flag, so it
+ * does not wait the 10 minutes above.  1500 ticks is 30 seconds @ 50 Hz.
+ * After WBN_WEB_RETRY_LIMIT such tries in a row the slot goes back to the
+ * 10 minute interval, so a code WinBolo.net keeps refusing is not sent
+ * twice a minute for the rest of the connection. */
+#define WBN_WEB_RETRY_TICKS 1500
+#define WBN_WEB_RETRY_LIMIT 4
+
 /* Standalone PACKET_CHANNEL frames a downloading client gets per tick while
  * snapshots are gated (no snapshot trailer to carry the bulk stream). One
  * frame carries ~5 segments under the datagram budget, so this clears a full
@@ -153,11 +169,13 @@ typedef struct {
     uint64_t lastMs;   /* SDL_GetTicks() at last touch */
 } JoinRateEntry;
 
-/* Tankless spectator connection — a viewer that holds no tank slot, is fed
- * only from the delayed ring (2d), and is never on the control-event bus.
- * Peer to UdpServerClient but carries only the resources a viewer uses: its
- * own ChannelMux (forward events + acks) and BulkSender (seed keyframe). No
- * map-event queue / upload receiver / subscriber handle. */
+/* Tankless spectator connection — a viewer that holds no tank slot. While the
+ * server is in the lobby or its countdown it watches the live lobby as a
+ * control-event bus subscriber (live, controlSub); while a game runs it is
+ * fed only from the delayed ring and is not on the bus. Peer to
+ * UdpServerClient but carries only the resources a viewer uses: its own
+ * ChannelMux (control events + acks) and BulkSender (seed keyframe, forward
+ * records, lobby map). No map-event queue / upload receiver. */
 typedef struct {
     BoloAddr addr;
     /* The server address this viewer's join was sent to, which every send
@@ -227,6 +245,21 @@ typedef struct {
      * the channel because the seed arms only when !live and this only when live. */
     BYTE    *lobbyMap;
     uint32_t lobbyMapSize;
+    /* The server's pause state (CTRL_PAUSE_STATE) as last sent to this
+     * viewer, outside the bus, by serverServiceSpectators: the
+     * SIM_PAUSE_FLAG_* bits, the SimPauseReason and who paused, whether a
+     * player's pause countdown was running, and the udpServer.tickCount of
+     * that send. Sent on each change, live or
+     * delayed, as soon as the server pauses — not when the delayed picture
+     * reaches the pause — and again every SPEC_PAUSE_RESEND_TICKS while the
+     * whole game is paused. sentPauseFlags 0 is "nothing sent", which is
+     * also what a new client holds, so a fresh slot is told only when a
+     * pause is on. Reset on accept and on disconnect. */
+    uint8_t  sentPauseFlags;
+    uint8_t  sentPauseReason;
+    uint8_t  sentPauseWho;
+    bool     sentPauseCountdown;
+    uint32_t sentPauseTick;
 } SpectatorConn;
 
 typedef struct {
@@ -735,7 +768,7 @@ void udpClientDeliverControl(void *ctx, const ControlEvent *evt);
  * lobbyClientMayEdit is the lobby authority check the upload handlers share.
  * It has no other header declaration: server_command_dispatch.c, over in
  * server_sim_static, carries its own extern, and server_stubs.c stubs it for
- * the targets that link neither file. The two remaining helpers in the same
+ * the targets that do not link this file. The two remaining helpers in the same
  * translation unit, lobbyAnyOtherUploadActive and uploadFilenameIsSafe, are
  * declared in transport_udp.h so the unit tests can reach them. */
 bool lobbyClientMayEdit(struct ServerSim *sim, int clientIdx);
@@ -868,5 +901,17 @@ void udpServerClearReauthPending(BYTE slot);
  * at 0 there, so an entry left by an earlier server on this process would
  * carry a deadline the new tick counter cannot reach for a long time. */
 void udpServerClearAllReauthPending(void);
+
+/* The keep-alive verify of one web slot's join code, run for every
+ * connected slot once a tick from the timeout sweep, in every server state.
+ * Queues a client/verify_join_code when the slot is a web slot with a code
+ * that is neither dead nor keyless, WinBolo.net is running, no verify is out
+ * for the slot, and WBN_WEB_REVERIFY_TICKS have passed since the last one. */
+void udpServerWebKeepAlive(BYTE slot);
+
+/* Clears the join-code state of a web slot: the identity cached from its
+ * code, the code itself and the keep-alive bookkeeping.  Run at every join
+ * and every disconnect, so a new occupant starts with none. */
+void udpServerClearWebIdentity(int idx);
 
 #endif /* TRANSPORT_UDP_SERVER_INTERNAL_H */

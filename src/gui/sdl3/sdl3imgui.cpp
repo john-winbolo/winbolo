@@ -68,6 +68,7 @@ extern "C" {
 #if defined(WINBOLO_VOICE)
 #include "../voice.h"  /* voiceGetTalkingMap / voiceIsPlayerMuted — mic icons */
 #endif
+#include "mute_session.h"  /* the saved mute list, applied per slot */
 }
 
 /* Maps an uppercased alpha-2 code to its localized STR_COUNTRY_* name id
@@ -77,10 +78,12 @@ extern "C" {
 
 /* Our own header */
 #include "sdl3imgui.h"
+#include "players_panel.h"  /* the players panel, drawn there */
 #include "input_gate.h"
 #include "sdl3draw.h"
 #include "overview_view.h"
 #include "fullscreen_key.h"  /* what Alt+Enter does */
+#include "settings_shortcut.h"  /* the Settings key, Ctrl+comma / Cmd+comma */
 #include "key_claims.h"     /* keyIsClaimedByGame */
 #include "tileloader.h"
 #include "luabrainshandler.h"
@@ -98,10 +101,14 @@ extern "C" {
 
 extern "C" {
 #include "client_net.h"
+#include "client_command.h" /* CMD_PLAYER_PAUSE: a refused player pause */
 #include "../clientmutex.h" /* the overview's render reads sim state */
 #include "../../server/server_lifecycle.h"
 #include "../../server/threads.h"
 }
+#include "client_frontend_pause.h"  /* clientFrontPauseIsOn: the player's own pause */
+#include "client_frontend_pause_control.h"  /* clientFrontPauseControl */
+#include "client_frontend_cpu.h"  /* clientFrontCpuGet: the CPU Usage rows */
 
 /* Include input.h for keyItems — SDL3 already included, safe here */
 extern "C" {
@@ -152,10 +159,6 @@ extern "C" void windowLeaveGame(void);
  * after SDL3 is already compiled.
  * ------------------------------------------------------- */
 extern "C" int  drawGetFrameRate(void);
-extern "C" int  windowGetDrawTime(void);
-extern "C" int  windowGetSimTime(void);
-extern "C" int  windowGetNetTime(void);
-extern "C" int  windowGetAiTime(void);
 /* Dialog helpers — declared without pulling in pragma-pack headers */
 /* gameFrontSetGameOptions: now provided by gamefront.h */
 extern "C" void utilStripName(char *name);
@@ -170,19 +173,10 @@ extern "C" void inputTouchSetAbsoluteSteering(bool enabled);
 extern "C" bool inputTouchGetAbsoluteSteering(void);
 
 /* -------------------------------------------------------
- * Frame-rate / zoom constants (mirrors winbolo.h values).
+ * Zoom constants (mirrors winbolo.h values).
  * Re-defined here to avoid pulling in the full Win32
  * winbolo.h header.
  * ------------------------------------------------------- */
-#ifndef FRAME_RATE_10
-#define FRAME_RATE_10  19
-#define FRAME_RATE_12  23
-#define FRAME_RATE_15  28
-#define FRAME_RATE_20  37
-#define FRAME_RATE_30  55
-#define FRAME_RATE_50  82
-#define FRAME_RATE_60  111
-#endif
 #ifndef ZOOM_FACTOR_NORMAL
 #define ZOOM_FACTOR_NORMAL 1
 #define ZOOM_FACTOR_DOUBLE 2
@@ -232,6 +226,8 @@ extern "C" void windowResumeForeground(struct ClientSim *cs);
 extern "C" void windowControllerLostPause(struct ClientSim *cs, bool active);
 extern "C" void windowDeckPause(struct ClientSim *cs, bool active);
 extern "C" void windowTutorialPause(struct ClientSim *cs, bool active);
+extern "C" void windowUserPause(struct ClientSim *cs, bool active);
+extern "C" void windowSettingsPause(struct ClientSim *cs, bool active);
 /* The tutorial overlay's open state as windowTutorialPause last heard it:
    the render path's edge-detect, and the round-end close, which lifts the
    pause itself. */
@@ -315,9 +311,6 @@ static bool s_showPlayersPanel = false;
  * declared here because the Players menu asks it thousands of lines
  * earlier. */
 static bool playersPanelShown(void);
-/* Width one players-panel row needs, measured from the rows drawn last frame
-   and used as the panel's resize minimum. 0 until the panel has drawn once. */
-static float s_playersPanelNeedW = 0.0f;
 
 /* Deferred zoom change — the reconfigure mutates the live renderer, so it must
    not run mid-frame; store the requested value and apply it after the frame
@@ -388,14 +381,15 @@ static SDL_Surface *s_iconBotChipSurfGreen = nullptr;
 static SDL_Surface *s_iconBotChipSurfRed   = nullptr;
 
 /* Who this client is allied with, mirrored per frame so code with no
- * ClientSim can ask. tank_label.c is the reason: it draws a bot's chip on the
- * map and has to pick the green one or the red one, but it is handed a player
- * number and a font and nothing else. Refreshed in sdl3ImguiPumpAndRender,
- * which does get a sim, the way s_playerFlags mirrors the flags.
+ * ClientSim can ask. The tank labels are the reason: a bot's chip on the map
+ * is the green one or the red one, and tankLabelFactsLive (tank_label_live.c),
+ * which fills a label's facts, is handed a player number and nothing else.
+ * Refreshed in sdl3ImguiPumpAndRender, which does get a sim, the way
+ * s_playerFlags mirrors the flags.
  *
  * Written on the main thread, read on the render thread, unsynchronised —
- * the same shape s_playerFlags already has (tank_label.c reads that one the
- * same way). Safe in practice for the same reasons: plain bools, so no torn
+ * the same shape s_playerFlags already has (tankLabelFactsLive reads that one
+ * the same way). Safe in practice for the same reasons: plain bools, so no torn
  * value, and the worst a race costs is a label one frame behind on whose
  * side a bot is. Do not widen this to anything that has to be read as a
  * set. */
@@ -404,18 +398,6 @@ static bool s_playerIsAlly[MAX_PLAYERS] = {};
  * data/ui/skull.svg rather than the lobby's — that one lives in the lobby's
  * icon cache behind lobbyIcons(), which is lobby-internal. */
 static SDL_Texture *s_iconSkull[ICON_SLOT_COUNT] = {};
-/* The smart-ping mute toggle's two states, for the players panel. The plain
- * pin the centre of the ping pie sends, and that same pin slashed. Outside
- * the voice test below for the reason the skull is: hiding a player's pings
- * is not a voice feature and ships in -DWINBOLO_VOICE=OFF builds too.
- *
- * Loaded here as white alpha masks through imguiLoadSvgIconWhite, not through
- * pingIconTexture: that cache rasterises for the map at the view's own scale
- * and hands back the kind table's colour, where this cell needs one icon at
- * the badge run's size that it tints itself, dim or red, from the mute
- * state. */
-static SDL_Texture *s_iconPing[ICON_SLOT_COUNT]      = {};
-static SDL_Texture *s_iconPingMuted[ICON_SLOT_COUNT] = {};
 /* The gear in the scenario panel's top-right corner, which opens that
  * panel's settings window. data/ui/settings.svg, the same gear the tablet
  * frontend puts on its settings tab, so one build does not say "settings"
@@ -424,24 +406,14 @@ static SDL_Texture *s_iconPingMuted[ICON_SLOT_COUNT] = {};
  * them and a tint multiplier cannot brighten an authored colour. */
 static SDL_Texture *s_iconScnPanelGear[ICON_SLOT_COUNT] = {};
 /* The speaker. Outside the voice guard because the lobby's visibility table
- * draws it for the positional sound column in every build; the players
- * panel's voice states below use it too. */
+ * draws it for the positional sound column in every build. The player rows'
+ * chat, voice and ping toggles draw their icons from the sized cache below
+ * instead, at the size each is drawn at. */
 static SDL_Texture *s_iconSpeaker[ICON_SLOT_COUNT]      = {};
+/* The players panel's star for the alliance column, in its authored gold,
+ * for an ally (players_panel.cpp draws the outline for everyone else). */
+static SDL_Texture *s_iconStarFull[ICON_SLOT_COUNT]     = {};
 #if defined(WINBOLO_VOICE)
-/* Voice state icons for the players panel. Which shape is drawn says which
- * end the state belongs to: a speaker for the states about playback here —
- * a remote player idle, talking, or muted by this client — and a microphone
- * for the states about capture at the other end, no microphone or muted
- * their own. Talking and idle share the speaker under different tints,
- * because the difference between them is momentary and a shape change would
- * read as flicker. */
-static SDL_Texture *s_iconMic[ICON_SLOT_COUNT]          = {};
-static SDL_Texture *s_iconMicMuted[ICON_SLOT_COUNT]     = {};
-static SDL_Texture *s_iconMicOff[ICON_SLOT_COUNT]       = {};
-/* The own row with voice switched off on this client: a separate icon from
- * no microphone, because the fix is different — a setting, not a device. */
-static SDL_Texture *s_iconMicDisabled[ICON_SLOT_COUNT]  = {};
-static SDL_Texture *s_iconSpeakerMuted[ICON_SLOT_COUNT] = {};
 /* The local player's slot, read once a frame in sdl3ImguiPumpAndRender — the
  * only place here with a ClientSim to ask. PLAYER_SELF_UNKNOWN rather than 0
  * until it has been read: a zero would make slot 0 the local player for a
@@ -455,15 +427,7 @@ static unsigned char s_selfPlayerNum = PLAYER_SELF_UNKNOWN;
  * back so a panel full of idle rows is not a wall of colour. */
 static const ImVec4 MIC_TINT_NORMAL  = ImVec4(1.00f, 1.00f, 1.00f, 1.00f);
 static const ImVec4 MIC_TINT_TALKING = ImVec4(0.30f, 1.00f, 0.40f, 1.00f);
-static const ImVec4 MIC_TINT_MUTED   = ImVec4(1.00f, 0.35f, 0.35f, 1.00f);
 static const ImVec4 MIC_TINT_DIM     = ImVec4(1.00f, 1.00f, 1.00f, 0.40f);
-/* The resting shape only while a player muted here is talking: the same red
- * held back so the pulsing fill drawn over it has something to show against,
- * the way the talking speaker's green wells up inside a dim glyph. A muted
- * player who is silent keeps the flat MIC_TINT_MUTED. Not MIC_TINT_DIM —
- * that is white, and a red row washing out to white and back as someone
- * speaks reads as a change of state rather than as an animation. */
-static const ImVec4 MIC_TINT_MUTED_DIM = ImVec4(1.00f, 0.35f, 0.35f, 0.40f);
 /* The two dials for that pulse, if it reads wrong on screen. The period is a
  * second and a bit, slow enough to carry the rhythm of speech rather than
  * blink like a warning light. The floor is how empty the glyph gets at the
@@ -535,11 +499,6 @@ static void ensureWbnIconsLoaded(void) {
     /* Outside the voice test below: the counter columns that draw this are
      * not a voice feature and ship in -DWINBOLO_VOICE=OFF builds too. */
     s_iconSkull[slot]   = imguiLoadSvgIconWhite(r, "data/ui/skull.svg", WBN_ICON_RASTER_PX);
-    /* Ping-mute toggle, outside the voice test with the skull. */
-    s_iconPing[slot]      = imguiLoadSvgIconWhite(r, "data/ui/ping/standard.svg",
-                                                  WBN_ICON_RASTER_PX);
-    s_iconPingMuted[slot] = imguiLoadSvgIconWhite(r, "data/ui/ping/standard-muted.svg",
-                                                  WBN_ICON_RASTER_PX);
     /* The scenario panel's settings grip, outside the voice guard with the
      * skull and the ping for the same reason: a scenario panel is drawn in
      * every build. */
@@ -548,13 +507,7 @@ static void ensureWbnIconsLoaded(void) {
     /* The speaker, outside the voice guard: the lobby's visibility table
      * draws it in every build. */
     s_iconSpeaker[slot]      = imguiLoadSvgIconWhite(r, "data/ui/speaker.svg",       WBN_ICON_RASTER_PX);
-#if defined(WINBOLO_VOICE)
-    s_iconMic[slot]          = imguiLoadSvgIconWhite(r, "data/ui/mic.svg",           WBN_ICON_RASTER_PX);
-    s_iconMicMuted[slot]     = imguiLoadSvgIconWhite(r, "data/ui/mic-muted.svg",     WBN_ICON_RASTER_PX);
-    s_iconMicOff[slot]       = imguiLoadSvgIconWhite(r, "data/ui/mic-off.svg",       WBN_ICON_RASTER_PX);
-    s_iconMicDisabled[slot]  = imguiLoadSvgIconWhite(r, "data/ui/mic-disabled.svg",  WBN_ICON_RASTER_PX);
-    s_iconSpeakerMuted[slot] = imguiLoadSvgIconWhite(r, "data/ui/speaker-muted.svg", WBN_ICON_RASTER_PX);
-#endif
+    s_iconStarFull[slot]     = imguiLoadSvgIcon(r, "data/ui/star_full.svg",          WBN_ICON_RASTER_PX);
     /* Renderer-free, so they are loaded once for every slot rather than
      * rasterized again per renderer. */
     /* Colour-keeping, unlike every other surface here: the tank label only
@@ -575,12 +528,152 @@ static void ensureWbnIconsLoaded(void) {
             (void *)r, (void *)s_renderer, (void *)sdl3DrawGetRenderer());
 }
 
-/* How much of a full-height skull the builder-deaths header's second sprite
- * takes. That header is a builder with a skull after it, and at full height
- * the pair is wide enough that the column reads as two columns with a number
- * under only one of them. Drawn small the skull marks the builder rather than
- * standing beside it as an equal. */
-#define PLAYERS_SKULL_BADGE_SCALE 0.6f
+/* ---- Icons rasterised at the size they are drawn at ----------------------
+ *
+ * The textures above are rasterised once at WBN_ICON_RASTER_PX and drawn at
+ * about a font height, so the renderer shrinks them three or four times with
+ * a bilinear sample that reads only the four texels nearest each pixel. A
+ * slash a unit wide in a 24-unit SVG then lands between samples and smears,
+ * and an icon drawn at a fractional position is smeared again across two
+ * pixels. That is what made the players panel's mute marks illegible.
+ *
+ * The player-row toggles (chat, voice, pings) and the platform and Steam
+ * badges beside a name are drawn from here instead: each SVG rasterised at
+ * the whole number of device pixels it covers, and drawn with its corner on
+ * a whole device pixel, so every texel lands on exactly one pixel.
+ *
+ * One cache per icon slot, keyed on path, colour mode and pixel size, so the
+ * lobby's font and the panel's 1.4 em badges can both be live at once. When
+ * it fills, the entry drawn longest ago goes. */
+typedef struct {
+    const char   *path;     /* a string literal from the caller */
+    bool          colour;   /* the artwork's own colours, else a white mask */
+    int           px;       /* device pixels */
+    int           lastUsed; /* ImGui frame it was last drawn in */
+    SDL_Texture  *tex;
+} SizedIcon;
+#define SIZED_ICON_CAP 48
+static SizedIcon s_sizedIcons[ICON_SLOT_COUNT][SIZED_ICON_CAP] = {};
+
+/* Device pixels per ImGui unit: 1 unless the window has a high-density
+ * back buffer. */
+static float iconPixelScale(void) {
+    const float k = ImGui::GetIO().DisplayFramebufferScale.x;
+    return k > 0.0f ? k : 1.0f;
+}
+
+/* `v` moved to the nearest whole device pixel. */
+static float snapToPixel(float v) {
+    const float k = iconPixelScale();
+    return IM_ROUND(v * k) / k;
+}
+
+/* `drawPx` rounded to whole device pixels, in ImGui units. */
+static float iconDrawSize(float drawPx) {
+    const float k = iconPixelScale();
+    float dev = IM_ROUND(drawPx * k);
+    if (dev < 1.0f) dev = 1.0f;
+    return dev / k;
+}
+
+static SDL_Texture *sizedIconTexture(const char *path, bool colour, float drawPx) {
+    const int slot = activeIconSlot();
+    int px = (int)IM_ROUND(drawPx * iconPixelScale());
+    if (px < 4) px = 4;
+    if (px > 256) px = 256;
+    const int frame = ImGui::GetFrameCount();
+    SizedIcon *cache = s_sizedIcons[slot];
+    int freeAt = -1, oldest = 0;
+    for (int i = 0; i < SIZED_ICON_CAP; i++) {
+        SizedIcon *e = &cache[i];
+        if (!e->path) {
+            if (freeAt < 0) freeAt = i;
+            continue;
+        }
+        if (e->px == px && e->colour == colour &&
+            (e->path == path || strcmp(e->path, path) == 0)) {
+            e->lastUsed = frame;
+            return e->tex;
+        }
+        if (cache[i].lastUsed < cache[oldest].lastUsed || !cache[oldest].path) {
+            oldest = i;
+        }
+    }
+    const int at = freeAt >= 0 ? freeAt : oldest;
+    SizedIcon *e = &cache[at];
+    if (e->tex) SDL_DestroyTexture(e->tex);
+    SDL_Surface *surf = imguiRasterizeSvgSurface(path, px, !colour);
+    e->tex = nullptr;
+    if (surf) {
+        e->tex = SDL_CreateTextureFromSurface(activeRenderer(), surf);
+        SDL_DestroySurface(surf);
+    }
+    /* Kept even when the load failed, so a missing file is not read again
+     * every frame. */
+    e->path = path;
+    e->colour = colour;
+    e->px = px;
+    e->lastUsed = frame;
+    return e->tex;
+}
+
+static void destroySizedIcons(int slot) {
+    for (int i = 0; i < SIZED_ICON_CAP; i++) {
+        SizedIcon *e = &s_sizedIcons[slot][i];
+        if (e->tex) SDL_DestroyTexture(e->tex);
+        *e = SizedIcon{};
+    }
+}
+
+/* Draws `path` as a `drawPx` square centred on `centre`, snapped to whole
+ * device pixels. Returns the rectangle drawn, or an empty one when the
+ * icon would not load. */
+static ImRect drawSizedIcon(const char *path, bool colour, ImVec2 centre,
+                            float drawPx, ImU32 tint) {
+    const float sz = iconDrawSize(drawPx);
+    SDL_Texture *tex = sizedIconTexture(path, colour, sz);
+    const ImVec2 p0(snapToPixel(centre.x - sz * 0.5f),
+                    snapToPixel(centre.y - sz * 0.5f));
+    const ImVec2 p1(p0.x + sz, p0.y + sz);
+    if (!tex) return ImRect(p0, p0);
+    ImGui::GetWindowDrawList()->AddImage((ImTextureID)tex, p0, p1,
+                                         ImVec2(0, 0), ImVec2(1, 1), tint);
+    return ImRect(p0, p1);
+}
+
+/* An icon as an ordinary item at the cursor, `drawPx` square, in place of
+ * ImGui::ImageWithBg for the badges beside a name. The item keeps the size
+ * it was given, so the layout does not move; the picture inside it is
+ * snapped. */
+static void sizedIconItem(const char *path, bool colour, float drawPx, ImVec4 tint) {
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    ImGui::Dummy(ImVec2(drawPx, drawPx));
+    drawSizedIcon(path, colour, ImVec2(p.x + drawPx * 0.5f, p.y + drawPx * 0.5f),
+                  drawPx, ImGui::GetColorU32(tint));
+}
+
+/* A player-row toggle: a button `hit` in size at the cursor, the icon drawn
+ * centred in it by the caller. Hover and press shade the whole button, and a
+ * controller's focus draws the usual frame around it, so it reads as a
+ * control as well as a mark. Returns true on the frame it is pressed; the
+ * button stays the last item, for the caller's tooltip. */
+static bool rowToggleButton(const char *id, ImVec2 hit, ImVec2 *centreOut) {
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    /* EnableNav: an InvisibleButton is left out of controller and keyboard
+     * navigation unless asked. It draws the focus frame itself. */
+    const bool pressed = ImGui::InvisibleButton(id, hit, ImGuiButtonFlags_EnableNav);
+    const ImRect bb(p, ImVec2(p.x + hit.x, p.y + hit.y));
+    const float rounding = ImGui::GetStyle().FrameRounding;
+    if (ImGui::IsItemActive()) {
+        ImGui::GetWindowDrawList()->AddRectFilled(bb.Min, bb.Max,
+                                                  IM_COL32(255, 255, 255, 46), rounding);
+    } else if (ImGui::IsItemHovered()) {
+        ImGui::GetWindowDrawList()->AddRectFilled(bb.Min, bb.Max,
+                                                  IM_COL32(255, 255, 255, 26), rounding);
+    }
+    *centreOut = bb.GetCenter();
+    return pressed;
+}
 
 /* Skull for the players panel's death counter columns, drawn square and
  * tinted to the text colour so it sits with the other header art rather than
@@ -588,7 +681,7 @@ static void ensureWbnIconsLoaded(void) {
  * which stands alone, and PLAYERS_SKULL_BADGE_SCALE where it only marks the
  * builder beside it. Returns false when the asset is missing, which is the
  * caller's cue to fall back to the column's written label. */
-static bool playersPanelDrawSkull(float scale = 1.0f) {
+bool sdl3ImguiPanelDrawSkull(float scale) {
     SDL_Texture *skull = s_iconSkull[activeIconSlot()];
     if (!skull) return false;
     float sz = ImGui::GetTextLineHeight() * scale;
@@ -735,6 +828,19 @@ static void drawAtlasIconFrom(SDL_Texture *tex, int srcX, int srcY,
     imguiPopNearestSampling();
 }
 
+/* Each platform's SVG, indexed by ClientType, for the badge drawn at its own
+ * pixel size beside a name. UNKNOWN has none. */
+static const char *const kPlatformIconPath[CLIENT_TYPE_COUNT] = {
+    nullptr,
+    "data/ui/windows.svg",
+    "data/ui/linux.svg",
+    "data/ui/mac.svg",
+    "data/ui/ios.svg",
+    "data/ui/android.svg",
+    "data/ui/steam-deck.svg",
+    "data/ui/globe.svg",
+};
+
 /* Platform icon textures, indexed by ClientType. UNKNOWN slot stays NULL. */
 static SDL_Texture *s_iconPlatform[ICON_SLOT_COUNT][CLIENT_TYPE_COUNT] = {};
 static bool s_platformIconsLoaded[ICON_SLOT_COUNT] = {};
@@ -763,22 +869,11 @@ static void destroyIconSlot(int slot) {
     if (s_iconBotChipGreen[slot]) { SDL_DestroyTexture(s_iconBotChipGreen[slot]); s_iconBotChipGreen[slot] = nullptr; }
     if (s_iconBotChipRed[slot]) { SDL_DestroyTexture(s_iconBotChipRed[slot]); s_iconBotChipRed[slot] = nullptr; }
     if (s_iconSkull[slot]) { SDL_DestroyTexture(s_iconSkull[slot]); s_iconSkull[slot] = nullptr; }
-    /* Outside the voice guard with the skull: the ping-mute toggle is not a
-     * voice feature and is loaded in every build, so it has to be freed in
-     * every build too. */
-    if (s_iconPing[slot]) { SDL_DestroyTexture(s_iconPing[slot]); s_iconPing[slot] = nullptr; }
-    if (s_iconPingMuted[slot]) { SDL_DestroyTexture(s_iconPingMuted[slot]); s_iconPingMuted[slot] = nullptr; }
     if (s_iconScnPanelGear[slot]) { SDL_DestroyTexture(s_iconScnPanelGear[slot]); s_iconScnPanelGear[slot] = nullptr; }
     /* Outside the voice guard: the lobby's visibility table draws the speaker
      * in every build. */
     if (s_iconSpeaker[slot]) { SDL_DestroyTexture(s_iconSpeaker[slot]); s_iconSpeaker[slot] = nullptr; }
-#if defined(WINBOLO_VOICE)
-    if (s_iconMic[slot]) { SDL_DestroyTexture(s_iconMic[slot]); s_iconMic[slot] = nullptr; }
-    if (s_iconMicMuted[slot]) { SDL_DestroyTexture(s_iconMicMuted[slot]); s_iconMicMuted[slot] = nullptr; }
-    if (s_iconMicOff[slot]) { SDL_DestroyTexture(s_iconMicOff[slot]); s_iconMicOff[slot] = nullptr; }
-    if (s_iconMicDisabled[slot]) { SDL_DestroyTexture(s_iconMicDisabled[slot]); s_iconMicDisabled[slot] = nullptr; }
-    if (s_iconSpeakerMuted[slot]) { SDL_DestroyTexture(s_iconSpeakerMuted[slot]); s_iconSpeakerMuted[slot] = nullptr; }
-#endif
+    if (s_iconStarFull[slot]) { SDL_DestroyTexture(s_iconStarFull[slot]); s_iconStarFull[slot] = nullptr; }
     s_wbnIconsLoaded[slot] = false;
     for (int i = 0; i < CLIENT_TYPE_COUNT; i++) {
         /* Entry may alias another (e.g. WEB → globe.svg), but each load returns a
@@ -789,10 +884,14 @@ static void destroyIconSlot(int slot) {
         }
     }
     s_platformIconsLoaded[slot] = false;
+    destroySizedIcons(slot);
 }
 
 /* Settings panel state */
 static bool s_showSettings       = false;
+/* Set by sdl3ImguiOpenSettings when the panel was already open: the next
+   frame raises it to the front and expands it if it was collapsed. */
+static bool s_settingsRaise      = false;
 /* Set when the in-game UI-scale combo changes; the main render loop
    rebuilds the font atlas + style at a safe point (between Present and the
    next NewFrame) rather than mid-frame. */
@@ -1265,6 +1364,28 @@ static void popOutHideQuiet(PopOutWindow *pw) {
 static bool popOutGeometryIsOsManaged(const PopOutWindow *pw) {
     if (!pw->window) return false;
     return (SDL_GetWindowFlags(pw->window) & POPOUT_OS_MANAGED_FLAGS) != 0;
+}
+
+/* True when at least one pop-out window is open, shown and not minimised.
+ * Every pop-out is in s_popOuts: the five panels, the map overview, each
+ * script's scenario panel and the Scenario Text window. `open` says the
+ * player or the game has the pop-out up; the window's own flags say whether
+ * the OS is showing it, since a pop-out can be minimised on its own and a
+ * scenario pop-out is created hidden and shown a moment later.
+ *
+ * The desktop game loop asks this while the game window is minimised. The
+ * pop-outs are drawn and presented from inside sdl3ImguiPumpAndRender, so
+ * the loop has to keep drawing frames while one can be seen. Always false
+ * where there are no pop-outs (the web, iOS, Android): none is ever opened. */
+bool sdl3ImguiAnyPopoutVisible(void) {
+    for (PopOutWindow *pw : s_popOuts) {
+        if (!pw->open || !pw->window) continue;
+        if ((SDL_GetWindowFlags(pw->window) &
+             (SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED)) == 0) {
+            return true;
+        }
+    }
+    return false;
 }
 
 /* Whether a remembered overview rect can still be handed back. A rect saved
@@ -1885,25 +2006,37 @@ static void sysInfoServerSample(ServerSim *spSim) {
 }
 
 static void renderSysInfoContent(void) {
-    float drawPct  = (windowGetDrawTime() / 1000.0f) * 100.0f;
-    float simPct   = (windowGetSimTime()  / 1000.0f) * 100.0f;
-    float netPct   = (windowGetNetTime()  / 1000.0f) * 100.0f;
-    float aiPct    = (windowGetAiTime()   / 1000.0f) * 100.0f;
-    float totalPct = drawPct + simPct + netPct + aiPct;
-
-    ImGui::Text("%s %d fps", langGetText(STR_DLGSYSINFO_FRAMERATE), drawGetFrameRate());
-    ImGui::Separator();
-    ImGui::TextUnformatted(langGetText(STR_DLGSYSINFO_CPUUSAGE));
-    ImGui::Text("  %s %.2f %%", langGetText(STR_DLGSYSINFO_GRAPHICS), drawPct);
-    ImGui::Text("  %s %.2f %%", langGetText(STR_DLGSYSINFO_SIMMODELING), simPct);
-    ImGui::Text("  %s %.2f %%", langGetText(STR_DLGSYSINFO_COMPROCESSING), netPct);
-    ImGui::Text("  %s %.2f %%", langGetText(STR_DLGSYSINFO_AITANKS), aiPct);
-    ImGui::Separator();
-    ImGui::Text("  %s %.2f %%", langGetText(STR_DLGSYSINFO_TOTAL), totalPct);
+    /* Each row is the share of the last second of real time spent on that
+     * work (client_frontend_cpu.h). Total is the sum of the four rows above
+     * it, all timed on the main thread. */
+    ClientFrontCpuFigures cpu;
+    clientFrontCpuGet(&cpu);
 
     /* The local server sim, when this process hosts one (single-player or
      * local listen-server); NULL for a game joined on a remote server. */
     ServerSim *spSim = gameFrontGetServerSim();
+
+    ImGui::Text("%s %d fps", langGetText(STR_DLGSYSINFO_FRAMERATE), drawGetFrameRate());
+    ImGui::Separator();
+    ImGui::TextUnformatted(langGetText(STR_DLGSYSINFO_CPUUSAGE));
+    ImGui::Text("  %s %.2f %%", langGetText(STR_DLGSYSINFO_GRAPHICS),
+                cpu.pct[CLIENT_FRONT_CPU_GRAPHICS]);
+    ImGui::Text("  %s %.2f %%", langGetText(STR_DLGSYSINFO_SIMMODELING),
+                cpu.pct[CLIENT_FRONT_CPU_SIM]);
+    ImGui::Text("  %s %.2f %%", langGetText(STR_DLGSYSINFO_NETWORK),
+                cpu.pct[CLIENT_FRONT_CPU_NET]);
+    ImGui::Text("  %s %.2f %%", langGetText(STR_DLGSYSINFO_AITANKS),
+                cpu.pct[CLIENT_FRONT_CPU_AI]);
+    ImGui::Separator();
+    ImGui::Text("  %s %.2f %%", langGetText(STR_DLGSYSINFO_TOTAL),
+                cpu.mainThreadPct);
+    /* The hosted server's tick, below the Total and not part of it: on the
+     * desktop and Android it runs on a thread of its own. */
+    if (spSim != NULL) {
+        ImGui::Text("  %s %.2f %%", langGetText(STR_DLGSYSINFO_HOSTSERVER),
+                    cpu.pct[CLIENT_FRONT_CPU_SERVER]);
+        ImGui::SetItemTooltip("%s", langGetText(STR_DLGSYSINFO_HOSTSERVER_TIP));
+    }
 
 #if !defined(__EMSCRIPTEN__) && !defined(__ANDROID__)
     /* Memory sits above the server telemetry because it is the smaller
@@ -3083,8 +3216,9 @@ static void renderOverviewInWindow(ClientSim *cs) {
         sdl3DrawSetHudPanelHover(hovered && overStatus, hovered && overBuild,
                                  hovered && overNews);
 
-        /* The build items are the only interactive part of the HUD; a click
-           anywhere else on it is simply swallowed. Only the sim is told, as
+        /* The build items and the microphone are the only interactive parts
+           of the HUD; a click anywhere else on it is simply swallowed. For
+           the build items only the sim is told, as
            the classic hit-test in sdl3DrawHandleEvent does; sdl3DrawMainScreen
            reads the selection back from it on the next frame, so the indent
            drawn into the HUD slice follows the new selection. */
@@ -3102,6 +3236,24 @@ static void renderOverviewInWindow(ClientSim *cs) {
                 break;
             }
         }
+
+#if defined(WINBOLO_VOICE)
+        /* A click on the microphone indicator mutes or unmutes the player's
+           own microphone, the same toggle the mute key makes. The element has
+           no width on a frame that drew no indicator (voice off, or a
+           connection that carries none), so nothing answers there. Qualified
+           by `hovered` so a click on a dialog lying over the indicator stays
+           with the dialog. */
+        if (hovered && overStatus &&
+            ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+            const OverviewHudElement *micEl = &hud.el[OVERVIEW_HUD_VOICE];
+            if (micEl->dstW > 0.0f &&
+                overviewHudRectHit(mouse, rx, ry, micEl->dstX, micEl->dstY,
+                                   micEl->dstW, micEl->dstH)) {
+                voiceSetSelfMuted(!voiceIsSelfMuted());
+            }
+        }
+#endif
 
         /* The live bindings, fetched each frame — Key Setup can change them
            while the mode is up, and a key bound to an in-game action has to
@@ -3150,1296 +3302,14 @@ static bool localCanAnswerGameVote(ClientSim *cs,
 }
 
 /* -------------------------------------------------------
- * Players panel (standalone window for tablet mode)
+ * Players panel: drawn by players_panel.cpp. What it needs from the player
+ * mirror and the icon sets here comes through the sdl3ImguiPanel* functions
+ * below.
  * ------------------------------------------------------- */
-
-static void renderPlayersContent(ClientSim *cs) {
-    /* Selection helpers. The label says what the four buttons act on, which
-     * their own words do not: "All" and "None" alone read as a filter over
-     * the list rather than as what they are, a change to who is ticked.
-     *
-     * AlignTextToFramePadding because a button is a frame and a label is
-     * not: without it the text sits on the line's top and the buttons hang
-     * below it. The colon lives in the string, not here, so a language that
-     * punctuates a label differently can say so. */
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted(langGetText(STR_DLGPLAYERS_SELECT));
-    ImGui::SameLine();
-    if (ImGui::Button(langGetText(STR_DLGPLAYERS_ALL)))    clientSimCheckAllNonePlayers(cs, true);
-    imguiHandOnHover();
-    ImGui::SameLine();
-    if (ImGui::Button(langGetText(STR_DLGPLAYERS_NONE)))   clientSimCheckAllNonePlayers(cs, false);
-    imguiHandOnHover();
-    ImGui::SameLine();
-    if (ImGui::Button(langGetText(STR_DLGPLAYERS_ALLIES))) clientSimCheckAlliedPlayers(cs);
-    imguiHandOnHover();
-    ImGui::SameLine();
-    if (ImGui::Button(langGetText(STR_DLGPLAYERS_NEARBY))) clientSimCheckNearbyPlayers(cs);
-    imguiHandOnHover();
-
-    ImGui::Separator();
-
-    /* Who we are allied with, for the per-row indicator. Whether the two
-     * alliance buttons are live is allianceActionState's answer, not this
-     * loop's — see the block further down that asks it. */
-    BYTE self = clientSimGetMyPlayerNum(cs);
-    bool isAlly[MAX_PLAYERS] = {};
-    for (int i = 0; i < MAX_PLAYERS; i++) {
-        if (s_playerEnabled[i] && i != self) {
-            isAlly[i] = clientSimIsPlayerAlly(cs, self, (BYTE)i);
-        }
-    }
-
-    /* Outside the voice guard below: the counter columns' skull comes from
-     * here too, and it is drawn in every build. Idempotent. */
-    ensureWbnIconsLoaded();
-
-#if defined(WINBOLO_VOICE)
-    /* Who is producing voice right now. Derived locally from frames
-     * arriving, so it only ever names players this client can actually
-     * hear; read once for the whole panel rather than per row. */
-    PlayerBitMap talkingMap = voiceGetTalkingMap();
-#endif
-
-    /* Collect enabled player indices */
-    int enabledPlayers[MAX_PLAYERS];
-    int enabledCount = 0;
-    for (int i = 0; i < MAX_PLAYERS; i++) {
-        if (s_playerEnabled[i]) {
-            enabledPlayers[enabledCount++] = i;
-        }
-    }
-
-    /* ── Live counter columns ────────────────────────────────────────
-     * The end-of-round recap's counters, counted live and drawn on each
-     * player's own row between the name and the ping: same columns, same
-     * header art, minus damage dealt and builds, which no client-side
-     * event carries. Single column only — two half-width columns cannot
-     * hold a name and six numbers, so the tablet branch below keeps
-     * drawing bare rows and the touch layout is a later slice's problem. */
-    const bool showStats = !(uiModeIsTablet() && enabledCount > 1);
-
-    /* One read of the counters per slot. A slot the sim has no stats for
-     * reads as zeroes, so an enabled row still prints a full set of
-     * numbers instead of dropping out of columns the row above has. */
-    ClientPlayerStats slotStats[MAX_PLAYERS] = {};
-    for (int i = 0; i < MAX_PLAYERS; i++) {
-        const ClientPlayerStats *ps =
-            cs ? clientSimGetPlayerStats(cs, (BYTE)i) : NULL;
-        if (ps) slotStats[i] = *ps;
-    }
-
-    /* Column order is the recap's: kills, deaths, base captures, pill
-     * captures, LGM kills, LGM deaths. */
-    auto slotStatValue = [&](int slot, int c) -> unsigned {
-        const ClientPlayerStats *p = &slotStats[slot];
-        switch (c) {
-            case 0:  return p->kills;
-            case 1:  return p->deaths;
-            case 2:  return p->baseCaptures;
-            case 3:  return p->pillCaptures;
-            case 4:  return p->lgmKills;
-            default: return p->lgmDeaths;
-        }
-    };
-    const langid statColStr[6] = {
-        STR_DLGLOBBY_LASTROUND_COL_KILLS,
-        STR_DLGLOBBY_LASTROUND_COL_DEATHS,
-        STR_DLGLOBBY_LASTROUND_COL_BASE,
-        STR_DLGLOBBY_LASTROUND_COL_PILL,
-        STR_DLGLOBBY_LASTROUND_COL_LGMK,
-        STR_DLGLOBBY_LASTROUND_COL_LGMD,
-    };
-
-    /* Rows the single-column list draws: every enabled slot, plus any slot
-     * that is no longer enabled but still carries counters from this game.
-     * A player who leaves keeps their line, blank, so nothing below them
-     * moves up mid-round. The sim goes on counting a slot after its player
-     * goes and zeroes every slot at the start of a game, so the counters
-     * are the whole test — no extra state to keep and none to clear.
-     *
-     * Two consequences, neither of them fixed here:
-     *  - a player who leaves having scored nothing leaves no gap, because
-     *    nothing distinguishes their slot from one nobody ever used;
-     *  - a new player taking that slot over inherits the previous
-     *    occupant's numbers until the mid-game re-seed lands. */
-    int panelRows[MAX_PLAYERS];
-    bool panelRowBlank[MAX_PLAYERS];
-    int panelRowCount = 0;
-    for (int i = 0; i < MAX_PLAYERS; i++) {
-        bool blank = false;
-        if (!s_playerEnabled[i]) {
-            bool scored = false;
-            for (int c = 0; c < 6 && !scored; c++)
-                if (slotStatValue(i, c) != 0) scored = true;
-            if (!scored) continue;
-            blank = true;
-        }
-        panelRowBlank[panelRowCount] = blank;
-        panelRows[panelRowCount++] = i;
-    }
-
-    /* Column widths, computed once for the whole panel rather than per row,
-     * which is what makes the numbers line up down it: each column is as
-     * wide as the widest number it will actually print this round or its
-     * header sprite, whichever is more.
-     *
-     * Every sprite size below comes from atlasIconSizeFor, the same helper
-     * the draw uses, rather than from the aspect arithmetic this used to
-     * repeat. The sprites are snapped to whole multiples of their source, so
-     * reserving a stretched-to-the-line width here would no longer match what
-     * is drawn in the column. */
-    const ImGuiStyle &sty = ImGui::GetStyle();
-    const float iconH = ImGui::GetTextLineHeight();
-    const ImVec2 tileSz = atlasIconSizeFor(TILE_SIZE_X, TILE_SIZE_Y);
-    const float lgmW  = atlasIconSizeFor(LGM_WIDTH, LGM_HEIGHT).x;
-    /* The header line's height. Text, not sprite: atlasIconSizeFor floors its
-     * multiple against the line, so no sprite on this sheet is ever taller
-     * than the line and the text always sets it. Kept as a name rather than
-     * spelled iconH at the use site so the header reads as "one line tall"
-     * and not as an unexplained reuse of the icon height. */
-    const float headerH = iconH;
-    /* The builder-deaths header sets the whole block's column width, so the
-     * gap inside its pair is held here rather than taken from ItemInnerSpacing
-     * — a full inner spacing between the man and his skull would widen all six
-     * columns to buy nothing. Quarter of a text line keeps the two touching
-     * without merging them. */
-    const float kSkullBadgeGap = ImTrunc(iconH * 0.25f);
-    /* The builder-deaths pair sits this far right of where centring alone
-     * puts it. Centring measures the pair as one block, man plus gap plus
-     * skull, so its midpoint falls in the gap between them rather than on
-     * either sprite — which reads as the pair leaning left of the column.
-     * Nudging the block right puts the man nearer the middle and lets the
-     * small skull overhang, which is what a badge should do.
-     *
-     * A fraction of the line, not a flat pixel count. It was 4 px flat, which
-     * is a correction sized for one UI scale only: everything it corrects —
-     * the man, the badge, the gap between them — grows with the scale, so at
-     * 1.5 and 2.0 a flat 4 left the mark drifting further and further left of
-     * the number under it. Two ninths of a line is that same 4 px at scale
-     * 1.0 and stays right at every other. */
-    const float kBuilderDeathsNudgeX = ImTrunc(iconH * (2.0f / 9.0f));
-    const float statIconW[6] = {
-        /* tank, then the skull — a map tile and an SVG, so two widths. */
-        tileSz.x, iconH, tileSz.x, tileSz.x, lgmW,
-        /* LGM deaths heads with the man and a small skull after him. */
-        lgmW + kSkullBadgeGap + iconH * PLAYERS_SKULL_BADGE_SCALE,
-    };
-    /* One width for all six, not a width each. The columns used to be sized
-     * one by one, which left the builder-deaths column — the only one with two
-     * sprites over it — half again as wide as its neighbours and reading as
-     * two columns. Every column now takes the widest column's width, so the
-     * block is a grid and the numbers in it line up down and across.
-     *
-     * The widest is normally builder deaths, which is what sets the common
-     * width; the max below is still over everything, because a counter that
-     * reaches three figures has to have room whichever column it lands in. */
-    float statColW = 0.0f;
-    for (int c = 0; c < 6; c++) {
-        unsigned widest = 0;
-        for (int r = 0; r < panelRowCount; r++) {
-            if (panelRowBlank[r]) continue;
-            unsigned v = slotStatValue(panelRows[r], c);
-            if (v > widest) widest = v;
-        }
-        char buf[16];
-        SDL_snprintf(buf, sizeof(buf), "%u", widest);
-        float w = ImGui::CalcTextSize(buf).x;
-        if (statIconW[c] > w) w = statIconW[c];
-        if (w > statColW) statColW = w;
-    }
-    /* One pixel of slop on top of the padding: a sprite sized to exactly
-     * fill the column would otherwise be at the mercy of rounding at the
-     * edge. */
-    statColW += sty.CellPadding.x * 2.0f + 1.0f;
-    float statW[6], statOffX[6];
-    float statTotal = 0.0f;
-    for (int c = 0; c < 6; c++) {
-        statW[c] = statColW;
-        statOffX[c] = statTotal;
-        statTotal += statColW;
-    }
-
-    /* Widest ping the panel will print. The ping itself stays right-aligned
-     * on its own width, but the columns to its left have to start at the
-     * same x on every row, so they are laid out against this instead. */
-    float pingColW = 0.0f;
-    for (int r = 0; r < panelRowCount; r++) {
-        if (panelRowBlank[r]) continue;
-        int slot = panelRows[r];
-        char buf[16];
-        if (s_playerPing[slot] > 0)
-            SDL_snprintf(buf, sizeof(buf), "%dms", (int)s_playerPing[slot]);
-        else
-            SDL_snprintf(buf, sizeof(buf), "---");
-        float w = ImGui::CalcTextSize(buf).x;
-        if (w > pingColW) pingColW = w;
-    }
-
-    /* ── The list's colours ───────────────────────────────────────────
-     * Taken from the same tokens the lobby's player table uses, so the two
-     * player lists in the game are one table drawn twice rather than two
-     * tables that happen to both have rows. Previously this panel had its
-     * own recipe — a black well with a white overlay stripe — reached by a
-     * different route to a similar look, which is two things to keep in
-     * step and two places to change.
-     *
-     * Zebra: ImGuiCol_TableRowBg and TableRowBgAlt, exactly as
-     * lobby_players.cpp reads them. The theme sets neither, so they are
-     * ImGui's own: the first fully transparent, the second white at six
-     * percent. One row painted, one bare.
-     *
-     * Your own row: ImGuiCol_TableRowBg1's part in the lobby is played by
-     * black at 64, painted OVER the stripe rather than in place of it, the
-     * way the lobby's TableSetBgColor(RowBg1, ...) layers on RowBg0.
-     *
-     * Header: ImGuiCol_Header behind the counter marks — the theme's blue
-     * accent at 70 percent, standing in for the lobby's team-coloured header
-     * strip. A lobby panel heads its table with the team's own colour at low
-     * alpha; this panel has no team, so it takes the palette's accent and
-     * heads the table the same way. Not ImGuiCol_TableHeaderBg: the theme
-     * leaves that at ImGui's grey, which reads as another row rather than as
-     * the top of the table.
-     *
-     * Border: ImGuiCol_Border, which the theme DOES set, drawn round the
-     * list the way ImGuiChildFlags_Borders draws round each lobby team
-     * panel. */
-    const ImU32 kRowStripe = ImGui::GetColorU32(ImGuiCol_TableRowBgAlt);
-    const ImU32 kSelfRowBg = IM_COL32(0, 0, 0, 64);
-    const ImU32 kHeaderBg  = ImGui::GetColorU32(ImGuiCol_Header);
-    const ImU32 kListBorder = ImGui::GetColorU32(ImGuiCol_Border);
-    /* The line between one row and the next, which is what gives a lobby row
-     * its outline: ImGuiTableFlags_BordersInnerH draws one under every row,
-     * so a painted row ends up with a line above it and below it and reads
-     * as enclosed. This list is not a table and gets none for free, so the
-     * same line is drawn by hand in the same colour ImGui would use. */
-    const ImU32 kRowDivider = ImGui::GetColorU32(ImGuiCol_TableBorderLight);
-
-    /* How far the rows are held off the list background's edges, and how
-     * far that background bleeds out past the window's content box. Taken
-     * from the window padding so it follows the UI scale: ScaleAllSizes
-     * scales WindowPadding, and nothing here is a raw pixel count. */
-    const float listPad = sty.WindowPadding.x * 0.5f;
-
-    /* SameLine() offsets are measured from the window's left edge, while
-     * GetContentRegionAvail() inside the row is measured from the cursor —
-     * which by then has moved past the alliance mark and the flag, by a
-     * different amount on every row. Read one window-relative right edge
-     * here, at the start of a line, so the columns and the ping land on the
-     * same x in every row. Less the list's right inset: the rows are pushed
-     * in from the left with an Indent below, and this is the other half of
-     * that, so the block of rows sits centred in its background. */
-    const float rowRightX =
-        ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - listPad;
-    const float statRightX = rowRightX - pingColW - sty.ItemSpacing.x;
-
-    /* x at which content of width w sits centred in column c. Both the header
-     * marks and the counters under them use this, so a column is one centred
-     * stack from its mark down.
-     *
-     * The counters were right-aligned, on the reasoning that digits line up
-     * under each other as a count reaches two and three figures. Centred is
-     * the call here: every column is now one width, so the marks and the
-     * numbers share a midline, and a block of six centred columns reads as a
-     * grid where a mix of centred marks over right-aligned numbers did not.
-     *
-     * Trunc so a sprite still starts on a whole pixel — the halving here is
-     * exactly what would otherwise leave the pixel art half a pixel off the
-     * grid that atlasIconSizeFor just put it on. */
-    auto statCentreX = [&](int c, float w) -> float {
-        return IM_TRUNC(statRightX - statTotal + statOffX[c] +
-                        (statW[c] - w) * 0.5f);
-    };
-
-    /* An absolute SameLine offset behind the cursor moves the cursor
-     * backwards, and the cell is drawn over the one before it. Every column
-     * here is placed that way, so a long name, a large font or a narrow
-     * panel puts the counters and the ping on top of the name. Push right
-     * instead and let the window clip: a column that will not fit is better
-     * cut off than printed over its neighbour. */
-    auto sameLineNoBack = [&](float x) {
-        /* Corrected in screen coordinates after the fact rather than by
-         * converting x first: a SameLine offset is measured from the window's
-         * left edge plus the current group and column offsets, and neither of
-         * those is readable through the public API. Placing the cursor with
-         * SameLine and then pushing it forward is right inside the table the
-         * tablet list draws into as well as in the plain window the desktop
-         * list uses. */
-        float after = ImGui::GetItemRectMax().x + sty.ItemSpacing.x;
-        ImGui::SameLine(x);
-        ImVec2 at = ImGui::GetCursorScreenPos();
-        if (at.x < after) ImGui::SetCursorScreenPos(ImVec2(after, at.y));
-    };
-
-    /* Widest row drawn this frame, for the panel's minimum width: the x the
-     * name starts at, and the width of the name itself. Everything in front
-     * of the name is a fixed width, so those two are the whole measurement.
-     * Declared out here so renderPlayerRow can add to them. */
-    float widestNameX = 0.0f;
-    float widestNameW = 0.0f;
-
-    /* ── The rect a row's background is painted in ────────────────────
-     * Not the cursor rect. ImGui grows a Selectable past it so a column of
-     * them tiles with no click-gap (imgui_widgets.cpp, Selectable): up and
-     * left by IM_TRUNC(half the item spacing), down and right by whatever
-     * is left of it. That grown rect is what the hover highlight is drawn
-     * in, so it is the only rect a stripe can be painted in and still land
-     * on the highlight exactly — which is why this is read back off the
-     * item rather than worked out from the cursor and a hand-written
-     * offset. The offset is not even a constant: it is the truncated half
-     * of ItemSpacing, which imgui_theme.h sets to (8, 6) and ScaleAllSizes
-     * then scales.
-     *
-     * Published out of renderPlayerRow the way widestNameX is. */
-    ImVec2 rowBandMin(0.0f, 0.0f);
-    ImVec2 rowBandMax(0.0f, 0.0f);
-    /* Whether the pointer is over that band, worked out here rather than
-     * asked of the row Selectable — ImGui will not report an AllowOverlap
-     * item hovered while a widget drawn over it holds the hovered id, which
-     * is every cell in the row. Tested against the band rect so the highlight
-     * covers exactly what the stripe covers. */
-    bool rowHovered = false;
-    /* Gate on the window so a popup or a drag over the panel cannot light a
-     * row underneath it: IsMouseHoveringRect alone does no window-order test,
-     * it only compares coordinates. */
-    const bool panelHovered =
-        ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows);
-
-    /* The same growth, for the blank rows a departed player leaves behind:
-     * they draw a Dummy and have no Selectable to read it off. Kept as one
-     * lambda beside the reading above so the two cannot drift apart. */
-    auto expandToBandRect = [&](ImVec2 mn, ImVec2 mx) {
-        const float spacingL = IM_TRUNC(sty.ItemSpacing.x * 0.5f);
-        const float spacingU = IM_TRUNC(sty.ItemSpacing.y * 0.5f);
-        rowBandMin = ImVec2(mn.x - spacingL, mn.y - spacingU);
-        rowBandMax = ImVec2(mx.x + (sty.ItemSpacing.x - spacingL),
-                            mx.y + (sty.ItemSpacing.y - spacingU));
-    };
-
-    /* ── One height for every row ─────────────────────────────────────
-     * A row is a run of widgets of four different heights, and ImGui lays a
-     * run out with their tops on the line rather than their middles. So the
-     * row is given one height here — the tallest thing that can appear in
-     * one — and every cell is then placed at its own y inside that box.
-     *
-     * The candidates, each read from the code that draws it:
-     *   checkbox                ImGui draws it GetFrameHeight() square
-     *   platform / WBN / Steam / brain icons, the mic cell, and the
-     *   smart-ping mute cell    sdl3ImguiWbnIconPx() — the ping cell draws an
-     *                           ImageButton of exactly the size this panel
-     *                           hands renderPlayerPingMuteCell
-     *   country flag            sdl3ImguiFlagSize, shorter than a badge
-     *   volume slider           GetTextLineHeight() — it is pushed with
-     *                           zero FramePadding, so it is a frame with
-     *                           its padding taken out, and an empty label
-     *                           measures one font size tall
-     *   alliance mark, name, counters, ping
-     *                           GetTextLineHeight()
-     * The flag is never the tallest — it keeps its 11-against-14 proportion
-     * against a badge — and a frame with no padding is never taller than one
-     * with it, so the max is over the other three. Computed once for the
-     * panel rather than per row: nothing in it depends on which player the
-     * row is for, and the blank rows the desktop list draws for departed
-     * players have to come out the same height. */
-    const float panelRowH = ImMax(ImGui::GetFrameHeight(),
-                                  ImMax(sdl3ImguiWbnIconPx(),
-                                        ImGui::GetTextLineHeight()));
-
-    /* Render a single player row */
-    auto renderPlayerRow = [&](int i) {
-        const float rowTopY       = ImGui::GetCursorPosY();
-        const float rowTopScreenY = ImGui::GetCursorScreenPos().y;
-        const float rowStartX     = ImGui::GetCursorPosX();
-        /* Less the list's right inset — the Indent around the list holds
-         * the left one, and this is the matching one on the right. */
-        const float rowWidth      = ImGui::GetContentRegionAvail().x - listPad;
-        const float rowH          = panelRowH;
-        const float checkW        = ImGui::GetFrameHeight();  /* square */
-
-        /* ImGui nudges text down the line by DC.CurrLineTextBaseOffset, and
-         * that stops being zero the moment a framed widget — the checkbox,
-         * either icon button, the slider — has been on the line. Every cell
-         * in this row places itself, so the offset has nothing left to do
-         * and would only drag the later labels off the midline: clear it
-         * before each cell. Read through imgui_internal.h, which this file
-         * already includes. */
-        auto clearTextBase = []() {
-            ImGui::GetCurrentWindow()->DC.CurrLineTextBaseOffset = 0.0f;
-        };
-        /* Put the next widget's top where a widget h tall comes out centred
-         * on the row's midline. The same pair of helpers the lobby's player
-         * list uses — dialogs/lobby/lobby_players.cpp, cyAbs / cyTextAbs. */
-        auto cyAbs = [&](float h) {
-            clearTextBase();
-            float y = rowTopY + (rowH - h) * 0.5f;
-            if (y < rowTopY) y = rowTopY;
-            ImGui::SetCursorPosY(y);
-        };
-        /* Text needs a bias on top of that: ImGui's line box carries empty
-         * space above the cap line and an almost-empty descender below it,
-         * so centring the box leaves the visible glyphs sitting low. Lift by
-         * 12% of the font size, the value the lobby list settled on. */
-        auto cyTextAbs = [&]() {
-            clearTextBase();
-            float h    = ImGui::GetTextLineHeight();
-            float bias = ImGui::GetFontSize() * 0.12f;
-            float y    = rowTopY + (rowH - h) * 0.5f - bias;
-            if (y < rowTopY) y = rowTopY;
-            ImGui::SetCursorPosY(y);
-        };
-
-        /* ── Full-row hit box ─────────────────────────────────────────
-         * One Selectable the size of the whole row, drawn FIRST so every
-         * cell below lands on top of it: the row highlights along its full
-         * width and height on hover, and a click anywhere in it toggles that
-         * player's check state. AllowOverlap is what leaves the widgets
-         * drawn over it — the checkbox, the two icon buttons, the volume
-         * slider — hoverable and clickable in their own right; coming after
-         * it in draw order is the other half of that, so nothing that takes
-         * a click may be moved in front of it. DontClosePopups because this
-         * panel is also rendered inside a popup, which would close on every
-         * click without it.
-         *
-         * The label is id-only. The name is drawn as text further along the
-         * row, where a Selectable spanning the row cannot put it.
-         *
-         * YOUR OWN ROW gets a plain Dummy instead. There is nothing to select
-         * on it — you cannot ally with yourself, and the click was already
-         * guarded to do nothing — so a row that lit up under the pointer and
-         * then ignored the click was offering something it would not give.
-         * The Dummy is the same size, so the row still occupies the same
-         * space and still reports a rect for its background. */
-        if (i == self) {
-            ImGui::Dummy(ImVec2(rowWidth, rowH));
-        } else {
-            char selectLabel[64];
-            snprintf(selectLabel, sizeof(selectLabel), "##psel%d", i);
-            /* The Selectable's OWN highlight is pushed transparent and the
-             * band is painted by the caller instead — see rowHovered below.
-             * ImGui will not light an AllowOverlap item unless it held the
-             * hovered id on the previous frame (ItemHoverable), and the cells
-             * drawn over this one take that id as the pointer crosses them.
-             * Left to ImGui the row therefore lights over the name and the
-             * gaps, goes dark over the checkbox, the ping pin and the volume
-             * slider, and lights again after — a row that flickers as you
-             * track along it. The Selectable stays for the click, the focus
-             * stop and the selected state. Only its HOVER painting is taken
-             * over: a CHECKED row is still filled by ImGui with
-             * ImGuiCol_Header, on the content channel above the band, so a
-             * ticked row shows that fill rather than the hover tint. */
-            ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(0, 0, 0, 0));
-            ImGui::PushStyleColor(ImGuiCol_HeaderActive,  ImVec4(0, 0, 0, 0));
-            if (ImGui::Selectable(selectLabel, s_playerChecked[i],
-                                  ImGuiSelectableFlags_AllowOverlap |
-                                  ImGuiSelectableFlags_DontClosePopups,
-                                  ImVec2(rowWidth, rowH))) {
-                clientSimTogglePlayerCheckState(cs, (BYTE)i);
-            }
-            ImGui::PopStyleColor(2);
-            imguiHandOnHover();
-        }
-        /* The rect ImGui just drew the highlight in, for the caller to paint
-         * the row's background in. Read here, before anything else is
-         * submitted, because it is the last item's rect.
-         *
-         * A Selectable's rect is already the band: ImGui grows its bb past
-         * the cursor rect by half the item spacing before it draws. A Dummy
-         * gets no such growth, so the own row — and the blank rows, which
-         * also draw a Dummy — has to be grown by hand with the same numbers,
-         * or its black background comes out smaller than the stripes around
-         * it and sits a couple of pixels low. */
-        if (i == self) {
-            expandToBandRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
-        } else {
-            rowBandMin = ImGui::GetItemRectMin();
-            rowBandMax = ImGui::GetItemRectMax();
-        }
-        /* Your own row never lights: there is nothing on it to select. */
-        rowHovered = (i != self) && panelHovered &&
-                     ImGui::IsMouseHoveringRect(rowBandMin, rowBandMax, false);
-
-        /* Back to the row's left edge, still on the row's own line. SameLine
-         * rather than a bare SetCursorPos: it leaves ImGui measuring the
-         * line from the Selectable's top, which is what keeps the row
-         * exactly rowH tall — and so the zebra bands below exactly one row
-         * apart — however the cells inside it are placed. */
-        ImGui::SameLine(0.0f, 0.0f);
-        ImGui::SetCursorPosX(rowStartX);
-
-        /* ── Checkbox, first column ───────────────────────────────────
-         * Only another player's row has one — there is nothing to select on
-         * your own — so the own row holds the same width with a blank, the
-         * way the ping-mute, mic and volume cells already do. Without it
-         * every cell on that one row would sit at a different x. */
-        cyAbs(checkW);
-        if (i != self) {
-            char checkLabel[64];
-            snprintf(checkLabel, sizeof(checkLabel), "##chk%d", i);
-            bool checked = s_playerChecked[i];
-            if (ImGui::Checkbox(checkLabel, &checked)) {
-                clientSimTogglePlayerCheckState(cs, (BYTE)i);
-            }
-        } else {
-            ImGui::Dummy(ImVec2(checkW, checkW));
-        }
-        ImGui::SameLine();
-
-        /* Alliance indicator */
-        if (i != self) {
-            if (isAlly[i]) {
-                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.0f, 0.9f, 0.0f, 1.0f));
-            } else {
-                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.9f, 0.0f, 0.0f, 1.0f));
-            }
-            cyTextAbs();
-            ImGui::TextUnformatted("*");
-            ImGui::PopStyleColor();
-            ImGui::SameLine();
-        }
-
-        /* Flag icon — skipped for bots (no real country; renderPlayerName
-         * below shows a brain icon in the platform-icon slot instead). */
-        if (!(s_playerFlags[i] & PLAYER_FLAG_BOT) && s_playerCountry[i][0] != '\0') {
-            float flagH = 0.0f;
-            sdl3ImguiFlagSize(NULL, &flagH);
-            cyAbs(flagH);
-            if (drawCountryFlagWithTip(s_playerCountry[i])) {
-                ImGui::SameLine();
-            }
-        }
-
-        /* Platform / WBN / Steam icons (brain icon for bots). Every icon in
-         * that run is sdl3ImguiWbnIconPx() tall, so one placement covers it:
-         * keepIconY holds the y this call starts at across the run's own
-         * SameLine calls, which would otherwise drop icons two and three
-         * back onto the line's top.
-         *
-         * A bot's chip is the green one or the red one to match the alliance
-         * mark in front of the name, so the row says whose side it is on
-         * twice over rather than showing a neutral glyph beside a coloured
-         * star. Your own row can hold no bot, so the self case never arises. */
-        cyAbs(sdl3ImguiWbnIconPx());
-        RenderPlayerNameOpts nameOpts = { isAlly[i], true };
-        renderPlayerNameEx(NULL, s_playerFlags[i], s_playerClientType[i], "",
-                           false, &nameOpts);
-
-        const char *label = s_playerName[i][0] ? s_playerName[i] : nullptr;
-        char defLabel[16];
-        if (!label) {
-            snprintf(defLabel, sizeof(defLabel), "%d", i + 1);
-            label = defLabel;
-        }
-
-        /* Build ping string */
-        char pingStr[16];
-        if (s_playerPing[i] > 0)
-            snprintf(pingStr, sizeof(pingStr), "%dms", (int)s_playerPing[i]);
-        else
-            snprintf(pingStr, sizeof(pingStr), "---");
-
-        float pingWidth = ImGui::CalcTextSize(pingStr).x;
-        float spacing = ImGui::GetStyle().ItemSpacing.x;
-        /* Width of the smart-ping mute cell. Independent of voice, so sized
-         * outside the voice block below; a blank of the same size is drawn
-         * on the local row so the name still starts at the same x there. */
-        /* One icon square, the size the mic cell beside it takes and the size
-         * the lobby already passes this helper. It was GetFrameHeight() while
-         * the cell was a lettered button, which is larger; a frame height is
-         * the padding plus the font, and this run sits at the font itself. */
-        float pingMuteWidth  = sdl3ImguiWbnIconPx();
-#if defined(WINBOLO_VOICE)
-        /* The mic cell is one icon square. */
-        float micWidth = sdl3ImguiWbnIconPx();
-        /* Room the per-player volume slider takes. Held on the local
-         * player's row too, which draws a blank there, or the name would
-         * start at a different x on that one row. Read before the zero
-         * FramePadding is pushed below: the width is three full frames
-         * whatever the slider's own frame ends up being. */
-        float volWidth  = ImGui::GetFrameHeight() * 3.0f;
-#endif
-        /* Room the counter columns take out of the row, block plus the gap
-         * that separates it from the name — reserved the same way the ping
-         * is. The ping is reserved at the width of the widest one in the
-         * panel, not this row's, so the block starts at a fixed x while the
-         * ping stays hard right on its own width. */
-        float statBlock   = showStats ? statTotal + spacing : 0.0f;
-        float pingReserve = showStats ? pingColW : pingWidth;
-
-        /* Smart-ping mute toggle, beside the voice cell. Independent of voice,
-         * so drawn for every build; a blank on the local player's own row. */
-        cyAbs(pingMuteWidth);
-        renderPlayerPingMuteCell(cs, i, i == self, pingMuteWidth);
-        ImGui::SameLine();
-
-#if defined(WINBOLO_VOICE)
-        /* Voice state, between the platform icons and the name. */
-        cyAbs(micWidth);
-        renderPlayerMicCell(cs, i, s_playerFlags[i], talkingMap,
-                            i == self, micWidth, false);
-        ImGui::SameLine();
-
-        /* How loud that player is played here, beside their speaker. Local
-         * playback only: nothing is sent, and it lasts until they leave. */
-        /* Both branches are one text line tall: the slider's label is empty
-         * and its FramePadding is zeroed below, which leaves its frame at
-         * exactly one font size, and the blank matches it. */
-        cyAbs(ImGui::GetTextLineHeight());
-        /* Who has a volume worth setting. Nothing arrives from a bot, from a
-         * player with no microphone, or from one who has muted their own, so
-         * a slider on those rows is a control that can change nothing. They
-         * hold the width with a blank instead — the cell still has to be
-         * there, or the name and every column after it shift on those rows.
-         *
-         * Note what this hides in a RUNNING game and not in the lobby: the
-         * server strips the microphone bits for players this client is not
-         * allied with (server_sim_snapshot.c), mirroring where voice is
-         * actually routed, so an enemy reads as having no microphone and
-         * their slider goes with it. That matches the mic cell beside it,
-         * which already draws nothing for those players for that reason. */
-        const bool volHasMic  = (s_playerFlags[i] & PLAYER_FLAG_HAS_MIC) != 0;
-        const bool volSelfMut = (s_playerFlags[i] & PLAYER_FLAG_VOICE_MUTED) != 0;
-        const bool volIsBot   = (s_playerFlags[i] & PLAYER_FLAG_BOT) != 0;
-        if (i == self || volIsBot || !volHasMic || volSelfMut) {
-            /* Nothing to set here, but the width is held all the same so
-             * every name starts at the same x. */
-            ImGui::Dummy(ImVec2(volWidth, ImGui::GetTextLineHeight()));
-        } else {
-            char volLabel[64];
-            snprintf(volLabel, sizeof(volLabel), "##vol%d", i);
-            float gain = voiceGetPlayerVolume(i);
-            /* A bot sends no audio, so there is no volume to set on it. The
-             * slider is still drawn, at the width every other row's takes,
-             * but greyed and not draggable.
-             *
-             * DisabledAlpha is pinned to 1.0 for it, and the grab is greyed
-             * by hand instead. BeginDisabled otherwise multiplies the global
-             * alpha by DisabledAlpha, which is 0.60, and that dims the
-             * slider's FRAME as well as its grab. The theme's FrameBg is
-             * opaque, so a dimmed frame turns translucent and takes the
-             * colour of the row behind it — which means the same disabled
-             * slider is one grey on a striped row and another on a bare one.
-             * With every row a bot, as an all-bot game is, that reads as the
-             * zebra leaking into the controls. The frame is a control's
-             * outline and should not move with the row it sits on; the grab
-             * is what has to say the control is dead. */
-            bool botRow = (s_playerFlags[i] & PLAYER_FLAG_BOT) != 0;
-            if (botRow) {
-                ImGui::PushStyleVar(ImGuiStyleVar_DisabledAlpha, 1.0f);
-                ImGui::BeginDisabled();
-                ImGui::PushStyleColor(ImGuiCol_SliderGrab,
-                                      ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-                ImGui::PushStyleColor(ImGuiCol_SliderGrabActive,
-                                      ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-            }
-            ImGui::SetNextItemWidth(volWidth);
-            /* Zero FramePadding for the reason the mic button has it: the
-             * default padding would make this taller than the Selectable
-             * beside it and leave a dead strip down the row. No value
-             * printed in it either — at this width it would be unreadable,
-             * and the grab says where the volume is. */
-            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 0.0f));
-            if (ImGui::SliderFloat(volLabel, &gain, 0.0f,
-                                   VOICE_PLAYER_VOLUME_MAX, "")) {
-                voiceSetPlayerVolume(i, gain);
-            }
-            ImGui::PopStyleVar();
-            imguiHelpTooltip(langGetText(STR_PLAYER_TIP_VOICE_VOLUME));
-            if (botRow) {
-                ImGui::PopStyleColor(2);
-                ImGui::EndDisabled();
-                ImGui::PopStyleVar();
-            }
-        }
-        ImGui::SameLine();
-#endif
-
-        /* Back to the row's top for the name column — cyAbs of the row's own
-         * height lands there — so the box the name is drawn in and the blank
-         * that holds the column both start from the same y the rest of the
-         * row is measured against.
-         *
-         * What is left for the name is then read from the cursor rather than
-         * added up from the widths of the cells in front of it, which is what
-         * this used to do: the cursor is at the name, so the checkbox, the
-         * alliance mark, the flag, the icons, the voice cells and the volume
-         * slider are already out of the reading, each at the width it really
-         * drew at. */
-        cyAbs(rowH);
-        float nameW = ImGui::GetContentRegionAvail().x - listPad - pingReserve -
-                      spacing - statBlock;
-        /* A name column of zero or less loses the name altogether. Four
-         * characters is enough to tell two players apart; the columns after
-         * it are pushed right by the clamp rather than drawn over it. */
-        float nameMin = ImGui::CalcTextSize("MMMM").x;
-        if (nameW < nameMin) nameW = nameMin;
-
-        /* What this row wants, for the panel's minimum width. */
-        float nameStartX = ImGui::GetCursorPosX();
-        float nameTextW  = ImGui::CalcTextSize(label).x;
-        if (nameStartX > widestNameX) widestNameX = nameStartX;
-        if (nameTextW  > widestNameW) widestNameW = nameTextW;
-
-        /* Name, drawn as text over the full-row Selectable rather than as
-         * its label: that Selectable spans the row, so a label on it would
-         * sit at the row's left edge instead of in the name column.
-         * RenderTextClipped is what the Selectable used to do with it — cut
-         * at the column's right edge rather than printed over the counters.
-         * It draws without adding an item, so the Dummy after it is what
-         * holds the column: sameLineNoBack places the counters off
-         * GetItemRectMax(), which has to be the column and not the name. */
-        const ImVec2 nameCell = ImGui::GetCursorScreenPos();
-        const float  nameTextY = rowTopScreenY +
-                                 (rowH - ImGui::GetTextLineHeight()) * 0.5f -
-                                 ImGui::GetFontSize() * 0.12f;
-        /* A seat that is in the roster with nobody on the field — a seat held
-         * between waves — is drawn at the lobby's own 45%, for the reason the
-         * lobby gives: so a player can tell the seats being held from the bots
-         * playing this round. The name only, as there. The counters beside it
-         * are this seat's score for the round and stay true while it is off
-         * the field, and the cells after them — the ping pin, the mic, the
-         * volume — are already dead on a bot row, which every held seat is.
-         *
-         * RenderTextClipped takes its colour through GetColorU32, so the
-         * pushed alpha reaches it. */
-        const bool rowUnfielded = clientSimSlotIsUnfielded(cs, (BYTE)i);
-        if (rowUnfielded) {
-            ImGui::PushStyleVar(ImGuiStyleVar_Alpha,
-                                ImGui::GetStyle().Alpha * 0.45f);
-        }
-        ImGui::RenderTextClipped(ImVec2(nameCell.x, nameTextY),
-                                 ImVec2(nameCell.x + nameW,
-                                        rowTopScreenY + rowH),
-                                 label, NULL, NULL, ImVec2(0.0f, 0.0f));
-        if (rowUnfielded) {
-            ImGui::PopStyleVar();
-        }
-        ImGui::Dummy(ImVec2(nameW, 1.0f));
-
-        /* Live counters, centred in their columns under the marks that name
-         * them, so each column reads as one stack. */
-        if (showStats) {
-            for (int c = 0; c < 6; c++) {
-                char numBuf[16];
-                SDL_snprintf(numBuf, sizeof(numBuf), "%u", slotStatValue(i, c));
-                sameLineNoBack(statCentreX(c, ImGui::CalcTextSize(numBuf).x));
-                cyTextAbs();
-                ImGui::TextUnformatted(numBuf);
-            }
-        }
-
-        /* Right-aligned ping. The single-column path measures from the
-         * window-relative right edge so the ping does not shift row to row
-         * with the width of the icons in front of the name — the counter
-         * columns beside it would shift with it. The two-column tablet path
-         * draws inside a table cell, where a SameLine offset is measured
-         * from the cell and not from the window, so it uses the row's own
-         * width: the same distance, counted from the cell's left edge. */
-        sameLineNoBack((showStats ? rowRightX : rowWidth) - pingWidth);
-        cyTextAbs();
-        ImVec4 pingColor = imguiPingBandColor(
-            cs ? clientSimGetPlayerPingBand(cs, (BYTE)i)
-               : pingBandClassify(s_playerPing[i]));
-        ImGui::PushStyleColor(ImGuiCol_Text, pingColor);
-        ImGui::TextUnformatted(pingStr);
-        ImGui::PopStyleColor();
-    };
-
-    /* ── Open the list ────────────────────────────────────────────────
-     * Everything from here to the matching close is one block on one
-     * background: the counter-column header as well as the rows, so the
-     * two read as a single table rather than a header floating over a
-     * shaded list.
-     *
-     * Three draw channels, merged in order, because the background's
-     * height is only known once the rows have been drawn and it still has
-     * to come out underneath them: 0 the list background, 1 the per-row
-     * bands, 2 everything the rows themselves submit. The Selectable's own
-     * hover and selected highlight goes to channel 2 with the rest of the
-     * row, so it lands over a band and over the black own-row background
-     * rather than under them.
-     *
-     * The x span is read here, at the start of a line and before the
-     * Indent, so it is the window's whole content width plus the bleed. */
-    const float listX0   = ImGui::GetCursorScreenPos().x - listPad;
-    const float listX1   = listX0 + ImGui::GetContentRegionAvail().x +
-                           listPad * 2.0f;
-    const float listTopY = ImGui::GetCursorScreenPos().y;
-    ImDrawList        *listDL = ImGui::GetWindowDrawList();
-    ImDrawListSplitter listSplit;
-    listSplit.Split(listDL, 3);
-    listSplit.SetCurrentChannel(listDL, 2);
-
-    /* The rows' left inset; rowRightX above already carries the right one.
-     * A Dummy for the top inset — measured, not bled, so the first band can
-     * never reach the background's rounded corner. */
-    ImGui::Indent(listPad);
-    ImGui::Dummy(ImVec2(1.0f, listPad));
-
-    /* Header line for the counter columns: the map's own art for what each
-     * one counts, drawn at the same x offsets the rows use so every sprite
-     * sits over its column, with the written column name on the tooltip.
-     * The name region is left empty. */
-    if (showStats && panelRowCount > 0) {
-        /* The sheet this window can draw from: the game's own, or the
-         * pop-out's copy of it. With neither there is no map art to mark the
-         * columns with, and the draw below would silently do nothing — it
-         * cannot report a texture it never had — so the whole line prints its
-         * written names instead, all six of them, rather than mixing sprites
-         * and words. */
-        SDL_Texture *headerTiles = activeTilesTexture();
-        const bool headerAsText = (headerTiles == nullptr);
-        /* Opens the header line. Its height is the text's: atlasIconSizeFor
-         * floors each sprite's multiple against the line, so no mark on this
-         * sheet is ever taller than the line it sits on. */
-        const float headerTopY = ImGui::GetCursorScreenPos().y;
-        ImGui::Dummy(ImVec2(1.0f, headerH));
-        /* The header's own background, standing in for the team-coloured
-         * strip a lobby team panel puts behind its header row — this panel
-         * has no team to colour it with, so it takes the table header colour
-         * instead. Painted on the background channel, the full width of the
-         * list, so the marks sit on it rather than beside it. */
-        listSplit.SetCurrentChannel(listDL, 0);
-        listDL->AddRectFilled(
-            ImVec2(listX0, headerTopY - sty.ItemSpacing.y * 0.5f),
-            ImVec2(listX1, ImGui::GetCursorScreenPos().y - sty.ItemSpacing.y * 0.5f),
-            kHeaderBg);
-        listSplit.SetCurrentChannel(listDL, 2);
-        for (int c = 0; c < 6; c++) {
-            const char *label = langGetText(statColStr[c]);
-            float headX = statCentreX(c, statIconW[c]);
-            /* Builder deaths only — the one header that is two sprites, and
-             * the one whose centre lands between them. Shifting the start
-             * moves the man and his skull together. */
-            if (c == 5) headX += kBuilderDeathsNudgeX;
-            sameLineNoBack(headX);
-            if (headerAsText) {
-                ImGui::TextUnformatted(label);
-                imguiHelpTooltip(label);
-                continue;
-            }
-            bool drewIcon = true;
-            switch (c) {
-                case 0:
-                    drawAtlasIconFrom(headerTiles, TANK_SELF_0_X, TANK_SELF_0_Y,
-                                      TILE_SIZE_X, TILE_SIZE_Y);
-                    break;
-                case 1:
-                    drewIcon = playersPanelDrawSkull();
-                    break;
-                case 2:
-                    drawAtlasIconFrom(headerTiles, BASE_GOOD_X, BASE_GOOD_Y,
-                                      TILE_SIZE_X, TILE_SIZE_Y);
-                    break;
-                case 3:
-                    drawAtlasIconFrom(headerTiles, PILL_EVIL15_X, PILL_EVIL15_Y,
-                                      TILE_SIZE_X, TILE_SIZE_Y);
-                    break;
-                case 4:
-                    drawAtlasIconFrom(headerTiles, LGM0_X, LGM0_Y,
-                                      LGM_WIDTH, LGM_HEIGHT);
-                    break;
-                default:
-                    /* Man then skull — the pair reads as "little men lost",
-                     * against the previous column's bare man for the ones
-                     * you killed. Without the skull the pair is ambiguous,
-                     * so that case falls back to the written label.
-                     *
-                     * The skull is drawn small and tight against the man,
-                     * not at his height with a full gap. Two full-height
-                     * sprites made this column half again as wide as any
-                     * other, and a wide column with two marks over it and
-                     * one number under it reads as two columns, the left one
-                     * empty. Small, it marks the man instead. */
-                    drawAtlasIconFrom(headerTiles, LGM0_X, LGM0_Y,
-                                      LGM_WIDTH, LGM_HEIGHT);
-                    imguiHelpTooltip(label);
-                    ImGui::SameLine(0.0f, kSkullBadgeGap);
-                    drewIcon = playersPanelDrawSkull(PLAYERS_SKULL_BADGE_SCALE);
-                    break;
-            }
-            /* No sprite means no column marker at all, so the written name
-             * stands in for it even though it is wider than the column. */
-            if (drewIcon) imguiHelpTooltip(label);
-            else          ImGui::TextUnformatted(label);
-        }
-    }
-
-    /* Player list — 2 columns on tablet, single column on desktop */
-    if (uiModeIsTablet() && enabledCount > 1) {
-        int half = (enabledCount + 1) / 2;
-        if (ImGui::BeginTable("##playerCols", 2, ImGuiTableFlags_None)) {
-            ImGui::TableNextColumn();
-            for (int idx = 0; idx < half; idx++)
-                renderPlayerRow(enabledPlayers[idx]);
-            ImGui::TableNextColumn();
-            for (int idx = half; idx < enabledCount; idx++)
-                renderPlayerRow(enabledPlayers[idx]);
-            ImGui::EndTable();
-        }
-    } else {
-        /* Zebra rows, and the local player's own row in flat black. This
-         * list is not a table — a row is a run of widgets on one line — so
-         * there is no RowBg to set and a row's background is painted by
-         * hand, on the splitter's band channel so it comes out under the
-         * row's widgets and under the Selectable's own highlight.
-         *
-         * Painted in the rect renderPlayerRow read back off that
-         * Selectable, never one worked out from the cursor: that rect IS
-         * the hover highlight, so a band drawn in it agrees with the
-         * highlight on all four edges by construction. The two differ —
-         * ImGui grows a Selectable by half the item spacing on every side —
-         * and a cursor-derived band sat a couple of pixels low and a couple
-         * of pixels wide against it.
-         *
-         * Consecutive rows tile with no gap: a row's rect ends at
-         *   rowTop + rowH + (ItemSpacing.y - trunc(ItemSpacing.y/2))
-         * and the next row's begins at
-         *   trunc(rowTop + rowH + ItemSpacing.y) - trunc(ItemSpacing.y/2),
-         * the same number whenever the row pitch is whole, whatever the
-         * spacing and whether it is odd or even. Where the pitch is not
-         * whole — a fractional row height at some UI scales — ImGui's own
-         * truncation of the cursor leaves the next rect starting up to a
-         * pixel EARLY, so rows overlap rather than part. That is ImGui's
-         * behaviour for a column of Selectables and not something to correct
-         * here: correcting it would move the band off the highlight, which
-         * is the one thing it has to sit on. Two stripes are never adjacent
-         * anyway — they alternate — so it can only show where the black own
-         * row meets a stripe, and there the opaque black wins the pixel. */
-        for (int r = 0; r < panelRowCount; r++) {
-            if (panelRowBlank[r]) {
-                /* Slot whose player left mid-round: an empty line the height
-                 * of a row, so the lines below it stay where they were — the
-                 * row's own height, or its band would come out shorter than
-                 * the bands around it. Given the row's full width as well,
-                 * so growing its item rect below lands on the same four
-                 * edges a real row's Selectable does. */
-                ImGui::Dummy(ImVec2(ImGui::GetContentRegionAvail().x - listPad,
-                                    panelRowH));
-                expandToBandRect(ImGui::GetItemRectMin(),
-                                 ImGui::GetItemRectMax());
-                rowHovered = false;   /* nobody there to point at */
-            } else {
-                renderPlayerRow(panelRows[r]);
-            }
-            /* Blank rows are striped with the rest, and so is the own row:
-             * passing over either would shift the pattern for every row
-             * below it.
-             *
-             * The own row's black goes ON TOP of whatever stripe that row
-             * already has, not instead of it, which is how the lobby layers
-             * its own — TableSetBgColor(RowBg1) over RowBg0. So your row is
-             * darker than a bare row and darker again than a striped one,
-             * and the zebra still runs through it. */
-            const ImU32 rowBg   = (r & 1) ? kRowStripe : 0;
-            const bool  rowSelf = !panelRowBlank[r] && panelRows[r] == (int)self;
-            if (rowBg != 0 || rowSelf || rowHovered) {
-                listSplit.SetCurrentChannel(listDL, 1);
-                if (rowBg != 0) {
-                    listDL->AddRectFilled(rowBandMin, rowBandMax, rowBg);
-                }
-                if (rowSelf) {
-                    listDL->AddRectFilled(rowBandMin, rowBandMax, kSelfRowBg);
-                }
-                /* The hover highlight, over the row's own background rather
-                 * than instead of it, and drawn here rather than left to the
-                 * Selectable — see the row's own note. Same rect as the
-                 * stripe, so the two coincide on all four edges, and the
-                 * theme's own colour so it matches every other hover in the
-                 * game. */
-                if (rowHovered) {
-                    listDL->AddRectFilled(rowBandMin, rowBandMax,
-                                          ImGui::GetColorU32(ImGuiCol_HeaderHovered));
-                }
-                listSplit.SetCurrentChannel(listDL, 2);
-            }
-            /* The divider under the row, drawn for every row and not only a
-             * painted one: a line under the painted rows alone would draw a
-             * box round each of those and leave the bare ones open, where
-             * BordersInnerH gives a lobby row a line above AND below by
-             * putting one under all of them. The last row's line is the one
-             * the list's own border already draws, so it is skipped. */
-            if (r + 1 < panelRowCount) {
-                listSplit.SetCurrentChannel(listDL, 1);
-                listDL->AddLine(ImVec2(rowBandMin.x, rowBandMax.y - 1.0f),
-                                ImVec2(rowBandMax.x, rowBandMax.y - 1.0f),
-                                kRowDivider, 1.0f);
-                listSplit.SetCurrentChannel(listDL, 2);
-            }
-        }
-    }
-
-    /* ── Close the list ───────────────────────────────────────────────
-     * The bottom inset, then the background under everything since the
-     * Indent. Measured from the cursor, which is in screen space and has
-     * scrolled with the rows, so a scrolled list keeps its background. */
-    ImGui::Dummy(ImVec2(1.0f, listPad));
-    const float listBotY = ImGui::GetCursorScreenPos().y - sty.ItemSpacing.y;
-    ImGui::Unindent(listPad);
-
-    listSplit.SetCurrentChannel(listDL, 0);
-    /* A border round the list and no fill behind it, which is what a lobby
-     * team panel is: BeginChild with ImGuiChildFlags_Borders over a ChildBg
-     * the theme leaves at alpha zero. Drawn here rather than by an actual
-     * child window because a child re-bases every coordinate inside it, and
-     * the column arithmetic in this function — rowRightX, statRightX,
-     * sameLineNoBack, widestNameX — is all measured against the window.
-     *
-     * Nothing in the list, nothing to draw round: a panel with no rows would
-     * otherwise show an empty box. */
-    if (panelRowCount > 0) {
-        listDL->AddRect(ImVec2(listX0, listTopY),
-                        ImVec2(listX1, listBotY),
-                        kListBorder, sty.FrameRounding, 0,
-                        sty.ChildBorderSize > 0.0f ? sty.ChildBorderSize : 1.0f);
-    }
-    listSplit.Merge(listDL);
-
-    /* What one row actually needs, measured rather than guessed: everything
-     * in front of the name is a fixed width, so the widest name start plus
-     * the widest name, the counter block, the ping and the window's own
-     * padding is the width below which the row starts colliding.
-     * renderPlayersPanel reads it on the next frame. Not published while
-     * drawing into a pop-out, whose width has nothing to say about the
-     * docked panel's. */
-    if (!s_popOutRenderer) {
-        /* The left padding is already inside the recorded cursor x, and so is
-         * the list's left inset — GetCursorPosX carries the Indent — so only
-         * the right ones are added here, the list's inset and the window's
-         * padding, plus the scrollbar so a list long enough to scroll does
-         * not lose a column to the bar. */
-        s_playersPanelNeedW = widestNameX + widestNameW + sty.ItemSpacing.x +
-                              (showStats ? statTotal + sty.ItemSpacing.x : 0.0f) +
-                              pingColW + listPad + sty.WindowPadding.x +
-                              sty.ScrollbarSize;
-    }
-
-    /* Alliance actions. BOTH buttons are always drawn, and the one that does
-     * not apply right now is disabled rather than taken away — the same way
-     * the WinBolo menu lists the pair. This used to show one or the other,
-     * which left the panel with a single button whose meaning changed under
-     * you, and nothing to tell you the other action existed at all. A control
-     * that greys out is easier to find than one that is not there. */
-    /* No rule between the list and these: the list draws its own border now,
-     * so a separator right under it would be a second line a few pixels
-     * below the first. The rules further down, between the alliance buttons
-     * and the votes and again before the server toggle, still earn their
-     * place — those groups are bare stacks of full-width buttons with
-     * nothing else to part them. */
-    {
-        /* The same rule the Players menu and the WinBolo menu use. */
-        AllianceActionState al = allianceActionState(cs);
-        bool rankedGame = al.rankedGame;
-
-        if (!al.canRequest) ImGui::BeginDisabled();
-        if (ImGui::Button(langGetText(STR_REQUEST_ALLIANCE), ImVec2(-1, 0))) {
-            clientSimRequestAllianceSelected(cs);
-            sdl3ImguiNoteAllianceRequested();
-        }
-        imguiHandOnHover();
-        if (!al.canRequest) ImGui::EndDisabled();
-        if (rankedGame && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-            ImGui::SetTooltip("%s", langGetText(STR_ALLIANCE_RANKED_DISABLED));
-        }
-
-        /* Leave only means anything while you are in an alliance. */
-        if (!al.canLeave) ImGui::BeginDisabled();
-        if (ImGui::Button(langGetText(STR_LEAVE_ALLIANCE), ImVec2(-1, 0))) {
-            clientSimLeaveAllianceSelf(cs);
-        }
-        imguiHandOnHover();
-        if (!al.canLeave) ImGui::EndDisabled();
-
-        /* Controller users can't hover for the tooltip — show the reason
-           as a greyed caption under the disabled button. */
-        if (rankedGame && uiShouldUseControllerMode()) {
-            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-            ImGui::TextWrapped("%s", langGetText(STR_ALLIANCE_RANKED_DISABLED));
-            ImGui::PopStyleColor();
-        }
-    }
-
-    /* Inbound alliance request — accept/decline here so it's reachable
-       with a controller (the overlay is NoNavInputs). */
-    {
-        const char *reqName = NULL;
-        BYTE reqNum = 0;
-        if (alliancePendingGet(&reqName, &reqNum)) {
-            ImGui::Separator();
-            MessageArgs args = {};
-            strncpy(args.playerName, reqName, sizeof(args.playerName) - 1);
-            args.playerFlags = clientSimGetPlayerAccountFlags(cs, reqNum);
-            clientSimGetPlayerCountryCode(cs, reqNum, args.playerCountry);
-            ImGui::TextWrapped("%s", langGetTextFmt(STR_DLGALLIANCE_BLURB, &args));
-            if (ImGui::Button(langGetText(STR_DLGALLIANCE_ACCEPT))) {
-                clientSimAllianceAccept(cs, reqNum);
-                allianceClearPending();
-            }
-            imguiHandOnHover();
-            ImGui::SameLine();
-            if (ImGui::Button(langGetText(STR_DLGALLIANCE_DECLINE))) {
-                allianceClearPending();
-            }
-            imguiHandOnHover();
-        }
-    }
-
-    /* In-game vote actions — siblings of Request Alliance, only during
-     * the running game phase and only on lobby-enabled servers (votes
-     * return to the lobby; the server rejects them when there is none).
-     *
-     * Ruled off from the alliance buttons above. They are all full-width
-     * buttons in one stack, so without a line the two groups read as one
-     * list and "Surrender" sits directly under "Leave Alliance" as though it
-     * belonged with it. The rule goes inside this test, not before it, so a
-     * game with no votes to offer does not show a line with nothing under
-     * it. */
-    if (clientSimGetNetStatus(cs) == netRunning && clientSimIsLobbyAvailable(cs)) {
-        ImGui::Separator();
-        /* Count active teams (distinct teamNumber across connected
-         * humans) for the surrender precondition. */
-        bool teamSeen[17] = {0};
-        int activeTeams = 0;
-        for (int i = 0; i < MAX_PLAYERS; i++) {
-            const ClientLobbySlot *ls = clientSimGetLobbySlot(cs, (BYTE)i);
-            if (!ls || !ls->connected || ls->isBot) continue;
-            uint8_t t = ls->teamNumber;
-            if (t == 0 || t > 16) continue;
-            if (!teamSeen[t]) { teamSeen[t] = true; activeTeams++; }
-        }
-
-        if (ImGui::Button(langGetText(STR_VOTE_BACK_TO_LOBBY), ImVec2(-1, 0))) {
-            clientSimNetSendGameVoteToggle(cs, GAME_VOTE_KIND_BACK_TO_LOBBY,
-                                           GAME_VOTE_TOGGLE_OPEN_ONLY);
-            clientSimSetGameVoteWidgetVisible(cs, GAME_VOTE_KIND_BACK_TO_LOBBY, true);
-        }
-
-        const ClientLobbySlot *meSlot =
-            clientSimGetLobbySlot(cs, clientSimGetMyPlayerNum(cs));
-        bool meUnassigned = (meSlot && meSlot->teamNumber == 0);
-        bool surrDisabled = (activeTeams != 2) || meUnassigned;
-        if (surrDisabled) ImGui::BeginDisabled();
-        if (ImGui::Button(langGetText(STR_VOTE_SURRENDER), ImVec2(-1, 0))) {
-            clientSimNetSendGameVoteToggle(cs, GAME_VOTE_KIND_SURRENDER,
-                                           GAME_VOTE_TOGGLE_OPEN_ONLY);
-            clientSimSetGameVoteWidgetVisible(cs, GAME_VOTE_KIND_SURRENDER, true);
-        }
-        if (surrDisabled) ImGui::EndDisabled();
-        if (surrDisabled && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-            if (meUnassigned) {
-                ImGui::SetTooltip("%s", langGetText(STR_VOTE_SURRENDER_PICK_TEAM_TIP));
-            } else {
-                ImGui::SetTooltip("%s", langGetText(STR_VOTE_SURRENDER_TWO_TEAMS_TIP));
-            }
-        }
-        /* Controller users can't hover for the tooltip — show the reason
-           as a greyed caption under the disabled button. */
-        if (surrDisabled && uiShouldUseControllerMode()) {
-            const char *reason = meUnassigned
-                ? langGetText(STR_VOTE_SURRENDER_PICK_TEAM_TIP)
-                : langGetText(STR_VOTE_SURRENDER_TWO_TEAMS_TIP);
-            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-            ImGui::TextWrapped("%s", reason);
-            ImGui::PopStyleColor();
-        }
-
-        /* Answer rows for any in-flight vote — reachable with a
-           controller (the overlay is NoNavInputs). */
-        static const uint8_t voteAnswerKinds[] = {
-            GAME_VOTE_KIND_BACK_TO_LOBBY, GAME_VOTE_KIND_SURRENDER
-        };
-        for (size_t vk = 0; vk < sizeof(voteAnswerKinds)/sizeof(voteAnswerKinds[0]); vk++) {
-            uint8_t vkind = voteAnswerKinds[vk];
-            ClientGameVoteSnapshot vs = {};
-            if (!clientSimGetGameVote(cs, vkind, &vs)) continue;
-            if (vs.active != GAME_VOTE_ACTIVE_RUNNING) continue;
-            /* Surrender votes are private to the surrendering team — non-members
-             * don't see the row at all (back-to-lobby stays visible to all). */
-            if (!localCanAnswerGameVote(cs, &vs)) continue;
-            ImGui::Separator();
-            const char *vnm = (vkind == GAME_VOTE_KIND_BACK_TO_LOBBY)
-                              ? langGetText(STR_VOTE_BACK_TO_LOBBY)
-                              : langGetText(STR_VOTE_SURRENDER);
-            ImGui::Text("%s: %u / %u", vnm,
-                        (unsigned)vs.yesCount, (unsigned)vs.threshold);
-            BYTE vme = clientSimGetMyPlayerNum(cs);
-            bool vMyYes = (vme < 16) && ((vs.votes >> vme) & 1u);
-            char yLbl[40]; snprintf(yLbl, sizeof(yLbl), "%s##vy%u", langGetText(STR_YES), (unsigned)vkind);
-            char nLbl[40]; snprintf(nLbl, sizeof(nLbl), "%s##vn%u", langGetText(STR_NO),  (unsigned)vkind);
-            if (vMyYes) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.0f, 0.6f, 0.0f, 1.0f));
-            if (ImGui::Button(yLbl, ImVec2(dialogFontW(80.0f), 0)))
-                clientSimNetSendGameVoteToggle(cs, vkind, GAME_VOTE_TOGGLE_YES);
-            if (vMyYes) ImGui::PopStyleColor();
-            imguiHandOnHover();
-            ImGui::SameLine();
-            if (ImGui::Button(nLbl, ImVec2(dialogFontW(80.0f), 0)))
-                clientSimNetSendGameVoteToggle(cs, vkind, GAME_VOTE_TOGGLE_NO);
-            imguiHandOnHover();
-        }
-    }
-
-    /* Allow new players toggle. Ruled off from the votes above: it is a
-     * server setting that stands on its own, not another action in that
-     * stack, and it is the last thing in the panel. Unconditional, unlike
-     * the rule before the votes — this toggle always draws, so the line
-     * always has something under it. */
-    ImGui::Separator();
-    {
-        bool anp = (bool)allowNewPlayers;
-        if (ImGui::Checkbox(langGetText(STR_ALLOW_NEW_PLAYERS), &anp))
-            windowMenuAllowNewPlayers_toggle(cs);
-    }
-}
 
 static void renderPlayersPanel(ClientSim *cs) {
     if (!s_showPlayersPanel || s_popPlayers.open) return;
-
-    if (uiModeIsTablet()) {
-        ImGuiIO &io = ImGui::GetIO();
-        float w = io.DisplaySize.x * 0.8f;
-        float h = io.DisplaySize.y * 0.8f;
-        ImGui::SetNextWindowSize(ImVec2(w, h), ImGuiCond_Always);
-        ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f),
-                                ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-    } else {
-        /* Cap the panel to the viewport work area so a large font (or a
-         * small game window) can't push it taller than the screen and clip
-         * the bottom off-screen; ImGui then shows a scrollbar for overflow.
-         * The default size is also clamped so it never opens oversized. */
-        const ImGuiViewport *vp = ImGui::GetMainViewport();
-        float maxW = vp->WorkSize.x, maxH = vp->WorkSize.y;
-        /* Every cell in a row except the name is reserved at a fixed width -
-         * alliance mark, flags, icons, checkbox, voice cell, volume slider,
-         * six counter columns and the ping - so 760 is what leaves the name
-         * room rather than a few squeezed characters. Opening at 90% of the
-         * work area instead of all of it keeps some of the map in view when
-         * the game window is small. */
-        ImGui::SetNextWindowSize(ImVec2(SDL_min(760 * s_uiScale, maxW * 0.9f),
-                                        SDL_min(560 * s_uiScale, maxH * 0.9f)),
-                                 ImGuiCond_FirstUseEver);
-        /* Floor the width at what a row measured last frame, so the panel
-         * cannot be dragged down to where the columns start running into the
-         * name. The measurement is applied here rather than to the size
-         * above because ImGuiCond_FirstUseEver applies on the frame the
-         * window is created, before any row has been drawn, so a floor under
-         * the opening size would never see it; constraints are applied every
-         * frame. Capped at the work area so it can never pin the panel wider
-         * than the screen. */
-        float minW = 420 * s_uiScale;
-        if (s_playersPanelNeedW > minW) minW = s_playersPanelNeedW;
-        if (minW > maxW) minW = maxW;
-        ImGui::SetNextWindowSizeConstraints(ImVec2(minW, 200 * s_uiScale),
-                                            ImVec2(maxW, maxH));
-    }
-    bool *pOpen = uiModeIsTablet() ? nullptr : &s_showPlayersPanel;
-    ImGuiWindowFlags flags = uiModeIsTablet() ? (ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse) : 0;
-    char title[128];
-    snprintf(title, sizeof(title), "%s###playerspanel", langGetText(STR_DLGPLAYERS_TITLE));
-    if (!ImGui::Begin(title, pOpen, flags)) {
-        ImGui::End();
-        return;
-    }
-    renderPlayersContent(cs);
-    ImGui::End();
+    playersPanelRenderWindow(cs, &s_showPlayersPanel);
 }
 
 /* -------------------------------------------------------
@@ -5316,9 +4186,9 @@ static void scnPanelDrawButtons(ImDrawList *dl, ImVec2 pos, float side,
         const float in = btn * 0.3f;
         const float th = ImMax(1.5f, btn * 0.08f);
         dl->AddLine(ImVec2(closeX0 + in, pos.y + in),
-                    ImVec2(x1 - in, pos.y + btn - in), xCol, th);
+                    ImVec2(x1 - in, pos.y + btn - in), xCol, th, ImDrawFlags_StrokeLegacy);
         dl->AddLine(ImVec2(x1 - in, pos.y + in),
-                    ImVec2(closeX0 + in, pos.y + btn - in), xCol, th);
+                    ImVec2(closeX0 + in, pos.y + btn - in), xCol, th, ImDrawFlags_StrokeLegacy);
     }
 }
 
@@ -5839,7 +4709,7 @@ static void scnFloatEnd(const ScnFloatWin &s, const ScnFloatFrame &f) {
                               barCol);
             dl->AddLine(ImVec2(pos.x, pos.y + btn - 1.0f),
                         ImVec2(pos.x + f.w - 1.0f, pos.y + btn - 1.0f),
-                        IM_COL32(0, 0, 0, 90));
+                        IM_COL32(0, 0, 0, 90), 1.0f, ImDrawFlags_StrokeLegacy);
 
             scnPanelDrawButtons(dl, pos, f.w, btn, f.withClose,
                                 s_iconScnPanelGear[activeIconSlot()], f.b,
@@ -5857,7 +4727,7 @@ static void scnFloatEnd(const ScnFloatWin &s, const ScnFloatFrame &f) {
                 for (int i = 1; i <= 3; i++) {
                     const float off = f.handle * (float)i / 3.5f;
                     dl->AddLine(ImVec2(brX - off, brY),
-                                ImVec2(brX, brY - off), resizeCol);
+                                ImVec2(brX, brY - off), resizeCol, 1.0f, ImDrawFlags_StrokeLegacy);
                 }
             }
         }
@@ -7893,6 +6763,233 @@ static void gamepadSetupRow(const char *label, GamepadAction action) {
 }
 
 /* -------------------------------------------------------
+ * The player's own pause of a single player game.
+ * ------------------------------------------------------- */
+
+/* Whether the player may pause this game themselves: a single player game
+   that is under way, in which they have a tank. Not in the lobby or its
+   countdown, not while the game's start delay is counting down, and not
+   once the game is over. */
+static bool userPauseAllowed(ClientSim *cs) {
+    return cs != nullptr && clientSimIsSinglePlayer(cs) &&
+           clientSimIsRunning(cs) && !clientSimIsSpectator(cs) &&
+           clientSimGetNetStatus(cs) == netRunning &&
+           clientSimGetGmeStartDelay(cs) == 0;
+}
+
+/* Whether the player's own pause is on. */
+static bool userGamePaused(void) {
+    return clientFrontPauseIsOn(CLIENT_FRONT_PAUSE_USER);
+}
+
+/* Pause the game, or resume it if the player's pause is on. Does nothing
+   where the player may not pause. */
+static void toggleUserPause(ClientSim *cs) {
+    if (!userPauseAllowed(cs)) return;
+    windowUserPause(cs, !userGamePaused());
+}
+
+/* The pause control for this frame: the single player pause, or in a network
+   game the server's player pause where the server allows it. The pause key,
+   the Pause Game shortcut, both menu bars' Pause Game item and the note's
+   Resume button all read this and act through pauseControlAct, so they show
+   and do the same thing. */
+static ClientPauseControl pauseControlNow(ClientSim *cs) {
+    return clientFrontPauseControl(cs, SDL_GetTicks(), userPauseAllowed(cs),
+                                   userGamePaused());
+}
+
+/* Do what the control says, where it is enabled. The action is chosen from
+   the pause state this client holds, which changes only when the server's
+   CTRL_PAUSE_STATE arrives: a second press before then sends the same
+   request again, which the server refuses, never the opposite one. */
+static void pauseControlAct(ClientSim *cs, const ClientPauseControl &c) {
+    if (c.state != CLIENT_PAUSE_CONTROL_ENABLED) return;
+    if (!c.network) {
+        toggleUserPause(cs);
+        return;
+    }
+    clientSimNetSendPlayerPause(cs, !c.resume);
+}
+
+/* The Pause Game item's text, without an ImGui id, for the in-window menu and
+   the macOS menu bar alike. In a network game it carries this player's pauses
+   left while it can pause, or the seconds until it can be used during the
+   cooldown and before another player's pause may be resumed. */
+static void pauseControlLabel(const ClientPauseControl &c, char *buf, size_t cap) {
+    MessageArgs args = {};
+    if (c.network && c.state == CLIENT_PAUSE_CONTROL_ENABLED && !c.resume) {
+        args.number = (int)c.pausesLeft;
+        SDL_strlcpy(buf, langGetTextFmt(STR_MENU_PAUSE_GAME_LEFT, &args), cap);
+    } else if (c.network && c.state == CLIENT_PAUSE_CONTROL_DISABLED && c.waitSec > 0) {
+        args.number = (int)c.waitSec;
+        SDL_strlcpy(buf, langGetTextFmt(c.resume ? STR_MENU_RESUME_GAME_IN
+                                                 : STR_MENU_PAUSE_GAME_IN, &args), cap);
+    } else {
+        SDL_strlcpy(buf, langGetText(c.resume ? STR_MENU_RESUME_GAME : STR_MENU_PAUSE_GAME), cap);
+    }
+}
+
+/* Where the Paused note goes: the point its top middle is placed on, centred
+   at the top of the main viewport's work area, which starts below the
+   in-window menu bar where there is one. The same in every layout. The one
+   place the note's position is decided. */
+static ImVec2 pauseNotePos(void) {
+    const ImGuiViewport *vp = ImGui::GetMainViewport();
+    return ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f,
+                  vp->WorkPos.y + ImGui::GetStyle().ItemSpacing.y);
+}
+
+/* The lines of the note for a player's pause of a network game, drawn into
+   the note's window: "Game paused by NAME", the time left (or, once the
+   pause has ended, the countdown before play starts again), "NAME has N
+   pauses left", the AI players' line when the bots are paused too, then the
+   Resume button. The button is left out in the countdown and where the
+   player has no pause control (a spectator); it is greyed, with the seconds
+   to wait, until this player may resume. When the server console's pause is
+   on as well, the event names the console and not the pauser, so the first
+   line is the plain "Game paused", there is no pauses left line, and the
+   countdown is not shown: the console's pause holds the game after it.
+   Returns false, having drawn nothing, when no player's pause is on, and the
+   caller draws the server's pause lines as before. */
+static bool renderPlayerPauseNote(ClientSim *cs, uint8_t flags,
+                                  const ImVec4 &colour) {
+    if ((flags & SIM_PAUSE_FLAG_GAME) == 0) return false;
+    const uint64_t now      = SDL_GetTicks();
+    const bool playerReason = clientSimGetServerPauseReason(cs) == SIM_PAUSE_REASON_PLAYER;
+    const uint32_t secLeft  = clientSimGetServerPauseSecondsLeft(cs, now);
+    const uint32_t countdown = clientSimGetServerPauseCountdown(cs, now);
+    if (!playerReason && secLeft == 0) return false;
+
+    const uint8_t who = clientSimGetServerPauseWho(cs);
+    const char *name  = (playerReason && who < MAX_TANKS)
+                            ? sdl3ImguiGetPlayerName((unsigned char)who) : "";
+    const bool named  = name != nullptr && name[0] != '\0';
+    MessageArgs args = {};
+    if (named) SDL_strlcpy(args.playerName, name, sizeof(args.playerName));
+
+    if (named) {
+        ImGui::TextColored(colour, "%s", langGetTextFmt(STR_PAUSE_NOTE_BY, &args));
+    } else {
+        ImGui::TextColored(colour, "%s", langGetText(STR_PAUSE_NOTE_GAME));
+    }
+    const bool counting = playerReason && countdown > 0;
+    if (counting) {
+        args.number = (int)countdown;
+        ImGui::TextColored(colour, "%s", langGetTextFmt(STR_PAUSE_NOTE_COUNTDOWN, &args));
+    } else {
+        SDL_snprintf(args.string1, sizeof(args.string1), "%u:%02u",
+                     (unsigned)(secLeft / 60u), (unsigned)(secLeft % 60u));
+        ImGui::TextColored(colour, "%s", langGetTextFmt(STR_PAUSE_NOTE_TIME_LEFT, &args));
+    }
+    if (named) {
+        const uint8_t left = clientSimGetPausesLeftOf(cs, who);
+        args.number = (int)left;
+        ImGui::TextColored(colour, "%s",
+                           langGetTextFmt(left == 1 ? STR_PAUSE_NOTE_PAUSES_LEFT_ONE
+                                                    : STR_PAUSE_NOTE_PAUSES_LEFT, &args));
+    }
+    if ((flags & SIM_PAUSE_FLAG_BOTS) != 0) {
+        ImGui::TextColored(colour, "%s", langGetText(STR_PAUSE_NOTE_AI));
+    }
+
+    if (counting) return true;
+    const ClientPauseControl pc = pauseControlNow(cs);
+    if (pc.state == CLIENT_PAUSE_CONTROL_HIDDEN) return true;
+    const bool canPress = pc.state == CLIENT_PAUSE_CONTROL_ENABLED && pc.resume;
+    char label[96];
+    if (pc.state == CLIENT_PAUSE_CONTROL_DISABLED && pc.waitSec > 0) {
+        MessageArgs waitArgs = {};
+        waitArgs.number = (int)pc.waitSec;
+        SDL_strlcpy(label, langGetTextFmt(STR_PAUSE_RESUME_IN, &waitArgs), sizeof(label));
+    } else {
+        SDL_strlcpy(label, langGetText(STR_PAUSE_RESUME), sizeof(label));
+    }
+    /* At least the single player button's width, and wider when the label
+       carries the seconds to wait; the id stays the same while the text
+       changes. */
+    const float textW = ImGui::CalcTextSize(label).x +
+                        ImGui::GetStyle().FramePadding.x * 2.0f;
+    const float minW  = dialogFontW(80.0f);
+    SDL_strlcat(label, "###pauseresume", sizeof(label));
+    ImGui::BeginDisabled(!canPress);
+    if (ImGui::Button(label, ImVec2(textW > minW ? textW : minW, 0))) {
+        pauseControlAct(cs, pc);
+    }
+    ImGui::EndDisabled();
+    if (canPress) imguiHandOnHover();
+    return true;
+}
+
+/* The note shown while the player's own pause is on, with a button that
+   resumes the game. Not shown for the other reasons a single player game is
+   paused: each of those has its own window already.
+
+   While the player's own pause is off and a game is running, the same note
+   shows the server's pause instead (CTRL_PAUSE_STATE), with no button: one
+   line for the game pause, then one for the AI pause, for each that is on
+   (langPauseNoteLines in lang.h chooses them; the game line reads "Waiting
+   for a player" while the server waits for a human player to join). The
+   player cannot end a server's pause from here. A player's pause of a
+   network game has its own lines and a Resume button instead
+   (renderPlayerPauseNote).
+
+   NoFocusOnAppearing and NoNav keep it from taking the keyboard: it is not
+   focused when it appears, and clicking it cannot make it the nav window, so
+   io.WantCaptureKeyboard stays false and the pause key and the Pause Game
+   shortcut still reach the game. It is put in front of every other window
+   each frame, the scenario windows among them, so it is not hidden under one
+   placed at the top of the view; not while a popup is open, which has to
+   stay in front of it. */
+static void renderPauseNote(ClientSim *cs) {
+    const bool own = userGamePaused();
+    uint8_t serverFlags = 0;
+    if (!own && cs != nullptr && clientSimIsRunning(cs)) {
+        serverFlags = clientSimGetServerPauseFlags(cs);
+    }
+    if (!own && serverFlags == 0) return;
+
+    ImGui::SetNextWindowPos(pauseNotePos(), ImGuiCond_Always, ImVec2(0.5f, 0.0f));
+    ImGui::SetNextWindowBgAlpha(0.75f);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.0f, 0.0f, 0.0f, 1.0f));
+    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar |
+                                   ImGuiWindowFlags_NoResize |
+                                   ImGuiWindowFlags_NoMove |
+                                   ImGuiWindowFlags_NoCollapse |
+                                   ImGuiWindowFlags_AlwaysAutoResize |
+                                   ImGuiWindowFlags_NoSavedSettings |
+                                   ImGuiWindowFlags_NoFocusOnAppearing |
+                                   ImGuiWindowFlags_NoScrollbar |
+                                   ImGuiWindowFlags_NoScrollWithMouse |
+                                   ImGuiWindowFlags_NoNav;
+    if (ImGui::Begin("##pausenote", nullptr, flags)) {
+        if (ImGui::GetCurrentContext()->OpenPopupStack.Size == 0) {
+            ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
+        }
+        const ImVec4 noteColour(1.0f, 0.9f, 0.47f, 1.0f);
+        if (own) {
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextColored(noteColour, "%s", langGetText(STR_PAUSE_NOTE));
+            ImGui::SameLine();
+            if (ImGui::Button(langGetText(STR_PAUSE_RESUME),
+                              ImVec2(dialogFontW(80.0f), 0))) {
+                toggleUserPause(cs);
+            }
+            imguiHandOnHover();
+        } else if (!renderPlayerPauseNote(cs, serverFlags, noteColour)) {
+            langid lines[2];
+            const int n = langPauseNoteLines(
+                serverFlags, clientSimGetServerPauseReason(cs), lines);
+            for (int i = 0; i < n; i++) {
+                ImGui::TextColored(noteColour, "%s", langGetText(lines[i]));
+            }
+        }
+    }
+    ImGui::End();
+    ImGui::PopStyleColor();
+}
+
+/* -------------------------------------------------------
  * Settings panel — collects Edit + WinBolo menu options
  * into a single window for in-game use and mobile.
  * ------------------------------------------------------- */
@@ -7922,6 +7019,12 @@ static void renderSettingsPanel(ClientSim *cs) {
     }
     bool *pOpen = uiModeIsTablet() ? nullptr : &s_showSettings;
     ImGuiWindowFlags flags = uiModeIsTablet() ? (ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse) : 0;
+    if (s_settingsRaise) {
+        /* The Settings key with the panel already up: bring it forward. */
+        s_settingsRaise = false;
+        ImGui::SetNextWindowCollapsed(false);
+        ImGui::SetNextWindowFocus();
+    }
     char title[128];
     snprintf(title, sizeof(title), "%s###settings", langGetText(STR_DLGSETTINGS_TITLE));
     if (!ImGui::Begin(title, pOpen, flags)) {
@@ -7940,7 +7043,7 @@ static void renderSettingsPanel(ClientSim *cs) {
        ends.  Every in-game tab is present except Hosting in the web build,
        where a browser tab can't listen for connections, and Steam Workshop
        anywhere Steam's Workshop is not running. */
-    enum { STAB_GENERAL, STAB_DISPLAY, STAB_SOUND, STAB_CONTROLS, STAB_GAMEHUD, STAB_HOSTING, STAB_WORKSHOP, STAB_LAST, STAB_COUNT };
+    enum { STAB_GENERAL, STAB_DISPLAY, STAB_SOUND, STAB_CONTROLS, STAB_GAMEHUD, STAB_HOSTING, STAB_WORKSHOP, STAB_LAST, STAB_BLOCKED, STAB_COUNT };
     static int s_igActiveTab = STAB_GENERAL;
     static int s_igForceTab  = -1;
     bool present[STAB_COUNT];
@@ -7961,6 +7064,7 @@ static void renderSettingsPanel(ClientSim *cs) {
     present[STAB_WORKSHOP] = false;
 #endif
     present[STAB_LAST]     = true;
+    present[STAB_BLOCKED]  = true;
     {
         int shift = (ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false) ? 1 : 0)
                   - (ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false) ? 1 : 0);
@@ -8174,6 +7278,14 @@ static void renderSettingsPanel(ClientSim *cs) {
             ImGui::EndChild();
             ImGui::EndTabItem();
         }
+        if (ImGui::BeginTabItem(langGetText(STR_DLGSETTINGS_TAB_BLOCKED), nullptr,
+                s_igForceTab == STAB_BLOCKED ? ImGuiTabItemFlags_SetSelected : 0)) {
+            s_igActiveTab = STAB_BLOCKED;
+            ImGui::BeginChild("##blockedPanelIG", ImVec2(0, 0), ImGuiChildFlags_NavFlattened);
+            imguiSettingsRenderBlockedTab(&ctx);
+            ImGui::EndChild();
+            ImGui::EndTabItem();
+        }
         ImGui::EndTabBar();
     }
     s_igForceTab = -1;
@@ -8302,17 +7414,6 @@ static void renderMenuBar(ClientSim *cs) {
 
     /* ---- Edit ---------------------------------------- */
     if (ImGui::BeginMenu(langGetText(STR_MENU_EDIT))) {
-        if (ImGui::BeginMenu(langGetText(STR_MENU_FRAME_RATE))) {
-            if (ImGui::MenuItem("60", nullptr, frameRate == FRAME_RATE_60)) windowSetFrameRate(FRAME_RATE_60, true);
-            if (ImGui::MenuItem("50", nullptr, frameRate == FRAME_RATE_50)) windowSetFrameRate(FRAME_RATE_50, true);
-            if (ImGui::MenuItem("30", nullptr, frameRate == FRAME_RATE_30)) windowSetFrameRate(FRAME_RATE_30, true);
-            if (ImGui::MenuItem("20", nullptr, frameRate == FRAME_RATE_20)) windowSetFrameRate(FRAME_RATE_20, true);
-            if (ImGui::MenuItem("15", nullptr, frameRate == FRAME_RATE_15)) windowSetFrameRate(FRAME_RATE_15, true);
-            if (ImGui::MenuItem("12", nullptr, frameRate == FRAME_RATE_12)) windowSetFrameRate(FRAME_RATE_12, true);
-            if (ImGui::MenuItem("10", nullptr, frameRate == FRAME_RATE_10)) windowSetFrameRate(FRAME_RATE_10, true);
-            ImGui::EndMenu();
-        }
-
 #ifndef __EMSCRIPTEN__
         /* The web canvas follows the page, so it has no window size to pick. */
         if (ImGui::BeginMenu(langGetText(STR_MENU_WINDOW_SIZE))) {
@@ -8398,7 +7499,17 @@ static void renderMenuBar(ClientSim *cs) {
     if (ImGui::BeginMenu(langGetText(STR_MENU_WINBOLO))) {
         if (ImGui::MenuItem(langGetText(STR_ALLOW_NEW_PLAYERS),    nullptr, (bool)allowNewPlayers))           windowMenuAllowNewPlayers_toggle(cs);
         if (ImGui::MenuItem(langGetText(STR_MENU_SETKEYS),         KMOD_PRIMARY_LABEL "K"))                                 sdl3ImguiShowKeySetup();
-        if (ImGui::MenuItem(langGetText(STR_DLGCHANGENAME_TITLE)))                                            s_showChangeName = true;
+        {
+#ifdef __EMSCRIPTEN__
+            /* The server refuses a name change from a web player, so the web
+             * offers it only in a game this page runs itself: practice and
+             * the tutorial, which have a local server. */
+            const bool canChangeName = (gameFrontGetServerSim() != nullptr);
+#else
+            const bool canChangeName = true;
+#endif
+            if (ImGui::MenuItem(langGetText(STR_DLGCHANGENAME_TITLE), nullptr, false, canChangeName)) s_showChangeName = true;
+        }
         ImGui::Separator();
         if (ImGui::MenuItem(langGetText(STR_MENU_SOUND_EFFECTS),   nullptr, (bool)soundEffects))              windowSoundEffects_toggle();
         if (ImGui::MenuItem(langGetText(STR_MENU_BACKGROUND_SOUND),nullptr, (bool)backgroundSound))           windowBackgroundSoundChange_toggle();
@@ -8435,7 +7546,24 @@ static void renderMenuBar(ClientSim *cs) {
         }
 
         ImGui::Separator();
-        if (ImGui::MenuItem(langGetText(STR_MENU_SETTINGS),        KMOD_PRIMARY_LABEL ","))                   sdl3ImguiShowSettings();
+        if (ImGui::MenuItem(langGetText(STR_MENU_SETTINGS),        SETTINGS_SHORTCUT_LABEL))                  sdl3ImguiOpenSettings();
+        /* Pause Game, or Resume Game while a pause is on. In a running single
+           player game, and in a network game where the server lets players
+           pause; elsewhere neither the item nor its separator is drawn. Greyed
+           while it cannot be used. The macOS native bar reads the same
+           control through populateMacMenuState. */
+        {
+            const ClientPauseControl pc = pauseControlNow(cs);
+            if (pc.state != CLIENT_PAUSE_CONTROL_HIDDEN) {
+                char label[160];
+                pauseControlLabel(pc, label, sizeof(label));
+                SDL_strlcat(label, "###pausegame", sizeof(label));
+                ImGui::Separator();
+                if (ImGui::MenuItem(label, KMOD_PRIMARY_LABEL "Shift+G", false,
+                                    pc.state == CLIENT_PAUSE_CONTROL_ENABLED))
+                    pauseControlAct(cs, pc);
+            }
+        }
         ImGui::EndMenu();
     }
 
@@ -8508,10 +7636,10 @@ static void renderMenuBar(ClientSim *cs) {
         }
 #endif
         ImGui::Separator();
-        if (ImGui::Selectable(langGetText(STR_MENU_SELECT_ALL),    false, ImGuiSelectableFlags_DontClosePopups))   clientSimCheckAllNonePlayers(cs, true);
-        if (ImGui::Selectable(langGetText(STR_MENU_SELECT_NONE),   false, ImGuiSelectableFlags_DontClosePopups))   clientSimCheckAllNonePlayers(cs, false);
-        if (ImGui::Selectable(langGetText(STR_MENU_SELECT_ALLIES), false, ImGuiSelectableFlags_DontClosePopups))   clientSimCheckAlliedPlayers(cs);
-        if (ImGui::Selectable(langGetText(STR_MENU_SELECT_NEARBY), false, ImGuiSelectableFlags_DontClosePopups))   clientSimCheckNearbyPlayers(cs);
+        if (ImGui::Selectable(langGetText(STR_MENU_SELECT_ALL),    false, ImGuiSelectableFlags_NoAutoClosePopups))   clientSimCheckAllNonePlayers(cs, true);
+        if (ImGui::Selectable(langGetText(STR_MENU_SELECT_NONE),   false, ImGuiSelectableFlags_NoAutoClosePopups))   clientSimCheckAllNonePlayers(cs, false);
+        if (ImGui::Selectable(langGetText(STR_MENU_SELECT_ALLIES), false, ImGuiSelectableFlags_NoAutoClosePopups))   clientSimCheckAlliedPlayers(cs);
+        if (ImGui::Selectable(langGetText(STR_MENU_SELECT_NEARBY), false, ImGuiSelectableFlags_NoAutoClosePopups))   clientSimCheckNearbyPlayers(cs);
         /* Who we are allied with, for the coloured indicator and the bot chip
          * on each roster row below. The Request / Leave items further down ask
          * allianceActionState instead, so this loop decides nothing. */
@@ -8597,7 +7725,7 @@ static void renderMenuBar(ClientSim *cs) {
                     ImGui::PushStyleVar(ImGuiStyleVar_Alpha,
                                         ImGui::GetStyle().Alpha * 0.45f);
                 }
-                if (ImGui::Selectable(selectLabel, false, ImGuiSelectableFlags_DontClosePopups,
+                if (ImGui::Selectable(selectLabel, false, ImGuiSelectableFlags_NoAutoClosePopups,
                                       ImVec2(nameWidth, 0))) {
                     clientSimTogglePlayerCheckState(cs, (BYTE)i);
                 }
@@ -9232,6 +8360,15 @@ static bool turnTapsAccepted(ClientSim *cs) {
     return ns != netLobby && ns != netLobbyCountdown;
 }
 
+/* Does a text box in the game window hold the caret? Read from the game
+   window's own context as its last frame left it (WantTextInputNextFrame, as
+   dropStrayTextInput reads it): the events are handled before the next
+   NewFrame refreshes io.WantTextInput. */
+static bool mainWindowTyping(void) {
+    return s_mainImguiCtx != nullptr &&
+           s_mainImguiCtx->WantTextInputNextFrame == 1;
+}
+
 /* The key the last in-game Key Setup capture took, while it is still down. */
 static SDL_Scancode s_keySetupHeldKey = SDL_SCANCODE_UNKNOWN;
 
@@ -9442,6 +8579,16 @@ void sdl3ImguiProcessEvents(ClientSim *cs) {
                     scnPanelSavePopout(i);
                 }
             }
+        }
+
+        /* The game window moved to another display, or a display changed its
+           mode: the refresh rate may have changed, so the Frame rate choice
+           is applied again. On the web, iOS and Android this only stores the
+           value it already holds. Not consumed. */
+        if ((ev.type == SDL_EVENT_WINDOW_DISPLAY_CHANGED && s_window &&
+             ev.window.windowID == SDL_GetWindowID(s_window)) ||
+            ev.type == SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED) {
+            windowSetFrameRate(frameRate, false);
         }
 
         /* Route events to pop-out windows — if the event belongs to a
@@ -9677,7 +8824,10 @@ void sdl3ImguiProcessEvents(ClientSim *cs) {
                 if (ev.type == SDL_EVENT_KEY_DOWN && !ev.key.repeat &&
                     ev.key.windowID == pwID && scnOwner < 0 &&
                     ev.key.scancode == SDL_SCANCODE_ESCAPE) {
+                    /* The players panel closes its open row first, as it
+                       does in the game window. */
                     if (pw == &s_popMapOverview) mapOverviewClose();
+                    else if (pw == &s_popPlayers && playersPanelCloseOpenRow()) {}
                     else popOutHide(pw);
                     consumedByPopOut = true;
                 }
@@ -9791,14 +8941,34 @@ void sdl3ImguiProcessEvents(ClientSim *cs) {
                 sdl3ImguiShowKeySetup();
                 break;
             case SDL_SCANCODE_COMMA:
-                /* Ctrl+, opens Settings, the shortcut most desktop apps use. */
-                sdl3ImguiShowSettings();
+                /* Ctrl+, opens Settings, the shortcut most desktop apps use,
+                   or brings it forward. Not while a text box has the caret
+                   (key setup's capture has taken its keys before this). */
+                if (settingsShortcutMatches(true, ev.key.mod, ev.key.repeat,
+                                            mainWindowTyping(),
+                                            imguiKeySetupIsCapturingInGameKey())) {
+                    sdl3ImguiOpenSettings();
+                } else {
+                    shortcutTook = false;
+                }
                 break;
             case SDL_SCANCODE_S:
                 windowSaveMap(cs);
                 break;
             case SDL_SCANCODE_G:
-                windowShowGunsight_toggle(cs);
+                /* Shift+G is the WinBolo menu's Pause Game item: it pauses or
+                   resumes the game wherever that item is shown, and does
+                   nothing while the item is greyed. Where the item is not
+                   shown it stays the gunsight toggle, as it was before. This
+                   switch runs whether or not the game is paused, so the same
+                   keys resume it. */
+                if (ev.key.mod & SDL_KMOD_SHIFT) {
+                    const ClientPauseControl pc = pauseControlNow(cs);
+                    if (pc.state != CLIENT_PAUSE_CONTROL_HIDDEN) pauseControlAct(cs, pc);
+                    else                                         windowShowGunsight_toggle(cs);
+                } else {
+                    windowShowGunsight_toggle(cs);
+                }
                 break;
             case SDL_SCANCODE_A:
                 windowAutomaticScrolling_toggle(cs);
@@ -10232,6 +9402,29 @@ void sdl3ImguiProcessEvents(ClientSim *cs) {
         if (ev.type == SDL_EVENT_KEY_DOWN && !ev.key.repeat &&
             ev.key.windowID == SDL_GetWindowID(s_window)) {
             windowKeyPressed(cs, (int)ev.key.scancode);
+
+            /* The pause key, read from the event rather than from the game
+               tick: no game ticks run while the game is paused, and the
+               same key has to resume it. Reached only when ImGui does not
+               want the keyboard (no text box has the caret and no modal is
+               open) and key setup is not waiting for a key, both tested
+               above.
+
+               Ctrl/Cmd+Shift+G is the Pause Game menu item's shortcut, which
+               toggles the pause itself: the shortcut switch above takes it
+               before here, and on macOS, where that switch is not built, SDL
+               passes the key press here first and then to the native menu
+               bar's item. So a pause key bound to G leaves that press alone,
+               or the one press would pause and resume. */
+            keyItems ki;
+            windowGetKeys(&ki);
+            const bool pauseGameShortcut = ev.key.scancode == SDL_SCANCODE_G &&
+                                           (ev.key.mod & KMOD_PRIMARY) != 0 &&
+                                           (ev.key.mod & SDL_KMOD_SHIFT) != 0;
+            if (ki.kiPause != 0 && (int)ev.key.scancode == ki.kiPause &&
+                !pauseGameShortcut) {
+                pauseControlAct(cs, pauseControlNow(cs));
+            }
         }
 
         /* Pass RAW event to game handler - it does its own coordinate transform
@@ -10381,7 +9574,6 @@ static void update_steam_input_action_set(ClientSim *cs) {
  * at line ~2038 above; the device-label format mirrors the in-window
  * snprintf at line ~2099. */
 static void populateMacMenuState(MacMenuState *s, ClientSim *cs) {
-    s->frameRate       = frameRate;
     s->zoomFactor      = (int)zoomFactor;
     s->smoothScrolling = smoothScrollingEnabled;
     s->autoScrolling   = autoScrollingEnabled;
@@ -10402,6 +9594,14 @@ static void populateMacMenuState(MacMenuState *s, ClientSim *cs) {
     s->aiMessages            = showAIMessages;
     s->networkStatusMessages = showNetworkStatusMessages;
     s->networkDebugMessages  = showNetworkDebugMessages;
+    /* The same control and label the in-window WinBolo menu's Pause Game
+       item is drawn from. */
+    {
+        const ClientPauseControl pc = pauseControlNow(cs);
+        s->pauseGameShown   = pc.state != CLIENT_PAUSE_CONTROL_HIDDEN;
+        s->pauseGameEnabled = pc.state == CLIENT_PAUSE_CONTROL_ENABLED;
+        pauseControlLabel(pc, s->pauseGameTitle, sizeof(s->pauseGameTitle));
+    }
 
     s->sysInfoOpen     = sdl3ImguiIsSysInfoOpen();
     s->netInfoOpen     = sdl3ImguiIsNetInfoOpen();
@@ -10567,11 +9767,22 @@ static void populateMacMenuState(MacMenuState *s, ClientSim *cs) {
  * non-WBN servers accept at any phase. Clearing the reject after
  * surfacing avoids re-showing the same line in the lobby toast on
  * return to lobby. Non-name reason codes (1-8) fall through and stay
- * pending so the lobby toast still surfaces them later. */
+ * pending so the lobby toast still surfaces them later.
+ *
+ * A refused player pause (CMD_PLAYER_PAUSE) is cleared here with no
+ * message. The Pause Game control already greys itself for every refusal
+ * the client can foresee, so a refusal only follows a second press sent
+ * before the server's answer to the first arrived, or a state change on
+ * its way; and left pending it would come up in the lobby toast after the
+ * game as a refusal nobody can place. */
 static void drainInGameNameReject(ClientSim *cs) {
     if (!cs) return;
     if (clientSimIsInLobby(cs)) return;
     if (clientSimGetLobbyLastRejectPacket(cs) == 0) return;
+    if (clientSimGetLobbyLastRejectPacket(cs) == (uint8_t)CMD_PLAYER_PAUSE) {
+        clientSimClearLobbyLastReject(cs);
+        return;
+    }
     langid msgId;
     switch (clientSimGetLobbyLastRejectReason(cs)) {
         case  9: msgId = STR_NAME_INVALID_EMPTY;           break;  /* CMD_REJECT_NAME_EMPTY */
@@ -10675,14 +9886,19 @@ static void dropStrayTextInput(void) {
 #endif
 }
 
-void sdl3ImguiPumpAndRender(ClientSim *cs) {
+/* The work of sdl3ImguiPumpAndRender that is not drawing. It is a function of
+ * its own because the desktop game loop calls it alone on a pass that draws
+ * no frame (the game window is minimised). Nothing here may start an ImGui
+ * frame, queue ImGui input or touch a renderer: on such a pass no frame
+ * follows to use any of it. */
+void sdl3ImguiPumpNoDraw(ClientSim *cs) {
     /* The preferences' trailing write and the window-settings dirty flag,
-     * once a frame in a game. Here and not in sdl3ImguiProcessEvents because
+     * once a pass in a game. Here and not in sdl3ImguiProcessEvents because
      * every driver's game loop calls this, and the touch layouts (iOS,
      * Android) handle their own events: from there a setting changed in a
      * game reached the disk only when the game ended. The throttle in
      * gameFrontSaveWindowSettings drops moves/resizes that arrive inside its
-     * 500ms window, so pumping each frame also flushes the trailing event in
+     * 500ms window, so pumping each pass also flushes the trailing event in
      * a drag burst once idle. */
     gameFrontPumpDirty();
 
@@ -10715,6 +9931,9 @@ void sdl3ImguiPumpAndRender(ClientSim *cs) {
         }
     }
 
+    /* The saved mutes, applied to whoever holds each slot now. */
+    sdl3ImguiSyncMutes(cs);
+
 #if defined(WINBOLO_VOICE)
     /* Which slot is ours, for the drawers that have no ClientSim of their own
        — the tank labels. Back to not-known without one, so nothing outside a
@@ -10729,10 +9948,6 @@ void sdl3ImguiPumpAndRender(ClientSim *cs) {
        and the input wiring downstream). */
     update_steam_input_action_set(cs);
 
-    /* Feed ImGui gamepad nav from Steam Input on Path A — must run
-       before NewFrame so the events are visible to ImGui this frame. */
-    imguiSteamNavFeedCurrentContext();
-
 #ifdef __APPLE__
     if (!uiModeIsTablet()) {
         MacMenuState mms = {};
@@ -10740,6 +9955,20 @@ void sdl3ImguiPumpAndRender(ClientSim *cs) {
         mac_menubar_refresh(&mms);
     }
 #endif
+}
+
+void sdl3ImguiPumpAndRender(ClientSim *cs) {
+    /* The part that is not drawing: the preferences' write, the per-frame
+       mirrors, the Steam Input action set and the macOS menu bar. */
+    sdl3ImguiPumpNoDraw(cs);
+
+    if (!s_window || !s_renderer) return;
+
+    /* Feed ImGui gamepad nav from Steam Input on Path A — must run
+       before NewFrame so the events are visible to ImGui this frame. It
+       queues ImGui input, so it belongs to the part that draws: on a pass
+       with no frame the events would queue with no frame to take them. */
+    imguiSteamNavFeedCurrentContext();
 
     /* Apply a pending UI-scale change here — after the previous frame's
        SDL_RenderPresent and before this frame's NewFrame — so rebuilding the
@@ -10878,9 +10107,10 @@ void sdl3ImguiPumpAndRender(ClientSim *cs) {
             /* Lobby → running edge: play the game-start jingle, mirroring
                the desktop blocking loop's netRunning break. A Leave or a
                dropped connection exits the lobby too, but not into
-               netRunning, so those stay silent. (Desktop never takes this
+               netRunning, so those stay silent, and so does single player,
+               as in the desktop lobby. (Desktop never takes this
                edge — the blocking lobby owns the frame while inLobby.) */
-            if (cs && clientSimGetNetStatus(cs) == netRunning) {
+            if (cs && clientSimWantsLobbyStartCue(cs)) {
                 soundPlayEffect(lobbyGameStart);
             }
         }
@@ -10967,8 +10197,11 @@ void sdl3ImguiPumpAndRender(ClientSim *cs) {
     /* Auto-dismiss when a REAL controller is (re)connected.  Must use real
        presence, not inputGamepadIsConnected() — the latter is pinned true by
        the Steam Input virtual controller, which would dismiss the dialog the
-       instant it opened. */
-    if (controllerDisconnectIsOpen() && inputGamepadRealControllerConnected()) {
+       instant it opened. A solo game paused for the lost pad is let go
+       whether or not the box is up at that moment. */
+    if ((controllerDisconnectIsOpen() ||
+         clientFrontPauseIsOn(CLIENT_FRONT_PAUSE_CONTROLLER_LOST)) &&
+        inputGamepadRealControllerConnected()) {
         controllerDisconnectClose();
         windowControllerLostPause(cs, false);
     }
@@ -11013,7 +10246,12 @@ void sdl3ImguiPumpAndRender(ClientSim *cs) {
             else if (s_showGameInfo)       { s_showGameInfo = false;     cancelClosedPanel = true; }
             else if (s_showSettings)       { s_showSettings = false;     cancelClosedPanel = true; }
             else if (s_showSendMsg)        { s_showSendMsg = false;      cancelClosedPanel = true; }
-            else if (s_showPlayersPanel)   { s_showPlayersPanel = false; cancelClosedPanel = true; }
+            else if (s_showPlayersPanel)   {
+                /* An open row closes first, so B steps back out of the
+                   row's buttons to the list before it closes the panel. */
+                if (!playersPanelCloseOpenRow()) s_showPlayersPanel = false;
+                cancelClosedPanel = true;
+            }
             else if (s_brainSettingsOpen)  { s_brainSettingsOpen = false;cancelClosedPanel = true; }
             else if (s_allianceVisible)    { s_allianceVisible = false;  cancelClosedPanel = true; }
         }
@@ -11163,6 +10401,30 @@ void sdl3ImguiPumpAndRender(ClientSim *cs) {
     renderChangeNameModal(cs);
     renderAllianceRequest(cs);
     renderGameVoteWidgets(cs);
+    /* The player's own pause is turned off on the first frame in which they
+       could no longer have turned it on: a pause left on when the game ends
+       or the player leaves it must not freeze the next game. */
+    if (userGamePaused() && !userPauseAllowed(cs)) {
+        windowUserPause(cs, false);
+    }
+    /* The in-game Settings panel pauses the game while it is open, where the
+       player could pause it themselves, and the pause ends on the first frame
+       in which the panel is closed or pausing is no longer allowed. Checked
+       here, after every place in this frame that opens or closes the panel;
+       a change made later in the frame or between frames is picked up on the
+       next one. Compared with the reason's own state rather than a copy, so
+       the driver turning it off when it leaves the game cannot leave the two
+       out of step. */
+    {
+        bool wantSettingsPause = s_showSettings && userPauseAllowed(cs);
+        if (wantSettingsPause != clientFrontPauseIsOn(CLIENT_FRONT_PAUSE_SETTINGS)) {
+            windowSettingsPause(cs, wantSettingsPause);
+        }
+    }
+    /* The Paused note, after the two checks above so it shows the player's
+       pause as it stands from here on: there in the frame the pause turns
+       on, and gone in the frame it ends. */
+    renderPauseNote(cs);
     /* Per-frame tick that emits the 3/2/1 newswire lines while a
      * vote-driven back-to-lobby is in-flight. Counts off the local
      * clock; no per-second server broadcast involved. */
@@ -11173,7 +10435,7 @@ void sdl3ImguiPumpAndRender(ClientSim *cs) {
     imguiKeySetupRenderInGamePopup(cs);
     renderJoinConfirmModal();
 
-    /* Extra render callback (e.g. Android players panel) */
+    /* Extra render callback a platform layer can set */
     if (s_extraRenderFn) {
         s_extraRenderFn(cs);
     }
@@ -11275,7 +10537,7 @@ void sdl3ImguiPumpAndRender(ClientSim *cs) {
         }
         if (popOutBeginFrame(&s_popPlayers)) {
             popOutBeginContent();
-            renderPlayersContent(cs);
+            playersPanelRenderContent(cs);
             popOutEndContent(&s_popPlayers);
             popOutEndFrame(&s_popPlayers);
         }
@@ -11438,6 +10700,13 @@ void sdl3ImguiPumpAndRender(ClientSim *cs) {
 
 void sdl3ImguiSetExtraRenderCallback(sdl3ImguiExtraRenderFn fn) {
     s_extraRenderFn = fn;
+}
+
+void sdl3ImguiSetDialogFrameWait(void (*fn)(void)) {
+    /* Read by dialogFrameCapEnd on the desktop. This file is also built for
+       Android, iOS and the web, where nothing calls this and the pointer
+       stays null. */
+    g_dialogFrameEndWait = fn;
 }
 
 void sdl3ImguiShowSysInfo(bool open) {
@@ -11708,14 +10977,27 @@ void sdl3ImguiShowSettings(void) {
 #endif
     }
 }
+void sdl3ImguiOpenSettings(void) {
+    if (!s_window) {
+        /* No game: the panel is drawn only in one, so setting the flag now
+           would pop it up when the next game starts. The macOS Preferences
+           item stays in the menu bar after a game, so it gets here. On the
+           welcome screen that item opens the welcome screen's Settings. */
+        if (gameFrontIsAtWelcome()) gameFrontRequestTransition(openSettings);
+        return;
+    }
+    if (s_showSettings) {
+        s_settingsRaise = true;
+        s_closeMenuPopups = true;
+        return;
+    }
+    sdl3ImguiShowSettings();
+}
 extern "C" void sdl3ImguiShowAbout(void) {
     aboutPopupOpen();
 }
 extern "C" void sdl3ImguiShowChangeName(void) {
     s_showChangeName = true;
-}
-extern "C" void sdl3ImguiSetFrameRate(int rate) {
-    windowSetFrameRate(rate, true);
 }
 extern "C" void sdl3ImguiSetZoom(int zoom) {
     s_pendingZoom = (BYTE)zoom;
@@ -11802,19 +11084,34 @@ void sdl3ImguiShowPlayersPanel(bool open) {
     /* Mouse/keyboard desktop: the draggable pop-out window.  Controller mode
        stays on the in-window panel — the pop-out has its own ImGui context and
        receives neither gamepad events nor Steam-nav B/Escape, so a pad user
-       could open it and never close it (see sdl3ImguiShowSendMsg). */
-    if (!uiModeIsTablet() && !uiShouldUseControllerMode()) {
+       could open it and never close it (see sdl3ImguiShowSendMsg).
+       Full screen map mode also stays on the in-window panel, as System
+       Information and the other panels do: a separate OS window would land
+       behind the full screen map. */
+    if (!uiModeIsTablet() && !uiShouldUseControllerMode() && !sdl3DrawIsOverviewInWindow()) {
         if (open) {
             /* popOutCreate re-shows and raises a window it made earlier, so
                opening an already-open pop-out raises it.
-               Opened at the size the docked panel opens at, so the two agree
-               on the room a row needs: the counter columns and the ping fit
-               beside a name rather than squeezing it. The numbers are in the
-               units popOutCreate is given — window size, not the ImGui
-               coordinates the docked panel scales by s_uiScale.
+               Opened at the size the docked panel opens at, 62 by 30 em of
+               the 18 px font, so the two agree on the room a row needs: at
+               60 em and over the counter columns sit on the rows beside the
+               name. The numbers are in the units popOutCreate is given —
+               window size, not the ImGui coordinates the docked panel
+               scales by s_uiScale.
                Resizable so the window can be dragged to another size, which
                is also what leaves it its minimize and maximize boxes. */
-            if (popOutCreate(&s_popPlayers, langGetText(STR_DLGPLAYERS_TITLE), 760, 560,
+            int popW = 1120, popH = 560;
+            {
+                /* No larger than 90% of the screen the game is on, so a
+                   small screen gets a window it can show whole. */
+                SDL_Rect usable;
+                SDL_DisplayID disp = SDL_GetDisplayForWindow(s_window);
+                if (disp && SDL_GetDisplayUsableBounds(disp, &usable)) {
+                    popW = SDL_min(popW, usable.w * 9 / 10);
+                    popH = SDL_min(popH, usable.h * 9 / 10);
+                }
+            }
+            if (popOutCreate(&s_popPlayers, langGetText(STR_DLGPLAYERS_TITLE), popW, popH,
                              SDL_WINDOW_RESIZABLE)) {
                 /* The rows draw country flags, which have to be rasterized
                    against this window's own renderer. Idempotent, so the
@@ -11839,6 +11136,16 @@ void sdl3ImguiShowPlayersPanel(bool open) {
 
 void sdl3ImguiTogglePlayersPanel(void) {
     sdl3ImguiShowPlayersPanel(!playersPanelShown());
+}
+
+void sdl3ImguiTogglePauseGame(ClientSim *cs, bool keyRepeat) {
+    const ClientPauseControl pc = pauseControlNow(cs);
+    /* A held key equivalent repeats. In a network game the control turns to
+       Resume Game as soon as the server's pause arrives, so a repeat could
+       send the resume straight after the pause. The single player pause
+       keeps its behaviour. */
+    if (keyRepeat && pc.network) return;
+    pauseControlAct(cs, pc);
 }
 
 bool sdl3ImguiGameInputWindowHasFocus(void) {
@@ -11957,13 +11264,20 @@ const char *sdl3ImguiGetPlayerName(unsigned char playerNum) {
     return s_playerName[playerNum];
 }
 
+/* The slot whose player has a mute on for this game only, because the saved
+ * list had no room for it, or -1. Its muted toggles say so in their tooltip.
+ * Cleared when a mute on that player is saved or the player leaves. */
+static int s_muteNotSavedSlot = -1;
+
 void sdl3ImguiClearPlayer(unsigned char playerNum) {
     if (playerNum >= MAX_PLAYERS) return;
+    if (s_muteNotSavedSlot == (int)playerNum) s_muteNotSavedSlot = -1;
 #if defined(WINBOLO_VOICE)
     /* The slot is empty, so nothing of the last occupant's may be carried
-     * into it: slots are recycled, and a mute left behind would silence the
-     * next joiner here (and their chat, server-side) while the panel showed
-     * "muted by you" for a player this client never muted. Hooked here
+     * into it: slots are recycled, and a voice mute left behind would
+     * silence the next joiner here while the panel showed "muted by you" for
+     * a player this client never muted. A mute saved against the player who
+     * left is set again by muteSessionSync when they come back. Hooked here
      * because this is where both frontEndClearPlayer implementations that
      * build voice — desktop and wasm — converge. */
     voiceForgetPlayer((int)playerNum);
@@ -11982,6 +11296,152 @@ void sdl3ImguiClearPlayer(unsigned char playerNum) {
         s_allianceVisible  = false;
         s_showAllianceOpen = false;
     }
+}
+
+void sdl3ImguiSyncMutes(ClientSim *cs) {
+    /* The slots as this file mirrors them: the same names and flags the
+     * players panel draws, so a mute applies to exactly the player the panel
+     * shows in that row. */
+    MuteSlotView views[MAX_PLAYERS];
+    for (int i = 0; i < MAX_PLAYERS; i++) {
+        views[i].present = s_playerEnabled[i];
+        views[i].name    = s_playerName[i];
+        views[i].flags   = s_playerFlags[i];
+        views[i].country = s_playerCountry[i];
+    }
+    muteSessionSync(cs, views, MAX_PLAYERS);
+}
+
+/* ---- What the players panel (players_panel.cpp) reads from here ---- */
+
+void sdl3ImguiPanelSlots(PlayersPanelSlot out[PANEL_SLOTS]) {
+    for (int i = 0; i < MAX_PLAYERS; i++) {
+        out[i].enabled    = s_playerEnabled[i];
+        out[i].name       = s_playerName[i];
+        out[i].country    = s_playerCountry[i];
+        out[i].flags      = s_playerFlags[i];
+        out[i].clientType = s_playerClientType[i];
+        out[i].ping       = s_playerPing[i];
+        out[i].checked    = s_playerChecked[i];
+    }
+}
+
+SDL_Texture *sdl3ImguiPanelIcon(PanelIcon which) {
+    ensureWbnIconsLoaded();
+    const int slot = activeIconSlot();
+    switch (which) {
+        case PANEL_ICON_STAR_FULL:     return s_iconStarFull[slot];
+        default:                       return nullptr;
+    }
+}
+
+SDL_Texture *sdl3ImguiPanelTilesTexture(void) {
+    return activeTilesTexture();
+}
+
+void sdl3ImguiPanelDrawAtlasIcon(SDL_Texture *tex, int srcX, int srcY,
+                                 int srcW, int srcH) {
+    drawAtlasIconFrom(tex, srcX, srcY, srcW, srcH);
+}
+
+ImVec2 sdl3ImguiPanelAtlasIconSize(int srcW, int srcH) {
+    return atlasIconSizeFor(srcW, srcH);
+}
+
+PanelAllianceState sdl3ImguiPanelAllianceState(ClientSim *cs) {
+    AllianceActionState al = allianceActionState(cs);
+    PanelAllianceState st;
+    st.canRequest = al.canRequest;
+    st.canLeave   = al.canLeave;
+    st.rankedGame = al.rankedGame;
+    return st;
+}
+
+bool sdl3ImguiPanelAlliancePending(const char **nameOut, BYTE *numOut) {
+    return alliancePendingGet(nameOut, numOut);
+}
+
+void sdl3ImguiPanelAllianceClearPending(void) {
+    allianceClearPending();
+}
+
+bool sdl3ImguiPanelInPopOut(void) {
+    return s_popOutRenderer != nullptr;
+}
+
+float sdl3ImguiPanelUiScale(void) {
+    return s_uiScale;
+}
+
+bool sdl3ImguiPlayersPanelShown(void) {
+    return playersPanelShown();
+}
+
+/* sdl3imgui.h's SAVED_MUTE_* are mute_session.h's MUTE_PART_* under the
+ * names the GUI uses, so the two can be passed to each other. */
+static_assert(SAVED_MUTE_CHAT == MUTE_PART_CHAT &&
+              SAVED_MUTE_VOICE == MUTE_PART_VOICE &&
+              SAVED_MUTE_PINGS == MUTE_PART_PINGS,
+              "SAVED_MUTE_* and MUTE_PART_* must be the same bits");
+
+unsigned sdl3ImguiPlayerSavedMutes(unsigned char playerNum) {
+    if (playerNum >= MAX_PLAYERS || !s_playerEnabled[playerNum]) return 0;
+    /* What muteSessionSync found for this slot's player when it last applied
+     * the slot. The rows ask every frame, and a search of the list compares
+     * names with two allocations each, so it is not repeated here. */
+    return muteSessionSlotSaved((int)playerNum);
+}
+
+bool sdl3ImguiSetPlayerSavedMute(ClientSim *cs, unsigned char playerNum,
+                                 unsigned parts, bool on) {
+    if (playerNum >= MAX_PLAYERS || !s_playerEnabled[playerNum]) return false;
+    const char   *name  = s_playerName[playerNum];
+    const uint8_t flags = s_playerFlags[playerNum];
+    if (name[0] == '\0' || (flags & PLAYER_FLAG_BOT)) return false;
+    const MuteEntry *e = muteSessionMatch(name, flags);
+    bool chat  = e && e->chat;
+    bool voice = e && e->voice;
+    bool pings = e && e->pings;
+    if (parts & SAVED_MUTE_CHAT)  chat  = on;
+    if (parts & SAVED_MUTE_VOICE) voice = on;
+    if (parts & SAVED_MUTE_PINGS) pings = on;
+    if (!muteSessionSetPlayer(name, (flags & PLAYER_FLAG_WBN_VERIFIED) != 0,
+                              chat, voice, pings)) {
+        return false;
+    }
+    /* The saved list now says what these parts are, so a mute set on them
+     * for this game only is dropped. */
+    muteSessionSetSlotGameMute((int)playerNum, parts, false);
+    if (s_muteNotSavedSlot == (int)playerNum) s_muteNotSavedSlot = -1;
+    /* In force this frame rather than the next pump's. */
+    sdl3ImguiSyncMutes(cs);
+    return true;
+}
+
+void sdl3ImguiSetPlayerGameMute(ClientSim *cs, unsigned char playerNum,
+                                unsigned parts, bool on) {
+    if (playerNum >= MAX_PLAYERS || !s_playerEnabled[playerNum]) return;
+    if (s_playerFlags[playerNum] & PLAYER_FLAG_BOT) {
+        /* A bot is never matched against the saved list, and only its pings
+         * can be muted. Both legs: here at once, and the server, which is
+         * what stops delivering them. */
+        if (parts & SAVED_MUTE_PINGS) {
+            clientSimSetPingMuted(cs, playerNum, on);
+            clientSimNetSendPlayerPingMute(cs, (BYTE)playerNum, on);
+        }
+        return;
+    }
+    muteSessionSetSlotGameMute((int)playerNum, parts, on);
+    if (on) s_muteNotSavedSlot = (int)playerNum;
+    /* In force this frame rather than the next pump's. */
+    sdl3ImguiSyncMutes(cs);
+}
+
+/* A player-row toggle's tooltip: `tip`, or the list-is-full message while
+ * the toggle shows a mute that is on for this game only. */
+static void rowToggleTooltip(int playerNum, bool muted, langid tip) {
+    imguiHelpTooltip(langGetText(muted && playerNum == s_muteNotSavedSlot
+                                     ? STR_BLOCKED_LIST_FULL : tip));
 }
 
 void sdl3ImguiUpdatePlayerMeta(unsigned char playerNum, uint16_t ping,
@@ -12044,11 +11504,9 @@ SDL_Surface *sdl3ImguiCreateMicIconSurface(MicIconGlyph glyph, int size) {
     return imguiLoadSvgIconWhiteSurface(path, size);
 }
 
-/* The next two stay inside the voice test, and not because they are about
- * voice: the log viewer compiles tank_label.c, their only caller, and answers
- * its sdl3imgui calls with its own stubs in src/logviewer/bolo_shim.c. It
- * defines no WINBOLO_VOICE, so a guarded accessor needs no stub there. Tidying
- * the guard away would leave the log viewer without one. */
+/* The next two are inside the voice test because their only caller,
+ * tankLabelFactsLive (tank_label_live.c), asks them only for a tank label's
+ * voice glyph. */
 uint8_t sdl3ImguiPlayerFlags(unsigned char playerNum) {
     if (playerNum >= MAX_PLAYERS) return 0;
     return s_playerFlags[playerNum];
@@ -12174,12 +11632,9 @@ void renderPlayerNameEx(const char *name, uint8_t flags, uint8_t clientType,
         SDL_Texture *platTex = sdl3ImguiGetPlatformIcon(clientType);
         if (platTex) {
             ImVec4 tint = (flags & PLAYER_FLAG_SUPPORTER) ? SUPPORTER_TINT : NO_TINT;
-            /* ImGui 1.91.9+ removed tint_col from Image(); ImageWithBg takes
-             * (size, uv0, uv1, bg_col, tint_col) - bg transparent. */
-            ImGui::ImageWithBg((ImTextureID)platTex,
-                               ImVec2(iconPx, iconPx),
-                               ImVec2(0, 0), ImVec2(1, 1),
-                               ImVec4(0, 0, 0, 0), tint);
+            /* Rasterised at the size it is drawn at, so it stays sharp at
+             * any font size; platTex above only says the SVG loaded. */
+            sizedIconItem(kPlatformIconPath[clientType], false, iconPx, tint);
             if (ImGui::IsItemHovered() || ImGui::IsItemFocused()) {
                 const char *plat = platformName(clientType);
                 if (flags & PLAYER_FLAG_SUPPORTER) {
@@ -12203,10 +11658,7 @@ void renderPlayerNameEx(const char *name, uint8_t flags, uint8_t clientType,
         }
         if ((flags & (PLAYER_FLAG_WBN_STEAM_LINKED | PLAYER_FLAG_STEAM_BUILD)) && s_iconSteam[iconSlot]) {
             ImVec4 tint = (flags & PLAYER_FLAG_SUPPORTER) ? SUPPORTER_TINT : NO_TINT;
-            ImGui::ImageWithBg((ImTextureID)s_iconSteam[iconSlot],
-                               ImVec2(iconPx, iconPx),
-                               ImVec2(0, 0), ImVec2(1, 1),
-                               ImVec4(0, 0, 0, 0), tint);
+            sizedIconItem("data/ui/steam.svg", false, iconPx, tint);
             imguiHelpTooltip(langGetText((flags & PLAYER_FLAG_WBN_STEAM_LINKED)
                                          ? STR_PLAYER_TIP_STEAM_LINKED
                                          : STR_PLAYER_TIP_STEAM_BUILD));
@@ -12230,6 +11682,18 @@ void renderPlayerNameEx(const char *name, uint8_t flags, uint8_t clientType,
     }
 }
 
+/* The grey a row toggle's icon is drawn in while nothing is muted: it says
+ * the control is there without competing with the name beside it. */
+static const ImVec4 ROW_TOGGLE_TINT_OFF = ImVec4(0.72f, 0.72f, 0.72f, 1.0f);
+
+/* The red badges a row toggle shows while this client has muted that part:
+ * a white glyph struck through by a dark bar on a red rounded square with a
+ * dark rim, drawn in their own colours so they read the same on a dark row
+ * and on the blue of a selected one. */
+#define ROW_BADGE_CHAT_MUTED  "data/ui/chat-muted-badge.svg"
+#define ROW_BADGE_VOICE_MUTED "data/ui/voice-muted-badge.svg"
+#define ROW_BADGE_PINGS_MUTED "data/ui/pings-muted-badge.svg"
+
 #if defined(WINBOLO_VOICE)
 /* Draws the icon again over the bottom of itself, as far up as the fill it
  * is given: the dim glyph underneath is the shape, the tinted redraw over
@@ -12240,12 +11704,11 @@ void renderPlayerNameEx(const char *name, uint8_t flags, uint8_t clientType,
  *
  * How far up, and in what colour, is the caller's to say. A player who is
  * talking fills the speaker with their decoded level; a player muted here
- * fills the barred speaker with micTalkPulse(), because nothing arrives from
+ * fills the red badge with micTalkPulse(), because nothing arrives from
  * them to measure.
  *
- * Call it straight after the widget that drew the icon: the rect comes from
- * that item, and this only adds to the draw list, so the cell is exactly the
- * size an unfilled icon is and the row cannot move.
+ * `icon` is the rectangle the glyph was drawn into, so the fill lands on it
+ * texel for texel and the cell cannot move.
  *
  * One fill and no peak band above it — voiceGetPlayerLevel already returns
  * the held peak, and at this icon size a band would be a pixel or two. The
@@ -12255,15 +11718,15 @@ void renderPlayerNameEx(const char *name, uint8_t flags, uint8_t clientType,
  * map carries no self bit, so the caller's talking branch is unreachable
  * there. That row is filled all the same, from this client's own capture
  * level, which is what the game view's indicator draws from too. */
-static void micDrawLevelFill(SDL_Texture *micTex, float level, ImVec4 tint) {
-    if (level <= 0.0f) return;
+static void micDrawLevelFill(const char *path, bool colour, ImRect icon,
+                             float level, ImVec4 tint) {
+    if (level <= 0.0f || icon.GetWidth() <= 0.0f) return;
     if (level > 1.0f) level = 1.0f;   /* over 1 would sample off the texture */
-
-    ImVec2 mn  = ImGui::GetItemRectMin();
-    ImVec2 mx  = ImGui::GetItemRectMax();
-    float  top = mx.y - (mx.y - mn.y) * level;
-    ImGui::GetWindowDrawList()->AddImage((ImTextureID)micTex,
-                                         ImVec2(mn.x, top), mx,
+    SDL_Texture *tex = sizedIconTexture(path, colour, icon.GetWidth());
+    if (!tex) return;
+    const float top = icon.Max.y - icon.GetHeight() * level;
+    ImGui::GetWindowDrawList()->AddImage((ImTextureID)tex,
+                                         ImVec2(icon.Min.x, top), icon.Max,
                                          ImVec2(0.0f, 1.0f - level),
                                          ImVec2(1.0f, 1.0f),
                                          ImGui::GetColorU32(tint));
@@ -12289,15 +11752,14 @@ static float micTalkPulse(void) {
 
 void renderPlayerMicCell(ClientSim *cs, int playerNum, uint8_t clientFlags,
                          PlayerBitMap talkingMap, bool isSelf, float size,
-                         bool inLobby) {
-    ensureWbnIconsLoaded();
-    const int iconSlot = activeIconSlot();
+                         float hitW, float hitH, bool showNoMic) {
+    const ImVec2 hit(ImMax(hitW, size), ImMax(hitH, size));
 
     /* Resolved in precedence order: muting someone is this client's own
      * doing, so it outranks whatever their microphone is doing — you have to
      * be able to see that you muted them, and to undo it, whatever their
      * state. */
-    bool mutedByMe = voiceIsPlayerMuted(playerNum);
+    bool mutedByMe = !isSelf && voiceIsPlayerMuted(playerNum);
     bool hasMic    = (clientFlags & PLAYER_FLAG_HAS_MIC) != 0;
     bool selfMuted = (clientFlags & PLAYER_FLAG_VOICE_MUTED) != 0;
     bool talking   = (talkingMap & ((PlayerBitMap)1u << playerNum)) != 0;
@@ -12313,13 +11775,12 @@ void renderPlayerMicCell(ClientSim *cs, int playerNum, uint8_t clientFlags,
        the setting. Local truth, like selfMuted above. */
     bool voiceOff = isSelf && !voiceIsEnabled();
 
-    if (!inLobby && !isSelf && !hasMic && !mutedByMe) {
-        /* In game, a remote player who has no microphone is not worth a
-         * glyph — the state never changes and the row is read at a glance.
-         * The cell still holds its width, or the name and ping shift
-         * between rows. Muted by this client is checked first and still
-         * draws, so a player you muted stays visible and clickable. */
-        ImGui::Dummy(ImVec2(size, size));
+    if (!showNoMic && !isSelf && !hasMic && !mutedByMe) {
+        /* A remote player who has no microphone, where the caller asked for
+         * no glyph then. The cell still holds its width, or the name and
+         * ping shift between rows. Muted by this client is checked first and
+         * still draws, so a player you muted stays visible and clickable. */
+        ImGui::Dummy(hit);
         return;
     }
 
@@ -12328,31 +11789,36 @@ void renderPlayerMicCell(ClientSim *cs, int playerNum, uint8_t clientFlags,
      * which is what the click changes — and a microphone for the two about
      * capture at the other end. Every state on the own row is about this
      * client's own capture, so that row stays on microphones. */
-    SDL_Texture *micTex;
-    ImVec4       micTint;
-    langid       micTip;
-    bool         micLevelFill = false;
-    bool         micPulseFill = false;
-    bool         micInputFill = false;
+    const char *micPath;
+    bool        micColour    = false;
+    ImVec4      micTint;
+    langid      micTip;
+    bool        micLevelFill = false;
+    bool        micPulseFill = false;
+    bool        micInputFill = false;
     if (mutedByMe) {
         /* Their voice never arrives, so the server's own set of who is
          * talking is the only thing that can say they are speaking. It is
          * empty in a running game by design — voice there is alliance-only
          * and publishing the set would say that an enemy is talking — so
-         * this lights in the lobby and the countdown and nowhere else. */
+         * this lights in the lobby and the countdown and nowhere else. The
+         * badge is held back while they talk, so the pulse drawn over it has
+         * something to show against. */
         bool mutedTalking = (clientSimGetVoiceTalkingMap(cs) &
                              ((PlayerBitMap)1u << playerNum)) != 0;
-        micTex  = s_iconSpeakerMuted[iconSlot];
-        micTint = mutedTalking ? MIC_TINT_MUTED_DIM : MIC_TINT_MUTED;
-        micTip  = mutedTalking ? STR_PLAYER_TIP_VOICE_MUTEDBYYOU_TALKING
-                               : STR_PLAYER_TIP_VOICE_MUTEDBYYOU;
+        micPath   = ROW_BADGE_VOICE_MUTED;
+        micColour = true;
+        micTint   = mutedTalking ? ImVec4(1.0f, 1.0f, 1.0f, 0.45f)
+                                 : ImVec4(1.0f, 1.0f, 1.0f, 1.0f);
+        micTip    = mutedTalking ? STR_PLAYER_TIP_VOICE_MUTEDBYYOU_TALKING
+                                 : STR_PLAYER_TIP_VOICE_MUTEDBYYOU;
         micPulseFill = mutedTalking;
     } else if (voiceOff) {
-        micTex  = s_iconMicDisabled[iconSlot];
+        micPath = "data/ui/mic-disabled.svg";
         micTint = MIC_TINT_DIM;
         micTip  = STR_DLGLOBBY_VOICE_OFF;
     } else if (!hasMic) {
-        micTex  = s_iconMicOff[iconSlot];
+        micPath = "data/ui/mic-off.svg";
         micTint = MIC_TINT_DIM;
         micTip  = isSelf ? STR_PLAYER_TIP_VOICE_SELF_NOMIC
                          : STR_PLAYER_TIP_VOICE_NOMIC;
@@ -12360,15 +11826,15 @@ void renderPlayerMicCell(ClientSim *cs, int playerNum, uint8_t clientFlags,
         /* Dim, because the fill drawn over it carries the talking colour:
          * the glyph is the meter, as it is in the game view's own microphone
          * indicator. */
-        micTex       = s_iconSpeaker[iconSlot];
+        micPath      = "data/ui/speaker.svg";
         micTint      = MIC_TINT_DIM;
         micTip       = STR_PLAYER_TIP_VOICE_TALKING;
         micLevelFill = true;
     } else if (selfMuted) {
         /* The barred microphone, not the barred speaker: the far end
-         * stopped sending, which is theirs to undo, where the barred
-         * speaker means this client stopped listening. */
-        micTex  = s_iconMicMuted[iconSlot];
+         * stopped sending, which is theirs to undo, where the red badge
+         * means this client stopped listening. */
+        micPath = "data/ui/mic-muted.svg";
         micTint = MIC_TINT_DIM;
         micTip  = isSelf ? STR_PLAYER_TIP_VOICE_SELF_MUTED
                          : STR_PLAYER_TIP_VOICE_SELFMUTED;
@@ -12379,10 +11845,10 @@ void renderPlayerMicCell(ClientSim *cs, int playerNum, uint8_t clientFlags,
          * being measured, so push-to-talk between presses reads as a live
          * microphone that is not sending rather than as silence — the same
          * two colours the game view's own indicator uses. A remote player
-         * idle here keeps the flat dim speaker; there is nothing to measure
-         * until they speak. */
-        micTex  = isSelf ? s_iconMic[iconSlot] : s_iconSpeaker[iconSlot];
-        micTint = MIC_TINT_DIM;
+         * idle here keeps the flat speaker, grey like the chat and ping
+         * toggles beside it; there is nothing to measure until they speak. */
+        micPath = isSelf ? "data/ui/mic.svg" : "data/ui/speaker.svg";
+        micTint = isSelf ? MIC_TINT_DIM : ROW_TOGGLE_TINT_OFF;
         micTip  = isSelf ? STR_PLAYER_TIP_VOICE_SELF
                          : STR_PLAYER_TIP_VOICE_IDLE;
         micInputFill = isSelf;
@@ -12390,75 +11856,57 @@ void renderPlayerMicCell(ClientSim *cs, int playerNum, uint8_t clientFlags,
 
     /* A bot has no microphone and nothing to play back, so its cell is drawn
      * but not live: the glyph greys out and the click that would mute a
-     * player does nothing. Tested here rather than at the two call sites,
-     * which both pass flags carrying PLAYER_FLAG_BOT. The early return above
-     * needs no pair — it draws a Dummy, which looks the same either way. */
+     * player does nothing. */
     if (isBot) ImGui::BeginDisabled();
-    if (!micTex) {
-        /* An SVG that would not load must still hold the column, or
-         * the name and ping shift between rows. */
-        ImGui::Dummy(ImVec2(size, size));
-    } else if (isSelf && (!hasMic || voiceOff)) {
-        /* Not clickable without a microphone or with voice off: there is
-         * nothing to gate.
-         * The clickable branch below toggles a local transmit gate, not
-         * the mute the server rejects against yourself. */
-        ImGui::ImageWithBg((ImTextureID)micTex, ImVec2(size, size),
-                           ImVec2(0, 0), ImVec2(1, 1),
-                           ImVec4(0, 0, 0, 0), micTint);
-        if (micLevelFill) {
-            micDrawLevelFill(micTex, voiceGetPlayerLevel(playerNum),
-                             MIC_TINT_TALKING);
-        } else if (micPulseFill) {
-            micDrawLevelFill(micTex, micTalkPulse(), MIC_TINT_MUTED);
-        } else if (micInputFill) {
-            micDrawLevelFill(micTex, voiceGetInputMeter(),
-                             voiceIsTransmitting() ? MIC_TINT_TALKING
-                                                   : MIC_TINT_NORMAL);
-        }
-        imguiHelpTooltip(langGetText(micTip));
-    } else {
-        char micLabel[64];
+    /* Not clickable on the own row without a microphone or with voice off:
+     * there is nothing to switch. The clickable own row toggles a local
+     * transmit switch, not the mute the server rejects against yourself. */
+    const bool clickable = !(isSelf && (!hasMic || voiceOff));
+    ImVec2 centre;
+    bool clicked = false;
+    if (clickable) {
+        char micLabel[32];
         snprintf(micLabel, sizeof(micLabel), "##mic%d", playerNum);
-        /* Zero FramePadding so the button is exactly the icon: the
-         * default padding would make this cell taller than the
-         * Selectable beside it and leave a dead strip in the row. */
-        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 0.0f));
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(1, 1, 1, 0.08f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(1, 1, 1, 0.15f));
-        bool micClicked = ImGui::ImageButton(micLabel, (ImTextureID)micTex,
-                                             ImVec2(size, size),
-                                             ImVec2(0, 0), ImVec2(1, 1),
-                                             ImVec4(0, 0, 0, 0), micTint);
-        ImGui::PopStyleColor(3);
-        ImGui::PopStyleVar();
-        /* Still the button's rect: the pops above changed no item. */
-        if (micLevelFill) {
-            micDrawLevelFill(micTex, voiceGetPlayerLevel(playerNum),
-                             MIC_TINT_TALKING);
-        } else if (micPulseFill) {
-            micDrawLevelFill(micTex, micTalkPulse(), MIC_TINT_MUTED);
-        } else if (micInputFill) {
-            micDrawLevelFill(micTex, voiceGetInputMeter(),
-                             voiceIsTransmitting() ? MIC_TINT_TALKING
-                                                   : MIC_TINT_NORMAL);
-        }
-        imguiHelpTooltip(langGetText(micTip));
-        imguiHandOnHover();
-        if (micClicked) {
-            if (isSelf) {
-                /* A local transmit gate — no server round trip, and the
-                 * server would reject a mute against yourself anyway.
-                 * The state reaches the other players on the next tick,
-                 * from the report voice already publishes on change. */
-                voiceSetSelfMuted(!voiceIsSelfMuted());
-            } else {
-                /* Both legs, always: the local one covers the round trip
-                 * while the server is being told, and the server is the
-                 * authority. Voice only — that player's chat still shows. */
-                voiceSetPlayerMuted(playerNum, !voiceIsPlayerMuted(playerNum));
-                clientSimNetSendPlayerMute(cs, (BYTE)playerNum, voiceIsPlayerMuted(playerNum));
+        clicked = rowToggleButton(micLabel, hit, &centre);
+    } else {
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        ImGui::Dummy(hit);
+        centre = ImVec2(p.x + hit.x * 0.5f, p.y + hit.y * 0.5f);
+    }
+    const ImRect icon = drawSizedIcon(micPath, micColour, centre, size,
+                                      ImGui::GetColorU32(micTint));
+    if (micLevelFill) {
+        micDrawLevelFill(micPath, micColour, icon,
+                         voiceGetPlayerLevel(playerNum), MIC_TINT_TALKING);
+    } else if (micPulseFill) {
+        micDrawLevelFill(micPath, micColour, icon, micTalkPulse(),
+                         ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+    } else if (micInputFill) {
+        micDrawLevelFill(micPath, micColour, icon, voiceGetInputMeter(),
+                         voiceIsTransmitting() ? MIC_TINT_TALKING
+                                               : MIC_TINT_NORMAL);
+    }
+    rowToggleTooltip(playerNum, mutedByMe, micTip);
+    if (clickable) imguiHandOnHover();
+    if (clicked) {
+        if (isSelf) {
+            /* A local transmit switch — no server round trip, and the
+             * server would reject a mute against yourself anyway. The state
+             * reaches the other players on the next tick, from the report
+             * voice already publishes on change. */
+            voiceSetSelfMuted(!voiceIsSelfMuted());
+        } else {
+            /* Into the saved list, which sets both legs — the local one
+             * covers the round trip while the server is being told, and the
+             * server is the authority — and keeps the mute for the next time
+             * this player is seen. Voice only: that player's chat still
+             * shows. With no room left in the list, the mute is set for this
+             * game only. */
+            const bool nowMuted = !voiceIsPlayerMuted(playerNum);
+            if (!sdl3ImguiSetPlayerSavedMute(cs, (unsigned char)playerNum,
+                                             SAVED_MUTE_VOICE, nowMuted)) {
+                sdl3ImguiSetPlayerGameMute(cs, (unsigned char)playerNum,
+                                           SAVED_MUTE_VOICE, nowMuted);
             }
         }
     }
@@ -12466,68 +11914,91 @@ void renderPlayerMicCell(ClientSim *cs, int playerNum, uint8_t clientFlags,
 }
 #endif
 
-/* One player's smart-ping mute cell for a player row, beside the voice cell.
- * A size x size toggle: click it to hide (mute) or show that player's smart
- * pings for this client, locally and on the server. Independent of the voice
- * mute, so it is not gated on WINBOLO_VOICE and draws in every build. The
- * local player's own row draws a blank of the same size — you always see your
- * own pings and the server rejects a ping-mute against yourself — so the name
- * still starts at the same x on that row.
+/* One player's chat toggle for a player row. See sdl3imgui.h. */
+void renderPlayerChatMuteCell(struct ClientSim *cs, int playerNum,
+                              uint8_t clientFlags, bool isSelf, float size,
+                              float hitW, float hitH) {
+    const ImVec2 hit(ImMax(hitW, size), ImMax(hitH, size));
+    if (isSelf || (clientFlags & PLAYER_FLAG_BOT) ||
+        playerNum < 0 || playerNum >= MAX_PLAYERS) {
+        ImGui::Dummy(hit);
+        return;
+    }
+    const bool muted = clientSimIsChatMuted(cs, (uint8_t)playerNum) ||
+        (sdl3ImguiPlayerSavedMutes((unsigned char)playerNum) & SAVED_MUTE_CHAT);
+    char label[32];
+    snprintf(label, sizeof(label), "##chat%d", playerNum);
+    ImVec2 centre;
+    const bool clicked = rowToggleButton(label, hit, &centre);
+    if (muted) {
+        drawSizedIcon(ROW_BADGE_CHAT_MUTED, true, centre, size,
+                      ImGui::GetColorU32(ImVec4(1.0f, 1.0f, 1.0f, 1.0f)));
+    } else {
+        drawSizedIcon("data/ui/chat.svg", false, centre, size,
+                      ImGui::GetColorU32(ROW_TOGGLE_TINT_OFF));
+    }
+    rowToggleTooltip(playerNum, muted, muted ? STR_PLAYER_TIP_CHAT_MUTED
+                                             : STR_PLAYER_TIP_CHAT_SHOWN);
+    imguiHandOnHover();
+    if (clicked) {
+        /* Into the saved list, which keeps it for the next time this player
+         * is seen and applies it at once. With no room left in the list, the
+         * mute is set for this game only. */
+        if (!sdl3ImguiSetPlayerSavedMute(cs, (unsigned char)playerNum,
+                                         SAVED_MUTE_CHAT, !muted)) {
+            sdl3ImguiSetPlayerGameMute(cs, (unsigned char)playerNum,
+                                       SAVED_MUTE_CHAT, !muted);
+        }
+    }
+}
+
+/* One player's smart-ping mute toggle for a player row, beside the voice
+ * cell. Independent of the voice mute, so it is not inside the voice test
+ * and draws in every build. The local player's own row draws a blank of the
+ * same size — you always see your own pings and the server rejects a
+ * ping-mute against yourself — so the cells after it stay in their column.
  *
  * The shape is the ping pie's own centre marker, data/ui/ping/standard.svg —
  * the pin a plain ping puts on the map — so the cell is read against what it
- * silences rather than against a letter. Muted draws standard-muted.svg, the
- * same pin slashed the way mic-muted.svg slashes the microphone, so the two
- * muted states in one row say it the same way. Colour carries it as well as
- * shape, dim when pings are shown and red when they are not, because at a
- * badge's size a diagonal bar is a few pixels and should not be the only
- * thing separating the two. A tooltip names the state either way. */
+ * silences rather than against a letter: grey while their pings show, and
+ * the red badge with that pin struck through while they are hidden, the same
+ * badge the chat and voice toggles use. A tooltip names the state either
+ * way. */
 void renderPlayerPingMuteCell(struct ClientSim *cs, int playerNum, bool isSelf,
-                              float size) {
+                              float size, float hitW, float hitH) {
+    const ImVec2 hit(ImMax(hitW, size), ImMax(hitH, size));
     if (isSelf) {
-        ImGui::Dummy(ImVec2(size, size));
+        ImGui::Dummy(hit);
         return;
     }
-
-    ensureWbnIconsLoaded();
-    bool muted = clientSimIsPingMuted(cs, playerNum);
-    SDL_Texture *pingTex = muted ? s_iconPingMuted[activeIconSlot()]
-                                 : s_iconPing[activeIconSlot()];
-    if (!pingTex) {
-        /* An SVG that would not load must still hold the column, or the
-         * name and the ping column shift between rows. */
-        ImGui::Dummy(ImVec2(size, size));
-        return;
-    }
-    const ImVec4 pingTint = muted ? ImVec4(0.95f, 0.35f, 0.35f, 1.0f)
-                                  : ImVec4(0.70f, 0.70f, 0.70f, 1.0f);
+    const bool muted = clientSimIsPingMuted(cs, playerNum);
     char label[32];
     snprintf(label, sizeof(label), "##ping%d", playerNum);
-
-    /* Zero FramePadding so the button is exactly the icon: the default
-     * padding would make this cell taller than the row's other cells and
-     * leave a dead strip down the row. The same three transparent button
-     * colours the mic cell pushes, so the two sit alike. */
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 0.0f));
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(1, 1, 1, 0.08f));
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(1, 1, 1, 0.15f));
-    bool clicked = ImGui::ImageButton(label, (ImTextureID)pingTex,
-                                      ImVec2(size, size),
-                                      ImVec2(0, 0), ImVec2(1, 1),
-                                      ImVec4(0, 0, 0, 0), pingTint);
-    ImGui::PopStyleColor(3);
-    ImGui::PopStyleVar();
-    imguiHelpTooltip(langGetText(muted ? STR_PLAYER_TIP_PING_MUTED
-                                       : STR_PLAYER_TIP_PING_SHOWN));
+    ImVec2 centre;
+    const bool clicked = rowToggleButton(label, hit, &centre);
+    if (muted) {
+        drawSizedIcon(ROW_BADGE_PINGS_MUTED, true, centre, size,
+                      ImGui::GetColorU32(ImVec4(1.0f, 1.0f, 1.0f, 1.0f)));
+    } else {
+        drawSizedIcon("data/ui/ping/standard.svg", false, centre, size,
+                      ImGui::GetColorU32(ROW_TOGGLE_TINT_OFF));
+    }
+    rowToggleTooltip(playerNum, muted, muted ? STR_PLAYER_TIP_PING_MUTED
+                                             : STR_PLAYER_TIP_PING_SHOWN);
     imguiHandOnHover();
     if (clicked) {
         bool nowMuted = !muted;
-        /* Both legs: the local one reflects the toggle at once while the
-         * server is told, and the server is the authority that stops
-         * delivering that player's pings. */
-        clientSimSetPingMuted(cs, playerNum, nowMuted);
-        clientSimNetSendPlayerPingMute(cs, (BYTE)playerNum, nowMuted);
+        /* A player goes into the saved list, which sets both legs and keeps
+         * the mute for the next time they are seen. A bot has no name worth
+         * saving, and a full list has no room, so those pings are hidden for
+         * this game only. Both legs either way: the local one reflects the
+         * toggle at once while the server is told, and the server is the
+         * authority that stops delivering that player's pings. */
+        if (!sdl3ImguiSetPlayerSavedMute(cs, (unsigned char)playerNum,
+                                         SAVED_MUTE_PINGS, nowMuted)) {
+            sdl3ImguiSetPlayerGameMute(cs, (unsigned char)playerNum,
+                                       SAVED_MUTE_PINGS, nowMuted);
+        }
     }
 }
 
@@ -12580,6 +12051,21 @@ void sdl3ImguiCleanup(void) {
     s_showGameInfo     = false;
     s_showSendMsg      = false;
     s_showPlayersPanel = false;
+    /* A tutorial message still up, or waiting to come back after another
+       popup took its place (Leave Game from the pause menu opened over it),
+       belongs to the game that is ending: drop it and lift its pause, or the
+       next game would start paused under the old message. */
+    tutorialOverlayReset();
+    if (s_lastTutorialPause) {
+        windowTutorialPause(nullptr, false);
+        s_lastTutorialPause = false;
+    }
+    /* The Controller Disconnected box goes with the game as well, up or
+       waiting to come back. Each host clears the lost-controller pause as
+       the game ends, and the pause is only turned on when a controller
+       disconnects, so a box left open would come up in the next game with a
+       single player game running behind it. */
+    controllerDisconnectClose();
     inputGamepadShutdown();
     /* All of these were made on the Map Overview pop-out's renderer. The
        renderer is kept for the next game (see popOutCreate), and each is made

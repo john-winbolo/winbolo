@@ -928,7 +928,7 @@ static void renderBreadcrumbSegments(MapChooserState *state,
                 ImVec2 b = ImGui::GetItemRectMax();
                 dl->AddLine(ImVec2(a.x, b.y - 1.0f),
                             ImVec2(b.x, b.y - 1.0f),
-                            IM_COL32(115, 178, 255, 255));
+                            IM_COL32(115, 178, 255, 255), 1.0f, ImDrawFlags_StrokeLegacy);
             }
             if (ImGui::IsItemClicked()) {
                 SDL_strlcpy(state->pendingJumpPath, prefix.c_str(),
@@ -2951,7 +2951,7 @@ bool mapChooserRender(MapChooserState *state, SDL_Renderer *renderer,
         float cx = splPos.x + kSplitterW * 0.5f;
         dl->AddLine(ImVec2(cx, splPos.y + 2.0f),
                     ImVec2(cx, splPos.y + height - 2.0f),
-                    col, 1.5f);
+                    col, 1.5f, ImDrawFlags_StrokeLegacy);
     }
     ImGui::SameLine(0, 0.0f);
 
