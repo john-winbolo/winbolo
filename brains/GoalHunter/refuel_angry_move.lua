@@ -172,7 +172,8 @@ function M.step(state, world, info, S, now, x)
     S.angry_lwhy = S.angry_why
     -- One-line debug condition: lua_strip drops a BRAIN_DEBUG_MODE `if`
     -- line by line, so a condition split over two lines broke opt/.
-    if BRAIN_DEBUG_MODE and not S.angry_pick and require("goals").refuel_carry_job_spot(state, info) then
+    -- BRAIN_DEBUG_NO_FEEDBACK: no such find (its A* fallback is charged work).
+    if BRAIN_DEBUG_MODE and not C.BRAIN_DEBUG_NO_FEEDBACK and not S.angry_pick and require("goals").refuel_carry_job_spot(state, info) then
       local _, wb = M.find(state, world, info, S, now, true)
       local rank = { ally_claimed = 3, low_stock = 2, no_safe_base = 1 }
       if wb and (rank[wb] or 0) > (rank[S.angry_why] or 0) then S.angry_lwhy = wb .. "(tank_reach)" end

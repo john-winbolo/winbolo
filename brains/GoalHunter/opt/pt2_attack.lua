@@ -661,7 +661,8 @@ M._exist_lane_lines = exist_lane_lines
 -- Does v2 run for this take? false: after_scan hands v1's sscan back as is.
 local function v2_wanted(goal)
   local master = C.PILLTAKE_V2_EVALUATOR
-  local log = BRAIN_DEBUG_MODE and C.PT2_SIDE_BY_SIDE_LOG and _G._PRINT2_ENABLED
+  -- BRAIN_DEBUG_NO_FEEDBACK: no side-by-side run (it changed play)
+  local log = BRAIN_DEBUG_MODE and C.PT2_SIDE_BY_SIDE_LOG and not C.BRAIN_DEBUG_NO_FEEDBACK and _G._PRINT2_ENABLED
   if not master and not log then return false end
   if master and not goal._is_ppt and not log then return false end
   return true
@@ -674,6 +675,7 @@ end
 -- (M.v1_needed).
 function M.v2_first(goal)
   if not (C.PT2_V2_FIRST and C.PILLTAKE_V2_EVALUATOR and goal._is_ppt) then return false end
+  -- BRAIN_DEBUG_NO_FEEDBACK: a debug run keeps production's order
   return true
 end
 
@@ -778,7 +780,7 @@ end
 -- ends here too, so both give the same answer for the same inp and res.
 local function finish(a, inp, res, cost)
   local master = C.PILLTAKE_V2_EVALUATOR
-  local log = BRAIN_DEBUG_MODE and C.PT2_SIDE_BY_SIDE_LOG and _G._PRINT2_ENABLED
+  local log = BRAIN_DEBUG_MODE and C.PT2_SIDE_BY_SIDE_LOG and not C.BRAIN_DEBUG_NO_FEEDBACK and _G._PRINT2_ENABLED
   local goal, pill = a.goal, a.pill
   local viz_on = BRAIN_DEBUG_MODE and PV.any_on()
   if not inp or not res then return a.sscan end
@@ -1572,7 +1574,9 @@ function M.after_scan(a)
   local t0 = clock_us()
   -- A v2 bug must never cost the take: v1's result stands. A budget kill
   -- is passed on, as attack.lua does for shield.scan.
-  local viz_on = BRAIN_DEBUG_MODE and PV.any_on()
+  -- keep_all (every point in the result) turns off v2's lazy single takes:
+  -- more C work. BRAIN_DEBUG_NO_FEEDBACK: the layers draw what v2 kept.
+  local viz_on = BRAIN_DEBUG_MODE and not C.BRAIN_DEBUG_NO_FEEDBACK and PV.any_on()
   local ok, inp, res = pcall(function()
     local i = M.build_inp(a.state, a.goal, a.info, a.world, a.pill, a.no_builder, a.npb, a.radius, a.now)
     if not i then return nil, nil end
@@ -1900,7 +1904,8 @@ local function run_part(sp, a)
       local i = M.build_inp(a.state, a.goal, a.info, a.world, a.pill, a.no_builder, a.npb, a.radius, a.now)
       -- PT2_SPLIT_FULL_VIZ: with time slices, the overlay's every point
       -- only on ask (it makes the run much slower than with no recording)
-      if i and BRAIN_DEBUG_MODE and PV.any_on() and (C.PT2_SPLIT_FULL_VIZ or not C.PT2_SLICE_BY_TIME) then
+      -- (BRAIN_DEBUG_NO_FEEDBACK: never, keep_all adds C work)
+      if i and BRAIN_DEBUG_MODE and not C.BRAIN_DEBUG_NO_FEEDBACK and PV.any_on() and (C.PT2_SPLIT_FULL_VIZ or not C.PT2_SLICE_BY_TIME) then
         i.keep_all = true
       end
       if not sp.sfb_off then sfb_prep(i, a) end

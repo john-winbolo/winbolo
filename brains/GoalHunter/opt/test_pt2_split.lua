@@ -30,6 +30,9 @@ if math.atan2 then
 end
 
 local C   = require("constants")
+-- These checks test the old debug path (the side-by-side v2 run, keep_all,
+-- v1 first, the tank-reach STAY log): BRAIN_DEBUG_NO_FEEDBACK off.
+C.BRAIN_DEBUG_NO_FEEDBACK = false
 -- the old (work budget) rules; the time rules have their own section
 C.PT2_SLICE_BY_TIME = false
 -- these tests stub pilltake_v2_old: run the old evaluator (pt2_eval)

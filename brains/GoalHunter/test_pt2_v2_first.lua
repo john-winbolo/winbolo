@@ -306,10 +306,15 @@ do
     _G.BRAIN_DEBUG_MODE = true; _G._PRINT2_ENABLED = true
     local was = C.PT2_SIDE_BY_SIDE_LOG
     C.PT2_SIDE_BY_SIDE_LOG = true
+    -- BRAIN_DEBUG_NO_FEEDBACK on (the default): a debug run keeps
+    -- production's order, so it plays the production game
+    check("no feedback (default on): debug run with the log: on", C.BRAIN_DEBUG_NO_FEEDBACK == true and PA.v2_first(g) == true, nil)
+    C.BRAIN_DEBUG_NO_FEEDBACK = false
     check("debug run with the PT2_CMP log: off (v1 first)", PA.v2_first(g) == false, nil)
     C.PT2_SIDE_BY_SIDE_LOG = false
     check("debug run, log off: on", PA.v2_first(g) == true, nil)
     C.PT2_SIDE_BY_SIDE_LOG = was
+    C.BRAIN_DEBUG_NO_FEEDBACK = true
     _G.BRAIN_DEBUG_MODE = false; _G._PRINT2_ENABLED = false
   end
   check("v1_needed: not for v2's plan", PA.v1_needed({ pt2 = true }) == false, nil)

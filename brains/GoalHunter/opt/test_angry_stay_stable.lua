@@ -57,6 +57,9 @@ package.loaded["base_shield_v2"] = {
 }
 
 local C = require("constants")
+-- These checks test the old debug path (the side-by-side v2 run, keep_all,
+-- v1 first, the tank-reach STAY log): BRAIN_DEBUG_NO_FEEDBACK off.
+C.BRAIN_DEBUG_NO_FEEDBACK = false
 local RAM = require("refuel_angry_move")
 C.REFUEL_ANGRY_PILL_MOVE = true
 

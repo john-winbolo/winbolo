@@ -1347,14 +1347,36 @@ M.REPOSITION_DOUBLE_RANGE = 10                 -- Andrew, 2026-12-05: tiles, sam
 -- KEEL / MAST: off.
 M.PILLTAKE_V2_EVALUATOR = true
 -- Debug only: with BRAIN_DEBUG_MODE and print2 on, run v2 next to v1 at each
--- shield scan and log one PT2_CMP line (no effect on play; the strip removes
--- the call from opt/, so prod never runs it).
+-- shield scan and log one PT2_CMP line (the strip removes the call from
+-- opt/, so prod never runs it). It did change play under the model clock
+-- (extra v2 work, split run ticks), so BRAIN_DEBUG_NO_FEEDBACK (on by
+-- default) turns it off.
 M.PT2_SIDE_BY_SIDE_LOG = true
 -- Debug only: a headless debug run (winbolods -brain-debug) records the
 -- pt2_* BrainTest layers, so a loaded session can show them. Each v2
 -- evaluation then also keeps every candidate and walks the shadow cells
 -- (pt2_shadow). No effect on play; the strip removes it from opt/.
 M.PT2_RECORD_LAYERS = true
+-- BRAIN_DEBUG_NO_FEEDBACK (2026-12-12, Andrew: "if you can find a way to
+-- make opt games deterministic that works"): a debug tool knob, not bot
+-- play. On: a -brain-debug game (viz, pool, jsonl, print2) plays the same
+-- game as the same command line without -brain-debug under the model clock
+-- (same snaps, same end). The debug work does nothing that changes a
+-- decision or adds pill take v2 / A* / Dijkstra work, which the model clock
+-- charges:
+--   * no side-by-side v2 run on a take v2 does not drive
+--     (PT2_SIDE_BY_SIDE_LOG; it also made the split run wait its ticks);
+--   * the pt2_* layers do not move v2 behind v1's shield.scan
+--     (PT2_V2_FIRST) and do not set keep_all (no lazy single takes);
+--   * no debug-only refuel_angry_move tank-reach find (A* fallback).
+--   * the pill_roles and pill_portfolio viz read pill roles with peek, so
+--     they do not move the 60 s role cache the reposition scan reads.
+-- The pt2_* layers still draw from v2's own result when v2 runs for play.
+-- Off: the old debug runs (more logs, not the production game). It changes
+-- nothing in a game without -brain-debug. PRESETS.mast and PRESETS.keel:
+-- not listed, so on (true) there too (test_preset_mast rule 1: a preset
+-- entry must differ from the default).
+M.BRAIN_DEBUG_NO_FEEDBACK = true
 -- Chains (N >= 2): a hostile pill met by the target's shells before they
 -- reach the tank is a link; the take then counts it as a kill. Off: v2 at
 -- N = 1 only (a link gives no credit). KEEL / MAST: false.
