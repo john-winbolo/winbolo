@@ -85,7 +85,9 @@
 # the bindings numbered as for --wgsl, under the same name stem as in
 # scene3d_shaders.inc with "Wgsl" after it. scene3d_gpu.c takes these in
 # place of scene3d_shaders.inc where SCENE3D_SHADERS_WGSL is defined. The entry
-# point is "main". Needs glslc and naga.
+# point is "main". The texture slots in WGSL_DEPTH_SLOTS (the scene's shadow
+# map) are declared texture_depth_2d, so that WebGPU reads the depth texture
+# bound there as it is (wgsl_depth_slot). Needs glslc and naga.
 #
 # Usage:
 #   python3 tools/build_scene3d_shaders.py
@@ -181,6 +183,14 @@ NAGA_OPTIONS = ["--keep-coordinate-space"]
 # both inside branches on values read per pixel, as HLSL and GLSL allow. The
 # directive turns that check off for the whole module.
 WGSL_HEADER = "diagnostic(off, derivative_uniformity);\n\n"
+
+# Fragment texture slots that hold a depth texture, by source file, for
+# --wgsl-inc. HLSL declares them as Texture2D and reads them with
+# SampleLevel(..., 0).r through a nearest-pixel sampler (scene3d_gpu.c binds
+# samplerNearest there); WebGPU reads a depth texture only where the shader
+# declares texture_depth_2d, so wgsl_depth_slot turns each such slot into one.
+# scene3d.frag.hlsl's slot 1 is the shadow map (uShadowMap).
+WGSL_DEPTH_SLOTS = {"scene3d.frag.hlsl": (1,)}
 
 BYTES_PER_LINE = 12
 
@@ -408,6 +418,71 @@ def spirv_rebind_samplers(code):
     return struct.pack(f"<{len(words)}I", *words)
 
 
+def wgsl_depth_slot(text, slot, where):
+    """naga's WGSL with fragment texture slot `slot` declared as
+    texture_depth_2d. Every read of it must be textureSampleLevel with the
+    slot's own sampler at level 0, which naga writes from HLSL's
+    SampleLevel(sampler, uv, 0); each becomes the same read of the depth
+    texture (level 0 given as an integer, as WGSL takes it for a depth
+    texture), its value spread over a vec4 so that the .x the code goes on to
+    take is the depth, as the float texture's red was. Anything else stops
+    the script, as the slot could then not be read the same way."""
+    def stop(why):
+        print(f"error: {where}: texture slot {slot}: {why}", file=sys.stderr)
+        sys.exit(1)
+
+    texture_decl = re.search(
+        rf"@group\(2\) @binding\({2 * slot}\)\nvar (\w+): texture_2d<f32>;\n",
+        text)
+    sampler_decl = re.search(
+        rf"@group\(2\) @binding\({2 * slot + 1}\)\nvar (\w+): sampler;\n", text)
+    if texture_decl is None or sampler_decl is None:
+        stop("not declared as texture_2d<f32> with a sampler")
+    texture, sampler = texture_decl.group(1), sampler_decl.group(1)
+    text = (text[:texture_decl.start()] +
+            texture_decl.group(0).replace("texture_2d<f32>",
+                                          "texture_depth_2d") +
+            text[texture_decl.end():])
+    call = f"textureSampleLevel({texture}, {sampler}, "
+    out = []
+    at = 0
+    reads = 0
+    for use in re.finditer(rf"\b{texture}\b", text):
+        start = use.start()
+        if start < at:
+            continue
+        if text.startswith(f"var {texture}: ", start - 4):
+            continue
+        open_at = start - len("textureSampleLevel(")
+        if not text.startswith(call, open_at):
+            stop(f"{texture} is used other than by {call.strip()}...)")
+        depth = 0
+        end = open_at + len("textureSampleLevel")
+        last_comma = None
+        for i in range(end, len(text)):
+            if text[i] == "(":
+                depth += 1
+            elif text[i] == ")":
+                depth -= 1
+                if depth == 0:
+                    end = i
+                    break
+            elif text[i] == "," and depth == 1:
+                last_comma = i
+        else:
+            stop("a read of it does not close")
+        if text[last_comma + 1:end].strip() != "0f":
+            stop("a read of it is not at level 0")
+        out.append(text[at:open_at])
+        out.append("vec4<f32>(" + text[open_at:last_comma] + ", 0i))")
+        at = end + 1
+        reads += 1
+    if reads == 0:
+        stop("never read")
+    out.append(text[at:])
+    return "".join(out)
+
+
 def build_wgsl(glslc, spirv_cross, naga, check):
     """Every shader, and the web test's own builds (WEB_TEST_SHADERS), as
     GLSL ES 3.00 and WGSL, in a script for the web shader test alone."""
@@ -467,7 +542,9 @@ def build_wgsl_inc(glslc, naga, check):
         " * vertex shader's textures and samplers are in @group(0) and its",
         " * uniforms in @group(1); a fragment shader's in @group(2) and",
         " * @group(3). Texture slot n is @binding(2n), its sampler",
-        " * @binding(2n + 1), and uniform slot n @binding(n).",
+        " * @binding(2n + 1), and uniform slot n @binding(n). The scene's",
+        " * shadow map (fragment texture slot 1 of kScene3dFrag and",
+        " * kScene3dFragDistance) is a texture_depth_2d.",
         " */",
         "",
     ]
@@ -485,6 +562,8 @@ def build_wgsl_inc(glslc, naga, check):
             rebound.write_bytes(spirv_rebind_samplers(spv.read_bytes()))
             run([naga] + NAGA_OPTIONS + [str(rebound), str(wgsl)])
             text = WGSL_HEADER + wgsl.read_text(encoding="utf-8")
+            for slot in WGSL_DEPTH_SLOTS.get(source, ()):
+                text = wgsl_depth_slot(text, slot, stem)
             lines.append(f"static const char {stem}Wgsl[] =")
             lines += c_string_lines(text)
             lines[-1] += ";"

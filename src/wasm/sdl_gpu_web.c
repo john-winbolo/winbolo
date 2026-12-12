@@ -48,13 +48,17 @@
  *   declarations, made when the shader is: a texture whose
  *   slot declares a sampler is a filterable float texture,
  *   one without (read with textureLoad) an unfilterable one,
- *   and a texture_depth_* a depth texture. What is bound is
- *   fitted to that: a depth texture bound where a
- *   filterable float texture is declared is read through a
- *   float copy of it (its "mirror"), which is brought up to
- *   date at the end of every pass that draws into it; a
- *   colour texture bound where a depth texture is declared
- *   is replaced by a 1x1 depth texture holding 1.0.
+ *   and a texture_depth_* a depth texture, whose sampler is
+ *   a non-filtering one (or a comparison sampler where the
+ *   WGSL says sampler_comparison). What is bound is fitted
+ *   to that: a depth texture bound where a depth texture is
+ *   declared is read as it is; one bound where a filterable
+ *   float texture is declared is read through a float copy
+ *   of it (its "mirror"), which is brought up to date at the
+ *   end of every pass that draws into it; a colour texture
+ *   bound where a depth texture is declared is replaced by a
+ *   1x1 depth texture holding 1.0, and a filtering sampler
+ *   bound for a depth texture by a nearest-pixel one.
  *
  *   Errors. Calls that SDL would refuse are refused here the
  *   same way: false or NULL, with SDL_GetError saying why.
@@ -230,6 +234,7 @@ struct SDL_GPUSampler {
   WGPUSampler sampler;
   Uint64 serial;
   bool comparison;
+  bool filtering;  /* a linear filter or mip filter: not for a depth texture */
   struct SDL_GPUSampler *nextLater;
 };
 
@@ -316,7 +321,10 @@ struct SDL_GPUFence {
   char why[160];    /* WebGPU's report, once failed */
 };
 
-typedef enum { OP_ENCODED, OP_WRITE_BUFFER, OP_WRITE_TEXTURE } OpKind;
+/* OP_MIRROR: a depth texture no shader had read when a pass drew into it;
+   at submit its float copy is brought up to date there if a shader has
+   since read it as a float texture (mirrorLater). */
+typedef enum { OP_ENCODED, OP_WRITE_BUFFER, OP_WRITE_TEXTURE, OP_MIRROR } OpKind;
 
 typedef struct Op {
   OpKind kind;
@@ -329,6 +337,7 @@ typedef struct Op {
   TransferBlock *block;
   Uint32 srcOffset;
   Uint32 size;
+  struct SDL_GPUTexture *mirrorOf; /* OP_MIRROR */
 } Op;
 
 typedef struct Download {
@@ -1192,6 +1201,9 @@ SDL_GPUSampler *SDL_CreateGPUSampler(SDL_GPUDevice *device,
   s->device = device;
   s->serial = device->nextSerial++;
   s->comparison = createinfo->enable_compare;
+  s->filtering = desc.magFilter == WGPUFilterMode_Linear ||
+                 desc.minFilter == WGPUFilterMode_Linear ||
+                 desc.mipmapFilter == WGPUMipmapFilterMode_Linear;
   s->sampler = wgpuDeviceCreateSampler(device->device, &desc);
   if (s->sampler == NULL) {
     SDL_free(s);
@@ -1577,8 +1589,11 @@ static WGPUBindGroupLayout makeSlotLayout(SDL_GPUDevice *d, const SlotDecl *slot
       WGPUBindGroupLayoutEntry se = WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT;
       se.binding = (uint32_t)(2 * i + 1);
       se.visibility = stage;
-      se.sampler.type = s->comparison ? WGPUSamplerBindingType_Comparison
-                                      : WGPUSamplerBindingType_Filtering;
+      /* WebGPU samples a depth texture only with a non-filtering or a
+         comparison sampler. */
+      se.sampler.type = s->comparison           ? WGPUSamplerBindingType_Comparison
+                        : s->kind == SLOT_DEPTH ? WGPUSamplerBindingType_NonFiltering
+                                                : WGPUSamplerBindingType_Filtering;
       entries[n++] = se;
     }
   }
@@ -2415,6 +2430,7 @@ static UniformBlock *blockTake(SDL_GPUCommandBuffer *c) {
 }
 
 static void downloadsStart(SDL_GPUCommandBuffer *c, SDL_GPUFence *fence);
+static bool mirrorStart(SDL_GPUDevice *d, struct SDL_GPUTexture *t);
 
 /* Hands the recorded work to the queue in order. */
 static bool commandBufferRun(SDL_GPUCommandBuffer *c, SDL_GPUFence *fence) {
@@ -2448,6 +2464,11 @@ static bool commandBufferRun(SDL_GPUCommandBuffer *c, SDL_GPUFence *fence) {
       if (!lost) wgpuQueueSubmit(d->queue, (size_t)nb, batch);
       for (int k = 0; k < nb; k++) wgpuCommandBufferRelease(batch[k]);
       nb = 0;
+    }
+    if (op->kind == OP_MIRROR) {
+      /* After the pass, before the work recorded after it. */
+      if (!lost && op->mirrorOf->mirrorWanted) mirrorStart(d, op->mirrorOf);
+      continue;
     }
     if (op->kind == OP_WRITE_BUFFER) {
       if (!lost) {
@@ -2617,6 +2638,7 @@ bool SDL_CancelGPUCommandBuffer(SDL_GPUCommandBuffer *command_buffer) {
       wgpuCommandBufferRelease(op->commands);
       continue;
     }
+    if (op->kind == OP_MIRROR) continue;
     if (op->kind == OP_WRITE_BUFFER) wgpuBufferRelease(op->buffer);
     if (op->kind == OP_WRITE_TEXTURE) wgpuTextureRelease(op->dst.texture);
     op->block->pending--;
@@ -3073,12 +3095,31 @@ static void mirrorRefresh(SDL_GPUCommandBuffer *c, SDL_GPUTexture *t) {
   c->encoderUsed = true;
 }
 
-/* Makes the float copy of a depth texture that a shader is to read for
-   the first time, filled at once from what the GPU's work submitted so far
-   has left in it. A command buffer recorded at the same time (a shadow pass
-   recorded beside the picture that reads it) and submitted first brings it
-   up to date again as its pass ends, so the reading draw sees what that
-   pass drew, as it would read the depth texture itself. */
+/* After a pass that drew into a depth texture no shader has read yet: the
+   work recorded so far is cut off here, and at submit the float copy is
+   brought up to date in this place if by then a shader has read the
+   texture as a float texture (OP_MIRROR in commandBufferRun). A texture
+   that is only ever read as a depth texture never has a copy made. */
+static void mirrorLater(SDL_GPUCommandBuffer *c, SDL_GPUTexture *t) {
+  encoderCut(c);
+  Op *op = opAdd(c);
+  if (op == NULL) {
+    c->failed = true;
+    return;
+  }
+  op->kind = OP_MIRROR;
+  op->mirrorOf = t;
+}
+
+/* Makes the float copy of a depth texture if it has none, and fills it at
+   once from what the GPU's work submitted so far has left in it. Called
+   when a shader is to read the texture as a float texture for the first
+   time, and at submit in the place of a pass that drew into it before any
+   shader had read it (mirrorLater): so a command buffer recorded at the
+   same time (a shadow pass recorded beside the picture that reads it) and
+   submitted first brings the copy up to date where its pass ended, and the
+   reading draw sees what that pass drew, as it would read the depth
+   texture itself. */
 static bool mirrorStart(SDL_GPUDevice *d, SDL_GPUTexture *t) {
   if (!mirrorMake(d, t)) return false;
   WGPUCommandEncoder enc = wgpuDeviceCreateCommandEncoder(d->device, NULL);
@@ -3250,6 +3291,11 @@ static bool texturesBind(SDL_GPUCommandBuffer *c, int stage) {
     entries[n++] = e;
     if (decl->sampler) {
       SDL_GPUSampler *s = sb->samplers[i] ? sb->samplers[i] : standinSampler(d);
+      if (s != NULL && decl->kind == SLOT_DEPTH && !decl->comparison && s->filtering) {
+        sayOnce("a filtering sampler is bound for a depth texture; a nearest-pixel "
+                "sampler is used in its place");
+        s = standinSampler(d);
+      }
       if (s == NULL) return SDL_SetError("No sampler to bind");
       WGPUBindGroupEntry se = WGPU_BIND_GROUP_ENTRY_INIT;
       se.binding = (uint32_t)(2 * i + 1);
@@ -3662,10 +3708,14 @@ void SDL_EndGPURenderPass(SDL_GPURenderPass *render_pass) {
   if (s_skipMirrors) t = NULL;
 #endif
   /* A depth texture drawn here that a shader reads as a float texture
-     (or that no shader has read yet) gets its float copy redone. */
-  if (t != NULL && (t->mirrorWanted || !t->everBound) &&
-      t->info.type == SDL_GPU_TEXTURETYPE_2D && t->samples == 1) {
-    mirrorRefresh(c, t);
+     gets its float copy redone; one that no shader has read yet, at submit
+     if a shader has read it as a float texture by then. */
+  if (t != NULL && t->info.type == SDL_GPU_TEXTURETYPE_2D && t->samples == 1) {
+    if (t->mirrorWanted) {
+      mirrorRefresh(c, t);
+    } else if (!t->everBound) {
+      mirrorLater(c, t);
+    }
   }
 }
 
