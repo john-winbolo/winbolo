@@ -9863,9 +9863,10 @@ function Brain.think(info)
     else
       -- C.QUICK_REPAIR_LAG_AWARE: the record stays D - 1 more thinks (D =
       -- the key delay), as the man leaves the tank D thinks after the order.
+      -- C.LGM_DISPATCH_KEEP_SEEN: the record stays until the brain has seen
+      -- him out on this errand and back in (danger.dispatch_done).
       if state._lgm_dispatch and info.man_status == C.LGM_INTANK
-         and (now - (state._lgm_dispatch.tick or 0))
-             > 1 + require("quick_repair").lag_d(state) then
+         and require("danger").dispatch_done(state, info, now) then
         state._lgm_dispatch = nil  -- LGM home again; advert the clear
       end
       bse.lgmd = "-"

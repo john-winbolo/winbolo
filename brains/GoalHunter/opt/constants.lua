@@ -9769,6 +9769,41 @@ M.BUILDER_OUT_RESIM_EVERY   = 50    -- 1 s
 -- BUILDER_OUT_RESIM_EVERY ticks.
 -- PRESETS.mast and PRESETS.keel = false.
 M.BUILDER_OUT_DODGE = true
+-- LGM_DISPATCH_KEEP_SEEN (Andrew 2026-12-12, "Yes, fix it"; arena
+-- ex9_lag_on with -brain-lag-ms 100, brain t=951-1006). The dispatch
+-- record (state._lgm_dispatch, init.lua) was cleared 1 + D thinks after
+-- the order (D = quick_repair.lag_d, the key delay) while the builder still
+-- read as in the tank. Under lag the brain sees him leave later (the order's
+-- trip plus the view's age), so the record was gone before he was seen out:
+-- every builder-out model then took the "back" branch (no walk out, no stand).
+-- true => the record stays until the brain has seen the builder out on that
+-- errand (danger.fire_block own.seen_out) and back in the tank. An order he
+-- never acts on is cleared at 1 + D + the view's age in thinks (info.ping_ms
+-- split as the engine does: ((ping + 10) / 20) / 2, the pill shot
+-- prediction's `down`). No new numbers. false => the old clear.
+-- PRESETS.mast and PRESETS.keel = false.
+M.LGM_DISPATCH_KEEP_SEEN = true
+-- BUILDER_SIM_STUCK_BLESS (Andrew 2026-12-12; arena ex9_lag_on). In the
+-- builder-out sims' walk home ("back": no stand left), a builder on a
+-- square with man speed 0 (the wall he just built) never moved when no
+-- blessed square was set: the sim kept him on the wall square, a pill shell
+-- that clipped it "killed" him, and the dodge drove the tank off its base.
+-- The engine blesses his job square (lgm.c lgmMoveAway), so he walks off it
+-- at man_speed_refuel_base. true => in the walk home, when no blessed square
+-- is set and his own square has man speed 0, that square is blessed (C:
+-- brain_worldsim.c wsim_dodge; Lua: danger.lua walk_home and fb_timeline).
+-- No new numbers. false => the old walk (he stays). PRESETS.mast and
+-- PRESETS.keel = false.
+M.BUILDER_SIM_STUCK_BLESS = true
+-- BUILDER_OUT_DODGE_SHIELD_HOLD (Andrew 2026-12-12; arena ex9_lag_on).
+-- While the tank is parked on a base shield park point (steering.lua
+-- bsc_park_target: goal._bsc_park live and goal._bsc_arrived, the tank on
+-- that base), builder_move_veto does not run the builder-out dodge: the
+-- tank holds its covered park point. The base shield send already times the
+-- builder's trip to the pill's shots (BUILDER_PILL_SHOT_PRED). No new
+-- numbers. false => the dodge runs there too. PRESETS.mast and PRESETS.keel
+-- = false.
+M.BUILDER_OUT_DODGE_SHIELD_HOLD = true
 -- Send-steer lock guard (Andrew/Lead 2026-12-11; g06 bot2 brain t=7278-7515).
 -- A safe send with pill shots on the nav path locks the tank onto the
 -- c-sim track (danger.lua pill_send_check) for the trip. In g06 the track
@@ -12276,6 +12311,12 @@ M.PRESETS = {
     --   re-sim looks 250 ticks ahead.
     BUILDER_OUT_DODGE = false,
     BUILDER_OUT_RESIM_HORIZON = 250,
+    --   2026-12-12: the dispatch record clears 1 + D thinks after the order.
+    LGM_DISPATCH_KEEP_SEEN = false,
+    --   2026-12-12: the walk-home sims leave a builder on a speed-0 square.
+    BUILDER_SIM_STUCK_BLESS = false,
+    --   2026-12-12: the builder-out dodge runs on a base shield park point.
+    BUILDER_OUT_DODGE_SHIELD_HOLD = false,
     --   2026-12-11: the send-steer lock ends on a goal change or a hit,
     --   and a stale nav chain makes no track. KEEL held it to the end.
     BUILDER_SEND_NAV_LOCK_GUARD   = false,
@@ -13024,6 +13065,9 @@ M.PRESETS.mast = {
   BUILDER_SEND_MARGIN_EXACT         = false,  -- 2.2.1 had no send margin
   BUILDER_SIM_TANK_MOVE             = false,  -- 2.2.1 had no send sim
   BUILDER_OUT_DODGE                 = false,  -- 2.2.1 had no builder-out dodge
+  LGM_DISPATCH_KEEP_SEEN            = false,  -- 2026-12-12: 2.2.1 cleared the dispatch record 1 + D thinks after the order
+  BUILDER_SIM_STUCK_BLESS           = false,  -- 2026-12-12: 2.2.1 had no builder-out walk-home sim
+  BUILDER_OUT_DODGE_SHIELD_HOLD     = false,  -- 2026-12-12: 2.2.1 had no builder-out dodge
   BUILDER_OUT_RESIM_HORIZON         = 250,
   BUILDER_SEND_NAV_LOCK_GUARD       = false,
   ATTACK_PP_HOLD_SAFE_SPOT          = false,

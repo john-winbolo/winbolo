@@ -2235,6 +2235,16 @@ int brainWorldSimDodge(BrainWorldSim *sim, const WSimDodgeIn *in,
         TURNTYPE ang = utilCalcAngle(lx, ly, (WORLD) t.x, (WORLD) t.y);
         BYTE obs = 0;
         int tol = r->lgm_return_tolerance;
+        /* C.BUILDER_SIM_STUCK_BLESS: no blessed square, and his own square
+         * has man speed 0 (the wall he built): bless it, so he walks off it
+         * at the refuel base speed as from the engine's blessed job square. */
+        if (in->stuck_bless && bless_x == 0 && bless_y == 0 && !boat) {
+          BYTE smx = (BYTE) (lx >> 8), smy = (BYTE) (ly >> 8);
+          if (wsim_dodge_man_speed((void *) &c, smx, smy) <= 0) {
+            bless_x = smx;
+            bless_y = smy;
+          }
+        }
         lgmReturnStepCore(&lx, &ly, &bless_x, &bless_y, ang, boat,
                           (int) r->man_speed_refuel_base,
                           wsim_dodge_man_speed, (void *) &c, &obs);
@@ -2362,6 +2372,17 @@ int brainWorldSimDodgeTrack(const BrainWorldSim *sim, int n, int32_t *wx, int32_
   for (i = 0; i < n; i++) {
     wx[i] = sim->dodge->tx[i + 1];
     wy[i] = sim->dodge->ty[i + 1];
+  }
+  return n;
+}
+
+int brainWorldSimDodgeManTrack(const BrainWorldSim *sim, int n, int32_t *wx, int32_t *wy) {
+  int i;
+  if (!sim || !sim->dodge) return 0;
+  if (n > WSIM_DODGE_MAX_TICKS) n = WSIM_DODGE_MAX_TICKS;
+  for (i = 0; i < n; i++) {
+    wx[i] = sim->dodge->mx[i + 1];
+    wy[i] = sim->dodge->my[i + 1];
   }
   return n;
 }

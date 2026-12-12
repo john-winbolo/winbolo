@@ -295,6 +295,8 @@ VERDICT_CHECK = function(g)
     GATE_NAME or "?", PILL_SPEED, A.repairs, A.rep_late, A.rep_early, A.lgm_dead, A.rubble_trees, A.tank_dead, A.max_arm))
   if A.builds < 1 then return false, "no ring wall built; " .. s end
   if A.lgm_dead > 0 then return false, "builder died; " .. s end
+  -- the header's "the tank never died before its armour was full"
+  if (A.tank_dead_pre or 0) > 0 then return false, "tank died before full armour; " .. s end
   if EXPECT == "late" then
     if A.rep_late < 2 or A.rep_early > 0 then return false, "want 2+ repairs, all at 1 hit left; " .. s end
   elseif EXPECT == "early" then
@@ -310,12 +312,15 @@ end
 -- == Gate verdict (2026-12-11) ==
 -- knob off (old rule): PASS = the old bug shows:
 -- with -brain-lag-ms 100 the old rule still repairs at 2 hits left: 2+ early repairs.
+-- A tank death before full armour is a FAIL here too (2026-12-12): it is not
+-- the bug this pair shows (the repair timing), and the HELM knobs that keep
+-- the tank alive (LGM_DISPATCH_KEEP_SEEN and the rest) are on in both arenas.
 -- The arena's own check above still runs and logs its RESULT lines; only
 -- its pass/fail is replaced here.
 local result_lines = VERDICT_CHECK
 VERDICT_CHECK = function(g, tick)
   local ok, s = result_lines(g, tick)
   if not ok then s = (string.gsub(s, "^[^;]*; ", "", 1)) end
-  if A.builds >= 1 and A.rep_early >= 2 then return true, s end
-  return false, "bug did not show: want 2+ repairs at 2 hits left; " .. s
+  if A.builds >= 1 and A.rep_early >= 2 and (A.tank_dead_pre or 0) == 0 then return true, s end
+  return false, "bug did not show: want 2+ repairs at 2 hits left, tank alive to full armour; " .. s
 end
