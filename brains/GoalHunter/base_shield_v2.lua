@@ -114,16 +114,20 @@ M.mined = mined
 -- "stand": a wall or half wall stands (reuse). "forest": weak cover, the
 -- builder harvests it then builds. "can": a wall can go up. nil: no wall.
 -- Item 6: a boat square takes no wall.
+-- C.BSV2_WATER_WALL: "river": a road first, then the wall; swamp is "can".
+-- Off: river and swamp take no wall (nil).
 function M.square_class(world, mx, my)
   if not U.in_map(mx, my) then return nil end
   local tt = U.ttype(mx, my)
   if tt == C.T_BUILDING or tt == C.T_HALFBUILD then return "stand" end
-  if tt == C.T_RIVER or tt == C.T_DEEPSEA or tt == C.T_BOAT or tt == C.T_SWAMP
-     or tt == C.T_PILLBOX then return nil end
+  local water = C.BSV2_WATER_WALL
+  if (tt == C.T_RIVER and not water) or (tt == C.T_SWAMP and not water)
+     or tt == C.T_DEEPSEA or tt == C.T_BOAT or tt == C.T_PILLBOX then return nil end
   if world.base_at and world.base_at[U.mkey(mx, my)] then return nil end
   if require("pill_cover").pill_on_square(world, mx, my) then return nil end
   if mined(mx, my) then return nil end
   if tt == C.T_FOREST then return "forest" end
+  if tt == C.T_RIVER then return "river" end
   return "can"
 end
 
@@ -347,7 +351,7 @@ function M.plan_raw(state, world, pill, bmx, bmy, others, rays)
   for k = 1, 25 do
     for _, sk in ipairs(rsq[k] or {}) do
       local c = class_of(sk)
-      if not seen[sk] and (c == "can" or c == "forest") then
+      if not seen[sk] and (c == "can" or c == "forest" or c == "river") then
         seen[sk] = true
         local ex = exit_c[sk]
         if ex == nil then
@@ -374,7 +378,8 @@ function M.plan_raw(state, world, pill, bmx, bmy, others, rays)
           local m, nb = margin(i, j, w)
           local wk = walk_c[w]
           if not wk then wk = M.walk_gt(tcx, tcy, w % 256, floor(w / 256)); walk_c[w] = wk end
-          local t = { m == 8 and 0 or 1, 8 - m, 1, 0, class_of(w) == "forest" and 1 or 0,
+          local cw = class_of(w)
+          local t = { m == 8 and 0 or 1, 8 - m, 1, 0, (cw == "forest" or cw == "river") and 1 or 0,
                       other_sq[w] and 1 or 0, wk, cen, k }
           if better(t, bt) then best, bt = { i = i, j = j, w = w, m = m, nb = nb }, t end
         end
@@ -420,6 +425,7 @@ function M.plan_raw(state, world, pill, bmx, bmy, others, rays)
   if best.w then
     walls[1] = { mx = best.w % 256, my = floor(best.w / 256) }
     pk.forest = class_of(best.w) == "forest" or nil
+    pk.river = class_of(best.w) == "river" or nil
     pk.walk = walk_c[best.w]
   end
   return walls, pk
@@ -803,7 +809,7 @@ function M.gate(state, world, info, S, w, kind, now, x)
     -- may be reloading. Hold a build up to one interval from the loop
     -- start for the first fire, then time from it (c_far Dec 6: the man
     -- walked out before the first shot and died on the wall square).
-    if (kind == "build" or kind == "rebuild") and v and not v.f1 and v.t0 and now - v.t0 < I
+    if (kind == "build" or kind == "rebuild" or kind == "road") and v and not v.f1 and v.t0 and now - v.t0 < I
        and not (S.pill and M.land_square(S.pill.mx, S.pill.my, info.tankx, info.tanky)) then
       return false, string.format("first_fire wait=%d iv=%d", I - (now - v.t0), I)
     end
@@ -996,7 +1002,8 @@ function M.rebuild_fits(state, world, info, S, I, now)
   local best
   for _, w in ipairs(missing) do
     if U.ttype(w.mx, w.my) == C.T_FOREST then return true end
-    if M.square_class(world, w.mx, w.my) == "can" then
+    local sc = M.square_class(world, w.mx, w.my)
+    if sc == "can" or sc == "river" then
       local walk = M.walk_gt(tx, ty, w.mx, w.my)
       if walk + C.BSV2_ONSQUARE_GT <= I - C.BSV2_STEP_ON_LO then return true end
       if not best or walk < best.walk then best = { walk = walk, w = w } end

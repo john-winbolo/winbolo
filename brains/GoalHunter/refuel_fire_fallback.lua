@@ -50,6 +50,13 @@ local M = {}
 
 M.BLOCK_TICKS = 200
 
+-- Block on an unusable-pad abort: REFUEL_UNUSABLE_BLOCK_TICKS with
+-- REFUEL_REJECT_UNSHIELDABLE on, else the old BLOCK_TICKS.
+function M.abort_block_ticks()
+  if C.REFUEL_REJECT_UNSHIELDABLE then return C.REFUEL_UNUSABLE_BLOCK_TICKS end
+  return M.BLOCK_TICKS
+end
+
 -- Lazy requires: builder, attack and haul_avoid load after goals.lua.
 local function B()  return require("builder") end
 local function HA() return require("haul_avoid") end
@@ -150,6 +157,10 @@ function M.shield_verdict(state, world, info, tmx, tmy, hit)
     end
   end
   local need = C.BASE_SHIELD_BUILD_COST * nw
+  -- C.BSV2_WATER_WALL: a river wall square needs its road first.
+  for _, w in ipairs(walls or {}) do
+    if U.ttype(w.mx, w.my) == C.T_RIVER then need = need + C.ROAD_BUILD_TERRAIN[C.T_RIVER] end
+  end
   local trees = info.trees or 0
   local det = string.format("pill=(%d,%d) dist=%.1f wall=(%s,%s) walls=%d new=%d standing=%d park=%s trees=%d need=%d",
     pill.mx, pill.my, pdist or 0, tostring(wx), tostring(wy), nw + ns, nw, ns,
@@ -161,8 +172,8 @@ function M.shield_verdict(state, world, info, tmx, tmy, hit)
 end
 
 -- Block the goal base and clear the goal so the pool picks again.
-local function drop(state, g, now, src, reason)
-  U.set_blocked(state, U.mkey(g.mx, g.my), now + M.BLOCK_TICKS, src)
+local function drop(state, g, now, src, reason, ticks)
+  U.set_blocked(state, U.mkey(g.mx, g.my), now + (ticks or M.BLOCK_TICKS), src)
   require("attack").clear_attack_goal(state, reason)
   state._rff = nil
 end
@@ -206,11 +217,15 @@ local function on_pad(state, world, info, now, R, g, tmx, tmy)
   end
   local ok, why, det = M.shield_verdict(state, world, info, tmx, tmy, hit ~= nil)
   if ok == false then
+    -- Every shield_verdict false reason (builder_dead, no_wall_spot,
+    -- no_wood) says the pad is unusable: with REFUEL_REJECT_UNSHIELDABLE
+    -- block it REFUEL_UNUSABLE_BLOCK_TICKS (30 s, Andrew 2026-12-11).
+    local ticks = M.abort_block_ticks()
     if BRAIN_DEBUG_MODE then
       print2(string.format("REFUEL_FIRE_ABORT t=%d base#%s pad=(%d,%d) trig=%s why=%s %s arm=%d -> block %d, replan",
-        now, tostring(g.target_id), tmx, tmy, trig, why, det, info.armour or 0, M.BLOCK_TICKS))
+        now, tostring(g.target_id), tmx, tmy, trig, why, det, info.armour or 0, ticks))
     end
-    drop(state, g, now, "refuel_fire_abort", "refuel: pill fire on the pad, no shield (" .. why .. ")")
+    drop(state, g, now, "refuel_fire_abort", "refuel: pill fire on the pad, no shield (" .. why .. ")", ticks)
     return
   end
   if ok then R.wait = key end

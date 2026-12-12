@@ -260,6 +260,13 @@ for _, path in ipairs({ { "pool1", run_finalize }, { "eval_refuel", run_eval } }
           ce and tostring(ce._reject):find("^unshieldable{no_wood: trees=3 need=4 %(walls=1 river_roads=1%) forests=0}$") ~= nil,
           ce and ce._reject)
   end
+  -- 10b. River only, 5 trees, C.BSV2_WATER_WALL off: the planner takes no
+  -- river square, so neither does the pick (one square rule): no_wall_spot.
+  TREES = 5
+  C.BSV2_WATER_WALL = false
+  st = run(mkworld(), IN)
+  check(pname .. " river only, water walls off: #2 picked", pick(st) == 2, pick(st))
+  C.BSV2_WATER_WALL = true
   -- 11. no_wood on land: need 2.
   WALLS = {}
   TREES = 1
@@ -323,6 +330,11 @@ do
   state.took_damage_this_tick = true
   RFF.tick(state, world, info, 5010)
   check("8b: hit aborts builder_dead", log_has("REFUEL_FIRE_ABORT.*why=builder_dead") ~= nil, LOG[#LOG])
+  check("8b: knob on: the pad is blocked 30 s (REFUEL_UNUSABLE_BLOCK_TICKS)",
+        state.blocked and state.blocked[U.mkey(140, 121)] == 5010 + C.REFUEL_UNUSABLE_BLOCK_TICKS
+          and C.REFUEL_UNUSABLE_BLOCK_TICKS == 1500,
+        state.blocked and state.blocked[U.mkey(140, 121)])
+  check("8b: abort log says block 1500", log_has("REFUEL_FIRE_ABORT.*%-> block 1500, replan") ~= nil, LOG[#LOG])
   check("8b: pad marked", state._rexnb_hit and state._rexnb_hit[U.mkey(140, 121)] == 14,
         state._rexnb_hit and state._rexnb_hit[U.mkey(140, 121)])
   local ex, id = G.refuel_unshieldable(state, world, info, 140, 121)
@@ -334,6 +346,9 @@ do
   RFF.tick(state, world, info, 5000)
   check("8c: knob off: arrival aborts builder_dead",
         log_has("REFUEL_FIRE_ABORT.*trig=reach#14.*why=builder_dead") ~= nil, LOG[1])
+  check("8c: knob off: the old 200-tick block",
+        state.blocked and state.blocked[U.mkey(140, 121)] == 5000 + RFF.BLOCK_TICKS and RFF.BLOCK_TICKS == 200,
+        state.blocked and state.blocked[U.mkey(140, 121)])
   C.REFUEL_REJECT_UNSHIELDABLE = KNOB
 
   -- 8d. Knob on, dead, clear line: the arrival abort stays.
@@ -342,6 +357,26 @@ do
   RFF.tick(state, world, info, 5000)
   check("8d: clear line: arrival aborts builder_dead",
         log_has("REFUEL_FIRE_ABORT.*trig=reach#14.*why=builder_dead") ~= nil, LOG[1])
+  check("8d: arrival abort: blocked 1500",
+        state.blocked and state.blocked[U.mkey(140, 121)] == 5000 + 1500,
+        state.blocked and state.blocked[U.mkey(140, 121)])
+
+  -- 8e. Knob on, builder alive, no wall spot (sea on the pill side) and a
+  -- hit: abort no_wall_spot, blocked 1500 (every give-up reason is unusable).
+  WALLS = { [121 * 256 + 139] = C.T_DEEPSEA, [122 * 256 + 139] = C.T_DEEPSEA,
+            [122 * 256 + 140] = C.T_DEEPSEA, [122 * 256 + 141] = C.T_DEEPSEA,
+            [121 * 256 + 141] = C.T_DEEPSEA }
+  local stub_pick = B.base_shield_pick
+  B.base_shield_pick = function() return nil end  -- the planner finds no wall square
+  state, world, info = pad(C.LGM_INTANK)
+  state.took_damage_this_tick = true
+  RFF.tick(state, world, info, 5000)
+  local ab = log_has("REFUEL_FIRE_ABORT.*why=no_wall_spot")
+  check("8e: live builder, no spot: abort with a block of 1500",
+        ab ~= nil and state.blocked and state.blocked[U.mkey(140, 121)] == 6500,
+        tostring(LOG[#LOG]))
+  B.base_shield_pick = stub_pick
+  WALLS = {}
 
   B.base_shield_pick, A.clear_attack_goal = old_pick, old_clear
 end
@@ -386,6 +421,56 @@ do
   p, _, wx, wy = B.base_shield_pick(st, 140, 121, w)
   check("13: grass side square still picked", p ~= nil and wx == 140 and wy == 122, tostring(wx) .. "," .. tostring(wy))
   C.BASE_SHIELD_CLOSE_PILL, C.BASE_SHIELD_PICK_ORDER = sv[1], sv[2]
+end
+
+-- 15. C.BSV2_WATER_WALL: the planner's square rule, the road step, and
+-- the tree need with the road (Andrew 2026-12-11: "water should get road
+-- then blockers").
+print("water walls")
+do
+  local BSV2 = require("base_shield_v2")
+  local B = require("builder")
+  local RFF = require("refuel_fire_fallback")
+  local w = mkworld()
+  WALLS = { [121 * 256 + 141] = C.T_SWAMP, [122 * 256 + 141] = C.T_RIVER,
+            [122 * 256 + 139] = C.T_GRASS + 0x40 }
+  check("15: swamp takes a wall", BSV2.square_class(w, 141, 121) == "can", BSV2.square_class(w, 141, 121))
+  check("15: river is road then wall", BSV2.square_class(w, 141, 122) == "river", BSV2.square_class(w, 141, 122))
+  check("15: the pick agrees (swamp land, river river)",
+        G.refuel_shield_square(w, 141, 121) == "land" and G.refuel_shield_square(w, 141, 122) == "river")
+  check("15: a mined square takes no wall (planner and pick)",
+        BSV2.square_class(w, 139, 122) == nil and G.refuel_shield_square(w, 139, 122) == nil)
+  C.BSV2_WATER_WALL = false
+  check("15: knob off: river and swamp take no wall",
+        BSV2.square_class(w, 141, 121) == nil and BSV2.square_class(w, 141, 122) == nil
+          and G.refuel_shield_square(w, 141, 122) == nil)
+  C.BSV2_WATER_WALL = true
+  -- the sustain schedule: road first, then the wall
+  local S = { walls = { { mx = 141, my = 122 } }, built = {} }
+  local wk, cost, kind = B.bsv2_work({}, w, S, 50)
+  check("15: river wall square: the road first (2 trees)",
+        wk and kind == "road" and cost == C.ROAD_BUILD_TERRAIN[C.T_RIVER] and cost == 2,
+        tostring(kind) .. "/" .. tostring(cost))
+  WALLS[122 * 256 + 141] = C.T_ROAD
+  wk, cost, kind = B.bsv2_work({}, w, S, 50)
+  check("15: the road laid: build the wall", kind == "build" and cost == C.BASE_SHIELD_BUILD_COST,
+        tostring(kind) .. "/" .. tostring(cost))
+  -- shield_verdict counts the road in the tree need
+  WALLS[122 * 256 + 141] = C.T_RIVER
+  local old_pick, old_forests = B.base_shield_pick, B.bss_forests
+  B.base_shield_pick = function()
+    return { mx = 145, my = 126 }, 7, 141, 122, { { mx = 141, my = 122 } }, nil
+  end
+  B.bss_forests = function() return {} end
+  local ok, why, det = RFF.shield_verdict({ builder = { mode = "idle" } }, w,
+    { trees = 3, man_status = C.LGM_INTANK }, 140, 121, true)
+  check("15: river wall, 3 trees: no_wood need=4", ok == false and why == "no_wood" and det:find("need=4") ~= nil,
+        tostring(why) .. " " .. tostring(det))
+  ok, why, det = RFF.shield_verdict({ builder = { mode = "idle" } }, w,
+    { trees = 4, man_status = C.LGM_INTANK }, 140, 121, true)
+  check("15: river wall, 4 trees: shield", ok == true, tostring(why) .. " " .. tostring(det))
+  B.base_shield_pick, B.bss_forests = old_pick, old_forests
+  WALLS = {}
 end
 
 -- 14. Cost: one call per base per refuel pass.
