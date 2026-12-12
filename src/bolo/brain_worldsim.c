@@ -2040,10 +2040,11 @@ static double wsim_dodge_seg_dist(double ax, double ay, double bx, double by,
 }
 
 /* The reach filter: rules-only bounds on how far our builder, our tank and
- * a shell can get over the horizon. */
-static void wsim_dodge_filter(const WSimDodgeIn *in, struct WSimDodgeRun *run) {
+ * a shell can get over the horizon h (the run's clamped horizon). */
+static void wsim_dodge_filter(const WSimDodgeIn *in, int h,
+                              struct WSimDodgeRun *run) {
   const BrainRules *r = in->rules;
-  int h = in->horizon, i, man_max = 0, cap_max = 0;
+  int i, man_max = 0, cap_max = 0;
   int man[10], spd[10];
   double man_reach, tank_reach, tank_move, blast;
   man[0] = r->man_speed_road; man[1] = r->man_speed_grass; man[2] = r->man_speed_forest;
@@ -2167,7 +2168,7 @@ int brainWorldSimDodge(BrainWorldSim *sim, const WSimDodgeIn *in,
                 tankModPct((unsigned) in->mod_taken) * 100 + 500000) / 1000000);
   if (dmg > 255) dmg = 255;
 
-  wsim_dodge_filter(in, run);
+  wsim_dodge_filter(in, h, run);
 
   memset(&t, 0, sizeof(t));
   t.x = in->tank_x; t.y = in->tank_y;
