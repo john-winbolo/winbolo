@@ -538,6 +538,14 @@ typedef struct {
 /* The shell_speed rule for the old real-turn push queue (<= 0 keeps). */
 void brainWorldSimSetShellSpeed(BrainWorldSim *sim, int shell_speed);
 
+/* The push and hit rules (tank_slide_step, tank_bump_decay_shift,
+ * tank_nudge_iterations, tank_hit_radius) for the knockback and the engine
+ * push. A value below 0 (below 1 for the passes and the radius) keeps the
+ * current one; a new sim holds the classic values. A clear keeps them. */
+void brainWorldSimSetPushRules(BrainWorldSim *sim, int slide_step,
+                               int bump_decay_shift, int nudge_iter,
+                               int hit_radius);
+
 /* Runs one candidate. Returns 0 when the input cannot be run. */
 int brainWorldSimDodge(BrainWorldSim *sim, const WSimDodgeIn *in,
                        const WSimDodgeCand *cand, WSimDodgeOut *out);

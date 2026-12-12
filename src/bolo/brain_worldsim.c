@@ -410,6 +410,16 @@ void brainWorldSimSetShellSpeed(BrainWorldSim *sim, int shell_speed) {
   if (sim && shell_speed > 0) sim->shell_speed = shell_speed;
 }
 
+void brainWorldSimSetPushRules(BrainWorldSim *sim, int slide_step,
+                               int bump_decay_shift, int nudge_iter,
+                               int hit_radius) {
+  if (!sim) return;
+  if (slide_step >= 0)       sim->tank_slide_step = slide_step;
+  if (bump_decay_shift >= 0) sim->tank_bump_decay_shift = bump_decay_shift;
+  if (nudge_iter > 0)        sim->hold_nudge_iter = nudge_iter;
+  if (hit_radius > 0)        sim->hold_hit_radius = hit_radius;
+}
+
 int brainWorldSimHitDamage(const BrainWorldSim *sim, int dsq) {
   return sim ? wsim_moving_hit_damage(sim, dsq) : 0;
 }
@@ -592,14 +602,12 @@ void brainWorldSimSetHoldKeys(BrainWorldSim *sim, int on, int turn, int accel,
 
 void brainWorldSimSetEnginePush(BrainWorldSim *sim, int on, int hit_radius,
                                 int nudge_iter) {
-  SimRules classic;
   if (!sim) return;
-  simRulesClassic(&classic);
   sim->engine_push = on ? 1 : 0;
-  sim->hold_hit_radius = (hit_radius > 0) ? hit_radius
-                                          : (int) classic.tank_hit_radius;
-  sim->hold_nudge_iter = (nudge_iter > 0) ? nudge_iter
-                                          : (int) classic.tank_nudge_iterations;
+  /* 0 keeps the rules brainWorldSimSetPushRules set (classic on a new
+     sim). */
+  if (hit_radius > 0) sim->hold_hit_radius = hit_radius;
+  if (nudge_iter > 0) sim->hold_nudge_iter = nudge_iter;
 }
 
 void brainWorldSimAddPush(BrainWorldSim *sim, int tick, float angle) {

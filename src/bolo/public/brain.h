@@ -263,6 +263,29 @@ typedef struct {
 	int32_t lgm_return_tolerance;
 	int32_t lgm_boat_return_offset;
 	int32_t man_dead_pill_terrain_speed;
+	/* How near his goal a builder counts as arrived (lgm.c), and the trees
+	   a wall repair costs. */
+	int32_t lgm_arrive_tolerance;
+	int32_t lgm_cost_repair_building;
+	/* A base's refuel (bases.c basesRefuel): the stock a base keeps for
+	   itself, what one give hands over, and the ticks between gives (the
+	   shell and mine ticks are halves, basesHalfTickCalulator). */
+	int32_t base_min_armour;
+	int32_t base_min_shells;
+	int32_t base_min_mines;
+	int32_t base_armour_give;
+	int32_t base_shells_give;
+	int32_t base_mines_give;
+	int32_t base_refuel_armour_ticks;
+	float   base_refuel_shells_ticks;
+	float   base_refuel_mines_ticks;
+	/* World units off centre a mine still hurts, the shortest gunsight,
+	   the map squares round a shot base its pills defend, and how close
+	   two tanks shove. */
+	int32_t mine_damage_range;
+	int32_t gunsight_min;
+	int32_t pill_base_defend_range;
+	int32_t tank_collision_distance;
 } BrainRules;
 
 /* This tank's own modifiers, each a percent of the classic figure. The

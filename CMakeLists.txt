@@ -6079,6 +6079,7 @@ set(_unit_test_names
     brain_crash_log_writes_file
     brain_crash_log_falls_back_to_luaptr
     brain_push_rules_written_on_change
+    brain_push_rules_new_fields_reach_brain
     brain_bounds_tail_bad_steps
     brain_bounds_tail_bad_neutral
     brain_bounds_think_errors

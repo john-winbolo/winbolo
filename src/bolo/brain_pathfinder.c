@@ -4605,6 +4605,12 @@ static BYTE lgmGetBrainManSpeed(BrainPathfinder *pf, BYTE mx, BYTE my) {
 static void lgmSeedManSpeed(BrainPathfinder *pf) {
   memcpy(pf->man_speed, lgm_man_speed, sizeof(pf->man_speed));
   pf->man_speed_blessed = MAP_MANSPEED_TREFBASE;
+  pf->lgm_arrive = LGM_MAX_GOAL;
+}
+
+void brainPathfinderSetLgmArrive(BrainPathfinder *pf, int tolerance) {
+  if (!pf || tolerance < 1 || tolerance > 255) return;
+  pf->lgm_arrive = (uint8_t)tolerance;
 }
 
 void brainPathfinderSetManSpeed(BrainPathfinder *pf, int type, int speed) {
@@ -4751,8 +4757,11 @@ static int lgmTravelTicksCore(BrainPathfinder *pf,
     {
       int diffx = (int)x - (int)dx;
       int diffy = (int)y - (int)dy;
-      if (diffx >= LGM_MIN_GOAL && diffx <= LGM_MAX_GOAL &&
-          diffy >= LGM_MIN_GOAL && diffy <= LGM_MAX_GOAL) {
+      /* lgm.c: within lgm_arrive_tolerance on both axes (classic
+       * LGM_MIN_GOAL .. LGM_MAX_GOAL, -16 .. 16). */
+      int tol = (int)pf->lgm_arrive;
+      if (diffx >= -tol && diffx <= tol &&
+          diffy >= -tol && diffy <= tol) {
         return tick;
       }
     }

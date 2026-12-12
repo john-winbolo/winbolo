@@ -180,6 +180,21 @@ void brainDataRulesFromSim(const struct SimRules *r, BrainRules *out) {
   out->lgm_return_tolerance = r->lgm_return_tolerance;
   out->lgm_boat_return_offset = r->lgm_boat_return_offset;
   out->man_dead_pill_terrain_speed = r->man_dead_pill_terrain_speed;
+  out->lgm_arrive_tolerance = r->lgm_arrive_tolerance;
+  out->lgm_cost_repair_building = r->lgm_cost_repair_building;
+  out->base_min_armour = r->base_min_armour;
+  out->base_min_shells = r->base_min_shells;
+  out->base_min_mines = r->base_min_mines;
+  out->base_armour_give = r->base_armour_give;
+  out->base_shells_give = r->base_shells_give;
+  out->base_mines_give = r->base_mines_give;
+  out->base_refuel_armour_ticks = r->base_refuel_armour_ticks;
+  out->base_refuel_shells_ticks = r->base_refuel_shells_ticks;
+  out->base_refuel_mines_ticks = r->base_refuel_mines_ticks;
+  out->mine_damage_range = r->mine_damage_range;
+  out->gunsight_min = r->gunsight_min;
+  out->pill_base_defend_range = r->pill_base_defend_range;
+  out->tank_collision_distance = r->tank_collision_distance;
 }
 
 /*********************************************************
