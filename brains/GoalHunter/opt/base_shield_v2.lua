@@ -163,6 +163,16 @@ function M.walk_gt(fx, fy, mx, my)
   end
   return M.walk_line_gt(fx, fy, mx, my)
 end
+-- C.BSV2_WATER_WALL: the man cannot walk on river (MAP_MANSPEED 0), only
+-- onto his target square, so a river square the walk sim cannot reach from
+-- the pad (a river corner between two water side squares) takes no road.
+-- No walk sim (unit tests): true.
+function M.river_reach_ok(bmx, bmy, rx, ry)
+  local sim = rawget(_G, "cpf_lgm_travel_ticks_map")
+  if not sim then return true end
+  local t = sim(bmx, bmy, rx, ry, rx, ry, 2000, 150)
+  return t ~= nil and t >= 0
+end
 function M.walk_line_gt(fx, fy, mx, my)
   local tx, ty = mx + 0.5, my + 0.5
   local dx, dy = tx - fx, ty - fy
@@ -397,6 +407,7 @@ function M.plan_raw(state, world, pill, bmx, bmy, others, rays)
           ex = B.base_shield_exit_ok(world, bmx, bmy, sk % 256, floor(sk / 256))
           exit_c[sk] = ex
         end
+        if ex and c == "river" then ex = M.river_reach_ok(bmx, bmy, sk % 256, floor(sk / 256)) end
         if ex then cands[#cands + 1] = sk end
       end
     end

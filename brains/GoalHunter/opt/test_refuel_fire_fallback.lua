@@ -187,7 +187,10 @@ do
   PICK = { pill, 5, PAD_X + 1, PAD_Y, { { mx = PAD_X + 1, my = PAD_Y } }, nil }
   RFF.tick(state, world, info, NOW)
   check("goal cleared", state.goal.kind == "none", state.goal.kind)
-  check("pad blocked 200", state.blocked and state.blocked[U.mkey(PAD_X, PAD_Y)] == NOW + 200)
+  -- C.REFUEL_REJECT_UNSHIELDABLE: an unusable pad is blocked 30 s
+  -- (REFUEL_UNUSABLE_BLOCK_TICKS); off: the old 200.
+  check("pad blocked (30 s with the knob, else 200)", state.blocked
+        and state.blocked[U.mkey(PAD_X, PAD_Y)] == NOW + (C.REFUEL_REJECT_UNSHIELDABLE and 1500 or 200))
   check("ABORT why=builder_dead", logged("REFUEL_FIRE_ABORT.*why=builder_dead"), LOG[#LOG])
 end
 

@@ -701,7 +701,12 @@ function M.refuel_shield_spot(world, pmx, pmy, bmx, bmy)
     local x, y = bmx + c[i], bmy + c[i + 1]
     local k = M.refuel_shield_square(world, x, y)
     if k == "land" then return "land", x, y end
-    if k == "river" and not rx then rx, ry = x, y end
+    -- base_shield_v2.river_reach_ok: a river square the man cannot walk
+    -- to takes no road (the planner's rule too).
+    if k == "river" and not rx
+       and require("base_shield_v2").river_reach_ok(bmx, bmy, x, y) then
+      rx, ry = x, y
+    end
   end
   if rx then return "river", rx, ry end
   return nil
