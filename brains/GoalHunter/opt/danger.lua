@@ -2002,8 +2002,9 @@ function M.lgm_certain_death(world, info, dest_mx, dest_my, job)
 end
 
 -- One line per refusal, in the shell_will_hit style: the site that wanted
--- to send him, where to, whose shell, how many engine ticks from now it
--- lands, which ending it is, and the rewind that kills (rewind=3 of 1..13).
+-- to send him, where to, whose shell, how many game ticks (20 ms frames,
+-- one per brain tick) from now it lands, which ending it is, and the
+-- rewind that kills (rewind=3 of 1..13).
 function M.log_certain_death(now, site, mx, my, hit)
 end
 
@@ -2055,11 +2056,13 @@ end
 --
 -- LAG (info.ping_ms, the round trip; braincore.c:1011): the engine's split
 -- (botLagSplitFrames, bot_manager.c:1104) is total = (ping + 10) / 20
--- engine ticks, down = total / 2 (the view's age), up = the rest (the
--- command's trip). Everything is predicted from what the brain sees, so
--- his errand starts `total` ticks after errand tick 0 (cx.lag). The pill's
--- phase is known only to within the view's age: each predicted fire tick f
--- is also tried at f - down .. f + down. ping_ms 0 (a local bot): no shift.
+-- game ticks (20 ms frames, one per brain tick; the world half-step the
+-- shells and pills run on, server_sim_tick.c:1027), down = total / 2
+-- (the view's age), up = the rest (the command's trip). Everything is
+-- predicted from what the brain sees, so his errand starts `total` ticks
+-- after errand tick 0 (cx.lag). The pill's phase is known only to within
+-- the view's age: each predicted fire tick f is also tried at
+-- f - down .. f + down. ping_ms 0 (a local bot): no shift.
 --
 -- res: { hit = the first kill (fly_shell's h, with .pill, .f), miss = the
 -- nearest blast that missed, shots = the predicted shells (debug), n =
