@@ -1210,7 +1210,6 @@ void lgmReturn(GameSim *sim, lgm *lgman, tank *tnk) {
     (*lgman)->blessY = bly;
     (*lgman)->obstructed = obs;
   }
-  (void) bmx; (void) bmy; (void) newbmx; (void) newbmy; (void) xAdd; (void) yAdd;
 
   if((*lgman)->onTop == TRUE){
 	/*
