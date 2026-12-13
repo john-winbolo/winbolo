@@ -3574,10 +3574,9 @@ function Brain.think(info)
           end
         end
       end
-      -- ATTACK_BASE_MIN_SHELLS_GATE: no startup capture_base below
-      -- ATTACK_BASE_MIN_SHELLS shells (the normal pick takes over).
-      if best_b and not (C.ATTACK_BASE_MIN_SHELLS_GATE
-                         and (info.shells or 0) < C.ATTACK_BASE_MIN_SHELLS) then
+      -- ATTACK_BASE_MIN_SHELLS_GATE never gates this: it picks only
+      -- neutral bases, and neutral bases are exempt.
+      if best_b then
         state.goal = {
           kind      = "capture_base",
           mx        = best_b.mx, my = best_b.my,

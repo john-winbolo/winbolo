@@ -3,11 +3,13 @@
 -- C.ATTACK_BASE_MIN_SHELLS_GATE / C.ATTACK_BASE_MIN_SHELLS (2026-12-13,
 -- hvm6 Chew Toy 3 g35 p0 t=43760): no NEW attack_base or capture_base
 -- below 10 shells. A take already running on the same base is kept.
---   * goals.base_take_shell_gated: below 10 = gated, 10+ = allowed
+--   * goals.base_take_shell_gated: enemy base below 10 = gated, 10+ = allowed
+--   * a NEUTRAL base is never gated, even at 0 shells
 --   * a running take on the same base (either kind) is never gated
 --   * other goal kinds are never gated
 --   * preset=mast / preset=keel turn the gate off (old behaviour)
---   * goal_selection and the init.lua startup capture read the gate
+--   * goal_selection reads the gate; the init.lua startup neutral capture
+--     does not (neutral bases are exempt)
 -- No engine.
 --
 -- Run from this directory with the LuaJIT built beside the game:
@@ -30,11 +32,21 @@ local function check(name, cond, got)
   end
 end
 
-local function goal(kind, mx, my) return { kind = kind, mx = mx, my = my } end
+-- Base #1 (115,140) is enemy-owned, #2 (90,100) enemy, #3 (60,60) neutral.
+local WORLD = { bases = {
+  [1] = { mx = 115, my = 140, owner = "hostile", health = 5 },
+  [2] = { mx = 90,  my = 100, owner = "hostile", health = 5 },
+  [3] = { mx = 60,  my = 60,  owner = "neutral", health = 9 },
+} }
+local ID_AT = { ["115,140"] = 1, ["90,100"] = 2, ["60,60"] = 3 }
+local function goal(kind, mx, my)
+  return { kind = kind, mx = mx, my = my, target_id = ID_AT[mx .. "," .. my] }
+end
 
 -- The call-site test goal_selection makes (goals.lua, pool skip chain).
 local function blocked(cur, cand, shells)
-  return (C.ATTACK_BASE_MIN_SHELLS_GATE and G.base_take_shell_gated(cur, cand, shells)) and true or false
+  return (C.ATTACK_BASE_MIN_SHELLS_GATE
+          and G.base_take_shell_gated(cur, cand, shells, WORLD)) and true or false
 end
 
 print("knob defaults")
@@ -70,6 +82,18 @@ check("attack_base running, other base at 3 shells: no start",
 check("capture_base running, other base at 3 shells: no start",
       blocked(cb, goal("capture_base", 90, 100), 3) == true)
 
+print("neutral bases are never gated; enemy bases are")
+local ncb = goal("capture_base", 60, 60)
+local nab = goal("attack_base", 60, 60)
+check("neutral capture_base at 0 shells: start allowed", blocked(nil, ncb, 0) == false)
+check("neutral capture_base at 5 shells, other base running: allowed",
+      blocked(ab, ncb, 5) == false)
+check("neutral attack_base at 0 shells: start allowed", blocked(refuel, nab, 0) == false)
+check("enemy capture_base at 0 shells: no start", blocked(nil, cb, 0) == true)
+check("enemy attack_base at 9 shells: no start", blocked(nil, ab, 9) == true)
+check("base not in world at 3 shells: no start (gate holds)",
+      blocked(nil, { kind = "attack_base", mx = 1, my = 1, target_id = 99 }, 3) == true)
+
 print("other goal kinds are never gated")
 for _, k in ipairs({ "refuel_at_base", "attack_pill", "capture_pill", "attack_tank",
                      "flee_to_base", "defend_pill" }) do
@@ -91,10 +115,11 @@ local function slurp(f)
 end
 local gsrc = slurp("goals.lua")
 check("goal_selection skips gated rows",
-      gsrc:find("if C.ATTACK_BASE_MIN_SHELLS_GATE and entry.goal\n%s*and M.base_take_shell_gated%(state.goal, entry.goal, info.shells%) then") ~= nil)
+      gsrc:find("if C.ATTACK_BASE_MIN_SHELLS_GATE and entry.goal\n%s*and M.base_take_shell_gated%(state.goal, entry.goal, info.shells, world%) then") ~= nil)
 local isrc = slurp("init.lua")
-check("init.lua startup capture reads the gate",
-      isrc:find("if best_b and not %(C.ATTACK_BASE_MIN_SHELLS_GATE\n%s*and %(info.shells or 0%) < C.ATTACK_BASE_MIN_SHELLS%) then") ~= nil)
+check("init.lua startup neutral capture is not gated",
+      isrc:find("ATTACK_BASE_MIN_SHELLS_GATE never gates this", 1, true) ~= nil
+      and isrc:find("if best_b and not", 1, true) == nil)
 
 print(string.format("\n%d passed, %d failed", pass, fail))
 if fail > 0 then os.exit(1) end
