@@ -3430,10 +3430,11 @@ add_executable(WbvRender EXCLUDE_FROM_ALL
     src/logviewer/lv_attribution.c
     src/logviewer/snapshot.c
     src/logviewer/screen.c
-    src/logviewer/screencalc.c
-    src/logviewer/screentank.c
-    src/logviewer/screenlgm.c
-    src/logviewer/screenbullet.c
+    src/bolo/screencalc.c
+    src/bolo/screentank.c
+    src/bolo/screenlgm.c
+    src/bolo/screenbullet.c
+    src/bolo/util_dir.c
     src/logviewer/spec_seed_load.c
     src/logviewer/lv_spec_feed.c
     src/logviewer/players.c
