@@ -3795,6 +3795,8 @@ function Brain.think(info)
   -- few pills are live. Its inputs (the knob and the live pill set) are in
   -- cpf.inf_stamps_same's key list, so the skip above stays exact.
   local _inf_ub, _inf_live = cpf.inf_use_bases(world)
+  -- NEUTRAL_FACTOR_ANYWHERE (goals.neutral_own_ground_mult) reads it
+  state._inf_ub = _inf_ub
   for id, b in pairs(world.bases) do
     if not _inf_ub then -- bases off: no stamp, no signature
     elseif b.owner == "friendly" then

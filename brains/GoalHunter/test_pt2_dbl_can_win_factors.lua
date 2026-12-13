@@ -189,6 +189,52 @@ G.gate_dbl_can_win(st, w, inf, 7, w.pills[7], 1250)
 check("new line after 250 ticks", st._dbl_cw_log[7] == 1250)
 _G.BRAIN_DEBUG_MODE = nil
 
+print("PT2_DBL_CAN_WIN_EXCLUDE: a row without the drops + a fresh qualifying entry")
+-- g13n case: #7 raw 405 has no _dbl (priced before the shadow run), the
+-- gate skips it (291.6 >= 86). A fresh entry that qualifies lets it
+-- through once, so the row is priced with the drops.
+check("EXCLUDE default true", C.PT2_DBL_CAN_WIN_EXCLUDE == true)
+for _, pn in ipairs({ "keel", "mast" }) do
+  check(pn .. ": PT2_DBL_CAN_WIN_EXCLUDE false", C.PRESETS[pn].PT2_DBL_CAN_WIN_EXCLUDE == false)
+end
+local D = require("pt2_dbl")
+check("peek: no store -> nil", D.peek({}, { pills = {} }, {}, 7, 100) == nil)
+local peek0 = D.peek
+local ENT = { safe = true, kills = 2, ids = { 7, 8 }, pills = 0, carried = 0, trees = 0, trees_need = 0 }
+local PEEK = nil
+D.peek = function(state, world, info, id, now) return PEEK end
+local function ex_scene()
+  local a, b, c = scene({ { id = 7, cost = 405, mx = 101, my = 101,
+                            pill = { owner = "hostile", health = 15, mx = 101, my = 101 } },
+                          { id = 5, cost = 86 } })
+  INF[101 * 256 + 101] = -80
+  return a, b, c
+end
+st, w, inf = ex_scene()
+check("no entry: skipped as before", gate(st, w, inf, 7) == false)
+PEEK = ENT
+check("qualifying entry: looked at", gate(st, w, inf, 7) == true)
+PEEK = { safe = false, kills = 2, ids = { 7, 8 }, pills = 0, carried = 0, trees = 0, trees_need = 0 }
+check("unsafe entry: skipped", gate(st, w, inf, 7) == false)
+PEEK = nil
+D.note_q(st, 7, "7-8")
+check("stale entry that qualified last: looked at (rerun)", gate(st, w, inf, 7) == true)
+check("last_q holds the chain", D.last_q(st, 7) == "7-8")
+D.note_q(st, 7, nil)
+check("last entry did not qualify: skipped", gate(st, w, inf, 7) == false)
+PEEK = ENT
+st.cost_cache["6:7"]._dbl = { mult = 0.6 }
+st.cost_cache["6:7"].cost = 405 * 0.6
+check("row already has _dbl: the normal compare (skipped)", gate(st, w, inf, 7) == false)
+st, w, inf = ex_scene()
+C.PT2_DBL_CAN_WIN_EXCLUDE = false
+check("knob off: skipped (old gate)", gate(st, w, inf, 7) == false)
+C.PT2_DBL_CAN_WIN_EXCLUDE = true
+_G.BRAIN_DEBUG_MODE = true
+check("debug log line without error", pcall(gate, st, w, inf, 7))
+_G.BRAIN_DEBUG_MODE = nil
+D.peek = peek0
+
 restore()
 print(string.format("\n%d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)

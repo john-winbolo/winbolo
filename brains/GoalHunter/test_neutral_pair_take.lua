@@ -39,13 +39,18 @@ end
 cpf.influence_at = function() return 0 end
 
 local SAVE = { C.NEUTRAL_PAIR_TAKE, C.NEUTRAL_PAIR_MULT, C.PT2_DOUBLE_TAKE_MULT, C.PT2_CHAIN_CLAIM }
+-- 2026-12-12: HELM default is false (the code stays for later). The rule
+-- checks below run with the knob on; restore() puts it back on.
+local DEFAULT_PAIR = C.NEUTRAL_PAIR_TAKE
+SAVE[1] = true
+C.NEUTRAL_PAIR_TAKE = true
 local function restore()
   C.NEUTRAL_PAIR_TAKE, C.NEUTRAL_PAIR_MULT, C.PT2_DOUBLE_TAKE_MULT, C.PT2_CHAIN_CLAIM =
     SAVE[1], SAVE[2], SAVE[3], SAVE[4]
 end
 
 print("defaults and presets")
-check("NEUTRAL_PAIR_TAKE default true", C.NEUTRAL_PAIR_TAKE == true)
+check("NEUTRAL_PAIR_TAKE default false (2026-12-12)", DEFAULT_PAIR == false, DEFAULT_PAIR)
 check("NEUTRAL_PAIR_MULT default 0.6", C.NEUTRAL_PAIR_MULT == 0.6)
 for _, pn in ipairs({ "keel", "mast" }) do
   check(pn .. ": NEUTRAL_PAIR_TAKE false", C.PRESETS[pn].NEUTRAL_PAIR_TAKE == false)

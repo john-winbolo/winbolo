@@ -17031,6 +17031,9 @@ function M.step_eval_queue(state, world, info)
                    mult = C.PT2_DOUBLE_TAKE_MULT or 0.6, age = now - de.tick,
                    diff1 = 0, xfire_ex = 0, spot_ex = 0, travel_ex = 0 }
         end
+        -- PT2_DBL_CAN_WIN_EXCLUDE: remember whether the last finished entry
+        -- qualified (de nil = a run still open or none: no change)
+        if de then D.note_q(state, id, _q and table.concat(de.ids, "-") or nil) end
         D.charge(state, now, clock_us() - t0)
         if BRAIN_PROFILE then M._sqz_add("p6/dbl_get", clock_us() - t0) end
       end
@@ -19361,11 +19364,16 @@ end
 -- C.NEUTRAL_PILL_OWN_GROUND_FACTOR for an attack_pill row: the pill is
 -- NEUTRAL and live in the bot's own pill record and its square is in our
 -- ground (influence above 50, the same test as the x0.5 above). Else 1.0.
-function M.neutral_own_ground_mult(pill, inf)
+-- NEUTRAL_FACTOR_ANYWHERE: use_bases is this think's
+-- cpathfinder.inf_use_bases answer (state._inf_ub); false = bases no longer
+-- stamp, and the factor applies at any influence. nil = not known: the old
+-- influence > 50 test.
+function M.neutral_own_ground_mult(pill, inf, use_bases)
   local f = C.NEUTRAL_PILL_OWN_GROUND_FACTOR or 1.0
   if f == 1.0 or not pill then return 1.0 end
-  if pill.owner == "neutral" and (pill.health or 0) > 0 and (inf or 0) > 50 then
-    return f
+  if pill.owner == "neutral" and (pill.health or 0) > 0 then
+    if (inf or 0) > 50 then return f end
+    if C.NEUTRAL_FACTOR_ANYWHERE and use_bases == false then return f end
   end
   return 1.0
 end
@@ -19387,7 +19395,7 @@ function M.pool6_pick_factors(state, info, mx, my, pill, phase_weights)
     local m
     m, inf = M.influence_mult_at(mx, my)
     if with_f then im = m end
-    nm = M.neutral_own_ground_mult(pill, inf)
+    nm = M.neutral_own_ground_mult(pill, inf, state._inf_ub)
   end
   return pw, im, nm, inf
 end
@@ -19445,6 +19453,34 @@ function M.gate_dbl_can_win(state, world, info, id, obj, now)
   local g = state.goal
   local mine = g and g.kind == "attack_pill" and g.target_id == id
   if not prev or mine or (prev.cost or math.huge) >= 1e29 then return true end
+  -- PT2_DBL_CAN_WIN_EXCLUDE (constants.lua): a row without the double-take
+  -- drops is no price to compare. Look at the double take when a fresh
+  -- entry qualifies (price once with the drops), or when the pill's last
+  -- finished entry qualified and has gone stale (M.get runs it again under
+  -- its own CPU limits).
+  if C.PT2_DBL_CAN_WIN_EXCLUDE and not prev._dbl then
+    local D = require("pt2_dbl")
+    local e = D.peek(state, world, info, id, now)
+    local why = nil
+    if e then
+      if D.qualifies(e, info) then why = "fresh" end
+    elseif D.last_q(state, id) then
+      why = "rerun"
+    end
+    if why then
+      if BRAIN_DEBUG_MODE then
+        local lg = state._dbl_cx_log
+        if not lg then lg = {}; state._dbl_cx_log = lg end
+        local last = lg[id]
+        if not last or now - last >= 250 or now < last then
+          lg[id] = now
+          print2(string.format("PT2_DBL_CAN_WIN_EXCL t=%d pid=%d why=%s chain=%s raw=%.1f -> look at the double take",
+            now, id, why, e and table.concat(e.ids, "-") or tostring(D.last_q(state, id)), prev.cost))
+        end
+      end
+      return true
+    end
+  end
   local full = prev.cost / ((prev._dbl and prev._dbl.mult) or 1)
                          / ((prev._npair and prev._npair.mult) or 1)
   local mult = C.PT2_DOUBLE_TAKE_MULT or 0.6
@@ -23406,7 +23442,7 @@ local function goal_selection(state, world, info, quiet)
           -- (attack_pill row, the bot's own pill record) costs x0.75 more, on
           -- top of the x0.5. Its own multiplier, so the breakdown shows it.
           if c.goal.kind == "attack_pill" then
-            local nm = M.neutral_own_ground_mult(c._pill, inf)
+            local nm = M.neutral_own_ground_mult(c._pill, inf, state._inf_ub)
             if nm ~= 1.0 then
               c.cost = c.cost * nm
               c._neutral_mult = nm

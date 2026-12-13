@@ -89,23 +89,74 @@ end
 --   * M.get: no shadow run for a barred target, and a cached entry with a
 --     barred chain pill is dropped (influence moves; the entry may be older).
 --   * M.no_blitz: a cached entry with a barred chain pill gives no sign.
--- Returns barred (bool), the influence read, and the support count (0/1).
-local function cross_bar(world, p)
-  if not C.PT2_DBL_NO_CROSS_INFLUENCE or not p then return false end
-  local inf = require("cpathfinder").influence_at(p.mx, p.my) or 0
-  if inf >= 0 then return false, inf, 0 end
+-- Returns barred (bool), the influence read, the support count (0/1) and
+-- stand (bool, PT2_DBL_CROSS_AT_STANDOFF below).
+--
+-- PT2_DBL_CROSS_AT_STANDOFF: a NEUTRAL pill holds no ground, so the
+-- influence on its own square is only the enemy pills near it. Such a pill
+-- is not barred for its square; it answers stand = true instead, and
+-- cross_inp then lets the take stand only on a square that passes
+-- M.stand_ok (influence >= 0 there, or one of our pills in fire range).
+
+-- One of our live pills (friendly or allied, health > 0, not carried)
+-- within C.PILL_FIRE_RANGE (Euclidean, squares) of (mx, my).
+local function our_support(world, mx, my)
   local R = C.PILL_FIRE_RANGE or 8
   local R2 = R * R
   for _, q in pairs((world and world.pills) or {}) do
     if (q.owner == "friendly" or q.owner == "allied") and (q.health or 0) > 0
        and not (q.in_tank or q.carrier or q._synth_carry) then
-      local dx, dy = q.mx - p.mx, q.my - p.my
-      if dx * dx + dy * dy <= R2 then return false, inf, 1 end
+      local dx, dy = q.mx - mx, q.my - my
+      if dx * dx + dy * dy <= R2 then return true end
     end
   end
+  return false
+end
+
+local function cross_bar(world, p)
+  if not C.PT2_DBL_NO_CROSS_INFLUENCE or not p then return false end
+  local inf = require("cpathfinder").influence_at(p.mx, p.my) or 0
+  if inf >= 0 then return false, inf, 0 end
+  if our_support(world, p.mx, p.my) then return false, inf, 1 end
+  if C.PT2_DBL_CROSS_AT_STANDOFF and p.owner == "neutral" then return false, inf, 0, true end
   return true, inf, 0
 end
 M.cross_bar = cross_bar
+
+-- PT2_DBL_CROSS_AT_STANDOFF: may a take stand on square (mx, my)? Our side
+-- (influence >= 0) or one of our pills in fire range of it.
+function M.stand_ok(world, mx, my)
+  local inf = require("cpathfinder").influence_at(mx, my) or 0
+  if inf >= 0 then return true end
+  return our_support(world, mx, my)
+end
+
+-- cross_inp: the take's squares are kept to M.stand_ok ones (on top of the
+-- old stay_in test). One answer per square per inp. The C evaluators call
+-- a Lua stay_in back (no C copy), so they keep the same rule.
+local function stand_wrap(state, world, inp, now, aid, nid, ninf)
+  local base = inp.stay_in
+  local memo = {}
+  inp.stay_in = function(mx, my)
+    if base and not base(mx, my) then return false end
+    local x, y = math.floor(mx), math.floor(my)
+    local k = y * 256 + x
+    local v = memo[k]
+    if v == nil then v = M.stand_ok(world, x, y); memo[k] = v end
+    return v
+  end
+  inp._stand_ours = true
+  if BRAIN_DEBUG_MODE and state then
+    local L = state._pt2_dbl_slog
+    if not L then L = {}; state._pt2_dbl_slog = L end
+    local key = tostring(nid)
+    if aid ~= nil and L[aid] ~= key then
+      L[aid] = key
+      print2(string.format("PT2_DBL_STAND t=%d pill#%s neutral=#%s inf=%.1f stand=our_side",
+        now or 0, tostring(aid), tostring(nid), ninf or 0))
+    end
+  end
+end
 
 -- PT2_DBL_SKIP line, once per change of the answer for target id (debug
 -- builds only; log only). key "" = not barred now (no line).
@@ -146,7 +197,8 @@ function M.cross_inp(state, world, inp, now)
   local A = inp.A
   local ids = inp.ids or {}
   local aid = ids[A]
-  local bar, inf = cross_bar(world, A)
+  local bar, inf, _, stand = cross_bar(world, A)
+  local st_id, st_inf = stand and aid or nil, stand and inf or nil
   if bar then
     inp.chains = false
     if aid ~= nil then
@@ -159,19 +211,28 @@ function M.cross_inp(state, world, inp, now)
   local pr = (C.PILLBOX_RANGE_WU or require("shadow").PILL_RANGE) + (C.PT2_RANGE_MARGIN_WU or 128)
   local pr2 = pr * pr
   local first_x, first_inf
+  local n_link = 0
   for _, p in ipairs(inp.pills or {}) do
     if p ~= A and live_enemy(p) then
       local dx, dy = (p.mx - A.mx) * 256, (p.my - A.my) * 256
       if dx * dx + dy * dy <= pr2 then
-        local b, pinf = cross_bar(world, p)
+        local b, pinf, _, pst = cross_bar(world, p)
         if b then
           inp.chain_skip = inp.chain_skip or {}
           if not inp.chain_skip[p] then inp.chain_skip[p] = true end
           if not first_x then first_x, first_inf = ids[p] or "?", pinf end
+        elseif not (inp.chain_skip and inp.chain_skip[p]) then
+          n_link = n_link + 1
+          if pst and not st_id then st_id, st_inf = ids[p] or "?", pinf end
         end
       end
     end
   end
+  -- PT2_DBL_CROSS_AT_STANDOFF: a neutral chain pill on enemy-side
+  -- influence (target or partner) keeps the take's squares on our side.
+  -- Only with a chain to make (a partner left in reach): a lone pill's
+  -- single take is not touched.
+  if st_id ~= nil and n_link > 0 then stand_wrap(state, world, inp, now, aid, st_id, st_inf) end
   if aid ~= nil then
     skip_log(state, now, aid, first_x and (tostring(aid) .. "-" .. tostring(first_x)) or "", first_x, first_inf)
   end
@@ -1216,6 +1277,28 @@ end
 -- missing or stale and this tick allows a run.
 -- PT2_DBL_SPLIT: a new run is a job of parts (M.pump runs the rest); the
 -- answer is there on a later call, once the job is done.
+-- PT2_DBL_CAN_WIN_EXCLUDE: the cached entry on pill id when it is fresh,
+-- or nil. Starts no run and drops no entry (M.get does that).
+function M.peek(state, world, info, id, now)
+  local s = state._pt2_dbl
+  local e = s and s.by_id[id]
+  if not e or stale_why(e, world, info, now, state) then return nil end
+  if C.PT2_DBL_NO_CROSS_INFLUENCE and entry_cross(world, e) then return nil end
+  return e
+end
+
+-- PT2_DBL_CAN_WIN_EXCLUDE: the chain ("13-12") of pill id's last finished
+-- entry when it qualified, or nil. Set by the pool-6 row (goals.lua).
+function M.note_q(state, id, chain)
+  local s = store(state)
+  s.last_q = s.last_q or {}
+  s.last_q[id] = chain
+end
+function M.last_q(state, id)
+  local s = state._pt2_dbl
+  return s and s.last_q and s.last_q[id] or nil
+end
+
 function M.get(state, world, info, id, pill, now)
   if not on() or not live_enemy(pill) then return nil end
   local s = store(state)
