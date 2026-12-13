@@ -595,6 +595,24 @@ function M.dispatch_trigger(state, world, px, py)
   return nil
 end
 
+-- C.PLACE_FEW_CHOICES_DRIVE_CLOSER (Andrew, 2026-12-13; hvm7 g16 bot1
+-- t=11147): true when a long send to this strategic placement is held to
+-- C.PLACE_FEW_CHOICES_MAX_SEND, because the scan that picked it scored
+-- C.PLACE_FEW_CHOICES_N squares or fewer (goal._place_n_cands). Exempt: the
+-- "vuln" and "imdanger" triggers (the tank is in trouble), a forced or
+-- emergency placement (goal._place_forced) and a focused spike spot (its tank
+-- stops at the stand place). The send rule (set_mode) and the world sim's
+-- send point (goals.lua wsim_evaluate_goal) both ask this. Knob off: false.
+function M.few_choices_hold(goal, trigger)
+  if not C.PLACE_FEW_CHOICES_DRIVE_CLOSER or not goal then return false end
+  if goal.kind ~= "place_pill_strategic" or goal._place_forced or goal._focus_spike then
+    return false
+  end
+  if trigger == "vuln" or trigger == "imdanger" then return false end
+  local n = goal._place_n_cands
+  return n ~= nil and n <= (C.PLACE_FEW_CHOICES_N or 10)
+end
+
 -- C.PLACE_UNREACH_DRIVE_UP (bug fix 2026-12-05, 20261205_131558 bcb bot1
 -- t=19847): the builder cannot walk to a covered drop spot from the tank's
 -- square, but the tank is not on the spot yet. The long send fired on the
@@ -2192,13 +2210,31 @@ function M.set_mode(state, world, info, goal)
        and (threat.coverage_at(tmx, tmy) or 0) <= 0 then
       trig_send = false
     end
+    -- C.PLACE_FEW_CHOICES_DRIVE_CLOSER: a scan with few scored squares sends
+    -- from PLACE_FEW_CHOICES_MAX_SEND or less; the tank drives on and the
+    -- replans rescan from closer. Edge-triggered log, one line per target.
+    local few_hold = false
+    if trig_send and ldist > (C.PLACE_FEW_CHOICES_MAX_SEND or 10)
+       and M.few_choices_hold(goal, trigger) then
+      trig_send = false
+      few_hold = true
+      local fkey = string.format("%d:%d", goal.mx, goal.my)
+      if b._few_hold_key ~= fkey then
+        b._few_hold_key = fkey
+        print2(string.format("PLACE_FEW_CHOICES_HOLD t=%d target=(%d,%d) tank=(%d,%d) ldist=%.1f n_cands=%d trigger=%s -> drive closer (send at <= %g)",
+          state.tick or 0, goal.mx, goal.my, tmx, tmy, ldist, goal._place_n_cands or -1,
+          tostring(trigger), C.PLACE_FEW_CHOICES_MAX_SEND or 10))
+      end
+    else
+      b._few_hold_key = nil
+    end
     local close_enough = (goal._place_forced and U.rdist(tmx, tmy, goal.mx, goal.my) <= C.PLACE_EMERGENCY_MAX_DIST)
                          or trig_send
                          or pdist <= 1
                          or deep_send
     local _pp_ok = close_enough and (info.carried_pills or 0) > 0
        and info.man_status == C.LGM_INTANK and not info.inboat
-    print2(string.format("PLACE_PILL_SETMODE t=%d goal=(%d,%d) tank=(%d,%d) pdist=%d ldist=%.1f emerg=%s carried=%d man=%d inboat=%s%s -> %s", state.tick or 0, goal.mx, goal.my, tmx, tmy, pdist, ldist, tostring(goal._place_forced or false), info.carried_pills or 0, info.man_status or -1, tostring(info.inboat), goal._focus_spike and " focus_spike=true" or "", _pp_ok and "place_pill" or "no-dispatch"))
+    print2(string.format("PLACE_PILL_SETMODE t=%d goal=(%d,%d) tank=(%d,%d) pdist=%d ldist=%.1f emerg=%s carried=%d man=%d inboat=%s%s -> %s", state.tick or 0, goal.mx, goal.my, tmx, tmy, pdist, ldist, tostring(goal._place_forced or false), info.carried_pills or 0, info.man_status or -1, tostring(info.inboat), (goal._focus_spike and " focus_spike=true" or "") .. (few_hold and string.format(" few_choices_hold=%d", goal._place_n_cands or -1) or ""), _pp_ok and "place_pill" or "no-dispatch"))
     if _pp_ok then
       -- Edge-triggered: one line per (target, trigger), not one per tick the
       -- mode holds (2273 lines for 9 dispatches in 20260831_000722). The

@@ -228,6 +228,9 @@ do
   check("place row", r and r.goal and r.goal.kind == "place_pill_strategic")
   local near, far = split(r)
   check("every disc square is a candidate (49; the stub says all placeable)", #near == 49, #near)
+  -- C.PLACE_FEW_CHOICES_DRIVE_CLOSER: the goal carries the scored count.
+  check("goal._place_n_cands = the scored squares", r and r.goal._place_n_cands == #r.cands,
+        r and (tostring(r.goal._place_n_cands) .. " vs " .. #r.cands))
   local all100, once = true, true
   for _, c in ipairs(near) do
     if not (c.formula and c.formula:find("dpill{+100:", 1, true)) then all100 = false end
