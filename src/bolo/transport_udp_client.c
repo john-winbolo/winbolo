@@ -666,7 +666,8 @@ static uint64_t unpackConnId(const uint8_t *buf) {
 }
 
 /* Build an input packet into buf, returns length.
- * Wire layout: [header 8][connId 8][count 1][29-byte inputs…]. */
+ * Wire layout: [header 8][connId 8][count 1][21-byte inputs…]
+ * (INPUT_PACKET_WIRE_SIZE each). */
 static int buildInputPacket(TransportUdpClientCtx *c, uint8_t *buf) {
     int offset;
     int i, count;
@@ -1621,10 +1622,10 @@ static void clientSimApplyControlOrdered(TransportUdpClientCtx *c,
 
 /* Map resync (desync recovery) timing/limits. localTick runs at 100/s. */
 #define MAP_RESYNC_REQUEST_RESEND_TICKS 75   /* ~0.75s between request resends */
-#define MAP_RESYNC_GRACE_TICKS         1000  /* ~10s = 2 full-sync intervals */
+#define MAP_RESYNC_GRACE_TICKS         1000  /* ~10s = 4 full-sync intervals */
 #define MAP_RESYNC_MAX_ATTEMPTS        10    /* give up + disconnect after this */
 /* Require this many consecutive full-sync checksum mismatches before requesting
- * a resync. Full-syncs are FULL_SYNC_INTERVAL ticks apart (~5s), while a
+ * a resync. Full-syncs are FULL_SYNC_INTERVAL ticks apart (~2.5s), while a
  * transient divergence from in-flight reliable CHANNEL_MAP events self-resolves
  * within ~1 RTT — far inside a single full-sync — so a short debounce drops the
  * spurious resync yet still recovers a divergence that genuinely persists. */
@@ -3381,14 +3382,22 @@ static void udpClientProcessPacket(TransportUdpClientCtx *c,
          * MAX_SNAPSHOT_EVENTS. A running tick can send about twice that
          * across the two channels, and what a drain leaves in the effect
          * channel's 64-deep ring is evicted by the next tick's burst rather
-         * than waiting like a reliable segment does. */
+         * than waiting like a reliable segment does.
+         *
+         * The two drains share the one snapshotEvents array, so each takes
+         * an event off its channel only while the array has room for it:
+         * the game drain counts what is already staged, the map drain
+         * counts the game events as well. An event taken off a channel has
+         * been acknowledged and is never sent again, so one the splice then
+         * had no room for was lost for good; one left on its channel is
+         * drained with the next snapshot. */
         {
             GameEvent chanGameEv[MAX_SNAPSHOT_EVENTS];
             uint8_t chanBuf[CHANNEL_MAX_SEG];
             uint16_t chanLen;
             int chanCount = 0;
             int mapTailCount;
-            while (chanCount < MAX_SNAPSHOT_EVENTS &&
+            while (eventTailStartIdx + chanCount < MAX_SNAPSHOT_EVENTS &&
                    channelReceive(&c->channelMux, CHANNEL_GAME, chanBuf, &chanLen)) {
                 if (unpackGameEvent(chanBuf, chanLen, &chanGameEv[chanCount]) > 0) {
                     chanCount++;
@@ -3399,7 +3408,7 @@ static void udpClientProcessPacket(TransportUdpClientCtx *c,
              * splice places ahead of them (game-then-map order). Drop any event
              * tagged older than the installed map generation — a stale change a
              * resync already superseded. */
-            while (newEventCount < MAX_SNAPSHOT_EVENTS &&
+            while (newEventCount + chanCount < MAX_SNAPSHOT_EVENTS &&
                    channelReceive(&c->channelMux, CHANNEL_MAP, chanBuf, &chanLen)) {
                 GameEvent mapEv;
                 uint32_t evGen;
