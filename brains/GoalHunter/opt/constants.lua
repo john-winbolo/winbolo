@@ -1450,6 +1450,23 @@ M.PT2_LINK_COVERS_PREV = true
 -- and its C copy gh_pt2_old.c, and v2). false = a link counts with a
 -- blocker in front (old), v2 cuts on any blocker in front. KEEL / MAST: false.
 M.PT2_LINK_CLEAR_FRONT = true
+-- PT2_WALL_OFF_DRIVE_LINE (2026-12-12, Andrew's bug report: the g13n 0-8
+-- double take "build a blocker wall BEHIND where the standoff spot is").
+-- The wall for non-chain pill #5 went on (124,135), between the hold point
+-- and the standoff (124.4,134.4). The tank drove in straight from the hold
+-- (in_range_position), met its own wall at (124,136) and gave up
+-- ("in_range_position stalled"). The blocker search knew our shot lane,
+-- not the drive line.
+-- true: no planned blocker (wall or dropped pill, the plan and the extra
+-- cover wall) goes on a square that the drive line crosses. The line runs
+-- from the standoff out along its bearing, as far as the hold point search
+-- walks (approach offset + one pill range): the hold, the approach point
+-- and the standoff are all on it. The search then takes another square on
+-- the pill's shell path, or the point is not covered (unsafe). Both
+-- evaluators (old Lua + gh_pt2_old.c, v2 Lua + gh_pt2_v2.c). No new number.
+-- Arena tests/scenario/neutralpair_g13n_drive_off / _on.
+-- false = the old search. KEEL / MAST: false.
+M.PT2_WALL_OFF_DRIVE_LINE = true
 -- PT2_LINK_CUT_MIN_SHOTS (Nov 23, Andrew approved Nov 23, E2 thin cover):
 -- with PT2_LINK_CLEAR_FRONT on, the cover in front of the next pill Y cuts
 -- the link X -> Y only when it holds at least this many shots (the chain
@@ -3948,6 +3965,52 @@ M.ATTACK_PILL_COMMITMENT_BONUS  = 80   -- extra commitment when mid-attack on a 
 -- cost; the competition applies each factor once, as before. KEEL and MAST:
 -- off (raw-cost pick).
 M.POOL6_PICK_WITH_FACTORS = true
+-- POOL6_PICK_AFTER_BACKFILL (2026-12-12, Andrew's bug report: the g13n
+-- 0-8 double take beat the 12-13 neutral double take). On a replan,
+-- build_eval_queue empties pool_partial, so the factor pick
+-- (goals.lua M.repick_pool6_with_factors) found no rows and did nothing.
+-- finalize_pools then filled pool 6 again from cost_cache (the backfill)
+-- and kept the pill with the lowest RAW cost. POOL6_PICK_WITH_FACTORS and
+-- NEUTRAL_PILL_OWN_GROUND_FACTOR never changed the pool-6 pill on a
+-- replan. g13n brain tick 1,133: 0-8 raw 159.5 x 0.946 = 150.9, 12-13 raw
+-- 195.8 x 0.558 = 109.3, but 0-8 went to the goal competition. With this
+-- on, the factor pick runs after the backfill. No new number.
+-- false = the old order (the pick before the backfill). KEEL / MAST: false.
+M.POOL6_PICK_AFTER_BACKFILL = true
+-- PT2_DBL_CLOSE_PENALTY (Andrew 2026-12-12, approved K = 10): a double
+-- take's chain price (after PT2_DOUBLE_TAKE_MULT) gets
+-- PT2_DBL_CLOSE_K x max(0, (PILL_FIRE_RANGE - d) / PILL_FIRE_RANGE), d =
+-- squares from the chain's standoff point to the nearest live chain pill
+-- (pt2_dbl.close_pen). A standoff deep in pill range costs a little more.
+-- Log: PT2_DBL_CLOSE. false = no penalty. KEEL / MAST: false.
+M.PT2_DBL_CLOSE_PENALTY = true
+M.PT2_DBL_CLOSE_K = 10   -- Andrew Dec 12
+-- XFIRE_AT_STANDOFF (Andrew 2026-12-12: "Yes, let's make that a switch we
+-- can turn on or off."): the pool-6 crossfire term (GOAL_CROSSFIRE_PENALTY)
+-- measures each other pill's distance from the standoff square, not from
+-- the target pill's square. A double take uses its chain standoff; a
+-- single take uses its firing spot (best_spot) when it has one. Same
+-- formula, reach and weights (goals.xfire_point). Log: XFIRE_AT_SO.
+-- false = the pill's square. KEEL / MAST: false.
+M.XFIRE_AT_STANDOFF = true
+-- PLACE_PICK_HOLD (2026-12-12, Andrew's bug report: the place pick flip-
+-- flops; arena placeflip_a_off). The place scan (goals.lua
+-- _eval_pps_body) took the plain best score every scan (about every 50
+-- brain ticks). In g13 an enemy pill that changed owner moved the south
+-- tiles above and below the north tile on each scan, so the goal tile went
+-- B -> B2 -> A -> B2 in 6 s, the tank turned back, and no pill went down in
+-- 20 s. Score gaps seen: 11.6 %, 19 % (5 % on the next scan) and 7 %.
+-- With this on, the held tile stays the pick unless the best tile beats it
+-- by PLACE_PICK_HOLD_MARGIN on every scan for PLACE_PICK_HOLD_TICKS
+-- (goals.lua M.place_pick_hold). Values approved by Andrew 2026-12-12.
+-- false = the plain best score each scan. KEEL / MAST: false.
+M.PLACE_PICK_HOLD = true
+-- Fraction of the held tile's score the best tile must beat it by (0.15 =
+-- 15 %; above the 11.6 % and 7 % flips in g13).
+M.PLACE_PICK_HOLD_MARGIN = 0.15
+-- Brain ticks the best tile must keep that margin (3 scans in a row at the
+-- 50-tick scan rate; one g13 owner swing lasts 75 brain ticks).
+M.PLACE_PICK_HOLD_TICKS = 100
 -- 2026-11-16 (Andrew, value approved): a NEUTRAL live pill (from the bot's
 -- own pill records) whose square has influence above 50 (our ground, the
 -- same test as the x0.5 influence scale) costs this much more as an
@@ -7095,6 +7158,15 @@ M.REPOS_APPROVAL_RESUME = true
 M.INF_GHOST_STAMP = true
 -- AWAITS ANDREW: 1500 = REPOSITION_VOTE_APPROVAL_TTL; other option 3000 = PILL_ROLE_REEVAL_TICKS
 M.INF_GHOST_FADE_TICKS = 1500
+-- INF_GHOST_YIELD (Andrew, 2026-12-12: "the ghost is invalidated if an
+-- enemy places a pill inside it"): a hostile pill that appears live on the
+-- map inside the ghost's stamp area (PILL_INFLUENCE_RADIUS round the old
+-- tile) after our pill died ends the ghost at once; if it appears between
+-- the death and the pickup, no ghost starts. Hostile pills that stood there
+-- while our pill was alive do not count. Log line GHOST_YIELD. Needs
+-- INF_GHOST_STAMP. No new numbers. reposition_vote.ghost_update.
+-- KEEL / MAST: false.
+M.INF_GHOST_YIELD = true
 -- REPOS_PLACE_FROM_VOTE (Andrew, 2026-12-12; the alternative to
 -- INF_GHOST_STAMP for the same problem, built so the two can be compared):
 -- remember a moved pill's old tile and the pill balance (PP.counts) at the
@@ -10013,6 +10085,30 @@ M.BUILDER_OUT_DODGE_SHIELD_HOLD = true
 -- No new numbers. false = the lock holds to its window end. KEEL / MAST:
 -- false.
 M.BUILDER_SEND_NAV_LOCK_GUARD = true
+-- SEND_STEER_YIELD_SWERVE (2026-12-12, Andrew's bug report: g13n np9, the
+-- tank died at brain 1,814 and did not dodge). The swerve armed at brain
+-- 1,712. At 1,717 a builder topup send needed a steer candidate, and its
+-- send-steer lock took the steering from the swerve until the armour drop
+-- at 1,767. The swerve's turn ticks ran out under the lock, so after it the
+-- swerve drove straight down the shell line. true =>
+--   1. while an attack_pill swerve runs, a send that needs a steer
+--      candidate is refused (danger.pill_shot_steer tries none);
+--   2. while it runs, a safe nav-path send makes no send-steer lock;
+--   3. a send-steer lock ends when a swerve starts (SEND_STEER_DROP
+--      why=swerve).
+-- No new numbers. false = the lock steers during a swerve. KEEL / MAST:
+-- false.
+M.SEND_STEER_YIELD_SWERVE = true
+-- SEND_STEER_FOLLOW_AHEAD (2026-12-12, same g13n np9 death). The lock
+-- follows its track by driving to the track square 2 past the one nearest
+-- the tank. The np9 track went (136,119) (135,119) (136,119) (136,118):
+-- the nearest was always the first (136,119), and 2 past it was
+-- (136,119) again, the tank's own square. The tank braked there for 50
+-- brain ticks (1,717-1,767) in the shell line. true => the nearest square
+-- is searched only from the last one found (the tank never goes back on
+-- the track), and a target on the tank's own square moves to the next
+-- track square. No new numbers. false = the old pick. KEEL / MAST: false.
+M.SEND_STEER_FOLLOW_AHEAD = true
 -- The rewinds the certain-death check tries for a tank's shell: r = 1 .. this.
 -- The engine rewinds a human's shell by his measured view age (up to
 -- LAG_COMP_MAX_TICKS 14), minus SHELL_LGM_REWIND_LESS 1 against builders; the
@@ -12668,6 +12764,7 @@ M.PRESETS = {
     REPOS_APPROVAL_RESUME = false,
     -- 2026-12-12: a picked-up own pill stops stamping influence at once; no ghost stamp at its old tile (old rule).
     INF_GHOST_STAMP = false,
+    INF_GHOST_YIELD = false,
     -- 2026-12-12: no frozen vote-time balance, no origin ban (old rule).
     REPOS_PLACE_FROM_VOTE = false,
     -- 2026-12-11: the base shield's front wall is the ray to the tank, even when shoved (old rule).
@@ -12735,6 +12832,20 @@ M.PRESETS = {
     PT2_DBL_NO_CROSS_INFLUENCE = false,
     -- 2026-12-12: a neutral chain pill is barred for its own square (old rule).
     PT2_DBL_CROSS_AT_STANDOFF = false,
+    -- 2026-12-12: planned blockers may go on the tank's drive line (old rule).
+    PT2_WALL_OFF_DRIVE_LINE = false,
+    -- 2026-12-12: the pool-6 factor pick before the backfill (old order).
+    POOL6_PICK_AFTER_BACKFILL = false,
+    -- 2026-12-12: no closeness penalty on a double take (old rule).
+    PT2_DBL_CLOSE_PENALTY = false,
+    -- 2026-12-12: crossfire measured from the pill's square (old rule).
+    XFIRE_AT_STANDOFF = false,
+    -- 2026-12-12: the place pick is the plain best score each scan (old rule).
+    PLACE_PICK_HOLD = false,
+    -- 2026-12-12: a send-steer lock steers during a swerve (old rule).
+    SEND_STEER_YIELD_SWERVE = false,
+    -- 2026-12-12: the send-steer lock follows the first nearest track square (old rule).
+    SEND_STEER_FOLLOW_AHEAD = false,
     -- 2026-12-12: the neutral factor only in our ground (old rule).
     NEUTRAL_FACTOR_ANYWHERE = false,
     --   2026-12-09: no discount on a double take that must build with the builder dead.
@@ -13243,6 +13354,27 @@ M.PRESETS.mast = {
   -- Added after 2.2.1 (2026-12-12): 2.2.1 had no pill take v2 chains
   -- (PT2_DBL_CROSS_AT_STANDOFF comment).
   PT2_DBL_CROSS_AT_STANDOFF         = false,
+  -- Added after 2.2.1 (2026-12-12): 2.2.1 had no pill take v2
+  -- (PT2_WALL_OFF_DRIVE_LINE comment).
+  PT2_WALL_OFF_DRIVE_LINE           = false,
+  -- Added after 2.2.1 (2026-12-12): 2.2.1 picked pool 6 on raw cost
+  -- (POOL6_PICK_AFTER_BACKFILL comment).
+  POOL6_PICK_AFTER_BACKFILL         = false,
+  -- Added after 2.2.1 (2026-12-12): 2.2.1 had no double takes
+  -- (PT2_DBL_CLOSE_PENALTY comment).
+  PT2_DBL_CLOSE_PENALTY             = false,
+  -- Added after 2.2.1 (2026-12-12): crossfire from the pill's square in
+  -- 2.2.1 (XFIRE_AT_STANDOFF comment).
+  XFIRE_AT_STANDOFF                 = false,
+  -- Added after 2.2.1 (2026-12-12): 2.2.1 took the plain best place
+  -- score each scan (PLACE_PICK_HOLD comment).
+  PLACE_PICK_HOLD                   = false,
+  -- Added after 2.2.1 (2026-12-12): 2.2.1 had no send-steer lock
+  -- (SEND_STEER_YIELD_SWERVE comment).
+  SEND_STEER_YIELD_SWERVE           = false,
+  -- Added after 2.2.1 (2026-12-12): 2.2.1 had no send-steer lock
+  -- (SEND_STEER_FOLLOW_AHEAD comment).
+  SEND_STEER_FOLLOW_AHEAD           = false,
   -- Added after 2.2.1 (2026-12-12): 2.2.1 had no pill take v2 chains
   -- (PT2_DBL_CAN_WIN_EXCLUDE comment).
   PT2_DBL_CAN_WIN_EXCLUDE           = false,
@@ -13587,6 +13719,7 @@ M.PRESETS.mast = {
   REFUEL_SHIELDED_PRICE             = false,  -- 2026-12-12: 2.2.1 had no base shield, so no shielded refuel price
   REPOS_APPROVAL_RESUME             = false,  -- 2026-12-12: 2.2.1 started the swap cooldown on any interrupt
   INF_GHOST_STAMP                   = false,  -- 2026-12-12: 2.2.1 dropped a picked-up pill's influence at once
+  INF_GHOST_YIELD                   = false,  -- 2026-12-12: 2.2.1 had no ghost to end
   BSV2_SHOVE_PARK_REF               = false,  -- 2026-12-11: 2.2.1 had no base shield harvest or verdict
   BASE_SHIELD_HIT_ON_LINE           = false,  -- 2026-12-11: 2.2.1 put the on-hit base shield wall at the pill's angle
   PAD_EXIT_AWAY                     = false,  -- 2026-12-11: 2.2.1 had no base shield leave, so no pad exit steer

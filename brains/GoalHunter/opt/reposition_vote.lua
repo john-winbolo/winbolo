@@ -549,12 +549,42 @@ end
 -- A ghost ends when that pill is back on the map (placed) or when
 -- INF_GHOST_FADE_TICKS have passed. Own-team knowledge only: the pill's
 -- owner and in-tank flag, which every player sees.
+-- C.INF_GHOST_YIELD (Andrew, 2026-12-12: "the ghost is invalidated if an
+-- enemy places a pill inside it"): a hostile pill that appears live on the
+-- map (placed, repaired, or first seen) inside the ghost's stamp area
+-- (PILL_INFLUENCE_RADIUS round the old tile, as ghost_stamp) after our pill
+-- died ends the ghost; if it appears between the death and the pickup, no
+-- ghost starts. Hostile pills that stood there while our pill was alive do
+-- not count. Log line GHOST_YIELD.
+--   state._inf_gh_dead  = { [pid] = tick } -- first think our pill is seen dead
+--   state._inf_gh_hseen = { [pid] = { k = mkey, t = tick } } -- think each
+--     hostile pill was first seen live on the map at its tile
 -- Returns true while any ghost is live, and on the think a ghost ends
 -- (init.lua then builds the influence grid again: the ghost's strength
 -- changes each think, and an ended ghost must leave the grid).
+
+-- The first hostile pill (lowest id) live on the map inside the stamp area
+-- of (mx, my) that was first seen after tick since; nil if none.
+local function ghost_yield_pill(state, world, mx, my, since)
+  local seen = state._inf_gh_hseen
+  if not seen then return nil end
+  local r = C.PILL_INFLUENCE_RADIUS
+  local best
+  for hid, hp in pairs(world.pills) do
+    local hs = seen[hid]
+    if hs and hs.t > since and (best == nil or hid < best) then
+      local dx, dy = hp.mx - mx, hp.my - my
+      if dx * dx + dy * dy <= r * r then best = hid end
+    end
+  end
+  return best
+end
+M._ghost_yield_pill = ghost_yield_pill
+
 function M.ghost_update(state, world, now)
   if not C.INF_GHOST_STAMP then
     state._inf_ghosts, state._inf_gh_prev = nil, nil
+    state._inf_gh_dead, state._inf_gh_hseen = nil, nil
     return false
   end
   local prev = state._inf_gh_prev
@@ -562,6 +592,31 @@ function M.ghost_update(state, world, now)
   local gh = state._inf_ghosts
   local fade = C.INF_GHOST_FADE_TICKS or 1500
   local ended = false
+  local yield = C.INF_GHOST_YIELD
+  local dead, hseen
+  if yield then
+    dead = state._inf_gh_dead
+    if not dead then dead = {}; state._inf_gh_dead = dead end
+    hseen = state._inf_gh_hseen
+    if not hseen then hseen = {}; state._inf_gh_hseen = hseen end
+    for pid, p in pairs(world.pills) do
+      local on_map = not p.in_tank and not p.pos_unknown and p.mx and p.my
+      if on_map and p.owner == "hostile" and (p.health or 0) > 0 then
+        local k = p.my * 256 + p.mx
+        local hs = hseen[pid]
+        if not hs or hs.k ~= k then hseen[pid] = { k = k, t = now } end
+      else
+        hseen[pid] = nil
+      end
+      if on_map and p.owner == "friendly" and (p.health or 0) <= 0 then
+        dead[pid] = dead[pid] or now
+      elseif not p.in_tank then
+        dead[pid] = nil
+      end
+    end
+  else
+    state._inf_gh_dead, state._inf_gh_hseen = nil, nil
+  end
   for pid, p in pairs(world.pills) do
     if p.in_tank then
       local g = gh and gh[pid]
@@ -573,12 +628,20 @@ function M.ghost_update(state, world, now)
       elseif not g and prev[pid] then
         local k = prev[pid]
         local mx = k % 256
-        g = { mx = mx, my = (k - mx) / 256, t0 = now }
-        gh = gh or {}
-        gh[pid] = g
-        state._inf_ghosts = gh
+        local my = (k - mx) / 256
+        local since = (dead and dead[pid]) or now
+        local hid = yield and ghost_yield_pill(state, world, mx, my, since)
+        if hid then
+          local hp = world.pills[hid]
+        else
+          g = { mx = mx, my = my, t0 = now, since = since }
+          gh = gh or {}
+          gh[pid] = g
+          state._inf_ghosts = gh
+        end
       end
       prev[pid] = nil
+      if dead then dead[pid] = nil end
     else
       local g = gh and gh[pid]
       if g then
@@ -594,7 +657,12 @@ function M.ghost_update(state, world, now)
   end
   if gh then
     for pid, g in pairs(gh) do
-      if now - g.t0 >= fade then
+      local hid = yield and ghost_yield_pill(state, world, g.mx, g.my, g.since or g.t0)
+      if hid then
+        local hp = world.pills[hid]
+        gh[pid] = nil
+        ended = true
+      elseif now - g.t0 >= fade then
         gh[pid] = nil
         ended = true
       end

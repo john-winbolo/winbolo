@@ -1367,6 +1367,11 @@ local function slot_ok(ctx, rec, r, k, lane_set, forbid)
   if lane_set[sq] then return false, "lane" end
   if forbid[sq] then return false, "before_link" end
   if r.link and r.link_t and r.sq_t[k] <= r.link_t then return false, "before_link" end
+  -- PT2_WALL_OFF_DRIVE_LINE: not on the tank's way in (old's
+  -- on_drive_line); a record with no bearing yet has no drive line
+  if inp.drive_line and rec.deg and OLD.on_drive_line(inp, rec.deg, rec.px, rec.py, mx, my) then
+    return false, "drive"
+  end
   if inp.orth_only and X == ctx.A and abs(mx - X.mx) + abs(my - X.my) ~= 1 then return false, "not_orth" end
   -- S4b: the square's own facts (the same for every pill and point), read
   -- once per group run like the square reads (ctx.sqf, the job's table):

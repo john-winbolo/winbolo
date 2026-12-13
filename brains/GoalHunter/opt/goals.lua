@@ -5227,6 +5227,16 @@ M._eval_pps_body = function(state, world, info, tmx, tmy, boat, ammo, only)
     return nil
   end
 
+  -- C.PLACE_PICK_HOLD: keep the tile this bot picked on its last scans
+  -- unless another tile beats it by PLACE_PICK_HOLD_MARGIN on every scan for
+  -- PLACE_PICK_HOLD_TICKS (M.place_pick_hold). Only on a real carry scan:
+  -- not for the debug overlay scan (identity), the spike plan (ad), the
+  -- front fallback tile (pffr) or the alarm-support disc.
+  if C.PLACE_PICK_HOLD and actionable and not ad and not pffr and not fnt.als and best_row then
+    best_row = M.place_pick_hold(state, all_cands, best_row, state.tick or 0)
+    best_mx, best_my, best_score = best_row.mx, best_row.my, best_row.score
+  end
+
   -- Spot-quality floor: being EAGER to deploy (cheap cost from the carry/util-
   -- surplus discounts) must NOT lower the bar for WHERE the pill goes. The cost
   -- discounts only decide whether placement wins the goal competition; this floor
@@ -16599,11 +16609,14 @@ function M.step_eval_queue(state, world, info)
           end
         end
         -- Crossfire. CROSSFIRE_MULT scales the whole term (1.0 = today).
+        -- XFIRE_AT_STANDOFF: measure d from the standoff square, not the
+        -- pill's square (M.xfire_point). Same formula, reach and weights.
+        local _xf_x, _xf_y, _xf_src = M.xfire_point(obj, _dbl, best_spot)
         for _pid, pm in pairs(world.pills) do
           if (pm.mx ~= obj.mx or pm.my ~= obj.my)
              and (pm.owner == "hostile" or pm.owner == "neutral")
              and (pm.health or 0) > 0 then
-            local d = U.rdist(obj.mx, obj.my, pm.mx, pm.my)
+            local d = U.rdist(_xf_x, _xf_y, pm.mx, pm.my)
             if d <= C.PILL_FIRE_RANGE + C.ATTACK_PILL_STANDOFF then
               local max_d = C.PILL_FIRE_RANGE + C.ATTACK_PILL_STANDOFF
               local proximity = 1.0 - d / (max_d + 1)
@@ -16772,6 +16785,14 @@ function M.step_eval_queue(state, world, info)
       if spike_pen_mult ~= 1.0 then c = c * spike_pen_mult end
       if _dbl and c < 1e29 then
         c = c * _dbl.mult
+        -- PT2_DBL_CLOSE_PENALTY (Andrew 2026-12-12): a standoff close to a
+        -- live chain pill costs more (pt2_dbl.close_pen).
+        if C.PT2_DBL_CLOSE_PENALTY then
+          local _cp, _cd = require("pt2_dbl").close_pen(world, _dbl.e)
+          if _cp > 0 then
+            c = c + _cp
+          end
+        end
       end
       if _npair and c < 1e29 then
         c = c * _npair.mult
@@ -18682,6 +18703,50 @@ end
 -- cost (pr.best_cost): goal_selection applies each factor to it once, so
 -- nothing is counted twice. Without POOL6_PICK_WITH_FACTORS only the
 -- neutral-own-ground factor is used in the compare.
+-- C.PLACE_PICK_HOLD (2026-12-12, placeflip_a_off): the place scan took the
+-- plain best score each scan, so a pick could flip between two tiles every
+-- time one score term swung (g13: an enemy pill changing owner moved B/B2
+-- above and below A every 1.5 s). The tank drove to each new tile in turn
+-- and placed nothing. Here the held tile (state._pph) stays the pick while
+-- it is still a candidate, unless the best tile beats its score by
+-- PLACE_PICK_HOLD_MARGIN (a fraction of the held score) on every scan for
+-- PLACE_PICK_HOLD_TICKS brain ticks. A scan where no tile beats it by the
+-- margin starts the count again. The held tile gone from the candidates
+-- (placed, blocked, out of range, or outside the PSV2 focus area) = take
+-- the best tile now.
+-- Returns the row to use (best_row or the held tile's row).
+function M.place_pick_hold(state, cands, best_row, now)
+  local h = state._pph
+  local held = nil
+  if h then
+    for i = 1, #cands do
+      local c = cands[i]
+      if c.mx == h.mx and c.my == h.my then held = c; break end
+    end
+  end
+  if not held or (best_row.mx == h.mx and best_row.my == h.my) then
+    if h and not held and BRAIN_DEBUG_MODE then
+    end
+    state._pph = { mx = best_row.mx, my = best_row.my, since = nil }
+    return best_row
+  end
+  local margin = C.PLACE_PICK_HOLD_MARGIN or 0
+  local need = held.score + margin * math.abs(held.score)
+  local beats = best_row.score >= need
+  if beats then
+    h.since = h.since or now
+  else
+    h.since = nil
+  end
+  local run = h.since and (now - h.since) or 0
+  local switch = beats and run >= (C.PLACE_PICK_HOLD_TICKS or 0)
+  if switch then
+    state._pph = { mx = best_row.mx, my = best_row.my, since = nil }
+    return best_row
+  end
+  return held
+end
+
 function M.repick_pool6_with_factors(state, info)
   local with_f = C.POOL6_PICK_WITH_FACTORS
   local nf_on  = (C.NEUTRAL_PILL_OWN_GROUND_FACTOR or 1.0) ~= 1.0
@@ -19115,6 +19180,71 @@ local function apply_blitz_only_gate(state, info, world)
 end
 M._apply_blitz_only_gate = apply_blitz_only_gate   -- unit tests
 
+-- finalize_pools step: backfill pool_partial from the queue + cost_cache
+-- (queue items the rolling eval did not reach this cycle), then, with
+-- POOL6_PICK_AFTER_BACKFILL, the pool-6 factor pick. Own function so a
+-- unit test can run it (test_pool6_after_backfill.lua). partial, now and
+-- cache default to finalize_pools' values.
+function M.pool6_backfill_pick(state, info, partial, now, cache)
+  if not partial then
+    partial = state.pool_partial or {}
+    state.pool_partial = state.pool_partial or partial
+  end
+  now = now or state.tick or 0
+  cache = cache or state.cost_cache or {}
+  -- Backfill unevaluated queue items from cost cache
+  local queue = state.eval_queue
+  local pos = state.eval_queue_pos or 1
+  if queue then
+    for qi = pos, #queue do
+      local item = queue[qi]
+      local pool_idx = item.pool
+      local obj = item.obj
+      local id = item.id
+      local cache_key = pool_idx .. ":" .. id
+      local cached = cache[cache_key]
+      -- Use cache if less than 500 ticks old (warning suppressed; the
+      -- queue advances on its own and the warning was firing every tick
+      -- for every stale entry — pure spam).
+      if cached and (now - cached.tick) < 500 then
+        if not partial[pool_idx] then
+          partial[pool_idx] = { candidates = {}, best_cost = math.huge, best_id = nil, best_obj = nil }
+        end
+        local pr = partial[pool_idx]
+        local c = cached.cost
+        if type(c) ~= "number" then c = math.huge end
+        if obj.last_seen and now > 0 then
+          local age = now - obj.last_seen
+          if age > C.STALE_PENALTY_START then
+            c = c + (age - C.STALE_PENALTY_START) * C.STALE_PENALTY_PER_TICK
+          end
+        end
+        pr.candidates[#pr.candidates + 1] = {
+          id = id, mx = obj.mx, my = obj.my, cost = c,
+          own = obj.owner or "?", hp = obj.health or 0,
+          stale = obj.last_seen and (now - obj.last_seen) or 0,
+          cached = true,
+          -- POOL6_PICK_AFTER_BACKFILL: the factor pick reads the pill
+          -- record (neutral factor) and hands it on as best_obj.
+          obj = (pool_idx == 6 and C.POOL6_PICK_AFTER_BACKFILL) and obj or nil,
+        }
+        -- Skip rejected entries when picking best — sync just ran
+        -- above and set _reject on entries that fail preconditions
+        -- (armour_too_low, ally_claimed, ally_pill_take_priority).
+        -- Without this guard the backfill loop would undo rederive's
+        -- work and pool 6 would re-pick a rejected pill.
+        if not cached._reject and c < pr.best_cost then
+          pr.best_cost = c; pr.best_id = id; pr.best_obj = obj
+        end
+      end
+    end
+  end
+
+  -- POOL6_PICK_AFTER_BACKFILL (constants.lua): the backfill above keeps
+  -- the lowest raw cost; pick pool 6 on the full factors now.
+  if C.POOL6_PICK_AFTER_BACKFILL then M.repick_pool6_with_factors(state, info) end
+end
+
 function M.finalize_pools(state, world, info)
   -- ── Ally-claimed REJECT sync (runs before partial → pool_cache) ──
   local _tpre = clock_us()
@@ -19130,7 +19260,9 @@ function M.finalize_pools(state, world, info)
   -- C.HAUL_AVOID_COVER: per-candidate reject (and clear) before the re-pick.
   M.HA.cache_pass(state, world, info)
   rederive_pool_partial_best(state)
-  M.repick_pool6_with_factors(state, info)
+  -- POOL6_PICK_AFTER_BACKFILL: the pick runs after the backfill below
+  -- (on a replan pool_partial is empty here).
+  if not C.POOL6_PICK_AFTER_BACKFILL then M.repick_pool6_with_factors(state, info) end
   local _t_apply = clock_us()
   if BRAIN_PROFILE then
     opt(string.format("    fp sync %.2f ms  apply+rederive %.2f ms",
@@ -19170,57 +19302,7 @@ function M.finalize_pools(state, world, info)
   local now = state.tick or 0
   local cache = state.cost_cache or {}
 
-  -- Backfill unevaluated queue items from cost cache
-  local queue = state.eval_queue
-  local pos = state.eval_queue_pos or 1
-  if queue then
-    local boat_flag = boat and 1 or 0
-    local shells = info.shells or 32
-    local trees  = info.trees or 0
-    local mines  = info.mines or 0
-    local armour = info.armour or 40
-
-    for qi = pos, #queue do
-      local item = queue[qi]
-      local pool_idx = item.pool
-      local obj = item.obj
-      local id = item.id
-      local cache_key = pool_idx .. ":" .. id
-      local cached = cache[cache_key]
-      -- Use cache if less than 500 ticks old (warning suppressed; the
-      -- queue advances on its own and the warning was firing every tick
-      -- for every stale entry — pure spam).
-      if cached and (now - cached.tick) < 500 then
-        if not partial[pool_idx] then
-          partial[pool_idx] = { candidates = {}, best_cost = math.huge, best_id = nil, best_obj = nil }
-        end
-        local pr = partial[pool_idx]
-        local c = cached.cost
-        if type(c) ~= "number" then c = math.huge end
-        if obj.last_seen and now > 0 then
-          local age = now - obj.last_seen
-          if age > C.STALE_PENALTY_START then
-            c = c + (age - C.STALE_PENALTY_START) * C.STALE_PENALTY_PER_TICK
-          end
-        end
-        pr.candidates[#pr.candidates + 1] = {
-          id = id, mx = obj.mx, my = obj.my, cost = c,
-          own = obj.owner or "?", hp = obj.health or 0,
-          stale = obj.last_seen and (now - obj.last_seen) or 0,
-          cached = true,
-        }
-        -- Skip rejected entries when picking best — sync just ran
-        -- above and set _reject on entries that fail preconditions
-        -- (armour_too_low, ally_claimed, ally_pill_take_priority).
-        -- Without this guard the backfill loop would undo rederive's
-        -- work and pool 6 would re-pick a rejected pill.
-        if not cached._reject and c < pr.best_cost then
-          pr.best_cost = c; pr.best_id = id; pr.best_obj = obj
-        end
-      end
-    end
-  end
-
+  M.pool6_backfill_pick(state, info, partial, now, cache)
   if BRAIN_PROFILE then opt(string.format("    fp backfill %.2f ms", (clock_us() - _t0) / 1000)) end
   local _t1 = clock_us()
   -- Fresh cache each cycle (don't carry stale entries from last cycle)
@@ -19889,6 +19971,22 @@ function M.finalize_pools(state, world, info)
   -- 8=place_pill_strategic, 9=attack_tank, 10=reposition. Pools 12
   -- (wait_for_lgm), 13 (kill_lgm) and 14 (take_cover) are injected just
   -- above, so they appear in the list too.
+end
+
+-- XFIRE_AT_STANDOFF (2026-12-12, Andrew: "Yes, let's make that a switch
+-- we can turn on or off."): the square the pool-6 crossfire term measures
+-- from. Knob off: the pill's square. Knob on: a double take's chain
+-- standoff (pt2_dbl e.so, floored to its square); else a single take's
+-- firing spot from evaluate_pill_difficulty (best_spot, the standoff
+-- estimate the pool-6 row already has); else the pill's square (no spot
+-- yet). Returns mx, my, src ("dbl" / "spot" / "pill").
+function M.xfire_point(obj, dbl, spot)
+  if C.XFIRE_AT_STANDOFF then
+    local so = dbl and dbl.e and dbl.e.so
+    if so then return math.floor(so[1]), math.floor(so[2]), "dbl" end
+    if spot and spot.mx and spot.my then return spot.mx, spot.my, "spot" end
+  end
+  return obj.mx, obj.my, "pill"
 end
 
 -- =========================================================================

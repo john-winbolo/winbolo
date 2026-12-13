@@ -2566,6 +2566,14 @@ local function steer_candidates(world, info, pill, ticks, n)
 end
 M._steer_candidates = steer_candidates
 
+-- An attack_pill swerve is running (C.SEND_STEER_YIELD_SWERVE: the swerve
+-- owns the steering; no send-steer lock while it runs).
+local function swerving(state)
+  local g = state and state.goal
+  return g ~= nil and g.kind == "attack_pill" and g.substate == "swerve"
+end
+M._swerving = swerving
+
 -- M.pill_shot_steer(state, world, info, now, mx, my, job) -> res: the
 -- prediction on the nav path; on a hit, the steer candidates. res.hit =
 -- refused. res.steer = the candidate to drive (the send goes). res.cands =
@@ -2575,6 +2583,12 @@ function M.pill_shot_steer(state, world, info, now, mx, my, job)
   if not (res and res.hit) then return res end
   local n = math.floor(C.BUILDER_SEND_STEER_PATHS or 0)
   if n < 1 or info.inboat then return res end
+  -- C.SEND_STEER_YIELD_SWERVE: a steer would take the wheel from the
+  -- running swerve (its dodge), so no candidate is tried: refused.
+  if C.SEND_STEER_YIELD_SWERVE and swerving(state) then
+    res.swerve = true
+    return res
+  end
   -- C.BUILDER_STEER_NO_DEST_SQUARE (2026-12-11, ex9 lag200 bot0 t=1175):
   -- the nav-path shot lands on his job's own square (a wall or pill he
   -- builds there: a square hit, which kills him on that square only, see
@@ -2654,9 +2668,36 @@ end
 --           target) since the lock;
 --   armour: our armour fell below its value at the lock (the prediction did
 --           not hold). Logs SEND_STEER_DROP.
+-- The send-steer lock's target on its track (steering.lua M.steer): the
+-- index j of the track square (p[j], p[j + 1]) to drive to, 2 squares past
+-- the one nearest the tank (tmx, tmy). C.SEND_STEER_FOLLOW_AHEAD: the
+-- search starts at the last nearest square found (ss.bj; the track can
+-- pass the same square twice), and a target on the tank's own square moves
+-- on to the next track square (steer_core brakes on its own square).
+function M.send_steer_follow(ss, p, tmx, tmy)
+  local ahead = C.SEND_STEER_FOLLOW_AHEAD
+  local j0 = ahead and ss.bj or 1
+  if j0 > #p - 1 then j0 = 1 end
+  local bj, bd = j0, nil
+  for j = j0, #p - 1, 2 do
+    local dx, dy = p[j] - tmx, p[j + 1] - tmy
+    local d = dx * dx + dy * dy
+    if not bd or d < bd then bj, bd = j, d end
+  end
+  local j = math.min(bj + 4, #p - 1)
+  if ahead then
+    ss.bj = bj
+    while j < #p - 1 and p[j] == tmx and p[j + 1] == tmy do j = j + 2 end
+  end
+  return j
+end
+
 function M.send_steer_end(state, info, t)
   local ss = state._send_steer
   if not ss then return "none" end
+  if C.SEND_STEER_YIELD_SWERVE and swerving(state) then
+    return "swerve"
+  end
   if C.BUILDER_SEND_NAV_LOCK_GUARD then
     local g0, sg = ss.goal_at, state.goal
     local drop = nil
@@ -2701,7 +2742,8 @@ function M.pill_send_check(state, world, info, now, site, job, mx, my)
                                    wx = U.m2w(c.mx), wy = U.m2w(c.my), target_id = -1,
                                    _send_steer = true } }
   elseif res and not res.hit and (res.n or 0) > 0 and res.trk and (res.trk_n or 0) > 0
-         and math.floor(C.BUILDER_SEND_STEER_PATHS or 0) >= 1 then
+         and math.floor(C.BUILDER_SEND_STEER_PATHS or 0) >= 1
+         and not (C.SEND_STEER_YIELD_SWERVE and swerving(state)) then
     -- A send on the nav path with pill shots predicted: the prediction is
     -- safe only if the tank drives that path, so it does, for the steer
     -- window or the trip: to the square the track has it on at that tick.
@@ -4051,7 +4093,7 @@ function M.builder_move_veto(state, world, info, goal, now, ss_why)
     if due then bp.next_t = now + every end
     return false
   end
-  if ss and (ss_why == "home" or ss_why == "none") then return false end
+  if ss and (ss_why == "home" or ss_why == "none" or ss_why == "swerve") then return false end
   if not (changed or due) then return false end
   bp.key, bp.next_t = key, now + every
   local h = bo_run(state, world, info, goal, now, changed and "goal" or "every")

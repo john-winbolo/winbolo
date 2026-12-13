@@ -1067,6 +1067,7 @@ struct St {
     double radius, angle_step, approach_offset, num_pill_blockers, pill_drop_shots;
     double wall_shots, build_max, build_cost, bar_single, bar_chain, bar_other;
     int    chains, link_covers, leeway_on, own_pill_rank, orth_only, aim_nudge, keep_all;
+    int    drive_line;   /* PT2_WALL_OFF_DRIVE_LINE */
     int    link_clear_front;
     double link_cut_min_shots;
     /* PT2_DG_* (degraded search study, all off by default): dg_step keeps
@@ -3876,6 +3877,34 @@ static int cr_reach__p(Ev *e, double omx, double omy, double mx, double my, int 
 }
 static int cr_reach(Ev *e, double omx, double omy, double mx, double my, int *rc) { PB(P_lgm_reach_c); int r_ = cr_reach__p(e, omx, omy, mx, my, rc); PE(); return r_; }
 
+/* PT2_WALL_OFF_DRIVE_LINE: old's lb_clip / M.on_drive_line. One edge of
+ * the square (Liang-Barsky); 0 when the line misses it. */
+static int lb_clip(double p, double q, double *t0, double *t1) {
+    if (p == 0) return q >= 0;
+    double r = q / p;
+    if (p < 0) {
+        if (r > *t1) return 0;
+        if (r > *t0) *t0 = r;
+    } else {
+        if (r < *t0) return 0;
+        if (r < *t1) *t1 = r;
+    }
+    return 1;
+}
+/* Is square (mx, my) on the line from the standoff (px, py wu) out along
+ * bearing deg, approach_offset + one pill range long (hold_point's walk)? */
+static int on_drive_line(const Ev *e, double deg, double px, double py, double mx, double my) {
+    double len = e->approach_offset + (e->pill_range + e->range_margin) / 256;
+    double x0 = px / 256, y0 = py / 256;
+    double dx = sin(deg * PT2_LUA_RAD) * len, dy = -cos(deg * PT2_LUA_RAD) * len;
+    double t0 = 0, t1 = 1;
+    if (!lb_clip(-dx, x0 - mx, &t0, &t1)) return 0;
+    if (!lb_clip(dx, mx + 1 - x0, &t0, &t1)) return 0;
+    if (!lb_clip(-dy, y0 - my, &t0, &t1)) return 0;
+    if (!lb_clip(dy, my + 1 - y0, &t0, &t1)) return 0;
+    return t0 <= t1;
+}
+
 /* slot_ok: may a planned blocker go on square k (0-based) of ray r? */
 static int slot_ok__p(Ev *e, Rec *rec, Ray *r, int k, const Lane *lane, const int64_t *forbid, int nf) {
     lua_State *L = e->L;
@@ -3885,6 +3914,8 @@ static int slot_ok__p(Ev *e, Rec *rec, Ray *r, int k, const Lane *lane, const in
     if (lane_has(lane, sq)) return 0;
     if (list_has(forbid, nf, sq)) return 0;
     if (r->link && r->sq_t[k] <= r->link_t) return 0;
+    /* PT2_WALL_OFF_DRIVE_LINE: a record with no bearing (RF_POS) has none */
+    if (e->drive_line && (rec->flags & RF_POS) && on_drive_line(e, rec->deg, rec->px, rec->py, mx, my)) return 0;
     if (e->orth_only && X == e->A) {
         Pill *P = PI(e, X);
         if (fabs(mx - P->mx) + fabs(my - P->my) != 1) return 0;
@@ -6171,6 +6202,7 @@ static void ev_read_inp__p(Ev *e) {
     e->leeway_on = getbool(L, S_INP, "leeway_on");
     e->own_pill_rank = getbool(L, S_INP, "own_pill_rank");
     e->orth_only = getbool(L, S_INP, "orth_only");
+    e->drive_line = getbool(L, S_INP, "drive_line");
     e->aim_nudge = getbool(L, S_INP, "aim_nudge");
     e->keep_all = getbool(L, S_INP, "keep_all");
     e->dg_step = (int)getnum(L, S_INP, "dg_step", 0, NULL);
