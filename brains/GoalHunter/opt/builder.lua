@@ -587,6 +587,24 @@ function M.dispatch_trigger(state, world, px, py)
   return nil
 end
 
+-- C.PLACE_FEW_CHOICES_DRIVE_CLOSER (Andrew, 2026-12-13; hvm7 g16 bot1
+-- t=11147): true when a long send to this strategic placement is held to
+-- C.PLACE_FEW_CHOICES_MAX_SEND, because the scan that picked it scored
+-- C.PLACE_FEW_CHOICES_N squares or fewer (goal._place_n_cands). Exempt: the
+-- "vuln" and "imdanger" triggers (the tank is in trouble), a forced or
+-- emergency placement (goal._place_forced) and a focused spike spot (its tank
+-- stops at the stand place). The send rule (set_mode) and the world sim's
+-- send point (goals.lua wsim_evaluate_goal) both ask this. Knob off: false.
+function M.few_choices_hold(goal, trigger)
+  if not C.PLACE_FEW_CHOICES_DRIVE_CLOSER or not goal then return false end
+  if goal.kind ~= "place_pill_strategic" or goal._place_forced or goal._focus_spike then
+    return false
+  end
+  if trigger == "vuln" or trigger == "imdanger" then return false end
+  local n = goal._place_n_cands
+  return n ~= nil and n <= (C.PLACE_FEW_CHOICES_N or 10)
+end
+
 -- C.PLACE_UNREACH_DRIVE_UP (bug fix 2026-12-05, 20261205_131558 bcb bot1
 -- t=19847): the builder cannot walk to a covered drop spot from the tank's
 -- square, but the tank is not on the spot yet. The long send fired on the
@@ -2151,6 +2169,21 @@ function M.set_mode(state, world, info, goal)
        and ldist > (C.PLACE_COVERAGE_SEND_DIST or 5)
        and (threat.coverage_at(tmx, tmy) or 0) <= 0 then
       trig_send = false
+    end
+    -- C.PLACE_FEW_CHOICES_DRIVE_CLOSER: a scan with few scored squares sends
+    -- from PLACE_FEW_CHOICES_MAX_SEND or less; the tank drives on and the
+    -- replans rescan from closer. Edge-triggered log, one line per target.
+    local few_hold = false
+    if trig_send and ldist > (C.PLACE_FEW_CHOICES_MAX_SEND or 10)
+       and M.few_choices_hold(goal, trigger) then
+      trig_send = false
+      few_hold = true
+      local fkey = string.format("%d:%d", goal.mx, goal.my)
+      if b._few_hold_key ~= fkey then
+        b._few_hold_key = fkey
+      end
+    else
+      b._few_hold_key = nil
     end
     local close_enough = (goal._place_forced and U.rdist(tmx, tmy, goal.mx, goal.my) <= C.PLACE_EMERGENCY_MAX_DIST)
                          or trig_send

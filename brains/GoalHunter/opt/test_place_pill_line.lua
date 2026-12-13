@@ -27,6 +27,7 @@ _G.print2 = cap
 local C       = require("constants")
 C.PP_UTIL_PER_PILLS = 0   -- 2026-12-10: this file needs no utility reserve (ceil(total / 8): test_pp_util_per_pills.lua)
 C.PLACE_STRATEGIC_V2 = false   -- 2026-12-06: this file tests the old placement scan (knob on: test_place_strategic_v2.lua)
+C.PLACE_FRONT_NEAR_CHEB = false   -- 2026-12-13: the band is the x = 150 column only; with it on, x = 151 is front too and wins (test_place_front_near_cheb.lua)
 local U       = require("util")
 local cpf     = require("cpathfinder")
 local threat  = require("threat")
