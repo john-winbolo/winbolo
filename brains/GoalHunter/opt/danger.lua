@@ -4260,9 +4260,12 @@ function M.fire_block(state, world, info, keys, taps, now)
   -- ring of walls ("prison") keeps the normal check: a shot on a ring wall
   -- does not kill a builder beside it, he walks out through the hole. This
   -- is for OUR builder only; an ally's builder is still checked below.
+  -- LGM_SEA_KILL: a builder on deep sea ("on_sea") is the same case: he
+  -- never moves again, and the shot that kills him sends him home.
   local own_walled = (C.LGM_WALLED_KILL
                       and (state.lgm_walled == "on_wall"
-                           or state.lgm_walled == "on_pill")
+                           or state.lgm_walled == "on_pill"
+                           or (C.LGM_SEA_KILL and state.lgm_walled == "on_sea"))
                       and own_status == C.LGM_MOVING) and true or false
   if own_out and not own_walled then
     if own_new then

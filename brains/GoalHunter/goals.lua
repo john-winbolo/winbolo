@@ -22808,6 +22808,14 @@ end
 -- ground it ends at once. It visits only squares within
 -- C.LGM_WALLED_BOX_RADIUS of the builder (at most 5x5 = 25 squares), so a
 -- big walled area is "not walled" and the check stays cheap.
+--   "on_sea" (C.LGM_SEA_KILL, 2026-12-13): he stands on a deep sea square
+--     and our tank is not in a boat. lgm.c lgmReturnStepCore gives him speed
+--     0 there unless our tank is in a boat beside him, so he never walks
+--     home, and the tank cannot drive onto deep sea to fetch him. Any shell
+--     burst near him kills him (lgmBlastCatches, open ground) and he
+--     parachutes to the tank. Only when M.lgm_sea_stand finds a land square
+--     to shoot from (it sets state.lgm_sea_mx / lgm_sea_my); with none the
+--     answer is nil, as before.
 -- `world` is optional: without it (old callers, unit tests) no square
 -- counts as a live pill.
 function M.lgm_walled_kind(state, info, tmx, tmy, world)
@@ -22838,6 +22846,13 @@ function M.lgm_walled_kind(state, info, tmx, tmy, world)
   if is_live_pill(mx, my) then
     if blessed(mx, my) then return nil end
     return "on_pill"
+  end
+  state.lgm_sea_mx, state.lgm_sea_my = nil, nil
+  if C.LGM_SEA_KILL and tt0 == C.T_DEEPSEA and not info.inboat then
+    local smx, smy = M.lgm_sea_stand(info, mx, my, world)
+    if not smx then return nil end
+    state.lgm_sea_mx, state.lgm_sea_my = smx, smy
+    return "on_sea"
   end
   if mx == tmx and my == tmy then return nil end
   local box = C.LGM_WALLED_BOX_RADIUS or 2
@@ -22874,6 +22889,42 @@ function M.lgm_walled_kind(state, info, tmx, tmy, world)
     end
   end
   return "prison"
+end
+
+-- LGM_SEA_KILL: the land square the tank shoots its builder free from when
+-- he stands on deep sea at (mx, my). Looks at every square within
+-- C.TANK_COMBAT_ENGAGE_RANGE squares of him (straight line: the gun's
+-- reach) that a tank can drive on (TERRAIN_COST_LAND, not water, no live
+-- pill), and picks the one the tank's KIND_NORMAL Dijkstra slate reaches
+-- cheapest. A square the slate has not reached is left out, so the tank
+-- never drives at a square it cannot get to. The tank's own square counts,
+-- so a tank already in range stays where it is. Returns mx, my or nil.
+-- On M, not a module local: this chunk is at Lua's 200-local cap.
+function M.lgm_sea_stand(info, mx, my, world)
+  local R = C.TANK_COMBAT_ENGAGE_RANGE or 7
+  local lookup = cpf and cpf.dijkstra_lookup_by_kind
+  local best, bx, by = math.huge, nil, nil
+  for dy = -R, R do
+    for dx = -R, R do
+      local sx, sy = mx + dx, my + dy
+      if dx * dx + dy * dy <= R * R and U.in_map(sx, sy) then
+        local tt = U.ttype(sx, sy)
+        if (C.TERRAIN_COST_LAND[tt] or 9999) < 9999 and not U.is_water(tt)
+           and not (world and world.pill_at and W.pill_at(world, sx, sy)) then
+          local d
+          if lookup then
+            d = lookup(cpf.KIND_NORMAL, sx, sy, 0)
+          else
+            local tmx = bit.rshift(info.tankx or 0, 8)
+            local tmy = bit.rshift(info.tanky or 0, 8)
+            d = U.rdist(tmx, tmy, sx, sy) * 10
+          end
+          if d < 1e29 and d < best then best, bx, by = d, sx, sy end
+        end
+      end
+    end
+  end
+  return bx, by
 end
 
 -- C.HYST_STICK_HOLDS helper for goal_selection. The hysteresis(mult) step
@@ -23138,7 +23189,8 @@ local function goal_selection(state, world, info, quiet)
         -- or a live pill square dies to the first shell that hits his
         -- square, so there one shell is enough.
         local shells = info.shells or 0
-        local need = (walled == "on_wall" or walled == "on_pill") and 1
+        local need = (walled == "on_wall" or walled == "on_pill"
+                      or walled == "on_sea") and 1
                      or (C.WALL_HP_FULL or 5)
         if not walled then
           state.lgm_walled_reload = nil
