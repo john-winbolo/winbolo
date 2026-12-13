@@ -20136,6 +20136,22 @@ function M.km_same_wait(new_goal, cur)
           and new_goal.kind == "kill_me_wait" and cur.kind == "kill_me_wait") and true or false
 end
 
+-- ATTACK_BASE_MIN_SHELLS_GATE (2026-12-13, hvm6 g35 Chew Toy 3 p0
+-- t=43760): true when candidate goal `cand` is an attack_base or
+-- capture_base that would START with fewer than ATTACK_BASE_MIN_SHELLS
+-- shells. A candidate on the same base as the current base goal `cur`
+-- (either kind) is a running take, not a start, and is never gated.
+function M.base_take_shell_gated(cur, cand, shells)
+  local k = cand.kind
+  if k ~= "attack_base" and k ~= "capture_base" then return false end
+  if (shells or 0) >= C.ATTACK_BASE_MIN_SHELLS then return false end
+  if cur and (cur.kind == "attack_base" or cur.kind == "capture_base")
+     and cur.mx == cand.mx and cur.my == cand.my then
+    return false
+  end
+  return true
+end
+
 function M.attack_base_commit_bonus(goal, info)
   if not goal or goal.kind ~= "attack_base" or (info.shells or 0) <= 0 then return nil end
   if C.ATTACK_BASE_COMMIT_AFTER_FIRST_SHOT and not goal._ab_shot_fired then return 0 end
@@ -23897,6 +23913,17 @@ local function goal_selection(state, world, info, quiet)
               "abandon cooldown on %s for %dt", cd_key, cd_exp - now)
             goto continue_pool
           end
+        end
+        -- ATTACK_BASE_MIN_SHELLS_GATE: no NEW attack_base / capture_base below
+        -- ATTACK_BASE_MIN_SHELLS shells. A base goal we already hold on this
+        -- base (either kind: init.lua flips one into the other in place) stays
+        -- in the competition, so the gate never aborts a running take.
+        if C.ATTACK_BASE_MIN_SHELLS_GATE and entry.goal
+           and M.base_take_shell_gated(state.goal, entry.goal, info.shells) then
+          state._pool_excluded[idx] = string.format(
+            "%s needs %d shells to start (have %d)", entry.goal.kind,
+            C.ATTACK_BASE_MIN_SHELLS, info.shells or 0)
+          goto continue_pool
         end
         -- Pool 1 (refuel): apply dynamic cost shaping every tick. The cached
         -- cost holds travel/danger/stale/contested/hyst/depletion. Here we
