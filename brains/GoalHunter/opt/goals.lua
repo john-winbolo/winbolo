@@ -5227,6 +5227,16 @@ M._eval_pps_body = function(state, world, info, tmx, tmy, boat, ammo, only)
     return nil
   end
 
+  -- C.PLACE_PICK_HOLD: keep the tile this bot picked on its last scans
+  -- unless another tile beats it by PLACE_PICK_HOLD_MARGIN on every scan for
+  -- PLACE_PICK_HOLD_TICKS (M.place_pick_hold). Only on a real carry scan:
+  -- not for the debug overlay scan (identity), the spike plan (ad), the
+  -- front fallback tile (pffr) or the alarm-support disc.
+  if C.PLACE_PICK_HOLD and actionable and not ad and not pffr and not fnt.als and best_row then
+    best_row = M.place_pick_hold(state, all_cands, best_row, state.tick or 0)
+    best_mx, best_my, best_score = best_row.mx, best_row.my, best_row.score
+  end
+
   -- Spot-quality floor: being EAGER to deploy (cheap cost from the carry/util-
   -- surplus discounts) must NOT lower the bar for WHERE the pill goes. The cost
   -- discounts only decide whether placement wins the goal competition; this floor
@@ -18682,6 +18692,50 @@ end
 -- cost (pr.best_cost): goal_selection applies each factor to it once, so
 -- nothing is counted twice. Without POOL6_PICK_WITH_FACTORS only the
 -- neutral-own-ground factor is used in the compare.
+-- C.PLACE_PICK_HOLD (2026-12-12, placeflip_a_off): the place scan took the
+-- plain best score each scan, so a pick could flip between two tiles every
+-- time one score term swung (g13: an enemy pill changing owner moved B/B2
+-- above and below A every 1.5 s). The tank drove to each new tile in turn
+-- and placed nothing. Here the held tile (state._pph) stays the pick while
+-- it is still a candidate, unless the best tile beats its score by
+-- PLACE_PICK_HOLD_MARGIN (a fraction of the held score) on every scan for
+-- PLACE_PICK_HOLD_TICKS brain ticks. A scan where no tile beats it by the
+-- margin starts the count again. The held tile gone from the candidates
+-- (placed, blocked, out of range, or outside the PSV2 focus area) = take
+-- the best tile now.
+-- Returns the row to use (best_row or the held tile's row).
+function M.place_pick_hold(state, cands, best_row, now)
+  local h = state._pph
+  local held = nil
+  if h then
+    for i = 1, #cands do
+      local c = cands[i]
+      if c.mx == h.mx and c.my == h.my then held = c; break end
+    end
+  end
+  if not held or (best_row.mx == h.mx and best_row.my == h.my) then
+    if h and not held and BRAIN_DEBUG_MODE then
+    end
+    state._pph = { mx = best_row.mx, my = best_row.my, since = nil }
+    return best_row
+  end
+  local margin = C.PLACE_PICK_HOLD_MARGIN or 0
+  local need = held.score + margin * math.abs(held.score)
+  local beats = best_row.score >= need
+  if beats then
+    h.since = h.since or now
+  else
+    h.since = nil
+  end
+  local run = h.since and (now - h.since) or 0
+  local switch = beats and run >= (C.PLACE_PICK_HOLD_TICKS or 0)
+  if switch then
+    state._pph = { mx = best_row.mx, my = best_row.my, since = nil }
+    return best_row
+  end
+  return held
+end
+
 function M.repick_pool6_with_factors(state, info)
   local with_f = C.POOL6_PICK_WITH_FACTORS
   local nf_on  = (C.NEUTRAL_PILL_OWN_GROUND_FACTOR or 1.0) ~= 1.0
