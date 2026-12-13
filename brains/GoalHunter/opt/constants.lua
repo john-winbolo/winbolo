@@ -4340,9 +4340,10 @@ M.ATTACK_BASE_CLOSEOUT_COST   = 8   -- forced cost when closing out with ammo (b
 -- t=43760, Andrew: "Yes do that fix"): HELM respawned at 0 shells,
 -- refuelled at empty bases, then started attack_base with 8 shells, fired
 -- them all and died at 0 shells. With this on, a NEW attack_base or
--- capture_base (any base, any kind) is not picked below
--- ATTACK_BASE_MIN_SHELLS shells (goals.base_take_shell_gated, also the
--- init.lua startup capture). A take already running on that base is kept.
+-- capture_base on an ENEMY base is not picked below ATTACK_BASE_MIN_SHELLS
+-- shells (goals.base_take_shell_gated). A NEUTRAL base is never gated (no
+-- shells needed; it refuels us), so the init.lua startup neutral capture is
+-- not gated either. A take already running on that base is kept.
 -- KEEL and MAST: off.
 M.ATTACK_BASE_MIN_SHELLS_GATE = true
 M.ATTACK_BASE_MIN_SHELLS      = 10
@@ -12727,7 +12728,8 @@ M.PRESETS = {
     --   2026-12-13: a close whose standoff square is the tank's own square
     --   drives at the enemy. KEEL parked there, out of engage range.
     TANK_COMBAT_CLOSE_NO_PARK      = false,
-    --   2026-12-13: no new attack_base / capture_base below 10 shells.
+    --   2026-12-13: no new attack_base / capture_base on an enemy base
+    --   below 10 shells.
     --   KEEL started them with any shells.
     ATTACK_BASE_MIN_SHELLS_GATE    = false,
     --   2026-11-01: a friendly shell near our pill blocks its repair for 1 s
