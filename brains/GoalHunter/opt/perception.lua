@@ -507,6 +507,11 @@ function M.update(state, world, info)
   -- C.LONG_BUILD_TERMS: remember the enemy tanks seen this tick and run one
   -- slice of the outer-sea mask job (longbuild.lua). Off = never called.
   if C.LONG_BUILD_TERMS then LB.tick(state, enemy_tanks) end
+  -- C.BUILDER_TRIP_RACE_MEMORY: each enemy tank's last-seen square and tick
+  -- for the builder trip race (builder_keepout.lua). Off = never called.
+  if C.BUILDER_TRIP_RACE_MEMORY and C.BUILDER_TRIP_RACE then
+    require("builder_keepout").remember(state, now, enemy_tanks)
+  end
 
   -- ----- Enemy LGM tracking: detect parachutes (dead enemy LGM) -----
   local enemy_lgm_sightings = state._enemy_lgm_sightings or {}

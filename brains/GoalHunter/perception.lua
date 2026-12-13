@@ -509,6 +509,11 @@ function M.update(state, world, info)
   -- C.LONG_BUILD_TERMS: remember the enemy tanks seen this tick and run one
   -- slice of the outer-sea mask job (longbuild.lua). Off = never called.
   if C.LONG_BUILD_TERMS then LB.tick(state, enemy_tanks) end
+  -- C.BUILDER_TRIP_RACE_MEMORY: each enemy tank's last-seen square and tick
+  -- for the builder trip race (builder_keepout.lua). Off = never called.
+  if C.BUILDER_TRIP_RACE_MEMORY and C.BUILDER_TRIP_RACE then
+    require("builder_keepout").remember(state, now, enemy_tanks)
+  end
   if BRAIN_DEBUG_MODE and #ghost_tanks > 0 then local _ids = {} for _, g in ipairs(ghost_tanks) do _ids[#_ids + 1] = string.format("%s@(%d,%d)a%d", tostring(g.id), g.mx, g.my, g.ghost_age or -1) end print2(string.format("GHOSTS t=%d count=%d [%s]", now, #ghost_tanks, table.concat(_ids, ","))) end
 
   -- ----- Enemy LGM tracking: detect parachutes (dead enemy LGM) -----

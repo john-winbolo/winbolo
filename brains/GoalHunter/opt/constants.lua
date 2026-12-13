@@ -2221,6 +2221,18 @@ M.TRIP_RACE_REACH_TIME_ORDER = true
 -- the enemy. No new numbers. false => the old window. PRESETS.mast and
 -- PRESETS.keel = false.
 M.TRIP_RACE_OWNER_AGREE = true
+-- BUILDER_TRIP_RACE_MEMORY (Andrew, 2026-12-13, HELM): the race also counts
+-- an enemy tank not in view now but last seen within MEMORY_TICKS brain
+-- ticks, at its last-seen square (state._btr_seen, one entry per player
+-- number, fed each tick by perception and by the race; older entries are
+-- dropped). A tank in view now uses its current position (no double
+-- count). Only the race (M.trip) uses it: the 6-tile keep-out and the
+-- placement scan still see only tanks in view. Module builder_keepout.lua
+-- (race_list). Log: mem_seen_t= mem_at=(x,y) on BUILDER_TRIP_RACE when a
+-- remembered tank sets the verdict. Off = tanks in view only. KEEL / MAST:
+-- false.
+M.BUILDER_TRIP_RACE_MEMORY = true         -- Andrew 2026-12-13
+M.BUILDER_TRIP_RACE_MEMORY_TICKS = 100    -- Andrew 2026-12-13: 2 s (brain 3,000 = 1 min)
 -- PT2_AIM_COOL_BY_BLOCKERS (Andrew, 2026-12-05, HELM): standing blockers of
 -- THIS take cut the aim block's anger cool-down wait (attack.lua
 -- M.aim_cool_hold / M.aim_cool_points). points = AIM_COOL_WALL_POINTS per
@@ -12935,6 +12947,8 @@ M.PRESETS = {
     --   Fable round 7: the reach flood ordered by cost (cut by time).
     TRIP_RACE_REACH_TIME_ORDER = false,
     TRIP_RACE_OWNER_AGREE = false,
+    -- 2026-12-13 (Andrew): the race saw only enemy tanks in view now.
+    BUILDER_TRIP_RACE_MEMORY = false,
     -- 2026-12-05: a dead-pill rebuild row keeps the base tree reserve (old rule).
     BUILDER_DEAD_REBUILD_NO_BASE_RESERVE = false,
     -- 2026-12-08: the tree reserve could refuse a pill rebuild / top-up row.
@@ -13942,6 +13956,7 @@ M.PRESETS.mast = {
   BUILDER_TRIP_RACE_REACH           = false,  -- 2026-12-10 Andrew: 2.2.1 had no enemy race for a builder trip
   TRIP_RACE_REACH_TIME_ORDER        = false,  -- 2.2.1 had no enemy race for a builder trip
   TRIP_RACE_OWNER_AGREE             = false,  -- 2.2.1 had no enemy race for a builder trip
+  BUILDER_TRIP_RACE_MEMORY          = false,  -- 2026-12-13 Andrew: 2.2.1 had no enemy race for a builder trip
   BUILDER_DEAD_REBUILD_NO_BASE_RESERVE = false,  -- 2.2.1: the base tree reserve blocked a dead-pill rebuild
   BUILDER_PILL_REPAIR_NO_TREE_RESERVE = false,  -- 2.2.1: the tree reserve could refuse a pill repair
   PT2_AIM_COOL_BY_BLOCKERS          = false,  -- 2.2.1: blockers never cut the anger cool-down wait

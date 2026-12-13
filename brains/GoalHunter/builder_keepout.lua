@@ -115,6 +115,90 @@ function M.enemies(state, info)
   return list
 end
 
+-- ── C.BUILDER_TRIP_RACE_MEMORY (Andrew, 2026-12-13) ──────────────────────
+-- The race (M.trip) also counts an enemy tank last seen within
+-- C.BUILDER_TRIP_RACE_MEMORY_TICKS brain ticks, at its last-seen square.
+-- state._btr_seen[pn] = { tick, mx, my, wx, wy } (wx / wy in tiles), one
+-- entry per player number (a tank with no number is not remembered).
+-- Fed each tick by perception (M.remember, from this tick's real
+-- sightings) and by race_list (from M.enemies). An entry older than the
+-- window is dropped. The keep-out (M.check) and the placement scan
+-- (M.cand_ctx) still see only tanks in view.
+local function seen_put(mem, pn, mx, my, wx, wy, now)
+  local r = mem[pn]
+  if not r then r = {}; mem[pn] = r end
+  r.tick, r.mx, r.my, r.wx, r.wy = now, mx, my, wx, wy
+end
+
+local function seen_prune(mem, now)
+  local win = C.BUILDER_TRIP_RACE_MEMORY_TICKS or 100
+  for pn, r in pairs(mem) do
+    if now - r.tick > win or now < r.tick then mem[pn] = nil end
+  end
+end
+
+-- perception.update: this tick's real sightings (perc.enemy_tanks entries:
+-- id, mx, my, wx / wy in world units).
+function M.remember(state, now, et)
+  if not state or not et then return end
+  local mem = state._btr_seen
+  if not mem then mem = {}; state._btr_seen = mem end
+  for i = 1, #et do
+    local e = et[i]
+    if e.id ~= nil and e.mx and e.my then
+      seen_put(mem, e.id, e.mx, e.my,
+               e.wx and e.wx / 256 or e.mx + 0.5, e.wy and e.wy / 256 or e.my + 0.5, now)
+    end
+  end
+  seen_prune(mem, now)
+end
+
+-- The race's enemy list: the tanks in view (list, from M.enemies; may be
+-- nil) plus each remembered tank not in view, at its last-seen square.
+-- Entries from memory carry mem = true and seen_t = the last-seen tick.
+-- Sorted by player number (pairs order is not fixed). nil = none. Cached
+-- per tick and info.
+local function race_list(state, info, list)
+  if not state then return list end
+  local now = state.tick or 0
+  local memo = state._btr_mlist
+  if memo and memo.tick == now and memo.info == info and memo.src == list then
+    return memo.list
+  end
+  local mem = state._btr_seen
+  if not mem then mem = {}; state._btr_seen = mem end
+  local inview = {}
+  if list then
+    for i = 1, #list do
+      local e = list[i]
+      if e.pn ~= nil then
+        inview[e.pn] = true
+        seen_put(mem, e.pn, e.mx, e.my, e.wx, e.wy, now)
+      end
+    end
+  end
+  seen_prune(mem, now)
+  local add
+  for pn in pairs(mem) do
+    if not inview[pn] then add = add or {}; add[#add + 1] = pn end
+  end
+  local out = list
+  if add then
+    table.sort(add, function(a, b) return (tonumber(a) or 0) < (tonumber(b) or 0) end)
+    out = {}
+    for i = 1, list and #list or 0 do out[i] = list[i] end
+    for _, pn in ipairs(add) do
+      local m = mem[pn]
+      local r, kind = M.radius(info, pn)
+      out[#out + 1] = { mx = m.mx, my = m.my, pn = pn, r = r, kind = kind,
+                        wx = m.wx, wy = m.wy, mem = true, seen_t = m.tick }
+    end
+  end
+  state._btr_mlist = { tick = now, info = info, src = list, list = out }
+  return out
+end
+M._race_list = race_list
+
 -- The nearest enemy (by Euclidean distance) inside its radius of (x, y), or
 -- nil. Returns the enemy entry and the distance (squares, not squared).
 local function hit_at(list, x, y)
@@ -346,6 +430,8 @@ end
 --     toward the tank PUSH_PER_SHELL at a time.
 -- Cache: per tick, the pushes once and one result per (target, our square).
 -- Log: BUILDER_TRIP_RACE t= job= dest=(x,y) danger= (nd/nt) max= enemy=pN
+--   [mem_seen_t= mem_at=(x,y)]  (C.BUILDER_TRIP_RACE_MEMORY: a remembered
+--   tank, not in view, set the verdict)
 --   push= us= -> refuse|ok   (ok only under BRAIN_DEBUG_MODE). Pool row
 --   reject: trip_race(...).
 local race = {}
@@ -1234,13 +1320,21 @@ end
 -- d_eff, L_max, e, bonus }. bonus (tiles, optional) is added to L_max (the
 -- repair bonus; see M.job_bonus). C.BUILDER_TRIP_RACE: { trip = true,
 -- race = true, refuse, danger, nd, nt, e, push, shells, us } instead (no
--- bonus).
+-- bonus); with C.BUILDER_TRIP_RACE_MEMORY a tank last seen in the window
+-- counts as seen (e.mem = true, e.seen_t).
 function M.trip(state, info, mx, my, bonus)
   if not C.BUILDER_TRIP_LIMIT or not mx or not my then return nil end
   if not (info and info.tankx and info.tanky) then return nil end
   local list = M.enemies(state, info)
+  if C.BUILDER_TRIP_RACE then
+    -- C.BUILDER_TRIP_RACE_MEMORY: also the tanks last seen in the window.
+    if C.BUILDER_TRIP_RACE_MEMORY and C.BUILDER_ENEMY_TANK_KEEPOUT then
+      list = race_list(state, info, list)
+    end
+    if not list then return nil end
+    return trip_race(state, info, list, mx, my)
+  end
   if not list then return nil end
-  if C.BUILDER_TRIP_RACE then return trip_race(state, info, list, mx, my) end
   local refuse, L, d_min, n, d_eff, L_max, e =
     trip_eval(list, cover_pills(state), info.tankx / 256, info.tanky / 256, mx + 0.5, my + 0.5)
   if not e then return nil end
@@ -1271,9 +1365,13 @@ function M.trip_log(state, now, job, mx, my, th, extra, key_ov)
   if not edge(state, "_btl_log", site, sub, key, now) then return end
   if th.race then
     print2(string.format(
-      "BUILDER_TRIP_RACE t=%d job=%s dest=(%d,%d) danger=%.2f (%d/%d) max=%.2f enemy=p%s push=%.1f shells=%d%s%s -> %s%s",
+      "BUILDER_TRIP_RACE t=%d job=%s dest=(%d,%d) danger=%.2f (%d/%d) max=%.2f enemy=p%s%s push=%.1f shells=%d%s%s -> %s%s",
       now or 0, site, mx, my, th.danger, th.nd, th.nt, C.BUILDER_TRIP_RACE_MAX_DANGER or 0.5,
-      tostring(th.e.pn), th.push or 0, th.shells or 0,
+      tostring(th.e.pn),
+      -- C.BUILDER_TRIP_RACE_MEMORY: the worst enemy is a remembered tank
+      -- (not in view): its last-seen tick and square.
+      th.e.mem and string.format(" mem_seen_t=%d mem_at=(%d,%d)", th.e.seen_t or 0, th.e.mx, th.e.my) or "",
+      th.push or 0, th.shells or 0,
       th.skip and string.format(" skip=%d reuse=%d astar=%d", th.skip, th.reuse, th.astar) or "",
       th.us and string.format(" us=%d", math.floor(th.us + 0.5)) or "",
       verdict, extra and (" " .. extra) or ""))
@@ -1328,8 +1426,10 @@ function M.pool_deny(state, info, now, row)
   local no, hit = M.deny(state, info, now, "pool:" .. tostring(row.type), row.mx, row.my)
   if not no then return false end
   if hit.race then
-    row.reject = string.format("trip_race(p%s danger=%.2f %d/%d max=%.2f push=%.1f)",
-                               tostring(hit.e.pn), hit.danger, hit.nd, hit.nt,
+    row.reject = string.format("trip_race(p%s%s danger=%.2f %d/%d max=%.2f push=%.1f)",
+                               tostring(hit.e.pn),
+                               hit.e.mem and string.format(" mem@t=%d", hit.e.seen_t or 0) or "",
+                               hit.danger, hit.nd, hit.nt,
                                C.BUILDER_TRIP_RACE_MAX_DANGER or 0.5, hit.push or 0)
     row.reject_key = "trip_race:p" .. tostring(hit.e.pn)
     return true
