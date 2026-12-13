@@ -3531,6 +3531,7 @@ M.sp = require("sea_penalty")   -- C.PLACE_DEEP_SEA_PENALTY (Andrew, 2026-12-06)
 -- locals, for the same reason.
 M.DAV2 = require("defend_alarm_v2")
 M.PSV2 = require("place_strategic_v2")
+M.DP = require("place_dead_pill")
 M.AS = require("alarm_support")   -- C.ALARM_SUPPORT_PLACE (Andrew, 2026-12-10)
 function M.enemy_reach(world, cx, cy, with_bases)
   local r = (C.PILLBOX_RANGE_WU or 2048) / 256
@@ -4480,6 +4481,15 @@ M._eval_pps_body = function(state, world, info, tmx, tmy, boat, ammo, only)
     if fnt.cal then fnt.cal.tx, fnt.cal.ty = tmx, tmy end
   end
 
+  -- C.PLACE_DEAD_PILL_SPOTS (Andrew, 2026-12-13, place_dead_pill.lua):
+  -- fnt.dpl = the squares within PLACE_DEAD_PILL_R of a dead pill. They
+  -- are scored in their own pass below (any category) and get
+  -- +PLACE_DEAD_PILL_BONUS in score_cell. Not for a spike pair second.
+  -- On fnt: score_cell is at its upvalue cap. Knob off: nil, the old scan.
+  if C.PLACE_DEAD_PILL_SPOTS and not (ad and ad.role == "second") then
+    fnt.dpl = M.DP.ctx(world)
+  end
+
   -- Per-tile scoring. One closure over the scan context above (pf_counts /
   -- pf_targets / pf_need_cat / unguarded_bases / search center / spike / war
   -- zone / blocked tiles), so the (2R+1)^2 scan and the harvest resume's
@@ -4491,6 +4501,16 @@ M._eval_pps_body = function(state, world, info, tmx, tmy, boat, ammo, only)
       if als then
         local dx, dy = cx - als.p.mx, cy - als.p.my
         if dx * dx + dy * dy > als.r2 then return end
+      end
+      -- C.PLACE_DEAD_PILL_SPOTS: dp = a square by a dead pill. Each one is
+      -- scored once per scan (its own pass, then skipped by the others).
+      local dpl = fnt.dpl
+      local dp = nil
+      if dpl then
+        local dk = cy * 256 + cx
+        if dpl.done[dk] then return end
+        dp = dpl.set[dk]
+        if dp then dpl.done[dk] = true end
       end
       if U.is_placeable(cx, cy, world) then
         if near_repos_origin(cx, cy) then return end
@@ -4528,7 +4548,7 @@ M._eval_pps_body = function(state, world, info, tmx, tmy, boat, ammo, only)
         if pair2 then
           if cell_cat ~= "aggro" or not ad.spike.second_ok(ad, cx, cy) then return end
         end
-        if not pair2 and not turtle and _ctgt and (pf_counts[cell_cat] or 0) >= _ctgt then return end
+        if not pair2 and not turtle and not dp and _ctgt and (pf_counts[cell_cat] or 0) >= _ctgt then return end
         -- HARD balance gate (STRATEGIC_PLACE_STRICT_NEED): non-panic
         -- placement fills ONLY the single most-needed category. Merely
         -- being under target isn't enough — classification drifts with
@@ -4540,9 +4560,10 @@ M._eval_pps_body = function(state, world, info, tmx, tmy, boat, ammo, only)
         -- C.PLACE_STRATEGIC_V2 focus: the focus types (the need, plus the
         -- other of front / aggro when it is low too) instead of the gate.
         local psv = fnt.psv2
+        -- C.PLACE_DEAD_PILL_SPOTS: a square by a dead pill skips both.
         if psv and not pair2 then
-          if not psv.cats[cell_cat] then return end
-        elseif not pair2 and not turtle and (C.STRATEGIC_PLACE_STRICT_NEED ~= false)
+          if not dp and not psv.cats[cell_cat] then return end
+        elseif not pair2 and not turtle and not dp and (C.STRATEGIC_PLACE_STRICT_NEED ~= false)
            and pf_need_cat and cell_cat ~= pf_need_cat then
           return
         end
@@ -4874,6 +4895,10 @@ M._eval_pps_body = function(state, world, info, tmx, tmy, boat, ammo, only)
         local sc_forest = M.forest_term(cx, cy)
         score = score + sc_forest
 
+        -- 23. C.PLACE_DEAD_PILL_SPOTS: + PLACE_DEAD_PILL_BONUS on a square
+        --     within PLACE_DEAD_PILL_R of a dead pill (once, not stacked).
+        if dp then score = score + dpl.bonus end
+
         local row = {
           mx = cx, my = cy, score = score,
           inf = cell_inf,
@@ -4893,6 +4918,7 @@ M._eval_pps_body = function(state, world, info, tmx, tmy, boat, ammo, only)
         if cal then row.sc_ally = sc_ally; row.ally_pn = ally_pn end
         if asp_id then row.sc_asp, row.asp_id = sc_asp, asp_id end
         if sc_forest ~= 0 then row.sc_forest = sc_forest end
+        if dp then row.sc_dpill = dpl.bonus end
         if psv then
           row.sc_psv2, row.psv2_n, row.psv2_sc4, row.psv2_f = sc_psv2, psv_n, psv.sc4p, psv.f
         end
@@ -4968,6 +4994,29 @@ M._eval_pps_body = function(state, world, info, tmx, tmy, boat, ammo, only)
   if fnt.als then
     sq_mx, sq_my, sq_r = fnt.als.p.mx, fnt.als.p.my, math.ceil(fnt.als.r)
   end
+  -- C.PLACE_DEAD_PILL_SPOTS: the squares by a dead pill first, even
+  -- outside the scan square or the PSV2 focus area. score_cell marks each
+  -- one done, so the passes below skip it and a PSV2 focus win is the old
+  -- one. Same blitz-line and place_tile_check filters. Not in an alarm
+  -- disc (score_cell keeps only the disc there).
+  if fnt.dpl and not fnt.als then
+    local dpl = fnt.dpl
+    for _, k in ipairs(dpl.list) do
+      local cx = k % 256
+      local cy = (k - cx) / 256
+      if blitz_lines and U.is_placeable(cx, cy, world)
+         and squad.tile_on_blitz_line(world, blitz_lines, cx, cy, blk_now) then
+        n_line_skip = n_line_skip + 1
+        dpl.done[k] = true
+      elseif tchk_on and U.is_placeable(cx, cy, world)
+             and builder.place_tile_check(state, world, info, cx, cy, blk_now, true) then
+        n_tchk_skip = n_tchk_skip + 1
+        dpl.done[k] = true
+      else
+        score_cell(cx, cy)
+      end
+    end
+  end
   -- C.PLACE_STRATEGIC_V2 (place_strategic_v2.lua): front / aggro need
   -- only. The focus list first; each focus scores only its band squares
   -- (inside place_r round the scan centre; same filters and score_cell
@@ -5014,6 +5063,7 @@ M._eval_pps_body = function(state, world, info, tmx, tmy, boat, ammo, only)
           n_line_skip, n_tchk_skip = keep[1], keep[2], keep[3], keep[4], keep[5],
           keep[6], keep[7], keep[8], keep[9]
       end
+      if fnt.dpl then ctx.dpl_text = M.DP.text(fnt.dpl) end
       if actionable then M.PSV2.report(state, ctx, best_row, best_mx, best_my, blk_now) end
       fnt.psv2_ctx = ctx
     end
@@ -5841,10 +5891,21 @@ function M.get_strategic_place_heatmap(state, world, info)
   -- C.BUILDER_ENEMY_TANK_KEEPOUT: the eval scan's enemy keep-out (fnt.ko).
   local hm_ko = C.BUILDER_ENEMY_TANK_KEEPOUT
                 and require("builder_keepout").cand_ctx(state, info) or nil
+  -- C.PLACE_DEAD_PILL_SPOTS: the eval scan's dead-pill squares (fnt.dpl).
+  local hm_dpl = C.PLACE_DEAD_PILL_SPOTS and not (ad and ad.role == "second")
+                 and M.DP.ctx(world) or nil
 
   local function hm_cell(cx, cy)
       if hm_als and (cx - hm_als.mx) ^ 2 + (cy - hm_als.my) ^ 2 > hm_als.r2 then return end
       if hm_ko and hm_ko:rej(cx, cy) then return end
+      -- C.PLACE_DEAD_PILL_SPOTS: once per square, no surplus skip, +bonus.
+      local dp = nil
+      if hm_dpl then
+        local dk = cy * 256 + cx
+        if hm_dpl.done[dk] then return end
+        dp = hm_dpl.set[dk]
+        if dp then hm_dpl.done[dk] = true end
+      end
       if U.is_placeable(cx, cy, world) then
         -- Skip a category already at/over its projected target (no room).
         -- Turtle: no skip (matches the eval scan).
@@ -5854,7 +5915,7 @@ function M.get_strategic_place_heatmap(state, world, info)
         if pair2 then
           if cell_cat ~= "aggro" or not ad.spike.second_ok(ad, cx, cy) then return end
         end
-        if not pair2 and not turtle and _ctgt and (pf_counts[cell_cat] or 0) >= _ctgt then return end
+        if not pair2 and not turtle and not dp and _ctgt and (pf_counts[cell_cat] or 0) >= _ctgt then return end
         local deep = ad ~= nil and cell_cat == "aggro"
                      and (pair2 or ad.spike.deep_ok(ad, cx, cy))
         -- C.PLACE_DEEP_SEA_REJECT: no row for a rejected square (matches the eval scan).
@@ -6036,6 +6097,8 @@ function M.get_strategic_place_heatmap(state, world, info)
             end
           end
         end
+        -- 23. C.PLACE_DEAD_PILL_SPOTS (matches the eval scan).
+        if dp then score = score + hm_dpl.bonus end
 
         lines[#lines + 1] = string.format("%d\t%d\t%.1f", cx, cy, score)
       end
@@ -6050,6 +6113,13 @@ function M.get_strategic_place_heatmap(state, world, info)
   -- C.PLACE_ALARM_SUPPORT: the alarmed pill's square, no other squares.
   if hm_als then
     sq_mx, sq_my, sq_r = hm_als.mx, hm_als.my, math.ceil(hm_als.r)
+  end
+  -- C.PLACE_DEAD_PILL_SPOTS: the dead-pill squares first (matches the eval scan).
+  if hm_dpl and not hm_als then
+    for _, k in ipairs(hm_dpl.list) do
+      local cx = k % 256
+      hm_cell(cx, (k - cx) / 256)
+    end
   end
   for dy = -sq_r, sq_r do
     for dx = -sq_r, sq_r do
