@@ -26,6 +26,10 @@ package.path = "./?.lua;" .. package.path
 
 local C = require("constants")
 local DEFAULT = C.PT2_DBL_NO_CROSS_INFLUENCE
+local DEFAULT_STAND = C.PT2_DBL_CROSS_AT_STANDOFF
+-- sections 1-5: the Dec 5 rule (the test pills are neutral; section 6 has
+-- PT2_DBL_CROSS_AT_STANDOFF on)
+C.PT2_DBL_CROSS_AT_STANDOFF = false
 C.PT2_SLICE_BY_TIME = false
 C.PT2_DBL_PUMP_AT_END = false
 C.PT2_EVALUATOR = "old"
@@ -224,6 +228,61 @@ do
   src = f and f:read("*a") or ""
   if f then f:close() end
   check("pool_render C_NAMES lists the knob", src:find('"PT2_DBL_NO_CROSS_INFLUENCE",', 1, true) ~= nil)
+end
+
+-- ── 6. PT2_DBL_CROSS_AT_STANDOFF: a neutral pill is judged at the stand ──
+print("cross at standoff")
+C.PT2_DBL_CROSS_AT_STANDOFF = true
+C.PT2_DBL_NO_CROSS_INFLUENCE = true
+do
+  local N0, N2 = pill(124, 113), pill(128, 113)
+  local w = { pills = { [0] = N0, [2] = N2 } }
+  local b, inf, sup, stand = D.cross_bar(w, N0)
+  check("stand: neutral #0 not barred", b == false, b)
+  check("stand: neutral #0 answers stand", stand == true and inf == -60 and sup == 0)
+  local H0 = pill(124, 113, "hostile")
+  check("stand: a hostile pill there is still barred", D.cross_bar({ pills = { [0] = H0, [2] = N2 } }, H0) == true)
+  local st = { tick = 0 }
+  for i = #LINES, 1, -1 do LINES[i] = nil end
+  local i2 = package.loaded["pt2_attack"].build_inp(st, {}, info, w, N2, false, 0, 0, 600)
+  check("stand: target #2 chains on", i2.chains == true)
+  check("stand: #0 not in chain_skip", not (i2.chain_skip and i2.chain_skip[N0]))
+  check("stand: squares kept to our side", i2._stand_ours == true and type(i2.stay_in) == "function")
+  check("stand: our-side square ok", i2.stay_in(130, 113) == true)
+  check("stand: enemy-side square refused", i2.stay_in(120, 113) == false)
+  check("stand: a fractional square reads its floor", i2.stay_in(125.9, 113.2) == false)
+  local i0 = package.loaded["pt2_attack"].build_inp(st, {}, info, w, N0, false, 0, 0, 601)
+  check("stand: target #0 (neutral, enemy side) chains on", i0.chains == true)
+  check("stand: target #0 squares kept to our side", i0._stand_ours == true and i0.stay_in(120, 113) == false)
+  local ns = 0
+  for _, l in ipairs(LINES) do if l:find("PT2_DBL_STAND", 1, true) then ns = ns + 1 end end
+  check("stand: one PT2_DBL_STAND line per target", ns == 2, ns)
+  package.loaded["pt2_attack"].build_inp(st, {}, info, w, N2, false, 0, 0, 602)
+  ns = 0
+  for _, l in ipairs(LINES) do if l:find("PT2_DBL_STAND", 1, true) then ns = ns + 1 end end
+  check("stand: no new line on the same answer", ns == 2, ns)
+  -- our pill in fire range of an enemy-side square: that square is ok
+  local F = pill(113, 113, "friendly")   -- 11 squares from #0: no support there
+  local wf = { pills = { [0] = N0, [2] = N2, [5] = F } }
+  local i3 = package.loaded["pt2_attack"].build_inp({ tick = 0 }, {}, info, wf, N2, false, 0, 0, 603)
+  check("stand: support makes an enemy-side square ok", i3.stay_in(120, 113) == true)
+  check("stand: unsupported enemy-side square still refused", i3.stay_in(103, 113) == false)
+  -- an old stay_in false stays false
+  local base_inp = { ids = { [N0] = 0, [N2] = 2 }, A = N2, pills = { N0, N2 }, chains = true,
+                     stay_in = function(mx) return mx < 129 end }
+  D.cross_inp({ tick = 0 }, w, base_inp, 604)
+  check("stand: the old stay_in still refuses", base_inp.stay_in(130, 113) == false and base_inp.stay_in(127, 113) == true)
+  -- a lone neutral pill (no partner in reach): single take untouched
+  local wl = { pills = { [0] = N0 } }
+  local il = package.loaded["pt2_attack"].build_inp({ tick = 0 }, {}, info, wl, N0, false, 0, 0, 605)
+  check("stand: lone pill, squares untouched", il._stand_ours == nil and il.stay_in == nil)
+  -- get / qualifies: the chain 2-0 is priced again
+  runs = 0
+  local e = D.get({ tick = 0 }, w, info, 2, N2, 606)
+  check("stand: get #2 chain 2-0 qualifies", runs == 1 and e and table.concat(e.ids, "-") == "2-0" and D.qualifies(e) == true,
+    e and table.concat(e.ids, "-"))
+  check("stand: default on, keel off, mast off", DEFAULT_STAND == true
+    and C.PRESETS.keel.PT2_DBL_CROSS_AT_STANDOFF == false and C.PRESETS.mast.PT2_DBL_CROSS_AT_STANDOFF == false)
 end
 
 print(string.format("\n%d passed, %d failed", pass, fail))

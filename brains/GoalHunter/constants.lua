@@ -2862,6 +2862,21 @@ M.PT2_DBL_CAN_WIN = true
 -- factors (goals.pool6_pick_factors). false = raw costs, as before.
 -- KEEL / MAST: false.
 M.PT2_DBL_CAN_WIN_FACTORS = true
+-- PT2_DBL_CAN_WIN_EXCLUDE (2026-12-12, bug fix, g13n arena): the gate
+-- above prices from the last cached pool-6 row. A row priced before the
+-- shadow run has no double take, so its cost still holds the other chain
+-- pills' crossfire, coverage, danger, spot and travel. The gate then
+-- skips, the next row has no double take either, and the drops never
+-- apply (#13 priced 103.9 against 78.9; with the drops about 48).
+-- The shadow entry also goes stale (250 ticks, a pill hp change), and the
+-- gate then blocks the run that would renew it.
+-- true: a cached row with no double take is not compared. The gate lets
+-- the pill through when this bot's shadow cache holds a fresh entry on it
+-- that qualifies (the row is priced with the drops), or when the pill's
+-- last finished entry qualified (pt2_dbl.get runs it again, under its own
+-- CPU limits). Later gates compare the row with the drops. No new number.
+-- KEEL / MAST: false.
+M.PT2_DBL_CAN_WIN_EXCLUDE = true
 -- PT2_DBL_NO_CROSS_INFLUENCE (Dec 5, Andrew's bug report: a double take
 -- 0 and 2 across an influence barrier, Oil Rig Corners shakedown): a pill
 -- take v2 chain may not hold a pill whose square is in enemy influence
@@ -2873,6 +2888,20 @@ M.PT2_DBL_CAN_WIN_FACTORS = true
 -- No new number. pt2_dbl.lua (cross_bar, cross_inp); log PT2_DBL_SKIP.
 -- false = the old rule. PRESETS.mast and PRESETS.keel = false.
 M.PT2_DBL_NO_CROSS_INFLUENCE = true
+-- PT2_DBL_CROSS_AT_STANDOFF (2026-12-12, Andrew: the g13 double take of
+-- neutral pills 12 + 13 "would have standoff at about 136,119 ... clearly
+-- not in enemy territory"). A NEUTRAL pill holds no ground: the enemy
+-- influence on its square comes only from enemy pills near it. With this
+-- on, PT2_DBL_NO_CROSS_INFLUENCE does not bar a neutral chain pill (target
+-- or partner) for its own square. It tests the take's shooting square
+-- instead: while such a pill is in the chain reach, the take (the double-
+-- take shadow run and the real take) may stand only on a square with
+-- influence >= 0, or with one of our pills within PILL_FIRE_RANGE of it.
+-- Only when a chain partner is left in reach. No new number. pt2_dbl.lua
+-- (cross_bar, stand_ok, cross_inp); log PT2_DBL_STAND. Arena
+-- tests/scenario/neutralpair_g13n_off / _on. Needs
+-- PT2_DBL_NO_CROSS_INFLUENCE. PRESETS.mast and PRESETS.keel = false.
+M.PT2_DBL_CROSS_AT_STANDOFF = true
 -- PT2_DBL_NEED_BUILDER (Dec 9, Andrew's bug report: a bot went for double
 -- takes with no builder): when our builder is dead (man_status = LGM_DEAD,
 -- the same test pt2_attack.build_inp uses for no_builder), a double take
@@ -2900,7 +2929,12 @@ M.PT2_DBL_NEED_BUILDER = true
 -- not changed. goals.lua M.neutral_pair_partner; log NPAIR_ROW.
 -- Arena tests/scenario/neutralpair_a_off / _on. PRESETS.mast and
 -- PRESETS.keel = false.
-M.NEUTRAL_PAIR_TAKE = true
+-- 2026-12-12 evening (Andrew): false in HELM too. The pair price applied
+-- only when the double take did not qualify, so it paid for two single
+-- takes with a retreat between them. PT2_DBL_CROSS_AT_STANDOFF and
+-- NEUTRAL_FACTOR_ANYWHERE price the pair as a real double take instead.
+-- The code and NEUTRAL_PAIR_MULT stay for later.
+M.NEUTRAL_PAIR_TAKE = false
 -- NEUTRAL_PAIR_MULT: the pair price multiplier, its own constant (Andrew,
 -- Dec 12: "use a different constant but 0.6 is ok"). It does not stack
 -- with PT2_DOUBLE_TAKE_MULT: the pair price applies only when the double
@@ -3874,6 +3908,18 @@ M.POOL6_PICK_WITH_FACTORS = true
 -- to take. Applied in the pool 6 pick and in the competition (once each:
 -- the pick only compares). 1.0 = off (KEEL and MAST).
 M.NEUTRAL_PILL_OWN_GROUND_FACTOR = 0.75
+-- NEUTRAL_FACTOR_ANYWHERE (2026-12-12, Andrew: "the discount shouldn't be
+-- limited to our own ground except in the very early game, when the
+-- influence grid considers bases"). While bases stamp influence
+-- (cpathfinder.inf_use_bases: INF_BASES_MAX_LIVE_PILLS or fewer live
+-- pills) the factor above keeps its influence > 50 test. Once bases stop
+-- stamping, it applies to every live neutral pill, at any influence. The
+-- opening phase still gets 1.0 (pool6_pick_factors). It stacks with
+-- PT2_DOUBLE_TAKE_MULT as before (the raw cost holds the double-take
+-- price). No new number. goals.lua M.neutral_own_ground_mult; init.lua
+-- keeps the think's answer in state._inf_ub. PRESETS.mast and
+-- PRESETS.keel = false.
+M.NEUTRAL_FACTOR_ANYWHERE = true
 -- defend_pill (reactive: a friendly pill is being destroyed NOW) vs an in-progress
 -- attack_pill. How hard it is to pull us off the take scales with the take's real
 -- investment: FULL hysteresis only while actually shooting/aiming (shells + position
@@ -12637,7 +12683,13 @@ M.PRESETS = {
     PT2_DBL_PART_LEAVE_REST = false,
     PT2_DBL_CAN_WIN = false,
     PT2_DBL_CAN_WIN_FACTORS = false,
+    -- 2026-12-12: the gate compares a row without the double-take drops (old rule).
+    PT2_DBL_CAN_WIN_EXCLUDE = false,
     PT2_DBL_NO_CROSS_INFLUENCE = false,
+    -- 2026-12-12: a neutral chain pill is barred for its own square (old rule).
+    PT2_DBL_CROSS_AT_STANDOFF = false,
+    -- 2026-12-12: the neutral factor only in our ground (old rule).
+    NEUTRAL_FACTOR_ANYWHERE = false,
     --   2026-12-09: no discount on a double take that must build with the builder dead.
     PT2_DBL_NEED_BUILDER = false,
     -- 2026-12-12: an adjacent neutral pill pair is priced as two single takes (old rule).
@@ -13141,6 +13193,15 @@ M.PRESETS.mast = {
   -- Added after 2.2.1 (2026-12-05): 2.2.1 had no pill take v2 chains
   -- (PT2_DBL_NO_CROSS_INFLUENCE comment).
   PT2_DBL_NO_CROSS_INFLUENCE        = false,
+  -- Added after 2.2.1 (2026-12-12): 2.2.1 had no pill take v2 chains
+  -- (PT2_DBL_CROSS_AT_STANDOFF comment).
+  PT2_DBL_CROSS_AT_STANDOFF         = false,
+  -- Added after 2.2.1 (2026-12-12): 2.2.1 had no pill take v2 chains
+  -- (PT2_DBL_CAN_WIN_EXCLUDE comment).
+  PT2_DBL_CAN_WIN_EXCLUDE           = false,
+  -- Added after 2.2.1 (2026-12-12): 2.2.1 gave the neutral factor only in
+  -- our ground (NEUTRAL_FACTOR_ANYWHERE comment).
+  NEUTRAL_FACTOR_ANYWHERE           = false,
   -- Added after 2.2.1 (2026-12-09): 2.2.1 gave the double-take discount
   -- with the builder dead (PT2_DBL_NEED_BUILDER comment).
   PT2_DBL_NEED_BUILDER              = false,

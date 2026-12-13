@@ -1,4 +1,4 @@
--- neutralpair_a_off -- NEUTRAL_PAIR_TAKE=false (the code before the fix): the bot drives to the enemy base and leaves the neutral pair.
+-- neutralpair_a_off -- the four knobs as MAST (NEUTRAL_PAIR_TAKE, PT2_DBL_CROSS_AT_STANDOFF, NEUTRAL_FACTOR_ANYWHERE, PT2_DBL_CAN_WIN_EXCLUDE all false; the code before the fixes): the bot drives to the enemy base and leaves the neutral pair.
 -- REFIT video test (2026-12-12): the g13 Oil Rig case (debug session
 -- 20261212_113145_1_g13_oil_helmloss_part9of21, bot 1 Sonny, brain tick
 -- ~40,872): an adjacent NEUTRAL pill pair in the middle, an enemy base 7
@@ -19,7 +19,7 @@
 -- WANT "fix": a neutral pill is taken (shot to 0 / ours) before the enemy
 -- base loses armour.
 
-local TOKENS = "cfg=NEUTRAL_PAIR_TAKE=false"
+local TOKENS = "cfg=NEUTRAL_PAIR_TAKE=false;cfg=PT2_DBL_CROSS_AT_STANDOFF=false;cfg=NEUTRAL_FACTOR_ANYWHERE=false;cfg=PT2_DBL_CAN_WIN_EXCLUDE=false"
 local WANT = "bug"
 local p0, ENEMY = 0, 1
 local SPAWN = { 148, 122 }

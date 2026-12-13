@@ -78,6 +78,21 @@ check("neutral live, inf -80 -> 1", G.neutral_own_ground_mult(NP, -80) == 1.0)
 check("neutral dead -> 1", G.neutral_own_ground_mult({ owner = "neutral", health = 0 }, 80) == 1.0)
 check("hostile live -> 1", G.neutral_own_ground_mult({ owner = "hostile", health = 15 }, 80) == 1.0)
 check("no pill -> 1", G.neutral_own_ground_mult(nil, 80) == 1.0)
+-- NEUTRAL_FACTOR_ANYWHERE (2026-12-12): bases no longer stamp -> any inf
+local ANY = C.NEUTRAL_FACTOR_ANYWHERE
+check("NEUTRAL_FACTOR_ANYWHERE default on", ANY == true)
+check("anywhere: keel and mast off", C.PRESETS.keel.NEUTRAL_FACTOR_ANYWHERE == false
+  and C.PRESETS.mast.NEUTRAL_FACTOR_ANYWHERE == false)
+check("anywhere: bases off, inf -80 -> 0.75", G.neutral_own_ground_mult(NP, -80, false) == 0.75)
+check("anywhere: bases off, inf 0 -> 0.75", G.neutral_own_ground_mult(NP, 0, false) == 0.75)
+check("anywhere: bases stamp, inf -80 -> 1", G.neutral_own_ground_mult(NP, -80, true) == 1.0)
+check("anywhere: bases stamp, inf 80 -> 0.75", G.neutral_own_ground_mult(NP, 80, true) == 0.75)
+check("anywhere: not known (nil), inf -80 -> 1", G.neutral_own_ground_mult(NP, -80, nil) == 1.0)
+check("anywhere: bases off, hostile -> 1", G.neutral_own_ground_mult({ owner = "hostile", health = 15 }, -80, false) == 1.0)
+check("anywhere: bases off, dead neutral -> 1", G.neutral_own_ground_mult({ owner = "neutral", health = 0 }, -80, false) == 1.0)
+C.NEUTRAL_FACTOR_ANYWHERE = false
+check("anywhere off: bases off, inf -80 -> 1 (old)", G.neutral_own_ground_mult(NP, -80, false) == 1.0)
+C.NEUTRAL_FACTOR_ANYWHERE = ANY
 C.NEUTRAL_PILL_OWN_GROUND_FACTOR = 1.0
 check("knob 1.0 -> 1", G.neutral_own_ground_mult(NP, 80) == 1.0)
 set_knobs(DEFAULTS)

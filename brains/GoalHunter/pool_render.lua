@@ -2545,7 +2545,7 @@ local function render_state(state, K)
       if neu_mult_d ~= 1.0 then
         detail_formula = string.format("%s * neutral{x%.2f}", detail_formula, neu_mult_d)
         detail_map[#detail_map + 1] = string.format(
-          "neutral:the pill at (%d,%d) is NEUTRAL and live in our own pill record, and its square is in our ground (influence above 50) -> x%.2f (NEUTRAL_PILL_OWN_GROUND_FACTOR), on top of the x0.5 influence scale.",
+          "neutral:the pill at (%d,%d) is NEUTRAL and live in our own pill record, and its square is in our ground (influence above 50), or bases no longer stamp influence (NEUTRAL_FACTOR_ANYWHERE) -> x%.2f (NEUTRAL_PILL_OWN_GROUND_FACTOR), on top of any influence scale.",
           w.mx or -1, w.my or -1, neu_mult_d)
       end
       -- ATTACK_BASE_COMMIT_AFTER_FIRST_SHOT: the attack_base bonus inside
@@ -3342,6 +3342,8 @@ M.C_NAMES = {
   "PLACE_YIELD_TO_CLOSER_ALLY",
   "PT2_DBL_CACHE_TICKS",
   "PT2_DBL_CAN_WIN_FACTORS",
+  "PT2_DBL_CAN_WIN_EXCLUDE",
+  "PT2_DBL_CROSS_AT_STANDOFF",
   "PT2_DBL_NEED_BUILDER",
   "PT2_DBL_NO_CROSS_INFLUENCE",
   "PT2_FAST_SETUP_BLOCKED_REPLAN",
