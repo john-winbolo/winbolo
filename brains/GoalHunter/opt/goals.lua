@@ -5242,6 +5242,39 @@ M._eval_pps_body = function(state, world, info, tmx, tmy, boat, ammo, only)
     return nil
   end
 
+  -- C.PLACE_FOREST_SPIRAL: a forest pick looks for a non-forest tile in a
+  -- spiral round it (M.place_forest_spiral), before the hold, so the hold
+  -- keeps the swapped tile. Same scan context: rows this scan already
+  -- scored are used as they are; other tiles go through the same filters
+  -- and score_cell (the PSV2 focus that won, if any), and the scan's best
+  -- and front counters are put back after each call. Same guards as the
+  -- hold.
+  if C.PLACE_FOREST_SPIRAL and actionable and not ad and not pffr and not fnt.als and best_row then
+    best_row = M.place_forest_spiral(state, all_cands, best_row, function(cx, cy)
+      if blitz_lines and U.is_placeable(cx, cy, world)
+         and squad.tile_on_blitz_line(world, blitz_lines, cx, cy, blk_now) then
+        return nil
+      end
+      if tchk_on and U.is_placeable(cx, cy, world)
+         and builder.place_tile_check(state, world, info, cx, cy, blk_now, true) then
+        return nil
+      end
+      local n0 = #all_cands
+      local k = { best_score, best_mx, best_my, best_row,
+                  fnt.n, fnt.fx, fnt.fy, fnt.fc, fnt.fe, fnt.fd, fnt.best }
+      local pctx = fnt.psv2_ctx
+      if pctx and pctx.win then fnt.psv2 = pctx end
+      score_cell(cx, cy)
+      fnt.psv2 = nil
+      best_score, best_mx, best_my, best_row = k[1], k[2], k[3], k[4]
+      fnt.n, fnt.fx, fnt.fy, fnt.fc, fnt.fe, fnt.fd, fnt.best =
+        k[5], k[6], k[7], k[8], k[9], k[10], k[11]
+      if #all_cands > n0 then return all_cands[#all_cands] end
+      return nil
+    end, state.tick or 0)
+    best_mx, best_my, best_score = best_row.mx, best_row.my, best_row.score
+  end
+
   -- C.PLACE_PICK_HOLD: keep the tile this bot picked on its last scans
   -- unless another tile beats it by PLACE_PICK_HOLD_MARGIN on every scan for
   -- PLACE_PICK_HOLD_TICKS (M.place_pick_hold). Only on a real carry scan:
@@ -18732,6 +18765,82 @@ function M.forest_term(cx, cy)
     return -(C.PLACE_FOREST_PENALTY_SC or 0)
   end
   return 0
+end
+
+-- C.PLACE_FOREST_SPIRAL (Andrew 2026-12-13: "If the tile picked for
+-- building is a forest, we immediately search N squares in a spiral around
+-- it and try to find a tile within 15% of that score and take the first
+-- match."). N = PLACE_FOREST_SPIRAL_R (3). The 15 % is
+-- PLACE_PICK_HOLD_MARGIN, taken from the forest tile's score WITHOUT the
+-- forest penalty (term 22): need = raw - margin * |raw|. Rings go out from
+-- 1 to N (square rings); each ring is walked in one fixed order: top edge
+-- left to right, right edge down, bottom edge right to left, left edge up.
+-- A forest tile is skipped. A tile the scan already scored uses that row;
+-- any other tile is scored by try(cx, cy) (same filters and score_cell),
+-- which returns its row or nil (not a candidate). The first tile with
+-- score >= need is the pick. No match: the forest pick stays.
+-- Returns the row to use.
+M._PFS_RING = {}
+M.clock_us = rawget(_G, "clock_us") or function() return math.floor(os.clock() * 1e6) end
+function M.pfs_ring(r)
+  local t = M._PFS_RING[r]
+  if t then return t end
+  t = {}
+  for dx = -r, r do t[#t + 1] = { dx, -r } end
+  for dy = -r + 1, r do t[#t + 1] = { r, dy } end
+  for dx = r - 1, -r, -1 do t[#t + 1] = { dx, r } end
+  for dy = r - 1, -r + 1, -1 do t[#t + 1] = { -r, dy } end
+  M._PFS_RING[r] = t
+  return t
+end
+
+function M.place_forest_spiral(state, cands, pick, try, now)
+  if U.ttype(pick.mx, pick.my) ~= C.T_FOREST then return pick end
+  local t0 = M.clock_us()
+  local raw = pick.score - (pick.sc_forest or 0)
+  local need = raw - (C.PLACE_PICK_HOLD_MARGIN or 0.15) * math.abs(raw)
+  local idx = {}
+  for i = 1, #cands do
+    local c = cands[i]
+    idx[c.my * 256 + c.mx] = c
+  end
+  local tried, scored, hit, ring = 0, 0, nil, 0
+  for r = 1, C.PLACE_FOREST_SPIRAL_R or 3 do
+    local ring_t = M.pfs_ring(r)
+    for i = 1, #ring_t do
+      local cx, cy = pick.mx + ring_t[i][1], pick.my + ring_t[i][2]
+      if cx >= 0 and cx < 256 and cy >= 0 and cy < 256
+         and U.ttype(cx, cy) ~= C.T_FOREST then
+        tried = tried + 1
+        local row = idx[cy * 256 + cx]
+        if not row then
+          scored = scored + 1
+          row = try(cx, cy)
+        end
+        if row and row.score >= need then hit, ring = row, r; break end
+      end
+    end
+    if hit then break end
+  end
+  local us = M.clock_us() - t0
+  -- Perf: one summary line per 100 spiral runs (us per run, new score_cell
+  -- calls per run).
+  local pf = state._pfs_perf
+  if not pf then pf = { n = 0, us = {}, calls = 0 }; state._pfs_perf = pf end
+  pf.n = pf.n + 1
+  pf.us[#pf.us + 1] = us
+  pf.calls = pf.calls + scored
+  if pf.n >= 100 then
+    table.sort(pf.us)
+    local sum = 0
+    for i = 1, #pf.us do sum = sum + pf.us[i] end
+    state._pfs_perf = nil
+  end
+  local key = string.format("%d,%d>%s", pick.mx, pick.my, hit and (hit.mx .. "," .. hit.my) or "-")
+  if state._pfs_log ~= key then
+    state._pfs_log = key
+  end
+  return hit or pick
 end
 
 -- C.PLACE_PICK_HOLD (2026-12-12, placeflip_a_off): the place scan took the
