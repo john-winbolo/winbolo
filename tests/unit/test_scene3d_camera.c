@@ -261,6 +261,33 @@ int run_scene3d_camera_pick(void) {
             UT_ASSERT(scene3dCameraPickSurface(&cam, sx, sy, h, tops, NULL, &mx,
                                                &my));
             UT_ASSERT(mx == 40 && my == 69);
+
+            /* The view's square pick (scene3dViewPickSquare) leaves the walls
+             * out and goes by the ground alone. The square just behind the
+             * wall, which the wall hides, is picked through it; the pixel
+             * over the foot of the wall's south face picks the wall's own
+             * square, where the ray comes down inside it. */
+            world[1] = base;
+            world[2] = 67.5f;
+            UT_ASSERT(scene3dCameraWorldToScreen(&cam, world, &sx, &sy));
+            UT_ASSERT(scene3dCameraPickSurface(&cam, sx, sy, h, tops, NULL, &mx,
+                                               &my));
+            UT_ASSERT_MSG(mx == 40 && my == 68,
+                          "behind the wall is hidden: picked (%d, %d)", mx, my);
+            UT_ASSERT(scene3dCameraPickSurface(&cam, sx, sy, h, NULL, hit, &mx,
+                                               &my));
+            UT_ASSERT_MSG(mx == 40 && my == 67,
+                          "through the wall: picked (%d, %d)", mx, my);
+            UT_ASSERT(fabsf(hit[1] - base) < 0.01f);
+            UT_ASSERT(fabsf(hit[2] - 67.5f) < 0.02f);
+            world[1] = base + 0.1f;
+            world[2] = 69.0f;
+            UT_ASSERT(scene3dCameraWorldToScreen(&cam, world, &sx, &sy));
+            UT_ASSERT(scene3dCameraPickSurface(&cam, sx, sy, h, NULL, hit, &mx,
+                                               &my));
+            UT_ASSERT_MSG(mx == 40 && my == 68,
+                          "foot of the wall: picked (%d, %d)", mx, my);
+            UT_ASSERT(fabsf(hit[1] - base) < 0.01f);
         }
         memset(heights, 0, 256 * 256);
         /* Once the ground builder has compared a map, the plain pick stops

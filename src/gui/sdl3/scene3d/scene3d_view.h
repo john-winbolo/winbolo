@@ -649,9 +649,11 @@ void scene3dViewSetLabelAvoid(Scene3dView *v, const float (*rects)[4],
                               int count);
 
 /* The four corners of the hover square's marker in the last picture, x then
- * y for each, going round it. False with no hover square or with a corner
- * behind the camera. A host draws a faint outline through them over the
- * picture, so the square still shows where a wall or trees hide the marker. */
+ * y for each, going round it. The marker lies on the ground, at the foot of
+ * a wall on the square. False with no hover square or with a corner behind
+ * the camera. A host draws a faint outline through them over the picture,
+ * so the square still shows where a wall or trees hide the marker: a wall in
+ * front of the square, or the square's own wall. */
 bool scene3dViewHoverOutline(const Scene3dView *v, float xy[8]);
 
 /* The gunsight's marker in the last picture, for the same faint outline: its
@@ -739,14 +741,18 @@ bool scene3dViewSelfSank(const Scene3dView *v);
  * overlays with scene3dCameraWorldToScreen. */
 const Scene3dCamera *scene3dViewCamera(const Scene3dView *v);
 
-/* The map square under pixel (px, py) of the last picture. False when the
+/* The map square under pixel (px, py) of the last picture: the one whose
+ * ground the pixel's ray comes down on. Walls and half walls do not stop the
+ * ray, so a pixel on a wall's side or roof picks the square of the ground
+ * behind it, or the wall's own square at its foot; hills do. False when the
  * pixel shows sky or ground off the map. */
 bool scene3dViewPickSquare(const Scene3dView *v, float px, float py,
                            int *mapX, int *mapY);
 
 /* The point of the ground under pixel (px, py) of the last picture, in map
- * squares and fractions of one. Off the map it is the point of the plane the
- * flat ground lies in. False when the pixel shows sky. */
+ * squares and fractions of one, through any wall as scene3dViewPickSquare
+ * goes. Off the map it is the point of the plane the flat ground lies in.
+ * False when the pixel shows sky. */
 bool scene3dViewPickPoint(const Scene3dView *v, float px, float py,
                           float *mapX, float *mapY);
 

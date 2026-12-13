@@ -38,9 +38,9 @@
  *     squares one way and fractional ones the other.
  *   the 3D view in the overview's place - the camera of its
  *     last picture, through scene3dViewPickSquare and
- *     scene3dViewProject, which follow the hills and whatever
- *     stands on the ground. A square behind that camera has no
- *     point in the picture at all.
+ *     scene3dViewProject, which follow the hills (a wall on
+ *     the ground does not stop a pick). A square behind that
+ *     camera has no point in the picture at all.
  *
  * Which of them is up is recorded by the drawing side each
  * frame (pingOverlaySetClassicSurface /
@@ -346,9 +346,9 @@ static bool pingSurfaceWorldAt(struct ClientSim *cs, float px, float py,
         const struct Scene3dView *view = scene3dSurfaceView();
         int mapX = 0, mapY = 0;
         /* The square the 3D view outlines under the pointer: picked through
-           the camera of the picture the player pressed on, so a hill or a
-           wall in the way is what is picked. Anchored on the square's centre
-           as the overview's is. */
+           the camera of the picture the player pressed on, so a hill in the
+           way is what is picked; a wall is not, and the ground behind it
+           is. Anchored on the square's centre as the overview's is. */
         if (view == nullptr ||
             !scene3dViewPickSquare(view, px - s_surface.x, py - s_surface.y,
                                    &mapX, &mapY)) {

@@ -5062,9 +5062,10 @@ static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
     ImDrawList *dl = ImGui::GetWindowDrawList();
     dl->PushClipRect(ImVec2(rx, ry), ImVec2(rx + rw, ry + rh), true);
     if (!blackedOut) {
-        /* The build square has a marker in the scene, which a
-           wall or a forest in front of it hides. A faint outline over the
-           picture keeps the square in sight there. */
+        /* The build square has a marker on the ground in the scene,
+           which a wall or a forest in front of it hides, as does a wall
+           on the square itself. A faint outline over the picture keeps
+           the square in sight there. */
         float corners[8];
         if (buildShown && scene3dViewHoverOutline(view, corners)) {
             ImVec2 pts[4];

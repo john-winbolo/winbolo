@@ -3988,10 +3988,13 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
       v->sightLift = top + VIEW_MARKER_LIFT;
     }
     if (v->hoverX >= 0) {
+      /* On the ground, at the foot of a wall on the square, as the square is
+         picked (scene3dViewPickSquare). A wall in front or the square's own
+         wall hides it; the host's outline over the picture
+         (scene3dViewHoverOutline) still shows it there. */
       float x = (float)v->hoverX, z = (float)v->hoverY;
       viewDrawMarker(v, v->hoverFaint ? v->hoverFaintMesh : v->hoverMesh, x,
                      scene3dGroundHeightAtIn(v->seen, heights, x + 0.5f, z + 0.5f) +
-                         viewSquareTop(om, v->hoverX, v->hoverY) +
                          VIEW_MARKER_LIFT,
                      z);
     }
@@ -4892,17 +4895,14 @@ bool scene3dViewGunsightOutline(const Scene3dView *v, float xy[16]) {
 
 bool scene3dViewHoverOutline(const Scene3dView *v, float xy[8]) {
   static const float corner[4][2] = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
-  const uint8_t *tops = v != NULL ? scene3dGroundTopsIn(v->seen) : NULL;
-  if (tops == NULL || v->hoverX < 0) {
+  if (v == NULL || v->hoverX < 0) {
     return false;
   }
-  float top = (float)tops[v->hoverX * MAP_ARRAY_SIZE + v->hoverY] *
-              SCENE3D_HEIGHT_STEP;
+  /* On the ground, as the marker is, and not on the roof of a wall there. */
   for (int i = 0; i < 4; i++) {
     if (!scene3dViewProject(v, (float)v->hoverX + corner[i][0],
-                            (float)v->hoverY + corner[i][1],
-                            top + VIEW_MARKER_LIFT, &xy[i * 2],
-                            &xy[i * 2 + 1])) {
+                            (float)v->hoverY + corner[i][1], VIEW_MARKER_LIFT,
+                            &xy[i * 2], &xy[i * 2 + 1])) {
       return false;
     }
   }
@@ -4971,11 +4971,13 @@ bool scene3dViewPickPoint(const Scene3dView *v, float px, float py,
   if (v == NULL || !v->camera.placed) {
     return false;
   }
-  /* The plane y = 0 when the ray misses the ground or meets it off the map,
-   * so a drag that leaves the map still has a point to hold on to. */
-  if (!scene3dCameraPickSurface(&v->camera, px, py, v->lastHeights,
-                                scene3dGroundTopsIn(v->seen), hit, NULL,
-                                NULL)) {
+  /* The ground alone, through any wall on it: a drag held on the ground goes
+   * on smoothly as walls pass under the pointer, and the point is where a
+   * tank or a ping would be. The plane y = 0 when the ray misses the ground
+   * or meets it off the map, so a drag that leaves the map still has a point
+   * to hold on to. */
+  if (!scene3dCameraPickSurface(&v->camera, px, py, v->lastHeights, NULL, hit,
+                                NULL, NULL)) {
     float origin[3], dir[3];
     scene3dCameraRay(&v->camera, px, py, origin, dir);
     if (dir[1] > -1.0e-4f) {
@@ -5008,9 +5010,12 @@ bool scene3dViewPickSquare(const Scene3dView *v, float px, float py,
                                     mapX, mapY) &&
            scene3dWindowHasPoint(&v->window, hit[0], hit[2]);
   }
-  return scene3dCameraPickSurface(&v->camera, px, py, v->lastHeights,
-                                  scene3dGroundTopsIn(v->seen), NULL, mapX,
-                                  mapY);
+  /* The ground alone: a ray that passes a wall's side or roof goes on to the
+     ground behind, so the square just behind a wall can be picked, and a
+     wall's own square is picked at its foot. A hill in the way still stops
+     it. */
+  return scene3dCameraPickSurface(&v->camera, px, py, v->lastHeights, NULL,
+                                  NULL, mapX, mapY);
 }
 
 int scene3dViewPillCount(const Scene3dView *v) {
