@@ -66,6 +66,8 @@ static struct {
     bool         focusFirst;      /* put the focus on the first button */
     bool         blockFailed;     /* the saved list had no room */
     ImGuiContext *ctx;            /* the context Report was pressed in */
+    ImGuiID      popupId;         /* the window in that context's open popups */
+    int          lastFrame;       /* that context's frame it was last drawn in */
     int          slot;
     /* Who the slot held, as the player mirror Block acts through names
      * them, so Block lands only on the same player. */
@@ -121,9 +123,38 @@ void reportPlayerStart(ClientSim *cs, int slot, const char *name,
     s_report.pendingOpen = true;
     s_report.focusFirst = true;
     s_report.ctx = ImGui::GetCurrentContext();
+    s_report.lastFrame = ImGui::GetFrameCount();
+}
+
+void reportPlayerClose(void) {
+    if (s_report.stage == REPORT_STAGE_CLOSED) return;
+    s_report.stage = REPORT_STAGE_CLOSED;
+    s_report.pendingOpen = false;
+    /* ImGui keeps a popup open until it is closed, drawn or not, and an open
+     * one makes the lobby ignore Escape: take it out of its context's list.
+     * Nothing is drawing it here, so there is no focus to hand back. */
+    if (s_report.ctx == NULL || s_report.popupId == 0) return;
+    ImGuiContext *cur = ImGui::GetCurrentContext();
+    ImGui::SetCurrentContext(s_report.ctx);
+    const ImVector<ImGuiPopupData> &open = s_report.ctx->OpenPopupStack;
+    for (int n = 0; n < open.Size; n++) {
+        if (open[n].PopupId == s_report.popupId) {
+            ImGui::ClosePopupToLevel(n, false);
+            break;
+        }
+    }
+    ImGui::SetCurrentContext(cur);
+}
+
+void reportPlayerCloseIfNotDrawn(void) {
+    if (s_report.stage == REPORT_STAGE_CLOSED || s_report.ctx == NULL) return;
+    /* Drawn once a frame while its list is on screen: the frame it was
+     * started or last drawn in, or the one after, and it is still there. */
+    if (s_report.ctx->FrameCount - s_report.lastFrame > 1) reportPlayerClose();
 }
 
 bool reportPlayerIsOpen(void) {
+    reportPlayerCloseIfNotDrawn();
     return s_report.stage != REPORT_STAGE_CLOSED;
 }
 
@@ -180,11 +211,17 @@ static bool wideButton(const char *label, float h) {
 }
 
 void reportPlayerRender(ClientSim *cs) {
+    /* The list it was opened from went away for a while (the game started,
+     * the lobby came back, the panel was closed): it does not come back
+     * with that list, for a player who may no longer be there. */
+    reportPlayerCloseIfNotDrawn();
     if (s_report.stage == REPORT_STAGE_CLOSED) return;
     if (ImGui::GetCurrentContext() != s_report.ctx) return;
+    s_report.lastFrame = ImGui::GetFrameCount();
 
     /* One ID for the window wherever it is drawn from. */
     ImGui::PushOverrideID(ImHashStr("wbReportPlayer"));
+    s_report.popupId = ImGui::GetID(kPopupId);
     if (s_report.pendingOpen) {
         ImGui::OpenPopup(kPopupId);
         s_report.pendingOpen = false;

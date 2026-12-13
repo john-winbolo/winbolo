@@ -18,6 +18,10 @@
  *
  * The window is an ImGui modal drawn by reportPlayerRender, which each place
  * with a Report button calls once a frame at its window's outer scope.
+ *
+ * The window belongs to the list it was opened from. When that list stops
+ * being drawn - the game starts or ends, the players panel is closed - the
+ * window is closed, and it does not come back when the list does.
  */
 
 #ifndef IMGUI_REPORT_PLAYER_H
@@ -41,6 +45,17 @@ void reportPlayerRender(struct ClientSim *cs);
 
 /* True while the report window is open. */
 bool reportPlayerIsOpen(void);
+
+/* Closes the report window, from anywhere: the end of a game, the players
+ * panel's own window being closed. Nothing is reported or blocked. */
+void reportPlayerClose(void);
+
+/* Closes the report window when a frame has passed without reportPlayerRender
+ * drawing it, which is what a list that has gone off screen leaves behind.
+ * reportPlayerRender and reportPlayerIsOpen make this test themselves; the
+ * game's frame and the lobby's call it too, for the frames when no list with
+ * a Report button is drawn at all. */
+void reportPlayerCloseIfNotDrawn(void);
 
 /* For a B or Escape handled outside the window's own ImGui context (the
  * game window's close-the-panel keys): true when the window is open, or
