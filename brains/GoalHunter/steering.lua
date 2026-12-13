@@ -7887,6 +7887,10 @@ function M.lgm_pace_cap(state, info, goal)
   -- In a boat: stop completely so LGM can reach us before we sail away.
   -- Very close: don't pace at all, LGM will catch up naturally.
   local lgm_nearby = state.builder and state.builder.lgm_nearby
+  -- C.LGM_NEARBY_NEEDS_OUT: the flag is set by the stranded check and
+  -- cleared only by goal selection, so it can stay true after he is back in
+  -- the tank; a boat then stopped for a builder who was already aboard.
+  if C.LGM_NEARBY_NEEDS_OUT and not lgm_out then lgm_nearby = false end
   if lgm_nearby and info.inboat then
     lgm_speed_cap = 0  -- full stop in boat
   elseif lgm_nearby and state.builder.lgm_arrival_ticks

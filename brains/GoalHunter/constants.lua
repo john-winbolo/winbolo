@@ -9689,6 +9689,15 @@ M.LGM_WALLED_KILL = true
 -- catches a builder on open ground (lgmBlastCatches), so he dies and
 -- parachutes to the tank on land. Needs LGM_WALLED_KILL. KEEL and MAST: off.
 M.LGM_SEA_KILL = true
+-- LGM_NEARBY_NEEDS_OUT (2026-12-13, hvm4 standstill scan): the boat full
+-- stop in steering.lgm_pace_cap ("builder nearby and we are in a boat: stop
+-- so he can reach us") read state.builder.lgm_nearby, a flag only the
+-- stranded check sets and only goal selection clears. With the builder back
+-- in the tank and no replan clearing it, the flag stayed true and the boat
+-- stopped dead: g41 p2 sat in its boat beside a sea pill for 320 s
+-- (capture_pill collect). With this on, the stop and the "arriving soon"
+-- exemption apply only while the builder is out walking. KEEL and MAST: off.
+M.LGM_NEARBY_NEEDS_OUT = true
 -- LGM_STRANDED_BLESS_DISPATCH (Nov 21, Andrew: "Yes"): the stranded check
 -- and loaded_no_lgm_eval give the walk-home sim the builder's job square as
 -- the blessed square while he stands on it, with the engine's rule for which
@@ -12653,6 +12662,9 @@ M.PRESETS = {
     --   2026-12-13: a builder on deep sea (tank not in a boat) is shot
     --   free (killed). KEEL waited for him.
     LGM_SEA_KILL = false,
+    --   2026-12-13: the boat full stop for a nearby builder needs him out.
+    --   KEEL also stopped on a stale flag with him in the tank.
+    LGM_NEARBY_NEEDS_OUT = false,
     --   2026-12-05: a builder who has not moved for 3 s is fetched by the
     --   tank. KEEL waited for him.
     LGM_FROZEN_FETCH = false,
@@ -13516,6 +13528,7 @@ M.PRESETS.mast = {
   LGM_KILL_IMPROVED                 = false,
   LGM_WALLED_KILL                   = false,
   LGM_SEA_KILL                      = false,  -- 2026-12-13: 2.2.1 waited for a builder on deep sea
+  LGM_NEARBY_NEEDS_OUT              = false,  -- 2026-12-13: 2.2.1 stopped the boat on a stale nearby flag
   TANK_COMBAT_CLOSE_NO_PARK         = false,  -- 2026-12-13: 2.2.1 parked on a standoff out of engage range
   LIVE_PHYSICS_WALL                 = false,  -- 2.2.1 had no WALL group
   NEUTRAL_PILL_OWN_GROUND_FACTOR    = 1.0,
