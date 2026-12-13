@@ -348,6 +348,9 @@ function M.report(state, ctx, best_row, best_mx, best_my, now)
       now, rej, table.concat(cats, "+"), table.concat(w, " "), #ctx.foci,
       table.concat(tried, " "))
   end
+  -- C.PLACE_DEAD_PILL_SPOTS: the dead pills whose squares were scanned
+  -- (goals.lua sets ctx.dpl_text; nil = knob off, no change).
+  if ctx.dpl_text then line = line .. " dpill=[" .. ctx.dpl_text .. "]" end
   local key = line:gsub("^PSV2 t=%d+ ", "")
   if state._psv2_log ~= key then
     state._psv2_log = key

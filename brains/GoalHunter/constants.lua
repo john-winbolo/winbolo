@@ -5644,6 +5644,25 @@ M.PSV2_BAND_MIN = 2                            -- Andrew, 2026-12-06: tiles, foc
 M.PSV2_BAND_MAX = 4.5                          -- Andrew, 2026-12-06: tiles, focus to candidate
 M.PSV2_SUPPORT_K = 100                         -- Andrew, 2026-12-06: score per weak pill the square supports
 
+-- PLACE_DEAD_PILL_SPOTS (Andrew, 2026-12-13; hvm7 g16 bot0 t=6604): the
+-- strategic scan never looked at squares by a dead pill. bot0 carried 2
+-- pills next to dead neutral pill #5 (139,128) beside our base; square
+-- (137,129) would have scored ~710-750 but PSV2 only scanned round its
+-- focus and dropped non front/aggro squares, so (124,139) at 599.6 won.
+-- With this on, every placeable square within PLACE_DEAD_PILL_R (tiles,
+-- Euclidean, tile centres) of a dead pill (health 0, not in a tank,
+-- neutral or hostile) is a candidate in the strategic scan, even outside
+-- the scan square or focus area, in ANY category: no PSV2 category
+-- filter, no surplus skip, no STRATEGIC_PLACE_STRICT_NEED. Every other
+-- reject still applies. Such a square gets +PLACE_DEAD_PILL_BONUS once. A
+-- dead pill with an allied pill (on the map) within PLACE_DEAD_PILL_R is
+-- skipped. Logs dpill= in PLACE_CAND_TOP and dpill=[...] in PSV2
+-- (place_dead_pill.lua). false = the old scan. PRESETS.mast and
+-- PRESETS.keel = false.
+M.PLACE_DEAD_PILL_SPOTS = true                 -- Andrew, 2026-12-13
+M.PLACE_DEAD_PILL_R = 4                        -- Andrew, 2026-12-13: tiles, Euclidean, dead pill to square
+M.PLACE_DEAD_PILL_BONUS = 100                  -- Andrew, 2026-12-13: score, once per square
+
 -- PLACE_ALLY_PENDING_AS_PILL (Andrew, 2026-12-05; 20261205_184430 shakedown
 -- oil: bot0 sent its builder to (126,114) at t=3839, bot1 knew at t=3841,
 -- yet at t=3897 bot1 picked (126,113) with the full "no pill here" credit).
@@ -12732,6 +12751,9 @@ M.PRESETS = {
     --   below 10 shells.
     --   KEEL started them with any shells.
     ATTACK_BASE_MIN_SHELLS_GATE    = false,
+    --   2026-12-13: squares by a dead pill are scan candidates in any
+    --   category, +100. KEEL never scanned them.
+    PLACE_DEAD_PILL_SPOTS          = false,
     --   2026-11-01: a friendly shell near our pill blocks its repair for 1 s
     --   (50 ticks).  KEEL blocked it for 8 s, so allied shots at an enemy pill
     --   on the next tile could keep our pill unrepaired until it died.
@@ -13657,6 +13679,7 @@ M.PRESETS.mast = {
   LGM_RESCUE_ROUND_OWN_PILL         = false,  -- 2026-12-13: 2.2.1 pushed at our own pill between it and the builder
   TANK_COMBAT_CLOSE_NO_PARK         = false,  -- 2026-12-13: 2.2.1 parked on a standoff out of engage range
   ATTACK_BASE_MIN_SHELLS_GATE       = false,  -- 2026-12-13: 2.2.1 started base takes with any shells
+  PLACE_DEAD_PILL_SPOTS             = false,  -- 2026-12-13: 2.2.1 never scanned squares by a dead pill
   LIVE_PHYSICS_WALL                 = false,  -- 2.2.1 had no WALL group
   NEUTRAL_PILL_OWN_GROUND_FACTOR    = 1.0,
   PF_REROUTE_KEEP_FRAC              = 0,
