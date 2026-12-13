@@ -460,6 +460,8 @@ static inline bool gameEventIsReliable(uint8_t type) {
     case EVENT_PILL_PLACED:   /* one-shot: a new objective on the map */
     case EVENT_PILL_PICKED_UP:/* one-shot: a pill left the map */
     case EVENT_PILL_KILLED:   /* one-shot: a pill stopped firing */
+    case EVENT_PILL_CAPTURED: /* one-shot: the newswire line, the scoreboard */
+    case EVENT_BASE_CAPTURED: /* count and the Steam stat; in no snapshot  */
         return true;
     /* EVENT_BUILT is best-effort on purpose. A builder laying road fires one
      * per square for as long as it works, which is the firehose the split
