@@ -323,5 +323,25 @@ do
   C.LGM_PACE_ONLY_CHASING = true
 end
 
+-- ── C.LGM_NEARBY_NEEDS_OUT: a stale lgm_nearby with him in the tank ──────
+-- g41 p2 (hvm4): back in the tank, flag still set, boat stopped 320 s.
+print("LGM_NEARBY_NEEDS_OUT")
+do
+  check("LGM_NEARBY_NEEDS_OUT on (HELM)", C.LGM_NEARBY_NEEDS_OUT == true)
+  check("PRESETS.mast off", C.PRESETS.mast.LGM_NEARBY_NEEDS_OUT == false)
+  check("PRESETS.keel off", C.PRESETS.keel.LGM_NEARBY_NEEDS_OUT == false)
+  local cap_goal = { kind = "capture_pill" }
+  local st = new_state(nil)
+  st.builder.lgm_nearby = true
+  local i = inf(W(30), W(40), nil, nil, { inboat = true }); i.man_status = C.LGM_INTANK
+  check("in the tank, stale nearby flag, boat: no stop", step(st, i, cap_goal) == nil)
+  check("out and nearby, boat: still the full stop (0)",
+        step(st, inf(W(31), W(40), nil, nil, { inboat = true }), cap_goal) == 0)
+  C.LGM_NEARBY_NEEDS_OUT = false
+  i = inf(W(30), W(40), nil, nil, { inboat = true }); i.man_status = C.LGM_INTANK
+  check("knob off: stale flag stops the boat (old)", step(st, i, cap_goal) == 0)
+  C.LGM_NEARBY_NEEDS_OUT = true
+end
+
 print(string.format("\n%d passed, %d failed", pass, fail))
 if fail > 0 then os.exit(1) end
