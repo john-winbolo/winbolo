@@ -20051,6 +20051,71 @@ local function apply_blitz_only_gate(state, info, world)
 end
 M._apply_blitz_only_gate = apply_blitz_only_gate   -- unit tests
 
+-- finalize_pools step: backfill pool_partial from the queue + cost_cache
+-- (queue items the rolling eval did not reach this cycle), then, with
+-- POOL6_PICK_AFTER_BACKFILL, the pool-6 factor pick. Own function so a
+-- unit test can run it (test_pool6_after_backfill.lua). partial, now and
+-- cache default to finalize_pools' values.
+function M.pool6_backfill_pick(state, info, partial, now, cache)
+  if not partial then
+    partial = state.pool_partial or {}
+    state.pool_partial = state.pool_partial or partial
+  end
+  now = now or state.tick or 0
+  cache = cache or state.cost_cache or {}
+  -- Backfill unevaluated queue items from cost cache
+  local queue = state.eval_queue
+  local pos = state.eval_queue_pos or 1
+  if queue then
+    for qi = pos, #queue do
+      local item = queue[qi]
+      local pool_idx = item.pool
+      local obj = item.obj
+      local id = item.id
+      local cache_key = pool_idx .. ":" .. id
+      local cached = cache[cache_key]
+      -- Use cache if less than 500 ticks old (warning suppressed; the
+      -- queue advances on its own and the warning was firing every tick
+      -- for every stale entry — pure spam).
+      if cached and (now - cached.tick) < 500 then
+        if not partial[pool_idx] then
+          partial[pool_idx] = { candidates = {}, best_cost = math.huge, best_id = nil, best_obj = nil }
+        end
+        local pr = partial[pool_idx]
+        local c = cached.cost
+        if type(c) ~= "number" then c = math.huge end
+        if obj.last_seen and now > 0 then
+          local age = now - obj.last_seen
+          if age > C.STALE_PENALTY_START then
+            c = c + (age - C.STALE_PENALTY_START) * C.STALE_PENALTY_PER_TICK
+          end
+        end
+        pr.candidates[#pr.candidates + 1] = {
+          id = id, mx = obj.mx, my = obj.my, cost = c,
+          own = obj.owner or "?", hp = obj.health or 0,
+          stale = obj.last_seen and (now - obj.last_seen) or 0,
+          cached = true,
+          -- POOL6_PICK_AFTER_BACKFILL: the factor pick reads the pill
+          -- record (neutral factor) and hands it on as best_obj.
+          obj = (pool_idx == 6 and C.POOL6_PICK_AFTER_BACKFILL) and obj or nil,
+        }
+        -- Skip rejected entries when picking best — sync just ran
+        -- above and set _reject on entries that fail preconditions
+        -- (armour_too_low, ally_claimed, ally_pill_take_priority).
+        -- Without this guard the backfill loop would undo rederive's
+        -- work and pool 6 would re-pick a rejected pill.
+        if not cached._reject and c < pr.best_cost then
+          pr.best_cost = c; pr.best_id = id; pr.best_obj = obj
+        end
+      end
+    end
+  end
+
+  -- POOL6_PICK_AFTER_BACKFILL (constants.lua): the backfill above keeps
+  -- the lowest raw cost; pick pool 6 on the full factors now.
+  if C.POOL6_PICK_AFTER_BACKFILL then M.repick_pool6_with_factors(state, info) end
+end
+
 function M.finalize_pools(state, world, info)
   -- ── Ally-claimed REJECT sync (runs before partial → pool_cache) ──
   local _tpre = clock_us()
@@ -20066,7 +20131,9 @@ function M.finalize_pools(state, world, info)
   -- C.HAUL_AVOID_COVER: per-candidate reject (and clear) before the re-pick.
   M.HA.cache_pass(state, world, info)
   rederive_pool_partial_best(state)
-  M.repick_pool6_with_factors(state, info)
+  -- POOL6_PICK_AFTER_BACKFILL: the pick runs after the backfill below
+  -- (on a replan pool_partial is empty here).
+  if not C.POOL6_PICK_AFTER_BACKFILL then M.repick_pool6_with_factors(state, info) end
   local _t_apply = clock_us()
   if BRAIN_PROFILE then
     opt(string.format("    fp sync %.2f ms  apply+rederive %.2f ms",
@@ -20106,57 +20173,7 @@ function M.finalize_pools(state, world, info)
   local now = state.tick or 0
   local cache = state.cost_cache or {}
 
-  -- Backfill unevaluated queue items from cost cache
-  local queue = state.eval_queue
-  local pos = state.eval_queue_pos or 1
-  if queue then
-    local boat_flag = boat and 1 or 0
-    local shells = info.shells or 32
-    local trees  = info.trees or 0
-    local mines  = info.mines or 0
-    local armour = info.armour or 40
-
-    for qi = pos, #queue do
-      local item = queue[qi]
-      local pool_idx = item.pool
-      local obj = item.obj
-      local id = item.id
-      local cache_key = pool_idx .. ":" .. id
-      local cached = cache[cache_key]
-      -- Use cache if less than 500 ticks old (warning suppressed; the
-      -- queue advances on its own and the warning was firing every tick
-      -- for every stale entry — pure spam).
-      if cached and (now - cached.tick) < 500 then
-        if not partial[pool_idx] then
-          partial[pool_idx] = { candidates = {}, best_cost = math.huge, best_id = nil, best_obj = nil }
-        end
-        local pr = partial[pool_idx]
-        local c = cached.cost
-        if type(c) ~= "number" then c = math.huge end
-        if obj.last_seen and now > 0 then
-          local age = now - obj.last_seen
-          if age > C.STALE_PENALTY_START then
-            c = c + (age - C.STALE_PENALTY_START) * C.STALE_PENALTY_PER_TICK
-          end
-        end
-        pr.candidates[#pr.candidates + 1] = {
-          id = id, mx = obj.mx, my = obj.my, cost = c,
-          own = obj.owner or "?", hp = obj.health or 0,
-          stale = obj.last_seen and (now - obj.last_seen) or 0,
-          cached = true,
-        }
-        -- Skip rejected entries when picking best — sync just ran
-        -- above and set _reject on entries that fail preconditions
-        -- (armour_too_low, ally_claimed, ally_pill_take_priority).
-        -- Without this guard the backfill loop would undo rederive's
-        -- work and pool 6 would re-pick a rejected pill.
-        if not cached._reject and c < pr.best_cost then
-          pr.best_cost = c; pr.best_id = id; pr.best_obj = obj
-        end
-      end
-    end
-  end
-
+  M.pool6_backfill_pick(state, info, partial, now, cache)
   if BRAIN_PROFILE then opt(string.format("    fp backfill %.2f ms", (clock_us() - _t0) / 1000)) end
   local _t1 = clock_us()
   -- Fresh cache each cycle (don't carry stale entries from last cycle)
