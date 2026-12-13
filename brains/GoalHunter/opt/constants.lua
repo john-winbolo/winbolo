@@ -4289,6 +4289,16 @@ M.ATTACK_BASE_THREAT_WEIGHT = 3    -- multiplier for threat at base location (pe
 -- refuel at ARMOUR_CRITICAL still prices below this, so we don't suicide.
 M.ATTACK_BASE_CLOSEOUT_HEALTH = 3   -- health<=this (armour<=15, ~3 shots) = close it out
 M.ATTACK_BASE_CLOSEOUT_COST   = 8   -- forced cost when closing out with ammo (beats refuel's 25 floor, sits above capture's 5)
+-- ATTACK_BASE_MIN_SHELLS_GATE (2026-12-13, hvm6 Chew Toy 3, g35 p0
+-- t=43760, Andrew: "Yes do that fix"): HELM respawned at 0 shells,
+-- refuelled at empty bases, then started attack_base with 8 shells, fired
+-- them all and died at 0 shells. With this on, a NEW attack_base or
+-- capture_base (any base, any kind) is not picked below
+-- ATTACK_BASE_MIN_SHELLS shells (goals.base_take_shell_gated, also the
+-- init.lua startup capture). A take already running on that base is kept.
+-- KEEL and MAST: off.
+M.ATTACK_BASE_MIN_SHELLS_GATE = true
+M.ATTACK_BASE_MIN_SHELLS      = 10
 M.ATTACK_BASE_MAX_WALLS    = 1    -- walls the base shot may cross and still fire (we grind them down). Pillboxes (any owner), other bases, and allied tanks ALWAYS block ??? if the shot isn't valid we drive in for a point-blank shot instead.
 -- Crossfire-aware base engage point: instead of always driving point-blank to the
 -- base (into any pill crossfire around it), trace the approach path and stop at the
@@ -12619,6 +12629,9 @@ M.PRESETS = {
     --   2026-12-13: a close whose standoff square is the tank's own square
     --   drives at the enemy. KEEL parked there, out of engage range.
     TANK_COMBAT_CLOSE_NO_PARK      = false,
+    --   2026-12-13: no new attack_base / capture_base below 10 shells.
+    --   KEEL started them with any shells.
+    ATTACK_BASE_MIN_SHELLS_GATE    = false,
     --   2026-11-01: a friendly shell near our pill blocks its repair for 1 s
     --   (50 ticks).  KEEL blocked it for 8 s, so allied shots at an enemy pill
     --   on the next tile could keep our pill unrepaired until it died.
@@ -13543,6 +13556,7 @@ M.PRESETS.mast = {
   LGM_NEARBY_NEEDS_OUT              = false,  -- 2026-12-13: 2.2.1 stopped the boat on a stale nearby flag
   LGM_RESCUE_ROUND_OWN_PILL         = false,  -- 2026-12-13: 2.2.1 pushed at our own pill between it and the builder
   TANK_COMBAT_CLOSE_NO_PARK         = false,  -- 2026-12-13: 2.2.1 parked on a standoff out of engage range
+  ATTACK_BASE_MIN_SHELLS_GATE       = false,  -- 2026-12-13: 2.2.1 started base takes with any shells
   LIVE_PHYSICS_WALL                 = false,  -- 2.2.1 had no WALL group
   NEUTRAL_PILL_OWN_GROUND_FACTOR    = 1.0,
   PF_REROUTE_KEEP_FRAC              = 0,
