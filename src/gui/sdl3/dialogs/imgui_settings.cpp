@@ -53,6 +53,7 @@ extern "C" {
 #include "view_policy.h"  /* ViewPolicy — hosting visibility rows */
 #include "server_voice_mode.h"  /* ServerVoiceMode — hosting voice combo */
 #include "spec_delay.h"  /* HOSTING_SPEC_DELAY_MAX_SECS — hosting spectator delay */
+#include "pause_state.h"  /* SIM_PAUSES_PER_PLAYER_MAX — hosting pauses combo */
 #include "playername_validate.h"
 #include "frame_pacing.h"  /* FrameLimit — the Frame rate choices */
 #include "word_filter.h"   /* the Hide Offensive Words checkbox */
@@ -2101,6 +2102,35 @@ extern "C" void imguiSettingsRenderHostingTab(SettingsRenderCtx *ctx) {
         if (ImGui::IsItemHovered()) {
             ImGui::SetTooltip("%s",
                               langGetText(STR_DLGSETTINGS_HOSTING_ALLOWGUESTS_TIP));
+        }
+    }
+
+    /* ---- Pauses per player ----
+     * The Pauses per player a hosted game's lobby starts with, and goes
+     * back to when the lobby empties. The host can still change it in the
+     * lobby, which does not change this setting. Same items as the lobby's
+     * control. */
+    {
+        const char *pauseItems[SIM_PAUSES_PER_PLAYER_MAX + 1] = {
+            langGetText(STR_DLGLOBBY_PAUSES_NONE), "1", "2", "3",
+        };
+        int pauseIdx = gameFrontHostingPausesPerPlayer;
+        if (pauseIdx < 0) pauseIdx = 0;
+        if (pauseIdx > SIM_PAUSES_PER_PLAYER_MAX) {
+            pauseIdx = SIM_PAUSES_PER_PLAYER_MAX;
+        }
+        hostingLabel(STR_DLGSETTINGS_HOSTING_PAUSES);
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s",
+                              langGetText(STR_DLGSETTINGS_HOSTING_PAUSES_TIP));
+        }
+        if (ImGui::Combo("##hostingpauses", &pauseIdx, pauseItems,
+                         SIM_PAUSES_PER_PLAYER_MAX + 1)) {
+            gameFrontSetHostingPausesPerPlayer(pauseIdx);
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s",
+                              langGetText(STR_DLGSETTINGS_HOSTING_PAUSES_TIP));
         }
     }
 
