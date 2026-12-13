@@ -46,7 +46,7 @@ end
 
 print("defaults and presets")
 check("NEUTRAL_PAIR_TAKE default true", C.NEUTRAL_PAIR_TAKE == true)
-check("NEUTRAL_PAIR_MULT default false", C.NEUTRAL_PAIR_MULT == false)
+check("NEUTRAL_PAIR_MULT default 0.6", C.NEUTRAL_PAIR_MULT == 0.6)
 for _, pn in ipairs({ "keel", "mast" }) do
   check(pn .. ": NEUTRAL_PAIR_TAKE false", C.PRESETS[pn].NEUTRAL_PAIR_TAKE == false)
 end
