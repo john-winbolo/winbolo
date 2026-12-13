@@ -823,11 +823,11 @@ blocking is per-channel):
 
 | id | channel | flavor | carries |
 | --- | --- | --- | --- |
-| 0 | `CHANNEL_GAME` | message | reliable must-arrive game events: kills, mine reveals, server / assistant / LGM-lost text |
+| 0 | `CHANNEL_GAME` | message | reliable must-arrive game events: kills, mine reveals, pill and base captures, server / assistant / LGM-lost text |
 | 1 | `CHANNEL_MAP` | message | terrain-change events (`EVENT_MAP_CHANGE`), per recipient — a client on the wire is sent only the changes inside its own viewports; in-process clients take every change (see "Per-client terrain") |
 | 2 | `CHANNEL_CONTROL` | message | lobby / chat / alliance / phase control events |
 | 3 | `CHANNEL_BULK` | stream | map preview / upload / download / resync blobs |
-| 4 | `CHANNEL_GAME_EFFECT` | best-effort | ephemeral game events: sounds, explosions, captures, and pill/base state deltas |
+| 4 | `CHANNEL_GAME_EFFECT` | best-effort | ephemeral game events: sounds, explosions, and pill/base state deltas |
 
 A **message** channel delivers each `channelSend` as one whole logical message, in
 order, exactly once. A **stream** channel (`channelStreamSend`) appends to a byte
@@ -841,8 +841,13 @@ highest already delivered) and, when its ring overflows, drops the *oldest* pend
 segment to make room rather than disconnecting the slot — a high-rate effect stream
 must never stall the connection. This is a separate send/receive core, not an
 `if (reliable)` branch on the reliable readers. The backstop for a dropped state
-delta (a pill/base update) is the next periodic full snapshot re-sync, which
-restores the authoritative state regardless of which deltas were lost.
+delta (a pill/base update) is the list a snapshot carries, built for its
+recipient with the same fog as the delta, which restores the authoritative state
+regardless of which deltas were lost. A player's snapshot carries the pill list
+every `PILL_LIST_INTERVAL` (100 ms, every fifth snapshot). The base list goes
+out with the full sync, every `FULL_SYNC_INTERVAL` (2.5 s), which carries the
+pill list too and adds the map checksum. Bots take both lists on the full sync
+only.
 
 **Per-channel sizing.** Each channel sizes its send/receive rings to its own
 traffic rather than one uniform pair (`channel_mux.h`): the game channel is deep
@@ -863,8 +868,10 @@ cumulative ack ("received everything below `ackedSeq`"), full-tail-resend on a
 per-channel retransmit timeout (RTO derived from the ping RTT), window-bounded so a
 resend re-sends at most one window, and a receive-side reorder buffer so a
 jitter-reordered early segment is held and delivered in order rather than dropped.
-Each ack record also carries `highestSeen`, an exclusive upper bound on what the
-receiver has buffered on that channel; when `highestSeen > ackedSeq` a segment past
+Each ack record also carries `highestSeen`: an exclusive upper bound on what the
+receiver has buffered on that channel when a segment below that bound is missing,
+and `ackedSeq` otherwise (segments that have arrived in order and are waiting for
+the application to take them are not a gap). When `highestSeen > ackedSeq` a segment past
 the in-order point is missing, so the sender rewinds and retransmits its unacked
 tail immediately (~1 RTT) — a NAK fast-retransmit — instead of waiting out the RTO,
 which stays as the backstop. A caught-up channel sends nothing — no steady-state

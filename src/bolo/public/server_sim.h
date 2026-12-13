@@ -118,8 +118,19 @@ typedef enum {
 } aiType;
 #endif
 
-/* Full state sync interval in ticks (5 seconds at 50 ticks/sec) */
+/* Full state sync interval in sim ticks. The sim tick counts half-steps, 100
+ * a second, so this is 2.5 seconds. */
 #define FULL_SYNC_INTERVAL 250
+
+/* How often a player's snapshot carries the whole pill list, in sim ticks:
+ * 10 is every fifth snapshot, 100 ms. A pill change reaches a client once, on
+ * the best-effort EVENT_PILL_UPDATE, and a client that misses it holds the
+ * pill wrong - there or not, alive or dead, whose it is - until the next list
+ * it is sent. On the full sync alone that was up to FULL_SYNC_INTERVAL, and
+ * as long again if that snapshot was lost too. The list is 5 bytes a pill, so
+ * 16 pills at this interval is 800 bytes a second for each player. Bases and
+ * the map checksum stay on the full sync. */
+#define PILL_LIST_INTERVAL 10
 
 /* Lobby countdown: 5 seconds at 50Hz */
 #define LOBBY_COUNTDOWN_TICKS 250
@@ -3209,6 +3220,13 @@ const char        *scriptUploadPolicyWord(ScriptUploadPolicy p);
  * HOSTING_SPEC_DELAY_DEFAULT_SECS, so a damaged preference never turns the
  * delay off. */
 uint16_t           hostingSpecDelayResolve(const char *word);
+
+/* Read the [HOSTING] "Pauses Per Player" preference: the Pauses per player a
+ * game hosted from the desktop starts with. A number above
+ * SIM_PAUSES_PER_PLAYER_MAX reads as the maximum and a negative number as 0;
+ * a word that is not a number, NULL or empty reads as
+ * SIM_PAUSES_PER_PLAYER_NETWORK_DEFAULT. */
+uint8_t            hostingPausesPerPlayerResolve(const char *word);
 
 /* openHost — when true, any connected player has host-level edit
  * authority on lobby state (see lobbyClientMayEdit). */

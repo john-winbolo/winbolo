@@ -150,6 +150,12 @@ int run_mute_list_corrupt_file(void);
 int run_mute_list_cap(void);
 int run_mute_list_match_kinds(void);
 int run_mute_list_name_case(void);
+int run_report_link_example(void);
+int run_report_link_encoding(void);
+int run_report_link_server(void);
+int run_report_link_version(void);
+int run_report_link_length_cap(void);
+int run_report_link_time(void);
 int run_prefs_api_roundtrip(void);
 int run_prefs_api_defaults(void);
 int run_prefs_api_corrupt_backup(void);
@@ -4105,6 +4111,9 @@ int run_pause_event_codec_full(void);
 /* The Pauses per player setting (test_player_pause.c). */
 int run_player_pauses_setting_clamps(void);
 int run_player_pauses_lobby_setting(void);
+int run_player_pauses_zeroed_config_none(void);
+int run_player_pauses_hosting_value_carries(void);
+int run_player_pauses_hosting_pref(void);
 int run_player_pauses_settings_blob(void);
 /* A player's own pause of the game (test_player_pause.c; the records in
  * test_log_roundtrip.c). */
@@ -4358,6 +4367,11 @@ int run_loopback_entity_change(void);
  * while a held seat is fielded and taken off again, with no full sync in the
  * middle to cover a migration. */
 int run_loopback_scenario_seat_keeps_pills(void);
+
+/* A pillbox change whose update is lost, over the real loopback transport
+ * (test_loopback_pill_list.c): the client is put right by the next pill list,
+ * with no full sync in the window. */
+int run_loopback_pill_list_recovers_lost_update(void);
 
 /* A second player joining a lobby full of bots over the real loopback
  * transport (test_loopback_join_burst.c): the join replay's control burst

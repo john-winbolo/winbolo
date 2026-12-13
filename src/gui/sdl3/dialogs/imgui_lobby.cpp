@@ -40,6 +40,7 @@
 #include "../glyphs.h"   /* glyphForActionAuto — controller footer legend */
 
 #include "lobby/lobby_internal.h"
+#include "imgui_report_player.h"  /* reportPlayerCloseIfNotDrawn */
 #include "../wbn_map_source.h"  /* wbnMapSourceResetDownload — drops a WinBolo.net map fetch left in flight */
 extern "C" {
 #include "../../../steam/steam_input_actions.h"  /* SI_ACTION_MENU_* names */
@@ -430,6 +431,9 @@ static void lobbyBotAnnouncePoll(ClientSim *cs) {
  * player confirms leaving, otherwise LOBBY_FRAME_CONTINUE. */
 extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
     if (!s_lf.active) { lobbyFrameInitState(cs); s_lf.active = true; }
+
+    /* Report's window, left open by a players list that is no longer drawn. */
+    reportPlayerCloseIfNotDrawn();
 
 #if BOLO_RECAP_WBN_RATING
     /* Before anything draws, so a round that has ended takes its rating and

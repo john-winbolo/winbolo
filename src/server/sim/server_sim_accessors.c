@@ -1261,6 +1261,25 @@ uint16_t hostingSpecDelayResolve(const char *word) {
     return (uint16_t)secs;
 }
 
+uint8_t hostingPausesPerPlayerResolve(const char *word) {
+    char *end = NULL;
+    long count;
+    if (word == NULL || word[0] == '\0') {
+        return SIM_PAUSES_PER_PLAYER_NETWORK_DEFAULT;
+    }
+    count = SDL_strtol(word, &end, 10);
+    if (end == word || *end != '\0') {
+        return SIM_PAUSES_PER_PLAYER_NETWORK_DEFAULT;
+    }
+    if (count < 0) {
+        return 0;
+    }
+    if (count > SIM_PAUSES_PER_PLAYER_MAX) {
+        return SIM_PAUSES_PER_PLAYER_MAX;
+    }
+    return (uint8_t)count;
+}
+
 uint16_t serverSimGetViewDecaySecs(const ServerSim *sim, ViewCategory cat) {
     if (sim == NULL) return VIEW_DECAY_DEFAULT_SECS;
     if ((int)cat < 0 || (int)cat >= VIEW_CATEGORY_COUNT) {

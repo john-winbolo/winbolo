@@ -67,7 +67,8 @@ void serverHandleInput(const uint8_t *buf, int len,
                        const BoloAddr *fromAddr,
                        ServerSim *sim) {
     int clientIdx;
-    /* INPUT framing: [header 8][connId 8][count 1][25-byte inputs…]. */
+    /* INPUT framing: [header 8][connId 8][count 1][21-byte inputs…]
+     * (INPUT_PACKET_WIRE_SIZE each). */
     int pos = PACKET_HEADER_SIZE + 8;
     uint8_t inputCount;
     uint64_t connId = 0;

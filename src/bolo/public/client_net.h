@@ -458,6 +458,12 @@ typedef enum {
   CLIENT_ROUND_LOG_UNAVAILABLE_TOO_LARGE
 } ClientRoundLogState;
 
+/* The WinBolo.net server key of the game this client is in, as the server
+ * last sent it (PACKET_WBN_REKEY), copied into out (outSize bytes). False,
+ * with out "", when there is none: no UDP transport, a game not listed on
+ * WinBolo.net, or a key not yet received. */
+bool clientSimGetWbnServerKey(const ClientSim *cs, char *out, size_t outSize);
+
 /* Current state, as a ClientRoundLogState. CLIENT_ROUND_LOG_IDLE without a
  * UDP transport. */
 int clientSimGetRoundLogState(const ClientSim *cs);

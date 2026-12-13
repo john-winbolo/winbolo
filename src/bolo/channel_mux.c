@@ -36,9 +36,11 @@
  *                       ackedSeq  (exclusive): peer has received every seq <
  *                                  ackedSeq in order on that channel.
  *                       highestSeen (exclusive): one past the highest seq the
- *                                  peer has buffered. highestSeen > ackedSeq
- *                                  means a gap exists past the in-order point,
- *                                  which the sender fast-retransmits.
+ *                                  peer has buffered, when a seq below it is
+ *                                  missing; otherwise ackedSeq. So
+ *                                  highestSeen > ackedSeq means a gap exists
+ *                                  past the in-order point, which the sender
+ *                                  fast-retransmits.
  *   segCount : u8
  *   repeat segCount:  channelId u8, seq u32, len u16, payload[len]
  *
@@ -360,6 +362,28 @@ bool channelStreamSend(ChannelMux *m, uint8_t ch, const uint8_t *data,
     return true;
 }
 
+/* The highestSeen value for a channel's ack record: one past the highest
+ * buffered seq when a seq below it is missing, otherwise the ack itself.
+ *
+ * Buffered is not the same as missing something. The application takes
+ * segments off the channel when it chooses to (the client leaves the map and
+ * game segments of a standalone frame for its next snapshot's drain), so the
+ * ring can hold a run of segments that starts at expectedSeq and has no hole
+ * in it. Reporting the top of that run told the sender there was a gap, and
+ * it resent the whole run. Only a hole is reported: the first seq that is
+ * absent has to lie below the highest one buffered.
+ *
+ * recvHighestSeq never runs more than one window past expectedSeq, since a
+ * segment at or beyond expectedSeq + window is refused, so the walk is
+ * bounded by the window. */
+static uint32_t channelGapReport(const ChannelState *c) {
+    uint32_t seq = c->expectedSeq;
+    while (seq < c->recvHighestSeq && c->recvPresent[seq % c->window]) {
+        seq++;
+    }
+    return (seq < c->recvHighestSeq) ? c->recvHighestSeq : c->expectedSeq;
+}
+
 int channelBuildFrame(ChannelMux *m, uint8_t *buf, int budget) {
     if (m == NULL || buf == NULL || budget < 2) {
         return 0;
@@ -391,9 +415,8 @@ int channelBuildFrame(ChannelMux *m, uint8_t *buf, int budget) {
         }
         buf[pos] = (uint8_t)ch;
         packU32(buf + pos + 1, c->expectedSeq);
-        uint32_t hs = (c->recvHighestSeq < c->expectedSeq) ? c->expectedSeq
-                                                           : c->recvHighestSeq;
-        packU32(buf + pos + 5, hs); /* never below the cumulative ack */
+        packU32(buf + pos + 5, channelGapReport(c)); /* never below the
+                                                      * cumulative ack */
         pos += CHANNEL_ACK_RECORD_SIZE;
         ackCount++;
         c->ackDirty = false;
@@ -677,6 +700,15 @@ bool channelReceive(ChannelMux *m, uint8_t ch, uint8_t *out, uint16_t *outLen) {
     }
     c->recvPresent[idx] = false;
     c->expectedSeq++;
+    /* The delivery point is what the ack reports, so moving it is news for
+     * the sender. Arrival already arms the ack, which covers a segment taken
+     * as it arrives. One held and taken later, after an ack has gone out,
+     * would otherwise never be acknowledged unless more traffic happened to
+     * arrive: the sender kept it in its window until the retransmit timeout
+     * and resent it. */
+    if (!c->bestEffort) {
+        c->ackDirty = true;
+    }
     return true;
 }
 

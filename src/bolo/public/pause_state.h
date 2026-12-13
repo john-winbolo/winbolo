@@ -62,6 +62,12 @@ typedef enum {
  * cannot pause. */
 #define SIM_PAUSES_PER_PLAYER_MAX 3
 
+/* The Pauses per player a network game starts with: a dedicated server
+ * without -playerpauses, and the desktop game's [HOSTING] Pauses Per Player
+ * when the prefs have no value. A sim itself starts at 0, so a single
+ * player game and the bot-only tools keep players unable to pause. */
+#define SIM_PAUSES_PER_PLAYER_NETWORK_DEFAULT 2
+
 /* The limits of a player's timeout, in seconds of wall time: they go on
  * while the game is paused. */
 #define SIM_TIMEOUT_MAX_SECONDS            120  /* longest player pause; then the countdown starts by itself */

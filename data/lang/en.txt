@@ -1998,6 +1998,8 @@ STR_DLGSETTINGS_HOSTING_PORT=Port
 STR_DLGSETTINGS_HOSTING_ALLOWSPEC=Allow Spectators
 STR_DLGSETTINGS_HOSTING_ALLOWGUESTS=Allow guests from the web client
 STR_DLGSETTINGS_HOSTING_ALLOWGUESTS_TIP=Players who are not signed in to WinBolo.net may join your Internet games from the web client. WinBolo.net applies this when they join.
+STR_DLGSETTINGS_HOSTING_PAUSES=Pauses per player
+STR_DLGSETTINGS_HOSTING_PAUSES_TIP=How many times each player may pause the game for everyone in one game, in the games you host. The lobby starts with this, and you can change it there. None means players cannot pause it.
 STR_DLGSETTINGS_HOSTING_MAXSPEC=Max Spectators
 STR_DLGSETTINGS_HOSTING_MAPUPLOADS=Map Uploads
 STR_DLGSETTINGS_HOSTING_UPLOAD_OFF=Off
@@ -2566,7 +2568,22 @@ STR_DLGPLAYERS_COL_PING=Ping
 # The chat toggle on a player row, and the lobby's Block toggle beside it
 STR_PLAYER_TIP_CHAT_SHOWN=Chat shown — click to mute this player's chat
 STR_PLAYER_TIP_CHAT_MUTED=Chat muted — click to unmute this player's chat
-STR_DLGLOBBY_TOOLTIP_PLAYER_ACTIONS=Block or unblock this player
+STR_DLGLOBBY_TOOLTIP_PLAYER_ACTIONS=Block, unblock or report this player
+
+# Report: the button beside Block, and the reason choice it opens
+STR_REPORT_BUTTON=Report
+STR_REPORT_TIP=Report this player to WinBolo.net. Opens the report form in your browser with the player and this game filled in.
+STR_REPORT_TITLE=Report {player}
+STR_REPORT_PICK_REASON=What is the problem? The report form opens in your browser, where you can add the details.
+STR_REPORT_REASON_CHAT=Chat
+STR_REPORT_REASON_VOICE=Voice
+STR_REPORT_REASON_NAME=Name
+STR_REPORT_REASON_CHEATING=Cheating
+STR_REPORT_REASON_OTHER=Other
+STR_REPORT_OPENED=Report form opened in your browser.
+STR_REPORT_OPEN_FAILED=The report form could not be opened. You can report this player at www.winbolo.net/report.
+STR_REPORT_SUGGEST_BLOCK=You can also block this player, so their chat, voice and pings no longer reach you.
+STR_REPORT_BLOCKED=This player is blocked.
 
 # Players menu — open the players panel
 STR_MENU_PLAYERS_PANEL=Players Panel

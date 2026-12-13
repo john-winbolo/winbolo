@@ -202,7 +202,7 @@ int run_word_filter_unspaced(void) {
 
 int run_word_filter_setting(void) {
     char buf[64];
-    char small[6];
+    char tiny[6];
     char big[2048];
     char bad[32];
     size_t i;
@@ -231,8 +231,8 @@ int run_word_filter_setting(void) {
                   "NULL text is an empty copy");
     /* "abcdé" is 6 bytes and a 6-byte buffer holds 5 and the NUL. The cut
      * must not leave the first half of the "é". */
-    UT_ASSERT_MSG(wordFilterApply("abcd\xC3\xA9", small, sizeof(small)) == 0 &&
-                  strcmp(small, "abcd") == 0, "truncated before a split character");
+    UT_ASSERT_MSG(wordFilterApply("abcd\xC3\xA9", tiny, sizeof(tiny)) == 0 &&
+                  strcmp(tiny, "abcd") == 0, "truncated before a split character");
 
     /* Malformed UTF-8: a lone continuation byte, a lead byte at the end. */
     memcpy(bad, "ass \x80 ass \xE3", 11);

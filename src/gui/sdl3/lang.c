@@ -2417,6 +2417,8 @@ static const LangEntry langTable[] = {
     {1908, "Allow Spectators"},
     {4061, "Allow guests from the web client"},
     {4062, "Players who are not signed in to WinBolo.net may join your Internet games from the web client. WinBolo.net applies this when they join."},
+    {4613, "Pauses per player"},
+    {4614, "How many times each player may pause the game for everyone in one game, in the games you host. The lobby starts with this, and you can change it there. None means players cannot pause it."},
     {1909, "Max Spectators"},
     {1910, "Map Uploads"},
     {1911, "Off"},
@@ -2516,7 +2518,22 @@ static const LangEntry langTable[] = {
     {4113, "Ping"},
     {4117, "Chat shown — click to mute this player's chat"},
     {4118, "Chat muted — click to unmute this player's chat"},
-    {4119, "Block or unblock this player"},
+    {4119, "Block, unblock or report this player"},
+
+    /* Report: the button beside Block, and the reason choice it opens */
+    {4600, "Report"},
+    {4601, "Report this player to WinBolo.net. Opens the report form in your browser with the player and this game filled in."},
+    {4602, "Report {player}"},
+    {4603, "What is the problem? The report form opens in your browser, where you can add the details."},
+    {4604, "Chat"},
+    {4605, "Voice"},
+    {4606, "Name"},
+    {4607, "Cheating"},
+    {4608, "Other"},
+    {4609, "Report form opened in your browser."},
+    {4610, "The report form could not be opened. You can report this player at www.winbolo.net/report."},
+    {4611, "You can also block this player, so their chat, voice and pings no longer reach you."},
+    {4612, "This player is blocked."},
 
     /* soundSetup: none of the sound effects could be loaded. */
     {2118, "Error loading sound effects"},

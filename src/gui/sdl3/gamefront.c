@@ -291,6 +291,7 @@ bool gameFrontUseNatTraversal = TRUE;
 unsigned short gameFrontHostingPort            = DEFAULT_UDP_PORT;
 bool           gameFrontHostingAllowSpec       = TRUE;
 bool           gameFrontHostingAllowGuests     = TRUE;
+int            gameFrontHostingPausesPerPlayer = SIM_PAUSES_PER_PLAYER_NETWORK_DEFAULT;
 bool           gameFrontHostingScripts         = TRUE;
 int            gameFrontHostingMaxSpec         = 16;
 int            gameFrontHostingSpecDelay       = HOSTING_SPEC_DELAY_DEFAULT_SECS;
@@ -3234,6 +3235,15 @@ void gameFrontSetHostingAllowGuests(bool allow) {
   prefsSetString("HOSTING", "Allow Guests", TRUEFALSE_TO_STR(allow));
 }
 
+void gameFrontSetHostingPausesPerPlayer(int count) {
+  if (count < 0) count = 0;
+  if (count > SIM_PAUSES_PER_PLAYER_MAX) count = SIM_PAUSES_PER_PLAYER_MAX;
+  gameFrontHostingPausesPerPlayer = count;
+  char buf[16];
+  intToStr(count, buf, sizeof(buf));
+  prefsSetString("HOSTING", "Pauses Per Player", buf);
+}
+
 /* The map chooser's question, answered by the scenario library. The editor
    builds the chooser without that library and stubs this to false. */
 bool mapChooserMapHasScript(const char *mapPath) {
@@ -4637,6 +4647,14 @@ bool gameFrontSetupServer(void) {
     cfg.useNatPortmap   = FALSE;
   }
 
+  /* The Pauses per player the lobby starts with, from the [HOSTING] prefs.
+   * Set on the sim and not through cfg, so every other server, which starts
+   * from a zeroed config, keeps the sim's own 0. Before the startup below,
+   * so the lobby snapshot holds it: an emptied lobby goes back to it, and a
+   * change made in the lobby lasts until then. */
+  serverSimSetPausesPerPlayer(spServerSim,
+                              (uint8_t)gameFrontHostingPausesPerPlayer);
+
   if (!gameFrontStartServerSim(spServerSim, &cfg)) {
     scenarioHostDetach(spScenarioHost);
     spScenarioHost = NULL;
@@ -4799,6 +4817,9 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
   gameFrontHostingAllowSpec = YESNO_TO_TRUEFALSE(buff[0]);
   prefsGetString("HOSTING", "Allow Guests", "Yes", buff, FILENAME_MAX);
   gameFrontHostingAllowGuests = YESNO_TO_TRUEFALSE(buff[0]);
+  intToStr(SIM_PAUSES_PER_PLAYER_NETWORK_DEFAULT, def, sizeof(def));
+  prefsGetString("HOSTING", "Pauses Per Player", def, buff, FILENAME_MAX);
+  gameFrontHostingPausesPerPlayer = hostingPausesPerPlayerResolve(buff);
   prefsGetString("HOSTING", "Run Map Scripts", "Yes", buff, FILENAME_MAX);
   gameFrontHostingScripts = YESNO_TO_TRUEFALSE(buff[0]);
   prefsGetString("HOSTING", "Script Upload Policy", "Off", buff, FILENAME_MAX);
@@ -5916,6 +5937,8 @@ void gameFrontPutPrefs(keyItems *keys) {
                             TRUEFALSE_TO_STR(gameFrontHostingAllowSpec));
   prefsSetString("HOSTING", "Allow Guests",
                             TRUEFALSE_TO_STR(gameFrontHostingAllowGuests));
+  intToStr(gameFrontHostingPausesPerPlayer, buff, sizeof(buff));
+  prefsSetString("HOSTING", "Pauses Per Player", buff);
   prefsSetString("HOSTING", "Run Map Scripts",
                             TRUEFALSE_TO_STR(gameFrontHostingScripts));
   intToStr(gameFrontHostingMaxSpec, buff, sizeof(buff));

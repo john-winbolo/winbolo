@@ -2061,6 +2061,8 @@ STR_DLGSETTINGS_HOSTING_PORT=Порт
 STR_DLGSETTINGS_HOSTING_ALLOWSPEC=Разрешить зрителей
 STR_DLGSETTINGS_HOSTING_ALLOWGUESTS=Разрешить гостей из веб-клиента
 STR_DLGSETTINGS_HOSTING_ALLOWGUESTS_TIP=Игроки, не вошедшие в WinBolo.net, смогут присоединяться к вашим интернет-играм из веб-клиента. WinBolo.net применяет эту настройку при их входе.
+STR_DLGSETTINGS_HOSTING_PAUSES=Пауз на игрока
+STR_DLGSETTINGS_HOSTING_PAUSES_TIP=Сколько раз каждый игрок может приостановить игру для всех в течение одной игры, в играх, которые вы проводите. Лобби начинается с этим значением, и там его можно изменить. «Нет» означает, что игроки не могут её приостановить.
 STR_DLGSETTINGS_HOSTING_MAXSPEC=Макс. число зрителей
 STR_DLGSETTINGS_HOSTING_MAPUPLOADS=Загрузка карт
 STR_DLGSETTINGS_HOSTING_UPLOAD_OFF=Выключено
@@ -2144,7 +2146,23 @@ STR_DLGPLAYERS_HINT_SELECT=Выбрать для союза
 STR_DLGPLAYERS_COL_PING=Пинг
 STR_PLAYER_TIP_CHAT_SHOWN=Чат показан — нажмите, чтобы заглушить чат этого игрока
 STR_PLAYER_TIP_CHAT_MUTED=Чат заглушён — нажмите, чтобы включить чат этого игрока
-STR_DLGLOBBY_TOOLTIP_PLAYER_ACTIONS=Заблокировать или разблокировать этого игрока
+STR_DLGLOBBY_TOOLTIP_PLAYER_ACTIONS=Заблокировать, разблокировать или пожаловаться на этого игрока
+
+# Report: the button beside Block, and the reason choice it opens
+STR_REPORT_BUTTON=Пожаловаться
+STR_REPORT_TIP=Пожаловаться на этого игрока в WinBolo.net. Открывает форму жалобы в браузере, где игрок и эта игра уже указаны.
+STR_REPORT_TITLE=Пожаловаться на {player}
+STR_REPORT_PICK_REASON=В чём проблема? Форма жалобы откроется в браузере, там можно добавить подробности.
+STR_REPORT_REASON_CHAT=Чат
+STR_REPORT_REASON_VOICE=Голос
+STR_REPORT_REASON_NAME=Имя
+STR_REPORT_REASON_CHEATING=Читерство
+STR_REPORT_REASON_OTHER=Другое
+STR_REPORT_OPENED=Форма жалобы открыта в браузере.
+STR_REPORT_OPEN_FAILED=Не удалось открыть форму жалобы. Пожаловаться на этого игрока можно на www.winbolo.net/report.
+STR_REPORT_SUGGEST_BLOCK=Вы также можете заблокировать этого игрока, чтобы его чат, голос и пинги больше до вас не доходили.
+STR_REPORT_BLOCKED=Этот игрок заблокирован.
+
 STR_DLGWBN_SELECTPROMPT=Выберите игру, чтобы увидеть её детали
 STR_DLGLOBBY_LASTROUND_TITLE=Последний раунд
 STR_DLGLOBBY_LASTROUND_COL_NAME=Имя

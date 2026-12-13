@@ -2061,6 +2061,8 @@ STR_DLGSETTINGS_HOSTING_PORT=포트
 STR_DLGSETTINGS_HOSTING_ALLOWSPEC=관전자 허용
 STR_DLGSETTINGS_HOSTING_ALLOWGUESTS=웹 클라이언트의 게스트 허용
 STR_DLGSETTINGS_HOSTING_ALLOWGUESTS_TIP=WinBolo.net에 로그인하지 않은 플레이어도 웹 클라이언트에서 내 인터넷 게임에 참여할 수 있어요. 참여할 때 WinBolo.net이 이 설정을 적용해요.
+STR_DLGSETTINGS_HOSTING_PAUSES=플레이어당 일시 정지 횟수
+STR_DLGSETTINGS_HOSTING_PAUSES_TIP=내가 호스트하는 게임에서 한 게임 동안 각 플레이어가 모두를 위해 게임을 일시 정지할 수 있는 횟수예요. 로비는 이 값으로 시작하고, 로비에서 바꿀 수 있어요. 없음이면 플레이어는 일시 정지할 수 없어요.
 STR_DLGSETTINGS_HOSTING_MAXSPEC=최대 관전자 수
 STR_DLGSETTINGS_HOSTING_MAPUPLOADS=맵 업로드
 STR_DLGSETTINGS_HOSTING_UPLOAD_OFF=끄기
@@ -2144,7 +2146,23 @@ STR_DLGPLAYERS_HINT_SELECT=동맹 대상으로 선택
 STR_DLGPLAYERS_COL_PING=핑
 STR_PLAYER_TIP_CHAT_SHOWN=채팅 표시됨 — 클릭하면 이 플레이어의 채팅을 음소거해요
 STR_PLAYER_TIP_CHAT_MUTED=채팅 음소거됨 — 클릭하면 이 플레이어의 채팅 음소거를 해제해요
-STR_DLGLOBBY_TOOLTIP_PLAYER_ACTIONS=이 플레이어 차단 또는 차단 해제
+STR_DLGLOBBY_TOOLTIP_PLAYER_ACTIONS=이 플레이어 차단, 차단 해제 또는 신고
+
+# Report: the button beside Block, and the reason choice it opens
+STR_REPORT_BUTTON=신고
+STR_REPORT_TIP=이 플레이어를 WinBolo.net에 신고해요. 플레이어와 이 게임이 채워진 신고 양식을 브라우저에서 열어요.
+STR_REPORT_TITLE={player} 신고
+STR_REPORT_PICK_REASON=어떤 문제인가요? 신고 양식이 브라우저에서 열리고, 거기서 자세한 내용을 추가할 수 있어요.
+STR_REPORT_REASON_CHAT=채팅
+STR_REPORT_REASON_VOICE=음성
+STR_REPORT_REASON_NAME=이름
+STR_REPORT_REASON_CHEATING=부정행위
+STR_REPORT_REASON_OTHER=기타
+STR_REPORT_OPENED=브라우저에서 신고 양식을 열었어요.
+STR_REPORT_OPEN_FAILED=신고 양식을 열 수 없어요. www.winbolo.net/report 에서 이 플레이어를 신고할 수 있어요.
+STR_REPORT_SUGGEST_BLOCK=이 플레이어를 차단할 수도 있어요. 차단하면 채팅, 음성, 핑이 더 이상 전달되지 않아요.
+STR_REPORT_BLOCKED=이 플레이어는 차단되었어요.
+
 STR_DLGWBN_SELECTPROMPT=세부 정보를 보려면 게임을 선택하세요
 STR_DLGLOBBY_LASTROUND_TITLE=지난 라운드
 STR_DLGLOBBY_LASTROUND_COL_NAME=이름

@@ -144,7 +144,7 @@ returns to the lobby.
 | `-openhost` | none | off | The lobby starts with Open Host on, so any connected player can change lobby settings. |
 | `-noguests` | none | off | Stops players who are not signed in to WinBolo.net joining from the web client as guests; they may by default. The server only tells WinBolo.net; WinBolo.net refuses guest join codes for a server that does not allow guests, and a ranked game never takes guests. Needs WinBolo.net. It is not a lobby setting and cannot be changed while the server runs. |
 | `-firstjoinhost` | none | off | On an empty server the next player to join becomes host. When the host leaves, the next player to join takes the place. |
-| `-playerpauses <N>` | `0` to `3` | `0` | The number of times each human player may pause the game for everyone in one game. `0` means players cannot pause. On a lobby server it is the starting value of the lobby's Pauses per player setting: the host can change it, and an emptied lobby goes back to it. A number outside `0` to `3`, or no number, stops the server at startup with an error. |
+| `-playerpauses <N>` | `0` to `3` | `2`, or `0` with `-ranked` | The number of times each human player may pause the game for everyone in one game. `0` means players cannot pause. On a lobby server it is the starting value of the lobby's Pauses per player setting: the host can change it, and an emptied lobby goes back to it. A number outside `0` to `3`, or no number, stops the server at startup with an error. |
 | `-lock <list>` | comma-separated names | none | Lobby settings no one can change, the host included. The names are `gametype`, `ai`, `mines`, `timelimit` (or `limit`), `autolock`, `password`, `ranked`, `openhost`, `map`, `pillview`, `baseview`, `allyview`, `classicmode`, `alliesintrees`, `overviewwindow`, `lineofsight`, `smartpings`, `mods`, `positionalsound`, `mappillheat`. An unknown name prints a warning and is skipped. Locking `pillview`, `baseview`, `allyview`, `alliesintrees`, `overviewwindow`, `lineofsight` or `positionalsound` also locks `classicmode`, because classic mode writes those values. Example: `-lock gametype,ranked,map`. |
 | `-maxplayers <N>` | `1` to `16` | `16` | Most players on the server at once. `0`, a negative number or a number above 16 means 16. |
 | `-maxspectators <N>` | `0` to `255` | `16` | Most spectator connections. `0` turns spectating off. A negative number means 16; a number above 255 means 255. |
@@ -383,9 +383,10 @@ These are commands typed at the server console while the server runs, not
 command-line options. A manual pause comes only from the server's own
 console or its own `-cmd-stdin`, and no player can end one.
 
-With `-playerpauses` or the lobby's Pauses per player setting above none,
-each human player with a tank may pause the whole game that many times in
-one game. A player who leaves and joins again has every pause again, and
+Each human player with a tank may pause the whole game twice in one game.
+`-playerpauses` or the lobby's Pauses per player setting changes that
+number, and at none players cannot pause. A server started with `-ranked`
+starts at none. A player who leaves and joins again has every pause again, and
 so does a new game. A player's pause lasts at most 2 minutes. The
 player who paused may resume at any time, and any other human player after
 30 seconds. When the pause ends, by a resume, the time limit or the player
