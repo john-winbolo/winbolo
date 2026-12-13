@@ -845,8 +845,9 @@ void printArgs() {
   fprintf(stderr, "-firstjoinhost- On an empty dedicated server, promote the next joiner to host;\n");
   fprintf(stderr, "                slot re-opens when the host leaves\n");
   fprintf(stderr, "-playerpauses <N> - The number of times each human player may pause the\n");
-  fprintf(stderr, "                game for everyone in one game, 0 to 3 (default 2; 0: players\n");
-  fprintf(stderr, "                cannot pause). On a lobby server it is the starting value of\n");
+  fprintf(stderr, "                game for everyone in one game, 0 to 3 (default 2, or 0 with\n");
+  fprintf(stderr, "                -ranked; 0: players cannot pause). On a lobby server it is\n");
+  fprintf(stderr, "                the starting value of\n");
   fprintf(stderr, "                the lobby's Pauses per player setting, which the host can\n");
   fprintf(stderr, "                change. Any other value is an error.\n");
   fprintf(stderr, "-lock <list>  - Comma-separated list of lobby settings to lock as read-only.\n");
@@ -2569,12 +2570,16 @@ int main(int argc, char **argv) {
   bool pauseWhenEmpty = (argExist(argc, argv, "pausewhenempty") == TRUE);
 
   /* -playerpauses <N>: how many times each human player may pause the game
-   * in one game, SIM_PAUSES_PER_PLAYER_NETWORK_DEFAULT without it. Set here,
-   * before serverInstanceStartup, so the lobby snapshot captures it and an
-   * emptied lobby goes back to it. On a lobby server it is the setting's
-   * starting value. argExist, not findArg, so that -playerpauses with no
-   * number after it is an error too. */
-  serverSimSetPausesPerPlayer(serverSim, SIM_PAUSES_PER_PLAYER_NETWORK_DEFAULT);
+   * in one game. Without it, SIM_PAUSES_PER_PLAYER_NETWORK_DEFAULT, or 0 on
+   * a server started with -ranked, so a ranked game cannot be paused by a
+   * player unless the operator asks for it. Set here, before
+   * serverInstanceStartup, so the lobby snapshot captures it and an emptied
+   * lobby goes back to it. On a lobby server it is the setting's starting
+   * value. argExist, not findArg, so that -playerpauses with no number after
+   * it is an error too. */
+  serverSimSetPausesPerPlayer(serverSim,
+      argExist(argc, argv, "ranked") == TRUE
+          ? 0 : SIM_PAUSES_PER_PLAYER_NETWORK_DEFAULT);
   if (argExist(argc, argv, "playerpauses") == TRUE) {
     int pausesArg = findArg(argc, argv, "playerpauses");
     const char *text = pausesArg != ARG_NOT_FOUND ? argv[pausesArg] : "";
