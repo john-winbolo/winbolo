@@ -74,7 +74,7 @@ function M.restore_goal_state(s) last_strategic_goal = s end
 -- Forward simulation: predict armor damage along a path to a goal.
 -- Returns (extra_cost, killed, sim_desc) where extra_cost is added to
 -- the goal's cost, killed=true means the path is lethal.
-local function wsim_evaluate_goal(goal, world, info, attack_pill_idx, spot_mx, spot_my)
+local function wsim_evaluate_goal(goal, world, info, attack_pill_idx, spot_mx, spot_my, state)
   if not C.WSIM_ENABLED then return 0, false, "" end
 
   local tmx = bit.rshift(info.tankx, 8)
@@ -162,7 +162,7 @@ local function wsim_evaluate_goal(goal, world, info, attack_pill_idx, spot_mx, s
       function(x, y) return (threat.coverage_at(x, y) or 0) > 0 end, U.leash_dist,
       C.PLACE_COVERAGE_DRIVE_CLOSER and (C.PLACE_COVERAGE_SEND_DIST or 5)
         or C.PLACE_DISPATCH_MAX_DIST,
-      C.PLACE_DISPATCH_MAX_DIST)
+      M.wsim_place_max_send(goal, state))
   end
 
   -- Don't set attack_target — wsim evaluates travel survivability only,
@@ -3621,6 +3621,25 @@ function M.focus_plan_flat(goal, info)
   return true
 end
 
+-- WSIM_PLACE_SEND_POINT: the furthest send the place sim allows, as
+-- builder.set_mode decides it for a covered drop square. The trigger is
+-- "vuln" / "imdanger" from state (the same thresholds as
+-- builder.dispatch_trigger), else "coverage". C.PLACE_FEW_CHOICES_DRIVE_CLOSER
+-- (builder.few_choices_hold): at most PLACE_FEW_CHOICES_MAX_SEND.
+function M.wsim_place_max_send(goal, state)
+  local D = C.PLACE_DISPATCH_MAX_DIST
+  if not C.PLACE_FEW_CHOICES_DRIVE_CLOSER then return D end
+  local trig = "coverage"
+  if state then
+    if (state.vuln or 100) <= (C.PLACE_DISPATCH_VULN or 30) then trig = "vuln"
+    elseif (state.imdanger or 100) <= (C.PLACE_DISPATCH_IMDANGER or 30) then trig = "imdanger" end
+  end
+  if builder.few_choices_hold(goal, trig) then
+    return math.min(D, C.PLACE_FEW_CHOICES_MAX_SEND or 10)
+  end
+  return D
+end
+
 -- The goal wsim drives to. A focused spike plan tile row: the tank drives to
 -- the stand place (steering.lua nav_mx), not to the spike spot, so the walk
 -- sim goes to the stand place (bug fix 2026-11-02: it went to the spike
@@ -4632,7 +4651,7 @@ M._eval_pps_body = function(state, world, info, tmx, tmy, boat, ammo, only)
           -- Focused spike: no beyond-front penalty (being beyond it is the point).
           if influence < 0
              or (influence == 0 and C.FRONT_ZERO_IS_FRONT == false
-                 and not PP.near_front(cx, cy, C.FRONT_NEAR_RADIUS_PLACE or 0)) then
+                 and not PP.near_front_place(cx, cy)) then
             if not deep then score = score - w_bfp end
           elseif influence > 0 then
             score = score + math.max(0, C.STRATEGIC_PLACE_FRONT_PROX_CAP - influence)
@@ -5468,6 +5487,10 @@ M._eval_pps_body = function(state, world, info, tmx, tmy, boat, ammo, only)
                                            + (best_row and best_row.psv2_sc4 or 0)) or nil,
              -- C.PLACE_STRATEGIC_V2: the focus the spot was picked in (nil
              -- when off, or when the normal scan picked it).
+             -- C.PLACE_FEW_CHOICES_DRIVE_CLOSER: how many squares this scan
+             -- scored (builder.few_choices_hold). nil for a front fallback
+             -- tile (no scan) or with the knob off.
+             _place_n_cands = (C.PLACE_FEW_CHOICES_DRIVE_CLOSER and not pffr) and #all_cands or nil,
              _psv2_focus = (not pffr) and best_row and best_row.psv2_f
                            and M.PSV2.focus_text(best_row.psv2_f) or nil,
              -- C.PLACE_FRONT_FALLBACK step 1: the band (tiles behind the
@@ -5956,7 +5979,7 @@ function M.get_strategic_place_heatmap(state, world, info)
           -- beyond our claim and pays the same penalty as enemy ground.
           if influence < 0
              or (influence == 0 and C.FRONT_ZERO_IS_FRONT == false
-                 and not PP.near_front(cx, cy, C.FRONT_NEAR_RADIUS_PLACE or 0)) then
+                 and not PP.near_front_place(cx, cy)) then
             if not deep then score = score - w_bfp end
           elseif influence > 0 then
             score = score + math.max(0, C.STRATEGIC_PLACE_FRONT_PROX_CAP - influence)
@@ -23609,7 +23632,7 @@ local function goal_selection(state, world, info, quiet)
               spot_x, spot_y = cached._spot_mx, cached._spot_my
             end
           end
-          local extra, killed, sdesc, wsim_path, wsim_result = wsim_evaluate_goal(M.wsim_goal(c.goal), world, info, attack_id, spot_x, spot_y)
+          local extra, killed, sdesc, wsim_path, wsim_result = wsim_evaluate_goal(M.wsim_goal(c.goal), world, info, attack_id, spot_x, spot_y, state)
           -- Fresh-kill sweep: damp the wsim DANGER penalty (not the KILL reject)
           -- for capturing a pill WE just killed, within SWEEP_KILL_WINDOW, so a
           -- neighbouring pill's predicted fire doesn't scare us off the sweep.

@@ -328,6 +328,16 @@ M.PILL_FIRE_RANGE   = 8    -- actual pillbox firing range: PILLBOX_RANGE(2048) /
 --     a "front" cell and dodge the back-surplus skip ??? rebuild-in-place.
 M.FRONT_NEAR_RADIUS       = 3  -- identify: existing pill counts front within this of the band
 M.FRONT_NEAR_RADIUS_PLACE = 0  -- place: candidate tile must be ON the band to fill "front"
+-- PLACE_FRONT_NEAR_CHEB (Andrew, 2026-12-13; hvm7 g16 bot1 t=11147): a
+-- candidate tile for a placement counts as "front" when a front-band tile is
+-- within PLACE_FRONT_NEAR_CHEB_R of it, a diagonal counting as 1 (Chebyshev:
+-- the 3x3 round the tile). FRONT_NEAR_RADIUS_PLACE is not used then.
+-- Example: (126,135) with the band on its west neighbour (125,135) is front.
+-- The test is pill_portfolio.near_front_place, on on_front_line (the C copy
+-- with PP_FRONT_C), so Lua and C give the same answer. FRONT_NEAR_RADIUS
+-- (existing pills) is not changed. KEEL / MAST: false.
+M.PLACE_FRONT_NEAR_CHEB   = true  -- Andrew, 2026-12-13
+M.PLACE_FRONT_NEAR_CHEB_R = 1     -- Andrew, 2026-12-13: tiles, Chebyshev
 M.MIN_TREEHIDE_DIST_MAP = 3  -- MIN_TREEHIDE_DIST (768) in map tiles
 M.CROSSFIRE_MULTIPLIER_ENABLED = false  -- multiply danger by number of pills covering each tile
 
@@ -8709,6 +8719,21 @@ M.PLACE_DISPATCH_MAX_DIST = 15   -- tiles: furthest we will send the builder on 
 -- enemy tanks less time to shoot the builder. KEEL / MAST: false.
 M.PLACE_COVERAGE_DRIVE_CLOSER = true
 M.PLACE_COVERAGE_SEND_DIST    = 5    -- tiles
+-- PLACE_FEW_CHOICES_DRIVE_CLOSER (Andrew, 2026-12-13; hvm7 g16
+-- 20261213_123238_1_part3of32 bot1 t=11147): the place scan of a strategic
+-- placement scored only PLACE_FEW_CHOICES_N squares or fewer (the scan box
+-- round the tank clipped the PSV2 band), so its pick is poor. Then the
+-- builder is not sent while the tank is more than PLACE_FEW_CHOICES_MAX_SEND
+-- (leash distance) from the spot: the tank drives on and the replans rescan
+-- from closer. Before: a 14.4-tile send on the "coverage" trigger, and an
+-- enemy tank killed the builder. Exempt: the "vuln" and "imdanger" triggers,
+-- a forced / emergency placement (_place_forced) and a focused spike spot
+-- (its tank stops at the stand place, so a hold there would never end).
+-- The world sim's send point (WSIM_PLACE_SEND_POINT) uses the same limit.
+-- KEEL / MAST: false.
+M.PLACE_FEW_CHOICES_DRIVE_CLOSER = true    -- Andrew, 2026-12-13
+M.PLACE_FEW_CHOICES_MAX_SEND     = 10      -- Andrew, 2026-12-13: tiles, U.leash_dist
+M.PLACE_FEW_CHOICES_N            = 10      -- Andrew, 2026-12-13: scored squares
 -- WSIM_PLACE_SEND_POINT (Andrew, 2026-12-10; debug session
 -- 20261210_051927_4_helm100d_g066 bot1 t=42707-42847): the world sim of a
 -- place_pill_strategic row drove the tank ONTO the drop square (124,132),
@@ -12656,6 +12681,12 @@ M.PRESETS = {
     --   2026-12-13: squares by a dead pill are scan candidates in any
     --   category, +100. KEEL never scanned them.
     PLACE_DEAD_PILL_SPOTS          = false,
+    --   2026-12-13: a scan with 10 or fewer scored squares sends the builder
+    --   from 10 tiles or less. KEEL sent it from up to 15.
+    PLACE_FEW_CHOICES_DRIVE_CLOSER = false,
+    --   2026-12-13: a placement tile 1 square (diagonals too) from the front
+    --   band is "front". KEEL needed the tile on the band.
+    PLACE_FRONT_NEAR_CHEB          = false,
     --   2026-11-01: a friendly shell near our pill blocks its repair for 1 s
     --   (50 ticks).  KEEL blocked it for 8 s, so allied shots at an enemy pill
     --   on the next tile could keep our pill unrepaired until it died.
@@ -13582,6 +13613,8 @@ M.PRESETS.mast = {
   TANK_COMBAT_CLOSE_NO_PARK         = false,  -- 2026-12-13: 2.2.1 parked on a standoff out of engage range
   ATTACK_BASE_MIN_SHELLS_GATE       = false,  -- 2026-12-13: 2.2.1 started base takes with any shells
   PLACE_DEAD_PILL_SPOTS             = false,  -- 2026-12-13: 2.2.1 never scanned squares by a dead pill
+  PLACE_FEW_CHOICES_DRIVE_CLOSER    = false,  -- 2026-12-13: 2.2.1 sent the builder up to 15 tiles from a few-choice scan
+  PLACE_FRONT_NEAR_CHEB             = false,  -- 2026-12-13: 2.2.1 needed a front placement tile on the band
   LIVE_PHYSICS_WALL                 = false,  -- 2.2.1 had no WALL group
   NEUTRAL_PILL_OWN_GROUND_FACTOR    = 1.0,
   PF_REROUTE_KEEP_FRAC              = 0,
