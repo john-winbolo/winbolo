@@ -374,6 +374,45 @@ local function with_aim(rec, ai)
 end
 
 -- ── Blocker search ────────────────────────────────────────────────────────
+-- One edge of the square (Liang-Barsky): the part [t0, t1] of the line
+-- inside it, or nil when the line misses it.
+local function lb_clip(p, q, t0, t1)
+  if p == 0 then
+    if q < 0 then return nil end
+    return t0, t1
+  end
+  local r = q / p
+  if p < 0 then
+    if r > t1 then return nil end
+    if r > t0 then t0 = r end
+  else
+    if r < t0 then return nil end
+    if r < t1 then t1 = r end
+  end
+  return t0, t1
+end
+-- PT2_WALL_OFF_DRIVE_LINE: is square (mx, my) on the tank's drive line?
+-- The hold point is on the standoff's bearing (hold_point walks out from
+-- the approach point), and in_range_position drives straight from there
+-- to the standoff (steering.lua). So the line runs from the standoff
+-- (px, py in wu) out along bearing deg, as far as hold_point can walk:
+-- approach_offset + one pill range. A square counts when the line passes
+-- through it or touches its edge. No new number.
+function M.on_drive_line(inp, deg, px, py, mx, my)
+  local len = inp.approach_offset + (inp.pill_range + inp.range_margin) / 256
+  local x0, y0 = px / 256, py / 256
+  local dx, dy = sin(rad(deg)) * len, -cos(rad(deg)) * len
+  local t0, t1 = lb_clip(-dx, x0 - mx, 0, 1)
+  if not t0 then return false end
+  t0, t1 = lb_clip(dx, mx + 1 - x0, t0, t1)
+  if not t0 then return false end
+  t0, t1 = lb_clip(-dy, y0 - my, t0, t1)
+  if not t0 then return false end
+  t0, t1 = lb_clip(dy, my + 1 - y0, t0, t1)
+  if not t0 then return false end
+  return t0 <= t1
+end
+
 -- Squares on ray r where a planned blocker may go, nearest the pill first.
 local function slot_ok(ctx, rec, r, k, lane_set)
   local inp = ctx.inp
@@ -381,6 +420,9 @@ local function slot_ok(ctx, rec, r, k, lane_set)
   local mx, my = sq % 256, floor(sq / 256)
   local X = r.X
   if lane_set[sq] then return false, "lane" end
+  if ctx.drive_deg and M.on_drive_line(inp, ctx.drive_deg, rec.px, rec.py, mx, my) then
+    return false, "drive"
+  end
   if rec.extra_tmp and rec.extra_tmp[sq] then return false, "taken" end
   -- not in front of this ray's link (it would block the chain)
   if r.link and r.link_t and r.sq_t[k] <= r.link_t then return false, "before_link" end
@@ -418,6 +460,9 @@ local function search_one(ctx, rec)
   local tried = {}
   local cur = rec
   local A_link0 = rec.chain[2]
+  -- PT2_WALL_OFF_DRIVE_LINE: the drive line of this point (rec has the
+  -- bearing; the records of the search do not)
+  ctx.drive_deg = inp.drive_line and rec.deg or nil
   for _ = 1, inp.build_max do
     if cur.covered then break end
     local lane_set = {}
@@ -458,6 +503,7 @@ local function search_one(ctx, rec)
       cur = nrec
     end
   end
+  ctx.drive_deg = nil
   cur.plan, cur.extra = plan, extra
   return cur
 end
@@ -987,6 +1033,8 @@ function M.knob_inp(C, inp)
   inp.bar_single       = C.PPT_COVER_TARGET_SHOTS or 15
   inp.bar_chain        = C.PT2_CHAIN_BLOCKER_MIN_SHOTS or 10
   inp.bar_other        = inp.wall_shots       -- a bystander: one wall
+  -- PT2_WALL_OFF_DRIVE_LINE: no planned blocker on the tank's drive line
+  inp.drive_line       = C.PT2_WALL_OFF_DRIVE_LINE == true
   -- finish: a 1-health A at or under this anger needs no cover on its own
   -- ray (-1 = never), with our armour at ATTACK_RUSH_MIN_ARMOUR or more
   inp.finish_max_anger = C.PT2_FINISH_NO_COVER_MAX_ANGER or -1

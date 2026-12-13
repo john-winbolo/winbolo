@@ -542,6 +542,7 @@ local function random_case(ci)
   inp.leeway_on = rnd(4) ~= 0
   inp.aim_nudge = rnd(3) ~= 0
   inp.orth_only = rnd(6) == 0
+  inp.drive_line = rnd(2) == 0   -- PT2_WALL_OFF_DRIVE_LINE
   inp.own_pill_rank = rnd(4) ~= 0
   inp.travel_band = ({ 0, 6.25, 6.25, 3 })[1 + rnd(4)]
   if rnd(6) == 0 then inp.travel_band = nil end
