@@ -3425,6 +3425,21 @@ local water_corridor_to = U.water_corridor_to
 -- =========================================================================
 -- Tank combat steering — chase, aim with lead prediction, shoot, jink
 -- =========================================================================
+-- C.TANK_COMBAT_CLOSE_NO_PARK: the "close" nav square. Close runs only
+-- while we are past engage range, so a standoff square under the tank means
+-- the rounding picked a square a little too far out: arriving there ends
+-- the drive and the tank parks without ever reaching engage. Drive at the
+-- enemy instead (the same fallback as no standoff square); the next steps
+-- bring us inside engage range. Off, or any other square: unchanged.
+function M.close_nav(info, target, nav_mx, nav_my)
+  if C.TANK_COMBAT_CLOSE_NO_PARK
+     and nav_mx == bit.rshift(info.tankx, 8)
+     and nav_my == bit.rshift(info.tanky, 8) then
+    return target.mx, target.my
+  end
+  return nav_mx, nav_my
+end
+
 local function tank_combat_steer(state, world, info, goal)
   if goal.kind ~= "attack_tank" then return nil end
   local keys = 0
@@ -3805,6 +3820,8 @@ local function tank_combat_steer(state, world, info, goal)
       goal.tank_standoff_mx = nav_mx
       goal.tank_standoff_my = nav_my
     end
+
+    nav_mx, nav_my = M.close_nav(info, target, nav_mx, nav_my)
 
     local nx, ny = cpf_path_to(state, info, nav_mx, nav_my)
 

@@ -6065,6 +6065,16 @@ M.ATTACK_FAR_PREEMPT_BASE  = 1.7    -- exponential base per tile beyond range (~
 M.ATTACK_FAR_PREEMPT_K     = 8      -- multiplier on the exponential term
 M.ATTACK_FAR_PREEMPT_CAP   = 1e6    -- penalty ceiling (effectively un-preemptable when far)
 M.TANK_COMBAT_STANDOFF_RANGE    = 7     -- tiles: nav target when closing (at max shell range)
+-- TANK_COMBAT_CLOSE_NO_PARK (2026-12-13, hvm4 standstill scan): in the
+-- attack_tank "close" substate the standoff square is one of the squares
+-- TANK_COMBAT_STANDOFF_RANGE out from the enemy, rounded to a square. The
+-- rounding can pick the square the tank already stands on while the tank is
+-- still a little past TANK_COMBAT_ENGAGE_RANGE (7.3 squares in g21). The
+-- tank then has arrived, brakes, and never reaches "engage", so it never
+-- shoots; two bots did this to each other for 45 s. With this on, a close
+-- whose standoff square is the tank's own square drives at the enemy until
+-- it is in engage range. KEEL and MAST: off (the tank parked).
+M.TANK_COMBAT_CLOSE_NO_PARK     = true
 M.TANK_COMBAT_OPTIMAL_DIST      = 5     -- tiles: ideal engagement distance
 M.TANK_COMBAT_TOO_CLOSE         = 2     -- tiles: back off if closer than this
 M.TANK_COMBAT_FLEE_ARMOUR       = 0     -- disengage if armour drops to this (0 = never flee on armour alone)
@@ -12588,6 +12598,9 @@ M.PRESETS = {
     --   a gun a few brads off the aim line cannot shoot our own pill.  KEEL
     --   checked the aim line only.
     TANK_COMBAT_FIRE_CHECK_HEADING = false,
+    --   2026-12-13: a close whose standoff square is the tank's own square
+    --   drives at the enemy. KEEL parked there, out of engage range.
+    TANK_COMBAT_CLOSE_NO_PARK      = false,
     --   2026-11-01: a friendly shell near our pill blocks its repair for 1 s
     --   (50 ticks).  KEEL blocked it for 8 s, so allied shots at an enemy pill
     --   on the next tile could keep our pill unrepaired until it died.
@@ -13503,6 +13516,7 @@ M.PRESETS.mast = {
   LGM_KILL_IMPROVED                 = false,
   LGM_WALLED_KILL                   = false,
   LGM_SEA_KILL                      = false,  -- 2026-12-13: 2.2.1 waited for a builder on deep sea
+  TANK_COMBAT_CLOSE_NO_PARK         = false,  -- 2026-12-13: 2.2.1 parked on a standoff out of engage range
   LIVE_PHYSICS_WALL                 = false,  -- 2.2.1 had no WALL group
   NEUTRAL_PILL_OWN_GROUND_FACTOR    = 1.0,
   PF_REROUTE_KEEP_FRAC              = 0,
