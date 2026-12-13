@@ -16782,6 +16782,14 @@ function M.step_eval_queue(state, world, info)
       if spike_pen_mult ~= 1.0 then c = c * spike_pen_mult end
       if _dbl and c < 1e29 then
         c = c * _dbl.mult
+        -- PT2_DBL_CLOSE_PENALTY (Andrew 2026-12-12): a standoff close to a
+        -- live chain pill costs more (pt2_dbl.close_pen).
+        if C.PT2_DBL_CLOSE_PENALTY then
+          local _cp, _cd = require("pt2_dbl").close_pen(world, _dbl.e)
+          if _cp > 0 then
+            c = c + _cp
+          end
+        end
       end
       if _npair and c < 1e29 then
         c = c * _npair.mult
