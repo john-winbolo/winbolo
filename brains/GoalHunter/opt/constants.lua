@@ -3964,6 +3964,22 @@ M.PLACE_PICK_HOLD_MARGIN = 0.15
 -- Brain ticks the best tile must keep that margin (3 scans in a row at the
 -- 50-tick scan rate; one g13 owner swing lasts 75 brain ticks).
 M.PLACE_PICK_HOLD_TICKS = 100
+-- PLACE_FOREST_PENALTY (2026-12-12, Andrew: "Put the score of placement
+-- positions directly on trees lower. Building in a tree requires farming
+-- the tree first, which is slow. It could happen if needed but we want to
+-- penalize it."). A pill order on a forest square is a tree cut first
+-- (lgm.c LGM_PILL_REQUEST on FOREST -> LGM_TREE_REQUEST), then a second
+-- builder trip for the pill (harvest resume). Benches g06 / g08 / g13: HELM
+-- sent the builder to a forest place tile 10 of 156 times, and 6 of 9 cut
+-- trips ended in HARVEST_DROP. Place-scan term 22 (goals.lua
+-- M.forest_term): -PLACE_FOREST_PENALTY_SC on a forest tile. Not in the
+-- front fallback (it ranks tiles by key, not score). KEEL / MAST: false.
+M.PLACE_FOREST_PENALTY = true
+-- Score points off a forest tile. Approved by Andrew 2026-12-12. About 15 %
+-- of the median top place score (404 over 516 HELM scans); 80 % of the
+-- #1 - #2 gaps were under 60, so a forest tile loses to a similar tile and
+-- wins only when it is clearly better.
+M.PLACE_FOREST_PENALTY_SC = 60
 -- 2026-11-16 (Andrew, value approved): a NEUTRAL live pill (from the bot's
 -- own pill records) whose square has influence above 50 (our ground, the
 -- same test as the x0.5 influence scale) costs this much more as an
@@ -12815,6 +12831,8 @@ M.PRESETS = {
     SEND_STEER_YIELD_SWERVE = false,
     -- 2026-12-12: the send-steer lock follows the first nearest track square (old rule).
     SEND_STEER_FOLLOW_AHEAD = false,
+    -- 2026-12-12: no score penalty on a forest place tile (old rule).
+    PLACE_FOREST_PENALTY = false,
     -- 2026-12-12: the neutral factor only in our ground (old rule).
     NEUTRAL_FACTOR_ANYWHERE = false,
     --   2026-12-09: no discount on a double take that must build with the builder dead.
@@ -13344,6 +13362,9 @@ M.PRESETS.mast = {
   -- Added after 2.2.1 (2026-12-12): 2.2.1 had no send-steer lock
   -- (SEND_STEER_FOLLOW_AHEAD comment).
   SEND_STEER_FOLLOW_AHEAD           = false,
+  -- Added after 2.2.1 (2026-12-12): 2.2.1 scored a forest place tile
+  -- like grass (PLACE_FOREST_PENALTY comment).
+  PLACE_FOREST_PENALTY              = false,
   -- Added after 2.2.1 (2026-12-12): 2.2.1 had no pill take v2 chains
   -- (PT2_DBL_CAN_WIN_EXCLUDE comment).
   PT2_DBL_CAN_WIN_EXCLUDE           = false,

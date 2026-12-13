@@ -4868,6 +4868,12 @@ M._eval_pps_body = function(state, world, info, tmx, tmy, boat, ammo, only)
           score = score + sc_asp
         end
 
+        -- 22. C.PLACE_FOREST_PENALTY: - PLACE_FOREST_PENALTY_SC on a forest
+        --     tile (the builder cuts the tree on one trip and places the
+        --     pill on a second). 0 on any other tile (M.forest_term).
+        local sc_forest = M.forest_term(cx, cy)
+        score = score + sc_forest
+
         local row = {
           mx = cx, my = cy, score = score,
           inf = cell_inf,
@@ -4886,6 +4892,7 @@ M._eval_pps_body = function(state, world, info, tmx, tmy, boat, ammo, only)
         if als then row.sc_als = sc_als; als.n = als.n + 1 end
         if cal then row.sc_ally = sc_ally; row.ally_pn = ally_pn end
         if asp_id then row.sc_asp, row.asp_id = sc_asp, asp_id end
+        if sc_forest ~= 0 then row.sc_forest = sc_forest end
         if psv then
           row.sc_psv2, row.psv2_n, row.psv2_sc4, row.psv2_f = sc_psv2, psv_n, psv.sc4p, psv.f
         end
@@ -18711,6 +18718,22 @@ end
 -- cost (pr.best_cost): goal_selection applies each factor to it once, so
 -- nothing is counted twice. Without POOL6_PICK_WITH_FACTORS only the
 -- neutral-own-ground factor is used in the compare.
+-- C.PLACE_FOREST_PENALTY (2026-12-12, Andrew: "Building in a tree requires
+-- farming the tree first, which is slow. It could happen if needed but we
+-- want to penalize it."). A pill order on a forest square makes the builder
+-- cut the tree (lgm.c: LGM_PILL_REQUEST on FOREST -> LGM_TREE_REQUEST); the
+-- pill goes down on a second trip after the harvest resume. Place-scan term
+-- 22: -PLACE_FOREST_PENALTY_SC on a forest tile, 0 elsewhere or knob off.
+-- A forest tile still wins when it beats the best other tile by more than
+-- the penalty. After the cut the tile is grass, so the harvest resume's
+-- re-score has no penalty.
+function M.forest_term(cx, cy)
+  if C.PLACE_FOREST_PENALTY and U.ttype(cx, cy) == C.T_FOREST then
+    return -(C.PLACE_FOREST_PENALTY_SC or 0)
+  end
+  return 0
+end
+
 -- C.PLACE_PICK_HOLD (2026-12-12, placeflip_a_off): the place scan took the
 -- plain best score each scan, so a pick could flip between two tiles every
 -- time one score term swung (g13: an enemy pill changing owner moved B/B2
