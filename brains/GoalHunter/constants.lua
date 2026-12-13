@@ -328,6 +328,16 @@ M.PILL_FIRE_RANGE   = 8    -- actual pillbox firing range: PILLBOX_RANGE(2048) /
 --     a "front" cell and dodge the back-surplus skip ??? rebuild-in-place.
 M.FRONT_NEAR_RADIUS       = 3  -- identify: existing pill counts front within this of the band
 M.FRONT_NEAR_RADIUS_PLACE = 0  -- place: candidate tile must be ON the band to fill "front"
+-- PLACE_FRONT_NEAR_CHEB (Andrew, 2026-12-13; hvm7 g16 bot1 t=11147): a
+-- candidate tile for a placement counts as "front" when a front-band tile is
+-- within PLACE_FRONT_NEAR_CHEB_R of it, a diagonal counting as 1 (Chebyshev:
+-- the 3x3 round the tile). FRONT_NEAR_RADIUS_PLACE is not used then.
+-- Example: (126,135) with the band on its west neighbour (125,135) is front.
+-- The test is pill_portfolio.near_front_place, on on_front_line (the C copy
+-- with PP_FRONT_C), so Lua and C give the same answer. FRONT_NEAR_RADIUS
+-- (existing pills) is not changed. KEEL / MAST: false.
+M.PLACE_FRONT_NEAR_CHEB   = true  -- Andrew, 2026-12-13
+M.PLACE_FRONT_NEAR_CHEB_R = 1     -- Andrew, 2026-12-13: tiles, Chebyshev
 M.MIN_TREEHIDE_DIST_MAP = 3  -- MIN_TREEHIDE_DIST (768) in map tiles
 M.CROSSFIRE_MULTIPLIER_ENABLED = false  -- multiply danger by number of pills covering each tile
 
@@ -12674,6 +12684,9 @@ M.PRESETS = {
     --   2026-12-13: a scan with 10 or fewer scored squares sends the builder
     --   from 10 tiles or less. KEEL sent it from up to 15.
     PLACE_FEW_CHOICES_DRIVE_CLOSER = false,
+    --   2026-12-13: a placement tile 1 square (diagonals too) from the front
+    --   band is "front". KEEL needed the tile on the band.
+    PLACE_FRONT_NEAR_CHEB          = false,
     --   2026-11-01: a friendly shell near our pill blocks its repair for 1 s
     --   (50 ticks).  KEEL blocked it for 8 s, so allied shots at an enemy pill
     --   on the next tile could keep our pill unrepaired until it died.
@@ -13601,6 +13614,7 @@ M.PRESETS.mast = {
   ATTACK_BASE_MIN_SHELLS_GATE       = false,  -- 2026-12-13: 2.2.1 started base takes with any shells
   PLACE_DEAD_PILL_SPOTS             = false,  -- 2026-12-13: 2.2.1 never scanned squares by a dead pill
   PLACE_FEW_CHOICES_DRIVE_CLOSER    = false,  -- 2026-12-13: 2.2.1 sent the builder up to 15 tiles from a few-choice scan
+  PLACE_FRONT_NEAR_CHEB             = false,  -- 2026-12-13: 2.2.1 needed a front placement tile on the band
   LIVE_PHYSICS_WALL                 = false,  -- 2.2.1 had no WALL group
   NEUTRAL_PILL_OWN_GROUND_FACTOR    = 1.0,
   PF_REROUTE_KEEP_FRAC              = 0,

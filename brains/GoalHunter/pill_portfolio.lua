@@ -220,6 +220,25 @@ function M.near_front(mx, my, r)
   return false
 end
 
+-- The front test for a placement CANDIDATE tile. C.PLACE_FRONT_NEAR_CHEB on:
+-- a front-band tile within C.PLACE_FRONT_NEAR_CHEB_R, Chebyshev (a diagonal
+-- counts as 1: r = 1 is the 3x3 round the tile). Each tile is asked with
+-- M.on_front_line, which is the C copy (cpf_on_front_line) under PP_FRONT_C,
+-- so the Lua and C answers are the same. Off: near_front with
+-- C.FRONT_NEAR_RADIUS_PLACE (Euclidean), the old test.
+function M.near_front_place(mx, my)
+  if not C.PLACE_FRONT_NEAR_CHEB then
+    return M.near_front(mx, my, C.FRONT_NEAR_RADIUS_PLACE or 0)
+  end
+  local r = C.PLACE_FRONT_NEAR_CHEB_R or 1
+  for dy = -r, r do
+    for dx = -r, r do
+      if M.on_front_line(mx + dx, my + dy) then return true end
+    end
+  end
+  return false
+end
+
 -- The classify() steps after the front test: "aggro" (own tile in enemy
 -- influence, OR surrounded by it: >= AGGRO_NEG_NEIGHBORS of the 8 adjacent
 -- tiles negative, which catches a positive tile boxed in by enemy), "back"
@@ -255,8 +274,10 @@ function M.classify(mx, my, in_use, placing)
   local inf = cpf.influence_at(mx, my)
   if in_use then return "utility", inf end
   -- front: on/near the front line (radius by purpose — see above).
-  local r = placing and (C.FRONT_NEAR_RADIUS_PLACE or 0) or FRONT_NEAR_RADIUS
-  if M.near_front(mx, my, r) then return "front", inf end
+  -- C.PLACE_FRONT_NEAR_CHEB: the placing test is near_front_place.
+  if placing then
+    if M.near_front_place(mx, my) then return "front", inf end
+  elseif M.near_front(mx, my, FRONT_NEAR_RADIUS) then return "front", inf end
   local cat = after_front(mx, my, inf)
   if cat then return cat, inf end
   -- inf == 0, away from the line, not surrounded: unclaimed ground.

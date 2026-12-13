@@ -4783,7 +4783,7 @@ M._eval_pps_body = function(state, world, info, tmx, tmy, boat, ammo, only)
           -- Focused spike: no beyond-front penalty (being beyond it is the point).
           if influence < 0
              or (influence == 0 and C.FRONT_ZERO_IS_FRONT == false
-                 and not PP.near_front(cx, cy, C.FRONT_NEAR_RADIUS_PLACE or 0)) then
+                 and not PP.near_front_place(cx, cy)) then
             if not deep then score = score - w_bfp end
           elseif influence > 0 then
             score = score + math.max(0, C.STRATEGIC_PLACE_FRONT_PROX_CAP - influence)
@@ -6395,7 +6395,7 @@ function M.get_strategic_place_heatmap(state, world, info)
           -- beyond our claim and pays the same penalty as enemy ground.
           if influence < 0
              or (influence == 0 and C.FRONT_ZERO_IS_FRONT == false
-                 and not PP.near_front(cx, cy, C.FRONT_NEAR_RADIUS_PLACE or 0)) then
+                 and not PP.near_front_place(cx, cy)) then
             if not deep then score = score - w_bfp end
           elseif influence > 0 then
             score = score + math.max(0, C.STRATEGIC_PLACE_FRONT_PROX_CAP - influence)
