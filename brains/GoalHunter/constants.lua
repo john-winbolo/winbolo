@@ -2901,12 +2901,11 @@ M.PT2_DBL_NEED_BUILDER = true
 -- Arena tests/scenario/neutralpair_a_off / _on. PRESETS.mast and
 -- PRESETS.keel = false.
 M.NEUTRAL_PAIR_TAKE = true
--- NEUTRAL_PAIR_MULT: the pair price multiplier. false = use
--- PT2_DOUBLE_TAKE_MULT (option a, no new number). A number = its own
--- multiplier (option b; proposed 0.6, the double-take value, because one
--- trip gains two pills). Not approved as a number yet: keep false until
--- Andrew picks.
-M.NEUTRAL_PAIR_MULT = false
+-- NEUTRAL_PAIR_MULT: the pair price multiplier, its own constant (Andrew,
+-- Dec 12: "use a different constant but 0.6 is ok"). It does not stack
+-- with PT2_DOUBLE_TAKE_MULT: the pair price applies only when the double
+-- take did not qualify. false = use PT2_DOUBLE_TAKE_MULT instead.
+M.NEUTRAL_PAIR_MULT = 0.6
 -- PT2_LIVE_SHELL (Nov 18, Andrew: rays must follow the engine's shell
 -- exactly): the v2 shadow's shell walks (shadow.lua cast / tank_shot and
 -- gh_pt2_old.c) use the live rules from info.rules (shell_speed,
