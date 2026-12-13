@@ -48,6 +48,12 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/* -netstock (server and client command line): true runs the networking as it
+ * was before the packet-loss fixes (#767, #768, #770, #771), for A/B tests
+ * under loss. The wire format is the same either way. Defined in
+ * channel_mux.c; false (the fixes on) unless the flag is given. */
+extern bool g_netStock;
+
 /* Fixed channel identities and the channel count. Channels 0-2 carry
  * discrete messages; channel 3 carries a byte stream; channels 4 and 5
  * carry best-effort (fire-and-forget) messages. */

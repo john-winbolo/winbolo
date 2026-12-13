@@ -29,6 +29,8 @@
 #include "channel_mux.h"
 #include "transport_udp_internal.h"
 
+bool g_netStock = false; /* -netstock; see channel_mux.h */
+
 /* Channel frame layout (one shared codec):
  *
  *   ackCount : u8
@@ -460,7 +462,12 @@ bool channelStreamSend(ChannelMux *m, uint8_t ch, const uint8_t *data,
  * bounded by the window. */
 static uint32_t channelGapReport(const ChannelState *c) {
     uint32_t seq = c->expectedSeq;
-    while (seq < c->recvHighestSeq && c->recvPresent[seq % c->window]) {
+    if (g_netStock) {
+        /* Before #768: the top of whatever is buffered, hole or not. */
+        return (c->recvHighestSeq < c->expectedSeq) ? c->expectedSeq
+                                                    : c->recvHighestSeq;
+    }
+    while (seq < c->recvHighestSeq && c->recvPresent[seq % c->recvWindow]) {
         seq++;
     }
     return (seq < c->recvHighestSeq) ? c->recvHighestSeq : c->expectedSeq;
@@ -834,8 +841,8 @@ bool channelReceive(ChannelMux *m, uint8_t ch, uint8_t *out, uint16_t *outLen) {
      * as it arrives. One held and taken later, after an ack has gone out,
      * would otherwise never be acknowledged unless more traffic happened to
      * arrive: the sender kept it in its window until the retransmit timeout
-     * and resent it. */
-    if (!c->bestEffort) {
+     * and resent it. -netstock: not armed here, as before #768. */
+    if (!c->bestEffort && !g_netStock) {
         c->ackDirty = true;
     }
     return true;

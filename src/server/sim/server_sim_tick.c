@@ -40,6 +40,10 @@
 #include "playersrejoin.h"          /* playersRejoinUpdate — the per-tick rejoin timer */
 #include "treegrow.h"               /* treeGrowUpdate — the world update's tree growth */
 #include "../../common/mp_diag_log.h"   /* mpDiagLog — the per-player input-drain trace */
+#include "channel_mux.h"                /* g_netStock (-netstock) */
+
+/* The stall wait in force: -netstock puts back the value from before #771. */
+#define STALL_DRY_TICKS (g_netStock ? STALL_ADVANCE_DRY_TICKS_STOCK : STALL_ADVANCE_DRY_TICKS)
 
 /*********************************************************
  *NAME:          translateInputToTankButton
@@ -541,8 +545,11 @@ static void serverSimApplyOneInput(ServerSim *sim, BYTE count,
      * to that tick made the order read as already executed, so it was
      * dropped. */
     if (!isSubstitute && !inputIsKeys) {
+        /* -netstock: a shot moves the marker too, as before #771. */
         bool executedAction = (applied.actions & INPUT_ACTION_LAY_MINE) ||
-                              (applied.buildAction != 0);
+                              (applied.buildAction != 0) ||
+                              (g_netStock &&
+                               (applied.actions & INPUT_ACTION_FIRE));
         if (executedAction) {
             sim->lastActionAppliedTick[count] = applied.tick;
         }
@@ -643,7 +650,7 @@ static bool serverSimDequeueFresh(ServerSim *sim, BYTE count, InputPacket *out) 
                 sim->pendingHarvestBuildY[count] = out->buildY;
                 harvested = TRUE;
             }
-            if (harvested) {
+            if (harvested || g_netStock) { /* -netstock: as before #771 */
                 sim->lastActionAppliedTick[count] = out->tick;
             }
         }
@@ -883,9 +890,10 @@ static void simRunHalfStep(ServerSim *sim) {
                  * reaches a deep target no sooner than the inputs themselves
                  * arrive, and a fill held up by one more late or lost packet
                  * can outlast the wait. */
-                if (sim->lastProcessedInput[count] == 0 ||
+                if (g_netStock || /* -netstock: no cap, as before #771 */
+                    sim->lastProcessedInput[count] == 0 ||
                     sim->sim.tanks[count] == NULL ||
-                    sim->inputDryTicks[count] < STALL_ADVANCE_DRY_TICKS ||
+                    sim->inputDryTicks[count] < STALL_DRY_TICKS ||
                     serverSimFreshBacklog(sim, count) == 0) {
                     continue;
                 }
@@ -918,7 +926,7 @@ static void simRunHalfStep(ServerSim *sim) {
          * would stay rewound. */
         if (sim->lastProcessedInput[count] > 0 &&
             sim->sim.tanks[count] != NULL &&
-            sim->inputDryTicks[count] > STALL_ADVANCE_DRY_TICKS) {
+            sim->inputDryTicks[count] > STALL_DRY_TICKS) {
             /* The queue walk is behind the two cheap tests: a healthy slot
              * is never this dry, and this runs for every slot every
              * half-step. */
@@ -1042,7 +1050,7 @@ static void simRunHalfStep(ServerSim *sim) {
                  * here would add movement that replay cannot account for,
                  * then the delayed real input would move it again. Leave
                  * the whole tank state, including its turn ramp, intact. */
-                if (sim->inputDryTicks[count] <= STALL_ADVANCE_DRY_TICKS) {
+                if (sim->inputDryTicks[count] <= STALL_DRY_TICKS) {
                     continue;
                 }
                 /* Established stream, genuine loss: stall-advance. A
@@ -1652,7 +1660,7 @@ bool serverSimInputWouldRebase(const ServerSim *sim, BYTE n, uint32_t tick) {
     }
     return tick > sim->newestInputTick[n] &&
            tick <= sim->lastProcessedInput[n] &&
-           sim->inputDryTicks[n] > STALL_ADVANCE_DRY_TICKS;
+           sim->inputDryTicks[n] > STALL_DRY_TICKS;
 }
 
 /* The input as the queue stores it: every field a client may not set is

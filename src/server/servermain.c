@@ -57,6 +57,7 @@
 #include "transport_udp.h"
 #include "bot_host_machine.h"   /* botHostDynamicForRun, the flags */
 #include "transport_udp_server_internal.h"  /* infoReplyServerDescRoom */
+#include "channel_mux.h"     /* g_netStock - -netstock */
 #include "net_impair.h"   /* WB_ENABLE_NETIMPAIR master switch */
 #include "bot_manager.h"
 #include "brain_list.h"  /* BrainModes, brainListLoadModesForPath — -mode */
@@ -1244,6 +1245,9 @@ void printArgs() {
   fprintf(stderr, "                implemented and forwards the same as \"on\".\n");
   fprintf(stderr, "                An unrecognised mode warns and falls back to on.\n");
   fprintf(stderr, "-no-voice     - Alias for -voice off. Wins when both are given.\n");
+  fprintf(stderr, "-netstock     - Test switch: networking as before the packet-loss fixes\n");
+  fprintf(stderr, "                (#767, #768, #770, #771), for A/B tests under loss. Give\n");
+  fprintf(stderr, "                the client -netstock too for the whole old behaviour.\n");
 
   fprintf(stderr, "\nLifecycle & shutdown:\n");
   fprintf(stderr, "-autoclose    - Automatically quit the server when all human players have\n");
@@ -2237,6 +2241,16 @@ int main(int argc, char **argv) {
             "in uploaded maps, now run with the full Lua library and no memory "
             "or time limits. Only run a server this way with content you "
             "trust.\n");
+  }
+
+  /* -netstock: networking as before the packet-loss fixes, for A/B tests.
+     Said on stderr, as INFO logs are compiled out of Release. */
+  if ((argExist(argc, argv, "netstock") == TRUE) ||
+      (argExist(argc, argv, "-netstock") == TRUE)) {
+    g_netStock = true;
+    fprintf(stderr,
+            "Note: -netstock - packet-loss fixes #767 #768 #770 #771 are OFF "
+            "(stock networking).\n");
   }
 
   /* -cputest runs the CPU speed test and exits. Like -validate and -pack it

@@ -2855,6 +2855,66 @@ done:
     return 0;
 }
 
+/* ---- -netstock puts back the old gap report ---- */
+
+/* With g_netStock set, segments held in order past the delivery point are
+ * reported as a gap again, as before #768, and the sender rewinds to resend
+ * them. The A/B test switch has to give the old behaviour, not a mix. */
+static int t_netstock_held_segments_are_a_gap(void) {
+    ChannelMux *a = (ChannelMux *)malloc(sizeof(*a));
+    ChannelMux *b = (ChannelMux *)malloc(sizeof(*b));
+    uint8_t frame[MAXFRAME];
+    uint8_t out[CHANNEL_MAX_SEG];
+    uint8_t msg[4];
+    uint16_t olen;
+    uint32_t i;
+    int la, lb;
+    const char *why = "allocation failed";
+    const uint8_t ch = CHANNEL_MAP;
+    bool saved = g_netStock;
+    if (!a || !b) {
+        goto done;
+    }
+    g_netStock = true;
+    channelMuxInit(a);
+    channelMuxInit(b);
+    channelTick(a, 0, LINK_RTT_MS);
+    channelTick(b, 0, LINK_RTT_MS);
+    why = "could not send six messages";
+    for (i = 0; i < 6; i++) {
+        putIdx(msg, i);
+        if (!channelSend(a, ch, msg, 4)) {
+            goto done;
+        }
+    }
+    la = channelBuildFrame(a, frame, FRAME_BUDGET);
+    channelRecvFrame(b, frame, la);
+    why = "the first two messages were not delivered";
+    for (i = 0; i < 2; i++) {
+        if (!channelReceive(b, ch, out, &olen) || getIdx(out) != i) {
+            goto done;
+        }
+    }
+    channelTick(a, 1, LINK_RTT_MS);
+    channelTick(b, 1, LINK_RTT_MS);
+    lb = channelBuildFrame(b, frame, FRAME_BUDGET);
+    channelRecvFrame(a, frame, lb);
+    why = "-netstock: held segments were not reported as a gap (old resend)";
+    if (a->ch[ch].ackedSeq != 2 || a->ch[ch].txNext != 2 ||
+        !a->ch[ch].nakIssued) {
+        goto done;
+    }
+    why = NULL;
+done:
+    g_netStock = saved;
+    free(a);
+    free(b);
+    if (why != NULL) {
+        UT_FAIL("%s", why);
+    }
+    return 0;
+}
+
 int run_channel_mux(void) {
     /* The control channel must carry its sequence space straight across a
      * lobby->running phase change with no reset; that is the load-bearing
@@ -2959,6 +3019,9 @@ int run_channel_mux(void) {
         return 1;
     }
     if (t_held_segments_are_not_a_gap()) {
+        return 1;
+    }
+    if (t_netstock_held_segments_are_a_gap()) {
         return 1;
     }
     if (t_delivery_of_held_segments_is_acked()) {
