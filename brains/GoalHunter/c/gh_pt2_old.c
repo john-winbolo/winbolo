@@ -341,6 +341,8 @@ typedef struct {
     double wall_shots, build_max, build_cost, bar_single, bar_chain, bar_other;
     int    chains, link_covers, leeway_on, own_pill_rank, orth_only, aim_nudge, keep_all;
     int    link_clear_front;   /* PT2_LINK_CLEAR_FRONT */
+    int    drive_line;         /* PT2_WALL_OFF_DRIVE_LINE */
+    int    drive_has; double drive_deg; /* search_one's drive line (Lua ctx.drive_deg) */
     double link_cut_min_shots; /* PT2_LINK_CUT_MIN_SHOTS (0 = any cover cuts) */
     double max_chain, leeway_ring_wu, leeway_top, search_top, pill_range, range_margin;
     double blocker_min_dist, nudge_step_wu, nudge_max_steps;
@@ -1591,6 +1593,34 @@ static Rec *with_aim(Ev *e, Rec *rec, int ai) {
 }
 
 /* ── Blocker search ─────────────────────────────────────────────────── */
+/* PT2_WALL_OFF_DRIVE_LINE: old's lb_clip / M.on_drive_line. One edge of
+ * the square (Liang-Barsky); 0 when the line misses it. */
+static int lb_clip(double p, double q, double *t0, double *t1) {
+    if (p == 0) return q >= 0;
+    double r = q / p;
+    if (p < 0) {
+        if (r > *t1) return 0;
+        if (r > *t0) *t0 = r;
+    } else {
+        if (r < *t0) return 0;
+        if (r < *t1) *t1 = r;
+    }
+    return 1;
+}
+/* Is square (mx, my) on the line from the standoff (px, py wu) out along
+ * bearing deg, approach_offset + one pill range long (hold_point's walk)? */
+static int on_drive_line(const Ev *e, double deg, double px, double py, double mx, double my) {
+    double len = e->approach_offset + (e->pill_range + e->range_margin) / 256;
+    double x0 = px / 256, y0 = py / 256;
+    double dx = sin(deg * PT2_LUA_RAD) * len, dy = -cos(deg * PT2_LUA_RAD) * len;
+    double t0 = 0, t1 = 1;
+    if (!lb_clip(-dx, x0 - mx, &t0, &t1)) return 0;
+    if (!lb_clip(dx, mx + 1 - x0, &t0, &t1)) return 0;
+    if (!lb_clip(-dy, y0 - my, &t0, &t1)) return 0;
+    if (!lb_clip(dy, my + 1 - y0, &t0, &t1)) return 0;
+    return t0 <= t1;
+}
+
 static int lane_has(const Lane *l, int64_t sq) {
     if (!l) return 0;
     for (int i = 0; i < l->n; i++) if (l->v[i] == sq) return 1;
@@ -1603,6 +1633,7 @@ static int slot_ok(Ev *e, Rec *rec, Ray *r, int k, const Extra *extra_tmp) {
     double mx = sqd - floor(sqd / 256) * 256, my = floor(sqd / 256);
     Pill *X = PI(e, r->X);
     if (lane_has(rec->lane, sq)) return 0;
+    if (e->drive_has && on_drive_line(e, e->drive_deg, rec->px, rec->py, mx, my)) return 0;
     if (extra_tmp && extra_find(extra_tmp, sq) >= 0) return 0;
     if (r->link && r->sq_t[k] <= r->link_t) return 0;
     if (e->orth_only && r->X == e->A && fabs(mx - X->mx) + fabs(my - X->my) != 1) return 0;
@@ -1655,6 +1686,9 @@ static Rec *search_one(Ev *e, Rec *rec) {
     int64_t tried[64]; int ntried = 0;
     Rec *cur = rec;
     int A_link0 = rec->chain->n >= 2 ? rec->chain->v[1] : 0;
+    /* PT2_WALL_OFF_DRIVE_LINE: the drive line of this point */
+    e->drive_has = e->drive_line && (rec->flags & RF_POS);
+    e->drive_deg = rec->deg;
     for (double it = 1; it <= e->build_max; it++) {
         if (cur->covered) break;
         int64_t picked = -1; int have_pick = 0;
@@ -1702,6 +1736,7 @@ static Rec *search_one(Ev *e, Rec *rec) {
             cur = nrec;
         }
     }
+    e->drive_has = 0;
     cur->plan = plan; cur->extra = extra; cur->flags |= RF_PLAN;
     return cur;
 }
@@ -2393,6 +2428,8 @@ static int l_evaluate(lua_State *L) {
     e->leeway_on = getbool(L, S_INP, "leeway_on");
     e->own_pill_rank = getbool(L, S_INP, "own_pill_rank");
     e->orth_only = getbool(L, S_INP, "orth_only");
+    e->drive_line = getbool(L, S_INP, "drive_line");
+    e->drive_has = 0;
     e->aim_nudge = getbool(L, S_INP, "aim_nudge");
     e->keep_all = getbool(L, S_INP, "keep_all");
     e->max_chain = getnum(L, S_INP, "max_chain", 0, NULL);

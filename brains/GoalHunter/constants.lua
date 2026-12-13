@@ -1403,6 +1403,23 @@ M.PT2_LINK_COVERS_PREV = true
 -- and its C copy gh_pt2_old.c, and v2). false = a link counts with a
 -- blocker in front (old), v2 cuts on any blocker in front. KEEL / MAST: false.
 M.PT2_LINK_CLEAR_FRONT = true
+-- PT2_WALL_OFF_DRIVE_LINE (2026-12-12, Andrew's bug report: the g13n 0-8
+-- double take "build a blocker wall BEHIND where the standoff spot is").
+-- The wall for non-chain pill #5 went on (124,135), between the hold point
+-- and the standoff (124.4,134.4). The tank drove in straight from the hold
+-- (in_range_position), met its own wall at (124,136) and gave up
+-- ("in_range_position stalled"). The blocker search knew our shot lane,
+-- not the drive line.
+-- true: no planned blocker (wall or dropped pill, the plan and the extra
+-- cover wall) goes on a square that the drive line crosses. The line runs
+-- from the standoff out along its bearing, as far as the hold point search
+-- walks (approach offset + one pill range): the hold, the approach point
+-- and the standoff are all on it. The search then takes another square on
+-- the pill's shell path, or the point is not covered (unsafe). Both
+-- evaluators (old Lua + gh_pt2_old.c, v2 Lua + gh_pt2_v2.c). No new number.
+-- Arena tests/scenario/neutralpair_g13n_drive_off / _on.
+-- false = the old search. KEEL / MAST: false.
+M.PT2_WALL_OFF_DRIVE_LINE = true
 -- PT2_LINK_CUT_MIN_SHOTS (Nov 23, Andrew approved Nov 23, E2 thin cover):
 -- with PT2_LINK_CLEAR_FRONT on, the cover in front of the next pill Y cuts
 -- the link X -> Y only when it holds at least this many shots (the chain
@@ -12688,6 +12705,8 @@ M.PRESETS = {
     PT2_DBL_NO_CROSS_INFLUENCE = false,
     -- 2026-12-12: a neutral chain pill is barred for its own square (old rule).
     PT2_DBL_CROSS_AT_STANDOFF = false,
+    -- 2026-12-12: planned blockers may go on the tank's drive line (old rule).
+    PT2_WALL_OFF_DRIVE_LINE = false,
     -- 2026-12-12: the neutral factor only in our ground (old rule).
     NEUTRAL_FACTOR_ANYWHERE = false,
     --   2026-12-09: no discount on a double take that must build with the builder dead.
@@ -13196,6 +13215,9 @@ M.PRESETS.mast = {
   -- Added after 2.2.1 (2026-12-12): 2.2.1 had no pill take v2 chains
   -- (PT2_DBL_CROSS_AT_STANDOFF comment).
   PT2_DBL_CROSS_AT_STANDOFF         = false,
+  -- Added after 2.2.1 (2026-12-12): 2.2.1 had no pill take v2
+  -- (PT2_WALL_OFF_DRIVE_LINE comment).
+  PT2_WALL_OFF_DRIVE_LINE           = false,
   -- Added after 2.2.1 (2026-12-12): 2.2.1 had no pill take v2 chains
   -- (PT2_DBL_CAN_WIN_EXCLUDE comment).
   PT2_DBL_CAN_WIN_EXCLUDE           = false,
