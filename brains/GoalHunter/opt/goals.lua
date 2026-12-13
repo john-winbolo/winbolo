@@ -18711,10 +18711,14 @@ end
 -- capture_base that would START with fewer than ATTACK_BASE_MIN_SHELLS
 -- shells. A candidate on the same base as the current base goal `cur`
 -- (either kind) is a running take, not a start, and is never gated.
-function M.base_take_shell_gated(cur, cand, shells)
+-- A NEUTRAL base (no owner) is never gated (Andrew 2026-12-13): it needs
+-- no shells and refuels us once it is ours. `world` gives the owner.
+function M.base_take_shell_gated(cur, cand, shells, world)
   local k = cand.kind
   if k ~= "attack_base" and k ~= "capture_base" then return false end
   if (shells or 0) >= C.ATTACK_BASE_MIN_SHELLS then return false end
+  local b = cand.target_id and world and world.bases and world.bases[cand.target_id]
+  if b and b.owner == "neutral" then return false end
   if cur and (cur.kind == "attack_base" or cur.kind == "capture_base")
      and cur.mx == cand.mx and cur.my == cand.my then
     return false
@@ -22235,12 +22239,13 @@ local function goal_selection(state, world, info, quiet)
             goto continue_pool
           end
         end
-        -- ATTACK_BASE_MIN_SHELLS_GATE: no NEW attack_base / capture_base below
-        -- ATTACK_BASE_MIN_SHELLS shells. A base goal we already hold on this
-        -- base (either kind: init.lua flips one into the other in place) stays
-        -- in the competition, so the gate never aborts a running take.
+        -- ATTACK_BASE_MIN_SHELLS_GATE: no NEW attack_base / capture_base on an
+        -- enemy base below ATTACK_BASE_MIN_SHELLS shells (neutral bases are
+        -- never gated). A base goal we already hold on this base (either
+        -- kind: init.lua flips one into the other in place) stays in the
+        -- competition, so the gate never aborts a running take.
         if C.ATTACK_BASE_MIN_SHELLS_GATE and entry.goal
-           and M.base_take_shell_gated(state.goal, entry.goal, info.shells) then
+           and M.base_take_shell_gated(state.goal, entry.goal, info.shells, world) then
           state._pool_excluded[idx] = string.format(
             "%s needs %d shells to start (have %d)", entry.goal.kind,
             C.ATTACK_BASE_MIN_SHELLS, info.shells or 0)
