@@ -18,14 +18,17 @@
 --     within ORDER_HUMAN_SHOT_LINE_TILES of the centre. The same test as
 --     orders.note_human_shooting, but for any hostile pill, not only the
 --     pill of our own attack goal;
---   * that human "attacks" while such a shell was seen within the last
---     ORDER_HUMAN_SHOOTING_WINDOW_TICKS and his tank is in view now.
+--     When a shell passes the test for more than one pill, the pill whose
+--     centre is nearest its line is the one he shoots;
+--   * that pill is his ACTIVE target while such a shell was seen within the
+--     last ORDER_HUMAN_SHOOTING_WINDOW_TICKS and his tank is in view now.
 -- Pill armour is not read (our own hits would be credited to him).
 --
--- Lanes of an attacking human: EVERY hostile live pill his shell can reach
--- from where his tank stands now, not only the one he shoots. A double take
--- turns to the second pill next, so its lane is kept clear before he fires
--- on it. Per pill, the lane is the union of
+-- Lanes: only the pills he shoots now. A pill that shoots at him but that he
+-- does not attack (crossfire) is NOT a lane: a pill or wall of ours between
+-- him and that pill is cover, and stays allowed (Andrew, 2026-12-13). In a
+-- double take the second pill's lane becomes active when his shells start
+-- to fly at it. Per active pill, the lane is the union of
 --   * his shot: the engine shell walk from his tank centre at the aim angle
 --     to the pill centre (shadow.shell_points, tank fire length
 --     GUNSIGHT_MAX / 2), every square up to the pill square; a pill the walk
@@ -107,16 +110,17 @@ local function walk(set, label, ox, oy, a, len, stop_sq, skip_sq)
   return false
 end
 
--- The lanes of a human tank at world (tx, ty) into set; returns the pill ids.
-local function lanes_of(world, pn, tx, ty, set)
+-- The lanes of a human tank at world (tx, ty) to his active pills (tgt =
+-- { [pill id] = true }) into set; returns the pill ids.
+local function lanes_of(world, pn, tx, ty, set, tgt)
   local ids = {}
-  for id in pairs(world.pills or {}) do ids[#ids + 1] = id end
+  for id in pairs(tgt) do ids[#ids + 1] = id end
   table.sort(ids, function(a, b) return tostring(a) < tostring(b) end)
   local tank_len = (C.GUNSIGHT_MAX or 13.875) / 2.0
   local tsq = bit.rshift(ty, 8) * 256 + bit.rshift(tx, 8)
   local got = {}
   for _, id in ipairs(ids) do
-    local p = world.pills[id]
+    local p = (world.pills or {})[id]
     if hostile_live(p) then
       local pcx, pcy = p.mx * 256 + 128, p.my * 256 + 128
       local psq = p.my * 256 + p.mx
@@ -141,6 +145,7 @@ function M.update(state, world, info, now)
   local mask = human_mask(info)
   local r = state._afl
   if not r then r = { by = {}, set = {}, key = nil, rej = {} }; state._afl = r end
+  -- r.by[pn] = { [pill id] = tick of the last shell seen flying at it }
   r.t = now
   if mask == 0 then
     if next(r.set) then r.set = {}; r.key = nil end
@@ -154,12 +159,20 @@ function M.update(state, world, info, now)
   for _, ob in ipairs(info.objects or {}) do
     local pn = ob.type == OS and ob.owner or nil
     if pn and pn >= 0 and pn < 32 and bit.band(mask, bit.lshift(1, pn)) ~= 0 then
-      for _, p in pairs(world.pills or {}) do
-        if hostile_live(p) and shell_at_pill(ob, p.mx * 256 + 128, p.my * 256 + 128,
-                                             near_w, line_w, reach_w) then
-          r.by[pn] = now
-          break
+      local best, best_side = nil, math.huge
+      for id, p in pairs(world.pills or {}) do
+        local pwx, pwy = p.mx and p.mx * 256 + 128, p.my and p.my * 256 + 128
+        if hostile_live(p) and shell_at_pill(ob, pwx, pwy, near_w, line_w, reach_w) then
+          local dx, dy = pwx - (ob.x or 0), pwy - (ob.y or 0)
+          local side = math.abs(dx * -U.bcos_f(ob.angle or 0) - dy * U.bsin_f(ob.angle or 0))
+          if side < best_side or (side == best_side and tostring(id) < tostring(best)) then
+            best, best_side = id, side
+          end
         end
+      end
+      if best ~= nil then
+        r.by[pn] = r.by[pn] or {}
+        r.by[pn][best] = now
       end
     elseif ob.type == OT and ob.idnum and ob.x and ob.y then
       tanks[ob.idnum] = ob
@@ -171,10 +184,14 @@ function M.update(state, world, info, now)
   table.sort(pns)
   for _, pn in ipairs(pns) do
     local tk = tanks[pn]
-    if now - r.by[pn] > win then
+    local tgt = {}
+    for id, t in pairs(r.by[pn]) do
+      if now - t > win then r.by[pn][id] = nil else tgt[id] = true end
+    end
+    if not next(r.by[pn]) then
       r.by[pn] = nil
     elseif tk and bit.band(mask, bit.lshift(1, pn)) ~= 0 then
-      local got = lanes_of(world, pn, tk.x, tk.y, set)
+      local got = lanes_of(world, pn, tk.x, tk.y, set, tgt)
       if #got > 0 then
         local ids = {}
         for i, id in ipairs(got) do ids[i] = "#" .. tostring(id) end
