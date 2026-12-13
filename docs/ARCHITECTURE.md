@@ -837,8 +837,13 @@ highest already delivered) and, when its ring overflows, drops the *oldest* pend
 segment to make room rather than disconnecting the slot — a high-rate effect stream
 must never stall the connection. This is a separate send/receive core, not an
 `if (reliable)` branch on the reliable readers. The backstop for a dropped state
-delta (a pill/base update) is the next periodic full snapshot re-sync, which
-restores the authoritative state regardless of which deltas were lost.
+delta (a pill/base update) is the list a snapshot carries, built for its
+recipient with the same fog as the delta, which restores the authoritative state
+regardless of which deltas were lost. A player's snapshot carries the pill list
+every `PILL_LIST_INTERVAL` (100 ms, every fifth snapshot). The base list goes
+out with the full sync, every `FULL_SYNC_INTERVAL` (2.5 s), which carries the
+pill list too and adds the map checksum. Bots take both lists on the full sync
+only.
 
 **Per-channel sizing.** Each channel sizes its send/receive rings to its own
 traffic rather than one uniform pair (`channel_mux.h`): the game channel is deep

@@ -472,9 +472,11 @@ static inline bool gameEventIsReliable(uint8_t type) {
     /* EVENT_PILL_UPDATE and EVENT_BASE_STOCK are best-effort: they fire
      * continuously as pill armour/reload and base stock change under combat (a
      * per-shot/per-refuel firehose), so they cannot sit on the reliable window.
-     * Best-effort newest-wins suits a state delta; the periodic full snapshot
-     * re-sync is the backstop for a dropped update. Base owner changes
-     * (EVENT_BASE_UPDATE) are split out above onto the reliable channel. */
+     * Best-effort newest-wins suits a state delta. The backstop for a dropped
+     * update is the list in the snapshot: the pill list every
+     * PILL_LIST_INTERVAL, the base list on the periodic full sync. Base owner
+     * changes (EVENT_BASE_UPDATE) are split out above onto the reliable
+     * channel. */
     default:
         return false;
     }
