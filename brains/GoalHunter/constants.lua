@@ -3938,6 +3938,14 @@ M.POOL6_PICK_AFTER_BACKFILL = true
 -- Log: PT2_DBL_CLOSE. false = no penalty. KEEL / MAST: false.
 M.PT2_DBL_CLOSE_PENALTY = true
 M.PT2_DBL_CLOSE_K = 10   -- Andrew Dec 12
+-- XFIRE_AT_STANDOFF (Andrew 2026-12-12: "Yes, let's make that a switch we
+-- can turn on or off."): the pool-6 crossfire term (GOAL_CROSSFIRE_PENALTY)
+-- measures each other pill's distance from the standoff square, not from
+-- the target pill's square. A double take uses its chain standoff; a
+-- single take uses its firing spot (best_spot) when it has one. Same
+-- formula, reach and weights (goals.xfire_point). Log: XFIRE_AT_SO.
+-- false = the pill's square. KEEL / MAST: false.
+M.XFIRE_AT_STANDOFF = true
 -- PLACE_PICK_HOLD (2026-12-12, Andrew's bug report: the place pick flip-
 -- flops; arena placeflip_a_off). The place scan (goals.lua
 -- _eval_pps_body) took the plain best score every scan (about every 50
@@ -12783,6 +12791,8 @@ M.PRESETS = {
     POOL6_PICK_AFTER_BACKFILL = false,
     -- 2026-12-12: no closeness penalty on a double take (old rule).
     PT2_DBL_CLOSE_PENALTY = false,
+    -- 2026-12-12: crossfire measured from the pill's square (old rule).
+    XFIRE_AT_STANDOFF = false,
     -- 2026-12-12: the place pick is the plain best score each scan (old rule).
     PLACE_PICK_HOLD = false,
     -- 2026-12-12: a send-steer lock steers during a swerve (old rule).
@@ -13306,6 +13316,9 @@ M.PRESETS.mast = {
   -- Added after 2.2.1 (2026-12-12): 2.2.1 had no double takes
   -- (PT2_DBL_CLOSE_PENALTY comment).
   PT2_DBL_CLOSE_PENALTY             = false,
+  -- Added after 2.2.1 (2026-12-12): crossfire from the pill's square in
+  -- 2.2.1 (XFIRE_AT_STANDOFF comment).
+  XFIRE_AT_STANDOFF                 = false,
   -- Added after 2.2.1 (2026-12-12): 2.2.1 took the plain best place
   -- score each scan (PLACE_PICK_HOLD comment).
   PLACE_PICK_HOLD                   = false,
