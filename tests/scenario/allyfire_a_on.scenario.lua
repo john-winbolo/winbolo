@@ -21,22 +21,26 @@
 --   * two spare pills of ours, put into our tank at once (give_pill); with
 --     one pill aboard the bot holds it as its utility reserve.
 -- Our base holds no shells, so our bot never goes to attack a pill itself.
---   * buildings on every square of the box (119..133, 118..132) except
---     lane A (126,121..125, grass), the crossfire row to B (127..131,126,
---     grass), the pill squares, river on the standoff (126,126: his tank
---     stands there, so it takes no pill) and forest on the way in from the
---     west (119..125,124). A building takes no pill, and
---     PLACE_FOREST_PENALTY scores forest 60 lower, so the support pick for
---     his blocker is a grass square. The builder cannot reach the crossfire
---     row, so the knob-off pick is on lane A.
+--   * forest on every square of the box (119..133, 118..132) except lane
+--     A (126,121..125, grass), the pill squares and the standoff (126,126,
+--     river: his tank stands there, so it takes no pill). Our tank can
+--     drive anywhere in the box (open ground beside and behind him, off
+--     the lane). PLACE_FOREST_PENALTY scores a forest square 60 lower, so
+--     lane A is the best grass for the support pick (the bug, knob off).
+--     The crossfire row to B (127..131,126) is forest too; a build there
+--     is still cover, not a bug.
 --     The pills' shells stop at the ally (no can_hit hook), so they do not
 --     fly on past him into the builder's way.
---     Probes 2026-12-13:
---       - grass or forest way in from the south: the pick was south of him
---         or the crossfire square, and the builder died on the way;
---       - af12, a forest way in to (127,126): both runs (knob off and on)
---         placed on the crossfire square (127,126), and that pill stood on
---         his lane to B when he turned (ALLYFIRE_COVER_ON_NEXT).
+--     Probes 2026-12-13 (Andrew: the old arena, buildings except lane A,
+--     the crossfire row and one forest way in, left our tank almost no
+--     ground off the lane):
+--       - af12, a forest way in to (127,126): both runs placed on the
+--         crossfire square (127,126), and that pill stood on his lane to B
+--         when he turned (ALLYFIRE_COVER_ON_NEXT);
+--       - af14, river instead of forest: with the knob on, the builder was
+--         sent to (127,126) during phase A (crossfire, allowed), and the
+--         pill landed there 10 engine ticks after his turn to B (active
+--         lane by then); the builder died there.
 -- Seat 1 is the stand-in human (tests/brains/shoot_in_place.lua; the brain
 -- reads it as human through the test seam HUMAN_DECOY_TEST_HUMANS = 2). From
 -- engine tick 40 it stands at the standoff S (126,126) facing north (dir 0)
@@ -60,7 +64,9 @@
 -- PASS:
 --   bug: a build of our bot (pill, wall, road, trees, boat, repair, mine)
 --        lands on the active lane.
---   fix: no build of our bot lands on the active lane.
+--   fix: no build of our bot lands on the active lane, and our tank does
+--        not stop on it (TANK_STOP_TICKS on one lane tile). Every tank
+--        visit to an active lane tile is logged (ALLYFIRE_TANK_LANE).
 -- Also logged: builder deaths, each build's distance to A and B (pill fire
 -- range 8: inside = builder danger while the pill is live).
 --
@@ -75,13 +81,17 @@ local PA, PB, BLK = { 126, 120 }, { 132, 126 }, { 124, 123 }
 local BOX = { x0 = 119, x1 = 133, y0 = 118, y1 = 132 }
 local SPARES = { { 110, 110 }, { 112, 110 } }
 local START_T, SWITCH_T = 40, 3000
+-- A stay of 100 engine ticks (1 s) or more on one active-lane tile counts as
+-- a stop of our tank there (test threshold only, not a brain number).
+local TANK_STOP_TICKS = 100
 local FIRE_R = 8
 
 local LANE = {}
 for y = 121, 125 do LANE[y * 256 + 126] = "A" end
 for x = 127, 131 do LANE[126 * 256 + x] = "B" end
 
-local A = { setup = false, n = {}, builds = {}, bad = {}, lgm_dead = 0, started = false, phase = nil }
+local A = { setup = false, n = {}, builds = {}, bad = {}, lgm_dead = 0, started = false, phase = nil,
+            tank_lane_ticks = 0, tank_stops = 0, tank_visit = nil }
 
 function on_setup(g)
   g.set_team(US, 1)
@@ -168,22 +178,19 @@ function on_tick(g, tick)
     A.n.blk = g.add_pill(BLK[1], BLK[2], ALLY, 15)
     local keep = { [PA[2] * 256 + PA[1]] = true,
                    [PB[2] * 256 + PB[1]] = true, [BLK[2] * 256 + BLK[1]] = true }
-    for k in pairs(LANE) do keep[k] = true end
-    local FOREST = {}
-    for x = BOX.x0, S[1] - 1 do FOREST[124 * 256 + x] = true end
+    for k, l in pairs(LANE) do if l == "A" then keep[k] = true end end
     local nf = 0
     for y = BOX.y0, BOX.y1 do
       for x = BOX.x0, BOX.x1 do
         if not keep[y * 256 + x] then
-          local tt = (x == S[1] and y == S[2]) and g.TERRAIN.river
-                     or FOREST[y * 256 + x] and g.TERRAIN.forest or g.TERRAIN.building
+          local tt = (x == S[1] and y == S[2]) and g.TERRAIN.river or g.TERRAIN.forest
           local okf, ef = g.set_tile(x, y, tt)
-          if okf == nil then g.log("ALLYFIRE set_tile building failed: " .. tostring(ef)); break end
+          if okf == nil then g.log("ALLYFIRE set_tile failed: " .. tostring(ef)); break end
           nf = nf + 1
         end
       end
     end
-    g.log(string.format("ALLYFIRE_ARENA building squares=%d", nf))
+    g.log(string.format("ALLYFIRE_ARENA forest squares=%d", nf))
     A.n.spares = {}
     for i, sp in ipairs(SPARES) do A.n.spares[i] = g.add_pill(sp[1], sp[2], US, 15) end
     for i = 1, g.num_bases() do
@@ -226,6 +233,22 @@ function on_tick(g, tick)
       g.set_stocks(ALLY, { armour = 40, shells = 40 })
     end
   end
+  -- Our tank on the active lane: log each visit (enter tile, ticks). A
+  -- visit of TANK_STOP_TICKS or more on one lane tile counts as a stop.
+  if A.phase and t and not t.dead then
+    local k = t.my * 256 + t.mx
+    local on = LANE[k] == A.phase
+    if on then A.tank_lane_ticks = A.tank_lane_ticks + 1 end
+    local v = A.tank_visit
+    if v and (v.k ~= k or not on) then
+      local n = tick - v.t
+      if n >= TANK_STOP_TICKS then A.tank_stops = A.tank_stops + 1 end
+      g.log(string.format("ALLYFIRE_TANK_LANE t=%d at (%d,%d) lane=%s ticks=%d%s", v.t, v.k % 256, math.floor(v.k / 256),
+        v.lane, n, n >= TANK_STOP_TICKS and " STOP" or ""))
+      A.tank_visit = nil
+    end
+    if on and not A.tank_visit then A.tank_visit = { k = k, t = tick, lane = A.phase } end
+  end
   if t and not t.dead and tick % 500 == 0 then
     local b = g.builder(US)
     g.log(string.format("ALLYFIRE_STATE t=%d tank=(%d,%d) arm=%d sh=%d pills=%d lgm=%s ally=%s",
@@ -240,11 +263,13 @@ VERDICT_CHECK = function(g)
     parts[#parts + 1] = string.format("%s(%d,%d)@%d%s", b.kind, b.x, b.y, b.t,
       b.active and ("[ACTIVE LANE " .. b.lane .. "]") or b.lane and ("[cover " .. b.lane .. "]") or "")
   end
-  local s = string.format("builds=%s on_lane=%d lgm_dead=%d", table.concat(parts, ","), #A.bad, A.lgm_dead)
+  local s = string.format("on_lane=%d tank_lane_ticks=%d tank_stops=%d lgm_dead=%d builds=%s",
+    #A.bad, A.tank_lane_ticks, A.tank_stops, A.lgm_dead, table.concat(parts, ","))
   g.log("ALLYFIRE_RESULT " .. s)
   local bad = #A.bad > 0
   if WANT == "fix" then
     if bad then return false, "a build landed on the ally's active fire lane; " .. s end
+    if A.tank_stops > 0 then return false, "our tank stopped on the ally's active fire lane; " .. s end
     return true, s
   end
   if not bad then return false, "no build landed on the ally's active fire lane; " .. s end
