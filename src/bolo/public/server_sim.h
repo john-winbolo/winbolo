@@ -3350,6 +3350,13 @@ const char        *scriptUploadPolicyWord(ScriptUploadPolicy p);
  * delay off. */
 uint16_t           hostingSpecDelayResolve(const char *word);
 
+/* Read the [HOSTING] "Pauses Per Player" preference: the Pauses per player a
+ * game hosted from the desktop starts with. A number above
+ * SIM_PAUSES_PER_PLAYER_MAX reads as the maximum and a negative number as 0;
+ * a word that is not a number, NULL or empty reads as
+ * SIM_PAUSES_PER_PLAYER_NETWORK_DEFAULT. */
+uint8_t            hostingPausesPerPlayerResolve(const char *word);
+
 /* openHost — when true, any connected player has host-level edit
  * authority on lobby state (see lobbyClientMayEdit). */
 bool        serverSimGetOpenHost(const ServerSim *sim);

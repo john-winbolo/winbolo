@@ -126,6 +126,7 @@ extern "C" {
 #include "nanosvg.h"
 #include "nanosvgrast.h"
 #include "dialogs/imgui_dialog_utils.h"
+#include "dialogs/imgui_report_player.h"  /* reportPlayerClose / CloseIfNotDrawn */
 #include "dialogs/imgui_deck_pause.h"
 #include "dialogs/imgui_tutorial_overlay.h"
 #include "tutorial_text.h"   /* tutorialExpandTextPlain */
@@ -1317,6 +1318,8 @@ static void popOutDestroy(PopOutWindow *pw) {
 static void popOutHideEx(PopOutWindow *pw, bool raiseMain) {
     if (!pw->window || !pw->open) return;
     pw->open = false;
+    /* Report's window goes with the players panel it was opened from. */
+    if (pw == &s_popPlayers) reportPlayerClose();
     /* A pop-out the player took full screen owns a macOS Space of its own,
      * and hiding it there leaves that Space behind with nothing in it — the
      * raise below then carries focus off to wherever the main window is,
@@ -3499,6 +3502,8 @@ static bool localCanAnswerGameVote(ClientSim *cs,
  * ------------------------------------------------------- */
 
 static void renderPlayersPanel(ClientSim *cs) {
+    /* Report's window, left open by a list that is no longer drawn. */
+    reportPlayerCloseIfNotDrawn();
     if (!s_showPlayersPanel || s_popPlayers.open) return;
     playersPanelRenderWindow(cs, &s_showPlayersPanel);
 }
@@ -12225,6 +12230,8 @@ void sdl3ImguiCleanup(void) {
        Left latched, the second game of a session came up windowed-view inside
        a still-full-screen window, and the pop-out did not come back either. */
     s_overviewWasRunning = false;
+    /* Report's window is for a player of the game that has just ended. */
+    reportPlayerClose();
     /* The classic screen's touch controls are laid out each frame of a game
        only; their places go with it, so a finger on the next screen is not
        taken for one. */

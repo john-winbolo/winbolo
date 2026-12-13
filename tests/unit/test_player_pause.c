@@ -15,6 +15,13 @@
  *      a byte above the top from the wire reads as the top. An emptied lobby
  *      goes back to the value the server started with.
  *
+ *   2a. Where that starting value comes from. A sim, and a server started
+ *      from a zeroed config (single player, the web client, the bot-only
+ *      tools), starts at 0. A desktop host sets its [HOSTING] value on the
+ *      sim before startup: the lobby starts with it, a lobby change lasts
+ *      across games until the lobby empties, and then the hosting value
+ *      comes back. The preference reader clamps a damaged value.
+ *
  *   3. The recorded game settings carry the count in their last byte, and a
  *      recording one byte shorter, made before the byte existed, reads as 0.
  *
@@ -43,8 +50,10 @@
  *      deadline in the pause. Two clients over loopback are in
  *      test_sim_pause.c (loopback_player_pause_vote_to_lobby).
  *
- * The -playerpauses option itself is parsed in servermain.c's main(), which
- * the unit test binary does not link, so it is not driven here.
+ * The -playerpauses option itself, and the dedicated server's default of
+ * SIM_PAUSES_PER_PLAYER_NETWORK_DEFAULT without it, are in servermain.c's
+ * main(), which the unit test binary does not link, so they are not driven
+ * here.
  */
 
 #include <stdint.h>
@@ -231,6 +240,154 @@ int run_player_pauses_lobby_setting(void) {
                   "the emptied lobby read %u, want the startup value 1",
                   (unsigned)serverSimGetPausesPerPlayer(sim));
     serverSimDestroy(sim);
+    return 0;
+}
+
+/* ── 2a. Where a server's starting value comes from ────────────────── */
+
+/* A lobby server built the way gameFrontSetupServer builds a game hosted
+ * from the desktop: the [HOSTING] Pauses Per Player value set on the sim,
+ * then a config with no pauses field brought up through
+ * serverSimApplyInstanceConfig, the startup step that takes the lobby
+ * snapshot. perPlayer < 0 leaves the sim's own value, as every other server
+ * that starts from a zeroed config does. */
+static ServerSim *pp_make_started_lobby(int perPlayer) {
+    BYTE emap[6000] = E_MAP;
+    ServerInstanceConfig cfg;
+    ServerSim *sim = serverSimCreateCompressed(emap, E_MAP_LEN,
+                                               "Everard Island",
+                                               gameOpen, false, 0, -1);
+    if (sim == NULL) return NULL;
+    if (perPlayer >= 0) {
+        serverSimSetPausesPerPlayer(sim, (uint8_t)perPlayer);
+    }
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.lobbyEnabled      = true;
+    cfg.emptyResetEnabled = true;
+    serverSimApplyInstanceConfig(sim, &cfg);
+    return sim;
+}
+
+/* A sim starts with players unable to pause, and a server started from a
+ * zeroed config (single player, the web client, bg_game, braintest, the gym)
+ * keeps that: the network default of 2 is set only by the dedicated server
+ * and the desktop host. With a lobby, an emptied lobby stays at 0; with no
+ * lobby, the running game is at 0. */
+int run_player_pauses_zeroed_config_none(void) {
+    BYTE emap[6000] = E_MAP;
+    ServerInstanceConfig cfg;
+    ServerSim *sim;
+
+    UT_ASSERT(SIM_PAUSES_PER_PLAYER_NETWORK_DEFAULT == 2);
+
+    sim = serverSimCreateCompressed(emap, E_MAP_LEN, "Everard Island",
+                                    gameOpen, false, 0, -1);
+    UT_ASSERT(sim != NULL);
+    UT_ASSERT_MSG(serverSimGetPausesPerPlayer(sim) == 0,
+                  "a new sim started with %u pauses per player, want 0",
+                  (unsigned)serverSimGetPausesPerPlayer(sim));
+    serverSimDestroy(sim);
+
+    sim = pp_make_started_lobby(-1);
+    UT_ASSERT(sim != NULL);
+    UT_ASSERT_MSG(serverSimGetPausesPerPlayer(sim) == 0,
+                  "a lobby from a zeroed config started with %u, want 0",
+                  (unsigned)serverSimGetPausesPerPlayer(sim));
+    serverSimAddPlayer(sim, 0, "Host", false);
+    serverSimRemovePlayer(sim, 0);
+    UT_ASSERT(serverSimGetNumHumans(sim) == 0);
+    UT_ASSERT_MSG(serverSimGetPausesPerPlayer(sim) == 0,
+                  "the emptied lobby read %u, want 0",
+                  (unsigned)serverSimGetPausesPerPlayer(sim));
+    serverSimDestroy(sim);
+
+    sim = serverSimCreateCompressed(emap, E_MAP_LEN, "Everard Island",
+                                    gameOpen, false, 0, -1);
+    UT_ASSERT(sim != NULL);
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.skipLobby = true;
+    serverSimApplyInstanceConfig(sim, &cfg);
+    UT_ASSERT_MSG(serverSimGetPausesPerPlayer(sim) == 0,
+                  "a no-lobby server from a zeroed config started with %u, "
+                  "want 0", (unsigned)serverSimGetPausesPerPlayer(sim));
+    serverSimDestroy(sim);
+    return 0;
+}
+
+/* The desktop host's [HOSTING] value, 1 and then 3: the lobby starts with
+ * it; the host changes it in the lobby; the change lasts through a game and
+ * the return to the lobby, and into the next game; the last player leaving
+ * puts the lobby back to the hosting value. */
+int run_player_pauses_hosting_value_carries(void) {
+    static const uint8_t hosting[2] = { 1, 3 };
+    for (int i = 0; i < 2; i++) {
+        uint8_t    start  = hosting[i];
+        uint8_t    lobby  = (uint8_t)(start == 1 ? 3 : 1);
+        ServerSim *sim    = pp_make_started_lobby(start);
+        UT_ASSERT(sim != NULL);
+        UT_ASSERT_MSG(serverSimGetPausesPerPlayer(sim) == start,
+                      "the hosted lobby started with %u, want the hosting "
+                      "value %u", (unsigned)serverSimGetPausesPerPlayer(sim),
+                      (unsigned)start);
+
+        serverSimAddPlayer(sim, 0, "Host", false);
+        UT_ASSERT_MSG(pp_apply(sim, 0, lobby) == CMD_OK,
+                      "the host's lobby change to %u was refused",
+                      (unsigned)lobby);
+        UT_ASSERT(serverSimGetPausesPerPlayer(sim) == lobby);
+
+        serverSimStartGame(sim);
+        UT_ASSERT_MSG(serverSimGetPausesPerPlayer(sim) == lobby,
+                      "the game started with %u, want the lobby's %u",
+                      (unsigned)serverSimGetPausesPerPlayer(sim),
+                      (unsigned)lobby);
+        serverSimReturnToLobby(sim);
+        UT_ASSERT_MSG(serverSimGetPausesPerPlayer(sim) == lobby,
+                      "back in the lobby after the game it read %u, want "
+                      "the lobby's %u", (unsigned)serverSimGetPausesPerPlayer(sim),
+                      (unsigned)lobby);
+        serverSimStartGame(sim);
+        UT_ASSERT_MSG(serverSimGetPausesPerPlayer(sim) == lobby,
+                      "the second game started with %u, want %u",
+                      (unsigned)serverSimGetPausesPerPlayer(sim),
+                      (unsigned)lobby);
+        serverSimReturnToLobby(sim);
+
+        serverSimRemovePlayer(sim, 0);
+        UT_ASSERT(serverSimGetNumHumans(sim) == 0);
+        UT_ASSERT_MSG(serverSimGetPausesPerPlayer(sim) == start,
+                      "the emptied lobby read %u, want the hosting value %u",
+                      (unsigned)serverSimGetPausesPerPlayer(sim),
+                      (unsigned)start);
+        serverSimDestroy(sim);
+    }
+    return 0;
+}
+
+/* The [HOSTING] Pauses Per Player preference as gameFrontGetPrefs reads it:
+ * no value or a damaged one gives the network default, a number in range
+ * reads as written, and one out of range reads as the nearest end. */
+int run_player_pauses_hosting_pref(void) {
+    UT_ASSERT(hostingPausesPerPlayerResolve(NULL) ==
+              SIM_PAUSES_PER_PLAYER_NETWORK_DEFAULT);
+    UT_ASSERT(hostingPausesPerPlayerResolve("") ==
+              SIM_PAUSES_PER_PLAYER_NETWORK_DEFAULT);
+    UT_ASSERT(hostingPausesPerPlayerResolve("abc") ==
+              SIM_PAUSES_PER_PLAYER_NETWORK_DEFAULT);
+    UT_ASSERT(hostingPausesPerPlayerResolve("2x") ==
+              SIM_PAUSES_PER_PLAYER_NETWORK_DEFAULT);
+
+    UT_ASSERT_MSG(hostingPausesPerPlayerResolve("0") == 0,
+                  "0 must read as players cannot pause");
+    UT_ASSERT(hostingPausesPerPlayerResolve("1") == 1);
+    UT_ASSERT(hostingPausesPerPlayerResolve("2") == 2);
+    UT_ASSERT(hostingPausesPerPlayerResolve("3") == 3);
+
+    UT_ASSERT(hostingPausesPerPlayerResolve("4") == SIM_PAUSES_PER_PLAYER_MAX);
+    UT_ASSERT(hostingPausesPerPlayerResolve("99999999999999999999") ==
+              SIM_PAUSES_PER_PLAYER_MAX);
+    UT_ASSERT(hostingPausesPerPlayerResolve("-1") == 0);
+    UT_ASSERT(hostingPausesPerPlayerResolve("-99999999999999999999") == 0);
     return 0;
 }
 

@@ -4377,6 +4377,9 @@ int run_pause_event_codec_full(void);
 /* The Pauses per player setting (test_player_pause.c). */
 int run_player_pauses_setting_clamps(void);
 int run_player_pauses_lobby_setting(void);
+int run_player_pauses_zeroed_config_none(void);
+int run_player_pauses_hosting_value_carries(void);
+int run_player_pauses_hosting_pref(void);
 int run_player_pauses_settings_blob(void);
 /* A player's own pause of the game (test_player_pause.c; the records in
  * test_log_roundtrip.c). */

@@ -2465,6 +2465,8 @@ static const LangEntry langTable[] = {
     {1908, "Allow Spectators"},
     {4061, "Allow guests from the web client"},
     {4062, "Players who are not signed in to WinBolo.net may join your Internet games from the web client. WinBolo.net applies this when they join."},
+    {4311, "Pauses per player"},
+    {4312, "How many times each player may pause the game for everyone in one game, in the games you host. The lobby starts with this, and you can change it there. None means players cannot pause it."},
     {1909, "Max Spectators"},
     {1910, "Map Uploads"},
     {1911, "Off"},

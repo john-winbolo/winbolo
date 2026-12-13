@@ -3211,6 +3211,9 @@ void lobbyRenderTeamGroupedPlayers(ClientSim *cs,
     /* Report's reason choice, when a player's Report was pressed. */
     reportPlayerRender(cs);
 
+    /* Report's reason choice, when a player's Report was pressed. */
+    reportPlayerRender(cs);
+
     /* Deferred-open kick-confirm modal. OpenPopup must happen in the
      * same ID scope as BeginPopupModal, so we set a flag inside the
      * team child windows and pop it open here at the outer scope. */

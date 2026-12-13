@@ -373,6 +373,7 @@ bool gameFrontUseNatTraversal = FALSE;
 unsigned short gameFrontHostingPort             = 27500;
 bool           gameFrontHostingAllowSpec        = TRUE;
 bool           gameFrontHostingAllowGuests      = TRUE;
+int            gameFrontHostingPausesPerPlayer  = SIM_PAUSES_PER_PLAYER_NETWORK_DEFAULT;
 bool           gameFrontHostingScripts          = TRUE;
 int            gameFrontHostingMaxSpec          = 16;
 int            gameFrontHostingSpecDelay        = HOSTING_SPEC_DELAY_DEFAULT_SECS;
@@ -1534,6 +1535,11 @@ uint8_t gameFrontSpBotLevel(const char *brainPath, uint8_t mode) {
 void gameFrontSetHostingPort(unsigned short port)    { gameFrontHostingPort = port; }
 void gameFrontSetHostingAllowSpec(bool allow)        { gameFrontHostingAllowSpec = allow; }
 void gameFrontSetHostingAllowGuests(bool allow)      { gameFrontHostingAllowGuests = allow; }
+void gameFrontSetHostingPausesPerPlayer(int count) {
+  if (count < 0) count = 0;
+  if (count > SIM_PAUSES_PER_PLAYER_MAX) count = SIM_PAUSES_PER_PLAYER_MAX;
+  gameFrontHostingPausesPerPlayer = count;
+}
 
 void gameFrontSetHostingScripts(bool allow) {
   gameFrontHostingScripts = allow;

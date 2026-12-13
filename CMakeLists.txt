@@ -8637,6 +8637,9 @@ set(_unit_test_names
     pause_event_codec_full
     player_pauses_setting_clamps
     player_pauses_lobby_setting
+    player_pauses_zeroed_config_none
+    player_pauses_hosting_value_carries
+    player_pauses_hosting_pref
     player_pauses_settings_blob
     player_pause_count
     player_pause_setting_none

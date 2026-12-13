@@ -79,9 +79,15 @@ BIN_DS="${2:-$BIN_DS_DEFAULT}"
 # -notracker goes on every DS the same way. A server notifies the public
 # tracker unless told not to, a few seconds after it starts, and a test
 # server has no business on the public game list.
+#
+# -playerpauses 0 goes on every DS too. A dedicated server starts with 2
+# pauses per player, and with any number above 0 it sends each client a pause
+# state line as each player joins. How many lines a client sees, and what they
+# hold, depends on the order the clients join in, so the expected files could
+# not hold them. No scenario here has a player pause the game.
 ds_bin() {
-  if [ "${BASH_SUBSHELL:-0}" -gt 0 ]; then exec "$BIN_DS" "$@" -nocrashreporting -notracker; fi
-  "$BIN_DS" "$@" -nocrashreporting -notracker
+  if [ "${BASH_SUBSHELL:-0}" -gt 0 ]; then exec "$BIN_DS" "$@" -nocrashreporting -notracker -playerpauses 0; fi
+  "$BIN_DS" "$@" -nocrashreporting -notracker -playerpauses 0
 }
 headless_bin() {
   if [ "${BASH_SUBSHELL:-0}" -gt 0 ]; then exec "$BIN" "$@" -nocrashreporting; fi
