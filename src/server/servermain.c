@@ -847,9 +847,9 @@ void printArgs() {
   fprintf(stderr, "-playerpauses <N> - The number of times each human player may pause the\n");
   fprintf(stderr, "                game for everyone in one game, 0 to 3 (default 2, or 0 with\n");
   fprintf(stderr, "                -ranked; 0: players cannot pause). On a lobby server it is\n");
-  fprintf(stderr, "                the starting value of\n");
-  fprintf(stderr, "                the lobby's Pauses per player setting, which the host can\n");
-  fprintf(stderr, "                change. Any other value is an error.\n");
+  fprintf(stderr, "                the starting value of the lobby's Pauses per player\n");
+  fprintf(stderr, "                setting, which the host can change. Any other value is an\n");
+  fprintf(stderr, "                error.\n");
   fprintf(stderr, "-lock <list>  - Comma-separated list of lobby settings to lock as read-only.\n");
   fprintf(stderr, "                Valid: gametype, ai, mines, timelimit (alias: limit),\n");
   fprintf(stderr, "                autolock, password, ranked, openhost, map, pillview,\n");
