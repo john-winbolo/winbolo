@@ -3,7 +3,8 @@
 -- C.BUILD_OFF_ALLY_FIRE_LINE (ally_fire_lane.lua; arenas allyfire_a_on /
 -- allyfire_a_off):
 --   1. knob and presets
---   2. a human ally's shell at pill A: lanes to A AND to pill B (double take)
+--   2. a human ally's shell at pill A: lane to A only; crossfire pill B is
+--      not a lane until his shells turn to it (double take)
 --   3. lane squares, the pill and tank squares not on it, off-lane squares
 --   4. a bot ally's shell gives no lane (human only)
 --   5. the lane ends after ORDER_HUMAN_SHOOTING_WINDOW_TICKS with no shot
@@ -70,7 +71,7 @@ check("PRESETS.mast = false", C.PRESETS.mast.BUILD_OFF_ALLY_FIRE_LINE == false)
 check("PRESETS.keel = false", C.PRESETS.keel.BUILD_OFF_ALLY_FIRE_LINE == false)
 
 -- ── 2./3. lanes ──────────────────────────────────────────────────────────
-print("2. double take: both lanes")
+print("2. active lane only; crossfire is not a lane")
 do
   local st, w = { goal = { kind = "place_pill_strategic" } }, world()
   AFL.update(st, w, info(), 100)
@@ -78,10 +79,9 @@ do
     check(string.format("lane A (126,%d)", y), AFL.on_lane(st, 126, y) ~= nil, AFL.on_lane(st, 126, y))
   end
   for x = 127, 131 do
-    check(string.format("lane B (%d,126) before he shoots B", x), AFL.on_lane(st, x, 126) ~= nil)
+    check(string.format("crossfire (%d,126): cover allowed", x), AFL.on_lane(st, x, 126) == nil)
   end
   check("lane A label names pill #1", AFL.on_lane(st, 126, 123) == "p1>#1", AFL.on_lane(st, 126, 123))
-  check("lane B label names pill #2", AFL.on_lane(st, 129, 126) == "p1>#2", AFL.on_lane(st, 129, 126))
   print("3. not lane squares")
   check("pill A square", AFL.on_lane(st, 126, 120) == nil)
   check("pill B square", AFL.on_lane(st, 132, 126) == nil)
@@ -90,8 +90,17 @@ do
   check("support square (124,123)", AFL.on_lane(st, 124, 123) == nil)
   check("far pill #4 gives no lane", AFL.on_lane(st, 133, 133) == nil)
   local seen = false
-  for _, s in ipairs(logs) do if s:find("ALLY_FIRE_LANE t=100 p1@%(126,126%):#1,#2 ") then seen = true end end
-  check("ALLY_FIRE_LANE log names both pills", seen, logs[#logs])
+  for _, s in ipairs(logs) do if s:find("ALLY_FIRE_LANE t=100 p1@%(126,126%):#1 ") then seen = true end end
+  check("ALLY_FIRE_LANE log names pill #1 only", seen, logs[#logs])
+  -- he turns east to B: B's lane starts; A's holds until the window ends
+  local inf = info()
+  inf.objects[2] = { type = 1, owner = 1, x = W(127), y = W(126), angle = 64, life = 50 }
+  AFL.update(st, w, inf, 110)
+  check("after the turn: lane B (129,126)", AFL.on_lane(st, 129, 126) == "p1>#2", AFL.on_lane(st, 129, 126))
+  AFL.update(st, w, inf, 101 + C.ORDER_HUMAN_SHOOTING_WINDOW_TICKS)
+  check("after the turn + window: lane A ends", AFL.on_lane(st, 126, 123) == nil)
+  check("  lane B holds", AFL.on_lane(st, 129, 126) ~= nil)
+  AFL.update(st, w, info(), 100)
   -- an ally pill is not a target: nothing past our own pill #3 is laned
   check("ctx is the lane set", AFL.ctx(st) ~= nil)
 
