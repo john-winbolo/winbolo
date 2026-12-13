@@ -234,6 +234,22 @@ endif()
 # Fetch SDL first (needed by everything)
 FetchContent_MakeAvailable(sdl3)
 
+# SDL's Direct3D 12 GPU backend writes past its descriptor heaps when a draw's
+# descriptors straddle the end of one (crash in the GPU driver under
+# SDL_DrawGPUIndexedPrimitives). Patched here, at every configure, rather than
+# as a PATCH_COMMAND, which runs only when the source is first fetched. See
+# the script for the details.
+execute_process(
+    COMMAND ${CMAKE_COMMAND} -P
+            ${CMAKE_SOURCE_DIR}/cmake/patches/sdl3_d3d12_descriptor_overflow.cmake
+    WORKING_DIRECTORY ${sdl3_SOURCE_DIR}
+    RESULT_VARIABLE _sdl3_patch_result)
+if(NOT _sdl3_patch_result EQUAL 0)
+    message(FATAL_ERROR "SDL3: the Direct3D 12 descriptor heap patch failed")
+endif()
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    ${CMAKE_SOURCE_DIR}/cmake/patches/sdl3_d3d12_descriptor_overflow.cmake)
+
 # Lua backend for the bot brains.
 #   Default: LuaJIT (Lua 5.1) on every platform that can build it — LuaJIT source
 #   is fetched (pinned by commit below) and built with its own native build
