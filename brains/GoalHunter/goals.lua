@@ -4525,6 +4525,9 @@ M._eval_pps_body = function(state, world, info, tmx, tmy, boat, ammo, only)
   if C.BUILDER_ENEMY_TANK_KEEPOUT then
     fnt.ko = require("builder_keepout").cand_ctx(state, info)
   end
+  -- C.BUILD_OFF_ALLY_FIRE_LINE (ally_fire_lane.lua): fnt.afl = a human
+  -- team-mate's fire lane squares; score_cell drops them. nil = off / none.
+  fnt.afl = require("ally_fire_lane").ctx(state)
   -- C.LONG_BUILD_TERMS gate (longbuild.lua): the regular scan of a long
   -- build, i.e. clamped scan radius R >= LONG_BUILD_MIN_RADIUS, not
   -- place_urgent, not turtle. score_cell adds the terms on every cell of
@@ -4625,6 +4628,7 @@ M._eval_pps_body = function(state, world, info, tmx, tmy, boat, ammo, only)
         if near_repos_origin(cx, cy) then return end
         -- C.BUILDER_ENEMY_TANK_KEEPOUT: not within an enemy tank's keep-out.
         if fnt.ko and fnt.ko:rej(cx, cy) then return end
+        if fnt.afl and fnt.afl[cy * 256 + cx] then return end
         if blocked_tiles then
           local _blk_until = blocked_tiles[cy * MAPW + cx]
           if _blk_until and blk_now < _blk_until then return end
@@ -5338,6 +5342,10 @@ M._eval_pps_body = function(state, world, info, tmx, tmy, boat, ammo, only)
       -- keep-out as a scan square; inside it = no place row (keep carrying).
       if fnt.ko and fnt.ko:rej(pffr.mx, pffr.my) then
         require("builder_keepout").log_cands(state, fnt.ko, blk_now)
+        return nil
+      end
+      -- C.BUILD_OFF_ALLY_FIRE_LINE: nor on a human ally's fire lane.
+      if fnt.afl and require("ally_fire_lane").on_lane(state, pffr.mx, pffr.my, "place_fallback") then
         return nil
       end
     end

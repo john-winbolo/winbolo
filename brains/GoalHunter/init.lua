@@ -8628,6 +8628,10 @@ function Brain.think(info)
   -- start a run or a charge, and a running human-near run or charge ends.
   ORD.decoy_lock(state, world, info, now)
   ORD.note_human_shooting(state, world, info, now)
+  -- C.BUILD_OFF_ALLY_FIRE_LINE: a human team-mate's fire lanes for the
+  -- placement scan and the builder (ally_fire_lane.lua). Through require,
+  -- not a local: think() is at the 60-upvalue cap.
+  require("ally_fire_lane").update(state, world, info, now)
   ORD.human_decoy_check(state, world, info, now)
   if not state._suicide then ORD.human_near_suicide(state, world, info, now) end
   if state._suicide then ORD.suicide_lock(state, world, info, now) end
