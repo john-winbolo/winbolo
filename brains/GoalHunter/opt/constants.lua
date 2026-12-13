@@ -3918,6 +3918,18 @@ M.ATTACK_PILL_COMMITMENT_BONUS  = 80   -- extra commitment when mid-attack on a 
 -- cost; the competition applies each factor once, as before. KEEL and MAST:
 -- off (raw-cost pick).
 M.POOL6_PICK_WITH_FACTORS = true
+-- POOL6_PICK_AFTER_BACKFILL (2026-12-12, Andrew's bug report: the g13n
+-- 0-8 double take beat the 12-13 neutral double take). On a replan,
+-- build_eval_queue empties pool_partial, so the factor pick
+-- (goals.lua M.repick_pool6_with_factors) found no rows and did nothing.
+-- finalize_pools then filled pool 6 again from cost_cache (the backfill)
+-- and kept the pill with the lowest RAW cost. POOL6_PICK_WITH_FACTORS and
+-- NEUTRAL_PILL_OWN_GROUND_FACTOR never changed the pool-6 pill on a
+-- replan. g13n brain tick 1,133: 0-8 raw 159.5 x 0.946 = 150.9, 12-13 raw
+-- 195.8 x 0.558 = 109.3, but 0-8 went to the goal competition. With this
+-- on, the factor pick runs after the backfill. No new number.
+-- false = the old order (the pick before the backfill). KEEL / MAST: false.
+M.POOL6_PICK_AFTER_BACKFILL = true
 -- 2026-11-16 (Andrew, value approved): a NEUTRAL live pill (from the bot's
 -- own pill records) whose square has influence above 50 (our ground, the
 -- same test as the x0.5 influence scale) costs this much more as an
@@ -12717,6 +12729,8 @@ M.PRESETS = {
     PT2_DBL_CROSS_AT_STANDOFF = false,
     -- 2026-12-12: planned blockers may go on the tank's drive line (old rule).
     PT2_WALL_OFF_DRIVE_LINE = false,
+    -- 2026-12-12: the pool-6 factor pick before the backfill (old order).
+    POOL6_PICK_AFTER_BACKFILL = false,
     -- 2026-12-12: the neutral factor only in our ground (old rule).
     NEUTRAL_FACTOR_ANYWHERE = false,
     --   2026-12-09: no discount on a double take that must build with the builder dead.
@@ -13228,6 +13242,9 @@ M.PRESETS.mast = {
   -- Added after 2.2.1 (2026-12-12): 2.2.1 had no pill take v2
   -- (PT2_WALL_OFF_DRIVE_LINE comment).
   PT2_WALL_OFF_DRIVE_LINE           = false,
+  -- Added after 2.2.1 (2026-12-12): 2.2.1 picked pool 6 on raw cost
+  -- (POOL6_PICK_AFTER_BACKFILL comment).
+  POOL6_PICK_AFTER_BACKFILL         = false,
   -- Added after 2.2.1 (2026-12-12): 2.2.1 had no pill take v2 chains
   -- (PT2_DBL_CAN_WIN_EXCLUDE comment).
   PT2_DBL_CAN_WIN_EXCLUDE           = false,
