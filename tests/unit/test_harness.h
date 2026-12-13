@@ -1978,6 +1978,9 @@ int run_log_solo_freeze_record_at_close(void);
 int run_log_stop_keeps_pending_events(void);
 int run_log_pause_record_other_thread(void);
 
+/* WbvRender's command line and frame timing (test_wbv_render_args.c). */
+int run_wbv_render_args_and_frame_ticks(void);
+
 /* Record-and-decode round trip (test_replay_roundtrip.c, on the
  * replay_harness fixture): records a round in which a terrain cell, a base's
  * owner and stock, a pillbox's owner and a tank's stocks all change, replays

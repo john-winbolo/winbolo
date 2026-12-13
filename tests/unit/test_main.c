@@ -1072,6 +1072,7 @@ static const UnitTestEntry s_tests[] = {
     { "log_solo_freeze_record_at_close",         run_log_solo_freeze_record_at_close         },
     { "log_stop_keeps_pending_events",           run_log_stop_keeps_pending_events           },
     { "log_pause_record_other_thread",           run_log_pause_record_other_thread           },
+    { "wbv_render_args_and_frame_ticks",         run_wbv_render_args_and_frame_ticks         },
     { "replay_roundtrip_world",                  run_replay_roundtrip_world                  },
     { "replay_roundtrip_base_migrate",           run_replay_roundtrip_base_migrate           },
     { "replay_roundtrip_base_damage",            run_replay_roundtrip_base_damage            },
