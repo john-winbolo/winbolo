@@ -163,6 +163,7 @@ static int g_recordingMaxFrames = 3000;
  * kept) and stops playback from snapping to the live sim at the end — there is
  * no live game to resume, just a frozen replay shell. */
 static bool g_loadedSession = false;
+static void btLoadPlayersSidecar(const char *btrPath);
 /* Recorded Dijkstra box of a loaded session (brainrec v8): one block per
  * recording frame index, decoded on demand for the scrubbed frame. Empty in
  * a live run and for a v6 / v7 session, which then keep the old behaviour. */
@@ -397,7 +398,6 @@ typedef struct {
     int          regIdxCostTo;
     int          regIdxShellHitbox;
     int          regIdxStratPlace;
-    int          regIdxTankIds;
     char        *stratPlaceText;    /* cached Lua heatmap string; freed when overlay turns off */
     /* Dijkstra heatmap (7 key) — which slate the UI displays. The
      * brain runs up to DIJKSTRA_NUM_SLATES (4) parallel searches
@@ -1256,6 +1256,8 @@ static int btLoadSession(BrainTestApp *app, const char *path) {
     /* Tier ("Y") data isn't in the .btr — load it from the session's
      * performance.ticks.log and inject into the tier panel slots. */
     btLoadProfileTicks(app, path);
+    /* Tank names and sides for the labels: <session dir>/players.txt. */
+    btLoadPlayersSidecar(path);
 
     if (loaded > 0) {
         g_loadedSession = true;
@@ -1663,23 +1665,157 @@ static void renderFogOverlay(BrainTestApp *app, int screenW, int screenH) {
     }
 }
 
-/* Tank player-number labels (toggled with 0). Draws "#N" just above
- * every tank's sprite. God-view: in playback it reads the recorded
- * frame's tank list (already captured god-view); live it enumerates
- * every player slot from the server sim. The followed bot is cyan,
- * everyone else white. Unlike the Lua attempt this never depends on a
- * single brain's view-limited info.objects. */
-static void renderTankIds(BrainTestApp *app, int screenW, int screenH) {
-    if (!vizFlag(app->regIdxTankIds)) return;
+/* Labels drawn last over the map, always on (no toggle). God view, not
+ * the followed brain's view:
+ *  - every live tank: "<SIDE> <name> #N" from the session's players.txt,
+ *    else the sim's player name "<name> #N", else "#N". The followed tank
+ *    is cyan, everyone else white. A dead tank has no label.
+ *  - every pill on the map: its number, yellow-orange.
+ *  - every base: its number, light blue.
+ * Pill and base numbers are the 0-based slot in gs->pb / gs->bs, the same
+ * idnum the brain gets (pillsGetBrainPillsInRect / bases pass the array
+ * index), so "pill#6" in a print2 log is the pill labelled 6 here. In
+ * playback the caller has already patched gs->pb / gs->bs from the
+ * recorded frame, so the same read covers live and playback. A pill held
+ * in a tank and a removed pill or base have no label. */
+#define BT_LABEL_NAME_LEN 64
+static char g_sidecarLabel[MAX_TANKS][BT_LABEL_NAME_LEN];
+static bool g_sidecarHave[MAX_TANKS];
 
-    float textScale = 1.0f;
-    SDL_SetRenderScale(app->renderer, textScale, textScale);
-    char buf[8];
+/* Read <dir of brainrec.btr>/players.txt: one line per player,
+ * "<pn> <SIDE> <name>". CRLF, blank and bad lines are skipped; a player
+ * with no line keeps no sidecar label. */
+static void btLoadPlayersSidecar(const char *btrPath) {
+    for (int i = 0; i < MAX_TANKS; i++) {
+        g_sidecarHave[i] = false;
+        g_sidecarLabel[i][0] = '\0';
+    }
+    char dir[1024];
+    SDL_strlcpy(dir, btrPath, sizeof dir);
+    char *sl = strrchr(dir, '/');
+    char *bs = strrchr(dir, '\\');
+    if (bs && (!sl || bs > sl)) sl = bs;
+    if (sl) *sl = '\0'; else SDL_strlcpy(dir, ".", sizeof dir);
+    char path[1200];
+    SDL_snprintf(path, sizeof path, "%s/players.txt", dir);
+    FILE *fp = fopen(path, "rb");
+    if (!fp) {
+        fprintf(stderr, "Load session: no players.txt, tank labels use #N\n");
+        return;
+    }
+    char line[256];
+    int got = 0;
+    while (fgets(line, sizeof line, fp)) {
+        size_t n = strlen(line);
+        while (n > 0 && (line[n - 1] == '\n' || line[n - 1] == '\r'
+                         || line[n - 1] == ' ' || line[n - 1] == '\t')) {
+            line[--n] = '\0';
+        }
+        char *p = line;
+        if ((unsigned char)p[0] == 0xEF && (unsigned char)p[1] == 0xBB
+            && (unsigned char)p[2] == 0xBF) p += 3; /* UTF-8 BOM */
+        while (*p == ' ' || *p == '\t') p++;
+        if (*p < '0' || *p > '9') continue;
+        char *end = NULL;
+        long pn = strtol(p, &end, 10);
+        if (pn < 0 || pn >= MAX_TANKS || end == p) continue;
+        p = end;
+        while (*p == ' ' || *p == '\t') p++;
+        if (*p == '\0') continue;
+        char *side = p;
+        while (*p && *p != ' ' && *p != '\t') p++;
+        if (*p) *p++ = '\0';
+        while (*p == ' ' || *p == '\t') p++;
+        if (*p) SDL_snprintf(g_sidecarLabel[pn], BT_LABEL_NAME_LEN, "%s %s", side, p);
+        else    SDL_strlcpy(g_sidecarLabel[pn], side, BT_LABEL_NAME_LEN);
+        g_sidecarHave[pn] = true;
+        got++;
+    }
+    fclose(fp);
+    fprintf(stderr, "Load session: players.txt names for %d players\n", got);
+}
+
+/* Debug text with a black outline: the text 1 px off in each of the 8
+ * directions in black, then the colour on top. (x, y) is the centre of
+ * the text in screen pixels; scale multiplies the 8 px debug font. */
+static void drawOutlinedText(SDL_Renderer *r, float cx, float cy, float scale,
+                             const char *s, Uint8 cr, Uint8 cg, Uint8 cb) {
+    float w = (float)strlen(s) * SDL_DEBUG_TEXT_FONT_CHARACTER_SIZE;
+    float h = (float)SDL_DEBUG_TEXT_FONT_CHARACTER_SIZE;
+    float x = cx / scale - w / 2.0f;
+    float y = cy / scale - h / 2.0f;
+    SDL_SetRenderScale(r, scale, scale);
+    SDL_SetRenderDrawColor(r, 0, 0, 0, 255);
+    for (int dy = -1; dy <= 1; dy++) {
+        for (int dx = -1; dx <= 1; dx++) {
+            if (dx == 0 && dy == 0) continue;
+            SDL_RenderDebugText(r, x + dx / scale, y + dy / scale, s);
+        }
+    }
+    SDL_SetRenderDrawColor(r, cr, cg, cb, 255);
+    SDL_RenderDebugText(r, x, y, s);
+    SDL_SetRenderScale(r, 1.0f, 1.0f);
+}
+
+static void tankLabelText(const GameSim *gs, int pn, char *buf, size_t bufSz) {
+    if (g_loadedSession) {
+        /* A loaded session's players are not this sim's players: only the
+         * sidecar names are right. */
+        if (g_sidecarHave[pn]) SDL_snprintf(buf, bufSz, "%s #%d", g_sidecarLabel[pn], pn);
+        else                   SDL_snprintf(buf, bufSz, "#%d", pn);
+        return;
+    }
+    if (gs && gs->plyrs && gs->plyrs->item[pn].inUse
+        && gs->plyrs->item[pn].playerName[0]) {
+        SDL_snprintf(buf, bufSz, "%s #%d", gs->plyrs->item[pn].playerName, pn);
+    } else {
+        SDL_snprintf(buf, bufSz, "#%d", pn);
+    }
+}
+
+static void drawTankLabel(BrainTestApp *app, const GameSim *gs, int pn,
+                          WORLD wx, WORLD wy, int screenW, int screenH) {
+    char buf[BT_LABEL_NAME_LEN + PLAYER_NAME_LEN + 8];
+    float sx, sy;
+    mapTileToScreen(app, wx / 256.0f, wy / 256.0f - 0.5f, screenW, screenH, &sx, &sy);
+    tankLabelText(gs, pn, buf, sizeof buf);
+    if (pn == app->followBot) drawOutlinedText(app->renderer, sx, sy - 6.0f, 1.0f, buf,  80, 230, 255);
+    else                      drawOutlinedText(app->renderer, sx, sy - 6.0f, 1.0f, buf, 255, 255, 255);
+}
+
+static void renderGodLabels(BrainTestApp *app, int screenW, int screenH) {
+    GameSim *gs = serverSimGetGameSim(app->sim);
+    if (!gs) return;
+    int   tp = 16 * app->zoomFactor;
+    char  buf[8];
+
+    /* Bases first, then pills, then tanks, so a tank's name sits on top. */
+    if (gs->bs) {
+        for (int i = 0; i < gs->bs->numBases && i < MAX_BASES; i++) {
+            if (!gs->bs->active[i]) continue;
+            float sx, sy;
+            mapTileToScreen(app, gs->bs->item[i].x + 0.5f, gs->bs->item[i].y + 0.5f,
+                            screenW, screenH, &sx, &sy);
+            if (sx < -tp || sy < -tp || sx > screenW + tp || sy > screenH + tp) continue;
+            SDL_snprintf(buf, sizeof buf, "%d", i);
+            drawOutlinedText(app->renderer, sx, sy, 2.0f, buf, 120, 220, 255);
+        }
+    }
+    if (gs->pb) {
+        for (int i = 0; i < gs->pb->numPills && i < MAX_PILLS; i++) {
+            if (!gs->pb->active[i] || gs->pb->item[i].inTank) continue;
+            float sx, sy;
+            mapTileToScreen(app, gs->pb->item[i].x + 0.5f, gs->pb->item[i].y + 0.5f,
+                            screenW, screenH, &sx, &sy);
+            if (sx < -tp || sy < -tp || sx > screenW + tp || sy > screenH + tp) continue;
+            SDL_snprintf(buf, sizeof buf, "%d", i);
+            drawOutlinedText(app->renderer, sx, sy, 2.0f, buf, 255, 190, 40);
+        }
+    }
 
     bool usePlayback = app->playbackMode &&
                        app->playbackFrame >= 0 &&
                        app->playbackFrame < app->recording.count;
-
     if (usePlayback) {
         const RecordingFrame *pf_ = &app->recording.frames[app->playbackFrame];
         for (int i = 0; i < pf_->tankCount; i++) {
@@ -1687,14 +1823,8 @@ static void renderTankIds(BrainTestApp *app, int screenW, int screenH) {
             if (ts->playerNum & TANK_SNAPSHOT_HIDDEN_FLAG) continue; /* stub */
             if (braintestTankStatusIsDead(ts->tankStatus)) continue;
             int pn = ts->playerNum & TANK_SNAPSHOT_PLAYER_MASK;
-            float tx = ts->worldX / 256.0f;
-            float ty = ts->worldY / 256.0f - 0.5f;
-            float sx, sy;
-            mapTileToScreen(app, tx, ty, screenW, screenH, &sx, &sy);
-            SDL_snprintf(buf, sizeof(buf), "#%d", pn);
-            if (pn == app->followBot) SDL_SetRenderDrawColor(app->renderer,  80, 230, 255, 255);
-            else                      SDL_SetRenderDrawColor(app->renderer, 255, 255, 255, 255);
-            SDL_RenderDebugText(app->renderer, sx / textScale, sy / textScale, buf);
+            if (pn >= MAX_TANKS) continue;
+            drawTankLabel(app, gs, pn, ts->worldX, ts->worldY, screenW, screenH);
         }
     } else {
         for (int pn = 0; pn < MAX_TANKS; pn++) {
@@ -1703,17 +1833,9 @@ static void renderTankIds(BrainTestApp *app, int screenW, int screenH) {
             /* No label on a dead tank: the map does not draw it either. */
             TankRenderInfo info;
             if (!serverSimGetTankRender(app->sim, (BYTE)pn, &info) || !info.alive) continue;
-            float tx = wx / 256.0f;
-            float ty = wy / 256.0f - 0.5f;
-            float sx, sy;
-            mapTileToScreen(app, tx, ty, screenW, screenH, &sx, &sy);
-            SDL_snprintf(buf, sizeof(buf), "#%d", pn);
-            if (pn == app->followBot) SDL_SetRenderDrawColor(app->renderer,  80, 230, 255, 255);
-            else                      SDL_SetRenderDrawColor(app->renderer, 255, 255, 255, 255);
-            SDL_RenderDebugText(app->renderer, sx / textScale, sy / textScale, buf);
+            drawTankLabel(app, gs, pn, wx, wy, screenW, screenH);
         }
     }
-    SDL_SetRenderScale(app->renderer, 1.0f, 1.0f);
 }
 
 static void syncDebugPathfinder(BrainTestApp *app);
@@ -5971,9 +6093,9 @@ static void appRender(BrainTestApp *app) {
          * the brain pushed via the overlay_* Lua API this tick). */
         renderBrainOverlay(app, screenW, screenH);
 
-        /* Tank player-number labels (key 0). Drawn last so the labels
-         * sit on top of sprites and every other overlay. */
-        renderTankIds(app, screenW, screenH);
+        /* Tank names, pill and base numbers (always on). Drawn last so
+         * the labels sit on top of sprites and every other overlay. */
+        renderGodLabels(app, screenW, screenH);
 
         /* ── PLAYBACK RESTORE ── unwind every patch we made above
          * so the next sim tick / data poll sees live data. */
@@ -6396,23 +6518,16 @@ int main(int argc, char *argv[]) {
         "Heatmap from brain.get_strategic_place_heatmap(): best tiles to "
         "drop a pill given the current map control situation.",
         "8", false);
-    app.regIdxTankIds = vizRegistryAddNative(
-        "Tank player #s",
-        "Draw each tank's player number above its sprite (god-view)",
-        "Enumerates every tank from the server sim (or the recorded "
-        "frame in playback) and labels it with its player slot. Own "
-        "tank cyan, others white.",
-        "-", true);
     /* If any of these came back negative the registry is full or hit a
      * duplicate-id collision — vizFlag would silently no-op forever.
      * Surface it loudly at startup so it's obvious during dev. */
     {
-        int idxs[10] = { app.regIdxInfluence, app.regIdxDanger,
+        int idxs[9] = { app.regIdxInfluence, app.regIdxDanger,
                         app.regIdxFrontLine, app.regIdxPath,
                         app.regIdxFog, app.regIdxValues,
                         app.regIdxDijkstra, app.regIdxCostTo,
-                        app.regIdxStratPlace, app.regIdxTankIds };
-        for (int i = 0; i < 10; i++) {
+                        app.regIdxStratPlace };
+        for (int i = 0; i < 9; i++) {
             if (idxs[i] < 0) {
                 SDL_Log("WARN: native viz registration %d failed; "
                         "the corresponding hotkey will be inert", i);
