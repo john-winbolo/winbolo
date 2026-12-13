@@ -3930,6 +3930,24 @@ M.POOL6_PICK_WITH_FACTORS = true
 -- on, the factor pick runs after the backfill. No new number.
 -- false = the old order (the pick before the backfill). KEEL / MAST: false.
 M.POOL6_PICK_AFTER_BACKFILL = true
+-- PLACE_PICK_HOLD (2026-12-12, Andrew's bug report: the place pick flip-
+-- flops; arena placeflip_a_off). The place scan (goals.lua
+-- _eval_pps_body) took the plain best score every scan (about every 50
+-- brain ticks). In g13 an enemy pill that changed owner moved the south
+-- tiles above and below the north tile on each scan, so the goal tile went
+-- B -> B2 -> A -> B2 in 6 s, the tank turned back, and no pill went down in
+-- 20 s. Score gaps seen: 11.6 %, 19 % (5 % on the next scan) and 7 %.
+-- With this on, the held tile stays the pick unless the best tile beats it
+-- by PLACE_PICK_HOLD_MARGIN on every scan for PLACE_PICK_HOLD_TICKS
+-- (goals.lua M.place_pick_hold). Values approved by Andrew 2026-12-12.
+-- false = the plain best score each scan. KEEL / MAST: false.
+M.PLACE_PICK_HOLD = true
+-- Fraction of the held tile's score the best tile must beat it by (0.15 =
+-- 15 %; above the 11.6 % and 7 % flips in g13).
+M.PLACE_PICK_HOLD_MARGIN = 0.15
+-- Brain ticks the best tile must keep that margin (3 scans in a row at the
+-- 50-tick scan rate; one g13 owner swing lasts 75 brain ticks).
+M.PLACE_PICK_HOLD_TICKS = 100
 -- 2026-11-16 (Andrew, value approved): a NEUTRAL live pill (from the bot's
 -- own pill records) whose square has influence above 50 (our ground, the
 -- same test as the x0.5 influence scale) costs this much more as an
@@ -12731,6 +12749,8 @@ M.PRESETS = {
     PT2_WALL_OFF_DRIVE_LINE = false,
     -- 2026-12-12: the pool-6 factor pick before the backfill (old order).
     POOL6_PICK_AFTER_BACKFILL = false,
+    -- 2026-12-12: the place pick is the plain best score each scan (old rule).
+    PLACE_PICK_HOLD = false,
     -- 2026-12-12: the neutral factor only in our ground (old rule).
     NEUTRAL_FACTOR_ANYWHERE = false,
     --   2026-12-09: no discount on a double take that must build with the builder dead.
@@ -13245,6 +13265,9 @@ M.PRESETS.mast = {
   -- Added after 2.2.1 (2026-12-12): 2.2.1 picked pool 6 on raw cost
   -- (POOL6_PICK_AFTER_BACKFILL comment).
   POOL6_PICK_AFTER_BACKFILL         = false,
+  -- Added after 2.2.1 (2026-12-12): 2.2.1 took the plain best place
+  -- score each scan (PLACE_PICK_HOLD comment).
+  PLACE_PICK_HOLD                   = false,
   -- Added after 2.2.1 (2026-12-12): 2.2.1 had no pill take v2 chains
   -- (PT2_DBL_CAN_WIN_EXCLUDE comment).
   PT2_DBL_CAN_WIN_EXCLUDE           = false,
