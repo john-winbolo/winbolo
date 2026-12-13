@@ -7120,6 +7120,19 @@ M.INF_GHOST_FADE_TICKS = 1500
 -- INF_GHOST_STAMP. No new numbers. reposition_vote.ghost_update.
 -- KEEL / MAST: false.
 M.INF_GHOST_YIELD = true
+-- BUILD_OFF_ALLY_FIRE_LINE (Andrew, 2026-12-12; test game with Elvis: during
+-- his double take our bot put a pill on his lane, in the path of his shots
+-- to the pill and of the pill's shells back at him): while a HUMAN team-mate
+-- is seen shooting at a hostile pill (his shell near it or on a line to it
+-- within ORDER_HUMAN_SHOOTING_WINDOW_TICKS, his tank in view), no build of
+-- ours goes on a lane square: the shell walk from his tank to every hostile
+-- live pill his shell reaches (the double take's next pill too), and back
+-- from that pill to him. Placement scan, every builder send, the builder
+-- pool and the background support place. A player's own place order is
+-- exempt. Human only: bot-only games do not change. Module
+-- ally_fire_lane.lua. Log ALLY_FIRE_LANE / ALLY_FIRE_LANE_REJECT. No new
+-- numbers. KEEL / MAST: false.
+M.BUILD_OFF_ALLY_FIRE_LINE = true
 -- REPOS_PLACE_FROM_VOTE (Andrew, 2026-12-12; the alternative to
 -- INF_GHOST_STAMP for the same problem, built so the two can be compared):
 -- remember a moved pill's old tile and the pill balance (PP.counts) at the
@@ -11089,7 +11102,8 @@ M.STANDOFF_AVOID_ALLY_BOT   = true   -- keel false
 -- Test seam: a bitmask of seats the detection reads as human even though
 -- the engine flags them as bots.  The scenario gate has no human seat, so
 -- its arena (tests/scenario/order_human_decoy) sets this with bot_init.
--- It touches the detection only (orders.human_decoy_check), never the
+-- It touches the detection only (orders.human_decoy_check, and the human
+-- test of ally_fire_lane.lua, tests/scenario/allyfire_a_*), never the
 -- human-near run or charge now.  0 = no seat.
 M.HUMAN_DECOY_TEST_HUMANS   = 0      -- keel 0
 -- 2026-10-14 (Andrew): AN ALLY BOT DECOYS TOO.  true = the detection
@@ -12718,6 +12732,8 @@ M.PRESETS = {
     -- 2026-12-12: a picked-up own pill stops stamping influence at once; no ghost stamp at its old tile (old rule).
     INF_GHOST_STAMP = false,
     INF_GHOST_YIELD = false,
+    -- 2026-12-12: builds may go on a human ally's fire lane (old rule).
+    BUILD_OFF_ALLY_FIRE_LINE = false,
     -- 2026-12-12: no frozen vote-time balance, no origin ban (old rule).
     REPOS_PLACE_FROM_VOTE = false,
     -- 2026-12-11: the base shield's front wall is the ray to the tank, even when shoved (old rule).
@@ -13673,6 +13689,7 @@ M.PRESETS.mast = {
   REPOS_APPROVAL_RESUME             = false,  -- 2026-12-12: 2.2.1 started the swap cooldown on any interrupt
   INF_GHOST_STAMP                   = false,  -- 2026-12-12: 2.2.1 dropped a picked-up pill's influence at once
   INF_GHOST_YIELD                   = false,  -- 2026-12-12: 2.2.1 had no ghost to end
+  BUILD_OFF_ALLY_FIRE_LINE          = false,  -- 2026-12-12: 2.2.1 built on a human ally's fire lane
   BSV2_SHOVE_PARK_REF               = false,  -- 2026-12-11: 2.2.1 had no base shield harvest or verdict
   BASE_SHIELD_HIT_ON_LINE           = false,  -- 2026-12-11: 2.2.1 put the on-hit base shield wall at the pill's angle
   PAD_EXIT_AWAY                     = false,  -- 2026-12-11: 2.2.1 had no base shield leave, so no pad exit steer

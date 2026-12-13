@@ -2545,6 +2545,8 @@ function M.alarm_support_bg(state, world, info, goal, b)
   elseif not U.is_placeable(pk.mx, pk.my, world) then hold = "not_placeable"
   elseif not require("focus_vote").may_place(state, world, pk.mx, pk.my) then hold = "spike_reserve"
   elseif require("builder_keepout").refused(state, info, pk.mx, pk.my) then hold = "keepout"
+  elseif require("ally_fire_lane").on_lane(state, pk.mx, pk.my, "alarm_support_bg") then
+    hold = "ally_fire_lane"
   else
     local rc = b._asp_reach
     if not (rc and rc.tmx == tmx and rc.tmy == tmy and rc.mx == pk.mx and rc.my == pk.my) then
@@ -2732,6 +2734,15 @@ local function send_refused(state, world, info, now, site, x, y, job, quiet)
      and require("builder_keepout").deny(state, info, now, site, x, y) then
     state._builder_no_dispatch = { tick = now, why = "enemy_keepout",
                                    site = site,
+                                   mode = state.builder and state.builder.mode }
+    return true
+  end
+  -- C.BUILD_OFF_ALLY_FIRE_LINE (ally_fire_lane.lua): no build on a human
+  -- team-mate's fire lane while he attacks a pill. Exempt: a player's own
+  -- place order (goal pill_place), inside on_lane.
+  if C.BUILD_OFF_ALLY_FIRE_LINE
+     and require("ally_fire_lane").on_lane(state, x, y, site) then
+    state._builder_no_dispatch = { tick = now, why = "ally_fire_lane", site = site,
                                    mode = state.builder and state.builder.mode }
     return true
   end
