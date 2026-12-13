@@ -9666,6 +9666,19 @@ M.FIRE_BLOCK_FRIENDLY_BUILDER = true
 -- kills him and he parachutes home. Only our OWN builder; an ally's builder
 -- is still protected. KEEL and MAST: off (the bot waited).
 M.LGM_WALLED_KILL = true
+-- LGM_SEA_KILL (2026-12-13, hvm4 standstill scan): our builder on a deep
+-- sea square while the tank is not in a boat. A builder dies where the tank
+-- was (lgm.c lgmKill parachutes him to tankGetWorld), so one killed while
+-- the tank sat in a boat lands on deep sea. His speed there is 0 unless our
+-- tank is in a boat beside him (lgmReturnStepCore, lgmCheckTankBoat), so he
+-- never walks home. The rescue path to his square failed every pass, the
+-- goal flapped rescue_lgm / none and the tank sat for up to 12 minutes
+-- (g16 p0). With this on, goals.lgm_walled_kind answers "on_sea": the
+-- rescue drives to the nearest land square in shell range of him
+-- (TANK_COMBAT_ENGAGE_RANGE squares) and shoots his square. Any shell burst
+-- catches a builder on open ground (lgmBlastCatches), so he dies and
+-- parachutes to the tank on land. Needs LGM_WALLED_KILL. KEEL and MAST: off.
+M.LGM_SEA_KILL = true
 -- LGM_STRANDED_BLESS_DISPATCH (Nov 21, Andrew: "Yes"): the stranded check
 -- and loaded_no_lgm_eval give the walk-home sim the builder's job square as
 -- the blessed square while he stands on it, with the engine's rule for which
@@ -12624,6 +12637,9 @@ M.PRESETS = {
     --   square (or, 2026-11-16, a live pill square) is shot free (killed).
     --   KEEL waited for him.
     LGM_WALLED_KILL = false,
+    --   2026-12-13: a builder on deep sea (tank not in a boat) is shot
+    --   free (killed). KEEL waited for him.
+    LGM_SEA_KILL = false,
     --   2026-12-05: a builder who has not moved for 3 s is fetched by the
     --   tank. KEEL waited for him.
     LGM_FROZEN_FETCH = false,
@@ -13486,6 +13502,7 @@ M.PRESETS.mast = {
   LGM_DEST_PASS_THROUGH             = false,
   LGM_KILL_IMPROVED                 = false,
   LGM_WALLED_KILL                   = false,
+  LGM_SEA_KILL                      = false,  -- 2026-12-13: 2.2.1 waited for a builder on deep sea
   LIVE_PHYSICS_WALL                 = false,  -- 2.2.1 had no WALL group
   NEUTRAL_PILL_OWN_GROUND_FACTOR    = 1.0,
   PF_REROUTE_KEEP_FRAC              = 0,

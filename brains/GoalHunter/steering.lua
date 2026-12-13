@@ -5479,6 +5479,13 @@ local function steer_core(state, world, info, goal)
       nav_my = bit.rshift(info.man_y, 8)
       nav_wx = info.man_x
       nav_wy = info.man_y
+      -- LGM_SEA_KILL "on_sea": he stands on deep sea, which the tank cannot
+      -- drive onto. Drive to the land square goals.lgm_sea_stand picked
+      -- instead; the shot below fires from there (or sooner, once in reach).
+      if state.lgm_walled == "on_sea" and state.lgm_sea_mx then
+        nav_mx, nav_my = state.lgm_sea_mx, state.lgm_sea_my
+        nav_wx, nav_wy = U.m2w(nav_mx), U.m2w(nav_my)
+      end
     end
     -- C.DEFEND_STAY_SPOT: a defend_pill goal drives to (or stays on) the
     -- safe square inside DEFEND_ARRIVE_RADIUS of the pill picked this tick
@@ -5858,6 +5865,62 @@ local function steer_core(state, world, info, goal)
           pill_mx = pmx, pill_my = pmy,
           pill_dist = pdist, aim_corr = corr,
           firing = math.abs(corr) < 8,
+        })
+      end
+      return keys, taps
+    end
+  end
+
+  -- LGM_SEA_KILL "on_sea" (goals.lgm_walled_kind): our builder stands on
+  -- deep sea and can never walk home. Any shell burst within the engine's
+  -- builder kill radius catches him on open ground (lgm.c lgmBlastCatches),
+  -- and he parachutes to the tank. Once the gun can reach him (the burst of
+  -- the best sight for his distance lands within C.LGM_SHELL_KILL_RADIUS_WU
+  -- of him, along the line), stop, face him, set the
+  -- sight onto his distance (KL.sight_for, the last unit a tap as in the
+  -- demine shot) and fire when the burst lands within the kill radius and
+  -- the lane is clear. One shell per flight, as in the demine shot.
+  -- danger.fire_block lets the shot through. Out of reach, the rescue nav
+  -- above drives to the land square goals.lgm_sea_stand picked.
+  if goal.kind == "rescue_lgm" and state.lgm_walled == "on_sea"
+     and C.LGM_WALLED_KILL and C.LGM_SEA_KILL
+     and (info.shells or 0) > 0 and info.man_x then
+    local on = KL.all_on()
+    local kill = C.LGM_SHELL_KILL_RADIUS_WU or 128
+    local lwx, lwy = info.man_x, info.man_y
+    local ldist = U.wdist(info.tankx, info.tanky, lwx, lwy)
+    if math.abs(KL.shell_travel(KL.sight_for(ldist, on), on) - ldist) <= kill then
+      state.wall_clearing = true
+      -- In reach, the shot is the goal: a path search that fails from here
+      -- (the tank already on its stand square) must not end the rescue.
+      if state.pf and state.pf.status == "failed" then state.pf.status = "done" end
+      if info.speed > 0 then keys = bit.bor(keys, KEY_SLOWER) end
+      local aim_dir = U.aim_at(info.tankx, info.tanky, lwx, lwy)
+      local corr    = U.adiff(U.gun_angle(info), aim_dir)
+      local h, t = U.aim_turn_bits(corr, 6, 1)
+      keys = bit.bor(keys, h); taps = bit.bor(taps, t)
+      local target_sl, cur_sl, land_off = mine_shot(info, lwx, lwy)
+      local gr_key = KL.gunrange_key(cur_sl, target_sl)
+      if math.abs(cur_sl - target_sl) <= 1 then
+        taps = bit.bor(taps, gr_key)
+      else
+        keys = bit.bor(keys, gr_key)
+      end
+      local now_t = state.tick or 0
+      local in_flight = goal._sea_kill_eta and now_t < goal._sea_kill_eta
+      local lmx, lmy = bit.rshift(lwx, 8), bit.rshift(lwy, 8)
+      local fire = not in_flight and land_off <= kill
+                   and shot_path_clear(info, world, lwx, lwy, lmx, lmy)
+      if fire then
+        taps = bit.bor(taps, KEY_SHOOT)
+        goal._sea_kill_eta = now_t + math.ceil(ldist / (C.SHELL_SPEED or 32)) + 10
+      end
+      if state.tick % 10 == 0 or fire then
+        log.reason("steer", {
+          mode = "lgm_on_sea_shoot",
+          lgm_mx = lmx, lgm_my = lmy, dist = ldist, aim_corr = corr,
+          sight = cur_sl, want = target_sl, land_off = land_off,
+          firing = fire and true or false,
         })
       end
       return keys, taps
