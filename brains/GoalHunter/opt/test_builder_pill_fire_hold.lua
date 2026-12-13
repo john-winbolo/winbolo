@@ -195,6 +195,9 @@ _G.cpf_lgm_walk_path = function(tmx, tmy, dmx, dmy, bx, by, maxt, stuck, out)
 end
 
 local C       = require("constants")
+-- These tests set the fixed BUILDER_SEND_STEER_MARGIN_WU. The lag-scaled
+-- margin (64 at ping 0) has its own tests: test_steer_margin_lag.lua.
+C.BUILDER_SEND_STEER_MARGIN_LAG = false
 local danger  = require("danger")
 local builder = require("builder")
 local BP      = require("builder_pool")

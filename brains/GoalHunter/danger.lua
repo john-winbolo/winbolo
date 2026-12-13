@@ -2338,6 +2338,29 @@ local function pill_shots_each(world, info, now, x, h_end, trk_n, trk, range2,
   return false
 end
 
+-- C.BUILDER_SEND_STEER_MARGIN_LAG: the steer margin for this ping. Off:
+-- the fixed BUILDER_SEND_STEER_MARGIN_WU. On: BUILDER_SEND_STEER_MARGIN_
+-- MIN_WU plus the tank's top road speed for each lag tick (the distance
+-- it can drive before our order acts), capped at BUILDER_SEND_STEER_
+-- MARGIN_WU. Lag ticks as in pill_shot_predict: floor((ping + 10) / 20).
+-- A print2 line when the margin or the ping changes.
+local MARGIN_LOG = { m = nil, ping = nil }
+function M.steer_margin(info, now)
+  local cap = C.BUILDER_SEND_STEER_MARGIN_WU or 0
+  if not C.BUILDER_SEND_STEER_MARGIN_LAG or cap <= 0 then return cap end
+  local ping = tonumber(info and info.ping_ms) or 0
+  if ping < 0 then ping = 0 end
+  local lag = math.floor((ping + 10) / 20)
+  local m = math.min(cap, (C.BUILDER_SEND_STEER_MARGIN_MIN_WU or 64)
+    + (C.BUILDER_SEND_STEER_MARGIN_LAG_SPEED_WU or 16) * lag)
+  if m ~= MARGIN_LOG.m or ping ~= MARGIN_LOG.ping then
+    MARGIN_LOG.m, MARGIN_LOG.ping = m, ping
+    print2(string.format("SEND_STEER_MARGIN t=%d margin=%d ping=%d lag=%d cap=%d",
+      now or -1, m, ping, lag, cap))
+  end
+  return m
+end
+
 local PRED_CX = {}
 local PRED_MISS = {}
 
@@ -2444,15 +2467,15 @@ function M.pill_shot_predict(state, world, info, now, dest_mx, dest_my, job, can
   -- kill radius plus the margin of him is a hit too (the real tank is up
   -- to a square off the c-sim track).
   cx.MARGIN2 = nil
-  if math.floor(C.BUILDER_SEND_STEER_PATHS or 0) >= 1
-     and (C.BUILDER_SEND_STEER_MARGIN_WU or 0) > 0 then
-    cx.MARGIN2 = (KILL + C.BUILDER_SEND_STEER_MARGIN_WU) ^ 2
+  local SM = M.steer_margin(info, now)
+  if math.floor(C.BUILDER_SEND_STEER_PATHS or 0) >= 1 and SM > 0 then
+    cx.MARGIN2 = (KILL + SM) ^ 2
   end
   -- C.BUILDER_SEND_STEER_MARGIN_TANK: the same margin around our tank's
   -- track for an enemy shell's tank hit (fly_shell, "tank_near").
   cx.TMARGIN2 = nil
   if cx.MARGIN2 and C.BUILDER_SEND_STEER_MARGIN_TANK then
-    cx.TMARGIN2 = ((C.TANK_HIT_RADIUS_WU or 112) + C.BUILDER_SEND_STEER_MARGIN_WU) ^ 2
+    cx.TMARGIN2 = ((C.TANK_HIT_RADIUS_WU or 112) + SM) ^ 2
   end
   cx.world, cx.info, cx.N = world, info, C.LGM_SHELL_PREDICT_TICKS or 63
   cx.KILL2, cx.TANK_HIT2 = KILL * KILL, (C.TANK_HIT_RADIUS_WU or 112) ^ 2
@@ -3726,11 +3749,11 @@ function M.builder_out_plan_hit(state, world, info, now)
   -- C.BUILDER_SEND_KILL_FROM_RULES: the live blast reach (144 classic).
   if C.BUILDER_SEND_KILL_FROM_RULES then KILL = U.lgm_open_blast_reach() end
   cx.MARGIN2, cx.TMARGIN2 = nil, nil
-  if math.floor(C.BUILDER_SEND_STEER_PATHS or 0) >= 1
-     and (C.BUILDER_SEND_STEER_MARGIN_WU or 0) > 0 then
-    cx.MARGIN2 = (KILL + C.BUILDER_SEND_STEER_MARGIN_WU) ^ 2
+  local SM = M.steer_margin(info, now)
+  if math.floor(C.BUILDER_SEND_STEER_PATHS or 0) >= 1 and SM > 0 then
+    cx.MARGIN2 = (KILL + SM) ^ 2
     if C.BUILDER_SEND_STEER_MARGIN_TANK then
-      cx.TMARGIN2 = ((C.TANK_HIT_RADIUS_WU or 112) + C.BUILDER_SEND_STEER_MARGIN_WU) ^ 2
+      cx.TMARGIN2 = ((C.TANK_HIT_RADIUS_WU or 112) + SM) ^ 2
     end
   end
   cx.world, cx.info, cx.N = world, info, N
