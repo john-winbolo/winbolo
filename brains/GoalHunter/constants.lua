@@ -2941,6 +2941,19 @@ M.PT2_DBL_NO_CROSS_INFLUENCE = true
 -- tests/scenario/neutralpair_g13n_off / _on. Needs
 -- PT2_DBL_NO_CROSS_INFLUENCE. PRESETS.mast and PRESETS.keel = false.
 M.PT2_DBL_CROSS_AT_STANDOFF = true
+-- PT2_DBL_NO_CROSS_BASE_PHASE (2026-12-13, Andrew: "a double take where one
+-- or both of the pills are in enemy influence, that double take should be
+-- hard REJECTED but only while the bases counts for influence"; Oil Rig
+-- g10 bot0, chain 6-4 with neutral #6 at influence -51). While bases stamp
+-- influence (cpathfinder.inf_use_bases, state._inf_ub: INF_BASES_MAX_LIVE_PILLS
+-- or fewer live pills), a chain pill (target or partner) with influence < 0
+-- is barred with no exemption: not our support, not
+-- PT2_DBL_CROSS_AT_STANDOFF. Barred is the same as PT2_DBL_NO_CROSS_INFLUENCE
+-- on every path. Once bases stop stamping, the old rules apply. Single
+-- takes are not touched. No new number. pt2_dbl.lua cross_bar; log
+-- PT2_DBL_SKIP why=cross_influence_base_phase. Needs
+-- PT2_DBL_NO_CROSS_INFLUENCE. PRESETS.mast and PRESETS.keel = false.
+M.PT2_DBL_NO_CROSS_BASE_PHASE = true
 -- PT2_DBL_NEED_BUILDER (Dec 9, Andrew's bug report: a bot went for double
 -- takes with no builder): when our builder is dead (man_status = LGM_DEAD,
 -- the same test pt2_attack.build_inp uses for no_builder), a double take
@@ -12984,6 +12997,8 @@ M.PRESETS = {
     PT2_DBL_NO_CROSS_INFLUENCE = false,
     -- 2026-12-12: a neutral chain pill is barred for its own square (old rule).
     PT2_DBL_CROSS_AT_STANDOFF = false,
+    -- 2026-12-13: no base-phase bar; support and the neutral rule apply (old rule).
+    PT2_DBL_NO_CROSS_BASE_PHASE = false,
     -- 2026-12-12: planned blockers may go on the tank's drive line (old rule).
     PT2_WALL_OFF_DRIVE_LINE = false,
     -- 2026-12-12: the pool-6 factor pick before the backfill (old order).
@@ -13510,6 +13525,9 @@ M.PRESETS.mast = {
   -- Added after 2.2.1 (2026-12-12): 2.2.1 had no pill take v2 chains
   -- (PT2_DBL_CROSS_AT_STANDOFF comment).
   PT2_DBL_CROSS_AT_STANDOFF         = false,
+  -- Added after 2.2.1 (2026-12-13): 2.2.1 had no pill take v2 chains
+  -- (PT2_DBL_NO_CROSS_BASE_PHASE comment).
+  PT2_DBL_NO_CROSS_BASE_PHASE       = false,
   -- Added after 2.2.1 (2026-12-12): 2.2.1 had no pill take v2
   -- (PT2_WALL_OFF_DRIVE_LINE comment).
   PT2_WALL_OFF_DRIVE_LINE           = false,
