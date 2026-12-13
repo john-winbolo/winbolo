@@ -9,7 +9,7 @@ its classic 2D art with the skin active. `skin.ini` names it
 "Classic (blocky) 2".
 
 `classic_blocky.c` writes every model, the building pieces, the ground
-images and `skin.ini` (75 files: `skin.ini` and 74 in `3d/`), reads each
+images and `skin.ini` (76 files: `skin.ini` and 75 in `3d/`), reads each
 model and piece back with the game's own reader and holds it to the game's
 size rules, and prints "all files pass the size and tree rules" when they
 all do (REFUSED for any that fails).

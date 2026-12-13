@@ -93,6 +93,11 @@ typedef struct Scene3dGpuFrame {
    * does not care should leave: the water moves by the drawer's own clock and
    * shadows are drawn at SCENE3D_SHADOW_STRENGTH round the ground the middle
    * of the picture looks at. */
+  float sunCurve;       /* a skin's SunCurve: above 0, faces turned towards
+                           the sun get more of it than level ground and
+                           faces turned away less, the sun's share raised
+                           to this power about level ground's own; 0 (or 1)
+                           plain light */
   float time;           /* seconds, any origin; moves the water. 0 means the
                            drawer's own clock. Keep it under an hour or so
                            (wrap it): a float holding many hours of seconds
@@ -157,6 +162,42 @@ typedef struct Scene3dGpuFrame {
                            sky and on their sheet. Without it, white */
   float farSea[3];      /* SCENE3D_FRAME_FAR_SEA: the sea beyond the map,
                            before the light. Without it, SCENE3D_FAR_SEA */
+  float waterOpacity;   /* how much the deepest see-through water hides,
+                           0 for the built-in, SCENE3D_WATER_OPACITY */
+  float waterAbsorption; /* how fast what lies under the deep sea's
+                            surface (waterLevel) goes towards waterAbyss,
+                            per square of depth, and its shadows fade out;
+                            0 for none */
+  float waterLevel;
+  float waterAbyss[3];
+  float seaDrop;        /* how far the deep sea's surface, and the sea
+                           drawn beyond the map, lie below a river's
+                           (SeaDrop), 0 for none */
+  /* A river's bed of dirt (RiverBedDark): whether there is one, its dark
+     and its fleck, the bed's own colours under it (the river's and the deep
+     sea's), each 0..1, and how fast it goes darker (e^-k per square) under
+     a river's surface, 0 for not at all. */
+  bool  riverDirt;
+  float riverDirtDark[3];
+  float riverDirtSpeck[3];
+  float riverDirtBed[3];
+  float riverDirtSeaBed[3];
+  float riverAbsorption;
+  float riverBedDepth;  /* how far a river's bed lies under its surface
+                           (RiverBedDepth), 0 for SCENE3D_RIVER_DEPTH */
+  float riverEdge;      /* how much light foam lies along a river's
+                           banks over a bed of dirt (RiverEdge), 0 none */
+  float riverBankDry;   /* 1 less RiverBankWet: 0 its bank as dark as
+                           built in, 1 not darkened */
+  float riverBankSteps; /* how many blocky steps its bed goes down in
+                           (BankSteps), 0 for none */
+  float waterUnblotched; /* 1 less WaterBlotches: 0 as built in, 1 no
+                            pale blotches */
+  float waterFlat;      /* how much less of the water's ripples, glints
+                           and blotches show (1 less WaterRipples): 0 as
+                           built in, 1 flat */
+  float riverOpacity;   /* how much a river's deepest water over it hides
+                           (RiverOpacity), 0 for as waterOpacity */
   float foamColour[3];  /* SCENE3D_FRAME_FOAM_COLOUR: multiplies white
                            water, along shores and in a wake. Without it,
                            white */
@@ -176,10 +217,19 @@ typedef struct Scene3dGpuFrame {
   float markSize[2];      /* how wide it looks, in degrees */
   float markGlow[2];      /* how strong the glow round it is, 1 the sun's */
   float markHeight;       /* degrees over the horizon */
+  float markHeights[2];   /* one mark's own height (SCENE3D_SKY_NORTH_HEIGHT,
+                             _SOUTH_HEIGHT), in place of markHeight */
+  float markBearing;      /* SCENE3D_SKY_BEARING: both marks turned this many
+                             degrees clockwise round the sky */
+  float skyBearing;       /* SCENE3D_SKY_TURN: the sky's own layout (clouds,
+                             brightening) turned this many degrees clockwise
+                             round the sky */
   float skyBrightening;   /* the sky and the haze are this much brighter due
                              north and darker due south, 0 for none */
   float cloudsEast;       /* how far the sky's clouds gather into the east,
                              0 spread evenly to 1 none outside it */
+  float cloudsSouth;      /* how far the sky takes the south-cloud layout
+                             (CloudsSouth), 0 none to 1 all */
   float tiltShiftCut;     /* how much of the blur at the top and bottom is
                              taken away, 0 none to 1 all of it */
   /* Ground out of sight and the focus blur. Each is left at zero, as a frame
@@ -233,6 +283,11 @@ typedef struct Scene3dGpuFrame {
 #define SCENE3D_SKY_HEIGHT       0x40u
 #define SCENE3D_SKY_BRIGHTENING  0x80u
 #define SCENE3D_SKY_CLOUDS_EAST  0x100u
+#define SCENE3D_SKY_CLOUDS_SOUTH 0x200u
+#define SCENE3D_SKY_NORTH_HEIGHT 0x400u
+#define SCENE3D_SKY_SOUTH_HEIGHT 0x800u
+#define SCENE3D_SKY_BEARING      0x1000u
+#define SCENE3D_SKY_TURN         0x2000u
 
 /* The marks and the way round as built in. The marks stand where the chase
  * camera, which sees only a few degrees above the horizon, has them in the
@@ -316,6 +371,8 @@ typedef struct Scene3dGpuFrame {
 #define SCENE3D_FRAME_SKY_HORIZON  0x800u  /* skyHorizon is set */
 #define SCENE3D_FRAME_CLOUD_COLOUR 0x1000u /* cloudColour is set */
 #define SCENE3D_FRAME_FAR_SEA      0x2000u /* farSea is set */
+/* How much the deepest see-through water hides, as the shader draws it. */
+#define SCENE3D_WATER_OPACITY 0.93f
 #define SCENE3D_FRAME_FOAM_COLOUR  0x4000u /* foamColour is set */
 #define SCENE3D_FRAME_REMEMBERED   0x8000u /* rememberedTint is set */
 #define SCENE3D_FRAME_SIGHT_LINE   0x10000u /* a thin line round what is in
@@ -327,6 +384,22 @@ typedef struct Scene3dGpuFrame {
 #define SCENE3D_FRAME_SKY_FREE     0x40000u /* and not held, even in the
                                                miniature look, where they are
                                                held otherwise */
+#define SCENE3D_FRAME_NO_WATER_GRID 0x100000u /* the grid (SCENE3D_FRAME_GRID)
+                                                is not drawn on water */
+#define SCENE3D_FRAME_HORIZON_SEA  0x200000u /* the sky's sea below the
+                                                horizon runs under the far
+                                                map too, hazed from fogStart
+                                                to fogEnd as the ground is */
+#define SCENE3D_FRAME_NO_ROOF_GRID 0x400000u /* the grid (SCENE3D_FRAME_GRID)
+                                                is not drawn on plain level
+                                                tops: roofs, wall tops and
+                                                the rest built on the ground */
+#define SCENE3D_FRAME_GRID_LIGHT 0x800000u /* the grid (SCENE3D_FRAME_GRID)
+                                              is drawn lighter than the
+                                              ground where the ground is
+                                              dark, so it shows on black, in
+                                              the plain look (a skin's
+                                              Grid=On) */
 #define SCENE3D_FRAME_WINDOW       0x80000u /* nothing outside window is
                                                drawn, into the picture or the
                                                shadows, and windowColour is

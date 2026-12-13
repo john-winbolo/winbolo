@@ -50,6 +50,16 @@
 #include "stb_image.h"
 #include "stb_image_write.h"
 
+/* Also builds on Windows with MSVC: the Windows
+ * headers define far and near as empty macros, and the one-argument _mkdir
+ * stands in for POSIX mkdir. */
+#ifdef _WIN32
+#undef far
+#undef near
+#include <direct.h>
+#define mkdir(path, mode) _mkdir(path)
+#endif
+
 static const char *gDir; /* <skin>/3d */
 static int gFailures;
 
@@ -1118,7 +1128,7 @@ static void groundFrom(const char *name, int x, int y, const uint8_t *waterTo, i
         n++;
       }
       for (int k = 0; k < 3; k++)
-        if (!key[k]) o[k] = (uint8_t)(n ? sum / n : 255);
+        if (!key[k]) o[k] = (uint8_t)(n ? sum / (n > 0 ? n : 1) : 255);
       o[3] = 255;
     }
   char path[1024];
@@ -1147,6 +1157,9 @@ static void makeGround(void) {
   /* the east-west road, kerbs and dashes, which the 3D view turns to run
      along every straight road */
   groundFrom("road", 0, 0, NULL, 0, 16, NULL, road, "Road BridgeEdge");
+  /* the 2D view's solid road, no line, for a square in a two by two block
+     of road or one by itself (it multiplies Road too) */
+  groundFrom("road_solid", 160, 0, NULL, 0, 16, road, NULL, "");
   groundFrom("paving", 160, 0, NULL, 0, 16, NULL, NULL, "Paving");
   /* the building's chequer */
   groundFrom("wall", 272, 16, NULL, 0, 16, NULL, wall, "Wall");

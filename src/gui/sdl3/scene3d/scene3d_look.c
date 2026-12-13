@@ -126,6 +126,7 @@ static const struct {
   { offsetof(SkinScene3d, shore),       offsetof(Scene3dGroundColours, shore) },
   { offsetof(SkinScene3d, riverBed),    offsetof(Scene3dGroundColours, riverBed) },
   { offsetof(SkinScene3d, seaBed),      offsetof(Scene3dGroundColours, seaBed) },
+  { offsetof(SkinScene3d, seaDots),     offsetof(Scene3dGroundColours, seaDots) },
   { offsetof(SkinScene3d, wall),        offsetof(Scene3dGroundColours, wall) },
   { offsetof(SkinScene3d, wallFoot),    offsetof(Scene3dGroundColours, wallFoot) },
   { offsetof(SkinScene3d, wallTop),     offsetof(Scene3dGroundColours, wallTop) },
@@ -141,9 +142,11 @@ static const struct {
 };
 
 /* Every ground colour has its key: one added to Scene3dGroundColours with no
-   row above would never be settable. */
+   row above would never be settable. The colours come first; the struct
+   ends with what is not a colour (roadTile onwards), set from its own keys
+   in scene3dLookFromSkin. */
 BOLO_STATIC_ASSERT(sizeof(kGroundKeys) / sizeof(kGroundKeys[0]) ==
-                       sizeof(Scene3dGroundColours) / 3,
+                       offsetof(Scene3dGroundColours, roadTile) / 3,
                    scene3d_look_ground_keys_cover_every_colour);
 
 /* One material in the skin's section for each slot. */
@@ -240,6 +243,12 @@ void scene3dLookSetBuildings(Scene3dLook *look,
   }
   if (SKIN_NUMBER_SET(skin->value[SKIN_BUILD_CHIMNEY_SMOKE])) {
     b->chimneySmoke = skin->value[SKIN_BUILD_CHIMNEY_SMOKE];
+  }
+  if (SKIN_NUMBER_SET(skin->value[SKIN_BUILD_ROOF_RIM])) {
+    b->roofRim = skin->value[SKIN_BUILD_ROOF_RIM];
+  }
+  if (SKIN_NUMBER_SET(skin->value[SKIN_BUILD_ROOF_TONES])) {
+    b->roofTones = skin->value[SKIN_BUILD_ROOF_TONES];
   }
   scene3dBuildingsHold(b);
   /* A section that only names the built-in values changes nothing. */
@@ -358,12 +367,48 @@ static void skyFromSkin(Scene3dLook *look, const SkinScene3d *skin) {
   skyFrom(skin->skyMarkHeight, SKIN_SCENE3D_MARK_HEIGHT_MIN,
           SKIN_SCENE3D_MARK_HEIGHT_MAX, SCENE3D_SKY_HEIGHT, f,
           &look->markHeight);
+  skyFrom(skin->northMarkHeight, SKIN_SCENE3D_MARK_HEIGHT_MIN,
+          SKIN_SCENE3D_MARK_HEIGHT_MAX, SCENE3D_SKY_NORTH_HEIGHT, f,
+          &look->markHeights[SCENE3D_SKY_NORTH]);
+  skyFrom(skin->southMarkHeight, SKIN_SCENE3D_MARK_HEIGHT_MIN,
+          SKIN_SCENE3D_MARK_HEIGHT_MAX, SCENE3D_SKY_SOUTH_HEIGHT, f,
+          &look->markHeights[SCENE3D_SKY_SOUTH]);
   skyFrom(skin->skyBrightening, SKIN_SCENE3D_BRIGHTENING_MIN,
           SKIN_SCENE3D_BRIGHTENING_MAX, SCENE3D_SKY_BRIGHTENING, f,
           &look->skyBrightening);
   skyFrom(skin->cloudsEast, SKIN_SCENE3D_CLOUDS_EAST_MIN,
           SKIN_SCENE3D_CLOUDS_EAST_MAX, SCENE3D_SKY_CLOUDS_EAST, f,
           &look->cloudsEast);
+  skyFrom(skin->cloudsSouth, SKIN_SCENE3D_CLOUDS_SOUTH_MIN,
+          SKIN_SCENE3D_CLOUDS_SOUTH_MAX, SCENE3D_SKY_CLOUDS_SOUTH, f,
+          &look->cloudsSouth);
+  skyFrom(skin->skyMarkBearing, SKIN_SCENE3D_SUN_BEARING_MIN,
+          SKIN_SCENE3D_SUN_BEARING_MAX, SCENE3D_SKY_BEARING, f,
+          &look->markBearing);
+  skyFrom(skin->skyBearing, SKIN_SCENE3D_SUN_BEARING_MIN,
+          SKIN_SCENE3D_SUN_BEARING_MAX, SCENE3D_SKY_TURN, f,
+          &look->skyBearing);
+  look->haveSunBearing = SKIN_NUMBER_SET(skin->sunBearing);
+  if (look->haveSunBearing) {
+    float b = skin->sunBearing;
+    if (b < SKIN_SCENE3D_SUN_BEARING_MIN) b = SKIN_SCENE3D_SUN_BEARING_MIN;
+    if (b > SKIN_SCENE3D_SUN_BEARING_MAX) b = SKIN_SCENE3D_SUN_BEARING_MAX;
+    look->sunBearing = b;
+  }
+  look->haveSunHeight = SKIN_NUMBER_SET(skin->sunHeight);
+  if (look->haveSunHeight) {
+    float h = skin->sunHeight;
+    if (h < SKIN_SCENE3D_SUN_HEIGHT_MIN) h = SKIN_SCENE3D_SUN_HEIGHT_MIN;
+    if (h > SKIN_SCENE3D_SUN_HEIGHT_MAX) h = SKIN_SCENE3D_SUN_HEIGHT_MAX;
+    look->sunHeight = h;
+  }
+  look->haveSunCurve = SKIN_NUMBER_SET(skin->sunCurve);
+  if (look->haveSunCurve) {
+    float c = skin->sunCurve;
+    if (c < SKIN_SCENE3D_SUN_CURVE_MIN) c = SKIN_SCENE3D_SUN_CURVE_MIN;
+    if (c > SKIN_SCENE3D_SUN_CURVE_MAX) c = SKIN_SCENE3D_SUN_CURVE_MAX;
+    look->sunCurve = c;
+  }
 }
 
 void scene3dLookLightDir(float bearing, float across, float down,
@@ -391,6 +436,24 @@ void scene3dLookSkyMarkWay(int mark, float height, float way[3],
   up[0] = 0.0f;
   up[1] = c;
   up[2] = s * turn;
+}
+
+/* A turn clockwise seen from above takes north (-z) towards east (+x). */
+static void turnRound(float v[3], float cb, float sb) {
+  const float x = v[0], z = v[2];
+  v[0] = x * cb - z * sb;
+  v[2] = x * sb + z * cb;
+}
+
+void scene3dLookSkyMarkWayAt(int mark, float height, float bearing,
+                             float way[3], float right[3], float up[3]) {
+  scene3dLookSkyMarkWay(mark, height, way, right, up);
+  if (bearing == 0.0f) return;
+  const float b = bearing * 0.017453292519943295f;
+  const float cb = cosf(b), sb = sinf(b);
+  turnRound(way, cb, sb);
+  turnRound(right, cb, sb);
+  turnRound(up, cb, sb);
 }
 
 void scene3dLookFromSkin(Scene3dLook *look, const SkinScene3d *skin) {
@@ -446,6 +509,12 @@ void scene3dLookFromSkin(Scene3dLook *look, const SkinScene3d *skin) {
     to[2] = (uint8_t)(rgb & 0xff);
     look->haveGround = true;
   }
+  /* No dots on the deep sea unless the skin gives them: the same colour as
+   * the sea is none. */
+  if (skin->seaDots == SKIN_COLOUR_NONE) {
+    memcpy(look->ground.seaDots, look->ground.deepSea,
+           sizeof(look->ground.seaDots));
+  }
 
   /* The repeats lie in a row in the surfaces' order. Held to their range
    * again for a section filled in by hand. */
@@ -487,8 +556,136 @@ void scene3dLookFromSkin(Scene3dLook *look, const SkinScene3d *skin) {
   if (skin->boatSplash == SKIN_SWITCH_OFF) {
     look->aliveOff |= SCENE3D_ALIVE_SPLASHES;
   }
+  if (skin->waterGrid == SKIN_SWITCH_OFF) {
+    look->frameFlags |= SCENE3D_FRAME_NO_WATER_GRID;
+  }
+  if (skin->roofGrid == SKIN_SWITCH_OFF) {
+    look->frameFlags |= SCENE3D_FRAME_NO_ROOF_GRID;
+  }
+  if (skin->grid == SKIN_SWITCH_ON) {
+    look->grid = 1;
+    look->frameFlags |= SCENE3D_FRAME_GRID_LIGHT;
+  } else if (skin->grid == SKIN_SWITCH_OFF) {
+    look->grid = -1;
+  }
+  if (skin->roadTile == SKIN_SWITCH_ON) {
+    look->ground.roadTile = 1;
+    look->haveGround = true;
+  }
+  if (skin->bridgePosts == SKIN_SWITCH_ON) {
+    look->ground.bridgePosts = 1;
+    look->haveGround = true;
+  }
+  if (skin->craterTile == SKIN_SWITCH_ON) {
+    look->ground.craterTile = 1;
+    look->haveGround = true;
+  }
+  if (skin->waterTile == SKIN_SWITCH_ON) {
+    look->ground.waterTile = 1;
+    look->haveGround = true;
+  }
+  if (skin->shoreTile == SKIN_SWITCH_ON) {
+    look->ground.shoreTile = 1;
+    look->haveGround = true;
+  }
+  if (skin->seaDotsFlat == SKIN_SWITCH_ON) {
+    look->ground.seaDotsFlat = 1;
+    look->haveGround = true;
+  }
+  if (SKIN_NUMBER_SET(skin->seaDotsShallow) ||
+      SKIN_NUMBER_SET(skin->seaDotsDeep)) {
+    float lo = SKIN_NUMBER_SET(skin->seaDotsShallow) ? skin->seaDotsShallow : 0.0f;
+    float hi = SKIN_NUMBER_SET(skin->seaDotsDeep) ? skin->seaDotsDeep : lo;
+    if (hi < lo) hi = lo;
+    look->ground.seaDotsShallow = (uint8_t)(lo * 100.0f + 0.5f);
+    look->ground.seaDotsDeep = (uint8_t)(hi * 100.0f + 0.5f);
+    look->haveGround = true;
+  }
+  if (SKIN_NUMBER_SET(skin->seaBedDepth)) {
+    look->ground.seaBedDepth = skin->seaBedDepth;
+    look->haveGround = true;
+  }
+  if (SKIN_NUMBER_SET(skin->riverBedDepth)) {
+    look->ground.riverBedDepth = skin->riverBedDepth;
+    look->haveGround = true;
+  }
+  if (SKIN_NUMBER_SET(skin->seaDrop)) {
+    look->ground.seaDrop = skin->seaDrop;
+    look->haveGround = true;
+  }
+  if (SKIN_NUMBER_SET(skin->waterOpacity)) {
+    look->waterOpacity = skin->waterOpacity;
+  }
+  if (SKIN_NUMBER_SET(skin->bankSlope)) {
+    look->ground.riverBankSlope = skin->bankSlope;
+    look->haveGround = true;
+  }
+  if (colourOf(skin->riverBedDark, look->riverBedDark)) {
+    if (!colourOf(skin->riverBedSpeck, look->riverBedSpeck)) {
+      memcpy(look->riverBedSpeck, look->riverBedDark,
+             sizeof look->riverBedSpeck);
+    }
+    look->ground.riverDirt = 1;
+    look->haveGround = true;
+  }
+  if (SKIN_NUMBER_SET(skin->riverAbsorption)) {
+    look->riverAbsorption = skin->riverAbsorption;
+  }
+  if (SKIN_NUMBER_SET(skin->riverOpacity)) {
+    look->riverOpacity = skin->riverOpacity;
+  }
+  if (SKIN_NUMBER_SET(skin->waterRipples)) {
+    look->waterFlat = 1.0f - skin->waterRipples;
+  }
+  if (SKIN_NUMBER_SET(skin->waterBlotches)) {
+    look->waterUnblotched = 1.0f - skin->waterBlotches;
+  }
+  if (SKIN_NUMBER_SET(skin->riverEdge)) {
+    look->riverEdge = skin->riverEdge;
+  }
+  if (SKIN_NUMBER_SET(skin->riverBankWet)) {
+    look->riverBankDry = 1.0f - skin->riverBankWet;
+  }
+  if (SKIN_NUMBER_SET(skin->bankSteps)) {
+    look->riverBankSteps = floorf(skin->bankSteps + 0.5f);
+  }
+  if (SKIN_NUMBER_SET(skin->waterAbsorption)) {
+    look->waterAbsorption = skin->waterAbsorption;
+    look->ground.seaBedMark = 1;
+    look->haveGround = true;
+    if (!colourOf(skin->waterAbyss, look->waterAbyss)) {
+      /* a dark navy, not black */
+      look->waterAbyss[0] = 0.0f;
+      look->waterAbyss[1] = 0.06f;
+      look->waterAbyss[2] = 0.13f;
+    }
+  }
+  if (skin->wallBricks == SKIN_SWITCH_ON) {
+    look->ground.wallBricks = 1;
+    look->haveGround = true;
+  }
+  if (skin->horizonSea == SKIN_SWITCH_ON) {
+    look->frameFlags |= SCENE3D_FRAME_HORIZON_SEA;
+  }
   if (skin->roadSettle == SKIN_SWITCH_OFF) {
     look->aliveOff |= SCENE3D_ALIVE_ROAD_SETTLE;
+  }
+  if (skin->buildWork == SKIN_SWITCH_OFF) {
+    look->aliveOff |= SCENE3D_ALIVE_BUILD_WORK;
+  }
+  if (skin->pillPickUp == SKIN_SWITCH_OFF) {
+    look->aliveOff |= SCENE3D_ALIVE_PILL_PICKUP;
+  }
+  look->baseRise = skin->baseRise == SKIN_SWITCH_ON;
+  look->revealSpeed = 0.0f;
+  look->treeSingle = skin->treePlanting == SKIN_PLANTING_SINGLE ||
+                     skin->treePlanting == SKIN_PLANTING_TILE;
+  look->treeByTile = skin->treePlanting == SKIN_PLANTING_TILE;
+  if (SKIN_NUMBER_SET(skin->revealSpeed)) {
+    float r = skin->revealSpeed;
+    if (r < SKIN_SCENE3D_REVEAL_SPEED_MIN) r = SKIN_SCENE3D_REVEAL_SPEED_MIN;
+    if (r > SKIN_SCENE3D_REVEAL_SPEED_MAX) r = SKIN_SCENE3D_REVEAL_SPEED_MAX;
+    look->revealSpeed = r;
   }
   look->shoreBand = skin->shoreBand == SKIN_SWITCH_ON    ? SCENE3D_SHORE_BAND_ON
                     : skin->shoreBand == SKIN_SWITCH_OFF ? SCENE3D_SHORE_BAND_OFF
@@ -547,6 +744,13 @@ bool scene3dLookSame(const Scene3dLook *a, const Scene3dLook *b) {
   return memcmp(a, b, sizeof *a) == 0;
 }
 
+bool scene3dLookGrid(const Scene3dLook *look, bool setting) {
+  if (look != NULL && look->grid != 0) {
+    return look->grid > 0;
+  }
+  return setting;
+}
+
 const Scene3dGroundColours *scene3dLookGround(const Scene3dLook *look) {
   return look != NULL && look->haveGround ? &look->ground : NULL;
 }
@@ -558,6 +762,29 @@ void scene3dLookFrame(const Scene3dLook *look, Scene3dGpuFrame *frame,
   frame->flags |= look->frameFlags;
   frame->style = look->style;
   frame->palette = scene3dLookPalette(look);
+  frame->waterOpacity = look->waterOpacity;
+  frame->waterAbsorption = look->waterAbsorption;
+  frame->waterLevel = SCENE3D_SEA_LEVEL - look->ground.seaDrop;
+  frame->seaDrop = look->ground.seaDrop;
+  memcpy(frame->waterAbyss, look->waterAbyss, sizeof frame->waterAbyss);
+  frame->riverDirt = look->ground.riverDirt != 0;
+  frame->riverAbsorption = look->riverAbsorption;
+  frame->riverBedDepth = look->ground.riverBedDepth;
+  frame->riverOpacity = look->riverOpacity;
+  frame->waterFlat = look->waterFlat;
+  frame->waterUnblotched = look->waterUnblotched;
+  frame->riverEdge = look->riverEdge;
+  frame->riverBankDry = look->riverBankDry;
+  frame->riverBankSteps = look->riverBankSteps;
+  for (i = 0; i < 3; i++) {
+    /* The dark and the fleck, and the bed's own colours, the river's and
+       the deep sea's, which the ground's vertices carry with its dimming
+       and tint: the drawer takes the dark and the fleck against them. */
+    frame->riverDirtDark[i] = look->riverBedDark[i];
+    frame->riverDirtSpeck[i] = look->riverBedSpeck[i];
+    frame->riverDirtBed[i] = (float)look->ground.riverBed[i] / 255.0f;
+    frame->riverDirtSeaBed[i] = (float)look->ground.seaBed[i] / 255.0f;
+  }
   memcpy(frame->materials, look->materials, sizeof frame->materials);
   for (i = 0; i < 3; i++) {
     frame->skyTop[i] = look->skyTop[i];
@@ -595,6 +822,10 @@ void scene3dLookFrame(const Scene3dLook *look, Scene3dGpuFrame *frame,
                                  : SCENE3D_SKY_SOUTH_GLOW)) {
       frame->markGlow[i] = look->markGlow[i];
     }
+    if (look->skyFlags & (i == 0 ? SCENE3D_SKY_NORTH_HEIGHT
+                                 : SCENE3D_SKY_SOUTH_HEIGHT)) {
+      frame->markHeights[i] = look->markHeights[i];
+    }
   }
   if (look->skyFlags & SCENE3D_SKY_HEIGHT) frame->markHeight = look->markHeight;
   if (look->skyFlags & SCENE3D_SKY_BRIGHTENING) {
@@ -602,6 +833,30 @@ void scene3dLookFrame(const Scene3dLook *look, Scene3dGpuFrame *frame,
   }
   if (look->skyFlags & SCENE3D_SKY_CLOUDS_EAST) {
     frame->cloudsEast = look->cloudsEast;
+  }
+  if (look->skyFlags & SCENE3D_SKY_CLOUDS_SOUTH) {
+    frame->cloudsSouth = look->cloudsSouth;
+  }
+  if (look->skyFlags & SCENE3D_SKY_BEARING) {
+    frame->markBearing = look->markBearing;
+  }
+  if (look->skyFlags & SCENE3D_SKY_TURN) {
+    frame->skyBearing = look->skyBearing;
+  }
+  if (look->haveSunBearing || look->haveSunHeight) {
+    /* The view's light (viewFrameLight) from the skin's way round and
+     * height, each the view's own where the skin gives none. */
+    float b = look->haveSunBearing ? look->sunBearing : SCENE3D_LIGHT_BEARING;
+    float across = 0.6103278f, down = 0.8f;
+    if (look->haveSunHeight) {
+      float h = look->sunHeight * 0.017453292519943295f;
+      across = cosf(h);
+      down = sinf(h);
+    }
+    scene3dLookLightDir(b, across, down, frame->lightDir);
+  }
+  if (look->haveSunCurve) {
+    frame->sunCurve = look->sunCurve;
   }
   if (look->haveHazeDistance && frame->fogEnd > frame->fogStart) {
     frame->fogStart = hazeFrom + (frame->fogStart - hazeFrom) *

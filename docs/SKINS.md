@@ -789,6 +789,7 @@ shade of the team colour. A name the game does not know is `plain`.
 | `track_left`, `track_right` | A tank's left (-x) or right (+x) track. Its links run round as the tank drives. A part named just `track` is split into the two by which side of x = 0 each point is on. |
 | `gun` | Slides back when the gun fires, and is raised to point over the ground ahead: see [The gun](#the-gun). |
 | `turret` | A tank's turret, drawn as `plain`, where the model has no node named `turret`: see [The turret](#the-turret). `turret_team` and its shades are the same in the team colour. |
+| `seam` | A thin tube along an edge, drawn as a line: its points lie round the tube's middle, each normal pointing out from it. Lit as `plain`. Far off, where the tube would be thinner than about a pixel, it is drawn about a pixel wide, so it never fades away. The Blocky 2 Andrew skin's black lines along its walls' and roofs' edges are `seam` parts. |
 | `flag` | Waves as cloth, more the further a point is from the pole it hangs on, which the game finds from the rest of the model: the base's flag. |
 | `bow_wave` | White water that shows only while a boat is under way. |
 | `foam` | White water lying on the surface, broken into drifting patches. |
@@ -1028,6 +1029,8 @@ did.
   kind covers, whichever covers less, so a forest still hides a tank in it.
 - Each file is held to the size rule against the bigger of the built-in
   round tree and fir of its own kind: a tree may stand as tall as a fir.
+  A tree at least nine tenths of a square wide both ways, as one tree to a
+  square (`TreePlanting=Single`) may be, may also be as low as you like.
 - A part named for a tree's colour class in place of `team` takes that
   colour of the palette (see [The palette](#the-palette)), times the part's
   own colour: `leafdark`, `leaf`, `leaflight`, `wood` and `woodpale` are
@@ -1221,6 +1224,7 @@ always is.
 | `ground_bridge_deck.png` | A bridge's top, its asphalt and its kerbs | `Road`, `BridgeEdge` | `BridgeDeckRepeat` | 1 |
 | `ground_bridge_rail.png` | A bridge's rails | `BridgeRail` | `BridgeRailRepeat` | 1 |
 | `ground_bridge_pier.png` | A bridge's piers, and the sides and underside of its slab | `BridgePier` | `BridgePierRepeat` | 1 |
+| `ground_road_solid.png` | A road's asphalt where the 2D view draws one block with no centre line: a square in a two by two block of road, or a square by itself. With none, `ground_road.png` is drawn there | `Road` | `RoadSolidRepeat` | 1 |
 
 ```ini
 [Scene3d]
@@ -1531,6 +1535,22 @@ the haze when you leave them out. **Name only the keys you change.**
 | `Shore` | The sand along a shore. |
 | `RiverBed` | The bed a river's shallow water is seen over. |
 | `SeaBed` | The bed of deep sea. |
+| `SeaDots` | The dots of the 2D deep sea tile, laid on deep sea as small bumps standing out of the water, each where the tile has its dot. A square beside land or river takes the dots of the corner or side tile the 2D view would show there. Not given, or the same as `DeepSea`: no dots. |
+| `SeaDotsShallow`, `SeaDotsDeep` | Numbers, not colours: how far under the water's surface the `SeaDots` lie, in squares, from `0` to `2.5`. Each dot takes its own depth between the two, picked by its place, the same every time. A dot under the water is one pixel of the tile across and as flat as a dot at the surface. It casts no shadow; the water drawn over it mutes it (`WaterOpacity`), and depth darkens it (`WaterAbsorption`). Not given: the dots stand at the surface. |
+| `SeaDotsFlat` | `On` or `Off`: whether the `SeaDots` are painted flat into the deep sea's surface, each one pixel of the tile, with no sides and no shadow. They are lit, glint and reflect the sky as the water round them does. `SeaDotsShallow` and `SeaDotsDeep` are then not used. Not given: `Off`. |
+| `WaterOpacity` | A number, not a colour: how much of what lies under it the deepest see-through water hides, from `0.05` to `0.93`. Shallower water hides less in step. Not given: `0.93`. |
+| `SeaBedDepth`, `RiverBedDepth` | Numbers, not colours: how far under its surface the deep sea's bed and a river's bed lie, in squares, from `0.05` to `8`. Not given: `0.55` for the deep sea with `WaterTile=On`, `0.27` without, and `0.20` for a river. |
+| `SeaDrop` | A number, not a colour: how far the deep sea's surface lies below a river's, in squares, from `0` to `1`. Not given: `0`, one level. |
+| `WaterAbsorption`, `WaterAbyss` | A number and a colour: the deep sea's bed and the dots under the deep sea's surface go towards `WaterAbyss` the deeper they lie, as light dies in water, by `1 - e^(-WaterAbsorption x depth)`, depth in squares. A crater's floor, a river's bed and a tank that lie as low do not; `WaterAbsorption` from `0.01` to `8`. Shadows there fade out too, gone 1 square down. `WaterAbyss` not given: a dark navy. Not given: nothing darkens. |
+| `RiverBedDark`, `RiverBedSpeck` | Colours. With `WaterTile=On`, a river's bed and its bank are dirt: each 1/16 of a square is `RiverBed`, `RiverBedDark` or, here and there, a fleck of `RiverBedSpeck`, picked by its place, the same every time. The dark lies in blocky blotches, and there is more of it the deeper the bed lies. Finer than a pixel, the cells blend to their average. `RiverBedSpeck` not given: `RiverBedDark`. Where the river meets the deep sea, the deep sea's bed takes `SeaBed` in place of `RiverBed`. The bank above the water and the first 0.04 of a square under it are wet and dark (`RiverBankWet`), and the river has no foam along its banks unless `RiverEdge` gives some, so the water's edge shows no pale line. Set both to `RiverBed` for a plain bed with no pattern. Not given: the bed is `RiverBed` alone, as before. |
+| `RiverAbsorption` | A number, not a colour: with `RiverBedDark`, how fast a river's bed darkens under the river's surface, keeping its colour, by `e^(-RiverAbsorption x depth)`, depth in squares, from `0.01` to `8`. The channel's middle comes out darker than the shallows by its banks. Not given: no darkening. |
+| `RiverOpacity` | A number, not a colour: with `RiverBedDark`, how much a river's deepest water hides, as `WaterOpacity` does for the rest, from `0.05` to `1`. Its shallows are not paled. Past `0.93` the water goes solid all the way to its banks, and at `1` no bed shows at all. Not given: as `WaterOpacity`. |
+| `RiverEdge` | A number, not a colour: with `RiverBedDark`, how much of the shore's light foam lies along a river's banks, from `0` to `1`. Not given: `0`, none. |
+| `RiverBankWet` | A number, not a colour: with `RiverBedDark`, how dark the wet bank above a river's water and just under it is, from `0` (not darkened) to `1`. Not given: `1`. |
+| `BankSteps` | A number, not a colour: with `RiverBedDark`, how many steps a river's bed goes down in, from `0` to `16`. Each step is darker than the one above, with a dark line where it drops. Its edges are ragged by the sixteenth of a square. The ground's shape stays as `BankSlope` gives it. Not given: `0`, no steps. |
+| `BankSlope` | A number, not a colour: with `WaterTile=On`, how far from the land a bank runs down to its bed's full depth, in squares, from `0.18` to `1`. The bank falls steeply first and then ever less steeply, as a worn channel does, so a river one square wide is deepest in its middle. The water over it is as deep as it is, clear over the shallows. Not given: the bank's foot is square, `0.18` out, and the water is as deep as its kind right up to the land. |
+| `WaterRipples` | A number, not a colour: how much of the water's ripples, swell and the sun's glints on them show, from `0` (a flat surface, at every quality) to `1`. The water's depth, opacity and darkening stay as they are. Not given: `1`, as built in. |
+| `WaterBlotches` | A number, not a colour: how much of the water's pale blotches show, from `0` (none) to `1`: its shading in soft patches and its pale patches, and at ultra quality the banks and weed of the bed under it. The ripples, the sun's glints and the sky's reflection stay. Not given: `1`, as built in. |
 | `Grass` | Grass, and the tufts that grow in it close to. |
 | `Swamp` | Swamp, and its reeds. The 3D view adds its own dull purple cast and puddles over this colour. |
 | `Rubble` | The ground of a rubble square. The blocks of broken wall on it follow `Wall`. |
@@ -1678,8 +1698,9 @@ the east**, with a bank of them low over the eastern horizon, leaving the west
 clear. The light that shades the world and casts shadows comes from the
 north-west, the sun's side of the sky, so shadows fall away from the sun.
 
-A skin cannot move the marks: north is always north. It can change how they
-look, and how strong the brightening and the gathering are:
+A skin can turn the marks round the sky with `SkyMarkBearing`; without it,
+north is always north. It can change how they look, and how strong the
+brightening and the gathering are:
 
 | Key | Built in | Range | What it changes |
 | --- | --- | --- | --- |
@@ -1689,9 +1710,17 @@ look, and how strong the brightening and the gathering are:
 | `SouthMark` | about `#dbe5ff` | colour | The moon, or what multiplies `sky_south.png` (built in, white for an image). |
 | `SouthMarkSize` | 2.0 | 0.5 to 12 | How wide the south mark looks, in degrees. |
 | `SouthMarkGlow` | 0.25 | 0 to 3 | The glow round it. |
-| `SkyMarkHeight` | 2.6 | 1 to 25 | How far above the horizon both marks stand, in degrees. The camera behind the tank sees only about five degrees above the horizon: a mark much higher than the built-in is seen only when the player tips the camera up. |
+| `SkyMarkHeight` | 2.6 | 1 to 85 | How far above the horizon both marks stand, in degrees. The camera behind the tank sees only about five degrees above the horizon: a mark much higher than the built-in is seen only when the player tips the camera up. |
+| `NorthMarkHeight` | `SkyMarkHeight` | 1 to 85 | How far above the horizon the north mark stands, in degrees, in place of `SkyMarkHeight`. It moves the sun and the glint on the water with it; the light on the world stays as it is. Give it the same value as `SunHeight`, and `SkyMarkBearing` the same as `SunBearing`, and the sun stands in the sky just where the light comes from. |
+| `SouthMarkHeight` | `SkyMarkHeight` | 1 to 85 | How far above the horizon the south mark stands, in degrees, in place of `SkyMarkHeight`. |
 | `SkyBrightening` | 0.15 | 0 to 0.5 | How much brighter the sky and the haze are looking due north, and darker due south, as a part of their colour: `0.15` is 15%. `0` turns it off. The haze over the far ground follows the sky, so the ground meets the sky behind it in every direction. |
 | `CloudsEast` | 0.85 | 0 to 1 | How strongly the clouds gather in the east. `0` spreads them evenly round the sky, with no bank low in the east; `1` leaves none outside the east. Clouds are never drawn over the marks. |
+| `CloudsSouth` | 0 | 0 to 1 | How far the south-cloud layout takes the place of the sky's own clouds. In it the north is clear, the south is all white cloud, the east has no clouds but fades smoothly from white in the south to the sky's colour in the north, and the west is the sky's colour with more and more clouds the further south. The ways round are the world's. Each side changes evenly all the way round from north to south. The south mark is drawn under the cloud: round it the cloud thins and breaks, so it is seen through thin cloud and in the gaps. `0` is the built-in sky. |
+| `SunBearing` | 325 | 0 to 360 | The way round the sky the light comes from, in degrees clockwise from north, so shadows fall away from it. The built-in is north-west; `0` puts the light with a sun due north. |
+| `SunHeight` | 53 | 10 to 85 | How high over the horizon the light comes from, in degrees: low for long shadows and slopes lit very differently by side, high for short shadows and slopes lit nearly alike. Works with or without `SunBearing`. It moves only the light, not the sun's mark in the sky (`NorthMarkHeight` does that). |
+| `SunCurve` | 1 | 1 to 4 | How sharply the sun's light changes with the way a face looks. `1` is plain light. Above it, a face turned towards the sun gets more light than level ground, and a face turned away gets less, while level ground keeps its own light. So slopes and walls lit from the sun's side stand out brighter, as a pixel bevel draws them. It is the sun's share raised to this power, measured against level ground's. |
+| `SkyMarkBearing` | 0 | 0 to 360 | Turns both marks round the sky: the north mark (the sun) stands this many degrees clockwise from north, and the south mark opposite it. The glint on the water follows the sun. `90` with `SunBearing=90` puts the sun and its light in the east. |
+| `SkyBearing` | 0 | 0 to 360 | Turns the sky's own layout round: its clouds, the bank of cloud low in the east, the `CloudsSouth` layout and the `SkyBrightening` sweep, with the haze over the far ground and the sky mirrored in water. What the built-in sky has due north then stands this many degrees clockwise from north, so `90` puts the clear north of `CloudsSouth=1` in the east. The marks do not turn with it: `SkyMarkBearing` turns them. Left out, the layout is the built-in one. |
 
 ```ini
 [Scene3d]
@@ -1747,6 +1776,19 @@ Trees=Firs
   tree your skin does not give (see [Trees](#trees)): the plain look's round
   trees, or the miniature look's firs, with the wood lying under them where
   you give none. Each look has its own without it.
+- `TreePlanting`, `Mixed`, `Single` or `Tile`: `Mixed`, the one with no
+  `TreePlanting`, stands two or three trees on a forest square, each put,
+  sized, turned and picked among your kinds a little differently, and the
+  middle of a big forest as crowns over shade. `Single` stands one tree, your
+  first kind (`tree_0`), in the middle of every forest square, facing north
+  at its own size, and the whole tree everywhere. A tree may reach the edges
+  of its square. `Tile` is `Single`, but each square's tree is the kind its
+  2D forest tile picks from the squares round it: `tree_0` for the plain
+  forest tile, and `tree_1` to `tree_9` for the edge tiles in `tilenum.h`'s
+  order, `FOREST_SINGLE`, `FOREST_BR`, `FOREST_BL`, `FOREST_AL`,
+  `FOREST_AR`, `FOREST_ABOVE`, `FOREST_BELOW`, `FOREST_LEFT` and
+  `FOREST_RIGHT`. A kind your skin does not give is `tree_0`, and a falling
+  tree is `tree_0`.
 
 ### How the builder lands
 
@@ -1828,6 +1870,245 @@ ShoreBandStrength=1.0
 Ground that your skin draws with its own images (`3d/ground/grass.png` and
 the rest) gets no band, and neither does ground drawn from the tile sheet.
 
+### The sea at the horizon
+
+Below the horizon the sky draws the sea running out to it. By default,
+inside the map, past where the map is drawn, it draws the colour of the
+sky's horizon alone, and outside the map a sea that fades into the horizon
+more slowly than the ground fades into `Haze`. With a `Haze` that differs
+from `SkyHorizon`, that shows as bands: the far ground in the haze's
+colour, then a strip of the horizon's colour, then a bluer sea. A skin can
+have the sea run on under the far map as well, hazed just as the ground is:
+
+```ini
+[Scene3d]
+Haze=#6cb4ff
+SkyHorizon=#6cb4ff
+HorizonSea=On
+```
+
+- `HorizonSea`, `On` or `Off`: whether the sea below the horizon runs
+  under the far map too and fades into the horizon over the same distance
+  as the ground (`HazeDistance`). With no `HorizonSea` it does not, as
+  before. Give `Haze` the same colour as `SkyHorizon` with it, so the
+  ground and the sea fade into the one colour.
+
+### The grid on water
+
+The player's "Faint grid on the ground" setting draws a faint line along the
+edges of the map's squares. In the plain look it is drawn on water too. A
+skin whose water should show no edges at all can keep the line off it:
+
+```ini
+[Scene3d]
+WaterGrid=Off
+```
+
+- `WaterGrid`, `On` or `Off`: whether the grid is drawn on a river and the
+  sea. With no `WaterGrid` it is, as before. The miniature look never draws
+  it on water. It changes nothing where the player has the grid off.
+
+A skin can keep the line off what is built as well, so that a flat roof
+is one even colour:
+
+```ini
+[Scene3d]
+RoofGrid=Off
+```
+
+- `RoofGrid`, `On` or `Off`: whether the grid is drawn on the level tops of
+  what is built: flat roofs, the tops of walls and parapets, and every other
+  plain level top with no image on it (a kerb, a skin's building pieces, the
+  dark face over squares nobody has seen). With no `RoofGrid` it is, as
+  before. The ground and the water keep it (see `WaterGrid` for water).
+  With `Grid=On` (below), so does what lies on the ground: a road's tarmac
+  and its kerbs.
+
+A skin can also turn the grid on, or off, for everyone who plays with it:
+
+```ini
+[Scene3d]
+Grid=On
+```
+
+- `Grid`, `On` or `Off`: whether the grid is drawn with this skin, whatever
+  the player's "Faint grid on the ground" setting says. With no `Grid` the
+  player's setting decides, as before. Photo mode with its markers hidden
+  leaves the grid out either way. `On` also draws the line a little lighter
+  than the ground where the ground is dark, so it shows on black tarmac and
+  black grass, where the usual darker line cannot; on lighter ground it is
+  the usual darker line. It is drawn as well on what lies on the ground in
+  a forest (the shade under the crowns, and a tree model's own flat floor
+  within a twentieth of a square of the ground), and, with `RoofGrid=Off`,
+  on a road's tarmac and kerbs. `WaterGrid` and `RoofGrid` still keep it
+  off water and built tops. Scene3dShot draws the grid as the game does with the
+  setting on: `--grid` draws it even where the skin says `Off`, and
+  `--no-grid` leaves it out.
+
+### Roads laid as the 2D tiles
+
+A skin can lay its roads as the 2D view lays the road tiles:
+
+```ini
+[Scene3d]
+RoadTile=On
+```
+
+- `RoadTile`, `On` or `Off`: with `On`, a road square is asphalt to every
+  edge, with no grass verge and no centre line of the 3D view's own: the
+  `road` image carries the line, so give one with no kerb rows in it. A
+  corner, a junction or a square by itself wears the `road_solid` image,
+  if the skin gives one. A raised kerb, `Kerb` coloured, one sixteenth of
+  a square wide, runs along every side that is not more road, with a
+  post at a corner the road turns round where the square across is not
+  road. A paved field is drawn as before. With no `RoadTile`, or `Off`,
+  roads are as before.
+
+A skin can also give a bridge the 2D tile's rail of posts:
+
+```ini
+[Scene3d]
+BridgePosts=On
+```
+
+- `BridgePosts`, `On` or `Off`: with `On`, along each side of a bridge
+  square over water stand three posts where the 2D tile has them, at
+  pixels 0 to 2, 6 to 9 and 13 to 15, three pixels deep from the edge.
+  Each is `BridgeRail` coloured with a black middle. Between them the
+  water shows in the two outer rows, and the deck is asphalt from the
+  third row, with no kerb and no long rail. With no `BridgePosts`, or
+  `Off`, bridges are as before.
+
+A skin can also give a crater the 2D tile's square edge:
+
+```ini
+[Scene3d]
+CraterTile=On
+```
+
+- `CraterTile`, `On` or `Off`: with `On`, a crater among land is a square
+  pit. The land round it keeps its height right up to its square's edge,
+  and the crater's side falls inside the crater's own square, within a
+  little under a fifth of a square, to a flat bed. Craters side by side
+  are one pit. A crater beside water, and one filling with water, is as
+  before. With no `CraterTile`, or `Off`, a crater is a round dish whose
+  side spreads onto the land round it.
+
+A skin can also give water the 2D tiles' square edge and a bed of its own:
+
+```ini
+[Scene3d]
+WaterTile=On
+```
+
+- `WaterTile`, `On` or `Off`: with `On`, land beside water keeps its
+  height, colour and image right up to its square's edge. The bank falls
+  inside the water's own square, within a little under a fifth of a
+  square, as a crater's side does with `CraterTile`. The bed and bank of
+  a water square are one colour: `RiverBed` under river, `SeaBed` under
+  deep sea, blended where they meet. No land colour or image runs into the
+  water. Deep sea lies deeper: its bed is 0.55 of a square below the
+  water's surface, in place of 0.27. A skin's river pieces (above) stand
+  on river squares.
+  With no `WaterTile`, or `Off`, water is as before.
+
+A skin can also give every shore the 2D tiles' square edge without the rest
+of `WaterTile`:
+
+```ini
+[Scene3d]
+ShoreTile=On
+```
+
+- `ShoreTile`, `On` or `Off`: with `On`, land beside water keeps its
+  height right up to its square's edge, and the bank falls to the bed
+  inside the water's own square, within a little under a fifth of a
+  square, so a corner of land stays square. Where land lies on both sides
+  of a water square's corner, the water's corner is rounded off as the 2D
+  river tiles round it. A shore with a crater beside it, and the Miniature
+  look's beaches, are as before. `WaterTile=On` gives the square shore
+  too, with its own square bank foot in place of the rounded corners, so
+  it does not need `ShoreTile`. With no `ShoreTile`, or `Off`, land and
+  water blend into each other across the shore as before.
+
+A skin's building pieces can also wear bricks that run on from one piece
+to the next:
+
+```ini
+[Scene3d]
+WallBricks=On
+```
+
+- `WallBricks`, `On` or `Off`: with `On`, a building piece's face whose
+  vertices have their u at `512` or more is brick. The 3D view lays the
+  piece's image on that face by where the face lies in the world, one
+  square of the world to the whole image, so the pattern runs on across
+  pieces and round corners however the game turned each piece. An upright
+  face takes the image along it and down it; walking round a building
+  with the wall on the right, the image runs on, so two faces meeting at
+  a corner carry one pattern on round it. A slope that looks south takes
+  the image laid flat from above, as the 2D tiles chequer only that
+  slope. Any other face marked as brick takes the place its u and v give,
+  its u less `512`. With no `WallBricks`, or `Off`, every face takes the
+  place it gives, and as the image repeats, a marked face shows it at its
+  u less 512: give it a place that reads well either way.
+
+### The rim of a flat roof
+
+Along each open side of a flat roof there is a strip: the 3D view's own
+buildings stand a low parapet on it, and a skin's parapet pieces
+(`build_parapet_side.glb` and the rest) stand in it, with the roof itself
+lying inside. A skin whose pieces need a wider or narrower strip, such as a
+bevel as wide as a classic building tile's, can change it:
+
+```ini
+[Scene3dBuildings]
+RoofRim=0.12
+```
+
+- `RoofRim`, from `0.05` to `0.5`: how wide the strip is, as a share of a
+  square. With no `RoofRim` it is `0.12`, as before. A skin's parapet pieces
+  should draw their slope or wall across this same width, or the roof shows
+  a gap or covers the piece. At ultra quality the miniature look's dirt along
+  a parapet stays at the built-in width.
+
+The 3D view's flat roofs change tone a little from one block of squares
+to the next. A skin whose roofs should be one even colour, lighter or
+darker only by the light, can turn that down:
+
+```ini
+[Scene3dBuildings]
+RoofTones=0
+```
+
+- `RoofTones`, from `0` to `1`: how strong the tones are; `0` is one even
+  colour. With no `RoofTones` it is `1`, as before.
+
+A parapet piece is not told what lies beyond its own side, so at an outside
+corner the two sides' slopes cross. A skin that wants a true hip there gives
+`3d/build_parapet_hip_w.glb` and `3d/build_parapet_hip_e.glb`: the slope
+along the north side, as `build_parapet_side.glb` is made, but hipped at its
+west (or east) end. The 3D view uses one in place of `build_parapet_side.glb`
+wherever the side at that end of the slope is open too. A skin without them
+looks as before.
+
+A skin may give `3d/build_shot_wall.glb`: a whole half building (shot
+building), made over the square from (0, 0) to (1, 1). Where it is given,
+the 3D view uses it for every half building, in a wall's line or not, in
+place of `wall_breach`, `wreck_floor`, `wreck_wall`, `wreck_inside` and
+`spill_strip`. It is never turned, so north in the model is always north on
+the map, and an image laid over its top shows from above as the 2D tile
+does. A skin without it looks as before.
+
+With `WaterTile=On` (below) a skin may give a piece for each river tile
+that has land in its edge: `3d/build_river_end1.glb` to `river_end4`,
+`river_surround`, `river_side1`, `river_side2`, `river_oneside1` to
+`river_oneside4` and `river_corn1` to `river_corn4`, named as the 2D tiles
+are. Each is made over the square from (0, 0) to (1, 1), with its top at 0
+where the land's height is; what lies below 0 is stretched down to the bed
+under the water. It is never turned. The 3D view stands it on every river
+square drawn with that tile, so the land shows where the 2D tile has it.
+
 ### Chimney smoke
 
 At ultra quality some of the chimneys on the miniature look's pitched roofs
@@ -1873,6 +2154,9 @@ with `On` or `Off`, and recolour it in `[Scene3dPalette]`:
 CraterSmoke=Off
 BoatSplash=Off
 RoadSettle=Off
+BuildWork=Off
+PillPickUp=Off
+RevealSpeed=5
 
 [Scene3dPalette]
 FxCraterSmoke=#bab2a6
@@ -1897,6 +2181,23 @@ FxRoadFresh=#1c1c20
   off its edges. Nothing shows before the square changes. Medium quality
   and up, six squares at once at most. A wall and a pillbox have their
   boarding, which this leaves as it was.
+- `BuildWork`: the builder's work as he does it. A wall or a pillbox he
+  puts down is boarded round while it goes up, building throws up dust or
+  ripples, a new road settles (as `RoadSettle`), and the trees of a forest
+  square that is cut down fall and shed leaves. `Off` shows what he builds
+  or cuts as it now is the moment the square changes, with none of this.
+  It also stops the fall of trees shot down. The game is the same either
+  way.
+- `PillPickUp`: a dead pillbox a tank picks up shrinks away towards the
+  tank. `Off` has it gone the moment it is picked up.
+- `BaseRise`, the other way round, is `Off` unless a skin turns it `On`:
+  a tank on a base then rides up on the base model's top, tilting over its
+  steps as it does on the pieces lying on rubble. It only changes how the
+  tank is drawn: it drives as fast as ever. Painted ground only.
+- `RevealSpeed`, from `0.25` to `10`: how many times as fast ground coming
+  into sight brightens and ground going out of it dims, and how fast the
+  light runs out across newly seen ground. `1` is the built-in: 0.7 seconds
+  in, 0.6 seconds out and 10 squares a second.
 
 ### The palette
 

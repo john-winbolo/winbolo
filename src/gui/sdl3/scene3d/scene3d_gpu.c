@@ -147,7 +147,7 @@ static const float kScene3dCutColour[4][3] = {
  * that is finished afterwards. */
 #define SCENE3D_GLOW_TIMES 2.8f
 /* The level of the sea drawn behind the scene, outside the map: the ground
- * builder's sea level. */
+ * builder's sea level, less the skin's SeaDrop (Scene3dGpuFrame.seaDrop). */
 #define SCENE3D_BACKDROP_SEA_LEVEL (-0.10f)
 
 /* 200 pi seconds, about ten and a half minutes. The vertex shader's rates
@@ -192,7 +192,9 @@ typedef struct Scene3dVertexUniforms {
    * and is 0 in any other. */
   float flags[SCENE3D_FLAGS_DOWN][4];
   /* The draw's own ride on the swell (Scene3dGpuDraw.swell): how far it is
-   * lifted, its nose up and its right side down, and not used. */
+   * lifted, its nose up and its right side down. And the picture's height
+   * in pixels, which a seam's pipe is kept about a pixel wide by
+   * (SCENE3D_MATERIAL_SEAM), 0 as the light sees the mesh. */
   float swell[4];
   /* Trees growing on squares that have just become forest
    * (scene3dEntitiesGrowingIn): x and y the square, z how far grown, w the
@@ -266,7 +268,9 @@ typedef struct Scene3dFragmentUniforms {
   float groundScale[SCENE3D_GPU_SURFACE_ROWS][4];
   /* A model's maps at ultra quality (Scene3dGpuDraw.normalMap): 1 where the
    * draw has a normal map, 1 where it has a finish map, the normal map's
-   * scale, not used. */
+   * scale; and, for the whole frame, how far the sky's layout is turned
+   * clockwise round (SkyBearing), in radians, so the haze and the water's
+   * mirrored sky brighten the way the sky does. */
   float maps[4];
   /* Ultra quality's light: 1 to light surfaces as ultra does, 1 to draw
    * the miniature look's surfaces, palette and finish, how much less ground
@@ -302,6 +306,31 @@ typedef struct Scene3dFragmentUniforms {
   /* The squares the picture is kept to (SCENE3D_FRAME_WINDOW): west, north,
    * east and south edges, the east below the west for none. */
   float window[4];
+  /* Under the deep sea: how fast what lies on its bed darkens per square
+   * of depth (0 for not at all) and the sea's surface; how far a river's
+   * bed lies under a river's surface, and that surface; and the colour the
+   * deep sea's bed darkens to. */
+  float deep[4];
+  float abyss[4];
+  /* A river's bed of dirt: what its dark and its fleck multiply the bed's
+   * colour by, and 1 where there is one; how fast it darkens under a
+   * river's surface. */
+  float dirtDark[4];
+  float dirtSpeck[4];
+  /* How much of the water's ripples, glints and blotches show: 1 as built
+   * in, 0 a plain flat surface; over a river's bed of dirt, how much light
+   * foam lies along its banks, what its wet bank's colour is multiplied
+   * by, and how many steps its bed goes down in. */
+  float water[4];
+  /* How much of the water's pale blotches show: 1 as built in, 0 none. */
+  float waterMore[4];
+  /* Under a river's bed of dirt: the bed's own colours, the river's and the
+   * deep sea's, 0..1. */
+  float dirtBed[4];
+  float dirtSeaBed[4];
+  /* x: the shadow map's side in pixels, which the sun's shadow test allows
+   * half a pixel of for a surface the light meets at a slant. */
+  float shadowMapSize[4];
 } Scene3dFragmentUniforms;
 
 /* The fragment shader's second cbuffer, byte for byte: what stays the same
@@ -438,11 +467,16 @@ typedef struct Scene3dSkyUniforms {
   float horizon[4];   /* rgb; how strongly clouds are drawn, 0..1 */
   float zenith[4];    /* rgb; the time */
   float sea[4];       /* rgb; its level */
-  float write[4];     /* x: the alpha to write */
+  float write[4];     /* x: the alpha to write; y: the bank of cloud; z: the
+                         south-cloud layout, 0..1 */
   float cloud[4];     /* rgb: the clouds' colour; how far they gather in the
                          east */
   float ultra[4];     /* 1 for the fuller sky of ultra quality; the
                          palette's WaterSkyColour, WaterSky and WaterGlint */
+  float turn[4];      /* the cosine and sine of how far the sky's layout is
+                         turned clockwise round (SkyBearing); where the
+                         haze begins and where it is whole, for the sea
+                         below the horizon (HorizonSea), or 0, 0 */
 } Scene3dSkyUniforms;
 
 typedef struct Scene3dBloomUniforms {
@@ -2419,6 +2453,21 @@ static bool scene3dVertexShore(const Scene3dVertex *v) {
          v->tag[1] <= SCENE3D_SHORE_MOST + 0.01f;
 }
 
+/* Whether a vertex is a river's bed of dirt (SCENE3D_BED_DIRT, less the
+ * deep sea's share), which is level ground as one that carries nothing is;
+ * or ground or a dot under the deep sea marked for WaterAbsorption
+ * (SCENE3D_BED_SEA), which is too. */
+static bool scene3dVertexBedDirt(const Scene3dVertex *v) {
+  if (v->tag[0] == SCENE3D_MATERIAL_GROUND &&
+      v->tag[1] <= SCENE3D_BED_DIRT + 0.01f &&
+      v->tag[1] >= SCENE3D_BED_DIRT - 1.01f) {
+    return true;
+  }
+  return v->tag[0] < SCENE3D_MATERIAL_GLOW &&
+         v->tag[1] < SCENE3D_BED_SEA + 0.01f &&
+         v->tag[1] >= SCENE3D_BED_SEA - 1.01f;
+}
+
 /* Fills in an order for a mesh with something in it. False where memory ran
  * out. */
 static bool scene3dMeshOrderFill(Scene3dGpuMeshOrder *o,
@@ -2531,7 +2580,7 @@ static bool scene3dMeshOrderFill(Scene3dGpuMeshOrder *o,
                                                       : MESH_KIND_SIMPLE;
     } else if (SCENE3D_VERTEX_NAMED(&plain) &&
                ((plain.tag[1] == 0.0f && plain.tag[0] < SCENE3D_MATERIAL_GLOW) ||
-                scene3dVertexShore(&plain))) {
+                scene3dVertexShore(&plain) || scene3dVertexBedDirt(&plain))) {
       float e1[3], e2[3];
       for (int k = 0; k < 3; k++) {
         e1[k] = v1->pos[k] - v0->pos[k];
@@ -3548,6 +3597,7 @@ static void scene3dShadowBegin(Scene3dGpu *gpu, float strength,
   if (fu->shadow[1] < 1.0f / (float)gpu->shadowSize) {
     fu->shadow[1] = 1.0f / (float)gpu->shadowSize;
   }
+  fu->shadowMapSize[0] = (float)gpu->shadowSize;
 }
 
 /* Which way the middle of the picture looks, and how far along that line the
@@ -3622,6 +3672,21 @@ static void scene3dShadowFit(const float eye[3], const float dir[3],
   *radius = r;
 }
 
+/* How high a mark stands over the horizon in a frame, in degrees: its own
+ * height, else both marks' height, else the built-in. */
+static float scene3dSkyMarkHeight(const Scene3dGpuFrame *frame, int m) {
+  const uint32_t own = m == SCENE3D_SKY_NORTH ? SCENE3D_SKY_NORTH_HEIGHT
+                                              : SCENE3D_SKY_SOUTH_HEIGHT;
+  if (frame->skyFlags & own) return frame->markHeights[m];
+  if (frame->skyFlags & SCENE3D_SKY_HEIGHT) return frame->markHeight;
+  return SCENE3D_SKY_BUILT_IN_HEIGHT;
+}
+
+/* How far round the sky a frame turns its marks, in degrees clockwise. */
+static float scene3dSkyMarkBearing(const Scene3dGpuFrame *frame) {
+  return (frame->skyFlags & SCENE3D_SKY_BEARING) ? frame->markBearing : 0.0f;
+}
+
 /* The marks in the sky for a frame: due north the sun, due south a pale
  * moon, each in the frame's own colour, size and glow where it gives them,
  * and each drawn from the skin's image where there is one. The sun is the
@@ -3642,15 +3707,13 @@ static void scene3dSkyMarks(const Scene3dGpu *gpu, const Scene3dGpuFrame *frame,
                                         SCENE3D_SKY_BUILT_IN_SOUTH_SIZE};
   static const float kGlowBuiltIn[2] = {SCENE3D_SKY_BUILT_IN_NORTH_GLOW,
                                         SCENE3D_SKY_BUILT_IN_SOUTH_GLOW};
-  const float height = (frame->skyFlags & SCENE3D_SKY_HEIGHT)
-                           ? frame->markHeight
-                           : SCENE3D_SKY_BUILT_IN_HEIGHT;
   for (int m = 0; m < 2; m++) {
     const bool image = gpu->skyImages[m] != NULL;
+    const float height = scene3dSkyMarkHeight(frame, m);
     const float size = (frame->skyFlags & kSize[m]) ? frame->markSize[m]
                                                      : kSizeBuiltIn[m];
-    scene3dLookSkyMarkWay(m, height, su->markWay[m], su->markRight[m],
-                          su->markUp[m]);
+    scene3dLookSkyMarkWayAt(m, height, scene3dSkyMarkBearing(frame),
+                            su->markWay[m], su->markRight[m], su->markUp[m]);
     su->markWay[m][3] = SDL_tanf(size * 0.5f * 0.017453292519943295f);
     su->markRight[m][3] = (frame->skyFlags & kGlow[m]) ? frame->markGlow[m]
                                                         : kGlowBuiltIn[m];
@@ -3746,7 +3809,7 @@ static void scene3dFinishUltra(Scene3dGpu *gpu, const Scene3dGpuFrame *frame,
                      : 0.0f;
   ff->grade[1] = 0.20f;
   ff->grade[2] = gpu->miniature ? 1.0f : 0.0f;
-  ff->grade[3] = SCENE3D_BACKDROP_SEA_LEVEL;
+  ff->grade[3] = SCENE3D_BACKDROP_SEA_LEVEL - frame->seaDrop;
 }
 
 /* What takes the bright part with high bloom: shafts of light from the sun
@@ -4314,6 +4377,27 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     fu->fogColour[i] = frame->fogColour[i];
     fu->cameraPos[i] = frame->cameraPos[i];
   }
+  /* The skin's SunCurve (scene3d.frag.hlsl's sunFacing), 0 for none. */
+  fu->lightColour[3] = frame->sunCurve;
+  fu->deep[0] = frame->waterAbsorption;
+  fu->deep[1] = frame->waterLevel;
+  fu->deep[2] = frame->riverBedDepth > 0.0f ? frame->riverBedDepth
+                                            : SCENE3D_RIVER_DEPTH;
+  fu->deep[3] = SCENE3D_RIVER_LEVEL;
+  for (int i = 0; i < 3; i++) fu->abyss[i] = frame->waterAbyss[i];
+  for (int i = 0; i < 3; i++) {
+    fu->dirtDark[i] = frame->riverDirtDark[i];
+    fu->dirtSpeck[i] = frame->riverDirtSpeck[i];
+    fu->dirtBed[i] = frame->riverDirtBed[i];
+    fu->dirtSeaBed[i] = frame->riverDirtSeaBed[i];
+  }
+  fu->dirtDark[3] = frame->riverDirt ? 1.0f : 0.0f;
+  fu->dirtSpeck[3] = frame->riverAbsorption;
+  fu->water[0] = 1.0f - frame->waterFlat;
+  fu->water[1] = frame->riverEdge;
+  fu->water[2] = 0.35f + 0.65f * frame->riverBankDry;
+  fu->water[3] = frame->riverBankSteps;
+  fu->waterMore[0] = 1.0f - frame->waterUnblotched;
   /* No window: the east edge below the west. */
   fu->window[2] = -1.0f;
   if (frame->flags & SCENE3D_FRAME_WINDOW) {
@@ -4338,14 +4422,26 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     fu->litTint[1] = (float)SCENE3D_REMEMBERED_G / 255.0f;
     fu->litTint[2] = (float)SCENE3D_REMEMBERED_B / 255.0f;
   }
-  fu->litTint[3] = 1.0f;
+  /* w: what see-through water's alpha is multiplied by, so that the
+   * deepest water hides as much as the skin's WaterOpacity says; 1 for the
+   * built-in SCENE3D_WATER_OPACITY. */
+  fu->litTint[3] = frame->waterOpacity > 0.0f
+                       ? frame->waterOpacity / SCENE3D_WATER_OPACITY
+                       : 1.0f;
+  /* And a river's water over a bed of dirt, as the skin's RiverOpacity
+   * says; without it, as the rest. */
+  fu->abyss[3] = frame->riverOpacity > 0.0f
+                     ? frame->riverOpacity / SCENE3D_WATER_OPACITY
+                     : fu->litTint[3];
   /* White water's colour. */
   for (int i = 0; i < 3; i++) {
     fu->foam[i] = (frame->flags & SCENE3D_FRAME_FOAM_COLOUR)
                       ? frame->foamColour[i]
                       : 1.0f;
   }
-  fu->foam[3] = 1.0f;
+  /* w: 1 where the grid is drawn on water as on the ground, 0 where the
+   * skin keeps it off water (WaterGrid=Off). */
+  fu->foam[3] = (frame->flags & SCENE3D_FRAME_NO_WATER_GRID) ? 0.0f : 1.0f;
   /* What each surface of painted ground is drawn with. */
   SDL_memcpy(fu->groundLayer, gpu->groundLayer, sizeof fu->groundLayer);
   SDL_memcpy(fu->groundScale, gpu->groundScale, sizeof fu->groundScale);
@@ -4458,6 +4554,9 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
                            ? frame->skyBrightening
                            : SCENE3D_SKY_BUILT_IN_BRIGHTENING;
   }
+  fu->maps[3] = (frame->skyFlags & SCENE3D_SKY_TURN)
+                    ? frame->skyBearing * 0.017453292519943295f
+                    : 0.0f;
   fu->shadow[3] = !(frame->flags & SCENE3D_FRAME_GRID) ? 0.0f
                   : frame->gridStrength > 0.0f      ? frame->gridStrength
                                                     : 1.0f;
@@ -4499,6 +4598,9 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
                          ? frame->skyHorizon[i]
                          : frame->fogColour[i];
   }
+  /* w: 1 where the grid is drawn lighter than dark ground (a skin's
+   * Grid=On). */
+  fu->horizon[3] = (frame->flags & SCENE3D_FRAME_GRID_LIGHT) ? 1.0f : 0.0f;
   /* The sea beyond the map, coloured as the sky below does it. */
   {
     static const float kFarSea[3] = {SCENE3D_FAR_SEA_R, SCENE3D_FAR_SEA_G,
@@ -4513,15 +4615,17 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
       fu->farSea[i] = farSea[i] * (frame->ambient[i] +
                                    0.6f * frame->lightColour[i]);
     }
+    /* w: 1 where the skin keeps the grid off plain level tops
+     * (RoofGrid=Off). */
+    fu->farSea[3] = (frame->flags & SCENE3D_FRAME_NO_ROOF_GRID) ? 1.0f : 0.0f;
   }
   /* The sun the sky draws, which the water's glint runs towards. */
   if (!(frame->flags & SCENE3D_FRAME_NO_SKY)) {
     float right[3], up[3];
-    scene3dLookSkyMarkWay(SCENE3D_SKY_NORTH,
-                          (frame->skyFlags & SCENE3D_SKY_HEIGHT)
-                              ? frame->markHeight
-                              : SCENE3D_SKY_BUILT_IN_HEIGHT,
-                          fu->sunWay, right, up);
+    scene3dLookSkyMarkWayAt(SCENE3D_SKY_NORTH,
+                            scene3dSkyMarkHeight(frame, SCENE3D_SKY_NORTH),
+                            scene3dSkyMarkBearing(frame), fu->sunWay, right,
+                            up);
     fu->sunWay[3] = 1.0f;
   }
 
@@ -4580,6 +4684,9 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
                     !(frame->flags & SCENE3D_FRAME_NO_CLOUDS))
                        ? 1.0f
                        : 0.0f;
+    su->write[2] = (frame->skyFlags & SCENE3D_SKY_CLOUDS_SOUTH)
+                       ? frame->cloudsSouth
+                       : 0.0f;
     su->cameraPos[3] = fu->cameraPos[3];
     su->cloud[3] = (frame->skyFlags & SCENE3D_SKY_CLOUDS_EAST)
                        ? frame->cloudsEast
@@ -4589,11 +4696,19 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
                          ? 1.0f - cloudsOver
                          : 0.0f;
     su->zenith[3] = fu->shadow[2];
-    su->sea[3] = SCENE3D_BACKDROP_SEA_LEVEL;
+    su->sea[3] = SCENE3D_BACKDROP_SEA_LEVEL - frame->seaDrop;
     su->ultra[0] = detail->lighting ? 1.0f : 0.0f;
     su->ultra[1] = (float)gpu->palette->number[SCENE3D_PALN_WATER_SKY_COLOUR];
     su->ultra[2] = (float)gpu->palette->number[SCENE3D_PALN_WATER_SKY];
     su->ultra[3] = (float)gpu->palette->number[SCENE3D_PALN_WATER_GLINT];
+    su->turn[0] = SDL_cosf(fu->maps[3]);
+    su->turn[1] = SDL_sinf(fu->maps[3]);
+    /* The skin's HorizonSea: the haze's distances, for the sea below the
+     * horizon to be hazed as the ground is; 0, 0 for the sky's own. */
+    bool horizonSea = (frame->flags & SCENE3D_FRAME_HORIZON_SEA) &&
+                      frame->fogEnd > frame->fogStart;
+    su->turn[2] = horizonSea ? frame->fogStart : 0.0f;
+    su->turn[3] = horizonSea ? frame->fogEnd : 0.0f;
   }
 
   /* How the frame is finished. */
@@ -4919,6 +5034,8 @@ static void scene3dDrawRange(Scene3dGpu *gpu, const Scene3dGpuDraw *draw,
              sizeof gpu->vertexUniforms.track);
   SDL_memcpy(gpu->vertexUniforms.swell, draw->swell,
              sizeof gpu->vertexUniforms.swell);
+  gpu->vertexUniforms.swell[3] =
+      gpu->target != NULL ? (float)gpu->target->height : 0.0f;
   SDL_memcpy(gpu->vertexUniforms.gun, draw->gun,
              sizeof gpu->vertexUniforms.gun);
   gpu->vertexUniforms.turret[0] = draw->turret[0];
@@ -5615,6 +5732,7 @@ void scene3dGpuFrameDraw(Scene3dGpu *gpu, const Scene3dGpuDraw *draw) {
              sizeof gpu->shadowVertexUniforms.track);
   SDL_memcpy(gpu->shadowVertexUniforms.swell, draw->swell,
              sizeof gpu->shadowVertexUniforms.swell);
+  gpu->shadowVertexUniforms.swell[3] = 0.0f;
   SDL_memcpy(gpu->shadowVertexUniforms.gun, draw->gun,
              sizeof gpu->shadowVertexUniforms.gun);
   gpu->shadowVertexUniforms.turret[0] = draw->turret[0];

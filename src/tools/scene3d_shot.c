@@ -40,7 +40,7 @@
  *                [--eye x,y,z] [--target x,y,z] [--up x,y,z]
  *                [--fov degrees] [--msaa 1|2|4|8]
  *                [--fog start,end] [--tile path/to/tile.bmp]
- *                [--compose]
+ *                [--compose] [--tiles-out file.txt]
  *    Scene3dShot --scene sample|models|effects|mines [--slide 0..1] [--zoom z] ...
  *    Scene3dShot --map file.map [--focus mx,my] [--slide 0..1] ...
  *    Scene3dShot --selftest [--out file.png]
@@ -1478,6 +1478,7 @@ typedef struct Options {
   int         unseen[4]; /* a block of squares nobody has seen: x0, y0, x1, y1 */
   bool        unseenGiven;
   const char *terrainOut; /* where to write the map's terrain as text */
+  const char *tilesOut;   /* where to write each square's 2D tile as text */
   const char *wreck;      /* squares turned to half buildings: x,y,x,y... */
   const char *rubble;     /* squares turned to rubble, the same way */
   const char *boats;      /* squares turned to moored boats, the same way */
@@ -1664,6 +1665,8 @@ typedef struct Options {
   float       heroBig;    /* and that the tank on the island blows up */
   float       heroSun;    /* the hero scene's sun, degrees over the horizon */
   bool        noGrid;     /* no grid, as the view's grid setting off */
+  bool        grid;       /* --grid: the grid even where the skin says
+                             Grid=Off */
   Scene3dViewBlurs blurs; /* ground out of sight and the focus blur, as the
                              view's settings for them */
   int         liveHalf;   /* how far each way from the tank the ground is
@@ -1818,7 +1821,8 @@ static int usage(void) {
           "       shake; the frame then carries the values itself\n"
           "       every picture but the board and the sheets is drawn by\n"
           "       the game's 3D view: its light, haze, shadows and faint\n"
-          "       grid (--no-grid for none), the ground live only in the\n"
+          "       grid (--no-grid for none; --grid for it even where the\n"
+          "       skin says Grid=Off), the ground live only in the\n"
           "       classic window round the tank and remembered past it,\n"
           "       the player's own tank in the game's colour (--own-colour\n"
           "       r,g,b another in its place), the ring round it and the\n"
@@ -2035,6 +2039,7 @@ static bool parseOptions(int argc, char **argv, Options *o) {
   memset(o->unseen, 0, sizeof o->unseen);
   o->unseenGiven = false;
   o->terrainOut = NULL;
+  o->tilesOut = NULL;
   o->wreck = NULL;
   o->rubble = NULL;
   o->boats = NULL;
@@ -2125,6 +2130,7 @@ static bool parseOptions(int argc, char **argv, Options *o) {
   o->heroBig = 0.16f;
   o->heroSun = 35.0f;
   o->noGrid = false;
+  o->grid = false;
   o->blurs.sightDim = 1.0f;
   o->blurs.sightBlur = 0.0f;
   o->blurs.sightLine = false;
@@ -2204,6 +2210,10 @@ static bool parseOptions(int argc, char **argv, Options *o) {
     }
     if (strcmp(arg, "--no-grid") == 0) {
       o->noGrid = true;
+      continue;
+    }
+    if (strcmp(arg, "--grid") == 0) {
+      o->grid = true;
       continue;
     }
     if (strcmp(arg, "--sight-line") == 0) {
@@ -2633,6 +2643,8 @@ static bool parseOptions(int argc, char **argv, Options *o) {
       o->unseenGiven = true;
     } else if (strcmp(arg, "--terrain") == 0) {
       o->terrainOut = value;
+    } else if (strcmp(arg, "--tiles-out") == 0) {
+      o->tilesOut = value;
     } else if (strcmp(arg, "--wreck") == 0) {
       o->wreck = value;
     } else if (strcmp(arg, "--rubble") == 0) {
@@ -5616,6 +5628,23 @@ static void shotWriteTerrain(const ShotMap *map, const char *path) {
   }
 }
 
+/* --tiles-out: each square's 2D tile, as the 2D view draws it, one line a
+ * square: x y, the tile's number and where it is on the tile sheet. A
+ * tool can put the 2D view together from these and the sheet. */
+static void shotWriteTiles(const ShotMap *map, const char *path) {
+  FILE *text = fopen(path, "w");
+  if (text == NULL) return;
+  mapViewInit();
+  for (int y = 0; y < MAP_ARRAY_SIZE; y++) {
+    for (int x = 0; x < MAP_ARRAY_SIZE; x++) {
+      uint8_t tile = shotTileAt(map, x, y);
+      fprintf(text, "%d %d %d %d %d\n", x, y, tile, (int)mapViewPosX[tile],
+              (int)mapViewPosY[tile]);
+    }
+  }
+  fclose(text);
+}
+
 /* --unseen: a block of squares nobody has seen. */
 static void shotUnseen(OverviewMap *om, const Options *o) {
   if (!o->unseenGiven) return;
@@ -5768,7 +5797,10 @@ static bool shotViewOpen(ShotView *sv, SDL_GPUDevice *device, const Options *o,
   scene3dViewSetWind(v, !o->noWind);
   scene3dViewSetHullFollows(v, o->hullFollows);
   scene3dViewSetBaseBeams(v, !o->noBeams);
-  scene3dViewSetGrid(v, !o->noGrid);
+  /* As the game has it with its grid setting on: the skin's Grid=Off keeps
+     it out unless --grid asks for it, and --no-grid keeps it out always. */
+  scene3dViewSetGrid(v, !o->noGrid &&
+                            (o->grid || scene3dLookGrid(&gLook, true)));
   scene3dViewSetBlurs(v, &o->blurs);
   scene3dViewSetMarkedPlayer(v, o->noRing ? SCENE3D_VIEW_MARK_NONE
                                           : SCENE3D_VIEW_MARK_SELF);
@@ -6326,6 +6358,7 @@ static bool runViewScene(SDL_GPUDevice *device, const Options *o,
     ok = shotHeights(o);
   }
   if (ok && o->terrainOut != NULL) shotWriteTerrain(&map, o->terrainOut);
+  if (ok && o->tilesOut != NULL) shotWriteTiles(&map, o->tilesOut);
   if (ok) {
     shotFillOverview(om, &map, o->allLive, o->liveHalf, o->pillGround);
     shotUnseen(om, o);
@@ -6671,6 +6704,7 @@ int main(int argc, char **argv) {
     scene3dModelSetPalette(scene3dLookPalette(&gLook));
     scene3dEntitiesSetPalette(scene3dLookPalette(&gLook));
     scene3dEntitiesSetLanding(gLook.landing);
+    scene3dEntitiesSetWater(gLook.ground.seaDrop, gLook.ground.riverBedDepth);
     /* Its gulls and ducks: only those of its files where it has a 3d folder
      * or a look of its own, as the game's view has them. */
     {

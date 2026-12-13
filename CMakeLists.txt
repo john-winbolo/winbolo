@@ -9908,6 +9908,8 @@ bolo_apply_include_rules(Scene3dShot gui)
 #   SkinGenDiorama        builtin_2d (the Diorama skin)
 #   SkinGenClassicBlocky2 classic_blocky (the Classic (blocky) 2 skin)
 #   SkinGenClassicSmooth  classic_smooth (the Classic (smooth) skin)
+#   SkinGenClassicBlocky2Andrew classic_blocky_2_andrew (Andrew's copy of
+#                         Classic (blocky) 2, "Classic (blocky) 2 Andrew")
 #   SkinGenAlien          alien_skin (the Alien skin)
 #   SkinGenTileTest       tile_test, which lays a test map out of a skin's
 #                         2D sprites
@@ -9950,13 +9952,18 @@ elseif(WINBOLO_BUILD_SKIN_GEN AND TARGET Scene3dShot)
     add_executable(SkinGenClassicSmooth
         tools/skin-gen/classic-smooth/classic_smooth.c
         src/third_party/stb/stb_image_write_impl.c)
+    # Andrew's own copy of the Classic (blocky) 2 generator.
+    add_executable(SkinGenClassicBlocky2Andrew
+        tools/skin-gen/classic-blocky-2-andrew/classic_blocky_2_andrew.c
+        src/third_party/stb/stb_image_write_impl.c
+        src/bolo/screencalc.c)
     # alien_skin.c includes the rest of tools/skin-gen/alien/*.c itself.
     add_executable(SkinGenAlien
         tools/skin-gen/alien/alien_skin.c
         src/third_party/stb/stb_image_write_impl.c
         src/bolo/screencalc.c)
     foreach(_t SkinGenDiorama SkinGenClassicBlocky2 SkinGenClassicSmooth
-            SkinGenAlien)
+            SkinGenClassicBlocky2Andrew SkinGenAlien)
         target_include_directories(${_t} PRIVATE ${_skin_gen_includes})
         target_link_libraries(${_t} PRIVATE scene3d ${MATH_LIB})
     endforeach()
@@ -9969,8 +9976,8 @@ elseif(WINBOLO_BUILD_SKIN_GEN AND TARGET Scene3dShot)
     # The build tree's own RPATH, so they find SDL3 where it was built. The
     # sim's public headers only, as for the game's own drawing code.
     foreach(_t SkinGenMiniShot SkinGenHoods SkinGenDiorama
-            SkinGenClassicBlocky2 SkinGenClassicSmooth SkinGenAlien
-            SkinGenTileTest)
+            SkinGenClassicBlocky2 SkinGenClassicSmooth
+            SkinGenClassicBlocky2Andrew SkinGenAlien SkinGenTileTest)
         bolo_apply_include_rules(${_t} gui)
         set_target_properties(${_t} PROPERTIES
             RUNTIME_OUTPUT_DIRECTORY ${_skin_gen_dir}
@@ -9979,7 +9986,8 @@ elseif(WINBOLO_BUILD_SKIN_GEN AND TARGET Scene3dShot)
     # The generators keep helpers that some skins do not use, and build
     # file names in fixed-size buffers.
     foreach(_t SkinGenDiorama SkinGenClassicBlocky2 SkinGenClassicSmooth
-            SkinGenAlien SkinGenTileTest SkinGenHoods)
+            SkinGenClassicBlocky2Andrew SkinGenAlien SkinGenTileTest
+            SkinGenHoods)
         target_compile_options(${_t} PRIVATE -Wno-unused-function
                                -Wno-format-truncation)
     endforeach()
@@ -9990,12 +9998,104 @@ elseif(WINBOLO_BUILD_SKIN_GEN AND TARGET Scene3dShot)
                           OUTPUT_NAME classic_blocky)
     set_target_properties(SkinGenClassicSmooth PROPERTIES
                           OUTPUT_NAME classic_smooth)
+    set_target_properties(SkinGenClassicBlocky2Andrew PROPERTIES
+                          OUTPUT_NAME classic_blocky_2_andrew)
     set_target_properties(SkinGenAlien PROPERTIES OUTPUT_NAME alien_skin)
     set_target_properties(SkinGenTileTest PROPERTIES OUTPUT_NAME tile_test)
     add_custom_target(SkinGenMiniature DEPENDS SkinGenMiniShot SkinGenHoods)
     add_custom_target(SkinGen DEPENDS SkinGenMiniature SkinGenDiorama
-                      SkinGenClassicBlocky2 SkinGenClassicSmooth SkinGenAlien
-                      SkinGenTileTest)
+                      SkinGenClassicBlocky2 SkinGenClassicSmooth
+                      SkinGenClassicBlocky2Andrew SkinGenAlien SkinGenTileTest)
+endif()
+
+# The generated skins, made as part of the game build: each generator below
+# is built and run into <build>/skins/<folder>, beside the game, which lists
+# the skins in <its folder>/skins (skin_source.c, scanLocations). A skin is
+# made again only when its generator is rebuilt (its sources changed) or its
+# skin.ini is missing, so an incremental build does not run them. A skin of
+# the same folder name in the user's own skins folder is listed in its place.
+# Not on Apple, the web, Android or a cross build, where the game does not
+# look beside its program or the generators cannot run here; nothing is
+# generated into data/skins. Miniature is not here: its sprites take minutes
+# and a software Vulkan driver to draw, and it ships in data/skins.
+#   alien                    Alien: 2D and 3D
+#   diorama                  Diorama: 2D only
+# Classic (smooth) and Classic (blocky) 2 are not here either: their
+# generators build with the SkinGen target and run by hand.
+#   classic-blocky-2-andrew  Classic (blocky) 2 Andrew: 3D only
+option(WINBOLO_BUILD_SKINS
+       "Build the generated skins (tools/skin-gen) into <build>/skins" ON)
+if(WINBOLO_BUILD_SKINS AND TARGET WinBolo AND TARGET scene3d
+   AND NOT APPLE AND NOT EMSCRIPTEN AND NOT ANDROID
+   AND NOT CMAKE_CROSSCOMPILING)
+    set(_skins_out ${CMAKE_BINARY_DIR}/skins)
+    set(_skins_bin ${CMAKE_BINARY_DIR}/skin-gen-build)
+    # Each entry: program name | skin folder | sources, comma-separated.
+    set(_skins_list
+        "alien|alien|tools/skin-gen/alien/alien_skin.c,src/bolo/screencalc.c"
+        "diorama|diorama|tools/skin-gen/diorama/builtin_2d.c,src/bolo/screencalc.c"
+        "classic_blocky_2_andrew|classic-blocky-2-andrew|tools/skin-gen/classic-blocky-2-andrew/classic_blocky_2_andrew.c,src/bolo/screencalc.c")
+    set(_skins_outputs)
+    foreach(_entry IN LISTS _skins_list)
+        string(REPLACE "|" ";" _parts "${_entry}")
+        list(GET _parts 0 _name)
+        list(GET _parts 1 _folder)
+        list(GET _parts 2 _srcs)
+        string(REPLACE "," ";" _srcs "${_srcs}")
+        set(_t WinBoloSkinGen_${_name})
+        add_executable(${_t} EXCLUDE_FROM_ALL ${_srcs}
+                       src/third_party/stb/stb_image_write_impl.c)
+        target_include_directories(${_t} PRIVATE src/third_party/stb
+                                   src/gui/sdl3/scene3d src/gui/sdl3)
+        target_link_libraries(${_t} PRIVATE scene3d ${MATH_LIB})
+        bolo_apply_include_rules(${_t} gui)
+        set_target_properties(${_t} PROPERTIES OUTPUT_NAME skingen_${_name})
+        set_flat_output(${_t} ${_skins_bin})
+        if(MSVC)
+            # Tools, not the game: the game's /W4 /WX /sdl would refuse the
+            # helpers some skins leave unused and the like.
+            target_compile_options(${_t} PRIVATE /W1 /WX- /sdl-)
+            target_compile_definitions(${_t} PRIVATE _CRT_SECURE_NO_WARNINGS
+                                       _CRT_NONSTDC_NO_WARNINGS)
+        else()
+            target_compile_options(${_t} PRIVATE -w)
+            set_target_properties(${_t} PROPERTIES
+                                  BUILD_WITH_INSTALL_RPATH FALSE)
+        endif()
+        if(WIN32)
+            # The generator runs at build time and needs SDL3.dll beside it.
+            add_custom_command(TARGET ${_t} POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                        "$<TARGET_FILE:SDL3::SDL3>" "$<TARGET_FILE_DIR:${_t}>")
+        endif()
+
+        set(_args)
+        set(_extra_deps)
+        if(_name STREQUAL "classic_blocky_2_andrew")
+            list(APPEND _args ${CMAKE_SOURCE_DIR}/data/tile.bmp)
+            list(APPEND _extra_deps ${CMAKE_SOURCE_DIR}/data/tile.bmp)
+        endif()
+        list(APPEND _args ${_skins_out}/${_folder})
+        if(_name STREQUAL "diorama")
+            list(APPEND _args --pills=AB)
+        elseif(_name STREQUAL "classic_blocky_2_andrew")
+            list(APPEND _args --trees=blocky)
+        endif()
+        # The whole folder is made afresh, so nothing a changed generator no
+        # longer writes is left behind.
+        add_custom_command(
+            OUTPUT ${_skins_out}/${_folder}/skin.ini
+            COMMAND ${CMAKE_COMMAND} -E rm -rf ${_skins_out}/${_folder}
+            COMMAND ${CMAKE_COMMAND} -E make_directory ${_skins_out}/${_folder}
+            COMMAND $<TARGET_FILE:${_t}> ${_args}
+            DEPENDS ${_t} ${_extra_deps}
+            WORKING_DIRECTORY ${_skins_bin}
+            COMMENT "Generating the ${_folder} skin"
+            VERBATIM)
+        list(APPEND _skins_outputs ${_skins_out}/${_folder}/skin.ini)
+    endforeach()
+    add_custom_target(WinBoloSkins ALL DEPENDS ${_skins_outputs})
+    add_dependencies(WinBolo WinBoloSkins)
 endif()
 
 # unit_test_names_match: every test registered in tests/unit/test_main.c

@@ -55,10 +55,18 @@ static const struct {
       SKIN_SCENE3D_MARK_GLOW_MIN, SKIN_SCENE3D_MARK_GLOW_MAX },
     { "SkyMarkHeight",  offsetof(SkinScene3d, skyMarkHeight),  false,
       SKIN_SCENE3D_MARK_HEIGHT_MIN, SKIN_SCENE3D_MARK_HEIGHT_MAX },
+    { "NorthMarkHeight", offsetof(SkinScene3d, northMarkHeight), false,
+      SKIN_SCENE3D_MARK_HEIGHT_MIN, SKIN_SCENE3D_MARK_HEIGHT_MAX },
+    { "SouthMarkHeight", offsetof(SkinScene3d, southMarkHeight), false,
+      SKIN_SCENE3D_MARK_HEIGHT_MIN, SKIN_SCENE3D_MARK_HEIGHT_MAX },
     { "SkyBrightening", offsetof(SkinScene3d, skyBrightening), false,
       SKIN_SCENE3D_BRIGHTENING_MIN, SKIN_SCENE3D_BRIGHTENING_MAX },
     { "CloudsEast",     offsetof(SkinScene3d, cloudsEast),     false,
       SKIN_SCENE3D_CLOUDS_EAST_MIN, SKIN_SCENE3D_CLOUDS_EAST_MAX },
+    { "CloudsSouth",    offsetof(SkinScene3d, cloudsSouth),    false,
+      SKIN_SCENE3D_CLOUDS_SOUTH_MIN, SKIN_SCENE3D_CLOUDS_SOUTH_MAX },
+    { "SunBearing",     offsetof(SkinScene3d, sunBearing),     false,
+      SKIN_SCENE3D_SUN_BEARING_MIN, SKIN_SCENE3D_SUN_BEARING_MAX },
 };
 #define SKY_KEYS (int)(sizeof(kSkyKeys) / sizeof(kSkyKeys[0]))
 
@@ -165,6 +173,31 @@ int run_scene3d_sky_keys(void) {
 /* A look made from the keys: nothing named changes nothing in a frame; each
  * key sets its own flag and value alone; a section filled in by hand past
  * the ranges is held to them. */
+/* The water's entries of a frame, which a look always sets (its built-in
+ * values with no key): copied from src so the rest can be compared. */
+static void takeLookWater(Scene3dGpuFrame *dst, const Scene3dGpuFrame *src) {
+    dst->waterOpacity = src->waterOpacity;
+    dst->waterAbsorption = src->waterAbsorption;
+    dst->waterLevel = src->waterLevel;
+    dst->seaDrop = src->seaDrop;
+    memcpy(dst->waterAbyss, src->waterAbyss, sizeof dst->waterAbyss);
+    dst->riverDirt = src->riverDirt;
+    dst->riverAbsorption = src->riverAbsorption;
+    dst->riverBedDepth = src->riverBedDepth;
+    dst->riverOpacity = src->riverOpacity;
+    dst->waterFlat = src->waterFlat;
+    dst->waterUnblotched = src->waterUnblotched;
+    dst->riverEdge = src->riverEdge;
+    dst->riverBankDry = src->riverBankDry;
+    dst->riverBankSteps = src->riverBankSteps;
+    memcpy(dst->riverDirtDark, src->riverDirtDark, sizeof dst->riverDirtDark);
+    memcpy(dst->riverDirtSpeck, src->riverDirtSpeck,
+           sizeof dst->riverDirtSpeck);
+    memcpy(dst->riverDirtBed, src->riverDirtBed, sizeof dst->riverDirtBed);
+    memcpy(dst->riverDirtSeaBed, src->riverDirtSeaBed,
+           sizeof dst->riverDirtSeaBed);
+}
+
 int run_scene3d_sky_look(void) {
     Scene3dLook look;
     Scene3dGpuFrame frame, before;
@@ -177,6 +210,7 @@ int run_scene3d_sky_look(void) {
     before.markHeight = 7.0f;   /* a caller's own, kept without the key */
     frame = before;
     scene3dLookFrame(&look, &frame, 0.0f);
+    takeLookWater(&before, &frame);
     UT_ASSERT(memcmp(&frame, &before, sizeof(frame)) == 0);
 
     /* One key alone. */

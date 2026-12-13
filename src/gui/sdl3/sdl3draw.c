@@ -3576,7 +3576,11 @@ static SDL_Texture *scene3dFrame(int w, int h) {
   const bool markers = !gScene3dPhoto.on || gScene3dPhoto.markers;
   scene3dViewSetBaseBeams(gScene3dView,
                           gameFrontView3dHudBaseBeams && markers);
-  scene3dViewSetGrid(gScene3dView, gameFrontView3dGrid && markers);
+  /* The skin's Grid=On or Off overrules the player's setting; photo mode
+     with its markers hidden leaves the grid out whatever either says. */
+  scene3dViewSetGrid(gScene3dView,
+                     markers && scene3dViewSkinGrid(gScene3dView,
+                                                    gameFrontView3dGrid));
   scene3dViewSetGunsightShown(gScene3dView, markers);
   scene3dViewSetShake(gScene3dView, gameFrontView3dShake);
   if (photoCam) {

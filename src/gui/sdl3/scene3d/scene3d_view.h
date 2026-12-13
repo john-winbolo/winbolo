@@ -494,6 +494,10 @@ void scene3dViewSetBaseBeams(Scene3dView *v, bool on);
 /* Whether a faint line is drawn along the edges of the map's squares, on the
  * ground, to judge distance by. Off until it is set. */
 void scene3dViewSetGrid(Scene3dView *v, bool on);
+/* Whether the grid is drawn with the view's skin where the player's own
+ * setting is `setting`: the skin's Grid On or Off where it gives one
+ * (scene3dLookGrid), the setting where not. */
+bool scene3dViewSkinGrid(const Scene3dView *v, bool setting);
 
 /* Keeps the picture to a window of squares (scene3d_window.h), or to none
  * with NULL or a window that is off, which is how a view starts: nothing of

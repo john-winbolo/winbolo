@@ -77,7 +77,7 @@ static bool halvesBounds(const Scene3dMesh *m, uint32_t first, float lo[3],
 
 /* The area of the triangles from firstIndex on that face down, within
  * `near` of the lowest point of the mesh. */
-static float halvesUnderArea(const Scene3dMesh *m, float near) {
+static float halvesUnderArea(const Scene3dMesh *m, float nearBand) {
     float lo[3], hi[3], area = 0.0f;
     uint32_t i;
     if (!halvesBounds(m, 0, lo, hi)) return 0.0f;
@@ -96,8 +96,8 @@ static float halvesUnderArea(const Scene3dMesh *m, float near) {
         n[2] = e1[0] * e2[1] - e1[1] * e2[0];
         len = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
         if (len <= 0.0f || n[1] / len > -0.9f) continue;
-        if (a[1] > lo[1] + near || b[1] > lo[1] + near ||
-            c[1] > lo[1] + near) {
+        if (a[1] > lo[1] + nearBand || b[1] > lo[1] + nearBand ||
+            c[1] > lo[1] + nearBand) {
             continue;
         }
         area += 0.5f * len;
@@ -501,8 +501,8 @@ static float halvesComeDown(Scene3dEntityTopHalf *h, float age, float dt,
         if (top != NULL && h->pos[1] > *top) *top = h->pos[1];
         if (out != NULL) {
             float dx = h->pos[0] - h->landTo[0], dz = h->pos[2] - h->landTo[1];
-            float far = sqrtf(dx * dx + dz * dz);
-            if (far > *out) *out = far;
+            float reach = sqrtf(dx * dx + dz * dz);
+            if (reach > *out) *out = reach;
         }
         if (falls != NULL && h->pos[1] > last + 1e-4f &&
             age - start > 0.5f * h->landTime) {
@@ -679,9 +679,9 @@ int run_scene3d_camera_fire_follow(void) {
     /* With no top half near, it is the fireball, and it stays where it is
        put once the fireball has gone, the wreck still not holding it. */
     {
-        const float far[3] = { 50.0f, 0.0f, 50.0f };
+        const float farAway[3] = { 50.0f, 0.0f, 50.0f };
         float got[3];
-        UT_ASSERT(!scene3dEntitiesTopHalfFrameIn(NULL, far, got));
+        UT_ASSERT(!scene3dEntitiesTopHalfFrameIn(NULL, farAway, got));
         UT_ASSERT(got[0] == 50.0f && got[1] == 0.0f && got[2] == 50.0f);
     }
     scene3dEntitiesReset();

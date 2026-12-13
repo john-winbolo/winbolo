@@ -1057,6 +1057,9 @@ void scene3dViewDestroy(Scene3dView *v) {
   free(v);
 }
 
+/* How far in from its sides a tile's rect is, in sheet pixels. */
+#define TILE_EDGE_IN (1.0f / 64.0f)
+
 bool scene3dViewSetTileSheet(Scene3dView *v, const uint8_t *rgba, int width,
                              int height, const int posX[256],
                              const int posY[256], int scale) {
@@ -1087,10 +1090,17 @@ bool scene3dViewSetTileSheet(Scene3dView *v, const uint8_t *rgba, int width,
     if (x + tile > (float)width || y + tile > (float)height) {
       continue;
     }
-    v->atlas.tile[i].u0 = (x + 0.5f) / (float)width;
-    v->atlas.tile[i].v0 = (y + 0.5f) / (float)height;
-    v->atlas.tile[i].u1 = (x + tile - 0.5f) / (float)width;
-    v->atlas.tile[i].v1 = (y + tile - 0.5f) / (float)height;
+    /* The whole tile, in from its sides by a hair (TILE_EDGE_IN of a sheet
+     * pixel) so that a square's far side never reads the next tile. Half a
+     * pixel in, the tile's outer pixels drew half as wide as the rest, and
+     * a pattern that runs across squares (the building's chequer) showed a
+     * line of small checks along every side. The sampler takes the nearest
+     * pixel and each tile has its own smaller sizes, so no wider margin is
+     * needed. */
+    v->atlas.tile[i].u0 = (x + TILE_EDGE_IN) / (float)width;
+    v->atlas.tile[i].v0 = (y + TILE_EDGE_IN) / (float)height;
+    v->atlas.tile[i].u1 = (x + tile - TILE_EDGE_IN) / (float)width;
+    v->atlas.tile[i].v1 = (y + tile - TILE_EDGE_IN) / (float)height;
   }
   v->haveAtlas = true;
   viewDropChunks(v);
@@ -1794,6 +1804,15 @@ void scene3dViewReadSkinImages(Scene3dView *v) {
   }
 }
 
+/* The kinds of tree the skin's forests pick between
+ * (scene3dSkinTreeSlots), with SCENE3D_TREE_SINGLE where its look plants
+ * one tree to a square (TreePlanting Single). */
+static int viewTreeSlots(const Scene3dView *v, uint32_t *given) {
+  int slots = scene3dSkinTreeSlots(v->skin, given);
+  if (v->look.treeByTile) slots |= SCENE3D_TREE_BY_TILE;
+  return v->look.treeSingle ? slots | SCENE3D_TREE_SINGLE : slots;
+}
+
 void scene3dViewSetLook(Scene3dView *v, const Scene3dLook *look) {
   Scene3dLook now;
   if (v == NULL) {
@@ -1816,8 +1835,13 @@ void scene3dViewSetLook(Scene3dView *v, const Scene3dLook *look) {
   v->lookOwn = !scene3dLookIsBuiltIn(&v->look);
   /* How a builder lands. */
   scene3dEntitiesSetLandingIn(v->entities, v->look.landing);
+  /* And where the water's surface and a river's bed lie. */
+  scene3dEntitiesSetWaterIn(v->entities, v->look.ground.seaDrop,
+                            v->look.ground.riverBedDepth);
   /* And what of the world's small happenings the skin turns off. */
   scene3dEntitiesSetAliveOffIn(v->entities, v->look.aliveOff);
+  /* And whether a tank rides up on a base. */
+  scene3dEntitiesSetBaseRiseIn(v->entities, v->look.baseRise);
   v->modelsGen++;
   /* The look of the world: the miniature one builds its own buildings,
    * ground and trees into the chunks, and the fuller models. */
@@ -1853,7 +1877,7 @@ void scene3dViewSetLook(Scene3dView *v, const Scene3dLook *look) {
   }
   /* And which built-in trees stand in its forests. */
   if (scene3dGroundSeenSetTrees(v->seen, v->look.trees,
-                                scene3dSkinTreeSlots(v->skin, NULL))) {
+                                viewTreeSlots(v, NULL))) {
     viewDropChunks(v);
   }
   /* How the ground's images repeat is the drawer's alone. */
@@ -3572,7 +3596,7 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
      * as their kind does. */
     {
       uint32_t given = 0u;
-      int slots = scene3dSkinTreeSlots(v->skin, &given);
+      int slots = viewTreeSlots(v, &given);
       if (scene3dGroundSeenSetTrees(v->seen, v->look.trees, slots)) {
         viewDropChunks(v);
       }
@@ -3698,8 +3722,9 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
     /* Squares coming into sight brighten and those going out of it dim, in
      * the drawer, so no chunk is built again for it. Nothing comes into
      * sight or goes out of it while the game is paused, so a change made
-     * before it stands half done until the world goes on. */
-    scene3dRevealStep(v->reveal, worldDt);
+     * before it stands half done until the world goes on. A skin's
+     * RevealSpeed runs this clock faster (scene3dLook). */
+    scene3dRevealStepAt(v->reveal, worldDt, v->look.revealSpeed);
     bool revealed = scene3dRevealTexels(v->reveal, v->litTexels);
     if (revealed) {
       v->litSent = false;
@@ -3853,6 +3878,20 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
       }
       scene3dEntityPlaceMatrixIn(v->entities, p, draw.model);
       memcpy(draw.anim, p->anim, sizeof draw.anim);
+      /* A track with no texture of its own is drawn one steady colour, its
+       * links at full blur: the shader's light and dark links (0.55 and
+       * 1.75 of the track's colour, bright enough to bloom) ran along the
+       * tread as the tank drove and flashed white and grey. A textured
+       * track keeps its links' motion and smear. */
+      for (int side = 0; side < 2; side++) {
+        if (model->texture == NULL ||
+            (model->advance[side][0] == 0.0f &&
+             model->advance[side][1] == 0.0f)) {
+          draw.anim[side == 0 ? SCENE3D_ANIM_TRACK_LEFT
+                              : SCENE3D_ANIM_TRACK_RIGHT] =
+              scene3dAnimTrack(0.0f, 1.0f);
+        }
+      }
       memcpy(draw.swell, p->swell, sizeof p->swell);
       if (p->gun != 0.0f && model->gun) {
         /* The barrel raised about its gun parts' back end. */
@@ -4249,8 +4288,7 @@ static bool viewDrawSquarePicture(Scene3dView *v, ViewSquarePicture *p,
   scene3dGroundSeenSetPalette(seen, scene3dLookPalette(&v->look));
   scene3dGroundSeenSetBuildings(seen, scene3dLookBuildings(&v->look));
   scene3dGroundSeenSetCover(seen, scene3dLookCover(&v->look));
-  scene3dGroundSeenSetTrees(seen, v->look.trees,
-                            scene3dSkinTreeSlots(v->skin, NULL));
+  scene3dGroundSeenSetTrees(seen, v->look.trees, viewTreeSlots(v, NULL));
   scene3dGroundSeenSetPieces(seen, &v->seen->pieces);
   scene3dGroundSeenSetModels(seen,
                              miniature ? scene3dSkinBuildModelFull
@@ -4777,6 +4815,10 @@ void scene3dViewSetGrid(Scene3dView *v, bool on) {
   if (v != NULL) {
     v->grid = on;
   }
+}
+
+bool scene3dViewSkinGrid(const Scene3dView *v, bool setting) {
+  return scene3dLookGrid(v != NULL ? &v->look : NULL, setting);
 }
 
 void scene3dViewSetBlurs(Scene3dView *v, const Scene3dViewBlurs *blurs) {

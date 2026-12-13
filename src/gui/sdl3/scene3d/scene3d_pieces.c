@@ -63,6 +63,25 @@
  *    rubble_heap     a rubble square
  *    rubble_wall     a rubble square in the line of a wall,
  *                    the wall east to west
+ *    parapet_hip_w, parapet_hip_e
+ *                    parapet_side where the side at its west
+ *                    (east) end is open too, an outside
+ *                    corner: so the slope can be hipped
+ *                    there; parapet_side where not given
+ *    shot_wall       a half building, the whole square, in
+ *                    place of all the pieces above for it
+ *                    (wall_breach, wreck_floor, wreck_wall,
+ *                    wreck_inside, spill_strip); never turned,
+ *                    so an image over it keeps its north
+ *                    to the north as the 2D tile does
+ *    river_end1 to river_end4, river_surround, river_side1,
+ *    river_side2, river_oneside1 to river_oneside4,
+ *    river_corn1 to river_corn4
+ *                    the land in the edge of the river tile of
+ *                    that name, the whole square, its top at
+ *                    the land's height and below 0 reaching
+ *                    down to the bed; only with WaterTile On,
+ *                    never turned
  *  and the ground cover's, each standing in for one of the
  *  small things the ground builder scatters (scene3d_ground.c,
  *  coverBuild has what each is built as).
@@ -380,6 +399,8 @@ void scene3dBuildingsBuiltIn(Scene3dBuildings *out) {
   out->pieceWeathering = SCENE3D_BUILD_WEATHER;
   out->pieceWeatheringAmount = SCENE3D_BUILD_WEATHERING;
   out->chimneySmoke = SCENE3D_BUILD_SMOKE;
+  out->roofRim = SCENE3D_BUILD_RIM;
+  out->roofTones = SCENE3D_BUILD_TONES;
 }
 
 const Scene3dBuildings kScene3dBuildingsBuiltIn = {
@@ -389,7 +410,7 @@ const Scene3dBuildings kScene3dBuildingsBuiltIn = {
   SCENE3D_BUILD_WALL_RUN,     SCENE3D_BUILD_STOREYS,  SCENE3D_BUILD_DOORS,
   SCENE3D_BUILD_CHIMNEYS,     SCENE3D_BUILD_PROPS,    SCENE3D_BUILD_SPILL,
   SCENE3D_BUILD_AMOUNT,       SCENE3D_BUILD_WEATHER,  SCENE3D_BUILD_WEATHERING,
-  SCENE3D_BUILD_SMOKE
+  SCENE3D_BUILD_SMOKE,        SCENE3D_BUILD_RIM,      SCENE3D_BUILD_TONES
 };
 
 bool scene3dBuildingsIsBuiltIn(const Scene3dBuildings *b) {
@@ -431,6 +452,8 @@ void scene3dBuildingsHold(Scene3dBuildings *b) {
   holdFloat(&b->pieceWeatheringAmount, SCENE3D_BUILD_WEATHERING_MIN,
             SCENE3D_BUILD_WEATHERING_MAX);
   holdFloat(&b->chimneySmoke, SCENE3D_BUILD_SMOKE_MIN, SCENE3D_BUILD_SMOKE_MAX);
+  holdFloat(&b->roofRim, SCENE3D_BUILD_RIM_MIN, SCENE3D_BUILD_RIM_MAX);
+  holdFloat(&b->roofTones, SCENE3D_BUILD_TONES_MIN, SCENE3D_BUILD_TONES_MAX);
 }
 
 /* ---- ground cover ---- */

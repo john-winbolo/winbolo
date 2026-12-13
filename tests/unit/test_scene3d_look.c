@@ -61,6 +61,31 @@ static void sampleFrame(Scene3dGpuFrame *f) {
     f->flags = SCENE3D_FRAME_GRID;
 }
 
+/* The water's entries of a frame, which a look always sets (its built-in
+ * values with no key): copied from src so the rest can be compared. */
+static void takeLookWater(Scene3dGpuFrame *dst, const Scene3dGpuFrame *src) {
+    dst->waterOpacity = src->waterOpacity;
+    dst->waterAbsorption = src->waterAbsorption;
+    dst->waterLevel = src->waterLevel;
+    dst->seaDrop = src->seaDrop;
+    memcpy(dst->waterAbyss, src->waterAbyss, sizeof dst->waterAbyss);
+    dst->riverDirt = src->riverDirt;
+    dst->riverAbsorption = src->riverAbsorption;
+    dst->riverBedDepth = src->riverBedDepth;
+    dst->riverOpacity = src->riverOpacity;
+    dst->waterFlat = src->waterFlat;
+    dst->waterUnblotched = src->waterUnblotched;
+    dst->riverEdge = src->riverEdge;
+    dst->riverBankDry = src->riverBankDry;
+    dst->riverBankSteps = src->riverBankSteps;
+    memcpy(dst->riverDirtDark, src->riverDirtDark, sizeof dst->riverDirtDark);
+    memcpy(dst->riverDirtSpeck, src->riverDirtSpeck,
+           sizeof dst->riverDirtSpeck);
+    memcpy(dst->riverDirtBed, src->riverDirtBed, sizeof dst->riverDirtBed);
+    memcpy(dst->riverDirtSeaBed, src->riverDirtSeaBed,
+           sizeof dst->riverDirtSeaBed);
+}
+
 int run_scene3d_look_frame(void) {
     Scene3dGpuFrame before, after;
     Scene3dLook look;
@@ -73,6 +98,8 @@ int run_scene3d_look_frame(void) {
     sampleFrame(&before);
     after = before;
     scene3dLookFrame(&look, &after, 10.0f);
+    UT_ASSERT(after.waterLevel == SCENE3D_SEA_LEVEL && after.seaDrop == 0.0f);
+    takeLookWater(&before, &after);
     UT_ASSERT(memcmp(&before, &after, sizeof(before)) == 0);
     scene3dLookFrame(NULL, &after, 10.0f);
     UT_ASSERT(memcmp(&before, &after, sizeof(before)) == 0);

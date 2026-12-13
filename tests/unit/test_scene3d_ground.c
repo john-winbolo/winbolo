@@ -374,7 +374,7 @@ int run_scene3d_ground_counts(void) {
      * square with a mine have none, and the budget holds. */
     {
         OverviewMap *wood = makeMap();
-        uint32_t tufts = 0, roof = 0, leaves = 0, unshadowed = 0, far = 0;
+        uint32_t tufts = 0, roof = 0, leaves = 0, unshadowed = 0, farCount = 0;
         int x, y;
         UT_ASSERT(wood != NULL);
         for (x = X0 + 2; x < X0 + 9; x++) {
@@ -514,7 +514,7 @@ int run_scene3d_ground_counts(void) {
                                SCENE3D_LEAF_ANCHOR_STEP;
                 float east = floorf(packed / 128.0f);
                 float south = packed - east * 128.0f;
-                far++;
+                farCount++;
                 UT_ASSERT(east > 1.0f && east < 127.0f && south > 1.0f &&
                           south < 127.0f);
                 {
@@ -530,7 +530,7 @@ int run_scene3d_ground_counts(void) {
         UT_ASSERT(roof >= 9 * (4 + 3 * 15));
         UT_ASSERT(unshadowed >= 9 * 4 + 3 * 15 && unshadowed < roof);
         UT_ASSERT(leaves > 0);
-        UT_ASSERT(far > 0);
+        UT_ASSERT(farCount > 0);
         UT_ASSERT(tufts > 0 && tufts <= 256 * 21 * 3 / 4);
         free(wood);
     }
@@ -1145,6 +1145,27 @@ int run_scene3d_ground_heights(void) {
                                           (float)Y0 + 5.99f) < -0.05f);
         UT_ASSERT(scene3dGroundHeightAtIn(seen, NULL, (float)X0 + 3.5f,
                                           (float)Y0 + 7.01f) < -0.05f);
+        /* With ShoreTile On the land keeps its height right up to its
+         * square's edge, and the bank falls inside the river's square
+         * (the height here stops at the water's surface), so the land
+         * beside the river stays level where it dipped above. */
+        {
+            Scene3dGroundColours shore;
+            scene3dGroundColoursBuiltIn(&shore);
+            shore.shoreTile = 1;
+            UT_ASSERT(scene3dGroundSeenSetColours(seen, &shore));
+            for (z = 5.0f; z <= 5.991f; z += 0.049f) {
+                UT_ASSERT(fabsf(scene3dGroundHeightAtIn(
+                              seen, NULL, (float)X0 + 3.5f,
+                              (float)Y0 + z)) < 1e-4f);
+                UT_ASSERT(fabsf(scene3dGroundHeightAtIn(
+                              seen, NULL, (float)X0 + 3.5f,
+                              (float)Y0 + 13.0f - z)) < 1e-4f);
+            }
+            UT_ASSERT(scene3dGroundSeenSetColours(seen, NULL));
+            UT_ASSERT(scene3dGroundHeightAtIn(seen, NULL, (float)X0 + 3.5f,
+                                              (float)Y0 + 5.99f) < -0.05f);
+        }
         /* A step in height between the land and the bridge is left as it
          * was: the land there is not held to the deck. */
         memset(heights, 0, (size_t)MAP_ARRAY_SIZE * MAP_ARRAY_SIZE);

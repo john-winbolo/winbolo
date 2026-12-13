@@ -223,6 +223,9 @@ static OverviewMap *surfaceMap(uint8_t **heightsOut) {
     AT(6, 2) = HALFBUILDING;
     AT(6, 3) = HALFBUILDING;
     AT(9, 3) = CRATER;
+    /* A road square by itself, which the 2D view draws as one block of
+     * asphalt with no centre line: it wears the line-less road_solid. */
+    AT(0, 10) = ROAD;
     for (x = 0; x < SCENE3D_CHUNK_SQUARES; x++) AT(x, ROAD_ROW) = ROAD;
     for (y = ROAD_ROW + 1; y <= 11; y++) AT(ROAD_COL, y) = ROAD;
     for (x = 2; x <= 4; x++) {

@@ -104,6 +104,8 @@ extern "C" {
 #define SCENE3D_RIVER_DEPTH      0.20f    /* painted water's bed, below its
                                              surface, away from any land */
 #define SCENE3D_SEA_DEPTH        0.27f
+#define SCENE3D_SEA_TILE_DEPTH   0.55f    /* the deep sea's, with WaterTile
+                                             On: well under a river's */
 #define SCENE3D_HALF_WALL_HEIGHT 0.45f    /* a half building's stumps, give
                                              or take 0.2 */
 
@@ -147,6 +149,10 @@ typedef struct Scene3dGroundColours {
   uint8_t shore[3];       /* the sand along a shore */
   uint8_t riverBed[3];
   uint8_t seaBed[3];
+  /* The 2D deep sea tile's dots, laid on deep sea as small bumps where the
+   * tile has them. None where it is the same as deepSea, which is how it is
+   * built in and wherever a skin does not give it. */
+  uint8_t seaDots[3];
   uint8_t wall[3];
   uint8_t wallFoot[3];
   uint8_t wallTop[3];
@@ -161,6 +167,75 @@ typedef struct Scene3dGroundColours {
    * SCENE3D_REMEMBERED_R, _G and _B. It also loses SCENE3D_REMEMBERED_GREY of
    * its colour, except where every channel of this is 255. */
   uint8_t remembered[3];
+  /* Not a colour: 1 to lay a road as the 2D tiles do (RoadTile On), with
+   * asphalt to every edge of its square, no centre line of its own (the
+   * image carries it) and a raised kerb along every side that is not more
+   * road. 0, as built in: asphalt only towards the road's neighbours. */
+  uint8_t roadTile;
+  /* Not a colour: 1 for a bridge's rail as the 2D tile draws it
+   * (BridgePosts On): a row of grey posts with black middles standing
+   * from the square's edge, and the deck asphalt from two pixels in. 0, as
+   * built in: a kerb and a long rail. */
+  uint8_t bridgePosts;
+  /* Not a colour: 1 for a crater among land as the 2D tile draws it
+   * (CraterTile On): a square pit, the land level to its square's edge and
+   * the crater's side falling inside the crater's own square to a flat bed.
+   * 0, as built in: a round dish whose side spreads onto the land. */
+  uint8_t craterTile;
+  /* Not a colour: 1 for water as the 2D tiles draw it (WaterTile On): the
+   * land keeps its height, colour and image to its square's edge; in a
+   * water square the bed and the bank are the bed colour alone and the
+   * bank's foot is square (as CraterTile's); the deep sea's bed lies
+   * SCENE3D_SEA_TILE_DEPTH down; and a river square wears the skin's river
+   * piece for its 2D tile where it gives one. 0, as built in. */
+  uint8_t waterTile;
+  /* Not a colour: 1 to lay a building piece's image on the faces it marks
+   * as brick by where they lie in the world (WallBricks On, see
+   * SCENE3D_PIECE_BRICK_U), so the bricks run on across pieces and round
+   * corners. 0, as built in: each face as the piece gives it. */
+  uint8_t wallBricks;
+  /* Not colours: how far under the water's surface the deep sea's dots
+   * lie, in hundredths of a square, each at its own depth from the shallow
+   * to the deep (SeaDotsShallow, SeaDotsDeep). Both 0, as built in: at the
+   * surface. */
+  uint8_t seaDotsShallow;
+  uint8_t seaDotsDeep;
+  /* 1: the dots are painted flat into the deep sea's surface, lit as its
+   * water is (SeaDotsFlat). 0, as built in. */
+  uint8_t seaDotsFlat;
+  /* Not a colour: 1 where a skin gives a river's bed a pattern of dirt
+   * (RiverBedDark): with WaterTile On the bed and its bank carry
+   * SCENE3D_BED_DIRT in tag[1], less how much of the place is the deep
+   * sea's, which the drawer reads. 0, as built in. */
+  uint8_t riverDirt;
+  /* Not a colour: 1 where what lies under the deep sea darkens with depth
+   * (WaterAbsorption): ground under the deep sea that carries nothing else
+   * carries SCENE3D_BED_SEA in tag[1], less how much of it is the deep
+   * sea's, and so do the dots under it. 0, as built in. */
+  uint8_t seaBedMark;
+  /* Not a colour: 1 for a shore as the 2D tiles draw it (ShoreTile On):
+   * land beside water keeps its height to its square's edge and the bank
+   * falls inside the water's square, a water corner with land on both
+   * sides rounded as the 2D river tile rounds it. WaterTile On does this
+   * too, with its own square bank foot. 0, as built in: land and water
+   * blend across the shore. */
+  uint8_t shoreTile;
+  /* Unused, 0: the bytes before the numbers below are named, so that two
+   * sets of colours compare by their bytes (scene3dLookSame). */
+  uint8_t spare[2];
+  /* Not colours: how far under its surface painted water's bed lies, in
+   * squares, the deep sea's (SeaBedDepth) and a river's (RiverBedDepth);
+   * and how far the deep sea's surface lies below a river's (SeaDrop). Each
+   * 0, as built in: SCENE3D_SEA_TILE_DEPTH or SCENE3D_SEA_DEPTH,
+   * SCENE3D_RIVER_DEPTH, and no drop. */
+  float seaBedDepth;
+  float riverBedDepth;
+  float seaDrop;
+  /* Not a colour: with WaterTile On, how far from the land a river's bank
+   * runs down before its bed is at its full depth, in squares
+   * (BankSlope): shallow by the bank, deepest in the channel's middle.
+   * 0, as built in: the bank's foot is square, CRATER_TILE_WALL out. */
+  float riverBankSlope;
 } Scene3dGroundColours;
 
 void scene3dGroundColoursBuiltIn(Scene3dGroundColours *out);
@@ -195,6 +270,11 @@ typedef enum Scene3dGroundSurface {
   SCENE3D_SURFACE_BRIDGE_DECK, /* a bridge's top, asphalt and kerbs */
   SCENE3D_SURFACE_BRIDGE_RAIL,
   SCENE3D_SURFACE_BRIDGE_PIER, /* its piers and its slab's sides and under */
+  SCENE3D_SURFACE_ROAD_SOLID,  /* a road's asphalt where the 2D view draws
+                                  it as one block with no centre line: a
+                                  square in a two by two block of road, or
+                                  a square of road by itself. A skin with
+                                  no image for it draws the road's there */
   SCENE3D_SURFACE_COUNT
 } Scene3dGroundSurface;
 #define SCENE3D_SURFACE_BLENDS 6
@@ -235,6 +315,10 @@ typedef enum Scene3dGroundKind {
 } Scene3dGroundKind;
 
 Scene3dGroundKind scene3dGroundKindOfTile(uint8_t tile);
+/* With a skin's SeaDrop: whether a boat on square (mx, my) lies on the
+ * deep sea, its water then at the deep sea's level: more of the squares
+ * beside it are deep sea than river. */
+bool scene3dGroundBoatOnDeepSea(const OverviewMap *om, int mx, int my);
 
 /* The kinds of ground the miniature look's drawer tells apart (U_KIND_* in
  * shaders/scene3d.frag.hlsl), and which a square of each kind of ground is. */
@@ -447,7 +531,7 @@ void scene3dGroundImagesFree(Scene3dGroundImages *images);
 /* The ground as it was and the ground as it is now round a crater are built
  * with the same points, and each vertex of their surface whose height
  * differs between the two carries the difference in its tag[1]: added to
- * what tag[1] says otherwise (less than half SCENE3D_GROUND_FLOOD_LIFT_STEP),
+ * what tag[1] says otherwise (within half SCENE3D_GROUND_FLOOD_LIFT_STEP of 0),
  * SCENE3D_GROUND_FLOOD_LIFT_STEP times SCENE3D_GROUND_FLOOD_LIFT_ZERO plus
  * the difference in thousandths of a square: how far the vertex must rise
  * to lie on the other. The drawer moves both, from the ground as it was to
@@ -662,6 +746,19 @@ void scene3dGroundSetCover(const Scene3dCover *cover);
 #define SCENE3D_TREES_OWN   0
 #define SCENE3D_TREES_PLAIN 1
 #define SCENE3D_TREES_FIRS  2
+/* Or'd into `slots` (a skin's TreePlanting=Single): every forest square has
+ * one tree, variant 0, in its middle, facing north at a scale of 1, and no
+ * square is roofed (scene3dGroundForestIsRoofed). scene3dGroundTreesAtIn and
+ * scene3dGroundRoofTreesAtIn then give that one tree. */
+#define SCENE3D_TREE_SINGLE 0x40
+/* Or'd in with SCENE3D_TREE_SINGLE (a skin's TreePlanting=Tile): the one
+ * tree on a forest square is the kind its 2D forest tile picks
+ * (scene3dGroundTreeOfTile), where the caller knows the tile. */
+#define SCENE3D_TREE_BY_TILE 0x80
+/* The kind of tree TreePlanting=Tile stands on a square whose 2D tile is
+ * `tile`: 0 for FOREST, 1 to 9 for FOREST_SINGLE to FOREST_RIGHT in
+ * tilenum.h's order, held under `count` kinds (0 where it is not). */
+unsigned scene3dGroundTreeOfTile(uint8_t tile, int count);
 bool scene3dGroundSeenSetTrees(Scene3dGroundSeen *seen, int trees, int slots);
 void scene3dGroundSetTrees(int trees, int slots);
 
@@ -1133,14 +1230,14 @@ bool scene3dGroundCaptureCover(Scene3dMesh *out, int kind, int variant,
  * the built-in palette and colours, at full shade and untinted. */
 void scene3dGroundCoverColours(int kind, uint8_t out[3][3]);
 
-/* What lies on a rubble square, for a tank riding over it
+/* What lies on a rubble square or a base, for a tank riding over it
  * (scene3d_settle.h): square (mx, my) built by itself as a chunk built with
  * this record (NULL: with none) builds it now, with no small things on the
  * ground, and what it built there laid into a table of tops over the ground
  * as this record reads it (scene3dSettleTops). Built on the calling thread
  * with the record's model builder, so on the caller's thread. False, with
- * every top 0, for a square that is not rubble, ground drawn from a tile
- * sheet, or where memory ran out. */
+ * every top 0, for a square that is not rubble or a base (BaseRise On),
+ * ground drawn from a tile sheet, or where memory ran out. */
 bool scene3dGroundRubbleTopsIn(const Scene3dGroundSeen *seen,
                                const OverviewMap *om, const uint8_t *heights,
                                int mx, int my,

@@ -183,6 +183,8 @@ typedef enum Scene3dModelKind {
 #define SCENE3D_ALIVE_CRATER_SMOKE 0x01u
 #define SCENE3D_ALIVE_SPLASHES     0x02u
 #define SCENE3D_ALIVE_ROAD_SETTLE  0x04u
+#define SCENE3D_ALIVE_BUILD_WORK   0x08u
+#define SCENE3D_ALIVE_PILL_PICKUP  0x10u
 /* SCENE3D_MODEL_BUILDER_CHUTE's params: 0 is the builder in the air, under
  * his parachute or on the craft he rides; SCENE3D_LANDER + fade is the
  * craft with nobody on it, rising away once it has set him down, `fade`

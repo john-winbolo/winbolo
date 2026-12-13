@@ -129,7 +129,7 @@ cbuffer FragmentUniforms : register(b0, space3) {
   float4   uLightDir;    /* xyz: the direction the light travels, world
                             space; w: where small things on the ground end,
                             which the vertex shader now sees to: not used */
-  float4   uLightColour; /* rgb */
+  float4   uLightColour; /* rgb; w the skin's SunCurve, 0 for none */
   float4   uAmbient;     /* rgb */
   float4   uFogColour;   /* rgb */
   float4   uCameraPos;   /* xyz; w: with a sky, how much brighter the haze
@@ -152,7 +152,9 @@ cbuffer FragmentUniforms : register(b0, space3) {
                             coming into sight (255 less the blue) makes it,
                             or 2 when the blue is the squares a host has
                             marked */
-  float4   uLitTint;     /* rgb: what multiplies remembered ground's colour */
+  float4   uLitTint;     /* rgb: what multiplies remembered ground's colour;
+                            w: what multiplies see-through water's alpha,
+                            1 for the built-in (a skin's WaterOpacity) */
   float4   uFade;        /* x: how many of uFadeAt are in use; y: what this
                             draw does with a tree's pixels that are thinned:
                             0 leaves them out, 1 draws them alone,
@@ -170,7 +172,9 @@ cbuffer FragmentUniforms : register(b0, space3) {
                             world space, at its middle's height; w: how far
                             round it trees are thinned all the way */
   float4   uFoam;        /* rgb: what multiplies white water's colour, white
-                            unless a skin gives another */
+                            unless a skin gives another; w: 1 where the
+                            grid is drawn on water, 0 where a skin keeps it
+                            off (WaterGrid=Off) */
   float4   uGroundLayer[5]; /* for each of painted ground's surfaces, four
                                to a row: the layer of uGround it is drawn
                                with, -1 for none */
@@ -179,7 +183,8 @@ cbuffer FragmentUniforms : register(b0, space3) {
   /* A model's maps at ultra quality (mapNormal, mapFinish). */
   float4   uMaps;        /* x: 1 where the draw has a normal map; y: 1 where
                             it has a finish map; z: the normal map's scale;
-                            w not used */
+                            w: how far the sky's layout is turned clockwise
+                            round (SkyBearing), in radians */
   /* Ultra quality's light (richLight). */
   float4   uRich;        /* x: 1 lights surfaces as ultra quality does; y:
                             1 draws the miniature look's surfaces, its
@@ -192,10 +197,12 @@ cbuffer FragmentUniforms : register(b0, space3) {
                             above a shore and the foam that comes and goes
                             along it are, 0 for neither, 1 the built-in */
   float4   uHorizon;     /* rgb: the sky at the horizon, as the sky behind
-                            the scene is drawn */
+                            the scene is drawn; w: 1 where the grid is drawn
+                            lighter than dark ground (a skin's Grid=On) */
   float4   uFarSea;      /* rgb: the sea beyond the map as the sky behind the
-                            scene colours it, before its reflections; w not
-                            used */
+                            scene colours it, before its reflections; w: 1
+                            where a skin keeps the grid off plain level tops
+                            and masonry (RoofGrid=Off), 0 otherwise */
   float4   uSunWay;      /* xyz: the way to the sun the sky draws, unit; w:
                             1 with a sky, 0 for none (the light's way) */
   /* The light from blasts, at high and ultra quality, and ultra quality's
@@ -224,6 +231,41 @@ cbuffer FragmentUniforms : register(b0, space3) {
      sight meets level ground outside it is drawn, into the picture or into
      the shadow map. */
   float4   uWindow;
+  /* Under the deep sea (a skin's WaterAbsorption): x how fast what lies
+     on its bed (seaBedShare) goes towards uAbyss per square of depth under
+     its surface, 0 for not at all; y the surface's height. z how far a
+     river's bed lies under its surface (RiverBedDepth), for its dirt; w
+     a river's surface's height. */
+  float4   uDeep;
+  float4   uAbyss;
+  /* A river's bed of dirt (a skin's RiverBedDark), on a vertex of ground
+   * that carries SCENE3D_BED_DIRT: rgb its dark (uDirtDark) and its flecks
+   * (uDirtSpeck), 0..1, which take the place of the bed's own colour
+   * (uDirtBed's, uDirtSeaBed's by the deep sea's share) with its dimming
+   * and tint; uDirtDark.w 1 where there is one; uDirtSpeck.w how fast the bed darkens, e to the minus it
+   * per square under a river's surface (uDeep.w), 0 for not at all; and
+   * uAbyss.w how much a river's water over it hides at its deepest, as
+   * uLitTint.w for the rest. */
+  float4   uDirtDark;
+  float4   uDirtSpeck;
+  /* x: how much of the water's ripples, glints and blotches show
+   * (WaterRipples), 1 as built in, 0 a plain flat surface. Over a river's
+   * bed of dirt: y how much light foam lies along its banks (RiverEdge),
+   * z what its wet bank's colour is multiplied by (0.35 as built in, 1
+   * for not darkened), w how many blocky steps it goes down in
+   * (BankSteps), 0 for none. */
+  float4   uWater;
+  /* x: how much of the water's pale blotches show (WaterBlotches): its
+   * shading in soft patches and its pale patches, and at ultra quality
+   * the bed's banks and weed under it; 1 as built in, 0 none, with its
+   * glints and reflections left as they are. */
+  float4   uWaterMore;
+  /* The bed's own colours under a river's bed of dirt, 0..1: rgb the
+   * river's (RiverBed) and the deep sea's (SeaBed). */
+  float4   uDirtBed;
+  float4   uDirtSeaBed;
+  /* x: the shadow map's side in pixels (sunReaching); yzw: not used. */
+  float4   uShadowMapSize;
 };
 
 /* What stays the same for a whole frame (Scene3dPaletteUniforms in
@@ -360,8 +402,19 @@ float foamCover(float2 p, float amount, float broken, float pixel) {
   return saturate(cover * fleck);
 }
 
-/* How much of the sun reaches a point: 1 in the open, 0 in full shadow. */
-float sunReaching(float3 worldPos, float3 normal) {
+/* How much of a point of ground or a dot under the deep sea is the deep
+ * sea's (SCENE3D_BED_SEA, or SCENE3D_BED_DIRT less it, in its tag[1]), for
+ * WaterAbsorption: 0 for anything else, a crater's floor, a river's bed or
+ * a tank that lies as low. */
+float seaBedShare(float tagY) {
+  if (tagY < -3.5) return saturate(-tagY - 4.0);
+  if (tagY < -1.5) return saturate(-tagY - 2.0);
+  return 0.0;
+}
+
+/* How much of the sun reaches a point: 1 in the open, 0 in full shadow.
+ * seaBed: how much of it lies on the deep sea's bed (seaBedShare). */
+float sunReaching(float3 worldPos, float3 normal, float seaBed) {
   float4 clip = mul(uShadowViewProj, float4(worldPos + normal * 0.035, 1.0));
   float edge = max(abs(clip.x), abs(clip.y));
   if (edge >= 1.0 || clip.z >= 1.0 || clip.z <= 0.0) {
@@ -373,15 +426,36 @@ float sunReaching(float3 worldPos, float3 normal) {
   /* The samples reach the same way out whatever their number, so more of
    * them make a smoother edge of the same width. */
   float spread = uShadow.y * 2.8 / float(each);
+  /* A surface the light strikes at a slant lies deeper in the map the
+   * further a sample reaches across it. Each sample allows for the depth the
+   * surface can sink by on this slant over its own reach, and half a map
+   * pixel more, so a flat roof or a slope does not shadow itself in bands
+   * (it did with a map 2048 across). The middle sample keeps the small
+   * fixed allowance, so a shadow still meets what casts it. */
+  float mapSide = max(uShadowMapSize.x, 1.0);
+  float perWorld = max(length(mul(uShadowViewProj, float4(1.0, 0.0, 0.0, 0.0)).xy),
+                       length(mul(uShadowViewProj, float4(0.0, 0.0, 1.0, 0.0)).xy));
+  float facing = saturate(dot(normal, -uLightDir.xyz));
+  float slant = min(sqrt(1.0 - facing * facing) / max(facing, 0.05), 4.0);
+  float deep = abs(mul(uShadowViewProj, float4(uLightDir.xyz, 0.0)).z);
+  /* the depth sunk per unit of the map's uv reached, on this slant */
+  float sink = 2.0 / max(perWorld, 1e-6) * slant * deep;
   for (int dy = -each; dy <= each; dy++) {
     for (int dx = -each; dx <= each; dx++) {
-      float2 at = uv + float2(dx, dy) * spread;
+      float2 step = float2(dx, dy) * spread;
+      float2 at = uv + step;
       float nearest = uShadowMap.SampleLevel(uShadowSampler, at, 0.0).r;
-      lit += (clip.z - 0.00015 <= nearest) ? 1.0 : 0.0;
+      float bias = 0.00015 + (length(step) + 0.5 / mapSide) * sink;
+      lit += (clip.z - bias <= nearest) ? 1.0 : 0.0;
     }
   }
   lit /= float((2 * each + 1) * (2 * each + 1));
   lit = smoothstep(0.0, 1.0, lit);
+  /* Under the deep sea a shadow is lost in the dark water, all of it a
+   * square down. */
+  if (uDeep.x > 0.0 && seaBed > 0.0) {
+    lit = lerp(lit, 1.0, saturate(uDeep.y - worldPos.y) * seaBed);
+  }
   /* Shadows fade out towards the edge of the area the map covers. */
   return lerp(lit, 1.0, smoothstep(0.86, 1.0, edge));
 }
@@ -986,6 +1060,19 @@ Finish mapFinish(float2 uv, float2 uvAcross, float2 uvDown) {
   return finishOf(metal, rough, 1.0, coat);
 }
 
+/* How much of the sun a face gets, from how squarely it faces the sun
+ * (facing, 0 to 1). A skin's SunCurve (uLightColour.w, 0 for none) bends
+ * it about level ground's own: a face turned towards the sun more than
+ * level ground gets more, one turned away less, and level ground keeps
+ * just what it had. */
+float sunFacing(float facing) {
+  if (uLightColour.w <= 0.0) {
+    return facing;
+  }
+  float level = max(-uLightDir.y, 0.05);
+  return level * pow(max(facing, 1e-5) / level, uLightColour.w);
+}
+
 /* How much light leaves a surface towards the eye. albedo is its colour,
  * n the normal it shines by and lightN the one it is lit by (ground leans
  * further), toEye unit, sun how much of the sun reaches it (1 in the open),
@@ -993,7 +1080,7 @@ Finish mapFinish(float2 uv, float2 uvAcross, float2 uvDown) {
 float3 richLight(float3 albedo, float3 n, float3 lightN, float3 toEye,
                  float sun, Finish f, float shineBy) {
   float3 l = -uLightDir.xyz;
-  float lit = saturate(dot(lightN, l));
+  float lit = sunFacing(saturate(dot(lightN, l)));
   float seen = saturate(dot(n, toEye));
   /* The sky's own colour at the brightness of the ambient light, and a warm
    * bounce from the ground under a surface turned down. A cast shadow takes
@@ -1228,10 +1315,16 @@ bool floodWasHere(float3 w) {
  * rising to the sky overhead, paler low down, brighter to the north and
  * warm round the sun. A line bounced down off the side of a wave sees the
  * sky low down. */
+/* How far towards the sky's brighter side dir looks, -1..1: due north,
+ * or wherever the sky's layout is turned to (uMaps.w, SkyBearing). */
+float skyNorthward(float3 dir) {
+  return dir.x * sin(uMaps.w) - dir.z * cos(uMaps.w);
+}
+
 float3 waterSkyAlong(float3 dir, float3 horizon, float3 overhead,
                      float3 sunWay, float3 sunColour, float brightening) {
   float up = saturate(abs(dir.y));
-  float brighter = 1.0 + brightening * -dir.z;
+  float brighter = 1.0 + brightening * skyNorthward(dir);
   float3 sky = lerp(horizon, overhead, 1.0 - pow(1.0 - up, 2.4));
   sky = lerp(sky, horizon * 1.06 + 0.015, 0.45 * exp(-up / 0.10));
   float towards = saturate(dot(dir, sunWay));
@@ -3530,6 +3623,67 @@ float4 SCENE3D_SHADE(FragmentInput input) : SV_Target0 {
       /* Swamp is among the kinds below. */
       wet = 0.0;
     }
+    if (uDirtDark.w > 0.5 && input.tag.y < -1.5 && input.tag.y > -3.5) {
+      /* A river's bed of dirt: each sixteenth of a square, as a 2D tile's
+       * pixel, is the bed's own brown or its dark, with a fleck here and
+       * there. The dark lies in blotches, blocky as the pixels are, and
+       * there is more of it the deeper the bed lies, so the light dirt by
+       * the banks goes down into dark silt in the channel. Finer than a
+       * pixel, the cells give way to what they average to. */
+      float2 cell = floor(input.worldPos.xz * 16.0);
+      float2 jitter = floor(float2(hash21(cell + 311.0),
+                                   hash21(cell + 517.0)) * 3.0) - 1.0;
+      float blot = hash21(floor((cell + jitter) / 5.0) + 91.0) * 0.6 +
+                   hash21(floor((cell + jitter * 2.0) / 13.0) + 37.0) * 0.4;
+      /* A river's bed's depth (uDeep.z): these numbers are for a bed 0.22
+       * deep, with the dark coming in by 0.2. */
+      float under = saturate((uDeep.w - input.worldPos.y) /
+                             (uDeep.z * (0.2 / 0.22)));
+      float darkShare = saturate(smoothstep(0.3, 0.7, blot) * 0.7 + 0.08 +
+                                 under * 0.35);
+      /* What the dark and the fleck multiply the vertex's colour by: each
+       * against the bed's own colour there, the river's or the deep sea's
+       * as much as the place is its, no more than 4 times it. */
+      float3 bedOwn = lerp(uDirtBed.rgb, uDirtSeaBed.rgb,
+                           saturate(-input.tag.y - 2.0));
+      float3 bedHas = step(0.004, bedOwn);
+      float3 darkBy = lerp(float3(1.0, 1.0, 1.0),
+                           min(uDirtDark.rgb / max(bedOwn, 0.004), 4.0),
+                           bedHas);
+      float3 speckBy = lerp(float3(1.0, 1.0, 1.0),
+                            min(uDirtSpeck.rgb / max(bedOwn, 0.004), 4.0),
+                            bedHas);
+      float3 dirt = hash21(cell + 7.0) < darkShare ? darkBy
+                                                    : float3(1.0, 1.0, 1.0);
+      float speckShare = 0.05;
+      if (hash21(cell + 123.0) < speckShare) {
+        dirt = speckBy;
+      }
+      float3 average = lerp(lerp(float3(1.0, 1.0, 1.0), darkBy, darkShare),
+                            speckBy, speckShare);
+      dirt = lerp(dirt, average, saturate((pixel * 16.0 - 0.6) / 0.8));
+      /* The bank over the water, and the first 0.04 under it, is wet and
+       * dark, so neither the sunlit strip between the land's edge and the
+       * water nor the thinnest water reads as a pale line. */
+      dirt *= lerp(1.0, uWater.z,
+                   saturate((input.worldPos.y - uDeep.w + 0.04) / 0.05));
+      if (uWater.w > 0.5) {
+        /* BankSteps: the bed goes down in steps, each darker than the one
+         * above, their edges ragged by the sixteenth of a square as a
+         * blocky skin's ground pixels are, with a dark line where one drops to the
+         * next. */
+        float down = saturate((uDeep.w - input.worldPos.y) / uDeep.z) *
+                     uWater.w;
+        float stair = floor(down + (hash21(cell + 733.0) - 0.5) * 0.7);
+        stair = clamp(stair, 0.0, uWater.w);
+        dirt *= 1.0 - 0.55 * stair / uWater.w;
+        float lip = frac(down);
+        float edgeWidth = max(fwidth(down) * 1.5, 0.02);
+        dirt *= lerp(1.0, 0.82, (1.0 - smoothstep(0.0, edgeWidth, lip)) *
+                                    saturate(1.0 - pixel * 16.0));
+      }
+      colour.rgb *= dirt;
+    }
     float3 bare0 = colour.rgb;
     /* A soft mottle and a finer grain. */
     float broad = valueNoise(input.worldPos.xz * 1.9);
@@ -3949,11 +4103,16 @@ float4 SCENE3D_SHADE(FragmentInput input) : SV_Target0 {
                            0.12, time, pixel, lostChop)) * floodChop;
       rough = saturate(rough + sqrt(lostChop) * floodChop / 0.10);
     }
+    if (uWater.x < 1.0) {
+      /* Less of the ripples and swell, to a flat surface. */
+      slope *= uWater.x;
+      rough *= uWater.x;
+    }
     float3 n = normalize(float3(-slope.x, 1.0, -slope.y));
 
     float sun = 1.0;
     if (uShadow.x > 0.0 && lightWay.y > 0.0) {
-      sun = 1.0 - uShadow.x * (1.0 - sunReaching(input.worldPos, normal));
+      sun = 1.0 - uShadow.x * (1.0 - sunReaching(input.worldPos, normal, 0.0));
     }
     /* Seen into: the water's own colour lit from above, lighter where a
      * ripple leans to the light and darker where it leans away; far off it turns into the sea beyond
@@ -3961,10 +4120,20 @@ float4 SCENE3D_SHADE(FragmentInput input) : SV_Target0 {
     /* Past the shallows, the bed in banks, weed and channels. */
     float bedLift = 0.0;
     float bedShows = solid ? 0.0 : waterBedShows(p, fromLand, sea, bedLift);
+    if (uWaterMore.x < 1.0) {
+      bedShows *= uWaterMore.x;
+      bedLift *= uWaterMore.x;
+    }
     deep *= 1.0 - bedLift;
     float3 body = told ? waterShallows(colour.rgb, p, deep, pixel)
                        : waterBody(colour.rgb, deep);
     float3 bed = solid ? float3(1.0, 1.0, 1.0) : waterBed(p, bedShows, sea, pixel);
+    if (uWaterMore.x < 1.0) {
+      /* WaterBlotches: less of the sand ripples and the bed's patches, to
+       * one colour. */
+      body = lerp(waterBody(colour.rgb, deep), body, uWaterMore.x);
+      bed = lerp(float3(1.0, 1.0, 1.0), bed, uWaterMore.x);
+    }
     body *= bed;
     float3 skyLight = uAmbient.rgb *
                       lerp(float3(1.0, 1.0, 1.0),
@@ -3988,6 +4157,21 @@ float4 SCENE3D_SHADE(FragmentInput input) : SV_Target0 {
     /* How much of the bed it hides: little in the shallows, nearly all of
      * it where deep. */
     float hides = solid ? 1.0 : 1.0 - exp(-max(wet, 0.0) * 9.0);
+    /* Over a river's bed of dirt the water carries SCENE3D_BED_DIRT less
+     * how much of it is the deep sea's (as below, at lower quality). */
+    float riverShare = !solid && input.tag.y < -1.5
+                           ? 1.0 - saturate(-input.tag.y - 2.0) : 0.0;
+    if (!solid) {
+      /* As much less as WaterOpacity says, and RiverOpacity for a river's
+       * share: both 1 as built in. Past 0.93 a river's water goes solid
+       * all the way to its banks. */
+      hides = saturate(hides * lerp(uLitTint.w, uAbyss.w, riverShare));
+      if (uAbyss.w > 1.0) {
+        hides = lerp(hides, 1.0,
+                     saturate((uAbyss.w - 1.0) / (1.0 / 0.93 - 1.0)) *
+                         riverShare);
+      }
+    }
     /* Reflected: the sky, as much as Fresnel says, fading out right at the
      * waterline so that the edge is soft. */
     float3 bounced = reflect(-toEye, n);
@@ -4014,6 +4198,9 @@ float4 SCENE3D_SHADE(FragmentInput input) : SV_Target0 {
                         : 0.0)) * sun *
                   (solid ? 1.0 : smoothstep(0.0, 0.04, wet));
     glint *= PALN(SCENE3D_PALN_WATER_GLINT);
+    if (uWater.x < 1.0) {
+      glint *= uWater.x;
+    }
     rgb += sunColour * glint / max(a, 0.05);
     a = saturate(a + glint * 0.5);
     if (uBlast.x > 0.5) {
@@ -4071,8 +4258,9 @@ float4 SCENE3D_SHADE(FragmentInput input) : SV_Target0 {
                    (1.0 - smoothstep(0.0, 0.040, toFront)) * 0.55;
       float lace = (1.0 - smoothstep(0.0, 0.016, wet)) * smoothstep(-0.03, 0.0, wet) *
                    lerp(0.55, 0.9, sea);
+      /* Along a river's bed of dirt, as much as RiverEdge says. */
       float amount = saturate(max((foamLine + wash) * strength, lace)) *
-                     floodShore;
+                     floodShore * (1.0 - riverShare * (1.0 - uWater.y));
       if (told && sea > 0.0 && fromLand < 1.8) {
         /* On the sea, breakers rolling in over the shallows: a broken line
          * of white that forms out past the shelf, runs in to the beach and
@@ -4155,12 +4343,28 @@ float4 SCENE3D_SHADE(FragmentInput input) : SV_Target0 {
     /* Kept under white: brighter, the glow round it joined the flashes into
      * white patches that lay on the water like ice. */
     float sun = pow(saturate(halfway.y), 120.0) * glint * 0.45 * input.colour.b;
+    if (uWater.x < 1.0) {
+      /* Less of the ripples, glints and blotches, to none at all. */
+      ripple = lerp(0.5, ripple, uWater.x);
+      glint *= uWater.x;
+      sun *= uWater.x;
+    }
+    /* What shades the water in soft patches and lays pale patches on it:
+     * the ripples and their glints, less as WaterBlotches says. */
+    bool blotchy = uWaterMore.x >= 1.0;
+    float patches = lerp(0.5, ripple, uWaterMore.x);
+    float paleGlint = glint * uWaterMore.x;
     float3 mirrored = lerp(uFogColour.rgb, uSky.rgb, 0.5 * saturate(1.0 - low));
     float open = 1.0; /* how far from a shore's shallows this water is */
     if (input.uv.x > -0.5 || input.colour.a > 0.998) {
       /* Solid water, as a tile sheet's is. */
-      colour.rgb *= 0.90 + 0.20 * ripple;
-      colour.rgb += 0.07 * glint + sun;
+      if (blotchy) {
+        colour.rgb *= 0.90 + 0.20 * ripple;
+        colour.rgb += 0.07 * glint + sun;
+      } else {
+        colour.rgb *= 0.90 + 0.20 * patches;
+        colour.rgb += 0.07 * paleGlint + sun;
+      }
       colour.rgb = lerp(colour.rgb, mirrored, 0.38 * low * low * low);
     } else {
       /* See-through water over its bed. The alpha is the depth:
@@ -4170,10 +4374,21 @@ float4 SCENE3D_SHADE(FragmentInput input) : SV_Target0 {
       float depth = input.colour.a * (254.0 / 255.0) * 0.70 - 0.10;
       float deep = saturate(depth / 0.36);
       open = deep;
+      /* Over a river's bed of dirt the water carries SCENE3D_BED_DIRT less
+       * how much of it is the deep sea's: a river's share of it is as
+       * clear as uAbyss.w says, and not paled over the shallows, so the
+       * brown of its bed shows through. */
+      float riverShare = input.tag.y < -1.5
+                             ? 1.0 - saturate(-input.tag.y - 2.0) : 0.0;
       float3 pale = saturate(colour.rgb * float3(1.75, 1.42, 1.12));
-      colour.rgb = lerp(pale, colour.rgb, deep);
-      colour.rgb *= 0.90 + 0.20 * ripple;
-      colour.rgb += (0.07 * glint + sun) * deep;
+      colour.rgb = lerp(pale, colour.rgb, max(deep, riverShare));
+      if (blotchy) {
+        colour.rgb *= 0.90 + 0.20 * ripple;
+        colour.rgb += (0.07 * glint + sun) * deep;
+      } else {
+        colour.rgb *= 0.90 + 0.20 * patches;
+        colour.rgb += (0.07 * paleGlint + sun) * deep;
+      }
       colour.rgb = lerp(colour.rgb, mirrored, 0.38 * low * low * low);
       float wash = valueNoise(p * 3.1 + float2(time * 0.25, -time * 0.19));
       float reach = 0.035 + 0.045 * wash + 0.012 * sin(time * 1.3 + p.x + p.y);
@@ -4182,13 +4397,25 @@ float4 SCENE3D_SHADE(FragmentInput input) : SV_Target0 {
          * wave the wet band on the bank climbs and falls with. */
         reach += 0.030 * min(uRich.w, 2.0) * shoreBreath(p);
       }
+      /* None over a river's bed of dirt, where a pale line along the
+       * bank looked like a kerb. */
       float foam = (1.0 - smoothstep(reach * 0.5, reach, depth)) *
-                   (0.55 + 0.45 * valueNoise(p * 13.0 + time * 0.4));
+                   (0.55 + 0.45 * valueNoise(p * 13.0 + time * 0.4)) *
+                   (1.0 - riverShare * (1.0 - uWater.y));
       float brightness = dot(input.colour.rgb, float3(0.3, 0.5, 0.2));
       colour.rgb = lerp(colour.rgb, saturate(uFoam.rgb *
                                              (0.45 + 1.1 * brightness)),
                         foam * 0.85);
-      colour.a = max(lerp(0.34, 0.93, sqrt(deep)), foam * 0.9);
+      colour.a = max(lerp(0.34, 0.93, sqrt(deep)) *
+                         lerp(uLitTint.w, uAbyss.w, riverShare),
+                     foam * 0.9);
+      if (uAbyss.w > 1.0) {
+        /* RiverOpacity past 0.93: a river's water goes solid all the way
+         * to its banks, all of it at 1. */
+        colour.a = lerp(colour.a, 1.0,
+                        saturate((uAbyss.w - 1.0) / (1.0 / 0.93 - 1.0)) *
+                            riverShare);
+      }
     }
     normal = float3(0.0, 1.0, 0.0);
     lightNormal = normal;
@@ -4245,7 +4472,7 @@ float4 SCENE3D_SHADE(FragmentInput input) : SV_Target0 {
       float3 n = normalize(float3(-slope.x, 1.0, -slope.y));
       float sun = 1.0;
       if (uShadow.x > 0.0 && uLightDir.y < 0.0) {
-        sun = 1.0 - uShadow.x * (1.0 - sunReaching(input.worldPos, normal));
+        sun = 1.0 - uShadow.x * (1.0 - sunReaching(input.worldPos, normal, 0.0));
       }
       float3 toEye = toCamera / max(distance, 0.001);
       float3 white = colour.rgb;
@@ -4376,10 +4603,41 @@ float4 SCENE3D_SHADE(FragmentInput input) : SV_Target0 {
      * face where it fades out, is see-through and takes none. */
     bool paving = material > 16.5 && material < 17.5;
     bool ground = (material > 1.5 && material < 6.5) || paving;
+    /* A skin may keep the line off water (uFoam.w 0, WaterGrid=Off). */
+    if (material > 1.5 && material < 2.5 && uFoam.w < 0.5) {
+      ground = false;
+    }
     bool plainTop = material > 0.5 && material < 1.5 && normal.y > 0.7 &&
                     input.uv.x < -0.5 && rawColour.a > 0.99 &&
                     !any(abs(input.local - input.worldPos) > 0.001);
-    float level = plainTop ? 1.0 : ground ? smoothstep(0.5, 0.65, normal.y)
+    /* A skin may keep the line off what is built (uFarSea.w 1,
+     * RoofGrid=Off): the plain level tops, and masonry, a flat roof's and a
+     * wall top's material. The ground keeps it. With the skin's Grid=On
+     * (uHorizon.w 1), so does what lies on the ground, under a quarter of a
+     * square up: a road's asphalt, which is masonry for its grain, and its
+     * kerbs, which are plain tops. */
+    if (uFarSea.w > 0.5 &&
+        !(uHorizon.w > 0.5 && input.worldPos.y < 0.25)) {
+      plainTop = false;
+      if (material > 3.5 && material < 4.5) {
+        ground = false;
+      }
+    }
+    /* With a skin's Grid=On (uHorizon.w 1), the forest floor seen between
+     * the trees takes the line too, where something lies over the ground:
+     * the shade under a forest's crowns, a flat sheet with no image at most
+     * ROOF_SHADE_HEIGHT (0.3) over it, and a skin's tree's own floor, a
+     * flat face of its leaves within a twentieth of a square of the ground.
+     * The crowns over them are higher. */
+    bool forestFloor =
+        uHorizon.w > 0.5 && normal.y > 0.9 &&
+        ((material > 14.5 && material < 15.5 && input.uv.x < -0.5 &&
+          input.worldPos.y < 0.4) ||
+         (((material > 8.5 && material < 9.5) ||
+           (material > 12.5 && material < 13.5)) &&
+          input.worldPos.y < 0.05));
+    float level = plainTop || forestFloor ? 1.0
+                  : ground                ? smoothstep(0.5, 0.65, normal.y)
                                           : 0.0;
     if (level > 0.0) {
       float strength = uShadow.w;
@@ -4401,7 +4659,18 @@ float4 SCENE3D_SHADE(FragmentInput input) : SV_Target0 {
         lines = lerp(lines, lines * (1.0 - joints.x), joints.z);
         colour.rgb *= 1.0 + 0.15 * joints.y * joints.z * near;
       }
-      colour.rgb *= 1.0 - darker * lines;
+      if (uHorizon.w > 0.5) {
+        /* A skin's Grid=On: a darker line cannot show on black, so where
+         * the ground is dark (black tarmac, black grass) the line is a
+         * little lighter than it instead, added to the colour; elsewhere
+         * it is darker, as below. */
+        float grey = dot(colour.rgb, float3(0.30, 0.59, 0.11));
+        float dark = 1.0 - smoothstep(0.14, 0.20, grey);
+        colour.rgb = colour.rgb * (1.0 - darker * lines * (1.0 - dark)) +
+                     dark * lines * min(0.12 * strength, 0.5);
+      } else {
+        colour.rgb *= 1.0 - darker * lines;
+      }
     }
   }
 
@@ -4444,7 +4713,8 @@ float4 SCENE3D_SHADE(FragmentInput input) : SV_Target0 {
      * its metal and paint. */
     float sun = 1.0;
     if (uShadow.x > 0.0 && dot(lightNormal, -uLightDir.xyz) > 0.0) {
-      sun = 1.0 - uShadow.x * (1.0 - sunReaching(input.worldPos, normal));
+      sun = 1.0 - uShadow.x * (1.0 - sunReaching(input.worldPos, normal,
+                                                  seaBedShare(input.tag.y)));
     }
     float3 toEye = toCamera / max(distance, 0.001);
     /* A face seen from behind (a two-sided part) shines from its front. */
@@ -4533,9 +4803,10 @@ float4 SCENE3D_SHADE(FragmentInput input) : SV_Target0 {
       colour.rgb += albedo * blastLight(input.worldPos, lightNormal, 0.0);
     }
   } else if (normalLength > 0.001) {
-    float facing = max(dot(lightNormal, -uLightDir.xyz), 0.0);
+    float facing = sunFacing(max(dot(lightNormal, -uLightDir.xyz), 0.0));
     if (uShadow.x > 0.0 && facing > 0.0) {
-      facing *= 1.0 - uShadow.x * (1.0 - sunReaching(input.worldPos, normal));
+      facing *= 1.0 - uShadow.x * (1.0 - sunReaching(input.worldPos, normal,
+                                                      seaBedShare(input.tag.y)));
     }
     /* Faces turned from the sky get a little less of the ambient light, and
      * the two shaded sides of a box differ slightly. */
@@ -4580,6 +4851,28 @@ float4 SCENE3D_SHADE(FragmentInput input) : SV_Target0 {
                              across, hatch, pixel);
   }
 
+  float seaBed = uDeep.x > 0.0 && !waterDone ? seaBedShare(input.tag.y) : 0.0;
+  if (seaBed > 0.0) {
+    /* What lies on the deep sea's bed loses its light and its contrast the
+     * deeper it lies under the deep sea's surface, going towards the dark
+     * of deep water: not a crater's floor, a river's bed or a tank. */
+    float under = uDeep.y - input.worldPos.y;
+    if (under > 0.0) {
+      colour.rgb = lerp(colour.rgb, uAbyss.rgb,
+                        (1.0 - exp(-uDeep.x * under)) * seaBed);
+    }
+  }
+  if (uDirtSpeck.w > 0.0 && !waterDone && input.tag.y < -1.5 &&
+      input.tag.y > -3.5 && material > 2.5 && material < 3.5) {
+    /* A river's bed of dirt darkens the deeper it lies under the river's
+     * surface, keeping its brown: the channel's middle more than the
+     * shallows by its banks. */
+    float under = uDeep.w - input.worldPos.y;
+    if (under > 0.0) {
+      colour.rgb *= exp(-uDirtSpeck.w * under);
+    }
+  }
+
   float haze = uParams.w;
   if (uParams.y > uParams.x) {
     float fog = saturate((distance - uParams.x) / (uParams.y - uParams.x));
@@ -4602,7 +4895,8 @@ float4 SCENE3D_SHADE(FragmentInput input) : SV_Target0 {
     hazeColour = lerp(hazeColour, uSky.rgb, 1.0 - pow(1.0 - up, 2.4));
     /* Brighter looking north and darker looking south, as the sky behind
      * it is (scene3d_sky.frag.hlsl). */
-    hazeColour *= 1.0 + uCameraPos.w * toCamera.z / max(distance, 0.001);
+    hazeColour *= 1.0 + uCameraPos.w * -skyNorthward(toCamera) /
+                            max(distance, 0.001);
   }
   colour.rgb = lerp(colour.rgb, hazeColour, saturate(haze));
   if (uMore.w > 0.5 && (material < 1.5 || (material > 6.5 && material < 7.5) ||

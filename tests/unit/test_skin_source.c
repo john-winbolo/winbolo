@@ -888,6 +888,10 @@ static const struct {
     { "Unseen",      offsetof(SkinScene3d, unseen) },
     { "NorthMark",   offsetof(SkinScene3d, northMark) },
     { "SouthMark",   offsetof(SkinScene3d, southMark) },
+    { "SeaDots",     offsetof(SkinScene3d, seaDots) },
+    { "WaterAbyss",  offsetof(SkinScene3d, waterAbyss) },
+    { "RiverBedDark", offsetof(SkinScene3d, riverBedDark) },
+    { "RiverBedSpeck", offsetof(SkinScene3d, riverBedSpeck) },
 };
 #define SCENE3D_COLOUR_KEYS \
     (int)(sizeof(kScene3dColourKeys) / sizeof(kScene3dColourKeys[0]))
@@ -917,6 +921,7 @@ static const struct {
     { "BridgeDeckRepeat",  offsetof(SkinScene3d, bridgeDeckRepeat) },
     { "BridgeRailRepeat",  offsetof(SkinScene3d, bridgeRailRepeat) },
     { "BridgePierRepeat",  offsetof(SkinScene3d, bridgePierRepeat) },
+    { "RoadSolidRepeat",   offsetof(SkinScene3d, roadSolidRepeat) },
 };
 #define SCENE3D_REPEAT_KEYS \
     (int)(sizeof(kScene3dRepeatKeys) / sizeof(kScene3dRepeatKeys[0]))
@@ -959,11 +964,82 @@ static const struct {
     { "SouthMarkSize",  offsetof(SkinScene3d, southMarkSize),  1.5f },
     { "SouthMarkGlow",  offsetof(SkinScene3d, southMarkGlow),  0.0f },
     { "SkyMarkHeight",  offsetof(SkinScene3d, skyMarkHeight),  6.0f },
+    { "NorthMarkHeight", offsetof(SkinScene3d, northMarkHeight), 17.0f },
+    { "SouthMarkHeight", offsetof(SkinScene3d, southMarkHeight), 25.0f },
     { "SkyBrightening", offsetof(SkinScene3d, skyBrightening), 0.25f },
     { "CloudsEast",     offsetof(SkinScene3d, cloudsEast),     0.5f },
+    { "CloudsSouth",    offsetof(SkinScene3d, cloudsSouth),    1.0f },
+    { "SunBearing",     offsetof(SkinScene3d, sunBearing),     90.0f },
+    { "SunHeight",      offsetof(SkinScene3d, sunHeight),      45.0f },
+    { "SunCurve",       offsetof(SkinScene3d, sunCurve),       2.0f },
+    { "SkyMarkBearing", offsetof(SkinScene3d, skyMarkBearing), 180.0f },
+    { "SkyBearing",     offsetof(SkinScene3d, skyBearing),     270.0f },
 };
 #define SCENE3D_SKY_KEYS \
     (int)(sizeof(kScene3dSkyKeys) / sizeof(kScene3dSkyKeys[0]))
+
+/* The water's and the bank's numbers and RevealSpeed, each with the value
+ * the test gives it, inside its range. */
+static const struct {
+    const char *key;
+    size_t      offset;
+    float       value;
+} kScene3dWaterKeys[] = {
+    { "SeaDotsShallow",  offsetof(SkinScene3d, seaDotsShallow),  0.5f },
+    { "SeaDotsDeep",     offsetof(SkinScene3d, seaDotsDeep),     1.5f },
+    { "WaterOpacity",    offsetof(SkinScene3d, waterOpacity),    0.5f },
+    { "SeaBedDepth",     offsetof(SkinScene3d, seaBedDepth),     2.0f },
+    { "RiverBedDepth",   offsetof(SkinScene3d, riverBedDepth),   0.75f },
+    { "SeaDrop",         offsetof(SkinScene3d, seaDrop),         0.25f },
+    { "WaterAbsorption", offsetof(SkinScene3d, waterAbsorption), 3.0f },
+    { "RiverAbsorption", offsetof(SkinScene3d, riverAbsorption), 1.25f },
+    { "BankSlope",       offsetof(SkinScene3d, bankSlope),       0.5f },
+    { "RiverOpacity",    offsetof(SkinScene3d, riverOpacity),    0.75f },
+    { "WaterRipples",    offsetof(SkinScene3d, waterRipples),    0.125f },
+    { "WaterBlotches",   offsetof(SkinScene3d, waterBlotches),   0.375f },
+    { "RiverEdge",       offsetof(SkinScene3d, riverEdge),       0.625f },
+    { "RiverBankWet",    offsetof(SkinScene3d, riverBankWet),    0.875f },
+    { "BankSteps",       offsetof(SkinScene3d, bankSteps),       6.0f },
+    { "RevealSpeed",     offsetof(SkinScene3d, revealSpeed),     2.5f },
+};
+#define SCENE3D_WATER_KEYS \
+    (int)(sizeof(kScene3dWaterKeys) / sizeof(kScene3dWaterKeys[0]))
+
+/* The On/Off switches after ShoreBand, and TreePlanting, each set to its
+ * second word (On, Single): 1. */
+static const struct {
+    const char *key;
+    size_t      offset;
+    const char *word;
+} kScene3dSwitchKeys[] = {
+    { "WaterGrid",        offsetof(SkinScene3d, waterGrid),        "On" },
+    { "HorizonSea",       offsetof(SkinScene3d, horizonSea),       "On" },
+    { "RoofGrid",         offsetof(SkinScene3d, roofGrid),         "On" },
+    { "Grid",             offsetof(SkinScene3d, grid),             "On" },
+    { "RoadTile",         offsetof(SkinScene3d, roadTile),         "On" },
+    { "BridgePosts",      offsetof(SkinScene3d, bridgePosts),      "On" },
+    { "CraterTile",       offsetof(SkinScene3d, craterTile),       "On" },
+    { "WaterTile",        offsetof(SkinScene3d, waterTile),        "On" },
+    { "ShoreTile",        offsetof(SkinScene3d, shoreTile),        "On" },
+    { "SeaDotsFlat",      offsetof(SkinScene3d, seaDotsFlat),      "On" },
+    { "WallBricks",       offsetof(SkinScene3d, wallBricks),       "On" },
+    { "BuildWork",        offsetof(SkinScene3d, buildWork),        "On" },
+    { "TreePlanting",     offsetof(SkinScene3d, treePlanting),     "Single" },
+    { "PillPickUp",       offsetof(SkinScene3d, pillPickUp),       "On" },
+    { "BaseRise",         offsetof(SkinScene3d, baseRise),         "On" },
+};
+#define SCENE3D_SWITCH_KEYS \
+    (int)(sizeof(kScene3dSwitchKeys) / sizeof(kScene3dSwitchKeys[0]))
+
+static float scene3dWaterAt(const SkinScene3d *s, int i) {
+    return *(const float *)(const void *)((const char *)s +
+                                          kScene3dWaterKeys[i].offset);
+}
+
+static int32_t scene3dSwitchAt(const SkinScene3d *s, int i) {
+    return *(const int32_t *)(const void *)((const char *)s +
+                                            kScene3dSwitchKeys[i].offset);
+}
 
 static float scene3dSkyAt(const SkinScene3d *s, int i) {
     return *(const float *)(const void *)((const char *)s +
@@ -978,11 +1054,12 @@ static float scene3dPointAt(const SkinScene3d *s, int i) {
 /* Every key the section has: the colours, Shadow and HazeDistance, the
  * repeats, the points, the sky's numbers, Look, the three blurs, the seven
  * materials, PaletteSky, Trees, BuilderLanding, BaseFlagDeadLowered,
- * CraterSmoke, BoatSplash and RoadSettle; and ShoreBand and
- * ShoreBandStrength. */
+ * CraterSmoke, BoatSplash and RoadSettle; ShoreBand and
+ * ShoreBandStrength; the water's numbers and the switches. */
 #define SCENE3D_ALL_KEYS \
     (SCENE3D_COLOUR_KEYS + 2 + SCENE3D_REPEAT_KEYS + SCENE3D_POINT_KEYS + \
-     SCENE3D_SKY_KEYS + 1 + 3 + 7 + 7 + 2)
+     SCENE3D_SKY_KEYS + 1 + 3 + 7 + 7 + 2 + SCENE3D_WATER_KEYS + \
+     SCENE3D_SWITCH_KEYS)
 
 /* The repeat the test gives key i, within the range, a different one for
  * each. */
@@ -1034,6 +1111,16 @@ static int writeScene3dSkin(const char *dir, char *text, size_t textMax) {
         used += (size_t)snprintf(text + used, textMax - used, "%s=%g\n",
                                  kScene3dSkyKeys[i].key,
                                  (double)kScene3dSkyKeys[i].value);
+    }
+    for (i = 0; i < SCENE3D_WATER_KEYS && used < textMax; i++) {
+        used += (size_t)snprintf(text + used, textMax - used, "%s=%g\n",
+                                 kScene3dWaterKeys[i].key,
+                                 (double)kScene3dWaterKeys[i].value);
+    }
+    for (i = 0; i < SCENE3D_SWITCH_KEYS && used < textMax; i++) {
+        used += (size_t)snprintf(text + used, textMax - used, "%s=%s\n",
+                                 kScene3dSwitchKeys[i].key,
+                                 kScene3dSwitchKeys[i].word);
     }
     if (used < textMax) {
         used += (size_t)snprintf(text + used, textMax - used,
@@ -1097,6 +1184,17 @@ static int checkScene3dEvery(const SkinScene3d *s, const char *label) {
                       (double)scene3dSkyAt(s, i),
                       (double)kScene3dSkyKeys[i].value);
     }
+    for (i = 0; i < SCENE3D_WATER_KEYS; i++) {
+        UT_ASSERT_MSG(scene3dWaterAt(s, i) == kScene3dWaterKeys[i].value,
+                      "%s: %s is %f, want %f", label, kScene3dWaterKeys[i].key,
+                      (double)scene3dWaterAt(s, i),
+                      (double)kScene3dWaterKeys[i].value);
+    }
+    for (i = 0; i < SCENE3D_SWITCH_KEYS; i++) {
+        UT_ASSERT_MSG(scene3dSwitchAt(s, i) == 1, "%s: %s is %d, want 1",
+                      label, kScene3dSwitchKeys[i].key,
+                      (int)scene3dSwitchAt(s, i));
+    }
     UT_ASSERT_MSG(s->look == SKIN_LOOK_MINIATURE, "%s: Look is %d, want %d",
                   label, (int)s->look, SKIN_LOOK_MINIATURE);
     UT_ASSERT_MSG(s->focusBlur == 3 && s->focusBlurStrength == 1.5f &&
@@ -1132,7 +1230,7 @@ static int checkScene3dEvery(const SkinScene3d *s, const char *label) {
 }
 
 int run_skin_scene3d_keys(void) {
-    static char text[4096];
+    static char text[8192];
     SkinScene3d fromText;
     SkinSource *src;
     SkinInfo info;

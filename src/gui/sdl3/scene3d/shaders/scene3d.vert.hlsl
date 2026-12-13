@@ -60,7 +60,9 @@ cbuffer VertexUniforms : register(b0, space1) {
      z how far its cloth is lowered (SCENE3D_FLAGS_DOWN of them). */
   float4   uFlag[24];
   /* This draw's ride on the swell, a boat's at ultra quality: x how far it
-     is lifted, y its nose up and z its right side down, radians. */
+     is lifted, y its nose up and z its right side down, radians. w the
+     picture's height in pixels, for a seam's pipe (SCENE3D_MATERIAL_SEAM);
+     0 as the light sees the mesh. */
   float4   uSwell;
   /* Trees growing on a square that has just become forest: x and y the
      square, z how far grown, 0..1, w the height of the ground at its
@@ -204,6 +206,9 @@ float3 swellLean(float3 v, float pitch, float roll) {
  * flood map as scene3dFloodTimeAt blends a square's nine times, and
  * floodFill is scene3dFloodLocalAt's fill; the fragment shader has the
  * same, and they must stay the same. */
+/* A seam's pipe (SCENE3D_MATERIAL_SEAM) is drawn no thinner than this many
+ * pixels across. */
+#define SEAM_MIN_PIXELS 1.0
 #define FLOOD_FILL_DEPTH 0.20 /* SCENE3D_FLOOD_FILL_DEPTH */
 #define FLOOD_POOL       0.25 /* SCENE3D_FLOOD_POOL */
 #define FLOOD_RISE_RATE  2.4  /* SCENE3D_FLOOD_RISE_RATE */
@@ -324,7 +329,9 @@ VertexOutput main(VertexInput input) {
       inNormal = rest > 1e-5 ? inNormal * (rest / len) : float3(0.0, 0.0, 0.0);
       floodCode = marked - 1.0;
       if (input.tag.x > -0.5 && tagY >= FLOOD_LIFT_STEP * 0.5) {
-        float q = floor(tagY / FLOOD_LIFT_STEP);
+        /* Rounded: what tag[1] says otherwise may be below 0 (the beds
+         * of SCENE3D_BED_DIRT and SCENE3D_BED_SEA). */
+        float q = floor(tagY / FLOOD_LIFT_STEP + 0.5);
         tagY -= q * FLOOD_LIFT_STEP;
         floodLift = (q - FLOOD_LIFT_ZERO) / FLOOD_LIFT_UNIT;
       }
@@ -782,6 +789,24 @@ VertexOutput main(VertexInput input) {
       world.y += floodLift * (band < 0.5 ? shape : 1.0 - shape) * (1.0 - keep);
       floodLayer = float4(1.0, nine,
                           band > 2.5 ? 3.0 : band > 0.5 ? 1.0 : 2.0, 0.0);
+    }
+  }
+  if (material > 22.5 && material < 23.5 && carried > 0.0 &&
+      uSwell.w > 0.5) {
+    /* A seam's pipe (SCENE3D_MATERIAL_SEAM), carrying its radius: pushed
+     * out along its normal so that it is never less than SEAM_MIN_PIXELS
+     * across. A world unit at this depth spans p11 / w of the picture's
+     * half height, p11 the length of the view-projection's y row (the
+     * projection's own y scale, the view's rows being of unit length),
+     * w = 1 in an orthographic view; uSwell.w the picture's height in
+     * pixels, 0 (left as it is) as the light sees the mesh. */
+    float w = max(mul(uViewProj, world).w, 1e-4);
+    float p11 = length(uViewProj[1].xyz);
+    float perPixel = 2.0 * w / max(p11 * uSwell.w, 1e-6);
+    float want = 0.5 * SEAM_MIN_PIXELS * perPixel;
+    float len = length(normal);
+    if (want > carried && len > 1e-6) {
+      world.xyz += normal * ((want - carried) / len);
     }
   }
   output.worldPos = world.xyz;
