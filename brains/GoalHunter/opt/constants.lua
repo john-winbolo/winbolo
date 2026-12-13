@@ -9894,6 +9894,23 @@ M.BUILDER_SEND_STEER_SECONDS = 5
 -- predicted 0.87 squares from him killed him), so a near miss steers or
 -- refuses. 0 = the kill radius only.
 M.BUILDER_SEND_STEER_MARGIN_WU = 128
+-- BUILDER_SEND_STEER_MARGIN_LAG (2026-12-13, Andrew: "lag-scaled it is!"):
+-- true = the margin above grows with our command lag. A local bot (ping 0)
+-- uses BUILDER_SEND_STEER_MARGIN_MIN_WU (64). Each lag tick adds the
+-- distance the tank drives in one 20 ms move at top road speed
+-- (BUILDER_SEND_STEER_MARGIN_LAG_SPEED_WU), up to BUILDER_SEND_STEER_
+-- MARGIN_WU (128). lag ticks = floor((ping_ms + 10) / 20), as in
+-- danger.lua pill_shot_predict. So 0 ms = 64, 40 ms = 96, 100+ ms = 128.
+-- The margin covers both the builder kill zone and the tank hit zone
+-- (BUILDER_SEND_STEER_MARGIN_TANK), in the send check and the builder-out
+-- dodge. false = the fixed BUILDER_SEND_STEER_MARGIN_WU. KEEL / MAST: false.
+M.BUILDER_SEND_STEER_MARGIN_LAG = true
+-- The margin at no lag (2026-12-13, approved: 64).
+M.BUILDER_SEND_STEER_MARGIN_MIN_WU = 64
+-- Tank top road speed in world units per 20 ms move: the engine's
+-- MAP_SPEED_TROAD (src/bolo/internal/bolo_map.h) and classic speed_road
+-- (live_physics.lua). No brain constant held it, so it is named here.
+M.BUILDER_SEND_STEER_MARGIN_LAG_SPEED_WU = 16
 -- BUILDER_SEND_KILL_FROM_RULES (2026-12-12, Andrew: "Go ahead and use what
 -- you think"): true = the builder-send shot prediction (danger.lua, the send
 -- check and the builder-out dodge) takes its kill radius from the live
@@ -12576,6 +12593,8 @@ M.PRESETS = {
     BUILDER_SEND_STEER_PATHS      = 0,
     --   2026-12-11: a shell near our tank's c-sim track may hit it.
     BUILDER_SEND_STEER_MARGIN_TANK = false,
+    --   2026-12-13: the send steer margin grows with lag (64 to 128).
+    BUILDER_SEND_STEER_MARGIN_LAG = false,
     --   2026-12-11: a predicted pill shot ends on the square it stands on
     --   after its fire tick. KEEL tested it only after its first move.
     PILL_SHOT_PRED_FIRE_SQUARE = false,
@@ -13427,6 +13446,7 @@ M.PRESETS.mast = {
   BUILDER_HOLD_UNDER_PILL_FIRE      = false,
   BUILDER_SEND_STEER_PATHS          = 0,
   BUILDER_SEND_STEER_MARGIN_TANK    = false,  -- 2.2.1 had no send steer or its margin
+  BUILDER_SEND_STEER_MARGIN_LAG     = false,  -- 2.2.1 had no send margin
   PILL_SHOT_PRED_FIRE_SQUARE        = false,  -- 2.2.1 had no pill shot prediction
   BUILDER_SEND_MARGIN_EXACT         = false,  -- 2.2.1 had no send margin
   BUILDER_SIM_TANK_MOVE             = false,  -- 2.2.1 had no send sim
