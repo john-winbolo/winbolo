@@ -7065,6 +7065,15 @@ M.REPOS_APPROVAL_RESUME = true
 M.INF_GHOST_STAMP = true
 -- AWAITS ANDREW: 1500 = REPOSITION_VOTE_APPROVAL_TTL; other option 3000 = PILL_ROLE_REEVAL_TICKS
 M.INF_GHOST_FADE_TICKS = 1500
+-- INF_GHOST_YIELD (Andrew, 2026-12-12: "the ghost is invalidated if an
+-- enemy places a pill inside it"): a hostile pill that appears live on the
+-- map inside the ghost's stamp area (PILL_INFLUENCE_RADIUS round the old
+-- tile) after our pill died ends the ghost at once; if it appears between
+-- the death and the pickup, no ghost starts. Hostile pills that stood there
+-- while our pill was alive do not count. Log line GHOST_YIELD. Needs
+-- INF_GHOST_STAMP. No new numbers. reposition_vote.ghost_update.
+-- KEEL / MAST: false.
+M.INF_GHOST_YIELD = true
 -- REPOS_PLACE_FROM_VOTE (Andrew, 2026-12-12; the alternative to
 -- INF_GHOST_STAMP for the same problem, built so the two can be compared):
 -- remember a moved pill's old tile and the pill balance (PP.counts) at the
@@ -12638,6 +12647,7 @@ M.PRESETS = {
     REPOS_APPROVAL_RESUME = false,
     -- 2026-12-12: a picked-up own pill stops stamping influence at once; no ghost stamp at its old tile (old rule).
     INF_GHOST_STAMP = false,
+    INF_GHOST_YIELD = false,
     -- 2026-12-12: no frozen vote-time balance, no origin ban (old rule).
     REPOS_PLACE_FROM_VOTE = false,
     -- 2026-12-11: the base shield's front wall is the ray to the tank, even when shoved (old rule).
@@ -13562,6 +13572,7 @@ M.PRESETS.mast = {
   REFUEL_SHIELDED_PRICE             = false,  -- 2026-12-12: 2.2.1 had no base shield, so no shielded refuel price
   REPOS_APPROVAL_RESUME             = false,  -- 2026-12-12: 2.2.1 started the swap cooldown on any interrupt
   INF_GHOST_STAMP                   = false,  -- 2026-12-12: 2.2.1 dropped a picked-up pill's influence at once
+  INF_GHOST_YIELD                   = false,  -- 2026-12-12: 2.2.1 had no ghost to end
   BSV2_SHOVE_PARK_REF               = false,  -- 2026-12-11: 2.2.1 had no base shield harvest or verdict
   BASE_SHIELD_HIT_ON_LINE           = false,  -- 2026-12-11: 2.2.1 put the on-hit base shield wall at the pill's angle
   PAD_EXIT_AWAY                     = false,  -- 2026-12-11: 2.2.1 had no base shield leave, so no pad exit steer
