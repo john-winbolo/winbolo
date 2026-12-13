@@ -2142,7 +2142,23 @@ STR_DLGPLAYERS_HINT_SELECT=Selecteren voor bondgenootschap
 STR_DLGPLAYERS_COL_PING=Ping
 STR_PLAYER_TIP_CHAT_SHOWN=Chat wordt weergegeven — klik om de chat van deze speler te dempen
 STR_PLAYER_TIP_CHAT_MUTED=Chat is gedempt — klik om de chat van deze speler weer aan te zetten
-STR_DLGLOBBY_TOOLTIP_PLAYER_ACTIONS=Deze speler blokkeren of deblokkeren
+STR_DLGLOBBY_TOOLTIP_PLAYER_ACTIONS=Deze speler blokkeren, deblokkeren of melden
+
+# Report: the button beside Block, and the reason choice it opens
+STR_REPORT_BUTTON=Melden
+STR_REPORT_TIP=Meld deze speler bij WinBolo.net. Opent het meldformulier in je browser, met de speler en dit spel al ingevuld.
+STR_REPORT_TITLE={player} melden
+STR_REPORT_PICK_REASON=Wat is het probleem? Het meldformulier opent in je browser, waar je de details kunt toevoegen.
+STR_REPORT_REASON_CHAT=Chat
+STR_REPORT_REASON_VOICE=Spraak
+STR_REPORT_REASON_NAME=Naam
+STR_REPORT_REASON_CHEATING=Valsspelen
+STR_REPORT_REASON_OTHER=Overig
+STR_REPORT_OPENED=Meldformulier geopend in je browser.
+STR_REPORT_OPEN_FAILED=Het meldformulier kon niet worden geopend. Je kunt deze speler melden op www.winbolo.net/report.
+STR_REPORT_SUGGEST_BLOCK=Je kunt deze speler ook blokkeren, zodat zijn chat, spraak en pings je niet meer bereiken.
+STR_REPORT_BLOCKED=Deze speler is geblokkeerd.
+
 STR_DLGWBN_SELECTPROMPT=Selecteer een spel om de details te bekijken
 STR_DLGLOBBY_LASTROUND_TITLE=Laatste ronde
 STR_DLGLOBBY_LASTROUND_COL_NAME=Naam

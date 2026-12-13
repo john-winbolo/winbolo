@@ -2142,7 +2142,23 @@ STR_DLGPLAYERS_HINT_SELECT=Für Bündnis auswählen
 STR_DLGPLAYERS_COL_PING=Ping
 STR_PLAYER_TIP_CHAT_SHOWN=Chat wird angezeigt — klicken, um den Chat dieses Spielers stummzuschalten
 STR_PLAYER_TIP_CHAT_MUTED=Chat ist stumm — klicken, um den Chat dieses Spielers wieder anzuzeigen
-STR_DLGLOBBY_TOOLTIP_PLAYER_ACTIONS=Diesen Spieler blockieren oder freigeben
+STR_DLGLOBBY_TOOLTIP_PLAYER_ACTIONS=Diesen Spieler blockieren, freigeben oder melden
+
+# Report: the button beside Block, and the reason choice it opens
+STR_REPORT_BUTTON=Melden
+STR_REPORT_TIP=Diesen Spieler bei WinBolo.net melden. Öffnet das Meldeformular in deinem Browser, mit dem Spieler und diesem Spiel schon eingetragen.
+STR_REPORT_TITLE={player} melden
+STR_REPORT_PICK_REASON=Worum geht es? Das Meldeformular öffnet sich in deinem Browser, dort kannst du die Einzelheiten ergänzen.
+STR_REPORT_REASON_CHAT=Chat
+STR_REPORT_REASON_VOICE=Sprache
+STR_REPORT_REASON_NAME=Name
+STR_REPORT_REASON_CHEATING=Schummeln
+STR_REPORT_REASON_OTHER=Sonstiges
+STR_REPORT_OPENED=Meldeformular in deinem Browser geöffnet.
+STR_REPORT_OPEN_FAILED=Das Meldeformular konnte nicht geöffnet werden. Du kannst diesen Spieler unter www.winbolo.net/report melden.
+STR_REPORT_SUGGEST_BLOCK=Du kannst diesen Spieler auch blockieren, dann erreichen dich sein Chat, seine Sprache und seine Pings nicht mehr.
+STR_REPORT_BLOCKED=Dieser Spieler ist blockiert.
+
 STR_DLGWBN_SELECTPROMPT=Spiel auswählen, um Details anzuzeigen
 STR_DLGLOBBY_LASTROUND_TITLE=Letzte Runde
 STR_DLGLOBBY_LASTROUND_COL_NAME=Name

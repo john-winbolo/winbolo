@@ -2142,7 +2142,23 @@ STR_DLGPLAYERS_HINT_SELECT=İttifak için seç
 STR_DLGPLAYERS_COL_PING=Ping
 STR_PLAYER_TIP_CHAT_SHOWN=Sohbet gösteriliyor — bu oyuncunun sohbetini susturmak için tıklayın
 STR_PLAYER_TIP_CHAT_MUTED=Sohbet susturuldu — bu oyuncunun sohbetini açmak için tıklayın
-STR_DLGLOBBY_TOOLTIP_PLAYER_ACTIONS=Bu oyuncuyu engelle veya engelini kaldır
+STR_DLGLOBBY_TOOLTIP_PLAYER_ACTIONS=Bu oyuncuyu engelle, engelini kaldır veya şikâyet et
+
+# Report: the button beside Block, and the reason choice it opens
+STR_REPORT_BUTTON=Şikâyet et
+STR_REPORT_TIP=Bu oyuncuyu WinBolo.net'e şikâyet et. Şikâyet formunu tarayıcında, oyuncu ve bu oyun doldurulmuş olarak açar.
+STR_REPORT_TITLE={player} oyuncusunu şikâyet et
+STR_REPORT_PICK_REASON=Sorun nedir? Şikâyet formu tarayıcında açılır, ayrıntıları orada ekleyebilirsin.
+STR_REPORT_REASON_CHAT=Sohbet
+STR_REPORT_REASON_VOICE=Ses
+STR_REPORT_REASON_NAME=Ad
+STR_REPORT_REASON_CHEATING=Hile
+STR_REPORT_REASON_OTHER=Diğer
+STR_REPORT_OPENED=Şikâyet formu tarayıcında açıldı.
+STR_REPORT_OPEN_FAILED=Şikâyet formu açılamadı. Bu oyuncuyu www.winbolo.net/report adresinden şikâyet edebilirsin.
+STR_REPORT_SUGGEST_BLOCK=Bu oyuncuyu engelleyebilirsin de; böylece sohbeti, sesi ve pingleri artık sana ulaşmaz.
+STR_REPORT_BLOCKED=Bu oyuncu engellendi.
+
 STR_DLGWBN_SELECTPROMPT=Ayrıntılarını görmek için bir oyun seçin
 STR_DLGLOBBY_LASTROUND_TITLE=Son tur
 STR_DLGLOBBY_LASTROUND_COL_NAME=İsim

@@ -2140,7 +2140,23 @@ STR_DLGPLAYERS_HINT_SELECT=選為結盟對象
 STR_DLGPLAYERS_COL_PING=延遲
 STR_PLAYER_TIP_CHAT_SHOWN=聊天已顯示 — 點擊可將此玩家的聊天靜音
 STR_PLAYER_TIP_CHAT_MUTED=聊天已靜音 — 點擊可取消此玩家的聊天靜音
-STR_DLGLOBBY_TOOLTIP_PLAYER_ACTIONS=封鎖或解除封鎖此玩家
+STR_DLGLOBBY_TOOLTIP_PLAYER_ACTIONS=封鎖、解除封鎖或檢舉此玩家
+
+# Report: the button beside Block, and the reason choice it opens
+STR_REPORT_BUTTON=檢舉
+STR_REPORT_TIP=向 WinBolo.net 檢舉此玩家。在瀏覽器中開啟檢舉表單，玩家和這場遊戲已填好。
+STR_REPORT_TITLE=檢舉 {player}
+STR_REPORT_PICK_REASON=是什麼問題？檢舉表單會在瀏覽器中開啟，你可以在那裡補充詳細內容。
+STR_REPORT_REASON_CHAT=聊天
+STR_REPORT_REASON_VOICE=語音
+STR_REPORT_REASON_NAME=名稱
+STR_REPORT_REASON_CHEATING=作弊
+STR_REPORT_REASON_OTHER=其他
+STR_REPORT_OPENED=已在瀏覽器中開啟檢舉表單。
+STR_REPORT_OPEN_FAILED=無法開啟檢舉表單。你可以在 www.winbolo.net/report 檢舉此玩家。
+STR_REPORT_SUGGEST_BLOCK=你也可以封鎖此玩家，這樣就不會再收到其聊天、語音和標記。
+STR_REPORT_BLOCKED=此玩家已被封鎖。
+
 STR_DLGWBN_SELECTPROMPT=選擇一局遊戲以查看詳細資訊
 STR_DLGLOBBY_LASTROUND_TITLE=上一局
 STR_DLGLOBBY_LASTROUND_COL_NAME=名稱

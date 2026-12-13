@@ -2140,7 +2140,23 @@ STR_DLGPLAYERS_HINT_SELECT=Vybrat pro spojenectví
 STR_DLGPLAYERS_COL_PING=Ping
 STR_PLAYER_TIP_CHAT_SHOWN=Chat se zobrazuje — kliknutím ztlumíš chat tohoto hráče
 STR_PLAYER_TIP_CHAT_MUTED=Chat je ztlumený — kliknutím zapneš chat tohoto hráče
-STR_DLGLOBBY_TOOLTIP_PLAYER_ACTIONS=Blokovat nebo odblokovat tohoto hráče
+STR_DLGLOBBY_TOOLTIP_PLAYER_ACTIONS=Blokovat, odblokovat nebo nahlásit tohoto hráče
+
+# Report: the button beside Block, and the reason choice it opens
+STR_REPORT_BUTTON=Nahlásit
+STR_REPORT_TIP=Nahlásit tohoto hráče na WinBolo.net. Otevře formulář pro nahlášení v prohlížeči s vyplněným hráčem a touto hrou.
+STR_REPORT_TITLE=Nahlásit hráče {player}
+STR_REPORT_PICK_REASON=V čem je problém? Formulář pro nahlášení se otevře v prohlížeči, kde můžete doplnit podrobnosti.
+STR_REPORT_REASON_CHAT=Chat
+STR_REPORT_REASON_VOICE=Hlas
+STR_REPORT_REASON_NAME=Jméno
+STR_REPORT_REASON_CHEATING=Podvádění
+STR_REPORT_REASON_OTHER=Jiné
+STR_REPORT_OPENED=Formulář pro nahlášení byl otevřen v prohlížeči.
+STR_REPORT_OPEN_FAILED=Formulář pro nahlášení se nepodařilo otevřít. Tohoto hráče můžete nahlásit na www.winbolo.net/report.
+STR_REPORT_SUGGEST_BLOCK=Tohoto hráče můžete také zablokovat, aby k vám jeho chat, hlas a pingy už nedoléhaly.
+STR_REPORT_BLOCKED=Tento hráč je zablokován.
+
 STR_DLGWBN_SELECTPROMPT=Vyberte hru pro zobrazení podrobností
 STR_DLGLOBBY_LASTROUND_TITLE=Poslední kolo
 STR_DLGLOBBY_LASTROUND_COL_NAME=Jméno

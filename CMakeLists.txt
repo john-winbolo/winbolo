@@ -1130,6 +1130,7 @@ set(IOS_GUI_SOURCES
     src/gui/sdl3/clientmutex.c
     src/gui/sdl3/sdl3imgui.cpp
     src/gui/sdl3/players_panel.cpp
+    src/gui/sdl3/dialogs/imgui_report_player.cpp
     src/gui/sdl3/scenario_panel_draw.cpp
     src/gui/sdl3/scenario_marker.c
     src/gui/sdl3/imgui_steam_nav.cpp
@@ -1252,6 +1253,8 @@ add_executable(WinBoloIOS MACOSX_BUNDLE
     src/client_frontend/client_frontend_sp.c
     src/client_frontend/mute_list.c
     src/client_frontend/mute_session.c
+    # The address of WinBolo.net's report form for a player.
+    src/client_frontend/report_link.c
     src/bolo/lobby_bot_pools_json.c
     src/gui/sdl3/dialog_backend.c
     # PNG writer for the map chooser's thumbnail cache (imgui_mapchooser.cpp).
@@ -2133,7 +2136,7 @@ set(CLIENT_SOURCES
     src/gui/ui_mode.c
     src/gui/visibility_presets.c
     src/gui/scn_panel_prefs.c
-    src/gui/sdl3/clientmutex.c src/gui/sdl3/sdl3imgui.cpp src/gui/sdl3/players_panel.cpp src/gui/sdl3/imgui_steam_nav.cpp src/gui/sdl3/sdl3imgui_tablet.cpp src/gui/sdl3/luabrainshandler.c src/gui/sdl3/wb_theme.cpp
+    src/gui/sdl3/clientmutex.c src/gui/sdl3/sdl3imgui.cpp src/gui/sdl3/players_panel.cpp src/gui/sdl3/dialogs/imgui_report_player.cpp src/gui/sdl3/imgui_steam_nav.cpp src/gui/sdl3/sdl3imgui_tablet.cpp src/gui/sdl3/luabrainshandler.c src/gui/sdl3/wb_theme.cpp
     # The scenario panel's display list, drawn with ImGui's own 2D calls.
     # Written against ImGui, public/scenario_panel.h and the tile lookup in
     # sprite_positions.c alone, so the log viewer and the wasm target can
@@ -2159,6 +2162,8 @@ set(CLIENT_SOURCES
     # The saved mute list and its application to a game's players.
     src/client_frontend/mute_list.c
     src/client_frontend/mute_session.c
+    # The address of WinBolo.net's report form for a player.
+    src/client_frontend/report_link.c
     src/gui/sdl3/dialog_backend.c src/gui/sdl3/dialogs/imgui_welcome.cpp src/gui/sdl3/dialogs/imgui_mapchooser.cpp src/gui/sdl3/dialogs/imgui_udpsetup.cpp src/gui/sdl3/dialogs/imgui_gamebrowser.cpp src/gui/sdl3/dialogs/imgui_setname.cpp src/gui/sdl3/dialogs/imgui_trackersetup.cpp src/gui/sdl3/dialogs/imgui_winbolonet.cpp src/gui/sdl3/dialogs/imgui_messagebox.cpp src/gui/sdl3/dialogs/imgui_keycap.cpp src/gui/sdl3/dialogs/imgui_lobby.cpp src/gui/sdl3/dialogs/lobby/lobby_assets.cpp src/gui/sdl3/dialogs/lobby/lobby_chat.cpp src/gui/sdl3/dialogs/lobby/lobby_settings.cpp src/gui/sdl3/dialogs/lobby/lobby_status.cpp src/gui/sdl3/dialogs/lobby/lobby_players.cpp src/gui/sdl3/dialogs/lobby/lobby_map_preview.cpp src/gui/sdl3/dialogs/lobby/lobby_commands.cpp src/gui/sdl3/dialogs/lobby/lobby_recap.cpp src/gui/sdl3/dialogs/lobby/lobby_rating.cpp src/gui/sdl3/dialogs/lobby/lobby_reel.cpp src/gui/sdl3/dialogs/lobby/lobby_clip_gif.cpp src/gui/sdl3/dialogs/clip_gif_capture.cpp src/gui/sdl3/dialogs/clip_gif_gallery.cpp src/gui/sdl3/dialogs/lobby/lobby_chooser.cpp src/gui/sdl3/dialogs/lobby/lobby_scenario_chooser.cpp src/gui/sdl3/dialogs/lobby/lobby_wbn_maps.cpp src/gui/sdl3/dialogs/imgui_settings.cpp src/gui/sdl3/dialogs/imgui_keysetup.cpp src/gui/sdl3/dialogs/imgui_deck_pause.cpp src/gui/sdl3/dialogs/imgui_tutorial_overlay.cpp src/gui/sdl3/dialogs/imgui_keyboard.cpp src/gui/sdl3/dialogs/imgui_quickchat.cpp src/gui/sdl3/dialogs/imgui_controller_prompt.cpp src/gui/sdl3/dialogs/imgui_controller_disconnect.cpp src/gui/sdl3/dialogs/imgui_onboarding.cpp src/gui/sdl3/dialogs/imgui_nav_outline.cpp src/gui/sdl3/dialogs/dialog_quit.cpp src/gui/sdl3/dialogs/imgui_wbn_browser.cpp src/gui/sdl3/dialogs/imgui_news.cpp src/gui/sdl3/dialogs/imgui_about.cpp src/gui/sdl3/dialogs/dialog_footer.cpp
     src/gui/sdl3/dialogs/imgui_star_rating.cpp
     src/gui/sdl3/map_preview_popup.cpp
@@ -4133,6 +4138,8 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_prefs_doc.c
     tests/unit/test_mute_list.c
     src/client_frontend/mute_list.c
+    tests/unit/test_report_link.c
+    src/client_frontend/report_link.c
     tests/unit/test_prefs_api.c
     tests/unit/test_prefs_merge.c
     src/common/prefs_doc.c
@@ -5791,6 +5798,12 @@ set(_unit_test_names
     mute_list_cap
     mute_list_match_kinds
     mute_list_name_case
+    report_link_example
+    report_link_encoding
+    report_link_server
+    report_link_version
+    report_link_length_cap
+    report_link_time
     prefs_api_roundtrip
     prefs_api_defaults
     prefs_api_corrupt_backup

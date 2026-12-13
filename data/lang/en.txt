@@ -2553,7 +2553,22 @@ STR_DLGPLAYERS_COL_PING=Ping
 # The chat toggle on a player row, and the lobby's Block toggle beside it
 STR_PLAYER_TIP_CHAT_SHOWN=Chat shown — click to mute this player's chat
 STR_PLAYER_TIP_CHAT_MUTED=Chat muted — click to unmute this player's chat
-STR_DLGLOBBY_TOOLTIP_PLAYER_ACTIONS=Block or unblock this player
+STR_DLGLOBBY_TOOLTIP_PLAYER_ACTIONS=Block, unblock or report this player
+
+# Report: the button beside Block, and the reason choice it opens
+STR_REPORT_BUTTON=Report
+STR_REPORT_TIP=Report this player to WinBolo.net. Opens the report form in your browser with the player and this game filled in.
+STR_REPORT_TITLE=Report {player}
+STR_REPORT_PICK_REASON=What is the problem? The report form opens in your browser, where you can add the details.
+STR_REPORT_REASON_CHAT=Chat
+STR_REPORT_REASON_VOICE=Voice
+STR_REPORT_REASON_NAME=Name
+STR_REPORT_REASON_CHEATING=Cheating
+STR_REPORT_REASON_OTHER=Other
+STR_REPORT_OPENED=Report form opened in your browser.
+STR_REPORT_OPEN_FAILED=The report form could not be opened. You can report this player at www.winbolo.net/report.
+STR_REPORT_SUGGEST_BLOCK=You can also block this player, so their chat, voice and pings no longer reach you.
+STR_REPORT_BLOCKED=This player is blocked.
 
 # Players menu — open the players panel
 STR_MENU_PLAYERS_PANEL=Players Panel

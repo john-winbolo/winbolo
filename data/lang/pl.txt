@@ -2137,7 +2137,23 @@ STR_DLGPLAYERS_HINT_SELECT=Wybierz do sojuszu
 STR_DLGPLAYERS_COL_PING=Ping
 STR_PLAYER_TIP_CHAT_SHOWN=Czat widoczny — kliknij, aby wyciszyć czat tego gracza
 STR_PLAYER_TIP_CHAT_MUTED=Czat wyciszony — kliknij, aby włączyć czat tego gracza
-STR_DLGLOBBY_TOOLTIP_PLAYER_ACTIONS=Zablokuj lub odblokuj tego gracza
+STR_DLGLOBBY_TOOLTIP_PLAYER_ACTIONS=Zablokuj, odblokuj lub zgłoś tego gracza
+
+# Report: the button beside Block, and the reason choice it opens
+STR_REPORT_BUTTON=Zgłoś
+STR_REPORT_TIP=Zgłoś tego gracza do WinBolo.net. Otwiera formularz zgłoszenia w przeglądarce z wypełnionym graczem i tą grą.
+STR_REPORT_TITLE=Zgłoś gracza {player}
+STR_REPORT_PICK_REASON=Na czym polega problem? Formularz zgłoszenia otworzy się w przeglądarce, gdzie możesz dodać szczegóły.
+STR_REPORT_REASON_CHAT=Czat
+STR_REPORT_REASON_VOICE=Głos
+STR_REPORT_REASON_NAME=Nazwa
+STR_REPORT_REASON_CHEATING=Oszustwo
+STR_REPORT_REASON_OTHER=Inne
+STR_REPORT_OPENED=Formularz zgłoszenia otwarto w przeglądarce.
+STR_REPORT_OPEN_FAILED=Nie udało się otworzyć formularza zgłoszenia. Możesz zgłosić tego gracza na www.winbolo.net/report.
+STR_REPORT_SUGGEST_BLOCK=Możesz też zablokować tego gracza, aby jego czat, głos i pingi przestały do ciebie docierać.
+STR_REPORT_BLOCKED=Ten gracz jest zablokowany.
+
 STR_DLGWBN_SELECTPROMPT=Wybierz grę, aby zobaczyć jej szczegóły
 STR_DLGLOBBY_LASTROUND_TITLE=Ostatnia runda
 STR_DLGLOBBY_LASTROUND_COL_NAME=Nazwa
