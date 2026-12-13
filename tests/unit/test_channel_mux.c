@@ -2855,12 +2855,12 @@ done:
     return 0;
 }
 
-/* ---- -netstock puts back the old gap report ---- */
+/* ---- NETFIX_768 off puts back the old gap report ---- */
 
-/* With g_netStock set, segments held in order past the delivery point are
+/* With NETFIX_768 clear, segments held in order past the delivery point are
  * reported as a gap again, as before #768, and the sender rewinds to resend
  * them. The A/B test switch has to give the old behaviour, not a mix. */
-static int t_netstock_held_segments_are_a_gap(void) {
+static int t_netfix768_off_held_segments_are_a_gap(void) {
     ChannelMux *a = (ChannelMux *)malloc(sizeof(*a));
     ChannelMux *b = (ChannelMux *)malloc(sizeof(*b));
     uint8_t frame[MAXFRAME];
@@ -2871,11 +2871,11 @@ static int t_netstock_held_segments_are_a_gap(void) {
     int la, lb;
     const char *why = "allocation failed";
     const uint8_t ch = CHANNEL_MAP;
-    bool saved = g_netStock;
+    uint8_t saved = g_netFixMask;
     if (!a || !b) {
         goto done;
     }
-    g_netStock = true;
+    g_netFixMask = (uint8_t)(NETFIX_ALL & ~NETFIX_768);
     channelMuxInit(a);
     channelMuxInit(b);
     channelTick(a, 0, LINK_RTT_MS);
@@ -2899,14 +2899,14 @@ static int t_netstock_held_segments_are_a_gap(void) {
     channelTick(b, 1, LINK_RTT_MS);
     lb = channelBuildFrame(b, frame, FRAME_BUDGET);
     channelRecvFrame(a, frame, lb);
-    why = "-netstock: held segments were not reported as a gap (old resend)";
+    why = "#768 off: held segments were not reported as a gap (old resend)";
     if (a->ch[ch].ackedSeq != 2 || a->ch[ch].txNext != 2 ||
         !a->ch[ch].nakIssued) {
         goto done;
     }
     why = NULL;
 done:
-    g_netStock = saved;
+    g_netFixMask = saved;
     free(a);
     free(b);
     if (why != NULL) {
@@ -2915,7 +2915,32 @@ done:
     return 0;
 }
 
+/* ---- the -netfix-off list and the mask's log text ---- */
+static int t_netfix_off_list(void) {
+    char bad[32];
+    char desc[64];
+    int nBad = -1;
+    UT_ASSERT(netFixParseOffList("", &nBad, bad, sizeof(bad)) == NETFIX_ALL);
+    UT_ASSERT(nBad == 0 && bad[0] == '\0');
+    UT_ASSERT(netFixParseOffList("767,771", &nBad, bad, sizeof(bad)) ==
+              (NETFIX_768 | NETFIX_770));
+    UT_ASSERT(nBad == 0);
+    UT_ASSERT(netFixParseOffList(" 768 , 770", &nBad, NULL, 0) ==
+              (NETFIX_767 | NETFIX_771));
+    UT_ASSERT(netFixParseOffList("all", &nBad, bad, sizeof(bad)) == 0u);
+    /* Bad words warn and are skipped; the good ones still count. */
+    UT_ASSERT(netFixParseOffList("769,768,abc,", &nBad, bad, sizeof(bad)) ==
+              (NETFIX_ALL & ~NETFIX_768));
+    UT_ASSERT(nBad == 2 && strcmp(bad, "769,abc") == 0);
+    netFixDescribe((uint8_t)(NETFIX_767 | NETFIX_771), desc, sizeof(desc));
+    UT_ASSERT(strcmp(desc, "767=on 768=off 770=off 771=on") == 0);
+    return 0;
+}
+
 int run_channel_mux(void) {
+    if (t_netfix_off_list()) {
+        return 1;
+    }
     /* The control channel must carry its sequence space straight across a
      * lobby->running phase change with no reset; that is the load-bearing
      * regression, so it runs first. */
@@ -3021,7 +3046,7 @@ int run_channel_mux(void) {
     if (t_held_segments_are_not_a_gap()) {
         return 1;
     }
-    if (t_netstock_held_segments_are_a_gap()) {
+    if (t_netfix768_off_held_segments_are_a_gap()) {
         return 1;
     }
     if (t_delivery_of_held_segments_is_acked()) {

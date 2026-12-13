@@ -168,16 +168,16 @@ void serverHandleInput(const uint8_t *buf, int len,
          * keys input above the game input that follows it
          * (clientBuildInputPacket), and that game input has to reach the
          * queue for the dequeue to carry its mine or build order on. */
-        /* -netstock: no copy test, as before #771. */
+        /* #771 off: no copy test, as before it. */
         if ((pkt.tick > serverSimGetLastProcessedInput(sim, clientIdx) &&
-             (g_netStock || !serverSimInputIsQueued(sim, &pkt))) ||
+             (!NETFIX_ON(NETFIX_771) || !serverSimInputIsQueued(sim, &pkt))) ||
             serverSimInputWouldRebase(sim, (BYTE)clientIdx, pkt.tick)) {
             /* Over this tick's allowance: do not admit it, but keep reading.
              * Leaving the loop here left pos inside the inputs not yet read,
              * and those bytes were then handed to channelRecvFrame below as
-             * the trailer. -netstock: leave the loop, as before #770. */
+             * the trailer. #770 off: leave the loop, as before it. */
             if (udpServer.clients[clientIdx].inputsThisTick >= INPUT_REDUNDANCY_COUNT) {
-                if (g_netStock) break;
+                if (!NETFIX_ON(NETFIX_770)) break;
                 continue;
             }
             serverSimApplyInput(sim, &pkt);

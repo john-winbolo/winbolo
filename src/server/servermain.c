@@ -57,8 +57,8 @@
 #include "transport_udp.h"
 #include "bot_host_machine.h"   /* botHostDynamicForRun, the flags */
 #include "transport_udp_server_internal.h"  /* infoReplyServerDescRoom */
-#include "channel_mux.h"     /* g_netStock - -netstock */
 #include "net_impair.h"   /* WB_ENABLE_NETIMPAIR master switch */
+#include "channel_mux.h"  /* g_netFixMask, netFixParseOffList — -netfix-off */
 #include "bot_manager.h"
 #include "brain_list.h"  /* BrainModes, brainListLoadModesForPath — -mode */
 #include "bot_worker_pool.h"
@@ -1246,9 +1246,11 @@ void printArgs() {
   fprintf(stderr, "                implemented and forwards the same as \"on\".\n");
   fprintf(stderr, "                An unrecognised mode warns and falls back to on.\n");
   fprintf(stderr, "-no-voice     - Alias for -voice off. Wins when both are given.\n");
-  fprintf(stderr, "-netstock     - Test switch: networking as before the packet-loss fixes\n");
-  fprintf(stderr, "                (#767, #768, #770, #771), for A/B tests under loss. Give\n");
-  fprintf(stderr, "                the client -netstock too for the whole old behaviour.\n");
+  fprintf(stderr, "-netfix-off <list> - Test switch: turn packet-loss fixes off, for A/B\n");
+  fprintf(stderr, "                tests under loss. <list> is PR numbers with commas, from\n");
+  fprintf(stderr, "                767, 768, 770, 771, or \"all\" (e.g. -netfix-off 767,771).\n");
+  fprintf(stderr, "                All fixes are on without it. Other words warn and are\n");
+  fprintf(stderr, "                skipped.\n");
 
   fprintf(stderr, "\nLifecycle & shutdown:\n");
   fprintf(stderr, "-autoclose    - Automatically quit the server when all human players have\n");
@@ -2244,14 +2246,29 @@ int main(int argc, char **argv) {
             "trust.\n");
   }
 
-  /* -netstock: networking as before the packet-loss fixes, for A/B tests.
+  /* -netfix-off <list>: packet-loss fixes off, for A/B tests under loss.
      Said on stderr, as INFO logs are compiled out of Release. */
-  if ((argExist(argc, argv, "netstock") == TRUE) ||
-      (argExist(argc, argv, "-netstock") == TRUE)) {
-    g_netStock = true;
-    fprintf(stderr,
-            "Note: -netstock - packet-loss fixes #767 #768 #770 #771 are OFF "
-            "(stock networking).\n");
+  if (argExist(argc, argv, "netfix-off") == TRUE) {
+    int netFixArg = findArg(argc, argv, "netfix-off");
+    if (netFixArg == ARG_NOT_FOUND) {
+      fprintf(stderr, "netfix: -netfix-off needs a list (767,768,770,771 or "
+                      "all); all fixes stay on\n");
+    } else {
+      char badWords[128];
+      char desc[64];
+      int badCount = 0;
+      g_netFixMask = netFixParseOffList((const char *)argv[netFixArg],
+                                        &badCount, badWords,
+                                        sizeof(badWords));
+      if (badCount > 0) {
+        fprintf(stderr, "netfix: -netfix-off skipped %s (use 767, 768, 770, "
+                        "771 or all)\n", badWords);
+      }
+      if (g_netFixMask != NETFIX_ALL) {
+        netFixDescribe(g_netFixMask, desc, sizeof(desc));
+        fprintf(stderr, "netfix: %s\n", desc);
+      }
+    }
   }
 
   /* -cputest runs the CPU speed test and exits. Like -validate and -pack it

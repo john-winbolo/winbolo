@@ -26,10 +26,72 @@
  *  channel frame shares the project's one serialization style.
  *********************************************************/
 
+#include <stdio.h>  /* snprintf */
+#include <string.h> /* strlen, strncmp */
+
 #include "channel_mux.h"
 #include "transport_udp_internal.h"
 
-bool g_netStock = false; /* -netstock; see channel_mux.h */
+uint8_t g_netFixMask = NETFIX_ALL; /* the packet-loss fixes; see channel_mux.h */
+
+void netFixDescribe(uint8_t mask, char *buf, size_t cap) {
+    if (buf == NULL || cap == 0) return;
+    snprintf(buf, cap, "767=%s 768=%s 770=%s 771=%s",
+             (mask & NETFIX_767) ? "on" : "off",
+             (mask & NETFIX_768) ? "on" : "off",
+             (mask & NETFIX_770) ? "on" : "off",
+             (mask & NETFIX_771) ? "on" : "off");
+}
+
+uint8_t netFixParseOffList(const char *list, int *badCount, char *bad,
+                           size_t badCap) {
+    static const struct {
+        const char *word;
+        uint8_t     bits;
+    } kWords[] = {
+        {"767", NETFIX_767}, {"768", NETFIX_768}, {"770", NETFIX_770},
+        {"771", NETFIX_771}, {"all", NETFIX_ALL},
+    };
+    uint8_t mask = NETFIX_ALL;
+    const char *p = list;
+    int nBad = 0;
+    if (bad != NULL && badCap > 0) bad[0] = '\0';
+    while (p != NULL && *p != '\0') {
+        const char *end = strchr(p, ',');
+        size_t len = end != NULL ? (size_t)(end - p) : strlen(p);
+        size_t i;
+        bool known = false;
+        /* Spaces round a word ("767, 771") are allowed. */
+        while (len > 0 && *p == ' ') { p++; len--; }
+        while (len > 0 && p[len - 1] == ' ') len--;
+        for (i = 0; len > 0 && i < sizeof(kWords) / sizeof(kWords[0]); i++) {
+            if (strlen(kWords[i].word) == len &&
+                strncmp(kWords[i].word, p, len) == 0) {
+                mask = (uint8_t)(mask & ~kWords[i].bits);
+                known = true;
+                break;
+            }
+        }
+        if (!known && len > 0) {
+            if (bad != NULL && badCap > 0) {
+                size_t used = strlen(bad);
+                if (used > 0 && used + 1 < badCap) {
+                    bad[used++] = ',';
+                    bad[used] = '\0';
+                }
+                if (used + 1 < badCap) {
+                    size_t n = len < badCap - used - 1 ? len : badCap - used - 1;
+                    memcpy(bad + used, p, n);
+                    bad[used + n] = '\0';
+                }
+            }
+            nBad++;
+        }
+        p = end != NULL ? end + 1 : NULL;
+    }
+    if (badCount != NULL) *badCount = nBad;
+    return mask;
+}
 
 /* Channel frame layout (one shared codec):
  *
@@ -462,7 +524,7 @@ bool channelStreamSend(ChannelMux *m, uint8_t ch, const uint8_t *data,
  * bounded by the window. */
 static uint32_t channelGapReport(const ChannelState *c) {
     uint32_t seq = c->expectedSeq;
-    if (g_netStock) {
+    if (!NETFIX_ON(NETFIX_768)) {
         /* Before #768: the top of whatever is buffered, hole or not. */
         return (c->recvHighestSeq < c->expectedSeq) ? c->expectedSeq
                                                     : c->recvHighestSeq;
@@ -841,8 +903,8 @@ bool channelReceive(ChannelMux *m, uint8_t ch, uint8_t *out, uint16_t *outLen) {
      * as it arrives. One held and taken later, after an ack has gone out,
      * would otherwise never be acknowledged unless more traffic happened to
      * arrive: the sender kept it in its window until the retransmit timeout
-     * and resent it. -netstock: not armed here, as before #768. */
-    if (!c->bestEffort && !g_netStock) {
+     * and resent it. #768 off: not armed here, as before. */
+    if (!c->bestEffort && NETFIX_ON(NETFIX_768)) {
         c->ackDirty = true;
     }
     return true;

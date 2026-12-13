@@ -103,11 +103,6 @@
 #include "tutorial_text.h"
 #include "../../common/sentry_integration.h"
 #include "../../bothost/bothost_embed.h" /* botHostEmbedSetRecord */
-
-/* -netstock: networking as before the packet-loss fixes (#767, #768, #770,
- * #771). Defined in src/bolo/channel_mux.c, declared in its T2 header,
- * which the GUI may not include. */
-extern bool g_netStock;
 #include "../../common/crash_handler.h"
 #ifdef _WIN32
 #include "../../logviewer/lv_utf8_path.h"
@@ -425,17 +420,6 @@ int main(int argc, char *argv[]) {
     if (strcmp(argv[i], "--allow-unsafe-brains") == 0 ||
         strcmp(argv[i], "-allow-unsafe-brains") == 0) {
       luaBrainsSetAllowUnsafe(1);
-      continue;
-    }
-    /* -netstock: A/B test switch. The client's half of the packet-loss
-     * fixes off (channel gap report, ack on a late take, snapshot drain
-     * limits); a game this client hosts runs the server half stock too.
-     * Wire format unchanged, so it joins any server. */
-    if (strcmp(argv[i], "-netstock") == 0 ||
-        strcmp(argv[i], "--netstock") == 0) {
-      g_netStock = true;
-      fprintf(stderr, "Note: -netstock - packet-loss fixes #767 #768 #770 "
-                      "#771 are OFF (stock networking).\n");
       continue;
     }
     /* This computer's own Bot Host records the bots it runs (brain debug

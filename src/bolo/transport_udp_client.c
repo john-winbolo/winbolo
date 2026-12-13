@@ -3415,8 +3415,8 @@ static void udpClientProcessPacket(TransportUdpClientCtx *c,
             uint16_t chanLen;
             int chanCount = 0;
             int mapTailCount;
-            /* -netstock: the drain limits from before #768. */
-            while ((g_netStock ? chanCount
+            /* #768 off: the drain limits from before it. */
+            while ((!NETFIX_ON(NETFIX_768) ? chanCount
                                : eventTailStartIdx + chanCount) <
                        MAX_SNAPSHOT_EVENTS &&
                    channelReceive(&c->channelMux, CHANNEL_GAME, chanBuf, &chanLen)) {
@@ -3429,7 +3429,7 @@ static void udpClientProcessPacket(TransportUdpClientCtx *c,
              * splice places ahead of them (game-then-map order). Drop any event
              * tagged older than the installed map generation — a stale change a
              * resync already superseded. */
-            while ((g_netStock ? newEventCount : newEventCount + chanCount) <
+            while ((!NETFIX_ON(NETFIX_768) ? newEventCount : newEventCount + chanCount) <
                        MAX_SNAPSHOT_EVENTS &&
                    channelReceive(&c->channelMux, CHANNEL_MAP, chanBuf, &chanLen)) {
                 GameEvent mapEv;

@@ -2572,6 +2572,23 @@ static void renderNetInfoContent(ClientSim *cs) {
                     depthTicks);
     }
 
+    /* The packet-loss fixes, for A/B tests under loss. Only #768 has a
+     * client half (the channel gap report only for real holes, the ack on
+     * a late take, the snapshot drain limits), so it is the one checkbox.
+     * Live and local: nothing goes to the server, which takes -netfix-off.
+     * A game this client hosts runs #768's server half by it too.
+     * Dev-internal like the Timing lines, so plain literals. */
+    if (clientSimHasTransport(cs)) {
+        uint8_t mask = clientNetFixMaskGet();
+        bool on = (mask & 0x02u) != 0;  /* NETFIX_768 */
+        ImGui::Separator();
+        ImGui::TextUnformatted("Packet-loss fixes (test)");
+        if (ImGui::Checkbox("#768 map change + gap fixes (client half)", &on)) {
+            clientNetFixMaskSet(on ? (uint8_t)(mask | 0x02u)
+                                   : (uint8_t)(mask & ~0x02u));
+        }
+    }
+
     /* Ping graph */
     pingGraphSample(ping, bpsIn, bpsOut);
     if (s_pingHistoryCount > 1) {

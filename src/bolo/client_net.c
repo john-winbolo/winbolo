@@ -26,6 +26,7 @@
 #include "transport_command_codec.h"       /* commandCodecEncode — the script list's size check */
 #include "bulk_transfer.h"                /* BULK_SCRIPT_* — the public status values mirror them */
 #include "client_snapshot.h"                /* clientSnapshotRenderInterp */
+#include "channel_mux.h"                    /* g_netFixMask — the packet-loss fixes test mask */
 #include "interpolation.h"                  /* interpRenderControl */
 #include "netpacks.h"                      /* MAP_DOWNLOAD_MAX_SIZE, lobbyBotNameAcceptable */
 #include "input_packet.h"
@@ -1033,6 +1034,14 @@ void clientSimNetSendLobbySetting(ClientSim *cs, uint8_t settingType,
     memcpy(cmd.u.lobbySetting.value, value, valueLen);
   }
   clientSimSubmitCommand(cs, &cmd);
+}
+
+uint8_t clientNetFixMaskGet(void) {
+  return g_netFixMask;
+}
+
+void clientNetFixMaskSet(uint8_t mask) {
+  g_netFixMask = (uint8_t)(mask & NETFIX_ALL);
 }
 
 void clientSimNetSendLobbySetPassword(ClientSim *cs, const char *pw) {

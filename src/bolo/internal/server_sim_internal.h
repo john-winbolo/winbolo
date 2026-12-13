@@ -865,7 +865,7 @@ struct ServerSim {
  * holds, 6 keeps the server waiting until that packet lands; at 4 it had
  * already substituted, and the real inputs were dropped as stale. */
 #define STALL_ADVANCE_DRY_TICKS 6
-/* The value before #771, which -netstock (g_netStock) puts back. */
+/* The value before #771, which NETFIX_771 off puts back. */
 #define STALL_ADVANCE_DRY_TICKS_STOCK 4
     uint8_t inputBufferFilled[MAX_TANKS];  /* true once initial fill reached */
     uint8_t  jitterTarget[MAX_TANKS];      /* Current adaptive buffer depth */

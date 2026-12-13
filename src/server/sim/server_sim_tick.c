@@ -40,10 +40,10 @@
 #include "playersrejoin.h"          /* playersRejoinUpdate — the per-tick rejoin timer */
 #include "treegrow.h"               /* treeGrowUpdate — the world update's tree growth */
 #include "../../common/mp_diag_log.h"   /* mpDiagLog — the per-player input-drain trace */
-#include "channel_mux.h"                /* g_netStock (-netstock) */
+#include "channel_mux.h"                /* NETFIX_ON - the packet-loss fixes */
 
-/* The stall wait in force: -netstock puts back the value from before #771. */
-#define STALL_DRY_TICKS (g_netStock ? STALL_ADVANCE_DRY_TICKS_STOCK : STALL_ADVANCE_DRY_TICKS)
+/* The stall wait in force: NETFIX_771 off puts back the value from before it. */
+#define STALL_DRY_TICKS (NETFIX_ON(NETFIX_771) ? STALL_ADVANCE_DRY_TICKS : STALL_ADVANCE_DRY_TICKS_STOCK)
 
 /*********************************************************
  *NAME:          translateInputToTankButton
@@ -545,10 +545,10 @@ static void serverSimApplyOneInput(ServerSim *sim, BYTE count,
      * to that tick made the order read as already executed, so it was
      * dropped. */
     if (!isSubstitute && !inputIsKeys) {
-        /* -netstock: a shot moves the marker too, as before #771. */
+        /* #771 off: a shot moves the marker too, as before it. */
         bool executedAction = (applied.actions & INPUT_ACTION_LAY_MINE) ||
                               (applied.buildAction != 0) ||
-                              (g_netStock &&
+                              (!NETFIX_ON(NETFIX_771) &&
                                (applied.actions & INPUT_ACTION_FIRE));
         if (executedAction) {
             sim->lastActionAppliedTick[count] = applied.tick;
@@ -650,7 +650,7 @@ static bool serverSimDequeueFresh(ServerSim *sim, BYTE count, InputPacket *out) 
                 sim->pendingHarvestBuildY[count] = out->buildY;
                 harvested = TRUE;
             }
-            if (harvested || g_netStock) { /* -netstock: as before #771 */
+            if (harvested || !NETFIX_ON(NETFIX_771)) { /* #771 off: as before */
                 sim->lastActionAppliedTick[count] = out->tick;
             }
         }
@@ -890,7 +890,7 @@ static void simRunHalfStep(ServerSim *sim) {
                  * reaches a deep target no sooner than the inputs themselves
                  * arrive, and a fill held up by one more late or lost packet
                  * can outlast the wait. */
-                if (g_netStock || /* -netstock: no cap, as before #771 */
+                if (!NETFIX_ON(NETFIX_771) || /* #771 off: no cap, as before */
                     sim->lastProcessedInput[count] == 0 ||
                     sim->sim.tanks[count] == NULL ||
                     sim->inputDryTicks[count] < STALL_DRY_TICKS ||

@@ -48,11 +48,35 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* -netstock (server and client command line): true runs the networking as it
- * was before the packet-loss fixes (#767, #768, #770, #771), for A/B tests
- * under loss. The wire format is the same either way. Defined in
- * channel_mux.c; false (the fixes on) unless the flag is given. */
-extern bool g_netStock;
+/* The packet-loss fixes, one bit each, for A/B tests under loss. A set bit
+ * runs the fix; a clear bit runs the code from before it. The wire format is
+ * the same either way. Defined in channel_mux.c, all set at start. One mask
+ * for the process. WinBoloDS: -netfix-off <list> clears bits at start. The
+ * client: the Network Info checkbox sets NETFIX_768, the only fix with a
+ * client half, live; a game the client hosts runs its server half by the
+ * same bit, with the other fixes on.
+ *   NETFIX_767  server: the pill list every 100 ms (clear: full sync only).
+ *   NETFIX_768  server: pill and base capture events reliable; both sides:
+ *               the gap report only for real holes and the ack on a late
+ *               take; client: the snapshot drain limits.
+ *   NETFIX_770  server: the input loop reads on to the ack trailer.
+ *   NETFIX_771  server: the input copy test, a stall wait of 6 (clear: 4),
+ *               the action marker rules and the jitter-buffer fill cap. */
+#define NETFIX_767 0x01u
+#define NETFIX_768 0x02u
+#define NETFIX_770 0x04u
+#define NETFIX_771 0x08u
+#define NETFIX_ALL 0x0Fu
+extern uint8_t g_netFixMask;
+#define NETFIX_ON(bit) ((g_netFixMask & (bit)) != 0u)
+/* "767=on 768=off 770=on 771=on" for a log line. */
+void netFixDescribe(uint8_t mask, char *buf, size_t cap);
+/* The -netfix-off list: comma-separated PR numbers of 767, 768, 770 and
+ * 771, or "all". Answers the mask with those bits cleared from NETFIX_ALL.
+ * A word that is not one of them goes in *bad (the count in the answer of
+ * badCount, when not NULL) and is skipped. */
+uint8_t netFixParseOffList(const char *list, int *badCount, char *bad,
+                           size_t badCap);
 
 /* Fixed channel identities and the channel count. Channels 0-2 carry
  * discrete messages; channel 3 carries a byte stream; channels 4 and 5

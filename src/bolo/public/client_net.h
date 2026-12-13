@@ -383,6 +383,14 @@ void clientSimNetSendLobbyTeamClear(ClientSim *cs, BYTE teamId);
 void clientSimNetSendLobbySetting(ClientSim *cs, uint8_t settingType,
                                   const uint8_t *value, uint8_t valueLen);
 void clientSimNetSendLobbyOpenHost(ClientSim *cs, bool openHost);
+
+/* The packet-loss fixes test mask this process runs (NETFIX_* of
+ * channel_mux.h: 0x01 #767, 0x02 #768, 0x04 #770, 0x08 #771; bit set = fix
+ * on), for the Network Info checkbox. Local only: nothing goes to the
+ * server. Only #768 has a client half; a game this client hosts runs the
+ * server half of every fix by the same mask. */
+uint8_t clientNetFixMaskGet(void);
+void    clientNetFixMaskSet(uint8_t mask);
 void clientSimNetSendLobbyKick(ClientSim *cs, uint8_t slot);
 void clientSimNetSendLobbyTransferHost(ClientSim *cs, uint8_t slot);
 

@@ -984,9 +984,9 @@ void transportUdpServerDrainEvents(ServerSim *sim) {
                 }
                 uint8_t evBuf[GAME_EVENT_MAX_WIRE_SIZE];
                 int evLen = packGameEvent(evBuf, &evToSend);
-                /* -netstock: capture events best-effort, as before #768. */
+                /* #768 off: capture events best-effort, as before it. */
                 bool reliableEv = gameEventIsReliable(evType) &&
-                    !(g_netStock && (evType == EVENT_PILL_CAPTURED ||
+                    !(!NETFIX_ON(NETFIX_768) && (evType == EVENT_PILL_CAPTURED ||
                                      evType == EVENT_BASE_CAPTURED));
                 if (forceReliable || reliableEv) {
                     if (!channelSend(&udpServer.channelMux[c], CHANNEL_GAME,

@@ -33,7 +33,7 @@
 
 #include "server_sim_shared.h"
 #include "server_sim_internal.h"
-#include "channel_mux.h"          /* g_netStock (-netstock) */
+#include "channel_mux.h"          /* NETFIX_ON - the packet-loss fixes */
 #include "../../common/wb_log.h"   /* WB_LOG_DEBUG — the one-shot clientFlags trace */
 
 /* Viewport culling — margin in map squares beyond the visible 15×15 screen.
@@ -1592,7 +1592,7 @@ void serverSimBuildSnapshot(ServerSim *sim, BYTE clientIdx,
      * builds for. */
     bool pillList =
         fullSync ||
-        (!recipientIsBot && !noCull && !g_netStock && /* -netstock: #767 off */
+        (!recipientIsBot && !noCull && NETFIX_ON(NETFIX_767) &&
          sim->tick - sim->lastPillListTick[clientIdx] >= PILL_LIST_INTERVAL);
 
     if (fullSync) {
