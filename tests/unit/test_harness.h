@@ -6254,6 +6254,10 @@ int run_scene3d_camera_pick(void);
 int run_scene3d_camera_rig(void);
 int run_scene3d_camera_off_tank(void);
 int run_scene3d_camera_choices(void);
+int run_scene3d_camera_bubble(void);
+int run_scene3d_camera_rig_hold(void);
+int run_scene3d_camera_rig_drive(void);
+int run_scene3d_camera_rig_reset(void);
 int run_scene3d_entities_heading(void);
 int run_scene3d_entities_lists(void);
 /* A tank that blows up with a fireball breaks in two

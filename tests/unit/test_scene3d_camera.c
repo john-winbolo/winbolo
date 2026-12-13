@@ -40,6 +40,13 @@ static float maxDiff(const float a[16], const float b[16]) {
     return worst;
 }
 
+/* An angle into -pi..pi. */
+static float wrapPiF(float a) {
+    while (a > PI_F) a -= 2.0f * PI_F;
+    while (a < -PI_F) a += 2.0f * PI_F;
+    return a;
+}
+
 int run_scene3d_camera_matrices(void) {
     float id[16], a[16], b[16], c[16], v[4];
     float eye[3] = { 3.0f, 4.0f, 5.0f }, target[3] = { 3.0f, 4.0f, -2.0f };
@@ -935,6 +942,100 @@ int run_scene3d_camera_rig(void) {
         UT_ASSERT(cam.yaw == cam.followYaw);
     }
 
+    /* ---- a look that stays ---- */
+    /* With stay set and keep cleared, as the game's camera on the tank has
+     * it, a look let go stays as a turn from the rig's way while the tank
+     * turns; stay cleared, it goes back exactly to the rig. */
+    {
+        scene3dCameraInit(&cam);
+        scene3dCameraSetViewport(&cam, 1280.0f, 720.0f);
+        scene3dCameraUpdate(&cam, tank[0], tank[1], tank[2], 1.0f, 0.0f);
+        scene3dCameraLookStay(&cam, true);
+        scene3dCameraLookKeep(&cam, false);
+        scene3dCameraLookHold(&cam, true);
+        scene3dCameraLookBy(&cam, 0.5f, 0.05f);
+        scene3dCameraLookHold(&cam, false);
+        for (i = 0; i < 120; i++) {
+            scene3dCameraUpdate(&cam, tank[0], tank[1], tank[2],
+                                1.0f + (float)i * 0.01f, 1.0f / 60.0f);
+        }
+        UT_ASSERT(fabsf(cam.lookYaw - 0.5f) < 1e-5f);
+        UT_ASSERT(fabsf(cam.lookPitch - 0.05f) < 1e-5f);
+        UT_ASSERT(fabsf(wrapPiF(cam.yaw - cam.followYaw) - 0.5f) < 1e-3f);
+        scene3dCameraLookStay(&cam, false);
+        for (i = 0; i < 240; i++) {
+            scene3dCameraUpdate(&cam, tank[0], tank[1], tank[2], 1.0f,
+                                1.0f / 60.0f);
+        }
+        UT_ASSERT(cam.lookYaw == 0.0f && cam.lookPitch == 0.0f);
+        UT_ASSERT(cam.yaw == cam.followYaw);
+    }
+
+    /* ---- a look left standing ---- */
+    /* With stay set and no new look held, the look the player left is kept
+     * exactly while the tank turns, a zoom to the top and back does not
+     * wear its tilt away, and straight down hides it but keeps it for when
+     * straight down is turned off. */
+    {
+        const float chase = SCENE3D_CAM_CHASE_PITCH * PI_F / 180.0f;
+        const float top = SCENE3D_CAM_TOP_PITCH * PI_F / 180.0f;
+        scene3dCameraInit(&cam);
+        scene3dCameraSetViewport(&cam, 1280.0f, 720.0f);
+        scene3dCameraSetSlide(&cam, 0.0f);
+        scene3dCameraUpdate(&cam, tank[0], tank[1], tank[2], 1.0f, 0.0f);
+        scene3dCameraLookStay(&cam, true);
+        scene3dCameraLookHold(&cam, true);
+        scene3dCameraLookBy(&cam, 0.5f, 0.3f);
+        scene3dCameraLookHold(&cam, false);
+        /* A drag that is not held turns nothing. */
+        scene3dCameraLookBy(&cam, 1.0f, 0.2f);
+        for (i = 0; i < 120; i++) {
+            scene3dCameraUpdate(&cam, tank[0], tank[1], tank[2],
+                                1.0f + (float)i * 0.01f, 1.0f / 60.0f);
+        }
+        UT_ASSERT(fabsf(cam.lookYaw - 0.5f) < 1e-5f);
+        UT_ASSERT(fabsf(cam.lookPitch - 0.3f) < 1e-5f);
+        UT_ASSERT(fabsf(wrapPiF(cam.yaw - cam.followYaw) - 0.5f) < 1e-3f);
+        UT_ASSERT(fabsf(cam.pitch - (chase + 0.3f)) < 1e-4f);
+
+        /* Zoomed out to the top the tilt is held at straight down, and
+         * zoomed back in it is the player's again. */
+        scene3dCameraSetSlide(&cam, 1.0f);
+        for (i = 0; i < 60; i++) {
+            scene3dCameraUpdate(&cam, tank[0], tank[1], tank[2], 2.2f,
+                                1.0f / 60.0f);
+        }
+        UT_ASSERT(cam.pitch <= top + 1e-5f);
+        UT_ASSERT(fabsf(cam.lookPitch - 0.3f) < 1e-5f);
+        scene3dCameraSetSlide(&cam, 0.0f);
+        scene3dCameraUpdate(&cam, tank[0], tank[1], tank[2], 2.2f,
+                            1.0f / 60.0f);
+        UT_ASSERT(fabsf(cam.pitch - (chase + 0.3f)) < 1e-4f);
+
+        /* Straight down: north up and straight down exactly, the look kept. */
+        scene3dCameraSetTopDown(&cam, true);
+        for (i = 0; i < 600; i++) {
+            scene3dCameraUpdate(&cam, tank[0], tank[1], tank[2], 2.2f,
+                                1.0f / 60.0f);
+        }
+        UT_ASSERT(cam.topDownBlend == 1.0f);
+        UT_ASSERT(cam.yaw == cam.followYaw);
+        UT_ASSERT(fabsf(cam.pitch - top) < 1e-5f);
+        UT_ASSERT(fabsf(cam.lookYaw - 0.5f) < 1e-5f);
+        UT_ASSERT(fabsf(cam.lookPitch - 0.3f) < 1e-5f);
+
+        /* Straight down off: back to the player's own angle behind the
+         * tank. */
+        scene3dCameraSetTopDown(&cam, false);
+        for (i = 0; i < 600; i++) {
+            scene3dCameraUpdate(&cam, tank[0], tank[1], tank[2], 2.2f,
+                                1.0f / 60.0f);
+        }
+        UT_ASSERT(cam.topDownBlend == 0.0f);
+        UT_ASSERT(fabsf(wrapPiF(cam.yaw - cam.followYaw) - 0.5f) < 1e-4f);
+        UT_ASSERT(fabsf(cam.pitch - (chase + 0.3f)) < 1e-4f);
+    }
+
     /* ---- a move over the ground ---- */
     /* In the picture's terms whichever way the camera faces: ahead is away
      * from the eye along the ground and across is to the picture's right. */
@@ -1507,6 +1608,570 @@ int run_scene3d_camera_choices(void) {
         UT_ASSERT(cam.turnTime == 0.0f && cam.followYawRate == 0.0f);
         scene3dCameraSetTurnTime(&cam, 99.0f);
         UT_ASSERT(cam.turnTime == SCENE3D_CAM_TURN_TIME_MAX);
+    }
+    return 0;
+}
+
+/* ---- Camera Heading ---- */
+
+static float degF(float d) { return d * (PI_F / 180.0f); }
+
+/* Drives the tank at (*x, *z) for secs seconds at speed squares a second
+ * along heading dir (radians clockwise from north), aiming aim, 60 updates a
+ * second. Gives back how many updates popped the bubble. */
+static int bubbleDrive(Scene3dCamBubble *b, float *x, float *z, float dir,
+                       float speed, float aim, float secs) {
+    const float dt = 1.0f / 60.0f;
+    int n = (int)(secs * 60.0f + 0.5f), pops = 0, i;
+    for (i = 0; i < n; i++) {
+        *x += sinf(dir) * speed * dt;
+        *z -= cosf(dir) * speed * dt;
+        scene3dCameraBubbleStep(b, *x, *z, aim, dt);
+        if (b->popped) pops++;
+    }
+    return pops;
+}
+
+int run_scene3d_camera_bubble(void) {
+    const float eps = 1e-4f;
+    const float r = SCENE3D_CAM_BUBBLE_RADIUS;
+    Scene3dCamBubble b;
+    Scene3dCamera cam;
+    float x, z, yaw, cx, cz;
+    int i, pops;
+
+    /* ---- names and the setter ---- */
+    UT_ASSERT(strcmp(scene3dCameraHeadingName(SCENE3D_CAM_HEADING_FOLLOW),
+                     scene3dCameraHeadingName(SCENE3D_CAM_HEADING_BUBBLE)) != 0);
+    scene3dCameraInit(&cam);
+    UT_ASSERT(cam.headingMode == SCENE3D_CAM_HEADING_FOLLOW);
+    scene3dCameraSetHeadingMode(&cam, SCENE3D_CAM_HEADING_BUBBLE);
+    UT_ASSERT(cam.headingMode == SCENE3D_CAM_HEADING_BUBBLE);
+    scene3dCameraSetHeadingMode(&cam, SCENE3D_CAM_HEADING_COUNT);
+    UT_ASSERT(cam.headingMode == SCENE3D_CAM_HEADING_FOLLOW);
+    scene3dCameraSetHeadingMode(&cam, -1);
+    UT_ASSERT(cam.headingMode == SCENE3D_CAM_HEADING_FOLLOW);
+    /* Follow Aim, as it always was: straight behind the aim. */
+    scene3dCameraInit(&cam);
+    scene3dCameraSetViewport(&cam, 1280.0f, 720.0f);
+    scene3dCameraUpdate(&cam, 50.0f, 0.0f, 50.0f, degF(17.0f), 0.0f);
+    UT_ASSERT(offAngle(cam.yaw, degF(17.0f)) < eps);
+
+    /* ---- inside: nothing moves ---- */
+    scene3dCameraBubbleReset(&b, 50.0f, 50.0f, 0.0f);
+    x = 50.0f;
+    z = 50.0f;
+    for (i = 0; i < 360; i++) {
+        /* Round a circle well inside, at full road speed, aim all over. */
+        float a = degF((float)i * 2.0f);
+        x = 50.0f + sinf(a) * (r - 0.6f);
+        z = 50.0f - cosf(a) * (r - 0.6f);
+        scene3dCameraBubbleStep(&b, x, z, a + 1.0f, 1.0f / 60.0f);
+        UT_ASSERT(!b.popped && !b.pushing);
+    }
+    scene3dCameraBubbleView(&b, &yaw, &cx, &cz);
+    UT_ASSERT(offAngle(yaw, 0.0f) < eps);
+    UT_ASSERT(fabsf(cx - 50.0f) < eps && fabsf(cz - 50.0f) < eps);
+    UT_ASSERT(b.zoom == 1.0f);
+
+    /* ---- a soft push slides it, no pop ---- */
+    /* East at 1 square a second, aiming east (90 degrees off the camera). */
+    scene3dCameraBubbleReset(&b, 50.0f, 50.0f, 0.0f);
+    x = z = 50.0f;
+    pops = bubbleDrive(&b, &x, &z, degF(90.0f), 1.0f, degF(90.0f), 6.0f);
+    UT_ASSERT(pops == 0);
+    scene3dCameraBubbleView(&b, &yaw, &cx, &cz);
+    UT_ASSERT(offAngle(yaw, 0.0f) < eps);           /* facing held */
+    UT_ASSERT(fabsf(cx - (x - r)) < 1e-3f);         /* tank on the edge */
+    UT_ASSERT(fabsf(cz - 50.0f) < 1e-3f);
+    UT_ASSERT(b.pushing);
+    /* Just under the pop speed, and full speed in forest: still no pop. */
+    scene3dCameraBubbleReset(&b, 50.0f, 50.0f, 0.0f);
+    x = z = 50.0f;
+    UT_ASSERT(bubbleDrive(&b, &x, &z, degF(90.0f),
+                          SCENE3D_CAM_BUBBLE_POP_SPEED - 0.1f, degF(90.0f),
+                          6.0f) == 0);
+    scene3dCameraBubbleReset(&b, 50.0f, 50.0f, 0.0f);
+    x = z = 50.0f;
+    UT_ASSERT(bubbleDrive(&b, &x, &z, degF(90.0f), 6.0f * 50.0f / 256.0f,
+                          degF(90.0f), 6.0f) == 0);
+    /* Straight ahead at full road speed: the camera is behind already, it
+       slides. */
+    scene3dCameraBubbleReset(&b, 50.0f, 50.0f, 0.0f);
+    x = z = 50.0f;
+    UT_ASSERT(bubbleDrive(&b, &x, &z, 0.0f, 16.0f * 50.0f / 256.0f, 0.0f,
+                          6.0f) == 0);
+    UT_ASSERT(b.pushing && b.zoom == 1.0f);
+
+    /* ---- a punch pops it and the camera swings behind the tank ---- */
+    /* Full speed on grass and on road both pop, once. */
+    scene3dCameraBubbleReset(&b, 50.0f, 50.0f, 0.0f);
+    x = z = 50.0f;
+    UT_ASSERT(bubbleDrive(&b, &x, &z, degF(90.0f), 12.0f * 50.0f / 256.0f,
+                          degF(90.0f), 4.0f) == 1);
+    scene3dCameraBubbleReset(&b, 50.0f, 50.0f, 0.0f);
+    x = z = 50.0f;
+    {
+        const float dt = 1.0f / 60.0f, speed = 16.0f * 50.0f / 256.0f;
+        int popAt = -1, ms;
+        for (i = 0; i < 240 && popAt < 0; i++) {
+            x += speed * dt;
+            scene3dCameraBubbleStep(&b, x, z, degF(90.0f), dt);
+            if (b.popped) popAt = i;
+        }
+        UT_ASSERT(popAt > 0);
+        /* At the pop: the bubble is on the tank, the camera has not moved
+           yet. */
+        UT_ASSERT(fabsf(b.cx - x) < eps && fabsf(b.cz - z) < eps);
+        scene3dCameraBubbleView(&b, &yaw, NULL, NULL);
+        UT_ASSERT(offAngle(yaw, 0.0f) < eps);
+        /* Eased out: past three quarters by half time, never back, there
+           by the end. Millisecond steps, the tank driving on. */
+        {
+            float last = 0.0f;
+            for (ms = 1; ms <= (int)SCENE3D_CAM_BUBBLE_POP_EASE_MS + 5; ms++) {
+                x += speed * 0.001f;
+                scene3dCameraBubbleStep(&b, x, z, degF(90.0f), 0.001f);
+                UT_ASSERT(!b.popped);
+                scene3dCameraBubbleView(&b, &yaw, NULL, NULL);
+                UT_ASSERT(yaw >= last - eps);
+                last = yaw;
+                if (ms == (int)(SCENE3D_CAM_BUBBLE_POP_EASE_MS * 0.5f)) {
+                    UT_ASSERT(yaw > degF(90.0f) * 0.75f);
+                }
+                if (ms == (int)SCENE3D_CAM_BUBBLE_POP_EASE_MS - 20) {
+                    UT_ASSERT(yaw < degF(90.0f) - 1e-5f);
+                }
+            }
+            UT_ASSERT(offAngle(yaw, degF(90.0f)) < eps);
+        }
+        /* Driving on the same way at full speed: no more pops. */
+        UT_ASSERT(bubbleDrive(&b, &x, &z, degF(90.0f), speed, degF(90.0f),
+                              5.0f) == 0);
+        scene3dCameraBubbleView(&b, &yaw, NULL, NULL);
+        UT_ASSERT(offAngle(yaw, degF(90.0f)) < eps);
+    }
+
+    /* ---- backwards: a soft push zooms out, forward zooms back ---- */
+    scene3dCameraBubbleReset(&b, 50.0f, 50.0f, 0.0f);
+    x = z = 50.0f;
+    /* South, toward the camera (which faces north), at 1 square a second. */
+    UT_ASSERT(bubbleDrive(&b, &x, &z, PI_F, 1.0f, PI_F, 2.3f) == 0);
+    UT_ASSERT(b.zoom == 1.0f); /* not on the edge yet */
+    UT_ASSERT(bubbleDrive(&b, &x, &z, PI_F, 1.0f, PI_F, 3.0f) == 0);
+    UT_ASSERT(b.zoom > 1.0f + SCENE3D_CAM_BUBBLE_ZOOM_OUT * 0.95f);
+    UT_ASSERT(b.zoom <= 1.0f + SCENE3D_CAM_BUBBLE_ZOOM_OUT + eps);
+    scene3dCameraBubbleView(&b, &yaw, &cx, &cz);
+    UT_ASSERT(offAngle(yaw, 0.0f) < eps);
+    UT_ASSERT(fabsf(cz - (z - r)) < 1e-3f);
+    /* Stopped: it stays out. */
+    bubbleDrive(&b, &x, &z, PI_F, 0.0f, PI_F, 2.0f);
+    UT_ASSERT(b.zoom > 1.0f + SCENE3D_CAM_BUBBLE_ZOOM_OUT * 0.95f);
+    /* Moving slowly forward again: back in, most of the way in 1 s. */
+    bubbleDrive(&b, &x, &z, 0.0f, 0.6f, 0.0f, 1.0f);
+    UT_ASSERT(b.zoom < 1.0f + SCENE3D_CAM_BUBBLE_ZOOM_OUT * 0.1f);
+    bubbleDrive(&b, &x, &z, 0.0f, 0.6f, 0.0f, 1.0f);
+    UT_ASSERT(b.zoom == 1.0f);
+
+    /* ---- backwards punch: pops, a half turn round the tank's side ---- */
+    {
+        const float speed = 16.0f * 50.0f / 256.0f;
+        int side;
+        for (side = -1; side <= 1; side += 2) {
+            bool sawSide = false;
+            scene3dCameraBubbleReset(&b, 50.0f, 50.0f, 0.0f);
+            x = 50.0f + 0.5f * (float)side;
+            z = 50.0f;
+            pops = 0;
+            for (i = 0; i < 180; i++) {
+                z += speed / 60.0f;
+                scene3dCameraBubbleStep(&b, x, z, PI_F, 1.0f / 60.0f);
+                if (b.popped) {
+                    pops++;
+                    UT_ASSERT(fabsf(fabsf(b.turn) - PI_F) < degF(1.0f));
+                    UT_ASSERT(b.turn * (float)side > 0.0f);
+                }
+                scene3dCameraBubbleView(&b, &yaw, NULL, NULL);
+                /* Part way round, it is on the tank's side. */
+                if (fabsf(yaw) > degF(60.0f) && fabsf(yaw) < degF(120.0f)) {
+                    UT_ASSERT(yaw * (float)side > 0.0f);
+                    sawSide = true;
+                }
+            }
+            UT_ASSERT(pops == 1);
+            UT_ASSERT(sawSide);
+            UT_ASSERT(offAngle(yaw, PI_F) < eps);
+            UT_ASSERT(b.zoom == 1.0f); /* a pop is no soft push */
+        }
+    }
+
+    /* ---- a respawn starts it again on the tank ---- */
+    scene3dCameraBubbleReset(&b, 50.0f, 50.0f, 0.0f);
+    x = z = 50.0f;
+    bubbleDrive(&b, &x, &z, PI_F, 1.0f, PI_F, 5.0f); /* zoomed out */
+    UT_ASSERT(b.zoom > 1.1f);
+    scene3dCameraBubbleStep(&b, 120.0f, 80.0f, degF(45.0f), 1.0f / 60.0f);
+    scene3dCameraBubbleView(&b, &yaw, &cx, &cz);
+    UT_ASSERT(cx == 120.0f && cz == 80.0f);
+    UT_ASSERT(offAngle(yaw, degF(45.0f)) < eps);
+    UT_ASSERT(!b.popped && b.zoom == 1.0f && b.easeT == 1.0f);
+    /* Not a number: kept as it was. */
+    scene3dCameraBubbleStep(&b, NAN, 80.0f, 0.0f, 1.0f / 60.0f);
+    UT_ASSERT(b.cx == 120.0f);
+
+    /* ---- in the rig ---- */
+    UT_ASSERT(strcmp(scene3dCameraHeadingName(SCENE3D_CAM_HEADING_BUBBLE),
+                     "Bubble") == 0);
+    scene3dCameraInit(&cam);
+    scene3dCameraSetViewport(&cam, 1280.0f, 720.0f);
+    scene3dCameraSetHeadingMode(&cam, SCENE3D_CAM_HEADING_BUBBLE);
+    UT_ASSERT(cam.headingMode == SCENE3D_CAM_HEADING_BUBBLE);
+    scene3dCameraUpdate(&cam, 50.0f, 0.0f, 50.0f, degF(17.0f), 0.0f);
+    UT_ASSERT(offAngle(cam.yaw, degF(17.0f)) < eps); /* placed behind aim */
+    {
+        float d0 = cam.distance, f0x = cam.focus[0], f0z = cam.focus[2];
+        /* Inside, turning about: still. */
+        for (i = 1; i <= 60; i++) {
+            scene3dCameraUpdate(&cam, 50.0f + 0.02f * (float)i, 0.0f, 50.0f,
+                                degF(17.0f + 3.0f * (float)i), 1.0f / 60.0f);
+        }
+        UT_ASSERT(offAngle(cam.yaw, degF(17.0f)) < eps);
+        UT_ASSERT(fabsf(cam.focus[0] - f0x) < 1e-3f);
+        UT_ASSERT(fabsf(cam.focus[2] - f0z) < 1e-3f);
+        /* A soft push toward the camera: the camera is further out. */
+        x = 51.2f;
+        z = 50.0f;
+        for (i = 0; i < 300; i++) {
+            x -= sinf(degF(17.0f)) * 1.0f / 60.0f;
+            z += cosf(degF(17.0f)) * 1.0f / 60.0f;
+            scene3dCameraUpdate(&cam, x, 0.0f, z, degF(197.0f), 1.0f / 60.0f);
+        }
+        UT_ASSERT(offAngle(cam.yaw, degF(17.0f)) < eps);
+        UT_ASSERT(cam.distance > d0 * 1.3f);
+        /* North up leaves the bubble, and the zoom with it. */
+        scene3dCameraSetNorthUp(&cam, true);
+        scene3dCameraUpdate(&cam, x, 0.0f, z, degF(197.0f), 1.0f / 60.0f);
+        UT_ASSERT(!cam.bubble.valid);
+        UT_ASSERT(fabsf(cam.distance -
+                        scene3dCameraRigDistance(cam.slide, cam.itemBlend,
+                                                 cam.viewW, cam.viewH)) <
+                  1e-3f);
+        scene3dCameraSetNorthUp(&cam, false);
+        /* A respawn far away: behind the new aim at once. */
+        scene3dCameraUpdate(&cam, 150.0f, 0.0f, 150.0f, degF(-60.0f),
+                            1.0f / 60.0f);
+        UT_ASSERT(offAngle(cam.yaw, degF(-60.0f)) < eps);
+        UT_ASSERT(fabsf(cam.focus[0] - 150.0f) < eps);
+    }
+    return 0;
+}
+
+/* The eye's place from the tank in the tank's own frame: squares to the
+ * tank's right, ahead of it, and up. The tank faces `heading` radians
+ * clockwise from north, with z running south. */
+static void rigLocalEye(const Scene3dCamera *cam, const float tank[3],
+                        float heading, float local[3]) {
+    const float dx = cam->eye[0] - tank[0], dz = cam->eye[2] - tank[2];
+    const float c = cosf(heading), s = sinf(heading);
+    local[0] = dx * c + dz * s;
+    local[1] = cam->eye[1] - tank[1];
+    local[2] = dx * s - dz * c;
+}
+
+/* The player's rig (Scene3dCamRig): a look round and an offset kept in the
+ * tank's own frame, so the camera stays put on the tank whichever way it
+ * faces and as it turns; and the eye kept above the ground. */
+int run_scene3d_camera_rig_hold(void) {
+    const float tank[3] = {60.0f, 0.0f, 70.0f};
+    const float headings[] = {0.0f, PI_F * 0.5f, PI_F, -PI_F * 0.75f, 0.6f};
+    const int nh = (int)(sizeof headings / sizeof headings[0]);
+    float first[3] = {0.0f, 0.0f, 0.0f};
+    Scene3dCamera cam;
+    int h, i;
+
+    /* ---- the same rig on every heading ---- */
+    for (h = 0; h < nh; h++) {
+        float local[3];
+        scene3dCameraInit(&cam);
+        scene3dCameraSetViewport(&cam, 1280.0f, 720.0f);
+        scene3dCameraSetSlide(&cam, 0.0f);
+        scene3dCameraLookStay(&cam, true);
+        cam.lookYaw = 0.4f;
+        cam.lookPitch = 0.1f;
+        scene3dCameraUpdate(&cam, tank[0], tank[1], tank[2], headings[h],
+                            0.0f);
+        scene3dCameraShift(&cam, 1.0f, -2.0f, 3.0f);
+        /* The camera's facing is the tank's plus the look. */
+        UT_ASSERT(fabsf(wrapPiF(cam.yaw - headings[h]) - 0.4f) < 1e-4f);
+        rigLocalEye(&cam, tank, headings[h], local);
+        if (h == 0) {
+            memcpy(first, local, sizeof first);
+            /* Raised by the 3 up, over a rig that is above the tank. */
+            UT_ASSERT(local[1] > 3.0f);
+        } else {
+            UT_ASSERT(fabsf(local[0] - first[0]) < 1e-3f);
+            UT_ASSERT(fabsf(local[1] - first[1]) < 1e-3f);
+            UT_ASSERT(fabsf(local[2] - first[2]) < 1e-3f);
+        }
+    }
+
+    /* ---- the tank turns a quarter turn: the camera swings round ---- */
+    {
+        float local[3];
+        float heading = 0.0f;
+        scene3dCameraInit(&cam);
+        scene3dCameraSetViewport(&cam, 1280.0f, 720.0f);
+        scene3dCameraSetSlide(&cam, 0.0f);
+        scene3dCameraLookStay(&cam, true);
+        cam.lookYaw = 0.4f;
+        cam.lookPitch = 0.1f;
+        scene3dCameraUpdate(&cam, tank[0], tank[1], tank[2], heading, 0.0f);
+        for (i = 0; i < 30; i++) {
+            heading += (PI_F * 0.5f) / 30.0f;
+            scene3dCameraUpdate(&cam, tank[0], tank[1], tank[2], heading,
+                                1.0f / 60.0f);
+        }
+        scene3dCameraShift(&cam, 1.0f, -2.0f, 3.0f);
+        rigLocalEye(&cam, tank, heading, local);
+        UT_ASSERT(fabsf(local[0] - first[0]) < 1e-3f);
+        UT_ASSERT(fabsf(local[1] - first[1]) < 1e-3f);
+        UT_ASSERT(fabsf(local[2] - first[2]) < 1e-3f);
+    }
+
+    /* ---- never under the ground ---- */
+    {
+        float eyeY, targetY;
+        scene3dCameraInit(&cam);
+        scene3dCameraSetViewport(&cam, 1280.0f, 720.0f);
+        scene3dCameraUpdate(&cam, tank[0], tank[1], tank[2], 0.0f, 0.0f);
+        scene3dCameraShift(&cam, 0.0f, 0.0f, -50.0f);
+        eyeY = cam.eye[1];
+        targetY = cam.target[1];
+        UT_ASSERT(scene3dCameraKeepAbove(&cam, 0.0f));
+        UT_ASSERT(fabsf(cam.eye[1] - SCENE3D_CAM_GROUND_CLEAR) < 1e-4f);
+        /* What it looks at rises with it: the angle is the rig's. */
+        UT_ASSERT(fabsf((cam.target[1] - targetY) - (cam.eye[1] - eyeY)) <
+                  1e-4f);
+        /* Above the ground it is left alone. */
+        UT_ASSERT(!scene3dCameraKeepAbove(&cam, -5.0f));
+    }
+    return 0;
+}
+
+/* One frame as the view has it (viewMoveCamera): the update, then the
+ * player's pan and raise on top. */
+static void rigDriveFrame(Scene3dCamera *cam, const float tank[3],
+                          float heading, float dt, const float pan[3]) {
+    cam->rigSet = pan[0] != 0.0f || pan[1] != 0.0f || pan[2] != 0.0f;
+    scene3dCameraUpdate(cam, tank[0], tank[1], tank[2], heading, dt);
+    scene3dCameraShift(cam, pan[0], pan[1], pan[2]);
+}
+
+/* A camera set up as a player leaves it: a look round left standing and a
+ * pan with a raise, settled on a tank at rest. */
+static void rigDriveStart(Scene3dCamera *cam, int mode, bool northUp,
+                          bool look, const float tank[3], float heading,
+                          const float pan[3]) {
+    int i;
+    scene3dCameraInit(cam);
+    scene3dCameraSetViewport(cam, 1280.0f, 720.0f);
+    scene3dCameraSetSlide(cam, 0.12f);
+    scene3dCameraSetHeadingMode(cam, mode);
+    scene3dCameraSetNorthUp(cam, northUp);
+    scene3dCameraLookStay(cam, true);
+    cam->lookYaw = look ? -0.75f : 0.0f;
+    cam->lookPitch = look ? 0.16f : 0.0f;
+    for (i = 0; i < 120; i++) {
+        rigDriveFrame(cam, tank, heading, i == 0 ? 0.0f : 1.0f / 60.0f, pan);
+    }
+}
+
+/* The player's rig stays on the tank as it drives off and turns, in both
+ * ways of facing (Follow Aim, Bubble): the eye's place
+ * and the way it looks, in the tank's own frame, are what they were. With
+ * north kept up the rig goes with the tank's place and never turns. With
+ * no rig, Bubble is still Bubble. */
+int run_scene3d_camera_rig_drive(void) {
+    const float pan[3] = {1.5f, -2.0f, 2.5f};
+    const int modes[] = {SCENE3D_CAM_HEADING_FOLLOW,
+                         SCENE3D_CAM_HEADING_BUBBLE};
+    const int nm = (int)(sizeof modes / sizeof modes[0]);
+    Scene3dCamera cam;
+    int m, i;
+
+    /* Each way of facing, with a look round and the pan, and with the pan
+     * alone. */
+    for (m = 0; m < nm * 2; m++) {
+        const bool look = m < nm;
+        float tank[3] = {60.0f, 0.0f, 70.0f};
+        float heading = 0.3f;
+        float before[3], after[3], lookBefore, lookAfter;
+        rigDriveStart(&cam, modes[m % nm], false, look, tank, heading, pan);
+        rigLocalEye(&cam, tank, heading, before);
+        lookBefore = wrapPiF(cam.yaw - heading);
+        /* The rig is in the tank's frame: the look and the offset are the
+         * player's, on the tank's aim. */
+        UT_ASSERT_MSG(fabsf(lookBefore - (look ? -0.75f : 0.0f)) < 1e-3f,
+                      "case %d look %f", m, (double)lookBefore);
+        /* Off it goes: four seconds at three squares a second, turning
+         * most of a half turn, then a stop. */
+        for (i = 0; i < 240; i++) {
+            const float dt = 1.0f / 60.0f;
+            heading = wrapPiF(heading + 0.6f * dt);
+            tank[0] += sinf(heading) * 3.0f * dt;
+            tank[2] -= cosf(heading) * 3.0f * dt;
+            rigDriveFrame(&cam, tank, heading, dt, pan);
+            if (i >= 30) {
+                /* On the way, no more than the follow's small lag. */
+                float local[3];
+                rigLocalEye(&cam, tank, heading, local);
+                UT_ASSERT_MSG(fabsf(local[0] - before[0]) < 0.5f &&
+                                  fabsf(local[1] - before[1]) < 0.5f &&
+                                  fabsf(local[2] - before[2]) < 0.5f,
+                              "case %d frame %d off by %f %f %f", m, i,
+                              (double)(local[0] - before[0]),
+                              (double)(local[1] - before[1]),
+                              (double)(local[2] - before[2]));
+            }
+        }
+        for (i = 0; i < 120; i++) {
+            rigDriveFrame(&cam, tank, heading, 1.0f / 60.0f, pan);
+        }
+        rigLocalEye(&cam, tank, heading, after);
+        lookAfter = wrapPiF(cam.yaw - heading);
+        UT_ASSERT_MSG(fabsf(after[0] - before[0]) < 1e-3f &&
+                          fabsf(after[1] - before[1]) < 1e-3f &&
+                          fabsf(after[2] - before[2]) < 1e-3f,
+                      "case %d off by %f %f %f", m,
+                      (double)(after[0] - before[0]),
+                      (double)(after[1] - before[1]),
+                      (double)(after[2] - before[2]));
+        UT_ASSERT_MSG(fabsf(lookAfter - lookBefore) < 1e-3f,
+                      "case %d look %f to %f", m,
+                      (double)lookBefore, (double)lookAfter);
+    }
+
+    /* ---- north kept up: the rig goes with the tank, never turning ---- */
+    for (m = 0; m < nm; m++) {
+        float tank[3] = {60.0f, 0.0f, 70.0f};
+        float heading = 0.3f;
+        float before[3], yawBefore;
+        rigDriveStart(&cam, modes[m], true, true, tank, heading, pan);
+        before[0] = cam.eye[0] - tank[0];
+        before[1] = cam.eye[1] - tank[1];
+        before[2] = cam.eye[2] - tank[2];
+        yawBefore = cam.yaw;
+        UT_ASSERT(fabsf(wrapPiF(yawBefore - -0.75f)) < 1e-3f);
+        for (i = 0; i < 240; i++) {
+            const float dt = 1.0f / 60.0f;
+            heading = wrapPiF(heading + 0.6f * dt);
+            tank[0] += sinf(heading) * 3.0f * dt;
+            tank[2] -= cosf(heading) * 3.0f * dt;
+            rigDriveFrame(&cam, tank, heading, dt, pan);
+            UT_ASSERT(fabsf(wrapPiF(cam.yaw - yawBefore)) < 1e-4f);
+        }
+        for (i = 0; i < 120; i++) {
+            rigDriveFrame(&cam, tank, heading, 1.0f / 60.0f, pan);
+        }
+        UT_ASSERT_MSG(fabsf(cam.eye[0] - tank[0] - before[0]) < 1e-3f &&
+                          fabsf(cam.eye[1] - tank[1] - before[1]) < 1e-3f &&
+                          fabsf(cam.eye[2] - tank[2] - before[2]) < 1e-3f,
+                      "north up mode %d moved", modes[m]);
+    }
+
+    /* ---- no rig: Bubble keeps its own facing through a slow turn ---- */
+    {
+        const float none[3] = {0.0f, 0.0f, 0.0f};
+        const float tank[3] = {60.0f, 0.0f, 70.0f};
+        float yaw0;
+        scene3dCameraInit(&cam);
+        scene3dCameraSetViewport(&cam, 1280.0f, 720.0f);
+        scene3dCameraSetSlide(&cam, 0.12f);
+        scene3dCameraSetHeadingMode(&cam, SCENE3D_CAM_HEADING_BUBBLE);
+        rigDriveFrame(&cam, tank, 0.0f, 0.0f, none);
+        yaw0 = cam.yaw;
+        for (i = 1; i <= 60; i++) {
+            rigDriveFrame(&cam, tank, 0.5f * (float)i / 60.0f, 1.0f / 60.0f,
+                          none);
+        }
+        UT_ASSERT(!cam.rigSet);
+        UT_ASSERT(fabsf(wrapPiF(cam.yaw - yaw0)) < 1e-4f);
+    }
+    return 0;
+}
+
+/* What Home and the follow key do to a look round left standing: the game
+ * clears stay (scene3dCameraLookStay) and the look eases back to exactly
+ * none, after which Bubble places the camera again. And
+ * under straight down a look let go that does not stay is shown as it goes
+ * back, with no jump. */
+int run_scene3d_camera_rig_reset(void) {
+    const float tank[3] = {60.0f, 0.0f, 70.0f};
+    const float heading = 0.3f;
+    const float none[3] = {0.0f, 0.0f, 0.0f};
+    Scene3dCamera cam;
+    int i;
+
+    /* ---- Bubble: held off by the look, back once it is gone, and then it
+     * holds through a slow turn ---- */
+    rigDriveStart(&cam, SCENE3D_CAM_HEADING_BUBBLE, false, true, tank,
+                  heading, none);
+    UT_ASSERT(!cam.bubble.valid);
+    scene3dCameraLookStay(&cam, false);
+    for (i = 0; i < 240; i++) {
+        rigDriveFrame(&cam, tank, heading, 1.0f / 60.0f, none);
+    }
+    UT_ASSERT(cam.lookYaw == 0.0f && cam.lookPitch == 0.0f);
+    UT_ASSERT(cam.bubble.valid);
+    {
+        const float yaw0 = cam.yaw;
+        for (i = 1; i <= 60; i++) {
+            rigDriveFrame(&cam, tank, heading + 0.5f * (float)i / 60.0f,
+                          1.0f / 60.0f, none);
+        }
+        UT_ASSERT(fabsf(wrapPiF(cam.yaw - yaw0)) < 1e-4f);
+    }
+
+    /* ---- a pan alone is a rig too, and none is no rig ---- */
+    {
+        const float pan[3] = {1.0f, 0.0f, 0.5f};
+        rigDriveStart(&cam, SCENE3D_CAM_HEADING_BUBBLE, false, false, tank,
+                      heading, pan);
+        UT_ASSERT(cam.rigSet && !cam.bubble.valid);
+        for (i = 0; i < 60; i++) {
+            rigDriveFrame(&cam, tank, heading, 1.0f / 60.0f, none);
+        }
+        UT_ASSERT(!cam.rigSet && cam.bubble.valid);
+    }
+
+    /* ---- straight down: a look let go goes back without a jump ---- */
+    {
+        float before;
+        scene3dCameraInit(&cam);
+        scene3dCameraSetViewport(&cam, 1280.0f, 720.0f);
+        scene3dCameraSetTopDown(&cam, true);
+        for (i = 0; i < 600; i++) {
+            scene3dCameraUpdate(&cam, tank[0], tank[1], tank[2], heading,
+                                i == 0 ? 0.0f : 1.0f / 60.0f);
+        }
+        UT_ASSERT(cam.topDownBlend == 1.0f);
+        scene3dCameraLookHold(&cam, true);
+        scene3dCameraLookBy(&cam, 0.6f, 0.0f);
+        scene3dCameraUpdate(&cam, tank[0], tank[1], tank[2], heading,
+                            1.0f / 60.0f);
+        before = wrapPiF(cam.yaw - cam.followYaw);
+        UT_ASSERT(fabsf(before - 0.6f) < 1e-3f);
+        scene3dCameraLookHold(&cam, false);
+        scene3dCameraUpdate(&cam, tank[0], tank[1], tank[2], heading,
+                            1.0f / 60.0f);
+        /* One frame on it is still most of the way round. */
+        UT_ASSERT(wrapPiF(cam.yaw - cam.followYaw) > 0.4f);
+        for (i = 0; i < 600; i++) {
+            scene3dCameraUpdate(&cam, tank[0], tank[1], tank[2], heading,
+                                1.0f / 60.0f);
+        }
+        UT_ASSERT(cam.lookYaw == 0.0f);
+        UT_ASSERT(cam.yaw == cam.followYaw);
     }
     return 0;
 }

@@ -47,6 +47,7 @@
 extern "C" {
 #include "../sdl3draw.h"
 #include "../scene3d/scene3d_inset.h"  /* the corner map's three sizes */
+#include "../scene3d/scene3d_camera.h" /* the Camera heading names */
 #include "../scene3d/scene3d_gpu.h"    /* scene3dGpuSamplesFor — the anti-aliasing offered */
 #include "../view3d_detail.h"          /* the quality and its Custom values */
 #include "../../ui_mode.h"
@@ -2230,8 +2231,12 @@ static void view3dEnableSwitch() {
                             "Ctrl with the mouse wheel, bring it nearer or "
                             "further, going on up to the view from above when "
                             "it is as far as it goes. The arrow keys move the "
-                            "camera off the tank and C or Home bring it back; "
-                            "drag with the right mouse button to look round.")) {
+                            "camera off the tank. Drag with the right mouse "
+                            "button to look round, with the middle button to "
+                            "move the camera, and with Shift and the middle "
+                            "button to raise or lower it; it stays where you "
+                            "leave it as your tank drives and turns. C or Home "
+                            "bring it back.")) {
         gameFrontView3d = view3d;
         gameFrontSaveCurrentPrefs();
 #if !defined(__EMSCRIPTEN__)
@@ -2332,7 +2337,7 @@ static void view3dCameraSection() {
         gameFrontView3dTopDown = topDown;
         gameFrontSaveCurrentPrefs();
     }
-    /* Straight down keeps north up and never tilts, so the three below say
+    /* Straight down keeps north up and never tilts, so the four below say
        nothing while it is on: greyed, names and all. */
     ImGui::BeginDisabled(topDown);
     /* Straight down keeps north up too, so the tick shows it while that is
@@ -2348,14 +2353,50 @@ static void view3dCameraSection() {
         gameFrontView3dNorthUp = northUp;
         gameFrontSaveCurrentPrefs();
     }
+    /* How the camera behind the tank picks its facing: the first is how it
+       always was. Greyed under Keep north up, as the turn time is. */
+    {
+        const char *headingTip =
+            "How the camera behind your tank picks the way it faces. "
+            "Follow Aim: straight behind where the tank aims, at all "
+            "times. Bubble: an unseen bubble round your tank. The camera "
+            "holds still while the tank drives about inside it. Push "
+            "softly on its edge and the bubble, camera and all, slides "
+            "along with the tank; toward the camera, it also zooms out a "
+            "little until you drive forward again. Punch through it at "
+            "speed and it pops: the camera swings quickly round to behind "
+            "the tank. A look round or a move of the camera that you leave "
+            "standing keeps the camera on your tank, turning with its aim, "
+            "until Home or the follow key brings it back.";
+        int heading = gameFrontView3dCamHeading;
+        if (heading < 0 || heading >= VIEW3D_CAM_HEADING_COUNT) heading = 0;
+        ImGui::BeginDisabled(northUp);
+        settingsRowLabel("Camera heading", headingTip, 1);
+        if (ImGui::BeginCombo("##view3dCamHeading",
+                              scene3dCameraHeadingName(heading))) {
+            for (int i = 0; i < VIEW3D_CAM_HEADING_COUNT; i++) {
+                if (ImGui::Selectable(scene3dCameraHeadingName(i),
+                                      i == heading) &&
+                    i != gameFrontView3dCamHeading) {
+                    gameFrontView3dCamHeading = i;
+                    gameFrontSaveCurrentPrefs();
+                }
+            }
+            ImGui::EndCombo();
+        }
+        settingsRowTip(headingTip);
+        ImGui::EndDisabled();
+    }
     const char *turnTip = "How long the camera behind your tank takes to "
                           "come round when the tank turns. At 0 it turns "
                           "with the tank at once. Higher, it starts and "
                           "stops gently and you see the tank turn before "
                           "the view follows.";
     float turnTime = gameFrontView3dTurnTime;
-    /* Greys out, name and all, under Keep north up, which it depends on. */
-    ImGui::BeginDisabled(northUp);
+    /* Greys out, name and all, under Keep north up, which it depends on,
+       and under any camera heading but Follow Aim, which turns its own way. */
+    ImGui::BeginDisabled(northUp || gameFrontView3dCamHeading !=
+                                        VIEW3D_CAM_HEADING_FOLLOW);
     settingsRowLabel("Smooth the camera's turns", turnTip, 1);
     if (ImGui::SliderFloat("##view3dTurnTime", &turnTime,
                            0.0f, VIEW3D_TURN_TIME_MAX, "%.2f s",

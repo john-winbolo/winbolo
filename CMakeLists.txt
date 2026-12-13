@@ -9534,6 +9534,10 @@ set(_unit_test_names
     scene3d_camera_rig
     scene3d_camera_off_tank
     scene3d_camera_choices
+    scene3d_camera_bubble
+    scene3d_camera_rig_hold
+    scene3d_camera_rig_drive
+    scene3d_camera_rig_reset
     scene3d_entities_heading
     scene3d_entities_lists
     scene3d_wreck_halves

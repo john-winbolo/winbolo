@@ -2084,6 +2084,25 @@ static struct {
     bool   wasAlive;
     /* The bindings read on their edge, as they stood last frame. */
     bool   homeWas, followWas, zoomInWas, zoomOutWas;
+    /* A pan with the middle button is under way (view3dPanInput). */
+    bool   panHeld;
+    /* The following camera's pan: how far it is moved from the tank, in
+       squares to its right and the way it faces (scene3dViewSetPan), so it
+       follows the tank with the spot panned to kept where it is in the
+       picture. Home and the follow key take it back to none, over a moment
+       from where it was (panFrom, panBackT 0 to 1, panBack while under
+       way). */
+    float  panAcross, panAhead;
+    bool   panBack;
+    float  panFromAcross, panFromAhead, panBackT;
+    /* How far the camera is raised over its rig, in squares: a Shift and
+       middle-button drag (scene3dViewSetPanUp). Home and the follow key take
+       it back to none with the pan. */
+    float  panUp, panFromUp;
+    /* A look round left standing is on its way back to none, after Home or
+       the follow key: the look does not stay (scene3dViewLookStay) until it
+       is there, or a new look round starts. */
+    bool   lookBack;
     /* The readout of the camera's state (view3dCameraNotice): when it was
        started, 0 for none, and what it shows. */
     Uint64 noticeTick;
@@ -2130,7 +2149,68 @@ static void view3dCameraForget(void) {
         scene3dViewSetFocusFirst(view, false);
         scene3dViewClearFocus(view);
         scene3dViewLookKeep(view, false);
+        scene3dViewSetPan(view, 0.0f, 0.0f);
+        scene3dViewSetPanUp(view, 0.0f);
     }
+}
+
+/* Whether the player's rig is off the rig's own place behind the tank: a
+   pan, a raise or a look round left standing. */
+static bool view3dRigStanding(const Scene3dView *view) {
+    if (s_view3dCam.panAcross != 0.0f || s_view3dCam.panAhead != 0.0f ||
+        s_view3dCam.panUp != 0.0f) {
+        return true;
+    }
+    const Scene3dCamera *cam = view != nullptr ? scene3dViewCamera(view)
+                                               : nullptr;
+    return cam != nullptr && (cam->lookYaw != 0.0f || cam->lookPitch != 0.0f);
+}
+
+/* The look round goes back to none, eased by the camera, and stays none
+   (view3dInput lets it go back while lookBack is set). */
+static void view3dLookToNone(void) {
+    s_view3dCam.lookBack = true;
+}
+
+/* The rig goes back to none, over a moment from where it is now: the pan
+   and the raise, and the look round. Bubble places the camera again once
+   it is there. */
+static void view3dRigToNone(void) {
+    if (s_view3dCam.panAcross != 0.0f || s_view3dCam.panAhead != 0.0f ||
+        s_view3dCam.panUp != 0.0f) {
+        s_view3dCam.panFromAcross = s_view3dCam.panAcross;
+        s_view3dCam.panFromAhead  = s_view3dCam.panAhead;
+        s_view3dCam.panFromUp     = s_view3dCam.panUp;
+        s_view3dCam.panBackT      = 0.0f;
+        s_view3dCam.panBack       = true;
+    }
+    s_view3dCam.panAcross = 0.0f;
+    s_view3dCam.panAhead  = 0.0f;
+    s_view3dCam.panUp     = 0.0f;
+    view3dLookToNone();
+}
+
+/* The pan drawn this frame: the pan itself, or part way back from it. */
+static void view3dPanNow(float *across, float *ahead, float *up) {
+    if (s_view3dCam.panBack) {
+        float t = s_view3dCam.panBackT;
+        float e = 1.0f - t * t * (3.0f - 2.0f * t);
+        *across = s_view3dCam.panFromAcross * e;
+        *ahead  = s_view3dCam.panFromAhead * e;
+        *up     = s_view3dCam.panFromUp * e;
+    } else {
+        *across = s_view3dCam.panAcross;
+        *ahead  = s_view3dCam.panAhead;
+        *up     = s_view3dCam.panUp;
+    }
+}
+
+/* Puts the pan drawn this frame into the view: none in an item view. */
+static void view3dPanToView(Scene3dView *view, bool inItem) {
+    float panA = 0.0f, panH = 0.0f, panU = 0.0f;
+    if (!inItem) view3dPanNow(&panA, &panH, &panU);
+    scene3dViewSetPan(view, panA, panH);
+    scene3dViewSetPanUp(view, panU);
 }
 
 /* Whether the key bound to a 3D view action is held. An unbound action (0)
@@ -2194,8 +2274,16 @@ static void view3dLayoutAfterFullScreen(bool full) {
 
 /* Puts the 3D view up or takes it down in a running game. */
 static void view3dApply(bool on) {
-    /* While the scene is still up for a view going down. */
+    /* While the scene is still up for a view going down. A pan lasts the
+       game, as a look does, through the view going down and up again. */
+    const float panA = s_view3dCam.panAcross, panH = s_view3dCam.panAhead;
+    const float panU = s_view3dCam.panUp;
+    const bool lookBack = s_view3dCam.lookBack;
     view3dCameraForget();
+    s_view3dCam.panAcross = panA;
+    s_view3dCam.panAhead  = panH;
+    s_view3dCam.panUp     = panU;
+    s_view3dCam.lookBack  = lookBack;
     view3dMapForget();
     sdl3DrawSetScene3d(on);
     /* Up, in the layout the player is in now. */
@@ -2213,6 +2301,11 @@ static void view3dGameOver(void) {
     imguiAutoQualityGameClosed();
     photoForget();
     view3dCameraForget();
+    /* A look left standing is not kept for the next game. */
+    if (Scene3dView *view = sdl3DrawScene3dView()) {
+        scene3dViewLookStay(view, false);
+        scene3dViewSetLookAngles(view, 0.0f, 0.0f);
+    }
     view3dMapForget();
     sdl3DrawSetScene3d(false);
     sdl3DrawSetScene3dInClassic(false);
@@ -3233,7 +3326,9 @@ static bool view3dInsetInput(float rx, float ry, float left, float top,
     ImGui::SetCursorScreenPos(ImVec2(left, top));
     ImGui::SetNextItemAllowOverlap();
     ImGui::InvisibleButton("##View3dInset", ImVec2(size, size));
-    bool mapHovered = ImGui::IsItemHovered();
+    /* By the pointer alone, as the frame's own item is
+       (renderOverviewInWindow). */
+    bool mapHovered = ImGui::IsItemHovered(ImGuiHoveredFlags_NoNavOverride);
     bool mapHeld    = ImGui::IsItemActive();
     if (ImGui::IsItemActivated()) {
         s_view3dInsetMoveFromX = left - rx;
@@ -3244,7 +3339,7 @@ static bool view3dInsetInput(float rx, float ry, float left, float top,
     ImGui::SetCursorScreenPos(ImVec2(left + size - VIEW3D_INSET_GRIP, top));
     ImGui::InvisibleButton("##View3dInsetGrip",
                            ImVec2(VIEW3D_INSET_GRIP, VIEW3D_INSET_GRIP));
-    bool gripHovered = ImGui::IsItemHovered();
+    bool gripHovered = ImGui::IsItemHovered(ImGuiHoveredFlags_NoNavOverride);
     bool gripHeld    = ImGui::IsItemActive();
     if (ImGui::IsItemActivated()) s_view3dInsetGripFrom = size;
     bool gripLetGo   = ImGui::IsItemDeactivated();
@@ -4392,6 +4487,11 @@ static void view3dCameraLetGo(const Scene3dView *view) {
     s_view3dCam.x         = at[0];
     s_view3dCam.y         = at[2];
     s_view3dCam.heading   = cam->followYaw;
+    /* Off the tank, the camera holds the spot it looks at itself, pan and
+       all, and goes back to the tank with none. Its height stays. */
+    s_view3dCam.panAcross = 0.0f;
+    s_view3dCam.panAhead  = 0.0f;
+    s_view3dCam.panBack   = false;
 }
 
 /* The camera goes back to following the tank: over a moment from where it
@@ -4426,9 +4526,14 @@ static void view3dCameraBack(bool alive) {
 
    An item view has the camera while it lasts, as before; a camera moved off
    the tank before it goes back there after. A death leaves a moved camera
-   where it is; the tank coming back brings it back to the tank. A look round
-   let go stays while the camera is off the tank, and goes back as the camera
-   returns to it. */
+   where it is; the tank coming back brings it back to the tank.
+
+   The player's rig on the tank, a pan or a raise with the middle button and
+   a look round with the right, stays where it is left as the tank drives
+   and turns. Following, Home and the follow key take the rig back to none
+   first, over a moment; the follow key lets the camera off the tank only
+   once there is no rig. Off the tank, Home and the follow key bring the
+   camera back and the look round goes back with it. */
 static void view3dMoveCamera(ClientSim *cs, Scene3dView *view,
                              const keyItems *keys, bool keysFree) {
     ImGuiIO &io = ImGui::GetIO();
@@ -4474,8 +4579,15 @@ static void view3dMoveCamera(ClientSim *cs, Scene3dView *view,
             s_view3dCam.freeAfterItem = home ? false : !s_view3dCam.freeAfterItem;
         } else if (s_view3dCam.free) {
             /* Home does nothing for a dead tank, as on the map. */
-            if (follow || alive) view3dCameraBack(alive);
-        } else if (follow) {
+            if (follow || alive) {
+                view3dCameraBack(alive);
+                view3dLookToNone();
+            }
+        } else if (home || view3dRigStanding(view)) {
+            /* Following, both take the rig back to the tank first: the pan,
+               the raise and the look round. */
+            view3dRigToNone();
+        } else {
             view3dCameraLetGo(view);
         }
     }
@@ -4518,6 +4630,11 @@ static void view3dMoveCamera(ClientSim *cs, Scene3dView *view,
     } else {
         s_view3dCam.returning = false;
     }
+    if (s_view3dCam.panBack) {
+        s_view3dCam.panBackT += io.DeltaTime / VIEW3D_RETURN_S;
+        if (s_view3dCam.panBackT >= 1.0f || inItem) s_view3dCam.panBack = false;
+    }
+    view3dPanToView(view, inItem);
 
     if (inItem) {
         scene3dViewSetFocusFirst(view, false);
@@ -4563,6 +4680,8 @@ static void view3dMoveCamera(ClientSim *cs, Scene3dView *view,
    input.c). A camera moved off the tank before is brought back, and a look
    round held is let go. The view itself puts the camera over the window. */
 static void view3dKeptCamera(Scene3dView *view) {
+    scene3dViewSetPan(view, 0.0f, 0.0f);
+    scene3dViewSetPanUp(view, 0.0f);
     s_view3dCam.free = false;
     s_view3dCam.returning = false;
     s_view3dCam.freeAfterItem = false;
@@ -4605,8 +4724,16 @@ static int view3dZoomInput(ClientSim *cs, const keyItems *keys, bool onMap,
                            bool keysFree) {
     ImGuiIO &io = ImGui::GetIO();
     int zoomSteps = 0;
-    if (onMap && io.MouseWheel != 0.0f && !pingOverlayIsMenuOpen()) {
-        int steps = (io.MouseWheel > 0.0f) ? 1 : -1;
+    /* Some mouse software turns the wheel into the sideways wheel while
+       Shift is held, and Shift is the mine key by default: the notch is in
+       whichever of the two moved then, as the Log Viewer's seek bar takes
+       it. */
+    float wheel = io.MouseWheel;
+    if (wheel == 0.0f && (SDL_GetModState() & SDL_KMOD_SHIFT) != 0) {
+        wheel = io.MouseWheelH;
+    }
+    if (onMap && wheel != 0.0f && !pingOverlayIsMenuOpen()) {
+        int steps = (wheel > 0.0f) ? 1 : -1;
         if (view3dWheelZooms(keys)) {
             zoomSteps += steps;
         } else if (cs != nullptr && clientSimGetNetStatus(cs) == netRunning) {
@@ -4840,6 +4967,133 @@ static void view3dMapInputAfter(OverviewView *map, int zoomBefore) {
     }
 }
 
+/* Whether a press of the mouse button (SDL_BUTTON_*) with the modifiers
+   held now is one of the player's ping chords, which the pie has and not
+   the camera. */
+static bool view3dPressIsPing(const keyItems *keys, int button) {
+    SDL_Keymod km = SDL_GetModState();
+    int mods = 0;
+    if (km & SDL_KMOD_CTRL)  mods |= PING_BIND_MOD_CTRL;
+    if (km & SDL_KMOD_ALT)   mods |= PING_BIND_MOD_ALT;
+    if (km & SDL_KMOD_SHIFT) mods |= PING_BIND_MOD_SHIFT;
+    int code = pingBindingMouseCode(button);
+    return pingBindingMatchAny(keys->kiPing, PING_BIND_SLOTS, code, mods) >= 0 ||
+           pingBindingDirectKind(keys->kiPingDirect, PING_BIND_DIRECT_SLOTS,
+                                 code, mods) >= 0;
+}
+
+/* Ends a middle-button pan, wherever it was going. */
+static void view3dPanRelease(void) {
+    s_view3dCam.panHeld = false;
+}
+
+/* A pan: the middle button pressed on the 3D picture and dragged moves the
+   camera so the ground under the pointer stays under it, along the ground
+   and whichever way the camera faces. With Shift held the drag raises or
+   lowers the camera instead. It starts only on the picture (not over a
+   window or panel on it, and not as a ping chord), and lasts until the
+   button comes up wherever the pointer is by then.
+   - Following the tank, the pan and the raise are kept from the tank in the
+     camera's own frame (scene3dViewSetPan, scene3dViewSetPanUp), so the
+     camera keeps them as the tank drives and turns; Home and the follow key
+     take them back to none.
+   - Off the tank (the scroll keys), the camera moves where it stays, as the
+     scroll keys move it (scene3dFreeCamMoveBy).
+   It moves nothing kept to the classic view's squares, where the camera is
+   the window's, nor in an item view, where the scroll keys step between
+   items, nor on the way to the full screen map. (rx, ry, rw, rh) is the
+   picture on the screen. */
+static void view3dPanInput(ClientSim *cs, Scene3dView *view,
+                           const keyItems *keys, bool onMap, bool kept,
+                           float rx, float ry, float rw, float rh) {
+    ImGuiIO &io = ImGui::GetIO();
+    (void)rw;
+    if (!s_view3dCam.panHeld) {
+        if (onMap && !kept && ImGui::IsMouseClicked(ImGuiMouseButton_Middle) &&
+            !pingOverlayIsMenuOpen() &&
+            !view3dPressIsPing(keys, SDL_BUTTON_MIDDLE)) {
+            s_view3dCam.panHeld = true;
+        }
+    } else if (!ImGui::IsMouseDown(ImGuiMouseButton_Middle)) {
+        /* Let go: the pan stays where it is. */
+        s_view3dCam.panHeld = false;
+    }
+    if (!s_view3dCam.panHeld || kept || view == nullptr ||
+        scene3dHandoverActive(&s_view3dMap.h)) {
+        view3dPanRelease();
+        return;
+    }
+    ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
+    bool inItem = false;
+    if (cs != nullptr) {
+        clientMutexWaitFor();
+        inItem = clientSimIsInItemView(cs);
+        clientMutexRelease();
+    }
+    float dx = io.MouseDelta.x, dy = io.MouseDelta.y;
+    if (inItem || (dx == 0.0f && dy == 0.0f)) return;
+    /* The ground points under the pointer a frame ago and now, in the last
+       picture. */
+    float toX = io.MousePos.x - rx, toY = io.MousePos.y - ry;
+    float ax = 0.0f, ay = 0.0f, bx = 0.0f, by = 0.0f;
+    /* With Shift held the drag raises the camera (pointer up) or lowers it
+       (pointer down), eye and target together, on the tank or off it:
+       about the picture's height of ground for the picture's height of
+       drag. The view keeps the eye above the ground. */
+    if ((SDL_GetModState() & SDL_KMOD_SHIFT) != 0) {
+        const Scene3dCamera *cam = scene3dViewCamera(view);
+        if (s_view3dCam.panBack) {
+            view3dPanNow(&s_view3dCam.panAcross, &s_view3dCam.panAhead,
+                         &s_view3dCam.panUp);
+            s_view3dCam.panBack = false;
+        }
+        const float per = rh > 0.0f ? scene3dCameraGroundSpan(cam) / rh : 0.0f;
+        s_view3dCam.panUp = SDL_clamp(s_view3dCam.panUp - dy * per,
+                                      SCENE3D_CAM_RIG_UP_MIN,
+                                      SCENE3D_CAM_RIG_UP_MAX);
+        return;
+    }
+    if (!scene3dViewPickPoint(view, toX - dx, toY - dy, &ax, &ay) ||
+        !scene3dViewPickPoint(view, toX, toY, &bx, &by)) {
+        return;
+    }
+    if (s_view3dCam.free || s_view3dCam.returning) {
+        /* Off the tank (by the scroll keys), it moves where it stays. */
+        if (!s_view3dCam.free) view3dCameraLetGo(view);
+        Scene3dFreeCam moved = {};
+        moved.x = s_view3dCam.x;
+        moved.y = s_view3dCam.y;
+        moved.slide = gameFrontView3dSlide;
+        moved.zoom = gameFrontView3dZoom;
+        scene3dFreeCamMoveBy(&moved, view3dRules(), ax, ay, bx, by);
+        s_view3dCam.x = moved.x;
+        s_view3dCam.y = moved.y;
+        return;
+    }
+    /* Following, the pan is kept from the tank in the camera's own frame:
+       the step along the ground (held as the free camera's is, from the
+       spot looked at now), turned to across and ahead. A pan on its way
+       back stops where it is. */
+    const Scene3dCamera *cam = scene3dViewCamera(view);
+    if (s_view3dCam.panBack) {
+        view3dPanNow(&s_view3dCam.panAcross, &s_view3dCam.panAhead,
+                     &s_view3dCam.panUp);
+        s_view3dCam.panBack = false;
+    }
+    float at[3];
+    scene3dCameraLookedAt(cam, at);
+    Scene3dFreeCam moved = {};
+    moved.x = at[0];
+    moved.y = at[2];
+    moved.slide = gameFrontView3dSlide;
+    moved.zoom = gameFrontView3dZoom;
+    scene3dFreeCamMoveBy(&moved, view3dRules(), ax, ay, bx, by);
+    float wx = moved.x - at[0], wz = moved.y - at[2];
+    const float cy = SDL_cosf(cam->yaw), sy = SDL_sinf(cam->yaw);
+    s_view3dCam.panAcross += wx * cy + wz * sy;
+    s_view3dCam.panAhead  += wx * sy - wz * cy;
+}
+
 static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
                         float rh, float insetLeft, float insetTop,
                         float insetSize, const float clear[4], float noteX,
@@ -4852,6 +5106,9 @@ static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
        label, no panel, no square picked and nothing sent to the game. */
     if (photoSceneInput(cs, view, rx, ry, rw, rh)) {
         s_view3dInsetPx = 0;
+        /* Photo mode sets the look itself; a look left standing goes. */
+        scene3dViewLookStay(view, false);
+        view3dPanRelease();
         pingOverlaySetScene3dSurface(rx, ry, rw, rh, false, view, clear);
         view3dLatchForget();
         sdl3DrawSetScene3dHoverSquare(-1, -1);
@@ -4947,7 +5204,13 @@ static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
         gameFrontSaveCurrentPrefs();
     }
 
-    if (view == nullptr) return;
+    if (view == nullptr) {
+        view3dPanRelease();
+        return;
+    }
+
+    /* A middle-button drag pans, ahead of the keys' move this frame. */
+    view3dPanInput(cs, view, &keys, onMap, kept, rx, ry, rw, rh);
 
     if (kept) {
         view3dKeptCamera(view);
@@ -4955,27 +5218,31 @@ static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
         view3dMoveCamera(cs, view, &keys, keysFree);
     }
 
+    /* A look let go stays where it was left, as a turn from behind the tank
+       (or from north), on the tank or off it: the player's rig. It goes back
+       instead while Home or the follow key is taking the rig back to none,
+       until it is there, and under Always look straight down, as it always
+       has there. */
+    if (s_view3dCam.lookBack) {
+        const Scene3dCamera *cam = scene3dViewCamera(view);
+        if (scene3dViewLookHeld(view) ||
+            (cam != nullptr && cam->lookYaw == 0.0f && cam->lookPitch == 0.0f)) {
+            s_view3dCam.lookBack = false;
+        }
+    }
+    scene3dViewLookStay(view, !kept && !s_view3dCam.lookBack &&
+                                  !(bool)gameFrontView3dTopDown);
+
     /* A look round: the right button held on the scene and dragged turns
        the camera, as a right drag pans the full screen map. It starts only
        on the scene, and then lasts until the button comes up wherever the
-       pointer has gone by then. Let go, the camera goes back behind the tank
-       while it follows the tank, and stays turned while it has been moved
-       off it (view3dMoveCamera). A press that is a ping chord is the pie's:
-       the pie takes it before ImGui does when it can open, and where it
-       cannot it is not a look either. */
+       pointer has gone by then. Let go, it stays turned (above). A press
+       that is a ping chord is the pie's: the pie takes it before ImGui does
+       when it can open, and where it cannot it is not a look either. */
     if (onMap && !kept && ImGui::IsMouseClicked(ImGuiMouseButton_Right) &&
-        !pingOverlayIsMenuOpen()) {
-        SDL_Keymod km = SDL_GetModState();
-        int mods = 0;
-        if (km & SDL_KMOD_CTRL)  mods |= PING_BIND_MOD_CTRL;
-        if (km & SDL_KMOD_ALT)   mods |= PING_BIND_MOD_ALT;
-        if (km & SDL_KMOD_SHIFT) mods |= PING_BIND_MOD_SHIFT;
-        int code = pingBindingMouseCode(SDL_BUTTON_RIGHT);
-        if (pingBindingMatchAny(keys.kiPing, PING_BIND_SLOTS, code, mods) < 0 &&
-            pingBindingDirectKind(keys.kiPingDirect, PING_BIND_DIRECT_SLOTS,
-                                  code, mods) < 0) {
-            scene3dViewLookHold(view, true);
-        }
+        !pingOverlayIsMenuOpen() &&
+        !view3dPressIsPing(&keys, SDL_BUTTON_RIGHT)) {
+        scene3dViewLookHold(view, true);
     }
     if (scene3dViewLookHeld(view)) {
         /* Only once the press has become a drag, as ImGui counts one: a
@@ -7353,7 +7620,14 @@ static void renderOverviewInWindow(ClientSim *cs) {
         ImGui::InvisibleButton("##OverviewInWindowPan", ImVec2(rw, rh),
                                ImGuiButtonFlags_MouseButtonRight);
         ImGui::PopItemFlag();
-        bool hovered = ImGui::IsItemHovered();
+        /* The pointer alone says whether it is over the map. A key that
+           moves or presses ImGui's keyboard focus (Space, Tab, the arrows,
+           Enter, Alt) while a panel or dialog holds that focus makes
+           IsItemHovered answer for the focused item instead, until the
+           mouse next moves or clicks; this item never takes the focus, so
+           the map read as not under the pointer and the wheel moved neither
+           the gunsight nor the zoom. */
+        bool hovered = ImGui::IsItemHovered(ImGuiHoveredFlags_NoNavOverride);
 
         /* A left click on the map is a click on the game, so it takes the
            focus away from any panel, as a click over no window does. ImGui

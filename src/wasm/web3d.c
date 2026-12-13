@@ -990,6 +990,7 @@ static void applySettings(void) {
   scene3dViewSetCameraNorthUp(s_view, gameFrontView3dNorthUp);
   scene3dViewSetCameraTopPitch(s_view, gameFrontView3dTopAngle);
   scene3dViewSetCameraTurnTime(s_view, gameFrontView3dTurnTime);
+  scene3dViewSetCameraHeadingMode(s_view, gameFrontView3dCamHeading);
   scene3dViewSetClouds(s_view, gameFrontView3dClouds);
   scene3dViewSetCloudsOverhead(s_view, gameFrontView3dCloudsOverhead);
   Scene3dViewBlurs blurs;

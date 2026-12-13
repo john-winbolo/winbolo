@@ -259,6 +259,9 @@ bool scene3dViewLookHeld(const Scene3dView *v);
 /* While keep is set a look let go stays where it was left, and cleared it
  * goes back (scene3dCameraLookKeep). Off unless set. */
 void scene3dViewLookKeep(Scene3dView *v, bool keep);
+/* A look let go stays where it was left, on the tank too
+ * (scene3dCameraLookStay). Off unless set. */
+void scene3dViewLookStay(Scene3dView *v, bool stay);
 
 /* While off is set the camera has been moved off the tank: the focus given
  * (scene3dViewSetFocus) is the point it looks at and the heading its facing,
@@ -331,6 +334,18 @@ void scene3dViewBuildCounts(const Scene3dView *v, Scene3dViewBuildCounts *out);
 #define SCENE3D_VIEW_ZOOM_MAX 64.0f
 void  scene3dViewSetZoom(Scene3dView *v, float zoom);
 float scene3dViewZoom(const Scene3dView *v);
+
+/* A pan of the following camera: it is moved along the ground by `across`
+ * squares to its right and `ahead` squares the way it faces, whichever way
+ * that is this frame, so the spot panned to stays where it is in the
+ * picture as the camera turns with the tank. With north up that is east
+ * and north. Not in an item view, nor over a window, which place the camera
+ * themselves. 0, 0 for none. */
+void scene3dViewSetPan(Scene3dView *v, float across, float ahead);
+/* How far the following camera is raised over its rig, in squares, eye and
+ * target together; 0 for none. Not in an item view. The eye is kept above
+ * the ground whatever this says. */
+void scene3dViewSetPanUp(Scene3dView *v, float up);
 
 /* Takes the camera `share` of the way (0..1) from where the slide and the
  * zoom put it to looking straight down with north up at the point (mapX,
@@ -679,6 +694,9 @@ void scene3dViewSetCameraNorthUp(Scene3dView *v, bool northUp);
 void scene3dViewSetCameraTopDown(Scene3dView *v, bool topDown);
 void scene3dViewSetCameraTopPitch(Scene3dView *v, float degrees);
 void scene3dViewSetCameraTurnTime(Scene3dView *v, float seconds);
+/* How the chase camera picks its facing from the aim: a
+ * Scene3dCamHeadingMode (scene3dCameraSetHeadingMode). */
+void scene3dViewSetCameraHeadingMode(Scene3dView *v, int mode);
 
 /* Drops the tracks, scorch marks, wrecks and other effects remembered from
  * earlier frames and keeps the ground: for a jump in time, where what is

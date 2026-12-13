@@ -1239,6 +1239,14 @@ extern bool  gameFrontView3dNorthUp;
    (scene3dCameraSetTopDown); Keep north up, the turn time and the top angle
    do nothing while it is on. */
 extern bool  gameFrontView3dTopDown;
+/* How the 3D chase camera picks the way it faces from the tank's aim
+   (Camera Heading): 0 straight behind the aim, as it always was, and 1 the
+   bubble round the tank (Scene3dCamHeadingMode, whose numbers these are).
+   VIEW3D_CAM_HEADING_COUNT is how many there are. */
+#define VIEW3D_CAM_HEADING_FOLLOW 0
+#define VIEW3D_CAM_HEADING_BUBBLE 1
+#define VIEW3D_CAM_HEADING_COUNT  2
+extern int   gameFrontView3dCamHeading;
 /* Each tank's hull keeps to the way it travels, the sixteenth of a turn the
    game moves it along, and its turret and gun turn to where it aims (Hull
    Follows Travel), for a tank whose 3D model has a turret. Off, a tank faces

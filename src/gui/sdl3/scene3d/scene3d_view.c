@@ -461,6 +461,9 @@ struct Scene3dView {
    * rig as it is. */
   float topDown;
   float topDownX, topDownZ, topDownDistance;
+  /* The following camera's pan (scene3dViewSetPan), in its own frame, and
+   * how far it is raised (scene3dViewSetPanUp). */
+  float panAcross, panAhead, panUp;
   /* Whether a focus the host set comes before the snapshot's own tank. */
   bool  focusFirst;
   /* How far into a frame chunks that have nothing built yet may still be
@@ -1161,6 +1164,12 @@ bool scene3dViewSelfSank(const Scene3dView *v) {
 void scene3dViewLookKeep(Scene3dView *v, bool keep) {
   if (v != NULL) {
     scene3dCameraLookKeep(&v->camera, keep);
+  }
+}
+
+void scene3dViewLookStay(Scene3dView *v, bool stay) {
+  if (v != NULL) {
+    scene3dCameraLookStay(&v->camera, stay);
   }
 }
 
@@ -2488,6 +2497,12 @@ static void viewMoveCamera(Scene3dView *v, const Scene3dViewInput *in,
   /* A pillbox or a base is looked at from the north-up, raised place the
    * camera keeps for a thing that has no heading. */
   v->camera.item = item;
+  /* A pan or a raise is the player's rig, which keeps to the tank's own
+   * frame (Scene3dCamera.rigSet); not in an item view, where no pan is
+   * applied below. */
+  v->camera.rigSet = !in->inItemView &&
+                     (v->panAcross != 0.0f || v->panAhead != 0.0f ||
+                      v->panUp != 0.0f);
   scene3dCameraUpdate(&v->camera, x, scene3dGroundHeightAtIn(v->seen, heights, x, z), z,
                       heading, dt);
   /* Kept to a window, the picture is the window's squares from straight
@@ -2504,6 +2519,17 @@ static void viewMoveCamera(Scene3dView *v, const Scene3dViewInput *in,
     return;
   }
   scene3dCameraZoom(&v->camera, v->zoom);
+  /* The pan, turned with the camera: across to its right, ahead the way it
+   * faces along the ground, and up. */
+  if (!in->inItemView &&
+      (v->panAcross != 0.0f || v->panAhead != 0.0f || v->panUp != 0.0f)) {
+    scene3dCameraShift(&v->camera, v->panAcross, v->panAhead, v->panUp);
+  }
+  /* The eye is never under the ground, whatever the rig. */
+  scene3dCameraKeepAbove(&v->camera,
+                         scene3dGroundHeightAtIn(v->seen, heights,
+                                                 v->camera.eye[0],
+                                                 v->camera.eye[2]));
   scene3dCameraTowardsTopDown(&v->camera, v->topDown, v->topDownX,
                               v->topDownZ, v->topDownDistance);
   viewLiftEye(v, &v->camera, heights);
@@ -4588,6 +4614,24 @@ float scene3dViewZoom(const Scene3dView *v) {
   return v != NULL ? v->zoom : 1.0f;
 }
 
+void scene3dViewSetPan(Scene3dView *v, float across, float ahead) {
+  if (v == NULL) {
+    return;
+  }
+  if (!isfinite(across) || !isfinite(ahead)) {
+    across = ahead = 0.0f;
+  }
+  v->panAcross = across;
+  v->panAhead = ahead;
+}
+
+void scene3dViewSetPanUp(Scene3dView *v, float up) {
+  if (v == NULL) {
+    return;
+  }
+  v->panUp = isfinite(up) ? up : 0.0f;
+}
+
 void scene3dViewSetTopDown(Scene3dView *v, float share, float mapX, float mapY,
                            float distance) {
   if (v == NULL) {
@@ -4978,6 +5022,12 @@ void scene3dViewSetCameraTopPitch(Scene3dView *v, float degrees) {
 void scene3dViewSetCameraTurnTime(Scene3dView *v, float seconds) {
   if (v != NULL) {
     scene3dCameraSetTurnTime(&v->camera, seconds);
+  }
+}
+
+void scene3dViewSetCameraHeadingMode(Scene3dView *v, int mode) {
+  if (v != NULL) {
+    scene3dCameraSetHeadingMode(&v->camera, mode);
   }
 }
 
