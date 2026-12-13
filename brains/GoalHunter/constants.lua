@@ -9698,6 +9698,15 @@ M.LGM_SEA_KILL = true
 -- (capture_pill collect). With this on, the stop and the "arriving soon"
 -- exemption apply only while the builder is out walking. KEEL and MAST: off.
 M.LGM_NEARBY_NEEDS_OUT = true
+-- LGM_RESCUE_ROUND_OWN_PILL (2026-12-13, hvm4 g47 bcb p0, 62 s): our own
+-- live pill stood between the stranded builder and the tank, so he could
+-- not walk in, and the rescue path (pills are an overlay cost, not solid,
+-- in the path grid) pushed the tank into the corner between that pill and
+-- another of ours until the pill died. With this on, the rescue drives
+-- round the pill on a 4-way route (no corner squeeze) to the nearest
+-- square his straight walk reaches (steering.rescue_round_step), within
+-- TANK_COMBAT_ENGAGE_RANGE squares of him. KEEL and MAST: off.
+M.LGM_RESCUE_ROUND_OWN_PILL = true
 -- LGM_STRANDED_BLESS_DISPATCH (Nov 21, Andrew: "Yes"): the stranded check
 -- and loaded_no_lgm_eval give the walk-home sim the builder's job square as
 -- the blessed square while he stands on it, with the engine's rule for which
@@ -12665,6 +12674,9 @@ M.PRESETS = {
     --   2026-12-13: the boat full stop for a nearby builder needs him out.
     --   KEEL also stopped on a stale flag with him in the tank.
     LGM_NEARBY_NEEDS_OUT = false,
+    --   2026-12-13: a rescue drives round our own pill that blocks the
+    --   builder's walk in. KEEL pushed at the pill.
+    LGM_RESCUE_ROUND_OWN_PILL = false,
     --   2026-12-05: a builder who has not moved for 3 s is fetched by the
     --   tank. KEEL waited for him.
     LGM_FROZEN_FETCH = false,
@@ -13529,6 +13541,7 @@ M.PRESETS.mast = {
   LGM_WALLED_KILL                   = false,
   LGM_SEA_KILL                      = false,  -- 2026-12-13: 2.2.1 waited for a builder on deep sea
   LGM_NEARBY_NEEDS_OUT              = false,  -- 2026-12-13: 2.2.1 stopped the boat on a stale nearby flag
+  LGM_RESCUE_ROUND_OWN_PILL         = false,  -- 2026-12-13: 2.2.1 pushed at our own pill between it and the builder
   TANK_COMBAT_CLOSE_NO_PARK         = false,  -- 2026-12-13: 2.2.1 parked on a standoff out of engage range
   LIVE_PHYSICS_WALL                 = false,  -- 2.2.1 had no WALL group
   NEUTRAL_PILL_OWN_GROUND_FACTOR    = 1.0,
