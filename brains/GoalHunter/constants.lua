@@ -7152,9 +7152,11 @@ M.INF_GHOST_YIELD = true
 -- to the pill and of the pill's shells back at him): while a HUMAN team-mate
 -- is seen shooting at a hostile pill (his shell near it or on a line to it
 -- within ORDER_HUMAN_SHOOTING_WINDOW_TICKS, his tank in view), no build of
--- ours goes on a lane square: the shell walk from his tank to every hostile
--- live pill his shell reaches (the double take's next pill too), and back
--- from that pill to him. Placement scan, every builder send, the builder
+-- ours goes on a lane square: the shell walk from his tank to the pill his
+-- shells fly at now, and back from that pill to him. A crossfire pill he
+-- does not shoot is not a lane: cover between him and it stays allowed
+-- (2026-12-13). In a double take the next pill's lane starts when his
+-- shells turn to it. Placement scan, every builder send, the builder
 -- pool and the background support place. A player's own place order is
 -- exempt. Human only: bot-only games do not change. Module
 -- ally_fire_lane.lua. Log ALLY_FIRE_LANE / ALLY_FIRE_LANE_REJECT. No new
