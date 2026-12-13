@@ -10022,6 +10022,30 @@ M.BUILDER_OUT_DODGE_SHIELD_HOLD = true
 -- No new numbers. false = the lock holds to its window end. KEEL / MAST:
 -- false.
 M.BUILDER_SEND_NAV_LOCK_GUARD = true
+-- SEND_STEER_YIELD_SWERVE (2026-12-12, Andrew's bug report: g13n np9, the
+-- tank died at brain 1,814 and did not dodge). The swerve armed at brain
+-- 1,712. At 1,717 a builder topup send needed a steer candidate, and its
+-- send-steer lock took the steering from the swerve until the armour drop
+-- at 1,767. The swerve's turn ticks ran out under the lock, so after it the
+-- swerve drove straight down the shell line. true =>
+--   1. while an attack_pill swerve runs, a send that needs a steer
+--      candidate is refused (danger.pill_shot_steer tries none);
+--   2. while it runs, a safe nav-path send makes no send-steer lock;
+--   3. a send-steer lock ends when a swerve starts (SEND_STEER_DROP
+--      why=swerve).
+-- No new numbers. false = the lock steers during a swerve. KEEL / MAST:
+-- false.
+M.SEND_STEER_YIELD_SWERVE = true
+-- SEND_STEER_FOLLOW_AHEAD (2026-12-12, same g13n np9 death). The lock
+-- follows its track by driving to the track square 2 past the one nearest
+-- the tank. The np9 track went (136,119) (135,119) (136,119) (136,118):
+-- the nearest was always the first (136,119), and 2 past it was
+-- (136,119) again, the tank's own square. The tank braked there for 50
+-- brain ticks (1,717-1,767) in the shell line. true => the nearest square
+-- is searched only from the last one found (the tank never goes back on
+-- the track), and a target on the tank's own square moves to the next
+-- track square. No new numbers. false = the old pick. KEEL / MAST: false.
+M.SEND_STEER_FOLLOW_AHEAD = true
 -- The rewinds the certain-death check tries for a tank's shell: r = 1 .. this.
 -- The engine rewinds a human's shell by his measured view age (up to
 -- LAG_COMP_MAX_TICKS 14), minus SHELL_LGM_REWIND_LESS 1 against builders; the
@@ -12751,6 +12775,10 @@ M.PRESETS = {
     POOL6_PICK_AFTER_BACKFILL = false,
     -- 2026-12-12: the place pick is the plain best score each scan (old rule).
     PLACE_PICK_HOLD = false,
+    -- 2026-12-12: a send-steer lock steers during a swerve (old rule).
+    SEND_STEER_YIELD_SWERVE = false,
+    -- 2026-12-12: the send-steer lock follows the first nearest track square (old rule).
+    SEND_STEER_FOLLOW_AHEAD = false,
     -- 2026-12-12: the neutral factor only in our ground (old rule).
     NEUTRAL_FACTOR_ANYWHERE = false,
     --   2026-12-09: no discount on a double take that must build with the builder dead.
@@ -13268,6 +13296,12 @@ M.PRESETS.mast = {
   -- Added after 2.2.1 (2026-12-12): 2.2.1 took the plain best place
   -- score each scan (PLACE_PICK_HOLD comment).
   PLACE_PICK_HOLD                   = false,
+  -- Added after 2.2.1 (2026-12-12): 2.2.1 had no send-steer lock
+  -- (SEND_STEER_YIELD_SWERVE comment).
+  SEND_STEER_YIELD_SWERVE           = false,
+  -- Added after 2.2.1 (2026-12-12): 2.2.1 had no send-steer lock
+  -- (SEND_STEER_FOLLOW_AHEAD comment).
+  SEND_STEER_FOLLOW_AHEAD           = false,
   -- Added after 2.2.1 (2026-12-12): 2.2.1 had no pill take v2 chains
   -- (PT2_DBL_CAN_WIN_EXCLUDE comment).
   PT2_DBL_CAN_WIN_EXCLUDE           = false,

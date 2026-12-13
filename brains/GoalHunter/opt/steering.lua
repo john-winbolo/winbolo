@@ -6871,13 +6871,7 @@ function M.steer(state, world, info, goal)
       local p = ss.path
       if p and #p >= 4 then
         local tmx, tmy = bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8)
-        local bj, bd = 1, nil
-        for j = 1, #p - 1, 2 do
-          local dx, dy = p[j] - tmx, p[j + 1] - tmy
-          local d = dx * dx + dy * dy
-          if not bd or d < bd then bj, bd = j, d end
-        end
-        local j = math.min(bj + 4, #p - 1)
+        local j = require("danger").send_steer_follow(ss, p, tmx, tmy)
         local g = ss.goal
         if g.mx ~= p[j] or g.my ~= p[j + 1] then
           g.mx, g.my = p[j], p[j + 1]
