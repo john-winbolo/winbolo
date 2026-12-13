@@ -3440,6 +3440,97 @@ function M.close_nav(info, target, nav_mx, nav_my)
   return nav_mx, nav_my
 end
 
+-- LGM_RESCUE_ROUND_OWN_PILL: can our stranded builder at (bx, by) walk in
+-- a straight line to the square (tx, ty)? lgm.c lgmReturnStepCore walks
+-- him at the tank one axis at a time, so a square on the line that he
+-- cannot stand on (C.MAN_SPEED 0, or a live pill of any owner) stops him,
+-- and a diagonal step stops him only when BOTH corner squares do. The line
+-- is the rounded straight line square by square; (tx, ty) itself is not
+-- checked (the tank is on it). Returns clear, own: own is true when the
+-- square that stops him holds a live pill of our side.
+function M.rescue_line_clear(world, bx, by, tx, ty)
+  local W = require("world")
+  local function stop(x, y)
+    local p = world and world.pill_at and W.pill_at(world, x, y)
+    if p then return true, p.owner ~= "hostile" and p.owner ~= "neutral" end
+    return (C.MAN_SPEED[U.ttype(x, y)] or 0) <= 0, false
+  end
+  local n = math.max(math.abs(tx - bx), math.abs(ty - by))
+  local px, py = bx, by
+  for i = 1, n do
+    local x = bx + math.floor((tx - bx) * i / n + 0.5)
+    local y = by + math.floor((ty - by) * i / n + 0.5)
+    if x ~= px and y ~= py then
+      local s1, o1 = stop(px, y)
+      local s2, o2 = stop(x, py)
+      if s1 and s2 then return false, (o1 or o2) end
+    end
+    if not (x == tx and y == ty) then
+      local s, o = stop(x, y)
+      if s then return false, o end
+    end
+    px, py = x, y
+  end
+  return true, false
+end
+
+-- LGM_RESCUE_ROUND_OWN_PILL (2026-12-13, hvm4 g47 bcb p0, 62 s): our own
+-- live pill stands between the stranded builder and the tank, so he cannot
+-- walk in, and the rescue path (pills are an overlay cost, not solid, in
+-- the path grid) sends the tank at the pill or squeezes it diagonally
+-- between two pills. g47: builder (141,127), our pill (141,128), tank
+-- (141,129), our pill (142,129); the tank pushed at the corner until the
+-- pill died. Instead drive round the pill: a 4-way search (no diagonal, so
+-- no corner squeeze) from the tank's square over squares a tank can drive
+-- on (TERRAIN_COST_LAND, no live pill, no live hostile base), within
+-- TANK_COMBAT_ENGAGE_RANGE squares of the builder, to the nearest square
+-- his straight line reaches (M.rescue_line_clear). Returns the first step
+-- (nx, ny) and that square, or nil when the builder is not blocked by our
+-- own pill, is farther than the range, or no such square is found.
+function M.rescue_round_step(info, world)
+  if info.inboat or not info.man_x then return nil end
+  local bx, by = bit.rshift(info.man_x, 8), bit.rshift(info.man_y, 8)
+  local tx, ty = bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8)
+  if bx == 0 and by == 0 then return nil end
+  if bx == tx and by == ty then return nil end
+  local R = C.TANK_COMBAT_ENGAGE_RANGE or 7
+  if math.max(math.abs(bx - tx), math.abs(by - ty)) > R then return nil end
+  local clear, own = M.rescue_line_clear(world, bx, by, tx, ty)
+  if clear or not own then return nil end
+  local W = require("world")
+  local tkey = ty * 256 + tx
+  local from = { [tkey] = -1 }
+  local qx, qy = { tx }, { ty }
+  local head = 1
+  while head <= #qx do
+    local x, y = qx[head], qy[head]
+    head = head + 1
+    for d = 1, 4 do
+      local nx = x + ((d == 1) and 1 or (d == 2) and -1 or 0)
+      local ny = y + ((d == 3) and 1 or (d == 4) and -1 or 0)
+      local k = ny * 256 + nx
+      if from[k] == nil and U.in_map(nx, ny)
+         and math.max(math.abs(nx - bx), math.abs(ny - by)) <= R then
+        from[k] = y * 256 + x
+        local tt = U.ttype(nx, ny)
+        local base = world and world.base_at and W.base_at(world, nx, ny)
+        if (C.TERRAIN_COST_LAND[tt] or 9999) < 9999
+           and not (world and world.pill_at and W.pill_at(world, nx, ny))
+           and not (base and base.owner == "hostile" and (base.health or 0) > 0) then
+          if M.rescue_line_clear(world, bx, by, nx, ny) then
+            local ck = k
+            while from[ck] ~= tkey do ck = from[ck] end
+            return ck % 256, math.floor(ck / 256), nx, ny
+          end
+          qx[#qx + 1] = nx
+          qy[#qy + 1] = ny
+        end
+      end
+    end
+  end
+  return nil
+end
+
 local function tank_combat_steer(state, world, info, goal)
   if goal.kind ~= "attack_tank" then return nil end
   local keys = 0
@@ -5503,6 +5594,12 @@ local function steer_core(state, world, info, goal)
         nav_mx, nav_my = state.lgm_sea_mx, state.lgm_sea_my
         nav_wx, nav_wy = U.m2w(nav_mx), U.m2w(nav_my)
       end
+      -- LGM_RESCUE_ROUND_OWN_PILL: our own pill blocks his walk in. Step
+      -- round it (M.rescue_round_step); the next-step code below uses it.
+      state._rescue_round_nx, state._rescue_round_ny = nil, nil
+      if C.LGM_RESCUE_ROUND_OWN_PILL and not state.lgm_walled then
+        state._rescue_round_nx, state._rescue_round_ny = M.rescue_round_step(info, world)
+      end
     end
     -- C.DEFEND_STAY_SPOT: a defend_pill goal drives to (or stays on) the
     -- safe square inside DEFEND_ARRIVE_RADIUS of the pill picked this tick
@@ -5602,7 +5699,9 @@ local function steer_core(state, world, info, goal)
     -- whole map (LGM tile included) and is recomputed on an interval, so read
     -- the next step straight off it (a parent-pointer walk, ~free). Fall back
     -- to A* only when the slate hasn't reached that tile yet.
-    if goal.kind == "rescue_lgm" then
+    if goal.kind == "rescue_lgm" and state._rescue_round_nx then
+      nx, ny = state._rescue_round_nx, state._rescue_round_ny
+    elseif goal.kind == "rescue_lgm" then
       local rtmx, rtmy = bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8)
       local dnx, dny = cpf.dijkstra_next_step(cpf.KIND_NORMAL, rtmx, rtmy,
                          nav_mx, nav_my, state._nav_avoid_tiles,
@@ -5642,6 +5741,9 @@ local function steer_core(state, world, info, goal)
       if BRAIN_PROFILE then
         _path_lookahead_us = _path_lookahead_us + (clock_us() - _t_la0)
       end
+      -- LGM_RESCUE_ROUND_OWN_PILL: no skip ahead; the lookahead line can
+      -- cut the pill corner the 4-way step goes round.
+      if goal.kind == "rescue_lgm" and state._rescue_round_nx then lx, ly = nx, ny end
       state._steer_lx = lx
       state._steer_ly = ly
       local step_wx, step_wy = U.m2w(lx), U.m2w(ly)
