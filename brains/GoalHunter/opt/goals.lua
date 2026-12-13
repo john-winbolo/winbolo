@@ -18887,6 +18887,30 @@ function M.place_pick_hold(state, cands, best_row, now)
   return held
 end
 
+-- PLACE_PICK_HOLD clear (Andrew 2026-12-13): the held tile (state._pph)
+-- is dropped when (a) we place a pill (our carried count goes down while
+-- alive: any tile, any goal), or (b) the place goal ends (state.goal leaves
+-- place_pill_strategic: done, failed or replaced; a death also ends it).
+-- The next place scan then starts with no held tile. Called once per alive
+-- tick from init.lua, before this tick's goal work, so it sees last tick's
+-- goal. The dead-tick block sets state._pph_carry = nil, so pills lost on a
+-- death do not count as placed. Part of PLACE_PICK_HOLD (same knob).
+function M.place_pick_hold_tick(state, info, now)
+  local carried = info.carried_pills or 0
+  local prev = state._pph_carry
+  state._pph_carry = carried
+  local gk = state.goal and state.goal.kind
+  local was_place = state._pph_gk == "place_pill_strategic"
+  state._pph_gk = gk
+  local h = state._pph
+  if not (C.PLACE_PICK_HOLD and h) then return end
+  local why
+  if prev and carried < prev then why = "placed"
+  elseif was_place and gk ~= "place_pill_strategic" then why = "goal_end" end
+  if not why then return end
+  state._pph = nil
+end
+
 function M.repick_pool6_with_factors(state, info)
   local with_f = C.POOL6_PICK_WITH_FACTORS
   local nf_on  = (C.NEUTRAL_PILL_OWN_GROUND_FACTOR or 1.0) ~= 1.0

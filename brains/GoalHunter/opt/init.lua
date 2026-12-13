@@ -2786,6 +2786,8 @@ function Brain.think(info)
     -- block on purpose: the resets below wipe state.goal, and the whole point
     -- of the line is to name the goal we died pursuing.
     state.goal = { kind = "none", mx = 0, my = 0, wx = 0, wy = 0 }
+    -- PLACE_PICK_HOLD clear: pills lost on this death are not a placement.
+    state._pph_carry = nil
     -- HAND THE CHAT ORDER BACK.  This block returns before ORD.update is ever
     -- reached, so nothing cleared the order slot on a death: a bot killed
     -- while holding a "go there and hold" came back with the hold flag still
@@ -2850,6 +2852,9 @@ function Brain.think(info)
              wantallies = info.allies, messagedest = 0, sendmessage = nil }
   end
   state._dij_blanked = nil   -- alive: re-arm the on-death slate blank for next death
+  -- PLACE_PICK_HOLD: drop the held place tile after a placement or when the
+  -- place goal ends (goals.place_pick_hold_tick).
+  goals.place_pick_hold_tick(state, info, now)
 
   -- Diagnostic: log when Dijkstra newly reaches a base. State-tracked
   -- by base id so we only log the first time. Called after each
