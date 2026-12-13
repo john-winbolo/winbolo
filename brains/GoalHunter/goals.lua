@@ -17575,6 +17575,24 @@ function M.step_eval_queue(state, world, info)
             _dbl.xfire_ex, _dbl.spot_ex, _dbl.travel_ex))
         end
         c = c * _dbl.mult
+        -- PT2_DBL_CLOSE_PENALTY (Andrew 2026-12-12): a standoff close to a
+        -- live chain pill costs more (pt2_dbl.close_pen).
+        if C.PT2_DBL_CLOSE_PENALTY then
+          local _cp, _cd = require("pt2_dbl").close_pen(world, _dbl.e)
+          if _cp > 0 then
+            if BRAIN_DEBUG_MODE then
+              local lt = state._pt2_dbl.close_log_t or {}
+              state._pt2_dbl.close_log_t = lt
+              if now - (lt[id] or -1e9) >= 50 then
+                lt[id] = now
+                print2(string.format("PT2_DBL_CLOSE t=%d pill#%s chain=%s so=(%.2f,%.2f) d=%.2f pen=%.1f before=%.1f after=%.1f",
+                  now, tostring(id), table.concat(_dbl.e.ids, "-"), _dbl.e.so[1], _dbl.e.so[2],
+                  _cd, _cp, c, c + _cp))
+              end
+            end
+            c = c + _cp
+          end
+        end
       end
       if _npair and c < 1e29 then
         if BRAIN_DEBUG_MODE and now - (state._npair_row_log_t or -1e9) >= 50 then

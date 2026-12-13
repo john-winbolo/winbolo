@@ -743,6 +743,9 @@ local function fill_entry(e, res, inp, id)
   if not b then return e end
   e.safe = b.safe and b.chain_mode and true or false
   e.kills = b.kills or 0
+  -- PT2_DBL_CLOSE_PENALTY: the standoff point (squares; integer = the
+  -- square's edge, so a pill's centre is mx + 0.5)
+  if b.cx and b.cy then e.so = { b.cx, b.cy } end
   e.have, e.need = b.have or 0, b.need or 0
   for _, s in ipairs(b.plan or {}) do
     if s.kind == "wall" then e.walls = e.walls + 1
@@ -790,6 +793,30 @@ local function fill_entry(e, res, inp, id)
   return e
 end
 M._fill_entry = fill_entry
+
+-- PT2_DBL_CLOSE_PENALTY (Andrew 2026-12-12): the closeness penalty for
+-- entry e's chain price: K x max(0, (R - d) / R), K = PT2_DBL_CLOSE_K,
+-- R = PILL_FIRE_RANGE, d = squares from the standoff point to the
+-- nearest live chain pill's centre. Returns pen, d (0, nil when the entry
+-- has no standoff point or no live chain pill).
+function M.close_pen(world, e)
+  local so = e and e.so
+  if not so then return 0, nil end
+  local best
+  for _, pid in ipairs(e.ids or {}) do
+    local p = world.pills and world.pills[pid]
+    if p and (p.health or 0) > 0 and not p.in_tank and not p.carrier then
+      local dx, dy = p.mx + 0.5 - so[1], p.my + 0.5 - so[2]
+      local d = math.sqrt(dx * dx + dy * dy)
+      if not best or d < best then best = d end
+    end
+  end
+  if not best then return 0, nil end
+  local R = C.PILL_FIRE_RANGE or 8
+  local f = (R - best) / R
+  if f < 0 then f = 0 end
+  return (C.PT2_DBL_CLOSE_K or 0) * f, best
+end
 
 -- The shadow run in one go. Returns the entry (always, a no-chain answer too).
 local function run(state, world, info, id, pill, now)

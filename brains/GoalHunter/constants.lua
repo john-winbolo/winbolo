@@ -3930,6 +3930,14 @@ M.POOL6_PICK_WITH_FACTORS = true
 -- on, the factor pick runs after the backfill. No new number.
 -- false = the old order (the pick before the backfill). KEEL / MAST: false.
 M.POOL6_PICK_AFTER_BACKFILL = true
+-- PT2_DBL_CLOSE_PENALTY (Andrew 2026-12-12, approved K = 10): a double
+-- take's chain price (after PT2_DOUBLE_TAKE_MULT) gets
+-- PT2_DBL_CLOSE_K x max(0, (PILL_FIRE_RANGE - d) / PILL_FIRE_RANGE), d =
+-- squares from the chain's standoff point to the nearest live chain pill
+-- (pt2_dbl.close_pen). A standoff deep in pill range costs a little more.
+-- Log: PT2_DBL_CLOSE. false = no penalty. KEEL / MAST: false.
+M.PT2_DBL_CLOSE_PENALTY = true
+M.PT2_DBL_CLOSE_K = 10   -- Andrew Dec 12
 -- PLACE_PICK_HOLD (2026-12-12, Andrew's bug report: the place pick flip-
 -- flops; arena placeflip_a_off). The place scan (goals.lua
 -- _eval_pps_body) took the plain best score every scan (about every 50
@@ -12773,6 +12781,8 @@ M.PRESETS = {
     PT2_WALL_OFF_DRIVE_LINE = false,
     -- 2026-12-12: the pool-6 factor pick before the backfill (old order).
     POOL6_PICK_AFTER_BACKFILL = false,
+    -- 2026-12-12: no closeness penalty on a double take (old rule).
+    PT2_DBL_CLOSE_PENALTY = false,
     -- 2026-12-12: the place pick is the plain best score each scan (old rule).
     PLACE_PICK_HOLD = false,
     -- 2026-12-12: a send-steer lock steers during a swerve (old rule).
@@ -13293,6 +13303,9 @@ M.PRESETS.mast = {
   -- Added after 2.2.1 (2026-12-12): 2.2.1 picked pool 6 on raw cost
   -- (POOL6_PICK_AFTER_BACKFILL comment).
   POOL6_PICK_AFTER_BACKFILL         = false,
+  -- Added after 2.2.1 (2026-12-12): 2.2.1 had no double takes
+  -- (PT2_DBL_CLOSE_PENALTY comment).
+  PT2_DBL_CLOSE_PENALTY             = false,
   -- Added after 2.2.1 (2026-12-12): 2.2.1 took the plain best place
   -- score each scan (PLACE_PICK_HOLD comment).
   PLACE_PICK_HOLD                   = false,
