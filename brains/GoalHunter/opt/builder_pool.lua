@@ -2948,7 +2948,10 @@ function M.update(state, world, info, now)
       if not row.reject
          and not (C.BUILDER_ENEMY_TANK_KEEPOUT
                   and require("builder_keepout").pool_deny(state, info, now, row))
-         and not M.pill_fire_reject(state, world, info, now, row) then
+         and not M.pill_fire_reject(state, world, info, now, row)
+         -- C.BUILD_OFF_ALLY_FIRE_LINE: not on a human ally's fire lane.
+         and not (C.BUILD_OFF_ALLY_FIRE_LINE and row.mx
+                  and require("ally_fire_lane").on_lane(state, row.mx, row.my, "pool:" .. tostring(row.type))) then
         -- BUILDER_SEND_CERTAIN_DEATH_ONLY: the improved prediction, run
         -- whatever BUILDER_POOL_SHELL_GATE says. Off: lgm_shell_gate.
         -- A quick row always asks the certain-death prediction (its rule).
