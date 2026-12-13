@@ -16609,11 +16609,14 @@ function M.step_eval_queue(state, world, info)
           end
         end
         -- Crossfire. CROSSFIRE_MULT scales the whole term (1.0 = today).
+        -- XFIRE_AT_STANDOFF: measure d from the standoff square, not the
+        -- pill's square (M.xfire_point). Same formula, reach and weights.
+        local _xf_x, _xf_y, _xf_src = M.xfire_point(obj, _dbl, best_spot)
         for _pid, pm in pairs(world.pills) do
           if (pm.mx ~= obj.mx or pm.my ~= obj.my)
              and (pm.owner == "hostile" or pm.owner == "neutral")
              and (pm.health or 0) > 0 then
-            local d = U.rdist(obj.mx, obj.my, pm.mx, pm.my)
+            local d = U.rdist(_xf_x, _xf_y, pm.mx, pm.my)
             if d <= C.PILL_FIRE_RANGE + C.ATTACK_PILL_STANDOFF then
               local max_d = C.PILL_FIRE_RANGE + C.ATTACK_PILL_STANDOFF
               local proximity = 1.0 - d / (max_d + 1)
@@ -19968,6 +19971,22 @@ function M.finalize_pools(state, world, info)
   -- 8=place_pill_strategic, 9=attack_tank, 10=reposition. Pools 12
   -- (wait_for_lgm), 13 (kill_lgm) and 14 (take_cover) are injected just
   -- above, so they appear in the list too.
+end
+
+-- XFIRE_AT_STANDOFF (2026-12-12, Andrew: "Yes, let's make that a switch
+-- we can turn on or off."): the square the pool-6 crossfire term measures
+-- from. Knob off: the pill's square. Knob on: a double take's chain
+-- standoff (pt2_dbl e.so, floored to its square); else a single take's
+-- firing spot from evaluate_pill_difficulty (best_spot, the standoff
+-- estimate the pool-6 row already has); else the pill's square (no spot
+-- yet). Returns mx, my, src ("dbl" / "spot" / "pill").
+function M.xfire_point(obj, dbl, spot)
+  if C.XFIRE_AT_STANDOFF then
+    local so = dbl and dbl.e and dbl.e.so
+    if so then return math.floor(so[1]), math.floor(so[2]), "dbl" end
+    if spot and spot.mx and spot.my then return spot.mx, spot.my, "spot" end
+  end
+  return obj.mx, obj.my, "pill"
 end
 
 -- =========================================================================
