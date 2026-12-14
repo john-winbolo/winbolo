@@ -259,6 +259,8 @@ end
 -- ── Support spot pick: defence of the dead pill only ──────────────────
 print("== place pick ==")
 do
+  local o_kp = C.DEFEND_DEAD_SUPPORT_KEEPOUT
+  C.DEFEND_DEAD_SUPPORT_KEEPOUT = true   -- the keep-out cases below
   local B  = require("builder")
   local KO = require("builder_keepout")
   local o_ptc, o_chk, o_trip, o_pl = B.place_tile_check, KO.check, KO.trip, U.is_placeable
@@ -316,6 +318,7 @@ do
   st.goal = { kind = "attack_tank" }; st._ds_pick = nil
   check("no dead-pill defend -> nil", DS.place_pick(st, W, info, 1004) == nil)
   B.place_tile_check, KO.check, KO.trip, U.is_placeable = o_ptc, o_chk, o_trip, o_pl
+  C.DEFEND_DEAD_SUPPORT_KEEPOUT = o_kp
 end
 
 -- ── Close zone, ranking, approach, every carried pill (2026-12-14) ────
@@ -325,6 +328,11 @@ end
 -- tank there". g18p14 s4: the pick was (130,132), d_dead 5.7.
 print("== close zone ==")
 do
+  check("HELM default: MAX_DIST 4, KEEPOUT false (approved 2026-12-14)",
+    C.DEFEND_DEAD_SUPPORT_MAX_DIST == 4 and C.DEFEND_DEAD_SUPPORT_KEEPOUT == false)
+  check("MAST preset: KEEPOUT true", C.PRESETS.mast.DEFEND_DEAD_SUPPORT_KEEPOUT == true)
+  local o_kp = C.DEFEND_DEAD_SUPPORT_KEEPOUT
+  C.DEFEND_DEAD_SUPPORT_KEEPOUT = true   -- the keep-out cases below
   local B  = require("builder")
   local KO = require("builder_keepout")
   local o_ptc, o_chk, o_trip, o_pl = B.place_tile_check, KO.check, KO.trip, U.is_placeable
@@ -410,6 +418,7 @@ do
         and (p2.mx - PMX) ^ 2 + (p2.my - PMY) ^ 2 <= 16, p2 and (p2.mx .. "," .. p2.my))
   check("second pill: log counts pending", logged("pending=1") ~= nil, LOG[#LOG])
   B.place_tile_check, KO.check, KO.trip, U.is_placeable = o_ptc, o_chk, o_trip, o_pl
+  C.DEFEND_DEAD_SUPPORT_KEEPOUT = o_kp
 end
 
 -- ── Alarm trigger: the dead pill stays triggered with a support pill ──
