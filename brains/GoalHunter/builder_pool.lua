@@ -2476,6 +2476,10 @@ function M.repair_feeder(state, world, info, now)
     px = g.pill_mx or g.mx
     py = g.pill_my or g.my
     src = "defend_repair"
+    -- C.DEFEND_DEAD_SUPPORT: a support pill heated during this dead-pill
+    -- defend is repaired first (dead_support.lua state._ds_repair).
+    local rp = C.DEFEND_DEAD_SUPPORT and g.dead_pill and state._ds_repair
+    if rp then px, py, src = rp.mx, rp.my, "dead_support_repair" end
   end
   if not (px and py) then return end
   if info.man_status ~= C.LGM_INTANK or info.inboat then return end

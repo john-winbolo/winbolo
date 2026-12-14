@@ -253,5 +253,87 @@ do
         gsrc:find("if C%.DEFEND_DEAD_PILL and C%.DEFEND_DEAD_SWAP_TO_CAPTURE then%s+M%.defend_dead_swap") ~= nil)
 end
 
+-- C.DEFEND_DEAD_SUPPORT (2026-12-14, g18p14): knobs, the wins pass, the
+-- dead pill as a full alarm, the stay spot and the support repair seed.
+check("HELM: DEFEND_DEAD_SUPPORT on, heat shots 4",
+  C.DEFEND_DEAD_SUPPORT == true and C.DEFEND_DEAD_SUPPORT_HEAT_SHOTS == 4)
+check("HELM: DEFEND_SWEEP_HEAT on, min speed 8",
+  C.DEFEND_SWEEP_HEAT == true and C.DEFEND_SWEEP_MIN_SPEED == 8)
+for _, pn in ipairs({ "mast", "keel" }) do
+  local pr = C.PRESETS[pn]
+  check(pn .. ": DEFEND_DEAD_SUPPORT + DEFEND_SWEEP_HEAT off",
+    pr.DEFEND_DEAD_SUPPORT == false and pr.DEFEND_SWEEP_HEAT == false)
+end
+do
+  local function row(kind, cost, extra)
+    local g = { kind = kind, mx = 130, my = 130 }
+    for k, v in pairs(extra or {}) do g[k] = v end
+    return { cost = cost, goal = g }
+  end
+  local st = mkstate()
+  local pool = { row("place_pill_strategic", 14.7),
+                 row("defend_pill", 19.7, { dead_pill = true, target_id = 14, pill_mx = PMX, pill_my = PMY }),
+                 row("capture_pill", 52.9, { mx = PMX, my = PMY }),
+                 row("capture_pill", 0.5, { reposition = true, target_id = 3 }),
+                 row("attack_tank", 40),
+                 row("refuel_at_base", 60) }
+  G.defend_dead_wins_pass(st, pool)
+  check("wins: place row rejected", pool[1].cost >= 1e29, pool[1].cost)
+  check("wins: defend row kept", pool[2].cost == 19.7, pool[2].cost)
+  check("wins: capture of the dead pill kept", pool[3].cost == 52.9, pool[3].cost)
+  check("wins: REPO capture rejected", pool[4].cost >= 1e29, pool[4].cost)
+  check("wins: attack_tank + refuel kept", pool[5].cost == 40 and pool[6].cost == 60)
+  local saw = false
+  for _, l in ipairs(LOG) do if l:find("DEFEND_DEAD_WINS", 1, true) then saw = true end end
+  check("wins: DEFEND_DEAD_WINS line", saw)
+  local pool2 = { row("place_pill_strategic", 14.7), row("capture_pill", 0.5, { reposition = true }) }
+  G.defend_dead_wins_pass(mkstate(), pool2)
+  check("wins: no dead-pill row -> nothing rejected", pool2[1].cost == 14.7 and pool2[2].cost == 0.5)
+  local pool3 = { row("place_pill_strategic", 14.7),
+                  row("defend_pill", 1e30, { dead_pill = true, target_id = 14 }) }
+  G.defend_dead_wins_pass(mkstate(), pool3)
+  check("wins: rejected dead-pill row -> nothing rejected", pool3[1].cost == 14.7)
+  C.DEFEND_DEAD_SUPPORT = false
+  local pool4 = { row("place_pill_strategic", 14.7),
+                  row("defend_pill", 19.7, { dead_pill = true, target_id = 14 }) }
+  G.defend_dead_wins_pass(mkstate(), pool4)
+  check("wins: knob off -> nothing rejected", pool4[1].cost == 14.7)
+  C.DEFEND_DEAD_SUPPORT = true
+end
+do
+  local AS = require("alarm_support")
+  local live3 = { owner = "friendly", mx = 133, my = 124, health = 15 }
+  local W3 = { pills = { [14] = mkpill(), [3] = live3 } }
+  local st = mkstate()
+  st.goal = { kind = "defend_pill", dead_pill = true, target_id = 14, mx = PMX, my = PMY,
+              pill_mx = PMX, pill_my = PMY }
+  local asp = AS.alarmed(st, W3)
+  local a = asp and asp.by_id[14]
+  check("support: dead pill is a FULL alarm entry",
+    a ~= nil and a.level == "full" and a.dead == true and a.bonus == C.ALARM_SUPPORT_TILE_BONUS_FULL)
+  local live2 = { owner = "friendly", mx = 128, my = 136, health = 15 }
+  local W4 = { pills = { [14] = mkpill(), [2] = live2 } }
+  check("support: a live pill within PSV2_SUPPORT_R -> no entry", AS.alarmed(st, W4) == nil)
+  st.goal = { kind = "attack_tank" }
+  check("support: no dead-pill defend goal -> nil", AS.alarmed(st, W3) == nil)
+  st.goal = { kind = "defend_pill", dead_pill = true, target_id = 14, mx = PMX, my = PMY }
+  C.DEFEND_DEAD_SUPPORT = false
+  check("support: knob off -> nil", AS.alarmed(st, W3) == nil)
+  C.DEFEND_DEAD_SUPPORT = true
+  W3.pills[14] = mkpill({ health = 5 })
+  check("support: pill alive again -> nil", AS.alarmed(st, W3) == nil)
+end
+do
+  local f = io.open("init.lua", "r"); local src = f:read("*a"); f:close()
+  check("init: dead-pill defend hands the dead pill to the stay spot",
+    src:find("elseif C%.DEFEND_DEAD_SUPPORT then.-p = dp") ~= nil)
+  local f2 = io.open("builder_pool.lua", "r"); local bsrc = f2:read("*a"); f2:close()
+  check("builder_pool: the heated support pill is repaired first",
+    bsrc:find('if rp then px, py, src = rp%.mx, rp%.my, "dead_support_repair" end') ~= nil)
+  local f3 = io.open("steering.lua", "r"); local ssrc = f3:read("*a"); f3:close()
+  check("steering: the dead-pill defend runs the defend heat",
+    ssrc:find("goal%.alarm or %(C%.DEFEND_DEAD_SUPPORT and goal%.dead_pill%)") ~= nil)
+end
+
 print(string.format("\n%d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)

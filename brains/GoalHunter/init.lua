@@ -5980,6 +5980,9 @@ function Brain.think(info)
         and goals.SEA_COMMITTED[state.goal.substate or ""])
     -- Defend heat: parked in range, deliberately tickling our own pill.
     or (state.goal.kind == "defend_pill" and DEFEND_HEAT_STATIONARY_SUBS[state.goal.substate or ""])
+    -- C.DEFEND_DEAD_SUPPORT / C.DEFEND_SWEEP_HEAT: a dead_support.lua volley
+    -- (any goal) stops the tank to aim on purpose.
+    or (state._ds_g and state._ds_g._heat_pid ~= nil)
     or state.goal.kind == "rescue_lgm"
     or state.goal.kind == "wait_for_lgm"
     -- take_cover parks ON PURPOSE once it reaches the chosen tile; the whole
@@ -6783,6 +6786,10 @@ function Brain.think(info)
           goal_valid = false
           print2(string.format("DEFEND_DEAD_END t=%d pill@(%d,%d) reason=%s -- dropping the dead-pill defend goal",
             now, pmx, pmy, _dwhy))
+        elseif C.DEFEND_DEAD_SUPPORT then
+          -- C.DEFEND_DEAD_SUPPORT: the stay spot below uses the dead pill,
+          -- so the defend never drives onto its square (capture_pill does).
+          p = dp
         end
       elseif not p or (p.owner ~= "friendly" and p.owner ~= "allied")
          or p.health == 0 then goal_valid = false end
