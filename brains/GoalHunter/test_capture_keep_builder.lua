@@ -3,6 +3,10 @@
 -- C.CAPTURE_KEEP_BUILDER (capture_keep_builder.lua, gated in builder.decide
 -- and in builder_pool.gate_row for farm rows).
 --
+-- Andrew 2026-12-13 (later): dead enemy and neutral pills always; a team
+-- pill (reposition, owner friendly / allied) only while an enemy tank we see
+-- is within TANK_COMBAT_ENGAGE_RANGE tiles.
+--
 -- Andrew 2026-12-13: on capture_pill within CAPTURE_KEEP_BUILDER_R = 2.5
 -- Euclidean tiles of the dead pill (the square's centre), refuse every tree
 -- harvest (unless trees < 4, one new pill) and every road that is not on the
@@ -145,6 +149,66 @@ inf.tankx = math.floor(102.5 * 256)
 local nh = count_log("kind=harvest")
 decide(st, inf, farm, 1013)
 check("new spell logs the harvest reject again", count_log("kind=harvest") == nh + 1)
+
+-- ── Pill owner (Andrew 2026-12-13: "yes for neutral and enemy, no for ally
+-- unless any enemy tank is within shooting range") ─────────────────────────
+print("pill owner")
+local function mk_owned(owner, reposition, enemies)
+  local s_, i_ = mk(102.5, 100.5, 20)
+  s_.goal.target_id = 7
+  s_.goal.reposition = reposition or nil
+  s_.perc = { enemy_tanks = enemies or {} }
+  local w_ = { pills = { [7] = { mx = 100, my = 100, owner = owner, health = 0, in_tank = false } } }
+  return s_, i_, w_
+end
+local function decide_w(s_, i_, w_, cmd)
+  CMD = cmd
+  return B.decide(s_, w_, i_, s_.tick)
+end
+local function et_at(tx, ty) return { wx = math.floor(tx * 256), wy = math.floor(ty * 256) } end
+local R = C.TANK_COMBAT_ENGAGE_RANGE
+check("TANK_COMBAT_ENGAGE_RANGE = 7", R == 7, R)
+
+local se, ie, we = mk_owned("hostile")
+check("dead enemy pill: active", CKB.eval(se, ie, we) == true)
+check("dead enemy pill: harvest rejected", decide_w(se, ie, we, farm) == nil)
+
+local sn, iN, wn = mk_owned("neutral")
+check("dead neutral pill: active", CKB.eval(sn, iN, wn) == true)
+check("dead neutral pill: harvest rejected", decide_w(sn, iN, wn, farm) == nil)
+
+local sa, ia, wa = mk_owned("friendly", true)
+check("ally reposition, no enemy tank: not active", CKB.eval(sa, ia, wa) == false)
+check("ally reposition, no enemy tank: harvest allowed", decide_w(sa, ia, wa, farm) == farm)
+check("ally reposition, no enemy tank: pool farm row allowed",
+      CKB.pool_reject(sa, ia, sa.tick, row, wa) == nil)
+
+-- Our tank at (102.5,100.5). An enemy 7.0 tiles east is in range.
+local sr, ir, wr = mk_owned("friendly", true, { et_at(102.5 + R, 100.5) })
+check("ally reposition, enemy tank in range: active", CKB.eval(sr, ir, wr) == true)
+check("ally reposition, enemy tank in range: harvest rejected", decide_w(sr, ir, wr, farm) == nil)
+check("ally reposition, enemy tank in range: pool farm row rejected",
+      CKB.pool_reject(sr, ir, sr.tick + 1, row, wr) ~= nil)
+
+-- 7.1 tiles: just outside.
+local so, io_, wo = mk_owned("friendly", true, { et_at(102.5 + R + 0.1, 100.5) })
+check("ally reposition, enemy tank just outside range: not active", CKB.eval(so, io_, wo) == false)
+check("ally reposition, enemy tank just outside range: harvest allowed",
+      decide_w(so, io_, wo, farm) == farm)
+
+-- A dead team pill without the reposition flag is a team pill too.
+local sf, if_, wf = mk_owned("friendly", false)
+check("dead own pill (no reposition flag), no enemy: not active", CKB.eval(sf, if_, wf) == false)
+local sal, ial, wal = mk_owned("allied", false)
+check("allied pill, no enemy: not active", CKB.eval(sal, ial, wal) == false)
+-- Lookup by square when target_id is stale.
+local sx, ix, wx = mk_owned("friendly", false)
+sx.goal.target_id = 99
+check("team pill found by square when target_id is stale", CKB.eval(sx, ix, wx) == false)
+-- Out of radius stays off even for an enemy pill.
+local sfar, ifar, wfar = mk_owned("hostile")
+ifar.tankx = math.floor(103.1 * 256)
+check("dead enemy pill at 2.6 tiles: not active", CKB.eval(sfar, ifar, wfar) == false)
 
 -- ── Goal not capture_pill ─────────────────────────────────────────────────
 print("other goal")

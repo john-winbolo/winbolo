@@ -10466,9 +10466,16 @@ M.BUILDER_NO_IDLE_FARM_MIN_TREES = M.FARM_ENEMY_MIN_TREES
 -- builder in tank so that in case a panic build becomes necessary, the
 -- builder is there. Oh, harvests are allowed if there's not enough trees to
 -- build at least one pillbox."
+-- Andrew 2026-12-13 (later): "yes for neutral and enemy, no for ally unless
+-- any enemy tank is within shooting range."
 -- Active while the goal is capture_pill and the tank (world / 256) is within
 -- CAPTURE_KEEP_BUILDER_R Euclidean tiles of the pill's square CENTRE
--- (goal.mx + 0.5, goal.my + 0.5). While active (capture_keep_builder.lua):
+-- (goal.mx + 0.5, goal.my + 0.5), and:
+--   * a dead enemy or neutral pill: always;
+--   * a team pill (ours or an ally's: the reposition kind, or world.pills
+--     owner "friendly" / "allied"): only while an enemy tank we see this
+--     tick (perc.enemy_tanks) is within TANK_COMBAT_ENGAGE_RANGE tiles of us.
+-- While active (capture_keep_builder.lua):
 --   * every tree harvest (BUILDMODE_FARM: the pool's farm rows, the gather,
 --     the on-path farm, the base shield farm, the wall slot's forest clear)
 --     is refused, unless trees < PILL_PLACE_TREE_COST (4 = LGM_COST_PILLNEW);
