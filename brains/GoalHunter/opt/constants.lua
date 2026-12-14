@@ -7740,9 +7740,10 @@ M.DEFEND_DEAD_SUPPORT_MAX_DIST    = 4     -- approved (Andrew, 2026-12-14): "bui
 -- the support send skips it (place_pick, alarm_support_bg, send_refused).
 -- g18p14 s4 t=766..889: the trip race refused every close tile (enemy reach
 -- danger 3/4..6/6, max 0.50); s5 t=1040: the enemy radius refused 47 of
--- 47 close tiles for the second carried pill. MAST / KEEL: true (and
--- DEFEND_DEAD_SUPPORT off there).
-M.DEFEND_DEAD_SUPPORT_KEEPOUT     = false -- approved (Andrew, 2026-12-14): HELM skips the keep-out for the support send
+-- 47 close tiles for the second carried pill. s6/s7 (false): the builder
+-- walked 9 tiles at once, died on the way back, #14 taken; s5 (true) held
+-- #14. The default matches MAST / KEEL, so no preset row.
+M.DEFEND_DEAD_SUPPORT_KEEPOUT     = true  -- Andrew, 2026-12-14: false gave reckless builder sends and worse results in s6/s7 (g18p14: builder killed, #14 taken); builder protection stays on
 -- DEFEND_SWEEP_HEAT (Andrew, 2026-12-14, HELM): "it has to be getting closer
 -- to the DEAD pill to count as a sweep, then figure out which pill(s) is
 -- best to heat up". A sweep = a visible enemy tank driving in fast to pick up
@@ -12948,8 +12949,6 @@ M.PRESETS = {
     DEFEND_DEAD_SWAP_TO_CAPTURE   = false,
     --   2026-12-14: dead-pill defend wins, support pill + heat + repair. KEEL: none.
     DEFEND_DEAD_SUPPORT           = false,
-    --   2026-12-14: the dead-pill support send skips the keep-out. KEEL: keep-out applies.
-    DEFEND_DEAD_SUPPORT_KEEPOUT   = true,
     --   2026-12-14: heat a live pill against an enemy sweeping our dead pill. KEEL: none.
     DEFEND_SWEEP_HEAT             = false,
     --   2026-11-04: the builder is refused a send only on certain death.
@@ -13864,7 +13863,6 @@ M.PRESETS.mast = {
   CAPTURE_OWN_DEAD_NO_INTERCEPT     = false,  -- 2026-12-14: 2.2.1 added the intercept term to our own dead pill
   DEFEND_DEAD_PILL                  = false,  -- 2026-12-14: 2.2.1 rejected defend_pill on a dead pill
   DEFEND_DEAD_SUPPORT               = false,  -- 2026-12-14: 2.2.1 had no dead-pill support pill / heat
-  DEFEND_DEAD_SUPPORT_KEEPOUT       = true,   -- 2026-12-14: 2.2.1 kept every builder send out of the enemy keep-out
   DEFEND_SWEEP_HEAT                 = false,  -- 2026-12-14: 2.2.1 had no sweep heat
   CHARGE_LEEWAY                     = false,
   CLEAR_TURN_TAP_PROGRESS           = false,

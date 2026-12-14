@@ -330,9 +330,9 @@ end
 -- tank there". g18p14 s4: the pick was (130,132), d_dead 5.7.
 print("== close zone ==")
 do
-  check("HELM default: MAX_DIST 4, KEEPOUT false (approved 2026-12-14)",
-    C.DEFEND_DEAD_SUPPORT_MAX_DIST == 4 and C.DEFEND_DEAD_SUPPORT_KEEPOUT == false)
-  check("MAST preset: KEEPOUT true", C.PRESETS.mast.DEFEND_DEAD_SUPPORT_KEEPOUT == true)
+  check("HELM default: MAX_DIST 4, KEEPOUT true (Andrew 2026-12-14)",
+    C.DEFEND_DEAD_SUPPORT_MAX_DIST == 4 and C.DEFEND_DEAD_SUPPORT_KEEPOUT == true)
+  check("MAST preset: no KEEPOUT row (default true)", C.PRESETS.mast.DEFEND_DEAD_SUPPORT_KEEPOUT == nil)
   local o_kp = C.DEFEND_DEAD_SUPPORT_KEEPOUT
   C.DEFEND_DEAD_SUPPORT_KEEPOUT = true   -- the keep-out cases below
   local B  = require("builder")
