@@ -18,7 +18,9 @@ if math.atan2 then
 end
 
 local LOG = {}
-_G.print2 = function(s) LOG[#LOG + 1] = s end
+_G.print2 = nil   -- the game has no global print2: modules must require it
+-- Modules call require("print2") (a callable table): capture it too.
+package.loaded["print2"] = setmetatable({}, { __call = function(_, s) LOG[#LOG + 1] = s end })
 _G.gh_threat = _G.gh_threat or setmetatable({}, { __index = function()
   return function() return 0 end
 end })
