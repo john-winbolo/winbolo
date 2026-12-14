@@ -509,8 +509,10 @@ class Job(object):
 
     def new_sessions(self):
         # <YYYYMMDD>_<HHMMSS>_<block>_<label>: the whole label, not a suffix
-        # of another arena's label.
-        pat = re.compile(r"^\d{8}_\d{6}_\d+_" + re.escape(self.label) + "$")
+        # of another arena's label. A server that splits a game into parts
+        # when it ends renames the folder <...>_<label>_part<K>of<N>.
+        pat = re.compile(r"^\d{8}_\d{6}_\d+_" + re.escape(self.label)
+                         + r"(_part\d+of\d+)?$")
         return sorted(n for n in self.session_dirs()
                       if n not in self.sessions_before and pat.match(n))
 
@@ -554,7 +556,8 @@ class Job(object):
                             "installed (pip install zstandard)" % os.path.join(n, f))
                         continue
                     with open(path, "rb") as fh:
-                        text = zstandard.ZstdDecompressor().stream_reader(fh).read() \
+                        text = zstandard.ZstdDecompressor().stream_reader(
+                            fh, read_across_frames=True).read() \
                             .decode("utf-8", "replace")
                 else:
                     continue
