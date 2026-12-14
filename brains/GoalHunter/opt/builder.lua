@@ -4075,6 +4075,11 @@ M._decide_inner = function(state, world, info, now)
      -- capture_base is a RACE: LGM farm dispatches pace the tank down and
      -- delay the grab. No auto farming while driving to take a base.
      and not (state.goal and state.goal.kind == "capture_base")
+     -- C.DEFEND_DEAD_PILL (2026-12-14, g18 pill #14): no farm trip while we
+     -- defend our dead pill (or the DEFEND_DEAD_SWAP_TO_CAPTURE latch holds):
+     -- the builder is the one who rebuilds it, and the tank must not wait.
+     and not (C.DEFEND_DEAD_PILL and (state._dd_swap
+              or (state.goal and state.goal.kind == "defend_pill" and state.goal.dead_pill)))
      and not (_enemy_near and (info.trees or 0) >= (C.FARM_ENEMY_MIN_TREES or 4)) then
     -- C.BUILDER_NO_IDLE_FARM_UNDER_FIRE: this top-up is an idle harvest (a
     -- gather that still needs trees returned above), so it waits out the

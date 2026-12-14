@@ -6716,10 +6716,14 @@ end
 -- not the pill we already defend, and no ally answers that pill's alarm. Then
 -- the row pays no switch and no commitment: nobody else will save the pill.
 -- An ally on it -> false (normal hysteresis).
+-- C.DEFEND_DEAD_PILL (2026-12-14, g18 pill #14): a dead-pill defend row
+-- (goal.dead_pill) takes the same path, with no alarm needed: the row cost
+-- 18.8 raw but paid switch 30 + commit 54.5 and lost the pill.
 function M.defend_uncovered_row(state, world, info, g)
-  if not C.DEFEND_ALARM_UNCOVERED_NO_HYST then return false end
-  if not g or g.kind ~= "defend_pill" or not g.alarm or g.close_interrupt then
-    return false
+  if not g or g.kind ~= "defend_pill" then return false end
+  if not (C.DEFEND_DEAD_PILL and g.dead_pill) then
+    if not C.DEFEND_ALARM_UNCOVERED_NO_HYST then return false end
+    if not g.alarm or g.close_interrupt then return false end
   end
   local cur = state.goal
   if cur and cur.kind == "defend_pill" and cur.target_id == g.target_id then
@@ -8022,6 +8026,14 @@ end
 function M.defend_dead_check(state, info, p, now, tmx, tmy)
   local d = { dist = U.edist(tmx or 0, tmy or 0, p.mx, p.my), foes = 0, friends = 1 }
   local er = C.DEFEND_DEAD_PILL_ENEMY_TILES or 8
+  -- The current goal is already this dead-pill defend: the row stays
+  -- offered out to DEFEND_DEAD_PILL_HOLD_TILES (the hold radius).
+  local cg = state.goal
+  if cg and cg.kind == "defend_pill" and cg.dead_pill
+     and (cg.pill_mx or cg.mx) == p.mx and (cg.pill_my or cg.my) == p.my then
+    er = C.DEFEND_DEAD_PILL_HOLD_TILES or er
+    d.held = true
+  end
   for _, et in ipairs((state.perc and state.perc.enemy_tanks) or {}) do
     local ed = U.edist(et.mx or 0, et.my or 0, p.mx, p.my)
     if ed <= er then
@@ -8057,13 +8069,14 @@ end
 
 -- C.DEFEND_DEAD_PILL: does a running dead-pill defend goal still hold?
 -- Ends when the pill is gone (picked up), no longer ours, alive again, or no
--- visible enemy tank is within DEFEND_DEAD_PILL_ENEMY_TILES of it.
+-- visible enemy tank is within DEFEND_DEAD_PILL_HOLD_TILES of it (wider
+-- than the entry radius, so an enemy circling the pill does not end it).
 function M.defend_dead_hold(state, p)
   if not p then return false, "gone" end
   if p.owner ~= "friendly" and p.owner ~= "allied" then return false, "taken" end
   if p.in_tank or p.carrier or p._synth_carry then return false, "carried" end
   if (p.health or 0) > 0 then return false, "alive" end
-  local er = C.DEFEND_DEAD_PILL_ENEMY_TILES or 8
+  local er = C.DEFEND_DEAD_PILL_HOLD_TILES or C.DEFEND_DEAD_PILL_ENEMY_TILES or 8
   for _, et in ipairs((state.perc and state.perc.enemy_tanks) or {}) do
     if U.edist(et.mx or 0, et.my or 0, p.mx, p.my) <= er then return true, "enemy" end
   end
@@ -21637,6 +21650,8 @@ end
 -- the leader is exempt, or the leader now beats it by the ratio. Returns
 -- "hold", "switch" or nil (no stick to check). On M, not a
 -- module local: this chunk is at Lua's 200-local cap.
+-- C.DEFEND_DEAD_SWAP_TO_CAPTURE (off in HELM since 2026-12-14; goal_selection
+-- calls this only when the knob is on).
 -- C.DEFEND_DEAD_PILL swap rule (Andrew, 2026-12-14): "defend_pill only goes
 -- to capture_pill if capture_pill is #2. the whole point of this is that
 -- defend_pill can win even with an expensive capture_pill". Run on the FINAL
@@ -24074,7 +24089,10 @@ local function goal_selection(state, world, info, quiet)
       end
     end
     -- C.DEFEND_DEAD_PILL: the defend -> capture swap on the final ranking.
-    if C.DEFEND_DEAD_PILL then M.defend_dead_swap(state, world, pool) end
+    -- Only with C.DEFEND_DEAD_SWAP_TO_CAPTURE; off, both rows compete.
+    if C.DEFEND_DEAD_PILL and C.DEFEND_DEAD_SWAP_TO_CAPTURE then
+      M.defend_dead_swap(state, world, pool)
+    end
 
     -- Final competed total per pool index, so the pool_cache dump in init.lua
     -- can print the number that actually competed next to the raw cached cost
