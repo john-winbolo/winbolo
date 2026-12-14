@@ -5066,7 +5066,9 @@ local function steer_core(state, world, info, goal)
   -- range NOW (attack.defend_heat_steer).  It returns keys only while a
   -- volley runs; nil (no candidate in range) lets the trip go on, so the
   -- volley never makes the tank detour.
-  if goal.kind == "defend_pill" and goal.alarm and C.DEFEND_ALARM_HEAT then
+  -- C.DEFEND_DEAD_SUPPORT: the dead-pill defend runs the same heat.
+  if goal.kind == "defend_pill" and C.DEFEND_ALARM_HEAT
+     and (goal.alarm or (C.DEFEND_DEAD_SUPPORT and goal.dead_pill)) then
     local k, t = attack_mod().defend_heat_steer(state, world, info, goal,
                                                 state.tick or 0, shot_path_clear)
     if k then
@@ -7782,7 +7784,14 @@ function M.steer(state, world, info, goal)
       goal = ss.goal
     end
   end
-  local keys, taps = steer_core(state, world, info, goal)
+  -- C.DEFEND_DEAD_SUPPORT / C.DEFEND_SWEEP_HEAT: a heat volley on one of
+  -- our pills (dead_support.lua) steers the tank while it runs.
+  local keys, taps
+  if C.DEFEND_DEAD_SUPPORT or C.DEFEND_SWEEP_HEAT then
+    keys, taps = require("dead_support").steer(state, world, info, goal,
+                                               state.tick or 0, shot_path_clear)
+  end
+  if not keys then keys, taps = steer_core(state, world, info, goal) end
   -- C.BUILDER_OUT_DODGE (2026-12-11): the held input while our builder is
   -- out (danger.builder_move_veto picked it).
   if C.BUILDER_OUT_DODGE and C.BUILDER_SIM_TANK_MOVE and keys and state._bo_keys then

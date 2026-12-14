@@ -7788,6 +7788,44 @@ M.DEFEND_DEAD_PILL_HOLD_TILES     = 11
 -- compete in the pool. Andrew: "there might be a reason that capture pill
 -- was more expensive. If it was a dangerous capture." MAST / KEEL: false.
 M.DEFEND_DEAD_SWAP_TO_CAPTURE     = false
+-- DEFEND_DEAD_SUPPORT (Andrew, 2026-12-14, HELM; hvm9 g18 pill #14 arena
+-- g18p14): "make defend_pill win here, then favor both building support
+-- pills, and heating them up with 4 shots then repairing them".
+-- While a dead-pill defend (DEFEND_DEAD_PILL) is valid:
+--   * goal pick (goals.lua M.defend_dead_wins_pass): while the pool offers
+--     the dead-pill defend row, place_pill_strategic rows and REPO captures
+--     of our own live pills (capture_pill + goal.reposition) are rejected.
+--     Tank combat, refuel and the capture of the dead pill still compete.
+--   * nav (init.lua): the defend stay spot (DEFEND_STAY_SPOT) near the dead
+--     pill, not the pill square. Capture_pill stays its own pool row.
+--   * support pill (alarm_support.lua): the dead pill counts as a FULL alarm
+--     with no support, so the placement scan adds ALARM_SUPPORT_TILE_BONUS_FULL
+--     within ALARM_SUPPORT_RADIUS and builder.alarm_support_bg places a
+--     carried pill in the background (leash, keep-out, trip limit, reach and
+--     path danger checks as before). No carried pill: nothing is fetched.
+--   * heat + repair (dead_support.lua): a support pill placed during the
+--     defend gets one heat volley of at most DEFEND_DEAD_SUPPORT_HEAT_SHOTS
+--     (min with the attack_tank heat rules: gun range, LOS, ATTACK_TANK_HEAT_
+--     MIN_HP / hp cap, MAX_FRAC anger, retry, misses, MAX_TICKS), then the
+--     builder repairs it (builder_pool.repair_feeder seeds a top-up).
+-- Log: DEFEND_DEAD_WINS, DEFEND_DEAD_SUPPORT. MAST / KEEL: false.
+M.DEFEND_DEAD_SUPPORT             = true
+M.DEFEND_DEAD_SUPPORT_HEAT_SHOTS  = 4     -- Andrew, 2026-12-14
+-- DEFEND_SWEEP_HEAT (Andrew, 2026-12-14, HELM): "it has to be getting closer
+-- to the DEAD pill to count as a sweep, then figure out which pill(s) is
+-- best to heat up". A sweep = a visible enemy tank driving in fast to pick up
+-- one of our (or an allied) DEAD pills: speed >= DEFEND_SWEEP_MIN_SPEED (wu
+-- per brain tick, perception vx/vy), its heading ray passes the dead pill
+-- (LGM_DEST_PERP_WU / LGM_DEST_PERP_DEG, the builder-aim ray rule), its
+-- distance is falling, and it is within DEFEND_DEAD_PILL_ENEMY_TILES of the
+-- pill. Own view only. Then one of our LIVE pills is heated so it shoots the
+-- sweeper (dead_support.lua M.sweep_pick): it must cover the dead pill or the
+-- run-in path (PILL_FIRE_RANGE), be in our gun range with clear LOS, and pass
+-- the heat limits. Best = most path covered, then least anger, then more hp,
+-- then lower id. A second pill only when the first volley was capped.
+-- Log: SWEEP_HEAT. MAST / KEEL: false.
+M.DEFEND_SWEEP_HEAT               = true
+M.DEFEND_SWEEP_MIN_SPEED          = 8     -- wu/brain tick; NEEDS ANDREW'S YES (= APPROACH_HARDBRAKE_SPEED / steering's 8 wu "stationary" cutoff)
 -- ALARM HEAT (Andrew, Nov 18).  While we hold an alarm-mode defend_pill goal
 -- for pill D and enemy tank E is at D, heat a friendly pill with the
 -- attack_tank heat volley (attack.lua defend_heat_steer; same rules as
@@ -12984,6 +13022,10 @@ M.PRESETS = {
     DEFEND_DEAD_PILL              = false,
     --   2026-12-14: no defend -> capture swap on our dead pill. KEEL: no dead-pill defend at all.
     DEFEND_DEAD_SWAP_TO_CAPTURE   = false,
+    --   2026-12-14: dead-pill defend wins, support pill + heat + repair. KEEL: none.
+    DEFEND_DEAD_SUPPORT           = false,
+    --   2026-12-14: heat a live pill against an enemy sweeping our dead pill. KEEL: none.
+    DEFEND_SWEEP_HEAT             = false,
     --   2026-11-04: the builder is refused a send only on certain death.
     --   KEEL refused on the under-fire clock, fire_exchange substates, angry
     --   pills, path danger samples, and (pool) lgm_shell_gate.
@@ -13895,6 +13937,8 @@ M.PRESETS.mast = {
   BUILDER_POOL_PLACE_NODISPATCH_IDLE = false,  -- 2026-12-14: 2.2.1 denied every pool job as mode_owned (place_pill_strategic)
   CAPTURE_OWN_DEAD_NO_INTERCEPT     = false,  -- 2026-12-14: 2.2.1 added the intercept term to our own dead pill
   DEFEND_DEAD_PILL                  = false,  -- 2026-12-14: 2.2.1 rejected defend_pill on a dead pill
+  DEFEND_DEAD_SUPPORT               = false,  -- 2026-12-14: 2.2.1 had no dead-pill support pill / heat
+  DEFEND_SWEEP_HEAT                 = false,  -- 2026-12-14: 2.2.1 had no sweep heat
   CHARGE_LEEWAY                     = false,
   CLEAR_TURN_TAP_PROGRESS           = false,
   FIRE_BLOCK_FRIENDLY_BUILDER       = false,

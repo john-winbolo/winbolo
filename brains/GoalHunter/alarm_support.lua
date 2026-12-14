@@ -43,17 +43,34 @@ end
 
 -- The triggered pills, in id order: { { id, mx, my, level, bonus }, ...,
 -- by_id = { [id] = entry } }. nil = knob off, no alarm pass, or none.
+-- C.DEFEND_DEAD_SUPPORT (Andrew, 2026-12-14): the dead pill of a running
+-- dead-pill defend goal (goal.dead_pill, still our dead pill on the map)
+-- counts as a FULL alarm. Returns its id or nil.
+function M.dead_defend_id(state, world)
+  if not (C.DEFEND_DEAD_SUPPORT and C.DEFEND_DEAD_PILL) then return nil end
+  local g = state and state.goal
+  if not (g and g.kind == "defend_pill" and g.dead_pill and g.target_id) then return nil end
+  local p = world and world.pills and world.pills[g.target_id]
+  if not p or (p.health or 0) > 0 then return nil end
+  if p.mx ~= (g.pill_mx or g.mx) or p.my ~= (g.pill_my or g.my) then return nil end
+  if not require("place_strategic_v2").ours(p) then return nil end
+  return g.target_id
+end
+
 function M.alarmed(state, world)
   if not C.ALARM_SUPPORT_PLACE then return nil end
+  if not world or not world.pills then return nil end
+  local dead_id = M.dead_defend_id(state, world)
   local lv = state and state._alarm_lvl
-  if not lv or not world or not world.pills then return nil end
+  if not lv and not dead_id then return nil end
+  lv = lv or {}
   local PSV2 = require("place_strategic_v2")
   local ours, any = {}, false
   for _, id in ipairs(sorted_ids(world.pills)) do
     local p = world.pills[id]
     if PSV2.ours(p) then
       ours[#ours + 1] = { id = id, p = p }
-      if lv[id] then any = true end
+      if lv[id] or id == dead_id then any = true end
     end
   end
   if not any then return nil end
@@ -61,10 +78,13 @@ function M.alarmed(state, world)
   local out, by_id = {}, {}
   for _, e in ipairs(ours) do
     local level = lv[e.id]
-    if level and (e.p.health or 0) > 0 and (sup[e.id] or 0) == 0 then
+    local dead = (e.id == dead_id)
+    if dead then level = "full" end
+    if level and ((e.p.health or 0) > 0 or dead) and (sup[e.id] or 0) == 0 then
       local bonus = (level == "low") and (C.ALARM_SUPPORT_TILE_BONUS_LOW or 0)
                     or (C.ALARM_SUPPORT_TILE_BONUS_FULL or 0)
-      local a = { id = e.id, mx = e.p.mx, my = e.p.my, level = level, bonus = bonus }
+      local a = { id = e.id, mx = e.p.mx, my = e.p.my, level = level, bonus = bonus,
+                  dead = dead or nil }
       out[#out + 1] = a
       by_id[e.id] = a
     end
