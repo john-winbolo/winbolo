@@ -1180,6 +1180,7 @@ struct Scene3dEntityState {
   bool     turretLand, turretBoat; /* scene3dEntitiesSetTurretsIn */
   uint32_t aliveOff; /* SCENE3D_ALIVE_* the skin turns off
                         (scene3dEntitiesSetAliveOffIn) */
+  bool     baseRise; /* a tank rides up on a base (scene3dEntitiesSetBaseRiseIn) */
   bool     haveDt;
   bool     built;
   bool     gap;     /* too long has passed since the last build to compare
@@ -1280,6 +1281,10 @@ struct Scene3dEntityState {
   } room[AMB_ROOMS];
   int      roomCount, roomNext;
   uint8_t  landing;    /* how a builder lands, SCENE3D_LANDING_* */
+  float    seaDrop;    /* how far the deep sea's surface lies below a
+                          river's, and a river's bed below its surface, 0
+                          for the built-in (scene3dEntitiesSetWaterIn) */
+  float    riverBed;
   /* The forest's trees (scene3dEntitiesSetTreesIn): how many kinds it
      picks between, a bit for each the skin gives, which fall whole, and
      whether the rest are the miniature look's firs, which snap off over a
@@ -1472,6 +1477,9 @@ struct Scene3dEntityState {
   float    clear[SCENE3D_CLEARINGS_MAX][4];
   int      clearCount;
   int      clearOwn; /* how many of them, first, are the player's own */
+  /* Which of them is the player's own tank, -1 for none: the trees between
+     it and the eye are tinged over it (scene3dEntitiesSelfClearingIn). */
+  int      clearSelf;
   /* For the camera. */
   float    shake;
   bool     selfSeen;
@@ -1594,6 +1602,48 @@ static float fxHeightAt(const Scene3dEntityState *es, const uint8_t *heights,
   return scene3dGroundHeightAtIn(es->ground, heights, x, z);
 }
 
+/* The water's surface over the ground of a square of `kind`: a river's
+ * level, and the deep sea's the skin's SeaDrop below it. */
+static float fxWaterLevelOf(const Scene3dEntityState *es,
+                            Scene3dGroundKind kind) {
+  return kind == SCENE3D_GROUND_DEEP_SEA ? SCENE3D_SEA_LEVEL - es->seaDrop
+                                         : SCENE3D_RIVER_LEVEL;
+}
+
+/* The same at (x, z): with a SeaDrop, the water's surface as the ground
+ * builder lays it, blended evenly between the middles of the water squares
+ * round the place, so that it does not jump where a river meets the deep
+ * sea. With none, the one level. */
+static float fxWaterLevelAt(const Scene3dEntityState *es,
+                            const OverviewMap *om, float x, float z) {
+  float gx, gz, fx, fz, sum = 0.0f, weight = 0.0f;
+  int x0, z0, i, j;
+  if (es->seaDrop <= 0.0f) return fxWaterLevelOf(es, kindAt(om, x, z));
+  gx = x - 0.5f;
+  gz = z - 0.5f;
+  x0 = (int)floorf(gx);
+  z0 = (int)floorf(gz);
+  fx = gx - (float)x0;
+  fz = gz - (float)z0;
+  for (i = 0; i < 2; i++) {
+    for (j = 0; j < 2; j++) {
+      Scene3dGroundKind kind =
+          kindAt(om, (float)(x0 + i) + 0.5f, (float)(z0 + j) + 0.5f);
+      float w = (i ? fx : 1.0f - fx) * (j ? fz : 1.0f - fz);
+      if (!isWaterKind(kind) && kind != SCENE3D_GROUND_BOAT) continue;
+      if (kind == SCENE3D_GROUND_BOAT &&
+          scene3dGroundBoatOnDeepSea(om, x0 + i, z0 + j)) {
+        /* As the ground builder lays it. */
+        kind = SCENE3D_GROUND_DEEP_SEA;
+      }
+      sum += w * fxWaterLevelOf(es, kind);
+      weight += w;
+    }
+  }
+  if (weight <= 1e-4f) return fxWaterLevelOf(es, kindAt(om, x, z));
+  return sum / weight;
+}
+
 #define FX_KIND_LIVE  0x80
 #define FX_KIND_LOOKS 0x30 /* two bits: 0..3 looks */
 #define FX_KIND_LOOK  0x10
@@ -1602,7 +1652,10 @@ static float fxHeightAt(const Scene3dEntityState *es, const uint8_t *heights,
 Scene3dEntityState *scene3dEntityStateCreate(void) {
   Scene3dEntityState *es =
       (Scene3dEntityState *)calloc(1, sizeof(Scene3dEntityState));
-  if (es != NULL) fxUsePalette(es);
+  if (es != NULL) {
+    es->clearSelf = -1;
+    fxUsePalette(es);
+  }
   return es;
 }
 
@@ -1670,6 +1723,10 @@ void scene3dEntitiesSetTurretsIn(Scene3dEntityState *state, bool land,
 
 void scene3dEntitiesSetAliveOffIn(Scene3dEntityState *state, uint32_t off) {
   fxOf(state)->aliveOff = off;
+}
+
+void scene3dEntitiesSetBaseRiseIn(Scene3dEntityState *state, bool on) {
+  fxOf(state)->baseRise = on;
 }
 
 void scene3dEntitiesSetAliveOff(uint32_t off) {
@@ -1765,6 +1822,17 @@ void scene3dEntitiesSetLandingIn(Scene3dEntityState *state, int landing) {
 
 void scene3dEntitiesSetLanding(int landing) {
   scene3dEntitiesSetLandingIn(NULL, landing);
+}
+
+void scene3dEntitiesSetWaterIn(Scene3dEntityState *state, float seaDrop,
+                               float riverBed) {
+  Scene3dEntityState *es = fxOf(state);
+  es->seaDrop = seaDrop > 0.0f ? seaDrop : 0.0f;
+  es->riverBed = riverBed > 0.0f ? riverBed : 0.0f;
+}
+
+void scene3dEntitiesSetWater(float seaDrop, float riverBed) {
+  scene3dEntitiesSetWaterIn(NULL, seaDrop, riverBed);
 }
 
 void scene3dEntitiesSetTreesIn(Scene3dEntityState *state, int slots,
@@ -2324,12 +2392,14 @@ void scene3dEntitiesResetIn(Scene3dEntityState *state) {
   bool hurtSmokeOff = es->hurtSmokeOff, hullFollows = es->hullFollows;
   bool turretLand = es->turretLand, turretBoat = es->turretBoat;
   uint32_t aliveOff = es->aliveOff;
+  bool baseRise = es->baseRise;
   Scene3dFixedPoints points = es->points;
   uint32_t revision = es->marksRevision;
   bool detailSet = es->detailSet, skinBursts = es->skinBursts;
   Scene3dDetail detail = es->detail;
   bool waterFire = es->waterFire;
   uint8_t landing = es->landing;
+  float seaDrop = es->seaDrop, riverBed = es->riverBed;
   bool miniature = es->miniature, treeFirs = es->treeFirs;
   bool treeTold = es->treeTold;
   uint32_t swampImages = es->swampImages, swampGen = es->swampGen;
@@ -2361,6 +2431,7 @@ void scene3dEntitiesResetIn(Scene3dEntityState *state) {
   es->turretLand = turretLand;
   es->turretBoat = turretBoat;
   es->aliveOff = aliveOff;
+  es->baseRise = baseRise;
   es->wallOff = wallOff;
   es->detailSet = detailSet;
   es->detail = detail;
@@ -2368,6 +2439,8 @@ void scene3dEntitiesResetIn(Scene3dEntityState *state) {
   es->skinBursts = skinBursts;
   es->waterFire = waterFire;
   es->landing = landing;
+  es->seaDrop = seaDrop;
+  es->riverBed = riverBed;
   es->treeSlots = treeSlots;
   es->treeGiven = treeGiven;
   es->treeFirs = treeFirs;
@@ -3755,25 +3828,35 @@ int scene3dEntitiesClearingsIn(const Scene3dEntityState *state,
   return count;
 }
 
+int scene3dEntitiesSelfClearingIn(const Scene3dEntityState *state) {
+  const Scene3dEntityState *es = state != NULL ? state : &gDefault;
+  return es->clearSelf >= 0 && es->clearSelf < es->clearCount
+             ? es->clearSelf
+             : -1;
+}
+
 /* y is the height of the middle of what stands there. The player's own tank
    and builder (own) go before every other, so they keep theirs when there
    are more than SCENE3D_CLEARINGS_MAX: one of them takes the place of the
-   last other one in the list when it is full. */
-static void fxClearing(Scene3dEntityState *es, float x, float y, float z,
-                       float reach, bool own) {
+   last other one in the list when it is full. Returns where in the list it
+   went, -1 where it was left out. */
+static int fxClearing(Scene3dEntityState *es, float x, float y, float z,
+                      float reach, bool own) {
   float *c;
   int at = own ? es->clearOwn : es->clearCount;
-  if (at >= SCENE3D_CLEARINGS_MAX) return;
+  if (at >= SCENE3D_CLEARINGS_MAX) return -1;
   if (es->clearCount >= SCENE3D_CLEARINGS_MAX) es->clearCount--;
   memmove(es->clear[at + 1], es->clear[at],
           (size_t)(es->clearCount - at) * sizeof(es->clear[0]));
   es->clearCount++;
   if (own) es->clearOwn++;
+  if (es->clearSelf >= at) es->clearSelf++;
   c = es->clear[at];
   c[0] = x;
   c[1] = y;
   c[2] = z;
   c[3] = reach;
+  return at;
 }
 
 bool scene3dEntitiesTakeBuiltIn(Scene3dEntityState *state) {
@@ -4126,8 +4209,16 @@ static void fxTankMoved(Scene3dEntityState *es, Scene3dPlacement *p,
     t->links[side] -= floorf(t->links[side] / 64.0f) * 64.0f;
     p->trackLinks[side] = t->run[side];
     /* A build that moves no time on (the game paused) blurs the track as
-       the last one did, so the picture stands as it was. */
-    if (dt > 0.0f) t->linksStep[side] = fabsf(t->speed[side]) * dt * FX_LINKS;
+       the last one did, so the picture stands as it was. The blur is eased
+       too: a frame with no sim tick in it, or a frame longer or shorter
+       than the last, would otherwise step it up and down, and the tracks'
+       light and dark links (bright enough to bloom) flash on and off as
+       the tank drives. */
+    if (dt > 0.0f) {
+      float want = fabsf(t->speed[side]) * dt * FX_LINKS;
+      t->linksStep[side] += (want - t->linksStep[side]) *
+                            (1.0f - expf(-dt * 3.0f));
+    }
     perFrame = t->linksStep[side];
     p->anim[side == 0 ? SCENE3D_ANIM_TRACK_LEFT : SCENE3D_ANIM_TRACK_RIGHT] =
         scene3dAnimTrack(t->links[side], fxClamp01((perFrame - 0.22f) / 0.30f));
@@ -4222,7 +4313,7 @@ static void fxTankMoved(Scene3dEntityState *es, Scene3dPlacement *p,
       float sx = p->pos[0] - fx * FX_WADE_STERN;
       float sz = p->pos[2] - fz * FX_WADE_STERN;
       float y = fxHeightAt(es, heights, p->pos[0], p->pos[2]) +
-                SCENE3D_RIVER_LEVEL;
+                fxWaterLevelOf(es, kind);
       fxTrailNote(es, &es->trail[p->playerNum], sx, y, sz, FX_WADE_LIFE,
                   FX_WADE_PUSH * t->wake, FX_WADE_BEAM,
                   t->wake * FX_TRAIL_TOP);
@@ -5005,12 +5096,17 @@ typedef struct FxSettleRead {
 } FxSettleRead;
 
 /* How high what lies on the rubble at (x, z) lifts a tank's track there
- * (scene3dSettleLift), 0 off rubble. */
+ * (scene3dSettleLift), 0 off rubble; a base's top lifts it the same way
+ * with BaseRise On (es->baseRise). */
 static float fxRubbleAt(Scene3dEntityState *es, const OverviewMap *om,
                         const uint8_t *heights, float x, float z,
                         FxSettleRead *read) {
   int mx = (int)floorf(x), my = (int)floorf(z), k;
-  if (fxKindOn(om, mx, my) != SCENE3D_GROUND_RUBBLE) return 0.0f;
+  Scene3dGroundKind kind = fxKindOn(om, mx, my);
+  if (kind != SCENE3D_GROUND_RUBBLE &&
+      !(kind == SCENE3D_GROUND_BASE && es->baseRise)) {
+    return 0.0f;
+  }
   for (k = 0; k < read->count; k++) {
     if (read->mx[k] == mx && read->my[k] == my) break;
   }
@@ -5400,7 +5496,7 @@ static void fxDrawGulls(Scene3dEntityState *es, const OverviewMap *om,
   for (i = 0; i < have; i++) {
     float age = es->clock - best[i].began;
     float y = fxHeightAt(es, heights, best[i].x, best[i].z) +
-              SCENE3D_RIVER_LEVEL + AMB_GULL_HEIGHT;
+              fxWaterLevelAt(es, om, best[i].x, best[i].z) + AMB_GULL_HEIGHT;
     float ends = age < AMB_GULL_FADE ? 1.0f - age / AMB_GULL_FADE
                  : age > AMB_GULL_TURN - AMB_GULL_FADE
                      ? (age - (AMB_GULL_TURN - AMB_GULL_FADE)) / AMB_GULL_FADE
@@ -5621,7 +5717,8 @@ static void fxDrawDucks(Scene3dEntityState *es, const OverviewMap *om,
   }
   for (i = 0; i < have; i++) {
     FxNearest *s = &best[i];
-    float y = fxHeightAt(es, heights, s->x, s->z) + SCENE3D_RIVER_LEVEL;
+    float y = fxHeightAt(es, heights, s->x, s->z) +
+              fxWaterLevelAt(es, om, s->x, s->z);
     float age = es->clock - s->began;
     int gone, ducks = 2 + (int)((s->seed >> 4) % 3u);
     float wx, wz, t;
@@ -5762,7 +5859,8 @@ static void fxSprayRound(Scene3dEntityState *es, float x, float y, float z,
 /* Pairs each tank whose boat flag has just changed with the square seen to
  * change with it, and makes the splash of a boat taken or left. Whichever
  * of the two is seen first waits FX_BOAT_WAIT for the other. */
-static void fxBoatSplashes(Scene3dEntityState *es, const uint8_t *heights) {
+static void fxBoatSplashes(Scene3dEntityState *es, const OverviewMap *om,
+                           const uint8_t *heights) {
   int i, k;
   for (i = 0; i < MAX_TANKS; i++) {
     FxTank *t = &es->tank[i];
@@ -5783,13 +5881,14 @@ static void fxBoatSplashes(Scene3dEntityState *es, const uint8_t *heights) {
       }
       if (t->boatOn) {
         /* Taken: the hull pushes off, where the tank is. */
-        y = fxHeightAt(es, heights, t->boatX, t->boatZ) + SCENE3D_RIVER_LEVEL;
+        y = fxHeightAt(es, heights, t->boatX, t->boatZ) +
+            fxWaterLevelAt(es, om, t->boatX, t->boatZ);
         fxWaterBurst(es, t->boatX, y, t->boatZ, 1.10f, 0.0f);
         fxSprayRound(es, t->boatX, y, t->boatZ, 8, 0.36f, 0.80f);
         es->boatsTaken++;
       } else {
         /* Left: the boat rocks where it lies. */
-        y = fxHeightAt(es, heights, cx, cz) + SCENE3D_RIVER_LEVEL;
+        y = fxHeightAt(es, heights, cx, cz) + fxWaterLevelAt(es, om, cx, cz);
         fxWaterBurst(es, cx, y, cz, 0.90f, 0.10f);
         fxSprayRound(es, cx, y, cz, 5, 0.36f, 0.60f);
         es->boatsLeft++;
@@ -5889,8 +5988,9 @@ static void fxWreck(Scene3dEntityState *es, FxTank *t, const OverviewMap *om) {
  * bubble comes up, when, and how big it is come from the wreck's place and
  * heading, so the same moment is always drawn the same way. They sit on the
  * water's surface there, as a wading tank's rings do. */
-static void fxDrawSinkBubbles(Scene3dEntityState *es, const FxSpot *w,
-                              float age, const uint8_t *heights,
+static void fxDrawSinkBubbles(Scene3dEntityState *es, const OverviewMap *om,
+                              const FxSpot *w, float age,
+                              const uint8_t *heights,
                               Scene3dPlacement *out, int maxOut, int *count,
                               Scene3dPlacement *spare) {
   const float span = FX_SINK_LIFE + FX_SINK_BUBBLE_LATE;
@@ -5898,7 +5998,8 @@ static void fxDrawSinkBubbles(Scene3dEntityState *es, const FxSpot *w,
   uint32_t seed;
   int k;
   if (!fxSplashesOn(es)) return;
-  y = fxHeightAt(es, heights, w->pos[0], w->pos[2]) + SCENE3D_RIVER_LEVEL;
+  y = fxHeightAt(es, heights, w->pos[0], w->pos[2]) +
+      fxWaterLevelAt(es, om, w->pos[0], w->pos[2]);
   seed = fxHash((uint32_t)(int32_t)(w->pos[0] * 256.0f),
                 (uint32_t)(int32_t)(w->pos[2] * 256.0f),
                 (uint32_t)(int32_t)(w->heading * 1024.0f) + 7919u);
@@ -5953,7 +6054,8 @@ static void fxShoreRings(Scene3dEntityState *es, const OverviewMap *om,
     float wx = x + sinf(turn) * FX_SHORE_REACH;
     float wz = z - cosf(turn) * FX_SHORE_REACH;
     if (isWaterKind(kindAt(om, wx, wz))) {
-      float y = fxHeightAt(es, heights, wx, wz) + SCENE3D_RIVER_LEVEL;
+      float y = fxHeightAt(es, heights, wx, wz) +
+                fxWaterLevelAt(es, om, wx, wz);
       fxWaterBurst(es, wx, y, wz, FX_SHORE_RINGS, 0.10f);
       return;
     }
@@ -6296,7 +6398,8 @@ bool scene3dEntitiesTopHalfFrameIn(const Scene3dEntityState *state,
 static float fxTopGround(const Scene3dEntityState *es, const OverviewMap *om,
                          const uint8_t *heights, float x, float z) {
   float y = fxHeightAt(es, heights, x, z);
-  return isWaterKind(kindAt(om, x, z)) ? y + SCENE3D_RIVER_LEVEL : y;
+  Scene3dGroundKind kind = kindAt(om, x, z);
+  return isWaterKind(kind) ? y + fxWaterLevelOf(es, kind) : y;
 }
 
 /* What a top half comes down on at (x, z), facing `heading`, and how that
@@ -6314,9 +6417,10 @@ static float fxTopRestOn(const Scene3dEntityState *es, const OverviewMap *om,
   float y = fxHeightAt(es, heights, x, z);
   *sea = kind == SCENE3D_GROUND_DEEP_SEA;
   *pitch = *roll = 0.0f;
-  if (*sea) return y + SCENE3D_SEA_LEVEL;
+  if (*sea) return y + fxWaterLevelOf(es, kind);
   if (kind == SCENE3D_GROUND_RIVER || kind == SCENE3D_GROUND_BOAT) {
-    return y + SCENE3D_RIVER_LEVEL - SCENE3D_RIVER_DEPTH;
+    return y + SCENE3D_RIVER_LEVEL -
+           (es->riverBed > 0.0f ? es->riverBed : SCENE3D_RIVER_DEPTH);
   }
   if (kind == SCENE3D_GROUND_BUILDING) return y + SCENE3D_WALL_HEIGHT;
   return tankOnGround(es, heights, x, z, heading,
@@ -7538,12 +7642,17 @@ static void fxWatchGround(Scene3dEntityState *es, const OverviewMap *om,
     if (event[i].what == 6) {
       fxGrowTrees(es, event[i].x, event[i].y, heights);
     } else if (event[i].what == 5) {
+      /* A skin with PillPickUp Off has the pillbox gone at once. */
+      if ((es->aliveOff & SCENE3D_ALIVE_PILL_PICKUP) != 0) continue;
       fxPickUpPill(es, om, event[i].x, event[i].y, heights, event[i].rgba,
                    event[i].tx, event[i].tz);
     } else if (event[i].what == 4) {
       fxKnockPill(es, event[i].x, event[i].y, heights, event[i].from,
                   event[i].to);
     } else if (event[i].what == 1) {
+      /* A skin with BuildWork Off has its trees gone at once, with no fall
+         and no leaves. */
+      if ((es->aliveOff & SCENE3D_ALIVE_BUILD_WORK) != 0) continue;
       fxFellTrees(es, om, event[i].x, event[i].y, heights);
       fxScatter(es, om, heights, event[i].x, event[i].y,
                 (float)event[i].x + 0.5f, (float)event[i].y + 0.5f);
@@ -7682,7 +7791,7 @@ static void fxGroundPuffs(Scene3dEntityState *es, float x, float y, float z,
     case SCENE3D_GROUND_RIVER:
     case SCENE3D_GROUND_DEEP_SEA:
     case SCENE3D_GROUND_BOAT:
-      fxSpot(es, es->ripple, FX_RIPPLES, x, y + SCENE3D_RIVER_LEVEL, z);
+      fxSpot(es, es->ripple, FX_RIPPLES, x, y + fxWaterLevelOf(es, kind), z);
       return;
     case SCENE3D_GROUND_GRASS:
       colour = es->colours.kEarthDust;
@@ -7886,9 +7995,9 @@ static FxSite *fxSiteAt(Scene3dEntityState *es, int mx, int my) {
  * its tile has gone from `before` to `after` under him, or, with mineLaid,
  * a mine the map memory shows has appeared there. Starts the work on it if
  * that is something a builder makes. */
-static void fxStartSite(Scene3dEntityState *es, const uint8_t *heights,
-                        int mx, int my, uint8_t before, uint8_t after,
-                        bool mineLaid) {
+static void fxStartSite(Scene3dEntityState *es, const OverviewMap *om,
+                        const uint8_t *heights, int mx, int my,
+                        uint8_t before, uint8_t after, bool mineLaid) {
   FxMake make = mineLaid ? FX_MAKE_MINE : fxWhatIsMade(before, after);
   float cx = (float)mx + 0.5f, cz = (float)my + 0.5f;
   float y;
@@ -7896,6 +8005,9 @@ static void fxStartSite(Scene3dEntityState *es, const uint8_t *heights,
   int i;
 
   if (make == FX_MAKE_NONE) return;
+  /* A skin with BuildWork Off shows what he builds as it is at once: no
+     boarding, no dust, no settling road. */
+  if ((es->aliveOff & SCENE3D_ALIVE_BUILD_WORK) != 0) return;
   /* The same square again is the work on it started over; otherwise a free
      slot, or the oldest. */
   s = fxSiteAt(es, mx, my);
@@ -7934,7 +8046,8 @@ static void fxStartSite(Scene3dEntityState *es, const uint8_t *heights,
     d->scale = 0.45f;
     fxGroundPuffs(es, cx, y, cz, scene3dGroundKindOfTile(after), 2, 0.10f);
   } else if (make == FX_MAKE_BOAT || make == FX_MAKE_BRIDGE) {
-    fxSpot(es, es->ripple, FX_RIPPLES, cx, y + SCENE3D_RIVER_LEVEL, cz);
+    fxSpot(es, es->ripple, FX_RIPPLES, cx,
+           y + fxWaterLevelAt(es, om, cx, cz), cz);
     fxAddPuff(es, cx, y + 0.05f, cz, 0.20f, 0.40f, 0.6f, es->colours.kWake);
   } else {
     for (i = 0; i < 3; i++) {
@@ -9568,6 +9681,7 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
   es->selfSeen = false;
   es->clearCount = 0;
   es->clearOwn = 0;
+  es->clearSelf = -1;
   if (effects && om != NULL) fxWatchGround(es, om, heights, tanks);
 
   if (tanks != NULL) {
@@ -9577,6 +9691,7 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
       uint8_t flags = 0;
       int dir = 0;
       float x, z;
+      int clearAt;
 
       if (!scene3dEntityTankFrame(t->frame, &dir, &flags)) {
         /* The player's own tank is listed while it is dead, with a frame
@@ -9616,7 +9731,8 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
       p->pos[2] = z;
       if (flags & SCENE3D_ENT_ON_BOAT) {
         p->kind = SCENE3D_MODEL_TANK_BOAT;
-        p->pos[1] = fxHeightAt(es, heights, x, z) + SCENE3D_RIVER_LEVEL;
+        p->pos[1] = fxHeightAt(es, heights, x, z) +
+                    fxWaterLevelAt(es, om, x, z);
       } else {
         bool wading = isWaterKind(kindAt(om, x, z));
         p->kind = SCENE3D_MODEL_TANK;
@@ -9627,7 +9743,7 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
         if (!wading) fxSettle(es, om, heights, p, dt, effects);
         if (wading) {
           /* Wading: its tracks are under the water, on the bed's slope. */
-          p->pos[1] += SCENE3D_RIVER_LEVEL - SCENE3D_WADE_DEPTH;
+          p->pos[1] += fxWaterLevelAt(es, om, x, z) - SCENE3D_WADE_DEPTH;
         } else if (p->playerNum < MAX_TANKS) {
           /* Its barrel raised to the ground ahead. */
           p->gun = fxGunLifted(es, heights, p, dt);
@@ -9643,9 +9759,11 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
       memcpy(p->name, t->playerName, sizeof(p->name));
       p->name[sizeof(p->name) - 1] = '\0';
 
-      fxClearing(es, x, p->pos[1] + SCENE3D_CLEARING_TANK_MIDDLE, z,
-                 SCENE3D_CLEARING_TANK, (flags & SCENE3D_ENT_SELF) != 0);
+      clearAt = fxClearing(es, x, p->pos[1] + SCENE3D_CLEARING_TANK_MIDDLE,
+                           z, SCENE3D_CLEARING_TANK,
+                           (flags & SCENE3D_ENT_SELF) != 0);
       if (flags & SCENE3D_ENT_SELF) {
+        es->clearSelf = clearAt;
         es->selfSeen = true;
         es->selfSank = false;
         memcpy(es->selfPos, p->pos, sizeof(es->selfPos));
@@ -9732,7 +9850,7 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
     }
   }
 
-  if (effects) fxBoatSplashes(es, heights);
+  if (effects) fxBoatSplashes(es, om, heights);
   for (i = 0; i < FX_BUILDERS; i++) es->builder[i].claimed = false;
   /* The tiles each builder stood on were read from another map: there is
      nothing to compare them with. */
@@ -9862,12 +9980,12 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
         if (es->builder[slot].knowsTile && es->builder[slot].tileX == mx &&
             es->builder[slot].tileY == my && fxInSight(om, mx, my)) {
           if (es->builder[slot].tile != tile) {
-            fxStartSite(es, heights, mx, my, es->builder[slot].tile, tile,
-                        false);
+            fxStartSite(es, om, heights, mx, my, es->builder[slot].tile,
+                        tile, false);
           } else if (mine && !es->builder[slot].tileMine) {
             /* A mine the player is shown has appeared under him: he has
                laid it. */
-            fxStartSite(es, heights, mx, my, tile, tile, true);
+            fxStartSite(es, om, heights, mx, my, tile, tile, true);
           }
         }
         es->builder[slot].knowsTile = true;
@@ -10026,7 +10144,8 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
         p->param = (uint8_t)stage;
         if (effects && onWater) {
           p->kind = SCENE3D_MODEL_SPLASH;
-          p->pos[1] = fxHeightAt(es, heights, x, z) + SCENE3D_RIVER_LEVEL;
+          p->pos[1] = fxHeightAt(es, heights, x, z) +
+                      fxWaterLevelAt(es, om, x, z);
           if (es->waterFire) {
             /* Drawn as on land as well, to set the two side by side. */
             int none = FX_THROWS;
@@ -10035,7 +10154,7 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
             f->kind = SCENE3D_MODEL_EXPLOSION;
             f->param = (uint8_t)stage;
             f->pos[0] = x;
-            f->pos[1] = p->pos[1] - SCENE3D_RIVER_LEVEL +
+            f->pos[1] = p->pos[1] - fxWaterLevelAt(es, om, x, z) +
                         SCENE3D_EXPLOSION_HEIGHT;
             f->pos[2] = z;
             setColour(f, kScene3dColourPlain);
@@ -10245,7 +10364,7 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
     }
     if (w->param != 0 && age >= FX_SINK_LIFE) {
       /* The hull has gone under: the last of its air is still coming up. */
-      fxDrawSinkBubbles(es, w, age, heights, out, maxOut, &count, &spare);
+      fxDrawSinkBubbles(es, om, w, age, heights, out, maxOut, &count, &spare);
       continue;
     }
     if (w->param == 0 && age >= FX_WRECK_LIFE) {
@@ -10284,7 +10403,7 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
         s->scale = 0.55f;
         w->scale = 0.12f;
       }
-      fxDrawSinkBubbles(es, w, age, heights, out, maxOut, &count, &spare);
+      fxDrawSinkBubbles(es, om, w, age, heights, out, maxOut, &count, &spare);
       continue;
     }
     /* It sinks into the ground over its last second. */

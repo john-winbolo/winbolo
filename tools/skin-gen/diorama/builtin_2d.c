@@ -30,8 +30,9 @@
  * changed by any of it.
  * writes every map sprite the 2D view draws (not the interface art) at its
  * native size and at @2x, @3x and @4x, and skin.ini with [Skin] and
- * [MapPalette]. There is no 3d/ folder and no [Scene3d] section, so the 3D
- * view keeps its built-in look with this skin active.
+ * [MapPalette], and a [Scene3d] section that only darkens the deep sea.
+ * There is no 3d/ folder, so the 3D view otherwise keeps its built-in look
+ * with this skin active, gulls and ducks included.
  *
  * Things that stand on the map (tanks, pillboxes, bases, boats, the mine,
  * the builder, shells, explosions, trees, rubble) are the game's own
@@ -68,6 +69,16 @@
 #include "scene3d_types.h"
 #include "stb_image_write.h"
 #include "tilemap.h"
+
+/* Also builds on Windows with MSVC (WINBOLO_BUILD_SKINS): the Windows
+ * headers define far and near as empty macros, and the one-argument _mkdir
+ * stands in for POSIX mkdir. */
+#ifdef _WIN32
+#undef far
+#undef near
+#include <direct.h>
+#define mkdir(path, mode) _mkdir(path)
+#endif
 
 #define PI 3.14159265358979f
 #define DEG (PI / 180.0f)
@@ -2504,7 +2515,7 @@ static void writeIni(const char *skin) {
         "Name=%s\n"
         "Author=WinBolo\n"
         "Notes=The classic view drawn as the 3D view's own world seen from straight above: its models, ground, "
-        "water, roads and buildings, lit by the same sun. The 3D view keeps its built-in look.%s\n",
+        "water, roads and buildings, lit by the same sun. The 3D view keeps its built-in look, with a darker deep sea.%s\n",
         gPills == 'B' ? "Diorama (health marker)" : "Diorama",
         gPills == 'B' || gPills == 'C' ? " A pillbox's team-coloured rim is a gauge of the armour it has left: bright clockwise from "
                         "north for what is left, dark for what is gone." : "");
@@ -2537,6 +2548,12 @@ static void writeIni(const char *skin) {
         "TeamAqua=#00ffff\nTeamLightGreen=#31ce31\nTeamLightGrey=#a5a5a5\nTeamRed=#bf0000\n"
         "TeamBlue=#0000bd\nTeamBrown=#808000\nTeamLightPink=#ffc0c0\nTeamPaleGreen=#96ff96\n"
         "TeamPurple=#60127a\n", f);
+  fputs("\n"
+        "; Deep water: the sea is a little clearer than the built-in water, and\n"
+        "; what lies under the deep sea darkens towards navy with depth.\n"
+        "[Scene3d]\n"
+        "WaterAbsorption=4\n"
+        "WaterOpacity=0.75\n", f);
   fclose(f);
 }
 

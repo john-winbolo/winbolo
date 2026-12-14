@@ -2,8 +2,8 @@
 
 Makes the "Alien" skin: a full skin for both views, an alien world on a
 purple ground. `skin.ini` says `Look=Miniature`, and every part of that
-world is the skin's own. It writes 1,318 files (about 9 MB: `skin.ini`,
-165 in `3d/` and 1,152 sprites):
+world is the skin's own. It writes 1,319 files (about 9 MB: `skin.ini`,
+166 in `3d/` and 1,152 sprites):
 
 - `skin.ini` with `[Skin]`, `[Scene3d]` (colours, fixed points, four sky
   keys, `BuilderLanding=Hover`), `[MapPalette]`, `[Scene3dPalette]` (ground,

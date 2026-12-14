@@ -88,6 +88,10 @@ static const uint8_t kViewOwnColour[4] = {226, 222, 204, 255};
 /* Chunks whose centre is further than this from the point the camera looks
  * at are not drawn. The haze is complete well inside it. */
 #define VIEW_DRAW_RADIUS     46.0f
+/* The shadows' reach round what the camera looks at, in squares, at slide 1
+ * and no zoom (viewFrameBaseReach): a picture framed on a 2D view's squares
+ * reaches further in step with it where its corners are further off. */
+#define VIEW_FLAT_SHADOW_REACH 26.0f
 /* How much of the sun a shadow takes away, unless a skin says (Shadow). */
 #define VIEW_SHADOW_STRENGTH 0.75f
 /* Half the diagonal of a chunk, in squares. */
@@ -437,6 +441,11 @@ struct Scene3dView {
    * the window covers do. */
   Scene3dWindow   window;
   float           windowColour[3];
+  /* The 2D view's squares the picture is framed on (scene3dViewSetFlat):
+   * their middle in map squares and how many are from the top edge to the
+   * bottom. */
+  bool            flat;
+  float           flatX, flatY, flatTall;
   OverviewMap    *windowMap;
   int             windowMapped[4];
   unsigned        windowFrom, windowGeneration;
@@ -461,6 +470,9 @@ struct Scene3dView {
    * rig as it is. */
   float topDown;
   float topDownX, topDownZ, topDownDistance;
+  /* The following camera's pan (scene3dViewSetPan), in its own frame, and
+   * how far it is raised (scene3dViewSetPanUp). */
+  float panAcross, panAhead, panUp;
   /* Whether a focus the host set comes before the snapshot's own tank. */
   bool  focusFirst;
   /* How far into a frame chunks that have nothing built yet may still be
@@ -1057,6 +1069,9 @@ void scene3dViewDestroy(Scene3dView *v) {
   free(v);
 }
 
+/* How far in from its sides a tile's rect is, in sheet pixels. */
+#define TILE_EDGE_IN (1.0f / 64.0f)
+
 bool scene3dViewSetTileSheet(Scene3dView *v, const uint8_t *rgba, int width,
                              int height, const int posX[256],
                              const int posY[256], int scale) {
@@ -1087,10 +1102,17 @@ bool scene3dViewSetTileSheet(Scene3dView *v, const uint8_t *rgba, int width,
     if (x + tile > (float)width || y + tile > (float)height) {
       continue;
     }
-    v->atlas.tile[i].u0 = (x + 0.5f) / (float)width;
-    v->atlas.tile[i].v0 = (y + 0.5f) / (float)height;
-    v->atlas.tile[i].u1 = (x + tile - 0.5f) / (float)width;
-    v->atlas.tile[i].v1 = (y + tile - 0.5f) / (float)height;
+    /* The whole tile, in from its sides by a hair (TILE_EDGE_IN of a sheet
+     * pixel) so that a square's far side never reads the next tile. Half a
+     * pixel in, the tile's outer pixels drew half as wide as the rest, and
+     * a pattern that runs across squares (the building's chequer) showed a
+     * line of small checks along every side. The sampler takes the nearest
+     * pixel and each tile has its own smaller sizes, so no wider margin is
+     * needed. */
+    v->atlas.tile[i].u0 = (x + TILE_EDGE_IN) / (float)width;
+    v->atlas.tile[i].v0 = (y + TILE_EDGE_IN) / (float)height;
+    v->atlas.tile[i].u1 = (x + tile - TILE_EDGE_IN) / (float)width;
+    v->atlas.tile[i].v1 = (y + tile - TILE_EDGE_IN) / (float)height;
   }
   v->haveAtlas = true;
   viewDropChunks(v);
@@ -1151,6 +1173,12 @@ bool scene3dViewSelfSank(const Scene3dView *v) {
 void scene3dViewLookKeep(Scene3dView *v, bool keep) {
   if (v != NULL) {
     scene3dCameraLookKeep(&v->camera, keep);
+  }
+}
+
+void scene3dViewLookStay(Scene3dView *v, bool stay) {
+  if (v != NULL) {
+    scene3dCameraLookStay(&v->camera, stay);
   }
 }
 
@@ -1794,6 +1822,15 @@ void scene3dViewReadSkinImages(Scene3dView *v) {
   }
 }
 
+/* The kinds of tree the skin's forests pick between
+ * (scene3dSkinTreeSlots), with SCENE3D_TREE_SINGLE where its look plants
+ * one tree to a square (TreePlanting Single). */
+static int viewTreeSlots(const Scene3dView *v, uint32_t *given) {
+  int slots = scene3dSkinTreeSlots(v->skin, given);
+  if (v->look.treeByTile) slots |= SCENE3D_TREE_BY_TILE;
+  return v->look.treeSingle ? slots | SCENE3D_TREE_SINGLE : slots;
+}
+
 void scene3dViewSetLook(Scene3dView *v, const Scene3dLook *look) {
   Scene3dLook now;
   if (v == NULL) {
@@ -1816,8 +1853,13 @@ void scene3dViewSetLook(Scene3dView *v, const Scene3dLook *look) {
   v->lookOwn = !scene3dLookIsBuiltIn(&v->look);
   /* How a builder lands. */
   scene3dEntitiesSetLandingIn(v->entities, v->look.landing);
+  /* And where the water's surface and a river's bed lie. */
+  scene3dEntitiesSetWaterIn(v->entities, v->look.ground.seaDrop,
+                            v->look.ground.riverBedDepth);
   /* And what of the world's small happenings the skin turns off. */
   scene3dEntitiesSetAliveOffIn(v->entities, v->look.aliveOff);
+  /* And whether a tank rides up on a base. */
+  scene3dEntitiesSetBaseRiseIn(v->entities, v->look.baseRise);
   v->modelsGen++;
   /* The look of the world: the miniature one builds its own buildings,
    * ground and trees into the chunks, and the fuller models. */
@@ -1853,7 +1895,7 @@ void scene3dViewSetLook(Scene3dView *v, const Scene3dLook *look) {
   }
   /* And which built-in trees stand in its forests. */
   if (scene3dGroundSeenSetTrees(v->seen, v->look.trees,
-                                scene3dSkinTreeSlots(v->skin, NULL))) {
+                                viewTreeSlots(v, NULL))) {
     viewDropChunks(v);
   }
   /* How the ground's images repeat is the drawer's alone. */
@@ -2464,8 +2506,23 @@ static void viewMoveCamera(Scene3dView *v, const Scene3dViewInput *in,
   /* A pillbox or a base is looked at from the north-up, raised place the
    * camera keeps for a thing that has no heading. */
   v->camera.item = item;
+  /* A pan or a raise is the player's rig, which keeps to the tank's own
+   * frame (Scene3dCamera.rigSet); not in an item view, where no pan is
+   * applied below. */
+  v->camera.rigSet = !in->inItemView &&
+                     (v->panAcross != 0.0f || v->panAhead != 0.0f ||
+                      v->panUp != 0.0f);
   scene3dCameraUpdate(&v->camera, x, scene3dGroundHeightAtIn(v->seen, heights, x, z), z,
                       heading, dt);
+  /* Framed on a 2D view's squares, the picture is those squares from high
+   * straight above with north up, whatever the rig, the window or anything
+   * else would make of it, the squares fitting at the height of level
+   * ground as a 2D view draws every square the same size. The rig is still
+   * updated, as it is under a window. */
+  if (v->flat) {
+    scene3dCameraFlat(&v->camera, v->flatX, v->flatY, 0.0f, v->flatTall);
+    return;
+  }
   /* Kept to a window, the picture is the window's squares from straight
    * above with north up, whatever the rig, its zoom, a look round or a turn
    * to the map would make of it: the window fills the shorter side and its
@@ -2480,6 +2537,17 @@ static void viewMoveCamera(Scene3dView *v, const Scene3dViewInput *in,
     return;
   }
   scene3dCameraZoom(&v->camera, v->zoom);
+  /* The pan, turned with the camera: across to its right, ahead the way it
+   * faces along the ground, and up. */
+  if (!in->inItemView &&
+      (v->panAcross != 0.0f || v->panAhead != 0.0f || v->panUp != 0.0f)) {
+    scene3dCameraShift(&v->camera, v->panAcross, v->panAhead, v->panUp);
+  }
+  /* The eye is never under the ground, whatever the rig. */
+  scene3dCameraKeepAbove(&v->camera,
+                         scene3dGroundHeightAtIn(v->seen, heights,
+                                                 v->camera.eye[0],
+                                                 v->camera.eye[2]));
   scene3dCameraTowardsTopDown(&v->camera, v->topDown, v->topDownX,
                               v->topDownZ, v->topDownDistance);
   viewLiftEye(v, &v->camera, heights);
@@ -2529,6 +2597,15 @@ static void viewFixEye(Scene3dView *v) {
  * view's own, taken towards the height a turn to straight down is going to
  * (scene3dViewSetTopDown), and never less than 1. */
 static float viewReach(const Scene3dView *v) {
+  /* Framed on a 2D view's squares, far enough that the ground is built and
+   * the shadows lie to the picture's corners. */
+  if (v->flat) {
+    float aspect = v->camera.viewH > 0.0f
+                       ? v->camera.viewW / v->camera.viewH : 1.0f;
+    float corner = 0.5f * v->flatTall * sqrtf(1.0f + aspect * aspect);
+    float reach = corner / VIEW_FLAT_SHADOW_REACH;
+    return reach > 1.0f ? reach : 1.0f;
+  }
   float zoom = v->zoom;
   if (v->topDown > 0.0f) {
     float top = scene3dCameraTopDistance(v->camera.viewW, v->camera.viewH);
@@ -3223,8 +3300,9 @@ static void viewFrameSetup(const Scene3dView *v, Scene3dGpuFrame *frame) {
   viewFrameBaseReach(frame, cam, v->zoom, viewReach(v), v->quality);
   frame->detail = &v->detail;
   /* A turn to straight down is on its way to a flat map, which has no blur
-   * and no clouds: both go as it turns. */
-  frame->tiltShiftCut = v->topDown;
+   * and no clouds: both go as it turns. A 2D view drawn with the skin is
+   * that flat map. */
+  frame->tiltShiftCut = v->flat ? 1.0f : v->topDown;
   if (v->grid) {
     frame->flags |= SCENE3D_FRAME_GRID;
     frame->gridStrength = v->gridStrength;
@@ -3248,7 +3326,10 @@ static void viewFrameSetup(const Scene3dView *v, Scene3dGpuFrame *frame) {
         v->cloudsOverhead ? scene3dCameraCloudsOverhead(cam) : 0.0f;
     frame->cloudLevel = scene3dCameraCloudLevel(cam);
     frame->cloudSize = scene3dCameraCloudSize();
-    if (v->topDown > 0.0f) {
+    if (v->flat) {
+      frame->clouds = 0.0f;
+      frame->cloudsOverhead = 0.0f;
+    } else if (v->topDown > 0.0f) {
       float keep = v->topDown < 1.0f ? 1.0f - v->topDown : 0.0f;
       frame->clouds *= keep;
       frame->cloudsOverhead *= keep;
@@ -3471,7 +3552,7 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
    * its own again every frame, so they are back once the window goes. And
    * the picture is drawn from the map with every other square taken out. */
   Scene3dViewInput kept;
-  if (v->window.on) {
+  if (v->window.on || v->flat) {
     scene3dCameraSetSlide(&v->camera, 1.0f);
     v->zoom = 1.0f;
     v->topDown = 0.0f;
@@ -3572,7 +3653,7 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
      * as their kind does. */
     {
       uint32_t given = 0u;
-      int slots = scene3dSkinTreeSlots(v->skin, &given);
+      int slots = viewTreeSlots(v, &given);
       if (scene3dGroundSeenSetTrees(v->seen, v->look.trees, slots)) {
         viewDropChunks(v);
       }
@@ -3698,8 +3779,9 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
     /* Squares coming into sight brighten and those going out of it dim, in
      * the drawer, so no chunk is built again for it. Nothing comes into
      * sight or goes out of it while the game is paused, so a change made
-     * before it stands half done until the world goes on. */
-    scene3dRevealStep(v->reveal, worldDt);
+     * before it stands half done until the world goes on. A skin's
+     * RevealSpeed runs this clock faster (scene3dLook). */
+    scene3dRevealStepAt(v->reveal, worldDt, v->look.revealSpeed);
     bool revealed = scene3dRevealTexels(v->reveal, v->litTexels);
     if (revealed) {
       v->litSent = false;
@@ -3853,6 +3935,20 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
       }
       scene3dEntityPlaceMatrixIn(v->entities, p, draw.model);
       memcpy(draw.anim, p->anim, sizeof draw.anim);
+      /* A track with no texture of its own is drawn one steady colour, its
+       * links at full blur: the shader's light and dark links (0.55 and
+       * 1.75 of the track's colour, bright enough to bloom) ran along the
+       * tread as the tank drove and flashed white and grey. A textured
+       * track keeps its links' motion and smear. */
+      for (int side = 0; side < 2; side++) {
+        if (model->texture == NULL ||
+            (model->advance[side][0] == 0.0f &&
+             model->advance[side][1] == 0.0f)) {
+          draw.anim[side == 0 ? SCENE3D_ANIM_TRACK_LEFT
+                              : SCENE3D_ANIM_TRACK_RIGHT] =
+              scene3dAnimTrack(0.0f, 1.0f);
+        }
+      }
       memcpy(draw.swell, p->swell, sizeof p->swell);
       if (p->gun != 0.0f && model->gun) {
         /* The barrel raised about its gun parts' back end. */
@@ -4251,8 +4347,7 @@ static bool viewDrawSquarePicture(Scene3dView *v, ViewSquarePicture *p,
   scene3dGroundSeenSetPalette(seen, scene3dLookPalette(&v->look));
   scene3dGroundSeenSetBuildings(seen, scene3dLookBuildings(&v->look));
   scene3dGroundSeenSetCover(seen, scene3dLookCover(&v->look));
-  scene3dGroundSeenSetTrees(seen, v->look.trees,
-                            scene3dSkinTreeSlots(v->skin, NULL));
+  scene3dGroundSeenSetTrees(seen, v->look.trees, viewTreeSlots(v, NULL));
   scene3dGroundSeenSetPieces(seen, &v->seen->pieces);
   scene3dGroundSeenSetModels(seen,
                              miniature ? scene3dSkinBuildModelFull
@@ -4552,6 +4647,24 @@ float scene3dViewZoom(const Scene3dView *v) {
   return v != NULL ? v->zoom : 1.0f;
 }
 
+void scene3dViewSetPan(Scene3dView *v, float across, float ahead) {
+  if (v == NULL) {
+    return;
+  }
+  if (!isfinite(across) || !isfinite(ahead)) {
+    across = ahead = 0.0f;
+  }
+  v->panAcross = across;
+  v->panAhead = ahead;
+}
+
+void scene3dViewSetPanUp(Scene3dView *v, float up) {
+  if (v == NULL) {
+    return;
+  }
+  v->panUp = isfinite(up) ? up : 0.0f;
+}
+
 void scene3dViewSetTopDown(Scene3dView *v, float share, float mapX, float mapY,
                            float distance) {
   if (v == NULL) {
@@ -4771,6 +4884,18 @@ void scene3dViewSetWindow(Scene3dView *v, const Scene3dWindow *window,
   }
 }
 
+void scene3dViewSetFlat(Scene3dView *v, bool on, float mapX, float mapY,
+                        float tall) {
+  if (v == NULL) {
+    return;
+  }
+  v->flat = on && isfinite(mapX) && isfinite(mapY) && tall > 0.0f &&
+            isfinite(tall);
+  v->flatX = v->flat ? mapX : 0.0f;
+  v->flatY = v->flat ? mapY : 0.0f;
+  v->flatTall = v->flat ? tall : 0.0f;
+}
+
 bool scene3dViewWindowHas(const Scene3dView *v, float mapX, float mapY) {
   return v == NULL || scene3dWindowHasPoint(&v->window, mapX, mapY);
 }
@@ -4779,6 +4904,10 @@ void scene3dViewSetGrid(Scene3dView *v, bool on) {
   if (v != NULL) {
     v->grid = on;
   }
+}
+
+bool scene3dViewSkinGrid(const Scene3dView *v, bool setting) {
+  return scene3dLookGrid(v != NULL ? &v->look : NULL, setting);
 }
 
 void scene3dViewSetBlurs(Scene3dView *v, const Scene3dViewBlurs *blurs) {
@@ -4915,12 +5044,6 @@ void scene3dViewSetShake(Scene3dView *v, bool on) {
   }
 }
 
-void scene3dViewSetCameraNorthUp(Scene3dView *v, bool northUp) {
-  if (v != NULL) {
-    scene3dCameraSetNorthUp(&v->camera, northUp);
-  }
-}
-
 void scene3dViewSetCameraTopDown(Scene3dView *v, bool topDown) {
   if (v != NULL) {
     scene3dCameraSetTopDown(&v->camera, topDown);
@@ -4936,6 +5059,12 @@ void scene3dViewSetCameraTopPitch(Scene3dView *v, float degrees) {
 void scene3dViewSetCameraTurnTime(Scene3dView *v, float seconds) {
   if (v != NULL) {
     scene3dCameraSetTurnTime(&v->camera, seconds);
+  }
+}
+
+void scene3dViewSetCameraHeadingMode(Scene3dView *v, int mode) {
+  if (v != NULL) {
+    scene3dCameraSetHeadingMode(&v->camera, mode);
   }
 }
 

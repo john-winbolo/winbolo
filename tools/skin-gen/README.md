@@ -8,9 +8,10 @@ it from a fresh checkout.
 | Folder | Makes | Kind of skin | Output | Time |
 | --- | --- | --- | --- | --- |
 | `miniature` | the 2D map sprites of the built-in Miniature skin (`data/skins/miniature`) | 2D sprites of a 3D look | 1,212 PNGs | about 8 minutes |
-| `diorama` | Diorama | 2D only: the built-in 3D look seen from above | 1,213 files | about 5 seconds |
+| `diorama` | Diorama | 2D art: the built-in 3D look seen from above; in 3D, a darker deep sea | 1,213 files | about 5 seconds |
 | `classic-smooth` | Classic (smooth) | 3D only: the classic sprites as plain low-poly solids | 65 files | under a second |
 | `classic-blocky-2` | Classic (blocky) 2 | 3D only: the classic sprites' pixels stood up as blocks | 75 files | under a second |
+| `classic-3d` | Classic 3D | 3D only: the classic tiles as blocks, made from Andrew's copy of `classic-blocky-2` | 75 files | under a second |
 | `alien` | Alien | 2D and 3D: an alien world with its own buildings, cover, trees, sky, birds and sprites | 1,318 files | about 4 seconds |
 | `common` | no skin: `tile_test`, `seamcheck.py` and `contact2d.py`, for checking a skin's 2D sprites | | | |
 
@@ -59,6 +60,7 @@ builds just its programs:
 | `SkinGenDiorama` | `builtin_2d` |
 | `SkinGenClassicSmooth` | `classic_smooth` |
 | `SkinGenClassicBlocky2` | `classic_blocky` |
+| `SkinGenClassic3d` | `classic_3d` |
 | `SkinGenAlien` | `alien_skin` |
 | `SkinGenTileTest` | `tile_test` |
 
@@ -77,6 +79,7 @@ tools/skin-gen/miniature/build_skin.sh build
 tools/skin-gen/diorama/build_skin.sh build
 tools/skin-gen/classic-smooth/build_skin.sh build
 tools/skin-gen/classic-blocky-2/build_skin.sh build
+tools/skin-gen/classic-3d/build_skin.sh build
 tools/skin-gen/alien/build_skin.sh build
 ```
 
@@ -103,6 +106,12 @@ free, run it with `MINI2D_THREADS=1`. Its work files go in
 The Diorama script also takes `--pills=A|B|AB|0`, `--facing=1|0` and
 `--look=1|0`, and the Miniature script `--pills=A|B|AB`; the defaults make
 the skins as they are used. See each folder's README.
+
+A build of the game with `WINBOLO_BUILD_SKINS` on (the default, on Windows
+and Linux) also builds the Alien, Diorama and Classic 3D
+generators and writes those skins to `<build>/skins`, beside the game, which
+lists them with the rest. Each is made again only when its generator changes
+or its `skin.ini` is gone.
 
 ## Trying a skin in the game
 

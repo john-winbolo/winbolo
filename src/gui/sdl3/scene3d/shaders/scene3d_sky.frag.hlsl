@@ -56,7 +56,10 @@ cbuffer SkyUniforms : register(b0, space3) {
                              afterwards is a distance beyond everything; y:
                              how strongly the bank of cloud low in the east
                              is drawn, 0..1, which the clouds overhead do not
-                             take the place of */
+                             take the place of; z: how far the south-cloud
+                             layout (southCloudSky) takes the place of the
+                             sky's own clouds, 0..1, the moon then drawn
+                             under its clouds */
   float4   uCloud;        /* rgb: the clouds' colour, white unless a skin
                              gives another; w: how far they gather in the
                              east, 0 spread evenly to 1 none elsewhere */
@@ -65,6 +68,12 @@ cbuffer SkyUniforms : register(b0, space3) {
                              the palette's WaterSkyColour, WaterSky and
                              WaterGlint (scene3d_palette_names.h), the
                              skin's or the built-in */
+  float4   uTurn;         /* x, y: the cosine and sine of how far the sky's
+                             layout is turned clockwise round (a skin's
+                             SkyBearing), 1, 0 for not at all; z, w: where
+                             the ground's haze begins and where it is
+                             whole, for a skin's HorizonSea (seaHaze), or
+                             0, 0 for the sky's own */
 };
 
 /* Built with SCENE3D_QUALITY_MOST defined (as scene3d.frag.hlsl explains),
@@ -98,10 +107,20 @@ float valueNoise(float2 p) {
   return lerp(lerp(a, b, f.x), lerp(c, d, f.x), f.y);
 }
 
+/* dir as the sky's layout sees it: turned back by SkyBearing, so that
+ * what the layout puts due north stands that far clockwise round. Only the
+ * layout is turned (the clouds, the bank in the east, the south-cloud
+ * layout and the brightening); the marks stand where uMarkWay puts them. */
+float3 laid(float3 dir) {
+  return float3(dir.x * uTurn.x + dir.z * uTurn.y, dir.y,
+                dir.z * uTurn.x - dir.x * uTurn.y);
+}
+
 /* How much brighter the sky and the haze are looking along dir: more due
- * north, less due south, as much as overhead to the east and west. */
+ * north, less due south, as much as overhead to the east and west (the
+ * layout's, as laid turns them). */
 float brightening(float3 dir) {
-  return 1.0 + uCameraPos.w * -dir.z;
+  return 1.0 + uCameraPos.w * -laid(dir).z;
 }
 
 /* Where along a mark's face dir points, -1..1 each way across it, and how
@@ -144,7 +163,69 @@ float4 markColour(int m, float2 at, float along, float4 image) {
   return colour * float4(1.0, 1.0, 1.0, along > 0.5 ? 1.0 : 0.0);
 }
 
+/* The south-cloud layout (a skin's CloudsSouth): the sky clear due north,
+ * all white cloud due south; to the east no clouds but a fade from the
+ * clear sky in the north to white in the south, even all the way round;
+ * to the west the clear sky with clouds that cover more and more of it,
+ * evenly all the way round, the further south. The ways round are the
+ * world's, not the camera's. clear is the sky with no clouds; cloudAt where
+ * dir meets the clouds' sheet; moon the south mark (markColour), which
+ * shows through the cloud: round it the cloud thins and breaks, so the
+ * moon is seen through thin cloud and in the gaps between. */
+float3 southCloudSky(float3 dir, float3 clear, float2 cloudAt, float4 moon) {
+  float3 way = laid(dir);
+  float level = max(length(way.xz), 1e-4);
+  /* How far round from due north dir looks, 0 due north to 1 due south,
+   * the same step for every degree; and 1 on the west side, 0 on the
+   * east. */
+  float south = acos(clamp(-way.z / level, -1.0, 1.0)) * 0.3183099;
+  float west = smoothstep(0.20, -0.20, way.x / level);
+  float eastWhite = south;
+  /* Low down, where the sheet's pattern runs too fine to see, the west
+   * takes the share of cloud the pattern would have. */
+  float westCloud = south;
+  float cover = 0.6;
+  if (dir.y > 0.002) {
+    cover = valueNoise(cloudAt) * 0.60 + valueNoise(cloudAt * 2.3 + 7.1) * 0.28 +
+            valueNoise(cloudAt * 5.1 + 3.7) * 0.12;
+    /* Where the clouds start in the pattern, so that the share of the sky
+     * they cover is south itself (fitted to the pattern's spread). */
+    float start = 0.7462 + south * (-0.9953 + south * (1.2660 - 0.8437 * south));
+    float c = max(smoothstep(start, start + 0.08, cover),
+                  smoothstep(0.92, 1.0, south));
+    c *= smoothstep(0.0, 0.06, south);
+    westCloud = lerp(south, c, smoothstep(0.02, 0.15, dir.y));
+  }
+  float amount = lerp(eastWhite, westCloud, west);
+  /* The west's clouds a little grey where thin; the south's cover even. */
+  float3 white = uCloud.rgb *
+                 lerp(1.0, 0.90 + 0.10 * smoothstep(0.55, 0.85, cover),
+                      west * (1.0 - smoothstep(0.70, 1.0, south)));
+  /* Within a couple of the moon's half widths the cloud thins into a
+   * broken veil: a gap with a ragged edge, which the pattern pushes in and
+   * out, and in it thin cloud where the pattern is low and thicker where
+   * it is high, never quite gone, drifting across the moon as the clouds
+   * do. */
+  float chord = sqrt(max(2.0 - 2.0 * dot(dir, uMarkWay[1].xyz), 0.0));
+  float widths = chord / max(uMarkWay[1].w, 1e-4);
+  float near = (1.0 - smoothstep(1.0, 2.6, widths + (cover - 0.5) * 3.0)) *
+               smoothstep(0.002, 0.03, dir.y);
+  float veil = lerp(0.30, 0.90, smoothstep(0.40, 0.75, cover));
+  amount *= lerp(1.0, veil, near);
+  float3 behind = lerp(clear, moon.rgb, saturate(moon.a));
+  return lerp(behind, white, amount);
+}
+
+/* Where the eye's line meets the clouds' sheet, as both skies place it. */
+float2 cloudSheetAt(float3 dir) {
+  return dir.xz / max(dir.y, 0.012) * 3.2 + uCameraPos.xz * 0.004 +
+         float2(uZenith.w * 0.006, uZenith.w * 0.002);
+}
+
 float3 skyColour(float3 dir, float4 north, float4 south) {
+  /* The south-cloud layout draws the south mark under its clouds itself;
+   * over the clouds, only as much of it as the layout does not take. */
+  float4 southOver = float4(south.rgb, south.a * (1.0 - uWrite.z));
   float up = saturate(dir.y);
   float3 horizon = uHorizon.rgb * brightening(dir);
   float3 zenith = uZenith.rgb * brightening(dir);
@@ -155,11 +236,13 @@ float3 skyColour(float3 dir, float4 north, float4 south) {
     float glow = 0.22 * pow(towards, 12.0) + 0.55 * pow(towards, 180.0);
     sky += uMarkColour[m].rgb * glow * uMarkRight[m].w;
   }
-  if ((uHorizon.w > 0.0 || uWrite.y > 0.0) && dir.y > 0.002) {
+  float3 clear = sky;
+  if ((uHorizon.w > 0.0 || uWrite.y > 0.0) && dir.y > 0.002 &&
+      uWrite.z < 1.0) {
     /* How far round to the east dir looks: 1 due east, 0 due north and due
      * south and anywhere west. Clouds gather there by uCloud.w. */
     float level = max(length(dir.xz), 1e-4);
-    float east = smoothstep(0.05, 0.85, dir.x / level);
+    float east = smoothstep(0.05, 0.85, laid(dir).x / level);
     float gather = lerp(1.0, east, uCloud.w);
     float cloud = 0.0;
     float cover = 0.0;
@@ -180,7 +263,7 @@ float3 skyColour(float3 dir, float4 north, float4 south) {
      * the same size however far off: wide and flat, drifting slowly.
      * The way round runs from -pi due south through 0 due north, so its
      * one jump is due south, where there is none of the bank. */
-    float around = atan2(dir.x, -dir.z);
+    float around = atan2(laid(dir).x, -laid(dir).z);
     float2 low = float2(around * 7.0 - uZenith.w * 0.002, dir.y * 34.0);
     float bankCover = valueNoise(low) * 0.62 +
                       valueNoise(low * 2.3 + 5.3) * 0.26 +
@@ -197,11 +280,36 @@ float3 skyColour(float3 dir, float4 north, float4 south) {
                    (0.92 + 0.12 * smoothstep(0.60, 0.90, cover));
     sky = lerp(sky, white, cloud * 0.85);
   }
+  if (uWrite.z > 0.0) {
+    sky = lerp(sky, southCloudSky(dir, clear, cloudSheetAt(dir), south),
+               uWrite.z);
+  }
   /* The marks over everything else in the sky, the clouds too, so the way
    * round is never hidden. */
   sky = lerp(sky, north.rgb, saturate(north.a));
-  sky = lerp(sky, south.rgb, saturate(south.a));
+  sky = lerp(sky, southOver.rgb, saturate(southOver.a));
   return sky;
+}
+
+/* A skin's HorizonSea (uTurn.w > uTurn.z): the sea below the horizon runs
+ * under the far map as well as outside it, past where the map is drawn,
+ * hazed by distance just as the ground is (scene3d.frag.hlsl), so the last
+ * of the drawn map, the far map and the sea outside it fade into the
+ * horizon together. Otherwise the sky's own: inside the map the haze's
+ * colour alone, and outside it the sea hazed over 150 squares. */
+bool horizonSea() {
+  return uTurn.w > uTurn.z;
+}
+
+float3 seaHaze(float3 sea, float3 horizon, float distance, float2 at) {
+  if (horizonSea()) {
+    return lerp(sea, horizon,
+                saturate((distance - uTurn.z) / (uTurn.w - uTurn.z)));
+  }
+  float2 beyond = max(max(-at, at - 256.0), 0.0);
+  float outside = saturate(max(beyond.x, beyond.y) / 3.0);
+  float haze = 1.0 - exp(-distance / 150.0);
+  return lerp(horizon, lerp(sea, horizon, haze), outside);
 }
 
 float3 groundColour(float3 dir) {
@@ -212,18 +320,13 @@ float3 groundColour(float3 dir) {
     return horizon;
   }
   float2 at = uCameraPos.xz + dir.xz * distance;
-  /* How far outside the map the point is, in squares. */
-  float2 beyond = max(max(-at, at - 256.0), 0.0);
-  float outside = saturate(max(beyond.x, beyond.y) / 3.0);
   float ripple = valueNoise(at * 0.9 + float2(uZenith.w * 0.21, uZenith.w * 0.15));
   ripple = lerp(0.5, ripple, saturate(1.0 - distance / 70.0));
   float3 sea = uSea.rgb * (0.92 + 0.16 * ripple);
   /* At a low angle the sea shows more of the sky. */
   float low = 1.0 - saturate(down);
   sea = lerp(sea, horizon, 0.45 * low * low * low);
-  float haze = 1.0 - exp(-distance / 150.0);
-  sea = lerp(sea, horizon, haze);
-  return lerp(horizon, sea, outside);
+  return seaHaze(sea, horizon, distance, at);
 }
 
 /* ------------------------------------------------------------------------
@@ -443,7 +546,7 @@ float3 ultraCloudColour(float3 dir, float thick, float lit, float3 air) {
 /* The fuller sky above the horizon at ultra quality (pixel: as ultraStars;
  * sheetFine: how much of the finest detail the clouds overhead keep). */
 float3 ultraSkyColour(float3 dir, float pixel, float2 sheetAt,
-                      float sheetFine) {
+                      float sheetFine, float4 south) {
   float3 air = ultraAir(dir);
   float up = saturate(dir.y);
   float3 sky = air;
@@ -457,10 +560,12 @@ float3 ultraSkyColour(float3 dir, float pixel, float2 sheetAt,
   if (starry > 0.0) {
     sky += ultraStars(dir, pixel) * starry;
   }
+  float3 clear = air;
 
-  if ((uHorizon.w > 0.0 || uWrite.y > 0.0) && dir.y > 0.002) {
+  if ((uHorizon.w > 0.0 || uWrite.y > 0.0) && dir.y > 0.002 &&
+      uWrite.z < 1.0) {
     float level = max(length(dir.xz), 1e-4);
-    float east = smoothstep(0.05, 0.85, dir.x / level);
+    float east = smoothstep(0.05, 0.85, laid(dir).x / level);
     float gather = lerp(1.0, east, uCloud.w);
     float time = uZenith.w;
     /* Which way along the sky a step towards the sun is. */
@@ -507,7 +612,7 @@ float3 ultraSkyColour(float3 dir, float pixel, float2 sheetAt,
     /* The bank of cloud low over the eastern horizon, heaped up: its top
      * rises and falls along the horizon and is billowed by finer noise. The
      * sun is to its north, so its north sides and tops are lit. */
-    float around = atan2(dir.x, -dir.z);
+    float around = atan2(laid(dir).x, -laid(dir).z);
     float bankOn = east * uCloud.w * uWrite.y *
                    (1.0 - smoothstep(0.12, 0.30, dir.y));
     if (bankOn > 0.0) {
@@ -531,6 +636,9 @@ float3 ultraSkyColour(float3 dir, float pixel, float2 sheetAt,
       cloud *= bankOn * smoothstep(0.002, 0.02, dir.y);
       sky = lerp(sky, colour, cloud * 0.95);
     }
+  }
+  if (uWrite.z > 0.0) {
+    sky = lerp(sky, southCloudSky(dir, clear, sheetAt, south), uWrite.z);
   }
   return sky;
 }
@@ -588,7 +696,7 @@ float2 waterSlope(float2 p, float time, float open, float calm, float pixel,
 float3 waterSkyAlong(float3 dir, float3 horizon, float3 overhead,
                      float3 sunWay, float3 sunColour, float brightening) {
   float up = saturate(abs(dir.y));
-  float brighter = 1.0 + brightening * -dir.z;
+  float brighter = 1.0 + brightening * -laid(dir).z;
   float3 sky = lerp(horizon, overhead, 1.0 - pow(1.0 - up, 2.4));
   sky = lerp(sky, horizon * 1.06 + 0.015, 0.45 * exp(-up / 0.10));
   float towards = saturate(dot(dir, sunWay));
@@ -623,8 +731,6 @@ float3 ultraGroundColour(float3 dir, float pixel) {
     return horizon;
   }
   float2 at = uCameraPos.xz + dir.xz * distance;
-  float2 beyond = max(max(-at, at - 256.0), 0.0);
-  float outside = saturate(max(beyond.x, beyond.y) / 3.0);
   /* How much of the sea a pixel covers there, the longest way. */
   float footprint = distance * pixel / max(down, 1e-3);
   float rough;
@@ -645,9 +751,7 @@ float3 ultraGroundColour(float3 dir, float pixel) {
   float3 sea = lerp(body, mirrored, max(fresnel, uUltra.z)) +
                sunColour * waterGlint(n, toEye, sunWay, rough, at, uZenith.w) *
                    uUltra.w;
-  float haze = 1.0 - exp(-distance / 150.0);
-  sea = lerp(sea, horizon, haze);
-  return lerp(horizon, sea, outside);
+  return seaHaze(sea, horizon, distance, at);
 }
 
 float4 ultraMain(float3 dir) {
@@ -673,11 +777,15 @@ float4 ultraMain(float3 dir) {
                                              southAt * float2(0.5, -0.5));
   float4 north = ultraMarkColour(0, northAt, northAlong, northImage);
   float4 south = ultraMarkColour(1, southAt, southAlong, southImage);
+  /* The south-cloud layout draws the south mark under its clouds. */
+  float4 southUnder = south;
+  south.a *= 1.0 - uWrite.z;
 
   float above = smoothstep(-0.004, 0.004, dir.y);
   float3 colour = float3(0.0, 0.0, 0.0);
   if (above > 0.0) {
-    colour += ultraSkyColour(dir, pixel, sheetAt, sheetFine) * above;
+    colour += ultraSkyColour(dir, pixel, sheetAt, sheetFine, southUnder) *
+              above;
   }
   if (above < 1.0) {
     colour += ultraGroundColour(dir, pixel) * (1.0 - above);

@@ -2,10 +2,13 @@
 
 Makes "Diorama", a 2D-only skin whose map sprites are the 3D view's built-in
 look seen from straight above. It writes `skin.ini` (`[Skin]` and
-`[MapPalette]`) and the 303 map sprites the 2D view draws, each at native
+`[MapPalette]`, plus a `[Scene3d]` section that only darkens the deep sea)
+and the 303 map sprites the 2D view draws, each at native
 size and at `@2x`, `@3x` and `@4x` (1,213 files, about 3 MB). There is no
-`3d/` folder and no `[Scene3d]` section, so the 3D view keeps its built-in
-look with the skin active. The skin is not part of this repository.
+`3d/` folder, so the 3D view otherwise keeps its built-in look with the skin
+active, gulls and ducks included. The `[Scene3d]` keys are
+`WaterAbsorption=4` and `WaterOpacity=0.75`: the sea is a little clearer
+and the sea bed under it fades to navy with depth. The skin is not part of this repository.
 
 `builtin_2d.c` draws the game's own built-in meshes (`scene3dModel*` from
 the `scene3d` library) from straight above with a small rasteriser of its

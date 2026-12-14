@@ -45,6 +45,16 @@
 #include "scene3d_skin.h"
 #include "stb_image_write.h"
 
+/* Also builds on Windows with MSVC: the Windows
+ * headers define far and near as empty macros, and the one-argument _mkdir
+ * stands in for POSIX mkdir. */
+#ifdef _WIN32
+#undef far
+#undef near
+#include <direct.h>
+#define mkdir(path, mode) _mkdir(path)
+#endif
+
 #define PI 3.14159265358979f
 #define DEG (PI / 180.0f)
 

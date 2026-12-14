@@ -70,6 +70,7 @@
 #include "scene3d_ground.h"
 
 #include <math.h>
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -165,8 +166,9 @@ typedef struct GroundScratch {
   Scene3dMesh coverRef[SCENE3D_COVERS][SCENE3D_PIECE_VARIANTS];
   float       coverTop[SCENE3D_COVERS][SCENE3D_PIECE_VARIANTS];
   signed char coverRead[SCENE3D_COVERS][SCENE3D_PIECE_VARIANTS];
-  /* White water round the miniature look's rocks in the water, put in the
-     chunk's mesh after all of its water, so that no water is drawn over it. */
+  /* White water round the miniature look's rocks in the water, and a skin's
+     dots on the deep sea (addSeaDots), put in the chunk's mesh after all of
+     its water, so that no water is drawn over them. */
   Scene3dMesh shoreFoam;
   bool        detail; /* the small things on the ground are built */
   bool        marsh;  /* swamps' reeds stand thick along water and thin
@@ -593,6 +595,16 @@ static bool gHaveProcessPalette = false;
     gPalette->colour[SCENE3D_PALI_##key][2]        \
   }
 
+/* No padding: every byte of the colours is a named field, so that two of
+ * them compare by their bytes. */
+BOLO_STATIC_ASSERT(offsetof(Scene3dGroundColours, seaBedDepth) ==
+                       offsetof(Scene3dGroundColours, spare) + 2,
+                   ground_colours_no_pad_before_numbers);
+BOLO_STATIC_ASSERT(sizeof(Scene3dGroundColours) ==
+                       offsetof(Scene3dGroundColours, riverBankSlope) +
+                           sizeof(float),
+                   ground_colours_no_pad_at_end);
+
 /* The built-in colours. */
 static const Scene3dGroundColours kBuiltIn = {
   /* grass */ { SCENE3D_PAL_BASE_GRASS },
@@ -616,6 +628,7 @@ static const Scene3dGroundColours kBuiltIn = {
   /* shore */ { SCENE3D_PAL_BASE_SHORE },
   /* riverBed */ { SCENE3D_PAL_BASE_RIVER_BED },
   /* seaBed */ { SCENE3D_PAL_BASE_SEA_BED },
+  /* seaDots */ { SCENE3D_PAL_BASE_DEEP_SEA },
   /* wall */ { SCENE3D_PAL_BASE_WALL },
   /* wallFoot */ { SCENE3D_PAL_BASE_WALL_FOOT },
   /* wallTop */ { SCENE3D_PAL_BASE_WALL_TOP },
@@ -627,11 +640,17 @@ static const Scene3dGroundColours kBuiltIn = {
   /* bridgePier */ { SCENE3D_PAL_BASE_BRIDGE_PIER },
   /* unseen */ { SCENE3D_PAL_BASE_UNSEEN },
   /* remembered */   { SCENE3D_REMEMBERED_R, SCENE3D_REMEMBERED_G,
-                       SCENE3D_REMEMBERED_B }
+                       SCENE3D_REMEMBERED_B },
+  /* roadTile .. seaBedMark */ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  /* shoreTile */ 0,
+  /* spare */ { 0, 0 },
+  /* seaBedDepth, riverBedDepth, seaDrop, riverBankSlope */
+  0.0f, 0.0f, 0.0f, 0.0f
 };
 
 void scene3dGroundColoursBuiltIn(Scene3dGroundColours *out) {
-  if (out != NULL) *out = kBuiltIn;
+  /* Copied byte for byte: looks compare by their bytes (scene3dLookSame). */
+  if (out != NULL) memcpy(out, &kBuiltIn, sizeof *out);
 }
 
 /* The colours of the chunk being built: its record's, or the process's for
@@ -753,11 +772,27 @@ static GROUND_THREAD bool gFirs = false;
 static int gProcessTreeSlots = SCENE3D_TREE_VARIANTS;
 static GROUND_THREAD int gTreeSlots = SCENE3D_TREE_VARIANTS;
 
-/* A count of kinds of tree held to its range. */
-static int treeSlotsOf(int slots) {
+/* A count of kinds of tree held to its range, without SCENE3D_TREE_SINGLE
+ * or SCENE3D_TREE_BY_TILE. */
+static int treeCountOf(int slots) {
+  slots &= ~(SCENE3D_TREE_SINGLE | SCENE3D_TREE_BY_TILE);
   return slots < SCENE3D_TREE_VARIANTS ? SCENE3D_TREE_VARIANTS
          : slots > SCENE3D_TREE_SLOTS  ? SCENE3D_TREE_SLOTS
                                        : slots;
+}
+
+/* The same, keeping SCENE3D_TREE_SINGLE and SCENE3D_TREE_BY_TILE where
+ * they are given. */
+static int treeSlotsOf(int slots) {
+  return treeCountOf(slots) |
+         (slots & (SCENE3D_TREE_SINGLE | SCENE3D_TREE_BY_TILE));
+}
+
+unsigned scene3dGroundTreeOfTile(uint8_t tile, int count) {
+  unsigned v = tile >= FOREST_SINGLE && tile <= FOREST_RIGHT
+                   ? (unsigned)(tile - FOREST_SINGLE) + 1u
+                   : 0u;
+  return (int)v < count ? v : 0u;
 }
 
 static int treesOf(int trees) {
@@ -861,7 +896,7 @@ static const struct {
   { "wall_top", 1.0f },     { "roof", 1.0f },
   { "half_wall", 0.5f },    { "half_wall_top", 0.5f },
   { "bridge_deck", 1.0f },  { "bridge_rail", 1.0f },
-  { "bridge_pier", 1.0f }
+  { "bridge_pier", 1.0f },  { "road_solid", 1.0f }
 };
 
 const char *scene3dGroundSurfaceName(int surface) {
@@ -1049,7 +1084,7 @@ static float levelOfKind(Scene3dGroundKind kind, bool painted) {
     case SCENE3D_GROUND_BOAT:
       return SCENE3D_RIVER_LEVEL;
     case SCENE3D_GROUND_DEEP_SEA:
-      return SCENE3D_SEA_LEVEL;
+      return SCENE3D_SEA_LEVEL - gColours->seaDrop;
     case SCENE3D_GROUND_BRIDGE:
       return painted ? SCENE3D_RIVER_LEVEL : 0.0f;
     default:
@@ -1059,8 +1094,48 @@ static float levelOfKind(Scene3dGroundKind kind, bool painted) {
 
 /* How far under its surface painted water's bed lies. */
 static float depthOfKind(Scene3dGroundKind kind) {
-  return kind == SCENE3D_GROUND_DEEP_SEA ? SCENE3D_SEA_DEPTH
-                                         : SCENE3D_RIVER_DEPTH;
+  if (kind != SCENE3D_GROUND_DEEP_SEA) {
+    return gColours->riverBedDepth > 0.0f ? gColours->riverBedDepth
+                                          : SCENE3D_RIVER_DEPTH;
+  }
+  if (gColours->seaBedDepth > 0.0f) return gColours->seaBedDepth;
+  return gColours->waterTile != 0 ? SCENE3D_SEA_TILE_DEPTH
+                                  : SCENE3D_SEA_DEPTH;
+}
+
+/* WaterTile On: whether two squares lie on either side of a shore, water
+ * and land, which then lend each other no colour or image: each keeps its
+ * own to the edge between them, as the 2D tiles do. Never with it Off. */
+static bool waterApart(Scene3dGroundKind a, Scene3dGroundKind b) {
+  if (gColours->waterTile == 0) return false;
+  if (a == SCENE3D_GROUND_UNSEEN || b == SCENE3D_GROUND_UNSEEN) return false;
+  return isWater(a) != isWater(b);
+}
+
+/* With a SeaDrop: whether a boat lies on the deep sea, its water then at
+ * the deep sea's level, as more of the squares beside it are deep sea than
+ * river. kinds holds the four beside it, UNSEEN off the map. */
+static bool boatOnDeepSea(const Scene3dGroundKind kinds[4]) {
+  int sea = 0, river = 0, i;
+  for (i = 0; i < 4; i++) {
+    if (kinds[i] == SCENE3D_GROUND_DEEP_SEA) sea++;
+    if (kinds[i] == SCENE3D_GROUND_RIVER || kinds[i] == SCENE3D_GROUND_BOAT) {
+      river++;
+    }
+  }
+  return sea > river;
+}
+
+bool scene3dGroundBoatOnDeepSea(const OverviewMap *om, int mx, int my) {
+  static const int side[4][2] = { { 0, -1 }, { 1, 0 }, { 0, 1 }, { -1, 0 } };
+  Scene3dGroundKind kinds[4];
+  int i;
+  for (i = 0; i < 4; i++) {
+    int x = mx + side[i][0], y = my + side[i][1];
+    kinds[i] = om != NULL && inMap(x, y) ? groundKindAt(om, x, y)
+                                         : SCENE3D_GROUND_UNSEEN;
+  }
+  return boatOnDeepSea(kinds);
 }
 
 /* Reads one square. Off the map and never seen both come back as unseen. */
@@ -1080,6 +1155,10 @@ static void readSquare(GroundSquare *sq, const OverviewMap *om,
   sq->kind = groundKindAt(om, mx, my);
   if (sq->kind == SCENE3D_GROUND_UNSEEN) return;
   level = levelOfKind(sq->kind, painted);
+  if (sq->kind == SCENE3D_GROUND_BOAT && gColours->seaDrop > 0.0f &&
+      scene3dGroundBoatOnDeepSea(om, mx, my)) {
+    level = levelOfKind(SCENE3D_GROUND_DEEP_SEA, painted);
+  }
   if (heights != NULL) {
     sq->height = SCENE3D_HEIGHT_AT(heights, mx, my);
     scene3dGroundCornerHeights(heights, mx, my, sq->ground);
@@ -1275,7 +1354,8 @@ static bool blendSlots(const GroundSquare *mine, const GroundSquare next[8],
   *slots = 0;
   for (i = 0; i < 9; i++) {
     const GroundSquare *sq = i == 8 ? mine : &next[i];
-    int surface = blendSurfaceOf(sq->kind);
+    int surface = blendSurfaceOf(waterApart(mine->kind, sq->kind) ? mine->kind
+                                                                  : sq->kind);
     if (surface < 0) continue;
     any = any || surfaceHasImage(surface);
     *slots |= (uint32_t)(surface + 1)
@@ -1316,6 +1396,7 @@ static void groundColours(const GroundSquare *mine, const GroundSquare next[8],
     int count = 1;
     for (k = 0; k < 3; k++) sum[k] = own[k];
     for (i = 0; i < 3; i++) {
+      if (waterApart(mine->kind, next[kCornerShare[c][i]].kind)) continue;
       if (softColour(&next[kCornerShare[c][i]], other)) {
         for (k = 0; k < 3; k++) sum[k] += other[k];
         count++;
@@ -2040,6 +2121,57 @@ static void ultraMarkDeck(Scene3dMesh *out, uint32_t first, bool roadX,
 
 #define RAIL_WIDE   0.05f
 
+/* BridgePosts On: the 2D bridge tile's rail is a row of posts, each three
+ * pixels deep from the square's edge and three or four along, grey with a
+ * black middle, water between them in the two outer rows. The deck starts
+ * at the third row (POST_DECK_EDGE). The posts stand at these pixels along
+ * each railed side, as the tile has them. */
+#define POST_PIXEL     (1.0f / 16.0f)
+#define POST_DEEP      3
+#define POST_DECK_EDGE (2.0f / 16.0f)
+static const int kPostAlong[3][2] = { { 0, 3 }, { 6, 10 }, { 13, 16 } };
+
+/* The square's rectangle (x0, z0, x1, z1) of pixels u0..u1 along a side and
+ * d0..d1 in from it: side 0 north, 1 south, 2 east, 3 west, as next has
+ * them. Along runs west to east on north and south, north to south on east
+ * and west. */
+static void postRect(int side, int u0, int u1, int d0, int d1, float r[4]) {
+  float a = (float)u0 * POST_PIXEL, b = (float)u1 * POST_PIXEL;
+  float c = (float)d0 * POST_PIXEL, d = (float)d1 * POST_PIXEL;
+  switch (side) {
+    case 0:  r[0] = a; r[1] = c; r[2] = b; r[3] = d; break;
+    case 1:  r[0] = a; r[1] = 1.0f - d; r[2] = b; r[3] = 1.0f - c; break;
+    case 2:  r[0] = 1.0f - d; r[1] = a; r[2] = 1.0f - c; r[3] = b; break;
+    default: r[0] = c; r[1] = a; r[2] = d; r[3] = b; break;
+  }
+}
+
+/* One post of a bridge's rail (BridgePosts On), pixels u0..u1 along `side`
+ * and POST_DEEP in from it: grey sides from under the deck to RAIL_HIGH
+ * over it, and a grey top with a black middle, as the 2D tile draws it. */
+static bool addBridgePost(Scene3dMesh *out, int mx, int my, int side, int u0,
+                          int u1, float deckY, const uint8_t greyCol[4],
+                          const uint8_t blackCol[4]) {
+  const int us[4] = { u0, u0 + 1, u1 - 1, u1 };
+  const float top = deckY + RAIL_HIGH;
+  float r[4];
+  bool ok;
+  int i, j;
+  postRect(side, u0, u1, 0, POST_DEEP, r);
+  ok = addBoxIn(out, mx, my, r[0], r[1], r[2], r[3], deckY - DECK_THICK, top,
+                greyCol, SCENE3D_FACE_SIDES | SCENE3D_FACE_DOWN,
+                SCENE3D_MATERIAL_PLAIN);
+  for (i = 0; i < 3 && ok; i++) {
+    for (j = 0; j < 3 && ok; j++) {
+      postRect(side, us[i], us[i + 1], j, j + 1, r);
+      ok = addBoxIn(out, mx, my, r[0], r[1], r[2], r[3], top, top,
+                    (i == 1 && j == 1) ? blackCol : greyCol, SCENE3D_FACE_UP,
+                    SCENE3D_MATERIAL_PLAIN);
+    }
+  }
+  return ok;
+}
+
 /* A bridge's deck, rails and pier over the water already drawn. Each side of
  * the square is settled on its own by what lies past it. Past water the deck
  * stops DECK_EDGE short and has a kerb and a rail. Past anything else,
@@ -2064,16 +2196,20 @@ static bool addBridge(Scene3dMesh *out, int mx, int my,
   bool roadX, roadZ, ok = true;
   int i, j;
 
+  const bool posts = gColours->bridgePosts != 0;
+  const float edge = posts ? POST_DECK_EDGE : DECK_EDGE;
+
   for (i = 0; i < 4; i++) {
     rail[i] = isWater(next[i].kind) && next[i].kind != SCENE3D_GROUND_BRIDGE;
     deck[i] = deckY;
   }
-  z0 = rail[0] ? DECK_EDGE : 0.0f;
-  z1 = rail[1] ? 1.0f - DECK_EDGE : 1.0f;
-  x1 = rail[2] ? 1.0f - DECK_EDGE : 1.0f;
-  x0 = rail[3] ? DECK_EDGE : 0.0f;
-  roadX = rail[0] && rail[1] && !rail[2] && !rail[3];
-  roadZ = rail[2] && rail[3] && !rail[0] && !rail[1];
+  z0 = rail[0] ? edge : 0.0f;
+  z1 = rail[1] ? 1.0f - edge : 1.0f;
+  x1 = rail[2] ? 1.0f - edge : 1.0f;
+  x0 = rail[3] ? edge : 0.0f;
+  /* With posts the deck is all asphalt, edge to edge, as the tile's is. */
+  roadX = !posts && rail[0] && rail[1] && !rail[2] && !rail[3];
+  roadZ = !posts && rail[2] && rail[3] && !rail[0] && !rail[1];
   shaded(asphaltCol, gColours->road, 1.0f, tint);
   shaded(lineCol, gColours->roadLines, 1.0f, tint);
   shaded(kerbCol, gColours->bridgeEdge, 1.0f, tint);
@@ -2087,12 +2223,12 @@ static bool addBridge(Scene3dMesh *out, int mx, int my,
                          asphaltCol, lineCol, SCENE3D_SURFACE_BRIDGE_DECK);
   } else {
     cutX[0] = x0;
-    cutX[1] = rail[3] ? ROAD_EDGE : x0;
-    cutX[2] = rail[2] ? 1.0f - ROAD_EDGE : x1;
+    cutX[1] = rail[3] && !posts ? ROAD_EDGE : x0;
+    cutX[2] = rail[2] && !posts ? 1.0f - ROAD_EDGE : x1;
     cutX[3] = x1;
     cutZ[0] = z0;
-    cutZ[1] = rail[0] ? ROAD_EDGE : z0;
-    cutZ[2] = rail[1] ? 1.0f - ROAD_EDGE : z1;
+    cutZ[1] = rail[0] && !posts ? ROAD_EDGE : z0;
+    cutZ[2] = rail[1] && !posts ? 1.0f - ROAD_EDGE : z1;
     cutZ[3] = z1;
     uint32_t first = out->vertCount;
     for (i = 0; i < 3 && ok; i++) {
@@ -2119,9 +2255,40 @@ static bool addBridge(Scene3dMesh *out, int mx, int my,
   markOne(out, partFirst, SCENE3D_SURFACE_BRIDGE_PIER, false, deckY);
   partFirst = out->vertCount;
 
+  /* BridgePosts On: posts where the tile has them, in place of the rails.
+     A post east or west at a corner a north or south rail also reaches is
+     that rail's. A corner with a bridge past each of its two sides and
+     water across it has a post of its own, where the two rails meet. */
+  if (posts) {
+    static const Rgb kPostMiddle = { 0, 0, 0 };
+    uint8_t holeCol[4];
+    shaded(holeCol, kPostMiddle, 1.0f, tint);
+    for (i = 0; i < 4 && ok; i++) {
+      if (!rail[i]) continue;
+      for (j = 0; j < 3 && ok; j++) {
+        if (i >= 2 && ((j == 0 && rail[0]) || (j == 2 && rail[1]))) continue;
+        ok = addBridgePost(out, mx, my, i, kPostAlong[j][0], kPostAlong[j][1],
+                           deckY, railCol, holeCol);
+      }
+    }
+    for (i = 0; i < 4 && ok; i++) {
+      Scene3dGroundKind across = next[4 + i].kind;
+      bool east = i == 1 || i == 2, south = i == 2 || i == 3;
+      if (next[kCornerSides[i][0]].kind != SCENE3D_GROUND_BRIDGE ||
+          next[kCornerSides[i][1]].kind != SCENE3D_GROUND_BRIDGE ||
+          !isWater(across) || across == SCENE3D_GROUND_BRIDGE) {
+        continue;
+      }
+      ok = addBridgePost(out, mx, my, south ? 1 : 0, east ? 13 : 0,
+                         east ? 16 : 3, deckY, railCol, holeCol);
+    }
+    /* The posts are drawn in their own colours: no rail image on them. */
+    partFirst = out->vertCount;
+  }
+
   /* The rails: those north and south run the deck's whole width, and those
      east and west fit between them. */
-  {
+  if (!posts) {
     float railZ0 = rail[0] ? z0 + RAIL_WIDE : z0;
     float railZ1 = rail[1] ? z1 - RAIL_WIDE : z1;
     const uint32_t all = SCENE3D_FACE_ALL & ~SCENE3D_FACE_DOWN;
@@ -2150,7 +2317,7 @@ static bool addBridge(Scene3dMesh *out, int mx, int my,
   /* A corner with a bridge past each of its two sides and water across it:
      the rails of those two bridges stop at this square's edges, and a piece
      of rail round the corner joins them. */
-  for (i = 0; i < 4 && ok; i++) {
+  for (i = 0; i < 4 && ok && !posts; i++) {
     Scene3dGroundKind across = next[4 + i].kind;
     bool east = i == 1 || i == 2, south = i == 2 || i == 3;
     float ax0, ax1, az0, az1, bx0, bx1, bz0, bz1;
@@ -2366,6 +2533,141 @@ static bool addWater(Scene3dMesh *out, int mx, int my, const GroundSquare *mine,
   return ok;
 }
 
+/* The dots of the 2D deep sea tiles, as (x, y) pixels of their 16 by 16,
+ * east and south from the north west corner: the open sea's, then the
+ * corners' and the sides' that screenCalcDeepSea picks beside land and
+ * river (DEEP_SEA_SOLID, then DEEP_SEA_CORN1 to 4 and DEEP_SEA_SIDE1 to 4,
+ * read from the tile sheet). Each ends at a negative x. */
+#define SEA_DOTS_MAX 13
+static const signed char kSeaDots[9][SEA_DOTS_MAX][2] = {
+  { { 0, 2 }, { 2, 3 }, { 14, 3 }, { 5, 4 }, { 8, 4 }, { 11, 4 }, { 7, 10 },
+    { 5, 11 }, { 9, 11 }, { 2, 12 }, { 12, 12 }, { 15, 12 }, { -1, 0 } },
+  { { 14, 4 }, { 10, 5 }, { 7, 11 }, { 12, 12 }, { 15, 13 }, { -1, 0 } },
+  { { 0, 3 }, { 5, 5 }, { 7, 11 }, { 3, 13 }, { 12, 13 }, { -1, 0 } },
+  { { 5, 2 }, { 14, 4 }, { 10, 5 }, { 13, 11 }, { -1, 0 } },
+  { { 0, 3 }, { 10, 3 }, { 5, 5 }, { 7, 9 }, { 3, 12 }, { -1, 0 } },
+  { { 4, 5 }, { 14, 5 }, { 10, 6 }, { 7, 12 }, { 12, 13 }, { 1, 14 },
+    { 15, 14 }, { -1, 0 } },
+  { { 0, 2 }, { 2, 3 }, { 14, 3 }, { 5, 4 }, { 8, 4 }, { 11, 4 }, { 7, 10 },
+    { 11, 11 }, { 1, 12 }, { -1, 0 } },
+  { { 0, 2 }, { 4, 3 }, { 10, 4 }, { 7, 10 }, { 5, 11 }, { 9, 11 }, { 2, 12 },
+    { 12, 12 }, { 15, 12 }, { -1, 0 } },
+  { { 0, 1 }, { 2, 2 }, { 5, 3 }, { 9, 3 }, { 7, 9 }, { 2, 11 }, { 12, 11 },
+    { -1, 0 } }
+};
+#define SEA_DOT_RISE 0.01f /* how far a dot stands over the water */
+#define SEA_DOT_SINK 0.01f /* and how far down into it it goes */
+#define SEA_DOT_FLAT 0.002f /* how far a dot painted into the surface lies
+                               over it (SeaDotsFlat), so it is drawn over
+                               the water and never through it */
+
+static void swellMarkFrom(Scene3dMesh *dest, uint32_t first, int mx, int my,
+                          const float water[2]);
+
+/* Which of kSeaDots a deep sea square shows, by screenCalcDeepSea's rules
+ * on its neighbours: deep sea beside it, or river (a boat is river there).
+ * A square never seen counts as deep sea. */
+static int seaDotsTile(const GroundSquare next[8]) {
+  bool deep[8], river[8];
+  int i;
+  for (i = 0; i < 8; i++) {
+    Scene3dGroundKind k = next[i].kind;
+    deep[i] = k == SCENE3D_GROUND_DEEP_SEA || k == SCENE3D_GROUND_UNSEEN;
+    river[i] = k == SCENE3D_GROUND_RIVER || k == SCENE3D_GROUND_BOAT;
+  }
+  /* next: 0 above, 1 below, 2 right, 3 left, then the corners from the
+     above left round to the below left (kDiagonal). */
+  if (!deep[4] && !deep[0] && !deep[3] && deep[2] && deep[1]) return 1;
+  if (!deep[5] && !deep[0] && !deep[2] && deep[3] && deep[1]) return 2;
+  if (!deep[6] && !deep[1] && !deep[2] && deep[3] && deep[0]) return 4;
+  if (!deep[7] && !deep[1] && !deep[3] && deep[2] && deep[0]) return 3;
+  if (river[3] && deep[2]) return 5;
+  if (river[1] && deep[0]) return 6;
+  if (river[0] && deep[1]) return 7;
+  if (river[2] && deep[3]) return 8;
+  return 0;
+}
+
+/* The 2D deep sea's dots on a deep sea square whose water lies flat at
+ * level, as small boxes of the skin's SeaDots standing out of it where the
+ * 2D tile has its dots. Nothing where the skin gives no SeaDots. They are
+ * drawn with what is see-through, a shade short of solid, so that the pass
+ * that darkens creases does not ring each with the deep water's bed round
+ * it; out is the mesh that goes in after all of the chunk's water
+ * (GroundScratch.shoreFoam). Their vertices ride the swell of water
+ * (swellWater) at ultra quality. With SeaDotsShallow and SeaDotsDeep they
+ * lie under the water instead, solid tops alone, and out is the chunk's
+ * own mesh. */
+static bool addSeaDots(Scene3dMesh *out, int mx, int my,
+                       const GroundSquare next[8], float level,
+                       const float water[2], const uint8_t tint[4]) {
+  const signed char (*dot)[2];
+  uint8_t col[4];
+  uint32_t first = out->vertCount;
+  int i;
+  if (memcmp(gColours->seaDots, gColours->deepSea,
+             sizeof(gColours->seaDots)) == 0) {
+    return true;
+  }
+  bool under = gColours->seaDotsDeep > 0 && !gColours->seaDotsFlat;
+  bool flat = gColours->seaDotsFlat != 0;
+  shaded(col, gColours->seaDots, 1.0f, tint);
+  /* Under the water they are solid, drawn before any water, which is then
+     drawn over them and mutes them; their tops alone, which cast no
+     shadow, as level ground does not. */
+  col[3] = under || flat ? 255 : 254;
+  dot = kSeaDots[seaDotsTile(next)];
+  for (i = 0; i < SEA_DOTS_MAX && dot[i][0] >= 0; i++) {
+    float fx = (float)dot[i][0] / 16.0f, fz = (float)dot[i][1] / 16.0f;
+    float top = level + SEA_DOT_RISE, foot = level - SEA_DOT_SINK;
+    uint8_t c[4];
+    memcpy(c, col, sizeof c);
+    if (flat) {
+      /* SeaDotsFlat: a pixel of the 2D tile painted into the surface, its
+         top alone, solid water of the dots' colour, so that it is lit,
+         glints and reflects the sky as the water round it does. */
+      if (!addBoxIn(out, mx, my, fx, fz, fx + 1.0f / 16.0f,
+                    fz + 1.0f / 16.0f, level, level + SEA_DOT_FLAT, c,
+                    SCENE3D_FACE_UP, SCENE3D_MATERIAL_WATER)) {
+        return false;
+      }
+      continue;
+    }
+    if (under) {
+      /* SeaDotsShallow .. SeaDotsDeep: each dot at its own depth, the same
+         every build, picked by its place, as flat as a dot at the surface
+         is tall. */
+      float lo = (float)gColours->seaDotsShallow / 100.0f;
+      float hi = (float)gColours->seaDotsDeep / 100.0f;
+      float pick = (float)(hashSquare(mx * 16 + dot[i][0], my * 16 + dot[i][1],
+                                      2711u) & 1023u) / 1023.0f;
+      top = level - (lo + (hi - lo) * pick);
+      foot = top - (SEA_DOT_RISE + SEA_DOT_SINK);
+    }
+    if (!addBoxIn(out, mx, my, fx, fz, fx + 1.0f / 16.0f, fz + 1.0f / 16.0f,
+                  foot, top, c,
+                  under ? SCENE3D_FACE_UP
+                        : SCENE3D_FACE_UP | SCENE3D_FACE_SIDES,
+                  SCENE3D_MATERIAL_PLAIN)) {
+      return false;
+    }
+    if (under) {
+      /* Their material named in the tag, so that the drawer keeps their
+         level tops out of the shadow map, as it does level ground's. */
+      uint32_t v;
+      for (v = out->vertCount - 4; v < out->vertCount; v++) {
+        out->verts[v].tag[0] = SCENE3D_MATERIAL_PLAIN;
+        /* Under the deep sea, all of it the deep sea's, for the drawer's
+           WaterAbsorption. */
+        out->verts[v].tag[1] =
+            gColours->seaBedMark != 0 ? SCENE3D_BED_SEA - 1.0f : 0.0f;
+      }
+    }
+  }
+  if (gMiniature) swellMarkFrom(out, first, mx, my, water);
+  return true;
+}
+
 /* ---- the soft ground ---- */
 
 /* The painted ground is one continuous surface. Each square's own height
@@ -2413,6 +2715,24 @@ typedef struct SoftCtx {
      (softBeach): the land runs down into the water over a band that wanders in
      and out along the shore and is steeper in some stretches than others. */
   bool                   beach;
+  /* CraterTile On (Scene3dGroundColours.craterTile): a crater among land is
+     a square pit, its side falling inside its own square from the land's
+     edge (softEval). */
+  bool                   craterTile;
+  /* WaterTile On (Scene3dGroundColours.waterTile): where land meets water
+     the land keeps its height to its square's edge and the bank falls
+     inside the water's square, square at the corners, as CraterTile's. */
+  bool                   waterTile;
+  /* ShoreTile On, or WaterTile On (Scene3dGroundColours.shoreTile,
+     .waterTile): where land meets water the land keeps its height to its
+     square's edge (shoreLandDistance, or as CraterTile's with WaterTile).
+     Off, land and water blend across the shore as the rest of the ground
+     does. */
+  bool                   shoreTile;
+  /* With waterTile, how far a river's bank runs down from the land before
+     its bed is at its full depth, in squares (BankSlope); 0 for the
+     square foot, CRATER_TILE_WALL out. */
+  float                  bankSlope;
 } SoftCtx;
 
 #define SOFT_KEPT_MARGIN 3
@@ -2485,6 +2805,18 @@ static bool softFresh(int mx, int my) {
   return false;
 }
 
+/* The kind of square (mx, my), on the map, as softNode reads it; UNSEEN off
+ * the map. */
+static Scene3dGroundKind softKindAt(const SoftCtx *ctx, int mx, int my) {
+  if (!inMap(mx, my)) return SCENE3D_GROUND_UNSEEN;
+  if (ctx->om != NULL) return groundKindAt(ctx->om, mx, my);
+  if (ctx->seen != NULL) {
+    return scene3dGroundKindOfTile(scene3dGroundTileBeneath(
+        ctx->seen->tile[mx][my], ctx->seen->under[mx][my]));
+  }
+  return SCENE3D_GROUND_UNSEEN;
+}
+
 static void softNode(const SoftCtx *ctx, int mx, int my, SoftNode *n) {
   Scene3dGroundKind kind = SCENE3D_GROUND_GRASS;
   bool pill = false; /* a pillbox stands on the square */
@@ -2520,6 +2852,15 @@ static void softNode(const SoftCtx *ctx, int mx, int my, SoftNode *n) {
   n->crater = kind == SCENE3D_GROUND_CRATER;
   n->fresh = n->water && softFresh(mx, my);
   n->level = n->h + levelOfKind(kind, true);
+  if (kind == SCENE3D_GROUND_BOAT && gColours->seaDrop > 0.0f) {
+    Scene3dGroundKind side[4] = {
+      softKindAt(ctx, mx, my - 1), softKindAt(ctx, mx + 1, my),
+      softKindAt(ctx, mx, my + 1), softKindAt(ctx, mx - 1, my)
+    };
+    if (boatOnDeepSea(side)) {
+      n->level = n->h + levelOfKind(SCENE3D_GROUND_DEEP_SEA, true);
+    }
+  }
   n->bed = n->water    ? n->level - depthOfKind(kind)
            : n->crater ? n->h + CRATER_BED
                        : n->h;
@@ -2724,6 +3065,74 @@ static bool softCraterApart(const SoftNode n[4], const float share[4],
   return true;
 }
 
+/* Where land meets water (and no crater is among the four squares, nor the
+ * miniature look's beach): the land keeps its own height right up to its
+ * square's edge, as the 2D view draws it, and the bank falls to the water's
+ * bed inside the water square, within SHORE_BANK of the edge, so that the
+ * waterline lies just off the land square's edge and a corner of land stays
+ * square. Where land lies on both sides of a corner of a water square the
+ * water's corner is rounded off by SHORE_FILLET, as the 2D view's river
+ * tiles draw it. The blend that weighs land and water against each other
+ * cuts every corner on the slant and lets three water squares eat into a
+ * land square's corner. */
+#define SHORE_BANK   0.18f /* kSoftAt[1]: the bank ends on the first place
+                              in from the edge */
+#define SHORE_FILLET 0.40f
+
+/* How far the point (ex, ez) from the corner the four squares share lies
+ * from the nearest land among them, past which it is open water: 0 on land.
+ * land[k] is whether square k (north west, north east, south west, south
+ * east) is land. */
+static float shoreLandDistance(const bool land[4], float ex, float ez) {
+  float best = 1.0f;
+  int own = (ex < 0.0f ? 0 : 1) + (ez < 0.0f ? 0 : 2), k;
+  for (k = 0; k < 4; k++) {
+    float dx, dz, d;
+    if (!land[k]) continue;
+    dx = (k & 1) ? -ex : ex;
+    dz = (k & 2) ? -ez : ez;
+    dx = dx > 0.0f ? dx : 0.0f;
+    dz = dz > 0.0f ? dz : 0.0f;
+    d = sqrtf(dx * dx + dz * dz);
+    if (d < best) best = d;
+  }
+  /* The point's own square is water with land on both sides of the corner:
+     the round the 2D river tile draws there. */
+  if (!land[own] && land[own ^ 1] && land[own ^ 2]) {
+    float a = fabsf(ex), c = fabsf(ez), d;
+    if (a < SHORE_FILLET && c < SHORE_FILLET) {
+      float qa = SHORE_FILLET - a, qc = SHORE_FILLET - c;
+      d = SHORE_FILLET - sqrtf(qa * qa + qc * qc);
+    } else {
+      d = a < c ? a : c;
+    }
+    if (d < 0.0f) d = 0.0f;
+    if (d < best) best = d;
+  }
+  return best;
+}
+
+/* CraterTile On: how far the point (ex, ez) from the corner the four
+ * squares share lies from the nearest land among them, as
+ * shoreLandDistance but with no round in a corner, as the 2D crater tiles
+ * are square. 0 on land. */
+#define CRATER_TILE_WALL 0.18f /* kSoftAt[1]: the side's foot */
+static float craterTileDistance(const bool land[4], float ex, float ez) {
+  float best = 1.0f;
+  int k;
+  for (k = 0; k < 4; k++) {
+    float dx, dz, d;
+    if (!land[k]) continue;
+    dx = (k & 1) ? -ex : ex;
+    dz = (k & 2) ? -ez : ez;
+    dx = dx > 0.0f ? dx : 0.0f;
+    dz = dz > 0.0f ? dz : 0.0f;
+    d = sqrtf(dx * dx + dz * dz);
+    if (d < best) best = d;
+  }
+  return best;
+}
+
 static void softEval(const SoftCtx *ctx, float x, float z, SoftSample *s) {
   /* The four middles round the point: north west, north east, south west,
      south east. */
@@ -2861,7 +3270,72 @@ static void softEval(const SoftCtx *ctx, float x, float z, SoftSample *s) {
     }
     total += weigh[c];
   }
-  if (!beach && craterShare > 0.0f && wetLevel == 0.0f &&
+  if (!beach && ctx->craterTile && craterShare > 0.0f && wetLevel == 0.0f) {
+    /* CraterTile On, a crater among land and no water: as the 2D tile
+       draws it, the land keeps its own height right up to its square's
+       edge, and the crater's side falls inside the crater's square, within
+       CRATER_TILE_WALL of the edge, to its flat bed. A square pit with a
+       sharp rim, and no dish spilling onto the land round it. */
+    bool land[4];
+    float landW = 0.0f, landY = 0.0f, pitW = 0.0f, pitY = 0.0f, t;
+    for (k = 0; k < 4; k++) land[k] = !SOFT_BASIN(&n[k]);
+    for (c = 0; c < 4; c++) {
+      if (share[c] <= 0.0f) continue;
+      if (land[c]) {
+        landW += weigh[c];
+        landY += weigh[c] * bed[c];
+      } else {
+        pitW += weigh[c];
+        pitY += weigh[c] * bed[c];
+      }
+    }
+    t = craterTileDistance(land, u - 0.5f, v - 0.5f) / CRATER_TILE_WALL;
+    t = t > 1.0f ? 1.0f : t;
+    if (landW <= 0.0f) t = 1.0f;
+    if (pitW <= 0.0f) t = 0.0f;
+    landY = landW > 0.0f ? landY / landW : 0.0f;
+    pitY = pitW > 0.0f ? pitY / pitW : 0.0f;
+    s->y = landY + (pitY - landY) * t;
+  } else if (!beach && ctx->shoreTile &&
+             (n[0].water || n[1].water || n[2].water || n[3].water) &&
+      !(n[0].crater || n[1].crater || n[2].crater || n[3].crater) &&
+      (!SOFT_BASIN(&n[0]) || !SOFT_BASIN(&n[1]) || !SOFT_BASIN(&n[2]) ||
+       !SOFT_BASIN(&n[3]))) {
+    /* Land meets water: the land square's edge is the shore
+       (shoreLandDistance). Land and water each blend among their own as
+       before. */
+    bool land[4];
+    float landW = 0.0f, landY = 0.0f, waterW = 0.0f, waterY = 0.0f, t;
+    for (k = 0; k < 4; k++) land[k] = !SOFT_BASIN(&n[k]);
+    for (c = 0; c < 4; c++) {
+      if (share[c] <= 0.0f) continue;
+      if (land[c]) {
+        landW += weigh[c];
+        landY += weigh[c] * bed[c];
+      } else {
+        waterW += weigh[c];
+        waterY += weigh[c] * bed[c];
+      }
+    }
+    if (ctx->waterTile && ctx->bankSlope > 0.0f) {
+      /* BankSlope: a stream's bank, shallow by the land and falling
+         ever less steeply to its full depth bankSlope out, as a channel
+         is worn: 1 - (1 - d)^2. */
+      t = craterTileDistance(land, u - 0.5f, v - 0.5f) / ctx->bankSlope;
+      t = t > 1.0f ? 1.0f : t;
+      t = 1.0f - (1.0f - t) * (1.0f - t);
+    } else {
+      t = ctx->waterTile
+              ? craterTileDistance(land, u - 0.5f, v - 0.5f) / CRATER_TILE_WALL
+              : shoreLandDistance(land, u - 0.5f, v - 0.5f) / SHORE_BANK;
+    }
+    t = t > 1.0f ? 1.0f : t;
+    if (landW <= 0.0f) t = 1.0f;
+    if (waterW <= 0.0f) t = 0.0f;
+    landY = landW > 0.0f ? landY / landW : 0.0f;
+    waterY = waterW > 0.0f ? waterY / waterW : 0.0f;
+    s->y = landY + (waterY - landY) * t;
+  } else if (!beach && craterShare > 0.0f && wetLevel == 0.0f &&
       softCraterApart(n, share, raw, bed, &s->y)) {
     /* Craters that meet only at a corner. */
   } else {
@@ -2967,6 +3441,10 @@ float scene3dGroundHeightAtIn(const Scene3dGroundSeen *seen,
                              ? seen->miniature == 1 &&
                                    (seen->surfaces & SURFACES_ALL) == 0
                              : gProcessMiniature && gProcessSurfaces == 0);
+  ctx.craterTile = coloursOf(seen)->craterTile != 0;
+  ctx.waterTile = coloursOf(seen)->waterTile != 0;
+  ctx.shoreTile = ctx.waterTile || coloursOf(seen)->shoreTile != 0;
+  ctx.bankSlope = coloursOf(seen)->riverBankSlope;
   if (heights == NULL && seen == NULL) return 0.0f;
   /* Compared as floats first: a number too big for an int, or none at all,
      is not converted. */
@@ -3063,6 +3541,8 @@ typedef struct SoftPaint {
                                  (ultraGroundCode), the colour is the
                                  square's own all over and the drawer does
                                  the rest */
+  bool  waterBed;             /* WaterTile On, a water square: its bed and
+                                 bank are the bed colour alone */
 } SoftPaint;
 
 /* How far from a point a square still counts towards its tint, in squares
@@ -3232,6 +3712,19 @@ static void softSolidColour(const SoftPaint *paint, const SoftVert *v, int mx,
   float shade = softShade(&v->s);
   int k;
 
+  if (paint->waterBed && !flat) {
+    /* WaterTile On: the water's own bed, one colour from the bank's top to
+       the bed, unshaded, as the 2D tile is one colour; the river's and the
+       sea's run into each other as the water does. */
+    for (k = 0; k < 3; k++) {
+      rgb[k] = (float)gColours->riverBed[k] +
+               ((float)gColours->seaBed[k] - (float)gColours->riverBed[k]) *
+                   v->s.sea;
+    }
+    rememberedGrey(rgb, v->tint[gRememberedKey]);
+    for (k = 0; k < 3; k++) rgb[k] *= v->tint[k];
+    return;
+  }
   if (flat) {
     for (k = 0; k < 3; k++) rgb[k] = paint->flatCol[k];
   } else {
@@ -3443,6 +3936,23 @@ static bool softTri(Scene3dMesh *out, const SoftPaint *paint, int mx, int my,
       }
       out->verts[out->vertCount - 1].tag[1] = said;
     }
+    if (paint->waterBed && gColours->riverDirt != 0 && !rock) {
+      /* RiverBedDark: the bed and its bank wear the drawer's dirt, less
+         how much of the place is the deep sea's, as its colour has it
+         (softSolidColour): the deep sea's share alone darkens with depth
+         (WaterAbsorption). */
+      out->verts[out->vertCount - 1].tag[1] =
+          SCENE3D_BED_DIRT - t[i]->s.sea;
+    } else if (gColours->seaBedMark != 0 &&
+               out->verts[out->vertCount - 1].tag[1] == 0.0f &&
+               t[i]->s.wet > 0.0f && t[i]->s.sea > 0.0f &&
+               t[i]->pos[1] < t[i]->s.water) {
+      /* WaterAbsorption: ground under the deep sea that says nothing else
+         says how much of it is the deep sea's, for the drawer, which
+         darkens that alone with depth: not a crater's floor or a river's
+         bed that lies as low. */
+      out->verts[out->vertCount - 1].tag[1] = SCENE3D_BED_SEA - t[i]->s.sea;
+    }
   }
   return true;
 }
@@ -3558,12 +4068,31 @@ static bool softWater(Scene3dMesh *out, const SoftVert *ring[], int count,
         o->rgba[k] = (uint8_t)(water[k] * v->tint[k] + 0.5f);
       }
     }
-    o->rgba[3] = SCENE3D_WATER_ALPHA(y - v->pos[1]);
+    if (gColours->waterTile != 0 && gColours->riverBankSlope <= 0.0f) {
+      /* WaterTile On: the water is as deep as its kind right up to the
+         land, as the 2D tile is one colour to its edge: no shallows and no
+         foam over the bank. With a BankSlope the water is as deep as it
+         is, clear over the shallows by the bank. */
+      float river = depthOfKind(SCENE3D_GROUND_RIVER);
+      float full = river + (depthOfKind(SCENE3D_GROUND_DEEP_SEA) - river) * sea;
+      o->rgba[3] = SCENE3D_WATER_ALPHA(y - v->pos[1] > full ? y - v->pos[1]
+                                                            : full);
+    } else {
+      o->rgba[3] = SCENE3D_WATER_ALPHA(y - v->pos[1]);
+    }
     o->uv[0] = o->uv[1] = SCENE3D_UV_NONE;
     o->tag[0] = SCENE3D_TAG_NONE;
     /* In the miniature look, one more than how far the point lies from land,
-       for the drawer's shallows. */
-    o->tag[1] = gShore ? 1.0f + shoreDistance(v->pos[0], v->pos[2]) : 0.0f;
+       for the drawer's shallows; none with WaterTile On, whose water has no
+       shallows. */
+    o->tag[1] = gShore && gColours->waterTile == 0
+                    ? 1.0f + shoreDistance(v->pos[0], v->pos[2])
+                    : 0.0f;
+    if (gColours->waterTile != 0 && gColours->riverDirt != 0) {
+      /* Over a river's bed of dirt: how much of the water is the deep
+         sea's, for how clear the drawer makes it (RiverOpacity). */
+      o->tag[1] = SCENE3D_BED_DIRT - sea;
+    }
   }
   if (across > 0) {
     int tri[SOFT_RING_MAX][3];
@@ -4548,6 +5077,52 @@ static void pieceChimneySmoke(GroundScratch *scratch, const PieceJob *job,
  * out left out. False only where memory ran out. A piece the builder lacks
  * for now is left out and the chunk built again (callModel); one it builds
  * nothing for is left out. */
+/* WallBricks On (Scene3dGroundColours.wallBricks): lays the piece's image
+ * on a face the skin marked as brick (its u SCENE3D_PIECE_BRICK_U or more)
+ * by where the face lies in the world, a square of the world to the
+ * image, so that the 2D tile's bricks run on unbroken from one piece to
+ * the next whichever way each was turned. v is a vertex already placed:
+ * its normal turned and its height the world's; tx and tz are where it
+ * lies in its square, east and south.
+ *   - An upright face: u along it, v down it. u is chosen by which way the
+ *     face looks, so that walking round a building with it on the right,
+ *     u always grows, and where two faces meet at a corner, inside or
+ *     outside, one brick follows the other with no break in the pattern.
+ *   - A slope looking south, as the 2D tiles chequer only that one: the
+ *     image laid flat from above, as the 2D tile lies.
+ *   - Any other marked face (a slope looking north, east or west, which
+ *     the 2D tiles draw plain): the place the skin gave it, its u less
+ *     SCENE3D_PIECE_BRICK_U.
+ * The drawer takes a coordinate below 0 for none, so each is moved up by
+ * BRICK_LIFT, a whole number of repeats of the image: the bricks only
+ * change every sixteenth of a repeat, and every whole repeat is sixteen of
+ * them, an even number, so the pattern is the same. */
+#define BRICK_LIFT 64.0f
+static void pieceBrickUv(Scene3dVertex *v, float tx, float tz) {
+  float nx = v->normal[0], ny = v->normal[1], nz = v->normal[2];
+  float len = sqrtf(nx * nx + ny * ny + nz * nz);
+  if (len > 0.0f) {
+    nx /= len;
+    ny /= len;
+    nz /= len;
+  }
+  if (fabsf(ny) < 0.5f) {
+    float u;
+    if (fabsf(nz) >= fabsf(nx)) {
+      u = nz < 0.0f ? tx + tz : tz - tx;
+    } else {
+      u = nx > 0.0f ? tx + tz : -(tx + tz);
+    }
+    v->uv[0] = BRICK_LIFT + u;
+    v->uv[1] = BRICK_LIFT - v->pos[1];
+  } else if (ny > 0.0f && nz > 0.0f && nz > fabsf(nx)) {
+    v->uv[0] = BRICK_LIFT + tx;
+    v->uv[1] = BRICK_LIFT + tz;
+  } else {
+    v->uv[0] -= SCENE3D_PIECE_BRICK_U;
+  }
+}
+
 static bool addPieceNow(Scene3dMesh *out, GroundScratch *scratch,
                         const PieceJob *job) {
   const PiecePlace *pl = &job->place;
@@ -4737,6 +5312,10 @@ static bool addPieceNow(Scene3dMesh *out, GroundScratch *scratch,
     v.normal[0] = tnx;
     v.normal[1] = ny;
     v.normal[2] = tnz;
+    if (gColours->wallBricks != 0 &&
+        v.uv[0] >= SCENE3D_PIECE_BRICK_U) {
+      pieceBrickUv(&v, tx, tz);
+    }
     memcpy(v.rgba, col, 4);
     scratch->pieceMap[i] = dest->vertCount;
     dest->verts[dest->vertCount++] = v;
@@ -4845,10 +5424,37 @@ static int pieceOfParapet(int i, int j, int *turn) {
   return SCENE3D_PIECE_PARAPET_CORNER;
 }
 
+/* parapet_side, or parapet_hip_w or parapet_hip_e where the skin gives
+ * them and the side's west or east end (as the piece is made, along the
+ * north side) is an outside corner: the side at that end is open too.
+ * open holds the sides' open flags in kEdges order (N, S, E, W), turn is
+ * the side's quarter turns from north (pieceOfParapet). A block square
+ * always joins on to building east or west of it, so at most one end of a
+ * side is such a corner. */
+static int parapetSideOf(int turn, const bool open[4]) {
+  /* the corner cells clockwise from the north west: a turn of t puts the
+     piece's west end at cell t and its east end at cell t + 1 */
+  static const int kCell[4][2] = { { 0, 0 }, { 2, 0 }, { 2, 2 }, { 0, 2 } };
+  int west = turn & 3, east = (turn + 1) & 3, k;
+  bool outer[2];
+  for (k = 0; k < 2; k++) {
+    const int *c = kCell[k == 0 ? west : east];
+    outer[k] = (c[0] == 0 ? open[3] : open[2]) &&
+               (c[1] == 0 ? open[0] : open[1]);
+  }
+  if (outer[0] && pieceGiven(SCENE3D_PIECE_PARAPET_HIP_W)) {
+    return SCENE3D_PIECE_PARAPET_HIP_W;
+  }
+  if (outer[1] && pieceGiven(SCENE3D_PIECE_PARAPET_HIP_E)) {
+    return SCENE3D_PIECE_PARAPET_HIP_E;
+  }
+  return SCENE3D_PIECE_PARAPET_SIDE;
+}
+
 /* ---- buildings ---- */
 
 #define WALL_BASE_COURSE 0.14f /* the darker band at a wall's foot */
-#define ROOF_RIM         0.12f /* how wide a roof's parapet is */
+#define ROOF_RIM         (gLayout->roofRim) /* how wide a roof's parapet is */
 #define ROOF_PARAPET     0.07f /* how far a parapet stands over its roof */
 #define ROOF_VENT        0.11f /* how tall the tallest thing on a roof is */
 #define WALL_CAP         0.10f /* the stone course at a building's top */
@@ -4954,7 +5560,7 @@ static bool addBuilding(Scene3dMesh *out, GroundScratch *scratch, int mx,
                         const GroundSquare next[8], const OverviewMap *om,
                         const uint8_t *heights, const Scene3dUvRect *uv,
                         const uint8_t tint[4]) {
-  static const float kCut[4] = { 0.0f, ROOF_RIM, 1.0f - ROOF_RIM, 1.0f };
+  const float kCut[4] = { 0.0f, ROOF_RIM, 1.0f - ROOF_RIM, 1.0f };
   static const float kTone[4] = { 1.0f, 0.95f, 1.04f, 0.98f };
   float baseY = (float)mine->height * SCENE3D_HEIGHT_STEP;
   float roofY = baseY + SCENE3D_WALL_HEIGHT;
@@ -5043,9 +5649,12 @@ static bool addBuilding(Scene3dMesh *out, GroundScratch *scratch, int mx,
       any = any || raised[i][j];
     }
   }
-  /* A few tones of roof, each over a block of squares two by two. */
+  /* A few tones of roof, each over a block of squares two by two, as
+     strong as the skin's RoofTones (0 for one even colour). */
   shaded(roofCol, gColours->roof,
-         kTone[hashSquare(mx >> 1, my >> 1, 59u) >> 7 & 3u], tint);
+         1.0f + (kTone[hashSquare(mx >> 1, my >> 1, 59u) >> 7 & 3u] - 1.0f) *
+                    gLayout->roofTones,
+         tint);
   /* A skin's corners, roof surface and parapets, as in the miniature
      look. */
   pieceCorners(out, scratch, mx, my, open, baseY, lowY, &lot, tint, &ok);
@@ -5077,6 +5686,9 @@ static bool addBuilding(Scene3dMesh *out, GroundScratch *scratch, int mx,
       if (!raised[i][j] && surface) continue;
       if (raised[i][j]) {
         piece = pieceOfParapet(i, j, &turn);
+        if (piece == SCENE3D_PIECE_PARAPET_SIDE) {
+          piece = parapetSideOf(turn, open);
+        }
         pieceAt(&pl, turn, baseY, lowY, &lot, tint);
         if (pieceTake(out, scratch, piece,
                       hashSquare(mx * 3 + i, my * 3 + j, 1647u), mx, my, &pl,
@@ -6252,7 +6864,7 @@ static bool ultraFlatRoof(Scene3dMesh *out, GroundScratch *scratch, int mx,
                           const GroundSquare next[8], const bool open[8],
                           float roofY, float topY, const ULook *look,
                           const uint8_t tint[4]) {
-  static const float kCut[4] = { 0.0f, ROOF_RIM, 1.0f - ROOF_RIM, 1.0f };
+  const float kCut[4] = { 0.0f, ROOF_RIM, 1.0f - ROOF_RIM, 1.0f };
   float roof[4];
   uint8_t roofCol[4], capCol[4];
   bool rim[8], raised[3][3];
@@ -6286,7 +6898,9 @@ static bool ultraFlatRoof(Scene3dMesh *out, GroundScratch *scratch, int mx,
   }
   roof[NW] = roof[SW] = roof[SE] = roof[NE] = roofY;
   ultraCol(roofCol, look->roof,
-           0.95f + 0.08f * hashUnit(hashSquare(mx, my, 761u)), tint);
+           1.0f + (0.95f + 0.08f * hashUnit(hashSquare(mx, my, 761u)) -
+                   1.0f) * gLayout->roofTones,
+           tint);
   ultraCol(capCol, look->stone, 1.0f, tint);
   /* A skin's roof surface over the whole square, under its parapets. */
   pieceAt(&pl, (int)(hashSquare(mx, my, 1641u) & 3u), baseY,
@@ -6303,6 +6917,9 @@ static bool ultraFlatRoof(Scene3dMesh *out, GroundScratch *scratch, int mx,
       if (!raised[i][j] && surface) continue;
       if (raised[i][j]) {
         piece = pieceOfParapet(i, j, &turn);
+        if (piece == SCENE3D_PIECE_PARAPET_SIDE) {
+          piece = parapetSideOf(turn, rim);
+        }
         pieceAt(&pl, turn, baseY, mine->corner[0], &lot, tint);
         if (pieceTake(out, scratch, piece,
                       hashSquare(mx * 3 + i, my * 3 + j, 1647u), mx, my, &pl,
@@ -7989,6 +8606,55 @@ static bool ultraRubble(Scene3dMesh *out, GroundScratch *scratch,
   return ok;
 }
 
+/* A half building as a skin's shot_wall, where it gives one, in either look
+ * and in a wall's line or not: the whole square, never turned. True where
+ * taken, with *ok false where it did not go in. Only a skin's own piece: a capture of
+ * the pieces asked for (gCapture) keeps to the pieces it had. */
+static bool shotWall(Scene3dMesh *out, GroundScratch *scratch, int mx, int my,
+                     const GroundSquare *mine, const uint8_t tint[4],
+                     bool *ok) {
+  PiecePlace pl;
+  PieceLot lot;
+  if (gCapture != NULL || gPieces == NULL ||
+      gPieces->variants[SCENE3D_PIECE_SHOT_WALL] == 0) {
+    return false;
+  }
+  plainPieceLot(&lot, 0.0f);
+  pieceAt(&pl, 0, (float)mine->height * SCENE3D_HEIGHT_STEP, mine->corner[0],
+          &lot, tint);
+  return pieceTake(out, scratch, SCENE3D_PIECE_SHOT_WALL,
+                   hashSquare(mx, my, 1669u), mx, my, &pl, NULL, ok);
+}
+
+/* WaterTile On: the land in a river tile's edge, as a skin's river piece
+ * for the tile (river_end1 to river_corn4; the whole river tile has
+ * none), where it gives one: from the land's height down to the bed under
+ * the water, never turned, so it stands where the 2D tile has its land.
+ * Only a skin's own piece: a capture of the pieces asked for keeps to the
+ * pieces it had. */
+static bool riverEdge(Scene3dMesh *out, GroundScratch *scratch, int mx,
+                      int my, uint8_t tile, const GroundSquare *mine,
+                      float bed, const uint8_t tint[4]) {
+  Scene3dPiece piece;
+  PiecePlace pl;
+  PieceLot lot;
+  bool ok = true;
+  if (gColours->waterTile == 0 || gCapture != NULL || gPieces == NULL ||
+      mine->kind != SCENE3D_GROUND_RIVER || tile < RIVER_END1 ||
+      tile > RIVER_CORN4 || tile == RIVER_SOLID) {
+    return true;
+  }
+  piece = (Scene3dPiece)(SCENE3D_PIECE_RIVER_END1 + (tile - RIVER_END1) -
+                         (tile > RIVER_SOLID ? 1 : 0));
+  if (gPieces->variants[piece] == 0) return true;
+  plainPieceLot(&lot, 0.0f);
+  pieceAt(&pl, 0, (float)mine->height * SCENE3D_HEIGHT_STEP, bed, &lot,
+          tint);
+  pieceTake(out, scratch, piece, hashSquare(mx, my, 1693u), mx, my, &pl, NULL,
+            &ok);
+  return ok;
+}
+
 /* A half building in the plain look: its four stumps (addHalfBuilding), or
  * a skin's pieces where it gives them: wall_breach in a wall's line (by the
  * miniature look's rule), and otherwise its floor, its broken walls along
@@ -8138,10 +8804,19 @@ int scene3dGroundTreesAtIn(int slots, int mx, int my,
   int firstSlot = (int)((h >> 4) & 3u);
   int t;
 
+  if ((slots & SCENE3D_TREE_SINGLE) != 0) {
+    /* One tree in the middle of the square, the same on every square. */
+    out[0].variant = 0u;
+    out[0].fx = 0.5f;
+    out[0].fz = 0.5f;
+    out[0].scale = 1.0f;
+    out[0].heading = 0.0f;
+    return 1;
+  }
   for (t = 0; t < count; t++) {
     uint32_t ht = hashSquare(mx, my, 17u + (uint32_t)t);
     const float *slot = kSlot[(firstSlot + t) & 3];
-    out[t].variant = (ht >> 3) % (uint32_t)treeSlotsOf(slots);
+    out[t].variant = (ht >> 3) % (uint32_t)treeCountOf(slots);
     out[t].fx = slot[0] + (hashUnit(ht) - 0.5f) * 0.18f;
     out[t].fz = slot[1] + (hashUnit(ht >> 8) - 0.5f) * 0.18f;
     out[t].scale = 0.78f + 0.30f * hashUnit(ht >> 16);
@@ -8171,6 +8846,9 @@ bool scene3dGroundForestIsDeep(const OverviewMap *om, int mx, int my) {
 static bool isRoofed(const OverviewMap *om, int mx, int my) {
   int dx, dy;
 
+  /* One tree to a square stands whole everywhere. */
+  if ((gTreeSlots & SCENE3D_TREE_SINGLE) != 0) return false;
+
   for (dy = -2; dy <= 2; dy++) {
     for (dx = -2; dx <= 2; dx++) {
       if (!isForestAt(om, mx + dx, my + dy)) return false;
@@ -8185,6 +8863,8 @@ bool scene3dGroundForestIsRoofed(const OverviewMap *om, int mx, int my) {
 
 bool scene3dGroundForestWasRoofed(const OverviewMap *om, int mx, int my) {
   int dx, dy;
+
+  if ((gTreeSlots & SCENE3D_TREE_SINGLE) != 0) return false;
 
   for (dy = -2; dy <= 2; dy++) {
     for (dx = -2; dx <= 2; dx++) {
@@ -8206,6 +8886,8 @@ int scene3dGroundRoofTreesAtIn(int slots, int mx, int my,
   int count = scene3dGroundTreesAtIn(slots, mx, my, out);
   int t;
 
+  /* One tree to a square stands as it does at a forest's edge. */
+  if ((slots & SCENE3D_TREE_SINGLE) != 0) return count;
   if (count < 3) {
     /* The slot the square's own trees leave free. */
     static const float kSlot[4][2] = {
@@ -8214,7 +8896,7 @@ int scene3dGroundRoofTreesAtIn(int slots, int mx, int my,
     uint32_t h = hashSquare(mx, my, 11u);
     uint32_t ht = hashSquare(mx, my, 41u);
     const float *slot = kSlot[(((h >> 4) & 3u) + 2u) & 3u];
-    out[2].variant = (ht >> 3) % (uint32_t)treeSlotsOf(slots);
+    out[2].variant = (ht >> 3) % (uint32_t)treeCountOf(slots);
     out[2].fx = slot[0] + (hashUnit(ht) - 0.5f) * 0.18f;
     out[2].fz = slot[1] + (hashUnit(ht >> 8) - 0.5f) * 0.18f;
     out[2].scale = 0.78f + 0.30f * hashUnit(ht >> 16);
@@ -9412,7 +10094,7 @@ static bool ultraOwnTree(GroundScratch *scratch, unsigned variant) {
 static bool ultraOwnTrees(GroundScratch *scratch) {
   unsigned v;
   if (!gFirs) return false;
-  for (v = 0; v < (unsigned)gTreeSlots; v++) {
+  for (v = 0; v < (unsigned)treeCountOf(gTreeSlots); v++) {
     if (!ultraOwnTree(scratch, v)) return false;
   }
   return true;
@@ -10147,6 +10829,10 @@ static bool addTrees(Scene3dMesh *out, GroundScratch *scratch,
     }
   }
   count = scene3dGroundTreesAt(mx, my, tree);
+  if ((gTreeSlots & SCENE3D_TREE_BY_TILE) != 0 && count > 0) {
+    tree[0].variant =
+        scene3dGroundTreeOfTile(om->tile[mx][my], treeCountOf(gTreeSlots));
+  }
   for (t = 0; t < count; t++) {
     unsigned variant = tree[t].variant;
     float fx = tree[t].fx, fz = tree[t].fz;
@@ -11574,6 +12260,28 @@ static bool roadIsPaved(const OverviewMap *om, int mx, int my) {
   return false;
 }
 
+/* Whether the 2D view draws a road square as one block of asphalt with no
+ * centre line (screencalc.c): it lies in a two by two block of road (two
+ * sides that meet at a corner join on, and the square across that corner
+ * is road too), or no side joins on at all. north to west: whether each
+ * side joins on to road. */
+static bool roadIsSolid(const OverviewMap *om, int mx, int my, bool north,
+                        bool south, bool east, bool west) {
+  static const int kDiag[4][2] = { { 1, -1 }, { 1, 1 }, { -1, 1 }, { -1, -1 } };
+  int c;
+
+  if (!north && !south && !east && !west) return true;
+  for (c = 0; c < 4; c++) {
+    int dx = kDiag[c][0], dy = kDiag[c][1];
+    bool side = (dx > 0 ? east : west) && (dy > 0 ? south : north);
+    if (side && inMap(mx + dx, my + dy) &&
+        isRoadLike(groundKindAt(om, mx + dx, my + dy))) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /* Whether a paved square has a kerb along the side this kind of square is
  * beside: open ground, and not more road, water, a pillbox or a wall. */
 static bool kerbSide(Scene3dGroundKind beside) {
@@ -11624,6 +12332,120 @@ static bool addKerb(Scene3dMesh *out, const SoftCtx *ctx, int mx, int my,
   /* Its image runs along it. */
   markOne(out, first, SCENE3D_SURFACE_KERB, !alongX, 0.0f);
   return ok;
+}
+
+/* A road laid as the 2D tiles (RoadTile): the kerb is the tiles' one pixel
+ * wide, and stands up off the asphalt by half that. */
+#define ROAD_TILE_KERB      (1.0f / 16.0f)
+#define ROAD_TILE_KERB_RISE (1.0f / 32.0f)
+
+/* Whether a road laid as the 2D tiles has a kerb along the side this kind
+ * of square is beside: anything that is not more road, and is known. */
+static bool roadTileKerbBeside(Scene3dGroundKind beside) {
+  return !isRoadLike(beside) && beside != SCENE3D_GROUND_UNSEEN;
+}
+
+/* A plain quad whose front faces the way out points, whichever order its
+ * corners come in. */
+static bool addQuadFacing(Scene3dMesh *out, const float p[4][3],
+                          const float outward[3], const uint8_t rgba[4]) {
+  float n[3], q[4][3];
+  int c, k;
+  quadNormal(n, p);
+  if (n[0] * outward[0] + n[1] * outward[1] + n[2] * outward[2] >= 0.0f) {
+    return addQuadCol(out, p, rgba, SCENE3D_MATERIAL_PLAIN, false);
+  }
+  for (c = 0; c < 4; c++) {
+    for (k = 0; k < 3; k++) q[c][k] = p[(4 - c) & 3][k];
+  }
+  return addQuadCol(out, (const float (*)[3])q, rgba, SCENE3D_MATERIAL_PLAIN,
+                    false);
+}
+
+/* A raised kerb from (fx0, fz0) to (fx1, fz1) in fractions of the square:
+ * a block ROAD_TILE_KERB_RISE high that follows the ground, cut where the
+ * ground's pieces are cut along its length, with its top, its sides and its
+ * two ends. */
+static bool addKerbBox(Scene3dMesh *out, const SoftCtx *ctx, int mx, int my,
+                       float fx0, float fz0, float fx1, float fz1,
+                       const uint8_t rgba[4]) {
+  static const float kOutX[3] = { -1.0f, 0.0f, 0.0f };
+  static const float kOutXp[3] = { 1.0f, 0.0f, 0.0f };
+  static const float kOutZ[3] = { 0.0f, 0.0f, -1.0f };
+  static const float kOutZp[3] = { 0.0f, 0.0f, 1.0f };
+  static const float kUp[3] = { 0.0f, 1.0f, 0.0f };
+  bool alongX = fx1 - fx0 >= fz1 - fz0;
+  float from = alongX ? fx0 : fz0, to = alongX ? fx1 : fz1;
+  bool ok = true;
+  int s;
+
+  for (s = 0; s < SOFT_CELLS && ok; s++) {
+    /* Its piece's corners as (x, z) fractions: 0 at the low x and z, 1 low
+       x high z, 2 high x and z, 3 high x low z; each at the ground (lo)
+       and at the top (hi). */
+    float a0 = kSoftAt[s], a1 = kSoftAt[s + 1];
+    float f[4][2], lo[4][3], hi[4][3], p[4][3];
+    int c, k;
+    if (a0 < from) a0 = from;
+    if (a1 > to) a1 = to;
+    if (a1 - a0 < 1e-5f) continue;
+    {
+      float x0 = alongX ? a0 : fx0, x1 = alongX ? a1 : fx1;
+      float z0 = alongX ? fz0 : a0, z1 = alongX ? fz1 : a1;
+      f[0][0] = x0;
+      f[0][1] = z0;
+      f[1][0] = x0;
+      f[1][1] = z1;
+      f[2][0] = x1;
+      f[2][1] = z1;
+      f[3][0] = x1;
+      f[3][1] = z0;
+    }
+    for (c = 0; c < 4; c++) {
+      lo[c][0] = hi[c][0] = (float)mx + f[c][0];
+      lo[c][2] = hi[c][2] = (float)my + f[c][1];
+      lo[c][1] = softHeightIn(ctx, mx, my, f[c][0], f[c][1]);
+      hi[c][1] = lo[c][1] + ROAD_TILE_KERB_RISE;
+    }
+    ok = addQuadFacing(out, (const float (*)[3])hi, kUp, rgba);
+    /* Each side between corners c and c + 1, and the way it faces. */
+    for (c = 0; c < 4 && ok; c++) {
+      int d = (c + 1) & 3;
+      float mid[2];
+      const float *outward;
+      mid[0] = 0.5f * (f[c][0] + f[d][0]);
+      mid[1] = 0.5f * (f[c][1] + f[d][1]);
+      if (f[c][0] == f[d][0]) {
+        outward = mid[0] <= 0.5f * (fx0 + fx1) ? kOutX : kOutXp;
+        /* An end across its length only at its first and last piece. */
+        if (alongX && ((outward == kOutX && f[c][0] > fx0) ||
+                       (outward == kOutXp && f[c][0] < fx1))) {
+          continue;
+        }
+      } else {
+        outward = mid[1] <= 0.5f * (fz0 + fz1) ? kOutZ : kOutZp;
+        if (!alongX && ((outward == kOutZ && f[c][1] > fz0) ||
+                        (outward == kOutZp && f[c][1] < fz1))) {
+          continue;
+        }
+      }
+      for (k = 0; k < 3; k++) {
+        p[0][k] = lo[c][k];
+        p[1][k] = lo[d][k];
+        p[2][k] = hi[d][k];
+        p[3][k] = hi[c][k];
+      }
+      ok = addQuadFacing(out, (const float (*)[3])p, outward, rgba);
+    }
+  }
+  return ok;
+}
+
+/* Whether a road square runs straight on, or ends: road on one side, or on
+ * two sides across from each other, and on no other. */
+static bool roadRunsStraight(bool north, bool south, bool east, bool west) {
+  return ((north || south) && !east && !west) ||
+         ((east || west) && !north && !south);
 }
 
 /* ---- painted ground in the miniature look ----
@@ -13752,6 +14574,10 @@ static bool buildSquareSoftOwn(Scene3dMesh *out, GroundScratch *scratch,
   ctx.keptY = keptY;
   ctx.keptPlain = kept != NULL ? keptPlain : NULL;
   ctx.beach = gShore;
+  ctx.craterTile = gColours->craterTile != 0;
+  ctx.waterTile = gColours->waterTile != 0;
+  ctx.shoreTile = ctx.waterTile || gColours->shoreTile != 0;
+  ctx.bankSlope = gColours->riverBankSlope;
   softNode(&ctx, mx, my, &own);
   corner[NW] = softHeightIn(&ctx, mx, my, 0.0f, 0.0f);
   corner[SW] = softHeightIn(&ctx, mx, my, 0.0f, 1.0f);
@@ -13803,6 +14629,10 @@ static bool buildSquareSoftOwn(Scene3dMesh *out, GroundScratch *scratch,
       }
     }
     for (i = 0; i < 4; i++) mine.corner[i] = low;
+    if (mine.kind != SCENE3D_GROUND_BUILDING &&
+        shotWall(out, scratch, mx, my, &mine, tint, &ok)) {
+      return ok;
+    }
     if (gMiniature) {
       if (mine.kind == SCENE3D_GROUND_BUILDING) {
         return ultraBuilding(out, scratch, mx, my, &mine, next, om, heights,
@@ -13879,6 +14709,7 @@ static bool buildSquareSoftOwn(Scene3dMesh *out, GroundScratch *scratch,
     }
   }
   paint.crater = mine.kind == SCENE3D_GROUND_CRATER;
+  paint.waterBed = gColours->waterTile != 0 && isWater(mine.kind);
   if (own.water) {
     for (i = 0; i < 8; i++) {
       paint.craterBeside = paint.craterBeside ||
@@ -13924,6 +14755,24 @@ static bool buildSquareSoftOwn(Scene3dMesh *out, GroundScratch *scratch,
     /* A road that runs north to south, or ends, wears its image turned, so
        that the image runs along the road whichever way it goes. */
     paint.flatTurned = (north || south) && !east && !west;
+    /* Where the 2D view draws the road as one block of asphalt with no
+       centre line (screencalc.c: ROAD_SOLID, ROAD_CORNER5-8, ROAD_SIDE1-4),
+       a square in a two by two block of road or a square by itself, it wears
+       the skin's line-less image, if it gives one: the road's image carries
+       the line of a straight road. */
+    if (surfaceHasImage(SCENE3D_SURFACE_ROAD_SOLID) &&
+        roadIsSolid(om, mx, my, north, south, east, west)) {
+      paint.flatSurface = SCENE3D_SURFACE_ROAD_SOLID;
+      paint.flatTurned = false;
+    }
+    /* Laid as the 2D tiles (RoadTile): a corner or a junction wears the
+       line-less image too, as the road's image carries a straight line
+       only. */
+    if (gColours->roadTile && surfaceHasImage(SCENE3D_SURFACE_ROAD_SOLID) &&
+        !roadRunsStraight(north, south, east, west)) {
+      paint.flatSurface = SCENE3D_SURFACE_ROAD_SOLID;
+      paint.flatTurned = false;
+    }
     paved = roadIsPaved(om, mx, my);
     if (paved) {
       /* A paved field: slabs out to every side of the square but one that
@@ -13945,8 +14794,9 @@ static bool buildSquareSoftOwn(Scene3dMesh *out, GroundScratch *scratch,
         bool road;
         /* The middle is always road; an arm runs out to each side the road
            goes on from, so a road stops where it ends, turns a corner as
-           one piece, and a square on its own is a patch. */
-        if (a == 1 && b == 1) {
+           one piece, and a square on its own is a patch. Laid as the 2D
+           tiles (RoadTile), all of the square is road, kerbs and all. */
+        if ((a == 1 && b == 1) || (gColours->roadTile && !paved)) {
           road = true;
         } else if (a == 1) {
           road = b == 0 ? north : south;
@@ -14042,6 +14892,51 @@ static bool buildSquareSoftOwn(Scene3dMesh *out, GroundScratch *scratch,
         }
         break;
       }
+      if (gColours->roadTile) {
+        /* Laid as the 2D tiles: the image carries the line, and a raised
+           kerb runs along every side the road does not go on from, with a
+           post at a corner the road goes round but whose square across is
+           not road (the tiles' lone kerb pixel there). */
+        static const int kDiagOf[4] = { 5, 6, 7, 4 }; /* NE, SE, SW, NW */
+        uint8_t kerbCol[4];
+        bool open[4];
+        shaded(kerbCol, gColours->kerb, 1.0f, tint);
+        for (i = 0; i < 4; i++) open[i] = roadTileKerbBeside(next[i].kind);
+        if (open[0]) {
+          ok = ok && addKerbBox(out, &ctx, mx, my, 0.0f, 0.0f, 1.0f,
+                                ROAD_TILE_KERB, kerbCol);
+        }
+        if (open[1]) {
+          ok = ok && addKerbBox(out, &ctx, mx, my, 0.0f, 1.0f - ROAD_TILE_KERB,
+                                1.0f, 1.0f, kerbCol);
+        }
+        for (i = 2; i < 4; i++) {
+          float x0 = i == 2 ? 1.0f - ROAD_TILE_KERB : 0.0f;
+          if (!open[i]) continue;
+          /* An east or west kerb stops against a north or south one. */
+          ok = ok && addKerbBox(out, &ctx, mx, my, x0,
+                                open[0] ? ROAD_TILE_KERB : 0.0f,
+                                x0 + ROAD_TILE_KERB,
+                                open[1] ? 1.0f - ROAD_TILE_KERB : 1.0f,
+                                kerbCol);
+        }
+        for (i = 0; i < 4; i++) {
+          /* Corner i between side ns (north or south) and ew (east or
+             west). */
+          int ns = i == 0 || i == 3 ? 0 : 1;
+          int ew = i < 2 ? 2 : 3;
+          float x0 = ew == 2 ? 1.0f - ROAD_TILE_KERB : 0.0f;
+          float z0 = ns == 1 ? 1.0f - ROAD_TILE_KERB : 0.0f;
+          if (open[ns] || open[ew] ||
+              !roadTileKerbBeside(next[kDiagOf[i]].kind)) {
+            continue;
+          }
+          ok = ok && addKerbBox(out, &ctx, mx, my, x0, z0,
+                                x0 + ROAD_TILE_KERB, z0 + ROAD_TILE_KERB,
+                                kerbCol);
+        }
+        break;
+      }
       /* A centre line where the road runs straight on or ends, and none
          on a corner, a junction or a square by itself. */
       /* In the miniature look the drawer paints it, worn, on the asphalt. */
@@ -14080,6 +14975,24 @@ static bool buildSquareSoftOwn(Scene3dMesh *out, GroundScratch *scratch,
     }
     default:
       break;
+  }
+  if (ok && mine.kind == SCENE3D_GROUND_DEEP_SEA && own.water) {
+    float sea[2] = { 0.0f, 0.0f };
+    if (gMiniature) {
+      SoftSample middle;
+      softEval(&ctx, (float)mx + 0.5f, (float)my + 0.5f, &middle);
+      swellWater(&mine, next,
+                 middle.wet > 0.0f ? middle.water - middle.y : 0.0f, sea);
+    }
+    /* Dots under the water go in before any water, so that the water is
+       drawn over them; as addSeaDots tells them, not those painted flat
+       into its surface. */
+    bool under = gColours->seaDotsDeep > 0 && !gColours->seaDotsFlat;
+    ok = addSeaDots(under ? out : &scratch->shoreFoam, mx, my, next,
+                    own.level, sea, tint);
+  }
+  if (ok && own.water) {
+    ok = riverEdge(out, scratch, mx, my, tile, &mine, own.bed, tint);
   }
   if (ok && pillOver && mine.kind == SCENE3D_GROUND_BRIDGE) {
     /* On the deck, which lies level with the ground. */
@@ -14672,7 +15585,8 @@ bool scene3dGroundRubbleTopsIn(const Scene3dGroundSeen *seen,
 
   memset(tops, 0, sizeof(uint8_t) * SCENE3D_SETTLE_GRID * SCENE3D_SETTLE_GRID);
   if (om == NULL || !inMap(mx, my) || tiles ||
-      scene3dGroundKindOfTile(om->tile[mx][my]) != SCENE3D_GROUND_RUBBLE) {
+      (scene3dGroundKindOfTile(om->tile[mx][my]) != SCENE3D_GROUND_RUBBLE &&
+       scene3dGroundKindOfTile(om->tile[mx][my]) != SCENE3D_GROUND_BASE)) {
     return false;
   }
   lookOf(seen, &look);
@@ -14807,6 +15721,10 @@ static void floodCtx(SoftCtx *ctx, const OverviewMap *om,
   ctx->heights = heights;
   ctx->tintX = ctx->tintY = -1;
   ctx->beach = gShore;
+  ctx->craterTile = gColours->craterTile != 0;
+  ctx->waterTile = gColours->waterTile != 0;
+  ctx->shoreTile = ctx->waterTile || gColours->shoreTile != 0;
+  ctx->bankSlope = gColours->riverBankSlope;
 }
 
 /* Puts into the vertices from `from` on of mesh how far each point of the
@@ -15283,6 +16201,10 @@ static bool buildChunk(Scene3dMesh *out, Scene3dGroundImages *images,
       ctx.keptX = ctx.keptY = 0;
   ctx.keptPlain = NULL;
       ctx.beach = gShore;
+      ctx.craterTile = gColours->craterTile != 0;
+      ctx.waterTile = gColours->waterTile != 0;
+      ctx.shoreTile = ctx.waterTile || gColours->shoreTile != 0;
+      ctx.bankSlope = gColours->riverBankSlope;
       for (x = 0; x < SOFT_KEPT_ACROSS; x++) {
         for (y = 0; y < SOFT_KEPT_ACROSS; y++) {
           softNode(&ctx, keptX + x, keptY + y,
@@ -15528,7 +16450,10 @@ void scene3dGroundSeenReset(Scene3dGroundSeen *seen) {
   if (seen->haveBuildings != 1) seen->haveBuildings = 0;
   if (seen->haveCover != 1) seen->haveCover = 0;
   if (seen->trees > SCENE3D_TREES_FIRS) seen->trees = SCENE3D_TREES_OWN;
-  if (seen->treeSlots > SCENE3D_TREE_SLOTS) seen->treeSlots = 0;
+  if ((seen->treeSlots & ~(SCENE3D_TREE_SINGLE | SCENE3D_TREE_BY_TILE)) >
+      SCENE3D_TREE_SLOTS) {
+    seen->treeSlots = 0;
+  }
   {
     int p;
     for (p = 0; p < SCENE3D_PIECES; p++) {

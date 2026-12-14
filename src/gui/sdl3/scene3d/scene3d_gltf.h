@@ -594,6 +594,10 @@ int scene3dGltfTrackAdvance(const Scene3dMesh *m, float advance[2][2]);
 #define SCENE3D_GLTF_SIZE_GROW  0.25f
 #define SCENE3D_GLTF_SIZE_LEAST 0.5f
 #define SCENE3D_GLTF_SIZE_SLACK 0.02f /* squares */
+/* A tree at least this wide both ways (in squares) spans its square, as
+ * one tree to a square (TreePlanting Single) does, and may be as low as a
+ * skin likes: it is held only to what is over it. */
+#define SCENE3D_GLTF_TREE_FILLS 0.9f
 /* The shell and each stage of the explosion are held to a looser rule, since
  * they are placed in the air and how big a burst looks is a matter of style:
  * the box of the built-in they stand in for (the explosion's own stage) grown

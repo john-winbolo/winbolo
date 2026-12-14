@@ -289,6 +289,18 @@ bool scene3dPaletteIsBuiltIn(const Scene3dPalette *p);
                                        every wing the material it carries,
                                        SCENE3D_MATERIAL_PLAIN or _GLOW
                                        (scene3dSkinPoseBird) */
+/* 20 and 21 are the drawer's own (SCENE3D_MATERIAL_SOFT in
+ * scene3d_models.h); 22 is not used. */
+#define SCENE3D_MATERIAL_SEAM 23.0f /* a seam drawn as a thin pipe along
+                                       an edge, its vertices round the
+                                       pipe's middle with their normals
+                                       pointing out from it. Carries the
+                                       pipe's radius. So that it never
+                                       thins away far off, the drawer
+                                       pushes each vertex out along its
+                                       normal until the pipe is about a
+                                       pixel across (SEAM_MIN_PIXELS in
+                                       scene3d.vert.hlsl) */
 /* Trees, SCENE3D_MATERIAL_LEAVES, _LEAVES_FAR and _CANOPY, are drawn
  * see-through where they stand in front of a tank or a builder
  * (scene3dEntitiesClearings), over its silhouette alone and solid round it,
@@ -309,6 +321,19 @@ bool scene3dPaletteIsBuiltIn(const Scene3dPalette *p);
  * the tree keeps its outline when the crown takes over. */
 #define SCENE3D_CARRY_SETTLE 4.0f
 #define SCENE3D_LEAF_SETTLED 0.9f /* as scene3d.vert.hlsl has it */
+/* What a SCENE3D_MATERIAL_GROUND vertex of a river's bed or bank carries
+ * where a skin gives the bed a pattern of dirt (RiverBedDark), less how
+ * much of the place is the deep sea's, 0 to 1: the drawer lays the dirt
+ * there (scene3d.frag.hlsl reads any tag[1] from -3.5 to -1.5), and darkens
+ * the deep sea's share with depth (WaterAbsorption). Level ground like that
+ * casts on nothing but itself. The water over it carries the same. */
+#define SCENE3D_BED_DIRT -2.0f
+/* What ground under the deep sea that carries nothing else carries where a
+ * skin darkens it with depth (WaterAbsorption), less how much of it is the
+ * deep sea's, more than 0 and up to 1; and the dots under the deep sea
+ * (SeaDotsDeep) carry this less 1. Read by scene3d.frag.hlsl from any
+ * tag[1] below -3.5. Level ground like that casts on nothing but itself. */
+#define SCENE3D_BED_SEA -4.0f
 /* What to add to the tag[0] of a SCENE3D_MATERIAL_LEAVES vertex (or, with the
  * same meaning, a SCENE3D_MATERIAL_TUFT one) that stands dx
  * squares east and dz south of its tree's trunk, each within 0.49: the
@@ -516,6 +541,9 @@ void scene3dEntitiesSetStyle(uint32_t style);
 typedef struct Scene3dEntityState Scene3dEntityState;
 int scene3dEntitiesClearingsIn(const Scene3dEntityState *state,
                                float (*clear)[4], int max);
+/* Which of those clearings is the player's own tank's, -1 for none: the
+ * drawer tinges the trees between it and the eye over it. */
+int scene3dEntitiesSelfClearingIn(const Scene3dEntityState *state);
 /* The squares in sight that have just become forest, whose trees the drawer
  * grows up out of the ground: for each, the square's x and y, how far its
  * trees have grown, 0..1, and the height of the ground at its middle.

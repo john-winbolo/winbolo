@@ -198,6 +198,18 @@ void sdl3DrawSetScene3dInClassic(bool on);
 bool sdl3DrawIsScene3dInClassic(void);
 bool sdl3DrawGetScene3dClassicRect(float *outX, float *outY, float *outW,
                                    float *outH);
+/* The 2D view drawn by the 3D view: with it set, and the 3D scene itself not
+   on, the classic window's play field, or the full screen map in its frame,
+   is drawn by the 3D view with the 3D skin, looking straight down from high
+   up with north at the top on the very squares the 2D view shows at its
+   scroll and zoom (scene3dViewSetFlat), and the 2D view's own marks, the
+   build cursor, the names, the gunsight and the pill and base numbers, are
+   drawn over it where the 2D view draws them. Everything else stays the 2D
+   view's: its scrolling, zoom, pointer, keys and panels. The full screen map
+   zoomed out to where it draws its squares plainly is drawn as ever, and so
+   is any frame the scene cannot be drawn in. Setting it on where the 3D view
+   is not available does nothing, and it is never on in the touch layout. */
+void sdl3DrawSetScene3dFlat(bool on);
 /* Under Classic Mode and under an overview window of None the 3D picture is
    kept to the squares the classic view shows at its scroll, read with each
    snapshot (scene3dViewSetWindow), for a player and not a spectator.
@@ -216,7 +228,7 @@ int  sdl3DrawScene3dTakePictureResult(void);
    it starts, for none. While `on` the scene takes the whole window, outside
    the touch layout, with no panel, ping or marker drawn over it. While
    `camera` too the camera is photo mode's: at `slide` and `zoom`, turning
-   at once, never kept north up, and straight down at the top of the slide.
+   at once, and straight down only at the top of the slide.
    `markers` false leaves the gunsight's marker, the base beams and the grid
    out of the scene. */
 typedef struct Sdl3DrawScene3dPhoto {

@@ -228,12 +228,17 @@ float scene3dRevealLitAt(const Scene3dReveal *r, int mx, int my) {
 }
 
 bool scene3dRevealStep(Scene3dReveal *r, float dt) {
+  return scene3dRevealStepAt(r, dt, 1.0f);
+}
+
+bool scene3dRevealStepAt(Scene3dReveal *r, float dt, float speed) {
   int x0, y0, x1, y1, x, y;
   float up, down;
   bool changed = false;
 
   if (r == NULL || !scene3dRevealMoving(r) || !(dt > 0.0f)) return false;
   if (dt > SCENE3D_REVEAL_STEP_MAX) dt = SCENE3D_REVEAL_STEP_MAX;
+  if (speed > 0.0f) dt *= speed;
   up = dt / SCENE3D_REVEAL_IN_SECS;
   down = dt / SCENE3D_REVEAL_OUT_SECS;
 

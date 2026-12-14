@@ -234,7 +234,25 @@ extern "C" {
   X(WRECK_INSIDE,   "wreck_inside",   BRICK, false)                \
   X(SPILL_STRIP,    "spill_strip",    BRICK, true)                 \
   X(RUBBLE_HEAP,    "rubble_heap",    BRICK, true)                 \
-  X(RUBBLE_WALL,    "rubble_wall",    BRICK, true)
+  X(RUBBLE_WALL,    "rubble_wall",    BRICK, true)                 \
+  X(PARAPET_HIP_W,  "parapet_hip_w",  STONE, false)                \
+  X(PARAPET_HIP_E,  "parapet_hip_e",  STONE, false)                \
+  X(SHOT_WALL,      "shot_wall",      BRICK, false)                \
+  X(RIVER_END1,     "river_end1",     BRICK, false)                \
+  X(RIVER_END2,     "river_end2",     BRICK, false)                \
+  X(RIVER_END3,     "river_end3",     BRICK, false)                \
+  X(RIVER_END4,     "river_end4",     BRICK, false)                \
+  X(RIVER_SURROUND, "river_surround", BRICK, false)                \
+  X(RIVER_SIDE1,    "river_side1",    BRICK, false)                \
+  X(RIVER_SIDE2,    "river_side2",    BRICK, false)                \
+  X(RIVER_ONESIDE1, "river_oneside1", BRICK, false)                \
+  X(RIVER_ONESIDE2, "river_oneside2", BRICK, false)                \
+  X(RIVER_ONESIDE3, "river_oneside3", BRICK, false)                \
+  X(RIVER_ONESIDE4, "river_oneside4", BRICK, false)                \
+  X(RIVER_CORN1,    "river_corn1",    BRICK, false)                \
+  X(RIVER_CORN2,    "river_corn2",    BRICK, false)                \
+  X(RIVER_CORN3,    "river_corn3",    BRICK, false)                \
+  X(RIVER_CORN4,    "river_corn4",    BRICK, false)
 
 /* The ground cover pieces (Ground cover, below), numbered on from the
  * building pieces. X(key, name, word, grounds): the piece's file name, its
@@ -536,7 +554,15 @@ bool scene3dPieceSetAny(const Scene3dPieceSet *set);
  *                 how much of that weathering shows, 0 none to 1 as much
  *                 as on the 3D view's own buildings.
  *   chimneySmoke  the share of the chimneys that smoke at ultra quality
- *                 (scene3d_chimney.h), 0 none to 1 every one. */
+ *                 (scene3d_chimney.h), 0 none to 1 every one.
+ *   roofRim       how wide, in squares, the strip along a flat roof's open
+ *                 side is: the parapet of the 3D view's own buildings, and
+ *                 the ground a skin's parapet pieces stand on, the roof
+ *                 itself lying inside it.
+ *   roofTones     how much a flat roof's colour changes from one block of
+ *                 squares to the next, 0 none (one even colour, so only
+ *                 the light makes it lighter or darker) to 1 the built-in.
+ *                 */
 typedef struct Scene3dBuildings {
   int32_t lotSizeMin;
   int32_t lotSizeMax;
@@ -555,6 +581,8 @@ typedef struct Scene3dBuildings {
   int32_t pieceWeathering;
   float   pieceWeatheringAmount;
   float   chimneySmoke;
+  float   roofRim;
+  float   roofTones;
 } Scene3dBuildings;
 
 /* The ranges, and the built-in values. */
@@ -599,6 +627,22 @@ typedef struct Scene3dBuildings {
 #define SCENE3D_BUILD_SMOKE_MIN      0.0f
 #define SCENE3D_BUILD_SMOKE_MAX      1.0f
 #define SCENE3D_BUILD_SMOKE          0.25f
+#define SCENE3D_BUILD_RIM_MIN        0.05f
+#define SCENE3D_BUILD_RIM_MAX        0.5f
+
+/* A building piece's vertex whose u is this or more (far past any image's
+ * own) is marked as brick: with the skin's WallBricks On, the 3D view lays
+ * the piece's image on its face by where the face lies in the world, so
+ * that the image's pattern runs on from one piece to the next (see
+ * docs/SKINS.md, WallBricks). With it Off, or with a 3D view that knows
+ * nothing of it, the image repeats every 1.0, so u less this is the place
+ * the face takes. 512 is a whole number of repeats, and positive, as a
+ * coordinate below 0 is none; under SCENE3D_GLTF_READ_UV_MAX. */
+#define SCENE3D_PIECE_BRICK_U        512.0f
+#define SCENE3D_BUILD_RIM            0.12f
+#define SCENE3D_BUILD_TONES_MIN      0.0f
+#define SCENE3D_BUILD_TONES_MAX      1.0f
+#define SCENE3D_BUILD_TONES          1.0f
 
 /* The built-in rules, zeroed whole first; and the same as a constant. */
 void scene3dBuildingsBuiltIn(Scene3dBuildings *out);

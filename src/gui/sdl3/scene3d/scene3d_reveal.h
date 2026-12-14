@@ -129,6 +129,9 @@ void scene3dRevealAim(Scene3dReveal *r, const OverviewMap *om);
  * there exactly, 0 or 1, and once every square has, steps do nothing until
  * the next aim changes something. */
 bool scene3dRevealStep(Scene3dReveal *r, float dt);
+/* The same, with the clock run `speed` times as fast after dt is held to
+ * SCENE3D_REVEAL_STEP_MAX (a skin's RevealSpeed); 0 or less is 1. */
+bool scene3dRevealStepAt(Scene3dReveal *r, float dt, float speed);
 
 /* Puts every square still on its way at its end at once: for a view that
  * has not been drawn for a while, which should show the ground as it is now

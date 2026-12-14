@@ -983,12 +983,14 @@ static void applySettings(void) {
      along its exact facing under free steering, where hull and aim agree. */
   scene3dViewSetHullFollows(s_view, gameFrontView3dHullFollows && !s_freeSteering);
   scene3dViewSetBaseBeams(s_view, gameFrontView3dHudBaseBeams);
-  scene3dViewSetGrid(s_view, gameFrontView3dGrid);
+  /* The skin's Grid=On or Off overrules the player's setting. */
+  scene3dViewSetGrid(s_view, scene3dViewSkinGrid(s_view, gameFrontView3dGrid));
   scene3dViewSetGunsightShown(s_view, true);
   scene3dViewSetShake(s_view, gameFrontView3dShake);
-  scene3dViewSetCameraNorthUp(s_view, gameFrontView3dNorthUp);
+  scene3dViewSetCameraTopDown(s_view, gameFrontView3dTopDown);
   scene3dViewSetCameraTopPitch(s_view, gameFrontView3dTopAngle);
   scene3dViewSetCameraTurnTime(s_view, gameFrontView3dTurnTime);
+  scene3dViewSetCameraHeadingMode(s_view, gameFrontView3dCamHeading);
   scene3dViewSetClouds(s_view, gameFrontView3dClouds);
   scene3dViewSetCloudsOverhead(s_view, gameFrontView3dCloudsOverhead);
   Scene3dViewBlurs blurs;

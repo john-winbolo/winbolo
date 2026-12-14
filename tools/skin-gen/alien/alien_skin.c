@@ -40,6 +40,16 @@
 #include "scene3d_skin.h"
 #include "stb_image_write.h"
 
+#if defined(_WIN32)
+/* For WINBOLO_BUILD_SKINS on MSVC: mkdir there takes no mode
+   (direct.h), and windows.h, which the headers above can pull in, makes
+   far and near into macros. */
+#include <direct.h>
+#define mkdir(path, mode) _mkdir(path)
+#undef far
+#undef near
+#endif
+
 #define PI 3.14159265358979f
 #define DEG (PI / 180.0f)
 
@@ -2238,6 +2248,17 @@ static void makeGround(void) {
       gput(x, y, r, gg, b);
     }
   gsave("road");
+  /* the same plates with no lines, for a square in a two by two block of
+     road or one by itself, which the 2D view draws as one block */
+  for (int y = 0; y < GN; y++)
+    for (int x = 0; x < GN; x++) {
+      float n = fbm(x, y, GN, 16, 2, 14);
+      float g = 46 + 16 * n;
+      float r = g, gg = g, b = g + 12;
+      if (x % 64 < 2 || y % 64 < 2) { r *= 0.6f; gg *= 0.6f; b *= 0.6f; }
+      gput(x, y, r, gg, b);
+    }
+  gsave("road_solid");
   for (int y = 0; y < GN; y++)
     for (int x = 0; x < GN; x++) {
       int id;

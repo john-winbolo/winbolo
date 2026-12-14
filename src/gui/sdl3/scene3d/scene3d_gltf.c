@@ -413,6 +413,7 @@ static const char *materialName(int material, int side) {
   if (material == (int)SCENE3D_MATERIAL_TRACK && side != 0) {
     return side == 1 ? "track_left" : "track_right";
   }
+  if (material == (int)SCENE3D_MATERIAL_SEAM) return "seam";
   if (material >= 0 &&
       material < (int)(sizeof(kNames) / sizeof(kNames[0]))) {
     return kNames[material];
@@ -1799,6 +1800,7 @@ static int materialOfName(const char *s, int *side) {
     *side = 2;
     return (int)SCENE3D_MATERIAL_TRACK;
   }
+  if (strcmp(s, "seam") == 0) return (int)SCENE3D_MATERIAL_SEAM;
   for (i = 0; i < (int)(sizeof(kNames) / sizeof(kNames[0])); i++) {
     if (strcmp(s, kNames[i]) == 0) return i;
   }
@@ -3993,6 +3995,12 @@ bool scene3dGltfSizeCheck(const Scene3dMesh *m, int what, int param,
         if (fhi[k] > bhi[k]) bhi[k] = fhi[k];
       }
     }
+    /* And it may fill its square from side to side, as one tree to a
+       square (TreePlanting Single) does. */
+    for (k = 0; k < 3; k += 2) {
+      if (blo[k] > -0.5f) blo[k] = -0.5f;
+      if (bhi[k] < 0.5f) bhi[k] = 0.5f;
+    }
   }
   scene3dMeshFree(&built);
   if (!have) {
@@ -4025,6 +4033,17 @@ bool scene3dGltfSizeCheck(const Scene3dMesh *m, int what, int param,
     if (hi[k] > bhi[k] + grow) {
       *reason = kOut[k];
       return false;
+    }
+    /* A base lies flat on its square, and may be as low as a skin likes:
+       its height is held only to what is over it. */
+    if (k == 1 && what == (int)SCENE3D_MODEL_BASE) continue;
+    /* So may a tree that fills its square from side to side (one tree to a
+       square, TreePlanting Single): a bush covers its square however low. */
+    if (k == 1 &&
+        (what == (int)SCENE3D_MODEL_TREE || what == SCENE3D_GLTF_TREE_FAR) &&
+        hi[0] - lo[0] >= SCENE3D_GLTF_TREE_FILLS &&
+        hi[2] - lo[2] >= SCENE3D_GLTF_TREE_FILLS) {
+      continue;
     }
     if (hi[k] - lo[k] < (lhi[k] - llo[k]) * least) {
       *reason = effect ? kLessEffect[k] : kLess[k];

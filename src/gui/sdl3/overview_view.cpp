@@ -191,6 +191,10 @@ struct OverviewView {
     int            targetW;
     int            targetH;
 
+    /* A render draws the player's marks alone on a clear picture
+     * (overviewViewSetMarksOnly). */
+    bool           marksOnly;
+
     /* The fog overlay: one texel to a map square, stretched over the whole map
      * and sampled nearest, so a boundary lands on the square it belongs to at
      * every zoom. Bound to a renderer the same way the offscreen above is. The
@@ -866,6 +870,7 @@ static void overviewViewDrawEntities(OverviewView *v,
 
     SDL_memset(&ov, 0, sizeof(ov));
     ov.simpleTanks = simple;
+    ov.marksOnly   = v->marksOnly;
 
     /* Where a build will land, from the same mouse_square sprite the main view
      * draws. Solid while cursor mode is on or the pointer is over the map (the
@@ -917,6 +922,16 @@ static void overviewViewDrawEntities(OverviewView *v,
 
     mapViewDrawOverlay(&ctx, &ov, tks, lgms, sb, originX, originY,
                        tileW, tileH, 0.0f, 0.0f);
+}
+
+extern "C" void overviewViewSetMarksOnly(OverviewView *v, bool on) {
+    if (v != NULL) v->marksOnly = on;
+}
+
+extern "C" bool overviewViewDrawsSimple(const OverviewView *v,
+                                        bool ownsWindow) {
+    return v != NULL &&
+           overviewViewSimple(overviewCameraZoomScale(&v->cam), ownsWindow);
 }
 
 extern "C" OverviewView *overviewViewCreate(void) {
@@ -1006,7 +1021,8 @@ extern "C" void overviewViewRenderOffscreen(OverviewView *v, SDL_Renderer *r,
     if (!overviewViewEnsureTarget(v, r, w, h)) return;
 
     SDL_SetRenderTarget(r, v->target);
-    SDL_SetRenderDrawColor(r, 0, 0, 0, 255);
+    /* The marks alone go on a clear picture, to lie over another. */
+    SDL_SetRenderDrawColor(r, 0, 0, 0, v->marksOnly ? 0 : 255);
     SDL_RenderClear(r);
 
     /* Going into an item view, stepping to the next item and coming back out
@@ -1161,7 +1177,8 @@ extern "C" void overviewViewRenderOffscreen(OverviewView *v, SDL_Renderer *r,
                                          ownsWindow);
 
         int left = 0, top = 0, right = 0, bottom = 0;
-        if (overviewCameraVisibleRange(&v->cam, w, h,
+        if (!v->marksOnly &&
+            overviewCameraVisibleRange(&v->cam, w, h,
                                        &left, &top, &right, &bottom)) {
             overviewViewDrawTerrain(r, tiles, sheetScale, &v->cam, w, h, om,
                                     left, top, right, bottom, simple);
@@ -1194,8 +1211,9 @@ extern "C" void overviewViewRenderOffscreen(OverviewView *v, SDL_Renderer *r,
          * the current zoom, on the centre of the square the ping landed in.
          * A ping is a teammate telling the player where to look, so it is not
          * held to the live-square filter the sprites are: the point of it is
-         * often ground nobody can see. */
-        {
+         * often ground nobody can see. With the marks alone the picture under
+         * them draws its own pings, and its own scenario markers below. */
+        if (!v->marksOnly) {
             const ClientPing *pl   = overviewSnapshotPings(snap);
             int               np   = overviewSnapshotPingCount(snap);
             Uint32            nowMs = (Uint32)SDL_GetTicks();
@@ -1247,7 +1265,7 @@ extern "C" void overviewViewRenderOffscreen(OverviewView *v, SDL_Renderer *r,
          *
          * Not held to the live-square filter either, for the ping's reason: a
          * scenario marking ground is usually marking ground nobody can see. */
-        {
+        if (!v->marksOnly) {
             const ClientScnMarker *ml = overviewSnapshotScnMarkers(snap);
             const screenTanks     *mt = (const screenTanks *)
                                         overviewSnapshotTanks(snap);
@@ -1287,7 +1305,7 @@ extern "C" void overviewViewRenderOffscreen(OverviewView *v, SDL_Renderer *r,
      * the 15x15 is still on screen with its own corner label, and the pop-out
      * is too small to give a border to. Before the blackout, so a death takes
      * it down with the rest of the picture. */
-    if (ownsWindow && overviewSnapshotInItemView(snap)) {
+    if (ownsWindow && overviewSnapshotInItemView(snap) && !v->marksOnly) {
         overviewViewDrawItemViewBorder(r, w, h);
     }
 
@@ -1296,7 +1314,7 @@ extern "C" void overviewViewRenderOffscreen(OverviewView *v, SDL_Renderer *r,
      * panels in full screen, the window's furniture in the pop-out — goes on
      * afterwards and stays clear of it, so the player can still read what
      * they died with. */
-    overviewViewDrawDeathBlackout(v, r, w, h, snap);
+    if (!v->marksOnly) overviewViewDrawDeathBlackout(v, r, w, h, snap);
 
     /* And the way back out of one, after the blackout because the two are ends
      * of the same edge: the black stops being drawn on the frame the tank is
@@ -1306,7 +1324,7 @@ extern "C" void overviewViewRenderOffscreen(OverviewView *v, SDL_Renderer *r,
      * Only where this view has replaced the classic one. Beside the pop-out
      * the player has the 15x15 in front of them, which re-centres on the tank
      * of its own accord, so there is nothing left to tell them. */
-    if (ownsWindow) {
+    if (ownsWindow && !v->marksOnly) {
         overviewViewDrawRespawn(v, r, w, h, snap);
     }
 

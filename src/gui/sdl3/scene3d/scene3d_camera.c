@@ -265,6 +265,11 @@ void scene3dCameraLookKeep(Scene3dCamera *cam, bool keep) {
   cam->lookKeep = keep;
 }
 
+void scene3dCameraLookStay(Scene3dCamera *cam, bool stay) {
+  if (cam->lookStay && !stay) cam->lookYaw = wrapPi(cam->lookYaw);
+  cam->lookStay = stay;
+}
+
 void scene3dCameraSetOffTank(Scene3dCamera *cam, bool off) {
   if (off && !cam->offTank) {
     /* What the camera looks at becomes what it is on, with no look-ahead
@@ -278,12 +283,176 @@ void scene3dCameraSetOffTank(Scene3dCamera *cam, bool off) {
   cam->offTank = off;
 }
 
-void scene3dCameraSetNorthUp(Scene3dCamera *cam, bool northUp) {
-  cam->northUp = northUp;
-}
-
 void scene3dCameraSetTopDown(Scene3dCamera *cam, bool topDown) {
   cam->topDown = topDown;
+}
+
+void scene3dCameraSetHeadingMode(Scene3dCamera *cam, int mode) {
+  if (mode < 0 || mode >= SCENE3D_CAM_HEADING_COUNT) {
+    mode = SCENE3D_CAM_HEADING_FOLLOW;
+  }
+  if (mode != cam->headingMode) {
+    cam->bubble.valid = false;
+  }
+  cam->headingMode = mode;
+}
+
+const char *scene3dCameraHeadingName(int mode) {
+  switch (mode) {
+  case SCENE3D_CAM_HEADING_BUBBLE:
+    return "Bubble";
+  case SCENE3D_CAM_HEADING_FOLLOW:
+  default:
+    return "Follow Aim";
+  }
+}
+
+/* ---- Bubble ---- */
+
+void scene3dCameraBubbleReset(Scene3dCamBubble *b, float x, float z,
+                              float yaw) {
+  memset(b, 0, sizeof(*b));
+  b->valid = true;
+  b->cx = b->fromX = b->lastX = x;
+  b->cz = b->fromZ = b->lastZ = z;
+  b->yaw = b->fromYaw = isfinite(yaw) ? wrapPi(yaw) : 0.0f;
+  b->easeT = 1.0f;
+  b->zoom = 1.0f;
+}
+
+/* How far through a pop's swing, eased out: a cubic, quickest at the
+ * start. */
+static float bubbleEase(const Scene3dCamBubble *b) {
+  float u = 1.0f - b->easeT;
+  return 1.0f - u * u * u;
+}
+
+void scene3dCameraBubbleView(const Scene3dCamBubble *b, float *yaw, float *x,
+                             float *z) {
+  float e = bubbleEase(b);
+  if (yaw != NULL) *yaw = wrapPi(b->fromYaw + b->turn * e);
+  if (x != NULL) *x = lerp(b->fromX, b->cx, e);
+  if (z != NULL) *z = lerp(b->fromZ, b->cz, e);
+}
+
+void scene3dCameraBubbleStep(Scene3dCamBubble *b, float x, float z,
+                             float aim, float dt) {
+  const float r = SCENE3D_CAM_BUBBLE_RADIUS;
+  float dx, dz, dist, fx, fz, out = 0.0f, fwd;
+  if (!isfinite(x) || !isfinite(z)) return;
+  if (!isfinite(aim)) aim = b->valid ? b->yaw : 0.0f;
+  dx = x - b->cx;
+  dz = z - b->cz;
+  dist = sqrtf(dx * dx + dz * dz);
+  /* Not started, or the tank is somewhere else at once (a respawn, a
+     teleport): start again on it, facing its aim, with no swing. */
+  if (!b->valid || !isfinite(dist) || dist > r + SCENE3D_CAM_BUBBLE_JUMP) {
+    scene3dCameraBubbleReset(b, x, z, aim);
+    return;
+  }
+  b->popped = false;
+  b->pushing = false;
+  if (!(dt > 0.0f)) {
+    b->lastX = x;
+    b->lastZ = z;
+    return;
+  }
+  /* The tank's velocity, smoothed: the frames come at another rate from
+     the game's moves, so one frame's step is not to be trusted alone. */
+  {
+    float a = 1.0f - expf(-dt / SCENE3D_CAM_BUBBLE_VEL_TAU);
+    b->vx += ((x - b->lastX) / dt - b->vx) * a;
+    b->vz += ((z - b->lastZ) / dt - b->vz) * a;
+  }
+  b->lastX = x;
+  b->lastZ = z;
+  if (b->easeT < 1.0f) {
+    b->easeT += dt * 1000.0f / SCENE3D_CAM_BUBBLE_POP_EASE_MS;
+    if (b->easeT > 1.0f) b->easeT = 1.0f;
+  }
+  /* Ahead on the ground, the way the camera faces. */
+  fx = sinf(b->yaw);
+  fz = -cosf(b->yaw);
+  if (dist > r) {
+    /* On the edge, pushing: the bubble is dragged so the tank stays on
+       it. nx, nz is the edge's outward direction where the tank is. */
+    const float nx = dx / dist, nz = dz / dist;
+    b->cx += nx * (dist - r);
+    b->cz += nz * (dist - r);
+    out = b->vx * nx + b->vz * nz;
+    if (out < 0.0f) out = 0.0f;
+    b->pushing = true;
+    if (out >= SCENE3D_CAM_BUBBLE_POP_SPEED &&
+        fabsf(wrapPi(aim - b->yaw)) >=
+            SCENE3D_CAM_BUBBLE_POP_MIN_TURN_DEG * DEG_TO_RAD) {
+      /* Popped: the bubble starts again on the tank, and the camera swings
+         from where it is now round to behind the aim. */
+      float nowYaw, nowX, nowZ, turn;
+      scene3dCameraBubbleView(b, &nowYaw, &nowX, &nowZ);
+      turn = wrapPi(aim - nowYaw);
+      if (fabsf(turn) > PI_F - 20.0f * DEG_TO_RAD) {
+        /* Near enough a half turn: round the side the tank is on (its
+           offset to the camera's right, cos/sin of the facing), the right
+           if straight behind. */
+        float side = (x - nowX) * cosf(nowYaw) + (z - nowZ) * sinf(nowYaw);
+        float mag = 2.0f * PI_F - fabsf(turn);
+        if (side >= 0.0f) {
+          if (turn < 0.0f) turn = mag;
+        } else if (turn > 0.0f) {
+          turn = -mag;
+        }
+      }
+      b->fromYaw = nowYaw;
+      b->fromX = nowX;
+      b->fromZ = nowZ;
+      b->turn = turn;
+      b->yaw = wrapPi(nowYaw + turn);
+      b->easeT = 0.0f;
+      b->cx = x;
+      b->cz = z;
+      b->popped = true;
+      b->zoomHeld = false;
+    } else if (nx * fx + nz * fz < -SCENE3D_CAM_BUBBLE_BACK_COS &&
+               out >= SCENE3D_CAM_BUBBLE_ZOOM_PUSH_MIN) {
+      /* A soft push toward the camera: out, for more to see. */
+      b->zoomHeld = true;
+    }
+  }
+  /* The tank going forward again, away from the camera: back in. */
+  fwd = b->vx * fx + b->vz * fz;
+  if (!b->popped && b->zoomHeld && fwd >= SCENE3D_CAM_BUBBLE_RECOVER_SPEED) {
+    b->zoomHeld = false;
+  }
+  {
+    const bool outward = b->zoomHeld;
+    const float want = outward ? 1.0f + SCENE3D_CAM_BUBBLE_ZOOM_OUT : 1.0f;
+    const float tau = outward ? SCENE3D_CAM_BUBBLE_ZOOM_OUT_TAU
+                              : SCENE3D_CAM_BUBBLE_ZOOM_IN_TAU;
+    b->zoom += (want - b->zoom) * (1.0f - expf(-dt / tau));
+    if (fabsf(b->zoom - want) < 0.001f) b->zoom = want;
+  }
+}
+
+/* Bubble, in the rig: the facing, and the point the camera is fixed to
+ * given back in x and z. */
+static float bubbleFacing(Scene3dCamera *cam, float *x, float *z, float aim,
+                          float dt) {
+  float yaw;
+  if (!cam->bubble.valid) {
+    /* Started from where the camera faces now, if it is placed near, so
+       taking this mode up does not swing it; a camera that is about to cut
+       to the tank (a respawn) starts behind its aim. */
+    const float fx = *x - cam->focus[0], fz = *z - cam->focus[2];
+    const bool close = cam->placed && fx * fx + fz * fz <=
+                                         SCENE3D_CAM_CUT_DISTANCE *
+                                             SCENE3D_CAM_CUT_DISTANCE;
+    scene3dCameraBubbleReset(&cam->bubble, *x, *z,
+                             close ? cam->followYaw : aim);
+  } else {
+    scene3dCameraBubbleStep(&cam->bubble, *x, *z, aim, dt);
+  }
+  scene3dCameraBubbleView(&cam->bubble, &yaw, x, z);
+  return yaw;
 }
 
 void scene3dCameraSetTopPitch(Scene3dCamera *cam, float degrees) {
@@ -336,6 +505,47 @@ void scene3dCameraGroundMove(float yaw, float across, float ahead, float *dx,
   if (dy != NULL) *dy = s * across - c * ahead;
 }
 
+/* Works the view matrices out again after the eye and target have moved,
+   with the rig's own up, as scene3dCameraZoom has it. */
+static void cameraReLook(Scene3dCamera *cam) {
+  const float cy = cosf(cam->yaw), sy = sinf(cam->yaw);
+  const float cp = cosf(cam->pitch), sp = sinf(cam->pitch);
+  const float up[3] = {sy * sp, cp, -cy * sp};
+  scene3dMatLookAt(cam->view, cam->eye, cam->target, up);
+  scene3dMatMul(cam->viewProj, cam->proj, cam->view);
+  if (!scene3dMatInvert(cam->invViewProj, cam->viewProj)) {
+    scene3dMatIdentity(cam->invViewProj);
+  }
+}
+
+void scene3dCameraShift(Scene3dCamera *cam, float across, float ahead,
+                        float up) {
+  float dx = 0.0f, dz = 0.0f;
+  if (!isfinite(across) || !isfinite(ahead) || !isfinite(up) ||
+      (across == 0.0f && ahead == 0.0f && up == 0.0f)) {
+    return;
+  }
+  scene3dCameraGroundMove(cam->yaw, across, ahead, &dx, &dz);
+  cam->eye[0] += dx;
+  cam->eye[1] += up;
+  cam->eye[2] += dz;
+  cam->target[0] += dx;
+  cam->target[1] += up;
+  cam->target[2] += dz;
+  cameraReLook(cam);
+}
+
+bool scene3dCameraKeepAbove(Scene3dCamera *cam, float groundY) {
+  float lift;
+  if (!isfinite(groundY)) return false;
+  lift = groundY + SCENE3D_CAM_GROUND_CLEAR - cam->eye[1];
+  if (!(lift > 0.0f)) return false;
+  cam->eye[1] += lift;
+  cam->target[1] += lift;
+  cameraReLook(cam);
+  return true;
+}
+
 float scene3dCameraGroundSpan(const Scene3dCamera *cam) {
   return 2.0f * cam->distance * tanf(cam->fovY * 0.5f);
 }
@@ -384,18 +594,29 @@ void scene3dCameraRefresh(Scene3dCamera *cam) {
                       cam->topDownBlend);
   }
   /* A look round goes on top of the rig's own direction. With none, yaw and
-     pitch are the rig's to the last bit. */
+     pitch are the rig's to the last bit. Straight down kept, a look let go
+     that stays (lookStay) is not shown but is kept: the camera eases back to
+     it when straight down is turned off. One held now, or one going back
+     on its own, is shown in full. */
+  const bool lookShown = cam->lookHeld || !cam->lookStay;
+  const float lookShare = lookShown ? 1.0f : 1.0f - cam->topDownBlend;
   cam->yaw = cam->followYaw;
-  if (cam->lookYaw != 0.0f) cam->yaw = wrapPi(cam->followYaw + cam->lookYaw);
-  if (cam->lookPitch != 0.0f) {
+  if (cam->lookYaw != 0.0f && lookShare > 0.0f) {
+    cam->yaw = wrapPi(cam->followYaw + cam->lookYaw * lookShare);
+  }
+  if (cam->lookPitch != 0.0f && lookShare > 0.0f) {
     const float low = SCENE3D_CAM_LOOK_MIN_PITCH * DEG_TO_RAD;
     const float high = SCENE3D_CAM_TOP_PITCH * DEG_TO_RAD;
-    float pitch = cam->pitch + cam->lookPitch;
+    float pitch = cam->pitch + cam->lookPitch * lookShare;
     if (pitch < low) pitch = low;
     if (pitch > high) pitch = high;
-    /* The look keeps only what it could turn, so a drag back from either
-       end moves the camera at once. */
-    cam->lookPitch = pitch - cam->pitch;
+    /* While a drag is held, or the look is going back, it keeps only what
+       it could turn, so a drag back from either end moves the camera at
+       once. Let go to stay, the look is kept as the player left it: a zoom
+       that pushes the pitch to an end and back does not wear it away. */
+    if (lookShown) {
+      cam->lookPitch = pitch - cam->pitch;
+    }
     cam->pitch = pitch;
   }
   cam->fovY = lerp(SCENE3D_CAM_CHASE_FOV, SCENE3D_CAM_TOP_FOV,
@@ -403,6 +624,10 @@ void scene3dCameraRefresh(Scene3dCamera *cam) {
               DEG_TO_RAD;
   if (cam->lens > 0.0f && cam->lens < 1.0f) cam->fovY *= cam->lens;
   cam->distance = scene3dCameraRigDistance(s, item, cam->viewW, cam->viewH);
+  /* Bubble's zoom out on a backwards push: 1 at all other times. */
+  if (cam->bubble.valid && cam->bubble.zoom > 1.0f) {
+    cam->distance *= cam->bubble.zoom;
+  }
   cam->nearZ = lerp(SCENE3D_CAM_NEAR_CHASE, SCENE3D_CAM_NEAR_TOP, pullOut);
   cam->farZ = SCENE3D_CAM_FAR;
 
@@ -477,21 +702,14 @@ float scene3dCameraRigDistance(float slide, float item, float viewW,
               powf(slide, SCENE3D_CAM_DISTANCE_EASE));
 }
 
-void scene3dCameraOverSquares(Scene3dCamera *cam, float x, float z,
-                              float ground, float squares) {
-  if (!isfinite(x) || !isfinite(z) || !isfinite(ground) ||
-      !(squares > 0.0f) || !isfinite(squares)) {
-    return;
-  }
+/* Puts the camera straight above (x, z), `d` above the ground, looking
+   straight down with north at the top through a lens of fovY radians, and
+   works the matrices out. */
+static void cameraStraightDown(Scene3dCamera *cam, float x, float z,
+                               float ground, float d, float fovY) {
   cam->yaw = 0.0f;
   cam->pitch = SCENE3D_CAM_TOP_PITCH * DEG_TO_RAD;
-  cam->fovY = SCENE3D_CAM_TOP_FOV * DEG_TO_RAD;
-  /* The squares fit the shorter side: the height of a view as wide as it is
-     tall or wider, the width of a taller one. */
-  float d = (squares * 0.5f) / tanf(cam->fovY * 0.5f);
-  if (cam->viewW > 0.0f && cam->viewH > 0.0f && cam->viewW < cam->viewH) {
-    d *= cam->viewH / cam->viewW;
-  }
+  cam->fovY = fovY;
   cam->distance = d;
   /* The near plane keeps the share of the distance it has at the top of the
      rig, and the far one stays well past the ground. */
@@ -514,6 +732,33 @@ void scene3dCameraOverSquares(Scene3dCamera *cam, float x, float z,
   if (!scene3dMatInvert(cam->invViewProj, cam->viewProj)) {
     scene3dMatIdentity(cam->invViewProj);
   }
+}
+
+void scene3dCameraOverSquares(Scene3dCamera *cam, float x, float z,
+                              float ground, float squares) {
+  if (!isfinite(x) || !isfinite(z) || !isfinite(ground) ||
+      !(squares > 0.0f) || !isfinite(squares)) {
+    return;
+  }
+  float fovY = SCENE3D_CAM_TOP_FOV * DEG_TO_RAD;
+  /* The squares fit the shorter side: the height of a view as wide as it is
+     tall or wider, the width of a taller one. */
+  float d = (squares * 0.5f) / tanf(fovY * 0.5f);
+  if (cam->viewW > 0.0f && cam->viewH > 0.0f && cam->viewW < cam->viewH) {
+    d *= cam->viewH / cam->viewW;
+  }
+  cameraStraightDown(cam, x, z, ground, d, fovY);
+}
+
+void scene3dCameraFlat(Scene3dCamera *cam, float x, float z, float ground,
+                       float tall) {
+  if (!isfinite(x) || !isfinite(z) || !isfinite(ground) ||
+      !(tall > 0.0f) || !isfinite(tall)) {
+    return;
+  }
+  float fovY = SCENE3D_CAM_FLAT_FOV * DEG_TO_RAD;
+  cameraStraightDown(cam, x, z, ground, (tall * 0.5f) / tanf(fovY * 0.5f),
+                     fovY);
 }
 
 float scene3dCameraTopDistance(float viewW, float viewH) {
@@ -639,20 +884,38 @@ void scene3dCameraUpdate(Scene3dCamera *cam, float x, float y, float z,
   /* Behind a tank while the slide is low, and north up once it is past
      SCENE3D_CAM_FOLLOW_UNTIL or when what is watched faces no way at all.
      The turn from the one to the other is the same eased turn as any. */
-  /* With north kept up, or straight down kept, a tank is watched as a thing
-     with no heading is. */
-  const bool still = cam->item || cam->northUp || cam->topDown;
+  /* With straight down kept, a tank is watched as a thing with no heading
+     is. */
+  const bool still = cam->item || cam->topDown;
   float wantYaw = still ? 0.0f
                         : wrapPi(heading) *
                               scene3dCameraFollowWeight(cam->slide);
+  /* The player's rig, a pan, a raise or a look round, is in the tank's own
+     frame: the camera then stands on the tank and turns with its aim, and
+     the rig's own way of facing (Bubble) waits until it is back to none. */
+  const bool rigged = cam->rigSet || cam->lookYaw != 0.0f ||
+                      cam->lookPitch != 0.0f;
   float dx, dy, dz, wreck[3], taken;
-  bool cut;
+  bool cut, bubbled;
 
   /* A place or a heading that is not a number would stay in the camera for
      good, since nothing compares with it: the camera keeps what it had. */
   if (!isfinite(x) || !isfinite(y) || !isfinite(z) || !isfinite(heading) ||
       !isfinite(dt)) {
     return;
+  }
+  /* Bubble (Scene3dCamHeadingMode), while the camera is behind the tank at
+     all; its own turn is the smoothing. */
+  bubbled = cam->headingMode == SCENE3D_CAM_HEADING_BUBBLE && !still &&
+            !cam->offTank && !rigged &&
+            scene3dCameraFollowWeight(cam->slide) > 0.0f &&
+            !cam->fireFollowed;
+  if (bubbled) {
+    /* The camera is fixed to the bubble round the tank: it faces the
+       bubble's way and stands on its centre, not on the tank. */
+    wantYaw = bubbleFacing(cam, &x, &z, heading, dt);
+  } else {
+    cam->bubble.valid = false;
   }
   /* Off the tank the heading given is the camera's own facing, at any
      slide. */
@@ -713,7 +976,11 @@ void scene3dCameraUpdate(Scene3dCamera *cam, float x, float y, float z,
     cam->focus[1] += dy * move;
     cam->focus[2] += dz * move;
     /* Turn the short way round. */
-    if (cam->turnTime >= SCENE3D_CAM_TURN_TIME_MIN) {
+    if (bubbled) {
+      /* The bubble's own turn is the turn: followed exactly. */
+      cam->followYaw = wantYaw;
+      cam->followYawRate = 0.0f;
+    } else if (cam->turnTime >= SCENE3D_CAM_TURN_TIME_MIN) {
       /* Smoothed: a spring that just fails to overshoot, stepped so that it
          holds steady at any frame time. It carries its speed from one update
          to the next, so the turn has no sudden start. */
@@ -754,7 +1021,7 @@ void scene3dCameraUpdate(Scene3dCamera *cam, float x, float y, float z,
     }
   }
   cam->wantYawLast = wantYaw;
-  if (!cam->lookHeld && !cam->lookKeep &&
+  if (!cam->lookHeld && !cam->lookKeep && !cam->lookStay &&
       (cam->lookYaw != 0.0f || cam->lookPitch != 0.0f)) {
     /* Let go: back to the rig's own direction, and exactly there at the
        end so the camera is the rig's again. */

@@ -90,6 +90,9 @@ static const char *const kSwitchWords[] = {"Off", "On", NULL};
 static const char *const kTreeWords[] = {"Plain", "Firs", NULL};
 /* BuilderLanding's words, SKIN_LANDING_CANOPY first. */
 static const char *const kLandingWords[] = {"Canopy", "Hover", NULL};
+/* TreePlanting's words, SKIN_PLANTING_MIXED first. */
+static const char *const kPlantingWords[] = {"Mixed", "Single", "Tile",
+                                                  NULL};
 
 static const Scene3dKey kScene3dKeys[] = {
     COLOUR_KEY("SkyTop",       skyTop),
@@ -109,6 +112,7 @@ static const Scene3dKey kScene3dKeys[] = {
     COLOUR_KEY("Shore",        shore),
     COLOUR_KEY("RiverBed",     riverBed),
     COLOUR_KEY("SeaBed",       seaBed),
+    COLOUR_KEY("SeaDots",      seaDots),
     COLOUR_KEY("Grass",        grass),
     COLOUR_KEY("Swamp",        swamp),
     COLOUR_KEY("Rubble",       rubble),
@@ -157,6 +161,7 @@ static const Scene3dKey kScene3dKeys[] = {
     REPEAT_KEY("BridgeDeckRepeat",  bridgeDeckRepeat),
     REPEAT_KEY("BridgeRailRepeat",  bridgeRailRepeat),
     REPEAT_KEY("BridgePierRepeat",  bridgePierRepeat),
+    REPEAT_KEY("RoadSolidRepeat",   roadSolidRepeat),
 #undef REPEAT_KEY
 #define HEIGHT_KEY(name, field) \
     NUMBER_KEY(name, field, SKIN_SCENE3D_TANK_HEIGHT_MIN, \
@@ -201,10 +206,26 @@ static const Scene3dKey kScene3dKeys[] = {
     MARK_GLOW_KEY("SouthMarkGlow",  southMarkGlow),
     NUMBER_KEY("SkyMarkHeight",     skyMarkHeight,
                SKIN_SCENE3D_MARK_HEIGHT_MIN, SKIN_SCENE3D_MARK_HEIGHT_MAX),
+    NUMBER_KEY("NorthMarkHeight",   northMarkHeight,
+               SKIN_SCENE3D_MARK_HEIGHT_MIN, SKIN_SCENE3D_MARK_HEIGHT_MAX),
+    NUMBER_KEY("SouthMarkHeight",   southMarkHeight,
+               SKIN_SCENE3D_MARK_HEIGHT_MIN, SKIN_SCENE3D_MARK_HEIGHT_MAX),
     NUMBER_KEY("SkyBrightening",    skyBrightening,
                SKIN_SCENE3D_BRIGHTENING_MIN, SKIN_SCENE3D_BRIGHTENING_MAX),
     NUMBER_KEY("CloudsEast",        cloudsEast,
                SKIN_SCENE3D_CLOUDS_EAST_MIN, SKIN_SCENE3D_CLOUDS_EAST_MAX),
+    NUMBER_KEY("CloudsSouth",       cloudsSouth,
+               SKIN_SCENE3D_CLOUDS_SOUTH_MIN, SKIN_SCENE3D_CLOUDS_SOUTH_MAX),
+    NUMBER_KEY("SunBearing",        sunBearing,
+               SKIN_SCENE3D_SUN_BEARING_MIN, SKIN_SCENE3D_SUN_BEARING_MAX),
+    NUMBER_KEY("SunHeight",         sunHeight,
+               SKIN_SCENE3D_SUN_HEIGHT_MIN, SKIN_SCENE3D_SUN_HEIGHT_MAX),
+    NUMBER_KEY("SunCurve",          sunCurve,
+               SKIN_SCENE3D_SUN_CURVE_MIN, SKIN_SCENE3D_SUN_CURVE_MAX),
+    NUMBER_KEY("SkyMarkBearing",    skyMarkBearing,
+               SKIN_SCENE3D_SUN_BEARING_MIN, SKIN_SCENE3D_SUN_BEARING_MAX),
+    NUMBER_KEY("SkyBearing",        skyBearing,
+               SKIN_SCENE3D_SUN_BEARING_MIN, SKIN_SCENE3D_SUN_BEARING_MAX),
     WORD_KEY("Look",                look, kLookWords),
     WORD_KEY("FocusBlur",           focusBlur, kFocusWords),
     NUMBER_KEY("FocusBlurStrength", focusBlurStrength,
@@ -229,6 +250,60 @@ static const Scene3dKey kScene3dKeys[] = {
     WORD_KEY("ShoreBand",           shoreBand, kSwitchWords),
     NUMBER_KEY("ShoreBandStrength", shoreBandStrength,
                SKIN_SCENE3D_SHORE_BAND_MIN, SKIN_SCENE3D_SHORE_BAND_MAX),
+    NUMBER_KEY("SeaDotsShallow",    seaDotsShallow,
+               SKIN_SCENE3D_SEA_DOTS_DEPTH_MIN, SKIN_SCENE3D_SEA_DOTS_DEPTH_MAX),
+    NUMBER_KEY("SeaDotsDeep",       seaDotsDeep,
+               SKIN_SCENE3D_SEA_DOTS_DEPTH_MIN, SKIN_SCENE3D_SEA_DOTS_DEPTH_MAX),
+    NUMBER_KEY("WaterOpacity",      waterOpacity,
+               SKIN_SCENE3D_WATER_OPACITY_MIN, SKIN_SCENE3D_WATER_OPACITY_MAX),
+    NUMBER_KEY("SeaBedDepth",       seaBedDepth,
+               SKIN_SCENE3D_BED_DEPTH_MIN, SKIN_SCENE3D_BED_DEPTH_MAX),
+    NUMBER_KEY("RiverBedDepth",     riverBedDepth,
+               SKIN_SCENE3D_BED_DEPTH_MIN, SKIN_SCENE3D_BED_DEPTH_MAX),
+    NUMBER_KEY("SeaDrop",           seaDrop,
+               SKIN_SCENE3D_SEA_DROP_MIN, SKIN_SCENE3D_SEA_DROP_MAX),
+    NUMBER_KEY("WaterAbsorption",   waterAbsorption,
+               SKIN_SCENE3D_WATER_ABSORPTION_MIN,
+               SKIN_SCENE3D_WATER_ABSORPTION_MAX),
+    COLOUR_KEY("WaterAbyss",        waterAbyss),
+    COLOUR_KEY("RiverBedDark",      riverBedDark),
+    COLOUR_KEY("RiverBedSpeck",     riverBedSpeck),
+    NUMBER_KEY("RiverAbsorption",   riverAbsorption,
+               SKIN_SCENE3D_WATER_ABSORPTION_MIN,
+               SKIN_SCENE3D_WATER_ABSORPTION_MAX),
+    NUMBER_KEY("RiverOpacity",      riverOpacity,
+               SKIN_SCENE3D_WATER_OPACITY_MIN, SKIN_SCENE3D_RIVER_OPACITY_MAX),
+    NUMBER_KEY("RiverEdge",         riverEdge,
+               SKIN_SCENE3D_RIVER_SHARE_MIN, SKIN_SCENE3D_RIVER_SHARE_MAX),
+    NUMBER_KEY("RiverBankWet",      riverBankWet,
+               SKIN_SCENE3D_RIVER_SHARE_MIN, SKIN_SCENE3D_RIVER_SHARE_MAX),
+    NUMBER_KEY("BankSteps",         bankSteps,
+               SKIN_SCENE3D_BANK_STEPS_MIN, SKIN_SCENE3D_BANK_STEPS_MAX),
+    NUMBER_KEY("BankSlope",         bankSlope,
+               SKIN_SCENE3D_BANK_SLOPE_MIN, SKIN_SCENE3D_BANK_SLOPE_MAX),
+    NUMBER_KEY("WaterRipples",      waterRipples,
+               SKIN_SCENE3D_WATER_RIPPLES_MIN,
+               SKIN_SCENE3D_WATER_RIPPLES_MAX),
+    NUMBER_KEY("WaterBlotches",     waterBlotches,
+               SKIN_SCENE3D_WATER_RIPPLES_MIN,
+               SKIN_SCENE3D_WATER_RIPPLES_MAX),
+    WORD_KEY("WaterGrid",           waterGrid, kSwitchWords),
+    WORD_KEY("HorizonSea",          horizonSea, kSwitchWords),
+    WORD_KEY("RoofGrid",            roofGrid, kSwitchWords),
+    WORD_KEY("Grid",                grid, kSwitchWords),
+    WORD_KEY("RoadTile",            roadTile, kSwitchWords),
+    WORD_KEY("BridgePosts",         bridgePosts, kSwitchWords),
+    WORD_KEY("CraterTile",          craterTile, kSwitchWords),
+    WORD_KEY("WaterTile",           waterTile, kSwitchWords),
+    WORD_KEY("ShoreTile",           shoreTile, kSwitchWords),
+    WORD_KEY("SeaDotsFlat",         seaDotsFlat, kSwitchWords),
+    WORD_KEY("WallBricks",          wallBricks, kSwitchWords),
+    WORD_KEY("BuildWork",           buildWork, kSwitchWords),
+    WORD_KEY("TreePlanting",        treePlanting, kPlantingWords),
+    WORD_KEY("PillPickUp",          pillPickUp, kSwitchWords),
+    WORD_KEY("BaseRise",            baseRise, kSwitchWords),
+    NUMBER_KEY("RevealSpeed",       revealSpeed,
+               SKIN_SCENE3D_REVEAL_SPEED_MIN, SKIN_SCENE3D_REVEAL_SPEED_MAX),
 #undef MARK_SIZE_KEY
 #undef MARK_GLOW_KEY
 #undef HEIGHT_KEY
@@ -238,7 +313,7 @@ static const Scene3dKey kScene3dKeys[] = {
 };
 
 /* The repeats are the last of the entries, one for each ground image. */
-BOLO_STATIC_ASSERT(offsetof(SkinScene3d, bridgePierRepeat) -
+BOLO_STATIC_ASSERT(offsetof(SkinScene3d, roadSolidRepeat) -
                            offsetof(SkinScene3d, grassRepeat) ==
                        (SKIN_SCENE3D_REPEATS - 1) * sizeof(float),
                    skin_scene3d_repeats_are_in_a_row);
@@ -536,6 +611,8 @@ static const struct {
     { "PieceWeatheringAmount", SCENE3D_BUILD_WEATHERING_MIN,
       SCENE3D_BUILD_WEATHERING_MAX, false },
     { "ChimneySmoke", SCENE3D_BUILD_SMOKE_MIN, SCENE3D_BUILD_SMOKE_MAX, false },
+    { "RoofRim",      SCENE3D_BUILD_RIM_MIN,   SCENE3D_BUILD_RIM_MAX,   false },
+    { "RoofTones",    SCENE3D_BUILD_TONES_MIN, SCENE3D_BUILD_TONES_MAX, false },
 };
 
 void skinScene3dBuildingsClear(SkinScene3dBuildings *out) {

@@ -929,6 +929,15 @@ bool scene3dEntitiesSwampBubblesIn(Scene3dEntityState *state,
  * reset. */
 void scene3dEntitiesSetLandingIn(Scene3dEntityState *state, int landing);
 void scene3dEntitiesSetLanding(int landing);
+
+/* How far the deep sea's surface lies below a river's, and a river's bed
+ * below its surface, in squares (a skin's SeaDrop and RiverBedDepth): the
+ * deep sea's splashes, rings and boats sit on its surface, and what falls
+ * in a river lies on its bed. 0 for each is the built-in: the deep sea one
+ * level with the river, and SCENE3D_RIVER_DEPTH. */
+void scene3dEntitiesSetWaterIn(Scene3dEntityState *state, float seaDrop,
+                               float riverBed);
+void scene3dEntitiesSetWater(float seaDrop, float riverBed);
 /* The small things that happen in the world which a skin may turn off, a
  * SCENE3D_ALIVE_* bit each (scene3d_models.h; a look's aliveOff, from its
  * [Scene3d] switches): what is set here is not made at any quality, and is
@@ -946,8 +955,23 @@ void scene3dEntitiesSetLanding(int landing);
  *                               dark and settling into the road's colour,
  *                               with grit rolling off its edges
  *                               (RoadSettle): medium quality and up, and
- *                               six squares at once at most. */
+ *                               six squares at once at most.
+ *   SCENE3D_ALIVE_BUILD_WORK    the builder's work as it is done: the
+ *                               boarding round a wall or pillbox going up,
+ *                               the dust and ripples of building, a road
+ *                               settling, and trees falling when a forest
+ *                               square is cut down (BuildWork). Off, what
+ *                               is built or cut shows as it is at once.
+ *   SCENE3D_ALIVE_PILL_PICKUP   a dead pillbox a tank picks up shrinking
+ *                               away towards it (PillPickUp). Off, it is
+ *                               gone at once. */
 void scene3dEntitiesSetAliveOffIn(Scene3dEntityState *state, uint32_t off);
+
+/* Whether a tank on a base rides up on the base model's top, as on the
+ * pieces lying on rubble (the look's baseRise, BaseRise On). Off, the
+ * built-in, it stays on the ground. Only how it is drawn: it moves as
+ * fast as ever. */
+void scene3dEntitiesSetBaseRiseIn(Scene3dEntityState *state, bool on);
 void scene3dEntitiesSetAliveOff(uint32_t off);
 /* How many fresh craters' sources are smoking, and where the first `max` of
  * them are, x and z, into `at` (which may be NULL). */

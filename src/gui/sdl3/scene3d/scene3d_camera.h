@@ -43,19 +43,15 @@
  *  north, and never part way between, so the map never
  *  swings as the tank turns.
  *
- *  Things the player may choose change that. With
- *  north kept up (scene3dCameraSetNorthUp) the camera never
- *  turns with the tank: at the low end of the slide it
- *  stands where it stands round a thing that has no heading,
- *  higher and further off, looking north with the tank in
- *  the middle. The top of the slide may stop short of
- *  straight down (scene3dCameraSetTopPitch), for a tilted
- *  picture of the whole block. And the turn behind the tank
- *  may be smoothed (scene3dCameraSetTurnTime), so it starts
- *  and stops gently and lags a tank that spins. A fourth,
- *  straight down kept (scene3dCameraSetTopDown), keeps north
- *  up and looks straight down at every slide, so the slide
- *  only brings the camera nearer or takes it further off.
+ *  Things the player may choose change that. The top of the
+ *  slide may stop short of straight down
+ *  (scene3dCameraSetTopPitch), for a tilted picture of the
+ *  whole block. The turn behind the tank may be smoothed
+ *  (scene3dCameraSetTurnTime), so it starts and stops gently
+ *  and lags a tank that spins. And straight down kept
+ *  (scene3dCameraSetTopDown) keeps north up and looks
+ *  straight down at every slide, so the slide only brings
+ *  the camera nearer or takes it further off.
  *
  *  What is watched may be a thing that stands still and
  *  faces no way, a pillbox or a base in an item view. Set
@@ -125,6 +121,74 @@ extern "C" {
 #define SCENE3D_CAM_TURN_TIME_MAX     2.0f
 #define SCENE3D_CAM_TURN_TIME_MIN     0.02f
 
+/* How the chase camera picks the way it faces from the tank's aim
+ * (scene3dCameraSetHeadingMode). New ways go on the end, before
+ * SCENE3D_CAM_HEADING_COUNT: the number is what the prefs keep. */
+typedef enum {
+  /* Straight behind the aim at all times: the camera as it always was. */
+  SCENE3D_CAM_HEADING_FOLLOW = 0,
+  /* A bubble round the tank: a circle on the ground the tank drives about
+   * in while the camera stays still. A soft push on its edge drags the
+   * bubble along, with the camera fixed to it; a hard punch through pops it,
+   * and the camera swings quickly round to behind the tank
+   * (scene3dCameraBubbleStep). */
+  SCENE3D_CAM_HEADING_BUBBLE = 1,
+  SCENE3D_CAM_HEADING_COUNT
+} Scene3dCamHeadingMode;
+/* Bubble. Lengths are squares (tiles), speeds squares a second. For scale:
+ * a tank's top speed is 16 world units a game tick on road (3.1 squares a
+ * second), 12 on grass (2.3), 6 in forest (1.2); full speed from a stop
+ * takes about 1.3 s on road.
+ * - RADIUS: the bubble round the tank.
+ * - POP_SPEED: a push out through the edge this fast or faster pops it.
+ *   The push is the tank's speed along the edge's outward direction,
+ *   smoothed over VEL_TAU seconds. Full speed on road or grass pops; a
+ *   gentle push, or full speed in forest, only slides the bubble.
+ * - POP_MIN_TURN_DEG: a pop happens only when it would turn the camera at
+ *   least this far (the aim this far from the camera's facing). Driving
+ *   straight ahead the camera is already behind the tank: it slides.
+ * - POP_EASE_MS: the swing round to behind the tank after a pop, eased out,
+ *   facing and place together.
+ * - JUMP: a tank this far outside the bubble in one update has respawned
+ *   or been moved: the bubble starts again on it, with no swing.
+ * - BACK_COS: a push is "backwards" (toward the camera) when the edge it
+ *   is on faces within 60 degrees of straight at the camera (cos 60).
+ * - ZOOM_OUT: a soft backwards push takes the camera this share further
+ *   out (distance and height), eased in ZOOM_OUT_TAU seconds. It stays out
+ *   until the tank moves forward (away from the camera) at RECOVER_SPEED
+ *   or faster, or the bubble pops; then it eases back in ZOOM_IN_TAU
+ *   seconds (about 1 s to settle). ZOOM_PUSH_MIN is the least backwards
+ *   push that counts. */
+#define SCENE3D_CAM_BUBBLE_RADIUS            2.5f
+#define SCENE3D_CAM_BUBBLE_POP_SPEED         1.8f
+#define SCENE3D_CAM_BUBBLE_VEL_TAU           0.12f
+#define SCENE3D_CAM_BUBBLE_POP_MIN_TURN_DEG  30.0f
+#define SCENE3D_CAM_BUBBLE_POP_EASE_MS       350.0f
+#define SCENE3D_CAM_BUBBLE_JUMP              4.0f
+#define SCENE3D_CAM_BUBBLE_BACK_COS          0.5f
+#define SCENE3D_CAM_BUBBLE_ZOOM_OUT          0.35f
+#define SCENE3D_CAM_BUBBLE_ZOOM_OUT_TAU      0.25f
+#define SCENE3D_CAM_BUBBLE_ZOOM_IN_TAU       0.33f
+#define SCENE3D_CAM_BUBBLE_ZOOM_PUSH_MIN     0.2f
+#define SCENE3D_CAM_BUBBLE_RECOVER_SPEED     0.3f
+
+/* The bubble's state (scene3dCameraBubbleStep). All on the ground: x east,
+ * z south, in squares; yaw radians clockwise from north. */
+typedef struct Scene3dCamBubble {
+  bool  valid;     /* false: the next step starts it on the tank */
+  float cx, cz;    /* the bubble's centre */
+  float yaw;       /* the way the camera faces, once any swing is done */
+  /* A pop's swing: from where the centre and facing were, by turn radians
+   * (signed, may be a half turn either way), easeT 0..1 through it. */
+  float fromX, fromZ, fromYaw, turn, easeT;
+  float lastX, lastZ; /* the tank at the last step */
+  float vx, vz;    /* the tank's velocity, smoothed */
+  float zoom;      /* 1 normal; up to 1 + SCENE3D_CAM_BUBBLE_ZOOM_OUT */
+  bool  zoomHeld;  /* out after a backwards push, until it moves forward */
+  bool  popped;    /* the last step popped it */
+  bool  pushing;   /* the last step had the tank on the edge, pushing */
+} Scene3dCamBubble;
+
 /* ---- matrices ---- */
 
 void scene3dMatIdentity(float out[16]);
@@ -176,6 +240,8 @@ typedef struct Scene3dCamera {
   bool  lookHeld;   /* the player is looking round now */
   bool  lookKeep;   /* a look let go stays where it was left
                        (scene3dCameraLookKeep) */
+  bool  lookStay;   /* and the same whatever lookKeep says: the player's
+                       own choice (scene3dCameraLookStay) */
   float yaw;        /* the way the camera looks along the ground, radians
                        clockwise from north, in -pi..pi: followYaw and
                        lookYaw together */
@@ -224,20 +290,33 @@ typedef struct Scene3dCamera {
   /* Set through scene3dCameraSetOffTank while the player has moved the
    * camera off the tank. False, which scene3dCameraInit leaves, follows. */
   bool  offTank;
+  /* Set by the caller, before an update, while the player's rig moves the
+   * camera off the rig's own place: a pan across or ahead, or a raise
+   * (Scene3dCamRig). With it, or with a look round left standing
+   * (lookYaw, lookPitch), the camera is on the tank itself and turns with
+   * its aim exactly, whatever headingMode says: Bubble is a way to place
+   * the rig's own camera, and the player's rig lives in
+   * the tank's frame. False, which scene3dCameraInit leaves, is no rig. */
+  bool  rigSet;
   float offBlend;   /* 1 off the tank .. 0 following: 1 at once when the
                        camera leaves the tank, eased back to 0 by updates
                        once it follows again */
-  /* The player's choices, set through scene3dCameraSetNorthUp,
+  /* The player's choices, set through scene3dCameraSetTopDown,
    * scene3dCameraSetTopPitch and scene3dCameraSetTurnTime. All are 0, which
    * scene3dCameraInit leaves: a camera that turns with the tank at once and
    * goes to straight down. */
-  bool  northUp;    /* never turns with the tank */
   bool  topDown;    /* straight down at every slide (scene3dCameraSetTopDown) */
   float topDownBlend; /* 0 the rig's own pitch .. 1 straight down; eased by
                          updates */
   float topPitch;   /* degrees below the horizon at slide 1; 0 is
                        SCENE3D_CAM_TOP_PITCH */
   float turnTime;   /* seconds the turn behind the tank is smoothed over */
+  int   headingMode; /* a Scene3dCamHeadingMode; 0 (follow the aim) unless
+                        set (scene3dCameraSetHeadingMode) */
+  /* Bubble (SCENE3D_CAM_HEADING_BUBBLE); bubble.valid is false until the
+   * first update in the bubble, and after anything that leaves it (straight down,
+   * an item, off the tank, the player's rig). */
+  Scene3dCamBubble bubble;
   /* The field of view's share, for a lens narrowing the picture: 0, which
    * scene3dCameraInit leaves, or 1 is the rig's own. */
   float lens;
@@ -273,6 +352,13 @@ void scene3dCameraLookBy(Scene3dCamera *cam, float yaw, float pitch);
  * short way over the next updates, as one let go does. Off unless set. */
 void scene3dCameraLookKeep(Scene3dCamera *cam, bool keep);
 
+/* While stay is set, a look let go stays where the player left it on or
+ * off the tank, as a turn from the way the rig faces (behind the tank, or
+ * north), whatever scene3dCameraLookKeep says: the player's camera rig.
+ * Straight down hides such a look but keeps it. Cleared, the look goes back
+ * as before unless kept. Off unless set. */
+void scene3dCameraLookStay(Scene3dCamera *cam, bool stay);
+
 /* A camera the player has moved off the tank. While off is set, what an
  * update is given is the point the camera looks at and the way it faces:
  * there is no look-ahead at any slide, so a change of slide or zoom turns the
@@ -287,19 +373,12 @@ void scene3dCameraLookKeep(Scene3dCamera *cam, bool keep);
  * at the next update or refresh. */
 void scene3dCameraSetOffTank(Scene3dCamera *cam, bool off);
 
-/* North kept up. While set, the camera does not turn with the tank at any
- * slide: it looks north, and at the low end of the slide it stands as it does
- * round a thing with no heading (SCENE3D_CAM_ITEM_PITCH,
- * SCENE3D_CAM_ITEM_DISTANCE) with the tank in the middle of the picture and no
- * look-ahead. A look round and a camera moved off the tank work as ever. The
- * change either way is eased over the next updates. */
-void scene3dCameraSetNorthUp(Scene3dCamera *cam, bool northUp);
-
 /* Straight down at every slide. While set, the camera looks straight down
  * with north at the top however near or far the slide and the zoom put it:
- * north is kept up as scene3dCameraSetNorthUp keeps it, with the tank in the
- * middle of the picture and no look-ahead, and the slide moves only the
- * eye's distance and the lens, as it does without it. The top pitch
+ * it does not turn with the tank at any slide, and stands as it does round a
+ * thing with no heading, with the tank in the middle of the picture and no
+ * look-ahead, and the slide moves only the eye's distance and the lens, as
+ * it does without it. The top pitch
  * (scene3dCameraSetTopPitch) is not used. A look round and a camera moved off
  * the tank work as ever. The change either way is eased over the next
  * updates. */
@@ -323,6 +402,37 @@ void scene3dCameraSetTopPitch(Scene3dCamera *cam, float degrees);
  * 0..SCENE3D_CAM_TURN_TIME_MAX. */
 void scene3dCameraSetTurnTime(Scene3dCamera *cam, float seconds);
 
+/* How the camera behind the tank picks its facing from the aim: a
+ * Scene3dCamHeadingMode; anything out of range is
+ * SCENE3D_CAM_HEADING_FOLLOW. Straight down, an item and a camera
+ * off the tank go on as before whatever the mode. A look round or a pan
+ * left standing (rigSet) puts the camera on the tank's own aim until it is
+ * back to none, whatever the mode. Under BUBBLE the bubble's own turn is the
+ * smoothing, and the turn time (scene3dCameraSetTurnTime) is not used. */
+void scene3dCameraSetHeadingMode(Scene3dCamera *cam, int mode);
+
+/* The display name of a Scene3dCamHeadingMode, for menus. UTF-8. */
+const char *scene3dCameraHeadingName(int mode);
+
+/* Bubble, alone: starts it on the tank at (x, z), the camera facing yaw. */
+void scene3dCameraBubbleReset(Scene3dCamBubble *b, float x, float z,
+                              float yaw);
+/* Bubble, one update of dt seconds with the tank at (x, z) aiming aim. In
+ * the bubble nothing moves. On the edge the centre is dragged so the tank
+ * stays on it. Pushing out at SCENE3D_CAM_BUBBLE_POP_SPEED or more, with
+ * the aim at least SCENE3D_CAM_BUBBLE_POP_MIN_TURN_DEG from the camera's
+ * facing, pops it, in any direction: the bubble starts again on the tank
+ * and the camera swings to face the aim over SCENE3D_CAM_BUBBLE_POP_EASE_MS
+ * (a half turn goes round the side the tank is on). A soft push toward the
+ * camera zooms out. A bubble not valid, or a tank more than
+ * SCENE3D_CAM_BUBBLE_JUMP outside it, starts again on the tank. */
+void scene3dCameraBubbleStep(Scene3dCamBubble *b, float x, float z,
+                             float aim, float dt);
+/* Bubble: the camera's facing and the point it is fixed to as they stand,
+ * part way through any swing. Any pointer may be NULL. */
+void scene3dCameraBubbleView(const Scene3dCamBubble *b, float *yaw,
+                             float *x, float *z);
+
 /* The point on the ground the camera looks at as it stands, the shake left
  * out: its focus with the rig's look-ahead along the way it faces. */
 void scene3dCameraLookedAt(const Scene3dCamera *cam, float point[3]);
@@ -333,6 +443,39 @@ void scene3dCameraLookedAt(const Scene3dCamera *cam, float point[3]);
  * north). Gives the move in map squares, x east and y south. */
 void scene3dCameraGroundMove(float yaw, float across, float ahead, float *dx,
                              float *dy);
+
+/* The player's camera rig on the tank: where the camera stands from the
+ * tank and the way it looks, all in the tank's own frame, so the camera
+ * keeps it as the tank drives and turns.
+ *   yaw, pitch   the look round on top of the rig's own way, radians
+ *                (Scene3dCamera.lookYaw and lookPitch)
+ *   across       squares to the camera's right
+ *   ahead        squares the way the camera faces along the ground
+ *   up           squares straight up
+ * The slide and the zoom set how far off the eye stands; this is the rest.
+ * All zero is the rig's own place behind the tank. */
+typedef struct Scene3dCamRig {
+  float yaw, pitch;
+  float across, ahead, up;
+} Scene3dCamRig;
+
+/* How far above the ground the eye is kept, in squares, and the lowest and
+ * highest the rig's own up may go. */
+#define SCENE3D_CAM_GROUND_CLEAR  0.4f
+#define SCENE3D_CAM_RIG_UP_MIN    (-2.0f)
+#define SCENE3D_CAM_RIG_UP_MAX    40.0f
+
+/* Moves the eye and what it looks at together by the rig's offset:
+ * `across` and `ahead` turned with the camera's own facing (cam->yaw),
+ * `up` straight up. Keeps the distance, pitch and facing, and works the
+ * matrices out again. */
+void scene3dCameraShift(Scene3dCamera *cam, float across, float ahead,
+                        float up);
+
+/* Keeps the eye at least SCENE3D_CAM_GROUND_CLEAR above `groundY`, the
+ * ground under it, by raising eye and target together. Returns whether it
+ * had to. */
+bool scene3dCameraKeepAbove(Scene3dCamera *cam, float groundY);
 
 /* How many squares of ground the picture is tall where the camera looks, as
  * the camera stands: what a move over the ground is measured against, so that
@@ -390,6 +533,16 @@ float scene3dCameraRigDistance(float slide, float item, float viewW,
  * rig's own camera back. */
 void scene3dCameraOverSquares(Scene3dCamera *cam, float x, float z,
                               float ground, float squares);
+
+/* The same for a 2D view drawn with the 3D skin: straight above (x, z) with
+ * north at the top, through a narrow lens of SCENE3D_CAM_FLAT_FOV degrees,
+ * as far up as shows `tall` squares of the plane y = ground from the
+ * picture's top edge to its bottom. From that far off a wall or a tree at
+ * the picture's edge leans very little, and the squares lie where a 2D view
+ * of that many squares draws them. */
+#define SCENE3D_CAM_FLAT_FOV 8.0f
+void scene3dCameraFlat(Scene3dCamera *cam, float x, float z, float ground,
+                       float tall);
 
 /* How far the eye stands from what it looks at at slide 1 with no zoom, for
  * a view of this size in pixels: far enough that SCENE3D_CAM_TOP_SPAN squares

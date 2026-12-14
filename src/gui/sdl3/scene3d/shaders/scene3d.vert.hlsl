@@ -60,7 +60,9 @@ cbuffer VertexUniforms : register(b0, space1) {
      z how far its cloth is lowered (SCENE3D_FLAGS_DOWN of them). */
   float4   uFlag[24];
   /* This draw's ride on the swell, a boat's at ultra quality: x how far it
-     is lifted, y its nose up and z its right side down, radians. */
+     is lifted, y its nose up and z its right side down, radians. w the
+     picture's height in pixels, for a seam's pipe (SCENE3D_MATERIAL_SEAM);
+     0 as the light sees the mesh. */
   float4   uSwell;
   /* Trees growing on a square that has just become forest: x and y the
      square, z how far grown, 0..1, w the height of the ground at its
@@ -82,6 +84,11 @@ cbuffer VertexUniforms : register(b0, space1) {
      how far, radians clockwise seen from above; y and z the x and z in the
      model's own space it turns about. x 0 turns nothing. */
   float4   uTurret;
+  /* The player's own tank, for the trees between it and the eye
+     (occluderAt, below): xyz its middle, w how much of such a tree shows
+     over the tank where trees hide it, which is more than 0; all 0 for no
+     such tank, and as the light sees the mesh. */
+  float4   uOccluder;
 };
 
 /* The flood map (scene3dFloodMapFill in scene3d_flood.h): for each point
@@ -107,7 +114,11 @@ struct VertexOutput {
   float  distance : TEXCOORD4; /* from the eye, along the way it looks */
   float2 extra    : TEXCOORD5; /* a track's links: how far round the loop this
                                   point has come, in links, and how blurred
-                                  they are by speed, 0..1 */
+                                  they are by speed, 0..1; for a tree, x how
+                                  much of it shows over the player's own
+                                  tank (uOccluder.w) and y how far it stands
+                                  between the eye and that tank, 0..1
+                                  (occluderAt) */
   float2 tag      : TEXCOORD6; /* the material the vertex names, without
                                   where its tree's trunk is, or -1 for none;
                                   and what it carries */
@@ -204,6 +215,9 @@ float3 swellLean(float3 v, float pitch, float roll) {
  * flood map as scene3dFloodTimeAt blends a square's nine times, and
  * floodFill is scene3dFloodLocalAt's fill; the fragment shader has the
  * same, and they must stay the same. */
+/* A seam's pipe (SCENE3D_MATERIAL_SEAM) is drawn no thinner than this many
+ * pixels across. */
+#define SEAM_MIN_PIXELS 1.0
 #define FLOOD_FILL_DEPTH 0.20 /* SCENE3D_FLOOD_FILL_DEPTH */
 #define FLOOD_POOL       0.25 /* SCENE3D_FLOOD_POOL */
 #define FLOOD_RISE_RATE  2.4  /* SCENE3D_FLOOD_RISE_RATE */
@@ -279,6 +293,54 @@ float windGust(float t, float2 foot) {
   return smoothstep(WIND_GUST_LOW, WIND_GUST_HIGH, swell);
 }
 
+/* The trees between the eye and the player's own tank, which the fragment
+ * shader draws over the tank as a tinge of their own colour where they hide
+ * it (SCENE3D_OCCLUDER_TANK_TINT in scene3d_gpu.c): those whose trunk
+ * stands within OCCLUDER_NEAR of the line from the tank's middle towards the
+ * eye, seen from above, easing to none at OCCLUDER_FAR; not those more than
+ * OCCLUDER_BEHIND behind the tank; and only where that line is still lower
+ * than OCCLUDER_TOP over the ground under the tank, which a tree's top
+ * reaches. The line is as long as the fragment shader's cutAway lays it. A
+ * whole tree, its far crown and a crown in a forest's middle all say where
+ * their trunk is, so each is all of it such a tree or none of it. */
+#define OCCLUDER_RISE        3.0  /* CUT_RISE, SCENE3D_CUT_RISE */
+#define OCCLUDER_LONGEST     8.0  /* CUT_LONGEST, SCENE3D_CUT_LONGEST */
+#define OCCLUDER_NEAR        0.45
+#define OCCLUDER_FAR         0.70
+#define OCCLUDER_BEHIND      0.15
+#define OCCLUDER_BEHIND_SOFT 0.15
+#define OCCLUDER_TOP         1.0
+#define OCCLUDER_TOP_SOFT    0.15
+#define OCCLUDER_MIDDLE      0.25 /* SCENE3D_CLEARING_TANK_MIDDLE */
+
+/* 1 where a tree whose trunk meets the ground at `foot` stands all the way
+ * between the eye and the player's own tank, 0 where it does not. */
+float occluderAt(float2 foot) {
+  float3 at = uOccluder.xyz;
+  float3 toEye = uEye.xyz - at;
+  float most = length(toEye);
+  if (most < 1e-4) {
+    return 0.0;
+  }
+  float3 way = toEye / most;
+  most = min(most, min(OCCLUDER_LONGEST, OCCLUDER_RISE / max(way.y, 0.05)));
+  float2 rel = foot - at.xz;
+  float flat2 = dot(way.xz, way.xz);
+  float along = 0.0;
+  float hit = 1.0;
+  if (flat2 > 1e-6) {
+    along = clamp(dot(rel, way.xz) / flat2, 0.0, most);
+    hit = smoothstep(-OCCLUDER_BEHIND - OCCLUDER_BEHIND_SOFT, -OCCLUDER_BEHIND,
+                     dot(rel, way.xz) * rsqrt(flat2));
+  }
+  hit *= 1.0 - smoothstep(OCCLUDER_NEAR, OCCLUDER_FAR,
+                          length(rel - way.xz * along));
+  float over = way.y * along + OCCLUDER_MIDDLE;
+  hit *= 1.0 - smoothstep(OCCLUDER_TOP - OCCLUDER_TOP_SOFT,
+                          OCCLUDER_TOP + OCCLUDER_TOP_SOFT, over);
+  return hit;
+}
+
 /* The wind on a tree whose trunk meets the ground at `foot`, at time `t`:
  * how far its crown's top (a vertex carrying 1) is moved east and south. In
  * the calm it stands still, leaning downwind a little. As a gust passes
@@ -324,7 +386,9 @@ VertexOutput main(VertexInput input) {
       inNormal = rest > 1e-5 ? inNormal * (rest / len) : float3(0.0, 0.0, 0.0);
       floodCode = marked - 1.0;
       if (input.tag.x > -0.5 && tagY >= FLOOD_LIFT_STEP * 0.5) {
-        float q = floor(tagY / FLOOD_LIFT_STEP);
+        /* Rounded: what tag[1] says otherwise may be below 0 (the beds
+         * of SCENE3D_BED_DIRT and SCENE3D_BED_SEA). */
+        float q = floor(tagY / FLOOD_LIFT_STEP + 0.5);
         tagY -= q * FLOOD_LIFT_STEP;
         floodLift = (q - FLOOD_LIFT_ZERO) / FLOOD_LIFT_UNIT;
       }
@@ -522,6 +586,13 @@ VertexOutput main(VertexInput input) {
         ? world.xz - float2((treeEast - 64.0) / 128.0,
                             (treeSouth - 64.0) / 128.0)
         : world.xz;
+    /* Between the eye and the player's own tank: how far, the same at each
+     * of the tree's vertices, and how much of it shows over the tank, for
+     * the fragment shader beside a track's links, which a tree has none
+     * of. */
+    if (uOccluder.w > 0.0) {
+      output.extra = float2(uOccluder.w, occluderAt(treeFoot));
+    }
     /* SCENE3D_CARRY_NO_SHADOW is for whoever sorts the triangles. */
     if (canopy && carried > 3.5) {
       carried -= 4.0;
@@ -782,6 +853,24 @@ VertexOutput main(VertexInput input) {
       world.y += floodLift * (band < 0.5 ? shape : 1.0 - shape) * (1.0 - keep);
       floodLayer = float4(1.0, nine,
                           band > 2.5 ? 3.0 : band > 0.5 ? 1.0 : 2.0, 0.0);
+    }
+  }
+  if (material > 22.5 && material < 23.5 && carried > 0.0 &&
+      uSwell.w > 0.5) {
+    /* A seam's pipe (SCENE3D_MATERIAL_SEAM), carrying its radius: pushed
+     * out along its normal so that it is never less than SEAM_MIN_PIXELS
+     * across. A world unit at this depth spans p11 / w of the picture's
+     * half height, p11 the length of the view-projection's y row (the
+     * projection's own y scale, the view's rows being of unit length),
+     * w = 1 in an orthographic view; uSwell.w the picture's height in
+     * pixels, 0 (left as it is) as the light sees the mesh. */
+    float w = max(mul(uViewProj, world).w, 1e-4);
+    float p11 = length(uViewProj[1].xyz);
+    float perPixel = 2.0 * w / max(p11 * uSwell.w, 1e-6);
+    float want = 0.5 * SEAM_MIN_PIXELS * perPixel;
+    float len = length(normal);
+    if (want > carried && len > 1e-6) {
+      world.xyz += normal * ((want - carried) / len);
     }
   }
   output.worldPos = world.xyz;

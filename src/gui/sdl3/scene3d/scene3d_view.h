@@ -259,6 +259,9 @@ bool scene3dViewLookHeld(const Scene3dView *v);
 /* While keep is set a look let go stays where it was left, and cleared it
  * goes back (scene3dCameraLookKeep). Off unless set. */
 void scene3dViewLookKeep(Scene3dView *v, bool keep);
+/* A look let go stays where it was left, on the tank too
+ * (scene3dCameraLookStay). Off unless set. */
+void scene3dViewLookStay(Scene3dView *v, bool stay);
 
 /* While off is set the camera has been moved off the tank: the focus given
  * (scene3dViewSetFocus) is the point it looks at and the heading its facing,
@@ -331,6 +334,18 @@ void scene3dViewBuildCounts(const Scene3dView *v, Scene3dViewBuildCounts *out);
 #define SCENE3D_VIEW_ZOOM_MAX 64.0f
 void  scene3dViewSetZoom(Scene3dView *v, float zoom);
 float scene3dViewZoom(const Scene3dView *v);
+
+/* A pan of the following camera: it is moved along the ground by `across`
+ * squares to its right and `ahead` squares the way it faces, whichever way
+ * that is this frame, so the spot panned to stays where it is in the
+ * picture as the camera turns with the tank. With north up that is east
+ * and north. Not in an item view, nor over a window, which place the camera
+ * themselves. 0, 0 for none. */
+void scene3dViewSetPan(Scene3dView *v, float across, float ahead);
+/* How far the following camera is raised over its rig, in squares, eye and
+ * target together; 0 for none. Not in an item view. The eye is kept above
+ * the ground whatever this says. */
+void scene3dViewSetPanUp(Scene3dView *v, float up);
 
 /* Takes the camera `share` of the way (0..1) from where the slide and the
  * zoom put it to looking straight down with north up at the point (mapX,
@@ -494,6 +509,10 @@ void scene3dViewSetBaseBeams(Scene3dView *v, bool on);
 /* Whether a faint line is drawn along the edges of the map's squares, on the
  * ground, to judge distance by. Off until it is set. */
 void scene3dViewSetGrid(Scene3dView *v, bool on);
+/* Whether the grid is drawn with the view's skin where the player's own
+ * setting is `setting`: the skin's Grid On or Off where it gives one
+ * (scene3dLookGrid), the setting where not. */
+bool scene3dViewSkinGrid(const Scene3dView *v, bool setting);
 
 /* Keeps the picture to a window of squares (scene3d_window.h), or to none
  * with NULL or a window that is off, which is how a view starts: nothing of
@@ -508,6 +527,19 @@ void scene3dViewSetGrid(Scene3dView *v, bool on);
 struct Scene3dWindow;
 void scene3dViewSetWindow(Scene3dView *v, const struct Scene3dWindow *window,
                           const float colour[3]);
+/* Frames the picture on a 2D view's squares, or on none with on false,
+ * which is how a view starts: the camera looks straight down from high up
+ * with north at the top (scene3dCameraFlat) on the point (mapX, mapY), in
+ * map squares, in the middle of the picture, as far up as shows `tall`
+ * squares from the picture's top edge to its bottom, whatever the slide,
+ * zoom, look round, turn to the map, window or camera settings are. The
+ * ground is built and the shadows lie out to the picture's corners, and no
+ * clouds and no blur at the top and bottom are drawn. A window
+ * (scene3dViewSetWindow) still keeps what shows to its squares. Set it
+ * before each render; the rig goes on following under it, as it does
+ * under a window. */
+void scene3dViewSetFlat(Scene3dView *v, bool on, float mapX, float mapY,
+                        float tall);
 /* Whether the point (mapX, mapY), in map squares, is in the window the
  * picture is kept to: true for every point with none. */
 bool scene3dViewWindowHas(const Scene3dView *v, float mapX, float mapY);
@@ -668,17 +700,18 @@ bool scene3dViewGunsightOutline(const Scene3dView *v, float xy[16]);
  * background game is not. */
 void scene3dViewSetShake(Scene3dView *v, bool on);
 
-/* The player's choices for the camera (scene3d_camera.h): north kept up
- * (scene3dCameraSetNorthUp), how far below the horizon it looks at the top of
- * the slide in degrees (scene3dCameraSetTopPitch), and how many seconds its
- * turn behind the tank is smoothed over (scene3dCameraSetTurnTime). Unless
- * set, a camera that turns with the tank at once and goes to straight down. */
-void scene3dViewSetCameraNorthUp(Scene3dView *v, bool northUp);
-/* Straight down at every slide and zoom, with north up
- * (scene3dCameraSetTopDown). Off unless set. */
+/* The player's choices for the camera (scene3d_camera.h): straight down at
+ * every slide and zoom, with north up (scene3dCameraSetTopDown), how far
+ * below the horizon it looks at the top of the slide in degrees
+ * (scene3dCameraSetTopPitch), and how many seconds its turn behind the tank
+ * is smoothed over (scene3dCameraSetTurnTime). Unless set, a camera that
+ * turns with the tank at once and goes to straight down. */
 void scene3dViewSetCameraTopDown(Scene3dView *v, bool topDown);
 void scene3dViewSetCameraTopPitch(Scene3dView *v, float degrees);
 void scene3dViewSetCameraTurnTime(Scene3dView *v, float seconds);
+/* How the chase camera picks its facing from the aim: a
+ * Scene3dCamHeadingMode (scene3dCameraSetHeadingMode). */
+void scene3dViewSetCameraHeadingMode(Scene3dView *v, int mode);
 
 /* Drops the tracks, scorch marks, wrecks and other effects remembered from
  * earlier frames and keeps the ground: for a jump in time, where what is

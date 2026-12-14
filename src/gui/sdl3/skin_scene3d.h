@@ -73,6 +73,13 @@ extern "C" {
 #define SKIN_SWITCH_ON      1
 #define SKIN_TREES_PLAIN    0   /* "Plain": the plain look's round trees */
 #define SKIN_TREES_FIRS     1   /* "Firs": the miniature look's firs */
+/* How many trees a forest square has (TreePlanting): two or three, each put,
+   sized, turned and picked a little differently, or one, the skin's first,
+   in the middle of every square. Absent is mixed. */
+#define SKIN_PLANTING_MIXED  0  /* "Mixed" */
+#define SKIN_PLANTING_SINGLE 1  /* "Single" */
+#define SKIN_PLANTING_TILE   2  /* "Tile": Single, each square's tree the
+                                   kind its 2D forest tile picks */
 /* How the builder comes down to the ground (BuilderLanding): under his
    parachute, which falls in round him, or on a craft that hovers down, sets
    him down and rises away. Absent is the parachute. */
@@ -120,22 +127,50 @@ extern "C" {
 /* The marks in the sky due north and due south (NorthMarkSize and the rest).
    A size is how wide the mark looks, in degrees; a glow is how strong the
    glow round it is, 1 being the built-in sun's; the height is how far above
-   the horizon both stand, in degrees, low enough at the bottom to be clear of
+   the horizon both stand, in degrees (NorthMarkHeight and SouthMarkHeight
+   each set one mark's own, in the same range), low enough at the bottom to be clear of
    the ground's haze and at the top still in reach of a camera tipped up.
    SkyBrightening is how much brighter the sky is due north than overhead
    and how much darker due south, 0 for none; CloudsEast how far the clouds
    gather into the eastern sky, 0 for spread evenly and 1 for none outside
-   it. */
+   it. CloudsSouth is how far the sky takes the south-cloud layout in place
+   of its own clouds, 0 for none and 1 for all of it: the south all cloud,
+   the north clear, the east a smooth fade from white in the south to the
+   sky's blue in the north, the west clear blue with more clouds the further
+   south, each side even from north to south, and the south mark seen
+   through thinned cloud. SunBearing is the way round the light comes from, in degrees
+   clockwise from north (the built-in is 325, north-west). SkyMarkBearing
+   turns the marks round the sky: the north mark (the sun) stands that many
+   degrees clockwise from north, and the south mark opposite it (the
+   built-in is 0, the sun due north); it takes the same range. SkyBearing
+   turns the sky's own layout round (its clouds, the bank low in the east,
+   the south-cloud layout and the brightening), in the same range: what is
+   due north in the built-in sky then stands that many degrees clockwise
+   from north. The marks are turned by SkyMarkBearing alone. A mark may
+   stand as high as the light can come from (SunHeight), so the sun can
+   stand where the light comes from. */
 #define SKIN_SCENE3D_MARK_SIZE_MIN      0.5f
 #define SKIN_SCENE3D_MARK_SIZE_MAX      12.0f
 #define SKIN_SCENE3D_MARK_GLOW_MIN      0.0f
 #define SKIN_SCENE3D_MARK_GLOW_MAX      3.0f
 #define SKIN_SCENE3D_MARK_HEIGHT_MIN    1.0f
-#define SKIN_SCENE3D_MARK_HEIGHT_MAX    25.0f
+#define SKIN_SCENE3D_MARK_HEIGHT_MAX    85.0f
 #define SKIN_SCENE3D_BRIGHTENING_MIN    0.0f
 #define SKIN_SCENE3D_BRIGHTENING_MAX    0.5f
 #define SKIN_SCENE3D_CLOUDS_EAST_MIN    0.0f
 #define SKIN_SCENE3D_CLOUDS_EAST_MAX    1.0f
+#define SKIN_SCENE3D_CLOUDS_SOUTH_MIN   0.0f
+#define SKIN_SCENE3D_CLOUDS_SOUTH_MAX   1.0f
+#define SKIN_SCENE3D_SUN_BEARING_MIN    0.0f
+#define SKIN_SCENE3D_SUN_BEARING_MAX    360.0f
+/* SunHeight: how high over the horizon the light comes from, in degrees
+   (the built-in is about 53). */
+#define SKIN_SCENE3D_SUN_HEIGHT_MIN     10.0f
+#define SKIN_SCENE3D_SUN_HEIGHT_MAX     85.0f
+/* SunCurve: the power the sun's share is raised to about level ground's
+   own (1 plain light, the built-in). */
+#define SKIN_SCENE3D_SUN_CURVE_MIN      1.0f
+#define SKIN_SCENE3D_SUN_CURVE_MAX      4.0f
 /* The view's blurs a skin recommends, which the player may take as their
    own in Settings; the view always draws the player's: FocusBlur by name (TopAndBottom, Off, Depth, Band, Close, in the
    order of SCENE3D_FOCUS_*), FocusBlurStrength 0 to 2 (1 its own) and
@@ -146,6 +181,42 @@ extern "C" {
 #define SKIN_SCENE3D_SIGHT_BLUR_MAX     2.0f
 #define SKIN_SCENE3D_SHORE_BAND_MIN     0.0f
 #define SKIN_SCENE3D_SHORE_BAND_MAX     2.0f
+/* SeaDotsShallow and SeaDotsDeep: how far under the water's surface the
+   deep sea's dots lie, in squares, each dot at its own depth between the
+   two; absent, they stand at the surface as built in. */
+#define SKIN_SCENE3D_SEA_DOTS_DEPTH_MIN 0.0f
+#define SKIN_SCENE3D_SEA_DOTS_DEPTH_MAX 2.5f
+/* WaterOpacity: how much of what lies under it the deepest water hides. */
+#define SKIN_SCENE3D_WATER_OPACITY_MIN 0.05f
+#define SKIN_SCENE3D_WATER_OPACITY_MAX 0.93f
+/* SeaBedDepth, RiverBedDepth and SeaDrop, in squares. */
+#define SKIN_SCENE3D_BED_DEPTH_MIN 0.05f
+#define SKIN_SCENE3D_BED_DEPTH_MAX 8.0f
+/* WaterAbsorption: how fast what lies under the sea darkens, per square
+   of depth. */
+#define SKIN_SCENE3D_WATER_ABSORPTION_MIN 0.01f
+#define SKIN_SCENE3D_WATER_ABSORPTION_MAX 8.0f
+/* BankSlope: with WaterTile On, how far from the land a bank runs down to
+   its bed's full depth, in squares. */
+#define SKIN_SCENE3D_BANK_SLOPE_MIN 0.18f
+#define SKIN_SCENE3D_BANK_SLOPE_MAX 1.0f
+/* WaterRipples: how much of the water's ripples, glints and blotches show,
+   0 for a plain flat surface, 1 as built in. */
+#define SKIN_SCENE3D_WATER_RIPPLES_MIN 0.0f
+#define SKIN_SCENE3D_WATER_RIPPLES_MAX 1.0f
+/* RiverOpacity: past WaterOpacity's most, up to 1, a river's water goes
+   solid all the way to its banks. */
+#define SKIN_SCENE3D_RIVER_OPACITY_MAX 1.0f
+/* RiverEdge and RiverBankWet: from none to all. BankSteps: how many steps
+   a river's bed goes down in, 0 for none. */
+#define SKIN_SCENE3D_RIVER_SHARE_MIN 0.0f
+#define SKIN_SCENE3D_RIVER_SHARE_MAX 1.0f
+#define SKIN_SCENE3D_BANK_STEPS_MIN 0.0f
+#define SKIN_SCENE3D_BANK_STEPS_MAX 16.0f
+#define SKIN_SCENE3D_SEA_DROP_MIN 0.0f
+#define SKIN_SCENE3D_SEA_DROP_MAX 1.0f
+#define SKIN_SCENE3D_REVEAL_SPEED_MIN   0.25f
+#define SKIN_SCENE3D_REVEAL_SPEED_MAX   10.0f
 
 /* [Scene3d] section of skin.ini. Each colour is 0xRRGGBB or SKIN_COLOUR_NONE,
    each number a value inside its range or SKIN_NUMBER_NONE. Every field is
@@ -172,6 +243,8 @@ typedef struct SkinScene3d {
     int32_t shore;         /* the sand along a shore */
     int32_t riverBed;
     int32_t seaBed;
+    int32_t seaDots;       /* the 2D deep sea's dots, as small bumps on the
+                              water; none when not given */
     /* Ground, one per terrain family. */
     int32_t grass;
     int32_t swamp;
@@ -224,6 +297,7 @@ typedef struct SkinScene3d {
     float   bridgeDeckRepeat;
     float   bridgeRailRepeat;
     float   bridgePierRepeat;
+    float   roadSolidRepeat;
     /* Where the 3D view puts things on the skin's models, in squares from
        the middle of the ground under the model (Scene3dFixedPoints in
        scene3d/scene3d_models.h). */
@@ -253,8 +327,18 @@ typedef struct SkinScene3d {
     float   southMarkSize;
     float   southMarkGlow;
     float   skyMarkHeight;     /* both marks' height over the horizon */
+    /* One mark's own height (NorthMarkHeight, SouthMarkHeight), in place of
+       SkyMarkHeight for that mark, or absent. */
+    float   northMarkHeight;
+    float   southMarkHeight;
     float   skyBrightening;
     float   cloudsEast;
+    float   cloudsSouth;
+    float   sunBearing;
+    float   sunHeight;
+    float   sunCurve;
+    float   skyMarkBearing;
+    float   skyBearing;
     /* The look of the world: SKIN_LOOK_*, or SKIN_LOOK_NONE. */
     int32_t look;
     /* The view's blurs while the player has chosen none: the focus blur
@@ -297,10 +381,142 @@ typedef struct SkinScene3d {
        strong both are (ShoreBandStrength, 1 the built-in), or absent. */
     int32_t shoreBand;
     float   shoreBandStrength;
+    /* How far under the surface the deep sea's dots lie (SeaDotsShallow
+       and SeaDotsDeep, SKIN_SCENE3D_SEA_DOTS_DEPTH_*), or absent. */
+    float   seaDotsShallow;
+    float   seaDotsDeep;
+    /* How much the deepest see-through water hides (WaterOpacity,
+       SKIN_SCENE3D_WATER_OPACITY_*); how deep the deep sea's bed and a
+       river's lie (SeaBedDepth, RiverBedDepth, SKIN_SCENE3D_BED_DEPTH_*);
+       how far the deep sea's surface lies below a river's (SeaDrop,
+       SKIN_SCENE3D_SEA_DROP_*); each absent for the built-in. */
+    float   waterOpacity;
+    float   seaBedDepth;
+    float   riverBedDepth;
+    float   seaDrop;
+    /* How fast what lies under the deep sea's surface goes dark with depth
+       (WaterAbsorption, SKIN_SCENE3D_WATER_ABSORPTION_*), and the colour it
+       goes to (WaterAbyss); absent for none, as built in. */
+    float   waterAbsorption;
+    int32_t waterAbyss;
+    /* With WaterTile On: a river's bed of dirt, each sixteenth of a square
+       RiverBed, the darker RiverBedDark or a fleck of RiverBedSpeck
+       (RiverBedSpeck absent: RiverBedDark), the dark more of it the deeper
+       it lies; how fast it darkens, keeping its colour, under a river's surface
+       (RiverAbsorption, SKIN_SCENE3D_WATER_ABSORPTION_*); and how far a
+       bank runs down to the bed's full depth (BankSlope,
+       SKIN_SCENE3D_BANK_SLOPE_*). Each absent for none, as built in. */
+    int32_t riverBedDark;
+    int32_t riverBedSpeck;
+    float   riverAbsorption;
+    float   bankSlope;
+    /* How much a river's deepest water over a bed of dirt hides
+       (RiverOpacity, SKIN_SCENE3D_WATER_OPACITY_MIN to
+       SKIN_SCENE3D_RIVER_OPACITY_MAX); absent for as
+       WaterOpacity. */
+    float   riverOpacity;
+    /* How much of the water's ripples, glints and blotches show
+       (WaterRipples, SKIN_SCENE3D_WATER_RIPPLES_*); absent for all of
+       them, as built in. */
+    float   waterRipples;
+    /* How much of the water's pale blotches show (WaterBlotches,
+       SKIN_SCENE3D_WATER_RIPPLES_*); absent for all of them. */
+    float   waterBlotches;
+    /* With RiverBedDark: how much of the shore's light foam lies along a
+       river's banks (RiverEdge), how dark its wet bank is (RiverBankWet,
+       1 as built in), and how many blocky steps its bed goes down in
+       (BankSteps). Each absent for as built in. */
+    float   riverEdge;
+    float   riverBankWet;
+    float   bankSteps;
+    /* Whether the faint grid on the ground, where the player has it on, is
+       drawn on water too (WaterGrid On or Off, SKIN_SWITCH_*), or
+       SKIN_CHOICE_NONE for on. Off, a river or the sea shows no line along
+       its squares' edges. */
+    int32_t waterGrid;
+    /* Whether the sky's sea below the horizon runs under the far map too,
+       hazed as the ground is (HorizonSea On or Off, SKIN_SWITCH_*), or
+       SKIN_CHOICE_NONE for off: past where the map is drawn, the haze's
+       colour alone, and outside the map a sea hazed less. */
+    int32_t horizonSea;
+    /* Whether the faint grid on the ground, where the player has it on, is
+       drawn on the level tops of what is built too (RoofGrid On or Off,
+       SKIN_SWITCH_*), or SKIN_CHOICE_NONE for on. Off, flat roofs, the tops
+       of walls and parapets, and every other plain level top with no image
+       on it show no line along their squares' edges; the ground keeps it. */
+    int32_t roofGrid;
+    /* Whether the faint grid on the ground is drawn with this skin whatever
+       the player's own setting (Grid On or Off, SKIN_SWITCH_*), or
+       SKIN_CHOICE_NONE for the player's setting. On, the line is also drawn
+       lighter than the ground where the ground is dark, so it shows on black
+       tarmac and black grass; Off keeps it out. Photo mode with its markers
+       hidden leaves it out either way. */
+    int32_t grid;
+    /* Whether a road is laid as the 2D tiles lay it (RoadTile On or Off,
+       SKIN_SWITCH_*), or SKIN_CHOICE_NONE for off: On, its asphalt runs
+       to every edge of its square with no centre line of its own (the
+       road's image carries it), a corner or junction wears the line-less
+       image, and a raised kerb runs along every side that is not more
+       road. A paved field is drawn as before. */
+    int32_t roadTile;
+    /* Whether a bridge's rail is the 2D tile's row of posts (BridgePosts On
+       or Off, SKIN_SWITCH_*), or SKIN_CHOICE_NONE for off: On, grey posts
+       with black middles stand along each side over water, where the tile
+       has them, and the deck is asphalt from two pixels in, with no kerb
+       and no long rail. */
+    int32_t bridgePosts;
+    /* Whether a crater among land is a square pit as the 2D tile draws it
+       (CraterTile On or Off, SKIN_SWITCH_*), or SKIN_CHOICE_NONE for off:
+       On, the land keeps its height to its square's edge and the crater's
+       side falls inside the crater's own square to a flat bed. */
+    int32_t craterTile;
+    /* Whether water is drawn as the 2D tiles draw it (WaterTile On or Off,
+       SKIN_SWITCH_*), or SKIN_CHOICE_NONE for off: On, the land keeps its
+       height and colour to its square's edge, the bed under the water and
+       the bank inside the water's square are the bed colour alone, the
+       deep sea's bed lies deeper (SCENE3D_SEA_TILE_DEPTH), and a river
+       square wears the skin's river piece for its 2D tile. */
+    int32_t waterTile;
+    /* Whether land beside water keeps its height to its square's edge as
+       the 2D tiles draw it (ShoreTile On or Off, SKIN_SWITCH_*), or
+       SKIN_CHOICE_NONE for off: On, the bank falls inside the water's
+       square and a water corner with land on both sides is rounded as the
+       2D river tile rounds it. WaterTile On does the same with its own
+       square bank foot. */
+    int32_t shoreTile;
+    /* Whether the deep sea's SeaDots are painted flat into its surface,
+       crisp, with no sides and no shadow, and lit as the water is
+       (SeaDotsFlat On or Off, SKIN_SWITCH_*), or SKIN_CHOICE_NONE for
+       off. */
+    int32_t seaDotsFlat;
+    /* Whether a building piece's faces marked as brick wear its image laid
+       by where they lie in the world (WallBricks On or Off,
+       SKIN_SWITCH_*), or SKIN_CHOICE_NONE for off. See
+       SCENE3D_PIECE_BRICK_U. */
+    int32_t wallBricks;
+    /* Whether the builder's work shows as it is done (BuildWork On or Off,
+       SKIN_SWITCH_*), or SKIN_CHOICE_NONE for shown: Off, a square he
+       builds on or harvests is drawn as it now is at once, with no
+       boarding, no falling trees and no dust. */
+    int32_t buildWork;
+    /* How a forest square's trees stand (TreePlanting Mixed, Single or Tile,
+       SKIN_PLANTING_*), or SKIN_CHOICE_NONE for mixed. */
+    int32_t treePlanting;
+    /* Whether a dead pillbox a tank picks up shrinks away towards it
+       (PillPickUp On or Off, SKIN_SWITCH_*), or SKIN_CHOICE_NONE for
+       shrinking: Off, it is gone at once. */
+    int32_t pillPickUp;
+    /* Whether a tank on a base rides up on the base model's top (BaseRise
+       On or Off, SKIN_SWITCH_*), or SKIN_CHOICE_NONE for Off: flat on the
+       ground, as the built-in base is. */
+    int32_t baseRise;
+    /* How many times as fast squares coming into and going out of sight
+       brighten and dim (RevealSpeed, 1 the built-in), or absent. */
+    float   revealSpeed;
 } SkinScene3d;
 
 /* How many of those repeats there are, one for each ground image. */
-#define SKIN_SCENE3D_REPEATS 19
+#define SKIN_SCENE3D_REPEATS 20
 
 /* [Scene3dPalette] section of skin.ini: any entry of the 3D view's palette
    (scene3d/scene3d_palette.h) by its name in scene3d_palette_names.h, which
@@ -320,11 +536,11 @@ typedef struct SkinScene3dPalette {
    each is said), by name: LotSizeMin, LotSizeMax, LotSplit, FlatRoofs,
    TankRoofs, PitchedRoofs, HutRoofs, WallRun, Storeys, Doors, Chimneys and
    RoofProps, whole numbers, RubbleSpill and RubbleAmount, PieceWeathering,
-   On or Off (or 1 or 0), PieceWeatheringAmount and ChimneySmoke. Each is a number inside
+   On or Off (or 1 or 0), PieceWeatheringAmount, ChimneySmoke, RoofRim and RoofTones. Each is a number inside
    its range (SCENE3D_BUILD_*) or SKIN_NUMBER_NONE; a number outside its
    range is held to it, and a whole number's is rounded to the nearest. Each
    entry stands on its own. */
-#define SKIN_SCENE3D_BUILDINGS 17
+#define SKIN_SCENE3D_BUILDINGS 19
 typedef struct SkinScene3dBuildings {
     float value[SKIN_SCENE3D_BUILDINGS]; /* in the order above */
 } SkinScene3dBuildings;
@@ -347,6 +563,8 @@ typedef struct SkinScene3dBuildings {
 #define SKIN_BUILD_PIECE_WEATHERING 14
 #define SKIN_BUILD_PIECE_WEATHERING_AMOUNT 15
 #define SKIN_BUILD_CHIMNEY_SMOKE 16
+#define SKIN_BUILD_ROOF_RIM      17
+#define SKIN_BUILD_ROOF_TONES    18
 
 /* [Scene3dCover] section of skin.ini: how the 3D view's ground cover grows
    (Scene3dCover in scene3d/scene3d_pieces.h, where each is said), four
