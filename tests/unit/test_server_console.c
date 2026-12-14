@@ -57,6 +57,9 @@ typedef struct {
     int  lastBotPlayer;
     char lastBotWhat[32];
     char lastBotValue[64];
+    int  netCalls;
+    char lastNetLine[SERVER_CONSOLE_LINE];
+    bool netResult;
 } ConsoleRec;
 
 static ConsoleRec g_rec;
@@ -133,13 +136,22 @@ static bool recBotSet(int player, const char *what, const char *value,
     return true;
 }
 
+static bool recNetCmd(const char *line, char *msg, size_t msgLen) {
+    g_rec.netCalls++;
+    snprintf(g_rec.lastNetLine, sizeof(g_rec.lastNetLine), "%s", line);
+    snprintf(msg, msgLen, "net");
+    return g_rec.netResult;
+}
+
 /* Positional, like the server's own list, so a new entry goes last. */
 static const ServerConsoleOps kRecOps = {
     recSetLock, recInfo, recSaveMap, recSay,
     recLogSay,  recStatus, recKick,  recSetHost,
     recReloadScenario, recMemReport,
     recSetPause, recPauseStatus,
-    recBotSet
+    recBotSet,
+    NULL,         /* debugCmd */
+    recNetCmd
 };
 
 /* Fresh recorder; both "did it work" ops answer yes unless a test says
@@ -149,6 +161,7 @@ static void recReset(void) {
     g_rec.saveMapResult = true;
     g_rec.hostResult = true;
     g_rec.reloadResult = true;
+    g_rec.netResult = true;
 }
 
 /* Run one line through the dispatcher the way the input loops do. */
@@ -228,6 +241,38 @@ int run_console_savemap_path(void) {
     UT_ASSERT_MSG(g_rec.saveMapCalls == 0,
                   "savemap with only whitespace should not save (calls=%d)",
                   g_rec.saveMapCalls);
+    return 0;
+}
+
+/* netimpair and netfix reach the netCmd op with the lower-cased line; a
+ * longer word that starts the same does not. */
+int run_console_net_commands(void) {
+    recReset();
+    runLine("NetImpair loss=15,lanonly=1\n");
+    UT_ASSERT_MSG(g_rec.netCalls == 1 &&
+                  strcmp(g_rec.lastNetLine, "netimpair loss=15,lanonly=1\n") == 0,
+                  "netimpair should reach netCmd, got %d '%s'",
+                  g_rec.netCalls, g_rec.lastNetLine);
+
+    recReset();
+    runLine("netimpair\n");
+    runLine("netimpair");
+    runLine("netfix\n");
+    runLine("netfix off 767,768\n");
+    UT_ASSERT_MSG(g_rec.netCalls == 4, "4 net lines gave %d calls",
+                  g_rec.netCalls);
+    UT_ASSERT(strcmp(g_rec.lastNetLine, "netfix off 767,768\n") == 0);
+
+    /* A failed command is still one call and nothing else runs. */
+    recReset();
+    g_rec.netResult = false;
+    runLine("netfix sideways\n");
+    UT_ASSERT(g_rec.netCalls == 1 && g_rec.statusCalls == 0);
+
+    recReset();
+    runLine("netfixes\n");
+    runLine("netimpairment\n");
+    UT_ASSERT_MSG(g_rec.netCalls == 0, "longer words must not reach netCmd");
     return 0;
 }
 

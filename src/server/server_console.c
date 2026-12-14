@@ -40,7 +40,7 @@ void strlower(char *s) {
 }
 
 void serverConsolePrintHelp(void) {
-  fprintf(stderr, "Help:\n Lock - Locks the server and stops new players from joining.\n Unlock - Unlocks the server and allows new players to join.\n savemap <map file> - Save the map file to path and file <map file>\n Say <text> - Sends this message to all players in the game unless they have turned off server messages.\n Quit - Exits the server.\n Info - Provide information about the current game\n Kick - Kicks a player. Case insensitive, prefix a * for WBN players.\n Host - Transfers the host role to a player. Case insensitive.\n Status - Returns list of players who aren't locked.\n Reload - Re-reads the scenario file beside the map. Takes effect at the next round.\n Mem - Writes a memory report line: process memory, each bot's Lua heap, world list sizes.\n MemDeep - Mem plus the biggest Lua tables of each bot. Pauses the game while it walks. The walk allocates inside each bot's Lua state, so do not use it in seeded repro runs.\n Bot <n> difficulty <easy|medium|hard> - Sets bot n's difficulty, as the lobby's bot settings do.\n Bot <n> brain <index> - Gives bot n the brain at that index of the brain list.\n ClearDebug - Deletes the brain-debug recordings in debug_sessions (not the block recording now), and has each Bot Host delete its recordings of this server.\n BrainMerge <session dir> <host dir> - Merges a Bot Host's recording files into a session folder. Put a path with spaces in double quotes.\n PauseBots - Stops every bot: no brain thinks and the tanks brake to a stop. Humans and the game go on. Stays until ResumeBots; a human joining does not resume it.\n ResumeBots - Ends a PauseBots.\n PauseGame - Stops the whole game for everyone: nothing moves, and the game clock and -ticklimit stand still. Players stay connected and can chat. Stays until ResumeGame, also after a player's pause ends.\n ResumeGame - Ends a PauseGame, and ends a player's pause: the game resumes after a 3 second countdown.\n PauseStatus (or BotStatus) - Shows what is paused and for how many seconds, and for a player's pause who paused and the seconds left.\n");
+  fprintf(stderr, "Help:\n Lock - Locks the server and stops new players from joining.\n Unlock - Unlocks the server and allows new players to join.\n savemap <map file> - Save the map file to path and file <map file>\n Say <text> - Sends this message to all players in the game unless they have turned off server messages.\n Quit - Exits the server.\n Info - Provide information about the current game\n Kick - Kicks a player. Case insensitive, prefix a * for WBN players.\n Host - Transfers the host role to a player. Case insensitive.\n Status - Returns list of players who aren't locked.\n Reload - Re-reads the scenario file beside the map. Takes effect at the next round.\n Mem - Writes a memory report line: process memory, each bot's Lua heap, world list sizes.\n MemDeep - Mem plus the biggest Lua tables of each bot. Pauses the game while it walks. The walk allocates inside each bot's Lua state, so do not use it in seeded repro runs.\n Bot <n> difficulty <easy|medium|hard> - Sets bot n's difficulty, as the lobby's bot settings do.\n Bot <n> brain <index> - Gives bot n the brain at that index of the brain list.\n ClearDebug - Deletes the brain-debug recordings in debug_sessions (not the block recording now), and has each Bot Host delete its recordings of this server.\n BrainMerge <session dir> <host dir> - Merges a Bot Host's recording files into a session folder. Put a path with spaces in double quotes.\n PauseBots - Stops every bot: no brain thinks and the tanks brake to a stop. Humans and the game go on. Stays until ResumeBots; a human joining does not resume it.\n ResumeBots - Ends a PauseBots.\n PauseGame - Stops the whole game for everyone: nothing moves, and the game clock and -ticklimit stand still. Players stay connected and can chat. Stays until ResumeGame, also after a player's pause ends.\n ResumeGame - Ends a PauseGame, and ends a player's pause: the game resumes after a 3 second countdown.\n PauseStatus (or BotStatus) - Shows what is paused and for how many seconds, and for a player's pause who paused and the seconds left.\n NetImpair - Shows the network test impairment. Only WinBoloDS_netimpair.exe has it.\n NetImpair <spec> - Sets a new impairment, with the same spec as -netimpair. Keys you do not give are 0 (burst 1). Example: netimpair loss=15,lanonly=1\n NetImpair off - Stops the impairment. Queued packets go out at once.\n NetFix - Shows which packet-loss fixes are on.\n NetFix off <list> - Turns fixes off. The list is 767,768,770,771 or all, as for -netfix-off.\n NetFix on <list> - Turns fixes on again.\n");
 }
 
 /* savemap <file>: step over the command word and any whitespace, append
@@ -199,6 +199,19 @@ void serverConsoleDispatch(const ServerConsoleOps *ops, char *keyBuff,
     if (ops->debugCmd == NULL) {
       fprintf(stderr, "Brain-debug commands are not available on this server\n");
     } else if (ops->debugCmd(saveBuff, msg, sizeof(msg))) {
+      printf("%s\n", msg);
+    } else {
+      fprintf(stderr, "%s\n", msg);
+    }
+  } else if ((strncmp(keyBuff, "netimpair", 9) == 0 &&
+              !isalnum((unsigned char)keyBuff[9])) ||
+             (strncmp(keyBuff, "netfix", 6) == 0 &&
+              !isalnum((unsigned char)keyBuff[6]))) {
+    char msg[SERVER_CONSOLE_LINE];
+    msg[0] = '\0';
+    if (ops->netCmd == NULL) {
+      fprintf(stderr, "Network test settings are not available on this server\n");
+    } else if (ops->netCmd(keyBuff, msg, sizeof(msg))) {
       printf("%s\n", msg);
     } else {
       fprintf(stderr, "%s\n", msg);

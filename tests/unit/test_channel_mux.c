@@ -2934,6 +2934,15 @@ static int t_netfix_off_list(void) {
     UT_ASSERT(nBad == 2 && strcmp(bad, "769,abc") == 0);
     netFixDescribe((uint8_t)(NETFIX_767 | NETFIX_771), desc, sizeof(desc));
     UT_ASSERT(strcmp(desc, "767=on 768=off 770=off 771=on") == 0);
+    /* The console's netfix on/off list: the bits named, not cleared. */
+    UT_ASSERT(netFixParseList("", &nBad, bad, sizeof(bad)) == 0u);
+    UT_ASSERT(netFixParseList(" 767, 771", &nBad, bad, sizeof(bad)) ==
+              (NETFIX_767 | NETFIX_771));
+    UT_ASSERT(nBad == 0);
+    UT_ASSERT(netFixParseList("all", &nBad, NULL, 0) == NETFIX_ALL);
+    UT_ASSERT(netFixParseList("768,769", &nBad, bad, sizeof(bad)) ==
+              NETFIX_768);
+    UT_ASSERT(nBad == 1 && strcmp(bad, "769") == 0);
     return 0;
 }
 

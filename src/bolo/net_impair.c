@@ -19,6 +19,7 @@
 
 #include "net_impair.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -151,7 +152,12 @@ bool netImpairAddrIsLan(uint32_t ipHostOrder) {
 
 void netImpairEnable(NetImpair *ni, const NetImpairConfig *cfg) {
     netImpairInit(ni);
+    netImpairSetConfig(ni, cfg);
+}
+
+void netImpairSetConfig(NetImpair *ni, const NetImpairConfig *cfg) {
     ni->cfg = *cfg;
+    ni->burstRemaining = 0;
     if (ni->cfg.burstLossLen < 1) {
         ni->cfg.burstLossLen = 1;
     }
@@ -162,6 +168,14 @@ void netImpairEnable(NetImpair *ni, const NetImpairConfig *cfg) {
         ni->cfg.dupPercent = 100;
     }
     ni->enabled = true;
+}
+
+void netImpairDescribe(const NetImpairConfig *cfg, char *buf, size_t cap) {
+    if (buf == NULL || cap == 0) return;
+    snprintf(buf, cap, "delay=%u jitter=%u loss=%u burst=%u dup=%u lanonly=%d",
+             (unsigned)cfg->baseDelayMs, (unsigned)cfg->jitterMs,
+             (unsigned)cfg->lossPercent, (unsigned)cfg->burstLossLen,
+             (unsigned)cfg->dupPercent, cfg->lanOnly ? 1 : 0);
 }
 
 bool netImpairEnabled(const NetImpair *ni) {

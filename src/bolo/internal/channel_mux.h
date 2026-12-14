@@ -51,7 +51,8 @@
 /* The packet-loss fixes, one bit each, for A/B tests under loss. A set bit
  * runs the fix; a clear bit runs the code from before it. The wire format is
  * the same either way. Defined in channel_mux.c, all set at start. One mask
- * for the process. WinBoloDS: -netfix-off <list> clears bits at start. The
+ * for the process. WinBoloDS: -netfix-off <list> clears bits at start, and
+ * the console's "netfix" command changes them under the server mutex. The
  * client: the Network Info checkbox sets NETFIX_768, the only fix with a
  * client half, live; a game the client hosts runs its server half by the
  * same bit, with the other fixes on.
@@ -77,6 +78,11 @@ void netFixDescribe(uint8_t mask, char *buf, size_t cap);
  * badCount, when not NULL) and is skipped. */
 uint8_t netFixParseOffList(const char *list, int *badCount, char *bad,
                            size_t badCap);
+/* The bits a list of the same words names (0 for an empty list). The
+ * WinBoloDS console's "netfix on/off <list>" uses it. Bad words as for
+ * netFixParseOffList. */
+uint8_t netFixParseList(const char *list, int *badCount, char *bad,
+                        size_t badCap);
 
 /* Fixed channel identities and the channel count. Channels 0-2 carry
  * discrete messages; channel 3 carries a byte stream; channels 4 and 5

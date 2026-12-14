@@ -267,6 +267,84 @@ static void srvHandleDatagram(ServerSim *sim, uint8_t *buf, int len,
     boloAddrClear(&udpServer.rxLocalAddr);
 }
 
+#if WB_ENABLE_NETIMPAIR
+/* A console "netimpair" request the tick thread has not yet put in place.
+ * Written and read with the server mutex held: the console thread writes
+ * it, srvDrainImpair reads it. */
+static bool            s_impairPending = false;
+static bool            s_impairPendingOff = false;
+static NetImpairConfig s_impairPendingCfg;
+
+bool transportUdpServerNetImpairRequest(const char *spec) {
+    NetImpairConfig cfg;
+    if (spec == NULL) {
+        s_impairPendingOff = true;
+        s_impairPending = true;
+        return true;
+    }
+    if (!netImpairParseConfig(spec, &cfg)) {
+        return false;
+    }
+    s_impairPendingCfg = cfg;
+    s_impairPendingOff = false;
+    s_impairPending = true;
+    return true;
+}
+
+void transportUdpServerNetImpairDescribe(char *msg, size_t msgLen) {
+    NetImpairConfig tmp;   /* the pending config with the clamps that
+                            * netImpairSetConfig makes */
+    const NetImpairConfig *cfg = &srvImpairIn.cfg;
+    bool on = netImpairEnabled(&srvImpairIn);
+    if (s_impairPending) {
+        on = !s_impairPendingOff;
+        if (on) {
+            tmp = s_impairPendingCfg;
+            if (tmp.burstLossLen < 1) tmp.burstLossLen = 1;
+            if (tmp.lossPercent > 100) tmp.lossPercent = 100;
+            if (tmp.dupPercent > 100) tmp.dupPercent = 100;
+            cfg = &tmp;
+        }
+    }
+    if (!on) {
+        snprintf(msg, msgLen, "off");
+    } else {
+        netImpairDescribe(cfg, msg, msgLen);
+    }
+}
+
+/* Put a console request in place. Tick thread, server mutex held. Off
+ * delivers every queued packet now, then clears both layers. */
+static void srvApplyImpairRequest(ServerSim *sim) {
+    char desc[96];
+    if (!s_impairPending) {
+        return;
+    }
+    s_impairPending = false;
+    if (s_impairPendingOff) {
+        uint8_t pbuf[NET_IMPAIR_MAX_PACKET];
+        BoloAddr paddr;
+        int plen;
+        while ((plen = netImpairPop(&srvImpairIn, pbuf, sizeof(pbuf),
+                                    &paddr, UINT64_MAX)) > 0) {
+            srvHandleDatagram(sim, pbuf, plen, &paddr, NULL);
+        }
+        while ((plen = netImpairPop(&srvImpairOut, pbuf, sizeof(pbuf),
+                                    &paddr, UINT64_MAX)) > 0) {
+            srvSendToWire(pbuf, plen, &paddr);
+        }
+        netImpairInit(&srvImpairIn);
+        netImpairInit(&srvImpairOut);
+        mpDiagLog("[netimpair] console: off");
+        return;
+    }
+    netImpairSetConfig(&srvImpairIn, &s_impairPendingCfg);
+    netImpairSetConfig(&srvImpairOut, &s_impairPendingCfg);
+    netImpairDescribe(&srvImpairIn.cfg, desc, sizeof(desc));
+    mpDiagLog("[netimpair] console: %s", desc);
+}
+#endif
+
 /* Release any datagrams now due from the impairment queues: inbound
  * packets back into serverProcessPacket, outbound packets onto the wire.
  * Both pops are no-ops while their layer is disabled (nothing queued), so
@@ -280,6 +358,9 @@ static void srvDrainImpair(ServerSim *sim) {
     uint64_t now = srvNow();
     int plen;
 
+#if WB_ENABLE_NETIMPAIR
+    srvApplyImpairRequest(sim);
+#endif
     while ((plen = netImpairPop(&srvImpairIn, pbuf, sizeof(pbuf),
                                 &paddr, now)) > 0) {
         srvHandleDatagram(sim, pbuf, plen, &paddr, NULL);

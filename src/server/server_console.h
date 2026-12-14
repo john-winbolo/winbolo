@@ -94,6 +94,12 @@ typedef struct {
    * way. May be NULL, in which case the commands say they are not
    * available. Last, for the reason given above. */
   bool (*debugCmd)(const char *line, char *msg, size_t msgLen);
+  /* netimpair [off|<spec>] / netfix [off|on <list>] — show or change the
+   * network test settings. `line` is the lower-cased line. Writes one line
+   * into msg either way. Returns false for bad input, which changes
+   * nothing. May be NULL, in which case the commands say they are not
+   * available. Last, for the reason given above. */
+  bool (*netCmd)(const char *line, char *msg, size_t msgLen);
 } ServerConsoleOps;
 
 /* Lower-case `s` in place. */

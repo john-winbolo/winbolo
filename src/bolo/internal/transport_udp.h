@@ -771,6 +771,20 @@ void transportUdpServerRecvPacketsOnly(struct ServerSim *sim);
  * reproducible run. */
 void transportUdpServerSetNetImpair(const char *spec);
 
+/* The WinBoloDS console's "netimpair" command. Builds with
+ * WB_ENABLE_NETIMPAIR only. Both need the server mutex held.
+ *
+ * Request asks for new settings: spec as for transportUdpServerSetNetImpair
+ * (a full spec; keys it leaves out take their defaults), or NULL for off.
+ * Returns false and changes nothing for a bad spec. The tick thread puts
+ * the request in place at its next drain of the impairment queues, as
+ * every user of those queues runs on that thread (some of them outside
+ * the mutex). Queued packets keep their delivery times on a change; off
+ * sends them all at once. Describe writes the settings the next tick runs
+ * with ("off" or "delay=.. lanonly=..") into msg. */
+bool transportUdpServerNetImpairRequest(const char *spec);
+void transportUdpServerNetImpairDescribe(char *msg, size_t msgLen);
+
 /* Run deferred sim-side removals for slots force-disconnected from inside
  * a control deliver callback (queue overflow). Call at a safe point in the
  * tick, outside any control-event publish. */

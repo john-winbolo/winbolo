@@ -72,6 +72,7 @@
 #include "../common/prefs.h"
 #include "../headless/cmd_stdin.h"
 #include "server_console.h"
+#include "../common/mp_diag_log.h"  /* mpDiagLog - the netfix/netimpair console lines */
 #include "server_memreport.h"
 #include "server_args.h"        /* the -mod flags and -setting */
 #include "wire_limits.h"
@@ -441,6 +442,134 @@ static bool consoleOpDebugCmd(const char *line, char *msg, size_t msgLen) {
   }
 }
 
+/* Copy the words after the command word into out: the leading blanks and
+   the end-of-line go. */
+static void consoleRestOfLine(const char *line, size_t skip, char *out,
+                              size_t outSz) {
+  size_t n;
+  line += skip;
+  while (*line == ' ' || *line == '\t') line++;
+  snprintf(out, outSz, "%s", line);
+  n = strlen(out);
+  while (n > 0 && (out[n - 1] == '\n' || out[n - 1] == '\r' ||
+                   out[n - 1] == ' ' || out[n - 1] == '\t')) {
+    out[--n] = '\0';
+  }
+}
+
+/* netfix: show the packet-loss fixes. netfix off|on <list>: change them.
+   g_netFixMask is written under the server mutex, so it never changes
+   during a tick: every reader runs inside the tick, which holds it. */
+static bool consoleNetFix(const char *line, char *msg, size_t msgLen) {
+  static const char *kUsage =
+      "Usage: netfix, netfix off <list> or netfix on <list>. "
+      "The list is 767,768,770,771 or all.";
+  char rest[SERVER_CONSOLE_LINE];
+  char desc[64];
+  char bad[64];
+  int badCount = 0;
+  bool turnOn;
+  uint8_t bits;
+  uint8_t mask;
+
+  consoleRestOfLine(line, 6, rest, sizeof(rest));   /* after "netfix" */
+  if (rest[0] == '\0') {
+    threadsWaitForMutex();
+    mask = g_netFixMask;
+    threadsReleaseMutex();
+    netFixDescribe(mask, desc, sizeof(desc));
+    snprintf(msg, msgLen, "netfix: %s", desc);
+    return true;
+  }
+  if (strncmp(rest, "off", 3) == 0 && (rest[3] == ' ' || rest[3] == '\t')) {
+    turnOn = false;
+  } else if (strncmp(rest, "on", 2) == 0 &&
+             (rest[2] == ' ' || rest[2] == '\t')) {
+    turnOn = true;
+  } else {
+    snprintf(msg, msgLen, "%s", kUsage);
+    return false;
+  }
+  bits = netFixParseList(rest + (turnOn ? 2 : 3), &badCount, bad,
+                         sizeof(bad));
+  if (badCount > 0 || bits == 0u) {
+    snprintf(msg, msgLen, "%s", kUsage);
+    return false;
+  }
+  threadsWaitForMutex();
+  if (turnOn) {
+    g_netFixMask = (uint8_t)((g_netFixMask | bits) & NETFIX_ALL);
+  } else {
+    g_netFixMask = (uint8_t)(g_netFixMask & ~bits);
+  }
+  mask = g_netFixMask;
+  threadsReleaseMutex();
+  netFixDescribe(mask, desc, sizeof(desc));
+  mpDiagLog("[netfix] console: %s", desc);
+  snprintf(msg, msgLen, "netfix: now %s", desc);
+  return true;
+}
+
+/* netimpair: show the test impairment. netimpair off: stop it.
+   netimpair <spec>: a full new spec, as -netimpair takes. The tick thread
+   puts the change in place at its next tick (see
+   transportUdpServerNetImpairRequest). */
+static bool consoleNetImpair(const char *line, char *msg, size_t msgLen) {
+#if WB_ENABLE_NETIMPAIR
+  static const char *kUsage =
+      "Usage: netimpair, netimpair off or netimpair <spec>. "
+      "Example: netimpair loss=15,lanonly=1";
+  char rest[SERVER_CONSOLE_LINE];
+  char spec[SERVER_CONSOLE_LINE];
+  char desc[128];
+  size_t i;
+  size_t n = 0;
+  bool ok;
+
+  consoleRestOfLine(line, 9, rest, sizeof(rest));   /* after "netimpair" */
+  if (rest[0] == '\0') {
+    threadsWaitForMutex();
+    transportUdpServerNetImpairDescribe(desc, sizeof(desc));
+    threadsReleaseMutex();
+    snprintf(msg, msgLen, "netimpair: %s", desc);
+    return true;
+  }
+  /* "loss=15, lanonly=1" reads as "loss=15,lanonly=1". */
+  for (i = 0; rest[i] != '\0' && n + 1 < sizeof(spec); i++) {
+    if (rest[i] != ' ' && rest[i] != '\t') spec[n++] = rest[i];
+  }
+  spec[n] = '\0';
+  threadsWaitForMutex();
+  ok = transportUdpServerNetImpairRequest(strcmp(spec, "off") == 0 ? NULL
+                                                                   : spec);
+  if (ok) transportUdpServerNetImpairDescribe(desc, sizeof(desc));
+  threadsReleaseMutex();
+  if (!ok) {
+    snprintf(msg, msgLen, "%s", kUsage);
+    return false;
+  }
+  snprintf(msg, msgLen, "netimpair: now %s. Keys you did not give are 0 "
+                        "(burst 1).", desc);
+  if (strcmp(desc, "off") == 0) {
+    snprintf(msg, msgLen, "netimpair: now off. Queued packets go out now.");
+  }
+  return true;
+#else
+  (void)line;
+  snprintf(msg, msgLen, "This build has no netimpair. "
+                        "Use WinBoloDS_netimpair.exe.");
+  return false;
+#endif
+}
+
+/* netfix / netimpair: the network test settings. line is lower-cased. */
+static bool consoleOpNetCmd(const char *line, char *msg, size_t msgLen) {
+  if (strncmp(line, "netfix", 6) == 0) {
+    return consoleNetFix(line, msg, msgLen);
+  }
+  return consoleNetImpair(line, msg, msgLen);
+}
+
 /* Positional, and the struct's own comment says why the newest entry goes
    last rather than beside a relative. */
 static const ServerConsoleOps serverConsoleOps = {
@@ -457,7 +586,8 @@ static const ServerConsoleOps serverConsoleOps = {
   consoleOpSetPause,
   consoleOpPauseStatus,
   consoleOpBotSet,
-  consoleOpDebugCmd
+  consoleOpDebugCmd,
+  consoleOpNetCmd
 };
 
 

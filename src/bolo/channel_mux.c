@@ -43,8 +43,8 @@ void netFixDescribe(uint8_t mask, char *buf, size_t cap) {
              (mask & NETFIX_771) ? "on" : "off");
 }
 
-uint8_t netFixParseOffList(const char *list, int *badCount, char *bad,
-                           size_t badCap) {
+uint8_t netFixParseList(const char *list, int *badCount, char *bad,
+                        size_t badCap) {
     static const struct {
         const char *word;
         uint8_t     bits;
@@ -52,7 +52,7 @@ uint8_t netFixParseOffList(const char *list, int *badCount, char *bad,
         {"767", NETFIX_767}, {"768", NETFIX_768}, {"770", NETFIX_770},
         {"771", NETFIX_771}, {"all", NETFIX_ALL},
     };
-    uint8_t mask = NETFIX_ALL;
+    uint8_t named = 0u;
     const char *p = list;
     int nBad = 0;
     if (bad != NULL && badCap > 0) bad[0] = '\0';
@@ -67,7 +67,7 @@ uint8_t netFixParseOffList(const char *list, int *badCount, char *bad,
         for (i = 0; len > 0 && i < sizeof(kWords) / sizeof(kWords[0]); i++) {
             if (strlen(kWords[i].word) == len &&
                 strncmp(kWords[i].word, p, len) == 0) {
-                mask = (uint8_t)(mask & ~kWords[i].bits);
+                named = (uint8_t)(named | kWords[i].bits);
                 known = true;
                 break;
             }
@@ -90,7 +90,13 @@ uint8_t netFixParseOffList(const char *list, int *badCount, char *bad,
         p = end != NULL ? end + 1 : NULL;
     }
     if (badCount != NULL) *badCount = nBad;
-    return mask;
+    return named;
+}
+
+uint8_t netFixParseOffList(const char *list, int *badCount, char *bad,
+                           size_t badCap) {
+    return (uint8_t)(NETFIX_ALL &
+                     ~netFixParseList(list, badCount, bad, badCap));
 }
 
 /* Channel frame layout (one shared codec):

@@ -4454,6 +4454,7 @@ int run_memory_info_process_figures(void);
 int run_console_info_and_status(void);
 int run_console_savemap_path(void);
 int run_console_unknown_command_is_inert(void);
+int run_console_net_commands(void);
 int run_console_say_keeps_case(void);
 
 /* The scenario write door (test_scenario_funnel.c): the op funnel's

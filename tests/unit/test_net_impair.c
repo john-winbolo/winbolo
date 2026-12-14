@@ -365,6 +365,38 @@ static int burst_test(void) {
     return 0;
 }
 
+/* ---- Set config while running (the console's netimpair) ------------- */
+
+static int set_config_test(void) {
+    static NetImpair ni;   /* static: the queue is ~1 MB */
+    NetImpairConfig cfg;
+    BoloAddr a = mkAddr(1);
+    uint8_t buf[16];
+    char desc[96];
+
+    netImpairInit(&ni);
+    UT_ASSERT(netImpairParseConfig("delay=100", &cfg));
+    netImpairEnable(&ni, &cfg);
+    putIdx(buf, 7);
+    UT_ASSERT(netImpairOffer(&ni, buf, sizeof(buf), &a, 0));
+    UT_ASSERT(ni.count == 1);
+
+    /* A new config keeps the queued packet and its delivery time. */
+    UT_ASSERT(netImpairParseConfig("loss=250,burst=0,lanonly=1", &cfg));
+    netImpairSetConfig(&ni, &cfg);
+    UT_ASSERT(netImpairEnabled(&ni));
+    UT_ASSERT(ni.count == 1);
+    UT_ASSERT(ni.cfg.lossPercent == 100 && ni.cfg.burstLossLen == 1);
+    UT_ASSERT(netImpairPop(&ni, buf, sizeof(buf), &a, 99) == -1);
+    UT_ASSERT(netImpairPop(&ni, buf, sizeof(buf), &a, 100) == (int)sizeof(buf));
+    UT_ASSERT(getIdx(buf) == 7);
+
+    netImpairDescribe(&ni.cfg, desc, sizeof(desc));
+    UT_ASSERT_MSG(strcmp(desc, "delay=0 jitter=0 loss=100 burst=1 dup=0 "
+                               "lanonly=1") == 0, "describe gave '%s'", desc);
+    return 0;
+}
+
 int run_net_impair(void) {
     int rc;
     if ((rc = parse_test()) != 0) return rc;
@@ -374,5 +406,6 @@ int run_net_impair(void) {
     if ((rc = determinism_test()) != 0) return rc;
     if ((rc = reorder_test()) != 0) return rc;
     if ((rc = burst_test()) != 0) return rc;
+    if ((rc = set_config_test()) != 0) return rc;
     return 0;
 }

@@ -21,6 +21,7 @@
 #define NET_IMPAIR_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #include "bolo_addr.h"      /* BoloAddr */
@@ -104,6 +105,14 @@ bool netImpairAddrIsLan(uint32_t ipHostOrder);
 
 /* Enable with the given config (re-initialises queue state). */
 void netImpairEnable(NetImpair *ni, const NetImpairConfig *cfg);
+
+/* Enable with a new config and keep the queued packets: each one keeps
+ * the delivery time it got. Clamps as netImpairEnable does. For a change
+ * while the layer runs (the WinBoloDS console's "netimpair" command). */
+void netImpairSetConfig(NetImpair *ni, const NetImpairConfig *cfg);
+
+/* "delay=75 jitter=30 loss=2 burst=1 dup=0 lanonly=1" for a log line. */
+void netImpairDescribe(const NetImpairConfig *cfg, char *buf, size_t cap);
 
 bool netImpairEnabled(const NetImpair *ni);
 
