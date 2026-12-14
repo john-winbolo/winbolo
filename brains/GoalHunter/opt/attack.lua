@@ -178,8 +178,64 @@ local function swerve_side_scores(world, pmx, pmy, tmx, tmy, is_ppt)
     return penalty
   end
 
-  local left_deep  = check_retreat_deepsea(-uy, ux)
-  local right_deep = check_retreat_deepsea(uy, -ux)
+  -- C.SWERVE_DEEP_WATER_SIDE: the check above samples past the pill (ux
+  -- points from the tank to the pill), so it never sees the water beside
+  -- the tank. This one walks the tank's own swerve path instead: tank ->
+  -- side point -> retreat point (quick_repair.swerve_verts, the same points
+  -- the repair-side fan uses), every half tile. Each sample with deep sea
+  -- within SWERVE_SAMPLE_PERP_TILES (the swerve's own 2-tile side step)
+  -- costs DEEP_WATER_PENALTY.
+  local function path_deepsea(dir)
+    local verts = QR.swerve_verts(tcx, tcy, pcx, pcy, dir)
+    local R = QR.SWERVE_SAMPLE_PERP_TILES
+    local R2 = R * R
+    local deep = {}
+    local function is_deep(bx, by)
+      local k = by * 256 + bx
+      local v = deep[k]
+      if v == nil then
+        v = U.in_map(bx, by) and U.ttype(bx, by) == C.T_DEEPSEA
+        deep[k] = v
+      end
+      return v
+    end
+    local function near_deep(px, py)
+      for by = math.floor(py - R), math.floor(py + R) do
+        for bx = math.floor(px - R), math.floor(px + R) do
+          -- distance from the point to the nearest point of tile (bx, by)
+          local cx = px < bx and bx or (px > bx + 1 and bx + 1 or px)
+          local cy = py < by and by or (py > by + 1 and by + 1 or py)
+          local ddx, ddy = px - cx, py - cy
+          if ddx * ddx + ddy * ddy <= R2 and is_deep(bx, by) then return true end
+        end
+      end
+      return false
+    end
+    local penalty = 0
+    local ax, ay = tcx, tcy
+    for vi = 1, #verts do
+      local bx, by = verts[vi].x, verts[vi].y
+      local sl = math.sqrt((bx - ax) * (bx - ax) + (by - ay) * (by - ay))
+      local n = math.max(1, math.ceil(sl * 2))
+      for i = (vi == 1) and 0 or 1, n do
+        if near_deep(ax + (bx - ax) * i / n, ay + (by - ay) * i / n) then
+          penalty = penalty + DEEP_WATER_PENALTY
+        end
+      end
+      ax, ay = bx, by
+    end
+    return penalty
+  end
+
+  local left_deep, right_deep
+  if C.SWERVE_DEEP_WATER_SIDE then
+    left_deep  = path_deepsea(1)
+    right_deep = path_deepsea(-1)
+  else
+    left_deep  = check_retreat_deepsea(-uy, ux)
+    right_deep = check_retreat_deepsea(uy, -ux)
+  end
+  local left_base, right_base = left_cover, right_cover
   left_cover  = left_cover  + left_deep
   right_cover = right_cover + right_deep
 
@@ -188,6 +244,8 @@ local function swerve_side_scores(world, pmx, pmy, tmx, tmy, is_ppt)
     rfx = rfx, rfy = rfy, right_cover = right_cover,
     left_hazard  = left_hz > 0 or left_deep < 0,
     right_hazard = right_hz > 0 or right_deep < 0,
+    left_base = left_base, right_base = right_base,
+    left_deep = left_deep, right_deep = right_deep,
     pcx = pcx, pcy = pcy,
   }
 end
@@ -202,6 +260,9 @@ local function compute_best_swerve_dir(goal, world, pmx, pmy, tmx, tmy)
     rfx = sc.rfx, rfy = sc.rfy, right_cover = sc.right_cover,
     chosen = goal._best_swerve_dir,
     pcx = sc.pcx, pcy = sc.pcy,
+    left_base = sc.left_base, right_base = sc.right_base,
+    left_deep = sc.left_deep, right_deep = sc.right_deep,
+    tmx = tmx, tmy = tmy,
   }
 end
 
@@ -255,7 +316,10 @@ local function enter_swerve(goal, world, state, info, pmx, pmy, mode)
       goal._swerve_ticks_left = _fin_turn
     end
   end
-  if not goal._best_swerve_dir then
+  -- C.SWERVE_DEEP_WATER_SIDE: score the sides again from where the tank is
+  -- now. The aim-lock pick (attack aim substate) was made from another
+  -- square, and its water may not be the water beside the tank here.
+  if C.SWERVE_DEEP_WATER_SIDE or not goal._best_swerve_dir then
     compute_best_swerve_dir(goal, world, pmx, pmy, tmx, tmy)
   end
   goal._swerve_dir = goal._best_swerve_dir or ((now % 2 == 0) and 1 or -1)

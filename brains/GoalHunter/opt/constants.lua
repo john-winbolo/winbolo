@@ -10699,6 +10699,24 @@ M.QUICK_REPAIR_TANK_CLEAR_DEAD_PILL = true
 -- gets side=L|R|-.
 -- false = old rule (the cover pick always). KEEL / MAST: false.
 M.SWERVE_AVOID_REPAIR_SIDE = true
+-- SWERVE_DEEP_WATER_SIDE (2026-12-14, Andrew: "wouldn't a swerve away from
+-- a bunch of deep water have made more sense?"; arena g02p4_take_on, bot0
+-- brain t=595). p0 at (110,137) shot enemy pill #4 (116,142) with deep sea
+-- to its south-west and open road to its north-east. Both repair sides were
+-- dirty, so the swerve took the cover pick: LEFT, toward the water. Two
+-- faults in that pick: the deep-water check sampled past the pill (it never
+-- saw the water by the tank), and the pick was the one cached at aim lock,
+-- from another square. true => attack.lua swerve_side_scores walks the
+-- tank's own swerve path (tank -> side point -> retreat point, the
+-- quick_repair.swerve_verts points) every half tile, and each sample with
+-- deep sea within SWERVE_SAMPLE_PERP_TILES (2) costs the old -50; the pick
+-- is made again at every swerve start, from the tank's square. The
+-- repair-side rule reads the same deep-water result as its terrain block.
+-- Log: SWERVE_SIDE_SCORES t= tank= pill= L= (cover deep) R= .. pick=
+-- from=(the square the pick was made on) deep_rule=path|old.
+-- No new numbers. false = the old check and the aim-lock pick. KEEL /
+-- MAST: false.
+M.SWERVE_DEEP_WATER_SIDE = true
 -- QUICK_REPAIR_WAIT_ALL_PILLS (Nov 24, Andrew: "look forward to predict if
 -- lgm will repair while shots from the pill could still be <= D away ...
 -- simulating new shots as well until the ticks where the pill will die").
@@ -13390,6 +13408,9 @@ M.PRESETS = {
     --   does not wait for other pills' predicted shots.
     SWERVE_AVOID_REPAIR_SIDE = false,
     QUICK_REPAIR_WAIT_ALL_PILLS = false,
+    --   2026-12-14: the swerve's deep-water check samples past the pill and
+    --   the side pick is the one made at aim lock (old rule).
+    SWERVE_DEEP_WATER_SIDE = false,
     --   2026-11-24: the early take start looks at the tank's armour only.
     PT2_START_BUILDER_SAFE = false,
     --   2026-11-17: hold 15 ticks with no goal after a kill (old rule).
@@ -14065,6 +14086,7 @@ M.PRESETS.mast = {
   QUICK_REPAIR_TANK_CLEAR_TICKS     = 0,      -- 2.2.1 had no quick repair
   QUICK_REPAIR_TANK_CLEAR_DEAD_PILL = false,  -- 2.2.1 had no quick repair
   SWERVE_AVOID_REPAIR_SIDE          = false,  -- 2.2.1: the cover pick always
+  SWERVE_DEEP_WATER_SIDE            = false,  -- 2026-12-14: 2.2.1 checked deep water past the pill, aim-lock pick
   QUICK_REPAIR_WAIT_ALL_PILLS       = false,  -- 2.2.1 had no quick repair
   QUICK_REPAIR_DEATH_TICK_SHOT      = false,  -- 2.2.1 had no quick repair
   QUICK_REPAIR_KILL_SLOP_TICKS      = 0,      -- 2.2.1 had no quick repair
