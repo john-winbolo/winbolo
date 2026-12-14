@@ -3178,12 +3178,13 @@ end
 -- decline. Off = the inner decision, unchanged.
 function M.decide(state, world, info, now)
   local cmd = M._decide_inner(state, world, info, now)
-  -- C.CAPTURE_KEEP_BUILDER: next to the dead pill on capture_pill, no harvest
+  -- C.CAPTURE_KEEP_BUILDER: next to the dead pill on capture_pill (a team
+  -- pill only with an enemy tank in gun range), no harvest
   -- (unless trees < one pill) and no road off the tank / next nav square.
   -- Every builder send ends here, so this covers them all. update() runs
   -- every tick so the on / off line is logged when the builder is out too.
   if C.CAPTURE_KEEP_BUILDER then
-    local why = CKB.reject(state, info, now, cmd)
+    local why = CKB.reject(state, info, now, cmd, world)
     if why then
       state._builder_no_dispatch = { tick = now, why = "capture_keep_builder " .. why,
                                      mode = state.builder and state.builder.mode }

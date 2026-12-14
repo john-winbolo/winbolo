@@ -8,9 +8,22 @@
 -- builder is there. Oh, harvests are allowed if there's not enough trees to
 -- build at least one pillbox."
 --
--- Active: goal kind capture_pill, and the tank (world / 256, tile units)
--- within C.CAPTURE_KEEP_BUILDER_R Euclidean tiles of the pill square's
--- CENTRE (goal.mx + 0.5, goal.my + 0.5).
+-- Andrew 2026-12-13 (later): "yes for neutral and enemy, no for ally unless
+-- any enemy tank is within shooting range."
+--
+-- Active: goal kind capture_pill, the tank (world / 256, tile units) within
+-- C.CAPTURE_KEEP_BUILDER_R Euclidean tiles of the pill square's CENTRE
+-- (goal.mx + 0.5, goal.my + 0.5), and
+--   * the target is NOT a team pill (a dead enemy or neutral pill): always;
+--   * the target IS a team pill (goal.reposition, or the world.pills record
+--     has owner "friendly" / "allied"): only while an enemy tank this bot
+--     sees this tick (state.perc.enemy_tanks, real sightings, no ghosts) is
+--     within C.TANK_COMBAT_ENGAGE_RANGE tiles (gun range, 7) of our tank,
+--     Euclidean, world units -- the same test base_shield_v2.verdict uses.
+-- Team-pill test: world.pills[goal.target_id] (or the pill on the goal
+-- square). world.lua classifies every deployed team pill (ours or an ally's)
+-- as "friendly", from the engine's alliance-aware owner bits, and the engine
+-- keeps the owner on a dead pill.
 -- While active:
 --   * a harvest (BUILDMODE_FARM) is refused unless trees < one new pill
 --     (PILL_PLACE_TREE_COST = LGM_COST_PILLNEW = 4);
@@ -33,13 +46,53 @@ local function tree_floor()
 end
 M.tree_floor = tree_floor
 
+-- team_pill: is the goal's target our own or an ally's pill? A reposition
+-- always is. Otherwise world.pills[g.target_id] first; when that is missing
+-- or on another square, the pill on the goal square. No record: not a team
+-- pill.
+function M.team_pill(world, g)
+  if g.reposition then return true end
+  local pills = world and world.pills
+  if not (pills and g.mx and g.my) then return false end
+  local p = g.target_id and pills[g.target_id]
+  if not (p and p.mx == g.mx and p.my == g.my) then
+    p = nil
+    for _, q in pairs(pills) do
+      if q.mx == g.mx and q.my == g.my and not q.in_tank then p = q; break end
+    end
+  end
+  return p ~= nil and (p.owner == "friendly" or p.owner == "allied")
+end
+
+-- enemy_in_range: is an enemy tank this bot sees this tick within gun range
+-- (C.TANK_COMBAT_ENGAGE_RANGE tiles, Euclidean) of our tank?
+function M.enemy_in_range(state, info)
+  local perc = state.perc
+  local et = perc and perc.enemy_tanks
+  if not et then return false end
+  local r = (C.TANK_COMBAT_ENGAGE_RANGE or 7) * 256
+  local r2 = r * r
+  for i = 1, #et do
+    local e = et[i]
+    if e.wx and e.wy then
+      local dx, dy = e.wx - info.tankx, e.wy - info.tanky
+      if dx * dx + dy * dy <= r2 then return true end
+    end
+  end
+  return false
+end
+
 -- on, dist: is the rule live this tick, and the tank's Euclidean distance
--- (tiles) to the pill square's centre (nil when the goal is not capture_pill).
-function M.eval(state, info)
+-- (tiles) to the pill square's centre (nil when the goal is not capture_pill
+-- or the rule is off for a team pill). world defaults to state.world.
+function M.eval(state, info, world)
   if not C.CAPTURE_KEEP_BUILDER then return false, nil end
   local g = state and state.goal
   if not (g and g.kind == "capture_pill" and g.mx and g.my) then return false, nil end
   if not (info and info.tankx and info.tanky) then return false, nil end
+  if M.team_pill(world or state.world, g) and not M.enemy_in_range(state, info) then
+    return false, nil
+  end
   local dx = info.tankx / 256.0 - (g.mx + 0.5)
   local dy = info.tanky / 256.0 - (g.my + 0.5)
   local d = math.sqrt(dx * dx + dy * dy)
@@ -48,11 +101,11 @@ end
 
 -- update: M.eval once a tick (cached on state._ckb), with one on / off log
 -- line per change. Returns on.
-function M.update(state, info, now)
+function M.update(state, info, now, world)
   local s = state._ckb
   if not s then s = { on = false }; state._ckb = s end
   if s.tick == now and s.tick ~= nil then return s.on end
-  local on, d = M.eval(state, info)
+  local on, d = M.eval(state, info, world)
   s.tick, s.dist = now, d
   if on ~= s.on then
     local g = state.goal
@@ -96,8 +149,8 @@ end
 
 -- reject: the reason ("harvest" / "road_cleanup") builder.decide refuses
 -- cmd for, or nil. Calls M.update itself.
-function M.reject(state, info, now, cmd)
-  if not M.update(state, info, now) then return nil end
+function M.reject(state, info, now, cmd, world)
+  if not M.update(state, info, now, world) then return nil end
   if not (cmd and cmd.action and cmd.x and cmd.y) then return nil end
   if cmd.action == BUILDMODE_FARM then
     if harvest_ok(info) then return nil end
@@ -120,9 +173,9 @@ function M.reject(state, info, now, cmd)
 end
 
 -- pool_reject: the reject string for a builder_pool farm row, or nil.
-function M.pool_reject(state, info, now, row)
+function M.pool_reject(state, info, now, row, world)
   if not (row and row.type == "farm") then return nil end
-  if not M.update(state, info, now) then return nil end
+  if not M.update(state, info, now, world) then return nil end
   if harvest_ok(info) then return nil end
   note(state, now, "harvest", string.format("site=pool_farm target=(%d,%d) trees=%d >= %d",
     row.mx or -1, row.my or -1, info.trees or 0, tree_floor()))
