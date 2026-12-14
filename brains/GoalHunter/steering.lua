@@ -3811,9 +3811,12 @@ local function tank_combat_steer(state, world, info, goal)
 
   -- Disengage check: flee if outgunned. Skipped entirely during the opening
   -- phase — early aggression is worth more than preserving armour/shells.
+  -- C.ATTACK_TANK_ALARM_ANY_SHELLS: no shells exit while the target causes
+  -- a friendly pill's alarm and we hold 1+ shell.
   if state.phase ~= "opening"
      and (info.armour <= C.TANK_COMBAT_FLEE_ARMOUR
-          or info.shells <= C.TANK_COMBAT_FLEE_SHELLS) then
+          or (info.shells <= C.TANK_COMBAT_FLEE_SHELLS
+              and not attack_mod().alarm_any_shells(state, goal.target_id, info.shells))) then
     goal.substate = "disengage"
     -- Will be invalidated next replan
     log.reason("steer", { mode = "tank_combat_disengage",

@@ -2127,6 +2127,11 @@ local function render_state(state, K)
     local plx = b.pl_ttl and string.format(
       "; ATTACK_TANK_PILL_LETHAL ttl=%.0f fight=%.0f engine ticks, threat x%.2f (full armour / armour)",
       b.pl_ttl, b.pl_fight or 0, b.pl_scale or 1) or ""
+    -- ATTACK_TANK_ALARM_ANY_SHELLS: this tank causes pill#N's defend alarm,
+    -- so its shell-count checks were waived.
+    plx = plx .. (b.alarm_any and string.format(
+      "; ALARM_ANY_SHELLS: the tank causes pill#%s's alarm, shell-count checks waived (shells=%d)",
+      tostring(b.alarm_any), b.tank_shells or 0) or "")
     if b.los_engage then
       return string.format(
         "LOS (los_base{%.0f} + dist{%.1f}*per_tile{%.0f} + low_sh{%.0f}) * boat{%.2f} + threat{%.0f} + far_preempt{%.0f} = %.0f" ..

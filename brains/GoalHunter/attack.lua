@@ -13577,6 +13577,18 @@ local function heat_tdist(ax, ay, bx, by)
   return math.sqrt(dx * dx + dy * dy)
 end
 
+-- C.ATTACK_TANK_ALARM_ANY_SHELLS: the id of the friendly pill whose defend
+-- alarm enemy tank `tid` causes (state._alarm_enemy, written by the last
+-- eval_defend_pill_alarm pass), while we hold at least 1 shell. nil = knob
+-- off, no shells, or `tid` causes no alarm. A caller waives only its
+-- shell-count checks on a non-nil answer; every other check stays.
+function M.alarm_any_shells(state, tid, shells)
+  if not C.ATTACK_TANK_ALARM_ANY_SHELLS or tid == nil then return nil end
+  if (shells or 0) < 1 then return nil end
+  local ae = state and state._alarm_enemy
+  return ae and ae.by and ae.by[tid] or nil
+end
+
 -- Pick the friendly pill worth heating against enemy tank `target`, or nil.
 -- Deterministic: candidate ids are collected then table.sort-ed, so the scan
 -- order never depends on pairs(); the winner is the lowest id among the
@@ -13599,6 +13611,8 @@ local function heat_pill_select(state, world, info, goal, target, now, tmx, tmy,
   local floor_mode   = (C.ATTACK_TANK_HEAT_CAP_MODE == "floor")
   local retry_ticks  = C.ATTACK_TANK_HEAT_RETRY_TICKS or 150
   local retry        = state._heat_pill_retry
+  -- C.ATTACK_TANK_ALARM_ANY_SHELLS: `target` causes a friendly pill's alarm.
+  local alarm_pid    = M.alarm_any_shells(state, target.id, info.shells)
 
   local best, best_d = nil, math.huge
   for _, id in ipairs(ids) do
@@ -13619,6 +13633,7 @@ local function heat_pill_select(state, world, info, goal, target, now, tmx, tmy,
       local shots   = (need < allowed) and need or allowed
       local reason  = nil
       local los     = nil   -- nil = never tested (an earlier gate rejected first)
+      local waived  = nil   -- ALARM_ANY_SHELLS: the alarmed pill id
 
       if d_pe >= d_us_enemy then
         reason = "not_closer"
@@ -13636,9 +13651,14 @@ local function heat_pill_select(state, world, info, goal, target, now, tmx, tmy,
         reason = "no_shots_needed"
       elseif retry and retry[id] and (now - retry[id]) < retry_ticks then
         reason = "retry_wait"
-      elseif (info.shells or 0) < shots + (C.SHELL_RESERVE or 0) then
+      elseif (info.shells or 0) < shots + (C.SHELL_RESERVE or 0)
+             and not alarm_pid then
         reason = "low_shells"
       else
+        -- C.ATTACK_TANK_ALARM_ANY_SHELLS: the shells check was waived.
+        if (info.shells or 0) < shots + (C.SHELL_RESERVE or 0) then
+          waived = alarm_pid
+        end
         los = los_fn(info, world, pill_wx, pill_wy, p.mx, p.my)
         if not los then reason = "no_los" end
       end
@@ -13652,17 +13672,20 @@ local function heat_pill_select(state, world, info, goal, target, now, tmx, tmy,
         -- decision reads this table.
         local seen = state._heat_pill_seen
         if not seen then seen = {}; state._heat_pill_seen = seen end
-        local key = string.format("%s|%d|%d|%s", tostring(reason), shots,
-                                  allowed, tostring(los))
+        local key = string.format("%s|%d|%d|%s|%s", tostring(reason), shots,
+                                  allowed, tostring(los), tostring(waived))
         if seen[id] ~= key then
           seen[id] = key
           print2(string.format(
-            "HEAT_PILL t=%d pill=#%s d_pill_enemy{%.1f} d_us_enemy{%.1f} range{%.1f/%.1f} los{%s} hp{%d/%d} anger{%.2f/%.2f} cap{%s} need{%d} allow{%d of %d} shots_needed{%d} -> %s",
+            "HEAT_PILL t=%d pill=#%s d_pill_enemy{%.1f} d_us_enemy{%.1f} range{%.1f/%.1f} los{%s} hp{%d/%d} anger{%.2f/%.2f} cap{%s} need{%d} allow{%d of %d} shots_needed{%d} -> %s%s",
             now, tostring(id), d_pe, d_us_enemy, d_wu / 256.0, fire_range_wu / 256.0,
             (los == nil) and "?" or tostring(los), hp, min_hp, anger, max_frac,
             floor_mode and "floor" or "proportional",
             need, allowed, HEAT_MAX_HITS, shots,
-            reason and ("SKIP:" .. reason) or "ENTER"))
+            reason and ("SKIP:" .. reason) or "ENTER",
+            waived and string.format(" ALARM_ANY_SHELLS(pill#%s shells=%d<%d waived)",
+                                     tostring(waived), info.shells or 0,
+                                     shots + (C.SHELL_RESERVE or 0)) or ""))
         end
       end
 
@@ -14110,6 +14133,8 @@ function M.defend_heat_pick(state, world, info, d_id, E, engaged, now, los_fn, q
   local near_tiles    = C.DEFEND_HEAT_NEAR_ENEMY_TILES or 9
   local near_max      = C.DEFEND_HEAT_NEAR_ENEMY_MAX_SHOTS or 2
   local retry         = state._heat_pill_retry
+  -- C.ATTACK_TANK_ALARM_ANY_SHELLS: E causes a friendly pill's alarm.
+  local alarm_pid     = M.alarm_any_shells(state, E.id, info.shells)
 
   local rows, best = {}, nil
   for _, id in ipairs(ids) do
@@ -14130,7 +14155,7 @@ function M.defend_heat_pick(state, world, info, d_id, E, engaged, now, los_fn, q
       if not engaged and near_d and near_d <= near_tiles and shots > near_max then
         shots, near_cap = near_max, true
       end
-      local reason, los = nil, nil
+      local reason, los, waived = nil, nil, nil
       if role == "D" and engaged then
         reason = "engaged_never_D"
       elseif role == "N" and d_pe > pill_range then
@@ -14147,13 +14172,18 @@ function M.defend_heat_pick(state, world, info, d_id, E, engaged, now, los_fn, q
         reason = "no_shots_needed"
       elseif retry and retry[id] and (now - retry[id]) < retry_ticks then
         reason = "retry_wait"
-      elseif (info.shells or 0) < shots + (C.SHELL_RESERVE or 0) then
+      elseif (info.shells or 0) < shots + (C.SHELL_RESERVE or 0)
+             and not alarm_pid then
         reason = "low_shells"
       else
+        -- C.ATTACK_TANK_ALARM_ANY_SHELLS: the shells check was waived.
+        if (info.shells or 0) < shots + (C.SHELL_RESERVE or 0) then
+          waived = alarm_pid
+        end
         los = los_fn(info, world, pill_wx, pill_wy, p.mx, p.my)
         if not los then reason = "no_los" end
       end
-      local row = { id = id, pill = p, role = role, reason = reason,
+      local row = { id = id, pill = p, role = role, reason = reason, waived = waived,
                     shots = shots, need = need, allowed = allowed, base = base,
                     near_cap = near_cap, near_d = near_d, d_pe = d_pe,
                     d_wu = d_wu, hp = hp, anger = anger, los = los }
@@ -14285,6 +14315,12 @@ function M.defend_heat_steer(state, world, info, goal, now, los_fn)
               best.near_d and string.format("%.1f", best.near_d) or "-",
               C.DEFEND_HEAT_NEAR_ENEMY_TILES or 9)),
       best.anger, C.ATTACK_TANK_HEAT_MAX_FRAC or 0.75, best.d_pe, best.d_wu / 256.0))
+    if best.waived then
+      print2(string.format(
+        "ALARM_ANY_SHELLS t=%d defend_heat pill#%s enemy=#%s alarm=pill#%s shells=%d < shots{%d} + reserve{%d} waived",
+        now, tostring(best.id), tostring(E.id), tostring(best.waived),
+        info.shells or 0, best.shots, C.SHELL_RESERVE or 0))
+    end
   end
   goal._heat_role    = best.role
   goal._heat_sub     = "defend_heat_" .. best.role

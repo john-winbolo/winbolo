@@ -5619,9 +5619,12 @@ function Brain.think(info)
       end
       -- Also disengage if outgunned — but NOT during the opening phase,
       -- where we stay aggressive regardless of armour/shells.
+      -- C.ATTACK_TANK_ALARM_ANY_SHELLS: no shells exit while the target
+      -- causes a friendly pill's alarm and we hold 1+ shell.
       if state.phase ~= "opening"
          and (info.armour <= C.TANK_COMBAT_FLEE_ARMOUR
-              or info.shells <= C.TANK_COMBAT_FLEE_SHELLS) then
+              or (info.shells <= C.TANK_COMBAT_FLEE_SHELLS
+                  and not attack.alarm_any_shells(state, state.goal.target_id, info.shells))) then
         goal_valid = false
         -- Clear the pool cache so pick_goal doesn't re-select attack_tank
         -- immediately — the low-resource condition persists until we refuel.
@@ -6263,6 +6266,29 @@ function Brain.think(info)
     -- to GOAL_REPLAN_INTERVAL on the pre-pickup plan.
     local carried_now = info.carried_pills or 0
     local pill_picked_up = carried_now > (state.prev_carried_pills or 0)
+    -- C.PLACE_EVAL_AS_IF_BUILDER: replan now when the background place asks
+    -- for a drive to meet the builder (a new ask, builder.alarm_support_bg),
+    -- and when that drive is over: the builder is no longer out, or a "bg"
+    -- drive lost its ask. One-shots: the replan ends the drive goal.
+    local as_if_edge = nil
+    if C.PLACE_EVAL_AS_IF_BUILDER then
+      if state._as_if_bg_new and state.goal.kind ~= "rescue_lgm" then
+        as_if_edge = "ask"
+      elseif state.goal.kind == "rescue_lgm" and state.goal._as_if then
+        if info.man_status ~= C.LGM_MOVING then
+          as_if_edge = "builder_back"
+        elseif state.goal._as_if == "bg"
+               and not (state._as_if_bg and now - state._as_if_bg.tick <= 1) then
+          as_if_edge = "ask_gone"
+        end
+        -- Once per drive goal: a replan that keeps it must not repeat.
+        if as_if_edge then
+          if state._as_if_edge_goal == state.goal then as_if_edge = nil
+          else state._as_if_edge_goal = state.goal end
+        end
+      end
+    end
+    state._as_if_bg_new = nil
     state.prev_carried_pills = carried_now
     -- Trigger a one-shot urgent replan the first tick a brand-new base
     -- enters world.bases. world.bases is monotonic (entries persist once
@@ -6380,6 +6406,7 @@ function Brain.think(info)
                      or shot_by_tank
                      or blitz_call_new or tank_died_seen
                      or panic_tank_appeared or pill_picked_up
+                     or as_if_edge ~= nil
     -- Soft reasons are level conditions that hold for as long as the world
     -- stays put: goal=none (which persists until a replan finds something) and
     -- the attack_pill tank preempt. Unbounded, either one turns every tick into
@@ -6425,6 +6452,7 @@ function Brain.think(info)
       elseif atk_pill_interruptible then reason = "TANK PREEMPT (pill loose)"
       elseif dead_pill_appeared then reason = "DEAD PILL"
       elseif pill_picked_up     then reason = "PILL PICKED UP (carrying)"
+      elseif as_if_edge         then reason = "AS_IF_BUILDER " .. as_if_edge
       elseif new_base_appeared  then reason = "BASE DISCOVERED"
       elseif tank_died_seen     then reason = "TANK DIED"
       elseif panic_tank_appeared then reason = "TANK IN PANIC RANGE (carrying pill)"

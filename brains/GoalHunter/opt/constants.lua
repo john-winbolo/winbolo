@@ -5667,6 +5667,37 @@ M.ALARM_SUPPORT_RADIUS = 6                     -- Andrew, 2026-12-10: tiles, Euc
 M.ALARM_SUPPORT_SKIP_HYST_SCOPE = "defend"     -- Andrew, 2026-12-10: "defend" / "any"
 M.ALARM_SUPPORT_BG_PLACE = true                -- Andrew, 2026-12-10
 M.ALARM_SUPPORT_BG_LEASH = 11                  -- Andrew, 2026-12-10: tiles, leash distance
+-- PLACE_EVAL_AS_IF_BUILDER (Andrew, 2026-12-13, HELM; debug session
+-- 20261213_213727_1_hvm9_g18_oil_HELM_L, bot1 brain t=9819-10123): bot1
+-- carried 2 pills with the builder out on a harvest. Our pill #14 had a
+-- defend alarm and no support, but no support pill was placed: the
+-- placement scan and the background placement both need the builder in
+-- the tank. #14 was lost near t=10105.
+-- On: a "build pill" option is checked as if the builder were in the tank.
+--   1. The place_pill_strategic row (goals.lua _eval_pps_body): the scan
+--      runs while the builder is out (alive, not in a boat, not on a place
+--      trip). The row competes in the pool as usual. If it wins while he
+--      is out, the goal becomes rescue_lgm (the tank drives to meet him,
+--      goal._as_if); when he is back the place row pays no type switch
+--      and no commitment.
+--   2. The background placement (builder.alarm_support_bg): when every
+--      check passes but "builder_out", the tank goes to meet him
+--      (rescue_lgm, goal._as_if = "bg"). This rescue is picked before the
+--      pools, so it beats the haul flee: the haul flee guards pills the
+--      builder cannot place, and this rescue ends that state soonest.
+--      Critical armour and the rescue fire gate (RESCUE_LGM_SUPPRESS_BY_FIRE_AGE)
+--      still stop it. Once he is aboard the background placement sends him.
+-- The builder is never sent anywhere new while he is out (no recall).
+-- Log: PLACE_AS_IF_BUILDER. PRESETS.mast and PRESETS.keel = false.
+M.PLACE_EVAL_AS_IF_BUILDER = true              -- Andrew, 2026-12-13
+-- ALARM_SUPPORT_ANY_TYPE (Andrew, 2026-12-13, HELM; same case): a placement
+-- scan tile within ALARM_SUPPORT_RADIUS of a pill that alarm_support.alarmed
+-- returns (ours, low or full alarm, 0 support) skips the surplus skip, the
+-- PSV2 type gate (psv.cats) and the STRICT_NEED gate, as a dead-pill square
+-- (PLACE_DEAD_PILL_SPOTS) does. Term 11 (portfolio deficit) is 0 there.
+-- The back / front / aggro ratios do not decide these tiles.
+-- Log: PLACE_CAND_TOP asx=1. PRESETS.mast and PRESETS.keel = false.
+M.ALARM_SUPPORT_ANY_TYPE = true                -- Andrew, 2026-12-13
 -- PLACE_STRATEGIC_V2 (Andrew, 2026-12-06; Chew Toy 3 Corners bot0 t=30826):
 -- "place_pill_strategic v2" (place_strategic_v2.lua). Only how the scan
 -- picks a square for a front / aggro placement. "Our pills" = friendly and
@@ -6188,6 +6219,16 @@ M.TANK_COMBAT_MIN_SHELLS        = 10    -- don't engage with fewer shells
 -- penalty still applies. KEEL / MAST: false.
 M.ATTACK_TANK_CLOSE_ANY_SHELLS = true
 M.ATTACK_TANK_CLOSE_RADIUS     = 4.5
+-- ATTACK_TANK_ALARM_ANY_SHELLS (Andrew, 2026-12-14, HELM; hvm9 g18 bot1 t=9897,
+-- pill #14 lost with 9 shells in the tank): an enemy tank that causes a
+-- friendly pill's defend alarm (low or full) this replan is never rejected
+-- for shell count while we hold at least 1 shell. Waived: the
+-- TANK_COMBAT_MIN_SHELLS gate, the shells-on-arrival skip, the heat-pill
+-- shells check (attack_tank and defend heat) and the TANK_COMBAT_FLEE_SHELLS
+-- exit. Everything else is judged as normal. The trigger enemy comes from
+-- the alarm pass (state._alarm_enemy). Debug line: ALARM_ANY_SHELLS.
+-- MAST: false.
+M.ATTACK_TANK_ALARM_ANY_SHELLS = true
 -- ATTACK_TANK_PILL_LETHAL (2026-12-12, bug fix, HELM): an attack_tank
 -- candidate is judged against the enemy pills that reach our square.
 -- Engine facts only, no new numbers (goals.lua M.attack_tank_pill_lethal):
@@ -12313,8 +12354,14 @@ M.PRESETS = {
     WSIM_PLACE_SEND_POINT         = false,
     --   2026-12-10: alarm support placement (bonus, no hysteresis, background). KEEL: none.
     ALARM_SUPPORT_PLACE           = false,
+    --   2026-12-13 (Andrew): place options checked as if the builder were in the tank. KEEL: none.
+    PLACE_EVAL_AS_IF_BUILDER      = false,
+    --   2026-12-13 (Andrew): alarm support tiles skip the pill-type gates. KEEL: none.
+    ALARM_SUPPORT_ANY_TYPE        = false,
     --   2026-12-07: close enemy tank, no low-shells reject. KEEL: none.
     ATTACK_TANK_CLOSE_ANY_SHELLS  = false,
+    --   2026-12-14 (Andrew): alarm trigger enemy, no shell-count reject. KEEL: none.
+    ATTACK_TANK_ALARM_ANY_SHELLS  = false,
     --   2026-12-05: refuel commitment released when not low. KEEL: none.
     COMMIT_RELEASE_ON_DONE        = false,
     -- 2026-09-05: raised to 3, i.e. the default blitz party went 2..2 -> 2..4.
@@ -13979,7 +14026,10 @@ M.PRESETS.mast = {
   PLACE_COVERAGE_DRIVE_CLOSER       = false,  -- 2.2.1 sent the builder up to 15 tiles to a covered spot
   WSIM_PLACE_SEND_POINT             = false,  -- 2026-12-10: 2.2.1's place wsim drove onto the drop square
   ALARM_SUPPORT_PLACE               = false,  -- 2026-12-10: 2.2.1 had no alarm support placement
+  PLACE_EVAL_AS_IF_BUILDER          = false,  -- 2026-12-13 Andrew: 2.2.1 scanned for a place only with the builder in the tank
+  ALARM_SUPPORT_ANY_TYPE            = false,  -- 2026-12-13 Andrew: 2.2.1 had no alarm support placement
   ATTACK_TANK_CLOSE_ANY_SHELLS      = false,  -- 2.2.1 rejected attack_tank below 10 shells at any range
+  ATTACK_TANK_ALARM_ANY_SHELLS      = false,  -- 2026-12-14 Andrew: 2.2.1 rejected attack_tank below 10 shells at any range
   COMMIT_RELEASE_ON_DONE            = false,  -- 2.2.1 kept the full commitment on a stocked refuel
   TAKE_COVER_HAUL_SETUP_NO_HYST     = false,
   TAKE_COVER_CALM_LEVELS            = false,  -- 2.2.1 calm gate: far ring in full, need 8, no carry/builder/shell levels

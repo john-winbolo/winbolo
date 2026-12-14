@@ -2604,8 +2604,15 @@ M._lgm_can_reach = lgm_can_reach   -- unit tests (test_bp_lgm_trip_start.lua)
 --   * the builder can walk there (lgm_can_reach; one walk sim per tank
 --     square and pick).
 -- Print2 ALARM_SUPPORT_BG on change only. Knob off: returns at once.
+-- C.PLACE_EVAL_AS_IF_BUILDER: with the builder out (alive, not on a place
+-- trip) every other check runs as if he were in the tank. When they all
+-- pass, nothing is sent: state._as_if_bg asks goal_selection for a
+-- rescue_lgm drive to meet him (_as_if_bg_new = a new ask, for the urgent
+-- replan). Once he is aboard the normal send above goes.
 -- -------------------------------------------------------------------------
 function M.alarm_support_bg(state, world, info, goal, b)
+  local prev_ask = state._as_if_bg
+  state._as_if_bg = nil
   if not (C.ALARM_SUPPORT_PLACE and C.ALARM_SUPPORT_BG_PLACE) then return end
   local pk = state._asp_pick
   if not pk then b._asp_bg_key = nil; return end
@@ -2616,11 +2623,13 @@ function M.alarm_support_bg(state, world, info, goal, b)
   local tmy = bit.rshift(info.tanky, 8)
   local ld = U.leash_dist(tmx, tmy, pk.mx, pk.my)
   local hold
+  local as_if = C.PLACE_EVAL_AS_IF_BUILDER and info.man_status == C.LGM_MOVING
+                and not state._place_trip
   local asp = require("alarm_support").alarmed(state, world)
   if not (asp and asp.by_id[pk.id]) then hold = "trigger_off"
   elseif b.mode == "place_pill" then hold = "builder_placing"
   elseif (info.carried_pills or 0) < 1 then hold = "no_pill"
-  elseif info.man_status ~= C.LGM_INTANK then hold = "builder_out"
+  elseif info.man_status ~= C.LGM_INTANK and not as_if then hold = "builder_out"
   elseif info.inboat then hold = "inboat"
   elseif U.ttype(pk.mx, pk.my) ~= C.T_FOREST
          and (info.trees or 0) < (C.PILL_PLACE_TREE_COST or 4) then
@@ -2640,13 +2649,24 @@ function M.alarm_support_bg(state, world, info, goal, b)
     end
     if not rc.ok then hold = "unreachable" end
   end
+  -- C.PLACE_EVAL_AS_IF_BUILDER: every check passed with the builder out.
+  local meet = not hold and info.man_status ~= C.LGM_INTANK
+  if meet then
+    hold = "builder_out_as_if"
+    if not (prev_ask and prev_ask.mx == pk.mx and prev_ask.my == pk.my) then
+      state._as_if_bg_new = true
+    end
+    state._as_if_bg = { tick = now, mx = pk.mx, my = pk.my, id = pk.id }
+  end
   local key = string.format("%d,%d|%s|%s", pk.mx, pk.my, tostring(kind),
                             hold and hold:match("^%S+") or "send")
   if b._asp_bg_key ~= key then
     b._asp_bg_key = key
     print2(string.format("ALARM_SUPPORT_BG t=%d goal=%s tile=(%d,%d) pill=#%s tank=(%d,%d) leash=%.1f carry=%d -> %s",
       now, tostring(kind), pk.mx, pk.my, tostring(pk.id), tmx, tmy, ld,
-      info.carried_pills or 0, hold and ("hold (" .. hold .. ")") or "builder places, tank keeps its goal"))
+      info.carried_pills or 0,
+      meet and "builder out: passes as if in the tank, tank goes to meet him (PLACE_EVAL_AS_IF_BUILDER)"
+      or hold and ("hold (" .. hold .. ")") or "builder places, tank keeps its goal"))
   end
   if hold then return end
   b.mode          = "place_pill"
