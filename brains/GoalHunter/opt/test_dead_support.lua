@@ -257,6 +257,8 @@ do
 end
 
 -- ── Support spot pick: defence of the dead pill only ──────────────────
+-- No engine terrain here: every tile grass unless a check says otherwise.
+U.ttype = function() return C.T_GRASS end
 print("== place pick ==")
 do
   local o_kp = C.DEFEND_DEAD_SUPPORT_KEEPOUT
@@ -417,6 +419,17 @@ do
   check("second pill: another close tile", p2 and not (p2.mx == p1.mx and p2.my == p1.my)
         and (p2.mx - PMX) ^ 2 + (p2.my - PMY) ^ 2 <= 16, p2 and (p2.mx .. "," .. p2.my))
   check("second pill: log counts pending", logged("pending=1") ~= nil, LOG[#LOG])
+  -- Forest: a harvest trip first, never a support tile (g18p14 s6).
+  local o_tt = U.ttype
+  U.ttype = function(mx, my)
+    if mx == p2.mx and my == p2.my then return C.T_FOREST end
+    return C.T_GRASS
+  end
+  st._ds_pick = nil; LOG = {}
+  local p3 = DS.place_pick(st, W, info, 1009)
+  check("forest tile skipped", p3 and not (p3.mx == p2.mx and p3.my == p2.my), p3 and (p3.mx .. "," .. p3.my))
+  check("log counts forest", logged("forest=1") ~= nil, LOG[#LOG])
+  U.ttype = o_tt
   B.place_tile_check, KO.check, KO.trip, U.is_placeable = o_ptc, o_chk, o_trip, o_pl
   C.DEFEND_DEAD_SUPPORT_KEEPOUT = o_kp
 end
