@@ -159,6 +159,10 @@ local function reset()
   C.QUICK_REPAIR_TANK_CLEAR_TICKS = 16
   C.SWERVE_AVOID_REPAIR_SIDE = true
   C.QUICK_REPAIR_WAIT_ALL_PILLS = true
+  -- These cases fake the cover pick (goal._best_swerve_dir) and block a
+  -- side with the old deep-water check; SWERVE_DEEP_WATER_SIDE (its own
+  -- test: test_swerve_deep_water_side.lua) would score the sides again.
+  C.SWERVE_DEEP_WATER_SIDE = false
   DEEP_ABOVE = nil
   WALK_PER_TILE = 16
   for i = #LOG, 1, -1 do LOG[i] = nil end
