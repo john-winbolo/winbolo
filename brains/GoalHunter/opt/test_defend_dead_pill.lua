@@ -327,7 +327,11 @@ do
     a ~= nil and a.level == "full" and a.dead == true and a.bonus == C.ALARM_SUPPORT_TILE_BONUS_FULL)
   local live2 = { owner = "friendly", mx = 128, my = 136, health = 15 }
   local W4 = { pills = { [14] = mkpill(), [2] = live2 } }
-  check("support: a live pill within PSV2_SUPPORT_R -> no entry", AS.alarmed(st, W4) == nil)
+  -- 2026-12-14 (Andrew: "build all the pills in tank there"): a support pill
+  -- no longer ends the trigger for the dead-pill defend's pill.
+  local a4 = AS.alarmed(st, W4)
+  check("support: a live pill within PSV2_SUPPORT_R -> still an entry (every carried pill goes)",
+    a4 ~= nil and a4.by_id[14] ~= nil)
   st.goal = { kind = "attack_tank" }
   check("support: no dead-pill defend goal -> nil", AS.alarmed(st, W3) == nil)
   st.goal = { kind = "defend_pill", dead_pill = true, target_id = 14, mx = PMX, my = PMY }

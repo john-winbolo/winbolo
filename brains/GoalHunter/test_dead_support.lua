@@ -261,10 +261,11 @@ print("== place pick ==")
 do
   local B  = require("builder")
   local KO = require("builder_keepout")
-  local o_ptc, o_ref, o_pl = B.place_tile_check, KO.refused, U.is_placeable
+  local o_ptc, o_chk, o_trip, o_pl = B.place_tile_check, KO.check, KO.trip, U.is_placeable
   local bad_ptc, bad_ko = {}, {}
   B.place_tile_check = function(_, _, _, mx, my) return bad_ptc[my * 256 + mx] end
-  KO.refused = function(_, _, mx, my) return bad_ko[my * 256 + mx] or false end
+  KO.check = function() return nil end
+  KO.trip = function(_, _, mx, my) return bad_ko[my * 256 + mx] and { refuse = true } or nil end
   U.is_placeable = function(mx, my) return not (mx == 127 and my == 136) end
   local pills = { [14] = dead() }
   local W = { pills = pills, pill_at = pill_at(pills) }
@@ -279,8 +280,8 @@ do
   check("pick made", pk ~= nil and pk.dead == true and pk.id == 14)
   check("pick covers every run-in point", pk and pk.cov == pk.npts, pk and pk.cov)
   check("pick never the dead pill square", pk and not (pk.mx == PMX and pk.my == PMY))
-  check("pick within ALARM_SUPPORT_RADIUS of the dead pill",
-    pk and (pk.mx - PMX) ^ 2 + (pk.my - PMY) ^ 2 <= C.ALARM_SUPPORT_RADIUS ^ 2)
+  check("pick within DEFEND_DEAD_SUPPORT_MAX_DIST of the dead pill",
+    pk and (pk.mx - PMX) ^ 2 + (pk.my - PMY) ^ 2 <= C.DEFEND_DEAD_SUPPORT_MAX_DIST ^ 2)
   check("PLACE_DEAD_SUPPORT line", logged("PLACE_DEAD_SUPPORT t=1000 dead=pill#14@(126,136) tile=") ~= nil)
   -- A refused tile (keep-out / trip_race) is skipped: the next best wins.
   local first = pk
@@ -314,7 +315,158 @@ do
   -- Not a dead-pill defend -> nil.
   st.goal = { kind = "attack_tank" }; st._ds_pick = nil
   check("no dead-pill defend -> nil", DS.place_pick(st, W, info, 1004) == nil)
-  B.place_tile_check, KO.refused, U.is_placeable = o_ptc, o_ref, o_pl
+  B.place_tile_check, KO.check, KO.trip, U.is_placeable = o_ptc, o_chk, o_trip, o_pl
+end
+
+-- ── Close zone, ranking, approach, every carried pill (2026-12-14) ────
+-- Andrew: "WEAK distance is way too far. build it closer to the spot in
+-- green, and if it's too far have the defend_pill travel closer to where
+-- the support will be built. and for goodness sake build all the pills in
+-- tank there". g18p14 s4: the pick was (130,132), d_dead 5.7.
+print("== close zone ==")
+do
+  local B  = require("builder")
+  local KO = require("builder_keepout")
+  local o_ptc, o_chk, o_trip, o_pl = B.place_tile_check, KO.check, KO.trip, U.is_placeable
+  local bad_tgt, bad_trip = {}, {}
+  B.place_tile_check = function() return nil end
+  KO.check = function(_, _, mx, my)
+    return bad_tgt[my * 256 + mx] and { on = "target" } or nil
+  end
+  KO.trip = function(_, _, mx, my) return bad_trip[my * 256 + mx] and { refuse = true } or nil end
+  U.is_placeable = function() return true end
+  local pills = { [14] = dead() }
+  local W = { pills = pills, pill_at = pill_at(pills) }
+  local px, py = U.m2w(PMX), U.m2w(PMY)
+  -- g18p14 s4 t=845: p3 at (136,139) south-east, tank at (132,130).
+  local st = { tick = 1000, perc = { enemy_tanks = { enemy(3, U.m2w(136), U.m2w(139), 0, 0) } } }
+  st.goal = { kind = "defend_pill", dead_pill = true, target_id = 14, mx = PMX, my = PMY,
+              pill_mx = PMX, pill_my = PMY }
+  local info = mk_info(132, 130); info.carried_pills = 2
+  LOG = {}
+  local pk = DS.place_pick(st, W, info, 1000)
+  local d = pk and math.sqrt((pk.mx - PMX) ^ 2 + (pk.my - PMY) ^ 2)
+  check("close: pick made", pk ~= nil)
+  check("close: d_dead <= MAX_DIST 4 (s4 pick was 5.7)", d and d <= 4, d)
+  -- Fire range 8 > zone 4: every close tile covers the whole run-in here,
+  -- so the next rule (nearest the dead pill) decides: a d=1 neighbour.
+  check("close: full cover ties -> nearest the dead pill (d 1)", d and d == 1, d)
+  check("close: log names max_dist and carry", logged("max_dist=4 carry=2") ~= nil, LOG[#LOG])
+  -- Ranking: same cover -> nearer the dead pill first.
+  C.DEFEND_DEAD_SUPPORT_MAX_DIST = 1
+  st._ds_pick = nil
+  local pk1 = DS.place_pick(st, W, info, 1001)
+  check("MAX_DIST 1: only the 4 neighbours", pk1 and math.abs(pk1.mx - PMX) + math.abs(pk1.my - PMY) == 1,
+        pk1 and (pk1.mx .. "," .. pk1.my))
+  C.DEFEND_DEAD_SUPPORT_MAX_DIST = 4
+  -- Tile ranking by hand: no enemy (cov 0 everywhere) -> nearest the dead pill.
+  local st0 = { tick = 1000, perc = { enemy_tanks = {} }, goal = st.goal }
+  local pk0 = DS.place_pick(st0, W, info, 1002)
+  check("no enemy: nearest the dead pill (d 1)", pk0 and math.abs(pk0.mx - PMX) + math.abs(pk0.my - PMY) == 1,
+        pk0 and (pk0.mx .. "," .. pk0.my))
+  -- Leash no longer drops a close tile: the tank far away -> approach.
+  local far = mk_info(126, 156); far.carried_pills = 2   -- 20 tiles south: every tile > leash 11
+  st._ds_pick = nil; st._ds_approach = nil; LOG = {}
+  local pkf = DS.place_pick(st, W, far, 1003)
+  check("far tank: nothing placeable now", pkf == nil)
+  check("far tank: approach asked for the best close tile", st._ds_approach ~= nil
+        and st._ds_approach.why == "leash" and st._ds_approach.d_dead <= 4,
+        st._ds_approach and st._ds_approach.why)
+  check("far tank: approach tile is a d 1 neighbour (rank, not the leash)", st._ds_approach
+        and st._ds_approach.d_dead == 1, st._ds_approach and (st._ds_approach.mx .. "," .. st._ds_approach.my))
+  check("far tank: log says approach", logged("approach=(") ~= nil, LOG[#LOG])
+  -- Trip refused on the best tile: the next one is placed now, the approach
+  -- names the best.
+  bad_trip[pk.my * 256 + pk.mx] = true
+  st._ds_pick = nil; st._ds_approach = nil; LOG = {}
+  local pkt = DS.place_pick(st, W, info, 1004)
+  check("trip refused: another tile placed now", pkt and not (pkt.mx == pk.mx and pkt.my == pk.my))
+  check("trip refused: approach to the best (ko_trip)", st._ds_approach and st._ds_approach.why == "ko_trip"
+        and st._ds_approach.mx == pk.mx, st._ds_approach and st._ds_approach.why)
+  check("trip refused: log counts ko_trip", logged("ko_trip=1") ~= nil, LOG[#LOG])
+  bad_trip = {}
+  -- Enemy inside the keep-out radius of the tile: refused, no approach.
+  bad_tgt[pk.my * 256 + pk.mx] = true
+  st._ds_pick = nil; st._ds_approach = nil; LOG = {}
+  local pkr = DS.place_pick(st, W, info, 1005)
+  check("ko_target: tile refused", pkr and not (pkr.mx == pk.mx and pkr.my == pk.my))
+  check("ko_target: never an approach target", st._ds_approach == nil)
+  check("ko_target: log counts it", logged("ko_target=1") ~= nil, LOG[#LOG])
+  -- Knob DEFEND_DEAD_SUPPORT_KEEPOUT false: the keep-out is skipped.
+  C.DEFEND_DEAD_SUPPORT_KEEPOUT = false
+  st._ds_pick = nil
+  local pkk = DS.place_pick(st, W, info, 1006)
+  check("KEEPOUT false: the best tile again", pkk and pkk.mx == pk.mx and pkk.my == pk.my)
+  C.DEFEND_DEAD_SUPPORT_KEEPOUT = true
+  bad_tgt = {}
+  -- Second pill: the sent (pending) tile is skipped, the cache dropped.
+  st._ds_pick = nil
+  local p1 = DS.place_pick(st, W, info, 1007)
+  DS.note_send(st, p1.mx, p1.my, { id = 14, dead = true })
+  check("note_send drops the pick cache", st._ds_pick == nil)
+  info.carried_pills = 1
+  local p2 = DS.place_pick(st, W, info, 1008)
+  check("second pill: another close tile", p2 and not (p2.mx == p1.mx and p2.my == p1.my)
+        and (p2.mx - PMX) ^ 2 + (p2.my - PMY) ^ 2 <= 16, p2 and (p2.mx .. "," .. p2.my))
+  check("second pill: log counts pending", logged("pending=1") ~= nil, LOG[#LOG])
+  B.place_tile_check, KO.check, KO.trip, U.is_placeable = o_ptc, o_chk, o_trip, o_pl
+end
+
+-- ── Alarm trigger: the dead pill stays triggered with a support pill ──
+print("== trigger with support ==")
+do
+  local AS = require("alarm_support")
+  local pills = { [14] = dead(), [5] = live(129, 136) }   -- 3 tiles: support (4.5)
+  local W = { pills = pills }
+  local st = { goal = { kind = "defend_pill", dead_pill = true, target_id = 14,
+                        mx = PMX, my = PMY, pill_mx = PMX, pill_my = PMY } }
+  local a = AS.alarmed(st, W)
+  check("dead pill with support: still triggered", a and a.by_id[14] and a.by_id[14].dead == true)
+  local st2 = { _alarm_lvl = { [5] = "full" } }
+  local pills2 = { [5] = live(129, 136), [6] = live(130, 136) }
+  check("live pill with support: not triggered (as before)", AS.alarmed(st2, { pills = pills2 }) == nil)
+end
+
+-- ── Approach: the defend stay spot moves next to the support tile ─────
+print("== approach stay spot ==")
+do
+  local G = require("goals")
+  local o_trav, o_rng = G.tc_travel, G.tc_in_pill_range
+  G.tc_travel = function() return 10 end
+  G.tc_in_pill_range = function() return false end
+  local o_tt = U.ttype
+  U.ttype = function() return C.T_GRASS end
+  local p = dead()
+  local W = { pills = { [14] = p } }
+  local goal = { kind = "defend_pill", dead_pill = true, target_id = 14, mx = PMX, my = PMY,
+                 pill_mx = PMX, pill_my = PMY }
+  local st = { tick = 1000, perc = {} }
+  st._ds_approach = { mx = 129, my = 137, dead_id = 14, tick = 1000, why = "ko_trip",
+                      trip = 7.6, d_dead = 3.2, cov = 9 }
+  local info = mk_info(132, 130)
+  LOG = {}
+  local sx, sy, why = G.defend_stay_spot(st, W, info, goal, p, 1000)
+  check("approach: why support_approach", why == "support_approach", why)
+  check("approach: spot next to the tile", sx and math.max(math.abs(sx - 129), math.abs(sy - 137)) <= 1,
+        sx and (sx .. "," .. sy))
+  check("approach: never the dead pill square or the tile", sx and not (sx == PMX and sy == PMY)
+        and not (sx == 129 and sy == 137))
+  check("approach: DEAD_SUPPORT_APPROACH line", logged("DEAD_SUPPORT_APPROACH t=1000 dead=pill#14@(126,136) tile=(129,137) why=ko_trip") ~= nil, LOG[#LOG])
+  -- Held next tick (same tile), no new line.
+  LOG = {}
+  local sx2, sy2 = G.defend_stay_spot(st, W, info, goal, p, 1001)
+  check("approach: held", sx2 == sx and sy2 == sy and #LOG == 0, #LOG)
+  -- Approach over (stale): back to the normal stay rules (here_safe).
+  st._ds_approach = nil
+  local sx3, sy3, why3 = G.defend_stay_spot(st, W, info, goal, p, 1002)
+  check("approach over: here_safe again", why3 == "here_safe" and sx3 == 132 and sy3 == 130, why3)
+  -- Knob off: ignored.
+  st._ds_approach = { mx = 129, my = 137, dead_id = 14, tick = 1003, why = "leash" }
+  C.DEFEND_DEAD_SUPPORT = false
+  local _, _, why4 = G.defend_stay_spot(st, W, info, goal, p, 1003)
+  check("knob off: no approach", why4 ~= "support_approach", why4)
+  C.DEFEND_DEAD_SUPPORT = true
+  G.tc_travel, G.tc_in_pill_range, U.ttype = o_trav, o_rng, o_tt
 end
 
 -- ── REPO never moves a support pill during the dead-pill defend ───────

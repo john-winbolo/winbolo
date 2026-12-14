@@ -11839,6 +11839,56 @@ function M.defend_stay_spot(state, world, info, goal, p, now)
     goal._stay = nil
   end
 
+  -- C.DEFEND_DEAD_SUPPORT (Andrew, 2026-12-14: "if it's too far have the
+  -- defend_pill travel closer to where the support will be built"): the
+  -- best close support tile (dead_support.place_pick, state._ds_approach)
+  -- is beyond the builder leash or refused by the keep-out walk / trip
+  -- limit from here. The stay spot moves next to it: the safe square (the
+  -- same rules as below, inside R of the dead pill, never the dead pill's
+  -- square nor the tile) nearest the tile, then nearest us. Held while the
+  -- approach asks for the same tile; the pick ends when the tile can be
+  -- placed from where we stand (place_pick clears the approach).
+  local ap = C.DEFEND_DEAD_SUPPORT and goal.dead_pill and state._ds_approach
+  if ap and ap.dead_id == goal.target_id
+     and (now - (ap.tick or -1e9)) <= (C.PLACE_FRONT_FALLBACK_PICK_CACHE_TICKS or 25) then
+    local st = goal._stay
+    if st and st.why == "support_approach" and st.ax == ap.mx and st.ay == ap.my
+       and spot_ok(st) then
+      return st.mx, st.my, "support_approach", from
+    end
+    local acands = {}
+    for dy = -R, R do
+      for dx = -R, R do
+        local mx, my = p.mx + dx, p.my + dy
+        if dx * dx + dy * dy <= R * R and not (dx == 0 and dy == 0)
+           and not (mx == ap.mx and my == ap.my)
+           and tc_standable(mx, my, false)
+           and not M.tc_in_pill_range(world, mx, my) then
+          acands[#acands + 1] = { mx = mx, my = my, da = U.edist(mx, my, ap.mx, ap.my),
+                                  d = U.edist(tmx, tmy, mx, my) }
+        end
+      end
+    end
+    table.sort(acands, function(a, b)
+      if a.da ~= b.da then return a.da < b.da end
+      if a.d ~= b.d then return a.d < b.d end
+      if a.my ~= b.my then return a.my < b.my end
+      return a.mx < b.mx
+    end)
+    local c = pick(acands, "support_approach", R)
+    if c then
+      goal._stay.ax, goal._stay.ay = ap.mx, ap.my
+      print2(string.format(
+        "DEAD_SUPPORT_APPROACH t=%d dead=pill#%s@(%d,%d) tile=(%d,%d) why=%s trip=%.1f d_dead=%.1f cov=%d tank=(%d,%d) stay=(%d,%d) trip_after=%.1f",
+        now, tostring(goal.target_id), p.mx, p.my, ap.mx, ap.my, tostring(ap.why),
+        ap.trip or 0, ap.d_dead or 0, ap.cov or 0, tmx, tmy, c.mx, c.my,
+        U.leash_dist(c.mx, c.my, ap.mx, ap.my)))
+      return c.mx, c.my, "support_approach", from
+    end
+  elseif goal._stay and goal._stay.why == "support_approach" then
+    goal._stay = nil
+  end
+
   local here_red, here_id = false, nil
   if from ~= "out" then
     here_red, here_id = M.tc_in_pill_range(world, tmx, tmy)

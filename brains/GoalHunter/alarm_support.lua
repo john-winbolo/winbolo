@@ -80,7 +80,10 @@ function M.alarmed(state, world)
     local level = lv[e.id]
     local dead = (e.id == dead_id)
     if dead then level = "full" end
-    if level and ((e.p.health or 0) > 0 or dead) and (sup[e.id] or 0) == 0 then
+    -- A dead-pill defend's pill stays triggered with support: every carried
+    -- pill goes beside it (Andrew, 2026-12-14: "build all the pills in tank
+    -- there"). g18p14 s4: a close support pill would end the trigger.
+    if level and ((e.p.health or 0) > 0 or dead) and ((sup[e.id] or 0) == 0 or dead) then
       local bonus = (level == "low") and (C.ALARM_SUPPORT_TILE_BONUS_LOW or 0)
                     or (C.ALARM_SUPPORT_TILE_BONUS_FULL or 0)
       local a = { id = e.id, mx = e.p.mx, my = e.p.my, level = level, bonus = bonus,

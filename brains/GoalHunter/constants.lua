@@ -7818,6 +7818,19 @@ M.DEFEND_DEAD_SWAP_TO_CAPTURE     = false
 -- Log: DEFEND_DEAD_WINS, DEFEND_DEAD_SUPPORT. MAST / KEEL: false.
 M.DEFEND_DEAD_SUPPORT             = true
 M.DEFEND_DEAD_SUPPORT_HEAT_SHOTS  = 4     -- Andrew, 2026-12-14
+-- DEFEND_DEAD_SUPPORT_MAX_DIST (Andrew, 2026-12-14, g18p14: "WEAK distance
+-- is way too far. build it closer"): a support tile for the dead pill is at
+-- most this many tiles (Euclidean) from it (dead_support.place_pick). The
+-- leash from the tank no longer rejects a close tile: the dead-pill defend
+-- moves its stay spot toward it (goals.defend_stay_spot, support_approach).
+M.DEFEND_DEAD_SUPPORT_MAX_DIST    = 4     -- Andrew, 2026-12-14: "build it closer" (PROPOSED value, awaiting yes)
+-- DEFEND_DEAD_SUPPORT_KEEPOUT: true = the builder keep-out (builder_keepout:
+-- enemy radius on the tile and the walk, then the trip limit / trip race)
+-- applies to the dead-pill support send as for every other send. false =
+-- the support send skips it (place_pick, alarm_support_bg, send_refused).
+-- g18p14 s4 t=766..889: the trip race refused every close tile (enemy reach
+-- danger 3/4..6/6, max 0.50). Andrew decides.
+M.DEFEND_DEAD_SUPPORT_KEEPOUT     = true  -- 2026-12-14: as before; awaiting Andrew
 -- DEFEND_SWEEP_HEAT (Andrew, 2026-12-14, HELM): "it has to be getting closer
 -- to the DEAD pill to count as a sweep, then figure out which pill(s) is
 -- best to heat up". A sweep = a visible enemy tank driving in fast to pick up
