@@ -184,5 +184,74 @@ local saw_swap = false
 for _, l in ipairs(LOG) do if l:find("DEFEND_DEAD_SWAP", 1, true) then saw_swap = true end end
 check("swap: DEFEND_DEAD_SWAP line printed", saw_swap)
 
+-- 2026-12-14 overnight follow-up (g18 pill #14 still lost: the row cost
+-- 18.8 raw but paid switch 30 + commit 54.5 and lost to a place at 99.7).
+check("HELM: DEFEND_DEAD_SWAP_TO_CAPTURE off", C.DEFEND_DEAD_SWAP_TO_CAPTURE == false)
+for _, pn in ipairs({ "mast", "keel" }) do
+  local pr = C.PRESETS and C.PRESETS[pn]
+  check(pn .. ": DEFEND_DEAD_SWAP_TO_CAPTURE not on", pr and pr.DEFEND_DEAD_SWAP_TO_CAPTURE ~= true)
+end
+check("HELM: DEFEND_DEAD_PILL_HOLD_TILES = 11", C.DEFEND_DEAD_PILL_HOLD_TILES == 11)
+
+-- Fix 2: hold radius 11 while running; entry still 8.
+local e10 = { { id = 3, mx = 126, my = 146 } }   -- enemy 10 tiles from the pill
+hok, hwhy = G.defend_dead_hold(mkstate(e10), mkpill())
+check("hold: enemy 10 tiles off -> still holds (r=11)", hok, hwhy)
+hok, hwhy = G.defend_dead_hold(mkstate({ { id = 3, mx = 126, my = 148 } }), mkpill())
+check("hold: enemy 12 tiles off -> end no_enemy", not hok and hwhy == "no_enemy", hwhy)
+ok, why = G.defend_dead_check(mkstate(e10), mkinfo(), mkpill(), 10200, 126, 132)
+check("check: entry, enemy 10 tiles off -> no_enemy (r=8)", not ok and why == "no_enemy", why)
+local st_run = mkstate(e10)
+st_run.goal = { kind = "defend_pill", dead_pill = true, target_id = 14, mx = PMX, my = PMY,
+                pill_mx = PMX, pill_my = PMY }
+local dd
+ok, why, dd = G.defend_dead_check(st_run, mkinfo(), mkpill(), 10200, 126, 132)
+check("check: running on this pill, enemy 10 tiles off -> ok (r=11)", ok and dd.held, why)
+local st_other = mkstate(e10)
+st_other.goal = { kind = "defend_pill", dead_pill = true, target_id = 9, mx = 90, my = 90,
+                  pill_mx = 90, pill_my = 90 }
+ok, why = G.defend_dead_check(st_other, mkinfo(), mkpill(), 10200, 126, 132)
+check("check: running on ANOTHER pill -> entry radius 8", not ok and why == "no_enemy", why)
+
+-- Fix 1: the dead-pill row pays no switch / commitment (uncovered path).
+do
+  local AS = require("ally_state")
+  AS.init()
+  local Wu = { pills = { [14] = mkpill() }, bases = {}, tanks = {} }
+  local iu = { player_number = 0, allies = 0x5, num_players = 4, objects = {},
+               tankx = 126 * 256, tanky = 132 * 256, man_x = 126 * 256, man_y = 132 * 256,
+               man_status = C.LGM_INTANK, trees = 5, gun_angle = 0, angle = 0, speed = 0,
+               shells = 20, mines = 0, armour = 40 }
+  local su = mkstate(); su.goal = { kind = "place_pill_strategic", mx = 120, my = 130 }
+  local gd = { kind = "defend_pill", dead_pill = true, target_id = 14, mx = PMX, my = PMY,
+               pill_mx = PMX, pill_my = PMY, repair = true }
+  check("uncovered: dead-pill row, no ally -> true",
+        G.defend_uncovered_row(su, Wu, iu, gd) == true)
+  local sv = C.DEFEND_ALARM_UNCOVERED_NO_HYST
+  C.DEFEND_ALARM_UNCOVERED_NO_HYST = false
+  check("uncovered: dead-pill row ignores DEFEND_ALARM_UNCOVERED_NO_HYST",
+        G.defend_uncovered_row(su, Wu, iu, gd) == true)
+  C.DEFEND_ALARM_UNCOVERED_NO_HYST = sv
+  su.goal = gd
+  check("uncovered: already defending this pill -> false",
+        G.defend_uncovered_row(su, Wu, iu, gd) == false)
+  su.goal = { kind = "place_pill_strategic", mx = 120, my = 130 }
+  C.DEFEND_DEAD_PILL = false
+  check("uncovered: knob off -> false (no alarm on the goal)",
+        G.defend_uncovered_row(su, Wu, iu, gd) == false)
+  C.DEFEND_DEAD_PILL = true
+end
+
+-- Fix 3: builder.lua blocks the on-path farm while a dead-pill defend runs
+-- or the swap latch holds (source check: M.decide needs a full engine).
+do
+  local f = io.open("builder.lua", "r"); local src = f:read("*a"); f:close()
+  check("builder: onpath farm guarded by dead-pill defend / latch",
+        src:find('and not %(C%.DEFEND_DEAD_PILL and %(state%._dd_swap%s+or %(state%.goal and state%.goal%.kind == "defend_pill" and state%.goal%.dead_pill%)%)%)') ~= nil)
+  local f2 = io.open("goals.lua", "r"); local gsrc = f2:read("*a"); f2:close()
+  check("goals: swap runs only with DEFEND_DEAD_SWAP_TO_CAPTURE",
+        gsrc:find("if C%.DEFEND_DEAD_PILL and C%.DEFEND_DEAD_SWAP_TO_CAPTURE then%s+M%.defend_dead_swap") ~= nil)
+end
+
 print(string.format("\n%d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)
