@@ -21650,6 +21650,52 @@ end
 -- the leader is exempt, or the leader now beats it by the ratio. Returns
 -- "hold", "switch" or nil (no stick to check). On M, not a
 -- module local: this chunk is at Lua's 200-local cap.
+-- C.DEFEND_DEAD_SUPPORT (Andrew, 2026-12-14, g18 pill #14: "tweak things so
+-- defend_pill wins here"). While this pool offers a dead-pill defend row
+-- (cost < 1e29), these rows go to the reject sentinel: place_pill_strategic
+-- (the support pill goes down in the background instead,
+-- builder.alarm_support_bg) and REPO captures of our own live pills
+-- (capture_pill + goal.reposition). Tank combat, refuel and the capture of
+-- the dead pill itself still compete. One DEFEND_DEAD_WINS line per change.
+-- On M, not a module local: this chunk is at Lua's 200-local cap.
+function M.defend_dead_wins_pass(state, pool)
+  if not (C.DEFEND_DEAD_SUPPORT and C.DEFEND_DEAD_PILL) then return end
+  local drow = nil
+  for _, c in ipairs(pool) do
+    local g = c.goal
+    if g and g.kind == "defend_pill" and g.dead_pill and (c.cost or math.huge) < 1e29 then
+      drow = c
+      break
+    end
+  end
+  -- REPO never moves a support pill (dead_support.lua state._ds_sup) while
+  -- the dead-pill defend runs, even when its row left the pool.
+  local g0 = state.goal
+  local sup = g0 and g0.kind == "defend_pill" and g0.dead_pill and state._ds_sup or nil
+  if not drow and not sup then state._ddw_log = nil; return end
+  local n, kinds = 0, {}
+  for _, c in ipairs(pool) do
+    local g = c.goal
+    local repo = g and g.kind == "capture_pill" and g.reposition
+    if g and (c.cost or 0) < 1e29
+       and ((drow and (g.kind == "place_pill_strategic" or repo))
+            or (sup and repo and sup[g.target_id])) then
+      local why = (g.kind == "place_pill_strategic") and "place"
+                  or (sup and sup[g.target_id]) and "repo_support" or "repo"
+      c.cost = C.POOL_REJECT_COST or 1e30
+      c.desc = (c.desc or "") .. string.format(" REJECT defend_dead_wins{%s pill#%s}",
+        why, tostring(drow and drow.goal.target_id or g0.target_id))
+      n = n + 1
+      kinds[#kinds + 1] = string.format("%s@(%d,%d)", why, g.mx or -1, g.my or -1)
+    end
+  end
+  local dg = drow and drow.goal or g0
+  local key = string.format("%s|%s", tostring(dg.target_id), table.concat(kinds, ","))
+  if state._ddw_log ~= key then
+    state._ddw_log = key
+  end
+end
+
 -- C.DEFEND_DEAD_SWAP_TO_CAPTURE (off in HELM since 2026-12-14; goal_selection
 -- calls this only when the knob is on).
 -- C.DEFEND_DEAD_PILL swap rule (Andrew, 2026-12-14): "defend_pill only goes
@@ -22924,6 +22970,8 @@ local function goal_selection(state, world, info, quiet)
     -- HAUL_LOW_TREES_NO_ENGAGE: pill aboard, too few trees for a panic place,
     -- enemy tank close: no attack_tank row (M.low_trees_pool_pass).
     M.low_trees_pool_pass(state, info, tmx, tmy, pool)
+    -- C.DEFEND_DEAD_SUPPORT: a valid dead-pill defend beats place and REPO rows.
+    M.defend_dead_wins_pass(state, pool)
 
     -- ── Pin REJECT sentinels ──
     -- A rejected row's cost is a DISPLAY sentinel (1e30), not a score. Running

@@ -2570,6 +2570,11 @@ function M.alarm_support_bg(state, world, info, goal, b)
   state._as_if_bg = nil
   if not (C.ALARM_SUPPORT_PLACE and C.ALARM_SUPPORT_BG_PLACE) then return end
   local pk = state._asp_pick
+  -- C.DEFEND_DEAD_SUPPORT: a dead-pill defend picks its own support tile
+  -- (dead_support.place_pick: defence of the dead pill only, no designation).
+  local dsp = C.DEFEND_DEAD_SUPPORT
+              and require("alarm_support").dead_defend_id(state, world) ~= nil
+  if dsp then pk = require("dead_support").place_pick(state, world, info, state.tick or 0) end
   if not pk then b._asp_bg_key = nil; return end
   local kind = goal and goal.kind
   if kind == "place_pill_strategic" or kind == "pill_place" then return end
@@ -2592,7 +2597,8 @@ function M.alarm_support_bg(state, world, info, goal, b)
   elseif ld > (C.ALARM_SUPPORT_BG_LEASH or 11) then
     hold = string.format("leash %.1f>%d", ld, C.ALARM_SUPPORT_BG_LEASH or 11)
   elseif not U.is_placeable(pk.mx, pk.my, world) then hold = "not_placeable"
-  elseif not require("focus_vote").may_place(state, world, pk.mx, pk.my) then hold = "spike_reserve"
+  elseif not pk.dead and not require("focus_vote").may_place(state, world, pk.mx, pk.my) then
+    hold = "spike_reserve"
   elseif require("builder_keepout").refused(state, info, pk.mx, pk.my) then hold = "keepout"
   elseif require("ally_fire_lane").on_lane(state, pk.mx, pk.my, "alarm_support_bg") then
     hold = "ally_fire_lane"
@@ -2622,6 +2628,11 @@ function M.alarm_support_bg(state, world, info, goal, b)
   b.mode          = "place_pill"
   b.pill_target   = { mx = pk.mx, my = pk.my }
   b.alarm_support = true
+  -- C.DEFEND_DEAD_SUPPORT: a support pill for a dead-pill defend gets its
+  -- heat + repair once it is up (dead_support.lua).
+  if C.DEFEND_DEAD_SUPPORT and asp.by_id[pk.id].dead then
+    require("dead_support").note_send(state, pk.mx, pk.my, asp.by_id[pk.id])
+  end
 end
 
 -- C.TREPAIR_REACH_CHECK: can the builder still walk to the terrain-repair

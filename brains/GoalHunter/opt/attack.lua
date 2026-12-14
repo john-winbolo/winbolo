@@ -12289,6 +12289,12 @@ function M.heat_pill_reap(state, world, info, goal, now)
     return
   end
 
+  -- dead_support.lua (C.DEFEND_DEAD_SUPPORT / C.DEFEND_SWEEP_HEAT): its
+  -- volley lives on state._ds_g, whatever the goal; it owns its exit.
+  if act.ds and act.goal == state._ds_g and act.goal._heat_pid == act.pid then
+    return
+  end
+
   local pill  = world.pills and world.pills[act.pid] or nil
   local dead  = (not pill) or (pill.health or 0) <= 0
   local hits  = pill and ((act.hp0 or 0) - (pill.health or 0)) or 0
@@ -12627,7 +12633,10 @@ end
 -- The candidate scan.  Pure apart from los_fn and the print2 lines (quiet
 -- suppresses them), so test_defend_heat.lua drives it directly.
 -- Returns best (or nil) and the rows table (one per friendly live pill).
-function M.defend_heat_pick(state, world, info, d_id, E, engaged, now, los_fn, quiet)
+-- opts (dead_support.lua, C.DEFEND_DEAD_SUPPORT / C.DEFEND_SWEEP_HEAT; nil =
+-- the defend heat as before): no_near_cap = no near-enemy cap; any_role =
+-- every pill is role "D" (no neighbour-range test: the caller judges cover).
+function M.defend_heat_pick(state, world, info, d_id, E, engaged, now, los_fn, quiet, opts)
   local pills = world.pills
   if not pills or not E then return nil, {} end
   local ids = {}
@@ -12651,7 +12660,7 @@ function M.defend_heat_pick(state, world, info, d_id, E, engaged, now, los_fn, q
   for _, id in ipairs(ids) do
     local p = pills[id]
     if p and p.owner == "friendly" and (p.health or 0) > 0 and not p.in_tank then
-      local role   = (id == d_id) and "D" or "N"
+      local role   = (id == d_id or (opts and opts.any_role)) and "D" or "N"
       local hp     = p.health or 0
       local anger  = p.anger or 0
       local d_pe   = heat_tdist(p.mx, p.my, E.mx or 0, E.my or 0)
@@ -12663,7 +12672,8 @@ function M.defend_heat_pick(state, world, info, d_id, E, engaged, now, los_fn, q
       local shots  = base
       local near_d = dh_nearest_enemy(state, p)
       local near_cap = false
-      if not engaged and near_d and near_d <= near_tiles and shots > near_max then
+      if not engaged and near_d and near_d <= near_tiles and shots > near_max
+         and not (opts and opts.no_near_cap) then
         shots, near_cap = near_max, true
       end
       local reason, los, waived = nil, nil, nil
@@ -12742,7 +12752,10 @@ end
 -- (the tank stops and aims: the trip waits); nil lets travel go on.
 function M.defend_heat_steer(state, world, info, goal, now, los_fn)
   if not C.DEFEND_ALARM_HEAT then return nil end
-  if not goal or goal.kind ~= "defend_pill" or not goal.alarm or not los_fn then
+  -- C.DEFEND_DEAD_SUPPORT: a dead-pill defend heats the same way. D is dead,
+  -- so it is never a row: only neighbours with E in their range.
+  local dead_ok = C.DEFEND_DEAD_SUPPORT and C.DEFEND_DEAD_PILL and goal and goal.dead_pill
+  if not goal or goal.kind ~= "defend_pill" or not (goal.alarm or dead_ok) or not los_fn then
     return nil
   end
   local d_id = goal.target_id
@@ -12766,7 +12779,7 @@ function M.defend_heat_steer(state, world, info, goal, now, los_fn)
   -- ── Consider starting one ──
   local why = nil
   local E = D and M.defend_heat_enemy(state, D) or nil
-  if not D or (D.health or 0) <= 0 then why = "D_gone"
+  if not D or ((D.health or 0) <= 0 and not dead_ok) then why = "D_gone"
   elseif not E then why = "no_enemy"
   elseif E.ghost then why = "enemy_ghost"
   elseif info.inboat then why = "in_boat"
@@ -12791,6 +12804,13 @@ function M.defend_heat_steer(state, world, info, goal, now, los_fn)
   goal._heat_cap_why = (best.near_cap and best.shots < best.need) and "near_enemy_cap" or nil
   return heat_volley_start(state, world, info, goal, best, now, best.role)
 end
+
+-- dead_support.lua (C.DEFEND_DEAD_SUPPORT / C.DEFEND_SWEEP_HEAT) runs its
+-- volleys through the same machinery.
+M._heat_volley_start    = heat_volley_start
+M._heat_volley_continue = heat_volley_continue
+M._dh_abort             = dh_abort
+M._heat_allowed_shots   = heat_allowed_shots
 
 -- ── Peace list ("peace=1/3/4" init token, C.PEACE_*) ─────────────────────
 -- A script can name seats this bot does not pick a fight with (Pillbox Tag:
