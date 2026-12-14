@@ -288,6 +288,18 @@ do
   st._ds_pick = nil
   local pk2 = DS.place_pick(st, W, info, 1001)
   check("keepout tile skipped", pk2 and not (pk2.mx == first.mx and pk2.my == first.my))
+  -- The 9 best tiles refused: the pick still goes on down the list.
+  local first2 = pk2
+  local all = {}
+  st._ds_pick = nil
+  for i = 1, 9 do
+    local p = DS.place_pick(st, W, info, 1001 + i)
+    if not p then break end
+    all[#all + 1] = p
+    bad_ko[p.my * 256 + p.mx] = true
+    st._ds_pick = nil
+  end
+  check("no cap: a pick after 9 refused tiles", #all == 9 and DS.place_pick(st, W, info, 1020) ~= nil, #all)
   bad_ko = {}
   -- Path danger on every tile -> none with the reason count.
   B.place_tile_check = function() return "man_path" end

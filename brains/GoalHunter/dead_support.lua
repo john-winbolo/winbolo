@@ -221,7 +221,8 @@ function M.place_pick(state, world, info, now)
              npts = #pts, trip = c.trip, d_dead = c.d_dead }
       break
     end
-    if i >= 8 then break end   -- trip_race is not cheap: the best 8 only
+    -- No cap on the checks: in g18p14 (s2, t=766) the 8 best tiles were all
+    -- refused (enemy p3 6 tiles off) and the pick gave up with 61 left.
   end
   state._ds_pick = { key = key, tick = now, pk = pk }
   local rk = {}
