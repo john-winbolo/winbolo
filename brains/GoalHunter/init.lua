@@ -6008,6 +6008,10 @@ function Brain.think(info)
     -- steering -- so standing still there is never a wedge: no stuck flee,
     -- no give-up, no stuck_for to make M.busy say "escaping".
     or (state._order and state._order.decoy and ORD.hold_parked(state, info))
+    -- C.STUCK_IGNORE_DEFEND_STAY (Andrew 2026-12-14): a defend_pill tank on
+    -- its stay spot (goals.defend_stay_holding) stands still on purpose.
+    -- hvm11 g02 p1 t=82065: STUCK_BLOCK dropped the defend of dead pill #9.
+    or goals.defend_stay_holding(state.goal, state.tick, cur_mx, cur_my)
   local attack_at_standoff = intentionally_stationary
 
   -- Long-term desperation: track total ticks at the same tile.

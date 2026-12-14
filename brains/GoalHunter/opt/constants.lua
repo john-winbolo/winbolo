@@ -7651,6 +7651,15 @@ M.DEFEND_ALARM_THREAT_TILES = 10
 -- p1 drove onto the pill square beside enemy pill #10 and died in its fire.
 -- Log DEFEND_STAY.  goals.lua M.defend_stay_spot.  KEEL / MAST: false.
 M.DEFEND_STAY_SPOT = true
+-- STUCK_IGNORE_DEFEND_STAY (Andrew 2026-12-14, HELM).  The stuck check
+-- (init.lua) counted a defend_pill tank that stands on its stay spot as a
+-- wedged tank: hvm11 g02 p1 held its here_safe spot 6.7 tiles from our dead
+-- pill #9, and at t=82065 STUCK_BLOCK blacklisted #9 and cleared the defend;
+-- enemy p3 picked #9 up.  On: a tank on the stay spot that the previous
+-- think picked (goals.lua M.defend_stay_holding) is intentionally
+-- stationary, so no stuck count, STUCK_BLOCK, blacklist, goal clear or
+-- escape.  Off the spot, the stuck check is unchanged.  KEEL / MAST: false.
+M.STUCK_IGNORE_DEFEND_STAY = true
 -- DEFEND_DEAD_PILL (Andrew, 2026-12-14, HELM; hvm9 g18: our pill #14 died
 -- at t=10105 four tiles from bot1, enemy p3 picked it up at t=11002 with no
 -- answer). defend_pill may target our own team's DEAD pill (health 0, on the
@@ -12345,6 +12354,8 @@ M.PRESETS = {
     DEFEND_ALARM_THREAT_TILES      = 0,
     --   2026-12-10: defend_pill stays out of enemy pill fire. KEEL: off.
     DEFEND_STAY_SPOT               = false,
+    --   2026-12-14: a defend tank on its stay spot is not stuck. KEEL: off.
+    STUCK_IGNORE_DEFEND_STAY       = false,
     --   2026-11-18: alarm defend heats D or a neighbour pill. KEEL: no heat.
     --   (DEFEND_HEAT_NEAR_ENEMY_* need no entry: unread with this off.)
     DEFEND_ALARM_HEAT             = false,
@@ -14072,6 +14083,7 @@ M.PRESETS.mast = {
   DEFEND_ALARM_MIN_HOLD             = 0,      -- 2.2.1: the alarm went off the tick a condition failed
   DEFEND_ALARM_THREAT_TILES         = 0,      -- 2026-12-10: 2.2.1 had no threat hold on an arrived alarm
   DEFEND_STAY_SPOT                  = false,  -- 2026-12-10: 2.2.1 drove to the pill square
+  STUCK_IGNORE_DEFEND_STAY          = false,  -- 2026-12-14: 2.2.1 counted a defend hold as stuck
   DEFEND_STAY_ROAM_RADIUS           = 12,     -- unused: DEFEND_STAY_SPOT off
   DEFEND_ALARM_HEAT                 = false,
   DEFEND_ALARM_MIN_DIST             = 9,      -- 2.2.1 dropped the alarm inside 9 tiles

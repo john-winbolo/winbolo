@@ -11274,6 +11274,24 @@ function M.tc_in_pill_range(world, mx, my)
   return false
 end
 
+-- STUCK_IGNORE_DEFEND_STAY (Andrew 2026-12-14, HELM).  Is this tank
+-- holding still ON PURPOSE under a defend_pill stay?  True when the knob is
+-- on, the goal is defend_pill, the stay spot was set by the previous think
+-- (goal._stay_tick == now - 1; init.lua sets it after the stuck check, so
+-- this tick's pick is not made yet) and the tank stands on that spot.  The
+-- stuck check in init.lua reads this as "intentionally stationary": no
+-- stuck count, no STUCK_BLOCK, no blacklist, no goal clear, no escape.  A
+-- tank that is off its spot, or has no fresh spot, is trying to drive, so
+-- the stuck check stays as it was.  hvm11 g02 p1 t=82065: on its here_safe
+-- spot (131,139) 6.7 tiles from our dead pill #9, STUCK_BLOCK cleared the
+-- defend and enemy p3 picked #9 up.
+function M.defend_stay_holding(goal, now, tmx, tmy)
+  return C.STUCK_IGNORE_DEFEND_STAY == true
+     and goal ~= nil and goal.kind == "defend_pill"
+     and goal._stay_tick ~= nil and goal._stay_tick == now - 1
+     and goal._stay_mx == tmx and goal._stay_my == tmy
+end
+
 -- DEFEND_STAY_SPOT (Andrew 2026-12-10).  The nav target of a defend_pill
 -- goal is a safe square near the defended pill, never the pill square
 -- itself.  It depends on the goal, the distance and our own hits only: the
