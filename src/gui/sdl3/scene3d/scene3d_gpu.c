@@ -908,10 +908,15 @@ struct Scene3dGpuTexture {
 
 struct Scene3dGpuTarget {
   SDL_GPUTexture *colour;     /* single sample; what readers take */
-  SDL_GPUTexture *msaaColour; /* NULL without multisampling */
+  /* What a frame drawn straight into the picture draws into before it is
+   * resolved into `colour`: NULL without multisampling, and while the
+   * target's frames are finished (scene3dTargetKeepDrawn). */
+  SDL_GPUTexture *msaaColour;
   SDL_GPUTexture *depth;
   /* The bright image a finished frame is drawn into, and two quarter-size
-   * images for its glow. All NULL where frames cannot be finished. */
+   * images for its glow. Made the first time a frame is finished, and let
+   * go of once its frames are not (scene3dTargetKeepDrawn); all NULL where
+   * frames are not finished or the images could not be made. */
   SDL_GPUTexture *bright;     /* single sample */
   SDL_GPUTexture *msaaBright; /* NULL without multisampling */
   SDL_GPUTexture *glow[2];
@@ -927,6 +932,9 @@ struct Scene3dGpuTarget {
   SDL_GPUTexture *wide[2];
   int             wideWidth;
   int             wideHeight;
+  /* The bright images could not be made: its frames are drawn straight
+   * into the picture until they stop asking to be finished. */
+  bool            finishFailed;
   int             width;
   int             height;
   /* At ultra quality: the solid picture's distances, read while what is
@@ -3196,14 +3204,10 @@ Scene3dGpuTarget *scene3dGpuTargetCreate(Scene3dGpu *gpu, int width,
   target->colour = scene3dVramCreateTexture(
       gpu->device, &info, SCENE3D_VRAM_TARGETS);
 
+  /* The multisampled colour image, and what finishing a frame draws into,
+   * are made by the first frame that draws into them
+   * (scene3dTargetKeepDrawn). */
   bool ok = (target->colour != NULL);
-  if (ok && gpu->sampleCount != SDL_GPU_SAMPLECOUNT_1) {
-    info.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
-    info.sample_count = gpu->sampleCount;
-    target->msaaColour = scene3dVramCreateTexture(
-        gpu->device, &info, SCENE3D_VRAM_TARGETS);
-    ok = (target->msaaColour != NULL);
-  }
   if (ok) {
     info.format = gpu->depthFormat;
     info.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
@@ -3218,71 +3222,124 @@ Scene3dGpuTarget *scene3dGpuTargetCreate(Scene3dGpu *gpu, int width,
     scene3dGpuTargetDestroy(gpu, target);
     return NULL;
   }
-  if (gpu->finalPipeline != NULL) {
-    /* What finishing a frame needs. Without any of it the target still
-     * works, and its frames are drawn straight into the picture. */
-    info.format = SCENE3D_BRIGHT_FORMAT;
-    info.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
-    info.sample_count = SDL_GPU_SAMPLECOUNT_1;
-    target->bright = scene3dVramCreateTexture(
+  target->glowWidth = width / 4 > 0 ? width / 4 : 1;
+  target->glowHeight = height / 4 > 0 ? height / 4 : 1;
+  target->openWidth = width / 2 > 0 ? width / 2 : 1;
+  target->openHeight = height / 2 > 0 ? height / 2 : 1;
+  target->wideWidth = width / 8 > 0 ? width / 8 : 1;
+  target->wideHeight = height / 8 > 0 ? height / 8 : 1;
+  return target;
+}
+
+/* Lets go of the images finishing a frame draws into. A frame already handed
+ * over keeps what it reads until the GPU is done with it. */
+static void scene3dTargetDropFinish(Scene3dGpu *gpu, Scene3dGpuTarget *target) {
+  scene3dVramReleaseTexture(gpu->device, target->bright);
+  scene3dVramReleaseTexture(gpu->device, target->msaaBright);
+  for (int i = 0; i < 2; i++) {
+    scene3dVramReleaseTexture(gpu->device, target->glow[i]);
+    scene3dVramReleaseTexture(gpu->device, target->open[i]);
+    scene3dVramReleaseTexture(gpu->device, target->wide[i]);
+    target->glow[i] = target->open[i] = target->wide[i] = NULL;
+  }
+  target->bright = target->msaaBright = NULL;
+}
+
+/* Makes what finishing a frame needs: the bright image, multisampled too
+ * with multisampling, and the quarter, half and eighth-size images of the
+ * glow and the creases. All of them, or none. */
+static bool scene3dTargetMakeFinish(Scene3dGpu *gpu, Scene3dGpuTarget *target) {
+  SDL_GPUTextureCreateInfo info;
+  SDL_zero(info);
+  info.type = SDL_GPU_TEXTURETYPE_2D;
+  info.format = SCENE3D_BRIGHT_FORMAT;
+  info.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+  info.width = (Uint32)target->width;
+  info.height = (Uint32)target->height;
+  info.layer_count_or_depth = 1;
+  info.num_levels = 1;
+  info.sample_count = SDL_GPU_SAMPLECOUNT_1;
+  target->bright = scene3dVramCreateTexture(
+      gpu->device, &info, SCENE3D_VRAM_TARGETS);
+  gpu->texturesMade++;
+  bool all = target->bright != NULL;
+  if (all && gpu->sampleCount != SDL_GPU_SAMPLECOUNT_1) {
+    info.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
+    info.sample_count = gpu->sampleCount;
+    target->msaaBright = scene3dVramCreateTexture(
         gpu->device, &info, SCENE3D_VRAM_TARGETS);
-    bool all = target->bright != NULL;
-    if (all && gpu->sampleCount != SDL_GPU_SAMPLECOUNT_1) {
-      info.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
-      info.sample_count = gpu->sampleCount;
-      target->msaaBright = scene3dVramCreateTexture(
-          gpu->device, &info, SCENE3D_VRAM_TARGETS);
-      all = target->msaaBright != NULL;
-    }
-    target->glowWidth = width / 4 > 0 ? width / 4 : 1;
-    target->glowHeight = height / 4 > 0 ? height / 4 : 1;
-    info.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
-    info.sample_count = SDL_GPU_SAMPLECOUNT_1;
-    info.width = (Uint32)target->glowWidth;
-    info.height = (Uint32)target->glowHeight;
+    gpu->texturesMade++;
+    all = target->msaaBright != NULL;
+  }
+  info.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+  info.sample_count = SDL_GPU_SAMPLECOUNT_1;
+  SDL_GPUTexture **pairs[3] = {target->glow, target->open, target->wide};
+  const int widths[3] = {target->glowWidth, target->openWidth,
+                         target->wideWidth};
+  const int heights[3] = {target->glowHeight, target->openHeight,
+                          target->wideHeight};
+  for (int p = 0; all && p < 3; p++) {
+    info.width = (Uint32)widths[p];
+    info.height = (Uint32)heights[p];
     for (int i = 0; all && i < 2; i++) {
-      target->glow[i] = scene3dVramCreateTexture(
-          gpu->device, &info, SCENE3D_VRAM_EFFECTS);
-      all = target->glow[i] != NULL;
-    }
-    {
-      target->openWidth = width / 2 > 0 ? width / 2 : 1;
-      target->openHeight = height / 2 > 0 ? height / 2 : 1;
-      info.width = (Uint32)target->openWidth;
-      info.height = (Uint32)target->openHeight;
-      for (int i = 0; all && i < 2; i++) {
-        target->open[i] = scene3dVramCreateTexture(
-            gpu->device, &info, SCENE3D_VRAM_EFFECTS);
-        all = target->open[i] != NULL;
-      }
-    }
-    {
-      target->wideWidth = width / 8 > 0 ? width / 8 : 1;
-      target->wideHeight = height / 8 > 0 ? height / 8 : 1;
-      info.width = (Uint32)target->wideWidth;
-      info.height = (Uint32)target->wideHeight;
-      for (int i = 0; all && i < 2; i++) {
-        target->wide[i] = scene3dVramCreateTexture(
-            gpu->device, &info, SCENE3D_VRAM_EFFECTS);
-        all = target->wide[i] != NULL;
-      }
-    }
-    if (!all) {
-      scene3dVramReleaseTexture(gpu->device, target->bright);
-      scene3dVramReleaseTexture(gpu->device, target->msaaBright);
-      scene3dVramReleaseTexture(gpu->device, target->glow[0]);
-      scene3dVramReleaseTexture(gpu->device, target->glow[1]);
-      scene3dVramReleaseTexture(gpu->device, target->open[0]);
-      scene3dVramReleaseTexture(gpu->device, target->open[1]);
-      scene3dVramReleaseTexture(gpu->device, target->wide[0]);
-      scene3dVramReleaseTexture(gpu->device, target->wide[1]);
-      target->bright = target->msaaBright = NULL;
-      target->glow[0] = target->glow[1] = NULL;
-      target->open[0] = target->open[1] = NULL;
-      target->wide[0] = target->wide[1] = NULL;
+      pairs[p][i] = scene3dVramCreateTexture(gpu->device, &info,
+                                             SCENE3D_VRAM_EFFECTS);
+      gpu->texturesMade++;
+      all = pairs[p][i] != NULL;
     }
   }
-  return target;
+  if (!all) {
+    SDL_LogError(SDL_LOG_CATEGORY_RENDER,
+                 "scene3d: images for finishing a %dx%d frame: %s",
+                 target->width, target->height, SDL_GetError());
+    scene3dTargetDropFinish(gpu, target);
+  }
+  return all;
+}
+
+/* Keeps the images a frame draws its scene into, and lets go of the others:
+ * with `finish` the bright ones finishing needs, made the first time, and
+ * not the multisampled colour image, which only a frame drawn straight into
+ * the picture uses; without, that one and none of the bright ones. A target
+ * whose bright images could not be made draws its frames straight into the
+ * picture, and tries them again once its frames have stopped asking. False
+ * where the multisampled colour image is needed and cannot be made. */
+static bool scene3dTargetKeepDrawn(Scene3dGpu *gpu, Scene3dGpuTarget *target,
+                                   bool finish) {
+  if (finish && target->bright == NULL && !target->finishFailed) {
+    target->finishFailed = !scene3dTargetMakeFinish(gpu, target);
+  }
+  if (finish && target->bright != NULL) {
+    scene3dVramReleaseTexture(gpu->device, target->msaaColour);
+    target->msaaColour = NULL;
+    return true;
+  }
+  if (!finish) {
+    scene3dTargetDropFinish(gpu, target);
+    target->finishFailed = false;
+  }
+  if (gpu->sampleCount != SDL_GPU_SAMPLECOUNT_1 &&
+      target->msaaColour == NULL) {
+    SDL_GPUTextureCreateInfo info;
+    SDL_zero(info);
+    info.type = SDL_GPU_TEXTURETYPE_2D;
+    info.format = SCENE3D_COLOUR_FORMAT;
+    info.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
+    info.width = (Uint32)target->width;
+    info.height = (Uint32)target->height;
+    info.layer_count_or_depth = 1;
+    info.num_levels = 1;
+    info.sample_count = gpu->sampleCount;
+    target->msaaColour = scene3dVramCreateTexture(gpu->device, &info,
+                                                  SCENE3D_VRAM_TARGETS);
+    gpu->texturesMade++;
+    if (target->msaaColour == NULL) {
+      SDL_LogError(SDL_LOG_CATEGORY_RENDER, "scene3d: target %dx%d: %s",
+                   target->width, target->height, SDL_GetError());
+      return false;
+    }
+  }
+  return true;
 }
 
 void scene3dGpuTargetDestroy(Scene3dGpu *gpu, Scene3dGpuTarget *target) {
@@ -3559,7 +3616,8 @@ static void scene3dShadowBegin(Scene3dGpu *gpu, float strength,
   depth.store_op = SDL_GPU_STOREOP_STORE;
   depth.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
   depth.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
-  depth.cycle = true;
+  /* Not cycled: cleared, and drawn by the GPU after the last frame that
+   * read it, as the frame's own images are (scene3dGpuFrameBegin). */
   gpu->shadowPass = SDL_BeginGPURenderPass(gpu->shadowCmd, NULL, 0, &depth);
   if (gpu->shadowPass == NULL) {
     SDL_CancelGPUCommandBuffer(gpu->shadowCmd);
@@ -4212,8 +4270,15 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   bool built = scene3dEntitiesTakeBuiltIn(gpu->entities);
   gpu->marksThisFrame = built && !gpu->marksOff;
   gpu->target = target;
-  gpu->finish = target->bright != NULL && detail->finish &&
+  bool finish = gpu->finalPipeline != NULL && detail->finish &&
                 !(frame->flags & SCENE3D_FRAME_NO_FINISH);
+  if (!scene3dTargetKeepDrawn(gpu, target, finish)) {
+    SDL_CancelGPUCommandBuffer(gpu->cmd);
+    gpu->cmd = NULL;
+    scene3dGpuCountFrame(gpu, false);
+    return false;
+  }
+  gpu->finish = finish && target->bright != NULL;
   gpu->contactOn = false;
   SDL_GPUTexture *single = gpu->finish ? target->bright : target->colour;
   SDL_GPUTexture *multi = gpu->finish ? target->msaaBright : target->msaaColour;
@@ -4281,19 +4346,21 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   colour[0].clear_color.b = frame->clearColour[2];
   colour[0].clear_color.a =
       gpu->finish ? SCENE3D_DISTANCE_NOTHING : frame->clearColour[3];
+  /* None of the target's images is cycled, here or in any later pass of the
+   * frame. Each is cleared or drawn over whole every frame, and only by
+   * command buffers of this device, which the 2D renderer that shows
+   * `colour` uses as well, so the GPU writes it only after the last frame's
+   * reads are done. Cycled, SDL would keep a full-size copy of each for
+   * every frame still on the GPU, and of a blur's images for every time a
+   * frame draws into them, until the target goes. */
   colour[0].load_op = SDL_GPU_LOADOP_CLEAR;
   if (multi != NULL) {
     colour[0].texture = multi;
     colour[0].store_op = SDL_GPU_STOREOP_RESOLVE;
     colour[0].resolve_texture = single;
-    colour[0].cycle = true;
-    colour[0].cycle_resolve_texture = true;
   } else {
     colour[0].texture = single;
     colour[0].store_op = SDL_GPU_STOREOP_STORE;
-    /* Cycling gives this frame fresh storage when the 2D renderer has not
-     * finished with the last one. */
-    colour[0].cycle = true;
   }
 
   SDL_GPUDepthStencilTargetInfo depth;
@@ -4304,7 +4371,6 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   depth.store_op = SDL_GPU_STOREOP_DONT_CARE;
   depth.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
   depth.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
-  depth.cycle = true;
   if (gpu->softPass) {
     /* The solid picture is kept for the second pass, and resolved into the
      * image of its distances; the second pass resolves into the bright
@@ -4320,13 +4386,11 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     /* Kept for the second pass where there is one, which resolves it. */
     colour[1].clear_color.r = SCENE3D_DISTANCE_NOTHING;
     colour[1].load_op = SDL_GPU_LOADOP_CLEAR;
-    colour[1].cycle = true;
     if (target->msaaDistance != NULL) {
       colour[1].texture = target->msaaDistance;
       colour[1].store_op =
           gpu->softPass ? SDL_GPU_STOREOP_STORE : SDL_GPU_STOREOP_RESOLVE;
       colour[1].resolve_texture = target->distance;
-      colour[1].cycle_resolve_texture = true;
     } else {
       colour[1].texture = target->distance;
       colour[1].store_op = SDL_GPU_STOREOP_STORE;
@@ -5810,7 +5874,9 @@ static void scene3dScreenPass(Scene3dGpu *gpu, SDL_GPUTexture *into,
   colour.texture = into;
   colour.load_op = SDL_GPU_LOADOP_DONT_CARE;
   colour.store_op = SDL_GPU_STOREOP_STORE;
-  colour.cycle = true;
+  /* Not cycled: the pass draws over all of `into`, after whatever read it
+   * last, so the smears that draw into one image twice in a frame keep one
+   * copy of it. */
   SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(gpu->cmd, &colour, 1, NULL);
   if (pass == NULL) {
     SDL_LogError(SDL_LOG_CATEGORY_RENDER, "scene3d: finishing pass: %s",
@@ -6172,7 +6238,7 @@ static void scene3dSoftPassBegin(Scene3dGpu *gpu) {
       from.texture = target->bright;
       to.texture = target->solid;
       SDL_CopyGPUTextureToTexture(copy, &from, &to, (Uint32)target->width,
-                                  (Uint32)target->height, 1, true);
+                                  (Uint32)target->height, 1, false);
       SDL_EndGPUCopyPass(copy);
     }
   }
@@ -6183,7 +6249,6 @@ static void scene3dSoftPassBegin(Scene3dGpu *gpu) {
     colour[0].texture = multi;
     colour[0].store_op = SDL_GPU_STOREOP_RESOLVE;
     colour[0].resolve_texture = target->bright;
-    colour[0].cycle_resolve_texture = true;
   } else {
     colour[0].texture = target->bright;
     colour[0].store_op = SDL_GPU_STOREOP_STORE;
@@ -6196,7 +6261,6 @@ static void scene3dSoftPassBegin(Scene3dGpu *gpu) {
     colour[1].texture = target->msaaDistance;
     colour[1].store_op = SDL_GPU_STOREOP_RESOLVE;
     colour[1].resolve_texture = target->distance;
-    colour[1].cycle_resolve_texture = true;
   } else {
     colour[1].texture = target->distance;
     colour[1].store_op = SDL_GPU_STOREOP_STORE;
@@ -6288,7 +6352,8 @@ static bool scene3dCutMask(Scene3dGpu *gpu, const SDL_Rect *scissor) {
   colour.texture = target->cutMask;
   colour.load_op = SDL_GPU_LOADOP_CLEAR;
   colour.store_op = SDL_GPU_STOREOP_STORE;
-  colour.cycle = true;
+  /* Neither is cycled: both are cleared, and the GPU draws them after the
+   * last frame has read the mask (scene3dGpuFrameBegin). */
   SDL_GPUDepthStencilTargetInfo depth;
   SDL_zero(depth);
   depth.texture = target->cutDepth;
@@ -6297,7 +6362,6 @@ static bool scene3dCutMask(Scene3dGpu *gpu, const SDL_Rect *scissor) {
   depth.store_op = SDL_GPU_STOREOP_DONT_CARE;
   depth.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
   depth.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
-  depth.cycle = true;
   SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(late, &colour, 1, &depth);
   if (pass == NULL) {
     SDL_LogError(SDL_LOG_CATEGORY_RENDER, "scene3d: cut mask pass: %s",

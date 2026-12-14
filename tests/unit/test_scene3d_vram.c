@@ -251,22 +251,23 @@ static void addTarget(char *handle, Scene3dVramKind kind,
 
 int run_scene3d_vram_targets(void) {
     /* A 1920x1080 picture with 4x multisampling and a finished frame, as
-     * scene3dGpuTargetCreate makes it (scene3d_gpu.c): the colour and its
-     * multisampled copy, the depth, the bright image and its multisampled
-     * copy, and two each of the glow (a quarter the size), crease (half)
-     * and wide glow (an eighth) images; and at ultra quality the solid
-     * picture's distances and the full-float distances with their
-     * multisampled copy (scene3dGpuFrameBegin). */
+     * scene3dGpuTargetCreate and the frame's first scene3dGpuFrameBegin make
+     * it (scene3d_gpu.c): the colour, the depth, the bright image and its
+     * multisampled copy, and two each of the glow (a quarter the size),
+     * crease (half) and wide glow (an eighth) images; and at ultra quality
+     * the solid picture's distances and the full-float distances with their
+     * multisampled copy. No multisampled colour: only a frame drawn straight
+     * into the picture draws into one. */
     static char h[16];
     const SDL_GPUSampleCount x4 = SDL_GPU_SAMPLECOUNT_4;
+    const SDL_GPUSampleCount x2 = SDL_GPU_SAMPLECOUNT_2;
     const SDL_GPUSampleCount x1 = SDL_GPU_SAMPLECOUNT_1;
     const SDL_GPUTextureFormat rgba8 = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
     const SDL_GPUTextureFormat bright = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+    const SDL_GPUTextureFormat d32 = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
     scene3dVramClear();
     addTarget(&h[0], SCENE3D_VRAM_TARGETS, rgba8, 1920, 1080, x1);
-    addTarget(&h[1], SCENE3D_VRAM_TARGETS, rgba8, 1920, 1080, x4);
-    addTarget(&h[2], SCENE3D_VRAM_TARGETS, SDL_GPU_TEXTUREFORMAT_D32_FLOAT,
-              1920, 1080, x4);
+    addTarget(&h[2], SCENE3D_VRAM_TARGETS, d32, 1920, 1080, x4);
     addTarget(&h[3], SCENE3D_VRAM_TARGETS, bright, 1920, 1080, x1);
     addTarget(&h[4], SCENE3D_VRAM_TARGETS, bright, 1920, 1080, x4);
     for (int i = 0; i < 2; i++) {
@@ -282,14 +283,14 @@ int run_scene3d_vram_targets(void) {
 
     /* By hand, in bytes: */
     const uint64_t px = 1920ull * 1080ull;           /* 2,073,600 */
-    const uint64_t colour = px * 4 + px * 4 * 4;     /* 41,472,000 */
+    const uint64_t colour = px * 4;                  /*  8,294,400 */
     const uint64_t depth = px * 4 * 4;               /* 33,177,600 */
     const uint64_t brights = px * 8 + px * 8 * 4;    /* 82,944,000 */
     const uint64_t ultra = px * 8 + px * 4 + px * 4 * 4; /* 58,060,800 */
     const uint64_t glow = 2ull * 480 * 270 * 8;      /*  2,073,600 */
     const uint64_t creases = 2ull * 960 * 540 * 8;   /*  8,294,400 */
     const uint64_t wide = 2ull * 240 * 135 * 8;      /*    518,400 */
-    UT_ASSERT(colour == 41472000ull);
+    UT_ASSERT(colour == 8294400ull);
     UT_ASSERT(depth == 33177600ull);
     UT_ASSERT(brights == 82944000ull);
     UT_ASSERT(ultra == 58060800ull);
@@ -300,9 +301,21 @@ int run_scene3d_vram_targets(void) {
     UT_ASSERT_MSG(f.bytes[SCENE3D_VRAM_TARGETS] == colour + depth + brights + ultra,
                   "targets %llu", (unsigned long long)f.bytes[SCENE3D_VRAM_TARGETS]);
     UT_ASSERT(f.bytes[SCENE3D_VRAM_EFFECTS] == glow + creases + wide);
-    /* 226,540,800 bytes in all: 216.0 MB. */
-    UT_ASSERT(f.total == 226540800ull);
-    UT_ASSERT(f.count[SCENE3D_VRAM_TARGETS] == 8 && f.count[SCENE3D_VRAM_EFFECTS] == 6);
+    /* 193,363,200 bytes in all: 184.4 MB. */
+    UT_ASSERT(f.total == 193363200ull);
+    UT_ASSERT(f.count[SCENE3D_VRAM_TARGETS] == 7 && f.count[SCENE3D_VRAM_EFFECTS] == 6);
+    scene3dVramClear();
+
+    /* The same picture at low quality, 2x multisampled and drawn straight
+     * into the picture: the colour, its multisampled copy and the depth,
+     * and none of the bright images. */
+    addTarget(&h[0], SCENE3D_VRAM_TARGETS, rgba8, 1920, 1080, x1);
+    addTarget(&h[1], SCENE3D_VRAM_TARGETS, rgba8, 1920, 1080, x2);
+    addTarget(&h[2], SCENE3D_VRAM_TARGETS, d32, 1920, 1080, x2);
+    scene3dVramGet(&f);
+    /* 8,294,400 + 16,588,800 + 16,588,800 bytes: 39.6 MB. */
+    UT_ASSERT(f.total == 41472000ull);
+    UT_ASSERT(f.count[SCENE3D_VRAM_TARGETS] == 3 && f.count[SCENE3D_VRAM_EFFECTS] == 0);
     scene3dVramClear();
     return 0;
 }
