@@ -5077,8 +5077,8 @@ static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
                             IM_COL32(255, 255, 255, buildSquare.faint ? 55 : 110),
                             ImDrawFlags_Closed, 1.5f);
         }
-        /* The gunsight the same way: at long range it lies among trees or
-           behind a wall as often as not. */
+        /* The gunsight the same way: it lies on the ground, among trees,
+           behind a wall or at the foot of one as often as not. */
         float arms[16];
         if (scene3dViewGunsightOutline(view, arms)) {
             for (int i = 0; i < 4; i++) {

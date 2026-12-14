@@ -148,6 +148,7 @@
 #include "../gui/sdl3/scene3d/scene3d_look.h"
 #include "../gui/sdl3/scene3d/scene3d_skin.h"
 #include "../gui/sdl3/scene3d/scene3d_view.h"
+#include "../gui/sdl3/scene3d/scene3d_view_input.h"
 #include "../gui/sdl3/scene3d/scene3d_view_parts.h"
 #include "../gui/sdl3/skin_scene3d.h"
 #include "../gui/sdl3/skin_source.h"
@@ -968,6 +969,11 @@ static void mapSceneFree(Scene3dGpu *gpu, MapScene *scene) {
  * --own-colour, in that colour. */
 static bool gOwnColourGiven = false;
 static uint8_t gOwnColour[4] = {0, 0, 0, 255};
+
+/* With --gunsight, where the gunsight is: the square and the pixel in it
+ * (0..15) of its corner, as a snapshot gives them. */
+static bool gGunsightGiven = false;
+static BYTE gGunsight[4];
 
 static const uint8_t *shotOwnColour(Scene3dModelKind kind,
                                     const uint8_t rgba[4]) {
@@ -1934,6 +1940,8 @@ static int usage(void) {
           "       --pill-knock the player's tank firing three times at\n"
           "       the pillbox south of it, its armour going down 3 at\n"
           "       each hit\n"
+          "       --gunsight x,y draws the gunsight with its middle at\n"
+          "       x,y (squares and fractions of one), as the game does\n"
           "       --ground-threads N gives the view's ground builder N\n"
           "       threads\n"
           "       --plain, --flags, --as-game, --worst and --blackout\n"
@@ -2503,6 +2511,19 @@ static bool parseOptions(int argc, char **argv, Options *o) {
       gOwnColour[1] = (uint8_t)(g & 255);
       gOwnColour[2] = (uint8_t)(b & 255);
       gOwnColourGiven = true;
+    } else if (strcmp(arg, "--gunsight") == 0) {
+      /* The middle of the gunsight, in squares and fractions of one. The
+         view puts the middle 8.5 pixels in from the corner it is given. */
+      float x = 0.0f, y = 0.0f;
+      if (sscanf(value, "%f,%f", &x, &y) != 2) return false;
+      int px = (int)floorf((x - 8.5f / 16.0f) * 16.0f + 0.5f);
+      int py = (int)floorf((y - 8.5f / 16.0f) * 16.0f + 0.5f);
+      if (px < 0 || py < 0 || px >= 256 * 16 || py >= 256 * 16) return false;
+      gGunsight[0] = (BYTE)(px / 16);
+      gGunsight[1] = (BYTE)(py / 16);
+      gGunsight[2] = (BYTE)(px % 16);
+      gGunsight[3] = (BYTE)(py % 16);
+      gGunsightGiven = true;
     } else if (strcmp(arg, "--live") == 0) {
       o->liveHalf = atoi(value);
       if (o->liveHalf < 0) return false;
@@ -5795,13 +5816,35 @@ static void shotViewClose(ShotView *sv) {
   memset(sv, 0, sizeof *sv);
 }
 
+/* One picture of the parts, with the gunsight when --gunsight gave one: the
+ * parts alone carry none, so it is drawn as scene3dViewRenderParts draws
+ * them with the gunsight added. */
+static SDL_Texture *shotViewRender(ShotView *sv, const Scene3dViewParts *parts,
+                                   float dt) {
+  if (!gGunsightGiven) {
+    return scene3dViewRenderParts(sv->view, parts, sv->width, sv->height, dt);
+  }
+  Scene3dViewInput in;
+  memset(&in, 0, sizeof in);
+  in.om = parts->map;
+  in.tanks = parts->tanks;
+  in.lgms = parts->lgms;
+  in.bullets = parts->bullets;
+  in.heights = parts->heights;
+  in.haveGunsight = true;
+  in.gunsightX = gGunsight[0];
+  in.gunsightY = gGunsight[1];
+  in.gunsightPx = gGunsight[2];
+  in.gunsightPy = gGunsight[3];
+  return scene3dViewRenderInput(sv->view, &in, sv->width, sv->height, dt);
+}
+
 /* One frame of the view: the world moved on by step seconds (0 stands it
  * still) and the camera by dt. */
 static SDL_Texture *shotViewFrame(ShotView *sv, const Scene3dViewParts *parts,
                                   float step, float dt) {
   scene3dViewSetWorldStep(sv->view, step);
-  SDL_Texture *tex =
-      scene3dViewRenderParts(sv->view, parts, sv->width, sv->height, dt);
+  SDL_Texture *tex = shotViewRender(sv, parts, dt);
   /* A frame the GPU would not take is drawn again, the world standing still,
    * as a host draws its next frame: for as long as it takes the drawer to
    * say whether its device is lost (SCENE3D_LOST_MS, and a second more),
@@ -5810,7 +5853,7 @@ static SDL_Texture *shotViewFrame(ShotView *sv, const Scene3dViewParts *parts,
   while (tex == NULL && !scene3dViewLost(sv->view) &&
          SDL_GetTicks() - began < SCENE3D_LOST_MS + 1000u) {
     scene3dViewSetWorldStep(sv->view, 0.0f);
-    tex = scene3dViewRenderParts(sv->view, parts, sv->width, sv->height, 0.0f);
+    tex = shotViewRender(sv, parts, 0.0f);
   }
   if (tex == NULL && scene3dViewLost(sv->view)) {
     fprintf(stderr, "Scene3dShot: the 3D view's GPU device was lost\n");
@@ -5968,6 +6011,14 @@ static bool shotViewStill(ShotView *sv, const Options *o,
            o->frames);
   }
   ok = ok && shotViewRead(sv, tex, o, rgbaOut);
+  float arms[16];
+  if (ok && gGunsightGiven && scene3dViewGunsightOutline(sv->view, arms)) {
+    /* The arms of the outline a host draws over the picture, so it can be
+       checked against the marker. */
+    printf("gunsight outline:");
+    for (int i = 0; i < 16; i++) printf(" %.1f", (double)arms[i]);
+    printf("\n");
+  }
   if (ok && o->markBubbles > 0 && o->play == 0) {
     markBubbles(o, map, parts->map, scene3dViewCamera(sv->view)->viewProj,
                 rgbaOut);

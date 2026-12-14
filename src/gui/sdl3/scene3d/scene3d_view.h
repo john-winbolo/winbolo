@@ -657,8 +657,10 @@ void scene3dViewSetLabelAvoid(Scene3dView *v, const float (*rects)[4],
 bool scene3dViewHoverOutline(const Scene3dView *v, float xy[8]);
 
 /* The gunsight's marker in the last picture, for the same faint outline: its
- * four arms, each the inner end's x and y and then the outer end's. False
- * when no gunsight was drawn or part of it is behind the camera. */
+ * four arms, each the inner end's x and y and then the outer end's. The
+ * marker lies on the ground, at the foot of a wall, half wall or pillbox on
+ * its square, so the outline shows it through the wall. False when no
+ * gunsight was drawn or part of it is behind the camera. */
 bool scene3dViewGunsightOutline(const Scene3dView *v, float xy[16]);
 
 /* Whether an explosion near the followed tank shakes the camera. On unless

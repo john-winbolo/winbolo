@@ -544,9 +544,9 @@ struct Scene3dView {
   /* Whether the gunsight's marker is left out (scene3dViewSetGunsightShown). */
   bool  sightHidden;
   /* Where the gunsight's marker was drawn in the last picture: its middle
-   * in map squares and its height over the ground there. */
+   * in map squares. It lies on the ground, VIEW_MARKER_LIFT over it. */
   bool  sightDrawn;
-  float sightX, sightZ, sightLift;
+  float sightX, sightZ;
   /* The heights the last render used, for picking between renders. They are
    * the snapshot's, so they last as long as the host keeps the snapshot. */
   const uint8_t *lastHeights;
@@ -3973,19 +3973,18 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
                 VIEW_GUNSIGHT_HALF;
       float z = (float)in->gunsightY + (float)in->gunsightPy / 16.0f +
                 VIEW_GUNSIGHT_HALF;
-      float top = 0.0f;
-      int sx = (int)x, sz = (int)z;
-      if (sx >= 0 && sz >= 0 && sx < MAP_ARRAY_SIZE && sz < MAP_ARRAY_SIZE) {
-        top = viewSquareTop(om, sx, sz);
-      }
+      /* On the ground, at the foot of a wall, half wall or pillbox on the
+         square, as the hover marker is: it marks the spot and does not jump
+         up onto a roof as its middle crosses into the square. A wall in
+         front or the square's own wall hides it; the host's outline over
+         the picture (scene3dViewGunsightOutline) still shows it there. */
       viewDrawMarker(v, v->gunsightMesh, x,
-                     scene3dGroundHeightAtIn(v->seen, heights, x, z) + top +
+                     scene3dGroundHeightAtIn(v->seen, heights, x, z) +
                          VIEW_MARKER_LIFT,
                      z);
       v->sightDrawn = true;
       v->sightX = x;
       v->sightZ = z;
-      v->sightLift = top + VIEW_MARKER_LIFT;
     }
     if (v->hoverX >= 0) {
       /* On the ground, at the foot of a wall on the square, as the square is
@@ -4880,12 +4879,13 @@ bool scene3dViewGunsightOutline(const Scene3dView *v, float xy[16]) {
       !scene3dWindowHasPoint(&v->window, v->sightX, v->sightZ)) {
     return false;
   }
+  /* On the ground, as the marker is, and not on the roof of a wall there. */
   for (int i = 0; i < 4; i++) {
     if (!scene3dViewProject(v, v->sightX + arm[i][0] * inner,
-                            v->sightZ + arm[i][1] * inner, v->sightLift,
+                            v->sightZ + arm[i][1] * inner, VIEW_MARKER_LIFT,
                             &xy[i * 4], &xy[i * 4 + 1]) ||
         !scene3dViewProject(v, v->sightX + arm[i][0] * outer,
-                            v->sightZ + arm[i][1] * outer, v->sightLift,
+                            v->sightZ + arm[i][1] * outer, VIEW_MARKER_LIFT,
                             &xy[i * 4 + 2], &xy[i * 4 + 3])) {
       return false;
     }
