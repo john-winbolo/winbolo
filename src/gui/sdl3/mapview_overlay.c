@@ -186,11 +186,15 @@ void mapViewDrawOverlay(MapViewCtx *ctx, const MapViewOverlay *ov,
     if (ov->cursorFaint) SDL_SetTextureAlphaMod(ctx->tilesTex, 255);
   }
 
-  mapViewDrawShells(ctx, sb, originX, originY, tileW, tileH, edgeX, edgeY);
-  if (ov->simpleTanks) mapViewDrawTankMarkers(ctx, tks, baseX, baseY, tileW, tileH);
-  else mapViewDrawTanks(ctx, tks, originX, originY, tileW, tileH, edgeX, edgeY);
+  if (!ov->marksOnly) {
+    mapViewDrawShells(ctx, sb, originX, originY, tileW, tileH, edgeX, edgeY);
+    if (ov->simpleTanks) mapViewDrawTankMarkers(ctx, tks, baseX, baseY, tileW, tileH);
+    else mapViewDrawTanks(ctx, tks, originX, originY, tileW, tileH, edgeX, edgeY);
+  }
   overlayDrawTankLabels(ctx, ov, tks, baseX, baseY);
-  mapViewDrawLGMs(ctx, lgms, originX, originY, tileW, tileH, edgeX, edgeY);
+  if (!ov->marksOnly) {
+    mapViewDrawLGMs(ctx, lgms, originX, originY, tileW, tileH, edgeX, edgeY);
+  }
 
   /* The reticle over the sprites, so it stays on top of tanks, boats, shells
      and men rather than being painted over by them. */

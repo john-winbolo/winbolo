@@ -1200,6 +1200,13 @@ extern int   gameFrontView3dOpen;
 /* Whether the 3D ground wears the classic tiles in place of the painted
    style. */
 extern bool  gameFrontView3dTiles;
+/* How the 2D side of the 3D view's switch is drawn: by the classic
+   sprites, or by the 3D view with the 3D skin, looking straight down with
+   north up on the squares the classic view would show. Only where the 3D
+   view can be drawn; elsewhere the classic sprites draw it. */
+#define VIEW3D_2D_VIEW_CLASSIC 0
+#define VIEW3D_2D_VIEW_SKIN    1
+extern int   gameFrontView3d2dView;
 /* What the 3D view spends on its looks: 0 low, 1 medium, 2 high, 3 ultra,
    4 Custom, whose values are kept with it (view3d_detail.h). */
 extern int   gameFrontView3dQuality;
@@ -1225,19 +1232,17 @@ extern bool  gameFrontView3dShake;
 /* The wind in the 3D view's trees and ground cover, in every 3D view the
    program draws; flags fly either way (view3dWindRead in view3d_detail.h). */
 extern bool  gameFrontView3dWind;
-/* The 3D camera's own choices. North kept up: the camera never turns with
-   the tank, and close in it looks north at the tank from higher up. The
-   angle it looks down at from as far out as it goes, in degrees below the
-   horizon: 90 straight down, less a tilted picture. And how many seconds its
-   turn behind the tank is smoothed over, 0 for a camera that turns at once. */
+/* The 3D camera's own choices. The angle it looks down at from as far out
+   as it goes, in degrees below the horizon: 90 straight down, less a tilted
+   picture. And how many seconds its turn behind the tank is smoothed over, 0
+   for a camera that turns at once. */
 #define VIEW3D_TOP_ANGLE_MIN     45.0f
 #define VIEW3D_TOP_ANGLE_MAX     90.0f
 #define VIEW3D_TURN_TIME_MAX     1.5f
 #define VIEW3D_TURN_TIME_DEFAULT 0.0f
-extern bool  gameFrontView3dNorthUp;
 /* The 3D view's camera looks straight down with north up at every zoom
-   (scene3dCameraSetTopDown); Keep north up, the turn time and the top angle
-   do nothing while it is on. */
+   (scene3dCameraSetTopDown); the camera heading, the turn time and the top
+   angle do nothing while it is on. */
 extern bool  gameFrontView3dTopDown;
 /* How the 3D chase camera picks the way it faces from the tank's aim
    (Camera Heading): 0 straight behind the aim, as it always was, and 1 the

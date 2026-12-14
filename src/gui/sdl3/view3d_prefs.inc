@@ -33,6 +33,7 @@ float gameFrontView3dSlide = 0.0f;
 float gameFrontView3dZoom = 1.0f;
 int   gameFrontView3dOpen = VIEW3D_OPEN_TOP_DOWN;
 bool  gameFrontView3dTiles = FALSE;
+int   gameFrontView3d2dView = VIEW3D_2D_VIEW_CLASSIC;
 int   gameFrontView3dQuality = 1;
 #if VIEW3D_PREFS_DETAIL
 /* The 3D view's Custom values, and whether they have been made. */
@@ -52,7 +53,6 @@ bool  gameFrontView3dHudBaseBeams = TRUE;
 bool  gameFrontView3dGrid = TRUE;
 bool  gameFrontView3dShake = TRUE;
 bool  gameFrontView3dWind = TRUE;
-bool  gameFrontView3dNorthUp = FALSE;
 bool  gameFrontView3dTopDown = FALSE;
 int   gameFrontView3dCamHeading = VIEW3D_CAM_HEADING_FOLLOW;
 bool  gameFrontView3dHullFollows = TRUE;
@@ -167,6 +167,12 @@ static void gameFrontView3dPrefsRead(void) {
   }
   prefsGetString("WINDOW", "3D View Classic Tiles", "No", buff, FILENAME_MAX);
   gameFrontView3dTiles = YESNO_TO_TRUEFALSE(buff[0]);
+  prefsGetString("WINDOW", "3D View 2D View", "0", buff, FILENAME_MAX);
+  gameFrontView3d2dView = atoi(buff);
+  if (gameFrontView3d2dView < VIEW3D_2D_VIEW_CLASSIC ||
+      gameFrontView3d2dView > VIEW3D_2D_VIEW_SKIN) {
+    gameFrontView3d2dView = VIEW3D_2D_VIEW_CLASSIC;
+  }
 #if VIEW3D_PREFS_DETAIL
   {
     View3dQuality quality;
@@ -202,8 +208,6 @@ static void gameFrontView3dPrefsRead(void) {
   gameFrontView3dGrid = YESNO_TO_TRUEFALSE(buff[0]);
   prefsGetString("WINDOW", "3D View Camera Shake", "Yes", buff, FILENAME_MAX);
   gameFrontView3dShake = YESNO_TO_TRUEFALSE(buff[0]);
-  prefsGetString("WINDOW", "3D View North Up", "No", buff, FILENAME_MAX);
-  gameFrontView3dNorthUp = YESNO_TO_TRUEFALSE(buff[0]);
   prefsGetString("WINDOW", "3D View Top Down", "No", buff, FILENAME_MAX);
   gameFrontView3dTopDown = YESNO_TO_TRUEFALSE(buff[0]);
   prefsGetString("WINDOW", "3D View Camera Heading", "0", buff, FILENAME_MAX);
@@ -319,6 +323,8 @@ static void gameFrontView3dPrefsWrite(void) {
   prefsSetString("WINDOW", "3D View Opens", buff);
   prefsSetString("WINDOW", "3D View Classic Tiles",
                  TRUEFALSE_TO_STR(gameFrontView3dTiles));
+  view3dPrefsIntToStr(gameFrontView3d2dView, buff, sizeof(buff));
+  prefsSetString("WINDOW", "3D View 2D View", buff);
 #if VIEW3D_PREFS_DETAIL
   {
     View3dQuality quality;
@@ -351,8 +357,6 @@ static void gameFrontView3dPrefsWrite(void) {
                  TRUEFALSE_TO_STR(gameFrontView3dGrid));
   prefsSetString("WINDOW", "3D View Camera Shake",
                  TRUEFALSE_TO_STR(gameFrontView3dShake));
-  prefsSetString("WINDOW", "3D View North Up",
-                 TRUEFALSE_TO_STR(gameFrontView3dNorthUp));
   prefsSetString("WINDOW", "3D View Top Down",
                  TRUEFALSE_TO_STR(gameFrontView3dTopDown));
   view3dPrefsIntToStr(gameFrontView3dCamHeading, buff, sizeof(buff));

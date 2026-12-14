@@ -2309,6 +2309,7 @@ static void view3dGameOver(void) {
     view3dMapForget();
     sdl3DrawSetScene3d(false);
     sdl3DrawSetScene3dInClassic(false);
+    sdl3DrawSetScene3dFlat(false);
     s_view3dClassic = false;
     s_view3dApplied = false;
     s_view3dOpened  = false;
@@ -2985,10 +2986,9 @@ static void view3dPlaceWindow(ClientSim *cs) {
             at.y = s_view3dCam.y;
             scene3dFreeCamWindowSquare(&at, &midX, &midY);
         } else {
-            /* With north kept up, or straight down kept, the camera looks
-               north whichever way the tank faces, and that is the way the
-               window goes. */
-            float angle = (gameFrontView3dNorthUp || gameFrontView3dTopDown)
+            /* With straight down kept, the camera looks north whichever way
+               the tank faces, and that is the way the window goes. */
+            float angle = gameFrontView3dTopDown
                 ? 0.0f
                 : (float)clientSimGetTank256Dir(cs) * (6.2831853f / 256.0f);
             float lead  = VIEW3D_WINDOW_LEAD * (1.0f - gameFrontView3dSlide);
@@ -3048,6 +3048,26 @@ static void view3dRestoreWindow(ClientSim *cs) {
         if (dy != 0) clientSimPanY(cs, dy);
     }
     clientMutexRelease();
+}
+
+/* The 2D side of the switch drawn by the 3D view with the 3D skin, as the
+ * 2D View setting asks (sdl3DrawSetScene3dFlat), while `twoD` says the game
+ * is running and showing the 2D view. Everything but the picture stays the
+ * 2D view's: the classic scroll, the full screen map's camera, the pointer,
+ * the keys and the panels, so nothing of the 3D camera's own rig, its look
+ * round, its pan or Bubble, comes into it. The first making of the view in
+ * a run is started as a press of the switch would start it, under the bar,
+ * which the switch being off takes straight back, so the 2D view stays up
+ * and playable and the picture changes once the view is made. Where the 3D
+ * view cannot be drawn the classic sprites draw it as ever. */
+static void view3dFlatFrame(bool twoD) {
+    bool want = twoD && !gameFrontView3d && view3dOffered() &&
+                gameFrontView3d2dView == VIEW3D_2D_VIEW_SKIN;
+    if (want) {
+        want = sdl3DrawScene3dPreparing() ? sdl3DrawScene3dAvailable()
+                                          : sdl3DrawScene3dAvailableOnPress();
+    }
+    sdl3DrawSetScene3dFlat(want);
 }
 
 /* Once a frame in a game: the switch key, bringing the view in line with the
@@ -3157,6 +3177,7 @@ static void view3dFrame(ClientSim *cs) {
     if (placed) view3dPlaceWindow(cs);
     view3dMapFrame(want);
     photoFrame(cs);
+    view3dFlatFrame(running && !want && !s_view3dApplied);
 
     {
         int saved = sdl3DrawScene3dTakePictureResult();

@@ -527,6 +527,19 @@ bool scene3dViewSkinGrid(const Scene3dView *v, bool setting);
 struct Scene3dWindow;
 void scene3dViewSetWindow(Scene3dView *v, const struct Scene3dWindow *window,
                           const float colour[3]);
+/* Frames the picture on a 2D view's squares, or on none with on false,
+ * which is how a view starts: the camera looks straight down from high up
+ * with north at the top (scene3dCameraFlat) on the point (mapX, mapY), in
+ * map squares, in the middle of the picture, as far up as shows `tall`
+ * squares from the picture's top edge to its bottom, whatever the slide,
+ * zoom, look round, turn to the map, window or camera settings are. The
+ * ground is built and the shadows lie out to the picture's corners, and no
+ * clouds and no blur at the top and bottom are drawn. A window
+ * (scene3dViewSetWindow) still keeps what shows to its squares. Set it
+ * before each render; the rig goes on following under it, as it does
+ * under a window. */
+void scene3dViewSetFlat(Scene3dView *v, bool on, float mapX, float mapY,
+                        float tall);
 /* Whether the point (mapX, mapY), in map squares, is in the window the
  * picture is kept to: true for every point with none. */
 bool scene3dViewWindowHas(const Scene3dView *v, float mapX, float mapY);
@@ -683,14 +696,12 @@ bool scene3dViewGunsightOutline(const Scene3dView *v, float xy[16]);
  * background game is not. */
 void scene3dViewSetShake(Scene3dView *v, bool on);
 
-/* The player's choices for the camera (scene3d_camera.h): north kept up
- * (scene3dCameraSetNorthUp), how far below the horizon it looks at the top of
- * the slide in degrees (scene3dCameraSetTopPitch), and how many seconds its
- * turn behind the tank is smoothed over (scene3dCameraSetTurnTime). Unless
- * set, a camera that turns with the tank at once and goes to straight down. */
-void scene3dViewSetCameraNorthUp(Scene3dView *v, bool northUp);
-/* Straight down at every slide and zoom, with north up
- * (scene3dCameraSetTopDown). Off unless set. */
+/* The player's choices for the camera (scene3d_camera.h): straight down at
+ * every slide and zoom, with north up (scene3dCameraSetTopDown), how far
+ * below the horizon it looks at the top of the slide in degrees
+ * (scene3dCameraSetTopPitch), and how many seconds its turn behind the tank
+ * is smoothed over (scene3dCameraSetTurnTime). Unless set, a camera that
+ * turns with the tank at once and goes to straight down. */
 void scene3dViewSetCameraTopDown(Scene3dView *v, bool topDown);
 void scene3dViewSetCameraTopPitch(Scene3dView *v, float degrees);
 void scene3dViewSetCameraTurnTime(Scene3dView *v, float seconds);

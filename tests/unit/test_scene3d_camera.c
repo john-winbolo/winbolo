@@ -1363,73 +1363,12 @@ int run_scene3d_camera_off_tank(void) {
     return 0;
 }
 
-/* The player's three choices for the camera: north kept up, the angle at the
- * top of the slide, and a smoothed turn behind the tank. */
+/* The player's three choices for the camera: straight down kept, the angle
+ * at the top of the slide, and a smoothed turn behind the tank. */
 int run_scene3d_camera_choices(void) {
     const float tx = 90.5f, tz = 110.5f;
     const float tank[3] = { tx, 0.0f, tz };
     int i;
-
-    /* ---- north kept up ---- */
-    {
-        Scene3dCamera cam, ref;
-        float at[3], now[3], heading;
-
-        scene3dCameraInit(&cam);
-        scene3dCameraSetViewport(&cam, 1280.0f, 720.0f);
-        cam.shakeOff = true;
-        scene3dCameraSetNorthUp(&cam, true);
-        scene3dCameraSetSlide(&cam, 0.0f);
-        scene3dCameraUpdate(&cam, tx, 0.0f, tz, 2.0f, 0.0f);
-        /* North at once, from where it stands round a thing with no heading,
-         * the tank in the middle of the picture. */
-        UT_ASSERT(cam.yaw == 0.0f);
-        UT_ASSERT(fabsf(cam.pitch - SCENE3D_CAM_ITEM_PITCH * PI_F / 180.0f) <
-                  1e-5f);
-        UT_ASSERT(fabsf(cam.distance - SCENE3D_CAM_ITEM_DISTANCE) < 1e-4f);
-        UT_ASSERT(offCentred(&cam, tank));
-        /* The tank turning turns nothing, at any slide. */
-        for (i = 0; i < 120; i++) {
-            scene3dCameraSetSlide(&cam, (float)(i % 40) / 39.0f);
-            scene3dCameraUpdate(&cam, tx, 0.0f, tz, (float)i * 0.1f, OFF_DT);
-            UT_ASSERT(cam.yaw == 0.0f);
-            UT_ASSERT(offCentred(&cam, tank));
-        }
-        /* A look round still turns it, and let go it comes back north. */
-        scene3dCameraSetSlide(&cam, 0.0f);
-        scene3dCameraLookHold(&cam, true);
-        scene3dCameraLookBy(&cam, 0.5f, 0.0f);
-        scene3dCameraUpdate(&cam, tx, 0.0f, tz, 2.0f, OFF_DT);
-        UT_ASSERT(offAngle(cam.yaw, 0.5f) < 1e-5f);
-        UT_ASSERT(offCentred(&cam, tank));
-        scene3dCameraLookHold(&cam, false);
-        for (i = 0; i < 240; i++) {
-            scene3dCameraUpdate(&cam, tx, 0.0f, tz, 2.0f, OFF_DT);
-        }
-        UT_ASSERT(cam.yaw == 0.0f);
-        /* Moved off the tank, the picture stays as it was and the camera
-         * keeps looking north. */
-        offLeave(&cam, at, &heading);
-        UT_ASSERT(heading == 0.0f);
-        for (i = 0; i < 30; i++) {
-            scene3dCameraUpdate(&cam, at[0], 0.0f, at[2], heading, OFF_DT);
-            scene3dCameraLookedAt(&cam, now);
-            UT_ASSERT(offDist(now, at) < 1e-3f);
-            UT_ASSERT(cam.yaw == 0.0f);
-        }
-        scene3dCameraSetOffTank(&cam, false);
-        scene3dCameraLookKeep(&cam, false);
-
-        /* Turned off again, the camera goes back behind the tank and ends
-         * where one that never had it stands. */
-        scene3dCameraSetNorthUp(&cam, false);
-        for (i = 0; i < 600; i++) {
-            scene3dCameraUpdate(&cam, tx, 0.0f, tz, 2.0f, OFF_DT);
-        }
-        offFollowing(&ref, 0.0f, 2.0f, tx, tz);
-        UT_ASSERT(offAngle(cam.yaw, ref.yaw) < 1e-3f);
-        UT_ASSERT(offDist(cam.eye, ref.eye) < 0.02f);
-    }
 
     /* ---- straight down kept ---- */
     {
@@ -1848,15 +1787,15 @@ int run_scene3d_camera_bubble(void) {
         }
         UT_ASSERT(offAngle(cam.yaw, degF(17.0f)) < eps);
         UT_ASSERT(cam.distance > d0 * 1.3f);
-        /* North up leaves the bubble, and the zoom with it. */
-        scene3dCameraSetNorthUp(&cam, true);
+        /* Straight down leaves the bubble, and the zoom with it. */
+        scene3dCameraSetTopDown(&cam, true);
         scene3dCameraUpdate(&cam, x, 0.0f, z, degF(197.0f), 1.0f / 60.0f);
         UT_ASSERT(!cam.bubble.valid);
         UT_ASSERT(fabsf(cam.distance -
                         scene3dCameraRigDistance(cam.slide, cam.itemBlend,
                                                  cam.viewW, cam.viewH)) <
                   1e-3f);
-        scene3dCameraSetNorthUp(&cam, false);
+        scene3dCameraSetTopDown(&cam, false);
         /* A respawn far away: behind the new aim at once. */
         scene3dCameraUpdate(&cam, 150.0f, 0.0f, 150.0f, degF(-60.0f),
                             1.0f / 60.0f);
@@ -1969,15 +1908,14 @@ static void rigDriveFrame(Scene3dCamera *cam, const float tank[3],
 
 /* A camera set up as a player leaves it: a look round left standing and a
  * pan with a raise, settled on a tank at rest. */
-static void rigDriveStart(Scene3dCamera *cam, int mode, bool northUp,
-                          bool look, const float tank[3], float heading,
+static void rigDriveStart(Scene3dCamera *cam, int mode, bool look,
+                          const float tank[3], float heading,
                           const float pan[3]) {
     int i;
     scene3dCameraInit(cam);
     scene3dCameraSetViewport(cam, 1280.0f, 720.0f);
     scene3dCameraSetSlide(cam, 0.12f);
     scene3dCameraSetHeadingMode(cam, mode);
-    scene3dCameraSetNorthUp(cam, northUp);
     scene3dCameraLookStay(cam, true);
     cam->lookYaw = look ? -0.75f : 0.0f;
     cam->lookPitch = look ? 0.16f : 0.0f;
@@ -1989,7 +1927,6 @@ static void rigDriveStart(Scene3dCamera *cam, int mode, bool northUp,
 /* The player's rig stays on the tank as it drives off and turns, in both
  * ways of facing (Follow Aim, Bubble): the eye's place
  * and the way it looks, in the tank's own frame, are what they were. With
- * north kept up the rig goes with the tank's place and never turns. With
  * no rig, Bubble is still Bubble. */
 int run_scene3d_camera_rig_drive(void) {
     const float pan[3] = {1.5f, -2.0f, 2.5f};
@@ -2006,7 +1943,7 @@ int run_scene3d_camera_rig_drive(void) {
         float tank[3] = {60.0f, 0.0f, 70.0f};
         float heading = 0.3f;
         float before[3], after[3], lookBefore, lookAfter;
-        rigDriveStart(&cam, modes[m % nm], false, look, tank, heading, pan);
+        rigDriveStart(&cam, modes[m % nm], look, tank, heading, pan);
         rigLocalEye(&cam, tank, heading, before);
         lookBefore = wrapPiF(cam.yaw - heading);
         /* The rig is in the tank's frame: the look and the offset are the
@@ -2051,34 +1988,6 @@ int run_scene3d_camera_rig_drive(void) {
                       (double)lookBefore, (double)lookAfter);
     }
 
-    /* ---- north kept up: the rig goes with the tank, never turning ---- */
-    for (m = 0; m < nm; m++) {
-        float tank[3] = {60.0f, 0.0f, 70.0f};
-        float heading = 0.3f;
-        float before[3], yawBefore;
-        rigDriveStart(&cam, modes[m], true, true, tank, heading, pan);
-        before[0] = cam.eye[0] - tank[0];
-        before[1] = cam.eye[1] - tank[1];
-        before[2] = cam.eye[2] - tank[2];
-        yawBefore = cam.yaw;
-        UT_ASSERT(fabsf(wrapPiF(yawBefore - -0.75f)) < 1e-3f);
-        for (i = 0; i < 240; i++) {
-            const float dt = 1.0f / 60.0f;
-            heading = wrapPiF(heading + 0.6f * dt);
-            tank[0] += sinf(heading) * 3.0f * dt;
-            tank[2] -= cosf(heading) * 3.0f * dt;
-            rigDriveFrame(&cam, tank, heading, dt, pan);
-            UT_ASSERT(fabsf(wrapPiF(cam.yaw - yawBefore)) < 1e-4f);
-        }
-        for (i = 0; i < 120; i++) {
-            rigDriveFrame(&cam, tank, heading, 1.0f / 60.0f, pan);
-        }
-        UT_ASSERT_MSG(fabsf(cam.eye[0] - tank[0] - before[0]) < 1e-3f &&
-                          fabsf(cam.eye[1] - tank[1] - before[1]) < 1e-3f &&
-                          fabsf(cam.eye[2] - tank[2] - before[2]) < 1e-3f,
-                      "north up mode %d moved", modes[m]);
-    }
-
     /* ---- no rig: Bubble keeps its own facing through a slow turn ---- */
     {
         const float none[3] = {0.0f, 0.0f, 0.0f};
@@ -2114,7 +2023,7 @@ int run_scene3d_camera_rig_reset(void) {
 
     /* ---- Bubble: held off by the look, back once it is gone, and then it
      * holds through a slow turn ---- */
-    rigDriveStart(&cam, SCENE3D_CAM_HEADING_BUBBLE, false, true, tank,
+    rigDriveStart(&cam, SCENE3D_CAM_HEADING_BUBBLE, true, tank,
                   heading, none);
     UT_ASSERT(!cam.bubble.valid);
     scene3dCameraLookStay(&cam, false);
@@ -2135,7 +2044,7 @@ int run_scene3d_camera_rig_reset(void) {
     /* ---- a pan alone is a rig too, and none is no rig ---- */
     {
         const float pan[3] = {1.0f, 0.0f, 0.5f};
-        rigDriveStart(&cam, SCENE3D_CAM_HEADING_BUBBLE, false, false, tank,
+        rigDriveStart(&cam, SCENE3D_CAM_HEADING_BUBBLE, false, tank,
                       heading, pan);
         UT_ASSERT(cam.rigSet && !cam.bubble.valid);
         for (i = 0; i < 60; i++) {
@@ -2172,6 +2081,63 @@ int run_scene3d_camera_rig_reset(void) {
         }
         UT_ASSERT(cam.lookYaw == 0.0f);
         UT_ASSERT(cam.yaw == cam.followYaw);
+    }
+    return 0;
+}
+
+/* The camera of a 2D view drawn with the 3D skin (scene3dCameraFlat): the
+ * ground lies square on square where a 2D view of that many squares draws
+ * it, north at the top, for the classic window's fifteen and for a full
+ * screen map's wider picture; and from that far off a square's height at
+ * the picture's edge moves its top very little. */
+int run_scene3d_camera_flat(void) {
+    static const struct { float w, h, x, z, tall; } cases[] = {
+        { 480.0f, 480.0f, 60.5f, 70.25f, 15.0f },
+        { 1920.0f, 1080.0f, 128.0f, 99.75f, 33.75f },
+    };
+    int c, i, j;
+    for (c = 0; c < (int)(sizeof cases / sizeof cases[0]); c++) {
+        Scene3dCamera cam;
+        const float w = cases[c].w, h = cases[c].h, tall = cases[c].tall;
+        const float px = h / tall;
+        const float wide = tall * w / h;
+        scene3dCameraInit(&cam);
+        scene3dCameraSetViewport(&cam, w, h);
+        scene3dCameraFlat(&cam, cases[c].x, cases[c].z, 0.0f, tall);
+        UT_ASSERT(fabsf(cam.fovY - SCENE3D_CAM_FLAT_FOV * PI_F / 180.0f) <
+                  1e-6f);
+        UT_ASSERT(cam.yaw == 0.0f);
+        UT_ASSERT(cam.nearZ < cam.distance && cam.distance < cam.farZ);
+        /* The ground, at the picture's corners, middle and between. */
+        for (i = 0; i <= 4; i++) {
+            for (j = 0; j <= 4; j++) {
+                float world[3], sx = 0.0f, sy = 0.0f;
+                world[0] = cases[c].x + wide * ((float)i / 4.0f - 0.5f);
+                world[1] = 0.0f;
+                world[2] = cases[c].z + tall * ((float)j / 4.0f - 0.5f);
+                UT_ASSERT(scene3dCameraWorldToScreen(&cam, world, &sx, &sy));
+                UT_ASSERT_MSG(fabsf(sx - w * (float)i / 4.0f) < 0.05f &&
+                                  fabsf(sy - h * (float)j / 4.0f) < 0.05f,
+                              "case %d point %d,%d drawn at %f,%f", c, i, j,
+                              (double)sx, (double)sy);
+            }
+        }
+        /* A square's height at the east edge leans out by under a seventh
+         * of a square, and north of the middle is up the picture. */
+        {
+            float foot[3] = { cases[c].x + wide * 0.5f, 0.0f, cases[c].z };
+            float top[3] = { foot[0], 1.0f, foot[2] };
+            float fx = 0.0f, fy = 0.0f, tx = 0.0f, ty = 0.0f;
+            UT_ASSERT(scene3dCameraWorldToScreen(&cam, foot, &fx, &fy));
+            UT_ASSERT(scene3dCameraWorldToScreen(&cam, top, &tx, &ty));
+            UT_ASSERT(tx > fx);
+            UT_ASSERT_MSG((tx - fx) / px < 1.0f / 7.0f, "case %d leans %f",
+                          c, (double)((tx - fx) / px));
+            float north[3] = { cases[c].x, 0.0f, cases[c].z - 1.0f };
+            UT_ASSERT(scene3dCameraWorldToScreen(&cam, north, &tx, &ty));
+            UT_ASSERT(fabsf(tx - w * 0.5f) < 0.05f);
+            UT_ASSERT(fabsf(ty - (h * 0.5f - px)) < 0.05f);
+        }
     }
     return 0;
 }

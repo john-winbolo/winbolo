@@ -283,10 +283,6 @@ void scene3dCameraSetOffTank(Scene3dCamera *cam, bool off) {
   cam->offTank = off;
 }
 
-void scene3dCameraSetNorthUp(Scene3dCamera *cam, bool northUp) {
-  cam->northUp = northUp;
-}
-
 void scene3dCameraSetTopDown(Scene3dCamera *cam, bool topDown) {
   cam->topDown = topDown;
 }
@@ -706,21 +702,14 @@ float scene3dCameraRigDistance(float slide, float item, float viewW,
               powf(slide, SCENE3D_CAM_DISTANCE_EASE));
 }
 
-void scene3dCameraOverSquares(Scene3dCamera *cam, float x, float z,
-                              float ground, float squares) {
-  if (!isfinite(x) || !isfinite(z) || !isfinite(ground) ||
-      !(squares > 0.0f) || !isfinite(squares)) {
-    return;
-  }
+/* Puts the camera straight above (x, z), `d` above the ground, looking
+   straight down with north at the top through a lens of fovY radians, and
+   works the matrices out. */
+static void cameraStraightDown(Scene3dCamera *cam, float x, float z,
+                               float ground, float d, float fovY) {
   cam->yaw = 0.0f;
   cam->pitch = SCENE3D_CAM_TOP_PITCH * DEG_TO_RAD;
-  cam->fovY = SCENE3D_CAM_TOP_FOV * DEG_TO_RAD;
-  /* The squares fit the shorter side: the height of a view as wide as it is
-     tall or wider, the width of a taller one. */
-  float d = (squares * 0.5f) / tanf(cam->fovY * 0.5f);
-  if (cam->viewW > 0.0f && cam->viewH > 0.0f && cam->viewW < cam->viewH) {
-    d *= cam->viewH / cam->viewW;
-  }
+  cam->fovY = fovY;
   cam->distance = d;
   /* The near plane keeps the share of the distance it has at the top of the
      rig, and the far one stays well past the ground. */
@@ -743,6 +732,33 @@ void scene3dCameraOverSquares(Scene3dCamera *cam, float x, float z,
   if (!scene3dMatInvert(cam->invViewProj, cam->viewProj)) {
     scene3dMatIdentity(cam->invViewProj);
   }
+}
+
+void scene3dCameraOverSquares(Scene3dCamera *cam, float x, float z,
+                              float ground, float squares) {
+  if (!isfinite(x) || !isfinite(z) || !isfinite(ground) ||
+      !(squares > 0.0f) || !isfinite(squares)) {
+    return;
+  }
+  float fovY = SCENE3D_CAM_TOP_FOV * DEG_TO_RAD;
+  /* The squares fit the shorter side: the height of a view as wide as it is
+     tall or wider, the width of a taller one. */
+  float d = (squares * 0.5f) / tanf(fovY * 0.5f);
+  if (cam->viewW > 0.0f && cam->viewH > 0.0f && cam->viewW < cam->viewH) {
+    d *= cam->viewH / cam->viewW;
+  }
+  cameraStraightDown(cam, x, z, ground, d, fovY);
+}
+
+void scene3dCameraFlat(Scene3dCamera *cam, float x, float z, float ground,
+                       float tall) {
+  if (!isfinite(x) || !isfinite(z) || !isfinite(ground) ||
+      !(tall > 0.0f) || !isfinite(tall)) {
+    return;
+  }
+  float fovY = SCENE3D_CAM_FLAT_FOV * DEG_TO_RAD;
+  cameraStraightDown(cam, x, z, ground, (tall * 0.5f) / tanf(fovY * 0.5f),
+                     fovY);
 }
 
 float scene3dCameraTopDistance(float viewW, float viewH) {
@@ -868,9 +884,9 @@ void scene3dCameraUpdate(Scene3dCamera *cam, float x, float y, float z,
   /* Behind a tank while the slide is low, and north up once it is past
      SCENE3D_CAM_FOLLOW_UNTIL or when what is watched faces no way at all.
      The turn from the one to the other is the same eased turn as any. */
-  /* With north kept up, or straight down kept, a tank is watched as a thing
-     with no heading is. */
-  const bool still = cam->item || cam->northUp || cam->topDown;
+  /* With straight down kept, a tank is watched as a thing with no heading
+     is. */
+  const bool still = cam->item || cam->topDown;
   float wantYaw = still ? 0.0f
                         : wrapPi(heading) *
                               scene3dCameraFollowWeight(cam->slide);

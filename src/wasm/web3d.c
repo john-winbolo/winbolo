@@ -987,7 +987,7 @@ static void applySettings(void) {
   scene3dViewSetGrid(s_view, scene3dViewSkinGrid(s_view, gameFrontView3dGrid));
   scene3dViewSetGunsightShown(s_view, true);
   scene3dViewSetShake(s_view, gameFrontView3dShake);
-  scene3dViewSetCameraNorthUp(s_view, gameFrontView3dNorthUp);
+  scene3dViewSetCameraTopDown(s_view, gameFrontView3dTopDown);
   scene3dViewSetCameraTopPitch(s_view, gameFrontView3dTopAngle);
   scene3dViewSetCameraTurnTime(s_view, gameFrontView3dTurnTime);
   scene3dViewSetCameraHeadingMode(s_view, gameFrontView3dCamHeading);

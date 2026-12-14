@@ -247,6 +247,26 @@ static bool          gScene3dFreeSteering = FALSE;
 /* The scene goes in the classic window's play field rather than in the full
    screen frame (sdl3DrawSetScene3dInClassic). */
 static bool          gScene3dClassic    = FALSE;
+/* The 2D view drawn by the 3D view from high straight above with the 3D
+   skin (sdl3DrawSetScene3dFlat). In the classic window the marks the
+   classic view draws over its sprites, the build cursor, the names, the
+   gunsight and the numbers, are drawn for it on a clear picture the size of
+   its play field while the frame's lock is held, to go over the scene, and
+   with them the squares the play field shows: their middle in map squares.
+   Whether this frame's were drawn. */
+static bool          gScene3dFlat       = FALSE;
+static SDL_Texture  *gFlatMarksTex      = NULL;
+static int           gFlatMarksW        = 0;
+static int           gFlatMarksH        = 0;
+static bool          gFlatMarksDrawn    = FALSE;
+static float         gFlatClassicX      = 0.0f;
+static float         gFlatClassicY      = 0.0f;
+/* The squares the next 3D frame is framed on (scene3dViewSetFlat), set by
+   the frame's second half just before it draws the scene. */
+static bool          gFlatFrameOn       = FALSE;
+static float         gFlatFrameX        = 0.0f;
+static float         gFlatFrameY        = 0.0f;
+static float         gFlatFrameTall     = 0.0f;
 static bool          gScene3dHaveTiles  = FALSE;
 /* Where the view's models come from: the active skin's model files. */
 static Scene3dSkinHost gScene3dSkin;
@@ -392,6 +412,9 @@ static bool               gOverviewPrepInTablet = FALSE;
 /* The frame is the 3D scene in the classic window's play field, drawn over
    the classic frame just blitted, which is not to be cleared. */
 static bool               gOverviewPrepInClassic = FALSE;
+/* The frame is the 2D view drawn by the 3D view (sdl3DrawSetScene3dFlat),
+   in the classic window's play field or in the full screen map's place. */
+static bool               gOverviewPrepFlat = FALSE;
 static OverviewHudLayout  gOverviewPrepHud;
 static bool               gOverviewPrepDrawHud  = FALSE;
 /* The item view's caption, read from the sim by the first half so the second
@@ -769,6 +792,21 @@ static bool scene3dInClassic(void) {
 #else
   return false;
 #endif
+}
+
+/* The 2D view drawn by the 3D view: asked for, the 3D view itself not on,
+   and the desktop layout. In the classic window's play field, or in the full
+   screen map's place while that frame is up. */
+static bool scene3dFlat(void) {
+#if defined(WINBOLO_SCENE3D)
+  return gScene3dFlat && !gScene3dOn && !uiModeIsTablet();
+#else
+  return false;
+#endif
+}
+
+static bool scene3dFlatClassic(void) {
+  return scene3dFlat() && !gOverviewInWindow;
 }
 
 /* Whether the point, in window coordinates, is on the 3D scene in the classic
@@ -2534,6 +2572,14 @@ bool sdl3DrawIsScene3dInClassic(void) {
   return scene3dInClassic();
 }
 
+void sdl3DrawSetScene3dFlat(bool on) {
+#if defined(WINBOLO_SCENE3D)
+  gScene3dFlat = on && sdl3DrawScene3dAvailable();
+#else
+  (void)on;
+#endif
+}
+
 #if defined(WINBOLO_SCENE3D)
 /* The squares the 3D picture is kept to, read with the snapshot by
    scene3dTakeWindow: off but under Classic Mode and an overview window of
@@ -3528,6 +3574,7 @@ static SDL_Texture *scene3dFrame(int w, int h) {
     /* It cannot be made on this device: the view goes off, and the client
        takes its frame down when it next asks whether the view is available. */
     gScene3dOn = FALSE;
+    gScene3dFlat = FALSE;
     return NULL;
   }
   scene3dSyncTiles();
@@ -3581,17 +3628,17 @@ static SDL_Texture *scene3dFrame(int w, int h) {
   scene3dViewSetGrid(gScene3dView,
                      markers && scene3dViewSkinGrid(gScene3dView,
                                                     gameFrontView3dGrid));
-  scene3dViewSetGunsightShown(gScene3dView, markers);
+  /* Drawn as the 2D view, the gunsight is the classic view's own crosshair,
+     drawn over the picture with the other marks. */
+  scene3dViewSetGunsightShown(gScene3dView, markers && !gFlatFrameOn);
   scene3dViewSetShake(gScene3dView, gameFrontView3dShake);
   if (photoCam) {
     /* Turned by the player alone, at once, and straight down at the top. */
-    scene3dViewSetCameraNorthUp(gScene3dView, FALSE);
     scene3dViewSetCameraTopDown(gScene3dView, FALSE);
     scene3dViewSetCameraTopPitch(gScene3dView, SCENE3D_CAM_TOP_PITCH);
     scene3dViewSetCameraTurnTime(gScene3dView, 0.0f);
     scene3dViewSetCameraHeadingMode(gScene3dView, SCENE3D_CAM_HEADING_FOLLOW);
   } else {
-    scene3dViewSetCameraNorthUp(gScene3dView, gameFrontView3dNorthUp);
     scene3dViewSetCameraTopDown(gScene3dView, gameFrontView3dTopDown);
     scene3dViewSetCameraTopPitch(gScene3dView, gameFrontView3dTopAngle);
     scene3dViewSetCameraTurnTime(gScene3dView, gameFrontView3dTurnTime);
@@ -3630,7 +3677,9 @@ static SDL_Texture *scene3dFrame(int w, int h) {
   scene3dFeedDamage();
   scene3dFeedDeadBases();
   scene3dFeedTankPictures();
-  if (gScene3dPhoto.on) {
+  if (gScene3dPhoto.on || gFlatFrameOn) {
+    /* Drawn as the 2D view, the square under the pointer is the classic
+       view's own build cursor, drawn over the picture with the marks. */
     scene3dViewSetHoverSquare(gScene3dView, -1, -1);
   } else {
     scene3dViewSetHoverSquare(gScene3dView, gScene3dHoverX, gScene3dHoverY);
@@ -3640,6 +3689,9 @@ static SDL_Texture *scene3dFrame(int w, int h) {
   /* Kept to the classic view's squares under Classic Mode and an overview
      window of None, whatever the quality and the camera. */
   scene3dViewSetWindow(gScene3dView, &gScene3dWindow, kScene3dWindowColour);
+  /* Drawn as the 2D view, framed on the squares it shows. */
+  scene3dViewSetFlat(gScene3dView, gFlatFrameOn, gFlatFrameX, gFlatFrameY,
+                     gFlatFrameTall);
   SDL_Texture *scene =
       scene3dViewRender(gScene3dView, gOverviewSnapshot,
                         gScene3dDeathHold.shown || gScene3dDeathHold.fading,
@@ -3654,6 +3706,7 @@ static SDL_Texture *scene3dFrame(int w, int h) {
     gScene3dTried = TRUE;
     gScene3dWorks = FALSE;
     gScene3dOn = FALSE;
+    gScene3dFlat = FALSE;
     return NULL;
   }
   /* The loading screen waits for the view's first ground. */
@@ -4770,6 +4823,13 @@ void sdl3DrawCleanup(void) {
   scene3dPhotoShotWaitWritten();
   scene3dDestroyView();
   gScene3dOn = FALSE;
+  gScene3dFlat = FALSE;
+  if (gFlatMarksTex != NULL) {
+    SDL_DestroyTexture(gFlatMarksTex);
+    gFlatMarksTex = NULL;
+  }
+  gFlatMarksW = gFlatMarksH = 0;
+  gFlatMarksDrawn = FALSE;
   gScene3dTried = FALSE;
   gScene3dWorks = FALSE;
 #endif
@@ -5357,7 +5417,7 @@ static void sdl3DrawOverviewInWindowFrame(ClientSim *cs, bool showPillLabels,
   /* The 3D scene in the classic window: it takes the 15x15 play field of the
      classic frame drawn just before this, where that frame's blit put it, and
      the classic panels round it are the HUD. */
-  bool inClassic = !inTablet && scene3dInClassic();
+  bool inClassic = !inTablet && (scene3dInClassic() || scene3dFlatClassic());
   if (inClassic) {
     float gx = 0.0f, gy = 0.0f, gw = 0.0f, gh = 0.0f;
     float x0 = 0.0f, y0 = 0.0f, x1 = 0.0f, y1 = 0.0f;
@@ -5499,6 +5559,7 @@ static void sdl3DrawOverviewInWindowFrame(ClientSim *cs, bool showPillLabels,
   gOverviewPrepX       = mapX;
   gOverviewPrepInTablet = inTablet;
   gOverviewPrepInClassic = inClassic;
+  gOverviewPrepFlat = scene3dFlat();
   if (haveHud) gOverviewPrepHud = hud;
   gOverviewPrepDrawHud = drawHud;
   gOverviewPrepPending = TRUE;
@@ -5560,9 +5621,48 @@ void sdl3DrawFlushOverviewInWindow(void) {
   if (gScene3dView != NULL) {
     scene3dViewHandover(gScene3dView, handover ? &show : NULL, &onMap);
   }
-  if (gScene3dOn && (!handover || show.scene)) {
+  /* The 2D view drawn by the 3D view: framed on the squares the 2D view
+     shows, with its marks over the picture. In the classic window those
+     are the play field's, read by the frame's first half. In the full
+     screen map's place the map goes first, with its marks alone, wherever
+     its camera has gone this frame, and its picture is framed from that
+     camera; zoomed out to where the map draws its squares plainly the map
+     is drawn as ever. */
+  SDL_Texture *flatMarks = NULL;
+  gFlatFrameOn = FALSE;
+  if (gOverviewPrepFlat && !gScene3dOn) {
+    if (gOverviewPrepInClassic) {
+      gFlatFrameOn = TRUE;
+      gFlatFrameX = gFlatClassicX;
+      gFlatFrameY = gFlatClassicY;
+      gFlatFrameTall = (float)MAIN_SCREEN_SIZE_Y;
+      flatMarks = gFlatMarksDrawn ? gFlatMarksTex : NULL;
+    } else if (!overviewViewDrawsSimple(gOverviewView, true)) {
+      overviewViewSetMarksOnly(gOverviewView, true);
+      overviewViewRenderOffscreen(gOverviewView, gRenderer, gTilesTex,
+                                  gSheetScale, gSpritesTex, gSpriteAtlas,
+                                  gCrosshairTex, w, h, gOverviewSnapshot,
+                                  true);
+      overviewViewSetMarksOnly(gOverviewView, false);
+      flatMarks = overviewViewGetTexture(gOverviewView);
+      /* The picture's middle and height in map squares, from where the map
+         put square 0,0 and its size at this zoom. */
+      const OverviewCamera *oc = overviewViewCamera(gOverviewView);
+      float squarePx = (float)OVERVIEW_TILE_PX * overviewCameraZoomScale(oc);
+      float zeroX = 0.0f, zeroY = 0.0f;
+      overviewCameraWorldToScreen(oc, w, h, 0.0f, 0.0f, &zeroX, &zeroY);
+      if (squarePx > 0.0f) {
+        gFlatFrameOn = TRUE;
+        gFlatFrameX = ((float)w * 0.5f - zeroX) / squarePx;
+        gFlatFrameY = ((float)h * 0.5f - zeroY) / squarePx;
+        gFlatFrameTall = (float)h / squarePx;
+      }
+    }
+  }
+  if ((gScene3dOn && (!handover || show.scene)) || gFlatFrameOn) {
     sceneTex = scene3dFrame(w, h);
   }
+  if (sceneTex == NULL) flatMarks = NULL;
   gScene3dSnapDrawn = sceneTex != NULL;
   if (sceneTex != NULL && gScene3dPicturePath[0] != '\0') {
     scene3dSavePicture(sceneTex, w, h);
@@ -5577,8 +5677,8 @@ void sdl3DrawFlushOverviewInWindow(void) {
   }
   /* Over the 3D scene the build strip is the view's own, drawn by the ImGui
      overlay from these pictures, and the classic slice below is left out. */
-  gScene3dBuildStrip = sceneTex != NULL && scene3dMarks && drawHud &&
-                       scene3dPrepareBuildStrip(&hud);
+  gScene3dBuildStrip = sceneTex != NULL && gScene3dOn && scene3dMarks &&
+                       drawHud && scene3dPrepareBuildStrip(&hud);
   bool build3d = gScene3dBuildStrip;
 #else
   bool build3d = FALSE;
@@ -5644,6 +5744,11 @@ void sdl3DrawFlushOverviewInWindow(void) {
       if (!gScene3dPhoto.on) {
         scene3dDrawPings(&dest);
         scene3dDrawScnMarkers(&dest);
+        /* The 2D view's own marks, drawn as it draws them. */
+        if (flatMarks != NULL) {
+          SDL_SetTextureBlendMode(flatMarks, SDL_BLENDMODE_BLEND_PREMULTIPLIED);
+          SDL_RenderTexture(gRenderer, flatMarks, NULL, &dest);
+        }
         /* Before the blackout, so a death takes it down with the rest of
            the picture, as on the full screen map. */
         if (overviewSnapshotInItemView(gOverviewSnapshot)) {
@@ -5749,8 +5854,8 @@ void sdl3DrawFlushOverviewInWindow(void) {
        ring. */
 #if defined(WINBOLO_SCENE3D)
     const Scene3dCamera *manCamera =
-        (sceneTex != NULL && scene3dMarks) ? scene3dViewCamera(gScene3dView)
-                                           : NULL;
+        (sceneTex != NULL && gScene3dOn && scene3dMarks)
+            ? scene3dViewCamera(gScene3dView) : NULL;
 #endif
     bool manBox = haveMan;
 #if defined(WINBOLO_SCENE3D)
@@ -5968,6 +6073,53 @@ void sdl3DrawFlushOverviewInWindow(void) {
   sdl3DrawCountFrame();
 }
 
+#if defined(WINBOLO_SCENE3D)
+/* The classic window's marks for the 2D view the 3D view draws: the pass the
+   classic view draws its sprites with, with only the marks in it, on a clear
+   picture gameW by gameH pixels of the game's render target whose top left
+   is the play field's. Drawn premultiplied by their alpha, as drawing on a
+   clear picture leaves them. The target and its drawing state are put
+   back. */
+static void flatMarksDraw(MapViewCtx *ctx, const MapViewOverlay *ov,
+                          screenTanks *tks, screenLgm *lgms,
+                          screenBullets *sb, int gameW, int gameH, int tileW,
+                          int tileH, int edgeX, int edgeY) {
+  if (gFlatMarksTex == NULL || gFlatMarksW != gameW || gFlatMarksH != gameH) {
+    if (gFlatMarksTex != NULL) SDL_DestroyTexture(gFlatMarksTex);
+    gFlatMarksTex = SDL_CreateTexture(gRenderer, SDL_PIXELFORMAT_RGBA8888,
+                                      SDL_TEXTUREACCESS_TARGET, gameW, gameH);
+    gFlatMarksW = gFlatMarksTex != NULL ? gameW : 0;
+    gFlatMarksH = gFlatMarksTex != NULL ? gameH : 0;
+    if (gFlatMarksTex == NULL) return;
+  }
+  /* Scaled to the window as the game's own render target is. */
+  SDL_ScaleMode scale = SDL_SCALEMODE_LINEAR;
+  if (gGameRenderTarget != NULL) {
+    SDL_GetTextureScaleMode(gGameRenderTarget, &scale);
+  }
+  SDL_SetTextureScaleMode(gFlatMarksTex, scale);
+  SDL_Texture *before = SDL_GetRenderTarget(gRenderer);
+  SDL_BlendMode blend = SDL_BLENDMODE_NONE;
+  SDL_GetRenderDrawBlendMode(gRenderer, &blend);
+  if (!SDL_SetRenderTarget(gRenderer, gFlatMarksTex)) return;
+  SDL_SetRenderClipRect(gRenderer, NULL);
+  SDL_SetRenderDrawBlendMode(gRenderer, SDL_BLENDMODE_NONE);
+  SDL_SetRenderDrawColor(gRenderer, 0, 0, 0, 0);
+  SDL_RenderFillRect(gRenderer, NULL);
+  SDL_SetRenderDrawBlendMode(gRenderer, blend);
+  MapViewOverlay marks = *ov;
+  marks.marksOnly  = TRUE;
+  marks.clipLeft   = 0.0f;
+  marks.clipTop    = 0.0f;
+  marks.clipRight  = (float)gameW;
+  marks.clipBottom = (float)gameH;
+  mapViewDrawOverlay(ctx, &marks, tks, lgms, sb, 0.0f, 0.0f, (float)tileW,
+                     (float)tileH, (float)edgeX, (float)edgeY);
+  SDL_SetRenderTarget(gRenderer, before);
+  gFlatMarksDrawn = TRUE;
+}
+#endif
+
 void sdl3DrawMainScreen(ClientSim *cs, screen *value, screenMines *mineView, screenTanks *tks,
                         screenGunsight *gs, screenBullets *sBullets, screenLgm *lgms,
                         RECT *rcWindow, bool showPillLabels, bool showBaseLabels,
@@ -5980,6 +6132,9 @@ void sdl3DrawMainScreen(ClientSim *cs, screen *value, screenMines *mineView, scr
   }
 
   sdl3DrawAssertTilesSampler();
+#if defined(WINBOLO_SCENE3D)
+  gFlatMarksDrawn = FALSE;
+#endif
 
   /* The sim owns the build selection; the panel and the full screen map's
      build strip draw from gCurrentBuildSelect, so bring it up to date every
@@ -6416,6 +6571,22 @@ void sdl3DrawMainScreen(ClientSim *cs, screen *value, screenMines *mineView, scr
                          (float)originX, (float)originY,
                          (float)tileW, (float)tileH,
                          (float)edgeX, (float)edgeY);
+#if defined(WINBOLO_SCENE3D)
+      /* Drawn as the 2D view by the 3D view: the marks again on a picture of
+         their own to go over the scene, and the squares the field shows,
+         the fifteen after the view's offset moved on by the part of a
+         square it is drawn moved by, for the scene to be framed on. */
+      if (scene3dFlatClassic()) {
+        flatMarksDraw(&mvCtx, &ov, tks, lgms, sBullets, gameW, gameH, tileW,
+                      tileH, edgeX, edgeY);
+        gFlatClassicX = (float)clientSimGetXOffset(cs) + 1.0f +
+                        (float)edgeX / (float)tileW +
+                        (float)MAIN_SCREEN_SIZE_X * 0.5f;
+        gFlatClassicY = (float)clientSimGetYOffset(cs) + 1.0f +
+                        (float)edgeY / (float)tileH +
+                        (float)MAIN_SCREEN_SIZE_Y * 0.5f;
+      }
+#endif
 
       /* Phase 5 overlays (inside clip rect so they stay within the game area) */
       if (isItemView) {
@@ -6575,7 +6746,8 @@ void sdl3DrawMainScreen(ClientSim *cs, screen *value, screenMines *mineView, scr
      the first half; sdl3DrawFlushOverviewInWindow draws it once the lock is
      released, as it does for the whole-window map. The 3D scene in the
      classic window goes over the play field the same way. */
-  if ((gOverviewInWindow && overviewInTabletView()) || scene3dInClassic()) {
+  if ((gOverviewInWindow && overviewInTabletView()) || scene3dInClassic() ||
+      scene3dFlatClassic()) {
     sdl3DrawOverviewInWindowFrame(cs, showPillLabels, showBaseLabels);
   }
 }

@@ -2319,6 +2319,31 @@ static void view3dViewSection() {
 /* Where the camera starts, how it turns and how it looks down. */
 static void view3dCameraSection() {
     settingsRowHeading(langGetText(STR_DLGSETTINGS_3D_CAMERA));
+#if !defined(__EMSCRIPTEN__)
+    /* What the 2D side of the switch draws with. The web's 2D view is
+       always the classic one. */
+    {
+        const char *views[] = { "Classic sprites", "3D skin from above" };
+        const char *viewTip = "What the 2D view looks like when F3 switches "
+                              "the 3D view off. Classic sprites: the classic "
+                              "tiles and sprites. 3D skin from above: the 3D "
+                              "view with your 3D skin, looking straight down "
+                              "with north at the top on the same squares the "
+                              "classic view shows. It scrolls, zooms and "
+                              "plays as the classic view does; F3 still goes "
+                              "to the 3D camera and back.";
+        int view = gameFrontView3d2dView;
+        if (view < VIEW3D_2D_VIEW_CLASSIC || view > VIEW3D_2D_VIEW_SKIN) {
+            view = VIEW3D_2D_VIEW_CLASSIC;
+        }
+        settingsRowLabel("2D view", viewTip);
+        if (ImGui::Combo("##view3d2dView", &view, views, 2)) {
+            gameFrontView3d2dView = view;
+            gameFrontSaveCurrentPrefs();
+        }
+        settingsRowTip(viewTip);
+    }
+#endif
     const char *opens[] = { "Where I left it", "Behind the tank", "Straight above" };
     int open = gameFrontView3dOpen;
     settingsRowLabel("Camera when a game opens");
@@ -2337,24 +2362,11 @@ static void view3dCameraSection() {
         gameFrontView3dTopDown = topDown;
         gameFrontSaveCurrentPrefs();
     }
-    /* Straight down keeps north up and never tilts, so the four below say
+    /* Straight down keeps north up and never tilts, so the three below say
        nothing while it is on: greyed, names and all. */
     ImGui::BeginDisabled(topDown);
-    /* Straight down keeps north up too, so the tick shows it while that is
-       on; the player's own choice is kept, for when it is turned off. */
-    bool northUp = (bool)gameFrontView3dNorthUp || topDown;
-    if (settingsRowCheckbox("Keep north up", &northUp,
-                            "The camera never turns with your tank: north "
-                            "stays at the top however close in it is, and "
-                            "close in it looks at the tank from higher up. "
-                            "Dragging with the right mouse button still "
-                            "looks round, and the scroll keys still move "
-                            "the camera.")) {
-        gameFrontView3dNorthUp = northUp;
-        gameFrontSaveCurrentPrefs();
-    }
     /* How the camera behind the tank picks its facing: the first is how it
-       always was. Greyed under Keep north up, as the turn time is. */
+       always was. */
     {
         const char *headingTip =
             "How the camera behind your tank picks the way it faces. "
@@ -2370,7 +2382,6 @@ static void view3dCameraSection() {
             "until Home or the follow key brings it back.";
         int heading = gameFrontView3dCamHeading;
         if (heading < 0 || heading >= VIEW3D_CAM_HEADING_COUNT) heading = 0;
-        ImGui::BeginDisabled(northUp);
         settingsRowLabel("Camera heading", headingTip, 1);
         if (ImGui::BeginCombo("##view3dCamHeading",
                               scene3dCameraHeadingName(heading))) {
@@ -2385,7 +2396,6 @@ static void view3dCameraSection() {
             ImGui::EndCombo();
         }
         settingsRowTip(headingTip);
-        ImGui::EndDisabled();
     }
     const char *turnTip = "How long the camera behind your tank takes to "
                           "come round when the tank turns. At 0 it turns "
@@ -2393,10 +2403,10 @@ static void view3dCameraSection() {
                           "stops gently and you see the tank turn before "
                           "the view follows.";
     float turnTime = gameFrontView3dTurnTime;
-    /* Greys out, name and all, under Keep north up, which it depends on,
-       and under any camera heading but Follow Aim, which turns its own way. */
-    ImGui::BeginDisabled(northUp || gameFrontView3dCamHeading !=
-                                        VIEW3D_CAM_HEADING_FOLLOW);
+    /* Greys out, name and all, under any camera heading but Follow Aim,
+       which turns its own way. */
+    ImGui::BeginDisabled(gameFrontView3dCamHeading !=
+                         VIEW3D_CAM_HEADING_FOLLOW);
     settingsRowLabel("Smooth the camera's turns", turnTip, 1);
     if (ImGui::SliderFloat("##view3dTurnTime", &turnTime,
                            0.0f, VIEW3D_TURN_TIME_MAX, "%.2f s",
