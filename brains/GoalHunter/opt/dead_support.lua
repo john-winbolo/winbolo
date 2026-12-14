@@ -32,17 +32,25 @@
 --    can always get moved later"). The support tile is picked only for how
 --    well it defends the dead pill, not by the placement scan: no front/back
 --    category, no quotas, no held picks. Candidates: tiles within
---    ALARM_SUPPORT_RADIUS of the dead pill (so inside PILL_FIRE_RANGE of its
---    square), placeable, not the dead pill's own square, within
---    ALARM_SUPPORT_BG_LEASH of the tank, place_tile_check passes (path
---    danger), builder_keepout.refused is false (keep-out, trip limit /
---    trip_race). Best = most enemy run-in path points covered (every enemy
---    tank in our view, its straight line to the dead pill, the last
---    DEFEND_DEAD_PILL_ENEMY_TILES of it), then the shortest builder trip,
---    then nearest the dead pill. builder.alarm_support_bg places it (builder
---    reach, leash). REPO never moves a support pill while the dead-pill
---    defend runs (goals.defend_dead_wins_pass).
--- Logs: DEFEND_DEAD_SUPPORT, SWEEP_HEAT, PLACE_DEAD_SUPPORT. No C port: the C brain files have
+--    DEFEND_DEAD_SUPPORT_MAX_DIST of the dead pill (Andrew, 2026-12-14:
+--    "build it closer to the spot in green"), placeable, not the dead
+--    pill's own square, not the pending tile, place_tile_check passes (path
+--    danger), no enemy tank inside its keep-out radius. Best = most enemy
+--    run-in path points covered (every enemy tank in our view, its straight
+--    line to the dead pill, the last DEFEND_DEAD_PILL_ENEMY_TILES of it),
+--    then nearest the dead pill, then the shortest builder trip. The best
+--    tile that also passes the leash (ALARM_SUPPORT_BG_LEASH) and the rest
+--    of builder_keepout.refused (walk, trip limit / trip_race) is placed
+--    now. When the best tile overall fails only those, the dead-pill defend
+--    moves its stay spot next to it (state._ds_approach, goals
+--    defend_stay_spot "support_approach"; log DEAD_SUPPORT_APPROACH).
+--    Every carried pill goes: alarm_support keeps the dead pill triggered
+--    with support, and the next pick skips the pending tile.
+--    DEFEND_DEAD_SUPPORT_KEEPOUT false: the keep-out is skipped for this
+--    send. builder.alarm_support_bg places it (builder reach, leash). REPO
+--    never moves a support pill while the dead-pill defend runs
+--    (goals.defend_dead_wins_pass).
+-- Logs: DEFEND_DEAD_SUPPORT, SWEEP_HEAT, PLACE_DEAD_SUPPORT, DEAD_SUPPORT_APPROACH. No C port: the C brain files have
 -- no heat or builder code.
 -- =========================================================================
 local C = require("constants")
@@ -87,6 +95,7 @@ end
 function M.note_send(state, mx, my, a)
   if not (C.DEFEND_DEAD_SUPPORT and a and a.dead) then return end
   state._ds_pending = { mx = mx, my = my, dead_id = a.id, tick = state.tick or 0 }
+  state._ds_pick = nil   -- the next pick skips this tile (all carried pills go)
 end
 
 -- The dead-pill defend's pill (id, p) or nil.
@@ -147,26 +156,58 @@ local function runin_points(state, dp)
   return pts, nE
 end
 
+-- One close tile's keep-out verdict from the tank's square now: nil = clear,
+-- "ko_target" (an enemy tank within its radius of the tile), "ko_path" (of
+-- the walk) or "ko_trip" (the trip limit / trip race). The same checks as
+-- builder_keepout.refused, split so the log names the part that refused.
+-- C.DEFEND_DEAD_SUPPORT_KEEPOUT false: always nil.
+local function ko_why(state, info, mx, my)
+  if not C.DEFEND_DEAD_SUPPORT_KEEPOUT or not C.BUILDER_ENEMY_TANK_KEEPOUT then return nil end
+  local KO = require("builder_keepout")
+  local fx, fy = bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8)
+  local hit = KO.check(state, info, mx, my, fx, fy)
+  if hit then return hit.on == "target" and "ko_target" or "ko_path" end
+  local th = KO.trip(state, info, mx, my)
+  if th and th.refuse then return "ko_trip" end
+  return nil
+end
+M._ko_why = ko_why   -- unit tests
+
 -- Returns pk = { mx, my, id = dead pill id, dead = true, cov, npts, trip,
 -- d_dead } or nil. Cached per tank square and enemy squares for
 -- PLACE_FRONT_FALLBACK_PICK_CACHE_TICKS (the placement pick cache, 25).
+-- C.DEFEND_DEAD_SUPPORT_MAX_DIST (Andrew, 2026-12-14: "build it closer"):
+-- only tiles within MAX_DIST of the dead pill. Rank: most run-in coverage,
+-- then nearest the dead pill, then the shortest trip, then my, mx. A tile
+-- the builder cannot be sent to from here (beyond ALARM_SUPPORT_BG_LEASH,
+-- or refused by the keep-out walk / trip limit) is not dropped: when it is
+-- the best tile, state._ds_approach asks the dead-pill defend to move its
+-- stay spot next to it (goals.defend_stay_spot, support_approach), and pk
+-- is the best tile that can be placed now (nil = none). A tile with an
+-- enemy tank inside its keep-out radius is refused (ko_target) and is no
+-- approach target. The pending tile (sent, not up yet) is skipped.
 function M.place_pick(state, world, info, now)
   if not C.DEFEND_DEAD_SUPPORT then return nil end
   local did, dp = dead_defend(state, world)
-  if not did then state._ds_pick = nil; return nil end
-  if (info.carried_pills or 0) < 1 then return nil end
+  if not did then state._ds_pick = nil; state._ds_approach = nil; return nil end
+  if (info.carried_pills or 0) < 1 then state._ds_approach = nil; return nil end
   local tmx, tmy = bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8)
   local ek = {}
   for _, et in ipairs(state.perc and state.perc.enemy_tanks or {}) do
     ek[#ek + 1] = string.format("%s:%s,%s", tostring(et.id), tostring(et.mx), tostring(et.my))
   end
-  local key = string.format("%s|%d,%d|%s", tostring(did), tmx, tmy, table.concat(ek, ";"))
+  local pd = state._ds_pending
+  local key = string.format("%s|%d,%d|%s|%d|%s", tostring(did), tmx, tmy, table.concat(ek, ";"),
+                            info.carried_pills or 0, pd and string.format("%d,%d", pd.mx, pd.my) or "-")
   local ca = state._ds_pick
-  if ca and ca.key == key and now - ca.tick < (C.PLACE_FRONT_FALLBACK_PICK_CACHE_TICKS or 25) then return ca.pk end
+  if ca and ca.key == key and now - ca.tick < (C.PLACE_FRONT_FALLBACK_PICK_CACHE_TICKS or 25) then
+    if state._ds_approach then state._ds_approach.tick = now end
+    return ca.pk
+  end
   local pts, nE = runin_points(state, dp)
   local fr = C.PILL_FIRE_RANGE or 8
   local fr2 = fr * fr
-  local ar = C.ALARM_SUPPORT_RADIUS or 6
+  local ar = math.min(C.ALARM_SUPPORT_RADIUS or 6, C.DEFEND_DEAD_SUPPORT_MAX_DIST or 4)
   local leash = C.ALARM_SUPPORT_BG_LEASH or 11
   local B = require("builder")
   local rej = {}
@@ -177,53 +218,68 @@ function M.place_pick(state, world, info, now)
       local mx, my = dp.mx + dx, dp.my + dy
       local d2 = dx * dx + dy * dy
       if d2 == 0 or d2 > ar * ar then
-        -- the dead pill's square (its rebuild) or outside the radius
+        -- the dead pill's square (its rebuild) or outside the close zone
       elseif d2 > fr2 then bump("no_cover_dead")
+      elseif pd and pd.mx == mx and pd.my == my then bump("pending")
       elseif not U.is_placeable(mx, my, world) then bump("not_placeable")
       else
-        local trip = U.leash_dist(tmx, tmy, mx, my)
-        if trip > leash then bump("leash")
+        local why = B.place_tile_check(state, world, info, mx, my, now)
+        if why then bump(why)
         else
-          local why = B.place_tile_check(state, world, info, mx, my, now)
-          if why then bump(why)
-          else
-            local cov = 0
-            for i = 1, #pts do
-              local ex, ey = pts[i][1] - (mx + 0.5), pts[i][2] - (my + 0.5)
-              if ex * ex + ey * ey <= fr2 then cov = cov + 1 end
-            end
-            cands[#cands + 1] = { mx = mx, my = my, cov = cov, trip = trip,
-                                  d_dead = math.sqrt(d2) }
+          local cov = 0
+          for i = 1, #pts do
+            local ex, ey = pts[i][1] - (mx + 0.5), pts[i][2] - (my + 0.5)
+            if ex * ex + ey * ey <= fr2 then cov = cov + 1 end
           end
+          cands[#cands + 1] = { mx = mx, my = my, cov = cov,
+                                trip = U.leash_dist(tmx, tmy, mx, my),
+                                d_dead = math.sqrt(d2) }
         end
       end
     end
   end
   table.sort(cands, function(a, b)
     if a.cov ~= b.cov then return a.cov > b.cov end
-    if a.trip ~= b.trip then return a.trip < b.trip end
     if a.d_dead ~= b.d_dead then return a.d_dead < b.d_dead end
+    if a.trip ~= b.trip then return a.trip < b.trip end
     if a.my ~= b.my then return a.my < b.my end
     return a.mx < b.mx
   end)
-  local KO = require("builder_keepout")
-  local pk
+  -- Best tile overall (the approach target) and best tile placeable now.
+  -- No cap on the checks: in g18p14 (s2, t=766) the 8 best tiles were all
+  -- refused (enemy p3 6 tiles off) and the pick gave up with 61 left.
+  local pk, ap
   for i = 1, #cands do
     local c = cands[i]
-    if KO.refused(state, info, c.mx, c.my) then bump("keepout")
+    local why = ko_why(state, info, c.mx, c.my)
+    if why == "ko_target" then bump(why)
     else
-      pk = { mx = c.mx, my = c.my, id = did, dead = true, cov = c.cov,
-             npts = #pts, trip = c.trip, d_dead = c.d_dead }
-      break
+      if why == nil and c.trip > leash then why = "leash" end
+      if why then bump(why) end
+      if not ap then ap = c; ap.why = why end
+      if not why then
+        pk = { mx = c.mx, my = c.my, id = did, dead = true, cov = c.cov,
+               npts = #pts, trip = c.trip, d_dead = c.d_dead }
+        break
+      end
     end
-    -- No cap on the checks: in g18p14 (s2, t=766) the 8 best tiles were all
-    -- refused (enemy p3 6 tiles off) and the pick gave up with 61 left.
+  end
+  -- The best tile needs the tank closer: ask the defend to move.
+  if ap and ap.why then
+    state._ds_approach = { mx = ap.mx, my = ap.my, dead_id = did, tick = now,
+                           why = ap.why, trip = ap.trip, d_dead = ap.d_dead, cov = ap.cov }
+  else
+    state._ds_approach = nil
   end
   state._ds_pick = { key = key, tick = now, pk = pk }
   local rk = {}
   for k, v in pairs(rej) do rk[#rk + 1] = string.format("%s=%d", k, v) end
   table.sort(rk)
-  local lk = pk and string.format("%d,%d", pk.mx, pk.my) or ("none|" .. table.concat(rk, ","))
+  local apx = state._ds_approach
+  local aps = apx and string.format(" approach=(%d,%d){%s trip=%.1f d_dead=%.1f cov=%d}",
+                                    apx.mx, apx.my, apx.why, apx.trip, apx.d_dead, apx.cov) or ""
+  local lk = (pk and string.format("%d,%d", pk.mx, pk.my) or ("none|" .. table.concat(rk, ",")))
+             .. aps
   if state._ds_pick_log ~= lk then
     state._ds_pick_log = lk
     if pk then

@@ -1913,6 +1913,7 @@ function M.set_mode(state, world, info, goal)
   b.bg_wall        = nil
   b.spare_panic    = nil
   b.alarm_support  = nil   -- C.ALARM_SUPPORT_PLACE (M.alarm_support_bg)
+  b.dead_support   = nil   -- C.DEFEND_DEAD_SUPPORT (M.alarm_support_bg)
   b.target         = nil
   b.need_trees     = 0
   b.defensive_debug = nil
@@ -2599,7 +2600,8 @@ function M.alarm_support_bg(state, world, info, goal, b)
   elseif not U.is_placeable(pk.mx, pk.my, world) then hold = "not_placeable"
   elseif not pk.dead and not require("focus_vote").may_place(state, world, pk.mx, pk.my) then
     hold = "spike_reserve"
-  elseif require("builder_keepout").refused(state, info, pk.mx, pk.my) then hold = "keepout"
+  elseif not (pk.dead and not C.DEFEND_DEAD_SUPPORT_KEEPOUT)
+         and require("builder_keepout").refused(state, info, pk.mx, pk.my) then hold = "keepout"
   elseif require("ally_fire_lane").on_lane(state, pk.mx, pk.my, "alarm_support_bg") then
     hold = "ally_fire_lane"
   else
@@ -2631,6 +2633,7 @@ function M.alarm_support_bg(state, world, info, goal, b)
   -- C.DEFEND_DEAD_SUPPORT: a support pill for a dead-pill defend gets its
   -- heat + repair once it is up (dead_support.lua).
   if C.DEFEND_DEAD_SUPPORT and asp.by_id[pk.id].dead then
+    b.dead_support = true
     require("dead_support").note_send(state, pk.mx, pk.my, asp.by_id[pk.id])
   end
 end
@@ -2797,7 +2800,12 @@ local function send_refused(state, world, info, now, site, x, y, job, quiet)
   -- (goal._place_forced: offensive_build / panic, whose job is to fight
   -- that enemy tank).
   local g = state.goal
-  if C.BUILDER_ENEMY_TANK_KEEPOUT
+  -- C.DEFEND_DEAD_SUPPORT_KEEPOUT false: the dead-pill support send skips
+  -- the keep-out too (builder.alarm_support_bg set b.dead_support).
+  local ds_free = site == "place_pill" and C.DEFEND_DEAD_SUPPORT
+                  and not C.DEFEND_DEAD_SUPPORT_KEEPOUT
+                  and state.builder and state.builder.dead_support
+  if C.BUILDER_ENEMY_TANK_KEEPOUT and not ds_free
      and not (g and (g.kind == "pill_place"
                      or (site == "place_pill" and g._place_forced)))
      and require("builder_keepout").deny(state, info, now, site, x, y) then
