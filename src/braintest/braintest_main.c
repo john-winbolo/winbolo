@@ -122,6 +122,8 @@
 void panelRenderText(int registry_idx, const char *body);
 #include "../gui/clientmutex.h"
 #include "../gui/lang.h"
+#include "../logviewer/lv_pill_numbers.h" /* lvPillLabelLayout: where a number goes */
+#include "../logviewer/lv_builder_draw.h"  /* lvBuilderDrawNumbers: the game's small digits */
 
 /* ------------------------------------------------------------------ */
 /* Globals needed by the engine                                        */
@@ -1794,30 +1796,50 @@ static void renderGodLabels(BrainTestApp *app, int screenW, int screenH) {
     GameSim *gs = serverSimGetGameSim(app->sim);
     if (!gs) return;
     int   tp = 16 * app->zoomFactor;
-    char  buf[8];
 
-    /* Bases first, then pills, then tanks, so a tank's name sits on top. */
+    /* Pill and base numbers as the game draws them (overlayDrawItemLabels
+     * in gui/sdl3/mapview_overlay.c): the builder marker's small white
+     * digits over a black edge, at the bottom right corner of the square
+     * (lvPillLabelLayout). Numbers first, then tanks, so a tank's name sits
+     * on top. */
+    LvBuilderNumber nums[MAX_PILLS + MAX_BASES];
+    int   numCount = 0;
+    float tilePx   = (float)tp;
     if (gs->bs) {
         for (int i = 0; i < gs->bs->numBases && i < MAX_BASES; i++) {
             if (!gs->bs->active[i]) continue;
             float sx, sy;
-            mapTileToScreen(app, gs->bs->item[i].x + 0.5f, gs->bs->item[i].y + 0.5f,
+            mapTileToScreen(app, (float)gs->bs->item[i].x, (float)gs->bs->item[i].y,
                             screenW, screenH, &sx, &sy);
             if (sx < -tp || sy < -tp || sx > screenW + tp || sy > screenH + tp) continue;
-            SDL_snprintf(buf, sizeof buf, "%d", i);
-            drawOutlinedText(app->renderer, sx, sy, 2.0f, buf, 120, 220, 255);
+            LvBuilderNumber *num = &nums[numCount];
+            SDL_snprintf(num->text, sizeof num->text, "%d", i);
+            LvPillLabelLayout lay = lvPillLabelLayout(sx, sy, tilePx, 1.0f,
+                                                      lvBuilderTextCells(num->text));
+            if (!lay.visible) continue;
+            num->x = lay.x; num->y = lay.y; num->cell = lay.cell;
+            numCount++;
         }
     }
     if (gs->pb) {
         for (int i = 0; i < gs->pb->numPills && i < MAX_PILLS; i++) {
             if (!gs->pb->active[i] || gs->pb->item[i].inTank) continue;
             float sx, sy;
-            mapTileToScreen(app, gs->pb->item[i].x + 0.5f, gs->pb->item[i].y + 0.5f,
+            mapTileToScreen(app, (float)gs->pb->item[i].x, (float)gs->pb->item[i].y,
                             screenW, screenH, &sx, &sy);
             if (sx < -tp || sy < -tp || sx > screenW + tp || sy > screenH + tp) continue;
-            SDL_snprintf(buf, sizeof buf, "%d", i);
-            drawOutlinedText(app->renderer, sx, sy, 2.0f, buf, 255, 190, 40);
+            LvBuilderNumber *num = &nums[numCount];
+            SDL_snprintf(num->text, sizeof num->text, "%d", i);
+            LvPillLabelLayout lay = lvPillLabelLayout(sx, sy, tilePx, 1.0f,
+                                                      lvBuilderTextCells(num->text));
+            if (!lay.visible) continue;
+            num->x = lay.x; num->y = lay.y; num->cell = lay.cell;
+            numCount++;
         }
+    }
+    if (numCount > 0) {
+        lvBuilderDrawNumbers(app->renderer, nums, numCount,
+                             lvTankBarPointsToPixels(LV_BUILDER_EDGE_POINTS, 1.0f));
     }
 
     bool usePlayback = app->playbackMode &&
