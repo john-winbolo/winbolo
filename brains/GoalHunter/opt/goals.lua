@@ -2923,8 +2923,16 @@ local function eval_attack_tank(state, world, info, tmx, tmy, boat, ammo)
     local close_any = C.ATTACK_TANK_CLOSE_ANY_SHELLS and info.shells >= 1 and et.wx and et.wy
       and ((et.wx - info.tankx) ^ 2 + (et.wy - info.tanky) ^ 2)
           <= ((C.ATTACK_TANK_CLOSE_RADIUS or 4.5) * 256) ^ 2
+    -- C.ATTACK_TANK_ALARM_ANY_SHELLS (Andrew, 2026-12-14): an enemy tank that
+    -- causes a friendly pill's defend alarm (attack.alarm_any_shells) has
+    -- every shell-count check waived while we hold at least 1 shell. All
+    -- other checks below stay. alarm_pid = the alarmed pill id.
+    local alarm_pid = attack.alarm_any_shells(state, et.id, info.shells)
     if not local_gate and low_shells_global and not boat_sink and not close_any then
-      local_gate = string.format("low_shells(%d<%d)", info.shells, C.TANK_COMBAT_MIN_SHELLS)
+      if alarm_pid then
+      else
+        local_gate = string.format("low_shells(%d<%d)", info.shells, C.TANK_COMBAT_MIN_SHELLS)
+      end
     end
     -- C.ATTACK_TANK_PILL_HEAT_ONLY: this bot does not fight tanks itself, so a
     -- tank is a candidate only while a friendly pill can be heated at it.
@@ -3025,7 +3033,8 @@ local function eval_attack_tank(state, world, info, tmx, tmy, boat, ammo)
         path_cost = so_path
         shells_on_arrival = so_shells
         if shells_on_arrival and shells_on_arrival < C.TANK_COMBAT_MIN_SHELLS
-           and not (close_any and shells_on_arrival >= 1) then
+           and not (close_any and shells_on_arrival >= 1)
+           and not (alarm_pid and shells_on_arrival >= 1) then
           -- Won't have enough shells left after clearing walls to fight effectively.
           -- (ATTACK_TANK_CLOSE_ANY_SHELLS: a close tank needs only 1 shell left.)
           breakdown[#breakdown + 1] = {
@@ -3034,7 +3043,8 @@ local function eval_attack_tank(state, world, info, tmx, tmy, boat, ammo)
             aim_bonus = 0, aim_diff = 0, crossfire = 0, wall_penalty = wall_penalty,
             low_shells_penalty = low_shells_penalty,
             tank_shells = info.shells,
-            cost = 1e30, shells_on_arrival = shells_on_arrival, skipped = "low_shells",
+            cost = 1e30, shells_on_arrival = shells_on_arrival,
+            skipped = alarm_pid and "low_shells(alarm,arrive0)" or "low_shells",
           }
           goto continue_tanks
         end
@@ -3144,6 +3154,7 @@ local function eval_attack_tank(state, world, info, tmx, tmy, boat, ammo)
         cost = cost, shells_on_arrival = shells_on_arrival, los_engage = los_engage,
         standoff_mx = so_mx, standoff_my = so_my, standoff_score = so_score,
         standoff_deg = so_deg, scan_spots = so_spots,
+        alarm_any = alarm_pid,
       }
 
       if cost < best_cost then
@@ -8026,6 +8037,11 @@ local function eval_defend_pill_alarm(state, world, info, tmx, tmy, boat, ammo)
   -- pill id ("low" / "full"; v2 off: every alarm-on row is "full"), read by
   -- the placement focus tie-break (place_strategic_v2.lua). nil = both off.
   local lvl = (C.DEFEND_ALARM_V2 or C.PLACE_STRATEGIC_V2) and { tick = now } or nil
+  -- C.ATTACK_TANK_ALARM_ANY_SHELLS: enemy tank id -> the friendly pill whose
+  -- alarm it causes this replan (lowest pill id wins), stashed on
+  -- state._alarm_enemy for eval_attack_tank and the heat-pill gates
+  -- (attack.alarm_any_shells). nil = knob off.
+  local ae_by = C.ATTACK_TANK_ALARM_ANY_SHELLS and {} or nil
   for _, id in ipairs(ids) do
     local p = world.pills[id]
     if p and (p.owner == "friendly" or p.owner == "allied")
@@ -8040,6 +8056,16 @@ local function eval_defend_pill_alarm(state, world, info, tmx, tmy, boat, ammo)
       else
         local on, why, key
         on, why, key, a = M.defend_alarm_status(state, world, info, p, now, tmx, tmy)
+        -- C.ATTACK_TANK_ALARM_ANY_SHELLS: the alarm's tank. Also kept when
+        -- the alarm is off only because we are close (too_close / arrive
+        -- hold: conditions 1-2 still hold) and the pill is not well
+        -- defended, so the waiver does not drop as we arrive.
+        if ae_by and a and a.enemy and a.enemy.id ~= nil
+           and ae_by[a.enemy.id] == nil
+           and (on or ((key == ALARM_R_TOO_CLOSE or key == M.ALARM_R_ARRIVE_HOLD)
+                       and not a.wd_held)) then
+          ae_by[a.enemy.id] = id
+        end
         if not on then
           reject_key = "alarm_off:" .. key
           reject_txt = "alarm_off:" .. why
@@ -8190,6 +8216,7 @@ local function eval_defend_pill_alarm(state, world, info, tmx, tmy, boat, ammo)
   state.defend_breakdown = rows and { tick = now, rows = rows } or nil
   if als_on then state._alarm_sup = { tick = now, list = als_on } end
   if lvl then state._alarm_lvl = lvl end
+  state._alarm_enemy = ae_by and { tick = now, by = ae_by } or nil
   if not best then return nil end
 
   local best_desc = ""
@@ -9373,6 +9400,8 @@ local POOL_EVALUATORS = {
 }
 -- Test hook (test_defend_boost.lua): the defend_pill pool on its own.
 M._eval_defend_pill = eval_defend_pill
+-- Test hook (test_attack_tank_alarm_any_shells.lua): the attack_tank pool.
+M._eval_attack_tank = eval_attack_tank
 -- REPLAN_PROF (replan_prof.lua, debug only): the list and its names, so
 -- the profiler can time each pool evaluator
 M._POOL_EVALUATORS = POOL_EVALUATORS
