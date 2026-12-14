@@ -2741,6 +2741,12 @@ local function attack_pill_steer(state, world, info, goal)
       elseif corr >  1 then taps = bit.bor(taps, KEY_TURNRIGHT)
       elseif corr < -1 then taps = bit.bor(taps, KEY_TURNLEFT)
       end
+      -- C.FAST_APPROACH_TURN_FIRST: facing more than the limit away from the
+      -- standoff, brake and turn here; no KEY_FASTER until lined up.
+      if M.fast_approach_turn_first(state, goal, info, math.abs(corr), "in_range") then
+        if info.speed > 0 then keys = bit.bor(keys, KEY_SLOWER) end
+        return keys, taps
+      end
       local tmx_now, tmy_now = bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8)
       local tcap = (C.TERRAIN_SPEED and C.TERRAIN_SPEED[U.ttype(tmx_now, tmy_now)]) or 16
       local ang_f = info.tank_angle or info.direction
@@ -4602,6 +4608,22 @@ end
 -- (and base) runs U.refuel_pad_park and stores the result on the goal, so it
 -- is stable for the goal's life: goal.park_wx/park_wy (wu), park_tx/park_ty
 -- (tiles), park_margin, park_pills (flat mx,my list of the partial pills).
+-- C.FAST_APPROACH_TURN_FIRST (Andrew, 2026-12-13): the turn-first gate for
+-- every FAST_APPROACH branch (attack_pill `approach` and in_range_position).
+-- Returns true while |heading error to the move target| (abs_corr) is more
+-- than C.FAST_APPROACH_TURN_FIRST_DEG direction units: the caller then must
+-- not press KEY_FASTER, and brakes while the turn keys turn the tank toward
+-- the target, so it turns near where it is instead of driving a wide loop at
+-- speed. One FAST_APPROACH_TURN_FIRST on / off line per change (debug mode).
+function M.fast_approach_turn_first(state, goal, info, abs_corr, where)
+  local on = (C.FAST_APPROACH_TURN_FIRST and abs_corr > (C.FAST_APPROACH_TURN_FIRST_DEG or 32)) and true or false
+  if on ~= (goal._fatf == true) then
+    goal._fatf = on
+    if BRAIN_DEBUG_MODE then print2(string.format("FAST_APPROACH_TURN_FIRST %s t=%d where=%s goal=%s sub=%s err=%d lim=%d spd=%d at=(%.1f,%.1f) dir=%d", on and "on" or "off", state.tick or 0, where, tostring(goal.kind), tostring(goal.substate), abs_corr, C.FAST_APPROACH_TURN_FIRST_DEG or 32, info.speed or 0, info.tankx / 256, info.tanky / 256, info.direction or 0)) end
+  end
+  return on
+end
+
 -- A base with no partial-only safe point gets no park point: nil, and the
 -- branch brakes on the tile as before.  Returns the world point to drive to
 -- while the tank is NOT yet out of every partial pill's range + margin; nil
@@ -6849,7 +6871,14 @@ local function steer_core(state, world, info, goal)
       -- (drops the abs_corr alignment gate / proportional crawl), so stage 1's
       -- slow sdist*0.03 creep never runs. Without the flag, only the lined-up
       -- final glide uses the predictor and cornering falls back to proportional.
-      if afx and (C.FAST_APPROACH or abs_corr <= 12) then   -- lined up (or forced)
+      -- C.FAST_APPROACH_TURN_FIRST: while the heading error to the move target
+      -- is over the limit, brake and turn (no KEY_FASTER), so a tank facing
+      -- away turns near where it is instead of looping wide at speed.
+      if afx and C.FAST_APPROACH and M.fast_approach_turn_first(state, goal, info, abs_corr, "approach") then
+        _throttle_branch = "ap_turn_first"
+        keys = bit.band(keys, bit.bnot(KEY_FASTER))
+        if info.speed > 0 then keys = bit.bor(keys, KEY_SLOWER) end
+      elseif afx and (C.FAST_APPROACH or abs_corr <= 12) then   -- lined up (or forced)
         _throttle_branch = "ap_linedup_fast"
         local awx = math.floor(afx * 256 + 0.5)
         local awy = math.floor(afy * 256 + 0.5)

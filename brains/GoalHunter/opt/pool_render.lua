@@ -680,7 +680,13 @@ local function get_formula_inner(e)
     local db = e._dbl
     local _db_spot, _db_trav, _db_diff, _db_xf, _db_term = "", "", "", "", ""
     local _d_dbl = "no safe double take cached for this pill → x1.0"
-    if not db and e._dbl_block and e._dbl_block.why == "cross_influence" then
+    if not db and e._dbl_block and e._dbl_block.why == "cross_influence" and e._dbl_block.bp then
+      -- PT2_DBL_NO_CROSS_BASE_PHASE: bases stamp influence; a chain pill in
+      -- enemy influence is barred with no exemption
+      _db_term = string.format(" x dbl{blocked: #%d across the front, base phase}", e._dbl_block.pid or -1)
+      _d_dbl = string.format("PT2_DBL_NO_CROSS_BASE_PHASE=%s: bases count for influence and chain pill #%d is in enemy influence (%.1f) → no double take, x1.0",
+        tostring(C.PT2_DBL_NO_CROSS_BASE_PHASE), e._dbl_block.pid or -1, e._dbl_block.inf or 0)
+    elseif not db and e._dbl_block and e._dbl_block.why == "cross_influence" then
       -- PT2_DBL_NO_CROSS_INFLUENCE: a chain pill is in enemy influence with
       -- none of our pills in fire range of it
       _db_term = string.format(" x dbl{blocked: #%d across the front}", e._dbl_block.pid or -1)
@@ -3278,6 +3284,8 @@ M.C_NAMES = {
   "DEFEND_STAY_ROAM_RADIUS",      -- 2026-12-10
   "DEFEND_STAY_SPOT",             -- 2026-12-10
   "DEFEND_WD_COUNT_BY_TARGET",
+  "FAST_APPROACH_TURN_FIRST",          -- 2026-12-13 Andrew
+  "FAST_APPROACH_TURN_FIRST_DEG",      -- 2026-12-13 Andrew
   "FOCUS_OTHER_COST_MULT",
   "GOAL_REPLAN_INTERVAL",
   "GOAL_SWITCH_RATIO",
@@ -3347,6 +3355,7 @@ M.C_NAMES = {
   "PT2_DBL_CAN_WIN_EXCLUDE",
   "PT2_DBL_CROSS_AT_STANDOFF",
   "PT2_DBL_NEED_BUILDER",
+  "PT2_DBL_NO_CROSS_BASE_PHASE",
   "PT2_DBL_NO_CROSS_INFLUENCE",
   "PT2_FAST_SETUP_BLOCKED_REPLAN",
   "PT2_FAST_SETUP_BODY_FIT",

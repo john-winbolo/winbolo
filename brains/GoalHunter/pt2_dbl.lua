@@ -97,6 +97,17 @@ end
 -- is not barred for its square; it answers stand = true instead, and
 -- cross_inp then lets the take stand only on a square that passes
 -- M.stand_ok (influence >= 0 there, or one of our pills in fire range).
+--
+-- PT2_DBL_NO_CROSS_BASE_PHASE (2026-12-13, Andrew: "a double take where one
+-- or both of the pills are in enemy influence, that double take should be
+-- hard REJECTED but only while the bases counts for influence"). While
+-- bases stamp influence (state._inf_ub: init.lua keeps the think's
+-- cpf.inf_use_bases answer, the flag that built the grid this think reads),
+-- a chain pill with influence < 0 is barred with no exemption: not our
+-- support, not PT2_DBL_CROSS_AT_STANDOFF. Barred means the same as above on
+-- every path. Once bases stop stamping, the rules above apply unchanged.
+-- The fifth answer is true for such a bar (log: why=cross_influence_base_phase).
+-- state nil (a caller with no state) = the rules above.
 
 -- One of our live pills (friendly or allied, health > 0, not carried)
 -- within C.PILL_FIRE_RANGE (Euclidean, squares) of (mx, my).
@@ -113,10 +124,11 @@ local function our_support(world, mx, my)
   return false
 end
 
-local function cross_bar(world, p)
+local function cross_bar(world, p, state)
   if not C.PT2_DBL_NO_CROSS_INFLUENCE or not p then return false end
   local inf = require("cpathfinder").influence_at(p.mx, p.my) or 0
   if inf >= 0 then return false, inf, 0 end
+  if C.PT2_DBL_NO_CROSS_BASE_PHASE and state and state._inf_ub then return true, inf, 0, false, true end
   if our_support(world, p.mx, p.my) then return false, inf, 1 end
   if C.PT2_DBL_CROSS_AT_STANDOFF and p.owner == "neutral" then return false, inf, 0, true end
   return true, inf, 0
@@ -160,18 +172,20 @@ end
 
 -- PT2_DBL_SKIP line, once per change of the answer for target id (debug
 -- builds only; log only). key "" = not barred now (no line).
-local function skip_log(state, now, id, chain, xid, inf)
+-- bp true: barred by PT2_DBL_NO_CROSS_BASE_PHASE (why=cross_influence_base_phase).
+local function skip_log(state, now, id, chain, xid, inf, bp)
   if not state then return end
   local L = state._pt2_dbl_xlog
   if not L then L = {}; state._pt2_dbl_xlog = L end
   -- the key is the barred pill only, so the callers (get, build_inp) with
   -- their own chain text do not make a line each
-  local key = xid and tostring(xid) or ""
+  local key = xid and (tostring(xid) .. (bp and "b" or "")) or ""
   if L[id] == key then return end
   L[id] = key
   if key ~= "" and BRAIN_DEBUG_MODE then
-    print2(string.format("PT2_DBL_SKIP t=%d pill#%s chain=%s why=cross_influence enemy_side=#%s inf=%.1f support=0",
-      now or 0, tostring(id), chain, tostring(xid), inf or 0))
+    print2(string.format("PT2_DBL_SKIP t=%d pill#%s chain=%s why=%s enemy_side=#%s inf=%.1f support=0",
+      now or 0, tostring(id), chain, bp and "cross_influence_base_phase" or "cross_influence",
+      tostring(xid), inf or 0))
   end
 end
 
@@ -197,30 +211,30 @@ function M.cross_inp(state, world, inp, now)
   local A = inp.A
   local ids = inp.ids or {}
   local aid = ids[A]
-  local bar, inf, _, stand = cross_bar(world, A)
+  local bar, inf, _, stand, bp = cross_bar(world, A, state)
   local st_id, st_inf = stand and aid or nil, stand and inf or nil
   if bar then
     inp.chains = false
     if aid ~= nil then
       local ch = { tostring(aid) }
       for _, pid in ipairs(partner_ids(world, A)) do if pid ~= aid then ch[#ch + 1] = tostring(pid) end end
-      skip_log(state, now, aid, table.concat(ch, "-"), aid, inf)
+      skip_log(state, now, aid, table.concat(ch, "-"), aid, inf, bp)
     end
     return
   end
   local pr = (C.PILLBOX_RANGE_WU or require("shadow").PILL_RANGE) + (C.PT2_RANGE_MARGIN_WU or 128)
   local pr2 = pr * pr
-  local first_x, first_inf
+  local first_x, first_inf, first_bp
   local n_link = 0
   for _, p in ipairs(inp.pills or {}) do
     if p ~= A and live_enemy(p) then
       local dx, dy = (p.mx - A.mx) * 256, (p.my - A.my) * 256
       if dx * dx + dy * dy <= pr2 then
-        local b, pinf, _, pst = cross_bar(world, p)
+        local b, pinf, _, pst, pbp = cross_bar(world, p, state)
         if b then
           inp.chain_skip = inp.chain_skip or {}
           if not inp.chain_skip[p] then inp.chain_skip[p] = true end
-          if not first_x then first_x, first_inf = ids[p] or "?", pinf end
+          if not first_x then first_x, first_inf, first_bp = ids[p] or "?", pinf, pbp end
         elseif not (inp.chain_skip and inp.chain_skip[p]) then
           n_link = n_link + 1
           if pst and not st_id then st_id, st_inf = ids[p] or "?", pinf end
@@ -234,17 +248,18 @@ function M.cross_inp(state, world, inp, now)
   -- single take is not touched.
   if st_id ~= nil and n_link > 0 then stand_wrap(state, world, inp, now, aid, st_id, st_inf) end
   if aid ~= nil then
-    skip_log(state, now, aid, first_x and (tostring(aid) .. "-" .. tostring(first_x)) or "", first_x, first_inf)
+    skip_log(state, now, aid, first_x and (tostring(aid) .. "-" .. tostring(first_x)) or "", first_x, first_inf, first_bp)
   end
 end
 
--- A cached entry: the first chain pill now barred, as id and influence, or nil.
-local function entry_cross(world, e)
+-- A cached entry: the first chain pill now barred, as id, influence and
+-- the base-phase flag (cross_bar's fifth answer), or nil.
+local function entry_cross(world, e, state)
   if not C.PT2_DBL_NO_CROSS_INFLUENCE or not e or #e.ids < 2 then return nil end
   for _, pid in ipairs(e.ids) do
     local p = world.pills and world.pills[pid]
-    local b, inf = cross_bar(world, p)
-    if b then return pid, inf end
+    local b, inf, _, _, bp = cross_bar(world, p, state)
+    if b then return pid, inf, bp end
   end
   return nil
 end
@@ -1310,7 +1325,7 @@ function M.peek(state, world, info, id, now)
   local s = state._pt2_dbl
   local e = s and s.by_id[id]
   if not e or stale_why(e, world, info, now, state) then return nil end
-  if C.PT2_DBL_NO_CROSS_INFLUENCE and entry_cross(world, e) then return nil end
+  if C.PT2_DBL_NO_CROSS_INFLUENCE and entry_cross(world, e, state) then return nil end
   return e
 end
 
@@ -1347,34 +1362,34 @@ function M.get(state, world, info, id, pill, now)
   -- PT2_DBL_NO_CROSS_INFLUENCE: a chain pill across the front now drops
   -- the entry; a barred target gets no shadow run (its chains are off)
   if e then
-    local xid, xinf = entry_cross(world, e)
+    local xid, xinf, xbp = entry_cross(world, e, state)
     if xid then
       s.by_id[id] = nil
-      skip_log(state, now, id, table.concat(e.ids, "-"), xid, xinf)
+      skip_log(state, now, id, table.concat(e.ids, "-"), xid, xinf, xbp)
       e = nil
     end
   end
   if e then return e end
   if C.PT2_DBL_NO_CROSS_INFLUENCE then
-    local bar, inf = cross_bar(world, pill)
+    local bar, inf, _, _, bp = cross_bar(world, pill, state)
     if bar then
       s.cross = s.cross or {}
-      s.cross[id] = { pid = id, inf = inf }
+      s.cross[id] = { pid = id, inf = inf, bp = bp }
       local ch = { tostring(id) }
       for _, pid in ipairs(partner_ids(world, pill)) do if pid ~= id then ch[#ch + 1] = tostring(pid) end end
-      skip_log(state, now, id, table.concat(ch, "-"), id, inf)
+      skip_log(state, now, id, table.concat(ch, "-"), id, inf, bp)
       return nil
     end
     -- a partner across the front: the run goes on without it (build_inp's
     -- chain_skip); noted for the row text when no other chain qualifies
-    local xid, xinf
+    local xid, xinf, xbp
     for _, pid in ipairs(partner_ids(world, pill)) do
-      local b, pinf = cross_bar(world, world.pills[pid])
-      if b then xid, xinf = pid, pinf; break end
+      local b, pinf, _, _, pbp = cross_bar(world, world.pills[pid], state)
+      if b then xid, xinf, xbp = pid, pinf, pbp; break end
     end
     if xid then
       s.cross = s.cross or {}
-      s.cross[id] = { pid = xid, inf = xinf }
+      s.cross[id] = { pid = xid, inf = xinf, bp = xbp }
     elseif s.cross then
       s.cross[id] = nil
     end
@@ -1515,7 +1530,7 @@ function M.no_blitz(state, g, world, info, now)
     if e and world and info and not stale_why(e, world, info, now or 0, state)
        and M.qualifies(e, info)
        -- PT2_DBL_NO_CROSS_INFLUENCE: a chain pill across the front, no sign
-       and not entry_cross(world, e)
+       and not entry_cross(world, e, state)
        -- the pool's PT2_CHAIN_CLAIM rule: a chain pill an ally claims
        -- spoils the double take (no discount, and no sign here)
        and not (C.PT2_CHAIN_CLAIM and require("pt2_claim").chain_ally_claimed(
@@ -1533,7 +1548,7 @@ function M.cross_block(state, id)
   local s = state and state._pt2_dbl
   local x = s and s.cross and s.cross[id]
   if not x then return nil end
-  return { why = "cross_influence", pid = x.pid, inf = x.inf }
+  return { why = "cross_influence", pid = x.pid, inf = x.inf, bp = x.bp }
 end
 
 -- Exclusions for the row: the summed contrib of the target and every other
