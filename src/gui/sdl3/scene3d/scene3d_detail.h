@@ -212,6 +212,28 @@ void scene3dDetailCap(Scene3dDetail *d, const Scene3dDetail *cap);
  * asked. */
 int scene3dDetailSamplesUsable(int wanted, unsigned supported);
 
+/* When a view compares its map memory with the ground it has built, and so
+ * when the ground takes up what its detail says (the swamp's reeds, the
+ * shore's wet band, the craters that fill): at the first frame, when the
+ * memory's generation changes, every 30 frames whatever, and at the frame
+ * after its detail changes. */
+typedef struct Scene3dGroundPace {
+  bool     synced;     /* compared at least once since it was last reset */
+  bool     owed;       /* compared at the next frame whatever */
+  unsigned generation; /* the memory's generation at the last compare */
+  int      frames;     /* frames since then */
+} Scene3dGroundPace;
+
+/* Counts a frame: whether to compare at it, the memory being at
+ * `generation`. */
+bool scene3dGroundPaceDue(Scene3dGroundPace *p, unsigned generation);
+/* The compare was made, the memory at `generation`. */
+void scene3dGroundPaceDone(Scene3dGroundPace *p, unsigned generation);
+/* Puts want in *have, the view's detail: whether that changed it, and if
+ * it did, the next frame compares. */
+bool scene3dGroundPaceDetail(Scene3dGroundPace *p, Scene3dDetail *have,
+                             const Scene3dDetail *want);
+
 #ifdef __cplusplus
 }
 #endif

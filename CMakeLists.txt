@@ -4393,6 +4393,10 @@ set(WINBOLO_UNITTESTS_SOURCES
     # preferences, with the file they test.
     tests/unit/test_view3d_detail.c
     src/gui/sdl3/view3d_detail.c
+    # The web client's record of work the browser turned away, plain C with
+    # nothing of WebGPU in it.
+    tests/unit/test_web_gpu_refusal.c
+    src/wasm/web_gpu_refusal.c
     tests/unit/test_join_running_phase.c
     tests/unit/test_lobby_control_variants.c
     tests/unit/test_command_codec_roundtrip.c
@@ -6293,6 +6297,8 @@ set(_unit_test_names
     view3d_setting_prefs_key
     view3d_detail_presets
     view3d_detail_of_quality
+    view3d_detail_ground_pace
+    web_gpu_refusal
     view3d_detail_prefs
     view3d_detail_custom_pick
     view3d_detail_bench_custom
@@ -9524,6 +9530,7 @@ set(_unit_test_names
     scene3d_ground_remembered
     scene3d_ground_dirty
     scene3d_ground_dirty_rect
+    scene3d_ground_dirty_wall_run
     scene3d_ground_builder
     scene3d_ground_builder_threads
     scene3d_ground_heights
@@ -9544,6 +9551,7 @@ set(_unit_test_names
     scene3d_wreck_halves
     scene3d_wreck_split
     scene3d_tank_halves_follow
+    scene3d_tank_halves_clock_wrap
     scene3d_tank_halves_step
     scene3d_camera_fire_follow
     scene3d_entities_motion

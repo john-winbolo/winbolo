@@ -239,3 +239,24 @@ int scene3dDetailSamplesUsable(int wanted, unsigned supported) {
   }
   return 1 << level;
 }
+
+bool scene3dGroundPaceDue(Scene3dGroundPace *p, unsigned generation) {
+  p->frames++;
+  return !p->synced || p->owed || generation != p->generation ||
+         p->frames >= 30;
+}
+
+void scene3dGroundPaceDone(Scene3dGroundPace *p, unsigned generation) {
+  p->synced = true;
+  p->owed = false;
+  p->generation = generation;
+  p->frames = 0;
+}
+
+bool scene3dGroundPaceDetail(Scene3dGroundPace *p, Scene3dDetail *have,
+                             const Scene3dDetail *want) {
+  bool changed = !scene3dDetailSame(have, want);
+  *have = *want;
+  if (changed) p->owed = true;
+  return changed;
+}

@@ -41,6 +41,10 @@
  * comes down to wherever its fireball ends, the one off a
  * fireball that soon goes off, and into the water.
  *
+ * tank_halves_clock_wrap: a top half lying by its hull as
+ * the effects clock is taken back stays there as long as the
+ * hull does.
+ *
  * camera_fire_follow: told it is on the fireball, the camera
  * moves smoothly to it and is not held on the wreck, and looks
  * half way to the fireball's top half, so both are in view, or
@@ -476,6 +480,110 @@ int run_scene3d_tank_halves_follow(void) {
     UT_ASSERT(halvesCount(out, count, 0, NULL) == 1);
     UT_ASSERT(halvesCount(out, count, SCENE3D_WRECK_TOP, NULL) == 0);
     UT_ASSERT(scene3dEntitiesTopHalvesIn(NULL, NULL, 0) == 0);
+
+    scene3dEntitiesReset();
+    free(om);
+    return 0;
+}
+
+/* The player's own tank blows up with the effects clock at start, its
+ * fireball goes north and off, and its top half comes down: gives the top
+ * half once it is down, and in *beside how many of the builds after, while
+ * the hull is listed, listed the top half with it, and in *hulled how many
+ * listed the hull. *wrapped says whether the clock was taken back on the
+ * way. */
+static int halvesFromClock(OverviewMap *om, float start,
+                           Scene3dEntityTopHalf *down, int *beside,
+                           int *hulled, bool *wrapped) {
+    screenTanks tanks;
+    struct screenBulletsObj fire;
+    screenBullets bullets;
+    static Scene3dPlacement out[256];
+    float fx = 100.52f, fz = 100.5f, last;
+    int count, i;
+
+    memset(&tanks, 0, sizeof(tanks));
+    tanks.numTanksScreen = 1;
+    tanks.pos[0].mx = 100;
+    tanks.pos[0].my = 100;
+    tanks.pos[0].frame = TANK_SELF_0;
+    tanks.pos[0].playerNum = 0;
+    *beside = *hulled = 0;
+    *wrapped = false;
+
+    scene3dEntitiesReset();
+    scene3dEntitiesSetWallClock(false);
+    scene3dEntitiesSetClockIn(NULL, start);
+    scene3dEntitiesBuild(out, 256, &tanks, NULL, NULL, om, NULL);
+    last = scene3dEntitiesClockIn(NULL);
+    tanks.pos[0].frame = TANK_TRANSPARENT;
+    halvesFire(&fire, fx, fz);
+    bullets = &fire;
+    scene3dEntitiesAdvance(0.02f);
+    scene3dEntitiesBuild(out, 256, &tanks, NULL, &bullets, om, NULL);
+    for (i = 0; i < 12; i++) {
+        fz -= 48.0f / 256.0f;
+        halvesFire(&fire, fx, fz);
+        scene3dEntitiesAdvance(0.04f);
+        scene3dEntitiesBuild(out, 256, &tanks, NULL, &bullets, om, NULL);
+    }
+    bullets = NULL;
+    for (i = 0; i < 80; i++) {
+        scene3dEntitiesAdvance(0.02f);
+        scene3dEntitiesBuild(out, 256, &tanks, NULL, &bullets, om, NULL);
+        if (scene3dEntitiesClockIn(NULL) < last) *wrapped = true;
+        last = scene3dEntitiesClockIn(NULL);
+    }
+    UT_ASSERT_MSG(scene3dEntitiesTopHalvesIn(NULL, down, 1) == 1,
+                  "no top half %f s from a clock of %f",
+                  (double)(scene3dEntitiesClockIn(NULL) - start), (double)start);
+    UT_ASSERT(down->down);
+    /* On while the hull lies there. */
+    for (i = 0; i < 200; i++) {
+        scene3dEntitiesAdvance(0.05f);
+        count = scene3dEntitiesBuild(out, 256, &tanks, NULL, &bullets, om, NULL);
+        if (scene3dEntitiesClockIn(NULL) < last) *wrapped = true;
+        last = scene3dEntitiesClockIn(NULL);
+        if (halvesCount(out, count, SCENE3D_WRECK_HULL, NULL) == 0) break;
+        (*hulled)++;
+        if (halvesCount(out, count, SCENE3D_WRECK_TOP, NULL) == 1) (*beside)++;
+    }
+    scene3dEntitiesSetWallClock(true);
+    return 0;
+}
+
+/* The effects clock is taken back now and then, and every time kept from it
+ * with it: a top half lying on the ground as that happens stays there as
+ * long as its hull, as one does with the clock far from it. */
+int run_scene3d_tank_halves_clock_wrap(void) {
+    Scene3dEntityTopHalf early, late;
+    int beside, hulled, besideLate, hulledLate;
+    bool wrapped;
+    OverviewMap *om = (OverviewMap *)calloc(1, sizeof(*om));
+
+    UT_ASSERT(om != NULL);
+    memset(om->tile, GRASS, sizeof(om->tile));
+    memset(om->flags, OVERVIEW_F_LIVE | OVERVIEW_F_SIGHT, sizeof(om->flags));
+
+    if (halvesFromClock(om, 100.0f, &early, &beside, &hulled, &wrapped) != 0) {
+        free(om);
+        return 1;
+    }
+    UT_ASSERT(!wrapped);
+    UT_ASSERT(hulled > 50 && beside == hulled);
+
+    /* The clock is taken back at 8000 seconds: start just before. */
+    if (halvesFromClock(om, 7999.0f, &late, &besideLate, &hulledLate,
+                        &wrapped) != 0) {
+        free(om);
+        return 1;
+    }
+    UT_ASSERT_MSG(wrapped, "the clock was not taken back");
+    UT_ASSERT_MSG(abs(hulledLate - hulled) <= 1 && besideLate == hulledLate,
+                  "top half beside its hull in %d builds of %d (%d of %d with "
+                  "the clock at 100)", besideLate, hulledLate, beside, hulled);
+    UT_ASSERT(late.pos[0] == early.pos[0] && late.pos[2] == early.pos[2]);
+    UT_ASSERT(fabsf(late.pos[1] - early.pos[1]) < 1e-3f);
 
     scene3dEntitiesReset();
     free(om);

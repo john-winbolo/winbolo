@@ -108,6 +108,7 @@
 #include <webgpu/webgpu.h>
 
 #include "sdl_gpu_web_internal.h"
+#include "web_gpu_refusal.h"
 #include "webgpu_device.h"
 
 #define WEBSDL_SLOTS 16           /* texture-sampler slots a stage */
@@ -208,6 +209,9 @@ struct SDL_GPUDevice {
   bool pipelinesInBackground;
   bool pipelinesOneAtATime;
   WGPULimits limits;
+  /* Work the browser turned away (web_gpu_refusal.h): once it has, no more
+     is taken. NULL with no memory for it. */
+  WebGpuRefusal *refusal;
 };
 
 struct SDL_GPUTexture {
@@ -434,6 +438,13 @@ static bool deviceLost(SDL_GPUDevice *device) {
 
 static bool failLost(void) {
   return SDL_SetError("The WebGPU device is lost: %s", webGpuDeviceFailure());
+}
+
+/* The browser turned away work handed to it, so no more is taken. */
+static bool failRefused(SDL_GPUDevice *device) {
+  return SDL_SetError("The browser turned away work handed to the WebGPU "
+                      "device: %s",
+                      webGpuRefusalWhy(device->refusal));
 }
 
 static ErrorCell *cellNew(const char *what) {
@@ -748,6 +759,7 @@ SDL_GPUDevice *SDL_CreateGPUDeviceWithProperties(SDL_PropertiesID props) {
                         "emdawnwebgpu");
   SDL_SetStringProperty(d->props, SDL_PROP_GPU_DEVICE_DRIVER_INFO_STRING,
                         webGpuDeviceAdapterInfo());
+  d->refusal = webGpuRefusalNew();
   return d;
 }
 
@@ -860,6 +872,8 @@ void SDL_DestroyGPUDevice(SDL_GPUDevice *device) {
   SDL_DestroyProperties(device->props);
   wgpuQueueRelease(device->queue);
   wgpuDeviceRelease(device->device);
+  /* Reports still to come about its submits let go of it as they come. */
+  webGpuRefusalDrop(device->refusal);
   SDL_free(device);
 }
 
@@ -2301,6 +2315,10 @@ SDL_GPUCommandBuffer *SDL_AcquireGPUCommandBuffer(SDL_GPUDevice *device) {
     failLost();
     return NULL;
   }
+  if (webGpuRefused(device->refusal)) {
+    failRefused(device);
+    return NULL;
+  }
   SDL_GPUCommandBuffer *c = device->freeCommandBuffers;
   if (c != NULL) {
     device->freeCommandBuffers = c->nextFree;
@@ -2432,10 +2450,11 @@ static UniformBlock *blockTake(SDL_GPUCommandBuffer *c) {
 static void downloadsStart(SDL_GPUCommandBuffer *c, SDL_GPUFence *fence);
 static bool mirrorStart(SDL_GPUDevice *d, struct SDL_GPUTexture *t);
 
-/* Hands the recorded work to the queue in order. */
+/* Hands the recorded work to the queue in order; with the device lost, or
+   refusing work, lets go of it unsent. */
 static bool commandBufferRun(SDL_GPUCommandBuffer *c, SDL_GPUFence *fence) {
   SDL_GPUDevice *d = c->device;
-  bool lost = deviceLost(d);
+  bool lost = deviceLost(d) || webGpuRefused(d->refusal);
   if (c->pass != NULL) {
     wgpuRenderPassEncoderEnd(c->pass);
     wgpuRenderPassEncoderRelease(c->pass);
@@ -2521,23 +2540,31 @@ static void fenceSettle(SDL_GPUFence *f) {
 }
 
 /* An error scope around a submit has been answered: a validation or
-   out-of-memory error in the work marks its fence failed, so waiting on it
-   says so rather than the downloads handing back what the transfer buffer
-   held before. */
+   out-of-memory error in the work marks the device's record refused, so it
+   takes no more work, and marks the submit's fence failed, if it has one,
+   so waiting on it says so rather than the downloads handing back what the
+   transfer buffer held before. */
 static void onSubmitScope(WGPUPopErrorScopeStatus status, WGPUErrorType type,
                           WGPUStringView message, void *u1, void *u2) {
   SDL_GPUFence *f = u1;
-  (void)u2;
+  WebGpuRefusal *refusal = u2;
+  bool error = status == WGPUPopErrorScopeStatus_Success && type != WGPUErrorType_NoError;
+  int len = 0;
+  if (error) {
+    len = (int)(message.data == NULL               ? 0
+                : message.length == WGPU_STRLEN ? SDL_strlen(message.data)
+                                                : message.length);
+    SDL_LogError(SDL_LOG_CATEGORY_GPU, "sdl_gpu_web: submitted work failed (%s): %.*s",
+                 type == WGPUErrorType_OutOfMemory ? "out of memory" : "error", len,
+                 message.data ? message.data : "");
+  }
+  webGpuRefusalAnswer(refusal, error, message.data, (size_t)len);
   if (f == NULL) return;
-  if (status == WGPUPopErrorScopeStatus_Success && type != WGPUErrorType_NoError) {
-    int len = (int)(message.length == WGPU_STRLEN ? SDL_strlen(message.data) : message.length);
+  if (error) {
     if (!f->failed) {
       SDL_snprintf(f->why, sizeof f->why, "%.*s", len, message.data ? message.data : "");
     }
     f->failed = true;
-    SDL_LogError(SDL_LOG_CATEGORY_GPU, "sdl_gpu_web: submitted work failed (%s): %.*s",
-                 type == WGPUErrorType_OutOfMemory ? "out of memory" : "error", len,
-                 message.data ? message.data : "");
   }
   f->outstanding--;
   fenceSettle(f);
@@ -2553,8 +2580,10 @@ static SDL_GPUFence *submitWithFence(SDL_GPUCommandBuffer *c, bool wantFence, bo
       f->outstanding = 1;
     }
   }
-  /* Errors from the work handed to the queue land on the fence. */
-  bool scoped = f != NULL && !deviceLost(d);
+  /* Errors from the work handed to the queue land on the device's record,
+     and on the fence. A frame's submits have no fence, and the browser
+     turning one away says nothing of it otherwise. */
+  bool scoped = !deviceLost(d) && !webGpuRefused(d->refusal);
   if (scoped) {
     wgpuDevicePushErrorScope(d->device, WGPUErrorFilter_OutOfMemory);
     wgpuDevicePushErrorScope(d->device, WGPUErrorFilter_Validation);
@@ -2567,7 +2596,8 @@ static SDL_GPUFence *submitWithFence(SDL_GPUCommandBuffer *c, bool wantFence, bo
       info.mode = WGPUCallbackMode_AllowSpontaneous;
       info.callback = onSubmitScope;
       info.userdata1 = f;
-      f->outstanding++;
+      info.userdata2 = webGpuRefusalHold(d->refusal);
+      if (f != NULL) f->outstanding++;
       wgpuDevicePopErrorScope(d->device, info);
     }
   }
@@ -2587,6 +2617,8 @@ static SDL_GPUFence *submitWithFence(SDL_GPUCommandBuffer *c, bool wantFence, bo
   if (!ok) {
     if (deviceLost(d)) {
       failLost();
+    } else if (webGpuRefused(d->refusal)) {
+      failRefused(d);
     } else {
       SDL_SetError("The command buffer could not be recorded in full");
     }

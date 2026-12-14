@@ -21,6 +21,7 @@
  *********************************************************/
 
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -31,6 +32,7 @@
 #include "scene3d/scene3d_ground.h"
 #include "scene3d/scene3d_mesh.h"
 #include "scene3d/scene3d_models.h"
+#include "scene3d/scene3d_pieces.h"
 
 /* The chunk the cases build, away from the map's edge. */
 #define CX 2
@@ -990,6 +992,78 @@ int run_scene3d_ground_dirty_rect(void) {
     scene3dGroundMarkRect(got, -9, -9, -1, -1);
     UT_ASSERT(countDirty(got) == 0);
     return 0;
+}
+
+/* A skin's wall run reaches further along a row or a column than the four
+ * squares a change marks round it: a line of building that stops being a
+ * wall when a square at its end is cleared changes in the chunk across the
+ * edge too, six squares off, and the sync marks that chunk. */
+int run_scene3d_ground_dirty_wall_run(void) {
+    OverviewMap *om = (OverviewMap *)calloc(1, sizeof(*om));
+    Scene3dGroundSeen *seen = (Scene3dGroundSeen *)calloc(1, sizeof(*seen));
+    uint8_t *dirty = (uint8_t *)calloc(SCENE3D_CHUNK_COUNT, 1);
+    Scene3dBuildings rules;
+    Scene3dMesh before, after;
+    const int edge = SCENE3D_CHUNK_SQUARES; /* the next chunk's first square */
+    int way, k, rc = 0;
+
+    UT_ASSERT(om != NULL && seen != NULL && dirty != NULL);
+    scene3dMeshInit(&before);
+    scene3dMeshInit(&after);
+    for (way = 0; way < 2 && rc == 0; way++) {
+        /* A line of nine building squares, the last three in the next
+           chunk, as long as the skin's wall run: a wall. */
+        int cx = way == 0 ? CX + 1 : CX, cy = way == 0 ? CY : CY + 1;
+        memset(om->tile, GRASS, sizeof(om->tile));
+        memset(om->flags, LIVE, sizeof(om->flags));
+        for (k = -6; k <= 2; k++) {
+            if (way == 0) om->tile[X0 + edge + k][Y0 + 8] = BUILDING;
+            else om->tile[X0 + 8][Y0 + edge + k] = BUILDING;
+        }
+        scene3dGroundSeenReset(seen);
+        scene3dGroundSeenSetDetail(seen, true);
+        scene3dGroundSeenSetMiniature(seen, true);
+        scene3dBuildingsBuiltIn(&rules);
+        rules.wallRun = 9;
+        scene3dGroundSeenSetBuildings(seen, &rules);
+        scene3dGroundSync(seen, om, dirty);
+        if (!scene3dGroundBuildChunkIn(seen, &before, om, NULL, NULL, cx, cy,
+                                       SCENE3D_GROUND_STYLE_PAINTED)) {
+            rc = 1;
+            break;
+        }
+        /* Its first square cleared: eight are left, not a wall. */
+        if (way == 0) om->tile[X0 + edge - 6][Y0 + 8] = GRASS;
+        else om->tile[X0 + 8][Y0 + edge - 6] = GRASS;
+        memset(dirty, 0, SCENE3D_CHUNK_COUNT);
+        UT_ASSERT(scene3dGroundSync(seen, om, dirty) == 1);
+        if (!scene3dGroundBuildChunkIn(seen, &after, om, NULL, NULL, cx, cy,
+                                       SCENE3D_GROUND_STYLE_PAINTED)) {
+            rc = 1;
+            break;
+        }
+        /* The chunk across the edge is built differently now ... */
+        if (before.vertCount == after.vertCount &&
+            memcmp(before.verts, after.verts,
+                   sizeof(Scene3dVertex) * before.vertCount) == 0) {
+            fprintf(stderr, "way %d: chunk %d,%d built the same\n", way, cx,
+                    cy);
+            rc = 1;
+            break;
+        }
+        /* ... and so is marked to be built again. */
+        if (!dirty[SCENE3D_CHUNK_INDEX(cx, cy)]) {
+            fprintf(stderr, "way %d: chunk %d,%d not marked\n", way, cx, cy);
+            rc = 1;
+            break;
+        }
+    }
+    scene3dMeshFree(&before);
+    scene3dMeshFree(&after);
+    free(dirty);
+    free(seen);
+    free(om);
+    return rc;
 }
 
 int run_scene3d_ground_heights(void) {

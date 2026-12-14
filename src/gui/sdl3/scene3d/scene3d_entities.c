@@ -1697,7 +1697,7 @@ void scene3dEntitiesSetWaterBirds(bool gulls, bool ducks) {
 void scene3dEntitiesSetClockIn(Scene3dEntityState *state, float seconds) {
   Scene3dEntityState *es = fxOf(state);
   if (!(seconds >= 1.0f)) seconds = 1.0f;
-  if (seconds >= FX_CLOCK_WRAP) seconds = FX_CLOCK_WRAP - 1.0f;
+  if (seconds >= 2.0f * FX_CLOCK_WRAP) seconds = 2.0f * FX_CLOCK_WRAP - 1.0f;
   es->clock = seconds;
 }
 
@@ -2186,6 +2186,7 @@ static void fxWrapClock(Scene3dEntityState *es) {
   for (i = 0; i < FX_TOPS; i++) {
     es->top[i].born -= FX_CLOCK_WRAP;
     es->top[i].fireAt -= FX_CLOCK_WRAP;
+    es->top[i].wreckBorn -= FX_CLOCK_WRAP;
   }
   for (i = 0; i < FX_FELLED; i++) es->felled[i].born -= FX_CLOCK_WRAP;
   for (i = 0; i < FX_LEAVES; i++) es->leaves[i].born -= FX_CLOCK_WRAP;

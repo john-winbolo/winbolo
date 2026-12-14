@@ -25,6 +25,9 @@
  *                                 the drawer, the view and the entity
  *                                 builder decided from the level before
  *                                 there were values.
+ *   - view3d_detail_ground_pace:  when the view compares its ground with
+ *                                 the map memory: a change of detail at
+ *                                 the next frame.
  *   - view3d_detail_prefs:        the choice and Custom's values written and
  *                                 read back, a file from before Custom with
  *                                 "3D View Quality" alone, and values out of
@@ -197,6 +200,42 @@ int run_view3d_detail_of_quality(void) {
     UT_ASSERT_MSG(d.ambient == high, "%u birds", asked);
     UT_ASSERT_MSG(d.motion == !low && d.shake == !low, "%u motion", asked);
   }
+  return 0;
+}
+
+int run_view3d_detail_ground_pace(void) {
+  Scene3dGroundPace pace;
+  Scene3dDetail have, want;
+  int frame;
+  memset(&pace, 0, sizeof pace);
+  scene3dDetailOfQuality(SCENE3D_QUALITY_MEDIUM, &have);
+  /* The first frame compares, and the next ones with the memory as it was
+     do not, until the 30th. */
+  UT_ASSERT(scene3dGroundPaceDue(&pace, 7));
+  scene3dGroundPaceDone(&pace, 7);
+  for (frame = 1; frame < 30; frame++) {
+    UT_ASSERT_MSG(!scene3dGroundPaceDue(&pace, 7), "frame %d", frame);
+  }
+  UT_ASSERT(scene3dGroundPaceDue(&pace, 7));
+  scene3dGroundPaceDone(&pace, 7);
+  /* A new generation compares at once. */
+  UT_ASSERT(!scene3dGroundPaceDue(&pace, 7));
+  UT_ASSERT(scene3dGroundPaceDue(&pace, 8));
+  scene3dGroundPaceDone(&pace, 8);
+  UT_ASSERT(!scene3dGroundPaceDue(&pace, 8));
+  /* The same detail again changes nothing. */
+  want = have;
+  UT_ASSERT(!scene3dGroundPaceDetail(&pace, &have, &want));
+  UT_ASSERT(!scene3dGroundPaceDue(&pace, 8));
+  /* Ultra, with the swamp's reeds and the craters that fill: the next
+     frame compares, so the ground takes them up then, and once only. */
+  scene3dDetailOfQuality(SCENE3D_QUALITY_ULTRA, &want);
+  UT_ASSERT(scene3dGroundPaceDetail(&pace, &have, &want));
+  UT_ASSERT(scene3dDetailSame(&have, &want));
+  UT_ASSERT_MSG(scene3dGroundPaceDue(&pace, 8),
+                "a change of detail waits for the next compare");
+  scene3dGroundPaceDone(&pace, 8);
+  UT_ASSERT(!scene3dGroundPaceDue(&pace, 8));
   return 0;
 }
 

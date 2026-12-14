@@ -318,9 +318,8 @@ struct Scene3dView {
   int                topRestStyle;
   Scene3dGroundImages scratchImages; /* what a chunk build puts beside
                                         scratch */
-  unsigned           syncedGeneration;
-  bool               synced;
-  int                framesSinceSync;
+  Scene3dGroundPace  pace; /* when the ground is next compared with the map
+                              memory */
   /* The host has said which squares' heights it changed since the last
    * sync (scene3dViewSquaresChanged), so a new sum over the heights is
    * taken as it is and the chunks are not all built again. */
@@ -817,7 +816,7 @@ static void viewDropChunks(Scene3dView *v) {
   memset(v->dirty, 0, sizeof v->dirty);
   scene3dGroundSeenReset(v->seen);
   scene3dRevealReset(v->reveal);
-  v->synced = false;
+  v->pace.synced = false;
   /* Ground built again from nothing lowers no flag for what it finds. */
   scene3dFlagsReset(&v->flags);
   v->flagSquareCount = 0;
@@ -2087,16 +2086,14 @@ static void viewSyncGround(Scene3dView *v, const OverviewMap *om,
   /* The generation says when the memory changed. It restarts with a new
    * round and can then repeat a value already seen, so the comparison is
    * also made every so often regardless. */
-  v->framesSinceSync++;
-  if (v->synced && om->generation == v->syncedGeneration &&
-      v->framesSinceSync < 30) {
+  if (!scene3dGroundPaceDue(&v->pace, om->generation)) {
     return;
   }
   /* The ground sync compares tiles, and the heights under them can differ
    * from one map to the next with the tiles alike: every chunk is built
    * again when they do. */
   uint32_t sum = viewHeightsSum(heights);
-  if (v->synced && !v->heightsTold &&
+  if (v->pace.synced && !v->heightsTold &&
       (sum != v->heightsSum || (heights != NULL) != v->hadHeights)) {
     viewDropChunks(v);
   }
@@ -2124,9 +2121,7 @@ static void viewSyncGround(Scene3dView *v, const OverviewMap *om,
     viewFlagsFindBases(v, om);
   }
   scene3dRevealAim(v->reveal, om);
-  v->syncedGeneration = om->generation;
-  v->synced = true;
-  v->framesSinceSync = 0;
+  scene3dGroundPaceDone(&v->pace, om->generation);
 }
 
 /* Builds the chunk if it has nothing built yet, here and now, or, when it
@@ -4816,12 +4811,14 @@ void scene3dViewSetQuality(Scene3dView *v, int level) {
      * is drawn at. The look of the ground and the models is the skin's
      * (scene3dViewSetLook), whatever the quality. */
     uint32_t forced = scene3dGpuForcedQuality(v->gpu);
+    Scene3dDetail detail;
     v->quality = forced != SCENE3D_QUALITY_DEFAULT ? forced
                : level <= SCENE3D_VIEW_QUALITY_LOW     ? SCENE3D_QUALITY_LOW
                : level >= SCENE3D_VIEW_QUALITY_ULTRA ? SCENE3D_QUALITY_ULTRA
                : level == SCENE3D_VIEW_QUALITY_HIGH  ? SCENE3D_QUALITY_HIGH
                                                       : SCENE3D_QUALITY_MEDIUM;
-    scene3dDetailOfQuality(v->quality, &v->detail);
+    scene3dDetailOfQuality(v->quality, &detail);
+    scene3dGroundPaceDetail(&v->pace, &v->detail, &detail);
   }
 }
 
@@ -4832,11 +4829,13 @@ void scene3dViewSetDetail(Scene3dView *v, const Scene3dDetail *detail) {
   /* A quality forced on the drawer wins here too. */
   uint32_t forced = scene3dGpuForcedQuality(v->gpu);
   if (forced != SCENE3D_QUALITY_DEFAULT) {
+    Scene3dDetail own;
     v->quality = forced;
-    scene3dDetailOfQuality(forced, &v->detail);
+    scene3dDetailOfQuality(forced, &own);
+    scene3dGroundPaceDetail(&v->pace, &v->detail, &own);
     return;
   }
-  v->detail = *detail;
+  scene3dGroundPaceDetail(&v->pace, &v->detail, detail);
 }
 
 void scene3dViewSetShadowSideMost(Scene3dView *v, int most) {

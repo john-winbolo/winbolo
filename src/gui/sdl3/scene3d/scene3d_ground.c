@@ -16691,8 +16691,50 @@ static void floodNoteFollowers(Scene3dGroundSeen *seen, const OverviewMap *om,
   }
 }
 
+/* Whether a tile is building or what shooting a building leaves, as
+ * ultraBuiltAt reads it. */
+static bool builtTile(uint8_t tile) {
+  Scene3dGroundKind kind = scene3dGroundKindOfTile(tile);
+  return kind == SCENE3D_GROUND_BUILDING ||
+         kind == SCENE3D_GROUND_HALF_BUILDING ||
+         kind == SCENE3D_GROUND_RUBBLE;
+}
+
+/* Marks the chunks holding any square from (x0, y0) to (x1, y1), the part
+ * off the map left out. */
+static void markChunksOver(uint8_t dirty[SCENE3D_CHUNK_COUNT], int x0, int y0,
+                           int x1, int y1) {
+  int cx, cy;
+  if (x0 < 0) x0 = 0;
+  if (y0 < 0) y0 = 0;
+  if (x1 > MAP_ARRAY_SIZE - 1) x1 = MAP_ARRAY_SIZE - 1;
+  if (y1 > MAP_ARRAY_SIZE - 1) y1 = MAP_ARRAY_SIZE - 1;
+  for (cy = y0 / SCENE3D_CHUNK_SQUARES; cy <= y1 / SCENE3D_CHUNK_SQUARES;
+       cy++) {
+    for (cx = x0 / SCENE3D_CHUNK_SQUARES; cx <= x1 / SCENE3D_CHUNK_SQUARES;
+         cx++) {
+      dirty[SCENE3D_CHUNK_INDEX(cx, cy)] = 1;
+    }
+  }
+}
+
+/* A square became or stopped being building: whether each square along its
+ * row and column is part of a wall is read up to wallRun - 1 squares away
+ * (ultraIsWall, ultraWallWay), and a square's look reads that of the
+ * squares beside it, so the chunks of those lines one square wide either
+ * side and one square further are built again. scene3dGroundMarkSquare
+ * reaches only SOFT_TINT_SQUARES, which a skin's wall run may pass. */
+static void markWallLines(uint8_t dirty[SCENE3D_CHUNK_COUNT],
+                          const Scene3dBuildings *layout, int mx, int my) {
+  int reach = layout->wallRun;
+  if (reach <= SOFT_TINT_SQUARES) return;
+  markChunksOver(dirty, mx - reach, my - 1, mx + reach, my + 1);
+  markChunksOver(dirty, mx - 1, my - reach, mx + 1, my + reach);
+}
+
 int scene3dGroundSync(Scene3dGroundSeen *seen, const OverviewMap *om,
                       uint8_t dirty[SCENE3D_CHUNK_COUNT]) {
+  const Scene3dBuildings *layout = layoutOf(seen);
   int changed = 0;
   int x, y;
   /* Squares whose tile changed at this sync while floods are noted, and
@@ -16732,6 +16774,10 @@ int scene3dGroundSync(Scene3dGroundSeen *seen, const OverviewMap *om,
           followers[followerCount][2] = seen->tile[x][y];
           followerCount++;
         }
+      }
+      if (seen->tile[x][y] != tile &&
+          (builtTile(seen->tile[x][y]) || builtTile(tile))) {
+        markWallLines(dirty, layout, x, y);
       }
       seen->tile[x][y] = tile;
       seen->look[x][y] = look;

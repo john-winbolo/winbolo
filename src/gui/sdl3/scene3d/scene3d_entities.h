@@ -1035,7 +1035,8 @@ void scene3dEntitiesSetWaterBirdsIn(Scene3dEntityState *state, bool gulls,
 void scene3dEntitiesSetWaterBirds(bool gulls, bool ducks);
 /* Sets the clock every age and the life about the water (gulls, ducks and
  * swamp bubbles, which come and go by it) are kept on, in seconds, from 1
- * up: for a test or a still picture to show a chosen moment. */
+ * up to 7999: for a test or a still picture to show a chosen moment. The
+ * clock is taken back by 4000 seconds at the first build from 8000 on. */
 void scene3dEntitiesSetClockIn(Scene3dEntityState *state, float seconds);
 /* That clock now: 0 before the first build, and from 1 up after. */
 float scene3dEntitiesClockIn(const Scene3dEntityState *state);

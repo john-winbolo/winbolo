@@ -425,6 +425,7 @@ set(WASM_SOURCES
     # and the page canvas they show on.
     ${CMAKE_CURRENT_SOURCE_DIR}/webgpu_device.c
     ${CMAKE_CURRENT_SOURCE_DIR}/sdl_gpu_web.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/web_gpu_refusal.c
     ${CMAKE_CURRENT_SOURCE_DIR}/webgpu_page.c
     # The 3D view the player switches on in a game (web3d.c) and what is
     # drawn over it (web3d_imgui.cpp), with its sources in SCENE3D_SOURCES
