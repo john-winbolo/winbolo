@@ -37,7 +37,7 @@
 #include "scene3d/scene3d_camera.h"
 #include "scene3d/scene3d_window.h"
 
-static int near(float a, float b, float within) {
+static int closeTo(float a, float b, float within) {
     return fabsf(a - b) <= within;
 }
 
@@ -198,26 +198,26 @@ static int windowCameraSquare(void) {
     scene3dWindowMiddle(&w, &mx, &my);
     scene3dCameraOverSquares(&cam, mx, my, 0.0f, w.size);
     UT_ASSERT(cam.yaw == 0.0f);
-    UT_ASSERT(near(cam.pitch, SCENE3D_CAM_TOP_PITCH * 3.14159265f / 180.0f,
+    UT_ASSERT(closeTo(cam.pitch, SCENE3D_CAM_TOP_PITCH * 3.14159265f / 180.0f,
                    1e-6f));
-    UT_ASSERT(near(cam.eye[0], mx, 1e-5f) && near(cam.eye[2], my, 1e-5f));
+    UT_ASSERT(closeTo(cam.eye[0], mx, 1e-5f) && closeTo(cam.eye[2], my, 1e-5f));
     float sx = 0.0f, sy = 0.0f;
     UT_ASSERT(drawnAt(&cam, w.left, w.top, &sx, &sy));
-    UT_ASSERT(near(sx, 0.0f, 0.01f) && near(sy, 0.0f, 0.01f));
+    UT_ASSERT(closeTo(sx, 0.0f, 0.01f) && closeTo(sy, 0.0f, 0.01f));
     UT_ASSERT(drawnAt(&cam, w.left + w.size, w.top + w.size, &sx, &sy));
-    UT_ASSERT(near(sx, side, 0.01f) && near(sy, side, 0.01f));
+    UT_ASSERT(closeTo(sx, side, 0.01f) && closeTo(sy, side, 0.01f));
     for (int i = 0; i <= 15; i++) {
         UT_ASSERT(drawnAt(&cam, w.left + (float)i, w.top + 3.0f, &sx, &sy));
-        UT_ASSERT(near(sx, 16.0f * (float)i, 0.01f));
+        UT_ASSERT(closeTo(sx, 16.0f * (float)i, 0.01f));
         UT_ASSERT(drawnAt(&cam, w.left + 3.0f, w.top + (float)i, &sx, &sy));
-        UT_ASSERT(near(sy, 16.0f * (float)i, 0.01f));
+        UT_ASSERT(closeTo(sy, 16.0f * (float)i, 0.01f));
     }
     /* North (smaller y) up, east (larger x) right. */
     float nx = 0.0f, ny = 0.0f;
     UT_ASSERT(drawnAt(&cam, mx, my - 1.0f, &nx, &ny));
-    UT_ASSERT(near(nx, side * 0.5f, 0.01f) && ny < side * 0.5f);
+    UT_ASSERT(closeTo(nx, side * 0.5f, 0.01f) && ny < side * 0.5f);
     UT_ASSERT(drawnAt(&cam, mx + 1.0f, my, &nx, &ny));
-    UT_ASSERT(nx > side * 0.5f && near(ny, side * 0.5f, 0.01f));
+    UT_ASSERT(nx > side * 0.5f && closeTo(ny, side * 0.5f, 0.01f));
     return 0;
 }
 
@@ -232,16 +232,16 @@ static int windowCameraShapes(void) {
     busyCamera(&cam, 900.0f, 600.0f);
     scene3dCameraOverSquares(&cam, mx, my, 0.0f, w.size);
     UT_ASSERT(drawnAt(&cam, w.left, w.top, &sx, &sy));
-    UT_ASSERT(near(sx, 150.0f, 0.02f) && near(sy, 0.0f, 0.02f));
+    UT_ASSERT(closeTo(sx, 150.0f, 0.02f) && closeTo(sy, 0.0f, 0.02f));
     UT_ASSERT(drawnAt(&cam, w.left + w.size, w.top + w.size, &sx, &sy));
-    UT_ASSERT(near(sx, 750.0f, 0.02f) && near(sy, 600.0f, 0.02f));
+    UT_ASSERT(closeTo(sx, 750.0f, 0.02f) && closeTo(sy, 600.0f, 0.02f));
 
     busyCamera(&cam, 600.0f, 900.0f);
     scene3dCameraOverSquares(&cam, mx, my, 0.0f, w.size);
     UT_ASSERT(drawnAt(&cam, w.left, w.top, &sx, &sy));
-    UT_ASSERT(near(sx, 0.0f, 0.02f) && near(sy, 150.0f, 0.02f));
+    UT_ASSERT(closeTo(sx, 0.0f, 0.02f) && closeTo(sy, 150.0f, 0.02f));
     UT_ASSERT(drawnAt(&cam, w.left + w.size, w.top + w.size, &sx, &sy));
-    UT_ASSERT(near(sx, 600.0f, 0.02f) && near(sy, 750.0f, 0.02f));
+    UT_ASSERT(closeTo(sx, 600.0f, 0.02f) && closeTo(sy, 750.0f, 0.02f));
     return 0;
 }
 
