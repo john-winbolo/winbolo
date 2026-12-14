@@ -8531,7 +8531,9 @@ function M.defend_dead_check(state, info, p, now, tmx, tmy)
       d.friends = d.friends + 1
     end
   end
-  if d.foes > d.friends then return false, "outnumbered", d end
+  if d.foes - d.friends >= (C.DEFEND_DEAD_PILL_OUTNUMBER or 1) then
+    return false, "outnumbered", d
+  end
   return true, "ok", d
 end
 
