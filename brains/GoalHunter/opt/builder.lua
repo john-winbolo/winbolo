@@ -43,6 +43,7 @@ local cpf    = require("cpathfinder")   -- tank-travel ETA for b.reserve_eta
 local print2 = require("print2")
 local viz    = require("viz")
 local BSV2   = require("base_shield_v2")   -- C.BASE_SHIELD_V2_* (2026-12-06)
+local CKB    = require("capture_keep_builder")   -- C.CAPTURE_KEEP_BUILDER (2026-12-13)
 
 local M = {}
 
@@ -3022,7 +3023,9 @@ function M.base_shield_sustain_decide(state, world, info, now, refuse)
     end
     if s.kind == "road" then
       -- C.BSV2_WATER_WALL: the road on the river wall square, then the wall.
-      return { x = w.mx, y = w.my, action = BUILDMODE_ROAD }
+      -- wall_step: step 1 of a wall build (C.CAPTURE_KEEP_BUILDER keeps it).
+      return { x = w.mx, y = w.my, action = BUILDMODE_ROAD,
+               site = "base_shield_sustain", wall_step = true }
     end
     state._wall_shield_dispatch = { tick = now, wx = w.mx, wy = w.my, action = "BUILD" }
     return { x = w.mx, y = w.my, action = BUILDMODE_BUILD }
@@ -3095,7 +3098,7 @@ local function road_ahead(state, info, now, world)
   if info.trees < tree_cost + M.road_tree_reserve(state, world, info) then return nil end
   if C.BUILDER_SEND_CERTAIN_DEATH_ONLY then
     if send_refused(state, world, info, now, "road_ahead", nmx, nmy) then return nil end
-    return { x = nmx, y = nmy, action = BUILDMODE_ROAD }
+    return { x = nmx, y = nmy, action = BUILDMODE_ROAD, site = "road_ahead" }
   end
   -- Quick reject: if threat_at_tank > 0, the LGM path starting at the tank
   -- tile already exceeds LGM_DANGER_LOW (0), so lgm_path_safe will fail.
@@ -3103,7 +3106,7 @@ local function road_ahead(state, info, now, world)
   if not danger.lgm_path_safe_enhanced(info, nmx, nmy, C.LGM_DANGER_LOW, now, world) then
     return nil
   end
-  return { x = nmx, y = nmy, action = BUILDMODE_ROAD }
+  return { x = nmx, y = nmy, action = BUILDMODE_ROAD, site = "road_ahead" }
 end
 
 -- -------------------------------------------------------------------------
@@ -3117,6 +3120,20 @@ end
 -- decline. Off = the inner decision, unchanged.
 function M.decide(state, world, info, now)
   local cmd = M._decide_inner(state, world, info, now)
+  -- C.CAPTURE_KEEP_BUILDER: next to the dead pill on capture_pill, no harvest
+  -- (unless trees < one pill) and no road off the tank / next nav square.
+  -- Every builder send ends here, so this covers them all. update() runs
+  -- every tick so the on / off line is logged when the builder is out too.
+  if C.CAPTURE_KEEP_BUILDER then
+    local why = CKB.reject(state, info, now, cmd)
+    if why then
+      state._builder_no_dispatch = { tick = now, why = "capture_keep_builder " .. why,
+                                     mode = state.builder and state.builder.mode }
+      return nil
+    end
+  elseif state._ckb then
+    state._ckb = nil
+  end
   -- C.BASE_SHIELD_V2_PLAN: no harvest path cuts the live plan's cover forest
   -- (the schedule's own "clear" order excepted).
   if C.BASE_SHIELD_V2_PLAN and BSV2.farm_blocked(state, cmd) then
@@ -3396,11 +3413,11 @@ M._decide_inner = function(state, world, info, now)
     end
     if fire_free then
       if refuse("water_build", bx, by) then return nil end
-      return { x = bx, y = by, action = BUILDMODE_ROAD }
+      return { x = bx, y = by, action = BUILDMODE_ROAD, site = "water_build" }
     end
     if not angry_pill_close
        and danger.lgm_path_safe_enhanced(info, bx, by, C.LGM_DANGER_HIGH, now, world) then
-      return { x = bx, y = by, action = BUILDMODE_ROAD }
+      return { x = bx, y = by, action = BUILDMODE_ROAD, site = "water_build" }
     end
     -- Danger too high even for emergency; nothing else is safe to do either
     return nil
@@ -3415,10 +3432,10 @@ M._decide_inner = function(state, world, info, now)
     local bx, by = state.slow_build.x, state.slow_build.y
     if fire_free then
       if not refuse("slow_build", bx, by) then
-        return { x = bx, y = by, action = BUILDMODE_ROAD }
+        return { x = bx, y = by, action = BUILDMODE_ROAD, site = "slow_build" }
       end
     elseif danger.lgm_path_safe_enhanced(info, bx, by, C.LGM_DANGER_MED, now, world) then
-      return { x = bx, y = by, action = BUILDMODE_ROAD }
+      return { x = bx, y = by, action = BUILDMODE_ROAD, site = "slow_build" }
     end
   end
 
@@ -3887,7 +3904,8 @@ M._decide_inner = function(state, world, info, now)
           log.reason("build", { mode = b.mode, why = "road on river before wall",
                                 wall_mx = wx, wall_my = wy })
           state._wall_shield_dispatch = { tick = now, wx = wx, wy = wy, action = "ROAD" }
-          return { x = wx, y = wy, action = BUILDMODE_ROAD }
+          -- wall_step: step 1 of a wall build (C.CAPTURE_KEEP_BUILDER keeps it).
+          return { x = wx, y = wy, action = BUILDMODE_ROAD, site = "wall_river_road", wall_step = true }
         end
         if wtt == C.T_FOREST then
           log.reason("build", { mode = b.mode, why = "harvest forest before wall",
@@ -4005,7 +4023,7 @@ M._decide_inner = function(state, world, info, now)
       -- C.TREPAIR_REACH_CHECK: an unreachable tile ends the job (see
       -- M.trepair_reach_ok) and falls through to farming etc.
       if not C.TREPAIR_REACH_CHECK or M.trepair_reach_ok(state, info, tj, now) then
-        return { x = tj.mx, y = tj.my, action = BUILDMODE_ROAD }
+        return { x = tj.mx, y = tj.my, action = BUILDMODE_ROAD, site = "trepair" }
       end
     end
     -- Job blocked this tick (trees/safety): fall through to farming etc.;

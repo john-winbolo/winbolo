@@ -10459,6 +10459,30 @@ M.BUILDER_NO_IDLE_FARM_UNDER_FIRE = true
 -- The minimum: the same number the on-path farm's enemy-near brake already
 -- calls "critically low" (FARM_ENEMY_MIN_TREES). Below it the farm still goes.
 M.BUILDER_NO_IDLE_FARM_MIN_TREES = M.FARM_ENEMY_MIN_TREES
+-- CAPTURE_KEEP_BUILDER (Andrew, 2026-12-13, HELM): "when on capture_pill and
+-- within 2.5 euclidean tiles of the dead pill, reject all tree harvests and
+-- reject all road builds that are just 'cleanups' unless that the current
+-- tile or the nav's next tile is ... -- but otherwise, we want to keep the
+-- builder in tank so that in case a panic build becomes necessary, the
+-- builder is there. Oh, harvests are allowed if there's not enough trees to
+-- build at least one pillbox."
+-- Active while the goal is capture_pill and the tank (world / 256) is within
+-- CAPTURE_KEEP_BUILDER_R Euclidean tiles of the pill's square CENTRE
+-- (goal.mx + 0.5, goal.my + 0.5). While active (capture_keep_builder.lua):
+--   * every tree harvest (BUILDMODE_FARM: the pool's farm rows, the gather,
+--     the on-path farm, the base shield farm, the wall slot's forest clear)
+--     is refused, unless trees < PILL_PLACE_TREE_COST (4 = LGM_COST_PILLNEW);
+--   * every road (BUILDMODE_ROAD: road_ahead, slow_build, trepair) is
+--     refused unless its square is the tank's square or the nav's next
+--     square (state.pf.next_mx/my). The drowning road is on the tank square.
+--     A river road that is step 1 of a wall (wall slot, base shield) is a
+--     wall build and is left alone.
+--   * walls, pills, mines and panic builds are left alone.
+-- Log: CAPTURE_KEEP_BUILDER on/off once per change (dist, trees), and one
+-- CAPTURE_KEEP_BUILDER reject line per job kind (harvest / road_cleanup)
+-- per active spell. PRESETS.mast and PRESETS.keel = false.
+M.CAPTURE_KEEP_BUILDER = true             -- Andrew 2026-12-13
+M.CAPTURE_KEEP_BUILDER_R = 2.5            -- Andrew 2026-12-13: tiles, Euclidean, to the pill square centre
 -- Andrew, 2026-11-04: "attack_tank, attack_base, capture_pill should have no
 -- such restrictions" (the builder mode "suppressed", which keeps the builder
 -- in the tank).
@@ -13281,6 +13305,8 @@ M.PRESETS = {
     --   2026-11-04: no idle tree harvest while under fire with enough trees.
     --   KEEL harvested whenever the other checks allowed.
     BUILDER_NO_IDLE_FARM_UNDER_FIRE = false,
+    --   2026-12-13 (Andrew): harvests and cleanup roads went out next to a dead pill on capture_pill.
+    CAPTURE_KEEP_BUILDER = false,
     --   2026-11-04: attack_tank, attack_base and a sea capture_pill between
     --   its builder jobs free the builder. KEEL kept him in ("suppressed").
     BUILDER_FREE_COMBAT_GOALS     = false,
@@ -13726,6 +13752,7 @@ M.PRESETS.mast = {
   ATTACK_PP_HOLD_SAFE_SPOT          = false,
   BUILDER_LEASH_EUCLID              = false,  -- Manhattan leash, as in 2.2.1
   BUILDER_NO_IDLE_FARM_UNDER_FIRE   = false,
+  CAPTURE_KEEP_BUILDER              = false,  -- 2026-12-13 Andrew: 2.2.1 sent harvests and cleanup roads next to a dead pill on capture_pill
   BUILDER_REPAIR_CLAIM_SHARE        = false,
   BUILDER_SEND_CERTAIN_DEATH_ONLY   = false,
   CAPACITY_KILL_CUT_FLOOR           = 0,      -- a kill cut can go to tier 1

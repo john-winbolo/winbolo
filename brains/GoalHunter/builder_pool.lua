@@ -2126,6 +2126,16 @@ function M.gate_row(state, world, info, now, row, ctx)
       row.reject_key = "idle_farm_under_fire"
     end
   end
+  -- C.CAPTURE_KEEP_BUILDER: next to the dead pill on capture_pill a farm row
+  -- waits (unless trees < one pill), so the pool picks another job instead
+  -- of a farm that builder.decide would refuse (capture_keep_builder.lua).
+  if not reject and C.CAPTURE_KEEP_BUILDER and row.type == "farm" then
+    local ckb = require("capture_keep_builder").pool_reject(state, info, now, row)
+    if ckb then
+      reject = ckb
+      row.reject_key = "capture_keep_builder"
+    end
+  end
   if not reject and ctx.reserve_eta then
     local need_t = (trip or 0) + (C.BUILDER_POOL_RESERVE_MARGIN or 40)
     if need_t > ctx.reserve_eta then
