@@ -260,6 +260,7 @@ bool luaBrainsParseBotInitSpec(const char *spec, BotInitSlot *slots, int maxN) {
 
         ScnTable initTable;
         char argbuf[128] = "";
+        char namebuf[SCN_TABLE_VALUE_LEN] = "";
         char *lb = strchr(vbuf, '[');
         scnTableClear(&initTable);
         if (lb) {
@@ -274,6 +275,12 @@ bool luaBrainsParseBotInitSpec(const char *spec, BotInitSlot *slots, int maxN) {
                 fprintf(stderr,
                         "-bot-init: dropped an init pair that does not fit in '%s'\n",
                         argbuf);
+            }
+            /* name= is the host's label for the bot, not a brain key: take
+             * it out of both forms, so the brain's init is the same as
+             * without it. The text is rebuilt only when name= was there. */
+            if (scnTableTake(&initTable, "name", namebuf, sizeof(namebuf))) {
+                scnTableFormat(&initTable, argbuf, sizeof(argbuf));
             }
         }
         if (vbuf[0] == '\0') {
@@ -292,6 +299,7 @@ bool luaBrainsParseBotInitSpec(const char *spec, BotInitSlot *slots, int maxN) {
             slots[id].init = initTable;
             /* Same suffix text, unparsed, for the BRAIN_INIT_ARG side. */
             SDL_strlcpy(slots[id].arg, argbuf, sizeof(slots[id].arg));
+            SDL_strlcpy(slots[id].name, namebuf, sizeof(slots[id].name));
             slots[id].covered = 1;
         }
 

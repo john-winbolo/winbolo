@@ -530,6 +530,9 @@ typedef struct {
   char     arg[BRAIN_INIT_ARG_MAX];/* BRAIN_INIT_ARG text, or "" if none */
   ScnTable init;                   /* BRAIN_INIT pairs, empty if none    */
   int      covered;                /* 1 if a -bot-init entry named this id */
+  char     name[SCN_TABLE_VALUE_LEN]; /* the [name=..] key, "" if none; taken
+                                         out of init and arg so the brain
+                                         never sees it */
 } BotInitSlot;
 
 /*********************************************************
@@ -555,6 +558,11 @@ typedef struct {
 *  separate entries, so paths must not contain commas — which
 *  is why an [<arg>] with several pairs separates them with
 *  ';' (e.g. [ammoless;deprive=100]).
+*
+*  One key is the host's, not the brain's: [name=HELM] goes into
+*  the slot's `name` and is removed from `init` and `arg`, so a
+*  bot given a name gets the same init table, byte for byte, as
+*  one without. winbolods names such a bot "<name> p<id>".
 *
 *  Returns true on a well-formed spec; on a malformed entry it
 *  logs to stderr and returns false (leaving slots partially

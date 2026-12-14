@@ -1684,9 +1684,12 @@ static void renderFogOverlay(BrainTestApp *app, int screenW, int screenH) {
 static char g_sidecarLabel[MAX_TANKS][BT_LABEL_NAME_LEN];
 static bool g_sidecarHave[MAX_TANKS];
 
-/* Read <dir of brainrec.btr>/players.txt: one line per player,
- * "<pn> <SIDE> <name>". CRLF, blank and bad lines are skipped; a player
- * with no line keeps no sidecar label. */
+/* Read <dir of brainrec.btr>/players.txt: one line per player, "<pn> <label>",
+ * where the label is the rest of the line ("<SIDE> <name>" by hand, or the
+ * name winbolods writes into every recording block, e.g. "0 HELM p0"). For a
+ * session recorded before winbolods wrote it, write the file by hand. CRLF,
+ * blank and bad lines are skipped; a player with no line keeps no sidecar
+ * label. */
 static void btLoadPlayersSidecar(const char *btrPath) {
     for (int i = 0; i < MAX_TANKS; i++) {
         g_sidecarHave[i] = false;
@@ -1759,17 +1762,27 @@ static void drawOutlinedText(SDL_Renderer *r, float cx, float cy, float scale,
     SDL_SetRenderScale(r, 1.0f, 1.0f);
 }
 
+/* "<name> #N", or just the name when it already ends in " p<N>" (a
+ * -bot-init [name=HELM] bot is "HELM p0"; "HELM p0 #0" says it twice). */
+static void tankLabelNamed(const char *name, int pn, char *buf, size_t bufSz) {
+    char tail[16];
+    size_t nl = strlen(name);
+    size_t tl = (size_t)SDL_snprintf(tail, sizeof tail, " p%d", pn);
+    if (nl > tl && strcmp(name + nl - tl, tail) == 0) SDL_snprintf(buf, bufSz, "%s", name);
+    else                                              SDL_snprintf(buf, bufSz, "%s #%d", name, pn);
+}
+
 static void tankLabelText(const GameSim *gs, int pn, char *buf, size_t bufSz) {
     if (g_loadedSession) {
         /* A loaded session's players are not this sim's players: only the
          * sidecar names are right. */
-        if (g_sidecarHave[pn]) SDL_snprintf(buf, bufSz, "%s #%d", g_sidecarLabel[pn], pn);
+        if (g_sidecarHave[pn]) tankLabelNamed(g_sidecarLabel[pn], pn, buf, bufSz);
         else                   SDL_snprintf(buf, bufSz, "#%d", pn);
         return;
     }
     if (gs && gs->plyrs && gs->plyrs->item[pn].inUse
         && gs->plyrs->item[pn].playerName[0]) {
-        SDL_snprintf(buf, bufSz, "%s #%d", gs->plyrs->item[pn].playerName, pn);
+        tankLabelNamed(gs->plyrs->item[pn].playerName, pn, buf, bufSz);
     } else {
         SDL_snprintf(buf, bufSz, "#%d", pn);
     }
@@ -6958,6 +6971,8 @@ int main(int argc, char *argv[]) {
         for (int i = 0; i < MAX_TANKS; i++) {
             SDL_snprintf(botInit[i].path, sizeof(botInit[i].path), "%s", brainPath);
             scnTableClear(&botInit[i].init);
+            botInit[i].arg[0] = '\0';
+            botInit[i].name[0] = '\0';
             botInit[i].covered = 0;
         }
         if (optBotInit[0] &&

@@ -963,6 +963,10 @@ void printArgs() {
   fprintf(stderr, "                that bot's BRAIN_INIT Lua table: ';'-separated key=value\n");
   fprintf(stderr, "                pairs, a bare word being the value '1'. Ids not listed use\n");
   fprintf(stderr, "                -brain. E.g. -bot-init 0-3=brains/A/init.lua,4=brains/B/init.lua[llm]\n");
+  fprintf(stderr, "                The key 'name' is not given to the brain: it names the\n");
+  fprintf(stderr, "                bot '<name> p<id>' in place of a drawn name. E.g.\n");
+  fprintf(stderr, "                0-1=A/init.lua[name=HELM],2-3=A/init.lua[preset=mast;name=MAST]\n");
+  fprintf(stderr, "                gives HELM p0, HELM p1, MAST p2, MAST p3.\n");
   fprintf(stderr, "-botnames <path|labels> - Bot name pools (themed name lists) for naming\n");
   fprintf(stderr, "                bots. A JSON file path, or one or more pool labels from\n");
   fprintf(stderr, "                data/bot_names.json, comma separated (case and spaces\n");
@@ -3877,6 +3881,8 @@ int main(int argc, char **argv) {
       for (i = 0; i < MAX_TANKS; i++) {
         snprintf(botInit[i].path, sizeof(botInit[i].path), "%s", brainPath);
         scnTableClear(&botInit[i].init);
+        botInit[i].arg[0] = '\0';
+        botInit[i].name[0] = '\0';
         botInit[i].covered = 0;
       }
       if (argExist(argc, argv, "bot-init") == TRUE) {
@@ -3907,6 +3913,16 @@ int main(int argc, char **argv) {
       serverSimStartBotTeams(numBots, allyTeam, teamSizes, numTeamSizes,
                              numTeams, botTeam);
       serverSimDrawStartBotNames(serverSim, numBots, botTeam, botNames);
+      /* A -bot-init [name=X] replaces the drawn name with "X p<id>", so a
+       * recording says which brain each tank ran (HELM p0, MAST p2). The
+       * drawn names above are still drawn, so the random draws do not
+       * move. */
+      for (i = 0; i < numBots; i++) {
+        if (botInit[i].covered && botInit[i].name[0] != '\0') {
+          snprintf(botNames[i], sizeof(botNames[i]), "%s p%d",
+                   botInit[i].name, i);
+        }
+      }
       for (i = 0; i < numBots; i++) {
         /* This bot's init table and resolved brain path go down the create
          * call, so each bot gets its own. The name was pre-picked into
@@ -3915,8 +3931,9 @@ int main(int argc, char **argv) {
         if (botInit[i].covered) {
           char initText[256];
           scnTableFormat(&botInit[i].init, initText, sizeof(initText));
-          fprintf(stderr, "Bot %d: -bot-init brain '%s'%s%s\n", i, botInit[i].path,
-                  initText[0] ? " init=" : "", initText);
+          fprintf(stderr, "Bot %d: -bot-init brain '%s'%s%s name '%s'\n", i,
+                  botInit[i].path, initText[0] ? " init=" : "", initText,
+                  botNames[i]);
         }
         /* Mode and difficulty have to be in the slot's config BEFORE the
          * brain is created: botManagerAddBot reads them from there to build
