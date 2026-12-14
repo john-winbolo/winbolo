@@ -95,6 +95,19 @@ function M.bonus(asp, cx, cy)
   return best, bid
 end
 
+-- C.ALARM_SUPPORT_ANY_TYPE: the id of a triggered pill within the radius
+-- of tile (cx, cy), whatever its bonus; nil for none or knob off. The
+-- placement scan skips the pill-type gates on such a tile.
+function M.within(asp, cx, cy)
+  if not C.ALARM_SUPPORT_ANY_TYPE or not asp then return nil end
+  for i = 1, #asp do
+    local a = asp[i]
+    local dx, dy = cx - a.mx, cy - a.my
+    if dx * dx + dy * dy <= asp.r2 then return a.id end
+  end
+  return nil
+end
+
 -- Goal pick: true = this place row skips the type switch and the
 -- commitment. cur = the current goal; asp = M.alarmed of this replan.
 function M.skip_hyst(cur, row_goal, asp)
