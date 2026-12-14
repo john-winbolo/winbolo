@@ -11563,9 +11563,11 @@ static bool renderPlayerPauseNote(ClientSim *cs, uint8_t flags,
     return true;
 }
 
-/* The note shown while the player's own pause is on, with a button that
-   resumes the game. Not shown for the other reasons a single player game is
-   paused: each of those has its own window already.
+/* The note shown while the player's own pause is on, or while the Settings
+   panel holds a single player game, with a button that resumes the game:
+   it ends the player's own pause and closes Settings. Not shown for the
+   other reasons a single player game is paused: each of those has its own
+   window already.
 
    While the player's own pause is off and a game is running, the same note
    shows the server's pause instead (CTRL_PAUSE_STATE), with no button: one
@@ -11582,14 +11584,16 @@ static bool renderPlayerPauseNote(ClientSim *cs, uint8_t flags,
    shortcut still reach the game. It is put in front of every other window
    each frame, the scenario windows among them, so it is not hidden under one
    placed at the top of the view; not while a popup is open, which has to
-   stay in front of it. */
+   stay in front of it. While the Settings panel is open the note goes just
+   behind it instead, so the panel is never covered by it. */
 static void renderPauseNote(ClientSim *cs) {
-    const bool own = userGamePaused();
+    const bool paused = userGamePaused() ||
+                        clientFrontPauseIsOn(CLIENT_FRONT_PAUSE_SETTINGS);
     uint8_t serverFlags = 0;
-    if (!own && cs != nullptr && clientSimIsRunning(cs)) {
+    if (!paused && cs != nullptr && clientSimIsRunning(cs)) {
         serverFlags = clientSimGetServerPauseFlags(cs);
     }
-    if (!own && serverFlags == 0) return;
+    if (!paused && serverFlags == 0) return;
 
     ImGui::SetNextWindowPos(pauseNotePos(), ImGuiCond_Always, ImVec2(0.5f, 0.0f));
     ImGui::SetNextWindowBgAlpha(0.75f);
@@ -11605,17 +11609,22 @@ static void renderPauseNote(ClientSim *cs) {
                                    ImGuiWindowFlags_NoScrollWithMouse |
                                    ImGuiWindowFlags_NoNav;
     if (ImGui::Begin("##pausenote", nullptr, flags)) {
-        if (ImGui::GetCurrentContext()->OpenPopupStack.Size == 0) {
+        ImGuiWindow *settings =
+            s_showSettings ? ImGui::FindWindowByName("###settings") : nullptr;
+        if (settings != nullptr && settings->Active) {
+            ImGui::BringWindowToDisplayBehind(ImGui::GetCurrentWindow(), settings);
+        } else if (ImGui::GetCurrentContext()->OpenPopupStack.Size == 0) {
             ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
         }
         const ImVec4 noteColour(1.0f, 0.9f, 0.47f, 1.0f);
-        if (own) {
+        if (paused) {
             ImGui::AlignTextToFramePadding();
             ImGui::TextColored(noteColour, "%s", langGetText(STR_PAUSE_NOTE));
             ImGui::SameLine();
             if (ImGui::Button(langGetText(STR_PAUSE_RESUME),
                               ImVec2(dialogFontW(80.0f), 0))) {
-                toggleUserPause(cs);
+                if (userGamePaused()) toggleUserPause(cs);
+                s_showSettings = false;
             }
             imguiHandOnHover();
         } else if (!renderPlayerPauseNote(cs, serverFlags, noteColour)) {
