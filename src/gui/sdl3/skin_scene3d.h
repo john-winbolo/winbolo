@@ -71,6 +71,9 @@ extern "C" {
    trees a skin picks (Trees). */
 #define SKIN_SWITCH_OFF     0
 #define SKIN_SWITCH_ON      1
+/* Grid's third word, after Off and On: "Light", the player's setting
+   decides, and the line is drawn as On draws it. */
+#define SKIN_GRID_LIGHT     2
 #define SKIN_TREES_PLAIN    0   /* "Plain": the plain look's round trees */
 #define SKIN_TREES_FIRS     1   /* "Firs": the miniature look's firs */
 /* How many trees a forest square has (TreePlanting): two or three, each put,
@@ -449,8 +452,9 @@ typedef struct SkinScene3d {
        the player's own setting (Grid On or Off, SKIN_SWITCH_*), or
        SKIN_CHOICE_NONE for the player's setting. On, the line is also drawn
        lighter than the ground where the ground is dark, so it shows on black
-       tarmac and black grass; Off keeps it out. Photo mode with its markers
-       hidden leaves it out either way. */
+       tarmac and black grass; Off keeps it out. Light (SKIN_GRID_LIGHT)
+       leaves it to the player's setting and draws it as On does. Photo mode
+       with its markers hidden leaves it out either way. */
     int32_t grid;
     /* Whether a road is laid as the 2D tiles lay it (RoadTile On or Off,
        SKIN_SWITCH_*), or SKIN_CHOICE_NONE for off: On, its asphalt runs

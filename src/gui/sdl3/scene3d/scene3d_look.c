@@ -567,6 +567,8 @@ void scene3dLookFromSkin(Scene3dLook *look, const SkinScene3d *skin) {
     look->frameFlags |= SCENE3D_FRAME_GRID_LIGHT;
   } else if (skin->grid == SKIN_SWITCH_OFF) {
     look->grid = -1;
+  } else if (skin->grid == SKIN_GRID_LIGHT) {
+    look->frameFlags |= SCENE3D_FRAME_GRID_LIGHT;
   }
   if (skin->roadTile == SKIN_SWITCH_ON) {
     look->ground.roadTile = 1;

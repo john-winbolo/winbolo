@@ -399,7 +399,7 @@ typedef struct Scene3dGpuFrame {
                                               ground where the ground is
                                               dark, so it shows on black, in
                                               the plain look (a skin's
-                                              Grid=On) */
+                                              Grid=On or Grid=Light) */
 #define SCENE3D_FRAME_WINDOW       0x80000u /* nothing outside window is
                                                drawn, into the picture or the
                                                shadows, and windowColour is

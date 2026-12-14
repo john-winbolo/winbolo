@@ -23,7 +23,9 @@ all do (REFUSED for any that fails).
   `../classic-smooth/classic_smooth.c` with the helpers they need (renamed
   with an s in front), so this generator builds on its own: tracks, hull,
   dark turret with the side's colour let into its top, gun; the wreck is
-  that tank's own pieces knocked apart. `tank_boat.glb` is the block boat
+  that tank's own pieces knocked about, sat lower than the smooth skin's
+  with the turret resting on the hull, so that the 3D view's cut across
+  the wreck at half its height throws only the turret and gun. `tank_boat.glb` is the block boat
   with the smooth tank on its deck (`BoatDeckHeight=0.0625`). `skin.ini`
   takes the smooth skin's tank keys (muzzle, exhaust and smoke places,
   `TankAerial=0`, so no tank flies a flag).

@@ -1931,8 +1931,8 @@ A skin can also turn the grid on, or off, for everyone who plays with it:
 Grid=On
 ```
 
-- `Grid`, `On` or `Off`: whether the grid is drawn with this skin, whatever
-  the player's "Faint grid on the ground" setting says. With no `Grid` the
+- `Grid`, `On`, `Off` or `Light`: whether the grid is drawn with this
+  skin, whatever the player's "Faint grid on the ground" setting says. With no `Grid` the
   player's setting decides, as before. Photo mode with its markers hidden
   leaves the grid out either way. `On` also draws the line a little lighter
   than the ground where the ground is dark, so it shows on black tarmac and
@@ -1941,9 +1941,11 @@ Grid=On
   a forest (the shade under the crowns, and a tree model's own flat floor
   within a twentieth of a square of the ground), and, with `RoofGrid=Off`,
   on a road's tarmac and kerbs. `WaterGrid` and `RoofGrid` still keep it
-  off water and built tops. Scene3dShot draws the grid as the game does with the
-  setting on: `--grid` draws it even where the skin says `Off`, and
-  `--no-grid` leaves it out.
+  off water and built tops. `Light` leaves it to the player's setting, as
+  with no `Grid`, and draws it as `On` does when the setting has it on: for
+  a skin whose ground is black, where the usual line would not show.
+  Scene3dShot draws the grid as the game does with the setting on: `--grid`
+  draws it even where the skin says `Off`, and `--no-grid` leaves it out.
 
 ### Roads laid as the 2D tiles
 

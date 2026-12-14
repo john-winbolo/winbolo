@@ -148,6 +148,23 @@ int run_scene3d_look_frame(void) {
     UT_ASSERT(after.shadowStrength == 0.25f);
     UT_ASSERT(after.flags == SCENE3D_FRAME_GRID);
 
+    /* Grid: On draws it whatever the setting, and light on dark ground;
+     * Off never; Light leaves it to the setting and draws it light. */
+    skinScene3dClear(&skin);
+    UT_ASSERT(scene3dLookGrid(NULL, true) && !scene3dLookGrid(NULL, false));
+    skin.grid = SKIN_SWITCH_ON;
+    scene3dLookFromSkin(&look, &skin);
+    UT_ASSERT(scene3dLookGrid(&look, false));
+    UT_ASSERT(look.frameFlags & SCENE3D_FRAME_GRID_LIGHT);
+    skin.grid = SKIN_SWITCH_OFF;
+    scene3dLookFromSkin(&look, &skin);
+    UT_ASSERT(!scene3dLookGrid(&look, true));
+    UT_ASSERT(!(look.frameFlags & SCENE3D_FRAME_GRID_LIGHT));
+    skin.grid = SKIN_GRID_LIGHT;
+    scene3dLookFromSkin(&look, &skin);
+    UT_ASSERT(scene3dLookGrid(&look, true) && !scene3dLookGrid(&look, false));
+    UT_ASSERT(look.frameFlags & SCENE3D_FRAME_GRID_LIGHT);
+
     /* No shadow at all is no shadows, not the drawer's own strength. */
     skinScene3dClear(&skin);
     skin.shadow = 0.0f;

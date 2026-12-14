@@ -1359,6 +1359,14 @@ int run_skin_scene3d_values(void) {
     UT_ASSERT_MSG(s.shadow == SKIN_NUMBER_NONE, "an empty number was read");
     UT_ASSERT_MSG(s.hazeDistance == SKIN_NUMBER_NONE, "'nan' was read");
 
+    /* Grid takes Light as well as the switch's words. */
+    skinScene3dParseIni("[Scene3d]\nGrid=Light\n", 21, &s);
+    UT_ASSERT_MSG(s.grid == SKIN_GRID_LIGHT, "Grid=Light gave %d, want %d",
+                  (int)s.grid, SKIN_GRID_LIGHT);
+    skinScene3dParseIni("[Scene3d]\nWaterGrid=Light\n", 26, &s);
+    UT_ASSERT_MSG(s.waterGrid == SKIN_CHOICE_NONE,
+                  "WaterGrid read Light, a word only Grid takes");
+
     /* One key by itself. */
     skinScene3dClear(&s);
     UT_ASSERT(skinScene3dApplyKey(&s, "FOAM", "#123456"));

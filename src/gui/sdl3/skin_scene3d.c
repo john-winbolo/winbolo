@@ -87,6 +87,8 @@ static const char *const kDeckWords[] = {"Planks", "Plain", NULL};
 /* PaletteSky's words, SKIN_SWITCH_OFF first, and Trees', SKIN_TREES_PLAIN
    first. */
 static const char *const kSwitchWords[] = {"Off", "On", NULL};
+/* Grid's words: the switch's, and SKIN_GRID_LIGHT. */
+static const char *const kGridWords[] = {"Off", "On", "Light", NULL};
 static const char *const kTreeWords[] = {"Plain", "Firs", NULL};
 /* BuilderLanding's words, SKIN_LANDING_CANOPY first. */
 static const char *const kLandingWords[] = {"Canopy", "Hover", NULL};
@@ -290,7 +292,7 @@ static const Scene3dKey kScene3dKeys[] = {
     WORD_KEY("WaterGrid",           waterGrid, kSwitchWords),
     WORD_KEY("HorizonSea",          horizonSea, kSwitchWords),
     WORD_KEY("RoofGrid",            roofGrid, kSwitchWords),
-    WORD_KEY("Grid",                grid, kSwitchWords),
+    WORD_KEY("Grid",                grid, kGridWords),
     WORD_KEY("RoadTile",            roadTile, kSwitchWords),
     WORD_KEY("BridgePosts",         bridgePosts, kSwitchWords),
     WORD_KEY("CraterTile",          craterTile, kSwitchWords),

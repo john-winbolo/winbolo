@@ -462,8 +462,9 @@ static void writeModel(const char *name, int what, int param, Builder build, voi
 /* ------------------------------------------------------------------ */
 
 /* The tank and wreck come from ../classic-smooth/classic_smooth.c
- * (tankBody, buildTank and buildWreck), copied here unchanged in shape and
- * colour: the classic tank sprite read as plain low-poly solids. The
+ * (tankBody, buildTank and buildWreck), copied here unchanged in colour and,
+ * but for the wreck's heights, in shape: the classic tank sprite read as
+ * plain low-poly solids. The
  * helpers it needs are copied with an s in front of their names, so that
  * they sit beside this file's own. */
 
@@ -689,47 +690,62 @@ static bool buildTank(Scene3dMesh *out, const uint8_t team[4], void *ctx) {
   return true;
 }
 
-/* The wreck: the tank's own pieces, knocked apart (classic_smooth.c's
- * buildWreck). */
+/* The wreck's heights. When a tank blows up the 3D view cuts the wreck file
+ * across at half its height (SCENE3D_WRECK_CUT_SHARE) and throws what is
+ * above with the fireball. So the hull and the tracks are sat down below
+ * WRECK_HULL_TOP and the turret rests over them from WRECK_TURRET_FOOT:
+ * the cut, half of the turret's top, falls in the gap between, and the
+ * turret and its gun are all that is thrown. */
+#define WRECK_HULL_TOP    0.11f
+#define WRECK_TURRET_FOOT 0.13f
+#define WRECK_TURRET_TALL 0.11f
+
+/* The wreck: the tank's own pieces, knocked about (classic_smooth.c's
+ * buildWreck, lower, with the turret left on the hull). */
 static bool buildWreck(Scene3dMesh *out, const uint8_t team[4], void *ctx) {
   (void)out; (void)team; (void)ctx;
   float R[9];
   /* hull, sat down and slewed */
   uint32_t f = M->vertCount;
   sPc(P_GREY);
-  sBlk(-0.19f, 0.0f, -0.30f, 0.19f, 0.15f, 0.34f);
+  sBlk(-0.19f, 0.0f, -0.30f, 0.19f, WRECK_HULL_TOP, 0.34f);
   sTurnY(f, 0.25f, 0, 0);
-  /* left track, still on; right track thrown off and lying on its side */
-  static const float prof[8][2] = {{-0.34f, 0.05f}, {-0.29f, 0.0f}, {0.33f, 0.0f}, {0.38f, 0.05f},
-                                   {0.38f, 0.12f},  {0.34f, 0.16f}, {-0.29f, 0.16f}, {-0.35f, 0.11f}};
+  /* left track, still on, squashed as low as the hull; right track thrown
+     off and lying on its side, thinner, as low again */
+  static const float prof[8][2] = {{-0.34f, 0.035f}, {-0.29f, 0.0f}, {0.33f, 0.0f}, {0.38f, 0.035f},
+                                   {0.38f, 0.08f},   {0.34f, 0.105f}, {-0.29f, 0.105f}, {-0.35f, 0.075f}};
   sPc(P_WHITE);
   f = M->vertCount;
   sExtrudeX(8, prof, -0.31f, -0.19f);
   sTurnY(f, 0.25f, 0, 0);
   f = M->vertCount;
-  sExtrudeX(8, prof, -0.06f, 0.06f);
+  sExtrudeX(8, prof, -0.045f, 0.045f);
   {
     float piv[3] = {0, 0, 0};
     sRotAxis(R, 0, 0, 1, -PI_F / 2 + 0.15f);
     sXform(f, R, piv);
-    /* now lying with its face up; move it out east */
+    /* now lying with its face up; move it out east, its foot on the
+       ground */
+    float lo = 1e9f;
+    for (uint32_t i = f; i < M->vertCount; i++) lo = fminf(lo, M->verts[i].pos[1]);
     for (uint32_t i = f; i < M->vertCount; i++) {
-      M->verts[i].pos[0] += 0.36f;
-      M->verts[i].pos[1] += 0.06f;
+      M->verts[i].pos[0] += 0.34f;
+      M->verts[i].pos[1] -= lo;
     }
-    sTurnY(f, -0.35f, 0.36f, 0);
+    sTurnY(f, -0.35f, 0.34f, 0);
   }
-  /* turret knocked off to the east, on its side, the gun pointing away */
+  /* turret knocked round on its ring and off the middle, resting on the
+     hull's back, the gun out over the right side */
   f = M->vertCount;
   sPc(P_BLACK);
-  sBlk(-0.145f, 0.0f, -0.15f, 0.145f, 0.11f, 0.15f);
+  sBlk(-0.145f, 0.0f, -0.15f, 0.145f, WRECK_TURRET_TALL, 0.15f);
   sPc(P_WHITE);
   sBlk(-0.03f, 0.025f, -0.42f, 0.03f, 0.085f, -0.14f);
   sTurnY(f, 2.2f, 0, 0);
   for (uint32_t i = f; i < M->vertCount; i++) {
-    M->verts[i].pos[0] += 0.05f;
-    M->verts[i].pos[2] += 0.12f;
-    M->verts[i].pos[1] += 0.15f;
+    M->verts[i].pos[0] += 0.02f;
+    M->verts[i].pos[2] += 0.06f;
+    M->verts[i].pos[1] += WRECK_TURRET_FOOT;
   }
   return true;
 }
@@ -2256,9 +2272,9 @@ static const char *kIni =
   "; and none on a filled block's flat top or any other built top: those\n"
   "; are one even colour, lighter or darker only by the light\n"
   "RoofGrid=Off\n"
-  "; Andrew: the faint grid is always on with this skin, lighter than the\n"
-  "; black tarmac and grass so it shows on them\n"
-  "Grid=On\n"
+  "; the faint grid only where the player turns it on, and then lighter\n"
+  "; than the black tarmac and grass so it shows on them\n"
+  "Grid=Light\n"
   "; a filled block's flat roof is the solid blend, no felt laps on it\n"
   "FlatRoofMaterial=Plain\n"
   "PillPickUp=Off\n"
