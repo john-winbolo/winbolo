@@ -541,6 +541,9 @@ void scene3dEntitiesSetStyle(uint32_t style);
 typedef struct Scene3dEntityState Scene3dEntityState;
 int scene3dEntitiesClearingsIn(const Scene3dEntityState *state,
                                float (*clear)[4], int max);
+/* Which of those clearings is the player's own tank's, -1 for none: the
+ * drawer tinges the trees between it and the eye over it. */
+int scene3dEntitiesSelfClearingIn(const Scene3dEntityState *state);
 /* The squares in sight that have just become forest, whose trees the drawer
  * grows up out of the ground: for each, the square's x and y, how far its
  * trees have grown, 0..1, and the height of the ground at its middle.

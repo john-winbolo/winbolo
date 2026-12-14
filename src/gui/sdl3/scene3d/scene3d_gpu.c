@@ -98,6 +98,12 @@
  * shape. */
 #define SCENE3D_THIN_KEEP 0.40f
 #define SCENE3D_THIN_SOFT 0.80f
+/* But over the player's own tank, a tree between it and the eye
+ * (scene3d.vert.hlsl, occluderAt) is drawn as a tinge of its own colour in
+ * place of the grey, so the tank reads as inside the forest: how much of
+ * the tree shows there. The line round the tank is drawn over it,
+ * untinged. */
+#define SCENE3D_OCCLUDER_TANK_TINT 0.5f
 
 /* The trees cut away in front of a tank or a builder (Scene3dGpuDraw.cut):
  * those within a clearing's reach and SCENE3D_CUT_MARGIN more of the line
@@ -216,6 +222,10 @@ typedef struct Scene3dVertexUniforms {
   /* The draw's turret turned (Scene3dGpuDraw.turret): how far, and the x
    * and z it turns about; 0 turns nothing. */
   float turret[4];
+  /* The player's own tank, for the trees between it and the eye: its
+   * middle, and SCENE3D_OCCLUDER_TANK_TINT; all 0 in a frame with no such
+   * tank, and as the light sees the mesh. */
+  float occluder[4];
 } Scene3dVertexUniforms;
 
 /* Rows of four that hold a number for each of painted ground's surfaces. */
@@ -4512,6 +4522,19 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
           ? (float)scene3dEntitiesClearingsIn(gpu->entities, fu->fadeAt,
                                               SCENE3D_CLEARINGS_MAX)
           : 0.0f;
+  /* And which of them is the player's own tank, whose trees between it and
+   * the eye are tinged over it rather than grey. */
+  SDL_zeroa(gpu->vertexUniforms.occluder);
+  {
+    int count = (int)(fu->fade[0] + 0.5f);
+    int self = count > 0 ? scene3dEntitiesSelfClearingIn(gpu->entities) : -1;
+    if (self >= 0 && self < count) {
+      for (int k = 0; k < 3; k++) {
+        gpu->vertexUniforms.occluder[k] = fu->fadeAt[self][k];
+      }
+      gpu->vertexUniforms.occluder[3] = SCENE3D_OCCLUDER_TANK_TINT;
+    }
+  }
   fu->fade[1] = 0.0f;
   fu->fade[2] = SCENE3D_THIN_KEEP;
   fu->fade[3] = SCENE3D_THIN_SOFT;
@@ -6363,10 +6386,12 @@ static void scene3dCutTrees(Scene3dGpu *gpu) {
  * of them is left, then that one see-through over everything else, smoke
  * and bursts on the tank among it. One layer and no more, so they need no
  * sorting, and what is behind them shows the same however many trees stand
- * in the way. Without the mask's pipelines the same two passes take every
- * pixel of them. In a frame that is finished the depth pass also writes
- * their distance, marked as theirs, so the creases run on round them as
- * round the rest and are let go by over what shows through them. */
+ * in the way. Over the player's own tank one between it and the eye is a
+ * tinge of its own colour (SCENE3D_OCCLUDER_TANK_TINT), not grey. Without
+ * the mask's pipelines the same two passes take every pixel of them. In a
+ * frame that is finished the depth pass also writes their distance, marked
+ * as theirs, so the creases run on round them as round the rest and are let
+ * go by over what shows through them. */
 static void scene3dCutTreesThrough(Scene3dGpu *gpu) {
   if (gpu->thinnedCount == 0 || gpu->pass == NULL) {
     gpu->thinnedCount = 0;

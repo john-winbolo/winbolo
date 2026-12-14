@@ -309,6 +309,23 @@ int run_scene3d_entities_lists(void) {
         }
         UT_ASSERT(ownTank == 1 && ownMan == 1);
         UT_ASSERT(others == SCENE3D_CLEARINGS_MAX - 2);
+        /* And the list says which is the player's own tank, the one the
+         * trees between it and the eye are tinged over; not his builder. */
+        k = scene3dEntitiesSelfClearingIn(es);
+        UT_ASSERT(k >= 0 && k < SCENE3D_CLEARINGS_MAX);
+        UT_ASSERT(clear[k][3] == SCENE3D_CLEARING_TANK &&
+                  clear[k][0] > 115.0f && clear[k][0] < 116.0f);
+        /* With no tank of the player's own, there is none, though his
+         * builder still has a clearing. */
+        crowd.pos[MAX_TANKS - 1].frame = TANK_EVIL_0;
+        scene3dEntitiesBuildIn(es, placed, MAX_TANKS + 3, &crowd, &many, NULL,
+                               om, NULL);
+        UT_ASSERT(scene3dEntitiesSelfClearingIn(es) == -1);
+        scene3dEntityStateDestroy(es);
+        /* Nor before anything is built. */
+        es = scene3dEntityStateCreate();
+        UT_ASSERT(es != NULL);
+        UT_ASSERT(scene3dEntitiesSelfClearingIn(es) == -1);
         scene3dEntityStateDestroy(es);
     }
 

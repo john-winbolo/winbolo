@@ -84,6 +84,11 @@ cbuffer VertexUniforms : register(b0, space1) {
      how far, radians clockwise seen from above; y and z the x and z in the
      model's own space it turns about. x 0 turns nothing. */
   float4   uTurret;
+  /* The player's own tank, for the trees between it and the eye
+     (occluderAt, below): xyz its middle, w how much of such a tree shows
+     over the tank where trees hide it, which is more than 0; all 0 for no
+     such tank, and as the light sees the mesh. */
+  float4   uOccluder;
 };
 
 /* The flood map (scene3dFloodMapFill in scene3d_flood.h): for each point
@@ -109,7 +114,11 @@ struct VertexOutput {
   float  distance : TEXCOORD4; /* from the eye, along the way it looks */
   float2 extra    : TEXCOORD5; /* a track's links: how far round the loop this
                                   point has come, in links, and how blurred
-                                  they are by speed, 0..1 */
+                                  they are by speed, 0..1; for a tree, x how
+                                  much of it shows over the player's own
+                                  tank (uOccluder.w) and y how far it stands
+                                  between the eye and that tank, 0..1
+                                  (occluderAt) */
   float2 tag      : TEXCOORD6; /* the material the vertex names, without
                                   where its tree's trunk is, or -1 for none;
                                   and what it carries */
@@ -282,6 +291,54 @@ float windGust(float t, float2 foot) {
   float swell = 0.65 * sin(t * 0.47 + along * 0.3) +
                 0.35 * sin(t * 0.29 + along * 0.17 + across * 0.13 + 2.1);
   return smoothstep(WIND_GUST_LOW, WIND_GUST_HIGH, swell);
+}
+
+/* The trees between the eye and the player's own tank, which the fragment
+ * shader draws over the tank as a tinge of their own colour where they hide
+ * it (SCENE3D_OCCLUDER_TANK_TINT in scene3d_gpu.c): those whose trunk
+ * stands within OCCLUDER_NEAR of the line from the tank's middle towards the
+ * eye, seen from above, easing to none at OCCLUDER_FAR; not those more than
+ * OCCLUDER_BEHIND behind the tank; and only where that line is still lower
+ * than OCCLUDER_TOP over the ground under the tank, which a tree's top
+ * reaches. The line is as long as the fragment shader's cutAway lays it. A
+ * whole tree, its far crown and a crown in a forest's middle all say where
+ * their trunk is, so each is all of it such a tree or none of it. */
+#define OCCLUDER_RISE        3.0  /* CUT_RISE, SCENE3D_CUT_RISE */
+#define OCCLUDER_LONGEST     8.0  /* CUT_LONGEST, SCENE3D_CUT_LONGEST */
+#define OCCLUDER_NEAR        0.45
+#define OCCLUDER_FAR         0.70
+#define OCCLUDER_BEHIND      0.15
+#define OCCLUDER_BEHIND_SOFT 0.15
+#define OCCLUDER_TOP         1.0
+#define OCCLUDER_TOP_SOFT    0.15
+#define OCCLUDER_MIDDLE      0.25 /* SCENE3D_CLEARING_TANK_MIDDLE */
+
+/* 1 where a tree whose trunk meets the ground at `foot` stands all the way
+ * between the eye and the player's own tank, 0 where it does not. */
+float occluderAt(float2 foot) {
+  float3 at = uOccluder.xyz;
+  float3 toEye = uEye.xyz - at;
+  float most = length(toEye);
+  if (most < 1e-4) {
+    return 0.0;
+  }
+  float3 way = toEye / most;
+  most = min(most, min(OCCLUDER_LONGEST, OCCLUDER_RISE / max(way.y, 0.05)));
+  float2 rel = foot - at.xz;
+  float flat2 = dot(way.xz, way.xz);
+  float along = 0.0;
+  float hit = 1.0;
+  if (flat2 > 1e-6) {
+    along = clamp(dot(rel, way.xz) / flat2, 0.0, most);
+    hit = smoothstep(-OCCLUDER_BEHIND - OCCLUDER_BEHIND_SOFT, -OCCLUDER_BEHIND,
+                     dot(rel, way.xz) * rsqrt(flat2));
+  }
+  hit *= 1.0 - smoothstep(OCCLUDER_NEAR, OCCLUDER_FAR,
+                          length(rel - way.xz * along));
+  float over = way.y * along + OCCLUDER_MIDDLE;
+  hit *= 1.0 - smoothstep(OCCLUDER_TOP - OCCLUDER_TOP_SOFT,
+                          OCCLUDER_TOP + OCCLUDER_TOP_SOFT, over);
+  return hit;
 }
 
 /* The wind on a tree whose trunk meets the ground at `foot`, at time `t`:
@@ -529,6 +586,13 @@ VertexOutput main(VertexInput input) {
         ? world.xz - float2((treeEast - 64.0) / 128.0,
                             (treeSouth - 64.0) / 128.0)
         : world.xz;
+    /* Between the eye and the player's own tank: how far, the same at each
+     * of the tree's vertices, and how much of it shows over the tank, for
+     * the fragment shader beside a track's links, which a tree has none
+     * of. */
+    if (uOccluder.w > 0.0) {
+      output.extra = float2(uOccluder.w, occluderAt(treeFoot));
+    }
     /* SCENE3D_CARRY_NO_SHADOW is for whoever sorts the triangles. */
     if (canopy && carried > 3.5) {
       carried -= 4.0;

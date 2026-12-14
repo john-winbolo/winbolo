@@ -44,7 +44,9 @@
  * is done: solid where the cut mask holds no tank's silhouette, and inside
  * one see-through, the nearest of them alone (uFade.y). Where a pixel is
  * cut comes from where it is and nothing else, so a tree needs nothing in
- * its vertices for it.
+ * its vertices for it. Over the player's own tank, a tree between it and
+ * the eye is drawn as a tinge of its own colour in place of the grey
+ * (tinge), which the vertex shader works out for the whole tree.
  *
  * Walls and the ground that hide one are marked in the cut mask too
  * (uFade.y -5, wallAt), and once the sky is drawn the tank or the builder is
@@ -167,7 +169,10 @@ cbuffer FragmentUniforms : register(b0, space3) {
                             mask, z its colour, -4 writes where they are
                             into it. z: how much of a tree shows where it is
                             thinned all the way; w: how far past its reach
-                            the thinning dies away (in the shadow map) */
+                            the thinning dies away (in the shadow map). With
+                            -2 a tree between the eye and the player's own
+                            tank shows over that tank as a tinge of its own
+                            colour in place of this (tinge, below) */
   float4   uFadeAt[16];  /* xyz: where a tank or a builder stands, in
                             world space, at its middle's height; w: how far
                             round it trees are thinned all the way */
@@ -335,7 +340,9 @@ struct FragmentInput {
   float2 uv       : TEXCOORD2;
   float4 colour   : TEXCOORD3;
   float  distance : TEXCOORD4;
-  float2 extra    : TEXCOORD5; /* a track's links and their blur */
+  float2 extra    : TEXCOORD5; /* a track's links and their blur; a tree's
+                                  tinge over the player's own tank and how
+                                  far it stands between the eye and it */
   float2 tag      : TEXCOORD6; /* the material named, -1 for none, and what
                                   it carries */
   float2 smear    : TEXCOORD7; /* a textured track's smear at full blur */
@@ -3357,6 +3364,9 @@ float4 SCENE3D_SHADE(FragmentInput input) : SV_Target0 {
    * the shadow map round where it stands, in the picture along the line
    * from it to the eye. */
   float thin = 0.0;
+  /* And how much of a tree over the player's own tank is a tinge of its
+   * colour rather than the cut trees' grey (uFade.y -2). */
+  float tinge = 0.0;
   if (uFade.x > 0.5 && input.tag.x > -0.5) {
     float named = floor(input.tag.x + 0.5);
     if ((named > 8.5 && named < 9.5) || (named > 12.5 && named < 13.5) ||
@@ -3403,12 +3413,21 @@ float4 SCENE3D_SHADE(FragmentInput input) : SV_Target0 {
       maskOut = float4(0.0, 1.0, 0.0, 0.0);
     }
   } else if (uFade.y < -0.5) {
-    bool tank = uSolid.Load(int3(int2(input.pixelPos.xy), 0)).r > 0.5;
+    float4 cut = uSolid.Load(int3(int2(input.pixelPos.xy), 0));
+    bool tank = cut.r > 0.5;
     if (thin <= 0.0 || tank != (uFade.y < -1.5)) {
       discard;
     }
     /* Solid outside a silhouette, see-through all the way inside one. */
     thin = tank ? 1.0 : 0.0;
+    /* Over the player's own tank (b a quarter, SCENE3D_CUT_SELF), a tree
+     * between it and the eye is drawn as a tinge of its own colour in place
+     * of the cut trees' grey, as much of it as the vertex shader's
+     * occluderAt says it is such a tree (extra.y, with how much of it shows
+     * in extra.x). */
+    if (tank && cut.b > 0.125 && cut.b < 0.375) {
+      tinge = saturate(input.extra.y);
+    }
   } else if (uFade.y < 0.5) {
     if (thin > 0.0) {
       discard;
@@ -4918,11 +4937,12 @@ float4 SCENE3D_SHADE(FragmentInput input) : SV_Target0 {
     colour.a = 1.0 - uFade.z;
   } else if ((uFade.y > 0.5 && uFade.y < 1.5) ||
              (uFade.y < -1.5 && uFade.y > -2.5)) {
-    colour.a = lerp(1.0, uFade.z, thin);
-    /* A thinned tree loses its colour as well, by THIN_GREY. */
+    colour.a = lerp(lerp(1.0, uFade.z, thin), input.extra.x, tinge);
+    /* A thinned tree loses its colour as well, by THIN_GREY, but for the
+     * tinge over the player's own tank, which keeps it. */
     float grey = dot(colour.rgb, float3(0.299, 0.587, 0.114));
     colour.rgb = lerp(colour.rgb, float3(grey, grey, grey),
-                      saturate(thin * THIN_GREY));
+                      saturate(thin * THIN_GREY * (1.0 - tinge)));
   }
   /* Nothing is darker than black. A colour below nothing in any part would
    * be spread by the glow, and the final pass's grade, which keeps a

@@ -1477,6 +1477,9 @@ struct Scene3dEntityState {
   float    clear[SCENE3D_CLEARINGS_MAX][4];
   int      clearCount;
   int      clearOwn; /* how many of them, first, are the player's own */
+  /* Which of them is the player's own tank, -1 for none: the trees between
+     it and the eye are tinged over it (scene3dEntitiesSelfClearingIn). */
+  int      clearSelf;
   /* For the camera. */
   float    shake;
   bool     selfSeen;
@@ -1649,7 +1652,10 @@ static float fxWaterLevelAt(const Scene3dEntityState *es,
 Scene3dEntityState *scene3dEntityStateCreate(void) {
   Scene3dEntityState *es =
       (Scene3dEntityState *)calloc(1, sizeof(Scene3dEntityState));
-  if (es != NULL) fxUsePalette(es);
+  if (es != NULL) {
+    es->clearSelf = -1;
+    fxUsePalette(es);
+  }
   return es;
 }
 
@@ -3822,25 +3828,35 @@ int scene3dEntitiesClearingsIn(const Scene3dEntityState *state,
   return count;
 }
 
+int scene3dEntitiesSelfClearingIn(const Scene3dEntityState *state) {
+  const Scene3dEntityState *es = state != NULL ? state : &gDefault;
+  return es->clearSelf >= 0 && es->clearSelf < es->clearCount
+             ? es->clearSelf
+             : -1;
+}
+
 /* y is the height of the middle of what stands there. The player's own tank
    and builder (own) go before every other, so they keep theirs when there
    are more than SCENE3D_CLEARINGS_MAX: one of them takes the place of the
-   last other one in the list when it is full. */
-static void fxClearing(Scene3dEntityState *es, float x, float y, float z,
-                       float reach, bool own) {
+   last other one in the list when it is full. Returns where in the list it
+   went, -1 where it was left out. */
+static int fxClearing(Scene3dEntityState *es, float x, float y, float z,
+                      float reach, bool own) {
   float *c;
   int at = own ? es->clearOwn : es->clearCount;
-  if (at >= SCENE3D_CLEARINGS_MAX) return;
+  if (at >= SCENE3D_CLEARINGS_MAX) return -1;
   if (es->clearCount >= SCENE3D_CLEARINGS_MAX) es->clearCount--;
   memmove(es->clear[at + 1], es->clear[at],
           (size_t)(es->clearCount - at) * sizeof(es->clear[0]));
   es->clearCount++;
   if (own) es->clearOwn++;
+  if (es->clearSelf >= at) es->clearSelf++;
   c = es->clear[at];
   c[0] = x;
   c[1] = y;
   c[2] = z;
   c[3] = reach;
+  return at;
 }
 
 bool scene3dEntitiesTakeBuiltIn(Scene3dEntityState *state) {
@@ -9665,6 +9681,7 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
   es->selfSeen = false;
   es->clearCount = 0;
   es->clearOwn = 0;
+  es->clearSelf = -1;
   if (effects && om != NULL) fxWatchGround(es, om, heights, tanks);
 
   if (tanks != NULL) {
@@ -9674,6 +9691,7 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
       uint8_t flags = 0;
       int dir = 0;
       float x, z;
+      int clearAt;
 
       if (!scene3dEntityTankFrame(t->frame, &dir, &flags)) {
         /* The player's own tank is listed while it is dead, with a frame
@@ -9741,9 +9759,11 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
       memcpy(p->name, t->playerName, sizeof(p->name));
       p->name[sizeof(p->name) - 1] = '\0';
 
-      fxClearing(es, x, p->pos[1] + SCENE3D_CLEARING_TANK_MIDDLE, z,
-                 SCENE3D_CLEARING_TANK, (flags & SCENE3D_ENT_SELF) != 0);
+      clearAt = fxClearing(es, x, p->pos[1] + SCENE3D_CLEARING_TANK_MIDDLE,
+                           z, SCENE3D_CLEARING_TANK,
+                           (flags & SCENE3D_ENT_SELF) != 0);
       if (flags & SCENE3D_ENT_SELF) {
+        es->clearSelf = clearAt;
         es->selfSeen = true;
         es->selfSank = false;
         memcpy(es->selfPos, p->pos, sizeof(es->selfPos));
