@@ -6769,7 +6769,18 @@ function Brain.think(info)
       local pmx = state.goal.pill_mx or gmx
       local pmy = state.goal.pill_my or gmy
       local p = W.pill_at(world, pmx, pmy)
-      if not p or (p.owner ~= "friendly" and p.owner ~= "allied")
+      -- C.DEFEND_DEAD_PILL: a dead-pill defend holds while the pill is still
+      -- our dead pill and an enemy tank is near it (goals.defend_dead_hold).
+      -- The alarm test below is not asked for it.
+      local _dead_def = C.DEFEND_DEAD_PILL and state.goal.dead_pill
+      if _dead_def then
+        local _dok, _dwhy = goals.defend_dead_hold(state, p)
+        if not _dok then
+          goal_valid = false
+          print2(string.format("DEFEND_DEAD_END t=%d pill@(%d,%d) reason=%s -- dropping the dead-pill defend goal",
+            now, pmx, pmy, _dwhy))
+        end
+      elseif not p or (p.owner ~= "friendly" and p.owner ~= "allied")
          or p.health == 0 then goal_valid = false end
       -- ALARM MODE (2026-09-06, C.DEFEND_ALARM_MODE): the alarm is a
       -- PRECONDITION, not a bid.  The tick any of its conditions stops
@@ -6789,7 +6800,7 @@ function Brain.think(info)
       -- C.DEFEND_ALARM_CLOSE_BY_STATE (2026-12-07) replaces the interrupt: a
       -- plain defend_pill inside MIN_DIST has ARRIVED, the status says off
       -- here, and it stamps the pill's arrive hold (p._alarm_hold_until).
-      if goal_valid and C.DEFEND_ALARM_MODE and p then
+      if goal_valid and C.DEFEND_ALARM_MODE and p and not _dead_def then
         local _al_on, _al_why = goals.defend_alarm_status(
           state, world, info, p, now,
           bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8))
@@ -10783,9 +10794,17 @@ function Brain.think(info)
   -- pick_goal see a clean slate — repair runs autonomously from here.
   if state._repair_dispatched then
     state._repair_dispatched = nil
-    attack.clear_attack_goal(state, "repair_pill dispatched to LGM")
-    if BRAIN_DEBUG_MODE then
-      print(string.format(TAG .. " t=%d REPAIR dispatched, clearing goal", now))
+    -- C.DEFEND_DEAD_PILL: a dead-pill defend keeps the goal while the
+    -- builder rebuilds; the tank stays to cover the pill.
+    if C.DEFEND_DEAD_PILL and state.goal and state.goal.kind == "defend_pill"
+       and state.goal.dead_pill then
+      print2(string.format("DEFEND_DEAD_REBUILD_SENT t=%d pill@(%d,%d) -- keeping the defend goal",
+        now, state.goal.pill_mx or -1, state.goal.pill_my or -1))
+    else
+      attack.clear_attack_goal(state, "repair_pill dispatched to LGM")
+      if BRAIN_DEBUG_MODE then
+        print(string.format(TAG .. " t=%d REPAIR dispatched, clearing goal", now))
+      end
     end
   end
   local t_build1 = clock_us()
