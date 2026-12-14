@@ -1939,6 +1939,7 @@ function M.set_mode(state, world, info, goal)
   local kind = goal.kind
 
   b.mode           = goal_mode(kind, goal)
+  b.place_nodispatch = nil -- C.BUILDER_POOL_PLACE_NODISPATCH_IDLE
   b.bg_wall        = nil
   b.spare_panic    = nil
   b.alarm_support  = nil   -- C.ALARM_SUPPORT_PLACE (M.alarm_support_bg)
@@ -2236,6 +2237,11 @@ function M.set_mode(state, world, info, goal)
     local _pp_ok = close_enough and (info.carried_pills or 0) > 0
        and info.man_status == C.LGM_INTANK and not info.inboat
     print2(string.format("PLACE_PILL_SETMODE t=%d goal=(%d,%d) tank=(%d,%d) pdist=%d ldist=%.1f emerg=%s carried=%d man=%d inboat=%s%s -> %s", state.tick or 0, goal.mx, goal.my, tmx, tmy, pdist, ldist, tostring(goal._place_forced or false), info.carried_pills or 0, info.man_status or -1, tostring(info.inboat), (goal._focus_spike and " focus_spike=true" or "") .. (few_hold and string.format(" few_choices_hold=%d", goal._place_n_cands or -1) or ""), _pp_ok and "place_pill" or "no-dispatch"))
+    -- C.BUILDER_POOL_PLACE_NODISPATCH_IDLE: no send this tick, so the
+    -- builder pool may treat the man as idle (builder_pool.eligibility).
+    if not _pp_ok and C.BUILDER_POOL_PLACE_NODISPATCH_IDLE then
+      b.place_nodispatch = true
+    end
     if _pp_ok then
       -- Edge-triggered: one line per (target, trigger), not one per tick the
       -- mode holds (2273 lines for 9 dispatches in 20260831_000722). The

@@ -1909,6 +1909,7 @@ function M.set_mode(state, world, info, goal)
   local kind = goal.kind
 
   b.mode           = goal_mode(kind, goal)
+  b.place_nodispatch = nil -- C.BUILDER_POOL_PLACE_NODISPATCH_IDLE
   b.bg_wall        = nil
   b.spare_panic    = nil
   b.alarm_support  = nil   -- C.ALARM_SUPPORT_PLACE (M.alarm_support_bg)
@@ -2192,6 +2193,11 @@ function M.set_mode(state, world, info, goal)
                          or deep_send
     local _pp_ok = close_enough and (info.carried_pills or 0) > 0
        and info.man_status == C.LGM_INTANK and not info.inboat
+    -- C.BUILDER_POOL_PLACE_NODISPATCH_IDLE: no send this tick, so the
+    -- builder pool may treat the man as idle (builder_pool.eligibility).
+    if not _pp_ok and C.BUILDER_POOL_PLACE_NODISPATCH_IDLE then
+      b.place_nodispatch = true
+    end
     if _pp_ok then
       -- Edge-triggered: one line per (target, trigger), not one per tick the
       -- mode holds (2273 lines for 9 dispatches in 20260831_000722). The

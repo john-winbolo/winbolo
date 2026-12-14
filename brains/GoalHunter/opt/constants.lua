@@ -4811,6 +4811,14 @@ M.PLACE_GATE_STALE_TICKS = 2
 -- Anticipatory reasoning: enemy intercept (TTK vs TTI)
 -- -------------------------------------------------------------------------
 M.INTERCEPT_PENALTY        = 30    -- cost added when enemy tank may arrive before we finish (was 120: with the ratio cap of 2 it fired as +240 on nearly every take with any enemy inside INTERCEPT_MAX_RANGE ??? far too harsh; 30 caps the effect at +60)
+-- CAPTURE_OWN_DEAD_NO_INTERCEPT (2026-12-14, HELM; hvm9 g18 bot1 t=10316-10409,
+-- our dead pill #14 priced 123-163 with intercept 46-59 while enemy p3 took it
+-- at t=11002): the capture_pill price adds no INTERCEPT_PENALTY when the
+-- target is our own team's dead pill on the map (health 0, not carried, the
+-- engine still reports it as ours). An enemy tank that is closer is the threat
+-- we must answer, not a reason to give the pill away. CAPTURE_PRICE logs
+-- "intercept=0.0(own_dead_waived)". MAST / KEEL: false.
+M.CAPTURE_OWN_DEAD_NO_INTERCEPT = true
 M.INTERCEPT_SAFETY_MARGIN  = 0.8   -- TTK must be < TTI ?? this to avoid penalty
 M.TTK_TICKS_PER_HIT        = 8     -- conservative: ticks per effective shell hit on pill
 M.INTERCEPT_MAX_RANGE      = 20    -- only consider enemy tanks within this range of pill
@@ -7733,6 +7741,36 @@ M.DEFEND_ALARM_THREAT_TILES = 10
 -- p1 drove onto the pill square beside enemy pill #10 and died in its fire.
 -- Log DEFEND_STAY.  goals.lua M.defend_stay_spot.  KEEL / MAST: false.
 M.DEFEND_STAY_SPOT = true
+-- DEFEND_DEAD_PILL (Andrew, 2026-12-14, HELM; hvm9 g18: our pill #14 died
+-- at t=10105 four tiles from bot1, enemy p3 picked it up at t=11002 with no
+-- answer). defend_pill may target our own team's DEAD pill (health 0, on the
+-- map, not carried). The alarm pool rejected dead pills as "dead".
+-- Row (goals.lua M.defend_dead_check), all must hold:
+--   * a visible enemy tank within DEFEND_DEAD_PILL_ENEMY_TILES of the pill;
+--   * our tank within DEFEND_DEAD_PILL_MAX_TANK_TILES of the pill;
+--   * we saw the pill die (p._died_tick) at most DEFEND_DEAD_PILL_RECENT_TICKS
+--     ago (no death tick seen -> no row);
+--   * armour >= DEFEND_DEAD_PILL_MIN_ARMOUR and shells >=
+--     DEFEND_DEAD_PILL_MIN_SHELLS, unless we are already inside
+--     DEFEND_ARRIVE_RADIUS;
+--   * enemy tanks near the pill do not outnumber us + allied tanks near it.
+-- Cost: DEFEND_DEAD_PILL_BASE_COST + the defend travel cost, then the usual
+-- selection multipliers. No hysteresis waiver, no heat (an alarm-only path).
+-- The goal carries goal.repair, so builder_pool.repair_feeder seeds the
+-- rebuild (needs BUILDER_POOL_TREES_REBUILD trees) once in reach; the seeded
+-- dispatch does not end this goal. The goal ends when the pill is alive
+-- again, no longer ours, or no visible enemy tank is within
+-- DEFEND_DEAD_PILL_ENEMY_TILES. Swap rule (Andrew): if the final ranking has
+-- this defend row #1 and capture_pill of the SAME pill #2, capture runs, and
+-- keeps running on later replans while the defend row is #1 (log
+-- DEFEND_DEAD_SWAP). Log: DEFEND_DEAD, DEFEND_DEAD_END. MAST / KEEL: false.
+M.DEFEND_DEAD_PILL                = true
+M.DEFEND_DEAD_PILL_ENEMY_TILES    = 8     -- Andrew, 2026-12-14
+M.DEFEND_DEAD_PILL_MAX_TANK_TILES = 15    -- Andrew, 2026-12-14
+M.DEFEND_DEAD_PILL_RECENT_TICKS   = 1500  -- brain ticks (30 s). Andrew, 2026-12-14
+M.DEFEND_DEAD_PILL_MIN_ARMOUR     = 15    -- Andrew, 2026-12-14
+M.DEFEND_DEAD_PILL_MIN_SHELLS     = 5     -- Andrew, 2026-12-14
+M.DEFEND_DEAD_PILL_BASE_COST      = 30    -- Andrew, 2026-12-14
 -- ALARM HEAT (Andrew, Nov 18).  While we hold an alarm-mode defend_pill goal
 -- for pill D and enemy tank E is at D, heat a friendly pill with the
 -- attack_tank heat volley (attack.lua defend_heat_steer; same rules as
@@ -10087,6 +10125,19 @@ M.BUILDER_POOL_IDLE_MODES = {
 -- owner=capture_pill/opportunistic instead of elig=no: mode_owned (gather).
 -- false = "gather" as before. KEEL false.
 M.CAPTURE_PILL_BUILDER_FREE = true
+-- BUILDER_POOL_PLACE_NODISPATCH_IDLE (2026-12-14, HELM; hvm9 g18 bot1
+-- t=9997-10105, pill #14 lost 4 tiles from an idle builder): while a
+-- place_pill_strategic goal is in its no-dispatch state (builder.set_mode's
+-- PLACE_PILL_SETMODE "-> no-dispatch": the tank is not yet close enough to
+-- send, or no pill/man is aboard), the builder mode "place_pill_strategic"
+-- counts as idle for the builder pool, the same as the capture_pill
+-- exemption above. The pool may send the builder on its jobs (repair, top-up,
+-- rebuild). The place goal re-checks the builder every tick: while the man is
+-- out, set_mode answers no-dispatch, and once he is back the normal dispatch
+-- runs. The pool's own checks (fire, leash, trees, claims) are unchanged.
+-- Log: BUILDER_POOL ... owner=place_pill_strategic ... place_nodispatch_idle.
+-- MAST / KEEL: false (mode_owned as before).
+M.BUILDER_POOL_PLACE_NODISPATCH_IDLE = true
 
 -- ── Builder sends: refuse only certain death (2026-11-04) ─────────────────
 -- Andrew: "go through the code, meticulously, to all the places the LGM can
@@ -12908,6 +12959,12 @@ M.PRESETS = {
     --   2026-11-04: a land capture_pill frees the builder for pool jobs.
     --   KEEL kept the builder in "gather" (mode_owned) for the whole drive.
     CAPTURE_PILL_BUILDER_FREE     = false,
+    --   2026-12-14: a no-dispatch placement leaves the builder idle for the pool. KEEL: mode_owned.
+    BUILDER_POOL_PLACE_NODISPATCH_IDLE = false,
+    --   2026-12-14: no intercept term on our own dead pill. KEEL: intercept as before.
+    CAPTURE_OWN_DEAD_NO_INTERCEPT = false,
+    --   2026-12-14: defend_pill on our own dead pill. KEEL: dead pills rejected.
+    DEFEND_DEAD_PILL              = false,
     --   2026-11-04: the builder is refused a send only on certain death.
     --   KEEL refused on the under-fire clock, fire_exchange substates, angry
     --   pills, path danger samples, and (pool) lgm_shell_gate.
@@ -13816,6 +13873,9 @@ M.PRESETS.mast = {
   CAPACITY_DROP_HOLD_S              = 0,      -- no hold after a raise (2.2.1)
   CAPACITY_DROP_CHEAPER_ONLY        = false,  -- a drop need not be cheaper (2.2.1)
   CAPTURE_PILL_BUILDER_FREE         = false,
+  BUILDER_POOL_PLACE_NODISPATCH_IDLE = false,  -- 2026-12-14: 2.2.1 denied every pool job as mode_owned (place_pill_strategic)
+  CAPTURE_OWN_DEAD_NO_INTERCEPT     = false,  -- 2026-12-14: 2.2.1 added the intercept term to our own dead pill
+  DEFEND_DEAD_PILL                  = false,  -- 2026-12-14: 2.2.1 rejected defend_pill on a dead pill
   CHARGE_LEEWAY                     = false,
   CLEAR_TURN_TAP_PROGRESS           = false,
   FIRE_BLOCK_FRIENDLY_BUILDER       = false,

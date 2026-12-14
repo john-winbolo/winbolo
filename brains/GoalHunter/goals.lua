@@ -8933,6 +8933,63 @@ local function defend_alarm_detail(a, bd, p, hp)
   return table.concat(segs, "|")
 end
 
+-- C.DEFEND_DEAD_PILL (Andrew, 2026-12-14): may defend_pill target our own
+-- team's DEAD pill p this replan? Own view only: visible enemy tanks, our
+-- tank, the allied tanks in info.objects and the death tick we saw
+-- (world.lua p._died_tick). Returns ok, why, d (d.enemy / enemy_d / foes /
+-- friends / dist / age / inside for the log). On M, not a module local: the
+-- main chunk is at Lua's 200-local cap.
+function M.defend_dead_check(state, info, p, now, tmx, tmy)
+  local d = { dist = U.edist(tmx or 0, tmy or 0, p.mx, p.my), foes = 0, friends = 1 }
+  local er = C.DEFEND_DEAD_PILL_ENEMY_TILES or 8
+  for _, et in ipairs((state.perc and state.perc.enemy_tanks) or {}) do
+    local ed = U.edist(et.mx or 0, et.my or 0, p.mx, p.my)
+    if ed <= er then
+      d.foes = d.foes + 1
+      if d.enemy_d == nil or ed < d.enemy_d then d.enemy, d.enemy_d = et, ed end
+    end
+  end
+  if d.foes == 0 then return false, "no_enemy", d end
+  if d.dist > (C.DEFEND_DEAD_PILL_MAX_TANK_TILES or 15) then return false, "far", d end
+  if p._died_tick == nil then return false, "no_death_tick", d end
+  d.age = now - p._died_tick
+  if d.age > (C.DEFEND_DEAD_PILL_RECENT_TICKS or 1500) then return false, "stale", d end
+  d.inside = d.dist <= (C.DEFEND_ARRIVE_RADIUS or 10)
+  if not d.inside then
+    if (info.armour or 0) < (C.DEFEND_DEAD_PILL_MIN_ARMOUR or 15) then
+      return false, "armour", d
+    end
+    if (info.shells or 0) < (C.DEFEND_DEAD_PILL_MIN_SHELLS or 5) then
+      return false, "shells", d
+    end
+  end
+  -- Our side: this tank (it is the one coming) plus allied tanks we can see
+  -- near the pill.
+  for _, ob in ipairs(info.objects or {}) do
+    if ob.type == OBJECT_TANK and bit.band(ob.info, OBJECT_HOSTILE) == 0
+       and U.edist(bit.rshift(ob.x, 8), bit.rshift(ob.y, 8), p.mx, p.my) <= er then
+      d.friends = d.friends + 1
+    end
+  end
+  if d.foes > d.friends then return false, "outnumbered", d end
+  return true, "ok", d
+end
+
+-- C.DEFEND_DEAD_PILL: does a running dead-pill defend goal still hold?
+-- Ends when the pill is gone (picked up), no longer ours, alive again, or no
+-- visible enemy tank is within DEFEND_DEAD_PILL_ENEMY_TILES of it.
+function M.defend_dead_hold(state, p)
+  if not p then return false, "gone" end
+  if p.owner ~= "friendly" and p.owner ~= "allied" then return false, "taken" end
+  if p.in_tank or p.carrier or p._synth_carry then return false, "carried" end
+  if (p.health or 0) > 0 then return false, "alive" end
+  local er = C.DEFEND_DEAD_PILL_ENEMY_TILES or 8
+  for _, et in ipairs((state.perc and state.perc.enemy_tanks) or {}) do
+    if U.edist(et.mx or 0, et.my or 0, p.mx, p.my) <= er then return true, "enemy" end
+  end
+  return false, "no_enemy"
+end
+
 -- eval_defend_pill_alarm — the ALARM MODE pool.  Every built team pill still
 -- gets a row (so the panel never goes blank and a reject is visible with its
 -- reason); only alarmed pills bid.
@@ -8962,6 +9019,7 @@ local function eval_defend_pill_alarm(state, world, info, tmx, tmy, boat, ammo)
   -- state._alarm_enemy for eval_attack_tank and the heat-pill gates
   -- (attack.alarm_any_shells). nil = knob off.
   local ae_by = C.ATTACK_TANK_ALARM_ANY_SHELLS and {} or nil
+  local dead_best = nil   -- C.DEFEND_DEAD_PILL: the cheapest dead-pill row
   for _, id in ipairs(ids) do
     local p = world.pills[id]
     if p and (p.owner == "friendly" or p.owner == "allied")
@@ -8973,6 +9031,34 @@ local function eval_defend_pill_alarm(state, world, info, tmx, tmy, boat, ammo)
         a = { dist = U.edist(tmx or 0, tmy or 0, p.mx, p.my),
               min_dist = C.DEFEND_ALARM_MIN_DIST or 9,
               win = C.DEFEND_ALARM_WINDOW_TICKS or 250, hits = 0 }
+        -- C.DEFEND_DEAD_PILL: our dead pill with an enemy tank at it. The
+        -- row is kept apart (dead_best) and compared after the loop.
+        if C.DEFEND_DEAD_PILL then
+          local dok, dwhy, dd = M.defend_dead_check(state, info, p, now, tmx, tmy)
+          local dtc = dok and defend_travel_cost(p.mx, p.my, boat) or nil
+          if dok and not (dtc and dtc < 1e29) then dok, dwhy = false, "no_path" end
+          local dc = dok and ((C.DEFEND_DEAD_PILL_BASE_COST or 30) + dtc) * db or nil
+          if dok then
+            reject_txt = string.format("dead_defend_row(%.0f)", dc)
+            if dc < (dead_best and dead_best.cost or math.huge) then
+              dead_best = { p = p, id = id, cost = dc, travel = dtc, d = dd }
+            end
+            -- C.ATTACK_TANK_ALARM_ANY_SHELLS: this enemy counts as an alarm's.
+            if ae_by and dd.enemy and dd.enemy.id ~= nil and ae_by[dd.enemy.id] == nil then
+              ae_by[dd.enemy.id] = id
+            end
+          end
+          if dd.foes > 0 then
+            print2(string.format(
+              "DEFEND_DEAD t=%d pill#%s@(%d,%d) %s enemy=#%s@%.1ft foes=%d friends=%d dist=%.1f age=%s arm=%d sh=%d%s",
+              now, tostring(id), p.mx, p.my, dok and "ROW" or ("REJECT " .. dwhy),
+              tostring(dd.enemy and dd.enemy.id or "?"), dd.enemy_d or 0,
+              dd.foes, dd.friends, dd.dist, dd.age and tostring(dd.age) or "-",
+              info.armour or 0, info.shells or 0,
+              dok and string.format(" cost=%.0f = (%d + travel %.0f) x db %.2f",
+                                    dc, C.DEFEND_DEAD_PILL_BASE_COST or 30, dtc, db) or ""))
+          end
+        end
       else
         local on, why, key
         on, why, key, a = M.defend_alarm_status(state, world, info, p, now, tmx, tmy)
@@ -9187,6 +9273,29 @@ local function eval_defend_pill_alarm(state, world, info, tmx, tmy, boat, ammo)
   if als_on then state._alarm_sup = { tick = now, list = als_on } end
   if lvl then state._alarm_lvl = lvl end
   state._alarm_enemy = ae_by and { tick = now, by = ae_by } or nil
+  -- C.DEFEND_DEAD_PILL: the dead-pill row wins the pool when it is cheaper
+  -- than every alarm row (alarm rows compared on their close-interrupt key).
+  if dead_best and (not best or dead_best.cost < best_key * db) then
+    local dp = dead_best.p
+    return {
+      cost = dead_best.cost,
+      goal = { kind = "defend_pill", mx = dp.mx, my = dp.my,
+               wx = U.m2w(dp.mx), wy = U.m2w(dp.my),
+               target_id = dead_best.id,
+               dead_pill = true,
+               -- builder_pool.repair_feeder seeds the rebuild from this.
+               repair = true,
+               pill_mx = dp.mx, pill_my = dp.my },
+      desc = BRAIN_POOL_VIZ and string.format(
+        "defend#%s@(%d,%d) DEAD base{%d} + travel{%.0f} = %.0f enemy=#%s@%.1ft foes=%d friends=%d age=%s",
+        tostring(dead_best.id), dp.mx, dp.my, C.DEFEND_DEAD_PILL_BASE_COST or 30,
+        dead_best.travel, dead_best.cost,
+        tostring(dead_best.d.enemy and dead_best.d.enemy.id or "?"),
+        dead_best.d.enemy_d or 0, dead_best.d.foes, dead_best.d.friends,
+        tostring(dead_best.d.age)) or "",
+      cands = rows,
+    }
+  end
   if not best then return nil end
 
   local best_desc = ""
@@ -13908,13 +14017,22 @@ local function compute_pool4_cost(state, world, info, obj, tmx, tmy)
   -- our_dist computed above (shared with the DIRECT-ROUTE range check).
   local intercept = 0
   local enemy_tanks = state.perc and state.perc.enemy_tanks or {}
-  for _, et in ipairs(enemy_tanks) do
-    local et_dist = U.rdist(et.mx, et.my, obj.mx, obj.my)
-    if et_dist <= C.INTERCEPT_MAX_RANGE
-       and our_dist > et_dist * C.INTERCEPT_SAFETY_MARGIN then
-      local ratio = our_dist / math.max(1, et_dist)
-      local pen = C.INTERCEPT_PENALTY * math.min(2.0, ratio)
-      if pen > intercept then intercept = pen end
+  -- C.CAPTURE_OWN_DEAD_NO_INTERCEPT: our own team's dead pill on the map
+  -- (the engine still reports it as ours). An enemy tank closer to it is
+  -- the reason to go, not a reason to stay away: no intercept term.
+  local _own_dead = C.CAPTURE_OWN_DEAD_NO_INTERCEPT
+                    and (obj.health or 0) == 0 and not obj.in_tank
+                    and not obj.carrier and not obj._synth_carry
+                    and (obj.owner == "friendly" or obj.owner == "allied")
+  if not _own_dead then
+    for _, et in ipairs(enemy_tanks) do
+      local et_dist = U.rdist(et.mx, et.my, obj.mx, obj.my)
+      if et_dist <= C.INTERCEPT_MAX_RANGE
+         and our_dist > et_dist * C.INTERCEPT_SAFETY_MARGIN then
+        local ratio = our_dist / math.max(1, et_dist)
+        local pen = C.INTERCEPT_PENALTY * math.min(2.0, ratio)
+        if pen > intercept then intercept = pen end
+      end
     end
   end
   local c = C.CAPTURE_PILL_BASE_COST + dist_score
@@ -14023,10 +14141,10 @@ local function compute_pool4_cost(state, world, info, obj, tmx, tmy)
   if _rent and _rent.long and _rent._plog ~= tostring(_rent.tick) .. tostring(_rent.mode) then
     _rent._plog = tostring(_rent.tick) .. tostring(_rent.mode)
     print2(string.format(
-      "CAPTURE_PRICE t=%d pill@(%d,%d) tiles=%d route=%s dist_raw=%.1f(%s) dist=%.1f danger=%.1f(x%.2f) intercept=%.1f free=%.1f route_dmg=%d near=%d total=%.1f",
+      "CAPTURE_PRICE t=%d pill@(%d,%d) tiles=%d route=%s dist_raw=%.1f(%s) dist=%.1f danger=%.1f(x%.2f) intercept=%.1f%s free=%.1f route_dmg=%d near=%d total=%.1f",
       state.tick or 0, obj.mx or -1, obj.my or -1, _rent.long, tostring(_rent.mode), dist_raw,
       tostring(dist_method), dist_score, danger_val * C.CAPTURE_PILL_DANGER_SCALE * _lgm_mult, _lgm_mult,
-      intercept, free_bonus, _route_dmg, _rent.near or -1, c))
+      intercept, _own_dead and "(own_dead_waived)" or "", free_bonus, _route_dmg, _rent.near or -1, c))
   end
   return c, dist_raw, dist_score, danger_val, intercept, _lgm_mult, dist_method, free_bonus, _route_dmg, _route_far,
          _cl_n, _cl_div, _cl_guard_n, _cl_guard_m, _cl_ids,
@@ -23142,6 +23260,78 @@ end
 -- the leader is exempt, or the leader now beats it by the ratio. Returns
 -- "hold", "switch" or nil (no stick to check). On M, not a
 -- module local: this chunk is at Lua's 200-local cap.
+-- C.DEFEND_DEAD_PILL swap rule (Andrew, 2026-12-14): "defend_pill only goes
+-- to capture_pill if capture_pill is #2. the whole point of this is that
+-- defend_pill can win even with an expensive capture_pill". Run on the FINAL
+-- ranking (after the wsim re-sort, the stick re-apply and the COST_INF drop):
+-- #1 a dead-pill defend_pill on pill X and #2 capture_pill of X -> capture
+-- runs. Capture of X at #3 or lower, or absent -> defend runs. A removed #2
+-- (reject sentinel, wsim kill, cost >= 1e29) does not count. No swap when
+-- the stick step put the current goal at #1. Once the swap picks capture of
+-- X, a later replan with defend X at #1 picks capture of X again wherever it
+-- ranks, while it is still in the pool (state._dd_swap); the latch clears
+-- when capture X leaves the pool or X is no longer our dead pill. On M, not
+-- a module local: this chunk is at Lua's 200-local cap.
+function M.defend_dead_swap(state, world, pool)
+  local function removed(c)
+    return c._reject_sentinel or c.wsim_killed or (c.cost or math.huge) >= 1e29
+  end
+  local function cap_at(mx, my)
+    for i, c in ipairs(pool) do
+      if c.goal and c.goal.kind == "capture_pill" and c.goal.mx == mx and c.goal.my == my then
+        return i, c
+      end
+    end
+    return nil, nil
+  end
+  local now = state.tick or 0
+  local lat = state._dd_swap
+  if lat then
+    local p = world.pills[lat.id]
+    local li, lc = cap_at(lat.mx, lat.my)
+    local why
+    if not p or p.mx ~= lat.mx or p.my ~= lat.my then why = "pill_gone"
+    elseif (p.health or 0) > 0 then why = "alive"
+    elseif p.owner ~= "friendly" and p.owner ~= "allied" then why = "taken"
+    elseif p.in_tank or p.carrier then why = "carried"
+    elseif not li or removed(lc) then why = "capture_left_pool" end
+    if why then
+      print2(string.format("DEFEND_DEAD_SWAP t=%d pill@(%d,%d) latch cleared (%s)",
+        now, lat.mx, lat.my, why))
+      state._dd_swap, lat = nil, nil
+    end
+  end
+  local top = pool[1]
+  if not (top and top.goal and top.goal.kind == "defend_pill" and top.goal.dead_pill) then
+    return
+  end
+  local pmx, pmy = top.goal.pill_mx or top.goal.mx, top.goal.pill_my or top.goal.my
+  local ci, cc = cap_at(pmx, pmy)
+  local act
+  if pool._hyst_stick and pool._hyst_stick == top then
+    act = "keep defend (stick put the current goal at #1)"
+  elseif lat and lat.mx == pmx and lat.my == pmy and ci and not removed(cc) then
+    act = "latched"
+  elseif ci == 2 and not removed(cc) then
+    act = "rank2"
+  elseif not ci then
+    act = "keep defend (no capture row)"
+  elseif removed(cc) then
+    act = string.format("keep defend (capture #%d removed)", ci)
+  else
+    act = string.format("keep defend (capture #%d)", ci)
+  end
+  print2(string.format("DEFEND_DEAD_SWAP t=%d pill@(%d,%d) defend=%.1f capture=%s -> %s%s",
+    now, pmx, pmy, top.cost or 0,
+    cc and string.format("#%d %.1f", ci, cc.cost or 0) or "none", act,
+    (act == "latched" or act == "rank2") and ": SWAP to capture_pill" or ""))
+  if act == "latched" or act == "rank2" then
+    table.remove(pool, ci)
+    table.insert(pool, 1, cc)
+    state._dd_swap = { id = top.goal.target_id, mx = pmx, my = pmy, tick = now }
+  end
+end
+
 function M.hyst_stick_reapply(pool)
   local hs = pool._hyst_stick
   if not hs or pool[1] == hs or hs.wsim_killed
@@ -25890,6 +26080,8 @@ local function goal_selection(state, world, info, quiet)
         c._base_cost = c.cost
       end
     end
+    -- C.DEFEND_DEAD_PILL: the defend -> capture swap on the final ranking.
+    if C.DEFEND_DEAD_PILL then M.defend_dead_swap(state, world, pool) end
 
     -- Final competed total per pool index, so the pool_cache dump in init.lua
     -- can print the number that actually competed next to the raw cached cost

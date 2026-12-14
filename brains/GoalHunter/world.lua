@@ -528,6 +528,13 @@ function M.update(world, info, tick)
         -- would never see the rise it exists to catch. Nothing else reads it,
         -- so a bot with the hunt off behaves exactly as before.
         if new_health > old_health then p._repair_tick = tick end
+        -- C.DEFEND_DEAD_PILL: the tick we saw this pill go to 0 (a pill first
+        -- known dead has none). Cleared when it is alive again.
+        if new_health == 0 and old_health > 0 then
+          p._died_tick = tick
+        elseif new_health > 0 then
+          p._died_tick = nil
+        end
         if new_health < old_health and new_health > 0 then
           p.anger      = math.min(1.0, (p.anger or 0) + C.PILL_ANGER_BUMP)
           p.anger_tick = tick
@@ -855,6 +862,13 @@ function M.process_events(world, info, state)
 
           -- REPAIR TELL -- see the note on the other update path above.
           if new_health > old_health then p._repair_tick = tick end
+          -- C.DEFEND_DEAD_PILL: the tick we saw this pill go to 0 (a pill first
+          -- known dead has none). Cleared when it is alive again.
+          if new_health == 0 and old_health > 0 then
+            p._died_tick = tick
+          elseif new_health > 0 then
+            p._died_tick = nil
+          end
           if new_health < old_health and new_health > 0 then
             p.anger      = math.min(1.0, (p.anger or 0) + C.PILL_ANGER_BUMP)
             p.anger_tick = tick
