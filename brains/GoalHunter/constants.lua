@@ -6129,6 +6129,16 @@ M.TANK_COMBAT_MIN_SHELLS        = 10    -- don't engage with fewer shells
 -- penalty still applies. KEEL / MAST: false.
 M.ATTACK_TANK_CLOSE_ANY_SHELLS = true
 M.ATTACK_TANK_CLOSE_RADIUS     = 4.5
+-- ATTACK_TANK_ALARM_ANY_SHELLS (Andrew, 2026-12-14, HELM; hvm9 g18 bot1 t=9897,
+-- pill #14 lost with 9 shells in the tank): an enemy tank that causes a
+-- friendly pill's defend alarm (low or full) this replan is never rejected
+-- for shell count while we hold at least 1 shell. Waived: the
+-- TANK_COMBAT_MIN_SHELLS gate, the shells-on-arrival skip, the heat-pill
+-- shells check (attack_tank and defend heat) and the TANK_COMBAT_FLEE_SHELLS
+-- exit. Everything else is judged as normal. The trigger enemy comes from
+-- the alarm pass (state._alarm_enemy). Debug line: ALARM_ANY_SHELLS.
+-- MAST: false.
+M.ATTACK_TANK_ALARM_ANY_SHELLS = true
 -- ATTACK_TANK_PILL_LETHAL (2026-12-12, bug fix, HELM): an attack_tank
 -- candidate is judged against the enemy pills that reach our square.
 -- Engine facts only, no new numbers (goals.lua M.attack_tank_pill_lethal):
@@ -12252,6 +12262,8 @@ M.PRESETS = {
     ALARM_SUPPORT_ANY_TYPE        = false,
     --   2026-12-07: close enemy tank, no low-shells reject. KEEL: none.
     ATTACK_TANK_CLOSE_ANY_SHELLS  = false,
+    --   2026-12-14 (Andrew): alarm trigger enemy, no shell-count reject. KEEL: none.
+    ATTACK_TANK_ALARM_ANY_SHELLS  = false,
     --   2026-12-05: refuel commitment released when not low. KEEL: none.
     COMMIT_RELEASE_ON_DONE        = false,
     -- 2026-09-05: raised to 3, i.e. the default blitz party went 2..2 -> 2..4.
@@ -13919,6 +13931,7 @@ M.PRESETS.mast = {
   PLACE_EVAL_AS_IF_BUILDER          = false,  -- 2026-12-13 Andrew: 2.2.1 scanned for a place only with the builder in the tank
   ALARM_SUPPORT_ANY_TYPE            = false,  -- 2026-12-13 Andrew: 2.2.1 had no alarm support placement
   ATTACK_TANK_CLOSE_ANY_SHELLS      = false,  -- 2.2.1 rejected attack_tank below 10 shells at any range
+  ATTACK_TANK_ALARM_ANY_SHELLS      = false,  -- 2026-12-14 Andrew: 2.2.1 rejected attack_tank below 10 shells at any range
   COMMIT_RELEASE_ON_DONE            = false,  -- 2.2.1 kept the full commitment on a stocked refuel
   TAKE_COVER_HAUL_SETUP_NO_HYST     = false,
   TAKE_COVER_CALM_LEVELS            = false,  -- 2.2.1 calm gate: far ring in full, need 8, no carry/builder/shell levels

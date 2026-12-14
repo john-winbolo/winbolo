@@ -6987,9 +6987,12 @@ function Brain.think(info)
       end
       -- Also disengage if outgunned — but NOT during the opening phase,
       -- where we stay aggressive regardless of armour/shells.
+      -- C.ATTACK_TANK_ALARM_ANY_SHELLS: no shells exit while the target
+      -- causes a friendly pill's alarm and we hold 1+ shell.
       if state.phase ~= "opening"
          and (info.armour <= C.TANK_COMBAT_FLEE_ARMOUR
-              or info.shells <= C.TANK_COMBAT_FLEE_SHELLS) then
+              or (info.shells <= C.TANK_COMBAT_FLEE_SHELLS
+                  and not attack.alarm_any_shells(state, state.goal.target_id, info.shells))) then
         goal_valid = false
         -- Clear the pool cache so pick_goal doesn't re-select attack_tank
         -- immediately — the low-resource condition persists until we refuel.
