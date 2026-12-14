@@ -81,6 +81,26 @@ const char *scnTableGet(const ScnTable *t, const char *key) {
     return NULL;
 }
 
+bool scnTableTake(ScnTable *t, const char *key, char *out, size_t outCap) {
+    uint8_t i;
+
+    if (t == NULL || key == NULL) return false;
+    for (i = 0; i < t->count && i < SCN_TABLE_MAX; i++) {
+        if (strcmp(t->kv[i].key, key) == 0) {
+            if (out != NULL && outCap > 0) {
+                scnCopyField(out, t->kv[i].value, outCap);
+            }
+            for (; i + 1 < t->count && i + 1 < SCN_TABLE_MAX; i++) {
+                t->kv[i] = t->kv[i + 1];
+            }
+            t->count--;
+            memset(&t->kv[t->count], 0, sizeof(t->kv[t->count]));
+            return true;
+        }
+    }
+    return false;
+}
+
 bool scnTableFromArgText(const char *text, ScnTable *out) {
     const char *p;
     bool ok = true;

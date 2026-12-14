@@ -1554,6 +1554,9 @@ function M.outbound_check(state, world, info, now, goal, k, qr)
   qr.outbound = cf
   if cf and not job._qr_abort then
     job._qr_abort = { tick = now, pill = cf.pill, how = cf.how }
+    -- C.SEND_STEER_DROP_ON_JOB_END: the aborted job's send-steer lock goes
+    -- now; the tank goes back to its goal (the take).
+    danger.drop_job_steer(state, job, now, "qr_abort")
   end
 end
 

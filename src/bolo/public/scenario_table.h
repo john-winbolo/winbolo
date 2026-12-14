@@ -61,6 +61,12 @@ bool scnTableSet(ScnTable *t, const char *key, const char *value);
 /* The value stored under key, or NULL when the key is absent. */
 const char *scnTableGet(const ScnTable *t, const char *key);
 
+/* Removes the pair stored under key, keeping the order of the rest, and
+ * copies its value into out (when out is not NULL). Returns false and
+ * changes nothing when the key is absent. -bot-init uses it to take its
+ * own name= key out before the table reaches the brain. */
+bool scnTableTake(ScnTable *t, const char *key, char *out, size_t outCap);
+
 /* Fills out from one line of "key=value" text: tokens separated by ','
  * or ';', each either "key=value" or a bare "flag", which is stored
  * with the value "1". Surrounding spaces are dropped. Clears out

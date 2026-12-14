@@ -39,6 +39,7 @@
 #include "transport_udp.h"
 #include "mdns_advertise.h"
 #include "bot_manager.h"
+#include "players.h"          /* playersIsInUse, playersGetPlayerName */
 #include "brain_record.h"
 #include "brain_record_slice.h" /* the player jsonl slice at close */
 #include "brain_lua_glue.h"   /* brainCoreReleaseLogFiles — before a block rename */
@@ -1319,6 +1320,30 @@ static unsigned long long serverLifecycleFreeDiskBytes(void) {
   return ~0ULL;  /* unknown — treat as plenty */
 }
 
+/* Write <dir>/players.txt, one "<id> <name>" line per player in the game, so
+ * BrainTest can label each tank with its name (a -bot-init [name=HELM] bot is
+ * "HELM p0"). brainrec.btr holds no names, and brainrec_split copies this file
+ * whole into every part. A failed write only costs the labels. */
+static void serverLifecycleWritePlayersSidecar(ServerSim *sim, const char *dir) {
+  GameSim *gs = serverSimGetGameSim(sim);
+  if (gs == NULL) return;
+  char path[FILENAME_MAX + 16];
+  snprintf(path, sizeof(path), "%s/players.txt", dir);
+  FILE *fp = fopen(path, "wb");
+  if (fp == NULL) {
+    fprintf(stderr, "brain_record: couldn't write %s\n", path);
+    return;
+  }
+  for (int i = 0; i < MAX_TANKS; i++) {
+    if (!playersIsInUse(&gs->plyrs, (BYTE)i)) continue;
+    char name[PLAYER_NAME_LEN];
+    playersGetPlayerName(&gs->plyrs, (BYTE)i, name, sizeof(name), true);
+    if (name[0] == '\0') continue;
+    fprintf(fp, "%d %s\n", i, name);
+  }
+  fclose(fp);
+}
+
 /* Open one recording block: debug_sessions/<baseTS>_<N>[_<label>]/. Finalizes
  * any prior block, creates the new dir, points the recorder at it, and
  * (re)publishes DEBUG_SESSION_DIR + resets print2 on every bot so their logs
@@ -1344,6 +1369,7 @@ static void serverLifecycleOpenBraindbgBlock(ServerSim *sim) {
     return;
   }
   brainRecordSetSessionDir(dir);
+  serverLifecycleWritePlayersSidecar(sim, dir);
 
   char setSession[FILENAME_MAX + 32];
   snprintf(setSession, sizeof(setSession), "_G.DEBUG_SESSION_DIR=\"%s\"", dir);

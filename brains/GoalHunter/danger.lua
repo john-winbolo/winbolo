@@ -2610,6 +2610,14 @@ local function swerving(state)
 end
 M._swerving = swerving
 
+-- Is pill id `pid` the target of our attack_pill goal (any substate)?
+-- C.SEND_STEER_YIELD_ATTACK_TARGET.
+function M.shooter_is_attack_target(state, pid)
+  local g = state and state.goal
+  return type(pid) == "number" and g ~= nil and g.kind == "attack_pill"
+         and g.target_id == pid
+end
+
 -- M.pill_shot_steer(state, world, info, now, mx, my, job) -> res: the
 -- prediction on the nav path; on a hit, the steer candidates. res.hit =
 -- refused. res.steer = the candidate to drive (the send goes). res.cands =
@@ -2623,6 +2631,15 @@ function M.pill_shot_steer(state, world, info, now, mx, my, job)
   -- running swerve (its dodge), so no candidate is tried: refused.
   if C.SEND_STEER_YIELD_SWERVE and swerving(state) then
     res.swerve = true
+    return res
+  end
+  -- C.SEND_STEER_YIELD_ATTACK_TARGET (2026-12-14, hvm11 g02 bot0 brain
+  -- 44155 / 44904): the shot that would hit him comes from the pill our
+  -- attack_pill goal is shooting. A steer would take the tank off that pill
+  -- (it stopped firing and the take was lost); the kill is his protection.
+  -- No candidate is tried: refused for this tick, and the take goes on.
+  if C.SEND_STEER_YIELD_ATTACK_TARGET and M.shooter_is_attack_target(state, res.hit.pill) then
+    res.atk_target = true
     return res
   end
   -- C.BUILDER_STEER_NO_DEST_SQUARE (2026-12-11, ex9 lag200 bot0 t=1175):
@@ -2764,6 +2781,23 @@ function M.send_steer_end(state, info, t)
   return nil
 end
 
+-- C.SEND_STEER_DROP_ON_JOB_END (2026-12-14, hvm11 g02 bot0 brain 44179):
+-- the send-steer lock made by a builder pool send belongs to that job
+-- (job.steer, builder_pool.rung). When the job ends, or its quick repair is
+-- aborted (QUICK_REPAIR_ABORT), the lock goes at once and the goal steers
+-- again. Logs SEND_STEER_DROP why=<why>. Returns true when it dropped one.
+function M.drop_job_steer(state, job, now, why)
+  if not C.SEND_STEER_DROP_ON_JOB_END then return false end
+  local ss = state and state._send_steer
+  if not (job and job.steer and ss and ss == job.steer) then return false end
+  state._send_steer = nil
+  print2(string.format(
+    "SEND_STEER_DROP t=%d why=%s lock=(%d,%d)@%d from=%d job=%s@(%d,%d)",
+    now or 0, tostring(why), ss.mx or -1, ss.my or -1, ss.until_t or -1, ss.t0 or -1,
+    tostring(job.type), job.mx or -1, job.my or -1))
+  return true
+end
+
 function M.pill_send_check(state, world, info, now, site, job, mx, my)
   local cus = rawget(_G, "clock_us")
   local t0 = cus and cus() or nil
@@ -2778,7 +2812,7 @@ function M.pill_send_check(state, world, info, now, site, job, mx, my)
     local k = math.min(win, c.n or 0)
     if c.trk and k >= 1 then path = trk_squares(c.trk, k) end
     state._send_steer = { mx = c.mx, my = c.my, until_t = now + win,
-                          path = path, t0 = now, lag = res.lag or 0,
+                          path = path, t0 = now, lag = res.lag or 0, site = site,
                           goal_at = state.goal and { kind = state.goal.kind,
                             target_id = state.goal.target_id,
                             mx = state.goal.mx, my = state.goal.my },
@@ -2800,7 +2834,7 @@ function M.pill_send_check(state, world, info, now, site, job, mx, my)
       -- The track's squares to the window end, for steering to follow.
       local path = trk_squares(res.trk, k)
       state._send_steer = { mx = tmx, my = tmy, until_t = now + win, nav = true,
-                            path = path, t0 = now, lag = res.lag or 0,
+                            path = path, t0 = now, lag = res.lag or 0, site = site,
                             goal_at = state.goal and { kind = state.goal.kind,
                               target_id = state.goal.target_id,
                               mx = state.goal.mx, my = state.goal.my },
@@ -2858,7 +2892,8 @@ function M.log_pill_shot_pred(state, now, site, job, mx, my, res)
     now or 0, verdict, tostring(site), tostring(job), mx or -1, my or -1,
     tostring(pill), (f and f > 0) and tostring(now + f) or "air", (now or 0) + (e or 0),
     d, tostring(h and h.how or (res.miss and "miss")), res.lag or 0, res.jit or 0,
-    res.trip or 0, res.n or 0) .. (res.dest_sq and " nosteer=dest_square" or ""))
+    res.trip or 0, res.n or 0) .. (res.dest_sq and " nosteer=dest_square" or "")
+    .. (res.atk_target and " nosteer=attack_target" or ""))
   if res.cands then
     for i, c in ipairs(res.cands) do
       local r = c.res or {}

@@ -9795,6 +9795,7 @@ set(_unit_test_names
     bot_init_table_empty_when_none
     bot_init_arg_text_to_table
     bot_init_cfg_tokens_all_count
+    bot_init_name_key_taken
     scenario_bot_init_lands
     scenario_bot_init_refusals
     scenario_bot_init_parked_seat

@@ -1584,6 +1584,9 @@ function M.outbound_check(state, world, info, now, goal, k, qr)
       now, job.mx, job.my, tostring(cf.pill), cf.target and "(target)" or "",
       cf.fire - now, cf.how, cf.at - now, (job.arrive_tick or now) - now, wa, wb,
       sd and (sd > 0 and "L" or "R") or "-", sw and " swerving" or ""))
+    -- C.SEND_STEER_DROP_ON_JOB_END: the aborted job's send-steer lock goes
+    -- now; the tank goes back to its goal (the take).
+    danger.drop_job_steer(state, job, now, "qr_abort")
   end
 end
 

@@ -28,6 +28,9 @@
  *       the mapping -bot-init's [arg] suffix goes through: ';'
  *       separated pairs, a bare word as the value "1", the caps the
  *       table refuses past, and the log form round-tripping.
+ *   - bot_init_name_key_taken:
+ *       [name=X] comes out of the table and leaves it byte-identical
+ *       to the same text without it.
  */
 
 #include <stdio.h>
@@ -339,6 +342,49 @@ int run_bot_init_arg_text_to_table(void) {
     scnTableClear(&t);
     scnTableFormat(&t, formatted, sizeof(formatted));
     UT_ASSERT(formatted[0] == '\0');
+
+    return 0;
+}
+
+/* -bot-init's [name=X] is the host's label for the bot, not a brain key:
+ * scnTableTake takes it out, and what is left is the same table, byte for
+ * byte, as the text without it, so a named bot runs the same brain. */
+int run_bot_init_name_key_taken(void) {
+    ScnTable named, plain;
+    char name[SCN_TABLE_VALUE_LEN];
+    char formatted[256];
+
+    /* MAST side: name= after a preset. */
+    UT_ASSERT(scnTableFromArgText("preset=mast;name=MAST", &named));
+    UT_ASSERT(scnTableFromArgText("preset=mast", &plain));
+    UT_ASSERT(scnTableTake(&named, "name", name, sizeof(name)));
+    UT_ASSERT_MSG(strcmp(name, "MAST") == 0, "took '%s'", name);
+    UT_ASSERT(memcmp(&named, &plain, sizeof(named)) == 0);
+    scnTableFormat(&named, formatted, sizeof(formatted));
+    UT_ASSERT_MSG(strcmp(formatted, "preset=mast") == 0, "formatted as '%s'", formatted);
+
+    /* HELM side: name= alone leaves the empty table of no [arg] at all. */
+    UT_ASSERT(scnTableFromArgText("name=HELM", &named));
+    scnTableClear(&plain);
+    UT_ASSERT(scnTableTake(&named, "name", name, sizeof(name)));
+    UT_ASSERT(strcmp(name, "HELM") == 0);
+    UT_ASSERT(memcmp(&named, &plain, sizeof(named)) == 0);
+    scnTableFormat(&named, formatted, sizeof(formatted));
+    UT_ASSERT(formatted[0] == '\0');
+
+    /* name= in the middle keeps the order of the rest, cfg tokens too. */
+    UT_ASSERT(scnTableFromArgText("cfg=A=1;name=X;cfg=B=2", &named));
+    UT_ASSERT(scnTableFromArgText("cfg=A=1;cfg=B=2", &plain));
+    UT_ASSERT(scnTableTake(&named, "name", NULL, 0));
+    UT_ASSERT(memcmp(&named, &plain, sizeof(named)) == 0);
+
+    /* No name= key: nothing taken, nothing changed. */
+    UT_ASSERT(scnTableFromArgText("preset=mast", &named));
+    name[0] = '\0';
+    UT_ASSERT(!scnTableTake(&named, "name", name, sizeof(name)));
+    UT_ASSERT(name[0] == '\0');
+    UT_ASSERT(named.count == 1);
+    UT_ASSERT(strcmp(scnTableGet(&named, "preset"), "mast") == 0);
 
     return 0;
 }
