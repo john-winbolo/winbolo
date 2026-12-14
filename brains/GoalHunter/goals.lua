@@ -8491,7 +8491,7 @@ end
 -- (world.lua p._died_tick). Returns ok, why, d (d.enemy / enemy_d / foes /
 -- friends / dist / age / inside for the log). On M, not a module local: the
 -- main chunk is at Lua's 200-local cap.
-function M.defend_dead_check(state, info, p, now, tmx, tmy)
+function M.defend_dead_check(state, info, p, now, tmx, tmy, world)
   local d = { dist = U.edist(tmx or 0, tmy or 0, p.mx, p.my), foes = 0, friends = 1 }
   local er = C.DEFEND_DEAD_PILL_ENEMY_TILES or 8
   -- The current goal is already this dead-pill defend: the row stays
@@ -8531,8 +8531,23 @@ function M.defend_dead_check(state, info, p, now, tmx, tmy)
       d.friends = d.friends + 1
     end
   end
-  if d.foes - d.friends >= (C.DEFEND_DEAD_PILL_OUTNUMBER or 1) then
-    return false, "outnumbered", d
+  -- Hopeless only when all five hold (Andrew, 2026-12-14): builder dead, no
+  -- live friendly pill covering the dead pill, no allied tank near it, 2+
+  -- enemy tanks near it, and we carry a pill (losing the tank loses it too).
+  d.builder = info.man_status ~= C.LGM_DEAD
+  d.sup = 0
+  local fr = C.PILL_FIRE_RANGE or 8
+  for _, q in pairs((world and world.pills) or {}) do
+    if q ~= p and (q.health or 0) > 0 and (q.owner == "friendly" or q.owner == "allied")
+       and not (q.in_tank or q.carrier or q._synth_carry)
+       and U.edist(q.mx or 0, q.my or 0, p.mx, p.my) <= fr then
+      d.sup = d.sup + 1
+    end
+  end
+  d.carry = info.carried_pills or 0
+  if not d.builder and d.sup == 0 and d.friends <= 1
+     and d.foes >= (C.DEFEND_DEAD_PILL_REJECT_FOES or 2) and d.carry >= 1 then
+    return false, "hopeless", d
   end
   return true, "ok", d
 end
@@ -8597,7 +8612,7 @@ local function eval_defend_pill_alarm(state, world, info, tmx, tmy, boat, ammo)
         -- C.DEFEND_DEAD_PILL: our dead pill with an enemy tank at it. The
         -- row is kept apart (dead_best) and compared after the loop.
         if C.DEFEND_DEAD_PILL then
-          local dok, dwhy, dd = M.defend_dead_check(state, info, p, now, tmx, tmy)
+          local dok, dwhy, dd = M.defend_dead_check(state, info, p, now, tmx, tmy, world)
           local dtc = dok and defend_travel_cost(p.mx, p.my, boat) or nil
           if dok and not (dtc and dtc < 1e29) then dok, dwhy = false, "no_path" end
           local dc = dok and ((C.DEFEND_DEAD_PILL_BASE_COST or 30) + dtc) * db or nil

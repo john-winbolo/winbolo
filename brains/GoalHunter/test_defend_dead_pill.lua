@@ -98,12 +98,21 @@ ok, why = G.defend_dead_check(mkstate(), mkinfo({ armour = 5, shells = 2 }), mkp
 check("check: inside radius waives armour + shells", ok, why)
 local two = { { id = 3, mx = 128, my = 138 }, { id = 4, mx = 124, my = 138 } }
 ok, why = G.defend_dead_check(mkstate(two), mkinfo(), mkpill(), 10200, 126, 132)
-check("check: 2 foes vs us alone, OUTNUMBER 16 -> ok", ok, why)
-local _on = C.DEFEND_DEAD_PILL_OUTNUMBER
-C.DEFEND_DEAD_PILL_OUTNUMBER = 1
-ok, why = G.defend_dead_check(mkstate(two), mkinfo(), mkpill(), 10200, 126, 132)
-check("check: 2 foes vs us alone, OUTNUMBER 1 -> outnumbered", not ok and why == "outnumbered", why)
-C.DEFEND_DEAD_PILL_OUTNUMBER = _on
+check("check: 2 foes vs us alone, builder alive -> ok", ok, why)
+-- Hopeless: all five (builder dead, no covering pill, no ally, 2+ foes, carrying).
+local HI = { man_status = C.LGM_DEAD, carried_pills = 1 }
+ok, why = G.defend_dead_check(mkstate(two), mkinfo(HI), mkpill(), 10200, 126, 132, { pills = {} })
+check("check: all five -> hopeless", not ok and why == "hopeless", why)
+ok, why = G.defend_dead_check(mkstate(two), mkinfo({ man_status = C.LGM_DEAD, carried_pills = 0 }), mkpill(), 10200, 126, 132, { pills = {} })
+check("check: not carrying -> ok", ok, why)
+ok, why = G.defend_dead_check(mkstate(two), mkinfo(HI), mkpill(), 10200, 126, 132,
+  { pills = { [7] = { mx = 130, my = 136, health = 9, owner = "friendly" } } })
+check("check: live covering pill -> ok", ok, why)
+ok, why = G.defend_dead_check(mkstate(two), mkinfo(HI), mkpill(), 10200, 126, 132,
+  { pills = { [7] = { mx = 140, my = 136, health = 9, owner = "friendly" } } })
+check("check: live pill out of range -> hopeless", not ok and why == "hopeless", why)
+ok, why = G.defend_dead_check(mkstate({ two[1] }), mkinfo(HI), mkpill(), 10200, 126, 132, { pills = {} })
+check("check: one foe -> ok", ok, why)
 local ally = { type = OBJECT_TANK, info = 0, x = 125 * 256, y = 137 * 256 }
 ok, why = G.defend_dead_check(mkstate(two), mkinfo({ objects = { ally } }), mkpill(), 10200, 126, 132)
 check("check: 2 foes vs us + ally -> ok", ok, why)
