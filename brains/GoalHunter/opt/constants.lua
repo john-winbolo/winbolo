@@ -7781,6 +7781,11 @@ M.DEFEND_DEAD_PILL_BASE_COST      = 30    -- Andrew, 2026-12-14
 -- the current goal is this defend on the same pill). Entry still uses
 -- DEFEND_DEAD_PILL_ENEMY_TILES (8). 2026-12-14 overnight, g18 pill #14.
 M.DEFEND_DEAD_PILL_HOLD_TILES     = 11
+-- Outnumbered check for the dead-pill defend row: reject when enemy tanks
+-- near the pill minus our tanks (this tank + allies near the pill) is at
+-- least this many. 1 = the old rule (foes > friends). Andrew, 2026-12-14:
+-- "put it at 16 right now, basically never but I might tweak it later".
+M.DEFEND_DEAD_PILL_OUTNUMBER      = 16
 -- DEFEND_DEAD_SWAP_TO_CAPTURE (Andrew, 2026-12-14): swap rule. If the final
 -- ranking has the dead-pill defend row #1 and capture_pill of the SAME pill
 -- #2, capture runs, and keeps running on later replans while the defend row

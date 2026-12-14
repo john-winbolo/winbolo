@@ -98,7 +98,12 @@ ok, why = G.defend_dead_check(mkstate(), mkinfo({ armour = 5, shells = 2 }), mkp
 check("check: inside radius waives armour + shells", ok, why)
 local two = { { id = 3, mx = 128, my = 138 }, { id = 4, mx = 124, my = 138 } }
 ok, why = G.defend_dead_check(mkstate(two), mkinfo(), mkpill(), 10200, 126, 132)
-check("check: 2 foes vs us alone -> outnumbered", not ok and why == "outnumbered", why)
+check("check: 2 foes vs us alone, OUTNUMBER 16 -> ok", ok, why)
+local _on = C.DEFEND_DEAD_PILL_OUTNUMBER
+C.DEFEND_DEAD_PILL_OUTNUMBER = 1
+ok, why = G.defend_dead_check(mkstate(two), mkinfo(), mkpill(), 10200, 126, 132)
+check("check: 2 foes vs us alone, OUTNUMBER 1 -> outnumbered", not ok and why == "outnumbered", why)
+C.DEFEND_DEAD_PILL_OUTNUMBER = _on
 local ally = { type = OBJECT_TANK, info = 0, x = 125 * 256, y = 137 * 256 }
 ok, why = G.defend_dead_check(mkstate(two), mkinfo({ objects = { ally } }), mkpill(), 10200, 126, 132)
 check("check: 2 foes vs us + ally -> ok", ok, why)
