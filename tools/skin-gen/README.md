@@ -8,7 +8,7 @@ it from a fresh checkout.
 | Folder | Makes | Kind of skin | Output | Time |
 | --- | --- | --- | --- | --- |
 | `miniature` | the 2D map sprites of the built-in Miniature skin (`data/skins/miniature`) | 2D sprites of a 3D look | 1,212 PNGs | about 8 minutes |
-| `diorama` | Diorama | 2D only: the built-in 3D look seen from above | 1,213 files | about 5 seconds |
+| `diorama` | Diorama | 2D art: the built-in 3D look seen from above; in 3D, a darker deep sea | 1,213 files | about 5 seconds |
 | `classic-smooth` | Classic (smooth) | 3D only: the classic sprites as plain low-poly solids | 65 files | under a second |
 | `classic-blocky-2` | Classic (blocky) 2 | 3D only: the classic sprites' pixels stood up as blocks | 75 files | under a second |
 | `classic-blocky-2-andrew` | Classic (blocky) 2 Andrew | Andrew's own copy of `classic-blocky-2`, to change freely | 75 files | under a second |
