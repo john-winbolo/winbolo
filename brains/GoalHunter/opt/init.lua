@@ -5427,7 +5427,11 @@ function Brain.think(info)
       -- The alarm test below is not asked for it.
       local _dead_def = C.DEFEND_DEAD_PILL and state.goal.dead_pill
       if _dead_def then
-        local _dok, _dwhy = goals.defend_dead_hold(state, p)
+        -- W.pill_at returns live pills only, so a dead pill is looked up by
+        -- id (still at the goal's tile, or it moved = picked up).
+        local dp = state.goal.target_id and world.pills[state.goal.target_id]
+        if dp and (dp.mx ~= pmx or dp.my ~= pmy) then dp = nil end
+        local _dok, _dwhy = goals.defend_dead_hold(state, dp)
         if not _dok then
           goal_valid = false
         end
