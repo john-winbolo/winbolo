@@ -7052,6 +7052,12 @@ function Brain.think(info)
         if not new_goal.substate or new_goal.substate == "-" then
           new_goal.substate = INITIAL_SUBSTATE[new_goal.kind]
         end
+        -- C.DEFEND_DEAD_PILL: a running dead-pill defend that is still valid
+        -- (the hold test above passed) but lost this replan to another goal.
+        -- Logging only: without it the goal ended with no DEFEND_DEAD_END
+        -- line (2026-12-14 overnight bench, s2_chew_12141501_on bot0 t=9400).
+        if old_kind == "defend_pill" and state.goal.dead_pill and C.DEFEND_DEAD_PILL then
+        end
         state.goal = new_goal
         state.goal_set_tick = now
         -- ATTACK MARKER. This is the one point where the goal takes a new

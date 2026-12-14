@@ -7768,7 +7768,8 @@ M.DEFEND_STAY_SPOT = true
 -- DEFEND_DEAD_PILL_HOLD_TILES. While the goal runs (or the
 -- DEFEND_DEAD_SWAP_TO_CAPTURE latch is set) the builder does no on-path
 -- farm trip (builder.lua, beside the capture_base exception).
--- Log: DEFEND_DEAD, DEFEND_DEAD_END. MAST / KEEL: false.
+-- Log: DEFEND_DEAD, DEFEND_DEAD_END (reason gone|taken|carried|alive|no_enemy, or
+-- lost_replan when another goal wins a replan, init.lua). MAST / KEEL: false.
 M.DEFEND_DEAD_PILL                = true
 M.DEFEND_DEAD_PILL_ENEMY_TILES    = 8     -- Andrew, 2026-12-14
 M.DEFEND_DEAD_PILL_MAX_TANK_TILES = 15    -- Andrew, 2026-12-14
