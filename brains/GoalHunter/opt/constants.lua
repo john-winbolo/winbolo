@@ -10415,6 +10415,28 @@ M.BUILDER_SEND_NAV_LOCK_GUARD = true
 -- No new numbers. false = the lock steers during a swerve. KEEL / MAST:
 -- false.
 M.SEND_STEER_YIELD_SWERVE = true
+-- SEND_STEER_YIELD_ATTACK_TARGET (2026-12-14, Andrew: "Fix them all";
+-- hvm11 g02 bot0 brain 44155 and 44904). The tank was in attack_pill
+-- shoot_pill on enemy pill #4. A quick repair of our pill beside it sent the
+-- builder, and the send check predicted a shot from pill #4 near him, so a
+-- steer candidate locked the tank onto a draw-fire path. The tank stopped
+-- firing, and the take was lost both times. true => when the shot that
+-- would hit him comes from the pill our attack_pill goal is shooting, no
+-- steer candidate is tried: the send is refused for this tick and the tank
+-- keeps shooting (killing that pill protects him).
+-- Log: BUILDER_PILL_SHOT_PRED ... refuse ... nosteer=attack_target.
+-- No new numbers. false = the steer can take the tank off its target.
+-- KEEL / MAST: false.
+M.SEND_STEER_YIELD_ATTACK_TARGET = true
+-- SEND_STEER_DROP_ON_JOB_END (2026-12-14, same g02 report, brain 44179).
+-- QUICK_REPAIR_ABORT why=pill_fire_predict fired, but the send-steer lock of
+-- that send held to 44222, so the tank drove the draw-fire path instead of
+-- the take. true => the lock made by a builder pool send belongs to its job:
+-- it ends when the job ends and when its quick repair is aborted.
+-- Log: SEND_STEER_DROP t= why=job_end|qr_abort lock=.. job=..
+-- No new numbers. false = the lock holds to its window end (or the other
+-- drops). KEEL / MAST: false.
+M.SEND_STEER_DROP_ON_JOB_END = true
 -- SEND_STEER_FOLLOW_AHEAD (2026-12-12, same g13n np9 death). The lock
 -- follows its track by driving to the track square 2 past the one nearest
 -- the tank. The np9 track went (136,119) (135,119) (136,119) (136,118):
@@ -10689,6 +10711,13 @@ M.SWERVE_AVOID_REPAIR_SIDE = true
 -- false = old rule (only the take target's kill and the shells in the
 -- air). KEEL / MAST: false.
 M.QUICK_REPAIR_WAIT_ALL_PILLS = true
+-- QUICK_REPAIR_NO_NEGATIVE_SCORE (2026-12-14, Andrew: "Fix them all";
+-- hvm11 g02 bot0 brain 44904). The quick row waives BUILDER_POOL_MIN_SCORE,
+-- so a 1-hp top-up (score -44: value 30 - trip cost 74) sent the builder
+-- in the middle of a take. true => a quick row with a builder pool score
+-- below 0 is rejected (reason quick_negative_score). No new numbers (the
+-- bar is 0). false = any quick row score sends. KEEL / MAST: false.
+M.QUICK_REPAIR_NO_NEGATIVE_SCORE = true
 -- QUICK_REPAIR_DEATH_TICK_SHOT (Nov 24): the fire prediction counts a shot
 -- on the take target's kill tick (the engine lets a pill fire in the tick
 -- it dies). a5 noc beside_e: pill #0's fire event and its health 0 both
@@ -13247,6 +13276,12 @@ M.PRESETS = {
     SEND_STEER_YIELD_SWERVE = false,
     -- 2026-12-12: the send-steer lock follows the first nearest track square (old rule).
     SEND_STEER_FOLLOW_AHEAD = false,
+    -- 2026-12-14: a send steer can take the tank off its attack target (old rule).
+    SEND_STEER_YIELD_ATTACK_TARGET = false,
+    -- 2026-12-14: a pool send's steer lock outlives its job (old rule).
+    SEND_STEER_DROP_ON_JOB_END = false,
+    -- 2026-12-14: a quick repair sends at any builder pool score (old rule).
+    QUICK_REPAIR_NO_NEGATIVE_SCORE = false,
     -- 2026-12-12: no score penalty on a forest place tile (old rule).
     PLACE_FOREST_PENALTY = false,
     -- 2026-12-13: no spiral search round a forest place pick (old rule).
@@ -14198,6 +14233,9 @@ M.PRESETS.mast = {
   ALLY_CLAIM_TIE_ETA                = false,  -- 2.2.1: a claim tie in the cost band went to the lower player number
   BUILDER_FIREFIGHT_SPOT            = false,  -- 2.2.1: a refused emergency drop waited for its one spot
   BUILDER_SEND_KILL_FROM_RULES      = false,  -- 2026-12-12: 2.2.1 had no send steer; the old fixed 128 kill radius
+  SEND_STEER_YIELD_ATTACK_TARGET    = false,  -- 2026-12-14: 2.2.1 had no send steer (no yield to the attack target)
+  SEND_STEER_DROP_ON_JOB_END        = false,  -- 2026-12-14: 2.2.1 had no send steer (no lock to drop)
+  QUICK_REPAIR_NO_NEGATIVE_SCORE    = false,  -- 2026-12-14: 2.2.1 sent a quick repair at any pool score
 }
 
 -- ── SIDE SETTINGS (2026-09-29, Andrew; Virus) ─────────────────────────

@@ -2069,6 +2069,13 @@ function M.gate_row(state, world, info, now, row, ctx)
     reject = string.format("below_min_score(%.0f < %d)", row.score,
                            C.BUILDER_POOL_MIN_SCORE or 20)
   end
+  -- C.QUICK_REPAIR_NO_NEGATIVE_SCORE (2026-12-14, hvm11 g02 bot0 brain
+  -- 44904): the quick row waives MIN_SCORE, but a score below 0 (a 1-hp
+  -- top-up worth less than its walk) does not send the builder.
+  if not reject and row.quick and C.QUICK_REPAIR_NO_NEGATIVE_SCORE
+     and row.score < 0 then
+    reject = string.format("quick_negative_score(%.0f < 0)", row.score)
+  end
   row.reject = reject
 
   -- The two inputs the formula needs that live on `info`/`ctx` rather than on
@@ -2277,6 +2284,8 @@ function M.update_job(state, world, info, now)
   -- to "-" on the next /info extra send).
   state._bp_last = { type = job.type, mx = job.mx, my = job.my,
                      outcome = outcome, lgm_dead = dead or nil, tick = now }
+  -- C.SEND_STEER_DROP_ON_JOB_END: the job's send-steer lock ends with it.
+  danger.drop_job_steer(state, job, now, "job_end")
   state._bp_job = nil
 end
 
@@ -3129,6 +3138,14 @@ function M.rung(state, world, info, now)
     forced = row.forced,
     quick = row.quick,
   }
+  -- C.SEND_STEER_DROP_ON_JOB_END: the send-steer lock this send made (the
+  -- winner gate's danger.pill_send_check, this tick) belongs to the job.
+  do
+    local ss = state._send_steer
+    if ss and ss.t0 == now and ss.site == "pool:" .. tostring(row.type) then
+      state._bp_job.steer = ss
+    end
+  end
   if row.forced then
   end
   bp.job = state._bp_job
