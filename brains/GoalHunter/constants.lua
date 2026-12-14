@@ -7755,15 +7755,20 @@ M.DEFEND_STAY_SPOT = true
 --     DEFEND_ARRIVE_RADIUS;
 --   * enemy tanks near the pill do not outnumber us + allied tanks near it.
 -- Cost: DEFEND_DEAD_PILL_BASE_COST + the defend travel cost, then the usual
--- selection multipliers. No hysteresis waiver, no heat (an alarm-only path).
+-- selection multipliers. No heat (an alarm-only path). Switching TO this
+-- row pays no switch and no commitment (goals.lua M.defend_uncovered_row,
+-- the DEFEND_ALARM_UNCOVERED_NO_HYST path) unless an ally already answers
+-- the pill: in g18 the row cost 18.8 raw but paid switch 30 + commit 54.5
+-- and lost to place_pill_strategic 99.7. Once running, the row stays offered
+-- and the goal holds while an enemy is within DEFEND_DEAD_PILL_HOLD_TILES.
 -- The goal carries goal.repair, so builder_pool.repair_feeder seeds the
 -- rebuild (needs BUILDER_POOL_TREES_REBUILD trees) once in reach; the seeded
 -- dispatch does not end this goal. The goal ends when the pill is alive
 -- again, no longer ours, or no visible enemy tank is within
--- DEFEND_DEAD_PILL_ENEMY_TILES. Swap rule (Andrew): if the final ranking has
--- this defend row #1 and capture_pill of the SAME pill #2, capture runs, and
--- keeps running on later replans while the defend row is #1 (log
--- DEFEND_DEAD_SWAP). Log: DEFEND_DEAD, DEFEND_DEAD_END. MAST / KEEL: false.
+-- DEFEND_DEAD_PILL_HOLD_TILES. While the goal runs (or the
+-- DEFEND_DEAD_SWAP_TO_CAPTURE latch is set) the builder does no on-path
+-- farm trip (builder.lua, beside the capture_base exception).
+-- Log: DEFEND_DEAD, DEFEND_DEAD_END. MAST / KEEL: false.
 M.DEFEND_DEAD_PILL                = true
 M.DEFEND_DEAD_PILL_ENEMY_TILES    = 8     -- Andrew, 2026-12-14
 M.DEFEND_DEAD_PILL_MAX_TANK_TILES = 15    -- Andrew, 2026-12-14
@@ -7771,6 +7776,17 @@ M.DEFEND_DEAD_PILL_RECENT_TICKS   = 1500  -- brain ticks (30 s). Andrew, 2026-12
 M.DEFEND_DEAD_PILL_MIN_ARMOUR     = 15    -- Andrew, 2026-12-14
 M.DEFEND_DEAD_PILL_MIN_SHELLS     = 5     -- Andrew, 2026-12-14
 M.DEFEND_DEAD_PILL_BASE_COST      = 30    -- Andrew, 2026-12-14
+-- Enemy radius for a RUNNING dead-pill defend (hold test, and the row while
+-- the current goal is this defend on the same pill). Entry still uses
+-- DEFEND_DEAD_PILL_ENEMY_TILES (8). 2026-12-14 overnight, g18 pill #14.
+M.DEFEND_DEAD_PILL_HOLD_TILES     = 11
+-- DEFEND_DEAD_SWAP_TO_CAPTURE (Andrew, 2026-12-14): swap rule. If the final
+-- ranking has the dead-pill defend row #1 and capture_pill of the SAME pill
+-- #2, capture runs, and keeps running on later replans while the defend row
+-- is #1 (latch state._dd_swap; log DEFEND_DEAD_SWAP). Off: both rows simply
+-- compete in the pool. Andrew: "there might be a reason that capture pill
+-- was more expensive. If it was a dangerous capture." MAST / KEEL: false.
+M.DEFEND_DEAD_SWAP_TO_CAPTURE     = false
 -- ALARM HEAT (Andrew, Nov 18).  While we hold an alarm-mode defend_pill goal
 -- for pill D and enemy tank E is at D, heat a friendly pill with the
 -- attack_tank heat volley (attack.lua defend_heat_steer; same rules as
@@ -12965,6 +12981,8 @@ M.PRESETS = {
     CAPTURE_OWN_DEAD_NO_INTERCEPT = false,
     --   2026-12-14: defend_pill on our own dead pill. KEEL: dead pills rejected.
     DEFEND_DEAD_PILL              = false,
+    --   2026-12-14: no defend -> capture swap on our dead pill. KEEL: no dead-pill defend at all.
+    DEFEND_DEAD_SWAP_TO_CAPTURE   = false,
     --   2026-11-04: the builder is refused a send only on certain death.
     --   KEEL refused on the under-fire clock, fire_exchange substates, angry
     --   pills, path danger samples, and (pool) lgm_shell_gate.
