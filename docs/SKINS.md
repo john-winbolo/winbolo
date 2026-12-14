@@ -789,7 +789,7 @@ shade of the team colour. A name the game does not know is `plain`.
 | `track_left`, `track_right` | A tank's left (-x) or right (+x) track. Its links run round as the tank drives. A part named just `track` is split into the two by which side of x = 0 each point is on. |
 | `gun` | Slides back when the gun fires, and is raised to point over the ground ahead: see [The gun](#the-gun). |
 | `turret` | A tank's turret, drawn as `plain`, where the model has no node named `turret`: see [The turret](#the-turret). `turret_team` and its shades are the same in the team colour. |
-| `seam` | A thin tube along an edge, drawn as a line: its points lie round the tube's middle, each normal pointing out from it. Lit as `plain`. Far off, where the tube would be thinner than about a pixel, it is drawn about a pixel wide, so it never fades away. The Blocky 2 Andrew skin's black lines along its walls' and roofs' edges are `seam` parts. |
+| `seam` | A thin tube along an edge, drawn as a line: its points lie round the tube's middle, each normal pointing out from it. Lit as `plain`. Far off, where the tube would be thinner than about a pixel, it is drawn about a pixel wide, so it never fades away. The Classic 3D skin's black lines along its walls' and roofs' edges are `seam` parts. |
 | `flag` | Waves as cloth, more the further a point is from the pole it hangs on, which the game finds from the rest of the model: the base's flag. |
 | `bow_wave` | White water that shows only while a boat is under way. |
 | `foam` | White water lying on the surface, broken into drifting patches. |

@@ -9913,8 +9913,8 @@ bolo_apply_include_rules(Scene3dShot gui)
 #   SkinGenDiorama        builtin_2d (the Diorama skin)
 #   SkinGenClassicBlocky2 classic_blocky (the Classic (blocky) 2 skin)
 #   SkinGenClassicSmooth  classic_smooth (the Classic (smooth) skin)
-#   SkinGenClassicBlocky2Andrew classic_blocky_2_andrew (Andrew's copy of
-#                         Classic (blocky) 2, "Classic (blocky) 2 Andrew")
+#   SkinGenClassic3d      classic_3d (the Classic 3D skin, from Andrew's
+#                         copy of Classic (blocky) 2)
 #   SkinGenAlien          alien_skin (the Alien skin)
 #   SkinGenTileTest       tile_test, which lays a test map out of a skin's
 #                         2D sprites
@@ -9957,9 +9957,9 @@ elseif(WINBOLO_BUILD_SKIN_GEN AND TARGET Scene3dShot)
     add_executable(SkinGenClassicSmooth
         tools/skin-gen/classic-smooth/classic_smooth.c
         src/third_party/stb/stb_image_write_impl.c)
-    # Andrew's own copy of the Classic (blocky) 2 generator.
-    add_executable(SkinGenClassicBlocky2Andrew
-        tools/skin-gen/classic-blocky-2-andrew/classic_blocky_2_andrew.c
+    # The Classic 3D generator, made from Andrew's copy of Classic (blocky) 2.
+    add_executable(SkinGenClassic3d
+        tools/skin-gen/classic-3d/classic_3d.c
         src/third_party/stb/stb_image_write_impl.c
         src/bolo/screencalc.c)
     # alien_skin.c includes the rest of tools/skin-gen/alien/*.c itself.
@@ -9968,7 +9968,7 @@ elseif(WINBOLO_BUILD_SKIN_GEN AND TARGET Scene3dShot)
         src/third_party/stb/stb_image_write_impl.c
         src/bolo/screencalc.c)
     foreach(_t SkinGenDiorama SkinGenClassicBlocky2 SkinGenClassicSmooth
-            SkinGenClassicBlocky2Andrew SkinGenAlien)
+            SkinGenClassic3d SkinGenAlien)
         target_include_directories(${_t} PRIVATE ${_skin_gen_includes})
         target_link_libraries(${_t} PRIVATE scene3d ${MATH_LIB})
     endforeach()
@@ -9982,7 +9982,7 @@ elseif(WINBOLO_BUILD_SKIN_GEN AND TARGET Scene3dShot)
     # sim's public headers only, as for the game's own drawing code.
     foreach(_t SkinGenMiniShot SkinGenHoods SkinGenDiorama
             SkinGenClassicBlocky2 SkinGenClassicSmooth
-            SkinGenClassicBlocky2Andrew SkinGenAlien SkinGenTileTest)
+            SkinGenClassic3d SkinGenAlien SkinGenTileTest)
         bolo_apply_include_rules(${_t} gui)
         set_target_properties(${_t} PROPERTIES
             RUNTIME_OUTPUT_DIRECTORY ${_skin_gen_dir}
@@ -9991,7 +9991,7 @@ elseif(WINBOLO_BUILD_SKIN_GEN AND TARGET Scene3dShot)
     # The generators keep helpers that some skins do not use, and build
     # file names in fixed-size buffers.
     foreach(_t SkinGenDiorama SkinGenClassicBlocky2 SkinGenClassicSmooth
-            SkinGenClassicBlocky2Andrew SkinGenAlien SkinGenTileTest
+            SkinGenClassic3d SkinGenAlien SkinGenTileTest
             SkinGenHoods)
         target_compile_options(${_t} PRIVATE -Wno-unused-function
                                -Wno-format-truncation)
@@ -10003,14 +10003,14 @@ elseif(WINBOLO_BUILD_SKIN_GEN AND TARGET Scene3dShot)
                           OUTPUT_NAME classic_blocky)
     set_target_properties(SkinGenClassicSmooth PROPERTIES
                           OUTPUT_NAME classic_smooth)
-    set_target_properties(SkinGenClassicBlocky2Andrew PROPERTIES
-                          OUTPUT_NAME classic_blocky_2_andrew)
+    set_target_properties(SkinGenClassic3d PROPERTIES
+                          OUTPUT_NAME classic_3d)
     set_target_properties(SkinGenAlien PROPERTIES OUTPUT_NAME alien_skin)
     set_target_properties(SkinGenTileTest PROPERTIES OUTPUT_NAME tile_test)
     add_custom_target(SkinGenMiniature DEPENDS SkinGenMiniShot SkinGenHoods)
     add_custom_target(SkinGen DEPENDS SkinGenMiniature SkinGenDiorama
                       SkinGenClassicBlocky2 SkinGenClassicSmooth
-                      SkinGenClassicBlocky2Andrew SkinGenAlien SkinGenTileTest)
+                      SkinGenClassic3d SkinGenAlien SkinGenTileTest)
 endif()
 
 # The generated skins, made as part of the game build: each generator below
@@ -10025,9 +10025,9 @@ endif()
 # and a software Vulkan driver to draw, and it ships in data/skins.
 #   alien                    Alien: 2D and 3D
 #   diorama                  Diorama: 2D only
+#   classic-3d               Classic 3D: 3D only
 # Classic (smooth) and Classic (blocky) 2 are not here either: their
 # generators build with the SkinGen target and run by hand.
-#   classic-blocky-2-andrew  Classic (blocky) 2 Andrew: 3D only
 option(WINBOLO_BUILD_SKINS
        "Build the generated skins (tools/skin-gen) into <build>/skins" ON)
 if(WINBOLO_BUILD_SKINS AND TARGET WinBolo AND TARGET scene3d
@@ -10039,7 +10039,7 @@ if(WINBOLO_BUILD_SKINS AND TARGET WinBolo AND TARGET scene3d
     set(_skins_list
         "alien|alien|tools/skin-gen/alien/alien_skin.c,src/bolo/screencalc.c"
         "diorama|diorama|tools/skin-gen/diorama/builtin_2d.c,src/bolo/screencalc.c"
-        "classic_blocky_2_andrew|classic-blocky-2-andrew|tools/skin-gen/classic-blocky-2-andrew/classic_blocky_2_andrew.c,src/bolo/screencalc.c")
+        "classic_3d|classic-3d|tools/skin-gen/classic-3d/classic_3d.c,src/bolo/screencalc.c")
     set(_skins_outputs)
     foreach(_entry IN LISTS _skins_list)
         string(REPLACE "|" ";" _parts "${_entry}")
@@ -10076,14 +10076,14 @@ if(WINBOLO_BUILD_SKINS AND TARGET WinBolo AND TARGET scene3d
 
         set(_args)
         set(_extra_deps)
-        if(_name STREQUAL "classic_blocky_2_andrew")
+        if(_name STREQUAL "classic_3d")
             list(APPEND _args ${CMAKE_SOURCE_DIR}/data/tile.bmp)
             list(APPEND _extra_deps ${CMAKE_SOURCE_DIR}/data/tile.bmp)
         endif()
         list(APPEND _args ${_skins_out}/${_folder})
         if(_name STREQUAL "diorama")
             list(APPEND _args --pills=AB)
-        elseif(_name STREQUAL "classic_blocky_2_andrew")
+        elseif(_name STREQUAL "classic_3d")
             list(APPEND _args --trees=blocky)
         endif()
         # The whole folder is made afresh, so nothing a changed generator no

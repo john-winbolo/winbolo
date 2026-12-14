@@ -1,18 +1,18 @@
-# Classic (blocky) 2 Andrew skin generator
+# Classic 3D skin generator
 
-Makes "Classic (blocky) 2 Andrew", a 3D skin for WinBolo's 3D view made from the
+Makes "Classic 3D", a 3D skin for WinBolo's 3D view made from the
 classic 16x16 pixel art in `data/tile.bmp`: each classic sprite's pixels
 stood up as blocks, a sixteenth of a square across, heights from one table
-(`kH` in `classic_blocky_2_andrew.c`), trees as clusters of blocky green balls on
+(`kH` in `classic_3d.c`), trees as clusters of blocky green balls on
 the forest tile's bright blocks (or, with `--trees=round`, upright crowns on
 stumps as the smooth skin has them but broader and lower; with
 `--trees=textured` or `--trees=tile`, balls or blocks wearing the forest
 tile), the ground the
 classic tiles enlarged sixteen times. It has no 2D sprites: the game keeps
 its classic 2D art with the skin active. `skin.ini` names it
-"Classic (blocky) 2 Andrew".
+"Classic 3D".
 
-`classic_blocky_2_andrew.c` writes every model, the building pieces, the ground
+`classic_3d.c` writes every model, the building pieces, the ground
 images and `skin.ini` (76 files: `skin.ini` and 75 in `3d/`), reads each
 model and piece back with the game's own reader and holds it to the game's
 size rules, and prints "all files pass the size and tree rules" when they
@@ -41,7 +41,7 @@ all do (REFUSED for any that fails).
   (`ground_roof.png`, the chequer) with two steps down to the eave all
   round, because the piece rules give a block's square no way to know which
   of its other sides join on (see the comment at "Buildings" in
-  `classic_blocky_2_andrew.c`). `parapet_corner` is a hidden triangle (it must be
+  `classic_3d.c`). `parapet_corner` is a hidden triangle (it must be
   given, or the 3D view puts its own parapet there).
   `[Scene3dBuildings] RoofProps=0` keeps vents off the flat roofs. Half
   buildings: `wreck_inside` and `wall_breach` are the classic shot building
@@ -51,7 +51,7 @@ all do (REFUSED for any that fails).
 
 A CMake build of this repository configured with
 `-DWINBOLO_BUILD_SKIN_GEN=ON` (Linux; off by default). The program goes in
-`<build>/skin-gen/classic_blocky_2_andrew` (target `SkinGenClassicBlocky2Andrew`), linked
+`<build>/skin-gen/classic_3d` (target `SkinGenClassic3d`), linked
 against the `scene3d` library and `src/bolo/screencalc.c`. No GPU, Vulkan
 driver or Python is needed to make the skin; `make_test_map.py` needs
 Python 3 with Pillow.
@@ -59,16 +59,16 @@ Python 3 with Pillow.
 ## Running it
 
 ```
-tools/skin-gen/classic-blocky-2-andrew/build_skin.sh <build folder> [skin folder]
+tools/skin-gen/classic-3d/build_skin.sh <build folder> [skin folder]
 ```
 
 builds the program and writes the skin from the repository's
 `data/tile.bmp`, in under a second. With no skin folder the skin goes to
-`<build folder>/skin-gen/out/classic-blocky-2-andrew`. The skin folder's
+`<build folder>/skin-gen/out/classic-3d`. The skin folder's
 `skin.ini` and `3d/` are replaced. Or run the program itself:
 
 ```
-<build>/skin-gen/classic_blocky_2_andrew <tile.bmp> <skin folder> [--slopes] [--trees=blocky|round|textured|tile]
+<build>/skin-gen/classic_3d <tile.bmp> <skin folder> [--slopes] [--trees=blocky|round|textured|tile]
 ```
 
 `--slopes` writes the same skin with true sloped faces in place of steps,
@@ -80,13 +80,13 @@ straight runs, an L, a T, a cross, a filled block with lines out of it, and
 half buildings) for looking at the building pieces:
 
 ```
-python3 tools/skin-gen/classic-blocky-2-andrew/make_test_map.py <out.map> <out.png>
+python3 tools/skin-gen/classic-3d/make_test_map.py <out.map> <out.png>
 ```
 
 writes it again, and the same map drawn in the classic 2D tiles.
 
 To try the skin, copy the skin folder into the game's skins folder and pick
-"Classic (blocky) 2 Andrew" in the skin picker, or start the game with
+"Classic 3D" in the skin picker, or start the game with
 `WINBOLO_DEBUG_SKIN3D=<skin folder>`. `tools/skin-gen/README.md` says how
 to check it with SkinCheck and Scene3dShot.
 
@@ -94,4 +94,4 @@ to check it with SkinCheck and Scene3dShot.
 
 A Windows or Linux build of the game with `WINBOLO_BUILD_SKINS` on (the
 default) builds this generator and writes the skin, with blocky trees, to
-`<build>/skins/classic-blocky-2-andrew`, beside the game.
+`<build>/skins/classic-3d`, beside the game.

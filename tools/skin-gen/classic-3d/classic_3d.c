@@ -15,10 +15,10 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-/* classic_blocky_2_andrew.c: writes the "Classic (blocky) 2 Andrew" 3D skin for WinBolo's 3D
+/* classic_3d.c: writes the "Classic 3D" 3D skin for WinBolo's 3D
  * view, made from the classic 16x16 pixel art in data/tile.bmp.
  *
- *   classic_blocky_2_andrew <tile.bmp> <skin folder> [--slopes|--steps] [--trees=blocky|round|textured|tile] [--brown=#rrggbb]
+ *   classic_3d <tile.bmp> <skin folder> [--slopes|--steps] [--trees=blocky|round|textured|tile] [--brown=#rrggbb]
  *
  * Every model is the classic sprite's own pixels stood up as blocks: one
  * sprite pixel is one block a sixteenth of a square across (the shell's
@@ -57,7 +57,7 @@
 #include "../common/moon_image.h"
 #include "../common/round_tree.h"
 
-/* Andrew's copy also builds on Windows with MSVC (WINBOLO_BUILD_SKINS):
+/* This generator also builds on Windows with MSVC (WINBOLO_BUILD_SKINS):
  * the Windows headers above define far and near as empty macros, and the
  * one-argument _mkdir stands in for POSIX mkdir. */
 #ifdef _WIN32
@@ -2173,7 +2173,7 @@ static void makeBuildings(void) {
 
 static const char *kIni =
   "[Skin]\n"
-  "Name=Classic (blocky) 2 Andrew\n"
+  "Name=Classic 3D\n"
   "Notes=The classic pixel art stood up as blocks in the 3D view, with the Classic (smooth) tank and buildings that slope as the classic tiles draw them. The 2D art is the game's own.\n"
   "\n"
   "; The 3D view only: no 2D sprites, so the 2D view keeps the classic art.\n"
@@ -2329,7 +2329,7 @@ int main(int argc, char **argv) {
     else bad = 1;
   }
   if (argc < 3 || bad) {
-    fprintf(stderr, "usage: classic_blocky_2_andrew <tile.bmp> <skin folder> [--slopes|--steps] [--trees=blocky|round|textured|tile] [--brown=#rrggbb]\n");
+    fprintf(stderr, "usage: classic_3d <tile.bmp> <skin folder> [--slopes|--steps] [--trees=blocky|round|textured|tile] [--brown=#rrggbb]\n");
     return 2;
   }
   gRim = gSlopes ? BS_RIM : B_RIM;

@@ -1,9 +1,9 @@
 #!/bin/bash
-# Writes the Classic (blocky) 2 Andrew skin:
+# Writes the Classic 3D skin:
 #   build_skin.sh <build folder> [skin folder]
 # The build folder is a CMake build of this repository configured with
-# -DWINBOLO_BUILD_SKIN_GEN=ON; classic_blocky_2_andrew is built there (target SkinGenClassicBlocky2Andrew).
-# With no skin folder the skin goes to <build folder>/skin-gen/out/classic-blocky-2-andrew.
+# -DWINBOLO_BUILD_SKIN_GEN=ON; classic_3d is built there (target SkinGenClassic3d).
+# With no skin folder the skin goes to <build folder>/skin-gen/out/classic-3d.
 # The skin folder's skin.ini and 3d/ are replaced.
 # The models are made from the repository's data/tile.bmp.
 set -eu
@@ -14,7 +14,7 @@ if [ $# -lt 1 ]; then
   exit 2
 fi
 BUILD="$(cd "$1" && pwd)"
-SKIN="${2:-$BUILD/skin-gen/out/classic-blocky-2-andrew}"
+SKIN="${2:-$BUILD/skin-gen/out/classic-3d}"
 SKIN="$(realpath -m "$SKIN")"
 case "$SKIN/" in
   "$REPO/data/skins/"*)
@@ -22,7 +22,7 @@ case "$SKIN/" in
     exit 2 ;;
 esac
 mkdir -p "$SKIN"
-cmake --build "$BUILD" --target SkinGenClassicBlocky2Andrew
+cmake --build "$BUILD" --target SkinGenClassic3d
 rm -rf "$SKIN/3d" "$SKIN/skin.ini"
-"$BUILD/skin-gen/classic_blocky_2_andrew" "$REPO/data/tile.bmp" "$SKIN"
+"$BUILD/skin-gen/classic_3d" "$REPO/data/tile.bmp" "$SKIN"
 echo "skin written to $SKIN"
