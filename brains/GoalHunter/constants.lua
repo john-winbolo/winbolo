@@ -1014,6 +1014,19 @@ M.FAST_APPROACH = true
 -- tile. Shared by every substate that uses the fast-path (approach,
 -- in_range_position) so they all switch to the creep at the same range.
 M.FAST_APPROACH_HANDOFF_WU = 256
+-- FAST_APPROACH_TURN_FIRST (Andrew, 2026-12-13, HELM): in every FAST_APPROACH
+-- branch (the attack_pill `approach` substate's predict_stop throttle and
+-- in_range_position's copy), while the heading error to the move target is
+-- more than FAST_APPROACH_TURN_FIRST_DEG direction units, do not press
+-- KEY_FASTER: brake and turn toward the target, so the tank turns near where
+-- it is. Inside the limit the predict_stop throttle runs as before. Without
+-- it a tank that faces away from its standoff (after a swerve) holds speed
+-- 36-60 while it turns, drives one wide loop and comes in facing the wrong
+-- way, then turns on the spot inside pill range (hvm8 g10 bot1 t=2761-2926).
+-- Log: FAST_APPROACH_TURN_FIRST on/off lines (debug mode).
+-- PRESETS.mast and PRESETS.keel = false.
+M.FAST_APPROACH_TURN_FIRST = true         -- Andrew 2026-12-13
+M.FAST_APPROACH_TURN_FIRST_DEG = 32       -- Andrew 2026-12-13: direction units (256 = full circle), 45 deg
 M.FLEE_PILL_DIST       = 10  -- tiles to flee away from pill when giving up
 -- Ticks the bot holds with goal "none" after a pill dies, before the
 -- capture_pill drive. 0 (Andrew, Nov 17): go straight for the pill. Our
@@ -12864,6 +12877,8 @@ M.PRESETS = {
     TRIP_RACE_OWNER_AGREE = false,
     -- 2026-12-13 (Andrew): the race saw only enemy tanks in view now.
     BUILDER_TRIP_RACE_MEMORY = false,
+    -- 2026-12-13 (Andrew): FAST_APPROACH held KEY_FASTER while it turned (wide loop).
+    FAST_APPROACH_TURN_FIRST = false,
     -- 2026-12-05: a dead-pill rebuild row keeps the base tree reserve (old rule).
     BUILDER_DEAD_REBUILD_NO_BASE_RESERVE = false,
     -- 2026-12-08: the tree reserve could refuse a pill rebuild / top-up row.
@@ -13877,6 +13892,7 @@ M.PRESETS.mast = {
   TRIP_RACE_REACH_TIME_ORDER        = false,  -- 2.2.1 had no enemy race for a builder trip
   TRIP_RACE_OWNER_AGREE             = false,  -- 2.2.1 had no enemy race for a builder trip
   BUILDER_TRIP_RACE_MEMORY          = false,  -- 2026-12-13 Andrew: 2.2.1 had no enemy race for a builder trip
+  FAST_APPROACH_TURN_FIRST          = false,  -- 2026-12-13 Andrew: 2.2.1 held KEY_FASTER while the fast approach turned
   BUILDER_DEAD_REBUILD_NO_BASE_RESERVE = false,  -- 2.2.1: the base tree reserve blocked a dead-pill rebuild
   BUILDER_PILL_REPAIR_NO_TREE_RESERVE = false,  -- 2.2.1: the tree reserve could refuse a pill repair
   PT2_AIM_COOL_BY_BLOCKERS          = false,  -- 2.2.1: blockers never cut the anger cool-down wait
