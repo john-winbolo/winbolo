@@ -13,6 +13,8 @@
 --   d. alarm_support.skip_hyst: goal pick scope
 --   e. alarm_support.chip
 --   f. builder.alarm_support_bg: background placement limits
+--   g. C.PLACE_EVAL_AS_IF_BUILDER: builder out, bg asks for a drive to meet him
+--   h. C.ALARM_SUPPORT_ANY_TYPE: alarm_support.within
 --
 -- Run from this directory:
 --   /d/Development/winbolo-combined/build/_deps/luajit_src-src/src/luajit.exe test_alarm_support_place.lua
@@ -200,6 +202,51 @@ C.ALARM_SUPPORT_PLACE = false
 st, info, b = mk(117, 138)
 check("knob off: hold", run(defend, st, info, b) == "suppressed")
 C.ALARM_SUPPORT_PLACE = true
+
+-- ── g. PLACE_EVAL_AS_IF_BUILDER (2026-12-13, g18 #14) ─────────────────────
+print("g. as-if builder")
+check("PLACE_EVAL_AS_IF_BUILDER on", C.PLACE_EVAL_AS_IF_BUILDER == true)
+check("PRESETS.mast off", C.PRESETS.mast.PLACE_EVAL_AS_IF_BUILDER == false)
+check("PRESETS.keel off", C.PRESETS.keel.PLACE_EVAL_AS_IF_BUILDER == false)
+st, info, b = mk(117, 138); info.man_status = C.LGM_MOVING
+m = run(defend, st, info, b)
+check("builder walking: builder not sent", m == "suppressed", m)
+check("  ask set for the pick", st._as_if_bg and st._as_if_bg.mx == 125 and st._as_if_bg.id == 13)
+check("  new ask edge", st._as_if_bg_new == true)
+st._as_if_bg_new = nil
+run(defend, st, info, b)
+check("  same ask next tick: no new edge", st._as_if_bg_new == nil and st._as_if_bg ~= nil)
+st, info, b = mk(117, 138); info.man_status = C.LGM_DEAD
+run(defend, st, info, b)
+check("builder dead: no ask", st._as_if_bg == nil)
+st, info, b = mk(117, 138); info.man_status = C.LGM_MOVING; st._place_trip = true
+run(defend, st, info, b)
+check("builder on a place trip: no ask", st._as_if_bg == nil)
+st, info, b = mk(113, 140); info.man_status = C.LGM_MOVING
+run(defend, st, info, b)
+check("leash fails: no ask", st._as_if_bg == nil)
+st, info, b = mk(117, 138); info.man_status = C.LGM_MOVING; walk = -1
+run(defend, st, info, b)
+check("builder cannot reach the tile: no ask", st._as_if_bg == nil)
+walk = 50
+st, info, b = mk(117, 138); info.man_status = C.LGM_MOVING; st._as_if_bg = { tick = 1 }
+C.PLACE_EVAL_AS_IF_BUILDER = false
+m = run(defend, st, info, b)
+check("knob off: hold, old ask cleared", m == "suppressed" and st._as_if_bg == nil)
+C.PLACE_EVAL_AS_IF_BUILDER = true
+
+-- ── h. ALARM_SUPPORT_ANY_TYPE ─────────────────────────────────────────────
+print("h. any type")
+check("ALARM_SUPPORT_ANY_TYPE on", C.ALARM_SUPPORT_ANY_TYPE == true)
+check("PRESETS.mast off", C.PRESETS.mast.ALARM_SUPPORT_ANY_TYPE == false)
+local asp = { { id = 13, mx = 122, my = 131 }, r2 = C.ALARM_SUPPORT_RADIUS * C.ALARM_SUPPORT_RADIUS }
+check("tile 3.6 away: within #13", AS.within(asp, 125, 133) == 13)
+check("tile 6 away: within", AS.within(asp, 128, 131) == 13)
+check("tile 7 away: not within", AS.within(asp, 129, 131) == nil)
+check("no alarm list: nil", AS.within(nil, 125, 133) == nil)
+C.ALARM_SUPPORT_ANY_TYPE = false
+check("knob off: nil", AS.within(asp, 125, 133) == nil)
+C.ALARM_SUPPORT_ANY_TYPE = true
 
 print(string.format("\n%d passed, %d failed", pass, fail))
 if fail > 0 then os.exit(1) end
