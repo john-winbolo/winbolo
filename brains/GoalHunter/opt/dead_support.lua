@@ -34,7 +34,8 @@
 --    category, no quotas, no held picks. Candidates: tiles within
 --    DEFEND_DEAD_SUPPORT_MAX_DIST of the dead pill (Andrew, 2026-12-14:
 --    "build it closer to the spot in green"), placeable, not the dead
---    pill's own square, not the pending tile, place_tile_check passes (path
+--    pill's own square, not the pending tile, not forest (a harvest trip
+--    first, then a second trip), place_tile_check passes (path
 --    danger), no enemy tank inside its keep-out radius. Best = most enemy
 --    run-in path points covered (every enemy tank in our view, its straight
 --    line to the dead pill, the last DEFEND_DEAD_PILL_ENEMY_TILES of it),
@@ -222,6 +223,10 @@ function M.place_pick(state, world, info, now)
       elseif d2 > fr2 then bump("no_cover_dead")
       elseif pd and pd.mx == mx and pd.my == my then bump("pending")
       elseif not U.is_placeable(mx, my, world) then bump("not_placeable")
+      -- A forest tile is a harvest trip, then a second place trip (g18p14
+      -- s6: (126,135) HARVEST_SET t=766, back t=1200, the resume denied;
+      -- no support pill when p3 swept #14). Never a support tile.
+      elseif U.ttype(mx, my) == C.T_FOREST then bump("forest")
       else
         local why = B.place_tile_check(state, world, info, mx, my, now)
         if why then bump(why)

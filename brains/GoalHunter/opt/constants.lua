@@ -7823,14 +7823,17 @@ M.DEFEND_DEAD_SUPPORT_HEAT_SHOTS  = 4     -- Andrew, 2026-12-14
 -- most this many tiles (Euclidean) from it (dead_support.place_pick). The
 -- leash from the tank no longer rejects a close tile: the dead-pill defend
 -- moves its stay spot toward it (goals.defend_stay_spot, support_approach).
-M.DEFEND_DEAD_SUPPORT_MAX_DIST    = 4     -- Andrew, 2026-12-14: "build it closer" (PROPOSED value, awaiting yes)
+M.DEFEND_DEAD_SUPPORT_MAX_DIST    = 4     -- approved (Andrew, 2026-12-14): "build it closer"
 -- DEFEND_DEAD_SUPPORT_KEEPOUT: true = the builder keep-out (builder_keepout:
 -- enemy radius on the tile and the walk, then the trip limit / trip race)
 -- applies to the dead-pill support send as for every other send. false =
 -- the support send skips it (place_pick, alarm_support_bg, send_refused).
 -- g18p14 s4 t=766..889: the trip race refused every close tile (enemy reach
--- danger 3/4..6/6, max 0.50). Andrew decides.
-M.DEFEND_DEAD_SUPPORT_KEEPOUT     = true  -- 2026-12-14: as before; awaiting Andrew
+-- danger 3/4..6/6, max 0.50); s5 t=1040: the enemy radius refused 47 of
+-- 47 close tiles for the second carried pill. s6/s7 (false): the builder
+-- walked 9 tiles at once, died on the way back, #14 taken; s5 (true) held
+-- #14. The default matches MAST / KEEL, so no preset row.
+M.DEFEND_DEAD_SUPPORT_KEEPOUT     = true  -- Andrew, 2026-12-14: false gave reckless builder sends and worse results in s6/s7 (g18p14: builder killed, #14 taken); builder protection stays on
 -- DEFEND_SWEEP_HEAT (Andrew, 2026-12-14, HELM): "it has to be getting closer
 -- to the DEAD pill to count as a sweep, then figure out which pill(s) is
 -- best to heat up". A sweep = a visible enemy tank driving in fast to pick up
