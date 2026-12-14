@@ -1360,6 +1360,14 @@ function M.eligibility(state, world, info, now)
   --    mode -- the man is already spoken for.
   d.mode_ok, d.mode_reason = true, nil
   local idle = (C.BUILDER_POOL_IDLE_MODES or {})[mode]
+  -- C.BUILDER_POOL_PLACE_NODISPATCH_IDLE: a placement that is not sending
+  -- the man this tick (builder.set_mode set b.place_nodispatch) does not
+  -- own him yet.
+  if not idle and mode == "place_pill_strategic"
+     and C.BUILDER_POOL_PLACE_NODISPATCH_IDLE and b and b.place_nodispatch then
+    idle = true
+    d.place_nodispatch_idle = true
+  end
   if not idle then
     if mode ~= "suppressed" then
       d.mode_ok, d.mode_reason = false, string.format("mode_owned (%s)", mode)
@@ -2383,6 +2391,11 @@ function M.repair_feeder(state, world, info, now)
     in_range = (tmx == _so.mx and tmy == _so.my) and dist <= effective_max
   end
   local has_trees = (info.trees or 0) > 0
+  -- C.DEFEND_DEAD_PILL: a dead-pill defend seeds a REBUILD, which needs the
+  -- rebuild row's wood, not one tree.
+  if src == "defend_repair" and g.dead_pill and C.DEFEND_DEAD_PILL then
+    has_trees = (info.trees or 0) >= (C.BUILDER_POOL_TREES_REBUILD or 4)
+  end
 
   local _tgt_pill
   do
