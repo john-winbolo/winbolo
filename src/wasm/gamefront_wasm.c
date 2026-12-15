@@ -60,7 +60,7 @@
 #include "../gui/voice.h"
 #include "../common/prefs.h"
 #include "../gui/sdl3/view3d_detail.h"
-#include "../gui/sdl3/skin_source.h"  /* the skin's blurs, view3d_prefs.inc */
+#include "../gui/sdl3/skin_source.h"  /* the skin's values, view3d_prefs.inc */
 #include "../gui/sdl3/key_claims.h"   /* keyDefaultGiveWay */
 #include "cJSON.h"
 #include "playername_validate.h"  /* playerNameValidate — the guest dialog's name check */

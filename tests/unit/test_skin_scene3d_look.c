@@ -20,7 +20,8 @@
  * the look (Look), the miniature look's palette
  * ([Scene3dPalette]), its named materials (WallMaterial and
  * the rest) and the view's blurs a skin may choose
- * (FocusBlur, FocusBlurStrength, SightBlur), read by the
+ * (FocusBlur, FocusBlurStrength, SightBlur) with the dim
+ * (SightDim), read by the
  * skin source and by the text reader Scene3dShot uses, and
  * what each puts in a look and a frame.
  *********************************************************/
@@ -113,6 +114,21 @@ int run_skin_scene3d_palette(void) {
     Scene3dGpuFrame frame;
     char path[512];
     int rc;
+
+    /* Each colour is listed at its own number, and only those listed are
+     * entries. */
+#define PALETTE_AT(key, name, value)                                          \
+    UT_ASSERT_MSG(strcmp(skinScene3dPaletteKeyName(SCENE3D_PALI_##key),       \
+                         name) == 0,                                          \
+                  "%s is listed where %s belongs",                            \
+                  skinScene3dPaletteKeyName(SCENE3D_PALI_##key), name);
+    SCENE3D_PALETTE_COLOUR_LIST(PALETTE_AT)
+#undef PALETTE_AT
+    skinScene3dPaletteClear(&none);
+    UT_ASSERT(skinScene3dPaletteApplyKey(&none, "FxCraterSmoke", "#010203"));
+    UT_ASSERT(none.colour[SCENE3D_PALI_FX_CRATER_SMOKE] == 0x010203);
+    UT_ASSERT(!skinScene3dPaletteApplyKey(&none, "BarkPale", "#010203"));
+    UT_ASSERT(!skinScene3dPaletteApplyKey(&none, "TankOlive", "#010203"));
 
     /* Nothing given: every entry absent. */
     skinScene3dPaletteParseIni(NULL, 0, &none);
@@ -243,7 +259,8 @@ int run_skin_scene3d_materials(void) {
         "DeckMaterial=Tiles\n"             /* another slot's name */
         "FocusBlur=depth\n"
         "FocusBlurStrength=5\n"            /* over its range */
-        "SightBlur=0.5\n";
+        "SightBlur=0.5\n"
+        "SightDim=1.5\n";                 /* over its range */
     SkinScene3d s;
     Scene3dLook look;
     Scene3dGpuFrame frame;
@@ -252,6 +269,7 @@ int run_skin_scene3d_materials(void) {
     UT_ASSERT(s.material[SCENE3D_MATSLOT_WALL] == SKIN_CHOICE_NONE);
     UT_ASSERT(s.focusBlur == SKIN_CHOICE_NONE);
     UT_ASSERT(!SKIN_NUMBER_SET(s.sightBlur));
+    UT_ASSERT(!SKIN_NUMBER_SET(s.sightDim));
     UT_ASSERT(!SKIN_NUMBER_SET(s.focusBlurStrength));
 
     skinScene3dParseIni(ini, sizeof(ini) - 1, &s);
@@ -268,7 +286,8 @@ int run_skin_scene3d_materials(void) {
     UT_ASSERT(s.focusBlur == SCENE3D_FOCUS_DEPTH);
     UT_ASSERT(s.focusBlurStrength == SKIN_SCENE3D_FOCUS_STRENGTH_MAX);
     UT_ASSERT(s.sightBlur == 0.5f);
-    UT_ASSERT_MSG(skinScene3dCount(&s) == 8, "%d entries set, want 8",
+    UT_ASSERT(s.sightDim == SKIN_SCENE3D_SIGHT_DIM_MAX);
+    UT_ASSERT_MSG(skinScene3dCount(&s) == 9, "%d entries set, want 9",
                   skinScene3dCount(&s));
 
     /* The look and the frame take the materials; the built-in is 0. */

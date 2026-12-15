@@ -235,6 +235,8 @@ static const Scene3dKey kScene3dKeys[] = {
                SKIN_SCENE3D_FOCUS_STRENGTH_MAX),
     NUMBER_KEY("SightBlur",         sightBlur,
                SKIN_SCENE3D_SIGHT_BLUR_MIN, SKIN_SCENE3D_SIGHT_BLUR_MAX),
+    NUMBER_KEY("SightDim",          sightDim,
+               SKIN_SCENE3D_SIGHT_DIM_MIN, SKIN_SCENE3D_SIGHT_DIM_MAX),
     WORD_KEY("WallMaterial",        material[0], kWallWords),
     WORD_KEY("RoofMaterial",        material[1], kRoofWords),
     WORD_KEY("FlatRoofMaterial",    material[2], kFlatRoofWords),

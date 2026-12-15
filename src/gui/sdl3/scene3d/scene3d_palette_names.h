@@ -81,7 +81,7 @@
 #define SCENE3D_PALI_DOOR_BLUE          39
 #define SCENE3D_PALI_WOOD               40
 #define SCENE3D_PALI_WOOD_PALE          41
-#define SCENE3D_PALI_BARK_PALE          42
+#define SCENE3D_PALI_FX_CRATER_SMOKE    42 /* see below */
 #define SCENE3D_PALI_STEEL              43
 #define SCENE3D_PALI_RUST               44
 #define SCENE3D_PALI_LEAF               45
@@ -98,7 +98,7 @@
 #define SCENE3D_PALI_SEA_SHALLOW        56
 #define SCENE3D_PALI_SEA_FAR            57
 #define SCENE3D_PALI_FOAM               58
-#define SCENE3D_PALI_TANK_OLIVE         59
+#define SCENE3D_PALI_FX_ROAD_FRESH      59 /* see below */
 #define SCENE3D_PALI_DUST_COLOUR        60
 #define SCENE3D_PALI_FX_DUST              61
 #define SCENE3D_PALI_FX_MUD               62
@@ -212,11 +212,11 @@
 #define SCENE3D_PALI_FX_DUCK              170
 #define SCENE3D_PALI_FX_DUCK_HEAD         171
 #define SCENE3D_PALI_FX_BUBBLE            172
-#define SCENE3D_PALI_FX_CRATER_SMOKE      173
-#define SCENE3D_PALI_FX_ROAD_FRESH        174
-#define SCENE3D_PAL_COLOURS 175
+#define SCENE3D_PAL_COLOURS 173
 /* The colours the shaders read, the first of them; the rest are the
- * builders' alone. */
+ * builders' alone. FX_CRATER_SMOKE and FX_ROAD_FRESH stand among the first
+ * though no shader reads them: they fill two numbers no colour had, so that
+ * the numbers in the compiled shaders stay right. */
 #define SCENE3D_PAL_SHADER_COLOURS 61
 
 /* Each colour with its name in a skin file and its built-in value. */
@@ -263,7 +263,7 @@
   X(DOOR_BLUE, "DoorBlue", SCENE3D_PAL_DOOR_BLUE) \
   X(WOOD, "Wood", SCENE3D_PAL_WOOD) \
   X(WOOD_PALE, "WoodPale", SCENE3D_PAL_WOOD_PALE) \
-  X(BARK_PALE, "BarkPale", SCENE3D_PAL_BARK_PALE) \
+  X(FX_CRATER_SMOKE, "FxCraterSmoke", SCENE3D_PAL_FX_CRATER_SMOKE) \
   X(STEEL, "Steel", SCENE3D_PAL_STEEL) \
   X(RUST, "Rust", SCENE3D_PAL_RUST) \
   X(LEAF, "Leaf", SCENE3D_PAL_LEAF) \
@@ -280,7 +280,7 @@
   X(SEA_SHALLOW, "SeaShallow", SCENE3D_PAL_SEA_SHALLOW) \
   X(SEA_FAR, "SeaFar", SCENE3D_PAL_SEA_FAR) \
   X(FOAM, "Foam", SCENE3D_PAL_FOAM) \
-  X(TANK_OLIVE, "TankOlive", SCENE3D_PAL_TANK_OLIVE) \
+  X(FX_ROAD_FRESH, "FxRoadFresh", SCENE3D_PAL_FX_ROAD_FRESH) \
   X(DUST_COLOUR, "DustColour", SCENE3D_DUST_COLOUR) \
   X(FX_DUST, "FxDust", SCENE3D_PAL_FX_DUST) \
   X(FX_MUD, "FxMud", SCENE3D_PAL_FX_MUD) \
@@ -393,9 +393,7 @@
   X(FX_GULL_WING, "FxGullWing", SCENE3D_PAL_FX_GULL_WING) \
   X(FX_DUCK, "FxDuck", SCENE3D_PAL_FX_DUCK) \
   X(FX_DUCK_HEAD, "FxDuckHead", SCENE3D_PAL_FX_DUCK_HEAD) \
-  X(FX_BUBBLE, "FxBubble", SCENE3D_PAL_FX_BUBBLE) \
-  X(FX_CRATER_SMOKE, "FxCraterSmoke", SCENE3D_PAL_FX_CRATER_SMOKE) \
-  X(FX_ROAD_FRESH, "FxRoadFresh", SCENE3D_PAL_FX_ROAD_FRESH)
+  X(FX_BUBBLE, "FxBubble", SCENE3D_PAL_FX_BUBBLE)
 
 /* ---- the numbers: each its place among the palette's numbers, a
  * three-number entry (LightKey, LightFill) taking three places ---- */

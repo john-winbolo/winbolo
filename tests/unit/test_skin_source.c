@@ -1052,13 +1052,13 @@ static float scene3dPointAt(const SkinScene3d *s, int i) {
 }
 
 /* Every key the section has: the colours, Shadow and HazeDistance, the
- * repeats, the points, the sky's numbers, Look, the three blurs, the seven
- * materials, PaletteSky, Trees, BuilderLanding, BaseFlagDeadLowered,
+ * repeats, the points, the sky's numbers, Look, SightDim and the three
+ * blurs, the seven materials, PaletteSky, Trees, BuilderLanding, BaseFlagDeadLowered,
  * CraterSmoke, BoatSplash and RoadSettle; ShoreBand and
  * ShoreBandStrength; the water's numbers and the switches. */
 #define SCENE3D_ALL_KEYS \
     (SCENE3D_COLOUR_KEYS + 2 + SCENE3D_REPEAT_KEYS + SCENE3D_POINT_KEYS + \
-     SCENE3D_SKY_KEYS + 1 + 3 + 7 + 7 + 2 + SCENE3D_WATER_KEYS + \
+     SCENE3D_SKY_KEYS + 1 + 4 + 7 + 7 + 2 + SCENE3D_WATER_KEYS + \
      SCENE3D_SWITCH_KEYS)
 
 /* The repeat the test gives key i, within the range, a different one for
@@ -1127,7 +1127,8 @@ static int writeScene3dSkin(const char *dir, char *text, size_t textMax) {
                                  "Shadow=0.4\nhazedistance = 1.25\n"
                                  "look = miniature\n"
                                  "focusblur = band\nFocusBlurStrength=1.5\n"
-                                 "SightBlur=0.25\nWallMaterial=Plain\n"
+                                 "SightBlur=0.25\nSightDim=0.75\n"
+                                 "WallMaterial=Plain\n"
                                  "RoofMaterial=Plain\nFlatRoofMaterial=Plain\n"
                                  "StoneMaterial=Plain\nRoadMaterial=Plain\n"
                                  "PavingMaterial=Plain\nDeckMaterial=Plain\n"
@@ -1198,9 +1199,10 @@ static int checkScene3dEvery(const SkinScene3d *s, const char *label) {
     UT_ASSERT_MSG(s->look == SKIN_LOOK_MINIATURE, "%s: Look is %d, want %d",
                   label, (int)s->look, SKIN_LOOK_MINIATURE);
     UT_ASSERT_MSG(s->focusBlur == 3 && s->focusBlurStrength == 1.5f &&
-                      s->sightBlur == 0.25f,
-                  "%s: the blurs are %d, %f, %f", label, (int)s->focusBlur,
-                  (double)s->focusBlurStrength, (double)s->sightBlur);
+                      s->sightBlur == 0.25f && s->sightDim == 0.75f,
+                  "%s: the blurs are %d, %f, %f and the dim %f", label,
+                  (int)s->focusBlur, (double)s->focusBlurStrength,
+                  (double)s->sightBlur, (double)s->sightDim);
     for (i = 0; i < 7; i++) {
         UT_ASSERT_MSG(s->material[i] == (i == 0 ? 2 : 1),
                       "%s: material %d is %d", label, i, (int)s->material[i]);

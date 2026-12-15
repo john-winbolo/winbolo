@@ -1159,18 +1159,25 @@ static void view3dSightAndFocus() {
     ImGui::EndDisabled();
     ImGui::EndDisabled();
 
-    /* The skin's blurs are only a recommendation, which the player may take
-     * as their own. */
-    View3dSkinBlurs skin;
-    gameFrontView3dSkinBlurs(&skin);
+    /* The skin's values are only a recommendation, which the player
+     * may take as their own. */
+    View3dSkinValues skin;
+    gameFrontView3dSkinValues(&skin);
     if (skin.named != 0) {
         char said[256];
         size_t at = 0;
         said[0] = '\0';
-        if (skin.named & VIEW3D_SKIN_SIGHT_BLUR) {
+        if (skin.named & VIEW3D_SKIN_SIGHT_DIM) {
+            MessageArgs args;
+            SDL_zero(args);
+            args.number = skin.sightDim;
+            at = SDL_strlcpy(said, langGetTextFmt(STR_DLG3D_SKIN_VALUES_DIM, &args),
+                             sizeof(said));
+        }
+        if ((skin.named & VIEW3D_SKIN_SIGHT_BLUR) && at < sizeof(said)) {
             at += (size_t)SDL_snprintf(said + at, sizeof(said) - at,
-                                       "blur out of sight %d%%",
-                                       skin.sightBlur);
+                                       "%sblur out of sight %d%%",
+                                       at ? ", " : "", skin.sightBlur);
         }
         if ((skin.named & VIEW3D_SKIN_FOCUS_BLUR) && at < sizeof(said)) {
             at += (size_t)SDL_snprintf(said + at, sizeof(said) - at,
@@ -1181,13 +1188,15 @@ static void view3dSightAndFocus() {
             SDL_snprintf(said + at, sizeof(said) - at, "%sstrength %d%%",
                          at ? ", " : "", skin.focusStrength);
         }
-        char tip[384];
-        SDL_snprintf(tip, sizeof(tip),
-                     "The skin recommends: %s. Set your blurs to the ones the "
-                     "skin recommends. A skin never changes your blurs "
-                     "itself.", said);
-        settingsRowLabel("Skin's blurs", tip);
-        if (ImGui::Button("Use the skin's blurs")) {
+        char tip[512];
+        SDL_snprintf(tip, sizeof(tip), "%s %s. %s",
+                     langGetText(STR_DLG3D_SKIN_VALUES_NAMED), said,
+                     langGetText(STR_DLG3D_SKIN_VALUES_TIP));
+        settingsRowLabel(langGetText(STR_DLG3D_SKIN_VALUES), tip);
+        if (ImGui::Button(langGetText(STR_DLG3D_SKIN_VALUES_USE))) {
+            if (skin.named & VIEW3D_SKIN_SIGHT_DIM) {
+                gameFrontView3dSightDim = skin.sightDim;
+            }
             if (skin.named & VIEW3D_SKIN_SIGHT_BLUR) {
                 gameFrontView3dSightBlur = skin.sightBlur;
             }

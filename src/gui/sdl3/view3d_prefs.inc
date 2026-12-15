@@ -108,8 +108,9 @@ void gameFrontView3dDetailInEffect(Scene3dDetail *out) {
 }
 #endif
 
-/* The blurs the active skin recommends; the view draws the player's own. */
-void gameFrontView3dSkinBlurs(View3dSkinBlurs *out) {
+/* The dim and blurs the active skin recommends; the view draws the player's
+   own. */
+void gameFrontView3dSkinValues(View3dSkinValues *out) {
   SkinInfo info;
   bool have = false;
   SkinSource *src;
@@ -123,6 +124,10 @@ void gameFrontView3dSkinBlurs(View3dSkinBlurs *out) {
   skinSourceUnlock();
   if (!have) {
     return;
+  }
+  if (SKIN_NUMBER_SET(info.scene3d.sightDim)) {
+    out->sightDim = (int)SDL_lroundf(info.scene3d.sightDim * 100.0f);
+    out->named |= VIEW3D_SKIN_SIGHT_DIM;
   }
   if (SKIN_NUMBER_SET(info.scene3d.sightBlur)) {
     out->sightBlur = (int)SDL_lroundf(info.scene3d.sightBlur * 100.0f);

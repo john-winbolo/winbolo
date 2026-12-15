@@ -1293,29 +1293,33 @@ extern int   gameFrontView3dSightBlur;
 extern bool  gameFrontView3dSightLine;
 extern int   gameFrontView3dFocusBlur;
 extern int   gameFrontView3dFocusStrength;
-/* The blurs a skin recommends: which of them it names (VIEW3D_SKIN_*) and
-   their values in the settings' own units, percent of the sight blur,
-   VIEW3D_FOCUS_* and percent of the focus blur's strength. */
+/* The dim and blurs a skin recommends: which of them it names
+   (VIEW3D_SKIN_*) and their values in the settings' own units, percent of
+   the sight dim and of the sight blur, VIEW3D_FOCUS_* and percent of the
+   focus blur's strength. */
 #define VIEW3D_SKIN_SIGHT_BLUR     0x1u
 #define VIEW3D_SKIN_FOCUS_BLUR     0x2u
 #define VIEW3D_SKIN_FOCUS_STRENGTH 0x4u
+#define VIEW3D_SKIN_SIGHT_DIM      0x8u
 typedef struct {
   unsigned named;
+  int      sightDim;
   int      sightBlur;
   int      focusBlur;
   int      focusStrength;
-} View3dSkinBlurs;
+} View3dSkinValues;
 
 /*********************************************************
- *NAME:          gameFrontView3dSkinBlurs
+ *NAME:          gameFrontView3dSkinValues
  *PURPOSE:
- * The blurs the active skin recommends in its [Scene3d] SightBlur, FocusBlur
- * and FocusBlurStrength. They are only a recommendation: the 3D view always
- * draws the player's own blurs, which Settings may set to these.
+ * The dim and blurs the active skin recommends in its [Scene3d] SightDim,
+ * SightBlur, FocusBlur and FocusBlurStrength. They are only a
+ * recommendation: the 3D view always draws the player's own, which Settings
+ * may set to these.
  *ARGUMENTS:
  *  out - Filled; out->named is 0 when the skin recommends none
  *********************************************************/
-void gameFrontView3dSkinBlurs(View3dSkinBlurs *out);
+void gameFrontView3dSkinValues(View3dSkinValues *out);
 /* The small classic map in the 3D view's corner: its side in pixels, which
    the grip on its corner and Settings both set and the view holds to what
    the window allows, and its zoom as a scale on the overview's ladder. */

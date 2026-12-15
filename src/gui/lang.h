@@ -4341,6 +4341,14 @@
 #define STR_DLG3D_SHAKE_TIP                      4485
 #define STR_DLG3D_NEEDS_EFFECTS                  4486
 #define STR_DLG3D_FOCUS_NEEDS                    4487
+/* The values a skin recommends for the 3D view: the row's label, its
+   button, its tip, which is the first words, what the skin names and then the
+   rest, and, of what it names, the dimming. */
+#define STR_DLG3D_SKIN_VALUES                    4620
+#define STR_DLG3D_SKIN_VALUES_USE                4621
+#define STR_DLG3D_SKIN_VALUES_TIP                4622
+#define STR_DLG3D_SKIN_VALUES_DIM                4623
+#define STR_DLG3D_SKIN_VALUES_NAMED              4624
 #define STR_BENCH3D_Q_CUSTOM_TIP                 4488
 #define STR_BENCH3D_CUSTOM_VALUES                4489
 #define STR_BENCH3D_Q_SAMPLES                    4490

@@ -132,7 +132,6 @@
 #define SCENE3D_PAL_DOOR_BLUE     64, 72, 84
 #define SCENE3D_PAL_WOOD         110, 90, 68   /* timber, bark */
 #define SCENE3D_PAL_WOOD_PALE    154, 140, 116 /* weathered planks */
-#define SCENE3D_PAL_BARK_PALE    184, 178, 164 /* a birch's bark */
 #define SCENE3D_PAL_STEEL         94, 95, 96   /* steel plate */
 #define SCENE3D_PAL_RUST         122, 90, 68   /* rust */
 
@@ -170,7 +169,9 @@
 
 /* ---- models ---- */
 
-#define SCENE3D_PAL_TANK_OLIVE    92, 95, 60   /* olive drab */
+/* Olive drab: every tank on a map preview's starts (map_preview_3d.c). No
+ * entry of the palette, so no skin names it. */
+#define SCENE3D_PAL_TANK_OLIVE    92, 95, 60
 
 /* ---- the finish ---- */
 

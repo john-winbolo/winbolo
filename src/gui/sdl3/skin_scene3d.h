@@ -174,12 +174,16 @@ extern "C" {
    own (1 plain light, the built-in). */
 #define SKIN_SCENE3D_SUN_CURVE_MIN      1.0f
 #define SKIN_SCENE3D_SUN_CURVE_MAX      4.0f
-/* The view's blurs a skin recommends, which the player may take as their
-   own in Settings; the view always draws the player's: FocusBlur by name (TopAndBottom, Off, Depth, Band, Close, in the
-   order of SCENE3D_FOCUS_*), FocusBlurStrength 0 to 2 (1 its own) and
-   SightBlur, how much ground out of sight is blurred, 0 to 2. */
+/* The view's dim and blurs a skin recommends, which the player may take as
+   their own in Settings; the view always draws the player's: SightDim, how
+   much ground out of sight is dimmed, 0 to 1 (1 the built-in), FocusBlur by
+   name (TopAndBottom, Off, Depth, Band, Close, in the order of
+   SCENE3D_FOCUS_*), FocusBlurStrength 0 to 2 (1 its own) and SightBlur, how
+   much ground out of sight is blurred, 0 to 2. */
 #define SKIN_SCENE3D_FOCUS_STRENGTH_MIN 0.0f
 #define SKIN_SCENE3D_FOCUS_STRENGTH_MAX 2.0f
+#define SKIN_SCENE3D_SIGHT_DIM_MIN      0.0f
+#define SKIN_SCENE3D_SIGHT_DIM_MAX      1.0f
 #define SKIN_SCENE3D_SIGHT_BLUR_MIN     0.0f
 #define SKIN_SCENE3D_SIGHT_BLUR_MAX     2.0f
 #define SKIN_SCENE3D_SHORE_BAND_MIN     0.0f
@@ -344,12 +348,13 @@ typedef struct SkinScene3d {
     float   skyBearing;
     /* The look of the world: SKIN_LOOK_*, or SKIN_LOOK_NONE. */
     int32_t look;
-    /* The view's blurs while the player has chosen none: the focus blur
-       (SCENE3D_FOCUS_* or SKIN_CHOICE_NONE), its strength and the blur of
-       ground out of sight. */
+    /* The view's blurs and dim the skin recommends: the focus blur
+       (SCENE3D_FOCUS_* or SKIN_CHOICE_NONE), its strength, and the blur and
+       the dimming of ground out of sight. */
     int32_t focusBlur;
     float   focusBlurStrength;
     float   sightBlur;
+    float   sightDim;
     /* The miniature look's named material for each slot, by name
        (WallMaterial=Render and the rest; SCENE3D_MATSLOT_* in
        scene3d/scene3d_types.h), or SKIN_CHOICE_NONE for the built-in. */

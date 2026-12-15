@@ -975,7 +975,6 @@ static const char kIniWorld[] =
     "DoorBlue=#3a5a9a\n"
     "Wood=#7a58a8\n"
     "WoodPale=#e8e4f0\n"
-    "BarkPale=#d8d0e8\n"
     "Steel=#8890a8\n"
     "Rust=#7a4a8a\n"
     "Leaf=#40c8b0\n"
