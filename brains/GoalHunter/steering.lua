@@ -5498,6 +5498,16 @@ local function steer_core(state, world, info, goal)
     -- Navigate to the (possibly-overridden) destination if not on it
     -- yet; brake if already there.
     local on_base = (tmx == nav_mx and tmy == nav_my)
+    -- C.SHIELD_WALL_BEFORE_PAD (shield_first.lua): hold out of the pill's
+    -- range until the planned wall is up.
+    if not on_base and C.SHIELD_WALL_BEFORE_PAD and goal.kind == "refuel_at_base" then
+      local SF = require("shield_first")
+      local P = SF.active(state, world, info, goal)
+      if P and SF.hold(state, info, P) then
+        if info.speed > 0 then keys = bit.bor(keys, KEY_SLOWER) end
+        return keys, taps
+      end
+    end
     if not on_base then
       local _t_p0 = BRAIN_PROFILE and clock_us() or 0
       local nx, ny = cpf_path_to(state, info, nav_mx, nav_my)

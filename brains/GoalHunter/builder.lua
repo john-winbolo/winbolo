@@ -2103,6 +2103,19 @@ function M.set_mode(state, world, info, goal)
   if C.BASE_SHIELD_SUSTAIN then
     M.base_shield_sustain(state, world, info, goal, b)
   end
+  -- C.SHIELD_WALL_BEFORE_PAD (shield_first.lua): on the way to a base one
+  -- pill reaches, build the planned wall first; the tank holds out of range.
+  if C.SHIELD_WALL_BEFORE_PAD then
+    local SF = require("shield_first")
+    SF.track(state, world, info, goal)
+    local P = b.mode ~= "base_shield" and SF.active(state, world, info, goal)
+    if P then
+      b.mode = "base_shield"
+      b.wall_target = { mx = P.todo.mx, my = P.todo.my }
+      b.close_shield = nil
+      b.need_trees = math.max(b.need_trees or 0, C.BASE_SHIELD_BUILD_COST)
+    end
+  end
 
   -- Strategic pill placement: dispatch LGM to place the pill. Normal placement
   -- waits until the tank is within 1 tile for precise positioning; an EMERGENCY
