@@ -4273,6 +4273,21 @@ M._eval_pps_body = function(state, world, info, tmx, tmy, boat, ammo, only)
       -- tiles (dcands) for the panic_build overlay.
       local best_cx, best_cy, best_tier, dcands =
         builder.guard_build_spot(world, info, tmx, tmy, _thr_mx, _thr_my, state)
+      -- C.PANIC_DROP_BASE_GUARD (Andrew 2026-12-15): a friendly base near
+      -- the tank -- its squares first (builder.base_guard_spot). None
+      -- passes: the guard spot above stays.
+      local _bg_base
+      do
+        local bx, by, bt, bbase, bcands =
+          builder.base_guard_spot(world, info, tmx, tmy, _thr_mx, _thr_my, state)
+        if bbase then
+          local nrej = 0
+          for _, c in ipairs(bcands or {}) do if c.rej then nrej = nrej + 1 end end
+        end
+        if bx then
+          best_cx, best_cy, best_tier, _bg_base = bx, by, bt, bbase
+        end
+      end
       if best_cx then
         local path_cost = smart_cost(KIND_NORMAL, tmx, tmy, best_cx, best_cy, 0,
                            info.shells or 32, info.trees or 0, info.mines or 0, info.armour or 40)
@@ -4298,7 +4313,8 @@ M._eval_pps_body = function(state, world, info, tmx, tmy, boat, ammo, only)
           -- the flag builder.set_mode reads for the PLACE_EMERGENCY_MAX_DIST
           -- dispatch relaxation.
           goal = { kind = "place_pill_strategic", mx = best_cx, my = best_cy,
-                   wx = U.m2w(best_cx), wy = U.m2w(best_cy), _place_forced = true },
+                   wx = U.m2w(best_cx), wy = U.m2w(best_cy), _place_forced = true,
+                   _base_guard = _bg_base },
           desc = BRAIN_POOL_VIZ and string.format("offensive_build@(%d,%d) cost=%.0f thr@(%d,%d) (A*{%.0f}+base{%.0f}-carry{%.0f})*%.2f",
                  best_cx, best_cy, cost, _thr_mx, _thr_my,
                  path_cost, C.STRATEGIC_PLACE_BASE_COST, carry_discount, C.STRATEGIC_PLACE_COST_MULT) or "",
