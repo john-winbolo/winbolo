@@ -25106,6 +25106,16 @@ M._pick_goal_inner = function(state, world, info, quiet)
     end
   end
 
+  -- BASE KILL CAPTURE LOCK (C.BASE_KILL_FORCE_CAPTURE, base_kill_lock.lua):
+  -- after attack_base shoots a base down to capturable, the capture_base goal
+  -- on it wins over every pool until the base is ours. The higher overrides
+  -- above (suicide run, charge ping, pt2 lock, sea harvest, command goal)
+  -- come first. The lock ends itself on capture, restock, a live order or an
+  -- emergency (see the module header).
+  if state._base_kill_lock and require("base_kill_lock").holds(state, world, info, quiet) then
+    return state.goal
+  end
+
   -- ════════════════════════════════════════════════════════════════════
   -- THE HOLD PHASE of a go-there order (Andrew, Sep 15).
   --
