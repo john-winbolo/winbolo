@@ -5843,6 +5843,10 @@ const char *ut_messages_last_bottom(void);
  * in test_stubs.c were last handed. An empty string until the first call. */
 const char *ut_wbn_get_public_last_path(void);
 
+/* The cancel flag the last of those two calls was handed; NULL when it was
+ * handed none. */
+volatile int *ut_wbn_get_public_last_cancel_flag(void);
+
 #ifdef __cplusplus
 }
 #endif

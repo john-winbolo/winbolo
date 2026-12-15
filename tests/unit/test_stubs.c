@@ -1033,8 +1033,17 @@ const char *ut_wbn_get_public_last_path(void) {
   return s_ut_getPublicPath;
 }
 
+/* The cancel flag the last of the two was handed: NULL from the plain form,
+ * which takes none. */
+static volatile int *s_ut_getPublicCancelFlag = NULL;
+
+volatile int *ut_wbn_get_public_last_cancel_flag(void) {
+  return s_ut_getPublicCancelFlag;
+}
+
 int wbn_api_get_public(const char *path, char **response_out) {
   SDL_strlcpy(s_ut_getPublicPath, path ? path : "", sizeof(s_ut_getPublicPath));
+  s_ut_getPublicCancelFlag = NULL;
   if (response_out) *response_out = NULL;
   return -1;
 }
@@ -1045,6 +1054,7 @@ int wbn_api_get_public_cancellable(const char *path, char **response_out,
                                    volatile int *cancel_flag,
                                    int *retry_after_out) {
   SDL_strlcpy(s_ut_getPublicPath, path ? path : "", sizeof(s_ut_getPublicPath));
+  s_ut_getPublicCancelFlag = cancel_flag;
   if (response_out) *response_out = NULL;
   if (retry_after_out) *retry_after_out = -1;
   return (cancel_flag != NULL && *cancel_flag) ? -2 : -1;

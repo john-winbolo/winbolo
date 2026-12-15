@@ -489,6 +489,20 @@ static bool s_isLanOnly = FALSE;
  * moment the outer loop notices it. */
 static bool s_joinAttemptFailed = FALSE;
 
+/* Every way a join attempt ends without joining comes through here. A
+ * Rejoin button asks for a rejoin for the one attempt it starts
+ * (gameFrontEnableRejoin), so the request ends with that attempt: left set,
+ * the next plain Join would ask the server for a rejoin too. */
+static void gameFrontJoinAttemptFailed(void) {
+  s_joinAttemptFailed = TRUE;
+  wantRejoin = FALSE;
+}
+
+/* The Manual Connect screen New was pressed on. All three lead to the one
+ * openUdpSetup state, so a host attempt the player gives up there needs this
+ * to go back to the right one. */
+static openingStates s_udpSetupFrom = openInternetManual;
+
 /* The platform's network kind query (gamefront.h). NULL: unknown. */
 static GameFrontNetPathQuery s_netPathQuery = NULL;
 
@@ -1499,6 +1513,9 @@ static bool gameFrontDialogs(void) {
       if (strncmp(fileName, "winbolo://", 10) == 0) {
         fileName[0] = '\0';
       }
+      if (dlgState == openUdpSetup) {
+        s_udpSetupFrom = prev;  /* New was pressed */
+      }
       /* dlgState already updated by gameFrontSetDlgState inside the dialog
        * (OnJoin/OnNew/OnCancel all call gameFrontSetDlgState before EndModal).
        * If the dialog stub didn't change state, fall back to welcome
@@ -2120,7 +2137,7 @@ static bool gameFrontJoinPreflight(const DiscoveryPingResult *dpr,
                       IMGUI_MSG_ERROR, IMGUI_MSG_OK);
     gameFrontShutdownServer();
     dlgState = prevState;
-    s_joinAttemptFailed = TRUE;
+    gameFrontJoinAttemptFailed();
     return FALSE;
   }
   /* Already sanitised by the reader; "" from a server that sent none. */
@@ -2140,7 +2157,7 @@ static bool gameFrontJoinPreflight(const DiscoveryPingResult *dpr,
   if (dpr->password && !gameFrontAskJoinPassword(FALSE)) {
     gameFrontShutdownServer();
     dlgState = prevState;
-    s_joinAttemptFailed = TRUE;
+    gameFrontJoinAttemptFailed();
     return FALSE;
   }
   return TRUE;
@@ -2436,7 +2453,7 @@ static bool mobileJoinCancelled(openingStates prevState) {
   }
   gameFrontShutdownServer();
   dlgState = prevState;
-  s_joinAttemptFailed = TRUE;
+  gameFrontJoinAttemptFailed();
   return FALSE;
 }
 
@@ -2467,7 +2484,7 @@ static bool gameFrontMobileJoin(openingStates prevState) {
                         IMGUI_MSG_ERROR, IMGUI_MSG_OK);
       gameFrontShutdownServer();
       dlgState = prevState;
-      s_joinAttemptFailed = TRUE;
+      gameFrontJoinAttemptFailed();
       return FALSE;
     }
     if (!gameFrontJoinPreflight(&dpr, prevState)) {
@@ -2508,7 +2525,7 @@ static bool gameFrontMobileJoin(openingStates prevState) {
     if (gameFrontJoinFailedAskAgain(failFallback)) continue;
     gameFrontShutdownServer();
     dlgState = prevState;
-    s_joinAttemptFailed = TRUE;
+    gameFrontJoinAttemptFailed();
     return FALSE;
   }
 }
@@ -2579,7 +2596,7 @@ bool gameFrontSetDlgState(openingStates newState) {
                           IMGUI_MSG_ERROR, IMGUI_MSG_OK);
         gameFrontShutdownServer();
         dlgState = prevState;
-        s_joinAttemptFailed = TRUE;
+        gameFrontJoinAttemptFailed();
         return FALSE;
       }
       if (!gameFrontJoinPreflight(&dpr, prevState)) {
@@ -2596,7 +2613,7 @@ bool gameFrontSetDlgState(openingStates newState) {
                                      WBN_JOIN_CHECK_QUIET_MS)) {
       gameFrontShutdownServer();
       dlgState = prevState;
-      s_joinAttemptFailed = TRUE;
+      gameFrontJoinAttemptFailed();
       return FALSE;
     }
     /* One pass per join attempt. The loop only repeats when the server
@@ -2623,7 +2640,7 @@ bool gameFrontSetDlgState(openingStates newState) {
       if (gameFrontJoinFailedAskAgain(failFallback)) continue;
       gameFrontShutdownServer();
       dlgState = prevState;
-      s_joinAttemptFailed = TRUE;
+      gameFrontJoinAttemptFailed();
       returnValue = FALSE;
       break;
     }
@@ -2661,10 +2678,16 @@ bool gameFrontSetDlgState(openingStates newState) {
       } else if (dlgState == openLanSetup) {
         dlgState = openLan;
       } else {
-        dlgState = s_isLanOnly ? openLanManual : openInternetManual;
+        dlgState = s_udpSetupFrom;
       }
       return returnValue;
     }
+    /* A game hosted from the menus starts with no password; the host sets
+     * one in the lobby. The global is written only by the password prompts
+     * of a join and of spectating, and one typed there for somebody else's
+     * game, in an attempt that then failed or was cancelled, must not become
+     * this game's. */
+    password[0] = '\0';
     dlgState = newState;
     if (gameFrontSetupServer() == TRUE) {
       strncpy(gameFrontUdpAddress, "127.0.0.1", sizeof(gameFrontUdpAddress) - 1);

@@ -769,12 +769,19 @@ int run_wbn_serverlist_fetch_path(void) {
                   "a refused fetch left count=%d", list.count);
     UT_ASSERT_MSG(strcmp(ut_wbn_get_public_last_path(), "games?v6=1") == 0,
                   "path=\"%s\"", ut_wbn_get_public_last_path());
+    UT_ASSERT(ut_wbn_get_public_last_cancel_flag() == NULL);
+
+    /* The caller's flag reaches the request: without it a finder that is
+     * left mid-search waits the request out. */
+    UT_ASSERT(!wbnFetchServerList(&list, &cancel));
+    UT_ASSERT(ut_wbn_get_public_last_cancel_flag() == &cancel);
 
     /* A fetch the caller gave up on is a failed fetch with an empty list,
      * the same as a refused one. */
     cancel = 1;
     list.count = 7;
     UT_ASSERT(!wbnFetchServerList(&list, &cancel));
+    UT_ASSERT(ut_wbn_get_public_last_cancel_flag() == &cancel);
     UT_ASSERT_MSG(list.count == 0 && list.servers == NULL,
                   "a cancelled fetch left count=%d", list.count);
     return 0;
