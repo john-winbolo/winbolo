@@ -91,6 +91,10 @@ void rigCreate(ChatRig &r, const char *text) {
     ImGuiIO &io = ImGui::GetIO();
     io.IniFilename  = nullptr;
     io.LogFilename  = nullptr;
+    /* On a Mac ImGui swaps Ctrl and Cmd as the keys come in, so the Ctrl+C
+     * that rigCopy presses would not be the copy key. Off, the same presses
+     * copy on every platform. */
+    io.ConfigMacOSXBehaviors = false;
     io.DisplaySize  = ImVec2(800.0f, 600.0f);
     io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
     io.Fonts->AddFontDefault();
