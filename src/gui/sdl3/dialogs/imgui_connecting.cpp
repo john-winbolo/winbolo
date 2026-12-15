@@ -5,11 +5,9 @@
 
 /*********************************************************
  * Name:          imgui_connecting.cpp
- * Purpose:       The iOS "Connecting to <host>..." screen.
+ * Purpose:       The "Connecting to <host>..." screen.
  *                See imgui_connecting.h.
  *********************************************************/
-
-#if defined(__IPHONEOS__) || defined(__ANDROID__)
 
 #include <SDL3/SDL.h>
 
@@ -154,5 +152,3 @@ extern "C" bool imguiConnectingRun(const char *host, ConnectingStepFn step,
     SDL_FlushEvent(SDL_EVENT_QUIT);
     return finished;
 }
-
-#endif /* __IPHONEOS__ || __ANDROID__ */

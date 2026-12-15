@@ -127,9 +127,7 @@ bool spectatorRun(struct SDL_Window *window, struct SDL_Renderer *renderer,
                   void *cs, const char *serverHost, uint16_t serverPort);
 
 #include "dialogs/imgui_wbn_browser.h"
-#if defined(__IPHONEOS__) || defined(__ANDROID__)
 #include "dialogs/imgui_connecting.h"
-#endif
 #if defined(__IPHONEOS__)
 #include "../ios/ios_drops.h"  /* iosDropsTakeLog */
 #elif defined(__ANDROID__)
@@ -1946,6 +1944,148 @@ static void gameFrontValidateWbnBeforeJoin(void) {
 }
 
 /* -------------------------------------------------------
+ * gameFrontCheckWbnBeforeJoin — the check
+ * gameFrontValidateWbnBeforeJoin makes, without holding the
+ * window while WinBolo.net answers. The request runs on a
+ * thread of its own. For the first quietMs nothing is drawn,
+ * so a check answered in the usual half second looks as it
+ * always has; after that the "Connecting to <host>..."
+ * screen (imgui_connecting.cpp) waits, with its Cancel.
+ * WinBolo.net can take the request's whole 30 s: it has
+ * been seen to accept the connection and then send nothing.
+ *
+ * Returns FALSE when the player cancelled or quit, and the
+ * join or the game being hosted is then given up. TRUE
+ * otherwise, whatever the answer was, as for the check made
+ * in place.
+ * ------------------------------------------------------- */
+
+/* How long the check may run with nothing drawn. A check on a fresh
+ * connection has been measured at about 600 ms from Britain and up to about
+ * 950 ms from Australia (see WBN_SLOW_CALL_WARN_MS_ON_WORKER in http.c). */
+#define WBN_JOIN_CHECK_QUIET_MS 1500
+
+/* Whichever of the thread and the waiting screen finishes with the job last
+ * frees it: the thread when the player cancelled first (the request cannot
+ * be stopped), the screen otherwise. */
+enum { WBN_CHECK_RUNNING = 0, WBN_CHECK_DONE, WBN_CHECK_ABANDONED };
+
+typedef struct {
+  SDL_AtomicInt state;
+  bool steam;            /* a Steam sign-in; otherwise a check of token */
+  char token[256];
+  char ticketHex[2049];
+  /* The answer */
+  char tokenOut[256], expiryOut[256];
+  char playerName[PLAYER_NAME_LEN];
+  char errorMsg[512];
+  int rank, rankTotal;
+  WbnStats stats;
+  bool ok, tokenRejected;
+} WbnCheckJob;
+
+static int SDLCALL wbnCheckThread(void *data) {
+  WbnCheckJob *job = (WbnCheckJob *)data;
+  if (job->steam) {
+    job->ok = winbolonetAuthSteam(job->ticketHex, job->tokenOut, job->expiryOut,
+                                  job->playerName, &job->rank, &job->rankTotal,
+                                  &job->stats, job->errorMsg);
+  } else {
+    job->ok = winbolonetAuthValidateEx(job->token, job->playerName, &job->rank,
+                                       &job->rankTotal, &job->stats,
+                                       job->errorMsg, &job->tokenRejected);
+  }
+  if (!SDL_CompareAndSwapAtomicInt(&job->state, WBN_CHECK_RUNNING, WBN_CHECK_DONE)) {
+    SDL_free(job);  /* the screen gave up on it */
+  }
+  return 0;
+}
+
+static ConnectingStep wbnCheckStep(void *ctx, const char **stageOut,
+                                   float *progressOut) {
+  WbnCheckJob *job = (WbnCheckJob *)ctx;
+  *stageOut = langGetText(STR_DLGWBN_CHECKING);
+  *progressOut = -1.0f;
+  return (SDL_GetAtomicInt(&job->state) == WBN_CHECK_DONE) ? CONNECTING_STEP_DONE
+                                                         : CONNECTING_STEP_WAITING;
+}
+
+static bool gameFrontCheckWbnBeforeJoin(const char *host, Uint32 quietMs) {
+  char token[256], expiry[256];
+  WbnCheckJob *job;
+  SDL_Thread *thread;
+  Uint64 startMs;
+
+  gameFrontGetWinbolonetToken(token, expiry);
+  job = (WbnCheckJob *)SDL_calloc(1, sizeof(WbnCheckJob));
+  if (job == NULL) {
+    gameFrontValidateWbnBeforeJoin();
+    return TRUE;
+  }
+  job->rank = -1;
+  job->stats.valid = FALSE;
+  /* The same choice gameFrontValidateWbnBeforeJoin makes: check a stored
+   * token; with none, sign in through Steam unless the player signed out. */
+  if (token[0] != '\0') {
+    SDL_strlcpy(job->token, token, sizeof(job->token));
+  } else if (!gameFrontGetWbnSignedOut() &&
+             gameFrontGetSteamTicketHex(job->ticketHex, sizeof(job->ticketHex))) {
+    job->steam = TRUE;
+  } else {
+    SDL_free(job);
+    return TRUE;  /* nothing to ask WinBolo.net */
+  }
+
+  SDL_SetAtomicInt(&job->state, WBN_CHECK_RUNNING);
+  thread = SDL_CreateThread(wbnCheckThread, "WbnJoinCheck", job);
+  if (thread != NULL) {
+    SDL_DetachThread(thread);
+  } else {
+    wbnCheckThread(job);  /* no thread to run it on: ask in place */
+  }
+
+  /* Events are pumped so the system does not take the window for hung, and
+   * left in the queue for whichever screen comes next. */
+  startMs = SDL_GetTicks();
+  while (SDL_GetAtomicInt(&job->state) != WBN_CHECK_DONE &&
+         SDL_GetTicks() - startMs < quietMs) {
+    SDL_PumpEvents();
+    SDL_Delay(5);
+  }
+  if (SDL_GetAtomicInt(&job->state) != WBN_CHECK_DONE &&
+      !imguiConnectingRun(host, wbnCheckStep, job)) {
+    /* Cancelled, or the application is quitting. A Steam ticket is done
+     * with either way. */
+    if (job->steam) {
+      steam_cancel_auth_ticket();
+    }
+    if (!SDL_CompareAndSwapAtomicInt(&job->state, WBN_CHECK_RUNNING,
+                                     WBN_CHECK_ABANDONED)) {
+      SDL_free(job);  /* it had already finished */
+    }
+    return FALSE;
+  }
+
+  if (job->steam) {
+    if (job->ok) {
+      gameFrontApplySteamAuthResult(job->tokenOut, job->expiryOut,
+                                    job->playerName, job->rank, job->rankTotal,
+                                    &job->stats);
+    } else {
+      WB_LOG_WARN(WB_LOG_CAT_PLATFORM, "[Steam] WBN Steam auth failed: %s",
+                  job->errorMsg);
+    }
+    steam_cancel_auth_ticket();
+  } else {
+    gameFrontApplyWbnValidate(job->ok, job->tokenRejected, job->playerName,
+                              job->rank, job->rankTotal, &job->stats,
+                              job->errorMsg);
+  }
+  SDL_free(job);
+  return TRUE;
+}
+
+/* -------------------------------------------------------
  * The steps of a join, shared by the blocking join below
  * and the iOS join screen (gameFrontMobileJoin), which waits
  * for each without blocking.
@@ -2179,13 +2319,6 @@ typedef struct {
   unsigned short port;
   DiscoveryPingResult dpr;
   bool pingOk;
-  /* Token check */
-  char token[256];
-  char playerName[PLAYER_NAME_LEN];
-  char errorMsg[512];
-  int rank, rankTotal;
-  WbnStats stats;
-  bool validateOk, tokenRejected;
 } MobileJoinJob;
 
 /* Called by the job when its work is done. */
@@ -2209,16 +2342,6 @@ static int SDLCALL mobileJoinPingThread(void *data) {
   return 0;
 }
 
-static int SDLCALL mobileJoinValidateThread(void *data) {
-  MobileJoinJob *job = (MobileJoinJob *)data;
-  job->validateOk = winbolonetAuthValidateEx(job->token, job->playerName,
-                                             &job->rank, &job->rankTotal,
-                                             &job->stats, job->errorMsg,
-                                             &job->tokenRejected);
-  mobileJoinJobFinish(job);
-  return 0;
-}
-
 /* Starts fn on a thread with a fresh job; NULL if the thread would not
  * start. */
 static MobileJoinJob *mobileJoinJobStart(SDL_ThreadFunction fn, const char *name,
@@ -2236,8 +2359,7 @@ static MobileJoinJob *mobileJoinJobStart(SDL_ThreadFunction fn, const char *name
 static ConnectingStep mobileJoinWaitJobStep(void *ctx, const char **stageOut,
                                          float *progressOut) {
   MobileJoinJob *job = (MobileJoinJob *)ctx;
-  *stageOut = (job->token[0] != '\0') ? langGetText(STR_DLGWBN_CHECKING)
-                                       : langGetText(STR_DLGCONNECTING_PING);
+  *stageOut = langGetText(STR_DLGCONNECTING_PING);
   *progressOut = -1.0f;
   return (SDL_GetAtomicInt(&job->state) == MOBILE_JOB_DONE) ? CONNECTING_STEP_DONE
                                                          : CONNECTING_STEP_WAITING;
@@ -2354,33 +2476,12 @@ static bool gameFrontMobileJoin(openingStates prevState) {
   }
 
   prefsFlush();
-  {
-    /* With no token, gameFrontValidateWbnBeforeJoin only tries Steam, which
-     * mobile does not have, so it returns at once. */
-    char token[256], expiry[256];
-    gameFrontGetWinbolonetToken(token, expiry);
-    MobileJoinJob *job = NULL;
-    if (token[0] != '\0') {
-      job = (MobileJoinJob *)SDL_calloc(1, sizeof(MobileJoinJob));
-    }
-    if (job == NULL) {
-      gameFrontValidateWbnBeforeJoin();
-    } else {
-      SDL_strlcpy(job->token, token, sizeof(job->token));
-      job->rank = -1;
-      job->stats.valid = FALSE;
-      job = mobileJoinJobStart(mobileJoinValidateThread, "JoinValidate", job);
-      if (job == NULL) {
-        gameFrontValidateWbnBeforeJoin();
-      } else if (!mobileJoinWaitJob(job)) {
-        return mobileJoinCancelled(prevState);
-      } else {
-        gameFrontApplyWbnValidate(job->validateOk, job->tokenRejected,
-                                  job->playerName, job->rank, job->rankTotal,
-                                  &job->stats, job->errorMsg);
-        SDL_free(job);
-      }
-    }
+  /* The host joining its own server was checked before the server started
+   * (the hosting branch of gameFrontSetDlgState). The screen is already up
+   * from the info reply above, so it carries straight on. */
+  if (!spServerSimActive &&
+      !gameFrontCheckWbnBeforeJoin(gameFrontUdpAddress, 0)) {
+    return mobileJoinCancelled(prevState);
   }
 
   /* One pass per join attempt, as in the blocking join. */
@@ -2487,7 +2588,17 @@ bool gameFrontSetDlgState(openingStates newState) {
     }
 
     prefsFlush();
-    gameFrontValidateWbnBeforeJoin();
+    /* The host joining its own server was checked before the server started
+     * (the hosting branch below). Cancel ends the attempt quietly, as at the
+     * password prompt. */
+    if (!spServerSimActive &&
+        !gameFrontCheckWbnBeforeJoin(gameFrontUdpAddress,
+                                     WBN_JOIN_CHECK_QUIET_MS)) {
+      gameFrontShutdownServer();
+      dlgState = prevState;
+      s_joinAttemptFailed = TRUE;
+      return FALSE;
+    }
     /* One pass per join attempt. The loop only repeats when the server
      * rejected the password and the player typed another one; every other
      * outcome leaves through a break. */
@@ -2541,7 +2652,19 @@ bool gameFrontSetDlgState(openingStates newState) {
      * slot 0 registration and the lobby/name-collision checks behave
      * identically for host and joiners. */
     prefsFlush();
-    gameFrontValidateWbnBeforeJoin();
+    if (!gameFrontCheckWbnBeforeJoin("WinBolo.net", WBN_JOIN_CHECK_QUIET_MS)) {
+      /* Cancelled while WinBolo.net was being asked: no server is started,
+       * and the player goes back to where New was chosen, as after No at
+       * the mobile-data warning above. */
+      if (dlgState == openInternetSetup) {
+        dlgState = openInternet;
+      } else if (dlgState == openLanSetup) {
+        dlgState = openLan;
+      } else {
+        dlgState = s_isLanOnly ? openLanManual : openInternetManual;
+      }
+      return returnValue;
+    }
     dlgState = newState;
     if (gameFrontSetupServer() == TRUE) {
       strncpy(gameFrontUdpAddress, "127.0.0.1", sizeof(gameFrontUdpAddress) - 1);
