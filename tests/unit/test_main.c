@@ -3705,6 +3705,7 @@ static const UnitTestEntry s_tests[] = {
     { "scene3d_effects_palette",               run_scene3d_effects_palette                 },
     { "scene3d_ground_world",                  run_scene3d_ground_world                    },
     { "scene3d_ground_tiles",                  run_scene3d_ground_tiles                    },
+    { "scene3d_ground_bridge_posts",           run_scene3d_ground_bridge_posts             },
     { "scene3d_ground_pill_under",             run_scene3d_ground_pill_under               },
     { "scene3d_ground_counts",                 run_scene3d_ground_counts                   },
     { "scene3d_ground_winding",                run_scene3d_ground_winding                  },

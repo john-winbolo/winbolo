@@ -2146,21 +2146,44 @@ static void postRect(int side, int u0, int u1, int d0, int d1, float r[4]) {
   }
 }
 
+struct SoftCtx;
+static float softHeightIn(const struct SoftCtx *ctx, int mx, int my, float fx,
+                          float fz);
+
+/* How far under the drawn bed a post goes, so that the bed's own triangles,
+ * which run straight between the points it is worked out at, never leave a
+ * gap under the post where they dip below the bed at the post's corners. */
+#define POST_UNDER_BED 0.03f
+
 /* One post of a bridge's rail (BridgePosts On), pixels u0..u1 along `side`
- * and POST_DEEP in from it: grey sides from under the deck to RAIL_HIGH
- * over it, and a grey top with a black middle, as the 2D tile draws it. */
-static bool addBridgePost(Scene3dMesh *out, int mx, int my, int side, int u0,
-                          int u1, float deckY, const uint8_t greyCol[4],
+ * and POST_DEEP in from it: grey sides from the bed of the water under it,
+ * at `bedY`, to RAIL_HIGH over the deck, and a grey top with a black
+ * middle, as the 2D tile draws it. Its foot is in the bed, so it has no
+ * bottom face. With a `ctx` the post goes to the bed as drawn under each of
+ * its corners and its middle, whichever is lowest, and `bedY` is ignored. */
+static bool addBridgePost(Scene3dMesh *out, const struct SoftCtx *ctx, int mx,
+                          int my, int side, int u0, int u1, float deckY,
+                          float bedY, const uint8_t greyCol[4],
                           const uint8_t blackCol[4]) {
   const int us[4] = { u0, u0 + 1, u1 - 1, u1 };
   const float top = deckY + RAIL_HIGH;
-  float r[4];
+  float r[4], foot = bedY;
   bool ok;
   int i, j;
   postRect(side, u0, u1, 0, POST_DEEP, r);
-  ok = addBoxIn(out, mx, my, r[0], r[1], r[2], r[3], deckY - DECK_THICK, top,
-                greyCol, SCENE3D_FACE_SIDES | SCENE3D_FACE_DOWN,
-                SCENE3D_MATERIAL_PLAIN);
+  if (ctx != NULL) {
+    const float fx[5] = { r[0], r[2], r[2], r[0], (r[0] + r[2]) * 0.5f };
+    const float fz[5] = { r[1], r[1], r[3], r[3], (r[1] + r[3]) * 0.5f };
+    foot = softHeightIn(ctx, mx, my, fx[4], fz[4]);
+    for (i = 0; i < 4; i++) {
+      float y = softHeightIn(ctx, mx, my, fx[i], fz[i]);
+      if (y < foot) foot = y;
+    }
+  }
+  foot -= POST_UNDER_BED;
+  if (foot > deckY - DECK_THICK) foot = deckY - DECK_THICK;
+  ok = addBoxIn(out, mx, my, r[0], r[1], r[2], r[3], foot, top, greyCol,
+                SCENE3D_FACE_SIDES, SCENE3D_MATERIAL_PLAIN);
   for (i = 0; i < 3 && ok; i++) {
     for (j = 0; j < 3 && ok; j++) {
       postRect(side, us[i], us[i + 1], j, j + 1, r);
@@ -2180,9 +2203,9 @@ static bool addBridgePost(Scene3dMesh *out, int mx, int my, int side, int u0,
  * shape they make and the rails follow the water round it. A deck open at
  * two opposite sides and railed along the other two is a road and has a
  * centre line. */
-static bool addBridge(Scene3dMesh *out, int mx, int my,
-                      const GroundSquare *mine, const GroundSquare next[8],
-                      const uint8_t tint[4]) {
+static bool addBridge(Scene3dMesh *out, const struct SoftCtx *ctx, int mx,
+                      int my, const GroundSquare *mine,
+                      const GroundSquare next[8], const uint8_t tint[4]) {
   /* Round the square's corners: north west, north east, south east, south
      west, as next has them from 4, and the two sides that meet at each. */
   static const int kCornerSides[4][2] = { { 3, 0 }, { 2, 0 }, { 2, 1 }, { 3, 1 } };
@@ -2262,13 +2285,28 @@ static bool addBridge(Scene3dMesh *out, int mx, int my,
   if (posts) {
     static const Rgb kPostMiddle = { 0, 0, 0 };
     uint8_t holeCol[4];
+    /* With no drawn ground to read (ctx NULL), the posts go down to the
+       deepest bed the square's water has anywhere: its own middle's, or
+       halfway to that of the water past a side, the deep sea's among it. */
+    float surface = withinSquare(mine->water, 0.5f, 0.5f);
+    float bedY = surface - depthOfKind(mine->kind);
+    for (i = 0; i < 4; i++) {
+      float y;
+      if (!isWater(next[i].kind)) continue;
+      y = surface - (depthOfKind(mine->kind) + depthOfKind(next[i].kind)) *
+                        0.5f;
+      if (y < bedY) bedY = y;
+    }
+    for (i = 0; i < 4; i++) {
+      if (mine->corner[i] < bedY) bedY = mine->corner[i];
+    }
     shaded(holeCol, kPostMiddle, 1.0f, tint);
     for (i = 0; i < 4 && ok; i++) {
       if (!rail[i]) continue;
       for (j = 0; j < 3 && ok; j++) {
         if (i >= 2 && ((j == 0 && rail[0]) || (j == 2 && rail[1]))) continue;
-        ok = addBridgePost(out, mx, my, i, kPostAlong[j][0], kPostAlong[j][1],
-                           deckY, railCol, holeCol);
+        ok = addBridgePost(out, ctx, mx, my, i, kPostAlong[j][0],
+                           kPostAlong[j][1], deckY, bedY, railCol, holeCol);
       }
     }
     for (i = 0; i < 4 && ok; i++) {
@@ -2279,8 +2317,8 @@ static bool addBridge(Scene3dMesh *out, int mx, int my,
           !isWater(across) || across == SCENE3D_GROUND_BRIDGE) {
         continue;
       }
-      ok = addBridgePost(out, mx, my, south ? 1 : 0, east ? 13 : 0,
-                         east ? 16 : 3, deckY, railCol, holeCol);
+      ok = addBridgePost(out, ctx, mx, my, south ? 1 : 0, east ? 13 : 0,
+                         east ? 16 : 3, deckY, bedY, railCol, holeCol);
     }
     /* The posts are drawn in their own colours: no rail image on them. */
     partFirst = out->vertCount;
@@ -14948,7 +14986,7 @@ static bool buildSquareSoftOwn(Scene3dMesh *out, GroundScratch *scratch,
       }
       break;
     case SCENE3D_GROUND_BRIDGE:
-      ok = ok && addBridge(out, mx, my, &mine, next, tint);
+      ok = ok && addBridge(out, &ctx, mx, my, &mine, next, tint);
       break;
     case SCENE3D_GROUND_BOAT:
       ok = ok && addBoat(out, scratch, mx, my, level, own.level,
@@ -15146,7 +15184,7 @@ static bool buildSquare(Scene3dMesh *out, GroundScratch *scratch,
       if (painted) {
         ok = addWater(out, mx, my, &mine, next, tint,
                       (const uint8_t (*)[4])cornerCol) &&
-             addBridge(out, mx, my, &mine, next, tint);
+             addBridge(out, NULL, mx, my, &mine, next, tint);
       } else {
         ok = SOFT_SURFACE();
       }

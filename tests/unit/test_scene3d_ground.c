@@ -1257,6 +1257,103 @@ int run_scene3d_ground_heights(void) {
     return 0;
 }
 
+/* The lowest of a bridge's posts (BridgePosts On) in one square, found by
+ * their colour, and whether any of them has a face looking straight down.
+ * `side` picks the posts by where they stand: -1 the west half of the
+ * square, 1 the east half, 0 both. */
+static float postFoot(const Scene3dMesh *m, int mx, int side, bool *down) {
+    float low = 1e9f;
+    uint32_t t;
+    int k;
+    for (t = 0; t < m->indexCount / 3; t++) {
+        bool post = true;
+        float n[3];
+        for (k = 0; k < 3 && post; k++) {
+            const Scene3dVertex *v = &m->verts[m->indices[t * 3 + k]];
+            float fx = v->pos[0] - (float)mx;
+            post = v->rgba[0] > 200 && v->rgba[1] < 40 && v->rgba[2] > 200 &&
+                   fx >= -1e-4f && fx <= 1.0001f &&
+                   (side == 0 || (side < 0 ? fx < 0.5f : fx > 0.5f));
+        }
+        if (!post) continue;
+        triNormal(m, t, n);
+        if (n[1] < 0.0f && fabsf(n[1]) > fabsf(n[0]) + fabsf(n[2])) {
+            *down = true;
+        }
+        for (k = 0; k < 3; k++) {
+            float y = m->verts[m->indices[t * 3 + k]].pos[1];
+            if (y < low) low = y;
+        }
+    }
+    return low;
+}
+
+/* BridgePosts On: each post goes down through the water into the bed under
+ * it, the river's or, beside the deep sea, the sea's deeper one, with no
+ * bottom face, where it once stopped at the slab under the deck. */
+int run_scene3d_ground_bridge_posts(void) {
+    OverviewMap *om = makeMap();
+    Scene3dGroundColours posts;
+    const float surface = SCENE3D_RIVER_LEVEL;
+    const float riverBed = surface - SCENE3D_RIVER_DEPTH;
+    Scene3dMesh m;
+    float west, east;
+    bool down = false;
+    int x;
+
+    UT_ASSERT(om != NULL);
+    scene3dMeshInit(&m);
+    scene3dGroundColoursBuiltIn(&posts);
+    posts.bridgePosts = 1;
+    posts.shoreTile = 1;
+    posts.bridgeRail[0] = 255;
+    posts.bridgeRail[1] = 0;
+    posts.bridgeRail[2] = 255;
+    scene3dGroundSetColours(&posts);
+
+    /* A bridge across a river running east and west: its posts stand on its
+     * east and west sides, over the river. */
+    for (x = 0; x < SCENE3D_CHUNK_SQUARES; x++) {
+        om->tile[X0 + x][Y0 + 6] = RIVER;
+    }
+    om->tile[X0 + 8][Y0 + 6] = ROAD_WATER10;
+    UT_ASSERT(scene3dGroundBuildChunk(&m, om, NULL, NULL, CX, CY));
+    west = postFoot(&m, X0 + 8, -1, &down);
+    east = postFoot(&m, X0 + 8, 1, &down);
+    UT_ASSERT_MSG(west < 1e8f && east < 1e8f, "no posts found");
+    UT_ASSERT_MSG(!down, "a post has a bottom face");
+    UT_ASSERT_MSG(west <= riverBed && west > riverBed - 0.1f,
+                  "west posts' foot %.3f, river bed %.3f", (double)west,
+                  (double)riverBed);
+    UT_ASSERT_MSG(east <= riverBed && east > riverBed - 0.1f,
+                  "east posts' foot %.3f, river bed %.3f", (double)east,
+                  (double)riverBed);
+
+    /* Deep sea east of it: the posts on that side go deeper, into the
+     * sea's bed, and those on the river's side stay as they were. */
+    for (x = 9; x < SCENE3D_CHUNK_SQUARES; x++) {
+        om->tile[X0 + x][Y0 + 6] = DEEP_SEA_SOLID;
+    }
+    UT_ASSERT(scene3dGroundBuildChunk(&m, om, NULL, NULL, CX, CY));
+    down = false;
+    {
+        float w = postFoot(&m, X0 + 8, -1, &down);
+        float e = postFoot(&m, X0 + 8, 1, &down);
+        UT_ASSERT_MSG(!down, "a post has a bottom face");
+        UT_ASSERT_MSG(fabsf(w - west) < 0.02f, "river side %.3f, was %.3f",
+                      (double)w, (double)west);
+        UT_ASSERT_MSG(e < east - 0.02f &&
+                          e > surface - SCENE3D_SEA_DEPTH - 0.1f,
+                      "sea side %.3f, river side %.3f", (double)e,
+                      (double)west);
+    }
+
+    scene3dGroundSetColours(NULL);
+    scene3dMeshFree(&m);
+    free(om);
+    return 0;
+}
+
 int run_scene3d_ground_tiles(void) {
     int armour = -1;
     bool friendly = false;

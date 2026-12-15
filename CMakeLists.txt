@@ -9556,6 +9556,7 @@ set(_unit_test_names
     scene3d_effects_palette
     scene3d_ground_world
     scene3d_ground_tiles
+    scene3d_ground_bridge_posts
     scene3d_ground_pill_under
     scene3d_ground_counts
     scene3d_ground_winding

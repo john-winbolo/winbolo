@@ -6272,6 +6272,7 @@ int run_skin_scene3d_world(void);
 int run_scene3d_effects_palette(void);
 int run_scene3d_ground_world(void);
 int run_scene3d_ground_tiles(void);
+int run_scene3d_ground_bridge_posts(void);
 int run_scene3d_ground_pill_under(void);
 int run_scene3d_ground_counts(void);
 int run_scene3d_ground_winding(void);
