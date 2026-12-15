@@ -4283,6 +4283,12 @@
 #define STR_LV_RESUME_GAME_TIME_LIMIT            4034
 #define STR_LV_RESUME_GAME_PAUSER_LEFT           4035
 
+/* The lobby's Bot Hosts group header, closed by default: {number} = Bot
+ * Hosts, {string1} = their names (the server's row as the _SERVER word),
+ * {number2} = slots used, {number3} = slots in all */
+#define STR_DLGLOBBY_BOTHOSTS_SUMMARY_FMT        4700
+#define STR_DLGLOBBY_BOTHOSTS_SUMMARY_SERVER     4701
+
 /* -------------------------------------------------------
  * C declarations — not processed by the RC compiler
  * ------------------------------------------------------- */

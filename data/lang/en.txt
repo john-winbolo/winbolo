@@ -3519,3 +3519,9 @@ STR_LV_RESUME_AI=AI players resumed after {string1}
 STR_LV_RESUME_GAME_TIME_LIMIT=Game resumed after {string1} (pause time limit)
 STR_LV_RESUME_GAME_PAUSER_LEFT=Game resumed after {string1} (the player who paused left)
 
+# The lobby's Bot Hosts group header, closed by default ({number} = Bot Hosts,
+# {string1} = their names, the server's row as the word below, {number2} =
+# slots used, {number3} = slots in all)
+STR_DLGLOBBY_BOTHOSTS_SUMMARY_FMT=Bot Hosts: {number} ({string1}) - {number2} of {number3} slots used
+STR_DLGLOBBY_BOTHOSTS_SUMMARY_SERVER=server
+
