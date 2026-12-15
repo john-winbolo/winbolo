@@ -142,7 +142,11 @@ int run_input_rate_limit_keeps_trailer(void) {
     }
 
     /* The client reads the message, as a frame's render pass does between
-     * ticks, and the next datagram's trailer carries the ack. */
+     * ticks, and the next datagram's trailer carries the ack. This read is
+     * made outside a pump, so it asks for the lockstep wait itself: the
+     * loopback path can still be delivering the datagram the server's tick
+     * sent, and a read that came before it found nothing. */
+    transportUdpClientTestExpectRx(ct, transportUdpServerWireSentCount());
     clientSimNetDrainSnapshots(h.cs);
     transportUdpClientChannelTestStats(ct, CHANNEL_CONTROL, &cliExp, NULL, NULL);
     if (cliExp == baseCliExp) {
