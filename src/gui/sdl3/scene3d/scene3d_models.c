@@ -5515,6 +5515,48 @@ static bool fmFlat(Scene3dMesh *out, const float (*p)[2], float y,
   return ftFace(out, q[0], q[1], q[2], q[3], below, coat);
 }
 
+/* A square of half width r round the middle, lying at height y, in cells by
+ * cells pieces so that the weathering has corners to work on. */
+static bool fmSquare(Scene3dMesh *out, float r, float y, int cells,
+                     const TankCoat *coat) {
+  const float step = 2.0f * r / (float)cells;
+  int i, j;
+  for (j = 0; j < cells; j++) {
+    for (i = 0; i < cells; i++) {
+      float x = -r + step * (float)i, z = -r + step * (float)j, p[4][2];
+      p[0][0] = p[3][0] = x;
+      p[1][0] = p[2][0] = x + step;
+      p[0][1] = p[1][1] = z;
+      p[2][1] = p[3][1] = z + step;
+      if (!fmFlat(out, (const float (*)[2])p, y, coat)) return false;
+    }
+  }
+  return true;
+}
+
+/* A square line round the middle, lying at height y, from half width r0 out
+ * to r1: four pieces that meet at the corners. */
+static bool fmSquareLine(Scene3dMesh *out, float r0, float r1, float y,
+                         const TankCoat *coat) {
+  static const float kTurn[4][2] = {
+    { 1.0f, 0.0f }, { 0.0f, 1.0f }, { -1.0f, 0.0f }, { 0.0f, -1.0f }
+  };
+  int k;
+  for (k = 0; k < 4; k++) {
+    const float c = kTurn[k][0], s = kTurn[k][1];
+    const float at[4][2] = { { -r1, -r1 }, { r1, -r1 }, { r0, -r0 },
+                             { -r0, -r0 } };
+    float p[4][2];
+    int i;
+    for (i = 0; i < 4; i++) {
+      p[i][0] = at[i][0] * c - at[i][1] * s;
+      p[i][1] = at[i][0] * s + at[i][1] * c;
+    }
+    if (!fmFlat(out, (const float (*)[2])p, y, coat)) return false;
+  }
+  return true;
+}
+
 /* A strip of width 2 half lying at height y from (x0, z0) to (x1, z1). */
 static bool fmStrip(Scene3dMesh *out, float x0, float z0, float x1, float z1,
                     float half, float y, const TankCoat *coat) {
@@ -6093,10 +6135,10 @@ bool scene3dModelBaseFull(Scene3dMesh *out, const uint8_t colour[4],
   static const float kTank[6][2] = { { 0.000f, 0.000f }, { 0.000f, 0.029f },
                                      { 0.100f, 0.029f }, { 0.112f, 0.024f },
                                      { 0.120f, 0.014f }, { 0.124f, 0.000f } };
-  uint8_t concrete[4], kerb[4], joint[4], pale[4], disc[4], steel[4];
+  uint8_t concrete[4], kerb[4], joint[4], pale[4], pad[4], steel[4];
   uint8_t dark[4], tankCol[4], band[4], cabinet[4], rubber[4], olive[4];
   uint8_t can[4], pole[4], gold[4], flagCol[4], glass[4], stencil[4];
-  TankCoat conc, kerbCoat, jointCoat, paleCoat, paintCoat, cabCoat;
+  TankCoat conc, kerbCoat, jointCoat, paleCoat, paintCoat, padCoat, cabCoat;
   Scene3dMesh paint;
   uint32_t first = out->vertCount;
   const float padTop = 0.028f;
@@ -6120,7 +6162,7 @@ bool scene3dModelBaseFull(Scene3dMesh *out, const uint8_t colour[4],
   setRgb(gold, 206, 172, 70);
   setRgb(glass, 210, 196, 96);
   setRgb(stencil, 214, 196, 92);
-  darken(disc, colour, 0.08f);
+  darken(pad, colour, 0.08f);
   lighten(tankCol, colour, 0.08f);
   memcpy(flagCol, colour, 4);
   conc = fmCoat(concrete);
@@ -6128,6 +6170,7 @@ bool scene3dModelBaseFull(Scene3dMesh *out, const uint8_t colour[4],
   jointCoat = ftPlain(joint);
   paleCoat = fmCoat(pale);
   paintCoat = ftPlain(colour);
+  padCoat = ftPlain(pad);
   cabCoat = fmCoat(cabinet);
   scene3dMeshInit(&paint);
 
@@ -6177,17 +6220,18 @@ bool scene3dModelBaseFull(Scene3dMesh *out, const uint8_t colour[4],
       ok = fmFlat(&paint, (const float (*)[2])p, 0.0456f, &paintCoat);
     }
   }
-  /* The disc in the owner's colour, a pale ring on it, a pale middle and
-     four pale bars pointing in, as a base looks from straight above. */
-  ok = ok && fmDisc(&paint, 0.0f, padTop + 0.0012f, 0.0f, 0.0f, 0.36f, 28,
-                    disc);
-  ok = ok && fmDisc(out, 0.0f, padTop + 0.0022f, 0.0f, 0.255f, 0.290f, 28,
-                    pale) &&
-       fmDisc(out, 0.0f, padTop + 0.0022f, 0.0f, 0.0f, 0.110f, 20, pale);
+  /* The square in the owner's colour, a pale square line on it, a pale
+     square middle and four pale bars pointing in, as a base looks from
+     straight above. Square, as a pillbox is round: the two are told apart
+     by shape when they are in the same colour. */
+  ok = ok && fmSquare(&paint, 0.33f, padTop + 0.0012f, 6, &padCoat);
+  ok = ok &&
+       fmSquareLine(out, 0.235f, 0.268f, padTop + 0.0022f, &paleCoat) &&
+       fmSquare(out, 0.095f, padTop + 0.0022f, 2, &paleCoat);
   for (k = 0; k < 4 && ok; k++) {
-    float a = PI_F / 4.0f + PI_F / 2.0f * (float)k;
-    ok = fmStrip(out, cosf(a) * 0.135f, sinf(a) * 0.135f, cosf(a) * 0.225f,
-                 sinf(a) * 0.225f, 0.016f, padTop + 0.0022f, &paleCoat);
+    float a = PI_F / 2.0f * (float)k;
+    ok = fmStrip(out, cosf(a) * 0.125f, sinf(a) * 0.125f, cosf(a) * 0.205f,
+                 sinf(a) * 0.205f, 0.016f, padTop + 0.0022f, &paleCoat);
   }
   /* Bollards on three corners of the kerb, topped in the owner's colour. */
   for (k = 0; k < 3 && ok; k++) {

@@ -821,7 +821,7 @@ bool scene3dModelWreckFullPart(Scene3dMesh *out, int part);
  *            sections down to stumps with bent bars, roof slabs fallen in,
  *            the cupola tipped and then gone, rubble and scorch, to a low
  *            ruin. The apron's edge lasts to the end.
- *   base     a concrete pad with a kerb and joints, a disc and markings in
+ *   base     a concrete pad with a kerb and joints, a square and markings in
  *            the owner's colour, bollards, a fuel tank stood on end, a pump
  *            and hose, ammunition boxes and jerrycans, and the flagpole and
  *            its waving flag at SCENE3D_BASE_POLE_*. The props stand in the
