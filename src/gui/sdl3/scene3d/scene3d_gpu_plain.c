@@ -25,7 +25,9 @@
 
 #include "scene3d_gpu_plain.h"
 
+#include <math.h>
 #include <stddef.h>
+#include <string.h>
 
 /* ---- the kept transfer buffer ---- */
 
@@ -78,6 +80,135 @@ int scene3dDetailShadowMap(int shadows) {
          : shadows == SCENE3D_SHADOWS_LOW  ? 0
          : shadows == SCENE3D_SHADOWS_HIGH ? 2
                                            : 1;
+}
+
+/* ---- the half-size image of smoke and fire ---- */
+
+bool scene3dWaysMeet(const float wayA[3], float sinA, float cosA,
+                     const float wayB[3], float sinB, float cosB) {
+  float between = wayA[0] * wayB[0] + wayA[1] * wayB[1] + wayA[2] * wayB[2];
+  /* The cosine of the two angles added, both a quarter turn or less. */
+  float reach = cosA * cosB - sinA * sinB;
+  return between >= reach - 1e-4f;
+}
+
+/* How much of the smoke at a thing's own place counts as in front of it, and
+ * how far its middle has to come forward, in its own reach, for all of it
+ * to be. */
+#define HALF_LEVEL 0.35f
+#define HALF_PASS  1.0f
+
+/* About how much of `t` the thing `o` would lie over, 0..1, were it nearer:
+ * all of it where the two have one middle and `o` is the bigger, falling to
+ * none where their balls no longer meet, as a soft lobe thins toward its
+ * rim, and less the smaller `o` is beside it. */
+static float halfCover(const Scene3dHalfThing *t, const Scene3dHalfThing *o) {
+  if (o->anywhere) {
+    return 1.0f;
+  }
+  float reachO = atan2f(o->sinReach, o->cosReach);
+  float reachT = t->anywhere ? 1.0f : atan2f(t->sinReach, t->cosReach);
+  float in = 1.0f;
+  if (!t->anywhere) {
+    float dot = t->way[0] * o->way[0] + t->way[1] * o->way[1] +
+                t->way[2] * o->way[2];
+    float between = acosf(dot > 1.0f ? 1.0f : dot < -1.0f ? -1.0f : dot);
+    in = 1.0f - between / (reachO + reachT + 1e-6f);
+  }
+  if (in <= 0.0f) {
+    return 0.0f;
+  }
+  float part = reachO < reachT ? reachO / reachT : 1.0f;
+  return in * in * part * part;
+}
+
+/* How much of the smoke `o` is in front of `t`, 0..1. */
+static float halfInFront(const Scene3dHalfThing *t, const Scene3dHalfThing *o) {
+  float front = HALF_LEVEL + (t->away - o->away) /
+                                 (HALF_PASS * o->sinReach * o->away + 1e-6f);
+  return front < 0.0f ? 0.0f : front > 1.0f ? 1.0f : front;
+}
+
+void scene3dHalfStages(Scene3dHalfThing *things, int count) {
+  for (int i = 0; i < count; i++) {
+    Scene3dHalfThing *t = &things[i];
+    if (t->smoke) {
+      t->stage = SCENE3D_HALF_SMOKE;
+      continue;
+    }
+    if (t->over || (t->fades && t->first == 0)) {
+      t->stage = SCENE3D_HALF_AFTER;
+      continue;
+    }
+    if (t->first != 0) {
+      t->stage = t->first < 0 ? SCENE3D_HALF_BEFORE : SCENE3D_HALF_AFTER;
+      continue;
+    }
+    /* How much of it shows through the smoke nearer than it, and how much
+     * would through all the smoke. */
+    float shown = 1.0f, least = 1.0f;
+    for (int j = 0; j < count; j++) {
+      const Scene3dHalfThing *o = &things[j];
+      if (o->smoke) {
+        float hides = o->thick * halfCover(t, o);
+        if (hides > 0.0f) {
+          shown *= 1.0f - hides * halfInFront(t, o);
+          least *= 1.0f - hides;
+        }
+      }
+    }
+    t->stage = shown - least > 1.0f - shown ? SCENE3D_HALF_AFTER
+                                            : SCENE3D_HALF_BEFORE;
+  }
+}
+
+int scene3dHalfVeils(const Scene3dHalfThing *t, const Scene3dHalfThing *things,
+                     int count, Scene3dHalfVeil *out) {
+  int veils = 0;
+  for (int i = 0; i < count; i++) {
+    const Scene3dHalfThing *o = &things[i];
+    if (!o->smoke ||
+        (!t->anywhere && !o->anywhere &&
+         !scene3dWaysMeet(t->way, t->sinReach, t->cosReach, o->way,
+                          o->sinReach, o->cosReach))) {
+      continue;
+    }
+    float hides = o->thick * halfInFront(t, o);
+    if (hides <= 0.0f) {
+      continue;
+    }
+    Scene3dHalfVeil *veil = &out[veils++];
+    memcpy(veil->way, o->way, sizeof veil->way);
+    veil->hides = hides;
+    /* The two ways' difference, for the angle between them. */
+    float less = 2.0f - 2.0f * o->cosReach;
+    veil->reach = o->anywhere || less <= 0.0f ? 0.0f : sqrtf(less);
+  }
+  return veils;
+}
+
+float scene3dHalfShows(const Scene3dHalfVeil *veils, int count,
+                       const float way[3]) {
+  float shown = 1.0f;
+  for (int i = 0; i < count; i++) {
+    const Scene3dHalfVeil *veil = &veils[i];
+    float in = 1.0f;
+    if (veil->reach > 0.0f) {
+      float x = way[0] - veil->way[0], y = way[1] - veil->way[1];
+      float z = way[2] - veil->way[2];
+      float off = x * x + y * y + z * z;
+      if (off >= veil->reach * veil->reach) {
+        continue;
+      }
+      in = 1.0f - sqrtf(off) / veil->reach;
+    }
+    shown *= 1.0f - veil->hides * in * in;
+  }
+  return shown;
+}
+
+int scene3dHalfSide(int side) {
+  return side > 1 ? (side + 1) / 2 : 1;
 }
 
 /* ---- a lost device ---- */

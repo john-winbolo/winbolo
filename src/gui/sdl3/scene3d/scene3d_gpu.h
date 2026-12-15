@@ -433,6 +433,17 @@ typedef struct Scene3dGpuFrame {
                                        pillbox being built. Walls, pillboxes
                                        and boats are in the ground's chunks
                                        and need no flag */
+#define SCENE3D_DRAW_OVER_SMOKE 0x80u /* a shell or a big blast's streamers:
+                                       where smoke and fire are drawn at half
+                                       size it is drawn over all of them, its
+                                       solid parts as well as its tracer and
+                                       its trail, and hidden only by what is
+                                       solid. Nothing where they are not */
+#define SCENE3D_DRAW_FADES 0x1000u /* the bits and sparks a blast throws:
+                                       where smoke and fire are drawn at half
+                                       size they are drawn over them, fainter
+                                       for what is nearer. Nothing where they
+                                       are not */
 
 /* One mesh drawn once.
  *

@@ -4059,6 +4059,16 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
           (p->flags & SCENE3D_ENT_EFFECT)) {
         draw.flags |= SCENE3D_DRAW_NO_SHADOW;
       }
+      /* A shell shows over smoke and fire, which are drawn all at once, and
+       * so do the streamers a big blast throws. */
+      if (p->kind == SCENE3D_MODEL_SHELL ||
+          (p->kind == SCENE3D_MODEL_DEBRIS && p->param >= SCENE3D_STREAMERS &&
+           p->param < SCENE3D_STREAMERS + SCENE3D_STREAMER_STAGES)) {
+        draw.flags |= SCENE3D_DRAW_OVER_SMOKE;
+      } else if (p->kind == SCENE3D_MODEL_DEBRIS ||
+                 p->kind == SCENE3D_MODEL_SPARKS) {
+        draw.flags |= SCENE3D_DRAW_FADES;
+      }
       /* The boarding a builder works inside hides him as a wall does. */
       if (p->kind == SCENE3D_MODEL_SCAFFOLD) {
         draw.flags |= SCENE3D_DRAW_WALL;

@@ -6216,10 +6216,12 @@ int run_scene3d_vram_formats(void);
 int run_scene3d_vram_balance(void);
 int run_scene3d_vram_targets(void);
 /* The 3D view's drawer's choices that need no GPU: where small uploads go
- * in its kept transfer buffer, the images a quality needs, and the count of
- * failed frames that reports its device lost (test_scene3d_gpu_plain.c). */
+ * in its kept transfer buffer, the images a quality needs, what is drawn
+ * before and after smoke at half size, and the count of failed frames that
+ * reports its device lost (test_scene3d_gpu_plain.c). */
 int run_scene3d_gpu_upload_stage(void);
 int run_scene3d_gpu_quality_needs(void);
+int run_scene3d_gpu_half_stages(void);
 int run_scene3d_gpu_lost_count(void);
 /* A piece's part names: its colour classes, rims, parapet and choices, read
  * from its file and taken by the ground (test_scene3d_pieces.c). */

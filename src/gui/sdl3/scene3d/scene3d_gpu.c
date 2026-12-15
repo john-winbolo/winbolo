@@ -120,6 +120,10 @@
  * mask, a silhouette (with depth) or a cut tree's pixels (tested only). */
 #define SCENE3D_PIPELINE_CUT_TANK 0x200u
 #define SCENE3D_PIPELINE_CUT_TREE 0x400u
+/* And into the half-size image of smoke and fire (scene3dHalfSmoke). */
+#define SCENE3D_PIPELINE_HALF 0x800u
+/* How far off that smoke is, times how much of what is behind it it hides. */
+#define SCENE3D_HALF_AWAY_FORMAT SDL_GPU_TEXTUREFORMAT_R16_FLOAT
 /* The line round a tank or a builder where trees hide it: its colours for
  * the player's own tank or builder, an ally's tank, an enemy's tank and any
  * other builder, how much of its colour the darker pixel outside it keeps,
@@ -566,6 +570,14 @@ typedef struct Scene3dFinalUniforms {
   float windowColour[4];
 } Scene3dFinalUniforms;
 
+/* scene3d_half.frag.hlsl's. */
+typedef struct Scene3dHalfUniforms {
+  float size[4]; /* the picture's width and height in pixels, and the
+                    half-size images' */
+  float how[4];  /* nothing; the two numbers a distance is turned into a depth
+                    with; which of scene3dHalfLay's two draws it is */
+} Scene3dHalfUniforms;
+
 /* The shadow map is square, one for each of the frame's shadow levels: low,
  * medium, high. Its side is scene3dDetailShadowSide's. */
 #define SCENE3D_SHADOW_SIZES 3
@@ -608,6 +620,15 @@ struct Scene3dGpu {
    * (scene3dWallsSeeThrough). NULL where it could not be made: a tank behind
    * a wall then has its line and no more. */
   SDL_GPUGraphicsPipeline *punchPipelines[3];
+  /* The half-size image of smoke and fire (scene3dHalfSmoke): the solid
+   * picture's distances brought down to its size; a soft lobe into it,
+   * one-sided and two-sided; and laying it over the picture, for the last
+   * two of the three sets. All NULL with halfOn false,
+   * where smoke and fire are drawn at the picture's size, among the rest. */
+  bool                     halfOn;
+  SDL_GPUGraphicsPipeline *halfDistancePipeline;
+  SDL_GPUGraphicsPipeline *halfLobePipelines[2];
+  SDL_GPUGraphicsPipeline *halfLayPipelines[3];
   SDL_GPUSampler          *samplerNearest;
   SDL_GPUSampler          *samplerLinear;
   SDL_GPUSampler          *samplerAtlas; /* nearest, blending between sizes */
@@ -672,6 +693,16 @@ struct Scene3dGpu {
    * says so while the second pass is drawn. */
   bool                    softPass;
   bool                    softOn;
+  /* This frame has smoke or fire for the half-size image; it is being drawn
+   * into; and the part of the picture it may cover, as cutRect. */
+  bool                    halfMade;
+  bool                    halving;
+  float                   halfRect[4];
+  Scene3dHalfThing       *halfThings; /* the kept draws as the sort left them,
+                                         with room for halfThingCap */
+  Scene3dHalfVeil        *halfVeils;  /* room for as many */
+  int                     halfThingCount;
+  int                     halfThingCap;
   bool                    skyOn;
   bool                    glowOn;
   int                     glowRounds;
@@ -840,6 +871,12 @@ typedef struct Scene3dKept {
   bool           anywhere;
   int            group;        /* the draw it is put into as the frame ends */
   int            nextInGroup;  /* the next kept one in that draw, or -1 */
+  int            veiled;       /* its place in gpu->halfThings where smoke may
+                                  hide its pieces as they go in the batch,
+                                  or -1 */
+  int            stage;        /* SCENE3D_HALF_*: before, in or after the
+                                  half-size image of smoke; before it all,
+                                  in the one order, where there is none */
 } Scene3dKept;
 
 /* Kept draws put together as the frame ends: one draw of the batch, or one
@@ -851,6 +888,7 @@ typedef struct Scene3dKeptGroup {
   bool                     textured;    /* a kept draw in it reads texture:
                                            no other may join it */
   uint32_t                 sides;       /* SCENE3D_DRAW_TWO_SIDED or 0 */
+  int                      stage;       /* its kept draws' */
 } Scene3dKeptGroup;
 
 /* A mesh's detail is kept in a grid this many cells across and down. */
@@ -892,6 +930,9 @@ struct Scene3dGpuMesh {
   Scene3dVertex *soft;
   Uint32         softCount;
   bool           softUv;      /* some of them have texture coordinates */
+  /* How thick the thickest of them is, 0..1, where every one is part of a
+   * soft lobe of smoke or fire; 0 otherwise. */
+  float          lobes;
   Scene3dVramKind vramKind;   /* what its buffers are counted as */
 };
 
@@ -957,6 +998,11 @@ struct Scene3dGpuTarget {
    * ground he stands on is always near enough to him to be drawn into it. */
   SDL_GPUTexture *cutMask;
   SDL_GPUTexture *cutDepth;
+  /* The half-size image of smoke and fire: the solid picture's distances,
+   * the smoke, and how far off it is. Made the first frame that has any. */
+  SDL_GPUTexture *halfDistance;
+  SDL_GPUTexture *halfSmoke;
+  SDL_GPUTexture *halfAway;
   /* Which of those its frames' detail values last needed
    * (scene3dDetailTargetNeeds): the rest is let go of when that changes. */
   uint32_t        needs;
@@ -1336,6 +1382,59 @@ static SDL_GPUGraphicsPipeline *scene3dCreateOutlinePipeline(
   return pipeline;
 }
 
+/* Lays the half-size image of smoke and fire over the picture
+ * (scene3d_half.frag.hlsl): one triangle, cut down by the scissor to the
+ * part the smoke may be in, in the scene's own pass, over each sample that
+ * is no nearer than the depth the shader gives the smoke.
+ * The colour alone is drawn, as rgb and the picture times the alpha; the
+ * picture's own alpha, how far each pixel is, and the image of distances
+ * are left as they are. */
+static SDL_GPUGraphicsPipeline *scene3dCreateLayPipeline(
+    Scene3dGpu *gpu, SDL_GPUShader *vertex, SDL_GPUShader *fragment,
+    bool distanceImage) {
+  SDL_GPUColorTargetDescription colourDesc[2];
+  SDL_zeroa(colourDesc);
+  colourDesc[0].format = SCENE3D_BRIGHT_FORMAT;
+  colourDesc[0].blend_state.enable_blend = true;
+  colourDesc[0].blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+  colourDesc[0].blend_state.dst_color_blendfactor =
+      SDL_GPU_BLENDFACTOR_SRC_ALPHA;
+  colourDesc[0].blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
+  colourDesc[0].blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
+  colourDesc[0].blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+  colourDesc[0].blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+  colourDesc[0].blend_state.enable_color_write_mask = true;
+  colourDesc[0].blend_state.color_write_mask = SDL_GPU_COLORCOMPONENT_R |
+                                               SDL_GPU_COLORCOMPONENT_G |
+                                               SDL_GPU_COLORCOMPONENT_B;
+  colourDesc[1].format = SCENE3D_DISTANCE_FORMAT;
+  colourDesc[1].blend_state.enable_color_write_mask = true;
+  colourDesc[1].blend_state.color_write_mask = 0;
+
+  SDL_GPUGraphicsPipelineCreateInfo info;
+  SDL_zero(info);
+  info.vertex_shader = vertex;
+  info.fragment_shader = fragment;
+  info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+  info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+  info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+  info.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
+  info.multisample_state.sample_count = gpu->sampleCount;
+  info.target_info.color_target_descriptions = colourDesc;
+  info.target_info.num_color_targets = distanceImage ? 2 : 1;
+  info.target_info.depth_stencil_format = gpu->depthFormat;
+  info.target_info.has_depth_stencil_target = true;
+  info.depth_stencil_state.enable_depth_test = true;
+  info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS_OR_EQUAL;
+  SDL_GPUGraphicsPipeline *pipeline =
+      SDL_CreateGPUGraphicsPipeline(gpu->device, &info);
+  if (pipeline == NULL) {
+    SDL_LogError(SDL_LOG_CATEGORY_RENDER, "scene3d: smoke pipeline: %s",
+                 SDL_GetError());
+  }
+  return pipeline;
+}
+
 /* shadow makes the pipeline that draws depth alone into the shadow map.
  * distanceImage adds the image of distances as a second target, which the
  * fragment shader built with SCENE3D_DISTANCE_TARGET writes. */
@@ -1437,6 +1536,31 @@ static SDL_GPUGraphicsPipeline *scene3dCreatePipeline(
     info.target_info.num_color_targets = 0;
     info.target_info.depth_stencil_format = gpu->shadowFormat;
   }
+  if (flags & SCENE3D_PIPELINE_HALF) {
+    /* Into the half-size image of smoke, single sample and with no depth,
+     * as the shader hides a lobe behind what is solid: rgb gathers the
+     * smoke's light as it is drawn over what is there, and alpha, 1 at
+     * first, what of the picture behind still shows. With distanceImage a
+     * second image gathers how far off it is the same way. */
+    SDL_zeroa(colourDescs);
+    colourDesc->format = colourFormat;
+    colourDesc->blend_state.enable_blend = true;
+    colourDesc->blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
+    colourDesc->blend_state.dst_color_blendfactor =
+        SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+    colourDesc->blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
+    colourDesc->blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
+    colourDesc->blend_state.dst_alpha_blendfactor =
+        SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+    colourDesc->blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+    colourDescs[1] = colourDescs[0];
+    colourDescs[1].format = SCENE3D_HALF_AWAY_FORMAT;
+    colourDescs[1].blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+    info.multisample_state.sample_count = SDL_GPU_SAMPLECOUNT_1;
+    SDL_zero(info.depth_stencil_state);
+    info.target_info.has_depth_stencil_target = false;
+    info.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_INVALID;
+  }
   if (flags & (SCENE3D_PIPELINE_CUT_TANK | SCENE3D_PIPELINE_CUT_TREE)) {
     /* Into the cut mask, single sample with depth of its own: each channel
      * the most anything drawn there wrote. A silhouette writes its depth,
@@ -1532,6 +1656,7 @@ enum {
   MAKE_SHADOW,
   MAKE_CUT, /* cutPipelines */
   MAKE_CUT_LINE, /* outlinePipelines */
+  MAKE_HALF, /* the half-size image of smoke's, with halfOn */
   MAKE_FINISH,
   MAKE_PIECES
 };
@@ -1553,6 +1678,7 @@ struct Scene3dGpuMaking {
   bool           exactAll; /* every pipeline with distances is there */
   SDL_GPUShader *vertex, *fragment, *screen, *sky, *bloom, *final, *contact,
                 *fragmentDistance, *outline;
+  SDL_GPUShaderFormat format;
   Uint64         workNs;   /* time spent in the pieces */
   int            calls;    /* scene3dGpuMakingStep calls that made some */
 };
@@ -1613,6 +1739,17 @@ static bool makingShaders(Scene3dGpuMaking *m) {
                          : SDL_strcasecmp(forced, "ultra") == 0  ? SCENE3D_QUALITY_ULTRA
                                                                  : 0;
   }
+
+  /* Smoke and fire are drawn at half size with the full effects. Never in a
+   * browser: the most it draws is high quality, which has no use for it, and
+   * the page stutters for as long as each more shader takes to build. For
+   * comparing, the debug switch WINBOLO_SCENE3D_HALF_SMOKE=0 draws them at
+   * the picture's size. */
+#ifndef SDL_PLATFORM_EMSCRIPTEN
+  const char *half = debugSwitchGet("WINBOLO_SCENE3D_HALF_SMOKE");
+  gpu->halfOn = half == NULL || SDL_strcmp(half, "0") != 0;
+#endif
+  m->format = format;
 
   gpu->depthFormat = scene3dDepthFormat(device);
   SDL_GPUSampleCount count = scene3dSampleCount(device, gpu->depthFormat,
@@ -1695,6 +1832,83 @@ static void makingDropShaders(Scene3dGpuMaking *m) {
   m->vertex = m->fragment = m->screen = m->sky = NULL;
   m->bloom = m->final = m->contact = m->fragmentDistance = NULL;
   m->outline = NULL;
+}
+
+/* Lets go of the half-size image of smoke's pipelines. */
+static void scene3dHalfRelease(Scene3dGpu *gpu) {
+  SDL_ReleaseGPUGraphicsPipeline(gpu->device, gpu->halfDistancePipeline);
+  gpu->halfDistancePipeline = NULL;
+  for (int i = 0; i < 2; i++) {
+    SDL_ReleaseGPUGraphicsPipeline(gpu->device, gpu->halfLobePipelines[i]);
+    gpu->halfLobePipelines[i] = NULL;
+  }
+  for (int i = 0; i < 3; i++) {
+    SDL_ReleaseGPUGraphicsPipeline(gpu->device, gpu->halfLayPipelines[i]);
+    gpu->halfLayPipelines[i] = NULL;
+  }
+}
+
+/* The pipelines of the half-size image of smoke and fire, all or none: with
+ * none, gpu->halfOn is false. */
+static void makingHalf(Scene3dGpuMaking *m, bool brightOn) {
+  static const Scene3dShaderCode kDistanceCode =
+      SCENE3D_SHADER_CODE(kScene3dHalfDistanceFrag, 1, 1);
+  static const Scene3dShaderCode kLayCode =
+      SCENE3D_SHADER_CODE(kScene3dHalfLayFrag, 4, 1);
+  static const Scene3dShaderCode kLobesCode =
+      SCENE3D_SHADER_CODE(kScene3dFragLobes, SCENE3D_FRAG_SAMPLERS, 2);
+  Scene3dGpu *gpu = m->gpu;
+  SDL_GPUDevice *device = m->device;
+  if (!brightOn) {
+    gpu->halfOn = false;
+  }
+  if (!gpu->halfOn) {
+    return;
+  }
+  bool made = false;
+  SDL_GPUShader *distance = NULL, *lay = NULL, *lobes = NULL;
+  if (SDL_GPUTextureSupportsFormat(device, SCENE3D_HALF_AWAY_FORMAT,
+                                   SDL_GPU_TEXTURETYPE_2D,
+                                   SDL_GPU_TEXTUREUSAGE_COLOR_TARGET |
+                                       SDL_GPU_TEXTUREUSAGE_SAMPLER)) {
+    distance = scene3dCreateShader(
+        device, m->format, SDL_GPU_SHADERSTAGE_FRAGMENT, &kDistanceCode);
+    lay = scene3dCreateShader(device, m->format, SDL_GPU_SHADERSTAGE_FRAGMENT,
+                              &kLayCode);
+    lobes = scene3dCreateShader(device, m->format,
+                                SDL_GPU_SHADERSTAGE_FRAGMENT, &kLobesCode);
+    made = distance != NULL && lay != NULL && lobes != NULL;
+    if (made) {
+      gpu->halfDistancePipeline = scene3dCreateScreenPipeline(
+          gpu, m->screen, distance, SCENE3D_HALF_AWAY_FORMAT, false, false);
+      made = gpu->halfDistancePipeline != NULL;
+    }
+    for (int i = 0; made && i < 2; i++) {
+      gpu->halfLobePipelines[i] = scene3dCreatePipeline(
+          gpu, m->vertex, lobes, (uint32_t)i | SCENE3D_PIPELINE_HALF, false,
+          SCENE3D_BRIGHT_FORMAT, false, true);
+      made = gpu->halfLobePipelines[i] != NULL;
+    }
+    if (made) {
+      gpu->halfLayPipelines[1] =
+          scene3dCreateLayPipeline(gpu, m->screen, lay, false);
+      made = gpu->halfLayPipelines[1] != NULL;
+    }
+    if (made && m->exactAll) {
+      gpu->halfLayPipelines[2] =
+          scene3dCreateLayPipeline(gpu, m->screen, lay, true);
+      made = gpu->halfLayPipelines[2] != NULL;
+    }
+  }
+  SDL_ReleaseGPUShader(device, distance);
+  SDL_ReleaseGPUShader(device, lay);
+  SDL_ReleaseGPUShader(device, lobes);
+  if (!made) {
+    SDL_LogError(SDL_LOG_CATEGORY_RENDER,
+                 "scene3d: smoke cannot be drawn at half size here");
+    scene3dHalfRelease(gpu);
+    gpu->halfOn = false;
+  }
 }
 
 /* The samplers and the white textures. */
@@ -1927,6 +2141,8 @@ static void makingPiece(Scene3dGpuMaking *m) {
         }
       }
     }
+  } else if (piece == MAKE_HALF) {
+    makingHalf(m, brightOn);
   } else if (piece == MAKE_FINISH) {
     makingDropShaders(m);
     if (!m->ok || !makingFinish(m)) {
@@ -1999,6 +2215,8 @@ static void scene3dGpuReleaseOwn(Scene3dGpu *gpu) {
   scene3dVramReleaseTransfer(gpu->device, gpu->batchTransfer);
   SDL_free(gpu->batchVerts);
   SDL_free(gpu->kept);
+  SDL_free(gpu->halfThings);
+  SDL_free(gpu->halfVeils);
   SDL_free(gpu->groups);
   SDL_free(gpu->thinned);
   SDL_free(gpu->cuts);
@@ -2033,6 +2251,7 @@ static void scene3dGpuReleaseBuilt(Scene3dGpu *gpu) {
     SDL_ReleaseGPUGraphicsPipeline(gpu->device, gpu->outlinePipelines[i]);
     SDL_ReleaseGPUGraphicsPipeline(gpu->device, gpu->punchPipelines[i]);
   }
+  scene3dHalfRelease(gpu);
   SDL_ReleaseGPUSampler(gpu->device, gpu->samplerNearest);
   SDL_ReleaseGPUSampler(gpu->device, gpu->samplerLinear);
   SDL_ReleaseGPUSampler(gpu->device, gpu->samplerAtlas);
@@ -2280,6 +2499,12 @@ Scene3dGpu *scene3dGpuCreate(SDL_GPUDevice *device, int msaaSamples) {
              sizeof gpu->outlinePipelines);
   SDL_memcpy(gpu->punchPipelines, built->punchPipelines,
              sizeof gpu->punchPipelines);
+  gpu->halfOn = built->halfOn;
+  gpu->halfDistancePipeline = built->halfDistancePipeline;
+  SDL_memcpy(gpu->halfLobePipelines, built->halfLobePipelines,
+             sizeof gpu->halfLobePipelines);
+  SDL_memcpy(gpu->halfLayPipelines, built->halfLayPipelines,
+             sizeof gpu->halfLayPipelines);
   gpu->shadowPipeline = built->shadowPipeline;
   gpu->samplerNearest = built->samplerNearest;
   gpu->samplerLinear = built->samplerLinear;
@@ -2447,6 +2672,7 @@ struct Scene3dGpuMeshOrder {
   Scene3dVertex *soft;    /* as Scene3dGpuMesh.soft */
   Uint32         softCount;
   bool           softUv;
+  float          lobes;   /* as Scene3dGpuMesh.lobes */
 };
 
 void scene3dGpuMeshOrderFree(Scene3dGpuMeshOrder *order) {
@@ -2636,6 +2862,17 @@ static bool scene3dMeshOrderFill(Scene3dGpuMeshOrder *o,
   }
   o->ordered = ordered;
   o->total = total;
+  /* Whether everything see-through in it is soft lobes, and how thick the
+   * thickest is. */
+  o->lobes = 0.0f;
+  for (Uint32 i = o->ends[MESH_KIND_SPARE]; i < total; i++) {
+    const Scene3dVertex *v = &mesh->verts[ordered[i]];
+    if (!SCENE3D_VERTEX_NAMED(v) || v->tag[0] != SCENE3D_MATERIAL_SOFT) {
+      o->lobes = 0.0f;
+      break;
+    }
+    o->lobes = SDL_max(o->lobes, (float)v->rgba[3] / 255.0f);
+  }
   /* A copy of the see-through triangles for batching. */
   o->soft = NULL;
   o->softCount = 0;
@@ -2733,6 +2970,7 @@ static bool scene3dMeshSend(Scene3dGpu *gpu, Scene3dGpuMesh *gpuMesh,
   gpuMesh->soft = o->soft;
   gpuMesh->softCount = o->softCount;
   gpuMesh->softUv = o->softUv;
+  gpuMesh->lobes = o->lobes;
   o->soft = NULL;
   Uint32 total = o->total;
   const Uint32 *ends = o->ends;
@@ -3342,6 +3580,48 @@ static bool scene3dTargetKeepDrawn(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   return true;
 }
 
+/* Lets go of the half-size image of smoke and fire. */
+static void scene3dTargetDropHalf(Scene3dGpu *gpu, Scene3dGpuTarget *target) {
+  scene3dVramReleaseTexture(gpu->device, target->halfDistance);
+  scene3dVramReleaseTexture(gpu->device, target->halfSmoke);
+  scene3dVramReleaseTexture(gpu->device, target->halfAway);
+  target->halfDistance = target->halfSmoke = target->halfAway = NULL;
+}
+
+/* Makes the half-size image of smoke and fire, the distances it is drawn
+ * against and how far off it is. All of them, or none. */
+static bool scene3dTargetMakeHalf(Scene3dGpu *gpu, Scene3dGpuTarget *target) {
+  if (target->halfSmoke != NULL) {
+    return true;
+  }
+  SDL_GPUTextureCreateInfo info;
+  SDL_zero(info);
+  info.type = SDL_GPU_TEXTURETYPE_2D;
+  info.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+  info.width = (Uint32)scene3dHalfSide(target->width);
+  info.height = (Uint32)scene3dHalfSide(target->height);
+  info.layer_count_or_depth = 1;
+  info.num_levels = 1;
+  info.sample_count = SDL_GPU_SAMPLECOUNT_1;
+  info.format = SCENE3D_BRIGHT_FORMAT;
+  target->halfSmoke = scene3dVramCreateTexture(gpu->device, &info,
+                                               SCENE3D_VRAM_EFFECTS);
+  info.format = SCENE3D_HALF_AWAY_FORMAT;
+  target->halfDistance = scene3dVramCreateTexture(gpu->device, &info,
+                                                  SCENE3D_VRAM_EFFECTS);
+  target->halfAway = scene3dVramCreateTexture(gpu->device, &info,
+                                              SCENE3D_VRAM_EFFECTS);
+  gpu->texturesMade += 3;
+  if (target->halfSmoke == NULL || target->halfDistance == NULL ||
+      target->halfAway == NULL) {
+    SDL_LogError(SDL_LOG_CATEGORY_RENDER,
+                 "scene3d: half-size images for smoke: %s", SDL_GetError());
+    scene3dTargetDropHalf(gpu, target);
+    return false;
+  }
+  return true;
+}
+
 void scene3dGpuTargetDestroy(Scene3dGpu *gpu, Scene3dGpuTarget *target) {
   if (gpu == NULL || target == NULL) {
     return;
@@ -3362,6 +3642,7 @@ void scene3dGpuTargetDestroy(Scene3dGpu *gpu, Scene3dGpuTarget *target) {
   scene3dVramReleaseTexture(gpu->device, target->msaaDistance);
   scene3dVramReleaseTexture(gpu->device, target->cutMask);
   scene3dVramReleaseTexture(gpu->device, target->cutDepth);
+  scene3dTargetDropHalf(gpu, target);
   for (int i = 0; i < 2; i++) {
     scene3dVramReleaseTexture(gpu->device, target->sightSoft[i]);
     scene3dVramReleaseTexture(gpu->device, target->focusSoft[i]);
@@ -4180,6 +4461,7 @@ static void scene3dTargetKeepNeeded(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   if (!(needs & SCENE3D_NEEDS_SOLID)) {
     scene3dVramReleaseTexture(gpu->device, target->solid);
     target->solid = NULL;
+    scene3dTargetDropHalf(gpu, target);
   }
   if (!(needs & SCENE3D_NEEDS_DISTANCE)) {
     scene3dVramReleaseTexture(gpu->device, target->distance);
@@ -4305,6 +4587,7 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     gpu->texturesMade++;
   }
   gpu->softPass = gpu->softPass && target->solid != NULL;
+  gpu->halfMade = false;
   /* For the detailed corner shading the distances are drawn as full floats
    * as well, into an image made the first time, multisampled as the picture
    * is. */
@@ -5038,6 +5321,7 @@ static void scene3dGroundBinding(const Scene3dGpu *gpu,
 static void scene3dSolidBinding(const Scene3dGpu *gpu,
                                 SDL_GPUTextureSamplerBinding *binding) {
   binding->texture = gpu->cutBound ? gpu->target->cutMask
+                     : gpu->halving ? gpu->target->halfDistance
                      : gpu->softOn  ? gpu->target->solid
                                     : gpu->white;
   binding->sampler = gpu->samplerNearest;
@@ -5100,6 +5384,12 @@ static void scene3dDrawRange(Scene3dGpu *gpu, const Scene3dGpuDraw *draw,
         gpu->pass, gpu->thinPipelines[gpu->drawSet]
                                      [draw->flags & SCENE3D_DRAW_TWO_SIDED]);
     gpu->boundPipeline = -1;
+  } else if (gpu->halving) {
+    int sides = (int)(draw->flags & SCENE3D_DRAW_TWO_SIDED);
+    if (gpu->boundPipeline != SCENE3D_PIPELINE_COUNT + sides) {
+      SDL_BindGPUGraphicsPipeline(gpu->pass, gpu->halfLobePipelines[sides]);
+      gpu->boundPipeline = SCENE3D_PIPELINE_COUNT + sides;
+    }
   } else if (pipeline != gpu->boundPipeline) {
     SDL_BindGPUGraphicsPipeline(gpu->pass,
                                 gpu->pipelines[gpu->drawSet][pipeline]);
@@ -5230,6 +5520,8 @@ static bool scene3dKeep(Scene3dGpu *gpu, const Scene3dGpuDraw *draw,
   k->wakes = NULL;
   k->group = -1;
   k->nextInGroup = -1;
+  k->stage = SCENE3D_HALF_BEFORE;
+  k->veiled = -1;
   k->anywhere = true;
   k->sinReach = 1.0f;
   k->cosReach = 0.0f;
@@ -5256,18 +5548,13 @@ static bool scene3dKeep(Scene3dGpu *gpu, const Scene3dGpuDraw *draw,
   return true;
 }
 
-/* Whether two kept draws may cover a pixel in common: whether the angle
- * between the ways to them is no more than the two angles their balls
- * reach out to. */
+/* Whether two kept draws may cover a pixel in common (scene3dWaysMeet). */
 static bool scene3dKeptMeet(const Scene3dKept *a, const Scene3dKept *b) {
   if (a->anywhere || b->anywhere) {
     return true;
   }
-  float between = a->way[0] * b->way[0] + a->way[1] * b->way[1] +
-                  a->way[2] * b->way[2];
-  /* The cosine of the two angles added, both a quarter turn or less. */
-  float reach = a->cosReach * b->cosReach - a->sinReach * b->sinReach;
-  return between >= reach - 1e-4f;
+  return scene3dWaysMeet(a->way, a->sinReach, a->cosReach, b->way, b->sinReach,
+                         b->cosReach);
 }
 
 /* Keeps a range of a solid draw in a list for the end of the frame. */
@@ -5313,16 +5600,14 @@ static bool scene3dCutAdd(Scene3dGpu *gpu, const Scene3dGpuDraw *draw,
  * the ball's radius. */
 #define SCENE3D_CUT_RECT_SPARE 0.10f
 
-/* Grows gpu->cutRect to take in the part of the picture the ball at `centre`
- * of `radius` may cover: the corners of the box round the ball, each where
- * the picture has it, or the whole picture where any corner is level with
- * the eye or behind it. */
-static void scene3dCutRectAdd(Scene3dGpu *gpu, const float centre[3],
-                              float radius) {
+/* Grows rect, least x and y and the most, to take in the part of the picture
+ * the ball at `centre` of radius r may cover: the corners of the box round
+ * the ball, each where the picture has it, or the whole picture where any
+ * corner is level with the eye or behind it. */
+static void scene3dRectAdd(const Scene3dGpu *gpu, float rect[4],
+                           const float centre[3], float r) {
   const float *m = gpu->vertexUniforms.viewProj;
   float width = (float)gpu->target->width, height = (float)gpu->target->height;
-  float r = radius * (1.0f + SCENE3D_CUT_RECT_SPARE);
-  float *rect = gpu->cutRect;
   for (int i = 0; i < 8; i++) {
     float clip[4];
     scene3dMatTransform(clip, m, centre[0] + ((i & 1) ? r : -r),
@@ -5341,6 +5626,13 @@ static void scene3dCutRectAdd(Scene3dGpu *gpu, const float centre[3],
     rect[2] = SDL_max(rect[2], x);
     rect[3] = SDL_max(rect[3], y);
   }
+}
+
+/* Grows gpu->cutRect to take in the ball at `centre` of `radius`. */
+static void scene3dCutRectAdd(Scene3dGpu *gpu, const float centre[3],
+                              float radius) {
+  scene3dRectAdd(gpu, gpu->cutRect, centre,
+                 radius * (1.0f + SCENE3D_CUT_RECT_SPARE));
 }
 
 /* How wide the line round a tank or a builder is, in pixels. */
@@ -5455,8 +5747,21 @@ static bool scene3dBatches(const Scene3dGpu *gpu, const Scene3dGpuDraw *draw) {
          draw->gun[0] == 0.0f && draw->turret[0] == 0.0f;
 }
 
+/* The same for a mesh that has no tracks, whatever the draw says of how far
+ * they have run. */
+static bool scene3dBatchesStill(const Scene3dGpu *gpu,
+                                const Scene3dGpuDraw *draw) {
+  Scene3dGpuDraw still = *draw;
+  if (still.flags & SCENE3D_DRAW_ANIM) {
+    still.anim[SCENE3D_ANIM_TRACK_LEFT] = 0.0f;
+    still.anim[SCENE3D_ANIM_TRACK_RIGHT] = 0.0f;
+  }
+  return scene3dBatches(gpu, &still);
+}
+
 /* Puts a kept draw's see-through triangles into the batch where the draw
- * places them. A SCENE3D_MATERIAL_FACING vertex is turned to face the eye:
+ * places them, each triangle fainter for the smoke in front of it where the
+ * draw is veiled. A SCENE3D_MATERIAL_FACING vertex is turned to face the eye:
  * its x and y are laid across and up the picture round the place the draw
  * puts the mesh's origin, turned in that plane by the draw's heading. */
 static bool scene3dBatchAdd(Scene3dGpu *gpu, const Scene3dKept *k) {
@@ -5556,6 +5861,28 @@ static bool scene3dBatchAdd(Scene3dGpu *gpu, const Scene3dKept *k) {
       /* Turned and not stretched: a normal's length may be its material. */
       out->normal[c] = (m[c] * in->normal[0] + m[4 + c] * in->normal[1] +
                         m[8 + c] * in->normal[2]) * inverse;
+    }
+  }
+  int veils = k->veiled < 0
+                  ? 0
+                  : scene3dHalfVeils(&gpu->halfThings[k->veiled],
+                                     gpu->halfThings, gpu->halfThingCount,
+                                     gpu->halfVeils);
+  for (Uint32 i = 0; veils > 0 && i + 2 < mesh->softCount; i += 3) {
+    Scene3dVertex *v = &gpu->batchVerts[gpu->batchCount - mesh->softCount + i];
+    float way[3];
+    for (int c = 0; c < 3; c++) {
+      way[c] = (v[0].pos[c] + v[1].pos[c] + v[2].pos[c]) / 3.0f -
+               gpu->cameraPos[c];
+    }
+    float away =
+        SDL_sqrtf(way[0] * way[0] + way[1] * way[1] + way[2] * way[2]);
+    for (int c = 0; c < 3; c++) {
+      way[c] /= SDL_max(away, 1e-6f);
+    }
+    float shows = scene3dHalfShows(gpu->halfVeils, veils, way);
+    for (int c = 0; c < 3; c++) {
+      v[c].rgba[3] = (uint8_t)((float)v[c].rgba[3] * shows + 0.5f);
     }
   }
   return true;
@@ -6119,6 +6446,9 @@ static int scene3dGroupKept(Scene3dGpu *gpu) {
     int join = -1;
     for (int g = groupCount - 1; k->batch && g >= 0; g--) {
       const Scene3dKeptGroup *group = &gpu->groups[g];
+      if (group->stage != k->stage) {
+        break;
+      }
       if (group->batch && group->sides == sides &&
           (!reads || !group->textured || group->texture == k->draw.texture)) {
         join = g;
@@ -6140,6 +6470,7 @@ static int scene3dGroupKept(Scene3dGpu *gpu) {
       group->texture = NULL;
       group->textured = false;
       group->sides = sides;
+      group->stage = k->stage;
       join = groupCount++;
     } else {
       gpu->kept[gpu->groups[join].last].nextInGroup = i;
@@ -6192,6 +6523,117 @@ static int scene3dGroupKept(Scene3dGpu *gpu) {
   return drawn;
 }
 
+/* By stage, and furthest first within each. */
+static int scene3dKeptStageCompare(const void *a, const void *b) {
+  const Scene3dKept *ka = a, *kb = b;
+  if (ka->stage != kb->stage) {
+    return ka->stage - kb->stage;
+  }
+  return ka->rank > kb->rank ? -1 : ka->rank < kb->rank ? 1 : 0;
+}
+
+/* Picks the kept draws, sorted, that go into the half-size image of smoke
+ * and fire: those of soft lobes alone. What else is see-through is put
+ * before it or after it (scene3dHalfStages): the ground's marks, water and
+ * white water always before, a caller's own markers always after, as they
+ * are drawn without it, and shells and streamers always after it as well.
+ * The bits and sparks a blast throws go after it too, through the batch,
+ * where each is made as much fainter as the smoke in front of it would have
+ * made it; but not those with an image, whose alpha may cut them out.
+ * Everything else is drawn as it is, before or after. The list is then
+ * sorted by that. A shell's solid parts are drawn again with the rest of it,
+ * over the smoke, as the smoke is laid over what was solid. Sets gpu->halfMade where there is any such smoke and the
+ * images for it could be had, with halfRect the part of the picture it may
+ * cover; with none, nothing is changed. */
+static void scene3dHalfPick(Scene3dGpu *gpu) {
+  gpu->halfMade = false;
+  if (!gpu->halfOn || !gpu->softPass ||
+      gpu->halfLayPipelines[gpu->drawSet] == NULL) {
+    return;
+  }
+  int smokes = 0;
+  if (gpu->halfThingCap < gpu->keptCount) {
+    Scene3dHalfThing *grown = SDL_realloc(
+        gpu->halfThings, (size_t)gpu->keptCap * sizeof *grown);
+    if (grown == NULL) {
+      return;
+    }
+    gpu->halfThings = grown;
+    Scene3dHalfVeil *veils = SDL_realloc(
+        gpu->halfVeils, (size_t)gpu->keptCap * sizeof *veils);
+    if (veils == NULL) {
+      return;
+    }
+    gpu->halfVeils = veils;
+    gpu->halfThingCap = gpu->keptCap;
+  }
+  gpu->halfRect[0] = gpu->halfRect[1] = 1.0e9f;
+  gpu->halfRect[2] = gpu->halfRect[3] = -1.0e9f;
+  for (int i = 0; i < gpu->keptCount; i++) {
+    const Scene3dKept *k = &gpu->kept[i];
+    Scene3dHalfThing *t = &gpu->halfThings[i];
+    SDL_zerop(t);
+    SDL_memcpy(t->way, k->way, sizeof t->way);
+    t->sinReach = k->sinReach;
+    t->cosReach = k->cosReach;
+    t->anywhere = k->anywhere;
+    t->away = k->rank > 0.0f ? SDL_sqrtf(k->rank) : 0.0f;
+    t->fades = (k->draw.flags & SCENE3D_DRAW_FADES) != 0 &&
+               k->draw.texture == NULL && scene3dBatchesStill(gpu, &k->draw);
+    t->first = k->rank >= SCENE3D_RANK_GROUND * 0.5f ? -1
+               : k->rank < 0.0f                      ? 1
+                                                     : 0;
+    if (t->first != 0) {
+      continue;
+    }
+    if ((k->draw.flags & SCENE3D_DRAW_OVER_SMOKE) != 0) {
+      t->over = true;
+      continue;
+    }
+    if (k->draw.mesh == NULL || k->draw.mesh->lobes <= 0.0f ||
+        k->draw.alphaCutoff != 0.0f ||
+        (k->draw.flags & (SCENE3D_DRAW_LIT | SCENE3D_DRAW_GROUND)) != 0) {
+      continue;
+    }
+    t->smoke = true;
+    t->thick = k->draw.mesh->lobes;
+    smokes++;
+    if (k->anywhere) {
+      gpu->halfRect[0] = gpu->halfRect[1] = 0.0f;
+      gpu->halfRect[2] = (float)gpu->target->width;
+      gpu->halfRect[3] = (float)gpu->target->height;
+    } else {
+      scene3dRectAdd(gpu, gpu->halfRect, &k->draw.model[12],
+                     k->sinReach * SDL_sqrtf(k->rank));
+    }
+  }
+  if (smokes == 0 || !scene3dTargetMakeHalf(gpu, gpu->target)) {
+    return;
+  }
+  gpu->halfThingCount = gpu->keptCount;
+  scene3dHalfStages(gpu->halfThings, gpu->keptCount);
+  for (int i = 0; i < gpu->keptCount; i++) {
+    Scene3dKept *k = &gpu->kept[i];
+    k->stage = gpu->halfThings[i].stage;
+    if (gpu->halfThings[i].fades && !gpu->halfThings[i].over &&
+        k->stage == SCENE3D_HALF_AFTER) {
+      k->batch = true;
+      k->veiled = i;
+    }
+    if (gpu->halfThings[i].over && k->draw.mesh->solidCount > 0 &&
+        k->draw.mesh->detailCount == 0 && k->draw.mesh->simpleCount == 0) {
+      /* The whole of it, on its own: the depths its solid parts left are
+       * their own, so they show just where they did. */
+      k->first = 0;
+      k->count = k->draw.mesh->indexCount;
+      k->batch = false;
+    }
+  }
+  SDL_qsort(gpu->kept, (size_t)gpu->keptCount, sizeof *gpu->kept,
+            scene3dKeptStageCompare);
+  gpu->halfMade = true;
+}
+
 static int scene3dKeptCompare(const void *a, const void *b) {
   float ra = ((const Scene3dKept *)a)->rank, rb = ((const Scene3dKept *)b)->rank;
   return ra > rb ? -1 : ra < rb ? 1 : 0;
@@ -6215,6 +6657,166 @@ static SDL_GPUCommandBuffer *scene3dLateCmd(Scene3dGpu *gpu) {
     }
   }
   return gpu->lateCmd;
+}
+
+/* halfRect grown by `grow` pixels, in whole pixels of the picture, or of the
+ * half-size images with `half`, and kept inside them. False where nothing is
+ * left. */
+static bool scene3dHalfScissor(const Scene3dGpu *gpu, float grow, bool half,
+                               SDL_Rect *out) {
+  int width = gpu->target->width, height = gpu->target->height;
+  float by = 1.0f;
+  if (half) {
+    width = scene3dHalfSide(width);
+    height = scene3dHalfSide(height);
+    by = 0.5f;
+  }
+  const float *rect = gpu->halfRect;
+  int x0 = (int)SDL_floorf(SDL_clamp(rect[0] * by - grow, 0.0f, (float)width));
+  int y0 = (int)SDL_floorf(SDL_clamp(rect[1] * by - grow, 0.0f, (float)height));
+  int x1 = (int)SDL_ceilf(SDL_clamp(rect[2] * by + grow, 0.0f, (float)width));
+  int y1 = (int)SDL_ceilf(SDL_clamp(rect[3] * by + grow, 0.0f, (float)height));
+  if (x0 >= x1 || y0 >= y1) {
+    return false;
+  }
+  out->x = x0;
+  out->y = y0;
+  out->w = x1 - x0;
+  out->h = y1 - y0;
+  return true;
+}
+
+/* What scene3d_half.frag.hlsl is told. */
+static Scene3dHalfUniforms scene3dHalfUniformsOf(const Scene3dGpu *gpu) {
+  Scene3dHalfUniforms hu;
+  SDL_zero(hu);
+  hu.size[0] = (float)gpu->target->width;
+  hu.size[1] = (float)gpu->target->height;
+  hu.size[2] = (float)scene3dHalfSide(gpu->target->width);
+  hu.size[3] = (float)scene3dHalfSide(gpu->target->height);
+  /* A point's depth is how[1] + how[2] / its distance: the matrix's row for
+   * z is the row for w times the one, and the other more. */
+  const float *m = gpu->vertexUniforms.viewProj;
+  float along = m[3] * m[3] + m[7] * m[7] + m[11] * m[11];
+  if (along > 0.0f) {
+    hu.how[1] = (m[2] * m[3] + m[6] * m[7] + m[10] * m[11]) / along;
+    hu.how[2] = m[14] - hu.how[1] * m[15];
+  }
+  return hu;
+}
+
+/* Draws the kept smoke and fire (SCENE3D_HALF_SMOKE) furthest first into an
+ * image of half the picture's width and height, single sample: first the
+ * solid picture's distances are brought down to its size, then each lobe is
+ * faded and hidden against those as it is against the full-size ones. Two
+ * passes of their own, between the solid picture's and the see-through
+ * one's, with gpu->pass NULL before and after. None of the images is cycled
+ * (scene3dGpuFrameBegin). With no pass to be had, gpu->halfMade is cleared
+ * and the smoke is drawn among the rest. */
+static void scene3dHalfSmoke(Scene3dGpu *gpu) {
+  Scene3dGpuTarget *target = gpu->target;
+  Scene3dHalfUniforms hu = scene3dHalfUniformsOf(gpu);
+  SDL_Rect scissor;
+  if (!scene3dHalfScissor(gpu, 4.0f, true, &scissor)) {
+    gpu->halfMade = false;
+    return;
+  }
+  SDL_GPUColorTargetInfo colour[2];
+  SDL_zeroa(colour);
+  colour[0].texture = target->halfDistance;
+  colour[0].load_op = SDL_GPU_LOADOP_DONT_CARE;
+  colour[0].store_op = SDL_GPU_STOREOP_STORE;
+  SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(gpu->cmd, colour, 1, NULL);
+  if (pass == NULL) {
+    gpu->halfMade = false;
+    return;
+  }
+  SDL_GPUTextureSamplerBinding solid;
+  solid.texture = target->solid;
+  solid.sampler = gpu->samplerNearest;
+  SDL_BindGPUGraphicsPipeline(pass, gpu->halfDistancePipeline);
+  SDL_SetGPUScissor(pass, &scissor);
+  SDL_BindGPUFragmentSamplers(pass, 0, &solid, 1);
+  SDL_PushGPUFragmentUniformData(gpu->cmd, 0, &hu, sizeof hu);
+  SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+  SDL_EndGPURenderPass(pass);
+
+  colour[0].texture = target->halfSmoke;
+  colour[0].load_op = SDL_GPU_LOADOP_CLEAR;
+  colour[0].clear_color.a = 1.0f;
+  colour[1].texture = target->halfAway;
+  colour[1].load_op = SDL_GPU_LOADOP_CLEAR;
+  colour[1].store_op = SDL_GPU_STOREOP_STORE;
+  gpu->pass = SDL_BeginGPURenderPass(gpu->cmd, colour, 2, NULL);
+  if (gpu->pass == NULL) {
+    gpu->halfMade = false;
+    return;
+  }
+  /* Half the picture to the last part of a pixel, where its sides are odd. */
+  SDL_GPUViewport view;
+  SDL_zero(view);
+  view.w = hu.size[0] * 0.5f;
+  view.h = hu.size[1] * 0.5f;
+  view.max_depth = 1.0f;
+  SDL_SetGPUViewport(gpu->pass, &view);
+  float blast[4];
+  SDL_memcpy(blast, gpu->fragmentUniforms.blast, sizeof blast);
+  gpu->fragmentUniforms.blast[1] = 1.0f;
+  gpu->fragmentUniforms.blast[2] = 1.0f / hu.size[2];
+  gpu->fragmentUniforms.blast[3] = 1.0f / hu.size[3];
+  gpu->boundPipeline = -1;
+  gpu->palettePushed = false;
+  gpu->halving = true;
+  for (int i = 0; i < gpu->keptCount; i++) {
+    const Scene3dKept *k = &gpu->kept[i];
+    SDL_GPUTextureSamplerBinding samplers[SCENE3D_FRAG_SAMPLERS];
+    SDL_GPUBufferBinding vertexBinding, indexBinding;
+    if (k->stage != SCENE3D_HALF_SMOKE || k->count == 0 ||
+        (k->draw.mesh == NULL && gpu->batchCount == 0)) {
+      continue;
+    }
+    scene3dDrawRange(gpu, &k->draw, SCENE3D_DRAW_BLEND, k->first, k->count,
+                     samplers, &vertexBinding, &indexBinding);
+  }
+  gpu->halving = false;
+  gpu->boundPipeline = -1;
+  SDL_memcpy(gpu->fragmentUniforms.blast, blast, sizeof blast);
+  SDL_EndGPURenderPass(gpu->pass);
+  gpu->pass = NULL;
+}
+
+/* Lays the half-size image of smoke and fire over the picture, in the
+ * see-through pass, in two draws: what there is of it behind the nearer of
+ * two things in a pixel, over the samples of the further alone, and then
+ * the rest of it over all of them (scene3d_half.frag.hlsl). */
+static void scene3dHalfLay(Scene3dGpu *gpu) {
+  Scene3dGpuTarget *target = gpu->target;
+  Scene3dHalfUniforms hu = scene3dHalfUniformsOf(gpu);
+  SDL_Rect scissor;
+  if (gpu->pass == NULL || !scene3dHalfScissor(gpu, 3.0f, false, &scissor)) {
+    return;
+  }
+  SDL_GPUTextureSamplerBinding images[4];
+  SDL_zeroa(images);
+  images[0].texture = target->halfSmoke;
+  images[1].texture = target->halfDistance;
+  images[2].texture = target->halfAway;
+  images[3].texture = target->solid;
+  for (int i = 0; i < 4; i++) {
+    images[i].sampler = gpu->samplerNearest;
+  }
+  SDL_SetGPUScissor(gpu->pass, &scissor);
+  SDL_BindGPUGraphicsPipeline(gpu->pass, gpu->halfLayPipelines[gpu->drawSet]);
+  SDL_BindGPUFragmentSamplers(gpu->pass, 0, images, 4);
+  for (int i = 0; i < 2; i++) {
+    hu.how[3] = (float)i;
+    SDL_PushGPUFragmentUniformData(gpu->cmd, 0, &hu, sizeof hu);
+    SDL_DrawGPUPrimitives(gpu->pass, 3, 1, 0, 0);
+    gpu->stats.draws++;
+  }
+  gpu->boundPipeline = -1;
+  gpu->palettePushed = false;
+  scene3dScissorAll(gpu);
 }
 
 /* Ends the pass the solid picture was drawn in and begins the one what is
@@ -6241,6 +6843,9 @@ static void scene3dSoftPassBegin(Scene3dGpu *gpu) {
                                   (Uint32)target->height, 1, false);
       SDL_EndGPUCopyPass(copy);
     }
+  }
+  if (gpu->halfMade) {
+    scene3dHalfSmoke(gpu);
   }
   SDL_GPUColorTargetInfo colour[2];
   SDL_zeroa(colour);
@@ -6645,6 +7250,7 @@ bool scene3dGpuFrameEnd(Scene3dGpu *gpu) {
     SDL_qsort(gpu->kept, (size_t)gpu->keptCount, sizeof *gpu->kept,
               scene3dKeptCompare);
   }
+  scene3dHalfPick(gpu);
   /* The batched ones are put together into a draw for each texture and
    * sides drawn, near enough (scene3dGroupKept): their triangles go into the
    * batch and the first of each draw is left to draw them all. */
@@ -6673,15 +7279,26 @@ bool scene3dGpuFrameEnd(Scene3dGpu *gpu) {
   if (gpu->softPass) {
     scene3dSoftPassBegin(gpu);
   }
+  bool layHalf = gpu->halfMade;
   for (int i = 0; i < gpu->keptCount && gpu->pass != NULL; i++) {
     const Scene3dKept *k = &gpu->kept[i];
     SDL_GPUTextureSamplerBinding samplers[SCENE3D_FRAG_SAMPLERS];
     SDL_GPUBufferBinding vertexBinding, indexBinding;
+    if (gpu->halfMade && k->stage == SCENE3D_HALF_SMOKE) {
+      continue;
+    }
+    if (layHalf && k->stage == SCENE3D_HALF_AFTER) {
+      scene3dHalfLay(gpu);
+      layHalf = false;
+    }
     if (k->count == 0 || (k->draw.mesh == NULL && gpu->batchCount == 0)) {
       continue;
     }
     scene3dDrawRange(gpu, &k->draw, SCENE3D_DRAW_BLEND, k->first, k->count,
                      samplers, &vertexBinding, &indexBinding);
+  }
+  if (layHalf) {
+    scene3dHalfLay(gpu);
   }
   gpu->stats.blendedDraws = blended;
   gpu->keptCount = 0;

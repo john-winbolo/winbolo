@@ -3677,6 +3677,7 @@ static const UnitTestEntry s_tests[] = {
     { "scene3d_vram_targets",                  run_scene3d_vram_targets                    },
     { "scene3d_gpu_upload_stage",              run_scene3d_gpu_upload_stage                },
     { "scene3d_gpu_quality_needs",             run_scene3d_gpu_quality_needs               },
+    { "scene3d_gpu_half_stages",               run_scene3d_gpu_half_stages                 },
     { "scene3d_gpu_lost_count",                run_scene3d_gpu_lost_count                  },
     { "scene3d_piece_parts",                   run_scene3d_piece_parts                     },
     { "scene3d_ground_capture",                run_scene3d_ground_capture                  },

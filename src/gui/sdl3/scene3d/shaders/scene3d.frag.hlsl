@@ -334,6 +334,23 @@ cbuffer PaletteUniforms : register(b1, space3) {
 #endif
 #endif
 
+/* Built a third time with SCENE3D_LOBES_ALONE defined (kScene3dFragLobes in
+ * scene3d_shaders.inc), for the half-size image of smoke and fire
+ * (scene3d_gpu.c, scene3dHalfSmoke): only soft lobes are drawn with it, so
+ * what they never use is read here as the value it has for them, and the
+ * shader compiler leaves out the code behind it. It also writes how far off
+ * the smoke is (LobeOutput) and reads the solid picture's distances from an
+ * image of one channel. */
+#ifdef SCENE3D_LOBES_ALONE
+#define uFade float4(0.0, 0.0, uFade.z, uFade.w)
+#define uLit float4(0.0, uLit.y, uLit.z, 0.0)
+#define uMaps float4(0.0, 0.0, uMaps.z, uMaps.w)
+#define uParams float4(uParams.x, uParams.y, 0.0, uParams.w)
+#define uMore float4(uMore.x, uMore.y, 0.0, 1.0)
+#define uShadow float4(uShadow.x, uShadow.y, uShadow.z, 0.0)
+#define uBlast float4(uBlast.x, 1.0, uBlast.z, uBlast.w)
+#endif
+
 struct FragmentInput {
   float3 worldPos : TEXCOORD0;
   float3 normal   : TEXCOORD1;
@@ -3235,6 +3252,15 @@ float4 softLobe(float4 colour, float3 corner, float carried, float3 p,
   float seed = glow ? carried - 4.0 : carried;
   float2 at = corner.xy;
   float d = length(at);
+#ifdef SCENE3D_LOBES_ALONE
+  /* Nothing of the lobe shows past its radius, or behind what is solid: the
+   * two fades below are nothing there, and what they would fade is not
+   * worked out. */
+  if (d >= 1.0 || abs(uSolid.SampleLevel(uSolidSampler, pixel * uBlast.zw,
+                                         0.0).r) <= viewDistance) {
+    discard;
+  }
+#endif
   float time = uShadow.z;
   float churn = time * (glow ? 0.80 : 0.30);
   float2 lay = at * 1.7 + float2(seed * 37.0, seed * 11.0);
@@ -3292,8 +3318,13 @@ float4 softLobe(float4 colour, float3 corner, float carried, float3 p,
     /* The solid picture's distance at this pixel, as far along the way the
      * eye looks as viewDistance is; a thinned tree's is written less than
      * nothing. Faded over most of a radius in front of it. */
+#ifdef SCENE3D_LOBES_ALONE
+    float solid = abs(uSolid.SampleLevel(uSolidSampler, pixel * uBlast.zw,
+                                         0.0).r);
+#else
     float solid = abs(uSolid.SampleLevel(uSolidSampler, pixel * uBlast.zw,
                                          0.0).a);
+#endif
     float span = max(corner.z * 0.75, 0.03);
     alpha *= smoothstep(0.0, 1.0, saturate((solid - viewDistance) / span));
   }
@@ -3327,13 +3358,22 @@ float3 pavingJointsAt(float2 p, float2 across) {
  * the distance, as a full float into a second image (Scene3dGpuTarget.distance),
  * which the pass that finds creases reads, and the scene's alpha is only half
  * a float. Without the define the shader is the same as it always was. */
-#ifdef SCENE3D_DISTANCE_TARGET
+#if defined(SCENE3D_DISTANCE_TARGET) || defined(SCENE3D_LOBES_ALONE)
 #define SCENE3D_SHADE shadeFragment
 #else
 #define SCENE3D_SHADE main
 #endif
 
 float4 SCENE3D_SHADE(FragmentInput input) : SV_Target0 {
+#ifdef SCENE3D_LOBES_ALONE
+  /* What every vertex of a lobe says: its material (SCENE3D_MATERIAL_SOFT_PLACED),
+   * no texture, no painted ground and no crater filling. */
+  input.tag.x = 21.0;
+  input.uv = float2(-1.0, -1.0);
+  input.ground = float2(0.0, 0.0);
+  input.extra = float2(0.0, 0.0);
+  input.floodLayer = float4(0.0, 0.0, 0.0, 0.0);
+#endif
   /* How the point in the world changes across a pixel, for a skin's images
    * on painted ground: taken first, while every pixel takes it. */
   float3 posAcross = ddx(input.worldPos);
@@ -3543,6 +3583,11 @@ float4 SCENE3D_SHADE(FragmentInput input) : SV_Target0 {
    * the code for the others is left out. Such a build draws the scene
    * wrongly and is never shipped. */
   material = float(SCENE3D_MEASURE_MATERIAL);
+#endif
+#ifdef SCENE3D_LOBES_ALONE
+  /* As the tag says, but as a fixed number, which every compiler then leaves
+   * the other materials out for. */
+  material = 21.0;
 #endif
   float3 normal = normalLength > 0.001 ? input.normal / normalLength
                                        : float3(0.0, 1.0, 0.0);
@@ -4963,6 +5008,24 @@ FragmentOutput main(FragmentInput input) {
   FragmentOutput output;
   output.colour = shadeFragment(input);
   output.distance = output.colour.a;
+  return output;
+}
+#endif
+
+#ifdef SCENE3D_LOBES_ALONE
+struct LobeOutput {
+  float4 colour : SV_Target0;
+  /* How far off the lobe is, times how much it hides, with that in alpha,
+   * which is what the image is blended by: the image ends up with the
+   * distance of the smoke over a pixel, times how much all of it hides. */
+  float4 away   : SV_Target1;
+};
+
+LobeOutput main(FragmentInput input) {
+  LobeOutput output;
+  output.colour = shadeFragment(input);
+  output.away = float4(input.distance * output.colour.a, 0.0, 0.0,
+                       output.colour.a);
   return output;
 }
 #endif

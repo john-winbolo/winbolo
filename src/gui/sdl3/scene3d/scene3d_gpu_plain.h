@@ -95,6 +95,76 @@ uint32_t scene3dDetailTargetNeeds(const Scene3dDetail *detail);
  * shadows setting draws into, or -1 for none. */
 int scene3dDetailShadowMap(int shadows);
 
+/* ---- the half-size image of smoke and fire ----
+ *
+ * The soft lobes of smoke and fire may be drawn into an image of half the
+ * picture's width and height, which is then laid over the picture all at
+ * once (scene3d_gpu.c, scene3dHalfSmoke). Whatever else is see-through is
+ * then drawn either before it, under all the smoke, or after it, over all
+ * of it, and what is made of small pieces may have each of them fainter, as
+ * the smoke nearer than it would have made it. */
+
+/* A see-through draw as the frame's end sorts it: furthest first. */
+typedef struct Scene3dHalfThing {
+  float way[3];   /* unit, from the eye to the middle of the ball round it */
+  float sinReach; /* of the angle out from that which the ball reaches */
+  float cosReach;
+  float away;     /* how far from the eye the middle is */
+  bool  anywhere; /* it may show anywhere in the picture */
+  bool  smoke;    /* it goes into the half-size image */
+  float thick;    /* for smoke: how much of what is behind its thickest part
+                     it hides, 0..1 */
+  bool  over;     /* a shell or a streamer: always after the smoke and in
+                     full, wherever it is */
+  bool  fades;    /* each piece of it can be drawn fainter than it is
+                     (scene3dHalfShows) */
+  int   first;    /* below 0: always before the smoke; above 0: always after
+                     it; 0: by where it is */
+  int   stage;    /* the answer: SCENE3D_HALF_* */
+} Scene3dHalfThing;
+
+#define SCENE3D_HALF_BEFORE 0 /* drawn before the smoke is laid over */
+#define SCENE3D_HALF_SMOKE  1 /* drawn into the half-size image */
+#define SCENE3D_HALF_AFTER  2 /* drawn after it */
+
+/* Whether two things may cover a pixel in common: whether the angle between
+ * the ways to them is no more than the two angles their balls reach out
+ * to. */
+bool scene3dWaysMeet(const float wayA[3], float sinA, float cosA,
+                     const float wayB[3], float sinB, float cosB);
+
+/* Sets the stage of each of `count` things. One that is not smoke and fades
+ * goes after all the smoke. One that does not fade goes before all the smoke
+ * or after it, whichever is less wrong, going by how much of it shows
+ * through the smoke nearer than it. Smoke counts as nearer little by little
+ * as its middle comes forward past the thing's: a third of it where they are
+ * at one place, and all of it from two thirds of the smoke's reach nearer.
+ * One marked `over` goes after it even with all the smoke in front of it. */
+void scene3dHalfStages(Scene3dHalfThing *things, int count);
+
+/* Some smoke in front of a thing that fades. */
+typedef struct Scene3dHalfVeil {
+  float way[3]; /* unit, from the eye to the smoke's middle */
+  float reach;  /* how far out from that it hides anything, as the length
+                   between two such ways; 0 for everywhere */
+  float hides;  /* how much it hides at its middle, 0..1 */
+} Scene3dHalfVeil;
+
+/* The smoke among `count` things that is in front of `t` and may hide part
+ * of it, into `out`, which has room for every one of them. Returns how
+ * many. */
+int scene3dHalfVeils(const Scene3dHalfThing *t, const Scene3dHalfThing *things,
+                     int count, Scene3dHalfVeil *out);
+
+/* How much shows through `count` veils of a small piece that is the way
+ * `way`, unit, from the eye. */
+float scene3dHalfShows(const Scene3dHalfVeil *veils, int count,
+                       const float way[3]);
+
+/* The half-size images' width or height for a picture's: half of it, rounded
+ * up, and never below 1. */
+int scene3dHalfSide(int side);
+
 /* ---- a lost device ----
  *
  * A GPU device that has been lost (its driver reset, the card taken out)

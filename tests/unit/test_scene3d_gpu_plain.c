@@ -3,10 +3,12 @@
  * (src/gui/sdl3/scene3d/scene3d_gpu_plain.c): small uploads packed into the
  * kept transfer buffer, which is given fresh storage at most once for the
  * frame's command buffer; the images each quality needs, so that a drop in
- * quality lets go of the rest; and the run of failed frames that reports the
+ * quality lets go of the rest; what else is see-through is drawn before and
+ * after smoke at half size; and the run of failed frames that reports the
  * device lost.
  */
 
+#include <math.h>
 #include <stdint.h>
 #include <string.h>
 
@@ -118,6 +120,161 @@ int run_scene3d_gpu_quality_needs(void) {
     UT_ASSERT(scene3dDetailShadowMap(SCENE3D_SHADOWS_OFF) == -1);
     UT_ASSERT(scene3dDetailShadowMap(SCENE3D_SHADOWS_MEDIUM) == 1);
     UT_ASSERT(scene3dDetailTargetNeeds(NULL) == 0u);
+    return 0;
+}
+
+/* A thing `away` squares off and `turn` radians round from straight ahead,
+ * whose ball reaches `reach` radians out from its middle. */
+static Scene3dHalfThing thingAt(float away, float turn, float reach,
+                                bool smoke) {
+    Scene3dHalfThing t;
+    memset(&t, 0, sizeof t);
+    t.way[0] = sinf(turn);
+    t.way[2] = -cosf(turn);
+    t.sinReach = sinf(reach);
+    t.cosReach = cosf(reach);
+    t.away = away;
+    t.smoke = smoke;
+    t.thick = smoke ? 0.8f : 0.0f;
+    t.stage = -1;
+    return t;
+}
+
+int run_scene3d_gpu_half_stages(void) {
+    Scene3dHalfThing t[6];
+
+    /* Two balls meet where the angle between them is no more than the two
+     * they reach out to. */
+    t[0] = thingAt(10.0f, 0.0f, 0.1f, false);
+    t[1] = thingAt(10.0f, 0.19f, 0.1f, false);
+    t[2] = thingAt(10.0f, 0.21f, 0.1f, false);
+    UT_ASSERT(scene3dWaysMeet(t[0].way, t[0].sinReach, t[0].cosReach,
+                              t[1].way, t[1].sinReach, t[1].cosReach));
+    UT_ASSERT(!scene3dWaysMeet(t[0].way, t[0].sinReach, t[0].cosReach,
+                               t[2].way, t[2].sinReach, t[2].cosReach));
+
+    /* What does not fade: behind the smoke it goes before it and
+     * in front after it. */
+    t[0] = thingAt(12.0f, 0.0f, 0.1f, false);
+    t[1] = thingAt(10.0f, 0.0f, 0.1f, true);
+    t[2] = thingAt(8.0f, 0.0f, 0.1f, false);
+    scene3dHalfStages(t, 3);
+    UT_ASSERT(t[0].stage == SCENE3D_HALF_BEFORE);
+    UT_ASSERT(t[1].stage == SCENE3D_HALF_SMOKE);
+    UT_ASSERT(t[2].stage == SCENE3D_HALF_AFTER);
+
+    /* One that shares no pixel with the smoke goes before it. */
+    t[2] = thingAt(8.0f, 0.5f, 0.1f, false);
+    scene3dHalfStages(t, 3);
+    UT_ASSERT(t[2].stage == SCENE3D_HALF_BEFORE);
+
+    /* Between two lots of smoke it is hidden where the one in front is thick
+     * enough to hide it, and shows where it is thin or only its rim is in
+     * the way. */
+    t[0] = thingAt(12.0f, 0.0f, 0.2f, true);
+    t[1] = thingAt(10.0f, 0.0f, 0.05f, false);
+    t[2] = t[3] = t[4] = thingAt(8.0f, 0.0f, 0.2f, true);
+    scene3dHalfStages(t, 5);
+    UT_ASSERT(t[1].stage == SCENE3D_HALF_BEFORE);
+    t[2].thick = 0.2f;
+    scene3dHalfStages(t, 3);
+    UT_ASSERT(t[1].stage == SCENE3D_HALF_AFTER);
+    t[2] = thingAt(8.0f, 0.2f, 0.2f, true);
+    scene3dHalfStages(t, 3);
+    UT_ASSERT(t[1].stage == SCENE3D_HALF_AFTER);
+    /* A small lobe in front of a big thing hides little of it. */
+    t[1] = thingAt(10.0f, 0.0f, 0.2f, false);
+    t[2] = thingAt(8.0f, 0.0f, 0.05f, true);
+    scene3dHalfStages(t, 3);
+    UT_ASSERT(t[1].stage == SCENE3D_HALF_AFTER);
+
+    /* What fades always goes after the smoke, and its pieces are fainter by
+     * the smoke in front of them: not at all with none nearer, and the less
+     * shows the more of it there is. */
+    Scene3dHalfVeil veils[6];
+    t[0] = thingAt(14.0f, 0.0f, 0.2f, true);
+    t[1] = thingAt(8.0f, 0.0f, 0.05f, false);
+    t[1].fades = true;
+    scene3dHalfStages(t, 2);
+    UT_ASSERT(t[1].stage == SCENE3D_HALF_AFTER);
+    UT_ASSERT(scene3dHalfVeils(&t[1], t, 2, veils) == 0);
+    UT_ASSERT(scene3dHalfShows(veils, 0, t[1].way) == 1.0f);
+    t[2] = t[3] = thingAt(4.0f, 0.0f, 0.2f, true);
+    scene3dHalfStages(t, 4);
+    UT_ASSERT(t[1].stage == SCENE3D_HALF_AFTER);
+    UT_ASSERT(scene3dHalfVeils(&t[1], t, 3, veils) == 1);
+    float once = scene3dHalfShows(veils, 1, t[1].way);
+    UT_ASSERT(fabsf(once - 0.2f) < 1.0e-4f);
+    UT_ASSERT(scene3dHalfVeils(&t[1], t, 4, veils) == 2);
+    UT_ASSERT(fabsf(scene3dHalfShows(veils, 2, t[1].way) - once * once) <
+              1.0e-4f);
+
+    /* A piece nearer the smoke's rim is hidden less, and one beyond it not
+     * at all. */
+    float before = once;
+    for (int i = 1; i <= 25; i++) {
+        Scene3dHalfThing piece = thingAt(8.0f, 0.01f * (float)i, 0.0f, false);
+        float shows = scene3dHalfShows(veils, 1, piece.way);
+        UT_ASSERT(shows >= before);
+        before = shows;
+    }
+    UT_ASSERT(before == 1.0f);
+
+    /* A blast's bits show in its own fire, at one place with it, and as they
+     * pass through it, from in front to behind, they are drawn fainter in
+     * small steps and never jump. */
+    t[0] = thingAt(10.0f, 0.0f, 0.1f, true);
+    t[1] = thingAt(10.0f, 0.0f, 0.1f, false);
+    t[1].fades = true;
+    int n = scene3dHalfVeils(&t[1], t, 2, veils);
+    float shown = scene3dHalfShows(veils, n, t[1].way);
+    UT_ASSERT(shown > 0.6f && shown < 1.0f);
+    float last = 1.0f;
+    for (int i = 0; i <= 100; i++) {
+        t[1].away = 9.0f + 0.02f * (float)i;
+        scene3dHalfStages(t, 2);
+        UT_ASSERT(t[1].stage == SCENE3D_HALF_AFTER);
+        n = scene3dHalfVeils(&t[1], t, 2, veils);
+        shown = scene3dHalfShows(veils, n, t[1].way);
+        UT_ASSERT(shown <= last && last - shown < 0.05f);
+        last = shown;
+    }
+    UT_ASSERT(last < 0.6f);
+
+    /* The ground's go before and a caller's own after, wherever they are. */
+    t[0] = thingAt(12.0f, 0.0f, 0.1f, false);
+    t[0].anywhere = true;
+    t[0].first = -1;
+    t[1] = thingAt(10.0f, 0.0f, 0.1f, true);
+    t[2] = thingAt(12.0f, 0.0f, 0.1f, false);
+    t[2].first = 1;
+    t[2].fades = true;
+    scene3dHalfStages(t, 3);
+    UT_ASSERT(t[0].stage == SCENE3D_HALF_BEFORE);
+    UT_ASSERT(t[2].stage == SCENE3D_HALF_AFTER);
+
+    /* A shell or a streamer goes after the smoke wherever it is,
+     * behind all of it or in front, while anything else at its place goes by
+     * what hides it. */
+    t[0] = thingAt(14.0f, 0.0f, 0.05f, false);
+    t[1] = thingAt(14.0f, 0.0f, 0.05f, false);
+    t[1].over = true;
+    t[1].fades = true;
+    t[2] = t[3] = thingAt(10.0f, 0.0f, 0.2f, true);
+    t[4] = thingAt(6.0f, 0.0f, 0.05f, false);
+    t[4].over = true;
+    scene3dHalfStages(t, 5);
+    UT_ASSERT(t[0].stage == SCENE3D_HALF_BEFORE);
+    UT_ASSERT(t[1].stage == SCENE3D_HALF_AFTER);
+    UT_ASSERT(t[2].stage == SCENE3D_HALF_SMOKE);
+    UT_ASSERT(t[3].stage == SCENE3D_HALF_SMOKE);
+    UT_ASSERT(t[4].stage == SCENE3D_HALF_AFTER);
+
+    /* Half a side, rounded up so that no pixel is without one. */
+    UT_ASSERT(scene3dHalfSide(3840) == 1920);
+    UT_ASSERT(scene3dHalfSide(1081) == 541);
+    UT_ASSERT(scene3dHalfSide(1) == 1);
+    UT_ASSERT(scene3dHalfSide(0) == 1);
     return 0;
 }
 

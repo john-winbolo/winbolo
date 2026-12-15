@@ -9514,6 +9514,7 @@ set(_unit_test_names
     scene3d_vram_targets
     scene3d_gpu_upload_stage
     scene3d_gpu_quality_needs
+    scene3d_gpu_half_stages
     scene3d_gpu_lost_count
     scene3d_piece_parts
     scene3d_ground_capture

@@ -143,6 +143,15 @@ SHADERS = [
     # second image, for ultra quality's pipelines (scene3d_gpu.c).
     ("scene3d.frag.hlsl", "frag", "ps_6_0", "kScene3dFragDistance",
      ["SCENE3D_DISTANCE_TARGET"]),
+    # The half-size image of smoke and fire (scene3d_gpu.c,
+    # scene3dHalfSmoke): the solid picture's distances at half size, the pass
+    # that lays the image over the picture, and the scene's fragment shader
+    # again with only what a soft lobe needs left in it.
+    ("scene3d_half.frag.hlsl", "frag", "ps_6_0", "kScene3dHalfDistanceFrag",
+     ["SCENE3D_HALF_DISTANCE"]),
+    ("scene3d_half.frag.hlsl", "frag", "ps_6_0", "kScene3dHalfLayFrag"),
+    ("scene3d.frag.hlsl", "frag", "ps_6_0", "kScene3dFragLobes",
+     ["SCENE3D_LOBES_ALONE"]),
 ]
 
 # The web shader test's own builds, written only by --wgsl: smaller forms of
