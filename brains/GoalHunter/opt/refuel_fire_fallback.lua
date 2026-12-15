@@ -244,8 +244,10 @@ end
 
 -- C.REFUEL_SHIELDED_PRICE: the pill the refuel price swapped for a wall
 -- trip at the goal base, or nil (knob off, no such base, or no price).
+-- C.REFUEL_SINGLE_PILL_FREE (2026-12-14): the same for the one pill the
+-- free price left out at the goal base (goals.refuel_single_pill_free).
 function M.shield_priced_pill(state, world, info, g, tmx, tmy, now)
-  if not C.REFUEL_SHIELDED_PRICE then return nil end
+  if not C.REFUEL_SHIELDED_PRICE and not C.REFUEL_SINGLE_PILL_FREE then return nil end
   local obj = world.bases and g.target_id and world.bases[g.target_id]
   if not (obj and obj.mx == g.mx and obj.my == g.my) then
     obj = nil
@@ -254,7 +256,13 @@ function M.shield_priced_pill(state, world, info, g, tmx, tmy, now)
     end
   end
   if not obj then return nil end
-  local ok, r = require("goals").refuel_shield_price(state, world, info, obj, tmx, tmy, now)
+  local G = require("goals")
+  -- Same order as the pool-1 price: the free price first, then the
+  -- shielded price.
+  local ok, r = G.refuel_single_pill_free(state, world, info, obj, tmx, tmy, now)
+  if ok ~= true and C.REFUEL_SHIELDED_PRICE then
+    ok, r = G.refuel_shield_price(state, world, info, obj, tmx, tmy, now)
+  end
   if ok ~= true then return nil end
   return r.pill
 end
