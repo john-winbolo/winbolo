@@ -4015,6 +4015,9 @@ int run_scene3d_palette_built_in(void);
 int run_skin_scene3d_materials(void);
 int run_skin_source_3d_round_trip(void);
 int run_skin_source_3d_hostile(void);
+/* Which of the 2D and 3D views a skin has anything for, told by its names
+ * and its [Scene3d] keys (test_skin_source.c). */
+int run_skin_source_content(void);
 
 /* Which densities a skin serves, and what each Tile Detail mode picks
  * out of that (test_skin_density.c). */

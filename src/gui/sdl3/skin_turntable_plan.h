@@ -27,8 +27,8 @@
  *    skin's models: the skin the game draws is shared with
  *    the game, another skin is read for the preview alone,
  *    and the built-in look needs no skin at all;
- *  - whether a skin is 2D art alone, which shows the
- *    built-in look and a note saying so;
+ *  - whether a note says the skin is 2D art alone, which
+ *    shows the built-in look;
  *  - the small scene on the turntable: a tank, a pillbox, a
  *    tree and a base on a patch of grass;
  *  - when a view for a newly highlighted skin is started,
@@ -103,14 +103,8 @@ void skinTurntableTargetFor(SkinTurntableTarget *out, const char *rowId,
 bool skinTurntableTargetSame(const SkinTurntableTarget *a,
                              const SkinTurntableTarget *b);
 
-/* Whether a skin is 2D art alone, which leaves the 3D view as it is built:
- * nothing in its 3d/ folder (holds3d) and no keys in its [Scene3d],
- * [Scene3dPalette], [Scene3dBuildings] or [Scene3dCover] sections (keys,
- * their count together). */
-bool skinTurntableIs2dOnly(bool holds3d, int keys);
-
 /* Whether the line under the picture says the skin does not change the 3D
- * view: for a skin of 2D art alone, but not for the Default skin, which is
+ * view: for a skin of 2D art alone (skinSourceIs2dOnly), but not for the Default skin, which is
  * the built-in look itself. */
 bool skinTurntableNote(SkinTurntableKind kind, bool only2d);
 

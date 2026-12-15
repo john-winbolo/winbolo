@@ -4146,6 +4146,11 @@
 /* The Settings window's 3D preview of a skin (settings_skin_turntable.cpp). */
 #define STR_DLGSKIN_TURNTABLE_TIP                4345
 #define STR_DLGSKIN_TURNTABLE_2D_NOTE            4346
+/* Beside each skin in the Skin tab's and the 3D tab's pickers: which views
+ * the skin has art or models for. */
+#define STR_DLGSKIN_HAS_2D                       4615
+#define STR_DLGSKIN_HAS_3D                       4616
+#define STR_DLGSKIN_HAS_2D_3D                    4617
 #define STR_MAPPREVIEW_RESET                     4342
 #define STR_MAPPREVIEW_RESET_TIP                 4343
 #define STR_MAPPREVIEW_3D_NEXT_START             4344
@@ -4164,6 +4169,9 @@
 #define STR_DLGSETTINGS_3D_CAMERA                4055
 #define STR_DLGSETTINGS_3D_MARKERS               4056
 #define STR_DLGSETTINGS_3D_SKY                   4057
+/* The 3D tab's first tick box: the 2D view drawn with the 3D skin. */
+#define STR_DLGSETTINGS_3D_2D_SKIN               4618
+#define STR_DLGSETTINGS_3D_2D_SKIN_TIP           4619
 /* The 3D Renderer tab's Benchmark section: its headings, choices and
  * buttons, the line shown over a run, the results' columns and header, and
  * why a run has no figures. */

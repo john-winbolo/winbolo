@@ -26,6 +26,8 @@
 #include <stddef.h>   /* offsetof */
 #include "skin_source.h"
 #include "platform_types.h"   /* BOLO_STATIC_ASSERT */
+#include "tilemap.h"          /* gTileMap, the sprite names */
+#include "tileloader.h"       /* SKIN_DENSITY_MAX */
 
 #include <SDL3/SDL.h>
 
@@ -65,6 +67,10 @@ struct SkinSource {
      * inflate. A source is immutable once open, so it never goes stale. */
     bool            iniLoaded;
     SkinInfo        ini;
+    /* skinSourceContent's answer, kept the same way: the skin pickers ask
+     * for the active skin's every frame. */
+    bool            contentKnown;
+    SkinContent     content;
     /* Never reused, unlike the address: a cache keyed on this cannot
      * mistake a source opened into a freed one's block for that source. */
     uint64_t        serial;
@@ -1061,6 +1067,62 @@ void skinSourceReadIni(SkinSource *src, SkinInfo *out) {
 }
 
 /* ------------------------------------------------------------------ */
+/* What a skin holds                                                   */
+/* ------------------------------------------------------------------ */
+
+bool skinSourceIs2dOnly(SkinSource *src) {
+    SkinInfo info;
+    int keys;
+    skinSourceReadIni(src, &info);
+    keys = skinScene3dCount(&info.scene3d) +
+           skinScene3dPaletteCount(&info.scene3dPalette) +
+           skinScene3dBuildingsCount(&info.scene3dBuildings) +
+           skinScene3dCoverCount(&info.scene3dCover);
+    return keys <= 0 && !skinSourceHasFolder(src, "3d");
+}
+
+/* True when the skin holds any file the 2D view draws with: a whole sheet or
+ * a background by the names tileloader.c and sdl3draw.c read them under, or
+ * a sprite of gTileMap[] in any form the sheet is built from. Index lookups
+ * only, and the first file found ends it. */
+static bool holds2dArt(SkinSource *src) {
+    static const char *const bmps[] = { "tiles.bmp", "skin.bmp", "skin32.bmp",
+                                        "background.bmp", "screen.bmp" };
+    char name[SKIN_PATH_MAX];
+    int i, n;
+    for (i = 0; i < (int)(sizeof(bmps) / sizeof(bmps[0])); i++) {
+        if (skinSourceExists(src, bmps[i])) return true;
+    }
+    for (i = 0; i < (int)TILE_MAP_COUNT; i++) {
+        SDL_snprintf(name, sizeof(name), "%s.png", gTileMap[i].name);
+        if (skinSourceExists(src, name)) return true;
+        SDL_snprintf(name, sizeof(name), "%s.svg", gTileMap[i].name);
+        if (skinSourceExists(src, name)) return true;
+        for (n = 2; n <= SKIN_DENSITY_MAX; n++) {
+            SDL_snprintf(name, sizeof(name), "%s@%dx.png", gTileMap[i].name, n);
+            if (skinSourceExists(src, name)) return true;
+        }
+    }
+    return false;
+}
+
+SkinContent skinSourceContent(SkinSource *src) {
+    SkinContent content;
+    if (!src) return SKIN_CONTENT_NONE;
+    skinSourceLock();
+    if (!src->contentKnown) {
+        int bits = SKIN_CONTENT_NONE;
+        if (holds2dArt(src)) bits |= SKIN_CONTENT_2D;
+        if (!skinSourceIs2dOnly(src)) bits |= SKIN_CONTENT_3D;
+        src->content = (SkinContent)bits;
+        src->contentKnown = true;
+    }
+    content = src->content;
+    skinSourceUnlock();
+    return content;
+}
+
+/* ------------------------------------------------------------------ */
 /* Writing a zip                                                       */
 /* ------------------------------------------------------------------ */
 
@@ -1651,11 +1713,13 @@ static void scanRecord(ScanState *st, const char *id, const char *base,
     e->kind = kind;
 
     /* Display name comes from skin.ini when the skin carries one. Opening
-     * every candidate to read it is the price of the scan. */
+     * every candidate to read it is the price of the scan; what the skin
+     * holds then comes from the same open source. */
     skinInfoClear(&info);
     src = skinSourceOpen(path);
     if (src) {
         skinSourceReadIni(src, &info);
+        e->content = skinSourceContent(src);
         skinSourceClose(src);
     }
     SDL_strlcpy(e->displayName, info.name[0] ? info.name : base,

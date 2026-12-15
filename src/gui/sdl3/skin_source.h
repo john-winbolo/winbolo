@@ -148,12 +148,25 @@ typedef struct SkinInfo {
                                       absent when the section is */
 } SkinInfo;
 
+/* Which of the two views a skin has anything for: art for the 2D view, models
+   or colours for the 3D view, both, or neither (a skin of sounds alone). The
+   two are bits, so SKIN_CONTENT_BOTH is the pair of them. */
+typedef enum SkinContent {
+    SKIN_CONTENT_NONE = 0,
+    SKIN_CONTENT_2D   = 1,
+    SKIN_CONTENT_3D   = 2,
+    SKIN_CONTENT_BOTH = 3
+} SkinContent;
+
 /* One skin found on disk. Fixed size: nothing to free. */
 typedef struct SkinEntry {
     char     id[SKIN_ID_MAX];          /* "builtin:x" / "user:x" / "workshop:x" */
     char     displayName[SKIN_NAME_MAX];
     char     path[SKIN_PATH_MAX];      /* absolute path to the dir or archive */
     SkinKind kind;
+    SkinContent content;               /* skinSourceContent, worked out by the
+                                          scan; NONE for a pending item or a
+                                          skin that did not open */
     bool     pending;                  /* Workshop item subscribed but not
                                           installed yet: path is empty and it
                                           cannot be made active */
@@ -234,14 +247,38 @@ bool        skinSourceReadHead(SkinSource *src, const char *relName,
  * NAME:          skinSourceReadIni
  * PURPOSE:
  *   Fills out from the skin's skin.ini: its [Skin],
- *   [MapPalette], [WindowPalette], [Scene3d] and
- *   [Scene3dPalette] sections.
+ *   [MapPalette], [WindowPalette], [Scene3d],
+ *   [Scene3dPalette], [Scene3dBuildings] and
+ *   [Scene3dCover] sections.
  *   Clears out first, so a missing ini leaves it empty and
  *   recommendedFilter SKIN_FILTER_NONE. Parsed once per
  *   source and cached, so calling it every frame is a
  *   struct copy.
  *********************************************************/
 void        skinSourceReadIni(SkinSource *src, SkinInfo *out);
+
+/*********************************************************
+ * NAME:          skinSourceIs2dOnly
+ * PURPOSE:
+ *   True when the skin leaves the 3D view as it is built:
+ *   no file in its 3d/ folder and no keys in its
+ *   [Scene3d], [Scene3dPalette], [Scene3dBuildings] or
+ *   [Scene3dCover] sections.
+ *********************************************************/
+bool        skinSourceIs2dOnly(SkinSource *src);
+
+/*********************************************************
+ * NAME:          skinSourceContent
+ * PURPOSE:
+ *   Which views the skin has anything for. 3D unless
+ *   skinSourceIs2dOnly; 2D when it holds a sprite the tile
+ *   sheet is built from (an .svg, a .png or an @Nx .png), a
+ *   whole sheet or a background. By name alone: no image is
+ *   read. A [MapPalette] or [WindowPalette] is not 2D art.
+ *   Worked out once per source and kept, so it can be asked
+ *   every frame. NONE for NULL.
+ *********************************************************/
+SkinContent skinSourceContent(SkinSource *src);
 
 /*********************************************************
  * NAME:          skinSourceParseIniText

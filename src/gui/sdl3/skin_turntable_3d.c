@@ -173,13 +173,7 @@ static void jobReadOther(TurntableJob *job) {
                 "skin preview: %s does not open as a skin", job->target.path);
     return;
   }
-  SkinInfo info;
-  skinSourceReadIni(src, &info);
-  int keys = skinScene3dCount(&info.scene3d) +
-             skinScene3dPaletteCount(&info.scene3dPalette) +
-             skinScene3dBuildingsCount(&info.scene3dBuildings) +
-             skinScene3dCoverCount(&info.scene3dCover);
-  job->only2d = skinTurntableIs2dOnly(skinSourceHasFolder(src, "3d"), keys);
+  job->only2d = skinSourceIs2dOnly(src);
   if (job->only2d) {
     /* Drawn as the built-in look, which is what it leaves the game. */
     skinSourceClose(src);
@@ -270,13 +264,7 @@ static bool activeOnly2d(void) {
   skinSourceLock();
   SkinSource *src = skinGetActiveSource();
   if (src != NULL) {
-    SkinInfo info;
-    skinSourceReadIni(src, &info);
-    int keys = skinScene3dCount(&info.scene3d) +
-               skinScene3dPaletteCount(&info.scene3dPalette) +
-               skinScene3dBuildingsCount(&info.scene3dBuildings) +
-               skinScene3dCoverCount(&info.scene3dCover);
-    only2d = skinTurntableIs2dOnly(skinSourceHasFolder(src, "3d"), keys);
+    only2d = skinSourceIs2dOnly(src);
   }
   skinSourceUnlock();
   return only2d;

@@ -549,6 +549,52 @@ static const char *skinKindLabel(SkinKind kind) {
     }
 }
 
+/* Which views a skin changes, shown beside its name in both pickers: "2D",
+   "3D" or "2D + 3D", and "" for a skin with nothing for either.  The Default
+   skin has both. */
+static const char *skinContentLabel(SkinContent content) {
+    switch (content) {
+        case SKIN_CONTENT_2D:   return langGetText(STR_DLGSKIN_HAS_2D);
+        case SKIN_CONTENT_3D:   return langGetText(STR_DLGSKIN_HAS_3D);
+        case SKIN_CONTENT_BOTH: return langGetText(STR_DLGSKIN_HAS_2D_3D);
+        case SKIN_CONTENT_NONE:
+        default:                return "";
+    }
+}
+
+/* The dim tag at the right of a picker's row: which views the skin changes
+   and, where source is not null, where it came from, "(2D + 3D, Built-in)".
+   "" when there is nothing to say. */
+static void skinRowTag(SkinContent content, const char *source, char *out,
+                       size_t len) {
+    const char *views = skinContentLabel(content);
+    if (source == nullptr) source = "";
+    if (views[0] == '\0' && source[0] == '\0') {
+        out[0] = '\0';
+        return;
+    }
+    SDL_snprintf(out, len, "(%s%s%s)", views,
+                 (views[0] != '\0' && source[0] != '\0') ? ", " : "", source);
+}
+
+/* How wide a picker's row is to be: short of the tag at its right, rather
+   than let a full-width row push the tag outside the popup and clip it.  The
+   row still takes the click everywhere but under the tag. */
+static float skinRowWidth(const char *name, const char *tag) {
+    const float nameW = ImGui::CalcTextSize(name).x;
+    const float rowW  = ImGui::GetContentRegionAvail().x -
+                        ImGui::CalcTextSize(tag).x -
+                        ImGui::GetStyle().ItemSpacing.x;
+    return rowW < nameW ? nameW : rowW;
+}
+
+/* The tag itself, after the row. */
+static void skinRowDrawTag(const char *tag) {
+    if (tag[0] == '\0') return;
+    ImGui::SameLine();
+    ImGui::TextDisabled("%s", tag);
+}
+
 /* Which scan location an id came from.  The scan stamps the location into
    the id's prefix, so the closed combo can tag the active skin without
    listing the directories again. */
@@ -563,8 +609,8 @@ static SkinKind skinKindFromId(const char *id) {
 static bool s_skinLoadFailed = false;
 
 /* Rows for the open picker, plus whether it was open on the previous frame.
-   A scan is a directory listing across three locations and a skin.ini read
-   per candidate, so it runs on the frame the popup opens and not again
+   A scan is a directory listing across three locations, with each candidate
+   opened for its skin.ini and which views it changes, so it runs on the frame the popup opens and not again
    until it is reopened — which also means a skin dropped into the folder
    while the dialog is up shows up the next time the combo is opened.
    File scope because both settings shells share the tab renderer. */
@@ -603,6 +649,13 @@ static void skinChosenName(const char *activeId, char *out, size_t len) {
         name = (colon != nullptr) ? colon + 1 : activeId;
     }
     SDL_strlcpy(out, name, len);
+}
+
+/* Which views the chosen skin changes, for a shut picker.  Asked of the
+   loaded skin, which keeps the answer, so no file is looked at. */
+static SkinContent skinChosenContent(const char *activeId) {
+    if (activeId[0] == '\0') return SKIN_CONTENT_BOTH;
+    return skinSourceContent(skinGetActiveSource());
 }
 
 /* Whether a Workshop download has finished since a skin picker last looked.
@@ -1407,15 +1460,21 @@ extern "C" void imguiSettingsRenderSkinTab(SettingsRenderCtx *ctx) {
         char activeId[SKIN_ID_MAX];
         skinCopyRequested(activeId, sizeof(activeId));
 
-        /* The shut combo shows the active skin's name and the source tag
-           from the id's prefix.  No id is the built-in assets, which have no
-           source tag. */
-        char preview[SKIN_NAME_MAX + 32];
+        /* The shut combo shows the active skin's name, which views it
+           changes and the source from the id's prefix.  No id is the
+           built-in assets, which have no source to name. */
+        char preview[SKIN_NAME_MAX + 96];
         skinChosenName(activeId, preview, sizeof(preview));
-        if (activeId[0] != '\0') {
-            const size_t at = strlen(preview);
-            SDL_snprintf(preview + at, sizeof(preview) - at, " (%s)",
-                         skinKindLabel(skinKindFromId(activeId)));
+        {
+            char tag[96];
+            skinRowTag(skinChosenContent(activeId),
+                       activeId[0] != '\0'
+                           ? skinKindLabel(skinKindFromId(activeId)) : nullptr,
+                       tag, sizeof(tag));
+            if (tag[0] != '\0') {
+                SDL_strlcat(preview, " ", sizeof(preview));
+                SDL_strlcat(preview, tag, sizeof(preview));
+            }
         }
 
         const bool workshopChanged = skinWorkshopEdge(activeId, ctx);
@@ -1439,7 +1498,7 @@ extern "C" void imguiSettingsRenderSkinTab(SettingsRenderCtx *ctx) {
                 skinScanRows();
             }
 
-            /* -1 is the Default row, which has no id and no source tag.  An
+            /* -1 is the Default row, which has no id and no source.  An
                active skin deleted since it was picked is not in the rows
                either, and lands here too. */
             int cur = -1;
@@ -1450,9 +1509,14 @@ extern "C" void imguiSettingsRenderSkinTab(SettingsRenderCtx *ctx) {
                 }
             }
 
+            char tag[96];
             /* Default first: clears back to the built-in assets. */
-            if (ImGui::Selectable(langGetText(STR_DLGSKIN_DEFAULT),
-                                  activeId[0] == '\0') &&
+            skinRowTag(SKIN_CONTENT_BOTH, nullptr, tag, sizeof(tag));
+            if (ImGui::Selectable(
+                    langGetText(STR_DLGSKIN_DEFAULT), activeId[0] == '\0',
+                    ImGuiSelectableFlags_None,
+                    ImVec2(skinRowWidth(langGetText(STR_DLGSKIN_DEFAULT), tag),
+                           0.0f)) &&
                 activeId[0] != '\0') {
                 skinPickDefault(ctx);
             }
@@ -1460,28 +1524,22 @@ extern "C" void imguiSettingsRenderSkinTab(SettingsRenderCtx *ctx) {
             if (ImGui::IsItemHovered()) { hoveredId = ""; hoveredPath = ""; }
             if (ImGui::IsItemFocused()) { focusedId = ""; focusedPath = ""; }
 #endif
+            skinRowDrawTag(tag);
             for (int i = 0; i < (int)s_skinRows.size(); i++) {
                 const SkinEntry &e = s_skinRows[(size_t)i];
                 bool sel = (cur == i);
-                char tag[64];
                 /* A pending row says what it is waiting on instead of naming
                    its source — it has no folder to be a source yet. */
-                SDL_snprintf(tag, sizeof(tag), "(%s)",
-                             e.pending ? langGetText(STR_DLGSKIN_DOWNLOADING)
-                                       : skinKindLabel(e.kind));
-                /* Leave the dim source tag room at the right rather than let
-                   a full-width row push it outside the popup and clip it.
-                   The row still takes the click everywhere but under the tag. */
-                float nameW = ImGui::CalcTextSize(e.displayName).x;
-                float rowW  = ImGui::GetContentRegionAvail().x -
-                              ImGui::CalcTextSize(tag).x -
-                              ImGui::GetStyle().ItemSpacing.x;
-                if (rowW < nameW) rowW = nameW;
+                skinRowTag(e.content,
+                           e.pending ? langGetText(STR_DLGSKIN_DOWNLOADING)
+                                     : skinKindLabel(e.kind),
+                           tag, sizeof(tag));
                 ImGui::PushID(i);
                 ImGui::BeginDisabled(e.pending);
                 if (ImGui::Selectable(e.displayName, sel,
                                       ImGuiSelectableFlags_None,
-                                      ImVec2(rowW, 0.0f)) &&
+                                      ImVec2(skinRowWidth(e.displayName, tag),
+                                             0.0f)) &&
                     strcmp(e.id, activeId) != 0) {
                     skinPick(e.id, activeId, ctx);
                 }
@@ -1489,8 +1547,7 @@ extern "C" void imguiSettingsRenderSkinTab(SettingsRenderCtx *ctx) {
                 if (ImGui::IsItemHovered()) { hoveredId = e.id; hoveredPath = e.path; }
                 if (ImGui::IsItemFocused()) { focusedId = e.id; focusedPath = e.path; }
 #endif
-                ImGui::SameLine();
-                ImGui::TextDisabled("%s", tag);
+                skinRowDrawTag(tag);
                 ImGui::EndDisabled();
                 ImGui::PopID();
             }
@@ -2158,16 +2215,22 @@ static void view3dQualityDetails() {
 }
 #endif /* !__EMSCRIPTEN__ */
 
-/* The skins by name alone.  It picks the same skin as the Skin tab's Skin
-   picker, which is the one to use for a skin's source, its author and notes,
-   the skins folder and publishing; a pick here is applied and saved the same
+/* The skins by name, with which views each one changes.  It picks the same
+   skin as the Skin tab's Skin picker, which is the one to use for a skin's
+   source, its author and notes, the skins folder and publishing; a pick here is applied and saved the same
    way, and reloads the tile sheet after the frame through
    ctx->wantSkinReload. */
 static void view3dSkinPicker(SettingsRenderCtx *ctx) {
     char activeId[SKIN_ID_MAX];
     skinCopyRequested(activeId, sizeof(activeId));
-    char shown[SKIN_NAME_MAX];
+    char tag[96];
+    char shown[SKIN_NAME_MAX + 96];
     skinChosenName(activeId, shown, sizeof(shown));
+    skinRowTag(skinChosenContent(activeId), nullptr, tag, sizeof(tag));
+    if (tag[0] != '\0') {
+        SDL_strlcat(shown, " ", sizeof(shown));
+        SDL_strlcat(shown, tag, sizeof(shown));
+    }
     const bool workshopChanged = skinWorkshopEdge(activeId, ctx);
 
     settingsRowLabel(langGetText(STR_DLGSETTINGS_SKIN));
@@ -2177,11 +2240,16 @@ static void view3dSkinPicker(SettingsRenderCtx *ctx) {
             skinScanRows();
         }
         /* Default first: clears back to the built-in assets. */
-        if (ImGui::Selectable(langGetText(STR_DLGSKIN_DEFAULT),
-                              activeId[0] == '\0') &&
+        skinRowTag(SKIN_CONTENT_BOTH, nullptr, tag, sizeof(tag));
+        if (ImGui::Selectable(
+                langGetText(STR_DLGSKIN_DEFAULT), activeId[0] == '\0',
+                ImGuiSelectableFlags_None,
+                ImVec2(skinRowWidth(langGetText(STR_DLGSKIN_DEFAULT), tag),
+                       0.0f)) &&
             activeId[0] != '\0') {
             skinPickDefault(ctx);
         }
+        skinRowDrawTag(tag);
         for (int i = 0; i < (int)s_skinRows.size(); i++) {
             const SkinEntry &e = s_skinRows[(size_t)i];
             const bool sel = strcmp(e.id, activeId) == 0;
@@ -2189,9 +2257,14 @@ static void view3dSkinPicker(SettingsRenderCtx *ctx) {
                still downloading is listed but cannot be picked yet. */
             ImGui::PushID(i);
             ImGui::BeginDisabled(e.pending);
-            if (ImGui::Selectable(e.displayName, sel) && !sel) {
+            skinRowTag(e.content, nullptr, tag, sizeof(tag));
+            if (ImGui::Selectable(e.displayName, sel,
+                                  ImGuiSelectableFlags_None,
+                                  ImVec2(skinRowWidth(e.displayName, tag),
+                                         0.0f)) && !sel) {
                 skinPick(e.id, activeId, ctx);
             }
+            skinRowDrawTag(tag);
             ImGui::EndDisabled();
             ImGui::PopID();
         }
@@ -2206,8 +2279,28 @@ static void view3dSkinPicker(SettingsRenderCtx *ctx) {
     }
 }
 
-/* The switch that turns the 3D view on, the first thing on the tab. The game
-   reads the view's setting each frame, so a tick in a game changes the view
+#if !defined(__EMSCRIPTEN__)
+/* Whether the 2D side of the 2D/3D switch is drawn with the 3D skin, the
+   first thing on the tab. It stands with the 3D view's own switch off as
+   well: the 2D view is what shows then. Greyed where the 3D view cannot be
+   drawn on this computer, since the classic sprites draw the 2D view there
+   whatever it says. The web has no such choice: its 2D view is always the
+   classic one. */
+static void view3d2dSkinSwitch() {
+    bool skin = gameFrontView3d2dView == VIEW3D_2D_VIEW_SKIN;
+    ImGui::BeginDisabled(sdl3DrawScene3dWhyNot() == SDL3DRAW_SCENE3D_NEVER);
+    if (settingsRowCheckbox(langGetText(STR_DLGSETTINGS_3D_2D_SKIN), &skin,
+                            langGetText(STR_DLGSETTINGS_3D_2D_SKIN_TIP))) {
+        gameFrontView3d2dView = skin ? VIEW3D_2D_VIEW_SKIN
+                                     : VIEW3D_2D_VIEW_CLASSIC;
+        gameFrontSaveCurrentPrefs();
+    }
+    ImGui::EndDisabled();
+}
+#endif
+
+/* The switch that turns the 3D view on. The game reads the view's setting
+   each frame, so a tick in a game changes the view
    at once where the GPU renderer is running; where it is not, the renderer
    is chosen at the next start. */
 static void view3dEnableSwitch() {
@@ -2320,31 +2413,6 @@ static void view3dViewSection() {
 /* Where the camera starts, how it turns and how it looks down. */
 static void view3dCameraSection() {
     settingsRowHeading(langGetText(STR_DLGSETTINGS_3D_CAMERA));
-#if !defined(__EMSCRIPTEN__)
-    /* What the 2D side of the switch draws with. The web's 2D view is
-       always the classic one. */
-    {
-        const char *views[] = { "Classic sprites", "3D skin from above" };
-        const char *viewTip = "What the 2D view looks like when F3 switches "
-                              "the 3D view off. Classic sprites: the classic "
-                              "tiles and sprites. 3D skin from above: the 3D "
-                              "view with your 3D skin, looking straight down "
-                              "with north at the top on the same squares the "
-                              "classic view shows. It scrolls, zooms and "
-                              "plays as the classic view does; F3 still goes "
-                              "to the 3D camera and back.";
-        int view = gameFrontView3d2dView;
-        if (view < VIEW3D_2D_VIEW_CLASSIC || view > VIEW3D_2D_VIEW_SKIN) {
-            view = VIEW3D_2D_VIEW_CLASSIC;
-        }
-        settingsRowLabel("2D view", viewTip);
-        if (ImGui::Combo("##view3d2dView", &view, views, 2)) {
-            gameFrontView3d2dView = view;
-            gameFrontSaveCurrentPrefs();
-        }
-        settingsRowTip(viewTip);
-    }
-#endif
     const char *opens[] = { "Where I left it", "Behind the tank", "Straight above" };
     int open = gameFrontView3dOpen;
     settingsRowLabel("Camera when a game opens");
@@ -2562,6 +2630,9 @@ static void view3dSkySection() {
 }
 
 extern "C" void imguiSettingsRender3dTab(SettingsRenderCtx *ctx) {
+#if !defined(__EMSCRIPTEN__)
+    view3d2dSkinSwitch();
+#endif
     view3dEnableSwitch();
     view3dQuality(ctx);
 #if !defined(__EMSCRIPTEN__)

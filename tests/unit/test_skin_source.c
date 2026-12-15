@@ -1804,3 +1804,104 @@ int run_skin_source_3d_hostile(void) {
     SDL_RemovePath(HOSTILE3D_PARENT);
     return rc;
 }
+
+/* ---- which views a skin has anything for ----
+ *
+ * Small skins, each a folder and then the .wsf made from it, which must give
+ * the same answer. The files' bytes do not matter: the names decide, and for
+ * the 3D view the [Scene3d] keys. */
+
+#define CONTENT_DIR "skin_content_test_dir"
+#define CONTENT_ZIP "skin_content_test.wsf"
+
+static const struct {
+    const char *what;
+    const char *ini;       /* NULL: no skin.ini */
+    const char *files[3];
+    SkinContent want;
+} kContentSkins[] = {
+    { "a sprite's .png", "[Skin]\nName=A\n", { "grass.png" },
+      SKIN_CONTENT_2D },
+    { "a sprite's .svg, with no skin.ini", NULL, { "road_t1.svg" },
+      SKIN_CONTENT_2D },
+    { "a finer .png alone", "[Skin]\nName=A\n", { "tank_self_00@4x.png" },
+      SKIN_CONTENT_2D },
+    { "a whole sheet, in capitals", "[Skin]\nName=A\n", { "SKIN32.BMP" },
+      SKIN_CONTENT_2D },
+    { "a background", "[Skin]\nName=A\n", { "background.bmp" },
+      SKIN_CONTENT_2D },
+    { "a 3d folder", "[Skin]\nName=A\n", { "3d/tank.glb" },
+      SKIN_CONTENT_3D },
+    { "[Scene3d] keys", "[Skin]\nName=A\n[Scene3d]\nGrass=#123456\n",
+      { NULL }, SKIN_CONTENT_3D },
+    /* A picture that is no sprite, and the 2D map's colours, are not 2D
+       art. */
+    { "a 3d folder, a preview picture and [MapPalette]",
+      "[Skin]\nName=A\n[MapPalette]\nGrass=#123456\n",
+      { "3d/tank.glb", "preview.png" }, SKIN_CONTENT_3D },
+    { "sprites and a 3d folder", "[Skin]\nName=A\n",
+      { "grass.png", "3d/tank.glb" }, SKIN_CONTENT_BOTH },
+    { "sprites and [Scene3d] keys",
+      "[Skin]\nName=A\n[Scene3d]\nGrass=#123456\n", { "grass.png" },
+      SKIN_CONTENT_BOTH },
+    { "sounds alone", "[Skin]\nName=A\n", { "sounds/bubbles.wav" },
+      SKIN_CONTENT_NONE },
+};
+
+static int checkContent(const char *path, int i, const char *label) {
+    SkinSource *src = skinSourceOpen(path);
+    SkinContent first, again;
+    bool only2d;
+    UT_ASSERT_MSG(src != NULL, "%s (%s) did not open", kContentSkins[i].what,
+                  label);
+    first  = skinSourceContent(src);
+    again  = skinSourceContent(src);
+    only2d = skinSourceIs2dOnly(src);
+    skinSourceClose(src);
+    UT_ASSERT_MSG(first == kContentSkins[i].want, "%s (%s) gave %d, want %d",
+                  kContentSkins[i].what, label, (int)first,
+                  (int)kContentSkins[i].want);
+    UT_ASSERT_MSG(again == first, "%s (%s) gave %d the second time",
+                  kContentSkins[i].what, label, (int)again);
+    UT_ASSERT_MSG(only2d == ((first & SKIN_CONTENT_3D) == 0),
+                  "%s (%s): the 2D only rule disagrees", kContentSkins[i].what,
+                  label);
+    return 0;
+}
+
+static int checkContentSkin(int i) {
+    const unsigned char bytes[] = { 1, 2, 3, 4 };
+    int f, rc = 0;
+    SDL_CreateDirectory(CONTENT_DIR);
+    SDL_CreateDirectory(CONTENT_DIR "/sounds");
+    SDL_CreateDirectory(CONTENT_DIR "/3d");
+    if (kContentSkins[i].ini != NULL) {
+        rc = writeRoundFile(CONTENT_DIR, "skin.ini",
+                            (const unsigned char *)kContentSkins[i].ini,
+                            strlen(kContentSkins[i].ini));
+    }
+    for (f = 0; rc == 0 && f < 3 && kContentSkins[i].files[f] != NULL; f++) {
+        rc = writeRoundFile(CONTENT_DIR, kContentSkins[i].files[f], bytes,
+                            sizeof(bytes));
+    }
+    if (rc == 0) rc = checkContent(CONTENT_DIR, i, "folder");
+    if (rc == 0) {
+        UT_ASSERT(skinSourceZipDirectory(CONTENT_DIR, CONTENT_ZIP, "wrapped"));
+        rc = checkContent(CONTENT_ZIP, i, "zip");
+    }
+    return rc;
+}
+
+int run_skin_source_content(void) {
+    int i, rc = 0;
+    UT_ASSERT(skinSourceContent(NULL) == SKIN_CONTENT_NONE);
+    UT_ASSERT(SKIN_CONTENT_BOTH == (SKIN_CONTENT_2D | SKIN_CONTENT_3D));
+    for (i = 0; rc == 0 &&
+                i < (int)(sizeof(kContentSkins) / sizeof(kContentSkins[0]));
+         i++) {
+        rc = checkContentSkin(i);
+        removeSkinDir(CONTENT_DIR);
+        remove(CONTENT_ZIP);
+    }
+    return rc;
+}

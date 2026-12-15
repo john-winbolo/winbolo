@@ -87,10 +87,6 @@ bool skinTurntableTargetSame(const SkinTurntableTarget *a,
   }
 }
 
-bool skinTurntableIs2dOnly(bool holds3d, int keys) {
-  return !holds3d && keys <= 0;
-}
-
 bool skinTurntableNote(SkinTurntableKind kind, bool only2d) {
   return kind != SKIN_TURNTABLE_BUILT_IN && only2d;
 }

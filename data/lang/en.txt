@@ -3429,6 +3429,9 @@ STR_MAPPREVIEW_TO_2D_TIP=Show the flat map
 # The Settings window's 3D preview of a skin (settings_skin_turntable.cpp).
 STR_DLGSKIN_TURNTABLE_TIP=Drag to turn it. Click to stop it turning, or to start it again.
 STR_DLGSKIN_TURNTABLE_2D_NOTE=This skin has no 3D models or colours of its own: the 3D view keeps its own look.
+STR_DLGSKIN_HAS_2D=2D
+STR_DLGSKIN_HAS_3D=3D
+STR_DLGSKIN_HAS_2D_3D=2D + 3D
 STR_MAPPREVIEW_RESET=Reset
 STR_MAPPREVIEW_RESET_TIP=Back to the whole map. Right-drag to turn and tilt, drag to move, wheel to zoom.
 STR_MAPPREVIEW_3D_NEXT_START=The 3D map needs the GPU renderer, which WinBolo was started without.
@@ -3443,6 +3446,10 @@ STR_DLGSETTINGS_3D_VIEW=View
 STR_DLGSETTINGS_3D_CAMERA=Camera
 STR_DLGSETTINGS_3D_MARKERS=Markers
 STR_DLGSETTINGS_3D_SKY=Sky and effects
+
+# The 3D tab's first tick box: the 2D view drawn with the 3D skin.
+STR_DLGSETTINGS_3D_2D_SKIN=Use the 3D skin in the 2D view
+STR_DLGSETTINGS_3D_2D_SKIN_TIP=Draws the 2D view, the one F3 shows with the 3D view off, with your 3D skin: the 3D view looking straight down, with north at the top, on the same squares the classic view shows. It scrolls, zooms and plays as the classic view does; F3 still goes to the 3D camera and back. Off, the 2D view is drawn with the classic tiles and sprites.
 STR_BENCH3D_HEADING=Benchmark
 STR_BENCH3D_INTRO=Draws the same 3D scene of {string1} with each combination you tick, one after another, and measures how fast it is drawn. Nothing you have set is changed: your skin, quality and VSync are put back afterwards.
 STR_BENCH3D_RESOLUTION=Resolution

@@ -8122,6 +8122,7 @@ set(_unit_test_names
     skin_scene3d_materials
     skin_source_3d_round_trip
     skin_source_3d_hostile
+    skin_source_content
     skin_density_scan
     sheet_bleed_edges
     sheet_no_key_under_alpha

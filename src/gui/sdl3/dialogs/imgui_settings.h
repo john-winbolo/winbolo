@@ -91,9 +91,10 @@ void imguiSettingsRenderSkinTab(SettingsRenderCtx *ctx);
 #endif
 
 #if IMGUI_SETTINGS_3D_TAB
-/* Render the shared 3D Renderer tab: the Enable 3D Renderer switch, then
- * the 3D view's quality and a plain list of the skins by name at the top, then the rest of the 3D view's
- * settings under headings.  Each setting applies and is saved as it is
+/* Render the shared 3D Renderer tab: the tick for the 3D skin in the 2D view
+ * (not on the web), the Enable 3D Renderer switch, then the 3D view's quality
+ * and a plain list of the skins by name at the top, then the rest of the 3D
+ * view's settings under headings.  Each setting applies and is saved as it is
  * changed; a skin pick is returned via ctx->wantSkinReload, as the Skin
  * tab's is.  Shown where the Display tab showed the 3D view's settings: not
  * on the touch layout. */

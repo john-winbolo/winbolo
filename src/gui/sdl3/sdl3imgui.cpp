@@ -3051,8 +3051,9 @@ static void view3dRestoreWindow(ClientSim *cs) {
 }
 
 /* The 2D side of the switch drawn by the 3D view with the 3D skin, as the
- * 2D View setting asks (sdl3DrawSetScene3dFlat), while `twoD` says the game
- * is running and showing the 2D view. Everything but the picture stays the
+ * 3D tab's "Use the 3D skin in the 2D view" asks (sdl3DrawSetScene3dFlat),
+ * while `twoD` says the game is running and showing the 2D view. Everything
+ * but the picture stays the
  * 2D view's: the classic scroll, the full screen map's camera, the pointer,
  * the keys and the panels, so nothing of the 3D camera's own rig, its look
  * round, its pan or Bubble, comes into it. The first making of the view in

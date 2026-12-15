@@ -144,10 +144,6 @@ int run_skin_turntable_pieces(void) {
     /* The pieces stand on the patch, each on a square of its own. */
     UT_CHECK(om->tile[SKIN_TURNTABLE_TANK_X][SKIN_TURNTABLE_TANK_Y] == GRASS);
 
-    /* 2D art alone, or not. */
-    UT_CHECK(skinTurntableIs2dOnly(false, 0));
-    UT_CHECK(!skinTurntableIs2dOnly(true, 0));
-    UT_CHECK(!skinTurntableIs2dOnly(false, 1));
     /* The note goes with 2D art alone, never with the built-in skin. */
     UT_CHECK(skinTurntableNote(SKIN_TURNTABLE_OTHER, true));
     UT_CHECK(skinTurntableNote(SKIN_TURNTABLE_ACTIVE, true));
