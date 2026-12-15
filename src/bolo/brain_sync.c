@@ -12,6 +12,7 @@
  *  Bot Host's per-version cache. See brain_sync.h.
  *********************************************************/
 
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -208,6 +209,92 @@ bool brainSyncIsRuntimePath(const char *rel) {
     return false;
 }
 
+/* The test-file skip list (see brain_sync.h): files a brain ships for its
+ * own tests, which the game never loads. */
+static const char *const testDirs[] = { "tests" };
+
+/* True when the folder name (one path part, len bytes) is a test folder. */
+static bool testDirName(const char *part, size_t len) {
+    size_t i;
+    for (i = 0; i < sizeof(testDirs) / sizeof(testDirs[0]); i++) {
+        if (strlen(testDirs[i]) == len &&
+            SDL_strncasecmp(part, testDirs[i], len) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* True when the file name (no '/') is a test script: test_*.lua. */
+static bool testFileName(const char *name) {
+    size_t n = strlen(name);
+    return n > 9 && SDL_strncasecmp(name, "test_", 5) == 0 &&
+           SDL_strcasecmp(name + n - 4, ".lua") == 0;
+}
+
+bool brainSyncIsTestPath(const char *rel) {
+    const char *start, *slash;
+    if (rel == NULL) return false;
+    start = rel;
+    while ((slash = strchr(start, '/')) != NULL) {
+        if (testDirName(start, (size_t)(slash - start))) return true;
+        start = slash + 1;
+    }
+    return testFileName(start);
+}
+
+bool brainSyncIsLeftOutPath(const char *rel) {
+    return brainSyncIsRuntimePath(rel) || brainSyncIsTestPath(rel);
+}
+
+/* True when one directory entry (name, no '/') is left out of the list by
+ * its name alone, so a folder full of them does not fill the listing: a
+ * dot name, a runtime log or a test script. The folder rules (fs_events,
+ * tests) stay in walk(), which knows a folder from a file. */
+static bool entryLeftOut(const char *name) {
+    return name[0] == '.' || brainSyncIsLeftOutPath(name);
+}
+
+/* ── Warnings that a rescan would repeat ───────────────────────────────── */
+
+/* The keys already printed: the server lists the brain folders again every
+ * few seconds, and the same broken folder must not print each time. */
+#define WARN_ONCE_MAX 128
+static uint64_t warnOnceKeys[WARN_ONCE_MAX];
+static int warnOnceCount;
+static unsigned warnOncePrinted;
+static SDL_SpinLock warnOnceLock;
+
+/* Print the message (a printf format) once per key in this process. */
+static void warnOnce(const char *kind, const char *key, const char *fmt, ...)
+    SDL_PRINTF_VARARG_FUNC(3);
+static void warnOnce(const char *kind, const char *key, const char *fmt, ...) {
+    uint64_t h = brainSyncHash(BRAIN_SYNC_HASH_SEED, kind, strlen(kind) + 1);
+    bool seen = false;
+    va_list ap;
+    int i;
+    h = brainSyncHash(h, key, strlen(key));
+    SDL_LockSpinlock(&warnOnceLock);
+    for (i = 0; i < warnOnceCount && !seen; i++) seen = warnOnceKeys[i] == h;
+    if (!seen) {
+        if (warnOnceCount < WARN_ONCE_MAX) warnOnceKeys[warnOnceCount++] = h;
+        warnOncePrinted++;
+    }
+    SDL_UnlockSpinlock(&warnOnceLock);
+    if (seen) return;
+    va_start(ap, fmt);
+    vfprintf(stderr, fmt, ap);
+    va_end(ap);
+}
+
+unsigned brainSyncWarningsPrinted(void) {
+    unsigned n;
+    SDL_LockSpinlock(&warnOnceLock);
+    n = warnOncePrinted;
+    SDL_UnlockSpinlock(&warnOnceLock);
+    return n;
+}
+
 bool brainSyncNameSafe(const char *name) {
     size_t len;
     if (name == NULL) return false;
@@ -352,10 +439,14 @@ int brainSyncManifestDiff(const BrainSyncManifest *a,
 
 /* ── Listing a brain's files ───────────────────────────────────────────── */
 
+/* The names in one folder. A brain folder (listing) leaves out, before
+ * they count, the names the brain list never takes (entryLeftOut): a
+ * folder of test scripts must not fill the listing. */
 typedef struct {
-    char names[256][BRAIN_SYNC_PATH_MAX];
+    char names[BRAIN_SYNC_MAX_FILES][BRAIN_SYNC_PATH_MAX];
     int  count;
     bool overflow;
+    bool listing;
 } DirNames;
 
 static SDL_EnumerationResult SDLCALL collectName(void *userdata,
@@ -363,6 +454,7 @@ static SDL_EnumerationResult SDLCALL collectName(void *userdata,
                                                  const char *fname) {
     DirNames *dn = (DirNames *)userdata;
     (void)dirname;
+    if (dn->listing && entryLeftOut(fname)) return SDL_ENUM_CONTINUE;
     if (dn->count >= (int)(sizeof(dn->names) / sizeof(dn->names[0]))) {
         dn->overflow = true;
         return SDL_ENUM_SUCCESS;
@@ -398,8 +490,8 @@ static void addFile(Collect *c, const char *full, const char *rel,
 
     if (b->fileCount >= BRAIN_SYNC_MAX_FILES ||
         info->size > BRAIN_SYNC_FILE_MAX_BYTES) {
-        fprintf(stderr, "[brainsync] brain \"%s\": too many files or \"%s\" "
-                        "is too large\n", b->name, rel);
+        warnOnce("files", b->dir, "[brainsync] brain \"%s\": too many files "
+                 "or \"%s\" is too large\n", b->name, rel);
         c->failed = true;
         return;
     }
@@ -428,7 +520,7 @@ static void addFile(Collect *c, const char *full, const char *rel,
         size_t sz = 0;
         void *data = brainSyncLoadFile(full, &sz);
         if (data == NULL && f->size != 0) {
-            fprintf(stderr, "[brainsync] cannot read \"%s\"\n", full);
+            warnOnce("read", full, "[brainsync] cannot read \"%s\"\n", full);
             c->failed = true;
             return;
         }
@@ -440,7 +532,8 @@ static void addFile(Collect *c, const char *full, const char *rel,
     /* The brain's bytes: a text file counts with its CRs taken out. */
     c->total += f->size;
     if (c->total > BRAIN_SYNC_TOTAL_MAX_BYTES) {
-        fprintf(stderr, "[brainsync] brain \"%s\" is too large\n", b->name);
+        warnOnce("bytes", b->dir, "[brainsync] brain \"%s\" is too large\n",
+                 b->name);
         c->failed = true;
         return;
     }
@@ -458,6 +551,7 @@ static void walk(Collect *c, const char *dir, const char *relDir,
     if (c->failed || depth > 8) return;
     dn = (DirNames *)calloc(1, sizeof(*dn));
     if (dn == NULL) { c->failed = true; return; }
+    dn->listing = true;
     if (relDir[0] != '\0') {
         SDL_snprintf(full, sizeof(full), "%s/%s", dir, relDir);
     } else {
@@ -469,8 +563,8 @@ static void walk(Collect *c, const char *dir, const char *relDir,
         return;
     }
     if (dn->overflow) {
-        fprintf(stderr, "[brainsync] folder \"%s\" has too many entries\n",
-                full);
+        warnOnce("entries", full, "[brainsync] folder \"%s\" has too many "
+                 "entries\n", full);
         free(dn);
         c->failed = true;
         return;
@@ -486,36 +580,39 @@ static void walk(Collect *c, const char *dir, const char *relDir,
         if (relDir[0] != '\0') {
             if ((size_t)SDL_snprintf(rel, sizeof(rel), "%s/%s", relDir, name)
                 >= sizeof(rel)) {
-                fprintf(stderr, "[brainsync] path too long under \"%s\"\n", full);
+                warnOnce("long", full, "[brainsync] path too long under \"%s\"\n",
+                         full);
                 continue;
             }
         } else if (SDL_strlcpy(rel, name, sizeof(rel)) >= sizeof(rel)) {
-            fprintf(stderr, "[brainsync] path too long under \"%s\"\n", full);
+            warnOnce("long", full, "[brainsync] path too long under \"%s\"\n",
+                     full);
             continue;
         }
         /* A cut path names some other file: leave it out. */
         if ((size_t)SDL_snprintf(path, sizeof(path), "%s/%s", dir, rel)
             >= sizeof(path)) {
-            fprintf(stderr, "[brainsync] path too long under \"%s\"\n", full);
+            warnOnce("long", full, "[brainsync] path too long under \"%s\"\n",
+                     full);
             continue;
         }
         if (!SDL_GetPathInfo(path, &info)) continue;
         if (!brainSyncPathSafe(rel)) {
-            fprintf(stderr, "[brainsync] brain \"%s\": \"%s\" left out (its "
-                            "name is not one a Bot Host can take)\n",
-                    c->b->name, rel);
+            warnOnce("name", path, "[brainsync] brain \"%s\": \"%s\" left out "
+                     "(its name is not one a Bot Host can take)\n",
+                     c->b->name, rel);
             continue;
         }
         if (info.type == SDL_PATHTYPE_DIRECTORY) {
             /* A folder the brain writes into while it runs is not part of
              * it (brainSyncIsRuntimePath). */
-            if (recurse && !runtimeDirName(name, nl)) {
+            if (recurse && !runtimeDirName(name, nl) && !testDirName(name, nl)) {
                 walk(c, dir, rel, true, false, depth + 1);
             }
             continue;
         }
         if (info.type != SDL_PATHTYPE_FILE) continue;
-        if (brainSyncIsRuntimePath(rel)) continue;
+        if (brainSyncIsLeftOutPath(rel)) continue;
         if (skipOptLua && nl > 4 && SDL_strcasecmp(name + nl - 4, ".lua") == 0) {
             char optPath[1024];
             SDL_PathInfo oi;
@@ -1093,7 +1190,7 @@ static bool shippedListed(const BrainSyncShippedFile *table, int count,
     char opt[BRAIN_SYNC_PATH_MAX + 8];
     size_t n = strlen(rel);
     if (!brainSyncPathSafe(rel)) return false;
-    if (brainSyncIsRuntimePath(rel)) return false;
+    if (brainSyncIsLeftOutPath(rel)) return false;
     if (!useOpt) return true;
     if (strncmp(rel, "opt/", 4) == 0) return true;
     if (strchr(rel, '/') != NULL) return false;   /* another sub-folder */

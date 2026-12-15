@@ -5,6 +5,15 @@
 # is in its table of shipped files (brain_shipped_table.cmake). Included by
 # copy_brains.cmake, brain_shipped_table.cmake and the top CMakeLists.txt.
 
+# The brain files that do not ship: *.md notes, and the test scripts a brain
+# keeps for its own tests (test_*.lua in any folder, any case, and every file
+# in a folder named tests), which the game never loads. A path relative to a
+# brain folder matches it. The copy steps, the table of shipped files and
+# the Bot Host's brain list (brainSyncIsLeftOutPath in src/bolo/brain_sync.c)
+# all use this rule; keep them the same.
+set(WINBOLO_BRAIN_NOT_SHIPPED_REGEX
+    "\\.md$|(^|/)[Tt][Ee][Ss][Tt]_[^/]+\\.[Ll][Uu][Aa]$|(^|/)[Tt][Ee][Ss][Tt][Ss]/")
+
 function(winbolo_brain_folders out dir)
     file(GLOB _inits RELATIVE "${dir}" "${dir}/*/init.lua" "${dir}/*/opt/init.lua")
     set(_brains "")

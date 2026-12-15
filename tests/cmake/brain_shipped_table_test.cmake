@@ -3,8 +3,8 @@
 # Shows that a brain folder that a merge adds needs no other step: the
 # table of shipped brain files (cmake/brain_shipped_table.cmake) and the
 # copy step (cmake/copy_brains.cmake -DALL_BRAINS=ON) both find it on the
-# next run, and leave out *.md files, dot files and a folder with no
-# init.lua.
+# next run, and leave out *.md files, test scripts (test_*.lua, a tests
+# folder), dot files and a folder with no init.lua.
 #
 # Run: cmake -DSOURCE_DIR=<repo> -DWORK_DIR=<empty scratch folder>
 #            -P tests/cmake/brain_shipped_table_test.cmake
@@ -26,6 +26,9 @@ file(WRITE "${_brains}/Beta/init.lua" "return 'beta full'\n")
 file(WRITE "${_brains}/Beta/opt/init.lua" "return 'beta opt'\n")
 file(WRITE "${_brains}/Beta/notes.md" "plan notes\n")
 file(WRITE "${_brains}/Beta/.hidden" "skip\n")
+file(WRITE "${_brains}/Beta/test_goals.lua" "return 'test'\n")
+file(WRITE "${_brains}/Beta/opt/TEST_pill.lua" "return 'test'\n")
+file(WRITE "${_brains}/Beta/tests/run.lua" "return 'test'\n")
 file(WRITE "${_brains}/NotABrain/readme.txt" "no init.lua here\n")
 
 function(_run_table)
@@ -80,6 +83,9 @@ _expect_row("Beta/init.lua")
 _expect_row("Beta/opt/init.lua")
 _expect_no("Beta/notes.md")
 _expect_no("Beta/.hidden")
+_expect_no("Beta/test_goals.lua")
+_expect_no("Beta/opt/TEST_pill.lua")
+_expect_no("Beta/tests/run.lua")
 _expect_no("NotABrain/readme.txt")
 _expect_no("Gamma/init.lua")
 _expect_count(4)
@@ -145,7 +151,8 @@ foreach(_f "Alpha/init.lua" "Alpha/lib/util.lua" "Beta/opt/init.lua"
         message(FATAL_ERROR "the copy step did not ship ${_f}")
     endif()
 endforeach()
-foreach(_f "Beta/notes.md" "NotABrain/readme.txt")
+foreach(_f "Beta/notes.md" "NotABrain/readme.txt" "Beta/test_goals.lua"
+           "Beta/opt/TEST_pill.lua" "Beta/tests/run.lua")
     if(EXISTS "${_dest}/${_f}")
         message(FATAL_ERROR "the copy step shipped ${_f}")
     endif()
