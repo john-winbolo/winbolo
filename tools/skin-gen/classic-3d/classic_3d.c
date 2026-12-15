@@ -217,7 +217,9 @@ enum {
   K_BARREL,  /* a tank's gun where it reaches out past the turret */
   K_GUNTOP,  /* the gun lying along the top of the turret */
   K_RIM,     /* a low wall: a base's frame, a boat's gunwale */
-  K_STUD,    /* a pillbox's guns and a base's studs (its side's colour) */
+  K_STUD,    /* a base's studs (its side's colour) */
+  K_GUN,     /* a pillbox's guns (its side's colour): barrels out from its
+                body at the height of its middle, clear of the ground */
   K_BODY,    /* a pillbox's body */
   K_TOWER,   /* a base's middle */
   K_DECK,    /* a boat's floor */
@@ -228,7 +230,7 @@ enum {
 static const int kH[K_COUNT][2] = {
   [K_PLINTH] = {0, 1}, [K_FLAT] = {0, 1},   [K_TRACK] = {0, 4},  [K_HULL] = {1, 4},
   [K_TURRET] = {1, 7}, [K_BARREL] = {5, 6}, [K_GUNTOP] = {4, 7}, [K_RIM] = {0, 3},
-  [K_STUD] = {0, 5},   [K_BODY] = {0, 7},   [K_TOWER] = {0, 8},  [K_DECK] = {-1, 1},
+  [K_STUD] = {0, 5},   [K_GUN] = {3, 5},    [K_BODY] = {0, 7},   [K_TOWER] = {0, 8},  [K_DECK] = {-1, 1},
   [K_SEAT] = {-1, 2},  [K_RUBBLE] = {0, 2},
 };
 
@@ -313,7 +315,10 @@ static void quad(int axis, int sign, int k, int u0, int v0, int du, int dv, cons
   CARRY = 0;
 }
 
-static int gNoBottom; /* leave out faces looking straight down */
+/* Leave out faces looking straight down: 1 all of them, 2 only those on
+ * the ground (block level 0), so that what stands clear of it, a
+ * pillbox's guns, shows its underside. */
+static int gNoBottom;
 
 static void meshBlocks(const uint8_t team[4]) {
   static Face mask[GY > GZ ? (GY > GX ? GY : GX) : (GZ > GX ? GZ : GX)][GZ > GY ? GZ : GY];
@@ -322,8 +327,9 @@ static void meshBlocks(const uint8_t team[4]) {
   for (int axis = 0; axis < 3; axis++) {
     int ua = axis == 0 ? 1 : 0, va = axis == 2 ? 1 : 2;
     for (int sign = -1; sign <= 1; sign += 2) {
-      if (gNoBottom && axis == 1 && sign < 0) continue;
+      if (gNoBottom == 1 && axis == 1 && sign < 0) continue;
       for (int k = 0; k < dims[axis]; k++) {
+        if (gNoBottom == 2 && axis == 1 && sign < 0 && k == YB) continue;
         for (int u = 0; u < dims[ua]; u++)
           for (int v = 0; v < dims[va]; v++) {
             int p[3], q[3];
@@ -889,6 +895,8 @@ static bool buildPill(Scene3dMesh *out, const uint8_t team[4], void *ctx) {
   Sprite wg = sprite(pillX(15, 1), pillY(15, 1), 16, 16, 0);
   Sprite we = sprite(pillX(15, 0), pillY(15, 0), 16, 16, 0);
   gridNew(16, 16, 1.0f / 16);
+  /* the guns stand clear of the ground: their undersides show */
+  gNoBottom = 2;
   if (armour == 0) gCap = 2; /* dead: flattened */
   /* at the last armour the built-in pillbox is mostly down, and a skin's
      may stand no taller than PILL_LAST_CAP sixteenths (the size rule) */
@@ -897,15 +905,19 @@ static bool buildPill(Scene3dMesh *out, const uint8_t team[4], void *ctx) {
     for (int i = 0; i < 16; i++) {
       uint8_t *c = g.p[j][i];
       int teamPx = !same(c, e.p[j][i]) && !dark(c) && c[1] > c[0];
-      int kind = teamPx ? K_STUD : dark(c) ? K_PLINTH : isGrey(c) ? K_RUBBLE : K_BODY;
+      /* The side's colour is the guns: barrels that stick out from the body
+         at its middle's height, with nothing under them down to the ground.
+         Where the damage shows the side's colour inside the body, the same
+         band stands in the body's hollow, as deep from the top as before */
+      int kind = teamPx ? K_GUN : dark(c) ? K_PLINTH : isGrey(c) ? K_RUBBLE : K_BODY;
       /* A crack, a pixel the damage turns black where
          the whole pillbox has its body or a gun, stands as that body or gun
          did, in black, so the cracks are filled, not holes down to the
-         plinth */
+         plinth, and a broken gun is still a barrel clear of the ground */
       uint8_t *w = wg.p[j][i];
       if (dark(c) && !dark(w)) {
         int wasGun = !same(w, we.p[j][i]) && w[1] > w[0];
-        kind = wasGun ? K_STUD : isGrey(w) ? K_RUBBLE : K_BODY;
+        kind = wasGun ? K_GUN : isGrey(w) ? K_RUBBLE : K_BODY;
         teamPx = 0;
       }
       pixel(i, j, kind, c, MT_PLAIN, teamPx);
