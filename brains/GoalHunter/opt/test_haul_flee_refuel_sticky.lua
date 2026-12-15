@@ -274,6 +274,10 @@ do
 end
 print("14. HAUL_FLEE_BASE log")
 do
+  -- Line counts of HAUL_FLEE_BASE alone: C.HAUL_FLEE_NEAR_BASE adds its own
+  -- HAUL_FLEE_NEAR line (test_haul_flee_near_base.lua).
+  local near_was = C.HAUL_FLEE_NEAR_BASE
+  C.HAUL_FLEE_NEAR_BASE = false
   for i = #LOG, 1, -1 do LOG[i] = nil end
   local st = mkstate(refuel_goal(14))
   pick(st, C.LGM_MOVING)
@@ -292,6 +296,7 @@ do
   pick(st2, C.LGM_MOVING)
   check("refuel #15 (already the best), builder out: sticky mark, note sticky",
         st2._ha_flee_sticky == true and st2._ha_flee_note:find(" sticky}$") ~= nil, st2._ha_flee_note)
+  C.HAUL_FLEE_NEAR_BASE = near_was
 end
 print("15. C_NAMES")
 do
