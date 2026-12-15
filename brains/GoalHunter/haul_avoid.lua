@@ -357,8 +357,10 @@ function M.flee_pick(state, world, info, tmx, tmy, boat, base, bid, bdist, cands
       local b = bases[c.id]
       if b and not c.reject and (c.score or -1) >= 0
          and (b.owner == "friendly" or c.id == bid) then
+        -- tw: C.REFUEL_TRAVEL_WEIGHT extra (rank - score from
+        -- nearest_resupply_base); 0 when the knob is off.
         list[#list + 1] = { id = c.id, b = b, cost = (c.id == bid) and bdist or c.score,
-                            travel = c.travel }
+                            travel = c.travel, tw = (c.rank and c.score) and (c.rank - c.score) or 0 }
       end
     end
   end
@@ -367,7 +369,16 @@ function M.flee_pick(state, world, info, tmx, tmy, boat, base, bid, bdist, cands
     if not seen[id] and b.owner == "friendly" then
       local t = cpf.smart_cost(cpf.KIND_NORMAL, tmx, tmy, b.mx, b.my, boat and 1 or 0,
                                info.shells or 32, info.trees or 0, info.mines or 0, info.armour or 40)
-      if t and t < 1e29 then list[#list + 1] = { id = id, b = b, cost = t, travel = t } end
+      if t and t < 1e29 then
+        local tw = 0
+        local G = require("goals")
+        local w = G.refuel_tw()
+        if w then
+          local tv = G.refuel_travel_part(tmx, tmy, b.mx, b.my, boat and 1 or 0, info, t)
+          if type(tv) == "number" and tv < 1e29 then tw = (w - 1) * tv end
+        end
+        list[#list + 1] = { id = id, b = b, cost = t, travel = t, tw = tw }
+      end
     end
   end
   if #list == 0 then return base, bid, bdist end
@@ -380,10 +391,12 @@ function M.flee_pick(state, world, info, tmx, tmy, boat, base, bid, bdist, cands
   local best, orig, cur
   for _, e in ipairs(list) do
     e.score, e.enemy, e.np = M.route_score(pills, tmx, tmy, e.b.mx, e.b.my, here)
-    e.rank = e.cost
+    -- C.REFUEL_TRAVEL_WEIGHT: the cost tie-break ranks on cost + the extra
+    -- travel weight; the returned cost stays unweighted.
+    e.rank = e.cost + (e.tw or 0)
     if near then
       e.ally, e.ally_who = M.flee_ally_n(state, info, e.id, e.b)
-      e.rank = e.cost + e.ally * pen
+      e.rank = e.cost + (e.tw or 0) + e.ally * pen
     end
     if not best or e.score < best.score
        or (e.score == best.score and (e.rank < best.rank

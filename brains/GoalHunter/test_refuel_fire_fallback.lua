@@ -73,6 +73,10 @@ package.loaded["haul_avoid"] = {
 }
 
 local C = require("constants")
+-- C.REFUEL_SINGLE_PILL_FREE (2026-12-14) off: these route cases use one
+-- pill that reaches the pad, which the free price would leave off the
+-- route; test_refuel_travel_single_pill.lua tests that part.
+C.REFUEL_SINGLE_PILL_FREE = false
 local U = require("util")
 local RFF = require("refuel_fire_fallback")
 

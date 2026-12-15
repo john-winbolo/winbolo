@@ -54,6 +54,9 @@ _G.TERRAIN_MASK, _G.TERRAIN_MINE_FLAG = 0x0F, 0x40
 _G.get_terrain = function() return 7 end  -- grass everywhere
 
 local C = require("constants")
+-- C.REFUEL_TRAVEL_WEIGHT (2026-12-14) off: these cases test the margin on
+-- plain costs; test_refuel_travel_single_pill.lua tests the weighted rank.
+C.REFUEL_TRAVEL_WEIGHT = 1.0
 local G = require("goals")
 
 local pass, fail = 0, 0
