@@ -11494,6 +11494,21 @@ M.STUCK_COLLAPSE_NEEDS_CLIP = true   -- keel false
 -- not yet on the square's centre.
 -- false = plow-through / cruise speed as before (keel).
 M.STUCK_COLLAPSE_BRAKE = true   -- keel false
+-- 2026-12-15 (Andrew approved, REFIT sfbox, hvm15 g04 p1): THE COLLAPSE
+-- TAKES THE OPEN CORNER OF A DIAGONAL STEP.  A tank on a diagonal step
+-- past the corner of a pillbox (or a building) slides along the blocked
+-- corner square.  Its distance to the next square does not drop, so the
+-- collapse fires: next_step_blocked counts a diagonal with one blocked
+-- corner square as blocked.  The old collapse aimed at the tank's own
+-- square, so the tank turned round at the corner, and STUCK_BLOCK gave up
+-- on a base that was open (base 0 at (143,126), pill 0 south of it).  With
+-- this on, when the step is diagonal, the next square is open, one corner
+-- square is blocked and the other is open, the collapse aims at the open
+-- corner square instead: the tank goes in by two straight steps.  The
+-- next step from that square is straight, so the collapse stops there.
+-- No new numbers.  false = the collapse aims at the tank's own square
+-- (MAST, keel).
+M.STUCK_COLLAPSE_L_STEP = true   -- mast false, keel false
 -- THE HOLD PHASE STILL FIGHTS.  While the hold runs the hard goto lock comes
 -- off and goal selection runs again, so attack_tank and kill_lgm can win --
 -- but the tank must not DRIVE anywhere: it was sent to that square.  These
@@ -13828,6 +13843,9 @@ M.PRESETS = {
     BUILDER_FIREFIGHT_SPOT        = false,
     -- 2026-12-15: a diagonal boarding tile across a river corner (old pick).
     SEA_BOARD_NO_CORNER_CUT       = false,
+    -- 2026-12-15: the stuck collapse aims at the tank's own square on a
+    -- half-blocked diagonal step (old aim).
+    STUCK_COLLAPSE_L_STEP         = false,
   },
   -- nolgm_off: RUDDER as it stood BEFORE the loaded, builder-less work
   -- (2026-09-08) -- every knob that work added, at its pre-change value, and
@@ -14584,6 +14602,7 @@ M.PRESETS.mast = {
   REFUEL_BEFORE_NEW_TAKE            = false,  -- 2026-12-14: 2.2.1 started a new take at any armour >= 20
   HARDLINE_AIM_NEAR_DEAD            = false,  -- 2026-12-14: 2.2.1 shot a nearly dead pill through the 8-brad gate
   SEA_BOARD_NO_CORNER_CUT           = false,  -- 2026-12-15: 2.2.1 could board diagonally across a river corner
+  STUCK_COLLAPSE_L_STEP             = false,  -- 2026-12-15: 2.2.1's stuck collapse aimed at the own square on a half-blocked diagonal
 }
 
 -- ── SIDE SETTINGS (2026-09-29, Andrew; Virus) ─────────────────────────

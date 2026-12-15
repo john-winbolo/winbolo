@@ -1177,6 +1177,22 @@ local function next_step_blocked(world, info, tmx, tmy, nx, ny)
 end
 M._next_step_blocked = next_step_blocked   -- unit tests (test_orders.lua)
 
+-- C.STUCK_COLLAPSE_L_STEP: the open corner square of a diagonal step that
+-- has one blocked corner square.  Returns cx, cy, or nil when the step is
+-- not diagonal, the next square is blocked, or both corner squares are
+-- open or both are blocked.
+local function l_step_corner(world, info, tmx, tmy, nx, ny)
+  if nx == tmx or ny == tmy then return nil end
+  if math.abs(nx - tmx) ~= 1 or math.abs(ny - tmy) ~= 1 then return nil end
+  if step_square_blocked(world, info, nx, ny) then return nil end
+  local xb = step_square_blocked(world, info, nx, tmy)
+  local yb = step_square_blocked(world, info, tmx, ny)
+  if xb == yb then return nil end
+  if xb then return tmx, ny end
+  return nx, tmy
+end
+M._l_step_corner = l_step_corner   -- unit tests (test_orders.lua)
+
 local function path_lookahead_inner(state, world, info, nx, ny)
   local pf = state.pf
   local chain = pf.path_chain
@@ -1282,6 +1298,13 @@ local function path_lookahead_inner(state, world, info, nx, ny)
          and not next_step_blocked(world, info, tmx, tmy, nx, ny) then
         sdbg("lookahead: STUCK collapse skipped (%d ticks), step (%d,%d) is open",
              (state.tick or 0) - since, nx, ny)
+      elseif C.STUCK_COLLAPSE_L_STEP and l_step_corner(world, info, tmx, tmy, nx, ny) then
+        -- C.STUCK_COLLAPSE_L_STEP (mast/keel false): a diagonal step past a
+        -- blocked corner square goes in by the open corner square.
+        local cx, cy = l_step_corner(world, info, tmx, tmy, nx, ny)
+        sdbg("lookahead: STUCK collapse (%d ticks), L-step via open corner (%d,%d) to (%d,%d)",
+             (state.tick or 0) - since, cx, cy, nx, ny)
+        return cx, cy
       else
         sdbg("lookahead: STUCK collapse (%d ticks), return tank tile (%d,%d)",
              (state.tick or 0) - since, tmx, tmy)
