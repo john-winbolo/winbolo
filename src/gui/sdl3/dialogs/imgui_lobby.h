@@ -68,6 +68,29 @@ LobbyFrameStatus imguiLobbyRenderFrame(struct ClientSim *cs);
  * lobby. */
 void imguiLobbyFrameReset(void);
 
+/* Open the Settings panel over the lobby, as its cog does. Returns
+ * false when no lobby is up, so the caller can open another Settings. With a
+ * lobby up it returns true whether or not the panel opened: it stays shut
+ * while a popup or a chooser is in front of the lobby, and one already open
+ * stays open. */
+bool imguiLobbyOpenSettings(void);
+
+/* Is a lobby up with the caret in one of its text boxes? */
+bool imguiLobbyIsTyping(void);
+
+/* What the Settings panel changed that can't be applied inside an ImGui
+ * frame. */
+typedef struct LobbyPendingWork {
+    bool        atlasRebuild;  /* the language needs other font glyphs */
+    bool        skinReload;    /* call gameFrontReloadSkins() */
+    signed char fullScreen;    /* -1 = no change, 0 = turn off, 1 = turn on */
+} LobbyPendingWork;
+
+/* Take the work the frame just drawn left behind, and forget it. The host
+ * calls this after every imguiLobbyRenderFrame() and does the work between
+ * the present and the next ImGui::NewFrame(). */
+void imguiLobbyTakePendingWork(LobbyPendingWork *out);
+
 #if defined(WINBOLO_VOICE)
 /* Reads the push-to-talk key for the lobby and hands the answer to the voice
  * runtime. Every host running a lobby must call this once per turn of its
