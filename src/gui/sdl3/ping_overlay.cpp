@@ -757,9 +757,9 @@ static void pingWorldToScreen(struct ClientSim *cs, const PingDrawView *v,
             *outY = v->oy + sy;
             return;
         }
-        /* Behind the camera or outside the window: a point far out the way
-           the 3D view's own edge arrows point to it stands in, so its edge
-           marker is on that side. */
+        /* Behind the camera or outside the window: a point far out along
+           the way it lies from the middle of the picture stands in, so its
+           edge marker is on that side. */
         if (view != nullptr &&
             scene3dViewDirection(view, mapX, mapY, &dx, &dy)) {
             *outX = cx + dx * PING_SCENE3D_BEHIND_PX;

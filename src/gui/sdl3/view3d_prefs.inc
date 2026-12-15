@@ -45,7 +45,6 @@ static Scene3dDetail gameFrontView3dCustom;
 #endif
 bool  gameFrontView3dTankMotion = TRUE;
 bool  gameFrontView3dHudArmour = TRUE;
-bool  gameFrontView3dHudArrows = TRUE;
 bool  gameFrontView3dHudBuilder = TRUE;
 bool  gameFrontView3dHudBaseStock = TRUE;
 bool  gameFrontView3dHudPillArmour = TRUE;
@@ -199,8 +198,6 @@ static void gameFrontView3dPrefsRead(void) {
   gameFrontView3dTankMotion = YESNO_TO_TRUEFALSE(buff[0]);
   prefsGetString("WINDOW", "3D View Armour Bar", "Yes", buff, FILENAME_MAX);
   gameFrontView3dHudArmour = YESNO_TO_TRUEFALSE(buff[0]);
-  prefsGetString("WINDOW", "3D View Edge Arrows", "Yes", buff, FILENAME_MAX);
-  gameFrontView3dHudArrows = YESNO_TO_TRUEFALSE(buff[0]);
   prefsGetString("WINDOW", "3D View Builder Marker", "Yes", buff, FILENAME_MAX);
   gameFrontView3dHudBuilder = YESNO_TO_TRUEFALSE(buff[0]);
   prefsGetString("WINDOW", "3D View Base Stock", "Yes", buff, FILENAME_MAX);
@@ -348,8 +345,6 @@ static void gameFrontView3dPrefsWrite(void) {
                  TRUEFALSE_TO_STR(gameFrontView3dTankMotion));
   prefsSetString("WINDOW", "3D View Armour Bar",
                  TRUEFALSE_TO_STR(gameFrontView3dHudArmour));
-  prefsSetString("WINDOW", "3D View Edge Arrows",
-                 TRUEFALSE_TO_STR(gameFrontView3dHudArrows));
   prefsSetString("WINDOW", "3D View Builder Marker",
                  TRUEFALSE_TO_STR(gameFrontView3dHudBuilder));
   prefsSetString("WINDOW", "3D View Base Stock",

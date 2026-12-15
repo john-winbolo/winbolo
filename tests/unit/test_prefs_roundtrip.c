@@ -203,7 +203,6 @@ int run_prefs_view3d_roundtrip(void) {
         { "3D View Top Angle",           "60"   },
         { "3D View Camera Shake",        "No"   },
         { "3D View Armour Bar",          "No"   },
-        { "3D View Edge Arrows",         "No"   },
         { "3D View Builder Marker",      "No"   },
         { "3D View Base Stock",          "No"   },
         { "3D View Pillbox Armour",      "No"   },

@@ -2552,16 +2552,6 @@ static void view3dMarkersSection() {
         gameFrontView3dHudArmour = armour;
         gameFrontSaveCurrentPrefs();
     }
-    bool arrows = (bool)gameFrontView3dHudArrows;
-    if (settingsRowCheckbox("Arrows to allies, pills, bases", &arrows,
-                            "Arrows to allies and to my pillboxes and bases. "
-                            "At the edge of the 3D scene, pointing to allied "
-                            "tanks you are being shown and to your own "
-                            "pillboxes and bases that are out of the "
-                            "picture.")) {
-        gameFrontView3dHudArrows = arrows;
-        gameFrontSaveCurrentPrefs();
-    }
     bool builder = (bool)gameFrontView3dHudBuilder;
     if (settingsRowCheckbox("Marker over my builder", &builder)) {
         gameFrontView3dHudBuilder = builder;

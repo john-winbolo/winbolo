@@ -35,16 +35,15 @@ static ImGuiContext *s_hookedContext;
 
 /* Drawn by the desktop's code, which the web build compiles for them
    (sdl3imgui.cpp): the preparation's slim bar and the marks over the
-   picture (the armour bar, the arrows, the builder's marker and the bars
-   over pillboxes and bases). */
+   picture (the armour bar, the builder's marker and the bars over pillboxes
+   and bases). */
 extern "C" void sdl3ImguiView3dPrepBarDraw(void *drawList, float alpha, int step,
                                            float progress, float left, float right,
                                            float top);
 extern "C" void sdl3ImguiView3dMarksDraw(void *drawList, ClientSim *cs,
                                          const Scene3dView *view, float rx, float ry,
                                          float rw, float rh, float picScale,
-                                         const float *clearArea, const float (*panels)[4],
-                                         int panelCount);
+                                         const float (*panels)[4], int panelCount);
 /* Whether the pointer is on the picture where it fills the full screen
    map's frame, off the frame's panels (sdl3imgui.cpp). */
 extern "C" bool sdl3ImguiFramePointerOnScene(void);
@@ -163,7 +162,6 @@ static void drawOverlays(ImDrawList *dl) {
   }
   dl->PopClipRect();
   sdl3ImguiView3dMarksDraw(dl, web3dOverlaySim(), view, r.x, r.y, r.w, r.h, kx,
-                           panelCount > 0 ? clear : NULL,
                            panelCount > 0 ? (const float(*)[4])panelsShown : NULL, panelCount);
 }
 

@@ -98,12 +98,12 @@ typedef struct Scene3dViewLabel {
   char    text[SCENE3D_VIEW_LABEL_TEXT];
 } Scene3dViewLabel;
 
-/* A tank in the last picture, for a host that draws its own marks over or
- * towards it: an armour bar, an arrow at the picture's edge. (x, y) is the
- * point over the tank a name is centred on, in pixels from the picture's top
- * left; it is meaningful only while inFront is set, and inView says it also
- * lies inside the picture. inReach says the camera is near enough for the
- * tank's name (scene3dLabelInReach), so marks over the tank go by it. */
+/* A tank in the last picture, for a host that draws its own marks over it,
+ * such as an armour bar. (x, y) is the point over the tank a name is centred
+ * on, in pixels from the picture's top left; it is meaningful only while
+ * inFront is set, and inView says it also lies inside the picture. inReach
+ * says the camera is near enough for the tank's name (scene3dLabelInReach),
+ * so marks over the tank go by it. */
 typedef struct Scene3dViewTank {
   float   mapX, mapY;  /* the tank's centre, in map squares */
   float   x, y;
@@ -836,8 +836,8 @@ bool scene3dViewNumberPoint(const Scene3dView *v, float mapX, float mapY,
 
 /* The way from the middle of the last picture towards a point of the map
  * that may be outside it or behind the camera, as a unit vector in the
- * picture (x right, y down): what an arrow at the picture's edge points
- * along. False when the point is where the camera looks. */
+ * picture (x right, y down): where a mark at the picture's edge for it goes.
+ * False when the point is where the camera looks. */
 bool scene3dViewDirection(const Scene3dView *v, float mapX, float mapY,
                           float *dx, float *dy);
 
