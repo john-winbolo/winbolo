@@ -2785,6 +2785,8 @@ function Brain.think(info)
     -- One DEATH line per death episode (DEBUG ONLY). First statement in the
     -- block on purpose: the resets below wipe state.goal, and the whole point
     -- of the line is to name the goal we died pursuing.
+    -- C.SHIELD_WALL_BEFORE_PAD: an open use ends (outcome=tank_died).
+    if state._swf_use then require("shield_first").on_death(state, info) end
     state.goal = { kind = "none", mx = 0, my = 0, wx = 0, wy = 0 }
     -- PLACE_PICK_HOLD clear: pills lost on this death are not a placement.
     state._pph_carry = nil
