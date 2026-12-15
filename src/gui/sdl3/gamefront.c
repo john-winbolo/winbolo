@@ -2048,6 +2048,7 @@ static bool gameFrontCheckWbnBeforeJoin(const char *host, Uint32 quietMs) {
   WbnCheckJob *job;
   SDL_Thread *thread;
   Uint64 startMs;
+  bool steam;
 
   gameFrontGetWinbolonetToken(token, expiry);
   job = (WbnCheckJob *)SDL_calloc(1, sizeof(WbnCheckJob));
@@ -2068,6 +2069,14 @@ static bool gameFrontCheckWbnBeforeJoin(const char *host, Uint32 quietMs) {
     SDL_free(job);
     return TRUE;  /* nothing to ask WinBolo.net */
   }
+  /* Kept apart from the job, which the thread may free as soon as the wait
+   * is given up. */
+  steam = job->steam;
+
+  /* Started here so the WinBolo.net host is read from the preferences on
+   * this thread: they have no lock, and the start the request makes on its
+   * own thread then reuses that host. */
+  (void)httpCreate();
 
   SDL_SetAtomicInt(&job->state, WBN_CHECK_RUNNING);
   startMs = SDL_GetTicks();
@@ -2090,7 +2099,7 @@ static bool gameFrontCheckWbnBeforeJoin(const char *host, Uint32 quietMs) {
       !imguiConnectingRun(host, wbnCheckStep, job)) {
     /* Cancelled, or the application is quitting. A Steam ticket is done
      * with either way. */
-    if (job->steam) {
+    if (steam) {
       steam_cancel_auth_ticket();
     }
     if (!SDL_CompareAndSwapAtomicInt(&job->state, WBN_CHECK_RUNNING,
@@ -2108,13 +2117,13 @@ static bool gameFrontCheckWbnBeforeJoin(const char *host, Uint32 quietMs) {
     WB_LOG_WARN(WB_LOG_CAT_NET,
                 "WinBolo.net sign-in check not answered in %d ms: going ahead without it",
                 WBN_JOIN_CHECK_GIVE_UP_MS);
-    if (job->steam) {
+    if (steam) {
       steam_cancel_auth_ticket();
     }
     return TRUE;
   }
 
-  if (job->steam) {
+  if (steam) {
     if (job->ok) {
       gameFrontApplySteamAuthResult(job->tokenOut, job->expiryOut,
                                     job->playerName, job->rank, job->rankTotal,

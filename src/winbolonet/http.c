@@ -51,6 +51,7 @@
 #include <time.h>
 #include <curl/curl.h>
 #include <SDL3/SDL_atomic.h>
+#include <SDL3/SDL_init.h>
 #include <SDL3/SDL_mutex.h>
 #include <SDL3/SDL_thread.h>
 #include <SDL3/SDL_timer.h>
@@ -455,11 +456,13 @@ void httpSetHostOverride(const char *host) {
 *PURPOSE:
 * Initialises the http module and libcurl global state.
 * Uses the command-line override if set, otherwise reads
-* [WINBOLO.NET] Host from the INI file.
+* [WINBOLO.NET] Host from the INI file. Off the main
+* thread the host an earlier start read is used again.
 * Returns success.
 *********************************************************/
-/* The body of httpCreate, lock held. onDemand is true when a request found
- * the module stopped and is starting it from whatever thread it is on: that
+/* The body of httpCreate, lock held. onDemand is true for a start that may be
+ * on any thread: a request that found the module stopped, or httpCreate
+ * called off the main thread, as the sign-in calls do from a worker. Such a
  * start reuses the host an earlier start worked out, so it reads the
  * preferences (which have no lock of their own) only when no start has run
  * yet in this process. */
@@ -516,7 +519,7 @@ static bool httpCreateLocked(bool onDemand) {
 bool httpCreate(void) {
   bool ok;
   httpLock();
-  ok = httpCreateLocked(false);
+  ok = httpCreateLocked(!SDL_IsMainThread());
   httpUnlock();
   return ok;
 }

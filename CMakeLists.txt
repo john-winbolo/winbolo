@@ -8974,6 +8974,7 @@ add_executable(WinBoloWbnTests
     tests/wbn/test_wbn_announce.c
     tests/wbn/test_wbn_map_lookup_restarts_http.c
     tests/wbn/test_wbn_stop_during_lookup.c
+    tests/wbn/test_wbn_start_off_main_thread.c
     tests/wbn/test_wbn_game_over.c
     src/bolo/global.c
     src/common/prefs.c
@@ -9091,6 +9092,12 @@ set_tests_properties(wbn.map_lookup_restarts_http PROPERTIES TIMEOUT 60)
 add_test(NAME wbn.stop_during_lookup
          COMMAND $<TARGET_FILE:WinBoloWbnTests> stop_during_lookup)
 set_tests_properties(wbn.stop_during_lookup PROPERTIES TIMEOUT 60)
+
+# httpCreate on a worker thread, as the sign-in check before a join makes it:
+# the preferences are left alone. Nothing is sent.
+add_test(NAME wbn.start_off_main_thread
+         COMMAND $<TARGET_FILE:WinBoloWbnTests> start_off_main_thread)
+set_tests_properties(wbn.start_off_main_thread PROPERTIES TIMEOUT 60)
 
 # server/game_over. The first builds request bodies and reads them back with
 # no network. The rest post a round's result and the session quit against one
