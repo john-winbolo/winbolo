@@ -877,6 +877,59 @@ M.REFUEL_SWITCH_THRESHOLD = 30
 -- Log: REFUEL_STICK keep=#cur cost=.. best=#other cost=.. margin=N.
 -- 0 = off (the old pick: cheapest base). PRESETS.mast and PRESETS.keel = 0.
 M.REFUEL_BASE_STICK_MARGIN = 15
+-- REFUEL_TRAVEL_WEIGHT (Andrew, Dec 14 2026: "weigh the travel distance a
+-- bit more in base recharges"; 1.5 approved). Used ONLY to choose between
+-- bases. Each base's travel part is multiplied by this weight in the rank;
+-- the winning base then goes to goal selection at its normal, unweighted
+-- cost, so refuel competes with other goals exactly as before. Andrew's
+-- concern: "if we price it too high the bot won't travel to a safe base when
+-- it really does need to (no close options)". With no near base, the far
+-- base still wins the pick and keeps today's price.
+-- Travel part = the path cost minus the share the path search added for
+-- pill danger on the way (cpathfinder.smart_cost_split, the split
+-- take_cover uses). Route danger and the danger at the base are not
+-- weighted. In pool 1 the travel part goes through the same multiplies as
+-- the path cost (x REFUEL_DANGER_PENALTY on an exposed pad, x low-stock).
+-- Applied in every refuel / flee base choice: nearest_resupply_base
+-- (eval_refuel and the critical flee_to_base), finalize_pools pool 1 and
+-- the haul flee pick (haul_avoid.lua M.flee_pick, its cost tie-break). The
+-- REFUEL_BASE_STICK_MARGIN keep/switch test and the REFUEL_CARRY_SAFE_BASE
+-- cost order use the weighted rank. 1.0 = off (values under 1 act as 1).
+-- Log chips: tw{...} on REFUEL_P1 / REFUEL_CAND, tw{x1.5 rank=[...]} on
+-- REFUEL_FINALIZE. PRESETS.mast and PRESETS.keel = 1.0.
+M.REFUEL_TRAVEL_WEIGHT = 1.5
+-- REFUEL_SINGLE_PILL_FREE (Andrew, Dec 14 2026: "drop the penalty we give
+-- in range of a single pill since we have pretty decent wall blocker tech
+-- now"). When exactly ONE live hostile/neutral pill reaches an own base's
+-- pad (the pad reach test, PILL_FIRE_RANGE + REFUEL_PAD_TANK_OFFSET), and a
+-- blocker against it is possible, the base is priced as a pad no pill
+-- reaches: the pill danger at the pad comes off, so no
+-- REFUEL_DANGER_PENALTY multiply and no FLEE_DANGER_REJECT from that pill,
+-- no angry-pill-at-base cost for it, and the refuel fire check does not
+-- count it on the route. Blocker possible (goals.lua
+-- M.refuel_single_pill_free; existing rules, no new numbers):
+--   (b) a wall already stands on the pill's shell line to the pad
+--       (pathfinder.wall_hp_between > 0). Free even with no builder
+--       (Andrew, Dec 14: "if it has no builder and there's already a bunch
+--       of walls it's ok to use though"). OR
+--   (a) a new wall can go up: our builder is alive (in the tank, or out
+--       on a job he returns from), a square beside the pad can take a wall
+--       (M.refuel_shield_spot), we have the trees (BASE_SHIELD_BUILD_COST,
+--       plus the river road) or a forest the builder may harvest
+--       (builder.bss_forests), the pill is not too angry for the wall
+--       trick by our arrival (base_shield_v2.pill_angry_skip, the
+--       BASE_SHIELD_ANGRY_SKIP start test the shield arm uses; Andrew:
+--       "not try this trick if it's angry as it'll be impossible to
+--       rebuild in time"), and the shield arm has a wall plan for this
+--       pill (builder.bsv2_pick; no plan = no wall = old price).
+-- Otherwise the old price. Two or more reaching pills: no change. The
+-- padadj reject (a pill directly beside the base, REFUEL_PADHIT_REJECT)
+-- stays. Case (a) adds the wall trip cost REFUEL_SHIELDED_PRICE uses
+-- (goals.lua M.refuel_wall_trip; Andrew, Dec 15); case (b) adds none.
+-- Log chip single_pill_free{...} or single_pill_free_skip{why} on
+-- REFUEL_P1 / REFUEL_CAND.
+-- PRESETS.mast and PRESETS.keel = false.
+M.REFUEL_SINGLE_PILL_FREE = true
 -- When fleeing at critical armour, reject any base with pill danger above this.
 -- A calm pill at 2 tiles produces danger ~12; two pills ~24.  Sitting at such a
 -- base with near-zero armour means death before the refuel completes.
@@ -13218,6 +13271,10 @@ M.PRESETS = {
     REPAIR_SPLIT_TOPUP_MIN_ALWAYS = false,
     -- 2026-12-10: the refuel base choice kept no current base; the cheapest base won (old rule).
     REFUEL_BASE_STICK_MARGIN = 0,
+    -- 2026-12-14: the refuel base pick used the plain cost; no extra travel weight (old rule).
+    REFUEL_TRAVEL_WEIGHT = 1.0,
+    -- 2026-12-14: one pill reaching the pad kept its danger cost and the x danger penalty (old rule).
+    REFUEL_SINGLE_PILL_FREE = false,
     -- 2026-12-10: any back pill could be the reposition pick with no back surplus (old rule).
     REPOSITION_REQUIRE_BACK_SURPLUS = false,
     -- 2026-12-10: the reposition base guard counted every covered base; N/S/E/W neighbours only (old rule).
@@ -14282,6 +14339,8 @@ M.PRESETS.mast = {
   HAUL_FLEE_NEAR_BASE               = false,  -- 2026-12-14: 2.2.1 picked the haul flee base by route score, then kept it on ties
   REPAIR_SPLIT_TOPUP_MIN_ALWAYS     = false,  -- 2.2.1: the repair split handed small topups to a pool with no row
   REFUEL_BASE_STICK_MARGIN          = 0,      -- 2.2.1: the refuel base choice kept no current base; the cheapest won
+  REFUEL_TRAVEL_WEIGHT              = 1.0,    -- 2026-12-14: 2.2.1 picked the refuel base on the plain cost
+  REFUEL_SINGLE_PILL_FREE           = false,  -- 2026-12-14: 2.2.1 charged one pill on the pad its danger and x1.33
   REPOSITION_REQUIRE_BACK_SURPLUS   = false,  -- 2.2.1: any back pill could be the reposition pick with no back surplus
   REPOSITION_UNIQUE_COVER           = false,  -- 2.2.1: reposition base guard counted every covered base; N/S/E/W only
   REPOSITION_FRONT_ISOLATED         = false,  -- 2.2.1: no front pill could be the reposition pick

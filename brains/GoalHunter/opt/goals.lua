@@ -815,8 +815,7 @@ function M.refuel_shield_price(state, world, info, obj, tmx, tmy, now)
   local p = world.pills[pid]
   local un, _, uchip = M.refuel_unshieldable(state, world, info, mx, my)
   if un then return skip(uchip or "unshieldable") end
-  local B = require("builder")
-  local sp, _, walls, pk, none = B.bsv2_pick(state, world, B.bsv2_pad_threats(world, mx, my), mx, my)
+  local sp, gt, cost, walls, none = M.refuel_wall_trip(state, world, mx, my)
   if sp ~= p then
     if sp then
       return skip(string.format("shield picks pill at (%d,%d) first", sp.mx, sp.my))
@@ -828,13 +827,6 @@ function M.refuel_shield_price(state, world, info, obj, tmx, tmy, now)
   if angry then
     return skip(string.format("pill#%s anger %.2f iv_arrive %d: too angry", tostring(pid), anger, Ia or I or 0))
   end
-  local gt = 0
-  for _ = 1, #walls do
-    gt = gt + 2 * (pk.walk or 0) + C.BSV2_ONSQUARE_GT
-    if pk.forest then gt = gt + C.BSV2_HARVEST_GT end
-    if pk.river then gt = gt + C.BSV2_ONSQUARE_GT end
-  end
-  local cost = gt / (C.REPAIR_DEAD_GRASS_TICKS_PER_TILE or 16)
   local tk = my * 256 + mx
   local rest = threat.tank_grid and threat.tank_grid[tk] or 0
   local pk_self = p.my * 256 + p.mx
@@ -845,6 +837,145 @@ function M.refuel_shield_price(state, world, info, obj, tmx, tmy, now)
     pill = p, rest = rest, cost = cost,
     chip = string.format(" shieldprice{pill#%s anger %.2f iv %d walls %d trip %dgt cost %.1f}",
       tostring(pid), anger, Ia or I or 0, #walls, gt, cost),
+  }
+end
+
+-- The wall trip for pad (mx,my), shared by REFUEL_SHIELDED_PRICE and
+-- REFUEL_SINGLE_PILL_FREE case (a): builder.bsv2_pick (the pick the shield
+-- arm runs on the pad) and, per planned wall, builder walk there and back
+-- (pk.walk gt each way) + BSV2_ONSQUARE_GT (+ BSV2_HARVEST_GT for a forest
+-- square, + BSV2_ONSQUARE_GT for the river road). Returns the picked pill
+-- (or nil), gt, cost in builder grass tiles (gt /
+-- REPAIR_DEAD_GRASS_TICKS_PER_TILE), the walls, and bsv2_pick's `none`.
+function M.refuel_wall_trip(state, world, mx, my)
+  local B = require("builder")
+  local sp, _, walls, pk, none = B.bsv2_pick(state, world, B.bsv2_pad_threats(world, mx, my), mx, my)
+  local gt = 0
+  if sp and walls and pk then
+    for _ = 1, #walls do
+      gt = gt + 2 * (pk.walk or 0) + C.BSV2_ONSQUARE_GT
+      if pk.forest then gt = gt + C.BSV2_HARVEST_GT end
+      if pk.river then gt = gt + C.BSV2_ONSQUARE_GT end
+    end
+  end
+  return sp, gt, gt / (C.REPAIR_DEAD_GRASS_TICKS_PER_TILE or 16), walls or {}, none
+end
+
+-- ── C.REFUEL_TRAVEL_WEIGHT (2026-12-14, Andrew approved 1.5) ────────────
+-- The weight, or nil when the rule is off (1.0; a value under 1 acts as 1).
+-- On M, not module locals: this chunk is at Lua's 200-local cap.
+function M.refuel_tw()
+  local w = C.REFUEL_TRAVEL_WEIGHT or 1
+  if w > 1 then return w end
+  return nil
+end
+
+-- The travel part of a path cost to (dx,dy): total minus the share the
+-- path search added for pill danger on the way (cpf.smart_cost_split, the
+-- split take_cover uses). total is the cost the caller already has; the
+-- split's own total is only used to read the danger share. Returns
+-- travel, path_danger. No split (no path traced): travel = total.
+function M.refuel_travel_part(tmx, tmy, dx, dy, boat, info, total)
+  if type(total) ~= "number" or total >= 1e29 then return total, 0 end
+  -- pcall: a missing trace (unit tests stub only the slate lookup) means
+  -- no split, not a crash; travel = total then.
+  local ok, t, dp = pcall(cpf.smart_cost_split, KIND_NORMAL, tmx, tmy, dx, dy, boat,
+    info and info.shells or 32, info and info.trees or 0,
+    info and info.mines or 0, info and info.armour or 40)
+  if not ok or type(t) ~= "number" or t >= 1e29 then return total, 0 end
+  dp = dp or 0
+  if dp < 0 then dp = 0 elseif dp > total then dp = total end
+  return total - dp, dp
+end
+
+-- ── C.REFUEL_SINGLE_PILL_FREE (2026-12-14, Andrew) ──────────────────────
+-- Andrew: "drop the penalty we give in range of a single pill since we have
+-- pretty decent wall blocker tech now". Own base obj, pad (mx,my):
+--   1. exactly one live, deployed hostile/neutral pill reaches the pad
+--      (the refuel_pad_pill_reach filter and distance). 0 or 2+: nil.
+--   2. a blocker is possible (existing rules, no new numbers):
+--      (b) a wall already stands on the pill's shell line to the pad
+--      (PF.wall_hp_between > 0): free even with the builder dead (Andrew,
+--      Dec 14); OR (a) builder alive (in the tank, or out on a job: he
+--      walks back) and a square beside the pad takes a wall
+--      (M.refuel_shield_spot) and we have the trees (BASE_SHIELD_BUILD_COST,
+--      + ROAD_BUILD_TERRAIN[T_RIVER] for a river square) or a forest the
+--      builder may harvest (builder.bss_forests), and the pill is not too
+--      angry by our arrival (base_shield_v2.pill_angry_skip, the shield
+--      arm's start test; with BASE_SHIELD_V2_STAY, BASE_SHIELD_V2_PLAN and
+--      the engine-exact shell walk, as the arm), and the shield arm has
+--      a wall plan for this pill (builder.bsv2_pick via M.refuel_wall_trip;
+--      no plan = no wall = old price). The wall trip cost goes on.
+-- Returns nil (knob off / not exactly one pill: no chip), false, chip (old
+-- price; why), or true, r: r.pill, r.id, r.chip. The caller takes the
+-- pill layer off the pad danger (the pad is then priced as one no pill
+-- reaches). On M, not module locals: this chunk is at Lua's 200-local cap.
+function M.refuel_single_pill_free(state, world, info, obj, tmx, tmy, now)
+  if not C.REFUEL_SINGLE_PILL_FREE or not info or not obj then return nil end
+  local mx, my = obj.mx, obj.my
+  local thresh = (C.PILL_FIRE_RANGE or 8) + (C.REFUEL_PAD_TANK_OFFSET or 0.7071)
+  local pid, p, n = nil, nil, 0
+  for id, q in pairs(world and world.pills or {}) do
+    if (q.owner == "hostile" or q.owner == "neutral")
+       and (q.health or 0) > 0
+       and not q.in_tank and not q.carrier and not q._synth_carry
+       and q.mx and q.my and U.edist(q.mx, q.my, mx, my) <= thresh then
+      n = n + 1
+      if n > 1 then return nil end
+      pid, p = id, q
+    end
+  end
+  if n ~= 1 then return nil end
+  local function skip(why)
+    return false, string.format(" single_pill_free_skip{#%s %s}", tostring(pid), why)
+  end
+  if obj.owner ~= "friendly" then return skip("not our base") end
+  local how, trip = nil, 0
+  local whp = PF.wall_hp_between(p.mx, p.my, mx, my)
+  if whp > 0 then
+    -- (b) Andrew, Dec 14: "if it has no builder and there's already a
+    -- bunch of walls it's ok to use though". A standing wall already
+    -- blocks the shell line: free with or without a builder.
+    how = string.format("walled hp=%s", tostring(whp))
+  else
+    -- (a) a blocker can be built: needs a live builder.
+    if info.man_status == C.LGM_DEAD then return skip("builder_dead, open line") end
+    local kind = M.refuel_shield_spot(world, p.mx, p.my, mx, my)
+    if not kind then return skip("no_wall_spot") end
+    local need = C.BASE_SHIELD_BUILD_COST or 2
+    if kind == "river" then
+      need = need + ((C.ROAD_BUILD_TERRAIN and C.ROAD_BUILD_TERRAIN[C.T_RIVER]) or 2)
+    end
+    local trees = info.trees or 0
+    if trees < need and #require("builder").bss_forests(mx, my) == 0 then
+      return skip(string.format("no_wood trees=%d need=%d forests=0", trees, need))
+    end
+    local BSV2 = require("base_shield_v2")
+    if C.BASE_SHIELD_V2_STAY and C.BASE_SHIELD_V2_PLAN and BSV2.exact_sim() then
+      local angry, I, _, Ia = BSV2.pill_angry_skip(state, world, info, mx, my, p, tmx, tmy, now)
+      if angry then
+        return skip(string.format("anger %.2f iv_arrive %d: too angry",
+          require("pt2_attack").anger_now(p, now), Ia or I or 0))
+      end
+    end
+    -- Andrew, Dec 15: keep the shielded price's wall trip cost for (a).
+    -- The shield arm must pick this pill and have a wall plan for it; no
+    -- plan means no wall, so the old price stays.
+    local sp, gt, c, walls, none = M.refuel_wall_trip(state, world, mx, my)
+    if sp ~= p then
+      if sp then
+        return skip(string.format("shield picks pill at (%d,%d) first", sp.mx, sp.my))
+      end
+      return skip(none and "no wall plan" or "no shell reaches the pad")
+    end
+    trip = c
+    how = string.format("%s wall trees=%d trip %dgt walls %d cost %.1f", kind, trees,
+      gt, #walls, trip)
+  end
+  return true, {
+    pill = p, id = pid, cost = trip,
+    chip = string.format(" single_pill_free{#%s at %.1f, %s}", tostring(pid),
+      U.edist(p.mx, p.my, mx, my), how),
   }
 end
 
@@ -1044,6 +1175,10 @@ local function nearest_resupply_base(world, tmx, tmy, in_boat, ammo, state, info
                                      danger_weight, cur_mx, cur_my, danger_reject)
   danger_weight = danger_weight or C.REFUEL_DANGER_WEIGHT
   local best_score = math.huge
+  -- C.REFUEL_TRAVEL_WEIGHT: bases are ranked on best_rank (score + the
+  -- extra travel weight); best_score stays the winner's unweighted score.
+  local best_rank = math.huge
+  local _tw = M.refuel_tw()
   local best_id, best = nil, nil
   local now = state and state.tick or 0
   local candidates = {}
@@ -1115,7 +1250,9 @@ local function nearest_resupply_base(world, tmx, tmy, in_boat, ammo, state, info
         -- is priced (a far padsafe or far own base can win, rule C).
         -- A C.REFUEL_ANGRY_PILL_MOVE pin (state._refuel_angry): no early
         -- exit either, the pinned base must be priced.
-        if best_score ~= math.huge and U.rdist(tmx, tmy, b.mx, b.my) > best_score
+        -- (best_rank: a rank is never under its score, and the score is
+        -- never under the straight-line travel, so the bound still holds.)
+        if best_rank ~= math.huge and U.rdist(tmx, tmy, b.mx, b.my) > best_rank
            and not M.refuel_carry_safe_on(info)
            and not (state and state._refuel_angry) then
           goto skip
@@ -1166,6 +1303,21 @@ local function nearest_resupply_base(world, tmx, tmy, in_boat, ammo, state, info
           }
           goto skip
         end
+        -- C.REFUEL_SINGLE_PILL_FREE: exactly one pill reaches our pad and a
+        -- blocker is possible: price the pad as one no pill reaches (after
+        -- the padadj / unshieldable rejects, before the danger reject).
+        local _spf_chip, _spf_cost = "", 0
+        if not _pad_safe and state and b.owner == "friendly" then
+          local ok, r = M.refuel_single_pill_free(state, world, info, b, tmx, tmy, now)
+          if ok == true then
+            _pad_removed = threat.pill_at(b.mx, b.my) or 0
+            danger = math.max(0, danger - _pad_removed)
+            _spf_cost = r.cost or 0
+            _spf_chip = r.chip
+          elseif ok == false then
+            _spf_chip = r
+          end
+        end
         -- When fleeing at critical armour, hard-reject bases that are too
         -- dangerous to sit at.  No point driving to a base where you'll die
         -- before the refuel completes.
@@ -1180,7 +1332,8 @@ local function nearest_resupply_base(world, tmx, tmy, in_boat, ammo, state, info
           }
           goto skip
         end
-        local score  = travel + danger * danger_weight
+        -- (+ the REFUEL_SINGLE_PILL_FREE wall trip, case (a); else 0)
+        local score  = travel + danger * danger_weight + _spf_cost
         -- Staleness penalty for neutral bases (might have been captured)
         if b.owner == "neutral" and b.last_seen and now > 0 then
           local age = now - b.last_seen
@@ -1247,10 +1400,21 @@ local function nearest_resupply_base(world, tmx, tmy, in_boat, ammo, state, info
         -- score above, so it scales with the trip.
         local low_mult, low_d = refuel_low_stock_mult(b, info, state, now)
         score = score * low_mult
+        -- C.REFUEL_TRAVEL_WEIGHT: the rank adds (W - 1) x the travel part
+        -- of the path (route danger left out), through the same low-stock
+        -- multiply. Only the pick uses it; the row keeps `score`.
+        local rank, _tw_chip = score, ""
+        if _tw and score < 1e29 then
+          local tv = M.refuel_travel_part(tmx, tmy, b.mx, b.my, in_boat and 1 or 0, info, travel)
+          if type(tv) == "number" and tv < 1e29 then
+            rank = score + (_tw - 1) * tv * low_mult
+            _tw_chip = string.format(" tw{x%g travel %.1f rank %.1f}", _tw, tv, rank)
+          end
+        end
         candidates[#candidates + 1] = {
           id = id, mx = b.mx, my = b.my, own = b.owner,
           travel = travel, danger = danger, dw = danger_weight,
-          score = score, hyst = hysteresis, contested = contested,
+          score = score, rank = rank, hyst = hysteresis, contested = contested,
           low_mult = low_mult, low_d = low_d,
           pad_safe = _pad_safe, pad_pill = _pad_id, pad_dist = _pad_dist,
           pad_removed = (_pad_removed > 0) and _pad_removed or nil,
@@ -1266,8 +1430,8 @@ local function nearest_resupply_base(world, tmx, tmy, in_boat, ammo, state, info
           _c_tok = string.format(" CONTESTED{n=%d handled=%d pen=%.0f}",
                                  contest_n, contest_h, contest_pen)
         end
-        if score < best_score then
-          best_score = score; best_id = id; best = b
+        if rank < best_rank then
+          best_rank = rank; best_score = score; best_id = id; best = b
         end
       end
       ::skip::
@@ -1279,9 +1443,10 @@ local function nearest_resupply_base(world, tmx, tmy, in_boat, ammo, state, info
   if cur_mx and best_id then
     for _, cd in ipairs(candidates) do
       if cd.mx == cur_mx and cd.my == cur_my and not cd.reject then
-        if M.refuel_stick(state, "eval_refuel", cd.id, cd.score, best_id, best_score)
+        if M.refuel_stick(state, "eval_refuel", cd.id, cd.rank or cd.score, best_id, best_rank)
            and world.bases[cd.id] then
-          best_score = cd.score; best_id = cd.id; best = world.bases[cd.id]
+          best_score = cd.score; best_rank = cd.rank or cd.score
+          best_id = cd.id; best = world.bases[cd.id]
         end
         break
       end
@@ -1295,13 +1460,13 @@ local function nearest_resupply_base(world, tmx, tmy, in_boat, ammo, state, info
     for _, cd in ipairs(candidates) do
       if not cd.reject and (cd.score or -1) >= 0 and world.bases[cd.id] then
         local e = { id = cd.id, b = world.bases[cd.id], travel = cd.travel,
-                    pad_safe = cd.pad_safe, score = cd.score }
+                    pad_safe = cd.pad_safe, score = cd.score, rank = cd.rank or cd.score }
         list[#list + 1] = e
         if cd.id == best_id then old = e end
       end
     end
     local e, chip = M.refuel_carry_choose(state, info, list, old, function(x, y)
-      return x.score < y.score or (x.score == y.score and tostring(x.id) < tostring(y.id))
+      return x.rank < y.rank or (x.rank == y.rank and tostring(x.id) < tostring(y.id))
     end)
     if e then
       best_score, best_id, best = e.score, e.id, e.b
@@ -16345,8 +16510,26 @@ function M.step_eval_queue(state, world, info)
       -- C.REFUEL_SHIELDED_PRICE (M.refuel_shield_price): one calm pill
       -- shoots the pad and the base shield would stop it: its danger comes
       -- off and the wall trip goes on (_sp_cost, in the sum below).
+      -- C.REFUEL_SINGLE_PILL_FREE (M.refuel_single_pill_free): exactly one
+      -- pill reaches our pad and a blocker is possible: the pad is priced
+      -- as one no pill reaches (pill layer off, so no x danger penalty from
+      -- it and no angry-pill-at-base cost for it). Case (a), a new wall:
+      -- the shielded price's wall trip goes on (_sp_cost); case (b), a
+      -- standing wall: no trip. The shield price itself is not run then.
+      local _spf_ok, _spf_r, _spf_chip = nil, nil, ""
       local _sp_ok, _sp_r, _sp_cost, _sp_chip = nil, nil, 0, ""
       if not _pad_safe then
+        _spf_ok, _spf_r = M.refuel_single_pill_free(state, world, info, obj, tmx, tmy, now)
+        if _spf_ok then
+          _pad_removed = threat.pill_at(obj.mx, obj.my) or 0
+          danger_val = math.max(0, danger_val - _pad_removed)
+          _sp_cost = _spf_r.cost or 0   -- (a): the wall trip; (b): 0
+          _spf_chip = _spf_r.chip
+        elseif _spf_ok == false then
+          _spf_chip = _spf_r
+        end
+      end
+      if not _pad_safe and not _spf_ok then
         _sp_ok, _sp_r = M.refuel_shield_price(state, world, info, obj, tmx, tmy, now)
         if _sp_ok then
           danger_val = _sp_r.rest
@@ -16400,6 +16583,7 @@ function M.step_eval_queue(state, world, info)
       for _, pt in ipairs(pill_threats_p1) do
         if pt.anger and pt.anger > C.ANGRY_REFUEL_THRESHOLD
            and not (_sp_ok and pt.pill == _sp_r.pill)
+           and not (_spf_ok and pt.pill == _spf_r.pill)
            and pt.pill and U.rdist(pt.pill.mx, pt.pill.my, obj.mx, obj.my) <= C.PILL_FIRE_RANGE then
           contested_cost = math.max(contested_cost, C.ANGRY_PILL_AT_BASE_PENALTY)
           break
@@ -16429,6 +16613,24 @@ function M.step_eval_queue(state, world, info)
       -- danger penalty above; the additive ally/hop terms below come after.
       local _low_mult, _low_d = refuel_low_stock_mult(obj, info, state, now)
       score = score * _low_mult
+      -- C.REFUEL_TRAVEL_WEIGHT: the extra the base RANK adds, (W - 1) x the
+      -- travel part of raw_cost, through the same x danger and x low-stock
+      -- multiplies. Not in `score`: finalize_pools ranks on score + _tw_extra
+      -- and the winner keeps `score`.
+      local _tw_extra, _tw_travel = nil, nil
+      do
+        local tw = M.refuel_tw()
+        if tw and raw_cost < 1e29 then
+          _tw_travel = M.refuel_travel_part(tmx, tmy, cost_dx, cost_dy, boat_flag, info, raw_cost)
+          if type(_tw_travel) == "number" and _tw_travel < 1e29 then
+            _tw_extra = (tw - 1) * _tw_travel
+                      * (_safe_refuel and 1 or (C.REFUEL_DANGER_PENALTY or (1 / 0.75)))
+                      * _low_mult
+          else
+            _tw_travel = nil
+          end
+        end
+      end
 
       -- Ally-claimed SOFT penalty: +ALLY_CLAIMED_REFUEL_PENALTY for EACH ally
       -- currently broadcasting refuel_at_base on THIS base. Refuel is NOT in
@@ -16545,6 +16747,9 @@ function M.step_eval_queue(state, world, info)
         _low_mult = (_low_mult ~= 1.0) and _low_mult or nil,
         _low_d = _low_d,
         _shield_price = _sp_ok and _sp_cost or nil,
+        _single_pill_free = _spf_ok and _spf_r.id or nil,
+        _single_pill_free_trip = _spf_ok and _sp_cost or nil,
+        _tw_extra = _tw_extra, _tw_travel = _tw_travel,
       }
 
       pr.candidates[#pr.candidates + 1] = {
@@ -16553,7 +16758,7 @@ function M.step_eval_queue(state, world, info)
         -- rederive_pool_partial_best (run at finalize) re-derives the pool
         -- winner from cand.cost + cand.obj; without these it would reset
         -- best_obj to nil and refuel would never win after a replan.
-        cost = score, obj = obj,
+        cost = score, obj = obj, tw_extra = _tw_extra,
       }
       if score < pr.best_cost then
         pr.best_cost = score; pr.best_id = id; pr.best_obj = obj
@@ -19995,6 +20200,32 @@ function M.finalize_pools(state, world, info)
   -- Combat look-ahead: if best non-refuel goal is attack_pill, factor in
   -- how much armour/shells we'll need for the fight
   local pr1 = partial[1]
+  -- C.REFUEL_TRAVEL_WEIGHT: rank each usable base on cost + its _tw_extra
+  -- (the extra weight on its travel part) and take the lowest rank as the
+  -- pool winner. best_cost stays the winner's unweighted cost, so refuel
+  -- meets the other goals at today's price. The stick and the carry pick
+  -- below compare ranks too. Knob off: rank = cost, nothing changes.
+  local _tw1 = M.refuel_tw()
+  local function rank1(cand)
+    local ce = state.cost_cache and state.cost_cache["1:" .. tostring(cand.id)]
+    return cand.cost + (cand.tw_extra or (ce and ce._tw_extra) or 0)
+  end
+  local tw_chip
+  if _tw1 and pr1 and pr1.candidates then
+    local bid, bc, br, bo = nil, math.huge, math.huge, nil
+    local parts = {}
+    for _, cand in ipairs(pr1.candidates) do
+      local ce = state.cost_cache and state.cost_cache["1:" .. tostring(cand.id)]
+      local o = cand.obj or (world.bases and world.bases[cand.id])
+      if o and type(cand.cost) == "number" and cand.cost < 1e29 and not (ce and ce._reject) then
+        local r = rank1(cand)
+        parts[#parts + 1] = string.format("#%s:%.0f", tostring(cand.id), r)
+        if r < br then bid, bc, br, bo = cand.id, cand.cost, r, o end
+      end
+    end
+    if bid then pr1.best_id, pr1.best_cost, pr1.best_obj = bid, bc, bo end
+    tw_chip = string.format(" tw{x%g rank=[%s]}", _tw1, table.concat(parts, ","))
+  end
   -- C.REFUEL_BASE_STICK_MARGIN (Dec 10 2026, g016 bot1 #6/#14 flip-flop):
   -- keep the current refuel / flee target base unless the pool's cheapest
   -- base beats it by more than the margin. The kept base keeps its real
@@ -20006,13 +20237,14 @@ function M.finalize_pools(state, world, info)
   local nf_blocked = (C.BASE_SHIELD_NOFOREST_REJECT_TICKS or 0) > 0 and M.refuel_pad_blocked or nil
   if nf_blocked and pr1 and pr1.best_obj and pr1.candidates
      and nf_blocked(state, pr1.best_obj.mx, pr1.best_obj.my) then
-    local bid, bc, bo = nil, math.huge, nil
+    local bid, bc, br, bo = nil, math.huge, math.huge, nil
     for _, cand in ipairs(pr1.candidates) do
       local o = cand.obj or (world.bases and world.bases[cand.id])
       local ce = state.cost_cache and state.cost_cache["1:" .. tostring(cand.id)]
-      if o and type(cand.cost) == "number" and cand.cost < bc and not (ce and ce._reject)
+      if o and type(cand.cost) == "number" and cand.cost < 1e29 and rank1(cand) < br
+         and not (ce and ce._reject)
          and not nf_blocked(state, o.mx, o.my) then
-        bid, bc, bo = cand.id, cand.cost, o
+        bid, bc, br, bo = cand.id, cand.cost, rank1(cand), o
       end
     end
     pr1.best_id, pr1.best_cost, pr1.best_obj = bid, bid and bc or math.huge, bo
@@ -20023,15 +20255,22 @@ function M.finalize_pools(state, world, info)
        and (g.kind == "refuel_at_base" or g.kind == "flee_to_base")
        and (C.REFUEL_BASE_STICK_MARGIN or 0) > 0
        and not (nf_blocked and nf_blocked(state, g.mx, g.my)) then
-      local ck, cc = nil, math.huge
+      local ck, cc, cr = nil, math.huge, math.huge
+      local best_r = pr1.best_cost
       for _, cand in ipairs(pr1.candidates) do
+        local ce = state.cost_cache and state.cost_cache["1:" .. cand.id]
         if cand.mx == g.mx and cand.my == g.my and type(cand.cost) == "number" then
-          local ce = state.cost_cache and state.cost_cache["1:" .. cand.id]
-          if not (ce and ce._reject) and cand.cost < cc then ck, cc = cand, cand.cost end
+          if not (ce and ce._reject) and rank1(cand) < cr then
+            ck, cc, cr = cand, cand.cost, rank1(cand)
+          end
+        end
+        -- The winner's rank (C.REFUEL_TRAVEL_WEIGHT; = its cost when off).
+        if cand.id == pr1.best_id and type(cand.cost) == "number" and cand.cost == pr1.best_cost then
+          best_r = rank1(cand)
         end
       end
       local kobj = ck and (ck.obj or (world.bases and world.bases[ck.id]))
-      if kobj and M.refuel_stick(state, "pool1", ck.id, cc, pr1.best_id, pr1.best_cost) then
+      if kobj and M.refuel_stick(state, "pool1", ck.id, cr, pr1.best_id, best_r) then
         pr1.best_id, pr1.best_cost, pr1.best_obj = ck.id, cc, kobj
       end
     end
@@ -20050,15 +20289,15 @@ function M.finalize_pools(state, world, info)
         local e = by_id[cand.id]
         if not e then
           e = { id = cand.id, b = o, travel = ce.raw, pad_safe = ce._pad_safe and true or false,
-                cost = cand.cost }
+                cost = cand.cost, rank = rank1(cand) }
           by_id[cand.id] = e; list[#list + 1] = e
-        elseif cand.cost < e.cost then
-          e.cost = cand.cost
+        elseif rank1(cand) < e.rank then
+          e.cost, e.rank = cand.cost, rank1(cand)
         end
       end
     end
     local e, chip = M.refuel_carry_choose(state, info, list, by_id[pr1.best_id], function(x, y)
-      return x.cost < y.cost or (x.cost == y.cost and tostring(x.id) < tostring(y.id))
+      return x.rank < y.rank or (x.rank == y.rank and tostring(x.id) < tostring(y.id))
     end)
     if e then
       pr1.best_id, pr1.best_cost, pr1.best_obj = e.id, e.cost, e.b
