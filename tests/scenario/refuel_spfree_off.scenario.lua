@@ -20,20 +20,23 @@
 --   Pill (102,125): neutral, armour 15, calm, 6 squares north of NEAR. It
 --     reaches NEAR only, not FAR and not the spawn. Its line to NEAR is open.
 --   A forest patch at (104..106,133..135), off the pill's line.
---   p0 (HELM): armour 10 (under ARMOUR_LOW 15), 20 shells, 6 trees, 0 mines,
---     builder in the tank.
+--   p0 (HELM): armour 20, 0 shells (under SHELLS_LOW 19, so it refuels), 6
+--     trees, 0 mines, builder in the tank. Armour 20 = the
+--     REFUEL_TW_SPF_MIN_ARMOUR floor (Andrew, Dec 15 2026: single pill free
+--     only for tanks with 20 armour or more); under it the rule is off.
 -- Both runs pin REFUEL_SHIELDED_PRICE false and REFUEL_TRAVEL_WEIGHT 1.0, so
 -- only the free-pill knob differs. (With REFUEL_SHIELDED_PRICE on, NEAR is
 -- already a wall trip: see shieldprice_a_off / _on.)
 --
--- Counted: the base where p0's armour first goes up ("near" / "far"), and
+-- Counted: the base where p0's armour or shells first go up ("near" /
+-- "far"), and
 -- the walls the builder built while p0 was within 3 squares of NEAR.
 --
 -- PASS (the script verdict):
---   bug (refuel_spfree_off): the first armour drink is at FAR. p0 drives
+--   bug (refuel_spfree_off): the first drink is at FAR. p0 drives
 --        past the one-pill base to the clean far base.
 --   fix (refuel_spfree_on): single_pill_free is logged (the print2 gate),
---        the first armour drink is at NEAR, and neither p0 nor its builder
+--        the first drink is at NEAR, and neither p0 nor its builder
 --        died. A wall before the drink is NOT required: the shield's
 --        first_fire gate waits for the calm pill to fire before it walls,
 --        so p0 may drink at NEAR first (Andrew, Dec 15 2026).
@@ -55,10 +58,10 @@ local FAR  = { 140, 131 }
 local PILL = { 102, 125 }
 local FORESTS = { { 104, 133 }, { 105, 133 }, { 106, 133 }, { 104, 134 }, { 105, 134 }, { 106, 134 }, { 104, 135 }, { 105, 135 } }
 local SPAWN = { 112, 134 }
-local ARMOUR0, SHELLS0, TREES0 = 10, 20, 6
+local ARMOUR0, SHELLS0, TREES0 = 20, 0, 6
 
 local A = { stocked = false, filled = false, next_stock = 300, flip = 0,
-            near_n = nil, far_n = nil, drank_at = nil, drank_t = nil, last_arm = nil,
+            near_n = nil, far_n = nil, drank_at = nil, drank_t = nil, last_arm = nil, last_sh = nil,
             walls_near = 0, first_wall_t = nil, lgm_dead = 0, tank_dead = 0,
             came_near = nil }
 
@@ -130,15 +133,17 @@ function on_tick(g, tick)
     A.came_near = tick
     g.log(string.format("%s_ARENA at_near t=%d arm=%d", TAG, tick, t.armour))
   end
-  if A.last_arm and t.armour > A.last_arm and not A.drank_at then
+  if A.last_arm and (t.armour > A.last_arm or t.shells > A.last_sh) and not A.drank_at then
     if t.mx == FAR[1] and t.my == FAR[2] then A.drank_at = "far"
     elseif t.mx == NEAR[1] and t.my == NEAR[2] then A.drank_at = "near" end
     if A.drank_at then
       A.drank_t = tick
-      g.log(string.format("%s_DRANK t=%d at=%s arm=%d->%d walls_near=%d", TAG, tick, A.drank_at, A.last_arm, t.armour, A.walls_near))
+      g.log(string.format("%s_DRANK t=%d at=%s arm=%d->%d sh=%d->%d walls_near=%d", TAG, tick, A.drank_at,
+        A.last_arm, t.armour, A.last_sh, t.shells, A.walls_near))
     end
   end
   A.last_arm = t.armour
+  A.last_sh = t.shells
   if tick % 500 == 0 then
     local b = g.builder(p0)
     g.log(string.format("%s_STATE t=%d tank=(%d,%d) arm=%d sh=%d trees=%d lgm=%s", TAG,

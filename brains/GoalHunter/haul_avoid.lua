@@ -372,7 +372,7 @@ function M.flee_pick(state, world, info, tmx, tmy, boat, base, bid, bdist, cands
       if t and t < 1e29 then
         local tw = 0
         local G = require("goals")
-        local w = G.refuel_tw()
+        local w = G.refuel_tw(info)
         if w then
           local tv = G.refuel_travel_part(tmx, tmy, b.mx, b.my, boat and 1 or 0, info, t)
           if type(tv) == "number" and tv < 1e29 then tw = (w - 1) * tv end

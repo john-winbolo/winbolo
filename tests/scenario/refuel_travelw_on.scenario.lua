@@ -1,4 +1,4 @@
--- refuel_travelw_on -- REFUEL_TRAVEL_WEIGHT 1.5 for p0 (the FIXED run).
+-- refuel_travelw_on -- REFUEL_TRAVEL_WEIGHT 1.2 for p0 (the FIXED run).
 -- REFIT pair refuel_travelw_off / refuel_travelw_on (2026-12-15):
 --   REFUEL_TRAVEL_WEIGHT (goals.lua M.refuel_tw): the refuel base ranking
 --   weights the travel part of each base's cost by this factor. The winner
@@ -7,23 +7,25 @@
 --
 -- THE CASE IS STAGED (no game replay). Two clean own bases, no pills, no
 -- enemies. The nearer base costs a little more to use for a reason that is
--- not travel: it holds only 10 shells, so the depletion penalty
--- (REFUEL_DEPLETION_PENALTY 80 x (1 - 10/19) = 37.9) applies. That small
+-- not travel: it holds only 11 shells, so the depletion penalty
+-- (REFUEL_DEPLETION_PENALTY 80 x (1 - 11/19) = 33.7) applies. That small
 -- non-travel cost is more than the extra travel to the far base (15 more
 -- squares of grass = 30), so the unweighted pick is the FAR base. With the
--- travel part x1.5 the extra travel costs 45, so the NEAR base ranks first.
---   cost (unweighted):  NEAR 8 + 45 + 37.9 = 90.9   FAR 38 + 45 = 83.0
---   rank (x1.5 travel): NEAR 90.9 + 4 = 94.9        FAR 83.0 + 19 = 102.0
--- Each margin is about 7 (3 to 4 squares of grass). Both bases are on row
--- 131 on opposite sides of p0, so the gap stays the same while p0 drives.
+-- travel part x1.2 (Andrew, Dec 15 2026: 1.5 -> 1.2) the extra travel costs
+-- 36, so the NEAR base ranks first.
+--   cost (unweighted):  NEAR 8 + 45 + 33.7 = 86.7   FAR 38 + 45 = 83.0
+--   rank (x1.2 travel): NEAR 86.7 + 1.6 = 88.3      FAR 83.0 + 7.6 = 90.6
+-- The margins are about 3.7 and 2.3 (1 to 2 squares of grass). When p0
+-- drives toward the base it picked, that base's lead grows.
+-- p0 has 40 armour, over the REFUEL_TW_SPF_MIN_ARMOUR floor (20).
 --
 -- Map: tests/scenario/maps/refuel_travelw_on.map (a copy of
 -- bsv2_shield_a_corner.map, the other map of the pair is the same file):
 -- open grass 92..160, one base at (102,131), the spawn pond at (112,134).
 -- The script sets:
 --   FAR base  (102,131) (the map's base): ours, 90/90/90.
---   NEAR base (125,131) (added): ours, armour 90, 10 shells, 0 mines.
---     10 shells is put back every 3 s until p0 first drinks anywhere.
+--   NEAR base (125,131) (added): ours, armour 90, 11 shells, 0 mines.
+--     11 shells is put back every 3 s until p0 first drinks anywhere.
 --   p0 (HELM) is put on (121,131), facing north, with 40 armour, 0 shells,
 --     0 trees, 0 mines. NEAR is 4 squares east, FAR 19 squares west. NEAR is
 --     inside the base status range (7 squares), so p0 sees its 10 shells at
@@ -43,16 +45,16 @@
 -- Brain t is half the game tick (3,000 = 1 min).
 --
 -- GATE: ticks=6000 bots=0 ai=yesfull gametype=open
--- GATE: print2=tw\{x1\.5 rank=
+-- GATE: print2=tw\{x1\.2 rank=
 
-local TOKENS = "cfg=REFUEL_SINGLE_PILL_FREE=false;cfg=REFUEL_TRAVEL_WEIGHT=1.5"
+local TOKENS = "cfg=REFUEL_SINGLE_PILL_FREE=false;cfg=REFUEL_TRAVEL_WEIGHT=1.2"
 local WANT   = "fix"          -- "bug" or "fix"
 local TAG    = "TRAVELW"
 local p0 = 0
 local START = { 121, 131 }
 local NEAR  = { 125, 131 }
 local FAR   = { 102, 131 }
-local NEAR_SHELLS = 10
+local NEAR_SHELLS = 11
 local SPAWN = { 112, 134 }
 local ARMOUR0, SHELLS0 = 40, 0
 

@@ -878,10 +878,22 @@ function M.refuel_wall_trip(state, world, mx, my)
   return sp, gt, gt / (C.REPAIR_DEAD_GRASS_TICKS_PER_TILE or 16), walls or {}, none
 end
 
--- ── C.REFUEL_TRAVEL_WEIGHT (2026-12-14, Andrew approved 1.5) ────────────
--- The weight, or nil when the rule is off (1.0; a value under 1 acts as 1).
+-- ── C.REFUEL_TW_SPF_MIN_ARMOUR (2026-12-15, Andrew approved 20) ─────────
+-- true when our armour is high enough for REFUEL_TRAVEL_WEIGHT and
+-- REFUEL_SINGLE_PILL_FREE. Below the floor both rules are off and the
+-- refuel pick is the one before them. No info = no armour known = off.
+function M.refuel_tw_spf_armour_ok(info)
+  local floor = C.REFUEL_TW_SPF_MIN_ARMOUR or 0
+  if floor <= 0 then return true end
+  return info ~= nil and (info.armour or 0) >= floor
+end
+
+-- ── C.REFUEL_TRAVEL_WEIGHT (2026-12-14, Andrew approved 1.5; 1.2 Dec 15) ─
+-- The weight, or nil when the rule is off (1.0; a value under 1 acts as 1)
+-- or our armour is under C.REFUEL_TW_SPF_MIN_ARMOUR.
 -- On M, not module locals: this chunk is at Lua's 200-local cap.
-function M.refuel_tw()
+function M.refuel_tw(info)
+  if not M.refuel_tw_spf_armour_ok(info) then return nil end
   local w = C.REFUEL_TRAVEL_WEIGHT or 1
   if w > 1 then return w end
   return nil
@@ -923,12 +935,14 @@ end
 --      the engine-exact shell walk, as the arm), and the shield arm has
 --      a wall plan for this pill (builder.bsv2_pick via M.refuel_wall_trip;
 --      no plan = no wall = old price). The wall trip cost goes on.
+-- Off below C.REFUEL_TW_SPF_MIN_ARMOUR (Andrew, Dec 15): nil, no chip.
 -- Returns nil (knob off / not exactly one pill: no chip), false, chip (old
 -- price; why), or true, r: r.pill, r.id, r.chip. The caller takes the
 -- pill layer off the pad danger (the pad is then priced as one no pill
 -- reaches). On M, not module locals: this chunk is at Lua's 200-local cap.
 function M.refuel_single_pill_free(state, world, info, obj, tmx, tmy, now)
   if not C.REFUEL_SINGLE_PILL_FREE or not info or not obj then return nil end
+  if not M.refuel_tw_spf_armour_ok(info) then return nil end
   local mx, my = obj.mx, obj.my
   local thresh = (C.PILL_FIRE_RANGE or 8) + (C.REFUEL_PAD_TANK_OFFSET or 0.7071)
   local pid, p, n = nil, nil, 0
@@ -1197,7 +1211,7 @@ local function nearest_resupply_base(world, tmx, tmy, in_boat, ammo, state, info
   -- C.REFUEL_TRAVEL_WEIGHT: bases are ranked on best_rank (score + the
   -- extra travel weight); best_score stays the winner's unweighted score.
   local best_rank = math.huge
-  local _tw = M.refuel_tw()
+  local _tw = M.refuel_tw(info)
   local best_id, best = nil, nil
   local now = state and state.tick or 0
   local candidates = {}
@@ -17422,7 +17436,7 @@ function M.step_eval_queue(state, world, info)
       -- and the winner keeps `score`.
       local _tw_extra, _tw_travel = nil, nil
       do
-        local tw = M.refuel_tw()
+        local tw = M.refuel_tw(info)
         if tw and raw_cost < 1e29 then
           _tw_travel = M.refuel_travel_part(tmx, tmy, cost_dx, cost_dy, boat_flag, info, raw_cost)
           if type(_tw_travel) == "number" and _tw_travel < 1e29 then
@@ -21240,7 +21254,7 @@ function M.finalize_pools(state, world, info)
   -- pool winner. best_cost stays the winner's unweighted cost, so refuel
   -- meets the other goals at today's price. The stick and the carry pick
   -- below compare ranks too. Knob off: rank = cost, nothing changes.
-  local _tw1 = M.refuel_tw()
+  local _tw1 = M.refuel_tw(info)
   local function rank1(cand)
     local ce = state.cost_cache and state.cost_cache["1:" .. tostring(cand.id)]
     return cand.cost + (cand.tw_extra or (ce and ce._tw_extra) or 0)
