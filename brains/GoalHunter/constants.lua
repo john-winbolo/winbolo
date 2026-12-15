@@ -2014,6 +2014,28 @@ M.HAUL_AVOID_COVER = true
 -- under the fire of pill #1. It flipped 8 times, never left, armour 10 -> 0.
 -- Log: HAUL_FLEE_BASE "sticky". false = the old pick. KEEL / MAST: false.
 M.HAUL_FLEE_REFUEL_STICKY = true
+-- HAUL_FLEE_NEAR_BASE (2026-12-14, HELM, REFIT g31b0_flee): the haul flee
+-- base pick (haul_avoid.lua M.flee_pick) weighs the trip, not only the route
+-- score.
+--   * A pill that already fires on our own square counts on a route square
+--     only when that square is nearer to it than we are. Every route starts
+--     in its fire; a route that moves away from it is no worse.
+--   * Equal route score: the lower cost wins (the refuel scorer's cost,
+--     + ALLY_CLAIMED_REFUEL_PENALTY for each ally on the pad (our view) or
+--     claiming it by refuel_at_base / flee_to_base, the pool-1 claim rule).
+--     The current base is kept only within REFUEL_BASE_STICK_MARGIN. Before,
+--     it was kept on any tie, whatever the cost.
+--   * Each replan re-checks the pick with the costs of that tick.
+-- No new numbers. Debug session 20261214_194648_1_hvm12_g31chew_L part 1
+-- bot0 t=4903: 2 pills aboard, builder dead, armour 15 at (121,133). #4
+-- (110,138) cost 117 lost to #12 (112,115) cost 153: the #4 route's first
+-- square (120,133) was at 8.0 from pill #13 (128,133), and the tank stood
+-- at 7.0 from it. To t=5750 #12 stayed kept on a tie (both route 0), while
+-- the refuel scorer ranked #4 61, #5 71, #12 163 at t=5300 and the tank
+-- passed 1 square from #4 at t=5175. Ally p1 sat on #12 from t=5275.
+-- Logs: HAUL_FLEE_NEAR, REFUEL_STICK site=haul_flee. false = the old pick.
+-- KEEL / MAST: false.
+M.HAUL_FLEE_NEAR_BASE = true
 -- HAUL_LOW_TREES_NO_ENGAGE (Andrew, 2026-12-06, HELM): "engaging without
 -- enough trees to panic build is stupid choice". A pill aboard, fewer trees
 -- than one pill place (PILL_PLACE_TREE_COST) and a visible enemy tank within
@@ -13177,6 +13199,8 @@ M.PRESETS = {
     HAUL_AVOID_COVER = false,
     -- 2026-12-06: the haul flee re-chose its base with the builder out on a job (old rule).
     HAUL_FLEE_REFUEL_STICKY = false,
+    -- 2026-12-14: the haul flee base pick kept the current base on a route-score tie and counted a pill already on us (old rule).
+    HAUL_FLEE_NEAR_BASE = false,
     -- 2026-12-10: the repair split handed a pill missing < 4 hp to a pool with no row for it (old rule).
     REPAIR_SPLIT_TOPUP_MIN_ALWAYS = false,
     -- 2026-12-10: the refuel base choice kept no current base; the cheapest base won (old rule).
@@ -14237,6 +14261,7 @@ M.PRESETS.mast = {
   HAUL_SPLIT_AIM_HOLD_EARLIER       = false,  -- 2.2.1: a take in aim was always past the point of no return
   HAUL_AVOID_COVER                  = false,  -- 2.2.1: hauling with no builder took any goal; flee to the cheapest base
   HAUL_FLEE_REFUEL_STICKY           = false,  -- 2.2.1: the haul flee did not keep the refuel base
+  HAUL_FLEE_NEAR_BASE               = false,  -- 2026-12-14: 2.2.1 picked the haul flee base by route score, then kept it on ties
   REPAIR_SPLIT_TOPUP_MIN_ALWAYS     = false,  -- 2.2.1: the repair split handed small topups to a pool with no row
   REFUEL_BASE_STICK_MARGIN          = 0,      -- 2.2.1: the refuel base choice kept no current base; the cheapest won
   REPOSITION_REQUIRE_BACK_SURPLUS   = false,  -- 2.2.1: any back pill could be the reposition pick with no back surplus
