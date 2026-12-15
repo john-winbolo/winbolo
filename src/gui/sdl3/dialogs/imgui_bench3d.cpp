@@ -667,6 +667,10 @@ static const char *whyNoRuns(const SettingsRenderCtx *ctx) {
     if (ctx != nullptr && ctx->inGame) {
         return langGetText(STR_BENCH3D_WHY_IN_GAME);
     }
+    /* The lobby has to go on drawing and answering its server. */
+    if (ctx != nullptr && ctx->inLobby) {
+        return langGetText(STR_BENCH3D_WHY_IN_LOBBY);
+    }
     if (view == SDL3DRAW_SCENE3D_NEXT_START) {
         return langGetText(STR_BENCH3D_WHY_RESTART);
     }

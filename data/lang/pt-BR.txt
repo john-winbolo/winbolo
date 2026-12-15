@@ -2074,6 +2074,7 @@ STR_DLGSETTINGS_HOSTING_UPLOAD_MAXSTORAGE=Armazenamento máx. (MB)
 STR_DLGSETTINGS_HOSTING_ENABLELOG=Ativar log
 STR_DLGSETTINGS_HOSTING_LOGDIR=Diretório de log
 STR_DLGSETTINGS_HOSTING_APPLYNOTE=Aplica-se à próxima partida hospedada / novo jogo pela Internet.
+STR_DLGSETTINGS_HOSTING_LOCKED=As configurações esmaecidas não podem ser alteradas enquanto você hospeda esta partida.
 
 # Live spectator feed
 STR_DLGLOBBY_SPECTATORS_FMT=Espectadores ({number}):

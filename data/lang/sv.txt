@@ -2075,6 +2075,7 @@ STR_DLGSETTINGS_HOSTING_UPLOAD_MAXSTORAGE=Max. lagring (MB)
 STR_DLGSETTINGS_HOSTING_ENABLELOG=Aktivera loggning
 STR_DLGSETTINGS_HOSTING_LOGDIR=Loggmapp
 STR_DLGSETTINGS_HOSTING_APPLYNOTE=Gäller vid nästa hostat spel / nytt internetspel.
+STR_DLGSETTINGS_HOSTING_LOCKED=De gråtonade inställningarna kan inte ändras medan du är värd för det här spelet.
 
 # Live spectator feed
 STR_DLGLOBBY_SPECTATORS_FMT=Åskådare ({number}):

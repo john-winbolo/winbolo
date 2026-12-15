@@ -2075,6 +2075,7 @@ STR_DLGSETTINGS_HOSTING_UPLOAD_MAXSTORAGE=Max. Speicherplatz (MB)
 STR_DLGSETTINGS_HOSTING_ENABLELOG=Protokollierung aktivieren
 STR_DLGSETTINGS_HOSTING_LOGDIR=Protokollverzeichnis
 STR_DLGSETTINGS_HOSTING_APPLYNOTE=Gilt für das nächste gehostete / neue Internetspiel.
+STR_DLGSETTINGS_HOSTING_LOCKED=Ausgegraute Einstellungen können nicht geändert werden, solange Sie dieses Spiel hosten.
 
 # Live spectator feed
 STR_DLGLOBBY_SPECTATORS_FMT=Zuschauer ({number}):

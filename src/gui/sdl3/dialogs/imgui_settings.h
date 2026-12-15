@@ -55,8 +55,10 @@ void imguiSettingsShowInTool(struct SDL_Texture *backdrop,
                              SettingsBackdropRedrawFn redraw);
 
 typedef struct SettingsRenderCtx {
-    struct ClientSim *cs;       /* NULL pre-game; live sim in-game */
+    struct ClientSim *cs;       /* NULL pre-game; live sim in a game or lobby */
     bool inGame;                /* true = in-game overlay shell */
+    bool inLobby;               /* true = the lobby's panel; cs is the live sim,
+                                   which has no tank yet, and inGame is false */
     unsigned char pendingZoom;  /* in-game window-size pick: a ZOOM_FACTOR_*, or
                                    255 = no change (0 is ZOOM_FACTOR_CUSTOM, a
                                    valid value, so it can't be the sentinel) */
@@ -115,9 +117,23 @@ void imguiSettingsRenderSoundTab(SettingsRenderCtx *ctx);
 void imguiSettingsRenderGameHudTab(SettingsRenderCtx *ctx);
 
 /* Render the shared Hosting tab (settings for a game hosted from the finder).
- * Shown in both settings shells; renders the port, spectator, map-upload,
+ * Shown in every settings shell; in the lobby of a game whose server runs here
+ * the settings that server was started with are greyed (settings_locks.h).
+ * Renders the port, spectator, map-upload,
  * replay-logging and visibility rows, with the apply-note last. */
 void imguiSettingsRenderHostingTab(SettingsRenderCtx *ctx);
+
+#if !defined(__EMSCRIPTEN__)
+/* Render the Network tab (port mapping and NAT traversal on the desktop, and
+ * the news popup) for the pre-game dialog and the lobby's panel.  The two
+ * connection boxes are greyed in the lobby of a game hosted here. */
+void imguiSettingsRenderNetworkTab(SettingsRenderCtx *ctx);
+#endif
+
+#if defined(__IPHONEOS__)
+/* Render the General tab's crash reporting block (iOS). */
+void imguiSettingsRenderCrashReporting(void);
+#endif
 
 /* Render the shared General tab (validated player name + WinBolo.net account).
  * On a successful name change it always persists via gameFrontSetPlayerName,

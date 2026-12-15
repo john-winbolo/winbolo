@@ -2160,8 +2160,8 @@
 #define STR_DLGSETTINGS_HOSTING_ALLOWSPEC       1908
 #define STR_DLGSETTINGS_HOSTING_ALLOWGUESTS     4061
 #define STR_DLGSETTINGS_HOSTING_ALLOWGUESTS_TIP 4062
-#define STR_DLGSETTINGS_HOSTING_PAUSES          4613
-#define STR_DLGSETTINGS_HOSTING_PAUSES_TIP      4614
+#define STR_DLGSETTINGS_HOSTING_PAUSES          4311
+#define STR_DLGSETTINGS_HOSTING_PAUSES_TIP      4312
 #define STR_DLGSETTINGS_HOSTING_MAXSPEC         1909
 #define STR_DLGSETTINGS_HOSTING_MAPUPLOADS      1910
 #define STR_DLGSETTINGS_HOSTING_UPLOAD_OFF      1911
@@ -2174,6 +2174,7 @@
 #define STR_DLGSETTINGS_HOSTING_LOGDIR          1919
 #define STR_DLGSETTINGS_HOSTING_SERVEREPLAY     1937
 #define STR_DLGSETTINGS_HOSTING_APPLYNOTE       1920
+#define STR_DLGSETTINGS_HOSTING_LOCKED          4613
 #define STR_DLGSETTINGS_HOSTING_VOICE           2119
 #define STR_DLGSETTINGS_HOSTING_VOICE_ON        2120
 #define STR_DLGSETTINGS_HOSTING_VOICE_OFF       2121
@@ -4193,6 +4194,7 @@
 #define STR_BENCH3D_MINUTES                      4370
 #define STR_BENCH3D_RUN                          4371
 #define STR_BENCH3D_WHY_IN_GAME                  4372
+#define STR_BENCH3D_WHY_IN_LOBBY                 4627
 #define STR_BENCH3D_WHY_NO_3D                    4373
 #define STR_BENCH3D_WHY_RESTART                  4374
 #define STR_BENCH3D_WHY_NOTHING                  4375
@@ -4417,8 +4419,8 @@
  * cannot be had now, and the Log Viewer's help line. */
 #define STR_PHOTO_MODE                           4554
 #define STR_PHOTO_KEYSETUP                       4555
-#define STR_PHOTO_HELP_KEYS                      4311
-#define STR_PHOTO_HELP_PAD                       4312
+#define STR_PHOTO_HELP_KEYS                      4625
+#define STR_PHOTO_HELP_PAD                       4626
 #define STR_PHOTO_HELP_STILL                     4313
 #define STR_PHOTO_HELP_STILL_PAD                 4314
 #define STR_PHOTO_SAVED                          4315

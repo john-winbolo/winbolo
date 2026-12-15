@@ -66,8 +66,9 @@ bool imguiDisplayModeApplyPending(void);
  * size: the box opens again rather than counting as closed. */
 void imguiDisplayModeSurfaceRebuilt(void);
 
-/* The pre-game Settings window is closing. With the Keep box up, the last
- * mode is put back now, outside a frame, as Revert would. */
+/* The pre-game Settings window is closing, or the lobby is over. With the
+ * Keep box up, the last mode is put back now, outside a frame, as Revert
+ * would. */
 void imguiDisplayModeDialogClosed(void);
 
 #ifdef __cplusplus

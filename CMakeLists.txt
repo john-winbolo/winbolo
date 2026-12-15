@@ -874,7 +874,9 @@ else()
         src/gui/sdl3/dialogs/imgui_lobby.cpp
         src/gui/sdl3/dialogs/lobby/lobby_assets.cpp
         src/gui/sdl3/dialogs/lobby/lobby_chat.cpp
+        src/gui/sdl3/dialogs/lobby/lobby_chat_select.cpp
         src/gui/sdl3/dialogs/lobby/lobby_settings.cpp
+        src/gui/sdl3/dialogs/lobby/lobby_settings_panel.cpp
         src/gui/sdl3/dialogs/lobby/lobby_status.cpp
         src/gui/sdl3/dialogs/lobby/lobby_players.cpp
         src/gui/sdl3/dialogs/lobby/lobby_map_preview.cpp
@@ -1209,7 +1211,9 @@ set(IOS_GUI_SOURCES
     src/gui/sdl3/dialogs/imgui_lobby.cpp
     src/gui/sdl3/dialogs/lobby/lobby_assets.cpp
     src/gui/sdl3/dialogs/lobby/lobby_chat.cpp
+    src/gui/sdl3/dialogs/lobby/lobby_chat_select.cpp
     src/gui/sdl3/dialogs/lobby/lobby_settings.cpp
+    src/gui/sdl3/dialogs/lobby/lobby_settings_panel.cpp
     src/gui/sdl3/dialogs/lobby/lobby_status.cpp
     src/gui/sdl3/dialogs/lobby/lobby_players.cpp
     src/gui/sdl3/dialogs/lobby/lobby_map_preview.cpp
@@ -1551,8 +1555,8 @@ source_group("Brains/opt" FILES ${IOS_BRAIN_OPT_SCRIPTS})
 # auto-capitalisation or autocorrect, and drag to scroll. Run from
 # dialogDrawNavOutline, so it reaches every dialog and the in-game frame.
 target_sources(WinBoloIOS PRIVATE src/gui/sdl3/dialogs/imgui_touch.cpp)
-# The "Connecting to <host>..." screen gamefront.c shows on iOS while a join
-# waits on the network.
+# The "Connecting to <host>..." screen gamefront.c shows while a join waits on
+# the network. The desktop lists it in CLIENT_SOURCES.
 target_sources(WinBoloIOS PRIVATE src/gui/sdl3/dialogs/imgui_connecting.cpp)
 # The LAN search through the system's Bonjour API (see ios_discovery.m).
 target_sources(WinBoloIOS PRIVATE src/gui/ios/ios_discovery.m)
@@ -2218,7 +2222,7 @@ set(CLIENT_SOURCES
     src/client_frontend/mute_session.c
     # The address of WinBolo.net's report form for a player.
     src/client_frontend/report_link.c
-    src/gui/sdl3/dialog_backend.c src/gui/sdl3/dialogs/imgui_welcome.cpp src/gui/sdl3/dialogs/imgui_mapchooser.cpp src/gui/sdl3/dialogs/imgui_udpsetup.cpp src/gui/sdl3/dialogs/imgui_gamebrowser.cpp src/gui/sdl3/dialogs/imgui_setname.cpp src/gui/sdl3/dialogs/imgui_trackersetup.cpp src/gui/sdl3/dialogs/imgui_winbolonet.cpp src/gui/sdl3/dialogs/imgui_messagebox.cpp src/gui/sdl3/dialogs/imgui_keycap.cpp src/gui/sdl3/dialogs/imgui_lobby.cpp src/gui/sdl3/dialogs/lobby/lobby_assets.cpp src/gui/sdl3/dialogs/lobby/lobby_chat.cpp src/gui/sdl3/dialogs/lobby/lobby_settings.cpp src/gui/sdl3/dialogs/lobby/lobby_status.cpp src/gui/sdl3/dialogs/lobby/lobby_players.cpp src/gui/sdl3/dialogs/lobby/lobby_map_preview.cpp src/gui/sdl3/dialogs/lobby/lobby_commands.cpp src/gui/sdl3/dialogs/lobby/lobby_recap.cpp src/gui/sdl3/dialogs/lobby/lobby_rating.cpp src/gui/sdl3/dialogs/lobby/lobby_reel.cpp src/gui/sdl3/dialogs/lobby/lobby_clip_gif.cpp src/gui/sdl3/dialogs/clip_gif_capture.cpp src/gui/sdl3/dialogs/clip_gif_gallery.cpp src/gui/sdl3/dialogs/lobby/lobby_chooser.cpp src/gui/sdl3/dialogs/lobby/lobby_scenario_chooser.cpp src/gui/sdl3/dialogs/lobby/lobby_wbn_maps.cpp src/gui/sdl3/dialogs/imgui_settings.cpp src/gui/sdl3/dialogs/imgui_keysetup.cpp src/gui/sdl3/dialogs/imgui_deck_pause.cpp src/gui/sdl3/dialogs/imgui_tutorial_overlay.cpp src/gui/sdl3/dialogs/imgui_keyboard.cpp src/gui/sdl3/dialogs/imgui_quickchat.cpp src/gui/sdl3/dialogs/imgui_controller_prompt.cpp src/gui/sdl3/dialogs/imgui_controller_disconnect.cpp src/gui/sdl3/dialogs/imgui_onboarding.cpp src/gui/sdl3/dialogs/imgui_nav_outline.cpp src/gui/sdl3/dialogs/dialog_quit.cpp src/gui/sdl3/dialogs/imgui_wbn_browser.cpp src/gui/sdl3/dialogs/imgui_news.cpp src/gui/sdl3/dialogs/imgui_about.cpp src/gui/sdl3/dialogs/dialog_footer.cpp
+    src/gui/sdl3/dialog_backend.c src/gui/sdl3/dialogs/imgui_welcome.cpp src/gui/sdl3/dialogs/imgui_mapchooser.cpp src/gui/sdl3/dialogs/imgui_udpsetup.cpp src/gui/sdl3/dialogs/imgui_gamebrowser.cpp src/gui/sdl3/dialogs/imgui_setname.cpp src/gui/sdl3/dialogs/imgui_trackersetup.cpp src/gui/sdl3/dialogs/imgui_winbolonet.cpp src/gui/sdl3/dialogs/imgui_messagebox.cpp src/gui/sdl3/dialogs/imgui_keycap.cpp src/gui/sdl3/dialogs/imgui_lobby.cpp src/gui/sdl3/dialogs/lobby/lobby_assets.cpp src/gui/sdl3/dialogs/lobby/lobby_chat.cpp src/gui/sdl3/dialogs/lobby/lobby_chat_select.cpp src/gui/sdl3/dialogs/lobby/lobby_settings.cpp src/gui/sdl3/dialogs/lobby/lobby_settings_panel.cpp src/gui/sdl3/dialogs/lobby/lobby_status.cpp src/gui/sdl3/dialogs/lobby/lobby_players.cpp src/gui/sdl3/dialogs/lobby/lobby_map_preview.cpp src/gui/sdl3/dialogs/lobby/lobby_commands.cpp src/gui/sdl3/dialogs/lobby/lobby_recap.cpp src/gui/sdl3/dialogs/lobby/lobby_rating.cpp src/gui/sdl3/dialogs/lobby/lobby_reel.cpp src/gui/sdl3/dialogs/lobby/lobby_clip_gif.cpp src/gui/sdl3/dialogs/clip_gif_capture.cpp src/gui/sdl3/dialogs/clip_gif_gallery.cpp src/gui/sdl3/dialogs/lobby/lobby_chooser.cpp src/gui/sdl3/dialogs/lobby/lobby_scenario_chooser.cpp src/gui/sdl3/dialogs/lobby/lobby_wbn_maps.cpp src/gui/sdl3/dialogs/imgui_settings.cpp src/gui/sdl3/dialogs/imgui_keysetup.cpp src/gui/sdl3/dialogs/imgui_deck_pause.cpp src/gui/sdl3/dialogs/imgui_tutorial_overlay.cpp src/gui/sdl3/dialogs/imgui_keyboard.cpp src/gui/sdl3/dialogs/imgui_quickchat.cpp src/gui/sdl3/dialogs/imgui_controller_prompt.cpp src/gui/sdl3/dialogs/imgui_controller_disconnect.cpp src/gui/sdl3/dialogs/imgui_onboarding.cpp src/gui/sdl3/dialogs/imgui_nav_outline.cpp src/gui/sdl3/dialogs/dialog_quit.cpp src/gui/sdl3/dialogs/imgui_wbn_browser.cpp src/gui/sdl3/dialogs/imgui_news.cpp src/gui/sdl3/dialogs/imgui_about.cpp src/gui/sdl3/dialogs/dialog_footer.cpp src/gui/sdl3/dialogs/imgui_connecting.cpp
     src/gui/sdl3/dialogs/imgui_star_rating.cpp
     src/gui/sdl3/map_preview_popup.cpp
     src/gui/sdl3/lobby_start_list.cpp
@@ -4951,6 +4955,7 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_starts_side_integration.c
     tests/unit/test_mod_lobby_starts.c
     tests/unit/test_input_redundancy.c
+    tests/unit/test_input_rate_limit_trailer.c
     tests/unit/test_edge_send.c
     tests/unit/test_stall_advance.c
     tests/unit/test_turn_release.c
@@ -5013,6 +5018,9 @@ set(WINBOLO_UNITTESTS_SOURCES
     # When Ctrl+, (Cmd+, on Apple) opens Settings; header-only logic
     # (settings_shortcut.h).
     tests/unit/test_settings_shortcut.c
+    # What the lobby's Settings panel greys out and when it may open;
+    # header-only logic (settings_locks.h).
+    tests/unit/test_settings_locks.c
     # Which status panel draws wait for the frame (status_draw_hold.h) and
     # which slot of the text texture cache a string uses (text_cache_pick.h);
     # both header-only logic.
@@ -5656,6 +5664,8 @@ set(WINBOLO_UNITTESTS_SOURCES
     # The Controller Disconnected box and the tutorial message come back after
     # another popup took their place (test_popup_reshow.cpp).
     tests/unit/test_popup_reshow.cpp
+    # Selecting and copying the lobby chat history (test_lobby_chat_select.cpp).
+    tests/unit/test_lobby_chat_select.cpp
     # The game browser's server version test (browser_version.h) and the
     # protocol bytes from WINBOLO_VERSION (test_browser_version.c).
     tests/unit/test_browser_version.c
@@ -5913,6 +5923,8 @@ set(WINBOLO_UNITTESTS_SOURCES
     # test_popup_reshow.cpp, which stubs what they call outside themselves.
     src/gui/sdl3/dialogs/imgui_controller_disconnect.cpp
     src/gui/sdl3/dialogs/imgui_tutorial_overlay.cpp
+    # Selecting the lobby chat history, for test_lobby_chat_select.cpp.
+    src/gui/sdl3/dialogs/lobby/lobby_chat_select.cpp
     # The recap clip GIF rules, for test_clip_gif_core.c.
     src/gui/sdl3/dialogs/clip_gif_core.c
     # The 3D view's files with no GPU in them (WINBOLO_SCENE3D_SOURCES, set
@@ -6206,7 +6218,8 @@ target_link_libraries(WinBoloUnitTests PRIVATE
     mdns
     # voice_core.c is compiled into this target for the codec round-trip test.
     Opus::opus
-    # imgui_nav_outline.cpp and test_nav_outline.cpp drive a real ImGui context.
+    # imgui_nav_outline.cpp, lobby_chat_select.cpp and their tests drive a real
+    # ImGui context.
     imgui_backends
     # test_tank_label.c draws tank names with the game's face.
     SDL3_ttf::SDL3_ttf)
@@ -6931,6 +6944,14 @@ set(_unit_test_names
     controller_disconnect_close_drops_for_next_game
     tutorial_overlay_reshows_after_popup
     tutorial_overlay_close_drops_waiting
+    lobby_chat_select_wrapped_row
+    lobby_chat_select_across_newline
+    lobby_chat_select_multibyte
+    lobby_chat_select_link_row
+    lobby_chat_select_append_keeps
+    lobby_chat_select_clear_drops
+    lobby_chat_select_right_click_line
+    lobby_chat_select_touch
     browser_version_parse
     version_protocol_bytes
     clip_gif_len_sync
@@ -7211,6 +7232,7 @@ set(_unit_test_names
     choose_start_override_onto_other_reservation
     choose_start_script_ignoring_lobby_unchanged
     input_redundancy
+    input_rate_limit_keeps_trailer
     bases_closest_for_player
     base_stock_visibility
     base_half_tick_per_sim_sequence
@@ -7348,6 +7370,9 @@ set(_unit_test_names
     fog_road_edge_masks
     fullscreen_key_action
     settings_shortcut
+    settings_locks
+    lobby_slot_follows_rename
+    rename_own_capitals
     status_draw_hold
     text_cache_slot_pick
     overview_hud_layout
@@ -10145,6 +10170,7 @@ add_executable(WinBoloWbnTests
     tests/wbn/test_wbn_announce.c
     tests/wbn/test_wbn_map_lookup_restarts_http.c
     tests/wbn/test_wbn_stop_during_lookup.c
+    tests/wbn/test_wbn_start_off_main_thread.c
     tests/wbn/test_wbn_game_over.c
     src/bolo/global.c
     src/common/prefs.c
@@ -10262,6 +10288,12 @@ set_tests_properties(wbn.map_lookup_restarts_http PROPERTIES TIMEOUT 60)
 add_test(NAME wbn.stop_during_lookup
          COMMAND $<TARGET_FILE:WinBoloWbnTests> stop_during_lookup)
 set_tests_properties(wbn.stop_during_lookup PROPERTIES TIMEOUT 60)
+
+# httpCreate on a worker thread, as the sign-in check before a join makes it:
+# the preferences are left alone. Nothing is sent.
+add_test(NAME wbn.start_off_main_thread
+         COMMAND $<TARGET_FILE:WinBoloWbnTests> start_off_main_thread)
+set_tests_properties(wbn.start_off_main_thread PROPERTIES TIMEOUT 60)
 
 # server/game_over. The first builds request bodies and reads them back with
 # no network. The rest post a round's result and the session quit against one

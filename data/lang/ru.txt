@@ -2074,6 +2074,7 @@ STR_DLGSETTINGS_HOSTING_UPLOAD_MAXSTORAGE=Макс. объём (MB)
 STR_DLGSETTINGS_HOSTING_ENABLELOG=Включить логирование
 STR_DLGSETTINGS_HOSTING_LOGDIR=Папка лога
 STR_DLGSETTINGS_HOSTING_APPLYNOTE=Применяется к следующей хост-игре / новой интернет-игре.
+STR_DLGSETTINGS_HOSTING_LOCKED=Настройки, выделенные серым, нельзя изменить, пока вы проводите эту игру.
 
 # Live spectator feed
 STR_DLGLOBBY_SPECTATORS_FMT=Зрители ({number}):

@@ -566,6 +566,8 @@ extern "C" void imguiAutoQualityButton(SettingsRenderCtx *ctx) {
         why = langGetText(STR_AUTOQ_WHY_NO_3D);
     } else if (inGame && !sdl3ImguiUserPauseAllowed(ctx->cs)) {
         why = langGetText(STR_AUTOQ_WHY_NETWORK);
+    } else if (ctx != nullptr && ctx->inLobby) {
+        why = langGetText(STR_BENCH3D_WHY_IN_LOBBY);
     }
     ImGui::SameLine();
     ImGui::BeginDisabled(why != nullptr);

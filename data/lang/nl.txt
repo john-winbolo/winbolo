@@ -2075,6 +2075,7 @@ STR_DLGSETTINGS_HOSTING_UPLOAD_MAXSTORAGE=Max. opslag (MB)
 STR_DLGSETTINGS_HOSTING_ENABLELOG=Logboek inschakelen
 STR_DLGSETTINGS_HOSTING_LOGDIR=Logmap
 STR_DLGSETTINGS_HOSTING_APPLYNOTE=Geldt voor het volgende gehoste spel / nieuw internetspel.
+STR_DLGSETTINGS_HOSTING_LOCKED=De grijs weergegeven instellingen kun je niet wijzigen zolang je dit spel host.
 
 # Live spectator feed
 STR_DLGLOBBY_SPECTATORS_FMT=Toeschouwers ({number}):

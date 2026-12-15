@@ -1889,6 +1889,18 @@ int run_controller_disconnect_close_drops_for_next_game(void);
 int run_tutorial_overlay_reshows_after_popup(void);
 int run_tutorial_overlay_close_drops_waiting(void);
 
+/* Selecting the lobby chat history (test_lobby_chat_select.cpp): what a mouse
+ * drag copies, when the selection is kept or dropped, the right-click menu,
+ * and a finger. */
+int run_lobby_chat_select_wrapped_row(void);
+int run_lobby_chat_select_across_newline(void);
+int run_lobby_chat_select_multibyte(void);
+int run_lobby_chat_select_link_row(void);
+int run_lobby_chat_select_append_keeps(void);
+int run_lobby_chat_select_clear_drops(void);
+int run_lobby_chat_select_right_click_line(void);
+int run_lobby_chat_select_touch(void);
+
 /* Game browser server version test (test_browser_version.c): the old "M.mr"
  * and the "M.m.r" forms, with and without a letter suffix, against 1.1.9,
  * and text that does not parse; and the protocol bytes WINBOLO_VERSION
@@ -2073,6 +2085,11 @@ int run_log_path_directory_arg_appends_wbv(void);
  * sizing the redundancy window, the InputPacket wire roundtrip + packet
  * size bound, and sim-level dedup of redundant duplicate ticks. */
 int run_input_redundancy(void);
+
+/* The input rate limit and the channel trailer
+ * (test_input_rate_limit_trailer.c): a datagram whose inputs are refused
+ * because the per-tick allowance is used up still has its trailer read. */
+int run_input_rate_limit_keeps_trailer(void);
 
 /* Edge-send predicate (test_edge_send.c): udpInputEdgeChanged flags a
  * button/action change as an edge that promotes a recorded input to an
@@ -2560,6 +2577,13 @@ int run_fullscreen_key_action(void);
  * Apple, with no other modifier, and not on a repeat, while typing or while
  * key setup waits for a key. */
 int run_settings_shortcut(void);
+
+/* The lobby's Settings panel (test_settings_locks.c): what it greys for a
+ * host, a single player lobby and a joiner, when it may open, and the player
+ * list's slot taking a renamed player's new name. */
+int run_settings_locks(void);
+int run_lobby_slot_follows_rename(void);
+int run_rename_own_capitals(void);
 
 /* The game window's held status panel draws and its text texture cache
  * (test_status_draw_hold.c): a draw asked for before the frame waits and is
@@ -6558,9 +6582,13 @@ int run_scene3d_overlay_marks(void);
 /* The base whose stock the status panel and the 3D view's stock bars show
  * (test_status_base.c). */
 int run_status_base_pick(void);
-/* The path the wbn_api_get_public stub in test_stubs.c was last handed. An
- * empty string until the first call. */
+/* The path the wbn_api_get_public and wbn_api_get_public_cancellable stubs
+ * in test_stubs.c were last handed. An empty string until the first call. */
 const char *ut_wbn_get_public_last_path(void);
+
+/* The cancel flag the last of those two calls was handed; NULL when it was
+ * handed none. */
+volatile int *ut_wbn_get_public_last_cancel_flag(void);
 
 #ifdef __cplusplus
 }

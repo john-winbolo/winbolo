@@ -2077,6 +2077,7 @@ STR_DLGSETTINGS_HOSTING_UPLOAD_MAXSTORAGE=Spazio max (MB)
 STR_DLGSETTINGS_HOSTING_ENABLELOG=Abilita registrazione
 STR_DLGSETTINGS_HOSTING_LOGDIR=Cartella dei log
 STR_DLGSETTINGS_HOSTING_APPLYNOTE=Si applica alla prossima partita ospitata / nuova partita Internet.
+STR_DLGSETTINGS_HOSTING_LOCKED=Le impostazioni in grigio non possono essere modificate mentre ospiti questa partita.
 
 # Live spectator feed
 STR_DLGLOBBY_SPECTATORS_FMT=Spettatori ({number}):
