@@ -430,6 +430,9 @@ build_inp_body = function(state, goal, info, world, pill, no_builder, npb, radiu
   -- target gets no chains, a barred other pill joins chain_skip. The real
   -- take and the double-take shadow run both come through here.
   if C.PT2_DBL_NO_CROSS_INFLUENCE then require("pt2_dbl").cross_inp(state, world, inp, now) end
+  -- PT2_DBL_MIN_ARMOUR_GATE: no chain below ATTACK_PILL_RISKY_ARMOUR (the
+  -- choice only; latched on the goal at its first plan)
+  if C.PT2_DBL_MIN_ARMOUR_GATE then require("pt2_dbl").armour_inp(state, goal, info, inp, now) end
   -- PT2_LOW_ARMOUR_COVER: low armour and a healthy goal pill raise the bars
   if C.PT2_LOW_ARMOUR_COVER then M.low_arm_inp(state, goal, info, inp) end
   -- PT2_V2_CACHE: the tick (the store's age) and the log head of the check

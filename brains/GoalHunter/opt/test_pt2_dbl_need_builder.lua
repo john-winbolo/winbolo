@@ -39,9 +39,9 @@ local function entry(walls, pills)
   return { safe = true, kills = 2, ids = { 1, 2 }, have = 0, need = 10,
            trees = 4, trees_need = walls * 2, walls = walls, pills = pills, carried = 1 }
 end
-local alive = { man_status = C.LGM_INTANK }
-local out   = { man_status = C.LGM_MOVING }
-local dead  = { man_status = C.LGM_DEAD }
+local alive = { man_status = C.LGM_INTANK, armour = 40 }
+local out   = { man_status = C.LGM_MOVING, armour = 40 }
+local dead  = { man_status = C.LGM_DEAD, armour = 40 }
 
 print("knob on")
 C.PT2_DBL_NEED_BUILDER = true

@@ -692,6 +692,9 @@ end
 local function stale_why(e, world, info, now, state)
   if now - e.tick > tier_val(state, "dbl_cache", "PT2_DBL_CACHE_TICKS", 250) then return "age" end
   if (info.carried_pills or 0) ~= e.carried then return "carried" end
+  -- PT2_DBL_MIN_ARMOUR_GATE: the run planned chains (or none) under the
+  -- gate's answer then; a change of the answer drops it
+  if C.PT2_DBL_MIN_ARMOUR_GATE and e.arm_ok ~= nil and (M.armour_ok(info)) ~= e.arm_ok then return "armour_gate" end
   -- PT2_LOW_ARMOUR_COVER: the run's bars came from our armour then
   -- (e.la, pt2_attack.low_arm_inp); a change of the rule's answer drops it
   if C.PT2_LOW_ARMOUR_COVER and e.la ~= nil and world.pills then
@@ -712,10 +715,14 @@ end
 
 -- The entry for a run on pill id: the inputs it saw, and no take yet.
 local function new_entry(info, id, pill, now)
+  -- PT2_DBL_MIN_ARMOUR_GATE: the gate's answer for this run (nil = knob off)
+  local arm_ok = nil
+  if C.PT2_DBL_MIN_ARMOUR_GATE then arm_ok = (M.armour_ok(info)) and true or false end
   return { tick = now, carried = info.carried_pills or 0, trees = info.trees or 0,
            ids = { id }, hp = { pill.health or 0 }, owner = { pill.owner },
            pos = { { pill.mx, pill.my } },
-           safe = false, kills = 0, have = 0, need = 0, pills = 0, walls = 0, trees_need = 0 }
+           safe = false, kills = 0, have = 0, need = 0, pills = 0, walls = 0, trees_need = 0,
+           arm_ok = arm_ok }
 end
 
 -- The v2 inputs for a shadow run on pill, or nil.
@@ -1467,7 +1474,54 @@ function M.qualifies(e, info)
      and ((e.walls or 0) > 0 or (e.pills or 0) > 0) then
     return false, "no_builder_build_needed"
   end
+  -- PT2_DBL_MIN_ARMOUR_GATE: below the risky armour floor, no double take
+  if info and not M.armour_ok(info) then return false, "armour" end
   return true
+end
+
+-- PT2_DBL_MIN_ARMOUR_GATE (constants.lua): may we choose a double take at
+-- our armour now? True when the knob is off, or armour >= the existing
+-- ATTACK_PILL_RISKY_ARMOUR floor (read live: difficulty presets move it).
+-- Also returns our armour and the floor, for the log.
+function M.armour_ok(info)
+  local need = C.ATTACK_PILL_RISKY_ARMOUR
+  if not C.PT2_DBL_MIN_ARMOUR_GATE or not need then return true end
+  local arm = (info and info.armour) or 0
+  return arm >= need, arm, need
+end
+
+-- pt2_attack.build_inp: the gate for the real take and the shadow run.
+-- With chains on and armour under the floor, the take plans no chain
+-- (inp.chains = false; Lua and C evaluators both read it). The real goal
+-- (goal.kind set) latches the answer at its first plan (goal._dbl_arm_ok),
+-- so a double take chosen at good armour is not dropped when armour falls
+-- mid-run, and a gated take stays single. The shadow run (goal {}) asks
+-- each time. Log PT2_DBL_ARMOUR_GATE, once per goal or 50 ticks.
+function M.armour_inp(state, goal, info, inp, now)
+  if not C.PT2_DBL_MIN_ARMOUR_GATE or not inp or not inp.chains then return end
+  local real = goal and goal.kind ~= nil
+  local ok = nil
+  if real then ok = goal._dbl_arm_ok end
+  local arm, need
+  if ok == nil then
+    ok, arm, need = M.armour_ok(info)
+    if real then goal._dbl_arm_ok = ok end
+  end
+  if ok then return end
+  inp.chains = false
+  if not BRAIN_DEBUG_MODE then return end
+  arm = arm or (info and info.armour) or 0
+  need = need or C.ATTACK_PILL_RISKY_ARMOUR
+  local aid = inp.ids and inp.A and inp.ids[inp.A]
+  local s = state and state._pt2_dbl
+  local key = (real and "goal" or "shadow") .. ":" .. tostring(aid)
+  local lg = s and s.arm_log
+  if s and not lg then lg = {}; s.arm_log = lg end
+  local last = lg and lg[key]
+  if real and goal._dbl_arm_logged then return end
+  if not real and last and (now or 0) - last < 50 then return end
+  if real then goal._dbl_arm_logged = true end
+  if lg then lg[key] = now or 0 end
 end
 
 -- BLITZ_NO_DOUBLE_TAKE (2026-11-22): is the attack_pill goal g under a

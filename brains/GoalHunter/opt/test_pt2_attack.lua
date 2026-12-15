@@ -121,7 +121,7 @@ local function spots()
 end
 
 local function call(goal, world, pill, sscan)
-  return PA.after_scan({ state = {}, goal = goal, info = { tankx = 128 * 256, tanky = 134 * 256 },
+  return PA.after_scan({ state = {}, goal = goal, info = { armour = 40, tankx = 128 * 256, tanky = 134 * 256 },
                          world = world, pill = pill, sscan = sscan, no_builder = false,
                          npb = 0, radius = C.PPT_STANDOFF or 7.0, now = 100 })
 end
