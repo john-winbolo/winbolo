@@ -1058,10 +1058,12 @@ option(WINBOLO_BOTHOST_ALLOW_FULL_MAP
 include(cmake/brain_folders.cmake)
 file(GLOB_RECURSE WINBOLO_SHIPPED_BRAIN_FILES CONFIGURE_DEPENDS
     "${CMAKE_SOURCE_DIR}/brains/*/*")
-list(FILTER WINBOLO_SHIPPED_BRAIN_FILES EXCLUDE REGEX "\\.md$")
+# Not the *.md notes or the test scripts (WINBOLO_BRAIN_NOT_SHIPPED_REGEX).
+list(FILTER WINBOLO_SHIPPED_BRAIN_FILES EXCLUDE REGEX
+    "${WINBOLO_BRAIN_NOT_SHIPPED_REGEX}")
 
 # Copy every shipped brain folder into dest (a Brains/ folder) after tgt is
-# built, without the *.md notes.
+# built, without the *.md notes or the test scripts.
 function(winbolo_copy_brains tgt dest)
     add_custom_command(TARGET ${tgt} POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E make_directory "${dest}"
@@ -1070,7 +1072,7 @@ function(winbolo_copy_brains tgt dest)
             -DDEST_DIR=${dest}
             -DALL_BRAINS=ON
             -P ${CMAKE_SOURCE_DIR}/cmake/copy_brains.cmake
-        COMMENT "Copying the brains for ${tgt} into its Brains/ directory (excludes *.md)"
+        COMMENT "Copying the brains for ${tgt} into its Brains/ directory (excludes *.md and tests)"
         VERBATIM)
 endfunction()
 
@@ -1642,6 +1644,7 @@ target_sources(WinBoloIOS PRIVATE
 # folder (cmake/copy_brains.cmake); without it iOS ran the full source, which
 # costs more per think.
 file(GLOB IOS_BRAIN_OPT_SCRIPTS "${CMAKE_SOURCE_DIR}/brains/GoalHunter/opt/*.lua")
+list(FILTER IOS_BRAIN_OPT_SCRIPTS EXCLUDE REGEX "${WINBOLO_BRAIN_NOT_SHIPPED_REGEX}")
 target_sources(WinBoloIOS PRIVATE ${IOS_BRAIN_OPT_SCRIPTS})
 set_source_files_properties(${IOS_BRAIN_OPT_SCRIPTS} PROPERTIES
     MACOSX_PACKAGE_LOCATION "Brains/GoalHunter/opt"
@@ -4213,7 +4216,8 @@ add_custom_target(dist
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/THIRD_PARTY_NOTICES.md" "${DIST_DIR}/THIRD_PARTY_NOTICES.md"
     ${DIST_ORT_NOTICES_CMD}
 
-    # Brain scripts (excludes *.md plan/roadmap notes via copy_brains.cmake)
+    # Brain scripts (excludes *.md plan/roadmap notes and test scripts via
+    # copy_brains.cmake)
     COMMAND ${CMAKE_COMMAND} -E make_directory "${DIST_DIR}/Brains"
     COMMAND ${CMAKE_COMMAND}
         -DSOURCE_DIR=${CMAKE_SOURCE_DIR}/brains
@@ -6501,6 +6505,8 @@ set(_unit_test_names
     brain_sync_crlf_hash
     brain_sync_crlf_table_agrees
     brain_sync_runtime_skip
+    brain_sync_test_skip
+    brain_sync_warn_once
     brain_pack_manifest_v2
     brain_pack_all_equal
     brain_pack_one_changed

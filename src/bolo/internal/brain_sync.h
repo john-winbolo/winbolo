@@ -27,7 +27,8 @@
  *  open with a dot are left out, as are files and folders
  *  the path check refuses, and the files a brain writes
  *  into its own folder while it runs
- *  (brainSyncIsRuntimePath).
+ *  (brainSyncIsRuntimePath) and the test scripts it ships
+ *  (brainSyncIsTestPath).
  *
  *  Paths in a manifest use '/' and are relative to the brain
  *  folder. brainSyncPathSafe refuses anything that could
@@ -146,6 +147,24 @@ bool brainSyncPathSafe(const char *rel);
  * Files a brain writes once and ships, such as shield_stamp_cache.bin and
  * los_stamp_cache.lua, are brain files and stay in the list. */
 bool brainSyncIsRuntimePath(const char *rel);
+
+/* True when rel (a brain-relative '/' path) is a test script that a brain
+ * ships for its own tests, which the game never loads: a file named
+ * test_*.lua (any case), or any path inside a folder named tests. The brain
+ * list leaves it out, so a brain with hundreds of tests (GoalHunter's opt/
+ * holds a copy of each) stays well under the listing caps. */
+bool brainSyncIsTestPath(const char *rel);
+
+/* brainSyncIsRuntimePath or brainSyncIsTestPath: the files the brain list,
+ * and the shipped-file check, leave out. Such a name is dropped as a folder
+ * is read, before it counts toward the BRAIN_SYNC_MAX_FILES entries a
+ * folder may have. */
+bool brainSyncIsLeftOutPath(const char *rel);
+
+/* The number of brain list warnings printed so far in this process. A
+ * warning about one folder or file ("too many entries", "cannot read", ...)
+ * prints once per process, not on every rescan of the brain folders. */
+unsigned brainSyncWarningsPrinted(void);
 
 /* True when name is one safe path part (a brain name or a version folder). */
 bool brainSyncNameSafe(const char *name);

@@ -30,6 +30,12 @@
  *      fs_events, .log and .jsonl files) are not in the list, so writing them
  *      leaves the version (and so the server's generation) as it was; a .lua
  *      change gives a new version, and the manifest diff names that file.
+ *  11. brain_sync_test_skip: test scripts (test_*.lua, a tests folder) are
+ *      not in the list and do not count toward a folder's entries, so an
+ *      opt/ folder with 300 brain files and 800 test copies lists; the
+ *      shipped check leaves them out too.
+ *  12. brain_sync_warn_once: a folder past the listing cap fails the brain,
+ *      and its warning prints once in the process, not on each rescan.
  */
 
 #include <stdint.h>
@@ -803,5 +809,108 @@ int run_brain_sync_runtime_skip(void) {
     brainSyncFree(&before);
     brainSyncFree(&after);
     brainSyncFree(&edited);
+    return 0;
+}
+
+/* ================================================================
+ * 11-12. Test scripts, the folder listing cap, and warnings once
+ * ================================================================ */
+
+/* Write count files <prefix><n>.lua into dir/sub. */
+static bool bs_write_many(const char *dir, const char *sub, const char *prefix,
+                          int count) {
+    char rel[128];
+    int i;
+    for (i = 0; i < count; i++) {
+        SDL_snprintf(rel, sizeof(rel), "%s/%s%04d.lua", sub, prefix, i);
+        if (!bs_write(dir, rel, "return 1\n")) return false;
+    }
+    return true;
+}
+
+/* 11. Test scripts are not brain files, and do not count toward a folder's
+ *     entries: an opt/ folder with more than 256 brain files and hundreds
+ *     of test_*.lua copies lists, without them. */
+int run_brain_sync_test_skip(void) {
+    BrainSyncBrain b;
+    char dir[1024], root[1024], sdir[1100], file[BRAIN_SYNC_PATH_MAX];
+    int i, r;
+
+    UT_ASSERT(brainSyncIsTestPath("test_goals.lua"));
+    UT_ASSERT(brainSyncIsTestPath("opt/TEST_Pill.LUA"));
+    UT_ASSERT(brainSyncIsTestPath("tests/helper.lua"));
+    UT_ASSERT(brainSyncIsTestPath("opt/Tests/data.bin"));
+    UT_ASSERT(!brainSyncIsTestPath("test_.lua"));
+    UT_ASSERT(!brainSyncIsTestPath("test_goals.txt"));
+    UT_ASSERT(!brainSyncIsTestPath("my_test_goals.lua"));
+    UT_ASSERT(!brainSyncIsTestPath("testing.lua"));
+    UT_ASSERT(!brainSyncIsTestPath("tests.lua"));
+    UT_ASSERT(!brainSyncIsTestPath("mytests/x.lua"));
+    UT_ASSERT(!brainSyncIsTestPath("init.lua"));
+    UT_ASSERT(brainSyncIsLeftOutPath("opt/test_a.lua"));
+    UT_ASSERT(brainSyncIsLeftOutPath("print2_bot1.log"));
+    UT_ASSERT(!brainSyncIsLeftOutPath("opt/goals.lua"));
+
+    /* An opt brain: 300 brain files and 800 test scripts in opt/ (1101
+     * entries with init.lua, more than BRAIN_SYNC_MAX_FILES), test scripts
+     * and a tests folder at the top too. */
+    UT_ASSERT(utScratchPath(dir, sizeof(dir), "test_skip"));
+    UT_ASSERT(bs_write(dir, "opt/init.lua", "return 1\n"));
+    UT_ASSERT(bs_write(dir, "init.lua", "return 'source'\n"));
+    UT_ASSERT(bs_write(dir, "modes.txt", "default\n"));
+    UT_ASSERT(bs_write_many(dir, "opt", "mod_", 300));
+    UT_ASSERT(bs_write_many(dir, "opt", "test_", 800));
+    UT_ASSERT(bs_write_many(dir, ".", "test_", 40));
+    UT_ASSERT(bs_write(dir, "tests/run.lua", "return 2\n"));
+    UT_ASSERT(brainSyncCollectBrain(&b, "TestBrain", dir, false, NULL));
+    UT_ASSERT_MSG(b.fileCount == 302, "%d files", b.fileCount);
+    for (i = 0; i < b.fileCount; i++) {
+        UT_ASSERT_MSG(!brainSyncIsTestPath(b.files[i].path), "listed \"%s\"",
+                      b.files[i].path);
+    }
+    UT_ASSERT(bs_file(&b, "opt/mod_0299.lua") != NULL);
+    UT_ASSERT(bs_file(&b, "modes.txt") != NULL);
+    free(b.files);
+
+    /* In debug mode every file of the folder: still no test script. */
+    UT_ASSERT(brainSyncCollectBrain(&b, "TestBrain", dir, true, NULL));
+    UT_ASSERT_MSG(b.fileCount == 303, "%d files", b.fileCount);
+    UT_ASSERT(bs_file(&b, "tests/run.lua") == NULL);
+    UT_ASSERT(bs_file(&b, "init.lua") != NULL);
+    free(b.files);
+
+    /* The shipped table lists every file, test scripts too; the check
+     * leaves them out, so an edited, added or missing one changes nothing. */
+    r = bs_make_shipped("test_skip_ship", root, sizeof(root));
+    UT_ASSERT_MSG(r == 0, "fixture failed (%d)", r);
+    UT_ASSERT(bs_ship(root, "opt/test_lib.lua", "return 'test'\n"));
+    bs_ship_row("Shipped/opt/test_gone.lua", "return 'gone'\n");
+    UT_ASSERT(bs_check(root, file, sizeof(file)) == BRAIN_SYNC_SHIPPED_OK);
+    SDL_snprintf(sdir, sizeof(sdir), "%s/Shipped", root);
+    UT_ASSERT(bs_write(sdir, "opt/test_lib.lua", "return 'edited'\n"));
+    UT_ASSERT(bs_write(sdir, "opt/test_new.lua", "return 'new'\n"));
+    UT_ASSERT(bs_check(root, file, sizeof(file)) == BRAIN_SYNC_SHIPPED_OK);
+    return 0;
+}
+
+/* 12. A folder past the listing cap fails the brain, and its warning
+ *     prints once, not on every rescan. */
+int run_brain_sync_warn_once(void) {
+    BrainSyncBrain b;
+    char dir[1024];
+    unsigned before;
+
+    UT_ASSERT(utScratchPath(dir, sizeof(dir), "warn_once"));
+    UT_ASSERT(bs_write(dir, "init.lua", "return 1\n"));
+    UT_ASSERT(bs_write_many(dir, "lib", "m_", BRAIN_SYNC_MAX_FILES + 1));
+    before = brainSyncWarningsPrinted();
+    UT_ASSERT(!brainSyncCollectBrain(&b, "TestBrain", dir, true, NULL));
+    UT_ASSERT_MSG(brainSyncWarningsPrinted() == before + 1, "%u warnings",
+                  brainSyncWarningsPrinted() - before);
+    UT_ASSERT(!brainSyncCollectBrain(&b, "TestBrain", dir, true, NULL));
+    UT_ASSERT(!brainSyncCollectBrain(&b, "TestBrain", dir, true, NULL));
+    UT_ASSERT_MSG(brainSyncWarningsPrinted() == before + 1,
+                  "the warning printed again (%u)",
+                  brainSyncWarningsPrinted() - before);
     return 0;
 }

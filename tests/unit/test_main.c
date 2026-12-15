@@ -656,6 +656,8 @@ static const UnitTestEntry s_tests[] = {
     { "brain_sync_crlf_hash", run_brain_sync_crlf_hash },
     { "brain_sync_crlf_table_agrees", run_brain_sync_crlf_table_agrees },
     { "brain_sync_runtime_skip", run_brain_sync_runtime_skip },
+    { "brain_sync_test_skip", run_brain_sync_test_skip },
+    { "brain_sync_warn_once", run_brain_sync_warn_once },
     { "brain_pack_manifest_v2", run_brain_pack_manifest_v2 },
     { "brain_pack_all_equal", run_brain_pack_all_equal },
     { "brain_pack_one_changed", run_brain_pack_one_changed },
