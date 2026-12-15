@@ -31,8 +31,10 @@
  * writes every map sprite the 2D view draws (not the interface art) at its
  * native size and at @2x, @3x and @4x, and skin.ini with [Skin] and
  * [MapPalette], and a [Scene3d] section that only darkens the deep sea.
- * There is no 3d/ folder, so the 3D view otherwise keeps its built-in look
- * with this skin active, gulls and ducks included.
+ * The 3d/ folder has one model, base.glb: the built-in base with a square
+ * pad in place of its round one. The 3D view otherwise keeps its built-in
+ * look with this skin active, but for the gulls and ducks, which a skin with
+ * 3D parts has only if it gives their models.
  *
  * Things that stand on the map (tanks, pillboxes, bases, boats, the mine,
  * the builder, shells, explosions, trees, rubble) are the game's own
@@ -63,6 +65,7 @@
 
 #include "global.h"
 #include "screencalc.h"
+#include "scene3d_gltf.h"
 #include "scene3d_mesh.h"
 #include "scene3d_models.h"
 #include "scene3d_ground.h"
@@ -1593,6 +1596,69 @@ static void writePills(void) {
   }
 }
 
+/* The base with a square pad and a square middle where the built-in base has
+ * round ones, so that it is not taken for a pillbox of the same colour. A
+ * Scene3dGltfBuilder, for writeBaseModel. */
+static bool squareBase(Scene3dMesh *m, const uint8_t colour[4], void *ctx) {
+  static const Scene3dGltfShade kPad = {SCENE3D_GLTF_SHADE_DARK, 100, 0.10f};
+  static const Scene3dGltfShade kMiddle = {SCENE3D_GLTF_SHADE_LIGHT, 620, 0.62f};
+  const float r2 = 1.41421356f, turn = 0.78539816f; /* a four-sided round one is a square on its corner */
+  uint8_t pad[4] = {0, 0, 0, 255}, middle[4] = {0, 0, 0, 255};
+  uint32_t keep = 0;
+  (void)ctx;
+  if (!scene3dModelBase(m, colour)) return false;
+  /* the built-in base without its round pad: what is low and inside the kerb */
+  for (uint32_t i = 0; i + 2 < m->indexCount; i += 3) {
+    int round = 1;
+    for (int k = 0; k < 3; k++) {
+      const float *p = m->verts[m->indices[i + k]].pos;
+      if (fabsf(p[0]) > 0.40f || fabsf(p[2]) > 0.40f || p[1] > 0.0401f) round = 0;
+    }
+    if (round) continue;
+    for (int k = 0; k < 3; k++) m->indices[keep++] = m->indices[i + k];
+  }
+  m->indexCount = keep;
+  /* and without the corners nothing is drawn from any more */
+  uint32_t kept = 0;
+  for (uint32_t v = 0; v < m->vertCount; v++) {
+    int used = 0;
+    for (uint32_t i = 0; i < keep; i++)
+      if (m->indices[i] == v) {
+        m->indices[i] = kept;
+        used = 1;
+      }
+    if (used) m->verts[kept++] = m->verts[v];
+  }
+  m->vertCount = kept;
+  scene3dGltfShadeApply(&kPad, colour, pad);
+  scene3dGltfShadeApply(&kMiddle, colour, middle);
+  /* The squares are a hair off the middle, or the rasteriser below misses the
+     point where the corners of their triangles meet on it. */
+  return scene3dMeshAddFrustum(m, 0.0007f, 0.0004f, 0.0f, 0.025f, 0.35f * r2, 0.335f * r2, 4, turn, pad,
+                               SCENE3D_CAP_END) &&
+         scene3dMeshAddFrustum(m, 0.0007f, 0.0004f, 0.025f, 0.04f, 0.15f * r2, 0.14f * r2, 4, turn, middle,
+                               SCENE3D_CAP_END);
+}
+
+/* 3d/base.glb, the skin's one 3D model: the same base for the 3D view. */
+static void writeBaseModel(const char *skin) {
+  char path[1200];
+  Scene3dGltfTeam team;
+  Scene3dMesh m;
+  memset(&team, 0, sizeof team);
+  scene3dMeshInit(&m);
+  snprintf(path, sizeof path, "%s/3d", skin);
+  mkdir(path, 0755);
+  snprintf(path, sizeof path, "%s/3d/base.glb", skin);
+  if (!scene3dGltfFindTeam(&team, &m, squareBase, NULL, kScene3dGltfTeamColour) ||
+      !scene3dGltfWriteFile(path, &m, &team, "base")) {
+    printf("2d: could not write %s\n", path);
+    gFailures++;
+  }
+  scene3dGltfTeamFree(&team);
+  scene3dMeshFree(&m);
+}
+
 static void writeBases(void) {
   static const char *kName[3] = {"base_good", "base_evil", "base_neutral"};
   const uint8_t *side[3] = {kSideGood, kSideEvil, kSideNeutral};
@@ -1600,7 +1666,7 @@ static void writeBases(void) {
   for (int s = 0; s < 3; s++) {
     Scene3dMesh m;
     scene3dMeshInit(&m);
-    scene3dModelBase(&m, side[s]);
+    if (!squareBase(&m, side[s], NULL)) gFailures++;
     Canvas obj = cvNew(TS, TS), cv = cvNew(TS, TS);
     raster(&obj, &m, placeAt(0.5f, 0.5f, 1.0f, 0), -1);
     cvGround(&cv, plainAt, &pad);
@@ -2515,7 +2581,7 @@ static void writeIni(const char *skin) {
         "Name=%s\n"
         "Author=WinBolo\n"
         "Notes=The classic view drawn as the 3D view's own world seen from straight above: its models, ground, "
-        "water, roads and buildings, lit by the same sun. The 3D view keeps its built-in look, with a darker deep sea.%s\n",
+        "water, roads and buildings, lit by the same sun. The 3D view keeps its built-in look, with a darker deep sea and square bases.%s\n",
         gPills == 'B' ? "Diorama (health marker)" : "Diorama",
         gPills == 'B' || gPills == 'C' ? " A pillbox's team-coloured rim is a gauge of the armour it has left: bright clockwise from "
                         "north for what is left, dark for what is gone." : "");
@@ -2605,6 +2671,7 @@ int main(int argc, char **argv) {
   }
   writeBuildings();
   writeIni(gOut);
+  writeBaseModel(gOut);
 
   printf("2d: %d files for %d sprites:", gWrote, gDoneCount);
   for (int g = 0; kGroupName[g][0]; g++) printf(" %s %d,", kGroupName[g], gGroupCount[g]);

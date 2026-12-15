@@ -8,7 +8,7 @@ it from a fresh checkout.
 | Folder | Makes | Kind of skin | Output | Time |
 | --- | --- | --- | --- | --- |
 | `miniature` | the 2D map sprites of the built-in Miniature skin (`data/skins/miniature`) | 2D sprites of a 3D look | 1,212 PNGs | about 8 minutes |
-| `diorama` | Diorama | 2D art: the built-in 3D look seen from above; in 3D, a darker deep sea | 1,213 files | about 5 seconds |
+| `diorama` | Diorama | 2D art: the built-in 3D look seen from above; in 3D, a darker deep sea and square bases | 1,214 files | about 5 seconds |
 | `classic-smooth` | Classic (smooth) | 3D only: the classic sprites as plain low-poly solids | 65 files | under a second |
 | `classic-blocky-2` | Classic (blocky) 2 | 3D only: the classic sprites' pixels stood up as blocks | 75 files | under a second |
 | `classic-3d` | Classic 3D | 3D only: the classic tiles as blocks, made from Andrew's copy of `classic-blocky-2` | 75 files | under a second |
@@ -151,8 +151,9 @@ build/SkinCheck build/skin-gen/out/alien
 It ends with a summary line; "0 problems" means the game takes every file.
 For these skins it gives:
 
-- Diorama: "2D only; 339 supplied, 67 fall back to the built-in, 0 warnings,
-  0 problems".
+- Diorama: "full 3D (2D art, a 3D look and 3D files); 344 supplied, 68 fall
+  back to the built-in, 1 warning, 0 problems". The warning is the skin
+  having no gulls or ducks.
 - Classic (smooth): "3D only; 131 supplied, 31 fall back, 7 warnings,
   0 problems". The warnings are the builder having no team-coloured part
   (six models) and no gulls or ducks; both are how the skin is made.

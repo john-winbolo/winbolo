@@ -4,8 +4,8 @@
 # The build folder is a CMake build of this repository configured with
 # -DWINBOLO_BUILD_SKIN_GEN=ON; builtin_2d is built there (target
 # SkinGenDiorama). With no skin folder the skin goes to
-# <build folder>/skin-gen/out/diorama. The skin folder's PNGs and skin.ini
-# are replaced.
+# <build folder>/skin-gen/out/diorama. The skin folder's PNGs, skin.ini and
+# 3d/base.glb are replaced.
 # --pills=AB (the default here) is how the installed skin's pillboxes are made.
 set -eu
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -34,6 +34,6 @@ case "$SKIN/" in
 esac
 mkdir -p "$SKIN"
 cmake --build "$BUILD" --target SkinGenDiorama
-rm -f "$SKIN"/*.png "$SKIN/skin.ini"
+rm -f "$SKIN"/*.png "$SKIN/skin.ini" "$SKIN/3d/base.glb"
 "$BUILD/skin-gen/builtin_2d" "$SKIN" "${OPTS[@]}"
 echo "skin written to $SKIN"

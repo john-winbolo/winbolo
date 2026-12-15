@@ -1,14 +1,21 @@
 # Diorama skin generator
 
-Makes "Diorama", a 2D-only skin whose map sprites are the 3D view's built-in
+Makes "Diorama", a skin whose map sprites are the 3D view's built-in
 look seen from straight above. It writes `skin.ini` (`[Skin]` and
 `[MapPalette]`, plus a `[Scene3d]` section that only darkens the deep sea)
 and the 303 map sprites the 2D view draws, each at native
-size and at `@2x`, `@3x` and `@4x` (1,213 files, about 3 MB). There is no
-`3d/` folder, so the 3D view otherwise keeps its built-in look with the skin
-active, gulls and ducks included. The `[Scene3d]` keys are
+size and at `@2x`, `@3x` and `@4x`, and one 3D model, `3d/base.glb` (1,214
+files, about 3 MB). The 3D view otherwise keeps its built-in look with the
+skin active, but for the gulls and ducks: a skin with 3D parts of its own has
+them only if it gives their models. The `[Scene3d]` keys are
 `WaterAbsorption=4` and `WaterOpacity=0.75`: the sea is a little clearer
 and the sea bed under it fades to navy with depth. The skin is not part of this repository.
+
+A base has a square pad and a square pale middle where the built-in base has
+round ones, in the sprites and in `3d/base.glb`, so that a base and a pillbox
+in the same colour are told apart by shape. Both are made from the built-in
+base by `squareBase` in `builtin_2d.c`; the rest of the base, its flag
+included, is the built-in one's.
 
 `builtin_2d.c` draws the game's own built-in meshes (`scene3dModel*` from
 the `scene3d` library) from straight above with a small rasteriser of its
@@ -45,8 +52,8 @@ Pillow (and numpy for `seamcheck.py`).
 tools/skin-gen/diorama/build_skin.sh <build folder> [skin folder] [--pills=A|B|AB|0] [--facing=1|0] [--look=1|0]
 ```
 
-builds `builtin_2d`, empties the skin folder's PNGs and `skin.ini`, and
-writes the skin there, in about five seconds. With no skin folder the skin
+builds `builtin_2d`, empties the skin folder's PNGs, `skin.ini` and
+`3d/base.glb`, and writes the skin there, in about five seconds. With no skin folder the skin
 goes to `<build folder>/skin-gen/out/diorama`. It will not write into the
 repository's `data/skins`. Or run the program itself:
 
