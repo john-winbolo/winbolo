@@ -623,6 +623,20 @@ M.ARMOUR_PER_PILL_HP = 2  -- estimated armour lost per pill HP when attacking
 M.ATTACK_PILL_UNSAFE_HP_THRESHOLD  = 13
 M.ATTACK_PILL_UNSAFE_ARMOUR_FLOOR  = 20
 M.ATTACK_PILL_RISKY_ARMOUR         = 30   -- not "unsafe" (that's the 20 floor) but RISKY: below this, a SOLO (non-2+-tank-blitz) attack_pill gets +ATTACK_PILL_RISKY_PENALTY so the bot leans toward safer goals unless an ally shares the fire
+-- REFUEL_BEFORE_NEW_TAKE (2026-12-14, Andrew: hvm12 g31 "Then it starts a
+-- new pill take with 20 armour when there's a base to recharge right
+-- there"). brain t=3397 p1 started attack_pill #15 (14 HP) at armour 20 with
+-- our base #12 three tiles away; the unsafe floor is armour < 20, so 20
+-- passed, and the refuel row (x5 not-low) lost 542 to 42. true => a NEW
+-- take (not the current goal) on a pill with HP > FINISH_RUN_MAX_ARMOUR
+-- is rejected (reason refuel_first) while armour < ARMOUR_COMBAT and a safe
+-- refuel row (finite, no reject, safe pad or park spot) is no farther from
+-- our tank, in tiles, than the pill (goals.refuel_first_base). Not for an
+-- ammoless helper or a pill suicider. A blitz join is a new take too: the
+-- blitz join discount keeps the reject (arena g31p1_steal_on run f4: t=547
+-- p1 joined p0's blitz on #3 at armour 20; t=669 a 12 HP pill passed the old
+-- HP >= 13 line). No new numbers. false = no such reject. KEEL / MAST: false.
+M.REFUEL_BEFORE_NEW_TAKE = true
 M.ATTACK_PILL_RISKY_PENALTY        = 100  -- flat cost added per the above
 -- "danger_nearby" penalty: when we abort/swerve out of a pill take
 -- because an enemy LGM is within PILL_DANGER_NEARBY_RADIUS of the
@@ -3797,6 +3811,19 @@ M.STEAL_YIELD_RELEASE_GRACE = 60  -- ticks after a yield before a stealer's adve
 -- there is no first-come claim to override. Kept only to avoid a nil
 -- lookup if any stale reference survives; safe to remove later.
 M.REFUEL_CLAIM_FAR_TILES       = 10
+-- STEAL_KEEP_NEAR_DEAD (2026-12-14, Andrew: hvm12 g31 "switching from pill
+-- #1 to pill #15 is totally dumb. it's a 1 health left pill!!!"). brain
+-- t=3350 p0 sent a steal request for #1 (1 HP) with an optimistic cost
+-- estimate; t=3351 p1 accepted on cost only (65 < our 168) and dropped the
+-- take about 9 tiles from the pill. p0 never went for #1; it sat at 1 HP
+-- until t=5760. true => the holder says no ("str", verdict near_dead_keep)
+-- when the pill HP <= TANK_FINISH_MAX_HP, our shells cover that HP and our
+-- tank is inside ATTACK_PILL_RANGE of the pill (init.lua holder reply,
+-- goals.steal_keep_near_dead). The challenger side is unchanged: it can
+-- still ask, and the holder says no. No new numbers. false = cost decides
+-- alone.
+-- KEEL / MAST: false.
+M.STEAL_KEEP_NEAR_DEAD = true
 M.GOAL_COMMITMENT_PER_TICK = 0.5   -- extra switch penalty per tick spent on current goal
 M.GOAL_COMMITMENT_CAP      = 75    -- max commitment penalty (reached after 150 ticks / 3s)
 -- COMMIT_RELEASE_ON_DONE (Andrew, 2026-12-05; 20261205_155332 shakedown chew
@@ -11980,6 +12007,19 @@ M.PING_SUICIDE_RETRY_TICKS  = 50     -- keel 50 (moot; PING_SUICIDE_ENABLED off)
 M.SUICIDE_AIM_AT_PILL         = true  -- keel false (old: aim along the path, 8-brad gate)
 M.SUICIDE_AIM_HIT_HALF_TILES  = 0.4   -- keel 0.4 (moot; SUICIDE_AIM_AT_PILL off)
 M.SUICIDE_AIM_REACH_PAD_TILES = 0.5   -- keel 0.5 (moot; SUICIDE_AIM_AT_PILL off)
+-- HARDLINE_AIM_NEAR_DEAD (2026-12-14, Andrew, g31p1_steal_on: "HELM
+-- Warhol misses the first two when it tries to kill the 1-health-left
+-- pill"). The bot's own kill_hardline (no order) still used the old 8-brad
+-- gate above: p1 fired at #1 (1 HP) at brain t=318, 331 and 377 with the
+-- shell line 1.3, 0.8 and 0.6 tiles off, and only the t=390 shot (0.2)
+-- hit. true => kill_hardline on a pill with 1..FINISH_RUN_MAX_ARMOUR
+-- health aims like the finish run: it faces the pill once a shell can reach
+-- it on a clear line and fires only when the line passes within
+-- SUICIDE_AIM_HIT_HALF_TILES of the centre (reach pad
+-- SUICIDE_AIM_REACH_PAD_TILES). Pace and wall shooting are unchanged (the
+-- finish run's top-speed pace and wall shots stay finish-only). No new
+-- numbers. false = the 8-brad gate. KEEL / MAST: false.
+M.HARDLINE_AIM_NEAR_DEAD = true
 -- PACE (2026-10-02, Andrew): the run stays about SUICIDE_PACE_AHEAD_TILES
 -- closer to the pill than the nearest visible human team-mate.  Not that
 -- far ahead: top speed.  Lead kept (or no human visible) and already
@@ -13327,6 +13367,12 @@ M.PRESETS = {
     SEND_STEER_DROP_ON_JOB_END = false,
     -- 2026-12-14: a quick repair sends at any builder pool score (old rule).
     QUICK_REPAIR_NO_NEGATIVE_SCORE = false,
+    -- 2026-12-14: a steal request can take a nearly dead pill from an ally in range (old rule).
+    STEAL_KEEP_NEAR_DEAD = false,
+    -- 2026-12-14: a new take on a healthy pill does not wait for a near refuel (old rule).
+    REFUEL_BEFORE_NEW_TAKE = false,
+    -- 2026-12-14: kill_hardline shoots a nearly dead pill through the 8-brad gate (old rule).
+    HARDLINE_AIM_NEAR_DEAD = false,
     -- 2026-12-12: no score penalty on a forest place tile (old rule).
     PLACE_FOREST_PENALTY = false,
     -- 2026-12-13: no spiral search round a forest place pick (old rule).
@@ -14290,6 +14336,9 @@ M.PRESETS.mast = {
   SEND_STEER_YIELD_ATTACK_TARGET    = false,  -- 2026-12-14: 2.2.1 had no send steer (no yield to the attack target)
   SEND_STEER_DROP_ON_JOB_END        = false,  -- 2026-12-14: 2.2.1 had no send steer (no lock to drop)
   QUICK_REPAIR_NO_NEGATIVE_SCORE    = false,  -- 2026-12-14: 2.2.1 sent a quick repair at any pool score
+  STEAL_KEEP_NEAR_DEAD              = false,  -- 2026-12-14: 2.2.1 gave a nearly dead pill to a cheaper steal request
+  REFUEL_BEFORE_NEW_TAKE            = false,  -- 2026-12-14: 2.2.1 started a new take at any armour >= 20
+  HARDLINE_AIM_NEAR_DEAD            = false,  -- 2026-12-14: 2.2.1 shot a nearly dead pill through the 8-brad gate
 }
 
 -- ── SIDE SETTINGS (2026-09-29, Andrew; Virus) ─────────────────────────

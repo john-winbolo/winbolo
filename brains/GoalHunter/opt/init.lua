@@ -5872,6 +5872,15 @@ function Brain.think(info)
               reply, verdict = "str", (g._blitz and "blitz_led" or "committed_past_approach")
             elseif not cost_fresh and not deadline then
               keep = keep or {}; keep[#keep + 1] = rq   -- wait for a fresh re-eval
+            elseif C.STEAL_KEEP_NEAR_DEAD and info and info.tankx
+                   and world.pills and world.pills[rq.pid]
+                   and goals.steal_keep_near_dead(world.pills[rq.pid].health, info.shells,
+                         U.edist(bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8),
+                                 world.pills[rq.pid].mx, world.pills[rq.pid].my)) then
+              -- C.STEAL_KEEP_NEAR_DEAD (hvm12 g31 p1 t=3351): the pill is
+              -- nearly dead and we are in range with the shells to end it.
+              -- Finish it; a cheaper challenger cost does not count here.
+              reply, verdict = "str", "near_dead_keep"
             elseif my_cost and rq.cost
                    and rq.cost < my_cost * (1 - (C.ALLY_CLAIMED_STEAL_FRAC or 0.10)) then
               -- Challenger meaningfully cheaper than our re-evaluated score:
