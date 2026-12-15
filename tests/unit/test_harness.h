@@ -2047,6 +2047,11 @@ int run_log_path_directory_arg_appends_wbv(void);
  * size bound, and sim-level dedup of redundant duplicate ticks. */
 int run_input_redundancy(void);
 
+/* The input rate limit and the channel trailer
+ * (test_input_rate_limit_trailer.c): a datagram whose inputs are refused
+ * because the per-tick allowance is used up still has its trailer read. */
+int run_input_rate_limit_keeps_trailer(void);
+
 /* Edge-send predicate (test_edge_send.c): udpInputEdgeChanged flags a
  * button/action change as an edge that promotes a recorded input to an
  * immediate send, while ignoring the per-send tick/ACK/ping stamps. */
@@ -2531,6 +2536,13 @@ int run_fullscreen_key_action(void);
  * Apple, with no other modifier, and not on a repeat, while typing or while
  * key setup waits for a key. */
 int run_settings_shortcut(void);
+
+/* The lobby's Settings panel (test_settings_locks.c): what it greys for a
+ * host, a single player lobby and a joiner, when it may open, and the player
+ * list's slot taking a renamed player's new name. */
+int run_settings_locks(void);
+int run_lobby_slot_follows_rename(void);
+int run_rename_own_capitals(void);
 
 /* The game window's held status panel draws and its text texture cache
  * (test_status_draw_hold.c): a draw asked for before the frame waits and is

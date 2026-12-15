@@ -796,7 +796,7 @@ struct ServerSim {
                                                   * the queue, applied or dropped */
     uint8_t      lastInputButtons[MAX_TANKS];    /* Last button bitmask for stall continuity */
     uint32_t     lastActionAppliedTick[MAX_TANKS]; /* newest input tick whose one-shot
-                                                    * action (fire/mine/build) was
+                                                    * action (mine/build) was
                                                     * executed or harvested */
     uint8_t      pendingHarvestActions[MAX_TANKS]; /* harvested LAY_MINE bit awaiting
                                                     * the next applied input */
@@ -827,8 +827,14 @@ struct ServerSim {
  * dry half-step may be routine send-burst cadence ripple: hold the tank
  * state and wait, so the in-flight real input still applies exactly once
  * at its true tick. After this grace period, substitutes advance both the
- * tank and lastProcessedInput. */
-#define STALL_ADVANCE_DRY_TICKS 4
+ * tank and lastProcessedInput.
+ *
+ * 6 half-steps is 60 ms, three input packets. An input rides in four
+ * consecutive packets, so the packet after a burst of three lost ones still
+ * carries every tick the burst held. With the tick or two the jitter buffer
+ * holds, 6 keeps the server waiting until that packet lands; at 4 it had
+ * already substituted, and the real inputs were dropped as stale. */
+#define STALL_ADVANCE_DRY_TICKS 6
     uint8_t inputBufferFilled[MAX_TANKS];  /* true once initial fill reached */
     uint8_t  jitterTarget[MAX_TANKS];      /* Current adaptive buffer depth */
     uint8_t  jitterStallCount[MAX_TANKS];  /* Consecutive ticks queue was empty when expected */

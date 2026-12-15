@@ -2387,6 +2387,7 @@ static const LangEntry langTable[] = {
     {1917, "Enable Logging"},
     {1919, "Log Directory"},
     {1920, "Applies to the next hosted / New Internet game."},
+    {4613, "The greyed out settings can't be changed while you are hosting this game."},
     {1937, "Send Replays to Players"},
     /* Voice row of the Hosting tab: what the hosted server does with the
      * voice its clients send it. 2123 is the tooltip on the combo. */
