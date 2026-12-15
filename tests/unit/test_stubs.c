@@ -1039,6 +1039,17 @@ int wbn_api_get_public(const char *path, char **response_out) {
   return -1;
 }
 
+/* The form wbnFetchServerList calls. A request whose flag is already set
+ * is given up on (-2), as the real transport does before it sends. */
+int wbn_api_get_public_cancellable(const char *path, char **response_out,
+                                   volatile int *cancel_flag,
+                                   int *retry_after_out) {
+  SDL_strlcpy(s_ut_getPublicPath, path ? path : "", sizeof(s_ut_getPublicPath));
+  if (response_out) *response_out = NULL;
+  if (retry_after_out) *retry_after_out = -1;
+  return (cancel_flag != NULL && *cancel_flag) ? -2 : -1;
+}
+
 /* POST transport lives in http.c; stubbed to keep curl out of the link.
  * It answers with whatever test_wbn_map.c put in these two, and with a
  * transport failure (-1, no body) when left alone. */

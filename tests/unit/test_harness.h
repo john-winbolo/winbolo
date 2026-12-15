@@ -5839,8 +5839,8 @@ int ut_status_tank_last_alliance(void);
 const char *ut_messages_last_top(void);
 const char *ut_messages_last_bottom(void);
 
-/* The path the wbn_api_get_public stub in test_stubs.c was last handed. An
- * empty string until the first call. */
+/* The path the wbn_api_get_public and wbn_api_get_public_cancellable stubs
+ * in test_stubs.c were last handed. An empty string until the first call. */
 const char *ut_wbn_get_public_last_path(void);
 
 #ifdef __cplusplus

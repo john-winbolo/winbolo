@@ -10,7 +10,7 @@
  *   Parses the WinBolo.net public game list (GET
  *   /api/v1/games). wbnServerListParse is pure cJSON;
  *   wbnFetchServerList drives the transport via
- *   wbn_api_get_public in http.c. The WASM build never links
+ *   wbn_api_get_public_cancellable in http.c. The WASM build never links
  *   http.c, so it compiles the parser and wbnServerListFree
  *   only; its page fetches the list (src/wasm/finder_wasm.c).
  *********************************************************/
@@ -391,12 +391,14 @@ bool wbnServerListPickAddress(const WbnServerListEntry *e, bool haveV4Route,
 }
 
 #ifndef __EMSCRIPTEN__
-bool wbnFetchServerList(WbnServerList *out) {
+bool wbnFetchServerList(WbnServerList *out, volatile int *cancel_flag) {
     char *resp = NULL;
     /* v6=1 asks for "address6" and for the hosts with an IPv6 address only.
      * The web client fetches the list itself (finder_wasm.c) without it,
-     * because its sockets are IPv4 only. */
-    int code = wbn_api_get_public("games?v6=1", &resp);
+     * because its sockets are IPv4 only. A fetch the caller gave up on
+     * comes back as -2 and is a failed fetch like any other. */
+    int code = wbn_api_get_public_cancellable("games?v6=1", &resp,
+                                              cancel_flag, NULL);
     if (code < 200 || code >= 300) {
         free(resp);
         if (out != NULL) {

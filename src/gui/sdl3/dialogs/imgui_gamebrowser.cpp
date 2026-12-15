@@ -923,6 +923,12 @@ extern "C" int imguiGameBrowserShow(const char *title, int useTracker) {
      * (non-tracker searches only); both feed broadcastServerCallback, which
      * dedupes by address+port under serversMtx. */
     static std::thread mdnsThread;
+    /* Set to give up on the internet list fetch in flight. Leaving the
+     * finder joins searchThread, and the fetch takes its whole 30 s when
+     * WinBolo.net accepts the connection and then sends nothing; without
+     * this the window stops for that long on Cancel, New Game, Manual or a
+     * quit. The fetch polls it about once a second. */
+    static volatile int searchCancel = 0;
 #endif
     static bool searchResultOk = false;
     static WbnServerList searchResultList = {};
@@ -1489,6 +1495,11 @@ extern "C" int imguiGameBrowserShow(const char *title, int useTracker) {
                 wbnServerListFree(&searchResultList);
                 searchResultOk = false;
                 searching = true;
+#ifndef __EMSCRIPTEN__
+                /* Both workers are joined above, so nothing reads this now.
+                 * The last leave may have set it. */
+                searchCancel = 0;
+#endif
 
 #ifdef __EMSCRIPTEN__
                 /* The page fetches the list; the frame loop above takes the
@@ -1509,7 +1520,8 @@ extern "C" int imguiGameBrowserShow(const char *title, int useTracker) {
                             boloAddrLocalForRoute(AF_INET, &routeAddr) != 0;
                         searchHaveV6Route =
                             boloAddrLocalForRoute(AF_INET6, &routeAddr) != 0;
-                        ret = wbnFetchServerList(&searchResultList);
+                        ret = wbnFetchServerList(&searchResultList,
+                                                 &searchCancel);
                     } else {
                         static BroadcastCbData cbd;
                         cbd.servers = &servers;
@@ -2971,8 +2983,13 @@ extern "C" int imguiGameBrowserShow(const char *title, int useTracker) {
      * pool worker so its eventual result is dropped; the workers
      * themselves block on their own ephemeral-port sockets and don't
      * touch port 27500, so they don't need to be joined. The web runs no
-     * search or ping, so there is nothing to stop. */
+     * search or ping, so there is nothing to stop.
+     *
+     * An internet list fetch still in flight is given up on, so the join
+     * below takes about a second at most and not the rest of the fetch's
+     * 30 s. Its result is dropped: the next refresh starts a new one. */
 #ifndef __EMSCRIPTEN__
+    searchCancel = 1;
     discoveryAbortBroadcastSearch();
     discoveryAbortMdnsSearch();
     resetPings();
