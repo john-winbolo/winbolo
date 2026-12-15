@@ -33,6 +33,7 @@
 #include "imgui_impl_sdl3.h"
 #include "imgui_impl_sdlrenderer3.h"
 #include "imgui_dialog_utils.h"
+#include "dialog_prefs_pump.h"
 #include "imgui_nav_outline.h"
 #include "imgui_settings_rows.h"
 #include "imgui_controller_prompt.h"
@@ -4078,7 +4079,8 @@ static void settingsShowLoop(bool inTool, SDL_Texture *backdrop,
 #endif
         sdl3DrawDebugFrameDump(); /* the WINBOLO_DEBUG_UI script; nothing without it */
         SDL_RenderPresent(renderer);
-        gameFrontPumpDirty(); /* sync cloud prefs from menus (login join + debounced upload) */
+        /* sync cloud prefs from menus (login join + debounced upload) */
+        const bool prefsMovedWindow = dialogPumpPrefsMovedWindow(window);
         dialogFrameCapEnd(frameCapStart);
 
         /* Rebuild the font atlas in-place when the user picks a
@@ -4132,7 +4134,8 @@ static void settingsShowLoop(bool inTool, SDL_Texture *backdrop,
 #else
         const bool displayPending = false;
 #endif
-        if (showKeySetup || pendingFullScreen >= 0 || displayPending) {
+        if (showKeySetup || pendingFullScreen >= 0 || displayPending ||
+            prefsMovedWindow) {
             bool        doKeySetup   = showKeySetup;
             signed char doFullScreen = pendingFullScreen;
             showKeySetup = false;

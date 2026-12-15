@@ -32,6 +32,7 @@
 #include "imgui_impl_sdl3.h"
 #include "imgui_impl_sdlrenderer3.h"
 #include "imgui_dialog_utils.h"
+#include "dialog_prefs_pump.h"
 #include "imgui_nav_outline.h"
 #include "imgui_controller_prompt.h"
 #include "imgui_server_address.h"
@@ -2987,6 +2988,29 @@ extern "C" int imguiLobbyShow(ClientSim *cs) {
     int result = 0;
     bool running = true;
 
+    /* What was read off the window's surface -- the scale, the style
+       metrics scaled with it, the fonts and the safe insets -- made again
+       after the window went in or out of full screen under the lobby. */
+    auto rebuildForWindow = [&]() {
+        s = lobbyComputeUiScale(window);
+        /* Clear first: the font loaders only append. Reset the style
+           to a clean base too -- ScaleAllSizes compounds, so re-running
+           dialogApplyScaling over an already-scaled style would
+           double-count every metric. Same order as the entry setup, so
+           the UI font stays atlas font 0 and the countdown font 1. */
+        io.Fonts->Clear();
+        ImGui::GetStyle() = ImGuiStyle();
+        ImGui::StyleColorsDark();
+        imguiApplyBoloTheme();
+        dialogApplyScaling(s);
+        countdownFontSize = (s <= 1.05f) ? 54.0f : 60.0f * s;
+        countdownFont     = imguiLoadBoloFontSized(countdownFontSize);
+        s_lf.s                 = s;
+        s_lf.countdownFont     = countdownFont;
+        s_lf.countdownFontSize = countdownFontSize;
+        s_lf.safeInsets        = dialogGetSafeInsets(window);
+    };
+
     /* Show the lobby in Steam immediately on entry; the throttled tick
      * inside imguiLobbyRenderFrame keeps the player count / connect
      * address current. */
@@ -3105,23 +3129,7 @@ extern "C" int imguiLobbyShow(ClientSim *cs) {
             if (dialogIsFullScreenToggleEvent(window, &ev)) {
                 windowFullScreenChoose(
                     (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) == 0);
-                s = lobbyComputeUiScale(window);
-                /* Clear first: the font loaders only append. Reset the style
-                   to a clean base too -- ScaleAllSizes compounds, so re-running
-                   dialogApplyScaling over an already-scaled style would
-                   double-count every metric. Same order as the entry setup, so
-                   the UI font stays atlas font 0 and the countdown font 1. */
-                io.Fonts->Clear();
-                ImGui::GetStyle() = ImGuiStyle();
-                ImGui::StyleColorsDark();
-                imguiApplyBoloTheme();
-                dialogApplyScaling(s);
-                countdownFontSize = (s <= 1.05f) ? 54.0f : 60.0f * s;
-                countdownFont     = imguiLoadBoloFontSized(countdownFontSize);
-                s_lf.s                 = s;
-                s_lf.countdownFont     = countdownFont;
-                s_lf.countdownFontSize = countdownFontSize;
-                s_lf.safeInsets        = dialogGetSafeInsets(window);
+                rebuildForWindow();
                 continue;
             }
 #endif
@@ -3293,7 +3301,8 @@ extern "C" int imguiLobbyShow(ClientSim *cs) {
         }
         sdl3DrawDebugFrameDump(); /* the WINBOLO_DEBUG_UI script; nothing without it */
         SDL_RenderPresent(renderer);
-        gameFrontPumpDirty(); /* sync cloud prefs from menus (login join + debounced upload) */
+        /* sync cloud prefs from menus (login join + debounced upload) */
+        if (dialogPumpPrefsMovedWindow(window)) rebuildForWindow();
         dialogFrameCapEnd(frameCapStart);
     }
 

@@ -1450,9 +1450,11 @@ void gameFrontSetHostingServerDesc(const char *desc);
  * dialog state machine — because both open a lobby whose Visibility
  * dropdown has to start on what this player last chose. Each policy
  * global holds a ViewPolicy value; the decay globals hold seconds in the
- * VIEW_DECAY_MIN_SECS..VIEW_DECAY_MAX_SECS range. Each starts on the
- * rules an unconfigured server runs, so hosting with an untouched INI
- * leaves the sim as serverSimInit created it. */
+ * VIEW_DECAY_MIN_SECS..VIEW_DECAY_MAX_SECS range. Until the preferences
+ * are read each holds the rules an unconfigured server runs, named beside
+ * it. gameFrontGetPrefs puts a new player on the "Line of sight" preset
+ * (visibility_presets.h); for anyone else a missing key still means the
+ * unconfigured server's rule. */
 extern int gameFrontViewPillPolicy;     /* VIEW_POLICY_STOCK_PILL */
 extern int gameFrontViewBasePolicy;     /* VIEW_POLICY_STOCK_BASE */
 extern int gameFrontViewAllyPolicy;     /* VIEW_POLICY_STOCK_ALLY */
@@ -1463,10 +1465,12 @@ extern int gameFrontViewAllyDecaySecs;
  * both are set: it forces pill Key, base Off and ally Off. Default off. */
 extern bool gameFrontClassicMode;
 /* Allied tanks standing in trees are sent to their allies. Applied before
- * classic mode, which forces it back off. Default off. */
+ * classic mode, which forces it back off. Off for a missing key, on for a
+ * new player, whose preset has it. */
 extern bool gameFrontAlliesInTrees;
 /* Sounds are sent with the side of the screen they happen on. Applied
- * before classic mode, which forces it back off. Default off. */
+ * before classic mode, which forces it back off. Off for a missing key, on
+ * for a new player, whose preset has it. */
 extern bool gameFrontPositionalSound;
 /* Which block of squares the map overview keeps live. Holds an
  * OverviewWindow; starts on OVERVIEW_WINDOW_STOCK. */

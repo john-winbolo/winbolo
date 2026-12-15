@@ -17327,6 +17327,8 @@ void sdl3ImguiDebugShots(struct ClientSim *cs) {
 #endif
 }
 
+bool sdl3ImguiIsGameWindowUp(void) { return s_window != nullptr; }
+
 void sdl3ImguiCleanup(void) {
     s_debugShotsGameGone = true;
     /* The System Info window's reading thread: started again when the

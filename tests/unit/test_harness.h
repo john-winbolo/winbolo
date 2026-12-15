@@ -6423,6 +6423,7 @@ int run_display_mode_label(void);
 int run_display_mode_start_kind(void);
 int run_display_mode_prefs(void);
 int run_display_mode_keep_box(void);
+int run_display_mode_synced_choice(void);
 /* The system's own dialogs over a full screen window: when the minimise-on-
  * focus-loss hint is held off and given back, and what is done to the window
  * after a dialog (test_native_dialog.c). */

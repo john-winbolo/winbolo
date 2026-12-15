@@ -3815,6 +3815,7 @@ static const UnitTestEntry s_tests[] = {
     { "display_mode_start_kind",               run_display_mode_start_kind                 },
     { "display_mode_prefs",                    run_display_mode_prefs                      },
     { "display_mode_keep_box",                 run_display_mode_keep_box                   },
+    { "display_mode_synced_choice",            run_display_mode_synced_choice              },
     { "native_dialog_hold",                    run_native_dialog_hold                      },
     { "native_dialog_after_close",             run_native_dialog_after_close               },
     { "native_dialog_hint",                    run_native_dialog_hint                      },

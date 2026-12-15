@@ -328,10 +328,11 @@ char           gameFrontHostingServerDesc[SERVER_DESC_LEN] = "";
 char           gameFrontLobbyServerName[SERVER_NAME_LEN] = "";
 
 /* Visibility rules a hosted game starts with ([GAME OPTIONS] section).
- * The stock set from view_policy.h, the same one serverSimInit writes —
- * a pillbox shows only while it is watched, bases and allied tanks not
- * at all — so hosting with an untouched INI leaves the sim exactly as
- * it was created. */
+ * These are the values before the preferences are read: the stock set from
+ * view_policy.h, the same one serverSimInit writes — a pillbox shows only
+ * while it is watched, bases and allied tanks not at all.
+ * gameFrontGetPrefs then puts a new player on the "Line of sight" preset
+ * and everyone else on what their file holds. */
 int gameFrontViewPillPolicy    = VIEW_POLICY_STOCK_PILL;
 int gameFrontViewBasePolicy    = VIEW_POLICY_STOCK_BASE;
 int gameFrontViewAllyPolicy    = VIEW_POLICY_STOCK_ALLY;
@@ -3831,6 +3832,9 @@ typedef struct {
 static SDL_Thread *s_prefsSyncThread = NULL;
 static PrefsSyncWork s_prefsSyncWork;
 static bool s_prefsSyncedThisSession = false;
+/* Downloaded preferences turned the full screen choice on or off, and the
+ * window has not been looked at since. */
+static bool s_prefsSyncFullScreenChanged = false;
 
 static int gameFrontPrefsSyncThreadFunc(void *data) {
   PrefsSyncWork *w = (PrefsSyncWork *)data;
@@ -3952,9 +3956,13 @@ void gameFrontPumpPrefsSync(void) {
          * and push the keys/tank options onto the running client without a
          * restart (mirrors the Key Setup confirm path). */
         keyItems liveKeys;
+        const bool wasFullScreen = gameFrontFullScreen;
         windowGetKeys(&liveKeys);
         gameFrontGetPrefs(&liveKeys, &useAutoslow, &useAutohide);
         windowSetKeys(&liveKeys);
+        if (gameFrontFullScreen != wasFullScreen) {
+          s_prefsSyncFullScreenChanged = true;
+        }
         if (humanSim != NULL) {
           clientSimSetTankAutoSlowdown(humanSim, useAutoslow);
           clientSimSetTankAutoHideGunsight(humanSim, useAutohide);
@@ -3987,6 +3995,25 @@ void gameFrontPumpPrefsSync(void) {
     free(s_prefsSyncWork.uploadSnapshot);
     s_prefsSyncWork.uploadSnapshot = NULL;
   }
+}
+
+/* Takes the window in or out of full screen after downloaded preferences
+ * changed the choice, as the main menu's button does. In a game it waits: the
+ * first screen after the game calls this again. */
+static void gameFrontFollowSyncedFullScreen(void) {
+#if !defined(__IPHONEOS__) && !defined(__ANDROID__)
+  SDL_Window *win = sdl3DrawGetWindow();
+  const bool inGame = sdl3ImguiIsGameWindowUp();
+  if (!s_prefsSyncFullScreenChanged || win == NULL) return;
+  if (displaySyncedChoiceMovesWindow(
+          true, inGame,
+          !uiModeIsTablet() && !uiModeIsSteamDeck() && !steam_is_big_picture(),
+          gameFrontFullScreen,
+          (SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN) != 0)) {
+    windowFullScreenChoose(gameFrontFullScreen);
+  }
+  if (!inGame) s_prefsSyncFullScreenChanged = false;
+#endif
 }
 
 void gameFrontResetPrefsSyncSession(void) {
@@ -4759,6 +4786,18 @@ static bool gameFrontView3dKeyLeftOut(int i, int code) {
 }
 #endif
 
+/* True when nobody has played the game with these preferences: they hold no
+ * "Player Name", which gameFrontPutPrefs writes on every save. That the file
+ * is there says nothing, because prefsInit makes an empty one, and the Log
+ * Viewer and the Map Editor keep their settings in the same file. Nor does
+ * any one setting's key being missing: a file from an older version has no
+ * key for a setting added since. */
+static bool gameFrontNeverPlayed(void) {
+  char name[PLAYER_NAME_LEN];
+  prefsGetString("SETTINGS", "Player Name", "", name, sizeof(name));
+  return name[0] == '\0';
+}
+
 /* -------------------------------------------------------
  * gameFrontGetPrefs — read preferences from INI file
  * ------------------------------------------------------- */
@@ -4782,6 +4821,19 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
   const char *autoScrollDefault = isSteamDeck ? "Yes" : "No";
   const char *autoSlowDefault   = isSteamDeck ? "Yes" : "No";
   const char *autoHideDefault   = isSteamDeck ? "Yes" : "No";
+#endif
+
+  /* Asked once, before anything below can write to the preferences. A new
+     player starts on the "Line of sight" visibility preset and, on Windows,
+     macOS and Linux, in full screen. Anyone else whose file has no key for
+     one of those keeps what that has always meant. Not full screen on the
+     Steam Deck: its window is full screen already, and there the setting
+     only makes a game open on the full screen map. */
+  const bool neverPlayed = gameFrontNeverPlayed();
+#if defined(__IPHONEOS__) || defined(__ANDROID__)
+  const char *fullScreenDefault = "No";
+#else
+  const char *fullScreenDefault = (neverPlayed && !isSteamDeck) ? "Yes" : "No";
 #endif
 
   /* Player Name */
@@ -5417,7 +5469,8 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
    * hand-edited INI can't inject an out-of-range decay. A key that is
    * absent, and a word that is none of the four, both read as that
    * row's stock policy — the same set the dedicated server's -pillview
-   * / -baseview / -allyview start from. The word handed to
+   * / -baseview / -allyview start from. (For a new player the preset read
+   * at the end of this block then replaces them.) The word handed to
    * prefsGetString is derived from that policy through
    * viewPolicyPrefWord rather than spelled out again, so the INI
    * default and the value it stands for cannot drift apart. */
@@ -5540,14 +5593,17 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
      * than the values it happened to have when they made it. An INI with
      * no "Visibility Preset" key — every INI that predates this — reads as
      * whichever preset the seven values already add up to, so nothing
-     * moves on the first run. */
+     * moves on the first run. A new player has chosen nothing yet and
+     * starts on "Line of sight", which reaches the games this machine
+     * hosts only: a dedicated server starts on the stock set. */
     {
       VisibilitySettings cur;
       VisibilityPreset   fallback;
       VisibilityPreset   chosen;
 
       gameFrontGetVisibilitySettings(&cur);
-      fallback = visibilityPresetMatch(&cur);
+      fallback = neverPlayed ? visibilityPresetSight
+                             : visibilityPresetMatch(&cur);
       prefsGetString("GAME OPTIONS", "Visibility Preset",
                      visibilityPresetPrefWord(fallback), buff, FILENAME_MAX);
       chosen = visibilityPresetFromPrefWord(buff, fallback);
@@ -5649,7 +5705,7 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
   /* The key keeps the name it has always had so settings in existing player
      files carry over; what it feeds now drives full screen for the whole app,
      not just the in-window map view a game opens with. */
-  prefsGetString("MENU", "Show Full Screen Map", "No", buff, FILENAME_MAX);
+  prefsGetString("MENU", "Show Full Screen Map", fullScreenDefault, buff, FILENAME_MAX);
   gameFrontFullScreen = YESNO_TO_TRUEFALSE(buff[0]);
   /* The full screen map's three HUD panels: how see-through each is drawn,
      and whether the newswire hides itself between messages. Each falls back
@@ -6432,6 +6488,7 @@ void gameFrontPumpDirty(void) {
    * back-off that keeps writes under the server's ~1/sec limit. */
   if (prefsPumpAutosave((uint64_t)SDL_GetTicks())) gameFrontMaybeUploadPrefs();
   gameFrontPumpPrefsSync();
+  gameFrontFollowSyncedFullScreen();
   if (!s_windowSettingsDirty) return;
   Uint64 now = SDL_GetTicks();
   if (now - s_lastWindowWriteTime < 500) return;

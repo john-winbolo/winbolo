@@ -43,6 +43,7 @@
 #include "imgui_impl_sdl3.h"
 #include "imgui_impl_sdlrenderer3.h"
 #include "imgui_dialog_utils.h"
+#include "dialog_prefs_pump.h"
 #include "imgui_nav_outline.h"
 #include "imgui_controller_prompt.h"
 #include "dialog_footer.h"
@@ -2984,7 +2985,11 @@ extern "C" int imguiGameBrowserShow(const char *title, int useTracker) {
         ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), renderer);
         sdl3DrawDebugFrameDump(); /* the WINBOLO_DEBUG_UI script; nothing without it */
         SDL_RenderPresent(renderer);
-        gameFrontPumpDirty(); /* sync cloud prefs from menus (login join + debounced upload) */
+        /* sync cloud prefs from menus (login join + debounced upload) */
+        if (dialogPumpPrefsMovedWindow(window)) {
+            dialogSetWindowSize(window, DIALOG_W, DIALOG_H);
+            s = dialogRebuildForWindow(window);
+        }
         dialogFrameCapEnd(frameCapStart);
     }
 

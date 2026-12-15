@@ -32,6 +32,7 @@
 #include "imgui_impl_sdl3.h"
 #include "imgui_impl_sdlrenderer3.h"
 #include "imgui_dialog_utils.h"
+#include "dialog_prefs_pump.h"
 #include "server_address_parse.h"
 #include "imgui_nav_outline.h"
 #include "imgui_controller_prompt.h"
@@ -498,7 +499,11 @@ extern "C" int imguiUdpSetupShow(void) {
 
         ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), renderer);
         SDL_RenderPresent(renderer);
-        gameFrontPumpDirty(); /* sync cloud prefs from menus (login join + debounced upload) */
+        /* sync cloud prefs from menus (login join + debounced upload) */
+        if (dialogPumpPrefsMovedWindow(window)) {
+            dialogSetWindowSize(window, DIALOG_W, DIALOG_H);
+            s = dialogRebuildForWindow(window);
+        }
 
         /* Auto-join: once the pre-filled dialog has been on screen briefly,
          * do exactly what the Join button does — validate + save, then advance

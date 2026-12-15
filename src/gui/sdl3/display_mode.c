@@ -149,6 +149,11 @@ bool displayChoiceNeedsKeep(DisplayChoice to) {
     return to == DISPLAY_CHOICE_RESOLUTION;
 }
 
+bool displaySyncedChoiceMovesWindow(bool changed, bool inGame, bool movable,
+                                    bool wanted, bool windowFull) {
+    return changed && !inGame && movable && wanted != windowFull;
+}
+
 /* ---- prefs ---- */
 
 static int readInt(const char *key, int def) {

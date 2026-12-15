@@ -123,6 +123,16 @@ DisplayChoice displayChoiceOf(bool fullScreen, DisplayFullKind kind);
  * end at the desktop's own mode, which it always can. */
 bool displayChoiceNeedsKeep(DisplayChoice to);
 
+/* Whether the window has to go in or out of full screen for preferences
+ * that came from WinBolo.net while the game was running. changed: they
+ * turned the full screen choice on or off. inGame: the game window is up,
+ * when the window stays as it is until the game is over. movable: full
+ * screen is the player's choice here (not on the Steam Deck, a tablet or in
+ * Big Picture, where the window always fills the screen). wanted: the choice
+ * now. windowFull: the window is full screen. */
+bool displaySyncedChoiceMovesWindow(bool changed, bool inGame, bool movable,
+                                    bool wanted, bool windowFull);
+
 /* The prefs keys, all in [WINDOW], which never leaves this machine. */
 #define DISPLAY_MODE_PREFS_SECTION     "WINDOW"
 #define DISPLAY_MODE_KEY_KIND          "Full Screen Kind"

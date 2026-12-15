@@ -137,6 +137,9 @@ void sdl3ImguiSetDialogFrameWait(void (*fn)(void));
 *  Shutdown ImGui backends and destroy the ImGui context.
 *********************************************************/
 void sdl3ImguiCleanup(void);
+/* True from the game window's setup to sdl3ImguiCleanup: a game is up, and
+   none of the screens outside one is. */
+bool sdl3ImguiIsGameWindowUp(void);
 /* Writes the WINBOLO_DEBUG_SHOTS pictures; does nothing without the
    variable. Called just before the in-game frame is presented. */
 void sdl3ImguiDebugShots(struct ClientSim *cs);

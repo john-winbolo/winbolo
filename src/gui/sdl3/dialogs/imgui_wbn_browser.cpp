@@ -54,6 +54,7 @@
 #include "imgui_impl_sdl3.h"
 #include "imgui_impl_sdlrenderer3.h"
 #include "imgui_dialog_utils.h"
+#include "dialog_prefs_pump.h"
 #include "imgui_star_rating.h"
 #include "imgui_nav_outline.h"
 #include "imgui_controller_prompt.h"
@@ -3315,7 +3316,11 @@ WbnBrowserResult Browser::run() {
         if (hasBg) bgGameRenderWithOverlay(bg, renderer, winW, winH);
         ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), renderer);
         SDL_RenderPresent(renderer);
-        gameFrontPumpDirty();
+        if (dialogPumpPrefsMovedWindow(window)) {
+            dialogSetWindowSize(window, DIALOG_W, DIALOG_H);
+            s = dialogRebuildForWindow(window);
+            ImGui::GetStyle().FrameRounding = SDL_max(ImGui::GetStyle().FrameRounding, 4.0f * s);
+        }
         dialogFrameCapEnd(frameCapStart);
     }
 

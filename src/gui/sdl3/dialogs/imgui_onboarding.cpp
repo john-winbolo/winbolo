@@ -40,6 +40,7 @@
 #include "imgui_impl_sdl3.h"
 #include "imgui_impl_sdlrenderer3.h"
 #include "imgui_dialog_utils.h"
+#include "dialog_prefs_pump.h"
 #include "dialog_footer.h"
 #include "imgui_winbolonet.h"   /* imguiWinbolonetDrawSection — Account step */
 #include "imgui_keysetup.h"     /* embedded key-rebind form — Keys step */
@@ -457,7 +458,11 @@ extern "C" int imguiOnboardingShow(void) {
 
         ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), renderer);
         SDL_RenderPresent(renderer);
-        gameFrontPumpDirty(); /* sync cloud prefs from menus (login join + debounced upload) */
+        /* sync cloud prefs from menus (login join + debounced upload) */
+        if (dialogPumpPrefsMovedWindow(window)) {
+            dialogSetWindowSize(window, 1024, 768);
+            s = dialogRebuildForWindow(window);
+        }
         dialogFrameCapEnd(frameCapStart);
     }
 

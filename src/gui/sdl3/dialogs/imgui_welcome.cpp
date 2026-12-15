@@ -30,6 +30,7 @@
 #include "imgui_impl_sdl3.h"
 #include "imgui_impl_sdlrenderer3.h"
 #include "imgui_dialog_utils.h"
+#include "dialog_prefs_pump.h"
 #include "imgui_nav_outline.h"
 #include "imgui_controller_prompt.h"
 #include "../imgui_steam_nav.h"
@@ -909,7 +910,12 @@ extern "C" int imguiWelcomeShow(void) {
         ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), renderer);
         sdl3DrawDebugFrameDump();
         SDL_RenderPresent(renderer);
-        gameFrontPumpDirty(); /* sync cloud prefs from menus (login join + debounced upload) */
+        /* sync cloud prefs from menus (login join + debounced upload) */
+        if (dialogPumpPrefsMovedWindow(window) && running) {
+            /* Back in through the top, as the FullScreen button does. */
+            result = RESULT_WELCOME;
+            running = false;
+        }
         dialogFrameCapEnd(frameCapStart);
     }
 

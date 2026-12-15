@@ -9652,6 +9652,7 @@ set(_unit_test_names
     display_mode_start_kind
     display_mode_prefs
     display_mode_keep_box
+    display_mode_synced_choice
     native_dialog_hold
     native_dialog_after_close
     native_dialog_hint

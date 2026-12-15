@@ -384,3 +384,21 @@ int run_display_mode_keep_box(void) {
     UT_ASSERT(!displayKeepBoxActive(&box));
     return 0;
 }
+
+int run_display_mode_synced_choice(void) {
+    /* The saved choice differs from the window, both ways round. */
+    UT_ASSERT(displaySyncedChoiceMovesWindow(true, false, true, false, true));
+    UT_ASSERT(displaySyncedChoiceMovesWindow(true, false, true, true, false));
+    /* The window is as the choice says already. */
+    UT_ASSERT(!displaySyncedChoiceMovesWindow(true, false, true, true, true));
+    UT_ASSERT(!displaySyncedChoiceMovesWindow(true, false, true, false, false));
+    /* The download left the choice alone. */
+    UT_ASSERT(!displaySyncedChoiceMovesWindow(false, false, true, false, true));
+    UT_ASSERT(!displaySyncedChoiceMovesWindow(false, false, true, true, false));
+    /* Never in a game, nor where the window always fills the screen. */
+    UT_ASSERT(!displaySyncedChoiceMovesWindow(true, true, true, false, true));
+    UT_ASSERT(!displaySyncedChoiceMovesWindow(true, true, true, true, false));
+    UT_ASSERT(!displaySyncedChoiceMovesWindow(true, false, false, false, true));
+    UT_ASSERT(!displaySyncedChoiceMovesWindow(true, false, false, true, false));
+    return 0;
+}
