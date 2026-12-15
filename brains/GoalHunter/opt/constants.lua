@@ -9475,6 +9475,17 @@ M.SEA_PILL_LEG_COMMITMENT     = 150   -- smaller surcharge for the NON-committed
                                       -- mine, farming the wood, driving to the firing spot). A plan with resource legs
                                       -- prices around 25 and loses to routine goals; without this the bot walks off
                                       -- mid-leg and starts over
+-- SEA_BOARD_NO_CORNER_CUT (bug fix 2026-12-15, hvm14 r01_g50_bcb bot0,
+-- brain t=31899-57965): the boarding tile for a river entrance may be a
+-- diagonal neighbour of the water tile S. When both squares that share that
+-- corner are unwalkable for the man (river, deep sea, building), the engine
+-- never lets him step onto S: lgmMoveAway (lgm.c) only enters the blessed
+-- square along a row or column it already shares. The boat was never built,
+-- the build_boat substate timed out every 3000 ticks and the same plan came
+-- back, so the tank stood still for 122, 147 and 119 s. With the knob on,
+-- sea_pick_board_from skips such a diagonal tile. false = the old pick;
+-- false in PRESETS.mast and PRESETS.keel.
+M.SEA_BOARD_NO_CORNER_CUT = true
 M.SEA_PILL_ABORT_RECHECK      = 25    -- ticks between abort re-checks while holding at F
 M.SEA_PILL_LOG_PERIOD         = 50    -- rate limit for SEA_REJECT lines
 M.SEA_PILL_BLACKLIST_TICKS    = 1500  -- an S that did not flood is off the table this long
@@ -13799,6 +13810,8 @@ M.PRESETS = {
     ALLY_CLAIM_TIE_ETA            = false,
     -- 2026-12-11: no other-spot retry for a refused emergency drop.
     BUILDER_FIREFIGHT_SPOT        = false,
+    -- 2026-12-15: a diagonal boarding tile across a river corner (old pick).
+    SEA_BOARD_NO_CORNER_CUT       = false,
   },
   -- nolgm_off: RUDDER as it stood BEFORE the loaded, builder-less work
   -- (2026-09-08) -- every knob that work added, at its pre-change value, and
@@ -14553,6 +14566,7 @@ M.PRESETS.mast = {
   STEAL_KEEP_NEAR_DEAD              = false,  -- 2026-12-14: 2.2.1 gave a nearly dead pill to a cheaper steal request
   REFUEL_BEFORE_NEW_TAKE            = false,  -- 2026-12-14: 2.2.1 started a new take at any armour >= 20
   HARDLINE_AIM_NEAR_DEAD            = false,  -- 2026-12-14: 2.2.1 shot a nearly dead pill through the 8-brad gate
+  SEA_BOARD_NO_CORNER_CUT           = false,  -- 2026-12-15: 2.2.1 could board diagonally across a river corner
 }
 
 -- ── SIDE SETTINGS (2026-09-29, Andrew; Virus) ─────────────────────────

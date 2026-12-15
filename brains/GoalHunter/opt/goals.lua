@@ -14678,6 +14678,21 @@ local function sea_water_route(world, comp, cov, sx, sy, dx, dy)
 end
 M.sea_water_route = sea_water_route
 
+-- C.SEA_BOARD_NO_CORNER_CUT: a diagonal neighbour (bx,by) of the water tile
+-- (wmx,wmy) is no boarding tile when both squares that share the corner are
+-- unwalkable for the man. The engine (lgm.c lgmMoveAway) only lets him onto
+-- the blessed square along a row or column he already shares with it, so he
+-- turns back at the corner and the boat is never built (hvm14 g50 bot0).
+-- No new main-chunk locals here: goals.lua is at the 200-local limit.
+function M._sea_board_corner_cut(wmx, wmy, bx, by)
+  if not C.SEA_BOARD_NO_CORNER_CUT then return false end
+  if bx == wmx or by == wmy then return false end
+  -- Man speed 0 in the engine's terrain table (lgm.c / brain_pathfinder.c).
+  local a, b = U.ttype(bx, wmy), U.ttype(wmx, by)
+  return (a == C.T_RIVER or a == C.T_DEEPSEA or a == C.T_BUILDING or a == C.T_HALFBUILD)
+     and (b == C.T_RIVER or b == C.T_DEEPSEA or b == C.T_BUILDING or b == C.T_HALFBUILD)
+end
+
 -- The land tile a tank drives to in order to step onto a river/boat entrance,
 -- and that the LGM builds the boat from. Cheapest-looking standable neighbour
 -- of the water tile; ties broken by tile key so the pick is deterministic.
@@ -14688,7 +14703,8 @@ local function sea_pick_board_from(world, wmx, wmy)
     if U.in_map(nx2, ny2) then
       local tt = U.ttype(nx2, ny2)
       if SEA_STANDABLE[tt] and sea_tile_object_free(world, nx2, ny2)
-         and bit.band(U.traw(nx2, ny2), TERRAIN_MINE_FLAG) == 0 then
+         and bit.band(U.traw(nx2, ny2), TERRAIN_MINE_FLAG) == 0
+         and not M._sea_board_corner_cut(wmx, wmy, nx2, ny2) then
         local key = threat.pill_at(nx2, ny2) or 0
         if best_key == nil or key < best_key
            or (key == best_key and (ny2 * 256 + nx2) < (best.my * 256 + best.mx)) then
@@ -14700,6 +14716,7 @@ local function sea_pick_board_from(world, wmx, wmy)
   end
   return best
 end
+M._sea_pick_board_from = sea_pick_board_from   -- unit tests
 
 -- Is this dead sea pill inside a live hostile pill's firing circle, with a
 -- clear shell line? Standalone (no plan needed) because the answer matters
