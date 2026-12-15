@@ -104,6 +104,16 @@ local nav_turn_speed = U.nav_turn_speed
 -- stays set for the rest of this goal (goal_selection then adds
 -- ATTACK_BASE_COMMITMENT_BONUS). A fire press that a later check took back
 -- leaves the count unchanged, so it does not count.
+-- HARDLINE_AIM_NEAR_DEAD (2026-12-14): true when kill_hardline on a pill
+-- with this health aims like a finish run (face the pill, fire only when the
+-- shell line passes within SUICIDE_AIM_HIT_HALF_TILES of its centre).
+-- Health 1..FINISH_RUN_MAX_ARMOUR, knob on. A dead pill (0) or bad input:
+-- false.
+function M.hardline_aim_near_dead(health)
+  if not C.HARDLINE_AIM_NEAR_DEAD or type(health) ~= "number" then return false end
+  return health > 0 and health <= (C.FINISH_RUN_MAX_ARMOUR or 4)
+end
+
 function M.note_base_shot(state, goal, info)
   if goal and goal.kind == "attack_base" and goal._ab_shoot_shells
      and not goal._ab_shot_fired
@@ -3074,8 +3084,14 @@ local function attack_pill_steer(state, world, info, goal)
     -- the same way, whatever SUICIDE_AIM_AT_PILL says: the clear line to the
     -- pill is the whole point of the run.
     local finish = goal._finish_run and true or false
+    -- HARDLINE_AIM_NEAR_DEAD (2026-12-14, g31p1_steal_on): our own take of a
+    -- nearly dead pill (1..FINISH_RUN_MAX_ARMOUR) aims the same way as a
+    -- finish run, so its first shell hits. Only the aim and the fire gate
+    -- change: no top-speed pace and no wall shooting (those stay finish-only).
+    local near_dead = M.hardline_aim_near_dead(pill.health)
     local aim_mode = false
-    if finish or ((goal._ping_suicide or goal._charge_now) and C.SUICIDE_AIM_AT_PILL) then
+    if finish or near_dead
+       or ((goal._ping_suicide or goal._charge_now) and C.SUICIDE_AIM_AT_PILL) then
       fire_w = (shoot_tiles + (C.SUICIDE_AIM_REACH_PAD_TILES or 0.5)) * 256.0
       -- info.tank_angle is the float angle the shell really flies along;
       -- info.direction is its floor (up to 1 brad off).
@@ -3210,6 +3226,13 @@ local function attack_pill_steer(state, world, info, goal)
       end
       if shot_clear then
         keys = bit.bor(keys, KEY_SHOOT)
+        -- Shot log for a nearly dead pill (knob on or off): how far the shell
+        -- line passes from the pill centre, in tiles. HARDLINE_OFFAXIS_FIRE =
+        -- outside SUICIDE_AIM_HIT_HALF_TILES (the old 8-brad gate's misses).
+        if _G._PRINT2_ENABLED and (pill.health or 0) <= (C.FINISH_RUN_MAX_ARMOUR or 4) then
+          local miss = (dist_to_pill / 256.0) * math.abs(math.sin(fire_corr * C.TWO_PI / 256))
+          local half = C.SUICIDE_AIM_HIT_HALF_TILES or 0.4
+        end
         if finish then
           goal._fr_fired = (goal._fr_fired or 0) + 1
           if _G._PRINT2_ENABLED then

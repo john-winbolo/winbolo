@@ -19272,6 +19272,22 @@ function M.steal_tie_accept(my_cost, my_eta, rq_cost, rq_eta, self_pn, from_pn)
   return not keep, why
 end
 
+-- steal_keep_near_dead -- C.STEAL_KEEP_NEAR_DEAD (2026-12-14, hvm12 g31
+-- p1 t=3351: it gave pill #1 at 1 HP to p0 on cost alone, about 9 tiles
+-- from the pill). The holder's side of a steal request: true when the
+-- pill is nearly dead (HP <= TANK_FINISH_MAX_HP), our shells cover that HP
+-- and our tank is inside ATTACK_PILL_RANGE of the pill. The holder then
+-- says no and finishes it. hp / shells / dist may be nil (unknown): false.
+function M.steal_keep_near_dead(hp, shells, dist)
+  if not C.STEAL_KEEP_NEAR_DEAD then return false end
+  if type(hp) ~= "number" or type(shells) ~= "number" or type(dist) ~= "number" then
+    return false
+  end
+  return hp > 0 and hp <= (C.TANK_FINISH_MAX_HP or 3)
+     and shells >= hp
+     and dist <= (C.ATTACK_PILL_RANGE or 9.5)
+end
+
 -- steal_drain_requests -- decide which (if any) of this tick's candidate steal
 -- requests actually goes on the wire. Called from goal_selection, right after
 -- the competed ledger is rebuilt and the pool is sorted, NOT from the sync
@@ -19370,6 +19386,101 @@ function M.steal_drain_requests(state)
         "STEAL_REQ t=%d HOLD pill=#%d to=p%d our_cost=%.1f(%s) raw=%.1f est_competed=%.1f -- %s",
         now, r.pid, r.to, r.our_cost, r.units, r.raw or -1, r.est, r.veto or "?"))
     end
+  end
+end
+
+-- refuel_first_base -- C.REFUEL_BEFORE_NEW_TAKE (2026-12-14, hvm12 g31 p1
+-- t=3397: a new take on #15, HP 14, at armour 20 with our base #12 three
+-- tiles away). Given a pool-6 row e, returns the refuel row (cost_cache
+-- "1:<id>") that makes the take wait, or nil:
+--   * the row is a NEW take (not the current attack_pill goal's pill),
+--   * the pill is not near dead: HP > FINISH_RUN_MAX_ARMOUR (the same
+--     line HARDLINE_AIM_NEAR_DEAD uses). Run f4 of g31p1_steal_on: the
+--     old ATTACK_PILL_UNSAFE_HP_THRESHOLD (13) let a take on #10 at 12 HP
+--     start at armour 20 (t=669) and its double take moved on to #11,
+--   * cur_armour < ARMOUR_COMBAT,
+--   * a usable base row exists: finite cost, no reject, a safe pad or park
+--     spot, and it is no farther from our tank than the pill (tiles, see
+--     M.refuel_first_tiles). The nearest such base is returned.
+-- skip = an ammoless helper or a pill suicider (the caller passes it). A
+-- blitz join is NOT skipped: joining an ally's blitz is a new take too
+-- (run f4 t=547: p1 joined p0's blitz on #3 at armour 20, carrying 2
+-- pills, base #2 two tiles away). No new numbers.
+-- "Nearer" for the rule above is the straight-line distance in tiles from
+-- our tank (info.tankx/tanky) to the base and to the pill. Path costs did
+-- not work: e._travel is the cost to the firing spot, not the pill (run f5
+-- t=747: the spot for #15, 9 tiles away, cost 10.0 and base #2, 4 tiles
+-- away, cost 11.0, so the take started at armour 20), and the Dijkstra cost
+-- to the pill's neighbours carries the pill's own fire danger (400-1000 for
+-- pills 8-15 tiles away). Without a tank position (unit tests) the old
+-- path-cost test is kept: base raw <= e._travel.
+function M.refuel_first_tiles(info, mx, my)
+  if not info or not info.tankx or not info.tanky or not mx or not my then return nil end
+  local dx = info.tankx / 256 - (mx + 0.5)
+  local dy = info.tanky / 256 - (my + 0.5)
+  return math.sqrt(dx * dx + dy * dy)
+end
+
+function M.refuel_first_row(state, e, cur_armour, info)
+  if not e or not e._id then return nil end
+  if not e._hpv or e._hpv <= (C.FINISH_RUN_MAX_ARMOUR or 4) then return nil end
+  if (cur_armour or 0) >= (C.ARMOUR_COMBAT or 30) then return nil end
+  local spot = tonumber(e._travel)
+  if not spot or spot >= 1e29 then return nil end
+  local pill_d = M.refuel_first_tiles(info, e._mx, e._my)
+  local best, best_d
+  for k, r in pairs(state.cost_cache or {}) do
+    if r._p == 1 and not r._reject and type(r.cost) == "number" and r.cost < 1e29
+       and type(r.raw) == "number"
+       and (r._pad_safe or r._park_safe)
+       and string.sub(k, 1, 2) == "1:" then
+      local base_d = pill_d and M.refuel_first_tiles(info, r._mx, r._my)
+      local d = base_d or r.raw
+      if (base_d and base_d <= pill_d) or (not base_d and r.raw <= spot) then
+        if not best or d < best_d then best, best_d = r, d end
+      end
+    end
+  end
+  if best then best._rf_tiles, best._rf_pill_tiles = best_d, pill_d or spot end
+  return best
+end
+
+function M.refuel_first_base(state, e, cur_armour, skip, info)
+  if not C.REFUEL_BEFORE_NEW_TAKE or skip or not e or not e._id then return nil end
+  local g = state.goal
+  if g and g.kind == "attack_pill"
+     and (g.target_id == e._id or (g.mx == e._mx and g.my == e._my)) then
+    return nil
+  end
+  return M.refuel_first_row(state, e, cur_armour, info)
+end
+
+-- REFUEL_FIRST_LEAK (debug log only, knob on or off): once per new
+-- attack_pill target, logs when the take started although the
+-- REFUEL_BEFORE_NEW_TAKE rule says refuel first. It catches every route
+-- (a pool-6 pick, a blitz join, a double take moving to its 2nd pill),
+-- because it reads the goal, not the pick. The g31p1_steal_on arena gate
+-- forbids this line. Runs at the start of finalize_pools.
+function M.refuel_first_leak_check(state, info)
+  if not BRAIN_DEBUG_MODE then return end
+  local g = state.goal
+  local tid = g and g.kind == "attack_pill" and g.target_id or nil
+  if tid == state._rf_leak_tid then return end
+  state._rf_leak_tid = tid
+  if not tid or not info then return end
+  if state.ammo_deprived or (info.shells or 0) == 0 or state.is_pill_suicider then return end
+  local e = state.cost_cache and state.cost_cache["6:" .. tostring(tid)]
+  if not e then
+    for _, r in pairs(state.cost_cache or {}) do
+      if r._p == 6 and r._id == tid then e = r; break end
+    end
+  end
+  local rb = e and M.refuel_first_row(state, e, info.armour, info)
+  if rb then
+    print2(string.format("REFUEL_FIRST_LEAK t=%d pill#%s @(%d,%d) hp=%s armour=%d < %d base#%s @(%d,%d) dist=%.1f <= pill dist %.1f knob=%s blitz=%s -- a new take started at low armour",
+      state.tick or 0, tostring(tid), e._mx or -1, e._my or -1, tostring(e._hpv), info.armour or 0,
+      C.ARMOUR_COMBAT or 30, tostring(rb._id), rb._mx or -1, rb._my or -1, rb._rf_tiles or 0,
+      rb._rf_pill_tiles or 0, tostring(C.REFUEL_BEFORE_NEW_TAKE), tostring(g._blitz or e._blitz or false)))
   end
 end
 
@@ -19710,6 +19821,33 @@ local function sync_ally_claimed_rejects(state, info, panel_refresh)
         e._armour_at_reject = nil
         e._carry_floor_at_reject = nil
         e._carried_at_reject = nil
+        e.formula = nil
+      end
+    end
+    -- Pool 6: C.REFUEL_BEFORE_NEW_TAKE (hvm12 g31 p1 t=3397). A new take
+    -- on a healthy pill waits while our armour is below ARMOUR_COMBAT and a
+    -- safe base is no farther than the pill: refuel first.
+    if pool_idx == 6 and C.REFUEL_BEFORE_NEW_TAKE then
+      local _rb = M.refuel_first_base(state, e, cur_armour,
+        ammoless_helper or state.is_pill_suicider, info)
+      if _rb then
+        if e._reject ~= "refuel_first" then
+          e._reject = "refuel_first"
+          e._reject_remaining = 0
+          e.formula = nil
+          if BRAIN_DEBUG_MODE and not panel_refresh then
+            print2(string.format("REFUEL_FIRST t=%d pill#%s @(%d,%d) hp=%s armour=%d < %d base#%s @(%d,%d) dist=%.1f <= pill dist %.1f -> reject new take",
+              now, tostring(e._id), e._mx or -1, e._my or -1, tostring(e._hpv), cur_armour or 0,
+              C.ARMOUR_COMBAT or 30, tostring(_rb._id), _rb._mx or -1, _rb._my or -1,
+              _rb._rf_tiles or 0, _rb._rf_pill_tiles or 0))
+          end
+        end
+        e._armour_at_reject = cur_armour
+        goto continue_entry
+      elseif e._reject == "refuel_first" then
+        e._reject = nil
+        e._reject_remaining = 0
+        e._armour_at_reject = nil
         e.formula = nil
       end
     end
@@ -21060,7 +21198,11 @@ local function apply_blitz_join_discount(state, info, world)
         end
         if factor < 1.0 then  -- within discount range
           for _, e in pairs(cache) do
-            if e._p == 6 and e._id == pid and e.cost then
+            -- C.REFUEL_BEFORE_NEW_TAKE: the discount must not clear a
+            -- refuel_first reject (run f4 t=547: it cleared it on #3 and p1
+            -- joined p0's blitz at armour 20 with a base two tiles away).
+            if e._p == 6 and e._id == pid and e.cost
+               and not (C.REFUEL_BEFORE_NEW_TAKE and e._reject == "refuel_first") then
               -- Anti-compounding: discounting e.cost every tick would spiral it to
               -- zero on a pill that ISN'T re-evaluated each tick (most aren't —
               -- only ~the queued few refresh). Use the entry's cost as last
@@ -21290,6 +21432,7 @@ function M.finalize_pools(state, world, info)
   local _tpre = clock_us()
   _SELF_PN = info.player_number or _SELF_PN
   state.world = world  -- stash for the pool-panel breakdown builder (no world param there)
+  M.refuel_first_leak_check(state, info)
   sync_ally_claimed_rejects(state, info)
   local _t_sync = clock_us()
   apply_blitz_target(state, info)

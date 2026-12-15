@@ -30,6 +30,14 @@
 -- bases by route score = route squares on enemy ground (influence < 0) +
 -- distinct pills whose fire covers a route square. Tie -> lower path cost.
 -- The current flee base is kept unless another base is strictly better.
+-- C.HAUL_FLEE_NEAR_BASE changes three things (M.flee_pick):
+--   * a pill that already fires on our own square counts on a route square
+--     only when that square is nearer to it than we are (every route leaves
+--     its fire; a route that moves away is no worse);
+--   * equal route score: the lower cost wins (cost + ALLY_CLAIMED_REFUEL_
+--     PENALTY per ally on the pad or claiming it, M.flee_ally_n); the current
+--     base is kept only within REFUEL_BASE_STICK_MARGIN (goals.refuel_stick);
+--   * so each replan re-checks the pick with the costs of now.
 -- C.HAUL_FLEE_REFUEL_STICKY: with the builder out on a job (alive), the
 -- refuel_at_base base is kept, and the flee goal that came from it keeps it.
 --
@@ -47,6 +55,8 @@ local cpf    = require("cpathfinder")
 local PF     = require("pathfinder")
 local print2 = require("print2")
 local U      = require("util")
+local ally_state = require("ally_state")
+local bit    = require("bit")
 
 local M = {}
 
@@ -249,7 +259,10 @@ function M.pool_pass(state, world, info, pool)
 end
 
 -- Route score of one base: squares on enemy ground + distinct covering pills.
-function M.route_score(pills, tmx, tmy, mx, my)
+-- here (C.HAUL_FLEE_NEAR_BASE, M.pills_here): pill id -> squared distance
+-- from our own square, for the pills that fire on it now. Such a pill counts
+-- only on a route square nearer to it than we are.
+function M.route_score(pills, tmx, tmy, mx, my, here)
   local fr = C.PILL_FIRE_RANGE or 8
   local fr2 = fr * fr
   local r = M.route(tmx, tmy, mx, my)
@@ -261,11 +274,74 @@ function M.route_score(pills, tmx, tmy, mx, my)
     for j = 1, #pills do
       local p = pills[j]
       if not seen[p.id] and fires_on(p, x, y, fr2) then
-        seen[p.id] = true; np = np + 1
+        local d0 = here and here[p.id]
+        local dx, dy = p.mx - x, p.my - y
+        if not d0 or dx * dx + dy * dy < d0 then
+          seen[p.id] = true; np = np + 1
+        end
       end
     end
   end
   return enemy + np, enemy, np
+end
+
+-- C.HAUL_FLEE_NEAR_BASE: the pills that fire on our own square now, as
+-- id -> squared distance (route_score's here), and their ids for the log.
+function M.pills_here(pills, tmx, tmy)
+  local fr = C.PILL_FIRE_RANGE or 8
+  local fr2 = fr * fr
+  local here, ids = {}, {}
+  for j = 1, #pills do
+    local p = pills[j]
+    if fires_on(p, tmx, tmy, fr2) then
+      local dx, dy = p.mx - tmx, p.my - tmy
+      here[p.id] = dx * dx + dy * dy
+      ids[#ids + 1] = tostring(p.id)
+    end
+  end
+  return here, ids
+end
+
+-- C.HAUL_FLEE_NEAR_BASE: how many allies hold base id (b) against us.
+--   * on the pad now: an ally tank in our view on the base square
+--     (info.objects, as init.lua's wait_for_ally check);
+--   * claiming it: an ally (not dead since its last slate) whose slate goal
+--     is refuel_at_base or flee_to_base on this base, when the pool-1 refuel
+--     claim rule (goals.lua) makes us the one who pays: the needy one (below
+--     ARMOUR_COMBAT or SHELLS_COMBAT) keeps it, else the lower player number.
+-- Returns the count and the ally player numbers for the log.
+function M.flee_ally_n(state, info, id, b)
+  local n, who, seen = 0, {}, {}
+  for _, ob in ipairs(info.objects or {}) do
+    if ob.type == 0 and bit.band(ob.info or 0, 1) == 0
+       and bit.rshift(ob.x or 0, 8) == b.mx and bit.rshift(ob.y or 0, 8) == b.my
+       and ob.idnum ~= info.player_number and not seen[ob.idnum or -1] then
+      seen[ob.idnum or -1] = true
+      n = n + 1; who[#who + 1] = "p" .. tostring(ob.idnum) .. "on"
+    end
+  end
+  local now = state.tick or 0
+  local our_low = (info.armour or 0) < (C.ARMOUR_COMBAT or 30)
+               or (info.shells or 0) < (C.SHELLS_COMBAT or 30)
+  for pn, slot in ally_state.iter_active(now, 1750) do
+    if pn ~= info.player_number and not seen[pn]
+       and not (state.tank_dead_at and state.tank_dead_at[pn]
+                and state.tank_dead_at[pn] > (slot.last_tick or 0)) then
+      local h = slot.info
+      if h and (h.goal == "refuel_at_base" or h.goal == "flee_to_base")
+         and tonumber(h.target) == id then
+        local ally_low = (h.low == "1")
+        local we_pay
+        if ally_low ~= our_low then we_pay = ally_low
+        else we_pay = pn < (info.player_number or 99) end
+        if we_pay then
+          seen[pn] = true
+          n = n + 1; who[#who + 1] = "p" .. tostring(pn) .. h.goal:sub(1, 1)
+        end
+      end
+    end
+  end
+  return n, who
 end
 
 -- Re-choose the flee base (goals.lua critical-flee injection, haul level > 0).
@@ -296,19 +372,36 @@ function M.flee_pick(state, world, info, tmx, tmy, boat, base, bid, bdist, cands
   end
   if #list == 0 then return base, bid, bdist end
   local pills = M.fire_pills(world)
+  -- C.HAUL_FLEE_NEAR_BASE: pills on our own square; ally claims in the cost.
+  local near = C.HAUL_FLEE_NEAR_BASE and true or false
+  local here, here_ids = nil, nil
+  if near then here, here_ids = M.pills_here(pills, tmx, tmy) end
+  local pen = C.ALLY_CLAIMED_REFUEL_PENALTY or 100
   local best, orig, cur
   for _, e in ipairs(list) do
-    e.score, e.enemy, e.np = M.route_score(pills, tmx, tmy, e.b.mx, e.b.my)
+    e.score, e.enemy, e.np = M.route_score(pills, tmx, tmy, e.b.mx, e.b.my, here)
+    e.rank = e.cost
+    if near then
+      e.ally, e.ally_who = M.flee_ally_n(state, info, e.id, e.b)
+      e.rank = e.cost + e.ally * pen
+    end
     if not best or e.score < best.score
-       or (e.score == best.score and (e.cost < best.cost
-           or (e.cost == best.cost and e.id < best.id))) then
+       or (e.score == best.score and (e.rank < best.rank
+           or (e.rank == best.rank and e.id < best.id))) then
       best = e
     end
     if e.id == bid then orig = e end
     if cur_mx and e.b.mx == cur_mx and e.b.my == cur_my then cur = e end
   end
   local kept = false
-  if cur and best ~= cur and best.score >= cur.score then best = cur; kept = true end
+  if near then
+    -- Equal route score: keep the current base only within the refuel
+    -- scorer's own stick margin (C.REFUEL_BASE_STICK_MARGIN).
+    if cur and best ~= cur and best.score == cur.score
+       and require("goals").refuel_stick(state, "haul_flee", cur.id, cur.rank, best.id, best.rank) then
+      best = cur; kept = true
+    end
+  elseif cur and best ~= cur and best.score >= cur.score then best = cur; kept = true end
   -- C.REFUEL_CARRY_SAFE_BASE (goals.lua M.refuel_carry_choose): on the flee
   -- path (base given), carrying pills, the rule may replace this pick, in
   -- this function's order (route score, then cost). The sticky keep below
@@ -319,8 +412,8 @@ function M.flee_pick(state, world, info, tmx, tmy, boat, base, bid, bdist, cands
     if G.refuel_carry_safe_on(info) then
       for _, e in ipairs(list) do e.pad_safe = G.refuel_pad_safe(world, e.b.mx, e.b.my) end
       local e, chip = G.refuel_carry_choose(state, info, list, best, function(x, y)
-        return x.score < y.score or (x.score == y.score and (x.cost < y.cost
-               or (x.cost == y.cost and x.id < y.id)))
+        return x.score < y.score or (x.score == y.score and (x.rank < y.rank
+               or (x.rank == y.rank and x.id < y.id)))
       end)
       if e then best, kept, carry_note = e, false, chip end
     end
@@ -348,6 +441,19 @@ function M.flee_pick(state, world, info, tmx, tmy, boat, base, bid, bdist, cands
       best.cost or 0, tostring(bid), base and base.mx or -1, base and base.my or -1,
       orig and tostring(orig.score) or "-", bdist or 0,
       state._ha_flee_sticky and "sticky" or tostring(kept), #list))
+    -- C.HAUL_FLEE_NEAR_BASE: every base it weighed, on the same change.
+    if near then
+      local parts = {}
+      for _, e in ipairs(list) do
+        parts[#parts + 1] = string.format("#%s route=%d cost=%.0f ally=%d%s",
+          tostring(e.id), e.score, e.cost or 0, e.ally or 0,
+          (e.ally or 0) > 0 and ("(" .. table.concat(e.ally_who, ",") .. ")") or "")
+      end
+      table.sort(parts)
+      print2(string.format("HAUL_FLEE_NEAR t=%d pick=#%s here_pills=%s cur=#%s bases=[%s]",
+        state.tick or 0, tostring(best.id), #here_ids > 0 and table.concat(here_ids, ",") or "-",
+        cur and tostring(cur.id) or "-", table.concat(parts, "; ")))
+    end
   end
   return best.b, best.id, best.cost
 end
