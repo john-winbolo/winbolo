@@ -251,6 +251,7 @@ set(GUI_SOURCES
     ${SRC_ROOT}/gui/sdl3/dialogs/lobby/lobby_chat.cpp
     ${SRC_ROOT}/gui/sdl3/dialogs/lobby/lobby_chat_select.cpp
     ${SRC_ROOT}/gui/sdl3/dialogs/lobby/lobby_settings.cpp
+    ${SRC_ROOT}/gui/sdl3/dialogs/lobby/lobby_settings_panel.cpp
     ${SRC_ROOT}/gui/sdl3/dialogs/lobby/lobby_status.cpp
     ${SRC_ROOT}/gui/sdl3/dialogs/lobby/lobby_players.cpp
     ${SRC_ROOT}/gui/sdl3/dialogs/lobby/lobby_map_preview.cpp

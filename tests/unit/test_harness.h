@@ -2537,6 +2537,13 @@ int run_fullscreen_key_action(void);
  * key setup waits for a key. */
 int run_settings_shortcut(void);
 
+/* The lobby's Settings panel (test_settings_locks.c): what it greys for a
+ * host, a single player lobby and a joiner, when it may open, and the player
+ * list's slot taking a renamed player's new name. */
+int run_settings_locks(void);
+int run_lobby_slot_follows_rename(void);
+int run_rename_own_capitals(void);
+
 /* The game window's held status panel draws and its text texture cache
  * (test_status_draw_hold.c): a draw asked for before the frame waits and is
  * dropped when the frame repaints the panels (status_draw_hold.h), and a

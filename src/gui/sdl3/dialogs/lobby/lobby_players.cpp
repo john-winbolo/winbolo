@@ -3426,9 +3426,8 @@ static void renderBotAiConfig(ClientSim *cs,
  * three columns: the master switch, mute, microphone gain and the input
  * level on the left; the two device pickers in the middle; the mode, the
  * push-to-talk key, the microphone test and the output volume on the right.
- * A lobby cannot open the application settings dialog, so a control that is
- * not here cannot be reached from a lobby at all. Reads and writes the same
- * voice state that dialog does, through the same helpers. */
+ * The Sound tab of the lobby's Settings panel has the same controls; both read
+ * and write the one voice state, through the same helpers. */
 static void renderOwnVoiceConfig(ClientSim *cs, float s, float contentW) {
     /* First, and on every frame the sub-row is open: this is what holds the
        recording device open, so the level meter has a live level to show
