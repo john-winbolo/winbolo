@@ -307,6 +307,9 @@ int            gameFrontHostingVoiceMode      = serverVoiceOn;
  * what a client host was before the setting existed, shows the address. */
 char           gameFrontHostingServerName[SERVER_NAME_LEN] = "";
 char           gameFrontHostingServerDesc[SERVER_DESC_LEN] = "";
+char           gameFrontHostingBotHosts[SERVER_BOT_HOSTS_TEXT_LEN] = "";
+char           gameFrontHostingBotHostKey[SERVER_BOT_HOST_KEY_MAX + 1] = "";
+bool           gameFrontHostingBotHostCustom = false;
 /* The lobby's title names the server it is for. Set at each join. */
 char           gameFrontLobbyServerName[SERVER_NAME_LEN] = "";
 
@@ -3223,6 +3226,29 @@ void gameFrontSetHostingServerDesc(const char *desc) {
   prefsSetString("HOSTING", "Server Description", gameFrontHostingServerDesc);
 }
 
+/* The hosted game's Bot Hosts, the client's -bothosts / -bothostkey /
+ * -bothost-code (server_bothost_hosting.h). Stored as typed: the next
+ * hosted game checks the list and says in stderr when it is not used. */
+void gameFrontSetHostingBotHosts(const char *list) {
+  SDL_strlcpy(gameFrontHostingBotHosts, list ? list : "",
+              sizeof(gameFrontHostingBotHosts));
+  prefsSetString(SERVER_BOT_HOSTS_PREFS_SECTION, SERVER_BOT_HOSTS_PREFS_KEY,
+                 gameFrontHostingBotHosts);
+}
+
+void gameFrontSetHostingBotHostKey(const char *key) {
+  SDL_strlcpy(gameFrontHostingBotHostKey, key ? key : "",
+              sizeof(gameFrontHostingBotHostKey));
+  prefsSetString(SERVER_BOT_HOSTS_PREFS_SECTION, SERVER_BOT_HOST_KEY_PREFS_KEY,
+                 gameFrontHostingBotHostKey);
+}
+
+void gameFrontSetHostingBotHostCustom(bool custom) {
+  gameFrontHostingBotHostCustom = custom;
+  prefsSetString(SERVER_BOT_HOSTS_PREFS_SECTION, SERVER_BOT_HOST_CODE_PREFS_KEY,
+                 serverBotHostCodeWord(custom));
+}
+
 /* Visibility write-through setters. Same shape as the hosting ones
  * above: update the global and persist the [GAME OPTIONS] key now. The
  * policies are stored as words so a hand-edited INI reads clearly. */
@@ -4519,6 +4545,20 @@ bool gameFrontSetupServer(void) {
   }
   /* The host's last Server bot slots pick for a hosted game. */
   gameFrontApplySavedServerBotSlots(spServerSim, SERVER_BOT_SLOTS_PREFS_KEY);
+  /* The Hosting tab's Bot Hosts, as the dedicated server applies
+   * -bothostkey, -bothosts and -bothost-code. Under the mutex: the host
+   * timer already ticks this sim, and the list turns on the Bot Host hooks
+   * of its bot manager. A blank list and key leave Bot Hosts off, as a
+   * hosted game had them before. */
+  {
+    ServerBotHostSettings bh;
+    SDL_strlcpy(bh.list, gameFrontHostingBotHosts, sizeof(bh.list));
+    SDL_strlcpy(bh.key, gameFrontHostingBotHostKey, sizeof(bh.key));
+    bh.custom = gameFrontHostingBotHostCustom;
+    threadsWaitForMutex();
+    serverBotHostSettingsApply(spServerSim, &bh, botHostEmbedOfficialOnly());
+    threadsReleaseMutex();
+  }
 
   /* The host-side flags previously set by gameFrontFinishLobbyHost
    * after the startup call. The lobby state itself is now driven by
@@ -4801,6 +4841,17 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
   prefsGetString("HOSTING", "Server Description", "", buff, FILENAME_MAX);
   serverTextSanitize(buff, gameFrontHostingServerDesc,
                      sizeof(gameFrontHostingServerDesc), SERVER_DESC_MAX);
+  /* The hosted game's Bot Hosts; absent: none, and Official brains, as a
+   * dedicated server with no -bothosts and no -bothost-code. */
+  prefsGetString(SERVER_BOT_HOSTS_PREFS_SECTION, SERVER_BOT_HOSTS_PREFS_KEY,
+                 "", gameFrontHostingBotHosts,
+                 sizeof(gameFrontHostingBotHosts));
+  prefsGetString(SERVER_BOT_HOSTS_PREFS_SECTION, SERVER_BOT_HOST_KEY_PREFS_KEY,
+                 "", gameFrontHostingBotHostKey,
+                 sizeof(gameFrontHostingBotHostKey));
+  prefsGetString(SERVER_BOT_HOSTS_PREFS_SECTION, SERVER_BOT_HOST_CODE_PREFS_KEY,
+                 "Official", buff, FILENAME_MAX);
+  gameFrontHostingBotHostCustom = serverBotHostCodeParse(buff);
 
   /* Driving keys */
   intToStr(DEFAULT_FORWARD, def, sizeof(def));
@@ -5727,6 +5778,12 @@ void gameFrontPutPrefs(keyItems *keys) {
                                                                      : "On");
   prefsSetString("HOSTING", "Server Name", gameFrontHostingServerName);
   prefsSetString("HOSTING", "Server Description", gameFrontHostingServerDesc);
+  prefsSetString(SERVER_BOT_HOSTS_PREFS_SECTION, SERVER_BOT_HOSTS_PREFS_KEY,
+                 gameFrontHostingBotHosts);
+  prefsSetString(SERVER_BOT_HOSTS_PREFS_SECTION, SERVER_BOT_HOST_KEY_PREFS_KEY,
+                 gameFrontHostingBotHostKey);
+  prefsSetString(SERVER_BOT_HOSTS_PREFS_SECTION, SERVER_BOT_HOST_CODE_PREFS_KEY,
+                 serverBotHostCodeWord(gameFrontHostingBotHostCustom));
 
   /* Language — persist the BCP-47 code, not a file path. */
   prefsSetString("SETTINGS", "Language",

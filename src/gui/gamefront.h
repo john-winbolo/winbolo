@@ -39,6 +39,7 @@
 #include "winbolo.h"
 #include "visibility_presets.h"  /* VisibilitySettings / VisibilityPreset */
 #include "../winbolonet/winbolonet_client.h"  /* WbnStats */
+#include "../server/server_bothost_hosting.h"  /* SERVER_BOT_HOSTS_TEXT_LEN */
 
 
 /* Default keys — SDL_Scancode values (USB HID page 07) */
@@ -1243,6 +1244,15 @@ extern char           gameFrontHostingServerDesc[SERVER_DESC_LEN];
                               /* The longer description shown beside it;
                                * "" = none. At most 200 bytes
                                * (SERVER_DESC_MAX). */
+extern char           gameFrontHostingBotHosts[SERVER_BOT_HOSTS_TEXT_LEN];
+                              /* The WinBoloBotHost programs a hosted game may
+                               * use, as -bothosts: "ip[:port],..."; blank =
+                               * none (the default). */
+extern char           gameFrontHostingBotHostKey[SERVER_BOT_HOST_KEY_MAX + 1];
+                              /* As -bothostkey; "" = none (the default). */
+extern bool           gameFrontHostingBotHostCustom;   /* default No (Official) */
+                              /* As -bothost-code custom: Bot Hosts download
+                               * this server's brain files. */
 extern char           gameFrontLobbyServerName[SERVER_NAME_LEN];
                               /* The name of the server the lobby is for: the
                                * host's own name when hosting, else the name
@@ -1272,6 +1282,12 @@ void gameFrontSetHostingVoiceMode(int mode);
  * description to [HOSTING] Server Name / Server Description. */
 void gameFrontSetHostingServerName(const char *name);
 void gameFrontSetHostingServerDesc(const char *desc);
+/* Store and persist the hosted game's Bot Host settings to [HOSTING]
+ * "Bot Hosts" / "Bot Host Key" / "Bot Host Code" (server_bothost_hosting.h).
+ * The next hosted game applies them. */
+void gameFrontSetHostingBotHosts(const char *list);
+void gameFrontSetHostingBotHostKey(const char *key);
+void gameFrontSetHostingBotHostCustom(bool custom);
 
 /* Visibility rules a hosted game starts with ([GAME OPTIONS] section).
  * Read by gameFrontGetPrefs and pushed onto the sim with
