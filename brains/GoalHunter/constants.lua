@@ -3014,6 +3014,19 @@ M.PT2_DBL_NO_CROSS_BASE_PHASE = true
 -- no_builder_build_needed); log PT2_DBL_NOBUILD. false = the old rule.
 -- PRESETS.mast and PRESETS.keel = false.
 M.PT2_DBL_NEED_BUILDER = true
+-- PT2_DBL_MIN_ARMOUR_GATE (2026-12-15, Andrew: "Yes set the same minimum";
+-- debug session 20261214_231939_1_hvm13_g04chew_L, bot1, brain t=1047: a
+-- double take on neutral #4/#5 at armour 20): a double take needs our
+-- armour >= ATTACK_PILL_RISKY_ARMOUR (the existing risky floor). Below it
+-- the take plans no chain (pt2_attack.build_inp sets inp.chains = false,
+-- for the real take and the shadow run; the C evaluators read the same
+-- field), a cached double-take entry does not qualify (no
+-- PT2_DOUBLE_TAKE_DISCOUNT, no BLITZ_NO_DOUBLE_TAKE "shadow" sign). Single
+-- takes keep today's rules. Only the choice is gated: the answer latches on
+-- the goal at its first plan, so a double take already chosen is not
+-- dropped when armour falls mid-run. No new number. Log
+-- PT2_DBL_ARMOUR_GATE. PRESETS.mast and PRESETS.keel = false.
+M.PT2_DBL_MIN_ARMOUR_GATE = true
 -- NEUTRAL_PAIR_TAKE (2026-12-12, Andrew: "as a human the OBVIOUS correct
 -- move here is to take pills 12 & 13 ... 12 and 13 are even neutrals and
 -- even a double take so it should have been priced cheaper"). Debug session
@@ -13405,6 +13418,8 @@ M.PRESETS = {
     NEUTRAL_FACTOR_ANYWHERE = false,
     --   2026-12-09: no discount on a double take that must build with the builder dead.
     PT2_DBL_NEED_BUILDER = false,
+    --   2026-12-15: a double take at any armour (old rule).
+    PT2_DBL_MIN_ARMOUR_GATE = false,
     -- 2026-12-12: an adjacent neutral pill pair is priced as two single takes (old rule).
     NEUTRAL_PAIR_TAKE = false,
     -- 2026-12-12: no pill lethal test on attack_tank (flat threat term).
@@ -13956,6 +13971,9 @@ M.PRESETS.mast = {
   -- Added after 2.2.1 (2026-12-09): 2.2.1 gave the double-take discount
   -- with the builder dead (PT2_DBL_NEED_BUILDER comment).
   PT2_DBL_NEED_BUILDER              = false,
+  -- Added after 2.2.1 (2026-12-15): 2.2.1 chose a double take at any
+  -- armour (PT2_DBL_MIN_ARMOUR_GATE comment).
+  PT2_DBL_MIN_ARMOUR_GATE           = false,
   -- Added after 2.2.1 (2026-12-12): 2.2.1 priced a neutral pill pair as
   -- two single takes (NEUTRAL_PAIR_TAKE comment).
   NEUTRAL_PAIR_TAKE                 = false,

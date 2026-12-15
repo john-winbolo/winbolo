@@ -83,7 +83,7 @@ _G.brain = nil
 D = require("pt2_dbl")
 
 local function pill(mx, my, owner, hp) return { mx = mx, my = my, owner = owner or "neutral", health = hp or 15 } end
-local info = { carried_pills = 0, trees = 10, man_status = 0 }
+local info = { carried_pills = 0, trees = 10, man_status = 0, armour = 40 }
 local build = package.loaded["pt2_attack"].build_inp
 local function count(pat)
   local n = 0

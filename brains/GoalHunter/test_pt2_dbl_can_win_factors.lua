@@ -76,7 +76,7 @@ local function scene(rows)
   end
   local state = { phase = "middle", tick = 23950, cost_cache = cc }
   local world = { pills = pills }
-  local info = { tankx = 100 * 256 + 128, tanky = 100 * 256 + 128 }
+  local info = { armour = 40, tankx = 100 * 256 + 128, tanky = 100 * 256 + 128 }
   return state, world, info
 end
 
