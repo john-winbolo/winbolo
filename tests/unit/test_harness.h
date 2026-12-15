@@ -1856,6 +1856,18 @@ int run_controller_disconnect_close_drops_for_next_game(void);
 int run_tutorial_overlay_reshows_after_popup(void);
 int run_tutorial_overlay_close_drops_waiting(void);
 
+/* Selecting the lobby chat history (test_lobby_chat_select.cpp): what a mouse
+ * drag copies, when the selection is kept or dropped, the right-click menu,
+ * and a finger. */
+int run_lobby_chat_select_wrapped_row(void);
+int run_lobby_chat_select_across_newline(void);
+int run_lobby_chat_select_multibyte(void);
+int run_lobby_chat_select_link_row(void);
+int run_lobby_chat_select_append_keeps(void);
+int run_lobby_chat_select_clear_drops(void);
+int run_lobby_chat_select_right_click_line(void);
+int run_lobby_chat_select_touch(void);
+
 /* Game browser server version test (test_browser_version.c): the old "M.mr"
  * and the "M.m.r" forms, with and without a letter suffix, against 1.1.9,
  * and text that does not parse; and the protocol bytes WINBOLO_VERSION

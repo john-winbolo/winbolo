@@ -1532,9 +1532,6 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
 
                         ImGui::BeginChild("##ChatHistory", ImVec2(0, chatHistH), ImGuiChildFlags_Borders | ImGuiChildFlags_NavFlattened);
                         lobbyRenderChatHistory(clientSimGetLobbyChatHistory(cs));
-                        if (ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 10.0f) {
-                            ImGui::SetScrollHereY(1.0f);
-                        }
                         ImGui::EndChild();
 
                         lobbyRenderChatInputAndSend(cs, chatInput, myPlayerNum, hasTransport, s, 0xFF);
@@ -1572,9 +1569,6 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
 
                             ImGui::BeginChild("##TeamChatHistory", ImVec2(0, chatHistH), ImGuiChildFlags_Borders | ImGuiChildFlags_NavFlattened);
                             lobbyRenderChatHistory(clientSimGetLobbyTeamChatHistory(cs));
-                            if (ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 10.0f) {
-                                ImGui::SetScrollHereY(1.0f);
-                            }
                             ImGui::EndChild();
 
                             lobbyRenderChatInputAndSend(cs, chatInput, myPlayerNum, hasTransport, s,
@@ -2096,9 +2090,6 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
                             chatHeight = ImGui::GetTextLineHeightWithSpacing() * 3.4f;
                         ImGui::BeginChild("##ChatHistory", ImVec2(0, chatHeight), ImGuiChildFlags_Borders);
                         lobbyRenderChatHistory(clientSimGetLobbyChatHistory(cs));
-                        if (ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 10.0f) {
-                            ImGui::SetScrollHereY(1.0f);
-                        }
                         ImGui::EndChild();
                         lobbyRenderChatInputAndSend(cs, chatInput, myPlayerNum, hasTransport, s, 0xFF);
                         ImGui::EndTabItem();
@@ -2124,9 +2115,6 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
                                 chatHeight = ImGui::GetTextLineHeightWithSpacing() * 3.4f;
                             ImGui::BeginChild("##TeamChatHistory", ImVec2(0, chatHeight), ImGuiChildFlags_Borders);
                             lobbyRenderChatHistory(clientSimGetLobbyTeamChatHistory(cs));
-                            if (ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 10.0f) {
-                                ImGui::SetScrollHereY(1.0f);
-                            }
                             ImGui::EndChild();
                             lobbyRenderChatInputAndSend(cs, chatInput, myPlayerNum, hasTransport, s,
                                                         (BYTE)(CHAT_DEST_TEAM_BASE + myTeam));
