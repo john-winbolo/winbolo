@@ -249,6 +249,7 @@ set(GUI_SOURCES
     ${SRC_ROOT}/gui/sdl3/dialogs/imgui_lobby.cpp
     ${SRC_ROOT}/gui/sdl3/dialogs/lobby/lobby_assets.cpp
     ${SRC_ROOT}/gui/sdl3/dialogs/lobby/lobby_chat.cpp
+    ${SRC_ROOT}/gui/sdl3/dialogs/lobby/lobby_chat_select.cpp
     ${SRC_ROOT}/gui/sdl3/dialogs/lobby/lobby_settings.cpp
     ${SRC_ROOT}/gui/sdl3/dialogs/lobby/lobby_status.cpp
     ${SRC_ROOT}/gui/sdl3/dialogs/lobby/lobby_players.cpp
