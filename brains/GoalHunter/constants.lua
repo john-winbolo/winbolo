@@ -925,7 +925,8 @@ M.REFUEL_SWITCH_THRESHOLD = 30
 -- 0 = off (the old pick: cheapest base). PRESETS.mast and PRESETS.keel = 0.
 M.REFUEL_BASE_STICK_MARGIN = 15
 -- REFUEL_TRAVEL_WEIGHT (Andrew, Dec 14 2026: "weigh the travel distance a
--- bit more in base recharges"; 1.5 approved). Used ONLY to choose between
+-- bit more in base recharges"; 1.5 approved; Dec 15 2026: "reduce it from
+-- 1.5 to 1.2", 1.2 approved). Used ONLY to choose between
 -- bases. Each base's travel part is multiplied by this weight in the rank;
 -- the winning base then goes to goal selection at its normal, unweighted
 -- cost, so refuel competes with other goals exactly as before. Andrew's
@@ -942,9 +943,9 @@ M.REFUEL_BASE_STICK_MARGIN = 15
 -- the haul flee pick (haul_avoid.lua M.flee_pick, its cost tie-break). The
 -- REFUEL_BASE_STICK_MARGIN keep/switch test and the REFUEL_CARRY_SAFE_BASE
 -- cost order use the weighted rank. 1.0 = off (values under 1 act as 1).
--- Log chips: tw{...} on REFUEL_P1 / REFUEL_CAND, tw{x1.5 rank=[...]} on
+-- Log chips: tw{...} on REFUEL_P1 / REFUEL_CAND, tw{x1.2 rank=[...]} on
 -- REFUEL_FINALIZE. PRESETS.mast and PRESETS.keel = 1.0.
-M.REFUEL_TRAVEL_WEIGHT = 1.5
+M.REFUEL_TRAVEL_WEIGHT = 1.2
 -- REFUEL_SINGLE_PILL_FREE (Andrew, Dec 14 2026: "drop the penalty we give
 -- in range of a single pill since we have pretty decent wall blocker tech
 -- now"). When exactly ONE live hostile/neutral pill reaches an own base's
@@ -977,6 +978,16 @@ M.REFUEL_TRAVEL_WEIGHT = 1.5
 -- REFUEL_P1 / REFUEL_CAND.
 -- PRESETS.mast and PRESETS.keel = false.
 M.REFUEL_SINGLE_PILL_FREE = true
+-- REFUEL_TW_SPF_MIN_ARMOUR (Andrew, Dec 15 2026: "Travel weight and single
+-- pill free should both apply only for tanks with 20 armour or more"; 20
+-- approved). REFUEL_TRAVEL_WEIGHT and REFUEL_SINGLE_PILL_FREE apply only
+-- when our armour (info.armour, 0..40) is at least this. Below it the
+-- refuel pick is the one before both rules: no travel weight, no single
+-- pill free (goals.lua M.refuel_tw and M.refuel_single_pill_free return
+-- nil). hvm14 g03: single pill free sent tanks at armour 0 to a base whose
+-- wall blocker waited for the pill's first shot. 0 = no floor. The rules
+-- PRESETS.mast and PRESETS.keel = 0 (both rules are off there anyway).
+M.REFUEL_TW_SPF_MIN_ARMOUR = 20
 -- When fleeing at critical armour, reject any base with pill danger above this.
 -- A calm pill at 2 tiles produces danger ~12; two pills ~24.  Sitting at such a
 -- base with near-zero armour means death before the refuel completes.
@@ -13373,6 +13384,8 @@ M.PRESETS = {
     REFUEL_TRAVEL_WEIGHT = 1.0,
     -- 2026-12-14: one pill reaching the pad kept its danger cost and the x danger penalty (old rule).
     REFUEL_SINGLE_PILL_FREE = false,
+    -- 2026-12-15: no armour floor on the two rules above (both off here anyway).
+    REFUEL_TW_SPF_MIN_ARMOUR = 0,
     -- 2026-12-10: any back pill could be the reposition pick with no back surplus (old rule).
     REPOSITION_REQUIRE_BACK_SURPLUS = false,
     -- 2026-12-10: the reposition base guard counted every covered base; N/S/E/W neighbours only (old rule).
@@ -14439,6 +14452,7 @@ M.PRESETS.mast = {
   REFUEL_BASE_STICK_MARGIN          = 0,      -- 2.2.1: the refuel base choice kept no current base; the cheapest won
   REFUEL_TRAVEL_WEIGHT              = 1.0,    -- 2026-12-14: 2.2.1 picked the refuel base on the plain cost
   REFUEL_SINGLE_PILL_FREE           = false,  -- 2026-12-14: 2.2.1 charged one pill on the pad its danger and x1.33
+  REFUEL_TW_SPF_MIN_ARMOUR          = 0,      -- 2026-12-15: 2.2.1 had neither rule, so no armour floor
   REPOSITION_REQUIRE_BACK_SURPLUS   = false,  -- 2.2.1: any back pill could be the reposition pick with no back surplus
   REPOSITION_UNIQUE_COVER           = false,  -- 2.2.1: reposition base guard counted every covered base; N/S/E/W only
   REPOSITION_FRONT_ISOLATED         = false,  -- 2.2.1: no front pill could be the reposition pick

@@ -16,7 +16,8 @@
 -- Travel weight checks:
 --   * the weighted rank changes the pick: near base N (path 100, of which
 --     70 is route danger) vs far base F (path 90, all travel). Plain cost:
---     F. Weighted (1.5): N. Pool 1 and eval_refuel.
+--     F. Weighted (1.2, Andrew Dec 15): N (rank 106 vs 108). Pool 1 and
+--     eval_refuel.
 --   * the winner's pool row cost is its unweighted cost;
 --   * a far-only base is still picked, at the same cost as with the knob off;
 --   * haul flee pick: the cost tie-break uses the rank, returns the cost.
@@ -26,6 +27,11 @@
 --   * no blocker possible (too angry): old penalty;
 --   * no builder but a wall already blocks the line: free;
 --   * the route fire check leaves the free pill out.
+-- Armour floor C.REFUEL_TW_SPF_MIN_ARMOUR (Andrew, Dec 15 2026: "Travel
+-- weight and single pill free should both apply only for tanks with 20
+-- armour or more"): armour 19 = both rules off (the pick before them),
+-- armour 20 = on. Single pill free counts neutral AND enemy pills: one of
+-- either is free, one neutral + one enemy is two (no free).
 -- No engine: fixed path costs, threat grids stubbed.
 --
 -- Run from this directory with the LuaJIT built beside the game:
@@ -121,10 +127,12 @@ local function mkstate()
              friendly_base_count = 2, enemy_tanks = {},
              dead_neutral_pill_count = 0, threat_at_tank = 0 } }
 end
-local function mkinfo(man, trees)
+-- Armour 20 by default: C.REFUEL_TW_SPF_MIN_ARMOUR, the lowest armour
+-- at which both rules apply.
+local function mkinfo(man, trees, armour)
   return { tankx = TMX * 256 + 128, tanky = TMY * 256 + 128,
     man_status = man or C.LGM_INTANK, trees = trees or 10, shells = 14, mines = 0,
-    armour = 10, player_number = 1 }
+    armour = armour or 20, player_number = 1 }
 end
 
 local function run_finalize(world, info)
@@ -159,7 +167,10 @@ local function pcost(state)
 end
 
 print("knobs")
-check("REFUEL_TRAVEL_WEIGHT default 1.5", C.REFUEL_TRAVEL_WEIGHT == 1.5, C.REFUEL_TRAVEL_WEIGHT)
+check("REFUEL_TRAVEL_WEIGHT default 1.2", C.REFUEL_TRAVEL_WEIGHT == 1.2, C.REFUEL_TRAVEL_WEIGHT)
+check("REFUEL_TW_SPF_MIN_ARMOUR default 20", C.REFUEL_TW_SPF_MIN_ARMOUR == 20, C.REFUEL_TW_SPF_MIN_ARMOUR)
+check("mast REFUEL_TW_SPF_MIN_ARMOUR 0", C.PRESETS.mast.REFUEL_TW_SPF_MIN_ARMOUR == 0)
+check("keel REFUEL_TW_SPF_MIN_ARMOUR 0", C.PRESETS.keel.REFUEL_TW_SPF_MIN_ARMOUR == 0)
 check("REFUEL_SINGLE_PILL_FREE default true", C.REFUEL_SINGLE_PILL_FREE == true)
 check("mast REFUEL_TRAVEL_WEIGHT 1.0", C.PRESETS.mast.REFUEL_TRAVEL_WEIGHT == 1.0)
 check("keel REFUEL_TRAVEL_WEIGHT 1.0", C.PRESETS.keel.REFUEL_TRAVEL_WEIGHT == 1.0)
@@ -167,12 +178,19 @@ check("mast REFUEL_SINGLE_PILL_FREE false", C.PRESETS.mast.REFUEL_SINGLE_PILL_FR
 check("keel REFUEL_SINGLE_PILL_FREE false", C.PRESETS.keel.REFUEL_SINGLE_PILL_FREE == false)
 
 print("refuel_tw / refuel_travel_part")
-check("1.5 -> 1.5", G.refuel_tw() == 1.5)
+check("1.2 -> 1.2", G.refuel_tw(mkinfo()) == 1.2)
+check("armour 20 -> 1.2", G.refuel_tw(mkinfo(nil, nil, 20)) == 1.2)
+check("armour 19 -> off", G.refuel_tw(mkinfo(nil, nil, 19)) == nil)
+check("armour 0 -> off", G.refuel_tw(mkinfo(nil, nil, 0)) == nil)
+check("no info -> off", G.refuel_tw(nil) == nil)
+C.REFUEL_TW_SPF_MIN_ARMOUR = 0
+check("floor 0: armour 0 -> 1.2", G.refuel_tw(mkinfo(nil, nil, 0)) == 1.2)
+C.REFUEL_TW_SPF_MIN_ARMOUR = 20
 C.REFUEL_TRAVEL_WEIGHT = 1.0
-check("1.0 -> off", G.refuel_tw() == nil)
+check("1.0 -> off", G.refuel_tw(mkinfo()) == nil)
 C.REFUEL_TRAVEL_WEIGHT = 0.5
-check("0.5 -> off (acts as 1)", G.refuel_tw() == nil)
-C.REFUEL_TRAVEL_WEIGHT = 1.5
+check("0.5 -> off (acts as 1)", G.refuel_tw(mkinfo()) == nil)
+C.REFUEL_TRAVEL_WEIGHT = 1.2
 BASES = { [6] = { x = 140, y = 121, cost = 100, dp = 70 } }
 local tv, dp = G.refuel_travel_part(TMX, TMY, 140, 121, 0, mkinfo(), 100)
 check("travel = total - route danger", tv == 30 and dp == 70, tv)
@@ -203,19 +221,26 @@ for _, path in ipairs({ { "pool1", run_finalize }, { "eval_refuel", run_eval } }
   local s, err = run(mkworld())
   check(name .. " knob off runs", s ~= nil, err)
   check(name .. " knob off: far #14 (cheaper cost)", pick(s) == 14, pick(s))
-  C.REFUEL_TRAVEL_WEIGHT = 1.5
+  C.REFUEL_TRAVEL_WEIGHT = 1.2
   s, err = run(mkworld())
-  check(name .. " 1.5 runs", s ~= nil, err)
-  check(name .. " 1.5: near #6 (lower rank)", pick(s) == 6, pick(s))
+  check(name .. " 1.2 runs", s ~= nil, err)
+  check(name .. " 1.2: near #6 (lower rank)", pick(s) == 6, pick(s))
   local c_two = pcost(s)
   if name == "pool1" then
     check("pool1 REFUEL_FINALIZE has the tw rank chip",
-      log_has("tw{x1.5 rank=[") ~= nil, log_has("REFUEL_FINALIZE"))
-    check("pool1 REFUEL_P1 tw chip", log_has("tw{x1.5 travel 30 rank") ~= nil, log_has("REFUEL_P1"))
+      log_has("tw{x1.2 rank=[") ~= nil, log_has("REFUEL_FINALIZE"))
+    check("pool1 REFUEL_P1 tw chip", log_has("tw{x1.2 travel 30 rank") ~= nil, log_has("REFUEL_P1"))
   else
-    check("eval REFUEL_CAND tw chip", log_has("tw{x1.5 travel 30.0 rank 115.0}") ~= nil,
+    check("eval REFUEL_CAND tw chip", log_has("tw{x1.2 travel 30.0 rank 106.0}") ~= nil,
       log_has("REFUEL_CAND"))
   end
+  print(name .. ": armour floor (REFUEL_TW_SPF_MIN_ARMOUR 20)")
+  s, err = run(mkworld(), mkinfo(nil, nil, 19))
+  check(name .. " armour 19 runs", s ~= nil, err)
+  check(name .. " armour 19: far #14 (no weight, the old pick)", pick(s) == 14, pick(s))
+  check(name .. " armour 19: no tw chip", log_has("tw{x") == nil, log_has("tw{x"))
+  s, err = run(mkworld(), mkinfo(nil, nil, 20))
+  check(name .. " armour 20: near #6 (weighted)", pick(s) == 6, pick(s))
   print(name .. ": winner row cost is unweighted")
   near_only()
   C.REFUEL_TRAVEL_WEIGHT = 1.0
@@ -223,13 +248,13 @@ for _, path in ipairs({ { "pool1", run_finalize }, { "eval_refuel", run_eval } }
   check(name .. " cost = near-only cost with the knob off",
     c_two ~= nil and pcost(s) ~= nil and math.abs(c_two - pcost(s)) < 1e-6,
     tostring(c_two) .. " vs " .. tostring(pcost(s)))
-  C.REFUEL_TRAVEL_WEIGHT = 1.5
+  C.REFUEL_TRAVEL_WEIGHT = 1.2
   print(name .. ": far-only base still picked, same price")
   far_only()
   C.REFUEL_TRAVEL_WEIGHT = 1.0
   s = run(mkworld())
   local c_off = pcost(s)
-  C.REFUEL_TRAVEL_WEIGHT = 1.5
+  C.REFUEL_TRAVEL_WEIGHT = 1.2
   s = run(mkworld())
   check(name .. " far-only: #14 picked", pick(s) == 14, pick(s))
   check(name .. " far-only: cost unchanged",
@@ -322,6 +347,29 @@ ok = spf(mkworld({ [20] = far }))
 check("out of reach: nil", ok == nil, ok)
 ok = spf(mkworld({ [20] = pill20(), [21] = { mx = 136, my = 126, owner = "neutral", health = 5 } }))
 check("two pills: nil (no change)", ok == nil, ok)
+print("helper: one hostile = neutral OR enemy; 2+ = no free (Andrew, Dec 15)")
+local neu = pill20(); neu.owner = "neutral"
+ok = spf(mkworld({ [20] = neu }))
+check("one neutral pill alone: free", ok == true, ok)
+ok = spf(mkworld({ [20] = pill20() }))
+check("one enemy pill alone: free", ok == true, ok)
+ok = spf(mkworld({ [20] = neu, [21] = { mx = 136, my = 126, owner = "hostile", health = 5 } }))
+check("one neutral + one enemy = 2: nil", ok == nil, ok)
+ok = spf(mkworld({ [20] = pill20(), [21] = { mx = 136, my = 126, owner = "hostile", health = 5 } }))
+check("two enemy pills: nil", ok == nil, ok)
+ok = spf(mkworld({ [20] = pill20(), [21] = { mx = 136, my = 126, owner = "friendly", health = 5 } }))
+check("one enemy + one of ours: free (ours does not count)", ok == true, ok)
+print("helper: armour floor (REFUEL_TW_SPF_MIN_ARMOUR 20)")
+ok, r = spf(mkworld({ [20] = pill20() }), mkinfo(nil, nil, 19))
+check("armour 19: nil, no chip", ok == nil and r == nil, ok)
+ok, r = spf(mkworld({ [20] = pill20() }), mkinfo(nil, nil, 0))
+check("armour 0: nil, no chip", ok == nil and r == nil, ok)
+ok = spf(mkworld({ [20] = pill20() }), mkinfo(nil, nil, 20))
+check("armour 20: free", ok == true, ok)
+WALLS[123 * 256 + 140] = C.T_BUILDING
+ok = spf(mkworld({ [20] = pill20() }), mkinfo(C.LGM_DEAD, 0, 19))
+check("armour 19, walled line: still nil", ok == nil, ok)
+WALLS[123 * 256 + 140] = nil
 print("helper: no blocker possible")
 reset(); ANGRY = true
 ok, r = spf(mkworld({ [20] = pill20() }))
@@ -381,6 +429,25 @@ check("off: dearer", ce and cost_on and ce.cost > cost_on, ce and ce.cost)
 local want_off = (60 + C.REFUEL_BASE_COST + PAD_PILL * C.REFUEL_DANGER_WEIGHT) * C.REFUEL_DANGER_PENALTY
 check("off: old formula", ce and math.abs(ce.cost - want_off) < 1e-6, ce and ce.cost)
 
+print("pool 1: armour 19 = the price before the rule")
+reset()
+s, ce = p1(mkworld({ [20] = pill20() }), mkinfo(nil, nil, 19))
+local c19_on = ce and ce.cost
+check("armour 19: no free chip", log_has("single_pill_free{") == nil, log_has("single_pill_free{"))
+check("armour 19: no skip chip", log_has("single_pill_free_skip{") == nil, log_has("single_pill_free_skip{"))
+-- With the shielded price on too, armour 19 may still get that (older)
+-- price; with it off, the pad pill keeps its danger and the x penalty.
+C.REFUEL_SHIELDED_PRICE = false
+s, ce = p1(mkworld({ [20] = pill20() }), mkinfo(nil, nil, 19))
+C.REFUEL_SHIELDED_PRICE = true
+check("armour 19, shielded price off: old formula (x danger)",
+  ce and not ce._safe_refuel and math.abs(ce.cost - want_off) < 1e-6, ce and ce.cost)
+C.REFUEL_SINGLE_PILL_FREE = false
+s, ce = p1(mkworld({ [20] = pill20() }), mkinfo(nil, nil, 19))
+check("armour 19: same cost as the rule off", c19_on and ce and c19_on == ce.cost,
+  tostring(c19_on) .. " vs " .. tostring(ce and ce.cost))
+reset()
+
 print("pool 1: two pills unchanged")
 reset()
 local two = { [20] = pill20(), [21] = { mx = 136, my = 126, owner = "neutral", health = 5, anger = 0 } }
@@ -436,6 +503,10 @@ local RFF = require("refuel_fire_fallback")
 local wf = mkworld({ [20] = pill20() })
 local got = RFF.shield_priced_pill({}, wf, mkinfo(), { target_id = 1, mx = BMX, my = BMY }, TMX, TMY, 50000)
 check("free pill returned", got == wf.pills[20], got)
+C.REFUEL_SHIELDED_PRICE = false
+got = RFF.shield_priced_pill({}, wf, mkinfo(nil, nil, 19), { target_id = 1, mx = BMX, my = BMY }, TMX, TMY, 50000)
+C.REFUEL_SHIELDED_PRICE = true
+check("armour 19: pill counted on the route (nil)", got == nil, got)
 ANGRY = true
 got = RFF.shield_priced_pill({}, wf, mkinfo(), { target_id = 1, mx = BMX, my = BMY }, TMX, TMY, 50000)
 check("not free: nil", got == nil, got)
