@@ -365,6 +365,124 @@ function M.guard_build_spot(world, info, tmx, tmy, threat_mx, threat_my, state)
   return best_cx, best_cy, best_tier, cands, best_cls
 end
 
+-- C.PANIC_DROP_BASE_GUARD (Andrew 2026-12-15, hvm15 g04 p0 t=90441: "why
+-- didn't it put a pill to the right of b7?"). The guard drop's +-45 degree
+-- search never reaches the squares beside our own base when the base is off
+-- the threat line. These three functions add them.
+--
+-- base_guard_base: the nearest friendly base within
+-- PANIC_DROP_BASE_GUARD_TANK_DIST (Chebyshev) of the tank square, ties to
+-- the lower base id (pairs order is not fixed). nil with the knob off.
+function M.base_guard_base(world, tmx, tmy)
+  if not C.PANIC_DROP_BASE_GUARD then return nil end
+  local reach = C.PANIC_DROP_BASE_GUARD_TANK_DIST or 4
+  local best, bd
+  for id, b in pairs(world.bases or {}) do
+    if b.owner == "friendly" and b.mx and b.my then
+      local d = math.max(math.abs(b.mx - tmx), math.abs(b.my - tmy))
+      if d <= reach and (not bd or d < bd or (d == bd and id < best.id)) then
+        best, bd = { id = id, mx = b.mx, my = b.my }, d
+      end
+    end
+  end
+  return best
+end
+
+-- base_guard_order: every square within PANIC_DROP_BASE_GUARD_RADIUS
+-- (Chebyshev) of the base, not the base square, DEFENSIVE_BUILD_MIN_DIST..
+-- MAX_DIST from the tank (euclid, rounded, as firefight_spot_order), ordered
+-- by how far its bearing from the base is off the bearing base -> threat
+-- (the square that guards the base and faces the enemy first), then the
+-- nearer to the tank, then the position (the order is fixed run to run).
+-- Pure: no world reads.
+function M.base_guard_order(bmx, bmy, tmx, tmy, emx, emy)
+  local r = C.PANIC_DROP_BASE_GUARD_RADIUS or 2
+  local lo, hi = C.DEFENSIVE_BUILD_MIN_DIST or 1, C.DEFENSIVE_BUILD_MAX_DIST or 5
+  local face = math.atan2(emy - bmy, emx - bmx)
+  local list = {}
+  for dy = -r, r do
+    for dx = -r, r do
+      if dx ~= 0 or dy ~= 0 then
+        local cx, cy = U.mclamp(bmx + dx), U.mclamp(bmy + dy)
+        local td = math.floor(math.sqrt((cx - tmx) ^ 2 + (cy - tmy) ^ 2) + 0.5)
+        if td >= lo and td <= hi then
+          local off = math.abs(math.atan2(cy - bmy, cx - bmx) - face)
+          if off > math.pi then off = 2 * math.pi - off end
+          -- Whole thousandths of a degree: mirrored squares tie exactly.
+          local deg = math.floor(math.deg(off) * 1000 + 0.5) / 1000
+          list[#list + 1] = { mx = cx, my = cy, deg = deg, td = td }
+        end
+      end
+    end
+  end
+  table.sort(list, function(a, b)
+    if a.deg ~= b.deg then return a.deg < b.deg end
+    if a.td ~= b.td then return a.td < b.td end
+    if a.my ~= b.my then return a.my < b.my end
+    return a.mx < b.mx
+  end)
+  return list
+end
+
+-- base_guard_spot: the guard drop square by the base, or nil. The same
+-- checks as guard_build_spot (blocked, placeable, blitz line, tile check,
+-- terrain tier, wall between, builder walk) and the same (tier, spacing
+-- class) slots, the walk sim on slot entry; candidates come in
+-- base_guard_order. accept (optional, the builder's send check): a square
+-- it turns down leaves its slot open. Returns cx, cy, tier, base, cands
+-- (every square looked at, with rej).
+function M.base_guard_spot(world, info, tmx, tmy, threat_mx, threat_my, state, accept, base)
+  base = base or M.base_guard_base(world, tmx, tmy)
+  if not base then return nil end
+  local blocked = state and state.blocked or nil
+  local now_blk = state and state.tick or 0
+  local sq = require("squad")
+  local blitz_lines = state and sq.blitz_shot_lines(state, world, now_blk, info.player_number)
+  local slot = { {}, {} }
+  local cands = {}
+  for _, c in ipairs(M.base_guard_order(base.mx, base.my, tmx, tmy, threat_mx, threat_my)) do
+    local cx, cy = c.mx, c.my
+    local rej, tier, cls = nil, nil, nil
+    local blk_until = blocked and blocked[cy * C.MAP_W + cx] or nil
+    if blk_until and now_blk < blk_until then
+      rej = "blocked"
+    elseif not U.is_placeable(cx, cy, world) then
+      rej = "not_placeable"
+    elseif blitz_lines and sq.tile_on_blitz_line(world, blitz_lines, cx, cy, now_blk) then
+      rej = "blitz_line"
+    elseif state and M.place_tile_check(state, world, info, cx, cy, now_blk, true) then
+      rej = "tile_check"
+    else
+      local tt = U.ttype(cx, cy)
+      if tt == C.T_GRASS or tt == C.T_ROAD then tier = 1
+      elseif tt == C.T_SWAMP or tt == C.T_RUBBLE or tt == C.T_CRATER then tier = 2
+      else rej = "needs_clearing" end
+      if tier and PF.wall_hp_between(tmx, tmy, cx, cy) ~= 0 then rej = "wall_between"; tier = nil end
+      if tier then
+        cls = M.spacing_class(world, state, cx, cy)
+        if slot[tier][cls] then
+          rej = "slot_taken"
+        elseif lgm_walk_from_tank(info, tmx, tmy, cx, cy) == -1 then
+          rej = "unreachable"; tier = nil
+        elseif accept and not accept(cx, cy) then
+          rej = "send_check"; tier = nil
+        else
+          slot[tier][cls] = { cx, cy }
+        end
+      end
+    end
+    cands[#cands + 1] = { mx = cx, my = cy, deg = c.deg, td = c.td, rej = rej, tier = tier, space = cls }
+    if slot[1][SPACE_CLEAR] then break end
+  end
+  for tier = 1, 2 do
+    for cls = SPACE_CLEAR, SPACE_ORTHO do
+      local s = slot[tier][cls]
+      if s then return s[1], s[2], tier, base, cands end
+    end
+  end
+  return nil, nil, nil, base, cands
+end
+
 -- C.BUILDER_FIREFIGHT_SPOT (Andrew 2026-12-11, hvm1211 g06 bot2 t14992):
 -- under tank fire the emergency drop (goal._place_forced) kept one spot
 -- between our tank and the enemy, and the send check refused it 97 ticks in
@@ -3688,6 +3806,33 @@ M._decide_inner = function(state, world, info, now)
         local saved = state._builder_no_dispatch
         local function quiet(site, x, y, job)
           return send_refused(state, world, info, now, site, x, y, job, true)
+        end
+        -- C.PANIC_DROP_BASE_GUARD: the goal named a square by our base
+        -- (goals.lua). The base squares go through the send check first;
+        -- the first that passes gets the pill. None passes: the firefight
+        -- squares below, as before.
+        local gb = g._base_guard
+        if gb then
+          local tmx, tmy = bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8)
+          local function ok(x, y)
+            local steer = state._send_steer
+            if not quiet("place_pill", x, y) then return true end
+            state._send_steer = steer
+            return false
+          end
+          local bx, by = M.base_guard_spot(world, info, tmx, tmy, et.mx, et.my, state, ok, gb)
+          if b._base_guard_log ~= string.format("%d,%d,%s,%s", px, py, tostring(bx), tostring(by)) then
+            b._base_guard_log = string.format("%d,%d,%s,%s", px, py, tostring(bx), tostring(by))
+          end
+          if bx then
+            state._builder_no_dispatch = nil
+            b.pill_target = { mx = bx, my = by }
+            g.mx, g.my = bx, by
+            log.reason("build", { mode = "place_pill", why = "base guard spot",
+                                   pill_mx = bx, pill_my = by })
+            return { x = bx, y = by, action = BUILDMODE_PBOX }
+          end
+          state._builder_no_dispatch = saved
         end
         local fx, fy, deg, n, rej = M.firefight_spot(state, world, info, now, quiet,
                                                      et.mx, et.my)

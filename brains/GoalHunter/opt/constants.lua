@@ -6050,6 +6050,26 @@ M.DEFENSIVE_BUILD_ANGLE_OFFSET = 32   -- ??45?? in WinBolo 256-unit circle
 -- pass gets the pill. false = no retry (the tank waits for the one spot).
 -- Log: BUILDER_FIREFIGHT_SPOT. KEEL / MAST: false.
 M.BUILDER_FIREFIGHT_SPOT = true
+-- PANIC_DROP_BASE_GUARD (Andrew 2026-12-15, hvm15 g04 p0 at brain t=90441:
+-- "why didn't it put a pill to the right of b7? that would have been a
+-- good position"). The offensive / panic guard drop (goals.lua OFF_BUILD,
+-- builder.guard_build_spot) only looks within +-45 degrees of the line to
+-- the threat, so the squares beside our own base were never candidates.
+-- true = when a friendly base is within PANIC_DROP_BASE_GUARD_TANK_DIST
+-- squares of the tank (Chebyshev: the larger of dx and dy), the drop first
+-- looks at the squares within PANIC_DROP_BASE_GUARD_RADIUS (Chebyshev) of
+-- that base: DEFENSIVE_BUILD_MIN_DIST..MAX_DIST from the tank, placeable,
+-- wall-free, reachable by the builder (the guard_build_spot checks). Order:
+-- tier, spacing class, then the square whose bearing from the base is
+-- nearest the bearing base -> threat (it guards the base and faces the
+-- enemy), then the nearer one to the tank. In a firefight
+-- (BUILDER_FIREFIGHT_SPOT) the base squares go through the same send
+-- check first; when none passes, the firefight squares are the fallback
+-- as before. No base near, or no base square passes: the old pick.
+-- Log: BASE_GUARD_SPOT. KEEL / MAST: false.
+M.PANIC_DROP_BASE_GUARD = true
+M.PANIC_DROP_BASE_GUARD_TANK_DIST = 4   -- Andrew 2026-12-15
+M.PANIC_DROP_BASE_GUARD_RADIUS = 2      -- Andrew 2026-12-15
 -- Andrew 2026-12-11: "at ~30 degrees off from directly behind the line from
 -- enemy tank to our tank is usually pretty safe".
 M.BUILDER_FIREFIGHT_SPOT_ANGLE_DEG = 30
@@ -13853,6 +13873,8 @@ M.PRESETS = {
     ALLY_CLAIM_TIE_ETA            = false,
     -- 2026-12-11: no other-spot retry for a refused emergency drop.
     BUILDER_FIREFIGHT_SPOT        = false,
+    -- 2026-12-15: the guard drop never looked at the squares by our base.
+    PANIC_DROP_BASE_GUARD         = false,
     -- 2026-12-15: a diagonal boarding tile across a river corner (old pick).
     SEA_BOARD_NO_CORNER_CUT       = false,
     -- 2026-12-15: the stuck collapse aims at the tank's own square on a
@@ -14608,6 +14630,7 @@ M.PRESETS.mast = {
   UTIL_RESERVE_TEAM_VIEW            = false,  -- 2.2.1 counted team utility per bot, alone
   ALLY_CLAIM_TIE_ETA                = false,  -- 2.2.1: a claim tie in the cost band went to the lower player number
   BUILDER_FIREFIGHT_SPOT            = false,  -- 2.2.1: a refused emergency drop waited for its one spot
+  PANIC_DROP_BASE_GUARD             = false,  -- 2026-12-15: 2.2.1 never looked at the squares by our base
   BUILDER_SEND_KILL_FROM_RULES      = false,  -- 2026-12-12: 2.2.1 had no send steer; the old fixed 128 kill radius
   SEND_STEER_YIELD_ATTACK_TARGET    = false,  -- 2026-12-14: 2.2.1 had no send steer (no yield to the attack target)
   SEND_STEER_DROP_ON_JOB_END        = false,  -- 2026-12-14: 2.2.1 had no send steer (no lock to drop)
