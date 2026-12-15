@@ -73,7 +73,9 @@ half buildings along its edge, and a wall broken by a half building and
 rubble. `python3 tools/skin-gen/alien/make_hive_map.py <out.map>` writes it
 again.
 
-To try the skin, copy the skin folder into the game's skins folder and pick
-"Alien" in the skin picker, or start the game with
+The skin ships with the game as the files in `data/skins/alien`;
+`../build_shipped_skins.sh` writes them again. To try one written elsewhere,
+copy the skin folder into the game's skins folder and pick "Alien" in the
+skin picker, or start the game with
 `WINBOLO_DEBUG_SKIN3D=<skin folder>`. `tools/skin-gen/README.md` says how
 to check it with SkinCheck, Scene3dShot and `../common`'s 2D checks.

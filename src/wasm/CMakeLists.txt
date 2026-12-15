@@ -773,6 +773,13 @@ else()
     set(WASM_DATA_PRELOAD "SHELL:--preload-file ${DATA_DIR}@/data")
 endif()
 
+# The skins tools/skin-gen/build_shipped_skins.sh writes stay out of the page's
+# download. A folder's exact path strips the whole folder: the packager does
+# not go into a folder an --exclude-file names.
+foreach(_s clean classic-3d alien)
+    list(APPEND WASM_DATA_PRELOAD "SHELL:--exclude-file ${DATA_DIR}/skins/${_s}")
+endforeach()
+
 # The functions the page calls into: the shader test's four only where the
 # test is built (WINBOLO_WEB_GPU_TESTS).
 set(_wasm_exports "'_main','_malloc','_free','_wbWasmWheel','_wbWasmResetHeldKeys','_wbWasmGuestNameCheck'")

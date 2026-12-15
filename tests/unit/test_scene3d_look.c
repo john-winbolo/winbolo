@@ -86,15 +86,84 @@ static void takeLookWater(Scene3dGpuFrame *dst, const Scene3dGpuFrame *src) {
            sizeof dst->riverDirtSeaBed);
 }
 
+/* Whether a look gives a frame the sea of a skin that says nothing of it:
+ * the drawer's own opacity, no darkening and no ground marked for it. */
+static bool lookSeaPlain(const Scene3dLook *look) {
+    Scene3dGpuFrame f;
+    sampleFrame(&f);
+    scene3dLookFrame(look, &f, 10.0f);
+    return f.waterOpacity == 0.0f && f.waterAbsorption == 0.0f &&
+           look->ground.seaBedMark == 0;
+}
+
+/* The built-in look's deep sea: three quarters of what lies under the
+ * deepest water hidden, and what does darkening by 4 a square towards navy,
+ * with the ground marked for it. A skin with no [Scene3d] section, or one
+ * that changes nothing, has it; one whose section changes the look has it
+ * only where it gives the keys. */
+int run_scene3d_look_built_in_sea(void) {
+    static const char *const kOther[] = {
+        "[Scene3d]\nLook=Miniature\n",
+        "[Scene3d]\nGrass=#102030\n",
+        "[Scene3d]\nSkyTop=#102030\n",
+        "[Scene3d]\nGrid=Light\n",
+    };
+    static const char kKeys[] =
+        "[Scene3d]\nWaterAbsorption=4\nWaterOpacity=0.75\n";
+    static const char kOpacity[] = "[Scene3d]\nWaterOpacity=0.93\n";
+    Scene3dGroundColours ground;
+    Scene3dGpuFrame f;
+    Scene3dLook look, given;
+    SkinScene3d skin;
+    size_t i;
+
+    UT_ASSERT(SCENE3D_LOOK_WATER_OPACITY == 0.75f);
+    UT_ASSERT(SCENE3D_LOOK_WATER_ABSORPTION == 4.0f);
+    scene3dLookBuiltIn(&look);
+    sampleFrame(&f);
+    scene3dLookFrame(&look, &f, 10.0f);
+    UT_ASSERT(f.waterOpacity == 0.75f && f.waterAbsorption == 4.0f);
+    UT_ASSERT(f.waterAbyss[0] == 0.0f && f.waterAbyss[1] == 0.06f &&
+              f.waterAbyss[2] == 0.13f);
+    /* The ground is the built-in one with what lies under the sea marked. */
+    UT_ASSERT(scene3dLookGround(&look) != NULL);
+    scene3dGroundColoursBuiltIn(&ground);
+    UT_ASSERT(ground.seaBedMark == 0);
+    ground.seaBedMark = 1;
+    UT_ASSERT(memcmp(scene3dLookGround(&look), &ground, sizeof ground) == 0);
+
+    /* A skin of 2D art alone. */
+    skinScene3dClear(&skin);
+    scene3dLookFromSkin(&given, &skin);
+    UT_ASSERT(scene3dLookSame(&given, &look));
+    /* A skin that gives the same values is the built-in look. */
+    skinScene3dParseIni(kKeys, sizeof kKeys - 1, &skin);
+    UT_ASSERT(skinScene3dCount(&skin) == 2);
+    scene3dLookFromSkin(&given, &skin);
+    UT_ASSERT(scene3dLookIsBuiltIn(&given));
+
+    for (i = 0; i < sizeof kOther / sizeof kOther[0]; i++) {
+        skinScene3dParseIni(kOther[i], strlen(kOther[i]), &skin);
+        UT_ASSERT(skinScene3dCount(&skin) == 1);
+        scene3dLookFromSkin(&given, &skin);
+        UT_ASSERT_MSG(lookSeaPlain(&given), "%s", kOther[i]);
+    }
+    /* One of the keys does not bring the other. */
+    skinScene3dParseIni(kOpacity, sizeof kOpacity - 1, &skin);
+    scene3dLookFromSkin(&given, &skin);
+    UT_ASSERT(given.waterOpacity == 0.93f && given.waterAbsorption == 0.0f);
+    return 0;
+}
+
 int run_scene3d_look_frame(void) {
     Scene3dGpuFrame before, after;
     Scene3dLook look;
     SkinScene3d skin;
 
-    /* Nothing given: a frame comes out byte for byte as it went in. */
+    /* Nothing given: a frame comes out byte for byte as it went in, but for
+     * the water's entries (run_scene3d_look_built_in_sea). */
     scene3dLookBuiltIn(&look);
     UT_ASSERT(scene3dLookIsBuiltIn(&look));
-    UT_ASSERT(scene3dLookGround(&look) == NULL);
     sampleFrame(&before);
     after = before;
     scene3dLookFrame(&look, &after, 10.0f);

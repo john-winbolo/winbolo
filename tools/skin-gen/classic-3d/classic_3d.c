@@ -57,7 +57,7 @@
 #include "../common/moon_image.h"
 #include "../common/round_tree.h"
 
-/* This generator also builds on Windows with MSVC (WINBOLO_BUILD_SKINS):
+/* This generator also builds on Windows with MSVC:
  * the Windows headers above define far and near as empty macros, and the
  * one-argument _mkdir stands in for POSIX mkdir. */
 #ifdef _WIN32
@@ -2275,8 +2275,6 @@ static const char *kIni =
   "; the faint grid only where the player turns it on, and then lighter\n"
   "; than the black tarmac and grass so it shows on them\n"
   "Grid=Light\n"
-  "; a filled block's flat roof is the solid blend, no felt laps on it\n"
-  "FlatRoofMaterial=Plain\n"
   "PillPickUp=Off\n"
   "RevealSpeed=5\n"
   "; one tree in every forest square, on the forest tile's bright blocks: the\n"

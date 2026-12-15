@@ -6055,6 +6055,7 @@ const char *ut_messages_last_bottom(void);
  * entity lists put things. */
 int run_scene3d_mesh_primitives(void);
 int run_scene3d_mesh_limits(void);
+int run_scene3d_base_square_pad(void);
 int run_scene3d_models(void);
 /* A model written as a glTF binary file (test_scene3d_gltf.c). */
 int run_scene3d_gltf_write(void);
@@ -6526,6 +6527,7 @@ int run_scene3d_ground_lit_by_drawer(void);
 int run_scene3d_ground_images_place(void);
 int run_scene3d_ground_images_none(void);
 /* A skin's colours for the 3D view's world (test_scene3d_look.c). */
+int run_scene3d_look_built_in_sea(void);
 int run_scene3d_look_frame(void);
 int run_scene3d_look_points(void);
 int run_scene3d_ground_colours_same(void);

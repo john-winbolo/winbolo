@@ -2542,6 +2542,7 @@ bool scene3dModelBase(Scene3dMesh *out, const uint8_t colour[4]) {
   static const float kPost[4][2] = {
     { -0.41f, -0.41f }, { 0.41f, -0.41f }, { -0.41f, 0.41f }, { 0.41f, 0.41f }
   };
+  const float corner = 1.41421356f; /* a square's corner over its half side */
   uint8_t rimCol[4], postCol[4], padCol[4], markCol[4], poleCol[4];
   bool ok = true;
   int i;
@@ -2566,12 +2567,16 @@ bool scene3dModelBase(Scene3dMesh *out, const uint8_t colour[4]) {
          addBox(out, x - 0.08f, 0.20f, z - 0.08f, x + 0.08f, 0.28f, z + 0.08f,
                 colour);
   }
-  /* The pad: a wide disc in the owner's colour with a pale middle, which is
-     what a base looks like from straight above. */
-  ok = ok && scene3dMeshAddFrustum(out, 0.0f, 0.0f, 0.0f, 0.025f, 0.39f, 0.37f,
-                                   12, 0.0f, padCol, SCENE3D_CAP_END);
-  ok = ok && scene3dMeshAddFrustum(out, 0.0f, 0.0f, 0.025f, 0.04f, 0.17f,
-                                   0.16f, 12, 0.0f, markCol, SCENE3D_CAP_END);
+  /* The pad: a wide square in the owner's colour with a square pale middle,
+     which is what a base looks like from straight above, where a pillbox is
+     round. A four-sided frustum turned an eighth is a square along the
+     map's; its radius is to its corners. */
+  ok = ok && scene3dMeshAddFrustum(out, 0.0f, 0.0f, 0.0f, 0.025f,
+                                   0.35f * corner, 0.335f * corner, 4,
+                                   PI_F / 4.0f, padCol, SCENE3D_CAP_END);
+  ok = ok && scene3dMeshAddFrustum(out, 0.0f, 0.0f, 0.025f, 0.04f,
+                                   0.15f * corner, 0.14f * corner, 4,
+                                   PI_F / 4.0f, markCol, SCENE3D_CAP_END);
   /* A flag on the north west post. */
   ok = ok && addBox(out, SCENE3D_BASE_POLE_X - 0.01f, 0.28f,
                     SCENE3D_BASE_POLE_Z - 0.01f, SCENE3D_BASE_POLE_X + 0.01f,

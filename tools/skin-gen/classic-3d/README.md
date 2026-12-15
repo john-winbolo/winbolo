@@ -13,7 +13,7 @@ its classic 2D art with the skin active. `skin.ini` names it
 "Classic 3D".
 
 `classic_3d.c` writes every model, the building pieces, the ground
-images and `skin.ini` (76 files: `skin.ini` and 75 in `3d/`), reads each
+images and `skin.ini` (79 files: `skin.ini` and 78 in `3d/`), reads each
 model and piece back with the game's own reader and holds it to the game's
 size rules, and prints "all files pass the size and tree rules" when they
 all do (REFUSED for any that fails).
@@ -92,8 +92,7 @@ To try the skin, copy the skin folder into the game's skins folder and pick
 `WINBOLO_DEBUG_SKIN3D=<skin folder>`. `tools/skin-gen/README.md` says how
 to check it with SkinCheck and Scene3dShot.
 
-## In the game build
+## In the game
 
-A Windows or Linux build of the game with `WINBOLO_BUILD_SKINS` on (the
-default) builds this generator and writes the skin, with blocky trees, to
-`<build>/skins/classic-3d`, beside the game.
+The skin ships with the game, with blocky trees, as the files in
+`data/skins/classic-3d`. `../build_shipped_skins.sh` writes them again.

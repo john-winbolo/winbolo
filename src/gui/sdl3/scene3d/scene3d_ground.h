@@ -211,7 +211,8 @@ typedef struct Scene3dGroundColours {
   /* Not a colour: 1 where what lies under the deep sea darkens with depth
    * (WaterAbsorption): ground under the deep sea that carries nothing else
    * carries SCENE3D_BED_SEA in tag[1], less how much of it is the deep
-   * sea's, and so do the dots under it. 0, as built in. */
+   * sea's, and so do the dots under it. 0 in the built-in colours; the
+   * built-in look sets it (scene3dLookBuiltIn). */
   uint8_t seaBedMark;
   /* Not a colour: 1 for a shore as the 2D tiles draw it (ShoreTile On):
    * land beside water keeps its height to its square's edge and the bank

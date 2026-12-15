@@ -235,7 +235,8 @@ bool scene3dModelBuilderPose(Scene3dMesh *out, const uint8_t team[4],
 bool scene3dModelPill(Scene3dMesh *out, const uint8_t colour[4], int damage);
 
 /* A base: a kerb round the square, four corner posts topped in the owner's
- * colour, a wide flat disc in that colour with a pale middle, and a flag.
+ * colour, a wide flat square in that colour with a square pale middle, which
+ * tells it from a round pillbox seen from above, and a flag.
  * Everything a tank drives over is under 0.05 high. */
 bool scene3dModelBase(Scene3dMesh *out, const uint8_t colour[4]);
 

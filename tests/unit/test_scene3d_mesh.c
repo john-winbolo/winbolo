@@ -257,6 +257,52 @@ int run_scene3d_mesh_limits(void) {
     return 0;
 }
 
+/* The plain look's base has a square pad with a square pale middle, its sides
+ * along the map's, so that from above it is not taken for a pillbox: each is
+ * as far across its corners as a square is, and lies inside the kerb. */
+int run_scene3d_base_square_pad(void) {
+    static const uint8_t team[4] = { 40, 120, 200, 255 };
+    /* The top of the pad and of its middle, and half its side there. */
+    static const float kTop[2] = { 0.025f, 0.04f };
+    static const float kHalf[2] = { 0.335f, 0.14f };
+    Scene3dMesh m;
+    int part;
+
+    scene3dMeshInit(&m);
+    UT_ASSERT(scene3dModelBase(&m, team));
+    for (part = 0; part < 2; part++) {
+        const float h = kHalf[part];
+        float area = 0.0f;
+        unsigned corners = 0;
+        uint32_t i;
+        for (i = 0; i + 2 < m.indexCount; i += 3) {
+            const float *p[3];
+            int k;
+            for (k = 0; k < 3; k++) p[k] = m.verts[m.indices[i + k]].pos;
+            if (fabsf(p[0][1] - kTop[part]) > 1e-5f ||
+                fabsf(p[1][1] - kTop[part]) > 1e-5f ||
+                fabsf(p[2][1] - kTop[part]) > 1e-5f) {
+                continue;
+            }
+            area += 0.5f * fabsf((p[1][0] - p[0][0]) * (p[2][2] - p[0][2]) -
+                                 (p[2][0] - p[0][0]) * (p[1][2] - p[0][2]));
+            for (k = 0; k < 3; k++) {
+                const float x = p[k][0], z = p[k][2];
+                UT_ASSERT(fabsf(x) < h + 1e-4f && fabsf(z) < h + 1e-4f);
+                if (fabsf(fabsf(x) - h) < 1e-4f &&
+                    fabsf(fabsf(z) - h) < 1e-4f) {
+                    corners |= 1u << ((x > 0.0f ? 1 : 0) + (z > 0.0f ? 2 : 0));
+                }
+            }
+        }
+        UT_ASSERT_MSG(corners == 15u, "part %d: corners %u", part, corners);
+        UT_ASSERT_MSG(fabsf(area - 4.0f * h * h) < 1e-3f, "part %d: area %f",
+                      part, (double)area);
+    }
+    scene3dMeshFree(&m);
+    return 0;
+}
+
 int run_scene3d_models(void) {
     static const uint8_t team[4] = { 40, 90, 200, 255 };
     Scene3dMesh m;

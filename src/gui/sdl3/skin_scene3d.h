@@ -397,14 +397,18 @@ typedef struct SkinScene3d {
        SKIN_SCENE3D_WATER_OPACITY_*); how deep the deep sea's bed and a
        river's lie (SeaBedDepth, RiverBedDepth, SKIN_SCENE3D_BED_DEPTH_*);
        how far the deep sea's surface lies below a river's (SeaDrop,
-       SKIN_SCENE3D_SEA_DROP_*); each absent for the built-in. */
+       SKIN_SCENE3D_SEA_DROP_*); each absent for the built-in, but
+       WaterOpacity: 0.93 where the section changes the look, 0.75 where it
+       changes nothing (scene3dLookFromSkin). */
     float   waterOpacity;
     float   seaBedDepth;
     float   riverBedDepth;
     float   seaDrop;
     /* How fast what lies under the deep sea's surface goes dark with depth
        (WaterAbsorption, SKIN_SCENE3D_WATER_ABSORPTION_*), and the colour it
-       goes to (WaterAbyss); absent for none, as built in. */
+       goes to (WaterAbyss); absent for none where the section changes the
+       look, and for the built-in look's 4 where it changes nothing
+       (scene3dLookFromSkin). */
     float   waterAbsorption;
     int32_t waterAbyss;
     /* With WaterTile On: a river's bed of dirt, each sixteenth of a square

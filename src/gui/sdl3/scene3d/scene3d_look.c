@@ -168,8 +168,9 @@ static bool colourOf(int32_t rgb, float out[3]) {
   return true;
 }
 
-void scene3dLookBuiltIn(Scene3dLook *look) {
-  if (look == NULL) return;
+/* What a skin's section is put on top of: the built-in look but for its deep
+ * sea, whose water is as SCENE3D_WATER_OPACITY has it and darkens nothing. */
+static void lookForSection(Scene3dLook *look) {
   /* Zeroed whole, padding too, so that two looks compare by their bytes. */
   memset(look, 0, sizeof *look);
   scene3dGroundColoursBuiltIn(&look->ground);
@@ -177,6 +178,25 @@ void scene3dLookBuiltIn(Scene3dLook *look) {
   scene3dPaletteBuiltIn(&look->palette);
   scene3dBuildingsBuiltIn(&look->buildings);
   scene3dCoverBuiltIn(&look->cover);
+}
+
+/* What lies under the deep sea's surface darkens with depth, by absorption
+ * per square, towards a dark navy, not black. The ground marks what that
+ * is. */
+static void lookDarkenSea(Scene3dLook *look, float absorption) {
+  look->waterAbsorption = absorption;
+  look->waterAbyss[0] = 0.0f;
+  look->waterAbyss[1] = 0.06f;
+  look->waterAbyss[2] = 0.13f;
+  look->ground.seaBedMark = 1;
+  look->haveGround = true;
+}
+
+void scene3dLookBuiltIn(Scene3dLook *look) {
+  if (look == NULL) return;
+  lookForSection(look);
+  look->waterOpacity = SCENE3D_LOOK_WATER_OPACITY;
+  lookDarkenSea(look, SCENE3D_LOOK_WATER_ABSORPTION);
 }
 
 void scene3dLookSetPalette(Scene3dLook *look, const SkinScene3dPalette *skin) {
@@ -457,10 +477,14 @@ void scene3dLookSkyMarkWayAt(int mark, float height, float bearing,
 }
 
 void scene3dLookFromSkin(Scene3dLook *look, const SkinScene3d *skin) {
+  Scene3dLook unchanged;
   size_t i;
   if (look == NULL) return;
-  scene3dLookBuiltIn(look);
-  if (skin == NULL) return;
+  if (skin == NULL) {
+    scene3dLookBuiltIn(look);
+    return;
+  }
+  lookForSection(look);
 
   if (colourOf(skin->skyTop, look->skyTop)) {
     look->frameFlags |= SCENE3D_FRAME_SKY_TOP;
@@ -652,15 +676,8 @@ void scene3dLookFromSkin(Scene3dLook *look, const SkinScene3d *skin) {
     look->riverBankSteps = floorf(skin->bankSteps + 0.5f);
   }
   if (SKIN_NUMBER_SET(skin->waterAbsorption)) {
-    look->waterAbsorption = skin->waterAbsorption;
-    look->ground.seaBedMark = 1;
-    look->haveGround = true;
-    if (!colourOf(skin->waterAbyss, look->waterAbyss)) {
-      /* a dark navy, not black */
-      look->waterAbyss[0] = 0.0f;
-      look->waterAbyss[1] = 0.06f;
-      look->waterAbyss[2] = 0.13f;
-    }
+    lookDarkenSea(look, skin->waterAbsorption);
+    colourOf(skin->waterAbyss, look->waterAbyss);
   }
   if (skin->wallBricks == SKIN_SWITCH_ON) {
     look->ground.wallBricks = 1;
@@ -700,6 +717,11 @@ void scene3dLookFromSkin(Scene3dLook *look, const SkinScene3d *skin) {
     look->shoreBandStrength = s;
     if (s <= 0.0f) look->shoreBand = SCENE3D_SHORE_BAND_OFF;
   }
+
+  /* A section that changes nothing leaves the built-in look, its deep sea
+   * with it. */
+  lookForSection(&unchanged);
+  if (scene3dLookSame(look, &unchanged)) scene3dLookBuiltIn(look);
 }
 
 float scene3dLookShoreBand(const Scene3dLook *look, uint32_t quality) {

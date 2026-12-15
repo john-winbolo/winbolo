@@ -41,7 +41,7 @@
 #include "stb_image_write.h"
 
 #if defined(_WIN32)
-/* For WINBOLO_BUILD_SKINS on MSVC: mkdir there takes no mode
+/* For a build with MSVC: mkdir there takes no mode
    (direct.h), and windows.h, which the headers above can pull in, makes
    far and near into macros. */
 #include <direct.h>

@@ -25,7 +25,7 @@
  *   above-left, above, above-right, left, right, below-left, below,
  *   below-right: R road, W river, D deep sea, F forest, X building, C crater,
  *   . other.
- * Exits 1 on any failure. The tables are builtin_2d.c's (the Diorama
+ * Exits 1 on any failure. The tables are clean_skin.c's (the Clean
  * generator's). */
 #include <stdio.h>
 #include <string.h>

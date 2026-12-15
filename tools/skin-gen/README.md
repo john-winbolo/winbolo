@@ -8,15 +8,16 @@ it from a fresh checkout.
 | Folder | Makes | Kind of skin | Output | Time |
 | --- | --- | --- | --- | --- |
 | `miniature` | the 2D map sprites of the built-in Miniature skin (`data/skins/miniature`) | 2D sprites of a 3D look | 1,212 PNGs | about 8 minutes |
-| `diorama` | Diorama | 2D art: the built-in 3D look seen from above; in 3D, a darker deep sea and square bases | 1,214 files | about 5 seconds |
+| `clean` | Clean (`data/skins/clean`) | 2D only: the built-in 3D look seen from above | 1,213 files | about 5 seconds |
 | `classic-smooth` | Classic (smooth) | 3D only: the classic sprites as plain low-poly solids | 65 files | under a second |
-| `classic-blocky-2` | Classic (blocky) 2 | 3D only: the classic sprites' pixels stood up as blocks | 75 files | under a second |
-| `classic-3d` | Classic 3D | 3D only: the classic tiles as blocks, made from Andrew's copy of `classic-blocky-2` | 75 files | under a second |
-| `alien` | Alien | 2D and 3D: an alien world with its own buildings, cover, trees, sky, birds and sprites | 1,318 files | about 4 seconds |
+| `classic-blocky-2` | Classic (blocky) 2 | 3D only: the classic sprites' pixels stood up as blocks | 76 files | under a second |
+| `classic-3d` | Classic 3D (`data/skins/classic-3d`) | 3D only: the classic tiles as blocks, made from Andrew's copy of `classic-blocky-2` | 79 files | under a second |
+| `alien` | Alien (`data/skins/alien`) | 2D and 3D: an alien world with its own buildings, cover, trees, sky, birds and sprites | 1,319 files | about 4 seconds |
 | `common` | no skin: `tile_test`, `seamcheck.py` and `contact2d.py`, for checking a skin's 2D sprites | | | |
 
-None of the skins but Miniature is part of this repository; the generators
-are how to make them.
+Miniature, Clean, Classic 3D and Alien ship with the game, as the files in
+`data/skins`. Classic (smooth) and Classic (blocky) 2 are not part of this
+repository; the generators are how to make them.
 
 ## What you need
 
@@ -37,7 +38,7 @@ are how to make them.
 - For the checks in `common`: Python 3 with Pillow (and numpy for
   `seamcheck.py`).
 
-The Diorama, Classic and Alien generators draw with no GPU and need no
+The Clean, Classic and Alien generators draw with no GPU and need no
 Python.
 
 ## Building
@@ -57,7 +58,7 @@ builds just its programs:
 | Target | Programs in `build/skin-gen` |
 | --- | --- |
 | `SkinGenMiniature` | `mini_shot`, `hoods` (and `data/tile.bmp`, which `mini_shot` reads) |
-| `SkinGenDiorama` | `builtin_2d` |
+| `SkinGenClean` | `clean_skin` |
 | `SkinGenClassicSmooth` | `classic_smooth` |
 | `SkinGenClassicBlocky2` | `classic_blocky` |
 | `SkinGenClassic3d` | `classic_3d` |
@@ -76,21 +77,21 @@ to `build/skin-gen/out/<folder name>`:
 
 ```
 tools/skin-gen/miniature/build_skin.sh build
-tools/skin-gen/diorama/build_skin.sh build
+tools/skin-gen/clean/build_skin.sh build
 tools/skin-gen/classic-smooth/build_skin.sh build
 tools/skin-gen/classic-blocky-2/build_skin.sh build
 tools/skin-gen/classic-3d/build_skin.sh build
 tools/skin-gen/alien/build_skin.sh build
 ```
 
-writes `build/skin-gen/out/miniature`, `build/skin-gen/out/diorama`,
-`build/skin-gen/out/classic-smooth`, `build/skin-gen/out/classic-blocky-2`
-and `build/skin-gen/out/alien`. A folder given as the second argument is
-written instead; the Diorama, Classic and Alien scripts refuse a folder
-inside the repository's `data/skins`.
+writes `build/skin-gen/out/miniature`, `build/skin-gen/out/clean`,
+`build/skin-gen/out/classic-smooth`, `build/skin-gen/out/classic-blocky-2`,
+`build/skin-gen/out/classic-3d` and `build/skin-gen/out/alien`. A folder
+given as the second argument is written instead; the Clean, Classic and Alien
+scripts refuse a folder inside the repository's `data/skins`.
 
-The Miniature generator is the one meant to write into the repository: its
-default output is a fresh copy of `data/skins/miniature` with the sprites
+The Miniature generator's script can write into the repository: its default
+output is a fresh copy of `data/skins/miniature` with the sprites
 written again, and
 
 ```
@@ -103,15 +104,25 @@ software driver, two at a time by default; on a machine with less than 8 GB
 free, run it with `MINI2D_THREADS=1`. Its work files go in
 `build/skin-gen/miniature-work`.
 
-The Diorama script also takes `--pills=A|B|AB|0`, `--facing=1|0` and
+The Clean script also takes `--pills=A|B|AB|0`, `--facing=1|0` and
 `--look=1|0`, and the Miniature script `--pills=A|B|AB`; the defaults make
 the skins as they are used. See each folder's README.
 
-A build of the game with `WINBOLO_BUILD_SKINS` on (the default, on Windows
-and Linux) also builds the Alien, Diorama and Classic 3D
-generators and writes those skins to `<build>/skins`, beside the game, which
-lists them with the rest. Each is made again only when its generator changes
-or its `skin.ini` is gone.
+### The skins that ship with the game
+
+```
+tools/skin-gen/build_shipped_skins.sh build
+```
+
+builds the Clean, Classic 3D and Alien generators and writes
+`data/skins/clean`, `data/skins/classic-3d` and `data/skins/alien` again, each
+folder replaced whole. No build runs it. Run it by hand, from a Release
+build, after changing one of those generators, `data/tile.bmp`, or a built-in
+3D model or colour they draw from, and commit the files that changed. The
+output is the same on every run. A second argument names another folder to
+write the three in, to compare with what is there. They are copied with the
+rest of `data/` into every desktop build and package; the web client leaves
+them out of its download (`src/wasm/CMakeLists.txt`).
 
 ## Trying a skin in the game
 
@@ -151,16 +162,16 @@ build/SkinCheck build/skin-gen/out/alien
 It ends with a summary line; "0 problems" means the game takes every file.
 For these skins it gives:
 
-- Diorama: "full 3D (2D art, a 3D look and 3D files); 344 supplied, 68 fall
-  back to the built-in, 1 warning, 0 problems". The warning is the skin
-  having no gulls or ducks.
+- Clean: "2D only; 339 supplied, 67 fall back to the built-in, 0 warnings,
+  0 problems".
+- Classic 3D: "3D only; 189 supplied, 59 fall back, 9 warnings, 0 problems".
 - Classic (smooth): "3D only; 131 supplied, 31 fall back, 7 warnings,
   0 problems". The warnings are the builder having no team-coloured part
   (six models) and no gulls or ducks; both are how the skin is made.
 - Classic (blocky) 2: "3D only; 151 supplied, 44 fall back, 9 warnings,
   0 problems": the same, and the base having no flag part and the tank boat
   no bow wave part.
-- Alien: "full 3D; 771 supplied, 47 fall back, 0 warnings, 0 problems".
+- Alien: "full 3D; 772 supplied, 65 fall back, 0 warnings, 0 problems".
 - Miniature: "full 3D; 727 supplied, 64 fall back, 0 warnings, 0 problems",
   the same as the committed `data/skins/miniature`.
 
@@ -180,7 +191,7 @@ map of building shapes in `maps/`), `--quality low|medium|high|ultra` picks
 the 3D quality, and `--slide 1` looks straight down. Each Scene3dShot takes
 2 to 3 GB of memory on the software driver; run one at a time.
 
-For the 2D sprites (Miniature, Diorama, Alien), the programs in `common`
+For the 2D sprites (Miniature, Clean, Alien), the programs in `common`
 lay a test map out of a skin's sprites as the 2D view does and make contact
 sheets:
 

@@ -25,7 +25,7 @@
  *  A look is made from a skin's section, is handed to a
  *  view whole (scene3dViewSetLook), and is put into each
  *  frame and into the ground builder's colours. A look made
- *  from nothing changes nothing.
+ *  from nothing is the built-in one.
  *
  *  Each colour a skin names replaces one the 3D view
  *  decides for itself:
@@ -137,12 +137,14 @@ typedef struct Scene3dLook {
   float    farSea[3];
   float    foamColour[3];
   float    rememberedTint[3];
-  /* How much the deepest see-through water hides (WaterOpacity), 0 for
-   * the built-in. */
+  /* How much the deepest see-through water hides (WaterOpacity):
+   * SCENE3D_LOOK_WATER_OPACITY in the built-in look, and 0, for
+   * SCENE3D_WATER_OPACITY, where a skin's section does not give it. */
   float    waterOpacity;
   /* What lies under the deep sea's surface goes towards waterAbyss with
-   * depth, waterAbsorption per square (WaterAbsorption, WaterAbyss); 0 for
-   * none, as built in. */
+   * depth, waterAbsorption per square (WaterAbsorption, WaterAbyss):
+   * SCENE3D_LOOK_WATER_ABSORPTION in the built-in look, and 0, for none,
+   * where a skin's section does not give it. */
   float    waterAbsorption;
   float    waterAbyss[3];
   /* A river's bed of dirt (RiverBedDark, RiverBedSpeck): the dark and the
@@ -173,7 +175,9 @@ typedef struct Scene3dLook {
   float shadow;        /* its shadowStrength, 0..1 */
   float hazeDistance;  /* how far its haze lies, times the frame's own */
   /* The ground's colours, the built-in set where the skin names none, and
-   * whether it names any. */
+   * whether they differ from what the ground is built with on its own: where
+   * the skin names any, and in the built-in look, whose ground marks what
+   * lies under the deep sea (seaBedMark). */
   bool                 haveGround;
   Scene3dGroundColours ground;
   /* How many squares one copy of each surface's image covers
@@ -313,10 +317,19 @@ void scene3dLookSkyMarkWay(int mark, float height, float way[3],
 void scene3dLookSkyMarkWayAt(int mark, float height, float bearing,
                              float way[3], float right[3], float up[3]);
 
-/* The look that changes nothing. */
+/* The built-in look's deep sea: how much its deepest water hides, as a
+ * skin's WaterOpacity says it, and how fast what lies under it darkens with
+ * depth, as WaterAbsorption does. They are the built-in look's alone. A skin
+ * whose [Scene3d] section changes the look but does not give them has
+ * SCENE3D_WATER_OPACITY and no darkening. */
+#define SCENE3D_LOOK_WATER_OPACITY    0.75f
+#define SCENE3D_LOOK_WATER_ABSORPTION 4.0f
+
+/* The look with no skin. */
 void scene3dLookBuiltIn(Scene3dLook *look);
 
-/* The look a skin's [Scene3d] section gives. NULL is scene3dLookBuiltIn. */
+/* The look a skin's [Scene3d] section gives. NULL, and a section that
+ * changes nothing, is scene3dLookBuiltIn. */
 void scene3dLookFromSkin(Scene3dLook *look, const struct SkinScene3d *skin);
 
 /* Puts a skin's [Scene3dPalette] section into a look: the built-in palette

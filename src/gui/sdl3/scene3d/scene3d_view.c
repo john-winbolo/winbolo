@@ -894,7 +894,10 @@ Scene3dView *scene3dViewCreateSamples(SDL_GPUDevice *device,
   /* The built-in models, shared with every view not yet told of a skin. */
   v->share = scene3dSkinShareHold(0, NULL);
   v->skin = scene3dSkinShareSkin(v->share);
+  /* The look with no skin, and the ground colours that go with it, until a
+   * host gives another (scene3dViewSetLook). */
   scene3dLookBuiltIn(&v->look);
+  scene3dGroundSeenSetColours(v->seen, scene3dLookGround(&v->look));
   if (v->entities == NULL || v->skin == NULL) {
     scene3dViewDestroy(v);
     return NULL;
