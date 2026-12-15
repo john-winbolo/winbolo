@@ -7580,12 +7580,14 @@ static void renderOverviewInWindow(ClientSim *cs) {
     /* The 3D view in the classic window's play field takes its input here
        too, over the play field alone. */
     const bool inClassic = sdl3DrawIsScene3dInClassic();
-    if (!sdl3DrawIsOverviewInWindow() && !inClassic) return;
 
-    /* Cleared before anything can bail out below, and set again once the map
-       really is up: a frame that never gets as far as the hit-test must not
-       leave the ping pie pointing at a surface that is no longer there. */
+    /* Cleared before anything can bail out, whichever view is up, and set
+       again once that view really is: a frame that never gets as far as the
+       hit-test must not leave the ping pie pointing at a surface that is no
+       longer there. The classic view records its own later in the frame. */
     pingOverlayClearSurface();
+
+    if (!sdl3DrawIsOverviewInWindow() && !inClassic) return;
 
     OverviewView *view = sdl3DrawOverviewInWindowView();
     if (!view) return;
@@ -13236,7 +13238,7 @@ void sdl3ImguiProcessEvents(ClientSim *cs) {
            Running first means io.WantCaptureMouse cannot be consulted, so
            "over the map and not over a panel" is answered from what the
            frame just drawn recorded (pingOverlaySetClassicSurface /
-           pingOverlaySetOverviewSurface).
+           pingOverlaySetOverviewSurface / pingOverlaySetScene3dSurface).
            A pop-out window's own events are not the game's — the overview
            pop-out keeps its pan and opens no pie — so they are held back
            here and left to the pop-out routing below.
@@ -15094,13 +15096,16 @@ void sdl3ImguiPumpAndRender(ClientSim *cs) {
        marker that happens to land under it, and in both UI modes because a
        received ping has to show wherever the game is being played. */
     if (cs && !clientSimIsInLobby(cs)) {
-        /* Where a ping chord may land next poll. The overview records its own
-           surface in renderOverviewInWindow, earlier in this frame; this is
-           the classic view's turn. It has no item of its own to hover-test,
-           so "not over a panel" is ImGui's own capture flag — which was
-           settled from the previous frame's hit-test, which is exactly the
-           frame the next event will be answered against. */
-        if (!sdl3DrawIsOverviewInWindow()) {
+        /* Where a ping chord may land next poll. The overview and the 3D view,
+           the full window's or the classic play field's, record their own
+           surface in renderOverviewInWindow, earlier in this frame, or none
+           where they have no picture; this is the classic view's turn, when
+           it is the one that takes the pointer. It has no item of its own to
+           hover-test, so "not over a panel" is ImGui's own capture flag —
+           which was settled from the previous frame's hit-test, which is
+           exactly the frame the next event will be answered against. */
+        if (pingClassicTakesPointer(sdl3DrawIsOverviewInWindow(),
+                                    sdl3DrawIsScene3dInClassic())) {
             pingOverlaySetClassicSurface(!ImGui::GetIO().WantCaptureMouse);
         }
         pingOverlayDraw(cs);

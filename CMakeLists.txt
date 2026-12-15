@@ -7823,6 +7823,7 @@ set(_unit_test_names
     ping_binding_direct
     ping_binding_format
     ping_pie_slices
+    ping_surface_choice
     ping_edge_sides
     ping_edge_corner
     ping_edge_size_from_distance

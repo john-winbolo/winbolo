@@ -1832,6 +1832,7 @@ static const UnitTestEntry s_tests[] = {
     { "ping_binding_direct",                     run_ping_binding_direct                     },
     { "ping_binding_format",                     run_ping_binding_format                     },
     { "ping_pie_slices",                         run_ping_pie_slices                         },
+    { "ping_surface_choice",                     run_ping_surface_choice                     },
     { "ping_edge_sides",                         run_ping_edge_sides                         },
     { "ping_edge_corner",                        run_ping_edge_corner                        },
     { "ping_edge_size_from_distance",            run_ping_edge_size_from_distance            },

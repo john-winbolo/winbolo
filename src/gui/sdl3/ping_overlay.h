@@ -82,6 +82,16 @@ struct OverviewCamera;
  * pingOverlayClearSurface whenever no map is on screen.
  */
 
+/* Whether the classic view is the one that takes the pointer, and so records
+ * the surface: not with the overview or the 3D view filling the window
+ * (overviewInWindow), nor with the 3D view over the classic view's own play
+ * field (scene3dInClassic), which records its own. The classic view drawn with
+ * the 3D skin is still the classic view. */
+static inline bool pingClassicTakesPointer(bool overviewInWindow,
+                                           bool scene3dInClassic) {
+    return !overviewInWindow && !scene3dInClassic;
+}
+
 /* The classic 15x15 view. Its rectangle comes from sdl3draw, so the caller
  * passes only whether the pointer was over it with no ImGui window on top. */
 void pingOverlaySetClassicSurface(bool hoverable);
@@ -99,13 +109,14 @@ void pingOverlaySetOverviewSurface(float x, float y, float w, float h,
 #if defined(WINBOLO_SCENE3D)
 struct Scene3dView;
 
-/* The 3D view filling the game window in the full screen map's place. (x, y,
- * w, h) is where its picture was blitted, in the same coordinates as above;
- * `view` the 3D view that drew it, whose last picture's camera turns a point
- * of the picture into the square under it and a square into a point of the
- * picture. `clear` is the part of the picture no HUD panel covers, as left,
- * top, right and bottom from the picture's corner: the edge markers keep
- * inside it, as they keep off the full screen map's panels. */
+/* The 3D view, filling the game window in the full screen map's place or over
+ * the classic view's play field. (x, y, w, h) is where its picture was blitted, in
+ * the same coordinates as above; `view` the 3D view that drew it, whose last
+ * picture's camera turns a point of the picture into the square under it and
+ * a square into a point of the picture. `clear` is the part of the picture
+ * no HUD panel covers, as left, top, right and bottom from the picture's
+ * corner: the edge markers keep inside it, as they keep off the full screen
+ * map's panels. */
 void pingOverlaySetScene3dSurface(float x, float y, float w, float h,
                                   bool hoverable,
                                   const struct Scene3dView *view,

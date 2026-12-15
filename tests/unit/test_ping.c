@@ -31,6 +31,10 @@
  *                    server's writer and the client's reader both read out
  *                    of the same two switches.
  *
+ *   ping_overlay.h - which view records the map a ping is put on: the
+ *                    classic one only where neither the full screen map nor
+ *                    a 3D view has the pointer.
+ *
  *   ping_kinds.h   - the per-kind table, the fade curve, and shortening a
  *                    sender's name to what a marker draws: the cut counts
  *                    UTF-8 characters rather than bytes, so a Cyrillic or
@@ -53,6 +57,7 @@
 #include "../../src/gui/sdl3/ping_binding.h"
 #include "../../src/gui/sdl3/ping_pie.h"
 #include "../../src/gui/sdl3/ping_edge.h"
+#include "../../src/gui/sdl3/ping_overlay.h"
 #include "test_harness.h"
 
 /* SDL's right mouse button. Spelled out rather than included so this file
@@ -925,5 +930,16 @@ int run_ping_name_truncate(void) {
                          PT_CYR2 PING_NAME_ELLIPSIS) == 0);
     }
 
+    return 0;
+}
+
+int run_ping_surface_choice(void) {
+    /* The classic window, in 2D. */
+    UT_ASSERT(pingClassicTakesPointer(false, false));
+    /* The 3D view over the classic window's play field has its own. */
+    UT_ASSERT(!pingClassicTakesPointer(false, true));
+    /* The full screen map, and the 3D view in its place. */
+    UT_ASSERT(!pingClassicTakesPointer(true, false));
+    UT_ASSERT(!pingClassicTakesPointer(true, true));
     return 0;
 }

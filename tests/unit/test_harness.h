@@ -3463,6 +3463,7 @@ int run_ping_binding_match(void);
 int run_ping_binding_direct(void);
 int run_ping_binding_format(void);
 int run_ping_pie_slices(void);
+int run_ping_surface_choice(void);
 int run_ping_edge_sides(void);
 int run_ping_edge_corner(void);
 int run_ping_edge_size_from_distance(void);
