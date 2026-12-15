@@ -5984,6 +5984,7 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_scene3d_ground_events.c
     tests/unit/test_scene3d_inset.c
     tests/unit/test_scene3d_label_reach.c
+    tests/unit/test_scene3d_chunk_reach.c
     tests/unit/test_scene3d_reveal.c
     tests/unit/test_scene3d_flags.c
     tests/unit/test_scene3d_tank_flag.c
@@ -9583,6 +9584,7 @@ set(_unit_test_names
     scene3d_inset_size
     scene3d_inset_wedge
     scene3d_label_reach
+    scene3d_chunk_reach
     scene3d_compass
     scene3d_handover
     scene3d_death_hold

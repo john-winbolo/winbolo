@@ -38,6 +38,7 @@
 
 #include "scene3d_camera.h"
 #include "scene3d_chimney.h"
+#include "scene3d_chunk_reach.h"
 #include "scene3d_entities.h"
 #include "scene3d_flags.h"
 #include "scene3d_gltf.h"
@@ -113,6 +114,15 @@ static const uint8_t kViewOwnColour[4] = {226, 222, 204, 255};
  * spread over as many frames. */
 #define VIEW_REBUILDS_A_FRAME 4
 #define VIEW_REBUILDS_A_FRAME_HERE 1
+/* With no build budget, a chunk with nothing built yet is built on the
+ * ground builder's threads, nearest first, but for those that come within
+ * this many squares of what the camera looks at, built here and now so the
+ * picture is never empty there (scene3d_chunk_reach.h). The chunks a chunk
+ * past the draw's reach, and those behind the eye, are started on the
+ * threads too while they have room, so the ground the camera turns or
+ * drives to is mostly built before it is drawn. */
+#define VIEW_HERE_REACH 6.0f
+#define VIEW_AHEAD_RING ((float)SCENE3D_CHUNK_SQUARES)
 /* How many threads the ground builder has: none on a machine with one core,
  * one with two or three, two with more. */
 #define VIEW_GROUND_THREADS_MAX 2
@@ -2124,15 +2134,98 @@ static void viewSyncGround(Scene3dView *v, const OverviewMap *om,
   scene3dGroundPaceDone(&v->pace, om->generation);
 }
 
+/* Whether chunks with nothing built yet are built on the ground builder's
+ * threads, all but those under what the camera looks at
+ * (viewStartFirstBuilds): with no build budget, in a view that goes by the
+ * clock, and with threads to build on. A steady view builds them all here,
+ * so every frame it draws has all its ground. */
+static bool viewFirstBuildsAway(const Scene3dView *v) {
+  return v->buildBudgetNs == 0 && !v->steady &&
+         scene3dGroundBuilderThreads(v->builder) > 0;
+}
+
+/* The camera as scene3d_chunk_reach.h takes it. */
+static void viewChunkReachCamera(const Scene3dView *v, const float forward[3],
+                                 float drawReach,
+                                 Scene3dChunkReachCamera *out) {
+  memcpy(out->target, v->camera.target, sizeof out->target);
+  memcpy(out->eye, v->camera.eye, sizeof out->eye);
+  memcpy(out->forward, forward, sizeof out->forward);
+  out->drawReach = drawReach;
+  out->behind = VIEW_CHUNK_RADIUS;
+  out->ring = VIEW_AHEAD_RING;
+  out->hereReach = VIEW_HERE_REACH;
+}
+
+static Scene3dChunkReach viewChunkReachOf(const Scene3dChunkReachCamera *cam,
+                                          int cx, int cy) {
+  return scene3dChunkReachOf(cam, ((float)cx + 0.5f) * SCENE3D_CHUNK_SQUARES,
+                             ((float)cy + 0.5f) * SCENE3D_CHUNK_SQUARES,
+                             (float)SCENE3D_CHUNK_SQUARES);
+}
+
+/* Starts the first builds of the chunks with nothing built yet on the
+ * ground builder's threads while it has room: the drawn ones nearest what
+ * the camera looks at first, then those a chunk past the draw and behind
+ * the eye, nearest first. Those under what the camera looks at are left to
+ * viewChunkReady, which builds them here. */
+static void viewStartFirstBuilds(Scene3dView *v, const OverviewMap *om,
+                                 const uint8_t *heights,
+                                 const Scene3dChunkReachCamera *cam) {
+  int order[SCENE3D_CHUNK_COUNT];
+  float key[SCENE3D_CHUNK_COUNT];
+  int count = 0;
+  Scene3dGroundStyle style = v->groundTiles ? SCENE3D_GROUND_STYLE_TILES
+                                            : SCENE3D_GROUND_STYLE_PAINTED;
+  for (int cy = 0; cy < SCENE3D_CHUNKS_ACROSS; cy++) {
+    for (int cx = 0; cx < SCENE3D_CHUNKS_ACROSS; cx++) {
+      int index = SCENE3D_CHUNK_INDEX(cx, cy);
+      if (!v->dirty[index] || v->chunk[index] != NULL || v->building[index]) {
+        continue;
+      }
+      Scene3dChunkReach reach = viewChunkReachOf(cam, cx, cy);
+      if (reach != SCENE3D_CHUNK_SHOWN && reach != SCENE3D_CHUNK_AHEAD) {
+        continue;
+      }
+      float dx = ((float)cx + 0.5f) * SCENE3D_CHUNK_SQUARES - cam->target[0];
+      float dz = ((float)cy + 0.5f) * SCENE3D_CHUNK_SQUARES - cam->target[2];
+      /* The drawn ones before any of the others. */
+      float k = dx * dx + dz * dz +
+                (reach == SCENE3D_CHUNK_AHEAD ? 1.0e6f : 0.0f);
+      int at = count++;
+      while (at > 0 && key[at - 1] > k) {
+        order[at] = order[at - 1];
+        key[at] = key[at - 1];
+        at--;
+      }
+      order[at] = index;
+      key[at] = k;
+    }
+  }
+  for (int i = 0; i < count; i++) {
+    int index = order[i];
+    int cx = index % SCENE3D_CHUNKS_ACROSS, cy = index / SCENE3D_CHUNKS_ACROSS;
+    if (!scene3dGroundBuilderStart(v->builder, v->seen, om,
+                                   v->haveAtlas ? &v->atlas : NULL, heights,
+                                   cx, cy, style, true)) {
+      break;
+    }
+    v->building[index] = 1;
+    v->dirty[index] = 0;
+  }
+}
+
 /* Builds the chunk if it has nothing built yet, here and now, or, when it
  * is one to build again in this frame, starts it being built on the ground
  * builder's threads; and says whether there is anything of it to draw.
  * With a build budget (scene3dViewSetBuildBudget), a chunk with nothing
  * built yet is handed to the builder's threads while they have room, and
- * built here only while this frame's budget lasts. */
+ * built here only while this frame's budget lasts. Without one, where
+ * viewFirstBuildsAway, only a chunk under what the camera looks at (here)
+ * is built here; any other waits for the threads (viewStartFirstBuilds). */
 static bool viewChunkReady(Scene3dView *v, const OverviewMap *om,
                            const uint8_t *heights, int cx, int cy,
-                           bool mayRebuild) {
+                           bool mayRebuild, bool here) {
   int index = SCENE3D_CHUNK_INDEX(cx, cy);
   Scene3dGroundStyle style = v->groundTiles ? SCENE3D_GROUND_STYLE_TILES
                                             : SCENE3D_GROUND_STYLE_PAINTED;
@@ -2140,6 +2233,11 @@ static bool viewChunkReady(Scene3dView *v, const OverviewMap *om,
                !v->building[index];
   if (v->chunk[index] == NULL && v->building[index]) {
     /* Its first build is on the builder's threads. */
+    v->statWaiting++;
+    return false;
+  }
+  if (first && !here && viewFirstBuildsAway(v)) {
+    /* The threads had no room for it this frame. */
     v->statWaiting++;
     return false;
   }
@@ -3803,7 +3901,8 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
      * builder's threads, and drawn as they were until they are done, a
      * frame or two later; the others wait for a later frame. A builder with
      * no threads builds one a frame, here. A chunk with nothing built yet
-     * does not wait and is built here and now. */
+     * does not wait for these: it is started on the threads before them
+     * (viewStartFirstBuilds), or built here and now (viewChunkReady). */
     int rebuild[VIEW_REBUILDS_A_FRAME];
     float rebuildDist[VIEW_REBUILDS_A_FRAME];
     int rebuildCount = 0;
@@ -3813,6 +3912,11 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
     /* What the builder finished since the last frame goes in first. */
     viewTakeChunks(v);
     float drawReach = VIEW_DRAW_RADIUS * viewReach(v) + VIEW_CHUNK_RADIUS;
+    Scene3dChunkReachCamera reachCam;
+    viewChunkReachCamera(v, forward, drawReach, &reachCam);
+    if (viewFirstBuildsAway(v)) {
+      viewStartFirstBuilds(v, om, heights, &reachCam);
+    }
     bool substitutes = scene3dOverlayActive(&v->overlay);
     viewBuildSubstitutes(v, om, heights, drawReach, forward);
     for (int cy = 0; cy < SCENE3D_CHUNKS_ACROSS; cy++) {
@@ -3859,18 +3963,10 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
     }
     for (int cy = 0; cy < SCENE3D_CHUNKS_ACROSS; cy++) {
       for (int cx = 0; cx < SCENE3D_CHUNKS_ACROSS; cx++) {
-        float mx = ((float)cx + 0.5f) * SCENE3D_CHUNK_SQUARES;
-        float mz = ((float)cy + 0.5f) * SCENE3D_CHUNK_SQUARES;
-        float dx = mx - cam->target[0], dz = mz - cam->target[2];
-        float reach = drawReach;
-        if (dx * dx + dz * dz > reach * reach) {
-          continue;
-        }
-        /* Behind the eye by more than its own size: none of it shows. */
-        float along = (mx - cam->eye[0]) * forward[0] +
-                      (0.0f - cam->eye[1]) * forward[1] +
-                      (mz - cam->eye[2]) * forward[2];
-        if (along < -VIEW_CHUNK_RADIUS) {
+        /* Out of the draw's reach, or behind the eye by more than its own
+         * size: none of it shows. */
+        Scene3dChunkReach reach = viewChunkReachOf(&reachCam, cx, cy);
+        if (reach != SCENE3D_CHUNK_SHOWN && reach != SCENE3D_CHUNK_HERE) {
           continue;
         }
         bool mayRebuild = false;
@@ -3880,7 +3976,8 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
           }
         }
         int index = SCENE3D_CHUNK_INDEX(cx, cy);
-        bool ready = viewChunkReady(v, om, heights, cx, cy, mayRebuild);
+        bool ready = viewChunkReady(v, om, heights, cx, cy, mayRebuild,
+                                    reach == SCENE3D_CHUNK_HERE);
         /* A chunk over substitute squares is drawn from its build with them
          * in, once there is one; the map's own is kept up to date for when
          * they go. */
