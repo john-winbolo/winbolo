@@ -117,7 +117,9 @@ void httpSetHostOverride(const char *host);
 *PURPOSE:
 * Initialises the http module.  Uses the command-line host
 * override if set, otherwise reads from the [WINBOLO.NET]
-* Host INI key.  Initialises libcurl.
+* Host INI key.  Off the main thread the host an earlier
+* call read is used again, because the preferences have no
+* lock.  Initialises libcurl.
 * Returns TRUE on success.
 *********************************************************/
 bool httpCreate(void);

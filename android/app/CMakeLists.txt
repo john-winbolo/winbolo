@@ -438,8 +438,8 @@ set(ANDROID_SOURCES
     # from dialogDrawNavOutline, so it reaches every dialog and the in-game
     # frame.
     ${PROJ_ROOT}/src/gui/sdl3/dialogs/imgui_touch.cpp
-    # The "Connecting to <host>..." screen gamefront.c shows on mobile while
-    # a join waits on the network.
+    # The "Connecting to <host>..." screen gamefront.c shows while a join
+    # waits on the network.
     ${PROJ_ROOT}/src/gui/sdl3/dialogs/imgui_connecting.cpp
     ${PROJ_ROOT}/src/gui/sdl3/dialogs/imgui_messagebox.cpp
     ${PROJ_ROOT}/src/gui/sdl3/dialogs/imgui_keycap.cpp

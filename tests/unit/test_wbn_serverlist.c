@@ -3,8 +3,9 @@
  * wbnServerListParse (GET /api/v1/games 200 body), and for
  * wbnServerListPickAddress, which chooses a row's address.
  *
- * No network. The module references wbn_api_get_public (in
- * http.c) only from wbnFetchServerList, which is stubbed in
+ * No network. The module references
+ * wbn_api_get_public_cancellable (in http.c) only from
+ * wbnFetchServerList, which is stubbed in
  * test_stubs.c so the binary links without curl; the stub keeps
  * the path it was handed, so the request path is checked here
  * and the fetch itself is validated live.
@@ -757,14 +758,31 @@ int run_wbn_serverlist_pick_address(void) {
 
 /* -------------------------------------------------------------------- */
 
-/* wbnFetchServerList asks for the list with v6=1. The wbn_api_get_public stub
- * in test_stubs.c refuses every request and keeps the path it was handed. */
+/* wbnFetchServerList asks for the list with v6=1. The
+ * wbn_api_get_public_cancellable stub in test_stubs.c refuses every request
+ * and keeps the path it was handed. */
 int run_wbn_serverlist_fetch_path(void) {
     WbnServerList list;
-    UT_ASSERT(!wbnFetchServerList(&list));
+    volatile int cancel = 0;
+    UT_ASSERT(!wbnFetchServerList(&list, NULL));
     UT_ASSERT_MSG(list.count == 0 && list.servers == NULL,
                   "a refused fetch left count=%d", list.count);
     UT_ASSERT_MSG(strcmp(ut_wbn_get_public_last_path(), "games?v6=1") == 0,
                   "path=\"%s\"", ut_wbn_get_public_last_path());
+    UT_ASSERT(ut_wbn_get_public_last_cancel_flag() == NULL);
+
+    /* The caller's flag reaches the request: without it a finder that is
+     * left mid-search waits the request out. */
+    UT_ASSERT(!wbnFetchServerList(&list, &cancel));
+    UT_ASSERT(ut_wbn_get_public_last_cancel_flag() == &cancel);
+
+    /* A fetch the caller gave up on is a failed fetch with an empty list,
+     * the same as a refused one. */
+    cancel = 1;
+    list.count = 7;
+    UT_ASSERT(!wbnFetchServerList(&list, &cancel));
+    UT_ASSERT(ut_wbn_get_public_last_cancel_flag() == &cancel);
+    UT_ASSERT_MSG(list.count == 0 && list.servers == NULL,
+                  "a cancelled fetch left count=%d", list.count);
     return 0;
 }
