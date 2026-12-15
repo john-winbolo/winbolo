@@ -1193,6 +1193,18 @@ M.PT2_FINISH_SWERVE_TURN_TICKS = 27
 -- floor or a new hostile pill or tank comes in range. Not on kill_hardline.
 -- KEEL / MAST: false (old rule: wait for the shell).
 M.PT2_FINISH_CAPTURE_LOCK = true
+-- Drive over a base we just shot down (base_kill_lock.lua). Andrew, Dec 15
+-- 2026 (hvm15 g04 p0, base 7): "after shooting down base 7, it almost always
+-- should be forced to drive over it before moving on to another goal". When
+-- attack_base turns into capture_base (the base reads capturable), the
+-- capture_base goal wins goal choice until the base is ours. It ends when
+-- the base is ours, restocks or is gone, the goal changes (a higher override
+-- such as an order), or at once on an emergency: armour under
+-- IMMINENT_CAPTURE_MIN_ARMOUR, or, with pills aboard, shot by a tank, an
+-- enemy tank in panic range or a live haul flee hold. No timeout.
+-- false = the old rule (the next replan may pick another goal);
+-- false in PRESETS.mast and PRESETS.keel.
+M.BASE_KILL_FORCE_CAPTURE = true
 -- Armour floor for that lock: carrying no pill, one pill, two or more.
 M.PT2_FINISH_LOCK_FLOOR_NONE = 10  -- Andrew, 2026-11-17
 M.PT2_FINISH_LOCK_FLOOR_ONE  = 15  -- Andrew, 2026-11-17
@@ -13846,6 +13858,8 @@ M.PRESETS = {
     -- 2026-12-15: the stuck collapse aims at the tank's own square on a
     -- half-blocked diagonal step (old aim).
     STUCK_COLLAPSE_L_STEP         = false,
+    -- 2026-12-15: the next replan may leave a base we just shot down.
+    BASE_KILL_FORCE_CAPTURE       = false,
   },
   -- nolgm_off: RUDDER as it stood BEFORE the loaded, builder-less work
   -- (2026-09-08) -- every knob that work added, at its pre-change value, and
@@ -14603,6 +14617,7 @@ M.PRESETS.mast = {
   HARDLINE_AIM_NEAR_DEAD            = false,  -- 2026-12-14: 2.2.1 shot a nearly dead pill through the 8-brad gate
   SEA_BOARD_NO_CORNER_CUT           = false,  -- 2026-12-15: 2.2.1 could board diagonally across a river corner
   STUCK_COLLAPSE_L_STEP             = false,  -- 2026-12-15: 2.2.1's stuck collapse aimed at the own square on a half-blocked diagonal
+  BASE_KILL_FORCE_CAPTURE           = false,  -- 2026-12-15: 2.2.1's next replan could leave a base it just shot down
 }
 
 -- ── SIDE SETTINGS (2026-09-29, Andrew; Virus) ─────────────────────────
