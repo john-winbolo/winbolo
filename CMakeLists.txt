@@ -6871,6 +6871,7 @@ set(_unit_test_names
     settings_shortcut
     settings_locks
     lobby_slot_follows_rename
+    rename_own_capitals
     status_draw_hold
     text_cache_slot_pick
     overview_hud_layout

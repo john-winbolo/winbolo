@@ -171,6 +171,8 @@ static bool s_langInfoIconAttempted = false;
 /* Shared player-name edit buffer for the General tab, used by both settings
  * shells. Seeded from the persisted name via imguiSettingsSeedPlayerName(). */
 static char s_playerNameBuf[PLAYER_NAME_LEN];
+/* Why the last name applied from that buffer was refused, 0 for nothing. */
+static langid s_playerNameError = 0;
 
 /* Chain a Noto Sans CJK font into the atlas covering exactly the CJK
  * codepoints that appear in the picker's language-name labels. Without
@@ -228,8 +230,10 @@ static void chainPickerNameGlyphs(LangFileEntry *entries, int count,
     ImGui::GetIO().Fonts->AddFontFromMemoryTTF(data, sz, fontSize, &cfg);
 }
 
-/* Seed the shared player-name edit buffer from the persisted name. */
+/* Seed the shared player-name edit buffer from the persisted name, and drop
+ * the error about the name that was in it. */
 extern "C" void imguiSettingsSeedPlayerName(void) {
+    s_playerNameError = 0;
     s_playerNameBuf[0] = '\0';
     gameFrontGetPlayerName(s_playerNameBuf);
 }
@@ -240,11 +244,12 @@ static bool settingsNameToSim(SettingsRenderCtx *ctx) {
     if (ctx->cs == nullptr) return true;
     /* A spectator has no player to rename: the name is for the next game. */
     if (clientSimIsSpectator(ctx->cs)) return true;
-    /* The sim refuses a name somebody has, and counts this player's own. */
+    /* The sim refuses the name the player already has, exactly as spelled; a
+     * change of capitals is a change. */
     char current[PLAYER_NAME_LEN];
     current[0] = '\0';
     clientSimGetPlayerName(ctx->cs, current, sizeof(current));
-    if (playerNameCompare(current, s_playerNameBuf) == 0) return true;
+    if (strcmp(current, s_playerNameBuf) == 0) return true;
     if (!clientSimSetPlayerName(ctx->cs, s_playerNameBuf)) return false;
     /* A single player sim does not send the change on by itself. Its server
      * holds the name the lobby's player list shows, so it is told here. */
@@ -286,7 +291,6 @@ static void settingsServerLockLine(SettingsServerLock lock) {
  * name change the live sim is updated only when it is non-NULL.
  * ------------------------------------------------------- */
 extern "C" void imguiSettingsRenderGeneralTab(SettingsRenderCtx *ctx) {
-    static int lastNameError = 0;
     bool wbnActive = gameFrontGetWinbolonetUse();
     if (wbnActive) {
         /* Refresh the buffer from gameFront in case WBN login just set it */
@@ -314,26 +318,26 @@ extern "C" void imguiSettingsRenderGeneralTab(SettingsRenderCtx *ctx) {
         PlayerNameValidationError nameErr = PLAYER_NAME_OK;
         if (playerNameValidate(s_playerNameBuf, validated, PLAYER_NAME_LEN, &nameErr)) {
             SDL_strlcpy(s_playerNameBuf, validated, PLAYER_NAME_LEN);
-            lastNameError = settingsApplyName(ctx);
+            s_playerNameError = settingsApplyName(ctx);
         } else {
             switch (nameErr) {
                 case PLAYER_NAME_ERR_EMPTY:
-                    lastNameError = STR_DLGSETNAME_BLANK_ERR;
+                    s_playerNameError = STR_DLGSETNAME_BLANK_ERR;
                     break;
                 case PLAYER_NAME_ERR_RESERVED_PREFIX:
-                    lastNameError = STR_DLGSETNAME_STAR_ERR;
+                    s_playerNameError = STR_DLGSETNAME_STAR_ERR;
                     break;
                 case PLAYER_NAME_ERR_RESERVED_SUFFIX:
-                    lastNameError = STR_NAME_INVALID_RESERVED_SUFFIX;
+                    s_playerNameError = STR_NAME_INVALID_RESERVED_SUFFIX;
                     break;
                 case PLAYER_NAME_ERR_MIXED_SCRIPTS:
-                    lastNameError = STR_NAME_INVALID_MIXED_SCRIPTS;
+                    s_playerNameError = STR_NAME_INVALID_MIXED_SCRIPTS;
                     break;
                 case PLAYER_NAME_ERR_INVALID_UTF8:
                 case PLAYER_NAME_ERR_DISALLOWED_CHAR:
                 case PLAYER_NAME_ERR_TOO_LONG:
                 default:
-                    lastNameError = STR_NAME_INVALID_CHARS;
+                    s_playerNameError = STR_NAME_INVALID_CHARS;
                     break;
             }
         }
@@ -348,26 +352,26 @@ extern "C" void imguiSettingsRenderGeneralTab(SettingsRenderCtx *ctx) {
             PlayerNameValidationError nameErr = PLAYER_NAME_OK;
             if (playerNameValidate(s_playerNameBuf, validated, PLAYER_NAME_LEN, &nameErr)) {
                 SDL_strlcpy(s_playerNameBuf, validated, PLAYER_NAME_LEN);
-                lastNameError = settingsApplyName(ctx);
+                s_playerNameError = settingsApplyName(ctx);
             } else {
                 switch (nameErr) {
                     case PLAYER_NAME_ERR_EMPTY:
-                        lastNameError = STR_DLGSETNAME_BLANK_ERR;
+                        s_playerNameError = STR_DLGSETNAME_BLANK_ERR;
                         break;
                     case PLAYER_NAME_ERR_RESERVED_PREFIX:
-                        lastNameError = STR_DLGSETNAME_STAR_ERR;
+                        s_playerNameError = STR_DLGSETNAME_STAR_ERR;
                         break;
                     case PLAYER_NAME_ERR_RESERVED_SUFFIX:
-                        lastNameError = STR_NAME_INVALID_RESERVED_SUFFIX;
+                        s_playerNameError = STR_NAME_INVALID_RESERVED_SUFFIX;
                         break;
                     case PLAYER_NAME_ERR_MIXED_SCRIPTS:
-                        lastNameError = STR_NAME_INVALID_MIXED_SCRIPTS;
+                        s_playerNameError = STR_NAME_INVALID_MIXED_SCRIPTS;
                         break;
                     case PLAYER_NAME_ERR_INVALID_UTF8:
                     case PLAYER_NAME_ERR_DISALLOWED_CHAR:
                     case PLAYER_NAME_ERR_TOO_LONG:
                     default:
-                        lastNameError = STR_NAME_INVALID_CHARS;
+                        s_playerNameError = STR_NAME_INVALID_CHARS;
                         break;
                 }
             }
@@ -378,9 +382,9 @@ extern "C" void imguiSettingsRenderGeneralTab(SettingsRenderCtx *ctx) {
     if (wbnActive) {
         ImGui::TextUnformatted(langGetText(STR_DLGSETNAME_WBN_LOCKED));
     }
-    if (lastNameError != 0) {
+    if (s_playerNameError != 0) {
         ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.4f, 1.0f),
-                           "%s", langGetText(lastNameError));
+                           "%s", langGetText(s_playerNameError));
     }
 
     ImGui::Spacing();
@@ -1844,9 +1848,9 @@ extern "C" void imguiSettingsRenderSoundTab(SettingsRenderCtx *ctx) {
  * ------------------------------------------------------- */
 extern "C" void imguiSettingsRenderGameHudTab(SettingsRenderCtx *ctx) {
     struct ClientSim *cs = ctx->cs;
-    /* The gunsight is the tank's and the pillbox and base labels repaint the
-       game's status panels. A lobby has neither, so there only the setting
-       changes, and the round starts on it. */
+    /* The pillbox and base labels repaint the game's status panels. A lobby
+       has none, so there only the setting changes, and the panels read it when
+       the game starts. */
     struct ClientSim *roundCs = ctx->inLobby ? nullptr : ctx->cs;
     /* ---- Auto scrolling ---- */
     {
@@ -1869,7 +1873,9 @@ extern "C" void imguiSettingsRenderGameHudTab(SettingsRenderCtx *ctx) {
     {
         bool gs = (bool)showGunsight;
         if (ImGui::Checkbox(langGetText(STR_MENU_SHOW_GUNSIGHT), &gs)) {
-            windowShowGunsight_toggle(roundCs);
+            /* In a lobby too: the player's tank is already there, and the web
+               client does not set its gunsight again when the game starts. */
+            windowShowGunsight_toggle(ctx->cs);
         }
     }
 

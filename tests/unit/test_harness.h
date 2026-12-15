@@ -2537,6 +2537,7 @@ int run_settings_shortcut(void);
  * list's slot taking a renamed player's new name. */
 int run_settings_locks(void);
 int run_lobby_slot_follows_rename(void);
+int run_rename_own_capitals(void);
 
 /* The game window's held status panel draws and its text texture cache
  * (test_status_draw_hold.c): a draw asked for before the frame waits and is

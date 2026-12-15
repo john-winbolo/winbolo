@@ -1468,6 +1468,7 @@ static const UnitTestEntry s_tests[] = {
     { "settings_shortcut",                       run_settings_shortcut                       },
     { "settings_locks",                          run_settings_locks                          },
     { "lobby_slot_follows_rename",               run_lobby_slot_follows_rename               },
+    { "rename_own_capitals",                     run_rename_own_capitals                     },
     { "status_draw_hold",                        run_status_draw_hold                        },
     { "text_cache_slot_pick",                    run_text_cache_slot_pick                    },
     { "sight",                                   run_sight                                   },

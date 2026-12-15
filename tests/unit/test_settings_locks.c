@@ -11,6 +11,9 @@
  * lobby_slot_follows_rename — CTRL_PLAYER_NAME puts the new name in the
  *     renamed player's lobby slot, the copy the player list is drawn from,
  *     and leaves other slots and an empty slot alone.
+ * rename_own_capitals — a player can change only the capitals of their own
+ *     name, while the same name again, and another player's name in any
+ *     capitals, are refused.
  */
 
 #include <string.h>
@@ -44,6 +47,36 @@ int run_settings_locks(void) {
     UT_ASSERT(settingsLobbyMayOpen(false, false));
     UT_ASSERT(!settingsLobbyMayOpen(true,  false));
     UT_ASSERT(!settingsLobbyMayOpen(false, true));
+    return 0;
+}
+
+int run_rename_own_capitals(void) {
+    ClientSim *cs = clientSimAlloc();
+    ControlEvent evt;
+    char name[PLAYER_NAME_LEN];
+    UT_ASSERT(cs != NULL);
+    clientSimCreate(cs);
+    clientSimOnAssignedSlot(cs, 0, "bob", 0, 0);
+
+    memset(&evt, 0, sizeof(evt));
+    evt.type = CTRL_PLAYER_JOIN;
+    evt.u.playerJoin.playerNum = 1;
+    SDL_strlcpy(evt.u.playerJoin.name, "Alice", sizeof(evt.u.playerJoin.name));
+    clientSimApplyControl(cs, &evt);
+
+    SDL_strlcpy(name, "Bob", sizeof(name));
+    UT_ASSERT(clientSimSetPlayerName(cs, name));
+    clientSimGetPlayerName(cs, name, sizeof(name));
+    UT_ASSERT(strcmp(name, "Bob") == 0);
+
+    UT_ASSERT(!clientSimSetPlayerName(cs, name));
+
+    SDL_strlcpy(name, "ALICE", sizeof(name));
+    UT_ASSERT(!clientSimSetPlayerName(cs, name));
+    clientSimGetPlayerName(cs, name, sizeof(name));
+    UT_ASSERT(strcmp(name, "Bob") == 0);
+
+    clientSimDestroy(cs);
     return 0;
 }
 
