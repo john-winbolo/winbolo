@@ -1,0 +1,362 @@
+-- =========================================================================
+-- test_shield_first.lua -- standalone unit tests (2026-12-15) for
+-- C.SHIELD_WALL_BEFORE_PAD (shield_first.lua). REFIT shieldfirst_off/_on,
+-- hvm14 g03 case B: refuel_at_base to own base #5 (115,140), enemy pill #15
+-- (111,135) reaches it (6.4 squares), the shield wall (115,139). The tank
+-- comes from (116,146), 12 squares from the pill.
+--   1. knobs: default true, KEEL and MAST false.
+--   2. START: off the base, out of range: the rule is on, the next wall
+--      square is the plan's, START and WAIT logged with one id.
+--   3. set_mode / decide: b.mode base_shield, wall_target the plan wall,
+--      decide() BUILD there (the base_shield wall dispatch).
+--   4. hold: out of range and still: drive; in range: brake; the stop
+--      point in range: brake.
+--   5. the wall solid: UP logged, the rule off; on the base the armour
+--      rises; the goal ends: END outcome=refuelled, hits counted only in
+--      the pill's range.
+--   6. SKIP (today's behaviour): builder dead, trees short, tank already in
+--      range, river wall, plan for another pill, no plan; 2 pills or none:
+--      off with no line; knob off: off; once per trip.
+--   7. gave up: builder in the tank, not sent, BSV2_NO_REACH_WAIT_GT ticks.
+--   8. builder dies during the wait: END outcome=builder_died.
+--   9. tank dies: END outcome=tank_died.
+--  10. the goal changes before the base: END outcome=left_unrefuelled.
+-- No engine: terrain, the plan and the walks are stubs.
+--
+-- Run from this directory with the LuaJIT built beside the game:
+--   ../../build-own/_deps/luajit_src-src/src/luajit.exe test_shield_first.lua
+-- =========================================================================
+
+package.path = "./?.lua;" .. package.path
+
+local LOG = {}
+package.loaded["print2"] = setmetatable({ set_tick = function() end }, {
+  __call = function(_, s) LOG[#LOG + 1] = tostring(s) end })
+_G.print2 = function(s) LOG[#LOG + 1] = tostring(s) end
+
+_G.gh_threat = _G.gh_threat or setmetatable({}, { __index = function()
+  return function() return 0 end
+end })
+if math.atan2 then
+  local _a1, _a2 = math.atan, math.atan2
+  math.atan = function(y, x) if x == nil then return _a1(y) else return _a2(y, x) end end
+end
+
+-- brain.h values.
+_G.OBJECT_TANK, _G.OBJECT_SHOT = 0, 1
+_G.OBJECT_HOSTILE, _G.OBJECT_NEUTRAL = 1, 2
+_G.BUILDMODE_FARM, _G.BUILDMODE_ROAD, _G.BUILDMODE_BUILD = 1, 2, 3
+_G.BUILDMODE_PBOX, _G.BUILDMODE_MINE = 4, 5
+_G.TERRAIN_MASK, _G.TERRAIN_MINE_FLAG = 0x0F, 0x40
+_G.KIND_NORMAL = 0
+_G.cpf_estimate_tank_travel_ticks = function() return 50 end
+
+local GRASS = 7
+local TER = {}
+_G.get_terrain = function(mx, my) return TER[my * 256 + mx] or GRASS end
+_G.cpf_lgm_walk_path = function(sx, sy, dx, dy, bx, by, maxt, stuck, out)
+  local x, y = sx * 256 + 128, sy * 256 + 128
+  local tx, ty = dx * 256 + 128, dy * 256 + 128
+  local n = 0
+  while (x ~= tx or y ~= ty) and n < maxt do
+    if x ~= tx then x = x + (tx > x and 16 or -16)
+    else y = y + (ty > y and 16 or -16) end
+    n = n + 1
+    out[n * 2 - 1], out[n * 2] = x, y
+  end
+  return n
+end
+_G.cpf_lgm_travel_ticks_map = function(sx, sy, dx, dy)
+  return (math.abs(sx - dx) + math.abs(sy - dy)) * 16
+end
+
+local C      = require("constants")
+local cpf    = require("cpathfinder")
+local danger = require("danger")
+local B      = require("builder")
+local BP     = require("builder_pool")
+local G      = require("goals")
+local SF     = require("shield_first")
+
+local SQ = require("squad")
+SQ.blitz_window = function() return nil end
+SQ.blitz_shot_lines = function() return nil end
+local FV = require("focus_vote")
+FV.may_place = function() return true end
+FV.note_reserve = function() end
+require("pill_cover").pill_on_square = function() return nil end
+cpf.influence_at = function() return 1 end
+danger.tank_fire_age = function() return nil, nil end
+danger.lgm_path_safe_enhanced = function() return true end
+danger.lgm_certain_death = function() return nil end
+
+-- The plan stub: goals.refuel_wall_trip -> pill, gt, cost, walls.
+local PLAN
+G.refuel_wall_trip = function(state, world, mx, my)
+  if not PLAN then return nil, 0, 0, {} end
+  return PLAN.pill, 65, 4.1, PLAN.walls
+end
+-- The stop-point stub: nil = where the tank is.
+local STOP
+cpf.predict_stop = function(x, y) if STOP then return STOP[1], STOP[2] end return x, y end
+
+local pass, fail = 0, 0
+local function check(name, cond, got)
+  if cond then
+    pass = pass + 1
+    print(string.format("  ok   %s", name))
+  else
+    fail = fail + 1
+    print(string.format("  FAIL %s   (got %s)", name, tostring(got)))
+  end
+end
+local function count_log(pat)
+  local n = 0
+  for i = 1, #LOG do if LOG[i]:find(pat) then n = n + 1 end end
+  return n
+end
+local function last_log(pat)
+  for i = #LOG, 1, -1 do if LOG[i]:find(pat) then return LOG[i] end end
+  return nil
+end
+
+local BMX, BMY = 115, 140
+local P15 = { mx = 111, my = 135, owner = "hostile", health = 15, anger = 0 }
+local function mk(opts)
+  opts = opts or {}
+  local tx, ty = opts.tx or 116, opts.ty or 146
+  local info = { tankx = math.floor(tx * 256 + 128), tanky = math.floor(ty * 256 + 128),
+                 man_status = opts.man or C.LGM_INTANK, inboat = false,
+                 trees = opts.trees or 20, carried_pills = 0, speed = opts.speed or 0,
+                 direction = 0, mines = 0, shells = 0, armour = opts.armour or 20,
+                 player_number = 0, objects = {} }
+  local goal = { kind = opts.kind or "refuel_at_base", mx = BMX, my = BMY, target_id = 6 }
+  local pill = { mx = P15.mx, my = P15.my, owner = "hostile", health = 15, anger = 0 }
+  local pills = { [16] = pill }
+  if opts.pill2 then pills[17] = opts.pill2 end
+  local state = { tick = opts.tick or 200, goal = goal,
+                  builder = { mode = "opportunistic", need_trees = 0 },
+                  pf = { next_mx = -1, next_my = -1, status = "idle" },
+                  perc = { threat_at_tank = 0, enemy_tanks = {}, pill_threats = {} } }
+  local b5 = { mx = BMX, my = BMY, owner = "friendly" }
+  local world = { pills = pills, bases = { [6] = b5 }, pill_at = {},
+                  base_at = { [BMY * 256 + BMX] = { id = 6, base = b5 } } }
+  PLAN = nil
+  if not opts.noplan then
+    PLAN = { pill = opts.plan_pill or pill, walls = opts.walls or { { mx = 115, my = 139 } } }
+  end
+  return state, world, info, goal
+end
+local function reset()
+  for k in pairs(TER) do TER[k] = nil end
+  for i = #LOG, 1, -1 do LOG[i] = nil end
+  C.SHIELD_WALL_BEFORE_PAD = true
+  STOP = nil
+end
+local function tick(st, n) st.tick = st.tick + (n or 1) end
+
+-- 1. knobs
+print("1. knobs")
+check("SHIELD_WALL_BEFORE_PAD default true", C.SHIELD_WALL_BEFORE_PAD == true)
+check("PRESETS.keel false", C.PRESETS.keel and C.PRESETS.keel.SHIELD_WALL_BEFORE_PAD == false)
+check("PRESETS.mast false", C.PRESETS.mast and C.PRESETS.mast.SHIELD_WALL_BEFORE_PAD == false)
+
+-- 2. START
+print("2. START")
+do
+  reset()
+  local st, w, inf, goal = mk()
+  local P = SF.active(st, w, inf, goal)
+  check("rule on", P ~= nil)
+  check("todo = plan wall (115,139)", P and P.todo.mx == 115 and P.todo.my == 139)
+  check("START logged once with id 0.1",
+        count_log("^SHIELD_WALL_FIRST_START t=200 id=0%.1 tank=%(116%.50,146%.50%) base=%(115,140%) pill=%(111,135%) walls=%(115,139%) armour=20 shells=0 trees=20 builder=in_tank dist=12%.08 standoff=ring r=8 from pill$") == 1,
+        last_log("START"))
+  check("WAIT logged with the same id", count_log("^SHIELD_WALL_FIRST_WAIT t=200 id=0%.1 waited=0 hold=no ") == 1,
+        last_log("WAIT"))
+  check("same tick: cached, no new lines", SF.active(st, w, inf, goal) == P and count_log("SHIELD_WALL_FIRST") == 2)
+  tick(st)
+  SF.active(st, w, inf, goal)
+  check("no change: no new WAIT", count_log("SHIELD_WALL_FIRST_WAIT") == 1)
+  inf.man_status = 2
+  tick(st)
+  SF.active(st, w, inf, goal)
+  check("builder out: WAIT builder=out2", count_log("SHIELD_WALL_FIRST_WAIT t=202 id=0%.1 waited=2 .*builder=out2") == 1,
+        last_log("WAIT"))
+end
+
+-- 3. set_mode / decide
+print("3. set_mode and decide")
+do
+  reset()
+  local st, w, inf, goal = mk()
+  B.set_mode(st, w, inf, goal)
+  local b = st.builder
+  check("b.mode base_shield", b.mode == "base_shield", b.mode)
+  check("wall_target (115,139)", b.wall_target and b.wall_target.mx == 115 and b.wall_target.my == 139)
+  local saved = BP.rung
+  BP.rung = function() return nil end
+  local c = B.decide(st, w, inf, st.tick)
+  BP.rung = saved
+  check("decide: BUILD on (115,139)", c and c.action == BUILDMODE_BUILD and c.x == 115 and c.y == 139,
+        c and (c.action .. "@" .. c.x .. "," .. c.y))
+  reset()
+  C.SHIELD_WALL_BEFORE_PAD = false
+  st, w, inf, goal = mk()
+  B.set_mode(st, w, inf, goal)
+  check("knob off: not base_shield", st.builder.mode ~= "base_shield", st.builder.mode)
+  check("knob off: no line", count_log("SHIELD_WALL_FIRST") == 0)
+end
+
+-- 4. hold
+print("4. hold")
+do
+  reset()
+  local st, w, inf, goal = mk()
+  local P = SF.active(st, w, inf, goal)
+  check("12 away, still: drive", SF.hold(st, inf, P) == false)
+  inf.tankx, inf.tanky = 114 * 256 + 128, 142 * 256 + 128   -- 7.6 from the pill centre
+  check("in range: brake", SF.hold(st, inf, P) == true)
+  inf.tankx, inf.tanky = 116 * 256 + 128, 143 * 256 + 128   -- 9.4 away
+  inf.speed = 32
+  STOP = { 114 * 256 + 128, 142 * 256 + 128 }               -- 7.6 away: in range
+  check("stop point in range: brake", SF.hold(st, inf, P) == true)
+  STOP = { 116 * 256 + 128, 144 * 256 + 128 }               -- 10.3 away
+  check("stop point out of range: drive", SF.hold(st, inf, P) == false)
+  tick(st)
+  STOP = { 114 * 256 + 128, 142 * 256 + 128 }
+  SF.hold(st, inf, P)
+  tick(st)
+  SF.active(st, w, inf, goal)
+  check("WAIT hold=<tank point> after a brake", count_log("SHIELD_WALL_FIRST_WAIT t=202 id=0%.1 waited=2 hold=%(116%.50,143%.50%)") == 1,
+        last_log("WAIT"))
+end
+
+-- 5. UP, refuel, END refuelled
+print("5. UP and END refuelled")
+do
+  reset()
+  local st, w, inf, goal = mk()
+  SF.active(st, w, inf, goal)
+  SF.track(st, w, inf, goal)
+  -- out of range: an armour drop is not counted
+  inf.armour = 15
+  tick(st); SF.track(st, w, inf, goal)
+  TER[139 * 256 + 115] = C.T_BUILDING
+  tick(st, 105)
+  inf.tankx, inf.tanky = 115 * 256 + 128, 143 * 256 + 168
+  local P = SF.active(st, w, inf, goal)
+  check("walls up: rule off", P == nil)
+  check("UP logged: wait 106", count_log("^SHIELD_WALL_FIRST_UP t=306 id=0%.1 base=%(115,140%) pill=%(111,135%) walls=%(115,139%) wait=106 ") == 1,
+        last_log("UP"))
+  -- in range: an armour drop counts
+  inf.tankx, inf.tanky = 115 * 256 + 128, 141 * 256 + 128
+  inf.armour = 10
+  tick(st); SF.track(st, w, inf, goal)
+  check("hit in range counted", st._swf_use and st._swf_use.hits == 1, st._swf_use and st._swf_use.hits)
+  inf.tankx, inf.tanky = 115 * 256 + 128, 140 * 256 + 128
+  tick(st); SF.track(st, w, inf, goal)
+  inf.armour = 15
+  tick(st); SF.track(st, w, inf, goal)
+  check("on the base, armour up: use still open", st._swf_use ~= nil and count_log("SHIELD_WALL_FIRST_END") == 0)
+  goal.kind = "none"
+  tick(st); SF.track(st, w, inf, goal)
+  check("END outcome=refuelled hits=1 armour=15 armour_start=20",
+        count_log("^SHIELD_WALL_FIRST_END t=%d+ id=0%.1 base=%(115,140%) pill=%(111,135%) outcome=refuelled hits=1 armour=15 armour_start=20 up=106 ") == 1,
+        last_log("END"))
+  check("use closed", st._swf_use == nil)
+end
+
+-- 6. SKIP
+print("6. SKIP")
+local function skip_case(name, opts, why, prep)
+  reset()
+  local st, w, inf, goal = mk(opts)
+  if prep then prep(st, w, inf, goal) end
+  local P = SF.active(st, w, inf, goal)
+  check(name .. ": rule off", P == nil)
+  check(name .. ": SKIP why=" .. why, count_log("^SHIELD_WALL_FIRST_SKIP t=200 base=%(115,140%) pill=%(111,135%) .* why=" .. why) == 1,
+        last_log("SKIP"))
+  check(name .. ": no START", count_log("SHIELD_WALL_FIRST_START") == 0)
+  tick(st)
+  SF.active(st, w, inf, goal)
+  check(name .. ": once per trip", count_log("SHIELD_WALL_FIRST_SKIP") == 1)
+end
+skip_case("builder dead", { man = C.LGM_DEAD }, "no_builder")
+skip_case("1 tree", { trees = 1 }, "no_trees")
+skip_case("tank in range", { tx = 114, ty = 142 }, "in_range")
+skip_case("river wall", {}, "river_wall", function() TER[139 * 256 + 115] = C.T_RIVER end)
+skip_case("plan for another pill", { plan_pill = { mx = 120, my = 140 } }, "plan_other_pill")
+skip_case("no plan", { noplan = true }, "no_plan")
+skip_case("walls standing", {}, "walls_standing", function() TER[139 * 256 + 115] = C.T_BUILDING end)
+do
+  reset()
+  local st, w, inf, goal = mk({ pill2 = { mx = 118, my = 134, owner = "hostile", health = 15, anger = 0 } })
+  check("2 pills reach the base: off", SF.active(st, w, inf, goal) == nil)
+  check("2 pills: no line", count_log("SHIELD_WALL_FIRST") == 0)
+  reset()
+  st, w, inf, goal = mk()
+  w.pills = {}
+  check("no pill: off, no line", SF.active(st, w, inf, goal) == nil and count_log("SHIELD_WALL_FIRST") == 0)
+  reset()
+  st, w, inf, goal = mk({ kind = "flee_to_base" })
+  check("flee_to_base: off", SF.active(st, w, inf, goal) == nil)
+end
+
+-- 7. gave up: no dispatch
+print("7. gave up: no dispatch")
+do
+  reset()
+  local st, w, inf, goal = mk()
+  SF.active(st, w, inf, goal)
+  tick(st, C.BSV2_NO_REACH_WAIT_GT - 1)
+  check("waiting below the limit: on", SF.active(st, w, inf, goal) ~= nil)
+  tick(st)
+  check("at the limit: off", SF.active(st, w, inf, goal) == nil)
+  check("END outcome=gave_up:no_dispatch", count_log("^SHIELD_WALL_FIRST_END .* outcome=gave_up:no_dispatch ") == 1,
+        last_log("END"))
+  tick(st)
+  check("stays off this trip", SF.active(st, w, inf, goal) == nil)
+end
+
+-- 8. builder dies during the wait
+print("8. builder died")
+do
+  reset()
+  local st, w, inf, goal = mk()
+  SF.active(st, w, inf, goal)
+  inf.man_status = C.LGM_DEAD
+  tick(st)
+  check("off", SF.active(st, w, inf, goal) == nil)
+  check("END outcome=builder_died", count_log("^SHIELD_WALL_FIRST_END .* outcome=builder_died ") == 1, last_log("END"))
+end
+
+-- 9. tank dies
+print("9. tank died")
+do
+  reset()
+  local st, w, inf, goal = mk()
+  SF.active(st, w, inf, goal)
+  inf.armour = 0
+  SF.on_death(st, inf)
+  check("END outcome=tank_died armour=0", count_log("^SHIELD_WALL_FIRST_END .* outcome=tank_died hits=0 armour=0 ") == 1,
+        last_log("END"))
+  SF.on_death(st, inf)
+  check("one END only", count_log("SHIELD_WALL_FIRST_END") == 1)
+end
+
+-- 10. the goal changes before the base
+print("10. left before the base")
+do
+  reset()
+  local st, w, inf, goal = mk()
+  SF.active(st, w, inf, goal)
+  goal.mx = 110; goal.my = 138
+  tick(st); SF.track(st, w, inf, goal)
+  check("END outcome=left_unrefuelled", count_log("^SHIELD_WALL_FIRST_END .* outcome=left_unrefuelled ") == 1,
+        last_log("END"))
+end
+
+C.SHIELD_WALL_BEFORE_PAD = true
+print(string.format("\n%d passed, %d failed", pass, fail))
+if fail > 0 then os.exit(1) end

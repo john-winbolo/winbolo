@@ -3428,6 +3428,8 @@ function Brain.think(info)
         tostring(_dbg_death.evt_killer), tostring(_dbg_death.alive_tick)))
       U.death_log_reported(_dbg_death)
     end
+    -- C.SHIELD_WALL_BEFORE_PAD: an open use ends (outcome=tank_died).
+    if state._swf_use then require("shield_first").on_death(state, info) end
     state.goal = { kind = "none", mx = 0, my = 0, wx = 0, wy = 0 }
     -- PLACE_PICK_HOLD clear: pills lost on this death are not a placement.
     state._pph_carry = nil

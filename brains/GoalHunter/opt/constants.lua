@@ -2607,6 +2607,20 @@ M.REFUEL_REJECT_UNSHIELDABLE = true
 -- Needs REFUEL_REJECT_UNSHIELDABLE, BASE_SHIELD_ANY_GOAL, BASE_SHIELD_V2_PLAN
 -- and BASE_SHIELD_V2_STAY. KEEL / MAST: false.
 M.REFUEL_SHIELDED_PRICE = true
+-- SHIELD_WALL_BEFORE_PAD (2026-12-15, Andrew: "we need to teach the bots
+-- the proper way is to build the block FIRST while out of range"; REFIT
+-- arenas shieldfirst_off/_on, g03 case B). refuel_at_base to an own base
+-- that one pill reaches, with a wall plan for it (builder.bsv2_pick via
+-- goals.lua refuel_wall_trip, the shield arm's own pick from the pad): the
+-- tank holds outside that pill's fire range (PILL_FIRE_RANGE; braking on
+-- cpathfinder.predict_stop) and the builder builds the planned wall(s) from
+-- there (the base_shield wall dispatch, with its safety and keep-out
+-- gates). The tank drives onto the base once every planned wall square is
+-- solid. Off (or no builder, too few trees, a river wall square, no plan,
+-- the tank already in range, or no dispatch for BSV2_NO_REACH_WAIT_GT brain
+-- ticks with the builder in): today's drive-in, then the on-pad shield.
+-- No new numbers. shield_first.lua. KEEL / MAST: false.
+M.SHIELD_WALL_BEFORE_PAD = true
 -- REFUEL_UNUSABLE_BLOCK_TICKS (2026-12-11, Andrew: "if we do try it and
 -- find it unusable we can block it for 30s or something"; 30 s approved).
 -- With REFUEL_REJECT_UNSHIELDABLE on, a refuel pad that refuel_fire_fallback
@@ -13487,6 +13501,8 @@ M.PRESETS = {
     REFUEL_REJECT_UNSHIELDABLE = false,
     -- 2026-12-12: a pad one calm pill shoots keeps its full danger price, even when the base shield would stop it (old rule).
     REFUEL_SHIELDED_PRICE = false,
+    -- 2026-12-15: a shielded refuel drives onto the base first; the wall comes after (old rule).
+    SHIELD_WALL_BEFORE_PAD = false,
     -- 2026-12-12: a goal interrupt during a held swap approval starts the cooldown; the approved row gets REJECT{cooldown} (old rule).
     REPOS_APPROVAL_RESUME = false,
     -- 2026-12-12: a picked-up own pill stops stamping influence at once; no ghost stamp at its old tile (old rule).
@@ -14514,6 +14530,7 @@ M.PRESETS.mast = {
   REFUEL_FIRE_PAD_TIE               = false,  -- 2026-12-11: 2.2.1 had no refuel abort under pill fire, so no pad-hit tie
   REFUEL_REJECT_UNSHIELDABLE        = false,  -- 2026-12-11: 2.2.1 refuelled on a pad a pill shoots that no blocker could cover
   REFUEL_SHIELDED_PRICE             = false,  -- 2026-12-12: 2.2.1 had no base shield, so no shielded refuel price
+  SHIELD_WALL_BEFORE_PAD            = false,  -- 2026-12-15: 2.2.1 had no base shield, so no wall before the base
   REPOS_APPROVAL_RESUME             = false,  -- 2026-12-12: 2.2.1 started the swap cooldown on any interrupt
   INF_GHOST_STAMP                   = false,  -- 2026-12-12: 2.2.1 dropped a picked-up pill's influence at once
   INF_GHOST_YIELD                   = false,  -- 2026-12-12: 2.2.1 had no ghost to end
