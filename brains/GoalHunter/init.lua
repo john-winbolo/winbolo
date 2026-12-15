@@ -6636,6 +6636,10 @@ function Brain.think(info)
         state.goal.race_mode = true
         state.pf.status = "idle"
         state.urgent_capture_base = { mx = gmx, my = gmy, tick = now }
+        -- C.BASE_KILL_FORCE_CAPTURE: hold capture_base until the base is ours.
+        if C.BASE_KILL_FORCE_CAPTURE then
+          require("base_kill_lock").start(state, gmx, gmy, now, info)
+        end
       elseif b.owner ~= "hostile" then
         -- Base became friendly/ally (someone else captured it)
         goal_valid = false
