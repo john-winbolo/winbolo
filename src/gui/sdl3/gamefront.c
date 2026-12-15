@@ -1970,11 +1970,15 @@ static void gameFrontValidateWbnBeforeJoin(void) {
  * screen (imgui_connecting.cpp) waits, with its Cancel.
  * WinBolo.net can take the request's whole 30 s: it has
  * been seen to accept the connection and then send nothing.
+ * The join does not wait that long. With no answer after
+ * WBN_JOIN_CHECK_GIVE_UP_MS it goes ahead as the check made
+ * in place does when WinBolo.net does not answer: the token
+ * is kept and nothing else changes.
  *
  * Returns FALSE when the player cancelled or quit, and the
  * join or the game being hosted is then given up. TRUE
- * otherwise, whatever the answer was, as for the check made
- * in place.
+ * otherwise, whatever the answer was or with none, as for
+ * the check made in place.
  * ------------------------------------------------------- */
 
 /* How long the check may run with nothing drawn. A check on a fresh
@@ -1982,13 +1986,21 @@ static void gameFrontValidateWbnBeforeJoin(void) {
  * 950 ms from Australia (see WBN_SLOW_CALL_WARN_MS_ON_WORKER in http.c). */
 #define WBN_JOIN_CHECK_QUIET_MS 1500
 
+/* How long the join or the new game waits for the check, from its start,
+ * before going ahead without the answer. Several times what a healthy
+ * WinBolo.net takes, so it only cuts off one that is in trouble. The answer
+ * decides nothing about the join itself: it refreshes the name, rank and
+ * stats shown, and drops a token WinBolo.net no longer accepts. */
+#define WBN_JOIN_CHECK_GIVE_UP_MS 5000
+
 /* Whichever of the thread and the waiting screen finishes with the job last
- * frees it: the thread when the player cancelled first (the request cannot
- * be stopped), the screen otherwise. */
+ * frees it: the thread when the player cancelled or the wait was given up
+ * first (the request cannot be stopped), the screen otherwise. */
 enum { WBN_CHECK_RUNNING = 0, WBN_CHECK_DONE, WBN_CHECK_ABANDONED };
 
 typedef struct {
   SDL_AtomicInt state;
+  Uint64 giveUpAtMs;     /* SDL_GetTicks() at which the wait ends unanswered */
   bool steam;            /* a Steam sign-in; otherwise a check of token */
   char token[256];
   char ticketHex[2049];
@@ -2023,8 +2035,12 @@ static ConnectingStep wbnCheckStep(void *ctx, const char **stageOut,
   WbnCheckJob *job = (WbnCheckJob *)ctx;
   *stageOut = langGetText(STR_DLGWBN_CHECKING);
   *progressOut = -1.0f;
-  return (SDL_GetAtomicInt(&job->state) == WBN_CHECK_DONE) ? CONNECTING_STEP_DONE
-                                                         : CONNECTING_STEP_WAITING;
+  /* Done too when the wait has run out; the caller tells the two apart. */
+  if (SDL_GetAtomicInt(&job->state) == WBN_CHECK_DONE ||
+      SDL_GetTicks() >= job->giveUpAtMs) {
+    return CONNECTING_STEP_DONE;
+  }
+  return CONNECTING_STEP_WAITING;
 }
 
 static bool gameFrontCheckWbnBeforeJoin(const char *host, Uint32 quietMs) {
@@ -2054,6 +2070,8 @@ static bool gameFrontCheckWbnBeforeJoin(const char *host, Uint32 quietMs) {
   }
 
   SDL_SetAtomicInt(&job->state, WBN_CHECK_RUNNING);
+  startMs = SDL_GetTicks();
+  job->giveUpAtMs = startMs + WBN_JOIN_CHECK_GIVE_UP_MS;
   thread = SDL_CreateThread(wbnCheckThread, "WbnJoinCheck", job);
   if (thread != NULL) {
     SDL_DetachThread(thread);
@@ -2063,7 +2081,6 @@ static bool gameFrontCheckWbnBeforeJoin(const char *host, Uint32 quietMs) {
 
   /* Events are pumped so the system does not take the window for hung, and
    * left in the queue for whichever screen comes next. */
-  startMs = SDL_GetTicks();
   while (SDL_GetAtomicInt(&job->state) != WBN_CHECK_DONE &&
          SDL_GetTicks() - startMs < quietMs) {
     SDL_PumpEvents();
@@ -2081,6 +2098,20 @@ static bool gameFrontCheckWbnBeforeJoin(const char *host, Uint32 quietMs) {
       SDL_free(job);  /* it had already finished */
     }
     return FALSE;
+  }
+
+  /* No answer in time: go ahead without one. The thread is left to finish
+   * and free the job, unless it finished this instant, in which case its
+   * answer is used after all. */
+  if (SDL_CompareAndSwapAtomicInt(&job->state, WBN_CHECK_RUNNING,
+                                  WBN_CHECK_ABANDONED)) {
+    WB_LOG_WARN(WB_LOG_CAT_NET,
+                "WinBolo.net sign-in check not answered in %d ms: going ahead without it",
+                WBN_JOIN_CHECK_GIVE_UP_MS);
+    if (job->steam) {
+      steam_cancel_auth_ticket();
+    }
+    return TRUE;
   }
 
   if (job->steam) {
