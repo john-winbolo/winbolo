@@ -9214,7 +9214,8 @@ end
                   kl = _G.KEY_TURNLEFT, kr = _G.KEY_TURNRIGHT,
                   kf = _G.KEY_FASTER, ks = _G.KEY_SLOWER, ksh = _G.KEY_SHOOT,
                   pt = cpf.path_to, tp = cpf.trace_path, ps = cpf.predict_stop,
-                  clip = C.STUCK_COLLAPSE_NEEDS_CLIP, brake = C.STUCK_COLLAPSE_BRAKE }
+                  clip = C.STUCK_COLLAPSE_NEEDS_CLIP, brake = C.STUCK_COLLAPSE_BRAKE,
+                  lstep = C.STUCK_COLLAPSE_L_STEP }
   local TMAP = {}
   _G.TERRAIN_MASK = 0x0F
   _G.get_terrain = function(mx, my) return TMAP[my * 256 + mx] or C.T_GRASS end
@@ -9363,6 +9364,78 @@ end
   check("keel: open step, window 40: the collapse fires (old code)", fk, tostring(fk))
   check("keel: collapsed: KEY_FASTER, no KEY_SLOWER (old plow)",
         has(kk, FAST) and not has(kk, SLOW), ks(kk))
+
+  -- C.STUCK_COLLAPSE_L_STEP (2026-12-15, REFIT sfbox): a diagonal step with
+  -- one blocked corner square.  The collapse aims at the open corner square,
+  -- not the tank's own square.  The case of hvm15 g04 p1: base 0 north-west,
+  -- our live pill 0 on the south corner square, the east corner square open.
+  print("steering.lua -- stuck lookahead collapse: STUCK_COLLAPSE_L_STEP")
+  check("L-step knob default on", C.STUCK_COLLAPSE_L_STEP == true, tostring(C.STUCK_COLLAPSE_L_STEP))
+  check("L-step knob keel false", C.PRESETS.keel.STUCK_COLLAPSE_L_STEP == false)
+  check("L-step knob mast false", C.PRESETS.mast.STUCK_COLLAPSE_L_STEP == false)
+  local LC = ST._l_step_corner
+  local function pill_at(x, y)
+    return { pill_at = { [y * 256 + x] = { { pill = { health = 5 } } } } }
+  end
+  local lrows = {
+    -- name, terrain, world, step x, step y, want x, want y (nil = none)
+    { "straight step: none", {}, W0, 31, 30, nil, nil },
+    { "own square: none", {}, W0, 30, 30, nil, nil },
+    { "two-square diagonal: none", { [30 * 256 + 31] = C.T_BUILDING }, W0, 32, 32, nil, nil },
+    { "diagonal, both corners open: none", {}, W0, 31, 31, nil, nil },
+    { "diagonal, both corners blocked: none",
+      { [30 * 256 + 31] = C.T_BUILDING, [31 * 256 + 30] = C.T_BUILDING }, W0, 31, 31, nil, nil },
+    { "diagonal, next square blocked: none", { [31 * 256 + 31] = C.T_BUILDING,
+      [30 * 256 + 31] = C.T_BUILDING }, W0, 31, 31, nil, nil },
+    { "diagonal, x corner a building: the y corner", { [30 * 256 + 31] = C.T_BUILDING }, W0, 31, 31, 30, 31 },
+    { "diagonal, y corner a building: the x corner", { [31 * 256 + 30] = C.T_BUILDING }, W0, 31, 31, 31, 30 },
+    { "diagonal north-west, live pill south (hvm15 g04): the north corner",
+      {}, pill_at(29, 30), 29, 29, 30, 29 },
+    { "diagonal, dead pill on a corner: none", {},
+      { pill_at = { [30 * 256 + 31] = { { pill = { health = 0 } } } } }, 31, 31, nil, nil },
+  }
+  for _, r in ipairs(lrows) do
+    for key in pairs(TMAP) do TMAP[key] = nil end
+    for key, v in pairs(r[2]) do TMAP[key] = v end
+    local cx, cy = LC(r[3], centre, 30, 30, r[4], r[5])
+    check(r[1], cx == r[6] and cy == r[7], tostring(cx) .. "," .. tostring(cy))
+  end
+  for key in pairs(TMAP) do TMAP[key] = nil end
+
+  -- Through steering.steer: a refuel drive to (29,29) from (30,30), our live
+  -- pill on (29,30).  The stuck window is 40 thinks old, so the collapse
+  -- fires.  Knob on: the target is the north corner (30,29).  Knob off: the
+  -- tank's own square (30,30), as before.
+  local DCHAIN = { 30, 30, 29, 29 }
+  cpf.path_to      = function() return 1, 29, 29 end
+  cpf.trace_path   = function() return DCHAIN end
+  local function ldrive(on)
+    C.STUCK_COLLAPSE_NEEDS_CLIP, C.STUCK_COLLAPSE_BRAKE, C.STUCK_COLLAPSE_L_STEP = true, true, on
+    local tx, ty = wc(30) + 112, wc(30) - 100
+    local info = { tankx = tx, tanky = ty, speed = 8, direction = 224,
+                   tank_angle = 224, objects = {}, player_number = 0,
+                   inboat = false, armor = 40, shells = 10, mines = 0, trees = 0 }
+    local d = math.max(math.abs(tx - wc(29)), math.abs(ty - wc(29)))
+    local goal = { kind = "refuel_at_base", mx = 29, my = 29, wx = wc(29), wy = wc(29) }
+    local w = pill_at(29, 30)
+    w.pills, w.bases = {}, {}
+    local state = { tick = TICK, builder = {}, goal = goal,
+                    pf = { status = "done", next_mx = 29, next_my = 29, path_chain = DCHAIN },
+                    stuck_progress = { best_d = d, next_mx = 29, next_my = 29,
+                                       since = TICK - 40, acc_best = d,
+                                       acc_since = TICK - 40, final_step = true } }
+    ST.steer(state, w, info, goal)
+    return state._steer_lx, state._steer_ly, state._collapse_tick == TICK
+  end
+  local lx, ly, col = ldrive(true)
+  check("L-step on: the collapse aims at the open corner (30,29)", lx == 30 and ly == 29,
+        tostring(lx) .. "," .. tostring(ly))
+  check("L-step on: no own-square brake (_collapse_tick not set)", not col, tostring(col))
+  lx, ly, col = ldrive(false)
+  check("L-step off (MAST): the collapse aims at the own square (30,30)", lx == 30 and ly == 30,
+        tostring(lx) .. "," .. tostring(ly))
+  check("L-step off (MAST): own-square brake set", col, tostring(col))
+  C.STUCK_COLLAPSE_L_STEP = saved.lstep
 
   _G.get_terrain, _G.TERRAIN_MASK = saved.gt, saved.tm
   _G.KEY_TURNLEFT, _G.KEY_TURNRIGHT, _G.KEY_FASTER, _G.KEY_SLOWER, _G.KEY_SHOOT =
