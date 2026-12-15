@@ -4195,6 +4195,15 @@ static void scene3dSunShafts(Scene3dGpu *gpu, const Scene3dGpuFrame *frame,
 #define SCENE3D_SIGHT_SPREAD 0.0018f
 #define SCENE3D_FOCUS_SPREAD 0.008f
 
+/* Which focus blur a frame is drawn with (SCENE3D_FOCUS_*), and how strong:
+ * a frame's strength of 0 is the blur's own. */
+static uint32_t scene3dFrameFocus(const Scene3dGpu *gpu,
+                                  const Scene3dGpuFrame *frame,
+                                  float *strength) {
+  *strength = frame->focusStrength > 0.0f ? frame->focusStrength : 1.0f;
+  return scene3dDetailFocusDrawn(&gpu->detail, frame->focusBlur, *strength);
+}
+
 /* The blur of ground out of sight, the line round what is in sight, and
  * where the frame's kind is drawn (Scene3dDetail.focusKinds) the focus blurs
  * by distance, for a finished frame. Each is a
@@ -4224,8 +4233,10 @@ static void scene3dFinishBlurs(Scene3dGpu *gpu, const Scene3dGpuFrame *frame,
   float height = (float)target->height;
   bool sightOn = frame->sightBlur > 0.0f;
   bool lineOn = (frame->flags & SCENE3D_FRAME_SIGHT_LINE) != 0;
-  bool focusOn = gpu->detail.focusKinds && frame->focusBlur > SCENE3D_FOCUS_OFF &&
-                 frame->focusBlur < SCENE3D_FOCUS_KINDS;
+  float strength;
+  uint32_t focusKind = scene3dFrameFocus(gpu, frame, &strength);
+  bool focusOn = focusKind != SCENE3D_FOCUS_BUILT_IN &&
+                 focusKind != SCENE3D_FOCUS_OFF;
   if (!sightOn && !lineOn && !focusOn) {
     return;
   }
@@ -4255,10 +4266,9 @@ static void scene3dFinishBlurs(Scene3dGpu *gpu, const Scene3dGpuFrame *frame,
   }
   float aspect = ff->picture[0];
   float halfUp = spread / SDL_sqrtf(1.0f + aspect * aspect);
-  float strength = frame->focusStrength > 0.0f ? frame->focusStrength : 1.0f;
   float sigma = SCENE3D_FOCUS_SPREAD * height * strength;
   float band = 2.0f, grow = 2.0f, part = 1.0f;
-  if (frame->focusBlur == SCENE3D_FOCUS_CLOSE) {
+  if (focusKind == SCENE3D_FOCUS_CLOSE) {
     float down = (-look[1] - 0.45f) / 0.52f;
     down = down < 0.0f ? 0.0f : down > 1.0f ? 1.0f : down;
     float low = 1.0f - down * down * (3.0f - 2.0f * down);
@@ -4266,7 +4276,7 @@ static void scene3dFinishBlurs(Scene3dGpu *gpu, const Scene3dGpuFrame *frame,
     part = low;
     band = 4.5f - 3.0f * low;
     grow = 1.0f + 1.5f * low;
-  } else if (frame->focusBlur == SCENE3D_FOCUS_BAND) {
+  } else if (focusKind == SCENE3D_FOCUS_BAND) {
     /* Half the picture's height in squares at the place followed: the sharp
      * band is a little of it, and the blur is whole by the top of a picture
      * looking straight down. */
@@ -4283,7 +4293,7 @@ static void scene3dFinishBlurs(Scene3dGpu *gpu, const Scene3dGpuFrame *frame,
     return;
   }
   gpu->focusSigma = sigma;
-  ff->focus[0] = (float)frame->focusBlur;
+  ff->focus[0] = (float)focusKind;
   ff->focus[1] = part;
   ff->focus[2] = band;
   ff->focus[3] = grow;
@@ -5116,12 +5126,14 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
       cut = cut < 0.0f ? 0.0f : cut > 1.0f ? 1.0f : cut;
       amount *= 1.0f - cut;
     }
-    /* Where the frame's kind of focus blur is drawn it may be another, or
-     * none, or this one stronger or weaker. */
-    if (detail->focusKinds && frame->focusBlur != SCENE3D_FOCUS_BUILT_IN) {
+    /* The frame may ask for it stronger or weaker, for none, or for another
+     * kind, which is drawn by scene3dFinishBlurs. */
+    float focusStrength;
+    if (scene3dFrameFocus(gpu, frame, &focusStrength) ==
+        SCENE3D_FOCUS_BUILT_IN) {
+      amount *= focusStrength;
+    } else {
       amount = 0.0f;
-    } else if (detail->focusKinds && frame->focusStrength > 0.0f) {
-      amount *= frame->focusStrength;
     }
     /* Creases are looked for half a square round each pixel. */
     gpu->contactOn = gpu->contactPipeline != NULL && haveLook &&

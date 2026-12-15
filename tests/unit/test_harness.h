@@ -183,6 +183,7 @@ int run_view3d_detail_ground_pace(void);
 int run_web_gpu_refusal(void);
 int run_view3d_detail_prefs(void);
 int run_view3d_detail_custom_pick(void);
+int run_view3d_detail_focus_drawn(void);
 int run_view3d_detail_bench_custom(void);
 int run_view3d_detail_samples(void);
 int run_view3d_detail_wind_prefs(void);

@@ -35,6 +35,9 @@
  *   - view3d_detail_custom_pick:  Custom picked the first time takes the
  *                                 showing level's values, and after that
  *                                 keeps its own.
+ *   - view3d_detail_focus_drawn:  which focus blur is drawn for each asked
+ *                                 for, with and without the kinds by
+ *                                 distance, and at no strength.
  *   - view3d_detail_bench_custom: the benchmark's runs with Custom ticked,
  *                                 and its values listed under the results.
  *   - view3d_detail_samples:      anti-aliasing the graphics card cannot do
@@ -471,6 +474,40 @@ int run_view3d_detail_custom_pick(void) {
   view3dQualityPick(&q, VIEW3D_QUALITY_CUSTOM);
   view3dQualityInEffect(&q, true, false, &drawn);
   UT_ASSERT(drawn.motion == 1 && drawn.shake == 0 && drawn.focusKinds == 1);
+  return 0;
+}
+
+int run_view3d_detail_focus_drawn(void) {
+  static const struct {
+    uint32_t asked, without, with;
+  } kinds[] = {
+      {SCENE3D_FOCUS_BUILT_IN, SCENE3D_FOCUS_BUILT_IN, SCENE3D_FOCUS_BUILT_IN},
+      {SCENE3D_FOCUS_OFF, SCENE3D_FOCUS_OFF, SCENE3D_FOCUS_OFF},
+      {SCENE3D_FOCUS_DEPTH, SCENE3D_FOCUS_BUILT_IN, SCENE3D_FOCUS_DEPTH},
+      {SCENE3D_FOCUS_BAND, SCENE3D_FOCUS_BUILT_IN, SCENE3D_FOCUS_BAND},
+      {SCENE3D_FOCUS_CLOSE, SCENE3D_FOCUS_BUILT_IN, SCENE3D_FOCUS_CLOSE},
+      /* No kind there is. */
+      {SCENE3D_FOCUS_KINDS, SCENE3D_FOCUS_BUILT_IN, SCENE3D_FOCUS_BUILT_IN},
+  };
+  UT_ASSERT(sizeof(kinds) / sizeof(kinds[0]) == SCENE3D_FOCUS_KINDS + 1);
+  for (int preset = 0; preset < SCENE3D_PRESETS; preset++) {
+    Scene3dDetail d;
+    scene3dDetailPreset(preset, &d);
+    for (int i = 0; i < (int)(sizeof(kinds) / sizeof(kinds[0])); i++) {
+      uint32_t want = preset == SCENE3D_PRESET_ULTRA ? kinds[i].with
+                                                     : kinds[i].without;
+      UT_ASSERT_MSG(scene3dDetailFocusDrawn(&d, kinds[i].asked, 1.0f) == want &&
+                        scene3dDetailFocusDrawn(&d, kinds[i].asked, 0.01f) ==
+                            want &&
+                        scene3dDetailFocusDrawn(&d, kinds[i].asked, 2.0f) ==
+                            want,
+                    "level %d, kind %u", preset, (unsigned)kinds[i].asked);
+      UT_ASSERT_MSG(scene3dDetailFocusDrawn(&d, kinds[i].asked, 0.0f) ==
+                        SCENE3D_FOCUS_OFF,
+                    "level %d, kind %u at no strength", preset,
+                    (unsigned)kinds[i].asked);
+    }
+  }
   return 0;
 }
 

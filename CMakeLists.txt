@@ -6302,6 +6302,7 @@ set(_unit_test_names
     web_gpu_refusal
     view3d_detail_prefs
     view3d_detail_custom_pick
+    view3d_detail_focus_drawn
     view3d_detail_bench_custom
     view3d_detail_samples
     view3d_detail_wind_prefs

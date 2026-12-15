@@ -136,9 +136,10 @@ typedef struct Scene3dDetail {
                          the forests, the gulls over the sea, the ducks on
                          rivers, the bubbles in swamps, and swamps built as
                          marsh, reeds thick along their water */
-  uint8_t focusKinds; /* 1: the focus blur the frame asks for is drawn, any
-                         kind or none; 0: the blur at the top and bottom of
-                         the picture whatever it asks */
+  uint8_t focusKinds; /* 1: every kind of focus blur is drawn; 0: those by
+                         distance are not, and the blur at the top and bottom
+                         of the picture is drawn in their place
+                         (scene3dDetailFocusDrawn) */
   uint8_t motion;     /* 1: a tank's aerial sways and is thrown, its hull
                          rocks back as it fires and shudders when hit, and its
                          exhaust smokes */
@@ -200,6 +201,15 @@ void scene3dDetailSetLevel(Scene3dDetail *d, int which, int level);
 const char *scene3dDetailName(int which);
 /* The value named so, or -1. */
 int scene3dDetailByName(const char *name);
+
+/* Which focus blur is drawn (SCENE3D_FOCUS_* of scene3d_gpu.h) when `asked`
+ * is asked for at a strength, 1 its own: none when it asks for none or the
+ * strength is nothing, the blur at the top and bottom of the picture in place
+ * of one by distance where those are not drawn (focusKinds), and otherwise
+ * the one asked for. It says nothing of the post-processing (finish), without
+ * which no blur is drawn at all. */
+uint32_t scene3dDetailFocusDrawn(const Scene3dDetail *d, uint32_t asked,
+                                 float strength);
 
 /* Whether two sets are the same in every value. */
 bool scene3dDetailSame(const Scene3dDetail *a, const Scene3dDetail *b);

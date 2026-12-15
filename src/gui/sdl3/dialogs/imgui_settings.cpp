@@ -1050,15 +1050,14 @@ extern "C" void imguiSettingsVoiceMicTest(float barWidth) {
    a heading of their own in its section. A control that does nothing at the
    chosen quality is shown but cannot be changed, and says which it needs. */
 static void view3dSightAndFocus() {
-    /* What the quality draws: these need post-processing, and the kinds of
-       focus blur are drawn at Ultra and in Custom alone; Medium and High
-       draw the blur at the top and bottom of the picture whatever is
-       chosen, and show it so. */
+    /* What the quality draws: these need post-processing, and the focus
+       blurs by distance are drawn at Ultra and in Custom alone. At Medium and
+       High a saved one is drawn as the blur at the top and bottom of the
+       picture and shows here as that; the saved choice stays as it is, for
+       Ultra to draw again. */
     Scene3dDetail detail;
     gameFrontView3dDetailInEffect(&detail);
     bool finished = detail.finish != 0;
-    bool ultra = finished && detail.focusKinds != 0;
-    bool builtInShown = finished && !ultra;
     settingsRowHeading("Ground out of sight and focus");
 
     int dim = gameFrontView3dSightDim;
@@ -1101,34 +1100,53 @@ static void view3dSightAndFocus() {
     }
     ImGui::EndDisabled();
 
-    ImGui::BeginDisabled(!ultra);
+    ImGui::BeginDisabled(!finished);
     const char *kinds[] = { "Top and bottom of the picture", "Off",
                             "By distance from the tank",
                             "Band across the ground",
                             "By distance, close in only" };
     const char *focusTip =
-        ultra ? "Blur that makes the map look like a model "
+        finished
+            ? "Blur that makes the map look like a model "
                 "photographed close up: at the top and bottom of "
                 "the picture when the camera is high; by how much "
                 "nearer or further than your tank a place is; in "
                 "a band across the ground through your tank; or "
                 "by distance only with the camera low behind the "
                 "tank."
-              : !finished ? langGetText(STR_DLG3D_NEEDS_POST)
-                          : langGetText(STR_DLG3D_FOCUS_NEEDS);
-    int kind = builtInShown ? VIEW3D_FOCUS_BUILT_IN : gameFrontView3dFocusBlur;
+              : langGetText(STR_DLG3D_NEEDS_POST);
+    /* The kind drawn at a strength of its own, so a strength of 0 does not
+       show as Off and grey the slider that undoes it. */
+    int kind = finished ? (int)scene3dDetailFocusDrawn(
+                              &detail, (uint32_t)gameFrontView3dFocusBlur, 1.0f)
+                        : gameFrontView3dFocusBlur;
     settingsRowLabel("Focus blur", focusTip);
-    if (ImGui::Combo("##view3dFocusBlur", &kind, kinds, VIEW3D_FOCUS_KINDS)) {
-        gameFrontView3dFocusBlur = kind;
-        gameFrontSaveCurrentPrefs();
+    if (ImGui::BeginCombo("##view3dFocusBlur", kinds[kind])) {
+        for (int k = 0; k < VIEW3D_FOCUS_KINDS; k++) {
+            /* A kind the quality does not draw is listed but cannot be
+               picked, with the reason. */
+            bool can = (int)scene3dDetailFocusDrawn(&detail, (uint32_t)k,
+                                                    1.0f) == k;
+            ImGui::BeginDisabled(!can);
+            if (ImGui::Selectable(kinds[k], k == kind) && k != kind) {
+                gameFrontView3dFocusBlur = k;
+                gameFrontSaveCurrentPrefs();
+            }
+            if (k == kind) ImGui::SetItemDefaultFocus();
+            ImGui::EndDisabled();
+            if (!can) {
+                settingsRowTip(langGetText(STR_DLG3D_FOCUS_NEEDS), nullptr,
+                               true);
+            }
+        }
+        ImGui::EndCombo();
     }
     settingsRowTip(focusTip);
     ImGui::BeginDisabled(kind == VIEW3D_FOCUS_OFF);
-    const char *strengthTip = ultra ? "How strong the focus blur is. 100% is "
-                                      "its own strength; 0% is none."
-                                    : !finished
-                                          ? langGetText(STR_DLG3D_NEEDS_POST)
-                                          : langGetText(STR_DLG3D_FOCUS_NEEDS);
+    const char *strengthTip = finished
+                                  ? "How strong the focus blur is. 100% is "
+                                    "its own strength; 0% is none."
+                                  : langGetText(STR_DLG3D_NEEDS_POST);
     int strength = gameFrontView3dFocusStrength;
     settingsRowLabel("Focus blur strength", strengthTip, 1);
     if (ImGui::SliderInt("##view3dFocusStrength", &strength, 0,
@@ -2032,12 +2050,15 @@ static void view3dQuality(SettingsRenderCtx *ctx) {
         int was = q.choice;
         view3dQualityPick(&q, quality);
         gameFrontView3dQualityPut(&q);
-        /* Medium and High draw the focus blur at the top and bottom of the
-           picture whatever the setting says; Custom draws the setting, so
+        /* Medium and High draw the blur at the top and bottom of the picture
+           for a focus blur by distance; Custom draws the one by distance, so
            when it starts from one of them it starts from what was shown. */
         if (firstCustom && (was == SCENE3D_PRESET_MEDIUM ||
                             was == SCENE3D_PRESET_HIGH)) {
-            gameFrontView3dFocusBlur = VIEW3D_FOCUS_BUILT_IN;
+            Scene3dDetail from;
+            scene3dDetailPreset(was, &from);
+            gameFrontView3dFocusBlur = (int)scene3dDetailFocusDrawn(
+                &from, (uint32_t)gameFrontView3dFocusBlur, 1.0f);
         }
         gameFrontSaveCurrentPrefs();
     }

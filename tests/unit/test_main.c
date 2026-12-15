@@ -113,6 +113,7 @@ static const UnitTestEntry s_tests[] = {
     { "web_gpu_refusal", run_web_gpu_refusal },
     { "view3d_detail_prefs", run_view3d_detail_prefs },
     { "view3d_detail_custom_pick", run_view3d_detail_custom_pick },
+    { "view3d_detail_focus_drawn", run_view3d_detail_focus_drawn },
     { "view3d_detail_bench_custom", run_view3d_detail_bench_custom },
     { "view3d_detail_samples", run_view3d_detail_samples },
     { "view3d_detail_wind_prefs", run_view3d_detail_wind_prefs },

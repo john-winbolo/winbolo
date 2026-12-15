@@ -246,8 +246,10 @@ typedef struct Scene3dGpuFrame {
   float sightBlur;      /* how much ground out of sight is blurred, 0 for
                            none, 1 a little out of focus, up to 2. Medium
                            quality and up, in a finished frame */
-  uint32_t focusBlur;   /* SCENE3D_FOCUS_*. Its blurs by distance are drawn
-                           at ultra quality alone */
+  uint32_t focusBlur;   /* SCENE3D_FOCUS_*, in a finished frame. Its blurs
+                           by distance need Scene3dDetail.focusKinds (ultra
+                           quality); without it the blur at the top and bottom
+                           is drawn for them (scene3dDetailFocusDrawn) */
   float focusStrength;  /* how strong the focus blur is, 0 for 1, its own;
                            a focus blur of none is SCENE3D_FOCUS_OFF */
   float followed[3];    /* where the camera follows: the place the focus blurs

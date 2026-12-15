@@ -27,7 +27,7 @@
 
 #include <string.h>
 
-#include "scene3d_gpu.h" /* SCENE3D_QUALITY_* */
+#include "scene3d_gpu.h" /* SCENE3D_QUALITY_*, SCENE3D_FOCUS_* */
 
 /* What each quality level spends, a column for each of low, medium, high
  * and ultra. Each level draws as it did before the values were split out,
@@ -212,6 +212,17 @@ int scene3dDetailByName(const char *name) {
     }
   }
   return -1;
+}
+
+uint32_t scene3dDetailFocusDrawn(const Scene3dDetail *d, uint32_t asked,
+                                 float strength) {
+  if (asked == SCENE3D_FOCUS_OFF || !(strength > 0.0f)) {
+    return SCENE3D_FOCUS_OFF;
+  }
+  if (asked >= SCENE3D_FOCUS_KINDS || !d->focusKinds) {
+    return SCENE3D_FOCUS_BUILT_IN;
+  }
+  return asked;
 }
 
 bool scene3dDetailSame(const Scene3dDetail *a, const Scene3dDetail *b) {

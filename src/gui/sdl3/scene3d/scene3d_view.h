@@ -559,8 +559,9 @@ void scene3dViewSetGridStrength(Scene3dView *v, float strength);
  *                  focus, up to 2. Medium quality and up.
  *   sightLine      a thin line round what is in sight. Medium and up.
  *   focusBlur      SCENE3D_FOCUS_* (scene3d_gpu.h), and focusStrength how
- *                  strong, 0 for none to 2, 1 its own. Ultra quality alone;
- *                  below it the blur at the top and bottom as ever.
+ *                  strong, 0 for none to 2, 1 its own. Medium quality and
+ *                  up; the blurs by distance are ultra's alone, and at medium
+ *                  and high the one at the top and bottom is drawn for them.
  * The view's other hosts show everything in sight and leave these alone. */
 typedef struct Scene3dViewBlurs {
   float    sightDim;

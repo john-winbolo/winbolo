@@ -1276,7 +1276,8 @@ extern bool  gameFrontView3dTankFlags;
    for not at all to 200 percent of a little out of focus (medium quality and
    up); and a thin line round what is in sight (medium and up). Then the
    focus blur, VIEW3D_FOCUS_*, and how strong it is, 0 to 200 percent of its
-   own (ultra quality; below it the blur at the top and bottom as ever). */
+   own (medium and up; the kinds by distance at ultra alone, the one at the
+   top and bottom of the picture drawn for them at medium and high). */
 #define VIEW3D_SIGHT_DIM_DEFAULT   100
 #define VIEW3D_SIGHT_BLUR_MAX      200
 #define VIEW3D_FOCUS_BUILT_IN      0 /* the top and bottom of the picture */
