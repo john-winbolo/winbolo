@@ -5256,6 +5256,9 @@ set(WINBOLO_UNITTESTS_SOURCES
     # Bot Host link: the announce codec, the address lists and the allow
     # list a server and a Bot Host use to find each other.
     tests/unit/test_bot_host_link.c
+    # The Hosting tab's Bot Hosts: the list check, the brain code word, the
+    # plan a hosted game applies and the [HOSTING] keys.
+    tests/unit/test_bothost_hosting.c
     tests/unit/test_bot_host_keep.c
     # A Bot Host that joins a game in progress: the lag rule of the keep
     # placement and System Info's hosts with no bot.
@@ -7030,6 +7033,8 @@ set(_unit_test_names
     bot_host_link_announce_codec
     bot_host_link_addr_list
     bot_host_link_allow
+    bothost_hosting_settings
+    bothost_hosting_prefs
     bot_host_slots_codec
     bot_host_place_spread
     bot_host_place_lag

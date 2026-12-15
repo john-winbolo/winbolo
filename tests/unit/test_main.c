@@ -758,6 +758,8 @@ static const UnitTestEntry s_tests[] = {
     { "bot_host_link_announce_codec", run_bot_host_link_announce_codec },
     { "bot_host_link_addr_list", run_bot_host_link_addr_list },
     { "bot_host_link_allow", run_bot_host_link_allow },
+    { "bothost_hosting_settings", run_bothost_hosting_settings },
+    { "bothost_hosting_prefs", run_bothost_hosting_prefs },
     { "bot_host_slots_codec", run_bot_host_slots_codec },
     { "bot_host_place_spread", run_bot_host_place_spread },
     { "bot_host_place_lag", run_bot_host_place_lag },

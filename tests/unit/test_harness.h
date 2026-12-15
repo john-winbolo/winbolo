@@ -1130,6 +1130,9 @@ int run_bothost_ds_child_idle_keep(void);
 int run_bot_host_link_announce_codec(void);
 int run_bot_host_link_addr_list(void);
 int run_bot_host_link_allow(void);
+/* A hosted game's Bot Host settings (test_bothost_hosting.c). */
+int run_bothost_hosting_settings(void);
+int run_bothost_hosting_prefs(void);
 int run_bot_host_slots_codec(void);
 int run_bot_host_place_spread(void);
 int run_bot_host_place_lag(void);

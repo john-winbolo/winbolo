@@ -155,6 +155,7 @@ target_link_libraries(server_round_log_static PUBLIC server_sim_static)
 # compiled per target; this library is not, so it needs a second build.
 set(_server_static_sources
     geolookup.c
+    server_bothost_hosting.c
     server_console.c
     server_memreport.c
     server_lifecycle.c

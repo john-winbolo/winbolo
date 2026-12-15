@@ -2464,6 +2464,111 @@ extern "C" void imguiSettingsRenderHostingTab(SettingsRenderCtx *ctx) {
         }
     }
 
+#if !BOLO_MOBILE && !defined(__EMSCRIPTEN__) && \
+    !defined(WINBOLO_HIDE_LOBBY_BOT_HOSTS)
+    /* ---- Bot Hosts ----
+     * The dedicated server's -bothosts, -bothost-code and -bothostkey for a
+     * game hosted from here (server_bothost_hosting.h); the next hosted game
+     * applies them. The text fields follow the setting until they are being
+     * edited, and commit on Enter or when they lose focus, as the server
+     * name does. The list is checked with the server's own parser each time
+     * the field's text changes, so a bad entry shows while it is typed. */
+    {
+        static char listBuf[SERVER_BOT_HOSTS_TEXT_LEN];
+        static char keyBuf[SERVER_BOT_HOST_KEY_MAX + 1];
+        static bool listEditing = false;
+        static bool keyEditing = false;
+        static char checkedText[SERVER_BOT_HOSTS_TEXT_LEN];
+        static bool checkedOnce = false;
+        static bool listOk = true;
+        static char listErr[256];
+
+        ImGui::SeparatorText(
+            langGetText(STR_DLGSETTINGS_HOSTING_BOTHOSTS_GROUP));
+
+        if (!listEditing) {
+            SDL_strlcpy(listBuf, gameFrontHostingBotHosts, sizeof(listBuf));
+        }
+        hostingLabel(STR_DLGSETTINGS_HOSTING_BOTHOSTS);
+        bool listCommit = ImGui::InputText("##hostingbothosts", listBuf,
+                                           sizeof(listBuf),
+                                           ImGuiInputTextFlags_EnterReturnsTrue);
+        listEditing = ImGui::IsItemActive();
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s",
+                              langGetText(STR_DLGSETTINGS_HOSTING_BOTHOSTS_TIP));
+        }
+        if (listCommit || ImGui::IsItemDeactivatedAfterEdit()) {
+            gameFrontSetHostingBotHosts(listBuf);
+        }
+        if (!checkedOnce || strcmp(checkedText, listBuf) != 0) {
+            SDL_strlcpy(checkedText, listBuf, sizeof(checkedText));
+            listOk = serverBotHostListCheck(listBuf, listErr, sizeof(listErr));
+            checkedOnce = true;
+        }
+        if (!listOk) {
+            ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.4f, 1.0f), "%s %s",
+                               langGetText(STR_DLGSETTINGS_HOSTING_BOTHOSTS_BAD),
+                               listErr);
+        }
+
+        /* Official / Custom. A build with WINBOLO_BOTHOST_OFFICIAL_ONLY
+         * shows Custom greyed, and its hosted game always uses Official. */
+        {
+            const bool officialOnly = botHostEmbedOfficialOnly();
+            const char *codeItems[2] = {
+                langGetText(STR_DLGSETTINGS_HOSTING_BOTHOSTCODE_OFFICIAL),
+                langGetText(STR_DLGSETTINGS_HOSTING_BOTHOSTCODE_CUSTOM)
+            };
+            int code = (gameFrontHostingBotHostCustom && !officialOnly) ? 1 : 0;
+            hostingLabel(STR_DLGSETTINGS_HOSTING_BOTHOSTCODE);
+            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 8.0f);
+            if (ImGui::BeginCombo("##hostingbothostcode", codeItems[code])) {
+                for (int i = 0; i < 2; ++i) {
+                    const bool locked = (i == 1 && officialOnly);
+                    ImGui::BeginDisabled(locked);
+                    if (ImGui::Selectable(codeItems[i], i == code)) {
+                        gameFrontSetHostingBotHostCustom(i == 1);
+                    }
+                    ImGui::EndDisabled();
+                    if (locked &&
+                        ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+                        ImGui::SetTooltip("%s", langGetText(
+                            STR_DLGSETTINGS_HOSTING_BOTHOSTCODE_LOCKED));
+                    }
+                    if (i == code) ImGui::SetItemDefaultFocus();
+                }
+                ImGui::EndCombo();
+            } else if (ImGui::IsItemHovered()) {
+                if (officialOnly) {
+                    ImGui::SetTooltip("%s\n\n%s",
+                        langGetText(STR_DLGSETTINGS_HOSTING_BOTHOSTCODE_TIP),
+                        langGetText(STR_DLGSETTINGS_HOSTING_BOTHOSTCODE_LOCKED));
+                } else {
+                    ImGui::SetTooltip("%s",
+                        langGetText(STR_DLGSETTINGS_HOSTING_BOTHOSTCODE_TIP));
+                }
+            }
+        }
+
+        if (!keyEditing) {
+            SDL_strlcpy(keyBuf, gameFrontHostingBotHostKey, sizeof(keyBuf));
+        }
+        hostingLabel(STR_DLGSETTINGS_HOSTING_BOTHOSTKEY);
+        bool keyCommit = ImGui::InputText("##hostingbothostkey", keyBuf,
+                                          sizeof(keyBuf),
+                                          ImGuiInputTextFlags_EnterReturnsTrue);
+        keyEditing = ImGui::IsItemActive();
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s",
+                              langGetText(STR_DLGSETTINGS_HOSTING_BOTHOSTKEY_TIP));
+        }
+        if (keyCommit || ImGui::IsItemDeactivatedAfterEdit()) {
+            gameFrontSetHostingBotHostKey(keyBuf);
+        }
+    }
+#endif
+
     /* ---- Visibility ----
      * The eight view rules a game hosted from here starts with: the
      * pill / base / allied-tank policies, classic mode, allies in trees,

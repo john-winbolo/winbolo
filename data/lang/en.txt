@@ -3524,4 +3524,15 @@ STR_LV_RESUME_GAME_PAUSER_LEFT=Game resumed after {string1} (the player who paus
 # slots used, {number3} = slots in all)
 STR_DLGLOBBY_BOTHOSTS_SUMMARY_FMT=Bot Hosts: {number} ({string1}) - {number2} of {number3} slots used
 STR_DLGLOBBY_BOTHOSTS_SUMMARY_SERVER=server
+STR_DLGSETTINGS_HOSTING_BOTHOSTS_GROUP=Bot Hosts
+STR_DLGSETTINGS_HOSTING_BOTHOSTS=Bot Host addresses
+STR_DLGSETTINGS_HOSTING_BOTHOSTS_TIP=The WinBoloBotHost programs on other computers that may run the bots of a game you host. Type ip[:port] entries split by commas, for example 192.168.0.130,192.168.0.58:27510. The port is the Bot Host's listen port (27510 when you leave it out). Your game asks these Bot Hosts for free slots when it starts, after each game and when a player joins an empty lobby. Empty: no Bot Hosts. The change applies to the next game you host.
+STR_DLGSETTINGS_HOSTING_BOTHOSTS_BAD=Not used:
+STR_DLGSETTINGS_HOSTING_BOTHOSTCODE=Bot Host brains
+STR_DLGSETTINGS_HOSTING_BOTHOSTCODE_TIP=Official: no brain file goes to a Bot Host. A bot runs on a Bot Host only when that computer has the same brain installed, file for file. Custom: the Bot Hosts download the brain files of this computer.
+STR_DLGSETTINGS_HOSTING_BOTHOSTCODE_OFFICIAL=Official
+STR_DLGSETTINGS_HOSTING_BOTHOSTCODE_CUSTOM=Custom
+STR_DLGSETTINGS_HOSTING_BOTHOSTCODE_LOCKED=This build of WinBolo runs only official brains on Bot Hosts, so Custom is not available.
+STR_DLGSETTINGS_HOSTING_BOTHOSTKEY=Bot Host key
+STR_DLGSETTINGS_HOSTING_BOTHOSTKEY_TIP=Optional. A Bot Host that gives this key may run the bots of a game you host. With addresses too, a listed Bot Host must also give the key. With a key and no addresses, any Bot Host that gives the key may join, but none is asked for free slots. Up to 64 characters. Empty: no key.
 

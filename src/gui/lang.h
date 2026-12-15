@@ -4289,6 +4289,21 @@
 #define STR_DLGLOBBY_BOTHOSTS_SUMMARY_FMT        4700
 #define STR_DLGLOBBY_BOTHOSTS_SUMMARY_SERVER     4701
 
+/* The Hosting tab's Bot Hosts group: the -bothosts, -bothost-code and
+ * -bothostkey of a game hosted from the client (server_bothost_hosting.h).
+ * _BAD comes before the list parser's reason. */
+#define STR_DLGSETTINGS_HOSTING_BOTHOSTS_GROUP   4702
+#define STR_DLGSETTINGS_HOSTING_BOTHOSTS         4703
+#define STR_DLGSETTINGS_HOSTING_BOTHOSTS_TIP     4704
+#define STR_DLGSETTINGS_HOSTING_BOTHOSTS_BAD     4705
+#define STR_DLGSETTINGS_HOSTING_BOTHOSTCODE      4706
+#define STR_DLGSETTINGS_HOSTING_BOTHOSTCODE_TIP  4707
+#define STR_DLGSETTINGS_HOSTING_BOTHOSTCODE_OFFICIAL 4708
+#define STR_DLGSETTINGS_HOSTING_BOTHOSTCODE_CUSTOM 4709
+#define STR_DLGSETTINGS_HOSTING_BOTHOSTCODE_LOCKED 4710
+#define STR_DLGSETTINGS_HOSTING_BOTHOSTKEY       4711
+#define STR_DLGSETTINGS_HOSTING_BOTHOSTKEY_TIP   4712
+
 /* -------------------------------------------------------
  * C declarations — not processed by the RC compiler
  * ------------------------------------------------------- */
