@@ -634,7 +634,7 @@ typedef struct Scene3dBuildings {
  * own) is marked as brick: with the skin's WallBricks On, the 3D view lays
  * the piece's image on its face by where the face lies in the world, so
  * that the image's pattern runs on from one piece to the next (see
- * docs/SKINS.md, WallBricks). With it Off, or with a 3D view that knows
+ * docs/SKINS_3D.md, WallBricks). With it Off, or with a 3D view that knows
  * nothing of it, the image repeats every 1.0, so u less this is the place
  * the face takes. 512 is a whole number of repeats, and positive, as a
  * coordinate below 0 is none; under SCENE3D_GLTF_READ_UV_MAX. */

@@ -1084,7 +1084,7 @@ static char gKeys[4096];
 
 /* Writes a 16x16 tile 16 times larger, each pixel kept square.
  *
- * The image multiplies a colour key (see SKINS.md, the colour rule), which
+ * The image multiplies a colour key (see SKINS_3D.md, the colour rule), which
  * also colours what the 3D view puts on that ground itself: grass tufts,
  * reeds, rubble's blocks of wall, a cliff's stones. So the key is the
  * tile's brightest value in each channel, and the image is each pixel over

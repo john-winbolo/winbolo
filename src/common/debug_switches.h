@@ -12,7 +12,7 @@
  *
  * Switches meant for players do not go through here and work in every
  * build: WINBOLO_GPU_RENDERER, WINBOLO_SCENE3D_QUALITY, and
- * WINBOLO_DEBUG_SKIN3D, which docs/SKINS.md gives skin authors for trying a
+ * WINBOLO_DEBUG_SKIN3D, which docs/SKINS_3D.md gives skin authors for trying a
  * skin's 3D parts.
  */
 #ifndef WB_DEBUG_SWITCHES_H

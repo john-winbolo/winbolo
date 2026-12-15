@@ -116,7 +116,7 @@ bool scene3dSwampWaterRound(const Scene3dSwampLook *look,
  * own looks, the same on water drawn at SCENE3D_SWAMP_FAINT_WATER and over:
  * a puddle that fades out where the swamp gives over to other ground, still
  * plainly darker than the mud. A skin's mask is held to full water, as
- * docs/SKINS.md tells its painter. Returns how many places, 0 on a square
+ * docs/SKINS_3D.md tells its painter. Returns how many places, 0 on a square
  * that shows no water a ring that small fits on, and *reach the ring. The
  * same square and ground round it always give the same places. */
 #define SCENE3D_SWAMP_SCAN        40 /* the grids' points come to a number

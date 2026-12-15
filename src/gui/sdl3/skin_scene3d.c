@@ -316,7 +316,7 @@ static const Scene3dKey kScene3dKeys[] = {
 #undef SWITCH_KEY
 };
 
-/* The repeats are the last of the entries, one for each ground image. */
+/* The repeats lie one after another, one for each ground image. */
 BOLO_STATIC_ASSERT(offsetof(SkinScene3d, roadSolidRepeat) -
                            offsetof(SkinScene3d, grassRepeat) ==
                        (SKIN_SCENE3D_REPEATS - 1) * sizeof(float),

@@ -146,7 +146,7 @@ the same name as the built-in one; both are listed, the copy tagged as
 installed. For the 3D skins (Classic (smooth), Classic (blocky) 2 and
 Alien) you can also start the game with `WINBOLO_DEBUG_SKIN3D=<skin folder>`,
 which draws the 3D view with that skin's models whatever skin is chosen.
-`docs/SKINS.md` says more about where skins live and what each file does.
+`docs/SKINS.md` says more about where skins live, and `docs/SKINS_3D.md` about the 3D files.
 
 ## Checking a skin
 

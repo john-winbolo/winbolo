@@ -421,5 +421,6 @@ reference; this is only a pointer to it.
 - **`scripts/upload-sentry-symbols.sh`** — uploads debug symbols for
   symbolicated crash reports; see the usage block at the top of the script and
   the debug-symbols section of [BUILDING.md](BUILDING.md#release-builds-and-debug-symbols).
-- **Skins and tile sheets** — [SKINS.md](SKINS.md).
+- **Skins and tile sheets** — [SKINS.md](SKINS.md), and
+  [SKINS_3D.md](SKINS_3D.md) for the 3D view.
 - **Replay logging and the `.wbv` format** — [logging.md](logging.md).

@@ -40,7 +40,8 @@ that can be combined with it, except the Steamworks SDK, which is covered by
   that WinBolo loads at run time, not part of the program's code, so they can
   be distributed alongside the GPL program under their own terms.
 - A skin can replace any of the graphics and sounds; see
-  [docs/SKINS.md](docs/SKINS.md).
+  [docs/SKINS.md](docs/SKINS.md). A skin can also replace the 3D view's models; see
+  [docs/SKINS_3D.md](docs/SKINS_3D.md).
 
 ## Bolo community maps
 

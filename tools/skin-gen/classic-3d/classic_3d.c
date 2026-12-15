@@ -1269,7 +1269,7 @@ static bool buildTree(Scene3dMesh *out, const uint8_t team[4], void *ctx) {
 tag:
   /* Every vertex sways as leaves by its height, and carries
    * SCENE3D_CARRY_SETTLE: the far crown is the same tree in bigger blocks or
-   * fewer faces, so the whole tree settles into it (SKINS.md, Trees). */
+   * fewer faces, so the whole tree settles into it (SKINS_3D.md, Trees). */
   for (uint32_t k = 0; k < M->vertCount; k++) {
     M->verts[k].tag[0] = t->far ? SCENE3D_MATERIAL_LEAVES_FAR : SCENE3D_MATERIAL_LEAVES;
     M->verts[k].tag[1] = swayOf(M->verts[k].pos[1], 0.35f) + SCENE3D_CARRY_SETTLE;
@@ -1307,7 +1307,7 @@ static char gKeys[4096];
 
 /* Writes a 16x16 tile 16 times larger, each pixel kept square.
  *
- * The image multiplies a colour key (see SKINS.md, the colour rule), which
+ * The image multiplies a colour key (see SKINS_3D.md, the colour rule), which
  * also colours what the 3D view puts on that ground itself: grass tufts,
  * reeds, rubble's blocks of wall, a cliff's stones. So the key is the
  * tile's brightest value in each channel, and the image is each pixel over

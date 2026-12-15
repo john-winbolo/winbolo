@@ -31,13 +31,16 @@
  *    3d/<name>.glb, where <name> is the model's in
  *    scene3dGltfModels' skin set (the files Scene3dExport
  *    writes to <dir>/3d/): tank, tank_boat, boat, the
- *    builder's poses, builder_chute, pill_00 .. pill_15,
- *    base, mine, wreck, shell, explosion_0 .. explosion_7
- *    (see Shell and explosion), bird (see Bird), gull, duck
+ *    builder's poses, builder_chute, builder_lander,
+ *    pill_00 .. pill_15, base, mine, wreck, shell,
+ *    explosion_0 .. explosion_7 (see Shell and
+ *    explosion), bird (see Bird), gull, duck
  *    and duck_sitting (see Gulls and ducks), and the
- *    trees: tree_0 .. tree_3 and tree_0_far .. tree_3_far
- *    (see Trees). Every other model is always the built-in
- *    one.
+ *    trees: tree_0 .. tree_9 and tree_0_far .. tree_9_far
+ *    (see Trees). The pieces of buildings and of ground
+ *    cover are build_<name> and cover_<name>
+ *    (scene3dSkinPieces). Every other model is always the
+ *    built-in one.
  *
  *  Fallback, model by model
  *    A file the provider does not have, one the reader
@@ -550,8 +553,7 @@ bool scene3dSkinTreeForms(Scene3dMesh *edge, Scene3dMesh *top,
 #define SCENE3D_SKIN_GROUND_SIDE_LEAST 16
 /* The most bytes every image together may take at the size they are drawn
  * at, which is what the GPU holds, a third again with its smaller copies:
- * sixteen at 512 pixels, and every surface's at 256, as much as the skin's
- * models may keep (SCENE3D_SKIN_BYTES_MAX). */
+ * sixteen at 512 pixels, and every surface's at 256. */
 #define SCENE3D_SKIN_GROUND_BYTES_MAX  (16u * 1024u * 1024u)
 
 /* A skin's ground images at the one size they are drawn at. */
