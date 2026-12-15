@@ -1132,5 +1132,39 @@ do
   C.BUILDER_SEND_STEER_MARGIN_WU = mwu
 end
 
+-- ── 17. a forest an earlier shell cleared (SHELL_PRED_FOREST_CLEAR) ────
+-- REFIT g31 bot0 t=2759: a shell that hits a forest turns it to grass, so
+-- a later shell on the same line flies on (shells.c mapSetPos). The
+-- section 3 layout: the builder walks east along y = 132 to (112,132).
+-- Forest on (112,129). Shell B flies south down x = 112 from y 126 and
+-- stops on the forest. Shell A, 8 ticks ahead of it on the same line,
+-- hits the forest first and clears it: B flies on and hits him.
+print("17. forest cleared by an earlier shell")
+do
+  local f0, t0 = C.SHELL_PRED_FOREST_CLEAR, C.BLAST_TERRAIN_SQUARE_HIT
+  check("  HELM default on", C.SHELL_PRED_FOREST_CLEAR == true)
+  check("  PRESETS.mast off", C.PRESETS.mast.SHELL_PRED_FOREST_CLEAR == false)
+  check("  PRESETS.keel off", C.PRESETS.keel.SHELL_PRED_FOREST_CLEAR == false)
+  C.BLAST_TERRAIN_SQUARE_HIT = true
+  TT[129 * 256 + 112] = 5
+  local tx, ty = 110 * 256 + 128, 132 * 256 + 128
+  local w = tworld({ 99, 120 })
+  local SB = { 112 * 256 + 128, 126 * 256 + 128, 128, 255, 46 }
+  local SA = { 112 * 256 + 128, 127 * 256 + 128, 128, 255, 46 }
+  C.SHELL_PRED_FOREST_CLEAR = true
+  local r = predict(tstate(), w, tinfo(tx, ty, { SB }), 112, 132, "road")
+  check("B alone stops on the forest: send", r and not r.hit, desc(r))
+  r = predict(tstate(), w, tinfo(tx, ty, { SB, SA }), 112, 132, "road")
+  check("knob on: A clears the forest, B hits him: refused",
+        r and r.hit and r.hit.f == nil, desc(r))
+  r = predict(tstate(), w, tinfo(tx, ty, { SA, SB }), 112, 132, "road")
+  check("knob on, A listed first: refused", r and r.hit, desc(r))
+  C.SHELL_PRED_FOREST_CLEAR = false
+  r = predict(tstate(), w, tinfo(tx, ty, { SB, SA }), 112, 132, "road")
+  check("knob off: B stops on the forest: send (the g31 miss)", r and not r.hit, desc(r))
+  TT[129 * 256 + 112] = nil
+  C.SHELL_PRED_FOREST_CLEAR, C.BLAST_TERRAIN_SQUARE_HIT = f0, t0
+end
+
 print(string.format("\n%d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)

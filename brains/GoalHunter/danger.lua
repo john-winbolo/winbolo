@@ -1600,7 +1600,7 @@ local function fly_shell(cx, ob, off, hp)
   -- point on that tick (C.BUILDER_SEND_MARGIN_EXACT).
   local exact = MARGIN2 and C.BUILDER_SEND_MARGIN_EXACT
   local function test(t, ex, ey, how, tcx, tcy)
-    if cx.probe then return nil end
+    if cx.probe or cx.clear_scan then return nil end
     local e = off + t
     cx.end_x, cx.end_y, cx.end_t = ex, ey, e
     local sq_hit = how == "pill" or how == "wall" or how == "terrain"
@@ -1773,7 +1773,15 @@ local function fly_shell(cx, ob, off, hp)
         ended = true
         break
       end
-      if (tt == C.T_FOREST or tt == C.T_BOAT) and C.BLAST_TERRAIN_SQUARE_HIT then
+      -- C.SHELL_PRED_FOREST_CLEAR: a forest or boat square an earlier
+      -- shell hit is grass or river now (shells.c mapSetPos): a shell that
+      -- comes later flies over it. A shell on the same tick still stops.
+      local key = smy * 256 + smx
+      local cl = cx.cleared
+      if (tt == C.T_FOREST or tt == C.T_BOAT) and C.BLAST_TERRAIN_SQUARE_HIT
+         and not (cl and cl[key] and e > cl[key]) then
+        local out = cx.clear_out
+        if out and (not out[key] or e < out[key]) then out[key] = e end
         local h = test(t, cx_, cy_, "terrain")
         if h then return h end
         ended = true
@@ -1796,6 +1804,53 @@ local function fly_shell(cx, ob, off, hp)
   end
   return nil
 end
+
+-- -------------------------------------------------------------------------
+-- C.SHELL_PRED_FOREST_CLEAR: the squares the shells in the air clear
+-- -------------------------------------------------------------------------
+-- A shell that hits a forest square turns it to grass, and one that hits a
+-- boat turns it to river (shells.c shellsCalcCollision, mapSetPos). A later
+-- shell on the same line then flies on over that square. The scan flies
+-- every shell in the air with no builder test and keeps, for each forest or
+-- boat square a shell ends on, the first errand tick it ends there. The
+-- next scan flies them again with those squares clear after those ticks,
+-- until the set stays the same (one scan for each shell at most). The send
+-- check then flies its shells with cx.cleared set (fly_shell). Returns the
+-- set (my * 256 + mx = errand tick), or nil when there is nothing to clear.
+local function same_clears(a, b)
+  if not a or not b then return a == b end
+  for k, v in pairs(a) do if b[k] ~= v then return false end end
+  for k in pairs(b) do if a[k] == nil then return false end end
+  return true
+end
+
+local function scan_clears(cx, objs)
+  cx.cleared = nil
+  if not (C.SHELL_PRED_FOREST_CLEAR and C.BLAST_TERRAIN_SQUARE_HIT and objs) then
+    return nil
+  end
+  local n = 0
+  for _, ob in ipairs(objs) do
+    if ob.type == OBJECT_SHOT then n = n + 1 end
+  end
+  if n < 2 then return nil end
+  local cur
+  cx.clear_scan = true
+  for _ = 1, n do
+    local out = {}
+    cx.clear_out, cx.cleared = out, cur
+    for _, ob in ipairs(objs) do
+      if ob.type == OBJECT_SHOT then fly_shell(cx, ob, 0, nil) end
+    end
+    if next(out) == nil then out = nil end
+    if same_clears(out, cur) then break end
+    cur = out
+  end
+  cx.clear_scan, cx.clear_out = nil, nil
+  cx.cleared = cur
+  return cur
+end
+M._scan_clears = scan_clears
 
 -- -------------------------------------------------------------------------
 -- C.BUILDER_SIM_TANK_MOVE (1): the push a shell in the air gives our tank
@@ -1999,12 +2054,15 @@ function M.lgm_certain_death(world, info, dest_mx, dest_my, job)
   cx.man_at, cx.nw, cx.dwell, cx.home_x, cx.home_y = man_at, nw, dwell, home_x, home_y
   cx.ew, cx.trk_n, cx.nt, cx.rewind_max = ew, trk_n, nt, rewind_max
   cx.dest_mx, cx.dest_my, cx.lag, cx.quiet, cx.miss = dest_mx, dest_my, 0, false, nil
+  -- C.SHELL_PRED_FOREST_CLEAR: the forest and boat squares they clear.
+  scan_clears(cx, objs)
   for _, ob in ipairs(objs) do
     if ob.type == OBJECT_SHOT then
       local h = fly_shell(cx, ob, 0, nil)
-      if h then return h end
+      if h then cx.cleared = nil; return h end
     end
   end
+  cx.cleared = nil
   return nil
 end
 
@@ -2490,6 +2548,8 @@ function M.pill_shot_predict(state, world, info, now, dest_mx, dest_my, job, can
   local res = { lag = total, jit = down, trip = trip, n = 0, shots = dbg,
                 tank_dmg = tdmg, trk_n = plan_n, trk = plan_trk }
 
+  -- C.SHELL_PRED_FOREST_CLEAR: the forest and boat squares they clear.
+  scan_clears(cx, info.objects)
   -- The shells in the air.
   for _, ob in ipairs(info.objects or {}) do
     if ob.type == OBJECT_SHOT then
@@ -2530,7 +2590,7 @@ function M.pill_shot_predict(state, world, info, now, dest_mx, dest_my, job, can
                  pill = miss.ob and (miss.off and miss.off > 0 and miss.ob.idnum
                                      or shell_src(miss.ob)) }
   end
-  cx.miss = nil
+  cx.miss, cx.cleared = nil, nil
   if t0 then res.us = cus() - t0 end
   return res
 end
