@@ -1560,6 +1560,22 @@ end
 -- -------------------------------------------------------------------------
 local CD_CX = {}
 
+-- Our tank's place on errand tick e from track TRACK (trk_n points,
+-- trk_n > 0): TRACK[e], or its last point after tick trk_n. Errand tick 0
+-- (or before) is now: the tank stands where it is (TANKS[1], TANKS[2]); the
+-- track starts at tick 1. A shell with life 0 ends on errand tick 0
+-- (fly_shell's expiry test(life) with the engine walk), and k = 0 read
+-- TRACK[-1] = nil (hvm14 brain crashes, danger.lua:1655). A point the track
+-- does not hold falls back to the same place.
+local function track_point(TRACK, trk_n, e)
+  if e >= 1 then
+    local k = (e <= trk_n) and e or trk_n
+    local x, y = TRACK[2 * k - 1], TRACK[2 * k]
+    if x and y then return x, y end
+  end
+  return TANKS[1], TANKS[2]
+end
+
 local function fly_shell(cx, ob, off, hp)
   local world, info, N = cx.world, cx.info, cx.N
   local man_at, nw, dwell = cx.man_at, cx.nw, cx.dwell
@@ -1646,9 +1662,8 @@ local function fly_shell(cx, ob, off, hp)
                           or string.format("%d of %d..%d", r, r_lo, r_hi) }
         if trk_n > 0 and not cx.quiet then
           -- Our predicted hull point at the end tick, for the log.
-          local k = (e <= trk_n) and e or trk_n
           h.tracked, h.shell_id = true, ob.idnum
-          h.hull_x, h.hull_y = TRACK[2 * k - 1], TRACK[2 * k]
+          h.hull_x, h.hull_y = track_point(TRACK, trk_n, e)
         end
         return h
       end
@@ -1714,8 +1729,7 @@ local function fly_shell(cx, ob, off, hp)
       if TANKS[i * 3 + 3] ~= ob.owner then
         local tx, ty = TANKS[i * 3 + 1], TANKS[i * 3 + 2]
         if i == 0 and trk_n > 0 then
-          local k = (e <= trk_n) and e or trk_n
-          tx, ty = TRACK[2 * k - 1], TRACK[2 * k]
+          tx, ty = track_point(TRACK, trk_n, e)
         end
         local hx = sx - tx
         local hy = sy - ty
