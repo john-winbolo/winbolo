@@ -743,6 +743,58 @@ static const char *botHostRowName(const ClientBotHostRow *r) {
     return langGetText(STR_DLGLOBBY_BOTHOST_NO_NAME);
 }
 
+/* The slots the server gives a row: lowered by the row's override, and 0
+ * when its computer's slots go to another. */
+static int botHostRowEffSlots(const ClientBotHostRow *r, bool isServer) {
+    int effSlots = r->slots;
+    if (!isServer && r->rowSlotsHave) {
+        if (r->machineZero) {
+            effSlots = 0;
+        } else if (r->slotOverride != BOT_HOST_SLOT_OVERRIDE_NONE &&
+                   r->slotOverride < effSlots) {
+            effSlots = r->slotOverride;
+        }
+    }
+    return effSlots;
+}
+
+/* The group's one-line header: "Bot Hosts: 3 (bsmt, Lenovo, laptop,
+ * server) - 4 of 7 slots used". The names are cut with "..." when the line
+ * is wider than avail (or the names are longer than a message string), so
+ * it never wraps. */
+static void botHostSummaryLine(int count, const char *names, int used,
+                               int slots, float avail, char *out,
+                               size_t outSize) {
+    MessageArgs args = {};
+    args.number = count;
+    args.number2 = used;
+    args.number3 = slots;
+    size_t len = SDL_strlen(names);
+    bool cut = false;
+    if (len >= sizeof(args.string1)) {
+        len = sizeof(args.string1) - 4; /* room for "..." */
+        cut = true;
+    }
+    for (;;) {
+        /* Cut on a whole UTF-8 character. */
+        while (cut && len > 0 && ((unsigned char)names[len] & 0xC0) == 0x80) {
+            len--;
+        }
+        if (cut) {
+            char part[sizeof(args.string1)];
+            SDL_strlcpy(part, names, len + 1);
+            SDL_snprintf(args.string1, sizeof(args.string1), "%s...", part);
+        } else {
+            SDL_strlcpy(args.string1, names, sizeof(args.string1));
+        }
+        SDL_strlcpy(out, langGetTextFmt(STR_DLGLOBBY_BOTHOSTS_SUMMARY_FMT, &args),
+                    outSize);
+        if (len == 0 || ImGui::CalcTextSize(out).x <= avail) break;
+        len--;
+        cut = true;
+    }
+}
+
 static void renderBotHostGroup(ClientSim *cs, int myPlayerNum) {
     /* The player's own computer: its row is the one whose owner is this
      * player, while this computer's Bot Host runs. */
@@ -753,25 +805,52 @@ static void renderBotHostGroup(ClientSim *cs, int myPlayerNum) {
                             myPlayerNum >= 0 && myPlayerNum < MAX_TANKS;
     int count = 0;
     bool serverRow = false;
+    /* The header's totals and names, in the rows' order (the server's row
+     * is the last). */
+    int usedAll = 0;
+    int slotsAll = 0;
+    char names[256] = "";
     for (int idx = 0; ; idx++) {
         const ClientBotHostRow *r = clientSimGetBotHostRow(cs, (uint8_t)idx);
         if (r == NULL) break;
         if (!r->connected) continue;
-        if (idx == CLIENT_BOT_HOST_SERVER_ROW) {
+        const bool isServer = (idx == CLIENT_BOT_HOST_SERVER_ROW);
+        if (isServer) {
             serverRow = true;
         } else {
             count++;
         }
+        usedAll += r->used;
+        slotsAll += botHostRowEffSlots(r, isServer);
+        if (names[0] != '\0') SDL_strlcat(names, ", ", sizeof(names));
+        SDL_strlcat(names,
+                    isServer ? langGetText(STR_DLGLOBBY_BOTHOSTS_SUMMARY_SERVER)
+                             : botHostRowName(r),
+                    sizeof(names));
     }
     if (count == 0 && !serverRow) return;
 
-    {
-        MessageArgs args = {};
-        args.number = count;
-        ImGui::TextDisabled("%s", langGetTextFmt(STR_DLGLOBBY_BOTHOSTS_FMT, &args));
-        if (count > 0) {
-            ImGui::TextDisabled("%s", langGetText(STR_DLGLOBBY_BOTHOSTS_NOTE));
-        }
+    /* The group is closed until the player opens it (ImGui keeps the open
+     * state for the session; nothing is saved). Its header is the summary. */
+    char header[512];
+    botHostSummaryLine(count, names, usedAll, slotsAll,
+                       ImGui::GetContentRegionAvail().x -
+                           ImGui::GetTreeNodeToLabelSpacing(),
+                       header, sizeof(header));
+    ImGui::PushID("bothostgroup");
+    ImGui::PushStyleColor(ImGuiCol_Text,
+                          ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+    const bool groupOpen = ImGui::TreeNodeEx("##bothosts", 0, "%s", header);
+    ImGui::PopStyleColor();
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("%s", names);
+    }
+    if (!groupOpen) {
+        ImGui::PopID();
+        return;
+    }
+    if (count > 0) {
+        ImGui::TextDisabled("%s", langGetText(STR_DLGLOBBY_BOTHOSTS_NOTE));
     }
     for (int idx = 0; ; idx++) {
         const ClientBotHostRow *r = clientSimGetBotHostRow(cs, (uint8_t)idx);
@@ -841,18 +920,7 @@ static void renderBotHostGroup(ClientSim *cs, int myPlayerNum) {
                              : botHostRowName(r),
                     sizeof(args.string1));
         args.number = r->used;
-        /* The slots the server gives it: lowered by the row's override,
-         * and 0 when its computer's slots go to another. */
-        int effSlots = r->slots;
-        if (!isServer && r->rowSlotsHave) {
-            if (r->machineZero) {
-                effSlots = 0;
-            } else if (r->slotOverride != BOT_HOST_SLOT_OVERRIDE_NONE &&
-                       r->slotOverride < effSlots) {
-                effSlots = r->slotOverride;
-            }
-        }
-        args.number2 = effSlots;
+        args.number2 = botHostRowEffSlots(r, isServer);
 
         /* The row: "Laptop: ready, 2 of 2 slots". A Bot Host row from a
          * server with dynamic slots shows only the host's name, with the
@@ -991,6 +1059,8 @@ static void renderBotHostGroup(ClientSim *cs, int myPlayerNum) {
         }
     }
 #endif
+    ImGui::TreePop();
+    ImGui::PopID();
 }
 #endif /* !WINBOLO_HIDE_LOBBY_BOT_HOSTS */
 
