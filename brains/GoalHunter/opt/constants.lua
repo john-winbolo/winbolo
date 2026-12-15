@@ -10553,6 +10553,22 @@ M.BUILDER_CERTAIN_DEATH_TURN_TRACK = true
 -- BUILDER_CERTAIN_DEATH lines, with "terrain" as the ending.
 -- PRESETS.mast and PRESETS.keel = false.
 M.BLAST_TERRAIN_SQUARE_HIT = true
+-- REFIT g31 bot0 brain t=2759 (hvm12 Dec 14, Chew Toy 3): Andrew, "had an
+-- LGM die carelessly. it should have done better."
+-- A shell that hits a forest square turns it to grass, and one that hits a
+-- boat turns it to river (shells.c mapSetPos). The send check ended every
+-- later shell on that square too, so it saw a near miss (0.52 squares)
+-- where the real shells flew on and hit the forest the builder walked on.
+-- true => the send check (danger.pill_shot_predict and
+-- danger.lgm_certain_death) first flies the shells in the air with no
+-- builder test, to find the forest and boat squares they clear and the
+-- tick of each clear. Then a shell that comes to a cleared square on a
+-- later tick flies on over it (danger.scan_clears, fly_shell). Needs
+-- BLAST_TERRAIN_SQUARE_HIT. Log effect: more BUILDER_PILL_SHOT_PRED
+-- refuse lines under a row of shells through forest.
+-- false => each shell stops on the forest or boat as the map shows it now.
+-- PRESETS.mast and PRESETS.keel = false.
+M.SHELL_PRED_FOREST_CLEAR = true
 -- Andrew, same order: "That said, let's avoid just idle tree harvesting when
 -- under fire once we have a minimum level of trees in tank (no need to risk
 -- it). This should be behind another feature flag type thing"
@@ -13453,6 +13469,9 @@ M.PRESETS = {
     --   2026-12-07: a shell stops on a forest or boat square in the
     --   certain-death test. KEEL let it fly through.
     BLAST_TERRAIN_SQUARE_HIT      = false,
+    --   2026-12-14: the send check lets a later shell fly over a forest
+    --   or boat an earlier shell cleared. KEEL stopped it there.
+    SHELL_PRED_FOREST_CLEAR       = false,
     --   2026-12-07: pace for the builder with 1+ pills aboard. KEEL kept
     --   the farm, quick-take and capture exemptions.
     LGM_PACE_WITH_PILLS           = false,
@@ -14254,6 +14273,7 @@ M.PRESETS.mast = {
   BUILDER_CERTAIN_DEATH_OUT_AT_SEND = false,  -- 2.2.1: the certain-death check had him in the tank on the send tick
   BUILDER_CERTAIN_DEATH_TURN_TRACK  = false,  -- 2.2.1: the certain-death hull track did not turn
   BLAST_TERRAIN_SQUARE_HIT          = false,  -- 2.2.1: certain-death shells flew through forest and boats
+  SHELL_PRED_FOREST_CLEAR           = false,  -- 2.2.1: a later shell stopped on a forest an earlier shell cleared
   LGM_PACE_WITH_PILLS               = false,  -- 2.2.1: no builder pacing while farming or capturing, pills or not
   LGM_PACE_ONLY_CHASING             = false,  -- 2.2.1: paced for the whole builder errand, not only his chase back
   CAPTURE_FULL_SPEED                = false,  -- 2.2.1: captures followed the pacing rule above

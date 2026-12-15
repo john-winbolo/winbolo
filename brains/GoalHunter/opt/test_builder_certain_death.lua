@@ -369,6 +369,44 @@ do
   TER[100 * 256 + 101] = nil
   C.BLAST_TERRAIN_SQUARE_HIT = old_tsh
 
+  -- C.SHELL_PRED_FOREST_CLEAR (REFIT g31 bot0 t=2759): a shell that hits a
+  -- forest turns it to grass, so a later shell on the same line flies on.
+  -- Forest on (102,100). Shell A (x 26752, life 19) hits it on tick 13.
+  -- Shell B (x 26816, life 21) comes to it on tick 15 and, over the grass,
+  -- expires on tick 22 at x 26112, 32 from him: certain death. With the
+  -- knob off it stops on the forest on tick 15 and he lives. Alone, B stops
+  -- on the forest with the knob on too.
+  local old_fc = C.SHELL_PRED_FOREST_CLEAR
+  C.BLAST_TERRAIN_SQUARE_HIT = true
+  TER[100 * 256 + 102] = C.T_FOREST
+  local sa_ = shot(26752, WX, 192, 255, 19)
+  local sb_ = shot(26816, WX, 192, 255, 21)
+  for _, ord in ipairs({ { sa_, sb_, "A first" }, { sb_, sa_, "B first" } }) do
+    inf.objects = { ord[1], ord[2] }
+    C.SHELL_PRED_FOREST_CLEAR = true
+    h = REAL(w, inf, 103, 100)
+    check("forest clear: B flies over the forest A cleared -> certain death (" .. ord[3] .. ")",
+          h ~= nil and h.how == "expiry", h and h.how)
+    C.SHELL_PRED_FOREST_CLEAR = false
+    check("  knob off: B stops on the forest -> nil (" .. ord[3] .. ")",
+          REAL(w, inf, 103, 100) == nil)
+  end
+  C.SHELL_PRED_FOREST_CLEAR = true
+  inf.objects = { sb_ }
+  check("  B alone stops on the forest -> nil", REAL(w, inf, 103, 100) == nil)
+  -- Two shells on the forest on the same tick: the second still stops.
+  inf.objects = { sa_, shot(26752, WX, 192, 255, 19) }
+  check("  two shells on the same tick both stop -> nil", REAL(w, inf, 103, 100) == nil)
+  -- A boat clears to river the same way.
+  TER[100 * 256 + 102] = C.T_BOAT
+  inf.objects = { sa_, sb_ }
+  h = REAL(w, inf, 103, 100)
+  check("  boat clear: B flies over the river -> certain death",
+        h ~= nil and h.how == "expiry", h and h.how)
+  TER[100 * 256 + 102] = nil
+  C.SHELL_PRED_FOREST_CLEAR = old_fc
+  C.BLAST_TERRAIN_SQUARE_HIT = old_tsh
+
   -- A dead pill on (102,100): a pill's shell with life 19 flies over it and
   -- expires on tick 20 at x 26112, the west edge of that square. He is at
   -- 25728 + 16*20 = 26048 then, on square 101, 64 away. With
