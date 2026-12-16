@@ -290,6 +290,8 @@ struct MapPreviewView {
      * clicking it (mapPreviewViewSetStartRings); otherwise a tank on its
      * boat at each, as a player arrives there in a game. */
     bool startRings;
+    /* The 3D picture has beams over the bases (mapPreviewViewSetBaseBeams). */
+    bool baseBeams;
     /* The rings in focus and the labels beside them
      * (mapPreviewViewSetStartsInFocus, mapPreviewViewSetStartLabels). */
     int  ringPointer;
@@ -1471,6 +1473,7 @@ static void viewRender3d(MapPreviewView *v, SDL_Renderer *renderer,
     viewFeed3d(v);
     if (!v->view3d) return;
     mapPreview3dShowStartTanks(v->view3d, !v->startRings);
+    mapPreview3dShowBaseBeams(v->view3d, v->baseBeams);
     SDL_Texture *tex = mapPreview3dRender(v->view3d, renderer, viewW, viewH);
     if (!tex) return;
     if (!v->shownLogged3d) {
@@ -2257,6 +2260,10 @@ extern "C" bool mapPreviewViewTakeClick(MapPreviewView *v) {
 
 extern "C" void mapPreviewViewSetDrawFlat(MapPreviewView *v, bool drawFlat) {
     if (v != NULL) v->drawFlat = drawFlat;
+}
+
+extern "C" void mapPreviewViewSetBaseBeams(MapPreviewView *v, bool on) {
+    if (v) v->baseBeams = on;
 }
 
 extern "C" void mapPreviewViewSetStartRings(MapPreviewView *v, bool rings) {

@@ -248,6 +248,10 @@ void mapPreviewViewSetDrawFlat(MapPreviewView *v, bool drawFlat);
  * keeps its boats either way. */
 void mapPreviewViewSetStartRings(MapPreviewView *v, bool rings);
 
+/* Whether the 3D picture has the game's beams of light over the bases
+ * (mapPreview3dShowBaseBeams). Off unless set: for the enlarged preview. */
+void mapPreviewViewSetBaseBeams(MapPreviewView *v, bool on);
+
 /* The starts whose rings the 3D picture shows in focus, each a start's
  * number from 1, or -1 for none: the one under the pointer and the one a
  * list or the controller has in focus. Each ring in focus gets a white

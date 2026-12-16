@@ -98,6 +98,11 @@ void mapPreview3dSetStarts(MapPreview3d *p, const MapPreviewStart *starts,
  * start on. Off unless set. */
 void mapPreview3dShowStartTanks(MapPreview3d *p, bool on);
 
+/* Whether the game's beams of light stand over the map's bases, where its
+ * "Light beams over bases" setting is on. Off unless set: a small preview
+ * has no room for them. */
+void mapPreview3dShowBaseBeams(MapPreview3d *p, bool on);
+
 /* Whether a map has been given. */
 bool mapPreview3dHasMap(const MapPreview3d *p);
 

@@ -85,7 +85,12 @@ static bool             g_startDragJoin = false;
 static int              g_assignMenuStart = -1;
 
 static void ensureView(void) {
-    if (!g_popupView) g_popupView = mapPreviewViewCreate();
+    if (!g_popupView) {
+        g_popupView = mapPreviewViewCreate();
+        /* Big enough for the beams over the bases, which the small previews
+           it is opened from go without. */
+        mapPreviewViewSetBaseBeams(g_popupView, true);
+    }
 }
 
 void mapPreviewPopupOpenCompressed(const BYTE *compressedData, int compressedLen,

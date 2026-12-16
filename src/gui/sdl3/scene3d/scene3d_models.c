@@ -2680,6 +2680,21 @@ float scene3dBeamStrength(float distance, float slide) {
   return close * away * high;
 }
 
+float scene3dBeamMapStrength(float slide) {
+  return 1.0f - smoothUnit((slide - SCENE3D_BEAM_MAP_SLIDE_FULL) /
+                           (1.0f - SCENE3D_BEAM_MAP_SLIDE_FULL));
+}
+
+void scene3dBeamMapScale(float square, float *wide, float *tall) {
+  *wide = *tall = 1.0f;
+  if (!(square > 0.0f)) return;
+  float w = SCENE3D_BEAM_MAP_WIDE /
+            (2.0f * SCENE3D_BEAM_HALF_WIDTH * square);
+  float t = SCENE3D_BEAM_MAP_TALL / (SCENE3D_BEAM_HEIGHT * square);
+  if (w > 1.0f) *wide = w;
+  if (t > 1.0f) *tall = t;
+}
+
 int scene3dBeamStep(float strength) {
   if (!(strength > 0.0f)) return 0;
   if (strength >= 1.0f) return SCENE3D_BEAM_STEPS;

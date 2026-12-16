@@ -509,6 +509,11 @@ void scene3dViewSetMarkedPlayer(Scene3dView *v, int playerNum);
  * camera goes up towards straight above (scene3dBeamStrength in
  * scene3d_models.h). Off unless set. */
 void scene3dViewSetBaseBeams(Scene3dView *v, bool on);
+/* Whether those beams are a whole map's: over every base however far off it
+ * is, wide and tall enough to be seen from where a whole map is in the
+ * picture, and fading only near straight down (scene3dBeamMapStrength,
+ * scene3dBeamMapScale). For a map preview. Off unless set. */
+void scene3dViewSetBaseBeamsMap(Scene3dView *v, bool on);
 
 /* Whether a faint line is drawn along the edges of the map's squares, on the
  * ground, to judge distance by. Off until it is set. */

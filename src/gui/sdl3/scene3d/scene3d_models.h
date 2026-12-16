@@ -280,6 +280,23 @@ bool scene3dModelBeam(Scene3dMesh *out, const uint8_t colour[4],
 #define SCENE3D_BEAM_SLIDE_GONE 0.90f
 float scene3dBeamStrength(float distance, float slide);
 
+/* The same for a picture of a whole map, such as a map preview, where a beam
+ * stands over every base however far off it is: full up to
+ * SCENE3D_BEAM_MAP_SLIDE_FULL and gone by straight down, where a beam is
+ * seen end on. */
+#define SCENE3D_BEAM_MAP_SLIDE_FULL 0.85f
+float scene3dBeamMapStrength(float slide);
+
+/* How many times as wide and as tall as it is built a beam is drawn in such
+ * a picture, for a base where a square is `square` of the picture's height
+ * across: never smaller than it is built, and no less than
+ * SCENE3D_BEAM_MAP_WIDE of the picture's height wide at its foot and
+ * SCENE3D_BEAM_MAP_TALL of it tall seen from the side, so a beam over a map
+ * seen from far off is still a beam, on a screen of any size. */
+#define SCENE3D_BEAM_MAP_WIDE 0.020f
+#define SCENE3D_BEAM_MAP_TALL 0.18f
+void scene3dBeamMapScale(float square, float *wide, float *tall);
+
 /* The strengths a caller that keeps a table of built beams builds them at:
  * a strength is rounded to the nearest of SCENE3D_BEAM_STEPS even steps, and
  * step 0 is no beam. */

@@ -548,6 +548,7 @@ struct Scene3dView {
    * (nobody's, a friend's, an enemy's, or a team's the host gave) at each
    * strength step, beamRgba[i] the colour of beamMesh[i]. */
   bool            baseBeams;
+  bool            baseBeamsMap; /* the beams are a whole map's */
   /* Whether the edges of the map's squares are drawn on the ground. */
   bool            grid;
   float           gridStrength; /* 1 is the game's faint line */
@@ -3492,18 +3493,22 @@ static int viewBeamColour(Scene3dView *v, const uint8_t rgba[4]) {
  * that its model and the status panel do not. Each beam is see-through and
  * is blended with the smoke, furthest first; the solid picture's depth hides
  * the part of it behind a wall, so over a wall in front of the base its upper
- * part still shows. */
+ * part still shows. A whole map's beams (scene3dViewSetBaseBeamsMap) are over
+ * every base there is, and grow as the camera goes away. */
 static void viewDrawBeams(Scene3dView *v, const OverviewMap *om,
                           const uint8_t *heights) {
   const Scene3dCamera *cam = &v->camera;
   /* Nothing to draw once the camera is high enough for every beam to have
    * faded. */
-  if (scene3dBeamStep(scene3dBeamStrength(SCENE3D_BEAM_NEAR_FULL,
-                                          cam->slide)) == 0) {
+  const bool whole = v->baseBeamsMap;
+  const float most = whole ? scene3dBeamMapStrength(cam->slide)
+                           : scene3dBeamStrength(SCENE3D_BEAM_NEAR_FULL,
+                                                 cam->slide);
+  if (scene3dBeamStep(most) == 0) {
     return;
   }
   float fx = cam->focus[0], fz = cam->focus[2];
-  int reach = (int)SCENE3D_BEAM_RANGE + 1;
+  int reach = whole ? MAP_ARRAY_SIZE : (int)SCENE3D_BEAM_RANGE + 1;
   int x0 = (int)floorf(fx) - reach, x1 = (int)floorf(fx) + reach;
   int y0 = (int)floorf(fz) - reach, y1 = (int)floorf(fz) + reach;
   if (x0 < 0) x0 = 0;
@@ -3519,7 +3524,8 @@ static void viewDrawBeams(Scene3dView *v, const OverviewMap *om,
       }
       float dx = (float)x + 0.5f - fx, dz = (float)y + 0.5f - fz;
       int step = scene3dBeamStep(
-          scene3dBeamStrength(sqrtf(dx * dx + dz * dz), cam->slide));
+          whole ? most
+                : scene3dBeamStrength(sqrtf(dx * dx + dz * dz), cam->slide));
       if (step == 0) {
         continue;
       }
@@ -3551,6 +3557,24 @@ static void viewDrawBeams(Scene3dView *v, const OverviewMap *om,
       memset(&draw, 0, sizeof draw);
       draw.mesh = *mesh;
       scene3dMatModel(draw.model, px, py, pz, 0.0f, 1.0f);
+      if (whole) {
+        /* How big a square is drawn where this base is. */
+        const float sp = sinf(cam->pitch), cp = cosf(cam->pitch);
+        float off = (px - cam->eye[0]) * sinf(cam->yaw) * cp -
+                    (py - cam->eye[1]) * sp -
+                    (pz - cam->eye[2]) * cosf(cam->yaw) * cp;
+        float wide = 1.0f, tall = 1.0f;
+        if (!(off > 0.0f)) {
+          continue;
+        }
+        scene3dBeamMapScale(1.0f / (2.0f * off * tanf(cam->fovY * 0.5f)),
+                            &wide, &tall);
+        for (int c = 0; c < 3; c++) {
+          draw.model[c] *= wide;
+          draw.model[4 + c] *= tall;
+          draw.model[8 + c] *= wide;
+        }
+      }
       draw.flags = SCENE3D_DRAW_TWO_SIDED | SCENE3D_DRAW_NO_SHADOW;
       scene3dGpuFrameDraw(v->gpu, &draw);
     }
@@ -4970,6 +4994,12 @@ int scene3dViewSamplesAsked(const Scene3dView *v) {
 
 int scene3dViewSamples(const Scene3dView *v) {
   return v != NULL ? scene3dGpuSamples(v->gpu) : 0;
+}
+
+void scene3dViewSetBaseBeamsMap(Scene3dView *v, bool on) {
+  if (v != NULL) {
+    v->baseBeamsMap = on;
+  }
 }
 
 void scene3dViewSetBaseBeams(Scene3dView *v, bool on) {

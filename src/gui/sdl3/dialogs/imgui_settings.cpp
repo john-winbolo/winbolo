@@ -2628,8 +2628,8 @@ static void view3dMarkersSection() {
                             "your tank, in the base's colour: yellow for "
                             "nobody's, green for yours or an ally's, red for "
                             "an enemy's. It shows over walls and fades as "
-                            "the camera goes up. The Log Viewer follows "
-                            "this too.")) {
+                            "the camera goes up. The Log Viewer and the "
+                            "enlarged 3D map preview follow this too.")) {
         gameFrontView3dHudBaseBeams = baseBeams;
         gameFrontSaveCurrentPrefs();
     }

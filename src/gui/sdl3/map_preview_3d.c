@@ -144,6 +144,8 @@ struct MapPreview3d {
   int             lastQuality;
   Scene3dDetail   lastDetail;
   bool            lastTiles;
+  bool            lastBeams;
+  bool            baseBeams; /* mapPreview3dShowBaseBeams */
   unsigned int    lastTilesGen;
   uint64_t        lastSkinSerial;
   bool            lastStartTanks;
@@ -315,6 +317,16 @@ void mapPreview3dSetStarts(MapPreview3d *p, const MapPreviewStart *starts,
   mapPreviewStartTanks(p->starts, p->startCount, &p->tanks);
 }
 
+void mapPreview3dShowBaseBeams(MapPreview3d *p, bool on) {
+  if (p != NULL) p->baseBeams = on;
+}
+
+/* Whether the next picture has beams over its bases: where the host asked,
+   by the game's own setting; none in a held scene. */
+static bool drawnBeams(const MapPreview3d *p) {
+  return p->baseBeams && !p->fixedOn && gameFrontView3dHudBaseBeams;
+}
+
 void mapPreview3dShowStartTanks(MapPreview3d *p, bool on) {
   if (p != NULL) {
     p->startTanks = on;
@@ -459,7 +471,7 @@ static bool makeView(MapPreview3d *p, SDL_Renderer *renderer) {
   scene3dViewSetClouds(p->view, false);
   scene3dViewSetBirds(p->view, false);
   scene3dViewSetHurtSmoke(p->view, false);
-  scene3dViewSetBaseBeams(p->view, false);
+  scene3dViewSetBaseBeamsMap(p->view, true);
   scene3dViewSetMarkedPlayer(p->view, SCENE3D_VIEW_MARK_NONE);
   scene3dViewSetHoverSquare(p->view, -1, -1);
   scene3dViewSetBuildBudget(p->view, PREVIEW3D_BUILD_MS);
@@ -650,6 +662,7 @@ SDL_Texture *mapPreview3dRender(MapPreview3d *p, SDL_Renderer *renderer,
                 drawnQuality(p) == p->lastQuality &&
                 scene3dDetailSame(&detail, &p->lastDetail) &&
                 gameFrontView3dTiles == p->lastTiles &&
+                drawnBeams(p) == p->lastBeams &&
                 p->tilesGen == p->lastTilesGen &&
                 p->skin.serial == p->lastSkinSerial &&
                 p->startTanks == p->lastStartTanks;
@@ -674,6 +687,7 @@ SDL_Texture *mapPreview3dRender(MapPreview3d *p, SDL_Renderer *renderer,
 
   scene3dViewSetGroundTiles(p->view, p->fixedOn ? false : gameFrontView3dTiles);
   scene3dViewSetWind(p->view, p->fixedOn || gameFrontView3dWind);
+  scene3dViewSetBaseBeams(p->view, drawnBeams(p));
   scene3dViewSetQuality(p->view, drawnQuality(p));
   if (haveDetail) {
     scene3dViewSetDetail(p->view, &detail);
@@ -820,6 +834,7 @@ SDL_Texture *mapPreview3dRender(MapPreview3d *p, SDL_Renderer *renderer,
   p->lastQuality = drawnQuality(p);
   p->lastDetail = detail;
   p->lastTiles = gameFrontView3dTiles;
+  p->lastBeams = drawnBeams(p);
   p->lastTilesGen = p->tilesGen;
   p->lastSkinSerial = p->skin.serial;
   p->lastStartTanks = p->startTanks;

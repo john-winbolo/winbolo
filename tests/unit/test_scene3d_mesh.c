@@ -652,6 +652,25 @@ int run_scene3d_models(void) {
             UT_ASSERT(s <= last + 1e-6f);
             last = s;
         }
+        /* Over a whole map it goes by the tilt alone, still full where a
+         * map preview starts and gone straight down... */
+        UT_ASSERT(scene3dBeamMapStrength(0.0f) == 1.0f);
+        UT_ASSERT(scene3dBeamMapStrength(0.6f) == 1.0f);
+        UT_ASSERT(scene3dBeamMapStrength(1.0f) == 0.0f);
+        {
+            /* ...and it is made bigger only where it would be too small to
+             * see, up to the least size and no further. */
+            float wide = 0.0f, tall = 0.0f;
+            scene3dBeamMapScale(0.2f, &wide, &tall);
+            UT_ASSERT(wide == 1.0f && tall == 1.0f);
+            scene3dBeamMapScale(0.01f, &wide, &tall);
+            UT_ASSERT(fabsf(wide * 2.0f * SCENE3D_BEAM_HALF_WIDTH * 0.01f -
+                            SCENE3D_BEAM_MAP_WIDE) < 1e-5f);
+            UT_ASSERT(fabsf(tall * SCENE3D_BEAM_HEIGHT * 0.01f -
+                            SCENE3D_BEAM_MAP_TALL) < 1e-5f);
+            scene3dBeamMapScale(0.0f, &wide, &tall);
+            UT_ASSERT(wide == 1.0f && tall == 1.0f);
+        }
         UT_ASSERT(scene3dBeamStep(0.0f) == 0);
         UT_ASSERT(scene3dBeamStep(0.01f) == 0);
         UT_ASSERT(scene3dBeamStep(1.0f) == SCENE3D_BEAM_STEPS);
