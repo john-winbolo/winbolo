@@ -296,7 +296,7 @@ static int SDLCALL relayPollerFn(void *arg) {
                  taken++) {
                 struct sockaddr_in from;
                 socklen_t fl = sizeof(from);
-                int got = (int)recvfrom(socks[i], (char *)buf, bufSize, 0,
+                int got = (int)recvfrom(socks[i], (char *)buf, (int)bufSize, 0,
                                         (struct sockaddr *)&from, &fl);
                 size_t fn;
                 if (got < 0) break;
