@@ -339,6 +339,14 @@ void clientSimApplyControl(ClientSim *cs, const ControlEvent *evt) {
         playersSetPlayerName(cs, &cs->sim, &cs->sim.plyrs, cs->myPlayerNum,
                              evt->u.playerName.playerNum, nameBuf, FALSE,
                              evt->u.playerName.quiet == 0);
+        /* The lobby's player list is drawn from the slots, and a rename
+         * publishes no slot. */
+        {
+            ClientLobbySlot *slot = &cs->lobbySlots[evt->u.playerName.playerNum];
+            if (slot->connected) {
+                SDL_strlcpy(slot->playerName, nameBuf, sizeof(slot->playerName));
+            }
+        }
         break;
     }
 

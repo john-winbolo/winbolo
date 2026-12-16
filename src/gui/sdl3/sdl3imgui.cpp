@@ -897,6 +897,9 @@ static bool s_settingsRaise      = false;
    rebuilds the font atlas + style at a safe point (between Present and the
    next NewFrame) rather than mid-frame. */
 static bool s_pendingUiScaleRebuild = false;
+/* The lobby's Settings picked a language that needs other glyphs: the next
+   rebuild loads the fonts again even at the same scale. */
+static bool s_lobbyFontsStale = false;
 /* Set when the Settings Skin combo changes; the main render loop reloads the
    tile sheet and sound set at the same safe point, since gameFrontReloadSkins
    destroys and rebuilds the tile texture. */
@@ -7134,9 +7137,11 @@ static bool renderPlayerPauseNote(ClientSim *cs, uint8_t flags,
     return true;
 }
 
-/* The note shown while the player's own pause is on, with a button that
-   resumes the game. Not shown for the other reasons a single player game is
-   paused: each of those has its own window already.
+/* The note shown while the player's own pause is on, or while the Settings
+   panel holds a single player game, with a button that resumes the game:
+   it ends the player's own pause and closes Settings. Not shown for the
+   other reasons a single player game is paused: each of those has its own
+   window already.
 
    While the player's own pause is off and a game is running, the same note
    shows the server's pause instead (CTRL_PAUSE_STATE), with no button: one
@@ -7153,14 +7158,16 @@ static bool renderPlayerPauseNote(ClientSim *cs, uint8_t flags,
    shortcut still reach the game. It is put in front of every other window
    each frame, the scenario windows among them, so it is not hidden under one
    placed at the top of the view; not while a popup is open, which has to
-   stay in front of it. */
+   stay in front of it. While the Settings panel is open the note goes just
+   behind it instead, so the panel is never covered by it. */
 static void renderPauseNote(ClientSim *cs) {
-    const bool own = userGamePaused();
+    const bool paused = userGamePaused() ||
+                        clientFrontPauseIsOn(CLIENT_FRONT_PAUSE_SETTINGS);
     uint8_t serverFlags = 0;
-    if (!own && cs != nullptr && clientSimIsRunning(cs)) {
+    if (!paused && cs != nullptr && clientSimIsRunning(cs)) {
         serverFlags = clientSimGetServerPauseFlags(cs);
     }
-    if (!own && serverFlags == 0) return;
+    if (!paused && serverFlags == 0) return;
 
     ImGui::SetNextWindowPos(pauseNotePos(), ImGuiCond_Always, ImVec2(0.5f, 0.0f));
     ImGui::SetNextWindowBgAlpha(0.75f);
@@ -7176,17 +7183,22 @@ static void renderPauseNote(ClientSim *cs) {
                                    ImGuiWindowFlags_NoScrollWithMouse |
                                    ImGuiWindowFlags_NoNav;
     if (ImGui::Begin("##pausenote", nullptr, flags)) {
-        if (ImGui::GetCurrentContext()->OpenPopupStack.Size == 0) {
+        ImGuiWindow *settings =
+            s_showSettings ? ImGui::FindWindowByName("###settings") : nullptr;
+        if (settings != nullptr && settings->Active) {
+            ImGui::BringWindowToDisplayBehind(ImGui::GetCurrentWindow(), settings);
+        } else if (ImGui::GetCurrentContext()->OpenPopupStack.Size == 0) {
             ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
         }
         const ImVec4 noteColour(1.0f, 0.9f, 0.47f, 1.0f);
-        if (own) {
+        if (paused) {
             ImGui::AlignTextToFramePadding();
             ImGui::TextColored(noteColour, "%s", langGetText(STR_PAUSE_NOTE));
             ImGui::SameLine();
             if (ImGui::Button(langGetText(STR_PAUSE_RESUME),
                               ImVec2(dialogFontW(80.0f), 0))) {
-                toggleUserPause(cs);
+                if (userGamePaused()) toggleUserPause(cs);
+                s_showSettings = false;
             }
             imguiHandOnHover();
         } else if (!renderPlayerPauseNote(cs, serverFlags, noteColour)) {
@@ -8405,7 +8417,8 @@ static void applyMainContextUiScale(void) {
     /* Resize events land here every frame of a drag; skip the costly atlas
        rebuild when the quantised scale hasn't actually changed.  The atlas is
        empty at first setup, so that pass always proceeds. */
-    if (io.Fonts->Fonts.Size > 0 && uiScale == s_uiScale) return;
+    if (io.Fonts->Fonts.Size > 0 && uiScale == s_uiScale && !s_lobbyFontsStale) return;
+    s_lobbyFontsStale = false;
     s_uiScale = uiScale;
 
     /* Rebuild the font atlas at the new size.  Clear() first because
@@ -10369,6 +10382,15 @@ void sdl3ImguiPumpAndRender(ClientSim *cs) {
                 windowNewGame();
 #endif
             }
+            /* What the lobby's Settings changed, done at the top of the next
+               call, ahead of its NewFrame. The browser has no full screen
+               choice to carry out. */
+            {
+                LobbyPendingWork work;
+                imguiLobbyTakePendingWork(&work);
+                if (work.atlasRebuild) s_lobbyFontsStale = s_pendingUiScaleRebuild = true;
+                if (work.skinReload)   s_pendingSkinReload = true;
+            }
             /* The lobby's copy of the Key Setup popup. This host draws the
                lobby inside the shared frame and returns below, before the
                in-game popup draw further down, so a binding opened from the
@@ -11197,6 +11219,9 @@ void sdl3ImguiShowSettings(void) {
     }
 }
 void sdl3ImguiOpenSettings(void) {
+    /* A lobby draws a Settings panel of its own and never this one, which
+       would wait and come up over the round. */
+    if (imguiLobbyOpenSettings()) return;
     if (!s_window) {
         /* No game: the panel is drawn only in one, so setting the flag now
            would pop it up when the next game starts. The macOS Preferences

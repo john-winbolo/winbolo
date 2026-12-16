@@ -18,6 +18,7 @@
  * compilation unit stays narrow. */
 extern "C" void sdl3ImguiShowAbout(void);
 extern "C" void sdl3ImguiOpenSettings(void);
+extern "C" bool imguiLobbyIsTyping(void);
 
 struct ClientSim;
 extern "C" void windowNewGame(void);
@@ -324,8 +325,13 @@ static NSImage *macMenubarTintedUiIcon(NSString *basename, NSColor *tint) {
 }
 - (void)onPreferences:(id)sender {
     (void)sender;
+    /* Cmd+, reaches this item even while the player is typing in a lobby's
+       chat, where the key does nothing. A click on the item still opens it. */
+    NSEvent *event = [NSApp currentEvent];
+    if (event != nil && [event type] == NSEventTypeKeyDown && imguiLobbyIsTyping()) return;
     /* Opens or brings forward, as the key does on the other platforms; on
-       the welcome screen it opens the welcome screen's Settings. */
+       the welcome screen it opens the welcome screen's Settings, and in a
+       lobby the lobby's. */
     sdl3ImguiOpenSettings();
 }
 - (void)onNewGame:(id)sender {

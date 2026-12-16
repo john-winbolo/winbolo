@@ -2082,6 +2082,7 @@ STR_DLGSETTINGS_HOSTING_UPLOAD_MAXSTORAGE=Maks. miejsce (MB)
 STR_DLGSETTINGS_HOSTING_ENABLELOG=Włącz dziennik
 STR_DLGSETTINGS_HOSTING_LOGDIR=Katalog dziennika
 STR_DLGSETTINGS_HOSTING_APPLYNOTE=Dotyczy następnej hostowanej gry / nowej gry internetowej.
+STR_DLGSETTINGS_HOSTING_LOCKED=Wyszarzonych ustawień nie można zmienić, dopóki hostujesz tę grę.
 
 # Live spectator feed
 STR_DLGLOBBY_SPECTATORS_FMT=Obserwatorzy ({number}):

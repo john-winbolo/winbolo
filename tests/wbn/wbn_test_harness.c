@@ -513,6 +513,8 @@ int main(int argc, char **argv) {
     ok = wbnTestMapLookupRestartsHttp();
   } else if (strcmp(name, "stop_during_lookup") == 0) {
     ok = wbnTestStopDuringLookup();
+  } else if (strcmp(name, "start_off_main_thread") == 0) {
+    ok = wbnTestStartOffMainThread();
   } else if (strcmp(name, "game_over_json") == 0) {
     ok = wbnTestGameOverJson();
   } else if (strcmp(name, "game_over_before_quit_queued") == 0) {
@@ -535,7 +537,8 @@ int main(int argc, char **argv) {
             "forced_update_full_queue|scenario_fields|join_code_reply|"
             "announce_hosts_rule|"
             "api_url_for_host|hosted_job_host|announce_posts|"
-            "map_lookup_restarts_http|stop_during_lookup|game_over_json|"
+            "map_lookup_restarts_http|stop_during_lookup|"
+            "start_off_main_thread|game_over_json|"
             "game_over_before_quit_queued|game_over_before_quit_on_caller|"
             "game_over_before_quit_goodbye|game_over_deferred_rotation|"
             "game_over_refused_not_repeated|"

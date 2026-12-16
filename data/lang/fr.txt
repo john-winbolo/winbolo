@@ -2087,6 +2087,7 @@ STR_DLGSETTINGS_HOSTING_UPLOAD_MAXSTORAGE=Stockage max. (MB)
 STR_DLGSETTINGS_HOSTING_ENABLELOG=Activer la journalisation
 STR_DLGSETTINGS_HOSTING_LOGDIR=Dossier des journaux
 STR_DLGSETTINGS_HOSTING_APPLYNOTE=S'applique à la prochaine partie hébergée / nouvelle partie Internet.
+STR_DLGSETTINGS_HOSTING_LOCKED=Les paramètres grisés ne peuvent pas être modifiés tant que vous hébergez cette partie.
 
 # Live spectator feed
 STR_DLGLOBBY_SPECTATORS_FMT=Spectateurs ({number}) :

@@ -23,7 +23,8 @@
  *                refocus-after-send and nav-highlight
  *                flags. The history renderer, which turns
  *                an "@mm:ss" token in a line into a link
- *                that seeks the reel. The input + Send row.
+ *                that seeks the reel; selecting its text
+ *                is lobby_chat_select. The input + Send row.
  *                And the helper that appends the reel's
  *                position into the chat box.
  *********************************************************/
@@ -36,6 +37,7 @@
 #include "imgui.h"
 #include "imgui_internal.h"  /* window DC.NavHideHighlightOneFrame, NavCursorVisible */
 #include "lobby_internal.h"
+#include "lobby_chat_select.h"  /* the history's selection and Copy menu */
 #include "dialog_footer.h"  /* WBUI::DialogFooter — the docs dialog Close */
 extern "C" {
 #include "client_sim.h"
@@ -80,11 +82,12 @@ ImVec2 *lobbyChatBlockMax(void) {
     return &s_chat.blockMax;
 }
 
-/* Drop the chat rect and the pending refocus / nav-suppression flags on
- * lobby teardown, so a session left mid-send does not carry a focus
- * grab or a stale hole position into the next one. */
+/* Drop the chat rect, the pending refocus / nav-suppression flags and the
+ * history's selection on lobby teardown, so a session left mid-send does not
+ * carry a focus grab or a stale hole position into the next one. */
 void lobbyChatReset(void) {
     s_chat = LobbyChatState{};
+    lobbyChatSelectReset();
     lobbyChatDocsReset();
 }
 
@@ -206,7 +209,8 @@ static void lobbyRenderChatDocsBlock(const char *begin, const char *end,
     if (sz.y < ImGui::GetTextLineHeight()) sz.y = ImGui::GetTextLineHeight();
 
     ImGui::PushID(lineIndex);
-    if (ImGui::InvisibleButton("##botdocs", ImVec2(wrapW, sz.y))) {
+    if (ImGui::InvisibleButton("##botdocs", ImVec2(wrapW, sz.y)) &&
+        !lobbyChatSelectIsDragRelease()) {
         s_docs.wantOpen = true;
         s_docs.open     = true;
         s_docs.openIdx  = blk->brainIdx;
@@ -222,6 +226,7 @@ static void lobbyRenderChatDocsBlock(const char *begin, const char *end,
         col.y += (1.0f - col.y) * 0.35f;
         col.z += (1.0f - col.z) * 0.35f;
     }
+    lobbyChatSelectText(begin, end, pos, wrapW);
     ImGui::GetWindowDrawList()->AddText(NULL, 0.0f, pos,
                                         ImGui::GetColorU32(col),
                                         begin, end, wrapW);
@@ -454,11 +459,13 @@ static void lobbyRenderChatTimeLine(const char *begin, const char *end,
 
         if (tok == NULL) {
             if (segment > 0) ImGui::SameLine(0.0f, 0.0f);
+            lobbyChatSelectText(p, end, ImGui::GetCursorScreenPos(), 0.0f);
             ImGui::TextUnformatted(p, end);
             break;
         }
         if (tok > p) {
             if (segment > 0) ImGui::SameLine(0.0f, 0.0f);
+            lobbyChatSelectText(p, tok, ImGui::GetCursorScreenPos(), 0.0f);
             ImGui::TextUnformatted(p, tok);
             segment++;
         }
@@ -471,8 +478,9 @@ static void lobbyRenderChatTimeLine(const char *begin, const char *end,
         label[labelLen] = '\0';
 
         if (segment > 0) ImGui::SameLine(0.0f, 0.0f);
+        lobbyChatSelectText(tok, tokEnd, ImGui::GetCursorScreenPos(), 0.0f);
         ImGui::PushID(segment);
-        if (ImGui::TextLink(label)) {
+        if (ImGui::TextLink(label) && !lobbyChatSelectIsDragRelease()) {
             lvEmbedSeekToTime((mins * 60u + secs) * 1000u);
         }
         ImGui::PopID();
@@ -484,13 +492,6 @@ static void lobbyRenderChatTimeLine(const char *begin, const char *end,
 }
 #endif
 
-/* One chat history, the \n-separated blob the sim owns (read only — never
- * written to here). Runs of lines with no token are batched into a single
- * wrapped TextUnformatted, so a history without one renders as the same lone
- * blob draw it always did; only a line carrying a token is split up. Zero
- * vertical item spacing is what makes the two kinds of line stack at the pitch
- * a single text block would. With no reel to seek there is nothing to link, so
- * every line takes the plain path. */
 /* The chat history as it is shown: with the offensive word filter applied.
  * The sim's history keeps the words, because the lobby's bot-announce poll
  * searches it for the exact line it appended, and because the setting should
@@ -545,7 +546,25 @@ static const char *lobbyChatHistoryShown(const char *blob) {
     return slot->text;
 }
 
-void lobbyRenderChatHistory(const char *blob) {
+/* A run of plain lines, wrapped at the child's right edge so a full-length
+ * (128-char) message flows onto extra lines instead of running off the
+ * panel. */
+static void lobbyRenderChatRun(const char *begin, const char *end) {
+    const ImVec2 pos = ImGui::GetCursorScreenPos();
+
+    lobbyChatSelectText(begin, end, pos, ImGui::CalcWrapWidthForPos(pos, 0.0f));
+    ImGui::PushTextWrapPos(0.0f);
+    ImGui::TextUnformatted(begin, end);
+    ImGui::PopTextWrapPos();
+}
+
+/* Draw the history text. Runs of lines with no token are batched into a single
+ * wrapped TextUnformatted, so a history without one renders as the same lone
+ * blob draw it always did; only a line carrying a token is split up. Zero
+ * vertical item spacing is what makes the two kinds of line stack at the pitch
+ * a single text block would. With no reel to seek there is nothing to link, so
+ * every line takes the plain path. */
+static void lobbyDrawChatHistory(const char *blob) {
     /* Two things can make a line more than text: a reel timestamp to seek
      * (desktop only, and only while the reel is embedded) and a bot's
      * announce block, which is a link to that brain's docs. Either one puts
@@ -555,11 +574,6 @@ void lobbyRenderChatHistory(const char *blob) {
 #if BOLO_LOBBY_REEL
     if (lvEmbedIsActive()) perLine = true;
 #endif
-
-    if (blob == NULL) {
-        return;
-    }
-    blob = lobbyChatHistoryShown(blob);
 
     if (perLine) {
         const ImGuiStyle &style     = ImGui::GetStyle();
@@ -592,9 +606,7 @@ void lobbyRenderChatHistory(const char *blob) {
 #endif
             if (blk != NULL || isTime) {
                 if (runBegin != NULL) {
-                    ImGui::PushTextWrapPos(0.0f);
-                    ImGui::TextUnformatted(runBegin, runEnd);
-                    ImGui::PopTextWrapPos();
+                    lobbyRenderChatRun(runBegin, runEnd);
                     runBegin = NULL;
                 }
                 if (blk != NULL) {
@@ -618,19 +630,34 @@ void lobbyRenderChatHistory(const char *blob) {
             lineIndex++;
         }
         if (runBegin != NULL) {
-            ImGui::PushTextWrapPos(0.0f);
-            ImGui::TextUnformatted(runBegin, runEnd);
-            ImGui::PopTextWrapPos();
+            lobbyRenderChatRun(runBegin, runEnd);
         }
         ImGui::PopStyleVar();
         return;
     }
 
-    /* Wrap long lines at the child's right edge so a full-length (128-char)
-     * message flows onto extra lines instead of running off the panel. */
-    ImGui::PushTextWrapPos(0.0f);
-    ImGui::TextUnformatted(blob);
-    ImGui::PopTextWrapPos();
+    lobbyRenderChatRun(blob, blob + SDL_strlen(blob));
+}
+
+/* One chat history, the \n-separated blob the sim owns (read only — never
+ * written to here), filling the scrolling child window it is called in. The
+ * mouse can select and copy what is shown. The view follows new messages while
+ * it is at the bottom, except while a selection is being dragged out, when the
+ * drag does the scrolling. */
+void lobbyRenderChatHistory(const char *blob) {
+    if (blob == NULL) {
+        return;
+    }
+    blob = lobbyChatHistoryShown(blob);
+
+    lobbyChatSelectBegin(blob);
+    lobbyDrawChatHistory(blob);
+    lobbyChatSelectEnd(langGetText(STR_COPY), langGetText(STR_LV_COPY_ALL));
+
+    if (!lobbyChatSelectIsDragging() &&
+        ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 10.0f) {
+        ImGui::SetScrollHereY(1.0f);
+    }
 }
 
 /* Render the lobby chat InputText + Send button pair, with the

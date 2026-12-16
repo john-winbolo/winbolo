@@ -62,6 +62,7 @@ extern "C" {
 #include "../skin_preview.h"
 #include "../gfx_settings.h"
 #include "../tileloader.h"
+#include "../settings_locks.h"
 #include "../../lang.h"
 #include "../../../steam/steam_wrapper.h"
 #include "../workshop_sync.h"  /* workshopSyncGeneration — the skin picker */
@@ -155,6 +156,10 @@ extern "C" {
   void windowSetTankLabelLen(struct ClientSim *cs, labelLen newLen);
   void windowFullScreenChoose(bool on);
   bool clientSimSetPlayerName(struct ClientSim *cs, char *value);
+  void clientSimGetPlayerName(struct ClientSim *cs, char *value, size_t valueSize);
+  bool clientSimIsSinglePlayer(const struct ClientSim *cs);
+  bool clientSimIsSpectator(const struct ClientSim *cs);
+  void clientSimNetSendNameChange(struct ClientSim *cs, const char *newName);
 
 #if defined(__IPHONEOS__)
   bool iosCrashReportingGetEnabled(void);
@@ -170,6 +175,8 @@ static bool s_langInfoIconAttempted = false;
 /* Shared player-name edit buffer for the General tab, used by both settings
  * shells. Seeded from the persisted name via imguiSettingsSeedPlayerName(). */
 static char s_playerNameBuf[PLAYER_NAME_LEN];
+/* Why the last name applied from that buffer was refused, 0 for nothing. */
+static langid s_playerNameError = 0;
 
 /* Chain a Noto Sans CJK font into the atlas covering exactly the CJK
  * codepoints that appear in the picker's language-name labels. Without
@@ -227,21 +234,67 @@ static void chainPickerNameGlyphs(LangFileEntry *entries, int count,
     ImGui::GetIO().Fonts->AddFontFromMemoryTTF(data, sz, fontSize, &cfg);
 }
 
-/* Seed the shared player-name edit buffer from the persisted name. */
+/* Seed the shared player-name edit buffer from the persisted name, and drop
+ * the error about the name that was in it. */
 extern "C" void imguiSettingsSeedPlayerName(void) {
+    s_playerNameError = 0;
     s_playerNameBuf[0] = '\0';
     gameFrontGetPlayerName(s_playerNameBuf);
 }
 
+/* Hand the name in the edit buffer to the live sim, when there is one.
+ * Returns false when another player in the game has the name. */
+static bool settingsNameToSim(SettingsRenderCtx *ctx) {
+    if (ctx->cs == nullptr) return true;
+    /* A spectator has no player to rename: the name is for the next game. */
+    if (clientSimIsSpectator(ctx->cs)) return true;
+    /* The sim refuses the name the player already has, exactly as spelled; a
+     * change of capitals is a change. */
+    char current[PLAYER_NAME_LEN];
+    current[0] = '\0';
+    clientSimGetPlayerName(ctx->cs, current, sizeof(current));
+    if (strcmp(current, s_playerNameBuf) == 0) return true;
+    if (!clientSimSetPlayerName(ctx->cs, s_playerNameBuf)) return false;
+    /* A single player sim does not send the change on by itself. Its server
+     * holds the name the lobby's player list shows, so it is told here. */
+    if (ctx->inLobby && clientSimIsSinglePlayer(ctx->cs)) {
+        clientSimNetSendNameChange(ctx->cs, s_playerNameBuf);
+    }
+    return true;
+}
+
+/* Save the name in the edit buffer and use it in the live sim. Returns the
+ * error to show, 0 for none; a name somebody else has is not saved. */
+static langid settingsApplyName(SettingsRenderCtx *ctx) {
+    if (!settingsNameToSim(ctx)) return STR_DLGSETNAME_INUSE_ERR;
+    gameFrontSetPlayerName(s_playerNameBuf);
+    return 0;
+}
+
+/* What the server running in this process holds fixed for this shell. */
+static SettingsServerLock settingsServerLockNow(const SettingsRenderCtx *ctx) {
+    return settingsServerLock(ctx->inLobby, gameFrontGetServerSim() != nullptr,
+                              ctx->cs != nullptr &&
+                                  clientSimIsSinglePlayer(ctx->cs));
+}
+
+/* The line above greyed settings that says why they are. */
+static void settingsServerLockLine(SettingsServerLock lock) {
+    if (lock == SETTINGS_SERVER_LOCK_NONE) return;
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.85f, 0.4f, 1.0f));
+    ImGui::TextWrapped("%s", langGetText(STR_DLGSETTINGS_HOSTING_LOCKED));
+    ImGui::PopStyleColor();
+    ImGui::Spacing();
+}
+
 /* -------------------------------------------------------
- * General tab — player identity shared by the pre-game dialog
- * and the in-game overlay: the validated player-name control
+ * General tab — player identity shared by the pre-game dialog,
+ * the lobby's panel and the in-game overlay: the validated player-name control
  * (locked while signed in to WinBolo.net) and the WinBolo.net
  * account section.  ctx->cs is NULL pre-game; on a successful
  * name change the live sim is updated only when it is non-NULL.
  * ------------------------------------------------------- */
 extern "C" void imguiSettingsRenderGeneralTab(SettingsRenderCtx *ctx) {
-    static int lastNameError = 0;
     bool wbnActive = gameFrontGetWinbolonetUse();
     if (wbnActive) {
         /* Refresh the buffer from gameFront in case WBN login just set it */
@@ -251,12 +304,13 @@ extern "C" void imguiSettingsRenderGeneralTab(SettingsRenderCtx *ctx) {
      * changed: on the web, a network game's server refuses a name change
      * from a web player. A game the page runs itself (practice, the
      * tutorial) has a local server and keeps the control. */
-    bool nameLocked = wbnActive;
+    bool webNetworkGame = false;
 #ifdef __EMSCRIPTEN__
-    if (ctx->cs != nullptr && gameFrontGetServerSim() == nullptr) {
-        nameLocked = true;
-    }
+    webNetworkGame = ctx->cs != nullptr && gameFrontGetServerSim() == nullptr;
 #endif
+    const bool nameLocked = settingsNameLocked(
+        wbnActive, webNetworkGame,
+        ctx->inLobby && ctx->cs != nullptr && clientSimIsSpectator(ctx->cs));
     ImGui::TextUnformatted(langGetText(STR_DLGSETTINGS_PLAYERNAME));
     ImGui::SameLine();
     ImGui::SetNextItemWidth(dialogFontW(200.0f));
@@ -268,28 +322,26 @@ extern "C" void imguiSettingsRenderGeneralTab(SettingsRenderCtx *ctx) {
         PlayerNameValidationError nameErr = PLAYER_NAME_OK;
         if (playerNameValidate(s_playerNameBuf, validated, PLAYER_NAME_LEN, &nameErr)) {
             SDL_strlcpy(s_playerNameBuf, validated, PLAYER_NAME_LEN);
-            gameFrontSetPlayerName(s_playerNameBuf);
-            if (ctx->cs) clientSimSetPlayerName(ctx->cs, s_playerNameBuf);
-            lastNameError = 0;
+            s_playerNameError = settingsApplyName(ctx);
         } else {
             switch (nameErr) {
                 case PLAYER_NAME_ERR_EMPTY:
-                    lastNameError = STR_DLGSETNAME_BLANK_ERR;
+                    s_playerNameError = STR_DLGSETNAME_BLANK_ERR;
                     break;
                 case PLAYER_NAME_ERR_RESERVED_PREFIX:
-                    lastNameError = STR_DLGSETNAME_STAR_ERR;
+                    s_playerNameError = STR_DLGSETNAME_STAR_ERR;
                     break;
                 case PLAYER_NAME_ERR_RESERVED_SUFFIX:
-                    lastNameError = STR_NAME_INVALID_RESERVED_SUFFIX;
+                    s_playerNameError = STR_NAME_INVALID_RESERVED_SUFFIX;
                     break;
                 case PLAYER_NAME_ERR_MIXED_SCRIPTS:
-                    lastNameError = STR_NAME_INVALID_MIXED_SCRIPTS;
+                    s_playerNameError = STR_NAME_INVALID_MIXED_SCRIPTS;
                     break;
                 case PLAYER_NAME_ERR_INVALID_UTF8:
                 case PLAYER_NAME_ERR_DISALLOWED_CHAR:
                 case PLAYER_NAME_ERR_TOO_LONG:
                 default:
-                    lastNameError = STR_NAME_INVALID_CHARS;
+                    s_playerNameError = STR_NAME_INVALID_CHARS;
                     break;
             }
         }
@@ -304,28 +356,26 @@ extern "C" void imguiSettingsRenderGeneralTab(SettingsRenderCtx *ctx) {
             PlayerNameValidationError nameErr = PLAYER_NAME_OK;
             if (playerNameValidate(s_playerNameBuf, validated, PLAYER_NAME_LEN, &nameErr)) {
                 SDL_strlcpy(s_playerNameBuf, validated, PLAYER_NAME_LEN);
-                gameFrontSetPlayerName(s_playerNameBuf);
-                if (ctx->cs) clientSimSetPlayerName(ctx->cs, s_playerNameBuf);
-                lastNameError = 0;
+                s_playerNameError = settingsApplyName(ctx);
             } else {
                 switch (nameErr) {
                     case PLAYER_NAME_ERR_EMPTY:
-                        lastNameError = STR_DLGSETNAME_BLANK_ERR;
+                        s_playerNameError = STR_DLGSETNAME_BLANK_ERR;
                         break;
                     case PLAYER_NAME_ERR_RESERVED_PREFIX:
-                        lastNameError = STR_DLGSETNAME_STAR_ERR;
+                        s_playerNameError = STR_DLGSETNAME_STAR_ERR;
                         break;
                     case PLAYER_NAME_ERR_RESERVED_SUFFIX:
-                        lastNameError = STR_NAME_INVALID_RESERVED_SUFFIX;
+                        s_playerNameError = STR_NAME_INVALID_RESERVED_SUFFIX;
                         break;
                     case PLAYER_NAME_ERR_MIXED_SCRIPTS:
-                        lastNameError = STR_NAME_INVALID_MIXED_SCRIPTS;
+                        s_playerNameError = STR_NAME_INVALID_MIXED_SCRIPTS;
                         break;
                     case PLAYER_NAME_ERR_INVALID_UTF8:
                     case PLAYER_NAME_ERR_DISALLOWED_CHAR:
                     case PLAYER_NAME_ERR_TOO_LONG:
                     default:
-                        lastNameError = STR_NAME_INVALID_CHARS;
+                        s_playerNameError = STR_NAME_INVALID_CHARS;
                         break;
                 }
             }
@@ -336,13 +386,13 @@ extern "C" void imguiSettingsRenderGeneralTab(SettingsRenderCtx *ctx) {
     if (wbnActive) {
         ImGui::TextUnformatted(langGetText(STR_DLGSETNAME_WBN_LOCKED));
     }
-    if (lastNameError != 0) {
+    if (s_playerNameError != 0) {
         ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.4f, 1.0f),
-                           "%s", langGetText(lastNameError));
+                           "%s", langGetText(s_playerNameError));
     }
 
     ImGui::Spacing();
-    imguiWinbolonetDrawSection(ctx->inGame);
+    imguiWinbolonetDrawSection(ctx->inGame || ctx->inLobby);
 #if !defined(__EMSCRIPTEN__)
     /* The web build sells through no store and links no store layer. */
     imguiSupporterDrawSection();
@@ -1806,6 +1856,10 @@ extern "C" void imguiSettingsRenderSoundTab(SettingsRenderCtx *ctx) {
  * ------------------------------------------------------- */
 extern "C" void imguiSettingsRenderGameHudTab(SettingsRenderCtx *ctx) {
     struct ClientSim *cs = ctx->cs;
+    /* The pillbox and base labels repaint the game's status panels. A lobby
+       has none, so there only the setting changes, and the panels read it when
+       the game starts. */
+    struct ClientSim *roundCs = ctx->inLobby ? nullptr : ctx->cs;
     /* ---- Auto scrolling ---- */
     {
         bool as = (bool)autoScrollingEnabled;
@@ -1827,6 +1881,8 @@ extern "C" void imguiSettingsRenderGameHudTab(SettingsRenderCtx *ctx) {
     {
         bool gs = (bool)showGunsight;
         if (ImGui::Checkbox(langGetText(STR_MENU_SHOW_GUNSIGHT), &gs)) {
+            /* In a lobby too: the player's tank is already there, and the web
+               client does not set its gunsight again when the game starts. */
             windowShowGunsight_toggle(ctx->cs);
         }
     }
@@ -1863,11 +1919,11 @@ extern "C" void imguiSettingsRenderGameHudTab(SettingsRenderCtx *ctx) {
     }
     {
         bool pl = (bool)showPillLabels;
-        if (ImGui::Checkbox(langGetText(STR_MENU_PILLBOX_LABELS), &pl)) windowShowPillLabels_toggle(cs);
+        if (ImGui::Checkbox(langGetText(STR_MENU_PILLBOX_LABELS), &pl)) windowShowPillLabels_toggle(roundCs);
     }
     {
         bool bl = (bool)showBaseLabels;
-        if (ImGui::Checkbox(langGetText(STR_MENU_BASE_LABELS), &bl)) windowShowBaseLabels_toggle(cs);
+        if (ImGui::Checkbox(langGetText(STR_MENU_BASE_LABELS), &bl)) windowShowBaseLabels_toggle(roundCs);
     }
 
     /* ---- Messages ---- */
@@ -2003,10 +2059,13 @@ static void hostingLabel(langid label) {
 /* -------------------------------------------------------
  * Hosting tab — settings for the server the client spins up
  * when hosting from the game finder.  Shared by the pre-game
- * dialog and the in-game overlay.
+ * dialog, the lobby's panel and the in-game overlay.
  * ------------------------------------------------------- */
 extern "C" void imguiSettingsRenderHostingTab(SettingsRenderCtx *ctx) {
-    (void)ctx;
+    const SettingsServerLock lock = settingsServerLockNow(ctx);
+    const bool rulesLocked = lock != SETTINGS_SERVER_LOCK_NONE;
+    settingsServerLockLine(lock);
+    ImGui::BeginDisabled(lock == SETTINGS_SERVER_LOCK_ALL);
 
     /* ---- Port ---- */
     {
@@ -2143,6 +2202,7 @@ extern "C" void imguiSettingsRenderHostingTab(SettingsRenderCtx *ctx) {
     }
 
     /* ---- Map scripts ---- */
+    ImGui::BeginDisabled(rulesLocked);
     {
         bool runScripts = gameFrontHostingScripts;
         if (ImGui::Checkbox(langGetText(STR_DLGSETTINGS_HOSTING_SCRIPTS),
@@ -2297,6 +2357,7 @@ extern "C" void imguiSettingsRenderHostingTab(SettingsRenderCtx *ctx) {
         ImGui::PopID();
 #endif
     }
+    ImGui::EndDisabled();
 
     /* ---- Map uploads ---- */
     {
@@ -2576,6 +2637,7 @@ extern "C" void imguiSettingsRenderHostingTab(SettingsRenderCtx *ctx) {
      * them from the lobby once the game is up, and this dialog has no
      * path into a running game.  The setters persist to prefs and clamp
      * the seconds, so the values go through them untouched. */
+    ImGui::BeginDisabled(rulesLocked);
     {
         int policy, secs;
         bool policyEdited, secsEdited;
@@ -2676,15 +2738,81 @@ extern "C" void imguiSettingsRenderHostingTab(SettingsRenderCtx *ctx) {
          *
          * saveCustom is true: everything these controls hold was typed in
          * here by hand, so a set that matches no preset is a set the
-         * player made and is worth keeping. */
-        VisibilitySettings chosen;
-        gameFrontGetVisibilitySettings(&chosen);
-        gameFrontRememberVisibility(&chosen, true);
+         * player made and is worth keeping.
+         *
+         * Not while they are locked: the lobby behind this panel is then
+         * writing its live settings into the same preferences, and what it
+         * passes through while a preset goes on is not a set the player
+         * made. */
+        if (!rulesLocked) {
+            VisibilitySettings chosen;
+            gameFrontGetVisibilitySettings(&chosen);
+            gameFrontRememberVisibility(&chosen, true);
+        }
     }
+    ImGui::EndDisabled();
+    ImGui::EndDisabled();
 
     ImGui::Spacing();
     ImGui::TextDisabled("%s", langGetText(STR_DLGSETTINGS_HOSTING_APPLYNOTE));
 }
+
+#if !defined(__EMSCRIPTEN__)
+/* -------------------------------------------------------
+ * Network tab — port mapping, NAT traversal and the news
+ * popup.  Shared by the pre-game dialog and the lobby's panel.
+ * ------------------------------------------------------- */
+extern "C" void imguiSettingsRenderNetworkTab(SettingsRenderCtx *ctx) {
+#if !BOLO_MOBILE
+    const SettingsServerLock lock = settingsServerLockNow(ctx);
+    settingsServerLockLine(lock == SETTINGS_SERVER_LOCK_ALL
+                               ? lock : SETTINGS_SERVER_LOCK_NONE);
+    /* Port mapping and NAT traversal are not built for iOS. */
+    ImGui::TextUnformatted(langGetText(STR_DLGSETTINGS_NET_HELP));
+    ImGui::Spacing();
+    ImGui::BeginDisabled(lock == SETTINGS_SERVER_LOCK_ALL);
+    {
+        bool b = gameFrontUseUpnp;
+        if (ImGui::Checkbox(langGetText(STR_DLGSETTINGS_USE_UPNP), &b)) {
+            gameFrontUseUpnp = b;
+        }
+    }
+    {
+        bool b = gameFrontUseNatTraversal;
+        if (ImGui::Checkbox(langGetText(STR_DLGSETTINGS_USE_NATTRAV), &b)) {
+            gameFrontUseNatTraversal = b;
+        }
+    }
+    ImGui::EndDisabled();
+#else
+    (void)ctx;
+#endif
+    {
+        const char *cur = newsPrefGetAutoShow();
+        /* "unset" and "show" both default the checkbox to
+         * checked; only an explicit "dontShow" unchecks it.
+         * Toggling never writes "unset". */
+        bool b = (strcmp(cur, "dontShow") != 0);
+        if (ImGui::Checkbox(langGetText(STR_DLGSETTINGS_NEWS_AUTOSHOW), &b)) {
+            newsPrefSetAutoShow(b ? "show" : "dontShow");
+        }
+    }
+}
+#endif
+
+#if defined(__IPHONEOS__)
+extern "C" void imguiSettingsRenderCrashReporting(void) {
+    /* ---- Crash Reporting ---- */
+    ImGui::SeparatorText(langGetText(STR_DLGSETTINGS_CRASH_REPORTING));
+    bool cr = iosCrashReportingGetEnabled();
+    if (ImGui::Checkbox(langGetText(STR_DLGSETTINGS_ENABLE_CRASH), &cr)) {
+        iosCrashReportingSetEnabled(cr);
+    }
+    ImGui::TextWrapped("%s", langGetText(STR_DLGSETTINGS_CRASH_HELP));
+    ImGui::Spacing();
+    ImGui::TextDisabled("%s", langGetText(STR_DLGSETTINGS_CRASH_NEXTLAUNCH));
+}
+#endif
 
 /* The blocking settings loop.  inTool is the call of the map editor or the
  * Log Viewer run inside WinBolo: the tool already has the window at the size
@@ -2969,15 +3097,7 @@ static void settingsShowLoop(bool inTool, SDL_Texture *backdrop,
                 }
 
 #if defined(__IPHONEOS__)
-                /* ---- Crash Reporting ---- */
-                ImGui::SeparatorText(langGetText(STR_DLGSETTINGS_CRASH_REPORTING));
-                bool cr = iosCrashReportingGetEnabled();
-                if (ImGui::Checkbox(langGetText(STR_DLGSETTINGS_ENABLE_CRASH), &cr)) {
-                    iosCrashReportingSetEnabled(cr);
-                }
-                ImGui::TextWrapped("%s", langGetText(STR_DLGSETTINGS_CRASH_HELP));
-                ImGui::Spacing();
-                ImGui::TextDisabled("%s", langGetText(STR_DLGSETTINGS_CRASH_NEXTLAUNCH));
+                imguiSettingsRenderCrashReporting();
 #endif
                 ImGui::EndChild();
                 ImGui::EndTabItem();
@@ -3044,87 +3164,7 @@ static void settingsShowLoop(bool inTool, SDL_Texture *backdrop,
                     s_pgForceTab == STAB_LAST ? ImGuiTabItemFlags_SetSelected : 0)) {
                 s_pgActiveTab = STAB_LAST;
                 ImGui::BeginChild("##networkPanel", ImVec2(0, 0), ImGuiChildFlags_NavFlattened);
-#if !BOLO_MOBILE
-                /* Port mapping and NAT traversal are not built for iOS. */
-                ImGui::TextUnformatted(langGetText(STR_DLGSETTINGS_NET_HELP));
-                ImGui::Spacing();
-                {
-                    bool b = gameFrontUseUpnp;
-                    if (ImGui::Checkbox(langGetText(STR_DLGSETTINGS_USE_UPNP), &b)) {
-                        gameFrontUseUpnp = b;
-                    }
-                }
-                {
-                    bool b = gameFrontUseNatTraversal;
-                    if (ImGui::Checkbox(langGetText(STR_DLGSETTINGS_USE_NATTRAV), &b)) {
-                        gameFrontUseNatTraversal = b;
-                    }
-                }
-#endif
-                {
-                    const char *cur = newsPrefGetAutoShow();
-                    /* "unset" and "show" both default the checkbox to
-                     * checked; only an explicit "dontShow" unchecks it.
-                     * Toggling never writes "unset". */
-                    bool b = (strcmp(cur, "dontShow") != 0);
-                    if (ImGui::Checkbox(langGetText(STR_DLGSETTINGS_NEWS_AUTOSHOW), &b)) {
-                        newsPrefSetAutoShow(b ? "show" : "dontShow");
-                    }
-                }
-#if !BOLO_MOBILE && !defined(WINBOLO_HIDE_LOBBY_BOT_HOSTS)
-                /* This computer's Bot Host Max slots, before a join: the
-                 * same saved setting as the lobby's Max slots box (Auto,
-                 * 0 to 16). 0 runs no Bot Host here at all. */
-                {
-                    const int max = botHostEmbedGetMax();
-                    char preview[32];
-                    if (max < 0) {
-                        SDL_strlcpy(preview,
-                                    langGetText(STR_DLGSETTINGS_BOTHOST_MAX_AUTO),
-                                    sizeof(preview));
-                    } else {
-                        SDL_snprintf(preview, sizeof(preview), "%d", max);
-                    }
-                    ImGui::AlignTextToFramePadding();
-                    ImGui::TextUnformatted(langGetText(STR_DLGSETTINGS_BOTHOST_MAX));
-                    if (ImGui::IsItemHovered()) {
-                        ImGui::SetTooltip("%s", langGetText(STR_DLGSETTINGS_BOTHOST_MAX_TIP));
-                    }
-                    ImGui::SameLine();
-                    const ImGuiStyle &st = ImGui::GetStyle();
-                    ImGui::SetNextItemWidth(
-                        SDL_max(ImGui::CalcTextSize("00").x,
-                              ImGui::CalcTextSize(preview).x)
-                        + st.FramePadding.x * 2.0f + ImGui::GetFrameHeight());
-                    int picked = max;
-                    if (ImGui::BeginCombo("##bothostmax", preview)) {
-                        for (int v = BOT_HOST_MAX_AUTO; v <= BOT_HOST_MAX_TOP; v++) {
-                            char item[32];
-                            if (v < 0) {
-                                SDL_strlcpy(item,
-                                            langGetText(STR_DLGSETTINGS_BOTHOST_MAX_AUTO),
-                                            sizeof(item));
-                            } else {
-                                SDL_snprintf(item, sizeof(item), "%d", v);
-                            }
-                            ImGui::PushID(v + 1);
-                            if (ImGui::Selectable(item, v == max)) picked = v;
-                            if (v == max) ImGui::SetItemDefaultFocus();
-                            ImGui::PopID();
-                        }
-                        ImGui::EndCombo();
-                    } else if (ImGui::IsItemHovered()) {
-                        ImGui::SetTooltip("%s", langGetText(STR_DLGSETTINGS_BOTHOST_MAX_TIP));
-                    }
-                    if (picked != max) {
-                        char text[16];
-                        botHostMaxFormat(picked, text, sizeof(text));
-                        prefsSetString(BOT_HOST_MAX_PREFS_SECTION,
-                                       BOT_HOST_MAX_PREFS_KEY, text);
-                        botHostEmbedSetMax(picked);
-                    }
-                }
-#endif
+                imguiSettingsRenderNetworkTab(&ctx);
                 ImGui::EndChild();
                 ImGui::EndTabItem();
             }
