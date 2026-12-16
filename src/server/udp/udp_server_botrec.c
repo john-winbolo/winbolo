@@ -906,7 +906,15 @@ static void recMergeDropUnplaced(RecMergeJob *j) {
  * an upload are checked as they come; this checks what the merge itself
  * writes, which can be much more than the upload. */
 static bool recMergeGoOn(const char *outPath) {
-    return !recDiskLow(outPath);
+    /* The folder of the file: Windows' free space call takes a folder. */
+    char dir[FILENAME_MAX];
+    char *cut, *cut2;
+    SDL_strlcpy(dir, outPath, sizeof(dir));
+    cut = strrchr(dir, '/');
+    cut2 = strrchr(dir, '\\');
+    if (cut2 != NULL && (cut == NULL || cut2 > cut)) cut = cut2;
+    if (cut != NULL && cut != dir) *cut = '\0';
+    return !recDiskLow(dir);
 }
 
 static int SDLCALL recMergeThread(void *data) {

@@ -833,6 +833,30 @@ static bool copyUntilTick(LineIn *in, LineOut *out, bool includeCurrent) {
     return true;
 }
 
+/* The most text the host's file at path may unpack to. */
+static uint64_t print2HostMax(const char *path) {
+    SDL_PathInfo pi;
+    if (!SDL_GetPathInfo(path, &pi)) return BRAINREC_PRINT2_HOST_SLACK;
+    return (uint64_t)pi.size * BRAINREC_PRINT2_HOST_RATIO +
+           BRAINREC_PRINT2_HOST_SLACK;
+}
+
+bool brainRecPrint2HostWithinLimit(const char *path) {
+    LineIn in;
+    bool ok;
+    memset(&in, 0, sizeof in);
+    in.f = brainRecInOpen(path);
+    if (in.f == NULL) return false;
+    in.maxBytes = print2HostMax(path);
+    lineNext(&in);
+    while (in.have) lineNext(&in);
+    ok = !in.failed && !in.tooBig && !in.tooLong && !brainRecInError(in.f);
+    brainRecInClose(in.f);
+    free(in.buf);
+    free(in.line);
+    return ok;
+}
+
 bool brainRecMergePrint2(const char *a, const char *b, const char *outPath,
                          BrainLogFormat outFmt) {
     LineIn ia, ib;
@@ -850,11 +874,7 @@ bool brainRecMergePrint2(const char *a, const char *b, const char *outPath,
          * BRAINREC_PRINT2_HOST_RATIO times its size on disk (and a little
          * more for a very small file), so a small compressed file cannot
          * be made to fill the disk or hold the merge for hours. */
-        SDL_PathInfo pi;
-        if (SDL_GetPathInfo(b, &pi)) {
-            ib.maxBytes = (uint64_t)pi.size * BRAINREC_PRINT2_HOST_RATIO +
-                          BRAINREC_PRINT2_HOST_SLACK;
-        }
+        ib.maxBytes = print2HostMax(b);
     }
     /* The text size is not known before reading, so zstd keeps its full
      * window. */
@@ -1065,7 +1085,22 @@ static bool mergeDirLocked(const char *sessionDir, const char *hostDir,
             if (!pathExists(dst)) {
                 snprintf(dst, sizeof dst, "%s/%s%s", sessionDir, plain, BRAINLOG_GZIP_EXT);
             }
-            if (!pathExists(dst)) {
+            bool isPrint2 = strncmp(plain, "print2_bot", 10) == 0 &&
+                            endsWith(plain, ".log");
+            /* A host's print2 log becomes the bot's log, and a later
+             * upload of the block is merged into it with no limit on this
+             * side. So it is checked now, as a merged one is: a small
+             * compressed file that unpacks to very much text never takes
+             * the log's name. */
+            bool tooBig = isPrint2 && !pathExists(dst) &&
+                          !brainRecPrint2HostWithinLimit(src);
+            if (tooBig) {
+                logLine(log, logCtx, "brain_record_merge: %s unpacks to more "
+                        "than %u times its size, or cannot be read; it is not "
+                        "the bot's log", src,
+                        (unsigned)BRAINREC_PRINT2_HOST_RATIO);
+                allOk = false;
+            } else if (!pathExists(dst)) {
                 snprintf(dst, sizeof dst, "%s/%s", sessionDir, name);
                 if (!moveFile(src, dst)) {
                     logLine(log, logCtx, "brain_record_merge: cannot move %s", src);
@@ -1073,7 +1108,7 @@ static bool mergeDirLocked(const char *sessionDir, const char *hostDir,
                 }
                 continue;
             }
-            if (strncmp(plain, "print2_bot", 10) == 0 && endsWith(plain, ".log")) {
+            if (!tooBig && isPrint2) {
                 /* The merged log keeps the form of the server's file. */
                 char tmp[1200];
                 snprintf(tmp, sizeof tmp, "%s.merge.tmp", dst);

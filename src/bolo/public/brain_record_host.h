@@ -250,6 +250,13 @@ char *brainRecLegendAddSlot(const char *legend, int slot,
 typedef bool (*BrainRecMergeGoOnFn)(const char *outPath);
 void brainRecMergeSetGoOn(BrainRecMergeGoOnFn fn);
 
+/* True when the host's print2 log at path (plain, gzip or zstd) can be
+ * read to its end and unpacks to at most BRAINREC_PRINT2_HOST_RATIO times
+ * its size on disk plus BRAINREC_PRINT2_HOST_SLACK, with no line past
+ * BRAINREC_PRINT2_LINE_MAX. The merge asks this before a host's log takes
+ * the name of a bot's log. */
+bool brainRecPrint2HostWithinLimit(const char *path);
+
 /* Merge print2 logs: both files are runs of "===TICK n===" blocks (any
  * lines before the first block are kept at the top). The blocks of both
  * are written to outPath in tick order, a's first on equal ticks. Each

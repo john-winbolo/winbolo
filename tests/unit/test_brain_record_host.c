@@ -2080,7 +2080,40 @@ int run_brainrec_print2_host_too_big(void) {
     merged = brainRecMergePrint2(a, b, out, BRAINLOG_ZSTD);
     UT_ASSERT_MSG(!merged, "a host log past the ratio merged");
     UT_ASSERT_MSG(!SDL_GetPathInfo(out, &pi), "the output file was kept");
+    UT_ASSERT(!brainRecPrint2HostWithinLimit(b));
+    UT_ASSERT(brainRecPrint2HostWithinLimit(a));
+    UT_ASSERT(!brainRecPrint2HostWithinLimit("/nonexistent-ut652/x.log"));
     (void)SDL_RemovePath(b);
+
+    /* 1b. The same file as the first log of a bot (the session has none
+     * yet), under the plain name: it must not take the bot's log name. A
+     * second upload would be merged into it, and the first file is then
+     * unpacked with no limit. */
+    {
+        char sess[1100], stage[1100], p2[1200];
+        snprintf(sess, sizeof(sess), "%s/sess", dir);
+        snprintf(stage, sizeof(stage), "%s/stage", dir);
+        UT_ASSERT(SDL_CreateDirectory(sess));
+        UT_ASSERT(SDL_CreateDirectory(stage));
+        snprintf(p2, sizeof(p2), "%s/print2_bot1.log", stage);
+        UT_ASSERT(tbrWriteZst(p2, big));
+        (void)brainRecMergeDir(sess, stage, "h", NULL, NULL, NULL, NULL);
+        snprintf(p2, sizeof(p2), "%s/print2_bot1.log", sess);
+        UT_ASSERT_MSG(!SDL_GetPathInfo(p2, &pi),
+                      "a host log past the ratio became the bot's log");
+        snprintf(p2, sizeof(p2), "%s/print2_bot1.log.zst", sess);
+        UT_ASSERT(!SDL_GetPathInfo(p2, &pi));
+        /* A small log does take the name. */
+        snprintf(p2, sizeof(p2), "%s/print2_bot1.log", stage);
+        (void)SDL_RemovePath(p2);
+        UT_ASSERT(tbrWriteText(p2, "===TICK 4===\nh4\n", false));
+        (void)brainRecMergeDir(sess, stage, "h", NULL, NULL, NULL, NULL);
+        snprintf(p2, sizeof(p2), "%s/print2_bot1.log", sess);
+        UT_ASSERT_MSG(SDL_GetPathInfo(p2, &pi),
+                      "a small host log did not become the bot's log");
+        (void)brainRecRemoveTree(dir, sess, NULL, NULL);
+        (void)brainRecRemoveTree(dir, stage, NULL, NULL);
+    }
 
     /* 2. The same text as a plain file is within the ratio. The check's
      * no stops it; with no check it merges. */
