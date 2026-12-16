@@ -94,6 +94,7 @@ add_library(server_sim_static STATIC
     sim/server_sim_callbacks.c
     sim/server_sim_snapshot.c
     sim/server_sim_round.c
+    sim/server_sim_result.c
     sim/server_sim_lifecycle_local.c
     sim/server_sim_maps.c
     sim/server_sim_vote.c
@@ -103,6 +104,7 @@ add_library(server_sim_static STATIC
     sim/server_sim_tick.c
     sim/server_sim_scenario.c
     sim/server_sim_memory.c
+    sim/server_sim_pause.c
 )
 
 bolo_apply_include_rules(server_sim_static sim_owner)

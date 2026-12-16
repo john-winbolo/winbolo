@@ -1,0 +1,406 @@
+{
+  "format": 1,
+  "tool": {
+    "name": "wbvsummary",
+    "version": "1.0.0",
+    "git": "test"
+  },
+  "source": {
+    "log_version": 2,
+    "game_version": "1.8.9",
+    "wbn_key": "",
+    "created_unix": 1782194375,
+    "inflated_bytes": 2243,
+    "attribution": null,
+    "scripts": false
+  },
+  "decode": {
+    "status": "ok",
+    "stopped_ms": null,
+    "warnings": ["no_attribution"]
+  },
+  "settings": {
+    "game_type": "open",
+    "hidden_mines": false,
+    "ai": "none",
+    "password": false,
+    "max_players": 16,
+    "time_limit_min": null,
+    "ranked": null,
+    "scenario": null
+  },
+  "log": {
+    "total_ms": 80,
+    "main_round": 0
+  },
+  "rounds": [
+    {
+      "n": 1,
+      "map": {
+        "name": "Everard Island",
+        "pills": 16,
+        "bases": 11,
+        "starts": 16,
+        "bounds": [76, 100, 184, 156],
+        "canon_hash": "30814307a9dcc3ace8080c7d69096f306ba3986f87b308b728863c10343d71f5"
+      },
+      "time": {
+        "start_ms": 20,
+        "end_ms": 80,
+        "first_join_ms": 20,
+        "last_leave_ms": 80,
+        "play_ms": 60,
+        "empty_ms": 0,
+        "paused_ms": 0,
+        "clock": "approx"
+      },
+      "result": {
+        "reason": "none",
+        "winner_team": null,
+        "decided_ms": null
+      },
+      "teams": [
+        {"team": 1, "players": [0], "result": null, "pills_end": 0, "bases_end": 0},
+        {"team": 2, "players": [1], "result": null, "pills_end": 0, "bases_end": 0}
+      ],
+      "players": [
+        {
+          "pid": 0,
+          "slot": 0,
+          "name": "Tester",
+          "bot": false,
+          "account": null,
+          "joined_ms": 20,
+          "left_ms": null,
+          "present_ms": 60,
+          "team": 1,
+          "stats": {
+            "kills": 0,
+            "deaths": 0,
+            "deaths_tank": null,
+            "deaths_pillbox": null,
+            "deaths_mine": null,
+            "deaths_drown": null,
+            "deaths_other": null,
+            "suicides": null,
+            "builders_lost": 0,
+            "builder_kills": null,
+            "pill_captures": 0,
+            "pill_steals": 0,
+            "base_captures": 0,
+            "base_steals": 0,
+            "ally_captures": null,
+            "pills_placed": 0,
+            "pills_destroyed": null,
+            "pill_pickups": 0,
+            "trees_farmed": null,
+            "trees_wasted": null,
+            "mines_laid": null,
+            "shells_fired": null,
+            "shell_hits": null,
+            "damage_tanks": null,
+            "damage_pills": null,
+            "damage_bases": null,
+            "damage_taken": null,
+            "most_pills_dropped": null,
+            "distance": 0,
+            "alive_ms": 60,
+            "idle_ms": 0,
+            "pills_end": 0,
+            "bases_end": 0,
+            "kills_of": null
+          }
+        },
+        {
+          "pid": 1,
+          "slot": 1,
+          "name": "Joiner",
+          "bot": false,
+          "account": false,
+          "joined_ms": 60,
+          "left_ms": null,
+          "present_ms": 20,
+          "team": 2,
+          "stats": {
+            "kills": 0,
+            "deaths": 0,
+            "deaths_tank": null,
+            "deaths_pillbox": null,
+            "deaths_mine": null,
+            "deaths_drown": null,
+            "deaths_other": null,
+            "suicides": null,
+            "builders_lost": 0,
+            "builder_kills": null,
+            "pill_captures": 0,
+            "pill_steals": 0,
+            "base_captures": 0,
+            "base_steals": 0,
+            "ally_captures": null,
+            "pills_placed": 0,
+            "pills_destroyed": null,
+            "pill_pickups": 0,
+            "trees_farmed": null,
+            "trees_wasted": null,
+            "mines_laid": null,
+            "shells_fired": null,
+            "shell_hits": null,
+            "damage_tanks": null,
+            "damage_pills": null,
+            "damage_bases": null,
+            "damage_taken": null,
+            "most_pills_dropped": null,
+            "distance": 0,
+            "alive_ms": 20,
+            "idle_ms": 0,
+            "pills_end": 0,
+            "bases_end": 0,
+            "kills_of": null
+          }
+        }
+      ],
+      "ownership": {
+        "pills": [
+          {
+            "i": 0,
+            "x": 91,
+            "y": 145,
+            "changes": [
+              [20, -1, 0, 91, 145]
+            ]
+          },
+          {
+            "i": 1,
+            "x": 99,
+            "y": 110,
+            "changes": [
+              [20, -1, 0, 99, 110]
+            ]
+          },
+          {
+            "i": 2,
+            "x": 95,
+            "y": 116,
+            "changes": [
+              [20, -1, 0, 95, 116]
+            ]
+          },
+          {
+            "i": 3,
+            "x": 84,
+            "y": 117,
+            "changes": [
+              [20, -1, 0, 84, 117]
+            ]
+          },
+          {
+            "i": 4,
+            "x": 112,
+            "y": 108,
+            "changes": [
+              [20, -1, 0, 112, 108]
+            ]
+          },
+          {
+            "i": 5,
+            "x": 129,
+            "y": 107,
+            "changes": [
+              [20, -1, 0, 129, 107]
+            ]
+          },
+          {
+            "i": 6,
+            "x": 171,
+            "y": 110,
+            "changes": [
+              [20, -1, 0, 171, 110]
+            ]
+          },
+          {
+            "i": 7,
+            "x": 174,
+            "y": 120,
+            "changes": [
+              [20, -1, 0, 174, 120]
+            ]
+          },
+          {
+            "i": 8,
+            "x": 174,
+            "y": 124,
+            "changes": [
+              [20, -1, 0, 174, 124]
+            ]
+          },
+          {
+            "i": 9,
+            "x": 154,
+            "y": 146,
+            "changes": [
+              [20, -1, 0, 154, 146]
+            ]
+          },
+          {
+            "i": 10,
+            "x": 94,
+            "y": 135,
+            "changes": [
+              [20, -1, 0, 94, 135]
+            ]
+          },
+          {
+            "i": 11,
+            "x": 105,
+            "y": 137,
+            "changes": [
+              [20, -1, 0, 105, 137]
+            ]
+          },
+          {
+            "i": 12,
+            "x": 113,
+            "y": 137,
+            "changes": [
+              [20, -1, 0, 113, 137]
+            ]
+          },
+          {
+            "i": 13,
+            "x": 108,
+            "y": 127,
+            "changes": [
+              [20, -1, 0, 108, 127]
+            ]
+          },
+          {
+            "i": 14,
+            "x": 108,
+            "y": 120,
+            "changes": [
+              [20, -1, 0, 108, 120]
+            ]
+          },
+          {
+            "i": 15,
+            "x": 173,
+            "y": 137,
+            "changes": [
+              [20, -1, 0, 173, 137]
+            ]
+          }
+        ],
+        "bases": [
+          {
+            "i": 0,
+            "x": 129,
+            "y": 104,
+            "changes": [
+              [20, -1]
+            ]
+          },
+          {
+            "i": 1,
+            "x": 175,
+            "y": 105,
+            "changes": [
+              [20, -1]
+            ]
+          },
+          {
+            "i": 2,
+            "x": 86,
+            "y": 110,
+            "changes": [
+              [20, -1]
+            ]
+          },
+          {
+            "i": 3,
+            "x": 174,
+            "y": 122,
+            "changes": [
+              [20, -1]
+            ]
+          },
+          {
+            "i": 4,
+            "x": 121,
+            "y": 123,
+            "changes": [
+              [20, -1]
+            ]
+          },
+          {
+            "i": 5,
+            "x": 108,
+            "y": 124,
+            "changes": [
+              [20, -1]
+            ]
+          },
+          {
+            "i": 6,
+            "x": 139,
+            "y": 125,
+            "changes": [
+              [20, -1]
+            ]
+          },
+          {
+            "i": 7,
+            "x": 109,
+            "y": 139,
+            "changes": [
+              [20, -1]
+            ]
+          },
+          {
+            "i": 8,
+            "x": 85,
+            "y": 141,
+            "changes": [
+              [20, -1]
+            ]
+          },
+          {
+            "i": 9,
+            "x": 165,
+            "y": 146,
+            "changes": [
+              [20, -1]
+            ]
+          },
+          {
+            "i": 10,
+            "x": 126,
+            "y": 152,
+            "changes": [
+              [20, -1]
+            ]
+          }
+        ]
+      },
+      "held": {
+        "teams": [1, 2],
+        "pills": [
+          [20, 0, 0, 16],
+          [80, 0, 0, 16]
+        ],
+        "bases": [
+          [20, 0, 0, 11],
+          [80, 0, 0, 11]
+        ]
+      },
+      "events": [
+        {"ms": 20, "type": "round_start"},
+        {"ms": 20, "type": "join", "a": 0},
+        {"ms": 60, "type": "join", "a": 1},
+        {"ms": 80, "type": "round_end"}
+      ],
+      "events_truncated": false,
+      "awards": [],
+      "highlights": []
+    }
+  ]
+}

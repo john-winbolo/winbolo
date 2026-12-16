@@ -66,6 +66,10 @@ typedef struct {
   bool hasLobby;                             /* "has_lobby" */
   bool allowNewPlayers;                      /* "allow_new_players" */
   bool autoLock;                             /* "auto_lock" */
+  bool allowGuests;                          /* "allow_guests": logged-out web
+                                              * players may join; absent = false.
+                                              * WinBolo.net reports false for
+                                              * ranked games. */
   bool allowSpectators;                      /* "allow_spectators" (deferred; parsed, default false) */
   int  spectatorCount;                       /* "spectator_count" (deferred; default 0) */
   bool timeLimit;                            /* "time_limit" */
@@ -141,7 +145,8 @@ bool wbnServerListPickAddress(const WbnServerListEntry *e, bool haveV4Route,
 *NAME:          wbnFetchServerList
 *PURPOSE:
 * Issues an unsigned GET /api/v1/games?v6=1 via
-* wbn_api_get_public and parses the response into *out. The
+* wbn_api_get_public_cancellable and parses the response into
+* *out. The
 * v6=1 query asks WinBolo.net for each row's "address6" and
 * for the hosts that have an IPv6 address only; a site that
 * does not know the query ignores it. Returns false on any
@@ -149,11 +154,19 @@ bool wbnServerListPickAddress(const WbnServerListEntry *e, bool haveV4Route,
 * *out zeroed; otherwise returns the parse result. No retry or
 * Retry-After handling.
 *
+* The request can take its whole 30 s when WinBolo.net accepts
+* the connection and then sends nothing. A caller that must
+* not wait that long sets *cancel_flag to non-zero from
+* another thread; the fetch then ends within about a second
+* and returns false.
+*
 *ARGUMENTS:
-* out - Receives the parsed list (caller frees with
-*       wbnServerListFree)
+* out         - Receives the parsed list (caller frees with
+*               wbnServerListFree)
+* cancel_flag - Polled during the transfer (NULL = no
+*               cancellation)
 *********************************************************/
-bool wbnFetchServerList(WbnServerList *out);
+bool wbnFetchServerList(WbnServerList *out, volatile int *cancel_flag);
 
 /*********************************************************
 *NAME:          wbnServerListFree

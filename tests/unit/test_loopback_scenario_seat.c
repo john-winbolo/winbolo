@@ -15,7 +15,10 @@
  * only compared the two ends could be passing on a sync having landed in the
  * middle and papered over a migration. The window is opened right after one
  * sync so the next is 250 ticks away, and the clock is checked on every pump
- * to prove none arrived.
+ * to prove none arrived. The pill list also goes out between full syncs
+ * (PILL_LIST_INTERVAL) and rewrites the same owners, so each watched pump
+ * puts the slot's list clock at the current tick first, which holds the list
+ * off, and checks afterwards that the clock has not moved.
  *
  * run_loopback_scenario_seat_keeps_pills
  */
@@ -32,7 +35,8 @@
 #include "client_connect_state.h"
 #include "game_sim.h"
 #include "server_sim.h"
-#include "server_sim_internal.h"   /* lobbyPlayers, lastFullSyncTick, tick */
+#include "server_sim_internal.h"   /* lobbyPlayers, lastFullSyncTick,
+                                    * lastPillListTick, tick */
 #include "server_sim_lifecycle.h"  /* serverSimSetBotAiType / BrainPath */
 #include "server_sim_scenario.h"
 #include "pillbox.h"
@@ -87,9 +91,24 @@ static bool pred_just_synced(LoopbackHarness *h, void *user) {
            h->sim->tick - h->sim->lastFullSyncTick[slot] <= 3;
 }
 
-/* The client still holds the pillbox, and no full sync told it so. */
+/* One watched pump with the slot's pill list held off: the list is due when
+ * its clock is PILL_LIST_INTERVAL ticks old, and a pump runs fewer ticks than
+ * that. Returns where the clock was put, for lsOwnerHolds to compare. */
+static uint32_t lsPumpWithoutPillList(LoopbackHarness *h, BYTE slot) {
+    uint32_t listAt;
+
+    threadsWaitForMutex();
+    listAt = h->sim->tick;
+    h->sim->lastPillListTick[slot] = listAt;
+    threadsReleaseMutex();
+    loopbackHarnessPump(h);
+    return listAt;
+}
+
+/* The client still holds the pillbox, and neither a full sync nor a pill list
+ * told it so. */
 static int lsOwnerHolds(LoopbackHarness *h, BYTE slot, uint32_t syncAt,
-                        const char *when) {
+                        uint32_t listAt, const char *when) {
     GameSim *cl = clientSimGetGameSim(h->cs);
 
     UT_ASSERT(cl != NULL && cl->pb != NULL);
@@ -102,6 +121,10 @@ static int lsOwnerHolds(LoopbackHarness *h, BYTE slot, uint32_t syncAt,
                   "%s: a full sync landed mid-changeover — the clock reads "
                   "%u and the window opened at %u", when,
                   (unsigned)h->sim->lastFullSyncTick[slot], (unsigned)syncAt);
+    UT_ASSERT_MSG(h->sim->lastPillListTick[slot] == listAt,
+                  "%s: a pill list went out mid-changeover — the clock reads "
+                  "%u and was put at %u before the pump", when,
+                  (unsigned)h->sim->lastPillListTick[slot], (unsigned)listAt);
     return 0;
 }
 
@@ -167,8 +190,9 @@ int run_loopback_scenario_seat_keeps_pills(void) {
         UT_FAIL("the spawn was refused on the server");
     }
     for (i = 0; i < WATCH; i++) {
-        loopbackHarnessPump(&h);
-        if (lsOwnerHolds(&h, slot, syncAt, "while the seat is fielded") != 0) {
+        uint32_t listAt = lsPumpWithoutPillList(&h, slot);
+        if (lsOwnerHolds(&h, slot, syncAt, listAt,
+                         "while the seat is fielded") != 0) {
             loopbackHarnessStop(&h);
             return 1;
         }
@@ -188,8 +212,8 @@ int run_loopback_scenario_seat_keeps_pills(void) {
         UT_FAIL("the removal was refused on the server");
     }
     for (i = 0; i < WATCH; i++) {
-        loopbackHarnessPump(&h);
-        if (lsOwnerHolds(&h, slot, syncAt,
+        uint32_t listAt = lsPumpWithoutPillList(&h, slot);
+        if (lsOwnerHolds(&h, slot, syncAt, listAt,
                          "while the seat is taken off") != 0) {
             loopbackHarnessStop(&h);
             return 1;

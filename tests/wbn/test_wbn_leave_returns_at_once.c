@@ -16,7 +16,7 @@
  *     first answer arrived.
  *   - The four posts still go out, in the order they were made:
  *     server/update (the flush inside the leave), client/leave, server/lock,
- *     server/teams. The queue is drained oldest first by a single worker, so
+ *     server/lobby_update. The queue is drained oldest first by a single worker, so
  *     the order is the enqueue order with no ordering machinery.
  *   - All four arrive on one accepted TCP connection: the worker's pooled
  *     handle still holds under a queue that is being used.
@@ -73,14 +73,13 @@ static const char *kExpectedPath[LEAVE_POSTS] = {
   "/api/v1/server/update",
   "/api/v1/client/leave",
   "/api/v1/server/lock",
-  "/api/v1/server/teams",
+  "/api/v1/server/lobby_update",
 };
 
 bool wbnTestLeaveReturnsAtOnce(void) {
   WbnTestListener ln;
   unsigned short port = 0;
   char baseUrl[64];
-  BYTE teams[3];
   Uint64 started;
   Uint64 elapsed;
   int connections;
@@ -141,12 +140,9 @@ bool wbnTestLeaveReturnsAtOnce(void) {
   /* Two more queued posts behind it, to pin the order the worker fires in. */
   winboloNetSendLock(TRUE);
 
-  /* array[1..length] holds slot numbers, WINBOLO_NET_TEAM_MARKER separating
-   * teams; one team holding the slot that just left is enough to build a
-   * body. */
-  memset(teams, 0, sizeof(teams));
-  teams[1] = LEAVE_SLOT;
-  winbolonetServerSendTeams(teams, /*length*/ 1, /*numTeams*/ 1);
+  /* The lobby snapshot is a keyed post like the other two and needs nothing
+   * set up: with no lobby state handed over it sends the zeroed one. */
+  winbolonetSendLobbyUpdate();
 
   wbnTestWaitForRequests(&ln, LEAVE_POSTS, LEAVE_DRAIN_MS);
 

@@ -108,3 +108,4 @@ void serverInstanceTick(ServerSim *sim) {
 }
 
 void serverInstanceShutdown(ServerSim *sim) { (void)sim; }
+void serverInstanceReportClosingRound(ServerSim *sim) { (void)sim; }

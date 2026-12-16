@@ -74,9 +74,11 @@ extern "C" {
     #include "../../gui/tiles.h"
     #include "../../gui/sdl3/map_colours.h"  /* mapColourTeam */
 
-    /* External functions from backend - using C types directly. The viewer's
-     * own headers cannot be included here beside lang.h: its lv_global.h and
-     * the game's global.h, which lang.h brings in, share an include guard. */
+    /* External functions from backend - using C types directly. They are
+     * declared here because backend.h could not be included beside lang.h
+     * while lv_global.h and the game's global.h, which lang.h brings in, had
+     * the same include guard. They no longer do, and including backend.h
+     * here has not been tried. */
     void lv_clientMutexWaitFor(void);
     void lv_clientMutexRelease(void);
     void lv_screenTankStatusSnapshot(LvTankStatus *out);
@@ -93,11 +95,11 @@ extern "C" {
     uint32_t lv_screenWindowStartMs(void);
     uint32_t lv_screenServerTickAt(uint32_t ms);
     bool lv_screenHasServerTick(void);
-    void lv_drawDirtyScreen(void);
     void lv_windowNeedRedraw(void);
     SDL_Texture *lv_drawGetStatusBackgroundTexture(void);
     void lv_drawTeamPanelColour(int palette, float *r, float *g, float *b);
     SDL_Texture *lv_drawGetTilesTexture(void);
+    int lv_drawGetSheetScale(void);
 }
 
 /* The part of the game's background picture the gauges stand in: the black
@@ -413,12 +415,19 @@ static float tank_builder_state_w(void) {
 }
 
 /* The tiles when they are loaded and hold the status picture of a pillbox
- * in a tank. */
+ * in a tank. *tw, *th are the atlas's size in pixels of the classic 1x
+ * layout (its own size over lv_drawGetSheetScale), so a cell of that layout
+ * over them is its UV at any sheet scale. */
 static SDL_Texture *tank_tiles(float *tw, float *th) {
     SDL_Texture *atlas = lv_drawGetTilesTexture();
+    const float k = (float)lv_drawGetSheetScale();
     *tw = 0.0f;
     *th = 0.0f;
-    if (atlas != nullptr && SDL_GetTextureSize(atlas, tw, th) &&
+    if (atlas != nullptr && SDL_GetTextureSize(atlas, tw, th)) {
+        *tw /= k;
+        *th /= k;
+    }
+    if (atlas != nullptr &&
         *tw >= (float)(STATUS_PILLBOX_TANKGOOD_X + STATUS_ITEM_SIZE_X) &&
         *th >= (float)(STATUS_PILLBOX_TANKGOOD_Y + STATUS_ITEM_SIZE_Y)) {
         return atlas;
@@ -1072,9 +1081,9 @@ static void tank_lag_graph(const LvPlayerLag &lag, float w, float graphH) {
             /* A record holds until the next one, so the line steps. */
             const float xa = sampleX(i), xb = sampleX(i + 1);
             const float ya = sampleY(i), yb = sampleY(i + 1);
-            dl->AddLine(ImVec2(xa, ya), ImVec2(xb, ya), lineCol, 1.0f);
+            dl->AddLine(ImVec2(xa, ya), ImVec2(xb, ya), lineCol, 1.0f, ImDrawFlags_StrokeLegacy);
             if (yb != ya) {
-                dl->AddLine(ImVec2(xb, ya), ImVec2(xb, yb), lineCol, 1.0f);
+                dl->AddLine(ImVec2(xb, ya), ImVec2(xb, yb), lineCol, 1.0f, ImDrawFlags_StrokeLegacy);
             }
         }
     }
@@ -1083,7 +1092,7 @@ static void tank_lag_graph(const LvPlayerLag &lag, float w, float graphH) {
      * both themes show it, and the value there beside it. */
     const ImU32 textCol = ImGui::GetColorU32(ImGuiCol_Text);
     const float mx = floorf(sampleX(LV_LAG_GRAPH_MID)) + 0.5f;
-    dl->AddLine(ImVec2(mx, g0.y + 1.0f), ImVec2(mx, g1.y - 1.0f), textCol, 2.0f);
+    dl->AddLine(ImVec2(mx, g0.y + 1.0f), ImVec2(mx, g1.y - 1.0f), textCol, 2.0f, ImDrawFlags_StrokeLegacy);
     if (lag.graphHas[LV_LAG_GRAPH_MID]) {
         MessageArgs args = {};
         args.number = (int)lag.graph[LV_LAG_GRAPH_MID];
@@ -1104,7 +1113,7 @@ static void tank_lag_graph(const LvPlayerLag &lag, float w, float graphH) {
     const int at = lv_lagGraphSampleAt(frac);
     const int64_t atMs = lv_lagGraphSampleMs(lag.graphStartMs, at);
     const float hx = floorf(sampleX(at)) + 0.5f;
-    dl->AddLine(ImVec2(hx, y0), ImVec2(hx, y1), ImGui::GetColorU32(ImGuiCol_Text, 0.4f), 1.0f);
+    dl->AddLine(ImVec2(hx, y0), ImVec2(hx, y1), ImGui::GetColorU32(ImGuiCol_Text, 0.4f), 1.0f, ImDrawFlags_StrokeLegacy);
 
     char when[LANG_MSGARG_STRING_LEN * 2];
     when[0] = '\0';
@@ -1133,9 +1142,7 @@ static void tank_lag_graph(const LvPlayerLag &lag, float w, float graphH) {
     if (clicked && atMs >= 0) {
         /* The seek clamps a time past the end to the end. */
         lv_clientMutexWaitFor();
-        lv_drawDirtyScreen();
         lv_screenSeekToTimeMs((uint32_t)atMs);
-        lv_drawDirtyScreen();
         lv_clientMutexRelease();
         lv_windowNeedRedraw();
     }
@@ -1179,7 +1186,6 @@ static void tank_lag(const LvTankStatus &st, const LvPlayerLag &lag, int viewSlo
         lv_clientMutexWaitFor();
         lv_screenLagViewSet(on ? (int)st.slot : -1);
         lv_clientMutexRelease();
-        lv_drawDirtyScreen();
         /* A paused game draws no new frame by itself, so ask for one now
            (as Ctrl+L does). */
         lv_windowNeedRedraw();
@@ -1287,7 +1293,6 @@ void lv_imgui_lag_banner_at(float x, float y, float w) {
             lv_clientMutexWaitFor();
             lv_screenLagViewSet(-1);
             lv_clientMutexRelease();
-            lv_drawDirtyScreen();
             lv_windowNeedRedraw();
         }
         /* Why the view moved back, in the window's own text colour so both

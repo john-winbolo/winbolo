@@ -90,6 +90,17 @@ bool     specDrainPopRecord(void *handle, SpecDrainRecord *out);
  * across the seam so the host needs no client_sim.h. */
 bool     specDrainLiveResumed(void *handle);
 
+/* The server's pause state as the spectator's client was last told it
+ * (CTRL_PAUSE_STATE): the SIM_PAUSE_FLAG_* bits and the SimPauseReason
+ * of pause_state.h, as plain bytes. Both 0 when nothing is paused or
+ * handle is NULL. *outEventCount is how many pause states the client has
+ * applied on this connection (0 for a NULL handle). It goes up by one for
+ * each pause state the server sends, which it repeats every 2 seconds while
+ * the game is paused, so a count that has changed since the last look means
+ * the server was heard from. Any out pointer may be NULL. */
+void     specDrainServerPause(void *handle, uint8_t *outFlags, uint8_t *outReason,
+                              uint32_t *outEventCount);
+
 /* Game-info decoded from a spectator seed's control snapshot. A spectator
  * never receives the lobby-settings control packet on the wire, but the seed's
  * sync-replay control slice carries the same lobby-settings event, so the host

@@ -33,6 +33,7 @@
 #include "client_sim.h"
 #include "labels.h"
 #include "players.h"   /* playersLocationShown */
+#include "word_filter.h"
 
 /* Both builders below put a location after a name in long-label mode, and
  * both ask playersLocationShown first. Without that test they append the
@@ -59,6 +60,10 @@ void labelMakeTankLabel(ClientSim *cs, char *res, char *name, char *loc, bool is
   res[0] = '\0';
   if (lt != lblNone && (isOwn == FALSE || (isOwn == TRUE && ownTank == TRUE))) {
     strcat(res, name);
+    /* The offensive word filter, on the name only and on this copy of it:
+     * the label is drawn and nothing else. labelMakeMessage has no such
+     * call because its line goes through messageAddItem, which filters. */
+    wordFilterApplyInPlace(res);
     if (lt == lblLong && playersLocationShown(loc)) {
       strcat(res, LABEL_AT_SYMBOL);
       strcat(res, loc);

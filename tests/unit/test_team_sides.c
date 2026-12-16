@@ -1783,6 +1783,49 @@ int run_team_sides_rejoin_signed_in_keeps_address(void) {
     return 0;
 }
 
+/* A web player's rejoin record is marked as one, so a locked game never
+   matches it by address: by the seat's client type, or because the seat
+   verified a web join code. A native player's record is not. */
+int run_team_sides_rejoin_web_record_marked(void) {
+    const BYTE teams[3] = { 1, 1, 2 };
+    ServerSim *sim = tsRunningSim(teams, 3);
+    BoloAddr addr;
+
+    UT_ASSERT(sim != NULL);
+    UT_ASSERT(boloAddrParseNumericHost("10.0.0.1", 0, &addr));
+    /* Records other cases left under these names would answer first. */
+    playersRejoinCreate();
+
+    playersSetClientType(&sim->sim.plyrs, 1, CLIENT_TYPE_WEB);
+    serverSimSetRejoinAddress(sim, 1, &addr);
+    serverSimRemovePlayer(sim, 1);
+    UT_ASSERT_MSG(playersRejoinWasWeb("P1"),
+                  "a web seat's record is not marked as a web player's");
+
+    playersSetClientType(&sim->sim.plyrs, 2, CLIENT_TYPE_LINUX);
+    serverSimSetRejoinAddress(sim, 2, &addr);
+    serverSimSetRejoinWeb(sim, 2, true);
+    serverSimRemovePlayer(sim, 2);
+    UT_ASSERT_MSG(playersRejoinWasWeb("P2"),
+                  "a seat that verified a join code left an unmarked record");
+
+    playersSetClientType(&sim->sim.plyrs, 0, CLIENT_TYPE_WINDOWS);
+    serverSimSetRejoinAddress(sim, 0, &addr);
+    serverSimRemovePlayer(sim, 0);
+    UT_ASSERT_MSG(!playersRejoinWasWeb("P0"),
+                  "a native seat's record is marked as a web player's");
+
+    /* The mark goes with the seat: a later occupant's record is native. */
+    serverSimAddPlayer(sim, 2, "Q2", false);
+    playersSetClientType(&sim->sim.plyrs, 2, CLIENT_TYPE_WINDOWS);
+    sim->lobbyPlayers[2].teamNumber = 2;
+    serverSimRemovePlayer(sim, 2);
+    UT_ASSERT_MSG(playersRejoinGetAge("Q2") >= 0 && !playersRejoinWasWeb("Q2"),
+                  "the seat's next occupant left a record marked web");
+    serverSimDestroy(sim);
+    return 0;
+}
+
 /* The signed-in player P1 (team 1 with player 0, one pill) has left, and a
    player who is not signed in now has the name P1. The signed-in player
    rejoins, and is seated under a temporary name because P1 is taken. Then

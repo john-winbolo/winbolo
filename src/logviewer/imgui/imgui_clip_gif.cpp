@@ -194,9 +194,7 @@ static void lvGifPause(void *user) {
 static void lvGifSeek(void *user, uint32_t ms) {
     (void)user;
     lv_clientMutexWaitFor();
-    lv_drawDirtyScreen();
     lv_screenSeekToTimeMs(lv_screenWindowStartMs() + ms);
-    lv_drawDirtyScreen();
     lv_clientMutexRelease();
     if (g_lv != NULL) {
         g_lv->wantScreenUpdate = TRUE;
@@ -208,8 +206,6 @@ static void lvGifSeek(void *user, uint32_t ms) {
  * real time, and their sounds would all play at once). Off: they go back. */
 static void lvGifCaptureMode(void *user, bool on) {
     (void)user;
-    /* The GIF reads the render target, so the shells must be in it. */
-    lv_drawSetShellsInTarget(on);
     if (on) {
         s_gif.restoreSound = (g_lv != NULL && g_lv->isSoundsPlaying);
         if (g_lv != NULL) {
@@ -224,16 +220,25 @@ static void lvGifCaptureMode(void *user, bool on) {
     lv_windowNeedRedraw();
 }
 
-/* The scale the map is drawn at: frame buffer pixels per render-target pixel
- * at the last blit (the zoom times the display's pixel density). 1 before
- * the map has been drawn. */
-static float lvGifScale(void *user) {
+/* Render-target pixels to each pixel of the map at 1x (16 a square): the
+ * map is drawn into the target at more than one when it is zoomed in. The
+ * crop and the view below are in pixels of the map at 1x, so a GIF shows
+ * the same part of the map, at the same size, at every scale. */
+static int lvGifTexelScale(void *user) {
     (void)user;
+    int k = (int)lv_windowGetZoomFactor();
+    return (k > 0) ? k : 1;
+}
+
+/* The scale the map is drawn at: frame buffer pixels per pixel of the map
+ * at 1x at the last blit (the zoom times the display's pixel density). 1
+ * before the map has been drawn. */
+static float lvGifScale(void *user) {
     float src[4], dst[4], pxScale = 1.0f;
     if (!lv_drawGetMapBlit(src, dst, &pxScale) || src[2] <= 0.0f) {
         return 1.0f;
     }
-    return dst[2] / src[2];
+    return dst[2] / (src[2] / (float)lvGifTexelScale(user));
 }
 
 /* The names over a GIF frame, as the blit draws them over the map. */
@@ -284,22 +289,31 @@ static bool lvGifTarget(void *user, SDL_Renderer **renderer,
 
 static const ClipGifReplay s_lvReplay = {
     NULL, lvGifProgress, lvGifIsPlaying, lvGifPlay, lvGifPause, lvGifSeek,
-    lvGifCaptureMode, lvGifAdvance, lvGifTarget, lvGifScale, lvGifDrawNames
+    lvGifCaptureMode, lvGifAdvance, lvGifTarget, lvGifScale, lvGifDrawNames,
+    lvGifTexelScale
 };
 
 /* ── Save clip ────────────────────────────────────────────────────── */
 
-/* The map as the last blit drew it into the window: the render-target pixels
- * that show in the map area (*slice, see clipGifBlitView), and the box in
+/* The map as the last blit drew it into the window: the pixels of the map at
+ * 1x that show in the map area (*slice, see clipGifBlitView), and the box in
  * window points they are drawn in (*view), which the crop frame is drawn on
  * and is a fraction of. *blitX, *blitY are where the blit's own slice of the
- * render target started. False in the game view, and when no map shows. */
+ * map started. False in the game view, and when no map shows. */
 static bool lvGifMapView(ClipGifRect *slice, ClipGifBox *view, int *blitX,
                          int *blitY) {
     float src[4], dst[4], pxScale = 1.0f;
     if (g_lv == NULL || !g_lv->isLoaded || g_lv->gameView ||
         !lv_drawGetMapBlit(src, dst, &pxScale)) {
         return false;
+    }
+    /* lv_drawGetMapBlit gives the slice in render-target pixels. */
+    {
+        const float k = (float)lvGifTexelScale(nullptr);
+        src[0] /= k;
+        src[1] /= k;
+        src[2] /= k;
+        src[3] /= k;
     }
     float ax = 0.0f, ay = 0.0f, aw = 0.0f, ah = 0.0f;
     lvHostMapArea(&ax, &ay, &aw, &ah);
@@ -337,8 +351,8 @@ typedef struct LvGifShown {
     int         blitY;
 } LvGifShown;
 
-/* After the seek: the map drawn again, and the part of the render target
- * that shows, from where the camera is now. */
+/* After the seek: the map drawn again, and the part of the map that shows,
+ * in pixels of the map at 1x, from where the camera is now. */
 static bool lvGifStartView(void *user, ClipGifRect *out, int *texW,
                            int *texH) {
     const LvGifShown *was = (const LvGifShown *)user;
@@ -359,8 +373,13 @@ static bool lvGifStartView(void *user, ClipGifRect *out, int *texW,
         srcW = was->shown.w;
         srcH = was->shown.h;
     }
+    /* The target's size in its own pixels, for lvGifAdvance to see a new
+     * target by; the capture is given it in pixels of the map at 1x, the
+     * units of the crop. */
     s_gif.targetW = *texW;
     s_gif.targetH = *texH;
+    *texW /= lvGifTexelScale(nullptr);
+    *texH /= lvGifTexelScale(nullptr);
     out->x = srcX;
     out->y = srcY;
     out->w = srcW;
@@ -441,7 +460,7 @@ void lv_clip_gif_capture_step(void) {
 
 /* True when the crop frame shows on the map now (whenever the GIF controls
  * show), with *view the box of the map it is drawn on and *slice the
- * render-target pixels that show in it. */
+ * pixels of the map at 1x that show in it. */
 static bool lvGifFrameView(ClipGifBox *view, ClipGifRect *slice) {
     if (!lv_clip_gif_tools_shown()) {
         return false;

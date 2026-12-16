@@ -46,6 +46,7 @@
 #include "server_sim_scenario.h"   /* AddUnfieldedSeat / UnfieldBot */
 #include "input_packet.h"
 #include "screentank.h"
+#include "screen_prepare.h"        /* screenTanksPrepare */
 #include "test_harness.h"
 #include "loopback_harness.h"
 

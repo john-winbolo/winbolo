@@ -1457,7 +1457,7 @@ static void renderBuildSelectBar(ClientSim *cs) {
           float rad = (float)(a * (2.0 * 3.14159265 / BRADIANS_MAX));
           float ax = mcx + (mr - thick) * sinf(rad);
           float ay = mcy - (mr - thick) * cosf(rad);
-          mdl->AddLine(ImVec2(mcx, mcy), ImVec2(ax, ay), IM_COL32(255, 255, 255, 255), thick);
+          mdl->AddLine(ImVec2(mcx, mcy), ImVec2(ax, ay), IM_COL32(255, 255, 255, 255), thick, ImDrawFlags_StrokeLegacy);
         }
       }
     }

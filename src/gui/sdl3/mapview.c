@@ -26,6 +26,9 @@
  *********************************************************/
 
 #include "mapview.h"
+#include "map_terrain.h"
+#include "map_colours.h"  /* the marker palette a tank's triangle is drawn in */
+#include "map_markers.h"  /* the triangle a tank becomes */
 #include "fog_look.h"
 #include "fog_roads_draw.h"
 #include "../tiles.h"
@@ -45,9 +48,29 @@
  * arithmetic (spritePositionOffset / Shell / Lgm) is there too, so the unit
  * tests can call it with no renderer behind it. */
 
+/* The tile buffer and the mine buffer, for mapViewDrawTiles' square
+ * callback. */
+typedef struct {
+  screen      *value;
+  screenMines *mineView;
+} MapViewTileSquares;
+
+/* What mapTerrainDraw draws on square (mx, my) of the back buffer: the tile
+ * the buffer holds and whether a mine is shown over it. Every square of the
+ * buffer is drawn, so this never refuses one. */
+static bool mapViewTileSquare(void *user, int mx, int my, unsigned char *tile,
+                              bool *mine) {
+  MapViewTileSquares *squares = (MapViewTileSquares *)user;
+  *tile = screenGetPos(squares->value, (BYTE)mx, (BYTE)my);
+  *mine = screenIsMine(squares->mineView, (BYTE)mx, (BYTE)my);
+  return true;
+}
+
 /*********************************************************
- * mapViewDrawTiles — blit the tile buffer to the renderer.
- * Moved from sdl3draw.c tile blit loop.
+ * mapViewDrawTiles — draw the tile buffer to the renderer.
+ * The tiles and mines are drawn by mapTerrainDraw, the
+ * ground function the Map Overview uses; the fog over the
+ * hidden squares is drawn here after them.
  *********************************************************/
 void mapViewDrawTiles(MapViewCtx *ctx, screen *value, screenMines *mineView,
                       screenHidden *hiddenView,
@@ -62,44 +85,57 @@ void mapViewDrawTiles(MapViewCtx *ctx, screen *value, screenMines *mineView,
   BYTE fogR = 0, fogG = 0, fogB = 0;
   bool fogWashes = fogLookColour(fogStyle, &fogR, &fogG, &fogB) != 0;
   bool fogEdge = fogLookDrawsFogEdge(fogStyle) != 0;
-  /* The hidden squares, kept as the tiles go down and washed over in one call
-     once they are all down. Collected rather than drawn a square at a time so
-     the tile blits stay one run the renderer can batch, and because the wash
-     has to sit over the mine as well as the ground under it — both are what
-     was last seen here. The whole back buffer at worst, which is what the
-     walk below can mark. */
+  /* The hidden squares, collected in the walk below once the tiles and mines
+     are down and washed over in one call. Collected rather than drawn a square
+     at a time so the wash is one fill the renderer can batch, and drawn after
+     the mines because the wash has to sit over the mine as well as the ground
+     under it — both are what was last seen here. The whole back buffer at
+     worst, which is what the walk below can mark. */
   SDL_FRect fog[MAIN_BACK_BUFFER_SIZE_X * MAIN_BACK_BUFFER_SIZE_Y];
   int fogCount = 0;
   /* The tiles themselves, and which of them are hidden, for the fog edge pass.
      Only the Darker with fog edge look needs them, so they are only filled for it:
      that look has to know what is beside a square as well as what is on it,
-     which the blit loop does not otherwise ask. The hidden flags are the same
+     which the tile drawing does not otherwise ask. The hidden flags are the same
      ones the wash above is drawn from, so the band lands exactly on the line
      the wash draws. Row-major, the way fogEdgeMasks wants it. */
   BYTE edgeTiles[MAIN_BACK_BUFFER_SIZE_X * MAIN_BACK_BUFFER_SIZE_Y];
   BYTE edgeHidden[MAIN_BACK_BUFFER_SIZE_X * MAIN_BACK_BUFFER_SIZE_Y];
   BYTE x = 0, y = 0;
   bool done = FALSE;
+  MapViewTileSquares squares;
+  MapTerrain terrain;
+
+  /* The tiles and the mines over them, every square of the back buffer, both
+     spare columns and rows included: the border squares are on screen while
+     the view is part way between two squares. Square 0,0 lands one square up
+     and left of the origin, less the edge, as the sprite lists' square 0,0
+     does. Every caller passes square tiles, so tileW is the size both ways. */
+  squares.value = value;
+  squares.mineView = mineView;
+  SDL_zero(terrain);
+  terrain.renderer = ctx->renderer;
+  terrain.tiles = ctx->tilesTex;
+  terrain.sheetScale = ss;
+  terrain.square = mapViewTileSquare;
+  terrain.item = NULL;
+  terrain.user = &squares;
+  terrain.simple = false;
+  mapTerrainDraw(&terrain, 0, 0, MAIN_BACK_BUFFER_SIZE_X - 1,
+                 MAIN_BACK_BUFFER_SIZE_Y - 1,
+                 (float)(originX - tileW - edgeX),
+                 (float)(originY - tileH - edgeY), (float)tileW);
+
   while (!done) {
     BYTE pos = screenGetPos(value, x, y);
-    /* The whole back buffer, both spare columns and rows included: the border
-       squares are on screen while the view is part way between two squares. */
     bool hidden = haveHidden && (*hiddenView)->hiddenItem[x][y];
-    SDL_FRect src = mapViewAtlasSrc(mapViewPosX[pos], mapViewPosY[pos],
-                                    TILE_SIZE_X, TILE_SIZE_Y, ss);
     SDL_FRect dest = {
       (float)(originX + ((int)x - 1) * tileW - edgeX),
       (float)(originY + ((int)y - 1) * tileH - edgeY),
       (float)tileW,
       (float)tileH
     };
-    SDL_RenderTexture(ctx->renderer, ctx->tilesTex, &src, &dest);
 
-    if (screenIsMine(mineView, x, y)) {
-      SDL_FRect mineSrc = mapViewAtlasSrc(MINE_X, MINE_Y,
-                                          TILE_SIZE_X, TILE_SIZE_Y, ss);
-      SDL_RenderTexture(ctx->renderer, ctx->tilesTex, &mineSrc, &dest);
-    }
     if (hidden) fog[fogCount++] = dest;
     if (fogEdge) {
       int slot = (int)y * MAIN_BACK_BUFFER_SIZE_X + (int)x;
@@ -235,6 +271,17 @@ void mapViewDrawTanks(MapViewCtx *ctx, screenTanks *tks,
     BYTE wx = (BYTE)(px << 4), wy = (BYTE)(py << 4), angle = 0;
     screenTanksGetSubPixel(tks, count, &wx, &wy, &angle);
 
+    /* The caller's own picture for this tank, when it gives one. Asked before
+       the frame is read, so the frame's skip below and the position still
+       apply to a tank it answers for; only the sprite drawn changes. */
+    MapViewTankLook look;
+    bool ownLook = false;
+    SDL_zero(look);
+    if (ctx->tankLook != NULL) {
+      ownLook = ctx->tankLook(ctx->tankLookUser, count, &look) &&
+                look.tex != NULL;
+    }
+
     int srcX = 0, srcY = 0;
     switch (frame) {
       case TANK_SELF_0:      srcX=TANK_SELF_0_X;      srcY=TANK_SELF_0_Y;      break;
@@ -358,6 +405,15 @@ void mapViewDrawTanks(MapViewCtx *ctx, screenTanks *tks,
                spritePositionOffset(mode, ctx->scale, ctx->sheetScale,
                                     sqY, apy, (int)wy);
 
+    /* The caller's picture goes where the game's sprite would, at the same
+       size, and is drawn as it comes: the turn below is for the sheet's
+       north sprite, not for a picture the caller made. */
+    if (ownLook) {
+      SDL_FRect dstR = { sx, sy, tileW, tileH };
+      SDL_RenderTexture(ctx->renderer, look.tex, &look.src, &dstR);
+      continue;
+    }
+
     /* A rotating skin's tank can instead be drawn from its north sprite and
        turned here by the tank's full angle, for 256 steps rather than the
        sixteen the sheet holds.  Off by default: see
@@ -392,6 +448,49 @@ void mapViewDrawTanks(MapViewCtx *ctx, screenTanks *tks,
 #endif
     }
   }
+}
+
+/*********************************************************
+ * mapViewDrawTankMarkers — moved from mapview_overlay.c.
+ *
+ * A tank as a triangle pointing the way it faces, for the zooms where its
+ * sprite is too small to read: one shape, in the shared marker palette and
+ * stroke (map_colours.h), so a tank parked on a base is outlined the same way
+ * the base is. Positioned from the same sprite positions and allegiance
+ * frames as the normal draw, boats included. A tank ctx->tankLook answers
+ * for is drawn in the colour it gives instead of its allegiance colour.
+ *********************************************************/
+void mapViewDrawTankMarkers(MapViewCtx *ctx, screenTanks *tks,
+                            float baseX, float baseY, float tileW, float tileH) {
+  int mode = (int)gfxGetAnimSmoothness();
+  BYTE total = screenTanksGetNumEntries(tks);
+  SDL_BlendMode oldBlend;
+  SDL_GetRenderDrawBlendMode(ctx->renderer, &oldBlend);
+  SDL_SetRenderDrawBlendMode(ctx->renderer, SDL_BLENDMODE_BLEND);
+  for (BYTE count = 1; count <= total; count++) {
+    BYTE mx, my, px, py, frame, playerNum, wx, wy, angle;
+    char name[256];
+    screenTanksGetItem(tks, count, &mx, &my, &px, &py, &frame, &playerNum, name);
+    if (frame > TANK_EVILBOAT_15) continue;
+    screenTanksGetSubPixel(tks, count, &wx, &wy, &angle);
+    float cx = baseX + tileW / 2 + spritePositionOffset(mode, ctx->scale,
+                                                       ctx->sheetScale, mx, px, wx);
+    float cy = baseY + tileH / 2 + spritePositionOffset(mode, ctx->scale,
+                                                       ctx->sheetScale, my, py, wy);
+    float radius = SDL_max(3.0f, tileW * 0.45f);
+    SDL_FColor color = { 1, 1, 1, 1 };
+    if (frame >= TANK_EVIL_0) color = mapColourMarkerEvil();
+    else if (frame >= TANK_GOOD_0) color = mapColourMarkerGood();
+    if (ctx->tankLook != NULL) {
+      MapViewTankLook look;
+      SDL_zero(look);
+      if (ctx->tankLook(ctx->tankLookUser, count, &look)) color = look.marker;
+    }
+    /* The frame carries the allegiance offset as well as the heading;
+       mapMarkerTank wraps, so it takes the frame as it stands. */
+    mapMarkerTank(ctx->renderer, cx, cy, radius, (int)frame, color);
+  }
+  SDL_SetRenderDrawBlendMode(ctx->renderer, oldBlend);
 }
 
 /*********************************************************

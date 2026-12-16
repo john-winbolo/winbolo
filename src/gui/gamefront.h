@@ -103,6 +103,9 @@
 #define DEFAULT_PUSHTOTALK   20   /* SDL_SCANCODE_Q */
 #define DEFAULT_MUTEMIC      29   /* SDL_SCANCODE_Z */
 
+/* Pauses and resumes a single player game. */
+#define DEFAULT_PAUSE        72   /* SDL_SCANCODE_PAUSE */
+
 #define PREFERENCE_FILE "WinBolo.ini"
 
 #define TRACKER_ADDRESS "tracker.winbolo.com"
@@ -1185,6 +1188,19 @@ extern bool gameFrontUseNatTraversal;
  * gameFrontHostingScriptUploadPolicy a ScriptUploadPolicy value. */
 extern unsigned short gameFrontHostingPort;            /* default 27500 */
 extern bool           gameFrontHostingAllowSpec;       /* default Yes   */
+extern bool           gameFrontHostingAllowGuests;     /* default Yes   */
+                              /* Let players who are not signed in to
+                               * WinBolo.net join from the web client.
+                               * Reaches the server as
+                               * ServerInstanceConfig.allowGuests, which
+                               * only tells WinBolo.net. */
+extern int            gameFrontHostingPausesPerPlayer;  /* default 2 */
+                              /* The Pauses per player a hosted game's
+                               * lobby starts with, 0 to
+                               * SIM_PAUSES_PER_PLAYER_MAX. Set on the sim
+                               * before the server starts, so an emptied
+                               * lobby goes back to it; the lobby's own
+                               * control does not change it. */
 extern bool           gameFrontHostingScripts;          /* default Yes   */
                               /* Run the script beside a hosted map. Off
                                * hosts the map plainly, so a player with a
@@ -1261,6 +1277,8 @@ extern char           gameFrontLobbyServerName[SERVER_NAME_LEN];
 
 void gameFrontSetHostingPort(unsigned short port);
 void gameFrontSetHostingAllowSpec(bool allow);
+void gameFrontSetHostingAllowGuests(bool allow);
+void gameFrontSetHostingPausesPerPlayer(int count);
 void gameFrontSetHostingScripts(bool allow);
 void gameFrontSetHostingMaxSpec(int maxSpec);
 void gameFrontSetHostingSpecDelay(int seconds);

@@ -843,7 +843,8 @@ void lobbyRenderTeamGroupedPlayers(ClientSim *cs,
                                    int myPlayerNum, float s, bool isHost);
 
 /* status */
-void lobbyRenderConnectivityBadge(SDL_Renderer *renderer, float s);
+/* Right-aligned on the current row, rightRoom pixels short of its end. */
+void lobbyRenderConnectivityBadge(SDL_Renderer *renderer, float s, float rightRoom);
 /* The width the badge needs (icon, gap and short text), or 0 when it shows
  * nothing, for a header that has to decide which row it goes on. */
 float lobbyConnectivityBadgeWidth(float s);
@@ -1001,6 +1002,16 @@ MapChooserState *lobbyChooserWbnTab(void);
  * LOBBY_CHAT_INPUT_SIZE bytes. */
 char     *lobbyFrameChatInput(void);
 
+/* ── lobby_settings_panel.cpp — the Settings panel over the lobby ────── */
+bool lobbySettingsPanelIsOpen(void);
+/* Nothing else is in front of the lobby. Inside an ImGui context only. */
+bool lobbySettingsPanelMayOpen(void);
+void lobbySettingsPanelOpen(void);
+void lobbySettingsPanelClose(void);
+/* The lobby is over: close the panel, saving what it changed. */
+void lobbySettingsPanelReset(void);
+void lobbySettingsPanelRender(ClientSim *cs, float s, int winW, int winH);
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -1020,6 +1031,7 @@ void lvEmbedSetViewportSize(int viewW, int viewH);
 bool lvEmbedFrameTexture(void **outTexture, int *outTexW, int *outTexH,
                          int *outSrcX, int *outSrcY, int *outSrcW, int *outSrcH);
 float lvEmbedGetZoomLevel(void);
+int  lvEmbedTexelScale(void);
 int  lvEmbedTankLabelCount(float pxPerSourcePx);
 bool lvEmbedTankLabel(int index, void **outTexture, int *outX, int *outY,
                       int *outW, int *outH);

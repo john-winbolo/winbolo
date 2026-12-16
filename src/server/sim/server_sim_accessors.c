@@ -824,6 +824,14 @@ void serverSimSetAutoLockOnGameStart(ServerSim *sim, bool v) {
     if (sim) sim->autoLockOnGameStart = v;
 }
 
+bool serverSimGetAllowGuests(const ServerSim *sim) {
+    return sim ? sim->allowGuests : false;
+}
+
+void serverSimSetAllowGuests(ServerSim *sim, bool v) {
+    if (sim) sim->allowGuests = v;
+}
+
 bool serverSimGetOpenHost(const ServerSim *sim) {
     return sim ? sim->openHost : false;
 }
@@ -876,6 +884,8 @@ uint32_t serverSimGetSettingLockBit(uint8_t lstSettingType) {
         case LST_SMART_PINGS_OFF:   return LOBBY_LOCK_SMART_PINGS;
         case LST_MODS_OFF:          return LOBBY_LOCK_MODS;
         case LST_POSITIONAL_SOUND:  return LOBBY_LOCK_POSITIONAL_SOUND;
+        case LST_PILLS_START_HEATED: return LOBBY_LOCK_PILLS_HEATED;
+        case LST_PAUSES_PER_PLAYER: return 0u;  /* no lock bit */
         /* No lock bit: -botcapacity locks it (serverBotSlotsLocked). */
         case LST_SERVER_BOT_SLOTS:  return 0u;
         /* No lock bit: -bothost-slots locks a row. */
@@ -1232,6 +1242,25 @@ uint16_t hostingSpecDelayResolve(const char *word) {
     return (uint16_t)secs;
 }
 
+uint8_t hostingPausesPerPlayerResolve(const char *word) {
+    char *end = NULL;
+    long count;
+    if (word == NULL || word[0] == '\0') {
+        return SIM_PAUSES_PER_PLAYER_NETWORK_DEFAULT;
+    }
+    count = SDL_strtol(word, &end, 10);
+    if (end == word || *end != '\0') {
+        return SIM_PAUSES_PER_PLAYER_NETWORK_DEFAULT;
+    }
+    if (count < 0) {
+        return 0;
+    }
+    if (count > SIM_PAUSES_PER_PLAYER_MAX) {
+        return SIM_PAUSES_PER_PLAYER_MAX;
+    }
+    return (uint8_t)count;
+}
+
 uint16_t serverSimGetViewDecaySecs(const ServerSim *sim, ViewCategory cat) {
     if (sim == NULL) return VIEW_DECAY_DEFAULT_SECS;
     if ((int)cat < 0 || (int)cat >= VIEW_CATEGORY_COUNT) {
@@ -1293,6 +1322,17 @@ void serverSimSetHiddenMines(ServerSim *sim, bool hiddenMines) {
     if (sim->sim.mns != NULL) {
         minesSetAllowHiddenMines(&sim->sim.mns, hiddenMines);
     }
+}
+
+/* Plain sense: true keeps the map's pillbox speeds at the start of a game.
+ * false is what a sim nobody has configured holds and what a NULL sim
+ * answers. */
+void serverSimSetPillsStartHeated(ServerSim *sim, bool on) {
+    if (sim) sim->pillsStartHeated = on;
+}
+
+bool serverSimGetPillsStartHeated(const ServerSim *sim) {
+    return sim ? sim->pillsStartHeated : false;
 }
 
 /* Negative sense throughout — see the field in server_sim_internal.h.

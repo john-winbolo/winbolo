@@ -14,7 +14,9 @@
  *   - one with a scenario and two mods carries all three, in list order;
  *   - one with a scenario and no mods carries the scenario keys and [];
  *   - a mod named with a quote, a backslash and non-ASCII UTF-8 arrives with
- *     the first two escaped and the UTF-8 bytes unchanged.
+ *     the first two escaped and the UTF-8 bytes unchanged;
+ *   - "allow_guests" rides both bodies: false when the host left it off,
+ *     true when the host allows logged-out web players.
  *
  * Each body is checked against its arrived length first, so a body the
  * listener cut short fails rather than passing on the part it kept.
@@ -155,6 +157,7 @@ bool wbnTestScenarioFields(void) {
   };
   static const char *const kPlainWant[] = {
     "\"mods\":[]",
+    "\"allow_guests\":false",
   };
   static const char *const kPlainNot[] = {
     "\"scenario\"",
@@ -168,6 +171,12 @@ bool wbnTestScenarioFields(void) {
   };
   static const char *const kOdd[] = {
     SCNFIELDS_ODD_JSON,
+  };
+  static const char *const kGuestsOff[] = {
+    "\"allow_guests\":false",
+  };
+  static const char *const kGuestsOn[] = {
+    "\"allow_guests\":true",
   };
   WbnTestListener ln;
   WbnLobbyInfo info;
@@ -228,6 +237,11 @@ bool wbnTestScenarioFields(void) {
            SCNFIELDS_LONG_DESC);
   ok = scnFieldsSend(&ln, &info, 6) && ok;
 
+  /* A host that allows guests. */
+  scnFieldsInfo(&info, NULL, 0, NULL, NULL);
+  info.allowGuests = TRUE;
+  ok = scnFieldsSend(&ln, &info, 7) && ok;
+
   winbolonetThreadDestroy();
   httpDestroy();
   httpClearServerBearerToken();
@@ -241,8 +255,10 @@ bool wbnTestScenarioFields(void) {
   }
   ok = scnFieldsCheck(&ln, 0, "register", "/api/v1/server/register", kFull,
                       3, NULL, 0) && ok;
+  ok = scnFieldsCheck(&ln, 0, "register guests", "/api/v1/server/register",
+                      kGuestsOff, 1, kGuestsOn, 1) && ok;
   ok = scnFieldsCheck(&ln, 1, "plain lobby_update",
-                      "/api/v1/server/lobby_update", kPlainWant, 1, kPlainNot,
+                      "/api/v1/server/lobby_update", kPlainWant, 2, kPlainNot,
                       4) && ok;
   ok = scnFieldsCheck(&ln, 2, "scenario and mods lobby_update",
                       "/api/v1/server/lobby_update", kFull, 3, NULL, 0) && ok;
@@ -255,5 +271,8 @@ bool wbnTestScenarioFields(void) {
   ok = scnFieldsCheck(&ln, 5, "server name lobby_update",
                       "/api/v1/server/lobby_update", kServerText, 2, NULL, 0) &&
        ok;
+  ok = scnFieldsCheck(&ln, 6, "guests lobby_update",
+                      "/api/v1/server/lobby_update", kGuestsOn, 1, kGuestsOff,
+                      1) && ok;
   return ok;
 }
