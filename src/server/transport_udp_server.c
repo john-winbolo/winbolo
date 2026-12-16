@@ -223,6 +223,7 @@ bool transportUdpServerCreate(unsigned short port,
     /* The memset below would lose any script buffer a server that was never
      * destroyed still holds. */
     udpServerFreeScriptUploadBufs();
+    serverBotHostsFree();             /* and the Bot Hosts' buffers */
     memset(&udpServer, 0, sizeof(udpServer));
     memset(punchQueue, 0, sizeof(punchQueue));
     serverBotHostsReset();
@@ -384,6 +385,10 @@ void transportUdpServerDestroy(void) {
 
     /* Stop recv thread before touching the socket */
     udpServerRecvThreadStop();
+
+    /* The Bot Hosts, while the sim and the client slots are still here:
+     * their bots think in this process again and their memory is freed. */
+    serverBotHostsShutdown(serverSimGetActive());
 
     /* Publish first so the per-client subscriber encodes and unicasts
      * PACKET_SERVER_SHUTDOWN while the socket is still open, then close. */

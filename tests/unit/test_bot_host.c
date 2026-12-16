@@ -38,6 +38,7 @@
 #include "server_sim_internal.h"
 #include "transport_command_codec.h"
 #include "transport_control_codec.h"
+#include "transport_udp_server_internal.h" /* serverBotHostsShutdown */
 #include "test_harness.h"
 
 /* ----------------------------------------------------------------
@@ -409,6 +410,82 @@ int run_bot_host_remote_seat_stays_bot(void) {
     UT_ASSERT(f.sim->botMgr.bots[3].held);
     UT_ASSERT(serverSimIsBot(f.sim, 3));
     f.sim->botMgr.bots[3].held = false;
+
+    bh_fixture_teardown(&f);
+    return 0;
+}
+
+/* When the server's transport stops, a bot that a Bot Host ran is a bot of
+ * this process again, the sim holds no hook into the transport, and the
+ * hosts' buffers and the brain file list are freed. Without this a game
+ * that goes on with no server (a host that drops back to single player)
+ * kept a bot that nothing moved, and each server start lost the buffers. */
+static void bh_stop_hook_team_msg(void *ctx, BYTE seat, BYTE from,
+                                  const char *msg) {
+    (void)seat; (void)from; (void)msg;
+    (*(int *)ctx)++;
+}
+
+int run_bot_host_server_stop_takes_bots_back(void) {
+    BhFixture f;
+    BotRemoteHooks hooks;
+    int calls = 0;
+    if (bh_fixture_setup(&f) != 0) {
+        bh_fixture_teardown(&f);
+        return 1;
+    }
+    serverBotHostsFree();
+    serverBotHostsReset();
+    memset(&hooks, 0, sizeof(hooks));
+    hooks.ctx = &calls;
+    hooks.teamMsg = bh_stop_hook_team_msg;
+    botManagerSetRemoteHooks(f.sim, &hooks);
+
+    UT_ASSERT(botManagerSetRemote(f.sim, 3));
+    udpServer.botHostEnabled = true;
+    udpServer.botHosts[0].connected = true;
+    SDL_strlcpy(udpServer.botHosts[0].name, "stophost",
+                sizeof(udpServer.botHosts[0].name));
+    udpServer.botHosts[0].fileData = (uint8_t *)SDL_malloc(64);
+    udpServer.botHosts[0].packData = (uint8_t *)SDL_malloc(64);
+    udpServer.botSeats[3].state = BOT_SEAT_REMOTE;
+    udpServer.botSeats[3].host = 0;
+    /* A seat still waiting for a host that never connected. */
+    udpServer.botSeats[2].state = BOT_SEAT_PENDING;
+    udpServer.botSeats[2].host = 1;
+    udpServer.brainManifestBlob = (uint8_t *)malloc(32);
+    udpServer.brainManifestBlobLen = 32;
+    udpServer.brainManifestBlob2 = (uint8_t *)malloc(32);
+    udpServer.brainManifestBlob2Len = 32;
+    udpServer.brainManifestGen = 7;
+    /* No brain path: the take-back holds the seat and loads no brain. */
+    f.sim->botMgr.bots[3].cs = NULL;
+    f.sim->botMgr.bots[3].brainPath[0] = '\0';
+
+    serverBotHostsShutdown(f.sim);
+
+    UT_ASSERT_MSG(!botManagerIsRemote(f.sim, 3),
+                  "the bot is still a Bot Host's after the server stopped");
+    UT_ASSERT(serverSimIsBot(f.sim, 3));
+    UT_ASSERT(udpServer.botSeats[3].state == BOT_SEAT_LOCAL);
+    UT_ASSERT(udpServer.botSeats[3].host == -1);
+    UT_ASSERT(udpServer.botSeats[2].state == BOT_SEAT_LOCAL);
+    UT_ASSERT(!udpServer.botHosts[0].connected);
+    UT_ASSERT(udpServer.botHosts[0].fileData == NULL);
+    UT_ASSERT(udpServer.botHosts[0].packData == NULL);
+    UT_ASSERT(udpServer.brainManifestBlob == NULL);
+    UT_ASSERT(udpServer.brainManifestBlob2 == NULL);
+    UT_ASSERT(udpServer.brainManifestGen == 0);
+    UT_ASSERT(!udpServer.botHostEnabled);
+    UT_ASSERT_MSG(f.sim->botMgr.remoteHooks.teamMsg == NULL,
+                  "the sim still holds a hook into the stopped server");
+    /* A team message now goes to no hook. */
+    f.sim->botMgr.bots[3].held = false;
+    botManagerDeliverInternalMessage(f.sim, 1, "/info state goal=attack");
+    UT_ASSERT(calls == 0);
+    /* A second stop, and a stop with no sim, are harmless. */
+    serverBotHostsShutdown(f.sim);
+    serverBotHostsShutdown(NULL);
 
     bh_fixture_teardown(&f);
     return 0;

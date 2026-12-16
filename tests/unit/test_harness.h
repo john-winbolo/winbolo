@@ -990,6 +990,7 @@ int run_bot_host_commands_codec(void);
 int run_bot_host_team_msg_fanout(void);
 int run_bot_host_ping_gap(void);
 int run_bot_host_remote_seat_stays_bot(void);
+int run_bot_host_server_stop_takes_bots_back(void);
 /* A Bot Host seat's info names its host as the lobby rows do. */
 int run_bot_host_info_host_name(void);
 int run_bot_host_target_ms(void);

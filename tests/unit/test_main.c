@@ -665,6 +665,7 @@ static const UnitTestEntry s_tests[] = {
     { "bot_host_team_msg_fanout", run_bot_host_team_msg_fanout },
     { "bot_host_ping_gap", run_bot_host_ping_gap },
     { "bot_host_remote_seat_stays_bot", run_bot_host_remote_seat_stays_bot },
+    { "bot_host_server_stop_takes_bots_back", run_bot_host_server_stop_takes_bots_back },
     { "bot_host_info_host_name", run_bot_host_info_host_name },
     { "bot_host_target_ms", run_bot_host_target_ms },
     { "bot_host_embed_budget", run_bot_host_embed_budget },

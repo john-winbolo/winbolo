@@ -4121,6 +4121,44 @@ static void botHostServiceTickets(ServerSim *sim) {
     }
 }
 
+void serverBotHostsFree(void) {
+    int h;
+    for (h = 0; h < MAX_BOT_HOSTS; h++) {
+        botHostFileReset(&udpServer.botHosts[h]);
+        bulkSenderReset(&udpServer.botHosts[h].bulk);
+    }
+    brainSyncFree(&udpServer.brainManifest);
+    free(udpServer.brainManifestBlob);
+    udpServer.brainManifestBlob = NULL;
+    udpServer.brainManifestBlobLen = 0;
+    free(udpServer.brainManifestBlob2);
+    udpServer.brainManifestBlob2 = NULL;
+    udpServer.brainManifestBlob2Len = 0;
+    udpServer.brainManifestGen = 0;
+}
+
+void serverBotHostsShutdown(ServerSim *sim) {
+    int h, s;
+    /* A merge that still runs ends by itself; its answer has no host to go
+     * to in the next server. */
+    serverBotRecShutdown();
+    if (sim != NULL) {
+        /* Every bot thinks in this process again: the sim may be ticked on
+         * with no transport, or a new server may start on it. */
+        for (h = 0; h < MAX_BOT_HOSTS; h++) {
+            botHostDrop(sim, h, "the server stopped");
+        }
+        for (s = 0; s < MAX_TANKS; s++) {
+            botSeatFallBack(sim, s, "the server stopped", false);
+        }
+        botManagerSetRemoteHooks(sim, NULL);
+    }
+    brainRecordSetHostedInfoFn(NULL);
+    udpServer.botHostEnabled = false;
+    serverBotHostsFree();
+    serverBotHostsReset();
+}
+
 void serverBotHostsReset(void) {
     int s, h;
     for (h = 0; h < MAX_BOT_HOSTS; h++) {

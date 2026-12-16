@@ -158,6 +158,9 @@ typedef struct {
     char         stage[600];
     bool         ok;
     bool         gzipLogs;   /* the thread compresses the plain logs after */
+    /* The server that started the merge stopped (serverBotRecShutdown):
+     * the answer goes to no host. Read and written on the tick thread. */
+    bool         orphan;
     BrainRecMergeStats st;
 } RecMergeJob;
 static RecMergeJob s_job;
@@ -1053,6 +1056,9 @@ static void recMergeFinish(void) {
                      : "");
         recMergeNote(s_job.sessionDir, line);
     }
+    /* The server that took the upload is gone: a host of the server that
+     * runs now did not send it, whatever its connection id is. */
+    if (s_job.orphan) return;
     /* The uploaded files stay in the session's bothost_raw/ either way.
      * MERGED marks the block uploaded on the host; FAILED has it send the
      * block again. The host keeps its copy in both cases. */
@@ -1069,6 +1075,10 @@ static void recMergeFinish(void) {
         recSendAck(h, reason, s_job.st.hostFilesSkipped,
                    s_job.st.hostFilesUnused, s_job.block);
     }
+}
+
+void serverBotRecShutdown(void) {
+    if (s_job.thread != NULL) s_job.orphan = true;
 }
 
 /* ---- Per tick --------------------------------------------------------------- */
