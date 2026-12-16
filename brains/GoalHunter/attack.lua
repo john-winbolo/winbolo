@@ -19,6 +19,7 @@ local squad      = require("squad")
 local ally_state = require("ally_state")
 local SM         = require("spot_margin")  -- blitz spot LOS margin (2026-09-24)
 local ST         = require("standoff_terrain")  -- C.STANDOFF_NO_WATER (2026-12-05)
+local SW         = require("setup_water")       -- C.SETUP_NO_WATER (2026-12-16)
 
 local smart_cost = cpf.smart_cost
 local KIND_PILL   = cpf.KIND_PILL
@@ -2929,6 +2930,16 @@ end
 
 M._score_standoff = score_standoff   -- unit tests (test_standoff_no_water)
 
+-- C.SETUP_NO_WATER: the setup leg cost of standoff square (cx, cy) for
+-- pick_standoff (setup_water.spot_cost on the square centre; the setup
+-- point lies on the line from the pill centre). nil = no usable leg.
+local function sw_square_cost(pill, cx, cy)
+  local dx, dy = cx - pill.mx, cy - pill.my
+  local dl = math.sqrt(dx * dx + dy * dy)
+  if dl <= 0 then return 0 end
+  return SW.spot_cost(cx + 0.5, cy + 0.5, dx / dl, dy / dl)
+end
+
 -- Enumerate candidate standoff positions around `pill` and pick the best scored one.
 -- Samples multiple radii (max range down to max-2) so that if the ring at exactly
 -- shell range lands on walls, nearby passable tiles are still considered.
@@ -2979,7 +2990,9 @@ function M.pick_standoff(world, info, pill, state, standoff_override, orbit_radi
          and U.stay_in(cx, cy)
          -- C.STANDOFF_NO_WATER: a boat / deep sea / (pill not nearly dead)
          -- river square is no candidate, not even the closest fallback.
-         and not ST.skip(state, "pick_standoff", cx, cy, pill, nil) then
+         and not ST.skip(state, "pick_standoff", cx, cy, pill, nil)
+         -- C.SETUP_NO_WATER: no candidate whose setup leg is unusable.
+         and not (C.SETUP_NO_WATER and sw_square_cost(pill, cx, cy) == nil) then
         seen[ck] = true
         -- Always track closest as fallback
         local d = U.rdist(tmx, tmy, cx, cy)
@@ -2997,6 +3010,10 @@ function M.pick_standoff(world, info, pill, state, standoff_override, orbit_radi
         end
         local score = score_standoff(world, cx, cy, pill, info, orbit_radius)
         if score < math.huge then score = score + range_pen end
+        -- C.SETUP_NO_WATER: a river leg costs SETUP_RIVER_PENALTY.
+        if score < math.huge and C.SETUP_NO_WATER then
+          score = score + (sw_square_cost(pill, cx, cy) or 0)
+        end
         -- The human-decoy costs (C.HUMAN_DECOY_AWARE; nil with no flag on
         -- this pill).
         if score < math.huge and state and state._human_decoy then
@@ -4619,6 +4636,24 @@ local function fs_body_fit_replan(state, goal, pmx, pmy, now)
 end
 M._blocked_line_replan    = blocked_line_replan      -- unit tests
 
+-- C.SETUP_NO_WATER (setup_water.lua): the take's setup leg cannot be used
+-- (boat / deep sea, too much river, or the road for it could not be built in
+-- time). Ban this angle and plan again, as for a blocked line.
+local function setup_water_replan(state, goal, pmx, pmy, now, stage, why)
+  state._sw_road = nil
+  goal._sw = nil
+  local afx, afy = goal.approach_fx or -1, goal.approach_fy or -1
+  local sfx, sfy = goal.standoff_fx or -1, goal.standoff_fy or -1
+  local deg = goal._chosen_deg
+  local abandon, bucket, tries = blocked_line_replan(state, goal, pmx, pmy, now)
+  print2(string.format("SETUP_WATER t=%d reject stage=%s why=%s pill=(%d,%d) setup=(%.2f,%.2f) standoff=(%.2f,%.2f) deg=%s ban=%s replans=%d -> %s",
+    now, stage, tostring(why), pmx, pmy, afx, afy, sfx, sfy, tostring(deg), tostring(bucket), tries,
+    abandon and "give up" or "plan again"))
+  if abandon then
+    clear_attack_goal(state, "setup leg on water on every tried line")
+  end
+end
+
 -- Blitz GO gate origin, world units (C.BLITZ_GO_GATE_FROM_STANDOFF, fix C,
 -- 2026-09-24). A blitz SOLDIER waits at its SETUP point, 2.25 tiles behind its
 -- standoff, but the charge fires from the standoff, so the GO-time shot check
@@ -5129,7 +5164,11 @@ function M.evaluate_pill_difficulty(pill, world, detailed, scan_step, phase, sta
       dbl and dbl.cov_excl or nil,
       -- arg 10: C.STANDOFF_NO_WATER, the C sweep skips boat squares too
       -- (river / deep sea are never passable there), as the Lua sweep below.
-      C.STANDOFF_NO_WATER and true or false)
+      C.STANDOFF_NO_WATER and true or false,
+      -- args 11..13: C.SETUP_NO_WATER, the setup leg rule of the Lua sweep
+      -- below (setup_water.spot_cost): penalty (nil = off), river max, offset.
+      C.SETUP_NO_WATER and (C.SETUP_RIVER_PENALTY or 150) or nil,
+      C.SETUP_RIVER_ROAD_MAX or 3, C.ATTACK_APPROACH_OFFSET or 2.25)
     if BRAIN_DEBUG_MODE then
       -- Parity self-check (diagnostic only; never changes what is returned).
       -- Whole block is stripped from opt/, so production pays nothing even
@@ -5232,6 +5271,14 @@ function M.evaluate_pill_difficulty(pill, world, detailed, scan_step, phase, sta
     -- C.STANDOFF_NO_WATER: no spot on a boat square (a shell fired from a boat
     -- stops on the first land square). River / deep sea are already out above.
     if ST.skip(state, "pill_eval", mx, my, pill, nil) then goto next_spot end
+    -- C.SETUP_NO_WATER: the leg from this spot's setup point to the spot. A
+    -- boat / deep sea square or too much river rejects the spot; a river leg
+    -- costs SETUP_RIVER_PENALTY below (the C sweep's args 11..13 do the same).
+    local _sw_pen = 0
+    if C.SETUP_NO_WATER then
+      _sw_pen = SW.spot_cost(cx, cy, math.sin(rad), -math.cos(rad), _ttype)
+      if not _sw_pen then goto next_spot end
+    end
 
     -- LOS test: use precomputed stamp (intermediate tiles the ray crosses
     -- from the spot to each of 5 aim points on the pill). Any clear aim
@@ -5482,6 +5529,8 @@ function M.evaluate_pill_difficulty(pill, world, detailed, scan_step, phase, sta
       if aim_trees and aim_trees > 0 then
         total_score = total_score + aim_trees * (C.STANDOFF_SHOT_TREE_PENALTY or 8)
       end
+      -- C.SETUP_NO_WATER: a river leg (set above, 0 for land or knob off).
+      if _sw_pen > 0 then total_score = total_score + _sw_pen end
       -- Mid/late-game spots deep in enemy influence are much riskier to
       -- hold during the take — boost their cost so we prefer takes
       -- through friendlier or contested ground when one exists.
@@ -9561,6 +9610,13 @@ local function update_attack_substate_body(goal, state, world, info)
             -- when the call closes / we're rejected.
             if BRAIN_DEBUG_MODE then print2(string.format("BLITZ_HOLD_PP t=%d pill=%s — ally blitz, awaiting accept; negotiate before approach", state.tick or 0, tostring(goal.target_id))) end
           else
+            -- C.SETUP_NO_WATER: a setup leg that can never be used is
+            -- rejected before the drive (setup_water.plan_reject).
+            local _swr = C.SETUP_NO_WATER and SW.plan_reject(goal)
+            if _swr then
+              setup_water_replan(state, goal, pmx, pmy, now, "plan", _swr)
+              return
+            end
             goal.substate = "approach"
             print(string.format(TAG .. " ATTACK: plan_position -> approach, standoff=(%d,%d) precise=(%.1f,%.1f)",
                   goal.standoff_mx, goal.standoff_my,
@@ -10630,6 +10686,19 @@ local function update_attack_substate_body(goal, state, world, info)
 
       if adist <= DIST_TOL and facing_ok and
          effectively_stopped(state, info, now, SPEED_TOL, 5, "approach") then
+        -- C.SETUP_NO_WATER: parked at the setup point. River squares on the
+        -- leg to the standoff are roaded first (the builder, builder.lua
+        -- setup_road); the tank waits here at most SETUP_ROAD_WAIT_TICKS.
+        if C.SETUP_NO_WATER then
+          local _swv, _swwhy = SW.arrival(state, world, info, goal, now)
+          if _swv == "hold" then
+            goal._approach_last_progress = now
+            return
+          elseif _swv == "reject" then
+            setup_water_replan(state, goal, pmx, pmy, now, "arrival", _swwhy)
+            return
+          end
+        end
         -- Blitz routing at the setup point:
         --   * a JOINER already answered (>=1 squadmate), OR it's a non-PPT take —
         --     SKIP walls and rally now (blitz_wait → GO). The simultaneous

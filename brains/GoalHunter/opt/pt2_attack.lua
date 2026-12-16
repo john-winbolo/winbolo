@@ -354,6 +354,15 @@ build_inp_body = function(state, goal, info, world, pill, no_builder, npb, radiu
     -- later tick) reads the pill's health and anger again
     local spot_of, fin_A, fin_v = {}, nil, false
     inp.score_fn = function(deg, mx, my, cx, cy)
+      -- C.SETUP_NO_WATER (setup_water.lua): this point's setup leg. A boat /
+      -- deep sea square or too much river prices the point out; a river leg
+      -- costs SETUP_RIVER_PENALTY on top of the price below.
+      local swp = 0
+      if C.SETUP_NO_WATER then
+        local r = math.rad(deg)
+        swp = require("setup_water").spot_cost(cx, cy, math.sin(r), -math.cos(r))
+        if not swp then return 1e9 end
+      end
       local s = nil
       if curA == goalA then
         s = spot_of[deg]
@@ -367,7 +376,7 @@ build_inp_body = function(state, goal, info, world, pill, no_builder, npb, radiu
           inp.pen_skip_n = inp.pen_skip_n + 1
         else
           inp.pen_n = inp.pen_n + 1
-          return 10000 + (s._adj_score or 1000)
+          return 10000 + (s._adj_score or 1000) + swp
         end
       end
       local dij
@@ -383,16 +392,17 @@ build_inp_body = function(state, goal, info, world, pill, no_builder, npb, radiu
       end
       if not dij then dij = cpf.dijkstra_lookup_by_kind(cpf.KIND_NORMAL, mx, my, boat) end
       if dij >= 1e29 then dij = cpf.estimate_cost(tmx, tmy, mx, my, boat) end
-      return dij + ((s and s._hd_cost) or 0)
+      return dij + ((s and s._hd_cost) or 0) + swp
     end
     -- PT2_RANK_DUMP (log only, pt2_rankdump): score_fn's parts for one
     -- point, read the same way but with no count. green: the nearest scan
     -- spot is green (nil: no spot); pen: the 10000+ non-green price;
     -- dij: the Dijkstra cost from the tank to (mx, my) (noA: less A's own
     -- danger); est: the estimate used when the square is off the map; hd:
-    -- the spot's _hd_cost. dij_at: the plain Dijkstra cost to a square.
+    -- the spot's _hd_cost; sw: the C.SETUP_NO_WATER leg price (1e9 = priced
+    -- out; nil without cx, cy). dij_at: the plain Dijkstra cost to a square.
     if _G._rk_dump_on then
-      inp.score_parts = function(deg, mx, my)
+      inp.score_parts = function(deg, mx, my, cx, cy)
         local s = nil
         if curA == goalA then
           s = spot_of[deg]
@@ -402,6 +412,10 @@ build_inp_body = function(state, goal, info, world, pill, no_builder, npb, radiu
         if fin_A ~= curA then fin_A, fin_v = curA, V2.finish_ok(inp, curA) or false end
         local p = { green = s and (greens[s] and true or false) or nil, fin = fin_v and true or false,
                     hd = (s and s._hd_cost) or 0 }
+        if C.SETUP_NO_WATER and cx and cy then
+          local r = math.rad(deg)
+          p.sw = require("setup_water").spot_cost(cx, cy, math.sin(r), -math.cos(r)) or 1e9
+        end
         if s and not greens[s] and not fin_v then p.pen = 10000 + (s._adj_score or 1000) end
         local dij
         if fin_v then

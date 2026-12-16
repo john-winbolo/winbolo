@@ -3386,6 +3386,19 @@ M._decide_inner = function(state, world, info, now)
     return bail("angry_move_trip")
   end
 
+  -- C.SETUP_NO_WATER (setup_water.lua): road the take's setup leg while
+  -- attack.lua holds the tank at the setup point. Above the in-boat bail
+  -- (the tank may be parked in its boat on a river setup square: it does
+  -- not move until the road is done, so the pacing risk below does not
+  -- apply), the next-step-water bail (the next step is the leg's river
+  -- square), the builder pool and the "suppressed" bail.
+  if C.SETUP_NO_WATER and state._sw_road then
+    local sx, sy = require("setup_water").builder_order(state, info, now)
+    if sx and not refuse("setup_road", sx, sy) then
+      return { x = sx, y = sy, action = BUILDMODE_ROAD, site = "setup_road" }
+    end
+  end
+
   -- Never dispatch the LGM while in a boat.  The pacing slowdown drops
   -- the tank below disembark speed, stranding it on water.
   if info.inboat then return bail("inboat") end
