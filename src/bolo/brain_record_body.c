@@ -295,7 +295,9 @@ bool hostRecReaderOpen(HostRecReader *r, const char *path) {
     memset(r, 0, sizeof(*r));
     f = brainRecInOpen(path);
     if (f == NULL) return false;
-    if (!hostRecReadExact(f, &r->hdr, sizeof r->hdr) ||
+    /* The host writes with the .btr window (brainRecOutOpen). */
+    if (!brainRecInSetWindowLogMax(f, BRAINREC_ZSTD_WINDOW_LOG) ||
+        !hostRecReadExact(f, &r->hdr, sizeof r->hdr) ||
         memcmp(r->hdr.magic, HOSTREC_MAGIC, sizeof(HOSTREC_MAGIC)) != 0 ||
         r->hdr.version != HOSTREC_VERSION ||
         /* The host and the server can be on different BRAINREC_VERSIONs.
@@ -303,7 +305,7 @@ bool hostRecReaderOpen(HostRecReader *r, const char *path) {
          * BRAINREC_VERSION_MIN_READ on (later versions changed only the
          * frame tail), and hostRecReaderNext measures each body. */
         r->hdr.brainrecVersion < BRAINREC_VERSION_MIN_READ ||
-        !hostRecReadExact(f, &ll, 4) || ll > (16u << 20)) {
+        !hostRecReadExact(f, &ll, 4) || ll > HOSTREC_LEGEND_MAX) {
         brainRecInClose(f);
         return false;
     }
@@ -328,7 +330,7 @@ int hostRecReaderNext(HostRecReader *r, uint32_t *seq, uint32_t *estTick,
     if (f == NULL) return 0;
     /* A short read, or a read error at a cut-short tail, is the end. */
     if (!hostRecReadExact(f, head, sizeof head)) return 0;
-    if (head[0] != HOSTREC_RECORD_MAGIC || head[3] > (64u << 20)) return -1;
+    if (head[0] != HOSTREC_RECORD_MAGIC || head[3] > HOSTREC_RECORD_MAX) return -1;
     brainRecBufReset(body);
     if (head[3] > 0) {
         if (body->cap < head[3]) {

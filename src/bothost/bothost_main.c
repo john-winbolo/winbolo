@@ -237,6 +237,19 @@ static BotHostRun    embedRun;
 static SDL_AtomicInt embedSameServerNow;
 #endif
 
+/* The most time a brain's top-level code (with the modules it requires)
+ * may take when a bot is built on this host, as for its capacity answer.
+ * A stop of the Bot Host inside a client ends it at once. */
+#define BOT_HOST_BRAIN_CHUNK_BUDGET_MS 10000u
+
+/* The flag that stops a brain's code at once when the host stops; NULL
+ * for the standalone host (its process just ends). */
+#ifdef WINBOLO_BOTHOST_EMBED
+static SDL_AtomicInt *hostBuildStopFlag(void);
+#else
+static SDL_AtomicInt *hostBuildStopFlag(void) { return NULL; }
+#endif
+
 /* The host is stopped for this join: the server is on this computer. */
 static bool hostStopped(void) {
 #ifdef WINBOLO_BOTHOST_EMBED
@@ -2029,14 +2042,16 @@ static void seatBuildBrain(HostSeat *hs) {
     if (!(HOST_EMBED
               /* A player's computer: never --allow-unsafe-brains, and a
                * debug brain only with -bothost-record. */
-              ? luaBrainInstanceCreateSandboxed(
+              ? luaBrainInstanceCreateLimited(
                     &hs->bot.brain, path, hs->brainName, hs->cs,
                     (aiType)hs->ai, sync->man.debugMode && embedRecord,
-                    (int)hs->seat, &hs->bot.initTable)
-              : luaBrainInstanceCreate(&hs->bot.brain, path, hs->brainName,
-                                       hs->cs, (aiType)hs->ai,
-                                       sync->man.debugMode, (int)hs->seat,
-                                       &hs->bot.initTable))) {
+                    (int)hs->seat, &hs->bot.initTable, true,
+                    BOT_HOST_BRAIN_CHUNK_BUDGET_MS, hostBuildStopFlag())
+              : luaBrainInstanceCreateLimited(
+                    &hs->bot.brain, path, hs->brainName, hs->cs,
+                    (aiType)hs->ai, sync->man.debugMode, (int)hs->seat,
+                    &hs->bot.initTable, false,
+                    BOT_HOST_BRAIN_CHUNK_BUDGET_MS, hostBuildStopFlag()))) {
         fprintf(stderr, "[bothost] bot %d: brain \"%s\" failed to load; it "
                         "goes back to the server\n", (int)hs->seat,
                 hs->brainName);
@@ -3457,6 +3472,7 @@ int main(int argc, char *argv[]) {
 
 static SDL_Thread   *embedThread;
 static SDL_AtomicInt embedStop;
+static SDL_AtomicInt *hostBuildStopFlag(void) { return &embedStop; }
 static SDL_AtomicInt embedAlive;      /* the thread runs its loop */
 static SDL_AtomicInt embedConnected;  /* the control connection is up */
 static SDL_AtomicInt embedSlotsNow;

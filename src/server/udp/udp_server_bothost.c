@@ -131,6 +131,9 @@
 /* The sim the hooks were installed on. */
 static ServerSim *botHostSim = NULL;
 
+/* Counts one give-back of seat s this game (defined below). */
+static void botSeatGivenBack(ServerSim *sim, int s);
+
 /* The overrun check of the placement (botHostOvrProbeAll), one state per
  * place in the host table: 0 the server, h + 1 Bot Host h. */
 static BotHostOverrunCfg   botHostOvrCfg;
@@ -464,18 +467,28 @@ static bool botHostOwnerHere(int h) {
     return c->connected && !c->botSlot && c->connId == hc->ownerConnId;
 }
 
-/* Log a host that is not on the list, once per address. */
+/* Log a host that is not on the list, once per address. When the table
+ * of logged addresses is full, one more line says so and no other
+ * address is logged, so unlisted datagrams cannot fill the log. */
+static bool botHostIgnoredFullLogged;
 static void botHostLogIgnored(const BoloAddr *from, const char *what) {
     char addr[48];
     int i;
     for (i = 0; i < udpServer.botHostIgnoredCount; i++) {
         if (botHostAddrEqual(&udpServer.botHostIgnored[i], from)) return;
     }
-    if (udpServer.botHostIgnoredCount <
+    if (udpServer.botHostIgnoredCount >=
         (int)(sizeof(udpServer.botHostIgnored) /
               sizeof(udpServer.botHostIgnored[0]))) {
-        udpServer.botHostIgnored[udpServer.botHostIgnoredCount++] = *from;
+        if (!botHostIgnoredFullLogged) {
+            botHostIgnoredFullLogged = true;
+            fprintf(stderr, "[bothost] %d addresses not on the -bothosts "
+                            "list were logged; no more are logged\n",
+                    udpServer.botHostIgnoredCount);
+        }
+        return;
     }
+    udpServer.botHostIgnored[udpServer.botHostIgnoredCount++] = *from;
     fprintf(stderr, "[bothost] %s from %s ignored: not on the -bothosts list "
                     "(logged once)\n", what,
             botHostAddrStr(from, addr, sizeof(addr)));
@@ -1756,8 +1769,9 @@ static void botHostOnControl(int h, const uint8_t *msg, uint16_t len) {
                 botSeatFallBack(botHostSim, s2, "its host offers 0 slots",
                                 true);
                 /* Not the seat's fault: it may go to another host at once,
-                 * or back to this one when it offers slots again. */
-                udpServer.botSeats[s2].noReturn = false;
+                 * or back to this one when it offers slots again (up to
+                 * BOT_HOST_GIVE_BACK_MAX times a game). */
+                botSeatGivenBack(botHostSim, s2);
             }
         }
         if (rs < MAX_TANKS) {
@@ -2168,6 +2182,18 @@ static void botHostFillRowLimits(int h, ControlEvent *evt) {
         hc->limHave && hc->limLess <= MAX_TANKS ? hc->limLess : 0u;
 }
 
+/* A lobby row event goes on the sim's control bus, as the other lobby
+ * controls do, so every subscriber gets it: the UDP players and
+ * spectators, and a client in the server's own process too. With no sim
+ * yet, only the UDP clients can be reached. */
+static void botHostPublishRow(const ControlEvent *evt) {
+    if (botHostSim != NULL) {
+        serverSimPublishControl(botHostSim, evt);
+    } else {
+        serverBroadcastLobbyControl(evt);
+    }
+}
+
 static void botHostBroadcastRows(void) {
     int h;
     if (!botHostCpuSentInit) {
@@ -2184,7 +2210,7 @@ static void botHostBroadcastRows(void) {
         if (memcmp(&evt.u.botHostStatus, &botHostRowSent[h].u.botHostStatus,
                    sizeof(evt.u.botHostStatus)) != 0) {
             botHostRowSent[h] = evt;
-            serverBroadcastLobbyControl(&evt);
+            botHostPublishRow(&evt);
         }
         if (h == MAX_BOT_HOSTS) {
             /* The held seats after the server's row, when they change. A
@@ -2199,7 +2225,7 @@ static void botHostBroadcastRows(void) {
                     he.u.botHostHeld.held != botHostHeldSent) {
                     botHostHeldSentHave = true;
                     botHostHeldSent = he.u.botHostHeld.held;
-                    serverBroadcastLobbyControl(&he);
+                    botHostPublishRow(&he);
                 }
             }
         }
@@ -2213,7 +2239,7 @@ static void botHostBroadcastRows(void) {
                 if (evt.u.botHostStatus.connected) {
                     ControlEvent ce;
                     botHostFillCpu(h, cpu, &ce);
-                    serverBroadcastLobbyControl(&ce);
+                    botHostPublishRow(&ce);
                     botHostLogCpu(h, &evt, cpu);
                 }
             }
@@ -2235,7 +2261,7 @@ static void botHostBroadcastRows(void) {
                 botHostCpuBotOwnerSent[h] = owner;
                 botHostCpuBotSrcSent[h] = source;
                 botHostFillCpuBot(h, milli, owner, source, &ce);
-                serverBroadcastLobbyControl(&ce);
+                botHostPublishRow(&ce);
             }
         }
         if (h < MAX_BOT_HOSTS) {
@@ -2251,7 +2277,7 @@ static void botHostBroadcastRows(void) {
                            sizeof(re.u.botHostRowSlots)) != 0) {
                     botHostRowSlotsSentHave[h] = true;
                     botHostRowSlotsSent[h] = re;
-                    serverBroadcastLobbyControl(&re);
+                    botHostPublishRow(&re);
                 }
             }
         }
@@ -2268,7 +2294,7 @@ static void botHostBroadcastRows(void) {
                            sizeof(le.u.botHostRowLimits)) != 0) {
                     botHostRowLimitsSentHave[h] = true;
                     botHostRowLimitsSent[h] = le;
-                    serverBroadcastLobbyControl(&le);
+                    botHostPublishRow(&le);
                 }
             }
         }
@@ -2292,7 +2318,7 @@ static void botHostBroadcastRows(void) {
                 botHostLagSent[h] = lag;
                 botHostLagSentTick[h] = udpServer.tickCount;
                 botHostFillLag(h, lag, &le);
-                serverBroadcastLobbyControl(&le);
+                botHostPublishRow(&le);
             }
         }
         if (h < MAX_BOT_HOSTS) {
@@ -2309,7 +2335,7 @@ static void botHostBroadcastRows(void) {
                 botHostRecBytesSentHave[h] = true;
                 botHostRecBytesSent[h] = be.u.botHostRecBytes.sentKiB;
                 botHostRecBytesSentTick[h] = udpServer.tickCount;
-                serverBroadcastLobbyControl(&be);
+                botHostPublishRow(&be);
             }
         }
     }
@@ -2344,7 +2370,7 @@ void serverServiceBotTiming(ServerSim *sim) {
                               (int)sizeof(evt.u.botTiming.bytes));
     if (len <= 0) return;
     evt.u.botTiming.len = (uint16_t)len;
-    serverBroadcastLobbyControl(&evt);
+    serverSimPublishControl(sim, &evt);
     botTimingSentHave = true;
     botTimingSentBots = bots;
     botTimingSentTick = udpServer.tickCount;
@@ -2706,11 +2732,39 @@ static void botSlotRelease(ServerSim *sim, int s) {
 static void botSeatReset(int s, bool noReturn) {
     BotHostSeat *seat = &udpServer.botSeats[s];
     uint16_t gen = seat->gen;
+    uint8_t giveBacks = seat->giveBacks;
+    uint32_t giveBackStarts = seat->giveBackStarts;
     memset(seat, 0, sizeof(*seat));
     seat->state = BOT_SEAT_LOCAL;
     seat->host = -1;
     seat->gen = gen;
     seat->noReturn = noReturn;
+    seat->giveBacks = giveBacks;
+    seat->giveBackStarts = giveBackStarts;
+}
+
+/* Seat s came back from its host by no fault of its own: it may go to a
+ * host again at once, up to BOT_HOST_GIVE_BACK_MAX times a game. After
+ * that it stays in-process to the next game (noReturn), since each give-
+ * back makes the server build the brain. */
+static void botSeatGivenBack(ServerSim *sim, int s) {
+    BotHostSeat *seat = &udpServer.botSeats[s];
+    uint32_t starts = sim != NULL ? botManagerGameStarts(sim) : 0u;
+    if (seat->giveBackStarts != starts) {
+        seat->giveBackStarts = starts;
+        seat->giveBacks = 0;
+    }
+    if (seat->giveBacks < 255u) seat->giveBacks++;
+    if (seat->giveBacks > BOT_HOST_GIVE_BACK_MAX) {
+        if (seat->giveBacks == BOT_HOST_GIVE_BACK_MAX + 1) {
+            fprintf(stderr, "[bothost] bot %d came back from a Bot Host %d "
+                            "times this game; it stays in-process to the "
+                            "next game\n", s, (int)seat->giveBacks);
+        }
+        seat->noReturn = true;
+        return;
+    }
+    seat->noReturn = false;
 }
 
 /* True while the server's own child Bot Host is linked. Then the
@@ -2782,8 +2836,9 @@ static void botHostDrop(ServerSim *sim, int h, const char *why) {
             if (hc->playerHost) {
                 /* A player's host goes when the player does, which is no
                  * fault of the seat: it may go to another host at once, or
-                 * back to this player's host when the player rejoins. */
-                udpServer.botSeats[s].noReturn = false;
+                 * back to this player's host when the player rejoins (up
+                 * to BOT_HOST_GIVE_BACK_MAX times a game). */
+                botSeatGivenBack(sim, s);
             }
         }
     }

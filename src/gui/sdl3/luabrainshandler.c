@@ -496,9 +496,80 @@ BOLO_STATIC_ASSERT(LUA_BRAINS_PATH_MAX == BRAIN_SANDBOX_PATH_MAX,
 typedef struct {
   bool           forceSandbox; /* sandboxed even with --allow-unsafe-brains */
   unsigned       budgetMs;     /* capacityOnly: the most time the brain's
-                                  chunk and capacity code take; 0 none */
-  SDL_AtomicInt *abortFlag;    /* capacityOnly: not 0 stops that code */
+                                  chunk and capacity code take; a game VM:
+                                  the most time its chunk takes; 0 none */
+  SDL_AtomicInt *abortFlag;    /* not 0 stops that code; NULL none */
 } BrainCreateLimits;
+
+/* The jit table, kept in the registry while a game VM's chunk runs under
+ * the time limit: the count hook does not run inside compiled traces, so
+ * the chunk runs without the JIT and cannot turn it back on. */
+static const char brainJitSavedKey = 0;
+
+/* Turn the JIT off and hide the jit table. Returns true when the JIT was
+ * on (brainJitRestore turns it on again). */
+static bool brainJitHide(lua_State *L) {
+  bool wasOn = false;
+  lua_getglobal(L, "jit");
+  if (!lua_istable(L, -1)) {
+    lua_pop(L, 1);
+    return false;
+  }
+  lua_getfield(L, -1, "status");
+  if (lua_isfunction(L, -1) && lua_pcall(L, 0, 1, 0) == 0) {
+    wasOn = lua_toboolean(L, -1) != 0;
+  }
+  lua_pop(L, 1);
+  lua_getfield(L, -1, "off");
+  if (!lua_isfunction(L, -1) || lua_pcall(L, 0, 0, 0) != 0) lua_pop(L, 1);
+  lua_pushlightuserdata(L, (void *)&brainJitSavedKey);
+  lua_pushvalue(L, -2);
+  lua_rawset(L, LUA_REGISTRYINDEX);
+  lua_pop(L, 1);
+  lua_pushnil(L);
+  lua_setglobal(L, "jit");
+  lua_getglobal(L, "package");
+  if (lua_istable(L, -1)) {
+    lua_getfield(L, -1, "loaded");
+    if (lua_istable(L, -1)) {
+      lua_pushnil(L);
+      lua_setfield(L, -2, "jit");
+    }
+    lua_pop(L, 1);
+  }
+  lua_pop(L, 1);
+  return wasOn;
+}
+
+/* Undo brainJitHide. */
+static void brainJitRestore(lua_State *L, bool wasOn) {
+  lua_pushlightuserdata(L, (void *)&brainJitSavedKey);
+  lua_rawget(L, LUA_REGISTRYINDEX);
+  if (!lua_istable(L, -1)) {
+    lua_pop(L, 1);
+    return;
+  }
+  lua_pushvalue(L, -1);
+  lua_setglobal(L, "jit");
+  lua_getglobal(L, "package");
+  if (lua_istable(L, -1)) {
+    lua_getfield(L, -1, "loaded");
+    if (lua_istable(L, -1)) {
+      lua_pushvalue(L, -3);
+      lua_setfield(L, -2, "jit");
+    }
+    lua_pop(L, 1);
+  }
+  lua_pop(L, 1);
+  if (wasOn) {
+    lua_getfield(L, -1, "on");
+    if (!lua_isfunction(L, -1) || lua_pcall(L, 0, 0, 0) != 0) lua_pop(L, 1);
+  }
+  lua_pop(L, 1);
+  lua_pushlightuserdata(L, (void *)&brainJitSavedKey);
+  lua_pushnil(L);
+  lua_rawset(L, LUA_REGISTRYINDEX);
+}
 
 static bool brain_instance_create(LuaBrainInstance *inst, const char *path,
                                   const char *name, ClientSim *cs,
@@ -520,6 +591,20 @@ bool luaBrainInstanceCreateSandboxed(LuaBrainInstance *inst, const char *path,
                                      aiType aiMode, bool debug_mode,
                                      int player_num, const ScnTable *init) {
   BrainCreateLimits lim = { true, 0, NULL };
+  return brain_instance_create(inst, path, name, cs, aiMode, debug_mode,
+                               player_num, init, false, &lim);
+}
+
+bool luaBrainInstanceCreateLimited(LuaBrainInstance *inst, const char *path,
+                                   const char *name, ClientSim *cs,
+                                   aiType aiMode, bool debug_mode,
+                                   int player_num, const ScnTable *init,
+                                   bool sandboxed, unsigned budgetMs,
+                                   SDL_AtomicInt *abortFlag) {
+  BrainCreateLimits lim;
+  lim.forceSandbox = sandboxed;
+  lim.budgetMs = budgetMs;
+  lim.abortFlag = abortFlag;
   return brain_instance_create(inst, path, name, cs, aiMode, debug_mode,
                                player_num, init, false, &lim);
 }
@@ -562,6 +647,11 @@ static bool brain_instance_create(LuaBrainInstance *inst, const char *path,
   /* The brain's chunk and capacity code run under a limit (capacityOnly). */
   const bool limited = capacityOnly && lim != NULL &&
                        (lim->budgetMs > 0 || lim->abortFlag != NULL);
+  /* A game VM's chunk (its top-level code and the modules it requires)
+   * runs under the limit too, when the caller gives one. */
+  const bool chunkLimited = !capacityOnly && lim != NULL &&
+                            (lim->budgetMs > 0 || lim->abortFlag != NULL);
+  bool jitWasOn = false;
   Uint64 limitStart = 0;
   /* limited: the VM's memory limit (brain_capacity.h). The VM never
    * leaves this function then, so it may live on this stack. */
@@ -990,9 +1080,16 @@ static bool brain_instance_create(LuaBrainInstance *inst, const char *path,
     limitStart = SDL_GetTicks();
     brainCapacityLimitSet(L, lim->budgetMs, lim->abortFlag);
     brainCapacityMemArm(L, true);
+  } else if (chunkLimited) {
+    jitWasOn = brainJitHide(L);
+    brainCapacityLimitSet(L, lim->budgetMs, lim->abortFlag);
   }
   runErr = lua_pcall(L, 0, 1, 0);
   if (limited) brainCapacityMemArm(L, false);
+  if (chunkLimited) {
+    brainCapacityLimitClear(L);
+    brainJitRestore(L, jitWasOn);
+  }
   if (runErr != LUA_OK) {
     const char *e = lua_tostring(L, -1);
     if (limited) brainCapacityLimitClear(L);

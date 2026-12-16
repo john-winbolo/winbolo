@@ -102,6 +102,18 @@ size_t brainRecBodyDropPool(uint8_t *p, size_t len);
 #define HOSTREC_EXT            ".hbr"
 #define HOSTREC_HOST_LEN       32
 #define HOSTREC_BLOCK_LEN      64
+/* Limits on what the server reads from a host file (they come from
+ * another computer). A host legend is a few KB and one record (one think
+ * of one bot, its pool sample included) is well under 1 MB. */
+#define HOSTREC_LEGEND_MAX     (4u << 20)
+#define HOSTREC_RECORD_MAX     (16u << 20)
+/* Host files one merge opens at the same time; the rest are skipped and
+ * their markers stay. Each open file holds a zstd window (32 MiB) and
+ * two records. */
+#define HOSTREC_MERGE_MAX_FILES 64
+/* The decompressed host bytes one merge reads, all files together. Past
+ * it, no host file gives more records and the rest of the markers stay. */
+#define HOSTREC_MERGE_MAX_BYTES (16ull << 30)
 
 typedef struct {
     char     magic[HOSTREC_MAGIC_LEN];
@@ -165,6 +177,9 @@ typedef struct {
     uint32_t hostFilesSkipped; /* host files that could not be read */
     uint32_t hostFilesUnused;  /* host files read that filled no entry */
     uint32_t btrMissing;   /* 1: host files came, the session has no .btr */
+    uint32_t otherHost;    /* markers of another host, left as they are */
+    uint64_t hostBytes;    /* decompressed host record bytes read */
+    bool     hostBytesCapped; /* HOSTREC_MERGE_MAX_BYTES was reached */
 } BrainRecMergeStats;
 
 /* The ACK a merge earns: BOT_HOST_REC_FAIL_NONE (merged) only when the
@@ -191,9 +206,15 @@ const char *brainRecMergeFailText(uint8_t reason);
 /* Merge the host files into the .btr at btrPath, writing outPath. The
  * output is checked with the frame walker; false (and err) on any
  * failure, with outPath removed. A host file that cannot be read is
- * skipped and its markers stay. */
+ * skipped and its markers stay. markerHost (may be NULL: any host) is
+ * the server's name of the host that sent the files: only the markers
+ * that name it are filled, so one host's files cannot fill the slots of
+ * another. A .btr that is damaged before its end fails the merge; one
+ * that ends inside a frame (the server was stopped) keeps its whole
+ * frames. */
 bool brainRecMergeFiles(const char *btrPath, const char *const *hostFiles,
                         int hostCount, const char *outPath,
+                        const char *markerHost,
                         BrainRecMergeStats *st, char *err, size_t errSz);
 
 /* Add a slot's legend to the .btr legend blob ({..., "slots":{...}}),
@@ -237,8 +258,10 @@ typedef void (*BrainRecMergeLogFn)(void *ctx, const char *line);
  * does not fit. */
 bool brainRecMakeAbsolute(char *path, size_t sz);
 
+/* hostName names the raw copies; markerHost goes to brainRecMergeFiles. */
 bool brainRecMergeDir(const char *sessionDir, const char *hostDir,
-                      const char *hostName, BrainRecMergeStats *st,
+                      const char *hostName, const char *markerHost,
+                      BrainRecMergeStats *st,
                       BrainRecMergeLogFn log, void *logCtx);
 
 /* ---- Folder helpers ------------------------------------------------------ */

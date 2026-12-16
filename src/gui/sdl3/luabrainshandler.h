@@ -385,6 +385,25 @@ bool luaBrainInstanceCreateSandboxed(LuaBrainInstance *inst, const char *path,
                                      int player_num, const ScnTable *init);
 
 /*********************************************************
+*NAME:          luaBrainInstanceCreateLimited
+*PURPOSE:
+*  luaBrainInstanceCreate (sandboxed: as
+*  luaBrainInstanceCreateSandboxed) for a Bot Host: the
+*  brain's top-level code, with the modules it requires,
+*  runs without the LuaJIT compiler and stops with an
+*  error after budgetMs (0: no time limit) or once
+*  *abortFlag is not 0 (NULL: none). The JIT is on again
+*  for brain.open and the game.
+*********************************************************/
+struct SDL_AtomicInt;
+bool luaBrainInstanceCreateLimited(LuaBrainInstance *inst, const char *path,
+                                   const char *name, struct ClientSim *cs,
+                                   aiType aiMode, bool debug_mode,
+                                   int player_num, const ScnTable *init,
+                                   bool sandboxed, unsigned budgetMs,
+                                   struct SDL_AtomicInt *abortFlag);
+
+/*********************************************************
 *NAME:          luaBrainQueryCapacityLimited
 *PURPOSE:
 *  luaBrainQueryCapacity for the Bot Host inside a client:

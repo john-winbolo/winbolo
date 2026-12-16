@@ -32,6 +32,7 @@
 #include "control_event.h"
 #include "transport_control_codec.h"
 #include "client_sim.h"
+#include "client_sim_control.h"  /* clientSimApplyControl */
 #include "wire_limits.h"
 #include "transport_udp_server_internal.h"
 #include "test_harness.h"

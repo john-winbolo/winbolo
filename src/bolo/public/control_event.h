@@ -139,6 +139,12 @@
 #define BOT_HOST_REC_FAIL_UNREADABLE 6  /* a host file could not be read */
 #define BOT_HOST_REC_FAIL_NO_FILL    7  /* a host file filled no entry */
 #define BOT_HOST_REC_BLOCK_LEN   64
+/* The most one host may send of one block, and the most files. A server
+ * refuses a larger upload, so a host does not send one. The largest block
+ * measured was about 650 MB for 4 bots (about 165 MB a bot); a host runs
+ * at most 16 bots, so about 2.6 GB. */
+#define BOT_HOST_REC_UPLOAD_MAX_BYTES (3ull * 1024u * 1024u * 1024u)
+#define BOT_HOST_REC_UPLOAD_MAX_FILES 4096u
 
 #ifndef LOBBY_TEAM_NAME_LEN
 #define LOBBY_TEAM_NAME_LEN 32
@@ -2015,7 +2021,9 @@ typedef struct ControlEvent {
             uint8_t  botsDone;   /* STATE: bots whose files are sent */
             uint8_t  botsTotal;  /* STATE: bots with files to send */
             uint32_t a;          /* OPEN: start tick; DONE: files; CLEARED: bytes lo */
-            uint32_t b;          /* DONE: bytes; CLEARED: bytes hi */
+            uint32_t b;          /* DONE: bytes lo; CLEARED: bytes hi */
+            uint32_t bHi;        /* DONE: bytes hi. On the wire only when
+                                  * not 0, after the block name */
             char     block[BOT_HOST_REC_BLOCK_LEN]; /* session folder name */
         } botHostRec;
 

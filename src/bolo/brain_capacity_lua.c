@@ -79,10 +79,15 @@ static void cap_hook(lua_State *L, lua_Debug *ar) {
   lim = (const CapLimit *)lua_touserdata(L, -1);
   lua_pop(L, 1);
   if (lim == NULL) return;
+  /* After the first stop the hook runs on every instruction, so a pcall
+   * that catches the error gets no more time: the next instruction after
+   * it raises the error again. */
   if (lim->abortFlag != NULL && SDL_GetAtomicInt(lim->abortFlag) != 0) {
+    lua_sethook(L, cap_hook, LUA_MASKCOUNT, 1);
     luaL_error(L, "stopped: the host is stopping");
   }
   if (lim->deadline != 0 && SDL_GetTicks() > lim->deadline) {
+    lua_sethook(L, cap_hook, LUA_MASKCOUNT, 1);
     luaL_error(L, "stopped: the time limit for this brain code ran out");
   }
 }

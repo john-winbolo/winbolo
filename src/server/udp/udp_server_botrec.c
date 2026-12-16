@@ -48,8 +48,13 @@
  *      debug_sessions/<block>/bothost_raw/. The pieces of a
  *      block the server does not have (or still records) are
  *      not written: the block is FAILED with a log line. An
- *      upload larger than REC_UPLOAD_MAX_BYTES or
- *      REC_UPLOAD_MAX_FILES is refused.
+ *      upload larger than BOT_HOST_REC_UPLOAD_MAX_BYTES or
+ *      BOT_HOST_REC_UPLOAD_MAX_FILES is refused. So is a
+ *      connection that wrote more than REC_CONN_MAX_BYTES or
+ *      REC_CONN_MAX_FILES since its last upload went to the
+ *      merge (a host that switches blocks part way starts a new
+ *      upload, but not new totals), and any piece while the disk
+ *      has less than REC_DISK_FLOOR_BYTES free.
  *
  *  cleardebug deletes debug_sessions/ except the open block
  *  and has every host delete its recordings of this server:
@@ -60,6 +65,17 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#ifdef _WIN32
+/* Lean, so windows.h does not pull the old winsock.h that clashes with
+ * the winsock2.h of the transport headers (as in server_lifecycle.c). */
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#else
+#include <sys/statvfs.h>
+#endif
 
 #include <SDL3/SDL.h>
 
@@ -84,10 +100,20 @@
 #define REC_PIECE_MAX       (64u * 1024u)
 /* Ticks the bytes of a block may come after its DONE (30 s). */
 #define REC_DONE_WAIT_TICKS 1500u
-/* The most one upload (one host, one block) may write. DONE carries the
- * byte count in 32 bits, so a larger upload could never be whole. */
-#define REC_UPLOAD_MAX_BYTES 0xFFFFFFFFull
-#define REC_UPLOAD_MAX_FILES 4096u
+/* The most one upload (one host, one block) may write. */
+#define REC_UPLOAD_MAX_BYTES BOT_HOST_REC_UPLOAD_MAX_BYTES
+#define REC_UPLOAD_MAX_FILES BOT_HOST_REC_UPLOAD_MAX_FILES
+/* The most one host connection may write between two uploads that went to
+ * the merge: one whole block and one full resend of it. */
+#define REC_CONN_MAX_BYTES   (2u * REC_UPLOAD_MAX_BYTES)
+#define REC_CONN_MAX_FILES   (2u * REC_UPLOAD_MAX_FILES)
+/* No piece is written while the disk has less free than this: the same
+ * floor at which the server stops its own recording
+ * (BRAINDBG_DISK_FLOOR_BYTES in server_lifecycle.c). */
+#define REC_DISK_FLOOR_BYTES (50ull * 1024u * 1024u * 1024u)
+/* The free space is checked when a block starts and after each this many
+ * bytes. */
+#define REC_DISK_CHECK_BYTES (64ull * 1024u * 1024u)
 
 /* The block open now: its name, its folder and the tick it opened. s_seq
  * rises with each open or close, so each host is told each change once. */
@@ -118,6 +144,8 @@ typedef struct {
     bool         playerHost;
     uint32_t     addr;
     char         hostName[JOIN_BOT_HOST_NAME_LEN];
+    /* The host's own name, as the .btr markers give it. */
+    char         markerHost[JOIN_BOT_HOST_NAME_LEN];
     char         block[BOT_HOST_REC_BLOCK_LEN];
     char         sessionDir[FILENAME_MAX];
     char         stage[600];
@@ -139,6 +167,25 @@ static const char *recBase(const char *dir) {
 static bool recIsDir(const char *p) {
     SDL_PathInfo pi;
     return SDL_GetPathInfo(p, &pi) && pi.type == SDL_PATHTYPE_DIRECTORY;
+}
+
+/* True when the disk that holds path has less than REC_DISK_FLOOR_BYTES
+ * free. An unknown answer counts as enough, as for the server's own
+ * recording. */
+static bool recDiskLow(const char *path) {
+#ifdef _WIN32
+    ULARGE_INTEGER freeAvail;
+    if (GetDiskFreeSpaceExA(path, &freeAvail, NULL, NULL)) {
+        return (uint64_t)freeAvail.QuadPart < REC_DISK_FLOOR_BYTES;
+    }
+#else
+    struct statvfs vfs;
+    if (statvfs(path, &vfs) == 0) {
+        return (uint64_t)vfs.f_bavail * (uint64_t)vfs.f_frsize <
+               REC_DISK_FLOOR_BYTES;
+    }
+#endif
+    return false;
 }
 
 static void recHostSafe(const BotHostConn *hc, char *out, size_t sz) {
@@ -210,6 +257,7 @@ static void recResetUpload(BotHostConn *hc) {
     hc->recDoneFiles = 0;
     hc->recDoneBytes = 0;
     hc->recMergeWant = false;
+    /* recConnBytes and recConnFiles stay: see recMergeStart. */
 }
 
 /* ---- Lifecycle ------------------------------------------------------------ */
@@ -280,6 +328,9 @@ void serverBotRecOnGameStart(void) {
 void serverBotRecHostConnected(int h, bool inLobby) {
     BotHostConn *hc = &udpServer.botHosts[h];
     recResetUpload(hc);
+    hc->recConnBytes = 0;
+    hc->recConnFiles = 0;
+    hc->recDiskCheckAt = 0;
     bulkReceiverInit(&hc->recRecv);
     hc->recSentSeq = 0;
     hc->recClearSent = 0;
@@ -386,7 +437,7 @@ void serverBotRecOnControl(int h, const ControlEvent *evt) {
                  * was lost): an empty upload is still a whole one when it
                  * has no bytes. */
                 recResetUpload(hc);
-                if (evt->u.botHostRec.b != 0) {
+                if (evt->u.botHostRec.b != 0 || evt->u.botHostRec.bHi != 0) {
                     recSendAck(h, BOT_HOST_REC_FAIL_BROKEN, 0, 0, block);
                     return;
                 }
@@ -396,7 +447,8 @@ void serverBotRecOnControl(int h, const ControlEvent *evt) {
             }
             hc->recDoneOwed = true;
             hc->recDoneFiles = evt->u.botHostRec.a;
-            hc->recDoneBytes = evt->u.botHostRec.b;
+            hc->recDoneBytes = ((uint64_t)evt->u.botHostRec.bHi << 32) |
+                               evt->u.botHostRec.b;
             hc->recDoneTick = udpServer.tickCount;
             if (evt->u.botHostRec.flags & BOT_HOST_REC_F_LOWDISK) {
                 fprintf(stderr, "[bothost] Bot Host \"%s\" stopped recording "
@@ -483,7 +535,10 @@ static void recStartBlock(BotHostConn *hc, const char *block) {
                         "Host \"%s\" are refused\n", hc->recStage,
                 SDL_GetError(), hc->name);
         hc->recBad = true;
+        return;
     }
+    /* A new block checks the disk at once. */
+    hc->recDiskCheckAt = hc->recConnBytes;
 }
 
 static void recPiece(BotHostConn *hc, const BulkStreamHeader *hd,
@@ -500,7 +555,6 @@ static void recPiece(BotHostConn *hc, const BulkStreamHeader *hd,
     }
     if (strcmp(block, hc->recBlock) != 0) recStartBlock(hc, block);
     if (hc->recBad || hc->recNoSession) return;
-    /* size is 32 bits, so the one file alone never passes the cap. */
     if (hc->recBytes + hd->totalSize > REC_UPLOAD_MAX_BYTES) {
         fprintf(stderr, "[bothost] the recordings of Bot Host \"%s\" for %s "
                         "are larger than %llu bytes; refused\n", hc->name,
@@ -508,6 +562,28 @@ static void recPiece(BotHostConn *hc, const BulkStreamHeader *hd,
         hc->recBad = true;
         recCloseFile(hc);
         return;
+    }
+    if (hc->recConnBytes + hd->totalSize > REC_CONN_MAX_BYTES) {
+        fprintf(stderr, "[bothost] Bot Host \"%s\" sent more than %llu bytes "
+                        "of recordings with no upload merged; %s is refused\n",
+                hc->name, (unsigned long long)REC_CONN_MAX_BYTES,
+                hc->recBlock);
+        hc->recBad = true;
+        recCloseFile(hc);
+        return;
+    }
+    if (hc->recConnBytes >= hc->recDiskCheckAt) {
+        hc->recDiskCheckAt = hc->recConnBytes + REC_DISK_CHECK_BYTES;
+        if (recDiskLow(hc->recStage)) {
+            fprintf(stderr, "[bothost] the disk has less than %.0f GB free; "
+                            "the recordings of Bot Host \"%s\" for %s are "
+                            "refused\n",
+                    (double)REC_DISK_FLOOR_BYTES / (1024.0 * 1024.0 * 1024.0),
+                    hc->name, hc->recBlock);
+            hc->recBad = true;
+            recCloseFile(hc);
+            return;
+        }
     }
     if (offset == 0 || strcmp(file, hc->recFileName) != 0) {
         char path[800];
@@ -519,10 +595,13 @@ static void recPiece(BotHostConn *hc, const BulkStreamHeader *hd,
         }
         /* Count each file when it opens: a file that never completes
          * still made a file in the staging folder. */
-        if (hc->recFilesOpened >= REC_UPLOAD_MAX_FILES) {
+        if (hc->recFilesOpened >= REC_UPLOAD_MAX_FILES ||
+            hc->recConnFiles >= REC_CONN_MAX_FILES) {
             fprintf(stderr, "[bothost] the recordings of Bot Host \"%s\" for "
-                            "%s have more than %u files; refused\n", hc->name,
-                    hc->recBlock, (unsigned)REC_UPLOAD_MAX_FILES);
+                            "%s have too many files (%u in the upload, %u "
+                            "since the last merge); refused\n", hc->name,
+                    hc->recBlock, (unsigned)hc->recFilesOpened,
+                    (unsigned)hc->recConnFiles);
             hc->recBad = true;
             return;
         }
@@ -538,6 +617,7 @@ static void recPiece(BotHostConn *hc, const BulkStreamHeader *hd,
             return;
         }
         hc->recFilesOpened++;
+        hc->recConnFiles++;
         SDL_strlcpy(hc->recFileName, file, sizeof(hc->recFileName));
         hc->recFileOffset = 0;
     }
@@ -555,6 +635,7 @@ static void recPiece(BotHostConn *hc, const BulkStreamHeader *hd,
     }
     hc->recFileOffset += hd->totalSize;
     hc->recBytes += hd->totalSize;
+    hc->recConnBytes += hd->totalSize;
     if (hc->recFileOffset == size) {
         recCloseFile(hc);
         hc->recFiles++;
@@ -625,8 +706,9 @@ static void recMergeLog(void *ctx, const char *line) {
 
 static int SDLCALL recMergeThread(void *data) {
     RecMergeJob *j = (RecMergeJob *)data;
-    j->ok = brainRecMergeDir(j->sessionDir, j->stage, j->hostName, &j->st,
-                             recMergeLog, j->sessionDir);
+    j->ok = brainRecMergeDir(j->sessionDir, j->stage, j->hostName,
+                             j->markerHost, &j->st, recMergeLog,
+                             j->sessionDir);
     /* The compression of the merged logs runs here too, so the tick thread never
      * waits for it. brainRecordCompressLogsNow takes the folder's lock. */
     if (j->gzipLogs) {
@@ -655,6 +737,7 @@ static void recMergeStart(int h) {
     s_job.addr = recHostV4(&hc->addr);
     recHostSafe(hc, safe, sizeof(safe));
     SDL_strlcpy(s_job.hostName, safe, sizeof(s_job.hostName));
+    SDL_strlcpy(s_job.markerHost, hc->name, sizeof(s_job.markerHost));
     SDL_strlcpy(s_job.block, hc->recBlock, sizeof(s_job.block));
     snprintf(s_job.sessionDir, sizeof(s_job.sessionDir), REC_ROOT "/%s",
              hc->recBlock);
@@ -685,8 +768,12 @@ static void recMergeStart(int h) {
         recResetUpload(hc);
         return;
     }
-    /* The upload state goes; the job holds what the merge needs. */
+    /* The upload state goes; the job holds what the merge needs. Its bytes
+     * went to the merge, so the connection's totals start again. */
     recResetUpload(hc);
+    hc->recConnBytes = 0;
+    hc->recConnFiles = 0;
+    hc->recDiskCheckAt = 0;
 }
 
 /* The host a merge's ACK goes to: the connection that sent the upload,
@@ -844,11 +931,11 @@ void serverBotRecService(ServerSim *sim, bool betweenGames) {
                                              REC_DONE_WAIT_TICKS)) {
                 fprintf(stderr, "[bothost] the recordings of Bot Host \"%s\" "
                                 "for %s came in broken (%u of %u files, %llu "
-                                "of %u bytes); it sends them again later\n",
+                                "of %llu bytes); it sends them again later\n",
                         hc->name, hc->recBlock, (unsigned)hc->recFiles,
                         (unsigned)hc->recDoneFiles,
                         (unsigned long long)hc->recBytes,
-                        (unsigned)hc->recDoneBytes);
+                        (unsigned long long)hc->recDoneBytes);
                 recSendAck(h, BOT_HOST_REC_FAIL_BROKEN, 0, 0, hc->recBlock);
                 recResetUpload(hc);
             } else if (whole) {
@@ -965,7 +1052,8 @@ bool transportUdpServerBrainMerge(const char *sessionDir, const char *hostDir,
                  sessionDir);
         return false;
     }
-    ok = brainRecMergeDir(sessionDir, hostDir, recBase(hostDir), &st,
+    /* The console names a folder, not a host: any host's markers fill. */
+    ok = brainRecMergeDir(sessionDir, hostDir, recBase(hostDir), NULL, &st,
                           recMergeLog, NULL);
     /* The compression rule, as for an upload. The console's thread waits for the
      * merge anyway, so the compression runs here too, in line, and the recorder's

@@ -277,8 +277,16 @@ static void hsReadPeek(HostStream *h, BrainRecMergeStats *st) {
     h->havePeek = false;
     h->peekUsed = false;
     if (h->eof) return;
+    if (st->hostBytesCapped) { h->eof = true; return; }
     r = hostRecReaderNext(&h->rd, &h->peekSeq, NULL, &h->peek);
     if (r == 1) {
+        /* The record and its 16-byte head count to the merge's limit. */
+        st->hostBytes += (uint64_t)h->peek.len + 16u;
+        if (st->hostBytes > HOSTREC_MERGE_MAX_BYTES) {
+            st->hostBytesCapped = true;
+            h->eof = true;
+            return;
+        }
         h->havePeek = true;
         st->hostRecords++;
     } else {
@@ -351,6 +359,7 @@ static long countFrames(const char *path) {
 
 bool brainRecMergeFiles(const char *btrPath, const char *const *hostFiles,
                         int hostCount, const char *outPath,
+                        const char *markerHost,
                         BrainRecMergeStats *st, char *err, size_t errSz) {
     BrainRecMergeStats localSt;
     HostStream *hs = NULL;
@@ -392,6 +401,13 @@ bool brainRecMergeFiles(const char *btrPath, const char *const *hostFiles,
     for (i = 0; i < hostCount; i++) {
         HostStream *h = &hs[i];
         int k;
+        if ((int)st->hostFiles >= HOSTREC_MERGE_MAX_FILES) {
+            fprintf(stderr, "brain_record_merge: skipped '%s' (more than %d "
+                            "host files)\n", hostFiles[i],
+                    HOSTREC_MERGE_MAX_FILES);
+            st->hostFilesSkipped++;
+            continue;
+        }
         if (!hostRecReaderOpen(&h->rd, hostFiles[i])) {
             fprintf(stderr, "brain_record_merge: skipped '%s' (not a readable "
                             "host recording)\n", hostFiles[i]);
@@ -452,7 +468,16 @@ bool brainRecMergeFiles(const char *btrPath, const char *const *hostFiles,
         ws = brainRecWalkFrame(&rd, &fi);
         if (ws == BRAINREC_WALK_EOF) break;
         if (ws == BRAINREC_WALK_BAD) {
-            /* The server was stopped mid-frame: keep the whole frames. */
+            /* The server was stopped mid-frame: the file ends there, with
+             * no read error, and the whole frames are kept. Any other bad
+             * frame (a read error, or bytes after it) is damage, and the
+             * merge fails, so the .btr is not replaced by a shorter copy. */
+            uint8_t more;
+            if (brainRecInError(in) || brainRecInRead(in, &more, 1) != 0 ||
+                brainRecInError(in)) {
+                setErr(err, errSz, "damaged frame before the end", btrPath);
+                goto done;
+            }
             if (frame.len > 0) {
                 fprintf(stderr, "brain_record_merge: '%s' ends inside a "
                                 "frame; %u whole frames kept\n", btrPath,
@@ -476,7 +501,15 @@ bool brainRecMergeFiles(const char *btrPath, const char *const *hostFiles,
             uint32_t lpi;
             uint8_t slot = lay.slot[b];
             if (!writeAll(out, &slot, 1)) goto writeFail;
-            if (brainRecBodyIsHosted(bp, bl, &gen, &lpi, NULL)) {
+            char mhost[32];
+            mhost[0] = '\0';
+            if (brainRecBodyIsHosted(bp, bl, &gen, &lpi, mhost) &&
+                markerHost != NULL && markerHost[0] != '\0' &&
+                strncmp(mhost, markerHost, sizeof mhost - 1) != 0) {
+                /* Another host's bot: its own upload fills it. */
+                st->markers++;
+                st->otherHost++;
+            } else if (brainRecBodyIsHosted(bp, bl, &gen, &lpi, NULL)) {
                 HostStream *h = NULL;
                 int k, cls = 0;
                 st->markers++;
@@ -805,22 +838,26 @@ const char *brainRecMergeFailText(uint8_t reason) {
 }
 
 static bool mergeDirLocked(const char *sessionDir, const char *hostDir,
-                           const char *hostName, BrainRecMergeStats *st,
+                           const char *hostName, const char *markerHost,
+                           BrainRecMergeStats *st,
                            BrainRecMergeLogFn log, void *logCtx);
 
 bool brainRecMergeDir(const char *sessionDir, const char *hostDir,
-                      const char *hostName, BrainRecMergeStats *st,
+                      const char *hostName, const char *markerHost,
+                      BrainRecMergeStats *st,
                       BrainRecMergeLogFn log, void *logCtx) {
     /* The recorder's log compression of this folder ends first, and does
      * not start until the merge is done. */
     bool locked = brainRecordDirLock(sessionDir);
-    bool ok = mergeDirLocked(sessionDir, hostDir, hostName, st, log, logCtx);
+    bool ok = mergeDirLocked(sessionDir, hostDir, hostName, markerHost, st,
+                             log, logCtx);
     if (locked) brainRecordDirUnlock(sessionDir);
     return ok;
 }
 
 static bool mergeDirLocked(const char *sessionDir, const char *hostDir,
-                           const char *hostName, BrainRecMergeStats *st,
+                           const char *hostName, const char *markerHost,
+                           BrainRecMergeStats *st,
                            BrainRecMergeLogFn log, void *logCtx) {
     char **entries;
     int n = 0, e, nh = 0;
@@ -948,7 +985,8 @@ static bool mergeDirLocked(const char *sessionDir, const char *hostDir,
             snprintf(tmp, sizeof tmp, "%s.merge.tmp", btr);
             err[0] = '\0';
             bool built = brainRecMergeFiles(btr, (const char *const *)hbr, nh,
-                                            tmp, st, err, sizeof err);
+                                            tmp, markerHost, st, err,
+                                            sizeof err);
             if (built && !replaceFile(tmp, btr)) {
                 /* Say why, and leave no half-gigabyte copy behind. */
                 snprintf(err, sizeof err, "replace failed: %s",

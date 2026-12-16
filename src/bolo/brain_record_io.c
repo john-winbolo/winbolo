@@ -443,6 +443,13 @@ uint64_t brainRecInCompressedPos(const BrainRecIn *in) {
 
 uint64_t brainRecInFileSize(const BrainRecIn *in) { return in ? in->fileSize : 0; }
 bool brainRecInError(const BrainRecIn *in)      { return in ? in->err : true; }
+
+bool brainRecInSetWindowLogMax(BrainRecIn *in, int wlog) {
+    if (in == NULL) return false;
+    if (in->fmt == BRAINREC_FMT_GZIP || in->dctx == NULL) return true;
+    return !ZSTD_isError(ZSTD_DCtx_setParameter(in->dctx,
+                                                ZSTD_d_windowLogMax, wlog));
+}
 bool brainRecInTruncated(const BrainRecIn *in) {
     if (!in) return false;
     if (in->fmt == BRAINREC_FMT_GZIP) return false;   /* zlib does not say */

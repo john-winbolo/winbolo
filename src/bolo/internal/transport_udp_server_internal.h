@@ -472,8 +472,14 @@ typedef struct {
     uint64_t recBytes;        /* bytes written */
     bool     recDoneOwed;     /* the host's DONE came; the bytes may not have */
     uint32_t recDoneFiles;
-    uint32_t recDoneBytes;
+    uint64_t recDoneBytes;
     uint32_t recDoneTick;
+    /* What this connection wrote since its last upload went to the merge.
+     * A piece of another block starts a new upload, but these go on
+     * counting, so switching blocks cannot reset the caps. */
+    uint64_t recConnBytes;
+    uint32_t recConnFiles;
+    uint64_t recDiskCheckAt;  /* recConnBytes at the next free-space check */
 } BotHostConn;
 
 /* Where one bot seat's brain runs.
@@ -517,7 +523,18 @@ typedef struct {
      * the token): the hosted marker in brainrec.btr names it, and the
      * host's recording file of the seat carries it too. */
     uint16_t placeGen;
+    /* Give-backs without fault (a host offers 0 slots, a player's host
+     * leaves) in the game whose start count is giveBackStarts. Kept by
+     * botSeatReset. Past BOT_HOST_GIVE_BACK_MAX the seat stays in-process
+     * to the next game, so a host cannot make the server build the brain
+     * again and again. */
+    uint8_t  giveBacks;
+    uint32_t giveBackStarts;
 } BotHostSeat;
+
+/* The give-backs without fault one seat may have in one game before it
+ * stays in-process to the next game. */
+#define BOT_HOST_GIVE_BACK_MAX 3
 
 /* Server-side global state */
 typedef struct UdpServerState {

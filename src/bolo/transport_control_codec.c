@@ -4670,6 +4670,13 @@ static EncodeResult encodeBotHostRecBody(const ControlEvent *evt,
                        sizeof(evt->u.botHostRec.block))) {
         return ENCODE_OVERFLOW;
     }
+    /* A DONE of 4 GiB or more: the high half of the byte count. Only then,
+     * so every other message stays as it was. */
+    if (evt->u.botHostRec.bHi != 0) {
+        if (bufCap - pos < 4) return ENCODE_OVERFLOW;
+        packU32(buf + pos, evt->u.botHostRec.bHi);
+        pos += 4;
+    }
     *outLen = pos;
     return ENCODE_OK;
 }
@@ -4705,6 +4712,10 @@ static bool decodeBotHostRecBody(const uint8_t *buf, size_t len,
         return false;
     }
     if (!botHostRecBlockOk(outEvt->u.botHostRec.block)) return false;
+    if (len - pos == 4) {
+        outEvt->u.botHostRec.bHi = unpackU32(buf + pos);
+        pos += 4;
+    }
     return pos == len;
 }
 

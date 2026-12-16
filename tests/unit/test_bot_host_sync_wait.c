@@ -47,6 +47,7 @@
 #include "global.h"
 #include "bot_host_link.h"
 #include "client_sim.h"
+#include "client_sim_control.h"  /* clientSimApplyControl */
 #include "control_event.h"
 #include "transport_udp_server_internal.h" /* udpServer, serverBotHostSync* */
 #include "test_harness.h"

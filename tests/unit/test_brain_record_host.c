@@ -302,7 +302,7 @@ int run_brainrec_host_merge_by_tick(void) {
 
     files[0] = hbr;
     err[0] = '\0';
-    UT_ASSERT_MSG(brainRecMergeFiles(btr, files, 1, out, &st, err, sizeof(err)),
+    UT_ASSERT_MSG(brainRecMergeFiles(btr, files, 1, out, NULL, &st, err, sizeof(err)),
                   "merge failed: %s", err);
     UT_ASSERT(st.frames == 20);
     UT_ASSERT(st.markers == 20);
@@ -372,7 +372,7 @@ int run_brainrec_host_merge_mid_block_move(void) {
     /* The order of the files does not matter: gen picks the file. */
     files[0] = h9;
     files[1] = h5;
-    UT_ASSERT_MSG(brainRecMergeFiles(btr, files, 2, out, &st, err, sizeof(err)),
+    UT_ASSERT_MSG(brainRecMergeFiles(btr, files, 2, out, NULL, &st, err, sizeof(err)),
                   "merge failed: %s", err);
     UT_ASSERT(st.markers == 10);
     UT_ASSERT(st.hostFiles == 2);
@@ -498,7 +498,7 @@ int run_brainrec_host_merge_other_version_rebuilt_brain(void) {
     files[2] = h0bad;
     files[3] = h0a;
     err[0] = '\0';
-    UT_ASSERT_MSG(brainRecMergeFiles(btr, files, 4, out, &st, err, sizeof(err)),
+    UT_ASSERT_MSG(brainRecMergeFiles(btr, files, 4, out, NULL, &st, err, sizeof(err)),
                   "merge failed: %s", err);
     UT_ASSERT(st.frames == 20);
     UT_ASSERT(st.markers == 40);
@@ -568,7 +568,7 @@ int run_brainrec_host_merge_missing_block(void) {
     UT_ASSERT(in.frames == 6);
 
     /* No files at all. */
-    UT_ASSERT_MSG(brainRecMergeFiles(btr, NULL, 0, out, &st, err, sizeof(err)),
+    UT_ASSERT_MSG(brainRecMergeFiles(btr, NULL, 0, out, NULL, &st, err, sizeof(err)),
                   "merge failed: %s", err);
     UT_ASSERT(st.markers == 6 && st.missing == 6 && st.filled == 0);
     UT_ASSERT(tbrRead(out, &o));
@@ -585,7 +585,7 @@ int run_brainrec_host_merge_missing_block(void) {
     UT_ASSERT(tbrHostFile(hWrong, 3, 4, 20, 40));
     files[0] = hWrong;
     files[1] = btr;   /* not an .hbr: skipped */
-    UT_ASSERT_MSG(brainRecMergeFiles(btr, files, 2, out, &st, err, sizeof(err)),
+    UT_ASSERT_MSG(brainRecMergeFiles(btr, files, 2, out, NULL, &st, err, sizeof(err)),
                   "merge failed: %s", err);
     UT_ASSERT(st.hostFiles == 1);
     UT_ASSERT(st.missing == 6 && st.filled == 0 && st.stale == 0);
@@ -593,7 +593,7 @@ int run_brainrec_host_merge_missing_block(void) {
     /* A record too far behind the marker does not fill it. */
     UT_ASSERT(tbrHostFile(hWrong, 3, 6, 2, 2));
     files[0] = hWrong;
-    UT_ASSERT_MSG(brainRecMergeFiles(btr, files, 1, out, &st, err, sizeof(err)),
+    UT_ASSERT_MSG(brainRecMergeFiles(btr, files, 1, out, NULL, &st, err, sizeof(err)),
                   "merge failed: %s", err);
     UT_ASSERT_MSG(st.missing == 6, "missing %u", (unsigned)st.missing);
     return 0;
@@ -713,7 +713,7 @@ int run_brainrec_print2_zst_round_trip(void) {
     snprintf(c, sizeof(c), "%s/print2_bot2.log.zst", host);
     UT_ASSERT(tbrWriteZst(c, "===TICK 2===\nh2\n"));
 
-    UT_ASSERT(brainRecMergeDir(sess, host, "h", NULL, NULL, NULL));
+    UT_ASSERT(brainRecMergeDir(sess, host, "h", NULL, NULL, NULL, NULL));
 
     UT_ASSERT(tbrFormatOf(a) == BRAINREC_FMT_ZSTD);
     UT_ASSERT(tbrReadText(a, text, sizeof(text)));
@@ -820,7 +820,7 @@ int run_brainrec_host_print2_gz(void) {
     UT_ASSERT(tbrWriteText(b, "===TICK 20===\nh20\n===TICK 40===\nh40\n", true));
     UT_ASSERT(tbrWriteText(other, "===TICK 5===\nh5\n", true));
 
-    UT_ASSERT(brainRecMergeDir(sess, host, "h", NULL, NULL, NULL));
+    UT_ASSERT(brainRecMergeDir(sess, host, "h", NULL, NULL, NULL, NULL));
 
     /* The clash: one plain file, the ticks in order, no copy beside it. */
     UT_ASSERT(tbrReadText(a, text, sizeof(text)));
@@ -1149,7 +1149,7 @@ int run_brainrec_host_merge_dir_keeps_raw(void) {
     snprintf(p, sizeof(p), "%s/print2_bot1.log.gz", host);
     UT_ASSERT(tbrWriteText(p, "===TICK 20===\nh20\n", true));
 
-    UT_ASSERT(brainRecMergeDir(sess, host, "h", &st, NULL, NULL));
+    UT_ASSERT(brainRecMergeDir(sess, host, "h", NULL, &st, NULL, NULL));
     UT_ASSERT_MSG(st.missing == 0 && st.hostFiles == 1, "missing %u files %u",
                   (unsigned)st.missing, (unsigned)st.hostFiles);
     UT_ASSERT(st.hostFilesUnused == 0 && st.btrMissing == 0);
@@ -1191,7 +1191,7 @@ int run_brainrec_host_merge_verdict(void) {
     UT_ASSERT(tbrHostFile(p, 1, 5, 20, 30));
     snprintf(p, sizeof(p), "%s/bot2_g1.hbr", host);
     UT_ASSERT(tbrHostFileV(p, 2, 1, 20, 30, BRAINREC_VERSION_MIN_READ - 1u));
-    UT_ASSERT(brainRecMergeDir(sess, host, "h", &st, NULL, NULL));
+    UT_ASSERT(brainRecMergeDir(sess, host, "h", NULL, &st, NULL, NULL));
     UT_ASSERT(st.hostFilesSkipped == 1);
     r = brainRecMergeVerdict(true, &st);
     UT_ASSERT_MSG(r == BOT_HOST_REC_FAIL_UNREADABLE, "reason %u", (unsigned)r);
@@ -1205,7 +1205,7 @@ int run_brainrec_host_merge_verdict(void) {
     UT_ASSERT(SDL_CreateDirectory(host));
     snprintf(p, sizeof(p), "%s/bot1_g4.hbr", host);
     UT_ASSERT(tbrHostFile(p, 1, 4, 20, 30));
-    UT_ASSERT(brainRecMergeDir(sess, host, "h", &st, NULL, NULL));
+    UT_ASSERT(brainRecMergeDir(sess, host, "h", NULL, &st, NULL, NULL));
     UT_ASSERT(st.hostFiles == 1 && st.hostFilesUnused == 1);
     UT_ASSERT(st.missing == 6);
     r = brainRecMergeVerdict(true, &st);
@@ -1220,7 +1220,7 @@ int run_brainrec_host_merge_verdict(void) {
     UT_ASSERT(SDL_CreateDirectory(host));
     snprintf(p, sizeof(p), "%s/bot1_g5.hbr", host);
     UT_ASSERT(tbrHostFile(p, 1, 5, 20, 30));
-    (void)brainRecMergeDir(sess, host, "h", &st, NULL, NULL);
+    (void)brainRecMergeDir(sess, host, "h", NULL, &st, NULL, NULL);
     UT_ASSERT(st.btrMissing == 1);
     r = brainRecMergeVerdict(true, &st);
     UT_ASSERT_MSG(r == BOT_HOST_REC_FAIL_NO_BTR, "reason %u", (unsigned)r);
@@ -1286,7 +1286,7 @@ int run_brainrec_host_merge_again_acks_merged(void) {
     UT_ASSERT(SDL_CreateDirectory(host));
     snprintf(p, sizeof(p), "%s/bot1_g5.hbr", host);
     UT_ASSERT(tbrHostFile(p, 1, 5, 20, 30));
-    UT_ASSERT(brainRecMergeDir(sess, host, "h", &st, NULL, NULL));
+    UT_ASSERT(brainRecMergeDir(sess, host, "h", NULL, &st, NULL, NULL));
     UT_ASSERT_MSG(st.markers == 6 && st.filled + st.stale == 6,
                   "markers %u filled %u stale %u", (unsigned)st.markers,
                   (unsigned)st.filled, (unsigned)st.stale);
@@ -1298,7 +1298,7 @@ int run_brainrec_host_merge_again_acks_merged(void) {
     UT_ASSERT(SDL_CreateDirectory(host));
     snprintf(p, sizeof(p), "%s/bot1_g5.hbr", host);
     UT_ASSERT(tbrHostFile(p, 1, 5, 20, 30));
-    UT_ASSERT(brainRecMergeDir(sess, host, "h", &st, NULL, NULL));
+    UT_ASSERT(brainRecMergeDir(sess, host, "h", NULL, &st, NULL, NULL));
     UT_ASSERT_MSG(st.markers == 0 && st.filled == 0 && st.hostFiles == 1 &&
                   st.hostFilesUnused == 1, "markers %u filled %u files %u "
                   "unused %u", (unsigned)st.markers, (unsigned)st.filled,
@@ -1357,7 +1357,7 @@ int run_brainrec_host_merge_replace_waits(void) {
     hold.holdMs = 1500u;
     t = SDL_CreateThread(tbrHoldThread, "tbr_hold", &hold);
     UT_ASSERT(t != NULL);
-    ok = brainRecMergeDir(sess, host, "h", &st, NULL, NULL);
+    ok = brainRecMergeDir(sess, host, "h", NULL, &st, NULL, NULL);
     SDL_WaitThread(t, NULL);
     UT_ASSERT(ok);
     UT_ASSERT(brainRecMergeVerdict(ok, &st) == BOT_HOST_REC_FAIL_NONE);
@@ -1529,7 +1529,7 @@ int run_brainrec_host_merge_dir_other_names(void) {
     snprintf(p, sizeof(p), "%s/print2_bot4.txt", host);
     UT_ASSERT(tbrWriteText(p, "x\n", false));
 
-    UT_ASSERT(brainRecMergeDir(sess, host, "h", &st, NULL, NULL));
+    UT_ASSERT(brainRecMergeDir(sess, host, "h", NULL, &st, NULL, NULL));
 
     snprintf(p, sizeof(p), "%s/print2_bot2.log", sess);
     UT_ASSERT(tbrExists(p));

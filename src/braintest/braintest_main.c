@@ -735,6 +735,25 @@ static uint16_t bt_gz_u16(BrainRecIn *g){ uint16_t v=0; brainRecInRead(g,&v,2); 
 static uint32_t bt_gz_u32(BrainRecIn *g){ uint32_t v=0; brainRecInRead(g,&v,4); return v; }
 static float    bt_gz_f32(BrainRecIn *g){ float v=0;    brainRecInRead(g,&v,4); return v; }
 
+/* The longest JSON blob (the legend, a bot's pool data) a .btr may hold.
+ * The recorder's own blobs are a few KB. */
+#define BT_BLOB_MAX (16u * 1024u * 1024u)
+
+/* Read a len-byte blob and end it with a NUL. NULL when len is over
+ * BT_BLOB_MAX, memory runs out, or the file ends first. */
+static char *bt_gz_blob(BrainRecIn *g, uint32_t len) {
+    char *p;
+    if (len > BT_BLOB_MAX) return NULL;
+    p = (char *)malloc((size_t)len + 1u);
+    if (p == NULL) return NULL;
+    if (brainRecInRead(g, p, len) != len) {
+        free(p);
+        return NULL;
+    }
+    p[len] = '\0';
+    return p;
+}
+
 /* Peek a session header (+ first frame) to learn the map name and how many
  * bot slots it used — needed BEFORE the sim/bots are created at startup.
  * Returns true on a valid, version-matching brainrec.btr. */
@@ -779,7 +798,8 @@ static bool btPeekSession(const char *path, char mapNameOut[64], int *numBotsOut
         uint8_t nbot = bt_gz_u8(g);
         for (int b = 0; b < nbot; b++) {
             uint8_t slot = bt_gz_u8(g);
-            if (slot > maxSlot) maxSlot = slot;
+            /* A slot past the tank table is damage, not a bot. */
+            if (slot < MAX_TANKS && slot > maxSlot) maxSlot = slot;
             brainRecInSkip(g, 4);                 /* thinkMs */
             brainRecInSkip(g, 32 + 12 + 32);      /* goalinfo head */
             uint16_t nc = bt_gz_u16(g); brainRecInSkip(g, (uint64_t)nc * sizeof(BrainRecCandidate));
@@ -993,8 +1013,14 @@ static int btLoadSession(BrainTestApp *app, const char *path) {
     memset(vizRemap, OVERLAY_VIZ_IDX_NONE, sizeof vizRemap);
     uint32_t llen = bt_gz_u32(g);
     if (llen) {
-        char *lj = (char *)malloc(llen + 1);
-        brainRecInRead(g, lj, llen); lj[llen] = '\0';
+        char *lj = bt_gz_blob(g, llen);
+        if (lj == NULL) {
+            fprintf(stderr, "%s: the legend (%u bytes) is too long or cut "
+                            "short; the file is damaged\n", path,
+                    (unsigned)llen);
+            brainRecInClose(g);
+            return -1;
+        }
         char *slots = strstr(lj, "\"slots\"");
         /* Global part: everything before "slots" (or the whole blob). */
         {
@@ -1087,12 +1113,31 @@ static int btLoadSession(BrainTestApp *app, const char *path) {
         RecordingFrame *f = &rb->frames[rb->count];
         memset(f, 0, sizeof *f);
         f->tick = bt_gz_u32(g);
+        /* A count larger than its array, or a blob too long or cut short:
+         * the file is damaged here, and the load stops before this frame. */
+        bool bad = false;
 
         /* World snapshot. */
-        f->tankCount  = bt_gz_u8(g); if (f->tankCount)  brainRecInRead(g, f->tanks,      f->tankCount  * (unsigned)sizeof(TankSnapshot));
-        f->shellCount = bt_gz_u8(g); if (f->shellCount) brainRecInRead(g, f->snapShells, f->shellCount * (unsigned)sizeof(ShellSnapshot));
-        f->baseCount  = bt_gz_u8(g); if (f->baseCount)  brainRecInRead(g, f->snapBases,  f->baseCount  * (unsigned)sizeof(BaseSnapshot));
-        uint8_t pc = bt_gz_u8(g); f->pillCount = pc;
+        f->tankCount  = bt_gz_u8(g);
+        if (f->tankCount > MAX_TANKS) bad = true;
+        else if (f->tankCount)  brainRecInRead(g, f->tanks,      f->tankCount  * (unsigned)sizeof(TankSnapshot));
+        f->shellCount = bad ? 0 : bt_gz_u8(g);
+        if (f->shellCount > MAX_SNAPSHOT_SHELLS) bad = true;
+        else if (f->shellCount) brainRecInRead(g, f->snapShells, f->shellCount * (unsigned)sizeof(ShellSnapshot));
+        f->baseCount  = bad ? 0 : bt_gz_u8(g);
+        if (f->baseCount > MAX_SNAPSHOT_BASES) bad = true;
+        else if (f->baseCount)  brainRecInRead(g, f->snapBases,  f->baseCount  * (unsigned)sizeof(BaseSnapshot));
+        uint8_t pc = bad ? 0 : bt_gz_u8(g);
+        if (pc > MAX_SNAPSHOT_PILLS) bad = true;
+        if (bad) {
+            fprintf(stderr, "Load session: frame %d has more tanks, shells, "
+                            "bases or pills than a frame holds; the file is "
+                            "damaged there, loaded the %d frames before it.\n",
+                    rb->count, loaded);
+            memset(f, 0, sizeof *f);
+            break;
+        }
+        f->pillCount = pc;
         for (int i = 0; i < pc; i++) {
             PillSnapshot ps; brainRecInRead(g, &ps, (unsigned)sizeof ps);
             f->snapPills[i].x      = ps.x;
@@ -1179,13 +1224,25 @@ static int btLoadSession(BrainTestApp *app, const char *path) {
 
             uint32_t pl = bt_gz_u32(g);
             char *pj = NULL;
-            if (pl) { pj = (char *)malloc(pl + 1); brainRecInRead(g, pj, pl); pj[pl] = '\0';
-                      poolPjCount++; }
+            if (pl) {
+                pj = bt_gz_blob(g, pl);
+                if (pj == NULL) { bad = true; break; }
+                poolPjCount++;
+            }
             if (keepBot && pj && poolPanelForBot[slot] >= 0) {
+                free(f->recordedPanels[poolPanelForBot[slot]]);
                 f->recordedPanels[poolPanelForBot[slot]] = pj;
             } else if (pj) {
                 free(pj);
             }
+        }
+        if (bad) {
+            fprintf(stderr, "Load session: frame %d has a pool blob that is "
+                            "too long or cut short; the file is damaged "
+                            "there, loaded the %d frames before it.\n",
+                    rb->count, loaded);
+            recordingFreeFrame(f);
+            break;
         }
 
         /* Per-player alliance bitmaps (v5), written by the recorder right after
