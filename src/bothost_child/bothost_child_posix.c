@@ -118,6 +118,8 @@ struct BotHostChildProc {
     int   stdoutR;  /* -1 when closed */
     int   relayW;   /* the game's end of the relay to the child; or -1 */
     int   relayR;   /* the game's end of the relay from the child */
+    int   statusR;  /* botHostChildSpawnNoWait: the start status pipe; -1
+                     * when there is none or the answer was read */
     bool  reaped;
     int   exitCode;
 };
@@ -1028,11 +1030,55 @@ static int readStatus(int fd, unsigned char *step) {
     }
 }
 
+static BotHostChildProc *childSpawn(const char *exe, const char *const *argv,
+                                    const BotHostChildLimits *lim,
+                                    const BotHostChildSandbox *sb,
+                                    const char *logPath, char *err,
+                                    size_t errSize, bool *sandboxFailed,
+                                    bool waitStart);
+
 BotHostChildProc *botHostChildSpawn(const char *exe, const char *const *argv,
                                     const BotHostChildLimits *lim,
                                     const BotHostChildSandbox *sb,
                                     const char *logPath, char *err,
                                     size_t errSize, bool *sandboxFailed) {
+    return childSpawn(exe, argv, lim, sb, logPath, err, errSize,
+                      sandboxFailed, true);
+}
+
+BotHostChildProc *botHostChildSpawnNoWait(const char *exe,
+                                          const char *const *argv,
+                                          const BotHostChildLimits *lim,
+                                          const BotHostChildSandbox *sb,
+                                          const char *logPath, char *err,
+                                          size_t errSize) {
+    return childSpawn(exe, argv, lim, sb, logPath, err, errSize, NULL, false);
+}
+
+int botHostChildStartStatus(BotHostChildProc *p, unsigned char *step) {
+    unsigned char b = 0;
+    ssize_t r;
+    if (step != NULL) *step = 0;
+    if (p == NULL || p->statusR < 0) return 1;
+    r = read(p->statusR, &b, 1);
+    if (r < 0 && (errno == EAGAIN || errno == EWOULDBLOCK ||
+                  errno == EINTR)) {
+        return 0;
+    }
+    close(p->statusR);
+    p->statusR = -1;
+    /* 0 bytes: the exec closed the pipe, the child runs in its sandbox. */
+    if (r == 0) return 1;
+    if (r > 0 && step != NULL) *step = b;
+    return -1;
+}
+
+static BotHostChildProc *childSpawn(const char *exe, const char *const *argv,
+                                    const BotHostChildLimits *lim,
+                                    const BotHostChildSandbox *sb,
+                                    const char *logPath, char *err,
+                                    size_t errSize, bool *sandboxFailed,
+                                    bool waitStart) {
     int inPipe[2] = { -1, -1 }, outPipe[2] = { -1, -1 };
     int rin[2] = { -1, -1 }, rout[2] = { -1, -1 }, st[2] = { -1, -1 };
     int logFd = -1;
@@ -1087,6 +1133,7 @@ BotHostChildProc *botHostChildSpawn(const char *exe, const char *const *argv,
     p = (BotHostChildProc *)calloc(1, sizeof(*p));
     if (p == NULL) return NULL;
     p->relayW = p->relayR = -1;
+    p->statusR = -1;
 
     /* A write to a child that ended must not end the game. This is for
      * the whole program, and stays (see botHostChildClientStart). */
@@ -1162,7 +1209,20 @@ BotHostChildProc *botHostChildSpawn(const char *exe, const char *const *argv,
     p->pid = pid;
     p->memBytes = c.memBytes;
     p->exitCode = -1;
-    if (sandbox) {
+    if (sandbox && !waitStart) {
+        /* The caller reads the status (botHostChildStartStatus). */
+        close(rin[0]);
+        rin[0] = -1;
+        close(rout[1]);
+        rout[1] = -1;
+        close(st[1]);
+        st[1] = -1;
+        (void)fcntl(st[0], F_SETFL, fcntl(st[0], F_GETFL) | O_NONBLOCK);
+        p->statusR = st[0];
+        st[0] = -1;
+        p->relayW = rin[1];
+        p->relayR = rout[0];
+    } else if (sandbox) {
         unsigned char step = 0;
         int r, readErr;
         close(rin[0]);
@@ -1362,6 +1422,7 @@ void botHostChildFree(BotHostChildProc *p) {
     if (p->stdoutR >= 0) close(p->stdoutR);
     if (p->relayW >= 0) close(p->relayW);
     if (p->relayR >= 0) close(p->relayR);
+    if (p->statusR >= 0) close(p->statusR);
     free(p);
 }
 

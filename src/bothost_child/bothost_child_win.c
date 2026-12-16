@@ -434,6 +434,23 @@ static wchar_t *childEnvBlock(const wchar_t *wdir, const char *cache) {
     return out;
 }
 
+/* Windows' spawn does not wait for the child: CreateProcess returns once
+ * the process exists, in its job and container. */
+BotHostChildProc *botHostChildSpawnNoWait(const char *exe,
+                                          const char *const *argv,
+                                          const BotHostChildLimits *lim,
+                                          const BotHostChildSandbox *sb,
+                                          const char *logPath, char *err,
+                                          size_t errSize) {
+    return botHostChildSpawn(exe, argv, lim, sb, logPath, err, errSize, NULL);
+}
+
+int botHostChildStartStatus(BotHostChildProc *p, unsigned char *step) {
+    (void)p;
+    if (step != NULL) *step = 0;
+    return 1;
+}
+
 BotHostChildProc *botHostChildSpawn(const char *exe, const char *const *argv,
                                     const BotHostChildLimits *lim,
                                     const BotHostChildSandbox *sb,

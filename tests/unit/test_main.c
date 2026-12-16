@@ -1091,6 +1091,7 @@ static const UnitTestEntry s_tests[] = {
     { "review652_two_relays_frames", run_review652_two_relays_frames },
     { "review652_spawn_missing_exe", run_review652_spawn_missing_exe },
     { "review652_spawn_fast_exit_started", run_review652_spawn_fast_exit_started },
+    { "review652_spawn_nowait_status", run_review652_spawn_nowait_status },
     { "lv_tank_stocks_from_snapshot",            run_lv_tank_stocks_from_snapshot            },
     { "lv_team_colours_from_snapshot",           run_lv_team_colours_from_snapshot           },
     { "lv_team_colours_events",                  run_lv_team_colours_events                  },

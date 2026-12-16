@@ -1955,6 +1955,7 @@ int run_review652_ipv4_only(void);
 int run_review652_two_relays_frames(void);
 int run_review652_spawn_missing_exe(void);
 int run_review652_spawn_fast_exit_started(void);
+int run_review652_spawn_nowait_status(void);
 
 /* Viewer-side decode of per-tank stocks (test_lv_tank_stocks.c): hand-built
  * snapshot bodies and forward records through lv_specSeedLoad /

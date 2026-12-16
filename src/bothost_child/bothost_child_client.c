@@ -56,6 +56,9 @@
 
 static BotHostChildProc  *childProc;
 static BotHostChildStatus childStatus;
+/* The sandboxed child has not yet said that it started its program
+ * (botHostChildStartStatus, asked in the poll). */
+static bool childStarting;
 static bool               childHello;
 static bool               childEnded;
 static int                childExitCode;
@@ -266,6 +269,7 @@ static void childReset(void) {
     childMemCheckMs = 0;
     childStartMs = 0;
     childSaltLines = 0;
+    childStarting = false;
 }
 
 /* The relay's counts go to the log, and its threads end (its child ended,
@@ -747,8 +751,8 @@ BotHostChildStart botHostChildClientStart(const BotHostChildParams *p,
     /* The spawn's sandboxFailed is not needed: in the sandbox a failure
      * at any step means no bots. */
     err[0] = '\0';
-    childProc = botHostChildSpawn(exe, argv, lim, sandbox ? &sb : NULL, log,
-                                  err, sizeof(err), NULL);
+    childProc = botHostChildSpawnNoWait(exe, argv, lim, sandbox ? &sb : NULL,
+                                        log, err, sizeof(err));
     if (childProc == NULL) {
         return childFail(BOT_HOST_CHILD_FAIL_SPAWN, sandbox,
                          err[0] != '\0' ? err : "the start failed");
@@ -760,6 +764,9 @@ BotHostChildStart botHostChildClientStart(const BotHostChildParams *p,
     }
     childSandboxed = sandbox;
     childLastSandboxed = sandbox;
+    /* Whether it entered its sandbox and started its program is asked in
+     * the poll: this function must not wait for a child. */
+    childStarting = sandbox;
     childStartMs = (uint32_t)SDL_GetTicks();
     childMemCheckMs = childStartMs;
     if (sandbox) {
@@ -890,6 +897,33 @@ void botHostChildClientPoll(void) {
         }
     }
 #endif
+    if (childStarting && childEnd == BOT_HOST_CHILD_RUNS) {
+        unsigned char step = 0;
+        int started = botHostChildStartStatus(childProc, &step);
+        if (started > 0) {
+            childStarting = false;
+        } else if (started < 0 ||
+                   (uint32_t)SDL_GetTicks() - childStartMs >=
+                       BOT_HOST_CHILD_START_WAIT_MS) {
+            /* As a failed start: in the sandbox that means no bots from
+             * this computer in this game. */
+            if (started == 0) {
+                CHILD_EVENT("[bothost] the Bot Host child did not start its "
+                            "program in %u ms: it is ended",
+                            (unsigned)BOT_HOST_CHILD_START_WAIT_MS);
+            } else if (step != 0 && step < 10) {
+                CHILD_EVENT("[bothost] the Bot Host child could not enter "
+                            "its sandbox (step %u): it is ended",
+                            (unsigned)step);
+            } else {
+                CHILD_EVENT("[bothost] the Bot Host child did not start "
+                            "(step %u): it is ended", (unsigned)step);
+            }
+            childStarting = false;
+            childEnd = BOT_HOST_CHILD_ENDED_SANDBOX;
+            botHostChildKill(childProc);
+        }
+    }
     if (!childHello && childEnd == BOT_HOST_CHILD_RUNS &&
         (uint32_t)SDL_GetTicks() - childStartMs >=
             BOT_HOST_CHILD_HELLO_WAIT_MS) {

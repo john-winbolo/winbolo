@@ -479,6 +479,31 @@ BotHostChildProc *botHostChildSpawn(const char *exe, const char *const *argv,
                                     const BotHostChildSandbox *sb,
                                     const char *logPath, char *err,
                                     size_t errSize, bool *sandboxFailed);
+
+/* botHostChildSpawn that does not wait for a sandboxed child to start its
+ * program. botHostChildSpawn waits for that, up to 10 s when a child hangs
+ * before its exec, and then up to 5 s more to end it; the game calls its
+ * spawn on the thread that draws the window. Here the caller asks
+ * botHostChildStartStatus until the answer is known. NULL only for a
+ * failure before the fork. On Windows the two spawns are the same. */
+BotHostChildProc *botHostChildSpawnNoWait(const char *exe,
+                                          const char *const *argv,
+                                          const BotHostChildLimits *lim,
+                                          const BotHostChildSandbox *sb,
+                                          const char *logPath, char *err,
+                                          size_t errSize);
+
+/* The most time a caller of botHostChildSpawnNoWait gives the child to
+ * start its program. */
+#define BOT_HOST_CHILD_START_WAIT_MS 10000u
+
+/* For a child of botHostChildSpawnNoWait; never waits. 0: not known yet.
+ * 1: the child started its program in its sandbox (also for a child with
+ * no sandbox, one of botHostChildSpawn, and on Windows). -1: it did not;
+ * *step (may be NULL) is the step that failed, below 10 for a sandbox
+ * step, and 0 when the answer could not be read. The caller ends the
+ * child. After 1 or -1 each later call gives 1. */
+int botHostChildStartStatus(BotHostChildProc *p, unsigned char *step);
 /* Writes one line (a newline is added). It never waits: the pipe does
  * not block. False when the pipe is closed, or full (a child that does not
  * read its stdin), or the line does not fit at once. */

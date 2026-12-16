@@ -7055,6 +7055,7 @@ set(_unit_test_names
     review652_two_relays_frames
     review652_spawn_missing_exe
     review652_spawn_fast_exit_started
+    review652_spawn_nowait_status
     lv_tank_stocks_from_snapshot
     lv_team_colours_from_snapshot
     lv_team_colours_events
