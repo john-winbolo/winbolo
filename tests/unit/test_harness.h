@@ -1022,6 +1022,7 @@ int run_bot_host_token_allow_list(void);
 int run_bot_host_unculled_not_player(void);
 int run_bot_host_rec_upload_asked(void);
 int run_bot_host_salt_limit(void);
+int run_bot_host_child_bind_with_list(void);
 int run_brain_capacity_throwing_index(void);
 int run_bot_host_refused_takes_no_file(void);
 int run_brain_capacity_memory_limit(void);

@@ -728,3 +728,73 @@ int run_bot_host_brain_name_opt(void) {
     }
     return 0;
 }
+
+/* The address a bot connection may come from (serverBotSlotAddrAllowed).
+ * With a -bothosts list set, the server's own child is not on the list:
+ * its bot connections come from this computer and must still be taken, or
+ * its seats wait for ever. A player's host is the same. Any other host's
+ * bot connection must come from a listed address. */
+int run_bot_host_child_bind_with_list(void) {
+    static BotHostConn saved0, saved1, saved2;
+    int savedCount = udpServer.botHostAllowCount;
+    BotHostAllow savedFirst = udpServer.botHostAllow[0];
+    BoloAddr loop, loopBot, lanPlayer, lanPlayerBot, listed, other;
+    bool childOk, childOther, playerOk, playerOther, listedOk, otherOk;
+    bool noSeatListed, noSeatOther, noListOther;
+
+    (void)boloAddrParse("127.0.0.1", 40000, &loop);
+    (void)boloAddrParse("127.0.0.1", 40001, &loopBot);
+    (void)boloAddrParse("192.168.0.20", 41000, &lanPlayer);
+    (void)boloAddrParse("192.168.0.20", 41001, &lanPlayerBot);
+    (void)boloAddrParse("192.168.0.130", 42001, &listed);
+    (void)boloAddrParse("192.168.0.99", 43001, &other);
+
+    saved0 = udpServer.botHosts[0];
+    saved1 = udpServer.botHosts[1];
+    saved2 = udpServer.botHosts[2];
+    memset(&udpServer.botHosts[0], 0, sizeof(udpServer.botHosts[0]));
+    memset(&udpServer.botHosts[1], 0, sizeof(udpServer.botHosts[1]));
+    memset(&udpServer.botHosts[2], 0, sizeof(udpServer.botHosts[2]));
+    udpServer.botHosts[0].connected = true;       /* the server's child */
+    udpServer.botHosts[0].localChild = true;
+    udpServer.botHosts[0].addr = loop;
+    udpServer.botHosts[1].connected = true;       /* a player's host */
+    udpServer.botHosts[1].playerHost = true;
+    udpServer.botHosts[1].addr = lanPlayer;
+    udpServer.botHosts[2].connected = true;       /* a listed host */
+    udpServer.botHosts[2].addr = listed;
+    (void)inet_pton(AF_INET, "192.168.0.130", &udpServer.botHostAllow[0].ip);
+    udpServer.botHostAllow[0].port = 0;
+    udpServer.botHostAllowCount = 1;
+
+    childOk = serverBotSlotAddrAllowed(0, &loopBot);
+    childOther = serverBotSlotAddrAllowed(0, &other);
+    playerOk = serverBotSlotAddrAllowed(1, &lanPlayerBot);
+    playerOther = serverBotSlotAddrAllowed(1, &listed);
+    listedOk = serverBotSlotAddrAllowed(2, &listed);
+    otherOk = serverBotSlotAddrAllowed(2, &other);
+    noSeatListed = serverBotSlotAddrAllowed(-1, &listed);
+    noSeatOther = serverBotSlotAddrAllowed(-1, &loopBot);
+    udpServer.botHostAllowCount = 0;
+    noListOther = serverBotSlotAddrAllowed(2, &other);
+
+    udpServer.botHosts[0] = saved0;
+    udpServer.botHosts[1] = saved1;
+    udpServer.botHosts[2] = saved2;
+    udpServer.botHostAllow[0] = savedFirst;
+    udpServer.botHostAllowCount = savedCount;
+
+    UT_ASSERT_MSG(childOk, "the child's bot connection from this computer "
+                           "was refused with a -bothosts list set");
+    UT_ASSERT_MSG(!childOther, "a bot connection for the child's seat came "
+                               "from another computer and was taken");
+    UT_ASSERT(playerOk);
+    UT_ASSERT_MSG(!playerOther, "a listed address may not take a player "
+                                "host's seat");
+    UT_ASSERT(listedOk);
+    UT_ASSERT(!otherOk);
+    UT_ASSERT(noSeatListed);
+    UT_ASSERT(!noSeatOther);
+    UT_ASSERT_MSG(noListOther, "with no list, any address may bind");
+    return 0;
+}

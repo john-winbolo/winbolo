@@ -3402,6 +3402,22 @@ static void botSlotSendAlliances(ServerSim *sim, int s) {
     udpClientDeliverControl(&udpServer.clients[s], &evt);
 }
 
+/* May a bot connection for a seat of host `host` (-1: no seat waits for the
+ * token) come from fromAddr? A player's host and the server's own child are
+ * not on the -bothosts list, so their bot connections must come from the
+ * computer their host connection came from: the player's, or this one for
+ * the child (loopback or one of the server's own addresses). The bot
+ * connection of any other host must come from a listed address, when there
+ * is a list. */
+bool serverBotSlotAddrAllowed(int host, const BoloAddr *fromAddr) {
+    if (host >= 0 && host < MAX_BOT_HOSTS &&
+        (udpServer.botHosts[host].playerHost ||
+         udpServer.botHosts[host].localChild)) {
+        return boloAddrSameHost(&udpServer.botHosts[host].addr, fromAddr);
+    }
+    return botHostIpListed(botHostV4(fromAddr));
+}
+
 void serverBindBotSlot(ServerSim *sim, const BoloAddr *fromAddr,
                        const uint8_t *extra, int extraLen,
                        uint8_t clientType) {
@@ -3424,16 +3440,8 @@ void serverBindBotSlot(ServerSim *sim, const BoloAddr *fromAddr,
             found = s;
         }
     }
-    if (found >= 0 && udpServer.botSeats[found].host >= 0 &&
-        udpServer.botHosts[udpServer.botSeats[found].host].playerHost) {
-        /* A player's host: its bot connections come from its own address. */
-        const BotHostConn *hc =
-            &udpServer.botHosts[udpServer.botSeats[found].host];
-        if (!boloAddrSameHost(&hc->addr, fromAddr)) {
-            botHostLogIgnored(fromAddr, "bot connection");
-            return;
-        }
-    } else if (!botHostIpListed(botHostV4(fromAddr))) {
+    if (!serverBotSlotAddrAllowed(
+            found >= 0 ? udpServer.botSeats[found].host : -1, fromAddr)) {
         botHostLogIgnored(fromAddr, "bot connection");
         return;
     }

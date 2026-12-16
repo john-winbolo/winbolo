@@ -1090,6 +1090,9 @@ void serverBindBotSlot(struct ServerSim *sim,
                        const BoloAddr *fromAddr,
                        const uint8_t *extra, int extraLen,
                        uint8_t clientType);
+/* serverBindBotSlot's address rule, on its own for the unit tests: may a
+ * bot connection for a seat of host `host` (-1: none) come from fromAddr? */
+bool serverBotSlotAddrAllowed(int host, const BoloAddr *fromAddr);
 bool serverBotHostHandlePing(const uint8_t *buf, int len,
                              const BoloAddr *fromAddr);
 bool serverBotHostHandleChannel(const uint8_t *buf, int len,
