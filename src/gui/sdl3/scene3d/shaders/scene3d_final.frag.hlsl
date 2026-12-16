@@ -128,7 +128,7 @@ cbuffer FinalUniforms : register(b0, space3) {
  * quality's finish (uAir.w), its tone fold (uTone.x) and the focus blurs
  * by distance (uFocus.x, which only ultra's focusKinds turns on) are read
  * as 0, so the shader compiler leaves out the code behind them. Without the
- * define the shader is the same as it always was. */
+ * define they are read from the uniforms. */
 #if defined(SCENE3D_QUALITY_MOST) && SCENE3D_QUALITY_MOST < 3
 #define uAir float4(uAir.xyz, 0.0)
 #define uTone float4(0.0, uTone.yzw)

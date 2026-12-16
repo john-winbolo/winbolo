@@ -28,8 +28,7 @@
  *  too, and come back whenever it is picked again.
  *
  *  Keys, under [WINDOW]: "3D View Quality", 0 to 3 for Low
- *  to Ultra and 4 for Custom, as before Custom was added
- *  for the first four; "3D View Custom Set", Yes once the
+ *  to Ultra and 4 for Custom; "3D View Custom Set", Yes once the
  *  Custom values have been made; and one "3D View Custom
  *  ..." key for each Custom value (view3dDetailKey). A
  *  file with no Custom keys reads as never having had

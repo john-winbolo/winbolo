@@ -505,7 +505,7 @@ int scene3dSkinTreeSlots(Scene3dSkin *s, uint32_t *given);
 
 /* The palette (scene3d_palette.h) the parts of the skin's trees named for a
  * tree's colour class (leafdark, leaf, leaflight, wood, woodpale) take their
- * colours from; NULL the built-in one, as before it is given. A change reads
+ * colours from; NULL, as at the start, the built-in one. A change reads
  * the trees again. */
 void scene3dSkinSetPalette(Scene3dSkin *s, const Scene3dPalette *palette);
 

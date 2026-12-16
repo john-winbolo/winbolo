@@ -197,7 +197,7 @@ cbuffer FragmentUniforms : register(b0, space3) {
                             look, SCENE3D_STYLE_MINIATURE, at any quality);
                             z: how much less ground out of sight
                             is dimmed, greyed and cooled (rememberedAt), at
-                            every quality: 0 as ever, 1 drawn as in sight;
+                            every quality: 0 in full, 1 drawn as in sight;
                             w: how strong the wet band on the ground just
                             above a shore and the foam that comes and goes
                             along it are, 0 for neither, 1 the built-in */
@@ -306,7 +306,7 @@ cbuffer PaletteUniforms : register(b1, space3) {
  * sampling (uMore.x 2) begin at high. Low and medium give them all the same
  * values. Everything else, the miniature look included, which a skin
  * chooses at any quality, is left as it is. Without the define the shader
- * is the same as it always was. */
+ * reads them all. */
 #if defined(SCENE3D_QUALITY_MOST) && SCENE3D_QUALITY_MOST < 3
 #define uRich float4(0.0, uRich.y, uRich.z, uRich.w)
 #define uMaps float4(0.0, 0.0, uMaps.z, uMaps.w)
@@ -3357,7 +3357,7 @@ float3 pavingJointsAt(float2 p, float2 across) {
  * in scene3d_shaders.inc), for ultra quality: that one also writes the alpha,
  * the distance, as a full float into a second image (Scene3dGpuTarget.distance),
  * which the pass that finds creases reads, and the scene's alpha is only half
- * a float. Without the define the shader is the same as it always was. */
+ * a float. Without the define there is no second image. */
 #if defined(SCENE3D_DISTANCE_TARGET) || defined(SCENE3D_LOBES_ALONE)
 #define SCENE3D_SHADE shadeFragment
 #else

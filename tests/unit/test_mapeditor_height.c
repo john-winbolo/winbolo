@@ -12,7 +12,7 @@
  *     put back by undo and made again by redo; a square changed twice in one
  *     command goes back to where it started.
  *   mapedit_height_flat     - on a flat map a terrain change undoes and
- *     redoes as it always has and leaves every height at 0.
+ *     redoes and leaves every height at 0.
  *   mapedit_height_mirror   - mirroring either way moves the heights with
  *     the terrain, and undo and redo of the recorded region put them back
  *     and move them again.

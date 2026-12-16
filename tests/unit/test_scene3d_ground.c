@@ -2024,7 +2024,7 @@ int run_scene3d_ground_images_none(void) {
         const Scene3dAtlas *sheet = pass == 0 ? NULL : &atlas;
         Scene3dGroundStyle style = pass == 0 ? SCENE3D_GROUND_STYLE_PAINTED
                                              : SCENE3D_GROUND_STYLE_TILES;
-        /* The chunk built as it always was. */
+        /* The chunk built with nothing set. */
         scene3dGroundSetModels(NULL, NULL);
         UT_CHECK(scene3dGroundBuildChunkStyled(&want, om, sheet, NULL, CX, CY,
                                                style));

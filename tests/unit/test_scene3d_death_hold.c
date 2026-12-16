@@ -22,7 +22,7 @@
  *  after the death with the stock wait, then fades its
  *  black in over a scene still drawn. A death by a script
  *  keeps the game's blackout, as does a wait too short to
- *  hold, and the respawn comes when it always did.
+ *  hold, and the respawn comes no later for any of it.
  *********************************************************/
 
 #include <string.h>

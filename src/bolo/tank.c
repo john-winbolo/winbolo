@@ -2620,8 +2620,8 @@ void tankAccel(GameSim *sim, tank *value, BYTE bmx, BYTE bmy, tankButton tb) {
   /* height_slope_speed: the cap is cut going uphill and raised a little
      going down, by the rise from the square the tank is on to the square one
      square's length ahead of it the way it is facing. A boat is on water,
-     which is level. Skipped altogether with the rule at 0, so the classic
-     cap is the number it always was. */
+     which is level. Skipped altogether with the rule at 0, which leaves
+     the classic cap. */
   if (SIM_RULES_HEIGHT_SLOPE_SPEED(&sim->rules) != 0 && (*value)->onBoat == FALSE && rawCap > 0) {
     int aheadX;
     int aheadY;

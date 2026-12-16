@@ -679,7 +679,7 @@ void scene3dGroundSetSurfaces(uint32_t surfaces);
  * quality: buildings that differ from one to the next, with windows, doors
  * and roofs of several kinds, half buildings as wrecks, and more broken
  * masonry on rubble and round craters beside buildings. Off, as a zeroed
- * record has, builds every chunk exactly as before. A reset keeps it. True
+ * record has, builds every chunk in the plain look. A reset keeps it. True
  * when it is not what it was, and every chunk built with the record is then
  * out of date. scene3dGroundSetMiniature is the same for chunks built with no
  * record. Ground from a tile sheet is the same either way. */
@@ -715,7 +715,7 @@ void scene3dGroundSetPalette(const Scene3dPalette *palette);
 
 /* The rules the buildings of the chunks built with this record are laid out
  * by (Scene3dBuildings in scene3d_pieces.h): a copy of buildings, or the
- * built-in ones for NULL, with which every chunk is built exactly as before.
+ * built-in ones for NULL.
  * A reset keeps them. True when they are not what they were, and every chunk
  * built with the record is then out of date. scene3dGroundSetBuildings is the
  * same for chunks built with no record. */
@@ -725,7 +725,7 @@ void scene3dGroundSetBuildings(const Scene3dBuildings *buildings);
 
 /* How the ground cover of the chunks built with this record grows
  * (Scene3dCover in scene3d_pieces.h): a copy of cover, or the built-in ways
- * for NULL, with which every chunk is built exactly as before. A reset keeps
+ * for NULL. A reset keeps
  * them. True when they are not what they were, and every chunk built with
  * the record is then out of date. scene3dGroundSetCover is the same for
  * chunks built with no record. */
@@ -736,7 +736,7 @@ void scene3dGroundSetCover(const Scene3dCover *cover);
 /* Which of the built-in trees stand in the forests of the chunks built with
  * this record for each variant the model builder gives the built-in tree
  * for: the look's own (SCENE3D_TREES_OWN: firs in the miniature look, the
- * round trees in the plain one, which builds every chunk exactly as before),
+ * round trees in the plain one),
  * the plain look's round trees (SCENE3D_TREES_PLAIN) or the miniature look's
  * firs (SCENE3D_TREES_FIRS), with the wood lying under them where every
  * variant is built in; and how many variants its forests pick between,

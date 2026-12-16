@@ -8,8 +8,8 @@
  * in, and the three ways a lobby changes its map.
  *
  *   height_seed_round_trip   - hills ride a seed string as "Y" and a digit,
- *     for every generator and beside a Size; a flat config writes the seed
- *     it always did, and a seed with no "Y" reads as flat.
+ *     for every generator and beside a Size; a flat config writes a seed
+ *     with no "Y", and a seed with no "Y" reads as flat.
  *   height_lobby_random_map  - a random map previewed in the lobby with
  *     hills has them, and a flat one after it has none.
  *   height_lobby_map_file    - a map file with hills picked in the lobby has

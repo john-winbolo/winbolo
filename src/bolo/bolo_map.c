@@ -1554,8 +1554,7 @@ bool mapWrite(char *fileName, map *value, pillboxes *pb, bases *bs, starts *ss) 
     returnValue = mapWriteRuns(fp,value);
   }
   /* The heights, after the map body, where a reader written before them
-     stops. A flat map writes nothing, so its file is the bytes it
-     always was. */
+     stops. A flat map writes nothing: its file ends at the body. */
   if (returnValue == TRUE && fp && mapHasHeights(value) == TRUE) {
     BYTE *chunk = NULL;
     size_t chunkLen;

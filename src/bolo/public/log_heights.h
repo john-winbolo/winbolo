@@ -19,8 +19,8 @@
  * played on: LOG_HEIGHTS_MEMBER_LEN bytes, one a square, heights[(x * 256) +
  * y] in MAP_HEIGHT_PER_WALL units - the layout every public height reader
  * hands out. Written by logStop beside log.dat, and only for a map that has
- * heights, so a recording of a flat map is the archive it always was and a
- * recording without the member plays flat. */
+ * heights, so a recording of a flat map has no such member, and a
+ * recording without it plays flat. */
 #define LOG_HEIGHTS_MEMBER     "heights.dat"
 #define LOG_HEIGHTS_MEMBER_LEN (256 * 256)
 

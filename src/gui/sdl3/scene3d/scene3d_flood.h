@@ -68,7 +68,7 @@
  *
  *  This file works out the times and the amounts;
  *  scene3d.vert.hlsl and scene3d.frag.hlsl blend the times
- *  and work the amounts out the same way (floodArrival,
+ *  and work the amounts out the same way (floodAgeAt,
  *  floodFill and the FLOOD_* sizes) and must stay the same.
  *  The entity builder (scene3d_entities.c) keeps the
  *  records: scene3dEntitiesFloodingIn hands them to the
@@ -176,7 +176,7 @@ typedef struct Scene3dFloodSquare {
   bool    road;  /* a road whose look changed as a square beside it
                     filled, a road become a bridge: its ground keeps the
                     road's shape until its look changes
-                    (scene3dFloodRoadShapeAt) */
+                    (scene3dFloodShapeAt) */
 } Scene3dFloodSquare;
 
 /* What the water does at a point, by how long ago it reached it. */

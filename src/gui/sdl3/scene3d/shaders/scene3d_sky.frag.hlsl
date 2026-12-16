@@ -79,8 +79,8 @@ cbuffer SkyUniforms : register(b0, space3) {
 /* Built with SCENE3D_QUALITY_MOST defined (as scene3d.frag.hlsl explains),
  * the shader keeps only the plain sky the quality levels below ultra draw:
  * uUltra.x, which only ultra's rich lighting sets, is read as 0, so the
- * shader compiler leaves out ultraMain. Without the define the shader is
- * the same as it always was. */
+ * shader compiler leaves out ultraMain. Without the define it is read
+ * from the uniforms. */
 #if defined(SCENE3D_QUALITY_MOST) && SCENE3D_QUALITY_MOST < 3
 #define uUltra float4(0.0, uUltra.yzw)
 #endif

@@ -228,7 +228,7 @@ bool scene3dPhotoFileName(char *out, size_t cap, const char *dir, int year,
 /* What photo mode does with an event of the game's window, by its SDL event
  * type: */
 typedef enum {
-  SCENE3D_PHOTO_EVENT_PASS = 0, /* goes on to ImGui and the game as ever */
+  SCENE3D_PHOTO_EVENT_PASS = 0, /* goes on to ImGui and the game */
   SCENE3D_PHOTO_EVENT_TAKE,     /* photo mode's alone (a key, the pointer,
                                    the wheel, a button, a touch, a pad):
                                    neither ImGui nor the game sees it */

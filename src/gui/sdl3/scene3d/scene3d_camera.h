@@ -125,7 +125,7 @@ extern "C" {
  * (scene3dCameraSetHeadingMode). New ways go on the end, before
  * SCENE3D_CAM_HEADING_COUNT: the number is what the prefs keep. */
 typedef enum {
-  /* Straight behind the aim at all times: the camera as it always was. */
+  /* Straight behind the aim at all times. */
   SCENE3D_CAM_HEADING_FOLLOW = 0,
   /* A bubble round the tank: a circle on the ground the tank drives about
    * in while the camera stays still. A soft push on its edge drags the
@@ -360,7 +360,7 @@ void scene3dCameraLookKeep(Scene3dCamera *cam, bool keep);
  * off the tank, as a turn from the way the rig faces (behind the tank, or
  * north), whatever scene3dCameraLookKeep says: the player's camera rig.
  * Straight down hides such a look but keeps it. Cleared, the look goes back
- * as before unless kept. Off unless set. */
+ * to none unless kept. Off unless set. */
 void scene3dCameraLookStay(Scene3dCamera *cam, bool stay);
 
 /* A camera the player has moved off the tank. While off is set, what an
@@ -368,7 +368,7 @@ void scene3dCameraLookStay(Scene3dCamera *cam, bool stay);
  * there is no look-ahead at any slide, so a change of slide or zoom turns the
  * camera about that point and leaves it in the middle of the picture, and the
  * facing is the heading given at every slide, never north from
- * SCENE3D_CAM_FOLLOW_UNTIL up. A look round goes on top of it as ever.
+ * SCENE3D_CAM_FOLLOW_UNTIL up. A look round goes on top of it.
  * Setting it moves the camera's focus to the point it looks at now
  * (scene3dCameraLookedAt), so the picture does not move at the switch; the
  * caller then hands updates that point and cam->followYaw to keep it where it
@@ -390,10 +390,9 @@ void scene3dCameraHoldFov(Scene3dCamera *cam, float fov);
  * it does not turn with the tank at any slide, and stands as it does round a
  * thing with no heading, with the tank in the middle of the picture and no
  * look-ahead, and the slide moves only the eye's distance and the lens, as
- * it does without it. The top pitch
- * (scene3dCameraSetTopPitch) is not used. A look round and a camera moved off
- * the tank work as ever. The change either way is eased over the next
- * updates. */
+ * it does without it. The top pitch (scene3dCameraSetTopPitch) is not used.
+ * A look round and a camera moved off the tank work as they do without it.
+ * The change either way is eased over the next updates. */
 void scene3dCameraSetTopDown(Scene3dCamera *cam, bool topDown);
 
 /* How far below the horizon the camera looks at slide 1, in degrees, held to
@@ -417,7 +416,7 @@ void scene3dCameraSetTurnTime(Scene3dCamera *cam, float seconds);
 /* How the camera behind the tank picks its facing from the aim: a
  * Scene3dCamHeadingMode; anything out of range is
  * SCENE3D_CAM_HEADING_FOLLOW. Straight down, an item and a camera
- * off the tank go on as before whatever the mode. A look round or a pan
+ * off the tank are the same whatever the mode. A look round or a pan
  * left standing (rigSet) puts the camera on the tank's own aim until it is
  * back to none, whatever the mode. Under BUBBLE the bubble's own turn is the
  * smoothing, and the turn time (scene3dCameraSetTurnTime) is not used. */

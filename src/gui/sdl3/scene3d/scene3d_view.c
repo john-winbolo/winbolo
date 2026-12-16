@@ -553,7 +553,7 @@ struct Scene3dView {
   bool            grid;
   float           gridStrength; /* 1 is the game's faint line */
   /* How ground out of sight and the focus blur are drawn, once set
-   * (scene3dViewSetBlurs); until then the look as ever. */
+   * (scene3dViewSetBlurs); until then the built-in look. */
   Scene3dViewBlurs blurs;
   bool            blursSet;
   Scene3dGpuMesh *beamMesh[VIEW_BEAM_COLOURS][SCENE3D_BEAM_STEPS];
@@ -1777,7 +1777,7 @@ static void viewBuildAhead(Scene3dView *v) {
 /* Who builds the pillboxes, bases, boats and mines of the view's ground: the
  * skin while it has a provider, and in the miniature look the built-in's
  * fuller models for whatever the skin does not give. Otherwise the ground
- * builds them as it always has. */
+ * builds its own. */
 static void viewSupplyChunkModels(Scene3dView *v) {
   bool have = scene3dSkinHasProvider(v->skin);
   scene3dGroundSeenSetModels(v->seen,
@@ -1827,7 +1827,7 @@ void scene3dViewSetSkinModels(Scene3dView *v,
   }
   /* The pillboxes, bases, boats and mines are built into the ground's
    * chunks, and through the skin only while it has a provider or in the
-   * miniature look, so a view with neither builds them as it always has. */
+   * miniature look, so a view with neither builds the ground's own. */
   viewSupplyChunkModels(v);
   v->modelsGen++;
   /* Its images for the ground come through the same provider, read before
@@ -3906,7 +3906,7 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
      * the drawer, so no chunk is built again for it. Nothing comes into
      * sight or goes out of it while the game is paused, so a change made
      * before it stands half done until the world goes on. A skin's
-     * RevealSpeed runs this clock faster (scene3dLook). */
+     * RevealSpeed runs this clock faster (Scene3dLook.revealSpeed). */
     scene3dRevealStepAt(v->reveal, worldDt, v->look.revealSpeed);
     bool revealed = scene3dRevealTexels(v->reveal, v->litTexels);
     if (revealed) {

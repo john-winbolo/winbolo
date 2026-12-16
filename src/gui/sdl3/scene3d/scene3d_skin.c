@@ -1890,8 +1890,7 @@ void scene3dSkinWarmFile(Scene3dSkin *s, int index) {
     return;
   }
   /* Past three quarters of the cap, files read now would only push out
-     others: the rest are read when they are first used, as they always
-     were. */
+     others: the rest are read when they are first used. */
   if (s->held < s->cap / 4u * 3u) {
     (void)fileReady(s, &s->file[index]);
   }

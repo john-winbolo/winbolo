@@ -25,7 +25,7 @@
  *  two, its fireball going off and the top half coming down.
  *  Then the black fades in over a scene still drawn. This
  *  is that timing with nothing drawn, counted on the wait
- *  left, so the tank comes back when it always did. The 2D
+ *  left, so the tank comes back no later for it. The 2D
  *  view and its static are not changed by it.
  *********************************************************/
 

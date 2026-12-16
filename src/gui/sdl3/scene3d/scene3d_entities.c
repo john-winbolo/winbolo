@@ -196,7 +196,7 @@ static float fxHeightAt(const Scene3dEntityState *es, const uint8_t *heights,
  * bridge or a base, which a tank crosses level, and not where any of the
  * squares whose middles lie round a corner of its hull is water, a boat or
  * a bridge: the ground there runs down in a bank to the water's bed, and a
- * tank by the water stands level as it always has. */
+ * tank by the water stands level. */
 static bool fxShapeLeans(const OverviewMap *om, float x, float z,
                          float heading) {
   const float halfLong = SCENE3D_TANK_LENGTH * 0.5f;
@@ -874,7 +874,7 @@ typedef struct FxColours {
  * are over its fire is see-through and burns out FX_NEAR_GONE seconds after
  * it went off, and its smoke starts FX_NEAR_SMOKE stages thinner and goes as
  * much quicker; from there out to FX_NEAR_FROM it is less and less so, and
- * further off a blast is drawn as it always is. The nearness eases at
+ * further off a blast is drawn in full. The nearness eases at
  * FX_NEAR_EASE a second, so a blast does not jump as the tank moves. And
  * the billows of every blast together may cover no more than FX_SCREEN_MOST
  * of the chase camera's picture (fxBurnScreen), the camera being taken to
@@ -2851,8 +2851,8 @@ static FxSpot *fxRingSlot(Scene3dEntityState *es, float x, float y, float z,
 }
 
 /* The rings round something that went off in the water at (x, y, z), y the
- * water's surface: one, `delay` seconds on, at low and medium quality, as
- * there always was; a set of FX_BURST_RINGS following one another out at
+ * water's surface: one, `delay` seconds on, at low and medium quality;
+ * a set of FX_BURST_RINGS following one another out at
  * high and ultra, `size` times a shell's. Returns how many were made. */
 static int fxWaterBurst(Scene3dEntityState *es, float x, float y, float z,
                         float size, float delay) {
@@ -3220,8 +3220,8 @@ static void fxMarkVert(Scene3dMesh *mesh, float x, float y, float z,
 /* At ultra quality the marks' mesh is made again at most this often, in
  * seconds, and is padded out to FX_MARKS_VERTS vertices and
  * FX_MARKS_INDICES indices, or once it holds more to FX_MARKS_MOST and
- * FX_MARKS_INDICES_MOST, with triangles that cover nothing, as it always
- * has been. The drawer makes the buffers it is drawn from once for the most
+ * FX_MARKS_INDICES_MOST, with triangles that cover nothing.
+ * The drawer makes the buffers it is drawn from once for the most
  * the mesh can have (scene3dEntitiesMarksMostIn), not again as the prints add
  * up. FX_MARKS_MOST vertices fit the drawer's kept transfer buffer
  * (SCENE3D_TRANSFER_KEEP, 512 KB, in scene3d_gpu.c), and no more is ever
@@ -10706,7 +10706,7 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
          tank, is drawn further into its fading and smaller, so the view
          past it stays clear. It is measured from the tank, not the puff,
          so a puff drifting back towards the eye at the usual distance is
-         drawn as ever. The billows of a badly hurt tank at ultra quality
+         not thinned. The billows of a badly hurt tank at ultra quality
          are thinned the same way. */
       float dx = es->eye[0] - es->selfPos[0];
       float dy = es->eye[1] - es->selfPos[1];

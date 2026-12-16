@@ -26,8 +26,8 @@
  *  (scene3d_detail.c), and a player may set the values one
  *  by one instead (Custom in Settings). The drawer, the
  *  entity builder and the view read the values, never the
- *  level: a frame given the preset of a level is drawn as
- *  that level always was.
+ *  level: a frame given the preset of a level is drawn at
+ *  that level.
  *
  *  Every value is a level from 0 up, the higher the
  *  costlier, so two sets can be compared and one held

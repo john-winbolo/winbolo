@@ -12,7 +12,7 @@
  *   height_map_identity           - the bytes two ends compare to tell
  *     whether they hold the same map take in the height chunk, so a hilly
  *     map and its flat copy differ, while a flat map's bytes are its body
- *     as they always were; and the server's read of a map file hands back
+ *     alone; and the server's read of a map file hands back
  *     those same bytes.
  *   height_lobby_file_then_flat_random - a generated flat map picked after
  *     a file map with hills keeps none of them, anywhere on the map.

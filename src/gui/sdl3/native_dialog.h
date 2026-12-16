@@ -384,7 +384,7 @@ static inline void nativeDialogEnd(const NativeDialogScope *scope) {
 
 /* SDL calls a dialog's callback on a thread of its own on Windows and with
    zenity, and on the main thread elsewhere. The caller's callback is called
-   where SDL calls ours, as before; the window is looked after on the main
+   where SDL calls ours; the window is looked after on the main
    thread. */
 typedef struct NativeDialogCall {
     SDL_DialogFileCallback callback;
@@ -412,7 +412,7 @@ static inline void SDLCALL nativeDialogCallback(void *userdata, const char *cons
 }
 
 /* Starts the scope and the call, and gives the window the dialog is owned
-   by. NULL from SDL_malloc: the dialog opens as it did before, unwatched. */
+   by. NULL from SDL_malloc: the dialog opens unwatched. */
 static inline NativeDialogCall *nativeDialogCallStart(SDL_DialogFileCallback callback, void *userdata,
                                                       SDL_Window **window, const char *what) {
     if (*window == NULL) {

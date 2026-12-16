@@ -190,7 +190,7 @@ static int freecamRungs(void) {
 }
 
 /* What a host leaves out does nothing, and the editor's tilt from a turning
- * drag goes the way it always has: a drag up looks more nearly down. */
+ * drag goes its own way: a drag up looks more nearly down. */
 static int freecamHostRules(void) {
     Scene3dFreeCamRules r;
     scene3dFreeCamRulesInit(&r);

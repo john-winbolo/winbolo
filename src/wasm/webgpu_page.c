@@ -19,7 +19,7 @@
  *   on <html>, before <body>, where SDL never looks: fixed
  *   at the same place, so it is drawn first and SDL's canvas
  *   is drawn over it. It takes no pointer events, so the
- *   mouse and keyboard reach SDL's canvas as before.
+ *   mouse and keyboard reach SDL's canvas.
  *********************************************************/
 
 /* First: it must come before SDL_gpu.h. */

@@ -37,8 +37,7 @@
  *  (scene3dGpuClock), less however long the world has stood
  *  still or run behind it. A view whose world has never
  *  stood still nor run at another pace draws at the
- *  drawer's clock exactly, as it did before it had a world
- *  clock. While it stands still the time is held; on going
+ *  drawer's clock exactly. While it stands still the time is held; on going
  *  on it carries on from the time held, with no jump.
  *
  *  A replay's pace (Scene3dReplayPace) works out from the

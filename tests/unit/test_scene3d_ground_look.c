@@ -339,7 +339,7 @@ int run_scene3d_track_marks_life(void) {
     for (q = 0; q < sizeof kBrief / sizeof kBrief[0]; q++) {
         uint32_t quality = kBrief[q];
         UT_ASSERT(!scene3dTrackMarksLast(quality));
-        /* As ever: a minute on grass, swamp and rubble, none elsewhere. */
+        /* A minute on grass, swamp and rubble, none elsewhere. */
         UT_ASSERT(scene3dTrackMarkLife(SCENE3D_GROUND_GRASS, quality) == 60.0f);
         UT_ASSERT(scene3dTrackMarkLife(SCENE3D_GROUND_SWAMP, quality) == 60.0f);
         UT_ASSERT(scene3dTrackMarkLife(SCENE3D_GROUND_RUBBLE, quality) == 60.0f);
@@ -444,7 +444,7 @@ int run_scene3d_track_marks_last(void) {
     scene3dEntitiesSetEffects(true);
     scene3dEntitiesSetWallClock(false);
 
-    /* Medium: a minute, as ever. */
+    /* Medium: a minute. */
     scene3dEntitiesReset();
     scene3dEntitiesSetQuality(SCENE3D_QUALITY_MEDIUM);
     z = 150.5f;
@@ -625,7 +625,7 @@ int run_scene3d_track_marks_cap(void) {
         UT_ASSERT_MSG(marks->vertCount <= 11904u, "%u vertices",
                       (unsigned)marks->vertCount);
         if (!last) {
-            /* As ever: no mark fades for its place being wanted, only with
+            /* No mark fades for its place being wanted, only with
                its age, and the oldest here is little over half a minute
                old. */
             UT_ASSERT(scene3dEntitiesTrackMarkShowsIn(NULL, n - 1) > 0.7f);

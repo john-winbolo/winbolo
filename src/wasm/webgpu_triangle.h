@@ -13,7 +13,7 @@
  *   transparent where the triangle should show. Only a page
  *   opened with ?gpu0=1 has it, and F3 shows and hides it
  *   there; ?gpu0=shown starts with it shown. Without the
- *   parameter none of it runs and the page is as before.
+ *   parameter none of it runs.
  *
  *   The game's frame loops call these once a frame: the
  *   main menu's and the game's (main_wasm.c).

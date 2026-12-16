@@ -4622,7 +4622,7 @@ static bool blastHeart(Scene3dMesh *out, int stage) {
 }
 
 /* Where a streamer thrown out of a big blast is `time` seconds after it was
- * thrown (scene3dModelStreamers): out from the origin and up on an arc,
+ * thrown (streamersFlying): out from the origin and up on an arc,
  * stopped where it comes down to `ground`. */
 static void streamerAt(float out[3], uint32_t h, float time, float ground) {
   float turn = bitsUnit(h, 0) * 2.0f * PI_F;
@@ -6688,7 +6688,7 @@ bool scene3dModelMineFull(Scene3dMesh *out) {
   setRgb(crossCol, 255, 226, 40);
   setRgb(edgeCol, 34, 28, 8);
   /* The plain mine's cross under it, as it is, so that the mine shows from
-     straight above and far off as it always has. */
+     straight above and far off. */
   for (i = 0; i < 4 && ok; i++) {
     bool edge = i < 2;
     float dx = (i & 1) ? 0.70711f : -0.70711f, dz = 0.70711f;

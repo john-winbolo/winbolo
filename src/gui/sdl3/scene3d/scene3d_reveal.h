@@ -42,7 +42,7 @@
  *
  *  Only how the ground is coloured moves. Which tanks, shells
  *  and builders are drawn is not touched: they come and go
- *  with the map memory as before.
+ *  with the map memory.
  *
  *  scene3dRevealTexels hands the amounts to the drawer as a
  *  picture of the map, one texel to a square: see

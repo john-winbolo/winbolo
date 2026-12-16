@@ -3340,8 +3340,8 @@ static void softEval(const SoftCtx *ctx, float x, float z, SoftSample *s) {
       (!SOFT_BASIN(&n[0]) || !SOFT_BASIN(&n[1]) || !SOFT_BASIN(&n[2]) ||
        !SOFT_BASIN(&n[3]))) {
     /* Land meets water: the land square's edge is the shore
-       (shoreLandDistance). Land and water each blend among their own as
-       before. */
+       (shoreLandDistance). Land and water each blend among their own.
+     */
     bool land[4];
     float landW = 0.0f, landY = 0.0f, waterW = 0.0f, waterY = 0.0f, t;
     for (k = 0; k < 4; k++) land[k] = !SOFT_BASIN(&n[k]);

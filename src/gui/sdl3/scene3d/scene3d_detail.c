@@ -30,10 +30,8 @@
 #include "scene3d_gpu.h" /* SCENE3D_QUALITY_*, SCENE3D_FOCUS_* */
 
 /* What each quality level spends, a column for each of low, medium, high
- * and ultra. Each level draws as it did before the values were split out,
- * but for the anti-aliasing: 2 samples a pixel at low and 8 at ultra, where
- * every level had 4. A count the graphics card cannot draw falls to the most
- * it can below it (scene3dDetailSamplesUsable). */
+ * and ultra. An anti-aliasing count (samples) the graphics card cannot draw
+ * falls to the most it can below it (scene3dDetailSamplesUsable). */
 const Scene3dDetail kScene3dDetailPresets[SCENE3D_PRESETS] = {
     /* low */
     {.samples = 2,

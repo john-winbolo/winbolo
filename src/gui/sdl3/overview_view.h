@@ -91,8 +91,8 @@ void          overviewViewRenderOffscreen(OverviewView *v, SDL_Renderer *r,
                                           bool ownsWindow);
 SDL_Texture  *overviewViewGetTexture(const OverviewView *v);
 
-/* While on is set, a render goes on with its camera, following and scrolling
-   as ever, and draws on a clear picture only the player's marks: the build
+/* While on is set, a render goes on with its camera, following and scrolling,
+   and draws on a clear picture only the player's marks: the build
    cursor, the tank names, the gunsight and the pill and base numbers. No
    ground, fog, ping, scenario marker, sprite, item view border, death
    blackout or respawn ring: the picture it lies over, the 3D view's drawn

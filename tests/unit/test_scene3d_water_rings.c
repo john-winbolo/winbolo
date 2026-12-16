@@ -130,7 +130,7 @@ int run_scene3d_entities_water_rings(void) {
     scene3dEntitiesSetEffects(true);
 
     /* On the river: a splash, and a second later three rings at high and
-     * ultra, one at medium, none at low beyond the one there always was. */
+     * ultra, one at medium and at low. */
     ringsAgain(om, SCENE3D_QUALITY_HIGH);
     made = ringsAfter(om, kRiver, 1, 0.0f);
     UT_ASSERT(made == 1 && gRingsOut[0].kind == SCENE3D_MODEL_SPLASH);

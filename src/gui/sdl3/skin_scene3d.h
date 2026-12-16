@@ -470,7 +470,7 @@ typedef struct SkinScene3d {
        to every edge of its square with no centre line of its own (the
        road's image carries it), a corner or junction wears the line-less
        image, and a raised kerb runs along every side that is not more
-       road. A paved field is drawn as before. */
+       road. A paved field is drawn as it is without this. */
     int32_t roadTile;
     /* Whether a bridge's rail is the 2D tile's row of posts (BridgePosts On
        or Off, SKIN_SWITCH_*), or SKIN_CHOICE_NONE for off: On, grey posts

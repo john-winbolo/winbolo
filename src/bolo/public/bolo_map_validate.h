@@ -55,7 +55,7 @@ bool boloMapFindChunk(const unsigned char *data, size_t len, const char *magic,
  * files are the same map: the map body, and after it the height chunk, frame
  * and payload, when the file carries a whole one. A scenario container and
  * anything else after the body is left out. For a file with no height chunk
- * this is the body alone, so a flat map compares as it always has. *out is
+ * this is the body alone, so a flat map compares by its body. *out is
  * malloc'd and the caller frees it. False, with *out NULL, when data is not a
  * map or there is no memory. */
 bool boloMapIdentityBytes(const unsigned char *data, size_t len,

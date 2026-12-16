@@ -233,7 +233,7 @@ typedef struct Scene3dGpuFrame {
   float tiltShiftCut;     /* how much of the blur at the top and bottom is
                              taken away, 0 none to 1 all of it */
   /* Ground out of sight and the focus blur. Each is left at zero, as a frame
-   * that does not care leaves it, for the look as ever: ground out of sight
+   * that does not care leaves it, for the built-in look: ground out of sight
    * dimmed, nothing blurred for it, and the blur at the top and bottom. */
   float sightUndim;     /* how much less ground out of sight is dimmed, greyed
                            and cooled, 0..1: 1 draws it as in sight. Every
@@ -515,9 +515,8 @@ typedef struct Scene3dGpuDraw {
   float                    anim[4];     /* with SCENE3D_DRAW_ANIM, the draw's
                                            own motion, SCENE3D_ANIM_* of
                                            scene3d_camera.h. Without the flag
-                                           it is not read, so a draw that was
-                                           zeroed and knows nothing of it
-                                           draws as it always did */
+                                           it is not read, so a zeroed draw
+                                           needs to set nothing here */
   float                    track[2][4]; /* for a model with a texture, each
                                            track's (left, x < 0, then right):
                                            how far its textured vertices'

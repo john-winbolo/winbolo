@@ -2513,8 +2513,8 @@ static void view3dCameraSection() {
     /* Straight down keeps north up and never tilts, so the three below say
        nothing while it is on: greyed, names and all. */
     ImGui::BeginDisabled(topDown);
-    /* How the camera behind the tank picks its facing: the first is how it
-       always was. */
+    /* How the camera behind the tank picks its facing: the first is
+       straight behind the aim. */
     {
         const char *headingTip =
             "How the camera behind your tank picks the way it faces. "

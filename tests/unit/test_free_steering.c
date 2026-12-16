@@ -20,7 +20,7 @@
  * of the nearest of the 16 compass directions.
  *
  *   free_steering_classic_drive - with the rule off, 150 ticks of throttle
- *     on road from rest end where they always did: due north for any facing
+ *     on road from rest end on the classic headings: due north for any facing
  *     up to 11.25 degrees right of north, and along NNE at 12.7 degrees.
  *   free_steering_follows_facing - with the rule on, at facings from 0 to 45
  *     degrees and on swamp, grass and road, the tank's path over a long run

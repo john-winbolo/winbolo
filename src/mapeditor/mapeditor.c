@@ -5161,7 +5161,7 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
             /* + and - and Home with the pointer over the map, 2D or 3D,
                ahead of the keyboard test below, which a panel that keyboard
                navigation has focused leaves on (meMapKeysFreeNow); with
-               Ctrl held they are left to the shortcuts below, as before. */
+               Ctrl held they are left to the shortcuts below. */
             if (ev.type == SDL_EVENT_KEY_DOWN && !ev.key.repeat &&
                 !(ev.key.mod & SDL_KMOD_CTRL) && meMapKeysFreeNow() &&
                 meMapViewKey(ed, ev.key.key, pxScale)) {

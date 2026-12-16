@@ -1256,8 +1256,8 @@ static SDL_Surface *buildSheet(struct SkinSource *skin, int tileSize, int mode,
     }
 
     /* A skin that draws its own crater but not the pieces craters join with
-       keeps that crater on every crater square, as it did before craters
-       joined, rather than mixing its crater with the built-in pieces. */
+       keeps that crater on every crater square, rather than mixing its
+       crater with the built-in pieces. */
     int craterIdx = tileMapIndexOf("crater");
     if (craterIdx >= 0 && skinSupplied[craterIdx] && tmpBuf) {
         const TileMapEntry *c = &gTileMap[craterIdx];

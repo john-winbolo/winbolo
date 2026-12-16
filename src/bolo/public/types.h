@@ -298,8 +298,8 @@ struct tankObj {
  * A map with heights puts the height array after the terrain in the same
  * stream and has to fit the same buffer, which it does unless both arrays
  * are close to noise: a blob over MAP_DOWNLOAD_MAX_SIZE could not be sent to
- * a client whatever buffer built it. A flat map leaves the heights out, so
- * its blob is the bytes it always was. */
+ * a client whatever buffer built it. A flat map's blob leaves the
+ * heights out. */
 #define MAP_COMPRESSED_MAX_SIZE                                       \
     (MAP_UNCOMPRESSED_SIZE + (MAP_UNCOMPRESSED_SIZE >> 12) +          \
      (MAP_UNCOMPRESSED_SIZE >> 14) + (MAP_UNCOMPRESSED_SIZE >> 25) + 13)

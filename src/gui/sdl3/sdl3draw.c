@@ -306,7 +306,7 @@ typedef struct PrepMaker {
 #define PREP_MAKER_NOT_MADE  2
 static PrepMaker         gPrepMaker;
 /* The making's own thread could not be had: the pipelines are made here, a
-   piece a frame, as before there was one. */
+   piece a frame. */
 static bool              gPrepMakerHere = FALSE;
 /* The step under way when the last slice ran and when it began, for
    WINBOLO_DEBUG_3D_PREP_SLOW, which is read once (gPrepSlowRead). */
@@ -2423,7 +2423,7 @@ static void tabletNewswireDraw(void) {
    WINBOLO_GPU_RENDERER=1 in the environment, it is SDL's GPU 2D renderer,
    whose GPU device the 3D view draws with too (see sdl3DrawGetGpuDevice);
    with WINBOLO_GPU_RENDERER=0, or where no GPU device can be made, it is the
-   renderer SDL picks by default, as it always was. The choice is made once
+   renderer SDL picks by default. The choice is made once
    here and never changes. */
 static SDL_Renderer *sdl3DrawCreateRenderer(SDL_Window *window) {
   bool wanted = gpuRendererEnvWanted();
@@ -2901,8 +2901,7 @@ static int SDLCALL scene3dPrepMakerMain(void *data) {
     }
   }
   /* None to make: made meanwhile (the view's own making then finds them),
-     or no memory for the making, when the view makes them itself as it
-     always did. */
+     or no memory for the making, when the view makes them itself. */
   if (m != NULL) {
     made = scene3dGpuMakingEnd(m);
   }
@@ -3258,7 +3257,7 @@ void sdl3DrawScene3dPrepareShown(void) {
   if (!scene3dPrepRunning(&gPrep)) return;
   scene3dPrepShown(&gPrep);
   /* Only the loading screen holds the presses back: under the bar the game
-     is played as ever. */
+     goes on being played. */
   if (gPrep.show == SCENE3D_PREP_SHOW_SCREEN) {
     SDL_SetAtomicU32(&gPrepSeenMs, (Uint32)SDL_GetTicks());
     scene3dPrepFilterOn();
@@ -3499,7 +3498,7 @@ static void scene3dFeedTankPictures(void) {
    going off and its top half coming down. The black fades in from
    SCENE3D_DEATH_HOLD_TICKS of the wait left, 3 seconds after the death with
    the stock wait, over a scene still drawn. Counted on the wait left, so the
-   respawn comes when it always did. */
+   respawn comes no later for it. */
 SDL_COMPILE_TIME_ASSERT(deathHoldAfterDrown,
                         SCENE3D_DEATH_HOLD_TICKS <= STATIC_ON_TICKS_DEEPSEA);
 SDL_COMPILE_TIME_ASSERT(deathHoldAfterShell,
@@ -5626,8 +5625,8 @@ void sdl3DrawFlushOverviewInWindow(void) {
      are the play field's, read by the frame's first half. In the full
      screen map's place the map goes first, with its marks alone, wherever
      its camera has gone this frame, and its picture is framed from that
-     camera; zoomed out to where the map draws its squares plainly the map
-     is drawn as ever. */
+     camera; zoomed out to where the map draws its squares plainly the 2D
+     map is drawn. */
   SDL_Texture *flatMarks = NULL;
   gFlatFrameOn = FALSE;
   if (gOverviewPrepFlat && !gScene3dOn) {
@@ -5685,7 +5684,7 @@ void sdl3DrawFlushOverviewInWindow(void) {
 #endif
   /* The web's 3D picture is in the map's place (src/wasm/web3d.c): the map
      is neither drawn nor put up under it. While the view is still prepared,
-     or was not shown last frame, the map is drawn as ever. */
+     or was not shown last frame, the map is drawn. */
   bool web3dUp = FALSE;
 #if defined(__EMSCRIPTEN__)
   web3dUp = web3dPictureUp();

@@ -485,8 +485,8 @@ int run_scene3d_photo_no_orders(void) {
             SCENE3D_PHOTO_EVENT_RELEASE);
   UT_ASSERT(scene3dPhotoEventRoute(SDL_EVENT_MOUSE_BUTTON_UP) ==
             SCENE3D_PHOTO_EVENT_RELEASE);
-  /* Quitting, the window's own events and a controller coming and going go
-   * on as ever. */
+  /* Quitting, the window's own events and a controller coming and going
+   * still go through. */
   UT_ASSERT(scene3dPhotoEventRoute(SDL_EVENT_QUIT) == SCENE3D_PHOTO_EVENT_PASS);
   UT_ASSERT(scene3dPhotoEventRoute(SDL_EVENT_WINDOW_RESIZED) ==
             SCENE3D_PHOTO_EVENT_PASS);

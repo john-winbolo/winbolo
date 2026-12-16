@@ -11,7 +11,7 @@ it from a fresh checkout.
 | `clean` | Clean (`data/skins/clean`) | 2D only: the built-in 3D look seen from above | 1,213 files | about 5 seconds |
 | `classic-smooth` | Classic (smooth) | 3D only: the classic sprites as plain low-poly solids | 65 files | under a second |
 | `classic-blocky-2` | Classic (blocky) 2 | 3D only: the classic sprites' pixels stood up as blocks | 76 files | under a second |
-| `classic-3d` | Classic 3D (`data/skins/classic-3d`) | 3D only: the classic tiles as blocks, made from Andrew's copy of `classic-blocky-2` | 79 files | under a second |
+| `classic-3d` | Classic 3D (`data/skins/classic-3d`) | 3D only: the classic tiles as blocks, with the Classic (smooth) tank and sloping buildings | 79 files | under a second |
 | `alien` | Alien (`data/skins/alien`) | 2D and 3D: an alien world with its own buildings, cover, trees, sky, birds and sprites | 1,319 files | about 4 seconds |
 | `common` | no skin: `tile_test`, `seamcheck.py` and `contact2d.py`, for checking a skin's 2D sprites | | | |
 

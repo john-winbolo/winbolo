@@ -9958,8 +9958,7 @@ bolo_apply_include_rules(Scene3dShot gui)
 #   SkinGenClean          clean_skin (the Clean skin)
 #   SkinGenClassicBlocky2 classic_blocky (the Classic (blocky) 2 skin)
 #   SkinGenClassicSmooth  classic_smooth (the Classic (smooth) skin)
-#   SkinGenClassic3d      classic_3d (the Classic 3D skin, from Andrew's
-#                         copy of Classic (blocky) 2)
+#   SkinGenClassic3d      classic_3d (the Classic 3D skin)
 #   SkinGenAlien          alien_skin (the Alien skin)
 #   SkinGenTileTest       tile_test, which lays a test map out of a skin's
 #                         2D sprites
@@ -10005,7 +10004,7 @@ elseif(WINBOLO_BUILD_SKIN_GEN AND TARGET Scene3dShot)
     add_executable(SkinGenClassicSmooth
         tools/skin-gen/classic-smooth/classic_smooth.c
         src/third_party/stb/stb_image_write_impl.c)
-    # The Classic 3D generator, made from Andrew's copy of Classic (blocky) 2.
+    # The Classic 3D generator.
     add_executable(SkinGenClassic3d
         tools/skin-gen/classic-3d/classic_3d.c
         src/third_party/stb/stb_image_write_impl.c

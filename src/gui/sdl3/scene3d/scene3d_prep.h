@@ -104,7 +104,7 @@ extern "C" {
  * ground is taken as all there (a map with nothing in reach). */
 #define SCENE3D_PREP_GROUND_EMPTY_FRAMES 3
 /* The longest the ground step lasts, in milliseconds: past it the view shows
- * what it has and builds the rest as it always does. */
+ * what it has and builds the rest over its own frames. */
 #define SCENE3D_PREP_GROUND_MAX_MS 3000u
 
 typedef struct Scene3dPrep {

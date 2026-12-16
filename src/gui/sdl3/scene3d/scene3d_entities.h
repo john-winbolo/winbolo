@@ -61,7 +61,7 @@
  *  low across its rim. It does not lean on the banks: on
  *  such a map a tank with water, a boat or a bridge round
  *  its hull, or standing on a road, a bridge or a base,
- *  stands level as it always has. It rests on its corners
+ *  stands level. On other ground it rests on its corners
  *  across a dip and on its middle over a crest. A drawer that
  *  places models with scene3dEntityModelMatrix gets the lean
  *  exactly. One that only knows position and heading still
@@ -542,7 +542,7 @@ void scene3dEntitiesSetDamageIn(Scene3dEntityState *state, const float *damage,
  * smoke from the player's own tank is thinned while the eye is close to that
  * tank, so that with the camera pulled in behind it the view ahead stays
  * clear. Every other tank's smoke, and the own tank's with the eye further
- * off or not known, is drawn as it always is. */
+ * off or not known, is not thinned. */
 void scene3dEntitiesSetEye(const float eye[3]);
 void scene3dEntitiesSetEyeIn(Scene3dEntityState *state, const float eye[3]);
 
@@ -718,7 +718,7 @@ int scene3dEntitiesTopHalvesIn(const Scene3dEntityState *state,
  * smoke and a wreck sinking on its boat. NULL is the built-in models' points,
  * which is how a state starts; what is said is kept across a reset. Only what
  * is drawn moves: every placement's place on the map, and every test of what
- * a shell is near, are the lists' as before. */
+ * a shell is near, are the lists' own. */
 void scene3dEntitiesSetPoints(const Scene3dFixedPoints *points);
 void scene3dEntitiesSetPointsIn(Scene3dEntityState *state,
                                 const Scene3dFixedPoints *points);
@@ -969,8 +969,8 @@ void scene3dEntitiesSetAliveOffIn(Scene3dEntityState *state, uint32_t off);
 
 /* Whether a tank on a base rides up on the base model's top, as on the
  * pieces lying on rubble (the look's baseRise, BaseRise On). Off, the
- * built-in, it stays on the ground. Only how it is drawn: it moves as
- * fast as ever. */
+ * built-in, it stays on the ground. Only how it is drawn: its
+ * speed does not change. */
 void scene3dEntitiesSetBaseRiseIn(Scene3dEntityState *state, bool on);
 void scene3dEntitiesSetAliveOff(uint32_t off);
 /* How many fresh craters' sources are smoking, and where the first `max` of
@@ -1053,7 +1053,7 @@ void scene3dEntitiesSetHurtSmokeIn(Scene3dEntityState *state, bool on);
  * turn; otherwise, as when the aim stops or jumps, it swings one sixteenth
  * in SCENE3D_HULL_EASE seconds, so a tank that stops ends on its sixteenth.
  * Off at the start and kept across a reset; off, or for a model with no
- * turret, a tank faces where it aims, as it always has. */
+ * turret, a tank faces where it aims. */
 #define SCENE3D_HULL_EASE 0.12f
 void scene3dEntitiesSetHullFollowsIn(Scene3dEntityState *state, bool on);
 /* Which of the tank's models has a turret (scene3dMeshTurret): the one on

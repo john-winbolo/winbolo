@@ -539,7 +539,7 @@ static void settleWater(const SettleWorld *w, float x, float z,
 }
 
 /* A tank on the swamp sits down as far, and pitched and rolled as much, as
- * the water under its points says; on grass it stands as it always has; on
+ * the water under its points says; on grass it stands level; on
  * a boat nothing changes; and standing still it stays put. */
 int run_scene3d_settle_swamp(void) {
     SettleWorld w;
@@ -584,7 +584,7 @@ int run_scene3d_settle_swamp(void) {
     p = settleAt(&w, 40.5f, 40.5f, false);
     UT_ASSERT(p != NULL && p->pos[1] == 0.0f && p->pitch == 0.0f &&
               p->roll == 0.0f);
-    /* On its boat, as it always was. */
+    /* On its boat: nothing changes. */
     p = settleAt(&w, 100.5f, 100.5f, true);
     UT_ASSERT(p != NULL && p->kind == SCENE3D_MODEL_TANK_BOAT);
     UT_ASSERT(p->pitch == 0.0f && p->roll == 0.0f);

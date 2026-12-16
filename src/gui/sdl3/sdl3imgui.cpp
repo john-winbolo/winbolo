@@ -1974,7 +1974,7 @@ static bool panelsStandInForPopOuts(void) {
 /* True when the panels standing in for pop-outs leave the keyboard with the
  * game. Not with a controller connected: it navigates these panels with the
  * same stick and buttons that drive the tank, so it needs them to hold focus,
- * and the Players panel to suspend the game as it always has. */
+ * and the Players panel to suspend the game. */
 static bool panelsShareKeyboard(void) {
     return panelsStandInForPopOuts() && !inputGamepadIsConnected();
 }
@@ -3063,7 +3063,7 @@ static void view3dRestoreWindow(ClientSim *cs) {
  * a run is started as a press of the switch would start it, under the bar,
  * which the switch being off takes straight back, so the 2D view stays up
  * and playable and the picture changes once the view is made. Where the 3D
- * view cannot be drawn the classic sprites draw it as ever. */
+ * view cannot be drawn the classic sprites draw it. */
 static void view3dFlatFrame(bool twoD) {
     bool want = twoD && !gameFrontView3d && view3dOffered() &&
                 gameFrontView3d2dView == VIEW3D_2D_VIEW_SKIN;
@@ -4105,7 +4105,7 @@ static bool view3dPointerSquare(Scene3dView *view, bool usable, float rx,
         return false;
     }
     /* Where the pointer cannot be carried the square under it is read
-       afresh every frame, as it always was: a choice that stayed put while
+       afresh every frame: a choice that stayed put while
        the pointer did not would build where the pointer is not. */
     bool carries = win != nullptr && cursorWarpWorks() && !uiModeIsTablet();
     if (!carries) {
@@ -4363,7 +4363,7 @@ static void view3dCameraBack(bool alive) {
    across the picture, whichever way it faces, as many squares a second as
    the scroll keys move the classic view, at any height or zoom.
 
-   An item view has the camera while it lasts, as before; a camera moved off
+   An item view has the camera while it lasts; a camera moved off
    the tank before it goes back there after. A death leaves a moved camera
    where it is; the tank coming back brings it back to the tank.
 
@@ -5060,8 +5060,7 @@ static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
     /* A look let go stays where it was left, as a turn from behind the tank
        (or from north), on the tank or off it: the player's rig. It goes back
        instead while Home or the follow key is taking the rig back to none,
-       until it is there, and under Always look straight down, as it always
-       has there. */
+       until it is there, and under Always look straight down. */
     if (s_view3dCam.lookBack) {
         const Scene3dCamera *cam = scene3dViewCamera(view);
         if (scene3dViewLookHeld(view) ||
@@ -13077,7 +13076,7 @@ void sdl3ImguiProcessEvents(ClientSim *cs) {
            controller: neither ImGui nor the game sees any of them, but for
            a key or button let go, which ImGui is told of so nothing it saw
            go down stays held. The window's own events, quitting and the
-           pop-outs' events go on as ever. */
+           pop-outs' events still go through. */
         if (s_photo.on && eventBelongsToMainWindow(&rawEv)) {
             Scene3dPhotoEvent route = scene3dPhotoEventRoute(ev.type);
             if (route != SCENE3D_PHOTO_EVENT_PASS) {

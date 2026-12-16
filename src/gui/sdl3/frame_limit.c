@@ -118,7 +118,7 @@ static bool frameLimitWindowCovered(void) {
  * The renderer remembers only the mode it set itself, so a later vsync off
  * is skipped by it and keeps whichever mode this left, which is why every
  * vsync off is followed by this; a later vsync on differs from what it
- * remembers and is applied as before. Direct3D 12 keeps the mode when the
+ * remembers and is applied. Direct3D 12 keeps the mode when the
  * window is resized or goes in or out of full screen. */
 static void frameLimitGpuPresentMode(SDL_Renderer *renderer, bool uncapped) {
   SDL_PropertiesID props;

@@ -1243,7 +1243,7 @@ extern bool  gameFrontView3dWind;
    angle do nothing while it is on. */
 extern bool  gameFrontView3dTopDown;
 /* How the 3D chase camera picks the way it faces from the tank's aim
-   (Camera Heading): 0 straight behind the aim, as it always was, and 1 the
+   (Camera Heading): 0 straight behind the aim, and 1 the
    bubble round the tank (Scene3dCamHeadingMode, whose numbers these are).
    VIEW3D_CAM_HEADING_COUNT is how many there are. */
 #define VIEW3D_CAM_HEADING_FOLLOW 0
@@ -1270,7 +1270,7 @@ extern bool  gameFrontView3dTankSmoke;
    colour. */
 extern bool  gameFrontView3dTankFlags;
 /* Ground out of sight in the 3D view: how much it is dimmed, greyed and
-   cooled, 0 to 100 percent of the look as ever; how much it is blurred, 0
+   cooled, 0 to 100 percent of the built-in look; how much it is blurred, 0
    for not at all to 200 percent of a little out of focus (medium quality and
    up); and a thin line round what is in sight (medium and up). Then the
    focus blur, VIEW3D_FOCUS_*, and how strong it is, 0 to 200 percent of its

@@ -2006,7 +2006,7 @@ static void makingPiece(Scene3dGpuMaking *m) {
     }
   } else if (piece == MAKE_SKY) {
     /* The sky and the finishing passes are extras: without them a frame is
-     * drawn as it always was. */
+     * drawn with a plain background and no glow, creases or blur. */
     if (m->ok && m->screen != NULL && m->sky != NULL) {
       gpu->skyPipelines[0] = scene3dCreateScreenPipeline(
           gpu, m->screen, m->sky, SCENE3D_COLOUR_FORMAT, true, false);
@@ -2116,7 +2116,7 @@ static void makingPiece(Scene3dGpuMaking *m) {
     }
   } else if (piece == MAKE_CUT) {
     /* The cut mask's are extras too: without them trees are see-through
-     * all the way round a tank, as they always were. */
+     * all the way round a tank. */
     for (int i = 0; m->ok && i < 4; i++) {
       gpu->cutPipelines[i / 2][i % 2] = scene3dCreatePipeline(
           gpu, m->vertex, m->fragment,
@@ -3006,7 +3006,7 @@ static bool scene3dMeshUpload(Scene3dGpu *gpu, Scene3dGpuMesh *gpuMesh,
     ok = scene3dMeshSend(gpu, gpuMesh, mesh, order, into);
   } else {
     /* As made on another thread, but here; the buffers are made ready
-     * before the mesh is worked out, as they always were. */
+     * before the mesh is worked out. */
     Uint32 vertexBytes = mesh->vertCount * (Uint32)sizeof(Scene3dVertex);
     Uint32 indexBytes = mesh->indexCount * (Uint32)sizeof(uint32_t);
     gpuMesh->indexCount = 0;

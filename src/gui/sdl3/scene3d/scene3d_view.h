@@ -559,10 +559,10 @@ bool scene3dViewWindowHas(const Scene3dView *v, float mapX, float mapY);
 void scene3dViewSetGridStrength(Scene3dView *v, float strength);
 
 /* How ground out of sight and the focus blur are drawn. A view starts with
- * the look as ever: dim 1, blur 0, no line, SCENE3D_FOCUS_BUILT_IN at a
+ * the built-in look: dim 1, blur 0, no line, SCENE3D_FOCUS_BUILT_IN at a
  * strength of 1.
  *   sightDim       how much ground out of sight is dimmed, greyed and
- *                  cooled, 0 (drawn as in sight) to 1 (as ever). Every
+ *                  cooled, 0 (drawn as in sight) to 1 (in full). Every
  *                  quality.
  *   sightBlur      how much it is blurred, 0 for none, 1 a little out of
  *                  focus, up to 2. Medium quality and up.
@@ -622,7 +622,7 @@ void scene3dViewSquaresChanged(Scene3dView *v, int x0, int y0, int x1,
  * the hover square's marker does: a host's brush, say, showing every square
  * it will touch. squares holds count pairs of bytes, map x and then y. Copies them, at
  * most SCENE3D_VIEW_OUTLINED_MAX; none unless set, and a count of 0 clears
- * them. Apart from the hover square, which is drawn as before. */
+ * them. Apart from the hover square, which is drawn as well. */
 #define SCENE3D_VIEW_OUTLINED_MAX 1024
 void scene3dViewSetOutlinedSquares(Scene3dView *v, const uint8_t *squares,
                                    int count);

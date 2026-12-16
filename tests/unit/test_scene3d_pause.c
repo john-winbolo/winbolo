@@ -127,7 +127,7 @@ int run_scene3d_world_clock_pause(void) {
         UT_ASSERT(scene3dWorldClockGlides(true, 0.0f, true));
         UT_ASSERT(scene3dWorldClockGlides(true, dt, true));
         /* A frame of no time with the world moving draws it at the lists'
-           place, as it always has. */
+           place. */
         UT_ASSERT(!scene3dWorldClockGlides(true, 0.0f, false));
         UT_ASSERT(scene3dWorldClockGlide(rate, dt, false) ==
                   1.0f - expf(-rate * dt));

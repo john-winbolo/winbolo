@@ -1125,7 +1125,7 @@ bool web3dWheel(double deltaY) {
   if (deltaY == 0.0 || !web3dWheelOnPicture()) return false;
   /* As on the desktop: the wheel zooms the camera with the map's zoom key
      held (Left Ctrl unless Key Setup changes it), or always where that key
-     is none; otherwise it is the gunsight's as ever. */
+     is none; otherwise it is the gunsight's. */
   keyItems keys;
   windowGetKeys(&keys);
   int sc = keys.kiOverviewZoom;

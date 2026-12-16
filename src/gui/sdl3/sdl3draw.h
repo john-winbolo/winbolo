@@ -163,7 +163,7 @@ int  sdl3DrawScene3dWhyNot(void);
    PrepareTakeFailed is true once after it ended because the view cannot be
    drawn here. A view that shows calls PrepareGroundDrawn after it draws, so
    that the loading screen waits for its first ground, which the view
-   builds in its first frame as it always has: handing it to the builder's
+   builds in its first frame: handing it to the builder's
    threads behind the screen took longer, as the frames between drew the
    view and the screen.
    PrepareLogo is the main menu's logo on the window's renderer, or NULL.
@@ -189,7 +189,7 @@ void sdl3DrawSetScene3d(bool on);
 bool sdl3DrawIsScene3d(void);
 struct Scene3dView *sdl3DrawScene3dView(void);
 /* The 3D view in the classic window: with it set, and the scene on while the
-   full screen frame is down, the classic window is drawn as ever, background,
+   full screen frame is down, the classic window is drawn in 2D, background,
    panels and newswire, and the 3D scene is drawn over its 15x15 play field.
    IsScene3dInClassic is true while that is what the window shows, and
    GetScene3dClassicRect gives where the scene was last drawn, in renderer
@@ -206,7 +206,7 @@ bool sdl3DrawGetScene3dClassicRect(float *outX, float *outY, float *outW,
    build cursor, the names, the gunsight and the pill and base numbers, are
    drawn over it where the 2D view draws them. Everything else stays the 2D
    view's: its scrolling, zoom, pointer, keys and panels. The full screen map
-   zoomed out to where it draws its squares plainly is drawn as ever, and so
+   zoomed out to where it draws its squares plainly is drawn in 2D, and so
    is any frame the scene cannot be drawn in. Setting it on where the 3D view
    is not available does nothing, and it is never on in the touch layout. */
 void sdl3DrawSetScene3dFlat(bool on);

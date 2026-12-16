@@ -908,7 +908,7 @@ static bool buildPill(Scene3dMesh *out, const uint8_t team[4], void *ctx) {
       /* The side's colour is the guns: barrels that stick out from the body
          at its middle's height, with nothing under them down to the ground.
          Where the damage shows the side's colour inside the body, the same
-         band stands in the body's hollow, as deep from the top as before */
+         band stands in the body's hollow */
       int kind = teamPx ? K_GUN : dark(c) ? K_PLINTH : isGrey(c) ? K_RUBBLE : K_BODY;
       /* A crack, a pixel the damage turns black where
          the whole pillbox has its body or a gun, stands as that body or gun
@@ -931,7 +931,7 @@ static bool buildPill(Scene3dMesh *out, const uint8_t team[4], void *ctx) {
 #define BASE_GOOD_X 160
 #define BASE_GOOD_Y 16
 
-/* Andrew's base is about a third as tall as before: each level is a
+/* The base is low: each of its levels is a
  * forty-eighth of a square up, not a sixteenth, so the frame stands 3/48
  * (1/16), the studs 5/48 and the black floor 1/48. Its yellow middle is
  * flush with the yellow frame (K_RIM, not K_TOWER). */
@@ -1039,7 +1039,7 @@ static bool buildBurst(Scene3dMesh *out, const uint8_t team[4], void *ctx) {
 #define FOREST_Y 16
 #define TEX_SCALE 16 /* the wall image's pixels, 16 times larger */
 
-/* Andrew's skin plants one tree to a square (TreePlanting=Single), and that
+/* The skin plants one tree to a square (TreePlanting=Single), and that
  * tree is a cluster of five round green balls, no trunks, after the bright
  * 2x2 blocks of the classic forest tile, read from the tile itself: a big
  * ball BALL_MID_D across in the middle of the square, where the middle block
@@ -1106,7 +1106,7 @@ typedef struct TreeJob { int kind, far; } TreeJob;
 static int gRoundTrees = 0;
 /* How tall a Textured ball stands, as a share of its width (see texturedTree):
    the middle ball's top as high as the tallest building, a filled block's
-   flat roof at 1.0 square (Andrew), the outer balls the same share, so
+   flat roof at 1.0 square, the outer balls the same share, so
    0.75 of a square. */
 static float gTexturedTall = 1.0f / BALL_MID_D;
 
@@ -1137,9 +1137,9 @@ static void blockBall(float cx, float cz, float r, int far, int b) {
   ballBox(c0, c1, y0, y1, e0, e1, -1, b);
 }
 
-/* The Tile style: Andrew wants the forest seen from straight above to be the
+/* The Tile style: seen from straight above the forest is the
  * 2D view's forest tile, black gaps and all, which no shape of leaves could
- * draw. So one tree is a plain block a whole square across and TILE_TREE_H
+ * draw. One tree is a plain block a whole square across and TILE_TREE_H
  * tall, and the skin's own image for it is the classic forest tile, sixteen
  * times larger: laid flat over its top, image top to the north, one tile to
  * the square, so that from above it lies exactly where the 2D tile does; and
@@ -1297,8 +1297,8 @@ tag:
 
 /* The one brown every wall and building is built in: sides, bevels and
  * tops alike, with no colour of its own for any face, so that all their
- * light and dark comes from the 3D view's sun, sky and shadows (Andrew's
- * rule). --brown sets it; the built-in is fitted with the sun, so that
+ * light and dark comes from the 3D view's sun, sky and shadows.
+ * --brown sets it; the built-in is fitted with the sun, so that
  * under SunBearing 67.5 and SunHeight 45 the building squares come out, on
  * average, as bright as the classic tiles: the chequer's blend (#806048)
  * times 0.859, 0.823 and 0.806 by channel. */
@@ -1512,14 +1512,14 @@ static void makeGround(void) {
  * (BS_RIM, written as the skin's RoofRim, so the 3D view's flat roof lies
  * inside it), rising at 45 degrees from the eave, half a square under the
  * roof, to the roof. Half, as a line one square thick has its ridge on the
- * square's half line (Andrew's rule): the flat roof's edge and its pipe lie
+ * square's half line: the flat roof's edge and its pipe lie
  * on that same line on every piece, so where a line runs into a block its
  * ridge meets the block's roof edge end to end, and an inside corner's
  * pipes meet the ridge too. gRim and gEave are the strip's width and the
  * eave's height in the style the skin is made in (main sets them). */
 #define BS_RIM 0.5f
 static float gRim, gEave;
-/* Andrew's walls: a square of a line one square thick has its eave where
+/* The walls: a square of a line one square thick has its eave where
  * a filled block's is, half a square up (BS_RIM), and its roof rises
  * W_RISE levels for each pixel in from the eave. At two levels (a
  * sixteenth) the slopes stand at 45 degrees, steep enough for the east sun
@@ -1780,7 +1780,7 @@ static void triC(const float a[3], const float b[3], const float c[3], const uin
 }
 
 /* ---- the seams ----
- * Andrew's rule: every seam of a wall or a building, wherever two of its
+ * Every seam of a wall or a building, wherever two of its
  * faces meet at an angle (eaves, ridges, hips, valleys, where a slope meets
  * a flat top, upright corners, the foot where a wall meets the ground), is
  * a black line one classic pixel wide, and the same everywhere. Each is a
@@ -2207,7 +2207,7 @@ static const char *kIni =
   "; The 3D view only: no 2D sprites, so the 2D view keeps the classic art.\n"
   "; Colours from the classic tile sheet.\n"
   "[Scene3d]\n"
-  "; Andrew's sky: bright blue, clear round the sun, the far side from it\n"
+  "; the sky: bright blue, clear round the sun, the far side from it\n"
   "; all cloud, one side a fade from white to blue, the other blue with more\n"
   "; clouds further from the sun; the whole layout turned (SkyBearing) so its\n"
   "; clear part faces the sun, which stands just where the light comes from;\n"
@@ -2225,7 +2225,7 @@ static const char *kIni =
   "SouthMarkHeight=25\n"
   "SkyBrightening=0\n"
   "CloudsSouth=1\n"
-  "; the sun and its light from east north east (Andrew's pick), 45 degrees up:\n"
+  "; the sun and its light from east north east, 45 degrees up:\n"
   "; the height fitted at that bearing against the classic building tiles\n"
   "; (top-down, scored on the 8 bevel ways' brightness); shadows fall to the\n"
   "; west south west; the sun's disc and the sky's clear part stand there too\n"
@@ -2236,7 +2236,7 @@ static const char *kIni =
   "; the light bent (SunCurve) so the 45 degree wall slopes come out as the 2D\n"
   "; bevel: east faces as much brighter than a flat top as the tile's tan, west\n"
   "; faces dark. Sun and SkyLight keep level ground, flat tops and cast shadows\n"
-  "; as bright as before; Shadow 1 leaves a shadow only the sky's light\n"
+  "; as bright as with no SunCurve; Shadow 1 leaves a shadow only the sky's light\n"
   "Sun=#b6b6b6\n"
   "SkyLight=#7c7c7c\n"
   "Shadow=1\n"
@@ -2277,7 +2277,7 @@ static const char *kIni =
   "RockFoot=#808080\n"
   "Earth=#402020\n"
   "Unseen=#000000\n"
-  "; Andrew: building and harvesting show at once, and the ground comes into sight five times as fast\n"
+  "; building and harvesting show at once, and the ground comes into sight five times as fast\n"
   "BuildWork=Off\n"
   "; no grid line along the edges of the water's squares: 2D water has none\n"
   "WaterGrid=Off\n"

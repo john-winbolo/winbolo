@@ -1617,7 +1617,7 @@ int run_scene3d_camera_bubble(void) {
     UT_ASSERT(cam.headingMode == SCENE3D_CAM_HEADING_FOLLOW);
     scene3dCameraSetHeadingMode(&cam, -1);
     UT_ASSERT(cam.headingMode == SCENE3D_CAM_HEADING_FOLLOW);
-    /* Follow Aim, as it always was: straight behind the aim. */
+    /* Follow Aim: straight behind the aim. */
     scene3dCameraInit(&cam);
     scene3dCameraSetViewport(&cam, 1280.0f, 720.0f);
     scene3dCameraUpdate(&cam, 50.0f, 0.0f, 50.0f, degF(17.0f), 0.0f);

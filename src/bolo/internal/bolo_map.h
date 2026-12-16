@@ -290,7 +290,7 @@ bool mapReadFromMemoryCarryHeights(const BYTE *data, int len, map *value, pillbo
  * still go to a player who joins late.
  *
  * mapHeightsCanBeSent - whether the map, as it stands, is inside that. Always
- *   TRUE for a flat map, which is sent as it always was. mapRead and
+ *   TRUE for a flat map, which is sent with no heights. mapRead and
  *   mapReadFromMemory refuse a file that fails it, and mapWrite will not
  *   write one, so a map that loads can always be joined. Heights a generator
  *   makes are a few kilobytes; it takes heights close to noise to fail. */

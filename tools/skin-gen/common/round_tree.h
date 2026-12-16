@@ -1,6 +1,6 @@
 /*
- * round_tree.h: the Round tree of Andrew's Classic skins (Classic (smooth)
- * Andrew and Classic (blocky) 2 Andrew), shared by both generators.
+ * round_tree.h: the Round tree of the Classic 3D skin's generator
+ * (classic_3d.c, --trees=round).
  *
  * One tree to a forest square (TreePlanting=Single), after the five bright
  * 2x2 blocks of the classic forest tile (tile.bmp, the 16x16 tile at 48,16):
@@ -23,12 +23,11 @@
 #include <math.h>
 #include <stdint.h>
 
-/* The crowns' sizes, Andrew's (Dec 9): a broad middle crown that fills
+/* The crowns' sizes: a broad middle crown that fills
  * most of the square, the outer ones nearer it, and every crown a little
  * under as tall as it is across, so the tallest stands under the game's
  * height for a tree. A generator may keep its own by defining any of these
- * before it includes this file (Classic (smooth) Andrew keeps the first
- * ones: 0.56, 0.44, 0.40 and 1.45). */
+ * before it includes this file. */
 /* Across the middle crown and an outer crown, in squares. */
 #ifndef RT_MID_W
 #define RT_MID_W 0.90f

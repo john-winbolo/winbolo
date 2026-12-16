@@ -18,8 +18,8 @@
  *   therefore goes on <html>, before <body>, where SDL never
  *   looks: fixed at the same place, so it is drawn first and
  *   SDL's canvas is drawn over it. It takes no pointer
- *   events, so the mouse and keyboard reach SDL's canvas as
- *   before. Each frame it is placed on SDL's canvas's box and
+ *   events, so the mouse and keyboard reach SDL's canvas.
+ *   Each frame it is placed on SDL's canvas's box and
  *   its drawing buffer sized to that box times the display's
  *   pixel ratio. webgpu_page.c makes, shows and places it.
  *
