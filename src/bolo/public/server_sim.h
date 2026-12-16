@@ -2598,7 +2598,9 @@ BYTE          serverSimGetMaxPlayers(const ServerSim *sim);
  * the dedicated server's CPU speed test and its bot brain's capacity answer,
  * or -botcapacity. 0..16 (BRAIN_CAPACITY_MIN..MAX); NONE when nothing set a
  * value (no cap); MEASURING while the test runs, when the lobby takes no
- * Add Bot. A lobby Add Bot past it is refused with CMD_REJECT_BOT_LIMIT.
+ * Add Bot unless a Bot Host has a slot (CMD_REJECT_BOT_LIMIT). A lobby
+ * Add Bot past the game bot limit (this plus each Bot Host's slots) is not
+ * refused: the lobby shows a warning and the bot is added.
  * Bots a scenario adds are not limited by it, but they count. The lobby
  * settings event carries it to clients. Setting a new value publishes the
  * lobby settings. */
@@ -2643,7 +2645,7 @@ int           serverSimCountProcessBots(const ServerSim *sim);
  * turning and driving; a stall input never fires) until input comes again.
  * 0 is off. Default BOT_HOST_STALE_KEYS_MS_DEFAULT. One value for the
  * process. */
-#define BOT_HOST_STALE_KEYS_MS_DEFAULT 500   /* Andrew approved Nov 9 */
+#define BOT_HOST_STALE_KEYS_MS_DEFAULT 500
 void          serverSimSetBotHostStaleKeysMs(int ms);
 int           serverSimGetBotHostStaleKeysMs(void);
 /* The CTRL_SERVER_BOT_SLOTS event for the value now. */

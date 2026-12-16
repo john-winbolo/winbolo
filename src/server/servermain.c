@@ -1047,9 +1047,11 @@ void printArgs() {
   fprintf(stderr, "                the server runs the 2 s test the first time its lobby\n");
   fprintf(stderr, "                opens (once for each version; the result is stored, and\n");
   fprintf(stderr, "                WINBOLO_CPU_SPEED_FILE names the file) and asks the bot\n");
-  fprintf(stderr, "                brain. Caps lobby \"Add Bot\" requests; -bots and\n");
-  fprintf(stderr, "                scenario bots are not capped. It locks the lobby's\n");
-  fprintf(stderr, "                Server bot slots at N: no player may change it.\n");
+  fprintf(stderr, "                brain. A lobby \"Add Bot\" past the game's bot limit\n");
+  fprintf(stderr, "                (N plus the slots of each Bot Host) still adds the\n");
+  fprintf(stderr, "                bot, with a warning in the lobby; -bots and scenario\n");
+  fprintf(stderr, "                bots get no warning. It locks the lobby's Server bot\n");
+  fprintf(stderr, "                slots at N: no player may change it.\n");
   fprintf(stderr, "-maxbots <N>  - Another name for -botcapacity <N>: the same setting\n");
   fprintf(stderr, "                and the same 0-16 range. It is NOT a limit on the\n");
   fprintf(stderr, "                bots in the game. When both are given, -botcapacity\n");
