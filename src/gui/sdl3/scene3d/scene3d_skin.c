@@ -532,6 +532,7 @@ static bool fetch(Scene3dSkin *s, SkinFile *f) {
  * first time it is wanted and remembered. */
 static bool fileReady(Scene3dSkin *s, SkinFile *f) {
   const char *why = NULL;
+  char said[SKIN_SAID_SIZE];
   uint8_t *block = NULL;
   int width, height;
   bool hasNormal, hasFinish;
@@ -544,10 +545,29 @@ static bool fileReady(Scene3dSkin *s, SkinFile *f) {
   /* Read with its image and maps, which are decoded and kept for every
      colour. */
   if (!readImages(f, &s->read, &block, &width, &height, &hasNormal,
-                  &hasFinish, &normalScale, &why) ||
-      (f->piece ? !scene3dPieceSizeCheckOf(f->param / SCENE3D_PIECE_VARIANTS,
-                                           &s->read, &why)
-                : !scene3dGltfSizeCheck(&s->read, f->what, f->param, &why))) {
+                  &hasFinish, &normalScale, &why)) {
+    free(block);
+    refuse(s, f, why);
+    return false;
+  }
+  if (f->piece) {
+    /* A piece is added for every square of a chunk it stands on, so each
+       kind is held to a number of triangles, as a tree is. */
+    int piece = f->param / SCENE3D_PIECE_VARIANTS;
+    uint32_t tris = s->read.indexCount / 3u, cap = scene3dPieceTrisMax(piece);
+    if (tris > cap) {
+      snprintf(said, sizeof(said),
+               "it has %u triangles, over the %u a %s piece may have",
+               (unsigned)tris, (unsigned)cap,
+               scene3dPieceIsCover(piece) ? "ground cover" : "building");
+      free(block);
+      refuse(s, f, said);
+      return false;
+    }
+  }
+  if (f->piece ? !scene3dPieceSizeCheckOf(f->param / SCENE3D_PIECE_VARIANTS,
+                                          &s->read, &why)
+               : !scene3dGltfSizeCheck(&s->read, f->what, f->param, &why)) {
     free(block);
     refuse(s, f, why);
     return false;

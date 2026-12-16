@@ -86,6 +86,12 @@ SDL_Texture *skinTurntable3dRender(const SkinTurntableTarget *want,
  * still being made is left to finish and is let go of at the next call. */
 void skinTurntable3dRelease(void);
 
+/* skinTurntable3dRelease, and a view still being made called off, waited
+ * for and destroyed: for when the window's renderer or its GPU device is
+ * about to go. Does nothing more where nothing was made; may be called
+ * again. */
+void skinTurntable3dShutdown(void);
+
 /* skinTurntable3dRelease once the turntable has gone undrawn for
  * SKIN_TURNTABLE_UNSEEN_MS: for the hosts to call every frame. */
 void skinTurntable3dReleaseIfUnseen(void);

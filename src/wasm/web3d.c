@@ -348,6 +348,7 @@ static bool s_want;         /* the switch has the 3D view on */
 static bool s_refused;
 static bool s_frameDrawn;   /* web3dGameFrame drew this frame (web3dFrameBegin) */
 static bool s_failSaid;     /* a render that gave no picture was said, until one does */
+static char s_failWhy[128]; /* SDL's error for the last render that gave none */
 static bool s_showing;      /* the 3D picture is up */
 static bool s_inGame;       /* a game frame since the last web3dFrame */
 static bool s_inGameLast;   /* ... and before that one */
@@ -1289,13 +1290,32 @@ void web3dGameFrame(SDL_Renderer *renderer, const SDL_FRect *rect) {
                                            WEBSDL_PROP_TEXTURE_GPU_TEXTURE_POINTER, NULL)
                   : NULL;
   if (picture == NULL) {
+    const char *err = SDL_GetError();
+    if (scene3dViewLost(s_view)) {
+      /* Frames have failed for long enough that the view takes its device
+         as lost (one failed frame is not enough) and draws no more: the
+         classic view, the reason told, and the next press asks the browser
+         again, as for a device the browser says it lost. The reason is
+         this frame's error, else the last failed frame's. */
+      const char *why = err[0] != '\0'       ? err
+                        : s_failWhy[0] != '\0' ? s_failWhy
+                                               : "frames could not be handed to the GPU";
+      say("the 3D view's device looks lost: frames could not be handed to it");
+      cannot(cs, STR_VIEW3D_WEB_DEVICE_LOST, why);
+      s_lost = true;
+      s_failSaid = false;
+      s_failWhy[0] = '\0';
+      return;
+    }
+    SDL_strlcpy(s_failWhy, err, sizeof s_failWhy);
     /* Said once for each run of frames without a picture. */
-    if (!s_failSaid) say("no picture this frame: %s", SDL_GetError());
+    if (!s_failSaid) say("no picture this frame: %s", s_failWhy);
     s_failSaid = true;
     noPicture();
     return;
   }
   s_failSaid = false;
+  s_failWhy[0] = '\0';
   s_picW = w;
   s_picH = h;
   /* The classic view's squares come out of the 2D canvas, so the picture

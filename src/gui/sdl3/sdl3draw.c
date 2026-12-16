@@ -76,6 +76,8 @@
 #include "scene3d_skin_host.h"
 #include "scene3d/scene3d_skin_share.h"
 #include "scene3d/scene3d_prep.h"
+#include "scene3d/scene3d_maker.h"
+#include "skin_turntable_3d.h"
 #include "scene3d/scene3d_models.h"  /* scene3dTankPictureCompose */
 #include "scene3d/scene3d_palette.h" /* SCENE3D_PAL_TANK_FLAG_BACKING */
 #include "scene3d/scene3d_marks.h"   /* the classic view's notices, the ring's ground */
@@ -296,6 +298,7 @@ static Uint64            gPrepBeganNs  = 0;
 typedef struct PrepMaker {
   SDL_Thread    *thread;
   SDL_GPUDevice *device;
+  int            samples;   /* the samples a pixel they are made for */
   Uint32         slowMs;    /* WINBOLO_DEBUG_3D_PREP_SLOW, read here */
   SDL_AtomicInt  stop;      /* 1: let go of what is made, at the next piece */
   SDL_AtomicInt  made;      /* thousandths made */
@@ -305,6 +308,17 @@ typedef struct PrepMaker {
 #define PREP_MAKER_MADE      1
 #define PREP_MAKER_NOT_MADE  2
 static PrepMaker         gPrepMaker;
+/* The samples a pixel the preparation makes the pipelines and the view for:
+   what the 3D quality asked for when it began, or since, while the
+   pipelines are still being made. */
+static int               gPrepSamples   = 4;
+/* The pipelines for another sample count, made on a thread of their own
+   while the view made for the last count goes on drawing; the view is made
+   again on them once they are there (scene3dRemakeReady). A count they or
+   the view could not be made for is not tried again until the quality asks
+   for another (gScene3dSamplesFailed). */
+static PrepMaker         gRemakeMaker;
+static int               gScene3dSamplesFailed = 0;
 /* The making's own thread could not be had: the pipelines are made here, a
    piece a frame. */
 static bool              gPrepMakerHere = FALSE;
@@ -2462,6 +2476,7 @@ SDL_GPUDevice *sdl3DrawGetGpuDevice(void) {
 
 #if defined(WINBOLO_SCENE3D)
 static void scene3dMakeView(void);
+static int scene3dWantedSamples(void);
 #endif
 
 #if defined(WINBOLO_SCENE3D)
@@ -2513,6 +2528,16 @@ bool sdl3DrawScene3dMayBeAvailable(void) {
   return gScene3dTried ? gScene3dWorks : true;
 #else
   return false;
+#endif
+}
+
+int sdl3DrawScene3dSamples(void) {
+#if defined(WINBOLO_SCENE3D)
+  if (gScene3dView != NULL) return scene3dViewSamplesAsked(gScene3dView);
+  if (scene3dPrepRunning(&gPrep)) return gPrepSamples;
+  return scene3dWantedSamples();
+#else
+  return 4;
 #endif
 }
 
@@ -2808,14 +2833,19 @@ static void scene3dSyncTiles(void) {
   SDL_DestroySurface(rgba);
 }
 
+/* The samples a pixel the 3D quality asks for now. */
+static int scene3dWantedSamples(void) {
+  Scene3dDetail detail;
+  gameFrontView3dDetailInEffect(&detail);
+  return detail.samples;
+}
+
 /* Makes the view, and records whether this device can draw it at all. One
    failure is the answer for the rest of the run: it is not tried again. */
 static void scene3dMakeView(void) {
-  Scene3dDetail detail;
-  gameFrontView3dDetailInEffect(&detail);
   gScene3dTried = TRUE;
   gScene3dView = scene3dViewCreateSamples(gGpuDevice, gRenderer,
-                                          detail.samples);
+                                          scene3dWantedSamples());
   gScene3dWorks = gScene3dView != NULL;
   gScene3dHaveTiles = FALSE;
   scene3dSkinHostForget(&gScene3dSkin);
@@ -2888,7 +2918,7 @@ static void scene3dPrepFilterOff(void) {
 static int SDLCALL scene3dPrepMakerMain(void *data) {
   PrepMaker *pm = (PrepMaker *)data;
   Uint64 began = SDL_GetTicks();
-  Scene3dGpuMaking *m = scene3dViewMakingBegin(pm->device);
+  Scene3dGpuMaking *m = scene3dViewMakingBegin(pm->device, pm->samples);
   bool done = m == NULL;
   bool made = true;
   while (!done && SDL_GetAtomicInt(&pm->stop) == 0) {
@@ -2917,6 +2947,7 @@ static int SDLCALL scene3dPrepMakerMain(void *data) {
 static bool scene3dPrepMakerStart(void) {
   SDL_zero(gPrepMaker);
   gPrepMaker.device = gGpuDevice;
+  gPrepMaker.samples = gPrepSamples;
   gPrepMaker.slowMs = gPrepSlowMs;
   gPrepMaker.thread =
       SDL_CreateThread(scene3dPrepMakerMain, "3D view pipelines", &gPrepMaker);
@@ -2944,7 +2975,8 @@ static void scene3dPrepMakerJoin(bool stop) {
    loading screen where it did not; false, with nothing started, where both
    are held and making the view at once takes no time to speak of. */
 static bool scene3dPrepBegin(bool pressed) {
-  bool pipelines = !scene3dViewDeviceReady(gGpuDevice);
+  gPrepSamples = scene3dWantedSamples();
+  bool pipelines = !scene3dViewDeviceReady(gGpuDevice, gPrepSamples);
   bool models = !scene3dSkinHostModelsHeld();
   int show = scene3dPrepPresentation(!pipelines, !models, pressed);
   if (show == SCENE3D_PREP_SHOW_NONE) {
@@ -3051,7 +3083,7 @@ static void scene3dPrepDrop(void) {
 static bool scene3dPrepMakeView(void) {
   if (gScene3dView != NULL) return true;
   gScene3dTried = TRUE;
-  gScene3dView = scene3dViewCreate(gGpuDevice, gRenderer);
+  gScene3dView = scene3dViewCreateSamples(gGpuDevice, gRenderer, gPrepSamples);
   gScene3dWorks = gScene3dView != NULL;
   gScene3dHaveTiles = FALSE;
   scene3dSkinHostForget(&gScene3dSkin);
@@ -3076,8 +3108,9 @@ static void scene3dPrepPipelines(Uint64 sinceMs) {
     scene3dPrepMakerJoin(false);
     made = result != PREP_MAKER_NOT_MADE;
   } else {
-    if (gPrepMaking == NULL && !scene3dViewDeviceReady(gGpuDevice)) {
-      gPrepMaking = scene3dViewMakingBegin(gGpuDevice);
+    if (gPrepMaking == NULL && !scene3dViewDeviceReady(gGpuDevice,
+                                                       gPrepSamples)) {
+      gPrepMaking = scene3dViewMakingBegin(gGpuDevice, gPrepSamples);
     }
     if (gPrepMaking != NULL) {
       /* 1 ms: one piece, or a short look at another drawer's making. */
@@ -3099,6 +3132,32 @@ static void scene3dPrepPipelines(Uint64 sinceMs) {
     return;
   }
   if (scene3dPrepMakeView()) scene3dPrepNext(&gPrep);
+}
+
+/* While the pipelines are being made: where the 3D quality now asks for
+   another sample count, the making for the old one is stopped (at most the
+   piece it is on) and one for the new count started, so that the view is
+   made for what the quality asks and not made again once it shows. The bar
+   does not go back. */
+static void scene3dPrepFollowSamples(void) {
+  int want = scene3dWantedSamples();
+  if (want == gPrepSamples) return;
+  SDL_LogDebug(SDL_LOG_CATEGORY_RENDER,
+               "3D view: the quality asks for %d samples a pixel while the "
+               "pipelines for %d are made; made for %d instead",
+               want, gPrepSamples, want);
+  scene3dPrepMakerJoin(true);
+  if (gPrepMaking != NULL) {
+    scene3dGpuMakingEnd(gPrepMaking);
+    gPrepMaking = NULL;
+  }
+  gPrepSamples = want;
+  if (scene3dViewDeviceReady(gGpuDevice, gPrepSamples)) {
+    /* Made already: scene3dPrepPipelines finds them done. */
+    gPrepMakerHere = TRUE;
+    return;
+  }
+  gPrepMakerHere = !scene3dPrepMakerStart();
 }
 
 /* The skin's models: the view told of the skin (its trees and look), then
@@ -3225,6 +3284,7 @@ void sdl3DrawScene3dPrepareSlice(void) {
                       : SCENE3D_PREP_SLICE_SCREEN_NS;
   switch (gPrep.step) {
     case SCENE3D_PREP_PIPELINES:
+      scene3dPrepFollowSamples();
       scene3dPrepPipelines(sinceMs);
       break;
     case SCENE3D_PREP_MODELS:
@@ -3550,24 +3610,98 @@ static bool scene3dDeathSceneOff(void) {
    NULL when the view cannot be made. */
 static void scene3dDestroyView(void);
 
+/* Waits for the thread making pipelines for another sample count, asked to
+   stop first where stop is set. */
+static void scene3dRemakeJoin(bool stop) {
+  if (gRemakeMaker.thread == NULL) return;
+  if (stop) SDL_SetAtomicInt(&gRemakeMaker.stop, 1);
+  SDL_WaitThread(gRemakeMaker.thread, NULL);
+  gRemakeMaker.thread = NULL;
+}
+
+/* Whether the view may be made again for `samples` samples a pixel now
+   without this thread waiting for their pipelines: true once they are made.
+   Until then they are made on a thread of its own, one count at a time,
+   and false; a count they could not be made for is remembered in
+   gScene3dSamplesFailed. Where no thread can be had, true: they are made
+   with the view, on this thread. */
+static bool scene3dRemakeReady(int samples) {
+  if (scene3dViewDeviceReady(gGpuDevice, samples)) {
+    scene3dRemakeJoin(false);
+    return true;
+  }
+  if (gRemakeMaker.thread != NULL) {
+    if (SDL_GetAtomicInt(&gRemakeMaker.result) == PREP_MAKER_UNDER_WAY) {
+      return false;
+    }
+    int made = gRemakeMaker.samples;
+    bool ok = SDL_GetAtomicInt(&gRemakeMaker.result) == PREP_MAKER_MADE;
+    scene3dRemakeJoin(false);
+    if (made == samples) {
+      if (!ok) {
+        WB_LOG_WARN(WB_LOG_CAT_GUI,
+                    "the 3D view's pipelines for %d samples a pixel could not "
+                    "be made; the view stays at %d",
+                    samples, scene3dViewSamplesAsked(gScene3dView));
+        gScene3dSamplesFailed = samples;
+        return false;
+      }
+      /* Made, but not held for the device: the view's own making makes
+         them again. */
+      return true;
+    }
+  }
+  SDL_zero(gRemakeMaker);
+  gRemakeMaker.device = gGpuDevice;
+  gRemakeMaker.samples = samples;
+  gRemakeMaker.thread = SDL_CreateThread(scene3dPrepMakerMain,
+                                         "3D view pipelines", &gRemakeMaker);
+  if (gRemakeMaker.thread == NULL) return true;
+  SDL_LogDebug(SDL_LOG_CATEGORY_RENDER,
+               "3D view: the pipelines for %d samples a pixel being made on "
+               "their own thread; the view stays at %d until they are",
+               samples, scene3dViewSamplesAsked(gScene3dView));
+  return false;
+}
+
 static SDL_Texture *scene3dFrame(int w, int h) {
   Scene3dDetail detail;
-  Scene3dViewKept kept;
-  bool remade = FALSE;
   gameFrontView3dDetailInEffect(&detail);
+  if (detail.samples != gScene3dSamplesFailed) {
+    /* The quality asks for another count: a failed one is tried again
+       once it is asked for afresh. */
+    gScene3dSamplesFailed = 0;
+  }
   if (gScene3dView != NULL &&
-      scene3dViewSamplesAsked(gScene3dView) != detail.samples) {
+      scene3dViewSamplesAsked(gScene3dView) != detail.samples &&
+      detail.samples != gScene3dSamplesFailed &&
+      scene3dRemakeReady(detail.samples)) {
     /* The anti-aliasing is fixed when the view is made: another setting
-       makes it again, as when the 3D view is first opened, with the camera
-       where it was and the world's time going on from where it stood. */
+       makes it again on pipelines made meanwhile, with the camera where it
+       was and the world's time going on from where it stood. Where the new
+       count cannot be made the view is made again at the count it had. */
+    Scene3dViewKept kept;
+    int had = scene3dViewSamplesAsked(gScene3dView);
     scene3dViewKeep(gScene3dView, &kept);
     scene3dDestroyView();
-    gScene3dTried = FALSE;
-    remade = TRUE;
+    gScene3dView = scene3dViewCreateSamples(gGpuDevice, gRenderer,
+                                            detail.samples);
+    if (gScene3dView == NULL) {
+      WB_LOG_WARN(WB_LOG_CAT_GUI,
+                  "the 3D view could not be made for %d samples a pixel; "
+                  "it stays at %d",
+                  detail.samples, had);
+      gScene3dSamplesFailed = detail.samples;
+      gScene3dView = scene3dViewCreateSamples(gGpuDevice, gRenderer, had);
+    }
+    gScene3dWorks = gScene3dView != NULL;
+    gScene3dHaveTiles = FALSE;
+    scene3dSkinHostForget(&gScene3dSkin);
+    gScene3dLastNs = 0;
+    if (gScene3dView != NULL) scene3dViewCarryOn(gScene3dView, &kept);
   }
   if (gScene3dView == NULL && (!gScene3dTried || gScene3dWorks)) {
     scene3dMakeView();
-    if (remade) scene3dViewCarryOn(gScene3dView, &kept);
   }
   if (gScene3dView == NULL) {
     /* It cannot be made on this device: the view goes off, and the client
@@ -4737,6 +4871,15 @@ void sdl3DrawCleanup(void) {
   tileLoaderCleanup();
   cursorCleanup();
 
+#if defined(WINBOLO_SCENE3D)
+  /* 3D views still being made on threads of their own, for the Settings
+     window's skin turntable, a map preview or a recording's replay, are
+     made on this window's renderer and its device: each is waited for and
+     destroyed before any renderer, the shared pipelines or the device go. */
+  skinTurntable3dShutdown();
+  scene3dMakerWaitAll();
+#endif
+
   /* ImGui cleanup before destroying renderer/window */
   sdl3ImguiCleanup();
   /* The pop-out windows outlive each game (sdl3ImguiCleanup only hides
@@ -4807,6 +4950,7 @@ void sdl3DrawCleanup(void) {
      goes first: its thread is stopped and joined, and what it has made is
      let go of while the device is still there. */
   scene3dPrepDrop();
+  scene3dRemakeJoin(true);
   if (gPrepLogo != NULL) {
     SDL_DestroyTexture(gPrepLogo);
     gPrepLogo = NULL;

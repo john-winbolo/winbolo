@@ -504,6 +504,28 @@ time. An iOS build directory configured before iOS used LuaJIT keeps
 or configure a new build directory. WebAssembly always uses Lua 5.4. The Android build has no switch; it
 always builds LuaJIT.
 
+### Debug switches
+
+`WINBOLO_DEBUG_SWITCHES` decides whether the desktop programs read the
+environment variables kept for debugging and automated runs: the
+`WINBOLO_DEBUG_*` family (except `WINBOLO_DEBUG_SKIN3D`, which skin authors use
+and every build reads), `WINBOLO_EDITOR_SCRIPT` and `WINBOLO_FRAME_DUMP`. A
+build that does not read them leaves the names out of the programs altogether.
+
+| Value | Effect |
+|-------|--------|
+| empty (the default) | Read in `Debug` and `RelWithDebInfo` builds, not in `Release` or `MinSizeRel`. With a multi-config generator (Visual Studio, Xcode) it is decided for each configuration. |
+| `ON` | Read in every configuration. |
+| `OFF` | Read in none. Use it for every build given to players, `RelWithDebInfo` ones above all (see [Release builds and debug symbols](#release-builds-and-debug-symbols)). |
+
+```bash
+cmake -B build -S . -DWINBOLO_DEBUG_SWITCHES=OFF
+```
+
+The value is cached, so a build directory keeps it until it is set again;
+`-UWINBOLO_DEBUG_SWITCHES` goes back to the default. The iOS, Android and
+WebAssembly builds never read the switches.
+
 ### Port mapping (UPnP / NAT-PMP)
 
 On by default. A hosted game asks the router to forward its port. To leave it
@@ -599,12 +621,14 @@ Users can also disable crash reporting at runtime with the `-nocrashreporting` f
 
 Release builds should include debug information so that Sentry crash reports contain symbolicated stack traces. The key is to build with optimizations **and** debug symbols, then upload those symbols to Sentry.
 
+A `RelWithDebInfo` build also reads the debug switches by default (see [Debug switches](#debug-switches)): the environment variables that script the game, the Log Viewer and the Map Editor for testing. A build for players must not read them, so the desktop commands below configure with `-DWINBOLO_DEBUG_SWITCHES=OFF`. The configure step prints `Debug switches: OFF` to confirm it.
+
 ### Windows (MSVC)
 
 Use the `RelWithDebInfo` configuration to get optimized binaries with `.pdb` files:
 
 ```bash
-cmake -B build -S . -DSENTRY_DSN="https://..."
+cmake -B build -S . -DWINBOLO_DEBUG_SWITCHES=OFF -DSENTRY_DSN="https://..."
 cmake --build build --config RelWithDebInfo
 ```
 
@@ -615,7 +639,8 @@ This produces `.exe` files alongside `.pdb` debug symbol files in `build/RelWith
 Build with `RelWithDebInfo` to embed DWARF debug info in the ELF binaries:
 
 ```bash
-cmake -B build -S . -DCMAKE_BUILD_TYPE=RelWithDebInfo -DSENTRY_DSN="https://..."
+cmake -B build -S . -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+    -DWINBOLO_DEBUG_SWITCHES=OFF -DSENTRY_DSN="https://..."
 cmake --build build -j$(nproc)
 ```
 
@@ -626,7 +651,8 @@ The resulting binaries in `build/` contain embedded DWARF sections that `sentry-
 Build with `RelWithDebInfo` to generate `.dSYM` bundles:
 
 ```bash
-cmake -B build -S . -DCMAKE_BUILD_TYPE=RelWithDebInfo -DSENTRY_DSN="https://..."
+cmake -B build -S . -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+    -DWINBOLO_DEBUG_SWITCHES=OFF -DSENTRY_DSN="https://..."
 cmake --build build -j$(sysctl -n hw.ncpu)
 ```
 
@@ -644,6 +670,8 @@ cmake -B build-ios -S . -G Xcode \
 
 Build in Xcode with the Archive action or a Release configuration. The `.dSYM` files will be in the Xcode derived-data `Build/Products/` directory.
 
+The iOS app never reads the debug switches, whatever the configuration, so it needs no `-DWINBOLO_DEBUG_SWITCHES=OFF`.
+
 ### Android
 
 No special build type configuration is needed. The Sentry Gradle plugin (`io.sentry.android.gradle`) automatically uploads native debug symbols (`.so` files for each ABI) during `assembleRelease`:
@@ -654,6 +682,8 @@ cd android
 ```
 
 Ensure `SENTRY_AUTH_TOKEN` is set in the environment or in `~/.sentryclirc` so the plugin can authenticate.
+
+The Android build (`android/app/CMakeLists.txt`) never reads the debug switches, in a debug or a release build.
 
 The runtime crash-reporting DSN is not committed. Supply it via the `SENTRY_DSN`
 environment variable or a `sentry.dsn=` line in `android/local.properties` (both

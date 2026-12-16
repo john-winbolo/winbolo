@@ -53,6 +53,7 @@
 #include "scene3d_mesh.h"
 #include "scene3d_models.h"
 #include "scene3d_look.h"
+#include "scene3d_maker.h"
 #include "scene3d_skin.h"
 #include "scene3d_skin_share.h"
 #include "scene3d_types.h"
@@ -935,16 +936,48 @@ bool scene3dViewLost(const Scene3dView *v) {
   return v != NULL && scene3dGpuLost(v->gpu);
 }
 
-bool scene3dViewDeviceReady(SDL_GPUDevice *device) {
-  return scene3dGpuSharedMade(device, VIEW_MSAA);
+bool scene3dViewDeviceReady(SDL_GPUDevice *device, int samples) {
+  return scene3dGpuSharedMade(device, samples);
 }
 
-bool scene3dViewDeviceBuilding(SDL_GPUDevice *device) {
-  return scene3dGpuSharedBuilding(device, VIEW_MSAA);
+bool scene3dViewDeviceBuilding(SDL_GPUDevice *device, int samples) {
+  return scene3dGpuSharedBuilding(device, samples);
 }
 
-Scene3dGpuMaking *scene3dViewMakingBegin(SDL_GPUDevice *device) {
-  return scene3dGpuMakingBegin(device, VIEW_MSAA);
+Scene3dGpuMaking *scene3dViewMakingBegin(SDL_GPUDevice *device, int samples) {
+  return scene3dGpuMakingBegin(device, samples);
+}
+
+int scene3dViewDefaultSamples(void) {
+  return VIEW_MSAA;
+}
+
+/* What a view's maker makes it from. */
+typedef struct ViewMakerArg {
+  SDL_GPUDevice *device;
+  SDL_Renderer  *renderer;
+  int            samples;
+} ViewMakerArg;
+
+static void *viewMakerMake(void *arg, SDL_AtomicInt *callOff) {
+  const ViewMakerArg *a = (const ViewMakerArg *)arg;
+  (void)callOff;
+  return scene3dViewCreateSamples(a->device, a->renderer, a->samples);
+}
+
+static void viewMakerDrop(void *made, void *arg) {
+  (void)arg;
+  scene3dViewDestroy((Scene3dView *)made);
+}
+
+Scene3dMaker *scene3dViewMakerStart(SDL_GPUDevice *device,
+                                    SDL_Renderer *renderer, int samples,
+                                    const char *name) {
+  ViewMakerArg a;
+  a.device = device;
+  a.renderer = renderer;
+  a.samples = samples;
+  return scene3dMakerStart(name, viewMakerMake, viewMakerDrop, &a, sizeof a);
 }
 
 int scene3dViewSkinFiles(const Scene3dView *v) {

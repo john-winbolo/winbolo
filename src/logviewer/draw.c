@@ -68,6 +68,9 @@
 #include "../gui/sdl3/native_dialog.h"   /* nativeDialogWatchWindows */
 #include "../gui/sdl3/sprite_positions.h"
 #include "../gui/sdl3/tileloader.h"
+#if defined(LV_SCENE3D)
+#include "../gui/sdl3/scene3d/scene3d_maker.h"
+#endif
 #include "../gui/sdl3/skin_source.h"   /* which skin the tank sheets were made from */
 #include "../gui/sdl3/map_colours.h"   /* the zoomed-out ground colours */
 #include "../gui/sdl3/gfx_settings.h"  /* the simplified view setting */
@@ -1825,6 +1828,12 @@ void lv_drawCleanup(void) {
     lvRegionNameScale = 1;
     if (ownsWindow == TRUE) {
         /* Only destroy renderer/window and quit SDL if we created them */
+#if defined(LV_SCENE3D)
+        /* A 3D view given up while still being made is made on this
+           renderer's device: waited for and destroyed before the renderer
+           goes. */
+        scene3dMakerWaitAll();
+#endif
         if (sdlRenderer) { SDL_DestroyRenderer(sdlRenderer); sdlRenderer = NULL; }
         if (sdlWindow) { SDL_DestroyWindow(sdlWindow); sdlWindow = NULL; }
         TTF_Quit();

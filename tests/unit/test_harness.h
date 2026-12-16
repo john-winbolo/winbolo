@@ -6163,6 +6163,7 @@ int run_scene3d_skin_provider_drop(void);
  * read by the skin and taken by the ground (test_scene3d_pieces.c). */
 int run_skin_scene3d_buildings(void);
 int run_scene3d_pieces_skin(void);
+int run_scene3d_pieces_tris_limit(void);
 int run_scene3d_ground_pieces(void);
 int run_scene3d_ground_rules(void);
 /* Smoke from some of the chimneys at ultra quality: which smoke, how it
@@ -6383,6 +6384,18 @@ int run_scene3d_shared_table_dropped(void);
 int run_scene3d_shared_table_failed(void);
 int run_scene3d_shared_table_kept(void);
 int run_scene3d_shared_table_lost(void);
+/* 3D views made on threads of their own, taken or given up without
+ * waiting, and waited for before the device goes (test_scene3d_maker.c). */
+int run_scene3d_maker_take(void);
+int run_scene3d_maker_give_up_running(void);
+int run_scene3d_maker_give_up_done(void);
+int run_scene3d_maker_limit(void);
+int run_scene3d_maker_wait_all(void);
+/* A JPEG's scans counted and held to a limit before it is decoded
+ * (test_scene3d_jpeg_scans.c). */
+int run_scene3d_jpeg_scans_ordinary(void);
+int run_scene3d_jpeg_scans_too_many(void);
+int run_scene3d_jpeg_scans_truncated(void);
 /* What the mouse and the keys do to the 3D view's free camera, by each
  * host's rules (test_scene3d_freecam.c). */
 int run_scene3d_freecam(void);

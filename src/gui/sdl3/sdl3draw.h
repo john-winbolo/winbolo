@@ -126,6 +126,11 @@ bool sdl3DrawScene3dAvailable(void);
    whether it can be made (a map preview), so the game's own view is not
    made, and the window held up for its shaders, just to ask. */
 bool sdl3DrawScene3dMayBeAvailable(void);
+/* The samples a pixel the game's 3D view is made with: its own where it is
+   made, the preparation's while that runs, or what the 3D quality asks for.
+   For a host's view drawn in the game's place (the menu's background game),
+   so that it is made on the pipelines the preparation made. */
+int sdl3DrawScene3dSamples(void);
 /* Why the 3D view is not available. NEXT_START: the window has the plain
    renderer and the GPU one was not asked for, so a start with the 3D setting
    on can bring it. NEVER: the GPU renderer was tried at this start and could

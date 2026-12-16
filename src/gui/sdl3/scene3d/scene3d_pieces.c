@@ -331,6 +331,11 @@ static bool coverSizeCheck(const Scene3dMesh *m, const char **reason) {
   return true;
 }
 
+uint32_t scene3dPieceTrisMax(int piece) {
+  return scene3dPieceIsCover(piece) ? SCENE3D_COVER_PIECE_TRIS_MAX
+                                    : SCENE3D_PIECE_TRIS_MAX;
+}
+
 bool scene3dPieceSizeCheck(const Scene3dMesh *m, const char **reason) {
   return scene3dPieceSizeCheckOf(-1, m, reason);
 }
@@ -345,6 +350,12 @@ bool scene3dPieceSizeCheckOf(int piece, const Scene3dMesh *m,
   *reason = NULL;
   if (m == NULL || m->vertCount == 0 || m->indexCount == 0) {
     *reason = "the model is empty";
+    return false;
+  }
+  if (m->indexCount / 3u > scene3dPieceTrisMax(piece)) {
+    *reason = scene3dPieceIsCover(piece)
+                  ? "it has more triangles than a ground cover piece may"
+                  : "it has more triangles than a building piece may";
     return false;
   }
   if (scene3dPieceIsCover(piece)) return coverSizeCheck(m, reason);

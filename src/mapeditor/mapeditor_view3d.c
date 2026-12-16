@@ -688,7 +688,8 @@ static bool makeView(SDL_Renderer *renderer) {
      map preview): the canvas shows until they are there, rather than the
      window waiting for them. */
   if (renderer != NULL &&
-      scene3dViewDeviceBuilding(SDL_GetGPURendererDevice(renderer))) {
+      scene3dViewDeviceBuilding(SDL_GetGPURendererDevice(renderer),
+                                scene3dViewDefaultSamples())) {
     return false;
   }
   meView3dShutdown();

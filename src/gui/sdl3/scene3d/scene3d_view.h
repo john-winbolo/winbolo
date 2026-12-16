@@ -145,20 +145,34 @@ void scene3dViewDestroy(Scene3dView *v);
 bool scene3dViewLost(const Scene3dView *v);
 
 /* For a host that gets a first view ready over several frames behind a
- * loading screen. DeviceReady: the device's pipelines for a view are made,
- * so scene3dViewCreate does not make them. MakingBegin starts making them a
- * few at a time (scene3dGpuMaking* in scene3d_gpu.h), NULL where they are
- * made already. SkinFiles is how many files the view's skin may give, and
+ * loading screen. DeviceReady: the device's pipelines for a view of
+ * `samples` samples a pixel are made, so scene3dViewCreateSamples does not
+ * make them; each sample count has pipelines of its own. MakingBegin starts
+ * making them a few at a time (scene3dGpuMaking* in scene3d_gpu.h), NULL
+ * where they are made already. DefaultSamples is the count
+ * scene3dViewCreate asks for. SkinFiles is how many files the view's skin may give, and
  * WarmSkinFile reads one ahead of its first use (scene3dSkinWarmFile), into
  * the skin every view of it shares. PrepareImages reads the skin's ground,
  * sky and piece images now rather than before the next chunk is built.
  * ChunkBuilds counts the chunks built since the view was made. */
 struct Scene3dGpuMaking;
-bool scene3dViewDeviceReady(struct SDL_GPUDevice *device);
+bool scene3dViewDeviceReady(struct SDL_GPUDevice *device, int samples);
 /* Whether those are being made now, on any thread: a view made meanwhile
  * waits for them, so a caller that must not wait asks this first. */
-bool scene3dViewDeviceBuilding(struct SDL_GPUDevice *device);
-struct Scene3dGpuMaking *scene3dViewMakingBegin(struct SDL_GPUDevice *device);
+bool scene3dViewDeviceBuilding(struct SDL_GPUDevice *device, int samples);
+struct Scene3dGpuMaking *scene3dViewMakingBegin(struct SDL_GPUDevice *device,
+                                                int samples);
+int scene3dViewDefaultSamples(void);
+/* Starts making a view with scene3dViewCreateSamples on a thread of its own
+ * (scene3d_maker.h, which names the thread `name`): taken with
+ * scene3dMakerTake once scene3dMakerDone, the result a Scene3dView or NULL;
+ * one given up is destroyed once it is made. NULL, with nothing started,
+ * while too many given-up makers are still running. device and renderer
+ * must stay alive until it is taken or scene3dMakerWaitAll has run. */
+struct Scene3dMaker;
+struct Scene3dMaker *scene3dViewMakerStart(struct SDL_GPUDevice *device,
+                                           struct SDL_Renderer *renderer,
+                                           int samples, const char *name);
 int scene3dViewSkinFiles(const Scene3dView *v);
 void scene3dViewWarmSkinFile(Scene3dView *v, int index);
 void scene3dViewPrepareImages(Scene3dView *v);

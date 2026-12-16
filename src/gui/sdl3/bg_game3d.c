@@ -396,7 +396,10 @@ bool bgGame3dDraw(SDL_Renderer *renderer, int width, int height) {
         !sdl3DrawScene3dAvailable()) {
       return false;
     }
-    s_view = scene3dViewCreate(device, renderer);
+    /* At the game's own view's samples a pixel, whose pipelines the
+       preparation made. */
+    s_view = scene3dViewCreateSamples(device, renderer,
+                                      sdl3DrawScene3dSamples());
     s_haveTiles = false;
     scene3dSkinHostForget(&s_skin);
     s_lastNs = 0;

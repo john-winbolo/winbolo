@@ -42,6 +42,7 @@
 #include "sdl3draw.h"
 #include "tileloader.h"
 #include "scene3d/scene3d_gpu.h"
+#include "scene3d/scene3d_maker.h"
 #include "scene3d/scene3d_view.h"
 #include "view3d_detail.h"
 #include "scene3d/scene3d_view_parts.h"
@@ -78,14 +79,12 @@ struct MapPreview3d {
   SDL_Renderer   *viewRenderer;
   /* The view being made on a thread of its own (makeView): its shaders and
    * pipelines take long enough to build that the whole window would stop
-   * for them. madeDone is set by the thread once made holds its result. */
-  SDL_Thread     *maker;
-  SDL_AtomicInt   madeDone;
-  Scene3dView    *made;
+   * for them. The maker keeps its own copy of the device, renderer and
+   * samples it makes for (scene3d_maker.h); these are for telling whether
+   * what it made is still wanted. */
+  Scene3dMaker   *maker;
   SDL_GPUDevice  *makerDevice;
   SDL_Renderer   *makerRenderer;
-  int             makerSamples;  /* the samples a pixel it is made for */
-  bool            making;
   Uint64          makerNs;
   Scene3dSkinHost skin;
   bool            haveTiles;
@@ -169,6 +168,8 @@ void mapPreview3dSetLobbyShown(bool shown) {
 }
 
 bool mapPreview3dCanDraw(void) {
+  /* Views given up while still being made are destroyed once they are. */
+  scene3dMakerCollect();
   if (!sdl3DrawScene3dMayBeAvailable()) {
     return false;
   }
@@ -185,18 +186,11 @@ MapPreview3d *mapPreview3dCreate(void) {
   return p;
 }
 
-/* Waits for a view being made and gives it up. */
+/* Gives up a view being made, without waiting: one still being made is
+   destroyed once it is (scene3dMakerGiveUp). */
 static void dropMaker(MapPreview3d *p) {
-  if (!p->making) {
-    return;
-  }
-  if (p->maker != NULL) {
-    SDL_WaitThread(p->maker, NULL);
-    p->maker = NULL;
-  }
-  p->making = false;
-  scene3dViewDestroy(p->made);
-  p->made = NULL;
+  scene3dMakerGiveUp(p->maker);
+  p->maker = NULL;
 }
 
 void mapPreview3dRelease(MapPreview3d *p) {
@@ -206,7 +200,7 @@ void mapPreview3dRelease(MapPreview3d *p) {
   /* A view still being made is left to finish, for the next picture to
      take or mapPreview3dDestroy to give up: waiting here would stop the
      window for as long as the making would have. One already made goes. */
-  if (p->making && SDL_GetAtomicInt(&p->madeDone) != 0) {
+  if (scene3dMakerDone(p->maker)) {
     dropMaker(p);
   }
   scene3dViewDestroy(p->view);
@@ -382,49 +376,37 @@ static void syncTiles(MapPreview3d *p) {
                (double)(SDL_GetTicksNS() - sheetFrom) / 1.0e6, sinceAsked(p));
 }
 
-static int SDLCALL makerMain(void *data) {
-  MapPreview3d *p = (MapPreview3d *)data;
-  p->made = scene3dViewCreateSamples(p->makerDevice, p->makerRenderer,
-                                     p->makerSamples);
-  SDL_SetAtomicInt(&p->madeDone, 1);
-  return 0;
-}
-
 /* Starts making a view for renderer on a thread of its own; made here and
- * now where no thread can be had. */
+ * now where no thread can be had. False, with nothing started, while older
+ * previews' views are still being made (scene3dMakerStart): asked again on
+ * the next frame. */
 static int wantedSamples(const MapPreview3d *p);
 
-static void startMaker(MapPreview3d *p, SDL_Renderer *renderer) {
-  p->makerSamples = wantedSamples(p);
-  p->makerDevice = sdl3DrawGetGpuDevice();
+static bool startMaker(MapPreview3d *p, SDL_Renderer *renderer) {
+  SDL_GPUDevice *device = sdl3DrawGetGpuDevice();
+  p->maker = scene3dViewMakerStart(device, renderer, wantedSamples(p),
+                                   "map preview 3D");
+  if (p->maker == NULL) {
+    return false;
+  }
+  p->makerDevice = device;
   p->makerRenderer = renderer;
-  p->made = NULL;
   p->makerNs = SDL_GetTicksNS();
-  SDL_SetAtomicInt(&p->madeDone, 0);
-  p->making = true;
   SDL_LogDebug(SDL_LOG_CATEGORY_APPLICATION,
                "map preview 3D: a view being made on its own thread, %.1f ms "
                "after the map was asked for",
                sinceAsked(p));
-  p->maker = SDL_CreateThread(makerMain, "map preview 3D", p);
-  if (p->maker == NULL) {
-    makerMain(p);
-  }
+  return true;
 }
 
 /* Takes the view the maker made, once it is done: true when there is one,
  * made for this renderer on the window's device as it is now. */
 static bool takeMade(MapPreview3d *p, SDL_Renderer *renderer) {
-  if (SDL_GetAtomicInt(&p->madeDone) == 0) {
+  if (!scene3dMakerDone(p->maker)) {
     return false;
   }
-  if (p->maker != NULL) {
-    SDL_WaitThread(p->maker, NULL);
-    p->maker = NULL;
-  }
-  p->making = false;
-  Scene3dView *view = p->made;
-  p->made = NULL;
+  Scene3dView *view = (Scene3dView *)scene3dMakerTake(p->maker);
+  p->maker = NULL;
   if (view == NULL) {
     s_failedDevice = p->makerDevice;
     SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
@@ -454,11 +436,10 @@ static bool makeView(MapPreview3d *p, SDL_Renderer *renderer) {
   if (p->view != NULL && p->viewRenderer == renderer) {
     return true;
   }
-  if (!p->making) {
-    if (!mapPreview3dCanDraw()) {
+  if (p->maker == NULL) {
+    if (!mapPreview3dCanDraw() || !startMaker(p, renderer)) {
       return false;
     }
-    startMaker(p, renderer);
   }
   if (!takeMade(p, renderer)) {
     return false;

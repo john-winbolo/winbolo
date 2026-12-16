@@ -55,6 +55,7 @@
 #include "../gui/sdl3/scene3d/scene3d_entities.h"
 #include "../gui/sdl3/scene3d/scene3d_freecam.h"
 #include "../gui/sdl3/scene3d/scene3d_handover.h"
+#include "../gui/sdl3/scene3d/scene3d_maker.h"
 #include "../gui/sdl3/scene3d/scene3d_ground.h"
 #include "../gui/sdl3/scene3d/scene3d_view.h"
 #include "../gui/sdl3/scene3d/scene3d_view_parts.h"
@@ -111,14 +112,12 @@ static Scene3dView *s_view = NULL;
 static bool         s_on = false;
 /* The view being made on a thread of its own (startMaker): its shaders and
  * pipelines can take seconds to build where the driver has none of them
- * cached, and the window would stop for that long. s_madeDone is set by the
- * thread once s_made holds its result. */
-static SDL_Thread    *s_maker = NULL;
-static SDL_AtomicInt  s_madeDone;
-static Scene3dView   *s_made = NULL;
+ * cached, and the window would stop for that long. The maker keeps its own
+ * copy of the device and renderer it makes for (scene3d_maker.h); these are
+ * for telling whether what it made is still wanted. */
+static Scene3dMaker  *s_maker = NULL;
 static SDL_GPUDevice *s_makerDevice = NULL;
 static SDL_Renderer  *s_makerRenderer = NULL;
-static bool           s_making = false;
 static Uint64         s_makerNs = 0;
 /* The view's picture has all its ground and is shown; until then the 2D
  * map is (lv_view3dFrame). From when it was asked for, for the log. */
@@ -277,55 +276,38 @@ static void waitForGround(void) {
   }
 }
 
-static int SDLCALL makerMain(void *data) {
-  (void)data;
-  s_made = scene3dViewCreate(s_makerDevice, s_makerRenderer);
-  SDL_SetAtomicInt(&s_madeDone, 1);
-  return 0;
-}
-
 /* Starts making a view on the viewer's device on a thread of its own; made
- * here and now where no thread can be had. */
-static void startMaker(SDL_Renderer *renderer) {
-  s_makerDevice = lv_drawGetGpuDevice();
-  s_makerRenderer = renderer;
-  s_made = NULL;
-  s_makerNs = SDL_GetTicksNS();
-  SDL_SetAtomicInt(&s_madeDone, 0);
-  s_making = true;
-  s_maker = SDL_CreateThread(makerMain, "log viewer 3D", NULL);
+ * here and now where no thread can be had. False, with nothing started,
+ * while views given up earlier are still being made (scene3dMakerStart):
+ * asked again on a later frame. */
+static bool startMaker(SDL_Renderer *renderer) {
+  SDL_GPUDevice *device = lv_drawGetGpuDevice();
+  s_maker = scene3dViewMakerStart(device, renderer,
+                                  scene3dViewDefaultSamples(), "log viewer 3D");
   if (s_maker == NULL) {
-    makerMain(NULL);
+    return false;
   }
+  s_makerDevice = device;
+  s_makerRenderer = renderer;
+  s_makerNs = SDL_GetTicksNS();
+  return true;
 }
 
-/* Waits for a view being made and gives it up. */
+/* Gives up a view being made, without waiting: one still being made is
+ * destroyed once it is (scene3dMakerGiveUp). */
 static void dropMaker(void) {
-  if (!s_making) {
-    return;
-  }
-  if (s_maker != NULL) {
-    SDL_WaitThread(s_maker, NULL);
-    s_maker = NULL;
-  }
-  s_making = false;
-  scene3dViewDestroy(s_made);
-  s_made = NULL;
+  scene3dMakerGiveUp(s_maker);
+  s_maker = NULL;
 }
 
 /* Takes the view the maker made, once it is done: true when there is one,
  * made for this renderer on the viewer's device as it is now. */
 static bool takeMade(SDL_Renderer *renderer) {
-  if (SDL_GetAtomicInt(&s_madeDone) == 0) {
+  if (!scene3dMakerDone(s_maker)) {
     return false;
   }
-  if (s_maker != NULL) {
-    SDL_WaitThread(s_maker, NULL);
-    s_maker = NULL;
-  }
-  s_making = false;
-  Scene3dView *view = s_made;
-  s_made = NULL;
+  Scene3dView *view = (Scene3dView *)scene3dMakerTake(s_maker);
+  s_maker = NULL;
   if (view == NULL) {
     s_failedDevice = s_makerDevice;
     s_on = false;
@@ -352,12 +334,14 @@ static bool makeView(SDL_Renderer *renderer) {
   if (s_view != NULL) {
     return true;
   }
-  if (!s_making) {
+  if (s_maker == NULL) {
     if (!lv_view3dAvailable()) {
       s_on = false;
       return false;
     }
-    startMaker(renderer);
+    if (!startMaker(renderer)) {
+      return false;
+    }
   }
   if (!takeMade(renderer)) {
     return false;
@@ -375,8 +359,11 @@ static bool makeView(SDL_Renderer *renderer) {
 
 void lv_view3dPrepare(void) {
   SDL_Renderer *renderer = lv_drawGetSDLRenderer();
-  if (s_view == NULL && !s_making && renderer != NULL && lv_view3dAvailable()) {
-    startMaker(renderer);
+  /* Views given up while still being made are destroyed once they are. */
+  scene3dMakerCollect();
+  if (s_view == NULL && s_maker == NULL && renderer != NULL &&
+      lv_view3dAvailable()) {
+    (void)startMaker(renderer);
   }
 }
 
@@ -1056,6 +1043,8 @@ static SDL_Texture *renderScene(int width, int height, float dt, float world) {
   if (!s_on || renderer == NULL || width < 1 || height < 1) {
     return NULL;
   }
+  /* Views given up while still being made are destroyed once they are. */
+  scene3dMakerCollect();
   if (!makeView(renderer)) {
     return NULL;
   }

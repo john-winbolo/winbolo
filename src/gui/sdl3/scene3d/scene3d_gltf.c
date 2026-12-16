@@ -3479,6 +3479,15 @@ static bool readImageOf(Reader *r, int image, uint32_t imageView,
                         pixels);
 }
 
+uint32_t scene3dGltfJpegScans(const uint8_t *p, size_t length) {
+  uint32_t scans = 0;
+  if (p == NULL) return 0;
+  for (size_t i = 1; i < length; i++) {
+    if (p[i] == 0xDA && p[i - 1] == 0xFF) scans++;
+  }
+  return scans;
+}
+
 /* An image's PNG or JPEG bytes, length of them at p: checked against the
  * limits, and, where they read, its size put in out and, where pixels is
  * true, its pixels decoded into it. mime, where not NULL, is the kind the
@@ -3501,6 +3510,11 @@ static bool readImageBytes(Reader *r, const uint8_t *p, uint32_t length,
   /* A PNG's own header and chunks first, so its size is checked against
      the limit here before stb_image reads anything of it. */
   if (png && !pngInflateFits(r, p, length)) return false;
+  /* A JPEG's scans counted before stb_image reads anything of it: each is
+     another pass over the whole picture. */
+  if (jpeg && scene3dGltfJpegScans(p, length) > SCENE3D_GLTF_JPEG_SCANS_MAX) {
+    return fail(r, "the JPEG has too many scans");
+  }
   if (!stbi_info_from_memory(p, (int)length, &w, &h, &comp)) {
     return fail(r, "the image's header does not read");
   }

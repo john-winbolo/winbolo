@@ -530,6 +530,24 @@ void skinTurntable3dRelease(void) {
   s.draws = 0;
 }
 
+void skinTurntable3dShutdown(void) {
+  if (s.jobRunning) {
+    /* At most the step it is on: the view's making, or the skin's file it
+       is reading. */
+    SDL_SetAtomicInt(&s.job.callOff, 1);
+    if (s.job.thread != NULL) {
+      SDL_WaitThread(s.job.thread, NULL);
+      s.job.thread = NULL;
+    }
+    s.jobRunning = false;
+    scene3dViewDestroy(s.job.view);
+    s.job.view = NULL;
+  }
+  skinTurntable3dRelease();
+  /* The next device may be made at the same address. */
+  s.failedDevice = NULL;
+}
+
 void skinTurntable3dReleaseIfUnseen(void) {
   if (s.jobRunning && s.shown.view == NULL && s.incoming.view == NULL &&
       s.lastDrawnMs == 0) {

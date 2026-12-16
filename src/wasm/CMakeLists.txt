@@ -518,6 +518,7 @@ set(SCENE3D_SOURCES
     ${SCENE3D_DIR}/scene3d_world_clock.c
     ${SCENE3D_DIR}/scene3d_prep.c
     ${SCENE3D_DIR}/scene3d_shared_table.c
+    ${SCENE3D_DIR}/scene3d_maker.c
     ${SCENE3D_DIR}/scene3d_detail.c
     ${SCENE3D_DIR}/scene3d_vram.c
     ${SCENE3D_DIR}/scene3d_photo.c

@@ -454,8 +454,10 @@ part's colour, grey darkens it. On a team-coloured part, white is the team
 colour itself.
 
 - The image must be packed inside the `.glb`, as a PNG or a JPEG, no more
-  than 3 MB and no more than 1024 pixels each way. A second, different image
-  in the same file is refused.
+  than 3 MB and no more than 1024 pixels each way. A JPEG may have no more
+  than 32 scans: an ordinary JPEG has one and a progressive one about ten,
+  but each scan is decoded over the whole picture, so a file of thousands
+  would take minutes. A second, different image in the same file is refused.
 - It repeats: texture coordinates past 0 to 1 wrap round it.
 - Only the first set of texture coordinates is read. A texture's offset,
   turn and scale (`KHR_texture_transform`) are applied.
@@ -513,8 +515,8 @@ They are the material fields any glTF exporter writes, Blender's included:
 | `normalTexture` | The normal map | Red: how far the surface leans along the image's left to right (0 full left, 128 none, 255 full right). Green: how far it leans **up the image**, towards the top row (0 down, 255 up). Blue: how much it faces straight out (255 for a flat surface). This is the usual "OpenGL" way round, the one glTF and Blender use; a map made the "DirectX" way has its green upside down and its bumps look dented: flip the green channel. `scale` multiplies the lean, 1 where the material names none. |
 | `pbrMetallicRoughness.metallicRoughnessTexture` | The finish map | Green: how rough, 0 a mirror to 255 chalk. Blue: how much is bare metal, 0 paint, stone or rubber to 255 bare metal. Red and alpha are not read, so a map with ambient occlusion in its red works as it is. `roughnessFactor` and `metallicFactor` multiply green and blue. |
 
-- Both must be packed inside the `.glb`, PNG or JPEG, no more than 3 MB each,
-  and **exactly the size of the image**, which must be there too: they are
+- Both must be packed inside the `.glb`, PNG or JPEG, no more than 3 MB each
+  (a JPEG of no more than 32 scans, as the image), and **exactly the size of the image**, which must be there too: they are
   laid over the model by the same texture coordinates. A material with a
   normal map and no base colour image (`baseColorTexture`) is checked but
   draws without it, as its part has no texture coordinates to lay it by.
@@ -825,6 +827,10 @@ do not leave gaps.
 - **It may reach a little past its square**: from -0.08 to 1.08 each way, and
   from -1 to 2 up. A `spill_strip` may run from -1 to 2 along z. A bigger piece
   is refused.
+- **It may have at most 4096 triangles.** A piece is drawn on every square of
+  its kind, and a building square takes up to 16 of them, so a piece with more
+  is refused, as a tree with too many is. The largest piece in the skins that
+  come with the game has 2,846.
 - **What lies below 0 is a footing.** It is stretched down to the lowest ground
   round the square, so no gap shows on a slope. `spill_strip`, `rubble_heap` and
   `rubble_wall` are laid over the ground instead, each point its own height above
@@ -1158,7 +1164,8 @@ building's corners.
 
 ### The image files
 
-- PNG or JPEG, no more than 3 MB.
+- PNG or JPEG, no more than 3 MB; a JPEG of no more than 32 scans, as a
+  model's image.
 - Square, and a power of two across: 16, 32, 64, 128, 256, 512 or 1024 pixels.
   One that is not, or that does not read, is refused, the log says why, and
   that surface keeps its built-in look.
@@ -1247,6 +1254,10 @@ stand at most 0.30 tall, well under a tank, so that no cover can hide one; a
 bigger file is refused (see [When a file is refused](#when-a-file-is-refused)),
 and however big a place or `Size` makes it, it is drawn no taller than 0.30. Its
 image, if it has one, is not used: it is drawn in its vertex colours.
+
+It may have at most 256 triangles: dozens of them may stand on one square, so
+a model with more is refused. The largest in the skins that come with the game
+has 160.
 
 **Swaying.** A part in the `tuft` material sways in the wind in the miniature
 look; a part in any other material (`plain`, say) stands still, as stones and

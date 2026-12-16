@@ -2238,8 +2238,9 @@ static void checkPieces(SkinCheckReport *r, SkinSource *src, ThreeD *t) {
           snprintf(tris, sizeof tris, "%u to %u", lo, hi);
         }
         addLine(r, area, first, SKIN_CHECK_SUPPLIED, have,
-                "%d variant%s, %s triangle%s%s", have, have == 1 ? "" : "s",
-                tris, lo == hi && lo == 1 ? "" : "s",
+                "%d variant%s, %s triangle%s (at most %u)%s", have,
+                have == 1 ? "" : "s", tris, lo == hi && lo == 1 ? "" : "s",
+                (unsigned)scene3dPieceTrisMax(p),
                 k && image ? "; its image is not used: cover is drawn in its "
                              "vertex colours"
                            : "");

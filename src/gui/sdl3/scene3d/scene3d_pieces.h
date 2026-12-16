@@ -487,16 +487,33 @@ bool scene3dPieceLies(int piece);
  * is too small. */
 bool scene3dPieceFile(int piece, int variant, char *out, int size);
 
+/* The most triangles one building piece (build_*.glb) may have, and one
+ * ground cover piece (cover_*.glb). A piece is added to a chunk's mesh for
+ * every square of the chunk's 16 by 16 it stands on: a wall square takes one
+ * piece, a building square no more than 16 (two facades, four corners, the
+ * roof and eight parapet cells, or a pitched roof's four), and a square of
+ * cover a few dozen at the greatest density. The skins shipped with the game
+ * and their generators have at most 2,846 triangles in a building piece (the
+ * alien skin's wall_cross) and 160 in a cover piece (its tussock). */
+#define SCENE3D_PIECE_TRIS_MAX       4096u
+#define SCENE3D_COVER_PIECE_TRIS_MAX 256u
+
+/* SCENE3D_COVER_PIECE_TRIS_MAX for a cover piece, SCENE3D_PIECE_TRIS_MAX for
+ * any other. */
+uint32_t scene3dPieceTrisMax(int piece);
+
 /* Whether a piece's mesh lies inside its square as a piece must (Pieces,
- * above). False, with *reason (when not NULL) saying why, where it does not
- * or is empty or not finite. */
+ * above) and has no more triangles than a building piece may. False, with
+ * *reason (when not NULL) saying why, where it does not or is empty or not
+ * finite. */
 bool scene3dPieceSizeCheck(const Scene3dMesh *m, const char **reason);
 
 /* The same for a given piece: a spill strip, which is squeezed into a strip
  * of ground as narrow as a sixth of a square, may reach from -1 to 2 along
  * z, as what is strewn there may lie past it; a cover piece reaches no
- * further than SCENE3D_COVER_REACH from its foot each way and stands from
- * -0.1 to SCENE3D_COVER_TALLEST (Ground cover, above). */
+ * further than SCENE3D_COVER_REACH from its foot each way, stands from
+ * -0.1 to SCENE3D_COVER_TALLEST (Ground cover, above) and has no more than
+ * SCENE3D_COVER_PIECE_TRIS_MAX triangles. */
 bool scene3dPieceSizeCheckOf(int piece, const Scene3dMesh *m,
                              const char **reason);
 

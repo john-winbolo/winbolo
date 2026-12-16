@@ -3548,6 +3548,9 @@ set(WINBOLO_SCENE3D_SOURCES
     src/gui/sdl3/scene3d/scene3d_world_clock.c
     src/gui/sdl3/scene3d/scene3d_prep.c
     src/gui/sdl3/scene3d/scene3d_shared_table.c
+    # A thing made on a thread of its own for the window's thread, and
+    # what becomes of it when it is given up before it is made.
+    src/gui/sdl3/scene3d/scene3d_maker.c
     src/gui/sdl3/scene3d/scene3d_detail.c
     # The drawer's choices that need no GPU: where its small uploads go, the
     # images a quality needs and when its device is lost.
@@ -5943,6 +5946,8 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_scene3d_nothing_seen.c
     tests/unit/test_scene3d_prep.c
     tests/unit/test_scene3d_shared_table.c
+    tests/unit/test_scene3d_maker.c
+    tests/unit/test_scene3d_jpeg_scans.c
     tests/unit/test_scene3d_freecam.c
     tests/unit/test_scene3d_window.c
     tests/unit/test_scene3d_photo.c
@@ -9479,6 +9484,7 @@ set(_unit_test_names
     scene3d_skin_provider_drop
     skin_scene3d_buildings
     scene3d_pieces_skin
+    scene3d_pieces_tris_limit
     scene3d_ground_pieces
     scene3d_ground_rules
     scene3d_chimney_share
@@ -9642,6 +9648,14 @@ set(_unit_test_names
     scene3d_shared_table_failed
     scene3d_shared_table_kept
     scene3d_shared_table_lost
+    scene3d_maker_take
+    scene3d_maker_give_up_running
+    scene3d_maker_give_up_done
+    scene3d_maker_limit
+    scene3d_maker_wait_all
+    scene3d_jpeg_scans_ordinary
+    scene3d_jpeg_scans_too_many
+    scene3d_jpeg_scans_truncated
     scene3d_freecam
     scene3d_window
     map_preview_cam_fit

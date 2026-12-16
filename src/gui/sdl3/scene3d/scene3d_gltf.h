@@ -490,6 +490,22 @@ bool scene3dGltfReadFile(Scene3dMesh *out, const char *path,
  * anything is decoded. */
 #define SCENE3D_GLTF_IMAGE_BYTES_MAX (3u * 1024u * 1024u)
 #define SCENE3D_GLTF_IMAGE_SIDE_MAX  1024
+/* The most start-of-scan markers a JPEG may hold. The decoder goes over the
+ * whole picture again for each scan, however little the scan holds, so a
+ * small file of thousands of scans would take minutes to decode. An
+ * ordinary JPEG has one scan and a progressive one about ten; this leaves
+ * room for those, and for a thumbnail kept in the file's own headers. The
+ * count is taken from the bytes before anything is decoded
+ * (scene3dGltfJpegScans). */
+#define SCENE3D_GLTF_JPEG_SCANS_MAX  32
+/* The start-of-scan markers length bytes of a JPEG at p could hold: every
+ * byte 0xDA that follows a byte 0xFF. The decoder takes a marker as a 0xFF,
+ * any number of 0xFF fill bytes, then the marker's byte, wherever it finds
+ * one, in the headers or among the coded data, and never goes back; so it
+ * reads no more scans than this, whatever the file does to lead it astray.
+ * Bytes inside a header's own data are counted too, which can only count
+ * more. Reads nothing past p + length. */
+uint32_t scene3dGltfJpegScans(const uint8_t *p, size_t length);
 /* How far from 0 a texture coordinate may be once read, either way: far
  * enough for a track's to run many times round the image, and near enough
  * that a float still places it to a small part of a pixel. */

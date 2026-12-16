@@ -268,6 +268,7 @@ typedef struct PieceFile {
     size_t   size;
     int      notes;
     bool     refused;
+    char     reason[160];  /* the last refusal's */
 } PieceFile;
 
 typedef struct PieceFake {
@@ -297,6 +298,8 @@ static void pieceNote(void *ctx, const char *name, const char *reason) {
         if (strcmp(f->file[i].name, name) != 0) continue;
         f->file[i].notes++;
         f->file[i].refused = reason != NULL;
+        snprintf(f->file[i].reason, sizeof(f->file[i].reason), "%s",
+                 reason != NULL ? reason : "");
     }
 }
 
@@ -467,6 +470,117 @@ done:
     scene3dMeshFree(&m);
     scene3dMeshFree(&got);
     scene3dMeshFree(&ref);
+    return rc;
+}
+
+/* count small boxes inside a square, each of 12 triangles: standing on the
+   ground near the middle, low enough for ground cover. */
+static bool boxes(Scene3dMesh *m, int count, const uint8_t rgba[4]) {
+    int i;
+    scene3dMeshClear(m);
+    for (i = 0; i < count; i++) {
+        float a = 0.002f * (float)(i % 50), b = 0.002f * (float)(i / 50);
+        const float lo[3] = { -0.1f + a, 0.0f, -0.1f + b };
+        const float hi[3] = { 0.1f + a, 0.2f, 0.1f + b };
+        uint32_t first = m->vertCount;
+        if (!scene3dMeshAddBox(m, lo, hi, rgba, SCENE3D_FACE_ALL)) return false;
+        scene3dMeshSetMaterial(m, first, SCENE3D_MATERIAL_MASONRY);
+    }
+    return true;
+}
+
+/* The most triangles a building piece and a ground cover piece may have:
+   one over refused by the size check and by the skin, with its reason; the
+   most taken. A building piece moved inside its square for the size check
+   alone. */
+int run_scene3d_pieces_tris_limit(void) {
+    static const uint8_t kGrey[4] = { 128, 128, 128, 255 };
+    const int cover = SCENE3D_COVER_PIECE(0);
+    int overBuild = (int)(SCENE3D_PIECE_TRIS_MAX / 12u) + 1;
+    int overCover = (int)(SCENE3D_COVER_PIECE_TRIS_MAX / 12u) + 1;
+    PieceFake fake;
+    Scene3dSkinProvider p;
+    Scene3dSkin *s = NULL;
+    Scene3dPieceSet set;
+    Scene3dMesh m;
+    Scene3dGltfBuffer glb;
+    const char *why = NULL;
+    uint32_t i;
+    int rc = 0;
+
+    memset(&fake, 0, sizeof(fake));
+    scene3dMeshInit(&m);
+    scene3dGltfBufferInit(&glb);
+
+    UT_CHECK(scene3dPieceIsCover(cover));
+    UT_CHECK(scene3dPieceTrisMax(cover) == SCENE3D_COVER_PIECE_TRIS_MAX);
+    UT_CHECK(scene3dPieceTrisMax(SCENE3D_PIECE_WALL_CROSS) ==
+             SCENE3D_PIECE_TRIS_MAX);
+    /* The shipped skins' largest, with room to spare. */
+    UT_CHECK(SCENE3D_PIECE_TRIS_MAX > 2846u);
+    UT_CHECK(SCENE3D_COVER_PIECE_TRIS_MAX > 160u);
+
+    /* Cover: one box over refused, the most taken. */
+    UT_CHECK(boxes(&m, overCover, kGrey));
+    UT_CHECK(m.indexCount / 3u > SCENE3D_COVER_PIECE_TRIS_MAX);
+    UT_CHECK(!scene3dPieceSizeCheckOf(cover, &m, &why));
+    UT_CHECK(why != NULL && strstr(why, "triangles") != NULL);
+    UT_CHECK(glbNamed(&glb, &m, "masonry"));
+    UT_CHECK(pieceServe(&fake, cover, 0, &glb));
+    scene3dGltfBufferFree(&glb);
+    UT_CHECK(boxes(&m, overCover - 1, kGrey));
+    UT_CHECK(m.indexCount / 3u <= SCENE3D_COVER_PIECE_TRIS_MAX);
+    UT_CHECK(scene3dPieceSizeCheckOf(cover, &m, NULL));
+
+    /* A building piece: the boxes moved into the square. */
+    UT_CHECK(boxes(&m, overBuild, kGrey));
+    for (i = 0; i < m.vertCount; i++) {
+        m.verts[i].pos[0] += 0.5f;
+        m.verts[i].pos[2] += 0.5f;
+    }
+    UT_CHECK(m.indexCount / 3u > SCENE3D_PIECE_TRIS_MAX);
+    why = NULL;
+    UT_CHECK(!scene3dPieceSizeCheckOf(SCENE3D_PIECE_WALL_CROSS, &m, &why));
+    UT_CHECK(why != NULL && strstr(why, "triangles") != NULL);
+    UT_CHECK(!scene3dPieceSizeCheck(&m, NULL));
+    UT_CHECK(glbNamed(&glb, &m, "masonry"));
+    UT_CHECK(pieceServe(&fake, SCENE3D_PIECE_WALL_CROSS, 0, &glb));
+    scene3dGltfBufferFree(&glb);
+    m.vertCount -= 24u;
+    m.indexCount -= 36u;
+    UT_CHECK(m.indexCount / 3u <= SCENE3D_PIECE_TRIS_MAX);
+    UT_CHECK(scene3dPieceSizeCheckOf(SCENE3D_PIECE_WALL_CROSS, &m, NULL));
+    UT_CHECK(glbNamed(&glb, &m, "masonry"));
+    UT_CHECK(pieceServe(&fake, SCENE3D_PIECE_WALL_POST, 0, &glb));
+
+    /* The skin refuses the two over, saying how many, and takes the one at
+       the most. */
+    s = scene3dSkinCreate();
+    UT_CHECK(s != NULL);
+    memset(&p, 0, sizeof(p));
+    p.fetch = pieceFetch;
+    p.note = pieceNote;
+    p.ctx = &fake;
+    scene3dSkinSetProvider(s, &p);
+    scene3dSkinPieces(s, &set);
+    UT_CHECK(set.variants[cover] == 0);
+    UT_CHECK(set.variants[SCENE3D_PIECE_WALL_CROSS] == 0);
+    UT_CHECK(set.variants[SCENE3D_PIECE_WALL_POST] == 1);
+    UT_CHECK(pieceFileOf(&fake, cover, 0)->refused);
+    UT_CHECK_MSG(strstr(pieceFileOf(&fake, cover, 0)->reason,
+                        "over the 256 a ground cover piece may have") != NULL,
+                 "%s", pieceFileOf(&fake, cover, 0)->reason);
+    UT_CHECK(pieceFileOf(&fake, SCENE3D_PIECE_WALL_CROSS, 0)->refused);
+    UT_CHECK_MSG(strstr(pieceFileOf(&fake, SCENE3D_PIECE_WALL_CROSS, 0)->reason,
+                        "over the 4096 a building piece may have") != NULL,
+                 "%s", pieceFileOf(&fake, SCENE3D_PIECE_WALL_CROSS, 0)->reason);
+    UT_CHECK(!pieceFileOf(&fake, SCENE3D_PIECE_WALL_POST, 0)->refused);
+
+done:
+    scene3dSkinDestroy(s);
+    for (i = 0; i < (uint32_t)fake.count; i++) free(fake.file[i].data);
+    scene3dGltfBufferFree(&glb);
+    scene3dMeshFree(&m);
     return rc;
 }
 
