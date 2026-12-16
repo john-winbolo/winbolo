@@ -2259,8 +2259,34 @@ local function attack_pill_steer(state, world, info, goal)
     -- Braking from full speed covers ~0.25 tile. speed * 4 ≈ 64 wu at speed 16.
     local stop_dist = info.speed * 4
 
+    -- C.STANDOFF_CONVERGE_CHARGE (standoff_converge.lua): leave the pill line
+    -- for the next 16-direction move on the standoff point's side while the
+    -- line would pass the standoff point on a blocked spot. While it turns
+    -- (and while it turns back), no REARM: the gun is off the pill on purpose.
+    local conv_head = nil
+    if C.STANDOFF_CONVERGE_CHARGE then
+      local why
+      conv_head, why = require("standoff_converge").heading(
+        info, world, goal, swx, swy, aim_tx, aim_ty, aim_dir)
+      if conv_head then
+        goal._conv_turning = true
+      elseif goal._conv_turning and math.abs(corr) <= 10 then
+        goal._conv_turning = nil
+      end
+    end
+    if conv_head then
+      local cc = U.adiff(U.gun_angle(info), conv_head)
+      if     cc >  3 then keys = bit.bor(keys, KEY_TURNRIGHT)
+      elseif cc < -3 then keys = bit.bor(keys, KEY_TURNLEFT)
+      elseif cc >  1 then taps = bit.bor(taps, KEY_TURNRIGHT)
+      elseif cc < -1 then taps = bit.bor(taps, KEY_TURNLEFT)
+      end
+      keys = bit.bor(keys, KEY_FASTER)
+      return keys, taps
+    end
+
     -- If way off target, go back to aim
-    if math.abs(corr) > 10 then
+    if math.abs(corr) > 10 and not goal._conv_turning then
       goal.substate = "aim"
       goal.aim_tick = state.tick
       goal._aim_locked = nil
@@ -2298,6 +2324,11 @@ local function attack_pill_steer(state, world, info, goal)
       local path = cpf.simulate_shot_angle(info.tankx, info.tanky, angle_f,
                                             cpf.SHOT_TANK, info.gunrange or 14)
       local hits_pill = charge_path_reaches(world, path, goal.mx, goal.my)
+      -- C.STANDOFF_CONVERGE_CHARGE: fire only on a shell line that terrain
+      -- (and the spawn square) lets reach the pill.
+      if hits_pill and C.STANDOFF_CONVERGE_CHARGE then
+        hits_pill = require("standoff_converge").fire_clear(world, info, goal, path, angle_f)
+      end
       if hits_pill and not U.fire_hold_block(state, C.FIRE_HOLD_TICKS) then
         keys = bit.bor(keys, KEY_SHOOT)
         -- Pre-fire predictive swerve: if this on-target shot would be

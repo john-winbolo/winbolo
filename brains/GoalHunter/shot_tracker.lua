@@ -27,6 +27,7 @@ local C = require("constants")
 local U = require("util")
 local viz = require("viz")
 local KL = require("kill_lgm")   -- shell model (C.SHELL_MODEL_RULES_ALL)
+local SL = require("shot_lane")  -- C.SHOT_CHECK_SPAWN_SQUARE (2026-12-16)
 
 local M = {}
 
@@ -83,6 +84,7 @@ function M.reset()
   for i = #M.shots, 1, -1 do M.shots[i] = nil end
   M.prev_shells = nil
   M.view_lag = nil
+  M.last_spawn = nil
 end
 
 -- Build a new shot record for a fire that happened this tick.
@@ -255,12 +257,45 @@ function M.update(info, tick)
     local fired = prev - cur_shells
     for _ = 1, fired do
       local shot = make_shot(info, tick)
+      -- C.SHOT_CHECK_SPAWN_SQUARE: the shell left between the last think and
+      -- this one. A shell that spawns on a tree or a wall lands there on its
+      -- first move, often before this think, so the map here already shows
+      -- the square open (refit_spawnsq_g42a: forest (138,129) went at brain
+      -- 354, the shot showed at 355). Keep the spawn square's terrain from the
+      -- last think when it is the same square and it was a tree or a wall;
+      -- update_shot_accounting tests the spawn square with it.
+      local ls = M.last_spawn
+      if ls and ls.tick < tick and ls.mx == math.floor(shot.fire_fx / 256)
+         and ls.my == math.floor(shot.fire_fy / 256) then
+        shot.spawn_block_tt = ls.tt
+      end
       M.shots[#M.shots + 1] = shot
     end
   end
   M.prev_shells = cur_shells
+  if C.SHOT_CHECK_SPAWN_SQUARE then
+    local smx, smy = SL.spawn_sq(info.tankx, info.tanky, U.gun_angle(info) or 0)
+    local tt = U.ttype(smx, smy)
+    if tt == C.T_FOREST or tt == C.T_BUILDING or tt == C.T_HALFBUILD then
+      M.last_spawn = { tick = tick, mx = smx, my = smy, tt = tt }
+    else
+      M.last_spawn = nil
+    end
+  end
 
   local lag_aware = C.QUICK_REPAIR_LAG_AWARE
+  -- C.SHOT_TRACK_NO_STALE_MATCH: our newest shot's fire tick. A shot that has
+  -- never matched a shell may start matching only while it is our newest
+  -- shot. An older one tried every lag back to its fire tick and so took our
+  -- NEW shell in the same lane (refit_converge_g42b_off: record 341 took
+  -- shell 354 the tick it left, then walked it on past the wall, and the kill
+  -- lock counted a dead shell on the pill). It ends on its usual timeout.
+  local newest_fire = nil
+  if C.SHOT_TRACK_NO_STALE_MATCH then
+    for _, shot in ipairs(M.shots) do
+      if not newest_fire or shot.fire_tick > newest_fire then newest_fire = shot.fire_tick end
+    end
+  end
   -- 2. Advance all in-flight shots one step, then 3. verify each.
   --    A shot that has just been fired this tick gets one initial step
   --    so its cur_fx/fy moves off the tank center before the verify.
@@ -272,7 +307,10 @@ function M.update(info, tick)
       -- Don't verify a shot fired this tick — the engine's OBJECT_SHOT
       -- may not appear in info.objects until the next snapshot.
       local ok, lag
-      if shot.fire_tick < tick then
+      local stale = newest_fire and not shot.was_matched and shot.fire_tick < newest_fire
+      if stale then
+        ok, lag = false, shot.lag or 0
+      elseif shot.fire_tick < tick then
         if lag_aware then
           ok, lag = verify_lagged(shot, info)
         else

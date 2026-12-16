@@ -220,6 +220,41 @@ M.PILL_DANGER_LIVE_TERRAIN = true  -- 2026-12-08
 -- arena A job 2 (tie6), 13 shots into our blocker (136,123) until it died.
 -- Off (MAST, KEEL): the target on the walk is enough, as before.
 M.CHARGE_SHOT_PILL_STOP = true  -- 2026-12-08
+-- SHOT_CHECK_SPAWN_SQUARE (2026-12-16, bug fix, not a behaviour knob; no
+-- MAST entry): the shot checks test the squares of a shell's path the way the
+-- engine does (shot_lane.lua): from the spawn square on, the spawn square
+-- included; the tank's own square is skipped only when it comes before a
+-- different spawn square. Used by attack.lua update_shot_accounting (on-target
+-- shells, the kill lock) and shot_path_obstacle_count. hvm18 g42 p0 brain
+-- 5150 (Bobs Country Bunker): the shell spawned in forest (138,129) and landed
+-- on it, but the old check skipped that square as the muzzle square, counted
+-- the shell on pill #0 and swerved p0 away. False only for tests that show the
+-- old bug (refit_spawnsq_g42a_off): the spawn square, and every later visit to
+-- it, is skipped, as before.
+M.SHOT_CHECK_SPAWN_SQUARE = true  -- 2026-12-16
+-- SHOT_TRACK_NO_STALE_MATCH (2026-12-16, bug fix, not a behaviour knob; no
+-- MAST entry): shot_tracker matches a shot that has never matched a shell
+-- only while it is our newest shot. Once we fire again, the older record can
+-- no longer start matching, and it ends on its usual timeout. Old rule: the
+-- older record tried every lag back to its fire tick and took our NEW shell
+-- in the same lane, then walked it on past the wall, so a shell that had
+-- already died counted on the pill (refit_converge_g42b_off: record 341 took
+-- shell 354, kill lock at brain 359; very likely hvm18 g42 brain 7054). False
+-- only for tests that show the old bug.
+M.SHOT_TRACK_NO_STALE_MATCH = true  -- 2026-12-16
+-- STANDOFF_CONVERGE_CHARGE (2026-12-16, behaviour, HELM): the attack_pill
+-- charge drives onto the planned standoff point, not only toward the pill.
+-- The hull moves in 16 directions, so a charge aimed at the pill from the
+-- approach point drove straight down the approach x and never closed a small
+-- side error. Each tick the charge finds the point where its move line passes
+-- nearest the standoff point and test-fires from there (shot_lane.reaches,
+-- terrain and live pills). If that shot is blocked, it turns onto the next
+-- 16-direction move on the standoff side until it is clear. It also fires only
+-- when that terrain-aware test from the tank reaches the pill. hvm18 g42 p0
+-- brain 6700: the charge fired from x 140.25 and 140.45, the standoff point
+-- was 140.02, and the shells landed on forest (140,129) and building
+-- (140,131). No new number. Off (MAST, KEEL): the old charge.
+M.STANDOFF_CONVERGE_CHARGE = true  -- 2026-12-16
 -- QUICK_REPAIR_LIVE_ENTRY (2026-12-08, bug fix, HELM): a quick repair of a
 -- LIVE blocker (top-up) counts the builder as in danger from the tick he
 -- steps onto the blocker square (the engine's walk, cpf_lgm_walk_path_wu),
@@ -12520,6 +12555,8 @@ M.PRESETS = {
     PILL_DANGER_LIVE_TERRAIN = false,
     -- 2026-12-08: the charge shot test (CHARGE_SHOT_PILL_STOP comment).
     CHARGE_SHOT_PILL_STOP = false,
+    -- 2026-12-16: the old charge (STANDOFF_CONVERGE_CHARGE comment).
+    STANDOFF_CONVERGE_CHARGE = false,
     -- 2026-12-08: arrival at the centre (QUICK_REPAIR_LIVE_ENTRY comment).
     QUICK_REPAIR_LIVE_ENTRY = false,
     -- 2026-12-08: the entry tick (QUICK_REPAIR_SHELL_TILE_EXIT comment).
@@ -14196,6 +14233,9 @@ M.PRESETS.mast = {
   -- Added after 2.2.1 (2026-12-08): 2.2.1's charge fired through its own
   -- pills (CHARGE_SHOT_PILL_STOP comment).
   CHARGE_SHOT_PILL_STOP             = false,
+  -- Added after 2.2.1 (2026-12-16, Andrew): 2.2.1's charge drove toward the
+  -- pill, not onto the standoff point (STANDOFF_CONVERGE_CHARGE comment).
+  STANDOFF_CONVERGE_CHARGE          = false,
   -- Added after 2.2.1 (2026-12-08): 2.2.1 had no quick repair
   -- (QUICK_REPAIR_LIVE_ENTRY comment).
   QUICK_REPAIR_LIVE_ENTRY           = false,

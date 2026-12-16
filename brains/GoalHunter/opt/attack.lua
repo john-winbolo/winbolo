@@ -27,6 +27,7 @@ local KIND_NORMAL = cpf.KIND_NORMAL
 local print2 = require("print2")
 local opt    = require("optimize")
 local KL     = require("kill_lgm")   -- shell model (C.SHELL_MODEL_RULES_ALL)
+local SL     = require("shot_lane")  -- C.SHOT_CHECK_SPAWN_SQUARE (2026-12-16)
 -- clock_us is registered as a C global. Cache the upvalue and provide
 -- a no-op fallback so unit-test runs without the C host don't crash.
 local clock_us = clock_us or function() return 0 end
@@ -2108,10 +2109,24 @@ local function shot_path_obstacle_count(info, goal, world, aim_wx, aim_wy, from_
   if not tiles then return 0, "no sim" end
   local origin_mx = bit.rshift(ox, 8)
   local origin_my = bit.rshift(oy, 8)
+  -- C.SHOT_CHECK_SPAWN_SQUARE (shot_lane.lua): test from the spawn square on;
+  -- skip the tank's square only when it is not the spawn square. Off: skip
+  -- the tank's square wherever it comes, as before.
+  local first_test = nil
+  if C.SHOT_CHECK_SPAWN_SQUARE then
+    local ang
+    if aim_wx and aim_wy then
+      ang = U.aim_at_f(ox / 256.0, oy / 256.0, aim_wx / 256.0, aim_wy / 256.0)
+    else
+      ang = info.tank_angle or 0
+    end
+    local smx, smy = SL.spawn_sq(ox, oy, ang)
+    first_test = SL.first_tested(tiles, smx, smy)
+  end
   local shots, raw_shots = 0, 0
   local reached_pill = false
   local prev_mx, prev_my = nil, nil
-  for _, t in ipairs(tiles) do
+  for ti, t in ipairs(tiles) do
     -- Exact hit on the pill tile…
     if t.mx == pmx and t.my == pmy then
       reached_pill = true
@@ -2132,7 +2147,10 @@ local function shot_path_obstacle_count(info, goal, world, aim_wx, aim_wy, from_
       end
     end
     prev_mx, prev_my = t.mx, t.my
-    if t.mx ~= origin_mx or t.my ~= origin_my then
+    local tested
+    if first_test then tested = ti >= first_test
+    else tested = (t.mx ~= origin_mx or t.my ~= origin_my) end
+    if tested then
       local tt = U.ttype(t.mx, t.my)
       local cost = (tt == C.T_BUILDING and 5)      -- 1 hit → halfbuild + 4 life
                 or (tt == C.T_HALFBUILD and 4)     -- worst case: life=4
@@ -5705,6 +5723,7 @@ local function update_shot_accounting(goal, world, now)
       local on_target = false
       local passed_clear = false   -- flew through a square an older shell clears
       local real, real_k
+      local first_test_dbg = nil
       if sm > 0 then
         -- Project a target point far down the firing direction so
         -- simulate_shot traces the full trajectory's range. Round to
@@ -5735,7 +5754,18 @@ local function update_shot_accounting(goal, world, now)
         if path then
           local o_mx = math.floor(s.fire_fx / 256)
           local o_my = math.floor(s.fire_fy / 256)
-          for _, t in ipairs(path) do
+          -- C.SHOT_CHECK_SPAWN_SQUARE (shot_lane.lua): test from the spawn
+          -- square (o_mx, o_my) on, that square included. The sim path's
+          -- first square is the tank's; skip it only when it is not the spawn
+          -- square. A real path starts where the engine has the live shell
+          -- now, a square it has already tested, so skip that one. Off: skip
+          -- the spawn square wherever it comes, as before.
+          local first_test = nil
+          if C.SHOT_CHECK_SPAWN_SQUARE then
+            first_test = real and 2 or SL.first_tested(path, o_mx, o_my)
+          end
+          first_test_dbg = first_test
+          for ti, t in ipairs(path) do
             if t.mx == pmx and t.my == pmy then
               on_target = true
               if real then real_k = t.k end
@@ -5748,8 +5778,19 @@ local function update_shot_accounting(goal, world, now)
             -- "in-flight shells already cover the HP -> swerve" kill gate
             -- fires on shots that are actually eaten by an obstacle, leaving
             -- the pill alive. (Skip the muzzle's own tile.)
-            if t.mx ~= o_mx or t.my ~= o_my then
+            local tested
+            if first_test then tested = ti >= first_test
+            else tested = (t.mx ~= o_mx or t.my ~= o_my) end
+            if tested then
               local tt = U.ttype(t.mx, t.my)
+              -- C.SHOT_CHECK_SPAWN_SQUARE: the spawn square's tree or wall as
+              -- it stood the think before the shot (shot_tracker
+              -- spawn_block_tt); the shell may have cut it down already.
+              if first_test and not real and s.spawn_block_tt
+                 and t.mx == o_mx and t.my == o_my
+                 and tt ~= C.T_FOREST and tt ~= C.T_BUILDING and tt ~= C.T_HALFBUILD then
+                tt = s.spawn_block_tt
+              end
               if tt == C.T_FOREST or tt == C.T_BUILDING or tt == C.T_HALFBUILD then
                 -- C.SHOOT_PILL_ABORT_FIX (BCB shakedown 20261206_014555_1,
                 -- player 0, t=10072): the shell fired at 10046 was one step
