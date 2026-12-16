@@ -37,9 +37,11 @@
 #include "imgui_server_address.h"
 #include "dialog_footer.h"
 #include "../imgui_steam_nav.h"
+#include "../settings_shortcut.h"  /* Ctrl+, / Cmd+, — opens Settings */
 #include "../glyphs.h"   /* glyphForActionAuto — controller footer legend */
 
 #include "lobby/lobby_internal.h"
+#include "imgui_report_player.h"  /* reportPlayerCloseIfNotDrawn */
 #include "../wbn_map_source.h"  /* wbnMapSourceResetDownload — drops a WinBolo.net map fetch left in flight */
 extern "C" {
 #include "../../../steam/steam_input_actions.h"  /* SI_ACTION_MENU_* names */
@@ -249,6 +251,7 @@ extern "C" void imguiLobbyFrameReset(void) {
 
     lobbyChooserReset();
     lobbyScenarioChooserReset();
+    lobbySettingsPanelReset();
 
     lobbyChatReset();
 
@@ -290,6 +293,44 @@ extern "C" void imguiLobbyFrameReset(void) {
     lobbyBotAnnounceReset();
 
     s_lf.active = false;
+}
+
+/* The width of the cog that opens Settings. */
+static float lobbySettingsCogWidth(void) {
+    return ImGui::GetFrameHeight() * 1.4f;
+}
+
+/* The cog that opens Settings, with its top right corner at topRight. Drawn
+ * after the header row it ends, and leaves the cursor below both. Greyed while
+ * the scenario chooser is up: that window leaves the lobby round it open to
+ * clicks. */
+static void lobbyRenderSettingsCog(SDL_Renderer *renderer, float s, ImVec2 topRight) {
+    lobbyLoadStatusIconsOnce(renderer, s);
+    SDL_Texture *icon = lobbyIcons()->settings;
+    const ImVec2 size(lobbySettingsCogWidth(), ImGui::GetFrameHeight());
+    const ImVec2 pos(topRight.x - size.x, topRight.y);
+    const ImVec2 after = ImGui::GetCursorScreenPos();
+
+    ImGui::SetCursorScreenPos(pos);
+    ImGui::BeginDisabled(lobbyScenarioChooserIsOpen());
+    if (ImGui::Button(icon ? "###lobbySettings" : "...###lobbySettings", size)) {
+        lobbySettingsPanelOpen();
+    }
+    if (icon) {
+        const float  px = ImGui::GetFontSize();
+        const ImVec2 at(pos.x + (size.x - px) * 0.5f, pos.y + (size.y - px) * 0.5f);
+        ImGui::GetWindowDrawList()->AddImage(
+            (ImTextureID)icon, at, ImVec2(at.x + px, at.y + px),
+            ImVec2(0, 0), ImVec2(1, 1), ImGui::GetColorU32(ImGuiCol_Text));
+    }
+    ImGui::EndDisabled();
+    if (!BOLO_MOBILE && ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("%s (%s)", langGetText(STR_DLGSETTINGS_TITLE),
+                          SETTINGS_SHORTCUT_LABEL);
+    }
+    /* The button's own line can end below a header one line of text high. */
+    const ImVec2 below = ImGui::GetCursorScreenPos();
+    ImGui::SetCursorScreenPos(ImVec2(after.x, SDL_max(after.y, below.y)));
 }
 
 #if defined(WINBOLO_VOICE)
@@ -434,6 +475,9 @@ static void lobbyBotAnnouncePoll(ClientSim *cs) {
 extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
     if (!s_lf.active) { lobbyFrameInitState(cs); s_lf.active = true; }
 
+    /* Report's window, left open by a players list that is no longer drawn. */
+    reportPlayerCloseIfNotDrawn();
+
 #if BOLO_RECAP_WBN_RATING
     /* Before anything draws, so a round that has ended takes its rating and
      * comments with it whether or not the recap is the view on screen. */
@@ -452,6 +496,10 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
 
     /* A CPU speed test that has ended gives its result to the brains. */
     lobbyCpuSpeedPoll();
+    /* The saved mutes, applied to whoever holds each slot. The blocking
+       lobby runs its own loop and never reaches the game's pump, which makes
+       the same call, so it is made here for both hosts. */
+    sdl3ImguiSyncMutes(cs);
 
     SDL_Window   *window   = sdl3DrawGetWindow();
     SDL_Renderer *renderer = sdl3DrawGetRenderer();
@@ -782,6 +830,14 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
 
         /* --- Header: Server info line --- */
         {
+            /* The cog has the right hand end of the header. The text before it
+               is cut off short of it, and the badge ends there. */
+            const ImVec2 cogTopRight(ImGui::GetCursorScreenPos().x +
+                                         ImGui::GetContentRegionAvail().x,
+                                     ImGui::GetCursorScreenPos().y);
+            const float cogRoom = lobbySettingsCogWidth() + 8.0f * s;
+            ImGui::PushClipRect(ImVec2(0.0f, 0.0f),
+                                ImVec2(cogTopRight.x - cogRoom, (float)winH), true);
             /* Server address (loopback->LAN and host external-NAT
              * substitution) plus async reverse-DNS and the clickable
              * join-link are all handled by the shared GUI helper. */
@@ -840,7 +896,7 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
             static float s_hdrSummaryW[3];
             const float hdrGap   = 16.0f;
             const float hdrRight = ImGui::GetCursorScreenPos().x +
-                                   ImGui::GetContentRegionAvail().x;
+                                   ImGui::GetContentRegionAvail().x - cogRoom;
             bool hdrFirst = true;
             auto hdrPlace = [&](float w) {
                 if (hdrFirst) {
@@ -898,7 +954,7 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
             hdrSummary(2, lobbyRenderVisibilitySummary);
             if (serverInstanceIsNatPunchActive()) {
                 hdrPlace(lobbyConnectivityBadgeWidth(s));
-                lobbyRenderConnectivityBadge(renderer, s);
+                lobbyRenderConnectivityBadge(renderer, s, cogRoom);
             }
 #else
             /* Leave button sits at the top-left, before the Server: line.
@@ -930,7 +986,7 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
 #ifdef __APPLE__
                   || (ImGui::IsKeyPressed(ImGuiKey_Period) && ImGui::GetIO().KeySuper)
 #endif
-                 ) && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup))) {
+                 ) && !lobbySettingsPanelIsOpen() && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup))) {
                 wantLeaveConfirm = true;
             }
             if (!uiShouldUseControllerMode()) {
@@ -970,7 +1026,7 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
             ImGui::SameLine(0, 16);
             lobbyRenderVisibilitySummary(cs, s);
 
-            /* Layout A — connectivity badge in the top-right corner.
+            /* Layout A — connectivity badge at the right, before the cog.
              * Only meaningful when this client is also hosting AND
              * the host instance is actively NAT-punching (i.e. not
              * passed -no-natpunch / LAN-only). Skipping it covers SP,
@@ -981,9 +1037,11 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
                  * remaining horizontal space, so we just SameLine onto
                  * the status row and let it absorb the slack. */
                 ImGui::SameLine();
-                lobbyRenderConnectivityBadge(renderer, s);
+                lobbyRenderConnectivityBadge(renderer, s, cogRoom);
             }
 #endif
+            ImGui::PopClipRect();
+            lobbyRenderSettingsCog(renderer, s, cogTopRight);
         }
 
         ImGui::Spacing();
@@ -1097,8 +1155,9 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
             /* And while the details dialog is up. It is a modal, so it holds
                the pointer and the keyboard on its own, but a shoulder button
                is read here as a raw key and would cycle the tabs behind it. */
+            /* And while Settings is up, whose own tabs they step. */
             if (!lobbyChooser()->open && !lobbyScenarioChooserIsOpen() &&
-                !lobbyScenarioDetailsIsOpen()) {
+                !lobbyScenarioDetailsIsOpen() && !lobbySettingsPanelIsOpen()) {
                 const ClientLobbySlot *myTabSlot =
                     clientSimGetLobbySlot(cs, myPlayerNum);
                 bool onTeam = !spectator && myTabSlot && myTabSlot->teamNumber != 0;
@@ -1536,9 +1595,6 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
 
                         ImGui::BeginChild("##ChatHistory", ImVec2(0, chatHistH), ImGuiChildFlags_Borders | ImGuiChildFlags_NavFlattened);
                         lobbyRenderChatHistory(clientSimGetLobbyChatHistory(cs));
-                        if (ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 10.0f) {
-                            ImGui::SetScrollHereY(1.0f);
-                        }
                         ImGui::EndChild();
 
                         lobbyRenderChatInputAndSend(cs, chatInput, myPlayerNum, hasTransport, s, 0xFF);
@@ -1576,9 +1632,6 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
 
                             ImGui::BeginChild("##TeamChatHistory", ImVec2(0, chatHistH), ImGuiChildFlags_Borders | ImGuiChildFlags_NavFlattened);
                             lobbyRenderChatHistory(clientSimGetLobbyTeamChatHistory(cs));
-                            if (ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 10.0f) {
-                                ImGui::SetScrollHereY(1.0f);
-                            }
                             ImGui::EndChild();
 
                             lobbyRenderChatInputAndSend(cs, chatInput, myPlayerNum, hasTransport, s,
@@ -1672,7 +1725,7 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
                 glyphInline(SI_ACTION_MENU_ACCEPT);
                 /* One-shot initial focus for controller players — only once
                  * Ready is enabled, so we don't try to focus a disabled item. */
-                if (focusReadyPending && canReady) {
+                if (focusReadyPending && canReady && !lobbySettingsPanelIsOpen()) {
                     /* Unless the player has already put the caret somewhere —
                      * the chat box, most likely, while a map was still coming
                      * down. Their choice wins, and the seed is dropped rather
@@ -1717,7 +1770,7 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
 #ifdef __APPLE__
                       || (ImGui::IsKeyPressed(ImGuiKey_Period) && ImGui::GetIO().KeySuper)
 #endif
-                     ) && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup))) {
+                     ) && !lobbySettingsPanelIsOpen() && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup))) {
                     wantLeaveConfirm = true;
                 }
 #if BOLO_MOBILE
@@ -2118,9 +2171,6 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
                             chatHeight = ImGui::GetTextLineHeightWithSpacing() * 3.4f;
                         ImGui::BeginChild("##ChatHistory", ImVec2(0, chatHeight), ImGuiChildFlags_Borders);
                         lobbyRenderChatHistory(clientSimGetLobbyChatHistory(cs));
-                        if (ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 10.0f) {
-                            ImGui::SetScrollHereY(1.0f);
-                        }
                         ImGui::EndChild();
                         lobbyRenderChatInputAndSend(cs, chatInput, myPlayerNum, hasTransport, s, 0xFF);
                         ImGui::EndTabItem();
@@ -2146,9 +2196,6 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
                                 chatHeight = ImGui::GetTextLineHeightWithSpacing() * 3.4f;
                             ImGui::BeginChild("##TeamChatHistory", ImVec2(0, chatHeight), ImGuiChildFlags_Borders);
                             lobbyRenderChatHistory(clientSimGetLobbyTeamChatHistory(cs));
-                            if (ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 10.0f) {
-                                ImGui::SetScrollHereY(1.0f);
-                            }
                             ImGui::EndChild();
                             lobbyRenderChatInputAndSend(cs, chatInput, myPlayerNum, hasTransport, s,
                                                         (BYTE)(CHAT_DEST_TEAM_BASE + myTeam));
@@ -2189,7 +2236,7 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
                     ImVec2(splitPos.x + kSplitterW * 0.5f, splitPos.y + leftFillH),
                     ImGui::GetColorU32(splitActive ? ImGuiCol_SeparatorActive
                                                    : ImGuiCol_SeparatorHovered),
-                    ImMax(2.0f, 2.0f * s));
+                    ImMax(2.0f, 2.0f * s), ImDrawFlags_StrokeLegacy);
             }
             if (splitActive) {
                 /* Mouse delta is real pixels; the offset is logical. Moves
@@ -2473,7 +2520,7 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
                 }
                 /* One-shot initial focus for controller players — only once
                  * Ready is enabled, so we don't try to focus a disabled item. */
-                if (focusReadyPending && canReady) {
+                if (focusReadyPending && canReady && !lobbySettingsPanelIsOpen()) {
                     /* Unless the player has already put the caret somewhere —
                      * the chat box, most likely, while a map was still coming
                      * down. Their choice wins, and the seed is dropped rather
@@ -2710,6 +2757,9 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
          * or folded the settings header away. */
         lobbyScenarioChooserRenderWindow(cs, s, winW, winH);
 
+        /* Settings, over everything above. */
+        lobbySettingsPanelRender(cs, s, winW, winH);
+
 #if BOLO_LOBBY_REEL
     /* The reel outlives any single body render. Once the summary is gone (the
      * countdown clears it) drop the reel and the per-summary load latch —
@@ -2804,6 +2854,38 @@ static float lobbyComputeUiScale(SDL_Window *window) {
     }
 #endif
     return s;
+}
+
+/* Read the scale, the style metrics scaled with it, the fonts both were
+ * rasterised for and the safe insets again, for a lobby whose window changed
+ * surface or whose language needs other glyphs. Between a present and the next
+ * NewFrame only, and only in imguiLobbyShow's own ImGui context. */
+static void lobbyRebuildPresentation(SDL_Window *window) {
+    const float s = lobbyComputeUiScale(window);
+    /* Clear first: the font loaders only append. Reset the style to a clean
+       base too -- ScaleAllSizes compounds, so re-running dialogApplyScaling
+       over an already-scaled style would double-count every metric. Same
+       order as the entry setup, so the UI font stays atlas font 0 and the
+       countdown font 1. */
+    ImGui::GetIO().Fonts->Clear();
+    ImGui::GetStyle() = ImGuiStyle();
+    ImGui::StyleColorsDark();
+    imguiApplyBoloTheme();
+    dialogApplyScaling(s);
+    s_lf.s                 = s;
+    s_lf.countdownFontSize = (s <= 1.05f) ? 54.0f : 60.0f * s;
+    s_lf.countdownFont     = imguiLoadBoloFontSized(s_lf.countdownFontSize);
+    s_lf.safeInsets        = dialogGetSafeInsets(window);
+}
+
+extern "C" bool imguiLobbyOpenSettings(void) {
+    if (!s_lf.active) return false;
+    lobbySettingsPanelOpen();
+    return true;
+}
+
+extern "C" bool imguiLobbyIsTyping(void) {
+    return s_lf.active && ImGui::GetIO().WantTextInput;
 }
 
 #if defined(WINBOLO_VOICE)
@@ -2981,29 +3063,12 @@ extern "C" int imguiLobbyShow(ClientSim *cs) {
                may be sitting in, and this keystroke is not for the field.
                The lobby holds a live chat buffer, a map preview and a recap
                view, so it cannot leave and come back the way the welcome
-               screen does; instead it rebuilds the chrome that was read off
-               the old surface -- the scale, the style metrics scaled with it,
-               the font atlas both were rasterised for, and the safe insets. */
+               screen does; instead it rebuilds what was read off the old
+               surface. */
             if (dialogIsFullScreenToggleEvent(window, &ev)) {
                 windowFullScreenChoose(
                     (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) == 0);
-                s = lobbyComputeUiScale(window);
-                /* Clear first: the font loaders only append. Reset the style
-                   to a clean base too -- ScaleAllSizes compounds, so re-running
-                   dialogApplyScaling over an already-scaled style would
-                   double-count every metric. Same order as the entry setup, so
-                   the UI font stays atlas font 0 and the countdown font 1. */
-                io.Fonts->Clear();
-                ImGui::GetStyle() = ImGuiStyle();
-                ImGui::StyleColorsDark();
-                imguiApplyBoloTheme();
-                dialogApplyScaling(s);
-                countdownFontSize = (s <= 1.05f) ? 54.0f : 60.0f * s;
-                countdownFont     = imguiLoadBoloFontSized(countdownFontSize);
-                s_lf.s                 = s;
-                s_lf.countdownFont     = countdownFont;
-                s_lf.countdownFontSize = countdownFontSize;
-                s_lf.safeInsets        = dialogGetSafeInsets(window);
+                lobbyRebuildPresentation(window);
                 continue;
             }
 #endif
@@ -3040,15 +3105,32 @@ extern "C" int imguiLobbyShow(ClientSim *cs) {
                 }
             }
             ImGui_ImplSDL3_ProcessEvent(&ev);
+            /* Ctrl+, (Cmd+, on Apple) opens Settings, as the cog
+               does. A key being bound was taken above. */
+            if (ev.type == SDL_EVENT_KEY_DOWN &&
+                ev.key.windowID == SDL_GetWindowID(window) &&
+                settingsShortcutMatches(ev.key.scancode == SDL_SCANCODE_COMMA,
+                                        ev.key.mod, ev.key.repeat,
+                                        ImGui::GetIO().WantTextInput,
+                                        imguiKeySetupIsCapturingInGameKey())) {
+                imguiLobbyOpenSettings();
+            }
 #if BOLO_MOBILE
 #if BOLO_LOBBY_REEL
-            lobbyReelPinchEvent(&ev);  /* two-finger zoom on the Last round reel */
+            /* two-finger zoom on the Last round reel */
+            if (!lobbySettingsPanelIsOpen()) lobbyReelPinchEvent(&ev);
 #endif
             /* The same gesture on the Map tab's zoom popup and the chooser's
                preview, which take their input through map_preview_view. */
             mapPreviewViewTouchPinchEvent(&ev);
 #endif
-            dialogHandleGamepadCancelEvent(window, &ev);
+            /* The controller's cancel button closes Settings, and leaves the
+               lobby only when Settings is not up. */
+            if (dialogHandleGamepadCancelEvent(window, &ev) &&
+                lobbySettingsPanelIsOpen()) {
+                lobbySettingsPanelClose();
+                continue;
+            }
             if (dialogHandleDevicePresetEvent(window, &ev)) continue;
             /* Position goes to gameFrontDialogX/Y (shared with every other
              * dialog — it is the one dialog window); the size is the lobby's
@@ -3091,7 +3173,11 @@ extern "C" int imguiLobbyShow(ClientSim *cs) {
 
         /* Check for game start */
         if (clientSimGetNetStatus(cs) == netRunning) {
-            soundPlayEffect(lobbyGameStart);
+            /* Not in single player: it starts silently, as it has no
+             * countdown sound either. */
+            if (clientSimWantsLobbyStartCue(cs)) {
+                soundPlayEffect(lobbyGameStart);
+            }
             result = 1;
             running = false;
             break;
@@ -3158,6 +3244,17 @@ extern "C" int imguiLobbyShow(ClientSim *cs) {
         SDL_RenderClear(renderer);
         ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), renderer);
         SDL_RenderPresent(renderer);
+
+        /* What Settings changed that the frame could not apply itself: the
+           draw data just presented used the old fonts and tile sheet. */
+        LobbyPendingWork work;
+        imguiLobbyTakePendingWork(&work);
+        if (work.fullScreen >= 0) windowFullScreenChoose(work.fullScreen != 0);
+        if (work.fullScreen >= 0 || work.atlasRebuild) {
+            lobbyRebuildPresentation(window);
+        }
+        if (work.skinReload) gameFrontReloadSkins();
+
         gameFrontPumpDirty(); /* sync cloud prefs from menus (login join + debounced upload) */
         dialogFrameCapEnd(frameCapStart);
     }

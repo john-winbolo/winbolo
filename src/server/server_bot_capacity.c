@@ -236,6 +236,18 @@ void serverBotCapacityPoll(ServerSim *sim) {
               s_fromStore ? "stored result" : "measured now",
               loaded ? "" : "; the brain did not load, default answer");
       sbcSetSim(sim, capacity);
+      {
+        /* The brain's "less capacity" band, when it gave one. */
+        int less = loaded ? brainCapacityLookupNameLess(s_brainName)
+                          : BRAIN_CAPACITY_UNKNOWN;
+        if (less > capacity) {
+          fprintf(stderr, "Bot capacity: less capacity up to %d bots of %s "
+                  "(bots play a little weaker)\n", less, s_brainName);
+        }
+        threadsWaitForMutex();
+        serverSimSetHostBotCapacityLess(sim, less > capacity ? less : -1);
+        threadsReleaseMutex();
+      }
       s_state = SBC_DONE;
     }
     return;

@@ -53,12 +53,16 @@ extern "C" {
 #include "view_policy.h"  /* ViewPolicy — hosting visibility rows */
 #include "server_voice_mode.h"  /* ServerVoiceMode — hosting voice combo */
 #include "spec_delay.h"  /* HOSTING_SPEC_DELAY_MAX_SECS — hosting spectator delay */
+#include "pause_state.h"  /* SIM_PAUSES_PER_PLAYER_MAX — hosting pauses combo */
 #include "playername_validate.h"
+#include "frame_pacing.h"  /* FrameLimit — the Frame rate choices */
+#include "word_filter.h"   /* the Hide Offensive Words checkbox */
 #include "../bg_game.h"
 #include "../skin_source.h"
 #include "../skin_preview.h"
 #include "../gfx_settings.h"
 #include "../tileloader.h"
+#include "../settings_locks.h"
 #include "../../lang.h"
 #include "../../../steam/steam_wrapper.h"
 #include "../workshop_sync.h"  /* workshopSyncGeneration — the skin picker */
@@ -74,18 +78,13 @@ extern "C" {
 #include "../../voice.h"
 #include "voice_core.h"  /* VOICE_DEVICE_NAME_MAX — the device name buffers */
 #endif
+#include "mute_session.h"  /* the Blocked players tab */
+#include "../sdl3imgui.h"  /* drawCountryFlagWithTip, sdl3ImguiFlagSize */
 }
+#include <time.h>
+#include "imgui_mute_widgets.h"
 
-/* Frame-rate / zoom constants (mirrors winbolo.h values) */
-#ifndef FRAME_RATE_10
-#define FRAME_RATE_10  19
-#define FRAME_RATE_12  23
-#define FRAME_RATE_15  28
-#define FRAME_RATE_20  37
-#define FRAME_RATE_30  55
-#define FRAME_RATE_50  82
-#define FRAME_RATE_60  111
-#endif
+/* Zoom constants (mirrors winbolo.h values) */
 #ifndef ZOOM_FACTOR_NORMAL
 #define ZOOM_FACTOR_NORMAL 1
 #define ZOOM_FACTOR_DOUBLE 2
@@ -156,6 +155,10 @@ extern "C" {
   void windowSetTankLabelLen(struct ClientSim *cs, labelLen newLen);
   void windowFullScreenChoose(bool on);
   bool clientSimSetPlayerName(struct ClientSim *cs, char *value);
+  void clientSimGetPlayerName(struct ClientSim *cs, char *value, size_t valueSize);
+  bool clientSimIsSinglePlayer(const struct ClientSim *cs);
+  bool clientSimIsSpectator(const struct ClientSim *cs);
+  void clientSimNetSendNameChange(struct ClientSim *cs, const char *newName);
 
 #if defined(__IPHONEOS__)
   bool iosCrashReportingGetEnabled(void);
@@ -171,6 +174,8 @@ static bool s_langInfoIconAttempted = false;
 /* Shared player-name edit buffer for the General tab, used by both settings
  * shells. Seeded from the persisted name via imguiSettingsSeedPlayerName(). */
 static char s_playerNameBuf[PLAYER_NAME_LEN];
+/* Why the last name applied from that buffer was refused, 0 for nothing. */
+static langid s_playerNameError = 0;
 
 /* Chain a Noto Sans CJK font into the atlas covering exactly the CJK
  * codepoints that appear in the picker's language-name labels. Without
@@ -228,30 +233,87 @@ static void chainPickerNameGlyphs(LangFileEntry *entries, int count,
     ImGui::GetIO().Fonts->AddFontFromMemoryTTF(data, sz, fontSize, &cfg);
 }
 
-/* Seed the shared player-name edit buffer from the persisted name. */
+/* Seed the shared player-name edit buffer from the persisted name, and drop
+ * the error about the name that was in it. */
 extern "C" void imguiSettingsSeedPlayerName(void) {
+    s_playerNameError = 0;
     s_playerNameBuf[0] = '\0';
     gameFrontGetPlayerName(s_playerNameBuf);
 }
 
+/* Hand the name in the edit buffer to the live sim, when there is one.
+ * Returns false when another player in the game has the name. */
+static bool settingsNameToSim(SettingsRenderCtx *ctx) {
+    if (ctx->cs == nullptr) return true;
+    /* A spectator has no player to rename: the name is for the next game. */
+    if (clientSimIsSpectator(ctx->cs)) return true;
+    /* The sim refuses the name the player already has, exactly as spelled; a
+     * change of capitals is a change. */
+    char current[PLAYER_NAME_LEN];
+    current[0] = '\0';
+    clientSimGetPlayerName(ctx->cs, current, sizeof(current));
+    if (strcmp(current, s_playerNameBuf) == 0) return true;
+    if (!clientSimSetPlayerName(ctx->cs, s_playerNameBuf)) return false;
+    /* A single player sim does not send the change on by itself. Its server
+     * holds the name the lobby's player list shows, so it is told here. */
+    if (ctx->inLobby && clientSimIsSinglePlayer(ctx->cs)) {
+        clientSimNetSendNameChange(ctx->cs, s_playerNameBuf);
+    }
+    return true;
+}
+
+/* Save the name in the edit buffer and use it in the live sim. Returns the
+ * error to show, 0 for none; a name somebody else has is not saved. */
+static langid settingsApplyName(SettingsRenderCtx *ctx) {
+    if (!settingsNameToSim(ctx)) return STR_DLGSETNAME_INUSE_ERR;
+    gameFrontSetPlayerName(s_playerNameBuf);
+    return 0;
+}
+
+/* What the server running in this process holds fixed for this shell. */
+static SettingsServerLock settingsServerLockNow(const SettingsRenderCtx *ctx) {
+    return settingsServerLock(ctx->inLobby, gameFrontGetServerSim() != nullptr,
+                              ctx->cs != nullptr &&
+                                  clientSimIsSinglePlayer(ctx->cs));
+}
+
+/* The line above greyed settings that says why they are. */
+static void settingsServerLockLine(SettingsServerLock lock) {
+    if (lock == SETTINGS_SERVER_LOCK_NONE) return;
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.85f, 0.4f, 1.0f));
+    ImGui::TextWrapped("%s", langGetText(STR_DLGSETTINGS_HOSTING_LOCKED));
+    ImGui::PopStyleColor();
+    ImGui::Spacing();
+}
+
 /* -------------------------------------------------------
- * General tab — player identity shared by the pre-game dialog
- * and the in-game overlay: the validated player-name control
+ * General tab — player identity shared by the pre-game dialog,
+ * the lobby's panel and the in-game overlay: the validated player-name control
  * (locked while signed in to WinBolo.net) and the WinBolo.net
  * account section.  ctx->cs is NULL pre-game; on a successful
  * name change the live sim is updated only when it is non-NULL.
  * ------------------------------------------------------- */
 extern "C" void imguiSettingsRenderGeneralTab(SettingsRenderCtx *ctx) {
-    static int lastNameError = 0;
     bool wbnActive = gameFrontGetWinbolonetUse();
     if (wbnActive) {
         /* Refresh the buffer from gameFront in case WBN login just set it */
         gameFrontGetPlayerName(s_playerNameBuf);
     }
+    /* Locked as when signed in, and for the same reason the name cannot be
+     * changed: on the web, a network game's server refuses a name change
+     * from a web player. A game the page runs itself (practice, the
+     * tutorial) has a local server and keeps the control. */
+    bool webNetworkGame = false;
+#ifdef __EMSCRIPTEN__
+    webNetworkGame = ctx->cs != nullptr && gameFrontGetServerSim() == nullptr;
+#endif
+    const bool nameLocked = settingsNameLocked(
+        wbnActive, webNetworkGame,
+        ctx->inLobby && ctx->cs != nullptr && clientSimIsSpectator(ctx->cs));
     ImGui::TextUnformatted(langGetText(STR_DLGSETTINGS_PLAYERNAME));
     ImGui::SameLine();
     ImGui::SetNextItemWidth(dialogFontW(200.0f));
-    if (wbnActive) ImGui::BeginDisabled();
+    if (nameLocked) ImGui::BeginDisabled();
     if (ImGui::InputText("##playerName", s_playerNameBuf, PLAYER_NAME_LEN,
                          ImGuiInputTextFlags_EnterReturnsTrue)) {
         s_playerNameBuf[PLAYER_NAME_LAST] = '\0';
@@ -259,28 +321,26 @@ extern "C" void imguiSettingsRenderGeneralTab(SettingsRenderCtx *ctx) {
         PlayerNameValidationError nameErr = PLAYER_NAME_OK;
         if (playerNameValidate(s_playerNameBuf, validated, PLAYER_NAME_LEN, &nameErr)) {
             SDL_strlcpy(s_playerNameBuf, validated, PLAYER_NAME_LEN);
-            gameFrontSetPlayerName(s_playerNameBuf);
-            if (ctx->cs) clientSimSetPlayerName(ctx->cs, s_playerNameBuf);
-            lastNameError = 0;
+            s_playerNameError = settingsApplyName(ctx);
         } else {
             switch (nameErr) {
                 case PLAYER_NAME_ERR_EMPTY:
-                    lastNameError = STR_DLGSETNAME_BLANK_ERR;
+                    s_playerNameError = STR_DLGSETNAME_BLANK_ERR;
                     break;
                 case PLAYER_NAME_ERR_RESERVED_PREFIX:
-                    lastNameError = STR_DLGSETNAME_STAR_ERR;
+                    s_playerNameError = STR_DLGSETNAME_STAR_ERR;
                     break;
                 case PLAYER_NAME_ERR_RESERVED_SUFFIX:
-                    lastNameError = STR_NAME_INVALID_RESERVED_SUFFIX;
+                    s_playerNameError = STR_NAME_INVALID_RESERVED_SUFFIX;
                     break;
                 case PLAYER_NAME_ERR_MIXED_SCRIPTS:
-                    lastNameError = STR_NAME_INVALID_MIXED_SCRIPTS;
+                    s_playerNameError = STR_NAME_INVALID_MIXED_SCRIPTS;
                     break;
                 case PLAYER_NAME_ERR_INVALID_UTF8:
                 case PLAYER_NAME_ERR_DISALLOWED_CHAR:
                 case PLAYER_NAME_ERR_TOO_LONG:
                 default:
-                    lastNameError = STR_NAME_INVALID_CHARS;
+                    s_playerNameError = STR_NAME_INVALID_CHARS;
                     break;
             }
         }
@@ -295,45 +355,43 @@ extern "C" void imguiSettingsRenderGeneralTab(SettingsRenderCtx *ctx) {
             PlayerNameValidationError nameErr = PLAYER_NAME_OK;
             if (playerNameValidate(s_playerNameBuf, validated, PLAYER_NAME_LEN, &nameErr)) {
                 SDL_strlcpy(s_playerNameBuf, validated, PLAYER_NAME_LEN);
-                gameFrontSetPlayerName(s_playerNameBuf);
-                if (ctx->cs) clientSimSetPlayerName(ctx->cs, s_playerNameBuf);
-                lastNameError = 0;
+                s_playerNameError = settingsApplyName(ctx);
             } else {
                 switch (nameErr) {
                     case PLAYER_NAME_ERR_EMPTY:
-                        lastNameError = STR_DLGSETNAME_BLANK_ERR;
+                        s_playerNameError = STR_DLGSETNAME_BLANK_ERR;
                         break;
                     case PLAYER_NAME_ERR_RESERVED_PREFIX:
-                        lastNameError = STR_DLGSETNAME_STAR_ERR;
+                        s_playerNameError = STR_DLGSETNAME_STAR_ERR;
                         break;
                     case PLAYER_NAME_ERR_RESERVED_SUFFIX:
-                        lastNameError = STR_NAME_INVALID_RESERVED_SUFFIX;
+                        s_playerNameError = STR_NAME_INVALID_RESERVED_SUFFIX;
                         break;
                     case PLAYER_NAME_ERR_MIXED_SCRIPTS:
-                        lastNameError = STR_NAME_INVALID_MIXED_SCRIPTS;
+                        s_playerNameError = STR_NAME_INVALID_MIXED_SCRIPTS;
                         break;
                     case PLAYER_NAME_ERR_INVALID_UTF8:
                     case PLAYER_NAME_ERR_DISALLOWED_CHAR:
                     case PLAYER_NAME_ERR_TOO_LONG:
                     default:
-                        lastNameError = STR_NAME_INVALID_CHARS;
+                        s_playerNameError = STR_NAME_INVALID_CHARS;
                         break;
                 }
             }
         }
         imguiHandOnHover();
     }
-    if (wbnActive) ImGui::EndDisabled();
+    if (nameLocked) ImGui::EndDisabled();
     if (wbnActive) {
         ImGui::TextUnformatted(langGetText(STR_DLGSETNAME_WBN_LOCKED));
     }
-    if (lastNameError != 0) {
+    if (s_playerNameError != 0) {
         ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.4f, 1.0f),
-                           "%s", langGetText(lastNameError));
+                           "%s", langGetText(s_playerNameError));
     }
 
     ImGui::Spacing();
-    imguiWinbolonetDrawSection(ctx->inGame);
+    imguiWinbolonetDrawSection(ctx->inGame || ctx->inLobby);
 }
 
 /* -------------------------------------------------------
@@ -875,28 +933,51 @@ static void renderFullScreenPanelSettings(bool touchLayout) {
 #endif
 
 extern "C" void imguiSettingsRenderDisplayTab(SettingsRenderCtx *ctx) {
-    /* ---- Frame rate ---- */
+    /* ---- Frame rate — desktop only ---- The browser paces the web game and
+       the mobile game loops keep their own pace, so the choice does nothing
+       there and is left out. A pick applies at once in a game, and is
+       written to the preferences as it is made. */
+#if !defined(__EMSCRIPTEN__) && !BOLO_MOBILE
     if (!uiModeIsTablet()) {
-        const char *frLabels[] = { "60", "50", "30", "20", "15", "12", "10" };
-        int frValues[] = { FRAME_RATE_60, FRAME_RATE_50, FRAME_RATE_30,
-                           FRAME_RATE_20, FRAME_RATE_15, FRAME_RATE_12, FRAME_RATE_10 };
-        int curFrIdx = 2;
-        for (int i = 0; i < 7; i++) {
+        const int frCount = 4;
+        const char *frLabels[frCount] = {
+            langGetText(STR_FRAMELIMIT_MATCH_DISPLAY),
+            "60",
+            "30",
+            langGetText(STR_FRAMELIMIT_UNLIMITED),
+        };
+        const int frValues[frCount] = { FRAME_LIMIT_DISPLAY, FRAME_LIMIT_60,
+                                        FRAME_LIMIT_30, FRAME_LIMIT_UNLIMITED };
+        /* A value that is none of the four shows as Match display. */
+        int curFrIdx = 0;
+        for (int i = 0; i < frCount; i++) {
             if (frameRate == frValues[i]) { curFrIdx = i; break; }
+        }
+        /* Wide enough for the longest label in this language, with the
+           frame's padding and the arrow button beside it. */
+        float frComboW = dialogFontW(80.0f);
+        for (int i = 0; i < frCount; i++) {
+            float w = ImGui::CalcTextSize(frLabels[i]).x +
+                      ImGui::GetStyle().FramePadding.x * 2.0f +
+                      ImGui::GetFrameHeight();
+            if (w > frComboW) frComboW = w;
         }
         ImGui::TextUnformatted(langGetText(STR_DLGSYSINFO_FRAMERATE));
         ImGui::SameLine();
-        ImGui::SetNextItemWidth(dialogFontW(80.0f));
+        ImGui::SetNextItemWidth(frComboW);
         if (ImGui::BeginCombo("##framerate", frLabels[curFrIdx])) {
-            for (int i = 0; i < 7; i++) {
+            for (int i = 0; i < frCount; i++) {
                 bool selected = (curFrIdx == i);
-                if (ImGui::Selectable(frLabels[i], selected)) {
+                if (ImGui::Selectable(frLabels[i], selected) && i != curFrIdx) {
                     windowSetFrameRate(frValues[i], ctx->inGame);
+                    gameFrontSaveCurrentPrefs();
                 }
             }
             ImGui::EndCombo();
         }
+        imguiHelpTooltip(langGetText(STR_FRAMELIMIT_HELP));
     }
+#endif
 
     /* The web canvas follows the page, so it has no window size to pick. */
 #ifndef __EMSCRIPTEN__
@@ -1683,9 +1764,11 @@ extern "C" void imguiSettingsRenderSoundTab(SettingsRenderCtx *ctx) {
        whole of this frame: the input meter further down needs a live level to
        show, and the controls in between can reach into the voice module,
        which decides there and then whether anything still wants the device.
-       Not drawing this section is what gives the hold up again — the voice
-       tick takes it back — so only the pre-game dialog, whose exit stops the
-       ticking, says so explicitly when it closes. */
+       Not drawing this section is what gives the hold up again — it lasts a
+       quarter of a second from the last frame that drew the section, and
+       the next voice tick then releases the device — so only the pre-game
+       dialog, whose exit stops the ticking, says so explicitly when it
+       closes. */
     voiceSettingsSectionDrawn();
     /* Read the master switch once: the checkbox below writes it, and
        BeginDisabled / EndDisabled have to be told the same answer. */
@@ -1768,6 +1851,10 @@ extern "C" void imguiSettingsRenderSoundTab(SettingsRenderCtx *ctx) {
  * ------------------------------------------------------- */
 extern "C" void imguiSettingsRenderGameHudTab(SettingsRenderCtx *ctx) {
     struct ClientSim *cs = ctx->cs;
+    /* The pillbox and base labels repaint the game's status panels. A lobby
+       has none, so there only the setting changes, and the panels read it when
+       the game starts. */
+    struct ClientSim *roundCs = ctx->inLobby ? nullptr : ctx->cs;
     /* ---- Auto scrolling ---- */
     {
         bool as = (bool)autoScrollingEnabled;
@@ -1789,6 +1876,8 @@ extern "C" void imguiSettingsRenderGameHudTab(SettingsRenderCtx *ctx) {
     {
         bool gs = (bool)showGunsight;
         if (ImGui::Checkbox(langGetText(STR_MENU_SHOW_GUNSIGHT), &gs)) {
+            /* In a lobby too: the player's tank is already there, and the web
+               client does not set its gunsight again when the game starts. */
             windowShowGunsight_toggle(ctx->cs);
         }
     }
@@ -1825,11 +1914,11 @@ extern "C" void imguiSettingsRenderGameHudTab(SettingsRenderCtx *ctx) {
     }
     {
         bool pl = (bool)showPillLabels;
-        if (ImGui::Checkbox(langGetText(STR_MENU_PILLBOX_LABELS), &pl)) windowShowPillLabels_toggle(cs);
+        if (ImGui::Checkbox(langGetText(STR_MENU_PILLBOX_LABELS), &pl)) windowShowPillLabels_toggle(roundCs);
     }
     {
         bool bl = (bool)showBaseLabels;
-        if (ImGui::Checkbox(langGetText(STR_MENU_BASE_LABELS), &bl)) windowShowBaseLabels_toggle(cs);
+        if (ImGui::Checkbox(langGetText(STR_MENU_BASE_LABELS), &bl)) windowShowBaseLabels_toggle(roundCs);
     }
 
     /* ---- Messages ---- */
@@ -1839,6 +1928,10 @@ extern "C" void imguiSettingsRenderGameHudTab(SettingsRenderCtx *ctx) {
     { bool ai = (bool)showAIMessages;            if (ImGui::Checkbox(langGetText(STR_MENU_AI_MSGS),        &ai)) windowMenuAI_toggle(cs); }
     { bool ns = (bool)showNetworkStatusMessages; if (ImGui::Checkbox(langGetText(STR_MENU_NETSTATUS_MSGS), &ns)) windowMenuNetwork_toggle(cs); }
     { bool nd = (bool)showNetworkDebugMessages;  if (ImGui::Checkbox(langGetText(STR_MENU_NETDEBUG_MSGS),  &nd)) windowMenuNetworkDebug_toggle(cs); }
+    /* The offensive word filter (word_filter.h). The filter holds the
+     * setting itself; gamefront.c reads and saves it with the rest of the
+     * MENU preferences. */
+    { bool fw = wordFilterIsEnabled() != 0;      if (ImGui::Checkbox(langGetText(STR_MENU_FILTER_WORDS),   &fw)) wordFilterSetEnabled(fw ? 1 : 0); }
 }
 
 /* Folder-picker glue for the Hosting tab's Upload Directory field. The
@@ -1961,10 +2054,13 @@ static void hostingLabel(langid label) {
 /* -------------------------------------------------------
  * Hosting tab — settings for the server the client spins up
  * when hosting from the game finder.  Shared by the pre-game
- * dialog and the in-game overlay.
+ * dialog, the lobby's panel and the in-game overlay.
  * ------------------------------------------------------- */
 extern "C" void imguiSettingsRenderHostingTab(SettingsRenderCtx *ctx) {
-    (void)ctx;
+    const SettingsServerLock lock = settingsServerLockNow(ctx);
+    const bool rulesLocked = lock != SETTINGS_SERVER_LOCK_NONE;
+    settingsServerLockLine(lock);
+    ImGui::BeginDisabled(lock == SETTINGS_SERVER_LOCK_ALL);
 
     /* ---- Port ---- */
     {
@@ -2056,7 +2152,52 @@ extern "C" void imguiSettingsRenderHostingTab(SettingsRenderCtx *ctx) {
         ImGui::EndDisabled();
     }
 
+    /* ---- Guests ---- */
+    {
+        /* Logged-out web players. The hosted server only tells WinBolo.net,
+         * which decides whether such a player gets a join code. */
+        bool allowGuests = gameFrontHostingAllowGuests;
+        if (ImGui::Checkbox(langGetText(STR_DLGSETTINGS_HOSTING_ALLOWGUESTS),
+                            &allowGuests)) {
+            gameFrontSetHostingAllowGuests(allowGuests);
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s",
+                              langGetText(STR_DLGSETTINGS_HOSTING_ALLOWGUESTS_TIP));
+        }
+    }
+
+    /* ---- Pauses per player ----
+     * The Pauses per player a hosted game's lobby starts with, and goes
+     * back to when the lobby empties. The host can still change it in the
+     * lobby, which does not change this setting. Same items as the lobby's
+     * control. */
+    {
+        const char *pauseItems[SIM_PAUSES_PER_PLAYER_MAX + 1] = {
+            langGetText(STR_DLGLOBBY_PAUSES_NONE), "1", "2", "3",
+        };
+        int pauseIdx = gameFrontHostingPausesPerPlayer;
+        if (pauseIdx < 0) pauseIdx = 0;
+        if (pauseIdx > SIM_PAUSES_PER_PLAYER_MAX) {
+            pauseIdx = SIM_PAUSES_PER_PLAYER_MAX;
+        }
+        hostingLabel(STR_DLGSETTINGS_HOSTING_PAUSES);
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s",
+                              langGetText(STR_DLGSETTINGS_HOSTING_PAUSES_TIP));
+        }
+        if (ImGui::Combo("##hostingpauses", &pauseIdx, pauseItems,
+                         SIM_PAUSES_PER_PLAYER_MAX + 1)) {
+            gameFrontSetHostingPausesPerPlayer(pauseIdx);
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s",
+                              langGetText(STR_DLGSETTINGS_HOSTING_PAUSES_TIP));
+        }
+    }
+
     /* ---- Map scripts ---- */
+    ImGui::BeginDisabled(rulesLocked);
     {
         bool runScripts = gameFrontHostingScripts;
         if (ImGui::Checkbox(langGetText(STR_DLGSETTINGS_HOSTING_SCRIPTS),
@@ -2211,6 +2352,7 @@ extern "C" void imguiSettingsRenderHostingTab(SettingsRenderCtx *ctx) {
         ImGui::PopID();
 #endif
     }
+    ImGui::EndDisabled();
 
     /* ---- Map uploads ---- */
     {
@@ -2378,6 +2520,111 @@ extern "C" void imguiSettingsRenderHostingTab(SettingsRenderCtx *ctx) {
         }
     }
 
+#if !BOLO_MOBILE && !defined(__EMSCRIPTEN__) && \
+    !defined(WINBOLO_HIDE_LOBBY_BOT_HOSTS)
+    /* ---- Bot Hosts ----
+     * The dedicated server's -bothosts, -bothost-code and -bothostkey for a
+     * game hosted from here (server_bothost_hosting.h); the next hosted game
+     * applies them. The text fields follow the setting until they are being
+     * edited, and commit on Enter or when they lose focus, as the server
+     * name does. The list is checked with the server's own parser each time
+     * the field's text changes, so a bad entry shows while it is typed. */
+    {
+        static char listBuf[SERVER_BOT_HOSTS_TEXT_LEN];
+        static char keyBuf[SERVER_BOT_HOST_KEY_MAX + 1];
+        static bool listEditing = false;
+        static bool keyEditing = false;
+        static char checkedText[SERVER_BOT_HOSTS_TEXT_LEN];
+        static bool checkedOnce = false;
+        static bool listOk = true;
+        static char listErr[256];
+
+        ImGui::SeparatorText(
+            langGetText(STR_DLGSETTINGS_HOSTING_BOTHOSTS_GROUP));
+
+        if (!listEditing) {
+            SDL_strlcpy(listBuf, gameFrontHostingBotHosts, sizeof(listBuf));
+        }
+        hostingLabel(STR_DLGSETTINGS_HOSTING_BOTHOSTS);
+        bool listCommit = ImGui::InputText("##hostingbothosts", listBuf,
+                                           sizeof(listBuf),
+                                           ImGuiInputTextFlags_EnterReturnsTrue);
+        listEditing = ImGui::IsItemActive();
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s",
+                              langGetText(STR_DLGSETTINGS_HOSTING_BOTHOSTS_TIP));
+        }
+        if (listCommit || ImGui::IsItemDeactivatedAfterEdit()) {
+            gameFrontSetHostingBotHosts(listBuf);
+        }
+        if (!checkedOnce || strcmp(checkedText, listBuf) != 0) {
+            SDL_strlcpy(checkedText, listBuf, sizeof(checkedText));
+            listOk = serverBotHostListCheck(listBuf, listErr, sizeof(listErr));
+            checkedOnce = true;
+        }
+        if (!listOk) {
+            ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.4f, 1.0f), "%s %s",
+                               langGetText(STR_DLGSETTINGS_HOSTING_BOTHOSTS_BAD),
+                               listErr);
+        }
+
+        /* Official / Custom. A build with WINBOLO_BOTHOST_OFFICIAL_ONLY
+         * shows Custom greyed, and its hosted game always uses Official. */
+        {
+            const bool officialOnly = botHostEmbedOfficialOnly();
+            const char *codeItems[2] = {
+                langGetText(STR_DLGSETTINGS_HOSTING_BOTHOSTCODE_OFFICIAL),
+                langGetText(STR_DLGSETTINGS_HOSTING_BOTHOSTCODE_CUSTOM)
+            };
+            int code = (gameFrontHostingBotHostCustom && !officialOnly) ? 1 : 0;
+            hostingLabel(STR_DLGSETTINGS_HOSTING_BOTHOSTCODE);
+            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 8.0f);
+            if (ImGui::BeginCombo("##hostingbothostcode", codeItems[code])) {
+                for (int i = 0; i < 2; ++i) {
+                    const bool locked = (i == 1 && officialOnly);
+                    ImGui::BeginDisabled(locked);
+                    if (ImGui::Selectable(codeItems[i], i == code)) {
+                        gameFrontSetHostingBotHostCustom(i == 1);
+                    }
+                    ImGui::EndDisabled();
+                    if (locked &&
+                        ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+                        ImGui::SetTooltip("%s", langGetText(
+                            STR_DLGSETTINGS_HOSTING_BOTHOSTCODE_LOCKED));
+                    }
+                    if (i == code) ImGui::SetItemDefaultFocus();
+                }
+                ImGui::EndCombo();
+            } else if (ImGui::IsItemHovered()) {
+                if (officialOnly) {
+                    ImGui::SetTooltip("%s\n\n%s",
+                        langGetText(STR_DLGSETTINGS_HOSTING_BOTHOSTCODE_TIP),
+                        langGetText(STR_DLGSETTINGS_HOSTING_BOTHOSTCODE_LOCKED));
+                } else {
+                    ImGui::SetTooltip("%s",
+                        langGetText(STR_DLGSETTINGS_HOSTING_BOTHOSTCODE_TIP));
+                }
+            }
+        }
+
+        if (!keyEditing) {
+            SDL_strlcpy(keyBuf, gameFrontHostingBotHostKey, sizeof(keyBuf));
+        }
+        hostingLabel(STR_DLGSETTINGS_HOSTING_BOTHOSTKEY);
+        bool keyCommit = ImGui::InputText("##hostingbothostkey", keyBuf,
+                                          sizeof(keyBuf),
+                                          ImGuiInputTextFlags_EnterReturnsTrue);
+        keyEditing = ImGui::IsItemActive();
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s",
+                              langGetText(STR_DLGSETTINGS_HOSTING_BOTHOSTKEY_TIP));
+        }
+        if (keyCommit || ImGui::IsItemDeactivatedAfterEdit()) {
+            gameFrontSetHostingBotHostKey(keyBuf);
+        }
+    }
+#endif
+
     /* ---- Visibility ----
      * The eight view rules a game hosted from here starts with: the
      * pill / base / allied-tank policies, classic mode, allies in trees,
@@ -2385,6 +2632,7 @@ extern "C" void imguiSettingsRenderHostingTab(SettingsRenderCtx *ctx) {
      * them from the lobby once the game is up, and this dialog has no
      * path into a running game.  The setters persist to prefs and clamp
      * the seconds, so the values go through them untouched. */
+    ImGui::BeginDisabled(rulesLocked);
     {
         int policy, secs;
         bool policyEdited, secsEdited;
@@ -2485,24 +2733,146 @@ extern "C" void imguiSettingsRenderHostingTab(SettingsRenderCtx *ctx) {
          *
          * saveCustom is true: everything these controls hold was typed in
          * here by hand, so a set that matches no preset is a set the
-         * player made and is worth keeping. */
-        VisibilitySettings chosen;
-        gameFrontGetVisibilitySettings(&chosen);
-        gameFrontRememberVisibility(&chosen, true);
+         * player made and is worth keeping.
+         *
+         * Not while they are locked: the lobby behind this panel is then
+         * writing its live settings into the same preferences, and what it
+         * passes through while a preset goes on is not a set the player
+         * made. */
+        if (!rulesLocked) {
+            VisibilitySettings chosen;
+            gameFrontGetVisibilitySettings(&chosen);
+            gameFrontRememberVisibility(&chosen, true);
+        }
     }
+    ImGui::EndDisabled();
+    ImGui::EndDisabled();
 
     ImGui::Spacing();
     ImGui::TextDisabled("%s", langGetText(STR_DLGSETTINGS_HOSTING_APPLYNOTE));
 }
 
-/* The blocking settings loop.  inEditor is the map editor's call: the editor
- * already has the window at the size it wants and its own title in it, so the
- * window is left alone, the background game is not drawn behind the panel, and
- * the tutorial button is left out because the editor has no way to hand over
- * to the tutorial. The Controls tab is left out too: its only control opens key
- * setup, which resizes and retitles the window, and the keys it sets are the
- * game's, not the editor's. */
-static void settingsShowLoop(bool inEditor) {
+#if !defined(__EMSCRIPTEN__)
+/* -------------------------------------------------------
+ * Network tab — port mapping, NAT traversal and the news
+ * popup.  Shared by the pre-game dialog and the lobby's panel.
+ * ------------------------------------------------------- */
+extern "C" void imguiSettingsRenderNetworkTab(SettingsRenderCtx *ctx) {
+#if !BOLO_MOBILE
+    const SettingsServerLock lock = settingsServerLockNow(ctx);
+    settingsServerLockLine(lock == SETTINGS_SERVER_LOCK_ALL
+                               ? lock : SETTINGS_SERVER_LOCK_NONE);
+    /* Port mapping and NAT traversal are not built for iOS. */
+    ImGui::TextUnformatted(langGetText(STR_DLGSETTINGS_NET_HELP));
+    ImGui::Spacing();
+    ImGui::BeginDisabled(lock == SETTINGS_SERVER_LOCK_ALL);
+    {
+        bool b = gameFrontUseUpnp;
+        if (ImGui::Checkbox(langGetText(STR_DLGSETTINGS_USE_UPNP), &b)) {
+            gameFrontUseUpnp = b;
+        }
+    }
+    {
+        bool b = gameFrontUseNatTraversal;
+        if (ImGui::Checkbox(langGetText(STR_DLGSETTINGS_USE_NATTRAV), &b)) {
+            gameFrontUseNatTraversal = b;
+        }
+    }
+    ImGui::EndDisabled();
+#else
+    (void)ctx;
+#endif
+    {
+        const char *cur = newsPrefGetAutoShow();
+        /* "unset" and "show" both default the checkbox to
+         * checked; only an explicit "dontShow" unchecks it.
+         * Toggling never writes "unset". */
+        bool b = (strcmp(cur, "dontShow") != 0);
+        if (ImGui::Checkbox(langGetText(STR_DLGSETTINGS_NEWS_AUTOSHOW), &b)) {
+            newsPrefSetAutoShow(b ? "show" : "dontShow");
+        }
+    }
+#if !BOLO_MOBILE && !defined(WINBOLO_HIDE_LOBBY_BOT_HOSTS)
+    /* This computer's Bot Host Max slots, before a join: the same saved
+     * setting as the lobby's Max slots box (Auto, 0 to 16). 0 runs no Bot
+     * Host here at all. */
+    {
+        const int max = botHostEmbedGetMax();
+        char preview[32];
+        if (max < 0) {
+            SDL_strlcpy(preview,
+                        langGetText(STR_DLGSETTINGS_BOTHOST_MAX_AUTO),
+                        sizeof(preview));
+        } else {
+            SDL_snprintf(preview, sizeof(preview), "%d", max);
+        }
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(langGetText(STR_DLGSETTINGS_BOTHOST_MAX));
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s", langGetText(STR_DLGSETTINGS_BOTHOST_MAX_TIP));
+        }
+        ImGui::SameLine();
+        const ImGuiStyle &st = ImGui::GetStyle();
+        ImGui::SetNextItemWidth(
+            SDL_max(ImGui::CalcTextSize("00").x,
+                  ImGui::CalcTextSize(preview).x)
+            + st.FramePadding.x * 2.0f + ImGui::GetFrameHeight());
+        int picked = max;
+        if (ImGui::BeginCombo("##bothostmax", preview)) {
+            for (int v = BOT_HOST_MAX_AUTO; v <= BOT_HOST_MAX_TOP; v++) {
+                char item[32];
+                if (v < 0) {
+                    SDL_strlcpy(item,
+                                langGetText(STR_DLGSETTINGS_BOTHOST_MAX_AUTO),
+                                sizeof(item));
+                } else {
+                    SDL_snprintf(item, sizeof(item), "%d", v);
+                }
+                ImGui::PushID(v + 1);
+                if (ImGui::Selectable(item, v == max)) picked = v;
+                if (v == max) ImGui::SetItemDefaultFocus();
+                ImGui::PopID();
+            }
+            ImGui::EndCombo();
+        } else if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s", langGetText(STR_DLGSETTINGS_BOTHOST_MAX_TIP));
+        }
+        if (picked != max) {
+            char text[16];
+            botHostMaxFormat(picked, text, sizeof(text));
+            prefsSetString(BOT_HOST_MAX_PREFS_SECTION,
+                           BOT_HOST_MAX_PREFS_KEY, text);
+            botHostEmbedSetMax(picked);
+        }
+    }
+#endif
+}
+#endif
+
+#if defined(__IPHONEOS__)
+extern "C" void imguiSettingsRenderCrashReporting(void) {
+    /* ---- Crash Reporting ---- */
+    ImGui::SeparatorText(langGetText(STR_DLGSETTINGS_CRASH_REPORTING));
+    bool cr = iosCrashReportingGetEnabled();
+    if (ImGui::Checkbox(langGetText(STR_DLGSETTINGS_ENABLE_CRASH), &cr)) {
+        iosCrashReportingSetEnabled(cr);
+    }
+    ImGui::TextWrapped("%s", langGetText(STR_DLGSETTINGS_CRASH_HELP));
+    ImGui::Spacing();
+    ImGui::TextDisabled("%s", langGetText(STR_DLGSETTINGS_CRASH_NEXTLAUNCH));
+}
+#endif
+
+/* The blocking settings loop.  inTool is the call of the map editor or the
+ * Log Viewer run inside WinBolo: the tool already has the window at the size
+ * it wants and its own title in it, so the window is left alone, the tool's
+ * last frame (backdrop) is drawn behind the panel in place of the background
+ * game, and the tutorial button is left out because the tool has no way to
+ * hand over to the tutorial. The Controls tab is left out too: its only
+ * control opens key setup, which resizes and retitles the window, and the
+ * keys it sets are the game's, not the tool's. */
+static void settingsShowLoop(bool inTool, SDL_Texture *backdrop,
+                             SettingsBackdropRedrawFn redraw) {
     SDL_Window *window = sdl3DrawGetWindow();
     SDL_Renderer *renderer = sdl3DrawGetRenderer();
     if (!window || !renderer) return;
@@ -2517,7 +2887,7 @@ static void settingsShowLoop(bool inEditor) {
     if (screenW <= 0 || screenH <= 0) { screenW = 1024; screenH = 768; }
     float s = dialogComputeScale(screenW, screenH);
 
-    if (!inEditor) {
+    if (!inTool) {
 #if !BOLO_MOBILE
         /* Keep the window at the same size as the welcome dialog */
         dialogSetWindowSize(window, 1024, 768);
@@ -2564,7 +2934,7 @@ static void settingsShowLoop(bool inEditor) {
     imguiSettingsSeedPlayerName();
 
     /* Background game */
-    BgGame *bg = inEditor ? nullptr : bgGameGetShared();
+    BgGame *bg = inTool ? nullptr : bgGameGetShared();
     bool hasBg = (bg != nullptr);
     Uint64 lastTickTime = SDL_GetTicks();
 
@@ -2573,9 +2943,9 @@ static void settingsShowLoop(bool inEditor) {
     imguiWinbolonetStartValidation();
 
     bool running = true;
-    /* A quit taken while the editor's settings window was up (see the event
-       loop); pushed again for the editor after the window closes. */
-    bool quitForEditor = false;
+    /* A quit taken while the tool's settings window was up (see the event
+       loop); pushed again for the tool after the window closes. */
+    bool quitForTool = false;
 #if !defined(__ANDROID__)  /* iOS: key setup from the iPad's desktop layout */
     bool showKeySetup = false;
     /* Full screen pick from the Display tab, applied after Present alongside
@@ -2601,12 +2971,12 @@ static void settingsShowLoop(bool inEditor) {
             dialogHandleGamepadCancelEvent(window, &ev);
             if (dialogHandleDevicePresetEvent(window, &ev)) continue;
             dialogHandleWindowMoveResize(window, &ev);
-            if (inEditor) {
-                /* The editor decides whether a quit ends the application, since
-                 * it may have an unsaved map to ask about; the quit is handed
-                 * back to it once this window has closed. */
+            if (inTool) {
+                /* The tool decides whether a quit ends the application (the
+                 * editor may have an unsaved map to ask about); the quit is
+                 * handed back to it once this window has closed. */
                 DialogQuitAction qa = dialogQuitClassify(&ev, SDL_GetWindowID(window));
-                if (qa == DIALOG_QUIT_APPLICATION) quitForEditor = true;
+                if (qa == DIALOG_QUIT_APPLICATION) quitForTool = true;
                 if (qa != DIALOG_QUIT_NONE) running = false;
             } else if (dialogHandleQuitEvent(window, &ev)) {
                 running = false;
@@ -2704,7 +3074,7 @@ static void settingsShowLoop(bool inEditor) {
         /* Controller tab cycling: shoulder buttons (or the Steam menu-tab
            actions where the pad is hidden from SDL) step through the visible
            tabs, skipping any that aren't present and wrapping at the ends. */
-        enum { STAB_GENERAL, STAB_DISPLAY, STAB_SOUND, STAB_CONTROLS, STAB_GAMEHUD, STAB_HOSTING, STAB_WORKSHOP, STAB_LAST, STAB_COUNT };
+        enum { STAB_GENERAL, STAB_DISPLAY, STAB_SOUND, STAB_CONTROLS, STAB_GAMEHUD, STAB_HOSTING, STAB_WORKSHOP, STAB_LAST, STAB_BLOCKED, STAB_COUNT };
         static int s_pgActiveTab = STAB_GENERAL;
         static int s_pgForceTab  = -1;
         bool present[STAB_COUNT];
@@ -2712,6 +3082,9 @@ static void settingsShowLoop(bool inEditor) {
         present[STAB_DISPLAY] = true;
         present[STAB_SOUND]   = true;
         present[STAB_GAMEHUD] = true;
+        /* The blocked-players list is local on every platform, the web
+           included (localStorage there). */
+        present[STAB_BLOCKED] = true;
         /* Mobile can host too; a browser tab can't listen for connections. */
 #if defined(__EMSCRIPTEN__)
         present[STAB_HOSTING] = false;
@@ -2719,7 +3092,7 @@ static void settingsShowLoop(bool inEditor) {
         present[STAB_HOSTING] = true;
 #endif
 #if !defined(__ANDROID__)  /* iOS: the iPad's desktop layout only, by the tablet test */
-        present[STAB_CONTROLS] = !uiModeIsTablet() && !inEditor;
+        present[STAB_CONTROLS] = !uiModeIsTablet() && !inTool;
 #else
         present[STAB_CONTROLS] = false;
 #endif
@@ -2756,7 +3129,7 @@ static void settingsShowLoop(bool inEditor) {
                 imguiSettingsRenderLanguagePicker(langEntries, langCount, &ctx);
 
                 /* ---- Tutorial ---- */
-                if (!inEditor) {
+                if (!inTool) {
                     ImGui::SeparatorText(langGetText(STR_DLGSETTINGS_TUTORIAL));
                     if (ImGui::Button(langGetText(STR_DLGSETTINGS_PLAY_TUTORIAL), ImVec2(dialogFontW(140.0f), 0))) {
                         gameFrontRequestPlayTutorial();
@@ -2773,15 +3146,7 @@ static void settingsShowLoop(bool inEditor) {
                 }
 
 #if defined(__IPHONEOS__)
-                /* ---- Crash Reporting ---- */
-                ImGui::SeparatorText(langGetText(STR_DLGSETTINGS_CRASH_REPORTING));
-                bool cr = iosCrashReportingGetEnabled();
-                if (ImGui::Checkbox(langGetText(STR_DLGSETTINGS_ENABLE_CRASH), &cr)) {
-                    iosCrashReportingSetEnabled(cr);
-                }
-                ImGui::TextWrapped("%s", langGetText(STR_DLGSETTINGS_CRASH_HELP));
-                ImGui::Spacing();
-                ImGui::TextDisabled("%s", langGetText(STR_DLGSETTINGS_CRASH_NEXTLAUNCH));
+                imguiSettingsRenderCrashReporting();
 #endif
                 ImGui::EndChild();
                 ImGui::EndTabItem();
@@ -2848,91 +3213,19 @@ static void settingsShowLoop(bool inEditor) {
                     s_pgForceTab == STAB_LAST ? ImGuiTabItemFlags_SetSelected : 0)) {
                 s_pgActiveTab = STAB_LAST;
                 ImGui::BeginChild("##networkPanel", ImVec2(0, 0), ImGuiChildFlags_NavFlattened);
-#if !BOLO_MOBILE
-                /* Port mapping and NAT traversal are not built for iOS. */
-                ImGui::TextUnformatted(langGetText(STR_DLGSETTINGS_NET_HELP));
-                ImGui::Spacing();
-                {
-                    bool b = gameFrontUseUpnp;
-                    if (ImGui::Checkbox(langGetText(STR_DLGSETTINGS_USE_UPNP), &b)) {
-                        gameFrontUseUpnp = b;
-                    }
-                }
-                {
-                    bool b = gameFrontUseNatTraversal;
-                    if (ImGui::Checkbox(langGetText(STR_DLGSETTINGS_USE_NATTRAV), &b)) {
-                        gameFrontUseNatTraversal = b;
-                    }
-                }
-#endif
-                {
-                    const char *cur = newsPrefGetAutoShow();
-                    /* "unset" and "show" both default the checkbox to
-                     * checked; only an explicit "dontShow" unchecks it.
-                     * Toggling never writes "unset". */
-                    bool b = (strcmp(cur, "dontShow") != 0);
-                    if (ImGui::Checkbox(langGetText(STR_DLGSETTINGS_NEWS_AUTOSHOW), &b)) {
-                        newsPrefSetAutoShow(b ? "show" : "dontShow");
-                    }
-                }
-#if !BOLO_MOBILE && !defined(WINBOLO_HIDE_LOBBY_BOT_HOSTS)
-                /* This computer's Bot Host Max slots, before a join: the
-                 * same saved setting as the lobby's Max slots box (Auto,
-                 * 0 to 16). 0 runs no Bot Host here at all. */
-                {
-                    const int max = botHostEmbedGetMax();
-                    char preview[32];
-                    if (max < 0) {
-                        SDL_strlcpy(preview,
-                                    langGetText(STR_DLGSETTINGS_BOTHOST_MAX_AUTO),
-                                    sizeof(preview));
-                    } else {
-                        SDL_snprintf(preview, sizeof(preview), "%d", max);
-                    }
-                    ImGui::AlignTextToFramePadding();
-                    ImGui::TextUnformatted(langGetText(STR_DLGSETTINGS_BOTHOST_MAX));
-                    if (ImGui::IsItemHovered()) {
-                        ImGui::SetTooltip("%s", langGetText(STR_DLGSETTINGS_BOTHOST_MAX_TIP));
-                    }
-                    ImGui::SameLine();
-                    const ImGuiStyle &st = ImGui::GetStyle();
-                    ImGui::SetNextItemWidth(
-                        SDL_max(ImGui::CalcTextSize("00").x,
-                              ImGui::CalcTextSize(preview).x)
-                        + st.FramePadding.x * 2.0f + ImGui::GetFrameHeight());
-                    int picked = max;
-                    if (ImGui::BeginCombo("##bothostmax", preview)) {
-                        for (int v = BOT_HOST_MAX_AUTO; v <= BOT_HOST_MAX_TOP; v++) {
-                            char item[32];
-                            if (v < 0) {
-                                SDL_strlcpy(item,
-                                            langGetText(STR_DLGSETTINGS_BOTHOST_MAX_AUTO),
-                                            sizeof(item));
-                            } else {
-                                SDL_snprintf(item, sizeof(item), "%d", v);
-                            }
-                            ImGui::PushID(v + 1);
-                            if (ImGui::Selectable(item, v == max)) picked = v;
-                            if (v == max) ImGui::SetItemDefaultFocus();
-                            ImGui::PopID();
-                        }
-                        ImGui::EndCombo();
-                    } else if (ImGui::IsItemHovered()) {
-                        ImGui::SetTooltip("%s", langGetText(STR_DLGSETTINGS_BOTHOST_MAX_TIP));
-                    }
-                    if (picked != max) {
-                        char text[16];
-                        botHostMaxFormat(picked, text, sizeof(text));
-                        prefsSetString(BOT_HOST_MAX_PREFS_SECTION,
-                                       BOT_HOST_MAX_PREFS_KEY, text);
-                        botHostEmbedSetMax(picked);
-                    }
-                }
-#endif
+                imguiSettingsRenderNetworkTab(&ctx);
                 ImGui::EndChild();
                 ImGui::EndTabItem();
             }
 #endif
+            if (ImGui::BeginTabItem(langGetText(STR_DLGSETTINGS_TAB_BLOCKED), nullptr,
+                    s_pgForceTab == STAB_BLOCKED ? ImGuiTabItemFlags_SetSelected : 0)) {
+                s_pgActiveTab = STAB_BLOCKED;
+                ImGui::BeginChild("##blockedPanel", ImVec2(0, 0), ImGuiChildFlags_NavFlattened);
+                imguiSettingsRenderBlockedTab(&ctx);
+                ImGui::EndChild();
+                ImGui::EndTabItem();
+            }
             ImGui::EndTabBar();
         }
         s_pgForceTab = -1;
@@ -2980,6 +3273,14 @@ static void settingsShowLoop(bool inEditor) {
             SDL_SetRenderDrawColor(renderer, 0, 0, 0, 140);
             SDL_FRect overlayRect = { 0, 0, (float)winW, (float)winH };
             SDL_RenderFillRect(renderer, &overlayRect);
+        } else if (backdrop) {
+            /* The tool's frame from before the window opened, dimmed
+             * the same way. Stretched over the whole target, which is the
+             * size it was read at unless the window is resized meanwhile. */
+            SDL_RenderTexture(renderer, backdrop, nullptr, nullptr);
+            SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+            SDL_SetRenderDrawColor(renderer, 0, 0, 0, 140);
+            SDL_RenderFillRect(renderer, nullptr);
         }
 
         ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), renderer);
@@ -3017,6 +3318,12 @@ static void settingsShowLoop(bool inEditor) {
         if (pendingSkinReload) {
             pendingSkinReload = false;
             gameFrontReloadSkins();
+            /* The tool's frame behind the window, drawn again in the new
+             * skin (imguiSettingsShowInTool). */
+            if (inTool && redraw != nullptr) {
+                SDL_Texture *again = redraw();
+                if (again != nullptr) backdrop = again;
+            }
         }
 
 #if !defined(__ANDROID__)
@@ -3080,7 +3387,7 @@ static void settingsShowLoop(bool inEditor) {
                Controls coming back out of key setup. */
             s_pgForceTab = s_pgActiveTab;
 
-            if (!inEditor) {
+            if (!inTool) {
                 dialogSetWindowSize(window, 1024, 768);
                 dialogSetWindowTitle(window, langGetText(STR_DLGSETTINGS_WINTITLE));
             }
@@ -3091,8 +3398,9 @@ static void settingsShowLoop(bool inEditor) {
     }
 
 #if defined(WINBOLO_VOICE)
-    /* The Sound tab holds the microphone open for its level meter, and that
-     * hold is otherwise given up by the voice tick this loop was running.
+    /* The Sound tab holds the microphone open for its level meter. That hold
+     * lasts a quarter of a second from the last frame that drew the tab, and
+     * it is a voice tick after that which releases the device.
      * Nothing ticks voice at the menu we are handing back to, so the release
      * has to happen here or the recording device runs on with no-one draining
      * it. The in-game overlay needs no such call: the game loop keeps
@@ -3129,7 +3437,7 @@ static void settingsShowLoop(bool inEditor) {
 
     SDL_FlushEvent(SDL_EVENT_QUIT);
 
-    if (quitForEditor) {
+    if (quitForTool) {
         SDL_Event quitEv;
         SDL_zero(quitEv);
         quitEv.type = SDL_EVENT_QUIT;
@@ -3138,9 +3446,239 @@ static void settingsShowLoop(bool inEditor) {
 }
 
 extern "C" void imguiSettingsShow(void) {
-    settingsShowLoop(false);
+    settingsShowLoop(false, nullptr, nullptr);
 }
 
-extern "C" void imguiSettingsShowInEditor(void) {
-    settingsShowLoop(true);
+extern "C" void imguiSettingsShowInTool(SDL_Texture *backdrop,
+                                        SettingsBackdropRedrawFn redraw) {
+    settingsShowLoop(true, backdrop, redraw);
+}
+
+/* ---- Blocked players ------------------------------------------------------
+ * The saved mute list (client_frontend/mute_session.h) as a table: who is in
+ * it, which of their chat, voice and pings are kept out, and a way to take
+ * them off it. Below that, an add-by-name field for a WinBolo.net account, and
+ * the players seen this session, so someone can be blocked after they have
+ * left the game. Shown in both settings shells and on every platform: the
+ * list is local, kept beside WinBolo.json or, in the browser, in
+ * localStorage. */
+
+/* The verified shield and the "WinBolo.net" word after a name, or the amber
+ * "unverified name" tag. */
+static void blockedDrawKindTag(bool verified) {
+    ImGui::SameLine();
+    if (verified) {
+        const float px = ImGui::GetFontSize();
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY() +
+                             (ImGui::GetTextLineHeight() - px) * 0.5f);
+        imguiShieldBadge(px, IM_COL32(90, 160, 240, 255));
+        imguiHelpTooltip(langGetText(STR_PLAYER_TIP_WBN_VERIFIED));
+        ImGui::SameLine();
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.40f, 0.65f, 0.95f, 1.0f));
+        ImGui::SetWindowFontScale(0.85f);
+        ImGui::TextUnformatted(langGetText(STR_BLOCKED_TAG_WBN));
+        ImGui::SetWindowFontScale(1.0f);
+        ImGui::PopStyleColor();
+    } else {
+        ImGui::SetWindowFontScale(0.85f);
+        imguiUnverifiedTag(langGetText(STR_BLOCKED_TAG_UNVERIFIED));
+        ImGui::SetWindowFontScale(1.0f);
+        imguiHelpTooltip(langGetText(STR_BLOCKED_TIP_UNVERIFIED));
+    }
+}
+
+/* One switch cell: the switch and the word for its state beside it. */
+static bool blockedSwitchCell(const char *id, bool *on) {
+    bool changed = imguiSwitch(id, on);
+    ImGui::SameLine();
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextDisabled("%s", langGetText(*on ? STR_BLOCKED_STATE_BLOCKED
+                                              : STR_BLOCKED_STATE_ALLOWED));
+    return changed;
+}
+
+extern "C" void imguiSettingsRenderBlockedTab(SettingsRenderCtx *ctx) {
+    (void)ctx;
+    MuteList *list = muteSessionList();
+    const float em = ImGui::GetFontSize();
+
+    ImGui::SeparatorText(langGetText(STR_DLGSETTINGS_TAB_BLOCKED));
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+    ImGui::TextWrapped("%s", langGetText(STR_BLOCKED_HELP));
+    ImGui::PopStyleColor();
+    if (muteSessionLoadHadProblem()) {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.75f, 0.30f, 1.0f));
+        ImGui::TextWrapped("%s", langGetText(STR_BLOCKED_LOAD_PROBLEM));
+        ImGui::PopStyleColor();
+    }
+    ImGui::Spacing();
+
+    /* ---- The list ---- */
+    int removeIdx = -1;
+    bool changed = false;
+    if (list->count == 0) {
+        ImGui::TextDisabled("%s", langGetText(STR_BLOCKED_EMPTY));
+    } else if (ImGui::BeginTable("##blockedList", 5,
+                                 ImGuiTableFlags_RowBg |
+                                 ImGuiTableFlags_BordersInnerH |
+                                 ImGuiTableFlags_PadOuterX)) {
+        const float switchColW = ImGui::GetFrameHeight() * 1.8f +
+            ImGui::GetStyle().ItemSpacing.x +
+            SDL_max(ImGui::CalcTextSize(langGetText(STR_BLOCKED_STATE_BLOCKED)).x,
+                  ImGui::CalcTextSize(langGetText(STR_BLOCKED_STATE_ALLOWED)).x);
+        ImGui::TableSetupColumn(langGetText(STR_DLGLOBBY_LASTROUND_COL_NAME),
+                                ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn(langGetText(STR_BLOCKED_COL_CHAT),
+                                ImGuiTableColumnFlags_WidthFixed, switchColW);
+        ImGui::TableSetupColumn(langGetText(STR_BLOCKED_COL_VOICE),
+                                ImGuiTableColumnFlags_WidthFixed, switchColW);
+        ImGui::TableSetupColumn(langGetText(STR_BLOCKED_COL_PINGS),
+                                ImGuiTableColumnFlags_WidthFixed, switchColW);
+        ImGui::TableSetupColumn("##remove", ImGuiTableColumnFlags_WidthFixed,
+                                ImGui::CalcTextSize(langGetText(STR_BLOCKED_REMOVE)).x +
+                                ImGui::GetStyle().FramePadding.x * 4.0f);
+        ImGui::PushStyleColor(ImGuiCol_TableHeaderBg, ImGui::GetStyleColorVec4(ImGuiCol_Header));
+        ImGui::TableHeadersRow();
+        ImGui::PopStyleColor();
+        for (int i = 0; i < list->count; i++) {
+            MuteEntry *e = &list->entries[i];
+            ImGui::PushID(i);
+            ImGui::TableNextRow(0, ImGui::GetFrameHeightWithSpacing());
+            ImGui::TableNextColumn();
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(e->name);
+            blockedDrawKindTag(e->kind == MUTE_KIND_WBN);
+            ImGui::TableNextColumn();
+            changed |= blockedSwitchCell("##chat", &e->chat);
+            ImGui::TableNextColumn();
+            changed |= blockedSwitchCell("##voice", &e->voice);
+            ImGui::TableNextColumn();
+            changed |= blockedSwitchCell("##pings", &e->pings);
+            ImGui::TableNextColumn();
+            if (ImGui::Button(langGetText(STR_BLOCKED_REMOVE), ImVec2(-FLT_MIN, 0))) {
+                removeIdx = i;
+            }
+            imguiHandOnHover();
+            ImGui::PopID();
+        }
+        ImGui::EndTable();
+    }
+    /* A switch writes straight into the entry, so the list's version has not
+     * moved: bump it here so the game in progress applies the change. An
+     * entry switched all off stays in the list until it is removed, so the
+     * row does not vanish under the pointer. */
+    if (changed) {
+        list->version++;
+        muteSessionCommit();
+    }
+    if (removeIdx >= 0 && muteListRemove(list, removeIdx)) {
+        muteSessionCommit();
+    }
+
+    /* ---- Add by WinBolo.net name ---- */
+    ImGui::Spacing();
+    static char s_addName[MUTE_NAME_MAX] = "";
+    static langid s_addError = 0;
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(langGetText(STR_BLOCKED_ADD_LABEL));
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(em * 16.0f);
+    bool submit = ImGui::InputTextWithHint("##blockedAdd",
+                                           langGetText(STR_BLOCKED_ADD_HINT),
+                                           s_addName, sizeof(s_addName),
+                                           ImGuiInputTextFlags_EnterReturnsTrue);
+    ImGui::SameLine();
+    if (ImGui::Button(langGetText(STR_BLOCKED_ADD), ImVec2(em * 5.0f, 0))) submit = true;
+    imguiHandOnHover();
+    if (submit && s_addName[0] != '\0') {
+        char clean[MUTE_NAME_MAX];
+        if (!playerNameValidateForVerified(s_addName, clean, sizeof(clean), NULL)) {
+            s_addError = STR_BLOCKED_ADD_BAD_NAME;
+        } else if (!muteSessionSetPlayer(clean, true, true, true, true)) {
+            s_addError = STR_BLOCKED_LIST_FULL;
+        } else {
+            s_addError = 0;
+            s_addName[0] = '\0';
+        }
+    }
+    if (s_addError != 0) {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.45f, 0.40f, 1.0f));
+        ImGui::TextWrapped("%s", langGetText(s_addError));
+        ImGui::PopStyleColor();
+    }
+
+    /* ---- Recently played with ---- */
+    ImGui::Spacing();
+    ImGui::SeparatorText(langGetText(STR_BLOCKED_RECENT));
+    const int recentCount = muteSessionRecentCount();
+    if (recentCount == 0) {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        ImGui::TextWrapped("%s", langGetText(STR_BLOCKED_RECENT_EMPTY));
+        ImGui::PopStyleColor();
+    } else if (ImGui::BeginTable("##blockedRecent", 3,
+                                 ImGuiTableFlags_RowBg |
+                                 ImGuiTableFlags_BordersInnerH |
+                                 ImGuiTableFlags_PadOuterX)) {
+        const float btnW = SDL_max(ImGui::CalcTextSize(langGetText(STR_BLOCKED_BLOCK)).x,
+                                 ImGui::CalcTextSize(langGetText(STR_BLOCKED_UNBLOCK)).x) +
+                           ImGui::GetStyle().FramePadding.x * 4.0f;
+        ImGui::TableSetupColumn("##who", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+        ImGui::TableSetupColumn("##when", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+        ImGui::TableSetupColumn("##act", ImGuiTableColumnFlags_WidthFixed, btnW);
+        for (int i = 0; i < recentCount; i++) {
+            const MuteRecentPlayer *p = muteSessionRecent(i);
+            if (!p) continue;
+            ImGui::PushID(1000 + i);
+            ImGui::TableNextRow(0, ImGui::GetFrameHeightWithSpacing());
+            ImGui::TableNextColumn();
+            ImGui::AlignTextToFramePadding();
+            if (p->country[0] != '\0') {
+                float flagH = 0.0f;
+                sdl3ImguiFlagSize(NULL, &flagH);
+                const float y = ImGui::GetCursorPosY();
+                ImGui::SetCursorPosY(y + (ImGui::GetFrameHeight() - flagH) * 0.5f);
+                if (drawCountryFlagWithTip(p->country)) ImGui::SameLine();
+                ImGui::SetCursorPosY(y);
+                ImGui::AlignTextToFramePadding();
+            }
+            ImGui::TextUnformatted(p->name);
+            blockedDrawKindTag(p->verified);
+            ImGui::TableNextColumn();
+            {
+                char when[128];
+                time_t t = (time_t)p->lastSeen;
+                struct tm tmv;
+#if defined(_WIN32)
+                localtime_s(&tmv, &t);
+#else
+                localtime_r(&t, &tmv);
+#endif
+                if (p->mapName[0] != '\0') {
+                    snprintf(when, sizeof(when), "%02d:%02d \xC2\xB7 %s",
+                             tmv.tm_hour, tmv.tm_min, p->mapName);
+                } else {
+                    snprintf(when, sizeof(when), "%02d:%02d",
+                             tmv.tm_hour, tmv.tm_min);
+                }
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextDisabled("%s", when);
+            }
+            ImGui::TableNextColumn();
+            const MuteEntry *e = muteListMatch(list, p->name, p->verified);
+            const bool blocked = e && e->chat && e->voice && e->pings;
+            if (!blocked) imguiPushDangerButton();
+            if (ImGui::Button(langGetText(blocked ? STR_BLOCKED_UNBLOCK
+                                                  : STR_BLOCKED_BLOCK),
+                              ImVec2(-FLT_MIN, 0))) {
+                if (!muteSessionSetPlayer(p->name, p->verified, !blocked,
+                                          !blocked, !blocked)) {
+                    s_addError = STR_BLOCKED_LIST_FULL;
+                }
+            }
+            if (!blocked) imguiPopButtonColours();
+            imguiHandOnHover();
+            ImGui::PopID();
+        }
+        ImGui::EndTable();
+    }
 }

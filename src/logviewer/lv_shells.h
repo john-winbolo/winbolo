@@ -34,7 +34,7 @@
 #include <memory.h>
 #include "lv_global.h"
 #include "lv_shells.h"
-#include "lv_screenbullet.h"
+#include "screenbullet.h"
 
 #define IsEmpty(list) ((list) ==NULL)
 #define NonEmpty(list) (!IsEmpty(list))

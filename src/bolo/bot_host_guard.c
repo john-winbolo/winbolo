@@ -174,9 +174,9 @@ bool botHostInitTableAllowed(const ScnTable *t) {
                 strcmp(v, "false") == 0) {
                 continue;   /* the bare word, or nothing */
             }
-        } else if (strcmp(v, "false") == 0) {
-            continue;       /* a key written false: nothing */
         }
+        /* Any other key written false is checked as k=false like any other
+         * value: the brain drops it, but this list does not rely on that. */
         SDL_snprintf(tok, sizeof(tok), "%s=%s", k, v);
         if (!botHostInitArgAllowed(tok)) return false;
     }

@@ -34,6 +34,7 @@
 #include "wire_limits.h"   /* LobbySettingType, LOBBY_LOCK_* for serverSimGetSettingLockBit */
 #include "server_sim_internal.h"
 #include "lobby_bot_pools.h"
+#include "bot_manager.h"   /* botManagerIsBot / IsRemote / IsHeldNoRoom */
 #include "start_sides.h"            /* START_SIDE_ANY, START_SIDE_COUNT for serverSimGetLobbySide */
 #include "server_sim_lifecycle.h"   /* lobbyAutoUnreadyOnChange — the setters that clear ready state */
 
@@ -823,6 +824,14 @@ void serverSimSetAutoLockOnGameStart(ServerSim *sim, bool v) {
     if (sim) sim->autoLockOnGameStart = v;
 }
 
+bool serverSimGetAllowGuests(const ServerSim *sim) {
+    return sim ? sim->allowGuests : false;
+}
+
+void serverSimSetAllowGuests(ServerSim *sim, bool v) {
+    if (sim) sim->allowGuests = v;
+}
+
 bool serverSimGetOpenHost(const ServerSim *sim) {
     return sim ? sim->openHost : false;
 }
@@ -875,6 +884,8 @@ uint32_t serverSimGetSettingLockBit(uint8_t lstSettingType) {
         case LST_SMART_PINGS_OFF:   return LOBBY_LOCK_SMART_PINGS;
         case LST_MODS_OFF:          return LOBBY_LOCK_MODS;
         case LST_POSITIONAL_SOUND:  return LOBBY_LOCK_POSITIONAL_SOUND;
+        case LST_PILLS_START_HEATED: return LOBBY_LOCK_PILLS_HEATED;
+        case LST_PAUSES_PER_PLAYER: return 0u;  /* no lock bit */
         /* No lock bit: -botcapacity locks it (serverBotSlotsLocked). */
         case LST_SERVER_BOT_SLOTS:  return 0u;
         /* No lock bit: -bothost-slots locks a row. */
@@ -1231,6 +1242,25 @@ uint16_t hostingSpecDelayResolve(const char *word) {
     return (uint16_t)secs;
 }
 
+uint8_t hostingPausesPerPlayerResolve(const char *word) {
+    char *end = NULL;
+    long count;
+    if (word == NULL || word[0] == '\0') {
+        return SIM_PAUSES_PER_PLAYER_NETWORK_DEFAULT;
+    }
+    count = SDL_strtol(word, &end, 10);
+    if (end == word || *end != '\0') {
+        return SIM_PAUSES_PER_PLAYER_NETWORK_DEFAULT;
+    }
+    if (count < 0) {
+        return 0;
+    }
+    if (count > SIM_PAUSES_PER_PLAYER_MAX) {
+        return SIM_PAUSES_PER_PLAYER_MAX;
+    }
+    return (uint8_t)count;
+}
+
 uint16_t serverSimGetViewDecaySecs(const ServerSim *sim, ViewCategory cat) {
     if (sim == NULL) return VIEW_DECAY_DEFAULT_SECS;
     if ((int)cat < 0 || (int)cat >= VIEW_CATEGORY_COUNT) {
@@ -1292,6 +1322,17 @@ void serverSimSetHiddenMines(ServerSim *sim, bool hiddenMines) {
     if (sim->sim.mns != NULL) {
         minesSetAllowHiddenMines(&sim->sim.mns, hiddenMines);
     }
+}
+
+/* Plain sense: true keeps the map's pillbox speeds at the start of a game.
+ * false is what a sim nobody has configured holds and what a NULL sim
+ * answers. */
+void serverSimSetPillsStartHeated(ServerSim *sim, bool on) {
+    if (sim) sim->pillsStartHeated = on;
+}
+
+bool serverSimGetPillsStartHeated(const ServerSim *sim) {
+    return sim ? sim->pillsStartHeated : false;
 }
 
 /* Negative sense throughout — see the field in server_sim_internal.h.
@@ -1401,6 +1442,39 @@ void serverSimLockServerBotSlots(ServerSim *sim, int slots) {
     serverSimPublishLobbySettings(sim);
 }
 
+void serverSimSetServerBotSlotsFloor(ServerSim *sim, int floor, int bots) {
+    ControlEvent evt;
+    if (sim == NULL) return;
+    if (floor < 0) floor = 0;
+    if (floor > MAX_TANKS) floor = MAX_TANKS;
+    if (bots < 0) bots = 0;
+    if (bots > MAX_TANKS) bots = MAX_TANKS;
+    if (sim->serverBotSlotsFloor == floor && sim->serverBotSlotsBots == bots) {
+        return;
+    }
+    sim->serverBotSlotsFloor = floor;
+    sim->serverBotSlotsBots = bots;
+    /* Only this event: the other settings did not change. */
+    serverSimFillServerBotSlotsEvent(sim, &evt);
+    serverSimPublishControl(sim, &evt);
+}
+
+int serverSimGetServerBotSlotsFloor(const ServerSim *sim) {
+    return sim ? sim->serverBotSlotsFloor : 0;
+}
+
+int serverSimCountProcessBots(const ServerSim *sim) {
+    int s, n = 0;
+    if (sim == NULL) return 0;
+    for (s = 0; s < MAX_TANKS; s++) {
+        if (!botManagerIsBot(sim, (BYTE)s)) continue;
+        if (botManagerIsRemote(sim, (BYTE)s)) continue;
+        if (botManagerIsHeldNoRoom(sim, (BYTE)s)) continue;
+        n++;
+    }
+    return n;
+}
+
 void serverSimFillServerBotSlotsEvent(const ServerSim *sim,
                                       ControlEvent *evt) {
     memset(evt, 0, sizeof(*evt));
@@ -1415,6 +1489,26 @@ void serverSimFillServerBotSlotsEvent(const ServerSim *sim,
     evt->u.serverBotSlots.recommended =
         lobbyHostBotCapacityToWire(sim->hostBotCapacity);
     evt->u.serverBotSlots.locked = sim->serverBotSlotsLocked ? 1 : 0;
+    evt->u.serverBotSlots.floor = (uint8_t)sim->serverBotSlotsFloor;
+    evt->u.serverBotSlots.bots = (uint8_t)sim->serverBotSlotsBots;
+    evt->u.serverBotSlots.less =
+        sim->hostBotCapacityLess > 0 && sim->hostBotCapacity >= 0
+            ? (uint8_t)sim->hostBotCapacityLess : 0u;
+}
+
+void serverSimSetHostBotCapacityLess(ServerSim *sim, int less) {
+    ControlEvent evt;
+    if (sim == NULL) return;
+    if (less <= 0) less = -1;
+    if (less > MAX_TANKS) less = MAX_TANKS;
+    if (sim->hostBotCapacityLess == less) return;
+    sim->hostBotCapacityLess = less;
+    serverSimFillServerBotSlotsEvent(sim, &evt);
+    serverSimPublishControl(sim, &evt);
+}
+
+int serverSimGetHostBotCapacityLess(const ServerSim *sim) {
+    return sim ? sim->hostBotCapacityLess : -1;
 }
 
 void serverSimSetHostBotCapacity(ServerSim *sim, int capacity) {

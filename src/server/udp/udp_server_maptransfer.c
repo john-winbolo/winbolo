@@ -43,6 +43,7 @@
 #include "server_sim.h"      /* ServerSim, serverSimGetHostSlot,
                               * serverSimIsPlayerConnected, serverSimGetOpenHost,
                               * serverSimGetGameSim, serverSimFillEntitySyncEvent */
+#include "server_sim_internal.h"  /* sim->lastFullSyncTick — sim co-owner */
 #include "server_sim_lifecycle.h" /* serverSimReloadCompressedInMemory,
                                    * serverSimGetMapDirRoot */
 #include "upload_policy.h"   /* UPLOAD_POLICY_PERSIST, SCRIPT_UPLOAD_PERSIST,
@@ -226,6 +227,15 @@ static void serverCompleteMapTransferIfAcked(ServerSim *sim, int slot) {
     }
     dl->xferKind = MAP_XFER_NONE;
     dl->xferBegun = false;
+
+    /* The blob carries the square this slot holds for each pill, and nothing
+     * about whether the pill is still on it; installing one marks every square
+     * as confirmed. The full-sync pill block is what corrects that, so make
+     * this slot's next snapshot a full sync rather than leave a pill drawn on
+     * a square it has left for up to a full-sync interval. */
+    if (sim != NULL && slot >= 0 && slot < MAX_TANKS) {
+        sim->lastFullSyncTick[slot] = 0;
+    }
 
     /* Unicast, not published: only this slot has just installed a blob, and
      * the fill says nothing while every item is on the map. */

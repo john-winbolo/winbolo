@@ -24,10 +24,12 @@ must be quoted.
 - [Script uploads](#script-uploads)
 - [Network and ports](#network-and-ports)
 - [Bots and brains](#bots-and-brains)
+- [Bot Hosts](#bot-hosts)
 - [Bot names](#bot-names)
 - [Teams](#teams)
 - [Brain debugging and profiling](#brain-debugging-and-profiling)
 - [Map rotation and shutdown](#map-rotation-and-shutdown)
+- [Pausing the game or the AI players](#pausing-the-game-or-the-ai-players)
 - [Logging and recording](#logging-and-recording)
 - [Testing and debug options](#testing-and-debug-options)
 
@@ -136,12 +138,14 @@ returns to the lobby.
 
 | Option | Value | Default | What it does |
 |---|---|---|---|
-| `-nolobby` | none | off | No lobby: the game starts as soon as the server is up. Turns off the empty-server reset (`-noemptyreset`). |
-| `-autolock` | none | off | The lobby starts with "lock the game when it starts" turned on. |
+| `-nolobby` | none | off | No lobby: the game starts as soon as the server is up. Turns off the empty-server reset to the lobby. With `-pausewhenempty`, `-emptyresetmins` and `-noemptyreset` still say what happens after the last human player leaves (see `-pausewhenempty`). |
+| `-autolock` | none | off | The lobby starts with "lock the game when it starts" turned on. A player who joined from the web client and leaves a locked game cannot rejoin it. |
 | `-ranked` | none | off | The lobby starts flagged Ranked. Also turns on `-autolock`. A ranked game allows no scripts, so with `-mod`, `-mod-required` or `-mod-locked` the server prints a warning and the lobby is not ranked. A ranked game has no bots: `-bots` is ignored, with a warning. |
 | `-openhost` | none | off | The lobby starts with Open Host on, so any connected player can change lobby settings. |
+| `-noguests` | none | off | Stops players who are not signed in to WinBolo.net joining from the web client as guests; they may by default. The server only tells WinBolo.net; WinBolo.net refuses guest join codes for a server that does not allow guests, and a ranked game never takes guests. Needs WinBolo.net. It is not a lobby setting and cannot be changed while the server runs. |
 | `-firstjoinhost` | none | off | On an empty server the next player to join becomes host. When the host leaves, the next player to join takes the place. |
-| `-lock <list>` | comma-separated names | none | Lobby settings no one can change, the host included. The names are `gametype`, `ai`, `mines`, `timelimit` (or `limit`), `autolock`, `password`, `ranked`, `openhost`, `map`, `pillview`, `baseview`, `allyview`, `classicmode`, `alliesintrees`, `overviewwindow`, `lineofsight`, `smartpings`, `mods`, `positionalsound`. An unknown name prints a warning and is skipped. Locking `pillview`, `baseview`, `allyview`, `alliesintrees`, `overviewwindow`, `lineofsight` or `positionalsound` also locks `classicmode`, because classic mode writes those values. Example: `-lock gametype,ranked,map`. |
+| `-playerpauses <N>` | `0` to `3` | `2`, or `0` with `-ranked` | The number of times each human player may pause the game for everyone in one game. `0` means players cannot pause. On a lobby server it is the starting value of the lobby's Pauses per player setting: the host can change it, and an emptied lobby goes back to it. A number outside `0` to `3`, or no number, stops the server at startup with an error. |
+| `-lock <list>` | comma-separated names | none | Lobby settings no one can change, the host included. The names are `gametype`, `ai`, `mines`, `timelimit` (or `limit`), `autolock`, `password`, `ranked`, `openhost`, `map`, `pillview`, `baseview`, `allyview`, `classicmode`, `alliesintrees`, `overviewwindow`, `lineofsight`, `smartpings`, `mods`, `positionalsound`, `mappillheat`. An unknown name prints a warning and is skipped. Locking `pillview`, `baseview`, `allyview`, `alliesintrees`, `overviewwindow`, `lineofsight` or `positionalsound` also locks `classicmode`, because classic mode writes those values. Example: `-lock gametype,ranked,map`. |
 | `-maxplayers <N>` | `1` to `16` | `16` | Most players on the server at once. `0`, a negative number or a number above 16 means 16. |
 | `-maxspectators <N>` | `0` to `255` | `16` | Most spectator connections. `0` turns spectating off. A negative number means 16; a number above 255 means 255. |
 | `-specdelay <S>` | seconds, `0` to `65535` | `90` | How far behind the game spectators see it. `0` shows it live. A negative number means 90. |
@@ -164,6 +168,7 @@ lobby settings; the options set the value the lobby starts with.
 | `-lineofsight` | none | off | Buildings and stands of trees block sight inside the overview's live block. |
 | `-positionalsound` | none | off | Sounds tell each player which side they came from and roughly how far away they are. Off means every sound is centred. |
 | `-smartpingsoff` | none | off | The server refuses smart pings. Not changed by `-classicmode`. |
+| `-mappillheat` | none | off | Every game starts each pillbox at the fire rate its map gives it. Off means every pillbox starts at the normal rate, whatever the map says. A host can still change it in the lobby for one map, and a map change puts it back to this. `-lock mappillheat` stops a host changing it. |
 | `-classicmode` | none | off | Classic Bolo view: `-pillview key`, `-baseview off`, `-allyview off`, allies in trees off, overview window `classic`, line of sight off and positional sound off, in place of whatever those options say. The lobby cannot change them while classic mode is on. |
 
 An unknown mode word prints a warning and uses that option's default. A
@@ -251,8 +256,11 @@ players add bots when `-ai` is not `no`. `-bots` does not change `-ai`.
 
 | Option | Value | Default | What it does |
 |---|---|---|---|
-| `-bots <N>` | `0` to `16` | `0` | Number of bots the server adds when it starts. They run the `-brain` brain, or the default brain (see below). A number above 16 means 16; with `-maxbots` the number is cut to that limit, with a warning. On a ranked server (`-ranked`) the server prints `Warning: -bots <N> ignored: a ranked game has no bots` and adds none. |
-| `-maxbots <N>` | `0` to `16` | `0` (no limit) | Most bots in the lobby. Limits players' Add Bot requests and `-bots`. A negative number or one above 16 means no limit. |
+| `-bots <N>` | `0` to `16` | `0` | Number of bots the server adds when it starts. They run the `-brain` brain, or the default brain (see below). A number above 16 means 16. `-botcapacity` and `-maxbots` do not limit it. A bot with no team from `-allybots` or `-teams` gets its team from the lobby's join rule when it is created, the same as a bot added in the lobby. On a ranked server (`-ranked`) the server prints `Warning: -bots <N> ignored: a ranked game has no bots` and adds none. |
+| `-botcapacity <N>` | `0` to `16` | from the CPU test | The most bots the server runs in its own process (its bot slots); `0` means none. Skips the CPU speed test. Without it the server runs the 2 s test the first time its lobby opens (once for each version; the result is stored, and `WINBOLO_CPU_SPEED_FILE` names the file) and asks the bot brain. Players see a warning when Add Bot goes past it, but it does not stop them; `-bots` and scenario bots are not capped. It locks the lobby's Server bot slots at N. With Bot Hosts, bots past the server's slots go to a host with room (see [Bot Hosts](#bot-hosts)). |
+| `-maxbots <N>` | `0` to `16` | none | Another name for `-botcapacity <N>`: the same setting and the same range. It is not a limit on the bots in the game. When both are given, `-botcapacity` wins, and a note says so. |
+| `-botcapacity-max <N>` | `0` to `16` | `-botcapacity` when given, else logical CPUs - 1 | With dynamic slots (`-bothost-dynamic-slots 1`), the server's ceiling for its own bots. |
+| `-cputest` | none | off | Runs the 2 s CPU speed test (a fixed workload on one thread, then on every logical core), prints one line to read and one line of JSON, and exits without starting a server. Exits 0 when every check value matched, 1 when not. |
 | `-brain <path>` | path to a brain's `init.lua` | see below | The brain every bot runs. |
 | `-mode <key>` | a mode key from the brain's `modes.txt` | see below | Mode for the `-bots` bots. Passed to the brain as a `mode=<key>` token. A key the brain does not declare, or no value, prints a warning and uses the default. |
 | `-difficulty <key>` | a level key of the mode, or `easy`, `medium`, `hard` | the mode's own default | Difficulty for the `-bots` bots. Passed to the brain as a `difficulty=<key>` token. A word that is not a level of the mode prints a warning and uses the default. |
@@ -279,6 +287,57 @@ so a scenario that names its own game type decides it.
 under [Teams](#teams) and the options under
 [Brain debugging and profiling](#brain-debugging-and-profiling) only take
 effect when the server has a brain, given with `-brain` or found as above.
+
+## Bot Hosts
+
+A Bot Host runs some of the server's bots on another computer: a
+`WinBoloBotHost` program, or the Bot Host built into each player's client.
+The server places each bot on itself or on a host with room, and moves bots
+when a place is slow. A player's client offers the bots its computer can
+run, and gives them back when the player leaves; a player turns it off with
+Max slots 0.
+
+| Option | Value | Default | What it does |
+|---|---|---|---|
+| `-bothostkey <key>` | up to 64 characters | none | Lets `WinBoloBotHost` programs that give this key run this server's bots. |
+| `-bothosts <ip[:port],...>` | a list, `@file` or a file name | none | The `WinBoloBotHost` programs this server may use. A file has one entry per line, with `#` comments. The port is the host's `--listen` port. The server asks them for free slots at start, after each game and when a player joins an empty lobby. With `-bothostkey` too, a listed host must also give the key; without it the list alone is the proof. IPv4 only. |
+| `-noplayerbothosts` | none | off | Does not let players' clients run this server's bots. |
+| `-bothost-slots <name>=<n>` | `0` to `16` | none | Gives Bot Host `<name>` (its listed name, or the player's name for a player's own host) at most n bots. It can only lower the slots the host offers, and it locks that host's lobby slot box. Give each host once; several flags are allowed. The game bot limit (lobby Add Bot) is the server's bot slots plus each Bot Host's; a host on the same computer as the server or as another counted host counts 0. |
+| `-bothost-code <official\|custom>` | `official`, `custom` | `official` | `official`: no brain file goes to a Bot Host, and a bot runs on a host only when the host's own install holds its brain, file for file. `custom`: hosts download this server's brain files (a player's built-in host built to run only official brains still takes none). |
+| `-bothost-enforce-server-limit <0\|1>` | `0`, `1` | `1` | `1`: no bot is placed on the server past its own slots, and a bot past them moves to a good Bot Host with a slot. With no such host every bot runs on the server, and the players are told once that the bots may play worse. The one exception: while a game with no scenario runs, a bot that comes back from a Bot Host (for example when the player whose computer ran it leaves) past the server's limit (its bot slots, or the `-bots` count when that is more) is frozen, and leaves the game after 60 s frozen. The bot frozen longest runs again first when the server or a Bot Host has a slot. `0`: the placement puts bots on the server past its slots. |
+| `-bothost-stale-keys-ms <ms>` | number | `500` | A Bot Host bot that gets no input for this long lets go of its keys (its tank stops turning and driving) until input comes again. `0` turns it off. |
+| `-bothost-nomove` | none | off | No bot moves between the server and the Bot Hosts while a game runs: each bot is placed once and stays there. A fall-back to the server still happens. For brain-debug games. |
+| `-bothost-spread-even` | none | off | The old even spread: bots also move between hosts that run them well, to even out their counts and lag. Without it a bot stays where it runs well, and only the rest go to Bot Hosts. |
+| `-bothost-small-slots <n>` | number | `2` | A Bot Host with n slots or fewer fills a little later. |
+| `-bothost-small-bias <f>` | `0` to `1` | `0.25` | How many slots fewer such a host counts. |
+| `-bothost-lag-ref-ms <ms>` | number | `100` | Lag counted in bot placement: a host scores 1 + lag / ms times more. `0`: lag is not counted. |
+| `-bothost-lag-max-ms <ms>` | number | `300` | A host with more lag gets no new bots while one with less has room. `0`: no ceiling. |
+| `-bothost-overrun-pct <f>` | percent | `0.5` | The target rate: a host whose bots overrun more than f% of their thinks in the window gives one bot to a better host, and its limit drops to its bots - 1 for the game. `0` turns the check off. |
+| `-bothost-overrun-emergency-pct <f>` | percent | `5` | At f% or more, a bot may move to any host below the target rate or at half the source rate, with no stay time. `0`: no emergency rule. |
+| `-bothost-overrun-gain <f>` | number | `0.5` | A bot with m moves needs a target at most f^(m+1) times the source rate. |
+| `-bothost-overrun-stay-secs <s>` | seconds | `30` | After its first move a bot stays s seconds before the next. |
+| `-bothost-overrun-stay-factor <f>` | number | `2` | Each further move multiplies that stay time by f. |
+| `-bothost-overrun-window-secs <s>` | seconds | `30` | The rate is the overruns over the thinks of the last s seconds. |
+| `-bothost-overrun-step-secs <s>` | seconds | `30` | At most one move or raise per host in this time. A host over the target rate waits s / (rate / target) between moves. |
+| `-bothost-overrun-step-min-secs <s>` | seconds | `5` | The shortest wait between two moves off one host. A value at or above the step time gives the fixed step time. |
+| `-bothost-free-batch <0\|1>` | `0`, `1` | `1` | `1`: a host whose free CPU is short by n bots gives up to n bots in one step. `0`: one bot a step. |
+| `-bothost-free-sample-secs <s>` | seconds | `5` | How often the free CPU of each host computer is read. |
+| `-bothost-free-history-secs <s>` | seconds | `300` | How much free CPU history is kept for a raise. |
+| `-bothost-dynamic-slots <0\|1>` | `0`, `1` | `1` | `1`: each place (the server, each Bot Host) has a live bot limit between its start and its ceiling. It goes up while the place has free CPU, low lag and no overruns, and down by the overrun rules. `0`: fixed slots. Off in a determinism run (`-seed` with `-brain-lua-seed` and `-brain-no-budget-kill`). |
+| `-bothost-dynamic-above-limit <0\|1>` | `0`, `1` | `0` | `0`: a live limit stops at the chosen limit (the lobby's Server bot slots or Max slots, or the brain's answer); only bots with no room under any limit go past one, to the place with the most CPU room. `1`: a limit may go up to the old ceiling (`-botcapacity-max`, a Bot Host program's `--slots-max`). |
+| `-bothost-client-start <N>` | `0` to `16` | `2` | The bots a player's computer starts a game with. `0`: its Max slots. |
+| `-bothost-raise-reserve-pct <p>` | percent | `25` | The server and each Bot Host program try to keep p% CPU free: no raise and no new bot that would take the free CPU under it; under it, one bot each step time goes to a place with room. A Bot Host's `--cpu-reserve` is used for that host. With no room the bots stay and may push the CPU past it. |
+| `-bothost-client-reserve-pct <p>` | percent | `25` | The same for a player's computer. |
+| `-bothost-reserve-recent-secs <s>` | seconds | `10` | A place is under its reserve only when the free CPU average of its full window and of its last s seconds are both under it, so a short dip that has ended moves no bot. `0`: only the full window. |
+| `-bothost-raise-lag-max-ms <ms>` | number | `200` | No raise for a host with more lag. `0`: no lag check. |
+| `-bothost-raise-step <N>` | number | `2` | The most bots one raise adds. |
+| `-bothost-raise-after-cut-secs <s>` | seconds | `120` | No raise within s seconds of a step down. |
+| `-bothost-carry-limit <0\|1>` | `0`, `1` | `1` | `1`: a place's limit carries into the next game. `0`: each game starts at the start. |
+| `-bothost-keel` | none | off | The KEEL values of all the dynamic slot options above (fixed slots, no reserve). An option given as well still counts. |
+| `-record-bothost-data` | none | off | Writes the bot placement probes, free CPU readings and decisions into the round log (`.wbv`). |
+
+Every Bot Host must be built from the same version as the server: the Bot
+Host packets and control messages change between versions.
 
 ## Bot names
 
@@ -360,16 +419,76 @@ directory.
 
 | Option | Value | Default | What it does |
 |---|---|---|---|
-| `-autoclose` | none | off | The server quits when all players have left the game. |
+| `-autoclose` | none | off | The server quits when all human players have left the game. Bots and spectators do not count: a server with bots quits when its last human player leaves, and a server that only ever had bots never quits for being empty. With `-pausewhenempty` the server quits when the `-emptyresetmins` time is up instead, also with `-noemptyreset`, and a human player who joins in that time keeps it open. With `-maprotate` the server does not quit; it starts a new game instead. |
 | `-quitonwin` | none | off | The server quits when a player or alliance wins. |
-| `-maprotate` | none | off | No-lobby map rotation: when a player or alliance wins, or the server empties, every player is disconnected, the next `-mapdir` map is loaded and a new game starts. The server never quits by itself; stop it with Ctrl-C or the `quit` command. Turns on `-nolobby`, and needs `-mapdir`: without it the server does not start. |
-| `-noemptyreset` | none | off | Turns off the reset of an empty server to the lobby. |
-| `-emptyresetmins <N>` | minutes | `5` | How long the server must be empty before it resets to the lobby. `0` or a negative number keeps the default. |
+| `-maprotate` | none | off | No-lobby map rotation: when a player or alliance wins, or the last human player leaves, every player is disconnected, the next `-mapdir` map is loaded and a new game starts. Bots and spectators do not count as players here: a server that only ever had bots never rotates for being empty. With `-pausewhenempty` the rotation for an empty server waits for the `-emptyresetmins` time, and with `-noemptyreset` too there is no rotation for an empty server: the game is paused where it stands. The server never quits by itself; stop it with Ctrl-C or the `quit` command. Turns on `-nolobby`, and needs `-mapdir`: without it the server does not start. |
+| `-noemptyreset` | none | off | Turns off the reset of an empty server to the lobby. With `-pausewhenempty` on a no-lobby server: no new game starts when the empty time is up; the game is paused where it stands. `-autoclose` still quits the server then. |
+| `-emptyresetmins <N>` | minutes | `5` | How long the server must be empty before it resets to the lobby. `0` or a negative number keeps the default. With `-pausewhenempty` on a no-lobby server: how long the game runs on after the last human player leaves, before a new game starts or `-autoclose` quits the server. |
+| `-pausewhenempty` | none | off | No-lobby servers only. The game starts paused and starts when the first human player joins. Empty here means no human player: bots and spectators do not count, unlike the lobby empty reset, where bots count as players. Without it, a no-lobby game starts at once and any bots play from the start. A game that is waiting does not advance, so `-ticks` and `-ticklimit` do not count down until a human player joins. After the last human player leaves, the game runs on for `-emptyresetmins` (default 5 minutes). A human player who joins in that time plays on in the same game, and the time starts again when they leave. When the time is up a new game starts and waits for a human player: on the next `-mapdir` map with `-maprotate`, on the same map without it. With `-autoclose` (and no `-maprotate`) the server quits instead. With `-noemptyreset` there is no new game: the game is paused where it stands and goes on when a human player joins, unless `-autoclose` quits the server. On a lobby server it does nothing, because the lobby already waits for players. |
 | `-ticks <N>` | game ticks | `0` (no limit) | The server exits after N game ticks of play. A game tick is 20 ms, 50 a second. |
 | `-ticklimit <N>` | game ticks | `0` (no limit) | Ends the game after N game ticks of play, but does not exit. With a lobby, the server returns to the lobby. |
 | `-finaljson <F>` | file, or `-` | none | When the game reaches its final end (as `-ticks` makes it do), writes one JSON snapshot of the final state of the game (every tank, pillbox and base, and the winner). `-` writes it to stdout. Nothing is written when the server is stopped by hand. |
 | `-snapjson <F>` | file, or `-` | none | Writes the same snapshot every `-snapinterval` ticks, one JSON object per line, with `"reason":"snapshot"`. The file is emptied when the server starts, and a last line with `"reason":"final"` is added at the same final end. Without a positive `-snapinterval` the server prints a warning and writes nothing. |
 | `-snapinterval <N>` | game ticks | `0` (off) | How often `-snapjson` writes a snapshot. |
+
+## Pausing the game or the AI players
+
+These are commands typed at the server console while the server runs, not
+command-line options. A manual pause comes only from the server's own
+console or its own `-cmd-stdin`, and no player can end one.
+
+Each human player with a tank may pause the whole game twice in one game.
+`-playerpauses` or the lobby's Pauses per player setting changes that
+number, and at none players cannot pause. A server started with `-ranked`
+starts at none. A player who leaves and joins again has every pause again, and
+so does a new game. A player's pause lasts at most 2 minutes. The
+player who paused may resume at any time, and any other human player after
+30 seconds. When the pause ends, by a resume, the time limit or the player
+who paused leaving, a 3 second countdown runs with the game still paused,
+and then the game resumes. For 60 seconds after that nobody may pause.
+Nobody may pause in the lobby, in the start countdown, at game over or
+while the game is already paused. `resumegame` also ends a player's pause:
+its countdown starts at once. A `pausegame` during a player's pause holds
+the game after the player's pause ends, until `resumegame`.
+Players can start and answer a vote to go back to the lobby or to
+surrender while the game is paused, and a vote still fails
+after 60 seconds. A vote that passes in a pause runs the usual 7 second
+countdown with the game still paused and then ends the game and returns
+to the lobby without resuming; a player's pause ends with the game, and a
+`pausegame` pause stays on until `resumegame`.
+
+| Console command | `-cmd-stdin` op | What it does |
+|---|---|---|
+| `pausebots` / `resumebots` | `pause_bots` / `resume_bots` | Stops or restarts every bot. The bots' tanks brake to a stop; human players and the game go on. |
+| `pausegame` / `resumegame` | `pause_game` / `resume_game` | Stops or restarts the whole game for everyone. Nothing moves, and the game clock and `-ticklimit` stand still. Players stay connected and can chat. |
+| `pausestatus` (or `botstatus`) | `pause_status` | Shows what is paused, why, and for how many seconds. |
+
+A manual pause stays on until the matching resume command. A human who
+joins does not end it. A manual pause also stays on over a game end, a map
+change and a return to the lobby: the next game starts paused. A manual
+game pause stops the return to the lobby when the last human leaves,
+because that return is part of the game tick. Bots count as players for
+the lobby empty-server reset, so a paused bot game does not reset.
+`-autoclose` and the `-maprotate` empty rotation count human players
+only. Players and spectators see a note on the screen while a pause is
+on.
+
+With `-pausewhenempty` (see [Map rotation and
+shutdown](#map-rotation-and-shutdown)) a manual game pause still holds the
+game after a human joins: the game starts when the manual pause is also
+off. `pausestatus` shows the game as `paused (no human players, N s)`
+while it waits, or `paused (manual + no human players, N s)` when a manual
+pause is on too, and ends with `pause when empty: on` or `off`.
+
+With `-cmd-stdin`, a paused game's tick stands still, so every queued line
+runs at once, in file order. Put a `resume_game` line first if a later line
+needs game time. The same holds for `WinBoloHeadless --server --cmd-stdin`
+once the server has told it the game is paused. `WinBoloHeadless` itself
+refuses the four pause ops in both of its modes, and takes `pause_status`
+only with `--fast`. Its `player_pause` and `player_resume` ops send its own
+player's pause and resume, under the rules above, and are taken only with
+`--server`. `WinBoloDS -cmd-stdin` refuses them, as it refuses every op a
+player sends.
 
 ## Logging and recording
 

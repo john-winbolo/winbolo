@@ -94,6 +94,7 @@ add_library(server_sim_static STATIC
     sim/server_sim_callbacks.c
     sim/server_sim_snapshot.c
     sim/server_sim_round.c
+    sim/server_sim_result.c
     sim/server_sim_lifecycle_local.c
     sim/server_sim_maps.c
     sim/server_sim_vote.c
@@ -103,6 +104,7 @@ add_library(server_sim_static STATIC
     sim/server_sim_tick.c
     sim/server_sim_scenario.c
     sim/server_sim_memory.c
+    sim/server_sim_pause.c
 )
 
 bolo_apply_include_rules(server_sim_static sim_owner)
@@ -153,6 +155,7 @@ target_link_libraries(server_round_log_static PUBLIC server_sim_static)
 # compiled per target; this library is not, so it needs a second build.
 set(_server_static_sources
     geolookup.c
+    server_bothost_hosting.c
     server_console.c
     server_memreport.c
     server_lifecycle.c

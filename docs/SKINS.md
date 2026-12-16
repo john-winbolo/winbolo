@@ -676,3 +676,10 @@ shows an error in the settings panel. At startup it is different: if the saved
 skin cannot be opened (a `.wsf` on an unmounted drive, or a Workshop item still
 downloading) the game uses the built-in art and says so only in the log. Your
 choice is kept, and it applies again as soon as the files are there.
+
+The Log Viewer opened on its own has no skin setting. It reads the skin and
+the Tile detail chosen in the game when it starts, so a change made in the game
+shows the next time the Log Viewer is opened. It finds a skin in the skins
+folder above by itself. A Steam Workshop skin, or one kept beside the game, it
+opens from where the game last loaded it, so the game has to have run once with
+that skin chosen. Until then the Log Viewer draws the built-in art.

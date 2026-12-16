@@ -803,6 +803,71 @@ int botHostPlaceBadBatch(BotHostPlaceHost *hosts, int n, int smallSlots,
     return given;
 }
 
+/* ---- The slot floor ------------------------------------------------------ */
+
+int botHostPlaceRoomFor(const BotHostPlaceHost *hosts, int n, int i) {
+    int j, room = 0;
+    if (hosts == NULL) return 0;
+    for (j = 0; j < n; j++) {
+        if (j == i || !hosts[j].open) continue;
+        if (hosts[j].slots > hosts[j].bots) {
+            room += hosts[j].slots - hosts[j].bots;
+        }
+    }
+    return room;
+}
+
+int botHostSlotFloor(int bots, int roomElsewhere) {
+    if (roomElsewhere < 0) roomElsewhere = 0;
+    if (bots <= roomElsewhere) return 0;
+    return bots - roomElsewhere;
+}
+
+int botHostPlaceSlotFloor(const BotHostPlaceHost *hosts, int n, int i) {
+    if (hosts == NULL || i < 0 || i >= n) return 0;
+    return botHostSlotFloor(hosts[i].bots, botHostPlaceRoomFor(hosts, n, i));
+}
+
+bool botHostSlotFloorRefuses(int value, int floor, int cur) {
+    if (value >= floor) return false;
+    /* A raise (or the value in use) is never refused. */
+    if (cur >= 0 && value >= cur) return false;
+    return true;
+}
+
+int botHostDynCapExtra(const BotHostDynCapPlace *places, int n,
+                       int gameBots, int *extra) {
+    int i, need = gameBots, given = 0;
+    if (places == NULL || extra == NULL || n <= 0) return 0;
+    for (i = 0; i < n; i++) {
+        extra[i] = 0;
+        if (places[i].open) {
+            need -= places[i].chosen > 0 ? places[i].chosen : 0;
+        } else {
+            need -= places[i].bots > 0 ? places[i].bots : 0;
+        }
+    }
+    while (need > 0) {
+        int best = -1, bestRoom = 0;
+        for (i = 0; i < n; i++) {
+            int room;
+            if (!places[i].open) continue;
+            if (places[i].chosen + extra[i] >= places[i].ceiling) continue;
+            room = (places[i].fits >= 0 ? places[i].fits - places[i].chosen
+                                        : 0) - extra[i];
+            if (best < 0 || room > bestRoom) {
+                best = i;
+                bestRoom = room;
+            }
+        }
+        if (best < 0) break;
+        extra[best]++;
+        given++;
+        need--;
+    }
+    return given;
+}
+
 /* ---- No quick way back ------------------------------------------------- */
 
 void botHostTrailReset(BotHostTrail *t) {
@@ -945,6 +1010,24 @@ void botHostOverrunSetStart(BotHostOverrunState *st, int start, int ceiling,
 int botHostOverrunLimit(const BotHostOverrunState *st, int slots) {
     if (st == NULL || st->limit < 0 || st->limit >= slots) return slots;
     return st->limit;
+}
+
+int botHostLiveTableSlots(const BotHostOverrunState *st,
+                          const BotHostOverrunCfg *cfg, int slots,
+                          int extra, int ceiling) {
+    int lim;
+    if (slots < 0) slots = 0;
+    if (!botHostOverrunDynamic(st, cfg)) {
+        return botHostOverrunLimit(st, slots);
+    }
+    /* The server's live limit may be above its own slots. */
+    if (st->limit > slots) slots = st->limit;
+    lim = botHostOverrunLimit(st, slots);
+    if (extra > 0) {
+        lim += extra;
+        if (lim > ceiling) lim = ceiling;
+    }
+    return lim;
 }
 
 static int ovrClamp(int v, int lo, int hi) {

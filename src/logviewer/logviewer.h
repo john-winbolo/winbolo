@@ -263,6 +263,16 @@ typedef struct LogViewerState {
 void logViewerRun(struct SDL_Window *window, struct SDL_Renderer *renderer,
                   const char *logPath, bool fromMainMenu);
 
+/* Called by the loops of logViewerRun, logViewerRunFromMemory and
+ * spectatorRun once after each frame they present. Null by default, and null
+ * means no call: the standalone Log Viewer leaves it so, and the web Log
+ * Viewer has a loop of its own that does not read it. WinBolo on the desktop
+ * sets it once at startup to the Frame rate setting's wait, because these
+ * loops draw on the game's renderer there. The game cannot include this
+ * header (its types and the viewer's have the same names), so winbolo.c
+ * declares the pointer by hand; keep the two the same. */
+extern void (*logViewerFrameEndHook)(void);
+
 /* The standalone viewer's -size: the text after it, "WxH", opens the window
  * with a drawing area of exactly that many pixels and keeps it that size,
  * for recording the screen (lv_window_size.h). Call before logViewerRun. A
@@ -275,9 +285,21 @@ void logViewerSetWindowSizeText(const char *text);
  * plain quit event instead, which only ends the viewer. */
 void logViewerRequestAppQuit(void);
 
+/* "Return to main menu" from the macOS menu bar: ends the viewer and not the
+ * application.  It pushes the plain quit event and notes that it did, because
+ * the menu bar stays usable while the game's Settings window is up over the
+ * viewer, and that window hands back every quit it sees as the same plain
+ * event, the close box's included. */
+void logViewerRequestReturn(void);
+
 /* Did the run that just returned end because the player quit?  Only the
  * embedded caller asks; it hands the answer to windowSetQuitting(). */
 bool logViewerAppQuitRequested(void);
+
+/* The host's settings window: LogViewerSettingsFn and
+ * logViewerSetSettingsHandler. In a header of its own so gamefront.c, which
+ * cannot include this one, reads the same declaration. */
+#include "logviewer_settings.h"
 
 /* Full screen for the viewer's window: can it be turned on and off here
  * (not on a Steam Deck or a tablet), is it on, and the command itself, which
@@ -303,8 +325,12 @@ void logViewerRunFromMemory(struct SDL_Window *window, struct SDL_Renderer *rend
  * still holds the decoder singleton. viewW/viewH are the host's image rect in
  * pixels; the tile grid is sized to it and re-fitted by lvEmbedSetViewportSize.
  * lvEmbedFrameTexture updates the render target when the decode timers asked
- * for it and reports the texture plus the visible slice within it (src rect in
- * texture pixels), clearing and presenting nothing. Wheel coordinates are
+ * for it and reports the texture plus the visible slice within it, clearing and
+ * presenting nothing. The texture's size and the slice are in pixels of the map
+ * at 1x, 16 a square; the texture itself holds lvEmbedTexelScale of its pixels
+ * to each of them (more than one when the reel is zoomed in, so the map is
+ * sharp), so UVs made from the reported numbers are right, and a host reading
+ * the texture's pixels multiplies the slice by it. Wheel coordinates are
  * image-local; pan deltas are host screen pixels measured from lvEmbedPanBegin,
  * and a non-zero delta turns off following the tank lvEmbedFocusPlayerByName
  * picked. lvEmbedGetZoomLevel reports the scale the slice is drawn at, so a host can
@@ -335,6 +361,7 @@ void lvEmbedSetViewportSize(int viewW, int viewH);
 bool lvEmbedFrameTexture(void **outTexture, int *outTexW, int *outTexH,
                          int *outSrcX, int *outSrcY, int *outSrcW, int *outSrcH);
 float lvEmbedGetZoomLevel(void);
+int  lvEmbedTexelScale(void);
 int  lvEmbedTankLabelCount(float pxPerSourcePx);
 bool lvEmbedTankLabel(int index, void **outTexture, int *outX, int *outY,
                       int *outW, int *outH);

@@ -1657,6 +1657,49 @@ bool skinSetActive(const char *id) {
     return true;
 }
 
+bool skinSetActiveFromPath(const char *id, const char *path) {
+    bool ok;
+
+    if (!id || id[0] == '\0' || SDL_strcasecmp(id, "default") == 0) {
+        skinSetActive("");
+        return false;
+    }
+    if (id != s_requestedId) {
+        SDL_strlcpy(s_requestedId, id, sizeof(s_requestedId));
+    }
+
+    /* Held until the replacement is open, as in skinSetActive. */
+    skinSourceLock();
+    if (s_activeSource) {
+        skinSourceClose(s_activeSource);
+        s_activeSource = NULL;
+    }
+    s_activeId[0] = '\0';
+    if (path && path[0] != '\0') {
+        s_activeSource = skinSourceOpen(path);
+        if (s_activeSource) {
+            SDL_strlcpy(s_activeId, id, sizeof(s_activeId));
+        }
+    }
+    ok = s_activeSource != NULL;
+    skinSourceUnlock();
+    return ok;
+}
+
+bool skinGetActivePath(char *out, size_t outLen) {
+    bool ok = false;
+
+    if (!out || outLen == 0) return false;
+    out[0] = '\0';
+    skinSourceLock();
+    if (s_activeSource && SDL_strlen(s_activeSource->path) < outLen) {
+        SDL_strlcpy(out, s_activeSource->path, outLen);
+        ok = true;
+    }
+    skinSourceUnlock();
+    return ok;
+}
+
 const char *skinGetActive(void) {
     return s_activeId;
 }

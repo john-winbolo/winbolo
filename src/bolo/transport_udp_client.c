@@ -672,7 +672,8 @@ static uint64_t unpackConnId(const uint8_t *buf) {
 }
 
 /* Build an input packet into buf, returns length.
- * Wire layout: [header 8][connId 8][count 1][29-byte inputs…]. */
+ * Wire layout: [header 8][connId 8][count 1][21-byte inputs…]
+ * (INPUT_PACKET_WIRE_SIZE each). */
 static int buildInputPacket(TransportUdpClientCtx *c, uint8_t *buf) {
     int offset;
     int i, count;
@@ -1627,10 +1628,10 @@ static void clientSimApplyControlOrdered(TransportUdpClientCtx *c,
 
 /* Map resync (desync recovery) timing/limits. localTick runs at 100/s. */
 #define MAP_RESYNC_REQUEST_RESEND_TICKS 75   /* ~0.75s between request resends */
-#define MAP_RESYNC_GRACE_TICKS         1000  /* ~10s = 2 full-sync intervals */
+#define MAP_RESYNC_GRACE_TICKS         1000  /* ~10s = 4 full-sync intervals */
 #define MAP_RESYNC_MAX_ATTEMPTS        10    /* give up + disconnect after this */
 /* Require this many consecutive full-sync checksum mismatches before requesting
- * a resync. Full-syncs are FULL_SYNC_INTERVAL ticks apart (~5s), while a
+ * a resync. Full-syncs are FULL_SYNC_INTERVAL ticks apart (~2.5s), while a
  * transient divergence from in-flight reliable CHANNEL_MAP events self-resolves
  * within ~1 RTT — far inside a single full-sync — so a short debounce drops the
  * spurious resync yet still recovers a divergence that genuinely persists. */
@@ -3399,14 +3400,22 @@ static void udpClientProcessPacket(TransportUdpClientCtx *c,
          * MAX_SNAPSHOT_EVENTS. A running tick can send about twice that
          * across the two channels, and what a drain leaves in the effect
          * channel's 64-deep ring is evicted by the next tick's burst rather
-         * than waiting like a reliable segment does. */
+         * than waiting like a reliable segment does.
+         *
+         * The two drains share the one snapshotEvents array, so each takes
+         * an event off its channel only while the array has room for it:
+         * the game drain counts what is already staged, the map drain
+         * counts the game events as well. An event taken off a channel has
+         * been acknowledged and is never sent again, so one the splice then
+         * had no room for was lost for good; one left on its channel is
+         * drained with the next snapshot. */
         {
             GameEvent chanGameEv[MAX_SNAPSHOT_EVENTS];
             uint8_t chanBuf[CHANNEL_MAX_SEG];
             uint16_t chanLen;
             int chanCount = 0;
             int mapTailCount;
-            while (chanCount < MAX_SNAPSHOT_EVENTS &&
+            while (eventTailStartIdx + chanCount < MAX_SNAPSHOT_EVENTS &&
                    channelReceive(&c->channelMux, CHANNEL_GAME, chanBuf, &chanLen)) {
                 if (unpackGameEvent(chanBuf, chanLen, &chanGameEv[chanCount]) > 0) {
                     chanCount++;
@@ -3417,7 +3426,7 @@ static void udpClientProcessPacket(TransportUdpClientCtx *c,
              * splice places ahead of them (game-then-map order). Drop any event
              * tagged older than the installed map generation — a stale change a
              * resync already superseded. */
-            while (newEventCount < MAX_SNAPSHOT_EVENTS &&
+            while (newEventCount + chanCount < MAX_SNAPSHOT_EVENTS &&
                    channelReceive(&c->channelMux, CHANNEL_MAP, chanBuf, &chanLen)) {
                 GameEvent mapEv;
                 uint32_t evGen;
@@ -4240,11 +4249,11 @@ static void udpClientProcessPacket(TransportUdpClientCtx *c,
         memcpy(c->wbnServerKey, newKey, sizeof(c->wbnServerKey));
         if (keyChanged) {
 #ifdef __EMSCRIPTEN__
-            /* Web slot: reauth re-presents the single-use join_code, so only do
-             * it for the initial key (the one delivery that verifies the code).
-             * On later return-to-lobby rotations the server re-stamps the web
-             * identity itself, so we just adopt the new key and hand it to JS to
-             * refresh the shareable URL — no reauth, no re-mint. */
+            /* Web slot: reauth presents the join_code, so only do it for the
+             * initial key (the one delivery that hands the server the code).
+             * The server keeps the code and verifies it again itself on later
+             * return-to-lobby rotations, so we just adopt the new key and hand
+             * it to JS to refresh the shareable URL — no reauth, no re-mint. */
             if (wasEmpty) {
                 udpClientSendWbnReauth(c);
             }
@@ -5118,6 +5127,22 @@ Transport transportUdpClientCreate(ClientSim *clientSim,
      * ends with CTRL_LOBBY_SYNC_COMPLETE, which re-sets it true. */
     if (c->clientSim != NULL) {
         c->clientSim->lobbySyncSettled = false;
+        /* Forget any pause state from an earlier connection. The server's
+         * join sync carries CTRL_PAUSE_STATE only while a pause is on or
+         * players may pause, so nothing else would clear it; such a
+         * server's sync sets it again. Nothing of the new sync can have been
+         * applied yet: no packet has been sent. */
+        c->clientSim->serverPauseFlags  = 0;
+        c->clientSim->serverPauseReason = SIM_PAUSE_REASON_NONE;
+        c->clientSim->serverPauseWho    = SIM_PAUSE_WHO_NONE;
+        c->clientSim->serverPauseTimeLeftSec  = 0;
+        c->clientSim->serverPauseCountdownSec = 0;
+        c->clientSim->serverPauseCooldownSec  = 0;
+        c->clientSim->serverPausesPerPlayer   = 0;
+        memset(c->clientSim->serverPausesLeft, 0,
+               sizeof(c->clientSim->serverPausesLeft));
+        c->clientSim->serverPauseArrivedMs    = 0;
+        c->clientSim->serverPauseEventCount = 0;
     }
     c->joinAttempts = 0;
     c->haveJoinCookie = false; /* acquire a cookie via PACKET_JOIN_CHALLENGE */
@@ -5347,6 +5372,17 @@ uint16_t pingEwmaUpdate(PingEwma *e, uint16_t sample) {
         e->valueQ8 = (uint32_t)((int32_t)e->valueQ8 + delta / 4);
     }
     return (uint16_t)((e->valueQ8 + 128) >> 8);
+}
+
+bool transportUdpClientGetWbnServerKey(Transport *t, char *out, size_t outSize) {
+    TransportUdpClientCtx *c;
+    if (out == NULL || outSize == 0) return false;
+    out[0] = '\0';
+    if (t == NULL || t->ctx == NULL) return false;
+    c = (TransportUdpClientCtx *)t->ctx;
+    if (c->wbnServerKey[0] == '\0') return false;
+    snprintf(out, outSize, "%s", c->wbnServerKey);
+    return true;
 }
 
 uint16_t transportUdpClientGetPing(Transport *t) {

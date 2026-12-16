@@ -139,6 +139,27 @@ int brainCapacityLookup(const char *name, const char *version);
 int brainCapacityLookupName(const char *name);
 /* Keeps value (clamped) for name + version. Thread safe. */
 void brainCapacityStore(const char *name, const char *version, int value);
+
+/* The "less capacity" band: above the answer (full) and at most this
+   number, the bots play a little weaker (tiers 7-9); above it, much
+   weaker. A Lua brain gives it as the second result of
+   Brain.capacity_bands(machine, measured). */
+/* A brain's raw less answer made safe: ok false or a value that is not
+   finite, or full < 0, gives BRAIN_CAPACITY_UNKNOWN; any other value is
+   rounded down, clamped to BRAIN_CAPACITY_MIN..BRAIN_CAPACITY_MAX and
+   raised to full. */
+int brainCapacityLessFromAnswer(bool ok, double value, int full);
+/* Keeps less for name + version, beside the answer brainCapacityStore
+   kept (store that first; with no answer kept, nothing is kept). A less
+   below the answer is raised to it. BRAIN_CAPACITY_UNKNOWN clears it. A
+   new brainCapacityStore entry starts with no less. Thread safe. */
+void brainCapacityStoreLess(const char *name, const char *version, int less);
+/* The less kept for name + version, or BRAIN_CAPACITY_UNKNOWN. */
+int brainCapacityLookupLess(const char *name, const char *version);
+/* The less of the newest answer kept for name (the entry
+   brainCapacityLookupName reads), or BRAIN_CAPACITY_UNKNOWN. */
+int brainCapacityLookupNameLess(const char *name);
+
 /* Forgets every kept answer (tests, and a new speed test result). */
 void brainCapacityClear(void);
 

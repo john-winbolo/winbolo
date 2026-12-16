@@ -22,6 +22,39 @@ void serverSimStartGame(ServerSim *sim);
 void serverSimEnterLobby(ServerSim *sim);
 void serverSimReturnToLobby(ServerSim *sim);
 void serverSimEnterGameOver(ServerSim *sim);
+
+/* The round's result, for WinBolo.net (server/game_over). Defined in
+ * server_sim_result.c.
+ *
+ * serverSimRoundStaysBegin starts the round's list of stays with a stay for
+ * every seat that is taken; both round starts call it once the state reads
+ * running. serverSimRoundStayOpen adds one for a seat taken during the round
+ * and serverSimRoundStayClose ends the seat's stay when its player leaves,
+ * before the seat's name and team are cleared. Neither does anything outside
+ * a running round or for a seat with no stay to act on.
+ *
+ * serverSimRoundStayKeepKey copies the WinBolo.net key a seat holds into its
+ * stay. The server calls it just before winboloNetClientLeaveGame, which
+ * empties the seat's key.
+ *
+ * serverSimBuildGameResult fills out with the result of the round the sim
+ * is in or has just ended, for the reason given (a RETURN_REASON_* value).
+ * It reads the alliances, the teams, who owns what and the scenario's
+ * scores as they stand, so it is called before any of them is reset.
+ *
+ * serverSimReportGameOver builds the result and hands it to WinBolo.net,
+ * once per round: a second call for the same round does nothing, and nor
+ * does a call with no round running or just ended. The game-over edge
+ * calls it; the endings that never reach that edge (an empty server
+ * resetting or rotating, the server closing) call it themselves. */
+struct WbnGameResult;
+void serverSimRoundStaysBegin(ServerSim *sim);
+void serverSimRoundStayOpen(ServerSim *sim, BYTE playerNum);
+void serverSimRoundStayClose(ServerSim *sim, BYTE playerNum, bool wasBot);
+void serverSimRoundStayKeepKey(ServerSim *sim, BYTE playerNum);
+bool serverSimBuildGameResult(ServerSim *sim, uint8_t reason,
+                              struct WbnGameResult *out);
+void serverSimReportGameOver(ServerSim *sim, uint8_t reason);
 void serverSimLobbyCheckAllReady(ServerSim *sim);
 
 /* The lobby template, applied by the engine. Defined in
@@ -131,6 +164,10 @@ void serverSimSetLobbyEnabled(ServerSim *sim, bool enabled);
 void serverSimSetBotAiType(ServerSim *sim, aiType ai);
 void serverSimSetAutoLockOnGameStart(ServerSim *sim, bool v);
 void serverSimSetRanked(ServerSim *sim, bool v);
+/* Whether the host lets logged-out web players (guests) join. Startup
+ * only: no lobby setting changes it. The server only reports it to
+ * WinBolo.net, which applies it when it issues join codes. */
+void serverSimSetAllowGuests(ServerSim *sim, bool v);
 
 /* Apply ServerInstanceConfig's cfg-driven setter cluster onto sim.
  * Called by serverInstanceStartup (production) and
@@ -307,8 +344,10 @@ void serverSimLocalLobbySlotHeartbeat(ServerSim *sim, uint32_t tickCount);
  * server_sim_lifecycle_local.c.
  *
  * In the running state: BotTick, the sim tick, and on the running ->
- * game-over edge the beforeGameOver hook and then OnGameOver. In every
- * other state: the sim tick, PublishBalanceProposal, then on the countdown
+ * game-over edge the beforeGameOver hook and then OnGameOver. While the game
+ * is paused, serverSimPausedGameFrame in place of BotTick and the sim tick,
+ * and the same game-over edge when a passed vote's countdown ends in it. In
+ * every other state: the sim tick, PublishBalanceProposal, then on the countdown
  * -> running edge the beforeGameStart hook and OnGameStart (or CountdownTick
  * while the countdown goes on), on the game-over -> lobby edge the
  * beforeReturnToLobby hook and OnReturnToLobby, then LobbySlotHeartbeat and
@@ -341,5 +380,37 @@ typedef struct ServerSimLocalTickHooks {
 ServerLocalEdge serverSimLocalTick(ServerSim *sim, uint32_t tickCount,
                                    const ServerSimLocalTickHooks *hooks,
                                    double *outSimMs);
+
+/* The steps of serverSimLocalTick for the bot pause and the game pause
+ * (server_sim_pause.c, server_sim_tick.c; the pause API is in
+ * server_sim.h). */
+/* Once a frame, from serverSimLocalTick, in every state: counts the frames
+ * that the pause seconds are measured in, with -pausewhenempty decides
+ * whether the game waits for a human player, and runs a player's pause: its
+ * time limit, its countdown and the cooldown after it. */
+void serverSimPauseFrame(ServerSim *sim);
+/* A new game, from serverSimResetGameWorld: clears every player's count of
+ * pauses and the cooldown, and ends a player's pause that is on at once,
+ * with no countdown. */
+void serverSimPauseResetGame(ServerSim *sim);
+/* A game that ends while it is paused, from serverSimPausedGameFrame just
+ * before it enters game over: ends a player's pause that is on at once, with
+ * no countdown, as serverSimPauseResetGame does, so the log_Resume is in the
+ * recording before the game-over events close it and clients are told the
+ * pause is off. The counts and the cooldown are left to
+ * serverSimPauseResetGame. A manual pause is not touched. */
+void serverSimPauseEndForGameOver(ServerSim *sim);
+/* From serverSimRemovePlayer, before the seat is cleared: sets this slot's
+ * count of pauses to 0, so the next player in the slot has every pause, and
+ * when the leaving player has a pause on whose countdown has not started,
+ * the countdown starts at once. */
+void serverSimPauseNotePlayerLeft(ServerSim *sim, BYTE slot);
+/* A running frame of a paused game, in place of the bot tick and
+ * serverSimTick: clears the frame's event buffers and takes every queued
+ * input off without running it, so the tanks stay still and nothing builds
+ * up for the resume. It also runs the in-game votes and the return-to-lobby
+ * countdown of a passed vote, which may move the state to game over; the
+ * caller then runs the game-over edge as it does after a running tick. */
+void serverSimPausedGameFrame(ServerSim *sim);
 
 #endif

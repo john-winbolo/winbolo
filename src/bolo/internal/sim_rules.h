@@ -272,6 +272,11 @@ typedef struct SimRules {
                                         circle, the classic value
                                         (LGM_BLAST_SHAPE_*) */
 
+    /* ---- Starting pillbox speed ---- appended to preserve rule indices */
+    int32_t pill_start_from_map;     /* pillboxes start the game at the
+                                        speed the map file holds; 0 starts
+                                        every one at pill_attack_ticks */
+
 } SimRules;
 
 /*********************************************************

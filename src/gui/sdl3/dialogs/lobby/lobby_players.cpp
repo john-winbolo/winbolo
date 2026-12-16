@@ -45,6 +45,8 @@
 #include "dialog_footer.h"   /* WBUI cancel styling + CancelKeyPressed */
 #include "imgui_keysetup.h"  /* imguiKeySetupOpenInGame — the push-to-talk row's Change button */
 #include "imgui_settings.h"  /* imguiSettingsVoice* — the shared voice controls */
+#include "imgui_mute_widgets.h"  /* imguiPushDangerButton — the Block button */
+#include "imgui_report_player.h" /* reportPlayerStart / Render — Report, beside Block */
 #include "../../wb_theme.h"  /* g_theme / wbThemeColor — team tints, tag pills */
 extern "C" {
 #include "client_sim.h"      /* ClientSim + lobby getters; MAX_TANKS, BrainList, PingBand */
@@ -96,6 +98,16 @@ typedef struct LobbyPlayersState {
      * slot index like the bots': there is only ever one own row. */
     bool voiceRowExpanded = false;
 
+    /* Another player's row opened for its Block / Unblock sub-row, or -1.
+     * One at a time, like the bots'. blockFailed is a Block the saved list
+     * had no room for, shown in that sub-row until it closes. */
+    int  expandedPlayerSlot = -1;
+    bool blockFailed        = false;
+    /* Who was in that slot when the sub-row was opened. Block acts on the
+     * slot, so the sub-row closes when somebody else is in it. */
+    char    expandedPlayerName[PACKET_MAX_PLAYER_NAME] = "";
+    uint8_t expandedPlayerFlags = 0;
+
     /* Tab the trigger/shoulder tab-cycle wants selected next frame in the
      * tabbed lobby layout, or -1 for "no forced selection". Set from the
      * LT/RT (or native L1/R1) shift, applied via ImGuiTabItemFlags_SetSelected,
@@ -132,6 +144,8 @@ static void renderBotAiConfig(ClientSim *cs,
 #if defined(WINBOLO_VOICE)
 static void renderOwnVoiceConfig(ClientSim *cs, float s, float contentW);
 #endif
+static void renderPlayerBlockRow(ClientSim *cs, int slot, float s,
+                                 float contentW);
 
 /* ── Layout A — team-grouped player list ──────────────────────────
  * Renders players grouped under team headers with color tints from
@@ -700,8 +714,24 @@ static void renderBotHostMaxBox(int idx, const ClientBotHostRow *r,
     ImGui::AlignTextToFramePadding();
     ImGui::TextDisabled("%s", langGetText(STR_DLGLOBBY_BOTHOST_MAX_LABEL));
     ImGui::SameLine();
+    /* The slot floor: the bots this host runs that the other places have
+     * no room for. An old server sends none (0). The player's own box
+     * takes none: it is the off switch, so 0 stays one pick away. */
+    const int slotFloor = botHostMaxSlotsFloor(own, (int)r->slotFloor);
+    char floorTip[256];
+    lobbySlotFloorTip(floorTip, sizeof(floorTip), false,
+                      (int)r->slotFloorBots, slotFloor);
+    /* The capacity bands: full up to fits, less up to the host brain's
+     * "less capacity" top (none from an older server or host). */
+    const int less = (r->rowLimitsHave && r->limitLess > 0)
+                         ? (int)r->limitLess : -1;
+    char lessTip[256], limitedTip[256];
+    lobbySlotsBandTips(NULL, lessTip, sizeof(lessTip), limitedTip,
+                       sizeof(limitedTip));
     const int v = lobbyBotSlotsCombo("##bothostmax", value, preview, fits,
-                                     own, tip, false, overTip);
+                                     own, tip, false, overTip,
+                                     slotFloor, floorTip, less,
+                                     lessTip, limitedTip);
     if (v >= 0 && own) {
         char text[16];
         botHostMaxFormat(v, text, sizeof(text));
@@ -727,6 +757,58 @@ static const char *botHostRowName(const ClientBotHostRow *r) {
     return langGetText(STR_DLGLOBBY_BOTHOST_NO_NAME);
 }
 
+/* The slots the server gives a row: lowered by the row's override, and 0
+ * when its computer's slots go to another. */
+static int botHostRowEffSlots(const ClientBotHostRow *r, bool isServer) {
+    int effSlots = r->slots;
+    if (!isServer && r->rowSlotsHave) {
+        if (r->machineZero) {
+            effSlots = 0;
+        } else if (r->slotOverride != BOT_HOST_SLOT_OVERRIDE_NONE &&
+                   r->slotOverride < effSlots) {
+            effSlots = r->slotOverride;
+        }
+    }
+    return effSlots;
+}
+
+/* The group's one-line header: "Bot Hosts: 3 (bsmt, Lenovo, laptop,
+ * server) - 4 of 7 slots used". The names are cut with "..." when the line
+ * is wider than avail (or the names are longer than a message string), so
+ * it never wraps. */
+static void botHostSummaryLine(int count, const char *names, int used,
+                               int slots, float avail, char *out,
+                               size_t outSize) {
+    MessageArgs args = {};
+    args.number = count;
+    args.number2 = used;
+    args.number3 = slots;
+    size_t len = SDL_strlen(names);
+    bool cut = false;
+    if (len >= sizeof(args.string1)) {
+        len = sizeof(args.string1) - 4; /* room for "..." */
+        cut = true;
+    }
+    for (;;) {
+        /* Cut on a whole UTF-8 character. */
+        while (cut && len > 0 && ((unsigned char)names[len] & 0xC0) == 0x80) {
+            len--;
+        }
+        if (cut) {
+            char part[sizeof(args.string1)];
+            SDL_strlcpy(part, names, len + 1);
+            SDL_snprintf(args.string1, sizeof(args.string1), "%s...", part);
+        } else {
+            SDL_strlcpy(args.string1, names, sizeof(args.string1));
+        }
+        SDL_strlcpy(out, langGetTextFmt(STR_DLGLOBBY_BOTHOSTS_SUMMARY_FMT, &args),
+                    outSize);
+        if (len == 0 || ImGui::CalcTextSize(out).x <= avail) break;
+        len--;
+        cut = true;
+    }
+}
+
 static void renderBotHostGroup(ClientSim *cs, int myPlayerNum) {
     /* The player's own computer: its row is the one whose owner is this
      * player, while this computer's Bot Host runs. */
@@ -737,25 +819,52 @@ static void renderBotHostGroup(ClientSim *cs, int myPlayerNum) {
                             myPlayerNum >= 0 && myPlayerNum < MAX_TANKS;
     int count = 0;
     bool serverRow = false;
+    /* The header's totals and names, in the rows' order (the server's row
+     * is the last). */
+    int usedAll = 0;
+    int slotsAll = 0;
+    char names[256] = "";
     for (int idx = 0; ; idx++) {
         const ClientBotHostRow *r = clientSimGetBotHostRow(cs, (uint8_t)idx);
         if (r == NULL) break;
         if (!r->connected) continue;
-        if (idx == CLIENT_BOT_HOST_SERVER_ROW) {
+        const bool isServer = (idx == CLIENT_BOT_HOST_SERVER_ROW);
+        if (isServer) {
             serverRow = true;
         } else {
             count++;
         }
+        usedAll += r->used;
+        slotsAll += botHostRowEffSlots(r, isServer);
+        if (names[0] != '\0') SDL_strlcat(names, ", ", sizeof(names));
+        SDL_strlcat(names,
+                    isServer ? langGetText(STR_DLGLOBBY_BOTHOSTS_SUMMARY_SERVER)
+                             : botHostRowName(r),
+                    sizeof(names));
     }
     if (count == 0 && !serverRow) return;
 
-    {
-        MessageArgs args = {};
-        args.number = count;
-        ImGui::TextDisabled("%s", langGetTextFmt(STR_DLGLOBBY_BOTHOSTS_FMT, &args));
-        if (count > 0) {
-            ImGui::TextDisabled("%s", langGetText(STR_DLGLOBBY_BOTHOSTS_NOTE));
-        }
+    /* The group is closed until the player opens it (ImGui keeps the open
+     * state for the session; nothing is saved). Its header is the summary. */
+    char header[512];
+    botHostSummaryLine(count, names, usedAll, slotsAll,
+                       ImGui::GetContentRegionAvail().x -
+                           ImGui::GetTreeNodeToLabelSpacing(),
+                       header, sizeof(header));
+    ImGui::PushID("bothostgroup");
+    ImGui::PushStyleColor(ImGuiCol_Text,
+                          ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+    const bool groupOpen = ImGui::TreeNodeEx("##bothosts", 0, "%s", header);
+    ImGui::PopStyleColor();
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("%s", names);
+    }
+    if (!groupOpen) {
+        ImGui::PopID();
+        return;
+    }
+    if (count > 0) {
+        ImGui::TextDisabled("%s", langGetText(STR_DLGLOBBY_BOTHOSTS_NOTE));
     }
     for (int idx = 0; ; idx++) {
         const ClientBotHostRow *r = clientSimGetBotHostRow(cs, (uint8_t)idx);
@@ -825,18 +934,7 @@ static void renderBotHostGroup(ClientSim *cs, int myPlayerNum) {
                              : botHostRowName(r),
                     sizeof(args.string1));
         args.number = r->used;
-        /* The slots the server gives it: lowered by the row's override,
-         * and 0 when its computer's slots go to another. */
-        int effSlots = r->slots;
-        if (!isServer && r->rowSlotsHave) {
-            if (r->machineZero) {
-                effSlots = 0;
-            } else if (r->slotOverride != BOT_HOST_SLOT_OVERRIDE_NONE &&
-                       r->slotOverride < effSlots) {
-                effSlots = r->slotOverride;
-            }
-        }
-        args.number2 = effSlots;
+        args.number2 = botHostRowEffSlots(r, isServer);
 
         /* The row: "Laptop: ready, 2 of 2 slots". A Bot Host row from a
          * server with dynamic slots shows only the host's name, with the
@@ -975,6 +1073,8 @@ static void renderBotHostGroup(ClientSim *cs, int myPlayerNum) {
         }
     }
 #endif
+    ImGui::TreePop();
+    ImGui::PopID();
 }
 #endif /* !WINBOLO_HIDE_LOBBY_BOT_HOSTS */
 
@@ -1028,7 +1128,7 @@ static void lobbyNameJumpToPlayer(ClientSim *cs, int slot) {
         ImVec2 rmx = ImGui::GetItemRectMax();
         ImGui::GetWindowDrawList()->AddLine(
             ImVec2(rmn.x, rmx.y - 1.0f), ImVec2(rmx.x, rmx.y - 1.0f),
-            ImGui::GetColorU32(ImGuiCol_Text), 1.0f);
+            ImGui::GetColorU32(ImGuiCol_Text), 1.0f, ImDrawFlags_StrokeLegacy);
         if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
             lvEmbedFocusPlayerByName(ls->playerName);
         }
@@ -1046,7 +1146,7 @@ static void lobbyNameJumpToPlayer(ClientSim *cs, int slot) {
     ImVec2 mx = ImGui::GetItemRectMax();
     ImGui::GetWindowDrawList()->AddLine(
         ImVec2(mn.x, mx.y - 1.0f), ImVec2(mx.x, mx.y - 1.0f),
-        ImGui::GetColorU32(ImGuiCol_Text), 1.0f);
+        ImGui::GetColorU32(ImGuiCol_Text), 1.0f, ImDrawFlags_StrokeLegacy);
 
     if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
         int sqX = (int)lobbyMapPreview()->startMapX[start1];
@@ -1664,18 +1764,24 @@ void lobbyRenderTeamGroupedPlayers(ClientSim *cs,
          * Sized for the form that will draw, which is known here: the
          * SmallButton in controller mode, the font-sized icon otherwise. */
         const float kColIconsW   = kColBadgesW
-                                 + kIconPx      /* smart-ping mute cell */
+                                 + kIconPx      /* chat mute cell */
                                  + kSpacingX
                                  + kIconPx      /* mic / speaker cell */
                                  + kSpacingX
-                                 + kColGearW
+                                 + kIconPx      /* smart-ping mute cell */
+                                 + kSpacingX
+                                 + kColGearW    /* voice gear, or another
+                                                 * player's Block toggle */
                                  + kSpacingX;
 #else
         /* No voice build, but a BOT row still puts its config gear in this
-         * column beside the bot-cpu badge, so the gear's width is kept here
-         * either way. The smart-ping mute cell is not a voice feature and
-         * draws in this build too. */
+         * column beside the bot-cpu badge, and another player's row its Block
+         * toggle, so the gear's width is kept here either way. The chat and
+         * smart-ping mute cells are not voice features and draw in this
+         * build too. */
         const float kColIconsW   = kColBadgesW
+                                 + kIconPx      /* chat mute cell */
+                                 + kSpacingX
                                  + kIconPx      /* smart-ping mute cell */
                                  + kSpacingX
                                  + kColGearW;
@@ -1868,26 +1974,26 @@ void lobbyRenderTeamGroupedPlayers(ClientSim *cs,
                     float th = 1.2f;
                     /* Crossbars. */
                     dl->AddLine(ImVec2(cx - a, cy), ImVec2(cx + a, cy),
-                                lineCol, th);
+                                lineCol, th, ImDrawFlags_StrokeLegacy);
                     dl->AddLine(ImVec2(cx, cy - a), ImVec2(cx, cy + a),
-                                lineCol, th);
+                                lineCol, th, ImDrawFlags_StrokeLegacy);
                     /* Four arrowheads, one per crossbar tip. */
                     dl->AddLine(ImVec2(cx - a, cy),
-                                ImVec2(cx - a + h, cy - h), lineCol, th);
+                                ImVec2(cx - a + h, cy - h), lineCol, th, ImDrawFlags_StrokeLegacy);
                     dl->AddLine(ImVec2(cx - a, cy),
-                                ImVec2(cx - a + h, cy + h), lineCol, th);
+                                ImVec2(cx - a + h, cy + h), lineCol, th, ImDrawFlags_StrokeLegacy);
                     dl->AddLine(ImVec2(cx + a, cy),
-                                ImVec2(cx + a - h, cy - h), lineCol, th);
+                                ImVec2(cx + a - h, cy - h), lineCol, th, ImDrawFlags_StrokeLegacy);
                     dl->AddLine(ImVec2(cx + a, cy),
-                                ImVec2(cx + a - h, cy + h), lineCol, th);
+                                ImVec2(cx + a - h, cy + h), lineCol, th, ImDrawFlags_StrokeLegacy);
                     dl->AddLine(ImVec2(cx, cy - a),
-                                ImVec2(cx - h, cy - a + h), lineCol, th);
+                                ImVec2(cx - h, cy - a + h), lineCol, th, ImDrawFlags_StrokeLegacy);
                     dl->AddLine(ImVec2(cx, cy - a),
-                                ImVec2(cx + h, cy - a + h), lineCol, th);
+                                ImVec2(cx + h, cy - a + h), lineCol, th, ImDrawFlags_StrokeLegacy);
                     dl->AddLine(ImVec2(cx, cy + a),
-                                ImVec2(cx - h, cy + a - h), lineCol, th);
+                                ImVec2(cx - h, cy + a - h), lineCol, th, ImDrawFlags_StrokeLegacy);
                     dl->AddLine(ImVec2(cx, cy + a),
-                                ImVec2(cx + h, cy + a - h), lineCol, th);
+                                ImVec2(cx + h, cy + a - h), lineCol, th, ImDrawFlags_StrokeLegacy);
                     if (ImGui::BeginDragDropSource(
                             ImGuiDragDropFlags_SourceAllowNullID)) {
                         uint8_t slot = (uint8_t)i;
@@ -2299,34 +2405,85 @@ void lobbyRenderTeamGroupedPlayers(ClientSim *cs,
                                          pflags,
                                          clientSimGetLobbySlot(cs, (BYTE)(i))->clientType,
                                          "", false);
-                        /* Smart-ping mute toggle, beside the voice cell.
-                         * Independent of voice, so drawn whether or not
-                         * WINBOLO_VOICE is compiled in. The SameLine that
-                         * keeps the next item on the row is unconditional to
-                         * match — without it, a non-voice build would wrap the
-                         * name onto the next row. */
-                        renderPlayerPingMuteCell(cs, i, isSelf, kIconPx);
+                        /* The toggles: chat, voice and pings, the same
+                         * cells and the same saved list as the in-game
+                         * players panel. Grey while that part reaches you,
+                         * the red badge while you have muted it. Your own row
+                         * draws blanks for chat and pings, so the cells stay
+                         * in step down the list. Chat and pings are not voice
+                         * features and draw in every build. */
+                        const uint8_t slotFlags =
+                            clientSimGetLobbySlot(cs, (BYTE)(i))->clientFlags;
+                        renderPlayerChatMuteCell(cs, i, slotFlags, isSelf,
+                                                 kIconPx, 0.0f, 0.0f);
                         ImGui::SameLine();
 #if defined(WINBOLO_VOICE)
                         /* Voice state and the mute toggle. Lobby voice
                          * is all-talk, so this shows for every player. The
                          * slot's own flags, not pflags: the WBN masking
                          * above has nothing to say about the microphone.
-                         * The true is what marks this as the lobby: it is
-                         * the one place a player with no microphone is
-                         * drawn, since picking who to play with is when
-                         * knowing they cannot talk matters. */
-                        renderPlayerMicCell(cs, i,
-                                            clientSimGetLobbySlot(cs, (BYTE)(i))->clientFlags,
-                                            talkingMap, isSelf, kIconPx, true);
-                        /* Gear beside your own microphone, expanding the
-                         * voice sub-row below. Your row only: nobody else's
-                         * microphone is yours to change. Controller mode
-                         * renders the visible ">"/"v" toggle (the SmallButton
-                         * path below) instead of the invisible icon button,
-                         * so it's reachable by gamepad nav and shows a focus
-                         * ring — A expands the sub-row, whose widgets are
-                         * then navigable like any other dialog control. */
+                         * A player with no microphone is drawn here, since
+                         * picking who to play with is when knowing they
+                         * cannot talk matters. */
+                        renderPlayerMicCell(cs, i, slotFlags, talkingMap, isSelf,
+                                            kIconPx, 0.0f, 0.0f, true);
+                        ImGui::SameLine();
+#endif
+                        renderPlayerPingMuteCell(cs, i, isSelf, kIconPx,
+                                                 0.0f, 0.0f);
+                        /* Another player's Block / Unblock, behind a toggle
+                         * where your own row has its voice gear: it opens a
+                         * sub-row under the player, as a bot's gear does.
+                         * Controller mode draws the visible ">"/"v" toggle,
+                         * so it takes the focus and A opens it. */
+                        if (!isSelf) {
+                            ImGui::SameLine();
+                            const bool open = s_players.expandedPlayerSlot == i;
+                            bool clicked;
+                            if (!uiShouldUseControllerMode()) {
+                                const float iconSize = ImGui::GetFontSize();
+                                cyAbs(iconSize);
+                                ImGui::SetCursorPosY(ImGui::GetCursorPosY()
+                                                     - ImGui::GetFontSize() * 0.12f);
+                                const ImVec2 at = ImGui::GetCursorScreenPos();
+                                char moreId[24];
+                                SDL_snprintf(moreId, sizeof(moreId), "##pact%d", i);
+                                clicked = ImGui::InvisibleButton(moreId,
+                                                                 ImVec2(iconSize, iconSize),
+                                                                 ImGuiButtonFlags_EnableNav);
+                                /* Three dots, grey like the gears and white
+                                 * under the pointer or while open. */
+                                const ImU32 dotCol = (ImGui::IsItemHovered() || open)
+                                    ? IM_COL32_WHITE
+                                    : IM_COL32(180, 180, 180, 200);
+                                const float r = ImMax(1.5f, iconSize * 0.09f);
+                                const float cy = IM_ROUND(at.y + iconSize * 0.5f);
+                                for (int d = -1; d <= 1; d++) {
+                                    ImGui::GetWindowDrawList()->AddCircleFilled(
+                                        ImVec2(IM_ROUND(at.x + iconSize * 0.5f
+                                                        + (float)d * iconSize * 0.3f), cy),
+                                        r, dotCol, 12);
+                                }
+                            } else {
+                                cyAbs(ImGui::GetFrameHeight());
+                                char moreId[24];
+                                SDL_snprintf(moreId, sizeof(moreId), "%s##pact%d",
+                                             open ? "v" : ">", i);
+                                clicked = ImGui::SmallButton(moreId);
+                            }
+                            imguiHelpTooltip(langGetText(STR_DLGLOBBY_TOOLTIP_PLAYER_ACTIONS));
+                            imguiHandOnHover();
+                            if (clicked) {
+                                s_players.expandedPlayerSlot = open ? -1 : i;
+                                s_players.blockFailed = false;
+                                SDL_snprintf(s_players.expandedPlayerName,
+                                             sizeof(s_players.expandedPlayerName), "%s",
+                                             clientSimGetLobbySlot(cs, (BYTE)(i))->playerName);
+                                s_players.expandedPlayerFlags =
+                                    (uint8_t)(slotFlags & PLAYER_FLAG_WBN_VERIFIED);
+                            }
+                        }
+#if defined(WINBOLO_VOICE)
                         if (isSelf) {
                             ImGui::SameLine();
                             if (lobbyIcons()->settings && !uiShouldUseControllerMode()) {
@@ -2966,6 +3123,29 @@ void lobbyRenderTeamGroupedPlayers(ClientSim *cs,
                     renderOwnVoiceConfig(cs, s, contentW);
                 }
 #endif
+                /* Another player's Block sub-row, opened from the toggle
+                 * after their mute cells. Built the same way as the two
+                 * above. */
+                if (s_players.expandedPlayerSlot == i) {
+                    /* The slot holds somebody else now (the player left and
+                     * another took the place): close the sub-row, so Block
+                     * cannot land on the newcomer. */
+                    const ClientLobbySlot *who = clientSimGetLobbySlot(cs, (BYTE)(i));
+                    if (isBot || SDL_strcmp(who->playerName,
+                                            s_players.expandedPlayerName) != 0 ||
+                        (uint8_t)(who->clientFlags & PLAYER_FLAG_WBN_VERIFIED) !=
+                            s_players.expandedPlayerFlags) {
+                        s_players.expandedPlayerSlot = -1;
+                        s_players.blockFailed = false;
+                    }
+                }
+                if (!isSelf && !isBot && showIconsCol &&
+                    s_players.expandedPlayerSlot == i) {
+                    ImGui::TableNextRow();
+                    ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, rowStripe);
+                    ImGui::TableSetColumnIndex(0);
+                    renderPlayerBlockRow(cs, i, s, contentW);
+                }
             }
             ImGui::EndTable();
         }
@@ -3098,6 +3278,9 @@ void lobbyRenderTeamGroupedPlayers(ClientSim *cs,
     renderBotHostGroup(cs, myPlayerNum);
 #endif
 
+    /* Report's reason choice, when a player's Report was pressed. */
+    reportPlayerRender(cs);
+
     /* Deferred-open kick-confirm modal. OpenPopup must happen in the
      * same ID scope as BeginPopupModal, so we set a flag inside the
      * team child windows and pop it open here at the outer scope. */
@@ -3194,6 +3377,66 @@ void lobbyRenderTeamGroupedPlayers(ClientSim *cs,
             }
             ImGui::EndPopup();
         }
+    }
+}
+
+/* ── Another player's Block sub-row ───────────────────────────────
+ * Under a player's row, opened from the toggle after their mute cells:
+ * Block / Unblock, which sets or clears their chat, voice and pings together
+ * in the saved mute list, and Report, which opens WinBolo.net's report form
+ * for them: the same buttons the in-game players panel's open row has. While
+ * they are not blocked it says what Block does; a list with no room left says
+ * so in red. */
+static void renderPlayerBlockRow(ClientSim *cs, int slot, float s,
+                                 float contentW) {
+    const float indent = 28.0f * s;
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + indent);
+    const unsigned saved = sdl3ImguiPlayerSavedMutes((unsigned char)slot);
+    const bool blocked = (saved & SAVED_MUTE_ALL) == SAVED_MUTE_ALL;
+    char label[96];
+    SDL_snprintf(label, sizeof(label), "%s##lobbyblock%d",
+                 langGetText(blocked ? STR_BLOCKED_UNBLOCK : STR_BLOCKED_BLOCK),
+                 slot);
+    imguiPushDangerButton();
+    if (ImGui::Button(label)) {
+        s_players.blockFailed = !sdl3ImguiSetPlayerSavedMute(
+            cs, (unsigned char)slot, SAVED_MUTE_ALL, !blocked);
+    }
+    imguiPopButtonColours();
+    imguiHandOnHover();
+    ImGui::SameLine();
+    char reportLabel[96];
+    SDL_snprintf(reportLabel, sizeof(reportLabel), "%s##lobbyreport%d",
+                 langGetText(STR_REPORT_BUTTON), slot);
+    if (ImGui::Button(reportLabel)) {
+        /* The name and badge as this list shows them: the verified badge is
+         * left off in a single-player or LAN game. */
+        const ClientLobbySlot *who = clientSimGetLobbySlot(cs, (BYTE)slot);
+        const bool verifiedShown =
+            (who->clientFlags & PLAYER_FLAG_WBN_VERIFIED) != 0 &&
+            !clientSimIsSinglePlayer(cs) && !clientSimIsLanOnly(cs);
+        reportPlayerStart(cs, slot, who->playerName, verifiedShown);
+    }
+    imguiHelpTooltip(langGetText(STR_REPORT_TIP));
+    imguiHandOnHover();
+    /* The sub-row draws in the table's first column, so the wrap is set
+     * against the panel's width rather than that column's. */
+    const float wrapX = ImGui::GetCursorPosX() + contentW
+                      - ImGui::GetStyle().CellPadding.x * 2.0f;
+    if (!blocked) {
+        ImGui::SameLine();
+        ImGui::AlignTextToFramePadding();
+        ImGui::PushTextWrapPos(wrapX);
+        ImGui::TextDisabled("%s", langGetText(STR_DLGPLAYERS_TIP_BLOCK));
+        ImGui::PopTextWrapPos();
+    }
+    if (s_players.blockFailed) {
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + indent);
+        ImGui::PushTextWrapPos(wrapX);
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.45f, 0.40f, 1.0f));
+        ImGui::TextUnformatted(langGetText(STR_BLOCKED_LIST_FULL));
+        ImGui::PopStyleColor();
+        ImGui::PopTextWrapPos();
     }
 }
 
@@ -3645,14 +3888,14 @@ static void renderBotAiConfig(ClientSim *cs,
  * three columns: the master switch, mute, microphone gain and the input
  * level on the left; the two device pickers in the middle; the mode, the
  * push-to-talk key, the microphone test and the output volume on the right.
- * A lobby cannot open the application settings dialog, so a control that is
- * not here cannot be reached from a lobby at all. Reads and writes the same
- * voice state that dialog does, through the same helpers. */
+ * The Sound tab of the lobby's Settings panel has the same controls; both read
+ * and write the one voice state, through the same helpers. */
 static void renderOwnVoiceConfig(ClientSim *cs, float s, float contentW) {
     /* First, and on every frame the sub-row is open: this is what holds the
-       recording device open for the frame, so the level meter has a live
-       level to show and the microphone test has a device to run on. The
-       voice tick takes the hold back on any frame this is not called. */
+       recording device open, so the level meter has a live level to show
+       and the microphone test has a device to run on. The hold lasts a
+       quarter of a second from the last frame that called this, and the
+       next voice tick then releases the device. */
     voiceSettingsSectionDrawn();
 
     const ClientLobbySlot *mySlot =
@@ -3697,7 +3940,7 @@ static void renderOwnVoiceConfig(ClientSim *cs, float s, float contentW) {
         if (ruleEnd > ruleX) {
             ImGui::GetWindowDrawList()->AddLine(
                 ImVec2(ruleX, ruleY), ImVec2(ruleEnd, ruleY),
-                ImGui::GetColorU32(ImGuiCol_Separator), 1.0f * s);
+                ImGui::GetColorU32(ImGuiCol_Separator), 1.0f * s, ImDrawFlags_StrokeLegacy);
         }
     }
 

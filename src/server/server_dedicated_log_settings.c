@@ -85,4 +85,8 @@ void serverDedicatedLogBuildSettings(ServerSim *sim, char *out) {
     out[16] = (char)((sim->serverLocks >> 16) & 0xFF);
     /* Settings that arrived after the flags byte at out[10] filled up. */
     out[17] = (char)settingFlags;
+    /* The Pauses per player count, 0 to SIM_PAUSES_PER_PLAYER_MAX. A
+     * recording without this byte reads as 0, players could not pause,
+     * which is what every server before it allowed. */
+    out[18] = (char)sim->pause.perPlayer;
 }

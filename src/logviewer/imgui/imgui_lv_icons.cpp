@@ -27,6 +27,7 @@ extern "C" {
                             float *sw, float *sh);
     bool lv_drawBuilderPicture(int parachute, struct SDL_Texture **tex, float *sx, float *sy,
                                float *sw, float *sh);
+    int lv_drawGetSheetScale(void);
     SDL_Renderer *lv_drawGetSDLRenderer(void);
 }
 
@@ -180,8 +181,8 @@ void lv_icon_draw(ImDrawList *dl, int icon, ImVec2 p0, ImVec2 p1, ImU32 col) {
     }
     case LV_ICON_CLOSE: {
         const float thick = (h >= 12.0f) ? 2.0f : 1.5f;
-        dl->AddLine(ImVec2(x0, y0), ImVec2(x1, y1), col, thick);
-        dl->AddLine(ImVec2(x0, y1), ImVec2(x1, y0), col, thick);
+        dl->AddLine(ImVec2(x0, y0), ImVec2(x1, y1), col, thick, ImDrawFlags_StrokeLegacy);
+        dl->AddLine(ImVec2(x0, y1), ImVec2(x1, y0), col, thick, ImDrawFlags_StrokeLegacy);
         break;
     }
     case LV_ICON_SQUARE:
@@ -305,7 +306,9 @@ bool lv_builder_picture(ImDrawList *dl, bool parachute, ImVec2 p0, ImVec2 p1, fl
     p1.x = floorf(p1.x);
     p1.y = floorf(p1.y);
     const float highPx = (p1.y - p0.y) * ImGui::GetIO().DisplayFramebufferScale.y;
-    const bool sharp = lvPictureSharp(highPx, (int)sh);
+    /* Sharp at a whole number of times the art's own height: the tile atlas
+       holds it lv_drawGetSheetScale times over. */
+    const bool sharp = lvPictureSharp(highPx, (int)sh / lv_drawGetSheetScale());
     const ImGuiPlatformIO &pio = ImGui::GetPlatformIO();
     const ImDrawCallback toSharp = sharp ? pio.DrawCallback_SetSamplerNearest
                                          : pio.DrawCallback_SetSamplerLinear;

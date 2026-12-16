@@ -68,6 +68,7 @@ int run_lobby_lock_bit_lookup(void) {
     UT_ASSERT(serverSimGetSettingLockBit(LST_SMART_PINGS_OFF)   == LOBBY_LOCK_SMART_PINGS);
     UT_ASSERT(serverSimGetSettingLockBit(LST_MODS_OFF)          == LOBBY_LOCK_MODS);
     UT_ASSERT(serverSimGetSettingLockBit(LST_POSITIONAL_SOUND)  == LOBBY_LOCK_POSITIONAL_SOUND);
+    UT_ASSERT(serverSimGetSettingLockBit(LST_PILLS_START_HEATED) == LOBBY_LOCK_PILLS_HEATED);
 
     /* Unknown setting ids must return 0xFFFFFFFF so the packet handler
      * can silently drop them (forward-compat) instead of treating them
@@ -86,10 +87,10 @@ int run_lobby_lock_bit_lookup(void) {
         LOBBY_LOCK_ALLIES_IN_TREES | LOBBY_LOCK_OVERVIEW_WINDOW |
         LOBBY_LOCK_LINE_OF_SIGHT | LOBBY_LOCK_SMART_PINGS |
         LOBBY_LOCK_MODS | LOBBY_LOCK_POSITIONAL_SOUND |
-        LOBBY_LOCK_SCRIPT_LIST;
+        LOBBY_LOCK_SCRIPT_LIST | LOBBY_LOCK_PILLS_HEATED;
     int popcount = 0;
     for (int i = 0; i < 32; i++) if (allBits & (1u << i)) popcount++;
-    UT_ASSERT_MSG(popcount == 20, "every defined LOBBY_LOCK_* bit must be distinct");
+    UT_ASSERT_MSG(popcount == 21, "every defined LOBBY_LOCK_* bit must be distinct");
 
     return 0;
 }

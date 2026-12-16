@@ -332,6 +332,7 @@ static void serverSimInit(ServerSim *sim, gameType game, bool hiddenMines, int32
     sim->allowNewPlayers     = TRUE;   /* lobby starts open */
     sim->autoLockOnGameStart = FALSE;
     sim->savedAllowNewPlayers = TRUE;
+    sim->allowGuests         = TRUE;   /* guests may join unless the host turns it off */
     sim->ranked              = FALSE;
     sim->serverLocks         = 0;
     /* Visibility rules. A server nobody has configured runs the classic
@@ -362,6 +363,7 @@ static void serverSimInit(ServerSim *sim, gameType game, bool hiddenMines, int32
     sim->modsOff        = FALSE;
     sim->maxPlayers          = MAX_TANKS;
     sim->hostBotCapacity     = SERVER_HOST_BOT_CAPACITY_NONE;
+    sim->hostBotCapacityLess = -1;
     sim->serverBotSlots      = -1;
     sim->serverBotSlotsLocked = false;
     sim->gameBotLimit        = SERVER_HOST_BOT_CAPACITY_NONE;

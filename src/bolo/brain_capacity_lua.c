@@ -211,6 +211,31 @@ static int cap_call(lua_State *L) {
   return 2;
 }
 
+/* Upvalue 1: the BrainMachineInfo (light userdata). Pushes false when the
+ * brain has no capacity_bands function, else true and its second answer
+ * (less). */
+static int cap_bands_call(lua_State *L) {
+  const BrainMachineInfo *m =
+      (const BrainMachineInfo *)lua_touserdata(L, lua_upvalueindex(1));
+  lua_settop(L, 0);
+  lua_getglobal(L, "brain");
+  if (!lua_istable(L, -1)) {
+    lua_pushboolean(L, 0);
+    return 1;
+  }
+  lua_getfield(L, 1, "capacity_bands");
+  if (!lua_isfunction(L, -1)) {
+    lua_pushboolean(L, 0);
+    return 1;
+  }
+  push_capacity_machine(L, m);
+  lua_pushnil(L); /* measured: not measured yet */
+  lua_call(L, 2, 2);
+  lua_pushboolean(L, 1);
+  lua_insert(L, -2);
+  return 2;     /* true, less */
+}
+
 int brainCapacityResolveLua(struct lua_State *L, const char *path,
                             const char *givenName) {
   return brainCapacityResolveLuaEx(L, path, givenName,
@@ -304,6 +329,34 @@ int brainCapacityResolveLuaEx(struct lua_State *L, const char *path,
 
   value = brainCapacityFromAnswer(ok, raw, &machine);
   brainCapacityStore(name, version, value);
+  /* The less band: only beside a real answer from Brain.capacity. */
+  if (ok) {
+    int less = BRAIN_CAPACITY_UNKNOWN;
+    lua_settop(L, top + (limited ? 1 : 0));
+    lua_pushlightuserdata(L, &machine);
+    lua_pushcclosure(L, cap_bands_call, 1);
+    brainCapacityMemArm(L, true);
+    pcallErr = lua_pcall(L, 0, 2, 0);
+    brainCapacityMemArm(L, false);
+    if (pcallErr == LUA_OK) {
+      if (lua_toboolean(L, -2) != 0) {
+        bool lok = lua_type(L, -1) == LUA_TNUMBER;
+        less = brainCapacityLessFromAnswer(
+            lok, lok ? (double)lua_tonumber(L, -1) : 0.0, value);
+      }
+    } else {
+      const char *e = lua_tostring(L, -1);
+      WB_LOG_WARN(WB_LOG_CAT_LUA,
+                  "brain '%s': capacity_bands() failed: %s; no less band",
+                  name, e ? e : "(no message)");
+    }
+    brainCapacityStoreLess(name, version, less);
+    if (less != BRAIN_CAPACITY_UNKNOWN) {
+      WB_LOG_INFO(WB_LOG_CAT_LUA,
+                  "brain '%s'%s%s: capacity %d bots, less capacity to %d",
+                  name, version[0] ? " version " : "", version, value, less);
+    }
+  }
   WB_LOG_INFO(WB_LOG_CAT_LUA, "brain '%s'%s%s: capacity %d bots on this machine",
               name, version[0] ? " version " : "", version, value);
 

@@ -66,6 +66,7 @@
 #include "common/prefs.h"
 #include "common/prefs_doc.h"
 #include "../../src/bothost/bothost_optout.h"
+#include "../../src/bothost/bothost_embed_addr.h"
 #include "test_harness.h"
 
 /* ================================================================
@@ -910,21 +911,26 @@ int run_bot_host_limits_codec(void) {
     in.u.botHostLimits.ceiling = BOT_HOST_LIMIT_NONE;
     in.u.botHostLimits.reserve = BOT_HOST_LIMIT_NONE;
     UT_ASSERT(enc(&in, NULL, buf, sizeof(buf), &len) == ENCODE_OK);
-    UT_ASSERT(len == 3);
+    UT_ASSERT(len == 4);
     memset(&out, 0xAB, sizeof(out));
     UT_ASSERT(dec(buf, len, &out) && out.type == CTRL_BOT_HOST_LIMITS);
     UT_ASSERT(out.u.botHostLimits.start == BOT_HOST_LIMIT_NONE);
     UT_ASSERT(out.u.botHostLimits.ceiling == BOT_HOST_LIMIT_NONE);
     UT_ASSERT(out.u.botHostLimits.reserve == BOT_HOST_LIMIT_NONE);
-    /* The host's answer, with its --cpu-reserve. */
+    UT_ASSERT(out.u.botHostLimits.less == 0);
+    /* The host's answer, with its --cpu-reserve and its less band. */
     in.u.botHostLimits.start = 2;
     in.u.botHostLimits.ceiling = 11;
     in.u.botHostLimits.reserve = 30;
+    in.u.botHostLimits.less = 14;
     UT_ASSERT(enc(&in, NULL, buf, sizeof(buf), &len) == ENCODE_OK);
     UT_ASSERT(dec(buf, len, &out));
     UT_ASSERT(out.u.botHostLimits.start == 2);
     UT_ASSERT(out.u.botHostLimits.ceiling == 11);
     UT_ASSERT(out.u.botHostLimits.reserve == 30);
+    UT_ASSERT(out.u.botHostLimits.less == 14);
+    /* An older host's 3 bytes: no less band. */
+    UT_ASSERT(dec(buf, 3, &out) && out.u.botHostLimits.less == 0);
     /* Short, a ceiling above 16, a reserve above 100: refused. A later
      * byte from a newer host is skipped. */
     UT_ASSERT(!dec(buf, 2, &out));
@@ -932,9 +938,12 @@ int run_bot_host_limits_codec(void) {
     UT_ASSERT(!dec(buf, 3, &out));
     buf[1] = 11; buf[2] = 101;
     UT_ASSERT(!dec(buf, 3, &out));
-    buf[2] = 30; buf[3] = 0x7F;
+    buf[2] = 30; buf[3] = 0x7F;   /* a less above 16 reads as none */
     UT_ASSERT(dec(buf, 4, &out) && out.u.botHostLimits.reserve == 30);
-    UT_ASSERT(enc(&in, NULL, buf, 2, &len) != ENCODE_OK);
+    UT_ASSERT(out.u.botHostLimits.less == 0);
+    buf[3] = 14; buf[4] = 0x7F;   /* a later byte is skipped */
+    UT_ASSERT(dec(buf, 5, &out) && out.u.botHostLimits.less == 14);
+    UT_ASSERT(enc(&in, NULL, buf, 3, &len) != ENCODE_OK);
 
     /* A lobby row's limits. */
     memset(&in, 0, sizeof(in));
@@ -943,14 +952,19 @@ int run_bot_host_limits_codec(void) {
     in.u.botHostRowLimits.ceiling = 6;
     in.u.botHostRowLimits.reserve = 25;
     in.u.botHostRowLimits.fits = BOT_HOST_LIMIT_NONE;
+    in.u.botHostRowLimits.less = 8;
     UT_ASSERT(renc(&in, NULL, buf, sizeof(buf), &len) == ENCODE_OK);
-    UT_ASSERT(len == 4);
+    UT_ASSERT(len == 5);
     memset(&out, 0xAB, sizeof(out));
     UT_ASSERT(rdec(buf, len, &out) && out.type == CTRL_BOT_HOST_ROW_LIMITS);
     UT_ASSERT(out.u.botHostRowLimits.idx == 1);
     UT_ASSERT(out.u.botHostRowLimits.ceiling == 6);
     UT_ASSERT(out.u.botHostRowLimits.reserve == 25);
     UT_ASSERT(out.u.botHostRowLimits.fits == BOT_HOST_LIMIT_NONE);
+    UT_ASSERT(out.u.botHostRowLimits.less == 8);
+    /* An older server's 4 bytes: no less band. */
+    UT_ASSERT(rdec(buf, 4, &out) && out.u.botHostRowLimits.less == 0);
+    UT_ASSERT(renc(&in, NULL, buf, 4, &len) != ENCODE_OK);
     UT_ASSERT(!rdec(buf, 3, &out));
     buf[1] = 17;
     UT_ASSERT(!rdec(buf, 4, &out));
@@ -983,5 +997,58 @@ int run_bot_host_slot_owner_only(void) {
     /* A Bot Host program's row: nobody, the host owner included. */
     UT_ASSERT(!botHostSlotSetAllowed(false, 0, 0));
     UT_ASSERT(!botHostSlotSetAllowed(false, -1, 0));
+    /* The off switch takes no floor: the player's own computer may go to
+     * 0 at any moment, whatever floor the server sends (16 included). Any
+     * other row keeps the floor. */
+    UT_ASSERT(botHostMaxSlotsFloor(true, 4) == 0);
+    UT_ASSERT(botHostMaxSlotsFloor(true, 16) == 0);
+    UT_ASSERT(botHostMaxSlotsFloor(true, 0) == 0);
+    UT_ASSERT(botHostMaxSlotsFloor(false, 4) == 4);
+    UT_ASSERT(botHostMaxSlotsFloor(false, 0) == 0);
+    UT_ASSERT(botHostMaxSlotsFloor(false, -1) == 0);
+    return 0;
+}
+
+/* ================================================================
+ * The server a player's built-in Bot Host dials, over IPv4 and IPv6
+ * ================================================================ */
+/* An IPv6 address from its text, with inet_pton (getaddrinfo needs the
+ * socket library started on Windows). */
+static int embedAddrV6(const char *text, BoloAddr *out) {
+    struct sockaddr_in6 sin6;
+    memset(&sin6, 0, sizeof(sin6));
+    sin6.sin6_family = AF_INET6;
+    sin6.sin6_port = htons(27500);
+    if (inet_pton(AF_INET6, text, &sin6.sin6_addr) != 1) return 0;
+    return boloAddrFromSockaddr((const struct sockaddr *)&sin6,
+                                (socklen_t)sizeof(sin6), out);
+}
+
+int run_bot_host_embed_server_ipv6(void) {
+    BoloAddr a;
+    char host[BOT_HOST_EMBED_HOST_LEN];
+
+    /* IPv6: the address itself, not 0.0.0.0, and it fits. */
+    UT_ASSERT(embedAddrV6("2001:db8::1", &a));
+    UT_ASSERT(botHostEmbedServerHostText(&a, host, sizeof(host)));
+    UT_ASSERT_MSG(strcmp(host, "2001:db8::1") == 0, "host %s", host);
+    /* The longest IPv6 text still fits. */
+    UT_ASSERT(embedAddrV6(
+        "2001:db8:1234:5678:9abc:def0:1234:5678", &a));
+    UT_ASSERT(botHostEmbedServerHostText(&a, host, sizeof(host)));
+    UT_ASSERT_MSG(strcmp(host, "2001:db8:1234:5678:9abc:def0:1234:5678") == 0,
+                  "host %s", host);
+    /* IPv4, plain and mapped: dotted IPv4. */
+    UT_ASSERT(boloAddrParseNumericHost("192.0.2.7", 27500, &a));
+    UT_ASSERT(botHostEmbedServerHostText(&a, host, sizeof(host)));
+    UT_ASSERT_MSG(strcmp(host, "192.0.2.7") == 0, "host %s", host);
+    UT_ASSERT(embedAddrV6("::ffff:192.0.2.8", &a));
+    UT_ASSERT(botHostEmbedServerHostText(&a, host, sizeof(host)));
+    UT_ASSERT_MSG(strcmp(host, "192.0.2.8") == 0, "host %s", host);
+    /* No address: no text, so the caller falls back. */
+    boloAddrClear(&a);
+    UT_ASSERT(!botHostEmbedServerHostText(&a, host, sizeof(host)));
+    UT_ASSERT(host[0] == 0);
+    UT_ASSERT(!botHostEmbedServerHostText(NULL, host, sizeof(host)));
     return 0;
 }

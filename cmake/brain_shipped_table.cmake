@@ -9,11 +9,13 @@
 # A brain is every folder under BRAINS_DIR that holds an init.lua or an
 # opt/init.lua: no list names them, so a brain folder that a merge adds is
 # in the table of the next build. The files are the ones the copy step
-# ships (cmake/copy_brains.cmake): every file but *.md. A name with a part
+# ships (cmake/copy_brains.cmake): every file but *.md and the test scripts
+# (WINBOLO_BRAIN_NOT_SHIPPED_REGEX in brain_folders.cmake). A name with a part
 # that starts with '.' is left out too, as the Bot Host's own file walk
 # leaves it out. The table holds every such file; which of them a brain
 # runs (all of them, or opt/ and the top-level files opt/ does not replace)
-# is decided at run time, by the same rule as brainSyncCollectBrain.
+# is decided at run time, by the same rule as brainSyncCollectBrain, which
+# leaves the test scripts out too (brainSyncIsLeftOutPath).
 #
 # A text file (.lua, .txt, .json, .bat, .sh, any case) is hashed as
 # brainSyncLoadFile reads it: every run of CRs that a LF comes after is
@@ -107,7 +109,8 @@ foreach(_b IN LISTS _brains)
         "${BRAINS_DIR}/${_b}/*")
     list(SORT _files)
     foreach(_f IN LISTS _files)
-        if(_f MATCHES "\\.md$" OR _f MATCHES "(^|/)\\.")
+        if(_f MATCHES "${WINBOLO_BRAIN_NOT_SHIPPED_REGEX}" OR
+           _f MATCHES "(^|/)\\.")
             continue()
         endif()
         if(IS_DIRECTORY "${BRAINS_DIR}/${_b}/${_f}")

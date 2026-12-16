@@ -36,9 +36,12 @@
 #include "lv_dump.h"
 #include "../common/wb_log.h"
 #include "../common/prefs.h"
+#include "../gui/sdl3/skin_source.h"
+#include "../gui/sdl3/gfx_prefs.h"
 #include "../winbolonet/http.h"
 #include "../winbolonet/winbolonet_core.h"
 #include "platform/platform_config.h"
+#include "../bolo/public/word_filter.h"
 #include "lv_fullscreen_game.h"
 
 int main(int argc, char *argv[]);
@@ -53,13 +56,15 @@ bool lvGameFullScreenChoose(bool on) {
 #ifdef _WIN32
 /* SDL_MAIN_HANDLED above: this declares SDL_RunApp and adds no entry point. */
 #include <SDL3/SDL_main.h>
+/* WinMain's own declaration, which the definition below must match. */
+#include <windows.h>
 
 /* SDL_RunApp with no argv reads the command line as UTF-16 and gives main
  * UTF-8, the form every path in the viewer is opened as (lv_utf8_path.h).
  * __argv is in the system's code page instead, so a log path with a letter
  * outside it — the game's "Spawn in log viewer" passes one under the user's
  * own folder — did not open. */
-int __stdcall WinMain(void *hInst, void *hPrev, char *lpCmd, int nShow) {
+int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmd, int nShow) {
     (void)hInst; (void)hPrev; (void)lpCmd; (void)nShow;
     return SDL_RunApp(0, NULL, main, NULL);
 }
@@ -73,6 +78,15 @@ int main(int argc, char *argv[]) {
     atexit(wb_log_shutdown);
 
     lv_platform_config_init("LogViewer");
+
+    /* The offensive word filter, on until turned off in the Options menu
+     * (saved by lv_imgui_main_menu_save). */
+    {
+        char val[8];
+        lv_platform_config_get_string("LOGVIEWER", "Filter Offensive Words", "Yes",
+                                      val, sizeof(val));
+        wordFilterSetEnabled(!(val[0] == 'N' || val[0] == 'n'));
+    }
 
     /* Load the process-global preferences document the shared winbolonet code
      * reads through. Mirror platform_config's SDL_GetPrefPath WinBolo location
@@ -114,6 +128,29 @@ int main(int argc, char *argv[]) {
             i++;
         } else if (logPath == NULL) {
             logPath = argv[i];
+        }
+    }
+
+    /* The skin and Tile Detail the player chose in the game, made current
+       before logViewerRun builds the tile sheet, so the map draws the way the
+       game does. The viewer inside WinBolo has them already. This program has
+       no Steam connection and its own folder is not the game's, so a Steam
+       Workshop skin, or one kept beside the game, is not found by its id; the
+       game saves where it loaded the skin from and that path is opened
+       instead. An id that still does not resolve leaves the built-in assets,
+       which skinSetActive notes in the log. */
+    {
+        char skinId[SKIN_ID_MAX];
+        char skinPath[SKIN_PATH_MAX];
+        gfxPrefsReadSkinId(skinId, sizeof(skinId));
+        gfxPrefsReadTileDetail();
+        if (!skinSetActive(skinId) && skinId[0] != '\0' &&
+            gfxPrefsReadSkinPath(skinId, skinPath, sizeof(skinPath))) {
+            if (skinSetActiveFromPath(skinId, skinPath)) {
+                WB_LOG_INFO(WB_LOG_CAT_ASSET,
+                            "skin '%s' opened from the path the game saved",
+                            skinId);
+            }
         }
     }
 

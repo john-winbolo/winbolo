@@ -287,6 +287,48 @@ int  botHostPlaceBadBatch(BotHostPlaceHost *hosts, int n, int smallSlots,
                           double bias, const BotHostPlaceLag *lag, int src,
                           int want, const int *room, int *to);
 
+/* ---- The lowest slots a place may be set to (the slot floor) ----------
+ *
+ * A place (the server, or a Bot Host's Max slots) may be set lower than
+ * the bots it runs now only when the other places have room for the
+ * bots over the new value. Room is what rule 1 above counts as room: each
+ * other open place's slots less its bots, 0 when it has none free. The
+ * server counts its own slots here like every other place (not the bots
+ * it takes past them).
+ *
+ * PlaceRoomFor: the free slots of every open place but place i.
+ * PlaceSlotFloor: the bots of place i less that room, never below 0.
+ * SlotFloor: the same from the two numbers.
+ * SlotFloorRefuses: a new value is refused when it is below the floor
+ *   and below the value in use now (cur; below 0 for none). A raise is
+ *   never refused, even when it is still below the floor. */
+int  botHostPlaceRoomFor(const BotHostPlaceHost *hosts, int n, int i);
+int  botHostPlaceSlotFloor(const BotHostPlaceHost *hosts, int n, int i);
+int  botHostSlotFloor(int bots, int roomElsewhere);
+bool botHostSlotFloorRefuses(int value, int floor, int cur);
+
+/* Dynamic slots stop at the chosen limit (-bothost-dynamic-above-limit 0):
+ * no place's live limit goes above its chosen limit (the lobby's Server
+ * bot slots or Max slots, or Auto: the brain's answer). The one exception
+ * is when the bots of the game do not fit: the open places' chosen limits,
+ * with the bots on the places that are not open, are fewer than the game's
+ * bots. Then botHostDynCapExtra gives the bots that have no room, one at a
+ * time, to the open place with the most CPU room (its fits less its chosen
+ * limit less the extra it has; fits not known counts as 0 room; a tie goes
+ * to the lower index, so the server first), and never takes a place past
+ * its ceiling (the most it took before this rule). extra[i] gets each
+ * place's extra (0 for none). Returns the bots given; fewer than the bots
+ * with no room when every open place is at its ceiling. */
+typedef struct {
+    bool open;     /* it may take bots */
+    int  bots;     /* bots on it now (counted only when it is not open) */
+    int  chosen;   /* its chosen limit */
+    int  ceiling;  /* the most it may take, at least chosen */
+    int  fits;     /* botHostOverrunFits; below 0: not known */
+} BotHostDynCapPlace;
+int  botHostDynCapExtra(const BotHostDynCapPlace *places, int n,
+                        int gameBots, int *extra);
+
 /* ---- No quick way back (the stay rule of the placement) --------------
  *
  * Each seat keeps the place its bot last left by a placement decision (a
@@ -644,6 +686,15 @@ double botHostOverrunWaitSecs(const BotHostOverrunCfg *cfg, double ratePct);
 bool botHostOverrunScaled(const BotHostOverrunCfg *cfg);
 /* The slots placement counts for a host that reports slots. */
 int  botHostOverrunLimit(const BotHostOverrunState *st, int slots);
+/* The slots a place has now in the placement table: its slots (the offered
+ * ceiling, or the server's own slots) cut to its live limit. With dynamic
+ * slots the live limit counts even above the server's own slots, and extra
+ * bots past the chosen limit (botHostDynCapExtra) add to it, never above
+ * ceiling. The slot floor counts room elsewhere with this, not with the
+ * offered ceiling. */
+int  botHostLiveTableSlots(const BotHostOverrunState *st,
+                           const BotHostOverrunCfg *cfg, int slots,
+                           int extra, int ceiling);
 /* One probe (one second). rep may be NULL. */
 BotHostOverrunAction botHostOverrunProbe(BotHostOverrunState *st,
                                          const BotHostOverrunCfg *cfg,

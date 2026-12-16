@@ -32,8 +32,8 @@
 #include "lv_global.h"
 #include "lv_allience.h"
 #include "lv_labels.h"
-#include "lv_screentank.h"
-#include "lv_screenlgm.h"
+#include "screentank.h"
+#include "screenlgm.h"
 #include "backend.h"
 #include "lv_tilenum.h"
 #include "lv_util.h"
@@ -954,10 +954,10 @@ void lv_playersMakeScreenTanks(screenTanks *value, BYTE leftPos, BYTE rightPos, 
         /* The log only carries a 4 bit pixel offset and a 16 step
            facing, so the sub-square offsets and the angle are those
            values scaled back up to world units and to 0-255. */
-        lv_screenTanksAddItem(value,(BYTE) (mx - leftPos), (BYTE) (my - top), px, py, frame, plrs.item[count].team, drawFrame, drawOnBoat, playerName,
-                              (BYTE) (px << TANK_SHIFT_RIGHT2), (BYTE) (py << TANK_SHIFT_RIGHT2),
-                              (BYTE) (drawFrame << 4));
-        lv_screenTanksSetLastSlot(value, count);
+        screenTanksAddItem(value,(BYTE) (mx - leftPos), (BYTE) (my - top), px, py, frame, count, playerName,
+                           (BYTE) (px << TANK_SHIFT_RIGHT2), (BYTE) (py << TANK_SHIFT_RIGHT2),
+                           (BYTE) (drawFrame << 4));
+        screenTanksSetLastLook(value, plrs.item[count].team, drawFrame, drawOnBoat);
       } else if (count == 0) {
 /*        sprintf(playerName, "NIF: mx=%d, my=%d, l=%d, r=%d, t=%d, b=%d", mx, my, leftPos, rightPos, top, bottom);
             if (strcmp(playerName, testP) != 0) {
@@ -1002,7 +1002,8 @@ static void playersScreenLgmFromFrame(screenLgm *value, const LvLagFrame *frame,
       wx += l->px << TANK_SHIFT_RIGHT2;
       wy = l->my << TANK_SHIFT_MAPSIZE;
       wy += l->py << TANK_SHIFT_RIGHT2;
-      lv_screenLgmAddItem(value, (BYTE) (l->mx - leftPos), (BYTE) (l->my - top), l->px, l->py, l->frame, (BYTE) wx, (BYTE) wy, count);
+      screenLgmAddItem(value, (BYTE) (l->mx - leftPos), (BYTE) (l->my - top), l->px, l->py, l->frame, (BYTE) wx, (BYTE) wy);
+      screenLgmSetLastSlot(value, count);
     }
   }
 }
@@ -1048,7 +1049,8 @@ void lv_playersMakeScreenLgm(screenLgm *value, BYTE leftPos, BYTE rightPos, BYTE
         wy = plrs.item[count].lgmMapY << TANK_SHIFT_MAPSIZE;
         wy += plrs.item[count].lgmPixelY << TANK_SHIFT_RIGHT2;
         
-        lv_screenLgmAddItem(value,(BYTE) (plrs.item[count].lgmMapX - leftPos), (BYTE) (plrs.item[count].lgmMapY - top), plrs.item[count].lgmPixelX, plrs.item[count].lgmPixelY, plrs.item[count].lgmFrame, (BYTE) wx, (BYTE) wy, count);
+        screenLgmAddItem(value,(BYTE) (plrs.item[count].lgmMapX - leftPos), (BYTE) (plrs.item[count].lgmMapY - top), plrs.item[count].lgmPixelX, plrs.item[count].lgmPixelY, plrs.item[count].lgmFrame, (BYTE) wx, (BYTE) wy);
+        screenLgmSetLastSlot(value, count);
       }
     }
   }
@@ -1139,6 +1141,11 @@ bool lv_playersIsInUse(BYTE playerNumber) {
 bool lv_playersIsBot(BYTE playerNumber) {
   if (playerNumber >= MAX_TANKS || !plrs.item[playerNumber].inUse) return FALSE;
   return (plrs.item[playerNumber].accountFlags & LV_PLAYER_FLAG_BOT) ? TRUE : FALSE;
+}
+
+BYTE lv_playersGetAccountFlags(BYTE playerNumber) {
+  if (playerNumber >= MAX_TANKS || !plrs.item[playerNumber].inUse) return 0;
+  return plrs.item[playerNumber].accountFlags;
 }
 
 /*********************************************************

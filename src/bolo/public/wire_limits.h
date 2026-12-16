@@ -105,6 +105,10 @@
  * it and offers the chooser as before; the server refuses the list it
  * sends with CMD_REJECT_LOCKED. */
 #define LOBBY_LOCK_SCRIPT_LIST       (1u << 19)
+/* The lobby's Pillboxes start heated checkbox (LST_PILLS_START_HEATED). Set
+ * by the dedicated server's -lock mappillheat. The value it holds in place
+ * is the operator's: off, or on with -mappillheat. */
+#define LOBBY_LOCK_PILLS_HEATED      (1u << 20)
 
 /* LST_TIME_MINUTES accepted range. Surfaced publicly so the lobby
  * UI can validate the user's value before sending. Authoritative
@@ -187,7 +191,21 @@ typedef enum {
                                  * the classic behaviour, and classic mode
                                  * forces it off and refuses an edit while
                                  * it stays on. */
-    LST_SERVER_BOT_SLOTS  = 18, /* 1 byte, 0..16: how many bots the
+    LST_PILLS_START_HEATED = 18, /* 1 byte bool, carried the plain way
+                                 * round: non-zero means the game starts
+                                 * each pillbox at the speed the map file
+                                 * gives it. Zero, the default, starts
+                                 * every pillbox at the normal interval.
+                                 * The server puts it back to its own
+                                 * default on every map change. */
+    LST_PAUSES_PER_PLAYER = 19, /* 1 byte count, 0 to
+                                 * SIM_PAUSES_PER_PLAYER_MAX (pause_state.h):
+                                 * how many times each human player may
+                                 * pause the game in one game. Zero, the
+                                 * default, means players cannot pause. A
+                                 * byte above the top is refused. No lock
+                                 * bit. */
+    LST_SERVER_BOT_SLOTS  = 20, /* 1 byte, 0..16: how many bots the
                                  * server runs in its own process (its
                                  * slots in the bot placement and its part
                                  * of the Add Bot limit). Above 16 is
@@ -199,7 +217,7 @@ typedef enum {
                                  * An older server drops it as unknown.
                                  * CTRL_SERVER_BOT_SLOTS carries the value
                                  * back. */
-    LST_BOT_HOST_SLOTS    = 19  /* 2 bytes: [row][value]: the slot
+    LST_BOT_HOST_SLOTS    = 21  /* 2 bytes: [row][value]: the slot
                                  * override of Bot Host row `row`, 0 up
                                  * to the slots the host reports, or 0xFF
                                  * for none. It only lowers. Taken while a

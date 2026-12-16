@@ -534,6 +534,38 @@ typedef enum {
      * Appended at the END, like every type above it: the tables in
      * transport_control_codec.c are indexed by this enum. */
     CTRL_SCN_POPUP,
+    /* CTRL_PAUSE_STATE — the server's pause state: which of the bot pause
+     * and the game pause are on, why and by whom, and the state of the
+     * players' own pauses (pause_state.h): the time a player's pause has
+     * left, its countdown, the cooldown after one, the Pauses per player
+     * setting and the pauses each player slot has left.
+     *
+     * Broadcast: nothing in it is private, and every slot's count is in it,
+     * so one event serves every receiver. Published to players once on each
+     * change of the flags, of the reason or who while a pause is on, of
+     * whether the countdown or the cooldown is running, of the setting or of
+     * any slot's count. The seconds are not a change: the client counts them
+     * down from the time the event arrived, so a player is never sent it on
+     * a timer, and the reliable channel keeps the last state until the next
+     * event. Replayed into a joining client's sync while a pause is on or
+     * while the setting is above 0. Spectators are not sent it through the
+     * bus (it is not in the spectator allowlist): serverServiceSpectators
+     * sends it to each spectator directly on its CHANNEL_CONTROL, once on
+     * each change of the flags, of the reason or who, or of whether the
+     * countdown is running, and once after it connects while a pause is on,
+     * in the live lobby and on the delayed feed alike, so a spectator learns
+     * of a pause when the server pauses rather than when its delayed picture
+     * reaches it. A spectator is also sent it again every 2 seconds while the
+     * whole game is paused: a paused game sends a spectator nothing else, and
+     * the repeat is the sign of life that keeps its connection (the server's
+     * spectator timeout, a network address translation mapping) and its
+     * viewer's stalled-feed watchdog working.
+     *
+     * Body-only on CHANNEL_CONTROL, 8 + MAX_TANKS bytes.
+     *
+     * Appended at the END, like every type above it: the tables in
+     * transport_control_codec.c are indexed by this enum. */
+    CTRL_PAUSE_STATE,
     /* Bot Host events. The server sends all five on a Bot Host's control
      * connection only, straight onto that connection's CHANNEL_CONTROL and
      * never through the control bus, so no player and no spectator ever
@@ -1219,13 +1251,32 @@ typedef struct ControlEvent {
                                             * byte follows modsOff in the fixed
                                             * part; a body without it reads as
                                             * off, every sound centred. */
+            bool     lobbyPillsStartHeated; /* the game starts each pillbox at
+                                            * the speed the map file gives
+                                            * it. Its byte follows
+                                            * positionalSound in the fixed
+                                            * part; a body without it reads
+                                            * as off. */
+            uint8_t  lobbyHeatedPillCount; /* how many of the lobby map's
+                                            * pillboxes fire faster than the
+                                            * normal interval. The lobby
+                                            * offers the option above only
+                                            * when this is not zero. Its
+                                            * byte follows that one. */
+            uint8_t  lobbyPausesPerPlayer; /* the Pauses per player
+                                            * setting, 0 to
+                                            * SIM_PAUSES_PER_PLAYER_MAX.
+                                            * Its byte follows
+                                            * heatedPillCount in the fixed
+                                            * part; a body without it
+                                            * reads as 0, no pauses. */
             uint8_t  lobbyHostBotCapacity; /* how many bots the server runs
                                             * in its own process at full
                                             * strength: 0..16, or
                                             * LOBBY_HOST_BOT_CAPACITY_WIRE_NONE
                                             * (no cap) or _MEASURING (its CPU
                                             * speed test runs). The byte after
-                                            * positionalSound; a body without
+                                            * pausesPerPlayer; a body without
                                             * it reads as no cap. */
             /* The scenario this lobby is running, if any. scenarioSource
              * none means there is none and the five fields below are empty:
@@ -1748,6 +1799,29 @@ typedef struct ControlEvent {
             uint32_t len;    /* compressed blob bytes, <= LOBBY_BOT_CATALOG_WIRE_MAX */
         } lobbyBotPoolInfo;
 
+        /* CTRL_PAUSE_STATE — the server's pause state; see the enum. The
+         * time fields are for a player's pause only, and still carry it when
+         * a manual pause is named as well. */
+        struct {
+            uint8_t  flags;                 /* SIM_PAUSE_FLAG_* now on */
+            uint8_t  reason;                /* SimPauseReason of the game pause when the
+                                               game flag is on, else of the bot pause,
+                                               else SIM_PAUSE_REASON_NONE */
+            uint8_t  who;                   /* the player slot that set that pause, or
+                                               SIM_PAUSE_WHO_*; for a player's pause,
+                                               the pauser's slot */
+            uint16_t timeLeftSec;           /* a player's pause: seconds until it ends by
+                                               itself; 0 = no limit, or the countdown has
+                                               started */
+            uint8_t  countdownSec;          /* seconds of the countdown before play starts
+                                               again; 0 = none */
+            uint8_t  cooldownSec;           /* seconds until a player may pause again after
+                                               the last player's pause; 0 = none */
+            uint8_t  pausesPerPlayer;       /* the server's setting; 0 = players cannot pause */
+            uint8_t  pausesLeft[MAX_TANKS]; /* for each player slot, the pauses that player
+                                               may still start; 0 for a slot that cannot
+                                               pause */
+        } pauseState;
         /* CTRL_BOT_HOST_ASSIGN — see the enum. */
         struct {
             uint8_t  seat;
@@ -1829,6 +1903,15 @@ typedef struct ControlEvent {
             uint8_t value;
             uint8_t recommended;
             uint8_t locked;
+            /* The slot floor of the server's own process: the lowest value
+             * it may be set to now, and the bots it runs. 0 and 0 from an
+             * older server: no floor. */
+            uint8_t floor;
+            uint8_t bots;
+            /* The top of the "less capacity" band of the recommended value
+             * (brainCapacityLookupNameLess), 1..16; 0: none (an older
+             * server, -botcapacity, or a brain with no capacity_bands). */
+            uint8_t less;
         } serverBotSlots;
 
         /* CTRL_BOT_HOST_LAG — see the enum. */
@@ -1856,6 +1939,11 @@ typedef struct ControlEvent {
             uint8_t zero;
             uint8_t slotOverride;
             uint8_t slotLocked;
+            /* The slot floor (botHostPlaceSlotFloor): the lowest Max slots
+             * the row may be set to now, and the bots it runs. 0 and 0
+             * from an older server: no floor. */
+            uint8_t floor;
+            uint8_t bots;
         } botHostRowSlots;
 
         /* CTRL_BOT_HOST_SYNC_CAPS — see the enum. */
@@ -1943,6 +2031,9 @@ typedef struct ControlEvent {
             uint8_t start;       /* BOT_HOST_LIMIT_NONE: the server's */
             uint8_t ceiling;     /* at most BOT_HOST_MAX_SLOTS */
             uint8_t reserve;     /* percent; BOT_HOST_LIMIT_NONE: the server's */
+            uint8_t less;        /* host to server: its brain's "less
+                                  * capacity" top, 1..16; 0: none (older
+                                  * host, or not known) */
         } botHostLimits;
 
         /* CTRL_BOT_HOST_ROW_LIMITS — see the enum. */
@@ -1951,6 +2042,8 @@ typedef struct ControlEvent {
             uint8_t ceiling;     /* 0..16 */
             uint8_t reserve;     /* percent */
             uint8_t fits;        /* BOT_HOST_LIMIT_NONE: not known */
+            uint8_t less;        /* the brain's "less capacity" top on that
+                                  * host, 1..16; 0: none (older server) */
         } botHostRowLimits;
 
         /* CTRL_BOT_HOST_REC_BYTES — see the enum. */

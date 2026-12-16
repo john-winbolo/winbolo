@@ -14,7 +14,7 @@
  * new field takes the next sentinel, so the two orders drift apart as fields
  * are added — only distinctness matters. */
 #define KC_FIRST_SENTINEL 101
-#define KC_FIELD_COUNT    25
+#define KC_FIELD_COUNT    26
 
 /* An unbound scancode — outside the sentinel block above. */
 #define KC_UNBOUND_SCANCODE 200
@@ -50,6 +50,7 @@ int run_key_claims(void) {
         k.kiQuickWall    = KC_FIRST_SENTINEL + 19;
         k.kiQuickPillbox = KC_FIRST_SENTINEL + 20;
         k.kiQuickMine    = KC_FIRST_SENTINEL + 21;
+        k.kiPause        = KC_FIRST_SENTINEL + 25;
 
         for (i = 0; i < KC_FIELD_COUNT; i++) {
             UT_ASSERT_MSG(keyIsClaimedByGame(&k, KC_FIRST_SENTINEL + i),
@@ -104,6 +105,12 @@ int run_key_claims(void) {
         k.kiQuickWall    = 32;   /* SDL_SCANCODE_3      */
         k.kiQuickPillbox = 33;   /* SDL_SCANCODE_4      */
         k.kiQuickMine    = 34;   /* SDL_SCANCODE_5      */
+        k.kiPause        = 72;   /* SDL_SCANCODE_PAUSE  */
+
+        /* The Pause key pauses a single player game, so the overview must
+         * leave it alone. */
+        UT_ASSERT_MSG(keyIsClaimedByGame(&k, 72),  /* SDL_SCANCODE_PAUSE */
+                      "the Pause key pauses the game by default");
 
         /* The arrows the overview pans with are the game's scroll bindings, so
          * the overview does without them; keypad plus is the game's, and no

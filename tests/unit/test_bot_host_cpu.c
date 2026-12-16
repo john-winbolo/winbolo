@@ -638,11 +638,21 @@ int run_bot_host_machine_codec(void) {
     in.u.botHostRowSlots.zero = 1;
     in.u.botHostRowSlots.slotOverride = 3;
     in.u.botHostRowSlots.slotLocked = 1;
+    in.u.botHostRowSlots.floor = 3;
+    in.u.botHostRowSlots.bots = 4;
     UT_ASSERT(enc(&in, NULL, buf, sizeof(buf), &len) == ENCODE_OK);
-    UT_ASSERT(len == 5);
+    UT_ASSERT(len == 7);
     UT_ASSERT(dec(buf, len, &out));
     UT_ASSERT(memcmp(&out.u.botHostRowSlots, &in.u.botHostRowSlots,
                      sizeof(in.u.botHostRowSlots)) == 0);
+    /* An old server's 5 bytes: no floor. */
+    UT_ASSERT(dec(buf, 5, &out));
+    UT_ASSERT(out.u.botHostRowSlots.slotOverride == 3);
+    UT_ASSERT(out.u.botHostRowSlots.floor == 0);
+    UT_ASSERT(out.u.botHostRowSlots.bots == 0);
+    buf[5] = 17;                                /* a floor above 16 */
+    UT_ASSERT(dec(buf, 7, &out));
+    UT_ASSERT(out.u.botHostRowSlots.floor == 0);
     UT_ASSERT(!dec(buf, 4, &out));
     buf[0] = BOT_HOST_STATUS_ROWS - 1;          /* the server row */
     UT_ASSERT(!dec(buf, 5, &out));

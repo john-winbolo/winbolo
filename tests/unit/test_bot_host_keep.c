@@ -1202,3 +1202,187 @@ int run_bot_host_enforce_off_keeps_fall_back(void) {
     }
     return 0;
 }
+
+/* ================================================================
+ * The slot floor: the lowest slots a place may be set to now
+ * ================================================================ */
+
+int run_bot_host_slot_floor(void) {
+    static const int slots[2] = { 4, 6 };
+    int bots[2] = { 4, 2 };
+    BotHostPlaceHost h[3];
+    int i, moves;
+
+    /* The plain math: bots less the room elsewhere, not below 0. */
+    UT_ASSERT(botHostSlotFloor(5, 0) == 5);
+    UT_ASSERT(botHostSlotFloor(5, 3) == 2);
+    UT_ASSERT(botHostSlotFloor(5, 5) == 0);
+    UT_ASSERT(botHostSlotFloor(5, 9) == 0);
+    UT_ASSERT(botHostSlotFloor(0, 0) == 0);
+    UT_ASSERT(botHostSlotFloor(3, -1) == 3);
+
+    /* Server 3 slots 3 bots; host 1 4 of 4; host 2 2 of 6. */
+    keepTable(h, 3, 3, 3, slots, bots, 2.0);
+    UT_ASSERT(botHostPlaceRoomFor(h, 3, 0) == 4);   /* host 2 only */
+    UT_ASSERT(botHostPlaceRoomFor(h, 3, 1) == 4);
+    UT_ASSERT(botHostPlaceRoomFor(h, 3, 2) == 0);   /* the rest are full */
+    UT_ASSERT(botHostPlaceSlotFloor(h, 3, 0) == 0);
+    UT_ASSERT(botHostPlaceSlotFloor(h, 3, 1) == 0);
+    UT_ASSERT(botHostPlaceSlotFloor(h, 3, 2) == 2);
+
+    /* A place that is not open (not ready, or late) has no room. */
+    h[2].open = false;
+    UT_ASSERT(botHostPlaceRoomFor(h, 3, 1) == 0);
+    UT_ASSERT(botHostPlaceSlotFloor(h, 3, 1) == 4);
+    UT_ASSERT(botHostPlaceSlotFloor(h, 3, 0) == 3);
+    /* A place over its slots gives no room (not a minus). */
+    h[2].open = true;
+    h[2].bots = 8;
+    UT_ASSERT(botHostPlaceRoomFor(h, 3, 1) == 0);
+    UT_ASSERT(botHostPlaceRoomFor(h, 3, 0) == 0);
+
+    /* Out of range: no floor. */
+    UT_ASSERT(botHostPlaceSlotFloor(h, 3, 3) == 0);
+    UT_ASSERT(botHostPlaceSlotFloor(h, 3, -1) == 0);
+    UT_ASSERT(botHostPlaceSlotFloor(NULL, 3, 0) == 0);
+
+    /* The floor is what the mover can do: each place set to its floor,
+     * the moves end with no place over its slots. */
+    for (i = 0; i < 3; i++) {
+        int f;
+        bots[0] = 4;
+        bots[1] = 2;
+        keepTable(h, 3, 3, 3, slots, bots, 2.0);
+        f = botHostPlaceSlotFloor(h, 3, i);
+        h[i].slots = f;
+        moves = keepSettle(h, 3, false);
+        UT_ASSERT_MSG(moves >= 0, "place %d: no end", i);
+        UT_ASSERT_MSG(h[0].bots <= h[0].slots && h[1].bots <= h[1].slots &&
+                      h[2].bots <= h[2].slots,
+                      "place %d floor %d: %d/%d %d/%d %d/%d", i, f,
+                      h[0].bots, h[0].slots, h[1].bots, h[1].slots,
+                      h[2].bots, h[2].slots);
+        UT_ASSERT(h[0].bots + h[1].bots + h[2].bots == 9);
+    }
+
+    /* The refusal rule: below the floor is refused unless it is a raise. */
+    UT_ASSERT(!botHostSlotFloorRefuses(4, 4, 6));
+    UT_ASSERT(!botHostSlotFloorRefuses(5, 4, 6));
+    UT_ASSERT(botHostSlotFloorRefuses(3, 4, 6));
+    UT_ASSERT(botHostSlotFloorRefuses(0, 4, 6));
+    UT_ASSERT(!botHostSlotFloorRefuses(3, 4, 2));   /* 2 to 3: a raise */
+    UT_ASSERT(!botHostSlotFloorRefuses(2, 4, 2));   /* the value in use */
+    UT_ASSERT(botHostSlotFloorRefuses(3, 4, -1));   /* no value yet */
+    UT_ASSERT(!botHostSlotFloorRefuses(0, 0, 6));   /* no floor */
+
+    /* The floor counts room under each place's live limit, not its
+     * offered ceiling. Server 3 of 3; host 1 offers 8, live limit 2, runs
+     * 2: it has no room, so the server's floor is its 3 bots. */
+    {
+        BotHostOverrunState st;
+        BotHostOverrunCfg cfg;
+        botHostOverrunCfgDefaults(&cfg);
+        cfg.dynamic = true;
+        botHostOverrunReset(&st);
+        /* No limit: the slots as given. */
+        UT_ASSERT(botHostLiveTableSlots(&st, &cfg, 8, 0, 8) == 8);
+        st.start = 2;
+        st.limit = 2;
+        UT_ASSERT(botHostLiveTableSlots(&st, &cfg, 8, 0, 8) == 2);
+        /* An extra past the chosen limit, never above the ceiling. */
+        UT_ASSERT(botHostLiveTableSlots(&st, &cfg, 8, 3, 8) == 5);
+        UT_ASSERT(botHostLiveTableSlots(&st, &cfg, 8, 9, 8) == 8);
+        /* The server's live limit above its own slots counts. */
+        st.limit = 6;
+        UT_ASSERT(botHostLiveTableSlots(&st, &cfg, 3, 0, 8) == 6);
+        /* Not dynamic: a lowered limit (an overrun cut) still counts,
+         * a higher one does not. */
+        cfg.dynamic = false;
+        st.limit = 2;
+        UT_ASSERT(botHostLiveTableSlots(&st, &cfg, 8, 3, 8) == 2);
+        st.limit = 6;
+        UT_ASSERT(botHostLiveTableSlots(&st, &cfg, 3, 0, 8) == 3);
+
+        memset(h, 0, sizeof(h));
+        h[0].slots = 3; h[0].bots = 3; h[0].open = true;
+        h[1].bots = 2; h[1].open = true;
+        cfg.dynamic = true;
+        st.limit = 2;
+        h[1].slots = 8;   /* the offered ceiling: 6 room, floor 0 */
+        UT_ASSERT(botHostPlaceSlotFloor(h, 2, 0) == 0);
+        h[1].slots = botHostLiveTableSlots(&st, &cfg, 8, 0, 8);
+        UT_ASSERT(botHostPlaceSlotFloor(h, 2, 0) == 3);
+    }
+    return 0;
+}
+
+/* ================================================================
+ * Dynamic slots stop at the chosen limit; only bots with no room
+ * under any limit go past one (botHostDynCapExtra)
+ * ================================================================ */
+static void dyn_cap_place(BotHostDynCapPlace *p, bool open, int bots,
+                          int chosen, int ceiling, int fits) {
+    p->open = open;
+    p->bots = bots;
+    p->chosen = chosen;
+    p->ceiling = ceiling;
+    p->fits = fits;
+}
+
+int run_bot_host_dyn_cap(void) {
+    BotHostDynCapPlace p[3];
+    int extra[3];
+
+    /* The bots fit under the chosen limits: no extra anywhere. */
+    dyn_cap_place(&p[0], true, 3, 4, 7, 9);
+    dyn_cap_place(&p[1], true, 2, 4, 4, 6);
+    dyn_cap_place(&p[2], false, 0, 0, 0, -1);
+    UT_ASSERT(botHostDynCapExtra(p, 3, 8, extra) == 0);
+    UT_ASSERT(extra[0] == 0 && extra[1] == 0 && extra[2] == 0);
+    UT_ASSERT(botHostDynCapExtra(p, 3, 0, extra) == 0);
+
+    /* Two bots have no room: the server has the most CPU room (9 - 4
+     * against 6 - 4), so it takes both. */
+    UT_ASSERT(botHostDynCapExtra(p, 3, 10, extra) == 2);
+    UT_ASSERT(extra[0] == 2 && extra[1] == 0);
+
+    /* The room counts each extra given: 9 - 4 = 5 and 8 - 4 = 4; after
+     * one extra the server has 4 too, and a tie goes to the server. */
+    p[1].ceiling = 8;
+    p[1].fits = 8;
+    UT_ASSERT(botHostDynCapExtra(p, 3, 11, extra) == 3);
+    UT_ASSERT(extra[0] == 2 && extra[1] == 1);
+
+    /* A Bot Host with more room takes the bot first. */
+    p[1].fits = 12;
+    UT_ASSERT(botHostDynCapExtra(p, 3, 9, extra) == 1);
+    UT_ASSERT(extra[0] == 0 && extra[1] == 1);
+
+    /* Never past a place's ceiling: the server stops at 7, the rest go
+     * to the Bot Host even with less room. */
+    p[1].fits = 5;
+    UT_ASSERT(botHostDynCapExtra(p, 3, 12, extra) == 4);
+    UT_ASSERT(extra[0] == 3 && extra[1] == 1);
+
+    /* Every place at its ceiling: fewer given than the bots with no room. */
+    UT_ASSERT(botHostDynCapExtra(p, 3, 20, extra) == 7);
+    UT_ASSERT(extra[0] == 3 && extra[1] == 4);
+
+    /* Fits not known counts as 0 room: a place with a known room wins. */
+    p[0].fits = -1;
+    p[1].fits = 5;
+    UT_ASSERT(botHostDynCapExtra(p, 3, 9, extra) == 1);
+    UT_ASSERT(extra[0] == 0 && extra[1] == 1);
+
+    /* A place that is not open counts its bots, takes no extra. */
+    dyn_cap_place(&p[2], false, 3, 6, 6, 10);
+    UT_ASSERT(botHostDynCapExtra(p, 3, 11, extra) == 0);
+    UT_ASSERT(botHostDynCapExtra(p, 3, 12, extra) == 1);
+    UT_ASSERT(extra[2] == 0 && extra[1] == 1);
+
+    /* Bad input. */
+    UT_ASSERT(botHostDynCapExtra(NULL, 3, 5, extra) == 0);
+    UT_ASSERT(botHostDynCapExtra(p, 0, 5, extra) == 0);
+    UT_ASSERT(botHostDynCapExtra(p, 3, 5, NULL) == 0);
+    return 0;
+}

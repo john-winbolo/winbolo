@@ -85,6 +85,14 @@ typedef enum {
     CMD_LOBBY_RELOAD_SCENARIO,
     CMD_SET_SCRIPT_LIST,
     CMD_SET_SCRIPT_SETTING,
+    /* PACKET_PAUSE_SET. A manual pause on or off. The server refuses it
+     * from every player at present; a server pauses from its console or
+     * its own -cmd-stdin. */
+    CMD_PAUSE_SET,
+    /* PACKET_PLAYER_PAUSE. A human player asking to pause the whole game,
+     * or to resume it, under the Pauses per player rules
+     * (serverSimPlayerPause). */
+    CMD_PLAYER_PAUSE,
     /* Bot Host bot connections only; the server refuses both from any other
      * connection. */
     CMD_BOT_TEAM_MSG,
@@ -134,7 +142,13 @@ typedef enum {
      * Appended like
      * the one above. A client older than this value has no line for it
      * and its toast shows the generic "rejected" line. */
-    CMD_REJECT_SCENARIO_TEAM
+    CMD_REJECT_SCENARIO_TEAM,
+    /* A lower Server bot slots, or a lower slot override of a Bot Host
+     * row, below its slot floor: the place runs more bots than the new
+     * value and the other places have no room for the extra ones
+     * (botHostSlotFloorRefuses). Appended like the two above; an older
+     * client shows the generic "rejected" line. */
+    CMD_REJECT_SLOT_FLOOR
 } CmdResult;
 
 /* CMD_TEAM_SET — set the team number for a lobby slot. Sender must
@@ -359,6 +373,23 @@ typedef struct {
     char    id[CMD_SCRIPT_SETTING_ID_LEN];
     int32_t value;
 } CmdSetScriptSetting;
+
+/* CMD_PAUSE_SET — a manual pause turned on or off. target is a
+ * SimPauseTarget (server_sim.h): 0 = the bots, 1 = the whole game. The
+ * server refuses it from every player at present, with CMD_REJECT_NOT_HOST;
+ * a server pauses from its console or its own -cmd-stdin. */
+typedef struct {
+    uint8_t target;
+    bool    paused;
+} CmdPauseSet;
+
+/* CMD_PLAYER_PAUSE — a player's own pause of the whole game. paused true
+ * asks to pause the game, false asks to resume it. The server checks the
+ * Pauses per player setting, the sender's count, the time limits and the
+ * game state (serverSimPlayerPause in server_sim.h). */
+typedef struct {
+    bool paused;
+} CmdPlayerPause;
 
 typedef struct {
     uint8_t _unused;
@@ -595,6 +626,8 @@ typedef struct ClientCommand {
         CmdPlayerPingMute      playerPingMute;
         CmdSetScriptList       setScriptList;
         CmdSetScriptSetting    setScriptSetting;
+        CmdPauseSet            pauseSet;
+        CmdPlayerPause         playerPause;
         CmdBotTeamMsg          botTeamMsg;
         CmdBotStats            botStats;
     } u;

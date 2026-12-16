@@ -328,7 +328,10 @@ typedef enum {
     /* The shape of open ground an explosion catches a builder in: 0 the     \
        half-square circle, 1 the Mac Bolo box, 2 the Mac Bolo equivalent     \
        area circle. Last for the same reason. */                             \
-    X(lgm_blast_shape, SIM_RULE_VALUE_INT, SIM_RULE_UNIT_CONSTANT_BY_DESIGN)
+    X(lgm_blast_shape, SIM_RULE_VALUE_INT, SIM_RULE_UNIT_CONSTANT_BY_DESIGN) \
+    /* Whether pillboxes start the game at the speed the map file holds.     \
+       Last for the same reason. */                                          \
+    X(pill_start_from_map, SIM_RULE_VALUE_INT, SIM_RULE_UNIT_FLAG)
 
 /* One member per rule, in the struct's own field order. SIM_RULE_COUNT is
  * one past the last, and an index at or above it names no rule. A rule's

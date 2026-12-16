@@ -28,6 +28,7 @@
 #include "tileloader.h"
 #include "sdl3draw.h"             /* sdl3DrawGetRenderer */
 #include "gfx_settings.h"         /* gfxGetTextureFilter */
+#include "frame_pacing.h"         /* FrameLimit, framePacingBgEveryN */
 #include "../../common/wb_log.h"
 #include "bolo_rand.h"
 #include "global.h"
@@ -42,6 +43,10 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+
+/* The choice of the Frame rate setting. Holds a FrameLimit (frame_pacing.h).
+ * Defined by each platform's main file. */
+extern int frameRate;
 
 /* Shared background game instance for pre-game dialogs */
 static BgGame *sharedBg = NULL;
@@ -104,11 +109,13 @@ static void bgGameDropSprites(BgGame *bg, bool destroyTex) {
 }
 
 /* The padded copy of the sheet's sprites, built before the caller frees
- * the sheet. Not fatal when it fails: the sprites keep drawing from the
- * sheet. */
+ * the sheet. `scale` is the multiple the sheet was built at; the atlas
+ * index keys on 1x coordinates whatever it is. Not fatal when it fails: the
+ * sprites keep drawing from the sheet. */
 static void bgGameBuildSprites(BgGame *bg, SDL_Renderer *renderer,
-                               SDL_Surface *sheet, GfxTextureFilter filter) {
-    bg->spriteAtlas = tileLoaderBuildSpriteAtlas(sheet, 1);
+                               SDL_Surface *sheet, GfxTextureFilter filter,
+                               int scale) {
+    bg->spriteAtlas = tileLoaderBuildSpriteAtlas(sheet, scale);
     if (bg->spriteAtlas == NULL) return;
     bg->spritesTex = SDL_CreateTextureFromSurface(renderer,
                                                   bg->spriteAtlas->surface);
@@ -199,28 +206,18 @@ bool bgGameCreate(BgGame *bg, const char *mapFile, SDL_Renderer *renderer) {
         serverInstanceStartup(bg->sim, &cfg);
     }
 
-    SDL_Surface *sheet = tileLoaderBuildSheet(16);
-    if (!sheet) {
-        WB_LOG_ERROR(WB_LOG_CAT_ASSET, "[BgGame] tileLoaderBuildSheet failed");
-        serverSimDestroy(bg->sim);
-        return false;
-    }
-    bg->tilesTex = SDL_CreateTextureFromSurface(renderer, sheet);
-    bgGameBuildSprites(bg, renderer, sheet, gfxGetTextureFilter());
-    SDL_DestroySurface(sheet);
-    if (bg->tilesTex) {
-        SDL_SetTextureScaleMode(bg->tilesTex,
-                                sdl3DrawScaleModeForFilter(gfxGetTextureFilter()));
-    }
-    if (!bg->tilesTex) {
-        WB_LOG_ERROR(WB_LOG_CAT_ASSET, "[BgGame] SDL_CreateTextureFromSurface failed");
-        bgGameDropSprites(bg, true);
-        serverSimDestroy(bg->sim);
-        return false;
-    }
+    /* No sheet yet: its size follows the zoom the scene is drawn at, which
+     * is known only at the first render. bgGameEnsureTexture builds it
+     * there, once, at that size; scale 0 is one no zoom asks for. Tiles
+     * that cannot be built leave the scene undrawn. */
+    bg->tilesTex = NULL;
+    bg->spritesTex = NULL;
+    bg->spriteAtlas = NULL;
     bg->texRenderer = renderer;
     bg->tilesGeneration = sdl3DrawGetTilesGeneration();
     bg->tilesFilter = gfxGetTextureFilter();
+    bg->sheetScale = 0;
+    bg->sheetScaleTried = 0;
 
     bg->valid = true;
     bg->createdTicks = SDL_GetTicks();
@@ -621,15 +618,51 @@ static void bgGameRenderMapName(BgGame *bg, SDL_Renderer *renderer, int screenW,
     SDL_SetRenderScale(renderer, 1.0f, 1.0f);
 }
 
-/* Rebuild bg->tilesTex when it no longer matches the live renderer or
- * the current tile atlas. A zoom change destroys and recreates the
- * renderer; a skin change keeps the renderer and rebuilds the atlas in
- * place, which the generation counter catches. Cheap fast-path: a
- * pointer compare and an int compare when neither has moved.
+/* Builds the sheet at `scale` and puts it in place of tilesTex and the
+ * sprite atlas. Whatever was there is live on `renderer` and is released
+ * only once the new sheet has become a texture, so a failure leaves the old
+ * one drawing. */
+static bool bgGameLoadSheet(BgGame *bg, SDL_Renderer *renderer, int scale,
+                            GfxTextureFilter filter) {
+    static Uint64 sLastTexErrLogMs = 0;
+    SDL_Surface *sheet = tileLoaderBuildSheet(16 * scale);   /* 16 px squares at 1x */
+    SDL_Texture *tex = sheet ? SDL_CreateTextureFromSurface(renderer, sheet)
+                             : NULL;
+    if (!tex) {
+        Uint64 now = SDL_GetTicks();
+        if (now - sLastTexErrLogMs > 5000) {
+            WB_LOG_ERROR(WB_LOG_CAT_ASSET,
+                         "[BgGame] %s failed during tile texture rebuild "
+                         "at scale %d",
+                         sheet ? "SDL_CreateTextureFromSurface"
+                               : "tileLoaderBuildSheet",
+                         scale);
+            sLastTexErrLogMs = now;
+        }
+        if (sheet) SDL_DestroySurface(sheet);
+        return false;
+    }
+    if (bg->tilesTex) SDL_DestroyTexture(bg->tilesTex);
+    bgGameDropSprites(bg, true);
+    bg->tilesTex = tex;
+    bg->sheetScale = scale;
+    bgGameBuildSprites(bg, renderer, sheet, filter, scale);
+    SDL_DestroySurface(sheet);
+    SDL_SetTextureScaleMode(bg->tilesTex, sdl3DrawScaleModeForFilter(filter));
+    return true;
+}
+
+/* Rebuild bg->tilesTex when it no longer matches the live renderer, the
+ * current tile atlas or the zoom it is drawn at. A zoom change destroys
+ * and recreates the renderer; a skin change keeps the renderer and
+ * rebuilds the atlas in place, which the generation counter catches.
+ * wantScale is tileLoaderAtlasScaleFor of the zoom the scene is drawn at;
+ * a new one rebuilds the sheet at that size, once. Cheap fast-path: a
+ * pointer compare and two int compares when nothing has moved.
  *
  * The texture filter is checked here too, but it only needs setting on
  * the texture that is already there — no new sheet. */
-static void bgGameEnsureTexture(BgGame *bg) {
+static void bgGameEnsureTexture(BgGame *bg, int wantScale) {
     SDL_Renderer *cur = sdl3DrawGetRenderer();
     unsigned int gen = sdl3DrawGetTilesGeneration();
     GfxTextureFilter filter = gfxGetTextureFilter();
@@ -640,6 +673,15 @@ static void bgGameEnsureTexture(BgGame *bg) {
             if (bg->spritesTex) SDL_SetTextureScaleMode(bg->spritesTex, mode);
             bg->tilesFilter = filter;
         }
+        /* Only the zoom can have moved. Tried once per scale: a build that
+         * failed keeps the sheet there is rather than re-rasterizing every
+         * frame. */
+        if (cur == NULL || wantScale == bg->sheetScale ||
+            wantScale == bg->sheetScaleTried) {
+            return;
+        }
+        bg->sheetScaleTried = wantScale;
+        bgGameLoadSheet(bg, cur, wantScale, filter);
         return;
     }
 
@@ -657,58 +699,45 @@ static void bgGameEnsureTexture(BgGame *bg) {
     bg->texRenderer = cur;
     bg->tilesGeneration = gen;
     bg->tilesFilter = filter;
+    bg->sheetScaleTried = wantScale;
     if (cur == NULL) return;   /* No renderer to rebuild against yet. */
 
-    static Uint64 sLastTexErrLogMs = 0;
-    SDL_Surface *sheet = tileLoaderBuildSheet(16);
-    if (!sheet) {
-        Uint64 now = SDL_GetTicks();
-        if (now - sLastTexErrLogMs > 5000) {
-            WB_LOG_ERROR(WB_LOG_CAT_ASSET,
-                         "[BgGame] tileLoaderBuildSheet failed during "
-                         "tile texture rebuild");
-            sLastTexErrLogMs = now;
-        }
-        return;
-    }
-    bg->tilesTex = SDL_CreateTextureFromSurface(cur, sheet);
-    bgGameBuildSprites(bg, cur, sheet, filter);
-    SDL_DestroySurface(sheet);
-    if (bg->tilesTex) {
-        SDL_SetTextureScaleMode(bg->tilesTex,
-                                sdl3DrawScaleModeForFilter(filter));
-    } else {
-        bgGameDropSprites(bg, true);
-        Uint64 now = SDL_GetTicks();
-        if (now - sLastTexErrLogMs > 5000) {
-            WB_LOG_ERROR(WB_LOG_CAT_ASSET,
-                         "[BgGame] SDL_CreateTextureFromSurface failed "
-                         "during tile texture rebuild");
-            sLastTexErrLogMs = now;
-        }
-    }
+    /* Nothing is left to keep here: the old sheet was the wrong art or on
+     * a renderer that is gone. A failure leaves tilesTex NULL, and the
+     * scene goes undrawn until the zoom, the tiles or the renderer move
+     * again. */
+    bgGameLoadSheet(bg, cur, wantScale, filter);
 }
 
-/* One refresh period of the display the window is on, in ns. An unknown
- * or implausible rate counts as 60 Hz. */
-static Sint64 bgFrameRefreshNs(SDL_Renderer *renderer) {
+/* The refresh rate of the display the window is on, in Hz. An unknown rate,
+ * or one under 20, counts as 60 (framePacingRefreshHz). */
+static double bgFrameRefreshHz(SDL_Renderer *renderer) {
     float hz = 0.0f;
     SDL_Window *win = SDL_GetRenderWindow(renderer);
     SDL_DisplayID did = win ? SDL_GetDisplayForWindow(win) : 0;
     const SDL_DisplayMode *dm = did ? SDL_GetCurrentDisplayMode(did) : NULL;
     if (dm) hz = dm->refresh_rate;
-    if (hz < 20.0f) hz = 60.0f;
-    return (Sint64)(1000000000.0 / (double)hz);
+    return framePacingRefreshHz((double)hz);
 }
 
-/* Redraw the menu game every n refreshes. Held at 1, every refresh, until
- * the Frame Rate setting means what it says (#312): its FRAME_RATE_* labels
- * are not rates, and at the default "30" the game itself runs at about 60,
- * so reading the label as Hz halved the menu game's rate. The n >= 2 paths
- * below stay for that setting to use. */
-static int bgFrameEveryN(Sint64 periodNs) {
-    (void)periodNs;
+/* How many refreshes of a display at hz pass for each redraw of the menu
+ * game, by the Frame rate setting: the refresh rate over 30 for the choice
+ * 30 and over 60 for the choice 60, rounded and at least 1, and 1 (every
+ * refresh) for Match display and Unlimited. The menus present with vsync
+ * on whatever the choice, so the choice sets only how often the scene
+ * behind them is redrawn.
+ *
+ * On Android and iOS it is always 1. The Frame rate setting is not offered
+ * there, but the preferences are still loaded, and a file brought over from
+ * a desktop can hold 30 or 60. The player would have no control to change
+ * it back. */
+static int bgFrameEveryN(double hz) {
+#if defined(__ANDROID__) || defined(__IPHONEOS__)
+    (void)hz;
     return 1;
+#else
+    return framePacingBgEveryN((FrameLimit)frameRate, hz);
+#endif
 }
 
 /* How far this draw is between the last two ticks: 0 = the tick before,
@@ -770,7 +799,7 @@ static void bgGameDrawScene(BgGame *bg, SDL_Renderer *renderer,
                             int screenW, int screenH, int zf) {
     MapViewPreciseCam pc;
     bgInterpFill(bg, &pc);
-    MapViewCtx ctx = { renderer, bg->tilesTex, zf, 1, (float)zf,
+    MapViewCtx ctx = { renderer, bg->tilesTex, zf, bg->sheetScale, (float)zf,
                        bg->spritesTex, bg->spriteAtlas, &pc };
     /* With precise set, the centre below is not used: pc carries it. */
     mapViewRenderCentered(&ctx, bg->sim,
@@ -911,7 +940,8 @@ static void bgFrameNoteCall(BgGame *bg, Sint64 periodNs) {
     }
 }
 
-/* The Frame Rate setting for the menu game, n >= 2: the scene is drawn
+/* The menu game when the Frame rate setting gives n >= 2 (bgFrameEveryN;
+ * 30 on a 60 Hz display, 60 on a 120 Hz one): the scene is drawn
  * offscreen on every n-th refresh and the refreshes between copy it. The
  * menu UI itself still draws and presents every refresh.
  *
@@ -970,7 +1000,6 @@ static bool bgFrameRender(BgGame *bg, SDL_Renderer *renderer,
 
 void bgGameRender(BgGame *bg, SDL_Renderer *renderer, int screenW, int screenH) {
     if (!bg || !bg->valid) return;
-    bgGameEnsureTexture(bg);
 
     /* Pick zoom factor so the map content area fits the screen.
      * mapTilesW/H = number of tiles in the bounding box.
@@ -1022,12 +1051,20 @@ void bgGameRender(BgGame *bg, SDL_Renderer *renderer, int screenW, int screenH) 
     if (bg->zoomUser > 0) zf = bg->zoomUser;
     bg->lastZoom = (ssScale == 2) ? 1 : zf;
 
-    /* Redraw every n refreshes by the Frame Rate setting; n = 1 draws
-     * direct every frame, and so does a renderer that cannot keep the
-     * scene offscreen or a high-density screen (below). 1.5x cannot be drawn direct, so it always goes
-     * through the kept scene; with n = 1 that is redrawn every frame. */
-    Sint64 periodNs = bgFrameRefreshNs(renderer);
-    int n = bgFrameEveryN(periodNs);
+    /* The sheet is built for the zoom the scene is drawn at: 3 at 1.5x,
+     * which is then halved on the way to the window. */
+    bgGameEnsureTexture(bg, tileLoaderAtlasScaleFor(zf));
+
+    /* Redraw every n refreshes, n from the Frame rate setting and the
+     * display's refresh rate (bgFrameEveryN). n = 1 draws direct every
+     * frame, and so does a renderer that cannot keep the scene offscreen
+     * or a high-density screen (below). 1.5x cannot be drawn direct, so it
+     * always goes through the kept scene; with n = 1 that is redrawn every
+     * frame. The display mode is read once: the period and n both come
+     * from the one rate. */
+    double refreshHz = bgFrameRefreshHz(renderer);
+    Sint64 periodNs = (Sint64)(1000000000.0 / refreshHz);
+    int n = bgFrameEveryN(refreshHz);
     bgFrameNoteCall(bg, periodNs);
     int texW = screenW * ssScale;
     int texH = screenH * ssScale;

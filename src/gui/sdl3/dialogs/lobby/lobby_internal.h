@@ -570,11 +570,31 @@ void lobbySendSetting(ClientSim *cs,
  * slots box of each Bot Host row. Values above recommended (-1: none yet)
  * show greyer, in the list and on the closed box, with overTip on mouse-
  * over; they stay selectable. tip shows on the closed box otherwise, or
- * first when tipFirst; NULL for none. Read-only when !editable. Returns the
- * value picked, or -1. */
+ * first when tipFirst; NULL for none. Read-only when !editable. Values
+ * below floor (the slot floor: the bots that run there and have no room
+ * elsewhere) and below value may not be picked: they show disabled, with
+ * floorTip on mouse-over. 0 for no floor. Returns the value picked, or -1.
+ * less: the top of the brain's "less capacity" band (-1 or not above
+ * recommended: none). With a band, values above recommended and at most
+ * less show amber with lessTip, and values above less show greyer with
+ * limitedTip, in place of overTip. The closed box takes its value's
+ * colour. */
 int lobbyBotSlotsCombo(const char *id, int value, const char *preview,
                        int recommended, bool editable, const char *tip,
-                       bool tipFirst, const char *overTip);
+                       bool tipFirst, const char *overTip, int floor,
+                       const char *floorTip, int less, const char *lessTip,
+                       const char *limitedTip);
+
+/* The less and limited capacity mouse-over lines of a bot slots box, each
+ * after warn and a line break (warn NULL: none). */
+void lobbySlotsBandTips(const char *warn, char *lessOut, size_t lessLen,
+                        char *limitedOut, size_t limitedLen);
+
+/* The slot floor's mouse-over line for a bots slots box: bots it runs, the
+ * floor, and whether the other places have some room. server picks the
+ * server's words, else a Bot Host's. Empty when floor is 0. */
+void lobbySlotFloorTip(char *out, size_t outLen, bool server, int bots,
+                       int floor);
 
 /* chooser */
 void lobbyChooserReset(void);
@@ -823,7 +843,8 @@ void lobbyRenderTeamGroupedPlayers(ClientSim *cs,
                                    int myPlayerNum, float s, bool isHost);
 
 /* status */
-void lobbyRenderConnectivityBadge(SDL_Renderer *renderer, float s);
+/* Right-aligned on the current row, rightRoom pixels short of its end. */
+void lobbyRenderConnectivityBadge(SDL_Renderer *renderer, float s, float rightRoom);
 /* The width the badge needs (icon, gap and short text), or 0 when it shows
  * nothing, for a header that has to decide which row it goes on. */
 float lobbyConnectivityBadgeWidth(float s);
@@ -981,6 +1002,16 @@ MapChooserState *lobbyChooserWbnTab(void);
  * LOBBY_CHAT_INPUT_SIZE bytes. */
 char     *lobbyFrameChatInput(void);
 
+/* ── lobby_settings_panel.cpp — the Settings panel over the lobby ────── */
+bool lobbySettingsPanelIsOpen(void);
+/* Nothing else is in front of the lobby. Inside an ImGui context only. */
+bool lobbySettingsPanelMayOpen(void);
+void lobbySettingsPanelOpen(void);
+void lobbySettingsPanelClose(void);
+/* The lobby is over: close the panel, saving what it changed. */
+void lobbySettingsPanelReset(void);
+void lobbySettingsPanelRender(ClientSim *cs, float s, int winW, int winH);
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -1000,6 +1031,7 @@ void lvEmbedSetViewportSize(int viewW, int viewH);
 bool lvEmbedFrameTexture(void **outTexture, int *outTexW, int *outTexH,
                          int *outSrcX, int *outSrcY, int *outSrcW, int *outSrcH);
 float lvEmbedGetZoomLevel(void);
+int  lvEmbedTexelScale(void);
 int  lvEmbedTankLabelCount(float pxPerSourcePx);
 bool lvEmbedTankLabel(int index, void **outTexture, int *outX, int *outY,
                       int *outW, int *outH);

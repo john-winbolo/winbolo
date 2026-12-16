@@ -2011,29 +2011,27 @@ static void lagDrawHook(screenTanks *tks, screenBullets *sBullet, screenLgm *lgm
     s_lagDrawSeen.itemMx[s] = -1;
     s_lagDrawSeen.itemPx[s] = -1;
   }
-  n = lv_screenTanksGetNumEntries(tks);
+  n = screenTanksGetNumEntries(tks);
   s_lagDrawSeen.items = n;
   for (i = 1; i <= n; i++) {
-    BYTE mx, my, px, py, frame, team, dir;
-    bool onBoat;
+    BYTE mx, my, px, py, frame, slot = NEUTRAL;
     char name[256];
-    BYTE slot = lv_screenTanksGetSlot(tks, i);
-    lv_screenTanksGetItem(tks, i, &mx, &my, &px, &py, &frame, &team, &dir, &onBoat, name);
+    screenTanksGetItem(tks, i, &mx, &my, &px, &py, &frame, &slot, name);
     if (slot < 2) {
       s_lagDrawSeen.itemMx[slot] = mx;
       s_lagDrawSeen.itemPx[slot] = px;
     }
   }
-  s_lagDrawSeen.lgmItems = lv_screenLgmGetNumEntries(lgms);
+  s_lagDrawSeen.lgmItems = screenLgmGetNumEntries(lgms);
   s_lagDrawSeen.lgmMx = -1;
   s_lagDrawSeen.lgmPx = -1;
   if (s_lagDrawSeen.lgmItems > 0) {
     BYTE mx, my, px, py, frame;
-    lv_screenLgmGetItem(lgms, 1, &mx, &my, &px, &py, &frame);
+    screenLgmGetItem(lgms, 1, &mx, &my, &px, &py, &frame);
     s_lagDrawSeen.lgmMx = mx;
     s_lagDrawSeen.lgmPx = px;
   }
-  /* The list the hit boxes are drawn from (lv_drawLGMs): the builders where
+  /* The list the hit boxes are drawn from (lvDrawNoteBuilders): the builders where
      the server tested them, with the same bounds lv_screenUpdate gives
      (lagDrawOnce puts the view's left column at 55, top row at 50). */
   s_lagDrawSeen.testMx = -1;
@@ -2042,14 +2040,14 @@ static void lagDrawHook(screenTanks *tks, screenBullets *sBullet, screenLgm *lgm
     screenLgm tested;
     int right = 55 + lv_screenGetSizeX();
     int bottom = 50 + lv_screenGetSizeY();
-    lv_screenLgmCreate(&tested);
+    screenLgmCreate(&tested);
     lv_playersMakeScreenLgmTested(&tested, 55, (BYTE)(right > 255 ? 255 : right), 50,
                                   (BYTE)(bottom > 255 ? 255 : bottom));
-    s_lagDrawSeen.testItems = lv_screenLgmGetNumEntries(&tested);
+    s_lagDrawSeen.testItems = screenLgmGetNumEntries(&tested);
     if (s_lagDrawSeen.testItems > 0) {
       BYTE mx, my, px, py, frame;
       double wx = 0.0, wy = 0.0;
-      lv_screenLgmGetItem(&tested, 1, &mx, &my, &px, &py, &frame);
+      screenLgmGetItem(&tested, 1, &mx, &my, &px, &py, &frame);
       s_lagDrawSeen.testMx = mx;
       s_lagDrawSeen.testPx = px;
       /* The hit box's fit for the builder at the tested place. */
@@ -2057,7 +2055,7 @@ static void lagDrawHook(screenTanks *tks, screenBullets *sBullet, screenLgm *lgm
           lv_playersLgmPlace(1, (BYTE)(mx + 55), (BYTE)(LAG_DRAW_ROW + 1), px, py, &wx, &wy) !=
           FALSE;
     }
-    lv_screenLgmDestroy(&tested);
+    screenLgmDestroy(&tested);
   }
 }
 
@@ -2465,13 +2463,13 @@ static LagShellSeen s_lagShellSeen;
 static BYTE s_lagShellLeft, s_lagShellTop;
 
 static void lagShellHook(screenTanks *tks, screenBullets *sBullet, screenLgm *lgms) {
-  int i, n = lv_screenBulletsGetNumEntries(sBullet);
+  int i, n = screenBulletsGetNumEntries(sBullet);
   (void)tks; (void)lgms;
   memset(&s_lagShellSeen, 0, sizeof(s_lagShellSeen));
   for (i = 1; i <= n && s_lagShellSeen.n < 16; i++) {
     BYTE mx, my, px, py, frame;
     int at = s_lagShellSeen.n++;
-    lv_screenBulletsGetItem(sBullet, i, &mx, &my, &px, &py, &frame);
+    screenBulletsGetItem(sBullet, i, &mx, &my, &px, &py, &frame);
     s_lagShellSeen.mx[at] = mx + s_lagShellLeft;
     s_lagShellSeen.my[at] = my + s_lagShellTop;
     s_lagShellSeen.px[at] = px;
@@ -2980,21 +2978,21 @@ static void lgmDotHook(screenTanks *tks, screenBullets *sBullet, screenLgm *lgms
   (void)tks; (void)sBullet;
   memset(&s_lgmDot, 0, sizeof(s_lgmDot));
   s_lgmDot.drawnAx = -1;
-  if (lv_screenLgmGetNumEntries(lgms) > 0) {
+  if (screenLgmGetNumEntries(lgms) > 0) {
     BYTE mx, my, px, py, frame;
-    lv_screenLgmGetItem(lgms, 1, &mx, &my, &px, &py, &frame);
+    screenLgmGetItem(lgms, 1, &mx, &my, &px, &py, &frame);
     s_lgmDot.drawnAx = (55 + mx) * 16 + px;
   }
-  /* The list lv_drawLGMs notes the hit boxes from. */
-  lv_screenLgmCreate(&tested);
+  /* The list lvDrawNoteBuilders notes the hit boxes from. */
+  screenLgmCreate(&tested);
   lv_playersMakeScreenLgmTested(&tested, 55, (BYTE)(right > 255 ? 255 : right), 50,
                                 (BYTE)(bottom > 255 ? 255 : bottom));
-  s_lgmDot.items = lv_screenLgmGetNumEntries(&tested);
+  s_lgmDot.items = screenLgmGetNumEntries(&tested);
   if (s_lgmDot.items > 0) {
     BYTE mx, my, px, py, frame, slot;
     int sqMx, sqMy;
-    lv_screenLgmGetItem(&tested, 1, &mx, &my, &px, &py, &frame);
-    slot = lv_screenLgmGetSlot(&tested, 1);
+    screenLgmGetItem(&tested, 1, &mx, &my, &px, &py, &frame);
+    slot = screenLgmGetSlot(&tested, 1);
     sqMx = 55 + mx;
     sqMy = 50 + my;
     s_lgmDot.ax = sqMx * 16 + px;
@@ -3006,7 +3004,7 @@ static void lgmDotHook(screenTanks *tks, screenBullets *sBullet, screenLgm *lgms
     s_lgmDot.dotX = lvHitboxLgmDotAt((double)(mx * 16), s_lgmDot.wx - (double)(sqMx * 256), 1);
     s_lgmDot.dotY = lvHitboxLgmDotAt((double)(my * 16), s_lgmDot.wy - (double)(sqMy * 256), 1);
   }
-  lv_screenLgmDestroy(&tested);
+  screenLgmDestroy(&tested);
 }
 
 static void lgmDotDraw(void) {

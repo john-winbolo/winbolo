@@ -50,6 +50,7 @@
 #include "view_policy.h"   /* ViewPolicy / ViewCategory — clientSimGetViewPolicy */
 #include "ping_display.h" /* PingBand — clientSimGetPlayerPingBand return */
 #include "server_voice_mode.h" /* ServerVoiceMode — clientSimGetServerVoiceMode return */
+#include "pause_state.h"  /* SIM_PAUSE_FLAG_*, SimPauseReason — the server pause getters */
 #include "scenario_panel.h" /* ScnPanelList, SCN_PANEL_IDS, SCN_MARKERS_MAX —
                              * the scenario presentation reads below */
 
@@ -57,6 +58,10 @@
 #define GAMESIM_TYPEDEF
 typedef struct GameSim GameSim;
 #endif
+
+/* Declared here, before the function pointer types below name it in their
+ * parameter lists; the typedef follows them. */
+struct ClientSim;
 
 /* Forward declarations for state types whose full layout lives in
  * src/bolo/internal/. External callers reach them only through the
@@ -193,15 +198,22 @@ typedef struct {
     bool    machineZero;
     uint8_t slotOverride;
     bool    slotLocked;
+    /* The slot floor from the same event: the lowest Max slots the row may
+     * be set to now (its bots less the room the other places have for
+     * them), and the bots it runs. 0 and 0 from an older server. */
+    uint8_t slotFloor;
+    uint8_t slotFloorBots;
     /* CTRL_BOT_HOST_ROW_LIMITS: rowLimitsHave once the server sends one
      * (an older server never does). limitCeiling: the row's Max slots;
      * limitReserve: the free CPU percent it tries to keep; limitFits: the
      * slots its CPU estimate says fit while it keeps that free, 0xFF
-     * before the first reading. */
+     * before the first reading. limitLess: the top of the host brain's
+     * "less capacity" band, 0 for none (an older server or host). */
     bool    rowLimitsHave;
     uint8_t limitCeiling;
     uint8_t limitReserve;
     uint8_t limitFits;
+    uint8_t limitLess;
     /* CTRL_BOT_HOST_REC_BYTES while the row uploads its recordings:
      * recBytesHave once the server sends one (an older server or host
      * never does), recRate the samples for the time left. Cleared when
@@ -642,6 +654,11 @@ uint8_t  clientSimGetPlayerClientType(ClientSim *cs, BYTE playerNum);
 void     clientSimGetPlayerLocation(ClientSim *cs, BYTE playerNum, char *dest,
                                     size_t destSize);
 uint8_t  clientSimGetPlayerAccountFlags(ClientSim *cs, BYTE playerNum);
+/* The player's name alone, without the location the players list adds to
+ * it, into dest (destSize bytes, NUL included). False, with dest "", when
+ * nobody is in that slot. */
+bool     clientSimGetPlayerNameOf(ClientSim *cs, BYTE playerNum, char *dest,
+                                  size_t destSize);
 void     clientSimGetPlayerCountryCode(ClientSim *cs, BYTE playerNum, char *dest);
 bool     clientSimIsPlayerAlly(ClientSim *cs, BYTE playerA, BYTE playerB);
 
@@ -649,7 +666,6 @@ void netGetStats(ClientSim *cs, char *status, int *ping, int *ppsec, int *retran
 void netGetServerAddressStr(ClientSim *cs, char *dest);
 void netGetOurAddressStr(ClientSim *cs, char *dest);
 void netSecond(void);
-int netGetNetTime(void);
 bool netSetup(ClientSim *cs, netType value, unsigned short myPort, char *targetIp, unsigned short targetPort, char *password, bool usCreate, char *trackerAddr, unsigned short trackerPort, bool useTracker, bool wantRejoin, bool useWinboloNet, const char *wbnApiToken, const char *wbnServerKey);
 void netDestroy(ClientSim *cs);
 void netSendTrackerUpdate(void);
@@ -726,6 +742,18 @@ bool         clientSimIsMapSkipAvailable(const ClientSim *cs);
 bool         clientSimIsLobbyAvailable(const ClientSim *cs);
 bool         clientSimIsMapSkipMyVote(const ClientSim *cs);
 bool         clientSimIsLobbyHiddenMines(const ClientSim *cs);
+/* Pillboxes start heated: whether the game will start each pillbox at the
+ * speed the map file gives it, and how many of the lobby map's pillboxes
+ * start faster than normal. The lobby offers the option only when the
+ * count is not zero. Both are raw mirrors of the lobby-settings event. */
+bool         clientSimIsLobbyPillsStartHeated(const ClientSim *cs);
+uint8_t      clientSimGetLobbyHeatedPillCount(const ClientSim *cs);
+/* The server's Pauses per player setting: how many times each human player
+ * may pause the game in one game, 0 (players cannot pause) to
+ * SIM_PAUSES_PER_PLAYER_MAX. From the lobby-settings event; a value above
+ * the top reads as the top. 0 for a NULL sim and until the first event
+ * lands. */
+uint8_t      clientSimGetPausesPerPlayer(const ClientSim *cs);
 /* Whether the server accepts smart pings. Positive on purpose: the value
  * is stored and sent in the negative sense (see lobbySmartPingsOff) so a
  * server that predates the setting reads as allowed, and this accessor is
@@ -1025,6 +1053,87 @@ PlayerBitMap clientSimGetVoiceTalkingMap(const ClientSim *cs);
  *********************************************************/
 bool clientSimGetVoiceEveryone(const ClientSim *cs);
 
+/*********************************************************
+ *NAME:          clientSimGetServerPauseFlags
+ *               clientSimGetServerPauseReason
+ *PURPOSE:
+ *  The server's pause state as the last CTRL_PAUSE_STATE
+ *  stated it: the SIM_PAUSE_FLAG_* bits on, and the
+ *  SimPauseReason of the game pause when it is on, else of
+ *  the bot pause. 0 when nothing is paused, before any
+ *  event, and for a NULL ClientSim.
+ *
+ *ARGUMENTS:
+ *  cs - The ClientSim to read
+ *********************************************************/
+uint8_t clientSimGetServerPauseFlags(const ClientSim *cs);
+uint8_t clientSimGetServerPauseReason(const ClientSim *cs);
+
+/*********************************************************
+ *NAME:          clientSimGetServerPauseWho
+ *PURPOSE:
+ *  Who set the pause the last CTRL_PAUSE_STATE names: a
+ *  player slot (for a player's pause, the pauser) or
+ *  SIM_PAUSE_WHO_*. Read it only while a flag is on.
+ *  SIM_PAUSE_WHO_NONE for a NULL ClientSim.
+ *
+ *ARGUMENTS:
+ *  cs - The ClientSim to read
+ *********************************************************/
+uint8_t clientSimGetServerPauseWho(const ClientSim *cs);
+
+/*********************************************************
+ *NAME:          clientSimGetServerPausesPerPlayer
+ *               clientSimGetMyPausesLeft
+ *               clientSimGetPausesLeftOf
+ *PURPOSE:
+ *  The players' pauses as the last CTRL_PAUSE_STATE stated
+ *  them: the server's Pauses per player setting (0 until an
+ *  event arrives; a server where players cannot pause sends
+ *  none with nothing paused), and the pauses a player slot
+ *  may still start. clientSimGetMyPausesLeft is this
+ *  player's own entry: 0 for a spectator. 0 for a slot that
+ *  cannot pause, a slot out of range and a NULL ClientSim.
+ *  clientSimGetPausesPerPlayer is the lobby settings' copy
+ *  of the same setting.
+ *
+ *ARGUMENTS:
+ *  cs   - The ClientSim to read
+ *  slot - The player slot
+ *********************************************************/
+uint8_t clientSimGetServerPausesPerPlayer(const ClientSim *cs);
+uint8_t clientSimGetMyPausesLeft(const ClientSim *cs);
+uint8_t clientSimGetPausesLeftOf(const ClientSim *cs, uint8_t slot);
+
+/*********************************************************
+ *NAME:          clientSimGetServerPauseSecondsLeft
+ *               clientSimGetServerPauseCountdown
+ *               clientSimGetServerPauseCooldown
+ *               clientSimGetServerPauseOthersResumeIn
+ *PURPOSE:
+ *  The times of a player's pause, counted down from the last
+ *  CTRL_PAUSE_STATE: the server sends the seconds when the
+ *  state changes, and these take off the time since the
+ *  event arrived. Each is rounded up to whole seconds, so it
+ *  reads 0 only once the server acts, and never goes below
+ *  0. SecondsLeft is the time until the pause ends by
+ *  itself (0 with no player's pause, or once its countdown
+ *  has started); Countdown the countdown before play starts
+ *  again; Cooldown the time until a player may pause again;
+ *  OthersResumeIn the time until a player other than the
+ *  pauser may resume (SIM_TIMEOUT_OTHERS_RESUME_SECONDS
+ *  less the time the pause has run; 0 with no player's
+ *  pause, and in the countdown). 0 for a NULL ClientSim.
+ *
+ *ARGUMENTS:
+ *  cs    - The ClientSim to read
+ *  nowMs - SDL_GetTicks() now
+ *********************************************************/
+uint32_t clientSimGetServerPauseSecondsLeft(const ClientSim *cs, uint64_t nowMs);
+uint32_t clientSimGetServerPauseCountdown(const ClientSim *cs, uint64_t nowMs);
+uint32_t clientSimGetServerPauseCooldown(const ClientSim *cs, uint64_t nowMs);
+uint32_t clientSimGetServerPauseOthersResumeIn(const ClientSim *cs, uint64_t nowMs);
+
 bool                   clientSimIsMapSkipVote(const ClientSim *cs, BYTE n);
 uint8_t                clientSimGetBalanceProposal(const ClientSim *cs, BYTE n);
 
@@ -1118,6 +1227,16 @@ int clientSimGetPings(const ClientSim *cs, uint32_t nowMs,
  * the authority that actually stops delivering the muted player's pings. */
 void clientSimSetPingMuted(ClientSim *cs, uint8_t player, bool muted);
 bool clientSimIsPingMuted(const ClientSim *cs, uint8_t player);
+
+/* This client's chat mute on one player, or on one spectator by roster index.
+ * A muted player's chat lines (CTRL_CHAT) and a muted spectator's lobby lines
+ * (CTRL_SPECTATOR_CHAT) are dropped on arrival, with no sound. Client-only:
+ * nothing is sent to the server. The mute goes with the slot: clear it when
+ * the slot's player changes, which mute_session.c does from the saved list. */
+void clientSimSetChatMuted(ClientSim *cs, uint8_t player, bool muted);
+bool clientSimIsChatMuted(const ClientSim *cs, uint8_t player);
+void clientSimSetSpectatorChatMuted(ClientSim *cs, uint8_t specIdx, bool muted);
+bool clientSimIsSpectatorChatMuted(const ClientSim *cs, uint8_t specIdx);
 
 /* The overview's fog memory: the tile every square carried the last time the
  * player could see it, plus the regions they can see right now. Maintained
@@ -1260,6 +1379,13 @@ bool clientSimTransportTicksServer(const ClientSim *cs);
 bool clientSimIsLanOnly(const ClientSim *cs);
 void clientSimSetIsSinglePlayer(ClientSim *cs, bool v);
 void clientSimSetIsLanOnly(ClientSim *cs, bool v);
+
+/* True when the lobby should play the game-start sound (lobbyGameStart):
+ * the round is running and this is not a single player game. Single
+ * player starts silently, as it plays no countdown sound and shows no
+ * countdown either. The desktop lobby and the browser lobby both ask
+ * this on the way out of the lobby. */
+bool clientSimWantsLobbyStartCue(const ClientSim *cs);
 
 /* ────────────────────────────────────────────────────────────────
  * Layout A lobby accessors (client-side mirror of server state).
@@ -1447,6 +1573,15 @@ typedef struct {
     int  value;
     int  recommended;
     bool locked;
+    /* The slot floor: the lowest value the server may be set to now (its
+     * bots less the room the Bot Hosts have for them), and the bots it
+     * runs. 0 and 0 from an older server: no floor. */
+    int  floor;
+    int  bots;
+    /* The top of the recommended value's "less capacity" band: above
+     * recommended and at most less, bots play a little weaker; above less,
+     * much weaker. -1: none (an older server, or no band). */
+    int  less;
 } ClientServerBotSlots;
 bool        clientSimGetServerBotSlots(const ClientSim *cs,
                                        ClientServerBotSlots *out);

@@ -1446,6 +1446,9 @@ static ScnOpResult scenarioOpEntityAddPill(ServerSim *sim,
     if (out != NULL) {
         out->index = (BYTE)(pillNum - 1);
     }
+    /* Every client is about to be told the square, so every slot's record of
+       what it holds for this index takes it. */
+    serverSimPillShadowNoteAdded(sim, (BYTE)(pillNum - 1));
     scenarioPublishPill(sim, (BYTE)(pillNum - 1), &item, true);
     return SCN_OP_OK;
 }

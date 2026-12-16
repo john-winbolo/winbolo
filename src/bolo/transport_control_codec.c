@@ -56,6 +56,7 @@
 #include "control_event.h"
 #include "bot_host_cpu.h"   /* botHostCpuFromWire */
 #include "netpacks.h"
+#include "pause_state.h"   /* SIM_PAUSE_FLAG_* — the pause state's flags */
 #include "player_flags.h"  /* CLIENT_TYPE_COUNT / CLIENT_TYPE_UNKNOWN */
 #include "transport_udp_internal.h"
 
@@ -517,7 +518,8 @@ static EncodeResult encodeSpectatorChatBody(const ControlEvent *evt,
  *   [pillDecay 2 BE] [baseDecay 2 BE] [allyDecay 2 BE]
  *   [classicMode 1] [alliesInTrees 1] [voiceMode 1]
  *   [overviewWindow 1] [lineOfSight 1] [smartPingsOff 1] [modsOff 1]
- *   [positionalSound 1] [hostBotCapacity 1]
+ *   [positionalSound 1] [pillsStartHeated 1] [heatedPillCount 1]
+ *   [pausesPerPlayer 1] [hostBotCapacity 1]
  *
  * A new field goes where it belongs in the layout, and every field
  * after it moves; the sender and the receiver are built from the same
@@ -535,10 +537,11 @@ static EncodeResult encodeSpectatorChatBody(const ControlEvent *evt,
  * policies(3) + three view decay seconds(6) + classicMode(1)
  * + alliesInTrees(1) + voiceMode(1) + overviewWindow(1) + lineOfSight(1)
  * + smartPingsOff(1) + modsOff(1) + positionalSound(1)
+ * + pillsStartHeated(1) + heatedPillCount(1) + pausesPerPlayer(1)
  * + hostBotCapacity(1). */
 #define LOBBY_SETTINGS_WIRE_PAYLOAD \
     (LOBBY_SETTINGS_WIRE_PAYLOAD_BASE + 4 + 1 + 1 + 4 + 1 + 3 + 6 + 1 + 1 + 1 \
-     + 1 + 1 + 1 + 1 + 1 + 1)
+     + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1)
 
 /* The scenario tail, written only when the lobby has one. A lobby with no
  * scenario writes exactly LOBBY_SETTINGS_WIRE_PAYLOAD bytes and nothing
@@ -552,7 +555,7 @@ static EncodeResult encodeSpectatorChatBody(const ControlEvent *evt,
  * so none of the offsets ahead of it move.
  *
  * Worst case measured: 1 + 1 + 64 + 128 + 256 + 1 + 1 + 1 + 1 + 1 = 455, on
- * top of LOBBY_SETTINGS_WIRE_PAYLOAD's 84, so 539 bytes against a 1021-byte
+ * top of LOBBY_SETTINGS_WIRE_PAYLOAD's 87, so 542 bytes against a 1021-byte
  * segment. The two asserts behind the encoder are what hold that. */
 #define LOBBY_SETTINGS_WIRE_SCENARIO_MAX                                   \
     (1 + 1 + (1 + (LOBBY_SCENARIO_NAME_LEN - 1))                           \
@@ -634,6 +637,12 @@ static EncodeResult encodeLobbySettingsBody(const ControlEvent *evt,
     buf[pos++] = evt->u.lobbySettings.lobbyModsOff ? 1 : 0;
     /* Plain sense: 1 means sounds carry a side and a banded distance. */
     buf[pos++] = evt->u.lobbySettings.lobbyPositionalSound ? 1 : 0;
+    /* Plain sense: 1 means the game keeps the map's pillbox speeds. Then
+     * how many of the lobby map's pillboxes start faster than normal. */
+    buf[pos++] = evt->u.lobbySettings.lobbyPillsStartHeated ? 1 : 0;
+    buf[pos++] = evt->u.lobbySettings.lobbyHeatedPillCount;
+    /* The Pauses per player count, 0 to SIM_PAUSES_PER_PLAYER_MAX. */
+    buf[pos++] = evt->u.lobbySettings.lobbyPausesPerPlayer;
     /* The server's host bot capacity: 0..16, 0xFF no cap, 0xFE measuring. */
     buf[pos++] = evt->u.lobbySettings.lobbyHostBotCapacity;
     /* Nothing past here for a lobby with no scenario. */
@@ -1599,6 +1608,52 @@ static bool decodeVoiceEveryoneBody(const uint8_t *buf, size_t len,
     memset(outEvt, 0, sizeof(*outEvt));
     outEvt->type = CTRL_VOICE_EVERYONE;
     outEvt->u.voiceEveryone.on = (buf[0] == 1);
+    return true;
+}
+
+/* CTRL_PAUSE_STATE body wire format (fixed length):
+ *   [flags 1] [reason 1] [who 1] [timeLeftSec 2] [countdownSec 1]
+ *   [cooldownSec 1] [pausesPerPlayer 1] [pausesLeft MAX_TANKS]
+ * Big-endian timeLeftSec; pausesLeft is one byte per player slot, slot 0
+ * first. A shorter body is refused. A longer one is read for its first
+ * PAUSE_STATE_BODY_PAYLOAD bytes. flags is kept to the two bits
+ * pause_state.h defines; the other fields are kept as they arrived.
+ * Delivered body-only on CHANNEL_CONTROL. */
+#define PAUSE_STATE_BODY_PAYLOAD (8 + MAX_TANKS)
+
+/* recipient: safe — ignored. */
+static EncodeResult encodePauseStateBody(const ControlEvent *evt,
+                                         const struct UdpServerClient *recipient,
+                                         uint8_t *buf, size_t bufCap,
+                                         size_t *outLen) {
+    (void)recipient;
+    if (bufCap < PAUSE_STATE_BODY_PAYLOAD) return ENCODE_OVERFLOW;
+    buf[0] = evt->u.pauseState.flags;
+    buf[1] = evt->u.pauseState.reason;
+    buf[2] = evt->u.pauseState.who;
+    packU16(buf + 3, evt->u.pauseState.timeLeftSec);
+    buf[5] = evt->u.pauseState.countdownSec;
+    buf[6] = evt->u.pauseState.cooldownSec;
+    buf[7] = evt->u.pauseState.pausesPerPlayer;
+    memcpy(buf + 8, evt->u.pauseState.pausesLeft, MAX_TANKS);
+    *outLen = PAUSE_STATE_BODY_PAYLOAD;
+    return ENCODE_OK;
+}
+
+static bool decodePauseStateBody(const uint8_t *buf, size_t len,
+                                 ControlEvent *outEvt) {
+    if (len < PAUSE_STATE_BODY_PAYLOAD) return false;
+    memset(outEvt, 0, sizeof(*outEvt));
+    outEvt->type = CTRL_PAUSE_STATE;
+    outEvt->u.pauseState.flags =
+        (uint8_t)(buf[0] & (SIM_PAUSE_FLAG_BOTS | SIM_PAUSE_FLAG_GAME));
+    outEvt->u.pauseState.reason          = buf[1];
+    outEvt->u.pauseState.who             = buf[2];
+    outEvt->u.pauseState.timeLeftSec     = unpackU16(buf + 3);
+    outEvt->u.pauseState.countdownSec    = buf[5];
+    outEvt->u.pauseState.cooldownSec     = buf[6];
+    outEvt->u.pauseState.pausesPerPlayer = buf[7];
+    memcpy(outEvt->u.pauseState.pausesLeft, buf + 8, MAX_TANKS);
     return true;
 }
 
@@ -2759,6 +2814,21 @@ static bool decodeLobbySettingsBody(const uint8_t *buf, size_t len,
      * A short body leaves it false, which sends every sound centred. */
     if (len >= pos + 1) {
         outEvt->u.lobbySettings.lobbyPositionalSound = buf[pos++] ? true : false;
+    }
+    /* Pillboxes start heated and the heated count, in the fixed part ahead
+     * of the scenario tail as well. A short body leaves both zero: every
+     * pillbox starts at the normal interval and the lobby offers nothing. */
+    if (len >= pos + 1) {
+        outEvt->u.lobbySettings.lobbyPillsStartHeated =
+            buf[pos++] ? true : false;
+    }
+    if (len >= pos + 1) {
+        outEvt->u.lobbySettings.lobbyHeatedPillCount = buf[pos++];
+    }
+    /* Pauses per player. Stored raw; the client clamps it where it applies
+     * the event. A short body leaves it zero: players cannot pause. */
+    if (len >= pos + 1) {
+        outEvt->u.lobbySettings.lobbyPausesPerPlayer = buf[pos++];
     }
     /* The host bot capacity, the last byte of the fixed part. A short body
      * reads as no cap, which the zero the memset left would not say: 0 is a
@@ -3932,8 +4002,12 @@ static bool decodeBotHostCpuBotBody(const uint8_t *buf, size_t len,
 }
 
 /* CTRL_SERVER_BOT_SLOTS body: [value 1][recommended 1][flags 1], bit 0 of
- * flags = locked. Later bytes skipped. */
+ * flags = locked, then [floor 1][bots 1] (the slot floor), then [less 1]
+ * (the "less capacity" top, 0 none). An older server sends only the first
+ * three (no floor) or five (no less band). Later bytes skipped. */
 #define SERVER_BOT_SLOTS_LEN 3
+#define SERVER_BOT_SLOTS_LEN_FLOOR 5
+#define SERVER_BOT_SLOTS_LEN_LESS 6
 
 /* recipient: safe — ignored. */
 static EncodeResult encodeServerBotSlotsBody(const ControlEvent *evt,
@@ -3941,11 +4015,14 @@ static EncodeResult encodeServerBotSlotsBody(const ControlEvent *evt,
                                              uint8_t *buf, size_t bufCap,
                                              size_t *outLen) {
     (void)recipient;
-    if (bufCap < SERVER_BOT_SLOTS_LEN) return ENCODE_OVERFLOW;
+    if (bufCap < SERVER_BOT_SLOTS_LEN_LESS) return ENCODE_OVERFLOW;
     buf[0] = evt->u.serverBotSlots.value;
     buf[1] = evt->u.serverBotSlots.recommended;
     buf[2] = evt->u.serverBotSlots.locked ? 1u : 0u;
-    *outLen = SERVER_BOT_SLOTS_LEN;
+    buf[3] = evt->u.serverBotSlots.floor;
+    buf[4] = evt->u.serverBotSlots.bots;
+    buf[5] = evt->u.serverBotSlots.less;
+    *outLen = SERVER_BOT_SLOTS_LEN_LESS;
     return ENCODE_OK;
 }
 
@@ -3959,6 +4036,14 @@ static bool decodeServerBotSlotsBody(const uint8_t *buf, size_t len,
     outEvt->u.serverBotSlots.value = buf[0];
     outEvt->u.serverBotSlots.recommended = buf[1];
     outEvt->u.serverBotSlots.locked = (buf[2] & 1u) ? 1u : 0u;
+    if (len >= SERVER_BOT_SLOTS_LEN_FLOOR && buf[3] <= MAX_TANKS &&
+        buf[4] <= MAX_TANKS) {
+        outEvt->u.serverBotSlots.floor = buf[3];
+        outEvt->u.serverBotSlots.bots = buf[4];
+    }
+    if (len >= SERVER_BOT_SLOTS_LEN_LESS && buf[5] <= MAX_TANKS) {
+        outEvt->u.serverBotSlots.less = buf[5];
+    }
     return true;
 }
 
@@ -4049,24 +4134,28 @@ static bool decodeBotHostMachineAnswerBody(const uint8_t *buf, size_t len,
 }
 
 /* CTRL_BOT_HOST_ROW_SLOTS body: [idx][machineKind][machineOther]
- * [slotOverride][flags], flags bit 0 = locked, bit 1 = zero. Later bytes
- * skipped. A row that is not a Bot Host row, or an override above 16 that
- * is not "none", is refused. */
+ * [slotOverride][flags], flags bit 0 = locked, bit 1 = zero, then
+ * [floor][bots] (the slot floor). An older server sends only the first
+ * five: no floor. Later bytes skipped. A row that is not a Bot Host row,
+ * or an override above 16 that is not "none", is refused. */
 #define BOT_HOST_ROW_SLOTS_LEN 5
+#define BOT_HOST_ROW_SLOTS_LEN_FLOOR 7
 
 static EncodeResult encodeBotHostRowSlotsBody(const ControlEvent *evt,
                                               const struct UdpServerClient *recipient,
                                               uint8_t *buf, size_t bufCap,
                                               size_t *outLen) {
     (void)recipient;
-    if (bufCap < BOT_HOST_ROW_SLOTS_LEN) return ENCODE_OVERFLOW;
+    if (bufCap < BOT_HOST_ROW_SLOTS_LEN_FLOOR) return ENCODE_OVERFLOW;
     buf[0] = evt->u.botHostRowSlots.idx;
     buf[1] = evt->u.botHostRowSlots.machineKind;
     buf[2] = evt->u.botHostRowSlots.machineOther;
     buf[3] = evt->u.botHostRowSlots.slotOverride;
     buf[4] = (uint8_t)((evt->u.botHostRowSlots.slotLocked ? 1u : 0u) |
                        (evt->u.botHostRowSlots.zero ? 2u : 0u));
-    *outLen = BOT_HOST_ROW_SLOTS_LEN;
+    buf[5] = evt->u.botHostRowSlots.floor;
+    buf[6] = evt->u.botHostRowSlots.bots;
+    *outLen = BOT_HOST_ROW_SLOTS_LEN_FLOOR;
     return ENCODE_OK;
 }
 
@@ -4087,6 +4176,11 @@ static bool decodeBotHostRowSlotsBody(const uint8_t *buf, size_t len,
     outEvt->u.botHostRowSlots.slotOverride = buf[3];
     outEvt->u.botHostRowSlots.slotLocked = (buf[4] & 1u) ? 1u : 0u;
     outEvt->u.botHostRowSlots.zero = (buf[4] & 2u) ? 1u : 0u;
+    if (len >= BOT_HOST_ROW_SLOTS_LEN_FLOOR && buf[5] <= MAX_TANKS &&
+        buf[6] <= MAX_TANKS) {
+        outEvt->u.botHostRowSlots.floor = buf[5];
+        outEvt->u.botHostRowSlots.bots = buf[6];
+    }
     return true;
 }
 
@@ -4219,10 +4313,13 @@ static bool decodeBotHostHeldBody(const uint8_t *buf, size_t len,
     return true;
 }
 
-/* CTRL_BOT_HOST_LIMITS body: [start 1][ceiling 1][reserve 1]. Later bytes
- * skipped. A ceiling above 16 that is not "none", or a
- * reserve above 100 that is not "none", is refused. */
+/* CTRL_BOT_HOST_LIMITS body: [start 1][ceiling 1][reserve 1], then
+ * [less 1] (the host's "less capacity" top, 0 none; an older peer sends
+ * three bytes: none). Later bytes skipped. A ceiling above 16 that is not
+ * "none", or a reserve above 100 that is not "none", is refused. A less
+ * above 16 reads as none. */
 #define BOT_HOST_LIMITS_LEN 3
+#define BOT_HOST_LIMITS_LEN_LESS 4
 
 /* recipient: safe — ignored. */
 static EncodeResult encodeBotHostLimitsBody(const ControlEvent *evt,
@@ -4230,11 +4327,12 @@ static EncodeResult encodeBotHostLimitsBody(const ControlEvent *evt,
                                             uint8_t *buf, size_t bufCap,
                                             size_t *outLen) {
     (void)recipient;
-    if (bufCap < BOT_HOST_LIMITS_LEN) return ENCODE_OVERFLOW;
+    if (bufCap < BOT_HOST_LIMITS_LEN_LESS) return ENCODE_OVERFLOW;
     buf[0] = evt->u.botHostLimits.start;
     buf[1] = evt->u.botHostLimits.ceiling;
     buf[2] = evt->u.botHostLimits.reserve;
-    *outLen = BOT_HOST_LIMITS_LEN;
+    buf[3] = evt->u.botHostLimits.less;
+    *outLen = BOT_HOST_LIMITS_LEN_LESS;
     return ENCODE_OK;
 }
 
@@ -4254,13 +4352,19 @@ static bool decodeBotHostLimitsBody(const uint8_t *buf, size_t len,
             ? (uint8_t)MAX_TANKS : buf[0];
     outEvt->u.botHostLimits.ceiling = buf[1];
     outEvt->u.botHostLimits.reserve = buf[2];
+    if (len >= BOT_HOST_LIMITS_LEN_LESS && buf[3] <= MAX_TANKS) {
+        outEvt->u.botHostLimits.less = buf[3];
+    }
     return true;
 }
 
-/* CTRL_BOT_HOST_ROW_LIMITS body: [idx 1][ceiling 1][reserve 1][fits 1].
- * Later bytes skipped. A row that is not a Bot Host row, a ceiling above
- * 16 or a reserve above 100 is refused. */
+/* CTRL_BOT_HOST_ROW_LIMITS body: [idx 1][ceiling 1][reserve 1][fits 1],
+ * then [less 1] (the host's "less capacity" top, 0 none; an older server
+ * sends four bytes: none). Later bytes skipped. A row that is not a Bot
+ * Host row, a ceiling above 16 or a reserve above 100 is refused. A less
+ * above 16 reads as none. */
 #define BOT_HOST_ROW_LIMITS_LEN 4
+#define BOT_HOST_ROW_LIMITS_LEN_LESS 5
 
 /* recipient: safe — ignored. */
 static EncodeResult encodeBotHostRowLimitsBody(const ControlEvent *evt,
@@ -4268,12 +4372,13 @@ static EncodeResult encodeBotHostRowLimitsBody(const ControlEvent *evt,
                                                uint8_t *buf, size_t bufCap,
                                                size_t *outLen) {
     (void)recipient;
-    if (bufCap < BOT_HOST_ROW_LIMITS_LEN) return ENCODE_OVERFLOW;
+    if (bufCap < BOT_HOST_ROW_LIMITS_LEN_LESS) return ENCODE_OVERFLOW;
     buf[0] = evt->u.botHostRowLimits.idx;
     buf[1] = evt->u.botHostRowLimits.ceiling;
     buf[2] = evt->u.botHostRowLimits.reserve;
     buf[3] = evt->u.botHostRowLimits.fits;
-    *outLen = BOT_HOST_ROW_LIMITS_LEN;
+    buf[4] = evt->u.botHostRowLimits.less;
+    *outLen = BOT_HOST_ROW_LIMITS_LEN_LESS;
     return ENCODE_OK;
 }
 
@@ -4290,6 +4395,9 @@ static bool decodeBotHostRowLimitsBody(const uint8_t *buf, size_t len,
     outEvt->u.botHostRowLimits.ceiling = buf[1];
     outEvt->u.botHostRowLimits.reserve = buf[2];
     outEvt->u.botHostRowLimits.fits = buf[3];
+    if (len >= BOT_HOST_ROW_LIMITS_LEN_LESS && buf[4] <= MAX_TANKS) {
+        outEvt->u.botHostRowLimits.less = buf[4];
+    }
     return true;
 }
 
@@ -5120,6 +5228,7 @@ static const ControlEncodeBodyFn s_bodyEncoders[CTRL_EVENT_TYPE_COUNT] = {
     [CTRL_LOBBY_SCRIPT_SETTING]  = encodeLobbyScriptSettingBody,
     [CTRL_LOBBY_BRAIN_ANNOUNCE]  = encodeLobbyBrainAnnounceBody,
     [CTRL_LOBBY_BOT_POOL_INFO]   = encodeLobbyBotPoolInfoBody,
+    [CTRL_PAUSE_STATE]           = encodePauseStateBody,
     [CTRL_BOT_HOST_ASSIGN]       = encodeBotHostAssignBody,
     [CTRL_BOT_HOST_UNASSIGN]     = encodeBotHostUnassignBody,
     [CTRL_BOT_INIT_TABLE]        = encodeBotInitTableBody,
@@ -5206,6 +5315,7 @@ static const ControlDecodeBodyFn s_bodyDecoders[CTRL_EVENT_TYPE_COUNT] = {
     [CTRL_LOBBY_SCRIPT_SETTING]  = decodeLobbyScriptSettingBody,
     [CTRL_LOBBY_BRAIN_ANNOUNCE]  = decodeLobbyBrainAnnounceBody,
     [CTRL_LOBBY_BOT_POOL_INFO]   = decodeLobbyBotPoolInfoBody,
+    [CTRL_PAUSE_STATE]           = decodePauseStateBody,
     [CTRL_BOT_HOST_ASSIGN]       = decodeBotHostAssignBody,
     [CTRL_BOT_HOST_UNASSIGN]     = decodeBotHostUnassignBody,
     [CTRL_BOT_INIT_TABLE]        = decodeBotInitTableBody,
@@ -5356,6 +5466,7 @@ const char *controlEventTypeName(ControlEventType type) {
     case CTRL_SCN_STATUS:             return "CTRL_SCN_STATUS";
     case CTRL_VOICE_EVERYONE:         return "CTRL_VOICE_EVERYONE";
     case CTRL_SCN_POPUP:              return "CTRL_SCN_POPUP";
+    case CTRL_PAUSE_STATE:            return "CTRL_PAUSE_STATE";
     case CTRL_BOT_HOST_ASSIGN:        return "CTRL_BOT_HOST_ASSIGN";
     case CTRL_BOT_HOST_UNASSIGN:      return "CTRL_BOT_HOST_UNASSIGN";
     case CTRL_BOT_INIT_TABLE:         return "CTRL_BOT_INIT_TABLE";

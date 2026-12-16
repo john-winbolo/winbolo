@@ -236,6 +236,13 @@ struct ClientSim {
      * path anchors forward-projection to it rather than the display ping. */
     uint16_t    projectionPingMs;
 
+    /* The round trip a brain is told (info.ping_ms). A Bot Host sets it
+     * every think from its bot connection's measured ping (the smoothed
+     * value the ping display shows, bothost_main.c hostThinkJob); the
+     * in-server bot runner sets it under -brain-lag-ms. 0 everywhere else,
+     * and a 0 leaves info.ping_ms unset. */
+    uint16_t    brainPingMs;
+
     /* Forward offset added to every input tick this client produces. A
      * producer whose counter has fallen behind the server's consumption
      * adopts the jump once and keeps it, so it catches up in one round trip
@@ -354,6 +361,14 @@ struct ClientSim {
      * the pings, this only reflects/persists the toggle. Zeroed with the
      * ClientSim (clientSimAlloc calloc's it). */
     PlayerBitMap pingMutedByMe;
+
+    /* Per-target chat mute (bit N set = player N's chat lines are dropped on
+     * arrival, in the lobby and in a game). Client-only: the server is never
+     * told, and still sends the lines. Set from the saved mute list by
+     * mute_session.c whenever a slot's player changes. specChatMutedByMe is
+     * the same for the spectator roster, bit N for spectatorSlots[N]. */
+    PlayerBitMap chatMutedByMe;
+    uint32_t     specChatMutedByMe;
 
     /* Client render backstop against a flood of pings from one sender: a
      * per-sender ring of the wall-clock ms at which a ping from that sender
@@ -475,6 +490,30 @@ struct ClientSim {
      * one where it decides who hears whom. */
     bool             scnVoiceEveryone;
     bool             voiceEveryoneInRound;
+    /* The server's pause state from the last CTRL_PAUSE_STATE, kept until
+     * the next one: SIM_PAUSE_FLAG_* on, and the SimPauseReason and the
+     * slot or SIM_PAUSE_WHO_* of the pause the event names. A new join
+     * clears them (transportUdpClientCreate), because the join sync of a
+     * server with nothing paused and no player pauses carries no event. */
+    uint8_t          serverPauseFlags;
+    uint8_t          serverPauseReason;
+    uint8_t          serverPauseWho;
+    /* The rest of the same event: a player's pause's seconds left and its
+     * countdown, the cooldown, the Pauses per player setting and each
+     * slot's pauses left, and the SDL_GetTicks time the event arrived, from
+     * which the accessors count the seconds down. Cleared with the three
+     * above. */
+    uint16_t         serverPauseTimeLeftSec;
+    uint8_t          serverPauseCountdownSec;
+    uint8_t          serverPauseCooldownSec;
+    uint8_t          serverPausesPerPlayer;
+    uint8_t          serverPausesLeft[MAX_TANKS];
+    uint64_t         serverPauseArrivedMs;
+    /* How many CTRL_PAUSE_STATE events have been applied on this
+     * connection. A spectator is sent the state again every 2 s while the
+     * game is paused, so a count that moves is the sign the server is still
+     * heard from (specDrainServerPause). Cleared with the three above. */
+    uint32_t         serverPauseEventCount;
     char             lobbyChatHistory[4096]; /* Lobby chat buffer with player names */
     char             lobbyTeamChatHistory[4096]; /* Team-only lobby chat buffer */
 
@@ -507,6 +546,17 @@ struct ClientSim {
                                      * lobby-settings event, false until the
                                      * first one lands, which plays every
                                      * sound centred */
+    bool             lobbyPillsStartHeated; /* the game will start each
+                                     * pillbox at the speed the map file
+                                     * gives it; raw mirror of the
+                                     * lobby-settings event */
+    uint8_t          lobbyHeatedPillCount; /* how many of the lobby map's
+                                     * pillboxes start faster than normal;
+                                     * raw mirror of the same event */
+    uint8_t          lobbyPausesPerPlayer; /* the Pauses per player setting
+                                     * from the same event, 0 to
+                                     * SIM_PAUSES_PER_PLAYER_MAX; 0 until
+                                     * the first one lands */
     bool             serverBotSlotsHave; /* CTRL_SERVER_BOT_SLOTS came */
     ClientServerBotSlots serverBotSlots;
     int              lobbyHostBotCapacity; /* the server's host bot
@@ -1137,6 +1187,16 @@ struct ClientSim {
      * extra keys-half transport pump on this via
      * clientSimTransportTicksServer. */
     bool      transportTicksServer;
+
+    /* Time spent inside the transport calls of client_net.c (the tick, the
+     * socket drain, input sends, command submits and voice), in
+     * nanoseconds since the ClientSim was created; read with
+     * clientSimNetGetBusyNs. netBusyDepth counts the timed calls open on
+     * the stack, so a timed call made from inside another (a reply sent
+     * while a packet is processed) is not counted twice. */
+    uint64_t  netBusyNs;
+    uint64_t  netBusyStartNs;
+    int       netBusyDepth;
 
     /* Spectator feed — populated by the UDP transport's bulk sink while
      * connected as a tankless spectator; drained by the spectator session.

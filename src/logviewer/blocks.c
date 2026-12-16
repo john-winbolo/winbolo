@@ -48,6 +48,12 @@
 /* Which of the two this session is held to; set by whichever entry point
  * opened it. */
 static size_t logMaxSize = LOG_MAX_SIZE;
+/* A ceiling set by lv_blocksSetSizeCap, which takes the place of either of
+ * the two above for every log opened after it; 0 when none is set. */
+static size_t logSizeCap = 0;
+/* Set when log.dat held more than the ceiling: the log stops at the ceiling
+ * and the rest of it is never read. */
+static bool   logCapHit  = FALSE;
 
 static uint8_t *ownedZipData = NULL;  /* Zip buffer owned by us (from memory load) */
 static size_t   ownedZipLen  = 0;     /* Its length */
@@ -86,8 +92,20 @@ static bool growBuffer(size_t needed) {
 static void decompressUpTo(size_t target) {
   if (logFile == NULL) return;  /* no-op in append-fed stream mode */
   while (logSize < target && !logEOF) {
-    if (!growBuffer(logSize + LOG_DECOMPRESS_CHUNK)) break;
-    int got = unzReadCurrentFile(logFile, logData + logSize, LOG_DECOMPRESS_CHUNK);
+    size_t chunk = LOG_DECOMPRESS_CHUNK;
+    if (logSize >= logMaxSize) {
+      /* At the ceiling. One byte more says whether log.dat goes on past
+         it, whatever size the zip gave it. */
+      BYTE next;
+      if (unzReadCurrentFile(logFile, &next, 1) > 0) {
+        logCapHit = TRUE;
+      }
+      logEOF = TRUE;
+      break;
+    }
+    if (chunk > logMaxSize - logSize) chunk = logMaxSize - logSize;
+    if (!growBuffer(logSize + chunk)) break;
+    int got = unzReadCurrentFile(logFile, logData + logSize, (unsigned)chunk);
     if (got <= 0) {
       logEOF = TRUE;
       break;
@@ -201,6 +219,14 @@ static void lv_blocksLoadScriptsJson(unzFile zf) {
   free(buf);
 }
 
+void lv_blocksSetSizeCap(size_t maxBytes) {
+  logSizeCap = maxBytes;
+}
+
+bool lv_blocksSizeCapHit(void) {
+  return logCapHit;
+}
+
 const char *lv_blocksGetScriptsJson(size_t *len) {
   if (len != NULL) *len = scriptsJsonLen;
   return scriptsJson;
@@ -231,6 +257,8 @@ bool lv_blocksCreate(char *fileName, int size) {
   zlib_filefunc64_def pathFuncs;
   (void)size;
   logMaxSize  = LOG_MAX_SIZE;   /* the user chose this file */
+  if (logSizeCap != 0) logMaxSize = logSizeCap;
+  logCapHit   = FALSE;
   blockKey    = 0;
   logData     = NULL;
   logSize     = 0;
@@ -368,6 +396,8 @@ bool lv_blocksCreateFromMemory(uint8_t *zipData, size_t zipLen) {
   /* These bytes came off the wire — the reel's copy from a game server or from
    * WinBolo.net — so the tighter of the two ceilings applies. */
   logMaxSize  = LOG_MAX_SIZE_EMBED;
+  if (logSizeCap != 0) logMaxSize = logSizeCap;
+  logCapHit   = FALSE;
   blockKey    = 0;
   logData     = NULL;
   logSize     = 0;
@@ -552,7 +582,8 @@ void lv_logDecompressAll(void) {
    to come: the end of log.dat, the size limit, or a read that gave nothing. */
 bool lv_logDecompressSome(size_t bytes) {
   size_t before = logSize;
-  if (logFile == NULL || logEOF || logSize >= logMaxSize) return TRUE;
+  if (logFile == NULL || logEOF) return TRUE;
+  /* At the ceiling this reads the one byte that says whether there is more. */
   decompressUpTo(logSize + bytes);
   return logEOF || logSize >= logMaxSize || logSize == before;
 }
