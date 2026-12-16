@@ -13,11 +13,12 @@
  *  raising it past the furthest towards straight down and
  *  on to the 2D canvas (scene3d_freecam.h). A tilt, by Page
  *  Up and Page Down or a turning drag that tilts, turns the
- *  camera about the point it looks at and leaves the eye as
- *  far from it as it was, as a map preview's camera does
- *  (map_preview_cam.h): the view's zoom is a multiple of the
- *  rig's own distance, which goes with the tilt, so the zoom
- *  is changed to take that back out. A right drag across
+ *  camera about the point it looks at and leaves the map
+ *  drawn as big as it was: the rig's own distance and its
+ *  lens both go with the tilt, so the view's zoom is changed
+ *  to take that back out. (A map preview holds the lens
+ *  instead, map_preview_cam.h; here it has to be the rig's,
+ *  for the change to the 2D canvas.) A right drag across
  *  turns it and up and down tilts it, as a preview's does.
  *  That zoom is then off
  *  the rungs; the next zoom step goes from the eye where it
@@ -43,7 +44,7 @@ extern "C" {
 
 typedef struct MeCam3d {
   Scene3dFreeCam cam;  /* x, y, heading, slide; cam.zoom is the view's zoom */
-  bool  offRungs;      /* cam.zoom was set by a tilt, to keep the eye */
+  bool  offRungs;      /* cam.zoom was set by a tilt, to keep the size */
   float pictureW, pictureH; /* the picture the rig's distance is for */
 } MeCam3d;
 
@@ -63,16 +64,20 @@ void meCam3dSetPicture(MeCam3d *c, float w, float h);
 
 /* The zoom the view is drawn at: on the rungs, the rung the slide allows
  * nearest the player's (scene3dFreeCamDrawnZoom); off them, the zoom a tilt
- * left, with the eye held between the nearest and furthest the rungs reach
- * at any slide and the zoom to what a view can be drawn at. */
+ * left, with the squares shown held between the least and the most the rungs
+ * show at the ends of the slide and the zoom to what a view can be drawn at. */
 float meCam3dDrawnZoom(const MeCam3d *c);
 
 /* How far the eye stands from the point it looks at, in squares, as a view
  * draws it from this camera on flat ground. */
 float meCam3dEyeDistance(const MeCam3d *c);
 
+/* How many squares the picture shows from top to bottom at the distance of
+ * the point it looks at: what a tilt keeps. */
+float meCam3dSpan(const MeCam3d *c);
+
 /* A turning drag of dx, dy pixels by the rules r: across turns the camera,
- * and up and down tilts it about the point it looks at, keeping the eye,
+ * and up and down tilts it about the point it looks at, without zooming,
  * where the rules let it (up, dy negative, towards straight down). A drag
  * stops at straight down and never makes the change to the 2D canvas.
  * Returns the SCENE3D_FREECAM_* bits of what changed. */
@@ -81,7 +86,7 @@ unsigned meCam3dTurn(MeCam3d *c, const Scene3dFreeCamRules *r, float dx,
 
 /* This frame's wheel and zoom keys (zoomSteps, + nearer), tilt keys held
  * (tiltKeys, + away from the ground) for dt seconds and a fresh tilt key
- * press away from the ground, by the rules r. A tilt keeps the eye; the zoom
+ * press away from the ground, by the rules r. A tilt does not zoom; the zoom
  * steps go as scene3dFreeCamApply takes them, from the rung the eye is on or
  * from the eye where a tilt left it to the next rung that way. Returns the
  * SCENE3D_FREECAM_* bits of what changed, SCENE3D_FREECAM_ZOOM_PAST being

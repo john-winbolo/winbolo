@@ -9,13 +9,13 @@
  *
  *   - mapedit_cam3d_tilt:   Page Up and Page Down tilt the
  *                           camera about the point it looks at
- *                           with the eye as far from it as it
- *                           was (measured on a real camera), and
+ *                           with the map drawn as big as it was
+ *                           (measured on a real camera), and
  *                           the slide goes to its ends; a press
  *                           away from the ground straight down is
  *                           the change to the 2D canvas; the
  *                           editor's turning drag across turns
- *                           and up and down tilts, keeping the eye,
+ *                           and up and down tilts, not zooming,
  *                           stopping at the ends and never handing
  *                           over to the canvas
  *   - mapedit_cam3d_zoom:   on the rungs the wheel goes exactly as
@@ -49,9 +49,10 @@ static int closeTo(float a, float b, float within) {
     return fabsf(a - b) <= within;
 }
 
-/* How far a view's camera, placed from c as the editor's 3D view places it
- * (mapeditor_view3d.c), stands from the point it looks at. */
-static float drawnEyeDistance(const MeCam3d *c) {
+/* How many squares a view's camera, placed from c as the editor's 3D view
+ * places it (mapeditor_view3d.c), shows from top to bottom at the distance
+ * of the point it looks at: how big it draws the map. */
+static float drawnSpan(const MeCam3d *c) {
     Scene3dCamera cam;
     scene3dCameraInit(&cam);
     cam.shakeOff = true;
@@ -64,7 +65,8 @@ static float drawnEyeDistance(const MeCam3d *c) {
     scene3dCameraZoom(&cam, zoom);
     float d[3];
     for (int i = 0; i < 3; i++) d[i] = cam.eye[i] - cam.target[i];
-    return sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+    /* proj[5] is the lens: 1 over the tangent of half of what it sees. */
+    return 2.0f * sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) / cam.proj[5];
 }
 
 static void editorRules(Scene3dFreeCamRules *r) {
@@ -77,15 +79,15 @@ static void freshCam(MeCam3d *c) {
     meCam3dSetPicture(c, CAM_W, CAM_H);
 }
 
-/* Holds a tilt key for `seconds` in frames of 1/60 s, checking the eye after
+/* Holds a tilt key for `seconds` in frames of 1/60 s, checking the span after
  * each frame. */
 static int holdTilt(MeCam3d *c, const Scene3dFreeCamRules *r, float keys,
-                    float seconds, float eye) {
+                    float seconds, float span) {
     for (float t = 0.0f; t < seconds; t += 1.0f / 60.0f) {
         unsigned got = meCam3dHands(c, r, 0, keys, false, 1.0f / 60.0f);
         UT_ASSERT((got & (SCENE3D_FREECAM_ZOOMED | SCENE3D_FREECAM_ZOOM_PAST)) == 0);
-        UT_ASSERT(closeTo(meCam3dEyeDistance(c), eye, eye * 1e-4f));
-        UT_ASSERT(closeTo(drawnEyeDistance(c), eye, eye * 1e-3f));
+        UT_ASSERT(closeTo(meCam3dSpan(c), span, span * 1e-4f));
+        UT_ASSERT(closeTo(drawnSpan(c), span, span * 1e-3f));
     }
     return 0;
 }
@@ -98,32 +100,32 @@ int run_mapedit_cam3d_tilt(void) {
     UT_ASSERT(closeTo(c.cam.slide, ME_CAM3D_DEFAULT_SLIDE, 1e-6f));
     UT_ASSERT(closeTo(c.cam.zoom, 1.0f, 1e-6f) && !c.offRungs);
 
-    const float eye = drawnEyeDistance(&c);
-    UT_ASSERT(closeTo(meCam3dEyeDistance(&c), eye, eye * 1e-4f));
+    const float span = drawnSpan(&c);
+    UT_ASSERT(closeTo(meCam3dSpan(&c), span, span * 1e-4f));
 
-    /* Page Up all the way to straight down: the eye stays, the zoom goes
+    /* Page Up all the way to straight down: the span stays, the zoom goes
        down as the rig's distance goes up. */
-    UT_ASSERT(holdTilt(&c, &r, 1.0f, 1.5f, eye) == 0);
+    UT_ASSERT(holdTilt(&c, &r, 1.0f, 1.5f, span) == 0);
     UT_ASSERT(closeTo(c.cam.slide, 1.0f, 1e-6f));
     UT_ASSERT(c.offRungs && meCam3dDrawnZoom(&c) < 0.5f);
     UT_ASSERT(c.cam.x == 100.5f && c.cam.y == 120.5f && c.cam.heading == 0.0f);
 
     /* Page Down all the way back to low behind. */
-    UT_ASSERT(holdTilt(&c, &r, -1.0f, 1.5f, eye) == 0);
+    UT_ASSERT(holdTilt(&c, &r, -1.0f, 1.5f, span) == 0);
     UT_ASSERT(closeTo(c.cam.slide, 0.0f, 1e-6f));
     UT_ASSERT(meCam3dDrawnZoom(&c) > 1.0f);
 
     /* And back up to where it started: the zoom it started at. */
     UT_ASSERT(holdTilt(&c, &r, 1.0f, ME_CAM3D_DEFAULT_SLIDE / SCENE3D_FREECAM_KEY_TILT,
-                       eye) == 0);
+                       span) == 0);
 
     /* From the furthest rung straight down, Page Down to low behind keeps
-       that eye too, further than any rung reaches there. */
+       that span too, further than any rung reaches there. */
     freshCam(&c);
     c.cam.slide = 1.0f;
     c.cam.zoom = scene3dFreeCamFurthestZoom();
-    const float topEye = drawnEyeDistance(&c);
-    UT_ASSERT(holdTilt(&c, &r, -1.0f, 1.5f, topEye) == 0);
+    const float topSpan = drawnSpan(&c);
+    UT_ASSERT(holdTilt(&c, &r, -1.0f, 1.5f, topSpan) == 0);
     UT_ASSERT(closeTo(c.cam.slide, 0.0f, 1e-6f));
     UT_ASSERT(meCam3dDrawnZoom(&c) > scene3dFreeCamFurthestZoom());
 
@@ -142,32 +144,32 @@ int run_mapedit_cam3d_tilt(void) {
     got = meCam3dTurn(&c, &r, 40.0f, 0.0f);
     UT_ASSERT(got == SCENE3D_FREECAM_TURNED);
     UT_ASSERT(c.cam.slide == ME_CAM3D_DEFAULT_SLIDE && !c.offRungs);
-    UT_ASSERT(closeTo(meCam3dEyeDistance(&c), eye, eye * 1e-4f));
+    UT_ASSERT(closeTo(meCam3dSpan(&c), span, span * 1e-4f));
 
     /* Up tilts towards straight down, 0.004 a pixel as a map preview's,
-       keeping the eye; down tilts back. */
+       keeping the span; down tilts back. */
     got = meCam3dTurn(&c, &r, 0.0f, -50.0f);
     UT_ASSERT(got == SCENE3D_FREECAM_TILTED);
     UT_ASSERT(closeTo(c.cam.slide, ME_CAM3D_DEFAULT_SLIDE + 0.2f, 1e-5f));
-    UT_ASSERT(closeTo(drawnEyeDistance(&c), eye, eye * 1e-3f));
+    UT_ASSERT(closeTo(drawnSpan(&c), span, span * 1e-3f));
     got = meCam3dTurn(&c, &r, 0.0f, 25.0f);
     UT_ASSERT(got == SCENE3D_FREECAM_TILTED);
     UT_ASSERT(closeTo(c.cam.slide, ME_CAM3D_DEFAULT_SLIDE + 0.1f, 1e-5f));
-    UT_ASSERT(closeTo(drawnEyeDistance(&c), eye, eye * 1e-3f));
+    UT_ASSERT(closeTo(drawnSpan(&c), span, span * 1e-3f));
 
-    /* A drag on past straight down stops there, the eye kept, and is never
+    /* A drag on past straight down stops there, the span kept, and is never
        the change to the 2D canvas, however far it goes. */
     for (int i = 0; i < 20; i++) {
         got = meCam3dTurn(&c, &r, 0.0f, -100.0f);
         UT_ASSERT((got & (SCENE3D_FREECAM_ZOOM_PAST | SCENE3D_FREECAM_ZOOMED)) == 0);
-        UT_ASSERT(closeTo(drawnEyeDistance(&c), eye, eye * 1e-3f));
+        UT_ASSERT(closeTo(drawnSpan(&c), span, span * 1e-3f));
     }
     UT_ASSERT(c.cam.slide == 1.0f);
     /* And one down to low behind, then on, stops there. */
     for (int i = 0; i < 20; i++) {
         got = meCam3dTurn(&c, &r, 0.0f, 100.0f);
         UT_ASSERT((got & (SCENE3D_FREECAM_ZOOM_PAST | SCENE3D_FREECAM_ZOOMED)) == 0);
-        UT_ASSERT(closeTo(drawnEyeDistance(&c), eye, eye * 1e-3f));
+        UT_ASSERT(closeTo(drawnSpan(&c), span, span * 1e-3f));
     }
     UT_ASSERT(c.cam.slide == 0.0f);
     /* A drag across and down at once turns and tilts. */

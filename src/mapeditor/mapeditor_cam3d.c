@@ -55,25 +55,33 @@ static float rigDistance(const MeCam3d *c, float slide) {
   return scene3dCameraRigDistance(slide, 0.0f, c->pictureW, c->pictureH);
 }
 
-/* The nearest and furthest the rungs put the eye at any slide: the nearest
- * rung low behind and the furthest straight down. */
-static float nearestEye(const MeCam3d *c) {
-  return rigDistance(c, 0.0f) / scene3dCameraZoomNearest(0.0f);
+/* How much of the ground the rig shows from top to bottom of the picture at
+ * the distance it looks at, in squares, at this slide and before any zoom.
+ * The lens narrows as the slide goes towards straight down, so this and not
+ * the eye's distance is what says how big the map is drawn. */
+static float rigSpan(const MeCam3d *c, float slide) {
+  return 2.0f * rigDistance(c, slide) * tanf(scene3dCameraRigFov(slide) * 0.5f);
 }
 
-static float furthestEye(const MeCam3d *c) {
-  return scene3dFreeCamFurthestZoom() * rigDistance(c, 1.0f);
+/* The least and the most the rungs show at the ends of the slide: the
+ * nearest rung low behind and the furthest straight down. */
+static float leastSpan(const MeCam3d *c) {
+  return rigSpan(c, 0.0f) / scene3dCameraZoomNearest(0.0f);
 }
 
-/* The view's zoom that puts the eye `eye` squares from what it looks at at
- * this slide, the eye held between the rungs' nearest and furthest and the
- * zoom to what a view can be drawn at. */
-static float zoomForEye(const MeCam3d *c, float eye, float slide) {
-  const float lo = nearestEye(c), hi = furthestEye(c);
-  if (!(eye > lo)) eye = lo;
-  if (eye > hi) eye = hi;
-  const float rig = rigDistance(c, slide);
-  float zoom = rig > 0.0f ? eye / rig : 1.0f;
+static float mostSpan(const MeCam3d *c) {
+  return scene3dFreeCamFurthestZoom() * rigSpan(c, 1.0f);
+}
+
+/* The view's zoom that shows `span` squares at this slide, the span held
+ * between the rungs' least and most and the zoom to what a view can be
+ * drawn at. */
+static float zoomForSpan(const MeCam3d *c, float span, float slide) {
+  const float lo = leastSpan(c), hi = mostSpan(c);
+  if (!(span > lo)) span = lo;
+  if (span > hi) span = hi;
+  const float rig = rigSpan(c, slide);
+  float zoom = rig > 0.0f ? span / rig : 1.0f;
   if (!(zoom > SCENE3D_VIEW_ZOOM_MIN)) zoom = SCENE3D_VIEW_ZOOM_MIN;
   if (zoom > SCENE3D_VIEW_ZOOM_MAX) zoom = SCENE3D_VIEW_ZOOM_MAX;
   return zoom;
@@ -83,12 +91,15 @@ float meCam3dDrawnZoom(const MeCam3d *c) {
   if (!c->offRungs) {
     return scene3dFreeCamDrawnZoom(&c->cam);
   }
-  return zoomForEye(c, c->cam.zoom * rigDistance(c, c->cam.slide),
-                    c->cam.slide);
+  return zoomForSpan(c, c->cam.zoom * rigSpan(c, c->cam.slide), c->cam.slide);
 }
 
 float meCam3dEyeDistance(const MeCam3d *c) {
   return meCam3dDrawnZoom(c) * rigDistance(c, c->cam.slide);
+}
+
+float meCam3dSpan(const MeCam3d *c) {
+  return meCam3dDrawnZoom(c) * rigSpan(c, c->cam.slide);
 }
 
 /* The rung zoom next to `zoom` the way asked at this slide, among the rungs
@@ -111,19 +122,19 @@ static bool nextRung(float zoom, float slide, bool out, float *rung) {
 }
 
 /* The free camera's turn and tilt for this input, its zoom steps left out,
- * with the eye kept where it was if the slide changed. */
-static unsigned tiltKeepingEye(MeCam3d *c, const Scene3dFreeCamRules *r,
+ * with the map drawn as big as it was if the slide changed. */
+static unsigned tiltKeepingSize(MeCam3d *c, const Scene3dFreeCamRules *r,
                                const Scene3dFreeCamInput *in) {
   Scene3dFreeCamInput tilt = *in;
   tilt.zoomSteps = 0;
-  const float eye = meCam3dEyeDistance(c);
+  const float span = meCam3dSpan(c);
   const float slideBefore = c->cam.slide;
   unsigned changed = scene3dFreeCamApply(&c->cam, r, &tilt);
   if (c->cam.slide != slideBefore) {
-    /* The rig's distance goes with the slide, and the zoom is a multiple of
-       it: the zoom takes the change back out, so the camera tilts about
-       what it looks at and the eye stays as far from it. */
-    c->cam.zoom = zoomForEye(c, eye, c->cam.slide);
+    /* The rig's distance and its lens go with the slide, and the zoom is a
+       multiple of the distance: the zoom takes both changes back out, so
+       the camera tilts about what it looks at and does not zoom. */
+    c->cam.zoom = zoomForSpan(c, span, c->cam.slide);
     c->offRungs = true;
   }
   return changed;
@@ -135,7 +146,7 @@ unsigned meCam3dTurn(MeCam3d *c, const Scene3dFreeCamRules *r, float dx,
   memset(&in, 0, sizeof in);
   in.turnDx = dx;
   in.turnDy = dy;
-  return tiltKeepingEye(c, r, &in);
+  return tiltKeepingSize(c, r, &in);
 }
 
 /* Zoom steps from a zoom a tilt left off the rungs, as scene3dFreeCamApply
@@ -204,7 +215,7 @@ unsigned meCam3dHands(MeCam3d *c, const Scene3dFreeCamRules *r, int zoomSteps,
   in.dt = dt;
   in.tiltKeys = tiltKeys;
   in.tiltUpPress = tiltUpPress;
-  unsigned changed = tiltKeepingEye(c, r, &in);
+  unsigned changed = tiltKeepingSize(c, r, &in);
   if ((changed & SCENE3D_FREECAM_ZOOM_PAST) || zoomSteps == 0) {
     return changed;
   }
