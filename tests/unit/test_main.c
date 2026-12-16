@@ -711,6 +711,7 @@ static const UnitTestEntry s_tests[] = {
     { "bothost_child_copy_tree", run_bothost_child_copy_tree },
     { "bothost_child_fail_rule", run_bothost_child_fail_rule },
     { "bothost_child_copy_wanted", run_bothost_child_copy_wanted },
+    { "bothost_child_bundle_contents", run_bothost_child_bundle_contents },
     { "bothost_child_env_keep", run_bothost_child_env_keep },
     { "bothost_ds_child_where", run_bothost_ds_child_where },
     { "bothost_ds_child_first_lines", run_bothost_ds_child_first_lines },

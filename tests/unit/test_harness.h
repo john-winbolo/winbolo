@@ -1044,6 +1044,7 @@ int run_bothost_child_no_unsafe(void);
 int run_bothost_child_copy_tree(void);
 int run_bothost_child_fail_rule(void);
 int run_bothost_child_copy_wanted(void);
+int run_bothost_child_bundle_contents(void);
 int run_bothost_child_env_keep(void);
 int run_bothost_ds_child_where(void);
 int run_bothost_ds_child_first_lines(void);

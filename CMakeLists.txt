@@ -6757,6 +6757,7 @@ set(_unit_test_names
     bothost_child_copy_tree
     bothost_child_fail_rule
     bothost_child_copy_wanted
+    bothost_child_bundle_contents
     bothost_child_env_keep
     bothost_ds_child_where
     bothost_ds_child_first_lines

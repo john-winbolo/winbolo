@@ -584,6 +584,28 @@ int botHostChildGetLine(FILE *in, char *out, size_t outSize) {
 
 /* ---- The sandbox's paths --------------------------------------------- */
 
+bool botHostChildBundleContents(const char *exeDir, char *out,
+                                size_t outSize) {
+    static const char tail[] = ".app/Contents/MacOS";
+    const size_t tailLen = sizeof(tail) - 1;
+    size_t n;
+    if (out == NULL || outSize == 0) return false;
+    out[0] = '\0';
+    if (exeDir == NULL) return false;
+    n = strlen(exeDir);
+    while (n > 0 && exeDir[n - 1] == '/') n--;
+    /* A name before ".app": at least "/x". */
+    if (n < tailLen + 2) return false;
+    if (SDL_strncasecmp(exeDir + n - tailLen, tail, tailLen) != 0) {
+        return false;
+    }
+    n -= sizeof("/MacOS") - 1;
+    if (n + 1 > outSize) return false;
+    memcpy(out, exeDir, n);
+    out[n] = '\0';
+    return true;
+}
+
 bool botHostChildSandboxAdd(const char **list, int *count, const char *path) {
     if (list == NULL || count == NULL || path == NULL || path[0] == '\0') {
         return false;

@@ -456,11 +456,14 @@ static void childSandboxPaths(const BotHostChildParams *p, const char *exe,
                                  store->exeDir);
 #ifdef __APPLE__
     {
-        /* The bundle's Contents (Frameworks, Resources) next to MacOS. */
+        /* The bundle's Contents (Frameworks, Resources) next to MacOS,
+         * and only in a bundle: see botHostChildBundleContents. */
         static char contents[1100];
-        childDirOf(store->exeDir, contents, sizeof(contents));
-        (void)botHostChildSandboxAdd(sb->readDirs, &sb->readDirCount,
-                                     contents);
+        if (botHostChildBundleContents(store->exeDir, contents,
+                                       sizeof(contents))) {
+            (void)botHostChildSandboxAdd(sb->readDirs, &sb->readDirCount,
+                                         contents);
+        }
     }
 #endif
     if (inst != NULL && inst[0] != '\0' && SDL_strcasecmp(inst, "none") != 0) {
@@ -542,9 +545,11 @@ static void childPrepSandbox(const ChildPrep *job, BotHostChildSandbox *sb,
 #ifdef __APPLE__
     {
         static char contents[1100];
-        childDirOf(paths->exeDir, contents, sizeof(contents));
-        (void)botHostChildSandboxAdd(sb->readDirs, &sb->readDirCount,
-                                     contents);
+        if (botHostChildBundleContents(paths->exeDir, contents,
+                                       sizeof(contents))) {
+            (void)botHostChildSandboxAdd(sb->readDirs, &sb->readDirCount,
+                                         contents);
+        }
     }
 #endif
     if (paths->install[0] != '\0') {

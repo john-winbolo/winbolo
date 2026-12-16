@@ -413,6 +413,16 @@ typedef struct {
 /* Adds a path to a list of sb; false when the list is full. */
 bool botHostChildSandboxAdd(const char **list, int *count, const char *path);
 
+/* macOS: when exeDir is the MacOS folder of an application bundle
+ * (".../Name.app/Contents/MacOS"), writes the bundle's Contents folder to
+ * out and returns true: the child must read Frameworks and Resources beside
+ * MacOS. For any other folder it returns false and the child is given
+ * nothing above the program's folder. A bare WinBoloDS in a folder of the
+ * user's (Downloads, the home folder) must not give the child the folder
+ * above it. Trailing slashes are ignored; the letters' case is not
+ * compared. No system calls. */
+bool botHostChildBundleContents(const char *exeDir, char *out, size_t outSize);
+
 /* True when this computer can run the child in its sandbox; else why not
  * in why. */
 bool botHostChildSandboxAvailable(char *why, size_t whySize);

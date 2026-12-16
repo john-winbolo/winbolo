@@ -2037,3 +2037,32 @@ int run_bothost_child_log_no_link(void) {
     return 0;
 #endif
 }
+
+/* macOS: the child is given the folder above the program's folder only
+ * when that is an application bundle's Contents. */
+int run_bothost_child_bundle_contents(void) {
+    char out[256];
+    UT_ASSERT(botHostChildBundleContents(
+        "/Applications/WinBolo.app/Contents/MacOS", out, sizeof(out)));
+    UT_ASSERT_MSG(strcmp(out, "/Applications/WinBolo.app/Contents") == 0,
+                  "got '%s'", out);
+    UT_ASSERT(botHostChildBundleContents(
+        "/x/My Game.APP/contents/macos/", out, sizeof(out)));
+    UT_ASSERT_MSG(strcmp(out, "/x/My Game.APP/contents") == 0,
+                  "got '%s'", out);
+    /* A bare program in a folder of the user's: nothing above it. */
+    UT_ASSERT(!botHostChildBundleContents("/Users/me/Downloads/wbds", out,
+                                          sizeof(out)));
+    UT_ASSERT(out[0] == '\0');
+    UT_ASSERT(!botHostChildBundleContents("/Users/me/build", out, sizeof(out)));
+    UT_ASSERT(!botHostChildBundleContents("/Users/me/Contents/MacOS", out,
+                                          sizeof(out)));
+    UT_ASSERT(!botHostChildBundleContents(".app/Contents/MacOS", out,
+                                          sizeof(out)));
+    UT_ASSERT(!botHostChildBundleContents("", out, sizeof(out)));
+    UT_ASSERT(!botHostChildBundleContents(NULL, out, sizeof(out)));
+    /* An out too small: false, not a cut path. */
+    UT_ASSERT(!botHostChildBundleContents(
+        "/Applications/WinBolo.app/Contents/MacOS", out, 8));
+    return 0;
+}
