@@ -5062,6 +5062,9 @@ set(WINBOLO_UNITTESTS_SOURCES
     # CTRL_BOT_HOST_CPU and the client's row.
     tests/unit/test_bot_host_cpu.c
     tests/unit/test_bot_host_machine.c
+    tests/unit/test_review652_brainlimit.c
+    tests/unit/test_review652_child_client.c
+    tests/unit/test_review652_child_posix.c
     # A Bot Host's slots: Max slots (0 runs no bot on this computer) and its
     # saved value, the 0-slot report, the server giving the bots back, and
     # the dynamic slots (the raise rule, the reserve, carry, KEEL, the
@@ -6077,6 +6080,9 @@ target_compile_definitions(WinBoloUnitTests PRIVATE
     # server library this target links (SERVER_TEST_LINK_GROUP); every
     # shipping target links server_static, which keeps WB_ENABLE_NETIMPAIR=0.
     WB_ENABLE_NETIMPAIR=1
+    # The Linux test that runs the Bot Host child with the seccomp filter
+    # and no Landlock (bothost_child_posix.c). Off in every shipped program.
+    WB_BOTHOST_TEST_SECCOMP_ONLY=1
     # Compile the WIRE_CORPUS_TAP calls into this target's per-target
     # transport_udp_common.c (shipping builds leave them out), and point the
     # differential test at the committed fixture directory.
@@ -7022,6 +7028,21 @@ set(_unit_test_names
     brainrec_host_upload_no_session
     brainrec_host_merge_dir_other_names
     brainrec_host_upload_file_cap
+    brainrec_host_merge_many_files
+    brainrec_host_merge_too_big_fails
+    brainrec_host_merge_empty_name_is_a_name
+    brainrec_host_upload_refused_at_once
+    bot_host_machine_keeps_zero_without_answer
+    review652_brain_open_loop_stopped
+    review652_chunk_pcall_loop_stopped
+    review652_jit_state_restored
+    review652_status_limits
+    review652_hello_limits
+    review652_relay_rate
+    review652_ipv4_only
+    review652_two_relays_frames
+    review652_spawn_missing_exe
+    review652_spawn_fast_exit_started
     lv_tank_stocks_from_snapshot
     lv_team_colours_from_snapshot
     lv_team_colours_events

@@ -140,6 +140,18 @@ void serverHandleInput(const uint8_t *buf, int len,
         /* Override playerNum to prevent spoofing */
         pkt.playerNum = (uint8_t)clientIdx;
 
+        /* The bots are paused: a bot whose brain runs on a Bot Host does
+         * what a paused bot on the server does (runBotPausedJob in
+         * bot_manager.c). It slows down and gives no other order. The
+         * host's brain is not told of the pause, so what it sends is
+         * replaced here. */
+        if (udpServer.clients[clientIdx].botSlot &&
+            serverSimAreBotsPaused(sim)) {
+            pkt.buttons = INPUT_BTN_DECEL;
+            pkt.actions = 0;
+            pkt.buildAction = 0;
+        }
+
         /* pkt.mapEventAck is not read. It dates from when map events rode
          * the snapshot tail and this was their ack; they ride CHANNEL_MAP now
          * with the channel's own acks, and the hold buffer's ackedSeq means

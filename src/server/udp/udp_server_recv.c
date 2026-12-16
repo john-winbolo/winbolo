@@ -182,20 +182,10 @@ bool srvImpairPeer(const NetImpair *ni, const BoloAddr *addr) {
             return false;
         }
     }
-#ifdef BOT_HOST_LINK_H
-    /* Only in a build with Bot Host support. BOT_HOST_LINK_H is the
-     * include guard of bot_host_link.h, which comes in through
-     * transport_udp_server_internal.h and brings udpServer.botHostAllow
-     * and udpServer.botHostAllowCount with it. Without that header this
-     * block is not compiled, and every LAN peer gets the lag. If the
-     * guard is renamed or the include is removed, this block and the
-     * -bothosts help line in servermain.c drop out with no compile
-     * error, so change the test here in the same commit.
-     *
-     * udpServer.botHostAllow is the -bothosts list, IPv4 in network
-     * order. A listed host is on the LAN, but its bots must not get the
-     * extra lag. Any port matches: a host's bot connections come from
-     * ports of their own. */
+    /* udpServer.botHostAllow is the -bothosts list, IPv4 in network order.
+     * A listed host is on the LAN, but its bots must not get the extra
+     * lag. Any port matches: a host's bot connections come from ports of
+     * their own. */
     {
         int i;
         for (i = 0; i < udpServer.botHostAllowCount; i++) {
@@ -205,7 +195,30 @@ bool srvImpairPeer(const NetImpair *ni, const BoloAddr *addr) {
             }
         }
     }
-#endif
+    /* A connected Bot Host that is not a player's (one taken by the key,
+     * or the server's own child) and each of its bot connections: the same
+     * rule. Here the port must match too, as such a host can be on the
+     * computer of a player who is to get the lag. A player's built-in host
+     * keeps the lag: its bots play over that player's link. */
+    {
+        int i;
+        int h = serverFindBotHost(addr);
+        if (h >= 0 && !udpServer.botHosts[h].playerHost) return false;
+        for (i = 0; i < MAX_TANKS; i++) {
+            int sh;
+            if (!udpServer.clients[i].connected ||
+                !udpServer.clients[i].botSlot ||
+                !boloAddrEqual(&udpServer.clients[i].addr, addr)) {
+                continue;
+            }
+            sh = udpServer.botSeats[i].host;
+            if (sh >= 0 && sh < MAX_BOT_HOSTS &&
+                udpServer.botHosts[sh].connected &&
+                !udpServer.botHosts[sh].playerHost) {
+                return false;
+            }
+        }
+    }
     return true;
 }
 

@@ -40,15 +40,18 @@
         WB_LOG_INFO(WB_LOG_CAT_NET, __VA_ARGS__);                          \
     } while (0)
 
-/* How long a stop waits for the child to end by itself. The main thread
- * waits for it (the game's frame stops that long, at most): the child
- * tells the server it leaves, and a kill would make the server wait for
- * its time-out instead. */
+/* How long a child told to stop ("quit") has to end by itself, so it can
+ * tell the server it leaves (a kill would make the server wait for its
+ * time-out instead). No caller waits for it: the stop returns at once and
+ * botHostChildClientPoll kills the child when this time is over. Only the
+ * program's exit waits, at most this long (childReapAtExit). */
 #define CHILD_STOP_WAIT_MS 2000u
 /* Logs kept: the log, then .1 to .3 (the older runs). */
 #define CHILD_LOGS_KEPT 3
 /* The CPU counters go to a sandboxed child this often. */
 #define CHILD_CPU_EVERY_MS 1000u
+/* The child's memory is looked at this often (botHostChildOverMemory). */
+#define CHILD_MEM_EVERY_MS 1000u
 
 static BotHostChildProc  *childProc;
 static BotHostChildStatus childStatus;
@@ -64,6 +67,7 @@ static size_t             childLineLen;
 static bool               childSandboxed;
 static BotHostRelay      *childRelay;
 static uint32_t           childCpuSentMs;
+static uint32_t           childMemCheckMs;
 static uint32_t           childStartMs;
 static int                childSaltLines;
 static bool               childLastSandboxed;
@@ -72,35 +76,62 @@ static bool               childLastSandboxed;
 static bool               childForServer;
 static char               childFailWhy[256];
 
-/* Stopped children that had not ended after their kill: each is freed,
- * with its relay, once it ended (botHostChildClientPoll), so a stop never
- * waits on the caller's thread for a kill. */
+/* Stopped children that had not ended at their stop: each is freed, with
+ * its relay, once it ended (botHostChildClientPoll), so a stop never waits
+ * on the caller's thread. A child told to "quit" has killDue: the poll
+ * kills it at killAtMs if it still runs then. */
 #define CHILD_REAP_MAX 4
 typedef struct {
     BotHostChildProc *proc;
     BotHostRelay     *relay;
+    bool              killDue;
+    uint32_t          killAtMs;
 } ChildReap;
 static ChildReap childReaps[CHILD_REAP_MAX];
 
-/* Children lost after a stop: the list above was full and each still ran
- * BOT_HOST_CHILD_KILL_WAIT_MAX_MS after its kill. Each record and its
- * handles stay allocated on purpose (never freed while the child may run);
+/* The stopped children that did not fit in the list above (several
+ * stopped at once), kept the same way. Each record and its handles stay
+ * allocated on purpose (never freed while the child may run);
  * botHostChildClientPoll frees one once it ended (on POSIX it is reaped
- * then). A node that cannot be allocated leaves its child leaked. */
+ * then). */
 typedef struct ChildLost {
     BotHostChildProc *proc;
     BotHostRelay     *relay;
+    bool              killDue;
+    uint32_t          killAtMs;
     struct ChildLost *next;
 } ChildLost;
 static ChildLost *childLost;
 
-static void childLoseAdd(BotHostChildProc *proc, BotHostRelay *relay) {
+/* False when no node could be allocated. */
+static bool childLoseAdd(BotHostChildProc *proc, BotHostRelay *relay,
+                         bool killDue, uint32_t killAtMs) {
     ChildLost *n = (ChildLost *)malloc(sizeof(*n));
-    if (n == NULL) return;
+    if (n == NULL) return false;
     n->proc = proc;
     n->relay = relay;
+    n->killDue = killDue;
+    n->killAtMs = killAtMs;
     n->next = childLost;
     childLost = n;
+    return true;
+}
+
+/* Keeps a stopped child that still runs until it ended: in the list, else
+ * in the lost list. False when neither has room. */
+static bool childKeep(BotHostChildProc *proc, BotHostRelay *relay,
+                      bool killDue, uint32_t killAtMs) {
+    int i;
+    for (i = 0; i < CHILD_REAP_MAX; i++) {
+        if (childReaps[i].proc == NULL) {
+            childReaps[i].proc = proc;
+            childReaps[i].relay = relay;
+            childReaps[i].killDue = killDue;
+            childReaps[i].killAtMs = killAtMs;
+            return true;
+        }
+    }
+    return childLoseAdd(proc, relay, killDue, killAtMs);
 }
 
 bool botHostChildFindExe(char *out, size_t outSize) {
@@ -231,6 +262,7 @@ static void childReset(void) {
     childLineLen = 0;
     childSandboxed = false;
     childCpuSentMs = 0;
+    childMemCheckMs = 0;
     childStartMs = 0;
     childSaltLines = 0;
 }
@@ -239,75 +271,97 @@ static void childReset(void) {
  * so the relay's reader ends). */
 static void childRelayEnd(BotHostRelay *relay) {
     unsigned long toServer, fromServer, refused;
+    unsigned long overLimit;
     if (relay == NULL) return;
     botHostRelayCounts(relay, &toServer, &fromServer, &refused);
+    overLimit = botHostRelayOverLimit(relay);
     botHostRelayStop(relay);
     CHILD_EVENT("[bothost] the relay passed %lu datagrams to the server "
-                "and %lu from it, and refused %lu", toServer, fromServer,
-                refused);
+                "and %lu from it, and refused %lu, and dropped %lu over "
+                "its bytes a second", toServer, fromServer, refused,
+                overLimit);
 }
 
 /* A stopped child (killed, or ended): freed now when it ended, else kept
- * in childReaps until botHostChildClientPoll sees its end. */
+ * until botHostChildClientPoll sees its end. */
 static void childRelease(BotHostChildProc *proc, BotHostRelay *relay) {
-    int i;
     if (proc != NULL && botHostChildAlive(proc, NULL)) {
-        for (i = 0; i < CHILD_REAP_MAX; i++) {
-            if (childReaps[i].proc == NULL) {
-                childReaps[i].proc = proc;
-                childReaps[i].relay = relay;
-                CHILD_EVENT("[bothost] the Bot Host child (pid %lu) has not "
-                            "ended %u ms after its kill: it is freed when it "
-                            "ends", botHostChildPid(proc),
-                            (unsigned)BOT_HOST_CHILD_KILL_WAIT_MS);
-                return;
-            }
-        }
-        /* No room in the list (several children stuck at once): this one
-         * is waited for here. When it still runs after that, it is killed
-         * again and waited for until it ended, so it is not freed while it
-         * runs (on POSIX it is reaped, not left as a zombie). */
-        if (!botHostChildWait(proc, CHILD_STOP_WAIT_MS, NULL)) {
+        if (childKeep(proc, relay, false, 0)) {
             CHILD_EVENT("[bothost] the Bot Host child (pid %lu) has not "
-                        "ended %u ms after its kill and the list of "
-                        "stopped children is full: waiting for its end",
-                        botHostChildPid(proc), (unsigned)CHILD_STOP_WAIT_MS);
-            if (!botHostChildKillWait(proc)) {
-                /* Not freed while it may run: its record, handles and
-                 * relay stay, and the poll frees them if it ends. The
-                 * server goes on. */
-                CHILD_EVENT("[bothost] the Bot Host child (pid %lu) is "
-                            "lost: it still runs %u ms after a second "
-                            "kill; it is kept, and freed if it ends",
-                            botHostChildPid(proc),
-                            (unsigned)BOT_HOST_CHILD_KILL_WAIT_MAX_MS);
-                childLoseAdd(proc, relay);
-                return;
-            }
+                        "ended %u ms after its kill: it is freed when it "
+                        "ends", botHostChildPid(proc),
+                        (unsigned)BOT_HOST_CHILD_KILL_WAIT_MS);
+            return;
+        }
+        /* No memory for a record (this only): the child is killed again
+         * and waited for, at most BOT_HOST_CHILD_KILL_WAIT_MAX_MS, so it
+         * is not freed while it runs. When it still runs after that, its
+         * record, handles and relay are left allocated and never freed. */
+        if (!botHostChildKillWait(proc)) {
+            CHILD_EVENT("[bothost] the Bot Host child (pid %lu) is lost: "
+                        "it still runs %u ms after a second kill, and "
+                        "there is no memory to keep it; it is left as it "
+                        "is", botHostChildPid(proc),
+                        (unsigned)BOT_HOST_CHILD_KILL_WAIT_MAX_MS);
+            return;
         }
     }
     childRelayEnd(relay);
     botHostChildFree(proc);
 }
 
-/* Frees each kept child that ended. */
+/* One kept child: a child told to quit that still runs at its time is
+ * killed now (it never waits more than BOT_HOST_CHILD_KILL_WAIT_MS here).
+ * True when it ended, and may be freed. */
+static bool childReapOne(BotHostChildProc *proc, bool *killDue,
+                         uint32_t killAtMs, uint32_t now) {
+    if (!botHostChildAlive(proc, NULL)) return true;
+    if (*killDue) {
+        char discard[512];
+        int guard = 0;
+        /* Its last lines are not used; read so that a full pipe does not
+         * keep it from its end. */
+        while (guard++ < 8 &&
+               botHostChildRead(proc, discard, sizeof(discard)) > 0) {
+        }
+        if ((int32_t)(now - killAtMs) >= 0) {
+            CHILD_EVENT("[bothost] the Bot Host child (pid %lu) did not "
+                        "stop in %u ms: it is ended", botHostChildPid(proc),
+                        (unsigned)CHILD_STOP_WAIT_MS);
+            *killDue = false;
+            (void)botHostChildKill(proc);
+        }
+    }
+    return !botHostChildAlive(proc, NULL);
+}
+
+/* Frees each kept child that ended, and kills each one told to quit that
+ * did not end in its time. */
 static void childReapPoll(void) {
     int i;
+    uint32_t now = (uint32_t)SDL_GetTicks();
     for (i = 0; i < CHILD_REAP_MAX; i++) {
         BotHostChildProc *proc = childReaps[i].proc;
-        if (proc == NULL || botHostChildAlive(proc, NULL)) continue;
-        CHILD_EVENT("[bothost] the stopped Bot Host child (pid %lu) ended",
-                    botHostChildPid(proc));
+        int code = 0;
+        if (proc == NULL ||
+            !childReapOne(proc, &childReaps[i].killDue,
+                          childReaps[i].killAtMs, now)) {
+            continue;
+        }
+        (void)botHostChildAlive(proc, &code);
+        CHILD_EVENT("[bothost] the stopped Bot Host child (pid %lu) ended "
+                    "(exit code %d)", botHostChildPid(proc), code);
         childRelayEnd(childReaps[i].relay);
         botHostChildFree(proc);
         childReaps[i].proc = NULL;
         childReaps[i].relay = NULL;
+        childReaps[i].killDue = false;
     }
     {
         ChildLost **at = &childLost;
         while (*at != NULL) {
             ChildLost *n = *at;
-            if (botHostChildAlive(n->proc, NULL)) {
+            if (!childReapOne(n->proc, &n->killDue, n->killAtMs, now)) {
                 at = &n->next;
                 continue;
             }
@@ -320,6 +374,38 @@ static void childReapPoll(void) {
         }
     }
 }
+
+/* At the program's exit (atexit): no child may run on after it. The
+ * Windows job and Linux's PR_SET_PDEATHSIG end a child when the program
+ * crashes; on macOS only this does at a normal exit (a child that does
+ * not read its closed stdin would run on). A child told to quit has the
+ * rest of its CHILD_STOP_WAIT_MS to end by itself, then every one still
+ * running is killed. Nothing is freed: the relays' threads may still run,
+ * and the process ends. A program that ends with _Exit does not come
+ * here. */
+static void childReapAtExit(void) {
+    int i;
+    ChildLost *n;
+    if (childProc != NULL && !childEnded) (void)botHostChildKill(childProc);
+    for (i = 0; i < CHILD_REAP_MAX; i++) {
+        BotHostChildProc *proc = childReaps[i].proc;
+        if (proc == NULL) continue;
+        if (childReaps[i].killDue) {
+            int32_t left = (int32_t)(childReaps[i].killAtMs -
+                                     (uint32_t)SDL_GetTicks());
+            if (left > 0) (void)botHostChildWait(proc, (uint32_t)left, NULL);
+        }
+        if (botHostChildAlive(proc, NULL)) (void)botHostChildKill(proc);
+    }
+    for (n = childLost; n != NULL; n = n->next) {
+        if (n->killDue) {
+            int32_t left = (int32_t)(n->killAtMs - (uint32_t)SDL_GetTicks());
+            if (left > 0) (void)botHostChildWait(n->proc, (uint32_t)left, NULL);
+        }
+        if (botHostChildAlive(n->proc, NULL)) (void)botHostChildKill(n->proc);
+    }
+}
+static bool childAtExitSet;
 
 /* One line to the child. The write never waits; when it fails and the
  * child still runs, the child does not read its stdin: it is stuck. It is
@@ -624,6 +710,20 @@ BotHostChildStart botHostChildClientStart(const BotHostChildParams *p,
     if (sandbox && childPrep.have && !SDL_GetAtomicInt(&childPrep.done)) {
         return BOT_HOST_CHILD_START_WAIT;
     }
+    /* The sandboxed child has no network: the relay sends for it, and the
+     * relay has IPv4 only. A server joined over IPv6 gets no bots from
+     * here, said now, with no child started. */
+    if (sandbox && !botHostChildHostIsIpv4(p->serverHost)) {
+        const char *host = p->serverHost != NULL ? p->serverHost : "";
+        if (strchr(host, ':') != NULL) {
+            return childFail(BOT_HOST_CHILD_FAIL_RELAY, true,
+                             "the Bot Host child cannot reach an IPv6 "
+                             "server");
+        }
+        return childFail(BOT_HOST_CHILD_FAIL_RELAY, true,
+                         "the Bot Host child can reach a server only by "
+                         "its IPv4 address");
+    }
     if (!botHostChildFindExe(exe, sizeof(exe))) {
         return childFail(BOT_HOST_CHILD_FAIL_NO_EXE, sandbox,
                          "no WinBoloBotHost next to this program");
@@ -661,15 +761,25 @@ BotHostChildStart botHostChildClientStart(const BotHostChildParams *p,
         return childFail(BOT_HOST_CHILD_FAIL_SPAWN, sandbox,
                          err[0] != '\0' ? err : "the start failed");
     }
+    if (!childAtExitSet) {
+        /* Once: no child runs on after a normal exit of this program. */
+        childAtExitSet = true;
+        (void)atexit(childReapAtExit);
+    }
     childSandboxed = sandbox;
     childLastSandboxed = sandbox;
     childStartMs = (uint32_t)SDL_GetTicks();
+    childMemCheckMs = childStartMs;
     if (sandbox) {
         childRelay = botHostRelayStart(childProc, p->serverHost,
                                        p->serverPort);
-        if (childRelay == NULL) {
+        if (!botHostRelayRunning(childRelay)) {
+            /* A relay with a thread that did not start is kept with its
+             * child until the child ended, as any stopped child: its
+             * reader may wait on the child's pipe until then. */
             (void)botHostChildKill(childProc);
-            childRelease(childProc, NULL);
+            childRelease(childProc, childRelay);
+            childRelay = NULL;
             childProc = NULL;
             childReset();
             return childFail(BOT_HOST_CHILD_FAIL_RELAY, true,
@@ -740,16 +850,10 @@ static void childTakeLine(const char *line) {
     }
 }
 
-void botHostChildClientPoll(void) {
+/* The child's lines written since the last read (at most 16 reads). */
+static void childReadLines(void) {
     char buf[1024];
     int n, guard = 0;
-    childReapPoll();
-    if (childProc == NULL || childEnded) return;
-    if (childSandboxed &&
-        (uint32_t)SDL_GetTicks() - childCpuSentMs >= CHILD_CPU_EVERY_MS) {
-        childCpuSentMs = (uint32_t)SDL_GetTicks();
-        childSendCpu();
-    }
     while (guard++ < 16 &&
            (n = botHostChildRead(childProc, buf, sizeof(buf))) > 0) {
         int i;
@@ -767,6 +871,34 @@ void botHostChildClientPoll(void) {
             }
         }
     }
+}
+
+void botHostChildClientPoll(void) {
+    childReapPoll();
+    if (childProc == NULL || childEnded) return;
+    if (childSandboxed &&
+        (uint32_t)SDL_GetTicks() - childCpuSentMs >= CHILD_CPU_EVERY_MS) {
+        childCpuSentMs = (uint32_t)SDL_GetTicks();
+        childSendCpu();
+    }
+    childReadLines();
+#ifndef _WIN32
+    /* Windows' job applies the memory limit itself; bothost_child_win.c
+     * has no botHostChildOverMemory. On macOS RLIMIT_AS does not hold, so
+     * the game looks at the child's memory once a second and ends a child
+     * over its limit. It counts as a crash, as a brain the limits stopped
+     * does elsewhere (the restart rule applies). */
+    if (childEnd == BOT_HOST_CHILD_RUNS &&
+        (uint32_t)SDL_GetTicks() - childMemCheckMs >= CHILD_MEM_EVERY_MS) {
+        childMemCheckMs = (uint32_t)SDL_GetTicks();
+        if (botHostChildOverMemory(childProc)) {
+            CHILD_EVENT("[bothost] the Bot Host child uses more memory than "
+                        "its limit: it is ended");
+            childEnd = BOT_HOST_CHILD_ENDED_CRASH;
+            (void)botHostChildKill(childProc);
+        }
+    }
+#endif
     if (!childHello && childEnd == BOT_HOST_CHILD_RUNS &&
         (uint32_t)SDL_GetTicks() - childStartMs >=
             BOT_HOST_CHILD_HELLO_WAIT_MS) {
@@ -779,6 +911,9 @@ void botHostChildClientPoll(void) {
         botHostChildKill(childProc);
     }
     if (!botHostChildAlive(childProc, &childExitCode)) {
+        /* The lines it wrote just before its end (its hello, a last
+         * status or salt) are still in the pipe: read once more. */
+        childReadLines();
         childEnded = true;
         childStatus.running = false;
         childStatus.connected = false;
@@ -824,12 +959,25 @@ void botHostChildClientStop(bool tellServer) {
         if (tellServer) {
             childWrite("quit");
             botHostChildCloseStdin(childProc);
-            if (botHostChildWait(childProc, CHILD_STOP_WAIT_MS, &code)) {
+            if (!botHostChildAlive(childProc, &code)) {
                 CHILD_EVENT("[bothost] Bot Host child stopped (exit code %d)",
                             code);
+            } else if (childKeep(childProc, childRelay, true,
+                                 (uint32_t)SDL_GetTicks() +
+                                     CHILD_STOP_WAIT_MS)) {
+                /* No wait here: the poll frees it once it ended, and
+                 * kills it if it still runs CHILD_STOP_WAIT_MS from now. */
+                CHILD_EVENT("[bothost] Bot Host child (pid %lu) told to "
+                            "stop: it is ended if it still runs in %u ms",
+                            botHostChildPid(childProc),
+                            (unsigned)CHILD_STOP_WAIT_MS);
+                childRelay = NULL;
+                childProc = NULL;
+                childReset();
+                return;
             } else {
-                CHILD_EVENT("[bothost] Bot Host child did not stop in %u ms: "
-                            "it is ended", (unsigned)CHILD_STOP_WAIT_MS);
+                CHILD_EVENT("[bothost] Bot Host child cannot be kept to "
+                            "stop by itself: it is ended");
                 (void)botHostChildKill(childProc);
             }
         } else {
@@ -852,7 +1000,7 @@ bool botHostChildClientReaping(void) {
 }
 
 void botHostChildClientLoseForTest(BotHostChildProc *p) {
-    if (p != NULL) childLoseAdd(p, NULL);
+    if (p != NULL) (void)childLoseAdd(p, NULL, false, 0);
 }
 
 bool botHostChildClientReapForTest(BotHostChildProc *p) {
@@ -862,6 +1010,8 @@ bool botHostChildClientReapForTest(BotHostChildProc *p) {
         if (childReaps[i].proc == NULL) {
             childReaps[i].proc = p;
             childReaps[i].relay = NULL;
+            childReaps[i].killDue = false;
+            childReaps[i].killAtMs = 0;
             return true;
         }
     }

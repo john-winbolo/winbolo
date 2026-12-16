@@ -93,6 +93,14 @@ void botHostMachineStep(const BotHostMachineIn *in, int n,
 /* The slots a host may be given: 0 while its group is not known, 0 when
  * its group gives it 0, else offered (after the override). */
 int botHostMachineSlots(bool known, const BotHostMachineOut *m, int offered);
+/* True when a host that answered an earlier salt round and not this one
+ * keeps what that answer gave it. before: its group from its last answer;
+ * now: its group from this round; otherHere: the host before->other names
+ * is still connected. A host answers a limited number of salts on one
+ * connection, and without this two hosts on one computer would both get
+ * slots once the answers stop. */
+bool botHostMachineKeepsZero(const BotHostMachineOut *before,
+                             const BotHostMachineOut *now, bool otherHere);
 
 /* True when the server tells a host it is on the server's computer
  * (CTRL_BOT_HOST_SAME_SERVER): its group is known, it is a player's host

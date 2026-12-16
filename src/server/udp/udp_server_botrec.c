@@ -114,6 +114,11 @@
 /* The free space is checked when a block starts and after each this many
  * bytes. */
 #define REC_DISK_CHECK_BYTES (64ull * 1024u * 1024u)
+/* Ticks (5 s) after an upload was refused in which pieces of the same block
+ * are dropped: they were sent before the host read the answer. The host
+ * waits 10 s before it sends the block again (REC_RETRY_MS in
+ * bothost_rec.c). */
+#define REC_REFUSED_IGNORE_TICKS 250u
 
 /* The block open now: its name, its folder and the tick it opened. s_seq
  * rises with each open or close, so each host is told each change once. */
@@ -128,11 +133,6 @@ static uint32_t s_clearGen;
  * only those. */
 static BotHostRecAsked s_asked;
 
-void serverBotRecNoteAsked(const char *block, const char *host,
-                           bool playerHost) {
-    botHostRecAskedNote(&s_asked, block, host, playerHost);
-}
-
 /* The merge thread: one merge at a time. */
 typedef struct {
     SDL_Thread  *thread;
@@ -146,6 +146,8 @@ typedef struct {
     char         hostName[JOIN_BOT_HOST_NAME_LEN];
     /* The host's own name, as the .btr markers give it. */
     char         markerHost[JOIN_BOT_HOST_NAME_LEN];
+    /* The host's address as text, for the table of asked blocks. */
+    char         addrText[BOT_HOST_REC_ASKED_ADDR];
     char         block[BOT_HOST_REC_BLOCK_LEN];
     char         sessionDir[FILENAME_MAX];
     char         stage[600];
@@ -199,6 +201,21 @@ static void recHostSafe(const BotHostConn *hc, char *out, size_t sz) {
     brainRecSafeName(hc->name, out, sz, false);
 }
 
+/* The host's address as text, without its port: part of the key of the
+ * table of asked blocks. */
+static void recHostAddrText(const BotHostConn *hc, char *out, size_t sz) {
+    if (!boloAddrFormatHost(&hc->addr, out, sz) && sz > 0) out[0] = '\0';
+}
+
+void serverBotRecNoteAsked(const char *block, int h) {
+    char addr[BOT_HOST_REC_ASKED_ADDR];
+    const BotHostConn *hc;
+    if (h < 0 || h >= MAX_BOT_HOSTS) return;
+    hc = &udpServer.botHosts[h];
+    recHostAddrText(hc, addr, sizeof(addr));
+    botHostRecAskedNote(&s_asked, block, hc->name, addr, hc->playerHost);
+}
+
 static void recSend(int h, uint8_t op, uint8_t flags, uint8_t state,
                     uint32_t a, const char *block) {
     ControlEvent evt;
@@ -250,6 +267,8 @@ static void recResetUpload(BotHostConn *hc) {
     hc->recStage[0] = '\0';
     hc->recNoSession = false;
     hc->recBad = false;
+    hc->recAlready = false;
+    hc->recAckedEarly = false;
     hc->recFiles = 0;
     hc->recFilesOpened = 0;
     hc->recBytes = 0;
@@ -258,6 +277,30 @@ static void recResetUpload(BotHostConn *hc) {
     hc->recDoneBytes = 0;
     hc->recMergeWant = false;
     /* recConnBytes and recConnFiles stay: see recMergeStart. */
+}
+
+/* Delete the staging folder of the block being received and what is in
+ * it, unless the merge thread works on that folder now. */
+static void recDropStage(BotHostConn *hc) {
+    recCloseFile(hc);
+    if (hc->recStage[0] == '\0') return;
+    if (s_job.thread != NULL && strcmp(s_job.stage, hc->recStage) == 0) return;
+    (void)brainRecRemoveTree(REC_ROOT, hc->recStage, NULL, NULL);
+}
+
+/* The upload being received is refused for its size, its file count or the
+ * free disk: nothing of it is kept, and the host is told now, so it stops
+ * sending the rest. The block stays the one being received, refused, so
+ * the pieces already sent are dropped as they come. */
+static void recRefuseNow(BotHostConn *hc) {
+    hc->recBad = true;
+    recDropStage(hc);
+    if (!hc->recAckedEarly) {
+        hc->recAckedEarly = true;
+        hc->recRefusedTick = udpServer.tickCount;
+        recSendAck((int)(hc - udpServer.botHosts), BOT_HOST_REC_FAIL_BROKEN,
+                   0, 0, hc->recBlock);
+    }
 }
 
 /* ---- Lifecycle ------------------------------------------------------------ */
@@ -331,6 +374,7 @@ void serverBotRecHostConnected(int h, bool inLobby) {
     hc->recConnBytes = 0;
     hc->recConnFiles = 0;
     hc->recDiskCheckAt = 0;
+    hc->recCapLogged = false;
     bulkReceiverInit(&hc->recRecv);
     hc->recSentSeq = 0;
     hc->recClearSent = 0;
@@ -343,7 +387,11 @@ void serverBotRecHostConnected(int h, bool inLobby) {
 
 void serverBotRecHostGone(int h) {
     BotHostConn *hc = &udpServer.botHosts[h];
-    recCloseFile(hc);
+    /* An upload that did not reach the merge is deleted: the host sends the
+     * block from its first byte when it comes back, so nothing of it is
+     * used again, and the files of hosts that left would stay on the disk. */
+    recDropStage(hc);
+    hc->recStage[0] = '\0';
     hc->recMergeWant = false;
     /* A piece cut off mid-way holds its buffer. */
     if (hc->recRecv.state == BULK_RECV_BODY && hc->recRecv.dst != NULL) {
@@ -503,7 +551,10 @@ static bool recParsePath(const char *p, char *block, size_t blockSz,
 static void recStartBlock(BotHostConn *hc, const char *block) {
     char safe[JOIN_BOT_HOST_NAME_LEN];
     char session[FILENAME_MAX];
+    char addr[BOT_HOST_REC_ASKED_ADDR];
     int n;
+    /* What the last upload left in its staging folder is not used again. */
+    recDropStage(hc);
     recResetUpload(hc);
     SDL_strlcpy(hc->recBlock, block, sizeof(hc->recBlock));
     recHostSafe(hc, safe, sizeof(safe));
@@ -513,13 +564,34 @@ static void recStartBlock(BotHostConn *hc, const char *block) {
         hc->recNoSession = true;
         return;
     }
-    if (!botHostRecAskedHas(&s_asked, block, hc->name, hc->playerHost)) {
-        /* This server never opened that block to a host of this name. */
-        fprintf(stderr, "[bothost] Bot Host \"%s\" sent recordings for %s, "
-                        "a block it was not asked to record; refused\n",
-                hc->name, block);
-        hc->recNoSession = true;
-        return;
+    recHostAddrText(hc, addr, sizeof(addr));
+    switch (botHostRecAskedUpload(&s_asked, block, hc->name, addr,
+                                  hc->playerHost)) {
+        case BOT_HOST_REC_UPLOAD_OK:
+            break;
+        case BOT_HOST_REC_UPLOAD_NOT_ASKED:
+            /* This server never opened that block to a host of this name
+             * at this address. */
+            fprintf(stderr, "[bothost] Bot Host \"%s\" sent recordings for "
+                            "%s, a block it was not asked to record; "
+                            "refused\n", hc->name, block);
+            hc->recNoSession = true;
+            return;
+        case BOT_HOST_REC_UPLOAD_MERGED:
+            fprintf(stderr, "[bothost] Bot Host \"%s\" sent recordings for "
+                            "%s again; they were merged before, so nothing "
+                            "is written\n", hc->name, block);
+            hc->recNoSession = true;
+            hc->recAlready = true;
+            return;
+        case BOT_HOST_REC_UPLOAD_TOO_MANY:
+        default:
+            fprintf(stderr, "[bothost] Bot Host \"%s\" sent recordings for "
+                            "%s after %d merges of them; no more are taken\n",
+                    hc->name, block, BOT_HOST_REC_MERGES_MAX);
+            hc->recNoSession = true;
+            hc->recAlready = true;
+            return;
     }
     /* The connection number keeps two hosts with one name (each named
      * "Bot Host" when no --name is given) out of one staging folder. */
@@ -530,6 +602,15 @@ static void recStartBlock(BotHostConn *hc, const char *block) {
         hc->recBad = true;
         return;
     }
+    if (s_job.thread != NULL && strcmp(s_job.stage, hc->recStage) == 0) {
+        /* The merge thread reads this folder now. */
+        hc->recBad = true;
+        return;
+    }
+    /* Files an earlier upload left here (a host that stopped part way, or a
+     * refused upload) are deleted, so the folder never holds more than one
+     * upload and the merge takes only what this upload sent. */
+    (void)brainRecRemoveTree(REC_ROOT, hc->recStage, NULL, NULL);
     if (!SDL_CreateDirectory(hc->recStage)) {
         fprintf(stderr, "[bothost] cannot make %s (%s); the recordings of Bot "
                         "Host \"%s\" are refused\n", hc->recStage,
@@ -553,23 +634,35 @@ static void recPiece(BotHostConn *hc, const BulkStreamHeader *hd,
         hc->recBad = true;
         return;
     }
-    if (strcmp(block, hc->recBlock) != 0) recStartBlock(hc, block);
+    if (strcmp(block, hc->recBlock) != 0) {
+        recStartBlock(hc, block);
+    } else if (hc->recAckedEarly && offset == 0 &&
+               udpServer.tickCount - hc->recRefusedTick >
+                   REC_REFUSED_IGNORE_TICKS) {
+        /* The host was told this upload is refused and now sends the block
+         * again from its first byte. */
+        recStartBlock(hc, block);
+    }
     if (hc->recBad || hc->recNoSession) return;
     if (hc->recBytes + hd->totalSize > REC_UPLOAD_MAX_BYTES) {
         fprintf(stderr, "[bothost] the recordings of Bot Host \"%s\" for %s "
                         "are larger than %llu bytes; refused\n", hc->name,
                 hc->recBlock, (unsigned long long)REC_UPLOAD_MAX_BYTES);
-        hc->recBad = true;
-        recCloseFile(hc);
+        recRefuseNow(hc);
         return;
     }
     if (hc->recConnBytes + hd->totalSize > REC_CONN_MAX_BYTES) {
-        fprintf(stderr, "[bothost] Bot Host \"%s\" sent more than %llu bytes "
-                        "of recordings with no upload merged; %s is refused\n",
-                hc->name, (unsigned long long)REC_CONN_MAX_BYTES,
-                hc->recBlock);
-        hc->recBad = true;
-        recCloseFile(hc);
+        /* Once for the connection: a host that names a new block with each
+         * piece would write this line for each. */
+        if (!hc->recCapLogged) {
+            hc->recCapLogged = true;
+            fprintf(stderr, "[bothost] Bot Host \"%s\" sent more than %llu "
+                            "bytes of recordings with no upload merged; %s "
+                            "and its later uploads are refused\n",
+                    hc->name, (unsigned long long)REC_CONN_MAX_BYTES,
+                    hc->recBlock);
+        }
+        recRefuseNow(hc);
         return;
     }
     if (hc->recConnBytes >= hc->recDiskCheckAt) {
@@ -580,8 +673,7 @@ static void recPiece(BotHostConn *hc, const BulkStreamHeader *hd,
                             "refused\n",
                     (double)REC_DISK_FLOOR_BYTES / (1024.0 * 1024.0 * 1024.0),
                     hc->name, hc->recBlock);
-            hc->recBad = true;
-            recCloseFile(hc);
+            recRefuseNow(hc);
             return;
         }
     }
@@ -602,7 +694,7 @@ static void recPiece(BotHostConn *hc, const BulkStreamHeader *hd,
                             "since the last merge); refused\n", hc->name,
                     hc->recBlock, (unsigned)hc->recFilesOpened,
                     (unsigned)hc->recConnFiles);
-            hc->recBad = true;
+            recRefuseNow(hc);
             return;
         }
         n = snprintf(path, sizeof(path), "%s/%s", hc->recStage, file);
@@ -738,7 +830,12 @@ static void recMergeStart(int h) {
     recHostSafe(hc, safe, sizeof(safe));
     SDL_strlcpy(s_job.hostName, safe, sizeof(s_job.hostName));
     SDL_strlcpy(s_job.markerHost, hc->name, sizeof(s_job.markerHost));
+    recHostAddrText(hc, s_job.addrText, sizeof(s_job.addrText));
     SDL_strlcpy(s_job.block, hc->recBlock, sizeof(s_job.block));
+    /* Each merge keeps the uploaded files in bothost_raw/: counted, so one
+     * host cannot fill that folder by sending a block again and again. */
+    botHostRecAskedMergeStarted(&s_asked, hc->recBlock, hc->name,
+                                s_job.addrText, hc->playerHost);
     snprintf(s_job.sessionDir, sizeof(s_job.sessionDir), REC_ROOT "/%s",
              hc->recBlock);
     SDL_strlcpy(s_job.stage, hc->recStage, sizeof(s_job.stage));
@@ -765,6 +862,7 @@ static void recMergeStart(int h) {
         fprintf(stderr, "[bothost] cannot start the merge thread (%s); the "
                         "files stay in %s\n", SDL_GetError(), s_job.stage);
         recSendAck(h, BOT_HOST_REC_FAIL_NO_THREAD, 0, 0, hc->recBlock);
+        /* recResetUpload forgets the folder, so it is not deleted. */
         recResetUpload(hc);
         return;
     }
@@ -774,6 +872,7 @@ static void recMergeStart(int h) {
     hc->recConnBytes = 0;
     hc->recConnFiles = 0;
     hc->recDiskCheckAt = 0;
+    hc->recCapLogged = false;
 }
 
 /* The host a merge's ACK goes to: the connection that sent the upload,
@@ -815,6 +914,11 @@ static void recMergeFinish(void) {
     s_job.thread = NULL;
     reason = brainRecMergeVerdict(s_job.ok, &s_job.st);
     ack = brainRecMergeAckState(reason);
+    if (ack == BOT_HOST_REC_ACK_MERGED) {
+        /* The block is done for this host: it is not taken again. */
+        botHostRecAskedMergeDone(&s_asked, s_job.block, s_job.markerHost,
+                                 s_job.addrText, s_job.playerHost);
+    }
     {
         char line[1400];
         snprintf(line, sizeof(line), "[bothost] merge of Bot Host \"%s\" into "
@@ -901,8 +1005,7 @@ void serverBotRecService(ServerSim *sim, bool betweenGames) {
                 uint8_t f = recOpenFlags(&poolMode);
                 recSend(h, BOT_HOST_REC_OP_OPEN, f, (uint8_t)poolMode,
                         s_startTick, s_block);
-                botHostRecAskedNote(&s_asked, s_block, hc->name,
-                                    hc->playerHost);
+                serverBotRecNoteAsked(s_block, h);
             } else {
                 recSend(h, BOT_HOST_REC_OP_CLOSE, 0, 0, 0, NULL);
             }
@@ -916,7 +1019,13 @@ void serverBotRecService(ServerSim *sim, bool betweenGames) {
             recSend(h, BOT_HOST_REC_OP_UPLOAD, 0, 0,
                     serverBotHostBulkWide(h), NULL);
         }
-        if (hc->recDoneOwed && hc->recNoSession) {
+        if (hc->recDoneOwed && hc->recNoSession && hc->recAlready) {
+            /* Merged before, or all its merges are used: sending it again
+             * never helps, so the host is told to mark it uploaded. The
+             * files of each merge are in the session's bothost_raw/. */
+            recSendAck(h, BOT_HOST_REC_FAIL_NO_FILL, 0, 0, hc->recBlock);
+            recResetUpload(hc);
+        } else if (hc->recDoneOwed && hc->recNoSession) {
             /* Nothing of it was written. */
             fprintf(stderr, "[bothost] the recordings of Bot Host \"%s\" for "
                             "%s are refused: the server has no such finished "
@@ -936,7 +1045,12 @@ void serverBotRecService(ServerSim *sim, bool betweenGames) {
                         (unsigned)hc->recDoneFiles,
                         (unsigned long long)hc->recBytes,
                         (unsigned long long)hc->recDoneBytes);
-                recSendAck(h, BOT_HOST_REC_FAIL_BROKEN, 0, 0, hc->recBlock);
+                /* An upload refused part way was answered then. */
+                if (!hc->recAckedEarly) {
+                    recSendAck(h, BOT_HOST_REC_FAIL_BROKEN, 0, 0,
+                               hc->recBlock);
+                }
+                recDropStage(hc);
                 recResetUpload(hc);
             } else if (whole) {
                 hc->recDoneOwed = false;

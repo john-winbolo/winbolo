@@ -326,6 +326,9 @@ static bool in_refill(BrainRecIn *in) {
             in->iPos = 0;
             in->compPos += in->iLen;
             if (in->iLen == 0) {
+                /* A read error gives no bytes, as the end of the file
+                 * does: it is an error, not the end. */
+                if (ferror(in->fp)) { in->err = true; return false; }
                 in->eof = true;
                 if (in->lastRet != 0) in->truncated = true;
                 return false;

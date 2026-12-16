@@ -262,7 +262,12 @@ static bool frameLocate(const uint8_t *f, size_t len, FrameLayout *out) {
 /* One host file being read alongside the .btr. */
 typedef struct {
     HostRecReader rd;
-    bool        open;
+    bool        open;     /* a readable host file with a place in byKey */
+    bool        started;  /* its reader was opened for its first entry */
+    bool        rdOpen;   /* its reader is open now */
+    const char *path;
+    uint8_t     slot;     /* from its header, kept while the reader is shut */
+    uint16_t    gen;
     bool        eof;
     BrainRecBuf cur, peek;
     uint32_t    curSeq, peekSeq;
@@ -272,26 +277,70 @@ typedef struct {
     uint32_t    fills;    /* markers this stream filled */
 } HostStream;
 
-static void hsReadPeek(HostStream *h, BrainRecMergeStats *st) {
+/* The most decompressed host bytes one merge reads. The unit tests set a
+ * small value; 0 puts HOSTREC_MERGE_MAX_BYTES back. */
+static uint64_t s_mergeMaxBytes = HOSTREC_MERGE_MAX_BYTES;
+
+void brainRecMergeSetMaxBytesForTest(uint64_t maxBytes) {
+    s_mergeMaxBytes = maxBytes != 0 ? maxBytes : HOSTREC_MERGE_MAX_BYTES;
+}
+
+/* The stream gives no more records: its reader (the file and the zstd
+ * window) is closed. cur and peek stay, as a later entry may still use
+ * them. openCount: the readers open now. */
+static void hsEnd(HostStream *h, int *openCount) {
+    h->eof = true;
+    if (h->rdOpen) {
+        hostRecReaderClose(&h->rd);
+        h->rdOpen = false;
+        (*openCount)--;
+    }
+}
+
+static void hsReadPeek(HostStream *h, BrainRecMergeStats *st, int *openCount) {
     int r;
     h->havePeek = false;
     h->peekUsed = false;
     if (h->eof) return;
-    if (st->hostBytesCapped) { h->eof = true; return; }
+    if (st->hostBytesCapped) { hsEnd(h, openCount); return; }
     r = hostRecReaderNext(&h->rd, &h->peekSeq, NULL, &h->peek);
     if (r == 1) {
         /* The record and its 16-byte head count to the merge's limit. */
         st->hostBytes += (uint64_t)h->peek.len + 16u;
-        if (st->hostBytes > HOSTREC_MERGE_MAX_BYTES) {
+        if (st->hostBytes > s_mergeMaxBytes) {
             st->hostBytesCapped = true;
-            h->eof = true;
+            hsEnd(h, openCount);
             return;
         }
         h->havePeek = true;
         st->hostRecords++;
     } else {
-        h->eof = true;
+        hsEnd(h, openCount);
     }
+}
+
+/* Open the stream's reader for its first entry and read its first record.
+ * A file that cannot be opened now (too many are open, or it changed since
+ * it was listed) is counted as not readable. */
+static void hsStart(HostStream *h, BrainRecMergeStats *st, int *openCount) {
+    h->started = true;
+    if (*openCount >= HOSTREC_MERGE_MAX_FILES ||
+        !hostRecReaderOpen(&h->rd, h->path)) {
+        fprintf(stderr, "brain_record_merge: skipped '%s' (%s)\n", h->path,
+                *openCount >= HOSTREC_MERGE_MAX_FILES
+                    ? "too many host files open at once"
+                    : "not a readable host recording");
+        h->eof = true;
+        if (st->hostFiles > 0) st->hostFiles--;
+        st->hostFilesSkipped++;
+        return;
+    }
+    /* The legend was merged when the file was listed. */
+    free(h->rd.legend);
+    h->rd.legend = NULL;
+    h->rdOpen = true;
+    (*openCount)++;
+    hsReadPeek(h, st, openCount);
 }
 
 /* What a stream can give a marker whose last input is lpi (the stream
@@ -305,7 +354,8 @@ static int hsClass(const HostStream *h, uint32_t lpi) {
 }
 
 /* Move cur forward to the latest record with seq <= target. */
-static void hsAdvance(HostStream *h, uint32_t target, BrainRecMergeStats *st) {
+static void hsAdvance(HostStream *h, uint32_t target, BrainRecMergeStats *st,
+                      int *openCount) {
     while (h->havePeek && h->peekSeq <= target) {
         BrainRecBuf t = h->cur;
         h->cur = h->peek;
@@ -313,7 +363,7 @@ static void hsAdvance(HostStream *h, uint32_t target, BrainRecMergeStats *st) {
         h->curSeq = h->peekSeq;
         h->haveCur = true;
         h->curUsed = h->peekUsed;
-        hsReadPeek(h, st);
+        hsReadPeek(h, st, openCount);
     }
 }
 
@@ -373,6 +423,7 @@ bool brainRecMergeFiles(const char *btrPath, const char *const *hostFiles,
     CaptureCtx cap;
     BrainRecReader rd;
     bool ok = false;
+    int openCount = 0;   /* host readers open now */
     int i;
 
     if (st == NULL) st = &localSt;
@@ -385,7 +436,7 @@ bool brainRecMergeFiles(const char *btrPath, const char *const *hostFiles,
     if (in == NULL) { setErr(err, errSz, "cannot open", btrPath); goto done; }
     if (!hostRecReadExact(in, &hdr, sizeof hdr) ||
         !brainRecMagicMatches(&hdr) || !brainRecVersionReadable(&hdr) ||
-        !hostRecReadExact(in, &llen, 4) || llen > (16u << 20)) {
+        !hostRecReadExact(in, &llen, 4) || llen > BRAINREC_MERGE_LEGEND_MAX) {
         setErr(err, errSz, "not a readable brainrec.btr", btrPath);
         goto done;
     }
@@ -401,13 +452,9 @@ bool brainRecMergeFiles(const char *btrPath, const char *const *hostFiles,
     for (i = 0; i < hostCount; i++) {
         HostStream *h = &hs[i];
         int k;
-        if ((int)st->hostFiles >= HOSTREC_MERGE_MAX_FILES) {
-            fprintf(stderr, "brain_record_merge: skipped '%s' (more than %d "
-                            "host files)\n", hostFiles[i],
-                    HOSTREC_MERGE_MAX_FILES);
-            st->hostFilesSkipped++;
-            continue;
-        }
+        /* Each file is opened here only for its header and its legend, one
+         * at a time, and closed again: hsStart opens it for its records
+         * when the .btr first has an entry for it. */
         if (!hostRecReaderOpen(&h->rd, hostFiles[i])) {
             fprintf(stderr, "brain_record_merge: skipped '%s' (not a readable "
                             "host recording)\n", hostFiles[i]);
@@ -431,14 +478,28 @@ bool brainRecMergeFiles(const char *btrPath, const char *const *hostFiles,
             continue;
         }
         h->open = true;
+        h->path = hostFiles[i];
+        h->slot = h->rd.hdr.slot;
+        h->gen = h->rd.hdr.placeGen;
         st->hostFiles++;
         brainRecBufInit(&h->cur);
         brainRecBufInit(&h->peek);
-        hsReadPeek(h, st);
         if (h->rd.legend != NULL && h->rd.legend[0] == '{') {
             char *nl = brainRecLegendAddSlot(legend, h->rd.hdr.slot, h->rd.legend);
-            if (nl != NULL) { free(legend); legend = nl; }
+            if (nl != NULL && strlen(nl) > BRAINREC_MERGE_LEGEND_MAX) {
+                /* The readers of the merged file refuse a larger legend. */
+                fprintf(stderr, "brain_record_merge: the legend of '%s' is "
+                                "left out (the merged legend would pass %u "
+                                "bytes)\n", hostFiles[i],
+                        (unsigned)BRAINREC_MERGE_LEGEND_MAX);
+                st->legendsLeftOut++;
+                free(nl);
+            } else if (nl != NULL) {
+                free(legend);
+                legend = nl;
+            }
         }
+        hostRecReaderClose(&h->rd);
     }
 
     out = brainRecOutOpen(outPath);
@@ -465,8 +526,19 @@ bool brainRecMergeFiles(const char *btrPath, const char *const *hostFiles,
         int b;
 
         brainRecBufReset(&frame);
+        /* Past the limit the merge fails: read no more of the .btr. */
+        if (st->hostBytesCapped) break;
         ws = brainRecWalkFrame(&rd, &fi);
-        if (ws == BRAINREC_WALK_EOF) break;
+        if (ws == BRAINREC_WALK_EOF) {
+            /* A read or decompression error between two frames gives no
+             * bytes, as the end of the file does: tell them apart, so a
+             * damaged .btr is not replaced by a shorter copy. */
+            if (brainRecInError(in)) {
+                setErr(err, errSz, "read error before the end", btrPath);
+                goto done;
+            }
+            break;
+        }
         if (ws == BRAINREC_WALK_BAD) {
             /* The server was stopped mid-frame: the file ends there, with
              * no read error, and the whole frames are kept. Any other bad
@@ -503,8 +575,11 @@ bool brainRecMergeFiles(const char *btrPath, const char *const *hostFiles,
             if (!writeAll(out, &slot, 1)) goto writeFail;
             char mhost[32];
             mhost[0] = '\0';
+            /* markerHost NULL: the console's merge of a folder, any host.
+             * An empty name is a name too (a player with none): it fills
+             * only the entries the server marked with an empty name. */
             if (brainRecBodyIsHosted(bp, bl, &gen, &lpi, mhost) &&
-                markerHost != NULL && markerHost[0] != '\0' &&
+                markerHost != NULL &&
                 strncmp(mhost, markerHost, sizeof mhost - 1) != 0) {
                 /* Another host's bot: its own upload fills it. */
                 st->markers++;
@@ -521,8 +596,17 @@ bool brainRecMergeFiles(const char *btrPath, const char *const *hostFiles,
                     for (k = 0; k < 16 && byKey[slot][k] >= 0; k++) {
                         HostStream *c = &hs[byKey[slot][k]];
                         int cc;
-                        if (!c->open || c->rd.hdr.placeGen != gen) continue;
-                        hsAdvance(c, lpi + 1, st);
+                        if (!c->open) continue;
+                        if (c->gen != gen) {
+                            /* The bot is at another place now. A place's
+                             * number only rises, so a started stream of
+                             * another place gives nothing more: close its
+                             * file. */
+                            if (c->rdOpen) hsEnd(c, &openCount);
+                            continue;
+                        }
+                        if (!c->started) hsStart(c, st, &openCount);
+                        hsAdvance(c, lpi + 1, st, &openCount);
                         cc = hsClass(c, lpi);
                         if (cc > cls ||
                             (cc == cls && cc != 2 && cc > 0 &&
@@ -573,6 +657,13 @@ bool brainRecMergeFiles(const char *btrPath, const char *const *hostFiles,
         }
     }
 
+    if (st->hostBytesCapped) {
+        /* Entries past the limit would stay empty with no word of it: the
+         * merge fails and the .btr stays as it was. */
+        setErr(err, errSz, "the host files hold more than the merge reads",
+               btrPath);
+        goto done;
+    }
     for (i = 0; i < hostCount; i++) {
         if (hs[i].open && hs[i].fills == 0) st->hostFilesUnused++;
     }
@@ -597,7 +688,7 @@ done:
     if (hs != NULL) {
         for (i = 0; i < hostCount; i++) {
             if (!hs[i].open) continue;
-            hostRecReaderClose(&hs[i].rd);
+            if (hs[i].rdOpen) hostRecReaderClose(&hs[i].rd);
             brainRecBufFree(&hs[i].cur);
             brainRecBufFree(&hs[i].peek);
         }
@@ -799,6 +890,7 @@ static bool keepRaw(const char *sessionDir, const char *hn, const char *src) {
 uint8_t brainRecMergeVerdict(bool ok, const BrainRecMergeStats *st) {
     if (st == NULL) return BOT_HOST_REC_FAIL_MERGE;
     if (st->btrMissing) return BOT_HOST_REC_FAIL_NO_BTR;
+    if (st->hostBytesCapped) return BOT_HOST_REC_FAIL_TOO_BIG;
     if (!ok) return BOT_HOST_REC_FAIL_MERGE;
     if (st->hostFilesSkipped > 0) return BOT_HOST_REC_FAIL_UNREADABLE;
     if (st->hostFilesUnused > 0) return BOT_HOST_REC_FAIL_NO_FILL;
@@ -812,7 +904,10 @@ uint8_t brainRecMergeAckState(uint8_t reason) {
      * block was merged before, and the host sends it again because it did
      * not get that ACK), so sending them again never helps. The files are
      * kept in bothost_raw/, so the host marks the block uploaded. */
-    if (reason == BOT_HOST_REC_FAIL_NONE || reason == BOT_HOST_REC_FAIL_NO_FILL) {
+    /* TOO_BIG: the files hold more than a merge reads, and they do each
+     * time; they are kept in bothost_raw/ too. */
+    if (reason == BOT_HOST_REC_FAIL_NONE || reason == BOT_HOST_REC_FAIL_NO_FILL ||
+        reason == BOT_HOST_REC_FAIL_TOO_BIG) {
         return BOT_HOST_REC_ACK_MERGED;
     }
     return BOT_HOST_REC_ACK_FAILED;
@@ -833,6 +928,8 @@ const char *brainRecMergeFailText(uint8_t reason) {
                                                   "read";
         case BOT_HOST_REC_FAIL_NO_FILL:    return "a host file filled no "
                                                   "entry";
+        case BOT_HOST_REC_FAIL_TOO_BIG:    return "the host files hold more "
+                                                  "than the merge reads";
         default:                           return "unknown reason";
     }
 }

@@ -520,3 +520,46 @@ int run_bot_host_lockstep(void) {
     UT_ASSERT(!botHostPendingExpired(10, 0xFFFFFF00u, 15001, 5000));
     return 0;
 }
+
+/* A host answers a limited number of salts on one connection. One that
+ * answered before and not in this round keeps the 0 slots its answer gave
+ * it, so two hosts on one computer do not both get slots when the answers
+ * stop. It gets slots again once the host it was grouped with has left. */
+int run_bot_host_machine_keeps_zero_without_answer(void) {
+    BotHostMachineOut before, now;
+
+    memset(&now, 0, sizeof(now));
+    now.kind = BOT_HOST_MACHINE_ALONE;
+    now.other = -1;
+    now.zero = false;
+
+    /* Grouped with another host by its answer: kept while that host is
+     * connected, not after. */
+    memset(&before, 0, sizeof(before));
+    before.kind = BOT_HOST_MACHINE_HOST;
+    before.other = 2;
+    before.how = BOT_HOST_MACHINE_HOW_TOKEN;
+    before.zero = true;
+    UT_ASSERT(botHostMachineKeepsZero(&before, &now, true));
+    UT_ASSERT(!botHostMachineKeepsZero(&before, &now, false));
+
+    /* A player's host on the server's computer, found by its answer. */
+    before.kind = BOT_HOST_MACHINE_SERVER;
+    before.other = -1;
+    UT_ASSERT(botHostMachineKeepsZero(&before, &now, false));
+
+    /* A host that had slots, or one found by its address, is not changed:
+     * the address check needs no answer. */
+    before.zero = false;
+    UT_ASSERT(!botHostMachineKeepsZero(&before, &now, true));
+    before.zero = true;
+    before.how = BOT_HOST_MACHINE_HOW_ADDRESS;
+    UT_ASSERT(!botHostMachineKeepsZero(&before, &now, true));
+
+    /* Already 0 slots this round: nothing to keep. */
+    before.how = BOT_HOST_MACHINE_HOW_TOKEN;
+    now.zero = true;
+    UT_ASSERT(!botHostMachineKeepsZero(&before, &now, true));
+    UT_ASSERT(!botHostMachineKeepsZero(NULL, &now, true));
+    return 0;
+}

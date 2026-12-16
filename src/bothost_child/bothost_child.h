@@ -109,6 +109,8 @@ extern "C" {
  * (--ds-child, --lockstep and the brain options). 4: "max <n>" (Max
  * slots) in place of "withhold 0|1". */
 #define BOT_HOST_CHILD_PROTOCOL 4
+/* The largest protocol number a hello may give; a larger one is not read. */
+#define BOT_HOST_CHILD_PROTOCOL_MAX 65535
 
 /* The limits' defaults. 0 turns a limit off. Values to confirm. */
 #define BOT_HOST_CHILD_DEFAULT_MEM_MB   4096
@@ -285,6 +287,35 @@ bool botHostRelayParseBody(const uint8_t *body, uint16_t bodyLen,
                            uint32_t *ipNet, uint16_t *portNet,
                            const uint8_t **data, size_t *len);
 
+/* The most bytes a second the relay sends to the server for one child;
+ * what is over it is dropped and counted. A bot sends one input datagram
+ * at most once a game tick (GAME_TICK_LENGTH 10 ms: 100 a second), and a
+ * datagram is at most UDP_MAX_SEND (1232) bytes: 16 bots send at most
+ * 16 * 100 * 1232 = about 1.9 MiB a second, and far less in a real game
+ * (an input datagram is mostly well under 200 bytes). 4 MiB a second is
+ * twice that most, with room for the control socket. */
+#define BOT_HOST_RELAY_MAX_BYTES_PER_SEC (4u * 1024u * 1024u)
+/* The datagrams the poller takes from one socket on each pass, so a flood
+ * on one socket does not keep it from the others or from its stop. */
+#define BOT_HOST_RELAY_RECV_PER_PASS 64
+
+/* A count of the bytes sent in the current second. */
+typedef struct {
+    bool     started;
+    uint32_t windowStartMs;
+    uint32_t windowBytes;
+} BotHostRelayRate;
+void botHostRelayRateInit(BotHostRelayRate *r);
+/* True, and bytes counted, when bytes more at nowMs stay within maxPerSec
+ * for the second that started at the first count of it; false (nothing
+ * counted) when they would go over. */
+bool botHostRelayRateTake(BotHostRelayRate *r, uint32_t nowMs, size_t bytes,
+                          uint32_t maxPerSec);
+
+/* True for a dotted IPv4 address ("192.0.2.1"), the only server address
+ * the relay can use; false for an IPv6 address or a name. */
+bool botHostChildHostIsIpv4(const char *host);
+
 /* ---- The child's datagram queue -------------------------------------- *
  *
  * The datagrams the game relays to one of the child's virtual sockets wait
@@ -456,6 +487,17 @@ bool botHostChildKillWait(BotHostChildProc *p);
 void botHostChildFree(BotHostChildProc *p);
 /* The child's process id. */
 unsigned long botHostChildPid(const BotHostChildProc *p);
+#ifndef _WIN32
+/* bothost_child_posix.c only. The child's memory in use now, in bytes
+ * (macOS: its physical footprint). False when this system cannot tell
+ * (Linux for now) or the child has ended. */
+bool botHostChildMemoryBytes(const BotHostChildProc *p, uint64_t *bytes);
+/* True when the child uses more memory than its limit (lim->memMb at the
+ * spawn) on a system that does not apply the limit itself: macOS, where
+ * RLIMIT_AS does not hold. Always false on Linux (RLIMIT_AS holds there)
+ * and with no limit. The caller then kills the child and says why. */
+bool botHostChildOverMemory(const BotHostChildProc *p);
+#endif
 /* The relay pipes (the game's ends), for bothost_child_relay.c. Both
  * wait; false at the end of the pipe or on an error. */
 bool botHostChildHasRelay(const BotHostChildProc *p);
@@ -475,17 +517,27 @@ bool botHostChildQueryJobForTest(BotHostChildProc *p, int *memMb,
 
 typedef struct BotHostRelay BotHostRelay;
 /* Starts the relay threads for the child p, to the server at
- * serverHost:serverPort (dotted IPv4) only. NULL when p has no relay or
- * the threads did not start. */
+ * serverHost:serverPort (dotted IPv4) only. NULL when p has no relay, the
+ * address is not IPv4 or the relay could not be made. When one of its
+ * threads did not start, the relay is returned all the same and
+ * botHostRelayRunning says false: the caller kills the child and stops the
+ * relay only once the child ended (its reader may wait on the child's pipe
+ * until then), as for any stopped child. */
 BotHostRelay *botHostRelayStart(BotHostChildProc *p, const char *serverHost,
                                 uint16_t serverPort);
-/* Once the child ended (or was killed): waits for the threads and closes
- * the sockets. Before botHostChildFree. */
+/* False when a thread of r did not start. */
+bool botHostRelayRunning(const BotHostRelay *r);
+/* Once the child ended (or was killed and ended): waits for the threads
+ * and closes the sockets. Before botHostChildFree. It has no time limit:
+ * never call it while the child may still run. */
 void botHostRelayStop(BotHostRelay *r);
 /* Datagrams passed each way, and the ones refused (to or from another
  * address). */
 void botHostRelayCounts(BotHostRelay *r, unsigned long *toServer,
                         unsigned long *fromServer, unsigned long *refused);
+/* The child's datagrams dropped because they were over
+ * BOT_HOST_RELAY_MAX_BYTES_PER_SEC. */
+unsigned long botHostRelayOverLimit(BotHostRelay *r);
 
 /* ---- The game's side (bothost_child_client.c) ------------------------ */
 
@@ -573,10 +625,15 @@ BotHostChildStart botHostChildClientStart(const BotHostChildParams *p,
  * frees each stopped child that has ended since its kill (the reap).
  * Call it also when no child runs while botHostChildClientReaping. */
 void botHostChildClientPoll(void);
-/* tellServer: "quit", stdin closed, a short wait, then the kill; false:
- * the kill at once (the server times the host out). A killed child that
- * has not ended in BOT_HOST_CHILD_KILL_WAIT_MS is kept, with its relay,
- * until botHostChildClientPoll sees its end. */
+/* tellServer: "quit" and stdin closed, and no wait: the child is kept,
+ * with its relay, and botHostChildClientPoll kills it if it still runs
+ * 2 s later (it tells the server it leaves in that time); false: the kill
+ * at once (the server times the host out). A killed child that has not
+ * ended in BOT_HOST_CHILD_KILL_WAIT_MS is kept the same way until
+ * botHostChildClientPoll sees its end. So the child may still run when
+ * this returns: keep calling botHostChildClientPoll while
+ * botHostChildClientReaping. At the program's exit (atexit) every kept
+ * child is killed, after the rest of its 2 s when it was told to quit. */
 void botHostChildClientStop(bool tellServer);
 /* A stopped child has not ended yet: botHostChildClientPoll reaps it. */
 bool botHostChildClientReaping(void);

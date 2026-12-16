@@ -252,32 +252,69 @@ void botHostRecAskedInit(BotHostRecAsked *a) {
     if (a != NULL) memset(a, 0, sizeof(*a));
 }
 
+/* The entry of block for that host, or NULL. */
+static BotHostRecAskedEntry *recAskedFind(const BotHostRecAsked *a,
+                                          const char *block, const char *host,
+                                          const char *addr, bool playerHost) {
+    int i;
+    if (a == NULL || block == NULL || host == NULL || addr == NULL) return NULL;
+    for (i = 0; i < a->count; i++) {
+        const BotHostRecAskedEntry *e = &a->e[i];
+        if (e->playerHost == playerHost && strcmp(e->block, block) == 0 &&
+            strcmp(e->host, host) == 0 && strcmp(e->addr, addr) == 0) {
+            return (BotHostRecAskedEntry *)e;
+        }
+    }
+    return NULL;
+}
+
 void botHostRecAskedNote(BotHostRecAsked *a, const char *block,
-                         const char *host, bool playerHost) {
+                         const char *host, const char *addr, bool playerHost) {
     BotHostRecAskedEntry *e;
-    if (a == NULL || block == NULL || host == NULL || block[0] == '\0') return;
-    if (botHostRecAskedHas(a, block, host, playerHost)) return;
+    if (a == NULL || block == NULL || host == NULL || addr == NULL ||
+        block[0] == '\0') {
+        return;
+    }
+    if (botHostRecAskedHas(a, block, host, addr, playerHost)) return;
     if (a->count < BOT_HOST_REC_ASKED_MAX) {
         e = &a->e[a->count++];
     } else {
         e = &a->e[a->next];
         a->next = (a->next + 1) % BOT_HOST_REC_ASKED_MAX;
     }
+    memset(e, 0, sizeof(*e));
     SDL_strlcpy(e->block, block, sizeof(e->block));
     SDL_strlcpy(e->host, host, sizeof(e->host));
+    SDL_strlcpy(e->addr, addr, sizeof(e->addr));
     e->playerHost = playerHost;
 }
 
 bool botHostRecAskedHas(const BotHostRecAsked *a, const char *block,
-                        const char *host, bool playerHost) {
-    int i;
-    if (a == NULL || block == NULL || host == NULL) return false;
-    for (i = 0; i < a->count; i++) {
-        const BotHostRecAskedEntry *e = &a->e[i];
-        if (e->playerHost == playerHost && strcmp(e->block, block) == 0 &&
-            strcmp(e->host, host) == 0) {
-            return true;
-        }
-    }
-    return false;
+                        const char *host, const char *addr, bool playerHost) {
+    return recAskedFind(a, block, host, addr, playerHost) != NULL;
+}
+
+BotHostRecUpload botHostRecAskedUpload(const BotHostRecAsked *a,
+                                       const char *block, const char *host,
+                                       const char *addr, bool playerHost) {
+    const BotHostRecAskedEntry *e =
+        recAskedFind(a, block, host, addr, playerHost);
+    if (e == NULL) return BOT_HOST_REC_UPLOAD_NOT_ASKED;
+    if (e->merged) return BOT_HOST_REC_UPLOAD_MERGED;
+    if (e->merges >= BOT_HOST_REC_MERGES_MAX) return BOT_HOST_REC_UPLOAD_TOO_MANY;
+    return BOT_HOST_REC_UPLOAD_OK;
+}
+
+void botHostRecAskedMergeStarted(BotHostRecAsked *a, const char *block,
+                                 const char *host, const char *addr,
+                                 bool playerHost) {
+    BotHostRecAskedEntry *e = recAskedFind(a, block, host, addr, playerHost);
+    if (e != NULL && e->merges < 255) e->merges++;
+}
+
+void botHostRecAskedMergeDone(BotHostRecAsked *a, const char *block,
+                              const char *host, const char *addr,
+                              bool playerHost) {
+    BotHostRecAskedEntry *e = recAskedFind(a, block, host, addr, playerHost);
+    if (e != NULL) e->merged = true;
 }

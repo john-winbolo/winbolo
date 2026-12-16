@@ -133,6 +133,19 @@ void botHostMachineStep(const BotHostMachineIn *in, int n,
     }
 }
 
+bool botHostMachineKeepsZero(const BotHostMachineOut *before,
+                             const BotHostMachineOut *now, bool otherHere) {
+    if (before == NULL || now == NULL) return false;
+    /* Only what its own answer gave it, and only when this round, with no
+     * answer, would give it slots. */
+    if (!before->zero || before->how != BOT_HOST_MACHINE_HOW_TOKEN) return false;
+    if (now->zero) return false;
+    /* On the server's computer: the server does not leave. Grouped with
+     * another host: only while that host is still connected. */
+    if (before->kind == BOT_HOST_MACHINE_SERVER) return true;
+    return before->kind == BOT_HOST_MACHINE_HOST && otherHere;
+}
+
 int botHostMachineSlots(bool known, const BotHostMachineOut *m, int offered) {
     if (!known || m == NULL || m->zero) return 0;
     return offered > 0 ? offered : 0;

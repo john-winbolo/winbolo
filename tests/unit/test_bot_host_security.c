@@ -301,23 +301,56 @@ int run_bot_host_rec_upload_asked(void) {
     int i;
 
     botHostRecAskedInit(&a);
-    UT_ASSERT(!botHostRecAskedHas(&a, "blk001", "hostA", true));
-    botHostRecAskedNote(&a, "blk001", "hostA", true);
-    UT_ASSERT(botHostRecAskedHas(&a, "blk001", "hostA", true));
-    /* Another block, another host, or the other kind of host: refused. */
-    UT_ASSERT(!botHostRecAskedHas(&a, "blk002", "hostA", true));
-    UT_ASSERT(!botHostRecAskedHas(&a, "blk001", "hostB", true));
-    UT_ASSERT(!botHostRecAskedHas(&a, "blk001", "hostA", false));
-    UT_ASSERT(!botHostRecAskedHas(&a, NULL, "hostA", true));
+    UT_ASSERT(!botHostRecAskedHas(&a, "blk001", "hostA", "10.0.0.1", true));
+    botHostRecAskedNote(&a, "blk001", "hostA", "10.0.0.1", true);
+    UT_ASSERT(botHostRecAskedHas(&a, "blk001", "hostA", "10.0.0.1", true));
+    /* Another block, another host, another address, or the other kind of
+     * host: refused. */
+    UT_ASSERT(!botHostRecAskedHas(&a, "blk002", "hostA", "10.0.0.1", true));
+    UT_ASSERT(!botHostRecAskedHas(&a, "blk001", "hostB", "10.0.0.1", true));
+    UT_ASSERT(!botHostRecAskedHas(&a, "blk001", "hostA", "10.0.0.2", true));
+    UT_ASSERT(!botHostRecAskedHas(&a, "blk001", "hostA", "10.0.0.1", false));
+    UT_ASSERT(!botHostRecAskedHas(&a, NULL, "hostA", "10.0.0.1", true));
+    UT_ASSERT(!botHostRecAskedHas(&a, "blk001", "hostA", NULL, true));
+
+    /* A host of another address that takes the name may not send the block,
+     * and is told so as "not asked". */
+    UT_ASSERT(botHostRecAskedUpload(&a, "blk001", "hostA", "10.0.0.2", true) ==
+              BOT_HOST_REC_UPLOAD_NOT_ASKED);
+    UT_ASSERT(botHostRecAskedUpload(&a, "blk001", "hostA", "10.0.0.1", true) ==
+              BOT_HOST_REC_UPLOAD_OK);
+
+    /* Merges that fail are counted: after BOT_HOST_REC_MERGES_MAX of them
+     * the block is refused. Another host's count is its own. */
+    botHostRecAskedNote(&a, "blk001", "hostB", "10.0.0.3", false);
+    for (i = 0; i < BOT_HOST_REC_MERGES_MAX; i++) {
+        UT_ASSERT(botHostRecAskedUpload(&a, "blk001", "hostA", "10.0.0.1",
+                                        true) == BOT_HOST_REC_UPLOAD_OK);
+        botHostRecAskedMergeStarted(&a, "blk001", "hostA", "10.0.0.1", true);
+    }
+    UT_ASSERT(botHostRecAskedUpload(&a, "blk001", "hostA", "10.0.0.1", true) ==
+              BOT_HOST_REC_UPLOAD_TOO_MANY);
+    UT_ASSERT(botHostRecAskedUpload(&a, "blk001", "hostB", "10.0.0.3", false) ==
+              BOT_HOST_REC_UPLOAD_OK);
+
+    /* A merge that succeeded: the block is not taken again. */
+    botHostRecAskedMergeStarted(&a, "blk001", "hostB", "10.0.0.3", false);
+    botHostRecAskedMergeDone(&a, "blk001", "hostB", "10.0.0.3", false);
+    UT_ASSERT(botHostRecAskedUpload(&a, "blk001", "hostB", "10.0.0.3", false) ==
+              BOT_HOST_REC_UPLOAD_MERGED);
+    /* A second note of the same block and host keeps what is known. */
+    botHostRecAskedNote(&a, "blk001", "hostB", "10.0.0.3", false);
+    UT_ASSERT(botHostRecAskedUpload(&a, "blk001", "hostB", "10.0.0.3", false) ==
+              BOT_HOST_REC_UPLOAD_MERGED);
 
     /* Old entries make room for new ones; the newest are kept. */
     for (i = 0; i < BOT_HOST_REC_ASKED_MAX + 10; i++) {
         SDL_snprintf(block, sizeof(block), "b%04d", i);
-        botHostRecAskedNote(&a, block, "hostC", false);
+        botHostRecAskedNote(&a, block, "hostC", "10.0.0.4", false);
     }
-    UT_ASSERT(botHostRecAskedHas(&a, block, "hostC", false));
-    UT_ASSERT(!botHostRecAskedHas(&a, "b0000", "hostC", false));
-    UT_ASSERT(!botHostRecAskedHas(&a, "blk001", "hostA", true));
+    UT_ASSERT(botHostRecAskedHas(&a, block, "hostC", "10.0.0.4", false));
+    UT_ASSERT(!botHostRecAskedHas(&a, "b0000", "hostC", "10.0.0.4", false));
+    UT_ASSERT(!botHostRecAskedHas(&a, "blk001", "hostA", "10.0.0.1", true));
     return 0;
 }
 

@@ -95,6 +95,11 @@
 #include <sys/syscall.h>
 #include <sys/wait.h>
 #endif
+#ifdef __APPLE__
+#include <pthread.h>
+#include <sys/types.h>
+#include <sys/event.h>  /* kqueue: the game's end */
+#endif
 #endif
 
 #include <stdarg.h>
@@ -389,6 +394,75 @@ static bool enterMacSandbox(void) {
         if (err != NULL) sandbox_free_error(err);
         return false;
     }
+    return true;
+}
+#endif
+
+#if defined(__APPLE__)
+/* macOS has no PR_SET_PDEATHSIG, and stdin's end of file comes only to a
+ * child whose stdin thread still runs. So a thread of its own waits for
+ * the game (the parent) to end, and then ends the child at once with
+ * _exit: no brain thread, hung or hostile, can keep the child alive
+ * without the game. The kqueue watch on the parent is set up before the
+ * sandbox (the profile allows no process-info operations, and a watch on
+ * another process may count as one); waiting on a watch already set up
+ * needs no permission. The thread also checks getppid() once a
+ * second, in case the watch could not be set up. */
+static pid_t parentPid;
+static int   parentKq = -1;
+
+static void *parentWatchFn(void *arg) {
+    (void)arg;
+    for (;;) {
+        struct kevent ev;
+        struct timespec second = { 1, 0 };
+        int n = -1;
+        if (parentKq >= 0) {
+            n = kevent(parentKq, NULL, 0, &ev, 1, &second);
+        } else {
+            (void)nanosleep(&second, NULL);
+        }
+        if (n > 0 || getppid() != parentPid) break;
+        if (n < 0 && errno != EINTR) {
+            /* The kqueue failed: getppid() only, once a second. */
+            (void)nanosleep(&second, NULL);
+        }
+    }
+    /* Raw write: another thread may hold stderr's lock. */
+    {
+        static const char msg[] =
+            "[bothost] the game ended: the child ends now\n";
+        (void)write(2, msg, sizeof(msg) - 1);
+    }
+    _exit(BOT_HOST_CHILD_EXIT_OK);
+}
+
+/* Starts the watch. False when the game has already ended (the child was
+ * given to launchd, pid 1, or the watch saw it end); the caller then ends
+ * at once. */
+static bool startParentWatch(void) {
+    pthread_t t;
+    parentPid = getppid();
+    if (parentPid <= 1) return false;
+    parentKq = kqueue();
+    if (parentKq >= 0) {
+        struct kevent ev;
+        EV_SET(&ev, (uintptr_t)parentPid, EVFILT_PROC, EV_ADD | EV_ONESHOT,
+               NOTE_EXIT, 0, NULL);
+        if (kevent(parentKq, &ev, 1, NULL, 0, NULL) != 0) {
+            if (errno == ESRCH) return false;  /* the game is gone */
+            (void)close(parentKq);
+            parentKq = -1;
+        }
+    }
+    /* The game may have ended between getppid() and the watch. */
+    if (getppid() != parentPid) return false;
+    if (pthread_create(&t, NULL, parentWatchFn, NULL) != 0) {
+        fprintf(stderr, "[bothost] no thread to watch the game: the child "
+                        "ends only when its stdin closes\n");
+        return true;
+    }
+    (void)pthread_detach(t);
     return true;
 }
 #endif
@@ -1217,6 +1291,11 @@ static int runTestMode(void) {
 /* The game's lines, read on a thread of their own: a read of a pipe waits,
  * and the host's loop must not. */
 #define CHILD_QUEUE 64
+/* With --exit-on-stdin-close: the longest the child runs on after its
+ * stdin closed (POSIX). The game itself waits 2 s after "quit" and the
+ * close before its kill (bothost_child_client.c), so this matters only
+ * when the game is gone. */
+#define CHILD_STDIN_CLOSED_EXIT_MS 5000u
 static SDL_Mutex     *inLock;
 static char           inLines[CHILD_QUEUE][BOT_HOST_CHILD_LINE_MAX];
 static int            inHead, inCount;
@@ -1243,6 +1322,20 @@ static int SDLCALL stdinThreadFn(void *arg) {
         SDL_UnlockMutex(inLock);
     }
     SDL_SetAtomicInt(&inClosed, 1);
+#ifndef _WIN32
+    if (coExitOnStdinClose) {
+        /* The main loop now stops the host; a brain thread that hangs
+         * could keep that stop from ending. This thread has nothing else
+         * to do: it waits, then ends the child if it still runs. A raw
+         * write, as another thread may hold stderr's lock. */
+        static const char msg[] =
+            "[bothost] the child did not stop after its stdin closed: it "
+            "ends now\n";
+        SDL_Delay(CHILD_STDIN_CLOSED_EXIT_MS);
+        (void)write(2, msg, sizeof(msg) - 1);
+        _exit(BOT_HOST_CHILD_EXIT_OK);
+    }
+#endif
     return 0;
 }
 
@@ -1307,6 +1400,14 @@ int botHostChildMain(int argc, char **argv) {
     SetUnhandledExceptionFilter(childCrashFilter);
 #endif
     if (!parseChildArgs(argc, argv)) return BOT_HOST_CHILD_EXIT_ARGS;
+#if defined(__APPLE__)
+    /* Before the sandbox and before any brain code. */
+    if (!startParentWatch()) {
+        fprintf(stderr, "[bothost] the game has already ended: the child "
+                        "stops\n");
+        return BOT_HOST_CHILD_EXIT_OK;
+    }
+#endif
     /* Two layers: the Lua sandbox inside the OS sandbox. The game never
      * asks for unsafe brains, so this is not the game. */
     luaBrainsSetAllowUnsafe(0);

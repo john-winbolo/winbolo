@@ -237,9 +237,10 @@ static BotHostRun    embedRun;
 static SDL_AtomicInt embedSameServerNow;
 #endif
 
-/* The most time a brain's top-level code (with the modules it requires)
- * may take when a bot is built on this host, as for its capacity answer.
- * A stop of the Bot Host inside a client ends it at once. */
+/* The most time a brain's code may take when a bot is built on this host:
+ * its top-level code (with the modules it requires), its capacity code and
+ * brain.open together, all run without the LuaJIT compiler. A stop of the
+ * Bot Host inside a client ends it at once. */
 #define BOT_HOST_BRAIN_CHUNK_BUDGET_MS 10000u
 
 /* The flag that stops a brain's code at once when the host stops; NULL

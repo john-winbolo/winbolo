@@ -107,13 +107,21 @@ size_t brainRecBodyDropPool(uint8_t *p, size_t len);
  * of one bot, its pool sample included) is well under 1 MB. */
 #define HOSTREC_LEGEND_MAX     (4u << 20)
 #define HOSTREC_RECORD_MAX     (16u << 20)
-/* Host files one merge opens at the same time; the rest are skipped and
- * their markers stay. Each open file holds a zstd window (32 MiB) and
+/* Host files one merge holds open at the same time. A file is opened when
+ * the .btr first has an entry for its bot and place, and closed at its end
+ * or when the bot moved to a later place, so a game needs about one open
+ * file a bot. A file that cannot be opened because this many are open is
+ * counted as not readable. Each open file holds a zstd window (32 MiB) and
  * two records. */
 #define HOSTREC_MERGE_MAX_FILES 64
-/* The decompressed host bytes one merge reads, all files together. Past
- * it, no host file gives more records and the rest of the markers stay. */
-#define HOSTREC_MERGE_MAX_BYTES (16ull << 30)
+/* The decompressed host bytes one merge reads, all files together. It
+ * bounds the time one upload can keep the merge thread. Past it the merge
+ * fails and the .btr is left as it was (BOT_HOST_REC_FAIL_TOO_BIG). One
+ * bot's largest measured block is about 165 MB compressed. */
+#define HOSTREC_MERGE_MAX_BYTES (64ull << 30)
+/* The largest legend a merged .btr may have: what its readers accept. A
+ * host legend that would take the merged legend past it is left out. */
+#define BRAINREC_MERGE_LEGEND_MAX (16u << 20)
 
 typedef struct {
     char     magic[HOSTREC_MAGIC_LEN];
@@ -179,7 +187,10 @@ typedef struct {
     uint32_t btrMissing;   /* 1: host files came, the session has no .btr */
     uint32_t otherHost;    /* markers of another host, left as they are */
     uint64_t hostBytes;    /* decompressed host record bytes read */
-    bool     hostBytesCapped; /* HOSTREC_MERGE_MAX_BYTES was reached */
+    bool     hostBytesCapped; /* HOSTREC_MERGE_MAX_BYTES was reached: the
+                               * merge failed */
+    uint32_t legendsLeftOut;  /* host legends left out: the merged legend
+                               * would pass BRAINREC_MERGE_LEGEND_MAX */
 } BrainRecMergeStats;
 
 /* The ACK a merge earns: BOT_HOST_REC_FAIL_NONE (merged) only when the
@@ -188,9 +199,12 @@ typedef struct {
 uint8_t brainRecMergeVerdict(bool ok, const BrainRecMergeStats *st);
 /* The ACK state a verdict sends: BOT_HOST_REC_ACK_MERGED (the host marks
  * the block uploaded) or BOT_HOST_REC_ACK_FAILED (it sends it again
- * later). NO_FILL is MERGED: sending the same files again fills nothing
- * more, and they are kept in bothost_raw/. */
+ * later). NO_FILL and TOO_BIG are MERGED: sending the same files again
+ * gives the same answer, and they are kept in bothost_raw/. */
 uint8_t brainRecMergeAckState(uint8_t reason);
+/* For the unit tests: the most decompressed host bytes one merge reads.
+ * 0 puts HOSTREC_MERGE_MAX_BYTES back. */
+void brainRecMergeSetMaxBytesForTest(uint64_t maxBytes);
 /* A short English text for a BOT_HOST_REC_FAIL_* reason. */
 const char *brainRecMergeFailText(uint8_t reason);
 

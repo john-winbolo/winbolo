@@ -464,6 +464,13 @@ typedef struct {
     char     recStage[600];
     bool     recNoSession;    /* no finished session folder: nothing written */
     bool     recBad;          /* a piece was refused: the upload fails */
+    bool     recAlready;      /* with recNoSession: this host's merge of the
+                               * block succeeded before, or it used all its
+                               * merges; its DONE is answered as merged */
+    bool     recAckedEarly;   /* with recBad: the FAILED answer went out when
+                               * the piece was refused, at recRefusedTick */
+    uint32_t recRefusedTick;
+    bool     recCapLogged;    /* the connection-total line was written */
     FILE    *recFile;
     char     recFileName[96];
     uint32_t recFileOffset;
@@ -1184,11 +1191,10 @@ int  serverBotRecAckTarget(int was, uint64_t connId, bool playerHost,
  * calls it; the unit tests call it straight. */
 void serverBotRecPiece(int h, const BulkStreamHeader *hd,
                        const uint8_t *data);
-/* Note that this server asked host (by name and kind) to record block, as
- * an OPEN does: an upload is taken only for such a block. For the unit
- * tests, which send pieces with no OPEN. */
-void serverBotRecNoteAsked(const char *block, const char *host,
-                           bool playerHost);
+/* Note that this server asked host h (by name, kind and address) to record
+ * block, as an OPEN does: an upload is taken only for such a block. For the
+ * unit tests, which send pieces with no OPEN. */
+void serverBotRecNoteAsked(const char *block, int h);
 void serverSendServerEnglishBroadcast(struct ServerSim *sim,
                                       const char *message);
 void serverSendServerMessage(struct ServerSim *sim, langid id, int argCount,

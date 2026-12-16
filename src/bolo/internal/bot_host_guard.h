@@ -168,17 +168,30 @@ bool botHostResetLimitTake(BotHostResetLimit *l);
 
 /* ---- Recording uploads ------------------------------------------------- */
 
-/* The blocks the server opened to its hosts, by host name and kind. Kept
- * for the whole run of the server, so a host that comes back (a new
- * connection) may still send a block it recorded. */
+/* The blocks the server opened to its hosts, by host name, kind and
+ * address. Kept for the whole run of the server, so a host that comes back
+ * (a new connection) may still send a block it recorded. The address is
+ * part of the key: a host of another address that takes the name of a host
+ * that left may not send that host's blocks. */
 #define BOT_HOST_REC_ASKED_MAX   256
 #define BOT_HOST_REC_ASKED_BLOCK 64
 #define BOT_HOST_REC_ASKED_NAME  32
+#define BOT_HOST_REC_ASKED_ADDR  64
+/* The most merges one host may start for one block: the first and the
+ * three more a host tries after a failed one (REC_MAX_FAILS in
+ * bothost_rec.c). Each merge keeps a copy of the uploaded files in the
+ * session's bothost_raw/ folder, so this bounds what one block can add
+ * there. */
+#define BOT_HOST_REC_MERGES_MAX  4
 
 typedef struct {
     char    block[BOT_HOST_REC_ASKED_BLOCK];
     char    host[BOT_HOST_REC_ASKED_NAME];
+    char    addr[BOT_HOST_REC_ASKED_ADDR];  /* the host's address as text,
+                                             * without its port */
     bool    playerHost;
+    bool    merged;   /* a merge of this block for this host succeeded */
+    uint8_t merges;   /* merges started for it */
 } BotHostRecAskedEntry;
 
 typedef struct {
@@ -187,13 +200,34 @@ typedef struct {
     int next;   /* the entry the next new one replaces when full */
 } BotHostRecAsked;
 
+/* What a host may do with a block (botHostRecAskedUpload). */
+typedef enum {
+    BOT_HOST_REC_UPLOAD_OK = 0,     /* it may send the block */
+    BOT_HOST_REC_UPLOAD_NOT_ASKED,  /* the block was never opened to it */
+    BOT_HOST_REC_UPLOAD_MERGED,     /* its merge succeeded before */
+    BOT_HOST_REC_UPLOAD_TOO_MANY    /* BOT_HOST_REC_MERGES_MAX merges ran */
+} BotHostRecUpload;
+
 void botHostRecAskedInit(BotHostRecAsked *a);
-/* Note that block was opened to the host. */
+/* Note that block was opened to the host. addr: the host's address as
+ * text, without its port. */
 void botHostRecAskedNote(BotHostRecAsked *a, const char *block,
-                         const char *host, bool playerHost);
-/* True when block was opened to a host of that name and kind. */
+                         const char *host, const char *addr, bool playerHost);
+/* True when block was opened to a host of that name, address and kind. */
 bool botHostRecAskedHas(const BotHostRecAsked *a, const char *block,
-                        const char *host, bool playerHost);
+                        const char *host, const char *addr, bool playerHost);
+/* Whether the host may send block now. */
+BotHostRecUpload botHostRecAskedUpload(const BotHostRecAsked *a,
+                                       const char *block, const char *host,
+                                       const char *addr, bool playerHost);
+/* Count one merge started for the block of that host. */
+void botHostRecAskedMergeStarted(BotHostRecAsked *a, const char *block,
+                                 const char *host, const char *addr,
+                                 bool playerHost);
+/* Note that a merge of the block of that host succeeded. */
+void botHostRecAskedMergeDone(BotHostRecAsked *a, const char *block,
+                              const char *host, const char *addr,
+                              bool playerHost);
 
 #ifdef __cplusplus
 }

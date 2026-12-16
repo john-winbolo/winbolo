@@ -411,6 +411,45 @@ static bool botHostBytesEqual(const uint8_t *a, const uint8_t *b, size_t n) {
     return diff == 0;
 }
 
+/* Make name differ from the name of every connected host, by a number at
+ * its end: "name (2)". A host's uploaded recordings fill only the entries
+ * marked with its name (brain_record_merge.c), so two connected hosts must
+ * not share one. An empty name (a player with none) is left as it is. */
+static void botHostUniqueName(char *name, size_t sz) {
+    char base[JOIN_BOT_HOST_NAME_LEN];
+    int n, h;
+    if (name == NULL || sz < 8 || name[0] == '\0') return;
+    SDL_strlcpy(base, name, sizeof(base));
+    for (n = 2; n < 2 + MAX_BOT_HOSTS + 1; n++) {
+        char tail[8];
+        size_t keep;
+        for (h = 0; h < MAX_BOT_HOSTS; h++) {
+            if (udpServer.botHosts[h].connected &&
+                strcmp(udpServer.botHosts[h].name, name) == 0) {
+                break;
+            }
+        }
+        if (h == MAX_BOT_HOSTS) return;
+        SDL_snprintf(tail, sizeof(tail), " (%d)", n);
+        keep = strlen(base);
+        if (keep + strlen(tail) + 1 > sz) keep = sz - strlen(tail) - 1;
+        SDL_snprintf(name, sz, "%.*s%s", (int)keep, base, tail);
+    }
+}
+
+/* True when one more refused join may be written to the log: at most 5 in
+ * each 10 s. A refused join is one packet from any address, so a line for
+ * each would let a sender fill the log. */
+static bool botHostRefusalLogOk(void) {
+    static uint32_t windowTick;
+    static int lines;
+    if (udpServer.tickCount - windowTick >= 500u) {
+        windowTick = udpServer.tickCount;
+        lines = 0;
+    }
+    return lines++ < 5;
+}
+
 int serverFindBotHost(const BoloAddr *addr) {
     int h;
     for (h = 0; h < MAX_BOT_HOSTS; h++) {
@@ -871,6 +910,8 @@ static void botHostMachineLog(void) {
  * counts as another computer. */
 static void botHostMachineUpdate(void) {
     BotHostMachineIn in[MAX_BOT_HOSTS];
+    BotHostMachineOut prev[MAX_BOT_HOSTS];
+    bool prevKnown[MAX_BOT_HOSTS];
     bool all = true, otherComputer, waiting;
     int h;
     botHostOwnIpsRefresh();
@@ -898,10 +939,28 @@ static void botHostMachineUpdate(void) {
         in[h].offered = botHostSlotsEffective((int)hc->slots,
                                               hc->slotOvr.override);
     }
+    memcpy(prev, botHostMachine, sizeof(prev));
+    memcpy(prevKnown, botHostMachineKnown, sizeof(prevKnown));
     botHostMachineStep(in, MAX_BOT_HOSTS,
                        botHostServerHashHave && !otherComputer
                            ? botHostServerHash : NULL,
                        waiting, botHostMachine, botHostMachineKnown);
+    /* A host answers a limited number of salts on one connection
+     * (BOT_HOST_SALT_MAX_PER_CONN). One that answered an earlier round and
+     * not this one keeps the 0 slots its answer gave it, so two hosts on
+     * one computer do not both get slots when the answers stop. It gets
+     * slots again when the host it was grouped with has left. */
+    for (h = 0; !waiting && h < MAX_BOT_HOSTS; h++) {
+        const BotHostConn *hc = &udpServer.botHosts[h];
+        if (!hc->connected || hc->localChild || !prevKnown[h]) continue;
+        if (!hc->machineHave || hc->machineSeq == botHostSaltSeq) continue;
+        if (!botHostMachineKeepsZero(&prev[h], &botHostMachine[h],
+                prev[h].other >= 0 && prev[h].other < MAX_BOT_HOSTS &&
+                    udpServer.botHosts[prev[h].other].connected)) {
+            continue;
+        }
+        botHostMachine[h] = prev[h];
+    }
     for (h = 0; h < MAX_BOT_HOSTS; h++) {
         /* The server's own child is the server's own process: never in a
          * group, never 0 slots. */
@@ -2743,10 +2802,14 @@ static void botSeatReset(int s, bool noReturn) {
     seat->giveBackStarts = giveBackStarts;
 }
 
-/* Seat s came back from its host by no fault of its own: it may go to a
- * host again at once, up to BOT_HOST_GIVE_BACK_MAX times a game. After
- * that it stays in-process to the next game (noReturn), since each give-
- * back makes the server build the brain. */
+/* Seat s came back from its host and may go to a host again at once, up
+ * to BOT_HOST_GIVE_BACK_MAX times a game. After that it stays in-process
+ * to the next game (noReturn), since each time makes the server build the
+ * brain on its tick thread. Every way back that lets the seat go to a host
+ * again is counted here: a host that offers 0 slots, a player's host that
+ * leaves, overruns on the host, a move by the spread, a host that may not
+ * run the bot, new brain files and a new init table. A host can cause
+ * most of these when it chooses. */
 static void botSeatGivenBack(ServerSim *sim, int s) {
     BotHostSeat *seat = &udpServer.botSeats[s];
     uint32_t starts = sim != NULL ? botManagerGameStarts(sim) : 0u;
@@ -2903,7 +2966,10 @@ void serverAcceptBotHost(ServerSim *sim, const BoloAddr *fromAddr,
 
     botHostAddrStr(fromAddr, addr, sizeof(addr));
     if (extraLen < baseLen) {
-        fprintf(stderr, "[bothost] Bot Host join from %s malformed\n", addr);
+        if (botHostRefusalLogOk()) {
+            fprintf(stderr, "[bothost] Bot Host join from %s malformed\n",
+                    addr);
+        }
         return;
     }
     if (extraLen >= baseLen + 2) {
@@ -2922,10 +2988,12 @@ void serverAcceptBotHost(ServerSim *sim, const BoloAddr *fromAddr,
                                         botHostOwnIp, botHostOwnIpCount) ||
             !botHostBytesEqual(pm + 2, udpServer.dsChildSecret,
                                BOT_HOST_TICKET_LEN)) {
-            fprintf(stderr, "[bothost] server Bot Host child join from %s "
-                            "refused: no such child\n", addr);
-            WB_LOG_WARN(WB_LOG_CAT_NET, "[bothost] server Bot Host child "
-                        "join from %s refused", addr);
+            if (botHostRefusalLogOk()) {
+                fprintf(stderr, "[bothost] server Bot Host child join from "
+                                "%s refused: no such child\n", addr);
+                WB_LOG_WARN(WB_LOG_CAT_NET, "[bothost] server Bot Host child "
+                            "join from %s refused", addr);
+            }
             serverSendJoinReject(fromAddr, STR_REJECT_INCORRECT_PASSWORD, 0,
                                  NULL);
             return;
@@ -2963,6 +3031,7 @@ void serverAcceptBotHost(ServerSim *sim, const BoloAddr *fromAddr,
             hc->addr = *fromAddr;
             hc->connected = true;
             hc->connId = serverNextConnId();
+            botHostUniqueName(hostName, sizeof(hostName));
             SDL_strlcpy(hc->name, hostName, sizeof(hc->name));
             hc->slots = slots;
             hc->cpu = (uint8_t)BOT_HOST_CPU_UNKNOWN;
@@ -3005,11 +3074,14 @@ void serverAcceptBotHost(ServerSim *sim, const BoloAddr *fromAddr,
             !boloAddrSameHost(&oc->addr, fromAddr) ||
             !botHostBytesEqual(pm + 2, udpServer.playerTicket[owner],
                                BOT_HOST_TICKET_LEN)) {
-            fprintf(stderr, "[bothost] player Bot Host join from %s refused: "
-                            "no player %u with that ticket at that address\n",
-                    addr, (unsigned)owner);
-            WB_LOG_WARN(WB_LOG_CAT_NET, "[bothost] player Bot Host join from "
-                        "%s refused (player %u)", addr, (unsigned)owner);
+            if (botHostRefusalLogOk()) {
+                fprintf(stderr, "[bothost] player Bot Host join from %s "
+                                "refused: no player %u with that ticket at "
+                                "that address\n", addr, (unsigned)owner);
+                WB_LOG_WARN(WB_LOG_CAT_NET, "[bothost] player Bot Host join "
+                            "from %s refused (player %u)", addr,
+                            (unsigned)owner);
+            }
             serverSendJoinReject(fromAddr, STR_REJECT_INCORRECT_PASSWORD, 0,
                                  NULL);
             return;
@@ -3047,6 +3119,7 @@ void serverAcceptBotHost(ServerSim *sim, const BoloAddr *fromAddr,
             hc->addr = *fromAddr;
             hc->connected = true;
             hc->connId = serverNextConnId();
+            botHostUniqueName(hostName, sizeof(hostName));
             SDL_strlcpy(hc->name, hostName, sizeof(hc->name));
             hc->slots = slots;
             hc->cpu = (uint8_t)BOT_HOST_CPU_UNKNOWN;
@@ -3089,10 +3162,12 @@ void serverAcceptBotHost(ServerSim *sim, const BoloAddr *fromAddr,
                ? strlen(udpServer.botHostKey) : sizeof(want));
     if (udpServer.botHostKey[0] != '\0' &&
         !botHostBytesEqual(key, want, JOIN_BOT_HOST_KEY_LEN)) {
-        fprintf(stderr, "[bothost] Bot Host join from %s refused: wrong key\n",
-                addr);
-        WB_LOG_WARN(WB_LOG_CAT_NET, "[bothost] Bot Host join from %s refused",
-                    addr);
+        if (botHostRefusalLogOk()) {
+            fprintf(stderr, "[bothost] Bot Host join from %s refused: wrong "
+                            "key\n", addr);
+            WB_LOG_WARN(WB_LOG_CAT_NET, "[bothost] Bot Host join from %s "
+                        "refused", addr);
+        }
         serverSendJoinReject(fromAddr, STR_REJECT_INCORRECT_PASSWORD, 0, NULL);
         return;
     }
@@ -3134,6 +3209,7 @@ void serverAcceptBotHost(ServerSim *sim, const BoloAddr *fromAddr,
         }
         hc->connected = true;
         hc->connId = serverNextConnId();
+        botHostUniqueName(hostName, sizeof(hostName));
         SDL_strlcpy(hc->name, hostName, sizeof(hc->name));
         hc->slots = slots;
         hc->cpu = (uint8_t)BOT_HOST_CPU_UNKNOWN;
@@ -3356,8 +3432,10 @@ void serverBindBotSlot(ServerSim *sim, const BoloAddr *fromAddr,
     }
     if (found < 0 || udpServer.clients[found].connected ||
         !serverSimIsBot(sim, (BYTE)found)) {
-        fprintf(stderr, "[bothost] bot connection from %s refused: no seat "
-                        "waits for its token\n", addr);
+        if (botHostRefusalLogOk()) {
+            fprintf(stderr, "[bothost] bot connection from %s refused: no "
+                            "seat waits for its token\n", addr);
+        }
         serverSendJoinReject(fromAddr, STR_REJECT_INCORRECT_PASSWORD, 0, NULL);
         return;
     }
@@ -3588,7 +3666,7 @@ static void botHookInitTable(void *ctx, BYTE seat) {
          * server and reads the table there. */
         botSeatFallBack(sim, (int)seat, "its new init table is not for its "
                         "host", true);
-        udpServer.botSeats[seat].noReturn = false;
+        botSeatGivenBack(sim, (int)seat);
         return;
     }
     botHostSendTable(bs->host, CTRL_BOT_INIT_TABLE, seat,
@@ -5187,7 +5265,7 @@ static bool botHostOvrProbeAll(ServerSim *sim, const BotHostPlaceHost *raw,
             (void)botSeatOffer(sim, seat, dest - 1, "overruns on the server");
         } else {
             botSeatFallBack(sim, seat, "overruns on its Bot Host", true);
-            udpServer.botSeats[seat].noReturn = false;
+            botSeatGivenBack(sim, seat);
             if (dest > 0 && botSeatLocalOfferable(sim, seat)) {
                 (void)botSeatOffer(sim, seat, dest - 1,
                                    "overruns on its Bot Host");
@@ -5432,7 +5510,7 @@ static bool botHostPlaceGive(ServerSim *sim, int from, int to, int s,
     botHostRecSpread(BOTHOST_DECISION_SPREAD_MOVE, from, to, s, toBots,
                      reason);
     botSeatFallBack(sim, s, reason, true);
-    udpServer.botSeats[s].noReturn = false;
+    botSeatGivenBack(sim, s);
     botHostTrailNote(&botHostTrail, s, from, udpServer.tickCount);
     if (to > 0 && botSeatLocalOfferable(sim, s)) {
         (void)botSeatOffer(sim, s, to - 1, reason);
@@ -5661,6 +5739,11 @@ static void botHostPlaceStep(ServerSim *sim, ServerState st) {
         botHostPlace.runStartTick = udpServer.tickCount;
     }
     botHostPlace.lastSt = st;
+
+    /* A paused game runs no tick, so no bot thinks and no host reports
+     * new think times: no bot is moved on what was measured before the
+     * pause. */
+    if (running && serverSimIsGamePaused(sim)) return;
 
     memset(hosts, 0, sizeof(hosts));
     /* The server's slots first: the child's slots are capped at them. */
@@ -6170,7 +6253,7 @@ void serverServiceBotHosts(ServerSim *sim) {
              * ones yet: the seat runs in-process until it does, and then
              * goes back to a host. */
             botSeatFallBack(sim, s, "brain files changed", true);
-            udpServer.botSeats[s].noReturn = false;
+            botSeatGivenBack(sim, s);
             continue;
         }
         if (seat->state == BOT_SEAT_PENDING) {
@@ -6200,7 +6283,7 @@ void serverServiceBotHosts(ServerSim *sim) {
             if (!botSeatHostMayRun(sim, s, seat->host)) {
                 botSeatFallBack(sim, s, "its host may not run this bot now",
                                 true);
-                udpServer.botSeats[s].noReturn = false;
+                botSeatGivenBack(sim, s);
                 continue;
             }
         }
