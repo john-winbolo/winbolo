@@ -1402,6 +1402,9 @@ add_executable(WinBoloIOS MACOSX_BUNDLE
     # The lobby and gamefront.c call the Bot Host inside the client; iOS
     # runs no bots, so it takes the stubs (bothost_embed.h).
     src/bothost/bothost_embed_stub.c
+    # bothost_optout.c is the Max slots and Server bot slots text the lobby
+    # reads and saves; it has no system calls, so every client compiles it.
+    src/bothost/bothost_optout.c
     src/client_frontend/client_frontend_connect.c
     src/client_frontend/client_frontend_tick.c
     src/client_frontend/client_frontend_cpu.c
