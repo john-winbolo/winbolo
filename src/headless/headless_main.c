@@ -2291,7 +2291,7 @@ static void printUsage(const char *prog) {
     "                    before any host picks it. Only for trusted content\n"
     "\n"
     "Visibility options (apply to the fast-mode server sim):\n"
-    "  --pillview MODE   Pillbox visibility: always (default), key, decay, off\n"
+    "  --pillview MODE   Pillbox visibility: always, key (default), decay, off\n"
     "  --baseview MODE   Base visibility: always, key, decay, off (default off)\n"
     "  --allyview MODE   Allied tank visibility: always, key, decay, off\n"
     "                    (default off)\n"

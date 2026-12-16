@@ -157,7 +157,7 @@ lobby settings; the options set the value the lobby starts with.
 
 | Option | Value | Default | What it does |
 |---|---|---|---|
-| `-pillview <M>` | `always`, `key`, `decay`, `off` | `always` | When a player sees pillboxes. `always` sends each player what every allied pillbox can see; `key` sends only the one pillbox the player is watching. |
+| `-pillview <M>` | `always`, `key`, `decay`, `off` | `key` | When a player sees pillboxes. |
 | `-baseview <M>` | `always`, `key`, `decay`, `off` | `off` | The same for bases. |
 | `-allyview <M>` | `always`, `key`, `decay`, `off` | `off` | The same for allied tanks. |
 | `-pillviewdecay <S>` | seconds, `5` to `600` | `30` | How long a pillbox stays visible under `decay`. |

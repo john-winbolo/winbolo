@@ -1012,9 +1012,8 @@ static bool ms_find_plain_square(ServerSim *sim, BYTE *outX, BYTE *outY) {
  * itself — so slot 0, and anyone allied to it, is shown that pill's square
  * wherever it is moved. That is what a case wants when it is pinning the record
  * against the live list rather than against what is withheld. The policy is set
- * here rather than inherited, so the case does not move with the stock pill
- * policy: under viewPolicyKey only the pill the slot is watching would grant a
- * screen. */
+ * here rather than inherited: a sim comes up with pills on viewPolicyKey, which
+ * grants a screen only around the pill the slot is watching. */
 static void ms_pill_owned_by_slot0(ServerSim *sim, BYTE p) {
     GameSim *gs = serverSimGetGameSim(sim);
     (*gs->pb).item[p].owner  = 0;

@@ -373,7 +373,8 @@ bool clientSimCreate(ClientSim *cs) {
 
   /* Visibility rules, until the server's own arrive with the lobby settings.
    * The three an unconfigured server starts on (serverSimInit in
-   * server_sim.c): every allied pillbox, bases and allied tanks not at all. Keeping the two in step means a display tick
+   * server_sim.c): a pillbox only while the player is watching it, bases and
+   * allied tanks not at all. Keeping the two in step means a display tick
    * before the settings land draws what the server is actually sending,
    * rather than a block round every allied tank the server sends nothing
    * about. The memset above would leave every category on viewPolicyAlways,

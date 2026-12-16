@@ -74,8 +74,8 @@ int run_classic_mode_defaults(void) {
                   "a fresh sim must not be in classic mode");
 
     /* The three view policies are untouched by the new field. */
-    UT_ASSERT_MSG(serverSimGetViewPolicy(sim, viewCategoryPill) == viewPolicyAlways,
-                  "pill view default = %d, want always",
+    UT_ASSERT_MSG(serverSimGetViewPolicy(sim, viewCategoryPill) == viewPolicyKey,
+                  "pill view default = %d, want key",
                   (int)serverSimGetViewPolicy(sim, viewCategoryPill));
     UT_ASSERT_MSG(serverSimGetViewPolicy(sim, viewCategoryBase) == viewPolicyOff,
                   "base view default = %d, want off",
