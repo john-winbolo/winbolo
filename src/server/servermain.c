@@ -4403,6 +4403,9 @@ int main(int argc, char **argv) {
       if (cmdStream == NULL) {
         fprintf(stderr, "Error: failed to open -cmd-stdin file '%s'\n",
                 (char *)argv[cmdArg]);
+        /* The child's thread first, as at the normal end below: it takes
+         * the server mutex and reads the sim, which this path frees. */
+        dsBotChildStop();
         serverQuiesceGameTimer();
         serverBotCapacityShutdown();
         botWorkerPoolDestroy();
