@@ -36,6 +36,27 @@ bool parseNewsResponse(const char *raw,
                        std::vector<WbnNewsItem> &outItems,
                        std::string &outCountryCode);
 
+/* imgui_markdown reads only part of Markdown: a bullet must be two or
+ * more spaces, '*' and a space, and a rule must be a line of only '*' or
+ * '_'. Returns md with its lines rewritten to those forms:
+ *
+ *   - CRLF and lone CR become LF.
+ *   - A rule (up to 3 columns of indent, then three or more of one of
+ *     '-', '*' or '_', with any spaces or tabs between and after)
+ *     becomes "***". "---" straight under a line of text is a rule too;
+ *     headings underlined with "---" or "===" are not supported.
+ *   - A bullet ('-', '*' or '+', then a space or tab) becomes two
+ *     spaces per level, "* " and its text. The outermost level is 1,
+ *     and an item is a level deeper when it is indented at least two
+ *     columns more than the item it follows. A tab counts to the next
+ *     multiple of 4. A rule or an unindented line of text ends the
+ *     list; a blank line does not.
+ *   - A line of only spaces and tabs becomes an empty line.
+ *
+ * Every other line is copied unchanged, and the result ends with a
+ * newline only if md did. */
+std::string newsNormaliseMarkdown(const std::string &md);
+
 /* Longest image or link URL newsUnwrapLinkedImages accepts, in bytes.
  * imgui_news.cpp copies a URL into a 2048-byte buffer before using it. */
 #define WBN_NEWS_MD_MAX_URL 2047

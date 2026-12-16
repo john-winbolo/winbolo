@@ -44,9 +44,11 @@ extern "C" {
 
 #include "../../../winbolonet/wbn_news_parser.h"
 
-/* An item's body as handed to imgui_markdown: linked thumbnails
- * unwrapped into plain images (see newsUnwrapLinkedImages), with the
- * links they carried kept so a click on the image still opens them.
+/* An item's body as handed to imgui_markdown: bullets, rules and line
+ * endings rewritten to the forms it reads (see newsNormaliseMarkdown)
+ * and linked thumbnails unwrapped into plain images (see
+ * newsUnwrapLinkedImages), with the links they carried kept so a click
+ * on the image still opens them.
  * `md` is `unwrapped` with each image that failed to load turned into
  * a link (see refreshFailedImages). */
 struct NewsBody {
@@ -245,9 +247,43 @@ static void newsTooltipCallback(ImGui::MarkdownTooltipCallbackData data) {
     }
 }
 
+/* Makes the text in the window draw list from vertex `first` on look
+ * bold by drawing each letter again slightly to the right. The game has
+ * no bold font. ImGui writes four vertices for each letter, so any other
+ * count means something else was drawn, and it is left as it is. */
+static void emboldenTextFrom(int first) {
+    ImDrawList *dl = ImGui::GetWindowDrawList();
+    const int end = dl->VtxBuffer.Size;
+    if (first >= end || (end - first) % 4 != 0) return;
+    const float shift = std::max(0.75f, ImGui::GetFontSize() / 24.0f);
+    for (int i = first; i < end; i += 4) {
+        /* Copied out first: PrimReserve can move the buffer. */
+        ImDrawVert quad[4];
+        for (int j = 0; j < 4; j++) quad[j] = dl->VtxBuffer[i + j];
+        dl->PrimReserve(6, 4);
+        const unsigned int base = dl->_VtxCurrentIdx;
+        static const unsigned int kCorners[6] = { 0, 1, 2, 0, 2, 3 };
+        for (unsigned int corner : kCorners) {
+            dl->PrimWriteIdx((ImDrawIdx)(base + corner));
+        }
+        for (const ImDrawVert &v : quad) {
+            dl->PrimWriteVtx(ImVec2(v.pos.x + shift, v.pos.y), v.uv, v.col);
+        }
+    }
+}
+
 static void newsMarkdownFormatCallback(
     const ImGui::MarkdownFormatInfo &info, bool start_) {
     ImGui::defaultMarkdownFormatCallback(info, start_);
+    /* Level 2 is **bold** or __bold__. */
+    if (info.type == ImGui::MarkdownFormatType::EMPHASIS && info.level == 2) {
+        static int s_boldStart = 0;
+        if (start_) {
+            s_boldStart = ImGui::GetWindowDrawList()->VtxBuffer.Size;
+        } else {
+            emboldenTextFrom(s_boldStart);
+        }
+    }
     if (!start_ &&
         info.type == ImGui::MarkdownFormatType::LINK &&
         info.itemHovered) {
@@ -278,7 +314,7 @@ static void collectFetchResultOnce(void) {
         for (const auto &item : s_sortedItems) {
             NewsBody body;
             body.unwrapped = newsUnwrapLinkedImages(
-                item.body_md ? std::string(item.body_md) : std::string(),
+                newsNormaliseMarkdown(item.body_md ? item.body_md : ""),
                 body.links);
             body.unwrapped.append("\n");
             body.md = body.unwrapped;
@@ -429,6 +465,9 @@ static void renderItem(const WbnNewsItem &item, const NewsBody &body) {
     cfg.tooltipCallback = &newsTooltipCallback;
     cfg.formatCallback  = &newsMarkdownFormatCallback;
     cfg.userData        = const_cast<NewsBody *>(&body);
+    /* Draw a run of blank lines as one, and no extra blank line above a
+     * heading. */
+    cfg.formatFlags     = ImGuiMarkdownFormatFlags_GithubStyle;
     /* imgui_markdown underlines links with AddLine and was written for
      * ImGui before 1.93. From 1.93 the same call draws the line half a
      * pixel up and left, across two pixel rows. The vendored file is left
