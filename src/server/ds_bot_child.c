@@ -96,10 +96,21 @@ static void dsCacheDir(void) {
     (void)SDL_CreateDirectory(dsCache);
     /* Not the player's child's log: a game on this computer keeps its own.
      * The path goes in the start's parameters, not in the environment:
-     * the server's threads run already. */
+     * the server's threads run already.
+     *
+     * The log is in the WinBolo per-user folder, never in the cache folder:
+     * the child may write the cache folder, and this process, which is in
+     * no sandbox, renames and opens the log at each start of the child. A
+     * child could leave a link there for the server to write through. */
     if (SDL_getenv("WINBOLO_BOTHOST_CHILD_LOG") == NULL) {
-        SDL_snprintf(dsLog, sizeof(dsLog), "%s/bothost-ds-child.log",
-                     dsCache);
+        pref = SDL_GetPrefPath("WinBolo", "WinBolo");
+        if (pref != NULL) {
+            SDL_snprintf(dsLog, sizeof(dsLog), "%sbothost-ds-child.log",
+                         pref);
+            SDL_free(pref);
+        } else {
+            SDL_strlcpy(dsLog, "bothost-ds-child.log", sizeof(dsLog));
+        }
     } else {
         dsLog[0] = '\0';
     }

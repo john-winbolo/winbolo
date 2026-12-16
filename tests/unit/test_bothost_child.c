@@ -1983,3 +1983,57 @@ int run_bothost_ds_child_idle_keep(void) {
     UT_ASSERT(!bad);
     return 0;
 }
+
+/* The child's log is never opened through a symbolic link. The game and
+ * the dedicated server open it outside every sandbox, so a link left at
+ * its name must not send the child's output into the file the link names,
+ * nor empty that file. */
+#ifndef _WIN32
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
+int run_bothost_child_log_no_link(void) {
+#ifdef _WIN32
+    printf("    (POSIX only)\n");
+    return 0;
+#else
+    char exe[1024], root[1024], log[1200], target[1200], got[64];
+    const char *a[] = { "--test-sleep-ms", "10", NULL };
+    BotHostChildProc *p;
+    struct stat st;
+    FILE *f;
+    size_t n;
+    int code = 99, i;
+
+    UT_ASSERT_MSG(childExePath(exe, sizeof(exe)),
+                  "no WinBoloBotHost: build it first");
+    UT_ASSERT(makeTestDir("lognolink", root, sizeof(root)));
+    SDL_snprintf(log, sizeof(log), "%s/child.log", root);
+    SDL_snprintf(target, sizeof(target), "%s/target.txt", root);
+    f = fopen(target, "wb");
+    UT_ASSERT(f != NULL);
+    fputs("keep me", f);
+    fclose(f);
+    UT_ASSERT(symlink(target, log) == 0);
+
+    p = spawnTest(exe, a, NULL, log);
+    UT_ASSERT(p != NULL);
+    for (i = 0; i < 500 && botHostChildAlive(p, &code); i++) SDL_Delay(10);
+    (void)botHostChildKill(p);
+    botHostChildFree(p);
+
+    f = fopen(target, "rb");
+    UT_ASSERT(f != NULL);
+    n = fread(got, 1, sizeof(got) - 1, f);
+    fclose(f);
+    got[n] = '\0';
+    UT_ASSERT_MSG(strcmp(got, "keep me") == 0,
+                  "the file the link named was changed: '%s'", got);
+    UT_ASSERT(lstat(log, &st) == 0);
+    UT_ASSERT_MSG(S_ISREG(st.st_mode),
+                  "the log is not a plain file (mode %o)",
+                  (unsigned)st.st_mode);
+    removeTestDir(root);
+    return 0;
+#endif
+}

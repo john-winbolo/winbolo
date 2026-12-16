@@ -1219,7 +1219,8 @@ void printArgs() {
   fprintf(stderr, "                bots; a later move takes the late-input rule. 0 = no wait (default %d)\n",
           TRANSPORT_UDP_LOCKSTEP_WAIT_MS_DEFAULT);
   fprintf(stderr, "-bothost-child-cache <dir> - the child's cache folder (default bothost_ds_cache in the WinBolo\n");
-  fprintf(stderr, "                per-user folder); its log is bothost-ds-child.log in it\n");
+  fprintf(stderr, "                per-user folder). The child's log is bothost-ds-child.log in the\n");
+  fprintf(stderr, "                WinBolo per-user folder, not in the cache folder\n");
   fprintf(stderr, "-upnp         - request automatic UPnP/NAT-PMP port mapping\n");
   fprintf(stderr, "-no-natpunch  - disable hole-punch keepalive (on by default with tracker)\n");
   fprintf(stderr, "-wbnhost      - WinBolo.net host to connect to (overrides preferences file).\n");

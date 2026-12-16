@@ -719,6 +719,7 @@ static const UnitTestEntry s_tests[] = {
     { "bothost_child_dgram_ring", run_bothost_child_dgram_ring },
     { "bothost_child_get_line", run_bothost_child_get_line },
     { "bothost_child_kill_reap", run_bothost_child_kill_reap },
+    { "bothost_child_log_no_link", run_bothost_child_log_no_link },
     { "bothost_child_line_cap", run_bothost_child_line_cap },
     { "bothost_ds_child_idle_keep", run_bothost_ds_child_idle_keep },
     { "bot_host_brain_name_opt", run_bot_host_brain_name_opt },

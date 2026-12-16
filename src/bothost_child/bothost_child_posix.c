@@ -1124,7 +1124,15 @@ BotHostChildProc *botHostChildSpawn(const char *exe, const char *const *argv,
         c.statusW = st[1];
     }
     if (logPath != NULL && logPath[0] != '\0') {
-        logFd = open(logPath, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+        /* A new file each start, never one that is there already: a
+         * symbolic link at this name must not be followed, or the child's
+         * output would go into the file it names, emptied first. The name
+         * is taken away, then made again with O_EXCL, which fails on any
+         * file or link that came back in between. With no file the log
+         * goes to /dev/null below. */
+        (void)unlink(logPath);
+        logFd = open(logPath, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW |
+                              O_CLOEXEC, 0644);
     }
     if (logFd < 0) logFd = open("/dev/null", O_WRONLY | O_CLOEXEC);
     if (logFd < 0) {

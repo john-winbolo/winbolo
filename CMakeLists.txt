@@ -6765,6 +6765,7 @@ set(_unit_test_names
     bothost_child_dgram_ring
     bothost_child_get_line
     bothost_child_kill_reap
+    bothost_child_log_no_link
     bothost_child_line_cap
     bothost_ds_child_idle_keep
     bot_host_brain_name_opt

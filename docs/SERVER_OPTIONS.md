@@ -341,7 +341,7 @@ sandbox on each system and the environment variables.
 | `-record-bothost-data` | none | off | Writes the bot placement probes, free CPU readings and decisions into the round log (`.wbv`). |
 | `-bots-in-process` | none | off | Runs this server's bots in its own process, as before the Bot Host child existed. Without it they run in a sandboxed child `WinBoloBotHost` (see below). |
 | `-bothost-child-wait-ms <ms>` | number | `15` | Each tick the server waits at most this long for the moves of its child's bots. A move that comes later is handled by the late-input rule. `0`: no wait. A number below 0 counts as `0`. |
-| `-bothost-child-cache <dir>` | folder | `bothost_ds_cache` in the WinBolo per-user folder | The child's cache folder. The server makes the folder when it is missing. The child's log is `bothost-ds-child.log` in it, unless `WINBOLO_BOTHOST_CHILD_LOG` is set. |
+| `-bothost-child-cache <dir>` | folder | `bothost_ds_cache` in the WinBolo per-user folder | The child's cache folder. The server makes the folder when it is missing. The child's log is not in this folder: it is `bothost-ds-child.log` in the WinBolo per-user folder, unless `WINBOLO_BOTHOST_CHILD_LOG` is set. |
 
 ### The server's Bot Host child
 

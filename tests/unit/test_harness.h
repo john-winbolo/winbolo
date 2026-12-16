@@ -1052,6 +1052,7 @@ int run_bothost_child_stdin_full(void);
 int run_bothost_child_dgram_ring(void);
 int run_bothost_child_get_line(void);
 int run_bothost_child_kill_reap(void);
+int run_bothost_child_log_no_link(void);
 int run_bothost_child_line_cap(void);
 int run_bothost_ds_child_idle_keep(void);
 
