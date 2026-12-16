@@ -614,12 +614,11 @@ static bool sandboxHere(void) {
         return false;
     }
 #if defined(__APPLE__)
-    printf("    (the macOS sandbox is not tested here)\n");
-    return false;
+    printf("    (the macOS sandbox)\n");
 #else
     printf("    (Landlock ABI %d; -1: not Linux)\n", botHostChildLandlockAbi());
-    return true;
 #endif
+    return true;
 }
 
 /* The sandbox the game would give: the program's folder read, the read

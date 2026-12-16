@@ -337,12 +337,13 @@ extern int sandbox_init_with_parameters(const char *profile, uint64_t flags,
                                         char **errorbuf);
 extern void sandbox_free_error(char *errorbuf);
 
-/* Untested: no Mac to run it on yet. Deny by default; read the system's
- * libraries and the given folders; read and write the cache; no network;
- * signals to itself only; the few mach services the C library, the
- * notify system and the system log need at start (a guess until it runs
- * on a Mac: a child that fails here exits with code 5, and the player
- * gets no bots). */
+/* Deny by default; read the system's libraries and the given folders;
+ * read and write the cache; no network; signals to itself only; the few
+ * mach services the C library, the notify system and the system log need
+ * at start. A child that fails here exits with code 5, and the player
+ * gets no bots. The unit tests bothost_child_sandbox_files,
+ * bothost_child_sandbox_net, bothost_child_relay and
+ * bothost_child_machine_id run it on macOS. */
 static bool enterMacSandbox(void) {
     char profile[4096];
     static char real[3 * BOT_HOST_SANDBOX_MAX_PATHS][PATH_MAX];
