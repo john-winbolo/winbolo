@@ -15,8 +15,9 @@
  * then pills, bases and allied tanks each in ascending index.
  *
  * The first case is the one that has to keep holding: with the rules a server
- * ships with — pillboxes on key, bases and allied tanks off — what comes out
- * is the player's own screen and nothing besides, however much of the world
+ * ships with — pillboxes on always, bases and allied tanks off — what comes
+ * out is the player's own screen and a block round each pillbox they can view
+ * through, and nothing for bases or allied tanks however much of the world
  * they would be entitled to under a looser set. The case after it walks the
  * same world with pills and allied tanks on always, which is the set that
  * produces the region list the overview drew before any of this was settable.
@@ -151,11 +152,11 @@ static int vpBuild(GameSim *gs, const OverviewViewInputs *in,
                                    OVERVIEW_MAX_REGIONS);
 }
 
-/* 1. The rules a server ships with produce the player's own screen and
- *    nothing else. Pillboxes are on key, and a player watching nothing is
- *    watching no pillbox; bases and allied tanks are off outright. Neither an
- *    allied pill nor a live ally moves that, because the shipped rules hand
- *    out no block for either. What each policy does grant is
+/* 1. The rules a server ships with produce the player's own screen and a
+ *    block round every pillbox the player can view through. Pillboxes are on
+ *    always, so both of ours earn a block whether or not one is watched and the
+ *    enemy one does not; bases and allied tanks are off outright, so a live
+ *    ally adds nothing. What each policy does grant is
  *    run_overview_policy_categories, and the same world with pills and allies
  *    on always is run_overview_policy_pills_and_allies. */
 int run_overview_policy_baseline(void) {
@@ -179,28 +180,31 @@ int run_overview_policy_baseline(void) {
                   (int)in.policy[viewCategoryPill],
                   (int)in.policy[viewCategoryBase],
                   (int)in.policy[viewCategoryAlly]);
-    UT_ASSERT_MSG(VIEW_POLICY_STOCK_PILL == viewPolicyKey &&
+    UT_ASSERT_MSG(VIEW_POLICY_STOCK_PILL == viewPolicyAlways &&
                       VIEW_POLICY_STOCK_BASE == viewPolicyOff &&
                       VIEW_POLICY_STOCK_ALLY == viewPolicyOff,
-                  "the shipped rules are pill key, base off, ally off; got "
+                  "the shipped rules are pill always, base off, ally off; got "
                   "%d, %d, %d",
                   (int)VIEW_POLICY_STOCK_PILL, (int)VIEW_POLICY_STOCK_BASE,
                   (int)VIEW_POLICY_STOCK_ALLY);
 
     n = vpBuild(gs, &in, out);
-    UT_ASSERT_MSG(n == 1,
+    UT_ASSERT_MSG(n == 3,
                   "the shipped rules over a world of viewable pills, allied "
                   "bases and allied tanks gave %d regions, expected the tank "
-                  "block on its own", n);
+                  "block and our two pills", n);
     ASSERT_BLOCK(out[0], VP_TANK_MX, VP_TANK_MY, OVERVIEW_TANK_HALF, 255,
                  "the tank block");
+    ASSERT_BLOCK(out[1], 200, 50, OVERVIEW_PILL_HALF, 255, "our pill's block");
+    ASSERT_BLOCK(out[2], 210, 60, OVERVIEW_PILL_HALF, 255,
+                 "the allied pill's block");
 
     /* Live allies are what the ally rule needs before it can grant anything,
      * and the shipped rule still grants nothing once they are there. */
     in.allyViewable = (PlayerBitMap)((1u << 1) | (1u << 2) | (1u << 3));
     n = vpBuild(gs, &in, out);
-    UT_ASSERT_MSG(n == 1, "two live allies under the shipped rules gave %d "
-                  "regions, expected the tank block on its own", n);
+    UT_ASSERT_MSG(n == 3, "two live allies under the shipped rules gave %d "
+                  "regions, expected the tank block and our two pills", n);
     ASSERT_BLOCK(out[0], VP_TANK_MX, VP_TANK_MY, OVERVIEW_TANK_HALF, 255,
                  "the tank block");
 

@@ -327,8 +327,8 @@ char           gameFrontLobbyServerName[SERVER_NAME_LEN] = "";
 
 /* Visibility rules a hosted game starts with ([GAME OPTIONS] section).
  * The stock set from view_policy.h, the same one serverSimInit writes —
- * a pillbox shows only while it is watched, bases and allied tanks not
- * at all — so hosting with an untouched INI leaves the sim exactly as
+ * every allied pillbox's view is sent, bases and allied tanks not at
+ * all — so hosting with an untouched INI leaves the sim exactly as
  * it was created. */
 int gameFrontViewPillPolicy    = VIEW_POLICY_STOCK_PILL;
 int gameFrontViewBasePolicy    = VIEW_POLICY_STOCK_BASE;

@@ -1109,7 +1109,7 @@ void printArgs() {
   fprintf(stderr, "                65535 means 65535.\n");
 
   fprintf(stderr, "\nVisibility (what players see of pills, bases and allied tanks):\n");
-  fprintf(stderr, "-pillview <M> - Pillbox visibility: always, key (default), decay, off\n");
+  fprintf(stderr, "-pillview <M> - Pillbox visibility: always (default), key, decay, off\n");
   fprintf(stderr, "-baseview <M> - Base visibility: always, key, decay, off (default off)\n");
   fprintf(stderr, "-allyview <M> - Allied tank visibility: always, key, decay, off (default off)\n");
   fprintf(stderr, "-pillviewdecay <S> - Seconds a pill stays visible under \"decay\"\n");

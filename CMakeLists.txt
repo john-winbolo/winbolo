@@ -7790,6 +7790,7 @@ set(_unit_test_names
     view_pill_pos_bot_advantage
     view_pill_pos_allied
     view_pill_reveal_full_sync
+    view_stock_ally_pill_sends_tank
     tree_hide_enemy
     tree_hide_ally_option
     lgm_visibility_tank_in_trees

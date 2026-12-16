@@ -2702,6 +2702,7 @@ int run_view_pill_pos_bot_advantage(void);
  * comes back into view. */
 int run_view_pill_pos_allied(void);
 int run_view_pill_reveal_full_sync(void);
+int run_view_stock_ally_pill_sends_tank(void);
 
 /* Server-side tree hide (test_tree_hide.c): serverSimBuildSnapshot ships a
  * tank standing in trees more than MIN_TREEHIDE_DIST from the recipient on

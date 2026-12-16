@@ -25,6 +25,7 @@
 #include <string.h>
 
 #include "global.h"
+#include "client_command.h"         /* VIEW_KIND_* */
 #include "server_sim.h"
 #include "server_sim_internal.h"   /* serverSimBuildViewports / ViewportRect / view state */
 #include "game_sim.h"
@@ -703,6 +704,13 @@ int run_view_pill_pos_allied(void) {
     UT_ASSERT_MSG(playersIsAllie(&gs->plyrs, 0, 2) != TRUE,
                   "players 0 and 2 must stay un-allied for the enemy pill");
 
+    /* The subject is the own-and-allied pill rule, which shows those squares
+     * wherever the pills stand. Pills go on key with nothing watched so no
+     * pillbox screen is in the set: under always the ally's pill at 202,202
+     * would put the enemy one beside it in view as well. */
+    serverSimSetViewPolicy(sim, viewCategoryPill, viewPolicyKey,
+                           VIEW_DECAY_DEFAULT_SECS);
+
     /* Every pill starts on slot 0's screen, so the records hold them. */
     vp_clear_owners(gs);
     vp_place_tank(gs, 0, 50, 50);
@@ -1097,6 +1105,106 @@ int run_view_pill_reveal_full_sync(void) {
                           (unsigned)fogged.data[2], (unsigned)fogged.data[4]);
         }
     }
+
+    serverSimDestroy(sim);
+    return 0;
+}
+
+/* Whether a built snapshot's tank array carries a full entry for slot. A slot
+ * culled away is sent as a one-byte stub with TANK_SNAPSHOT_HIDDEN_FLAG set,
+ * which does not count. */
+static bool vp_tank_entry_sent(const TankSnapshot *tk, int count, BYTE slot) {
+    int i;
+    for (i = 0; i < count; i++) {
+        if (tk[i].playerNum == slot) return true;
+    }
+    return false;
+}
+
+/* Build slot's snapshot and say whether it carries hostile slot's tank. */
+static bool vp_snapshot_sends_tank(ServerSim *sim, BYTE slot, BYTE hostile) {
+    static TankSnapshot tk[MAX_TANKS];
+    static ShellSnapshot sh[MAX_SNAPSHOT_SHELLS];
+    static TkExplosionSnapshot te[MAX_SNAPSHOT_TK_EXPLOSIONS];
+    static BaseSnapshot bo[MAX_SNAPSHOT_BASES];
+    static PillSnapshot po[MAX_SNAPSHOT_PILLS];
+    static GameEvent ev[MAX_SNAPSHOT_EVENTS];
+    SnapshotHeader hdr;
+
+    memset(&hdr, 0, sizeof(hdr));
+    serverSimBuildSnapshot(sim, slot, &hdr, tk, MAX_TANKS, sh, MAX_SNAPSHOT_SHELLS,
+                           te, MAX_SNAPSHOT_TK_EXPLOSIONS, bo, MAX_SNAPSHOT_BASES,
+                           po, MAX_SNAPSHOT_PILLS, ev, MAX_SNAPSHOT_EVENTS,
+                           false);
+    return vp_tank_entry_sent(tk, (int)hdr.tankCount, hostile);
+}
+
+/* 11. Under the rules a fresh server runs, every allied pillbox's screen is in
+ *     the recipient's set whether or not the player is watching it. A hostile
+ *     tank parked beside an ally's pillbox, far outside the recipient's own
+ *     tank screen, therefore arrives as a full tank entry — which is what lets
+ *     a player (a bot above all, which never picks a pill view) see a tank
+ *     shooting one of its pills from across the map. A lobby that chooses key
+ *     still sends it only while that pill is being watched, and one that
+ *     chooses off never does. */
+int run_view_stock_ally_pill_sends_tank(void) {
+    ServerSim *sim = ut_make_running_sim("P0");
+    UT_ASSERT_MSG(sim != NULL, "ut_make_running_sim returned NULL");
+    serverSimAddPlayer(sim, 1, "P1", false);
+    serverSimAddPlayer(sim, 2, "P2", false);
+
+    GameSim *gs = serverSimGetGameSim(sim);
+    UT_ASSERT_MSG(gs != NULL, "serverSimGetGameSim returned NULL");
+    UT_ASSERT_MSG(pillsGetNumPills(&gs->pb) >= 1, "this case needs one pill");
+    UT_ASSERT_MSG(gs->tanks[0] != NULL && gs->tanks[1] != NULL &&
+                      gs->tanks[2] != NULL,
+                  "slots 0-2 need tanks for positioning");
+
+    /* Nothing touches the policies: this is the stock set. */
+    UT_ASSERT_MSG(serverSimGetViewPolicy(sim, viewCategoryPill) ==
+                      VIEW_POLICY_STOCK_PILL &&
+                      VIEW_POLICY_STOCK_PILL == viewPolicyAlways,
+                  "a fresh server's pill policy is %d, expected always",
+                  (int)serverSimGetViewPolicy(sim, viewCategoryPill));
+
+    playersAcceptAlliance(gs, &gs->plyrs, NEUTRAL, 0, 1, TRUE);
+    UT_ASSERT_MSG(playersIsAllie(&gs->plyrs, 0, 1) == TRUE,
+                  "players 0 and 1 should be allied for this case");
+    UT_ASSERT_MSG(playersIsAllie(&gs->plyrs, 0, 2) != TRUE,
+                  "player 2 must stay hostile to player 0");
+
+    /* Slot 0 far away at 50,50; its ally's pillbox at 200,200 with the hostile
+     * tank two squares off it, on open grass so no tree hides it. */
+    vp_clear_owners(gs);
+    vp_place_tank(gs, 0, 50, 50);
+    vp_place_tank(gs, 1, 20, 20);
+    vp_place_pill(gs, 0, 1, 200, 200);
+    mapSetPos(gs, &gs->mp, 202, 202, GRASS, FALSE, TRUE);
+    vp_place_tank(gs, 2, 202, 202);
+
+    {
+        ViewportRect vps[MAX_VIEWPORTS];
+        int n = serverSimBuildViewports(sim, 0, vps, MAX_VIEWPORTS);
+        UT_ASSERT_MSG(n == 2, "expected the tank screen and the allied pill's "
+                      "screen, got %d rects", n);
+    }
+    UT_ASSERT_MSG(sim->viewKind[0] == VIEW_KIND_TANK,
+                  "slot 0 should be watching nothing but its own tank");
+    UT_ASSERT_MSG(vp_snapshot_sends_tank(sim, 0, 2),
+                  "under the stock rules the hostile tank beside the allied "
+                  "pill was not sent to slot 0");
+
+    /* Key with nothing being watched: the old single-pill rule. */
+    serverSimSetViewPolicy(sim, viewCategoryPill, viewPolicyKey,
+                           VIEW_DECAY_DEFAULT_SECS);
+    UT_ASSERT_MSG(!vp_snapshot_sends_tank(sim, 0, 2),
+                  "under key with no pill watched the hostile tank was sent");
+
+    /* Off: no pillbox screen at all. */
+    serverSimSetViewPolicy(sim, viewCategoryPill, viewPolicyOff,
+                           VIEW_DECAY_DEFAULT_SECS);
+    UT_ASSERT_MSG(!vp_snapshot_sends_tank(sim, 0, 2),
+                  "under off the hostile tank was sent");
 
     serverSimDestroy(sim);
     return 0;

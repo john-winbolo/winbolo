@@ -85,7 +85,7 @@ typedef enum {
  * set of ViewPolicy values, and the two answers are not the same set.
  * Only the first one is named here:
  *
- *   A. What a server nobody has configured actually runs: pill Key,
+ *   A. What a server nobody has configured actually runs: pill Always,
  *      base Off, ally Off, the classic overview window, sight off.
  *      That is what the five macros below hold, and all they hold.
  *
@@ -126,7 +126,7 @@ typedef enum {
  * decide separately — and write down — what a reader should assume when
  * the wire does not carry it.
  * --------------------------------------------------------------------- */
-#define VIEW_POLICY_STOCK_PILL viewPolicyKey
+#define VIEW_POLICY_STOCK_PILL viewPolicyAlways
 #define VIEW_POLICY_STOCK_BASE viewPolicyOff
 #define VIEW_POLICY_STOCK_ALLY viewPolicyOff
 #define OVERVIEW_WINDOW_STOCK  overviewWindowClassic
