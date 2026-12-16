@@ -2028,3 +2028,183 @@ int run_brainrec_host_upload_waits_for_game_end(void) {
     UT_ASSERT(serverBotRecUploadsNow((int)serverStateLobby, true));
     return 0;
 }
+
+/* ================================================================
+ * A host's print2 log cannot make the merge write without end.
+ *  1. A small zstd file that unpacks to more than
+ *     BRAINREC_PRINT2_HOST_RATIO times its size stops the merge: false
+ *     and no output file.
+ *  2. The check set with brainRecMergeSetGoOn is asked once the merge
+ *     wrote BRAINREC_PRINT2_CHECK_BYTES; its no stops the merge the same
+ *     way. With no check set the same files merge.
+ * ================================================================ */
+static int s_p2GoOnAsked;
+static bool tbrP2GoOnNo(const char *outPath) {
+    (void)outPath;
+    s_p2GoOnAsked++;
+    return false;
+}
+
+int run_brainrec_print2_host_too_big(void) {
+    char dir[1024], a[1100], b[1100], out[1100];
+    const size_t bigLen = (size_t)BRAINREC_PRINT2_HOST_SLACK + (8u << 20);
+    const char *head = "===TICK 2===\n";
+    size_t headLen = strlen(head), i;
+    char *big = (char *)malloc(bigLen + 1);
+    SDL_PathInfo pi;
+    bool merged;
+
+    UT_ASSERT(big != NULL);
+    UT_ASSERT(utScratchPath(dir, sizeof(dir), "p2big"));
+    UT_ASSERT(SDL_CreateDirectory(dir));
+    snprintf(a, sizeof(a), "%s/print2_bot1.log", dir);
+    snprintf(out, sizeof(out), "%s/merged.log", dir);
+    UT_ASSERT(tbrWriteText(a, "===TICK 1===\ns1\n===TICK 3===\ns3\n", false));
+
+    /* Short lines, so no line is near BRAINREC_PRINT2_LINE_MAX. */
+    memcpy(big, head, headLen);
+    for (i = headLen; i + 1 < bigLen; i += 2) {
+        big[i] = 'x';
+        big[i + 1] = '\n';
+    }
+    big[i] = '\0';
+
+    /* 1. zstd: a few KiB on disk, over the slack unpacked. */
+    snprintf(b, sizeof(b), "%s/host.log.zst", dir);
+    UT_ASSERT(tbrWriteZst(b, big));
+    UT_ASSERT(SDL_GetPathInfo(b, &pi));
+    UT_ASSERT_MSG((uint64_t)pi.size * BRAINREC_PRINT2_HOST_RATIO <
+                  (8u << 20), "the test file is %u bytes on disk",
+                  (unsigned)pi.size);
+    brainRecMergeSetGoOn(NULL);
+    merged = brainRecMergePrint2(a, b, out, BRAINLOG_ZSTD);
+    UT_ASSERT_MSG(!merged, "a host log past the ratio merged");
+    UT_ASSERT_MSG(!SDL_GetPathInfo(out, &pi), "the output file was kept");
+    (void)SDL_RemovePath(b);
+
+    /* 2. The same text as a plain file is within the ratio. The check's
+     * no stops it; with no check it merges. */
+    snprintf(b, sizeof(b), "%s/host.log", dir);
+    UT_ASSERT(tbrWriteText(b, big, false));
+    s_p2GoOnAsked = 0;
+    brainRecMergeSetGoOn(tbrP2GoOnNo);
+    merged = brainRecMergePrint2(a, b, out, BRAINLOG_ZSTD);
+    brainRecMergeSetGoOn(NULL);
+    UT_ASSERT_MSG(!merged, "the merge went on after the check said no");
+    UT_ASSERT_MSG(s_p2GoOnAsked == 1, "the check was asked %d times",
+                  s_p2GoOnAsked);
+    UT_ASSERT_MSG(!SDL_GetPathInfo(out, &pi), "the output file was kept");
+    merged = brainRecMergePrint2(a, b, out, BRAINLOG_ZSTD);
+    UT_ASSERT_MSG(merged, "the plain host log did not merge");
+    UT_ASSERT(SDL_GetPathInfo(out, &pi));
+
+    free(big);
+    (void)SDL_RemovePath(out);
+    (void)SDL_RemovePath(a);
+    (void)SDL_RemovePath(b);
+    (void)SDL_RemovePath(dir);
+    return 0;
+}
+
+/* True when <sess>/<name>, or its .zst or .gz form, holds the text. */
+static bool tbrSessLogHas(const char *sess, const char *name,
+                          const char *needle) {
+    static const char *ext[3] = { "", ".zst", ".gz" };
+    static char text[1 << 16];
+    char path[600];
+    int e;
+    for (e = 0; e < 3; e++) {
+        BrainRecIn *in;
+        size_t got;
+        snprintf(path, sizeof(path), "%s/%s%s", sess, name, ext[e]);
+        in = brainRecInOpen(path);
+        if (in == NULL) continue;
+        got = brainRecInRead(in, text, sizeof(text) - 1);
+        text[got] = '\0';
+        brainRecInClose(in);
+        if (strstr(text, needle) != NULL) return true;
+    }
+    return false;
+}
+
+/* ================================================================
+ * A host's print2 log is merged only for a bot the server put on that
+ * host. The log of another bot (here bot 0, which ran on the server) is
+ * kept as a raw copy and reaches no log of the session.
+ * ================================================================ */
+int run_brainrec_host_print2_only_placed_bots(void) {
+    static BotHostConn saved;
+    static const char *block = "ut652_p2placed_block";
+    BotHostConn *hc = &udpServer.botHosts[0];
+    char sess[256], host[1024], p1[1200], p0[1200], raw[400], path[600];
+    ControlEvent evt;
+    uint8_t ops[64];
+    uint32_t n1, n0;
+    int i, acks = 0, rawCount = 0, notPlaced = 0;
+    char **names;
+    bool own1 = false, evil0 = false, beside0;
+    SDL_PathInfo pi;
+
+    (void)SDL_CreateDirectory("debug_sessions");
+    snprintf(sess, sizeof(sess), "debug_sessions/%s", block);
+    (void)brainRecRemoveTree("debug_sessions", sess, NULL, NULL);
+    UT_ASSERT(tbrSession(sess));   /* bots 0 and 1; bot 1 hosted */
+    UT_ASSERT(utScratchPath(host, sizeof(host), "p2placedhost"));
+    UT_ASSERT(SDL_CreateDirectory(host));
+    snprintf(p1, sizeof(p1), "%s/print2_bot1.log", host);
+    snprintf(p0, sizeof(p0), "%s/print2_bot0.log", host);
+    UT_ASSERT(tbrWriteText(p1, "===TICK 20===\nOWN-h20\n", false));
+    UT_ASSERT(tbrWriteText(p0, "===TICK 20===\nEVIL-h20\n", false));
+
+    saved = *hc;
+    memset(hc, 0, sizeof(*hc));
+    channelMuxInit(&hc->channelMux);
+    SDL_strlcpy(hc->name, "testhost", sizeof(hc->name));
+    hc->connected = true;
+    hc->connId = 29;
+
+    transportUdpServerRecOpen(sess, 0);
+    serverBotRecNoteAsked(block, 0);
+    serverBotRecNotePlaced(0, 1, 5);
+    transportUdpServerRecClose();
+
+    n1 = tbrUploadFile(block, "print2_bot1.log", p1);
+    n0 = tbrUploadFile(block, "print2_bot0.log", p0);
+    memset(&evt, 0, sizeof(evt));
+    evt.type = CTRL_BOT_HOST_REC;
+    evt.u.botHostRec.op = BOT_HOST_REC_OP_DONE;
+    evt.u.botHostRec.a = 2;
+    evt.u.botHostRec.b = n1 + n0;
+    SDL_strlcpy(evt.u.botHostRec.block, block, sizeof(evt.u.botHostRec.block));
+    serverBotRecOnControl(0, &evt);
+    for (i = 0; i < 500 && acks == 0; i++) {
+        int n;
+        serverBotRecService(NULL, true);
+        n = tbrRecOps(0, ops, 64);
+        acks = tbrRecOpCount(ops, n, BOT_HOST_REC_OP_ACK);
+        if (acks == 0) SDL_Delay(10);
+    }
+    *hc = saved;
+
+    snprintf(raw, sizeof(raw), "%s/%s", sess, BRAINREC_HOST_RAW_DIR);
+    names = SDL_GlobDirectory(raw, "*", 0, &rawCount);
+    for (i = 0; names != NULL && i < rawCount; i++) {
+        if (strstr(names[i], "print2_bot0.log.notplaced") != NULL) notPlaced++;
+    }
+    SDL_free(names);
+    /* Bot 1's log reached the session; bot 0's did not, in any form. */
+    own1 = tbrSessLogHas(sess, "print2_bot1.log", "OWN-h20");
+    evil0 = tbrSessLogHas(sess, "print2_bot0.log", "EVIL-h20");
+    snprintf(path, sizeof(path), "%s/bothost_testhost_print2_bot0.log", sess);
+    beside0 = SDL_GetPathInfo(path, &pi);
+    (void)brainRecRemoveTree("debug_sessions", sess, NULL, NULL);
+
+    UT_ASSERT(n1 > 0 && n0 > 0);
+    UT_ASSERT_MSG(acks >= 1, "no answer to the upload");
+    UT_ASSERT_MSG(own1, "the placed bot's log did not reach the session");
+    UT_ASSERT_MSG(!evil0, "a log for a bot the host never ran was merged");
+    UT_ASSERT_MSG(!beside0, "a log for a bot the host never ran was put "
+                            "in the session folder");
+    UT_ASSERT_MSG(notPlaced == 1, "not placed copies %d", notPlaced);
+    return 0;
+}

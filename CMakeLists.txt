@@ -7037,6 +7037,8 @@ set(_unit_test_names
     brainrec_host_merge_empty_name_is_a_name
     brainrec_host_upload_refused_at_once
     brainrec_host_upload_only_placed_bots
+    brainrec_print2_host_too_big
+    brainrec_host_print2_only_placed_bots
     bot_host_machine_keeps_zero_without_answer
     review652_brain_open_loop_stopped
     review652_chunk_pcall_loop_stopped

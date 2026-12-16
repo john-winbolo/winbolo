@@ -234,12 +234,30 @@ char *brainRecLegendAddSlot(const char *legend, int slot,
  * expands to one line with no line end. */
 #define BRAINREC_PRINT2_LINE_MAX (16u << 20)
 
+/* The most text a host's print2 log may unpack to: this many times its
+ * size on disk, plus the slack for a very small file. Real print2 text
+ * compresses about 10 to 30 times. Past it the merge of that log stops
+ * (false, a line on stderr, no outPath), and brainRecMergeDir keeps the
+ * host's file beside the server's, as it came. */
+#define BRAINREC_PRINT2_HOST_RATIO 200u
+#define BRAINREC_PRINT2_HOST_SLACK (64u << 20)
+
+/* A print2 merge asks this each BRAINREC_PRINT2_CHECK_BYTES it writes,
+ * with its output path; false stops the merge the same way. The server
+ * sets it to its free disk check. NULL (the default): never asked. Set it
+ * before a merge starts, not during one. */
+#define BRAINREC_PRINT2_CHECK_BYTES (64u << 20)
+typedef bool (*BrainRecMergeGoOnFn)(const char *outPath);
+void brainRecMergeSetGoOn(BrainRecMergeGoOnFn fn);
+
 /* Merge print2 logs: both files are runs of "===TICK n===" blocks (any
  * lines before the first block are kept at the top). The blocks of both
  * are written to outPath in tick order, a's first on equal ticks. Each
  * input may be plain, gzip or zstd (brainRecInOpen detects it); outFmt
- * is the form of outPath. A line longer than BRAINREC_PRINT2_LINE_MAX
- * stops the merge: false, a line on stderr, and no outPath. */
+ * is the form of outPath. b is the host's file. A line longer than
+ * BRAINREC_PRINT2_LINE_MAX, a b past BRAINREC_PRINT2_HOST_RATIO, or a no
+ * from brainRecMergeSetGoOn's check stops the merge: false, a line on
+ * stderr, and no outPath. */
 bool brainRecMergePrint2(const char *a, const char *b, const char *outPath,
                          BrainLogFormat outFmt);
 

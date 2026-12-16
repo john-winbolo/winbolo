@@ -858,6 +858,38 @@ static void recMergeDropUnplaced(RecMergeJob *j) {
         else (void)SDL_RemovePath(path);
     }
     SDL_free(names);
+    /* The print2 logs the same way: print2_bot<N>.log (or .gz, .zst) is
+     * merged by tick into bot N's own log, so a host may send it only for
+     * a bot the server put on that host. Any place of that bot counts: a
+     * log has no place number. */
+    names = SDL_GlobDirectory(j->stage, "print2_bot*", 0, &n);
+    for (e = 0; names != NULL && e < n; e++) {
+        char path[FILENAME_MAX + 128], to[FILENAME_MAX + 160];
+        const char *digits = names[e] + 10;
+        char *end = NULL;
+        long slot;
+        bool placed = false;
+        int i;
+        if (strchr(names[e], '/') != NULL || strchr(names[e], '\\') != NULL) {
+            continue;
+        }
+        if (strstr(names[e], ".notplaced") != NULL) continue;
+        slot = strtol(digits, &end, 10);
+        if (end != digits && slot >= 0 && slot < MAX_TANKS) {
+            for (i = 0; i < j->placeCount; i++) {
+                if (j->placeSlot[i] == (int)slot) {
+                    placed = true;
+                    break;
+                }
+            }
+        }
+        if (placed) continue;
+        SDL_snprintf(path, sizeof(path), "%s/%s", j->stage, names[e]);
+        SDL_snprintf(to, sizeof(to), "%s.notplaced", path);
+        if (SDL_RenamePath(path, to)) dropped++;
+        else (void)SDL_RemovePath(path);
+    }
+    SDL_free(names);
     if (dropped > 0) {
         fprintf(stderr, "[bothost] %d recording file(s) from Bot Host \"%s\" "
                         "for %s are for bots the server did not put on that "
@@ -866,8 +898,17 @@ static void recMergeDropUnplaced(RecMergeJob *j) {
     }
 }
 
+/* The print2 merge's check (brainRecMergeSetGoOn): go on while the disk
+ * that holds the merged log keeps REC_DISK_FLOOR_BYTES free. The pieces of
+ * an upload are checked as they come; this checks what the merge itself
+ * writes, which can be much more than the upload. */
+static bool recMergeGoOn(const char *outPath) {
+    return !recDiskLow(outPath);
+}
+
 static int SDLCALL recMergeThread(void *data) {
     RecMergeJob *j = (RecMergeJob *)data;
+    brainRecMergeSetGoOn(recMergeGoOn);
     recMergeDropUnplaced(j);
     j->ok = brainRecMergeDir(j->sessionDir, j->stage, j->hostName,
                              j->markerHost, &j->st, recMergeLog,

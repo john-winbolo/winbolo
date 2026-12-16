@@ -712,8 +712,11 @@ typedef struct {
     size_t cap;
     size_t len;
     bool   have;
-    bool   failed;   /* out of memory, or a line past the limit */
+    bool   failed;   /* out of memory, or a line or file past its limit */
     bool   tooLong;  /* a line past BRAINREC_PRINT2_LINE_MAX */
+    uint64_t readBytes;   /* bytes read so far, after decompression */
+    uint64_t maxBytes;    /* the most this file may give; 0: no limit */
+    bool   tooBig;        /* readBytes went past maxBytes */
 } LineIn;
 
 #define LINEIN_BUF (1u << 16)
@@ -737,6 +740,13 @@ static bool lineNext(LineIn *in) {
             in->bufLen = brainRecInRead(in->f, in->buf, LINEIN_BUF);
             in->bufPos = 0;
             if (in->bufLen < LINEIN_BUF) in->eof = true;
+            in->readBytes += in->bufLen;
+            if (in->maxBytes != 0 && in->readBytes > in->maxBytes) {
+                in->failed = true;
+                in->tooBig = true;
+                in->len = 0;
+                return false;
+            }
             continue;
         }
         const char *p = in->buf + in->bufPos;
@@ -782,10 +792,31 @@ static bool isTickLine(const LineIn *in, long long *tick) {
 
 typedef struct {
     BrainLogOut *o;
+    const char *path;
+    uint64_t written;     /* bytes given to o, before its compression */
+    uint64_t nextCheck;   /* ask s_goOn again at this many */
+    bool   stopped;       /* s_goOn said no */
 } LineOut;
 
+/* Asked each BRAINREC_PRINT2_CHECK_BYTES a print2 merge writes. */
+static BrainRecMergeGoOnFn s_goOn = NULL;
+
+void brainRecMergeSetGoOn(BrainRecMergeGoOnFn fn) {
+    s_goOn = fn;
+}
+
 static bool lineWrite(LineOut *out, const char *p, size_t n) {
-    return n == 0 || brainLogOutWrite(out->o, p, n);
+    if (n == 0) return true;
+    if (!brainLogOutWrite(out->o, p, n)) return false;
+    out->written += n;
+    if (out->written >= out->nextCheck) {
+        out->nextCheck = out->written + BRAINREC_PRINT2_CHECK_BYTES;
+        if (s_goOn != NULL && !s_goOn(out->path)) {
+            out->stopped = true;
+            return false;
+        }
+    }
+    return true;
 }
 
 /* Copy lines from in to out until the next tick line (left in in). */
@@ -812,6 +843,19 @@ bool brainRecMergePrint2(const char *a, const char *b, const char *outPath,
     memset(&out, 0, sizeof out);
     ia.f = brainRecInOpen(a);
     ib.f = brainRecInOpen(b);
+    out.path = outPath;
+    out.nextCheck = BRAINREC_PRINT2_CHECK_BYTES;
+    {
+        /* b is the file a host sent. Its text may be at most
+         * BRAINREC_PRINT2_HOST_RATIO times its size on disk (and a little
+         * more for a very small file), so a small compressed file cannot
+         * be made to fill the disk or hold the merge for hours. */
+        SDL_PathInfo pi;
+        if (SDL_GetPathInfo(b, &pi)) {
+            ib.maxBytes = (uint64_t)pi.size * BRAINREC_PRINT2_HOST_RATIO +
+                          BRAINREC_PRINT2_HOST_SLACK;
+        }
+    }
     /* The text size is not known before reading, so zstd keeps its full
      * window. */
     if (ia.f != NULL && ib.f != NULL) out.o = brainLogOutOpen(outPath, outFmt, 0);
@@ -833,6 +877,15 @@ bool brainRecMergePrint2(const char *a, const char *b, const char *outPath,
     if (ia.f && brainRecInError(ia.f)) ok = false;
     if (ib.f && brainRecInError(ib.f)) ok = false;
     if (ia.failed || ib.failed) ok = false;
+    if (ib.tooBig) {
+        fprintf(stderr, "brain_record_merge: %s unpacks to more than %u "
+                "times its size; the merge of that log stopped\n", b,
+                (unsigned)BRAINREC_PRINT2_HOST_RATIO);
+    }
+    if (out.stopped) {
+        fprintf(stderr, "brain_record_merge: the merge of %s stopped: the "
+                "disk is too full\n", b);
+    }
     if (ia.tooLong || ib.tooLong) {
         fprintf(stderr, "brain_record_merge: %s has a line longer than %u "
                 "bytes; the merge of that log stopped\n",
