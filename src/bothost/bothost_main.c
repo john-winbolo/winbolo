@@ -441,6 +441,13 @@ typedef struct {
     uint32_t          lastGen;
     bool              pending;
     int               pendWhy;     /* SYNC_PEND_* */
+    /* The time the last list from the server was taken, and the newest
+     * list that came too soon after it (botHostManifestMustWait). */
+    bool              manTaken;
+    uint32_t          manTakenMs;
+    uint8_t          *heldBuf;
+    uint32_t          heldLen;
+    uint32_t          heldGen;
 } HostSync;
 
 /* Why a manifest waits (HostSync.pending). */
@@ -1009,6 +1016,10 @@ static void syncDropReaders(HostSync *hs) {
 
 /* Forget the manifest and any transfer under way (connection lost). */
 static void syncReset(HostSync *hs) {
+    free(hs->heldBuf);
+    hs->heldBuf = NULL;
+    hs->heldLen = hs->heldGen = 0;
+    hs->manTaken = false;
     free(hs->lastBuf);
     hs->lastBuf = NULL;
     hs->lastLen = hs->lastGen = 0;
@@ -1442,6 +1453,22 @@ static void syncOnManifest(HostServer *sv, const uint8_t *buf, uint32_t len,
     HostSync *hs = &sv->sync;
     BrainSyncManifest m;
 
+    if (buf != hs->lastBuf) {
+        /* From the server (not the kept copy of a list that waited for the
+         * player). Too soon after the last one: only the newest is kept,
+         * and syncServiceHeld takes it when the time is up. */
+        if (botHostManifestMustWait(hs->manTaken, hs->manTakenMs, nowMs())) {
+            uint8_t *copy = (uint8_t *)malloc(len > 0 ? len : 1);
+            if (copy != NULL) memcpy(copy, buf, len);
+            free(hs->heldBuf);
+            hs->heldBuf = copy;
+            hs->heldLen = copy != NULL ? len : 0;
+            hs->heldGen = gen;
+            return;
+        }
+        hs->manTaken = true;
+        hs->manTakenMs = nowMs();
+    }
     if (!brainSyncManifestDecode(buf, len, &m)) {
         fprintf(stderr, "[bothost] the brain file list from %s is damaged; "
                         "ignored\n", sv->label);
@@ -1486,6 +1513,25 @@ static void syncOnManifest(HostServer *sv, const uint8_t *buf, uint32_t len,
     }
 #endif
     syncProcessManifest(sv, m, gen);
+}
+
+/* A list that came too soon after the last one is taken when the time is
+ * up. */
+static void syncServiceHeld(HostServer *sv) {
+    HostSync *hs = &sv->sync;
+    uint8_t *buf;
+    uint32_t len, gen;
+    if (hs->heldBuf == NULL ||
+        botHostManifestMustWait(hs->manTaken, hs->manTakenMs, nowMs())) {
+        return;
+    }
+    buf = hs->heldBuf;
+    len = hs->heldLen;
+    gen = hs->heldGen;
+    hs->heldBuf = NULL;
+    hs->heldLen = hs->heldGen = 0;
+    syncOnManifest(sv, buf, len, gen);
+    free(buf);
 }
 
 /* The Bot Host inside a client: a manifest that waits goes on once its
@@ -2512,6 +2558,7 @@ static void ctlService(HostServer *sv) {
             if (sv->lastPingMs == 0 || t - sv->lastPingMs >= BOT_HOST_PING_MS) {
                 ctlSendPing(sv);
             }
+            syncServiceHeld(sv);
             syncServicePending(sv);
             syncCapacityIfOwed(sv);
             if (sv->limHello && hostLimitsPacked() != sv->lastLimitsSent) {

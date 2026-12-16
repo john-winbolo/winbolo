@@ -205,6 +205,10 @@ bool botHostPackReqAllInstall(const uint8_t *bits, size_t bitsLen,
 
 /* ---- Brain files from a server ----------------------------------------- */
 
+bool botHostManifestMustWait(bool haveLast, uint32_t lastMs, uint32_t nowMs) {
+    return haveLast && (uint32_t)(nowMs - lastMs) < BOT_HOST_MANIFEST_GAP_MS;
+}
+
 bool botHostSyncTakesData(const BotHostSyncTake *s, int kind, uint32_t gen) {
     if (s == NULL) return false;
     if (s->officialOnly || s->installOnly || s->refused) return false;

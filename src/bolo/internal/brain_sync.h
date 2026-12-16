@@ -331,6 +331,14 @@ bool brainSyncPlanPacked(const BrainSyncManifest *m, const char *root,
 /* True when the brain br in the install folder installRoot (the release
  * brains next to the program, only read) gives the same file list as br:
  * every path, size, hash and SHA-256. br must come from a v2 manifest. */
+/* brainSyncInstallMatches and brainSyncShippedCheck keep the last file
+ * list of each install brain folder they checked (a few), and read a file
+ * again only when its size or change time is another. The number of
+ * install files read and hashed since the start or the last Forget, and
+ * Forget, which drops the kept lists (for tests). */
+unsigned brainSyncInstallFileReads(void);
+void brainSyncInstallForget(void);
+
 bool brainSyncInstallMatches(const char *installRoot,
                              const BrainSyncBrain *br);
 

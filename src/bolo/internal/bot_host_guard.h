@@ -130,6 +130,18 @@ typedef struct {
  * or refused manifest: those hosts write no byte a server sends. */
 bool botHostSyncTakesData(const BotHostSyncTake *s, int kind, uint32_t gen);
 
+/* The least time between two brain file lists a host works on for one
+ * connection. A server makes a new list when a brain file changes; a
+ * server that sends list after list would have the host list its brain
+ * folders, and unload and load its bots, each time. */
+#define BOT_HOST_MANIFEST_GAP_MS 2000u
+
+/* True when a list that came at nowMs must wait: the host took one for
+ * this connection less than BOT_HOST_MANIFEST_GAP_MS before (haveLast,
+ * lastMs). The host keeps only the newest waiting list. The times are
+ * SDL_GetTicks cut to 32 bits; the difference wraps safely. */
+bool botHostManifestMustWait(bool haveLast, uint32_t lastMs, uint32_t nowMs);
+
 /* ---- Same-computer salts ----------------------------------------------- */
 
 /* The most salts one connection is answered, and the least time between

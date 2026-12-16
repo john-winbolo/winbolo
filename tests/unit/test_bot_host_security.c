@@ -798,3 +798,21 @@ int run_bot_host_child_bind_with_list(void) {
     UT_ASSERT_MSG(noListOther, "with no list, any address may bind");
     return 0;
 }
+
+/* A host works on at most one brain file list in each
+ * BOT_HOST_MANIFEST_GAP_MS for a connection; the first is taken at once. */
+int run_bot_host_manifest_wait(void) {
+    UT_ASSERT(!botHostManifestMustWait(false, 0, 0));
+    UT_ASSERT(!botHostManifestMustWait(false, 5000, 5001));
+    UT_ASSERT(botHostManifestMustWait(true, 5000, 5000));
+    UT_ASSERT(botHostManifestMustWait(true, 5000, 5001));
+    UT_ASSERT(botHostManifestMustWait(true, 5000,
+                                      5000 + BOT_HOST_MANIFEST_GAP_MS - 1));
+    UT_ASSERT(!botHostManifestMustWait(true, 5000,
+                                       5000 + BOT_HOST_MANIFEST_GAP_MS));
+    /* The 32-bit time wraps. */
+    UT_ASSERT(botHostManifestMustWait(true, 0xFFFFFF00u, 0x00000010u));
+    UT_ASSERT(!botHostManifestMustWait(true, 0xFFFFFF00u,
+                                       0xFFFFFF00u + BOT_HOST_MANIFEST_GAP_MS));
+    return 0;
+}

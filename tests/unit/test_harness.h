@@ -1005,6 +1005,8 @@ int run_brain_sync_chunk(void);
 int run_brain_sync_shipped_match(void);
 int run_brain_sync_shipped_edited(void);
 int run_brain_sync_shipped_missing(void);
+int run_brain_sync_install_reads_once(void);
+int run_bot_host_manifest_wait(void);
 int run_brain_sync_crlf_hash(void);
 int run_brain_sync_crlf_table_agrees(void);
 int run_brain_sync_runtime_skip(void);

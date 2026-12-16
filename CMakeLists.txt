@@ -6723,6 +6723,8 @@ set(_unit_test_names
     brain_sync_shipped_match
     brain_sync_shipped_edited
     brain_sync_shipped_missing
+    brain_sync_install_reads_once
+    bot_host_manifest_wait
     brain_sync_crlf_hash
     brain_sync_crlf_table_agrees
     brain_sync_runtime_skip
