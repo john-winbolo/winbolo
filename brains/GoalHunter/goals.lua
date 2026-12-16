@@ -171,15 +171,24 @@ local function wsim_evaluate_goal(goal, world, info, attack_pill_idx, spot_mx, s
   -- WSIM_CAPTURE_EXIT_MAX: a capture does not end on the pill square. The
   -- pickup is instant, and then the tank drives back out of the range of
   -- the pills that shot at it, so the sim drives that exit leg too.
+  -- WSIM_CAPTURE_EXIT_MULT (2026-12-16): no exit leg; the trip in, onto
+  -- the pill square, is priced x the mult below.
   local exit_start, exit_n = 0, 0
-  if goal.kind == "capture_pill" and (C.WSIM_CAPTURE_EXIT_MAX or 0) > 0 then
+  local cap_mult = (goal.kind == "capture_pill") and (C.WSIM_CAPTURE_EXIT_MULT or 0) or 0
+  if cap_mult > 0 then
+    path, exit_start, exit_n = wsim.capture_in_path(path, tmx, tmy, gmx, gmy)
+  elseif goal.kind == "capture_pill" and (C.WSIM_CAPTURE_EXIT_MAX or 0) > 0 then
     path, exit_start, exit_n = wsim.capture_exit_path(path, tmx, tmy, gmx, gmy,
       C.WSIM_CAPTURE_EXIT_MAX)
   end
+  -- WSIM_CAPTURE_REAL_MOTION (2026-12-16): the capture sim starts at the
+  -- tank's real speed and heading.
+  local cap_motion = goal.kind == "capture_pill" and C.WSIM_CAPTURE_REAL_MOTION
 
   local _tw0 = clock_us()
   wsim.snapshot(world, info, path, nil)
   if exit_n > 0 then wsim.set_exit_start(exit_start) end
+  if cap_motion then wsim.set_capture_motion(true, info) end
   local _tw1 = clock_us()
 
   -- Dwell + tick budget. Default for every goal kind is the old behaviour:
@@ -215,6 +224,7 @@ local function wsim_evaluate_goal(goal, world, info, attack_pill_idx, spot_mx, s
   end
 
   local r = wsim.run(max_ticks)
+  if cap_motion then wsim.set_capture_motion(false) end
   local _tw2 = clock_us()
   if BRAIN_PROFILE_LOG and (_tw2 - _tw0) > 200 then
     opt.append("optimize.log", string.format(
@@ -236,8 +246,13 @@ local function wsim_evaluate_goal(goal, world, info, attack_pill_idx, spot_mx, s
   -- Exit leg damage costs WSIM_CAPTURE_EXIT_DMG_WEIGHT of the rest.
   local extra_cost = wsim.damage_cost(r.damage, exit_dmg, C.WSIM_DAMAGE_COST_WEIGHT,
     C.WSIM_CAPTURE_EXIT_DMG_WEIGHT)
+  -- WSIM_CAPTURE_EXIT_MULT: the way out costs what the way in did.
+  if cap_mult > 0 then extra_cost = r.damage * cap_mult * C.WSIM_DAMAGE_COST_WEIGHT end
   local sim_desc = string.format(" wsim:%ddmg %.1fs arm=%d->%d",
     r.damage, r.ticks / 50.0, info.armour, r.armour)
+  if cap_mult > 0 then
+    sim_desc = sim_desc .. string.format(" in_x%g", cap_mult)
+  end
   if exit_n > 0 then
     -- The exit leg: squares offered, ticks driven, damage taken on it.
     sim_desc = sim_desc .. string.format(" exit:%dsq/%dt/%ddmg",
@@ -13667,6 +13682,15 @@ local function capture_route_probe(state, world, info, pill, pid, tmx, tmy)
   end
   local ent = state.capture_route[key]
   local fresh = not capture_route_stale(ent, now, tmx, tmy)
+  -- The free verdict of the entry this probe replaces. A refresh keeps it
+  -- until the next free check (compute_pool4_cost) decides again: the pool
+  -- reuses its cached base cost between checks, and an empty free_t there
+  -- dropped the CAPTURE_FREE_PILL_CAP_TOTAL cap for one replan (wsimcap_on
+  -- after3 brain t=350: probe refresh at 336, total 348 with wsim 340, the
+  -- bot took cover for 2 ticks until the check at 352). Only with
+  -- CAPTURE_FREE_PILL_CAP_TOTAL (its only reader between checks); off, a
+  -- refresh clears it as before (MAST / KEEL keep their replan timing).
+  local old_free_t = C.CAPTURE_FREE_PILL_CAP_TOTAL and ent and ent.free_t or nil
 
   -- Destination: the same cheapest-adjacent tile compute_pool4_cost measures
   -- to, so the A* number is comparable with the slate numbers the other
@@ -13721,13 +13745,21 @@ local function capture_route_probe(state, world, info, pill, pid, tmx, tmy)
     -- capture sim the goal pool runs. The A* cost and npath stay the
     -- incoming route's, so they still compare with the slate numbers.
     local sim_path, exit_start = path, 0
-    if (C.WSIM_CAPTURE_EXIT_MAX or 0) > 0 then
+    if (C.WSIM_CAPTURE_EXIT_MULT or 0) > 0 then
+      -- WSIM_CAPTURE_EXIT_MULT (2026-12-16): onto the pill square, no
+      -- exit leg. The free check below uses this trip-in damage.
+      sim_path, exit_start, exit_n = wsim.capture_in_path(path, tmx, tmy,
+        pill.mx, pill.my)
+    elseif (C.WSIM_CAPTURE_EXIT_MAX or 0) > 0 then
       sim_path, exit_start, exit_n = wsim.capture_exit_path(path, tmx, tmy,
         pill.mx, pill.my, C.WSIM_CAPTURE_EXIT_MAX)
     end
     wsim.snapshot(world, info, sim_path, nil)
     if exit_n > 0 then wsim.set_exit_start(exit_start) end
-    local r = wsim.run(C.WSIM_MAX_TICKS)
+    -- WSIM_CAPTURE_REAL_MOTION (2026-12-16): real speed and turn.
+    if C.WSIM_CAPTURE_REAL_MOTION then wsim.set_capture_motion(true, info) end
+    local r = wsim.run(M.capture_probe_ticks(state, world, pill))
+    if C.WSIM_CAPTURE_REAL_MOTION then wsim.set_capture_motion(false) end
     killed = r.killed and true or false
     damage = r.damage or 0
     truncated = r.truncated and true or false
@@ -13781,6 +13813,7 @@ local function capture_route_probe(state, world, info, pill, pid, tmx, tmy)
     ent.mode = "direct"
     ent.cost = cost
   end
+  ent.free_t = old_free_t
   state.capture_route[key] = ent
   print2(string.format(
     "CAPTURE_ROUTE t=%d pill#%s dest=(%d,%d) DIRECT-A*=%.0f path=%d wsim dmg=%d killed=%s strict=%s -> %s",
@@ -13797,6 +13830,49 @@ local function capture_route_probe(state, world, info, pill, pid, tmx, tmy)
   end
 end
 M._capture_route_probe = capture_route_probe
+
+-- CAPTURE_FREE_PILL_CAP_TOTAL: cap a free capture_pill pool row (c) at
+-- CAPTURE_FREE_PILL_COST_CAP after its wsim add. Free = the capture route
+-- verdict for the goal square has free_t set: the last free check on the
+-- current probe said free, the same verdict that capped the row's base cost
+-- (the base cost is cached between checks, so free_t is often an earlier
+-- tick). A failed check or a stale verdict clears free_t; a probe refresh
+-- keeps it until the next check. A killed sim run is
+-- left alone (the reject comes after). The cut comes off c.wsim_add, so the
+-- breakdown still sums. Returns true when it cut the row.
+function M.free_cap_total(state, c, killed)
+  if not (C.CAPTURE_FREE_PILL_CAP_TOTAL and C.CAPTURE_FREE_PILL_WSIM) then
+    return false
+  end
+  if killed or not c.goal or c.goal.kind ~= "capture_pill" then return false end
+  local cr = state.capture_route
+  local fe = cr and c.goal.mx and cr[c.goal.my * 256 + c.goal.mx]
+  local cap = C.CAPTURE_FREE_PILL_COST_CAP or 8
+  if not (fe and fe.free_t and c.cost > cap) then
+    return false
+  end
+  c.wsim_add = math.max(0, (c.wsim_add or 0) - (c.cost - cap))
+  c.cost = cap
+  c._free_cap_total = true
+  return true
+end
+
+-- CAPTURE_FREE_PILL_CLUSTER_TICKS: the capture route probe's sim length,
+-- which is the free check's arrival time limit. WSIM_MAX_TICKS per pill of
+-- the dead pill's land cluster, the count capped at
+-- CAPTURE_CLUSTER_DIVISOR_MAX. A lone pill (no cluster) = WSIM_MAX_TICKS.
+function M.capture_probe_ticks(state, world, pill)
+  local base = C.WSIM_MAX_TICKS
+  if not C.CAPTURE_FREE_PILL_CLUSTER_TICKS or not pill then return base end
+  if (pill.health or 0) ~= 0 or pill.in_tank or pill.carrier
+     or pill._synth_carry then
+    return base
+  end
+  local cl = M.capture_cluster_at(state, world, state.tick or 0,
+                                  pill.mx, pill.my)
+  if not cl then return base end
+  return base * math.min(cl.n, C.CAPTURE_CLUSTER_DIVISOR_MAX or 6)
+end
 
 -- CAPTURE_FREE_PILL_WSIM: enemy tank path lengths to the capture square
 -- (dx,dy), measured once per probe. Chebyshev distance is a floor on the
@@ -14284,7 +14360,11 @@ local function compute_pool4_cost(state, world, info, obj, tmx, tmy)
   -- gap_sw (Nov 24): pill A's "direct LETHAL, detour 874" verdict from t=602,
   -- while pill B still fired, priced A at 640 until t=801, with the tank one
   -- square away and B long dead. Same test as kill_pickup_lethal_verdict.
-  if _rent and capture_route_stale(_rent, state.tick or 0, tmx, tmy) then _rent = nil end
+  if _rent and capture_route_stale(_rent, state.tick or 0, tmx, tmy) then
+    -- CAPTURE_FREE_PILL_CAP_TOTAL reads free_t: a stale verdict is not free.
+    _rent.free_t = nil
+    _rent = nil
+  end
   if _rent and _rent.cost and _rent.cost < 1e29
      and (_rent.mode == "direct" or _rent.mode == "danger") then
     dist_raw     = _rent.cost
@@ -17560,9 +17640,23 @@ function M.step_eval_queue(state, world, info)
     local _zt = BRAIN_PROFILE and clock_us()
     local _fp, _fid
     local _g = state.goal
-    if _g and _g.kind == "capture_pill" and _g.target_id then
+    -- A pill we just picked up (or one a tank carries) is no focus: on the
+    -- pickup tick the goal still names it, and the probe used to skip the
+    -- tick, so the next pill of the cluster had no route verdict and no
+    -- free check when the replan priced it (wsimcap_on both1 brain t=316:
+    -- #3 picked up, #11 priced 153 from the slate, take_cover won for 6
+    -- ticks until the probe at 317 and the free check at 322). The next
+    -- rule is asked instead. Only with CAPTURE_FREE_PILL_CAP_TOTAL, so the
+    -- MAST and KEEL presets keep the old focus.
+    local _skip_carried = C.CAPTURE_FREE_PILL_CAP_TOTAL
+    local function _takeable(id)
+      if not _skip_carried then return true end
+      local p = id and world.pills and world.pills[id]
+      return p and (p.health or 0) == 0 and not p.in_tank and not p.carrier
+    end
+    if _g and _g.kind == "capture_pill" and _g.target_id and _takeable(_g.target_id) then
       _fid = _g.target_id
-    elseif state.kill_pickup and state.kill_pickup.id then
+    elseif state.kill_pickup and state.kill_pickup.id and _takeable(state.kill_pickup.id) then
       _fid = state.kill_pickup.id
     else
       local _best = math.huge
@@ -17573,7 +17667,7 @@ function M.step_eval_queue(state, world, info)
       -- instead of the cheap Dijkstra lookup, which moves pool-4 ranking and
       -- so the chosen goal: a tie forked same-seed games.
       for _, ce in pairs(state.cost_cache or {}) do
-        if ce._p == 4 and not ce._reject then
+        if ce._p == 4 and not ce._reject and _takeable(ce._id) then
           local c = ce.cost or math.huge
           if c < _best or (c == _best and _fid and (ce._id or math.huge) < _fid) then
             _best = c; _fid = ce._id
@@ -17593,6 +17687,22 @@ function M.step_eval_queue(state, world, info)
         print2(string.format("CAPTURE_PROBE_COST t=%d pill#%s us=%d long=%s",
           state.tick or 0, tostring(_fid), clock_us() - _pt,
           tostring(U.rdist(tmx, tmy, _fp.mx, _fp.my) > (C.CAPTURE_ROUTE_MAX_TILES or 10))))
+      end
+      -- A verdict newer than the pill's price: price the pill first in this
+      -- step, so its free check runs now. Without this the row kept the
+      -- slate price until the queue came round to it (wsimcap_on both2:
+      -- probe on #11 at brain t=316, price 153 from before the probe,
+      -- take_cover won until the queue priced #11 at 322 for 8).
+      if _skip_carried then
+        local _ce = state.cost_cache and state.cost_cache["4:" .. _fid]
+        local _re = state.capture_route and state.capture_route[_fp.my * 256 + _fp.mx]
+        if _ce and not _ce._reject and _re and (_ce.tick or 0) < (_re.tick or 0) then
+          table.insert(queue, pos, { pool = 4, id = _fid, obj = _fp })
+          if BRAIN_DEBUG_MODE then
+            print2(string.format("CAPTURE_REPRICE t=%d pill#%s price_t=%d verdict_t=%d",
+              state.tick or 0, tostring(_fid), _ce.tick or 0, _re.tick or 0))
+          end
+        end
       end
     end
     if _zt then M._sqz_add("focus_probe", clock_us() - _zt) end
@@ -26466,6 +26576,12 @@ local function goal_selection(state, world, info, quiet)
           end
           c.wsim_add = (c.wsim_add or 0) + extra
           c.cost = c.cost + extra
+          -- CAPTURE_FREE_PILL_CAP_TOTAL: a free capture stays at the cap
+          -- with the wsim price in. The cut comes off the wsim add, so the
+          -- breakdown still sums. A killed run is rejected below as before.
+          if M.free_cap_total(state, c, killed) and BRAIN_POOL_VIZ then
+            c.desc = c.desc .. " free_cap"
+          end
           if BRAIN_POOL_VIZ then c.desc = c.desc .. sdesc end
           c.wsim_ran = true
           c.wsim_damage = wsim_result and wsim_result.damage or 0

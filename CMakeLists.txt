@@ -7985,6 +7985,8 @@ set(_unit_test_names
     wsim_fix_drive_while_sliding
     wsim_fix_hit_damage
     wsim_fix_capture_exit
+    wsim_own_pills_solid
+    wsim_route_rejoin
     wsim_our_track
     wsim_real_speed
     sim_rules_boat_speed_follows

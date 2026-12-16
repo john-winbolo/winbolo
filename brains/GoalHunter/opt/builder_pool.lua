@@ -2034,6 +2034,15 @@ function M.gate_row(state, world, info, now, row, ctx)
       row.reject_key = "capture_keep_builder"
     end
   end
+  -- C.CAPTURE_FREE_NO_BUILDER_TRIPS: no new trip of any kind on a free
+  -- capture (capture_keep_builder.free_trip_block).
+  if not reject and C.CAPTURE_FREE_NO_BUILDER_TRIPS then
+    local fb = require("capture_keep_builder").free_trip_block(state, info)
+    if fb then
+      reject = fb
+      row.reject_key = "capture_free_no_trips"
+    end
+  end
   if not reject and ctx.reserve_eta then
     local need_t = (trip or 0) + (C.BUILDER_POOL_RESERVE_MARGIN or 40)
     if need_t > ctx.reserve_eta then

@@ -176,4 +176,28 @@ function M.pool_reject(state, info, now, row, world)
     info.trees or 0, tree_floor())
 end
 
+-- C.CAPTURE_FREE_NO_BUILDER_TRIPS (2026-12-16, wsim capture REFIT, hvm16
+-- g02 bot0 t=7751): while the goal is a free capture (goal capture_pill and
+-- the free check passed for its square: state.capture_route[my*256+mx].free_t
+-- set), the builder starts no new trip of any kind (farm, road, repair,
+-- pill, mine). Only a builder in the tank is held: a builder already out
+-- keeps all his protection (keep-out, cover, pickup) as before. The hold
+-- ends when the goal changes (the pill is picked up) or the free verdict
+-- goes. Returns the reject string, or nil.
+function M.free_trip_block(state, info)
+  if not (C.CAPTURE_FREE_NO_BUILDER_TRIPS and C.CAPTURE_FREE_PILL_WSIM) then
+    return nil
+  end
+  if info and info.man_status ~= nil and info.man_status ~= C.LGM_INTANK then
+    return nil
+  end
+  local g = state and state.goal
+  if not (g and g.kind == "capture_pill" and g.mx and g.my) then return nil end
+  local cr = state.capture_route
+  local fe = cr and cr[g.my * 256 + g.mx]
+  if not (fe and fe.free_t) then return nil end
+  return string.format("capture_free_no_trips(#%s free since %d)",
+    tostring(g.target_id), fe.free_t)
+end
+
 return M

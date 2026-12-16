@@ -73,11 +73,13 @@ function M.push_fixes()
   local r = C.WSIM_HIT_FAR_FRAC or 0
   -- WSIM_PILL_COOLDOWN_STEP (2026-12-06): the engine's +1 a cooldown.
   local cs = C.WSIM_PILL_COOLDOWN_STEP and true or false
+  -- WSIM_OWN_PILLS_SOLID (2026-12-16): the route rejoin after a push.
+  local rj = C.WSIM_OWN_PILLS_SOLID and true or false
   local p = pushed_fixes
-  if p and p[1] == d and p[2] == f and p[3] == r and p[4] == cs then return end
+  if p and p[1] == d and p[2] == f and p[3] == r and p[4] == cs and p[5] == rj then return end
   set({ drive_while_sliding = d, hit_full_dist = f, hit_far_frac = r,
-        pill_cooldown_step = cs })
-  pushed_fixes = { d, f, r, cs }
+        pill_cooldown_step = cs, route_rejoin = rj })
+  pushed_fixes = { d, f, r, cs, rj }
 end
 
 --- Forget what was sent (tests; a new sim).
@@ -193,6 +195,26 @@ function M.damage_cost(damage, exit_damage, weight, exit_weight)
   return (damage - exit_damage) * weight + exit_damage * weight * (exit_weight or 1)
 end
 
+--- WSIM_CAPTURE_EXIT_MULT: the capture sim path with no exit leg, onto
+--- the pill square (capture_exit_path with no exit squares).
+--- @return table the path, number exit start (always 0), number exit squares (0)
+function M.capture_in_path(path, smx, smy, pmx, pmy, cap)
+  local out = M.capture_exit_path(path, smx, smy, pmx, pmy, 0, cap)
+  return out, 0, 0
+end
+
+--- WSIM_CAPTURE_REAL_MOTION: real speed and turn for the next capture
+--- sim run (after M.snapshot), or both off again (on = false).
+function M.set_capture_motion(on, info)
+  if on then
+    M.set_real_speed(true, info)
+    M.set_real_turn(true, info)
+  else
+    M.set_real_turn(false)
+    M.set_real_speed(false)
+  end
+end
+
 --- Mark where the exit leg starts: waypoints 1..n are the incoming path.
 --- Call it after snapshot (a snapshot clears it). An older exe without
 --- wsim_set_exit_start runs the whole path as one drive.
@@ -224,6 +246,20 @@ function M.snapshot(world, info, path, attack_pill_idx)
         wsim_set_attack_target(pill_sim_idx)
       end
       pill_sim_idx = pill_sim_idx + 1
+    end
+  end
+
+  -- WSIM_OWN_PILLS_SOLID: our own and allied live pills on the map are
+  -- walls to our sim tank, as in the engine. A pill in a tank is not.
+  if C.WSIM_OWN_PILLS_SOLID then
+    local add_solid = rawget(_G, "wsim_add_solid")
+    if type(add_solid) == "function" then
+      for _, pm in pairs(world.pills) do
+        if pm.owner == "friendly" and (pm.health or 0) > 0
+           and not (pm.in_tank or pm.carrier or pm._synth_carry) then
+          add_solid(pm.mx, pm.my)
+        end
+      end
     end
   end
 

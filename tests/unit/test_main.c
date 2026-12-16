@@ -1927,6 +1927,8 @@ static const UnitTestEntry s_tests[] = {
     { "wsim_fix_drive_while_sliding",            run_wsim_fix_drive_while_sliding            },
     { "wsim_fix_hit_damage",                     run_wsim_fix_hit_damage                     },
     { "wsim_fix_capture_exit",                   run_wsim_fix_capture_exit                   },
+    { "wsim_own_pills_solid",                    run_wsim_own_pills_solid                    },
+    { "wsim_route_rejoin",                       run_wsim_route_rejoin                       },
     { "wsim_our_track",                          run_wsim_our_track                          },
     { "wsim_real_speed",                         run_wsim_real_speed                         },
     { "sim_rules_boat_speed_follows",            run_sim_rules_boat_speed_follows            },

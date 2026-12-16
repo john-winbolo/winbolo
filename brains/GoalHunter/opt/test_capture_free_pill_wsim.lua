@@ -119,9 +119,13 @@ threat.last_rebuild_tick = 0
 local saved = {}
 for _, k in ipairs({ "CAPTURE_ROUTE_DIRECT", "CAPTURE_ROUTE_LONG_PRICE", "CAPTURE_ROUTE_MIN_TIER",
                      "WSIM_ENABLED", "WSIM_CAPTURE_EXIT_MAX", "CAPTURE_NO_LGM_ROUTE_STRICT",
-                     "CAPTURE_FREE_PILL_WSIM" }) do
+                     "CAPTURE_FREE_PILL_WSIM", "WSIM_CAPTURE_EXIT_MULT" }) do
   saved[k] = C[k]
 end
+-- The exit leg sim (WSIM_CAPTURE_EXIT_MULT 0): this test checks that the
+-- trip-in damage leaves the exit leg out (test_wsim_capture_refit.lua has
+-- the no-exit-leg sim).
+C.WSIM_CAPTURE_EXIT_MULT = 0
 C.CAPTURE_ROUTE_DIRECT = true
 C.CAPTURE_ROUTE_LONG_PRICE = true
 C.WSIM_ENABLED = true
