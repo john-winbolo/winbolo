@@ -145,8 +145,7 @@ extern "C" {
  * longer than this for a kill. */
 #define BOT_HOST_CHILD_KILL_WAIT_MS 100u
 /* The longest botHostChildKillWait waits for a killed child to end, so a
- * child the system holds cannot freeze the dedicated server. Andrew
- * approved Nov 24. */
+ * child the system holds cannot freeze the dedicated server. */
 #define BOT_HOST_CHILD_KILL_WAIT_MAX_MS 5000u
 /* The "saltask" lines the game answers for one child; more get "none".
  * As many as a host answers for one connection
