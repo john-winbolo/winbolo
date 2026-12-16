@@ -1408,6 +1408,8 @@ static const UnitTestEntry s_tests[] = {
     { "view_pill_pos_allied",                    run_view_pill_pos_allied                    },
     { "view_pill_reveal_full_sync",              run_view_pill_reveal_full_sync              },
     { "view_bot_ally_pill_sends_tank",           run_view_bot_ally_pill_sends_tank           },
+    { "view_bot_ally_pill_decay_bypass",         run_view_bot_ally_pill_decay_bypass         },
+    { "view_bot_ally_pill_always_one_rect",      run_view_bot_ally_pill_always_one_rect      },
     { "tree_hide_enemy",                         run_tree_hide_enemy                         },
     { "tree_hide_ally_option",                   run_tree_hide_ally_option                   },
     { "lgm_visibility_tank_in_trees",            run_lgm_visibility_tank_in_trees            },
