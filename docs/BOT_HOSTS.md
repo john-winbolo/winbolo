@@ -112,6 +112,30 @@ They match the client's `[BOT HOST]` keys below.
 | `--bothost-cpu-pct <N>` | `0` to `100` | `75` | The child's CPU cap, as a percent of the whole computer. `0` or `100`: none. A number outside 0 to 100 is moved to the nearest end. Windows only. |
 | `--bothost-no-sandbox` | none | off | Runs the child with no file sandbox and with its own network. Without it the child runs in the sandbox, and when the sandbox cannot start this computer runs no bots. |
 
+These options set what the built-in Bot Host of `WinBoloHeadless` offers
+and keeps.
+
+| Option | Value | Default | What it does |
+|---|---|---|---|
+| `--no-bothost` | none | off | This computer runs none of the server's bots. |
+| `--bothost-slots <N>` | number | the brain's own capacity answer for this computer | Offers the server N bot slots. |
+| `--bothost-cache <DIR>` | folder | `bothost_cache` beside the program | Where this computer's Bot Host keeps the brain files a server sends. |
+| `--bothost-record` | none | off | Lets this computer's Bot Host record the bots it runs when a `-brain-debug` server asks. Without it this computer records nothing. `-bothost-record` is read the same. |
+
+These two options are for tests of a player who changes Max slots during
+a game.
+
+| Option | Value | Default | What it does |
+|---|---|---|---|
+| `--bothost-max-zero-at-tick <N>` | game tick | not set | At game tick N, sets this computer's Max slots to 0. The server takes this computer's bots back. |
+| `--bothost-max-auto-at-tick <N>` | game tick | not set | At game tick N, sets Max slots to the brain's answer again. This computer offers its slots again. |
+
+## The WinBolo client's command line
+
+| Option | Value | Default | What it does |
+|---|---|---|---|
+| `-bothost-record` | none | off | Lets this computer's Bot Host record the brains of the bots it runs, for a `-brain-debug` server to fetch. Without it nothing is recorded on a player's computer, whatever the server asks. `--bothost-record` is read the same. |
+
 ## The client's [BOT HOST] keys
 
 The `WinBolo` client reads these keys from the `[BOT HOST]` section of its
