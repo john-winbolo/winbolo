@@ -3898,6 +3898,7 @@ if(TARGET scene3d)
     # for the LogViewer above.
     target_sources(MapEditor PRIVATE src/mapeditor/mapeditor_view3d.c
                    src/mapeditor/mapeditor_cam3d.c
+                   src/gui/sdl3/view3d_detail.c
                    src/gui/sdl3/scene3d_skin_host.c
                    src/gui/sdl3/view3d_setting_prefs.c)
     target_link_libraries(MapEditor PRIVATE scene3d)

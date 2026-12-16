@@ -103,11 +103,10 @@ void meView3dDraw(SDL_Renderer *renderer, map *mp,
                   const MeView3dPiece *bases, int baseCount,
                   int x, int y, int w, int h, float share);
 
-/* The quality the view draws at, SCENE3D_VIEW_QUALITY_LOW to
- * SCENE3D_VIEW_QUALITY_ULTRA (0 to 3, as the game's 3D quality setting);
- * medium until set. A level outside that range is brought into it. */
-int  meView3dQuality(void);
-void meView3dSetQuality(int level);
+/* Takes the quality the view draws at from the game's own 3D quality setting
+ * in the preferences, Custom included, so a map is seen as the player sees
+ * it in a game. Read as the editor opens and after its settings window. */
+void meView3dReadQuality(void);
 
 /* Pointer motion over the pane during a camera drag: with slide set the
  * ground follows the pointer, with turn the camera turns round with the

@@ -4639,24 +4639,6 @@ static void meScriptShot(SDL_Renderer *renderer) {
 }
 
 #ifdef MAPEDITOR_VIEW3D
-/* The 3D preview's quality, kept in the [MAPEDITOR] section of the prefs
- * document. Until one is picked there it is the game's own 3D quality
- * setting from the same document, so the map is seen as players see it. */
-#define ME_VIEW3D_QUALITY_KEY "3D View Quality"
-
-static void meLoadView3dQuality(void) {
-    char game[16];
-    char val[16];
-    prefsGetString("WINDOW", ME_VIEW3D_QUALITY_KEY, "1", game, sizeof(game));
-    prefsGetString("MAPEDITOR", ME_VIEW3D_QUALITY_KEY, game, val, sizeof(val));
-    meView3dSetQuality(SDL_atoi(val));
-}
-
-static void meSaveView3dQuality(void) {
-    char val[16];
-    snprintf(val, sizeof(val), "%d", meView3dQuality());
-    prefsSetString("MAPEDITOR", ME_VIEW3D_QUALITY_KEY, val);
-}
 static void meHandForget(void);
 
 /* Switch the 3D preview on or off. Switched on, its camera starts over the
@@ -5047,7 +5029,7 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
     /* Load recent files from INI */
     meLoadRecentFiles(ed);
 #ifdef MAPEDITOR_VIEW3D
-    meLoadView3dQuality();
+    meView3dReadQuality();
 #endif
 
     /* Load or create map */
@@ -6324,8 +6306,7 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
             meRenderScenarioRegions3d(ed, meView3dShare());
         }
         mapEditorImguiSetView3d(ed->showView3d,
-                                meView3dAvailable(renderer) ? NULL : meView3dUnavailableReason(),
-                                meView3dQuality());
+                                meView3dAvailable(renderer) ? NULL : meView3dUnavailableReason());
 #endif
 
         mapEditorImguiSetHeightsOnly(ed->showHeightsOnly);
@@ -6463,10 +6444,6 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
         }
 #ifdef MAPEDITOR_VIEW3D
         if (menuAction.toggleView3d) meSwitchView3d(ed);
-        if (menuAction.wantView3dQuality) {
-            meView3dSetQuality(menuAction.view3dQuality);
-            meSaveView3dQuality();
-        }
 #endif
 #ifdef WINBOLO_HEIGHTS
         if (menuAction.toggleHeightsOnly) {
@@ -7189,6 +7166,9 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
                 SDL_DestroyTexture(s_settingsBackdrop);
                 s_settingsBackdrop = NULL;
             }
+#ifdef MAPEDITOR_VIEW3D
+            meView3dReadQuality();
+#endif
 #if defined(__APPLE__) && !defined(__IPHONEOS__)  /* macOS menu bar; iOS draws the ImGui one */
             /* The menu bar stayed live while the settings window was up; a
              * second pick of Settings there would open it again at once. */

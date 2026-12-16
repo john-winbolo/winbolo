@@ -82,8 +82,6 @@ typedef struct {
     bool togglePillRanges;
     bool toggleView3d;  /* Options > 3D Preview */
     bool toggleHeightsOnly; /* Options > Show Heights Only */
-    bool wantView3dQuality; /* Options > 3D Quality: view3dQuality was picked */
-    int  view3dQuality;     /* SCENE3D_VIEW_QUALITY_* when wantView3dQuality */
     bool wantCut;
     bool wantCopy;
     bool wantPaste;
@@ -132,11 +130,9 @@ void mapEditorImguiSetHoverHeight(int height);
 void mapEditorImguiSetHeightsOnly(bool shown);
 
 /* What the Options menu's 3D Preview item shows: whether the preview is on,
- * and why it cannot be when it cannot (NULL when it can), and the 3D Quality
- * item's ticked level (SCENE3D_VIEW_QUALITY_*, 0 to 3). The items are left
+ * and why it cannot be when it cannot (NULL when it can). The item is left
  * out of the menu until this has been called. */
-void mapEditorImguiSetView3d(bool shown, const char *unavailableReason,
-                             int quality);
+void mapEditorImguiSetView3d(bool shown, const char *unavailableReason);
 
 void mapEditorImguiMenuBar(MapEditorMenuAction *action,
                            const char recentFiles[][ME_PATH_MAX],

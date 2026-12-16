@@ -36,6 +36,7 @@
 #include "../gui/sdl3/tileloader.h"
 #include "../gui/sdl3/scene3d/scene3d_freecam.h"
 #include "../gui/sdl3/scene3d/scene3d_handover.h"
+#include "../gui/sdl3/view3d_detail.h"
 #include "../gui/sdl3/scene3d/scene3d_overlay.h"
 #include "../gui/sdl3/scene3d/scene3d_view.h"
 #include "../gui/sdl3/scene3d/scene3d_view_parts.h"
@@ -116,8 +117,8 @@ static int           s_pillCount = 0;
 static MeView3dPiece s_bases[MAX_BASES];
 static int           s_baseCount = 0;
 
-/* SCENE3D_VIEW_QUALITY_*, set on the view as each picture is drawn. */
-static int   s_quality = SCENE3D_VIEW_QUALITY_MEDIUM;
+/* The game's 3D quality setting, set on the view as each picture is drawn. */
+static View3dQuality s_quality = {.choice = SCENE3D_PRESET_MEDIUM};
 /* The camera: where it looks, the way it faces, its slide and its zoom, and
  * whether a tilt has taken the zoom off the rungs (mapeditor_cam3d.h). */
 static MeCam3d s_camera = {{(float)MAP_ARRAY_SIZE * 0.5f,
@@ -721,14 +722,8 @@ static bool makeView(SDL_Renderer *renderer) {
   return true;
 }
 
-int meView3dQuality(void) {
-  return s_quality;
-}
-
-void meView3dSetQuality(int level) {
-  s_quality = level < SCENE3D_VIEW_QUALITY_LOW     ? SCENE3D_VIEW_QUALITY_LOW
-            : level > SCENE3D_VIEW_QUALITY_ULTRA ? SCENE3D_VIEW_QUALITY_ULTRA
-                                                  : level;
+void meView3dReadQuality(void) {
+  view3dQualityRead(&s_quality);
 }
 
 void meView3dDraw(SDL_Renderer *renderer, map *mp,
@@ -802,7 +797,13 @@ void meView3dDraw(SDL_Renderer *renderer, map *mp,
   if (dt > 0.25f) dt = 0.25f;
   s_lastNs = now;
 
-  scene3dViewSetQuality(s_view, s_quality);
+  if (s_quality.choice == VIEW3D_QUALITY_CUSTOM) {
+    Scene3dDetail detail;
+    view3dQualityShown(&s_quality, &detail);
+    scene3dViewSetDetail(s_view, &detail);
+  } else {
+    scene3dViewSetQuality(s_view, s_quality.choice);
+  }
   meCam3dSetPicture(&s_camera, (float)w, (float)h);
   scene3dViewSetSlide(s_view, s_camera.cam.slide);
   scene3dViewSetZoom(s_view, meCam3dDrawnZoom(&s_camera));
