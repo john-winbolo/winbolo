@@ -230,7 +230,7 @@ bot capacity.
 
 GoalHunter's answer (brains/GoalHunter/capacity.lua) is
 `floor(physical_cores * (speed_1t / C.CAPACITY_REF_1T) * C.CAPACITY_K)`,
-clamped to 1..16, with `CAPACITY_REF_1T = 25000` and `CAPACITY_K = 1.0` in
+clamped to 1..16, with `CAPACITY_REF_1T = 25000` and `CAPACITY_K = 1.5` in
 constants.lua. With no speed test result it returns nil (the default).
 
 #### Where the dedicated server places its bots

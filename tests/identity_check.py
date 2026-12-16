@@ -11,7 +11,7 @@ BYTE-IDENTICAL game for the same seed, or every bench, every recording and
 every "watch it in BrainTest" session is measuring a bot that is not the one
 that plays.  With the determinism flags on --
 
-    -brain-no-budget-kill -brain-lua-seed <n> -asap
+    -brain-no-budget-kill -brain-lua-seed <n> -asap -bots-in-process
 
 -- one seed is one canonical game, so the check is a plain file compare of two
 
@@ -101,7 +101,8 @@ def build_argv(exe, mapfile, brain, bot_init, bots, teams, threads, port, seed,
         # Determinism flags. -brain-no-budget-kill also hands out the 1000 ms
         # slow-mo budget, which pins the capacity tier at 10 in both runs, so
         # -brain-tier is not needed on top of it.
-        "-brain-no-budget-kill", "-brain-lua-seed", "42", "-asap", "-quiet",
+        "-brain-no-budget-kill", "-brain-lua-seed", "42", "-asap",
+        "-bots-in-process", "-quiet",
         "-snapjson", snap, "-snapinterval", "1",
     ]
     if bot_init:
