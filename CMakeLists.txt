@@ -10104,6 +10104,12 @@ foreach(_name IN LISTS _unit_test_names)
                          TIMEOUT 60
                          FIXTURES_REQUIRED warm_binaries)
 endforeach()
+# These write the same script files in the working directory, so they take
+# turns.
+set_tests_properties(unit.scenario_host_popup_nil_outside_tutorials
+                     unit.scenario_host_popup_in_tutorial
+                     unit.scenario_host_popup_unsafe_unreachable
+                     PROPERTIES RESOURCE_LOCK scnhost_popup_files)
 # A 4 MiB package over the loopback bulk channel is a few thousand pumps of
 # at least a millisecond each; give it room on a loaded machine.
 set_tests_properties(unit.loopback_script_upload_at_cap PROPERTIES TIMEOUT 180)

@@ -188,11 +188,13 @@ static bool utrParseTestMain(const char *src, UtrList *names, UtrList *writers) 
     return true;
 }
 
-/* Every bare name inside set(_unit_test_names ... ) in CMakeLists.txt. */
-static bool utrParseCMake(const char *src, UtrList *names) {
-    const char *p = strstr(src, "set(_unit_test_names");
+/* Every bare name inside one list in CMakeLists.txt. `open` is the text
+ * that opens it. The first match is used: the plain list comes before the
+ * ones whose names are longer. */
+static bool utrParseCMake(const char *src, const char *open, UtrList *names) {
+    const char *p = strstr(src, open);
     if (p == NULL) {
-        fprintf(stderr, "set(_unit_test_names not found in CMakeLists.txt\n");
+        fprintf(stderr, "not found in CMakeLists.txt: %s\n", open);
         return false;
     }
     p = strchr(p, '\n');
@@ -220,7 +222,7 @@ static bool utrParseCMake(const char *src, UtrList *names) {
         if (eol == NULL) break;
         p = eol + 1;
     }
-    fprintf(stderr, "set(_unit_test_names was never closed\n");
+    fprintf(stderr, "never closed in CMakeLists.txt: %s\n", open);
     return false;
 }
 
@@ -248,7 +250,15 @@ int run_unit_test_names_match_cmake(void) {
     if (inMain == NULL || inCMake == NULL || writers == NULL) { rc = 1; goto done; }
 
     if (!utrParseTestMain(mainSrc, inMain, writers)) { rc = 1; goto done; }
-    if (!utrParseCMake(cmakeSrc, inCMake))           { rc = 1; goto done; }
+    /* The ground heights cases have lists of their own, and a build runs only
+     * one of the two. test_main.c is read as text, so it shows the names of
+     * both, and both lists are read here whichever the build is. */
+    if (!utrParseCMake(cmakeSrc, "set(_unit_test_names", inCMake) ||
+        !utrParseCMake(cmakeSrc, "set(_unit_test_names_heights", inCMake) ||
+        !utrParseCMake(cmakeSrc, "set(_unit_test_names_no_heights", inCMake)) {
+        rc = 1;
+        goto done;
+    }
 
     UT_ASSERT_MSG(inMain->count > 500,
                   "only %d rows parsed out of test_main.c's table — the "
