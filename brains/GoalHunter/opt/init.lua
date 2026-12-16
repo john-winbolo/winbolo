@@ -7855,6 +7855,15 @@ function Brain.think(info)
             _ev.status = "delay_unconfirmed"
           elseif _shoot_busy or _already_fired then
             _ev.status = "ready_busy"
+          elseif C.LGM_FIRE_INFLIGHT_HOLD and kill_lgm.inflight_hold(world, info, elm) then
+            -- C.LGM_FIRE_INFLIGHT_HOLD: he is inside a live hostile pill
+            -- with dead pills near, and a shell in the air lands on him.
+            _ev.status = "inflight_hold"
+            -- One line when a hold starts (not on a tick after a held tick).
+            if state._inflight_hold_tick ~= now - 1 then
+              local _src, _k, _dd = kill_lgm.inflight_hold(world, info, elm)
+            end
+            state._inflight_hold_tick = now
           else
             _ev.status = "shooting"
             taps = bit.bor(taps, KEY_SHOOT)
@@ -8595,7 +8604,21 @@ function Brain.think(info)
                 end
               end
             end
-            if lane_ok and blast_ok then
+            -- C.LGM_FIRE_INFLIGHT_HOLD: he is inside a live hostile pill
+            -- with dead pills near, and a shell in the air lands on him.
+            -- (cand's square is his seen one here, as the man the hold tests.)
+            local _ift, _ik, _idd
+            if lane_ok and blast_ok and C.LGM_FIRE_INFLIGHT_HOLD then
+              _ift, _ik, _idd = kill_lgm.inflight_hold(world, info, cand)
+              if _ift then
+                clh.verdict = "inflight_hold"
+                -- One line when a hold starts (not on a tick after a held tick).
+                if state._inflight_hold_tick ~= now - 1 then
+                end
+                state._inflight_hold_tick = now
+              end
+            end
+            if lane_ok and blast_ok and not _ift then
               taps = bit.bor(taps, KEY_SHOOT)
               _already_fired = true
               clh.verdict = "fire"

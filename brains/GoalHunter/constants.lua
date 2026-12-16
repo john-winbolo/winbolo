@@ -6763,6 +6763,17 @@ M.LGM_AIM_TERRAIN_SPEED_MIN_FRAC = 0.75   -- Andrew approved 2026-12-08
 M.LGM_FIRE_RETURN_HOLD          = true
 M.LGM_FIRE_RETURN_HOLD_WU       = 100  -- wu: a gap at or below this fires at once
 M.LGM_FIRE_RETURN_HOLD_MAX_TICKS = 3   -- brain ticks: most holds in a row per man
+-- LGM_FIRE_INFLIGHT_HOLD (2026-12-16, Andrew, g45 p1 brain 54939): no new
+-- shot at an enemy builder inside a live hostile pill while a shell already
+-- in the air (any shell on our screen, or one of ours) reaches his square
+-- before he can walk off it, when a dead pill is within
+-- LGM_FIRE_INFLIGHT_DEAD_PILL_RADIUS squares of him. The extra shells only
+-- hit the pill after he dies, and the angry pill kills the tank beside the
+-- dead pills (kill_lgm.inflight_hold). Both fire paths: the kill_lgm fire
+-- check and the capture hunt. false = fire at every reload, as before.
+-- KEEL / MAST: false.
+M.LGM_FIRE_INFLIGHT_HOLD             = true
+M.LGM_FIRE_INFLIGHT_DEAD_PILL_RADIUS = 5.0  -- squares (Euclidean) from the builder; Andrew 2026-12-16
 -- LGM_OWNER_BY_IDNUM (2026-12-07, Andrew): the engine gives an enemy LGM
 -- object the idnum of its owner's player number, the same idnum his tank
 -- object carries (players.c playersGetBrainLgmsInRect /
@@ -13788,6 +13799,7 @@ M.PRESETS = {
     LGM_AIM_LEAD_AT_LAUNCH_SL = false,
     LGM_AIM_TERRAIN_SPEED    = false,
     LGM_FIRE_RETURN_HOLD     = false,
+    LGM_FIRE_INFLIGHT_HOLD   = false,
     --   2026-12-07: owner = nearest tank at first sighting; linear lead home.
     LGM_OWNER_BY_IDNUM       = false,
     LGM_AIM_RETURN_PURSUIT   = false,
@@ -14493,6 +14505,7 @@ M.PRESETS.mast = {
   LGM_AIM_LEAD_AT_LAUNCH_SL         = false,  -- 2.2.1: lead for the lead sight's flight
   LGM_AIM_TERRAIN_SPEED             = false,  -- 2.2.1: measured man velocity
   LGM_FIRE_RETURN_HOLD              = false,  -- 2.2.1: no hold on a returning man
+  LGM_FIRE_INFLIGHT_HOLD            = false,  -- 2.2.1: fire at every reload with a shell in the air
   LGM_OWNER_BY_IDNUM                = false,  -- 2.2.1: owner = nearest tank at first sighting
   LGM_AIM_RETURN_PURSUIT            = false,  -- 2.2.1: linear lead for a man walking home
   LGM_AIM_PURSUIT_TURN_BLEND        = false,  -- 2.2.1: no pursuit, so no blend

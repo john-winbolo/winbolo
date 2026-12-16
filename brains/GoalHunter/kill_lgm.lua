@@ -2063,4 +2063,173 @@ function M.target_blocked(state, idnum, now)
   return true
 end
 
+-- C.LGM_FIRE_INFLIGHT_HOLD (2026-12-16, Andrew, g45 p1 brain 54939): an
+-- enemy builder inside a live hostile pill dies to a shell that lands on
+-- his square, and the pill takes the hit. A second shell fired while the
+-- first is still in the air only hits the pill: it gets angry and kills a
+-- tank that came for dead pills beside it. Hold the shot when all four are
+-- true, cheapest first:
+--   1. the builder's square (mx, my) holds a live hostile pill;
+--   2. a dead pill (on the map) is within C.LGM_FIRE_INFLIGHT_DEAD_PILL_RADIUS
+--      squares (Euclidean) of the builder's square;
+--   3. a shell is in the air: any shell on our screen (info.objects, ours,
+--      an ally's, an enemy's or a pill's), or one of ours in shot_tracker;
+--   4. one of them reaches his square, with nothing on the way, before he
+--      can walk off it (shell_lands_on).
+-- Returns nil, or the shell's source ("seen" / "own"), the moves to its
+-- landing and the dead pill's distance in squares.
+-- The pill on his square stops every shell that reaches it, so a shell in
+-- the air with that square on its line has not landed yet.
+
+-- Brain ticks until the man at (wx, wy), moving (vx, vy) wu a brain tick
+-- (perception's measure), steps off square (mx, my); nil = standing still.
+local function man_exit_ticks(wx, wy, vx, vy, mx, my)
+  vx, vy = vx or 0, vy or 0
+  if (vx == 0 and vy == 0) or not wx then return nil end
+  local function axis(p, v, lo)
+    if v > 0 then return (lo + 256 - p) / v end
+    if v < 0 then return (p - lo) / -v end
+    return math.huge
+  end
+  local tx = axis(wx, vx, mx * 256)
+  local ty = axis(wy, vy, my * 256)
+  return math.max(0, math.floor(math.min(tx, ty)))
+end
+
+-- Does a shell walking from (sx, sy) by (vx, vy) a move, for `moves`
+-- moves, reach square (mx, my) first? A wall, half wall, forest, boat,
+-- another live pill, or a tank in its hit circle (not the shooter's) stops
+-- it. Returns the move it enters the square, or nil.
+local function shell_walk_hits(world, info, sx, sy, vx, vy, moves, mx, my, owner)
+  local R2 = (C.TANK_HIT_RADIUS_WU or 112) ^ 2
+  local tanks = {}
+  if info then
+    if info.tankx and owner ~= info.player_number then
+      tanks[#tanks + 1] = { info.tankx, info.tanky }
+    end
+    local OT = rawget(_G, "OBJECT_TANK")
+    for _, ob in ipairs(info.objects or {}) do
+      if OT and ob.type == OT and ob.x and ob.y and ob.idnum ~= owner then
+        tanks[#tanks + 1] = { ob.x, ob.y }
+      end
+    end
+  end
+  local lmx, lmy = math.floor(sx / 256), math.floor(sy / 256)
+  if lmx == mx and lmy == my then return 0 end
+  for k = 1, moves do
+    sx, sy = sx + vx, sy + vy
+    local smx, smy = math.floor(sx / 256), math.floor(sy / 256)
+    if smx == mx and smy == my then return k end
+    if smx ~= lmx or smy ~= lmy then
+      lmx, lmy = smx, smy
+      local tt = U.ttype(smx, smy)
+      if tt == C.T_BUILDING or tt == C.T_HALFBUILD or tt == C.T_FOREST or tt == C.T_BOAT then
+        return nil
+      end
+      local lst = world.pill_at[smy * 256 + smx]
+      if lst then
+        for i = 1, #lst do
+          local p = lst[i].pill
+          if p and (p.health or 0) > 0 and not p.in_tank then return nil end
+        end
+      end
+    end
+    for i = 1, #tanks do
+      local dx, dy = sx - tanks[i][1], sy - tanks[i][2]
+      if dx * dx + dy * dy <= R2 then return nil end
+    end
+  end
+  return nil
+end
+
+function M.inflight_hold(world, info, man)
+  local mx, my = man and man.mx, man and man.my
+  if not (world and mx and my and world.pill_at) then return nil end
+  -- 1. a live hostile pill on his square.
+  local here = false
+  local lst = world.pill_at[my * 256 + mx]
+  if lst then
+    for i = 1, #lst do
+      local p = lst[i].pill
+      if p and (p.health or 0) > 0 and not p.in_tank and p.owner == "hostile" then
+        here = true
+        break
+      end
+    end
+  end
+  if not here then return nil end
+  -- 2. a dead pill near his square.
+  local R = C.LGM_FIRE_INFLIGHT_DEAD_PILL_RADIUS or 0
+  local R2, dead_d2 = R * R, nil
+  for _, p in pairs(world.pills or {}) do
+    if (p.health or 0) <= 0 and not p.in_tank and p.mx and p.my then
+      local dx, dy = p.mx - mx, p.my - my
+      local d2 = dx * dx + dy * dy
+      if d2 <= R2 and (not dead_d2 or d2 < dead_d2) then dead_d2 = d2 end
+    end
+  end
+  if not dead_d2 then return nil end
+  -- 3. a shell in the air (lazy require: shot_tracker requires this file).
+  local ST = require("shot_tracker")
+  local OS = rawget(_G, "OBJECT_SHOT") or 1
+  local seen = 0
+  for _, ob in ipairs(info and info.objects or {}) do
+    if ob.type == OS and ob.x and ob.y then seen = seen + 1 end
+  end
+  local own = ST.in_flight_count()
+  if seen == 0 and own == 0 then return nil end
+  -- 4. a shell that lands on his square before he walks off it.
+  local exit = man_exit_ticks(man.wx, man.wy, man.vx, man.vy, mx, my)
+  local lead = M.lead_scale()
+  local function in_time(k)
+    return exit == nil or math.floor(k * lead + 0.5) <= exit
+  end
+  local N = C.LGM_SHELL_PREDICT_TICKS or 63
+  for _, ob in ipairs(info and info.objects or {}) do
+    if ob.type == OS and ob.x and ob.y then
+      local life = ob.life
+      local moves = (type(life) == "number" and life >= 0 and life <= N) and life or N
+      local vx =  U.bsin_f(ob.angle or 0) * C.SHELL_SPEED
+      local vy = -U.bcos_f(ob.angle or 0) * C.SHELL_SPEED
+      local k = shell_walk_hits(world, info, ob.x + 0.0, ob.y + 0.0, vx, vy, moves, mx, my, ob.owner)
+      if k and in_time(k) then return "seen", k, math.sqrt(dead_d2) end
+    end
+  end
+  if own > 0 then
+    -- Our own shells, as shot_tracker has them: the whole flight from the
+    -- tank at its float angle and the sight it was fired at.
+    local cpf = require("cpathfinder")
+    for _, s in ipairs(ST.shots) do
+      if s.status == "in_flight" and s.tank_fx and s.tank_fy and s.angle then
+        local path = cpf.simulate_shot_angle(s.tank_fx, s.tank_fy, s.angle, cpf.SHOT_TANK, s.sight or 0)
+        if path then
+          local o_mx, o_my = math.floor(s.tank_fx / 256), math.floor(s.tank_fy / 256)
+          for _, q in ipairs(path) do
+            if q.mx == mx and q.my == my then
+              -- Moves left: from where the tracker has the shell now.
+              local cx, cy = s.cur_fx or s.fire_fx, s.cur_fy or s.fire_fy
+              local d = math.sqrt((q.mx * 256 + 128 - cx) ^ 2 + (q.my * 256 + 128 - cy) ^ 2)
+              local k = math.max(0, math.floor(d / C.SHELL_SPEED))
+              if in_time(k) then return "own", k, math.sqrt(dead_d2) end
+              break
+            end
+            if not (q.mx == o_mx and q.my == o_my) then
+              local l2 = world.pill_at[q.my * 256 + q.mx]
+              local stop = false
+              if l2 then
+                for i = 1, #l2 do
+                  local p = l2[i].pill
+                  if p and (p.health or 0) > 0 and not p.in_tank then stop = true break end
+                end
+              end
+              if stop then break end
+            end
+          end
+        end
+      end
+    end
+  end
+  return nil
+end
+
 return M

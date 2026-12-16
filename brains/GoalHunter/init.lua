@@ -9648,6 +9648,17 @@ function Brain.think(info)
             _ev.status = "delay_unconfirmed"
           elseif _shoot_busy or _already_fired then
             _ev.status = "ready_busy"
+          elseif C.LGM_FIRE_INFLIGHT_HOLD and kill_lgm.inflight_hold(world, info, elm) then
+            -- C.LGM_FIRE_INFLIGHT_HOLD: he is inside a live hostile pill
+            -- with dead pills near, and a shell in the air lands on him.
+            _ev.status = "inflight_hold"
+            -- One line when a hold starts (not on a tick after a held tick).
+            if state._inflight_hold_tick ~= now - 1 then
+              local _src, _k, _dd = kill_lgm.inflight_hold(world, info, elm)
+              print2(string.format("LGM_FIRE_INFLIGHT_HOLD t=%d gate=kill lgm=%s at=(%s,%s) shell=%s moves=%s dead_d=%.1f",
+                now, tostring(elm.idnum), tostring(elm.mx), tostring(elm.my), tostring(_src), tostring(_k), _dd or -1))
+            end
+            state._inflight_hold_tick = now
           else
             _ev.status = "shooting"
             taps = bit.bor(taps, KEY_SHOOT)
@@ -10421,7 +10432,23 @@ function Brain.think(info)
                 end
               end
             end
-            if lane_ok and blast_ok then
+            -- C.LGM_FIRE_INFLIGHT_HOLD: he is inside a live hostile pill
+            -- with dead pills near, and a shell in the air lands on him.
+            -- (cand's square is his seen one here, as the man the hold tests.)
+            local _ift, _ik, _idd
+            if lane_ok and blast_ok and C.LGM_FIRE_INFLIGHT_HOLD then
+              _ift, _ik, _idd = kill_lgm.inflight_hold(world, info, cand)
+              if _ift then
+                clh.verdict = "inflight_hold"
+                -- One line when a hold starts (not on a tick after a held tick).
+                if state._inflight_hold_tick ~= now - 1 then
+                  print2(string.format("LGM_FIRE_INFLIGHT_HOLD t=%d gate=capture lgm=%s at=(%d,%d) shell=%s moves=%d dead_d=%.1f",
+                    now, tostring(cand.idnum), cand.mx, cand.my, _ift, _ik, _idd))
+                end
+                state._inflight_hold_tick = now
+              end
+            end
+            if lane_ok and blast_ok and not _ift then
               taps = bit.bor(taps, KEY_SHOOT)
               _already_fired = true
               clh.verdict = "fire"

@@ -150,6 +150,9 @@ local function make_shot(info, tick)
     tank_fy   = info.tanky,
     angle     = info.tank_angle,
     speed     = speed,
+    -- The gunsight at fire time (1..14; nil = unknown), so a later check
+    -- can simulate this shell's whole flight (kill_lgm.inflight_hold).
+    sight     = info.gunrange,
   }
 end
 
