@@ -264,6 +264,10 @@ typedef struct {
     HostRecReader rd;
     bool        open;     /* a readable host file with a place in byKey */
     bool        started;  /* its reader was opened for its first entry */
+    bool        unreadable; /* it could not be opened then: counted as
+                             * skipped, not as unused */
+    bool        passed;   /* the bot moved to a later place: no entry uses
+                           * this stream again */
     bool        rdOpen;   /* its reader is open now */
     const char *path;
     uint8_t     slot;     /* from its header, kept while the reader is shut */
@@ -295,6 +299,8 @@ static void hsEnd(HostStream *h, int *openCount) {
         h->rdOpen = false;
         (*openCount)--;
     }
+    /* No record waits: its buffer (up to a whole record) is not needed. */
+    if (!h->havePeek) brainRecBufFree(&h->peek);
 }
 
 static void hsReadPeek(HostStream *h, BrainRecMergeStats *st, int *openCount) {
@@ -320,17 +326,18 @@ static void hsReadPeek(HostStream *h, BrainRecMergeStats *st, int *openCount) {
 }
 
 /* Open the stream's reader for its first entry and read its first record.
- * A file that cannot be opened now (too many are open, or it changed since
- * it was listed) is counted as not readable. */
+ * While HOSTREC_MERGE_MAX_FILES readers are open the stream is not started:
+ * a later entry tries again, when another stream has reached its end. A
+ * file that cannot be opened now (it changed since it was listed) is
+ * counted as not readable. */
 static void hsStart(HostStream *h, BrainRecMergeStats *st, int *openCount) {
+    if (*openCount >= HOSTREC_MERGE_MAX_FILES) return;
     h->started = true;
-    if (*openCount >= HOSTREC_MERGE_MAX_FILES ||
-        !hostRecReaderOpen(&h->rd, h->path)) {
-        fprintf(stderr, "brain_record_merge: skipped '%s' (%s)\n", h->path,
-                *openCount >= HOSTREC_MERGE_MAX_FILES
-                    ? "too many host files open at once"
-                    : "not a readable host recording");
+    if (!hostRecReaderOpen(&h->rd, h->path)) {
+        fprintf(stderr, "brain_record_merge: skipped '%s' (not a readable "
+                        "host recording)\n", h->path);
         h->eof = true;
+        h->unreadable = true;
         if (st->hostFiles > 0) st->hostFiles--;
         st->hostFilesSkipped++;
         return;
@@ -341,16 +348,6 @@ static void hsStart(HostStream *h, BrainRecMergeStats *st, int *openCount) {
     h->rdOpen = true;
     (*openCount)++;
     hsReadPeek(h, st, openCount);
-}
-
-/* What a stream can give a marker whose last input is lpi (the stream
- * moved forward to lpi + 1 first): 3 a record at or past lpi, 2 its first
- * record one think ahead, 1 a record a few thinks old, 0 nothing. */
-static int hsClass(const HostStream *h, uint32_t lpi) {
-    if (h->haveCur && h->curSeq >= lpi) return 3;
-    if (!h->haveCur && h->havePeek && h->peekSeq <= lpi + 3u) return 2;
-    if (h->haveCur && lpi - h->curSeq <= BRAINREC_MERGE_STALE_MAX) return 1;
-    return 0;
 }
 
 /* Move cur forward to the latest record with seq <= target. */
@@ -365,6 +362,16 @@ static void hsAdvance(HostStream *h, uint32_t target, BrainRecMergeStats *st,
         h->curUsed = h->peekUsed;
         hsReadPeek(h, st, openCount);
     }
+}
+
+/* What a stream can give a marker whose last input is lpi (the stream
+ * moved forward to lpi + 1 first): 3 a record at or past lpi, 2 its first
+ * record one think ahead, 1 a record a few thinks old, 0 nothing. */
+static int hsClass(const HostStream *h, uint32_t lpi) {
+    if (h->haveCur && h->curSeq >= lpi) return 3;
+    if (!h->haveCur && h->havePeek && h->peekSeq <= lpi + 3u) return 2;
+    if (h->haveCur && lpi - h->curSeq <= BRAINREC_MERGE_STALE_MAX) return 1;
+    return 0;
 }
 
 static bool writeAll(BrainRecOut *f, const void *p, size_t n) {
@@ -602,10 +609,18 @@ bool brainRecMergeFiles(const char *btrPath, const char *const *hostFiles,
                              * number only rises, so a started stream of
                              * another place gives nothing more: close its
                              * file. */
-                            if (c->rdOpen) hsEnd(c, &openCount);
+                            if (c->started && !c->passed) {
+                                c->passed = true;
+                                c->havePeek = false;
+                                c->haveCur = false;
+                                hsEnd(c, &openCount);
+                                brainRecBufFree(&c->cur);
+                                brainRecBufFree(&c->peek);
+                            }
                             continue;
                         }
                         if (!c->started) hsStart(c, st, &openCount);
+                        if (!c->started) continue;   /* too many open */
                         hsAdvance(c, lpi + 1, st, &openCount);
                         cc = hsClass(c, lpi);
                         if (cc > cls ||
@@ -665,7 +680,9 @@ bool brainRecMergeFiles(const char *btrPath, const char *const *hostFiles,
         goto done;
     }
     for (i = 0; i < hostCount; i++) {
-        if (hs[i].open && hs[i].fills == 0) st->hostFilesUnused++;
+        if (hs[i].open && !hs[i].unreadable && hs[i].fills == 0) {
+            st->hostFilesUnused++;
+        }
     }
     if (!brainRecOutClose(out)) { out = NULL; goto writeFail; }
     out = NULL;

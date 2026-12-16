@@ -694,6 +694,9 @@ static void processCmdStdin(CmdStdin *cs) {
                         "cmd-stdin: line %d: op '%s' not valid in WinBoloDS mode\n",
                         cmd.lineNumber, cmdOpName(cmd.op));
                 threadsReleaseMutex();
+                /* The child's thread ends first: the exit handler of the
+                 * child client reads what that thread owns. */
+                dsBotChildStop();
                 exit(2);
         }
         threadsReleaseMutex();

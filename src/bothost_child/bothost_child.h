@@ -292,9 +292,14 @@ bool botHostRelayParseBody(const uint8_t *body, uint16_t bodyLen,
  * at most once a game tick (GAME_TICK_LENGTH 10 ms: 100 a second), and a
  * datagram is at most UDP_MAX_SEND (1232) bytes: 16 bots send at most
  * 16 * 100 * 1232 = about 1.9 MiB a second, and far less in a real game
- * (an input datagram is mostly well under 200 bytes). 4 MiB a second is
- * twice that most, with room for the control socket. */
-#define BOT_HOST_RELAY_MAX_BYTES_PER_SEC (4u * 1024u * 1024u)
+ * (an input datagram is mostly well under 200 bytes). The child also
+ * uploads its recordings through the relay, as fast as the bulk channel
+ * takes them (its window is 2048 frames of 640 bytes, 1.25 MiB in flight,
+ * sent again each millisecond on a fast link), and a limit near the bots'
+ * rate dropped most of that with the child's acks. 64 MiB a second is
+ * above what an upload sends and still bounds a child that sends without
+ * pause. */
+#define BOT_HOST_RELAY_MAX_BYTES_PER_SEC (64u * 1024u * 1024u)
 /* The datagrams the poller takes from one socket on each pass, so a flood
  * on one socket does not keep it from the others or from its stop. */
 #define BOT_HOST_RELAY_RECV_PER_PASS 64
@@ -637,6 +642,10 @@ void botHostChildClientPoll(void);
 void botHostChildClientStop(bool tellServer);
 /* A stopped child has not ended yet: botHostChildClientPoll reaps it. */
 bool botHostChildClientReaping(void);
+/* Ends now each child told to quit that still runs, without the rest of
+ * its 2 s: for a caller that will not call botHostChildClientPoll again
+ * for a time (the player went back to the menus). */
+void botHostChildClientKillKept(void);
 /* For the tests: keep p as a stopped child (no relay) until it ends, as
  * botHostChildClientStop does. False when the list is full. */
 bool botHostChildClientReapForTest(BotHostChildProc *p);

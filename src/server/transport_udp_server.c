@@ -160,12 +160,14 @@ void srvSendTo(const uint8_t *buf, int len, const BoloAddr *addr) {
  * skip the source lookup srvSendTo makes: it reads the client and spectator
  * tables, which another thread may change under the mutex. The system picks
  * the source. They still pass through the outbound impairment layer, by the
- * same srvImpairPeer rule as srvSendTo: with lanonly=1 the tracker, an
- * Internet peer, gets no test lag. srvImpairPeer reads only the impairment
- * settings and the -bothosts list, both set before the server starts. */
+ * same address rule as srvSendTo: with lanonly=1 the tracker, an Internet
+ * peer, gets no test lag. srvImpairPeerFixed reads only the impairment
+ * settings and the -bothosts list, both set before the server starts; it
+ * leaves out srvImpairPeer's look at the connected Bot Hosts and clients,
+ * which another thread may change under the mutex. */
 void srvSendToNoSource(const uint8_t *buf, int len, const BoloAddr *addr) {
     if (netImpairEnabled(&srvImpairOut) &&
-        srvImpairPeer(&srvImpairOut, addr) &&
+        srvImpairPeerFixed(&srvImpairOut, addr) &&
         netImpairOffer(&srvImpairOut, buf, len, addr, srvNow())) {
         return;
     }

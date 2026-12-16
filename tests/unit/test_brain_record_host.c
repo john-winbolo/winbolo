@@ -1629,12 +1629,24 @@ int run_brainrec_host_upload_file_cap(void) {
 static int tbrRecOps(int h, uint8_t *ops, int max);
 static int tbrRecOpCount(const uint8_t *ops, int n, uint8_t op);
 
-/* More host files than one merge holds open at once (64) are all used: a
- * file is opened when the .btr first has an entry for it. Here 70 files
- * come and the one the .btr has entries for is the last. Before, the files
- * past the 64th were skipped, so this block failed each time it was sent. */
+static void tbrPlanFive(int i, TbrBot *bots, int n) {
+    int k;
+    for (k = 1; k < n; k++) {
+        bots[k].hosted = true;
+        bots[k].gen = 5;
+        bots[k].lpi = 20u + 2u * (uint32_t)i;
+    }
+}
+
+/* More host files than one merge holds open at once (64) do not make the
+ * merge fail. Here 5 bots each have 14 files for the same place, 70 in
+ * all, and every one is wanted at the first frame: 64 open, the other 6
+ * wait until one reaches its end. No file counts as not readable, and
+ * every entry is filled. Before, the files past the 64th were skipped and
+ * the block failed each time it was sent. */
 int run_brainrec_host_merge_many_files(void) {
-    enum { N = 70 };
+    enum { BOTS = 5, PER = 14, N = BOTS * PER };
+    static const uint8_t slots[1 + BOTS] = {0, 1, 2, 3, 4, 5};
     static char paths[N][1200];
     const char *list[N];
     char sess[1024], host[1024], btr[1200], out[1200];
@@ -1643,22 +1655,18 @@ int run_brainrec_host_merge_many_files(void) {
     int i;
     bool ok;
 
+    UT_ASSERT(N > HOSTREC_MERGE_MAX_FILES);
     UT_ASSERT(utScratchPath(sess, sizeof(sess), "manysess"));
     UT_ASSERT(utScratchPath(host, sizeof(host), "manyhost"));
-    UT_ASSERT(tbrSession(sess));
+    UT_ASSERT(tbrRecord(sess, slots, 1 + BOTS, 6, tbrPlanFive));
     UT_ASSERT(SDL_CreateDirectory(host));
-    /* 69 files of other bots and places, then bot 1 at place 5. */
-    for (i = 0; i < N - 1; i++) {
-        uint8_t slot = (uint8_t)(2 + i / 14);
-        uint16_t gen = (uint16_t)(1 + i % 14);
-        snprintf(paths[i], sizeof(paths[i]), "%s/bot%u_g%u.hbr", host,
-                 (unsigned)slot, (unsigned)gen);
-        UT_ASSERT(tbrHostFile(paths[i], slot, gen, 20, 30));
+    for (i = 0; i < N; i++) {
+        uint8_t slot = (uint8_t)(1 + i / PER);
+        snprintf(paths[i], sizeof(paths[i]), "%s/bot%u_g5_p%d.hbr", host,
+                 (unsigned)slot, i % PER);
+        UT_ASSERT(tbrHostFile(paths[i], slot, 5, 20, 30));
         list[i] = paths[i];
     }
-    snprintf(paths[N - 1], sizeof(paths[N - 1]), "%s/bot1_g5.hbr", host);
-    UT_ASSERT(tbrHostFile(paths[N - 1], 1, 5, 20, 30));
-    list[N - 1] = paths[N - 1];
 
     snprintf(btr, sizeof(btr), "%s/%s", sess, BRAINREC_FILENAME);
     snprintf(out, sizeof(out), "%s/merged.tmp", sess);
@@ -1669,17 +1677,17 @@ int run_brainrec_host_merge_many_files(void) {
     UT_ASSERT_MSG(st.hostFiles == N && st.hostFilesSkipped == 0,
                   "files %u skipped %u", (unsigned)st.hostFiles,
                   (unsigned)st.hostFilesSkipped);
-    UT_ASSERT_MSG(st.markers == 6 && st.filled + st.stale == 6,
+    UT_ASSERT_MSG(st.markers == 6 * BOTS && st.filled + st.stale == 6 * BOTS,
                   "markers %u filled %u stale %u", (unsigned)st.markers,
                   (unsigned)st.filled, (unsigned)st.stale);
-    UT_ASSERT_MSG(st.hostFilesUnused == N - 1, "unused %u",
-                  (unsigned)st.hostFilesUnused);
+    UT_ASSERT(brainRecMergeVerdict(ok, &st) != BOT_HOST_REC_FAIL_UNREADABLE);
     UT_ASSERT(tbrCountFrames(out) == 6);
     return 0;
 }
 
 /* Host files that hold more than one merge reads make the merge fail: the
- * .btr stays as it was and no merged file is left. Before, the merge
+ * merge gives no merged file (brainRecMergeDir replaces the .btr only with
+ * one). Before, the merge
  * stopped reading, left the later entries empty and reported success. The
  * host is told MERGED with the reason, so it does not send the block again. */
 int run_brainrec_host_merge_too_big_fails(void) {
@@ -1709,7 +1717,6 @@ int run_brainrec_host_merge_too_big_fails(void) {
     UT_ASSERT(!ok);
     UT_ASSERT(st.hostBytesCapped);
     UT_ASSERT(!tbrExists(out));
-    UT_ASSERT(tbrCountFrames(btr) == 6);
     r = brainRecMergeVerdict(ok, &st);
     UT_ASSERT_MSG(r == BOT_HOST_REC_FAIL_TOO_BIG, "reason %u", (unsigned)r);
     UT_ASSERT(brainRecMergeAckState(r) == BOT_HOST_REC_ACK_MERGED);
@@ -1846,6 +1853,122 @@ int run_brainrec_host_upload_refused_at_once(void) {
     UT_ASSERT_MSG(acksLate == 1, "ACKs after a late piece %d", acksLate);
     UT_ASSERT(startedAgain);
     UT_ASSERT(leftoverGone);
+    return 0;
+}
+
+/* Send one whole file of a block to the server as one upload piece.
+ * Returns its size, 0 when it cannot be read. */
+static uint32_t tbrUploadFile(const char *block, const char *name,
+                              const char *path) {
+    static uint8_t buf[256 * 1024];
+    BulkStreamHeader hd;
+    FILE *f = fopen(path, "rb");
+    size_t n;
+    if (f == NULL) return 0;
+    n = fread(buf, 1, sizeof(buf), f);
+    fclose(f);
+    if (n == 0 || n == sizeof(buf)) return 0;
+    memset(&hd, 0, sizeof(hd));
+    hd.kind = BULK_KIND_REC_CHUNK;
+    hd.gen = (uint32_t)n;        /* the whole file's size */
+    hd.totalSize = (uint32_t)n;  /* this piece */
+    snprintf(hd.path, sizeof(hd.path), "%s/%s/0", block, name);
+    hd.pathLen = (uint8_t)strlen(hd.path);
+    serverBotRecPiece(0, &hd, buf);
+    return (uint32_t)n;
+}
+
+/* A whole upload through the server: the pieces, the DONE, the merge on
+ * its thread and the ACK. The host sends a file for a bot the server put
+ * on it, and one for a bot the server never put on it. The first fills its
+ * entries; the second is kept as a raw copy under another name and is not
+ * merged. Before, the merge took every file whose entries carried the
+ * host's name, so a host could fill entries of another host that gave the
+ * same name. */
+int run_brainrec_host_upload_only_placed_bots(void) {
+    static BotHostConn saved;
+    static const char *block = "ut652_placed_block";
+    BotHostConn *hc = &udpServer.botHosts[0];
+    char sess[256], host[1024], p1[1200], p2[1200], btr[400], out[400];
+    char raw[400];
+    const char *list[1];
+    ControlEvent evt;
+    BrainRecMergeStats st;
+    uint8_t ops[64];
+    char err[256];
+    uint32_t n1, n2;
+    int i, acks = 0, rawCount = 0, notPlaced = 0;
+    char **names;
+    bool sessMade, merged;
+
+    (void)SDL_CreateDirectory("debug_sessions");
+    snprintf(sess, sizeof(sess), "debug_sessions/%s", block);
+    (void)brainRecRemoveTree("debug_sessions", sess, NULL, NULL);
+    sessMade = tbrSession(sess);   /* bot 1 hosted at place 5, "testhost" */
+    UT_ASSERT(sessMade);
+    UT_ASSERT(utScratchPath(host, sizeof(host), "placedhost"));
+    UT_ASSERT(SDL_CreateDirectory(host));
+    snprintf(p1, sizeof(p1), "%s/bot1_g5.hbr", host);
+    snprintf(p2, sizeof(p2), "%s/bot2_g9.hbr", host);
+    UT_ASSERT(tbrHostFile(p1, 1, 5, 20, 30));
+    UT_ASSERT(tbrHostFile(p2, 2, 9, 20, 30));
+
+    saved = *hc;
+    memset(hc, 0, sizeof(*hc));
+    channelMuxInit(&hc->channelMux);
+    SDL_strlcpy(hc->name, "testhost", sizeof(hc->name));
+    hc->connected = true;
+    hc->connId = 23;
+
+    /* The block is open while the server puts bot 1 on the host. */
+    transportUdpServerRecOpen(sess, 0);
+    serverBotRecNoteAsked(block, 0);
+    serverBotRecNotePlaced(0, 1, 5);
+    transportUdpServerRecClose();
+
+    n1 = tbrUploadFile(block, "bot1_g5.hbr", p1);
+    n2 = tbrUploadFile(block, "bot2_g9.hbr", p2);
+    memset(&evt, 0, sizeof(evt));
+    evt.type = CTRL_BOT_HOST_REC;
+    evt.u.botHostRec.op = BOT_HOST_REC_OP_DONE;
+    evt.u.botHostRec.a = 2;
+    evt.u.botHostRec.b = n1 + n2;
+    SDL_strlcpy(evt.u.botHostRec.block, block, sizeof(evt.u.botHostRec.block));
+    serverBotRecOnControl(0, &evt);
+
+    /* The merge runs on its own thread; the service takes its result. */
+    for (i = 0; i < 500 && acks == 0; i++) {
+        int n;
+        serverBotRecService(NULL, true);
+        n = tbrRecOps(0, ops, 64);
+        acks = tbrRecOpCount(ops, n, BOT_HOST_REC_OP_ACK);
+        if (acks == 0) SDL_Delay(10);
+    }
+    *hc = saved;
+
+    snprintf(raw, sizeof(raw), "%s/%s", sess, BRAINREC_HOST_RAW_DIR);
+    names = SDL_GlobDirectory(raw, "*", 0, &rawCount);
+    for (i = 0; names != NULL && i < rawCount; i++) {
+        if (strstr(names[i], "bot2_g9.hbr.notplaced") != NULL) notPlaced++;
+    }
+    SDL_free(names);
+
+    /* Every entry of bot 1 was filled: a second merge of its file finds no
+     * marker left. */
+    snprintf(btr, sizeof(btr), "%s/%s", sess, BRAINREC_FILENAME);
+    snprintf(out, sizeof(out), "%s/again.tmp", sess);
+    list[0] = p1;
+    err[0] = '\0';
+    merged = brainRecMergeFiles(btr, list, 1, out, "testhost", &st, err,
+                                sizeof(err));
+    (void)brainRecRemoveTree("debug_sessions", sess, NULL, NULL);
+
+    UT_ASSERT(n1 > 0 && n2 > 0);
+    UT_ASSERT_MSG(acks == 1, "ACKs %d", acks);
+    UT_ASSERT_MSG(rawCount == 2, "raw copies %d", rawCount);
+    UT_ASSERT_MSG(notPlaced == 1, "not placed copies %d", notPlaced);
+    UT_ASSERT_MSG(merged, "second merge: %s", err);
+    UT_ASSERT_MSG(st.markers == 0, "markers left %u", (unsigned)st.markers);
     return 0;
 }
 

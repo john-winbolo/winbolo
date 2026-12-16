@@ -320,28 +320,51 @@ int run_bot_host_rec_upload_asked(void) {
     UT_ASSERT(botHostRecAskedUpload(&a, "blk001", "hostA", "10.0.0.1", true) ==
               BOT_HOST_REC_UPLOAD_OK);
 
-    /* Merges that fail are counted: after BOT_HOST_REC_MERGES_MAX of them
-     * the block is refused. Another host's count is its own. */
+    /* Merges are counted for an address and kind, whatever name the host
+     * gives: after BOT_HOST_REC_MERGES_MAX of them the block is refused to
+     * every name at that address. Another address has its own count. */
     botHostRecAskedNote(&a, "blk001", "hostB", "10.0.0.3", false);
+    botHostRecAskedNote(&a, "blk001", "hostA2", "10.0.0.1", true);
     for (i = 0; i < BOT_HOST_REC_MERGES_MAX; i++) {
         UT_ASSERT(botHostRecAskedUpload(&a, "blk001", "hostA", "10.0.0.1",
                                         true) == BOT_HOST_REC_UPLOAD_OK);
-        botHostRecAskedMergeStarted(&a, "blk001", "hostA", "10.0.0.1", true);
+        botHostRecAskedMergeStarted(&a, "blk001",
+                                    (i % 2) == 0 ? "hostA" : "hostA2",
+                                    "10.0.0.1", true);
     }
     UT_ASSERT(botHostRecAskedUpload(&a, "blk001", "hostA", "10.0.0.1", true) ==
+              BOT_HOST_REC_UPLOAD_TOO_MANY);
+    UT_ASSERT(botHostRecAskedUpload(&a, "blk001", "hostA2", "10.0.0.1", true) ==
               BOT_HOST_REC_UPLOAD_TOO_MANY);
     UT_ASSERT(botHostRecAskedUpload(&a, "blk001", "hostB", "10.0.0.3", false) ==
               BOT_HOST_REC_UPLOAD_OK);
 
-    /* A merge that succeeded: the block is not taken again. */
-    botHostRecAskedMergeStarted(&a, "blk001", "hostB", "10.0.0.3", false);
-    botHostRecAskedMergeDone(&a, "blk001", "hostB", "10.0.0.3", false);
-    UT_ASSERT(botHostRecAskedUpload(&a, "blk001", "hostB", "10.0.0.3", false) ==
-              BOT_HOST_REC_UPLOAD_MERGED);
-    /* A second note of the same block and host keeps what is known. */
-    botHostRecAskedNote(&a, "blk001", "hostB", "10.0.0.3", false);
-    UT_ASSERT(botHostRecAskedUpload(&a, "blk001", "hostB", "10.0.0.3", false) ==
-              BOT_HOST_REC_UPLOAD_MERGED);
+    /* A host's files are merged only for the bots the server put on it
+     * while the block was open. */
+    UT_ASSERT(!botHostRecAskedPlaced(&a, "blk001", "hostB", "10.0.0.3", false,
+                                     3, 7));
+    UT_ASSERT(botHostRecAskedPlace(&a, "blk001", "hostB", "10.0.0.3", false,
+                                   3, 7));
+    UT_ASSERT(botHostRecAskedPlaced(&a, "blk001", "hostB", "10.0.0.3", false,
+                                    3, 7));
+    UT_ASSERT(!botHostRecAskedPlaced(&a, "blk001", "hostB", "10.0.0.3", false,
+                                     3, 8));
+    UT_ASSERT(!botHostRecAskedPlaced(&a, "blk001", "hostB", "10.0.0.3", false,
+                                     4, 7));
+    UT_ASSERT(!botHostRecAskedPlaced(&a, "blk001", "hostA", "10.0.0.1", true,
+                                     3, 7));
+    UT_ASSERT(!botHostRecAskedPlace(&a, "blk009", "hostB", "10.0.0.3", false,
+                                    3, 7));
+
+    /* One address may hold BOT_HOST_REC_NAMES_MAX names for one block:
+     * more names do not push other hosts' entries out. */
+    for (i = 0; i < BOT_HOST_REC_NAMES_MAX + 4; i++) {
+        SDL_snprintf(block, sizeof(block), "name%02d", i);
+        botHostRecAskedNote(&a, "blk002", block, "10.0.0.9", false);
+    }
+    UT_ASSERT(botHostRecAskedHas(&a, "blk002", "name00", "10.0.0.9", false));
+    SDL_snprintf(block, sizeof(block), "name%02d", BOT_HOST_REC_NAMES_MAX);
+    UT_ASSERT(!botHostRecAskedHas(&a, "blk002", block, "10.0.0.9", false));
 
     /* Old entries make room for new ones; the newest are kept. */
     for (i = 0; i < BOT_HOST_REC_ASKED_MAX + 10; i++) {

@@ -165,7 +165,7 @@ uint32_t udpServerRecvDropCount(void) {
 NetImpair srvImpairIn;
 NetImpair srvImpairOut;
 
-bool srvImpairPeer(const NetImpair *ni, const BoloAddr *addr) {
+bool srvImpairPeerFixed(const NetImpair *ni, const BoloAddr *addr) {
     struct in_addr v4;
     if (!ni->cfg.lanOnly) {
         return true;
@@ -195,6 +195,12 @@ bool srvImpairPeer(const NetImpair *ni, const BoloAddr *addr) {
             }
         }
     }
+    return true;
+}
+
+bool srvImpairPeer(const NetImpair *ni, const BoloAddr *addr) {
+    if (!srvImpairPeerFixed(ni, addr)) return false;
+    if (!ni->cfg.lanOnly) return true;
     /* A connected Bot Host that is not a player's (one taken by the key,
      * or the server's own child) and each of its bot connections: the same
      * rule. Here the port must match too, as such a host can be on the

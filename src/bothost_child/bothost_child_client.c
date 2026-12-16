@@ -991,6 +991,21 @@ void botHostChildClientStop(bool tellServer) {
     childReset();
 }
 
+void botHostChildClientKillKept(void) {
+    uint32_t now = (uint32_t)SDL_GetTicks();
+    ChildLost *n;
+    int i;
+    for (i = 0; i < CHILD_REAP_MAX; i++) {
+        if (childReaps[i].proc != NULL && childReaps[i].killDue) {
+            childReaps[i].killAtMs = now;
+        }
+    }
+    for (n = childLost; n != NULL; n = n->next) {
+        if (n->killDue) n->killAtMs = now;
+    }
+    childReapPoll();
+}
+
 bool botHostChildClientReaping(void) {
     int i;
     for (i = 0; i < CHILD_REAP_MAX; i++) {

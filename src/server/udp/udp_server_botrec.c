@@ -148,6 +148,11 @@ typedef struct {
     char         markerHost[JOIN_BOT_HOST_NAME_LEN];
     /* The host's address as text, for the table of asked blocks. */
     char         addrText[BOT_HOST_REC_ASKED_ADDR];
+    /* The bot places the server put on this host while the block was open
+     * (a copy, for the merge thread): only their files are merged. */
+    int          placeCount;
+    uint8_t      placeSlot[BOT_HOST_REC_PLACES_MAX];
+    uint16_t     placeGen[BOT_HOST_REC_PLACES_MAX];
     char         block[BOT_HOST_REC_BLOCK_LEN];
     char         sessionDir[FILENAME_MAX];
     char         stage[600];
@@ -210,10 +215,37 @@ static void recHostAddrText(const BotHostConn *hc, char *out, size_t sz) {
 void serverBotRecNoteAsked(const char *block, int h) {
     char addr[BOT_HOST_REC_ASKED_ADDR];
     const BotHostConn *hc;
+    int s;
     if (h < 0 || h >= MAX_BOT_HOSTS) return;
     hc = &udpServer.botHosts[h];
     recHostAddrText(hc, addr, sizeof(addr));
     botHostRecAskedNote(&s_asked, block, hc->name, addr, hc->playerHost);
+    /* The bots already on the host when the block opens are recorded into
+     * it too. */
+    for (s = 0; s < MAX_TANKS; s++) {
+        const BotHostSeat *seat = &udpServer.botSeats[s];
+        if (seat->state == BOT_SEAT_LOCAL || seat->host != h) continue;
+        (void)botHostRecAskedPlace(&s_asked, block, hc->name, addr,
+                                   hc->playerHost, (uint8_t)s,
+                                   seat->placeGen);
+    }
+}
+
+void serverBotRecNotePlaced(int h, uint8_t slot, uint16_t gen) {
+    char addr[BOT_HOST_REC_ASKED_ADDR];
+    const BotHostConn *hc;
+    if (h < 0 || h >= MAX_BOT_HOSTS || !s_open || s_block[0] == '\0') return;
+    hc = &udpServer.botHosts[h];
+    recHostAddrText(hc, addr, sizeof(addr));
+    /* The host may be placed before its OPEN is sent. */
+    botHostRecAskedNote(&s_asked, s_block, hc->name, addr, hc->playerHost);
+    if (!botHostRecAskedPlace(&s_asked, s_block, hc->name, addr,
+                              hc->playerHost, slot, gen)) {
+        fprintf(stderr, "[bothost] the recording of bot %u on Bot Host "
+                        "\"%s\" in %s will not be merged: the host has had "
+                        "%d bot places in this block\n", (unsigned)slot,
+                hc->name, s_block, BOT_HOST_REC_PLACES_MAX);
+    }
 }
 
 static void recSend(int h, uint8_t op, uint8_t flags, uint8_t state,
@@ -483,7 +515,9 @@ void serverBotRecOnControl(int h, const ControlEvent *evt) {
             if (strcmp(block, hc->recBlock) != 0) {
                 /* Nothing of it came (a block of empty files, or every piece
                  * was lost): an empty upload is still a whole one when it
-                 * has no bytes. */
+                 * has no bytes. What came of another block is deleted, not
+                 * left on the disk with no upload to use it. */
+                recDropStage(hc);
                 recResetUpload(hc);
                 if (evt->u.botHostRec.b != 0 || evt->u.botHostRec.bHi != 0) {
                     recSendAck(h, BOT_HOST_REC_FAIL_BROKEN, 0, 0, block);
@@ -577,17 +611,11 @@ static void recStartBlock(BotHostConn *hc, const char *block) {
                             "refused\n", hc->name, block);
             hc->recNoSession = true;
             return;
-        case BOT_HOST_REC_UPLOAD_MERGED:
-            fprintf(stderr, "[bothost] Bot Host \"%s\" sent recordings for "
-                            "%s again; they were merged before, so nothing "
-                            "is written\n", hc->name, block);
-            hc->recNoSession = true;
-            hc->recAlready = true;
-            return;
         case BOT_HOST_REC_UPLOAD_TOO_MANY:
         default:
             fprintf(stderr, "[bothost] Bot Host \"%s\" sent recordings for "
-                            "%s after %d merges of them; no more are taken\n",
+                            "%s after %d merges of that block from its "
+                            "address; no more are taken\n",
                     hc->name, block, BOT_HOST_REC_MERGES_MAX);
             hc->recNoSession = true;
             hc->recAlready = true;
@@ -796,8 +824,51 @@ static void recMergeLog(void *ctx, const char *line) {
     recMergeNote((const char *)ctx, line);
 }
 
+/* Before the merge: a host file for a bot place the server did not put on
+ * this host while the block was open is taken out of the merge. It is
+ * renamed, so the merge keeps it as a raw copy in bothost_raw/ and fills
+ * nothing from it. The marker's host name alone does not stop this: two
+ * hosts can give one name, and a host can take the name of one that left. */
+static void recMergeDropUnplaced(RecMergeJob *j) {
+    char **names;
+    int n = 0, e, dropped = 0;
+    names = SDL_GlobDirectory(j->stage, "*" HOSTREC_EXT, 0, &n);
+    if (names == NULL) return;
+    for (e = 0; e < n; e++) {
+        char path[FILENAME_MAX + 128], to[FILENAME_MAX + 160];
+        HostRecReader r;
+        bool placed = false;
+        int i;
+        if (strchr(names[e], '/') != NULL || strchr(names[e], '\\') != NULL) {
+            continue;
+        }
+        SDL_snprintf(path, sizeof(path), "%s/%s", j->stage, names[e]);
+        if (!hostRecReaderOpen(&r, path)) continue;   /* the merge skips it */
+        for (i = 0; i < j->placeCount; i++) {
+            if (j->placeSlot[i] == r.hdr.slot &&
+                j->placeGen[i] == r.hdr.placeGen) {
+                placed = true;
+                break;
+            }
+        }
+        hostRecReaderClose(&r);
+        if (placed) continue;
+        SDL_snprintf(to, sizeof(to), "%s.notplaced", path);
+        if (SDL_RenamePath(path, to)) dropped++;
+        else (void)SDL_RemovePath(path);
+    }
+    SDL_free(names);
+    if (dropped > 0) {
+        fprintf(stderr, "[bothost] %d recording file(s) from Bot Host \"%s\" "
+                        "for %s are for bots the server did not put on that "
+                        "host; they are not merged\n", dropped, j->hostName,
+                j->block);
+    }
+}
+
 static int SDLCALL recMergeThread(void *data) {
     RecMergeJob *j = (RecMergeJob *)data;
+    recMergeDropUnplaced(j);
     j->ok = brainRecMergeDir(j->sessionDir, j->stage, j->hostName,
                              j->markerHost, &j->st, recMergeLog,
                              j->sessionDir);
@@ -836,6 +907,10 @@ static void recMergeStart(int h) {
      * host cannot fill that folder by sending a block again and again. */
     botHostRecAskedMergeStarted(&s_asked, hc->recBlock, hc->name,
                                 s_job.addrText, hc->playerHost);
+    s_job.placeCount = botHostRecAskedPlaces(&s_asked, hc->recBlock, hc->name,
+                                             s_job.addrText, hc->playerHost,
+                                             s_job.placeSlot, s_job.placeGen,
+                                             BOT_HOST_REC_PLACES_MAX);
     snprintf(s_job.sessionDir, sizeof(s_job.sessionDir), REC_ROOT "/%s",
              hc->recBlock);
     SDL_strlcpy(s_job.stage, hc->recStage, sizeof(s_job.stage));
@@ -914,11 +989,6 @@ static void recMergeFinish(void) {
     s_job.thread = NULL;
     reason = brainRecMergeVerdict(s_job.ok, &s_job.st);
     ack = brainRecMergeAckState(reason);
-    if (ack == BOT_HOST_REC_ACK_MERGED) {
-        /* The block is done for this host: it is not taken again. */
-        botHostRecAskedMergeDone(&s_asked, s_job.block, s_job.markerHost,
-                                 s_job.addrText, s_job.playerHost);
-    }
     {
         char line[1400];
         snprintf(line, sizeof(line), "[bothost] merge of Bot Host \"%s\" into "
@@ -1019,10 +1089,20 @@ void serverBotRecService(ServerSim *sim, bool betweenGames) {
             recSend(h, BOT_HOST_REC_OP_UPLOAD, 0, 0,
                     serverBotHostBulkWide(h), NULL);
         }
+        if (hc->recAckedEarly && !hc->recDoneOwed &&
+            udpServer.tickCount - hc->recRefusedTick >
+                REC_REFUSED_IGNORE_TICKS) {
+            /* A refused upload was answered when it was refused, and the
+             * host sends no DONE for it: after the time in which its late
+             * pieces are dropped, the host no longer counts as sending. */
+            recDropStage(hc);
+            recResetUpload(hc);
+        }
         if (hc->recDoneOwed && hc->recNoSession && hc->recAlready) {
-            /* Merged before, or all its merges are used: sending it again
-             * never helps, so the host is told to mark it uploaded. The
-             * files of each merge are in the session's bothost_raw/. */
+            /* All the merges of this block for its address are used:
+             * sending it again never helps, so the host is told to mark it
+             * uploaded. The files of each merge are in the session's
+             * bothost_raw/. */
             recSendAck(h, BOT_HOST_REC_FAIL_NO_FILL, 0, 0, hc->recBlock);
             recResetUpload(hc);
         } else if (hc->recDoneOwed && hc->recNoSession) {

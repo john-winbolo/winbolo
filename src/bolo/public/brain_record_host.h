@@ -109,10 +109,10 @@ size_t brainRecBodyDropPool(uint8_t *p, size_t len);
 #define HOSTREC_RECORD_MAX     (16u << 20)
 /* Host files one merge holds open at the same time. A file is opened when
  * the .btr first has an entry for its bot and place, and closed at its end
- * or when the bot moved to a later place, so a game needs about one open
- * file a bot. A file that cannot be opened because this many are open is
- * counted as not readable. Each open file holds a zstd window (32 MiB) and
- * two records. */
+ * or when the bot moved to a later place. While this many are open, a file
+ * waits and is opened at a later entry, once another has reached its end;
+ * the entries before that get nothing from it. Each open file holds a zstd
+ * window (32 MiB) and two records. */
 #define HOSTREC_MERGE_MAX_FILES 64
 /* The decompressed host bytes one merge reads, all files together. It
  * bounds the time one upload can keep the merge thread. Past it the merge

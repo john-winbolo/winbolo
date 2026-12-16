@@ -1935,6 +1935,7 @@ int run_brainrec_host_merge_many_files(void);
 int run_brainrec_host_merge_too_big_fails(void);
 int run_brainrec_host_merge_empty_name_is_a_name(void);
 int run_brainrec_host_upload_refused_at_once(void);
+int run_brainrec_host_upload_only_placed_bots(void);
 int run_bot_host_machine_keeps_zero_without_answer(void);
 int run_review652_brain_open_loop_stopped(void);
 int run_review652_chunk_pcall_loop_stopped(void);

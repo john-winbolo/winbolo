@@ -150,6 +150,7 @@ void serverHandleInput(const uint8_t *buf, int len,
             pkt.buttons = INPUT_BTN_DECEL;
             pkt.actions = 0;
             pkt.buildAction = 0;
+            pkt.flags &= (uint8_t)~INPUT_FLAG_GUNSIGHT_MASK;
         }
 
         /* pkt.mapEventAck is not read. It dates from when map events rode

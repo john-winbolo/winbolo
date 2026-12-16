@@ -177,12 +177,22 @@ bool botHostResetLimitTake(BotHostResetLimit *l);
 #define BOT_HOST_REC_ASKED_BLOCK 64
 #define BOT_HOST_REC_ASKED_NAME  32
 #define BOT_HOST_REC_ASKED_ADDR  64
-/* The most merges one host may start for one block: the first and the
- * three more a host tries after a failed one (REC_MAX_FAILS in
- * bothost_rec.c). Each merge keeps a copy of the uploaded files in the
- * session's bothost_raw/ folder, so this bounds what one block can add
- * there. */
-#define BOT_HOST_REC_MERGES_MAX  4
+/* The most merges the hosts of one address and kind may start for one
+ * block, whatever names they give: a host tries a block again up to three
+ * times after a failed merge (REC_MAX_FAILS in bothost_rec.c), and several
+ * hosts can share an address. Each merge keeps a copy of the uploaded
+ * files in the session's bothost_raw/ folder and takes the merge thread,
+ * so this bounds both. */
+#define BOT_HOST_REC_MERGES_MAX  8
+/* The most entries one address and kind may have for one block: a host
+ * that joins again and again under new names cannot push the other hosts'
+ * entries out of the table. */
+#define BOT_HOST_REC_NAMES_MAX   16
+/* The bot places (seat and place number) kept for one entry: the bots the
+ * server put on that host while the block was open. A host's files fill
+ * only these. A bot that moves to a host gets a new place number each
+ * time. */
+#define BOT_HOST_REC_PLACES_MAX  64
 
 typedef struct {
     char    block[BOT_HOST_REC_ASKED_BLOCK];
@@ -190,8 +200,10 @@ typedef struct {
     char    addr[BOT_HOST_REC_ASKED_ADDR];  /* the host's address as text,
                                              * without its port */
     bool    playerHost;
-    bool    merged;   /* a merge of this block for this host succeeded */
     uint8_t merges;   /* merges started for it */
+    uint8_t placeCount;
+    uint8_t placeSlot[BOT_HOST_REC_PLACES_MAX];
+    uint16_t placeGen[BOT_HOST_REC_PLACES_MAX];
 } BotHostRecAskedEntry;
 
 typedef struct {
@@ -204,8 +216,8 @@ typedef struct {
 typedef enum {
     BOT_HOST_REC_UPLOAD_OK = 0,     /* it may send the block */
     BOT_HOST_REC_UPLOAD_NOT_ASKED,  /* the block was never opened to it */
-    BOT_HOST_REC_UPLOAD_MERGED,     /* its merge succeeded before */
-    BOT_HOST_REC_UPLOAD_TOO_MANY    /* BOT_HOST_REC_MERGES_MAX merges ran */
+    BOT_HOST_REC_UPLOAD_TOO_MANY    /* BOT_HOST_REC_MERGES_MAX merges ran
+                                     * for its address and kind */
 } BotHostRecUpload;
 
 void botHostRecAskedInit(BotHostRecAsked *a);
@@ -224,10 +236,23 @@ BotHostRecUpload botHostRecAskedUpload(const BotHostRecAsked *a,
 void botHostRecAskedMergeStarted(BotHostRecAsked *a, const char *block,
                                  const char *host, const char *addr,
                                  bool playerHost);
-/* Note that a merge of the block of that host succeeded. */
-void botHostRecAskedMergeDone(BotHostRecAsked *a, const char *block,
-                              const char *host, const char *addr,
-                              bool playerHost);
+/* Note that the server put the bot of seat slot on that host with place
+ * number gen while block was open. False when the entry is missing or
+ * holds BOT_HOST_REC_PLACES_MAX places. */
+bool botHostRecAskedPlace(BotHostRecAsked *a, const char *block,
+                          const char *host, const char *addr,
+                          bool playerHost, uint8_t slot, uint16_t gen);
+/* True when the server put seat slot on that host with place number gen
+ * while block was open: only then may the host's file for (slot, gen) be
+ * merged. */
+/* Copies the places of that host's entry for block into slots and gens
+ * (room for max each); returns how many. */
+int botHostRecAskedPlaces(const BotHostRecAsked *a, const char *block,
+                          const char *host, const char *addr, bool playerHost,
+                          uint8_t *slots, uint16_t *gens, int max);
+bool botHostRecAskedPlaced(const BotHostRecAsked *a, const char *block,
+                           const char *host, const char *addr,
+                           bool playerHost, uint8_t slot, uint16_t gen);
 
 #ifdef __cplusplus
 }

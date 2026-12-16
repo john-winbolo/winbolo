@@ -268,14 +268,35 @@ static BotHostRecAskedEntry *recAskedFind(const BotHostRecAsked *a,
     return NULL;
 }
 
+/* Entries and merges of one block for one address and kind, all names. */
+static void recAskedAddrTotals(const BotHostRecAsked *a, const char *block,
+                               const char *addr, bool playerHost,
+                               int *entries, int *merges) {
+    int i;
+    *entries = 0;
+    *merges = 0;
+    for (i = 0; i < a->count; i++) {
+        const BotHostRecAskedEntry *e = &a->e[i];
+        if (e->playerHost != playerHost || strcmp(e->block, block) != 0 ||
+            strcmp(e->addr, addr) != 0) {
+            continue;
+        }
+        (*entries)++;
+        *merges += e->merges;
+    }
+}
+
 void botHostRecAskedNote(BotHostRecAsked *a, const char *block,
                          const char *host, const char *addr, bool playerHost) {
     BotHostRecAskedEntry *e;
+    int entries, merges;
     if (a == NULL || block == NULL || host == NULL || addr == NULL ||
         block[0] == '\0') {
         return;
     }
     if (botHostRecAskedHas(a, block, host, addr, playerHost)) return;
+    recAskedAddrTotals(a, block, addr, playerHost, &entries, &merges);
+    if (entries >= BOT_HOST_REC_NAMES_MAX) return;
     if (a->count < BOT_HOST_REC_ASKED_MAX) {
         e = &a->e[a->count++];
     } else {
@@ -297,11 +318,12 @@ bool botHostRecAskedHas(const BotHostRecAsked *a, const char *block,
 BotHostRecUpload botHostRecAskedUpload(const BotHostRecAsked *a,
                                        const char *block, const char *host,
                                        const char *addr, bool playerHost) {
-    const BotHostRecAskedEntry *e =
-        recAskedFind(a, block, host, addr, playerHost);
-    if (e == NULL) return BOT_HOST_REC_UPLOAD_NOT_ASKED;
-    if (e->merged) return BOT_HOST_REC_UPLOAD_MERGED;
-    if (e->merges >= BOT_HOST_REC_MERGES_MAX) return BOT_HOST_REC_UPLOAD_TOO_MANY;
+    int entries, merges;
+    if (recAskedFind(a, block, host, addr, playerHost) == NULL) {
+        return BOT_HOST_REC_UPLOAD_NOT_ASKED;
+    }
+    recAskedAddrTotals(a, block, addr, playerHost, &entries, &merges);
+    if (merges >= BOT_HOST_REC_MERGES_MAX) return BOT_HOST_REC_UPLOAD_TOO_MANY;
     return BOT_HOST_REC_UPLOAD_OK;
 }
 
@@ -312,9 +334,46 @@ void botHostRecAskedMergeStarted(BotHostRecAsked *a, const char *block,
     if (e != NULL && e->merges < 255) e->merges++;
 }
 
-void botHostRecAskedMergeDone(BotHostRecAsked *a, const char *block,
-                              const char *host, const char *addr,
-                              bool playerHost) {
+bool botHostRecAskedPlace(BotHostRecAsked *a, const char *block,
+                          const char *host, const char *addr,
+                          bool playerHost, uint8_t slot, uint16_t gen) {
     BotHostRecAskedEntry *e = recAskedFind(a, block, host, addr, playerHost);
-    if (e != NULL) e->merged = true;
+    int i;
+    if (e == NULL) return false;
+    for (i = 0; i < e->placeCount; i++) {
+        if (e->placeSlot[i] == slot && e->placeGen[i] == gen) return true;
+    }
+    if (e->placeCount >= BOT_HOST_REC_PLACES_MAX) return false;
+    e->placeSlot[e->placeCount] = slot;
+    e->placeGen[e->placeCount] = gen;
+    e->placeCount++;
+    return true;
+}
+
+bool botHostRecAskedPlaced(const BotHostRecAsked *a, const char *block,
+                           const char *host, const char *addr,
+                           bool playerHost, uint8_t slot, uint16_t gen) {
+    const BotHostRecAskedEntry *e =
+        recAskedFind(a, block, host, addr, playerHost);
+    int i;
+    if (e == NULL) return false;
+    for (i = 0; i < e->placeCount; i++) {
+        if (e->placeSlot[i] == slot && e->placeGen[i] == gen) return true;
+    }
+    return false;
+}
+
+int botHostRecAskedPlaces(const BotHostRecAsked *a, const char *block,
+                          const char *host, const char *addr, bool playerHost,
+                          uint8_t *slots, uint16_t *gens, int max) {
+    const BotHostRecAskedEntry *e =
+        recAskedFind(a, block, host, addr, playerHost);
+    int i, n;
+    if (e == NULL || slots == NULL || gens == NULL) return 0;
+    n = e->placeCount < max ? e->placeCount : max;
+    for (i = 0; i < n; i++) {
+        slots[i] = e->placeSlot[i];
+        gens[i] = e->placeGen[i];
+    }
+    return n;
 }

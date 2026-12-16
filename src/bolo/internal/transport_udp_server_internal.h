@@ -1195,6 +1195,13 @@ void serverBotRecPiece(int h, const BulkStreamHeader *hd,
  * block, as an OPEN does: an upload is taken only for such a block. For the
  * unit tests, which send pieces with no OPEN. */
 void serverBotRecNoteAsked(const char *block, int h);
+/* Note that the bot of seat slot was put on host h with place number gen:
+ * only then is host h's recording of (slot, gen) merged into the block
+ * open now. */
+void serverBotRecNotePlaced(int h, uint8_t slot, uint16_t gen);
+/* srvImpairPeer without the tables of connected hosts and clients: for
+ * senders that run outside the server mutex. */
+bool srvImpairPeerFixed(const NetImpair *ni, const BoloAddr *addr);
 void serverSendServerEnglishBroadcast(struct ServerSim *sim,
                                       const char *message);
 void serverSendServerMessage(struct ServerSim *sim, langid id, int argCount,

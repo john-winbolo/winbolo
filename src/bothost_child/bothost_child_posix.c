@@ -98,7 +98,11 @@
  * 400 MB and more, and a host sends a file of up to 4 GiB (its size goes
  * in 32 bits, bothost_rec.c), so the limit is 4 GiB: every file the host
  * can use fits. */
-#define CHILD_FILE_MAX_BYTES ((rlim_t)4 * 1024 * 1024 * 1024)
+#define CHILD_FILE_MAX_BYTES_64 (4ull * 1024ull * 1024ull * 1024ull)
+/* 0 where rlim_t cannot hold it (32 bits): then no limit is set. */
+#define CHILD_FILE_MAX_BYTES \
+    ((rlim_t)CHILD_FILE_MAX_BYTES_64 == CHILD_FILE_MAX_BYTES_64 \
+         ? (rlim_t)CHILD_FILE_MAX_BYTES_64 : (rlim_t)0)
 
 /* The longest the spawn waits for the child's exec (the status pipe): a
  * child that has neither run its program nor written a status by then is
@@ -907,6 +911,7 @@ static void childExec(const char *exe, char *const *argv, ChildSetup *c) {
         (void)sigaction(SIGXFSZ, &ign, NULL);
         /* A limit already lower stays (only root may raise a hard one). */
         if (getrlimit(RLIMIT_FSIZE, &rl) == 0 &&
+            CHILD_FILE_MAX_BYTES != 0 &&
             rl.rlim_max > CHILD_FILE_MAX_BYTES) {
             if (rl.rlim_cur > CHILD_FILE_MAX_BYTES) {
                 rl.rlim_cur = CHILD_FILE_MAX_BYTES;

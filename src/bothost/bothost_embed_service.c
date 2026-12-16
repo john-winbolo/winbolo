@@ -498,6 +498,9 @@ void botHostEmbedService(struct ClientSim *cs) {
     embedStartFor(cs, player, ticket, brain);
 }
 
+/* The longest botHostEmbedLeave waits for the child to end by itself. */
+#define EMBED_LEAVE_WAIT_MS 300u
+
 void botHostEmbedLeave(const char *why) {
     if (embedRestart.waiting && embedHaveRestartTicket) {
         /* The player left while a child waited to start again. */
@@ -508,4 +511,18 @@ void botHostEmbedLeave(const char *why) {
     embedStopNow(true, why != NULL ? why : "the player left the game");
     embedHaveTicket = false;
     embedCs = NULL;
+    /* The child tells the server it leaves, so the server takes its bots
+     * back before the player's own quit: a short wait for that (it takes
+     * the child a few 10 ms). The menus do not call the service, so a
+     * child that still runs after the wait is ended now and not left to
+     * run until the next game. */
+    {
+        Uint64 start = SDL_GetTicks();
+        while (botHostChildClientReaping() &&
+               SDL_GetTicks() - start < EMBED_LEAVE_WAIT_MS) {
+            SDL_Delay(5);
+            botHostChildClientPoll();
+        }
+        if (botHostChildClientReaping()) botHostChildClientKillKept();
+    }
 }
