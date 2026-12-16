@@ -43,6 +43,10 @@ void mapPreviewCamRules(Scene3dFreeCamRules *r) {
   r->keyPanPx = 0.0f;
 }
 
+float mapPreviewCamFov(void) {
+  return scene3dCameraRigFov(MAP_PREVIEW_CAM_SLIDE);
+}
+
 /* How far the rig puts the eye from what it looks at, at this slide, for
  * the picture last framed. */
 static float rigDistance(const MapPreviewCam *c, float slide) {
@@ -105,6 +109,7 @@ static void framingCamera(Scene3dCamera *cam, float cx, float cy, float slide,
   scene3dCameraSetViewport(cam, w, h);
   scene3dCameraSetSlide(cam, slide);
   scene3dCameraSetOffTank(cam, true);
+  scene3dCameraHoldFov(cam, mapPreviewCamFov());
   scene3dCameraUpdate(cam, cx, 0.0f, cy, heading, 0.0f);
   scene3dCameraZoom(cam, zoom);
 }

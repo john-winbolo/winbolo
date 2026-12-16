@@ -268,6 +268,10 @@ void scene3dViewLookStay(Scene3dView *v, bool stay);
  * at every slide (scene3dCameraSetOffTank). Off unless set. */
 void scene3dViewSetOffTank(Scene3dView *v, bool off);
 
+/* Holds the field of view at fov radians at every slide, or 0 for the rig's
+ * own (scene3dCameraHoldFov). 0 unless set. */
+void scene3dViewHoldFov(Scene3dView *v, float fov);
+
 /* Where the camera sits when the snapshot has no living local tank and no
  * item view to follow: map squares, and a heading in radians clockwise from
  * north. A host with no local player (the Log Viewer) calls this every frame

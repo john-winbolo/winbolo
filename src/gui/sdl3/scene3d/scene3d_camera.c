@@ -283,6 +283,18 @@ void scene3dCameraSetOffTank(Scene3dCamera *cam, bool off) {
   cam->offTank = off;
 }
 
+float scene3dCameraRigFov(float slide) {
+  if (!(slide > 0.0f)) slide = 0.0f;
+  if (slide > 1.0f) slide = 1.0f;
+  return lerp(SCENE3D_CAM_CHASE_FOV, SCENE3D_CAM_TOP_FOV,
+              powf(slide, SCENE3D_CAM_FOV_EASE)) *
+         DEG_TO_RAD;
+}
+
+void scene3dCameraHoldFov(Scene3dCamera *cam, float fov) {
+  cam->heldFov = fov > 0.0f && isfinite(fov) ? fov : 0.0f;
+}
+
 void scene3dCameraSetTopDown(Scene3dCamera *cam, bool topDown) {
   cam->topDown = topDown;
 }
@@ -619,9 +631,7 @@ void scene3dCameraRefresh(Scene3dCamera *cam) {
     }
     cam->pitch = pitch;
   }
-  cam->fovY = lerp(SCENE3D_CAM_CHASE_FOV, SCENE3D_CAM_TOP_FOV,
-                   powf(s, SCENE3D_CAM_FOV_EASE)) *
-              DEG_TO_RAD;
+  cam->fovY = cam->heldFov > 0.0f ? cam->heldFov : scene3dCameraRigFov(s);
   if (cam->lens > 0.0f && cam->lens < 1.0f) cam->fovY *= cam->lens;
   cam->distance = scene3dCameraRigDistance(s, item, cam->viewW, cam->viewH);
   /* Bubble's zoom out on a backwards push: 1 at all other times. */

@@ -79,6 +79,12 @@ typedef struct MapPreviewCam {
  * camera on those itself). */
 void mapPreviewCamRules(Scene3dFreeCamRules *r);
 
+/* The field of view a preview is drawn with at every tilt, radians: the
+ * rig's at MAP_PREVIEW_CAM_SLIDE. The rig's own narrows as the camera tilts
+ * towards straight down, which would zoom the picture with the eye no
+ * nearer. */
+float mapPreviewCamFov(void);
+
 /* A camera on the middle of the map, not yet framed. */
 void mapPreviewCamInit(MapPreviewCam *c);
 
@@ -106,7 +112,8 @@ void mapPreviewCamReset(MapPreviewCam *c);
  * wheel notches (+ nearer) and zoomBy, a share of a notch from a held
  * trigger or a pinch (+ nearer). The slide stays at MAP_PREVIEW_CAM_SLIDE_MIN
  * or above, and a tilt leaves the eye as far from what it looks at as it
- * was. The wheel holds the eye between the nearest and the framing's
+ * was; with mapPreviewCamFov held, only the wheel, a pinch or a trigger
+ * zooms. The wheel holds the eye between the nearest and the framing's
  * distance. Returns the SCENE3D_FREECAM_* bits of what changed. */
 unsigned mapPreviewCamInput(MapPreviewCam *c, float turnDx, float tiltDy,
                             float tiltKeys, float dt, int zoomSteps,

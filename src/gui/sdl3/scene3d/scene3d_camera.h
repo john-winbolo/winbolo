@@ -320,6 +320,10 @@ typedef struct Scene3dCamera {
   /* The field of view's share, for a lens narrowing the picture: 0, which
    * scene3dCameraInit leaves, or 1 is the rig's own. */
   float lens;
+  /* The field of view held at every slide, radians. 0, which
+   * scene3dCameraInit leaves, is the rig's own, which narrows as the slide
+   * goes towards straight down. */
+  float heldFov;
   /* The record of the ground a pick is made against: the one the view that
    * owns this camera syncs (scene3d_ground.h). NULL, which scene3dCameraInit
    * leaves, is the map of whichever record was synced last in the process. */
@@ -372,6 +376,14 @@ void scene3dCameraLookStay(Scene3dCamera *cam, bool stay);
  * SCENE3D_CAM_YAW_RATE, and the facing goes back to the rig's. Takes effect
  * at the next update or refresh. */
 void scene3dCameraSetOffTank(Scene3dCamera *cam, bool off);
+
+/* The field of view the rig has at a slide, top to bottom in radians. */
+float scene3dCameraRigFov(float slide);
+
+/* Holds the field of view at fov radians whatever the slide, so a tilt does
+ * not zoom through the lens. 0 is the rig's own again. Takes effect at the
+ * next update or refresh. */
+void scene3dCameraHoldFov(Scene3dCamera *cam, float fov);
 
 /* Straight down at every slide. While set, the camera looks straight down
  * with north at the top however near or far the slide and the zoom put it:

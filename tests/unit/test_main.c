@@ -3794,6 +3794,7 @@ static const UnitTestEntry s_tests[] = {
     { "scene3d_window",                        run_scene3d_window                          },
     { "map_preview_cam_fit",                   run_map_preview_cam_fit                     },
     { "map_preview_cam_reset",                 run_map_preview_cam_reset                   },
+    { "map_preview_cam_drag_no_zoom",          run_map_preview_cam_drag_no_zoom            },
     { "map_preview_build_budget",              run_map_preview_build_budget                },
     { "map_preview_build_threads",             run_map_preview_build_threads               },
     { "bench3d_stats",                         run_bench3d_stats                           },

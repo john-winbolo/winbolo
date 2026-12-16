@@ -34,6 +34,9 @@
  *                            no further than the framing at any tilt; a
  *                            reset puts back the framing, and a new
  *                            framing keeps a moved camera where it is
+ *   - map_preview_cam_drag_no_zoom: a drag at any tilt leaves a square of
+ *                            the map as big on the screen as it was, and
+ *                            the wheel makes it a step bigger
  *   - map_preview_mode_prefs: [WINDOW] "3D Map Preview" is the
  *                            choice, flat when absent
  *********************************************************/
@@ -96,17 +99,43 @@ int run_map_preview_cam_fit(void) {
     return 0;
 }
 
-/* How far a view's camera, placed from c for a w x h picture as a preview
- * places it (map_preview_3d.c), stands from the point it looks at. */
+/* A view's camera, placed from c for a w x h picture as a preview places it
+ * (map_preview_3d.c). */
+static void drawnCamera(Scene3dCamera *cam, const MapPreviewCam *c, float w,
+                        float h) {
+    scene3dCameraInit(cam);
+    cam->shakeOff = true;
+    scene3dCameraSetViewport(cam, w, h);
+    scene3dCameraSetSlide(cam, c->cam.slide);
+    scene3dCameraSetOffTank(cam, true);
+    scene3dCameraHoldFov(cam, mapPreviewCamFov());
+    scene3dCameraUpdate(cam, c->cam.x, 0.0f, c->cam.y, c->cam.heading, 0.0f);
+    scene3dCameraZoom(cam, c->cam.zoom);
+}
+
+/* How wide a square at the middle of the picture is drawn, in pixels. */
+static float drawnSquare(const MapPreviewCam *c, float w, float h) {
+    Scene3dCamera cam;
+    drawnCamera(&cam, c, w, h);
+    float px[2];
+    for (int i = 0; i < 2; i++) {
+        /* Half a square each way across the picture, so both are as far off
+         * as what the camera looks at. */
+        const float half = i == 0 ? -0.5f : 0.5f;
+        float clip[4];
+        scene3dMatTransform(clip, cam.viewProj,
+                            cam.target[0] + cosf(cam.yaw) * half,
+                            cam.target[1],
+                            cam.target[2] + sinf(cam.yaw) * half, 1.0f);
+        px[i] = clip[0] / clip[3] * 0.5f * w;
+    }
+    return px[1] - px[0];
+}
+
+/* How far the camera as drawn stands from the point it looks at. */
 static float drawnEyeDistance(const MapPreviewCam *c, float w, float h) {
     Scene3dCamera cam;
-    scene3dCameraInit(&cam);
-    cam.shakeOff = true;
-    scene3dCameraSetViewport(&cam, w, h);
-    scene3dCameraSetSlide(&cam, c->cam.slide);
-    scene3dCameraSetOffTank(&cam, true);
-    scene3dCameraUpdate(&cam, c->cam.x, 0.0f, c->cam.y, c->cam.heading, 0.0f);
-    scene3dCameraZoom(&cam, c->cam.zoom);
+    drawnCamera(&cam, c, w, h);
     float d[3];
     for (int i = 0; i < 3; i++) d[i] = cam.eye[i] - cam.target[i];
     return sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
@@ -235,6 +264,35 @@ int run_map_preview_cam_reset(void) {
     /* And a camera not moved follows a new framing. */
     mapPreviewCamFrame(&c, 0, 0, 255, 255, 640.0f, 480.0f);
     UT_ASSERT(closeTo(c.cam.x, 128.0f, 1e-4f) && closeTo(c.cam.zoom, c.fitZoom, 1e-6f));
+    return 0;
+}
+
+/* A right drag, whichever way it goes and at whatever tilt, leaves the map
+ * as big as it was: only the wheel zooms. The eye's distance alone does not
+ * show it, for a lens that narrows with the tilt zooms as well. */
+int run_map_preview_cam_drag_no_zoom(void) {
+    MapPreviewCam c;
+    mapPreviewCamInit(&c);
+    mapPreviewCamFrame(&c, 40, 60, 99, 109, 320.0f, 240.0f);
+    for (int pass = 0; pass < 2; pass++) {
+        const float size = drawnSquare(&c, 320.0f, 240.0f);
+        UT_ASSERT(size > 0.0f);
+        /* Up to straight down, and then down to the lowest. */
+        for (int i = 0; i < 60; i++) {
+            const float dy = i < 30 ? -10.0f : 10.0f;
+            mapPreviewCamInput(&c, 7.0f, dy, 0.0f, 0.0f, 0, 0.0f);
+            const float now = drawnSquare(&c, 320.0f, 240.0f);
+            UT_ASSERT_MSG(closeTo(now, size, size * 2e-3f),
+                          "slide %f: a square is %f pixels, was %f",
+                          c.cam.slide, now, size);
+            if (i == 29) UT_ASSERT(closeTo(c.cam.slide, 1.0f, 1e-6f));
+        }
+        UT_ASSERT(closeTo(c.cam.slide, MAP_PREVIEW_CAM_SLIDE_MIN, 1e-6f));
+        /* The wheel does zoom, by its step. */
+        mapPreviewCamInput(&c, 0.0f, 0.0f, 0.0f, 0.0f, 1, 0.0f);
+        UT_ASSERT(closeTo(drawnSquare(&c, 320.0f, 240.0f),
+                          size * MAP_PREVIEW_CAM_ZOOM_STEP, size * 5e-3f));
+    }
     return 0;
 }
 

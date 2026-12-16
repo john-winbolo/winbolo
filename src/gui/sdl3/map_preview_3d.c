@@ -680,6 +680,8 @@ SDL_Texture *mapPreview3dRender(MapPreview3d *p, SDL_Renderer *renderer,
   }
   scene3dViewSetSlide(p->view, cam->slide);
   scene3dViewSetZoom(p->view, cam->zoom);
+  /* A held scene keeps the rig's own lens, as its host framed it. */
+  scene3dViewHoldFov(p->view, p->fixedOn ? 0.0f : mapPreviewCamFov());
   scene3dViewSetFocus(p->view, cam->x, cam->y, cam->heading);
 
   Scene3dViewParts parts;

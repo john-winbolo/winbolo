@@ -6393,6 +6393,7 @@ int run_scene3d_window(void);
  * (test_map_preview_cam.c). */
 int run_map_preview_cam_fit(void);
 int run_map_preview_cam_reset(void);
+int run_map_preview_cam_drag_no_zoom(void);
 /* How fast a preview builds a new map's ground with only the menu round it
  * (test_map_preview_build.c). */
 int run_map_preview_build_budget(void);

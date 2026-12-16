@@ -1200,6 +1200,12 @@ void scene3dViewSetOffTank(Scene3dView *v, bool off) {
   }
 }
 
+void scene3dViewHoldFov(Scene3dView *v, float fov) {
+  if (v != NULL) {
+    scene3dCameraHoldFov(&v->camera, fov);
+  }
+}
+
 void scene3dViewSetFocus(Scene3dView *v, float mapX, float mapY,
                          float heading) {
   if (v == NULL) {

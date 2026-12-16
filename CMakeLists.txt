@@ -9644,6 +9644,7 @@ set(_unit_test_names
     scene3d_window
     map_preview_cam_fit
     map_preview_cam_reset
+    map_preview_cam_drag_no_zoom
     map_preview_build_budget
     map_preview_build_threads
     bench3d_stats
