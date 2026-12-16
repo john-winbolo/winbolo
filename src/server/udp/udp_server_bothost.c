@@ -4142,6 +4142,8 @@ void serverBotHostsFree(void) {
     for (h = 0; h < MAX_BOT_HOSTS; h++) {
         botHostFileReset(&udpServer.botHosts[h]);
         bulkSenderReset(&udpServer.botHosts[h].bulk);
+        /* The open upload file and the piece being received. */
+        serverBotRecHostGone(h);
     }
     brainSyncFree(&udpServer.brainManifest);
     free(udpServer.brainManifestBlob);
@@ -4154,19 +4156,16 @@ void serverBotHostsFree(void) {
 }
 
 void serverBotHostsShutdown(ServerSim *sim) {
-    int h, s;
     /* A merge that still runs ends by itself; its answer has no host to go
      * to in the next server. */
     serverBotRecShutdown();
     if (sim != NULL) {
-        /* Every bot thinks in this process again: the sim may be ticked on
-         * with no transport, or a new server may start on it. */
-        for (h = 0; h < MAX_BOT_HOSTS; h++) {
-            botHostDrop(sim, h, "the server stopped");
-        }
-        for (s = 0; s < MAX_TANKS; s++) {
-            botSeatFallBack(sim, s, "the server stopped", false);
-        }
+        /* The sim holds no hook into this transport any more. The bots a
+         * host ran are not built in this process again here: the one
+         * caller (serverInstanceShutdown) destroys the bot manager next,
+         * and a brain for each such bot would be loaded only to be freed.
+         * A caller that ticks the sim on after this must give those bots
+         * back itself (botManagerClearRemote). */
         botManagerSetRemoteHooks(sim, NULL);
     }
     brainRecordSetHostedInfoFn(NULL);

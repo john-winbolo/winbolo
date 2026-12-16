@@ -1131,14 +1131,15 @@ void serverServiceBotHosts(struct ServerSim *sim);
 void serverServiceBotTiming(struct ServerSim *sim);
 void serverBotHostsReset(void);
 /* Frees what the Bot Hosts hold on the heap: each host's file and pack
- * buffers and the brain file list with its two encoded forms. For a caller
+ * buffers, its open recording upload, and the brain file list with its
+ * two encoded forms. For a caller
  * about to clear udpServer, which would lose the pointers. Safe on a
  * cleared udpServer. */
 void serverBotHostsFree(void);
-/* The Bot Host side of transportUdpServerDestroy: every bot a host ran
- * thinks in this process again, the remote hooks come off the sim, the
- * hosts are dropped and their memory freed. sim NULL: only the memory and
- * the tables. */
+/* The Bot Host side of transportUdpServerDestroy: the remote hooks come
+ * off the sim, the hosts are dropped and their memory freed. A bot that a
+ * host ran stays marked as a host's bot: the caller destroys the bot
+ * manager next. sim NULL: only the memory and the tables. */
 void serverBotHostsShutdown(struct ServerSim *sim);
 /* The recording side of it: a merge thread that still runs is left to end,
  * and its answer is sent to no host. */
