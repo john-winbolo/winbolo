@@ -43,8 +43,8 @@
 #include "upload_policy.h"     /* ScriptUploadPolicy — script-upload accessors below */
 #include "spec_delay.h"        /* HOSTING_SPEC_DELAY_* — hostingSpecDelayResolve below */
 #include "scenario_identity.h" /* SCN_AUTHOR_LEN — a scenario row's author below */
-#include "pause_state.h"       /* SIM_PAUSE_FLAG_*, SIM_PAUSE_WHO_* — the pause calls below */
 #include "overrun_record.h"    /* OverrunRecord — serverSimFillOverrunRecord below */
+#include "pause_state.h"       /* SIM_PAUSE_FLAG_*, SIM_PAUSE_WHO_* — the pause calls below */
 
 /* MapGenConfig is defined in src/bolo/public/mapgen.h.
  * Forward-declared here so the public server_sim header doesn't

@@ -48,9 +48,9 @@
 #include "scripts_record.h"
 #include "overrun_record.h"  /* OVERRUN_RECORD_MAX_BYTES — log_OverrunStats' payload */
 #include "slow_tick_record.h" /* SLOW_TICK_RECORD_BYTES — log_SlowTick's payload */
-#include "pause_record.h"     /* PAUSE_RECORD_BYTES, RESUME_RECORD_BYTES — log_Pause and log_Resume */
 #include "bothost_record.h"  /* BOTHOST_RECORD_MAX_BYTES — log_BotHostData's payload */
 #include "builder_check_record.h"  /* BUILDER_CHECK_RECORD_BYTES — log_BuilderCheck's payload */
+#include "pause_record.h"     /* PAUSE_RECORD_BYTES, RESUME_RECORD_BYTES — log_Pause and log_Resume */
 #include "log_internal.h"
 #include "byte_order.h"
 #include "../winbolonet/winbolonet_core.h"

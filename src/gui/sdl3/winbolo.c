@@ -965,8 +965,8 @@ int main(int argc, char *argv[]) {
            "jump-back" flicker. */
         {
           DWORD tick = SDL_GetTicks();
-          clientFrontCpuBegin(CLIENT_FRONT_CPU_GRAPHICS);
           Uint64 drawStart = SDL_GetPerformanceCounter();
+          clientFrontCpuBegin(CLIENT_FRONT_CPU_GRAPHICS);
           clientMutexWaitFor();
           if (finishedLoop == FALSE) {
             clientFrontRenderPrepare(cs, tick);
@@ -981,8 +981,9 @@ int main(int argc, char *argv[]) {
              above filled, now that the lock is off. */
           sdl3DrawFlushOverviewInWindow();
           clientFrontCpuEnd();
-          /* Render the ImGui overlay. The present below is left out: with
-             vsync it waits, and a wait is not work. */
+          /* Render the ImGui overlay. The present below is left out of the
+             Bot Host's frame time: with vsync it waits, and a wait is not
+             work. */
           sdl3ImguiPumpAndRender(cs);
           frameWorkCount += SDL_GetPerformanceCounter() - drawStart;
           botHostEmbedSetClientFrameMs(
@@ -1195,8 +1196,8 @@ static void windowRunGameTick(ClientSim *cs) {
   }
 
   ttick = SDL_GetTicks();
-  clientFrontCpuBegin(CLIENT_FRONT_CPU_SIM);
   Uint64 workStart = SDL_GetPerformanceCounter();
+  clientFrontCpuBegin(CLIENT_FRONT_CPU_SIM);
   /* Update the game objects if required */
   if ((ttick - oldTick) > GAME_TICK_LENGTH) {
     while ((ttick - oldTick) > GAME_TICK_LENGTH) {

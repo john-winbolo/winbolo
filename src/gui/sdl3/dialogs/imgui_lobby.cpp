@@ -494,12 +494,12 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
        its brain can do, once, in team chat. */
     lobbyBotAnnouncePoll(cs);
 
+    /* A CPU speed test that has ended gives its result to the brains. */
+    lobbyCpuSpeedPoll();
     /* The saved mutes, applied to whoever holds each slot. The blocking
        lobby runs its own loop and never reaches the game's pump, which makes
        the same call, so it is made here for both hosts. */
     sdl3ImguiSyncMutes(cs);
-    /* A CPU speed test that has ended gives its result to the brains. */
-    lobbyCpuSpeedPoll();
 
     SDL_Window   *window   = sdl3DrawGetWindow();
     SDL_Renderer *renderer = sdl3DrawGetRenderer();

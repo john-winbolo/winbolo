@@ -238,7 +238,7 @@ int run_positional_sound_lobby_event(void) {
     memset(&out, 0, sizeof(out));
     /* Four more bytes follow positional sound in the fixed part, the
      * pillbox start pair, the pauses per player byte and the host bot
-     * capacity byte, so the cut is five bytes back. */
+     * capacity, so the cut is five bytes back. */
     UT_ASSERT_MSG(bdec(body, len - 5, &out),
                   "a body with no positional-sound byte failed to decode");
     UT_ASSERT_MSG(!out.u.lobbySettings.lobbyPositionalSound,

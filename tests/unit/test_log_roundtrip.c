@@ -39,6 +39,11 @@
 #include "server_lifecycle.h"      /* serverOverrunStatsDue */
 #include "overrun_record.h"         /* log_OverrunStats payload */
 #include "slow_tick_record.h"       /* log_SlowTick payload */
+#include "bothost_record.h"         /* log_BotHostData payload */
+#include "bot_host_link.h"           /* BotHostNoMove */
+#include "transport_udp.h"          /* transportUdpServerSetBotHostRecord */
+#include "transport_udp_server_internal.h" /* serverBotHostRecordPut */
+#include "builder_check_record.h"   /* log_BuilderCheck payload */
 #include "pause_record.h"           /* log_Pause and log_Resume payloads */
 #include "pause_state.h"            /* SIM_PAUSE_REASON_*, SIM_PAUSE_WHO_* */
 #include "everard_map.h"            /* E_MAP — a game with no player in it */
@@ -47,11 +52,6 @@
 #include "server_sim_lifecycle.h"   /* serverSimLocalTick — a frame, paused or not */
 #include "server_sim_join.h"        /* serverSimSetRejoinAddress — a player's address */
 #include "bolo_addr.h"              /* boloAddrParse */
-#include "bothost_record.h"         /* log_BotHostData payload */
-#include "bot_host_link.h"           /* BotHostNoMove */
-#include "transport_udp.h"          /* transportUdpServerSetBotHostRecord */
-#include "transport_udp_server_internal.h" /* serverBotHostRecordPut */
-#include "builder_check_record.h"   /* log_BuilderCheck payload */
 #include "game_sim.h"       /* GameSim.tanks — set the stocks a snapshot records */
 #include "tank.h"           /* tankSetShells / tankSetMines / ... */
 #include "unzip.h"
@@ -122,10 +122,10 @@ static int eventFixedBytesAfterCode(uint8_t code) {
         case log_PlayerLag:        return 4;   /* player, RTT (BE u16), rewind */
         case log_OverrunStats:     return -3;  /* 44 + 13 a bot, checked below */
         case log_SlowTick:         return SLOW_TICK_RECORD_BYTES;
-        case log_Pause:            return PAUSE_RECORD_BYTES;
-        case log_Resume:           return RESUME_RECORD_BYTES;
         case log_BotHostData:      return -4;  /* by kind, checked below */
         case log_BuilderCheck:     return BUILDER_CHECK_RECORD_BYTES;
+        case log_Pause:            return PAUSE_RECORD_BYTES;
+        case log_Resume:           return RESUME_RECORD_BYTES;
         default:                   return -2;  /* unknown */
     }
 }

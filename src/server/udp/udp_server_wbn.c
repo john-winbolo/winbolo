@@ -187,7 +187,7 @@ void transportUdpServerBroadcastWbnRekey(ServerSim *sim) {
             }
             continue;
         }
-        /* A Bot Host bot connection never holds a WBN key. */
+        /* A Bot Host bot connection has no WinBolo.net identity. */
         if (!wbnRekeyTargetSelected(c->connected && !c->botSlot,
                                     c->wbnWasVerified))
             continue;

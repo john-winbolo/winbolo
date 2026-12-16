@@ -745,7 +745,8 @@ void brainRecordTick(ServerSim *sim) {
          * -bd-noviz: write an empty block (the brain also stops emitting,
          * so ocount is 0 anyway -- this keeps the file valid regardless). */
         uint64_t _tb0 = SDL_GetPerformanceCounter();
-        OverlayCmdBuffer *ovl = (g_recViz && !botsPaused) ? serverSimGetBotOverlayCmds(sim, slot) : NULL;
+        OverlayCmdBuffer *ovl = (g_recViz && !botsPaused)
+                                    ? serverSimGetBotOverlayCmds(sim, slot) : NULL;
         /* This slot's own skip set when it has one, else the fallback. */
         const bool *skip = (slot < MAX_TANKS && g_haveSkipSlot[slot]) ? g_skipVizSlot[slot]
                          : (g_haveSkip ? g_skipViz : NULL);

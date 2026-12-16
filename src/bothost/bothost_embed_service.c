@@ -36,10 +36,10 @@
 
 #include "bothost_embed.h"
 #include "bothost_optout.h" /* botHostMaxRunsHost */
-#include "bothost_embed_addr.h" /* botHostEmbedServerHostText */
 #include "../bothost_child/bothost_child.h"
 #include "../common/prefs.h"  /* botHostEmbedLoadPrefs */
 #include "cpu_speed_store.h"  /* cpuSpeedStorePath, for the child */
+#include "bothost_embed_addr.h" /* botHostEmbedServerHostText */
 #include "client_sim.h"     /* clientSimGetBotHostTicket, the server address */
 #include "control_event.h"  /* BOT_HOST_TICKET_LEN, BOT_HOST_BRAIN_NAME_LEN */
 #include "platform_types.h" /* BOLO_STATIC_ASSERT */

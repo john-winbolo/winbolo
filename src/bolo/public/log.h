@@ -158,9 +158,6 @@ log_BotHostData,     // what the server's bot placement measured and chose for e
 /* Code 73 is log_BotHostData, which another branch adds after
    log_OverrunStats: log_BuilderCheck keeps 74 so the two never meet. */
 log_BuilderCheck = 74, // what the server tested when a shell's blast came near a builder who was out, and what it found: a payload of short1 bytes (builder_check_record.h). Written to the .wbv only, never to the spectator stream (layout in docs/replay-format.md)
-/* Codes 73 and 74 are log_BotHostData and log_BuilderCheck, which other
-   branches add after log_OverrunStats: log_SlowTick keeps 75 so they never
-   meet. */
 log_SlowTick = 75,   // one server frame that took more than 20 ms, or started late, and the time of each of its parts: a payload of short1 bytes (slow_tick_record.h). Written after each such frame, in the next entry, to the .wbv only, never to the spectator stream (layout in docs/replay-format.md)
 log_Pause = 76,      // a pause of the bots or of the whole game began, or a single player game was stopped: a payload of short1 bytes, target, who and reason (pause_record.h). Written to the .wbv and the spectator stream (layout in docs/replay-format.md)
 log_Resume = 77      // that pause ended: a payload of short1 bytes, target, who, reason and the wall time it lasted in ms (pause_record.h). Written to the .wbv and the spectator stream (layout in docs/replay-format.md)

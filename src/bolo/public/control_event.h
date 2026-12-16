@@ -564,8 +564,7 @@ typedef enum {
      * Body-only on CHANNEL_CONTROL, 8 + MAX_TANKS bytes.
      *
      * Appended at the END, like every type above it: the tables in
-     * transport_control_codec.c are indexed by this enum, so every new
-     * type goes after it. */
+     * transport_control_codec.c are indexed by this enum. */
     CTRL_PAUSE_STATE,
     /* Bot Host events. The server sends all five on a Bot Host's control
      * connection only, straight onto that connection's CHANNEL_CONTROL and
@@ -1277,7 +1276,7 @@ typedef struct ControlEvent {
                                             * LOBBY_HOST_BOT_CAPACITY_WIRE_NONE
                                             * (no cap) or _MEASURING (its CPU
                                             * speed test runs). The byte after
-                                            * positionalSound; a body without
+                                            * pausesPerPlayer; a body without
                                             * it reads as no cap. */
             /* The scenario this lobby is running, if any. scenarioSource
              * none means there is none and the five fields below are empty:

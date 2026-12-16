@@ -2825,9 +2825,8 @@ static bool decodeLobbySettingsBody(const uint8_t *buf, size_t len,
     if (len >= pos + 1) {
         outEvt->u.lobbySettings.lobbyHeatedPillCount = buf[pos++];
     }
-    /* Pauses per player, the byte after the heated pair. Stored raw; the
-     * client clamps it where it applies the event. A short body leaves it
-     * zero: players cannot pause. */
+    /* Pauses per player. Stored raw; the client clamps it where it applies
+     * the event. A short body leaves it zero: players cannot pause. */
     if (len >= pos + 1) {
         outEvt->u.lobbySettings.lobbyPausesPerPlayer = buf[pos++];
     }
