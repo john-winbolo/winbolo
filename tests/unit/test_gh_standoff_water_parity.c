@@ -41,6 +41,13 @@
  *      score - 150, river at hp 8, deep sea and boat lose to land. With the
  *      knob off the Lua pick is the old one (highest score, water or not);
  *      the C knob-off loop in scan_c is not touched by the knob.
+ *   4. Knob SETUP_NO_WATER (setup_water.lua spot_cost, gh_attack.c
+ *      setup_leg_river, sweep args 11..13). On 60 seeded maps with river
+ *      and boat squares around the pill, the C sweep with the setup leg
+ *      args must pick the same spot as the Lua sweep. The rule must change
+ *      the pick on some maps (it really bites), and the knob-on pick never
+ *      has a boat / deep sea square or more than SETUP_RIVER_ROAD_MAX river
+ *      squares on its leg.
  *
  * A real Lua state, the real GoalHunter modules from the source tree and
  * again from opt/, and the real gh_attack module.
@@ -221,7 +228,11 @@ static const char *s_gswLua =
 "gh_attack.sync_pill_at(world, PMX, PMY)\n"
 "local function c_pick(knob)\n"
 "  local s, mx, my, deg = gh_attack.evaluate_pill_difficulty(PMX, PMY, 5, false,\n"
-"    PMX + 20, PMY, nil, 0, nil, knob)\n"
+"    PMX + 20, PMY, nil, 0, nil, knob,\n"
+/* The knob-off pick is the old one: no setup leg rule either (a boat leg
+ * would reject the boat spot this half checks for). */
+"    knob and C.SETUP_NO_WATER and (C.SETUP_RIVER_PENALTY or 150) or nil,\n"
+"    C.SETUP_RIVER_ROAD_MAX or 3, C.ATTACK_APPROACH_OFFSET or 2.25)\n"
 "  return mx, my, deg\n"
 "end\n"
 "local on_mx, on_my, on_deg = c_pick(true)\n"
@@ -245,6 +256,74 @@ static const char *s_gswLua =
 "end\n"
 "C.STANDOFF_NO_WATER = KNOB0\n"
 "return n, bad, first or '', kept, sweep\n";
+
+/* ── 4. the setup leg rule (SETUP_NO_WATER), C sweep next to Lua ── */
+static const char *s_gswSetupLua =
+"local C  = require('constants')\n"
+"local A  = require('attack')\n"
+"local PMX, PMY = ...\n"
+"if C.SETUP_NO_WATER == nil then return 0, 0, '', 0, 'knob not in this tree' end\n"
+"local SW = require('setup_water')\n"
+"local KNOB0, SNW0 = C.SETUP_NO_WATER, C.STANDOFF_NO_WATER\n"
+"C.STANDOFF_NO_WATER = true\n"
+"local world = { pills = {}, pill_at = {}, base_at = {} }\n"
+"local pill = { id = 1, mx = PMX, my = PMY, owner = 'hostile', health = 15 }\n"
+"world.pills[1] = pill\n"
+"world.pill_at[PMY * 256 + PMX] = { { id = 1, pill = pill } }\n"
+"local function c_pick(on)\n"
+"  local s, mx, my, deg = gh_attack.evaluate_pill_difficulty(PMX, PMY, 5, false,\n"
+"    PMX + 20, PMY, nil, 0, nil, true,\n"
+"    on and (C.SETUP_RIVER_PENALTY or 150) or nil,\n"
+"    C.SETUP_RIVER_ROAD_MAX or 3, C.ATTACK_APPROACH_OFFSET or 2.25)\n"
+"  return mx, my, deg, s\n"
+"end\n"
+"local function l_pick()\n"
+"  local GA = gh_attack\n"
+"  gh_attack = nil\n"
+"  local ok, sc, _, sp = pcall(A.evaluate_pill_difficulty, pill, world, false, 5, 'midgame', nil,\n"
+"    PMX + 20, PMY)\n"
+"  gh_attack = GA\n"
+"  if not ok then error(sc) end\n"
+"  if not sp then return -1, -1, -1, sc end\n"
+"  return sp.mx, sp.my, sp.deg, sc\n"
+"end\n"
+"math.randomseed(12149145)\n"
+"local n, bad, first, changed, legbad = 0, 0, nil, 0, ''\n"
+"for case = 1, 60 do\n"
+"  for dy = -13, 13 do for dx = -13, 13 do\n"
+"    local d = math.sqrt(dx * dx + dy * dy)\n"
+"    local tt = C.T_GRASS\n"
+"    if d >= 5 then\n"
+"      local r = math.random()\n"
+"      if r < 0.30 then tt = C.T_RIVER elseif r < 0.36 then tt = C.T_BOAT\n"
+"      elseif r < 0.38 then tt = C.T_DEEPSEA end\n"
+"    end\n"
+"    set_tt(PMX + dx, PMY + dy, tt)\n"
+"  end end\n"
+"  gh_attack.sync_pill_at(world, PMX, PMY)\n"
+"  C.SETUP_NO_WATER = true\n"
+"  local cmx, cmy, cdeg, cs = c_pick(true)\n"
+"  local lmx, lmy, ldeg, ls = l_pick()\n"
+"  local omx, omy, odeg = c_pick(false)\n"
+"  n = n + 1\n"
+"  if cmx ~= lmx or cmy ~= lmy or cdeg ~= ldeg then\n"
+"    bad = bad + 1\n"
+"    first = first or string.format('case %d C (%d,%d,%d %s) LUA (%d,%d,%d %s)', case,\n"
+"      cmx, cmy, cdeg, tostring(cs), lmx, lmy, ldeg, tostring(ls))\n"
+"  end\n"
+"  if odeg ~= cdeg then changed = changed + 1 end\n"
+"  if cdeg >= 0 then\n"
+"    local r = math.rad(cdeg)\n"
+"    local R = C.ATTACK_PILL_STANDOFF\n"
+"    local cx, cy = PMX + 0.5 + math.sin(r) * R, PMY + 0.5 - math.cos(r) * R\n"
+"    if not SW.spot_cost(cx, cy, math.sin(r), -math.cos(r)) then\n"
+"      legbad = legbad .. string.format('case %d deg %d leg not usable; ', case, cdeg)\n"
+"    end\n"
+"  end\n"
+"end\n"
+"for dy = -13, 13 do for dx = -13, 13 do set_tt(PMX + dx, PMY + dy, C.T_GRASS) end end\n"
+"C.SETUP_NO_WATER, C.STANDOFF_NO_WATER = KNOB0, SNW0\n"
+"return n, bad, first or '', changed, legbad\n";
 
 static int gsw_set_tt(lua_State *L) {
     int mx = (int)luaL_checkinteger(L, 1), my = (int)luaL_checkinteger(L, 2);
@@ -361,6 +440,41 @@ static int gsw_run(const char *brainDir) {
         if (nm && nm[0]) {
             fprintf(stderr, "FAIL shield pick named: %s\n", nm);
             rc = 1;
+        }
+    }
+    lua_settop(L, 0);
+    if (luaL_loadbuffer(L, s_gswSetupLua, strlen(s_gswSetupLua), "=gh_setup_water_parity") != 0) {
+        fprintf(stderr, "FAIL load setup: %s\n", lua_tostring(L, -1));
+        rc = 1;
+    } else {
+        lua_pushinteger(L, GSW_PMX);
+        lua_pushinteger(L, GSW_PMY);
+        if (lua_pcall(L, 2, 5, 0) != 0) {
+            fprintf(stderr, "FAIL run setup (%s): %s\n", brainDir, lua_tostring(L, -1));
+            rc = 1;
+        } else {
+            int n           = (int)lua_tointeger(L, -5);
+            int bad         = (int)lua_tointeger(L, -4);
+            const char *f   = lua_tostring(L, -3);
+            int changed     = (int)lua_tointeger(L, -2);
+            const char *lb  = lua_tostring(L, -1);
+            printf("gh_standoff_water_parity (%s): %d setup leg maps, %d mismatches, "
+                   "%d picks changed by the rule; %s\n", brainDir, n, bad, changed,
+                   (lb && lb[0]) ? lb : "every pick has a usable leg");
+            if (n > 0) {
+                if (bad > 0) {
+                    fprintf(stderr, "FAIL setup leg first mismatch: %s\n", f ? f : "");
+                    rc = 1;
+                }
+                if (changed == 0) {
+                    fprintf(stderr, "FAIL setup leg: the rule changed no pick\n");
+                    rc = 1;
+                }
+                if (lb && lb[0]) {
+                    fprintf(stderr, "FAIL setup leg: %s\n", lb);
+                    rc = 1;
+                }
+            }
         }
     }
     lua_close(L);

@@ -520,6 +520,12 @@ local function intentionally_stationary(goal, info, state)
   end
   local s = goal.substate or ""
   if goal.kind == "attack_pill" and _ap_stationary[s] then return true end
+  -- C.SETUP_NO_WATER: parked at the setup point on purpose while the
+  -- builder roads the leg (setup_water.lua; the wait has its own limit).
+  if goal.kind == "attack_pill" and goal._sw and goal._sw.start
+     and not goal._sw.done then
+    return true
+  end
   if goal.kind == "pill_place"  and _pp_stationary[s] then return true end
   if goal.kind == "attack_tank" and _at_stationary[s] then return true end
   if goal.kind == "rescue_lgm" or goal.kind == "none" then return true end

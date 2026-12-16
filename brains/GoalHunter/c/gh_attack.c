@@ -225,6 +225,39 @@ static inline int ttype_at(const BYTE *w, int x, int y) {
     return w[y * MAP_W + x] & TT_MASK;
 }
 
+/* C.SETUP_NO_WATER (setup_water.lua spot_cost): the leg from a spot's
+ * setup point (off tiles further out on the bearing ux, uy) back to the spot
+ * (cx, cy), sampled every 0.25 tile with the Lua arithmetic. Returns -1 when
+ * the spot is rejected (off map, boat, deep sea, more than road_max
+ * distinct river squares), else the number of distinct river squares. */
+#define SETUP_LEG_STEP 0.25
+#define SETUP_LEG_MAXSQ 64
+static int setup_leg_river(const NaAttackCtx *ctx, const BYTE *w,
+                           double cx, double cy, double ux, double uy,
+                           double off, int road_max) {
+    double ax = cx + ux * off;
+    double ay = cy + uy * off;
+    int n = (int)ceil(off / SETUP_LEG_STEP - 1e-9);
+    if (n < 1) n = 1;
+    int seen[SETUP_LEG_MAXSQ];
+    int n_seen = 0, river = 0;
+    for (int i = 0; i <= n; i++) {
+        double tt_ = (double)i / (double)n;
+        int mx = (int)floor(ax + (cx - ax) * tt_);
+        int my = (int)floor(ay + (cy - ay) * tt_);
+        int key = my * 256 + mx;
+        int dup = 0;
+        for (int k = 0; k < n_seen; k++) if (seen[k] == key) { dup = 1; break; }
+        if (dup) continue;
+        if (n_seen < SETUP_LEG_MAXSQ) seen[n_seen++] = key;
+        if (!in_map(mx, my)) return -1;
+        int tt = w[my * MAP_W + mx] & TT_MASK;
+        if (tt == ctx->t_boat || tt == ctx->t_deepsea) return -1;
+        if (tt == ctx->t_river) river++;
+    }
+    return (river > road_max) ? -1 : river;
+}
+
 /* Call cpf_dijkstra_cost_at(slate, mx, my, 0) -> double */
 static double cpf_dij_cost(lua_State *L, int slate, int mx, int my) {
     lua_getglobal(L, "cpf_dijkstra_cost_at");
@@ -858,7 +891,8 @@ static int clear_aim_from_world(NaAttackCtx *ctx, const BYTE *w,
  * Lua uses, so the 50-point bucket boundary falls the same way. */
 static int eval_parity(lua_State *L, NaAttackCtx *ctx, const BYTE *w,
                        int pmx, int pmy, int step, int phase_not_opening,
-                       int tmx, int tmy, double min_lane, int no_boat) {
+                       int tmx, int tmy, double min_lane, int no_boat,
+                       int sw_on, double sw_pen, int sw_max, double sw_off) {
     const double R   = ctx->cfg_standoff;
     const double pcx = (double)pmx + 0.5;
     const double pcy = (double)pmy + 0.5;
@@ -886,6 +920,14 @@ static int eval_parity(lua_State *L, NaAttackCtx *ctx, const BYTE *w,
          * from a boat stops on the first land square). River and deep sea
          * are out above, whatever the pill health, as in the Lua sweep. */
         if (no_boat && tt == ctx->t_boat) continue;
+        /* Knob SETUP_NO_WATER (args 11..13): the setup leg, as the Lua
+         * sweep's setup_water.spot_cost. */
+        double sw_add = 0.0;
+        if (sw_on) {
+            int nr = setup_leg_river(ctx, w, cx, cy, sin(rad), -cos(rad), sw_off, sw_max);
+            if (nr < 0) continue;
+            if (nr > 0) sw_add = sw_pen;
+        }
 
         /* ── LOS stamp ── */
         int stamp_idx = deg / 5;   /* stamps are always 5-deg spaced */
@@ -984,6 +1026,8 @@ static int eval_parity(lua_State *L, NaAttackCtx *ctx, const BYTE *w,
 
         if (aim_trees > 0)
             total_score += (double)aim_trees * ctx->cfg_tree_penalty;
+        if (sw_add > 0.0)
+            total_score += sw_add;
 
         if (phase_not_opening) {
             double infl = cpf_influence(L, mx, my);
@@ -1265,6 +1309,13 @@ static int eval_legacy(lua_State *L, NaAttackCtx *ctx, const BYTE *world,
  * crossfire coverage before scan A, for a double take (the other chain
  * pills' disks).  nil or absent = no change.
  *
+ * Arg 10 (parity path): C.STANDOFF_NO_WATER, no spot on a boat square.
+ * Args 11..13 (parity path): C.SETUP_NO_WATER.  11 = SETUP_RIVER_PENALTY
+ * (nil = knob off), 12 = SETUP_RIVER_ROAD_MAX, 13 = ATTACK_APPROACH_OFFSET.
+ * A spot whose setup leg crosses boat / deep sea / the map edge or more
+ * than arg 12 river squares is skipped; 1..arg 12 river squares add arg 11
+ * to its score (setup_water.lua spot_cost).
+ *
  * Returns math.huge, -1, -1, -1 when no valid spot is found.
  */
 static int l_evaluate_pill_difficulty(lua_State *L) {
@@ -1288,13 +1339,20 @@ static int l_evaluate_pill_difficulty(lua_State *L) {
     load_cov_excl(L, ctx);
     /* Arg 10 (optional): knob STANDOFF_NO_WATER, skip boat squares. */
     int no_boat = lua_toboolean(L, 10);
+    /* Args 11..13 (optional): knob SETUP_NO_WATER. Arg 11 = the river leg
+     * penalty (nil = knob off), 12 = river squares max, 13 = the approach
+     * offset in tiles. */
+    int    sw_on  = !lua_isnoneornil(L, 11);
+    double sw_pen = sw_on ? luaL_checknumber(L, 11) : 0.0;
+    int    sw_max = (int)luaL_optinteger(L, 12, 3);
+    double sw_off = luaL_optnumber(L, 13, 2.25);
 
     /* Avoid looking up stamp_idx 0 for step_deg != 5 when stamps are 5-deg only */
     int step = (step_deg > 0) ? step_deg : 5;
 
     if (ctx->world_synced)
         return eval_parity(L, ctx, world, pmx, pmy, step, phase_not_opening, tmx, tmy,
-                           min_lane, no_boat);
+                           min_lane, no_boat, sw_on, sw_pen, sw_max, sw_off);
     return eval_legacy(L, ctx, world, pmx, pmy, step, phase_not_opening, tmx, tmy);
 }
 

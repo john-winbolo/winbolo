@@ -60,17 +60,17 @@ end
 
 local function parts_of(cp, r)
   if not (cp.score_parts and r.deg and r.mx) then return {} end
-  local ok, p = pcall(cp.score_parts, r.deg, r.mx, r.my)
+  local ok, p = pcall(cp.score_parts, r.deg, r.mx, r.my, r.cx, r.cy)
   return ok and p or {}
 end
 
 local function rec_str(cp, r)
   local p = parts_of(cp, r)
   return string.format(
-    "deg=%.1f R=%.2f so=(%.2f,%.2f) sq=(%d,%d) safe=%s k=%d sc=%s base=%s dij=%s est=%s hd=%s green=%s pen=%s"
+    "deg=%.1f R=%.2f so=(%.2f,%.2f) sq=(%d,%d) safe=%s k=%d sc=%s base=%s dij=%s est=%s hd=%s sw=%s green=%s pen=%s"
     .. " nb=%s sn=%s blk=%s lee=%s tmin=%s inb=%s bpt=%s wfar=%s aimnb=%s uns=%s unsr=%s plan=%s",
     r.deg or -1, r.radius or 0, r.cx or 0, r.cy or 0, r.mx or -1, r.my or -1, b01(r.safe), r.kills or 0,
-    num(r.score), num(r.base), num(p.dij), num(p.est), num(p.hd), b01(p.green), num(p.pen, "%.0f"),
+    num(r.score), num(r.base), num(p.dij), num(p.est), num(p.hd), num(p.sw, "%.0f"), b01(p.green), num(p.pen, "%.0f"),
     tostring(r.n_built or "-"), b01(r.start_now), tostring(r.blk or "-"), tostring(r.leeway or "-"),
     num(r.tier_min), b01(r.in_band), tostring(r.bp_tier or "-"), tostring(r.wall_far or "-"),
     b01(r.aimnb), why_str(r.why_unsafe), b01(r.unsearched), plan_str(r))

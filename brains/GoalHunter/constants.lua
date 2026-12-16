@@ -2898,6 +2898,30 @@ M.STANDOFF_NO_WATER_PILL_HP = 3   -- RIVER allowed when pill health <= this (BOA
 -- total minus this penalty (shield score units, higher is better).
 -- Andrew approved 150 on 2026-12-05 (the value score_standoff always used).
 M.STANDOFF_RIVER_LOWHP_PENALTY = 150
+-- SETUP_NO_WATER (Andrew, 2026-12-16; hvm19 g45 p0 brain 23106): the setup
+-- point (the approach point, ATTACK_APPROACH_OFFSET behind the standoff) and
+-- the leg from it to the standoff point get a water rule too. STANDOFF_NO_WATER
+-- checks only the standoff / engage / shoot spots: g45 p0 parked in a boat on
+-- a river setup point for 877 brain ticks, planned again onto another river
+-- setup, took 10 damage and got stuck. With the knob on (setup_water.lua):
+--   * a BOAT or DEEPSEA square on the leg rejects the spot;
+--   * more than SETUP_RIVER_ROAD_MAX river squares on the leg rejects it;
+--   * 1..SETUP_RIVER_ROAD_MAX river squares cost SETUP_RIVER_PENALTY in the
+--     spot sweep (Lua and C, gh_attack args 11..13) and in pill take v2's
+--     ranking, so a land leg wins when there is one;
+--   * a take that still has river on its leg parks at the setup point (in
+--     its boat when that square is river) and the builder roads the leg
+--     squares past the tank first, for at most
+--     SETUP_ROAD_WAIT_TICKS from the moment the tank is parked there (no
+--     wait when the road is done on arrival). The wait ends early when the
+--     builder is dead, cannot reach the next square or the trees run short.
+--     A reject bans the angle and plans again (blocked_line_replan).
+-- Log: SETUP_WATER. false = the old setup points. KEEL / MAST: false.
+-- Andrew approved the three numbers on 2026-12-16.
+M.SETUP_NO_WATER = true
+M.SETUP_RIVER_ROAD_MAX = 3      -- river squares on one setup -> standoff leg the builder roads; more = reject
+M.SETUP_ROAD_WAIT_TICKS = 400   -- brain ticks (= 800 engine ticks, 8 s) parked at the setup point waiting for the road
+M.SETUP_RIVER_PENALTY = 150     -- spot score added for a river leg (spot sweep and pill take v2 ranking)
 -- PT2_DOUBLE_TAKE_DISCOUNT: pool 6 (attack_pill) prices a pill lower when
 -- pill take v2 finds a safe double take on it (pt2_dbl.lua). A shadow v2
 -- run per pill (only when another live hostile or neutral pill is in chain
@@ -13717,6 +13741,8 @@ M.PRESETS = {
     PLACE_SCAN_PILL_LINE = false,
     -- 2026-12-05: standoffs may sit on boat / river / deep sea (old picks).
     STANDOFF_NO_WATER = false,
+    -- 2026-12-16: the setup point and its leg to the standoff may sit on water (old picks).
+    SETUP_NO_WATER = false,
     -- 2026-12-05: lgm_trip walks only from the centre of the tank's square (old rule).
     LGM_TRIP_REAL_START = false,
     -- 2026-12-05: an unreachable covered drop spot is given up at once (old rule).
@@ -14736,6 +14762,7 @@ M.PRESETS.mast = {
   PLACE_FRONT_FALLBACK              = false,  -- 2.2.1 kept carrying when the scan found no spot
   PLACE_SCAN_PILL_LINE              = false,  -- 2.2.1 scanned the tank square only
   STANDOFF_NO_WATER                 = false,  -- 2.2.1: standoffs could sit on boat / river / deep sea
+  SETUP_NO_WATER                    = false,  -- 2.2.1: the setup point and its leg could sit on boat / river / deep sea
   LGM_TRIP_REAL_START               = false,  -- 2.2.1: lgm_trip walked only from the centre of the tank's square
   PLACE_UNREACH_DRIVE_UP            = false,  -- 2.2.1 gave up an unreachable covered drop spot at once
   PLACE_LINE_CENTRE_OUT_OF_FIRE     = false,  -- 2.2.1 scanned no extra out-of-fire pill line square
