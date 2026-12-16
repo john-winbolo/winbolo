@@ -34,6 +34,7 @@
 #include "pillbox.h"
 #include "bases.h"
 #include "players.h"
+#include "shells.h"                /* shellsAddItem */
 #include "view_policy.h"
 #include "test_harness.h"
 
@@ -769,20 +770,22 @@ int run_view_pill_pos_allied(void) {
     gs->pb->item[0].x = 210; gs->pb->item[0].y = 210;
     serverSimPillShadowTick(sim);
     vp_build_snapshot(sim, 1, &hdr, po, ev);
-    UT_ASSERT_MSG(po[0].x == 210 && po[0].y == 210,
+    UT_ASSERT_MSG(po[0].x == 210 && po[0].y == 210 &&
+                      pillPosCurrentFromByte(po[0].pillFlags),
                   "under key a bot was shown its ally's pill at %u,%u, not "
-                  "the real square 210,210",
+                  "the real square 210,210 marked current",
                   (unsigned)po[0].x, (unsigned)po[0].y);
 
     /* With pill view off the bot gets no pillbox screens, so a pill moved
-     * out of its own view stays withheld. */
+     * out of its own view stays withheld: the bot is still sent the square
+     * it holds, 210,210, not marked current. */
     serverSimSetViewPolicy(sim, viewCategoryPill, viewPolicyOff,
                            VIEW_DECAY_DEFAULT_SECS);
     gs->pb->item[0].x = 212; gs->pb->item[0].y = 212;
     serverSimPillShadowTick(sim);
     vp_build_snapshot(sim, 1, &hdr, po, ev);
     UT_ASSERT_MSG(!pillPosCurrentFromByte(po[0].pillFlags) &&
-                      !(po[0].x == 212 && po[0].y == 212),
+                      po[0].x == 210 && po[0].y == 210,
                   "a bot was shown its ally's out-of-view pill at %u,%u",
                   (unsigned)po[0].x, (unsigned)po[0].y);
 
@@ -1128,8 +1131,10 @@ static bool vp_tank_entry_sent(const TankSnapshot *tk, int count, BYTE slot) {
 }
 
 /* Build slot's snapshot and say whether it carries hostile slot's tank as a
- * full entry rather than the hidden stub. */
-static bool vp_snapshot_sends_tank(ServerSim *sim, BYTE slot, BYTE hostile) {
+ * full entry rather than the hidden stub. When shellSent is not NULL it also
+ * says whether the snapshot carries a shell fired by hostile. */
+static bool vp_snapshot_sends_tank(ServerSim *sim, BYTE slot, BYTE hostile,
+                                   bool *shellSent) {
     static TankSnapshot tk[MAX_TANKS];
     static ShellSnapshot sh[MAX_SNAPSHOT_SHELLS];
     static TkExplosionSnapshot te[MAX_SNAPSHOT_TK_EXPLOSIONS];
@@ -1137,35 +1142,43 @@ static bool vp_snapshot_sends_tank(ServerSim *sim, BYTE slot, BYTE hostile) {
     static PillSnapshot po[MAX_SNAPSHOT_PILLS];
     static GameEvent ev[MAX_SNAPSHOT_EVENTS];
     SnapshotHeader hdr;
+    int i;
 
     memset(&hdr, 0, sizeof(hdr));
     serverSimBuildSnapshot(sim, slot, &hdr, tk, MAX_TANKS, sh, MAX_SNAPSHOT_SHELLS,
                            te, MAX_SNAPSHOT_TK_EXPLOSIONS, bo, MAX_SNAPSHOT_BASES,
                            po, MAX_SNAPSHOT_PILLS, ev, MAX_SNAPSHOT_EVENTS,
                            false);
+    if (shellSent != NULL) {
+        *shellSent = false;
+        for (i = 0; i < (int)hdr.shellCount; i++) {
+            if (sh[i].owner == hostile) *shellSent = true;
+        }
+    }
     return vp_tank_entry_sent(tk, (int)hdr.tankCount, hostile);
 }
 
-/* 11. A bot never picks a pill view, so under the stock key policy the server
- *     sends a bot every allied pillbox's screen on its own. A hostile tank
- *     beside an allied pillbox and far outside the bot's own tank screen
- *     arrives as a full entry for the bot, while a human recipient on the same
- *     team, watching nothing, is still sent only the hidden stub. With pill
- *     view off the bot gets the stub as well. */
-int run_view_bot_ally_pill_sends_tank(void) {
+/* The scene shared by the bot pill view cases below. Slot 0 is a human and
+ * slot 1 a plain computer player, allied to each other; slot 2 is hostile to
+ * both. The human sits at 50,50 and the bot at 20,20, both far from the team's
+ * one pillbox (pill 0, owned by the human) at 200,200. The hostile tank is two
+ * squares off that pillbox on open grass, so no tree hides it. Nothing touches
+ * the view policies, so pills are on the stock key policy. */
+static int vp_setup_bot_ally_scene(ServerSim **out) {
     ServerSim *sim = ut_make_running_sim("P0");
+    GameSim *gs;
+
+    *out = sim;
     UT_ASSERT_MSG(sim != NULL, "ut_make_running_sim returned NULL");
     serverSimAddPlayer(sim, 1, "Bot", false);
     serverSimAddPlayer(sim, 2, "P2", false);
 
-    GameSim *gs = serverSimGetGameSim(sim);
+    gs = serverSimGetGameSim(sim);
     UT_ASSERT_MSG(gs != NULL, "serverSimGetGameSim returned NULL");
     UT_ASSERT_MSG(pillsGetNumPills(&gs->pb) >= 1, "this case needs one pill");
     UT_ASSERT_MSG(gs->tanks[0] != NULL && gs->tanks[1] != NULL &&
                       gs->tanks[2] != NULL,
                   "slots 0-2 need tanks for positioning");
-
-    /* Nothing touches the policies: the stock set, pills on key. */
     UT_ASSERT_MSG(serverSimGetViewPolicy(sim, viewCategoryPill) == viewPolicyKey,
                   "a fresh server's pill policy is %d, expected key",
                   (int)serverSimGetViewPolicy(sim, viewCategoryPill));
@@ -1182,9 +1195,6 @@ int run_view_bot_ally_pill_sends_tank(void) {
                       playersIsAllie(&gs->plyrs, 1, 2) != TRUE,
                   "player 2 must stay hostile to both");
 
-    /* The human at 50,50 and the bot at 20,20, both far from the team's
-     * pillbox at 200,200; the hostile tank two squares off it, on open grass
-     * so no tree hides it. */
     vp_clear_owners(gs);
     vp_place_tank(gs, 0, 50, 50);
     vp_place_tank(gs, 1, 20, 20);
@@ -1194,11 +1204,43 @@ int run_view_bot_ally_pill_sends_tank(void) {
     UT_ASSERT_MSG(sim->viewKind[0] == VIEW_KIND_TANK &&
                       sim->viewKind[1] == VIEW_KIND_TANK,
                   "neither recipient should be watching a pillbox");
+    return 0;
+}
 
-    /* (a) The bot is sent the tank by its ally's pillbox. */
-    UT_ASSERT_MSG(vp_snapshot_sends_tank(sim, 1, 2),
+static void vp_teardown_bot_ally_scene(ServerSim *sim) {
+    if (sim == NULL) return;
+    sim->botMgr.bots[1].active = false;
+    serverSimDestroy(sim);
+}
+
+/* 11. A bot never picks a pill view, so under the stock key policy the server
+ *     sends a bot every allied pillbox's screen on its own. A hostile tank
+ *     beside an allied pillbox and far outside the bot's own tank screen
+ *     arrives as a full entry for the bot, and so does a shell it fires there,
+ *     while a human recipient on the same team, watching nothing, is still
+ *     sent only the hidden stub and no shell. With pill view off the bot gets
+ *     neither. */
+int run_view_bot_ally_pill_sends_tank(void) {
+    ServerSim *sim = NULL;
+    GameSim *gs;
+    bool shellSent = false;
+
+    if (vp_setup_bot_ally_scene(&sim) != 0) {
+        vp_teardown_bot_ally_scene(sim);
+        return 1;
+    }
+    gs = serverSimGetGameSim(sim);
+
+    /* A shell from the hostile tank, one square off the pillbox. */
+    shellsAddItem(gs, &gs->shs, vp_world(201), vp_world(201), 0, 8, 2, NEUTRAL,
+                  DMG_NO_PILL, FALSE);
+
+    /* (a) The bot is sent the tank and its shell by its ally's pillbox. */
+    UT_ASSERT_MSG(vp_snapshot_sends_tank(sim, 1, 2, &shellSent),
                   "under stock key the bot was not sent the hostile tank "
                   "beside its allied pillbox");
+    UT_ASSERT_MSG(shellSent, "under stock key the bot was not sent the "
+                  "hostile shell beside its allied pillbox");
 
     /* (b) The human is not: key with nothing watched grants no pill screen. */
     {
@@ -1207,19 +1249,80 @@ int run_view_bot_ally_pill_sends_tank(void) {
         UT_ASSERT_MSG(n == 1, "the human should get its tank screen alone, "
                       "got %d rects", n);
     }
-    UT_ASSERT_MSG(!vp_snapshot_sends_tank(sim, 0, 2),
+    UT_ASSERT_MSG(!vp_snapshot_sends_tank(sim, 0, 2, &shellSent),
                   "under stock key the human was sent the hostile tank "
                   "beside the allied pillbox");
+    UT_ASSERT_MSG(!shellSent, "under stock key the human was sent the "
+                  "hostile shell beside the allied pillbox");
 
     /* (c) Pill view off: the bot gets no pillbox screens either. */
     serverSimSetViewPolicy(sim, viewCategoryPill, viewPolicyOff,
                            VIEW_DECAY_DEFAULT_SECS);
-    UT_ASSERT_MSG(!vp_snapshot_sends_tank(sim, 1, 2),
+    UT_ASSERT_MSG(!vp_snapshot_sends_tank(sim, 1, 2, &shellSent),
                   "with pill view off the bot was sent the hostile tank");
-    UT_ASSERT_MSG(!vp_snapshot_sends_tank(sim, 0, 2),
+    UT_ASSERT_MSG(!shellSent,
+                  "with pill view off the bot was sent the hostile shell");
+    UT_ASSERT_MSG(!vp_snapshot_sends_tank(sim, 0, 2, NULL),
                   "with pill view off the human was sent the hostile tank");
 
-    sim->botMgr.bots[1].active = false;
-    serverSimDestroy(sim);
+    vp_teardown_bot_ally_scene(sim);
+    return 0;
+}
+
+/* 12. Under decay a bot is sent every allied pillbox's screen without the
+ *     decay window: neither recipient has ever been near the pillbox, so its
+ *     proximity clock is 0 for both. The bot is still sent the hostile tank
+ *     beside it; the human, whose window is shut, gets the hidden stub. */
+int run_view_bot_ally_pill_decay_bypass(void) {
+    ServerSim *sim = NULL;
+
+    if (vp_setup_bot_ally_scene(&sim) != 0) {
+        vp_teardown_bot_ally_scene(sim);
+        return 1;
+    }
+    serverSimSetViewPolicy(sim, viewCategoryPill, viewPolicyDecay,
+                           VIEW_DECAY_DEFAULT_SECS);
+    UT_ASSERT_MSG(sim->pillNearTick[0][0] == 0 && sim->pillNearTick[1][0] == 0,
+                  "neither recipient should have been near the pillbox");
+
+    UT_ASSERT_MSG(vp_snapshot_sends_tank(sim, 1, 2, NULL),
+                  "under decay the bot was not sent the hostile tank beside "
+                  "an allied pillbox outside its decay window");
+    UT_ASSERT_MSG(!vp_snapshot_sends_tank(sim, 0, 2, NULL),
+                  "under decay the human was sent the hostile tank beside an "
+                  "allied pillbox outside its decay window");
+
+    vp_teardown_bot_ally_scene(sim);
+    return 0;
+}
+
+/* 13. Under always the normal sweep already gives every recipient each allied
+ *     pillbox's screen, and the bot path adds nothing on top: the bot gets its
+ *     tank screen and exactly one screen for the one allied pillbox. */
+int run_view_bot_ally_pill_always_one_rect(void) {
+    ServerSim *sim = NULL;
+    ViewportRect vps[MAX_VIEWPORTS];
+    int n, i, onPill = 0;
+
+    if (vp_setup_bot_ally_scene(&sim) != 0) {
+        vp_teardown_bot_ally_scene(sim);
+        return 1;
+    }
+    serverSimSetViewPolicy(sim, viewCategoryPill, viewPolicyAlways,
+                           VIEW_DECAY_DEFAULT_SECS);
+
+    n = serverSimBuildViewports(sim, 1, vps, MAX_VIEWPORTS);
+    UT_ASSERT_MSG(n == 2, "under always the bot should get its tank screen "
+                  "and one pillbox screen, got %d rects", n);
+    for (i = 0; i < n; i++) {
+        if (vps[i].minMX <= 200 && vps[i].maxMX >= 200 &&
+            vps[i].minMY <= 200 && vps[i].maxMY >= 200) {
+            onPill++;
+        }
+    }
+    UT_ASSERT_MSG(onPill == 1, "under always %d of the bot's rects cover the "
+                  "pillbox, expected exactly one", onPill);
+
+    vp_teardown_bot_ally_scene(sim);
     return 0;
 }
