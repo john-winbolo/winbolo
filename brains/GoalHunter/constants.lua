@@ -8328,6 +8328,43 @@ M.WSIM_CAPTURE_REAL_MOTION = true
 -- damage. 0 = the old exit leg sim and price (WSIM_CAPTURE_EXIT_MAX,
 -- WSIM_CAPTURE_EXIT_DMG_WEIGHT). KEEL / MAST: 0.
 M.WSIM_CAPTURE_EXIT_MULT = 2
+-- WSIM_CAPTURE_ENGAGED_PILLS (C, 2026-12-16 overnight REFIT; hvm17 g01 p0
+-- brain t=25368-25490, g01 p1 t=39954): in the capture_pill sims (the goal
+-- pool sim and the CAPTURE_ROUTE sim) a live hostile or neutral pill whose
+-- range (PILLBOX_RANGE_WU) covers our tank at the snapshot AND that shot at
+-- us in the last WSIM_CAPTURE_ENGAGED_WINDOW brain ticks is ENGAGED: it has
+-- already seen us, so it skips the sim's first-sight delay. Its first sim
+-- shot comes at its fire interval minus the brain ticks since its last shot
+-- at us (the reload phase; wsim_add_pill arg 7), never before sim tick 1.
+-- The shot's tick = the tick its shell was seen minus the shell's flight
+-- from the pill (distance / SHELL_SPEED). In the capture sims every hostile
+-- or neutral pill also takes the engine's anger rule (wsim_add_pill args 8
+-- and 9, cworldsim.anger_steps): hits = round(anger at the last hit /
+-- PILL_ANGER_BUMP), interval = pill_attack_ticks / 2^hits (floored at
+-- pill_attack_min_ticks) + 1 for each pill_cooldown_ticks since the last
+-- hit, up to pill_attack_ticks, as pillbox.c does. Other sims keep the old
+-- linear map (2026-12-16, Andrew: "Sure" to anger + last-shot phase). Units: a sim tick = a brain tick = one game tick (20 ms), the
+-- unit of pill_attack_ticks. "Shot at us" = a shell in
+-- the air near our tank whose back-ray starts on that pill
+-- (perception.shell_source_class, stamped each tick by
+-- cworldsim.note_pill_fire). A pill in range that is quiet (wall in the
+-- way, other target) is not engaged. false = the old sim: every pill waits
+-- one first-sight tick and then a full reload, so a short trip under a pill
+-- that is already shooting us read dmg=0. KEEL / MAST: false.
+M.WSIM_CAPTURE_ENGAGED_PILLS = true
+-- How old a last-shot stamp (brain ticks) the capture sims still trust.
+-- 100 = 2 s = one calm reload (pill_attack_ticks 100 game ticks): a pill
+-- still shooting us has fired again inside it, so an older stamp means it
+-- stopped (wall, other target, or we left its range).
+M.WSIM_CAPTURE_ENGAGED_WINDOW = 100
+-- WSIM_CAPTURE_SHELLS_IN_AIR (2026-12-16 overnight REFIT; hvm17 g04 p1
+-- brain t=6355-6409): the world sim has no shells. The capture_pill sims
+-- add TANK_SHELL_DAMAGE for each hostile or neutral shell already in the
+-- air that danger.shells_incoming_near says will hit our tank (a dead
+-- pill's last shots are still flying). It is added to the trip-in damage
+-- the free check uses and to the goal pool's sim damage. false = shells in
+-- the air cost nothing. KEEL / MAST: false.
+M.WSIM_CAPTURE_SHELLS_IN_AIR = true
 
 -- Dwell: how long the tank has to STAND STILL at the destination once it
 -- gets there. The sim keeps running for this many ticks after arrival, with
@@ -13630,6 +13667,8 @@ M.PRESETS = {
     WSIM_OWN_PILLS_SOLID = false,
     WSIM_CAPTURE_REAL_MOTION = false,
     WSIM_CAPTURE_EXIT_MULT = 0,
+    WSIM_CAPTURE_ENGAGED_PILLS = false,
+    WSIM_CAPTURE_SHELLS_IN_AIR = false,
     CAPTURE_FREE_PILL_CAP_TOTAL = false,
     CAPTURE_FREE_PILL_CLUSTER_TICKS = false,
     CAPTURE_FREE_NO_BUILDER_TRIPS = false,
@@ -14700,6 +14739,8 @@ M.PRESETS.mast = {
   WSIM_OWN_PILLS_SOLID              = false,  -- 2026-12-16: 2.2.1 world sim drove through our own pills
   WSIM_CAPTURE_REAL_MOTION          = false,  -- 2026-12-16: 2.2.1 capture sims ran at full speed from tick 1, no turning
   WSIM_CAPTURE_EXIT_MULT            = 0,      -- 2026-12-16: 2.2.1 capture price came from the sim with no x2
+  WSIM_CAPTURE_ENGAGED_PILLS        = false,  -- 2026-12-16: 2.2.1 sim pills always waited a first-sight tick + full reload
+  WSIM_CAPTURE_SHELLS_IN_AIR        = false,  -- 2026-12-16: 2.2.1 capture sims ignored shells already in the air
   CAPTURE_FREE_PILL_CAP_TOTAL       = false,  -- 2026-12-16: 2.2.1 has no free-pill cap
   CAPTURE_FREE_PILL_CLUSTER_TICKS   = false,  -- 2026-12-16: 2.2.1 has no free-pill check
   CAPTURE_FREE_NO_BUILDER_TRIPS     = false,  -- 2026-12-16: 2.2.1 sends trips on capture

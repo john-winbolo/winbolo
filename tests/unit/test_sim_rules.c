@@ -3091,6 +3091,139 @@ static WsimSolidRun wsimRejoinRun(int solid, int rejoin) {
     return wsimSolidFinish(sim, 300);
 }
 
+/* WSIM_CAPTURE_ENGAGED_PILLS (2026-12-16, hvm17 g01 p0 brain t=25390):
+   our tank on (124,110), stopped, facing west, the capture route two
+   squares east onto the dead pill (126,111). The enemy's rebuilt pill #4 on
+   (124,108) is two squares north at calm fire speed and already shooting
+   us. The old sim gives it a first-sight tick and a full reload, so the
+   short trip reads no damage. Engaged, its first shot is due at once. */
+static WSimResult wsimEngagedRun(int engaged, int real) {
+    BrainWorldSim *sim = brainWorldSimCreate();
+    WSimPathPoint pts[2];
+    WSimResult r;
+    brainWorldSimClear(sim);
+    memset(wsimFixMap, 7, sizeof(wsimFixMap));   /* grass */
+    brainWorldSimSetMap(sim, wsimFixMap);
+    brainWorldSimSetFixes(sim, 1, 2.0f, 0.4f);
+    brainWorldSimAddPill(sim, 124, 108, 15, 0.0f, 0xFE, 4);
+    if (engaged) brainWorldSimSetLastPillEngaged(sim, -1);
+    brainWorldSimAddTank(sim, 124 * 256 + 128, 110 * 256 + 128, 192, 0, 1, 0, 20);
+    pts[0].mx = 125; pts[0].my = 110;
+    pts[1].mx = 126; pts[1].my = 111;
+    brainWorldSimSetPath(sim, pts, 2);
+    if (real) {
+        brainWorldSimSetRealSpeed(sim, 1, 0.0f, 0.0f, 0);
+        brainWorldSimSetRealTurn(sim, 1, NULL, 200);
+    }
+    r = brainWorldSimRun(sim, 300);
+    brainWorldSimDestroy(sim);
+    return r;
+}
+
+/* Our tank parked two squares south of a calm hostile pill with a 32-tick
+   interval; the sim tick of the first hit. since >= -1 marks it engaged
+   (brainWorldSimSetLastPillEngaged); -2 leaves it fresh. */
+static int wsimEngagedPhaseHit(int since) {
+    BrainWorldSim *sim = brainWorldSimCreate();
+    WSimPathPoint pts[1];
+    WSimResult r;
+    brainWorldSimClear(sim);
+    memset(wsimFixMap, 7, sizeof(wsimFixMap));   /* grass */
+    brainWorldSimSetMap(sim, wsimFixMap);
+    brainWorldSimSetRules(sim, 0, 0, 32, 0, 0, 0, 0, 0);
+    brainWorldSimAddPill(sim, 124, 108, 15, 0.0f, 0xFE, 4);
+    if (since != -2) brainWorldSimSetLastPillEngaged(sim, since);
+    brainWorldSimAddTank(sim, 124 * 256 + 128, 110 * 256 + 128, 192, 0, 1, 0, 40);
+    pts[0].mx = 124; pts[0].my = 110;
+    brainWorldSimSetPath(sim, pts, 1);
+    brainWorldSimSetDwell(sim, 120);
+    r = brainWorldSimRun(sim, 200);
+    brainWorldSimDestroy(sim);
+    return r.num_hits > 0 ? r.hits[0].tick : -1;
+}
+
+int run_wsim_engaged_pill(void) {
+    WSimResult old_ = wsimEngagedRun(0, 0);
+    WSimResult eng = wsimEngagedRun(1, 0);
+    WSimResult old_r = wsimEngagedRun(0, 1);
+    WSimResult eng_r = wsimEngagedRun(1, 1);
+    BrainWorldSim *sim;
+
+    printf("    old:     arrival=%d dmg=%d\n", old_.arrival_tick, old_.damage_taken);
+    printf("    engaged: arrival=%d dmg=%d\n", eng.arrival_tick, eng.damage_taken);
+    /* The g01 fault: the old sim sees no shot on the short trip. */
+    UT_ASSERT_MSG(old_.arrival_tick > 0 && old_.damage_taken == 0,
+                  "old: arrival %d dmg %d", old_.arrival_tick, old_.damage_taken);
+    /* Engaged: the pill's first shot lands on the trip. */
+    UT_ASSERT_MSG(eng.damage_taken > 0, "engaged: dmg %d", eng.damage_taken);
+    /* Real motion (the capture sims): the turn makes the trip longer than
+       one reload, so the old sim sees one shot; engaged sees one more. */
+    printf("    real, old:     arrival=%d dmg=%d\n", old_r.arrival_tick, old_r.damage_taken);
+    printf("    real, engaged: arrival=%d dmg=%d\n", eng_r.arrival_tick, eng_r.damage_taken);
+    UT_ASSERT_MSG(eng_r.damage_taken > old_r.damage_taken, "real: engaged %d old %d",
+                  eng_r.damage_taken, old_r.damage_taken);
+
+    /* The flag sets the pill added last; an empty sim is a no-op. */
+    sim = brainWorldSimCreate();
+    brainWorldSimClear(sim);
+    brainWorldSimSetLastPillEngaged(sim, -1);
+    brainWorldSimSetLastPillAngerSteps(sim, 2, 0);
+    UT_ASSERT(sim->num_pills == 0);
+    brainWorldSimAddPill(sim, 10, 10, 15, 0.0f, 0xFE, 0);
+    brainWorldSimAddPill(sim, 20, 20, 15, 0.0f, 0xFE, 1);
+    brainWorldSimSetLastPillEngaged(sim, -1);
+    UT_ASSERT(sim->pills[0].just_seen == 0 && sim->pills[0].reload == 0);
+    UT_ASSERT(sim->pills[1].just_seen == 1 && sim->pills[1].reload + 1 >= sim->pills[1].speed);
+    brainWorldSimDestroy(sim);
+
+    /* Anger steps: one halving a hit, floored at the minimum (classic 100
+       and 6), then +1 each pill_cooldown_ticks (32) since the last hit, up
+       to 100. The old linear map gives 68 for one bump. */
+    sim = brainWorldSimCreate();
+    brainWorldSimClear(sim);
+    brainWorldSimSetCooldownStep(sim, 1);
+    {
+        static const int st[7] = { 0, 1, 2, 3, 2, 2, 9 };
+        static const int since[7] = { 0, 0, 0, 0, 290, 5000, 0 };
+        static const int want[7] = { 100, 50, 25, 12, 34, 100, 6 };
+        int k;
+        for (k = 0; k < 7; k++) {
+            brainWorldSimAddPill(sim, 10 + k, 10, 15, 0.5f, 0xFE, k);
+            brainWorldSimSetLastPillAngerSteps(sim, st[k], since[k]);
+            printf("    hits %d, %d ticks ago: interval %d cooldown %d (want %d)\n", st[k],
+                   since[k], sim->pills[k].speed, sim->pills[k].cooldown, want[k]);
+            UT_ASSERT(sim->pills[k].speed == want[k]);
+        }
+        /* 290 ticks: 9 cooldowns done, the 10th has 32 - 2 = 30 left. */
+        UT_ASSERT(sim->pills[4].cooldown == 30);
+        UT_ASSERT(sim->pills[5].cooldown == 0);
+        brainWorldSimAddPill(sim, 31, 10, 15, 0.3333f, 0xFE, 10);
+        printf("    linear map, one bump: %d\n", sim->pills[7].speed);
+        UT_ASSERT(sim->pills[7].speed > 50);
+    }
+    brainWorldSimDestroy(sim);
+
+    /* Phase: the first sim shot comes at interval - ticks since the last
+       shot. Interval 32, last shot 10 ticks ago: the first shot is on sim
+       tick 22, ten ticks before a pill that just fired (tick 32). A pill
+       whose reload ran out fires on tick 1. */
+    {
+        int h0 = wsimEngagedPhaseHit(0), h10 = wsimEngagedPhaseHit(10);
+        int h31 = wsimEngagedPhaseHit(31), h99 = wsimEngagedPhaseHit(99);
+        int hunk = wsimEngagedPhaseHit(-1), hold = wsimEngagedPhaseHit(-2);
+        printf("    phase: hit tick since0=%d since10=%d since31=%d since99=%d unknown=%d fresh=%d\n",
+               h0, h10, h31, h99, hunk, hold);
+        UT_ASSERT(h0 > 0 && h10 > 0 && h31 > 0 && h99 > 0);
+        UT_ASSERT_MSG(h0 - h10 == 10, "since 10: %d vs %d", h10, h0);
+        UT_ASSERT_MSG(h0 - h31 == 31, "since 31: %d vs %d", h31, h0);
+        UT_ASSERT_MSG(h99 == h31, "since 99: %d vs %d", h99, h31);
+        UT_ASSERT_MSG(hunk == h31, "unknown: %d vs %d", hunk, h31);
+        /* Not engaged: the old first-sight tick, then a full reload. */
+        UT_ASSERT_MSG(hold == h0 + 1, "fresh: %d vs %d", hold, h0);
+    }
+    return 0;
+}
+
 int run_wsim_own_pills_solid(void) {
     WsimSolidRun open_ = wsimSolidRun(0, 0, 1);
     WsimSolidRun wall = wsimSolidRun(1, 0, 1);

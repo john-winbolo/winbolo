@@ -545,6 +545,53 @@ void brainWorldSimAddSolid(BrainWorldSim *sim, int mx, int my) {
   sim->solid_n++;
 }
 
+void brainWorldSimSetLastPillEngaged(BrainWorldSim *sim, int since_shot) {
+  WSimPill *p;
+  int r;
+  if (!sim || sim->num_pills <= 0) return;
+  p = &sim->pills[sim->num_pills - 1];
+  p->just_seen = 1;
+  /* reload counts the ticks since the pill's last shot, as in the engine
+   * (pillbox.c:745-747). The run loop adds 1 before the fire test
+   * (reload >= speed), so the first shot comes on sim tick
+   * speed - reload, never before tick 1: reload is at most speed - 1.
+   * since_shot < 0 (time unknown) = the first shot is due on tick 1. */
+  r = p->speed > 0 ? p->speed - 1 : 0;
+  if (since_shot >= 0 && since_shot < r) r = since_shot;
+  p->reload = (uint16_t)r;
+}
+
+void brainWorldSimSetLastPillAngerSteps(BrainWorldSim *sim, int steps,
+                                        int since_hit) {
+  WSimPill *p;
+  int spd;
+  if (!sim || sim->num_pills <= 0 || steps < 0) return;
+  p = &sim->pills[sim->num_pills - 1];
+  /* The engine (pillbox.c:986-999): each hit halves the interval, floored
+   * at pill_attack_min_ticks, and starts a cooldown. Each cooldown that
+   * runs out adds 1 to the interval (pillbox.c:749-757) until it is back
+   * at pill_attack_ticks. So `steps` hits, the last one since_hit ticks
+   * ago, leave attack_ticks / 2^steps + since_hit / pill_cooldown_ticks. */
+  if (steps > 15) steps = 15;
+  spd = sim->pill_attack_ticks >> steps;
+  if (spd < sim->pill_attack_min_ticks) spd = sim->pill_attack_min_ticks;
+  if (steps > 0 && since_hit > 0 && sim->pill_cooldown_ticks > 0)
+    spd += since_hit / sim->pill_cooldown_ticks;
+  if (spd > sim->pill_attack_ticks) spd = sim->pill_attack_ticks;
+  p->speed = (uint8_t)spd;
+  /* The cooldown left before the next +1 (0 = calm, none running). Only
+   * with the engine's +1 rule (pill_cooldown_step); the old rule would
+   * double the interval when it runs out. */
+  if (spd < sim->pill_attack_ticks && sim->pill_cooldown_ticks > 0
+      && sim->pill_cooldown_step) {
+    int left = sim->pill_cooldown_ticks
+               - (since_hit > 0 ? since_hit % sim->pill_cooldown_ticks : 0);
+    p->cooldown = (uint8_t)(left > 0 ? left : sim->pill_cooldown_ticks);
+  } else {
+    p->cooldown = 0;
+  }
+}
+
 void brainWorldSimAddPill(BrainWorldSim *sim, int mx, int my,
                           int health, float anger, int owner, int pill_id) {
   WSimPill *p;

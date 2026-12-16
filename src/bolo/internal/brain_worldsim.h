@@ -376,6 +376,22 @@ void brainWorldSimSetAbortFlag(BrainWorldSim *sim, void *flag);
 
 void brainWorldSimAddPill(BrainWorldSim *sim, int mx, int my,
                           int health, float anger, int owner, int pill_id);
+/* WSIM_CAPTURE_ENGAGED_PILLS (2026-12-16): mark the pill added last as
+ * already engaged with our tank. It has seen us before the run starts, so
+ * it skips the first-sight tick. since_shot is the sim ticks since its last
+ * shot at us: its first sim shot comes at speed - since_shot, never before
+ * tick 1. since_shot < 0 = unknown, the first shot is due on tick 1. A later
+ * shot waits its full fire interval as usual. Call it after the anger
+ * steps below, which set the interval. */
+void brainWorldSimSetLastPillEngaged(BrainWorldSim *sim, int since_shot);
+/* WSIM_CAPTURE_ENGAGED_PILLS (2026-12-16): set the fire interval of the
+ * pill added last the way the engine does it: `steps` hits halve the
+ * interval (attack_ticks / 2^steps, floored at pill_attack_min_ticks) and
+ * each pill_cooldown_ticks since the last hit adds 1 back, up to
+ * attack_ticks. The cooldown runs on from there. brainWorldSimAddPill's
+ * linear map stays for every other caller. steps < 0 is a no-op. */
+void brainWorldSimSetLastPillAngerSteps(BrainWorldSim *sim, int steps,
+                                        int since_hit);
 void brainWorldSimAddTank(BrainWorldSim *sim, int wx, int wy,
                           int dir, int speed, int is_ours,
                           int owner, int armour);

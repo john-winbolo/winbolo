@@ -215,6 +215,117 @@ function M.set_capture_motion(on, info)
   end
 end
 
+--- WSIM_CAPTURE_ENGAGED_PILLS: while on, M.snapshot marks a live hostile
+--- or neutral pill as engaged (its first shot is due at once) when its
+--- range covers our tank AND it shot at us in the last
+--- WSIM_CAPTURE_ENGAGED_WINDOW brain ticks (M.fire_seen). Its first sim
+--- shot then comes at its fire interval minus the ticks since that shot.
+--- Every hostile or neutral pill in a capture sim also takes the engine's
+--- anger rule (M.anger_steps: one halving a hit, +1 each cooldown after). The capture sims turn it on
+--- before the snapshot and off after the run.
+M.capture_engaged = false
+M.capture_engaged_now = 0
+M.last_engaged = 0   -- engaged pills in the last snapshot (debug lines)
+M.fire_seen = {}     -- pill id -> brain tick of its newest shot at our tank
+function M.set_capture_engaged(on, now)
+  M.capture_engaged = on and true or false
+  M.capture_engaged_now = now or 0
+end
+
+--- Stamp M.fire_seen for each pill that has a shell in the air coming at
+--- our tank: a hostile or neutral shell whose closest approach is inside
+--- danger.shells_incoming_near's scan ring (SWERVE_SHELL_NEAR_WU), and whose
+--- back-ray starts on that pill (src_fn = perception.shell_source_class).
+--- Call it once a brain tick.
+--- @return number stamps made
+function M.note_pill_fire(world, info, now, danger_mod, src_fn)
+  if not (info and info.objects and info.tankx and danger_mod and src_fn) then return 0 end
+  -- pcall: a hand-made info.objects (unit tests) may carry a shell with no
+  -- info field, which shells_incoming_near cannot read.
+  local ok, _, detail = pcall(danger_mod.shells_incoming_near, info, info.tankx, info.tanky, nil)
+  if not ok then return 0 end
+  local n = 0
+  local pills = world and world.pills
+  local spd = C.SHELL_SPEED or 32
+  for _, d in ipairs(detail or {}) do
+    local cls, pid = src_fn(world, { x = d.sx, y = d.sy, direction = d.dir, info = 0 })
+    if pid and (cls == "epill" or cls == "npill") then
+      -- The shot's tick: the shell has flown from the pill square's centre
+      -- at SHELL_SPEED WU a brain tick. Keep the newest shot.
+      local t = now
+      local pm = pills and pills[pid]
+      if pm and pm.mx then
+        local dx = d.sx - (pm.mx * 256 + 128)
+        local dy = d.sy - (pm.my * 256 + 128)
+        t = now - math.floor(math.sqrt(dx * dx + dy * dy) / spd)
+      end
+      local old = M.fire_seen[pid]
+      if not old or t > old or old > now then M.fire_seen[pid] = t end
+      n = n + 1
+    end
+  end
+  return n
+end
+
+--- True when pill id shot at us inside the engaged window of `now`.
+function M.pill_fired_recently(id, now)
+  local t = M.fire_seen[id]
+  return t ~= nil and now - t >= 0 and now - t <= (C.WSIM_CAPTURE_ENGAGED_WINDOW or 100)
+end
+
+--- The engine's anger for world pill pm at brain tick now: the hits it
+--- took (halvings) and the brain ticks since the last one. world.lua adds
+--- PILL_ANGER_BUMP a hit and takes 1 / PILL_ANGER_DECAY off each tick after
+--- it, so the anger at the last hit = anger + since / PILL_ANGER_DECAY, and
+--- the hits = that / PILL_ANGER_BUMP, rounded. A calm pill = 0 hits.
+--- @return number steps, number since_hit
+function M.anger_steps(pm, now)
+  local anger = pm.anger or 0
+  local last = pm.last_hit_tick or 0
+  if anger <= 0 or last <= 0 or now < last then return 0, 0 end
+  local since = now - last
+  local at_hit = anger + since / (C.PILL_ANGER_DECAY or 3000)
+  local steps = math.floor(at_hit / (C.PILL_ANGER_BUMP or 0.3333) + 0.5)
+  if steps < 0 then steps = 0 end
+  return steps, since
+end
+
+--- Brain ticks since pill id last shot at us, or nil when that shot is
+--- older than WSIM_CAPTURE_ENGAGED_WINDOW (or there is none).
+function M.pill_since_shot(id, now)
+  if not M.pill_fired_recently(id, now) then return nil end
+  return now - M.fire_seen[id]
+end
+
+--- True when the pill at square (mx, my) can shoot our tank where it
+--- stands now: pillbox range (PILLBOX_RANGE_WU, euclidean, inclusive) from
+--- the pill square's centre.
+function M.pill_covers_tank(mx, my, info)
+  local tx, ty = info.tankx, info.tanky
+  if not (tx and ty) then return false end
+  local dx = mx * 256 + 128 - tx
+  local dy = my * 256 + 128 - ty
+  local r = C.PILLBOX_RANGE_WU or 2048
+  return dx * dx + dy * dy <= r * r
+end
+
+--- WSIM_CAPTURE_SHELLS_IN_AIR: damage from hostile or neutral shells
+--- already in the air that will hit our tank (danger.shells_incoming_near
+--- threat flag), TANK_SHELL_DAMAGE each. The world sim has no shells.
+--- @return number damage, number hits
+function M.shells_in_air_damage(info, danger_mod)
+  if not (info and info.objects and danger_mod and danger_mod.shells_incoming_near) then
+    return 0, 0
+  end
+  local _, detail = danger_mod.shells_incoming_near(info, info.tankx, info.tanky,
+    C.SWERVE_HIT_RADIUS_WU or 160)
+  local hits = 0
+  for _, d in ipairs(detail or {}) do
+    if d.threat then hits = hits + 1 end
+  end
+  return hits * (C.TANK_SHELL_DAMAGE or 5), hits
+end
+
 --- Mark where the exit leg starts: waypoints 1..n are the incoming path.
 --- Call it after snapshot (a snapshot clears it). An older exe without
 --- wsim_set_exit_start runs the whole path as one drive.
@@ -236,11 +347,24 @@ function M.snapshot(world, info, path, attack_pill_idx)
 
   -- Add hostile/neutral pills with current anger
   local pill_sim_idx = 0
+  M.last_engaged = 0
   for id, pm in pairs(world.pills) do
     if (pm.owner == "hostile" or pm.owner == "neutral") and pm.health > 0 then
       local owner = (pm.owner == "neutral") and 0xFF or 0xFE
       local anger = pm.anger or 0
-      wsim_add_pill(pm.mx, pm.my, pm.health, anger, owner, id)
+      -- WSIM_CAPTURE_ENGAGED_PILLS: engaged = sim ticks since its last shot
+      -- at us (a number, the reload phase), else false. A sim tick is a
+      -- brain tick (one game tick, 20 ms). steps / since_hit = the engine's
+      -- anger rule (M.anger_steps) for every pill in a capture sim.
+      local engaged, steps, since_hit = false, nil, nil
+      if M.capture_engaged then
+        steps, since_hit = M.anger_steps(pm, M.capture_engaged_now)
+        if M.pill_covers_tank(pm.mx, pm.my, info) then
+          engaged = M.pill_since_shot(id, M.capture_engaged_now) or false
+        end
+      end
+      wsim_add_pill(pm.mx, pm.my, pm.health, anger, owner, id, engaged, steps, since_hit)
+      if engaged then M.last_engaged = M.last_engaged + 1 end
       -- Track mapping: if this is the attack target, record the sim index
       if attack_pill_idx and id == attack_pill_idx then
         wsim_set_attack_target(pill_sim_idx)
