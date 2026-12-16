@@ -2,7 +2,8 @@
 -- test_wsim_capture_engaged.lua -- unit tests (2026-12-16 overnight REFIT)
 -- for the capture world sim prediction knobs:
 --   WSIM_CAPTURE_ENGAGED_PILLS (a pill already in range of our tank starts
---                               engaged: no first-sight tick, shot due now)
+--                               engaged: no first-sight tick, reload phase
+--                               from the last shot, engine anger map)
 --   WSIM_CAPTURE_SHELLS_IN_AIR (shells already flying at us add their hits)
 --
 -- Recorded cases (hvm17, combined-test 912724280):
@@ -100,6 +101,12 @@ local function engaged_of(id)
   end
   return "absent"
 end
+local function bump_of(id)
+  for _, c in ipairs(CALLS) do
+    if c[1] == "add_pill" and c[7] == id then return c[9], c[10] end
+  end
+  return "absent"
+end
 -- note_pill_fire: #4's shell one square north of us, flying south (dir 128).
 local perception = require("perception")
 local NOW = 1000
@@ -109,27 +116,82 @@ for k, v in pairs(INFO) do INFO_SHOT[k] = v end
 INFO_SHOT.objects = { { type = OBJECT_SHOT, info = OBJECT_HOSTILE, x = INFO.tankx, y = INFO.tanky - 256,
                         direction = 128 } }
 local n_st = wsim.note_pill_fire(WORLD, INFO_SHOT, NOW, require("danger"), perception.shell_source_class)
-check("note_pill_fire: #4 stamped", wsim.fire_seen[4] == NOW and n_st == 1, n_st)
+-- The shell is one square (256 WU) from #4's centre: 256 / SHELL_SPEED 32 =
+-- 8 brain ticks of flight, so the shot was at NOW - 8.
+local FLIGHT = math.floor(256 / (C.SHELL_SPEED or 32))
+check("note_pill_fire: #4 stamped at the shot's tick (NOW - flight)",
+      wsim.fire_seen[4] == NOW - FLIGHT and n_st == 1, wsim.fire_seen[4])
 check("note_pill_fire: quiet #5 not stamped", wsim.fire_seen[5] == nil)
 check("note_pill_fire: no shells, no stamp",
       wsim.note_pill_fire(WORLD, INFO, NOW + 1, require("danger"), perception.shell_source_class) == 0)
+-- An older shell (further from the pill, so shot earlier) keeps the newest stamp.
+local INFO_OLD = {}
+for k, v in pairs(INFO) do INFO_OLD[k] = v end
+INFO_OLD.objects = { { type = OBJECT_SHOT, info = OBJECT_HOSTILE, x = INFO.tankx, y = INFO.tanky - 64,
+                       direction = 128 } }
+wsim.note_pill_fire(WORLD, INFO_OLD, NOW + 1, require("danger"), perception.shell_source_class)
+check("note_pill_fire: an older shot keeps the newer stamp", wsim.fire_seen[4] == NOW - FLIGHT,
+      wsim.fire_seen[4])
 CALLS = {}
 wsim.set_capture_engaged(true, NOW + 50)
 wsim.snapshot(WORLD, INFO, { 125, 110 }, nil)
 wsim.set_capture_engaged(false)
-check("on: #4 in range and shooting is engaged", engaged_of(4) == true, engaged_of(4))
+check("on: #4 engaged, arg 7 = brain ticks since its shot (50 + flight)",
+      engaged_of(4) == 50 + FLIGHT, engaged_of(4))
 check("on: #5 in range but quiet is not", engaged_of(5) == false, engaged_of(5))
 check("on: #9 out of range is not", engaged_of(9) == false, engaged_of(9))
 check("on: dead #7 is not a sim pill", engaged_of(7) == "absent", engaged_of(7))
 check("on: last_engaged = 1", wsim.last_engaged == 1, wsim.last_engaged)
+check("on: every sim pill gets the engine anger rule (arg 8 = 0 hits when calm)",
+      bump_of(4) == 0 and bump_of(5) == 0 and bump_of(9) == 0, bump_of(9))
+-- anger_steps: two hits (anger 0.6666 at the last hit), 290 ticks ago ->
+-- anger now 0.6666 - 290 / PILL_ANGER_DECAY; steps 2, since 290.
+do
+  local now = 5000
+  local pm = { anger = 2 * C.PILL_ANGER_BUMP - 290 / C.PILL_ANGER_DECAY, last_hit_tick = now - 290 }
+  local st, since = wsim.anger_steps(pm, now)
+  check("anger_steps: 2 hits 290 ticks ago", st == 2 and since == 290, tostring(st) .. "/" .. tostring(since))
+  st = wsim.anger_steps({ anger = C.PILL_ANGER_BUMP, last_hit_tick = now }, now)
+  check("anger_steps: 1 hit now", st == 1, st)
+  st = wsim.anger_steps({ anger = 1.0, last_hit_tick = now - 10 }, now)
+  check("anger_steps: saturated anger = 3 hits", st == 3, st)
+  st, since = wsim.anger_steps({ anger = 0, last_hit_tick = now - 10 }, now)
+  check("anger_steps: calm = 0 hits", st == 0 and since == 0, st)
+  -- The arena wsimcap_on case: anger 0.579 at t=316 -> 2 hits.
+  st = wsim.anger_steps({ anger = 0.579, last_hit_tick = 25 }, 316)
+  check("anger_steps: anger 0.579, last hit t=25, now 316 -> 2 hits", st == 2, st)
+  -- The snapshot passes them as args 8 and 9.
+  WORLD.pills[4].anger, WORLD.pills[4].last_hit_tick = pm.anger, now - 290
+  CALLS = {}
+  wsim.set_capture_engaged(true, now)
+  wsim.snapshot(WORLD, INFO, { 125, 110 }, nil)
+  wsim.set_capture_engaged(false)
+  local a8, a9 = bump_of(4)
+  check("snapshot: angry #4 -> args 8, 9 = 2, 290", a8 == 2 and a9 == 290, tostring(a8) .. "/" .. tostring(a9))
+  WORLD.pills[4].anger, WORLD.pills[4].last_hit_tick = 0, nil
+end
+-- The phase case: the last shot 10 brain ticks ago -> arg 7 = 10. The C sim
+-- (wsim_engaged_pill) then fires its first shot at interval - 10.
 CALLS = {}
-wsim.set_capture_engaged(true, NOW + (C.WSIM_CAPTURE_ENGAGED_WINDOW or 100) + 1)
+wsim.set_capture_engaged(true, NOW - FLIGHT + 10)
+wsim.snapshot(WORLD, INFO, { 125, 110 }, nil)
+wsim.set_capture_engaged(false)
+check("phase: last shot 10 ticks ago -> since = 10", engaged_of(4) == 10, engaged_of(4))
+CALLS = {}
+wsim.set_capture_engaged(true, NOW - FLIGHT + (C.WSIM_CAPTURE_ENGAGED_WINDOW or 100))
+wsim.snapshot(WORLD, INFO, { 125, 110 }, nil)
+wsim.set_capture_engaged(false)
+check("on: stamp at the window edge is engaged", engaged_of(4) == (C.WSIM_CAPTURE_ENGAGED_WINDOW or 100),
+      engaged_of(4))
+CALLS = {}
+wsim.set_capture_engaged(true, NOW - FLIGHT + (C.WSIM_CAPTURE_ENGAGED_WINDOW or 100) + 1)
 wsim.snapshot(WORLD, INFO, { 125, 110 }, nil)
 wsim.set_capture_engaged(false)
 check("on: stale stamp (window + 1) is not engaged", engaged_of(4) == false, engaged_of(4))
 CALLS = {}
 wsim.snapshot(WORLD, INFO, { 125, 110 }, nil)
 check("flag off: #4 not engaged", engaged_of(4) == false, engaged_of(4))
+check("flag off: no anger rule args (the old linear map)", bump_of(4) == nil, bump_of(4))
 check("flag off: last_engaged = 0", wsim.last_engaged == 0, wsim.last_engaged)
 check("range edge: 8 squares is in (inclusive)", wsim.pill_covers_tank(124, 118, INFO) == true)
 check("range edge: 8 squares + 1 WU is out",

@@ -3586,9 +3586,20 @@ static int l_wsim_add_pill(lua_State *L) {
   int owner  = (int)luaL_checkinteger(L, 5);
   int pill_id = (int)luaL_checkinteger(L, 6);
   brainWorldSimAddPill(ws, mx, my, health, anger, owner, pill_id);
-  /* 7th arg (WSIM_CAPTURE_ENGAGED_PILLS): true = the pill has already seen
-   * our tank; its first shot is due now. Absent or false = the old rule. */
-  if (lua_toboolean(L, 7)) brainWorldSimSetLastPillEngaged(ws);
+  /* 8th and 9th args (WSIM_CAPTURE_ENGAGED_PILLS): the hits the pill has
+   * taken (halvings) and the ticks since the last one; the interval then
+   * comes from the engine's rule. Absent = the old linear map. */
+  if (lua_type(L, 8) == LUA_TNUMBER)
+    brainWorldSimSetLastPillAngerSteps(ws, (int)lua_tointeger(L, 8),
+                                       (int)luaL_optinteger(L, 9, 0));
+  /* 7th arg (WSIM_CAPTURE_ENGAGED_PILLS): the pill has already seen our
+   * tank. A number = sim ticks since its last shot at us (the first sim
+   * shot comes at interval - that); true = due on tick 1. Absent or false
+   * = the old rule (a first-sight tick, then a full reload). */
+  if (lua_type(L, 7) == LUA_TNUMBER)
+    brainWorldSimSetLastPillEngaged(ws, (int)lua_tointeger(L, 7));
+  else if (lua_toboolean(L, 7))
+    brainWorldSimSetLastPillEngaged(ws, -1);
   return 0;
 }
 
