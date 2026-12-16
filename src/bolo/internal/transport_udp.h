@@ -1182,7 +1182,15 @@ uint64_t transportUdpServerGetClientConnId(BYTE playerNum);
  * caller then falls back to an IP:port lookup). On a match from a source
  * address that differs from the slot's stored one, *outRehome is set true so
  * the caller re-homes the slot. A pure read of the client table — it does not
- * mutate, so the match-and-rehome decision is testable in isolation. */
+ * mutate, so the match-and-rehome decision is testable in isolation.
+ *
+ * A Bot Host bot connection (botSlot) is never re-homed: a match from another
+ * address returns UDP_SERVER_CONN_ID_REFUSED, and the caller drops the packet
+ * with no IP:port fallback. A connId is not a secret, and whoever a bot's
+ * slot is re-homed to drives that bot's tank and is sent its snapshots. A
+ * host whose address really changed loses the connection and the bot goes
+ * back to the server. */
+#define UDP_SERVER_CONN_ID_REFUSED (-2)
 int transportUdpServerFindByConnId(const UdpServerClient *clients,
                                    uint64_t connId,
                                    const BoloAddr *fromAddr,

@@ -87,6 +87,11 @@ void serverHandleInput(const uint8_t *buf, int len,
     }
     clientIdx = transportUdpServerFindByConnId(udpServer.clients, connId,
                                                fromAddr, &rehome);
+    if (clientIdx == UDP_SERVER_CONN_ID_REFUSED) {
+        /* A bot connection's connId from another address: dropped, and not
+         * handed to the IP:port lookup as the sender's own input. */
+        return;
+    }
     if (clientIdx >= 0) {
         if (rehome) {
             char oldAddr[BOLO_ADDR_STR_LEN];
