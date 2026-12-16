@@ -88,6 +88,84 @@ static int wsim_terrain_at(const BYTE *map, int wx, int wy) {
   return map[(my << 8) | mx] & 0x0F;
 }
 
+/* Our drive speed at a world point: the terrain speed, or 0 on a solid
+ * square (WSIM_OWN_PILLS_SOLID: an own or allied live pill). With no solid
+ * squares this is the terrain speed, the old model. */
+static float wsim_drive_speed(const BrainWorldSim *sim, int wx, int wy) {
+  int i, mx, my;
+  if (sim->solid_n > 0) {
+    mx = wx >> 8;
+    my = wy >> 8;
+    for (i = 0; i < sim->solid_n; i++) {
+      if (sim->solid_mx[i] == mx && sim->solid_my[i] == my) return 0.0f;
+    }
+  }
+  return sim->terrain_speed[wsim_terrain_at(sim->map, wx, wy)];
+}
+
+/* route_rejoin: a step (ax, ay) into a square the tank cannot enter
+ * slides along one axis, the bigger one first. 1 = the tank moved. */
+static int wsim_axis_step(const BrainWorldSim *sim, WSimTank *t, int ax, int ay) {
+  int first_x = abs(ax) >= abs(ay);
+  int k;
+  for (k = 0; k < 2; k++) {
+    int use_x = (k == 0) ? first_x : !first_x;
+    if (use_x && ax != 0 && wsim_drive_speed(sim, t->wx + ax, t->wy) > 0.0f) {
+      t->wx += ax;
+      return 1;
+    }
+    if (!use_x && ay != 0 && wsim_drive_speed(sim, t->wx, t->wy + ay) > 0.0f) {
+      t->wy += ay;
+      return 1;
+    }
+  }
+  return 0;
+}
+
+/* route_rejoin: the squares on the line from our tank's square to
+ * (bx, by) (Bresenham on squares) can all be driven on. */
+static int wsim_square_line_clear(const BrainWorldSim *sim, int ax, int ay,
+                                  int bx, int by) {
+  int dx = abs(bx - ax), dy = -abs(by - ay);
+  int sx = ax < bx ? 1 : -1, sy = ay < by ? 1 : -1;
+  int err = dx + dy;
+  for (;;) {
+    if (wsim_drive_speed(sim, (ax << 8) + 128, (ay << 8) + 128) <= 0.0f) return 0;
+    if (ax == bx && ay == by) return 1;
+    {
+      int e2 = 2 * err;
+      if (e2 >= dy) { err += dy; ax += sx; }
+      if (e2 <= dx) { err += dx; ay += sy; }
+    }
+  }
+}
+
+/* route_rejoin: the route square path[lo .. hi-1] nearest our tank's
+ * square (Chebyshev squares) with a clear square line to it; ties go to
+ * the later square (the clear line keeps it off a solid square). With no
+ * clear line, the nearest square. */
+static int wsim_rejoin_index(const BrainWorldSim *sim, const WSimTank *t,
+                             int lo, int hi) {
+  int mx = t->wx >> 8, my = t->wy >> 8;
+  int best = -1, best_d = 1 << 30;
+  int any = lo, any_d = 1 << 30, i;
+  for (i = lo; i < hi; i++) {
+    int dx = abs(sim->path[i].mx - mx);
+    int dy = abs(sim->path[i].my - my);
+    int d = dx > dy ? dx : dy;
+    if (d < any_d) {
+      any_d = d;
+      any = i;
+    }
+    if (d <= best_d &&
+        wsim_square_line_clear(sim, mx, my, sim->path[i].mx, sim->path[i].my)) {
+      best_d = d;
+      best = i;
+    }
+  }
+  return best >= 0 ? best : any;
+}
+
 /* Check if terrain is forest */
 static int wsim_is_forest(const BYTE *map, int wx, int wy) {
   return wsim_terrain_at(map, wx, wy) == 5; /* T_FOREST */
@@ -148,7 +226,6 @@ static void wsim_anger_pill(const BrainWorldSim *sim, WSimPill *pill) {
 static void wsim_apply_slide(BrainWorldSim *sim, WSimTank *tank) {
   int dx, dy;
   int new_wx, new_wy;
-  int terrain;
   float spd;
 
   if (tank->slide_vx == 0.0f && tank->slide_vy == 0.0f) return;
@@ -160,8 +237,7 @@ static void wsim_apply_slide(BrainWorldSim *sim, WSimTank *tank) {
   new_wx = tank->wx + dx;
   if (new_wx < 0) new_wx = 0;
   if (new_wx > 65535) new_wx = 65535;
-  terrain = wsim_terrain_at(sim->map, new_wx, tank->wy);
-  spd = sim->terrain_speed[terrain];
+  spd = wsim_drive_speed(sim, new_wx, tank->wy);
   if (spd > 0) {
     tank->wx = new_wx;
   } else {
@@ -172,8 +248,7 @@ static void wsim_apply_slide(BrainWorldSim *sim, WSimTank *tank) {
   new_wy = tank->wy + dy;
   if (new_wy < 0) new_wy = 0;
   if (new_wy > 65535) new_wy = 65535;
-  terrain = wsim_terrain_at(sim->map, tank->wx, new_wy);
-  spd = sim->terrain_speed[terrain];
+  spd = wsim_drive_speed(sim, tank->wx, new_wy);
   if (spd > 0) {
     tank->wy = new_wy;
   } else {
@@ -224,7 +299,7 @@ static void wsim_apply_bump(BrainWorldSim *sim, WSimTank *tank) {
   new_wx = tank->wx + wsim_bump_step(tank->bump_x);
   if (new_wx < 0) new_wx = 0;
   if (new_wx > 65535) new_wx = 65535;
-  if (sim->terrain_speed[wsim_terrain_at(sim->map, new_wx, tank->wy)] > 0) {
+  if (wsim_drive_speed(sim, new_wx, tank->wy) > 0) {
     tank->wx = new_wx;
   } else {
     tank->bump_x = 0;
@@ -233,7 +308,7 @@ static void wsim_apply_bump(BrainWorldSim *sim, WSimTank *tank) {
   new_wy = tank->wy + wsim_bump_step(tank->bump_y);
   if (new_wy < 0) new_wy = 0;
   if (new_wy > 65535) new_wy = 65535;
-  if (sim->terrain_speed[wsim_terrain_at(sim->map, tank->wx, new_wy)] > 0) {
+  if (wsim_drive_speed(sim, tank->wx, new_wy) > 0) {
     tank->wy = new_wy;
   } else {
     tank->bump_y = 0;
@@ -303,6 +378,7 @@ BrainWorldSim *brainWorldSimCreate(void) {
   sim->lgm_arrive_tolerance  = (int) classic.lgm_arrive_tolerance;
   sim->drive_while_sliding   = 0;
   sim->pill_cooldown_step    = 0;
+  sim->route_rejoin          = 0;
   sim->hold_hit_radius       = (int) classic.tank_hit_radius;
   sim->hold_nudge_iter       = (int) classic.tank_nudge_iterations;
   sim->hold_brake_rate       = (float) classic.tank_brake_rate;
@@ -367,6 +443,7 @@ void brainWorldSimClear(BrainWorldSim *sim) {
   sim->engine_push = 0;
   sim->hold_push_n = 0;
   sim->hold_solid_n = 0;
+  sim->solid_n = 0;
 
   memset(&sim->lgm, 0, sizeof(sim->lgm));
   sim->lgm.dispatch_tick = -1;
@@ -453,6 +530,19 @@ void brainWorldSimSetFixes(BrainWorldSim *sim, int drive_while_sliding,
 void brainWorldSimSetCooldownStep(BrainWorldSim *sim, int on) {
   if (!sim) return;
   sim->pill_cooldown_step = on ? 1 : 0;
+}
+
+void brainWorldSimSetRouteRejoin(BrainWorldSim *sim, int on) {
+  if (!sim) return;
+  sim->route_rejoin = on ? 1 : 0;
+}
+
+void brainWorldSimAddSolid(BrainWorldSim *sim, int mx, int my) {
+  if (!sim || sim->solid_n >= WSIM_MAX_PILLS) return;
+  if (mx < 0 || my < 0 || mx > 255 || my > 255) return;
+  sim->solid_mx[sim->solid_n] = (uint8_t)mx;
+  sim->solid_my[sim->solid_n] = (uint8_t)my;
+  sim->solid_n++;
 }
 
 void brainWorldSimAddPill(BrainWorldSim *sim, int mx, int my,
@@ -857,6 +947,8 @@ WSimResult brainWorldSimRun(BrainWorldSim *sim, int max_ticks) {
   int push_n = 0;
   /* Hold keys: the turn ramp counts (tank.c firstLeft / firstRight). */
   int hold_first_l = 0, hold_first_r = 0;
+  /* route_rejoin: a push moved our tank off its route. */
+  int rejoin = 0;
 
   memset(&result, 0, sizeof(result));
   result.arrival_tick = -1;
@@ -904,13 +996,41 @@ WSimResult brainWorldSimRun(BrainWorldSim *sim, int max_ticks) {
     } else if (path_idx < sim->num_path &&
         (sim->drive_while_sliding || sim->engine_push ||
          !wsim_sliding(our))) {
-      int dest_wx = (sim->path[path_idx].mx << 8) + 128;
-      int dest_wy = (sim->path[path_idx].my << 8) + 128;
+      int wp = path_idx;   /* the waypoint driven to this tick */
+      int dest_wx, dest_wy;
       int terrain = wsim_terrain_at(sim->map, our->wx, our->wy);
       float spd = sim->terrain_speed[terrain];
-      int dx = dest_wx - our->wx;
-      int dy = dest_wy - our->wy;
-      int dist_sq = dx * dx + dy * dy;
+      int dx, dy, dist_sq;
+      if (rejoin &&
+          wsim_square_line_clear(sim, our->wx >> 8, our->wy >> 8,
+                                 sim->path[path_idx].mx,
+                                 sim->path[path_idx].my)) {
+        /* route_rejoin: the push left a clear line to the waypoint, so
+         * the tank drives on to it as before. */
+        rejoin = 0;
+      }
+      if (rejoin) {
+        /* route_rejoin: the line to the waypoint crosses a square the tank
+         * cannot drive on. Back to the nearest route square from the last
+         * waypoint reached on, in the leg being driven. On it, the route
+         * goes on from there (a later square counts as reached). */
+        int lo = path_idx > 0 ? path_idx - 1 : 0;
+        int hi = in_exit ? sim->num_path : incoming_end;
+        int j = wsim_rejoin_index(sim, our, lo, hi);
+        if (sim->path[j].mx == (our->wx >> 8) &&
+            sim->path[j].my == (our->wy >> 8)) {
+          rejoin = 0;
+          if (j > path_idx) path_idx = j;
+          wp = path_idx;
+        } else {
+          wp = j;
+        }
+      }
+      dest_wx = (sim->path[wp].mx << 8) + 128;
+      dest_wy = (sim->path[wp].my << 8) + 128;
+      dx = dest_wx - our->wx;
+      dy = dest_wy - our->wy;
+      dist_sq = dx * dx + dy * dy;
 
       if (spd > 0 && dist_sq > 0) {
         float dist = sqrtf((float)dist_sq);
@@ -981,11 +1101,13 @@ WSimResult brainWorldSimRun(BrainWorldSim *sim, int max_ticks) {
             utilCalcDistance(&ax, &ay, (TURNTYPE)utilGet16Dir((TURNTYPE)turn_angle),
                              real_resid);
             real_resid = 0;
-            /* The building nudge holds the tank, as the straight model. */
-            if (sim->terrain_speed[wsim_terrain_at(sim->map, our->wx + ax,
-                                                   our->wy + ay)] > 0.0f) {
+            /* The building nudge holds the tank, as the straight model.
+             * route_rejoin: it slides along one axis instead. */
+            if (wsim_drive_speed(sim, our->wx + ax, our->wy + ay) > 0.0f) {
               our->wx += ax;
               our->wy += ay;
+            } else if (sim->route_rejoin) {
+              wsim_axis_step(sim, our, ax, ay);
             }
           }
           turn_arrived = ((our->wx >> 8) == (dest_wx >> 8) &&
@@ -1008,18 +1130,42 @@ WSimResult brainWorldSimRun(BrainWorldSim *sim, int max_ticks) {
             move = 0.0f;
           }
         }
-        if (!turning && sim->real_speed && move > 0.0f) {
+        if (!turning && (sim->real_speed || sim->solid_n > 0) && move > 0.0f) {
           /* A step onto a square the tank cannot drive on (a building or a
            * half building: terrain_speed 0) does not happen: the engine's
            * building nudge (tank.c tankMoveUnified Step 4, circle mode)
-           * pushes the tank back out and keeps its speed. Hold it here. */
+           * pushes the tank back out and keeps its speed. Hold it here.
+           * A solid square (WSIM_OWN_PILLS_SOLID) holds the straight model
+           * too; route_rejoin slides along one axis instead. */
           int nx = (move >= dist) ? dest_wx : our->wx + (int)(dx * move / dist);
           int ny = (move >= dist) ? dest_wy : our->wy + (int)(dy * move / dist);
-          if (sim->terrain_speed[wsim_terrain_at(sim->map, nx, ny)] <= 0.0f) {
+          /* The straight model (no real speed) stops only at a solid
+           * square: buildings stay as they were. */
+          int blocked = wsim_drive_speed(sim, nx, ny) <= 0.0f;
+          if (!sim->real_speed &&
+              sim->terrain_speed[wsim_terrain_at(sim->map, nx, ny)] <= 0.0f) {
+            blocked = 0;
+          }
+          if (blocked) {
+            if (sim->route_rejoin) {
+              wsim_axis_step(sim, our, nx - our->wx, ny - our->wy);
+            }
             move = 0.0f;
           }
         }
-        if (turning ? turn_arrived : (move >= dist)) {
+        if (wp != path_idx) {
+          /* route_rejoin: drive to the rejoin square; the next tick sees
+           * the tank on it and takes the route on from there. */
+          if (!turning && move > 0.0f) {
+            if (move >= dist) {
+              our->wx = dest_wx;
+              our->wy = dest_wy;
+            } else {
+              our->wx += (int)(dx * move / dist);
+              our->wy += (int)(dy * move / dist);
+            }
+          }
+        } else if (turning ? turn_arrived : (move >= dist)) {
           /* Arrived at waypoint */
           if (!turning) {
             our->wx = dest_wx;
@@ -1109,6 +1255,9 @@ WSimResult brainWorldSimRun(BrainWorldSim *sim, int max_ticks) {
     } else {
       wsim_apply_slide(sim, our);
       wsim_apply_bump(sim, our);
+    }
+    if (sim->route_rejoin && !sim->hold_keys && wsim_sliding(our)) {
+      rejoin = 1;
     }
 
     /* 2b. Proximity arrival — pill knockback can prevent exact waypoint

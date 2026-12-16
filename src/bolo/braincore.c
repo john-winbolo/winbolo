@@ -3561,6 +3561,19 @@ static int l_wsim_set_fixes(lua_State *L) {
   lua_getfield(L, 1, "pill_cooldown_step");
   brainWorldSimSetCooldownStep(ws, lua_toboolean(L, -1));
   lua_pop(L, 1);
+  /* route_rejoin (WSIM_OWN_PILLS_SOLID): missing = old model. */
+  lua_getfield(L, 1, "route_rejoin");
+  brainWorldSimSetRouteRejoin(ws, lua_toboolean(L, -1));
+  lua_pop(L, 1);
+  return 0;
+}
+
+/* wsim_add_solid(mx, my) -- a square our drive never enters
+ * (WSIM_OWN_PILLS_SOLID: an own or allied live pill). */
+static int l_wsim_add_solid(lua_State *L) {
+  WSIM_GET(L);
+  brainWorldSimAddSolid(ws, (int)luaL_checkinteger(L, 1),
+                        (int)luaL_checkinteger(L, 2));
   return 0;
 }
 
@@ -4103,6 +4116,7 @@ void brainCoreRegisterWorldSim(lua_State *L, BrainWorldSim **wsPtr) {
     { "wsim_set_rules",         l_wsim_set_rules },
     { "wsim_set_fixes",         l_wsim_set_fixes },
     { "wsim_add_pill",          l_wsim_add_pill },
+    { "wsim_add_solid",         l_wsim_add_solid },
     { "wsim_add_tank",          l_wsim_add_tank },
     { "wsim_set_path",          l_wsim_set_path },
     { "wsim_set_attack_target", l_wsim_set_attack_target },

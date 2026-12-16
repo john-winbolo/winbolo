@@ -187,6 +187,15 @@ struct BrainWorldSim {
    * as the engine does (pillbox.c:744-751). 0 = the old model: the speed
    * doubles once and the cooldown stops. A clear keeps it. */
   int           pill_cooldown_step;
+  /* route_rejoin (WSIM_OWN_PILLS_SOLID, 2026-12-16): while a push moves
+   * our tank, and until it is back on its route, the tank drives to the
+   * nearest route square from the last waypoint it reached on that it
+   * can drive to in a straight square line (ties go to the earlier
+   * square), not straight at the next waypoint across the squares
+   * between. A step into a square it cannot enter slides along
+   * one axis (the bigger first) instead of holding. 0 = the old model.
+   * A clear keeps it. */
+  int           route_rejoin;
   float         hit_full_dist;         /* squares */
   float         hit_far_frac;          /* 0..1 */
   int           tank_slide_step;       /* WU of the first push tick (32) */
@@ -288,6 +297,13 @@ struct BrainWorldSim {
   int           hold_solid_n;
   uint8_t       hold_solid_mx[2 * WSIM_MAX_PILLS];
   uint8_t       hold_solid_my[2 * WSIM_MAX_PILLS];
+  /* Solid squares for our drive (WSIM_OWN_PILLS_SOLID, 2026-12-16): our
+   * and allied live pills. The engine treats a pill with armour > 0 as a
+   * wall (tank.c), so our tank never drives or is pushed into one. A clear
+   * empties the list. */
+  int           solid_n;
+  uint8_t       solid_mx[WSIM_MAX_PILLS];
+  uint8_t       solid_my[WSIM_MAX_PILLS];
 
   /* Cooperative abort flag (SDL_AtomicInt *). Polled at the per-tick
    * checkpoint in brainWorldSimRun. NULL disables polling. void * so
@@ -344,6 +360,11 @@ void brainWorldSimSetFixes(BrainWorldSim *sim, int drive_while_sliding,
                            float hit_full_dist, float hit_far_frac);
 /* Set the pill_cooldown_step fix (0 = the old model). A clear keeps it. */
 void brainWorldSimSetCooldownStep(BrainWorldSim *sim, int on);
+/* Set the route_rejoin fix (0 = the old model). A clear keeps it. */
+void brainWorldSimSetRouteRejoin(BrainWorldSim *sim, int on);
+/* Add a solid square for our drive (an own or allied live pill). A clear
+ * empties the list; squares past WSIM_MAX_PILLS are dropped. */
+void brainWorldSimAddSolid(BrainWorldSim *sim, int mx, int my);
 /* The damage one pill shell does to a MOVING tank dsq (WU squared) from the
  * pill, under the sim's rules and fixes. A parked tank takes shell_damage. */
 int brainWorldSimHitDamage(const BrainWorldSim *sim, int dsq);

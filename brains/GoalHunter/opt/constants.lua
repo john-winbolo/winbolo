@@ -309,6 +309,28 @@ M.DEFEND_ALARM_ALLY_SHELL_EXEMPT = true  -- 2026-12-11
 M.CAPTURE_FREE_PILL_WSIM = true  -- 2026-12-11
 M.CAPTURE_FREE_PILL_RIVAL_MARGIN = 3  -- tiles; Andrew 2026-12-11
 M.CAPTURE_FREE_PILL_COST_CAP = 8      -- Andrew 2026-12-11; beats kill_lgm on purpose
+-- CAPTURE_FREE_PILL_CAP_TOTAL (2026-12-16, Andrew, wsim capture REFIT): a
+-- free capture's price is at most CAPTURE_FREE_PILL_COST_CAP AFTER the
+-- goal pool adds the world sim damage price. false = the old rule: the
+-- cap applies before the wsim price is added, so the wsim price can lift
+-- a free capture above the cap. KEEL / MAST: false.
+M.CAPTURE_FREE_PILL_CAP_TOTAL = true
+-- CAPTURE_FREE_PILL_CLUSTER_TICKS (2026-12-16, Andrew, wsim capture REFIT):
+-- the free check's arrival time limit grows with the dead pill cluster.
+-- The capture route probe runs its sim for
+--   WSIM_MAX_TICKS x min(cluster size, CAPTURE_CLUSTER_DIVISOR_MAX)
+-- brain ticks (300 = 6 s per pill; 2 pills = 600 = 12 s). The cluster is
+-- the CAPTURE_CLUSTER grouping (CAPTURE_CLUSTER_RADIUS). A lone pill keeps
+-- WSIM_MAX_TICKS. The limit is the distance guard: a free cap must not send
+-- a tank across the map. false = WSIM_MAX_TICKS always. KEEL / MAST: false.
+M.CAPTURE_FREE_PILL_CLUSTER_TICKS = true
+-- CAPTURE_FREE_NO_BUILDER_TRIPS (2026-12-16, wsim capture REFIT candidate,
+-- hvm16 g02 bot0 t=7751): while the goal is a free capture (capture_pill
+-- whose free check passed, capture_route free_t set), the builder starts no
+-- new trip (farm, road, repair, any job) until the goal changes. A builder
+-- already out keeps all his protection. capture_keep_builder.free_trip_block.
+-- false = trips as before. KEEL / MAST: false.
+M.CAPTURE_FREE_NO_BUILDER_TRIPS = true
 -- Radial falloff at the edge of PILL_RANGE_MAP. 0.5 = 50% drop, so the
 -- rim reads as 50% of point-blank danger. The whole disk is in the
 -- pill's actual fire range; the earlier 1-d/(R+1) curve dropped to
@@ -8190,6 +8212,32 @@ M.WSIM_CAPTURE_EXIT_MAX = 10  -- Andrew, 2026-11-21
 -- WSIM_DAMAGE_COST_WEIGHT in the goal pool:
 --   extra = (damage - exit_damage) x W + exit_damage x W x this.
 M.WSIM_CAPTURE_EXIT_DMG_WEIGHT = 0.5  -- Andrew, 2026-11-21
+-- WSIM_OWN_PILLS_SOLID (C, 2026-12-16, Andrew; hvm16 g02 bot0 t=7751): the
+-- world sim snapshot adds our own and allied live pills (armour > 0) as
+-- solid squares, as the engine treats any live pill as a wall. Our sim tank
+-- never drives or is pushed into one (wsim_add_solid). It also turns on the
+-- sim's route rejoin (wsim_set_fixes route_rejoin): after a push, the sim
+-- tank drives back to the nearest square of its route it can reach in a
+-- straight line, not straight at the next waypoint across the squares
+-- between, and a blocked step slides along one axis. false = the old sim: own pills are open ground (g02: the capture
+-- sim crawled across our pill #12's square and never arrived).
+-- KEEL / MAST: false.
+M.WSIM_OWN_PILLS_SOLID = true
+-- WSIM_CAPTURE_REAL_MOTION (C, 2026-12-16, Andrew): the capture_pill sims
+-- (the goal pool sim and the CAPTURE_ROUTE sim) start at the tank's real
+-- speed and heading and speed up and turn at the engine's rates
+-- (cworldsim.set_real_speed / set_real_turn). false = the old sim: full
+-- terrain speed from tick 1, no turning. KEEL / MAST: false.
+M.WSIM_CAPTURE_REAL_MOTION = true
+-- WSIM_CAPTURE_EXIT_MULT (2026-12-16, Andrew: "return trip = arrival trip
+-- cost, so 2x total"): > 0 = the capture_pill sims drive only the trip in,
+-- onto the pill square, with no exit leg (WSIM_CAPTURE_EXIT_MAX is not
+-- used), and the goal pool prices the damage as
+--   trip-in damage x this x WSIM_DAMAGE_COST_WEIGHT.
+-- The free-pill check (CAPTURE_FREE_PILL_WSIM) still uses the trip-in
+-- damage. 0 = the old exit leg sim and price (WSIM_CAPTURE_EXIT_MAX,
+-- WSIM_CAPTURE_EXIT_DMG_WEIGHT). KEEL / MAST: 0.
+M.WSIM_CAPTURE_EXIT_MULT = 2
 
 -- Dwell: how long the tank has to STAND STILL at the destination once it
 -- gets there. The sim keeps running for this many ticks after arrival, with
@@ -13479,6 +13527,14 @@ M.PRESETS = {
     BASE_SHIELD_NOFOREST_REJECT_TICKS = 0,
     -- 2026-12-06: the world sim pill cooldown doubles the interval (old rule).
     WSIM_PILL_COOLDOWN_STEP = false,
+    -- 2026-12-16: the old capture sims (own pills open ground, full speed
+    -- from tick 1, exit leg price).
+    WSIM_OWN_PILLS_SOLID = false,
+    WSIM_CAPTURE_REAL_MOTION = false,
+    WSIM_CAPTURE_EXIT_MULT = 0,
+    CAPTURE_FREE_PILL_CAP_TOTAL = false,
+    CAPTURE_FREE_PILL_CLUSTER_TICKS = false,
+    CAPTURE_FREE_NO_BUILDER_TRIPS = false,
     -- 2026-12-05: heading checks on the floored info.direction (old rule).
     AIM_FLOAT_ANGLE = false,
     -- 2026-12-05: no front fallback; a pill with no front spot stays aboard (old rule).
@@ -14543,6 +14599,12 @@ M.PRESETS.mast = {
   SEA_BOARD_NO_CORNER_CUT           = false,  -- 2026-12-15: 2.2.1 could board diagonally across a river corner
   STUCK_COLLAPSE_L_STEP             = false,  -- 2026-12-15: 2.2.1's stuck collapse aimed at the own square on a half-blocked diagonal
   BASE_KILL_FORCE_CAPTURE           = false,  -- 2026-12-15: 2.2.1's next replan could leave a base it just shot down
+  WSIM_OWN_PILLS_SOLID              = false,  -- 2026-12-16: 2.2.1 world sim drove through our own pills
+  WSIM_CAPTURE_REAL_MOTION          = false,  -- 2026-12-16: 2.2.1 capture sims ran at full speed from tick 1, no turning
+  WSIM_CAPTURE_EXIT_MULT            = 0,      -- 2026-12-16: 2.2.1 capture price came from the sim with no x2
+  CAPTURE_FREE_PILL_CAP_TOTAL       = false,  -- 2026-12-16: 2.2.1 has no free-pill cap
+  CAPTURE_FREE_PILL_CLUSTER_TICKS   = false,  -- 2026-12-16: 2.2.1 has no free-pill check
+  CAPTURE_FREE_NO_BUILDER_TRIPS     = false,  -- 2026-12-16: 2.2.1 sends trips on capture
 }
 
 -- ── SIDE SETTINGS (2026-09-29, Andrew; Virus) ─────────────────────────

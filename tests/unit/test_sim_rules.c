@@ -3014,6 +3014,159 @@ int run_wsim_fix_capture_exit(void) {
     return 0;
 }
 
+/* WSIM_OWN_PILLS_SOLID (2026-12-16, hvm16 g02 bot0 t=7751): our own live
+   pill is a solid square for our drive, and route_rejoin takes a pushed
+   tank back to its route when the line to its waypoint crosses a square
+   it cannot drive on. Grass map, our pill at (103,100). */
+typedef struct {
+    WSimResult r;
+    int in_solid;   /* ticks our tank spent on the (103,100) square */
+    int n;          /* track ticks */
+} WsimSolidRun;
+
+static WsimSolidRun wsimSolidFinish(BrainWorldSim *sim, int ticks) {
+    WsimSolidRun out;
+    int32_t wx[WSIM_TRACK_LONG_MAX], wy[WSIM_TRACK_LONG_MAX];
+    int i;
+    out.r = brainWorldSimRun(sim, ticks);
+    out.n = brainWorldSimOurTrack(sim, WSIM_TRACK_LONG_MAX, wx, wy);
+    out.in_solid = 0;
+    for (i = 0; i < out.n; i++) {
+        if ((wx[i] >> 8) == 103 && (wy[i] >> 8) == 100) out.in_solid++;
+    }
+    brainWorldSimDestroy(sim);
+    return out;
+}
+
+/* The route west from (106,100), straight through (103,100) or around it
+   on y=99. A hostile pill 6 squares north of (104,99) fires every 23
+   ticks. real = real speed and turn. */
+static WsimSolidRun wsimSolidRun(int solid, int real, int through) {
+    BrainWorldSim *sim = brainWorldSimCreate();
+    static const uint8_t around[6][2] = {
+        {105, 100}, {104, 99}, {103, 99}, {102, 99}, {101, 100}, {100, 100}};
+    WSimPathPoint pts[6];
+    int i;
+    brainWorldSimClear(sim);
+    memset(wsimFixMap, 7, sizeof(wsimFixMap));   /* grass */
+    brainWorldSimSetMap(sim, wsimFixMap);
+    brainWorldSimSetFixes(sim, 1, 2.0f, 0.4f);
+    brainWorldSimAddPill(sim, 104, 93, 15, 0.0f, 0xFF, 0);
+    sim->pills[0].speed = 23;
+    sim->pills[0].cooldown = 0;
+    if (solid) brainWorldSimAddSolid(sim, 103, 100);
+    brainWorldSimAddTank(sim, 106 * 256 + 128, 100 * 256 + 128, 192, 16, 1, 1, 40);
+    for (i = 0; i < 6; i++) {
+        pts[i].mx = through ? (uint8_t)(105 - i) : around[i][0];
+        pts[i].my = through ? 100 : around[i][1];
+    }
+    brainWorldSimSetPath(sim, pts, 6);
+    if (real) {
+        brainWorldSimSetRealSpeed(sim, 1, 0.0f, 0.0f, 0);
+        brainWorldSimSetRealTurn(sim, 1, NULL, 200);
+    }
+    return wsimSolidFinish(sim, 300);
+}
+
+/* The g02 shape: a push has left our tank on (103,101), south of our pill.
+   The next waypoint (103,99) is straight north, through the pill. The route
+   then goes west on y=99. No hostile pill; a small bump starts the push. */
+static WsimSolidRun wsimRejoinRun(int solid, int rejoin) {
+    BrainWorldSim *sim = brainWorldSimCreate();
+    WSimPathPoint pts[4];
+    int i;
+    brainWorldSimClear(sim);
+    memset(wsimFixMap, 7, sizeof(wsimFixMap));   /* grass */
+    brainWorldSimSetMap(sim, wsimFixMap);
+    brainWorldSimSetFixes(sim, 1, 2.0f, 0.4f);
+    brainWorldSimSetRouteRejoin(sim, rejoin);
+    if (solid) brainWorldSimAddSolid(sim, 103, 100);
+    brainWorldSimAddTank(sim, 103 * 256 + 128, 101 * 256 + 128, 64, 16, 1, 1, 40);
+    sim->tanks[sim->our_tank_idx].bump_x = 512;
+    for (i = 0; i < 4; i++) {
+        pts[i].mx = (uint8_t)(103 - i);
+        pts[i].my = 99;
+    }
+    brainWorldSimSetPath(sim, pts, 4);
+    return wsimSolidFinish(sim, 300);
+}
+
+int run_wsim_own_pills_solid(void) {
+    WsimSolidRun open_ = wsimSolidRun(0, 0, 1);
+    WsimSolidRun wall = wsimSolidRun(1, 0, 1);
+    WsimSolidRun open_r = wsimSolidRun(0, 1, 0);
+    WsimSolidRun solid_r = wsimSolidRun(1, 1, 0);
+    BrainWorldSim *sim;
+
+    printf("    through, open:  arrival=%d in_solid=%d\n", open_.r.arrival_tick, open_.in_solid);
+    printf("    through, solid: arrival=%d in_solid=%d n=%d\n", wall.r.arrival_tick, wall.in_solid, wall.n);
+    printf("    around, open, real:  arrival=%d dmg=%d\n", open_r.r.arrival_tick,
+           open_r.r.damage_taken);
+    printf("    around, solid, real: arrival=%d in_solid=%d dmg=%d\n",
+           solid_r.r.arrival_tick, solid_r.in_solid, solid_r.r.damage_taken);
+
+    /* The old model drives straight across the square. */
+    UT_ASSERT(open_.r.arrival_tick > 0 && open_.in_solid > 0);
+    /* A solid square is never entered, by the drive or by a push. */
+    UT_ASSERT_MSG(wall.in_solid == 0 && wall.r.arrival_tick < 0,
+                  "solid: %d ticks on the square, arrival %d", wall.in_solid,
+                  wall.r.arrival_tick);
+    UT_ASSERT_MSG(solid_r.in_solid == 0, "real motion: %d ticks on our pill", solid_r.in_solid);
+    /* The route round the pill is not slowed by it. */
+    UT_ASSERT(solid_r.r.arrival_tick > 0 &&
+              solid_r.r.arrival_tick == open_r.r.arrival_tick);
+
+    /* A clear empties the list; the list is capped. */
+    sim = brainWorldSimCreate();
+    brainWorldSimAddSolid(sim, 1, 2);
+    brainWorldSimAddSolid(sim, -1, 2);
+    brainWorldSimAddSolid(sim, 1, 256);
+    UT_ASSERT(sim->solid_n == 1);
+    brainWorldSimClear(sim);
+    UT_ASSERT(sim->solid_n == 0);
+    {
+        int k;
+        for (k = 0; k < WSIM_MAX_PILLS + 3; k++) brainWorldSimAddSolid(sim, k, 0);
+    }
+    UT_ASSERT(sim->solid_n == WSIM_MAX_PILLS);
+    brainWorldSimDestroy(sim);
+    return 0;
+}
+
+int run_wsim_route_rejoin(void) {
+    WsimSolidRun open_ = wsimRejoinRun(0, 0);
+    WsimSolidRun stuck = wsimRejoinRun(1, 0);
+    WsimSolidRun back = wsimRejoinRun(1, 1);
+    WsimSolidRun open_on = wsimRejoinRun(0, 1);
+    BrainWorldSim *sim;
+
+    printf("    open, no rejoin:  arrival=%d in_solid=%d\n", open_.r.arrival_tick, open_.in_solid);
+    printf("    solid, no rejoin: arrival=%d trunc=%d\n", stuck.r.arrival_tick, stuck.r.truncated);
+    printf("    solid, rejoin:    arrival=%d in_solid=%d\n", back.r.arrival_tick, back.in_solid);
+    printf("    open, rejoin:     arrival=%d in_solid=%d\n", open_on.r.arrival_tick,
+           open_on.in_solid);
+
+    /* The old world: the tank drives north across our pill's square. */
+    UT_ASSERT(open_.r.arrival_tick > 0 && open_.in_solid > 0);
+    /* Solid, no rejoin: held at the pill, never arrives (the g02 sim). */
+    UT_ASSERT_MSG(stuck.r.arrival_tick < 0, "no rejoin arrived at %d", stuck.r.arrival_tick);
+    /* Rejoin: round the pill and on along the route. */
+    UT_ASSERT_MSG(back.r.arrival_tick > 0 && back.in_solid == 0,
+                  "rejoin: arrival %d, %d ticks on our pill", back.r.arrival_tick,
+                  back.in_solid);
+    /* A clear line to the waypoint: rejoin changes nothing. */
+    UT_ASSERT(open_on.r.arrival_tick == open_.r.arrival_tick &&
+              open_on.in_solid == open_.in_solid);
+    /* The fix is off on a new sim and a clear keeps it. */
+    sim = brainWorldSimCreate();
+    UT_ASSERT(sim->route_rejoin == 0);
+    brainWorldSimSetRouteRejoin(sim, 1);
+    brainWorldSimClear(sim);
+    UT_ASSERT(sim->route_rejoin == 1);
+    brainWorldSimDestroy(sim);
+    return 0;
+}
+
 /* A flat per-tile pill contribution. The subtract table scales whatever this
    returns by the tile's inverse speed, which is the slot under test, so a
    constant here leaves the speed as the only thing that can move the result. */

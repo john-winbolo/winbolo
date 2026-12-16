@@ -3078,6 +3078,8 @@ int run_sim_rules_worldsim_pill_follows(void);
 int run_wsim_fix_drive_while_sliding(void);
 int run_wsim_fix_hit_damage(void);
 int run_wsim_fix_capture_exit(void);
+int run_wsim_own_pills_solid(void);
+int run_wsim_route_rejoin(void);
 int run_wsim_our_track(void);
 int run_wsim_real_speed(void);
 int run_sim_rules_boat_speed_follows(void);

@@ -2924,6 +2924,14 @@ end
 
 local function send_refused(state, world, info, now, site, x, y, job, quiet)
   state._builder_last_hit = nil
+  -- C.CAPTURE_FREE_NO_BUILDER_TRIPS: no new trip on a free capture. Asked
+  -- first, so no send check steers the tank for a trip that cannot go.
+  local fb = C.CAPTURE_FREE_NO_BUILDER_TRIPS and CKB.free_trip_block(state, info)
+  if fb then
+    state._builder_no_dispatch = { tick = now, why = fb, site = site,
+                                   mode = state.builder and state.builder.mode }
+    return true
+  end
   -- C.BUILDER_ENEMY_TANK_KEEPOUT (builder_keepout.lua): a visible enemy tank
   -- within the keep-out radius of the target or the walk = no send. Asked
   -- whatever BUILDER_SEND_CERTAIN_DEATH_ONLY says. Exempt: a player's own
@@ -3294,6 +3302,16 @@ end
 -- decline. Off = the inner decision, unchanged.
 function M.decide(state, world, info, now)
   local cmd = M._decide_inner(state, world, info, now)
+  -- C.CAPTURE_FREE_NO_BUILDER_TRIPS: the catch-all for any send that did
+  -- not ask send_refused (capture_keep_builder.free_trip_block).
+  if cmd and C.CAPTURE_FREE_NO_BUILDER_TRIPS then
+    local fb = CKB.free_trip_block(state, info)
+    if fb then
+      state._builder_no_dispatch = { tick = now, why = fb,
+                                     mode = state.builder and state.builder.mode }
+      return nil
+    end
+  end
   -- C.CAPTURE_KEEP_BUILDER: next to the dead pill on capture_pill (a team
   -- pill only with an enemy tank in gun range), no harvest
   -- (unless trees < one pill) and no road off the tank / next nav square.
