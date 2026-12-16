@@ -1969,8 +1969,10 @@ typedef struct {
  * While a viewPolicyKey category is granting the item the client reports
  * watching, that item's screen is the only one it gets: key is one view at a
  * time, so the tank screen (and the last-known one behind it) is left out for
- * as long as it lasts. Returns the count, which can be 0 (a slot that never
- * had a tank, with every category off). */
+ * as long as it lasts. A bot recipient (serverSimIsBot) also gets a screen for
+ * every allied pillbox whenever the pill policy is not viewPolicyOff, since a
+ * bot never picks a pill view; human recipients never do. Returns the count,
+ * which can be 0 (a slot that never had a tank, with every category off). */
 int  serverSimBuildViewports(ServerSim *sim, BYTE clientIdx, ViewportRect *out, int maxOut);
 bool inAnyViewport(const ViewportRect *vps, int count, int mx, int my);
 

@@ -704,13 +704,6 @@ int run_view_pill_pos_allied(void) {
     UT_ASSERT_MSG(playersIsAllie(&gs->plyrs, 0, 2) != TRUE,
                   "players 0 and 2 must stay un-allied for the enemy pill");
 
-    /* The subject is the own-and-allied pill rule, which shows those squares
-     * wherever the pills stand. Pills go on key with nothing watched so no
-     * pillbox screen is in the set: under always the ally's pill at 202,202
-     * would put the enemy one beside it in view as well. */
-    serverSimSetViewPolicy(sim, viewCategoryPill, viewPolicyKey,
-                           VIEW_DECAY_DEFAULT_SECS);
-
     /* Every pill starts on slot 0's screen, so the records hold them. */
     vp_clear_owners(gs);
     vp_place_tank(gs, 0, 50, 50);
@@ -766,8 +759,9 @@ int run_view_pill_pos_allied(void) {
                       (unsigned)move.data[1], (unsigned)move.data[2]);
     }
 
-    /* Slot 1, a plain computer player allied to slot 0, keeps the old rule:
-     * slot 0's pill is out of its view areas, so its square stays withheld. */
+    /* Slot 1, a plain computer player allied to slot 0, keeps the view-area
+     * rule. Under the stock key policy its view areas take in every allied
+     * pillbox's screen, so slot 0's pill is in view and its square is sent. */
     sim->botMgr.bots[1].active = true;
     sim->botMgr.bots[1].ai     = aiYes;
     UT_ASSERT_MSG(serverSimIsBot(sim, 1), "slot 1 is not seen as a bot");
@@ -775,8 +769,20 @@ int run_view_pill_pos_allied(void) {
     gs->pb->item[0].x = 210; gs->pb->item[0].y = 210;
     serverSimPillShadowTick(sim);
     vp_build_snapshot(sim, 1, &hdr, po, ev);
+    UT_ASSERT_MSG(po[0].x == 210 && po[0].y == 210,
+                  "under key a bot was shown its ally's pill at %u,%u, not "
+                  "the real square 210,210",
+                  (unsigned)po[0].x, (unsigned)po[0].y);
+
+    /* With pill view off the bot gets no pillbox screens, so a pill moved
+     * out of its own view stays withheld. */
+    serverSimSetViewPolicy(sim, viewCategoryPill, viewPolicyOff,
+                           VIEW_DECAY_DEFAULT_SECS);
+    gs->pb->item[0].x = 212; gs->pb->item[0].y = 212;
+    serverSimPillShadowTick(sim);
+    vp_build_snapshot(sim, 1, &hdr, po, ev);
     UT_ASSERT_MSG(!pillPosCurrentFromByte(po[0].pillFlags) &&
-                      !(po[0].x == 210 && po[0].y == 210),
+                      !(po[0].x == 212 && po[0].y == 212),
                   "a bot was shown its ally's out-of-view pill at %u,%u",
                   (unsigned)po[0].x, (unsigned)po[0].y);
 
@@ -1121,7 +1127,8 @@ static bool vp_tank_entry_sent(const TankSnapshot *tk, int count, BYTE slot) {
     return false;
 }
 
-/* Build slot's snapshot and say whether it carries hostile slot's tank. */
+/* Build slot's snapshot and say whether it carries hostile slot's tank as a
+ * full entry rather than the hidden stub. */
 static bool vp_snapshot_sends_tank(ServerSim *sim, BYTE slot, BYTE hostile) {
     static TankSnapshot tk[MAX_TANKS];
     static ShellSnapshot sh[MAX_SNAPSHOT_SHELLS];
@@ -1139,18 +1146,16 @@ static bool vp_snapshot_sends_tank(ServerSim *sim, BYTE slot, BYTE hostile) {
     return vp_tank_entry_sent(tk, (int)hdr.tankCount, hostile);
 }
 
-/* 11. Under the rules a fresh server runs, every allied pillbox's screen is in
- *     the recipient's set whether or not the player is watching it. A hostile
- *     tank parked beside an ally's pillbox, far outside the recipient's own
- *     tank screen, therefore arrives as a full tank entry — which is what lets
- *     a player (a bot above all, which never picks a pill view) see a tank
- *     shooting one of its pills from across the map. A lobby that chooses key
- *     still sends it only while that pill is being watched, and one that
- *     chooses off never does. */
-int run_view_stock_ally_pill_sends_tank(void) {
+/* 11. A bot never picks a pill view, so under the stock key policy the server
+ *     sends a bot every allied pillbox's screen on its own. A hostile tank
+ *     beside an allied pillbox and far outside the bot's own tank screen
+ *     arrives as a full entry for the bot, while a human recipient on the same
+ *     team, watching nothing, is still sent only the hidden stub. With pill
+ *     view off the bot gets the stub as well. */
+int run_view_bot_ally_pill_sends_tank(void) {
     ServerSim *sim = ut_make_running_sim("P0");
     UT_ASSERT_MSG(sim != NULL, "ut_make_running_sim returned NULL");
-    serverSimAddPlayer(sim, 1, "P1", false);
+    serverSimAddPlayer(sim, 1, "Bot", false);
     serverSimAddPlayer(sim, 2, "P2", false);
 
     GameSim *gs = serverSimGetGameSim(sim);
@@ -1160,52 +1165,61 @@ int run_view_stock_ally_pill_sends_tank(void) {
                       gs->tanks[2] != NULL,
                   "slots 0-2 need tanks for positioning");
 
-    /* Nothing touches the policies: this is the stock set. */
-    UT_ASSERT_MSG(serverSimGetViewPolicy(sim, viewCategoryPill) ==
-                      VIEW_POLICY_STOCK_PILL &&
-                      VIEW_POLICY_STOCK_PILL == viewPolicyAlways,
-                  "a fresh server's pill policy is %d, expected always",
+    /* Nothing touches the policies: the stock set, pills on key. */
+    UT_ASSERT_MSG(serverSimGetViewPolicy(sim, viewCategoryPill) == viewPolicyKey,
+                  "a fresh server's pill policy is %d, expected key",
                   (int)serverSimGetViewPolicy(sim, viewCategoryPill));
+
+    sim->botMgr.bots[1].active = true;
+    sim->botMgr.bots[1].ai     = aiYes;
+    UT_ASSERT_MSG(serverSimIsBot(sim, 1), "slot 1 is not seen as a bot");
+    UT_ASSERT_MSG(!serverSimIsBot(sim, 0), "slot 0 must be a human");
 
     playersAcceptAlliance(gs, &gs->plyrs, NEUTRAL, 0, 1, TRUE);
     UT_ASSERT_MSG(playersIsAllie(&gs->plyrs, 0, 1) == TRUE,
                   "players 0 and 1 should be allied for this case");
-    UT_ASSERT_MSG(playersIsAllie(&gs->plyrs, 0, 2) != TRUE,
-                  "player 2 must stay hostile to player 0");
+    UT_ASSERT_MSG(playersIsAllie(&gs->plyrs, 0, 2) != TRUE &&
+                      playersIsAllie(&gs->plyrs, 1, 2) != TRUE,
+                  "player 2 must stay hostile to both");
 
-    /* Slot 0 far away at 50,50; its ally's pillbox at 200,200 with the hostile
-     * tank two squares off it, on open grass so no tree hides it. */
+    /* The human at 50,50 and the bot at 20,20, both far from the team's
+     * pillbox at 200,200; the hostile tank two squares off it, on open grass
+     * so no tree hides it. */
     vp_clear_owners(gs);
     vp_place_tank(gs, 0, 50, 50);
     vp_place_tank(gs, 1, 20, 20);
-    vp_place_pill(gs, 0, 1, 200, 200);
+    vp_place_pill(gs, 0, 0, 200, 200);
     mapSetPos(gs, &gs->mp, 202, 202, GRASS, FALSE, TRUE);
     vp_place_tank(gs, 2, 202, 202);
+    UT_ASSERT_MSG(sim->viewKind[0] == VIEW_KIND_TANK &&
+                      sim->viewKind[1] == VIEW_KIND_TANK,
+                  "neither recipient should be watching a pillbox");
 
+    /* (a) The bot is sent the tank by its ally's pillbox. */
+    UT_ASSERT_MSG(vp_snapshot_sends_tank(sim, 1, 2),
+                  "under stock key the bot was not sent the hostile tank "
+                  "beside its allied pillbox");
+
+    /* (b) The human is not: key with nothing watched grants no pill screen. */
     {
         ViewportRect vps[MAX_VIEWPORTS];
         int n = serverSimBuildViewports(sim, 0, vps, MAX_VIEWPORTS);
-        UT_ASSERT_MSG(n == 2, "expected the tank screen and the allied pill's "
-                      "screen, got %d rects", n);
+        UT_ASSERT_MSG(n == 1, "the human should get its tank screen alone, "
+                      "got %d rects", n);
     }
-    UT_ASSERT_MSG(sim->viewKind[0] == VIEW_KIND_TANK,
-                  "slot 0 should be watching nothing but its own tank");
-    UT_ASSERT_MSG(vp_snapshot_sends_tank(sim, 0, 2),
-                  "under the stock rules the hostile tank beside the allied "
-                  "pill was not sent to slot 0");
-
-    /* Key with nothing being watched: the old single-pill rule. */
-    serverSimSetViewPolicy(sim, viewCategoryPill, viewPolicyKey,
-                           VIEW_DECAY_DEFAULT_SECS);
     UT_ASSERT_MSG(!vp_snapshot_sends_tank(sim, 0, 2),
-                  "under key with no pill watched the hostile tank was sent");
+                  "under stock key the human was sent the hostile tank "
+                  "beside the allied pillbox");
 
-    /* Off: no pillbox screen at all. */
+    /* (c) Pill view off: the bot gets no pillbox screens either. */
     serverSimSetViewPolicy(sim, viewCategoryPill, viewPolicyOff,
                            VIEW_DECAY_DEFAULT_SECS);
+    UT_ASSERT_MSG(!vp_snapshot_sends_tank(sim, 1, 2),
+                  "with pill view off the bot was sent the hostile tank");
     UT_ASSERT_MSG(!vp_snapshot_sends_tank(sim, 0, 2),
-                  "under off the hostile tank was sent");
+                  "with pill view off the human was sent the hostile tank");
 
+    sim->botMgr.bots[1].active = false;
     serverSimDestroy(sim);
     return 0;
 }

@@ -3003,7 +3003,7 @@ bool        serverSimRankedShapeReady(const ServerSim *sim);
  * Set from the dedicated-server and headless CLI switches and from the
  * GUI hosting prefs after the sim is created, and from the lobby via
  * LST_PILL_VIEW / LST_BASE_VIEW / LST_ALLY_VIEW. A sim nobody has
- * configured holds pill = viewPolicyAlways, base = viewPolicyOff,
+ * configured holds pill = viewPolicyKey, base = viewPolicyOff,
  * ally = viewPolicyOff, all with VIEW_DECAY_DEFAULT_SECS.
  *
  * The setter clamps decaySecs to VIEW_DECAY_MIN_SECS..VIEW_DECAY_MAX_SECS

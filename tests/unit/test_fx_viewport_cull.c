@@ -50,9 +50,9 @@ int run_fx_viewport_cull(void) {
     gs->pb->item[0].y      = pillMY;
 
     /* An owned pillbox granting a rect is the subject, so the pill category
-     * is set here rather than inherited: under viewPolicyKey only the pill the
-     * player is watching grants one, and this case — which claims no view —
-     * must not move if the stock pill policy ever does. */
+     * is set here rather than inherited: a sim comes up on viewPolicyKey,
+     * under which only the pill the player is watching grants one, and this
+     * case — which claims no view — would see the tank's rect alone. */
     serverSimSetViewPolicy(sim, viewCategoryPill, viewPolicyAlways,
                            VIEW_DECAY_DEFAULT_SECS);
 

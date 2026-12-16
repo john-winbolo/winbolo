@@ -92,11 +92,11 @@ typedef struct OverviewViewInputs {
     int16_t         viewSubX, viewSubY; /* sub-square part of the view position */
 } OverviewViewInputs;
 
-/* The rules a server ships with, the VIEW_POLICY_STOCK_* set: pillboxes
- * always, bases off, allied tanks off. No clocks, no item view, no viewable
- * allies go with them, so what comes out of a build on these inputs is the
- * tank block plus a block round every pillbox the player can view. A caller
- * that wants other items in the set names the policy that puts them there.
+/* The rules a server ships with, the VIEW_POLICY_STOCK_* set: pillboxes on
+ * key, bases off, allied tanks off. No clocks, no item view, no viewable
+ * allies go with them — and key with nothing being watched grants nothing, so
+ * what comes out of a build on these inputs is the tank block on its own. A
+ * caller that wants items in the set names the policy that puts them there.
  *
  * The visibility fields zero with the rest, which reads as Expanded with line
  * of sight off and no classic view to place a block from. Sight off is stock;
