@@ -46,7 +46,7 @@
 #include "../gui/lang.h"    /* langGetTextFmt, STR_CLIENT_BOTHOST_NEWS_FMT */
 
 static BotHostEmbedSettings embedSettings = {
-    false, 0, NULL, false, -1, -1
+    false, 0, NULL, false, -1, -1, false
 };
 static char embedSettingsCache[1024];
 

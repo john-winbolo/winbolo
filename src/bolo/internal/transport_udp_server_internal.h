@@ -481,6 +481,9 @@ typedef struct {
     uint32_t recDoneFiles;
     uint64_t recDoneBytes;
     uint32_t recDoneTick;
+    /* The tick of the upload's last piece, or its start; it does not move
+     * on while a game runs (the host holds its upload then). */
+    uint32_t recLastTick;
     /* What this connection wrote since its last upload went to the merge.
      * A piece of another block starts a new upload, but these go on
      * counting, so switching blocks cannot reset the caps. */
@@ -1149,6 +1152,19 @@ void serverBotRecShutdown(void);
  * calls it. */
 void serverEnumBotHostRows(void (*deliver)(void *, const ControlEvent *),
                            void *deliverCtx);
+/* Tests only: one placement step (the spread over the server and the Bot
+ * Hosts) as serverServiceBotHosts runs it each tick in state st (a
+ * ServerState). */
+void serverBotHostPlaceStepForTest(struct ServerSim *sim, int st);
+/* Tests only: Bot Host h's computer is known and has no other host or the
+ * server on it, so its slots count (the same-computer groups). */
+void serverBotHostMachineKnownForTest(int h);
+/* Tests only: whether seat s may run on Bot Host h now, from the seat's
+ * kept fit info (bot_host_guard.h). */
+bool serverBotHostSeatMayRunForTest(struct ServerSim *sim, int s, int h);
+/* How many times a seat's fit info (where it may run) was built since the
+ * last serverBotHostsReset. */
+unsigned serverBotHostFitBuilds(void);
 /* Queue one control event on Bot Host h's control channel. */
 bool serverBotHostSendEvent(int h, const ControlEvent *evt);
 /* The wide bulk receive ring of Bot Host h, as an UPLOAD's a field:

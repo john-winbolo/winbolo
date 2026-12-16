@@ -2,15 +2,15 @@
  * The POSIX spawn of the Bot Host child (bothost_child_posix.c): how the
  * game learns that a child in the sandbox did not start.
  *
- *   1. review652_spawn_missing_exe: a sandboxed spawn of a program that is
+ *   1. bothost_child_spawn_missing_exe: a sandboxed spawn of a program that is
  *      not there fails at once: no process record, a "did not start" reason
  *      with the step of the failed exec (20), not a sandbox failure, and
  *      well inside the status pipe's time limit.
- *   2. review652_spawn_fast_exit_started: a program that runs and ends at
+ *   2. bothost_child_spawn_fast_exit_started: a program that runs and ends at
  *      once still counts as started. Its exec closed the status pipe with
  *      no byte, which is the normal start; only a byte means a failure.
  *
- *   3. review652_spawn_nowait_status: the spawn the game uses does not
+ *   3. bothost_child_spawn_nowait_status: the spawn the game uses does not
  *      wait for the child. For the missing program it gives a process
  *      record at once, and botHostChildStartStatus then says "failed, step
  *      20"; for true it says "started". The status call never waits.
@@ -32,10 +32,10 @@
 #include <unistd.h>
 
 /* The spawn under test waits at most this long for the exec. */
-#define REVIEW652_STATUS_LIMIT_MS 10000u
+#define SPAWN_STATUS_LIMIT_MS 10000u
 
 /* True when this computer can spawn a child with the sandbox flag. */
-static bool review652CanSandbox(void) {
+static bool spawnCanSandbox(void) {
 #if defined(__linux__)
     return botHostChildLandlockAbi() >= 1;
 #else
@@ -44,12 +44,12 @@ static bool review652CanSandbox(void) {
 }
 #endif
 
-int run_review652_spawn_missing_exe(void) {
+int run_bothost_child_spawn_missing_exe(void) {
 #ifdef _WIN32
     printf("    (the POSIX spawn only: nothing to test here)\n");
     return 0;
 #else
-    const char *exe = "/nonexistent-winbolo-review652/WinBoloBotHost";
+    const char *exe = "/nonexistent-winbolo-spawn-test/WinBoloBotHost";
     const char *argv[3];
     BotHostChildSandbox sb;
     BotHostChildProc *p;
@@ -57,7 +57,7 @@ int run_review652_spawn_missing_exe(void) {
     bool sandboxFailed = true;
     uint32_t start, took;
 
-    if (!review652CanSandbox()) {
+    if (!spawnCanSandbox()) {
         printf("    (no Landlock here: no sandboxed spawn to test)\n");
         return 0;
     }
@@ -77,13 +77,13 @@ int run_review652_spawn_missing_exe(void) {
                       strstr(err, "step 20") != NULL,
                   "err [%s]", err);
     UT_ASSERT_MSG(!sandboxFailed, "a failed exec is not a sandbox failure");
-    UT_ASSERT_MSG(took < REVIEW652_STATUS_LIMIT_MS / 2u, "took %u ms",
+    UT_ASSERT_MSG(took < SPAWN_STATUS_LIMIT_MS / 2u, "took %u ms",
                   (unsigned)took);
     return 0;
 #endif
 }
 
-int run_review652_spawn_fast_exit_started(void) {
+int run_bothost_child_spawn_fast_exit_started(void) {
 #ifdef _WIN32
     printf("    (the POSIX spawn only: nothing to test here)\n");
     return 0;
@@ -99,7 +99,7 @@ int run_review652_spawn_fast_exit_started(void) {
     size_t i;
     uint32_t start, took;
 
-    if (!review652CanSandbox()) {
+    if (!spawnCanSandbox()) {
         printf("    (no Landlock here: no sandboxed spawn to test)\n");
         return 0;
     }
@@ -122,7 +122,7 @@ int run_review652_spawn_fast_exit_started(void) {
     UT_ASSERT_MSG(p != NULL, "a program that ran did not count as started: "
                              "[%s]", err);
     UT_ASSERT(!sandboxFailed);
-    UT_ASSERT_MSG(took < REVIEW652_STATUS_LIMIT_MS / 2u, "took %u ms",
+    UT_ASSERT_MSG(took < SPAWN_STATUS_LIMIT_MS / 2u, "took %u ms",
                   (unsigned)took);
     if (!botHostChildWait(p, 5000, &code)) {
         botHostChildFree(p);
@@ -136,7 +136,7 @@ int run_review652_spawn_fast_exit_started(void) {
 
 /* Asks the start status until it is known, for at most 5 s. */
 #ifndef _WIN32
-static int review652AwaitStatus(BotHostChildProc *p, unsigned char *step,
+static int spawnAwaitStatus(BotHostChildProc *p, unsigned char *step,
                                 uint32_t *longestCallMs) {
     uint32_t start = (uint32_t)SDL_GetTicks();
     int r = 0;
@@ -152,13 +152,13 @@ static int review652AwaitStatus(BotHostChildProc *p, unsigned char *step,
 }
 #endif
 
-int run_review652_spawn_nowait_status(void) {
+int run_bothost_child_spawn_nowait_status(void) {
 #ifdef _WIN32
     printf("    (the POSIX spawn only: nothing to test here)\n");
     return 0;
 #else
     static const char *const trues[] = { "/usr/bin/true", "/bin/true" };
-    const char *missing = "/nonexistent-winbolo-review652/WinBoloBotHost";
+    const char *missing = "/nonexistent-winbolo-spawn-test/WinBoloBotHost";
     const char *exe = NULL;
     const char *argv[2];
     BotHostChildSandbox sb;
@@ -172,7 +172,7 @@ int run_review652_spawn_nowait_status(void) {
     /* With no child: started. */
     UT_ASSERT(botHostChildStartStatus(NULL, &step) == 1);
     UT_ASSERT(step == 0);
-    if (!review652CanSandbox()) {
+    if (!spawnCanSandbox()) {
         printf("    (no Landlock here: no sandboxed spawn to test)\n");
         return 0;
     }
@@ -188,7 +188,7 @@ int run_review652_spawn_nowait_status(void) {
                                 sizeof(err));
     took = (uint32_t)SDL_GetTicks() - start;
     UT_ASSERT_MSG(p != NULL, "no process record: [%s]", err);
-    r = review652AwaitStatus(p, &step, &longest);
+    r = spawnAwaitStatus(p, &step, &longest);
     botHostChildFree(p);
     UT_ASSERT_MSG(took < 1000u, "the spawn took %u ms", (unsigned)took);
     UT_ASSERT_MSG(r == -1, "status %d for a missing program", r);
@@ -209,7 +209,7 @@ int run_review652_spawn_nowait_status(void) {
     p = botHostChildSpawnNoWait(exe, argv, NULL, &sb, NULL, err, sizeof(err));
     UT_ASSERT_MSG(p != NULL, "no process record: [%s]", err);
     step = 99;
-    r = review652AwaitStatus(p, &step, &longest);
+    r = spawnAwaitStatus(p, &step, &longest);
     if (r != 1) {
         botHostChildFree(p);
         UT_ASSERT_MSG(false, "status %d (step %u) for a program that ran", r,

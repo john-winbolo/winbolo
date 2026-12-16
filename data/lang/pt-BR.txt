@@ -3382,7 +3382,6 @@ STR_LV_RESUME_GAME_TIME_LIMIT=Partida retomada após {string1} (limite de tempo 
 STR_LV_RESUME_GAME_PAUSER_LEFT=Partida retomada após {string1} (o jogador que pausou saiu)
 
 # Textos do Bot Host
-STR_DLGLOBBY_BOTHOSTS_FMT=Bot Hosts ({number}):
 STR_DLGLOBBY_BOTHOST_ROW_FMT={string1}: {string2}, {number} de {number2} vagas
 STR_DLGLOBBY_BOTHOST_CONNECTED=conectado
 STR_DLGLOBBY_BOTHOST_SYNCING_FMT=sincronizando {number}%
@@ -3462,6 +3461,8 @@ STR_LV_BOTHOST_TIP_WINDOW_RATE=Taxa na janela: {string1}
 STR_LV_BOTHOST_DEC_LIMIT_RAISE=Aumento dinâmico
 STR_LV_BOTHOST_DEC_LIMIT_START=Partida começa no valor inicial
 STR_LV_BOTHOST_DEC_LIMIT_CARRY=Partida mantém o último limite
+STR_LV_BOTHOST_DEC_PLACE=Bot colocado em um host
+STR_LV_BOTHOST_DEC_SPREAD_MOVE=Bot movido pela distribuição
 STR_LV_BOTHOST_TIP_DYNAMIC=Vagas dinâmicas: início {string1}, teto {number}
 STR_LV_BOTHOST_TIP_RATES=Taxa de origem: {string1}, taxa de destino: {string2}
 STR_LV_BOTHOST_TIP_MOVE_RULE=Regra: {string1}, movimentos até agora (m): {number}

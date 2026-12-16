@@ -3379,7 +3379,6 @@ STR_LV_RESUME_GAME_TIME_LIMIT=Hra obnovena po {string1} (vypršel časový limit
 STR_LV_RESUME_GAME_PAUSER_LEFT=Hra obnovena po {string1} (hráč, který hru pozastavil, odešel)
 
 # Texty pro Bot Hosty
-STR_DLGLOBBY_BOTHOSTS_FMT=Bot Hosty ({number}):
 STR_DLGLOBBY_BOTHOST_ROW_FMT={string1}: {string2}, {number} z {number2} slotů
 STR_DLGLOBBY_BOTHOST_CONNECTED=připojeno
 STR_DLGLOBBY_BOTHOST_SYNCING_FMT=synchronizace {number}%
@@ -3459,6 +3458,8 @@ STR_LV_BOTHOST_TIP_WINDOW_RATE=Míra v okně: {string1}
 STR_LV_BOTHOST_DEC_LIMIT_RAISE=Dynamické zvýšení
 STR_LV_BOTHOST_DEC_LIMIT_START=Hra začíná na počáteční hodnotě
 STR_LV_BOTHOST_DEC_LIMIT_CARRY=Hra ponechává poslední limit
+STR_LV_BOTHOST_DEC_PLACE=Bot umístěn na hostitele
+STR_LV_BOTHOST_DEC_SPREAD_MOVE=Bot přesunut rozdělením
 STR_LV_BOTHOST_TIP_DYNAMIC=Dynamické sloty: začátek {string1}, strop {number}
 STR_LV_BOTHOST_TIP_RATES=Míra zdroje: {string1}, míra cíle: {string2}
 STR_LV_BOTHOST_TIP_MOVE_RULE=Pravidlo: {string1}, dosavadní přesuny (m): {number}

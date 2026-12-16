@@ -34,7 +34,7 @@
 #include "wire_limits.h"   /* LobbySettingType, LOBBY_LOCK_* for serverSimGetSettingLockBit */
 #include "server_sim_internal.h"
 #include "lobby_bot_pools.h"
-#include "bot_manager.h"   /* botManagerIsBot / IsRemote / IsHeldNoRoom */
+#include "bot_manager.h"   /* botManagerIsBot / IsRemote */
 #include "start_sides.h"            /* START_SIDE_ANY, START_SIDE_COUNT for serverSimGetLobbySide */
 #include "server_sim_lifecycle.h"   /* lobbyAutoUnreadyOnChange — the setters that clear ready state */
 
@@ -1469,7 +1469,6 @@ int serverSimCountProcessBots(const ServerSim *sim) {
     for (s = 0; s < MAX_TANKS; s++) {
         if (!botManagerIsBot(sim, (BYTE)s)) continue;
         if (botManagerIsRemote(sim, (BYTE)s)) continue;
-        if (botManagerIsHeldNoRoom(sim, (BYTE)s)) continue;
         n++;
     }
     return n;

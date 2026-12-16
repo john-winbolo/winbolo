@@ -772,6 +772,7 @@ int run_channel_mux_control_backlog_full_refuses(void);
 int run_channel_mux_game_channel_still_refuses_at_window(void);
 int run_channel_mux_control_reset_clears_backlog(void);
 int run_channel_mux_bulk_wide(void);
+int run_channel_mux_wide_recv_held_segments_not_a_gap(void);
 
 /* Spectator delayed-stream ring (test_spectator_ring.c): segmentation,
  * keyframe-at-segment-start, mid-interval seek + replay, segment isolation,
@@ -991,6 +992,10 @@ int run_bot_host_team_msg_fanout(void);
 int run_bot_host_ping_gap(void);
 int run_bot_host_remote_seat_stays_bot(void);
 int run_bot_host_server_stop_takes_bots_back(void);
+int run_bot_host_lobby_lowered_slots_move_bound_bots(void);
+int run_bot_host_fit_info_kept_while_nothing_changes(void);
+int run_bot_host_fit_info_none_without_host(void);
+int run_bot_host_fit_info_built_again_on_each_change(void);
 /* A Bot Host seat's info names its host as the lobby rows do. */
 int run_bot_host_info_host_name(void);
 int run_bot_host_target_ms(void);
@@ -1042,6 +1047,8 @@ int run_bothost_child_relay_codec(void);
 int run_bothost_child_sandbox_files(void);
 int run_bothost_child_sandbox_net(void);
 int run_bothost_child_relay(void);
+int run_bothost_child_relay_stop_with_frames_queued(void);
+int run_bothost_child_silent_child_is_ended(void);
 int run_bothost_child_machine_id(void);
 int run_bothost_child_no_unsafe(void);
 int run_bothost_child_copy_tree(void);
@@ -1945,17 +1952,17 @@ int run_brainrec_host_upload_only_placed_bots(void);
 int run_brainrec_print2_host_too_big(void);
 int run_brainrec_host_print2_only_placed_bots(void);
 int run_bot_host_machine_keeps_zero_without_answer(void);
-int run_review652_brain_open_loop_stopped(void);
-int run_review652_chunk_pcall_loop_stopped(void);
-int run_review652_jit_state_restored(void);
-int run_review652_status_limits(void);
-int run_review652_hello_limits(void);
-int run_review652_relay_rate(void);
-int run_review652_ipv4_only(void);
-int run_review652_two_relays_frames(void);
-int run_review652_spawn_missing_exe(void);
-int run_review652_spawn_fast_exit_started(void);
-int run_review652_spawn_nowait_status(void);
+int run_brain_limit_open_loop_stopped(void);
+int run_brain_limit_chunk_pcall_loop_stopped(void);
+int run_brain_limit_jit_state_restored(void);
+int run_bothost_child_status_limits(void);
+int run_bothost_child_hello_limits(void);
+int run_bothost_child_relay_rate(void);
+int run_bothost_child_ipv4_only(void);
+int run_bothost_child_two_relays_frames(void);
+int run_bothost_child_spawn_missing_exe(void);
+int run_bothost_child_spawn_fast_exit_started(void);
+int run_bothost_child_spawn_nowait_status(void);
 
 /* Viewer-side decode of per-tank stocks (test_lv_tank_stocks.c): hand-built
  * snapshot bodies and forward records through lv_specSeedLoad /

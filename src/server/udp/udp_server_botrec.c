@@ -119,6 +119,11 @@
  * waits 10 s before it sends the block again (REC_RETRY_MS in
  * bothost_rec.c). */
 #define REC_REFUSED_IGNORE_TICKS 250u
+/* Ticks (60 s) between games with no piece and no DONE after which an
+ * upload is dropped: a host that stopped part way would otherwise keep
+ * the block open for ever, and cleardebug waits on it. The host sends the
+ * block again later. */
+#define REC_IDLE_TICKS 3000u
 
 /* The block open now: its name, its folder and the tick it opened. s_seq
  * rises with each open or close, so each host is told each change once. */
@@ -336,6 +341,16 @@ static void recRefuseNow(BotHostConn *hc) {
         recSendAck((int)(hc - udpServer.botHosts), BOT_HOST_REC_FAIL_BROKEN,
                    0, 0, hc->recBlock);
     }
+}
+
+/* An upload refused at its start (a block it was not asked for, or all
+ * its merges used) is answered at once with reason, not at its DONE, so
+ * the host stops sending it. Once: recAckedEarly, as recRefuseNow. */
+static void recRefuseAtStart(BotHostConn *hc, uint8_t reason) {
+    if (hc->recAckedEarly) return;
+    hc->recAckedEarly = true;
+    hc->recRefusedTick = udpServer.tickCount;
+    recSendAck((int)(hc - udpServer.botHosts), reason, 0, 0, hc->recBlock);
 }
 
 /* ---- Lifecycle ------------------------------------------------------------ */
@@ -594,6 +609,7 @@ static void recStartBlock(BotHostConn *hc, const char *block) {
     recDropStage(hc);
     recResetUpload(hc);
     SDL_strlcpy(hc->recBlock, block, sizeof(hc->recBlock));
+    hc->recLastTick = udpServer.tickCount;
     recHostSafe(hc, safe, sizeof(safe));
     n = snprintf(session, sizeof(session), REC_ROOT "/%s", block);
     if (n < 0 || (size_t)n >= sizeof(session) || !recIsDir(session) ||
@@ -613,6 +629,7 @@ static void recStartBlock(BotHostConn *hc, const char *block) {
                             "%s, a block it was not asked to record; "
                             "refused\n", hc->name, block);
             hc->recNoSession = true;
+            recRefuseAtStart(hc, BOT_HOST_REC_FAIL_NO_SESSION);
             return;
         case BOT_HOST_REC_UPLOAD_TOO_MANY:
         default:
@@ -622,6 +639,7 @@ static void recStartBlock(BotHostConn *hc, const char *block) {
                     hc->name, block, BOT_HOST_REC_MERGES_MAX);
             hc->recNoSession = true;
             hc->recAlready = true;
+            recRefuseAtStart(hc, BOT_HOST_REC_FAIL_NO_FILL);
             return;
     }
     /* The connection number keeps two hosts with one name (each named
@@ -674,6 +692,7 @@ static void recPiece(BotHostConn *hc, const BulkStreamHeader *hd,
          * again from its first byte. */
         recStartBlock(hc, block);
     }
+    hc->recLastTick = udpServer.tickCount;
     if (hc->recBad || hc->recNoSession) return;
     if (hc->recBytes + hd->totalSize > REC_UPLOAD_MAX_BYTES) {
         fprintf(stderr, "[bothost] the recordings of Bot Host \"%s\" for %s "
@@ -876,7 +895,18 @@ static void recMergeDropUnplaced(RecMergeJob *j) {
         if (strchr(names[e], '/') != NULL || strchr(names[e], '\\') != NULL) {
             continue;
         }
-        if (strstr(names[e], ".notplaced") != NULL) continue;
+        {
+            /* Only a file this step renamed before (its name ends in
+             * .notplaced) is skipped: a host's file with .notplaced inside
+             * its name is still checked. */
+            static const char notPlaced[] = ".notplaced";
+            size_t nl = strlen(names[e]);
+            if (nl >= sizeof(notPlaced) - 1 &&
+                strcmp(names[e] + nl - (sizeof(notPlaced) - 1), notPlaced) ==
+                    0) {
+                continue;
+            }
+        }
         slot = strtol(digits, &end, 10);
         if (end != digits && slot >= 0 && slot < MAX_TANKS) {
             for (i = 0; i < j->placeCount; i++) {
@@ -1157,19 +1187,41 @@ void serverBotRecService(ServerSim *sim, bool betweenGames) {
             recDropStage(hc);
             recResetUpload(hc);
         }
+        if (hc->recBlock[0] != '\0' && !hc->recDoneOwed &&
+            !hc->recMergeWant && !hc->recAckedEarly) {
+            if (!betweenGames) {
+                /* The host holds its upload while a game runs. */
+                hc->recLastTick = udpServer.tickCount;
+            } else if (udpServer.tickCount - hc->recLastTick >
+                       REC_IDLE_TICKS) {
+                fprintf(stderr, "[bothost] the recordings of Bot Host \"%s\" "
+                                "for %s stopped part way (no piece and no "
+                                "end in %u s); dropped, it sends them again "
+                                "later\n", hc->name, hc->recBlock,
+                        (unsigned)(REC_IDLE_TICKS / 50u));
+                recDropStage(hc);
+                recResetUpload(hc);
+            }
+        }
         if (hc->recDoneOwed && hc->recNoSession && hc->recAlready) {
             /* All the merges of this block for its address are used:
              * sending it again never helps, so the host is told to mark it
              * uploaded. The files of each merge are in the session's
-             * bothost_raw/. */
-            recSendAck(h, BOT_HOST_REC_FAIL_NO_FILL, 0, 0, hc->recBlock);
+             * bothost_raw/. Answered already when it was refused at its
+             * start. */
+            if (!hc->recAckedEarly) {
+                recSendAck(h, BOT_HOST_REC_FAIL_NO_FILL, 0, 0, hc->recBlock);
+            }
             recResetUpload(hc);
         } else if (hc->recDoneOwed && hc->recNoSession) {
             /* Nothing of it was written. */
             fprintf(stderr, "[bothost] the recordings of Bot Host \"%s\" for "
                             "%s are refused: the server has no such finished "
                             "session folder\n", hc->name, hc->recBlock);
-            recSendAck(h, BOT_HOST_REC_FAIL_NO_SESSION, 0, 0, hc->recBlock);
+            if (!hc->recAckedEarly) {
+                recSendAck(h, BOT_HOST_REC_FAIL_NO_SESSION, 0, 0,
+                           hc->recBlock);
+            }
             recResetUpload(hc);
         } else if (hc->recDoneOwed) {
             bool whole = hc->recBytes == hc->recDoneBytes &&

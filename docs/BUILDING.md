@@ -583,8 +583,10 @@ Users can also disable crash reporting at runtime with the `-nocrashreporting` f
 
 The game client, `WinBoloHeadless` and `WinBoloBotHost` can run a server's
 bots (see [BOT_HOSTS.md](BOT_HOSTS.md)). Four options set what a build
-allows and shows. The web, Android and iOS clients have no Bot Host, so the
-options change nothing there.
+allows and shows. The web, Android and iOS clients have no Bot Host of
+their own, and these options are not passed to their builds: their lobby
+always draws the server's Bot Hosts list, without this computer's "runs
+bots" line.
 
 | Option | Default | What it does |
 |---|---|---|

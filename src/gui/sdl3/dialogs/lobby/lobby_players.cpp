@@ -691,14 +691,25 @@ static void renderSpectatorGroup(ClientSim *cs, int myPlayerNum, float s) {
 static void renderBotHostMaxBox(int idx, const ClientBotHostRow *r,
                                 bool own) {
     int value = r->rowLimitsHave ? (int)r->limitCeiling : (int)r->slots;
+    bool autoNow = false;
     if (own) {
         const int max = botHostEmbedGetMax();
-        if (max >= 0) value = max;
+        if (max >= 0) {
+            value = max;
+        } else {
+            autoNow = true;
+        }
     }
     const int fits = (r->rowLimitsHave && r->limitFits != BOT_HOST_LIMIT_NONE)
                          ? (int)r->limitFits : -1;
-    char preview[16];
-    SDL_snprintf(preview, sizeof(preview), "%d", value);
+    char preview[32];
+    if (autoNow) {
+        /* Auto, as in Settings > Network: the brain's answer. */
+        SDL_strlcpy(preview, langGetText(STR_DLGSETTINGS_BOTHOST_MAX_AUTO),
+                    sizeof(preview));
+    } else {
+        SDL_snprintf(preview, sizeof(preview), "%d", value);
+    }
     MessageArgs ma = {};
     ma.number = fits;
     char overTip[256];
@@ -728,16 +739,17 @@ static void renderBotHostMaxBox(int idx, const ClientBotHostRow *r,
     char lessTip[256], limitedTip[256];
     lobbySlotsBandTips(NULL, lessTip, sizeof(lessTip), limitedTip,
                        sizeof(limitedTip));
-    const int v = lobbyBotSlotsCombo("##bothostmax", value, preview, fits,
-                                     own, tip, false, overTip,
-                                     slotFloor, floorTip, less,
-                                     lessTip, limitedTip);
-    if (v >= 0 && own) {
+    const int v = lobbyBotSlotsCombo(
+        "##bothostmax", value, preview, fits, own, tip, false, overTip,
+        slotFloor, floorTip, less, lessTip, limitedTip,
+        own ? langGetText(STR_DLGSETTINGS_BOTHOST_MAX_AUTO) : NULL, autoNow);
+    if ((v >= 0 || v == LOBBY_SLOTS_PICKED_AUTO) && own) {
+        const int max = v == LOBBY_SLOTS_PICKED_AUTO ? BOT_HOST_MAX_AUTO : v;
         char text[16];
-        botHostMaxFormat(v, text, sizeof(text));
+        botHostMaxFormat(max, text, sizeof(text));
         prefsSetString(BOT_HOST_MAX_PREFS_SECTION, BOT_HOST_MAX_PREFS_KEY,
                        text);
-        botHostEmbedSetMax(v);
+        botHostEmbedSetMax(max);
     }
     ImGui::Unindent(ImGui::GetTreeNodeToLabelSpacing());
     ImGui::PopID();
@@ -1056,6 +1068,27 @@ static void renderBotHostGroup(ClientSim *cs, int myPlayerNum) {
         if (!isServer && !sameComputer && (limits || ownRow)) {
             renderBotHostMaxBox(idx, r, ownRow);
         }
+    }
+    /* Max slots 0 stops this computer's Bot Host, so the server has no row
+     * for it and the box above went with the row. While the server offers
+     * this player a host (its ticket came), a line for this computer keeps
+     * the box, laid out as an own row, so the value can be raised again. */
+    if (!clientSimIsSpectator(cs) && !ownRunning &&
+        botHostEmbedGetMax() == 0 && myPlayerNum >= 0 &&
+        myPlayerNum < MAX_TANKS &&
+        clientSimGetBotHostTicket(cs, NULL, NULL, NULL, NULL)) {
+        ClientBotHostRow offRow;
+        SDL_zero(offRow);
+        offRow.cpuBotHave = true;
+        offRow.cpuBotOwner = (uint8_t)myPlayerNum;
+        const ClientLobbySlot *ls = clientSimGetLobbySlot(cs, (BYTE)myPlayerNum);
+        if (ls != NULL && ls->connected) {
+            SDL_strlcpy(offRow.name, ls->playerName, sizeof(offRow.name));
+        }
+        ImGui::Bullet();
+        ImGui::TextDisabled("%s", botHostRowName(&offRow));
+        /* An ID past every row index. */
+        renderBotHostMaxBox(CLIENT_BOT_HOST_ROWS, &offRow, true);
     }
 #ifndef WINBOLO_HIDE_CLIENT_BOT_HOST_MSG
     /* This computer's own Bot Host, under the rows. */

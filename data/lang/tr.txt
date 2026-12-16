@@ -3381,7 +3381,6 @@ STR_LV_RESUME_GAME_TIME_LIMIT=Oyun sürdürüldü (duraklama süresi: {string1};
 STR_LV_RESUME_GAME_PAUSER_LEFT=Oyun sürdürüldü (duraklama süresi: {string1}; duraklatan oyuncu oyundan ayrıldı)
 
 # Bot Host metinleri
-STR_DLGLOBBY_BOTHOSTS_FMT=Bot Host'lar ({number}):
 STR_DLGLOBBY_BOTHOST_ROW_FMT={string1}: {string2}, {number}/{number2} slot
 STR_DLGLOBBY_BOTHOST_CONNECTED=bağlı
 STR_DLGLOBBY_BOTHOST_SYNCING_FMT=eşitleniyor %{number}
@@ -3461,6 +3460,8 @@ STR_LV_BOTHOST_TIP_WINDOW_RATE=Pencere boyunca oran: {string1}
 STR_LV_BOTHOST_DEC_LIMIT_RAISE=Dinamik yükseltme
 STR_LV_BOTHOST_DEC_LIMIT_START=Oyun başlangıç değeriyle başlar
 STR_LV_BOTHOST_DEC_LIMIT_CARRY=Oyun son sınırı korur
+STR_LV_BOTHOST_DEC_PLACE=Bot bir ana makineye yerleştirildi
+STR_LV_BOTHOST_DEC_SPREAD_MOVE=Bot dağıtım tarafından taşındı
 STR_LV_BOTHOST_TIP_DYNAMIC=Dinamik slotlar: başlangıç {string1}, tavan {number}
 STR_LV_BOTHOST_TIP_RATES=Kaynak oranı: {string1}, hedef oranı: {string2}
 STR_LV_BOTHOST_TIP_MOVE_RULE=Kural: {string1}, şimdiye kadarki taşımalar (m): {number}

@@ -138,7 +138,8 @@ static const ServerConsoleOps kRecOps = {
     recSetLock, recInfo, recSaveMap, recSay,
     recLogSay,  recStatus, recKick,  recSetHost,
     recReloadScenario, recMemReport,
-    recSetPause, recPauseStatus, recBotSet
+    recSetPause, recPauseStatus, recBotSet,
+    NULL   /* debugCmd: the commands say they are not available */
 };
 
 /* Fresh recorder; both "did it work" ops answer yes unless a test says

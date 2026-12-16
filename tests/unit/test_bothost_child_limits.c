@@ -4,7 +4,7 @@
  */
 
 /*
- * The review of #652: the parts of the Bot Host child's game side that run
+ * The parts of the Bot Host child's game side that run
  * with no child process. The limits on the numbers a child sends, the
  * relay's bytes-a-second limit, the IPv4 test of the server's address, and
  * the relay frame codec used by two relays at once (each with its own
@@ -20,7 +20,7 @@
 #include "game_limits.h"   /* MAX_TANKS */
 
 /* The status line: each number within its limits, else refused. */
-int run_review652_status_limits(void) {
+int run_bothost_child_status_limits(void) {
     BotHostChildStatus st;
     char line[160];
 
@@ -61,7 +61,7 @@ int run_review652_status_limits(void) {
 }
 
 /* The hello line: the protocol and its flags within their limits. */
-int run_review652_hello_limits(void) {
+int run_bothost_child_hello_limits(void) {
     int proto = -1;
     bool official = true, fullMap = true, table = true;
     char line[160];
@@ -116,7 +116,7 @@ int run_review652_hello_limits(void) {
 }
 
 /* The relay's bytes-a-second limit. */
-int run_review652_relay_rate(void) {
+int run_bothost_child_relay_rate(void) {
     BotHostRelayRate a, b;
     const uint32_t max = 10000u;
 
@@ -149,7 +149,7 @@ int run_review652_relay_rate(void) {
 }
 
 /* The server's address: only dotted IPv4 goes to the relay. */
-int run_review652_ipv4_only(void) {
+int run_bothost_child_ipv4_only(void) {
     UT_ASSERT(botHostChildHostIsIpv4("127.0.0.1"));
     UT_ASSERT(botHostChildHostIsIpv4("192.0.2.255"));
     UT_ASSERT(botHostChildHostIsIpv4("0.0.0.0"));
@@ -175,7 +175,7 @@ int run_review652_ipv4_only(void) {
 /* The frame codec with the frames of two relays made and read in turns,
  * each in its own buffers (as each relay now has its own): neither changes
  * the other's. */
-int run_review652_two_relays_frames(void) {
+int run_bothost_child_two_relays_frames(void) {
     static uint8_t frameA[BOT_HOST_RELAY_MAX_FRAME];
     static uint8_t frameB[BOT_HOST_RELAY_MAX_FRAME];
     uint8_t dataA[300], dataB[BOT_HOST_RELAY_MAX_DATAGRAM];

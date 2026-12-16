@@ -3380,7 +3380,6 @@ STR_LV_RESUME_GAME_TIME_LIMIT=게임을 다시 시작했어요 ({string1} 후, �
 STR_LV_RESUME_GAME_PAUSER_LEFT=게임을 다시 시작했어요 ({string1} 후, 일시 정지한 플레이어가 나갔어요)
 
 # Bot Host 문자열
-STR_DLGLOBBY_BOTHOSTS_FMT=Bot Host ({number}):
 STR_DLGLOBBY_BOTHOST_ROW_FMT={string1}: {string2}, 슬롯 {number2}개 중 {number}개
 STR_DLGLOBBY_BOTHOST_CONNECTED=연결됨
 STR_DLGLOBBY_BOTHOST_SYNCING_FMT=동기화 중 {number}%
@@ -3460,6 +3459,8 @@ STR_LV_BOTHOST_TIP_WINDOW_RATE=구간 내 비율: {string1}
 STR_LV_BOTHOST_DEC_LIMIT_RAISE=동적 올림
 STR_LV_BOTHOST_DEC_LIMIT_START=게임이 시작값에서 시작
 STR_LV_BOTHOST_DEC_LIMIT_CARRY=게임이 마지막 한도를 유지
+STR_LV_BOTHOST_DEC_PLACE=봇이 호스트에 배치됨
+STR_LV_BOTHOST_DEC_SPREAD_MOVE=분배로 봇이 이동됨
 STR_LV_BOTHOST_TIP_DYNAMIC=동적 슬롯: 시작 {string1}, 최대 {number}
 STR_LV_BOTHOST_TIP_RATES=출발 비율: {string1}, 목표 비율: {string2}
 STR_LV_BOTHOST_TIP_MOVE_RULE=규칙: {string1}, 지금까지 이동 (m): {number}

@@ -3382,7 +3382,6 @@ STR_LV_RESUME_GAME_TIME_LIMIT=ゲームを再開しました（{string1} 後、�
 STR_LV_RESUME_GAME_PAUSER_LEFT=ゲームを再開しました（{string1} 後、一時停止したプレイヤーが退出）
 
 # Bot Host の文字列
-STR_DLGLOBBY_BOTHOSTS_FMT=Bot Host（{number}）:
 STR_DLGLOBBY_BOTHOST_ROW_FMT={string1}: {string2}、{number2} スロット中 {number}
 STR_DLGLOBBY_BOTHOST_CONNECTED=接続済み
 STR_DLGLOBBY_BOTHOST_SYNCING_FMT=同期中 {number}%
@@ -3462,6 +3461,8 @@ STR_LV_BOTHOST_TIP_WINDOW_RATE=期間内の率: {string1}
 STR_LV_BOTHOST_DEC_LIMIT_RAISE=動的な引き上げ
 STR_LV_BOTHOST_DEC_LIMIT_START=ゲームは初期値で開始
 STR_LV_BOTHOST_DEC_LIMIT_CARRY=ゲームは前回の上限を維持
+STR_LV_BOTHOST_DEC_PLACE=ボットをホストに配置
+STR_LV_BOTHOST_DEC_SPREAD_MOVE=分配でボットを移動
 STR_LV_BOTHOST_TIP_DYNAMIC=動的スロット: 初期 {string1}、最大 {number}
 STR_LV_BOTHOST_TIP_RATES=移動元の率: {string1}、移動先の率: {string2}
 STR_LV_BOTHOST_TIP_MOVE_RULE=ルール: {string1}、これまでの移動回数 (m): {number}

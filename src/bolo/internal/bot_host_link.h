@@ -398,7 +398,8 @@ int  botHostTrailPickSeat(const BotHostTrail *t, const int *seats,
  *
  * Forced moves (a host leaves, times out or loses the bot, a fall-back,
  * changed brain files, fewer slots, a host on the server's computer) do
- * not count in m. m starts at 0 again in the lobby (BotHostOvrMoves).
+ * not count in m. m starts at 0 again when a game ends: in the lobby, or
+ * at the next game of a map rotation (BotHostOvrMoves).
  *
  * The free CPU history: each freeSampleSecs the host's last reading of its
  * machine's free CPU (all cores, 0..100, BOT_HOST_FREE_UNKNOWN when not

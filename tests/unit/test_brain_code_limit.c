@@ -10,16 +10,16 @@
  * brain.open under the time left, then brainCapacityLimitClear and
  * brainCapacityJitRestore on every way out. No file is written.
  *
- * run_review652_brain_open_loop_stopped
+ * run_brain_limit_open_loop_stopped
  *      a brain.open that never returns, also one that calls jit.on()
  *      first, is stopped inside the limit; so is one stopped by the host's
  *      stop flag with no time limit; a capacity() that turns the JIT on
  *      and never returns gives the default and the brain still opens.
- * run_review652_chunk_pcall_loop_stopped
+ * run_brain_limit_chunk_pcall_loop_stopped
  *      top-level code that runs a loop inside pcall, again and again, is
  *      stopped inside the limit; so is a loop inside a coroutine that a
  *      pcall catches (on PUC-Lua each coroutine has its own hook).
- * run_review652_jit_state_restored
+ * run_brain_limit_jit_state_restored
  *      a normal brain loads; while its code runs, "jit" is still a table
  *      and jit.off(true, true) for one function works; afterwards the
  *      brain has its own jit table back, the JIT is on or off as before,
@@ -101,7 +101,7 @@ static BlResult bl_create(lua_State *L, const char *src, unsigned budgetMs,
         capMs = BRAIN_CAPACITY_LUA_BUDGET_MS;
     }
     brainCapacityLimitClear(L);
-    (void)brainCapacityResolveLuaEx(L, NULL, "review652", capMs, abortFlag);
+    (void)brainCapacityResolveLuaEx(L, NULL, "brain_limit_test", capMs, abortFlag);
     brainCapacityLimitSet(L, (unsigned)bl_left(budgetMs, start), abortFlag);
 
     lua_getglobal(L, "brain");
@@ -140,7 +140,7 @@ static BlResult bl_run(const char *src, unsigned budgetMs,
     return r;
 }
 
-int run_review652_brain_open_loop_stopped(void) {
+int run_brain_limit_open_loop_stopped(void) {
     SDL_AtomicInt stop;
     unsigned ms = 0;
     bool hookLeft = true;
@@ -200,7 +200,7 @@ int run_review652_brain_open_loop_stopped(void) {
     return 0;
 }
 
-int run_review652_chunk_pcall_loop_stopped(void) {
+int run_brain_limit_chunk_pcall_loop_stopped(void) {
     unsigned ms = 0;
     bool hookLeft = true;
     BlResult r;
@@ -247,7 +247,7 @@ int run_review652_chunk_pcall_loop_stopped(void) {
     return 0;
 }
 
-int run_review652_jit_state_restored(void) {
+int run_brain_limit_jit_state_restored(void) {
     lua_State *L;
     int before, after, during = -2, ref;
     bool same = false, hookLeft = true;

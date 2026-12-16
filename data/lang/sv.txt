@@ -3383,7 +3383,6 @@ STR_LV_RESUME_GAME_TIME_LIMIT=Spelet återupptogs efter {string1} (tidsgräns f�
 STR_LV_RESUME_GAME_PAUSER_LEFT=Spelet återupptogs efter {string1} (spelaren som pausade lämnade spelet)
 
 # Texter för Bot Host
-STR_DLGLOBBY_BOTHOSTS_FMT=Bot Hosts ({number}):
 STR_DLGLOBBY_BOTHOST_ROW_FMT={string1}: {string2}, {number} av {number2} platser
 STR_DLGLOBBY_BOTHOST_CONNECTED=ansluten
 STR_DLGLOBBY_BOTHOST_SYNCING_FMT=synkar {number}%
@@ -3463,6 +3462,8 @@ STR_LV_BOTHOST_TIP_WINDOW_RATE=Andel över fönstret: {string1}
 STR_LV_BOTHOST_DEC_LIMIT_RAISE=Dynamisk höjning
 STR_LV_BOTHOST_DEC_LIMIT_START=Spelet börjar på startvärdet
 STR_LV_BOTHOST_DEC_LIMIT_CARRY=Spelet behåller senaste gränsen
+STR_LV_BOTHOST_DEC_PLACE=Bot placerad på en värd
+STR_LV_BOTHOST_DEC_SPREAD_MOVE=Bot flyttad av spridningen
 STR_LV_BOTHOST_TIP_DYNAMIC=Dynamiska platser: start {string1}, tak {number}
 STR_LV_BOTHOST_TIP_RATES=Källans andel: {string1}, målets andel: {string2}
 STR_LV_BOTHOST_TIP_MOVE_RULE=Regel: {string1}, flyttar hittills (m): {number}

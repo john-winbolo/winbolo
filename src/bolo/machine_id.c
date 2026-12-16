@@ -249,7 +249,8 @@ static bool machineMakeDir(const char *path) {
     return true;
 }
 
-/* True when a file can be made in dir. */
+#if !defined(_WIN32) && !defined(__APPLE__)
+/* True when a file can be made in dir. Linux only: the folder below. */
 static bool machineDirWritable(const char *dir) {
     char probe[600];
     FILE *f;
@@ -261,6 +262,7 @@ static bool machineDirWritable(const char *dir) {
     (void)remove(probe);
     return true;
 }
+#endif
 
 static bool machineReadId(const char *path, uint8_t out[MACHINE_ID_LEN]) {
     FILE *f = fopen(path, "rb");

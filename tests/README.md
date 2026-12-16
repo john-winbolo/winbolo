@@ -148,6 +148,26 @@ dedicated server places its bots are described in
   - Bot Hosts on one computer and slot limits: `bot_host_machine_*`,
     `machine_id_*`, `bot_host_game_bot_limit`, `bot_host_slots_*`.
 
+### The Bot Host child's test modes
+
+`WinBoloBotHost` started with one of these options runs no host. The unit
+tests of the Bot Host child (`tests/unit/test_bothost_child.c`) start it
+this way to check its limits and its sandbox.
+
+| Option | Value | What it does |
+|---|---|---|
+| `--test-alloc-mb <N>` | MiB | Takes N MiB of memory in pieces: `alloc ok` (exit 0) or `alloc failed at M` (exit 4). |
+| `--test-sleep-ms <N>` | ms | Waits N ms, then exits 0. |
+| `--test-read <path>` | file | Reads a file: `read ok` (exit 0) or `read denied`. |
+| `--test-write <path>` | file | Writes a file: `write ok` (exit 0) or `write denied`. |
+| `--test-net <ip> <port>` | address, port | Sends a datagram with a socket of its own: `net sent` (exit 0) or `net denied`. |
+| `--test-relay <ip> <port>` | address, port | Sends `ping` through the relay and waits for `pong`: `relay ok` (exit 0) or `relay none`. |
+| `--test-salt` | none | Reads `ask <salt>` lines until `end`. For each it writes `saltask <salt>` and reads the next line as the game's `saltanswer`. |
+| `--test-seccomp` | none | Linux: tries the calls the seccomp filter must refuse and prints one line for each. Elsewhere prints `seccomp none`. |
+
+A refused test exits with code 6. The child's other options are in
+[docs/BOT_HOSTS.md](../docs/BOT_HOSTS.md#the-child-mode).
+
 ## Test Runner
 
 The test runner (`tests/run_test.py`) automates the full cycle: start a server, connect headless clients with brain scripts, wait for completion, and validate results.

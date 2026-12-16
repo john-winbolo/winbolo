@@ -4,7 +4,9 @@
 # (WINBOLO_BRAIN_NOT_SHIPPED_REGEX in brain_folders.cmake). Plan / roadmap /
 # WIP notes and tests live alongside the .lua scripts during development but
 # have no business in shipped artifacts (the macOS .app bundle, dist.zip,
-# etc.). A file already in DEST_DIR from an older copy is not removed.
+# etc.). A file in DEST_DIR that the source no longer has, or that is not
+# shipped, is deleted: a brain file removed from brains/ must not stay in
+# the copy (the Bot Host brain list and the shipped-file table read it).
 # Pass -DSOURCE_DIR=... -DDEST_DIR=... on the command line.
 # With -DALL_BRAINS=ON, SOURCE_DIR is the brains/ folder itself: every brain
 # folder in it (brain_folders.cmake) is copied to DEST_DIR/<brain>, so a
@@ -26,6 +28,13 @@ function(_copy_brain_tree src dest)
         file(MAKE_DIRECTORY "${_DESTSUBDIR}")
         execute_process(COMMAND ${CMAKE_COMMAND} -E copy_if_different
                         "${src}/${_E}" "${dest}/${_E}")
+    endforeach()
+    file(GLOB_RECURSE _OLD RELATIVE "${dest}" "${dest}/*")
+    foreach(_O ${_OLD})
+        if(_O MATCHES "${WINBOLO_BRAIN_NOT_SHIPPED_REGEX}" OR
+           NOT EXISTS "${src}/${_O}")
+            file(REMOVE "${dest}/${_O}")
+        endif()
     endforeach()
 endfunction()
 

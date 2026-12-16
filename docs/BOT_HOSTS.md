@@ -85,20 +85,8 @@ person does not give them. The ticket comes on stdin, never as an option.
 | `--relay <in> <out>` | two pipes | The relay pipes that carry the child's datagrams (handles on Windows, fds 3 and 4 elsewhere). |
 | `--allow-unsafe-brains` | none | Refused: the child always runs its brains in the Lua sandbox. `-allow-unsafe-brains` is refused the same way. |
 
-Test modes, for the unit tests, run no host:
-
-| Option | Value | What it does |
-|---|---|---|
-| `--test-alloc-mb <N>` | MiB | Takes N MiB of memory in pieces: `alloc ok` (exit 0) or `alloc failed at M` (exit 4). |
-| `--test-sleep-ms <N>` | ms | Waits N ms, then exits 0. |
-| `--test-read <path>` | file | Reads a file: `read ok` (exit 0) or `read denied`. |
-| `--test-write <path>` | file | Writes a file: `write ok` (exit 0) or `write denied`. |
-| `--test-net <ip> <port>` | address, port | Sends a datagram with a socket of its own: `net sent` (exit 0) or `net denied`. |
-| `--test-relay <ip> <port>` | address, port | Sends `ping` through the relay and waits for `pong`: `relay ok` (exit 0) or `relay none`. |
-| `--test-salt` | none | Reads `ask <salt>` lines until `end`. For each it writes `saltask <salt>` and reads the next line as the game's `saltanswer`. |
-| `--test-seccomp` | none | Linux: tries the calls the seccomp filter must refuse and prints one line for each. Elsewhere prints `seccomp none`. |
-
-A refused test exits with code 6.
+The `--test-*` options, for the unit tests, run no host; they are in
+[tests/README.md](../tests/README.md#the-bot-host-childs-test-modes).
 
 ## WinBoloHeadless
 
@@ -139,7 +127,9 @@ a game.
 ## The client's [BOT HOST] keys
 
 The `WinBolo` client reads these keys from the `[BOT HOST]` section of its
-config file once, when it starts.
+config file. It reads the four child keys and `Max Slots` once, when it
+starts, and the two bot slots keys each time this computer starts a game
+server (a hosted game or single player).
 
 | Key | Value | Default | What it does |
 |---|---|---|---|
@@ -147,6 +137,26 @@ config file once, when it starts.
 | `Child Memory Limit MiB` | number | `4096` | The child's memory limit. `0`: none. A number that cannot be read, or below 0, gives the default. |
 | `Child CPU Limit Percent` | `0` to `100` | `75` | The child's CPU cap, as a percent of the whole computer. `0` or `100`: none. A number above 100 counts as 100. Windows only. |
 | `Child File Sandbox` | `Yes`, `No` | `Yes` | `No` (or `0`): the child runs with no file sandbox and with its own network. With `Yes`, when the sandbox cannot start this computer runs no bots. |
+| `Max Slots` | `Auto`, `0` to `16` | `Auto` | This computer's Max slots: the most of a server's bots its Bot Host offers to run. `Auto`: the brain's capacity answer. `0`: this computer runs no bots. A number above 16 counts as 16; any other text is `Auto`. The lobby's Max slots box on the player's own row and the Max slots setting in Settings write it. |
+| `Server Bot Slots` | `Auto`, `0` to `16` | `Auto` | The lobby's Server bot slots that the player last set in a game this computer hosted. The next hosted game's lobby starts with it. `Auto`: the CPU speed test's answer. A number above 16 counts as 16; any other text is `Auto`. A pick on another computer's server is not saved. |
+| `Single Player Bot Slots` | `Auto`, `0` to `16` | `Auto` | The same, for single player, where the value only sets when the lobby warns. |
+
+## The client's [HOSTING] keys
+
+A game hosted from the client takes Bot Hosts as a dedicated server does.
+The client keeps the settings of its Hosting tab in these keys of the
+`[HOSTING]` section, reads them when it starts and writes them when they
+change. Each hosted game applies them when it starts. The `[HOSTING]`
+section is never sent to WinBolo.net, so the key stays on this computer.
+
+| Key | Value | Default | What it does |
+|---|---|---|---|
+| `Bot Hosts` | `ADDR[:PORT],...` | empty | The server's `-bothosts`: the `WinBoloBotHost` programs that may run the hosted game's bots. The port is the Bot Host's listen port (`27510` when it is left out). Empty: no Bot Hosts. A list that cannot be read is not used, and stderr says why. |
+| `Bot Host Key` | up to 64 characters | empty | The server's `-bothostkey`. Empty: none. |
+| `Bot Host Code` | `Official`, `Custom` | `Official` | The server's `-bothost-code`. `Custom` (in any case) is custom; any other text is official. A client built with `WINBOLO_BOTHOST_OFFICIAL_ONLY` always uses official, and stderr says so when the key is `Custom`. |
+
+A hosted game never takes the players' own Bot Hosts, as with the
+server's `-noplayerbothosts`.
 
 A player's child that cannot start, or that ends by itself too often, means
 the player's computer takes no bots for that game. The game does not run
@@ -165,6 +175,117 @@ brains with no operating system sandbox.
 
 On every system the child ends when its stdin pipe from the game closes.
 
+On Linux and macOS no file the child writes can grow past 4 GiB
+(`RLIMIT_FSIZE`, set in `src/bothost_child/bothost_child_posix.c`): a write
+past it fails, and the child does not end. The limit is for each file, not
+for the total the child writes. 4 GiB holds every file a host uses: a brain
+file from a server (at most 64 MiB), a `print2` log and a recording. On
+Windows the child has no file size limit.
+
+## Security
+
+These rules keep a server from running code of its own choice on a
+player's computer through the Bot Host inside the player's client. They
+are in `src/bolo/internal/bot_host_guard.h`.
+
+### Official brains only
+
+- A client built with `WINBOLO_BOTHOST_OFFICIAL_ONLY` (a CMake option, `ON`
+  by default; see [BUILDING.md](BUILDING.md#bot-hosts)) runs only the
+  brains installed with the game in its Bot Host. The host takes no brain
+  file from a server. It runs a server's bot only when the server's brain
+  is the same, file for file (checked with SHA-256), as the brain in its
+  own install; for any other brain it offers 0 slots. The game passes the
+  rule to its child (`--official-only`). The `WinBoloBotHost` program run
+  by a server owner is never built with the rule: the server's
+  `-bothost-code` says what it may take.
+- The build also checks the install itself. The SHA-256 of each brain file
+  the build ships goes into a table inside the program: `brain_shipped_table.h`,
+  written at build time by `cmake/brain_shipped_table.cmake`. Before its
+  Bot Host runs a bot, a client built with the option checks the files in
+  its `Brains` folder against that table. A brain with a file that was
+  changed, added or removed after the build is not run, and one line in the
+  log names the file. See
+  [How a brain or scenario becomes official](#how-a-brain-or-scenario-becomes-official).
+- The server's `-bothost-code official|custom` (`official` by default; for
+  a game hosted from the client, the `Bot Host Code` key above):
+  `official` sends no brain file to any Bot Host, and a bot runs on a host
+  only when the host's own install holds its brain, file for file.
+  `custom` lets the hosts download the server's brain files. A player's
+  built-in host built with `WINBOLO_BOTHOST_OFFICIAL_ONLY` still takes
+  none.
+- A client built with the option `OFF` asks the player first when a server
+  in `custom` mode sends brain files that are not the same as the install.
+  The lobby shows "Run this server's own bot code?", with the text "This
+  server wants to send its own bot code to this computer and run some of
+  its bots here. This code is not the code installed with WinBolo. It runs
+  in a sandbox, but the sandbox cannot stop every attack. Click Yes only if
+  you trust this server." and the buttons "Yes, run its code" and "No".
+  Until the player clicks Yes the host takes no file, runs nothing and
+  offers the server no slot. No: this computer runs none of the server's
+  bots for this join. The player is asked again on each join.
+
+### Init tokens
+
+On a player's built-in host that runs official brains only (the client's
+build, or the server's `-bothost-code official`), a bot runs only when
+every init token it is given is on this list. The list is in
+`src/bolo/internal/bot_host_guard.h` and is checked by
+`src/bolo/bot_host_guard.c`; `brains/GoalHunter/init.lua` reads each token.
+Spaces in a token are ignored, and tokens are split on `;` and `,`.
+
+```
+mode=<key> difficulty=<key> preset=<name>   [A-Za-z0-9_], 1..31
+survivor horde normal ammoless noammo suicider nosuicider noblitz
+blitzonly noclaimdead                         (bare words)
+portfolio=N/N/N[/N]                           each 0..100
+blitz=default  blitz=N[/N]                    each 1..16
+blitzsuiciders=N                              0..16
+refuel=X                                      0 < X <= 10, digits and '.'
+peace=N[/N...]                                each 0..15
+```
+
+Everything else is refused: `cfg=` and every other key. In a scenario's
+init table every key must be a plain name (letters, digits and `_`). A bot
+with a token that is not on the list does not run on that host; it runs on
+the server or on another host.
+
+### Bots that see the whole map
+
+`WINBOLO_BOTHOST_ALLOW_FULL_MAP` (a CMake option, `ON` by default): a Bot
+Host tells the server that it takes bots that see the whole map, and a
+player's built-in host runs them. The player's computer then receives the
+whole map for those bots, so a modified client could read it. `OFF`: a bot
+that sees the whole map never runs on a player's computer. The server puts
+such a bot on a player's host only when the host said it takes one, so a
+host built before the option, or with it `OFF`, never gets one.
+
+### Recordings
+
+A player's computer records the bots it runs for a `-brain-debug` server
+only when the player started the game with `-bothost-record`
+(`WinBoloHeadless`: `--bothost-record`). Without it nothing is recorded on
+a player's computer, whatever the server asks. The server takes a
+recording upload only for a block it opened to that host, and merges only
+the files of bots it put on that host.
+
+### How a brain or scenario becomes official
+
+Merge it into main, and the next release ships it. A client runs bots only
+with brain files that its own build shipped. Init tokens that a scenario
+passes to bots must be on the list in [Init tokens](#init-tokens).
+
+There is no other step. The build finds each brain on its own: every folder
+under `brains/` that holds an `init.lua` or an `opt/init.lua` is copied
+into the game's `Brains/` folder, and the SHA-256 of each of its files goes
+into a table inside the program (`cmake/brain_folders.cmake`,
+`cmake/brain_shipped_table.cmake`). A client built with
+`WINBOLO_BOTHOST_OFFICIAL_ONLY` checks its `Brains/` folder against that
+table before its Bot Host runs a bot. A brain file that was changed, added
+or removed after the build is not run, and one line in the log names it.
+An older client that does not have a new brain runs none of its bots: the
+server runs those bots itself, or on a Bot Host that has the brain.
+
 ## Environment variables
 
 | Variable | Read by | What it does |
@@ -172,6 +293,8 @@ On every system the child ends when its stdin pipe from the game closes.
 | `WINBOLO_DS_TICK_STATS` | `WinBoloDS` | Any value other than empty or `0`: the server times each running tick and its wait for the moves of its Bot Host child, and prints the mean, the 95th percentile and the longest at the end. A test aid, to compare the child with `-bots-in-process`. |
 | `WINBOLO_BOTHOST_CHILD_LOG` | `WinBolo`, `WinBoloHeadless`, `WinBoloDS` | The file the Bot Host child writes its log to. Without it a player's child writes `bothost-child.log` in the WinBolo per-user folder (the three runs before it are kept as `.1`, `.2` and `.3`), and the server's child writes `bothost-ds-child.log` in the same folder. Neither log is in a cache folder, which the child may write. |
 | `WINBOLO_BOTHOST_INSTALL_DIR` | `WinBoloBotHost`, and the parent of a child | The host's own brain folder, which it reads brains from and never writes. `none`: no install folder. Without it the host uses `Brains` or `brains` next to its program. For a sandboxed child, the parent also lets the child read this folder. |
+| `WINBOLO_BOTHOST_RUN_DIR` | `WinBolo`, `WinBoloHeadless`, `WinBoloDS` | Windows only. When the sandbox cannot be given read on the program's own folder (Program Files, Steam), the parent copies `WinBoloBotHost`, its DLLs and its brains to another folder and starts the child from the copy. This names that folder. Without it the folder is `%LOCALAPPDATA%\WinBolo\BotHostRun-<hash>`, one for each install. For the tests. |
+| `WINBOLO_BOTHOST_SYNC_V1` | `WinBoloBotHost`, and the Bot Host inside a client | `1`: the host does not tell the server, when it connects, that it takes the packed brain sync. The server then waits a moment for that message and uses the old brain sync, as with a host built before the packed sync. A test aid. |
 
 ## Brain capacity
 
@@ -210,13 +333,8 @@ end
   second result is the top of a "less capacity" band: up to that many bots
   the bots play a little weaker. It is asked only when `brain.capacity`
   gave a number, and a value below that number counts as that number.
-- The answer is advice. It does not change how many bots start, and Add Bot
-  past it is not refused. In single player, and in a game this client
-  hosts, the lobby warns once the bots reach the answer for the brain it
-  would add (or the lobby's Server bot slots, in single player). In a game
-  on a dedicated server, the server's own number is used (its bot slots,
-  below). A server that sends no number gives no warning.
-- While the CPU speed test runs, Add Bot is off.
+- The answer is advice. It does not change how many bots start. What the
+  lobby's Add Bot does with it is in [Add Bot in the lobby](#add-bot-in-the-lobby).
 - The CPU speed test (`WinBoloDS -cputest`, `WinBoloHeadless --cputest`, or
   the client's first game lobby for each new version) gives `speed_1t` and
   `speed_all`. It is stored per version in `cpu_speed.json` in the WinBolo
@@ -274,17 +392,23 @@ while a game runs. A lower value is refused when it is below the bots the
 server runs less the room the Bot Hosts have for them. During a game a
 lower value moves only bots that may move, and none with `-bothost-nomove`.
 
-Add Bot in the lobby:
-
-- Past the server's bot slots (or the game bot limit, with Bot Hosts), Add
-  Bot is not refused: the lobby shows a warning on the Server bot slots box
-  and the bot is added.
-- While the CPU speed test runs, every Add Bot request is refused, until a
-  player sets the Server bot slots.
-- `-bots N` at start-up and scenario bots are not limited.
-
 `tests/ds_bot_capacity_test.py` tests these steps; see
 [tests/README.md](../tests/README.md).
+
+### Add Bot in the lobby
+
+- Add Bot past a bot limit is not refused: the lobby shows a warning and
+  the bot is added.
+- In single player, and in a game this client hosts, the lobby warns once
+  the bots reach the brain's capacity answer for the brain it would add (or
+  the lobby's Server bot slots, in single player).
+- In a game on a dedicated server, the server's own number is used: its bot
+  slots, or the [game bot limit](#game-bot-limit-and-bot-hosts-on-one-computer)
+  when it takes Bot Hosts. The warning is on the Server bot slots box. A
+  server that sends no number gives no warning.
+- While the CPU speed test runs, every Add Bot request is refused, until a
+  player sets the Server bot slots.
+- `-bots N` at start-up, scenario bots and headless bots are not limited.
 
 ## Where the dedicated server places its bots
 
@@ -490,11 +614,11 @@ for the whole game.
 ## Game bot limit and Bot Hosts on one computer
 
 The lobby's game bot limit is the server's bot slots plus the slots of each
-Bot Host that runs bots. Add Bot past it gives a warning, not a refusal. A
-host that offers 0 slots, a host that does not yet hold all of the server's
-brain files, and a host on the same computer as the server or as another
-counted host count 0. The server's own Bot Host child runs on the server's
-own slots. `-bots`, scenario and headless bots are not limited by it.
+Bot Host that runs bots ([Add Bot in the lobby](#add-bot-in-the-lobby)
+says what Add Bot does past it). A host that offers 0 slots, a host that
+does not yet hold all of the server's brain files, and a host on the same
+computer as the server or as another counted host count 0. The server's own
+Bot Host child runs on the server's own slots.
 
 - The server finds hosts on one computer in two ways:
   - The address: a loopback address (127.x.x.x), or one of the server's own

@@ -19,8 +19,8 @@
  *     and closes the marked sockets. Only it closes sockets, so no socket
  *     closes while it waits on it.
  * The reader ends when the child's end of the pipe closes (the child
- * ended or was killed); the poller ends when told to, or when a write to
- * the child fails.
+ * ended or was killed) or, at its next frame, when told to stop; the poller
+ * ends when told to, or when a write to the child fails.
  *
  * A frame that fails its checks ends the reader on purpose: only a broken
  * or compromised child sends one. The child then blocks on its next pipe
@@ -125,6 +125,10 @@ static int SDLCALL relayReaderFn(void *arg) {
     for (;;) {
         uint8_t type, id;
         uint16_t len;
+        /* After botHostRelayStop the poller has ended, so no CLOSING slot
+         * becomes FREE again; frames still buffered in the pipe are not
+         * worth reading, and each OPEN on such a slot would wait below. */
+        if (SDL_GetAtomicInt(&r->stop)) break;
         if (!botHostChildRelayRead(r->proc, hdr, sizeof(hdr))) break;
         if (!botHostRelayParseHeader(hdr, &type, &id, &len)) {
             fprintf(stderr, "[bothost] the relay got a bad frame from the "
@@ -141,10 +145,14 @@ static int SDLCALL relayReaderFn(void *arg) {
                 SDL_LockMutex(r->lock);
                 st = r->slots[id].state;
                 SDL_UnlockMutex(r->lock);
-                if (st != SLOT_CLOSING || waited >= 100) break;
+                if (st != SLOT_CLOSING || waited >= 100 ||
+                    SDL_GetAtomicInt(&r->stop)) {
+                    break;
+                }
                 SDL_Delay(1);
                 waited++;
             }
+            if (SDL_GetAtomicInt(&r->stop)) break;
             SDL_LockMutex(r->lock);
             if (r->slots[id].state != SLOT_FREE) {
                 /* Opened twice, or still closing: refused. Only the

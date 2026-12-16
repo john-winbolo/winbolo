@@ -426,6 +426,7 @@ int brainCapacityResolveLuaEx(struct lua_State *L, const char *path,
   int top = lua_gettop(L);
   int value, pcallErr;
   bool ok = false, haveFn = false, isTable = false, limited;
+  bool capFailed = false;
   double raw = 0.0;
   lua_Hook oldHook = lua_gethook(L);
   int oldMask = lua_gethookmask(L);
@@ -493,6 +494,7 @@ int brainCapacityResolveLuaEx(struct lua_State *L, const char *path,
   } else {
     const char *e = lua_tostring(L, -1);
     haveFn = true;   /* it failed: the default, as before */
+    capFailed = true;
     WB_LOG_WARN(WB_LOG_CAT_LUA,
                 "brain '%s': capacity() failed: %s; using the default",
                 name, e ? e : "(no message)");
@@ -503,7 +505,13 @@ int brainCapacityResolveLuaEx(struct lua_State *L, const char *path,
   }
 
   value = brainCapacityFromAnswer(ok, raw, &machine);
-  brainCapacityStore(name, version, value);
+  /* Only an answer the brain gave is kept. A capacity() that raised, ran
+     past the time limit or was stopped by the stop flag gives the default
+     for this ask only: the next ask runs it again. */
+  if (!capFailed &&
+      (abortFlag == NULL || SDL_GetAtomicInt(abortFlag) == 0)) {
+    brainCapacityStore(name, version, value);
+  }
   /* The less band: only beside a real answer from Brain.capacity. */
   if (ok) {
     int less = BRAIN_CAPACITY_UNKNOWN;

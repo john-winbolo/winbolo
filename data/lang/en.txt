@@ -424,7 +424,6 @@ STR_DLGLOBBY_SPECTATORS_FMT=Spectators ({number}):
 # Lobby list of the Bot Hosts that run the server's bots. Header ({number} =
 # hosts); a row ({string1} = host name, {string2} = its state, {number} = bots
 # it runs, {number2} = the slots it has); the states
-STR_DLGLOBBY_BOTHOSTS_FMT=Bot Hosts ({number}):
 STR_DLGLOBBY_BOTHOST_ROW_FMT={string1}: {string2}, {number} of {number2} slots
 STR_DLGLOBBY_BOTHOST_CONNECTED=connected
 STR_DLGLOBBY_BOTHOST_SYNCING_FMT=syncing {number}%
@@ -3414,6 +3413,8 @@ STR_LV_BOTHOST_TIP_WINDOW_RATE=Rate over the window: {string1}
 STR_LV_BOTHOST_DEC_LIMIT_RAISE=Dynamic raise
 STR_LV_BOTHOST_DEC_LIMIT_START=Game starts at the start
 STR_LV_BOTHOST_DEC_LIMIT_CARRY=Game keeps the last limit
+STR_LV_BOTHOST_DEC_PLACE=Bot placed on a host
+STR_LV_BOTHOST_DEC_SPREAD_MOVE=Bot moved by the spread
 STR_LV_BOTHOST_TIP_DYNAMIC=Dynamic slots: start {string1}, ceiling {number}
 STR_LV_BOTHOST_TIP_RATES=Source rate: {string1}, target rate: {string2}
 STR_LV_BOTHOST_TIP_MOVE_RULE=Rule: {string1}, moves so far (m): {number}

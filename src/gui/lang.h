@@ -467,7 +467,6 @@
 /* Lobby list of the Bot Hosts that run the server's bots: header ({number}
  * = hosts), a row ({string1} = host name, {string2} = its state, {number} =
  * bots it runs, {number2} = bots it can run), and the states */
-#define STR_DLGLOBBY_BOTHOSTS_FMT           3599
 #define STR_DLGLOBBY_BOTHOST_ROW_FMT        3438
 #define STR_DLGLOBBY_BOTHOST_CONNECTED      3430
 #define STR_DLGLOBBY_BOTHOST_SYNCING_FMT    3431
@@ -4096,6 +4095,10 @@
 #define STR_LV_BOTHOST_DEC_LIMIT_START           3939
 #define STR_LV_BOTHOST_DEC_LIMIT_CARRY           3940
 #define STR_LV_BOTHOST_TIP_DYNAMIC               3941
+/* The spread's decisions (bothost record): a server bot offered to a Bot
+ * Host, and a bot moved off a Bot Host */
+#define STR_LV_BOTHOST_DEC_PLACE                 4713
+#define STR_LV_BOTHOST_DEC_SPREAD_MOVE           4714
 
 /* The dedicated server's newswire line when it runs more bots than its own
  * slots and no Bot Host can take one (-bothost-enforce-server-limit):

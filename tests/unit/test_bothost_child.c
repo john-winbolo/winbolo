@@ -941,6 +941,52 @@ int run_bothost_child_relay(void) {
     return 0;
 }
 
+/* The child fills the relay pipe with OPEN and CLOSE pairs for one socket
+ * and is then killed, so frames are still in the pipe when the relay is
+ * stopped. The poller has ended by then and no closing socket becomes free
+ * again; the reader must leave at its next frame, not wait on each OPEN, so
+ * botHostRelayStop returns at once. */
+int run_bothost_child_relay_stop_with_frames_queued(void) {
+    char exe[1024], exeDir[1024], root[1024], log[1200];
+    BotHostChildSandbox sb;
+    BotHostChildProc *p;
+    BotHostRelay *r;
+    uint32_t start, took;
+    int code = 0;
+
+    UT_ASSERT_MSG(childExePath(exe, sizeof(exe)),
+                  "no WinBoloBotHost: build it first");
+    if (!sandboxHere()) return 0;
+    UT_ASSERT(bolo_net_init() == 0);
+    exeDirOf(exe, exeDir, sizeof(exeDir));
+    UT_ASSERT(makeTestDir("relaystop", root, sizeof(root)));
+    SDL_snprintf(log, sizeof(log), "%s/child.log", root);
+    UT_ASSERT(prepareSandbox(&sb, exeDir, NULL, NULL));
+    {
+        const char *a[] = { "--test-relay-churn", "100000", NULL };
+        p = spawnTest(exe, a, &sb, log);
+        UT_ASSERT(p != NULL);
+    }
+    r = botHostRelayStart(p, "127.0.0.1", 9);
+    UT_ASSERT(r != NULL && botHostRelayRunning(r));
+    /* The pipe fills while the reader works through the first pairs. */
+    SDL_Delay(500);
+    UT_ASSERT_MSG(botHostChildAlive(p, &code),
+                  "the child ended before the relay stopped (exit %d)", code);
+    botHostChildKill(p);
+    start = (uint32_t)SDL_GetTicks();
+    botHostRelayStop(r);
+    took = (uint32_t)SDL_GetTicks() - start;
+    botHostChildFree(p);
+    printf("    the relay stopped in %u ms with frames queued\n",
+           (unsigned)took);
+    UT_ASSERT_MSG(took < 2000u,
+                  "botHostRelayStop took %u ms with frames queued",
+                  (unsigned)took);
+    removeTestDir(root);
+    return 0;
+}
+
 int run_bothost_child_machine_id(void) {
     char exe[1024], exeDir[1024], root[1024], idDir[1100], log[1200];
     char out[2048], line[BOT_HOST_CHILD_LINE_MAX], hex[80], want[80];
@@ -1419,9 +1465,11 @@ int run_bothost_child_copy_wanted(void) {
     return 0;
 }
 
+#ifdef __linux__
 static bool hasLine(const char *out, const char *line) {
     return strstr(out, line) != NULL;
 }
+#endif
 
 int run_bothost_child_seccomp(void) {
 #ifndef __linux__
@@ -2063,5 +2111,91 @@ int run_bothost_child_bundle_contents(void) {
     /* An out too small: false, not a cut path. */
     UT_ASSERT(!botHostChildBundleContents(
         "/Applications/WinBolo.app/Contents/MacOS", out, 8));
+    return 0;
+}
+
+/* A child that said hello and then sends no status line, but does not
+ * exit, hangs: after BOT_HOST_CHILD_STATUS_WAIT_MS the game ends it and
+ * counts it as a crash, so the restart rule applies. A child whose last
+ * line is recent is left alone. The child here is --test-sleep-ms, which
+ * writes nothing. */
+int run_bothost_child_silent_child_is_ended(void) {
+    char exe[1024], root[1024], log[1200];
+    BotHostChildProc *p;
+    BotHostChildStatus st;
+    BotHostChildEnd end;
+    uint32_t start, now;
+
+    UT_ASSERT(!botHostChildStatusLate(1000u, 1000u));
+    UT_ASSERT(!botHostChildStatusLate(1000u,
+                                      1000u + BOT_HOST_CHILD_STATUS_WAIT_MS - 1u));
+    UT_ASSERT(botHostChildStatusLate(1000u,
+                                     1000u + BOT_HOST_CHILD_STATUS_WAIT_MS));
+    /* The 32-bit time wraps. */
+    UT_ASSERT(!botHostChildStatusLate(0xFFFFFF00u, 0x00000010u));
+    UT_ASSERT(botHostChildStatusLate(0xFFFFFF00u,
+                                     0xFFFFFF00u + BOT_HOST_CHILD_STATUS_WAIT_MS));
+
+    UT_ASSERT_MSG(childExePath(exe, sizeof(exe)),
+                  "no WinBoloBotHost: build it first");
+    UT_ASSERT(makeTestDir("silent", root, sizeof(root)));
+    SDL_snprintf(log, sizeof(log), "%s/child.log", root);
+
+    /* Its last line just now: it runs on. */
+    {
+        const char *a[] = { "--test-sleep-ms", "60000", NULL };
+        p = spawnTest(exe, a, NULL, log);
+        UT_ASSERT(p != NULL);
+    }
+    botHostChildClientAdoptForTest(p, (uint32_t)SDL_GetTicks());
+    start = (uint32_t)SDL_GetTicks();
+    while ((uint32_t)SDL_GetTicks() - start < 500u) {
+        botHostChildClientPoll();
+        SDL_Delay(20);
+    }
+    end = botHostChildClientEnd();
+    botHostChildClientStatus(&st);
+    if (end != BOT_HOST_CHILD_RUNS || !st.running) {
+        botHostChildClientStop(false);
+        UT_FAIL("a child whose last status line was just now was ended "
+                "(end %d)", (int)end);
+    }
+    botHostChildClientStop(false);
+    for (start = (uint32_t)SDL_GetTicks();
+         botHostChildClientReaping() &&
+         (uint32_t)SDL_GetTicks() - start < 5000u;) {
+        botHostChildClientPoll();
+        SDL_Delay(20);
+    }
+
+    /* Its last line was BOT_HOST_CHILD_STATUS_WAIT_MS ago: it is ended as a
+     * crash. */
+    {
+        const char *a[] = { "--test-sleep-ms", "60000", NULL };
+        p = spawnTest(exe, a, NULL, log);
+        UT_ASSERT(p != NULL);
+    }
+    now = (uint32_t)SDL_GetTicks();
+    botHostChildClientAdoptForTest(p, now - BOT_HOST_CHILD_STATUS_WAIT_MS);
+    start = now;
+    do {
+        botHostChildClientPoll();
+        end = botHostChildClientEnd();
+        if (end != BOT_HOST_CHILD_RUNS) break;
+        SDL_Delay(20);
+    } while ((uint32_t)SDL_GetTicks() - start < 5000u);
+    botHostChildClientStatus(&st);
+    botHostChildClientStop(false);
+    for (start = (uint32_t)SDL_GetTicks();
+         botHostChildClientReaping() &&
+         (uint32_t)SDL_GetTicks() - start < 5000u;) {
+        botHostChildClientPoll();
+        SDL_Delay(20);
+    }
+    removeTestDir(root);
+    UT_ASSERT_MSG(end == BOT_HOST_CHILD_ENDED_CRASH,
+                  "a silent child: end %d, want a crash (%d)", (int)end,
+                  (int)BOT_HOST_CHILD_ENDED_CRASH);
+    UT_ASSERT_MSG(!st.running, "a silent child still counts as running");
     return 0;
 }

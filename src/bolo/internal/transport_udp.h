@@ -973,6 +973,8 @@ bool transportUdpServerDsChildConnected(void);
  * that comes later takes the late-input rule of every player (the jitter
  * buffer and the stall-advance). Wait returns the ms it waited. */
 #define TRANSPORT_UDP_LOCKSTEP_WAIT_MS_DEFAULT 15
+/* The most -bothost-child-wait-ms takes: below the 20 ms tick. */
+#define TRANSPORT_UDP_LOCKSTEP_WAIT_MS_MAX 18
 void transportUdpServerSetLockstepWaitMs(int ms);
 int transportUdpServerGetLockstepWaitMs(void);
 void transportUdpServerLockstepArm(struct ServerSim *sim);

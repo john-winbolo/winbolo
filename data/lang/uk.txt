@@ -3381,7 +3381,6 @@ STR_LV_RESUME_GAME_TIME_LIMIT=Гру відновлено після {string1} (
 STR_LV_RESUME_GAME_PAUSER_LEFT=Гру відновлено після {string1} (гравець, який призупинив гру, вийшов)
 
 # Рядки Bot Host
-STR_DLGLOBBY_BOTHOSTS_FMT=Bot Host ({number}):
 STR_DLGLOBBY_BOTHOST_ROW_FMT={string1}: {string2}, {number} з {number2} слотів
 STR_DLGLOBBY_BOTHOST_CONNECTED=підключено
 STR_DLGLOBBY_BOTHOST_SYNCING_FMT=синхронізація {number}%
@@ -3461,6 +3460,8 @@ STR_LV_BOTHOST_TIP_WINDOW_RATE=Частка за вікно: {string1}
 STR_LV_BOTHOST_DEC_LIMIT_RAISE=Динамічне підвищення
 STR_LV_BOTHOST_DEC_LIMIT_START=Гра починає з початкового
 STR_LV_BOTHOST_DEC_LIMIT_CARRY=Гра зберігає останній ліміт
+STR_LV_BOTHOST_DEC_PLACE=Бота розміщено на хості
+STR_LV_BOTHOST_DEC_SPREAD_MOVE=Бота переміщено розподілом
 STR_LV_BOTHOST_TIP_DYNAMIC=Динамічні слоти: початок {string1}, стеля {number}
 STR_LV_BOTHOST_TIP_RATES=Частка джерела: {string1}, частка цілі: {string2}
 STR_LV_BOTHOST_TIP_MOVE_RULE=Правило: {string1}, перенесень досі (m): {number}

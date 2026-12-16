@@ -73,6 +73,8 @@ static BotHostRelay      *childRelay;
 static uint32_t           childCpuSentMs;
 static uint32_t           childMemCheckMs;
 static uint32_t           childStartMs;
+/* When its hello or its last status line came (botHostChildStatusLate). */
+static uint32_t           childStatusMs;
 static int                childSaltLines;
 static bool               childLastSandboxed;
 /* The dedicated server's own child (BotHostChildParams.dsChild): a
@@ -268,6 +270,7 @@ static void childReset(void) {
     childCpuSentMs = 0;
     childMemCheckMs = 0;
     childStartMs = 0;
+    childStatusMs = 0;
     childSaltLines = 0;
     childStarting = false;
 }
@@ -828,6 +831,7 @@ static void childTakeLine(const char *line) {
     }
     if (botHostChildParseHello(line, &proto, &official, &fullMap, &table)) {
         childHello = true;
+        childStatusMs = (uint32_t)SDL_GetTicks();
         if (!botHostChildHelloMatches(proto, official, fullMap, table,
                                       childOfficialWanted,
                                       childTableWanted)) {
@@ -842,6 +846,7 @@ static void childTakeLine(const char *line) {
     }
     if (botHostChildParseStatus(line, &st)) {
         childStatus = st;
+        childStatusMs = (uint32_t)SDL_GetTicks();
         if (!st.running && st.refused) {
             childEnd = BOT_HOST_CHILD_ENDED_REFUSED;
         }
@@ -934,6 +939,18 @@ void botHostChildClientPoll(void) {
         childEnd = childSandboxed ? BOT_HOST_CHILD_ENDED_SANDBOX
                                   : BOT_HOST_CHILD_ENDED_EARLY;
         botHostChildKill(childProc);
+    }
+    if (childHello && childEnd == BOT_HOST_CHILD_RUNS &&
+        botHostChildStatusLate(childStatusMs, (uint32_t)SDL_GetTicks())) {
+        /* It runs but says nothing: a child that hangs. It is ended and
+         * counts as a crash, so the restart rule applies. Its lines are
+         * read above first, so a game that did not poll for a while does
+         * not end a child whose lines wait in the pipe. */
+        CHILD_EVENT("[bothost] the Bot Host child sent no status line in %u "
+                    "ms: it is ended",
+                    (unsigned)BOT_HOST_CHILD_STATUS_WAIT_MS);
+        childEnd = BOT_HOST_CHILD_ENDED_CRASH;
+        (void)botHostChildKill(childProc);
     }
     if (!botHostChildAlive(childProc, &childExitCode)) {
         /* The lines it wrote just before its end (its hello, a last
@@ -1041,6 +1058,17 @@ bool botHostChildClientReaping(void) {
 
 void botHostChildClientLoseForTest(BotHostChildProc *p) {
     if (p != NULL) (void)childLoseAdd(p, NULL, false, 0);
+}
+
+void botHostChildClientAdoptForTest(BotHostChildProc *p,
+                                    uint32_t statusMs) {
+    childReset();
+    childProc = p;
+    childRelay = NULL;
+    childHello = true;
+    childStatus.running = true;
+    childStatusMs = statusMs;
+    childStartMs = statusMs;
 }
 
 bool botHostChildClientReapForTest(BotHostChildProc *p) {

@@ -59,6 +59,8 @@
 
 #include <signal.h>
 #include <stdio.h>
+#include <errno.h>
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -217,7 +219,9 @@ static bool embedOfficialOnlyRun;
  * sends brain files that differ from the install. Set by the client's main
  * thread (botHostEmbedConsentAnswer), read by the host's thread;
  * botHostEmbedStart clears it. */
+#ifdef WINBOLO_BOTHOST_EMBED
 static SDL_AtomicInt embedConsent;
+#endif
 /* The player started WinBolo with -bothost-record: the host inside the
  * client may record its bots' brains for a -brain-debug server. Off by
  * default. Set before the host starts (botHostEmbedSetRecord). */
@@ -1235,6 +1239,9 @@ static void syncProcessManifest(HostServer *sv, BrainSyncManifest m,
     hs->need = plan.need;
     hs->needCount = plan.needCount;
     hs->total = plan.needBytes;
+    /* No file of this list is written yet (syncOnChunk and syncPackFile
+     * mark each one they write). */
+    memset(hs->packGot, 0, sizeof(hs->packGot));
     fprintf(stderr, "[bothost] brain file list from %s, generation %u (%s): "
                     "%d brains; %d files held, %d copied from another "
                     "version, %d from the install, %d to download (%u "
@@ -1613,6 +1620,15 @@ static bool syncTakesData(const HostServer *sv, int kind, uint32_t gen) {
     return botHostSyncTakesData(&t, kind, gen);
 }
 
+/* id is one of the files this host asked for. */
+static bool syncNeeds(const HostSync *hs, uint32_t id) {
+    int i;
+    for (i = 0; i < hs->needCount; i++) {
+        if (hs->need[i] == id) return true;
+    }
+    return false;
+}
+
 static void syncOnChunk(HostServer *sv, const BulkStreamHeader *h,
                         const uint8_t *buf) {
     HostSync *hs = &sv->sync;
@@ -1630,6 +1646,12 @@ static void syncOnChunk(HostServer *sv, const BulkStreamHeader *h,
     if (fi >= (uint32_t)br->fileCount) return;
     f = &br->files[fi];
     id = (bi << 16) | fi;
+    /* Only a file this host asked for and has not written yet: a file the
+     * server sends twice must not count twice in gotCount, or the sync
+     * would end with a file still missing. */
+    if (!syncNeeds(hs, id) || brainPackBitGet(hs->packGot[bi], (int)fi)) {
+        return;
+    }
     if (off == 0) {
         syncDropFile(hs);
         hs->fileBuf = (uint8_t *)malloc(f->size > 0 ? f->size : 1);
@@ -1680,6 +1702,7 @@ static void syncOnChunk(HostServer *sv, const BulkStreamHeader *h,
         return;
     }
     syncDropFile(hs);
+    brainPackBitSet(hs->packGot[bi], (int)fi);
     hs->gotCount++;
     syncRequestMore(sv);
     syncSendProgress(sv);
@@ -2616,6 +2639,10 @@ static void ctlService(HostServer *sv) {
 /* Announce, query and invite                                          */
 /* ------------------------------------------------------------------ */
 
+/* Only the stand-alone host has a listen port and a --servers list. The
+ * Bot Host inside a client announces nothing: it joins its one server with
+ * the player's ticket. */
+#ifndef WINBOLO_BOTHOST_EMBED
 static void announceSend(HostServer *sv, const BoloAddr *to) {
     BotHostAnnounce a;
     uint8_t buf[PACKET_HEADER_SIZE + 1024];
@@ -2649,9 +2676,6 @@ static void announceSend(HostServer *sv, const BoloAddr *to) {
 static void announceService(void) {
     int i, freeNow = poolFree();
     uint32_t t = nowMs();
-    /* The Bot Host inside a client announces nothing: it joins its one
-     * server with the player's ticket. */
-    if (HOST_EMBED) return;
     for (i = 0; i < serverCount; i++) {
         HostServer *sv = &servers[i];
         bool due;
@@ -2741,6 +2765,7 @@ static void listenReceive(void) {
         ctlStartJoin(sv);
     }
 }
+#endif /* !WINBOLO_BOTHOST_EMBED */
 
 /* ------------------------------------------------------------------ */
 /* The think loop                                                      */
@@ -3212,9 +3237,35 @@ static void printUsage(const char *prog) {
 
 static double optRecordMinFreeGb = 50.0;
 
+/* v as a whole number (all of it, no text after the digits) into *out. */
+static bool argLong(const char *v, long *out) {
+    char *end = NULL;
+    long n;
+    if (v == NULL || v[0] == '\0') return false;
+    errno = 0;
+    n = strtol(v, &end, 10);
+    if (errno != 0 || end == v || *end != '\0') return false;
+    *out = n;
+    return true;
+}
+
+/* v as a number (all of it) into *out. */
+static bool argDouble(const char *v, double *out) {
+    char *end = NULL;
+    double n;
+    if (v == NULL || v[0] == '\0') return false;
+    errno = 0;
+    n = strtod(v, &end);
+    if (errno != 0 || end == v || *end != '\0') return false;
+    *out = n;
+    return true;
+}
+
 static bool parseArgs(int argc, char **argv) {
     int i;
+    long n;
     bool haveServers = false, keel = false, haveReserve = false;
+    bool haveSlotsMax = false;
     for (i = 1; i < argc; i++) {
         const char *a = argv[i];
         const char *v = (i + 1 < argc) ? argv[i + 1] : NULL;
@@ -3241,25 +3292,26 @@ static bool parseArgs(int argc, char **argv) {
             fprintf(stderr, "%s is gone: use --servers ADDR[:PORT],...\n", a);
             return false;
         } else if (strcmp(a, "--listen") == 0) {
-            int p = atoi(v);
-            if (p <= 0 || p > 65535) {
+            if (!argLong(v, &n) || n <= 0 || n > 65535) {
                 fprintf(stderr, "bad port %s\n", v);
                 return false;
             }
-            optListenPort = (uint16_t)p;
+            optListenPort = (uint16_t)n;
         } else if (strcmp(a, "--slots") == 0) {
-            optSlots = atoi(v);
-            if (optSlots < 1 || optSlots > BOT_HOST_MAX_SLOTS) {
-                fprintf(stderr, "--slots takes 1 to %d\n", BOT_HOST_MAX_SLOTS);
+            if (!argLong(v, &n) || n < 1 || n > BOT_HOST_MAX_SLOTS) {
+                fprintf(stderr, "--slots takes a whole number from 1 to %d, "
+                                "not %s\n", BOT_HOST_MAX_SLOTS, v);
                 return false;
             }
+            optSlots = (int)n;
         } else if (strcmp(a, "--slots-max") == 0) {
-            optSlotsMax = atoi(v);
-            if (optSlotsMax < 1 || optSlotsMax > BOT_HOST_MAX_SLOTS) {
-                fprintf(stderr, "--slots-max takes 1 to %d\n",
-                        BOT_HOST_MAX_SLOTS);
+            if (!argLong(v, &n) || n < 1 || n > BOT_HOST_MAX_SLOTS) {
+                fprintf(stderr, "--slots-max takes a whole number from 1 to "
+                                "%d, not %s\n", BOT_HOST_MAX_SLOTS, v);
                 return false;
             }
+            optSlotsMax = (int)n;
+            haveSlotsMax = true;
         } else if (strcmp(a, "--cpu-reserve") == 0) {
             if (!botHostParsePercent(v, &optCpuReserve)) {
                 fprintf(stderr, "--cpu-reserve takes 0 to 100\n");
@@ -3267,8 +3319,12 @@ static bool parseArgs(int argc, char **argv) {
             }
             haveReserve = true;
         } else if (strcmp(a, "--threads") == 0) {
-            optThreads = atoi(v);
-            if (optThreads < 0) optThreads = 0;
+            if (!argLong(v, &n)) {
+                fprintf(stderr, "--threads takes a whole number, not %s\n",
+                        v);
+                return false;
+            }
+            optThreads = n < 0 ? 0 : n > INT_MAX ? INT_MAX : (int)n;
         } else if (strcmp(a, "--key") == 0) {
             if (strlen(v) > JOIN_BOT_HOST_KEY_LEN) {
                 fprintf(stderr, "--key takes up to %d characters\n",
@@ -3290,7 +3346,11 @@ static bool parseArgs(int argc, char **argv) {
                 return false;
             }
         } else if (strcmp(a, "--record-min-free-gb") == 0) {
-            optRecordMinFreeGb = atof(v);
+            if (!argDouble(v, &optRecordMinFreeGb)) {
+                fprintf(stderr, "--record-min-free-gb takes a number, not "
+                                "%s\n", v);
+                return false;
+            }
             if (optRecordMinFreeGb < 0.0) optRecordMinFreeGb = 0.0;
         } else {
             fprintf(stderr, "unknown option %s\n", a);
@@ -3329,6 +3389,12 @@ static bool parseArgs(int argc, char **argv) {
         SDL_strlcpy(optName, "Bot Host", sizeof(optName));
     }
     SDL_strlcpy(optStatsName, optName, sizeof(optStatsName));
+    if (haveSlotsMax && optSlotsMax < optSlots) {
+        fprintf(stderr, "--slots-max %d is below --slots %d: the most bots "
+                        "cannot be fewer than the start\n", optSlotsMax,
+                optSlots);
+        return false;
+    }
     /* The KEEL values: fixed slots, no reserve. */
     if (keel && !haveReserve) optCpuReserve = 0;
     optSlotsMax = botHostSlotsMaxDefault(optSlotsMax, optSlots,

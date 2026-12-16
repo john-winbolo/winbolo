@@ -456,11 +456,12 @@ bool channelStreamSend(ChannelMux *m, uint8_t ch, const uint8_t *data,
  * absent has to lie below the highest one buffered.
  *
  * recvHighestSeq never runs more than one window past expectedSeq, since a
- * segment at or beyond expectedSeq + window is refused, so the walk is
- * bounded by the window. */
+ * segment at or beyond expectedSeq + recvWindow is refused, so the walk is
+ * bounded by the receive window. The ring is indexed by recvWindow, which
+ * differs from the send window once channelBulkUseWideRecv has run. */
 static uint32_t channelGapReport(const ChannelState *c) {
     uint32_t seq = c->expectedSeq;
-    while (seq < c->recvHighestSeq && c->recvPresent[seq % c->window]) {
+    while (seq < c->recvHighestSeq && c->recvPresent[seq % c->recvWindow]) {
         seq++;
     }
     return (seq < c->recvHighestSeq) ? c->recvHighestSeq : c->expectedSeq;

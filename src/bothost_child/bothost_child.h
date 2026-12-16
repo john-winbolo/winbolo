@@ -140,6 +140,15 @@ extern "C" {
  * (botHostChildClientStart), so the prepare thread's copy of the program
  * is not in it. */
 #define BOT_HOST_CHILD_HELLO_WAIT_MS 15000u
+/* After its hello the child writes a status line at least once a second.
+ * One that sends none this long runs but does nothing (it hangs): it is
+ * ended and counts as a crash. Ten times the child's interval, so a slow
+ * computer or a busy game is not taken for a hang. */
+#define BOT_HOST_CHILD_STATUS_WAIT_MS 10000u
+/* True when the last hello or status line, at lastMs, is
+ * BOT_HOST_CHILD_STATUS_WAIT_MS or more before nowMs (the 32-bit time
+ * wraps). */
+bool botHostChildStatusLate(uint32_t lastMs, uint32_t nowMs);
 /* How long a kill waits for the child to end. A child that has not ended
  * by then is reaped later (botHostChildClientPoll), so no caller waits
  * longer than this for a kill. */
@@ -691,6 +700,9 @@ void botHostChildClientKillKept(void);
 /* For the tests: keep p as a stopped child (no relay) until it ends, as
  * botHostChildClientStop does. False when the list is full. */
 bool botHostChildClientReapForTest(BotHostChildProc *p);
+/* For the tests: take p as the running child, as if it said hello, with
+ * its last status line at statusMs (no relay, no sandbox). */
+void botHostChildClientAdoptForTest(BotHostChildProc *p, uint32_t statusMs);
 /* For the tests: keep p as a lost child, as a stop does when the list
  * above is full and p has not ended BOT_HOST_CHILD_KILL_WAIT_MAX_MS after
  * its kill. botHostChildClientPoll frees it once it ended. */

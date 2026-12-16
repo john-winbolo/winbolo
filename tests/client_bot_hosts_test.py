@@ -161,8 +161,14 @@ class Run:
                "-log", str(logdir)]
         (self.out / "ds_cmd.txt").write_text(" ".join(cmd), encoding="utf-8")
         self.ds_err = open(self.ds_log, "wb")
+        # The players' hosts run on this computer, at 127.0.0.1. The server
+        # gives a player's host on its own computer 0 slots, so every host
+        # would offer none: this test switch makes each host count as
+        # another computer than the server's.
+        env = dict(os.environ)
+        env["WINBOLO_BOTHOST_TEST_OTHER_COMPUTER"] = "1"
         self.ds = subprocess.Popen(cmd, cwd=str(self.build),
-                                   stdin=subprocess.PIPE,
+                                   stdin=subprocess.PIPE, env=env,
                                    stdout=self.ds_err, stderr=subprocess.STDOUT)
 
     def start_player(self, hl_exe, label, name, extra):
@@ -409,11 +415,13 @@ def main():
     while i < len(args):
         a = args[i]
         if a == "--build" and i + 1 < len(args):
-            build_dir = Path(args[i + 1]); i += 2
+            # Absolute: the programs start with the build folder as their
+            # working folder, so a relative path would not find them.
+            build_dir = Path(args[i + 1]).resolve(); i += 2
         elif a == "--port" and i + 1 < len(args):
             port = int(args[i + 1]); i += 2
         elif a == "--out" and i + 1 < len(args):
-            out_dir = Path(args[i + 1]); i += 2
+            out_dir = Path(args[i + 1]).resolve(); i += 2
         elif a == "--bots" and i + 1 < len(args):
             bots = int(args[i + 1]); i += 2
         elif a == "--slots" and i + 1 < len(args):

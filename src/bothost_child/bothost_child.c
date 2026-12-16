@@ -953,3 +953,7 @@ BotHostDsWhere botHostDsChildWhere(const BotHostDsChildIn *in,
     if (why != NULL) *why = w;
     return where;
 }
+
+bool botHostChildStatusLate(uint32_t lastMs, uint32_t nowMs) {
+    return (uint32_t)(nowMs - lastMs) >= BOT_HOST_CHILD_STATUS_WAIT_MS;
+}

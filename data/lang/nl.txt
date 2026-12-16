@@ -3381,7 +3381,6 @@ STR_LV_RESUME_GAME_TIME_LIMIT=Spel hervat na {string1} (tijdslimiet van de pauze
 STR_LV_RESUME_GAME_PAUSER_LEFT=Spel hervat na {string1} (de speler die pauzeerde is weggegaan)
 
 # Teksten voor Bot Hosts
-STR_DLGLOBBY_BOTHOSTS_FMT=Bot Hosts ({number}):
 STR_DLGLOBBY_BOTHOST_ROW_FMT={string1}: {string2}, {number} van {number2} plaatsen
 STR_DLGLOBBY_BOTHOST_CONNECTED=verbonden
 STR_DLGLOBBY_BOTHOST_SYNCING_FMT=synchroniseren {number}%
@@ -3461,6 +3460,8 @@ STR_LV_BOTHOST_TIP_WINDOW_RATE=Frequentie over het venster: {string1}
 STR_LV_BOTHOST_DEC_LIMIT_RAISE=Dynamische verhoging
 STR_LV_BOTHOST_DEC_LIMIT_START=Spel begint bij de startwaarde
 STR_LV_BOTHOST_DEC_LIMIT_CARRY=Spel houdt de laatste limiet
+STR_LV_BOTHOST_DEC_PLACE=Bot op een host geplaatst
+STR_LV_BOTHOST_DEC_SPREAD_MOVE=Bot verplaatst door de spreiding
 STR_LV_BOTHOST_TIP_DYNAMIC=Dynamische plaatsen: start {string1}, plafond {number}
 STR_LV_BOTHOST_TIP_RATES=Bronfrequentie: {string1}, doelfrequentie: {string2}
 STR_LV_BOTHOST_TIP_MOVE_RULE=Regel: {string1}, verplaatsingen tot nu toe (m): {number}

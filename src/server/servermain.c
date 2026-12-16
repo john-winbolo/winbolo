@@ -1219,7 +1219,9 @@ void printArgs() {
   fprintf(stderr, "                -brain-debug, -allow-unsafe-brains, and -seed with -brain-lua-seed and\n");
   fprintf(stderr, "                -brain-no-budget-kill (all three) also keep the bots in the server's process.\n");
   fprintf(stderr, "-bothost-child-wait-ms <ms> - each tick the server waits at most ms for the moves of its child's\n");
-  fprintf(stderr, "                bots; a later move takes the late-input rule. 0 = no wait (default %d)\n",
+  fprintf(stderr, "                bots; a later move takes the late-input rule. 0 = no wait, at most %d\n",
+          TRANSPORT_UDP_LOCKSTEP_WAIT_MS_MAX);
+  fprintf(stderr, "                (below the 20 ms tick; default %d)\n",
           TRANSPORT_UDP_LOCKSTEP_WAIT_MS_DEFAULT);
   fprintf(stderr, "-bothost-child-cache <dir> - the child's cache folder (default bothost_ds_cache in the WinBolo\n");
   fprintf(stderr, "                per-user folder). The child's log is bothost-ds-child.log in the\n");
@@ -2337,12 +2339,20 @@ int main(int argc, char **argv) {
                       "both given, using -botcapacity\n");
     }
   } else if (argExist(argc, argv, "maxbots") == TRUE) {
+    /* The alias takes only what brainCapacityParseOverride takes from 1 to
+     * 16. Anything else (0, a negative number, a number above 16, or text
+     * that is not a number) sets nothing, with this one note: an old
+     * command line still starts the server. */
     int mbArg = findArg(argc, argv, "maxbots");
-    int mb = mbArg != ARG_NOT_FOUND ? atoi((char *) argv[mbArg]) : 0;
-    if (mb <= 0 || mb > BRAIN_CAPACITY_MAX) {
-      fprintf(stderr, "Note: -maxbots %d means no limit; it sets nothing "
-                      "(use -botcapacity 0 for no bots in the server's own "
-                      "process)\n", mb);
+    const char *mbText = mbArg != ARG_NOT_FOUND ? (char *) argv[mbArg] : "";
+    bool mbClamped = false;
+    int mb = brainCapacityParseOverride(mbText, &mbClamped);
+    if (mb == BRAIN_CAPACITY_UNKNOWN || mb == 0 || mbClamped) {
+      fprintf(stderr, "Note: -maxbots %s sets nothing: only 1 to %d sets the "
+                      "host bot capacity, and any other value means no "
+                      "limit, as it always did (use -botcapacity 0 for no "
+                      "bots in the server's own process)\n",
+              mbText, BRAIN_CAPACITY_MAX);
     } else {
       capName = "maxbots";
     }
@@ -4402,7 +4412,14 @@ int main(int argc, char **argv) {
     if (a != ARG_NOT_FOUND) dcfg.cacheDir = (char *)argv[a];
     a = findArg(argc, argv, "bothost-child-wait-ms");
     if (a != ARG_NOT_FOUND) {
-      transportUdpServerSetLockstepWaitMs(atoi((char *)argv[a]));
+      int waitMs = atoi((char *)argv[a]);
+      transportUdpServerSetLockstepWaitMs(waitMs);
+      if (waitMs != transportUdpServerGetLockstepWaitMs()) {
+        fprintf(stderr, "Note: -bothost-child-wait-ms is 0 to %d (below the "
+                        "20 ms tick); using %d\n",
+                TRANSPORT_UDP_LOCKSTEP_WAIT_MS_MAX,
+                transportUdpServerGetLockstepWaitMs());
+      }
     }
     dcfg.serverAddr = useAddr;
     dcfg.serverPort = port;

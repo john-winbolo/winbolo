@@ -308,7 +308,7 @@ sandbox on each system and the environment variables.
 | `-noplayerbothosts` | none | off | Does not let players' clients run this server's bots. |
 | `-bothost-slots <name>=<n>` | `0` to `16` | none | Gives Bot Host `<name>` (its listed name, or the player's name for a player's own host) at most n bots. It can only lower the slots the host offers, and it locks that host's lobby slot box. Give each host once; several flags are allowed. The game bot limit (lobby Add Bot) is the server's bot slots plus each Bot Host's; a host on the same computer as the server or as another counted host counts 0. |
 | `-bothost-code <official\|custom>` | `official`, `custom` | `official` | `official`: no brain file goes to a Bot Host, and a bot runs on a host only when the host's own install holds its brain, file for file. `custom`: hosts download this server's brain files (a player's built-in host built to run only official brains still takes none). |
-| `-bothost-enforce-server-limit <0\|1>` | `0`, `1` | `1` | `1`: no bot is placed on the server past its own slots, and a bot past them moves to a good Bot Host with a slot. With no such host every bot runs on the server, and the players are told once that the bots may play worse. No bot is ever held for lack of a slot. While the server's own Bot Host child is linked, the server's process is not held to its slots: a bot the child does not run thinks in the server's process. `0`: the placement puts bots on the server past its slots. |
+| `-bothost-enforce-server-limit <0\|1>` | `0`, `1` | `1` | `1`: no bot is placed on the server past its own slots, and a bot past them moves to a good Bot Host with a slot. `0`: the placement puts bots on the server past its slots. The rule, the players' warning and the server's own Bot Host child are in [The server's own bot slots](BOT_HOSTS.md#the-servers-own-bot-slots). |
 | `-bothost-stale-keys-ms <ms>` | number | `500` | A Bot Host bot that gets no input for this long lets go of its keys (its tank stops turning and driving) until input comes again. `0` turns it off. |
 | `-bothost-nomove` | none | off | No bot moves between the server and the Bot Hosts while a game runs: each bot is placed once and stays there. A fall-back to the server still happens. For brain-debug games. |
 | `-bothost-spread-even` | none | off | The old even spread: bots also move between hosts that run them well, to even out their counts and lag. Without it a bot stays where it runs well, and only the rest go to Bot Hosts. |
@@ -340,17 +340,15 @@ sandbox on each system and the environment variables.
 | `-bothost-keel` | none | off | The KEEL values of all the dynamic slot options above (fixed slots, no reserve). An option given as well still counts. |
 | `-record-bothost-data` | none | off | Writes the bot placement probes, free CPU readings and decisions into the round log (`.wbv`). |
 | `-bots-in-process` | none | off | Runs this server's bots in its own process, as before the Bot Host child existed. Without it they run in a sandboxed child `WinBoloBotHost` (see below). |
-| `-bothost-child-wait-ms <ms>` | number | `15` | Each tick the server waits at most this long for the moves of its child's bots. A move that comes later is handled by the late-input rule. `0`: no wait. A number below 0 counts as `0`. |
+| `-bothost-child-wait-ms <ms>` | number | `15` | Each tick the server waits at most this long for the moves of its child's bots. A move that comes later is handled by the late-input rule. `0`: no wait. At most `18`, below the 20 ms tick: a number above it counts as `18`, and a number below 0 counts as `0`. |
 | `-bothost-child-cache <dir>` | folder | `bothost_ds_cache` in the WinBolo per-user folder | The child's cache folder. The server makes the folder when it is missing. The child's log is not in this folder: it is `bothost-ds-child.log` in the WinBolo per-user folder, unless `WINBOLO_BOTHOST_CHILD_LOG` is set. |
 
 ### The server's Bot Host child
 
 By default the dedicated server runs its bots in a child `WinBoloBotHost`
 that it starts itself, next to `WinBoloDS`. The child runs in the same
-operating system sandbox, Lua sandbox and limits as a player's child (4096
-MiB of memory; on Windows also 75% CPU): its brains have no network and no
-file access past the program folder and the cache folder. A brain that
-crashes or hangs then stops only the child. The child joins the server from
+operating system sandbox, Lua sandbox and limits as a player's child; see
+[BOT_HOSTS.md](BOT_HOSTS.md). The child joins the server from
 the same computer with a secret the server made. The server counts it as its
 own process: its lag is 0, and the server's bot slots go to it. Each tick
 the server waits up to `-bothost-child-wait-ms` for the moves of the child's
@@ -441,7 +439,7 @@ works with two dashes (`--brain-debug`).
 
 | Option | Value | Default | What it does |
 |---|---|---|---|
-| `-brain-debug` | none | off | Turns on `BRAIN_DEBUG_MODE` for every bot. Each bot writes `print2_bot<N>.log` (search for `MSG_TX` and `SYNC_P6` to check what bots send each other), and a `brainrec.btr` recording is written that BrainTest can load. Every game gets its own `debug_sessions/<time>_<N>/` directory. Use a base `-brain` path, not `opt/`: the `print2` calls are removed from the `opt/` brain, so a path with an `opt/` part is changed to the base path. `-braindebug` is the old name. |
+| `-brain-debug` | none | off | Turns on `BRAIN_DEBUG_MODE` for every bot. Each bot writes `print2_bot<N>.log` (search for `MSG_TX` and `SYNC_P6` to check what bots send each other), and a `brainrec.btr` recording is written that BrainTest can load. Every game gets its own `debug_sessions/<time>_<N>/` directory for each block of its recording (N is the block number). A finished block (the next block opened, or the server shut down) holds its logs compressed: `print2_bot<N>.log.zst` in place of each `print2_bot<N>.log`, and a `.jsonl.gz` file in place of each `.jsonl` trace. Use a base `-brain` path, not `opt/`: the `print2` calls are removed from the `opt/` brain, so a path with an `opt/` part is changed to the base path. `-braindebug` is the old name. |
 | `-bd-noviz` | none | off | With `-brain-debug`: does not record visualiser overlays. |
 | `-bd-nopool` | none | off | With `-brain-debug`: does not capture the pool breakdown. |
 | `-bd-pool-rr` | none | off | With `-brain-debug`: captures the pool breakdown for one bot per tick in turn, instead of every bot every tick. The recording is about 1/(number of bots) the size. |

@@ -3467,3 +3467,108 @@ done:
     if (fail != NULL) UT_FAIL("%s", fail);
     return 0;
 }
+
+/* A wide receive ring has more slots than the bulk send window. Segments
+ * held in it in order, with no hole, must not be reported as a gap once the
+ * seqs have run past the send window: the gap walk has to index the ring by
+ * its own size, or it reads slots of segments already taken and reports a
+ * hole that is not there, and the sender resends the run. */
+int run_channel_mux_wide_recv_held_segments_not_a_gap(void) {
+    ChannelMux *a = (ChannelMux *)malloc(sizeof(*a));
+    ChannelMux *b = (ChannelMux *)malloc(sizeof(*b));
+    void *recvRing = malloc(channelBulkWideRecvBytes(CHANNEL_BULK_WIDE_WINDOW,
+                                                     CHANNEL_BULK_WIDE_SEG));
+    uint8_t frame[MAXFRAME];
+    uint8_t seg[CHANNEL_BULK_SEG];
+    uint8_t out[CHANNEL_MAX_SEG];
+    uint16_t olen;
+    const uint32_t firstRun = CHANNEL_BULK_WINDOW + 5u;
+    const uint32_t held = 4;
+    uint32_t sent = 0, taken = 0, tick = 0;
+    const char *fail = NULL;
+    const ChannelState *ca, *cb;
+    int la, lb;
+
+    if (!a || !b || !recvRing) {
+        fail = "allocation failed";
+        goto done;
+    }
+    memset(seg, 0x5A, sizeof(seg));
+    channelMuxInit(a);
+    channelMuxInit(b);
+    if (!channelBulkUseWideRecv(b, recvRing, CHANNEL_BULK_WIDE_WINDOW,
+                                CHANNEL_BULK_WIDE_SEG) ||
+        channelBulkRecvWindow(b) == b->ch[CHANNEL_BULK].window) {
+        fail = "the wide receive ring was refused";
+        goto done;
+    }
+
+    /* Move more than one send window of segments and take every one, so the
+     * delivery point is past CHANNEL_BULK_WINDOW. */
+    while (taken < firstRun && tick < 1000) {
+        channelTick(a, tick, LINK_RTT_MS);
+        channelTick(b, tick, LINK_RTT_MS);
+        while (sent < firstRun && a->ch[CHANNEL_BULK].nextSeq -
+                                          a->ch[CHANNEL_BULK].ackedSeq <
+                                      CHANNEL_BULK_WINDOW &&
+               a->streamCount == 0 &&
+               channelStreamSend(a, CHANNEL_BULK, seg, sizeof(seg))) {
+            sent++;
+        }
+        la = channelBuildFrame(a, frame, FRAME_BUDGET);
+        channelRecvFrame(b, frame, la);
+        while (channelReceive(b, CHANNEL_BULK, out, &olen)) {
+            taken++;
+        }
+        lb = channelBuildFrame(b, frame, FRAME_BUDGET);
+        channelRecvFrame(a, frame, lb);
+        tick++;
+    }
+    if (taken != firstRun) {
+        fail = "the first run of segments did not all arrive";
+        goto done;
+    }
+
+    /* Settle the acks, then send a few more that b holds and does not take. */
+    channelTick(a, tick, LINK_RTT_MS);
+    channelTick(b, tick, LINK_RTT_MS);
+    lb = channelBuildFrame(b, frame, FRAME_BUDGET);
+    channelRecvFrame(a, frame, lb);
+    tick++;
+    for (sent = 0; sent < held; sent++) {
+        if (!channelStreamSend(a, CHANNEL_BULK, seg, sizeof(seg))) {
+            fail = "could not send the held segments";
+            goto done;
+        }
+    }
+    channelTick(a, tick, LINK_RTT_MS);
+    channelTick(b, tick, LINK_RTT_MS);
+    la = channelBuildFrame(a, frame, FRAME_BUDGET);
+    channelRecvFrame(b, frame, la);
+    cb = &b->ch[CHANNEL_BULK];
+    if (cb->expectedSeq != firstRun || cb->recvHighestSeq != firstRun + held) {
+        fail = "b does not hold the later segments in order";
+        goto done;
+    }
+
+    /* b's ack names the delivery point; nothing is missing, so a must not
+     * rewind or resend. */
+    tick++;
+    channelTick(a, tick, LINK_RTT_MS);
+    channelTick(b, tick, LINK_RTT_MS);
+    lb = channelBuildFrame(b, frame, FRAME_BUDGET);
+    channelRecvFrame(a, frame, lb);
+    ca = &a->ch[CHANNEL_BULK];
+    if (ca->ackedSeq != firstRun || ca->txNext != ca->nextSeq ||
+        ca->nakIssued) {
+        fail = "segments held in a wide receive ring were reported as a gap";
+        goto done;
+    }
+
+done:
+    free(a);
+    free(b);
+    free(recvRing);
+    if (fail != NULL) UT_FAIL("%s", fail);
+    return 0;
+}

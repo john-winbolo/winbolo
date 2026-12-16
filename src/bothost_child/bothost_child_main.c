@@ -57,6 +57,10 @@
  *                       send "ping" through the relay and wait for "pong"
  *                       (and send "stray" to PORT + 1, which the relay
  *                       must refuse): "relay ok" (0) or "relay none"
+ *   --test-relay-churn N
+ *                       write N OPEN and CLOSE frame pairs for socket 0
+ *                       through the relay as fast as the pipe takes them,
+ *                       then "churn sent" (0); the game kills it first
  *   --test-salt         read "ask <salt>" lines until "end". For each,
  *                       write "saltask <salt>" and read the next line
  *                       as the game's "saltanswer": "answer <hash>" or
@@ -147,6 +151,7 @@ static double coRecordMinFreeGb;
 static char   coCpuSpeedFile[1024];
 static long   coTestAllocMb = -1;
 static long   coTestSleepMs = -1;
+static long   coTestRelayChurn = -1;
 static bool   coUnsafeAsked;
 static bool   coSandbox;
 static const char *coSbRead[BOT_HOST_SANDBOX_MAX_PATHS];
@@ -175,7 +180,8 @@ static bool   coTestSeccomp;
 
 static const char *const childTestModes[] = {
     "--test-alloc-mb", "--test-sleep-ms", "--test-read", "--test-write",
-    "--test-net", "--test-relay", "--test-salt", "--test-seccomp",
+    "--test-net", "--test-relay", "--test-relay-churn", "--test-salt",
+    "--test-seccomp",
 };
 
 bool botHostChildWanted(int argc, char **argv) {
@@ -275,6 +281,8 @@ static bool parseChildArgs(int argc, char **argv) {
             coTestAllocMb = atol(v);
         } else if (strcmp(a, "--test-sleep-ms") == 0) {
             coTestSleepMs = atol(v);
+        } else if (strcmp(a, "--test-relay-churn") == 0) {
+            coTestRelayChurn = atol(v);
         } else if (strcmp(a, "--sandbox-read") == 0) {
             (void)botHostChildSandboxAdd(coSbRead, &coSbReadCount, v);
         } else if (strcmp(a, "--sandbox-file") == 0) {
@@ -1003,6 +1011,22 @@ static int testRelay(const char *ip, int port) {
     return BOT_HOST_CHILD_EXIT_DENIED;
 }
 
+/* Many OPEN and CLOSE pairs for one socket id, so the game's relay reader
+ * meets an OPEN on a slot that is still closing again and again. */
+static int testRelayChurn(long pairs) {
+    long i;
+    if (!startRelay()) {
+        childOut("churn none (no pipes)");
+        return BOT_HOST_CHILD_EXIT_DENIED;
+    }
+    for (i = 0; i < pairs; i++) {
+        relaySendFrame(BOT_HOST_RELAY_OPEN, 0, NULL, NULL, 0);
+        relaySendFrame(BOT_HOST_RELAY_CLOSE, 0, NULL, NULL, 0);
+    }
+    childOut("churn sent");
+    return BOT_HOST_CHILD_EXIT_OK;
+}
+
 static int testSalt(void) {
     char line[BOT_HOST_CHILD_LINE_MAX];
     bool set = false;
@@ -1034,6 +1058,7 @@ static int testSalt(void) {
     return asked > 0 ? BOT_HOST_CHILD_EXIT_OK : BOT_HOST_CHILD_EXIT_ARGS;
 }
 
+#ifdef __linux__
 static int SDLCALL seccompThread(void *arg) {
     volatile unsigned long sum = 0;
     unsigned long i;
@@ -1041,6 +1066,7 @@ static int SDLCALL seccompThread(void *arg) {
     *(unsigned long *)arg = sum;
     return 0;
 }
+#endif
 
 #ifdef __linux__
 /* "<what> denied" when the call failed with EPERM, else "<what> allowed". */
@@ -1315,6 +1341,7 @@ static int runTestMode(void) {
     if (coTestRelayIp != NULL) {
         return testRelay(coTestRelayIp, coTestRelayPort);
     }
+    if (coTestRelayChurn >= 0) return testRelayChurn(coTestRelayChurn);
     if (coTestSalt) return testSalt();
     if (coTestSeccomp) return testSeccomp();
     return -1;

@@ -3379,7 +3379,6 @@ STR_LV_RESUME_GAME_TIME_LIMIT=遊戲在 {string1} 後恢復（已達暫停時間
 STR_LV_RESUME_GAME_PAUSER_LEFT=遊戲在 {string1} 後恢復（暫停遊戲的玩家已離開）
 
 # Bot Host 相關文字
-STR_DLGLOBBY_BOTHOSTS_FMT=Bot Host（{number}）：
 STR_DLGLOBBY_BOTHOST_ROW_FMT={string1}：{string2}，{number}/{number2} 個位置
 STR_DLGLOBBY_BOTHOST_CONNECTED=已連線
 STR_DLGLOBBY_BOTHOST_SYNCING_FMT=同步中 {number}%
@@ -3459,6 +3458,8 @@ STR_LV_BOTHOST_TIP_WINDOW_RATE=時間窗內比率：{string1}
 STR_LV_BOTHOST_DEC_LIMIT_RAISE=動態提高
 STR_LV_BOTHOST_DEC_LIMIT_START=遊戲從初始值開始
 STR_LV_BOTHOST_DEC_LIMIT_CARRY=遊戲沿用上次上限
+STR_LV_BOTHOST_DEC_PLACE=機器人已放到主機
+STR_LV_BOTHOST_DEC_SPREAD_MOVE=機器人因分配而移動
 STR_LV_BOTHOST_TIP_DYNAMIC=動態位置：初始 {string1}，上限 {number}
 STR_LV_BOTHOST_TIP_RATES=來源比率：{string1}，目標比率：{string2}
 STR_LV_BOTHOST_TIP_MOVE_RULE=規則：{string1}，已移動次數 (m)：{number}
