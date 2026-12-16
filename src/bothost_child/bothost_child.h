@@ -52,18 +52,19 @@
  * The game and the child talk in lines of text:
  *   game to child (stdin):  "ticket <hex>", "max <n>" (Max slots: -1 for
  *                           the brain's answer, 0 to 16), "consent 0|1",
- *                           "quit"; in the sandbox also, before the
- *                           ticket, "machineid <hex>" and "salts <hex>..."
- *                           (the game's machine id and the salts it
- *                           answered), and "cpu <idle> <total>" once a
- *                           second
+ *                           "quit"; in the sandbox also "cpu <idle>
+ *                           <total>" once a second, and "saltanswer
+ *                           <salt hex> <hash hex>|none" for each
+ *                           "saltask"
  *   child to game (stdout): "hello <protocol> official=0|1 fullmap=0|1
  *                           table=0|1",
  *                           then "status <running> <connected> <refused>
  *                           <slots> <bots> <sameServer> <consentAsking>"
  *                           on each change and once a second; in the
- *                           sandbox also "salt <hex>" for each salt the
- *                           child answered.
+ *                           sandbox also "saltask <salt hex>" for each
+ *                           same-computer salt a server sends: the
+ *                           game holds the machine id and gives the
+ *                           answer; the child never has the id.
  * The child's stderr goes to a log file (bothost-child.log in the WinBolo
  * per-user folder, or WINBOLO_BOTHOST_CHILD_LOG; the three runs before it
  * are .1, .2 and .3).
@@ -108,7 +109,7 @@ extern "C" {
  * hello, the sandbox lines and the relay. 3: the dedicated server's child
  * (--ds-child, --lockstep and the brain options). 4: "max <n>" (Max
  * slots) in place of "withhold 0|1". */
-#define BOT_HOST_CHILD_PROTOCOL 4
+#define BOT_HOST_CHILD_PROTOCOL 5
 /* The largest protocol number a hello may give; a larger one is not read. */
 #define BOT_HOST_CHILD_PROTOCOL_MAX 65535
 
@@ -147,9 +148,13 @@ extern "C" {
  * child the system holds cannot freeze the dedicated server. Andrew
  * approved Nov 24. */
 #define BOT_HOST_CHILD_KILL_WAIT_MAX_MS 5000u
-/* The "salt" lines one child may send; more are not kept (a child
- * answers one salt for each round of the server's same-computer check). */
-#define BOT_HOST_CHILD_MAX_SALT_LINES 16
+/* The "saltask" lines the game answers for one child; more get "none".
+ * As many as a host answers for one connection
+ * (BOT_HOST_SALT_MAX_PER_CONN): a child cannot get more hashes of this
+ * computer's id than a server can. */
+#define BOT_HOST_CHILD_MAX_SALT_LINES 32
+/* The longest a child waits for the game's "saltanswer". */
+#define BOT_HOST_CHILD_SALT_WAIT_MS 1000u
 
 /* The longest line either way, with its newline. */
 #define BOT_HOST_CHILD_LINE_MAX 200
@@ -242,7 +247,7 @@ void botHostChildTicketHex(const uint8_t *ticket, size_t len, char *out,
                            size_t outSize);
 bool botHostChildTicketParse(const char *hex, uint8_t *ticket, size_t len);
 
-/* The game's first two lines to a child after its machine lines:
+/* The game's first two lines to a child:
  * "ticket <hex>" and "max <n>" (Max slots, BOT_HOST_MAX_AUTO for the
  * brain's answer). */
 void botHostChildFormatFirstLines(const uint8_t *ticket, size_t ticketLen,
@@ -250,14 +255,17 @@ void botHostChildFormatFirstLines(const uint8_t *ticket, size_t ticketLen,
                                   size_t ticketLineSize, char *maxLine,
                                   size_t maxLineSize);
 
-/* The lines that give a sandboxed child this computer's machine id and
- * the salts it answered: "machineid <hex>", then "salts <hex>..." with up
- * to BOT_HOST_CHILD_SALTS_PER_LINE salts each. Returns the line count, or
- * 0 when this computer has no machine id. */
-#define BOT_HOST_CHILD_SALTS_PER_LINE 4
-#define BOT_HOST_CHILD_MACHINE_LINES  20
-int botHostChildMachineLines(char lines[][BOT_HOST_CHILD_LINE_MAX],
-                             int maxLines);
+/* The game's answer to a child's "saltask <salt hex>" line: "saltanswer
+ * <salt hex> <hash hex>", or "saltanswer <salt hex> none" when allowed is
+ * false, there is no machine id, or this program answered the salt
+ * before. The salt goes in the salt file. False (no reply) when the line
+ * is not a saltask line with a whole salt. */
+bool botHostChildSaltReply(const char *askLine, bool allowed, char *out,
+                           size_t outSize);
+/* The child's side: the hash from a "saltanswer" line for salt. False
+ * when the line is for another salt, says none, or is damaged. */
+bool botHostChildSaltAnswerParse(const char *line, const uint8_t *salt,
+                                 uint8_t *hash);
 
 /* ---- The relay codec ------------------------------------------------- */
 

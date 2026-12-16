@@ -328,33 +328,41 @@ bool botHostChildTicketParse(const char *hex, uint8_t *ticket, size_t len) {
     return true;
 }
 
-int botHostChildMachineLines(char lines[][BOT_HOST_CHILD_LINE_MAX],
-                             int maxLines) {
-    uint8_t id[MACHINE_ID_LEN];
-    static MachineSaltMemory salts; /* large: not on the stack */
-    char hex[2 * MACHINE_ID_LEN + 1];
-    int n = 0, i;
-    if (lines == NULL || maxLines < 1 || !machineIdGet(id)) return 0;
-    botHostChildTicketHex(id, sizeof(id), hex, sizeof(hex));
-    snprintf(lines[n++], BOT_HOST_CHILD_LINE_MAX, "machineid %s", hex);
-    memset(id, 0, sizeof(id));
-    machineIdSaltSnapshot(&salts);
-    for (i = 0; i < salts.count && n < maxLines;) {
-        size_t len = (size_t)snprintf(lines[n], BOT_HOST_CHILD_LINE_MAX,
-                                      "salts");
-        int k;
-        for (k = 0; k < BOT_HOST_CHILD_SALTS_PER_LINE && i < salts.count;
-             k++, i++) {
-            char sh[2 * MACHINE_SALT_LEN + 1];
-            botHostChildTicketHex(salts.salt[i], MACHINE_SALT_LEN, sh,
-                                  sizeof(sh));
-            len += (size_t)snprintf(lines[n] + len,
-                                    BOT_HOST_CHILD_LINE_MAX - len, " %s",
-                                    sh);
-        }
-        n++;
+bool botHostChildSaltReply(const char *askLine, bool allowed, char *out,
+                           size_t outSize) {
+    uint8_t salt[MACHINE_SALT_LEN], hash[MACHINE_HASH_LEN];
+    char sh[2 * MACHINE_SALT_LEN + 1], hh[2 * MACHINE_HASH_LEN + 1];
+    if (askLine == NULL || out == NULL ||
+        strncmp(askLine, "saltask ", 8) != 0 ||
+        !botHostChildTicketParse(askLine + 8, salt, sizeof(salt))) {
+        return false;
     }
-    return n;
+    botHostChildTicketHex(salt, sizeof(salt), sh, sizeof(sh));
+    if (allowed && machineIdAnswerSalt(salt, hash)) {
+        botHostChildTicketHex(hash, sizeof(hash), hh, sizeof(hh));
+        snprintf(out, outSize, "saltanswer %s %s", sh, hh);
+    } else {
+        snprintf(out, outSize, "saltanswer %s none", sh);
+    }
+    return true;
+}
+
+bool botHostChildSaltAnswerParse(const char *line, const uint8_t *salt,
+                                 uint8_t *hash) {
+    char sh[2 * MACHINE_SALT_LEN + 1];
+    const char *c;
+    if (line == NULL || salt == NULL || hash == NULL ||
+        strncmp(line, "saltanswer ", 11) != 0) {
+        return false;
+    }
+    c = line + 11;
+    botHostChildTicketHex(salt, MACHINE_SALT_LEN, sh, sizeof(sh));
+    if (strncmp(c, sh, 2 * MACHINE_SALT_LEN) != 0 ||
+        c[2 * MACHINE_SALT_LEN] != ' ') {
+        return false;
+    }
+    return botHostChildTicketParse(c + 2 * MACHINE_SALT_LEN + 1, hash,
+                                   MACHINE_HASH_LEN);
 }
 
 /* ---- The relay codec ------------------------------------------------- */

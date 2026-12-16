@@ -945,17 +945,20 @@ int run_bothost_child_relay(void) {
 int run_bothost_child_machine_id(void) {
     char exe[1024], exeDir[1024], root[1024], idDir[1100], log[1200];
     char out[2048], line[BOT_HOST_CHILD_LINE_MAX], hex[80], want[80];
-    static char lines[BOT_HOST_CHILD_MACHINE_LINES][BOT_HOST_CHILD_LINE_MAX];
+    char reply1[BOT_HOST_CHILD_LINE_MAX], reply2[BOT_HOST_CHILD_LINE_MAX];
+    char idHex[2 * MACHINE_ID_LEN + 1];
     uint8_t id[MACHINE_ID_LEN], s1[MACHINE_SALT_LEN], s2[MACHINE_SALT_LEN];
-    uint8_t hash[MACHINE_HASH_LEN];
-    char s1hex[40], s2hex[40];
+    uint8_t s3[MACHINE_SALT_LEN];
+    uint8_t hash[MACHINE_HASH_LEN], got[MACHINE_HASH_LEN];
+    char s1hex[40], s2hex[40], s3hex[40];
     BotHostChildSandbox sb;
     BotHostChildProc *p;
-    int code = 99, n, i;
+    int code = 99, asks = 0;
+    bool inSandbox;
+    const char *c;
 
     UT_ASSERT_MSG(childExePath(exe, sizeof(exe)),
                   "no WinBoloBotHost: build it first");
-    if (!sandboxHere()) return 0;
     exeDirOf(exe, exeDir, sizeof(exeDir));
     UT_ASSERT(makeTestDir("machine", root, sizeof(root)));
     SDL_snprintf(idDir, sizeof(idDir), "%s/id", root);
@@ -967,26 +970,58 @@ int run_bothost_child_machine_id(void) {
     UT_ASSERT(machineIdInit());
     UT_ASSERT(machineIdGet(id));
     UT_ASSERT(machineRandomBytes(s1, sizeof(s1)) &&
-              machineRandomBytes(s2, sizeof(s2)));
-    /* The game answered s2 before: the child must not answer it again. */
+              machineRandomBytes(s2, sizeof(s2)) &&
+              machineRandomBytes(s3, sizeof(s3)));
+    /* The game answered s2 before: the child gets no answer for it. */
     UT_ASSERT(machineIdAnswerSalt(s2, hash));
     botHostChildTicketHex(s1, sizeof(s1), s1hex, sizeof(s1hex));
     botHostChildTicketHex(s2, sizeof(s2), s2hex, sizeof(s2hex));
+    botHostChildTicketHex(s3, sizeof(s3), s3hex, sizeof(s3hex));
+    botHostChildTicketHex(id, sizeof(id), idHex, sizeof(idHex));
     machineIdHashSalt(id, s1, hash);
     botHostChildTicketHex(hash, sizeof(hash), want, sizeof(want));
 
-    UT_ASSERT(prepareSandbox(&sb, exeDir, NULL, NULL));
+    /* The game's side. It gives the hash for a new salt, none for a salt
+     * it answered, none when the child is over its limit, and no reply to
+     * a damaged line. No reply holds the id. */
+    SDL_snprintf(line, sizeof(line), "saltask %s", s1hex);
+    UT_ASSERT(botHostChildSaltReply(line, true, reply1, sizeof(reply1)));
+    UT_ASSERT(botHostChildSaltAnswerParse(reply1, s1, got));
+    UT_ASSERT(memcmp(got, hash, sizeof(hash)) == 0);
+    UT_ASSERT(!botHostChildSaltAnswerParse(reply1, s2, got));
+    UT_ASSERT(strstr(reply1, idHex) == NULL);
+    /* The game keeps the salt: no program here answers it again. */
+    UT_ASSERT(!machineIdAnswerSalt(s1, got));
+    SDL_snprintf(line, sizeof(line), "saltask %s", s2hex);
+    UT_ASSERT(botHostChildSaltReply(line, true, reply2, sizeof(reply2)));
+    UT_ASSERT(strstr(reply2, " none") != NULL);
+    UT_ASSERT(!botHostChildSaltAnswerParse(reply2, s2, got));
+    SDL_snprintf(line, sizeof(line), "saltask %s", s3hex);
+    UT_ASSERT(botHostChildSaltReply(line, false, out, sizeof(out)));
+    UT_ASSERT(strstr(out, " none") != NULL);
+    /* Refused over the limit, so the salt was not answered or kept. */
+    UT_ASSERT(machineIdAnswerSalt(s3, got));
+    UT_ASSERT(!botHostChildSaltReply("saltask 1234", true, out, sizeof(out)));
+    UT_ASSERT(!botHostChildSaltReply("salt x", true, out, sizeof(out)));
+
+    /* The child's side: in the sandbox where this test can use it, else
+     * without. It is given no id: it writes "saltask" and takes the
+     * game's line as the answer. */
+    inSandbox = sandboxHere();
+    if (inSandbox) UT_ASSERT(prepareSandbox(&sb, exeDir, NULL, NULL));
     {
         const char *a[] = { "--test-salt", NULL };
-        p = spawnTest(exe, a, &sb, log);
+        p = spawnTest(exe, a, inSandbox ? &sb : NULL, log);
         UT_ASSERT(p != NULL);
     }
-    n = botHostChildMachineLines(lines, BOT_HOST_CHILD_MACHINE_LINES);
-    UT_ASSERT_MSG(n >= 2, "%d machine lines", n);
-    for (i = 0; i < n; i++) UT_ASSERT(botHostChildWriteLine(p, lines[i]));
     SDL_snprintf(line, sizeof(line), "ask %s", s1hex);
     UT_ASSERT(botHostChildWriteLine(p, line));
+    UT_ASSERT(botHostChildWriteLine(p, reply1));
     SDL_snprintf(line, sizeof(line), "ask %s", s2hex);
+    UT_ASSERT(botHostChildWriteLine(p, line));
+    UT_ASSERT(botHostChildWriteLine(p, reply2));
+    /* s1 again: the child answers no salt twice, and does not ask. */
+    SDL_snprintf(line, sizeof(line), "ask %s", s1hex);
     UT_ASSERT(botHostChildWriteLine(p, line));
     UT_ASSERT(botHostChildWriteLine(p, "end"));
     UT_ASSERT(readUntilEnd(p, out, sizeof(out), 30000, &code));
@@ -997,13 +1032,9 @@ int run_bothost_child_machine_id(void) {
     /* The same answer as the game: the server sees one computer. */
     UT_ASSERT_MSG(strstr(out, hex) != NULL, "want [%s]", hex);
     UT_ASSERT(strstr(out, "answer none") != NULL);
-    SDL_snprintf(line, sizeof(line), "salt %s", s1hex);
-    UT_ASSERT_MSG(strstr(out, line) != NULL, "no [%s]", line);
-    SDL_snprintf(line, sizeof(line), "salt %s", s2hex);
-    UT_ASSERT(strstr(out, line) == NULL);
-    /* The game keeps the salt the child answered. */
-    machineIdNoteSalt(s1);
-    UT_ASSERT(!machineIdAnswerSalt(s1, hash));
+    for (c = out; (c = strstr(c, "saltask ")) != NULL; c += 8) asks++;
+    UT_ASSERT_MSG(asks == 2, "%d saltask lines", asks);
+    UT_ASSERT(strstr(out, idHex) == NULL);
     setEnv("WINBOLO_MACHINE_ID_DIR", NULL);
     removeTestDir(root);
     return 0;

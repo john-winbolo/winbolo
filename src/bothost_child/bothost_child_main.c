@@ -33,8 +33,8 @@
  * is in it, or (macOS) enters it itself; it ends with
  * BOT_HOST_CHILD_EXIT_SANDBOX when it is not. Its sockets then go through
  * the relay pipes (--relay: the handles on Windows, fds 3 and 4
- * elsewhere), and it takes the machine id and the CPU counters from the
- * game.
+ * elsewhere), it takes the CPU counters from the game, and the game
+ * answers its same-computer salts: the child never has the machine id.
  *
  * --ds-child: the dedicated server's own child (ds_bot_child.h). It joins
  * with the server's secret in place of a player's ticket, takes the
@@ -57,9 +57,10 @@
  *                       send "ping" through the relay and wait for "pong"
  *                       (and send "stray" to PORT + 1, which the relay
  *                       must refuse): "relay ok" (0) or "relay none"
- *   --test-salt         read the machine id lines, then "ask <salt>"
- *                       lines until "end": "answer <hash>" or "answer
- *                       none" for each
+ *   --test-salt         read "ask <salt>" lines until "end". For each,
+ *                       write "saltask <salt>" and read the next line
+ *                       as the game's "saltanswer": "answer <hash>" or
+ *                       "answer none"
  *   --test-seccomp      Linux: start threads and a LuaJIT state, then try
  *                       fork, a clone with no CLONE_THREAD, the pid
  *                       calls on the game (its parent) and on itself,
@@ -781,18 +782,9 @@ static bool startRelay(void) {
 
 /* ---- The game's machine id and CPU counters -------------------------- */
 
-static uint8_t           mlId[MACHINE_ID_LEN];
-static bool              mlHaveId;
-static MachineSaltMemory mlSalts;
 static SDL_Mutex        *cpuLock;
 static uint64_t          cpuIdle, cpuTotal;
 static bool              cpuHave;
-
-static void saltObserver(const uint8_t salt[MACHINE_SALT_LEN]) {
-    char hex[2 * MACHINE_SALT_LEN + 1];
-    botHostChildTicketHex(salt, MACHINE_SALT_LEN, hex, sizeof(hex));
-    childOut("salt %s", hex);
-}
 
 static bool cpuFromGame(uint64_t *idle, uint64_t *total) {
     bool have;
@@ -805,28 +797,8 @@ static bool cpuFromGame(uint64_t *idle, uint64_t *total) {
     return have;
 }
 
-/* A machine id or CPU line from the game: true when it was one. */
+/* A CPU line from the game: true when it was one. */
 static bool takeMachineLine(const char *line) {
-    if (strncmp(line, "machineid ", 10) == 0) {
-        mlHaveId = botHostChildTicketParse(line + 10, mlId, sizeof(mlId));
-        return true;
-    }
-    if (strncmp(line, "salts", 5) == 0) {
-        const char *c = line + 5;
-        while (*c == ' ') {
-            uint8_t salt[MACHINE_SALT_LEN];
-            char hex[2 * MACHINE_SALT_LEN + 1];
-            c++;
-            if (strlen(c) < 2 * MACHINE_SALT_LEN) break;
-            memcpy(hex, c, 2 * MACHINE_SALT_LEN);
-            hex[2 * MACHINE_SALT_LEN] = '\0';
-            if (botHostChildTicketParse(hex, salt, sizeof(salt))) {
-                machineSaltMemoryAdd(&mlSalts, salt);
-            }
-            c += 2 * MACHINE_SALT_LEN;
-        }
-        return true;
-    }
     if (strncmp(line, "cpu ", 4) == 0) {
         unsigned long long idle = 0, total = 0;
         if (sscanf(line + 4, "%llu %llu", &idle, &total) == 2 &&
@@ -842,19 +814,80 @@ static bool takeMachineLine(const char *line) {
     return false;
 }
 
-/* The game's id and salts in place of the files (which the sandbox may
- * not let the child read). */
-static void useGameMachineId(void) {
-    if (mlHaveId) {
-        machineIdUseGiven(mlId, &mlSalts);
-        memset(mlId, 0, sizeof(mlId));
-    } else {
-        fprintf(stderr, "[bothost] no machine id from the game: the child "
-                        "reads its own\n");
-        (void)machineIdInit();
+/* ---- Same-computer salts: the game answers ------------------------- */
+
+/* One question at a time. The host's thread asks and waits; the stdin
+ * thread takes the game's "saltanswer" line. */
+static SDL_Mutex     *askOne;
+static SDL_Mutex     *askLock;
+static SDL_Condition *askCond;
+static bool           askWaiting, askDone, askOk;
+static uint8_t        askSalt[MACHINE_SALT_LEN];
+static uint8_t        askHash[MACHINE_HASH_LEN];
+static bool           askFromStdin;   /* --test-salt: no stdin thread */
+
+/* A "saltanswer" line from the game: true when it was one. */
+static bool takeSaltAnswer(const char *line) {
+    if (strncmp(line, "saltanswer ", 11) != 0) return false;
+    if (askLock == NULL) return true;
+    SDL_LockMutex(askLock);
+    if (askWaiting && !askDone) {
+        askOk = botHostChildSaltAnswerParse(line, askSalt, askHash);
+        askDone = true;
+        SDL_SignalCondition(askCond);
     }
-    /* The game keeps the salt file: it hears of each answer. */
-    machineIdSetSaltObserver(saltObserver);
+    SDL_UnlockMutex(askLock);
+    return true;
+}
+
+/* machine_id.h's asker: the game holds the id. False (no answer) when the
+ * game says none or gives no answer in BOT_HOST_CHILD_SALT_WAIT_MS. */
+static bool askGameSalt(const uint8_t salt[MACHINE_SALT_LEN],
+                        uint8_t out[MACHINE_HASH_LEN]) {
+    char hex[2 * MACHINE_SALT_LEN + 1];
+    bool ok = false;
+    botHostChildTicketHex(salt, MACHINE_SALT_LEN, hex, sizeof(hex));
+    if (askFromStdin) {
+        char line[BOT_HOST_CHILD_LINE_MAX];
+        childOut("saltask %s", hex);
+        if (fgets(line, sizeof(line), stdin) == NULL) return false;
+        return botHostChildSaltAnswerParse(line, salt, out);
+    }
+    if (askOne == NULL || askLock == NULL || askCond == NULL) return false;
+    SDL_LockMutex(askOne);
+    SDL_LockMutex(askLock);
+    memcpy(askSalt, salt, sizeof(askSalt));
+    askWaiting = true;
+    askDone = false;
+    askOk = false;
+    SDL_UnlockMutex(askLock);
+    childOut("saltask %s", hex);
+    SDL_LockMutex(askLock);
+    {
+        uint32_t start = (uint32_t)SDL_GetTicks();
+        while (!askDone) {
+            uint32_t gone = (uint32_t)SDL_GetTicks() - start;
+            if (gone >= BOT_HOST_CHILD_SALT_WAIT_MS) break;
+            (void)SDL_WaitConditionTimeout(
+                askCond, askLock,
+                (Sint32)(BOT_HOST_CHILD_SALT_WAIT_MS - gone));
+        }
+    }
+    ok = askDone && askOk;
+    if (ok) memcpy(out, askHash, MACHINE_HASH_LEN);
+    askWaiting = false;
+    SDL_UnlockMutex(askLock);
+    SDL_UnlockMutex(askOne);
+    if (!ok) {
+        fprintf(stderr, "[bothost] the game gave no same-computer answer "
+                        "for a salt\n");
+    }
+    return ok;
+}
+
+/* In the sandbox the child has no machine id: the game answers. */
+static void useGameMachineId(void) {
+    machineIdUseAsker(askGameSalt);
 }
 
 /* ---- Test modes ------------------------------------------------------ */
@@ -978,13 +1011,13 @@ static int testSalt(void) {
         while (n > 0 && (line[n - 1] == '\n' || line[n - 1] == '\r')) {
             line[--n] = '\0';
         }
-        if (takeMachineLine(line)) continue;
         if (strcmp(line, "end") == 0) break;
         if (strncmp(line, "ask ", 4) == 0) {
             uint8_t salt[MACHINE_SALT_LEN], hash[MACHINE_HASH_LEN];
             char hex[2 * MACHINE_HASH_LEN + 1];
             if (!set) {
-                useGameMachineId();
+                askFromStdin = true;
+                machineIdUseAsker(askGameSalt);
                 set = true;
             }
             asked++;
@@ -1313,6 +1346,9 @@ static int SDLCALL stdinThreadFn(void *arg) {
                     BOT_HOST_CHILD_LINE_MAX);
             continue;
         }
+        /* Taken here, not in the main loop: the host's thread waits for
+         * it. */
+        if (takeSaltAnswer(line)) continue;
         SDL_LockMutex(inLock);
         if (inCount < CHILD_QUEUE) {
             SDL_strlcpy(inLines[(inHead + inCount) % CHILD_QUEUE], line,
@@ -1439,10 +1475,14 @@ int botHostChildMain(int argc, char **argv) {
 
     /* As the game sets up before its host starts. No crash reporter: it
      * would start a second program, which the job does not allow. In the
-     * sandbox the machine id comes from the game, before the ticket. */
+     * sandbox the child has no machine id: the game answers the salts. */
     bolo_srand((uint64_t)time(NULL) ^ (uint64_t)getpid());
     if (!coSandbox) (void)machineIdInit();
     cpuLock = SDL_CreateMutex();
+    /* Before the stdin thread starts: it reads these. */
+    askOne = SDL_CreateMutex();
+    askLock = SDL_CreateMutex();
+    askCond = SDL_CreateCondition();
     if (coSandbox) {
         /* Used only when the child cannot read the counters itself. */
         machineCpuFreeSetFallback(cpuFromGame);
@@ -1552,7 +1592,7 @@ int botHostChildMain(int argc, char **argv) {
     while (!quit) {
         while (takeLine(line, sizeof(line))) {
             if (takeMachineLine(line)) {
-                /* The id and salts count only before the host starts. */
+                /* A CPU line. */
             } else if (strcmp(line, "quit") == 0) {
                 quit = true;
             } else if (strncmp(line, "max ", 4) == 0) {

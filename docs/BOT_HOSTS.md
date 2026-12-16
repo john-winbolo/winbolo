@@ -95,7 +95,7 @@ Test modes, for the unit tests, run no host:
 | `--test-write <path>` | file | Writes a file: `write ok` (exit 0) or `write denied`. |
 | `--test-net <ip> <port>` | address, port | Sends a datagram with a socket of its own: `net sent` (exit 0) or `net denied`. |
 | `--test-relay <ip> <port>` | address, port | Sends `ping` through the relay and waits for `pong`: `relay ok` (exit 0) or `relay none`. |
-| `--test-salt` | none | Reads the machine id lines, then answers `ask <salt>` lines until `end`. |
+| `--test-salt` | none | Reads `ask <salt>` lines until `end`. For each it writes `saltask <salt>` and reads the next line as the game's `saltanswer`. |
 | `--test-seccomp` | none | Linux: tries the calls the seccomp filter must refuse and prints one line for each. Elsewhere prints `seccomp none`. |
 
 A refused test exits with code 6.

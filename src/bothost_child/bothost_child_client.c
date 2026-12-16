@@ -12,9 +12,10 @@
  * status lines, and stops it: "quit" and a closed stdin first, the job (or
  * SIGKILL to this child only) last.
  *
- * In the file sandbox (the default) it also gives the child the machine
- * id, the salts and the CPU counters (which the child may not read), keeps
- * the salts the child answers, and runs the relay for its datagrams. When
+ * In the file sandbox (the default) it also gives the child the CPU
+ * counters (which the child may not read), answers the same-computer salts
+ * the child is sent (the machine id stays in this program), and runs the
+ * relay for its datagrams. When
  * the sandbox cannot be set up, or a sandboxed child fails in any other
  * way, no bots run for that game: the host does not run in this program
  * in its place, because that would run the brains with no OS sandbox at
@@ -425,20 +426,6 @@ static void childWrite(const char *line) {
     botHostChildKill(childProc);
 }
 
-/* The machine id and the salts, before the ticket. */
-static void childSendMachine(void) {
-    static char lines[BOT_HOST_CHILD_MACHINE_LINES][BOT_HOST_CHILD_LINE_MAX];
-    int n = botHostChildMachineLines(lines, BOT_HOST_CHILD_MACHINE_LINES);
-    int i;
-    if (n == 0) {
-        CHILD_EVENT("[bothost] no machine id to give the Bot Host child");
-    }
-    for (i = 0; i < n; i++) {
-        childWrite(lines[i]);
-    }
-    SDL_memset(lines, 0, sizeof(lines));
-}
-
 static void childSendCpu(void) {
     uint64_t idle, total;
     char line[80];
@@ -785,7 +772,6 @@ BotHostChildStart botHostChildClientStart(const BotHostChildParams *p,
             return childFail(BOT_HOST_CHILD_FAIL_RELAY, true,
                              "the relay to the server did not start");
         }
-        childSendMachine();
         childSendCpu();
         childCpuSentMs = (uint32_t)SDL_GetTicks();
     }
@@ -815,16 +801,16 @@ static void childTakeLine(const char *line) {
     BotHostChildStatus st;
     int proto;
     bool official, fullMap, table;
-    if (strncmp(line, "salt ", 5) == 0) {
-        /* The child answered a salt: this program keeps the salt file. */
-        uint8_t salt[MACHINE_SALT_LEN];
-        /* At most BOT_HOST_CHILD_MAX_SALT_LINES for one child: a child
-         * that sends more cannot fill the salt file. */
-        if (childSandboxed &&
-            childSaltLines < BOT_HOST_CHILD_MAX_SALT_LINES &&
-            botHostChildTicketParse(line + 5, salt, sizeof(salt))) {
-            childSaltLines++;
-            machineIdNoteSalt(salt);
+    if (strncmp(line, "saltask ", 8) == 0) {
+        /* A server asked the child a same-computer salt. This program
+         * holds the machine id and the salt file: it gives the answer.
+         * At most BOT_HOST_CHILD_MAX_SALT_LINES answers for one child. */
+        char reply[BOT_HOST_CHILD_LINE_MAX];
+        bool allowed = childSandboxed &&
+                       childSaltLines < BOT_HOST_CHILD_MAX_SALT_LINES;
+        if (botHostChildSaltReply(line, allowed, reply, sizeof(reply))) {
+            if (allowed) childSaltLines++;
+            childWrite(reply);
         }
         return;
     }
