@@ -281,14 +281,6 @@ typedef struct {
     uint32_t    fills;    /* markers this stream filled */
 } HostStream;
 
-/* The most decompressed host bytes one merge reads. The unit tests set a
- * small value; 0 puts HOSTREC_MERGE_MAX_BYTES back. */
-static uint64_t s_mergeMaxBytes = HOSTREC_MERGE_MAX_BYTES;
-
-void brainRecMergeSetMaxBytesForTest(uint64_t maxBytes) {
-    s_mergeMaxBytes = maxBytes != 0 ? maxBytes : HOSTREC_MERGE_MAX_BYTES;
-}
-
 /* The stream gives no more records: its reader (the file and the zstd
  * window) is closed. cur and peek stay, as a later entry may still use
  * them. openCount: the readers open now. */
@@ -308,16 +300,16 @@ static void hsReadPeek(HostStream *h, BrainRecMergeStats *st, int *openCount) {
     h->havePeek = false;
     h->peekUsed = false;
     if (h->eof) return;
-    if (st->hostBytesCapped) { hsEnd(h, openCount); return; }
     r = hostRecReaderNext(&h->rd, &h->peekSeq, NULL, &h->peek);
     if (r == 1) {
-        /* The record and its 16-byte head count to the merge's limit. */
+        /* The record and its 16-byte head: for the log only. One merge
+         * has no limit on the bytes it reads. Recording is on only with
+         * -brain-debug, the records compress very well (a measured
+         * brainrec.btr of 3 bots over 2.5 minutes was 1.6 MB on disk and
+         * 206 MB decompressed), so a limit here cut real recordings
+         * short; the upload is limited where it comes in
+         * (udp_server_botrec.c). */
         st->hostBytes += (uint64_t)h->peek.len + 16u;
-        if (st->hostBytes > s_mergeMaxBytes) {
-            st->hostBytesCapped = true;
-            hsEnd(h, openCount);
-            return;
-        }
         h->havePeek = true;
         st->hostRecords++;
     } else {
@@ -533,8 +525,6 @@ bool brainRecMergeFiles(const char *btrPath, const char *const *hostFiles,
         int b;
 
         brainRecBufReset(&frame);
-        /* Past the limit the merge fails: read no more of the .btr. */
-        if (st->hostBytesCapped) break;
         ws = brainRecWalkFrame(&rd, &fi);
         if (ws == BRAINREC_WALK_EOF) {
             /* A read or decompression error between two frames gives no
@@ -672,13 +662,6 @@ bool brainRecMergeFiles(const char *btrPath, const char *const *hostFiles,
         }
     }
 
-    if (st->hostBytesCapped) {
-        /* Entries past the limit would stay empty with no word of it: the
-         * merge fails and the .btr stays as it was. */
-        setErr(err, errSz, "the host files hold more than the merge reads",
-               btrPath);
-        goto done;
-    }
     for (i = 0; i < hostCount; i++) {
         if (hs[i].open && !hs[i].unreadable && hs[i].fills == 0) {
             st->hostFilesUnused++;
@@ -907,7 +890,6 @@ static bool keepRaw(const char *sessionDir, const char *hn, const char *src) {
 uint8_t brainRecMergeVerdict(bool ok, const BrainRecMergeStats *st) {
     if (st == NULL) return BOT_HOST_REC_FAIL_MERGE;
     if (st->btrMissing) return BOT_HOST_REC_FAIL_NO_BTR;
-    if (st->hostBytesCapped) return BOT_HOST_REC_FAIL_TOO_BIG;
     if (!ok) return BOT_HOST_REC_FAIL_MERGE;
     if (st->hostFilesSkipped > 0) return BOT_HOST_REC_FAIL_UNREADABLE;
     if (st->hostFilesUnused > 0) return BOT_HOST_REC_FAIL_NO_FILL;
@@ -921,10 +903,7 @@ uint8_t brainRecMergeAckState(uint8_t reason) {
      * block was merged before, and the host sends it again because it did
      * not get that ACK), so sending them again never helps. The files are
      * kept in bothost_raw/, so the host marks the block uploaded. */
-    /* TOO_BIG: the files hold more than a merge reads, and they do each
-     * time; they are kept in bothost_raw/ too. */
-    if (reason == BOT_HOST_REC_FAIL_NONE || reason == BOT_HOST_REC_FAIL_NO_FILL ||
-        reason == BOT_HOST_REC_FAIL_TOO_BIG) {
+    if (reason == BOT_HOST_REC_FAIL_NONE || reason == BOT_HOST_REC_FAIL_NO_FILL) {
         return BOT_HOST_REC_ACK_MERGED;
     }
     return BOT_HOST_REC_ACK_FAILED;
@@ -945,8 +924,6 @@ const char *brainRecMergeFailText(uint8_t reason) {
                                                   "read";
         case BOT_HOST_REC_FAIL_NO_FILL:    return "a host file filled no "
                                                   "entry";
-        case BOT_HOST_REC_FAIL_TOO_BIG:    return "the host files hold more "
-                                                  "than the merge reads";
         default:                           return "unknown reason";
     }
 }

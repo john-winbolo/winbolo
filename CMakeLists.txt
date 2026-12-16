@@ -7029,7 +7029,6 @@ set(_unit_test_names
     brainrec_host_merge_dir_other_names
     brainrec_host_upload_file_cap
     brainrec_host_merge_many_files
-    brainrec_host_merge_too_big_fails
     brainrec_host_merge_empty_name_is_a_name
     brainrec_host_upload_refused_at_once
     brainrec_host_upload_only_placed_bots

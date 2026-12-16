@@ -1932,7 +1932,6 @@ int run_brainrec_host_upload_no_session(void);
 int run_brainrec_host_merge_dir_other_names(void);
 int run_brainrec_host_upload_file_cap(void);
 int run_brainrec_host_merge_many_files(void);
-int run_brainrec_host_merge_too_big_fails(void);
 int run_brainrec_host_merge_empty_name_is_a_name(void);
 int run_brainrec_host_upload_refused_at_once(void);
 int run_brainrec_host_upload_only_placed_bots(void);

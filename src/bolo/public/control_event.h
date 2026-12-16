@@ -138,10 +138,6 @@
 #define BOT_HOST_REC_FAIL_NO_BTR     5  /* the session has no brainrec.btr */
 #define BOT_HOST_REC_FAIL_UNREADABLE 6  /* a host file could not be read */
 #define BOT_HOST_REC_FAIL_NO_FILL    7  /* a host file filled no entry */
-#define BOT_HOST_REC_FAIL_TOO_BIG    8  /* the host files hold more than the
-                                         * merge reads; nothing was merged.
-                                         * Sent as MERGED: the same files
-                                         * give the same answer each time */
 #define BOT_HOST_REC_BLOCK_LEN   64
 /* The most one host may send of one block, and the most files. A server
  * refuses a larger upload, so a host does not send one. The largest block

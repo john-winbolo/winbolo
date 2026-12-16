@@ -1233,7 +1233,7 @@ int run_brainrec_host_merge_verdict(void) {
     UT_ASSERT(brainRecMergeVerdict(false, &st) == BOT_HOST_REC_FAIL_MERGE);
     UT_ASSERT(brainRecMergeVerdict(true, NULL) == BOT_HOST_REC_FAIL_MERGE);
     /* Each reason has its own text. */
-    for (r = BOT_HOST_REC_FAIL_NONE; r <= BOT_HOST_REC_FAIL_TOO_BIG; r++) {
+    for (r = BOT_HOST_REC_FAIL_NONE; r <= BOT_HOST_REC_FAIL_NO_FILL; r++) {
         const char *t = brainRecMergeFailText(r);
         UT_ASSERT(t != NULL && t[0] != '\0');
         UT_ASSERT(strcmp(t, "unknown reason") != 0);
@@ -1682,51 +1682,6 @@ int run_brainrec_host_merge_many_files(void) {
                   (unsigned)st.filled, (unsigned)st.stale);
     UT_ASSERT(brainRecMergeVerdict(ok, &st) != BOT_HOST_REC_FAIL_UNREADABLE);
     UT_ASSERT(tbrCountFrames(out) == 6);
-    return 0;
-}
-
-/* Host files that hold more than one merge reads make the merge fail: the
- * merge gives no merged file (brainRecMergeDir replaces the .btr only with
- * one). Before, the merge
- * stopped reading, left the later entries empty and reported success. The
- * host is told MERGED with the reason, so it does not send the block again. */
-int run_brainrec_host_merge_too_big_fails(void) {
-    char sess[1024], host[1024], btr[1200], out[1200], p[1200];
-    const char *list[1];
-    BrainRecMergeStats st;
-    char err[256];
-    bool ok;
-    uint8_t r;
-
-    UT_ASSERT(utScratchPath(sess, sizeof(sess), "bigsess"));
-    UT_ASSERT(utScratchPath(host, sizeof(host), "bighost"));
-    UT_ASSERT(tbrSession(sess));
-    UT_ASSERT(SDL_CreateDirectory(host));
-    snprintf(p, sizeof(p), "%s/bot1_g5.hbr", host);
-    UT_ASSERT(tbrHostFile(p, 1, 5, 20, 30));
-    list[0] = p;
-    snprintf(btr, sizeof(btr), "%s/%s", sess, BRAINREC_FILENAME);
-    snprintf(out, sizeof(out), "%s/merged.tmp", sess);
-
-    /* Two records fit; the file holds six. */
-    brainRecMergeSetMaxBytesForTest(60);
-    err[0] = '\0';
-    ok = brainRecMergeFiles(btr, list, 1, out, "testhost", &st, err,
-                            sizeof(err));
-    brainRecMergeSetMaxBytesForTest(0);
-    UT_ASSERT(!ok);
-    UT_ASSERT(st.hostBytesCapped);
-    UT_ASSERT(!tbrExists(out));
-    r = brainRecMergeVerdict(ok, &st);
-    UT_ASSERT_MSG(r == BOT_HOST_REC_FAIL_TOO_BIG, "reason %u", (unsigned)r);
-    UT_ASSERT(brainRecMergeAckState(r) == BOT_HOST_REC_ACK_MERGED);
-
-    /* With the limit back, the same file merges. */
-    ok = brainRecMergeFiles(btr, list, 1, out, "testhost", &st, err,
-                            sizeof(err));
-    UT_ASSERT(ok);
-    UT_ASSERT(!st.hostBytesCapped);
-    UT_ASSERT(st.filled + st.stale == 6);
     return 0;
 }
 
