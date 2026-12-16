@@ -26,6 +26,7 @@
 
 static WebGpuDeviceState s_state = WEBGPU_DEVICE_NONE;
 static char s_failure[256];
+static WebGpuDeviceFailed s_failedKind;
 static char s_adapterInfo[512];
 static char s_selector[64];
 
@@ -77,8 +78,9 @@ static void copyView(char *dst, size_t dstSize, WGPUStringView v) {
   dst[n] = '\0';
 }
 
-static void fail(const char *what, WGPUStringView why) {
+static void fail(WebGpuDeviceFailed kind, const char *what, WGPUStringView why) {
   char reason[200];
+  s_failedKind = kind;
   copyView(reason, sizeof reason, why);
   snprintf(s_failure, sizeof s_failure, "%s%s%s", what,
            reason[0] ? ": " : "", reason);
@@ -138,7 +140,7 @@ static void onDeviceLost(WGPUDevice const *device, WGPUDeviceLostReason reason,
   if (s_state == WEBGPU_DEVICE_FAILED) return;
   char what[64];
   snprintf(what, sizeof what, "WebGPU device lost (reason %d)", (int)reason);
-  fail(what, message);
+  fail(WEBGPU_FAILED_LOST, what, message);
 }
 
 /* The first few errors no error scope caught; a mistake made every frame
@@ -170,7 +172,7 @@ static bool makeSurface(void) {
   desc.label = sv("winbolo 3D canvas");
   s_surface = wgpuInstanceCreateSurface(s_instance, &desc);
   if (s_surface == NULL) {
-    fail("the canvas has no WebGPU context", sv(s_selector));
+    fail(WEBGPU_FAILED_NO_CANVAS, "the canvas has no WebGPU context", sv(s_selector));
     return false;
   }
   if (wgpuSurfaceGetCapabilities(s_surface, s_adapter, &caps) ==
@@ -192,7 +194,7 @@ static void onDevice(WGPURequestDeviceStatus status, WGPUDevice device,
     return;
   }
   if (status != WGPURequestDeviceStatus_Success || device == NULL) {
-    fail("WebGPU device refused", message);
+    fail(WEBGPU_FAILED_REFUSED, "WebGPU device refused", message);
     return;
   }
   s_device = device;
@@ -212,7 +214,7 @@ static void onAdapter(WGPURequestAdapterStatus status, WGPUAdapter adapter,
     return;
   }
   if (status != WGPURequestAdapterStatus_Success || adapter == NULL) {
-    fail("no WebGPU adapter", message);
+    fail(WEBGPU_FAILED_NO_ADAPTER, "no WebGPU adapter", message);
     return;
   }
   s_adapter = adapter;
@@ -274,12 +276,13 @@ void webGpuDeviceRequest(const char *canvasSelector) {
   if (s_state != WEBGPU_DEVICE_NONE) return;
   snprintf(s_selector, sizeof s_selector, "%s", canvasSelector);
   if (!webGpuDeviceBrowserHas()) {
-    fail("this browser has no WebGPU (navigator.gpu is missing)", sv(""));
+    fail(WEBGPU_FAILED_NO_WEBGPU, "this browser has no WebGPU (navigator.gpu is missing)",
+         sv(""));
     return;
   }
   if (s_instance == NULL) s_instance = wgpuCreateInstance(NULL);
   if (s_instance == NULL) {
-    fail("could not make a WebGPU instance", sv(""));
+    fail(WEBGPU_FAILED_NO_INSTANCE, "could not make a WebGPU instance", sv(""));
     return;
   }
   s_state = WEBGPU_DEVICE_ASKING;
@@ -294,6 +297,10 @@ WebGpuDeviceState webGpuDeviceState(void) { return s_state; }
 
 const char *webGpuDeviceFailure(void) {
   return s_state == WEBGPU_DEVICE_FAILED ? s_failure : "";
+}
+
+WebGpuDeviceFailed webGpuDeviceFailedKind(void) {
+  return s_state == WEBGPU_DEVICE_FAILED ? s_failedKind : WEBGPU_FAILED_NONE;
 }
 
 const char *webGpuDeviceAdapterInfo(void) { return s_adapterInfo; }
@@ -367,6 +374,7 @@ void webGpuDeviceForget(void) {
   s_adapter = NULL;
   s_configuredW = s_configuredH = 0;
   s_failure[0] = '\0';
+  s_failedKind = WEBGPU_FAILED_NONE;
   s_generation++;
   s_state = WEBGPU_DEVICE_NONE;
 }

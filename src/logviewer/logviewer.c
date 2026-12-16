@@ -2119,12 +2119,21 @@ static void lvHostWritePicture(void) {
     if (!scene3dPhotoFileName(path, sizeof(path), dir, dt.year, dt.month,
                               dt.day, dt.hour, dt.minute, dt.second,
                               lvHostPathTaken, NULL, NULL)) {
-        SDL_snprintf(note, sizeof(note), "The picture could not be saved to %s",
-                     dir);
+        langFillString1(langGetText(STR_VIEW3D_PICTURE_NOT_SAVED), dir, note,
+                        sizeof(note));
     } else if (lv_view3dSavePng(path, scale, &w, &h)) {
-        SDL_snprintf(note, sizeof(note), "Saved a %d x %d picture to %s", w, h, path);
+        /* The path goes in last: it may be longer than a MessageArgs
+           string holds. */
+        MessageArgs args;
+        SDL_zero(args);
+        args.number = w;
+        args.number2 = h;
+        SDL_strlcpy(args.string1, "{string1}", sizeof(args.string1));
+        langFillString1(langGetTextFmt(STR_LV_VIEW3D_PICTURE_SAVED, &args), path,
+                        note, sizeof(note));
     } else {
-        SDL_snprintf(note, sizeof(note), "The picture could not be saved to %s", path);
+        langFillString1(langGetText(STR_VIEW3D_PICTURE_NOT_SAVED), path, note,
+                        sizeof(note));
     }
     lvHostNote(note, 5000);
     fprintf(stderr, "%s\n", note);

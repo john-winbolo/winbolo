@@ -1606,9 +1606,7 @@ int run_scene3d_camera_bubble(void) {
     float x, z, yaw, cx, cz;
     int i, pops;
 
-    /* ---- names and the setter ---- */
-    UT_ASSERT(strcmp(scene3dCameraHeadingName(SCENE3D_CAM_HEADING_FOLLOW),
-                     scene3dCameraHeadingName(SCENE3D_CAM_HEADING_BUBBLE)) != 0);
+    /* ---- the setter ---- */
     scene3dCameraInit(&cam);
     UT_ASSERT(cam.headingMode == SCENE3D_CAM_HEADING_FOLLOW);
     scene3dCameraSetHeadingMode(&cam, SCENE3D_CAM_HEADING_BUBBLE);
@@ -1786,8 +1784,6 @@ int run_scene3d_camera_bubble(void) {
     UT_ASSERT(b.cx == 120.0f);
 
     /* ---- in the rig ---- */
-    UT_ASSERT(strcmp(scene3dCameraHeadingName(SCENE3D_CAM_HEADING_BUBBLE),
-                     "Bubble") == 0);
     scene3dCameraInit(&cam);
     scene3dCameraSetViewport(&cam, 1280.0f, 720.0f);
     scene3dCameraSetHeadingMode(&cam, SCENE3D_CAM_HEADING_BUBBLE);

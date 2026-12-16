@@ -119,13 +119,16 @@ extern unsigned int sdl3DrawGetTilesGeneration(void);
  * 2D/3D key, which the editor shares (view3d_setting.h). The one buffer, so
  * the status bar can tell it from its other lines by its address. */
 static const char *meFlatOnlyText(void) {
-    static char text[128];
+    static char text[512];
     const char *key = view3dSettingKeyName();
     if (key != NULL) {
-        snprintf(text, sizeof(text),
-                 "This tool works in the flat view: press %s to go back to it", key);
+        MessageArgs args;
+        memset(&args, 0, sizeof(args));
+        SDL_strlcpy(args.string1, key, sizeof(args.string1));
+        SDL_utf8strlcpy(text, langGetTextFmt(STR_MAPEDIT_FLAT_ONLY_KEY, &args),
+                        sizeof(text));
     } else {
-        snprintf(text, sizeof(text), "This tool works in the flat view");
+        SDL_utf8strlcpy(text, langGetText(STR_MAPEDIT_FLAT_ONLY), sizeof(text));
     }
     return text;
 }
@@ -689,7 +692,7 @@ static void meSetStatus(MapEditorState *ed, const char *fmt, ...) {
  * this build keeps with the map and neither shows nor changes. */
 static void meNoteCarriedHeights(MapEditorState *ed) {
     if (mapHasHeights(&ed->mp) == TRUE) {
-        meSetStatus(ed, "This map has ground heights. They are not shown here and are saved with the map.");
+        meSetStatus(ed, "%s", langGetText(STR_MAPEDIT_HEIGHTS_CARRIED));
     }
 }
 #endif
@@ -2660,10 +2663,8 @@ static bool meSaveToPath(MapEditorState *ed, const char *path) {
        can send a joining player. Give the reason here, where the generic
        message below would name only the file. */
     if (!mapHeightsCanBeSent(&ed->mp, &ed->pb, &ed->bs, &ed->ss)) {
-        snprintf(ed->errorMessage, sizeof(ed->errorMessage),
-                 "This map was not saved: its ground heights are too uneven.\n"
-                 "Packed, they are more than a game can send to a player.\n"
-                 "Even the hills out with the Smooth brush and save again.");
+        SDL_utf8strlcpy(ed->errorMessage, langGetText(STR_MAPEDIT_HEIGHTS_UNEVEN),
+                        sizeof(ed->errorMessage));
         return false;
     }
     if (!mapWrite((char *)path, &ed->mp, &ed->pb, &ed->bs, &ed->ss)) {

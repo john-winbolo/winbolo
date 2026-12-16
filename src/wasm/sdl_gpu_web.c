@@ -689,17 +689,25 @@ static WGPUBindGroupLayout makeUniformLayout(WGPUDevice device, WGPUShaderStage 
   return wgpuDeviceCreateBindGroupLayout(device, &desc);
 }
 
+static WebSdlGpuRefused s_deviceRefused;
+
+WebSdlGpuRefused webSdlGpuDeviceRefused(void) { return s_deviceRefused; }
+
 SDL_GPUDevice *SDL_CreateGPUDeviceWithProperties(SDL_PropertiesID props) {
+  s_deviceRefused = WEBSDL_REFUSED_OTHER;
   if (!SDL_GPUSupportsProperties(props)) {
+    s_deviceRefused = WEBSDL_REFUSED_SHADER_FORMATS;
     SDL_SetError("No GPU driver on the web takes these shader formats "
                  "(WebGPU takes WGSL alone)");
     return NULL;
   }
   if (webGpuDeviceState() == WEBGPU_DEVICE_FAILED) {
+    s_deviceRefused = WEBSDL_REFUSED_NO_DEVICE;
     SDL_SetError("No WebGPU device: %s", webGpuDeviceFailure());
     return NULL;
   }
   if (webGpuDeviceState() != WEBGPU_DEVICE_READY) {
+    s_deviceRefused = WEBSDL_REFUSED_NOT_YET;
     SDL_SetError("The browser has not handed over a WebGPU device yet: ask for one "
                  "with webGpuPageRequestDevice and try again once "
                  "webGpuPageDeviceReady says so");
@@ -734,6 +742,7 @@ SDL_GPUDevice *SDL_CreateGPUDeviceWithProperties(SDL_PropertiesID props) {
   if (!d->float32Filterable) {
     /* As SDL's WebGPU driver: R32F and RGBA32F textures are read with
        filtering samplers, which WebGPU allows only with this. */
+    s_deviceRefused = WEBSDL_REFUSED_NO_FLOAT_FILTER;
     SDL_SetError("The WebGPU device cannot filter 32-bit float textures "
                  "(float32-filterable)");
     wgpuQueueRelease(d->queue);
@@ -760,6 +769,7 @@ SDL_GPUDevice *SDL_CreateGPUDeviceWithProperties(SDL_PropertiesID props) {
   SDL_SetStringProperty(d->props, SDL_PROP_GPU_DEVICE_DRIVER_INFO_STRING,
                         webGpuDeviceAdapterInfo());
   d->refusal = webGpuRefusalNew();
+  s_deviceRefused = WEBSDL_REFUSED_NONE;
   return d;
 }
 

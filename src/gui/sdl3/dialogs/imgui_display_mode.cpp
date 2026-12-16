@@ -123,7 +123,7 @@ static void seedStagedRes(SDL_Window *win) {
 }
 
 static const char *resLabel(int i, char *buf, size_t size) {
-    return displayModeLabel(&s_dm.list[i],
+    return displayModeLabel(&s_dm.list[i], langGetText(STR_DISPLAYMODE_RATE),
                             i == s_dm.desktopIdx
                                 ? langGetText(STR_DISPLAYMODE_DESKTOP_MARK)
                                 : nullptr,
@@ -215,7 +215,8 @@ extern "C" void imguiDisplayModeGroup(SettingsRenderCtx *ctx) {
         if (curIdx >= 0) {
             resLabel(curIdx, cur, sizeof(cur));
         } else {
-            displayModeLabel(&s_dm.stagedRes, nullptr, cur, sizeof(cur));
+            displayModeLabel(&s_dm.stagedRes, langGetText(STR_DISPLAYMODE_RATE),
+                             nullptr, cur, sizeof(cur));
         }
         settingsRowLabel(langGetText(STR_DISPLAYMODE_RES_LABEL));
         if (ImGui::BeginCombo("##displayModeRes", cur, ImGuiComboFlags_HeightLarge)) {

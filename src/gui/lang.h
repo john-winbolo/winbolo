@@ -4485,6 +4485,199 @@
 #define STR_LV_RESUME_GAME_TIME_LIMIT            4034
 #define STR_LV_RESUME_GAME_PAUSER_LEFT           4035
 
+/* The 3D view in a game */
+/* The game's 3D view: the notes that it needs a restart ({string1} none),
+ * the lines after the View menu's Save Picture ({string1} the file's path,
+ * which may be long), the View menu's two items, and the camera hints in a
+ * corner of the view. In the hints {string1}, {string2} and {string3} are the
+ * names of bound keys (the 3D view key, the two tilt keys, the zoom key or
+ * the follow key) and "(no key)" stands for a key that is not bound. The
+ * short hints are used where the long ones do not fit. */
+#define STR_VIEW3D_TURN_ON_RESTART               4628
+#define STR_VIEW3D_NEXT_LAUNCH                   4629
+#define STR_VIEW3D_PICTURE_SAVED                 4630
+#define STR_VIEW3D_PICTURE_NOT_SAVED             4631
+#define STR_MENU_VIEW3D                          4632
+#define STR_MENU_VIEW3D_PICTURE                  4633
+#define STR_VIEW3D_HINT_NO_KEY                   4634
+#define STR_VIEW3D_HINT_SHORT_LEAVE              4635
+#define STR_VIEW3D_HINT_SHORT_TILT_WHEEL         4636
+#define STR_VIEW3D_HINT_SHORT_TILT_KEY           4637
+#define STR_VIEW3D_HINT_SHORT_MOVE_ARROWS        4638
+#define STR_VIEW3D_HINT_SHORT_MOVE_SCROLL        4639
+#define STR_VIEW3D_HINT_SHORT_LOOK               4640
+#define STR_VIEW3D_HINT_SHORT_BUILD              4641
+#define STR_VIEW3D_HINT_LEAVE                    4642
+#define STR_VIEW3D_HINT_TILT_WHEEL               4643
+#define STR_VIEW3D_HINT_TILT_KEY                 4644
+#define STR_VIEW3D_HINT_MOVE_ARROWS              4645
+#define STR_VIEW3D_HINT_MOVE_SCROLL              4646
+#define STR_VIEW3D_HINT_LOOK                     4647
+#define STR_VIEW3D_HINT_BUILD                    4648
+
+/* The 3D view's keys and controls */
+/* Key Setup's rows for the 3D view's keys and the controller's rows for
+ * its actions, and the note over the lobby's replay when a GIF of it is
+ * made from the 2D view. */
+#define STR_DLGKEYSETUP_VIEW3D                   4649
+#define STR_DLGKEYSETUP_VIEW3D_UP                4650
+#define STR_DLGKEYSETUP_VIEW3D_DOWN              4651
+#define STR_GP_ACTION_VIEW3D_UP                  4652
+#define STR_GP_ACTION_VIEW3D_DOWN                4653
+#define STR_DLGLOBBY_REEL_GIF_2D                 4654
+
+/* Display mode refresh rate */
+/* A screen mode's refresh rate in the Display mode list, after its size:
+ * {string1} is the rate, such as 144 or 59.94. */
+#define STR_DISPLAYMODE_RATE                     4655
+
+/* Settings 3D tab */
+/* Settings, 3D tab: the quality picker's label, the switch for the 3D
+ * view and its tooltip in two parts ({string1} the 3D view key, {string2}
+ * and {string3} the keys that move the camera towards straight above and
+ * towards behind the tank; in the second part {string1} is the follow key),
+ * the note when it needs a restart, and the rows of the View, Camera,
+ * Markers and Sky sections with their tooltips. Follow Aim and Bubble are
+ * the camera heading's two choices, named in its tooltip too. */
+#define STR_DLG3D_QUALITY                        4656
+#define STR_DLG3D_ENABLE                         4657
+#define STR_DLG3D_ENABLE_TIP_1                   4658
+#define STR_DLG3D_ENABLE_TIP_2                   4659
+#define STR_DLG3D_RESTART                        4660
+#define STR_DLG3D_TILES                          4661
+#define STR_DLG3D_TILES_TIP                      4662
+#define STR_DLG3D_GRID                           4663
+#define STR_DLG3D_GRID_TIP                       4664
+#define STR_DLG3D_HULL                           4665
+#define STR_DLG3D_HULL_TIP                       4666
+#define STR_DLG3D_INSET_SIZE                     4667
+#define STR_DLG3D_INSET_SIZE_TIP                 4668
+#define STR_DLG3D_OPENS                          4669
+#define STR_DLG3D_OPENS_LEFT                     4670
+#define STR_DLG3D_OPENS_BEHIND                   4671
+#define STR_DLG3D_OPENS_ABOVE                    4672
+#define STR_DLG3D_TOP_DOWN                       4673
+#define STR_DLG3D_TOP_DOWN_TIP                   4674
+#define STR_DLG3D_HEADING                        4675
+#define STR_DLG3D_HEADING_TIP                    4676
+#define STR_DLG3D_HEADING_FOLLOW                 4677
+#define STR_DLG3D_HEADING_BUBBLE                 4678
+#define STR_DLG3D_TURN                           4679
+#define STR_DLG3D_TURN_TIP                       4680
+#define STR_DLG3D_TOP_ANGLE                      4681
+#define STR_DLG3D_TOP_ANGLE_TIP                  4682
+#define STR_DLG3D_SHAKE                          4683
+#define STR_DLG3D_HUD_ARMOUR                     4684
+#define STR_DLG3D_HUD_BUILDER                    4685
+#define STR_DLG3D_HUD_BASE_STOCK                 4686
+#define STR_DLG3D_HUD_BASE_STOCK_TIP             4687
+#define STR_DLG3D_HUD_PILL_ARMOUR                4688
+#define STR_DLG3D_HUD_PILL_ARMOUR_TIP            4689
+#define STR_DLG3D_HUD_BASE_BEAMS                 4690
+#define STR_DLG3D_HUD_BASE_BEAMS_TIP             4691
+#define STR_DLG3D_CLOUDS                         4692
+#define STR_DLG3D_CLOUDS_TIP                     4693
+#define STR_DLG3D_CLOUDS_OVERHEAD                4694
+#define STR_DLG3D_CLOUDS_OVERHEAD_TIP            4695
+#define STR_DLG3D_TANK_SMOKE                     4696
+#define STR_DLG3D_TANK_SMOKE_TIP                 4697
+
+/* Settings 3D tab: sight and focus */
+/* Settings, 3D tab: the section for ground out of sight and focus blur,
+ * the focus blur's five kinds, and the parts of the line that lists the
+ * values a skin recommends, after STR_DLG3D_SKIN_VALUES_DIM ({number} a
+ * percentage, {string1} one of the focus blur's kinds). */
+#define STR_DLG3D_SIGHT_HEADING                  4698
+#define STR_DLG3D_SIGHT_DIM                      4699
+#define STR_DLG3D_SIGHT_DIM_TIP                  4700
+#define STR_DLG3D_SIGHT_BLUR                     4701
+#define STR_DLG3D_SIGHT_BLUR_TIP                 4702
+#define STR_DLG3D_SIGHT_LINE                     4703
+#define STR_DLG3D_SIGHT_LINE_TIP                 4704
+#define STR_DLG3D_FOCUS                          4705
+#define STR_DLG3D_FOCUS_TIP                      4706
+#define STR_DLG3D_FOCUS_TOP_BOTTOM               4707
+#define STR_DLG3D_FOCUS_DISTANCE                 4708
+#define STR_DLG3D_FOCUS_BAND                     4709
+#define STR_DLG3D_FOCUS_CLOSE                    4710
+#define STR_DLG3D_FOCUS_STRENGTH                 4711
+#define STR_DLG3D_FOCUS_STRENGTH_TIP             4712
+#define STR_DLG3D_SKIN_VALUES_BLUR               4713
+#define STR_DLG3D_SKIN_VALUES_FOCUS              4714
+#define STR_DLG3D_SKIN_VALUES_STRENGTH           4715
+
+/* Log Viewer 3D view */
+/* The Log Viewer's 3D view: its View menu items and the tooltip of the
+ * smoke item, the line after a picture is saved ({number} and {number2} its
+ * width and height in pixels, {string1} the file's path, which may be long),
+ * and the 3D view button's tooltip ({string1} the 3D view key) with the
+ * mouse and keys it takes, one to a line. */
+#define STR_LV_VIEW3D_FOLLOW                     4716
+#define STR_LV_VIEW3D_QUALITY                    4717
+#define STR_LV_VIEW3D_SMOKE                      4718
+#define STR_LV_VIEW3D_SMOKE_TIP                  4719
+#define STR_LV_VIEW3D_PICTURE_TWICE              4720
+#define STR_LV_VIEW3D_PICTURE_SAVED              4721
+#define STR_LV_VIEW3D_TIP_KEY                    4722
+#define STR_LV_VIEW3D_TIP_HELP                   4723
+
+/* Map editor 3D preview */
+/* The map editor's 3D preview: what a tool for the flat view says there
+ * ({string1} the 3D view key), why the preview cannot be had, its View menu
+ * item, the height under the pointer in the status bar ({number}), and what
+ * a build without ground heights says of a map that has them. The error
+ * when a map's heights are too uneven to save names the Smooth brush. */
+#define STR_MAPEDIT_FLAT_ONLY_KEY                4724
+#define STR_MAPEDIT_FLAT_ONLY                    4725
+#define STR_MAPEDIT_VIEW3D_NEEDS_GPU             4726
+#define STR_MAPEDIT_VIEW3D_NO_GPU                4727
+#define STR_MAPEDIT_VIEW3D_FAILED                4728
+#define STR_MAPEDIT_MENU_VIEW3D                  4729
+#define STR_MAPEDIT_STATUS_HEIGHT                4730
+#define STR_MAPEDIT_HEIGHTS_CARRIED              4731
+#define STR_MAPEDIT_HEIGHTS_UNEVEN               4732
+
+/* Web 3D view reasons */
+/* Why the web client's 3D view cannot be had, each the {string1} of
+ * STR_VIEW3D_WEB_UNAVAILABLE ("The 3D view is not available: ..."), and
+ * how its device was lost, each the {string1} of STR_VIEW3D_WEB_DEVICE_LOST
+ * (in brackets after "the graphics device was lost"). The browser's own
+ * words go to the console only. */
+#define STR_VIEW3D_WEB_WHY_NO_WEBGPU             4733
+#define STR_VIEW3D_WEB_WHY_NO_INSTANCE           4734
+#define STR_VIEW3D_WEB_WHY_NO_ADAPTER            4735
+#define STR_VIEW3D_WEB_WHY_REFUSED               4736
+#define STR_VIEW3D_WEB_WHY_NO_CANVAS             4737
+#define STR_VIEW3D_WEB_WHY_LOST                  4738
+#define STR_VIEW3D_WEB_WHY_NO_FLOAT_FILTER       4739
+#define STR_VIEW3D_WEB_WHY_OTHER                 4740
+#define STR_VIEW3D_WEB_LOST_BROWSER              4741
+#define STR_VIEW3D_WEB_LOST_FRAMES               4742
+
+/* Ground heights in the map editor */
+/* The map editor's ground height tools and the map maker's hills, which
+ * only a build with WINBOLO_HEIGHTS has: the View menu item, the Height
+ * brushes with their tooltips, the Hills slider and its tooltip, and the
+ * map chooser's name of a generated map with hills ({string1} the map's
+ * name, {number} its hills). As with the height rules above, what is under
+ * the switch is left out of data/lang/en.txt and lang_names.inc, and its
+ * English is the row in lang.c under the same switch. */
+#ifdef WINBOLO_HEIGHTS
+#define STR_MAPEDIT_MENU_HEIGHTS_ONLY            4743
+#define STR_MAPEDIT_HEIGHT                       4744
+#define STR_MAPEDIT_HEIGHT_RAISE                 4745
+#define STR_MAPEDIT_HEIGHT_RAISE_TIP             4746
+#define STR_MAPEDIT_HEIGHT_LOWER                 4747
+#define STR_MAPEDIT_HEIGHT_LOWER_TIP             4748
+#define STR_MAPEDIT_HEIGHT_SMOOTH                4749
+#define STR_MAPEDIT_HEIGHT_SMOOTH_TIP            4750
+#define STR_MAPEDIT_HEIGHT_FLATTEN               4751
+#define STR_MAPEDIT_HEIGHT_FLATTEN_TIP           4752
+#define STR_MAPGEN_HILLS                         4753
+#define STR_MAPGEN_HILLS_TIP                     4754
+#define STR_MAPCHOOSER_HILLS                     4755
+#endif
+
 /* -------------------------------------------------------
  * C declarations — not processed by the RC compiler
  * ------------------------------------------------------- */
@@ -4534,6 +4727,15 @@ char *langGetText(langid id);
  * buffers; the pointer remains valid until the calling thread makes
  * LANG_FMT_RING_BUFFERS more calls (currently 4). */
 const char *langGetTextFmt(langid id, const MessageArgs *args);
+
+/* text (a translated line) with every {string1} in it changed to value,
+ * into out (outLen bytes, always ended with a NUL), for a value longer than
+ * a MessageArgs string holds, such as a file's path. Text that does not fit
+ * is cut on a whole UTF-8 character. A NULL value is read as "". To fill
+ * other placeholders too, expand them first with langGetTextFmt, giving
+ * "{string1}" itself as its string1, and pass the result here. */
+void langFillString1(const char *text, const char *value, char *out,
+                     size_t outLen);
 
 /* The lines of the note that shows the server's pause (CTRL_PAUSE_STATE),
  * from its SIM_PAUSE_FLAG_* flags and its SimPauseReason. The game line comes

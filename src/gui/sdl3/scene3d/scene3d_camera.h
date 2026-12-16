@@ -422,9 +422,6 @@ void scene3dCameraSetTurnTime(Scene3dCamera *cam, float seconds);
  * smoothing, and the turn time (scene3dCameraSetTurnTime) is not used. */
 void scene3dCameraSetHeadingMode(Scene3dCamera *cam, int mode);
 
-/* The display name of a Scene3dCamHeadingMode, for menus. UTF-8. */
-const char *scene3dCameraHeadingName(int mode);
-
 /* Bubble, alone: starts it on the tank at (x, z), the camera facing yaw. */
 void scene3dCameraBubbleReset(Scene3dCamBubble *b, float x, float z,
                               float yaw);

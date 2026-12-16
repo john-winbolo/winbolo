@@ -430,7 +430,7 @@ void mapEditorImguiMenuBar(MapEditorMenuAction *action,
             }
 #ifdef WINBOLO_HEIGHTS
             bool heightsOnly = s_heightsOnly;
-            if (ImGui::MenuItem("Show Heights Only", "H", &heightsOnly)) {
+            if (ImGui::MenuItem(langGetText(STR_MAPEDIT_MENU_HEIGHTS_ONLY), "H", &heightsOnly)) {
                 action->toggleHeightsOnly = true;
             }
 #endif
@@ -441,7 +441,8 @@ void mapEditorImguiMenuBar(MapEditorMenuAction *action,
 #else
                 const char *view3dKey = "F3";
 #endif
-                if (ImGui::MenuItem("3D Preview", view3dKey, &view3d, s_view3dReason == nullptr)) {
+                if (ImGui::MenuItem(langGetText(STR_MAPEDIT_MENU_VIEW3D), view3dKey, &view3d,
+                                    s_view3dReason == nullptr)) {
                     action->toggleView3d = true;
                 }
                 if (s_view3dReason != nullptr &&
@@ -592,7 +593,9 @@ void mapEditorImguiStatusBar(int tileX, int tileY, float zoomLevel,
         ImGui::TextUnformatted(langGetTextFmt(STR_MAPEDIT_STATUS_TILE, &args));
         if (s_hoverHeight >= 0) {
             ImGui::SameLine(winW * 0.15f);
-            ImGui::Text("Height: %d", s_hoverHeight);
+            MessageArgs heightArgs = {};
+            heightArgs.number = s_hoverHeight;
+            ImGui::TextUnformatted(langGetTextFmt(STR_MAPEDIT_STATUS_HEIGHT, &heightArgs));
         }
     } else {
         ImGui::TextUnformatted(langGetText(STR_MAPEDIT_STATUS_TILE_NONE));
@@ -1006,13 +1009,15 @@ bool mapEditorImguiToolbar(int *activeTool,
 #ifdef WINBOLO_HEIGHTS
     /* Ground height brushes — use the brush size and shape above */
     ImGui::Separator();
-    ImGui::TextUnformatted("Height");
+    ImGui::TextUnformatted(langGetText(STR_MAPEDIT_HEIGHT));
     {
-        static const struct { int toolIdx; const char *label; const char *tip; } heightTools[] = {
-            { ME_TOOL_RAISE, "Raise", "Raise the ground a unit under the brush (hold or drag for more)" },
-            { ME_TOOL_LOWER, "Lower", "Lower the ground a unit under the brush (hold or drag for more)" },
-            { ME_TOOL_SMOOTH, "Smooth", "Even the ground out under the brush: each square moves to the average of itself and the squares around it (hold or drag for more)" },
-            { ME_TOOL_FLATTEN, "Flatten", "Set the ground under the brush to the height of the square first clicked" },
+        /* Ids, not text: the lines are looked up as drawn, in the language
+           chosen then. */
+        static const struct { int toolIdx; langid label; langid tip; } heightTools[] = {
+            { ME_TOOL_RAISE, STR_MAPEDIT_HEIGHT_RAISE, STR_MAPEDIT_HEIGHT_RAISE_TIP },
+            { ME_TOOL_LOWER, STR_MAPEDIT_HEIGHT_LOWER, STR_MAPEDIT_HEIGHT_LOWER_TIP },
+            { ME_TOOL_SMOOTH, STR_MAPEDIT_HEIGHT_SMOOTH, STR_MAPEDIT_HEIGHT_SMOOTH_TIP },
+            { ME_TOOL_FLATTEN, STR_MAPEDIT_HEIGHT_FLATTEN, STR_MAPEDIT_HEIGHT_FLATTEN_TIP },
         };
         for (int i = 0; i < 4; i++) {
             ImGui::PushID(300 + i);
@@ -1023,7 +1028,7 @@ bool mapEditorImguiToolbar(int *activeTool,
                 ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.10f, 0.35f, 0.85f, 1.0f));
             }
             /* As wide as its label needs: a fixed width cut "Lower" short. */
-            if (ImGui::Button(heightTools[i].label, ImVec2(0, btnSize))) {
+            if (ImGui::Button(langGetText(heightTools[i].label), ImVec2(0, btnSize))) {
                 *activeTool = heightTools[i].toolIdx;
                 changed = true;
             }
@@ -1035,7 +1040,7 @@ bool mapEditorImguiToolbar(int *activeTool,
                 ImGui::PopStyleColor(3);
             }
             if (ImGui::IsItemHovered()) {
-                ImGui::SetTooltip("%s", heightTools[i].tip);
+                ImGui::SetTooltip("%s", langGetText(heightTools[i].tip));
             }
             ImGui::PopID();
             if (i % 2 == 0) ImGui::SameLine();

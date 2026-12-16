@@ -808,12 +808,20 @@ bool mapGenImguiControls(MapGenConfig *cfg) {
     {
         if (cfg->hills < 0) cfg->hills = 0;
         if (cfg->hills > MAPGEN_HILLS_MAX) cfg->hills = MAPGEN_HILLS_MAX;
-        ImGui::SliderInt("Hills", &cfg->hills, 0, MAPGEN_HILLS_MAX,
-                         cfg->hills == 0 ? "Flat" : "%d");
+        /* The slider's text is a format: a % in the translated word for
+           no hills is doubled so it shows as itself. */
+        char flat[96];
+        size_t at = 0;
+        for (const char *c = langGetText(STR_DLG3D_LEVEL_FLAT);
+             *c != '\0' && at + 2 < sizeof(flat); c++) {
+            if (*c == '%') flat[at++] = '%';
+            flat[at++] = *c;
+        }
+        flat[at] = '\0';
+        ImGui::SliderInt(langGetText(STR_MAPGEN_HILLS), &cfg->hills, 0,
+                         MAPGEN_HILLS_MAX, cfg->hills == 0 ? flat : "%d");
         if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("%s", "Raises hills on the land: 0 is flat ground, 5 gives hills "
-                                    "four or five walls high. Hills only change the game when "
-                                    "the hill rules are on.");
+            ImGui::SetTooltip("%s", langGetText(STR_MAPGEN_HILLS_TIP));
         }
     }
 #endif

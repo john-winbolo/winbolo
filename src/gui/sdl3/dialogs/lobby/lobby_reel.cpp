@@ -1765,7 +1765,7 @@ static void lobbyReelRenderPlayer(ClientSim *cs, ImVec2 rect, bool chatTime,
         imguiPopNearestSampling();
         lobbyReelDrawTankLabels(imgMin, imgSize, srcX, srcY, zoom);
         if (gifTakes2d) {
-            const char *note = "A GIF is made from the 2D view";
+            const char *note = langGetText(STR_DLGLOBBY_REEL_GIF_2D);
             ImVec2 size = ImGui::CalcTextSize(note);
             ImVec2 pos(imgMin.x + 6.0f, imgMin.y + 5.0f);
             ImDrawList *dl = ImGui::GetWindowDrawList();

@@ -2964,7 +2964,16 @@ bool mapChooserRender(MapChooserState *state, SDL_Renderer *renderer,
     if (state->randomMapSelected && state->genConfig.hills > 0) {
         /* A generated map's name is its generator and seed; the hills it was
            made with go beside it, since two maps of one name differ by them. */
-        ImGui::Text("%s, Hills %d", state->selectedName, state->genConfig.hills);
+        MessageArgs args;
+        SDL_zero(args);
+        args.number = state->genConfig.hills;
+        /* {string1} kept for the name, which may be longer than a
+           MessageArgs string holds. */
+        SDL_strlcpy(args.string1, "{string1}", sizeof(args.string1));
+        char named[512];
+        langFillString1(langGetTextFmt(STR_MAPCHOOSER_HILLS, &args),
+                        state->selectedName, named, sizeof(named));
+        ImGui::TextUnformatted(named);
     } else {
         ImGui::Text("%s", state->selectedName);
     }

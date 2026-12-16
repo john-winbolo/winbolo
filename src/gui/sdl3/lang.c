@@ -3622,6 +3622,136 @@ static const LangEntry langTable[] = {
     {2863, "{number} pillboxes"},
     {2864, "1 base"},
     {2865, "{number} bases"},
+    {4628, "Turn the 3D view on in Settings, 3D Renderer, then restart WinBolo to use it."},
+    {4629, "The 3D view starts with the next launch of WinBolo. Restart to use it."},
+    {4630, "Saved a picture to {string1}"},
+    {4631, "The picture could not be saved to {string1}"},
+    {4632, "3D View"},
+    {4633, "Save Picture of 3D Scene"},
+    {4634, "(no key)"},
+    {4635, "3D view: {string1} leaves it"},
+    {4636, "{string1}, {string2}: tilt; wheel: zoom"},
+    {4637, "{string1}, {string2}: tilt; {string3}+wheel: zoom"},
+    {4638, "Arrows: move; {string1}, Home: back"},
+    {4639, "Scroll keys: move; {string1}, Home: back"},
+    {4640, "Right drag: look round"},
+    {4641, "Left click: send builder"},
+    {4642, "3D view: {string1} goes back to the classic view"},
+    {4643, "{string1} and {string2} tilt the camera, and the wheel zooms it"},
+    {4644, "{string1} and {string2} tilt the camera, and {string3} with the wheel zooms it out and up"},
+    {4645, "The arrow keys move the camera off the tank, and {string1} or Home bring it back"},
+    {4646, "The scroll keys move the camera off the tank, and {string1} or Home bring it back"},
+    {4647, "Drag with the right button to look round"},
+    {4648, "A left click sends the builder to that square"},
+    {4649, "3D view on / off"},
+    {4650, "3D camera towards top-down"},
+    {4651, "3D camera towards chase"},
+    {4652, "3D camera towards straight above"},
+    {4653, "3D camera towards behind the tank"},
+    {4654, "A GIF is made from the 2D view"},
+    {4655, "{string1} Hz"},
+    {4656, "3D quality"},
+    {4657, "Enable 3D Renderer"},
+    {4658, "Shows the game in 3D with a camera that follows your tank. {string1} switches it, on the menu and in the lobby as in a game; {string2} and {string3} move the camera between behind the tank and straight above it, and the map's zoom keys, or Ctrl with the mouse wheel, bring it nearer or further, going on up to the view from above when it is as far as it goes."},
+    {4659, "The arrow keys move the camera off the tank. Drag with the right mouse button to look round, with the middle button to move the camera, and with Shift and the middle button to raise or lower it; it stays where you leave it as your tank drives and turns. {string1} or Home bring it back."},
+    {4660, "Restart WinBolo to use the 3D view."},
+    {4661, "Classic tiles on the 3D ground"},
+    {4662, "Off, the 3D ground is painted. On, each square wears the tile the classic view draws."},
+    {4663, "Faint grid on the ground"},
+    {4664, "A faint line along the edges of the map's squares, to judge distance by."},
+    {4665, "Hull follows travel direction"},
+    {4666, "Each tank's hull and tracks face the way it really moves, one of 16 directions, and its turret and gun turn to the exact aim. When the tank steps to a new direction the hull swings round quickly to it. A tank whose 3D model has no turret is drawn as before."},
+    {4667, "Corner map size"},
+    {4668, "The small classic map on the left of the 3D view. It can also be resized by dragging the grip on its top right corner, zoomed with the mouse wheel and moved by dragging; a double click puts it back on your tank. It is never more than a third of the window's smaller side."},
+    {4669, "Camera when a game opens"},
+    {4670, "Where I left it"},
+    {4671, "Behind the tank"},
+    {4672, "Straight above"},
+    {4673, "Always look straight down"},
+    {4674, "The camera looks straight down on your tank with north at the top however far in or out you zoom: zooming only brings it nearer or takes it further off. Dragging with the right mouse button still looks round, and the scroll keys still move the camera."},
+    {4675, "Camera heading"},
+    {4676, "How the camera behind your tank picks the way it faces. Follow Aim: straight behind where the tank aims, at all times. Bubble: an unseen bubble round your tank. The camera holds still while the tank drives about inside it. Push softly on its edge and the bubble, camera and all, slides along with the tank; toward the camera, it also zooms out a little until you drive forward again. Punch through it at speed and it pops: the camera swings quickly round to behind the tank. A look round or a move of the camera that you leave standing keeps the camera on your tank, turning with its aim, until Home or the follow key brings it back."},
+    {4677, "Follow Aim"},
+    {4678, "Bubble"},
+    {4679, "Smooth the camera's turns"},
+    {4680, "How long the camera behind your tank takes to come round when the tank turns. At 0 it turns with the tank at once. Higher, it starts and stops gently and you see the tank turn before the view follows."},
+    {4681, "Angle from high up"},
+    {4682, "How steeply the camera looks down when it is as far out as it goes. 90 is straight down; lower tilts the view, with north still at the top."},
+    {4683, "Camera shakes at explosions"},
+    {4684, "Armour bar over my tank"},
+    {4685, "Marker over my builder"},
+    {4686, "Stock bars over the nearest base"},
+    {4687, "Shells, mines and armour, each with its icon, over the base whose stock the status panel shows: the nearest neutral or allied base in reach."},
+    {4688, "Armour bars over pillboxes"},
+    {4689, "A bar over each pillbox in sight for the armour it has left, which the classic view shows in how the pillbox is drawn."},
+    {4690, "Light beams over bases"},
+    {4691, "A thin column of light over each base near your tank, in the base's colour: yellow for nobody's, green for yours or an ally's, red for an enemy's. It shows over walls and fades as the camera goes up. The Log Viewer and the enlarged 3D map preview follow this too."},
+    {4692, "Clouds"},
+    {4693, "Little clouds drifting over the map, seen from above with their shadows on the ground when the camera is high. The Log Viewer follows this too."},
+    {4694, "Clouds overhead"},
+    {4695, "Clouds overhead when the camera is below them. The same clouds seen from below, in the sky over the map, when the camera is lower than they are. They cast no shadows. The Log Viewer follows this too."},
+    {4696, "Smoke from my tank when damaged"},
+    {4697, "Smoke trails from your tank once it has lost a quarter of its armour, thicker and darker the less it has left. Only your own tank: other tanks never smoke in a game."},
+    {4698, "Ground out of sight and focus"},
+    {4699, "Dim ground out of sight"},
+    {4700, "How much ground your side cannot see now is darkened, greyed and cooled. 100% is the look as it has always been; 0% draws it in full colour, as if in sight."},
+    {4701, "Blur ground out of sight"},
+    {4702, "How much ground your side cannot see now is blurred, as if a little out of focus; what is in sight stays sharp. 0% is no blur."},
+    {4703, "Line round what is in sight"},
+    {4704, "A thin light line on the ground along the edge of what your side can see now."},
+    {4705, "Focus blur"},
+    {4706, "Blur that makes the map look like a model photographed close up: at the top and bottom of the picture when the camera is high; by how much nearer or further than your tank a place is; in a band across the ground through your tank; or by distance only with the camera low behind the tank."},
+    {4707, "Top and bottom of the picture"},
+    {4708, "By distance from the tank"},
+    {4709, "Band across the ground"},
+    {4710, "By distance, close in only"},
+    {4711, "Focus blur strength"},
+    {4712, "How strong the focus blur is. 100% is its own strength; 0% is none."},
+    {4713, "blur out of sight {number}%"},
+    {4714, "focus blur {string1}"},
+    {4715, "strength {number}%"},
+    {4716, "3D Camera Follows Tank"},
+    {4717, "3D Quality"},
+    {4718, "3D Smoke from Damaged Tanks"},
+    {4719, "Each damaged tank trails smoke, thicker and darker the less armour the recording says it has left. Not at low quality."},
+    {4720, "Save Picture at Twice the Size"},
+    {4721, "Saved a {number} x {number2} picture to {string1}"},
+    {4722, "3D view ({string1})"},
+    {4723, "Drag: move the camera   Right drag: turn it\nWheel, + and -: nearer, further, then to top-down and the 2D map\nPage Up/Down: chase to top-down\nClick a tank: follow it   F4: follow / free camera"},
+    {4724, "This tool works in the flat view: press {string1} to go back to it"},
+    {4725, "This tool works in the flat view"},
+    {4726, "The 3D view needs the GPU renderer."},
+    {4727, "The 3D view needs the GPU renderer, which could not be started here or was turned off with WINBOLO_GPU_RENDERER=0."},
+    {4728, "The 3D view could not be started on this graphics device."},
+    {4729, "3D Preview"},
+    {4730, "Height: {number}"},
+    {4731, "This map has ground heights. They are not shown here and are saved with the map."},
+    {4732, "This map was not saved: its ground heights are too uneven.\nPacked, they are more than a game can send to a player.\nEven the hills out with the Smooth brush and save again."},
+    {4733, "this browser has no WebGPU"},
+    {4734, "WebGPU could not be started"},
+    {4735, "the browser offered no graphics adapter"},
+    {4736, "the browser refused a graphics device"},
+    {4737, "the page's canvas cannot draw with WebGPU"},
+    {4738, "the graphics device was lost"},
+    {4739, "the graphics device cannot filter 32-bit float textures"},
+    {4740, "the graphics device could not be set up"},
+    {4741, "reported by the browser"},
+    {4742, "frames could not be handed to it"},
+#ifdef WINBOLO_HEIGHTS
+    {4743, "Show Heights Only"},
+    {4744, "Height"},
+    {4745, "Raise"},
+    {4746, "Raise the ground a unit under the brush (hold or drag for more)"},
+    {4747, "Lower"},
+    {4748, "Lower the ground a unit under the brush (hold or drag for more)"},
+    {4749, "Smooth"},
+    {4750, "Even the ground out under the brush: each square moves to the average of itself and the squares around it (hold or drag for more)"},
+    {4751, "Flatten"},
+    {4752, "Set the ground under the brush to the height of the square first clicked"},
+    {4753, "Hills"},
+    {4754, "Raises hills on the land: 0 is flat ground, 5 gives hills four or five walls high. Hills only change the game when the hill rules are on."},
+    {4755, "{string1}, Hills {number}"},
+#endif
 };
 
 #define LANG_TABLE_SIZE ((int)(sizeof(langTable) / sizeof(langTable[0])))
@@ -4236,6 +4366,43 @@ static void appendBounded(char *dst, size_t cap, size_t *used, const char *src,
     memcpy(dst + *used, src, srcLen);
     *used += srcLen;
     dst[*used] = '\0';
+}
+
+void langFillString1(const char *text, const char *value, char *out,
+                     size_t outLen) {
+    static const char token[] = "{string1}";
+    const size_t tokenLen = sizeof(token) - 1u;
+    size_t used = 0;
+    bool truncated = false;
+    if (out == NULL || outLen == 0) return;
+    out[0] = '\0';
+    if (text == NULL) return;
+    if (value == NULL) value = "";
+    const char *p = text;
+    while (*p != '\0' && !truncated) {
+        if (strncmp(p, token, tokenLen) == 0) {
+            appendBounded(out, outLen, &used, value, strlen(value), &truncated);
+            p += tokenLen;
+        } else {
+            appendBounded(out, outLen, &used, p, 1, &truncated);
+            p++;
+        }
+    }
+    if (truncated) {
+        /* Cut on a whole character: drop the start of a sequence whose
+           last bytes did not fit. */
+        size_t start = used;
+        while (start > 0 && ((unsigned char)out[start - 1] & 0xC0u) == 0x80u) {
+            start--;
+        }
+        if (start > 0) {
+            unsigned char lead = (unsigned char)out[start - 1];
+            size_t want = lead >= 0xF0u ? 4u : lead >= 0xE0u ? 3u
+                        : lead >= 0xC0u ? 2u : 1u;
+            if (want > used - (start - 1)) used = start - 1;
+        }
+        out[used] = '\0';
+    }
 }
 
 const char *langGetTextFmt(langid id, const MessageArgs *args) {

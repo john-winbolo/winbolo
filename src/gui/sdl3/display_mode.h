@@ -101,10 +101,12 @@ int displayModeFind(const DisplayModeEntry *list, int n, int w, int h,
                     float refresh);
 
 /* "1920 x 1080, 144 Hz", "1920 x 1080, 59.94 Hz", or "1920 x 1080" with no
- * known rate, then mark (e.g. " (desktop)") when it is not NULL. Returns
- * buf. */
-char *displayModeLabel(const DisplayModeEntry *m, const char *mark, char *buf,
-                       size_t bufSize);
+ * known rate, then mark (e.g. " (desktop)") when it is not NULL. rate is how
+ * the rate is written, with "{string1}" standing for its number ("144",
+ * "59.94"): the translated STR_DISPLAYMODE_RATE, or NULL for "{string1} Hz".
+ * Returns buf. */
+char *displayModeLabel(const DisplayModeEntry *m, const char *rate,
+                       const char *mark, char *buf, size_t bufSize);
 
 /* The kind full screen uses at start. The saved resolution is used only when
  * a resolution may be chosen at all (offered) and the display still has a

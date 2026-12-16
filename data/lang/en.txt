@@ -3683,3 +3683,134 @@ STR_LV_RESUME_AI=AI players resumed after {string1}
 STR_LV_RESUME_GAME_TIME_LIMIT=Game resumed after {string1} (pause time limit)
 STR_LV_RESUME_GAME_PAUSER_LEFT=Game resumed after {string1} (the player who paused left)
 
+# The 3D view in a game
+STR_VIEW3D_TURN_ON_RESTART=Turn the 3D view on in Settings, 3D Renderer, then restart WinBolo to use it.
+STR_VIEW3D_NEXT_LAUNCH=The 3D view starts with the next launch of WinBolo. Restart to use it.
+STR_VIEW3D_PICTURE_SAVED=Saved a picture to {string1}
+STR_VIEW3D_PICTURE_NOT_SAVED=The picture could not be saved to {string1}
+STR_MENU_VIEW3D=3D View
+STR_MENU_VIEW3D_PICTURE=Save Picture of 3D Scene
+STR_VIEW3D_HINT_NO_KEY=(no key)
+STR_VIEW3D_HINT_SHORT_LEAVE=3D view: {string1} leaves it
+STR_VIEW3D_HINT_SHORT_TILT_WHEEL={string1}, {string2}: tilt; wheel: zoom
+STR_VIEW3D_HINT_SHORT_TILT_KEY={string1}, {string2}: tilt; {string3}+wheel: zoom
+STR_VIEW3D_HINT_SHORT_MOVE_ARROWS=Arrows: move; {string1}, Home: back
+STR_VIEW3D_HINT_SHORT_MOVE_SCROLL=Scroll keys: move; {string1}, Home: back
+STR_VIEW3D_HINT_SHORT_LOOK=Right drag: look round
+STR_VIEW3D_HINT_SHORT_BUILD=Left click: send builder
+STR_VIEW3D_HINT_LEAVE=3D view: {string1} goes back to the classic view
+STR_VIEW3D_HINT_TILT_WHEEL={string1} and {string2} tilt the camera, and the wheel zooms it
+STR_VIEW3D_HINT_TILT_KEY={string1} and {string2} tilt the camera, and {string3} with the wheel zooms it out and up
+STR_VIEW3D_HINT_MOVE_ARROWS=The arrow keys move the camera off the tank, and {string1} or Home bring it back
+STR_VIEW3D_HINT_MOVE_SCROLL=The scroll keys move the camera off the tank, and {string1} or Home bring it back
+STR_VIEW3D_HINT_LOOK=Drag with the right button to look round
+STR_VIEW3D_HINT_BUILD=A left click sends the builder to that square
+
+# The 3D view's keys and controls
+STR_DLGKEYSETUP_VIEW3D=3D view on / off
+STR_DLGKEYSETUP_VIEW3D_UP=3D camera towards top-down
+STR_DLGKEYSETUP_VIEW3D_DOWN=3D camera towards chase
+STR_GP_ACTION_VIEW3D_UP=3D camera towards straight above
+STR_GP_ACTION_VIEW3D_DOWN=3D camera towards behind the tank
+STR_DLGLOBBY_REEL_GIF_2D=A GIF is made from the 2D view
+
+# Display mode refresh rate
+STR_DISPLAYMODE_RATE={string1} Hz
+
+# Settings 3D tab
+STR_DLG3D_QUALITY=3D quality
+STR_DLG3D_ENABLE=Enable 3D Renderer
+STR_DLG3D_ENABLE_TIP_1=Shows the game in 3D with a camera that follows your tank. {string1} switches it, on the menu and in the lobby as in a game; {string2} and {string3} move the camera between behind the tank and straight above it, and the map's zoom keys, or Ctrl with the mouse wheel, bring it nearer or further, going on up to the view from above when it is as far as it goes.
+STR_DLG3D_ENABLE_TIP_2=The arrow keys move the camera off the tank. Drag with the right mouse button to look round, with the middle button to move the camera, and with Shift and the middle button to raise or lower it; it stays where you leave it as your tank drives and turns. {string1} or Home bring it back.
+STR_DLG3D_RESTART=Restart WinBolo to use the 3D view.
+STR_DLG3D_TILES=Classic tiles on the 3D ground
+STR_DLG3D_TILES_TIP=Off, the 3D ground is painted. On, each square wears the tile the classic view draws.
+STR_DLG3D_GRID=Faint grid on the ground
+STR_DLG3D_GRID_TIP=A faint line along the edges of the map's squares, to judge distance by.
+STR_DLG3D_HULL=Hull follows travel direction
+STR_DLG3D_HULL_TIP=Each tank's hull and tracks face the way it really moves, one of 16 directions, and its turret and gun turn to the exact aim. When the tank steps to a new direction the hull swings round quickly to it. A tank whose 3D model has no turret is drawn as before.
+STR_DLG3D_INSET_SIZE=Corner map size
+STR_DLG3D_INSET_SIZE_TIP=The small classic map on the left of the 3D view. It can also be resized by dragging the grip on its top right corner, zoomed with the mouse wheel and moved by dragging; a double click puts it back on your tank. It is never more than a third of the window's smaller side.
+STR_DLG3D_OPENS=Camera when a game opens
+STR_DLG3D_OPENS_LEFT=Where I left it
+STR_DLG3D_OPENS_BEHIND=Behind the tank
+STR_DLG3D_OPENS_ABOVE=Straight above
+STR_DLG3D_TOP_DOWN=Always look straight down
+STR_DLG3D_TOP_DOWN_TIP=The camera looks straight down on your tank with north at the top however far in or out you zoom: zooming only brings it nearer or takes it further off. Dragging with the right mouse button still looks round, and the scroll keys still move the camera.
+STR_DLG3D_HEADING=Camera heading
+STR_DLG3D_HEADING_TIP=How the camera behind your tank picks the way it faces. Follow Aim: straight behind where the tank aims, at all times. Bubble: an unseen bubble round your tank. The camera holds still while the tank drives about inside it. Push softly on its edge and the bubble, camera and all, slides along with the tank; toward the camera, it also zooms out a little until you drive forward again. Punch through it at speed and it pops: the camera swings quickly round to behind the tank. A look round or a move of the camera that you leave standing keeps the camera on your tank, turning with its aim, until Home or the follow key brings it back.
+STR_DLG3D_HEADING_FOLLOW=Follow Aim
+STR_DLG3D_HEADING_BUBBLE=Bubble
+STR_DLG3D_TURN=Smooth the camera's turns
+STR_DLG3D_TURN_TIP=How long the camera behind your tank takes to come round when the tank turns. At 0 it turns with the tank at once. Higher, it starts and stops gently and you see the tank turn before the view follows.
+STR_DLG3D_TOP_ANGLE=Angle from high up
+STR_DLG3D_TOP_ANGLE_TIP=How steeply the camera looks down when it is as far out as it goes. 90 is straight down; lower tilts the view, with north still at the top.
+STR_DLG3D_SHAKE=Camera shakes at explosions
+STR_DLG3D_HUD_ARMOUR=Armour bar over my tank
+STR_DLG3D_HUD_BUILDER=Marker over my builder
+STR_DLG3D_HUD_BASE_STOCK=Stock bars over the nearest base
+STR_DLG3D_HUD_BASE_STOCK_TIP=Shells, mines and armour, each with its icon, over the base whose stock the status panel shows: the nearest neutral or allied base in reach.
+STR_DLG3D_HUD_PILL_ARMOUR=Armour bars over pillboxes
+STR_DLG3D_HUD_PILL_ARMOUR_TIP=A bar over each pillbox in sight for the armour it has left, which the classic view shows in how the pillbox is drawn.
+STR_DLG3D_HUD_BASE_BEAMS=Light beams over bases
+STR_DLG3D_HUD_BASE_BEAMS_TIP=A thin column of light over each base near your tank, in the base's colour: yellow for nobody's, green for yours or an ally's, red for an enemy's. It shows over walls and fades as the camera goes up. The Log Viewer and the enlarged 3D map preview follow this too.
+STR_DLG3D_CLOUDS=Clouds
+STR_DLG3D_CLOUDS_TIP=Little clouds drifting over the map, seen from above with their shadows on the ground when the camera is high. The Log Viewer follows this too.
+STR_DLG3D_CLOUDS_OVERHEAD=Clouds overhead
+STR_DLG3D_CLOUDS_OVERHEAD_TIP=Clouds overhead when the camera is below them. The same clouds seen from below, in the sky over the map, when the camera is lower than they are. They cast no shadows. The Log Viewer follows this too.
+STR_DLG3D_TANK_SMOKE=Smoke from my tank when damaged
+STR_DLG3D_TANK_SMOKE_TIP=Smoke trails from your tank once it has lost a quarter of its armour, thicker and darker the less it has left. Only your own tank: other tanks never smoke in a game.
+
+# Settings 3D tab: sight and focus
+STR_DLG3D_SIGHT_HEADING=Ground out of sight and focus
+STR_DLG3D_SIGHT_DIM=Dim ground out of sight
+STR_DLG3D_SIGHT_DIM_TIP=How much ground your side cannot see now is darkened, greyed and cooled. 100% is the look as it has always been; 0% draws it in full colour, as if in sight.
+STR_DLG3D_SIGHT_BLUR=Blur ground out of sight
+STR_DLG3D_SIGHT_BLUR_TIP=How much ground your side cannot see now is blurred, as if a little out of focus; what is in sight stays sharp. 0% is no blur.
+STR_DLG3D_SIGHT_LINE=Line round what is in sight
+STR_DLG3D_SIGHT_LINE_TIP=A thin light line on the ground along the edge of what your side can see now.
+STR_DLG3D_FOCUS=Focus blur
+STR_DLG3D_FOCUS_TIP=Blur that makes the map look like a model photographed close up: at the top and bottom of the picture when the camera is high; by how much nearer or further than your tank a place is; in a band across the ground through your tank; or by distance only with the camera low behind the tank.
+STR_DLG3D_FOCUS_TOP_BOTTOM=Top and bottom of the picture
+STR_DLG3D_FOCUS_DISTANCE=By distance from the tank
+STR_DLG3D_FOCUS_BAND=Band across the ground
+STR_DLG3D_FOCUS_CLOSE=By distance, close in only
+STR_DLG3D_FOCUS_STRENGTH=Focus blur strength
+STR_DLG3D_FOCUS_STRENGTH_TIP=How strong the focus blur is. 100% is its own strength; 0% is none.
+STR_DLG3D_SKIN_VALUES_BLUR=blur out of sight {number}%
+STR_DLG3D_SKIN_VALUES_FOCUS=focus blur {string1}
+STR_DLG3D_SKIN_VALUES_STRENGTH=strength {number}%
+
+# Log Viewer 3D view
+STR_LV_VIEW3D_FOLLOW=3D Camera Follows Tank
+STR_LV_VIEW3D_QUALITY=3D Quality
+STR_LV_VIEW3D_SMOKE=3D Smoke from Damaged Tanks
+STR_LV_VIEW3D_SMOKE_TIP=Each damaged tank trails smoke, thicker and darker the less armour the recording says it has left. Not at low quality.
+STR_LV_VIEW3D_PICTURE_TWICE=Save Picture at Twice the Size
+STR_LV_VIEW3D_PICTURE_SAVED=Saved a {number} x {number2} picture to {string1}
+STR_LV_VIEW3D_TIP_KEY=3D view ({string1})
+STR_LV_VIEW3D_TIP_HELP=Drag: move the camera   Right drag: turn it\nWheel, + and -: nearer, further, then to top-down and the 2D map\nPage Up/Down: chase to top-down\nClick a tank: follow it   F4: follow / free camera
+
+# Map editor 3D preview
+STR_MAPEDIT_FLAT_ONLY_KEY=This tool works in the flat view: press {string1} to go back to it
+STR_MAPEDIT_FLAT_ONLY=This tool works in the flat view
+STR_MAPEDIT_VIEW3D_NEEDS_GPU=The 3D view needs the GPU renderer.
+STR_MAPEDIT_VIEW3D_NO_GPU=The 3D view needs the GPU renderer, which could not be started here or was turned off with WINBOLO_GPU_RENDERER=0.
+STR_MAPEDIT_VIEW3D_FAILED=The 3D view could not be started on this graphics device.
+STR_MAPEDIT_MENU_VIEW3D=3D Preview
+STR_MAPEDIT_STATUS_HEIGHT=Height: {number}
+STR_MAPEDIT_HEIGHTS_CARRIED=This map has ground heights. They are not shown here and are saved with the map.
+STR_MAPEDIT_HEIGHTS_UNEVEN=This map was not saved: its ground heights are too uneven.\nPacked, they are more than a game can send to a player.\nEven the hills out with the Smooth brush and save again.
+
+# Web 3D view reasons
+STR_VIEW3D_WEB_WHY_NO_WEBGPU=this browser has no WebGPU
+STR_VIEW3D_WEB_WHY_NO_INSTANCE=WebGPU could not be started
+STR_VIEW3D_WEB_WHY_NO_ADAPTER=the browser offered no graphics adapter
+STR_VIEW3D_WEB_WHY_REFUSED=the browser refused a graphics device
+STR_VIEW3D_WEB_WHY_NO_CANVAS=the page's canvas cannot draw with WebGPU
+STR_VIEW3D_WEB_WHY_LOST=the graphics device was lost
+STR_VIEW3D_WEB_WHY_NO_FLOAT_FILTER=the graphics device cannot filter 32-bit float textures
+STR_VIEW3D_WEB_WHY_OTHER=the graphics device could not be set up
+STR_VIEW3D_WEB_LOST_BROWSER=reported by the browser
+STR_VIEW3D_WEB_LOST_FRAMES=frames could not be handed to it
+

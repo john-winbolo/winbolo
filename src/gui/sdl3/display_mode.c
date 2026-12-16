@@ -104,9 +104,13 @@ int displayModeFind(const DisplayModeEntry *list, int n, int w, int h,
     return -1;
 }
 
-char *displayModeLabel(const DisplayModeEntry *m, const char *mark, char *buf,
-                       size_t bufSize) {
+char *displayModeLabel(const DisplayModeEntry *m, const char *rate,
+                       const char *mark, char *buf, size_t bufSize) {
     int key;
+    char number[24];
+    char rated[96];
+    const char *at;
+    size_t lead;
     if (buf == NULL || bufSize == 0) {
         return buf;
     }
@@ -117,13 +121,24 @@ char *displayModeLabel(const DisplayModeEntry *m, const char *mark, char *buf,
     key = displayModeRefreshKey(m->refresh);
     if (key == 0) {
         snprintf(buf, bufSize, "%d x %d%s", m->w, m->h, mark ? mark : "");
-    } else if (key % 100 == 0) {
-        snprintf(buf, bufSize, "%d x %d, %d Hz%s", m->w, m->h, key / 100,
-                 mark ? mark : "");
-    } else {
-        snprintf(buf, bufSize, "%d x %d, %d.%02d Hz%s", m->w, m->h, key / 100,
-                 key % 100, mark ? mark : "");
+        return buf;
     }
+    if (key % 100 == 0) {
+        snprintf(number, sizeof(number), "%d", key / 100);
+    } else {
+        snprintf(number, sizeof(number), "%d.%02d", key / 100, key % 100);
+    }
+    /* The rate's words around its number, the first {string1} alone. */
+    if (rate == NULL) rate = "{string1} Hz";
+    at = strstr(rate, "{string1}");
+    if (at == NULL) {
+        snprintf(rated, sizeof(rated), "%s", rate);
+    } else {
+        lead = (size_t)(at - rate);
+        snprintf(rated, sizeof(rated), "%.*s%s%s", (int)lead, rate, number,
+                 at + 9);
+    }
+    snprintf(buf, bufSize, "%d x %d, %s%s", m->w, m->h, rated, mark ? mark : "");
     return buf;
 }
 

@@ -563,20 +563,21 @@ void lv_imgui_controls_window(void) {
 #else
             const char *view3dKey = nullptr;
 #endif
-            char view3dTip[256];
+            char view3dTip[1024];
             if (view3dKey != nullptr) {
-                snprintf(view3dTip, sizeof(view3dTip), "3D view (%s)", view3dKey);
+                MessageArgs args;
+                SDL_zero(args);
+                SDL_strlcpy(args.string1, view3dKey, sizeof(args.string1));
+                SDL_utf8strlcpy(view3dTip, langGetTextFmt(STR_LV_VIEW3D_TIP_KEY, &args),
+                                sizeof(view3dTip));
             } else {
-                snprintf(view3dTip, sizeof(view3dTip), "3D view");
+                SDL_utf8strlcpy(view3dTip, langGetText(STR_VIEW3D_WEB_HEADING),
+                                sizeof(view3dTip));
             }
             if (on) {
                 const size_t used = strlen(view3dTip);
-                snprintf(view3dTip + used, sizeof(view3dTip) - used,
-                         "\n"
-                         "Drag: move the camera   Right drag: turn it\n"
-                         "Wheel, + and -: nearer, further, then to top-down and the 2D map\n"
-                         "Page Up/Down: chase to top-down\n"
-                         "Click a tank: follow it   F4: follow / free camera");
+                snprintf(view3dTip + used, sizeof(view3dTip) - used, "\n%s",
+                         langGetText(STR_LV_VIEW3D_TIP_HELP));
             }
             controls_tooltip(view3dTip, loaded);
         }

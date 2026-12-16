@@ -867,12 +867,13 @@ int lv_imgui_main_menu_bar(void) {
 #else
                 const char *view3dKey = nullptr;
 #endif
-                if (ImGui::MenuItem("3D View", view3dKey, lv_view3dIsOn(), !s_lv->gameView)) {
+                if (ImGui::MenuItem(langGetText(STR_MENU_VIEW3D), view3dKey, lv_view3dIsOn(),
+                                    !s_lv->gameView)) {
                     lvHostSwitchView3d();
                     clicked = 1;
                 }
                 sep.item();
-                if (ImGui::MenuItem("3D Camera Follows Tank", "F4",
+                if (ImGui::MenuItem(langGetText(STR_LV_VIEW3D_FOLLOW), "F4",
                                     lv_view3dCameraMode() == LV_VIEW3D_CAMERA_FOLLOW,
                                     lv_view3dIsOn())) {
                     lv_view3dSetCameraMode(lv_view3dCameraMode() == LV_VIEW3D_CAMERA_FOLLOW
@@ -881,8 +882,11 @@ int lv_imgui_main_menu_bar(void) {
                     clicked = 1;
                 }
                 sep.item();
-                if (ImGui::BeginMenu("3D Quality")) {
-                    const char *levels[] = { "Low", "Medium", "High", "Ultra" };
+                if (ImGui::BeginMenu(langGetText(STR_LV_VIEW3D_QUALITY))) {
+                    const char *levels[] = { langGetText(STR_BENCH3D_Q_LOW),
+                                             langGetText(STR_BENCH3D_Q_MEDIUM),
+                                             langGetText(STR_BENCH3D_Q_HIGH),
+                                             langGetText(STR_BENCH3D_Q_ULTRA) };
                     for (int level = 0; level < 4; level++) {
                         if (ImGui::MenuItem(levels[level], nullptr,
                                             lv_view3dQuality() == level)) {
@@ -893,31 +897,28 @@ int lv_imgui_main_menu_bar(void) {
                     ImGui::EndMenu();
                 }
                 sep.item();
-                if (ImGui::MenuItem("3D Smoke from Damaged Tanks", nullptr,
+                if (ImGui::MenuItem(langGetText(STR_LV_VIEW3D_SMOKE), nullptr,
                                     lv_view3dTankSmoke(), lv_view3dIsOn())) {
                     lv_view3dSetTankSmoke(!lv_view3dTankSmoke());
                     clicked = 1;
                 }
                 if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-                    ImGui::SetTooltip("Each damaged tank trails smoke, thicker "
-                                      "and darker the less armour the "
-                                      "recording says it has left. Not at "
-                                      "low quality.");
+                    ImGui::SetTooltip("%s", langGetText(STR_LV_VIEW3D_SMOKE_TIP));
                 }
                 sep.item();
-                if (ImGui::MenuItem("Photo Mode", "F8", lvHostPhotoMode(),
+                if (ImGui::MenuItem(langGetText(STR_PHOTO_MODE), "F8", lvHostPhotoMode(),
                                     s_lv->isLoaded && !s_lv->gameView)) {
                     lvHostSetPhotoMode(!lvHostPhotoMode());
                     clicked = 1;
                 }
                 sep.item();
-                if (ImGui::MenuItem("Save Picture of 3D Scene", "F9", false,
+                if (ImGui::MenuItem(langGetText(STR_MENU_VIEW3D_PICTURE), "F9", false,
                                     lv_view3dIsOn())) {
                     lvHostSavePicture(1);
                     clicked = 1;
                 }
                 sep.item();
-                if (ImGui::MenuItem("Save Picture at Twice the Size", "Shift+F9", false,
+                if (ImGui::MenuItem(langGetText(STR_LV_VIEW3D_PICTURE_TWICE), "Shift+F9", false,
                                     lv_view3dIsOn())) {
                     lvHostSavePicture(2);
                     clicked = 1;

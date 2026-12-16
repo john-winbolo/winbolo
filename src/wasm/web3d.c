@@ -81,10 +81,8 @@
 #include "../gui/sdl3/view3d_detail.h"
 #include "../gui/sdl3/view3d_setting.h"
 #include "sdl_gpu_web_internal.h"
-#include "webgpu_page.h"
-#if defined(WINBOLO_WEB_GPU_TESTS)
 #include "webgpu_device.h"
-#endif
+#include "webgpu_page.h"
 
 extern ClientSim *humanSim;
 
@@ -637,11 +635,35 @@ EM_JS(int, web3dFirefoxJs, (void), {
   return navigator.userAgent.indexOf('Firefox/') >= 0 ? 1 : 0;
 });
 
+/* The player's words for why the page's WebGPU device failed. */
+static langid pageFailedWhy(void) {
+  switch (webGpuDeviceFailedKind()) {
+  case WEBGPU_FAILED_NO_WEBGPU:   return STR_VIEW3D_WEB_WHY_NO_WEBGPU;
+  case WEBGPU_FAILED_NO_INSTANCE: return STR_VIEW3D_WEB_WHY_NO_INSTANCE;
+  case WEBGPU_FAILED_NO_ADAPTER:  return STR_VIEW3D_WEB_WHY_NO_ADAPTER;
+  case WEBGPU_FAILED_REFUSED:     return STR_VIEW3D_WEB_WHY_REFUSED;
+  case WEBGPU_FAILED_NO_CANVAS:   return STR_VIEW3D_WEB_WHY_NO_CANVAS;
+  case WEBGPU_FAILED_LOST:        return STR_VIEW3D_WEB_WHY_LOST;
+  default:                        return STR_VIEW3D_WEB_WHY_OTHER;
+  }
+}
+
+/* The player's words for why SDL made no device on it. */
+static langid deviceRefusedWhy(void) {
+  switch (webSdlGpuDeviceRefused()) {
+  case WEBSDL_REFUSED_NO_DEVICE:       return pageFailedWhy();
+  case WEBSDL_REFUSED_NO_FLOAT_FILTER: return STR_VIEW3D_WEB_WHY_NO_FLOAT_FILTER;
+  default:                             return STR_VIEW3D_WEB_WHY_OTHER;
+  }
+}
+
 static bool deviceMade(ClientSim *cs) {
   if (s_device != NULL) return true;
   const char *why = NULL;
   if (webGpuPageDeviceFailed(&why)) {
-    cannot(cs, STR_VIEW3D_WEB_UNAVAILABLE, why);
+    /* The browser's own words for the console; the player's in theirs. */
+    say("no WebGPU device: %s", why);
+    cannot(cs, STR_VIEW3D_WEB_UNAVAILABLE, langGetText(pageFailedWhy()));
     return false;
   }
   if (!webGpuPageDeviceReady()) {
@@ -669,7 +691,8 @@ static bool deviceMade(ClientSim *cs) {
   s_device = SDL_CreateGPUDeviceWithProperties(props);
   SDL_DestroyProperties(props);
   if (s_device == NULL) {
-    cannot(cs, STR_VIEW3D_WEB_UNAVAILABLE, SDL_GetError());
+    say("no SDL GPU device: %s", SDL_GetError());
+    cannot(cs, STR_VIEW3D_WEB_UNAVAILABLE, langGetText(deviceRefusedWhy()));
     return false;
   }
   /* What the views share on the device stays between them. */
@@ -1295,13 +1318,11 @@ void web3dGameFrame(SDL_Renderer *renderer, const SDL_FRect *rect) {
       /* Frames have failed for long enough that the view takes its device
          as lost (one failed frame is not enough) and draws no more: the
          classic view, the reason told, and the next press asks the browser
-         again, as for a device the browser says it lost. The reason is
+         again, as for a device the browser says it lost. The console has
          this frame's error, else the last failed frame's. */
-      const char *why = err[0] != '\0'       ? err
-                        : s_failWhy[0] != '\0' ? s_failWhy
-                                               : "frames could not be handed to the GPU";
-      say("the 3D view's device looks lost: frames could not be handed to it");
-      cannot(cs, STR_VIEW3D_WEB_DEVICE_LOST, why);
+      say("the 3D view's device looks lost: frames could not be handed to it (%s)",
+          err[0] != '\0' ? err : s_failWhy[0] != '\0' ? s_failWhy : "no error given");
+      cannot(cs, STR_VIEW3D_WEB_DEVICE_LOST, langGetText(STR_VIEW3D_WEB_LOST_FRAMES));
       s_lost = true;
       s_failSaid = false;
       s_failWhy[0] = '\0';
@@ -1463,7 +1484,9 @@ void web3dFrame(void) {
     const char *why = NULL;
     webGpuPageDeviceFailed(&why);
     bool wanted = s_want;
-    sayWhy(s_why, sizeof s_why, STR_VIEW3D_WEB_DEVICE_LOST, why);
+    say("the WebGPU device was lost: %s", why);
+    sayWhy(s_why, sizeof s_why, STR_VIEW3D_WEB_DEVICE_LOST,
+           langGetText(STR_VIEW3D_WEB_LOST_BROWSER));
     s_want = false;
     teardown();
     s_lost = true;

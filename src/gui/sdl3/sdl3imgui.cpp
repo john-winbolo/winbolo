@@ -2032,7 +2032,8 @@ static bool view3dKeptToWindow(void) {
 static bool        s_view3dClassic     = false;
 static bool        s_view3dTold        = false;
 static Uint64      s_view3dNoticeUntil = 0;
-static const char *s_view3dNoticeText  = nullptr;
+/* The notice's line, looked up when drawn; 0 for none. */
+static langid      s_view3dNoticeId    = 0;
 static Uint64      s_view3dSlideSaveAt = 0;
 /* Whether this game has put the camera where the "opens in" setting says. */
 static bool        s_view3dOpened      = false;
@@ -2355,8 +2356,6 @@ bool sdl3ImguiView3dAboutToOpen(struct ClientSim *cs) {
     return true;
 }
 
-static const char *const kView3dNever =
-    "The 3D view is not available on this computer.";
 static bool s_view3dToldNever = false;
 
 /* The switch key and the menu item. Where the view is available it changes
@@ -2415,10 +2414,9 @@ static void view3dToggle(void) {
         s_view3dPrepTurnedOn = true;
         return;
     }
-    s_view3dNoticeText = sdl3DrawScene3dWhyNot() == SDL3DRAW_SCENE3D_NEVER
-        ? kView3dNever
-        : "Turn the 3D view on in Settings, 3D Renderer, then restart "
-          "WinBolo to use it.";
+    s_view3dNoticeId = sdl3DrawScene3dWhyNot() == SDL3DRAW_SCENE3D_NEVER
+        ? STR_BENCH3D_WHY_NO_3D
+        : STR_VIEW3D_TURN_ON_RESTART;
     s_view3dNoticeUntil = SDL_GetTicks() + VIEW3D_NOTICE_MS;
 }
 
@@ -2779,7 +2777,7 @@ static void view3dPrepareScreen(void) {
         if ((s_view3dPrepTurnedOn || underBar) && gameFrontView3d) {
             gameFrontView3d = false;
             gameFrontSaveCurrentPrefs();
-            s_view3dNoticeText = kView3dNever;
+            s_view3dNoticeId = STR_BENCH3D_WHY_NO_3D;
             s_view3dNoticeUntil = SDL_GetTicks() + VIEW3D_NOTICE_MS;
             s_view3dToldNever = true;
         }
@@ -2840,19 +2838,20 @@ static void view3dPrepareScreen(void) {
 
 extern "C" void sdl3ImguiView3dSwitchNotice(void) {
     view3dPrepareScreen();
-    if (s_view3dNoticeText == nullptr || SDL_GetTicks() >= s_view3dNoticeUntil) {
+    if (s_view3dNoticeId == 0 || SDL_GetTicks() >= s_view3dNoticeUntil) {
         return;
     }
+    const char *notice = langGetText(s_view3dNoticeId);
     ImGuiIO    &io   = ImGui::GetIO();
     ImDrawList *dl   = ImGui::GetForegroundDrawList();
-    ImVec2      size = ImGui::CalcTextSize(s_view3dNoticeText);
+    ImVec2      size = ImGui::CalcTextSize(notice);
     const float pad  = ImGui::GetFontSize() * 0.5f;
     ImVec2      pos(SDL_floorf((io.DisplaySize.x - size.x) * 0.5f),
                     SDL_floorf(ImGui::GetFontSize() + pad));
     dl->AddRectFilled(ImVec2(pos.x - pad, pos.y - pad * 0.6f),
                       ImVec2(pos.x + size.x + pad, pos.y + size.y + pad * 0.6f),
                       IM_COL32(0, 0, 0, 200), 4.0f);
-    dl->AddText(pos, IM_COL32(255, 255, 255, 255), s_view3dNoticeText);
+    dl->AddText(pos, IM_COL32(255, 255, 255, 255), notice);
 }
 
 /* The game's setting and key for the Log Viewer and the map editor when they
@@ -3119,18 +3118,16 @@ static void view3dFrame(ClientSim *cs) {
     }
 
     bool asked = running && gameFrontView3d && view3dOffered();
-    const char *why = nullptr;
+    langid why = 0;
     bool unavailable = false;
     if (asked && !sdl3DrawScene3dAvailable() && !sdl3DrawScene3dPreparing()) {
         unavailable = sdl3DrawScene3dWhyNot() == SDL3DRAW_SCENE3D_NEVER;
-        why = unavailable
-                  ? kView3dNever
-                  : "The 3D view starts with the next launch of WinBolo. Restart to use it.";
+        why = unavailable ? STR_BENCH3D_WHY_NO_3D : STR_VIEW3D_NEXT_LAUNCH;
     }
-    if (why != nullptr) {
+    if (why != 0) {
         /* A computer that cannot draw the view is told once, not every game. */
         if (!s_view3dTold && !(unavailable && s_view3dToldNever)) {
-            s_view3dNoticeText  = why;
+            s_view3dNoticeId    = why;
             s_view3dNoticeUntil = SDL_GetTicks() + VIEW3D_NOTICE_MS;
             if (unavailable) s_view3dToldNever = true;
         }
@@ -3142,7 +3139,7 @@ static void view3dFrame(ClientSim *cs) {
 
     /* While the view is made behind the loading screen it comes up once it
        can draw (the screen's last step waits for its ground). */
-    bool want = asked && why == nullptr &&
+    bool want = asked && why == 0 &&
                 (!sdl3DrawScene3dPreparing() || sdl3DrawScene3dAvailable());
     if (want && !s_view3dOpened) {
         /* The first 3D frame of a game: the camera goes where the setting
@@ -3186,10 +3183,12 @@ static void view3dFrame(ClientSim *cs) {
     {
         int saved = sdl3DrawScene3dTakePictureResult();
         if (saved != 0) {
-            SDL_snprintf(s_view3dPictureNote, sizeof(s_view3dPictureNote),
-                         saved > 0 ? "Saved a picture to %s"
-                                   : "The picture could not be saved to %s",
-                         s_view3dPicturePath);
+            /* The path may be longer than a {string1} of langGetTextFmt
+               holds. */
+            langFillString1(langGetText(saved > 0 ? STR_VIEW3D_PICTURE_SAVED
+                                                  : STR_VIEW3D_PICTURE_NOT_SAVED),
+                            s_view3dPicturePath, s_view3dPictureNote,
+                            sizeof(s_view3dPictureNote));
             s_view3dPictureNoteUntil = SDL_GetTicks() + VIEW3D_NOTICE_MS;
         }
     }
@@ -3202,15 +3201,16 @@ static void view3dFrame(ClientSim *cs) {
                           ImVec2(pos.x + size.x + 8.0f, pos.y + size.y + 5.0f),
                           IM_COL32(0, 0, 0, 200), 4.0f);
         dl->AddText(pos, IM_COL32(255, 255, 255, 255), s_view3dPictureNote);
-    } else if (s_view3dNoticeText != nullptr && SDL_GetTicks() < s_view3dNoticeUntil) {
+    } else if (s_view3dNoticeId != 0 && SDL_GetTicks() < s_view3dNoticeUntil) {
+        const char *notice = langGetText(s_view3dNoticeId);
         ImDrawList *dl   = ImGui::GetForegroundDrawList();
-        ImVec2      size = ImGui::CalcTextSize(s_view3dNoticeText);
+        ImVec2      size = ImGui::CalcTextSize(notice);
         ImVec2      pos((io.DisplaySize.x - size.x) * 0.5f,
                         (float)MENU_BAR_HEIGHT + 12.0f);
         dl->AddRectFilled(ImVec2(pos.x - 8.0f, pos.y - 5.0f),
                           ImVec2(pos.x + size.x + 8.0f, pos.y + size.y + 5.0f),
                           IM_COL32(0, 0, 0, 200), 4.0f);
-        dl->AddText(pos, IM_COL32(255, 255, 255, 255), s_view3dNoticeText);
+        dl->AddText(pos, IM_COL32(255, 255, 255, 255), notice);
     }
 }
 
@@ -3847,7 +3847,8 @@ static void view3dHint(ImDrawList *dl, float rx, float ry, float rw, float rh,
                            keys.kiOverviewZoom };
     for (int i = 0; i < 5; i++) {
         const char *name = codes[i] > 0 ? SDL_GetScancodeName((SDL_Scancode)codes[i]) : "";
-        names[i] = (name != nullptr && name[0] != '\0') ? name : "(no key)";
+        names[i] = (name != nullptr && name[0] != '\0') ? name
+                                                        : langGetText(STR_VIEW3D_HINT_NO_KEY);
     }
     /* The scroll keys are the arrows unless the player has moved them. */
     bool arrows = keys.kiScrollUp == SDL_SCANCODE_UP &&
@@ -3856,41 +3857,58 @@ static void view3dHint(ImDrawList *dl, float rx, float ry, float rw, float rh,
                   keys.kiScrollRight == SDL_SCANCODE_RIGHT;
     /* With the zoom key unbound the wheel zooms by itself. */
     bool wheelAlone = keys.kiOverviewZoom <= 0;
-    char lines[HINT_LINES][112];
+    char lines[HINT_LINES][256];
+    /* A hint's line with the key names a, b and c as its {string1},
+       {string2} and {string3}. */
+    auto hint = [](char *out, size_t cap, langid id, const char *a,
+                   const char *b, const char *c) {
+        MessageArgs args;
+        SDL_zero(args);
+        SDL_utf8strlcpy(args.string1, a != nullptr ? a : "", sizeof(args.string1));
+        SDL_utf8strlcpy(args.string2, b != nullptr ? b : "", sizeof(args.string2));
+        SDL_utf8strlcpy(args.string3, c != nullptr ? c : "", sizeof(args.string3));
+        SDL_utf8strlcpy(out, langGetTextFmt(id, &args), cap);
+    };
     float clearW = clear[2] - clear[0];
     float widest = 0.0f;
     for (int pass = 0; pass < 2; pass++) {
         bool brief = pass == 1;
         if (brief && !shortNote) break;
         if (brief) {
-            SDL_snprintf(lines[0], sizeof(lines[0]), "3D view: %s leaves it", names[0]);
+            hint(lines[0], sizeof(lines[0]), STR_VIEW3D_HINT_SHORT_LEAVE,
+                 names[0], nullptr, nullptr);
             if (wheelAlone) {
-                SDL_snprintf(lines[1], sizeof(lines[1]), "%s, %s: tilt; wheel: zoom",
-                             names[1], names[2]);
+                hint(lines[1], sizeof(lines[1]), STR_VIEW3D_HINT_SHORT_TILT_WHEEL,
+                     names[1], names[2], nullptr);
             } else {
-                SDL_snprintf(lines[1], sizeof(lines[1]), "%s, %s: tilt; %s+wheel: zoom",
-                             names[1], names[2], names[4]);
+                hint(lines[1], sizeof(lines[1]), STR_VIEW3D_HINT_SHORT_TILT_KEY,
+                     names[1], names[2], names[4]);
             }
-            SDL_snprintf(lines[2], sizeof(lines[2]), "%s: move; %s, Home: back",
-                         arrows ? "Arrows" : "Scroll keys", names[3]);
-            SDL_snprintf(lines[3], sizeof(lines[3]), "Right drag: look round");
-            SDL_snprintf(lines[4], sizeof(lines[4]), "Left click: send builder");
+            hint(lines[2], sizeof(lines[2]),
+                 arrows ? STR_VIEW3D_HINT_SHORT_MOVE_ARROWS
+                        : STR_VIEW3D_HINT_SHORT_MOVE_SCROLL,
+                 names[3], nullptr, nullptr);
+            SDL_utf8strlcpy(lines[3], langGetText(STR_VIEW3D_HINT_SHORT_LOOK),
+                        sizeof(lines[3]));
+            SDL_utf8strlcpy(lines[4], langGetText(STR_VIEW3D_HINT_SHORT_BUILD),
+                        sizeof(lines[4]));
         } else {
-            SDL_snprintf(lines[0], sizeof(lines[0]), "3D view: %s goes back to the classic view", names[0]);
+            hint(lines[0], sizeof(lines[0]), STR_VIEW3D_HINT_LEAVE, names[0],
+                 nullptr, nullptr);
             if (wheelAlone) {
-                SDL_snprintf(lines[1], sizeof(lines[1]),
-                             "%s and %s tilt the camera, and the wheel zooms it",
-                             names[1], names[2]);
+                hint(lines[1], sizeof(lines[1]), STR_VIEW3D_HINT_TILT_WHEEL,
+                     names[1], names[2], nullptr);
             } else {
-                SDL_snprintf(lines[1], sizeof(lines[1]),
-                             "%s and %s tilt the camera, and %s with the wheel zooms it out and up",
-                             names[1], names[2], names[4]);
+                hint(lines[1], sizeof(lines[1]), STR_VIEW3D_HINT_TILT_KEY,
+                     names[1], names[2], names[4]);
             }
-            SDL_snprintf(lines[2], sizeof(lines[2]),
-                         "The %s move the camera off the tank, and %s or Home bring it back",
-                         arrows ? "arrow keys" : "scroll keys", names[3]);
-            SDL_snprintf(lines[3], sizeof(lines[3]), "Drag with the right button to look round");
-            SDL_snprintf(lines[4], sizeof(lines[4]), "A left click sends the builder to that square");
+            hint(lines[2], sizeof(lines[2]),
+                 arrows ? STR_VIEW3D_HINT_MOVE_ARROWS : STR_VIEW3D_HINT_MOVE_SCROLL,
+                 names[3], nullptr, nullptr);
+            SDL_utf8strlcpy(lines[3], langGetText(STR_VIEW3D_HINT_LOOK),
+                        sizeof(lines[3]));
+            SDL_utf8strlcpy(lines[4], langGetText(STR_VIEW3D_HINT_BUILD),
+                        sizeof(lines[4]));
         }
         widest = 0.0f;
         for (int i = 0; i < HINT_LINES; i++) {
@@ -11919,12 +11937,12 @@ static void renderMenuBar(ClientSim *cs) {
                 overviewInWindowChoose(!sdl3ImguiIsOverviewInWindowOpen());
             }
 #if defined(WINBOLO_SCENE3D)
-            if (ImGui::MenuItem("3D View", view3dKeyName(),
+            if (ImGui::MenuItem(langGetText(STR_MENU_VIEW3D), view3dKeyName(),
                                 gameFrontView3d && sdl3DrawScene3dAvailable(),
                                 cs != nullptr && clientSimIsRunning(cs))) {
                 view3dToggle();
             }
-            if (ImGui::MenuItem("Save Picture of 3D Scene", nullptr, false,
+            if (ImGui::MenuItem(langGetText(STR_MENU_VIEW3D_PICTURE), nullptr, false,
                                 sdl3DrawIsScene3d())) {
                 view3dSavePicture();
             }

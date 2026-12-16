@@ -48,7 +48,7 @@
 extern "C" {
 #include "../sdl3draw.h"
 #include "../scene3d/scene3d_inset.h"  /* the corner map's three sizes */
-#include "../scene3d/scene3d_camera.h" /* the Camera heading names */
+#include "../scene3d/scene3d_camera.h" /* the Camera heading modes */
 #include "../scene3d/scene3d_gpu.h"    /* scene3dGpuSamplesFor — the anti-aliasing offered */
 #include "../view3d_detail.h"          /* the quality and its Custom values */
 #include "../../ui_mode.h"
@@ -1107,30 +1107,23 @@ static void view3dSightAndFocus() {
     Scene3dDetail detail;
     gameFrontView3dDetailInEffect(&detail);
     bool finished = detail.finish != 0;
-    settingsRowHeading("Ground out of sight and focus");
+    settingsRowHeading(langGetText(STR_DLG3D_SIGHT_HEADING));
 
     int dim = gameFrontView3dSightDim;
-    settingsRowLabel("Dim ground out of sight",
-                     "How much ground your side cannot see now is darkened, "
-                     "greyed and cooled. 100% is the look as it has always "
-                     "been; 0% draws it in full colour, as if in sight.");
+    settingsRowLabel(langGetText(STR_DLG3D_SIGHT_DIM),
+                     langGetText(STR_DLG3D_SIGHT_DIM_TIP));
     if (ImGui::SliderInt("##view3dSightDim", &dim, 0, 100, "%d%%",
                          ImGuiSliderFlags_AlwaysClamp)) {
         gameFrontView3dSightDim = dim;
     }
     if (ImGui::IsItemDeactivatedAfterEdit()) gameFrontSaveCurrentPrefs();
-    settingsRowTip("How much ground your side cannot see now is darkened, "
-                   "greyed and cooled. 100% is the look as it has always "
-                   "been; 0% draws it in full colour, as if in sight.");
+    settingsRowTip(langGetText(STR_DLG3D_SIGHT_DIM_TIP));
 
     ImGui::BeginDisabled(!finished);
-    const char *blurTip = finished
-                              ? "How much ground your side cannot see now is "
-                                "blurred, as if a little out of focus; what is "
-                                "in sight stays sharp. 0% is no blur."
-                              : langGetText(STR_DLG3D_NEEDS_POST);
+    const char *blurTip = langGetText(finished ? STR_DLG3D_SIGHT_BLUR_TIP
+                                               : STR_DLG3D_NEEDS_POST);
     int blur = gameFrontView3dSightBlur;
-    settingsRowLabel("Blur ground out of sight", blurTip);
+    settingsRowLabel(langGetText(STR_DLG3D_SIGHT_BLUR), blurTip);
     if (ImGui::SliderInt("##view3dSightBlur", &blur, 0,
                          VIEW3D_SIGHT_BLUR_MAX, "%d%%",
                          ImGuiSliderFlags_AlwaysClamp)) {
@@ -1139,37 +1132,28 @@ static void view3dSightAndFocus() {
     if (ImGui::IsItemDeactivatedAfterEdit()) gameFrontSaveCurrentPrefs();
     settingsRowTip(blurTip);
     bool line = (bool)gameFrontView3dSightLine;
-    if (settingsRowCheckbox("Line round what is in sight", &line,
-                            finished
-                                ? "A thin light line on the ground along the "
-                                  "edge of what your side can see now."
-                                : langGetText(STR_DLG3D_NEEDS_POST))) {
+    if (settingsRowCheckbox(langGetText(STR_DLG3D_SIGHT_LINE), &line,
+                            langGetText(finished ? STR_DLG3D_SIGHT_LINE_TIP
+                                                 : STR_DLG3D_NEEDS_POST))) {
         gameFrontView3dSightLine = line;
         gameFrontSaveCurrentPrefs();
     }
     ImGui::EndDisabled();
 
     ImGui::BeginDisabled(!finished);
-    const char *kinds[] = { "Top and bottom of the picture", "Off",
-                            "By distance from the tank",
-                            "Band across the ground",
-                            "By distance, close in only" };
-    const char *focusTip =
-        finished
-            ? "Blur that makes the map look like a model "
-                "photographed close up: at the top and bottom of "
-                "the picture when the camera is high; by how much "
-                "nearer or further than your tank a place is; in "
-                "a band across the ground through your tank; or "
-                "by distance only with the camera low behind the "
-                "tank."
-              : langGetText(STR_DLG3D_NEEDS_POST);
+    const char *kinds[] = { langGetText(STR_DLG3D_FOCUS_TOP_BOTTOM),
+                            langGetText(STR_DLG3D_LEVEL_OFF),
+                            langGetText(STR_DLG3D_FOCUS_DISTANCE),
+                            langGetText(STR_DLG3D_FOCUS_BAND),
+                            langGetText(STR_DLG3D_FOCUS_CLOSE) };
+    const char *focusTip = langGetText(finished ? STR_DLG3D_FOCUS_TIP
+                                                : STR_DLG3D_NEEDS_POST);
     /* The kind drawn at a strength of its own, so a strength of 0 does not
        show as Off and grey the slider that undoes it. */
     int kind = finished ? (int)scene3dDetailFocusDrawn(
                               &detail, (uint32_t)gameFrontView3dFocusBlur, 1.0f)
                         : gameFrontView3dFocusBlur;
-    settingsRowLabel("Focus blur", focusTip);
+    settingsRowLabel(langGetText(STR_DLG3D_FOCUS), focusTip);
     if (ImGui::BeginCombo("##view3dFocusBlur", kinds[kind])) {
         for (int k = 0; k < VIEW3D_FOCUS_KINDS; k++) {
             /* A kind the quality does not draw is listed but cannot be
@@ -1192,12 +1176,10 @@ static void view3dSightAndFocus() {
     }
     settingsRowTip(focusTip);
     ImGui::BeginDisabled(kind == VIEW3D_FOCUS_OFF);
-    const char *strengthTip = finished
-                                  ? "How strong the focus blur is. 100% is "
-                                    "its own strength; 0% is none."
-                                  : langGetText(STR_DLG3D_NEEDS_POST);
+    const char *strengthTip = langGetText(finished ? STR_DLG3D_FOCUS_STRENGTH_TIP
+                                                   : STR_DLG3D_NEEDS_POST);
     int strength = gameFrontView3dFocusStrength;
-    settingsRowLabel("Focus blur strength", strengthTip, 1);
+    settingsRowLabel(langGetText(STR_DLG3D_FOCUS_STRENGTH), strengthTip, 1);
     if (ImGui::SliderInt("##view3dFocusStrength", &strength, 0,
                          VIEW3D_FOCUS_STRENGTH_MAX, "%d%%",
                          ImGuiSliderFlags_AlwaysClamp)) {
@@ -1224,18 +1206,30 @@ static void view3dSightAndFocus() {
                              sizeof(said));
         }
         if ((skin.named & VIEW3D_SKIN_SIGHT_BLUR) && at < sizeof(said)) {
-            at += (size_t)SDL_snprintf(said + at, sizeof(said) - at,
-                                       "%sblur out of sight %d%%",
-                                       at ? ", " : "", skin.sightBlur);
+            MessageArgs args;
+            SDL_zero(args);
+            args.number = skin.sightBlur;
+            at += (size_t)SDL_snprintf(said + at, sizeof(said) - at, "%s%s",
+                                       at ? ", " : "",
+                                       langGetTextFmt(STR_DLG3D_SKIN_VALUES_BLUR,
+                                                      &args));
         }
         if ((skin.named & VIEW3D_SKIN_FOCUS_BLUR) && at < sizeof(said)) {
-            at += (size_t)SDL_snprintf(said + at, sizeof(said) - at,
-                                       "%sfocus blur %s", at ? ", " : "",
-                                       kinds[skin.focusBlur]);
+            MessageArgs args;
+            SDL_zero(args);
+            SDL_utf8strlcpy(args.string1, kinds[skin.focusBlur],
+                            sizeof(args.string1));
+            at += (size_t)SDL_snprintf(said + at, sizeof(said) - at, "%s%s",
+                                       at ? ", " : "",
+                                       langGetTextFmt(STR_DLG3D_SKIN_VALUES_FOCUS,
+                                                      &args));
         }
         if ((skin.named & VIEW3D_SKIN_FOCUS_STRENGTH) && at < sizeof(said)) {
-            SDL_snprintf(said + at, sizeof(said) - at, "%sstrength %d%%",
-                         at ? ", " : "", skin.focusStrength);
+            MessageArgs args;
+            SDL_zero(args);
+            args.number = skin.focusStrength;
+            SDL_snprintf(said + at, sizeof(said) - at, "%s%s", at ? ", " : "",
+                         langGetTextFmt(STR_DLG3D_SKIN_VALUES_STRENGTH, &args));
         }
         char tip[512];
         SDL_snprintf(tip, sizeof(tip), "%s %s. %s",
@@ -2093,10 +2087,10 @@ static void view3dQuality(SettingsRenderCtx *ctx) {
     (void)ctx;
     const int choices = SCENE3D_PRESET_HIGH + 1;
     if (quality >= choices) quality = SCENE3D_PRESET_HIGH;
-    settingsRowLabel("3D quality", langGetText(STR_DLG3D_QUALITY_TIP));
+    settingsRowLabel(langGetText(STR_DLG3D_QUALITY), langGetText(STR_DLG3D_QUALITY_TIP));
 #else
     const int choices = VIEW3D_QUALITY_CHOICES;
-    settingsRowLabel("3D quality", langGetText(STR_DLG3D_QUALITY_TIP));
+    settingsRowLabel(langGetText(STR_DLG3D_QUALITY), langGetText(STR_DLG3D_QUALITY_TIP));
     /* The picker leaves room in the control column for the automatic
        check's button after it. */
     settingsRowSplitForButton(langGetText(STR_AUTOQ_BUTTON));
@@ -2378,6 +2372,21 @@ static void view3d2dSkinSwitch() {
 }
 #endif
 
+/* The name of the key bound to code into out, or "(no key)" where none
+   is. */
+static void view3dKeyNameInto(int code, char *out, size_t cap) {
+    const char *name = code > 0 ? SDL_GetScancodeName((SDL_Scancode)code) : "";
+    SDL_utf8strlcpy(out, (name != nullptr && name[0] != '\0')
+                             ? name : langGetText(STR_VIEW3D_HINT_NO_KEY),
+                    cap);
+}
+
+/* The line naming a Scene3dCamHeadingMode in the Camera heading picker. */
+static langid view3dHeadingName(int mode) {
+    return mode == SCENE3D_CAM_HEADING_BUBBLE ? STR_DLG3D_HEADING_BUBBLE
+                                              : STR_DLG3D_HEADING_FOLLOW;
+}
+
 /* The switch that turns the 3D view on. The game reads the view's setting
    each frame, so a tick in a game changes the view
    at once where the GPU renderer is running; where it is not, the renderer
@@ -2395,21 +2404,30 @@ static void view3dEnableSwitch() {
     bool never = sdl3DrawScene3dWhyNot() == SDL3DRAW_SCENE3D_NEVER;
     ImGui::BeginDisabled(never);
 #endif
-    if (settingsRowCheckbox("Enable 3D Renderer", &view3d,
-                            "Shows the game in 3D with a camera that follows "
-                            "your tank. F3 switches it, on the menu and in the "
-                            "lobby as in a game; Page Up and Page Down "
-                            "move the camera between behind the tank and "
-                            "straight above it, and the map's zoom keys, or "
-                            "Ctrl with the mouse wheel, bring it nearer or "
-                            "further, going on up to the view from above when "
-                            "it is as far as it goes. The arrow keys move the "
-                            "camera off the tank. Drag with the right mouse "
-                            "button to look round, with the middle button to "
-                            "move the camera, and with Shift and the middle "
-                            "button to raise or lower it; it stays where you "
-                            "leave it as your tank drives and turns. C or Home "
-                            "bring it back.")) {
+    /* The tooltip names the keys as they are bound now. */
+    char enableTip[2400];
+    {
+        keyItems keys;
+        windowGetKeys(&keys);
+        MessageArgs args;
+        SDL_zero(args);
+        view3dKeyNameInto(keys.kiView3d, args.string1, sizeof(args.string1));
+        view3dKeyNameInto(keys.kiView3dSlideUp, args.string2, sizeof(args.string2));
+        view3dKeyNameInto(keys.kiView3dSlideDown, args.string3,
+                          sizeof(args.string3));
+        size_t at = SDL_utf8strlcpy(enableTip,
+                                    langGetTextFmt(STR_DLG3D_ENABLE_TIP_1, &args),
+                                    sizeof(enableTip));
+        SDL_zero(args);
+        view3dKeyNameInto(keys.kiOverviewFollow, args.string1, sizeof(args.string1));
+        if (at + 1 < sizeof(enableTip)) {
+            enableTip[at++] = ' ';
+            SDL_utf8strlcpy(enableTip + at,
+                            langGetTextFmt(STR_DLG3D_ENABLE_TIP_2, &args),
+                            sizeof(enableTip) - at);
+        }
+    }
+    if (settingsRowCheckbox(langGetText(STR_DLG3D_ENABLE), &view3d, enableTip)) {
         gameFrontView3d = view3d;
         gameFrontSaveCurrentPrefs();
 #if !defined(__EMSCRIPTEN__)
@@ -2429,12 +2447,12 @@ static void view3dEnableSwitch() {
        the tick needs a restart. */
     const char *note = nullptr;
     if (never) {
-        note = "The 3D view is not available on this computer.";
+        note = langGetText(STR_BENCH3D_WHY_NO_3D);
     }
 #if !defined(__EMSCRIPTEN__)
     else if (gameFrontView3d && !sdl3DrawScene3dAvailable() &&
              !sdl3DrawScene3dPreparing()) {
-        note = "Restart WinBolo to use the 3D view.";
+        note = langGetText(STR_DLG3D_RESTART);
     }
 #endif
     if (note != nullptr) settingsRowNote(note);
@@ -2444,27 +2462,20 @@ static void view3dEnableSwitch() {
 static void view3dViewSection() {
     settingsRowHeading(langGetText(STR_DLGSETTINGS_3D_VIEW));
     bool tiles = (bool)gameFrontView3dTiles;
-    if (settingsRowCheckbox("Classic tiles on the 3D ground", &tiles,
-                            "Off, the 3D ground is painted. On, each square wears the "
-                            "tile the classic view draws.")) {
+    if (settingsRowCheckbox(langGetText(STR_DLG3D_TILES), &tiles,
+                            langGetText(STR_DLG3D_TILES_TIP))) {
         gameFrontView3dTiles = tiles;
         gameFrontSaveCurrentPrefs();
     }
     bool grid = (bool)gameFrontView3dGrid;
-    if (settingsRowCheckbox("Faint grid on the ground", &grid,
-                            "A faint line along the edges of the map's "
-                            "squares, to judge distance by.")) {
+    if (settingsRowCheckbox(langGetText(STR_DLG3D_GRID), &grid,
+                            langGetText(STR_DLG3D_GRID_TIP))) {
         gameFrontView3dGrid = grid;
         gameFrontSaveCurrentPrefs();
     }
     bool hull = (bool)gameFrontView3dHullFollows;
-    if (settingsRowCheckbox("Hull follows travel direction", &hull,
-                            "Each tank's hull and tracks face the way it "
-                            "really moves, one of 16 directions, and its "
-                            "turret and gun turn to the exact aim. When the "
-                            "tank steps to a new direction the hull swings "
-                            "round quickly to it. A tank whose 3D model has "
-                            "no turret is drawn as before.")) {
+    if (settingsRowCheckbox(langGetText(STR_DLG3D_HULL), &hull,
+                            langGetText(STR_DLG3D_HULL_TIP))) {
         gameFrontView3dHullFollows = hull;
         gameFrontSaveCurrentPrefs();
     }
@@ -2472,15 +2483,12 @@ static void view3dViewSection() {
     /* The same size the grip on the corner map's top right corner sets,
        shown as whichever of the three it is nearest. The web's 3D view has
        no corner map. */
-    const char *sizes[] = { "Small", "Medium", "Large" };
-    const char *insetTip = "The small classic map on the left of the 3D "
-                           "view. It can also be resized by dragging the "
-                           "grip on its top right corner, zoomed with the "
-                           "mouse wheel and moved by dragging; a double "
-                           "click puts it back on your tank. It is never "
-                           "more than a third of the window's smaller side.";
+    const char *sizes[] = { langGetText(STR_DLGSETTINGS_UISCALE_SMALL),
+                            langGetText(STR_DLGSETTINGS_UISCALE_MEDIUM),
+                            langGetText(STR_DLGSETTINGS_UISCALE_LARGE) };
+    const char *insetTip = langGetText(STR_DLG3D_INSET_SIZE_TIP);
     int size = scene3dInsetNearestChoice(gameFrontView3dInsetSize);
-    settingsRowLabel("Corner map size", insetTip);
+    settingsRowLabel(langGetText(STR_DLG3D_INSET_SIZE), insetTip);
     if (ImGui::Combo("##view3dInsetSize", &size, sizes, SCENE3D_INSET_SIZES)) {
         gameFrontView3dInsetSize = scene3dInsetChoiceSize(size);
         gameFrontSaveCurrentPrefs();
@@ -2492,21 +2500,18 @@ static void view3dViewSection() {
 /* Where the camera starts, how it turns and how it looks down. */
 static void view3dCameraSection() {
     settingsRowHeading(langGetText(STR_DLGSETTINGS_3D_CAMERA));
-    const char *opens[] = { "Where I left it", "Behind the tank", "Straight above" };
+    const char *opens[] = { langGetText(STR_DLG3D_OPENS_LEFT),
+                            langGetText(STR_DLG3D_OPENS_BEHIND),
+                            langGetText(STR_DLG3D_OPENS_ABOVE) };
     int open = gameFrontView3dOpen;
-    settingsRowLabel("Camera when a game opens");
+    settingsRowLabel(langGetText(STR_DLG3D_OPENS));
     if (ImGui::Combo("##view3dOpens", &open, opens, 3)) {
         gameFrontView3dOpen = open;
         gameFrontSaveCurrentPrefs();
     }
     bool topDown = (bool)gameFrontView3dTopDown;
-    if (settingsRowCheckbox("Always look straight down", &topDown,
-                            "The camera looks straight down on your tank "
-                            "with north at the top however far in or out "
-                            "you zoom: zooming only brings it nearer or "
-                            "takes it further off. Dragging with the right "
-                            "mouse button still looks round, and the scroll "
-                            "keys still move the camera.")) {
+    if (settingsRowCheckbox(langGetText(STR_DLG3D_TOP_DOWN), &topDown,
+                            langGetText(STR_DLG3D_TOP_DOWN_TIP))) {
         gameFrontView3dTopDown = topDown;
         gameFrontSaveCurrentPrefs();
     }
@@ -2516,26 +2521,19 @@ static void view3dCameraSection() {
     /* How the camera behind the tank picks its facing: the first is
        straight behind the aim. */
     {
-        const char *headingTip =
-            "How the camera behind your tank picks the way it faces. "
-            "Follow Aim: straight behind where the tank aims, at all "
-            "times. Bubble: an unseen bubble round your tank. The camera "
-            "holds still while the tank drives about inside it. Push "
-            "softly on its edge and the bubble, camera and all, slides "
-            "along with the tank; toward the camera, it also zooms out a "
-            "little until you drive forward again. Punch through it at "
-            "speed and it pops: the camera swings quickly round to behind "
-            "the tank. A look round or a move of the camera that you leave "
-            "standing keeps the camera on your tank, turning with its aim, "
-            "until Home or the follow key brings it back.";
+        const char *headingTip = langGetText(STR_DLG3D_HEADING_TIP);
         int heading = gameFrontView3dCamHeading;
         if (heading < 0 || heading >= VIEW3D_CAM_HEADING_COUNT) heading = 0;
-        settingsRowLabel("Camera heading", headingTip, 1);
+        settingsRowLabel(langGetText(STR_DLG3D_HEADING), headingTip, 1);
         if (ImGui::BeginCombo("##view3dCamHeading",
-                              scene3dCameraHeadingName(heading))) {
+                              langGetText(view3dHeadingName(heading)))) {
             for (int i = 0; i < VIEW3D_CAM_HEADING_COUNT; i++) {
-                if (ImGui::Selectable(scene3dCameraHeadingName(i),
-                                      i == heading) &&
+                /* The index as the ID: the name changes with the language. */
+                ImGui::PushID(i);
+                bool picked = ImGui::Selectable(langGetText(view3dHeadingName(i)),
+                                                i == heading);
+                ImGui::PopID();
+                if (picked &&
                     i != gameFrontView3dCamHeading) {
                     gameFrontView3dCamHeading = i;
                     gameFrontSaveCurrentPrefs();
@@ -2545,17 +2543,13 @@ static void view3dCameraSection() {
         }
         settingsRowTip(headingTip);
     }
-    const char *turnTip = "How long the camera behind your tank takes to "
-                          "come round when the tank turns. At 0 it turns "
-                          "with the tank at once. Higher, it starts and "
-                          "stops gently and you see the tank turn before "
-                          "the view follows.";
+    const char *turnTip = langGetText(STR_DLG3D_TURN_TIP);
     float turnTime = gameFrontView3dTurnTime;
     /* Greys out, name and all, under any camera heading but Follow Aim,
        which turns its own way. */
     ImGui::BeginDisabled(gameFrontView3dCamHeading !=
                          VIEW3D_CAM_HEADING_FOLLOW);
-    settingsRowLabel("Smooth the camera's turns", turnTip, 1);
+    settingsRowLabel(langGetText(STR_DLG3D_TURN), turnTip, 1);
     if (ImGui::SliderFloat("##view3dTurnTime", &turnTime,
                            0.0f, VIEW3D_TURN_TIME_MAX, "%.2f s",
                            ImGuiSliderFlags_AlwaysClamp)) {
@@ -2564,12 +2558,9 @@ static void view3dCameraSection() {
     if (ImGui::IsItemDeactivatedAfterEdit()) gameFrontSaveCurrentPrefs();
     settingsRowTip(turnTip);
     ImGui::EndDisabled();
-    const char *angleTip = "How steeply the camera looks down when it is "
-                           "as far out as it goes. 90 is straight down; "
-                           "lower tilts the view, with north still at the "
-                           "top.";
+    const char *angleTip = langGetText(STR_DLG3D_TOP_ANGLE_TIP);
     float topAngle = gameFrontView3dTopAngle;
-    settingsRowLabel("Angle from high up", angleTip);
+    settingsRowLabel(langGetText(STR_DLG3D_TOP_ANGLE), angleTip);
     if (ImGui::SliderFloat("##view3dTopAngle", &topAngle,
                            VIEW3D_TOP_ANGLE_MIN, VIEW3D_TOP_ANGLE_MAX,
                            "%.0f deg", ImGuiSliderFlags_AlwaysClamp)) {
@@ -2579,7 +2570,7 @@ static void view3dCameraSection() {
     settingsRowTip(angleTip);
     ImGui::EndDisabled();
     bool shake = (bool)gameFrontView3dShake;
-    if (settingsRowCheckbox("Camera shakes at explosions", &shake,
+    if (settingsRowCheckbox(langGetText(STR_DLG3D_SHAKE), &shake,
                             langGetText(STR_DLG3D_SHAKE_TIP))) {
         gameFrontView3dShake = shake;
         gameFrontSaveCurrentPrefs();
@@ -2597,39 +2588,30 @@ static void view3dCameraSection() {
 static void view3dMarkersSection() {
     settingsRowHeading(langGetText(STR_DLGSETTINGS_3D_MARKERS));
     bool armour = (bool)gameFrontView3dHudArmour;
-    if (settingsRowCheckbox("Armour bar over my tank", &armour)) {
+    if (settingsRowCheckbox(langGetText(STR_DLG3D_HUD_ARMOUR), &armour)) {
         gameFrontView3dHudArmour = armour;
         gameFrontSaveCurrentPrefs();
     }
     bool builder = (bool)gameFrontView3dHudBuilder;
-    if (settingsRowCheckbox("Marker over my builder", &builder)) {
+    if (settingsRowCheckbox(langGetText(STR_DLG3D_HUD_BUILDER), &builder)) {
         gameFrontView3dHudBuilder = builder;
         gameFrontSaveCurrentPrefs();
     }
     bool baseStock = (bool)gameFrontView3dHudBaseStock;
-    if (settingsRowCheckbox("Stock bars over the nearest base", &baseStock,
-                            "Shells, mines and armour, each with its icon, over the base "
-                            "whose stock the status panel shows: the nearest "
-                            "neutral or allied base in reach.")) {
+    if (settingsRowCheckbox(langGetText(STR_DLG3D_HUD_BASE_STOCK), &baseStock,
+                            langGetText(STR_DLG3D_HUD_BASE_STOCK_TIP))) {
         gameFrontView3dHudBaseStock = baseStock;
         gameFrontSaveCurrentPrefs();
     }
     bool pillArmour = (bool)gameFrontView3dHudPillArmour;
-    if (settingsRowCheckbox("Armour bars over pillboxes", &pillArmour,
-                            "A bar over each pillbox in sight for the "
-                            "armour it has left, which the classic view "
-                            "shows in how the pillbox is drawn.")) {
+    if (settingsRowCheckbox(langGetText(STR_DLG3D_HUD_PILL_ARMOUR), &pillArmour,
+                            langGetText(STR_DLG3D_HUD_PILL_ARMOUR_TIP))) {
         gameFrontView3dHudPillArmour = pillArmour;
         gameFrontSaveCurrentPrefs();
     }
     bool baseBeams = (bool)gameFrontView3dHudBaseBeams;
-    if (settingsRowCheckbox("Light beams over bases", &baseBeams,
-                            "A thin column of light over each base near "
-                            "your tank, in the base's colour: yellow for "
-                            "nobody's, green for yours or an ally's, red for "
-                            "an enemy's. It shows over walls and fades as "
-                            "the camera goes up. The Log Viewer and the "
-                            "enlarged 3D map preview follow this too.")) {
+    if (settingsRowCheckbox(langGetText(STR_DLG3D_HUD_BASE_BEAMS), &baseBeams,
+                            langGetText(STR_DLG3D_HUD_BASE_BEAMS_TIP))) {
         gameFrontView3dHudBaseBeams = baseBeams;
         gameFrontSaveCurrentPrefs();
     }
@@ -2646,13 +2628,9 @@ static void view3dSkySection() {
     gameFrontView3dDetailInEffect(&detail);
     const bool finished = detail.finish != 0;
     bool clouds = (bool)gameFrontView3dClouds;
-    if (settingsRowCheckbox("Clouds", &clouds,
-                            finished
-                                ? "Little clouds drifting over the map, seen "
-                                  "from above with their shadows on the "
-                                  "ground when the camera is high. "
-                                  "The Log Viewer follows this too."
-                                : langGetText(STR_DLG3D_NEEDS_POST))) {
+    if (settingsRowCheckbox(langGetText(STR_DLG3D_CLOUDS), &clouds,
+                            langGetText(finished ? STR_DLG3D_CLOUDS_TIP
+                                                 : STR_DLG3D_NEEDS_POST))) {
         gameFrontView3dClouds = clouds;
         gameFrontSaveCurrentPrefs();
     }
@@ -2660,12 +2638,8 @@ static void view3dSkySection() {
        to see overhead. */
     ImGui::BeginDisabled(!clouds);
     bool overhead = (bool)gameFrontView3dCloudsOverhead;
-    if (settingsRowCheckbox("Clouds overhead", &overhead,
-                            "Clouds overhead when the camera is below them. "
-                            "The same clouds seen from below, in the sky "
-                            "over the map, when the camera is lower than "
-                            "they are. They cast no shadows. The Log "
-                            "Viewer follows this too.", 1)) {
+    if (settingsRowCheckbox(langGetText(STR_DLG3D_CLOUDS_OVERHEAD), &overhead,
+                            langGetText(STR_DLG3D_CLOUDS_OVERHEAD_TIP), 1)) {
         gameFrontView3dCloudsOverhead = overhead;
         gameFrontSaveCurrentPrefs();
     }
@@ -2679,13 +2653,9 @@ static void view3dSkySection() {
     }
     const bool smokes = detail.effects > SCENE3D_EFFECTS_LOW;
     bool tankSmoke = (bool)gameFrontView3dTankSmoke;
-    if (settingsRowCheckbox("Smoke from my tank when damaged", &tankSmoke,
-                            smokes ? "Smoke trails from your tank once it has "
-                                     "lost a quarter of its armour, thicker "
-                                     "and darker the less it has left. Only "
-                                     "your own tank: other tanks never smoke "
-                                     "in a game."
-                                   : langGetText(STR_DLG3D_NEEDS_EFFECTS))) {
+    if (settingsRowCheckbox(langGetText(STR_DLG3D_TANK_SMOKE), &tankSmoke,
+                            langGetText(smokes ? STR_DLG3D_TANK_SMOKE_TIP
+                                               : STR_DLG3D_NEEDS_EFFECTS))) {
         gameFrontView3dTankSmoke = tankSmoke;
         gameFrontSaveCurrentPrefs();
     }

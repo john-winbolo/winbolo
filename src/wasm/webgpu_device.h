@@ -46,8 +46,23 @@ void webGpuDeviceRequest(const char *canvasSelector);
 
 WebGpuDeviceState webGpuDeviceState(void);
 
+/* What failed, for the reason a player is told in their own language
+   (webGpuDeviceFailure has the browser's own words, for the console). */
+typedef enum {
+  WEBGPU_FAILED_NONE = 0,   /* not failed */
+  WEBGPU_FAILED_NO_WEBGPU,  /* the browser has no WebGPU at all */
+  WEBGPU_FAILED_NO_INSTANCE,/* a WebGPU instance could not be made */
+  WEBGPU_FAILED_NO_ADAPTER, /* the browser gave no adapter */
+  WEBGPU_FAILED_REFUSED,    /* the adapter refused a device */
+  WEBGPU_FAILED_NO_CANVAS,  /* the canvas has no WebGPU context */
+  WEBGPU_FAILED_LOST        /* the device was lost after it came */
+} WebGpuDeviceFailed;
+
 /* Why the state is failed, or "" while it is not. */
 const char *webGpuDeviceFailure(void);
+
+/* What failed, or WEBGPU_FAILED_NONE while the state is not failed. */
+WebGpuDeviceFailed webGpuDeviceFailedKind(void);
 
 /* The adapter's vendor, architecture, description and backend, as one
    line, or "" before the adapter arrives. */

@@ -309,16 +309,6 @@ void scene3dCameraSetHeadingMode(Scene3dCamera *cam, int mode) {
   cam->headingMode = mode;
 }
 
-const char *scene3dCameraHeadingName(int mode) {
-  switch (mode) {
-  case SCENE3D_CAM_HEADING_BUBBLE:
-    return "Bubble";
-  case SCENE3D_CAM_HEADING_FOLLOW:
-  default:
-    return "Follow Aim";
-  }
-}
-
 /* ---- Bubble ---- */
 
 void scene3dCameraBubbleReset(Scene3dCamBubble *b, float x, float z,

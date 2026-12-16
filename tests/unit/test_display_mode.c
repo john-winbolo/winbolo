@@ -125,21 +125,28 @@ int run_display_mode_label(void) {
     char buf[96];
     DisplayModeEntry m = mode(1920, 1080, 144.0f, 1.0f);
 
-    UT_ASSERT(strcmp(displayModeLabel(&m, NULL, buf, sizeof(buf)),
+    UT_ASSERT(strcmp(displayModeLabel(&m, NULL, NULL, buf, sizeof(buf)),
                      "1920 x 1080, 144 Hz") == 0);
-    UT_ASSERT(strcmp(displayModeLabel(&m, " (desktop)", buf, sizeof(buf)),
+    UT_ASSERT(strcmp(displayModeLabel(&m, NULL, " (desktop)", buf, sizeof(buf)),
                      "1920 x 1080, 144 Hz (desktop)") == 0);
     m.refresh = 59.94f;
-    UT_ASSERT(strcmp(displayModeLabel(&m, NULL, buf, sizeof(buf)),
+    UT_ASSERT(strcmp(displayModeLabel(&m, NULL, NULL, buf, sizeof(buf)),
                      "1920 x 1080, 59.94 Hz") == 0);
     m.refresh = 59.999f;  /* rounds to 60.00 */
-    UT_ASSERT(strcmp(displayModeLabel(&m, NULL, buf, sizeof(buf)),
+    UT_ASSERT(strcmp(displayModeLabel(&m, NULL, NULL, buf, sizeof(buf)),
                      "1920 x 1080, 60 Hz") == 0);
     m.refresh = 0.0f;
-    UT_ASSERT(strcmp(displayModeLabel(&m, NULL, buf, sizeof(buf)),
+    UT_ASSERT(strcmp(displayModeLabel(&m, NULL, NULL, buf, sizeof(buf)),
                      "1920 x 1080") == 0);
+    /* The rate written another way, its number where {string1} is. */
+    m.refresh = 60.0f;
+    UT_ASSERT(strcmp(displayModeLabel(&m, "{string1} Hz (x)", NULL, buf, sizeof(buf)),
+                     "1920 x 1080, 60 Hz (x)") == 0);
+    UT_ASSERT(strcmp(displayModeLabel(&m, "Hz {string1}", NULL, buf, sizeof(buf)),
+                     "1920 x 1080, Hz 60") == 0);
+    m.refresh = 0.0f;
     /* Short buffer: cut, still ended. */
-    UT_ASSERT(strlen(displayModeLabel(&m, NULL, buf, 5)) == 4);
+    UT_ASSERT(strlen(displayModeLabel(&m, NULL, NULL, buf, 5)) == 4);
     return 0;
 }
 

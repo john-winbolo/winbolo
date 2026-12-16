@@ -31,6 +31,7 @@
 #include "screencalc.h"
 #include "tilenum.h"
 #include "mapeditor_cam3d.h"
+#include "../gui/lang.h"
 #include "../gui/tiles.h"
 #include "../gui/sdl3/sprite_positions.h"
 #include "../gui/sdl3/tileloader.h"
@@ -58,7 +59,8 @@ extern unsigned int sdl3DrawGetTilesGeneration(void);
 static Scene3dView   *s_view = NULL;
 static SDL_Renderer  *s_viewRenderer = NULL;
 static SDL_GPUDevice *s_failedDevice = NULL;
-static const char    *s_reason = "The 3D view needs the GPU renderer.";
+/* Why the view cannot be had, as a line to look up. */
+static langid         s_reason = STR_MAPEDIT_VIEW3D_NEEDS_GPU;
 
 static bool          s_haveTiles = false;
 /* Where the view's models come from: the active skin's model files, which
@@ -152,19 +154,18 @@ bool meView3dAvailable(SDL_Renderer *renderer) {
   SDL_GPUDevice *device = renderer != NULL ? SDL_GetGPURendererDevice(renderer)
                                            : NULL;
   if (device == NULL) {
-    s_reason = "The 3D view needs the GPU renderer, which could not be "
-               "started here or was turned off with WINBOLO_GPU_RENDERER=0.";
+    s_reason = STR_MAPEDIT_VIEW3D_NO_GPU;
     return false;
   }
   if (device == s_failedDevice) {
-    s_reason = "The 3D view could not be started on this graphics device.";
+    s_reason = STR_MAPEDIT_VIEW3D_FAILED;
     return false;
   }
   return true;
 }
 
 const char *meView3dUnavailableReason(void) {
-  return s_reason;
+  return langGetText(s_reason);
 }
 
 void meView3dMapChanged(void) {
@@ -700,7 +701,7 @@ static bool makeView(SDL_Renderer *renderer) {
   s_view = scene3dViewCreate(device, renderer);
   if (s_view == NULL) {
     s_failedDevice = device;
-    s_reason = "The 3D view could not be started on this graphics device.";
+    s_reason = STR_MAPEDIT_VIEW3D_FAILED;
     return false;
   }
   s_viewRenderer = renderer;
@@ -838,7 +839,7 @@ void meView3dDraw(SDL_Renderer *renderer, map *mp,
       /* Its GPU device is lost: the view is let go of and not made again
          on that device, as where it could not be started. */
       s_failedDevice = SDL_GetGPURendererDevice(renderer);
-      s_reason = "The 3D view could not be started on this graphics device.";
+      s_reason = STR_MAPEDIT_VIEW3D_FAILED;
       meView3dShutdown();
     }
     return;

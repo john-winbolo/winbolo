@@ -43,6 +43,20 @@ typedef struct WebSdlGpuBackground {
 
 void webSdlGpuBackgroundPipelines(WebSdlGpuBackground *out);
 
+/* Why the last SDL_CreateGPUDeviceWithProperties made no device, for the
+   reason a player is told in their own language (SDL_GetError has the
+   words for the console); WEBSDL_REFUSED_NONE after one that did. */
+typedef enum {
+  WEBSDL_REFUSED_NONE = 0,
+  WEBSDL_REFUSED_SHADER_FORMATS, /* no WGSL asked for */
+  WEBSDL_REFUSED_NO_DEVICE,      /* the page's WebGPU device failed */
+  WEBSDL_REFUSED_NOT_YET,        /* the browser has not handed it over yet */
+  WEBSDL_REFUSED_NO_FLOAT_FILTER,/* it cannot filter 32-bit float textures */
+  WEBSDL_REFUSED_OTHER           /* anything else, such as no memory */
+} WebSdlGpuRefused;
+
+WebSdlGpuRefused webSdlGpuDeviceRefused(void);
+
 /* What the device holds, for the web test's memory check: uniform blocks
    made, bind groups cached, command buffers made. */
 void webSdlGpuCounts(SDL_GPUDevice *device, int *uniformBlocks, int *bindGroups,
