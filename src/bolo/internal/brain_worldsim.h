@@ -376,6 +376,11 @@ void brainWorldSimSetAbortFlag(BrainWorldSim *sim, void *flag);
 
 void brainWorldSimAddPill(BrainWorldSim *sim, int mx, int my,
                           int health, float anger, int owner, int pill_id);
+/* WSIM_CAPTURE_ENGAGED_PILLS (2026-12-16): mark the pill added last as
+ * already engaged with our tank. It has seen us before the run starts, so
+ * it skips the first-sight tick and its first shot is due at once
+ * (reload = speed). A later shot waits its full fire interval as usual. */
+void brainWorldSimSetLastPillEngaged(BrainWorldSim *sim);
 void brainWorldSimAddTank(BrainWorldSim *sim, int wx, int wy,
                           int dir, int speed, int is_ours,
                           int owner, int armour);

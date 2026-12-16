@@ -3091,6 +3091,70 @@ static WsimSolidRun wsimRejoinRun(int solid, int rejoin) {
     return wsimSolidFinish(sim, 300);
 }
 
+/* WSIM_CAPTURE_ENGAGED_PILLS (2026-12-16, hvm17 g01 p0 brain t=25390):
+   our tank on (124,110), stopped, facing west, the capture route two
+   squares east onto the dead pill (126,111). The enemy's rebuilt pill #4 on
+   (124,108) is two squares north at calm fire speed and already shooting
+   us. The old sim gives it a first-sight tick and a full reload, so the
+   short trip reads no damage. Engaged, its first shot is due at once. */
+static WSimResult wsimEngagedRun(int engaged, int real) {
+    BrainWorldSim *sim = brainWorldSimCreate();
+    WSimPathPoint pts[2];
+    WSimResult r;
+    brainWorldSimClear(sim);
+    memset(wsimFixMap, 7, sizeof(wsimFixMap));   /* grass */
+    brainWorldSimSetMap(sim, wsimFixMap);
+    brainWorldSimSetFixes(sim, 1, 2.0f, 0.4f);
+    brainWorldSimAddPill(sim, 124, 108, 15, 0.0f, 0xFE, 4);
+    if (engaged) brainWorldSimSetLastPillEngaged(sim);
+    brainWorldSimAddTank(sim, 124 * 256 + 128, 110 * 256 + 128, 192, 0, 1, 0, 20);
+    pts[0].mx = 125; pts[0].my = 110;
+    pts[1].mx = 126; pts[1].my = 111;
+    brainWorldSimSetPath(sim, pts, 2);
+    if (real) {
+        brainWorldSimSetRealSpeed(sim, 1, 0.0f, 0.0f, 0);
+        brainWorldSimSetRealTurn(sim, 1, NULL, 200);
+    }
+    r = brainWorldSimRun(sim, 300);
+    brainWorldSimDestroy(sim);
+    return r;
+}
+
+int run_wsim_engaged_pill(void) {
+    WSimResult old_ = wsimEngagedRun(0, 0);
+    WSimResult eng = wsimEngagedRun(1, 0);
+    WSimResult old_r = wsimEngagedRun(0, 1);
+    WSimResult eng_r = wsimEngagedRun(1, 1);
+    BrainWorldSim *sim;
+
+    printf("    old:     arrival=%d dmg=%d\n", old_.arrival_tick, old_.damage_taken);
+    printf("    engaged: arrival=%d dmg=%d\n", eng.arrival_tick, eng.damage_taken);
+    /* The g01 fault: the old sim sees no shot on the short trip. */
+    UT_ASSERT_MSG(old_.arrival_tick > 0 && old_.damage_taken == 0,
+                  "old: arrival %d dmg %d", old_.arrival_tick, old_.damage_taken);
+    /* Engaged: the pill's first shot lands on the trip. */
+    UT_ASSERT_MSG(eng.damage_taken > 0, "engaged: dmg %d", eng.damage_taken);
+    /* Real motion (the capture sims): the turn makes the trip longer than
+       one reload, so the old sim sees one shot; engaged sees one more. */
+    printf("    real, old:     arrival=%d dmg=%d\n", old_r.arrival_tick, old_r.damage_taken);
+    printf("    real, engaged: arrival=%d dmg=%d\n", eng_r.arrival_tick, eng_r.damage_taken);
+    UT_ASSERT_MSG(eng_r.damage_taken > old_r.damage_taken, "real: engaged %d old %d",
+                  eng_r.damage_taken, old_r.damage_taken);
+
+    /* The flag sets the pill added last; an empty sim is a no-op. */
+    sim = brainWorldSimCreate();
+    brainWorldSimClear(sim);
+    brainWorldSimSetLastPillEngaged(sim);
+    UT_ASSERT(sim->num_pills == 0);
+    brainWorldSimAddPill(sim, 10, 10, 15, 0.0f, 0xFE, 0);
+    brainWorldSimAddPill(sim, 20, 20, 15, 0.0f, 0xFE, 1);
+    brainWorldSimSetLastPillEngaged(sim);
+    UT_ASSERT(sim->pills[0].just_seen == 0 && sim->pills[0].reload == 0);
+    UT_ASSERT(sim->pills[1].just_seen == 1 && sim->pills[1].reload + 1 >= sim->pills[1].speed);
+    brainWorldSimDestroy(sim);
+    return 0;
+}
+
 int run_wsim_own_pills_solid(void) {
     WsimSolidRun open_ = wsimSolidRun(0, 0, 1);
     WsimSolidRun wall = wsimSolidRun(1, 0, 1);

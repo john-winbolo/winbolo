@@ -74,6 +74,24 @@ function M.restore_goal_state(s) last_strategic_goal = s end
 -- Forward simulation: predict armor damage along a path to a goal.
 -- Returns (extra_cost, killed, sim_desc) where extra_cost is added to
 -- the goal's cost, killed=true means the path is lethal.
+
+-- WSIM_CAPTURE_SHELLS_IN_AIR (2026-12-16, hvm17 g04 p1 brain t=6355): the
+-- world sim has no shells, so a capture sim adds the hits of the hostile or
+-- neutral shells already in the air (cworldsim.shells_in_air_damage) to its
+-- result: r.damage up, r.armour down, killed at armour <= 0 as in the sim.
+-- @return number damage added, number hits
+function M.capture_add_shells_in_air(r, info)
+  if not (C.WSIM_CAPTURE_SHELLS_IN_AIR and r) then return 0, 0 end
+  local add, hits = wsim.shells_in_air_damage(info, danger)
+  if add > 0 then
+    r.damage = (r.damage or 0) + add
+    r.armour = (r.armour or info.armour or 40) - add
+    if r.armour <= 0 then r.killed = true end
+  end
+  return add, hits
+end
+-- (M.capture_add_shells_in_air: a module field, not a local -- the main
+-- chunk is at Lua's 200-local limit.)
 local function wsim_evaluate_goal(goal, world, info, attack_pill_idx, spot_mx, spot_my, state)
   if not C.WSIM_ENABLED then return 0, false, "" end
 
@@ -185,8 +203,14 @@ local function wsim_evaluate_goal(goal, world, info, attack_pill_idx, spot_mx, s
   -- tank's real speed and heading.
   local cap_motion = goal.kind == "capture_pill" and C.WSIM_CAPTURE_REAL_MOTION
 
+  -- WSIM_CAPTURE_ENGAGED_PILLS (2026-12-16): pills in range of our tank
+  -- that shot at us lately start engaged in the capture sim.
+  local cap_engaged = goal.kind == "capture_pill" and C.WSIM_CAPTURE_ENGAGED_PILLS
+
   local _tw0 = clock_us()
+  if cap_engaged then wsim.set_capture_engaged(true, state and state.tick or 0) end
   wsim.snapshot(world, info, path, nil)
+  if cap_engaged then wsim.set_capture_engaged(false) end
   if exit_n > 0 then wsim.set_exit_start(exit_start) end
   if cap_motion then wsim.set_capture_motion(true, info) end
   local _tw1 = clock_us()
@@ -225,6 +249,11 @@ local function wsim_evaluate_goal(goal, world, info, attack_pill_idx, spot_mx, s
 
   local r = wsim.run(max_ticks)
   if cap_motion then wsim.set_capture_motion(false) end
+  local cap_eng_n = cap_engaged and (wsim.last_engaged or 0) or 0
+  local shell_add, shell_hits = 0, 0
+  if goal.kind == "capture_pill" then
+    shell_add, shell_hits = M.capture_add_shells_in_air(r, info)
+  end
   local _tw2 = clock_us()
   if BRAIN_PROFILE_LOG and (_tw2 - _tw0) > 200 then
     opt.append("optimize.log", string.format(
@@ -247,6 +276,10 @@ local function wsim_evaluate_goal(goal, world, info, attack_pill_idx, spot_mx, s
     r.damage, r.ticks / 50.0, info.armour, r.armour)
   if cap_mult > 0 then
     sim_desc = sim_desc .. string.format(" in_x%g", cap_mult)
+  end
+  if cap_eng_n > 0 then sim_desc = sim_desc .. string.format(" engaged=%d", cap_eng_n) end
+  if shell_hits > 0 then
+    sim_desc = sim_desc .. string.format(" air_shells=%d(+%d)", shell_hits, shell_add)
   end
   if exit_n > 0 then
     -- The exit leg: squares offered, ticks driven, damage taken on it.
@@ -12622,12 +12655,18 @@ local function capture_route_probe(state, world, info, pill, pid, tmx, tmy)
       sim_path, exit_start, exit_n = wsim.capture_exit_path(path, tmx, tmy,
         pill.mx, pill.my, C.WSIM_CAPTURE_EXIT_MAX)
     end
+    -- WSIM_CAPTURE_ENGAGED_PILLS (2026-12-16): pills in range of our tank
+    -- that shot at us lately start engaged.
+    if C.WSIM_CAPTURE_ENGAGED_PILLS then wsim.set_capture_engaged(true, now or 0) end
     wsim.snapshot(world, info, sim_path, nil)
+    if C.WSIM_CAPTURE_ENGAGED_PILLS then wsim.set_capture_engaged(false) end
     if exit_n > 0 then wsim.set_exit_start(exit_start) end
     -- WSIM_CAPTURE_REAL_MOTION (2026-12-16): real speed and turn.
     if C.WSIM_CAPTURE_REAL_MOTION then wsim.set_capture_motion(true, info) end
     local r = wsim.run(M.capture_probe_ticks(state, world, pill))
     if C.WSIM_CAPTURE_REAL_MOTION then wsim.set_capture_motion(false) end
+    -- WSIM_CAPTURE_SHELLS_IN_AIR (2026-12-16): shells already flying at us.
+    local _sa, _sh = M.capture_add_shells_in_air(r, info)
     killed = r.killed and true or false
     damage = r.damage or 0
     truncated = r.truncated and true or false

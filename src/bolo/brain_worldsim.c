@@ -545,6 +545,16 @@ void brainWorldSimAddSolid(BrainWorldSim *sim, int mx, int my) {
   sim->solid_n++;
 }
 
+void brainWorldSimSetLastPillEngaged(BrainWorldSim *sim) {
+  WSimPill *p;
+  if (!sim || sim->num_pills <= 0) return;
+  p = &sim->pills[sim->num_pills - 1];
+  p->just_seen = 1;
+  /* The run loop adds 1 before the fire test, so speed - 1 here fires on
+   * the first sim tick, the same as a pill whose reload ran out. */
+  p->reload = (uint16_t)(p->speed > 0 ? p->speed - 1 : 0);
+}
+
 void brainWorldSimAddPill(BrainWorldSim *sim, int mx, int my,
                           int health, float anger, int owner, int pill_id) {
   WSimPill *p;

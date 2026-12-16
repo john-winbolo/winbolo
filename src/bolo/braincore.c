@@ -3586,6 +3586,9 @@ static int l_wsim_add_pill(lua_State *L) {
   int owner  = (int)luaL_checkinteger(L, 5);
   int pill_id = (int)luaL_checkinteger(L, 6);
   brainWorldSimAddPill(ws, mx, my, health, anger, owner, pill_id);
+  /* 7th arg (WSIM_CAPTURE_ENGAGED_PILLS): true = the pill has already seen
+   * our tank; its first shot is due now. Absent or false = the old rule. */
+  if (lua_toboolean(L, 7)) brainWorldSimSetLastPillEngaged(ws);
   return 0;
 }
 

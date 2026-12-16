@@ -1368,6 +1368,11 @@ function M.update(state, world, info)
   end
 
   state.perc = perc
+  -- C.WSIM_CAPTURE_ENGAGED_PILLS (2026-12-16): stamp each pill that has a
+  -- shell coming at our tank, for the capture sims' engaged pills.
+  if C.WSIM_CAPTURE_ENGAGED_PILLS then
+    require("cworldsim").note_pill_fire(world, info, now, danger, shell_source_class)
+  end
   -- C.DEFEND_ALARM_V2 (Andrew, 2026-12-06): the per-tick aim streaks
   -- (defend_alarm_v2.lua), after perc.enemy_tanks is this tick's list.
   -- Knob off: not called.
