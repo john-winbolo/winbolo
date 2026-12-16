@@ -717,6 +717,7 @@ static const UnitTestEntry s_tests[] = {
     { "bothost_ds_child_where", run_bothost_ds_child_where },
     { "bothost_ds_child_first_lines", run_bothost_ds_child_first_lines },
     { "bot_host_lockstep", run_bot_host_lockstep },
+    { "bot_host_lockstep_slow_seat_rests", run_bot_host_lockstep_slow_seat_rests },
     { "bothost_child_seccomp", run_bothost_child_seccomp },
     { "bothost_child_stdin_full", run_bothost_child_stdin_full },
     { "bothost_child_dgram_ring", run_bothost_child_dgram_ring },

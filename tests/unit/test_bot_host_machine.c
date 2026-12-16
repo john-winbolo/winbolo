@@ -384,6 +384,128 @@ int run_bot_host_machine_join_wait(void) {
  * the child's seats are waited for; a new input of each meets the wait; a
  * missing one waits until the timeout, then the tick goes on (LATE); no
  * seat, or a wait of 0, never waits. */
+/* A seat whose brain is slower than the ticks is not waited for in each
+ * tick: after its timeouts it rests, then it is tried again. */
+static void lsTick(BotHostLockstep *ls, const bool *on, uint32_t *cnt,
+                   int seat, bool inTime, bool sendsAfter, int *waits,
+                   int *rests) {
+    botHostLockstepArm(ls, on, cnt, BOT_HOST_LOCKSTEP_SEATS);
+    if (ls->want[seat]) (*waits)++;
+    if (inTime) cnt[seat]++;
+    *rests += botHostLockstepEnd(ls, cnt, BOT_HOST_LOCKSTEP_SEATS);
+    if (!inTime && sendsAfter) cnt[seat]++;   /* after the timeout */
+}
+
+int run_bot_host_lockstep_slow_seat_rests(void) {
+    BotHostLockstep ls;
+    bool on[BOT_HOST_LOCKSTEP_SEATS];
+    uint32_t cnt[BOT_HOST_LOCKSTEP_SEATS];
+    int waits = 0, rests = 0, i;
+
+    memset(on, 0, sizeof(on));
+    memset(cnt, 0, sizeof(cnt));
+    on[2] = on[5] = true;
+    botHostLockstepReset(&ls);
+    /* Both seats send in time for a while: each is waited for each tick. */
+    botHostLockstepArm(&ls, on, cnt, BOT_HOST_LOCKSTEP_SEATS);
+    cnt[2]++; cnt[5]++;
+    for (i = 0; i < 10; i++) {
+        botHostLockstepArm(&ls, on, cnt, BOT_HOST_LOCKSTEP_SEATS);
+        UT_ASSERT(ls.want[2] && ls.want[5]);
+        cnt[2]++; cnt[5]++;
+        UT_ASSERT(botHostLockstepEnd(&ls, cnt, BOT_HOST_LOCKSTEP_SEATS) == 0);
+    }
+    /* Seat 2 now sends each move after the timeout. Seat 5 stays in time. */
+    for (i = 0; i < BOT_HOST_LOCKSTEP_LATE_ARMS - 1; i++) {
+        botHostLockstepArm(&ls, on, cnt, BOT_HOST_LOCKSTEP_SEATS);
+        UT_ASSERT(ls.want[2]);
+        cnt[5]++;
+        UT_ASSERT(botHostLockstepMissing(&ls, cnt,
+                                         BOT_HOST_LOCKSTEP_SEATS) == 1);
+        UT_ASSERT(botHostLockstepEnd(&ls, cnt, BOT_HOST_LOCKSTEP_SEATS) == 0);
+        cnt[2]++;
+        UT_ASSERT(!botHostLockstepResting(&ls, 2));
+    }
+    botHostLockstepArm(&ls, on, cnt, BOT_HOST_LOCKSTEP_SEATS);
+    cnt[5]++;
+    UT_ASSERT_MSG(botHostLockstepEnd(&ls, cnt, BOT_HOST_LOCKSTEP_SEATS) == 1,
+                  "the rest did not start at timeout %d in a row",
+                  BOT_HOST_LOCKSTEP_LATE_ARMS);
+    cnt[2]++;
+    UT_ASSERT(botHostLockstepResting(&ls, 2));
+    UT_ASSERT(!botHostLockstepResting(&ls, 5));
+    /* During the rest only seat 5 is waited for. */
+    for (i = 0; i < BOT_HOST_LOCKSTEP_REST_ARMS; i++) {
+        botHostLockstepArm(&ls, on, cnt, BOT_HOST_LOCKSTEP_SEATS);
+        UT_ASSERT_MSG(!ls.want[2], "seat 2 waited for at rest arm %d", i);
+        UT_ASSERT(ls.want[5] && ls.wanted == 1);
+        cnt[5]++;
+        UT_ASSERT(botHostLockstepEnd(&ls, cnt, BOT_HOST_LOCKSTEP_SEATS) == 0);
+        cnt[2]++;
+    }
+    /* Then it is waited for again; one more timeout and it rests again. */
+    botHostLockstepArm(&ls, on, cnt, BOT_HOST_LOCKSTEP_SEATS);
+    UT_ASSERT(ls.want[2]);
+    cnt[5]++;
+    UT_ASSERT(botHostLockstepEnd(&ls, cnt, BOT_HOST_LOCKSTEP_SEATS) == 1);
+    cnt[2]++;
+    UT_ASSERT(botHostLockstepResting(&ls, 2));
+
+    /* A brain that stays slow costs about one timeout in each
+     * REST_ARMS ticks. */
+    waits = rests = 0;
+    for (i = 0; i < 1000; i++) {
+        lsTick(&ls, on, cnt, 2, false, true, &waits, &rests);
+    }
+    UT_ASSERT_MSG(waits <= 1000 / BOT_HOST_LOCKSTEP_REST_ARMS + 1,
+                  "a slow seat was waited for %d times in 1000 ticks", waits);
+
+    /* A brain in time again is waited for each tick again. */
+    waits = rests = 0;
+    for (i = 0; i < 200; i++) {
+        lsTick(&ls, on, cnt, 2, true, false, &waits, &rests);
+    }
+    UT_ASSERT_MSG(waits >= 200 - BOT_HOST_LOCKSTEP_REST_ARMS - 1,
+                  "a seat in time again was waited for only %d of 200", waits);
+    UT_ASSERT(rests == 0);
+
+    /* Late each second tick: it rests too, after a short time. */
+    botHostLockstepReset(&ls);
+    botHostLockstepArm(&ls, on, cnt, BOT_HOST_LOCKSTEP_SEATS);
+    cnt[2]++; cnt[5]++;
+    waits = rests = 0;
+    for (i = 0; i < 40 && rests == 0; i++) {
+        lsTick(&ls, on, cnt, 2, (i & 1) != 0, true, &waits, &rests);
+    }
+    UT_ASSERT_MSG(rests == 1, "late each second tick: no rest in 40 ticks");
+
+    /* One timeout among many waits met: no rest. */
+    botHostLockstepReset(&ls);
+    botHostLockstepArm(&ls, on, cnt, BOT_HOST_LOCKSTEP_SEATS);
+    cnt[2]++; cnt[5]++;
+    waits = rests = 0;
+    for (i = 0; i < 600; i++) {
+        lsTick(&ls, on, cnt, 2, (i % 4) != 0, true, &waits, &rests);
+    }
+    UT_ASSERT_MSG(rests == 0, "late one tick in four: it rested %d times",
+                  rests);
+    UT_ASSERT(waits == 600);
+
+    /* A seat that leaves the child and comes back starts with no score. */
+    for (i = 0; i < BOT_HOST_LOCKSTEP_LATE_ARMS; i++) {
+        lsTick(&ls, on, cnt, 2, false, true, &waits, &rests);
+    }
+    UT_ASSERT(botHostLockstepResting(&ls, 2));
+    on[2] = false;
+    botHostLockstepArm(&ls, on, cnt, BOT_HOST_LOCKSTEP_SEATS);
+    UT_ASSERT(!botHostLockstepResting(&ls, 2));
+    UT_ASSERT(ls.lateScore[2] == 0);
+    UT_ASSERT(!botHostLockstepResting(&ls, -1));
+    UT_ASSERT(!botHostLockstepResting(&ls, BOT_HOST_LOCKSTEP_SEATS));
+    UT_ASSERT(botHostLockstepEnd(NULL, cnt, 4) == 0);
+    return 0;
+}
+
 /* Arm twice with a new input of each "on" seat between: after this,
  * each "on" seat is a waited seat (the new-seat rule is met). */
 static void lockstepWarm(BotHostLockstep *ls, const bool *on, uint32_t *cnt,

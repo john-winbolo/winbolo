@@ -19,6 +19,18 @@
  *  its brain still loads). Its next new input makes it a
  *  waited seat again at the next arm. A new seat is waited
  *  for only after its first new input.
+ *  A seat whose brain thinks more slowly than the ticks
+ *  is not waited for during BOT_HOST_LOCKSTEP_REST_ARMS
+ *  arms. Each timeout adds 2 to the seat's late score and
+ *  each wait met in time takes 1 off; the rest starts at
+ *  2 * BOT_HOST_LOCKSTEP_LATE_ARMS, which is
+ *  BOT_HOST_LOCKSTEP_LATE_ARMS timeouts in a row, or a
+ *  brain that is late each second tick for a short time.
+ *  After the rest the seat is waited for again: one more
+ *  timeout and it rests again. So a slow brain costs one
+ *  timeout in each BOT_HOST_LOCKSTEP_REST_ARMS ticks, not
+ *  one in each tick, which made the game slow for each
+ *  player.
  *********************************************************/
 
 #ifndef BOT_HOST_LOCKSTEP_H
@@ -29,6 +41,8 @@
 
 #define BOT_HOST_LOCKSTEP_SEATS 16
 #define BOT_HOST_LOCKSTEP_IDLE_ARMS 2
+#define BOT_HOST_LOCKSTEP_LATE_ARMS 3
+#define BOT_HOST_LOCKSTEP_REST_ARMS 50
 
 typedef struct {
     bool want[BOT_HOST_LOCKSTEP_SEATS];
@@ -38,6 +52,9 @@ typedef struct {
     bool seen[BOT_HOST_LOCKSTEP_SEATS];
     uint32_t last[BOT_HOST_LOCKSTEP_SEATS];
     uint8_t idle[BOT_HOST_LOCKSTEP_SEATS];
+    /* The late score of the seat, and the arms it still rests. */
+    uint8_t lateScore[BOT_HOST_LOCKSTEP_SEATS];
+    uint8_t rest[BOT_HOST_LOCKSTEP_SEATS];
 } BotHostLockstep;
 
 /* Clear the wait and the history. */
@@ -60,6 +77,15 @@ void botHostLockstepArm(BotHostLockstep *ls, const bool *onChild,
 /* The number of armed seats with no new input since the arm. */
 int botHostLockstepMissing(const BotHostLockstep *ls,
                            const uint32_t *newCount, int n);
+
+/* The end of an armed wait, MET or LATE: each armed seat with no new
+ * input since the arm gets 2 more late score, and each armed seat with
+ * one gets 1 less. A score of 2 * LATE_ARMS starts the seat's rest.
+ * Returns the number of seats whose rest started now. */
+int botHostLockstepEnd(BotHostLockstep *ls, const uint32_t *newCount, int n);
+
+/* True while seat i rests after its timeouts (it is not waited for). */
+bool botHostLockstepResting(const BotHostLockstep *ls, int i);
 
 /* The choice: timeoutMs <= 0 means no wait (NONE). */
 BotHostLockstepStep botHostLockstepStep(int missing, int wanted,

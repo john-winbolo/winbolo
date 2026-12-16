@@ -1050,6 +1050,7 @@ int run_bothost_child_env_keep(void);
 int run_bothost_ds_child_where(void);
 int run_bothost_ds_child_first_lines(void);
 int run_bot_host_lockstep(void);
+int run_bot_host_lockstep_slow_seat_rests(void);
 int run_bothost_child_seccomp(void);
 int run_bothost_child_stdin_full(void);
 int run_bothost_child_dgram_ring(void);

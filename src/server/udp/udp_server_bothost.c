@@ -4007,6 +4007,22 @@ double transportUdpServerLockstepWait(ServerSim *sim) {
     }
     if (step == BOT_HOST_LOCKSTEP_MET) dsLockStatMet++;
     if (step == BOT_HOST_LOCKSTEP_LATE) dsLockStatLate++;
+    if (step == BOT_HOST_LOCKSTEP_MET || step == BOT_HOST_LOCKSTEP_LATE) {
+        if (botHostLockstepEnd(&dsLock, cnt, MAX_TANKS) > 0) {
+            static uint32_t lastLogTick;
+            static bool logged;
+            /* At most one line in 30 s: a slow brain rests again and again. */
+            if (!logged || udpServer.tickCount - lastLogTick >= 1500u) {
+                logged = true;
+                lastLogTick = udpServer.tickCount;
+                fprintf(stderr, "[bothost] a bot in the server's child keeps "
+                                "sending its move later than the %d ms the "
+                                "server waits; the server does not wait for "
+                                "it for the next %d ticks\n",
+                        dsLockWaitMs, BOT_HOST_LOCKSTEP_REST_ARMS);
+            }
+        }
+    }
     dsLockStatWaitMs += waited;
     return waited;
 }

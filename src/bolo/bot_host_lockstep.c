@@ -39,6 +39,8 @@ void botHostLockstepArm(BotHostLockstep *ls, const bool *onChild,
             /* Not the child's seat now: forget it. When it comes
              * back, it waits for its first new input. */
             ls->seen[i] = false;
+            ls->lateScore[i] = 0;
+            ls->rest[i] = 0;
             continue;
         }
         if (!ls->seen[i]) {
@@ -50,6 +52,13 @@ void botHostLockstepArm(BotHostLockstep *ls, const bool *onChild,
             ls->idle[i] = 0;
         } else if (ls->idle[i] < BOT_HOST_LOCKSTEP_IDLE_ARMS) {
             ls->idle[i]++;
+        }
+        if (ls->rest[i] > 0) {
+            /* It rests after its timeouts. After the last arm of the rest
+             * it is waited for again (its score is one timeout below the
+             * limit). */
+            ls->rest[i]--;
+            continue;
         }
         if (ls->idle[i] < BOT_HOST_LOCKSTEP_IDLE_ARMS) {
             ls->want[i] = true;
@@ -75,6 +84,39 @@ int botHostLockstepMissing(const BotHostLockstep *ls,
     }
     /* A seat past n (it left the table) is no longer waited for. */
     return missing;
+}
+
+int botHostLockstepEnd(BotHostLockstep *ls, const uint32_t *newCount, int n) {
+    int i, started = 0;
+    if (ls == NULL || newCount == NULL) {
+        return 0;
+    }
+    if (n > BOT_HOST_LOCKSTEP_SEATS) {
+        n = BOT_HOST_LOCKSTEP_SEATS;
+    }
+    for (i = 0; i < n; i++) {
+        if (!ls->want[i]) {
+            continue;
+        }
+        if (newCount[i] != ls->base[i]) {
+            if (ls->lateScore[i] > 0) {
+                ls->lateScore[i]--;
+            }
+            continue;
+        }
+        ls->lateScore[i] += 2;
+        if (ls->lateScore[i] >= 2 * BOT_HOST_LOCKSTEP_LATE_ARMS) {
+            ls->rest[i] = BOT_HOST_LOCKSTEP_REST_ARMS;
+            ls->lateScore[i] = 2 * BOT_HOST_LOCKSTEP_LATE_ARMS - 2;
+            started++;
+        }
+    }
+    return started;
+}
+
+bool botHostLockstepResting(const BotHostLockstep *ls, int i) {
+    return ls != NULL && i >= 0 && i < BOT_HOST_LOCKSTEP_SEATS &&
+           ls->rest[i] > 0;
 }
 
 BotHostLockstepStep botHostLockstepStep(int missing, int wanted,

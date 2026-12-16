@@ -6763,6 +6763,7 @@ set(_unit_test_names
     bothost_ds_child_where
     bothost_ds_child_first_lines
     bot_host_lockstep
+    bot_host_lockstep_slow_seat_rests
     bothost_child_seccomp
     bothost_child_stdin_full
     bothost_child_dgram_ring
