@@ -120,6 +120,7 @@ baseline scenario.
 | [docs/BUILDING.md](docs/BUILDING.md) | Building, packaging and releasing on every platform |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | How the source is split into layers, and which directories may include which headers |
 | [docs/SERVER_OPTIONS.md](docs/SERVER_OPTIONS.md) | Every command-line option of the dedicated server, `WinBoloDS` |
+| [docs/BOT_HOSTS.md](docs/BOT_HOSTS.md) | Bot Hosts: running a server's bots on other computers and on players' computers |
 | [docs/TOOLS.md](docs/TOOLS.md) | Developer tools that are not part of a normal build |
 | [docs/SCENARIO_API.md](docs/SCENARIO_API.md) | Writing scenario scripts |
 | [docs/SKINS.md](docs/SKINS.md) | Making a skin |
