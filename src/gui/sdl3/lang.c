@@ -3422,7 +3422,7 @@ static const LangEntry langTable[] = {
     {4370, "{number} minutes"},
     {4371, "Run"},
     {4372, "Not while a game is in progress."},
-    {4627, "Not in a lobby: the runs take over the window. Use it in Settings on the menu."},
+    {4627, "Only available in Settings on the main menu."},
     {4373, "The 3D view is not available on this computer."},
     {4374, "Turn the 3D view on and restart WinBolo to run it."},
     {4375, "Tick at least one box in each group."},
