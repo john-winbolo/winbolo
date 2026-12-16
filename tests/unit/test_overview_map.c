@@ -143,9 +143,9 @@ int run_overview_regions(void) {
     int n;
 
     /* What a pillbox contributes to the region list is the subject here, so
-     * the pill category is named rather than inherited: the fixture hands out
-     * the stock rules, under which pills are on key and only the one the
-     * player is watching earns a block, and every case below claims no view.
+     * the pill category is named rather than inherited from the stock rules,
+     * so a change to those cannot move these cases; every case below claims
+     * no view.
      * Bases and allied tanks stay off, which is where the fixture leaves them.
      * test_overview_view_policy.c is where the other policies are pinned. */
     OverviewViewInputs in;
@@ -433,8 +433,8 @@ int run_overview_regions(void) {
             overviewMapReset(om);
             overviewViewInputsDefaults(&fog);
             /* The pill needs a block of its own for any of this to say
-             * anything, and the fixture's stock rules put pills on key, under
-             * which a player watching nothing gets none. */
+             * anything, so its category is named rather than left to the
+             * stock rules. */
             fog.policy[viewCategoryPill] = viewPolicyAlways;
             overviewMapUpdate(om, gs, 0, &fog, TRUE, 0, 100, 100);
             UT_ASSERT_MSG(om->hiddenActive == FALSE,
@@ -2855,8 +2855,8 @@ int run_overview_removed_item_has_no_region(void) {
     basesSetNumBases(&gs->bs, 1);
     basesSetBase(&gs->bs, &b, 1);
 
-    /* Both categories are named: the fixture's stock rules have pills on key
-     * and bases off, and this case is about a live item earning a region and
+    /* Both categories are named rather than left to the stock rules (which
+     * have bases off): this case is about a live item earning a region and
      * a removed one not, with nothing being watched. */
     OverviewViewInputs in;
     overviewViewInputsDefaults(&in);

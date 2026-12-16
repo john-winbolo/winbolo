@@ -63,8 +63,8 @@ int run_view_policy_defaults(void) {
     ServerSim *sim = make_view_sim();
     UT_ASSERT(sim != NULL);
 
-    UT_ASSERT_MSG(serverSimGetViewPolicy(sim, viewCategoryPill) == viewPolicyKey,
-                  "pill view default = %d, want key",
+    UT_ASSERT_MSG(serverSimGetViewPolicy(sim, viewCategoryPill) == viewPolicyAlways,
+                  "pill view default = %d, want always",
                   (int)serverSimGetViewPolicy(sim, viewCategoryPill));
     UT_ASSERT_MSG(serverSimGetViewPolicy(sim, viewCategoryBase) == viewPolicyOff,
                   "base view default = %d, want off",

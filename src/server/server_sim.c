@@ -335,9 +335,10 @@ static void serverSimInit(ServerSim *sim, gameType game, bool hiddenMines, int32
     sim->allowGuests         = TRUE;   /* guests may join unless the host turns it off */
     sim->ranked              = FALSE;
     sim->serverLocks         = 0;
-    /* Visibility rules. A server nobody has configured runs the classic
-     * set: a pillbox shows only while the player is watching it, and
-     * bases and allied tanks show not at all. memset would give every
+    /* Visibility rules. A server nobody has configured sends every
+     * player what each of its allied pillboxes can see, whether or not
+     * the player is watching one, and shows bases and allied tanks not
+     * at all. memset would give every
      * category viewPolicyAlways and a zero decay, so set all three.
      * This is the authority for meaning A in view_policy.h. */
     sim->viewPolicy[viewCategoryPill] = VIEW_POLICY_STOCK_PILL;
