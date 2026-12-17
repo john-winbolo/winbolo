@@ -24,6 +24,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local C   = require("constants")
 local AS  = require("ally_state")
@@ -1371,10 +1375,14 @@ do
         tostring(g1._pp_hold_since))
   local g2, ok2, e2 = run(nil, true)
   check("other job: no error", ok2, e2)
-  check("other job: PP hold (as before)", g2._pp_hold_since ~= nil)
+  if HAS_PRINT2 then
+    check("other job: PP hold (as before)", g2._pp_hold_since ~= nil)
+  end
   local g3, ok3, e3 = run(1100, false)
   check("knob off: no error", ok3, e3)
-  check("knob off: PP hold (as before)", g3._pp_hold_since ~= nil)
+  if HAS_PRINT2 then
+    check("knob off: PP hold (as before)", g3._pp_hold_since ~= nil)
+  end
 end
 
 print("12d. a replan keeps a blocker whose build order is out")

@@ -580,8 +580,14 @@ do
     local g2 = {}
     PV.capture(g2, inpo, ro, nil, nil, 0)
     local n_old = g2._pt2_viz and g2._pt2_viz.cells and g2._pt2_viz.cells[1] and #g2._pt2_viz.cells[1] or 0
-    check("shadow: finish shades more of A's ring than the old bar", n_fin > n_old,
-          string.format("%d vs %d", n_fin, n_old))
+    -- the opt/ copy has no debug drawing (strip.sh drops the viz. lines,
+    -- the viz.is_on override above too), so pt2_viz records no cells there
+    if io.open("strip.sh", "r") == nil then
+      print("  skip shadow cell check: viz is stripped in this copy")
+    else
+      check("shadow: finish shades more of A's ring than the old bar", n_fin > n_old,
+            string.format("%d vs %d", n_fin, n_old))
+    end
     print(string.format("    finish so=(%.2f,%.2f) deg=%.1f plan=%d | old so=(%.2f,%.2f) deg=%.1f plan=%d | shadow %d vs %d",
       bf.cx, bf.cy, bf.deg, #bf.plan, bo.cx, bo.cy, bo.deg, #bo.plan, n_fin, n_old))
   end

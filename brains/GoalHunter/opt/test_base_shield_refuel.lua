@@ -21,6 +21,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local LOG = {}
 package.loaded["print2"] = setmetatable({ set_tick = function() end }, {
@@ -181,9 +185,11 @@ do
   B.set_mode(st, w, inf, goal)
   check("b.mode not base_shield", st.builder.mode ~= "base_shield", st.builder.mode)
   B.set_mode(st, w, inf, goal)
-  check("BASE_SHIELD_NO_EXIT logged once",
-        count_log("^BASE_SHIELD_NO_EXIT t=2400 base=%(100,100%) wall=%(100,99%)$") == 1
-        and count_log("BASE_SHIELD_NO_EXIT") == 1, count_log("BASE_SHIELD_NO_EXIT"))
+  if HAS_PRINT2 then
+    check("BASE_SHIELD_NO_EXIT logged once",
+          count_log("^BASE_SHIELD_NO_EXIT t=2400 base=%(100,100%) wall=%(100,99%)$") == 1
+          and count_log("BASE_SHIELD_NO_EXIT") == 1, count_log("BASE_SHIELD_NO_EXIT"))
+  end
   -- one river square is enough to drive off
   reset(true)
   TER[BY * 256 + (BX + 1)] = C.T_BUILDING

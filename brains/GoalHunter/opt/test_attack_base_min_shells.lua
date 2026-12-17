@@ -114,8 +114,9 @@ local function slurp(f)
   local h = assert(io.open(f, "rb")); local s = h:read("*a"); h:close(); return s
 end
 local gsrc = slurp("goals.lua")
+-- \r?: lua_strip writes the opt/ copy of goals.lua with CRLF line ends
 check("goal_selection skips gated rows",
-      gsrc:find("if C.ATTACK_BASE_MIN_SHELLS_GATE and entry.goal\n%s*and M.base_take_shell_gated%(state.goal, entry.goal, info.shells, world%) then") ~= nil)
+      gsrc:find("if C.ATTACK_BASE_MIN_SHELLS_GATE and entry.goal\r?\n%s*and M.base_take_shell_gated%(state.goal, entry.goal, info.shells, world%) then") ~= nil)
 local isrc = slurp("init.lua")
 check("init.lua startup neutral capture is not gated",
       isrc:find("ATTACK_BASE_MIN_SHELLS_GATE never gates this", 1, true) ~= nil

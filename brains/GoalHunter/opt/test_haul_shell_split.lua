@@ -25,6 +25,10 @@ for _, a in ipairs(arg or {}) do
   if v then SRC = v end
 end
 package.path = (SRC and (SRC .. "/?.lua;") or "") .. "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 if math.atan2 then
   local _a1, _a2 = math.atan, math.atan2
@@ -301,10 +305,14 @@ do
   haul({ state = st, carry = 0, objects = { shell_target() }, goal = goal("blitz_wait", { _blitz = true }) })
   local n = 0
   for _, l in ipairs(LOG) do if l:find("^HAUL_SHELL ") then n = n + 1 end end
-  check("one line for two firing calls", n == 1, n)
+  if HAS_PRINT2 then
+    check("one line for two firing calls", n == 1, n)
+  end
   local line
   for _, l in ipairs(LOG) do if l:find("^HAUL_SHELL ") then line = l end end
-  check("  line fields", line and line:find("kind=no_blocker src=pill#4 sub=blitz_wait level=0.25 carry=0 pretend=true armour=40 at=(100,100)", 1, true) ~= nil, line)
+  if HAS_PRINT2 then
+    check("  line fields", line and line:find("kind=no_blocker src=pill#4 sub=blitz_wait level=0.25 carry=0 pretend=true armour=40 at=(100,100)", 1, true) ~= nil, line)
+  end
   haul({ state = st, carry = 0, goal = goal("blitz_wait", { _blitz = true }) })
   check("calm clears the edge", st._haul_shell_key == nil, st._haul_shell_key)
 end

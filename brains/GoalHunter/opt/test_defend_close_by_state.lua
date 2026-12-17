@@ -19,6 +19,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local LOG = {}
 local function cap(...)
@@ -129,7 +133,9 @@ do
   check("  pool: goal has no close_interrupt", d and d.goal.close_interrupt == nil)
   local l
   for _, s in ipairs(LOG) do if has(s, "DEFEND_ALARM_ON") then l = s end end
-  check("  pool: DEFEND_ALARM_ON without close_interrupt", l and not has(l, "close_interrupt"), l)
+  if HAS_PRINT2 then
+    check("  pool: DEFEND_ALARM_ON without close_interrupt", l and not has(l, "close_interrupt"), l)
+  end
   -- Capture pill reposition (an old close-interrupt goal) is NOT a defending
   -- state either: alarm ON.
   on = status(state({ kind = "capture_pill", reposition = true, substate = "reposition_nav",
@@ -241,8 +247,10 @@ do
   check("pool during the hold: no defend row", ok and d == nil, ok and d or d)
   local l
   for _, s in ipairs(LOG) do if has(s, "DEFEND_ALARM_OFF") then l = s end end
-  check("  DEFEND_ALARM_OFF REJECT alarm_off:arrive_hold(50 left)",
-        has(l, "REJECT alarm_off:arrive_hold(50 left)"), l)
+  if HAS_PRINT2 then
+    check("  DEFEND_ALARM_OFF REJECT alarm_off:arrive_hold(50 left)",
+          has(l, "REJECT alarm_off:arrive_hold(50 left)"), l)
+  end
   -- Hold ticks 0: no stamp.
   local h0 = C.DEFEND_ALARM_ARRIVE_HOLD_TICKS
   C.DEFEND_ALARM_ARRIVE_HOLD_TICKS = 0

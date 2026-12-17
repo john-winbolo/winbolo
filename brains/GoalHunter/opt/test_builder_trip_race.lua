@@ -52,6 +52,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local LOG = {}
 local function cap(...)
@@ -375,10 +379,12 @@ do
   check("danger 13/21", r and r.nd == 13 and r.nt == 21, r and (r.nd .. "/" .. r.nt))
   check("refused (0.62 > 0.50)", r and r.refuse == true)
   check("deny true", BKO.deny(st, tinfo(), NOW, "farm", 110, 128) == true)
-  check("log line",
-        logged("^BUILDER_TRIP_RACE t=%d+ job=farm dest=%(110,128%) danger=0.62 %(13/21%) max=0.50 enemy=p1 push=0.0 shells=0"
-               .. (FAST and " skip=0 reuse=%d astar=%d" or "") .. " us=%d+ %-> refuse$"),
-        LOG[1])
+  if HAS_PRINT2 then
+    check("log line",
+          logged("^BUILDER_TRIP_RACE t=%d+ job=farm dest=%(110,128%) danger=0.62 %(13/21%) max=0.50 enemy=p1 push=0.0 shells=0"
+                 .. (FAST and " skip=0 reuse=%d astar=%d" or "") .. " us=%d+ %-> refuse$"),
+          LOG[1])
+  end
 end
 
 -- ── 4. walls ─────────────────────────────────────────────────────────────
@@ -549,7 +555,9 @@ do
   check("no ok line without BRAIN_DEBUG_MODE", #LOG == 0, LOG[1])
   _G.BRAIN_DEBUG_MODE = true
   BKO.deny(tstate({ { 1, 110, 160 } }), tinfo(), NOW, "farm", 110, 128)
-  check("ok line under BRAIN_DEBUG_MODE", logged("danger=0.00 %(0/21%).*%-> ok$"), LOG[1])
+  if HAS_PRINT2 then
+    check("ok line under BRAIN_DEBUG_MODE", logged("danger=0.00 %(0/21%).*%-> ok$"), LOG[1])
+  end
   _G.BRAIN_DEBUG_MODE = nil
   -- The keep-out (6) still wins first: enemy 5 from the target.
   LOG = {}
@@ -599,8 +607,10 @@ do
   ASTAR_CALLS = 0
   BKO.deny(st2, tinfo(), NOW, "farm", 103, 128)
   check("no A* with the knob off", ASTAR_CALLS == 0, ASTAR_CALLS)
-  check("BUILDER_TRIP_LIMIT line, not RACE",
-        logged("^BUILDER_TRIP_LIMIT") and not logged("^BUILDER_TRIP_RACE"), LOG[1])
+  if HAS_PRINT2 then
+    check("BUILDER_TRIP_LIMIT line, not RACE",
+          logged("^BUILDER_TRIP_LIMIT") and not logged("^BUILDER_TRIP_RACE"), LOG[1])
+  end
   C.BUILDER_TRIP_RACE = true
 end
 
@@ -874,7 +884,9 @@ do
   _G.BRAIN_DEBUG_MODE = true; LOG = {}
   BKO.deny(tstate({ { 1, 110, 170 } }), tinfo(), NOW, "farm", 110, 128)
   _G.BRAIN_DEBUG_MODE = nil
-  check("log: skip=1 reuse=0 astar=0", logged(" skip=1 reuse=0 astar=0 us=%d+ %-> ok$"), LOG[1])
+  if HAS_PRINT2 then
+    check("log: skip=1 reuse=0 astar=0", logged(" skip=1 reuse=0 astar=0 us=%d+ %-> ok$"), LOG[1])
+  end
   -- Knob off: an A* every tick, no counts in the result.
   C.BUILDER_TRIP_RACE_FAST = false
   local so = tstate({ { 1, 110, 136 } })
@@ -1054,12 +1066,16 @@ if C.BUILDER_TRIP_RACE_FAST then
   BKO.trip(st, inf, 110, 128)
   st.tick = st.tick + 1
   BKO.trip(st, tinfo(), 110, 128)
-  check("one path line for one A* (cache reuse logs none)", n_path() == 1, n_path())
+  if HAS_PRINT2 then
+    check("one path line for one A* (cache reuse logs none)", n_path() == 1, n_path())
+  end
   local l = ""
   for _, x in ipairs(LOG) do if x:find("^BUILDER_TRIP_RACE_PATH ") then l = x end end
-  check("path line fields",
-        l:find(" enemy=p1 start=%(110%.%d,136%.%d%) pushed=%(") and l:find(" target=%(110,128%) cap=")
-        and l:find(" reached=%a+ danger=%d+/21 path=110,136@0;") and l:find(" trip=[%d,@:;]+ grid="), l)
+  if HAS_PRINT2 then
+    check("path line fields",
+          l:find(" enemy=p1 start=%(110%.%d,136%.%d%) pushed=%(") and l:find(" target=%(110,128%) cap=")
+          and l:find(" reached=%a+ danger=%d+/21 path=110,136@0;") and l:find(" trip=[%d,@:;]+ grid="), l)
+  end
   _G.BRAIN_DEBUG_MODE = nil
   clear_map()
 end
@@ -1175,12 +1191,16 @@ do
   BKO.trip(sd, tinfo(), 110, 128)
   sd.tick = sd.tick + 1
   BKO.trip(sd, tinfo(), 110, 128)
-  check("one REACH line per flood", n_reach() == 1, n_reach())
+  if HAS_PRINT2 then
+    check("one REACH line per flood", n_reach() == 1, n_reach())
+  end
   local l = ""
   for _, x in ipairs(LOG) do if x:find("^BUILDER_TRIP_RACE_REACH ") then l = x end end
-  check("REACH line fields",
-        l:find(" enemy=p1 start=%(110%.5,136%.5%) pushed=%(110%.5,136%.5%) target=%(110,128%) cap=%d+ danger=%d+/7 union=%d+ reached=%d+ flood_us=%d+ win_us=%d+ samples=103,128@50:[01];")
-        and l:find(" shooters=[%d,@>;]+ reach=") and l:find("110,136@0"), l:sub(1, 300))
+  if HAS_PRINT2 then
+    check("REACH line fields",
+          l:find(" enemy=p1 start=%(110%.5,136%.5%) pushed=%(110%.5,136%.5%) target=%(110,128%) cap=%d+ danger=%d+/7 union=%d+ reached=%d+ flood_us=%d+ win_us=%d+ samples=103,128@50:[01];")
+          and l:find(" shooters=[%d,@>;]+ reach=") and l:find("110,136@0"), l:sub(1, 300))
+  end
   _G.BRAIN_DEBUG_MODE = nil
   C.BUILDER_TRIP_RACE_FAST = fast0
   clear_map()
@@ -1341,8 +1361,10 @@ do
   BKO.trip(sd, tinfo(), 110, 128)
   local l = ""
   for _, x in ipairs(LOG) do if x:find("^BUILDER_TRIP_RACE_REACH ") then l = x end end
-  check("REACH line: land=M20 dir=0 and /L= on the shooters",
-        l:find(" cap=320 land=M20 dir=0 danger=") and l:find("/L=%d+"), l:sub(1, 200))
+  if HAS_PRINT2 then
+    check("REACH line: land=M20 dir=0 and /L= on the shooters",
+          l:find(" cap=320 land=M20 dir=0 danger=") and l:find("/L=%d+"), l:sub(1, 200))
+  end
   _G.BRAIN_DEBUG_MODE = nil
   -- The race memory keeps the heading.
   local sm2 = tstate({ { 1, 110, 136, dir = 77 } })
@@ -1445,11 +1467,15 @@ do
     local no = BKO.deny(st, info, st.tick, "pool:farm", 110, 128)
     R.nocache = nil
     check("meet: deny = false (send)", no == false)
-    check("meet: TRIP_PROJECT_NAV line plan=meet reason= t_out= stuck=",
-          logged("^TRIP_PROJECT_NAV t=%d+ job=pool:farm dest=%(110,128%) plan=meet reason=nav_unsafe%+meet_safe t_out=180 stuck=false"))
+    if HAS_PRINT2 then
+      check("meet: TRIP_PROJECT_NAV line plan=meet reason= t_out= stuck=",
+            logged("^TRIP_PROJECT_NAV t=%d+ job=pool:farm dest=%(110,128%) plan=meet reason=nav_unsafe%+meet_safe t_out=180 stuck=false"))
+    end
     BKO.trip_start(st, info, 110, 128, st.tick)
     check("meet: trip record on the meet plan", st._trip_out and st._trip_out.meet == "nav_unsafe+meet_safe")
-    check("meet: send line", logged("^TRIP_PROJECT_NAV t=%d+ send dest=%(110,128%) plan=meet"))
+    if HAS_PRINT2 then
+      check("meet: send line", logged("^TRIP_PROJECT_NAV t=%d+ send dest=%(110,128%) plan=meet"))
+    end
     st._lgm_dispatch = { tick = st.tick }
     info.man_status = C.LGM_MOVING
     st.goal = { kind = "farm" }
@@ -1471,8 +1497,10 @@ do
     BKO.trip_start(s2, info, 110, 128, s2.tick)
     check("current: record without meet", s2._trip_out and s2._trip_out.meet == nil)
     BKO.trip_start(s2, info, 111, 128, s2.tick)
-    check("unchecked send: projected at the send, exempt record",
-          s2._trip_out and s2._trip_out.mx == 111 and logged("^TRIP_PROJECT_NAV t=%d+ send exempt dest=%(111,128%)"))
+    if HAS_PRINT2 then
+      check("unchecked send: projected at the send, exempt record",
+            s2._trip_out and s2._trip_out.mx == 111 and logged("^TRIP_PROJECT_NAV t=%d+ send exempt dest=%(111,128%)"))
+    end
     -- An exempt send both plans refuse (p1 by the path, static unsafe):
     -- it goes anyway; the record takes the meet plan (+exempt).
     local s3 = tstate({ { 1, 115, 140 } })
@@ -1529,16 +1557,20 @@ do
     BKO.trip_update(st, info, t0 + 40)               -- on the square: reach
     check("live: reach tick kept", st._trip_out.reach_tick == t0 + 40)
     BKO.trip_update(st, info, t0 + 50)               -- work: sample, safe
-    check("live: work phase sample, safe", st._trip_out.meet == nil
-          and logged("^TRIP_PROJECT_NAV t=%d+ live dest=%(110,128%) phase=work on=sample plan=current reason=safe"))
+    if HAS_PRINT2 then
+      check("live: work phase sample, safe", st._trip_out.meet == nil
+            and logged("^TRIP_PROJECT_NAV t=%d+ live dest=%(110,128%) phase=work on=sample plan=current reason=safe"))
+    end
     BKO.trip_update(st, info, t0 + 100)              -- back: first distance
     BKO.trip_update(st, info, t0 + 150)              -- same distance: 1
     check("live: one sample with no progress, still current", st._trip_out.np == 1 and st._trip_out.meet == nil)
     BKO.trip_update(st, info, t0 + 175)              -- not a sample: nothing
     check("live: no recheck between samples", st._trip_out.np == 1)
     BKO.trip_update(st, info, t0 + 200)              -- 2 in a row: meet
-    check("live: 2 samples with no progress -> meet", st._trip_out.meet == "no_progress"
-          and logged("plan=meet reason=no_progress .* np=2 %-> rescue_lgm"))
+    if HAS_PRINT2 then
+      check("live: 2 samples with no progress -> meet", st._trip_out.meet == "no_progress"
+            and logged("plan=meet reason=no_progress .* np=2 %-> rescue_lgm"))
+    end
     -- Progress resets the count.
     local s2 = tstate({ { 1, 160, 170 } })
     s2._lgm_dispatch = { tick = t0 }
@@ -1558,8 +1590,10 @@ do
     R.nocache = true
     BKO.trip_update(s3, info, t0 + 7)
     R.nocache = nil
-    check("live: nav change rechecks, unsafe -> meet", s3._trip_out.meet == "unsafe"
-          and logged("^TRIP_PROJECT_NAV t=%d+ live dest=%(110,128%) phase=out on=nav plan=meet reason=unsafe"))
+    if HAS_PRINT2 then
+      check("live: nav change rechecks, unsafe -> meet", s3._trip_out.meet == "unsafe"
+            and logged("^TRIP_PROJECT_NAV t=%d+ live dest=%(110,128%) phase=out on=nav plan=meet reason=unsafe"))
+    end
     -- The builder dead: the record ends.
     info.man_status = C.LGM_DEAD
     BKO.trip_update(s3, info, t0 + 8)
@@ -1588,7 +1622,9 @@ do
     check("live: the nav trimmed as the tank drives, no recheck", #LOG == n1, #LOG .. " vs " .. n1)
     st.pf = { path_chain = line(100, 128, 94, 128) }
     BKO.trip_update(st, info, t0 + 9)
-    check("live: nav end moves, recheck", #LOG == n1 + 1 and logged("on=nav"), #LOG .. " vs " .. n1)
+    if HAS_PRINT2 then
+      check("live: nav end moves, recheck", #LOG == n1 + 1 and logged("on=nav"), #LOG .. " vs " .. n1)
+    end
   end
   -- Live stuck (refit_ffdrop_g45): the tank's nav ends in a river at
   -- (96,128); river x = 96..97. His walk back stops at x = 98, 1.5 squares
@@ -1609,10 +1645,12 @@ do
     R.nocache = true
     BKO.trip_update(st, info, t0 + 7)
     R.nocache = nil
-    check("live: the tank stops in a river past his reach -> stuck, meet",
-          st._trip_out.meet == "stuck"
-          and logged("^TRIP_PROJECT_NAV t=%d+ live dest=%(110,128%) phase=work on=nav plan=meet reason=stuck .*stuck=true"),
-          st._trip_out.meet)
+    if HAS_PRINT2 then
+      check("live: the tank stops in a river past his reach -> stuck, meet",
+            st._trip_out.meet == "stuck"
+            and logged("^TRIP_PROJECT_NAV t=%d+ live dest=%(110,128%) phase=work on=nav plan=meet reason=stuck .*stuck=true"),
+            st._trip_out.meet)
+    end
     clear_map()
   end
   -- Knob off: no proj, the old race.

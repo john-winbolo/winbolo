@@ -21,6 +21,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local C      = require("constants")
 C.REPAIR_BOOST, C.REPAIR_SMALL_TOPUP = false, false
@@ -157,9 +161,11 @@ do
   local goal = take_goal()
   local started = A.gpb_start(st, w, info_at(160, 104, 0), goal, NOW)
   check("in_use == cap: no fetch", started == false and goal.kind == "attack_pill")
-  check("log: skip=team_cap in_use=1 team_pills=4 cap=1",
-        last_log():find("skip=team_cap", 1, true) and last_log():find("in_use=1 team_pills=4 cap=1", 1, true),
-        last_log())
+  if HAS_PRINT2 then
+    check("log: skip=team_cap in_use=1 team_pills=4 cap=1",
+          last_log():find("skip=team_cap", 1, true) and last_log():find("in_use=1 team_pills=4 cap=1", 1, true),
+          last_log())
+  end
   -- the same ally not on a take: its pill is a reserve, not in use
   ally_state.set_info(1, NOW, { goal = "refuel", carry = "70" })
   iu = A.gpb_team(st, w, info_at(160, 104, 0), NOW)
@@ -261,7 +267,9 @@ do
   LOG = {}
   local started = A.gpb_start(st, w, info_at(160, 104, 0), goal, NOW)
   check("blitz with only us: fetch starts", started == true and st._gpb ~= nil)
-  check("log: blitz_n=1", last_log():find("blitz_n=1", 1, true), last_log())
+  if HAS_PRINT2 then
+    check("log: blitz_n=1", last_log():find("blitz_n=1", 1, true), last_log())
+  end
   -- mid-fetch: the commander's squad target is the take; no member yet
   st.squad_blitz_target = 2
   local info = info_at(160, 104, 0)
@@ -272,12 +280,16 @@ do
   A.gpb_tick(st, w, info, NOW + 60)
   check("member joined: fetch ends (blitz)", st._gpb == nil and goal.kind == "attack_pill"
         and goal._gpb_resume == true, goal.kind)
-  check("log: result=blitz blitz_n=2", last_log():find("result=blitz", 1, true)
-        and last_log():find("blitz_n=2", 1, true), last_log())
+  if HAS_PRINT2 then
+    check("log: result=blitz blitz_n=2", last_log():find("result=blitz", 1, true)
+          and last_log():find("blitz_n=2", 1, true), last_log())
+  end
   -- a 2-tank blitz at start: skip
   st = new_state(); goal = take_goal(); goal._blitz = true
   started = A.gpb_start(st, w, info_at(160, 104, 0), goal, NOW + 100)
-  check("2-tank blitz: skip=blitz", started == false and last_log():find("skip=blitz", 1, true), last_log())
+  if HAS_PRINT2 then
+    check("2-tank blitz: skip=blitz", started == false and last_log():find("skip=blitz", 1, true), last_log())
+  end
   -- a negotiating ally does not count
   ally_state.set_info(1, NOW, { goal = "attack_pill", target = "2", role = "s", cmdr = "0", sqst = "nego" })
   st = new_state(); goal = take_goal(); goal._blitz = true

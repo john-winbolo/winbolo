@@ -18,6 +18,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local LOG = {}
 local function cap(s) LOG[#LOG + 1] = tostring(s) end
@@ -150,7 +154,9 @@ do
   check("  PLACE_DEEP_SEA_REJECT site=front_fallback line", s ~= nil, LOG[#LOG])
   check("  the line names the pick", s and s:find("%-> best=%(150,120%)") ~= nil, s)
   s = logged("^PLACE_FALLBACK t=30500 step=1 band=2 .* deep_sea=%d+")
-  check("  PLACE_FALLBACK reason has deep_sea=N", s ~= nil, logged("^PLACE_FALLBACK t="))
+  if HAS_PRINT2 then
+    check("  PLACE_FALLBACK reason has deep_sea=N", s ~= nil, logged("^PLACE_FALLBACK t="))
+  end
 end
 
 -- ── 3. knob off (mast): the old pick ─────────────────────────────────────

@@ -19,6 +19,10 @@ for _, a in ipairs(arg or {}) do
   if v then SRC = v end
 end
 package.path = (SRC and (SRC .. "/?.lua;") or "") .. "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 if math.atan2 then
   local _a1, _a2 = math.atan, math.atan2
@@ -123,9 +127,11 @@ do
   check("1 wall: anger 0.77 holds", A.aim_cool_hold(g, wd, 0.77, 201) == true)
   check("1 wall: anger 0.766 opens (need 0.65 + 0.35 / 3 = 0.7667: 1/3 of the wait cut)",
     A.aim_cool_hold(g, wd, 0.766, 202) == false)
-  check("1 wall: AIM_COOL line", LOG[1] and LOG[1]:find(
-    "AIM_COOL t=200 walls=1 pills=0 points=5 frac=0.33 need<=0.77 anger=1.00 start=1.00", 1, true) ~= nil, LOG[1])
-  check("1 wall: edge-triggered (one line)", #LOG == 1, #LOG)
+  if HAS_PRINT2 then
+    check("1 wall: AIM_COOL line", LOG[1] and LOG[1]:find(
+      "AIM_COOL t=200 walls=1 pills=0 points=5 frac=0.33 need<=0.77 anger=1.00 start=1.00", 1, true) ~= nil, LOG[1])
+    check("1 wall: edge-triggered (one line)", #LOG == 1, #LOG)
+  end
 
   -- 1 pill (15 points): no wait at all.
   reset()
@@ -150,8 +156,10 @@ do
   WALLS = {}
   check("walls lost: anger 0.80 holds (need back to 0.65)", A.aim_cool_hold(g, wd, 0.80, 502) == true)
   check("walls lost: anger 0.70 holds", A.aim_cool_hold(g, wd, 0.70, 503) == true)
-  check("walls lost: new AIM_COOL line points=0",
-    LOG[#LOG]:find("points=0 frac=0.00 need<=0.65", 1, true) ~= nil, LOG[#LOG])
+  if HAS_PRINT2 then
+    check("walls lost: new AIM_COOL line points=0",
+      LOG[#LOG]:find("points=0 frac=0.00 need<=0.65", 1, true) ~= nil, LOG[#LOG])
+  end
 
   reset()
   g, wd = new_goal(), pill_world(52, 40, "friendly", 3)

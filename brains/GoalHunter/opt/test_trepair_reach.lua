@@ -19,6 +19,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local LOG = {}
 package.loaded["print2"] = setmetatable({ set_tick = function() end }, {
@@ -175,11 +179,15 @@ do
   check("unreachable: job ended", st._trepair_job == nil)
   local cd = st._trepair_cooldown and st._trepair_cooldown[JY * 256 + JX]
   check("unreachable: tile cooldown until t+500", cd == st.tick + 500, cd)
-  check("unreachable: one TREPAIR_DONE line",
-        count_log("^TREPAIR_DONE t=4226 tile@%(103,100%) unreachable age=1$") == 1, LOG[1])
+  if HAS_PRINT2 then
+    check("unreachable: one TREPAIR_DONE line",
+          count_log("^TREPAIR_DONE t=4226 tile@%(103,100%) unreachable age=1$") == 1, LOG[1])
+  end
   B.decide(st, w, inf, st.tick + 1)
   check("unreachable: no more sims once the job is gone", SIMS == 1, SIMS)
-  check("unreachable: still one TREPAIR_DONE line", count_log("^TREPAIR_DONE") == 1)
+  if HAS_PRINT2 then
+    check("unreachable: still one TREPAIR_DONE line", count_log("^TREPAIR_DONE") == 1)
+  end
 end
 
 print("no job / builder busy: no sim")

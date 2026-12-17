@@ -22,6 +22,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local LOG = {}
 package.loaded["print2"] = setmetatable({ set_tick = function() end }, {
@@ -183,7 +187,9 @@ for _, path in ipairs({ { "pool1", run_finalize, "^REFUEL_FINALIZE" },
   check(pname .. " B 14 tiles: runs", st ~= nil, err)
   check(pname .. " B 14 tiles: padsafe #14", pick(st) == 14, pick(st))
   l = log_has(line)
-  check(pname .. " B 14 tiles: chip", l and l:find("carrysafe{carry=1 near pick #14 padsafe dist=14.0 over #6 padhit dist=6.0}", 1, true), l)
+  if HAS_PRINT2 then
+    check(pname .. " B 14 tiles: chip", l and l:find("carrysafe{carry=1 near pick #14 padsafe dist=14.0 over #6 padhit dist=6.0}", 1, true), l)
+  end
   setup(140, 162, 20, 48)    -- #14 at 16 tiles
   st = run(1, false, nil)
   check(pname .. " B 16 tiles: today's #6", pick(st) == 6, pick(st))
@@ -197,7 +203,9 @@ for _, path in ipairs({ { "pool1", run_finalize, "^REFUEL_FINALIZE" },
   setup(140, 160, 20, 48)
   st = run(2, false, nil)    -- 2 pills: pool_cache drops refuel (other rule); read the line
   l = log_has(line)
-  check(pname .. " B carry 2: chip #14", l and l:find("carrysafe{carry=2 near pick #14", 1, true), l)
+  if HAS_PRINT2 then
+    check(pname .. " B carry 2: chip #14", l and l:find("carrysafe{carry=2 near pick #14", 1, true), l)
+  end
   st = run(1, false, 6)
   check(pname .. " B current #6: #14 over the stick", pick(st) == 14, pick(st))
 
@@ -207,8 +215,10 @@ for _, path in ipairs({ { "pool1", run_finalize, "^REFUEL_FINALIZE" },
   check(pname .. " A near job: runs", st ~= nil, err)
   check(pname .. " A near job: padsafe #14 at 30 tiles", pick(st) == 14, pick(st))
   l = log_has(line)
-  check(pname .. " A near job: chip", l and l:find("carrysafe{carry=1 builder pick #14", 1, true)
-        and l:find("job=(174,121)", 1, true), l)
+  if HAS_PRINT2 then
+    check(pname .. " A near job: chip", l and l:find("carrysafe{carry=1 builder pick #14", 1, true)
+          and l:find("job=(174,121)", 1, true), l)
+  end
   setup(140, 160, 20, 48, nil, nil, { 130, 121 })    -- job 30 tiles from #14
   st = run(1, false, nil)
   check(pname .. " A far from job: today's #6 (B would take #14)", pick(st) == 6, pick(st))
@@ -220,7 +230,9 @@ for _, path in ipairs({ { "pool1", run_finalize, "^REFUEL_FINALIZE" },
   check(pname .. " C: runs", st ~= nil, err)
   check(pname .. " C: far own padsafe #14 over neutral #6", pick(st) == 14, pick(st))
   l = log_has(line)
-  check(pname .. " C: chip far", l and l:find("carrysafe{carry=1 far pick #14 padsafe dist=30.0", 1, true), l)
+  if HAS_PRINT2 then
+    check(pname .. " C: chip far", l and l:find("carrysafe{carry=1 far pick #14 padsafe dist=30.0", 1, true), l)
+  end
   st = run(1, true, nil)     -- no padsafe base: own #14 still beats neutral #6
   check(pname .. " C no padsafe: own #14", pick(st) == 14, pick(st))
   setup(126, 176, 40, 60, "friendly", "neutral")

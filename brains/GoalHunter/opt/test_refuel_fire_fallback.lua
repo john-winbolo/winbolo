@@ -16,6 +16,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local LOG = {}
 package.loaded["print2"] = setmetatable({ set_tick = function() end }, {
@@ -143,7 +147,9 @@ do
   check("goal kept", state.goal.kind == "refuel_at_base", state.goal.kind)
   check("no clear", #CLEARED == 0, CLEARED[1])
   check("holding", RFF.holding(state, info) == true)
-  check("SHIELD_WAIT logged why=shield", logged("REFUEL_FIRE_SHIELD_WAIT.*why=shield"), LOG[1])
+  if HAS_PRINT2 then
+    check("SHIELD_WAIT logged why=shield", logged("REFUEL_FIRE_SHIELD_WAIT.*why=shield"), LOG[1])
+  end
   check("no block", not (state.blocked and state.blocked[U.mkey(PAD_X, PAD_Y)]))
   -- no forest, but enough trees: still a shield
   FORESTS = {}
@@ -156,7 +162,9 @@ do
   state.builder.mode = "base_shield"
   RFF.tick(state, world, info, NOW + 2)
   check("builder building: waits", state.goal.kind == "refuel_at_base")
-  check("why=building logged", logged("why=building"))
+  if HAS_PRINT2 then
+    check("why=building logged", logged("why=building"))
+  end
   -- the tank leaves the pad: no hold
   local info2 = { tankx = wu(PAD_X - 3), tanky = wu(PAD_Y), armour = 20, trees = 0,
                   man_status = C.LGM_INTANK }
@@ -181,7 +189,9 @@ do
   PICK = { nil, nil, nil, nil, nil, nil, { pill = pill, mx = PAD_X + 1, my = PAD_Y } }
   RFF.tick(state, world, info, NOW)
   check("wall standing: waits", state.goal.kind == "refuel_at_base")
-  check("why=wall_standing", logged("why=wall_standing"))
+  if HAS_PRINT2 then
+    check("why=wall_standing", logged("why=wall_standing"))
+  end
 end
 
 print("builder dead -> abort")
@@ -195,7 +205,9 @@ do
   -- (REFUEL_UNUSABLE_BLOCK_TICKS); off: the old 200.
   check("pad blocked (30 s with the knob, else 200)", state.blocked
         and state.blocked[U.mkey(PAD_X, PAD_Y)] == NOW + (C.REFUEL_REJECT_UNSHIELDABLE and 1500 or 200))
-  check("ABORT why=builder_dead", logged("REFUEL_FIRE_ABORT.*why=builder_dead"), LOG[#LOG])
+  if HAS_PRINT2 then
+    check("ABORT why=builder_dead", logged("REFUEL_FIRE_ABORT.*why=builder_dead"), LOG[#LOG])
+  end
 end
 
 print("no wall spot -> abort")
@@ -204,7 +216,9 @@ do
   PICK = {}
   RFF.tick(state, world, info, NOW)
   check("goal cleared", state.goal.kind == "none", state.goal.kind)
-  check("ABORT why=no_wall_spot", logged("REFUEL_FIRE_ABORT.*why=no_wall_spot"), LOG[#LOG])
+  if HAS_PRINT2 then
+    check("ABORT why=no_wall_spot", logged("REFUEL_FIRE_ABORT.*why=no_wall_spot"), LOG[#LOG])
+  end
 end
 
 print("no trees, no forest -> abort")
@@ -214,7 +228,9 @@ do
   PICK = { pill, 5, PAD_X + 1, PAD_Y, { { mx = PAD_X + 1, my = PAD_Y } }, nil }
   RFF.tick(state, world, info, NOW)
   check("goal cleared", state.goal.kind == "none", state.goal.kind)
-  check("ABORT why=no_wood", logged("REFUEL_FIRE_ABORT.*why=no_wood"), LOG[#LOG])
+  if HAS_PRINT2 then
+    check("ABORT why=no_wood", logged("REFUEL_FIRE_ABORT.*why=no_wood"), LOG[#LOG])
+  end
 end
 
 print("arrival, pill reaches the pad, no plan, no hit -> no action")
@@ -225,7 +241,9 @@ do
   RFF.tick(state, world, info, NOW)
   check("goal kept", state.goal.kind == "refuel_at_base")
   check("no abort", not logged("REFUEL_FIRE_ABORT"))
-  check("no_plan logged", logged("why=no_plan"))
+  if HAS_PRINT2 then
+    check("no_plan logged", logged("why=no_plan"))
+  end
   check("not holding", RFF.holding(state, info) == false)
   -- a later tick on the pad with no hit: nothing is checked again
   LOG = {}
@@ -242,7 +260,9 @@ do
   RFF.tick(state, world, info, NOW)
   check("goal cleared", state.goal.kind == "none", state.goal.kind)
   check("base blocked 200", state.blocked and state.blocked[U.mkey(PAD_X, PAD_Y)] == NOW + 200)
-  check("REROUTE logged with pill id", logged("REFUEL_FIRE_REROUTE.*trig=hit#7 pill#7.*base#4 route_pills=0"), LOG[#LOG])
+  if HAS_PRINT2 then
+    check("REROUTE logged with pill id", logged("REFUEL_FIRE_REROUTE.*trig=hit#7 pill#7.*base#4 route_pills=0"), LOG[#LOG])
+  end
 end
 
 print("hit on the way, no cleaner base -> keep")
@@ -254,7 +274,9 @@ do
   FIRE["60,60"] = { [7] = true }
   RFF.tick(state, world, info, NOW)
   check("goal kept", state.goal.kind == "refuel_at_base")
-  check("KEEP logged", logged("REFUEL_FIRE_KEEP.*pill#7 route_pills=1"), LOG[#LOG])
+  if HAS_PRINT2 then
+    check("KEEP logged", logged("REFUEL_FIRE_KEEP.*pill#7 route_pills=1"), LOG[#LOG])
+  end
   -- the same pill hits again: not checked again
   LOG = {}
   local calls = ROUTE_CALLS
@@ -285,7 +307,9 @@ do
   FIRE[PAD_X .. "," .. PAD_Y] = { [7] = true }
   RFF.tick(state, world, info, NOW + 1)
   check("route through fire: re-pick", state.goal.kind == "none")
-  check("REROUTE trig=route", logged("REFUEL_FIRE_REROUTE.*trig=route pill#7"), LOG[#LOG])
+  if HAS_PRINT2 then
+    check("REROUTE trig=route", logged("REFUEL_FIRE_REROUTE.*trig=route pill#7"), LOG[#LOG])
+  end
 end
 
 print("route clear: checked once only")

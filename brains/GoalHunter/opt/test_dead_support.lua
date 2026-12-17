@@ -11,6 +11,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 if math.atan2 then
   local _atan1, _atan2 = math.atan, math.atan2
@@ -162,8 +166,10 @@ do
   local goal = { kind = "explore" }
   local k = DS.steer(st, W, mk_info(), goal, 1000, los_clear)
   check("sweep: volley keys returned", k ~= nil, k)
-  check("sweep: SWEEP_HEAT line names dead, enemy, pill", logged("SWEEP_HEAT t=1000 dead=pill#14@(126,136) enemy=#3") ~= nil
-    and logged("-> heat pill#3{cov=") ~= nil)
+  if HAS_PRINT2 then
+    check("sweep: SWEEP_HEAT line names dead, enemy, pill", logged("SWEEP_HEAT t=1000 dead=pill#14@(126,136) enemy=#3") ~= nil
+      and logged("-> heat pill#3{cov=") ~= nil)
+  end
   check("sweep: volley on the container, not the goal", st._ds_g and st._ds_g._heat_pid == 3 and goal._heat_pid == nil)
   check("sweep: _heat_active marked ds", st._heat_active and st._heat_active.ds == true)
   -- The reaper leaves it alone.
@@ -179,7 +185,9 @@ do
   LOG = {}
   local k2 = DS.steer(st2, W2, mk_info(), goal, 1000, los_clear)
   check("none: no keys", k2 == nil)
-  check("none: SWEEP_HEAT ... none (#6:no_cover)", logged("-> none (#6:no_cover)") ~= nil, LOG[1])
+  if HAS_PRINT2 then
+    check("none: SWEEP_HEAT ... none (#6:no_cover)", logged("-> none (#6:no_cover)") ~= nil, LOG[1])
+  end
   C.DEFEND_SWEEP_HEAT, C.DEFEND_DEAD_SUPPORT = false, false
   check("both knobs off: nothing", DS.steer({ perc = st.perc }, W, mk_info(), goal, 1000, los_clear) == nil)
   C.DEFEND_SWEEP_HEAT, C.DEFEND_DEAD_SUPPORT = true, true
@@ -205,8 +213,10 @@ do
   local info = mk_info(); info.man_status = 1
   LOG = {}
   local k = DS.steer(st, W, info, st.goal, 1000, los_clear)
-  check("placed: DEFEND_DEAD_SUPPORT placed line", logged("DEFEND_DEAD_SUPPORT t=1000 placed pill#20@(124,133) for dead pill#14") ~= nil)
-  check("builder out: no heat yet", k == nil and logged("wait (builder_out)") ~= nil)
+  if HAS_PRINT2 then
+    check("placed: DEFEND_DEAD_SUPPORT placed line", logged("DEFEND_DEAD_SUPPORT t=1000 placed pill#20@(124,133) for dead pill#14") ~= nil)
+    check("builder out: no heat yet", k == nil and logged("wait (builder_out)") ~= nil)
+  end
   -- Builder back: 4 shots.
   info.man_status = C.LGM_INTANK
   k = DS.steer(st, W, info, st.goal, 1001, los_clear)
@@ -286,7 +296,9 @@ do
   check("pick never the dead pill square", pk and not (pk.mx == PMX and pk.my == PMY))
   check("pick within DEFEND_DEAD_SUPPORT_MAX_DIST of the dead pill",
     pk and (pk.mx - PMX) ^ 2 + (pk.my - PMY) ^ 2 <= C.DEFEND_DEAD_SUPPORT_MAX_DIST ^ 2)
-  check("PLACE_DEAD_SUPPORT line", logged("PLACE_DEAD_SUPPORT t=1000 dead=pill#14@(126,136) tile=") ~= nil)
+  if HAS_PRINT2 then
+    check("PLACE_DEAD_SUPPORT line", logged("PLACE_DEAD_SUPPORT t=1000 dead=pill#14@(126,136) tile=") ~= nil)
+  end
   -- A refused tile (keep-out / trip_race) is skipped: the next best wins.
   local first = pk
   bad_ko[first.my * 256 + first.mx] = true
@@ -310,7 +322,9 @@ do
   B.place_tile_check = function() return "man_path" end
   st._ds_pick = nil; LOG = {}
   check("all man_path -> none", DS.place_pick(st, W, info, 1002) == nil)
-  check("none line counts man_path", logged("rejected{man_path=") ~= nil, LOG[1])
+  if HAS_PRINT2 then
+    check("none line counts man_path", logged("rejected{man_path=") ~= nil, LOG[1])
+  end
   B.place_tile_check = function(_, _, _, mx, my) return bad_ptc[my * 256 + mx] end
   -- No carried pill: no pick (never fetch one).
   info.carried_pills = 0; st._ds_pick = nil
@@ -361,7 +375,9 @@ do
   -- Fire range 8 > zone 4: every close tile covers the whole run-in here,
   -- so the next rule (nearest the dead pill) decides: a d=1 neighbour.
   check("close: full cover ties -> nearest the dead pill (d 1)", d and d == 1, d)
-  check("close: log names max_dist and carry", logged("max_dist=4 carry=2") ~= nil, LOG[#LOG])
+  if HAS_PRINT2 then
+    check("close: log names max_dist and carry", logged("max_dist=4 carry=2") ~= nil, LOG[#LOG])
+  end
   -- Ranking: same cover -> nearer the dead pill first.
   C.DEFEND_DEAD_SUPPORT_MAX_DIST = 1
   st._ds_pick = nil
@@ -384,7 +400,9 @@ do
         st._ds_approach and st._ds_approach.why)
   check("far tank: approach tile is a d 1 neighbour (rank, not the leash)", st._ds_approach
         and st._ds_approach.d_dead == 1, st._ds_approach and (st._ds_approach.mx .. "," .. st._ds_approach.my))
-  check("far tank: log says approach", logged("approach=(") ~= nil, LOG[#LOG])
+  if HAS_PRINT2 then
+    check("far tank: log says approach", logged("approach=(") ~= nil, LOG[#LOG])
+  end
   -- Trip refused on the best tile: the next one is placed now, the approach
   -- names the best.
   bad_trip[pk.my * 256 + pk.mx] = true
@@ -393,7 +411,9 @@ do
   check("trip refused: another tile placed now", pkt and not (pkt.mx == pk.mx and pkt.my == pk.my))
   check("trip refused: approach to the best (ko_trip)", st._ds_approach and st._ds_approach.why == "ko_trip"
         and st._ds_approach.mx == pk.mx, st._ds_approach and st._ds_approach.why)
-  check("trip refused: log counts ko_trip", logged("ko_trip=1") ~= nil, LOG[#LOG])
+  if HAS_PRINT2 then
+    check("trip refused: log counts ko_trip", logged("ko_trip=1") ~= nil, LOG[#LOG])
+  end
   bad_trip = {}
   -- Enemy inside the keep-out radius of the tile: refused, no approach.
   bad_tgt[pk.my * 256 + pk.mx] = true
@@ -401,7 +421,9 @@ do
   local pkr = DS.place_pick(st, W, info, 1005)
   check("ko_target: tile refused", pkr and not (pkr.mx == pk.mx and pkr.my == pk.my))
   check("ko_target: never an approach target", st._ds_approach == nil)
-  check("ko_target: log counts it", logged("ko_target=1") ~= nil, LOG[#LOG])
+  if HAS_PRINT2 then
+    check("ko_target: log counts it", logged("ko_target=1") ~= nil, LOG[#LOG])
+  end
   -- Knob DEFEND_DEAD_SUPPORT_KEEPOUT false: the keep-out is skipped.
   C.DEFEND_DEAD_SUPPORT_KEEPOUT = false
   st._ds_pick = nil
@@ -418,7 +440,9 @@ do
   local p2 = DS.place_pick(st, W, info, 1008)
   check("second pill: another close tile", p2 and not (p2.mx == p1.mx and p2.my == p1.my)
         and (p2.mx - PMX) ^ 2 + (p2.my - PMY) ^ 2 <= 16, p2 and (p2.mx .. "," .. p2.my))
-  check("second pill: log counts pending", logged("pending=1") ~= nil, LOG[#LOG])
+  if HAS_PRINT2 then
+    check("second pill: log counts pending", logged("pending=1") ~= nil, LOG[#LOG])
+  end
   -- Forest: a harvest trip first, never a support tile (g18p14 s6).
   local o_tt = U.ttype
   U.ttype = function(mx, my)
@@ -428,7 +452,9 @@ do
   st._ds_pick = nil; LOG = {}
   local p3 = DS.place_pick(st, W, info, 1009)
   check("forest tile skipped", p3 and not (p3.mx == p2.mx and p3.my == p2.my), p3 and (p3.mx .. "," .. p3.my))
-  check("log counts forest", logged("forest=1") ~= nil, LOG[#LOG])
+  if HAS_PRINT2 then
+    check("log counts forest", logged("forest=1") ~= nil, LOG[#LOG])
+  end
   U.ttype = o_tt
   B.place_tile_check, KO.check, KO.trip, U.is_placeable = o_ptc, o_chk, o_trip, o_pl
   C.DEFEND_DEAD_SUPPORT_KEEPOUT = o_kp
@@ -473,7 +499,9 @@ do
         sx and (sx .. "," .. sy))
   check("approach: never the dead pill square or the tile", sx and not (sx == PMX and sy == PMY)
         and not (sx == 129 and sy == 137))
-  check("approach: DEAD_SUPPORT_APPROACH line", logged("DEAD_SUPPORT_APPROACH t=1000 dead=pill#14@(126,136) tile=(129,137) why=ko_trip") ~= nil, LOG[#LOG])
+  if HAS_PRINT2 then
+    check("approach: DEAD_SUPPORT_APPROACH line", logged("DEAD_SUPPORT_APPROACH t=1000 dead=pill#14@(126,136) tile=(129,137) why=ko_trip") ~= nil, LOG[#LOG])
+  end
   -- Held next tick (same tile), no new line.
   LOG = {}
   local sx2, sy2 = G.defend_stay_spot(st, W, info, goal, p, 1001)

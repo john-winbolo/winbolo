@@ -22,6 +22,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local LOG = {}
 local function cap(...)
@@ -151,17 +155,23 @@ do
   check("  raw reason too_close arrived", a and has(a.threat_hold_why, "arrived"), a and a.threat_hold_why)
   check("  not the minimum hold", a and a.min_hold == nil)
   local n, l = log_find("DEFEND_ALARM_THREAT_HOLD")
-  check("  one DEFEND_ALARM_THREAT_HOLD line", n == 1, n)
-  check("  line text", has(l, "DEFEND_ALARM_THREAT_HOLD t=40300 pill=(100,100) threat=tank#2@9.9t raw=alarm_off:too_close (DEFEND_ALARM_THREAT_TILES 10)"), l)
+  if HAS_PRINT2 then
+    check("  one DEFEND_ALARM_THREAT_HOLD line", n == 1, n)
+    check("  line text", has(l, "DEFEND_ALARM_THREAT_HOLD t=40300 pill=(100,100) threat=tank#2@9.9t raw=alarm_off:too_close (DEFEND_ALARM_THREAT_TILES 10)"), l)
+  end
   -- Next tick: arrive_hold is stamped, the threat keeps it on, no new line.
   local p = w.pills[PID]
   local on2, why2, _, a2 = G.defend_alarm_status(state(T1 + 1, defend_goal(), TANK99), w,
                                                  info(100, 108), p, T1 + 1, 100, 108)
   check("T1+1 arrive_hold: alarm ON", on2 == true, why2)
   check("  raw reason arrive_hold", a2 and has(a2.threat_hold_why, "arrive_hold"), a2 and a2.threat_hold_why)
-  check("  throttled: still one line", (log_find("DEFEND_ALARM_THREAT_HOLD")) == 1)
+  if HAS_PRINT2 then
+    check("  throttled: still one line", (log_find("DEFEND_ALARM_THREAT_HOLD")) == 1)
+  end
   G.defend_alarm_status(state(T1 + 50, defend_goal(), TANK99), w, info(100, 108), p, T1 + 50, 100, 108)
-  check("  50 ticks later: a second line", (log_find("DEFEND_ALARM_THREAT_HOLD")) == 2)
+  if HAS_PRINT2 then
+    check("  50 ticks later: a second line", (log_find("DEFEND_ALARM_THREAT_HOLD")) == 2)
+  end
   -- The tank leaves: arrive_hold turns the alarm off.
   local on3, why3 = G.defend_alarm_status(state(T1 + 51, defend_goal(), TANK104), w,
                                           info(100, 108), p, T1 + 51, 100, 108)
@@ -256,7 +266,9 @@ do
   check("  same cost as the min-hold row (no discount)", held and threat and held.cost == threat.cost,
         tostring(held and held.cost) .. " vs " .. tostring(threat and threat.cost))
   local _, l = log_find("DEFEND_ALARM_ON")
-  check("  DEFEND_ALARM_ON says threat_hold(tank#2@9.9t)", has(l, "threat_hold(tank#2@9.9t) raw=alarm_off:"), l)
+  if HAS_PRINT2 then
+    check("  DEFEND_ALARM_ON says threat_hold(tank#2@9.9t)", has(l, "threat_hold(tank#2@9.9t) raw=alarm_off:"), l)
+  end
 
   -- kill_lgm on the builder beside the pill beats the held defend row.
   local w = world()

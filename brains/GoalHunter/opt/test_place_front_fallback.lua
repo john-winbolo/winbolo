@@ -20,6 +20,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local LOG = {}
 local function cap(s) LOG[#LOG + 1] = tostring(s) end
@@ -211,7 +215,9 @@ do
   check("  no scan score on the goal", r and r.goal._spot_score == nil)
   check("  not forced (normal cost chain)", r and not r.goal._place_forced and r.cost > 1, r and r.cost)
   local s = logged("^PLACE_FALLBACK t=30500 step=1 band=2 carry=3 front_fail_ticks=500 pick=%(150,128%)")
-  check("  log line", s ~= nil, LOG[#LOG])
+  if HAS_PRINT2 then
+    check("  log line", s ~= nil, LOG[#LOG])
+  end
   local bands = {}
   for _, t in ipairs({ 30750, 31000, 31250, 31500 }) do
     r = run_to(st, world(), t)
@@ -219,8 +225,10 @@ do
   end
   check("band 4 / 6 / 8 / 8 at 15 / 20 / 25 / 30 s",
         bands[1] == 4 and bands[2] == 6 and bands[3] == 8 and bands[4] == 8, table.concat(bands, "/"))
-  check("edge-triggered: one log per band change (2, 4, 6, 8 = 4)",
-        count("^PLACE_FALLBACK t=") == 4, count("^PLACE_FALLBACK t="))
+  if HAS_PRINT2 then
+    check("edge-triggered: one log per band change (2, 4, 6, 8 = 4)",
+          count("^PLACE_FALLBACK t=") == 4, count("^PLACE_FALLBACK t="))
+  end
   -- step_of on its own
   st._pff.since = 1000
   local function band_at(t) st.tick = t; local _, b = PF.step_of(st); return b end
@@ -319,15 +327,19 @@ do
   ev(st)
   local r = run_to(st, world(), 30500)
   check("band 2 with no tile: no row", r == nil, r)
-  check("  HOLD log", logged("^PLACE_FALLBACK_HOLD t=30500 step=1 band=2 carry=3 front_fail_ticks=500 why=no safe tile") ~= nil,
-        LOG[#LOG])
+  if HAS_PRINT2 then
+    check("  HOLD log", logged("^PLACE_FALLBACK_HOLD t=30500 step=1 band=2 carry=3 front_fail_ticks=500 why=no safe tile") ~= nil,
+          LOG[#LOG])
+  end
   r = run_to(st, world(), 31200)
   check("band 6: still no row", r == nil, r)
   r = run_to(st, world(), 31250)
   check("band 8 (max) with no tile: panic row", r and r.goal._place_forced and r.goal._place_fallback_panic, r)
   check("  cost 1 at the guard spot (160,131)", r and r.cost == 1 and r.goal.mx == 160 and r.goal.my == 131)
-  check("  log step=2 band=8", logged("^PLACE_FALLBACK t=31250 step=2 band=8 carry=3 .*pick=%(160,131%) why=band 8 max") ~= nil,
-        LOG[#LOG])
+  if HAS_PRINT2 then
+    check("  log step=2 band=8", logged("^PLACE_FALLBACK t=31250 step=2 band=8 carry=3 .*pick=%(160,131%) why=band 8 max") ~= nil,
+          LOG[#LOG])
+  end
   PLACEABLE = function() return true end
 
   -- Armour 15 with 2 pills: panic only after 1,500 ticks (30 s) of it
@@ -352,16 +364,22 @@ do
   check("armour 15, carry 2: no panic at t=0", r == nil, r)
   check("  low clock started at 30000", st._pff and st._pff.low_since == 30000,
         st._pff and st._pff.low_since)
-  check("  wait log once", count("^PLACE_FALLBACK_LOW_ARMOUR_WAIT t=30000 armour=15 carry=2 wait_ticks=1500 wait=first$") == 1,
-        LOG[#LOG])
+  if HAS_PRINT2 then
+    check("  wait log once", count("^PLACE_FALLBACK_LOW_ARMOUR_WAIT t=30000 armour=15 carry=2 wait_ticks=1500 wait=first$") == 1,
+          LOG[#LOG])
+  end
   local pr, pt = first_panic(st, 31500, LA)
   check("  first panic at t=31500 (1,500 ticks)", pr and pt == 31500, pt)
   check("  panic row cost 1, forced", pr and pr.cost == 1 and pr.goal._place_forced, pr)
-  check("  wait log still once", count("PLACE_FALLBACK_LOW_ARMOUR_WAIT") == 1, count("PLACE_FALLBACK_LOW_ARMOUR_WAIT"))
-  check("  fire log", logged("^PLACE_FALLBACK t=31500 step=2 band=8 carry=2 front_fail_ticks=1500 pick=%(160,131%) why=armour 15<=15 carry 2>=2 low since t=30000 %(wait 1500t%)$") ~= nil,
-        LOG[#LOG])
+  if HAS_PRINT2 then
+    check("  wait log still once", count("PLACE_FALLBACK_LOW_ARMOUR_WAIT") == 1, count("PLACE_FALLBACK_LOW_ARMOUR_WAIT"))
+    check("  fire log", logged("^PLACE_FALLBACK t=31500 step=2 band=8 carry=2 front_fail_ticks=1500 pick=%(160,131%) why=armour 15<=15 carry 2>=2 low since t=30000 %(wait 1500t%)$") ~= nil,
+          LOG[#LOG])
+  end
   st.tick = st.tick + 50; ev(st, world(), LA)
-  check("  fire log once (edge-triggered)", count("why=armour") == 1, count("why=armour"))
+  if HAS_PRINT2 then
+    check("  fire log once (edge-triggered)", count("why=armour") == 1, count("why=armour"))
+  end
 
   -- Armour back above 15 resets the clock.
   st = new_state(30000)
@@ -396,8 +414,10 @@ do
   check("  low again at " .. relow, st._pff.low_since == relow, st._pff.low_since)
   local _, pt4 = first_panic(st, relow + 2000, { armour = 12, carry = 2 })
   check("  panic 1,500 ticks after the new low", pt4 == relow + 1500, pt4)
-  check("  two wait logs (one per low spell)", count("PLACE_FALLBACK_LOW_ARMOUR_WAIT") >= 2,
-        count("PLACE_FALLBACK_LOW_ARMOUR_WAIT"))
+  if HAS_PRINT2 then
+    check("  two wait logs (one per low spell)", count("PLACE_FALLBACK_LOW_ARMOUR_WAIT") >= 2,
+          count("PLACE_FALLBACK_LOW_ARMOUR_WAIT"))
+  end
 
   -- Several pills at low armour (Andrew 2026-12-05): the first goes after
   -- 1,500 ticks (30 s), each further one 500 ticks (10 s) after the previous
@@ -415,15 +435,19 @@ do
   ev(st, world(), L2)                       -- the 1st pill is placed
   check("  drop restarts the low clock at 31550", st._pff.low_since == 31550, st._pff.low_since)
   check("  next wait 500", st._pff.low_wait == 500, st._pff.low_wait)
-  check("  wait log wait=next", count("^PLACE_FALLBACK_LOW_ARMOUR_WAIT t=31550 armour=15 carry=2 wait_ticks=500 wait=next$") == 1,
-        LOG[#LOG])
+  if HAS_PRINT2 then
+    check("  wait log wait=next", count("^PLACE_FALLBACK_LOW_ARMOUR_WAIT t=31550 armour=15 carry=2 wait_ticks=500 wait=next$") == 1,
+          LOG[#LOG])
+  end
   local p2r = first_panic(st, 32000, L2)
   check("  2nd not before +500 (none to t=32000)", p2r == nil, p2r)
   st.tick = 32050
   p2r = ev(st, world(), L2)
   check("  2nd at +500 (t=32050)", p2r and p2r.goal._place_fallback_panic == true, p2r)
-  check("  2nd fire log shows the 500 wait",
-        logged("^PLACE_FALLBACK t=32050 step=2 .*low since t=31550 %(wait 500t%)$") ~= nil, LOG[#LOG])
+  if HAS_PRINT2 then
+    check("  2nd fire log shows the 500 wait",
+          logged("^PLACE_FALLBACK t=32050 step=2 .*low since t=31550 %(wait 500t%)$") ~= nil, LOG[#LOG])
+  end
   -- Armour up resets: the next low spell waits the full 1,500 again.
   st.tick = 32100
   ev(st, world(), { armour = 16, carry = 2 })
@@ -885,19 +909,25 @@ do
   local r = fallback_at(world(fp))
   check("full eval: fallback row at (150,124)", r and r.goal.mx == 150 and r.goal.my == 124,
         r and xy(r.goal.mx, r.goal.my))
-  check("  log ends own_pill_d=5 spacing=5 class=0",
-        logged("^PLACE_FALLBACK t=30500 step=1 band=2 carry=3 front_fail_ticks=500 pick=%(150,124%) why=closest_to_front depth=0 tank_d=7%.2 band_tiles=%d+ unsafe=0 own_pill_d=5 spacing=5 class=0$") ~= nil,
-        LOG[#LOG])
+  if HAS_PRINT2 then
+    check("  log ends own_pill_d=5 spacing=5 class=0",
+          logged("^PLACE_FALLBACK t=30500 step=1 band=2 carry=3 front_fail_ticks=500 pick=%(150,124%) why=closest_to_front depth=0 tank_d=7%.2 band_tiles=%d+ unsafe=0 own_pill_d=5 spacing=5 class=0$") ~= nil,
+          LOG[#LOG])
+  end
   LOG = {}
   r = fallback_at(world())
-  check("  no own pill: own_pill_d=none", logged("own_pill_d=none spacing=5 class=0$") ~= nil, LOG[#LOG])
+  if HAS_PRINT2 then
+    check("  no own pill: own_pill_d=none", logged("own_pill_d=none spacing=5 class=0$") ~= nil, LOG[#LOG])
+  end
   C.PLACE_FALLBACK_SPACING = false
   LOG = {}
   r = fallback_at(world(fp))
   check("knob off: full eval old pick (150,128)", r and r.goal.mx == 150 and r.goal.my == 128,
         r and xy(r.goal.mx, r.goal.my))
-  check("  knob off log: no spacing fields",
-        logged("^PLACE_FALLBACK t=30500 step=1 .*unsafe=0$") ~= nil and logged("own_pill_d") == nil, LOG[#LOG])
+  if HAS_PRINT2 then
+    check("  knob off log: no spacing fields",
+          logged("^PLACE_FALLBACK t=30500 step=1 .*unsafe=0$") ~= nil and logged("own_pill_d") == nil, LOG[#LOG])
+  end
   C.PLACE_FALLBACK_SPACING = true
 
   -- The cache: first pick is the full pick (spacing applied); a new own
@@ -1088,7 +1118,9 @@ do
   end
   local on, off = run_panics(true), run_panics(false)
   check("band-8 panic row at the guard spot (160,131), cost 1", on:find("^160,131,1,true\n") ~= nil, on)
-  check("low-armour panic at t=31500 at the guard spot", on:find("\n31500@160,131,1\n") ~= nil, on)
+  if HAS_PRINT2 then
+    check("low-armour panic at t=31500 at the guard spot", on:find("\n31500@160,131,1\n") ~= nil, on)
+  end
   check("panic rows and step 2 log lines: knob on = knob off", on == off, on .. "\n--\n" .. off)
 end
 

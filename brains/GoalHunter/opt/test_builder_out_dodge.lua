@@ -18,6 +18,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local LOG = {}
 local function cap(...)
@@ -119,7 +123,9 @@ do
 
   cand = dodge({ plan = { t = 40 }, straight = { t = 30 }, left = { t = 55 }, right = { t = 70 }, brake = { t = 12 } })
   check("none clean: the latest kill (right)", cand and cand.name == "right", cand and cand.name)
-  check("none clean: rule=latest logged", last("rule=latest") ~= nil, LOG[#LOG])
+  if HAS_PRINT2 then
+    check("none clean: rule=latest logged", last("rule=latest") ~= nil, LOG[#LOG])
+  end
   cand = dodge({ plan = { t = 40 }, straight = { t = 70 }, left = { t = 70 }, right = {t = 20 }, brake = { t = 12 } })
   check("none clean, a tie: the first (straight)", cand and cand.name == "straight", cand and cand.name)
   cand = dodge({ plan = { t = 40 }, straight = { t = 30 }, left = { t = 55 }, right = { t = 20 }, brake = { t = 60, dmg = 0 } })
@@ -160,11 +166,15 @@ print("3. the log")
 do
   dodge({ plan = { t = 59 }, straight = { t = 30 }, left = {}, right = { t = 44 }, brake = {} })
   local l = last("^BUILDER_OUT_DODGE")
-  check("one line", count("^BUILDER_OUT_DODGE") == 1)
-  check("line shape", l and l:match("^BUILDER_OUT_DODGE t=500 cands=plan:hit@%+59,straight:hit@%+30,left:ok,right:hit@%+44,brake:ok pick=left rule=clean kept=%d+ dropped=%d+ us=%-?%d+$") ~= nil, l)
+  if HAS_PRINT2 then
+    check("one line", count("^BUILDER_OUT_DODGE") == 1)
+    check("line shape", l and l:match("^BUILDER_OUT_DODGE t=500 cands=plan:hit@%+59,straight:hit@%+30,left:ok,right:hit@%+44,brake:ok pick=left rule=clean kept=%d+ dropped=%d+ us=%-?%d+$") ~= nil, l)
+  end
   dodge({})
   l = last("^BUILDER_OUT_DODGE")
-  check("plan clean line", l and l:match("^BUILDER_OUT_DODGE t=500 cands=plan:ok pick=plan rule=plan kept=0 dropped=0 us=") ~= nil, l)
+  if HAS_PRINT2 then
+    check("plan clean line", l and l:match("^BUILDER_OUT_DODGE t=500 cands=plan:ok pick=plan rule=plan kept=0 dropped=0 us=") ~= nil, l)
+  end
 end
 
 print("4. the veto and the held keys")
@@ -180,7 +190,9 @@ do
   danger.builder_move_veto(st, W, info_out(), goal, 504, nil)
   check("not due at +4", count("^BUILDER_RESIM") == 0)
   danger.builder_move_veto(st, W, info_out(), goal, 505, nil)
-  check("due at +5: one run, both lines", count("^BUILDER_RESIM") == 1 and count("^BUILDER_OUT_DODGE") == 1)
+  if HAS_PRINT2 then
+    check("due at +5: one run, both lines", count("^BUILDER_RESIM") == 1 and count("^BUILDER_OUT_DODGE") == 1)
+  end
   local bk = st._bo_keys
   check("right held until the next run", bk and bk.name == "right" and bk.until_t == 510,
         bk and (bk.name .. "@" .. bk.until_t))
@@ -213,7 +225,9 @@ do
   danger.builder_move_veto(st, W, info_out(), goal, 705, nil)
   check("knob off: the tier row is not used (no run at +5)", count("^BUILDER_RESIM") == 0)
   danger.builder_move_veto(st, W, info_out(), goal, 750, nil)
-  check("knob off: run at +50, no dodge line", count("^BUILDER_RESIM") == 1 and count("^BUILDER_OUT_DODGE") == 0)
+  if HAS_PRINT2 then
+    check("knob off: run at +50, no dodge line", count("^BUILDER_RESIM") == 1 and count("^BUILDER_OUT_DODGE") == 0)
+  end
   C.BUILDER_OUT_DODGE = true
 end
 

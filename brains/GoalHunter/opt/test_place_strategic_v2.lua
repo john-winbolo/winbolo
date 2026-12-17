@@ -15,6 +15,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local LOG = {}
 local function cap(...)
@@ -300,8 +304,10 @@ do
   check("goal._psv2_focus names #10", g and g._psv2_focus and g._psv2_focus:find("zero_sup pill#10", 1, true),
         g and g._psv2_focus)
   local l = logged("PSV2 t=30826 focus=zero_sup pill#10@(130,112) sup=0") or ""
-  check("PSV2 log: focus #10, pick, K term", l:find("pick=(" .. at(g) .. ")", 1, true) ~= nil
-        and l:find("K{", 1, true) ~= nil, l)
+  if HAS_PRINT2 then
+    check("PSV2 log: focus #10, pick, K term", l:find("pick=(" .. at(g) .. ")", 1, true) ~= nil
+          and l:find("K{", 1, true) ~= nil, l)
+  end
   -- every candidate row is in #10's band; the winner's formula shows psv2{}
   local all_in, win_psv = true, nil
   for _, c in ipairs((r and r.cands) or {}) do
@@ -309,9 +315,11 @@ do
     if d < 2 or d > 4.5 then all_in = false end
     if c.mx == g.mx and c.my == g.my then win_psv = c.formula end
   end
-  check("all candidate rows in the band", all_in and r and #r.cands > 0)
-  check("winner formula has psv2{focus zero_sup pill#10",
-        win_psv and win_psv:find("psv2{focus zero_sup pill#10", 1, true) ~= nil, win_psv)
+  if HAS_PRINT2 then
+    check("all candidate rows in the band", all_in and r and #r.cands > 0)
+    check("winner formula has psv2{focus zero_sup pill#10",
+          win_psv and win_psv:find("psv2{focus zero_sup pill#10", 1, true) ~= nil, win_psv)
+  end
   -- _spot_score leaves the K term out
   check("_spot_score = score - K term + sc4 penalty",
         g and g._spot_score ~= nil)
@@ -330,8 +338,10 @@ do
   local d8 = g and edist(g.mx, g.my, 135, 114)
   check("pick in #8's band", d8 and d8 >= 2 and d8 <= 4.5, at(g))
   local l = logged("PSV2 t=30826") or ""
-  check("PSV2 log tried #10 (all rejected) then #8", l:find("tried=[1:pill#10 sq=", 1, true) ~= nil
-        and l:find("3:pill#8", 1, true) ~= nil, l)
+  if HAS_PRINT2 then
+    check("PSV2 log tried #10 (all rejected) then #8", l:find("tried=[1:pill#10 sq=", 1, true) ~= nil
+          and l:find("3:pill#8", 1, true) ~= nil, l)
+  end
   -- every focus square rejected -> the normal scan
   placeable = function(x, y)
     for _, p in ipairs({ { 130, 112 }, { 135, 114 }, { 138, 116 } }) do
@@ -344,7 +354,9 @@ do
   local g2 = r2 and r2.goal
   check("no focus square: the normal scan still places", g2 and g2.kind == "place_pill_strategic", at(g2))
   check("  goal has no focus", g2 and g2._psv2_focus == nil)
-  check("  PSV2 log focus=none -> normal scan", logged("focus=none -> normal scan") ~= nil)
+  if HAS_PRINT2 then
+    check("  PSV2 log focus=none -> normal scan", logged("focus=none -> normal scan") ~= nil)
+  end
   placeable = function() return true end
 end
 
@@ -367,7 +379,9 @@ do
     local d = edist(c.mx, c.my, 130, 112)
     if d < 2 or d > 4.5 then out = out + 1 end
   end
-  check("knob off: the whole tank square is scored (rows outside #10's band)", out > 0, out)
+  if HAS_PRINT2 then
+    check("knob off: the whole tank square is scored (rows outside #10's band)", out > 0, out)
+  end
 end
 
 print(string.format("\n%d passed, %d failed", pass, fail))

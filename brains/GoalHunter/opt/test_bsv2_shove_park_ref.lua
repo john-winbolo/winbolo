@@ -18,6 +18,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local LOG = {}
 package.loaded["print2"] = setmetatable({ set_tick = function() end }, {
@@ -259,7 +263,9 @@ do
   C.BSV2_SHOVE_PARK_REF = true
   local cmd = run()
   check("on: no farm order", cmd == nil, cmd and cmd.action)
-  check("on: hold farm why=gap logged", log_has("hold pad=(102,131) farm why=gap") ~= nil, LOG[#LOG])
+  if HAS_PRINT2 then
+    check("on: hold farm why=gap logged", log_has("hold pad=(102,131) farm why=gap") ~= nil, LOG[#LOG])
+  end
   C.BSV2_SHOVE_PARK_REF = false
   local cmd2 = run()
   check("off: the farm goes out with no gap check (the bug)", cmd2 and cmd2.action == BUILDMODE_FARM, cmd2)

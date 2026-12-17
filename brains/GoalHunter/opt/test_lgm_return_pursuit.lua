@@ -20,6 +20,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local C = require("constants")
 
@@ -304,10 +308,12 @@ do
   f = io.open("perception.lua", "r")
   local ps = f and f:read("*a") or ""
   if f then f:close() end
-  check("perception.lua: owner_tank_id + pursuit log wired",
-        ps:find("kill_lgm.owner_tank_id(ob, near_tank_idnum, enemy_tanks)", 1, true) ~= nil
-        and ps:find("LGM_PURSUIT t=%d lgm=%s tank=%s T=%d end=(%d,%d) enters=%s moving=%d", 1, true) ~= nil
-        and ps:find("C.LGM_DEST_HOLD_FIRE or C.LGM_AIM_RETURN_PURSUIT", 1, true) ~= nil)
+  if HAS_PRINT2 then
+    check("perception.lua: owner_tank_id + pursuit log wired",
+          ps:find("kill_lgm.owner_tank_id(ob, near_tank_idnum, enemy_tanks)", 1, true) ~= nil
+          and ps:find("LGM_PURSUIT t=%d lgm=%s tank=%s T=%d end=(%d,%d) enters=%s moving=%d", 1, true) ~= nil
+          and ps:find("C.LGM_DEST_HOLD_FIRE or C.LGM_AIM_RETURN_PURSUIT", 1, true) ~= nil)
+  end
 end
 
 -- ── C: the enters_tank hold needs a moving streak ─────────────────────────

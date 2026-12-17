@@ -29,6 +29,10 @@ for _, a in ipairs(arg or {}) do
   if v then SRC = v end
 end
 package.path = (SRC and (SRC .. "/?.lua;") or "") .. "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 if math.atan2 then
   local _a1, _a2 = math.atan, math.atan2
@@ -281,15 +285,23 @@ do
   for i = #LOG, 1, -1 do LOG[i] = nil end
   local st = mkstate(refuel_goal(14))
   pick(st, C.LGM_MOVING)
-  check("sticky pick logs kept=sticky",
-        count_log("^HAUL_FLEE_BASE t=%d+ pick=#14@%(100,85%) .* kept=sticky n=2$") == 1, LOG[1])
+  if HAS_PRINT2 then
+    check("sticky pick logs kept=sticky",
+          count_log("^HAUL_FLEE_BASE t=%d+ pick=#14@%(100,85%) .* kept=sticky n=2$") == 1, LOG[1])
+  end
   pick(st, C.LGM_MOVING); pick(st, C.LGM_MOVING)
-  check("same pick again: no new line", #LOG == 1, #LOG)
+  if HAS_PRINT2 then
+    check("same pick again: no new line", #LOG == 1, #LOG)
+  end
   pick(st, C.LGM_INTANK)
-  check("builder in: a new line, pick #15, kept=false",
-        #LOG == 2 and LOG[2]:find("pick=#15@%(106,100%)") ~= nil and LOG[2]:find("kept=false n=2$") ~= nil, LOG[2])
+  if HAS_PRINT2 then
+    check("builder in: a new line, pick #15, kept=false",
+          #LOG == 2 and LOG[2]:find("pick=#15@%(106,100%)") ~= nil and LOG[2]:find("kept=false n=2$") ~= nil, LOG[2])
+  end
   pick(st, C.LGM_MOVING)
-  check("builder out again: a 3rd line, sticky", #LOG == 3 and LOG[3]:find("kept=sticky") ~= nil, LOG[3])
+  if HAS_PRINT2 then
+    check("builder out again: a 3rd line, sticky", #LOG == 3 and LOG[3]:find("kept=sticky") ~= nil, LOG[3])
+  end
   check("note: haul_flee{#14 ... sticky}",
         st._ha_flee_note:find("^ haul_flee{#14 route=2 enemy=%d+ pills=%d+ sticky}$") ~= nil, st._ha_flee_note)
   local st2 = mkstate(refuel_goal(15))

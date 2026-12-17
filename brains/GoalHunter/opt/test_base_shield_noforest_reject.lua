@@ -17,6 +17,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local LOG = {}
 package.loaded["print2"] = setmetatable({ set_tick = function() end }, {
@@ -141,8 +145,10 @@ do
   Bld.bss_no_forest_reject(st, S)
   local k = U.mkey(137, 130)
   check("pad blocked until 185410", st.blocked and st.blocked[k] == 185410, st.blocked and st.blocked[k])
-  check("BASE_SHIELD_NOFOREST_REJECT line",
-        log_has("^BASE_SHIELD_NOFOREST_REJECT t=185060 pad=%(137,130%) until=185410"), LOG[#LOG])
+  if HAS_PRINT2 then
+    check("BASE_SHIELD_NOFOREST_REJECT line",
+          log_has("^BASE_SHIELD_NOFOREST_REJECT t=185060 pad=%(137,130%) until=185410"), LOG[#LOG])
+  end
   check("refuel_pad_blocked true", G.refuel_pad_blocked(st, 137, 130) == true)
   st.tick = 185200
   Bld.bss_no_forest_reject(st, S)
@@ -208,9 +214,11 @@ do
   end
   local st = mid(350)
   check("knob on: #14", pick(st) == 14, pick(st))
-  check("knob on: REFUEL_BLOCKED_DROP base#6 next=#14",
-        log_has("^REFUEL_BLOCKED_DROP t=%d+ base#6 @%(140,121%) blocked until=%d+ next=#14"),
-        log_has("REFUEL_BLOCKED_DROP"))
+  if HAS_PRINT2 then
+    check("knob on: REFUEL_BLOCKED_DROP base#6 next=#14",
+          log_has("^REFUEL_BLOCKED_DROP t=%d+ base#6 @%(140,121%) blocked until=%d+ next=#14"),
+          log_has("REFUEL_BLOCKED_DROP"))
+  end
   st = mid(0)
   check("knob 0: old finalize keeps #6", pick(st) == 6, pick(st))
   check("knob 0: no REFUEL_BLOCKED_DROP", not log_has("REFUEL_BLOCKED_DROP"))

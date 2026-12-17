@@ -13,6 +13,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 local logged = {}
 package.loaded["print2"] = function(s) logged[#logged + 1] = s end
 _G.cpf_influence_at = _G.cpf_influence_at or function() return 0 end
@@ -148,10 +152,12 @@ do
     if l:find("^CAPTURE_FAR_PACE t=") then starts = starts + 1 end
     if l:find("^CAPTURE_FAR_PACE end") then ends = ends + 1 end
   end
-  check("one start line", starts == 1, starts)
-  check("one end line", ends == 1, ends)
-  check("start line fields", logged[1] and logged[1]:find("goal=capture_pill target=%(60,40%) dist=") ~= nil
-        and logged[1]:find("cap=") ~= nil, logged[1])
+  if HAS_PRINT2 then
+    check("one start line", starts == 1, starts)
+    check("one end line", ends == 1, ends)
+    check("start line fields", logged[1] and logged[1]:find("goal=capture_pill target=%(60,40%) dist=") ~= nil
+          and logged[1]:find("cap=") ~= nil, logged[1])
+  end
 end
 
 -- ── Old rule (LGM_PACE_ONLY_CHASING off) ─────────────────────────────────
@@ -197,8 +203,10 @@ print("no meet")
 do
   check("capture_pickup_goal gone", S.capture_pickup_goal == nil)
   local f = io.open("steering.lua", "r"); local src = f:read("*a"); f:close()
+  -- e77ae2679 (Dec 14) split the line: "local keys, taps" then, when
+  -- dead_support does not steer, "keys, taps = steer_core(..., goal)".
   check("steer drives the goal as given",
-        src:find("local keys, taps = steer_core(state, world, info, goal)", 1, true) ~= nil)
+        src:find("keys, taps = steer_core(state, world, info, goal)", 1, true) ~= nil)
   f = io.open("init.lua", "r"); src = f:read("*a"); f:close()
   check("no _capture_pickup stuck line", src:find("_capture_pickup", 1, true) == nil)
 end

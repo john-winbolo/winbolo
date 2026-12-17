@@ -22,6 +22,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local LOG = {}
 package.loaded["print2"] = setmetatable({ set_tick = function() end }, {
@@ -242,7 +246,9 @@ do
   check("a fire 1 gt later is the same fire (no count)", V2.hits_tab(st)[WK] == 2)
   FIRE = 1400; V2.track(st, w, info, S, 1400, X)
   check("gap 350 > 100: no new interval (a missed fire)", S.v2.iv == 50, S.v2.iv)
-  check("land logged", count_log("BASE_SHIELD_V2 t=%d+ land") >= 1 or count_log(" land pad=") >= 1, LOG[#LOG])
+  if HAS_PRINT2 then
+    check("land logged", count_log("BASE_SHIELD_V2 t=%d+ land") >= 1 or count_log(" land pad=") >= 1, LOG[#LOG])
+  end
 end
 
 print("3. gate")
@@ -341,12 +347,16 @@ do
   check("no end logged", count_log("SUSTAIN t=%d+ end") == 0, LOG[#LOG])
   info.tankx = (TX + 2) * 256 + 20                                   -- two squares E
   B.base_shield_sustain(st, w, info, goal, b)
-  check("two squares off: loop ends (off_pad)", st._bss == nil and count_log("why=off_pad") == 1, LOG[#LOG])
+  if HAS_PRINT2 then
+    check("two squares off: loop ends (off_pad)", st._bss == nil and count_log("why=off_pad") == 1, LOG[#LOG])
+  end
   st._bss = S
   info.tankx = (TX + 1) * 256 + 20
   goal = { kind = "explore" }
   B.base_shield_sustain(st, w, info, goal, b)
-  check("goal change: loop ends", st._bss == nil and count_log("why=goal=explore") == 1, LOG[#LOG])
+  if HAS_PRINT2 then
+    check("goal change: loop ends", st._bss == nil and count_log("why=goal=explore") == 1, LOG[#LOG])
+  end
 end
 
 print("4. farm_ok: a harvest trip in the gap before the next repair")
@@ -469,7 +479,9 @@ do
   b.bss = nil
   B.bsv2_sustain(st, w, info, b, S, 1000, X)
   check("builder dead: no order", b.bss == nil)
-  check("give_up logged", count_log("give_up") >= 1)
+  if HAS_PRINT2 then
+    check("give_up logged", count_log("give_up") >= 1)
+  end
   info.man_status = C.LGM_INTANK
   S.v2 = { land = {} }
   B.bsv2_sustain(st, w, info, b, S, 1000, X)
@@ -530,9 +542,11 @@ do
   local st
   skip, st = gate_case(1.0, 1000, 50, 1000)
   check("angry pill (anger 1.0): skip", skip == true)
-  check("ANGRY_SKIP logged with pill, anger, iv, source, need",
-        count_log("^BASE_SHIELD_ANGRY_SKIP t=1000 base=%(102,131%) pill=%(99,131%) anger=1.00 iv_now=6%(model%) iv_arrive=6%(model%) arrive=%+50 need=322") == 1,
-        LOG[#LOG])
+  if HAS_PRINT2 then
+    check("ANGRY_SKIP logged with pill, anger, iv, source, need",
+          count_log("^BASE_SHIELD_ANGRY_SKIP t=1000 base=%(102,131%) pill=%(99,131%) anger=1.00 iv_now=6%(model%) iv_arrive=6%(model%) arrive=%+50 need=322") == 1,
+          LOG[#LOG])
+  end
   local bk = U.mkey(TX, TY)
   check("base blocked for refuel", st.blocked and st.blocked[bk] and st.blocked[bk] > 1000, st.blocked and st.blocked[bk])
   -- anger 0.5 at t=0 (2 hits proxy: 25); arrival 2000 gt later the decay

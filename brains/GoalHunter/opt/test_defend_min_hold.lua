@@ -15,6 +15,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local LOG = {}
 local function cap(...)
@@ -181,8 +185,10 @@ do
         d and d.goal and d.goal.target_id)
   local l
   for _, s in ipairs(LOG) do if has(s, "DEFEND_ALARM_ON") then l = s end end
-  check("pool: DEFEND_ALARM_ON has min_hold(220 left)", has(l, "min_hold(220 left)"), l)
-  check("pool: raw reason on the line", has(l, "raw=alarm_off:no_enemy"), l)
+  if HAS_PRINT2 then
+    check("pool: DEFEND_ALARM_ON has min_hold(220 left)", has(l, "min_hold(220 left)"), l)
+    check("pool: raw reason on the line", has(l, "raw=alarm_off:no_enemy"), l)
+  end
 end
 
 -- ── d. knob 0 = old behaviour ────────────────────────────────────────────

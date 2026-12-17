@@ -23,6 +23,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local C = require("constants")
 local DEFAULT = C.PT2_DBL_NO_CROSS_INFLUENCE
@@ -141,14 +145,20 @@ for i = #LINES, 1, -1 do LINES[i] = nil end
 local s2 = { tick = 0 }
 package.loaded["pt2_attack"].build_inp(s2, {}, info, world, P0, false, 0, 0, 200)
 package.loaded["pt2_attack"].build_inp(s2, {}, info, world, P0, false, 0, 0, 201)
-check("one SKIP line for two builds", #LINES == 1, #LINES)
-check("SKIP line text", LINES[1] and LINES[1]:find("PT2_DBL_SKIP t=200 pill#0 chain=0-2 why=cross_influence enemy_side=#0 inf=-60.0 support=0", 1, true) ~= nil, LINES[1])
+if HAS_PRINT2 then
+  check("one SKIP line for two builds", #LINES == 1, #LINES)
+  check("SKIP line text", LINES[1] and LINES[1]:find("PT2_DBL_SKIP t=200 pill#0 chain=0-2 why=cross_influence enemy_side=#0 inf=-60.0 support=0", 1, true) ~= nil, LINES[1])
+end
 world.pills[5] = pill(126, 113, "friendly")    -- support: answer changes, no line
 package.loaded["pt2_attack"].build_inp(s2, {}, info, world, P0, false, 0, 0, 202)
-check("support: no line", #LINES == 1, #LINES)
+if HAS_PRINT2 then
+  check("support: no line", #LINES == 1, #LINES)
+end
 world.pills[5] = nil
 package.loaded["pt2_attack"].build_inp(s2, {}, info, world, P0, false, 0, 0, 203)
-check("barred again: a new line", #LINES == 2, #LINES)
+if HAS_PRINT2 then
+  check("barred again: a new line", #LINES == 2, #LINES)
+end
 
 -- ── 2. a pill of ours within fire range of #0 → allowed ─────────────────
 print("support")
@@ -256,11 +266,15 @@ do
   check("stand: target #0 squares kept to our side", i0._stand_ours == true and i0.stay_in(120, 113) == false)
   local ns = 0
   for _, l in ipairs(LINES) do if l:find("PT2_DBL_STAND", 1, true) then ns = ns + 1 end end
-  check("stand: one PT2_DBL_STAND line per target", ns == 2, ns)
+  if HAS_PRINT2 then
+    check("stand: one PT2_DBL_STAND line per target", ns == 2, ns)
+  end
   package.loaded["pt2_attack"].build_inp(st, {}, info, w, N2, false, 0, 0, 602)
   ns = 0
   for _, l in ipairs(LINES) do if l:find("PT2_DBL_STAND", 1, true) then ns = ns + 1 end end
-  check("stand: no new line on the same answer", ns == 2, ns)
+  if HAS_PRINT2 then
+    check("stand: no new line on the same answer", ns == 2, ns)
+  end
   -- our pill in fire range of an enemy-side square: that square is ok
   local F = pill(113, 113, "friendly")   -- 11 squares from #0: no support there
   local wf = { pills = { [0] = N0, [2] = N2, [5] = F } }

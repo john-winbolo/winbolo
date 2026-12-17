@@ -25,6 +25,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local LOG = {}
 package.loaded["print2"] = setmetatable({ set_tick = function() end },
@@ -212,10 +216,12 @@ if eval_pps then
   AS.set_info(0, NOW, { carry = "10,11", lgmd = "-" })
   run(layout(), info_at(143, 127, 1, 1))
   local h = log_has("PLACE_HOLD_UTIL")
-  check("p1 (carry 1): holds, p0's 2nd pill is the surplus", h ~= nil, h)
-  check("  util 2 <= reserve 2, team view in the line",
-        h and h:find("util=2 <= reserve=2", 1, true) and h:find("allies placing 1, total 12", 1, true)
-          and h:find("/u=2 (", 1, true), h)
+  if HAS_PRINT2 then
+    check("p1 (carry 1): holds, p0's 2nd pill is the surplus", h ~= nil, h)
+    check("  util 2 <= reserve 2, team view in the line",
+          h and h:find("util=2 <= reserve=2", 1, true) and h:find("allies placing 1, total 12", 1, true)
+            and h:find("/u=2 (", 1, true), h)
+  end
   C.UTIL_RESERVE_TEAM_VIEW = false
   run(layout(), info_at(143, 127, 1, 1))
   check("knob off: p1 does not hold (util 3 > 2)", log_has("PLACE_HOLD_UTIL") == nil, log_has("PLACE_HOLD_UTIL"))
@@ -235,7 +241,9 @@ if eval_pps then
   local W = layout()
   W.pills[10].in_tank = false; W.pills[10].mx, W.pills[10].my = 136, 114
   run(W, info_at(143, 127, 1, 1))
-  check("after the one placement: p1 holds (util 2)", log_has("PLACE_HOLD_UTIL") ~= nil)
+  if HAS_PRINT2 then
+    check("after the one placement: p1 holds (util 2)", log_has("PLACE_HOLD_UTIL") ~= nil)
+  end
 end
 reset_allies()
 
@@ -295,8 +303,10 @@ do
   for k in pairs(LOG) do LOG[k] = nil end
   AS.set_info(0, NOW, { carry = "10,11", lgmd = "-" })
   PL.prep(st, W, info_at(143, 127, 1, 1), 143, 127, 6, nil, nil, nil)
-  check("p1, p0 carries 2: team_util skip", log_has("why=team_util team_util=2 target=2") ~= nil,
-        LOG[#LOG])
+  if HAS_PRINT2 then
+    check("p1, p0 carries 2: team_util skip", log_has("why=team_util team_util=2 target=2") ~= nil,
+          LOG[#LOG])
+  end
   reset_allies()
   for k in pairs(LOG) do LOG[k] = nil end
   st = { tick = NOW }

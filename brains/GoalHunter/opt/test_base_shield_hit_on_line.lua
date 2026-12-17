@@ -22,6 +22,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local LOG = {}
 package.loaded["print2"] = setmetatable({ set_tick = function() end }, {
@@ -232,8 +236,10 @@ do
   local c = decide(st, w, inf)
   check("knob on: no base_shield wall", st.builder.mode ~= "base_shield", wall(st))
   check("knob on: no BUILD", not (c and c.action == BUILDMODE_BUILD), fmt(c))
-  check("knob on: BASE_SHIELD_HIT_LINE pick=none logged",
-        count_log("^BASE_SHIELD_HIT_LINE t=476 pad=%(102,131%) pill=%(97,126%) .* pick=none%(no_wall_spot%)$") == 1, LOG[#LOG])
+  if HAS_PRINT2 then
+    check("knob on: BASE_SHIELD_HIT_LINE pick=none logged",
+          count_log("^BASE_SHIELD_HIT_LINE t=476 pad=%(102,131%) pill=%(97,126%) .* pick=none%(no_wall_spot%)$") == 1, LOG[#LOG])
+  end
   C.BASE_SHIELD_HIT_ON_LINE = false
   st, w, inf = mk(); seablock()
   c = decide(st, w, inf)
@@ -287,7 +293,9 @@ do
   local t = st.builder.wall_target
   check("river square on the line: the wall target", t and LINE[t.my * 256 + t.mx], wall(st))
   check("decide: ROAD there first", c and c.action == BUILDMODE_ROAD and t and c.x == t.mx and c.y == t.my, fmt(c))
-  check("ROAD dispatch logged", count_log("BUILDER_WALL_DISPATCH .*action=ROAD .*river: road, then wall") == 1, LOG[#LOG])
+  if HAS_PRINT2 then
+    check("ROAD dispatch logged", count_log("BUILDER_WALL_DISPATCH .*action=ROAD .*river: road, then wall") == 1, LOG[#LOG])
+  end
   -- after the road: BUILD on the same square
   TER[t.my * 256 + t.mx] = C.T_ROAD
   st.took_damage_this_tick = false

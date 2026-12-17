@@ -19,6 +19,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local LOG = {}
 local function cap(s) LOG[#LOG + 1] = tostring(s) end
@@ -265,7 +269,9 @@ do
       if s:find(" dead=%-?[%d.]+ fpocket=%-?[%d.]+") then has = true end
     end
   end
-  check("PLACE_CAND_TOP: 5 rows with dead / fpocket", n == 5 and has, n)
+  if HAS_PRINT2 then
+    check("PLACE_CAND_TOP: 5 rows with dead / fpocket", n == 5 and has, n)
+  end
   if n > 0 then for _, s in ipairs(LOG) do if s:find("^PLACE_CAND_TOP") then print("    " .. s:sub(1, 200)); break end end end
 end
 

@@ -16,6 +16,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 -- print2 goes through a hook so a test can read the lines a module logs.
 _G.print2 = function(...) if _G.__p2hook then _G.__p2hook(...) end end
@@ -128,9 +132,13 @@ end
 local info = { armour = 20, shells = 24 }
 local ls = leak_state({ kind = "attack_pill", target_id = 15, mx = 119, my = 120 })
 G.refuel_first_leak_check(ls, info)
-check("new take on HP 14 at armour 20, base nearer -> LEAK line", #logged == 1 and logged[1]:find("REFUEL_FIRST_LEAK", 1, true) ~= nil, logged[1])
+if HAS_PRINT2 then
+  check("new take on HP 14 at armour 20, base nearer -> LEAK line", #logged == 1 and logged[1]:find("REFUEL_FIRST_LEAK", 1, true) ~= nil, logged[1])
+end
 G.refuel_first_leak_check(ls, info)
-check("same target again -> no 2nd line", #logged == 1, #logged)
+if HAS_PRINT2 then
+  check("same target again -> no 2nd line", #logged == 1, #logged)
+end
 logged = {}
 G.refuel_first_leak_check(leak_state({ kind = "attack_pill", target_id = 15, mx = 119, my = 120 }), { armour = 30, shells = 24 })
 check("armour 30 -> no line", #logged == 0, #logged)

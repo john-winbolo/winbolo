@@ -20,6 +20,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local LOG = {}
 package.loaded["print2"] = setmetatable({ set_tick = function() end }, {
@@ -107,10 +111,14 @@ print("A. pill (-5,-5) not in pill_threats, anger 0, knob on")
 do
   local state, world, info = setup(-5, -5, false, 0, false)
   local n = run(state, world, info)
-  check("A: arrival logs why=no_plan", count("REFUEL_FIRE_SHIELD_WAIT.*why=no_plan") == 1)
+  if HAS_PRINT2 then
+    check("A: arrival logs why=no_plan", count("REFUEL_FIRE_SHIELD_WAIT.*why=no_plan") == 1)
+  end
   check("A: aborts on the first hit", n == 1, n)
   check("A: pad blocked", blocked(state) ~= nil)
-  check("A: abort tied through the pad", count("REFUEL_FIRE_ABORT.*trig=hit#1%(pad%) why=no_wall_spot") == 1, LOG[#LOG])
+  if HAS_PRINT2 then
+    check("A: abort tied through the pad", count("REFUEL_FIRE_ABORT.*trig=hit#1%(pad%) why=no_wall_spot") == 1, LOG[#LOG])
+  end
 end
 
 print("B. pill (-5,-5) in pill_threats, anger 0 (no fire source), knob on")
@@ -118,7 +126,9 @@ do
   local state, world, info = setup(-5, -5, true, 0, false)
   local n = run(state, world, info)
   check("B: aborts on the first hit", n == 1, n)
-  check("B: abort why=no_wall_spot", count("REFUEL_FIRE_ABORT.*trig=hit#1%(pad%) why=no_wall_spot") == 1, LOG[#LOG])
+  if HAS_PRINT2 then
+    check("B: abort why=no_wall_spot", count("REFUEL_FIRE_ABORT.*trig=hit#1%(pad%) why=no_wall_spot") == 1, LOG[#LOG])
+  end
 end
 
 print("C. control: named fire source, anger 0.9")
@@ -126,7 +136,9 @@ do
   local state, world, info = setup(-5, -5, true, 0.9, true)
   local n = run(state, world, info)
   check("C: aborts on the first hit", n == 1, n)
-  check("C: trig=hit#1 (perception tie)", count("REFUEL_FIRE_ABORT.*trig=hit#1 why=no_wall_spot") == 1, LOG[#LOG])
+  if HAS_PRINT2 then
+    check("C: trig=hit#1 (perception tie)", count("REFUEL_FIRE_ABORT.*trig=hit#1 why=no_wall_spot") == 1, LOG[#LOG])
+  end
 end
 
 print("D. knob off: case B keeps the old rule")

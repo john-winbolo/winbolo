@@ -28,6 +28,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local LOG = {}
 package.loaded["print2"] = setmetatable({ set_tick = function() end }, {
@@ -169,20 +173,26 @@ do
   local P = SF.active(st, w, inf, goal)
   check("rule on", P ~= nil)
   check("todo = plan wall (115,139)", P and P.todo.mx == 115 and P.todo.my == 139)
-  check("START logged once with id 0.1",
-        count_log("^SHIELD_WALL_FIRST_START t=200 id=0%.1 tank=%(116%.50,146%.50%) base=%(115,140%) pill=%(111,135%) walls=%(115,139%) armour=20 shells=0 trees=20 builder=in_tank dist=12%.08 standoff=ring r=8 from pill$") == 1,
-        last_log("START"))
-  check("WAIT logged with the same id", count_log("^SHIELD_WALL_FIRST_WAIT t=200 id=0%.1 waited=0 hold=no ") == 1,
-        last_log("WAIT"))
-  check("same tick: cached, no new lines", SF.active(st, w, inf, goal) == P and count_log("SHIELD_WALL_FIRST") == 2)
+  if HAS_PRINT2 then
+    check("START logged once with id 0.1",
+          count_log("^SHIELD_WALL_FIRST_START t=200 id=0%.1 tank=%(116%.50,146%.50%) base=%(115,140%) pill=%(111,135%) walls=%(115,139%) armour=20 shells=0 trees=20 builder=in_tank dist=12%.08 standoff=ring r=8 from pill$") == 1,
+          last_log("START"))
+    check("WAIT logged with the same id", count_log("^SHIELD_WALL_FIRST_WAIT t=200 id=0%.1 waited=0 hold=no ") == 1,
+          last_log("WAIT"))
+    check("same tick: cached, no new lines", SF.active(st, w, inf, goal) == P and count_log("SHIELD_WALL_FIRST") == 2)
+  end
   tick(st)
   SF.active(st, w, inf, goal)
-  check("no change: no new WAIT", count_log("SHIELD_WALL_FIRST_WAIT") == 1)
+  if HAS_PRINT2 then
+    check("no change: no new WAIT", count_log("SHIELD_WALL_FIRST_WAIT") == 1)
+  end
   inf.man_status = 2
   tick(st)
   SF.active(st, w, inf, goal)
-  check("builder out: WAIT builder=out2", count_log("SHIELD_WALL_FIRST_WAIT t=202 id=0%.1 waited=2 .*builder=out2") == 1,
-        last_log("WAIT"))
+  if HAS_PRINT2 then
+    check("builder out: WAIT builder=out2", count_log("SHIELD_WALL_FIRST_WAIT t=202 id=0%.1 waited=2 .*builder=out2") == 1,
+          last_log("WAIT"))
+  end
 end
 
 -- 3. set_mode / decide
@@ -228,8 +238,10 @@ do
   SF.hold(st, inf, P)
   tick(st)
   SF.active(st, w, inf, goal)
-  check("WAIT hold=<tank point> after a brake", count_log("SHIELD_WALL_FIRST_WAIT t=202 id=0%.1 waited=2 hold=%(116%.50,143%.50%)") == 1,
-        last_log("WAIT"))
+  if HAS_PRINT2 then
+    check("WAIT hold=<tank point> after a brake", count_log("SHIELD_WALL_FIRST_WAIT t=202 id=0%.1 waited=2 hold=%(116%.50,143%.50%)") == 1,
+          last_log("WAIT"))
+  end
 end
 
 -- 5. UP, refuel, END refuelled
@@ -247,8 +259,10 @@ do
   inf.tankx, inf.tanky = 115 * 256 + 128, 143 * 256 + 168
   local P = SF.active(st, w, inf, goal)
   check("walls up: rule off", P == nil)
-  check("UP logged: wait 106", count_log("^SHIELD_WALL_FIRST_UP t=306 id=0%.1 base=%(115,140%) pill=%(111,135%) walls=%(115,139%) wait=106 ") == 1,
-        last_log("UP"))
+  if HAS_PRINT2 then
+    check("UP logged: wait 106", count_log("^SHIELD_WALL_FIRST_UP t=306 id=0%.1 base=%(115,140%) pill=%(111,135%) walls=%(115,139%) wait=106 ") == 1,
+          last_log("UP"))
+  end
   -- in range: an armour drop counts
   inf.tankx, inf.tanky = 115 * 256 + 128, 141 * 256 + 128
   inf.armour = 10
@@ -261,9 +275,11 @@ do
   check("on the base, armour up: use still open", st._swf_use ~= nil and count_log("SHIELD_WALL_FIRST_END") == 0)
   goal.kind = "none"
   tick(st); SF.track(st, w, inf, goal)
-  check("END outcome=refuelled hits=1 armour=15 armour_start=20",
-        count_log("^SHIELD_WALL_FIRST_END t=%d+ id=0%.1 base=%(115,140%) pill=%(111,135%) outcome=refuelled hits=1 armour=15 armour_start=20 up=106 ") == 1,
-        last_log("END"))
+  if HAS_PRINT2 then
+    check("END outcome=refuelled hits=1 armour=15 armour_start=20",
+          count_log("^SHIELD_WALL_FIRST_END t=%d+ id=0%.1 base=%(115,140%) pill=%(111,135%) outcome=refuelled hits=1 armour=15 armour_start=20 up=106 ") == 1,
+          last_log("END"))
+  end
   check("use closed", st._swf_use == nil)
 end
 
@@ -275,12 +291,16 @@ local function skip_case(name, opts, why, prep)
   if prep then prep(st, w, inf, goal) end
   local P = SF.active(st, w, inf, goal)
   check(name .. ": rule off", P == nil)
-  check(name .. ": SKIP why=" .. why, count_log("^SHIELD_WALL_FIRST_SKIP t=200 base=%(115,140%) pill=%(111,135%) .* why=" .. why) == 1,
-        last_log("SKIP"))
+  if HAS_PRINT2 then
+    check(name .. ": SKIP why=" .. why, count_log("^SHIELD_WALL_FIRST_SKIP t=200 base=%(115,140%) pill=%(111,135%) .* why=" .. why) == 1,
+          last_log("SKIP"))
+  end
   check(name .. ": no START", count_log("SHIELD_WALL_FIRST_START") == 0)
   tick(st)
   SF.active(st, w, inf, goal)
-  check(name .. ": once per trip", count_log("SHIELD_WALL_FIRST_SKIP") == 1)
+  if HAS_PRINT2 then
+    check(name .. ": once per trip", count_log("SHIELD_WALL_FIRST_SKIP") == 1)
+  end
 end
 skip_case("builder dead", { man = C.LGM_DEAD }, "no_builder")
 skip_case("1 tree", { trees = 1 }, "no_trees")
@@ -313,8 +333,10 @@ do
   check("waiting below the limit: on", SF.active(st, w, inf, goal) ~= nil)
   tick(st)
   check("at the limit: off", SF.active(st, w, inf, goal) == nil)
-  check("END outcome=gave_up:no_dispatch", count_log("^SHIELD_WALL_FIRST_END .* outcome=gave_up:no_dispatch ") == 1,
-        last_log("END"))
+  if HAS_PRINT2 then
+    check("END outcome=gave_up:no_dispatch", count_log("^SHIELD_WALL_FIRST_END .* outcome=gave_up:no_dispatch ") == 1,
+          last_log("END"))
+  end
   tick(st)
   check("stays off this trip", SF.active(st, w, inf, goal) == nil)
 end
@@ -328,7 +350,9 @@ do
   inf.man_status = C.LGM_DEAD
   tick(st)
   check("off", SF.active(st, w, inf, goal) == nil)
-  check("END outcome=builder_died", count_log("^SHIELD_WALL_FIRST_END .* outcome=builder_died ") == 1, last_log("END"))
+  if HAS_PRINT2 then
+    check("END outcome=builder_died", count_log("^SHIELD_WALL_FIRST_END .* outcome=builder_died ") == 1, last_log("END"))
+  end
 end
 
 -- 9. tank dies
@@ -339,10 +363,14 @@ do
   SF.active(st, w, inf, goal)
   inf.armour = 0
   SF.on_death(st, inf)
-  check("END outcome=tank_died armour=0", count_log("^SHIELD_WALL_FIRST_END .* outcome=tank_died hits=0 armour=0 ") == 1,
-        last_log("END"))
+  if HAS_PRINT2 then
+    check("END outcome=tank_died armour=0", count_log("^SHIELD_WALL_FIRST_END .* outcome=tank_died hits=0 armour=0 ") == 1,
+          last_log("END"))
+  end
   SF.on_death(st, inf)
-  check("one END only", count_log("SHIELD_WALL_FIRST_END") == 1)
+  if HAS_PRINT2 then
+    check("one END only", count_log("SHIELD_WALL_FIRST_END") == 1)
+  end
 end
 
 -- 10. the goal changes before the base
@@ -353,8 +381,10 @@ do
   SF.active(st, w, inf, goal)
   goal.mx = 110; goal.my = 138
   tick(st); SF.track(st, w, inf, goal)
-  check("END outcome=left_unrefuelled", count_log("^SHIELD_WALL_FIRST_END .* outcome=left_unrefuelled ") == 1,
-        last_log("END"))
+  if HAS_PRINT2 then
+    check("END outcome=left_unrefuelled", count_log("^SHIELD_WALL_FIRST_END .* outcome=left_unrefuelled ") == 1,
+          last_log("END"))
+  end
 end
 
 C.SHIELD_WALL_BEFORE_PAD = true

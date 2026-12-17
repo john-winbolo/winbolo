@@ -20,6 +20,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local LOG = {}
 local function cap(...)
@@ -203,9 +207,11 @@ do
   local no = BKO.deny(st, tinfo(), T0 + 50, "place_pill", DX, DY)
   check("deny: refused", no == true)
   local l = find_log("^BUILDER_TRIP_RACE ")
-  check("BUILDER_TRIP_RACE line", l ~= nil, l)
-  check("line has t, enemy and memory", l and l:find("t=5050", 1, true)
-        and l:find("enemy=p2 mem_seen_t=5000 mem_at=(105,130)", 1, true), l)
+  if HAS_PRINT2 then
+    check("BUILDER_TRIP_RACE line", l ~= nil, l)
+    check("line has t, enemy and memory", l and l:find("t=5050", 1, true)
+          and l:find("enemy=p2 mem_seen_t=5000 mem_at=(105,130)", 1, true), l)
+  end
   local row = { type = "topup", mx = DX, my = DY }
   BKO.pool_deny(st, tinfo(), T0 + 50, row)
   check("pool reject names the memory", row.reject and row.reject:find("trip_race(p2 mem@t=5000 ", 1, true),
@@ -216,7 +222,9 @@ do
   LOG = {}
   BKO.deny(st2, tinfo(), T0, "place_pill", DX, DY)
   l = find_log("^BUILDER_TRIP_RACE ")
-  check("in view: no mem fields", l and not l:find("mem_", 1, true), l)
+  if HAS_PRINT2 then
+    check("in view: no mem fields", l and not l:find("mem_", 1, true), l)
+  end
 end
 
 -- ── 7. knob off ──────────────────────────────────────────────────────────

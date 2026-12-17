@@ -16,6 +16,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local LOG = {}
 package.loaded["print2"] = setmetatable({ set_tick = function() end }, {
@@ -208,8 +212,10 @@ do
   check("knob on: no pill_gone line", not has("why=pill_gone"), has("why=pill_gone"))
   C.BASE_SHIELD_PILL_AT_PAD = false
   st, r = run(108, 115, pill())
-  check("knob off: ends pill_gone (old)", st._bss == nil and has("why=pill_gone pill=%(116,113%)$"),
-        has("why=pill_gone"))
+  if HAS_PRINT2 then
+    check("knob off: ends pill_gone (old)", st._bss == nil and has("why=pill_gone pill=%(116,113%)$"),
+          has("why=pill_gone"))
+  end
   C.BASE_SHIELD_PILL_AT_PAD = true
   st, r = run(109, 115, pill())
   check("on the pad: shield goes on", st._bss ~= nil and r == "sustain", r)
@@ -223,8 +229,10 @@ for _, c in ipairs({
 }) do
   local st = run(108, 115, c[2])
   check(c[1] .. ": ends", st._bss == nil, st._bss)
-  check(c[1] .. ": pill_gone (BASE_SHIELD_PILL_AT_PAD)",
-        has("why=pill_gone pill=%(116,113%) %(BASE_SHIELD_PILL_AT_PAD%)"), LOG[#LOG])
+  if HAS_PRINT2 then
+    check(c[1] .. ": pill_gone (BASE_SHIELD_PILL_AT_PAD)",
+          has("why=pill_gone pill=%(116,113%) %(BASE_SHIELD_PILL_AT_PAD%)"), LOG[#LOG])
+  end
 end
 do
   local saved, savedy = PILLX, PILLY
@@ -246,8 +254,10 @@ do
   check("(5,5) g08, knob on: shield goes on", st._bss ~= nil)
   C.PILL_THREATS_EUCLID = false
   st = run(109, 115, pill())
-  check("(5,5) g08, knob off: ends pill_gone (old)",
-        st._bss == nil and has("why=pill_gone pill=%(114,120%)"), LOG[#LOG])
+  if HAS_PRINT2 then
+    check("(5,5) g08, knob off: ends pill_gone (old)",
+          st._bss == nil and has("why=pill_gone pill=%(114,120%)"), LOG[#LOG])
+  end
   C.PILL_THREATS_EUCLID = true
   PILLX, PILLY = saved, savedy
   st = run(109, 115, pill({ owner = "neutral" }))

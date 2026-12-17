@@ -23,6 +23,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local LOG = {}
 local function cap(...)
@@ -218,7 +222,9 @@ do
       line_ok = true
     end
   end
-  check("print2 TAKE_COVER_REJECT lethal_path line", line_ok, LOG[#LOG])
+  if HAS_PRINT2 then
+    check("print2 TAKE_COVER_REJECT lethal_path line", line_ok, LOG[#LOG])
+  end
   _G.BRAIN_DEBUG_MODE = nil
 end
 

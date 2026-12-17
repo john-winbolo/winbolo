@@ -21,6 +21,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 -- PT2_DBL_NO_CROSS_INFLUENCE reads the influence map: 0 here (no front)
 _G.cpf_influence_at = _G.cpf_influence_at or function() return 0 end
 
@@ -1070,8 +1074,10 @@ do
   check("blitz: first evaluate with no carried pill", calls[1] and calls[1].npb == 0 and calls[1].sfb
         and calls[1].blitz2 == true, nil)
   local last = calls[#calls]
-  check("blitz: no safe point -> the no_safe fallback (PT2_SFB why=no_safe)",
-        find_line("PT2_SFB .*why=no_safe") ~= nil and last and last.npb == 1 and not last.sfb, #calls)
+  if HAS_PRINT2 then
+    check("blitz: no safe point -> the no_safe fallback (PT2_SFB why=no_safe)",
+          find_line("PT2_SFB .*why=no_safe") ~= nil and last and last.npb == 1 and not last.sfb, #calls)
+  end
   -- with a safe point the blitz runs the blocker search
   V2.evaluate = function(inp, ...)
     local r = real_eval(inp, ...)
@@ -1163,7 +1169,9 @@ do
   -- knob off: the freeze (the old rules)
   local off = drive(false, false, 400)
   check("off: no plan in 400 brain ticks (take held)", off.last == "wait" and off.env.goal._shield_scan_pending, off.last)
-  check("off: drops keep coming (>= 10)", off.drops >= 10, off.drops)
+  if HAS_PRINT2 then
+    check("off: drops keep coming (>= 10)", off.drops >= 10, off.drops)
+  end
   check("off: no finish ran", PA.last_run == nil, PA.last_run)
   check("off: est_fin_ms stays 14.206", math.abs((off.t.est_fin_ms or 0) - EST) < 1e-6, off.t.est_fin_ms)
   check("off: finish waits keep coming (>= 50)", (off.t.n_fin_wait or 0) >= 50, off.t.n_fin_wait)
@@ -1174,7 +1182,9 @@ do
   check("on: plan set", on.last == "set" and on.env.goal._shield_scan ~= nil, on.last)
   check("on: v2's plan (the finish ran, no give-up)", PA.last_run and PA.last_run.giveup == nil
         and on.env.goal._shield_scan.pt2 == true, PA.last_run and PA.last_run.giveup)
-  check("on: one drop, while the finish waited", on.drops == 1 and on.fdrops == 1, on.drops .. "/" .. on.fdrops)
+  if HAS_PRINT2 then
+    check("on: one drop, while the finish waited", on.drops == 1 and on.fdrops == 1, on.drops .. "/" .. on.fdrops)
+  end
   check("on: held at most 2 runs", on.held <= 2 * age, on.held)
   check("on: est_fin_ms is the new finish's", (on.t.est_fin_ms or EST) < EST and on.t.fin_last_ms ~= EST, on.t.est_fin_ms)
   check("on: counters cleared", on.env.goal._pt2_split_fin_drops == nil and on.env.goal._pt2_split_fin_reset == nil, nil)
@@ -1187,9 +1197,13 @@ do
   check("slow, on: plan set", son.last == "set", son.last)
   check("slow, on: GIVEUP why=fin_wait", PA.last_run and PA.last_run.giveup == "fin_wait", PA.last_run and PA.last_run.giveup)
   check("slow, on: v1's plan", son.env.goal._shield_scan == son.env.v1, son.env.goal._shield_scan)
-  check("slow, on: TRIES finish drops", son.fdrops == tries and son.drops == tries, son.fdrops .. "/" .. son.drops)
+  if HAS_PRINT2 then
+    check("slow, on: TRIES finish drops", son.fdrops == tries and son.drops == tries, son.fdrops .. "/" .. son.drops)
+  end
   check("slow, on: held at most TRIES + 1 runs", son.held <= (tries + 1) * age, son.held)
-  check("slow, on: GIVEUP line", find_line("^PT2_SPLIT_GIVEUP .*why=fin_wait") ~= nil, nil)
+  if HAS_PRINT2 then
+    check("slow, on: GIVEUP line", find_line("^PT2_SPLIT_GIVEUP .*why=fin_wait") ~= nil, nil)
+  end
   check("slow, on: counters cleared", son.env.goal._pt2_split_fin_drops == nil and son.env.goal._pt2_split_drops == nil, nil)
 
   -- presets: KEEL and MAST keep the old rule

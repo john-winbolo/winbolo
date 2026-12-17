@@ -23,6 +23,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local LOG = {}
 local function cap(...)
@@ -118,9 +122,11 @@ do
   local no = BKO.deny(st, tinfo(), NOW, "place_pill", 110, 128)
   check("deny", no == true, no)
   local s = logged("^BUILDER_KEEPOUT ")
-  check("log line format",
-        s == "BUILDER_KEEPOUT t=4788 job=place_pill target=(110,128) enemy=p1@(115,128) dist=5.0 r=6 bot action=deny on=target",
-        s)
+  if HAS_PRINT2 then
+    check("log line format",
+          s == "BUILDER_KEEPOUT t=4788 job=place_pill target=(110,128) enemy=p1@(115,128) dist=5.0 r=6 bot action=deny on=target",
+          s)
+  end
 end
 
 -- ── 2. bot enemy at 7: allow ─────────────────────────────────────────────
@@ -149,7 +155,9 @@ do
   local st = tstate({ { 1, 108, 133 } })
   local no = BKO.deny(st, tinfo(), NOW, "farm", 120, 128)
   check("deny on the path", no == true)
-  check("log on=path", logged("action=deny on=path") ~= nil, LOG[1])
+  if HAS_PRINT2 then
+    check("log on=path", logged("action=deny on=path") ~= nil, LOG[1])
+  end
   -- 7 off the walk: clear.
   local st2 = tstate({ { 1, 108, 135 } })
   check("7 off the walk: allow", BKO.deny(st2, tinfo(), NOW, "farm", 120, 128) == false)
@@ -167,7 +175,9 @@ do
   local sth4 = tstate({ { 2, 114, 128 } })    -- human, 4 away
   LOG = {}
   check("human at 4, HUMAN r=4: deny", BKO.deny(sth4, tinfo(), NOW, "farm", 110, 128) == true)
-  check("log says human r=4", logged("enemy=p2@%(114,128%) dist=4.0 r=4 human action=deny") ~= nil, LOG[1])
+  if HAS_PRINT2 then
+    check("log says human r=4", logged("enemy=p2@%(114,128%) dist=4.0 r=4 human action=deny") ~= nil, LOG[1])
+  end
   -- No player number: the human radius.
   check("radius(nil) is the human one", select(2, BKO.radius(tinfo(), nil)) == "human")
   C.BUILDER_ENEMY_HUMAN_KEEPOUT_TILES = 6
@@ -177,7 +187,9 @@ do
                   { type = OBJECT_TANK, x = 111 * 256 + 128, y = 128 * 256 + 128, idnum = 3, info = 0 } }
   LOG = {}
   local no = BKO.deny({ tick = NOW }, inf, NOW, "farm", 110, 128)
-  check("objects fallback: hostile p1 denies, ally ignored", no == true and logged("enemy=p1@") ~= nil, LOG[1])
+  if HAS_PRINT2 then
+    check("objects fallback: hostile p1 denies, ally ignored", no == true and logged("enemy=p1@") ~= nil, LOG[1])
+  end
 end
 
 -- ── 5. builder.decide send_refused ───────────────────────────────────────
@@ -192,11 +204,15 @@ do
   -- Same deny on the next tick: no second line.
   st.tick = NOW + 1
   builder._send_refused(st, {}, tinfo(), NOW + 1, "place_pill", 110, 128)
-  check("edge-triggered: one line over 2 ticks", count("^BUILDER_KEEPOUT") == 1, count("^BUILDER_KEEPOUT"))
+  if HAS_PRINT2 then
+    check("edge-triggered: one line over 2 ticks", count("^BUILDER_KEEPOUT") == 1, count("^BUILDER_KEEPOUT"))
+  end
   -- After a gap it logs again.
   st.tick = NOW + 10
   builder._send_refused(st, {}, tinfo(), NOW + 10, "place_pill", 110, 128)
-  check("logs again after a gap", count("^BUILDER_KEEPOUT") == 2, count("^BUILDER_KEEPOUT"))
+  if HAS_PRINT2 then
+    check("logs again after a gap", count("^BUILDER_KEEPOUT") == 2, count("^BUILDER_KEEPOUT"))
+  end
   -- A player's own place order is exempt.
   local sp = tstate({ { 1, 113, 128 } })
   sp.goal = { kind = "pill_place" }
@@ -223,7 +239,9 @@ do
   check("row.reject enemy_keepout", row.reject and row.reject:find("^enemy_keepout%(p1 bot d=1%.4 r=6 on=target%)") ~= nil,
         row.reject)
   check("row.reject_key", row.reject_key == "enemy_keepout:p1", row.reject_key)
-  check("log job=pool:rebuild", logged("job=pool:rebuild target=%(113,126%)") ~= nil, LOG[1])
+  if HAS_PRINT2 then
+    check("log job=pool:rebuild", logged("job=pool:rebuild target=%(113,126%)") ~= nil, LOG[1])
+  end
   local row2 = { type = "farm", mx = 90, my = 128 }
   check("far row allowed", BKO.pool_deny(st, tinfo(), NOW, row2) == false and row2.reject == nil)
 end
@@ -324,8 +342,10 @@ do
     local g1 = place({ { 1, g0.mx, g0.my } })
     check("knob on: pick moved out of the radius (Euclidean > 6)", g1 and eucl(g1, g0.mx, g0.my) > 6,
           g1 and (g1.mx .. "," .. g1.my))
-    check("reject_cand logged", logged("^BUILDER_KEEPOUT t=4788 job=place_scan .* action=reject_cand on=target n=%d+") ~= nil,
-          logged("BUILDER_KEEPOUT"))
+    if HAS_PRINT2 then
+      check("reject_cand logged", logged("^BUILDER_KEEPOUT t=4788 job=place_scan .* action=reject_cand on=target n=%d+") ~= nil,
+            logged("BUILDER_KEEPOUT"))
+    end
     -- place_r 4 (9x9 around the tank): an enemy on the tank square covers
     -- the whole scan, so no pick (keep carrying).
     local g2 = place({ { 1, TMX, TMY } }, 4)

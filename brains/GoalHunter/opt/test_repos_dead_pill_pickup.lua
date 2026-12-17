@@ -17,6 +17,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local C      = require("constants")
 C.REPAIR_BOOST, C.REPAIR_SMALL_TOPUP = false, false
@@ -182,7 +186,9 @@ do
   -- Goal held on the dead pill: finishing_swap (the held goal does the pickup).
   r = repo({ hp2 = 0, shells = 0, goal = repos_goal(2) })
   check("dead pill, goal held: finishing_swap", r and r._reject == "finishing_swap", r and r._reject)
-  check("REPOS_DEAD_PICKUP logged", count("^REPOS_DEAD_PICKUP t=%d+ pill#2@%(130,121%) why=") >= 1, count("REPOS_DEAD_PICKUP"))
+  if HAS_PRINT2 then
+    check("REPOS_DEAD_PICKUP logged", count("^REPOS_DEAD_PICKUP t=%d+ pill#2@%(130,121%) why=") >= 1, count("REPOS_DEAD_PICKUP"))
+  end
   -- Once per pill and why on one state.
   LOG = {}
   in_flight(1)
@@ -191,7 +197,9 @@ do
   RV.dead_pickup(st, world(1), info(0))
   RV.dead_pickup(st, world(0), info(0))
   RV.dead_pickup(st, world(0), info(0))
-  check("log once per why (2 lines for 4 calls)", count("REPOS_DEAD_PICKUP") == 2, count("REPOS_DEAD_PICKUP"))
+  if HAS_PRINT2 then
+    check("log once per why (2 lines for 4 calls)", count("REPOS_DEAD_PICKUP") == 2, count("REPOS_DEAD_PICKUP"))
+  end
 end
 
 -- ── 4. live pill, 0 shells ───────────────────────────────────────────────

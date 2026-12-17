@@ -27,6 +27,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local LOG = {}
 package.loaded["print2"] = setmetatable({ set_tick = function() end }, {
@@ -229,11 +233,13 @@ check("  builder on (117,144) at (29952,36896)", h and h.lx == 29952 and h.ly ==
       h and string.format("(%s,%s)", tostring(h.lx), tostring(h.ly)))
 check("  one c-sim run", RUNS == 1, RUNS)
 local line = LOG[#LOG] or ""
-check("  LGM_HULL_TRACK log line", line:find("LGM_HULL_TRACK t=801", 1, true) ~= nil, line)
-check("  names the shell, end tick, hull and builder",
-      line:find("shell=#33791", 1, true) and line:find("end=+13t tank", 1, true)
-      and line:find("hull=(29837,36937)", 1, true)
-      and line:find("builder=(29952,36896)", 1, true), line)
+if HAS_PRINT2 then
+  check("  LGM_HULL_TRACK log line", line:find("LGM_HULL_TRACK t=801", 1, true) ~= nil, line)
+  check("  names the shell, end tick, hull and builder",
+        line:find("shell=#33791", 1, true) and line:find("end=+13t tank", 1, true)
+        and line:find("hull=(29837,36937)", 1, true)
+        and line:find("builder=(29952,36896)", 1, true), line)
+end
 print("    " .. line)
 -- The sim drives from the square after the tank's own.
 check("  sim path starts at (116,144)", PATH and PATH[1] == 116 and PATH[2] == 144,

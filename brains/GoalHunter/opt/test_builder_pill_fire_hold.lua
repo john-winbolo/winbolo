@@ -41,6 +41,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local LOG = {}
 local function cap(...)
@@ -380,10 +384,14 @@ do
   check("bail why=pill_shot", st._builder_no_dispatch and st._builder_no_dispatch.why == "pill_shot",
         st._builder_no_dispatch and st._builder_no_dispatch.why)
   local s = logged("^BUILDER_PILL_SHOT_PRED ")
-  check("refuse log line",
-        s and s:find("^BUILDER_PILL_SHOT_PRED t=609 refuse site=trepair job=wall dest=%(103,132%) pill=#0 shot_tick=%d+ hit_tick=%d+ miss_dist=%d+%.%d%d") ~= nil, s)
+  if HAS_PRINT2 then
+    check("refuse log line",
+          s and s:find("^BUILDER_PILL_SHOT_PRED t=609 refuse site=trepair job=wall dest=%(103,132%) pill=#0 shot_tick=%d+ hit_tick=%d+ miss_dist=%d+%.%d%d") ~= nil, s)
+  end
   refused(st, tworld(), tinfo(TX, TY), "trepair", 103, 132, "wall", NOW + 1)
-  check("same refusal next tick: one line", count("^BUILDER_PILL_SHOT_PRED") == 1, count("^BUILDER_PILL_SHOT_PRED"))
+  if HAS_PRINT2 then
+    check("same refusal next tick: one line", count("^BUILDER_PILL_SHOT_PRED") == 1, count("^BUILDER_PILL_SHOT_PRED"))
+  end
 end
 
 -- ── 2. same layout, the fire stops before he is near it: send ───────────
@@ -400,7 +408,9 @@ do
   local r = predict(st, tworld(), tinfo(TX, TY), 103, 129, "wall")
   check("wall at (103,129), off the fire line: no hit", r and not r.hit and r.n > 0, desc(r))
   check("send_refused false", refused(st, tworld(), tinfo(TX, TY), "trepair", 103, 129, "wall") == false)
-  check("close log", logged("^BUILDER_PILL_SHOT_PRED t=609 close site=trepair job=wall dest=%(103,129%) pill=#0 ") ~= nil, LOG[1])
+  if HAS_PRINT2 then
+    check("close log", logged("^BUILDER_PILL_SHOT_PRED t=609 close site=trepair job=wall dest=%(103,129%) pill=#0 ") ~= nil, LOG[1])
+  end
   check("no refuse log", logged("refuse") == nil, LOG[1])
   -- The same trip with the tank still under fire: a shell that hits the
   -- tank blasts him as he walks back in (shellsBlastTestBuilder on every
@@ -425,7 +435,9 @@ do
   check("in-air shell hits him", r and r.hit and r.hit.f == nil, desc(r))
   check("refused", refused(st, w, tinfo(tx, ty, { { 112 * 256 + 128, 126 * 256 + 128, 128, 255, 46 } }),
                            "trepair", 112, 132, "road") == true)
-  check("log shot_tick=air", logged("shot_tick=air") ~= nil, LOG[1])
+  if HAS_PRINT2 then
+    check("log shot_tick=air", logged("shot_tick=air") ~= nil, LOG[1])
+  end
   local r2 = predict(st, w, tinfo(tx, ty, { { 116 * 256 + 128, 126 * 256 + 128, 128, 255, 46 } }), 112, 132, "road")
   check("a shell down x = 116 misses: send", r2 and not r2.hit, desc(r2))
 end
@@ -535,7 +547,9 @@ do
   check("ping 0: the late shell misses him", a and not a.hit, desc(a))
   check("ping 250: the same shell hits him", b and b.hit and b.hit.f == nil, desc(b))
   refused(st, w, tinfo(tx, ty, sh, 250), "trepair", 112, 132, "road")
-  check("log lag=13 jit=6", logged("lag=13 jit=6") ~= nil, LOG[#LOG])
+  if HAS_PRINT2 then
+    check("log lag=13 jit=6", logged("lag=13 jit=6") ~= nil, LOG[#LOG])
+  end
   -- The jitter window tries each fire tick f - 6 .. f + 6.
   local st2 = tstate()
   local pts = {}
@@ -579,8 +593,10 @@ do
   check("reason pill_shot(...)",
         row.reject and row.reject:find("^pill_shot%(pill #0 fired %+%d+t ends %+%d+t %a+%)$") ~= nil, row.reject)
   check("reject_key", row.reject_key == "pill_shot:0", row.reject_key)
-  check("pool log line", logged("^BUILDER_PILL_SHOT_PRED t=609 refuse site=pool:wall job=wall dest=%(103,132%) pill=#0") ~= nil,
-        LOG[1])
+  if HAS_PRINT2 then
+    check("pool log line", logged("^BUILDER_PILL_SHOT_PRED t=609 refuse site=pool:wall job=wall dest=%(103,132%) pill=#0") ~= nil,
+          LOG[1])
+  end
   local q = { type = "wall", mx = 103, my = 132, quick = true }
   check("quick repair row rejected", BP.pill_fire_reject(tstate(), tworld(), tinfo(TX, TY), NOW, q) == true and q.reject ~= nil)
   local far = { type = "wall", mx = 103, my = 132 }
@@ -672,10 +688,12 @@ do
         and ss.goal.wx == ss.mx * 256 + 128 and ss.goal.target_id == -1
         and r.steer and ss.mx == r.steer.mx and ss.until_t == 609 + math.min(250, r.trip + r.lag),
         ss and ss.until_t)
-  check("death 1: steer log line", logged("^BUILDER_PILL_SHOT_PRED t=609 steer site=onpath_farm") ~= nil,
-        LOG[1])
-  check("death 1: candidate lines", logged("^BUILDER_PILL_SHOT_CAND t=609 cand=1") ~= nil
-        and logged(" chosen$") ~= nil, LOG[2])
+  if HAS_PRINT2 then
+    check("death 1: steer log line", logged("^BUILDER_PILL_SHOT_PRED t=609 steer site=onpath_farm") ~= nil,
+          LOG[1])
+    check("death 1: candidate lines", logged("^BUILDER_PILL_SHOT_CAND t=609 cand=1") ~= nil
+          and logged(" chosen$") ~= nil, LOG[2])
+  end
   -- Death 2: the shot fired 1 tick after the send hits the pill he
   -- rebuilds beside him; no tank path changes that: refused.
   -- C.BUILDER_STEER_NO_DEST_SQUARE off here: the candidates are tried
@@ -708,8 +726,10 @@ do
   r = danger.pill_send_check(st, tworld(nil, true), i2, 2287, "trepair", "rebuild", 104, 133)
   check("death 2, dest square knob: refused, no candidate", r and r.hit and r.dest_sq
         and not r.cands and not r.steer and st._send_steer == nil, desc(r))
-  check("death 2, dest square knob: log", logged("^BUILDER_PILL_SHOT_PRED t=2287 refuse site=trepair job=rebuild dest=%(104,133%) .* nosteer=dest_square$") ~= nil,
-        LOG[1])
+  if HAS_PRINT2 then
+    check("death 2, dest square knob: log", logged("^BUILDER_PILL_SHOT_PRED t=2287 refuse site=trepair job=rebuild dest=%(104,133%) .* nosteer=dest_square$") ~= nil,
+          LOG[1])
+  end
   C.BUILDER_STEER_NO_DEST_SQUARE = false
   -- The margin (BUILDER_SEND_STEER_MARGIN_WU 128): a near miss is a hit.
   -- Death 1 is hit sooner on the nav path and still steered; death 2 is
@@ -1035,16 +1055,20 @@ do
   st.goal = { kind = "flee_to_base", target_id = 1 }
   track(st, WEST)
   danger.builder_move_veto(st, W, out_info(), st.goal, 1002, nil)
-  check("goal change: one run", count("^BUILDER_RESIM") == 1, count("^BUILDER_RESIM"))
-  check("the new plan kills him: veto logged", logged("^BUILDER_MOVE_VETO t=1002 why=plan goal=flee_to_base") ~= nil,
-        LOG[#LOG])
+  if HAS_PRINT2 then
+    check("goal change: one run", count("^BUILDER_RESIM") == 1, count("^BUILDER_RESIM"))
+    check("the new plan kills him: veto logged", logged("^BUILDER_MOVE_VETO t=1002 why=plan goal=flee_to_base") ~= nil,
+          LOG[#LOG])
+  end
   local ss = st._send_steer
   check("the tank keeps the old path (its own square) until the next run",
         ss and ss.veto and ss.mx == 106 and ss.my == 132 and ss.until_t == 1002 + 50,
         ss and string.format("(%s,%s)@%s", ss.mx, ss.my, ss.until_t))
   -- The lock holds: no run on the next ticks.
   danger.builder_move_veto(st, W, out_info(), st.goal, 1003, nil)
-  check("the lock holds: no run", count("^BUILDER_RESIM") == 1, count("^BUILDER_RESIM"))
+  if HAS_PRINT2 then
+    check("the lock holds: no run", count("^BUILDER_RESIM") == 1, count("^BUILDER_RESIM"))
+  end
   -- A send-steer lock ending on a goal change: kept when the new plan kills him.
   st._send_steer = { mx = 106, my = 132, until_t = 1010, path = { 106, 132, 106, 132 },
                      goal = { kind = "goto_tile", mx = 106, my = 132 } }
@@ -1066,23 +1090,35 @@ do
   danger.builder_move_veto(st, W, out_info(), st.goal, 1030, nil)
   check("not due yet: no run", count("^BUILDER_RESIM") == n0)
   danger.builder_move_veto(st, W, out_info(), st.goal, 1005 + 50, nil)
-  check("due: one run", count("^BUILDER_RESIM") == n0 + 1)
+  if HAS_PRINT2 then
+    check("due: one run", count("^BUILDER_RESIM") == n0 + 1)
+  end
   -- BUILDER_OUT_DODGE off: the capacity tier row's bo_resim_iv is not
   -- used; BUILDER_OUT_RESIM_EVERY (50) runs.
   st._capacity = { bo_resim_iv = 100 }
   danger.builder_move_veto(st, W, out_info(), st.goal, 1105, nil)
-  check("dodge off, tier row 100: due at +50", count("^BUILDER_RESIM") == n0 + 2)
+  if HAS_PRINT2 then
+    check("dodge off, tier row 100: due at +50", count("^BUILDER_RESIM") == n0 + 2)
+  end
   danger.builder_move_veto(st, W, out_info(), st.goal, 1155, nil)
-  check("dodge off, tier row 100: due at +50 again", count("^BUILDER_RESIM") == n0 + 3)
+  if HAS_PRINT2 then
+    check("dodge off, tier row 100: due at +50 again", count("^BUILDER_RESIM") == n0 + 3)
+  end
   -- BUILDER_OUT_DODGE on: the tier row's bo_resim_iv wins; the run at +50
   -- sets the next one +100 on.
   C.BUILDER_OUT_DODGE = true
   danger.builder_move_veto(st, W, out_info(), st.goal, 1205, nil)
-  check("dodge on, tier row 100: due at the old +50", count("^BUILDER_RESIM") == n0 + 4)
+  if HAS_PRINT2 then
+    check("dodge on, tier row 100: due at the old +50", count("^BUILDER_RESIM") == n0 + 4)
+  end
   danger.builder_move_veto(st, W, out_info(), st.goal, 1255, nil)
-  check("dodge on, tier row 100: not due at +50", count("^BUILDER_RESIM") == n0 + 4)
+  if HAS_PRINT2 then
+    check("dodge on, tier row 100: not due at +50", count("^BUILDER_RESIM") == n0 + 4)
+  end
   danger.builder_move_veto(st, W, out_info(), st.goal, 1305, nil)
-  check("dodge on, tier row 100: due at +100", count("^BUILDER_RESIM") == n0 + 5)
+  if HAS_PRINT2 then
+    check("dodge on, tier row 100: due at +100", count("^BUILDER_RESIM") == n0 + 5)
+  end
   C.BUILDER_OUT_DODGE = false
   st._capacity = nil
   -- Builder home: the plan record clears.

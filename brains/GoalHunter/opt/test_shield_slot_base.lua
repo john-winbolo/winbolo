@@ -25,6 +25,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local LOG = {}
 package.loaded["print2"] = setmetatable({ set_tick = function() end }, {
@@ -283,9 +287,11 @@ do
   local c1, c2 = run(true, "wall_shield")
   check("knob on: no send to the base square", c1 == nil, c1 and string.format("%s@(%d,%d)", c1.action, c1.x, c1.y))
   check("knob on: no send next tick either", c2 == nil, c2 and c2.action)
-  check("knob on: BUILDER_WALL_SKIP why=base logged once",
-        count_log("^BUILDER_WALL_SKIP t=1000 mode=wall_shield wall=%(102,100%) why=base$") == 1
-        and count_log("why=base") == 1, count_log("why=base"))
+  if HAS_PRINT2 then
+    check("knob on: BUILDER_WALL_SKIP why=base logged once",
+          count_log("^BUILDER_WALL_SKIP t=1000 mode=wall_shield wall=%(102,100%) why=base$") == 1
+          and count_log("why=base") == 1, count_log("why=base"))
+  end
   check("knob on: no BUILDER_WALL_DISPATCH", count_log("BUILDER_WALL_DISPATCH") == 0)
   c1 = run(true, "base_shield")
   check("knob on, base_shield: no BUILD on the base square",
@@ -331,14 +337,18 @@ do
   check("knob on, self line only: no PLACE_BLITZ_LINE", count_log("PLACE_BLITZ_LINE") == 0)
   c = run(true, { self_ln, ally_ln })
   check("knob on, ally line: wall instead", c and c.action == BUILDMODE_BUILD, s(c))
-  check("knob on, ally line: PLACE_BLITZ_LINE names p2",
-        count_log("^PLACE_BLITZ_LINE t=1000 site=pillbox_blocker tile=%(102,100%) on p2 line") == 1)
+  if HAS_PRINT2 then
+    check("knob on, ally line: PLACE_BLITZ_LINE names p2",
+          count_log("^PLACE_BLITZ_LINE t=1000 site=pillbox_blocker tile=%(102,100%) on p2 line") == 1)
+  end
   c = run(true, { ally_ln })
   check("knob on, ally line only: wall instead", c and c.action == BUILDMODE_BUILD, s(c))
   c = run(false, { self_ln })
   check("knob off, self line: wall instead (old rule)", c and c.action == BUILDMODE_BUILD, s(c))
-  check("knob off, self line: PLACE_BLITZ_LINE names self",
-        count_log("^PLACE_BLITZ_LINE t=1000 site=pillbox_blocker tile=%(102,100%) on self line") == 1)
+  if HAS_PRINT2 then
+    check("knob off, self line: PLACE_BLITZ_LINE names self",
+          count_log("^PLACE_BLITZ_LINE t=1000 site=pillbox_blocker tile=%(102,100%) on self line") == 1)
+  end
   c = run(true, nil)
   check("knob on, no lines: pillbox blocker placed", c and c.action == BUILDMODE_PBOX, s(c))
   SQ.tile_on_blitz_line = saved_tol
@@ -354,7 +364,9 @@ do
   src = src:gsub("\r\n", "\n")
   check("queue passes over a base square behind the knob",
         src:find('elseif C.SHIELD_SLOT_FIXES and world.base_at\n             and world.base_at[target.my * C.MAP_W + target.mx] then', 1, true) ~= nil)
-  check("queue logs BUILD_WALLS_BASE_SLOT", src:find('"BUILD_WALLS_BASE_SLOT t=%d', 1, true) ~= nil)
+  if HAS_PRINT2 then
+    check("queue logs BUILD_WALLS_BASE_SLOT", src:find('"BUILD_WALLS_BASE_SLOT t=%d', 1, true) ~= nil)
+  end
 end
 
 C.SHIELD_SLOT_FIXES = true

@@ -18,6 +18,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 _G.cpf_influence_at = _G.cpf_influence_at or function() return 0 end
 _G.print2 = _G.print2 or function() end
 _G.get_terrain = _G.get_terrain or function() return 4 end   -- road everywhere
@@ -514,10 +518,12 @@ do
         math.abs(g.standoff_fx - 135.9) < 1e-9 and g.standoff_fy == 113.5
         and g.standoff_mx == 135 and g.standoff_my == 113, g.standoff_fx)
   local ln = lines[#lines] or ""
-  check("  log BLITZ_PPT_PULL_UNSAFE with orig, moved and parts",
-        ln:find("BLITZ_PPT_PULL_UNSAFE", 1, true) and ln:find("orig=(135.90,113.50)", 1, true)
-        and ln:find("moved=(135.50,113.50)", 1, true) and ln:find("C+B infl 5", 1, true)
-        and ln:find("tank=4/8.00", 1, true) and ln:find("-> keep orig", 1, true), ln)
+  if HAS_PRINT2 then
+    check("  log BLITZ_PPT_PULL_UNSAFE with orig, moved and parts",
+          ln:find("BLITZ_PPT_PULL_UNSAFE", 1, true) and ln:find("orig=(135.90,113.50)", 1, true)
+          and ln:find("moved=(135.50,113.50)", 1, true) and ln:find("C+B infl 5", 1, true)
+          and ln:find("tank=4/8.00", 1, true) and ln:find("-> keep orig", 1, true), ln)
+  end
 
   st = { tick = 5001, perc = { enemy_tanks = {} } }
   g = ppt_goal(true)
@@ -553,7 +559,9 @@ do
   check("soldier: pulled spot unsafe -> pull dropped",
         A.ppt_pull_standoff(st, w, g, pill, 128, 113, 7.0) == false
         and math.abs(g.standoff_fx - 135.9) < 1e-9, g.standoff_fx)
-  check("  log role=s", (lines[#lines] or ""):find("role=s", 1, true) ~= nil, lines[#lines])
+  if HAS_PRINT2 then
+    check("  log role=s", (lines[#lines] or ""):find("role=s", 1, true) ~= nil, lines[#lines])
+  end
   C.BLITZ_SOLDIER_SPOT_SAFETY = false
   g = ppt_goal(false)
   check("soldier knob off: pull kept untested",
@@ -566,9 +574,11 @@ do
   check("shield_adopt: unsafe winner -> drop",
         A.blitz_moved_spot_unsafe(st, w, g, "BLITZ_MOVED_SPOT_UNSAFE", "shield_adopt",
                                   135.9, 113.5, 135.5, 113.5) == true)
-  check("  log BLITZ_MOVED_SPOT_UNSAFE src=shield_adopt",
-        (lines[#lines] or ""):find("BLITZ_MOVED_SPOT_UNSAFE t=5002 role=c pill=#2 src=shield_adopt", 1, true) ~= nil,
-        lines[#lines])
+  if HAS_PRINT2 then
+    check("  log BLITZ_MOVED_SPOT_UNSAFE src=shield_adopt",
+          (lines[#lines] or ""):find("BLITZ_MOVED_SPOT_UNSAFE t=5002 role=c pill=#2 src=shield_adopt", 1, true) ~= nil,
+          lines[#lines])
+  end
   check("approach_skip: own ground spot -> keep move",
         A.blitz_moved_spot_unsafe(st, w, g, "BLITZ_MOVED_SPOT_UNSAFE", "approach_skip",
                                   135.9, 113.5, 125.5, 113.5) == false)

@@ -70,7 +70,12 @@ check("no substate",        G.attack_pill_in_setup(atk(nil)) == nil)
 print("4. close interrupt keeps its own set")
 do
   local saved = C.DEFEND_ALARM_CLOSE_INTERRUPT
+  -- DEFEND_ALARM_CLOSE_BY_STATE (411e16a39, Dec 7) supersedes the close
+  -- interrupt (it returns nil while on): off here, so the CI's own set is
+  -- what these checks read.
+  local saved_bs = C.DEFEND_ALARM_CLOSE_BY_STATE
   C.DEFEND_ALARM_CLOSE_INTERRUPT = true
+  C.DEFEND_ALARM_CLOSE_BY_STATE = false
   local p = { mx = 10, my = 10 }
   for _, s in ipairs(SETUP) do
     local want = (s == "plan_position" or s == "approach" or s == "blitz_wait")
@@ -81,6 +86,7 @@ do
   check("CI approach with _fired", G.defend_close_interrupt(
     { goal = atk("approach", { _fired = 2 }) }, p) == nil)
   C.DEFEND_ALARM_CLOSE_INTERRUPT = saved
+  C.DEFEND_ALARM_CLOSE_BY_STATE = saved_bs
 end
 
 print("5. knob and presets")

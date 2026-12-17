@@ -20,6 +20,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local LOG = {}
 package.loaded["print2"] = setmetatable({ set_tick = function() end }, {
@@ -252,7 +256,9 @@ do
   info.objects = { shell(101.5, 128, 1), shell(101.5, 126, 1) }
   run(st, world, info, S, 60, in_wall)
   check("on: two landings -> hits 2 -> 4", V2.hits_tab(st)[WK] == 4, V2.hits_tab(st)[WK])
-  check("on: other_wall logged", log_has("other_wall pad=(102,131) from=p1 wall=(101,131)") ~= nil, LOG[#LOG])
+  if HAS_PRINT2 then
+    check("on: other_wall logged", log_has("other_wall pad=(102,131) from=p1 wall=(101,131)") ~= nil, LOG[#LOG])
+  end
   check("on: the wall now needs its repair", V2.needs_repair(st, WX, WY, 47))
   check("on: the wall interval measured (16 thinks)", S.v2.ow_iv == 16, S.v2.ow_iv)
   -- knob off: not counted
@@ -307,7 +313,9 @@ do
   V2.hits_tab(st)[WK] = 1
   local now = tank_hits(st, world, info, S, 30, 2)
   check("on: tank interval 30", S.v2.ot_iv == 30, S.v2.ot_iv)
-  check("on: other_tank logged", log_has("other_tank pad=(102,131) from=p1") ~= nil)
+  if HAS_PRINT2 then
+    check("on: other_tank logged", log_has("other_tank pad=(102,131) from=p1") ~= nil)
+  end
   local t1 = S.v2.ot1
   S.v2.f1 = t1 - 5                         -- the pill still fires
   local why = V2.verdict(st, world, info, S, nil, t1 + 1, X)
@@ -342,7 +350,9 @@ do
   run(stc, worldc, infoc, Sc, 40, at_tank, function()
     if landed and not dropped then dropped = true; infoc.armour = infoc.armour - 5 end
   end)
-  check("on: armour drop logged hit_other", log_has("hit_other pad=(102,131) armour=31->26") ~= nil, LOG[#LOG])
+  if HAS_PRINT2 then
+    check("on: armour drop logged hit_other", log_has("hit_other pad=(102,131) armour=31->26") ~= nil, LOG[#LOG])
+  end
   check("on: not a pill landing (v.hit_tank nil)", Sc.v2.hit_tank == nil, Sc.v2.hit_tank)
   -- ex14_harvs_on t=3065/3068: the pill's shell lands 3 thinks after the
   -- ally's; one ally landing explains one drop only.
@@ -391,7 +401,9 @@ do
   S.v2.ot_iv, S.v2.ot1 = 30, NOW - 3
   local hold_on = V2.leave_hold(st, info, S, nil, NOW, X, "bsv2", "other_shells", nil)
   check("on: ally iv 30 <= 46: no gain, go", hold_on == false, hold_on)
-  check("on: PAD_LEAVE_GO go=no_gain", (log_has("PAD_LEAVE_GO") or ""):find("go=no_gain", 1, true) ~= nil, log_has("PAD_LEAVE_GO"))
+  if HAS_PRINT2 then
+    check("on: PAD_LEAVE_GO go=no_gain", (log_has("PAD_LEAVE_GO") or ""):find("go=no_gain", 1, true) ~= nil, log_has("PAD_LEAVE_GO"))
+  end
   C.PAD_LEAVE_SURVIVE_TURN = PS0
 end
 

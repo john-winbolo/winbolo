@@ -22,6 +22,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local LOG = {}
 local function cap(...)
@@ -154,8 +158,10 @@ do
   local st = state_at(false)
   local n = danger.our_track_long(WORLD, info_at(7278), 237)
   check("our_track_long: no track", n == 0, n)
-  check("TRACK_STALE_CHAIN log",
-        logged("^TRACK_STALE_CHAIN t=7278 chain=attack_pill#12 goal=capture_pill#12 %-> no track") ~= nil, LOG[1])
+  if HAS_PRINT2 then
+    check("TRACK_STALE_CHAIN log",
+          logged("^TRACK_STALE_CHAIN t=7278 chain=attack_pill#12 goal=capture_pill#12 %-> no track") ~= nil, LOG[1])
+  end
   send(st)
   check("no lock", st._send_steer == nil)
 end
@@ -170,8 +176,10 @@ do
   check("lock made", st._send_steer ~= nil and st._send_steer.arm0 == 15)
   local t, why = replay(st)
   check("ends at t=7360, why=armour", t == 7360 and why == "armour", tostring(t) .. " " .. why)
-  check("drop log", logged("^SEND_STEER_DROP t=7360 why=armour lock=%(137,119%)@7515 from=7278 "
-                           .. "goal=capture_pill#12%->capture_pill#12 armour=15%->10$") ~= nil, LOG[#LOG])
+  if HAS_PRINT2 then
+    check("drop log", logged("^SEND_STEER_DROP t=7360 why=armour lock=%(137,119%)@7515 from=7278 "
+                             .. "goal=capture_pill#12%->capture_pill#12 armour=15%->10$") ~= nil, LOG[#LOG])
+  end
 end
 
 -- ── 4. knob on: a replan to another goal ends it ─────────────────────────
@@ -184,8 +192,10 @@ do
     if tk == 7279 then s.goal = { kind = "refuel_at_base", target_id = 13, mx = 143, my = 115 } end
   end)
   check("another goal: ends at t=7279, why=goal", t == 7279 and why == "goal", tostring(t) .. " " .. why)
-  check("drop log", logged("^SEND_STEER_DROP t=7279 why=goal .* goal=capture_pill#12%->refuel_at_base#13") ~= nil,
-        LOG[#LOG])
+  if HAS_PRINT2 then
+    check("drop log", logged("^SEND_STEER_DROP t=7279 why=goal .* goal=capture_pill#12%->refuel_at_base#13") ~= nil,
+          LOG[#LOG])
+  end
   st = state_at(true)
   send(st)
   t, why = replay(st, function(tk, s)

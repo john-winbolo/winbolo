@@ -20,6 +20,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local C   = require("constants")
 _G.TERRAIN_MASK = 0x0F
@@ -182,11 +186,17 @@ st, w, inf = scene({ { id = 7, cost = 405, mx = 101, my = 101,
                      { id = 5, cost = 86 } })
 INF[101 * 256 + 101] = -80
 local ok1 = pcall(G.gate_dbl_can_win, st, w, inf, 7, w.pills[7], 1000)
-check("skip logs without error", ok1 and st._dbl_cw_log and st._dbl_cw_log[7] == 1000)
+if HAS_PRINT2 then
+  check("skip logs without error", ok1 and st._dbl_cw_log and st._dbl_cw_log[7] == 1000)
+end
 G.gate_dbl_can_win(st, w, inf, 7, w.pills[7], 1100)
-check("throttled: no new line 100 ticks later", st._dbl_cw_log[7] == 1000)
+if HAS_PRINT2 then
+  check("throttled: no new line 100 ticks later", st._dbl_cw_log[7] == 1000)
+end
 G.gate_dbl_can_win(st, w, inf, 7, w.pills[7], 1250)
-check("new line after 250 ticks", st._dbl_cw_log[7] == 1250)
+if HAS_PRINT2 then
+  check("new line after 250 ticks", st._dbl_cw_log[7] == 1250)
+end
 _G.BRAIN_DEBUG_MODE = nil
 
 print("PT2_DBL_CAN_WIN_EXCLUDE: a row without the drops + a fresh qualifying entry")

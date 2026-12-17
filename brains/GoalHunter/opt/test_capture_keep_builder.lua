@@ -21,6 +21,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local LOG = {}
 package.loaded["print2"] = setmetatable({ set_tick = function() end }, {
@@ -92,14 +96,18 @@ check("harvest rejected", decide(st, inf, farm) == nil)
 check("no-dispatch reason names it",
       st._builder_no_dispatch and st._builder_no_dispatch.why == "capture_keep_builder harvest",
       st._builder_no_dispatch and st._builder_no_dispatch.why)
-check("on line logged once", count_log("^CAPTURE_KEEP_BUILDER on t=1000 pill=%(100,100%) dist=2.00") == 1,
-      LOG[1])
-check("on line has trees", LOG[1] and LOG[1]:find("trees=20") ~= nil, LOG[1])
-check("harvest reject line", count_log("^CAPTURE_KEEP_BUILDER reject t=1000 kind=harvest") == 1)
+if HAS_PRINT2 then
+  check("on line logged once", count_log("^CAPTURE_KEEP_BUILDER on t=1000 pill=%(100,100%) dist=2.00") == 1,
+        LOG[1])
+  check("on line has trees", LOG[1] and LOG[1]:find("trees=20") ~= nil, LOG[1])
+  check("harvest reject line", count_log("^CAPTURE_KEEP_BUILDER reject t=1000 kind=harvest") == 1)
+end
 st.tick = 1001
 decide(st, inf, farm, 1001)
-check("harvest reject line not repeated", count_log("kind=harvest") == 1, count_log("kind=harvest"))
-check("on line not repeated", count_log("^CAPTURE_KEEP_BUILDER on") == 1)
+if HAS_PRINT2 then
+  check("harvest reject line not repeated", count_log("kind=harvest") == 1, count_log("kind=harvest"))
+  check("on line not repeated", count_log("^CAPTURE_KEEP_BUILDER on") == 1)
+end
 
 local st2, inf2 = mk(102.5, 100.5, 3)
 check("trees 3 < 4: harvest allowed", decide(st2, inf2, farm) == farm)
@@ -115,7 +123,9 @@ check("other road rejected", decide(st, inf, road_other, 1004) == nil)
 check("road reject reason",
       st._builder_no_dispatch and st._builder_no_dispatch.why == "capture_keep_builder road_cleanup",
       st._builder_no_dispatch and st._builder_no_dispatch.why)
-check("road_cleanup line once", count_log("kind=road_cleanup dist=2.00 target=%(104,101%) site=trepair") == 1)
+if HAS_PRINT2 then
+  check("road_cleanup line once", count_log("kind=road_cleanup dist=2.00 target=%(104,101%) site=trepair") == 1)
+end
 local road_wall = { x = 104, y = 101, action = BUILDMODE_ROAD, site = "wall_river_road", wall_step = true }
 check("river road of a wall allowed", decide(st, inf, road_wall, 1005) == road_wall)
 
@@ -139,16 +149,22 @@ print("out of radius (tank (103.1,100.5): 2.6 tiles)")
 local n_off = count_log("^CAPTURE_KEEP_BUILDER off")
 inf.tankx = math.floor(103.1 * 256)
 check("harvest allowed at 2.6", decide(st, inf, farm, 1010) == farm)
-check("off line logged", count_log("^CAPTURE_KEEP_BUILDER off t=1010") == 1 and count_log("^CAPTURE_KEEP_BUILDER off") == n_off + 1)
+if HAS_PRINT2 then
+  check("off line logged", count_log("^CAPTURE_KEEP_BUILDER off t=1010") == 1 and count_log("^CAPTURE_KEEP_BUILDER off") == n_off + 1)
+end
 check("road off path allowed at 2.6", decide(st, inf, road_other, 1011) == road_other)
-check("off line not repeated", count_log("^CAPTURE_KEEP_BUILDER off") == n_off + 1)
+if HAS_PRINT2 then
+  check("off line not repeated", count_log("^CAPTURE_KEEP_BUILDER off") == n_off + 1)
+end
 local st3, inf3 = mk(103.1, 100.5, 20)
 check("pool farm row allowed at 2.6", CKB.pool_reject(st3, inf3, 1012, row) == nil)
 -- Back in: the reject line comes again for the new spell.
 inf.tankx = math.floor(102.5 * 256)
 local nh = count_log("kind=harvest")
 decide(st, inf, farm, 1013)
-check("new spell logs the harvest reject again", count_log("kind=harvest") == nh + 1)
+if HAS_PRINT2 then
+  check("new spell logs the harvest reject again", count_log("kind=harvest") == nh + 1)
+end
 
 -- ── Pill owner (Andrew 2026-12-13: "yes for neutral and enemy, no for ally
 -- unless any enemy tank is within shooting range") ─────────────────────────

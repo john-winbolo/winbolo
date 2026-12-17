@@ -26,6 +26,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local LOG = {}
 package.loaded["print2"] = setmetatable({ set_tick = function() end },
@@ -111,7 +115,9 @@ do
         b.pill_target and (b.pill_target.mx .. "," .. b.pill_target.my))
   check("  tank goal kept (blitz_wait)", g.substate == "blitz_wait" and g.kind == "attack_pill", g.substate)
   local s = logged("^SPARE_PILL_PANIC")
-  check("  log line", s == "SPARE_PILL_PANIC t=26919 carry=1 util_target=0 why=blitz_soldier -> panic build", s)
+  if HAS_PRINT2 then
+    check("  log line", s == "SPARE_PILL_PANIC t=26919 carry=1 util_target=0 why=blitz_soldier -> panic build", s)
+  end
   -- A soldier still on the approach is a soldier too.
   g = soldier_goal(); g.substate = "approach"
   b = run(g)
@@ -168,11 +174,15 @@ do
               _blitz = true, _blitz_cmdr = true }
   local b = run(g, { state = { tick = 600, squad_role = "c" } })
   check("commander blitz_wait: panic build", b.mode == "place_pill", b.mode)
-  check("  why=blitz_wait", logged("why=blitz_wait") ~= nil, LOG[1])
+  if HAS_PRINT2 then
+    check("  why=blitz_wait", logged("why=blitz_wait") ~= nil, LOG[1])
+  end
   g = { kind = "attack_pill", mx = 144, my = 119, target_id = 4, substate = "charge" }
   b = run(g, { state = { tick = 601 } })
   check("solo charge: panic build", b.mode == "place_pill", b.mode)
-  check("  why=charge", logged("why=charge") ~= nil, LOG[1])
+  if HAS_PRINT2 then
+    check("  why=charge", logged("why=charge") ~= nil, LOG[1])
+  end
 end
 
 -- ── 7. spike reservations ────────────────────────────────────────────────
@@ -184,7 +194,9 @@ do
   local st = { tick = 700, squad_role = "s", _fs = { active = { id = 1, adaptive = true, tiles = {} } } }
   local b = run(soldier_goal(), { state = st })
   check("spike reserve: held", b.mode == "suppressed", b.mode)
-  check("  hold (spike_reserve) logged", logged("hold %(spike_reserve%)") ~= nil, LOG[1])
+  if HAS_PRINT2 then
+    check("  hold (spike_reserve) logged", logged("hold %(spike_reserve%)") ~= nil, LOG[1])
+  end
   C.FOCUS_SPIKE_ALL_AGGRO = false
   -- our tile of a passed plan
   C.FOCUS_SPIKE_RULE = "deny"
@@ -192,13 +204,17 @@ do
          _fs = { active = { id = 2, tiles = { { mx = 150, my = 150, pn = ME } } } } }
   b = run(soldier_goal(), { state = st })
   check("spike plan tile: held", b.mode == "suppressed", b.mode)
-  check("  hold (spike_plan) logged", logged("hold %(spike_plan%)") ~= nil, LOG[1])
+  if HAS_PRINT2 then
+    check("  hold (spike_plan) logged", logged("hold %(spike_plan%)") ~= nil, LOG[1])
+  end
   -- pair second pill due
   C.FOCUS_SPIKE_RULE, C.FOCUS_SPIKE_PAIR = "count", "solo"
   st = { tick = 702, squad_role = "s", _spike = { pair = { phase = "second_wait", mx = 150, my = 150 } } }
   b = run(soldier_goal(), { state = st })
   check("spike pair second pill: held", b.mode == "suppressed", b.mode)
-  check("  hold (spike_pair) logged", logged("hold %(spike_pair%)") ~= nil, LOG[1])
+  if HAS_PRINT2 then
+    check("  hold (spike_pair) logged", logged("hold %(spike_pair%)") ~= nil, LOG[1])
+  end
   C.FOCUS_SPIKE_RULE, C.FOCUS_SPIKE_ADAPTIVE_SPOT, C.FOCUS_SPIKE_ALL_AGGRO, C.FOCUS_SPIKE_PAIR =
     saved[1], saved[2], saved[3], saved[4]
   b = run(soldier_goal(), { state = { tick = 703, squad_role = "s" } })
@@ -210,10 +226,14 @@ print("8. builder out, too few trees")
 do
   local b = run(soldier_goal(), { man = C.LGM_MOVING })
   check("builder out: no place_pill", b.mode ~= "place_pill", b.mode)
-  check("  hold (builder_out)", logged("hold %(builder_out%)") ~= nil, LOG[1])
+  if HAS_PRINT2 then
+    check("  hold (builder_out)", logged("hold %(builder_out%)") ~= nil, LOG[1])
+  end
   b = run(soldier_goal(), { trees = 2 })
   check("2 trees: held", b.mode == "suppressed", b.mode)
-  check("  hold (trees 2<4)", logged("hold %(trees 2<4%)") ~= nil, LOG[1])
+  if HAS_PRINT2 then
+    check("  hold (trees 2<4)", logged("hold %(trees 2<4%)") ~= nil, LOG[1])
+  end
   b = run(soldier_goal(), { carry = 0 })
   check("nothing carried: nothing", b.mode == "suppressed" and logged("SPARE_PILL_PANIC") == nil, b.mode)
 end
@@ -259,11 +279,15 @@ do
   st.tick = 1001
   run(soldier_goal(), { state = st })
   local again = logged("SPARE_PILL_PANIC")
-  check("first tick logs", n1 >= 1, n1)
+  if HAS_PRINT2 then
+    check("first tick logs", n1 >= 1, n1)
+  end
   check("second tick, same verdict: no new line", again == nil, again)
   st.tick = 1002
   run(soldier_goal(), { state = st, man = C.LGM_MOVING })
-  check("verdict change logs again", logged("hold %(builder_out%)") ~= nil, LOG[1])
+  if HAS_PRINT2 then
+    check("verdict change logs again", logged("hold %(builder_out%)") ~= nil, LOG[1])
+  end
 end
 
 -- ── 11. LGM_TRIP_REAL_START spot cache ───────────────────────────────────
@@ -290,7 +314,9 @@ do
   C.LGM_TRIP_REAL_START = true
   local st = { tick = 2000, squad_role = "s" }
   local n, b = tick(st, 2000)
-  check("knob on, all unreachable: hold no_spot", logged("hold %(no_spot%)") ~= nil and b.mode == "suppressed", b.mode)
+  if HAS_PRINT2 then
+    check("knob on, all unreachable: hold no_spot", logged("hold %(no_spot%)") ~= nil and b.mode == "suppressed", b.mode)
+  end
   check("  first call walks (centre + real start)", n > 0, n)
   local first = n
   n = tick(st, 2001)

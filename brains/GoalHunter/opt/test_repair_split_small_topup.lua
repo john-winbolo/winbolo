@@ -15,6 +15,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local LOG = {}
 package.loaded["print2"] = setmetatable({ set_tick = function() end }, {
@@ -109,7 +113,9 @@ do
   C.REPAIR_SPLIT_TOPUP_MIN_ALWAYS = true
   check("on: missing 3 -> nil (tank goal keeps it)", can(MAXHP - 3) == nil)
   local l = log_has("REPAIR_SPLIT t=%d+ pill@%(134,123%) hp=12 KEEP small_topup missing=3 min=4")
-  check("on: KEEP log line", l ~= nil, LOG[#LOG])
+  if HAS_PRINT2 then
+    check("on: KEEP log line", l ~= nil, LOG[#LOG])
+  end
   local n = #LOG
   can(MAXHP - 3)
   check("on: KEEP log is edge-triggered", #LOG == n, #LOG - n)

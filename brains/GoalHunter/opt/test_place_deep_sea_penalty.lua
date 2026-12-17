@@ -24,6 +24,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local LOG = {}
 local function cap(s) LOG[#LOG + 1] = tostring(s) end
@@ -331,7 +335,9 @@ do
   end
   local has_sea = false
   for _, s in ipairs(rows) do if s:find(" sea=[%-%d.(]") then has_sea = true end end
-  check("PLACE_CAND_TOP: 5 rows with sea=", #rows == 5 and has_sea, #rows)
+  if HAS_PRINT2 then
+    check("PLACE_CAND_TOP: 5 rows with sea=", #rows == 5 and has_sea, #rows)
+  end
   if rows[1] then print("    " .. rows[1]:sub(1, 120) .. " ... " .. rows[1]:match(" sea=%S+")) end
   local hm, err = heat(st, world())
   check("heatmap built", hm ~= nil, err)

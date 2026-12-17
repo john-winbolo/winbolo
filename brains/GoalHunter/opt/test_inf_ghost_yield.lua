@@ -15,6 +15,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local C  = require("constants")
 local RV = require("reposition_vote")
@@ -69,8 +73,10 @@ do
   logs = {}
   check("enemy pill: true on the end think", RV.ghost_update(st, w, 31) == true)
   check("  ghost gone", st._inf_ghosts == nil, st._inf_ghosts)
-  check("  GHOST_YIELD logged", has_log("^GHOST_YIELD t=31 pill#2@%(126,123%) enemy pill#10@%(126,123%) when=live"))
-  check("  end why=enemy_pill", has_log("why=enemy_pill"))
+  if HAS_PRINT2 then
+    check("  GHOST_YIELD logged", has_log("^GHOST_YIELD t=31 pill#2@%(126,123%) enemy pill#10@%(126,123%) when=live"))
+    check("  end why=enemy_pill", has_log("why=enemy_pill"))
+  end
   check("  next think: false", RV.ghost_update(st, w, 32) == false)
   -- Edge of the stamp area: d2 = 64 counts.
   st, w = setup()
@@ -100,7 +106,9 @@ do
   w.pills[2] = pill(126, 123, "friendly", true)
   logs = {}
   check("pickup: no ghost", RV.ghost_update(st, w, 30) == false and st._inf_ghosts == nil, st._inf_ghosts)
-  check("  GHOST_YIELD before_start logged", has_log("^GHOST_YIELD t=30 pill#2@%(126,123%) enemy pill#10@%(125,122%) when=before_start"))
+  if HAS_PRINT2 then
+    check("  GHOST_YIELD before_start logged", has_log("^GHOST_YIELD t=30 pill#2@%(126,123%) enemy pill#10@%(125,122%) when=before_start"))
+  end
   check("  later thinks: no ghost", RV.ghost_update(st, w, 40) == false)
 end
 

@@ -15,6 +15,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 _G.cpf_influence_at = _G.cpf_influence_at or function() return 0 end
 _G.get_terrain = _G.get_terrain or function() return 4 end
 _G.cpf_estimate_cost = _G.cpf_estimate_cost or function() return 5 end
@@ -163,8 +167,10 @@ check("join: new scan result", g._shield_scan ~= old_scan and g._shield_scan.pt2
 local pots = g._shield_scan.best.aims[g._shield_scan.best.best_aim_idx].potential_blockers
 check("join: the plan holds the pill drop", pots and pots[1] and pots[1].pt2_kind == "pill")
 check("join: the new plan is marked as a 2+ tank plan", g._pt2.sfb_src and g._pt2.sfb_src.blitz2 == true)
-check("join: PT2_SFB why=commander_join res=ok", find_log("PT2_SFB.*why=commander_join res=ok") ~= nil)
-check("join: adopt line", find_log("why=commander_join.*%-> adopt") ~= nil)
+if HAS_PRINT2 then
+  check("join: PT2_SFB why=commander_join res=ok", find_log("PT2_SFB.*why=commander_join res=ok") ~= nil)
+  check("join: adopt line", find_log("why=commander_join.*%-> adopt") ~= nil)
+end
 check("join: still approach", g.substate == "approach")
 -- once per blitz
 r = A.blitz_cmdr_join_blocker(st, world(), info(1), g, 201)
@@ -183,7 +189,9 @@ check("none: standoff unchanged", g.standoff_fx == SX and g.standoff_fy == SY)
 check("none: approach unchanged", g.approach_fx == oax and g.approach_fy == oay)
 check("none: plan unchanged", g._pt2 == old_pt2 and g._shield_scan == old_scan)
 check("none: no take reset", g.substate == "approach" and g.kind == "attack_pill")
-check("none: PT2_SFB why=commander_join res=none", find_log("PT2_SFB.*why=commander_join res=none") ~= nil)
+if HAS_PRINT2 then
+  check("none: PT2_SFB why=commander_join res=none", find_log("PT2_SFB.*why=commander_join res=none") ~= nil)
+end
 r = A.blitz_cmdr_join_blocker(st, world(), info(1), g, 201)
 check("none: runs once", r == "none" and calls == 1)
 
@@ -232,7 +240,9 @@ check("planned blitz2: keep, no search", r == "keep" and calls == 0, r)
 g = cmdr_goal()
 r = A.blitz_cmdr_join_blocker({ goal = g }, world(), info(0), g, 200)
 check("no pill: keep, no search", r == "keep" and calls == 0, r)
-check("no pill: log res=no_pills", find_log("why=commander_join.*res=no_pills") ~= nil)
+if HAS_PRINT2 then
+  check("no pill: log res=no_pills", find_log("why=commander_join.*res=no_pills") ~= nil)
+end
 
 print("8. moved point unsafe: keep")
 fresh()

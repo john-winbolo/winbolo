@@ -34,6 +34,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local LOG = {}
 package.loaded["print2"] = setmetatable({ set_tick = function() end }, {
@@ -231,10 +235,12 @@ for _, anger in ipairs({ 0, 1.0 }) do
   B.set_mode(st, w, inf, goal)
   check("anger " .. anger .. ": no shield", st.builder.mode ~= "base_shield", st.builder.mode)
   B.set_mode(st, w, inf, goal)
-  check("anger " .. anger .. ": SKIP logged once, open 7/25",
-        count_log("^BASE_SHIELD_CLOSE_SKIP t=2197 pad=%(102,131%) pill=%(101,132%) dist=2 anger=" ..
-                  string.format("%.2f", anger) .. " open=7/25") == 1
-        and count_log("BASE_SHIELD_CLOSE_SKIP") == 1, LOG[1])
+  if HAS_PRINT2 then
+    check("anger " .. anger .. ": SKIP logged once, open 7/25",
+          count_log("^BASE_SHIELD_CLOSE_SKIP t=2197 pad=%(102,131%) pill=%(101,132%) dist=2 anger=" ..
+                    string.format("%.2f", anger) .. " open=7/25") == 1
+          and count_log("BASE_SHIELD_CLOSE_SKIP") == 1, LOG[1])
+  end
   check("anger " .. anger .. ": no BASE_SHIELD_CLOSE", count_log("^BASE_SHIELD_CLOSE t=") == 0)
 end
 
@@ -252,9 +258,11 @@ do
   local c = decide(st, w, inf)
   check("decide: BUILD on (101,131)", c and c.action == BUILDMODE_BUILD and c.x == 101 and c.y == 131, fmt(c))
   B.set_mode(st, w, inf, goal)
-  check("BASE_SHIELD_CLOSE logged once",
-        count_log("^BASE_SHIELD_CLOSE t=2197 pad=%(102,131%) pill=%(100,131%) dist=2 anger=0.00 walls=%(101,131%) trees=8$") == 1
-        and count_log("^BASE_SHIELD_CLOSE ") == 1, count_log("BASE_SHIELD_CLOSE"))
+  if HAS_PRINT2 then
+    check("BASE_SHIELD_CLOSE logged once",
+          count_log("^BASE_SHIELD_CLOSE t=2197 pad=%(102,131%) pill=%(100,131%) dist=2 anger=0.00 walls=%(101,131%) trees=8$") == 1
+          and count_log("^BASE_SHIELD_CLOSE ") == 1, count_log("BASE_SHIELD_CLOSE"))
+  end
   local n = SIM_CALLS
   B.set_mode(st, w, inf, goal)
   check("shell walks cached (no new walks)", SIM_CALLS == n, SIM_CALLS - n)
@@ -285,7 +293,9 @@ do
   local st, w, inf, goal = mk(101, 131, { anger = 0 })
   B.set_mode(st, w, inf, goal)
   check("no shield", st.builder.mode ~= "base_shield", st.builder.mode)
-  check("SKIP open=25/25", count_log("pill=%(101,131%) dist=1 anger=0.00 open=25/25") == 1, LOG[1])
+  if HAS_PRINT2 then
+    check("SKIP open=25/25", count_log("pill=%(101,131%) dist=1 anger=0.00 open=25/25") == 1, LOG[1])
+  end
 end
 
 print("7. knob off: dist 2 straight")
@@ -310,7 +320,9 @@ do
   st, w, inf, goal = mk(100, 131, { anger = 0 })
   B.set_mode(st, w, inf, goal)
   check("river: no shield", st.builder.mode ~= "base_shield", st.builder.mode)
-  check("river: SKIP logged", count_log("BASE_SHIELD_CLOSE_SKIP") == 1)
+  if HAS_PRINT2 then
+    check("river: SKIP logged", count_log("BASE_SHIELD_CLOSE_SKIP") == 1)
+  end
 end
 
 print("9. two-wall plan (planner, pill (99,132))")
@@ -377,9 +389,11 @@ for _, anger in ipairs({ 0, 1.0 }) do
   check("anger " .. anger .. ": park grid (3,3) on pad 12", P and P.i == 3 and P.j == 3 and P.bmx == 102 and P.bmy == 131,
         P and (P.i .. "," .. P.j))
   B.set_mode(st, w, inf, goal)
-  check("anger " .. anger .. ": PARK logged once", count_log(PARK_LOG) == 1 and count_log("BASE_SHIELD_CLOSE_PARK") == 1, LOG[1])
-  check("anger " .. anger .. ": BASE_SHIELD_CLOSE logged, no SKIP",
-        count_log("^BASE_SHIELD_CLOSE t=2197 .* walls=%(102,132%) ") == 1 and count_log("SKIP") == 0)
+  if HAS_PRINT2 then
+    check("anger " .. anger .. ": PARK logged once", count_log(PARK_LOG) == 1 and count_log("BASE_SHIELD_CLOSE_PARK") == 1, LOG[1])
+    check("anger " .. anger .. ": BASE_SHIELD_CLOSE logged, no SKIP",
+          count_log("^BASE_SHIELD_CLOSE t=2197 .* walls=%(102,132%) ") == 1 and count_log("SKIP") == 0)
+  end
   local c = decide(st, w, inf)
   check("anger " .. anger .. ": decide BUILD on (102,132)", c and c.action == BUILDMODE_BUILD and c.x == 102 and c.y == 132, fmt(c))
 end
@@ -392,7 +406,9 @@ do
   check("wall up, 0 trees: no shield", st.builder.mode ~= "base_shield", st.builder.mode)
   local P = goal._bsc_park
   check("wall up, 0 trees: park grid (3,3)", P and P.i == 3 and P.j == 3)
-  check("wall up: PARK logged", count_log(PARK_LOG) == 1, LOG[1])
+  if HAS_PRINT2 then
+    check("wall up: PARK logged", count_log(PARK_LOG) == 1, LOG[1])
+  end
   -- half-built wall still counts
   reset(true)
   TER[132 * 256 + 102] = C.T_HALFBUILD
@@ -424,8 +440,10 @@ do
   reset(true)
   st, w, inf, goal = mk(101, 131, { anger = 1.0 })
   B.set_mode(st, w, inf, goal)
-  check("edge pill (101,131): no park, SKIP open=25/25",
-        goal._bsc_park == nil and count_log("pill=%(101,131%) dist=1 anger=1.00 open=25/25") == 1, LOG[1])
+  if HAS_PRINT2 then
+    check("edge pill (101,131): no park, SKIP open=25/25",
+          goal._bsc_park == nil and count_log("pill=%(101,131%) dist=1 anger=1.00 open=25/25") == 1, LOG[1])
+  end
   -- full plan cases keep no park point
   reset(true)
   st, w, inf, goal = mk(100, 131, { anger = 0 })

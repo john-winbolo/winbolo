@@ -12,6 +12,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local C   = require("constants")
 _G.TERRAIN_MASK = 0x0F
@@ -106,7 +110,9 @@ check("grass pick returned as is", rr == p and n == 0)
 
 print("log line")
 run({ ["99,99"] = 360 })
-check("print2 PLACE_FOREST_SPIRAL", _G._last_p2 and _G._last_p2:find("PLACE_FOREST_SPIRAL t=7 from=%(100,100%)") ~= nil, _G._last_p2)
+if HAS_PRINT2 then
+  check("print2 PLACE_FOREST_SPIRAL", _G._last_p2 and _G._last_p2:find("PLACE_FOREST_SPIRAL t=7 from=%(100,100%)") ~= nil, _G._last_p2)
+end
 
 print(string.format("\n%d passed, %d failed", pass, fail))
 if fail > 0 then os.exit(1) end

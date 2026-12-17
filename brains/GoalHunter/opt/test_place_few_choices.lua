@@ -18,6 +18,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local LOG = {}
 local function cap(...)
@@ -111,13 +115,17 @@ COVERED[GY * 256 + GX] = 1
 COVERED[TY * 256 + TX] = 1
 check("2 squares at 14.4: no send", setmode(TX, TY, goal(2)) ~= "place_pill")
 local h = logged("PLACE_FEW_CHOICES_HOLD")
-check("PLACE_FEW_CHOICES_HOLD logged", h ~= nil)
-check("  with t, target, ldist, n_cands, trigger",
-      h and h:find("t=11147 target=(124,135)", 1, true) and h:find("ldist=14.4", 1, true)
-        and h:find("n_cands=2", 1, true) and h:find("trigger=coverage", 1, true), h)
+if HAS_PRINT2 then
+  check("PLACE_FEW_CHOICES_HOLD logged", h ~= nil)
+  check("  with t, target, ldist, n_cands, trigger",
+        h and h:find("t=11147 target=(124,135)", 1, true) and h:find("ldist=14.4", 1, true)
+          and h:find("n_cands=2", 1, true) and h:find("trigger=coverage", 1, true), h)
+end
 local sm = logged("PLACE_PILL_SETMODE")
-check("PLACE_PILL_SETMODE has few_choices_hold=2 -> no-dispatch",
-      sm and sm:find("few_choices_hold=2", 1, true) and sm:find("no%-dispatch$"), sm)
+if HAS_PRINT2 then
+  check("PLACE_PILL_SETMODE has few_choices_hold=2 -> no-dispatch",
+        sm and sm:find("few_choices_hold=2", 1, true) and sm:find("no%-dispatch$"), sm)
+end
 -- (130,128): ldist sqrt(36 + 49) = 9.2, covered square
 COVERED[128 * 256 + 130] = 1
 check("2 squares at 9.2: send", setmode(130, 128, goal(2)) == "place_pill")

@@ -36,6 +36,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local LOG = {}
 package.loaded["print2"] = setmetatable({ set_tick = function() end }, {
@@ -499,7 +503,9 @@ for _, r in ipairs(TABLE) do
     check(name .. string.format("park, wall %s, grid (%d,%d) covered %d nbrs %d", r[4], r[7], r[8], r[9], r[10]),
           why == nil, why)
   else
-    check(name .. "skip, open " .. r[6] .. "/25", why == nil, why)
+    if HAS_PRINT2 then
+      check(name .. "skip, open " .. r[6] .. "/25", why == nil, why)
+    end
   end
 end
 -- The four diagonal neighbours, side by side: no two are mirror images.
@@ -545,7 +551,9 @@ for _, p in ipairs({
   { "south edge pad (102,255), pills north (dy<=0)", 102, 255, function(_, dy) return dy <= 0 end, 44 },
 }) do
   local n, bad = pad_rows(p[2], p[3], p[4])
-  check(p[1] .. ": " .. n .. " rows as the table", n == p[5] and #bad == 0, table.concat(bad, "; "))
+  if HAS_PRINT2 then
+    check(p[1] .. ": " .. n .. " rows as the table", n == p[5] and #bad == 0, table.concat(bad, "; "))
+  end
 end
 -- At an edge with the in-map squares blocked, no wall goes off the map.
 do
@@ -730,7 +738,9 @@ local BLOCK = { "RIVER", "DEEPSEA", "SWAMP", "PILLBOX", "base", "pill" }
 for _, kind in ipairs(BLOCK) do
   local walls, pk = scen(-2, 0, { { kind, "W" } })
   check("(-2,0) W " .. kind .. ": no plan (skip)", walls == nil and pk == nil, got(walls, pk))
-  check("  ... SKIP logged once with open=25/25", count_log("open=25/25") == 1, LOG[1])
+  if HAS_PRINT2 then
+    check("  ... SKIP logged once with open=25/25", count_log("open=25/25") == 1, LOG[1])
+  end
   walls, pk = scen(-1, 1, { { kind, "S" } })
   check("(-1,1) S " .. kind .. ": park, wall (101,131), grid (1,1) covered 9 nbrs 7",
         wstr(walls) == "101,131" and pk and pk.i == 1 and pk.j == 1 and pk.ncov == 9 and pk.nb == 7, got(walls, pk))
@@ -758,7 +768,9 @@ for _, c in ipairs({
   local walls, pk = scen(c[1], c[2], list)
   local name = string.format("(%d,%d) deep sea on %s: ", c[1], c[2], table.concat(c[3], "+"))
   if c[4] == "skip" then
-    check(name .. "skip, open 25/25", walls == nil and pk == nil and count_log("open=25/25") == 1, got(walls, pk))
+    if HAS_PRINT2 then
+      check(name .. "skip, open 25/25", walls == nil and pk == nil and count_log("open=25/25") == 1, got(walls, pk))
+    end
   else
     check(name .. string.format("park, wall %s, grid (%d,%d) covered %d nbrs %d", c[4], c[5], c[6], c[7], c[8]),
           wstr(walls) == c[4] and pk and pk.i == c[5] and pk.j == c[6] and pk.ncov == c[7] and pk.nb == c[8],
@@ -889,8 +901,10 @@ do
   st, _, _, goal = arm(-2, 0, { trees = 2 }, function() C.BASE_SHIELD_CLOSE_PARK = false end)
   check("PARK off, (-2,0) trees 2: shield (101,131)", wall_is(st.builder, 101, 131))
   st, _, _, goal = arm(-1, 1, { trees = 8 }, function() C.BASE_SHIELD_CLOSE_PARK = false end)
-  check("PARK off, (-1,1) trees 8: no shield (skip), no park",
-        st.builder.mode ~= "base_shield" and goal._bsc_park == nil and count_log("open=7/25") == 1, st.builder.mode)
+  if HAS_PRINT2 then
+    check("PARK off, (-1,1) trees 8: no shield (skip), no park",
+          st.builder.mode ~= "base_shield" and goal._bsc_park == nil and count_log("open=7/25") == 1, st.builder.mode)
+  end
 end
 
 -- ── 8. a way off the pad ────────────────────────────────────────────────
@@ -994,8 +1008,10 @@ do
   local n = SIM_CALLS
   for _ = 1, 5 do B.set_mode(st, w, inf, goal) end
   check("same pill + pad, 5 more ticks: 0 new shell walks", SIM_CALLS == n, SIM_CALLS - n)
-  check("BASE_SHIELD_CLOSE logged once in 6 ticks", count_log("^BASE_SHIELD_CLOSE t=") == 1, count_log("^BASE_SHIELD_CLOSE t="))
-  check("BASE_SHIELD_ANY_GOAL logged once in 6 ticks", count_log("^BASE_SHIELD_ANY_GOAL") == 1, count_log("^BASE_SHIELD_ANY_GOAL"))
+  if HAS_PRINT2 then
+    check("BASE_SHIELD_CLOSE logged once in 6 ticks", count_log("^BASE_SHIELD_CLOSE t=") == 1, count_log("^BASE_SHIELD_CLOSE t="))
+    check("BASE_SHIELD_ANY_GOAL logged once in 6 ticks", count_log("^BASE_SHIELD_ANY_GOAL") == 1, count_log("^BASE_SHIELD_ANY_GOAL"))
+  end
   local key1 = st._bsc_masks.key
   check("cache key = ((pill y*256 + pill x)*256 + pad y)*256 + pad x",
         key1 == ((131 * 256 + 100) * 256 + 131) * 256 + 102, key1)
@@ -1027,28 +1043,40 @@ do
   local st, w = mk(101, 131)
   for _ = 1, 3 do B.base_shield_close_plan(st, w, { mx = 101, my = 130 + 1, anger = 1 }, BMX, BMY, 1) end
   local W1 = count_log("pill=%(101,131%)")
-  check("SKIP (-1,0): 3 calls, 1 line", W1 == 1, W1)
+  if HAS_PRINT2 then
+    check("SKIP (-1,0): 3 calls, 1 line", W1 == 1, W1)
+  end
   for _ = 1, 3 do B.base_shield_close_plan(st, w, { mx = 103, my = 131, anger = 1 }, BMX, BMY, 1) end
-  check("SKIP (1,0): its own line", count_log("pill=%(103,131%)") == 1)
+  if HAS_PRINT2 then
+    check("SKIP (1,0): its own line", count_log("pill=%(103,131%)") == 1)
+  end
   B.base_shield_close_plan(st, w, { mx = 101, my = 131, anger = 1 }, BMX, BMY, 1)
-  check("SKIP back to (-1,0): logged again (one key slot)", count_log("pill=%(101,131%)") == 2, count_log("pill=%(101,131%)"))
-  check("SKIP line text", count_log("^BASE_SHIELD_CLOSE_SKIP t=2197 pad=%(102,131%) pill=%(103,131%) dist=1 anger=1.00 open=25/25 %(no wall next to the pad stops every shell%)$") == 1, LOG[2])
+  if HAS_PRINT2 then
+    check("SKIP back to (-1,0): logged again (one key slot)", count_log("pill=%(101,131%)") == 2, count_log("pill=%(101,131%)"))
+    check("SKIP line text", count_log("^BASE_SHIELD_CLOSE_SKIP t=2197 pad=%(102,131%) pill=%(103,131%) dist=1 anger=1.00 open=25/25 %(no wall next to the pad stops every shell%)$") == 1, LOG[2])
+  end
 end
 do
   -- PARK log: once per pad, pill, walls and park point.
   local st, w, inf, goal = arm(-1, 1, { trees = 8 })
   for _ = 1, 4 do B.set_mode(st, w, inf, goal) end
-  check("PARK logged once in 5 ticks",
-        count_log("^BASE_SHIELD_CLOSE_PARK t=2197 pad=%(102,131%) pill=%(101,132%) walls=%(102,132%) park=%(102%.675,131%.675%) grid=%(3,3%) covered=9/25 nbrs=7$") == 1,
-        count_log("BASE_SHIELD_CLOSE_PARK"))
+  if HAS_PRINT2 then
+    check("PARK logged once in 5 ticks",
+          count_log("^BASE_SHIELD_CLOSE_PARK t=2197 pad=%(102,131%) pill=%(101,132%) walls=%(102,132%) park=%(102%.675,131%.675%) grid=%(3,3%) covered=9/25 nbrs=7$") == 1,
+          count_log("BASE_SHIELD_CLOSE_PARK"))
+  end
   TER[132 * 256 + 102] = C.T_HALFBUILD
   B.set_mode(st, w, inf, goal)
-  check("wall up: same walls + point, still one PARK line", count_log("^BASE_SHIELD_CLOSE_PARK") == 1, count_log("^BASE_SHIELD_CLOSE_PARK"))
+  if HAS_PRINT2 then
+    check("wall up: same walls + point, still one PARK line", count_log("^BASE_SHIELD_CLOSE_PARK") == 1, count_log("^BASE_SHIELD_CLOSE_PARK"))
+  end
   TER[131 * 256 + 101] = C.T_BUILDING
   B.set_mode(st, w, inf, goal)
-  check("W wall added: new walls + point (1,1), a 2nd PARK line",
-        count_log("^BASE_SHIELD_CLOSE_PARK") == 2 and count_log("walls=%(102,132%)%+%(101,131%) park=%(102%.325,131%.325%) grid=%(1,1%) covered=18/25") == 1,
-        LOG[#LOG])
+  if HAS_PRINT2 then
+    check("W wall added: new walls + point (1,1), a 2nd PARK line",
+          count_log("^BASE_SHIELD_CLOSE_PARK") == 2 and count_log("walls=%(102,132%)%+%(101,131%) park=%(102%.325,131%.325%) grid=%(1,1%) covered=18/25") == 1,
+          LOG[#LOG])
+  end
 end
 
 -- ── 11. steering: the park point ────────────────────────────────────────

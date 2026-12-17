@@ -26,6 +26,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local LOG = {}
 package.loaded["print2"] = setmetatable({ set_tick = function() end }, {
@@ -161,7 +165,9 @@ do
   REACH = false
   local st, w, info, S = mk()
   think(st, w, info, 1000)
-  check("no_reach hold logged", count_log("why=no_reach$") >= 1, LOG[#LOG])
+  if HAS_PRINT2 then
+    check("no_reach hold logged", count_log("why=no_reach$") >= 1, LOG[#LOG])
+  end
   check("hold recorded", S.nr_since == 1000 and S.nr_wall == WY * 256 + WX, S.nr_since)
   REACH = true
   local cmd = think(st, w, info, 1001)
@@ -186,8 +192,10 @@ do
   check("t=1099 (99 ticks held): no leave", count_log("why=no_reach_limit") == 0, count_log("why=no_reach_limit"))
   check("t=1099: base not blocked", not (st.blocked and st.blocked[key]), st.blocked and st.blocked[key])
   think(st, w, info, 1100)
-  check("t=1100: leave line", count_log("^BASE_SHIELD_SUSTAIN t=1100 leave pad=%(102,131%) why=no_reach_limit waited=100$") == 1,
-        LOG[#LOG])
+  if HAS_PRINT2 then
+    check("t=1100: leave line", count_log("^BASE_SHIELD_SUSTAIN t=1100 leave pad=%(102,131%) why=no_reach_limit waited=100$") == 1,
+          LOG[#LOG])
+  end
   check("t=1100: base blocked REFUEL_UNUSABLE_BLOCK_TICKS (30 s)",
         st.blocked and st.blocked[key] == 1100 + C.REFUEL_UNUSABLE_BLOCK_TICKS
         and C.REFUEL_UNUSABLE_BLOCK_TICKS == 1500, st.blocked and st.blocked[key])
@@ -197,7 +205,9 @@ do
   check("goal dropped on the next think",
         BSV2.leave_drops_goal(st, GOAL, 1101) ~= nil)
   for t = 1101, 1200 do think(st, w, info, t) end
-  check("one leave only", count_log("why=no_reach_limit") == 1, count_log("why=no_reach_limit"))
+  if HAS_PRINT2 then
+    check("one leave only", count_log("why=no_reach_limit") == 1, count_log("why=no_reach_limit"))
+  end
   check("block not shortened", st.blocked[key] == 1100 + C.REFUEL_UNUSABLE_BLOCK_TICKS, st.blocked[key])
   -- the tank off the base: the loop ends, the count goes with it
   info.tankx = (TX + 3) * 256 + 128
@@ -220,7 +230,9 @@ do
         count_log("why=no_reach_limit"))
   check("count restarted at 1061", S.nr_since == 1061, S.nr_since)
   think(st, w, info, 1161)
-  check("t=1161: leave waited=100", count_log("why=no_reach_limit waited=100$") == 1, LOG[#LOG])
+  if HAS_PRINT2 then
+    check("t=1161: leave waited=100", count_log("why=no_reach_limit waited=100$") == 1, LOG[#LOG])
+  end
 end
 
 print("6. knob off: the old wait")
@@ -251,7 +263,9 @@ do
   check("count from the first hold", S.nr_since == 1000, S.nr_since)
   ACT = "hold"
   think(st, w, info, 1100)
-  check("t=1100 (a gate hold): leave waited=100", count_log("why=no_reach_limit waited=100$") == 1, LOG[#LOG])
+  if HAS_PRINT2 then
+    check("t=1100 (a gate hold): leave waited=100", count_log("why=no_reach_limit waited=100$") == 1, LOG[#LOG])
+  end
   check("t=1100: base blocked 30 s", st.blocked and st.blocked[U.mkey(TX, TY)] == 1100 + 1500)
   ACT = "build"
 end

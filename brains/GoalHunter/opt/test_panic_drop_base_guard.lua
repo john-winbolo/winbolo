@@ -15,6 +15,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local LOG = {}
 package.loaded["print2"] = setmetatable({ set_tick = function() end }, {
@@ -291,8 +295,10 @@ do
     check("  BASE_GUARD_SPOT: send (142,139)",
           log_has("^BASE_GUARD_SPOT t=1000 site=firefight base=%(140,137%).* %-> send %(142,139%)") ~= nil)
   end
-  check("  keep-out refused (139,138)",
-        log_has("^BUILDER_KEEPOUT t=1000 job=place_pill target=%(139,138%)") ~= nil)
+  if HAS_PRINT2 then
+    check("  keep-out refused (139,138)",
+          log_has("^BUILDER_KEEPOUT t=1000 job=place_pill target=%(139,138%)") ~= nil)
+  end
   C.FIREFIGHT_SEND_CHECKS = false
 end
 

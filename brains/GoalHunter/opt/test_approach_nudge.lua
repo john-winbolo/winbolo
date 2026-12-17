@@ -20,6 +20,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local C = require("constants")
 local TERRAIN = {}
@@ -111,8 +115,10 @@ do
   check("recorded: still out of pill range", dp > C.PILL_FIRE_RANGE + 0.5, dp)
   local moved_by = math.sqrt((g.approach_fx - 125.88) ^ 2 + (g.approach_fy - 113.26) ^ 2)
   check("recorded: moved at most 2 tiles", moved_by <= 2.0, moved_by)
-  check("recorded: APPROACH_NUDGE logged", LOG[1] and LOG[1]:find("APPROACH_NUDGE", 1, true)
-        and LOG[1]:find("why=pill#8_friendly", 1, true) and LOG[1]:find("trig=tile", 1, true), LOG[1])
+  if HAS_PRINT2 then
+    check("recorded: APPROACH_NUDGE logged", LOG[1] and LOG[1]:find("APPROACH_NUDGE", 1, true)
+          and LOG[1]:find("why=pill#8_friendly", 1, true) and LOG[1]:find("trig=tile", 1, true), LOG[1])
+  end
   check("recorded: stall timer reset", g._approach_last_progress == 11375 and g._approach_last_dist == nil, "x")
   print("recorded new point: " .. string.format("(%.2f,%.2f)", g.approach_fx, g.approach_fy) .. "  " .. tostring(LOG[1]))
   -- A second tick does nothing.
@@ -171,11 +177,17 @@ do
   local g = recorded_goal()
   check("fail: no move", AN.check(g, INFO, W, 20000, 119, 120) == false and g.approach_fx == 125.88, g.approach_fx)
   check("fail: count not burned", g._approach_nudges == nil, g._approach_nudges)
-  check("fail: one pick logged (new=none)", #LOG == 1 and LOG[1]:find("new=none", 1, true) ~= nil, LOG[1])
+  if HAS_PRINT2 then
+    check("fail: one pick logged (new=none)", #LOG == 1 and LOG[1]:find("new=none", 1, true) ~= nil, LOG[1])
+  end
   for t = 1, AN.RETRY_TICKS - 1 do AN.check(g, INFO, W, 20000 + t, 119, 120) end
-  check("fail: no retry inside RETRY_TICKS", #LOG == 1, #LOG)
+  if HAS_PRINT2 then
+    check("fail: no retry inside RETRY_TICKS", #LOG == 1, #LOG)
+  end
   AN.check(g, INFO, W, 20000 + AN.RETRY_TICKS, 119, 120)
-  check("fail: retry at RETRY_TICKS", #LOG == 2, #LOG)
+  if HAS_PRINT2 then
+    check("fail: retry at RETRY_TICKS", #LOG == 2, #LOG)
+  end
   check("fail: still not counted", g._approach_nudges == nil, g._approach_nudges)
   check("fail: point kept", g.approach_fx == 125.88, g.approach_fx)
   TERRAIN = {}

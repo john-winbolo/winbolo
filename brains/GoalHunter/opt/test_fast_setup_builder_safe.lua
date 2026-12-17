@@ -20,6 +20,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 _G.cpf_influence_at = _G.cpf_influence_at or function() return 0 end
 
 if math.atan2 then
@@ -150,8 +154,10 @@ do
   local n0 = count_lines("fs_fire builder unsafe")
   state.tick = 1001
   FS.steer(state, world, inf(true), goal)
-  check("logged once per change", count_lines("fs_fire builder unsafe") == n0 and n0 == 1,
-        count_lines("fs_fire builder unsafe"))
+  if HAS_PRINT2 then
+    check("logged once per change", count_lines("fs_fire builder unsafe") == n0 and n0 == 1,
+          count_lines("fs_fire builder unsafe"))
+  end
 
   -- He is home (in the tank): the run fires.
   state, goal = out_state(), fs_goal()
@@ -189,12 +195,16 @@ do
   goal = bg_goal(true)
   B.set_mode(state, world, inf(false), goal)
   check("fast setup runs: he stays in", state.builder.mode == "suppressed", state.builder.mode)
-  check("logged", count_lines("bg_wall=%(31,42%) fast setup phase=turn %-> hold") == 1,
-        count_lines("bg_wall=%(31,42%) fast setup phase=turn %-> hold"))
+  if HAS_PRINT2 then
+    check("logged", count_lines("bg_wall=%(31,42%) fast setup phase=turn %-> hold") == 1,
+          count_lines("bg_wall=%(31,42%) fast setup phase=turn %-> hold"))
+  end
   state.tick = 1001
   B.set_mode(state, world, inf(false), goal)
-  check("logged once per change", count_lines("fast setup phase=turn %-> hold") == 1,
-        count_lines("fast setup phase=turn %-> hold"))
+  if HAS_PRINT2 then
+    check("logged once per change", count_lines("fast setup phase=turn %-> hold") == 1,
+          count_lines("fast setup phase=turn %-> hold"))
+  end
   goal._fs = nil
   B.set_mode(state, world, inf(false), goal)
   check("fast setup over: the wall goes out", state.builder.mode == "wall_shield",

@@ -21,6 +21,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local LOG = {}
 local function cap(...)
@@ -126,11 +130,15 @@ do
   check("farm (90,130)", cmd and cmd.x == 90 and cmd.y == 130 and cmd.action == BUILDMODE_FARM
         and cmd.site == "farm_en_route", cmd and (cmd.x .. "," .. cmd.y))
   local l = logged("^FARM_EN_ROUTE ")
-  check("log: tree=(90,130) ahead=10 meet=th/t_end -> ok",
-        l and l:find("tree=%(90,130%) ahead=10 meet=%d+/%d+ %-> ok"), l)
+  if HAS_PRINT2 then
+    check("log: tree=(90,130) ahead=10 meet=th/t_end -> ok",
+          l and l:find("tree=%(90,130%) ahead=10 meet=%d+/%d+ %-> ok"), l)
+  end
   local th, te
   if l then th, te = l:match("meet=(%d+)/(%d+)") end
-  check("he is home before the tank reaches the end", th and tonumber(th) <= tonumber(te), l)
+  if HAS_PRINT2 then
+    check("he is home before the tank reaches the end", th and tonumber(th) <= tonumber(te), l)
+  end
 end
 
 -- ── 2. tree behind ───────────────────────────────────────────────────────
@@ -141,9 +149,11 @@ do
   -- the tank stands at (100,128), four squares along the chain
   local cmd = pick(st)
   check("no farm", cmd == nil)
-  check("log: tree=(104,129) skip why=behind", logged("tree=%(104,129%) ahead=%-?%d+ meet=%- %-> skip why=behind"),
-        table.concat(LOG, " | "))
-  check("log: why=none (no tree ahead)", logged("tree=%- .*skip why=none"))
+  if HAS_PRINT2 then
+    check("log: tree=(104,129) skip why=behind", logged("tree=%(104,129%) ahead=%-?%d+ meet=%- %-> skip why=behind"),
+          table.concat(LOG, " | "))
+    check("log: why=none (no tree ahead)", logged("tree=%- .*skip why=none"))
+  end
 end
 
 -- ── 3. walk back strands ─────────────────────────────────────────────────
@@ -155,8 +165,10 @@ do
   local st = tstate(line(100, 128, 90, 128))
   local cmd = pick(st)
   check("no farm", cmd == nil)
-  check("log: tree=(90,133) skip why=strand", logged("tree=%(90,133%) ahead=%d+ meet=%S+ %-> skip why=strand"),
-        table.concat(LOG, " | "))
+  if HAS_PRINT2 then
+    check("log: tree=(90,133) skip why=strand", logged("tree=%(90,133%) ahead=%d+ meet=%S+ %-> skip why=strand"),
+          table.concat(LOG, " | "))
+  end
   -- the same tree on a longer drive: he catches the tank on the way.
   local st2 = tstate(line(100, 128, 70, 128))
   local cmd2 = pick(st2)
@@ -171,15 +183,19 @@ do
   local cmd = pick(st)
   check("no farm", cmd == nil)
   -- (100,133) is within 5 of the chain's first square, the tank's: behind
-  check("logged behind or off_path", logged("tree=%(100,133%).*skip why=behind")
-        or logged("tree=%(100,133%).*skip why=off_path"), table.concat(LOG, " | "))
+  if HAS_PRINT2 then
+    check("logged behind or off_path", logged("tree=%(100,133%).*skip why=behind")
+          or logged("tree=%(100,133%).*skip why=off_path"), table.concat(LOG, " | "))
+  end
   -- the chain starts two squares north of the tank (proj.chain's snap):
   -- (100,133) is 5 from the tank, 7 from the path.
   clear_map(); forest(100, 133)
   local st2 = tstate(line(100, 126, 100, 110))
   check("no farm", pick(st2) == nil)
-  check("(100,133): off_path (7 from the path)", logged("tree=%(100,133%).*skip why=off_path"),
-        table.concat(LOG, " | "))
+  if HAS_PRINT2 then
+    check("(100,133): off_path (7 from the path)", logged("tree=%(100,133%).*skip why=off_path"),
+          table.concat(LOG, " | "))
+  end
 end
 
 -- ── 5. danger ────────────────────────────────────────────────────────────
@@ -190,7 +206,9 @@ do
   local cmd = pick(st, { can_reach = OPEN.can_reach, refuse = OPEN.refuse,
                          safe = function() return false end })
   check("no farm", cmd == nil)
-  check("log: skip why=danger", logged("tree=%(90,130%).*skip why=danger"), table.concat(LOG, " | "))
+  if HAS_PRINT2 then
+    check("log: skip why=danger", logged("tree=%(90,130%).*skip why=danger"), table.concat(LOG, " | "))
+  end
   local cmd2 = pick(tstate(line(100, 128, 80, 128)), { can_reach = OPEN.can_reach,
                          safe = OPEN.safe, refuse = function() return true end })
   check("send check refuses: no farm", cmd2 == nil)
@@ -202,7 +220,9 @@ do
   clear_map()
   local st = tstate(line(100, 128, 80, 128))
   check("no farm", pick(st) == nil)
-  check("log: why=none", logged("tree=%- .*skip why=none"))
+  if HAS_PRINT2 then
+    check("log: why=none", logged("tree=%- .*skip why=none"))
+  end
   -- set_mode on the drive: farm_en_route on, mode not "gather"
   local goal = { kind = "attack_pill", substate = "approach", _fer_need = 6, _is_ppt = true,
                  target_id = 1, mx = 80, my = 128 }
@@ -226,7 +246,9 @@ do
   clear_map(); forest(101, 129)
   local st = tstate(nil)
   check("no farm", pick(st) == nil)
-  check("log: why=none (no nav path)", logged("skip why=none %(no nav path%)"))
+  if HAS_PRINT2 then
+    check("log: why=none (no nav path)", logged("skip why=none %(no nav path%)"))
+  end
 end
 
 -- ── 8. the builder pool's farm rows ──────────────────────────────────────
