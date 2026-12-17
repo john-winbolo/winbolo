@@ -54,7 +54,12 @@
 -- GATE: print2=BUILDER_TRIP_RACE\s.*->\srefuse
 
 BTR_WANT = "refuse"
-BTR_TOKENS = "cfg=BUILDER_TRIP_PUSH_MAX=0"
+-- cfg=TRIP_RACE_PROJECT_NAV=false (Andrew, 2026-12-17): since 26c7eae07 the
+-- race counts the builder's walk back to the end of our tank's route. The
+-- arena holds our tank on its square, so that route never happens and the
+-- race sent him at 1/3 (route ending by the pill). This arena tests the
+-- wall-end race alone, with the walk back to the tank where it stands.
+BTR_TOKENS = "cfg=BUILDER_TRIP_PUSH_MAX=0;cfg=TRIP_RACE_PROJECT_NAV=false"
 
 local P0, FOE = 0, 1
 local PINS = "cfg=TANK_COMBAT_ENABLED=false;cfg=PILL_REPOSITION_ENABLED=false"
