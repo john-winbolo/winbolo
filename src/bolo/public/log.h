@@ -133,7 +133,7 @@ log_GameVoteCast,    // opt1=kind, opt2=player,    opt3=voteYes
 log_GameVoteEnd,     // opt1=kind, opt2=result (0=failed,1=passed)
 log_SpectatorJoined, // opt1=spectator slot, opt2/opt3=country[0]/[1], opt4=wbnFlags, reserved byte, then name pstr
 log_SpectatorLeft,   // opt1=spectator slot, then name pstr (names the leaver across slot reuse)
-log_SpectatorChat,   // format-reserved: opt1=sender spectator slot + message pstr (no emitter yet)
+log_SpectatorChat,   // a spectator's lobby chat line: opt1=sender spectator slot + message pstr
 log_GameSettings,    // pascal-string blob of every lobby setting (layout in docs/replay-format.md)
 log_Ping,            // opt1=sender, opt2=kind, then worldX/worldY as two big-endian u16 (layout in docs/replay-format.md)
 log_TankSetStock,    // opt1=player, opt2=shells, opt3=mines, opt4=armour, short1=trees
@@ -154,10 +154,13 @@ log_VoiceEveryone,   // whether a scenario sent the round's voice to every playe
 log_MapName,         // the name of the map the round is played on, as a pascal string. Written when the round starts; the header's name is the map loaded when the log opened, which a lobby can change (layout in docs/replay-format.md)
 log_PlayerLag,       // one player's network lag: opt1=player, short1=round-trip time in ms, opt2=the rewind computed from that player's last input, which a shell fired then would use, in 20 ms entries. Written about once a second, when a value changes by a clear amount, at the round's first entry and at each snapshot (layout in docs/replay-format.md)
 log_OverrunStats,    // the server's timing and each bot's overruns, the numbers the console's overrun lines print: a payload of short1 bytes (overrun_record.h). Written every 30 seconds of the round, and when the round's log closes (layout in docs/replay-format.md)
-/* Code 73 is reserved for log_BotHostData. log_BuilderCheck has the fixed
-   code 74, whether or not a build has a record with code 73. */
+log_BotHostData,     // what the server's bot placement measured and chose for each host: a payload of short1 bytes (bothost_record.h). Written only when the server runs with -record-bothost-data (layout in docs/replay-format.md)
+/* log_BotHostData above is code 73. log_BuilderCheck came from another
+   branch with its code written out as 74, so the two never take one code. */
 log_BuilderCheck = 74, // what the server tested when a shell's blast came near a builder who was out, and what it found: a payload of short1 bytes (builder_check_record.h). Written to the .wbv only, never to the spectator stream (layout in docs/replay-format.md)
-log_SlowTick = 75    // one server frame that took more than 20 ms, or started late, and the time of each of its parts: a payload of short1 bytes (slow_tick_record.h). Written after each such frame, in the next entry, to the .wbv only, never to the spectator stream (layout in docs/replay-format.md)
+log_SlowTick = 75,   // one server frame that took more than 20 ms, or started late, and the time of each of its parts: a payload of short1 bytes (slow_tick_record.h). Written after each such frame, in the next entry, to the .wbv only, never to the spectator stream (layout in docs/replay-format.md)
+log_Pause = 76,      // a pause of the bots or of the whole game began, or a single player game was stopped: a payload of short1 bytes, target, who and reason (pause_record.h). Written to the .wbv and the spectator stream (layout in docs/replay-format.md)
+log_Resume = 77      // that pause ended: a payload of short1 bytes, target, who, reason and the wall time it lasted in ms (pause_record.h). Written to the .wbv and the spectator stream (layout in docs/replay-format.md)
 } logitem;
 
 typedef struct {
@@ -270,6 +273,34 @@ bool logIsRecording();
 void logAddEvent(logitem itemNum, BYTE opt1, BYTE opt2, BYTE opt3, BYTE opt4, unsigned short short1, char *words);
 
 /*********************************************************
+*NAME:          logAddEventHoldingThreadsMutex
+*PURPOSE:
+* logAddEvent for a caller that holds the threads mutex
+* (threadsWaitForMutex) and may be on a thread other than
+* the one logWriteTick pinned as the log's owner: the
+* server console, -cmd-stdin, a host's own command and the
+* game client's single player freeze all run on the main
+* thread while the tick runs on a timer thread. logAddEvent
+* drops events from any thread but the owner, because the
+* bot worker pool reaches it from its own threads during a
+* tick, unlocked, and concurrent writers corrupt the log
+* buffer. The tick holds the threads mutex for the whole of
+* its sim and log work (serverInstanceTick, and the game
+* client's hosted timer around it), and the bot pool runs
+* inside that, so a caller holding the mutex writes while
+* no tick and no bot pool job can. logStop relies on the
+* same reasoning when it makes its own thread the owner for
+* the stop hook. Nothing checks that the mutex is held:
+* the caller must hold it. Everything else is as
+* logAddEvent: the same encoding, the same .wbv buffer and
+* the same spectator stream.
+*
+*ARGUMENTS:
+*  The same as logAddEvent
+*********************************************************/
+void logAddEventHoldingThreadsMutex(logitem itemNum, BYTE opt1, BYTE opt2, BYTE opt3, BYTE opt4, unsigned short short1, char *words);
+
+/*********************************************************
 *NAME:          logDestroy
 *AUTHOR:        John Morrison
 *CREATION DATE: 5/5/01
@@ -342,6 +373,22 @@ void logAddMapName(ServerSim *ssim);
 bool logSnapshotWrittenThisTick(void);
 
 /*********************************************************
+*NAME:          logHasBacklog
+*PURPOSE:
+* Whether records are waiting behind the full memory
+* buffer, as after a long pause with many records in it.
+* They are written over the next ticks, one entry a tick,
+* in the order they were added; a record added now goes
+* behind them. A snapshot written while they wait would
+* come ahead of records older than it, so the periodic
+* snapshot is not written until this is FALSE.
+*
+*ARGUMENTS:
+*
+*********************************************************/
+bool logHasBacklog(void);
+
+/*********************************************************
 *NAME:          logSetLobbyMode
 *PURPOSE:
 * Toggles lobby recording mode. While enabled, logAddEvent
@@ -380,13 +427,15 @@ void logSetPreTickHook(void (*fn)(void));
 *PURPOSE:
 * Registers a function that logStop runs, while the log is
 * still open, before it writes the end of the stream. It gets
-* the sim the log was started with. The events it adds with
-* logAddEvent are written at once, as one last LOG_EVENT
-* entry; logAddEvent takes them from logStop's thread for the
-* length of the call. Events queued before logStop and not
-* yet written by a logWriteTick are dropped, as they were
-* before the hook. Pass NULL to clear. Install-only: logCreate
-* does not reset it.
+* the sim the log was started with. logAddEvent takes its
+* events from logStop's thread for the length of the call.
+* logStop writes the events still waiting for a logWriteTick,
+* followed by the ones the hook adds, as one last LOG_EVENT
+* entry, so an event added after the last tick, such as the
+* log_Pause of a game that is paused when its log closes, is
+* in the file. With no such events and none from the hook it
+* writes no entry. Pass NULL to clear. Install-only:
+* logCreate does not reset it.
 *
 *ARGUMENTS:
 *  fn - Function to run at each logStop, or NULL for none

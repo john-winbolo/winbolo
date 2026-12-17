@@ -272,6 +272,7 @@ static void serverSimInit(ServerSim *sim, gameType game, bool hiddenMines, int32
     sim->state = serverStateLobby;
     sim->lobbyEnabled = TRUE;
     sim->countdownTicks = 0;
+    sim->lobbyCountdownTicks = LOBBY_COUNTDOWN_TICKS;
     sim->hadPlayersEver = FALSE;
     sim->quitOnWin = FALSE;
     sim->autoCloseOnEmpty = FALSE;
@@ -331,6 +332,7 @@ static void serverSimInit(ServerSim *sim, gameType game, bool hiddenMines, int32
     sim->allowNewPlayers     = TRUE;   /* lobby starts open */
     sim->autoLockOnGameStart = FALSE;
     sim->savedAllowNewPlayers = TRUE;
+    sim->allowGuests         = TRUE;   /* guests may join unless the host turns it off */
     sim->ranked              = FALSE;
     sim->serverLocks         = 0;
     /* Visibility rules. A server nobody has configured runs the classic
@@ -360,12 +362,17 @@ static void serverSimInit(ServerSim *sim, gameType game, bool hiddenMines, int32
      * sense, so the line has to say which way round "false" reads. */
     sim->modsOff        = FALSE;
     sim->maxPlayers          = MAX_TANKS;
+    sim->hostBotCapacity     = SERVER_HOST_BOT_CAPACITY_NONE;
+    sim->hostBotCapacityLess = -1;
+    sim->serverBotSlots      = -1;
+    sim->serverBotSlotsLocked = false;
+    sim->gameBotLimit        = SERVER_HOST_BOT_CAPACITY_NONE;
+    sim->gameBotLimitSet     = false;
     sim->maxSpectators       = 0;
     sim->specDelayTicks      = 0;
     sim->specRosterEnum      = NULL;
     sim->specRosterEnumCtx   = NULL;
     sim->startInProgress     = FALSE;
-    sim->worldPreLoaded      = TRUE;
 
     /* Mirror gameType + hiddenMines + time fields so the lobby change
      * path can detect locked-setting attempts and emit clean diffs.

@@ -20,7 +20,8 @@ request needs before it can be merged.
 Read [docs/BUILDING.md](docs/BUILDING.md) to set up a build, and
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) before changing anything under
 `src/`. The architecture document says which directories may include which
-headers, and the build enforces most of it.
+headers, and the build enforces most of it. It is the rules; the files under
+[docs/architecture/](docs/architecture/) say how to do each kind of change.
 
 ## How to send a change
 

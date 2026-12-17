@@ -68,7 +68,7 @@ bool DrawPanelCloseX() {
      * ImGui auto-focuses the first nav widget, which would be this X,
      * and Enter could activate it instead of going to the panel's
      * intended input field. */
-    ImGui::PushTabStop(false);
+    ImGui::PushItemFlag(ImGuiItemFlags_NoTabStop, true);
     /* Transparent button — we'll draw the X glyph ourselves so we can
      * control its color/weight independently of the button background. */
     ImGui::PushStyleColor(ImGuiCol_Button,        ImVec4(0, 0, 0, 0));
@@ -77,7 +77,7 @@ bool DrawPanelCloseX() {
     bool clicked = ImGui::Button("##close", ImVec2(sz, sz));
     bool hovered = ImGui::IsItemHovered();
     ImGui::PopStyleColor(3);
-    ImGui::PopTabStop();
+    ImGui::PopItemFlag();
     ImGui::PopID();
 
     /* Draw the X glyph on top of the button. Brighter on hover so the
@@ -90,8 +90,8 @@ bool DrawPanelCloseX() {
     ImVec2 b = ImVec2(btnPos.x + sz - inset,   btnPos.y + sz - inset);
     ImVec2 c = ImVec2(btnPos.x + sz - inset,   btnPos.y + inset);
     ImVec2 d = ImVec2(btnPos.x + inset,        btnPos.y + sz - inset);
-    dl->AddLine(a, b, col, 1.5f);
-    dl->AddLine(c, d, col, 1.5f);
+    dl->AddLine(a, b, col, 1.5f, ImDrawFlags_StrokeLegacy);
+    dl->AddLine(c, d, col, 1.5f, ImDrawFlags_StrokeLegacy);
 
     ImGui::SetCursorPos(savedCursor);
     return clicked;

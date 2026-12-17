@@ -50,9 +50,9 @@
 #                  that is the sim state structs, both sim
 #                  internals, the wire and transport layer, the
 #                  client's view and render internals, and the
-#                  bot and brain headers; ARCHITECTURE.md's
-#                  "tests/unit/" section carries the authoritative
-#                  list. The asymmetric-runtime bug class doesn't
+#                  bot and brain headers;
+#                  docs/architecture/include-rules.md carries the
+#                  list under "tests/unit/". The asymmetric-runtime bug class doesn't
 #                  apply: the tests are not shipped to players,
 #                  have a single consumer (CTest), and aren't a
 #                  runtime peer of the GUI / server / mobile /

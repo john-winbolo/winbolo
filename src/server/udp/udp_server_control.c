@@ -143,6 +143,24 @@ void udpClientDeliverControl(void *ctx, const ControlEvent *evt) {
         return;
     }
 
+    /* A Bot Host bot connection outlives the round: a map rotation's
+     * CTRL_SERVER_SHUTDOWN is for the players it disconnects, not for it. */
+    if (client->botSlot && evt->type == CTRL_SERVER_SHUTDOWN) {
+        return;
+    }
+    /* The lobby's Bot Host rows and bot timing are for the people in the
+     * lobby; a bot connection never showed them (they went to the players
+     * and spectators only before they moved to the bus). */
+    if (client->botSlot &&
+        (evt->type == CTRL_BOT_HOST_STATUS || evt->type == CTRL_BOT_HOST_HELD ||
+         evt->type == CTRL_BOT_HOST_CPU || evt->type == CTRL_BOT_HOST_CPU_BOT ||
+         evt->type == CTRL_BOT_HOST_ROW_SLOTS ||
+         evt->type == CTRL_BOT_HOST_ROW_LIMITS ||
+         evt->type == CTRL_BOT_HOST_LAG || evt->type == CTRL_BOT_HOST_REC_BYTES ||
+         evt->type == CTRL_BOT_TIMING)) {
+        return;
+    }
+
     /* Per-recipient filtering for single-target variants.  The codec
      * stays UdpServerClient-agnostic; the slot comparison lives here
      * where the recipient's player number is in scope. */
@@ -303,6 +321,12 @@ void udpClientDeliverControl(void *ctx, const ControlEvent *evt) {
                   "origSlot=%d clientPlayerNum=%d",
                   idx, (int)evt->u.viewTarget.origSlot,
                   (int)client->playerNum);
+        return;
+    }
+    if (evt->type == CTRL_BOT_HOST_TICKET &&
+        (client->botSlot ||
+         evt->u.botHostTicket.player != client->playerNum)) {
+        /* A player's Bot Host ticket is that player's alone. */
         return;
     }
     if (evt->type == CTRL_BALANCE_FAILED && client->playerNum != 0) {

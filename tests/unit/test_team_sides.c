@@ -559,7 +559,7 @@ int run_team_sides_midgame_joiner_team(void) {
     UT_ASSERT(serverSimIsPlayerConnected(sim, 2));
     UT_ASSERT_MSG(!tsAllied(sim, 2, 0) && !tsAllied(sim, 2, 1),
                   "the joiner is allied with somebody");
-    /* A side of its own: the lowest team nobody is on (D3). */
+    /* A side of its own: the lowest team nobody is on. */
     UT_ASSERT_MSG(tsTeam(sim, 2) == 3, "the joiner is on team %u",
                   (unsigned)tsTeam(sim, 2));
     UT_ASSERT(sim->teams[3].in_use);
@@ -629,7 +629,7 @@ static int tsFindSlot(const TsEvents *c, int from, BYTE slot) {
 }
 
 /* Teams 1, 1, 2, 2 and 3. Seat 2 accepts seat 0: the accepter's team
-   survives and seat 0's whole team moves onto it (D2). Seat 4 is not part
+   survives and seat 0's whole team moves onto it. Seat 4 is not part
    of it. Each moved seat's slot goes out after the accept. */
 int run_team_sides_accept_moves_whole_team(void) {
     const BYTE teams[5] = { 1, 1, 2, 2, 3 };
@@ -713,7 +713,7 @@ int run_team_sides_accept_same_side_says_nothing(void) {
 }
 
 /* Teams 1, 1 and 2. Seat 1 leaves and is put on team 3, a new team set up
-   with D6's settings (D1). The leave goes out first, then the new team,
+   with the default settings. The leave goes out first, then the new team,
    then the slot. Seat 0, now alone on team 1, leaves too: the leave still
    goes out, and seat 0 keeps its team. */
 int run_team_sides_leave_takes_free_team(void) {
@@ -1783,6 +1783,49 @@ int run_team_sides_rejoin_signed_in_keeps_address(void) {
     return 0;
 }
 
+/* A web player's rejoin record is marked as one, so a locked game never
+   matches it by address: by the seat's client type, or because the seat
+   verified a web join code. A native player's record is not. */
+int run_team_sides_rejoin_web_record_marked(void) {
+    const BYTE teams[3] = { 1, 1, 2 };
+    ServerSim *sim = tsRunningSim(teams, 3);
+    BoloAddr addr;
+
+    UT_ASSERT(sim != NULL);
+    UT_ASSERT(boloAddrParseNumericHost("10.0.0.1", 0, &addr));
+    /* Records other cases left under these names would answer first. */
+    playersRejoinCreate();
+
+    playersSetClientType(&sim->sim.plyrs, 1, CLIENT_TYPE_WEB);
+    serverSimSetRejoinAddress(sim, 1, &addr);
+    serverSimRemovePlayer(sim, 1);
+    UT_ASSERT_MSG(playersRejoinWasWeb("P1"),
+                  "a web seat's record is not marked as a web player's");
+
+    playersSetClientType(&sim->sim.plyrs, 2, CLIENT_TYPE_LINUX);
+    serverSimSetRejoinAddress(sim, 2, &addr);
+    serverSimSetRejoinWeb(sim, 2, true);
+    serverSimRemovePlayer(sim, 2);
+    UT_ASSERT_MSG(playersRejoinWasWeb("P2"),
+                  "a seat that verified a join code left an unmarked record");
+
+    playersSetClientType(&sim->sim.plyrs, 0, CLIENT_TYPE_WINDOWS);
+    serverSimSetRejoinAddress(sim, 0, &addr);
+    serverSimRemovePlayer(sim, 0);
+    UT_ASSERT_MSG(!playersRejoinWasWeb("P0"),
+                  "a native seat's record is marked as a web player's");
+
+    /* The mark goes with the seat: a later occupant's record is native. */
+    serverSimAddPlayer(sim, 2, "Q2", false);
+    playersSetClientType(&sim->sim.plyrs, 2, CLIENT_TYPE_WINDOWS);
+    sim->lobbyPlayers[2].teamNumber = 2;
+    serverSimRemovePlayer(sim, 2);
+    UT_ASSERT_MSG(playersRejoinGetAge("Q2") >= 0 && !playersRejoinWasWeb("Q2"),
+                  "the seat's next occupant left a record marked web");
+    serverSimDestroy(sim);
+    return 0;
+}
+
 /* The signed-in player P1 (team 1 with player 0, one pill) has left, and a
    player who is not signed in now has the name P1. The signed-in player
    rejoins, and is seated under a temporary name because P1 is taken. Then
@@ -1897,7 +1940,7 @@ int run_team_sides_held_seat_allied_in_round(void) {
 /* Teams 1, 1 and 2, and a fourth seat that joins the round and so opens
    team 3. Seat 1 leaves for team 4, then seat 2 accepts it onto team 2, so
    team 4 is empty at the end. The next lobby lists teams 1, 2 and 3 and not
-   team 4 (D6). */
+   team 4. */
 int run_team_sides_lobby_drops_empty_teams(void) {
     const BYTE teams[3] = { 1, 1, 2 };
     ServerSim *sim = tsRunningSim(teams, 3);

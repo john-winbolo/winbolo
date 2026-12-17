@@ -106,5 +106,12 @@ int run_base_event_classification(void) {
     UT_ASSERT(gameEventIsReliable(EVENT_BASE_UPDATE) == true);
     UT_ASSERT(gameEventIsReliable(EVENT_BASE_STOCK) == false);
     UT_ASSERT(gameEventIsReliable(EVENT_PILL_UPDATE) == false);
+
+    /* The two capture events are one-shots that no snapshot repeats: the
+     * newswire line, the scoreboard count and the Steam stat all hang on
+     * the one event, so it has to ride the reliable channel. The server's
+     * send path asks this function and nothing else. */
+    UT_ASSERT(gameEventIsReliable(EVENT_PILL_CAPTURED) == true);
+    UT_ASSERT(gameEventIsReliable(EVENT_BASE_CAPTURED) == true);
     return 0;
 }

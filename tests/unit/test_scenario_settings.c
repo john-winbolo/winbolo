@@ -1013,7 +1013,6 @@ int run_scenario_settings_survival_short(void) {
         sim->lobbyPlayers[slot].teamNumber = 1;
     }
 
-    sim->worldPreLoaded = TRUE;
     serverSimLobbyCheckAllReady(sim);
     while (sim->state == serverStateCountdown) serverSimTick(sim);
     UT_ASSERT_MSG(sim->state == serverStateRunning,

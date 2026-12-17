@@ -423,7 +423,7 @@ bool lobbyDrawPreviewCompass(ClientSim *cs, bool effHostMap,
                     | (200u << IM_COL32_A_SHIFT);
             }
         }
-        dl->AddLine(g.c, g.gp[i], col, ((set || hot) ? 2.0f : 1.0f) * s);
+        dl->AddLine(g.c, g.gp[i], col, ((set || hot) ? 2.0f : 1.0f) * s, ImDrawFlags_StrokeLegacy);
         char letter[16];
         SDL_strlcpy(letter, langGetText(lobbySideCompassId(kCompassSides[i])),
                     sizeof(letter));

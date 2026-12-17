@@ -19,8 +19,8 @@
  * Name:          game_view_stubs
  * Filename:      game_view_stubs.c
  * Purpose:
- *   Empty-body stubs for the standalone-only game-view API
- *   (Phase D of plans/ctrailer.md). Linked into the embedded
+ *   Empty-body stubs for the standalone-only game-view
+ *   API. Linked into the embedded
  *   WinBolo client via LOGVIEWER_LIB_SOURCES; the real
  *   implementations live in game_view.c which is restricted
  *   to LOGVIEWER_IMGUI_SOURCES because it includes bolo

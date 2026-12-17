@@ -30,15 +30,7 @@
 
 #include <string.h>
 #include "global.h"
-#include "tank.h"
-#include "labels.h"
-#include "messages.h"
 #include "screentank.h"
-#include "players.h"
-#include "frontend.h"
-#include "../gui/lang.h"
-#include "client_sim.h"
-#include "game_sim.h"
 
 /*********************************************************
 *NAME:          screenTanksCreate
@@ -57,88 +49,6 @@ void screenTanksCreate(screenTanks *value) {
   (*value).numTanksScreen = 0;
   for (count=0;count<MAX_TANKS;count++) {
     (*value).pos[count].playerName[0] = '\0';
-  }
-}
-
-/*********************************************************
-*NAME:          screenTanksPrepare
-*AUTHOR:        John Morrison
-*CREATION DATE: 15/2/99
-*LAST MODIFIED: 26/1/02
-*PURPOSE:
-*  Prepares the screenTanks data structure prior to
-*  displaying
-*
-*ARGUMENTS:
-*  value  - Pointer to the screenTanks data structure
-*  tnk    - Pointer to your tank data structure
-*  left   - Left bounds of the screen
-*  right  - Right bounds of the screen
-*  top    - Top bounds of the screen
-*  bottom - Bottom bounds of the screen
-*********************************************************/
-void screenTanksPrepare(ClientSim *cs, screenTanks *value, tank *tnk, BYTE leftPos, BYTE rightPos, BYTE top, BYTE bottom) {
-  char playerName[PLAYER_NAME_LEN] = "\0"; /* Player Name */
-  BYTE x; /* X and Y map pos of it */
-  BYTE y;
-  BYTE px;
-  BYTE py;
-  WORLD wx; /* World co-ords, for the offsets inside the map square */
-  WORLD wy;
-  BYTE count; /* Looping variable */
-
-  for (count=0;count<MAX_TANKS;count++) {
-    (*value).pos[count].playerName[0] = '\0';
-  }
-  (*value).numTanksScreen = 0;
-
-  x = tankGetScreenMX(tnk);
-  y = tankGetScreenMY(tnk);
-  px = tankGetScreenPX(tnk);
-  py = tankGetScreenPY(tnk);
-  tankGetWorld(tnk, &wx, &wy);
-
-  if (x >= leftPos && x <= rightPos && y >= top && y <= bottom) {
-    (*value).numTanksScreen = 1;
-    (*value).pos[0].mx = x - leftPos;
-    (*value).pos[0].my = y - top;
-    (*value).pos[0].px = px;
-    (*value).pos[0].py = py;
-    /* Same TANK_SUBTRACT shift as tankGetScreenPX/PY, stopping one step
-       earlier so the low 8 bits are kept: wx >> 4 is px. */
-    (*value).pos[0].wx = (BYTE) (WORLD) (wx - TANK_SUBTRACT);
-    (*value).pos[0].wy = (BYTE) (WORLD) (wy - TANK_SUBTRACT);
-    (*value).pos[0].angle = tankGet256Dir(tnk);
-    (*value).pos[0].frame = tankGetFrame(tnk);
-    (*value).pos[0].playerNum = clientSimGetMyPlayerNum(cs);
-    /* Get the tanks names */
-    (*value).pos[0].playerName[0] = '\0';
-    if (!tankIsDestroyed(tnk)) {
-      GameSim *gs = clientSimGetGameSim(cs);
-      BYTE selfPN = clientSimGetMyPlayerNum(cs);
-      playersGetPlayerName(&gs->plyrs, selfPN, playerName, sizeof(playerName),
-                           FALSE);
-      /* Prefer the resolved 2-char country code over the
-       * "This Computer" placeholder. The country code arrives via the
-       * WBN news fetch / server-side geo path and is written into
-       * plrs->item[selfPN].location — exactly the same field
-       * playersMakeScreenTanks reads for every other tank, so the self
-       * label parses through sdl3DrawTankLabel's @<loc> splitter the
-       * same as everyone else and gets the country flag drawn beside
-       * it. The placeholder only kicks in pre-handshake when no
-       * country has come back yet. */
-      const char *selfLoc = gs->plyrs->item[selfPN].location;
-      const char *labelLoc = (selfLoc[0] != '\0')
-                             ? selfLoc
-                             : langGetText(MESSAGE_THIS_COMPUTER);
-      labelMakeTankLabel(cs, (*value).pos[0].playerName, playerName,
-                         (char *)labelLoc, TRUE);
-    }
-  }
-  /* Add the rest of the tanks as required */
-  {
-    GameSim *gs = clientSimGetGameSim(cs);
-    playersMakeScreenTanks(cs, gs, &gs->plyrs, value, leftPos, rightPos, top, bottom);
   }
 }
 
@@ -178,7 +88,9 @@ void screenTanksDestroy(screenTanks *value) {
 *CREATION DATE: 18/2/98
 *LAST MODIFIED: 26/1/02
 *PURPOSE:
-*  Adds a data set for a specific tank
+*  Adds a data set for a specific tank. The name is cut
+*  to PLAYER_NAME_LEN - 1 characters. team, dir and
+*  onBoat are set to zero (screenTanksSetLastLook).
 *
 *ARGUMENTS:
 *  value      - Pointer to the screenBullets data structure
@@ -203,8 +115,13 @@ void screenTanksAddItem(screenTanks *value, BYTE mx, BYTE my, BYTE px, BYTE py, 
   (*value).pos[(*value).numTanksScreen].angle = angle;
   (*value).pos[(*value).numTanksScreen].frame = frame;
   (*value).pos[(*value).numTanksScreen].playerNum = playerNum;
-  /* Get the tanks names */
-  strcpy(((*value).pos[(*value).numTanksScreen].playerName), playerName);
+  (*value).pos[(*value).numTanksScreen].team = 0;
+  (*value).pos[(*value).numTanksScreen].dir = 0;
+  (*value).pos[(*value).numTanksScreen].onBoat = FALSE;
+  /* Get the tanks names. The log viewer's names can be longer than an
+     entry holds ("[AI] " and a location), so the copy is cut to fit. */
+  strncpy(((*value).pos[(*value).numTanksScreen].playerName), playerName, PLAYER_NAME_LEN - 1);
+  (*value).pos[(*value).numTanksScreen].playerName[PLAYER_NAME_LEN - 1] = '\0';
   (*value).numTanksScreen++;
 }
 
@@ -290,5 +207,47 @@ void screenTanksGetCentreSquare(const screenTanks *value, BYTE itemNum, BYTE *mx
                   (((*value).pos[itemNum].wx >= TANK_SUBTRACT) ? 1 : 0));
     *my = (BYTE) ((*value).pos[itemNum].my +
                   (((*value).pos[itemNum].wy >= TANK_SUBTRACT) ? 1 : 0));
+  }
+}
+
+/*********************************************************
+*NAME:          screenTanksSetLastLook
+*PURPOSE:
+*  Sets the team, the 16 step facing and the on-a-boat
+*  flag of the item added last. See screentank.h.
+*
+*ARGUMENTS:
+*  value  - Pointer to the screenTanks data structure
+*  team   - The team the tank is on
+*  dir    - The direction it is facing, 0-15
+*  onBoat - Whether it is on a boat
+*********************************************************/
+void screenTanksSetLastLook(screenTanks *value, BYTE team, BYTE dir, bool onBoat) {
+  if ((*value).numTanksScreen > 0) {
+    (*value).pos[(*value).numTanksScreen - 1].team = team;
+    (*value).pos[(*value).numTanksScreen - 1].dir = dir;
+    (*value).pos[(*value).numTanksScreen - 1].onBoat = onBoat;
+  }
+}
+
+/*********************************************************
+*NAME:          screenTanksGetLook
+*PURPOSE:
+*  Gets what screenTanksSetLastLook set for an item.
+*  Nothing is written for an item number off the list.
+*
+*ARGUMENTS:
+*  value   - Pointer to the screenTanks data structure
+*  itemNum - The item number to get
+*  team    - The team the tank is on
+*  dir     - The direction it is facing, 0-15
+*  onBoat  - Whether it is on a boat
+*********************************************************/
+void screenTanksGetLook(const screenTanks *value, BYTE itemNum, BYTE *team, BYTE *dir, bool *onBoat) {
+  itemNum--;
+  if (itemNum < (*value).numTanksScreen) {
+    *team = (*value).pos[itemNum].team;
+    *dir = (*value).pos[itemNum].dir;
+    *onBoat = (*value).pos[itemNum].onBoat;
   }
 }

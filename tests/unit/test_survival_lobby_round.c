@@ -19,11 +19,11 @@
  *      — one human and TWO defender bots, so three defenders share six
  *        centre positions and each bot is dealt two pills: it digs in one of
  *        them and the other stays dead. Started through the countdown, which
- *        is the path a host with wire clients takes.
+ *        is the path every lobby takes.
  * run_survival_lobby_round_full
  *      — one human and FIVE defender bots: a full keep, one position each.
- *        Started in place, with no countdown, which is the path a host
- *        playing on their own machine takes. This is the owner's own game.
+ *        Started with serverSimStartGameInPlace, with no countdown, so the
+ *        round's setup can be checked before its first tick.
  * run_survival_lobby_round_late_joiner
  *   A person who joins while the round runs is given a team of their own by
  *   the server, and the script's on_player_join puts them on the defenders
@@ -238,14 +238,16 @@ static int slrRound(int bots, bool inPlace) {
     (void)serverSimRegisterSubscriber(sim, slrWatchCb, NULL);
     slrSeen = &seen;
 
-    /* Start it the way the lobby does. In place is the no-countdown path a
-       host on their own machine takes; the countdown is what anything
-       fanning over the wire takes. Both build every fielded seat's tank
-       before the scenario's setup call, which is what the pills below
-       depend on. */
-    sim->worldPreLoaded = inPlace ? TRUE : FALSE;
-    serverSimLobbyCheckAllReady(sim);
-    while (sim->state == serverStateCountdown) serverSimTick(sim);
+    /* Start it the way the lobby does, through the countdown, or in place
+       with no countdown so the setup can be looked at before the first
+       tick. Both build every fielded seat's tank before the scenario's
+       setup call, which is what the pills below depend on. */
+    if (inPlace) {
+        serverSimStartGameInPlace(sim);
+    } else {
+        serverSimLobbyCheckAllReady(sim);
+        while (sim->state == serverStateCountdown) serverSimTick(sim);
+    }
     UT_ASSERT_MSG(sim->state == serverStateRunning,
                   "the round did not start: state %d", (int)sim->state);
 
@@ -942,7 +944,6 @@ int run_survival_lobby_round_ds_order(void) {
     (void)serverSimRegisterSubscriber(sim, slrWatchCb, NULL);
     slrSeen = &seen;
 
-    sim->worldPreLoaded = FALSE;
     serverSimLobbyCheckAllReady(sim);
     while (sim->state == serverStateCountdown) serverSimTick(sim);
     UT_ASSERT_MSG(sim->state == serverStateRunning,
@@ -1057,7 +1058,6 @@ int run_survival_lobby_round_late_joiner(void) {
         sim->lobbyPlayers[slot].teamNumber = SLR_DEF_TEAM;
     }
 
-    sim->worldPreLoaded = FALSE;
     serverSimLobbyCheckAllReady(sim);
     while (sim->state == serverStateCountdown) serverSimTick(sim);
     UT_ASSERT_MSG(sim->state == serverStateRunning,
@@ -1123,7 +1123,6 @@ int run_survival_lobby_round_leaver_back(void) {
         sim->lobbyPlayers[seat[k]].teamNumber = SLR_DEF_TEAM;
     }
 
-    sim->worldPreLoaded = FALSE;
     serverSimLobbyCheckAllReady(sim);
     while (sim->state == serverStateCountdown) serverSimTick(sim);
     UT_ASSERT_MSG(sim->state == serverStateRunning,

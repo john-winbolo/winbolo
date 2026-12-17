@@ -26,6 +26,8 @@ extern "C" {
 
 void controllerDisconnectOpen(void);   /* request open */
 void controllerDisconnectClose(void);  /* force close (e.g. on reconnect) */
+/* True while the box is up, about to open, or waiting to come back after
+ * another popup took its place. */
 bool controllerDisconnectIsOpen(void);
 
 /* Render the modal.  Call from the main ImGui render path every frame.

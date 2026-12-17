@@ -31,6 +31,7 @@
 #include "global.h"  /* GAME_TICK_LENGTH */
 #include "server_sim.h"
 #include "server_voice_mode.h"  /* ServerVoiceMode — the voiceMode field below */
+#include "slow_tick_record.h"   /* SlowTickParts — serverLifecycleSlowTickCheck */
 #include "upload_policy.h"
 
 #define SERVER_TICK_LENGTH (GAME_TICK_LENGTH * 2)
@@ -58,8 +59,6 @@ typedef struct {
   const char    *bindAddr;        /* "" or NULL = the any address */
   const char    *password;        /* "" or NULL = no password */
   BYTE           maxPlayers;
-  BYTE           maxBots;          /* cap on AI bots addable in the lobby;
-                                      0 = no cap */
   BYTE           maxSpectators;    /* cap on spectator connections; 0 = spectating disabled */
   uint16_t       specDelaySeconds; /* spectator view delay in seconds; 0 = live (no floor) */
 
@@ -167,6 +166,9 @@ typedef struct {
   bool           ranked;              /* serverSimSetRanked. ranked forces
                                        * autoLockOnGameStart inside startup. */
   bool           openHost;            /* serverSimSetOpenHost */
+  bool           allowGuests;         /* serverSimSetAllowGuests: logged-out
+                                       * web players may join. Reported to
+                                       * WinBolo.net only. */
   uint32_t       serverLocks;         /* serverSimSetServerLocks bitmask */
   BYTE           viewPlayer;          /* sim->sim.viewPlayer at startup —
                                        * SP/host/headless designate which
@@ -199,6 +201,14 @@ void serverInstanceTick(ServerSim *sim);
  * to all connected clients), winbolonetDestroy(TRUE) if WBN was active,
  * botManagerDestroy(sim). Does NOT destroy or free sim — caller owns. */
 void serverInstanceShutdown(ServerSim *sim);
+
+/* Hands WinBolo.net the result of the round the server is closing with, when
+ * it has one that was not reported as the round ended. serverInstanceShutdown
+ * calls it before its WinBolo.net quit. A caller that quits the WinBolo.net
+ * session itself before the shutdown (the game host uploading its last round
+ * log) calls it before that quit: a result that reaches WinBolo.net after
+ * the quit is refused. Safe to call twice. */
+void serverInstanceReportClosingRound(ServerSim *sim);
 
 /* Live delayed-stream spectator ring for this instance. The full type lives in
  * internal/spectator_ring.h (T2 sim-internal); only a pointer is exposed here
@@ -329,6 +339,15 @@ void serverLifecycleGetTickStats(double *outLastMs, double *outEwmaMs);
  * same locking rules as serverLifecycleGetTickStats. */
 void serverLifecycleGetSimStats(double *outLastMs, double *outEwmaMs);
 
+/* Total wall-clock time, in nanoseconds, serverInstanceTick has spent since
+ * the process started: every tick from its start to its end, less the time
+ * it waited for the threads mutex. Covers the whole tick — network receive
+ * and send, the simulation, the bots' brains (run on the tick's thread or
+ * on the bot pool's workers while the tick waits for them), and the
+ * WinBolo.net and tracker work. Safe to call from any thread without the
+ * server mutex; callers take the difference between two reads. */
+uint64_t serverLifecycleGetBusyNs(void);
+
 /* The worst tick recorded since the last reset, in ms, and how many ticks
  * cost at least SERVER_TICK_LENGTH ms. Both 0 until the first tick has been
  * recorded, and both describe the round in progress — the round start clears
@@ -399,6 +418,22 @@ void serverLifecycleLogRoundEndOverrunStats(ServerSim *sim);
  * each frame. */
 void serverLifecycleSlowTickGap(uint64_t tickStart, uint64_t tickEnd, double freq,
                                 double *outGapMs, double *outPauseMs);
+
+/* The log_SlowTick record for the frame that has just ended, when it took
+ * more than 20 ms or started late (slowTickRecordReason) and a round log is
+ * recording. tick is the game tick the frame started on; tickStart, tickEnd
+ * and freq as for serverLifecycleSlowTickGap, which this calls, so the frame
+ * becomes the frame before for the next one. gamePaused: the frame belongs
+ * to a paused game, which runs no tick to write the record out, so it adds
+ * none, but it is still the frame before for the next one. Called after
+ * the frame's end is measured, so the record's own write is not part of the
+ * time it reports; that cost falls in the next frame's "other". A normal
+ * frame costs a few subtractions and two compares here. Does nothing while
+ * serverLifecycleSetSlowTickRecord has the records off. Returns true when it
+ * added a record. serverInstanceTick calls it for each frame. */
+bool serverLifecycleSlowTickCheck(uint32_t tick, uint64_t tickStart,
+                                  uint64_t tickEnd, double freq, bool gamePaused,
+                                  const SlowTickParts *parts);
 
 /* Forget the frame before, so the next frame is not "started late" by the
  * time no frame ran. serverInstanceShutdown calls it (the next game hosted

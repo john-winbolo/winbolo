@@ -1,4 +1,4 @@
-# Packet-parser fuzzing (hardening plan §1.2)
+# Packet-parser fuzzing
 
 Both sides of the wire hand-parse binary with manual bounds checks. With
 open-source self-compilable clients, hostile packets are a certainty, and one
@@ -23,7 +23,7 @@ is the default because it needs no external driver.
 
 | Target | Surface |
 |---|---|
-| `fuzz_wire_codec` (tier 1) | The bounded generated `unpack*` codecs + `commandCodecDecode` — the single bounds-checked path Cluster A codegen produced. Pure, no context. Doubles as the architecture plan's A.5 differential guard. |
+| `fuzz_wire_codec` (tier 1) | The bounded generated `unpack*` codecs + `commandCodecDecode` — the single bounds-checked path for the generated wire records. Pure, no context. |
 | `fuzz_channel_frame` (tier 1) | `channelRecvFrame` — the one variable-length frame parser the channel-mux rework collapsed every reliable queue, the `CONTROL_TICK`/`_ACK` carrier, and the three bulk chunkers onto. Every reliable byte the transport receives now passes through it. Pure, no context; reinitialises a `ChannelMux` per input and drains every channel afterward to exercise in-order delivery + stream reassembly, not just the parse. |
 | `fuzz_voice_segment` (tier 1) | `voiceSegmentUnpackUp` / `voiceSegmentUnpackDown` — the parse sites for everything carried on `CHANNEL_VOICE`. Voice is best-effort, so a segment arrives with nothing upstream vouching for it, and each parse hands back an opus pointer into the caller's buffer plus a length that is passed straight on. Pure, no context; every accepted payload is summed into a volatile sink so ASan sees an over-long `opusLen` rather than a silent walk off the end. |
 | `fuzz_tutorial_tokens` (tier 1) | `tutorialTokensSplit` / `tutorialTokensExpand` — the key tokens (`{ACCEL}`, `{FIRE}` ...) in a scenario's popup, status line and announcement. That text comes from whatever server the player joined, and every client splits it and writes the tokens out as key names into fixed buffers. Input is `[u8 cap][u8 max][text]`; the text is copied onto an exact-size heap buffer. Each input runs the split and three expands (no names, one-byte names, long names) and aborts if the pieces do not join back into the text or the expand leaves its buffer, misses its NUL or misreports its length. |
@@ -34,6 +34,7 @@ is the default because it needs no external driver.
 | `fuzz_map_load` | `mapLoadCompressedMap` — the parser every map that arrives over the network lands in: one zlib stream that inflates into the bases, pillboxes and starts structs and then the 256x256 terrain array. Input is the whole compressed blob, copied onto an exact-size heap buffer so ASan catches an over-read past `inputLen`. Covers the reject paths around zlib; it almost never reaches a successful load, because a mutated stream rarely passes zlib's checksum. |
 | `fuzz_map_fields` | The same loader, past the zlib gate. Takes the struct region straight from the fuzzer, fills the terrain from the rest of the input, compresses the two with zlib as the writer does, and hands the result to the real `mapLoadCompressedMap`, so every input loads. This is what exercises `basesValidate` / `pillsValidate` / `startsValidate` and the terrain values the nibble-packed file format cannot express. Each input costs a full compress and decompress, so it runs far slower than `fuzz_map_load` and saturates within seconds. |
 | `fuzz_replay` | The log viewer loading and playing a `.wbv` — a file anyone can hand it, including the round a game server sends for the post-game reel. Input is `[u16 big-endian scriptsLen][scripts.json][log.dat]`, with `scriptsLen` clamped to what follows and 0 leaving the member out. The target stores both in a zip built in memory and hands it to `lv_screenLoadMapFromMemory`, so every input runs the viewer's zip reading, the `scripts.json` parser and the load walks (total time, game start, slot names, rule changes, presentation index, server ticks) on a plaintext log the fuzzer can mutate. It then plays at most 4096 ticks, seeks back to halfway through what it played and then to the start, and reads the server-tick lookup, the scripts holder, the rule changes and the slot names into a volatile sink. Nothing touches the disk. |
+| `fuzz_summary` | `wbvsummary` describing a `.wbv` (`lvSummaryRun`, `src/logviewer/lv_summary.c`): WinBolo.net runs it on every recording a game server uploads. The same input as `fuzz_replay`, and seeded from `corpus/replay/`. The target builds the zip in memory, then runs the zip checks, the decode to the end and both JSON documents with tracks on and a cap of 64 listed events, so the cut runs too. Two more kinds of input, told apart by how a section starts and seeded from `corpus/summary/`: a first section starting `WBAT` is stored as `attribution.trk` in place of `scripts.json`, so the track parser and the code that gives each track record to a player run; and a second section starting `BMAPBOLO` is a map file, given to `lvSummaryMapFile` (the tool's `--map`). A result outside the `LV_SUMMARY_*` codes, or a document not NUL-terminated at its length, aborts. It also builds on its own, under AddressSanitizer and UndefinedBehaviorSanitizer, from the tool's standalone project: `CC=clang cmake -B build-fuzz-summary -S src/tools/wbvsummary -DWBVSUMMARY_FUZZ=ON`. |
 
 ## Build
 
@@ -41,7 +42,7 @@ is the default because it needs no external driver.
 cmake -B build-fuzz -DWB_FUZZ=ON \
       -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
 # Build just the fuzz targets (pulls only their library deps, not the whole game):
-cmake --build build-fuzz --target fuzz_wire_codec fuzz_channel_frame fuzz_voice_segment fuzz_bulk_transfer fuzz_server_dispatch fuzz_client_snapshot fuzz_join_accept fuzz_map_load fuzz_map_fields fuzz_replay fuzz_tutorial_tokens
+cmake --build build-fuzz --target fuzz_wire_codec fuzz_channel_frame fuzz_voice_segment fuzz_bulk_transfer fuzz_server_dispatch fuzz_client_snapshot fuzz_join_accept fuzz_map_load fuzz_map_fields fuzz_replay fuzz_summary fuzz_tutorial_tokens
 ```
 
 `WB_FUZZ` is a **dedicated build config** — when ON the whole build is
@@ -110,7 +111,7 @@ ls <repo>/tests/fuzz/crashes/
 ## Corpus
 
 - `corpus/wire_codec/` — seeded from the committed wire fixtures
-  (`tests/fixtures/wire/*.hex`, real session bytes captured by Cluster A's
+  (`tests/fixtures/wire/*.hex`, real session bytes captured by
   `WIRE_CORPUS_TAP`). Regenerate with `tests/fuzz/seed_from_fixtures.sh`.
 - `corpus/channel_frame/` — hand-authored well-formed channel frames covering
   the codec's shapes: the empty "go quiet" frame, an ack-only frame, a single
@@ -157,6 +158,11 @@ ls <repo>/tests/fuzz/crashes/
   that the `lv_presentation_scripted_round` unit case keeps when `WB_KEEP_WBV`
   names a path. Regenerate with `tests/fuzz/seed_replay.sh <build-dir>`, where
   the build dir holds `WinBoloUnitTests`.
+- `corpus/summary/` — the `fuzz_summary` inputs `corpus/replay/` cannot hold:
+  each committed recording that has an `attribution.trk` and is no more than
+  64 KB, as `[u16 length][attribution.trk][log.dat]`, and each map under
+  `tests/baseline/maps/`, as two zero bytes and the map file. Regenerate with
+  `tests/fuzz/seed_summary.sh`.
 - `crashes/` — minimized regressions. A crash found in discovery lands here and
   is replayed by the ctest on every build. Commit new crash inputs alongside
   the fix. The `fuzz_replay` inputs here are the exception: they were not

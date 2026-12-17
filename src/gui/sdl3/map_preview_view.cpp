@@ -51,6 +51,7 @@ extern "C" {
 
 /* From tileloader.h */
 extern SDL_Surface *tileLoaderBuildSheet(int tileSize);
+extern int tileLoaderAtlasScaleFor(int drawZoom);
 /* From sdl3draw.h */
 extern unsigned int sdl3DrawGetTilesGeneration(void);
 }
@@ -148,6 +149,17 @@ struct MapPreviewView {
      * atlas generation under us. */
     SDL_Texture *tilesTex;
     unsigned int tilesGeneration;
+
+    /* The sheet the squares are drawn from above 1x, built at
+     * tileLoaderAtlasScaleFor of the zoom step (viewEnsureZoomSheet) and
+     * kept for the life of the view. zoomTilesTried* is the last build
+     * attempted, so one that failed is not retried every frame; that zoom
+     * then draws from the map atlas, as every zoom above 1x used to. */
+    SDL_Texture *zoomTilesTex;
+    int          zoomTilesScale;
+    unsigned int zoomTilesGeneration;
+    int          zoomTilesTriedScale;
+    unsigned int zoomTilesTriedGeneration;
 
     /* Offscreen render target. Sized at RenderOffscreen time to match
      * the requested viewport (oversampled when zoom < 1 so the
@@ -386,8 +398,11 @@ static BYTE viewCalcTile(MapPreviewView *v, BYTE xValue, BYTE yValue) {
 
 /* ── Rendering ───────────────────────────────────────────────────── */
 
+/* The boats are drawn from `sheet`, built at `sheetScale` times 1x: the 1x
+ * sheet, or above 1x the one the squares under them came from. */
 static void viewRenderStarts(MapPreviewView *v, SDL_Renderer *renderer,
-                             int screenW, int screenH, float tileScale) {
+                             int screenW, int screenH, float tileScale,
+                             SDL_Texture *sheet, int sheetScale) {
     int tileSize = TILE_SIZE_X;
     float scaledTileF = (float)tileSize * tileScale;
     if (scaledTileF < 1.0f) scaledTileF = 1.0f;
@@ -422,15 +437,15 @@ static void viewRenderStarts(MapPreviewView *v, SDL_Renderer *renderer,
         boatStyleForOwner(v, i, &batX, &batY, &ba);   /* self black / ally green
                                                        * / enemy red / free 50% */
         SDL_FRect src = {
-            (float)batX[dir], (float)batY[dir],
-            (float)tileSize, (float)tileSize
+            (float)(batX[dir] * sheetScale), (float)(batY[dir] * sheetScale),
+            (float)(tileSize * sheetScale), (float)(tileSize * sheetScale)
         };
         SDL_FRect dest = { dx, dy, scaledTileF, scaledTileF };
-        SDL_SetTextureAlphaMod(v->tilesTex, ba);
-        SDL_RenderTexture(renderer, v->tilesTex, &src, &dest);
+        SDL_SetTextureAlphaMod(sheet, ba);
+        SDL_RenderTexture(renderer, sheet, &src, &dest);
     }
 
-    SDL_SetTextureAlphaMod(v->tilesTex, 255);
+    SDL_SetTextureAlphaMod(sheet, 255);
 }
 
 extern "C" bool mapPreviewViewWorldToScreen(const MapPreviewView *v,
@@ -638,10 +653,80 @@ static void viewRenderMapColoursToOffscreen(MapPreviewView *v,
     }
 }
 
+/* Draws map squares x0..x1, y0..y1 (inclusive) from `sheet`, a tile sheet
+ * built at `sheetScale` times 1x: the terrain, then the translucent mine
+ * sprite over mined squares and the auto-mined border zone. Square
+ * (mx, my) lands at (originX + mx * squarePx, originY + my * squarePx),
+ * squarePx on a side. The map atlas bake draws every square at 16 px from
+ * the 1x sheet; above 1x the view draws the squares in sight from a sheet
+ * built for their size. */
+static void viewDrawSquares(MapPreviewView *v, SDL_Renderer *renderer,
+                            SDL_Texture *sheet, int sheetScale,
+                            int x0, int y0, int x1, int y1,
+                            float originX, float originY, float squarePx) {
+    const float cellPx = (float)(TILE_SIZE_X * sheetScale);
+
+    /* Terrain pass. */
+    for (int mapY = y0; mapY <= y1; mapY++) {
+        for (int mapX = x0; mapX <= x1; mapX++) {
+            BYTE tileNum = viewCalcTile(v, (BYTE)mapX, (BYTE)mapY);
+            SDL_FRect src = {
+                (float)(mapViewPosX[tileNum] * sheetScale),
+                (float)(mapViewPosY[tileNum] * sheetScale),
+                cellPx, cellPx
+            };
+            SDL_FRect dst = {
+                originX + (float)mapX * squarePx,
+                originY + (float)mapY * squarePx,
+                squarePx, squarePx
+            };
+            SDL_RenderTexture(renderer, sheet, &src, &dst);
+        }
+    }
+
+    /* Mine-overlay pass: translucent mine sprite on top of mined
+     * tiles AND the auto-mined border zone, matching the per-square
+     * fallback in viewRenderTilesToOffscreen. */
+    SDL_SetTextureAlphaMod(sheet, 180);
+    for (int mapY = y0; mapY <= y1; mapY++) {
+        for (int mapX = x0; mapX <= x1; mapX++) {
+            bool mined = false;
+            BYTE raw = clientMapPreviewGetTerrain(v->preview,
+                                                   (BYTE)mapX, (BYTE)mapY);
+            if (raw >= MINE_START && raw <= MINE_END) {
+                mined = true;
+            } else if (mapX <= MAP_MINE_EDGE_LEFT ||
+                       mapX >= MAP_MINE_EDGE_RIGHT ||
+                       mapY <= MAP_MINE_EDGE_TOP  ||
+                       mapY >= MAP_MINE_EDGE_BOTTOM) {
+                mined = true;
+            }
+            if (!mined) continue;
+            SDL_FRect src = {
+                (float)(MINE_X * sheetScale), (float)(MINE_Y * sheetScale),
+                cellPx, cellPx
+            };
+            SDL_FRect dst = {
+                originX + (float)mapX * squarePx,
+                originY + (float)mapY * squarePx,
+                squarePx, squarePx
+            };
+            SDL_RenderTexture(renderer, sheet, &src, &dst);
+        }
+    }
+    SDL_SetTextureAlphaMod(sheet, 255);
+}
+
+/* `squareSheet`, when not NULL, is a tile sheet built at squareSheetScale
+ * times 1x for this zoom (above 1x only, see mapPreviewViewRenderOffscreen):
+ * the squares in sight and the boats are drawn from it rather than from the
+ * map atlas magnified. */
 static void viewRenderTilesToOffscreen(MapPreviewView *v,
                                        SDL_Renderer *renderer,
                                        int screenW, int screenH,
-                                       float tileScale) {
+                                       float tileScale,
+                                       SDL_Texture *squareSheet,
+                                       int squareSheetScale) {
     /* `tileScale` is "offscreen pixels per game pixel" — i.e. how big
      * each game tile appears in this offscreen. Derived by the caller
      * from the *actual* post-clamp offscreen size so the apparent
@@ -709,7 +794,42 @@ static void viewRenderTilesToOffscreen(MapPreviewView *v,
             SDL_RenderTexture(renderer, v->mapAtlasScaled, &src, &dst);
         }
 
-        viewRenderStarts(v, renderer, screenW, screenH, tileScale);
+        viewRenderStarts(v, renderer, screenW, screenH, tileScale,
+                         v->tilesTex, 1);
+        return;
+    }
+
+    /* Above 1x: the squares in sight one at a time from a sheet built for
+     * the size they are drawn at, so the art is the sheet's own pixels
+     * rather than 16 px squares magnified. Every square is a whole number
+     * of pixels and starts on a whole pixel: the origin is rounded the way
+     * the atlas blit below lands its pixels (a pixel shows the texel under
+     * its centre), so each 1x texel covers the same screen pixels it did
+     * and the boats, drawn at the same fractional spots as before, still
+     * sit on their squares. Off the map stays black. */
+    if (squareSheet != NULL) {
+        float squarePx = scaledTileF;
+        float originX = ceilf(-camPXf * tileScale - 0.5f);
+        float originY = ceilf(-camPYf * tileScale - 0.5f);
+
+        SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
+        SDL_RenderClear(renderer);
+
+        int x0 = (int)floorf(-originX / squarePx);
+        int y0 = (int)floorf(-originY / squarePx);
+        int x1 = (int)floorf(((float)screenW - 1.0f - originX) / squarePx);
+        int y1 = (int)floorf(((float)screenH - 1.0f - originY) / squarePx);
+        if (x0 < 0) x0 = 0;
+        if (y0 < 0) y0 = 0;
+        if (x1 > 255) x1 = 255;
+        if (y1 > 255) y1 = 255;
+        if (x0 <= x1 && y0 <= y1) {
+            viewDrawSquares(v, renderer, squareSheet, squareSheetScale,
+                            x0, y0, x1, y1, originX, originY, squarePx);
+        }
+
+        viewRenderStarts(v, renderer, screenW, screenH, tileScale,
+                         squareSheet, squareSheetScale);
         return;
     }
 
@@ -763,7 +883,8 @@ static void viewRenderTilesToOffscreen(MapPreviewView *v,
             SDL_RenderTexture(renderer, v->mapAtlas, &src, &dst);
         }
 
-        viewRenderStarts(v, renderer, screenW, screenH, tileScale);
+        viewRenderStarts(v, renderer, screenW, screenH, tileScale,
+                         v->tilesTex, 1);
         return;
     }
 
@@ -828,7 +949,8 @@ static void viewRenderTilesToOffscreen(MapPreviewView *v,
     }
     SDL_SetTextureAlphaMod(v->tilesTex, 255);
 
-    viewRenderStarts(v, renderer, screenW, screenH, tileScale);
+    viewRenderStarts(v, renderer, screenW, screenH, tileScale,
+                     v->tilesTex, 1);
 }
 
 /* ── Map data lifecycle ──────────────────────────────────────────── */
@@ -919,55 +1041,9 @@ static void viewEnsureMapAtlas(MapPreviewView *v, SDL_Renderer *renderer) {
     SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
     SDL_RenderClear(renderer);
 
-    /* Terrain pass. */
-    for (int mapY = 0; mapY < tilesPerSide; mapY++) {
-        for (int mapX = 0; mapX < tilesPerSide; mapX++) {
-            BYTE tileNum = viewCalcTile(v, (BYTE)mapX, (BYTE)mapY);
-            SDL_FRect src = {
-                (float)mapViewPosX[tileNum],
-                (float)mapViewPosY[tileNum],
-                (float)tilePx, (float)tilePx
-            };
-            SDL_FRect dst = {
-                (float)(mapX * tilePx),
-                (float)(mapY * tilePx),
-                (float)tilePx, (float)tilePx
-            };
-            SDL_RenderTexture(renderer, v->tilesTex, &src, &dst);
-        }
-    }
-
-    /* Mine-overlay pass: translucent mine sprite on top of mined
-     * tiles AND the auto-mined border zone, matching the live
-     * renderer in viewRenderTilesToOffscreen. */
-    SDL_SetTextureAlphaMod(v->tilesTex, 180);
-    for (int mapY = 0; mapY < tilesPerSide; mapY++) {
-        for (int mapX = 0; mapX < tilesPerSide; mapX++) {
-            bool mined = false;
-            BYTE raw = clientMapPreviewGetTerrain(v->preview,
-                                                   (BYTE)mapX, (BYTE)mapY);
-            if (raw >= MINE_START && raw <= MINE_END) {
-                mined = true;
-            } else if (mapX <= MAP_MINE_EDGE_LEFT ||
-                       mapX >= MAP_MINE_EDGE_RIGHT ||
-                       mapY <= MAP_MINE_EDGE_TOP  ||
-                       mapY >= MAP_MINE_EDGE_BOTTOM) {
-                mined = true;
-            }
-            if (!mined) continue;
-            SDL_FRect src = {
-                (float)MINE_X, (float)MINE_Y,
-                (float)tilePx, (float)tilePx
-            };
-            SDL_FRect dst = {
-                (float)(mapX * tilePx),
-                (float)(mapY * tilePx),
-                (float)tilePx, (float)tilePx
-            };
-            SDL_RenderTexture(renderer, v->tilesTex, &src, &dst);
-        }
-    }
-    SDL_SetTextureAlphaMod(v->tilesTex, 255);
+    viewDrawSquares(v, renderer, v->tilesTex, 1,
+                    0, 0, tilesPerSide - 1, tilesPerSide - 1,
+                    0.0f, 0.0f, (float)tilePx);
 
     SDL_SetRenderTarget(renderer, NULL);
 }
@@ -1106,6 +1182,37 @@ static void viewEnsureParsed(MapPreviewView *v, SDL_Renderer *renderer) {
     v->dataLoaded = (v->preview != NULL);
 }
 
+/* The sheet the squares are drawn from above 1x, at `scale` times 1x. Built
+ * the first time a zoom that wants that scale is shown, and again when the
+ * scale or the tiles generation moves; one build is tried per scale and
+ * generation. False when there is none to draw from: the caller then draws
+ * from the map atlas. */
+static bool viewEnsureZoomSheet(MapPreviewView *v, SDL_Renderer *renderer,
+                                int scale) {
+    unsigned int gen = sdl3DrawGetTilesGeneration();
+    if (v->zoomTilesTex && v->zoomTilesScale == scale &&
+        v->zoomTilesGeneration == gen) {
+        return true;
+    }
+    if (v->zoomTilesTriedScale == scale && v->zoomTilesTriedGeneration == gen) {
+        return false;
+    }
+    v->zoomTilesTriedScale      = scale;
+    v->zoomTilesTriedGeneration = gen;
+
+    SDL_Surface *sheet = tileLoaderBuildSheet(TILE_SIZE_X * scale);
+    if (!sheet) return false;
+    SDL_Texture *tex = SDL_CreateTextureFromSurface(renderer, sheet);
+    SDL_DestroySurface(sheet);
+    if (!tex) return false;
+    SDL_SetTextureScaleMode(tex, SDL_SCALEMODE_NEAREST);
+    if (v->zoomTilesTex) SDL_DestroyTexture(v->zoomTilesTex);
+    v->zoomTilesTex        = tex;
+    v->zoomTilesScale      = scale;
+    v->zoomTilesGeneration = gen;
+    return true;
+}
+
 /* ── Public API ──────────────────────────────────────────────────── */
 
 extern "C" MapPreviewView *mapPreviewViewCreate(void) {
@@ -1125,6 +1232,7 @@ extern "C" void mapPreviewViewDestroy(MapPreviewView *v) {
     if (v->compressedData) { SDL_free(v->compressedData); v->compressedData = NULL; }
     if (v->filePath)       { SDL_free(v->filePath);       v->filePath       = NULL; }
     if (v->tilesTex)       { SDL_DestroyTexture(v->tilesTex); v->tilesTex   = NULL; }
+    if (v->zoomTilesTex)   { SDL_DestroyTexture(v->zoomTilesTex); v->zoomTilesTex = NULL; }
     if (v->scratch)        { SDL_DestroyTexture(v->scratch); v->scratch     = NULL; }
     SDL_free(v);
 }
@@ -1297,6 +1405,24 @@ extern "C" void mapPreviewViewRenderOffscreen(MapPreviewView *v,
     SDL_ScaleMode ofsScaleMode = (ofsW > viewW) ? SDL_SCALEMODE_LINEAR
                                                 : SDL_SCALEMODE_NEAREST;
 
+    /* Above 1x the squares are drawn from a sheet built for the size they
+     * are drawn at (see viewRenderTilesToOffscreen). On this path the
+     * offscreen is the view's size, so that size is the zoom step itself:
+     * 16 * zoom offscreen pixels a square. The sheet scale need not divide
+     * the zoom (11x and 13x draw the 8x sheet at 11/8 and 13/8): the squares
+     * and boats take their source and destination sizes separately. A zoom
+     * whose sheet could not be built keeps the map atlas magnified, which is
+     * the same 1x art. */
+    SDL_Texture *squareSheet = NULL;
+    int squareSheetScale = 1;
+    if (v->zoomLevel > 1.0f) {
+        int scale = tileLoaderAtlasScaleFor((int)(v->zoomLevel + 0.5f));
+        if (scale > 1 && viewEnsureZoomSheet(v, renderer, scale)) {
+            squareSheet = v->zoomTilesTex;
+            squareSheetScale = scale;
+        }
+    }
+
     if (!v->offscreen[0] || !v->offscreen[1] ||
         v->offscreenW != ofsW || v->offscreenH != ofsH) {
         for (int i = 0; i < 2; i++) {
@@ -1350,7 +1476,8 @@ extern "C" void mapPreviewViewRenderOffscreen(MapPreviewView *v,
             float tileScale =
                 (float)ofsW * v->zoomLevel / (float)viewW;
             if (tileScale < 0.5f) tileScale = 0.5f;
-            viewRenderTilesToOffscreen(v, renderer, ofsW, ofsH, tileScale);
+            viewRenderTilesToOffscreen(v, renderer, ofsW, ofsH, tileScale,
+                                       squareSheet, squareSheetScale);
         }
         SDL_SetRenderTarget(renderer, NULL);
         /* Publish the finished buffer and flip. The caller's next

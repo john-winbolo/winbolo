@@ -346,6 +346,12 @@ int run_loopback_brain_docs_survives_bulk_rebase(void) {
     UT_ASSERT_MSG(loopbackHarnessStart(&h, "DocsRebase", /*lobbyMode*/ true,
                                        "loss=20,burst=2", /*seed*/ 0xBA5Eu),
                   "harness start failed");
+    /* Lockstep, so the seeded loss drops the same datagrams on every run.
+     * On the wall clock the server's recv thread moved datagrams between
+     * pumps, and on the runs where the answer's first segment was the one
+     * dropped, the client took the whole answer in one tick at the resend
+     * and it was never seen part way in. */
+    loopbackHarnessUseVirtualClock(&h, true);
     at = loopbackHarnessPumpUntil(&h, CONNECT_MAX, pred_connected, NULL);
     if (at < 0) {
         loopbackHarnessStop(&h);

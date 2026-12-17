@@ -271,6 +271,30 @@ bool        skinSetWorkshopId(const char *skinPath, uint64_t id,
 bool         skinSetActive(const char *id);   /* NULL or "" or "default" = none */
 
 /*********************************************************
+ * NAME:          skinSetActiveFromPath
+ * PURPOSE:
+ *   Records this id as the player's choice and loads its
+ *   assets from the directory or archive at path, without
+ *   looking the id up in the scan locations. For a program
+ *   that was told where the skin is and cannot find it by
+ *   id: the standalone Log Viewer has no Steam connection,
+ *   so a Workshop skin's folder is one the game saved for
+ *   it. False, with the built-in assets loaded and the id
+ *   still recorded, when id or path is empty or the path
+ *   does not open.
+ *********************************************************/
+bool         skinSetActiveFromPath(const char *id, const char *path);
+
+/*********************************************************
+ * NAME:          skinGetActivePath
+ * PURPOSE:
+ *   Writes the directory or archive the loaded skin was
+ *   opened from into out, "" for the built-in assets.
+ *   True when a skin is loaded and its path fitted.
+ *********************************************************/
+bool         skinGetActivePath(char *out, size_t outLen);
+
+/*********************************************************
  * NAME:          skinGetActive
  * PURPOSE:
  *   Id of the skin whose assets are loaded, "" for the

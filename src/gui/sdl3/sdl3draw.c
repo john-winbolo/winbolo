@@ -21,15 +21,12 @@
 *Name:          SDL3 Draw Mirror
 *Filename:      sdl3draw.c
 *Purpose:
-*  Phase 1-5 SDL3 mirror renderer. Opens a second window
-*  alongside the Win32/DirectDraw window. Phase 2 adds the
-*  background bitmap. Phase 3 adds scrolling map tiles.
-*  Phase 4 adds sprites (shells/tanks/LGMs), status panel
-*  render targets, bar textures and man-status circle.
-*  Phase 5 adds text via SDL_ttf: tank labels, messages,
-*  kills/deaths counter, pill-view and net-failed overlays.
-*  Functions are prefixed sdl3Draw* to avoid symbol
-*  collision while both renderers coexist.
+*  The SDL3 renderer. Draws the background bitmap, the
+*  scrolling map tiles, the sprites (shells/tanks/LGMs),
+*  the status panel render targets, the bar textures and
+*  the man-status circle, and text via SDL_ttf: tank
+*  labels, messages, kills/deaths counter, pill-view and
+*  net-failed overlays.
 *********************************************************/
 
 /* Must be included before any bolo headers that use #pragma pack */
@@ -165,7 +162,7 @@ static unsigned int  gTilesGeneration = 0;
    game did before the setting existed. */
 static SDL_ScaleMode gTilesScaleMode = SDL_SCALEMODE_NEAREST;
 
-/* Phase 4 render-target textures.
+/* Render-target textures.
    Status icon panels (bases/pills/tanks) are drawn directly to the
    framebuffer each frame rather than cached in off-screen textures,
    which avoids render-target-switching issues. */
@@ -246,6 +243,26 @@ static SDL_Texture *gMicIconTex      = NULL;
 static SDL_Texture *gMicMutedIconTex = NULL;
 static int          gMicIconTexPx      = 0;
 static int          gMicMutedIconTexPx = 0;
+
+/* Where the classic view puts the indicator, in source pixels of the
+   background art: the draw in sdl3DrawMainScreen says why there. The click
+   test in sdl3DrawHandleEvent reads the same numbers, so the square that
+   takes the click is the square that was drawn. */
+#define MIC_CLASSIC_SRC_X    498
+#define MIC_CLASSIC_SRC_SIZE 16
+#define MIC_CLASSIC_SRC_Y    (MAN_STATUS_Y + (MAN_STATUS_HEIGHT - MIC_CLASSIC_SRC_SIZE) / 2)
+/* The click is taken this many source pixels past the icon on every side. One
+   pixel is the rest of the grey band the icon sits in, so the whole width of
+   the band answers and a 16 pixel icon is not a 16 pixel target. */
+#define MIC_CLASSIC_CLICK_PAD 1
+
+/* Whether the classic view shows the indicator: voice on, a connection that
+   carries voice, and not the touch layout, which draws no indicator there.
+   The draw and the click both ask here, so a click is only taken where an
+   indicator was drawn. */
+static bool micClassicShown(void) {
+  return !uiModeIsTablet() && voiceIsEnabled() && voiceConnectionCarriesVoice();
+}
 
 /* Texture one of them at px pixels square, reusing the cached one while the
    size holds. The icon is rasterized to order rather than scaled from a fixed
@@ -460,7 +477,7 @@ static DWORD g_dwFrameTime  = 0;
 static DWORD g_dwFrameCount = 0;
 static DWORD g_dwFrameTotal = 0;
 
-/* Phase 5 — SDL_ttf fonts.
+/* SDL_ttf fonts.
    gFontMsg  : newswire / overlay text (slightly smaller — fits more chars)
    gFontKD   : kills/deaths counters   (slightly larger  — easier to read) */
 static TTF_Font    *gFontMsg  = NULL;
@@ -909,8 +926,10 @@ void sdl3DrawSetTilesScaleMode(SDL_ScaleMode mode) {
 /* Put the player's Texture Filter back on the sheet at the top of a frame.
  *
  * The sampler is texture state, and ImGui's SDL3 renderer backend sets it on
- * every texture it binds - to LINEAR unless a draw callback says otherwise -
- * without restoring what was there.  Several dialogs draw map sprites
+ * every texture it binds - to LINEAR unless a draw callback says otherwise.
+ * Before ImGui 1.93 it did not restore what was there; 1.93 puts each
+ * texture's own mode back at the end of its render pass, and this stays so
+ * the game's drawing does not depend on that.  Several dialogs draw map sprites
  * straight out of this atlas (the Skins tab's preview strip, the lobby
  * recap), so one visit to any of them leaves the game's own drawing on a
  * filter the player did not choose for the rest of the session, and no
@@ -1675,6 +1694,21 @@ void sdl3DrawHandleEvent(ClientSim *cs, SDL_Event *ev) {
           if (newSelect != NO_SELECT && newSelect != clientSimGetCurrentBuildSelect(cs)) {
             clientSimSetCurrentBuildSelect(cs, newSelect);
           }
+#if defined(WINBOLO_VOICE)
+          /* A click on the microphone indicator mutes or unmutes the player's
+             own microphone, the same toggle the mute key makes. Only when the
+             indicator is drawn, so a click on the empty band of a game
+             without voice does nothing. */
+          if (newSelect == NO_SELECT && micClassicShown()) {
+            int micLeft   = zf * (MIC_CLASSIC_SRC_X - MIC_CLASSIC_CLICK_PAD);
+            int micTop    = zf * (MIC_CLASSIC_SRC_Y - MIC_CLASSIC_CLICK_PAD);
+            int micExtent = zf * (MIC_CLASSIC_SRC_SIZE + 2 * MIC_CLASSIC_CLICK_PAD);
+            if (xPos >= micLeft && xPos < micLeft + micExtent &&
+                yPos >= micTop && yPos < micTop + micExtent) {
+              voiceSetSelfMuted(!voiceIsSelfMuted());
+            }
+          }
+#endif
         }
       }
       break;
@@ -2112,6 +2146,11 @@ bool sdl3DrawSetup(int zoomFactor) {
      asserted against it (see sdl3DrawOnRenderThread). */
   gRenderThread = SDL_GetCurrentThreadID();
 
+  /* Vsync is on wherever the game is not inside its game loop or a Log
+     Viewer session it runs (a recording played from the menu, or a game
+     watched as a spectator): the menus, the lobby, the Map Editor and every
+     dialog opened outside those. frame_limit.c is the one place that changes
+     it after this call. */
   SDL_SetRenderVSync(gRenderer, 1);
 
   /* Steam Deck: scale the desktop view via SDL logical presentation, the
@@ -2212,7 +2251,7 @@ bool sdl3DrawSetup(int zoomFactor) {
   /* Load custom crosshair (17×17 PNG, center pixel (8,8) = aim point). */
   gCrosshairTex = sdl3DrawCreateCrosshairTexture(gRenderer);
 
-  /* Create Phase 4 render-target textures.
+  /* Create the render-target textures.
      Man-status is created at zoom-factor resolution so the circle is drawn
      at actual screen pixels — no upscaling means no clipping or jaggedness.
      Add 2 pixels of padding so the arrow can reach the circle edge without
@@ -2223,9 +2262,9 @@ bool sdl3DrawSetup(int zoomFactor) {
   gTankBarsTex    = sdl3CreateRenderTarget(STATUS_TANK_BARS_TOTALWIDTH, STATUS_TANK_BARS_HEIGHT);
   gBaseBarsTex    = sdl3CreateRenderTarget(STATUS_BASE_BARS_MAX_WIDTH,  STATUS_BASE_BARS_TOTALHEIGHT);
 
-  /* Phase C of plans/ctrailer.md — push renderer / atlas / fonts /
-     zoom / bar textures into sdl3draw_status's private copies so the
-     moved status renderers see live state. openInGameFonts and
+  /* Push renderer / atlas / fonts / zoom / bar textures into
+     sdl3draw_status's private copies so the status renderers there see
+     live state. openInGameFonts and
      sdl3LoadTiles above already pushed fonts and atlas individually;
      Init covers the gRenderer and bar textures and re-asserts the rest. */
   sdl3DrawStatusInit(gRenderer, gTilesTex, gSheetScale, gZoomFactor,
@@ -2285,9 +2324,8 @@ void sdl3DrawCleanup(void) {
   newsPopupShutdown();
 #endif
 
-  /* Phase 5 — destroy text/label caches via the status module (which
-     owns them since Phase C of plans/ctrailer.md), then close fonts
-     and shut down TTF. */
+  /* Destroy text/label caches via the status module (which owns them),
+     then close fonts and shut down TTF. */
   sdl3DrawStatusShutdown();
   if (gFontMsg)  { TTF_CloseFont(gFontMsg);  gFontMsg  = NULL; }
   closeTabletNewswireFont();
@@ -3132,7 +3170,12 @@ void sdl3DrawFlushOverviewInWindow(void) {
           continue;
         }
         if (i == OVERVIEW_HUD_MANSTATUS && !haveMan) continue;
-        if (i == OVERVIEW_HUD_VOICE && !voiceWanted) continue;
+        /* The microphone is never a piece. A piece is artwork that covers its
+           whole rect, so the backing is left out from under it. The
+           microphone is a glyph with nothing between its strokes, and left
+           out of the backing its square showed the map undarkened, as a
+           lighter box in the column. */
+        if (i == OVERVIEW_HUD_VOICE) continue;
         pieces[n].x = originX + hud.el[i].dstX;
         pieces[n].y = originY + hud.el[i].dstY;
         pieces[n].w = hud.el[i].dstW;
@@ -3746,7 +3789,7 @@ void sdl3DrawMainScreen(ClientSim *cs, screen *value, screenMines *mineView, scr
                          (float)tileW, (float)tileH,
                          (float)edgeX, (float)edgeY);
 
-      /* Phase 5 overlays (inside clip rect so they stay within the game area) */
+      /* Overlays (inside clip rect so they stay within the game area) */
       if (isItemView) {
         sdl3DrawItemInView(cs);
       }
@@ -3815,19 +3858,17 @@ void sdl3DrawMainScreen(ClientSim *cs, screen *value, screenMines *mineView, scr
        centred on the LGM circle (MAN_STATUS_Y, MAN_STATUS_HEIGHT) so it reads
        as that row's right-hand neighbour. Source pixels times an integer zoom,
        so the position and the size are already whole numbers and nothing needs
-       snapping. */
-    if (voiceIsEnabled() && voiceConnectionCarriesVoice()) {
-      const int micSrcX = 498;
-      const int micSrcSize = 16;
-      const int micSrcY = MAN_STATUS_Y + (MAN_STATUS_HEIGHT - micSrcSize) / 2;
+       snapping. The place is MIC_CLASSIC_SRC_X/Y/SIZE, shared with the click
+       that mutes and unmutes (sdl3DrawHandleEvent). */
+    if (micClassicShown()) {
       MicIndicatorState mic;
       mic.muted        = voiceIsSelfMuted();
       mic.transmitting = voiceIsTransmitting();
       mic.everyone     = clientSimGetVoiceEveryone(cs);
       mic.level        = voiceGetInputMeter();
-      micIndicatorDraw((float)(micSrcX * gZoomFactor),
-                       (float)(micSrcY * gZoomFactor),
-                       micSrcSize * gZoomFactor, &mic, 255);
+      micIndicatorDraw((float)(MIC_CLASSIC_SRC_X * gZoomFactor),
+                       (float)(MIC_CLASSIC_SRC_Y * gZoomFactor),
+                       MIC_CLASSIC_SRC_SIZE * gZoomFactor, &mic, 255);
     }
 #endif
   }
@@ -4337,7 +4378,7 @@ int drawGetFrameRate(void) {
 }
 
 /* -------------------------------------------------------
- * Phase 4 — Status panel implementations
+ * Status panel implementations
  * ------------------------------------------------------- */
 
 /* Status-panel renderers (sdl3DrawSetBasesStatusClear / sdl3DrawStatusBase

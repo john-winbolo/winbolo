@@ -220,6 +220,13 @@ void winboloNetClientLeaveGame(BYTE playerNum, BYTE numPlayers, BYTE freeBases, 
 }
 void winboloNetSendLock(bool isLocked) { (void)isLocked; }
 bool winboloNetIsPlayerParticipant(BYTE playerNum) { (void)playerNum; return FALSE; }
+/* The round's result (server/game_over): nothing to hold and no key to
+ * read with no WinBolo.net behind this build. */
+void winbolonetServerSetGameOver(const WbnGameResult *result) { (void)result; }
+void winboloNetGetPlayerKey(BYTE playerNum, char *keyBuff) {
+  (void)playerNum;
+  if (keyBuff) keyBuff[0] = '\0';
+}
 bool winbolonetClientJoinSession(const char *apiToken, const char *serverKey,
                                  char *playerKeyOut, char *errorMsg) {
   (void)apiToken; (void)serverKey;

@@ -21,14 +21,11 @@
 *Name:          SDL3 Draw — Status panel renderers
 *Filename:      sdl3draw_status.c
 *Purpose:
-*  Phase C of plans/ctrailer.md — pure mechanical extract of
-*  status / message / HUD rendering from sdl3draw.c so the
-*  standalone log viewer can call the same renderers as the
-*  live game.  Bodies are byte-identical to the originals;
-*  the only changes are (a) two static helpers became static
-*  in this module, and (b) module-private (a)-class state
-*  (renderer/atlas/fonts/zoom/edge offsets) is populated by
-*  setters from sdl3draw.c instead of being mutated in place.
+*  Status / message / HUD rendering, apart from sdl3draw.c so
+*  the standalone log viewer can call the same renderers as
+*  the live game.  The module's own state (renderer / atlas /
+*  fonts / zoom / edge offsets) is set by setters that
+*  sdl3draw.c calls.
 *
 *  Linked into both CLIENT_SOURCES and LOGVIEWER_IMGUI_SOURCES.
 *********************************************************/
@@ -930,6 +927,7 @@ void sdl3DrawKillsDeaths(int x, int y, int kills, int deaths) {
 }
 
 void sdl3DrawTankLabel(char *str, BYTE playerNum,
+                       const TankLabelFacts *facts,
                        BYTE mx, BYTE my, BYTE px, BYTE py) {
   if (!gRenderer) return;
 
@@ -970,7 +968,7 @@ void sdl3DrawTankLabel(char *str, BYTE playerNum,
 
   /* The face is already opened at 13 px times the zoom, so the glyphs draw
    * at the size they were rendered. */
-  tankLabelDraw(&gLabelCache, gRenderer, gFontMsg, str, playerNum,
+  tankLabelDraw(&gLabelCache, gRenderer, gFontMsg, str, playerNum, facts,
                 sx, sy, 1.0f);
 }
 

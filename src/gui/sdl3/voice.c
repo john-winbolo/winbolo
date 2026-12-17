@@ -83,6 +83,29 @@ static int playbackDeviceListCount = 0;
  * whichever thread pushed the event and the read is on the main one. */
 static SDL_AtomicInt s_devicesChanged;
 
+/* Sets hint `name` to `value` and returns a copy of what it held before,
+ * or NULL when it was unset, for voiceRestoreHint to put back. */
+static char *voiceSetHintSaved(const char *name, const char *value) {
+    const char *previous = SDL_GetHint(name);
+    /* Copied because SDL_GetHint hands back a string it owns, and only its
+     * internals say how long that lives. */
+    char *saved = previous ? SDL_strdup(previous) : NULL;
+
+    SDL_SetHint(name, value);
+    return saved;
+}
+
+/* Puts back what voiceSetHintSaved saved, unsetting the hint when it was
+ * unset, and frees the copy. */
+static void voiceRestoreHint(const char *name, char *saved) {
+    if (saved) {
+        SDL_SetHint(name, saved);
+        SDL_free(saved);
+    } else {
+        SDL_ResetHint(name);
+    }
+}
+
 /*********************************************************
 *NAME:          voiceOpenChatDevice
 *AUTHOR:        John Morrison
@@ -114,21 +137,21 @@ static SDL_AtomicInt s_devicesChanged;
 static SDL_AudioStream *voiceOpenChatDevice(SDL_AudioDeviceID device,
                                             const SDL_AudioSpec *spec) {
     SDL_AudioStream *stream;
-    const char *previous = SDL_GetHint(SDL_HINT_AUDIO_DEVICE_STREAM_ROLE);
-    /* Copied because SDL_GetHint hands back a string it owns, and only its
-     * internals say how long that lives. */
-    char *saved = previous ? SDL_strdup(previous) : NULL;
+    char *savedRole = voiceSetHintSaved(SDL_HINT_AUDIO_DEVICE_STREAM_ROLE,
+                                        "GameChat");
+    /* Android: the role sets only the playback usage. The microphone's
+     * echo cancellation comes from the input preset, and 7 is
+     * AAUDIO_INPUT_PRESET_VOICE_COMMUNICATION. SDL up to 3.4.14 always
+     * asked for the camcorder preset; from 3.4.16 it asks for none unless
+     * this hint says so. voiceBackendOsCancelsEcho counts on Android
+     * cancelling echo, which needs this preset. Other drivers ignore it. */
+    char *savedPreset = voiceSetHintSaved(SDL_HINT_ANDROID_AAUDIO_INPUT_PRESET,
+                                          "7");
 
-    SDL_SetHint(SDL_HINT_AUDIO_DEVICE_STREAM_ROLE, "GameChat");
     stream = SDL_OpenAudioDeviceStream(device, spec, NULL, NULL);
 
-    if (saved) {
-        SDL_SetHint(SDL_HINT_AUDIO_DEVICE_STREAM_ROLE, saved);
-        SDL_free(saved);
-    } else {
-        SDL_ResetHint(SDL_HINT_AUDIO_DEVICE_STREAM_ROLE);
-    }
-
+    voiceRestoreHint(SDL_HINT_ANDROID_AAUDIO_INPUT_PRESET, savedPreset);
+    voiceRestoreHint(SDL_HINT_AUDIO_DEVICE_STREAM_ROLE, savedRole);
     return stream;
 }
 

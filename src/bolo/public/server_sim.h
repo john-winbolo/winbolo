@@ -43,6 +43,8 @@
 #include "upload_policy.h"     /* ScriptUploadPolicy — script-upload accessors below */
 #include "spec_delay.h"        /* HOSTING_SPEC_DELAY_* — hostingSpecDelayResolve below */
 #include "scenario_identity.h" /* SCN_AUTHOR_LEN — a scenario row's author below */
+#include "overrun_record.h"    /* OverrunRecord — serverSimFillOverrunRecord below */
+#include "pause_state.h"       /* SIM_PAUSE_FLAG_*, SIM_PAUSE_WHO_* — the pause calls below */
 
 /* MapGenConfig is defined in src/bolo/public/mapgen.h.
  * Forward-declared here so the public server_sim header doesn't
@@ -117,11 +119,30 @@ typedef enum {
 } aiType;
 #endif
 
-/* Full state sync interval in ticks (5 seconds at 50 ticks/sec) */
+/* Full state sync interval in sim ticks. The sim tick counts half-steps, 100
+ * a second, so this is 2.5 seconds. */
 #define FULL_SYNC_INTERVAL 250
+
+/* How often a player's snapshot carries the whole pill list, in sim ticks:
+ * 10 is every fifth snapshot, 100 ms. A pill change reaches a client once, on
+ * the best-effort EVENT_PILL_UPDATE, and a client that misses it holds the
+ * pill wrong - there or not, alive or dead, whose it is - until the next list
+ * it is sent. On the full sync alone that was up to FULL_SYNC_INTERVAL, and
+ * as long again if that snapshot was lost too. The list is 5 bytes a pill, so
+ * 16 pills at this interval is 800 bytes a second for each player. Bases and
+ * the map checksum stay on the full sync. */
+#define PILL_LIST_INTERVAL 10
 
 /* Lobby countdown: 5 seconds at 50Hz */
 #define LOBBY_COUNTDOWN_TICKS 250
+
+/* Lobby countdown of a server that takes no remote clients (single player,
+ * the browser game, a headless fast run): 0.4 seconds at 50Hz. Nobody else
+ * is there to be warned the game is starting, and the single player lobby
+ * shows and plays nothing for it. The start is the same one, with the same
+ * countdown state; only its length differs. It is long enough for every held
+ * bot seat (MAX_TANKS at most) to be built, one a tick. */
+#define LOBBY_COUNTDOWN_TICKS_LOCAL 20
 
 /* Game-over hold: 3 seconds at 50Hz */
 #define GAMEOVER_HOLD_TICKS 150
@@ -407,8 +428,16 @@ typedef struct ServerSimBotConfig {
     aiType      ai;
     gameType    gameType;
     bool        hiddenMines;
-    BYTE        teamNumber;  /* 0 = no team */
+    BYTE        teamNumber;  /* 0 = no team; SERVER_SIM_BOT_TEAM_DEFAULT = the
+                                join rule's team (see below) */
 } ServerSimBotConfig;
+
+/* teamNumber value that asks serverSimAddBot for the team the join rule
+ * gives any new player (player 0 on team 1, player 1 on team 2, then the
+ * smallest team in use), so a -bots bot or a plain lobby Add Bot is on a
+ * team from the moment it is created, whether it runs at once or waits for
+ * a Bot Host slot. */
+#define SERVER_SIM_BOT_TEAM_DEFAULT ((BYTE)0xFF)
 
 /*********************************************************
  *NAME:          serverSimAddBot
@@ -447,6 +476,12 @@ typedef struct {
     uint32_t overrunCount;      /* overruns this game */
     uint32_t thinkCount;        /* total thinks this game
                                  * (overrun-rate denominator) */
+    bool     remote;            /* the brain runs on a Bot Host */
+    bool     held;              /* back from a Bot Host, no brain yet */
+    double   avgThinkMs;        /* Bot Host only: its running average */
+    uint32_t killCount;         /* Bot Host only: thinks cut by the budget */
+    uint8_t  tier;              /* Bot Host only: the brain's last tier */
+    char     hostName[32];      /* Bot Host only: the host's name */
 } BotInfo;
 
 /* Bot pool snapshot populated by serverSimGetBotPoolStats. POD;
@@ -464,6 +499,18 @@ typedef struct {
     uint32_t totalOverruns;     /* sum of overrunCount across bots (this game) */
     uint32_t totalThinks;       /* sum of thinkCount across bots this game
                                  * (overrun-rate denominator) */
+    int      brainCapacity;     /* the smallest capacity answer among the
+                                 * active bots' brains: how many bots this
+                                 * machine can run at full strength
+                                 * (brain_capacity.h). -1 when no active bot
+                                 * has an answer. Advice only; it does not
+                                 * change how many bots start. */
+    int      hostBotCapacity;   /* serverSimGetHostBotCapacity: how many bots
+                                 * this server runs in its own process, from
+                                 * its CPU speed test and its bot brain, or
+                                 * -botcapacity. 0..16; -1 no cap; -2 while
+                                 * the test runs. Advice only: the lobby
+                                 * warns past it. */
 } BotPoolStats;
 
 /* This process's own memory, in bytes, filled by serverSimReadProcessMemory.
@@ -619,6 +666,11 @@ void serverSimBotTick(ServerSim *sim, aiType ai);
 BYTE   serverSimGetNumBots(ServerSim *sim);
 bool   serverSimHasAnyBot(ServerSim *sim);
 bool   serverSimIsBot(ServerSim *sim, BYTE playerNum);
+/* The bot seats with no bot manager entry, bit n for player n: a seat held
+ * for a bot that is not on the field yet. The lobby lists them by name
+ * under the server's Bot Host row (CTRL_BOT_HOST_HELD); nothing counts or
+ * places them. */
+uint16_t serverSimHeldBotSeats(ServerSim *sim);
 /* Mark a slot whose in-process consumer reads the map square a sound was
  * raised at — the gym agent, the headless brain harness. A human client is
  * sent a near/far tier and a bearing in place of the square; a bot-manager
@@ -1430,6 +1482,26 @@ void serverSimPrintOverrunStats(ServerSim *sim, uint32_t roundSeconds);
 void serverSimLogOverrunStats(ServerSim *sim, uint32_t roundFrames, bool roundEnd);
 
 /*********************************************************
+ *NAME:          serverSimFillOverrunRecord
+ *PURPOSE:
+ *  Fills out with the numbers serverSimLogOverrunStats
+ *  writes: the server's timing, the bot pool's, and each
+ *  bot in the game with the host its brain runs on. The
+ *  round log and the clients' System Info (CTRL_BOT_TIMING)
+ *  both use it. Resets no counter. A NULL sim gives a
+ *  record with no bots.
+ *
+ *ARGUMENTS:
+ *  sim         - Pointer to the ServerSim
+ *  roundFrames - Running 20 ms server frames of the round so far
+ *  roundEnd    - TRUE for the record written as the round's log
+ *                closes, FALSE otherwise
+ *  out         - The record
+ *********************************************************/
+void serverSimFillOverrunRecord(ServerSim *sim, uint32_t roundFrames, bool roundEnd,
+                                OverrunRecord *out);
+
+/*********************************************************
  *NAME:          serverSimSaveMap
  *PURPOSE:
  *  Saves the current map state to a file.
@@ -1448,8 +1520,12 @@ bool serverSimCheckGameWin(ServerSim *sim, bool printWinners);
 /*********************************************************
  *NAME:          serverSimCheckAutoClose
  *PURPOSE:
- *  Returns TRUE if at least one player has connected and
- *  then all players have disconnected.
+ *  Returns TRUE if at least one human player has
+ *  connected and then all human players have
+ *  disconnected. Bots (server bots, and Bot Host seats
+ *  once the server has Bot Host connections) and
+ *  spectators do not count. A server that only ever had
+ *  bots never returns TRUE.
  *********************************************************/
 bool serverSimCheckAutoClose(ServerSim *sim);
 
@@ -1466,6 +1542,179 @@ BYTE serverSimGetNumPlayers(ServerSim *sim);
  *  Returns the number of connected non-bot (human) players.
  *********************************************************/
 BYTE serverSimGetNumHumans(ServerSim *sim);
+
+/* ---- Bot pause and game pause (server_sim_pause.c) ----
+ *
+ * Two pause targets. SIM_PAUSE_BOTS stops every bot: its brain does not
+ * think and its tank is sent a brake-only input, so it slows to a stop and
+ * does not fire. Humans and the sim go on. SIM_PAUSE_GAME stops the whole
+ * sim: no tank, shell, builder or pill moves, the game clock, -ticklimit,
+ * the game time and the scenario on_tick hook do not go on, and no bot
+ * thinks. Clients stay connected.
+ *
+ * A pause has up to three causes. A manual order from the server console or
+ * the server's own -cmd-stdin pauses either target (no player can send one:
+ * the server refuses CMD_PAUSE_SET); it stays until a manual resume of
+ * the same target, and a human joining does not end it. The game target
+ * has a second cause, no human player (the -pausewhenempty setting below):
+ * a no-lobby game that has not started stays paused while no human player
+ * is connected, and starts when one connects. After the last human player
+ * leaves a game that has had one, the game runs on for the empty reset
+ * time (-emptyresetmins); then a new game starts and waits, or with
+ * -autoclose (and no -maprotate) the server quits, or with -noemptyreset
+ * the game is paused where it stands until a human player connects. The
+ * game target has a third cause, a player's own pause
+ * (serverSimPlayerPause below), when the Pauses per player setting is above
+ * none. The game is paused while any of its causes is on. A paused bot is
+ * never killed by the brain time budget, and it is given no backlog of
+ * think time on resume.
+ *
+ * Every player client is told the pause state by CTRL_PAUSE_STATE: once
+ * each time the flags, the reason or who paused change, or whether a
+ * player's pause countdown or the cooldown is running, or the Pauses per
+ * player setting or any player's pauses left, and in the join sync of a
+ * client that joins while a pause is on or the setting is above none.
+ * Every spectator is told the same state by the dedicated server's
+ * transport, outside the bus, when the flags, the reason or who paused, or
+ * whether the countdown is running change, and after it connects while a
+ * pause is on, whether it
+ * watches the live lobby or the delayed game, and again every 2 seconds
+ * while the whole game is paused, as the sign of life that keeps its
+ * connection and its viewer's watchdog working. A player is never sent it on
+ * a timer. The bits of the flags
+ * (SIM_PAUSE_FLAG_*) and the values the event carries are in
+ * pause_state.h. */
+typedef enum {
+    SIM_PAUSE_BOTS = 0,
+    SIM_PAUSE_GAME = 1,
+    SIM_PAUSE_TARGET_COUNT
+} SimPauseTarget;
+
+/* Turn a manual pause of one target on or off. who is SIM_PAUSE_WHO_CONSOLE,
+ * or a player slot (no caller passes one at present); it is kept as who set
+ * the pause when the
+ * pause turns on, and is the who of the log_Resume record when turning it off
+ * ends the pause. Returns true when the manual state changed. The caller
+ * holds the threads mutex: a pause or resume writes its record with
+ * logAddEventHoldingThreadsMutex (log.h). */
+bool serverSimSetManualPause(ServerSim *sim, SimPauseTarget target, bool on,
+                             uint8_t who);
+/* True when a manual pause of the target is on. */
+bool serverSimIsManualPause(const ServerSim *sim, SimPauseTarget target);
+/* True when the bots are paused. A game pause is not counted here:
+ * serverSimIsGamePaused covers it. */
+bool serverSimAreBotsPaused(const ServerSim *sim);
+/* True when the whole game is paused. */
+bool serverSimIsGamePaused(const ServerSim *sim);
+/* SIM_PAUSE_FLAG_* for the pauses on now. */
+uint8_t serverSimGetPauseFlags(const ServerSim *sim);
+/* Whole seconds the target has been paused; 0 when it is not paused. */
+uint32_t serverSimGetPauseSeconds(const ServerSim *sim, SimPauseTarget target);
+/* One line of text for the console "pausestatus" command, for example
+ * "bots: paused (manual, 12 s); game: running; pause when empty: off". */
+void serverSimFormatPauseStatus(const ServerSim *sim, char *buf, size_t bufSize);
+/* The -pausewhenempty setting. With it on, a no-lobby server's game that
+ * has not started stays paused while no human player is connected, and
+ * starts when one connects. Bots and spectators do not start it. Off by
+ * default. */
+void serverSimSetPauseWhenEmpty(ServerSim *sim, bool on);
+bool serverSimGetPauseWhenEmpty(const ServerSim *sim);
+/* What -pausewhenempty does when the empty time is up: start a new game
+ * (true), or pause the game where it stands (false, -noemptyreset). */
+void serverSimSetPauseWhenEmptyNewGame(ServerSim *sim, bool newGame);
+/* The Pauses per player setting: how many times each human player may pause
+ * the game for everyone in one game, 0 (players cannot pause) to
+ * SIM_PAUSES_PER_PLAYER_MAX. A value above the top is stored as the top.
+ * Set by -playerpauses at startup and by the lobby (LST_PAUSES_PER_PLAYER);
+ * it keeps its value from one game to the next, and an emptied lobby puts
+ * it back to the startup value. 0 for a NULL sim. */
+void    serverSimSetPausesPerPlayer(ServerSim *sim, uint8_t count);
+uint8_t serverSimGetPausesPerPlayer(const ServerSim *sim);
+
+/* A player's own pause of the whole game (CMD_PLAYER_PAUSE), under the
+ * Pauses per player setting. Each connected human player with a tank may
+ * pause the game that many times in one game; the count is kept per player
+ * slot and set to zero when that slot's player leaves, so a player who
+ * leaves and joins again has every pause, and a new game clears every
+ * count. A pause is taken only
+ * in a running game after its start delay, while no game pause of any
+ * cause is on and outside the cooldown. It lasts at most
+ * SIM_TIMEOUT_MAX_SECONDS; the pauser may resume at any time, any other
+ * human player after SIM_TIMEOUT_OTHERS_RESUME_SECONDS, and the console's
+ * resumegame at any time (serverSimConsoleEndPlayerPause). The pauser
+ * leaving or the time limit also ends it. Every end starts a countdown of
+ * SIM_TIMEOUT_COUNTDOWN_SECONDS in which the game stays paused; then the
+ * player's pause turns off and, for SIM_TIMEOUT_COOLDOWN_SECONDS, nobody
+ * may pause. Every time is counted in server frames, which go on while the
+ * game is paused. The constants are in pause_state.h. */
+typedef enum {
+    SIM_PLAYER_PAUSE_OK = 0,
+    SIM_PLAYER_PAUSE_OFF,          /* the setting is none */
+    SIM_PLAYER_PAUSE_NOT_PLAYER,   /* a bot, an empty slot, a player with no tank */
+    SIM_PLAYER_PAUSE_NOT_IN_GAME,  /* lobby, start countdown, start delay, game over */
+    SIM_PLAYER_PAUSE_ALREADY,      /* a game pause of any cause is on (pause request), or no player timeout is on or its countdown has started (resume request) */
+    SIM_PLAYER_PAUSE_NONE_LEFT,    /* this player has used every pause */
+    SIM_PLAYER_PAUSE_COOLDOWN,     /* inside the cooldown after the last resume */
+    SIM_PLAYER_PAUSE_TOO_SOON      /* another player asked to resume before 30 seconds */
+} SimPlayerPauseResult;
+
+/* The player in slot asks to pause the game (paused true) or to resume it
+ * (paused false). On SIM_PLAYER_PAUSE_OK a pause is on, or the countdown
+ * that ends one has started; any other result changes nothing. The caller
+ * holds the threads mutex: a pause writes its record with
+ * logAddEventHoldingThreadsMutex (log.h). */
+SimPlayerPauseResult serverSimPlayerPause(ServerSim *sim, uint8_t slot, bool paused);
+/* The setting minus the pauses this slot's player has used in this game; 0
+ * for a slot that cannot pause (empty, a bot, no tank). */
+uint8_t  serverSimGetPlayerPausesLeft(const ServerSim *sim, uint8_t slot);
+/* True while a player's pause is on, its countdown included. */
+bool     serverSimIsPlayerTimeout(const ServerSim *sim);
+/* The slot of the player whose pause is on, SIM_PAUSE_WHO_NONE when none. */
+uint8_t  serverSimGetPlayerTimeoutSlot(const ServerSim *sim);
+/* Seconds until a player's pause reaches its time limit, rounded up; 0 when
+ * none is on or its countdown has started. */
+uint32_t serverSimGetPlayerTimeoutSecondsLeft(const ServerSim *sim);
+/* Seconds of countdown left, rounded up; 0 when not counting down. */
+uint32_t serverSimGetPlayerTimeoutCountdown(const ServerSim *sim);
+/* Seconds of cooldown left, rounded up; 0 when no cooldown is on. */
+uint32_t serverSimGetPlayerPauseCooldown(const ServerSim *sim);
+/* The console's resumegame (and -cmd-stdin's resume_game) for a player's
+ * pause: when one is on and its countdown has not started, starts the
+ * countdown, with the console as the one who resumed. Returns true when it
+ * did. The manual pause is ended separately, by serverSimSetManualPause. The
+ * caller holds the threads mutex. */
+bool     serverSimConsoleEndPlayerPause(ServerSim *sim);
+/* Once a frame, from serverInstanceTick. With -pausewhenempty on a
+ * no-lobby server, counts the time since the last human player left a
+ * running game that has had one. A human player connecting stops the
+ * count. When the count reaches the empty reset time (-emptyresetmins):
+ * returns true if the server is to quit (serverSimPauseWhenEmptyQuits) or
+ * a new game is to be started now, which the caller does; with
+ * -noemptyreset and no quit it pauses the game where it stands and
+ * returns false. Returns false at every other time. Bots and spectators
+ * are not human players. */
+bool serverSimPauseWhenEmptyCheck(ServerSim *sim);
+/* True when -pausewhenempty applies: it is on and the server has no
+ * lobby. The empty-server -autoclose and -maprotate check in
+ * serverInstanceTick does not run then, so the last human player leaving
+ * waits the empty reset time of serverSimPauseWhenEmptyCheck first. */
+bool serverSimPauseWhenEmptyIsOn(const ServerSim *sim);
+/* True when the end of the -pausewhenempty empty time quits the server:
+ * -autoclose without -maprotate. Otherwise it starts a new game, or with
+ * -noemptyreset pauses the game. */
+bool serverSimPauseWhenEmptyQuits(const ServerSim *sim);
+/* True while the game is paused because no human player is connected. */
+bool serverSimIsPausedForEmpty(const ServerSim *sim);
+/* The single player freeze, for the recording. The game client stops its
+ * hosted server's ticks while a single player game is paused (the player's
+ * own pause, Settings, a tutorial message, and so on). The server's pause
+ * state does not change; this only writes log_Pause when the freeze
+ * begins and log_Resume, with the wall time between, when it ends, both
+ * for the game target with the reason SIM_PAUSE_REASON_SINGLE_PLAYER and
+ * who SIM_PAUSE_WHO_NONE. A second "on" or a second "off" in a row writes
+ * nothing. The caller holds the threads mutex (log.h,
+ * logAddEventHoldingThreadsMutex). */
+void serverSimNoteSoloFreeze(ServerSim *sim, bool on);
 
 /*********************************************************
  *NAME:          serverSimGetNumFielded
@@ -2346,8 +2595,77 @@ bool          serverSimIsLobbyEnabled(const ServerSim *sim);
 bool          serverSimIsAcceptingJoins(const ServerSim *sim);
 /* Cap on join slots; 0 in the struct field falls back to MAX_TANKS. */
 BYTE          serverSimGetMaxPlayers(const ServerSim *sim);
-/* Cap on AI bots addable in the lobby; 0 = no cap. */
-BYTE          serverSimGetMaxBots(const ServerSim *sim);
+/* How many bots this server can run in its own process at full strength:
+ * its CPU speed test and its bot brain's capacity answer, or
+ * -botcapacity. 0..16 (BRAIN_CAPACITY_MIN..MAX); NONE when nothing set a
+ * value (no cap); MEASURING while the test runs, when the lobby takes no
+ * Add Bot unless a Bot Host has a slot (CMD_REJECT_BOT_LIMIT). A lobby
+ * Add Bot past the game bot limit (this plus each Bot Host's slots) is not
+ * refused: the lobby shows a warning and the bot is added.
+ * Bots a scenario adds are not limited by it, but they count. The lobby
+ * settings event carries it to clients. Setting a new value publishes the
+ * lobby settings. */
+#define SERVER_HOST_BOT_CAPACITY_NONE      (-1)
+#define SERVER_HOST_BOT_CAPACITY_MEASURING (-2)
+int           serverSimGetHostBotCapacity(const ServerSim *sim);
+void          serverSimSetHostBotCapacity(ServerSim *sim, int capacity);
+/* The lobby's Server max bots. serverSimGetHostBotCapacity above gives
+ * the value in use: the lobby's choice (0..16) when a player made one,
+ * else the host bot capacity. The host bot capacity itself (the CPU speed
+ * test, or -botcapacity) is the recommended value. */
+int           serverSimGetHostBotCapacityRecommended(const ServerSim *sim);
+/* The top of the recommended value's "less capacity" band (the brain's
+ * capacity_bands: above the recommended value and at most this, bots play
+ * a little weaker), 1..16, or -1 for none. Sent with CTRL_SERVER_BOT_SLOTS;
+ * a change publishes that event only. 0 or below clears it. */
+void          serverSimSetHostBotCapacityLess(ServerSim *sim, int less);
+int           serverSimGetHostBotCapacityLess(const ServerSim *sim);
+/* The lobby's choice, 0..16, or -1 when there is none. */
+int           serverSimGetServerBotSlots(const ServerSim *sim);
+bool          serverSimIsServerBotSlotsLocked(const ServerSim *sim);
+/* Sets the choice (0..16; a value above the recommended one is taken).
+ * False, and no change, for a value out of range or while locked.
+ * Publishes the lobby settings and CTRL_SERVER_BOT_SLOTS. */
+bool          serverSimSetServerBotSlots(ServerSim *sim, int slots);
+/* -botcapacity N: the choice is N and no player may change it. */
+void          serverSimLockServerBotSlots(ServerSim *sim, int slots);
+/* The slot floor of the server's own process (botHostPlaceSlotFloor):
+ * the UDP server sets it each tick from the bots it runs (bots) and the
+ * room the Bot Hosts have. A change publishes CTRL_SERVER_BOT_SLOTS
+ * only. LST_SERVER_BOT_SLOTS refuses a value below it (and below the
+ * value in use). 0 until set: no floor. */
+void          serverSimSetServerBotSlotsFloor(ServerSim *sim, int floor,
+                                              int bots);
+int           serverSimGetServerBotSlotsFloor(const ServerSim *sim);
+/* The bots that run in this process now: bot seats with a brain here, not
+ * on a Bot Host and not held for lack of room. The single player floor. */
+int           serverSimCountProcessBots(const ServerSim *sim);
+
+/* -bothost-stale-keys-ms: when a Bot Host sends no input for a bot it
+ * runs for this many ms, the server clears that bot's keys (the tank stops
+ * turning and driving; a stall input never fires) until input comes again.
+ * 0 is off. Default BOT_HOST_STALE_KEYS_MS_DEFAULT. One value for the
+ * process. */
+#define BOT_HOST_STALE_KEYS_MS_DEFAULT 500
+void          serverSimSetBotHostStaleKeysMs(int ms);
+int           serverSimGetBotHostStaleKeysMs(void);
+/* The CTRL_SERVER_BOT_SLOTS event for the value now. */
+void          serverSimFillServerBotSlotsEvent(const ServerSim *sim,
+                                               struct ControlEvent *evt);
+/* The game bot limit: the lobby's Add Bot limit and the number its button
+ * shows. With Bot Hosts it is the server's bot slots plus the slots of
+ * every Bot Host that runs bots (serverSimSetGameBotLimit, from the UDP
+ * server); without, the server's own (serverSimGetHostBotCapacity). Same
+ * form: 0..16, SERVER_HOST_BOT_CAPACITY_NONE, _MEASURING. -bots, scenario,
+ * sidecar and headless bots are not limited by it. */
+int           serverSimGetGameBotLimit(const ServerSim *sim);
+/* set false: follow the server's own again. Publishes the lobby settings
+ * when the value changes. */
+void          serverSimSetGameBotLimit(ServerSim *sim, int limit, bool set);
+/* Whether a lobby Add Bot may go on: false only while the CPU test runs.
+ * A capacity of 0..16 is a warning only: lobbyBots (the bots in the lobby
+ * now) past it is still true. */
+bool          serverSimHostBotCapacityAllowsAdd(int capacity, int lobbyBots);
 /* Cap on spectator connections; 0 = spectating disabled (no MAX_TANKS fallback). */
 BYTE          serverSimGetMaxSpectators(const ServerSim *sim);
 /* Set the spectator cap at runtime (0 disables spectating). */
@@ -2359,7 +2677,7 @@ uint32_t      serverSimGetSpecDelayTicks(const ServerSim *sim);
  * serverInstanceCreateSpectatorRing if a non-default delay must be retained. */
 void          serverSimSetSpecDelayTicks(ServerSim *sim, uint32_t ticks);
 /* Number of connected slots flagged as lobby bots — the value the
- * -maxbots cap is compared against. */
+ * game bot limit is compared against. */
 BYTE          serverSimGetLobbyBotCount(const ServerSim *sim);
 bool          serverSimHasPassword(const ServerSim *sim);
 bool          serverSimIsRandomMapEnabled(const ServerSim *sim);
@@ -2409,6 +2727,14 @@ const char *serverSimGetServerDescription(const ServerSim *sim);
 const LobbyPlayer *serverSimGetLobbyPlayer(const ServerSim *sim, BYTE n);
 bool               serverSimIsPlayerConnected(const ServerSim *sim, BYTE n);
 uint32_t           serverSimGetLastProcessedInput(const ServerSim *sim, BYTE n);
+/* True when the queue of the input's slot (input->playerNum) already holds
+ * this input: an entry with the same tick, buttons, actions, build order and
+ * flags, compared as the queue stores them. The input intake path asks this
+ * so the redundancy copies of a tick that is queued but not yet processed do
+ * not each take a queue slot. An input that only shares a tick number with a
+ * queued one, or sits below the newest queued tick, is not a copy. */
+bool               serverSimInputIsQueued(const ServerSim *sim,
+                                          const InputPacket *input);
 
 /* True when this input is the one that breaks a stall-advance lockout: a tick
  * strictly newer than anything the slot has ever received, arriving at or
@@ -2766,6 +3092,12 @@ bool        serverSimGetAutoLockOnGameStart(const ServerSim *sim);
  * internal/server_sim_lifecycle.h — applied by serverInstanceStartup
  * and by the shared serverSimApplyLobbySetting helper. */
 
+/* allowGuests — the host lets logged-out web players join. Set once at
+ * startup (serverSimSetAllowGuests in internal/server_sim_lifecycle.h)
+ * and sent to WinBolo.net with the lobby info; WinBolo.net refuses guest
+ * join codes when it is false. */
+bool        serverSimGetAllowGuests(const ServerSim *sim);
+
 /* Ranked-game flag. Setting it true also flips ai=none. The server's
  * LST_GAME_TYPE handler refuses to switch to gameOpen while ranked,
  * and the LST_AI_POLICY handler refuses anything but aiNone. Existing
@@ -2851,6 +3183,17 @@ void        serverSimSetOverviewWindow(ServerSim *sim, uint8_t window);
 uint8_t     serverSimGetOverviewWindow(const ServerSim *sim);
 void        serverSimSetLineOfSight(ServerSim *sim, uint8_t mode);
 uint8_t     serverSimGetLineOfSight(const ServerSim *sim);
+
+/* Pillboxes start heated — whether a game starts each pillbox at the speed
+ * the map file gives it. Off, the default, starts every pillbox at the
+ * normal interval, because many maps hold a faster speed nobody chose. The
+ * host owns it from the lobby (LST_PILLS_START_HEATED) and the dedicated
+ * server's -mappillheat sets it for every map. A host's choice lasts until
+ * the map changes, and -lock mappillheat (LOBBY_LOCK_PILLS_HEATED) stops a
+ * host changing it. The rule pill_start_from_map keeps the map's speeds
+ * too, whatever this holds. */
+void        serverSimSetPillsStartHeated(ServerSim *sim, bool on);
+bool        serverSimGetPillsStartHeated(const ServerSim *sim);
 
 /* Smart pings — whether a client may drop a ping marker on the map. The
  * host owns it from the lobby (LST_SMART_PINGS_OFF), and the server
@@ -3006,6 +3349,13 @@ const char        *scriptUploadPolicyWord(ScriptUploadPolicy p);
  * HOSTING_SPEC_DELAY_DEFAULT_SECS, so a damaged preference never turns the
  * delay off. */
 uint16_t           hostingSpecDelayResolve(const char *word);
+
+/* Read the [HOSTING] "Pauses Per Player" preference: the Pauses per player a
+ * game hosted from the desktop starts with. A number above
+ * SIM_PAUSES_PER_PLAYER_MAX reads as the maximum and a negative number as 0;
+ * a word that is not a number, NULL or empty reads as
+ * SIM_PAUSES_PER_PLAYER_NETWORK_DEFAULT. */
+uint8_t            hostingPausesPerPlayerResolve(const char *word);
 
 /* openHost — when true, any connected player has host-level edit
  * authority on lobby state (see lobbyClientMayEdit). */

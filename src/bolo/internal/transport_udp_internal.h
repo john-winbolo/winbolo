@@ -41,6 +41,7 @@
 #include "bolo_addr.h"
 #include "transport.h"
 #include "transport_udp.h"
+#include "udp_socket_hooks.h"
 #include "netpacks.h"
 #include "input_packet.h"
 #include "gametype.h"
@@ -260,6 +261,10 @@ void udpSendTo(SOCKET sock, int sockFamily, const uint8_t *buf, int len,
  * IPv4 peer on a dual-stack socket is a mapped address). Returns the length,
  * or -1 when none is waiting or the source is neither IPv4 nor IPv6. */
 int udpRecvFrom(SOCKET sock, uint8_t *buf, int maxLen, BoloAddr *fromAddr);
+/* Close a socket from createUdpSocket. */
+void udpCloseSocket(SOCKET sock);
+
+/* The socket hooks (udp_socket_hooks.h) replace these four. */
 
 /* Asks the socket to report the destination address of each datagram it
  * receives, for udpRecvFromLocal: IPV6_RECVPKTINFO on an AF_INET6 socket

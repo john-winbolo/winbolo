@@ -84,7 +84,7 @@ static inline bool hitRulesTankShellInZone(int dx, int dy, int radius) {
      HIT_RULES_HALF_SQUARE (128, MAP_SQUARE_MIDDLE), edge included, the
      WinBolo rule. Every WinBolo before this rule played it.
    - LGM_BLAST_SHAPE_MAC_BOX: "Mac Bolo box". |dx| < 128 and |dy| < 128,
-     edge left out. Mac Bolo tests each axis on its own in this way.
+     edge left out: a square kill area, one square wide.
    - LGM_BLAST_SHAPE_MAC_AREA: "Mac Bolo equivalent area circle". A circle
      of radius LGM_BLAST_MAC_AREA_RADIUS, edge included: 256 / sqrt(pi) is
      about 144.4, so it covers about the same area as the box. The classic

@@ -17,6 +17,8 @@ These are downloaded and built by CMake — no manual installation needed:
 - Lua 5.4 — used instead of LuaJIT on WebAssembly, where LuaJIT has no
   backend, and when `-DWINBOLO_LUAJIT=OFF` is passed
 - zlib
+- zstd (static library only; compresses brain-debug recordings and the
+  brain files and recordings that pass between a server and a Bot Host)
 - cJSON
 - Opus and SpeexDSP (voice chat)
 - libplum (UPnP / NAT-PMP port mapping)
@@ -457,6 +459,7 @@ Note: The WASM builds do not use libcurl (network features use platform stubs).
 | `LogViewer` | Log file viewer | Windows, Linux, macOS |
 | `MapEditor` | Map and scenario editor | Windows, Linux, macOS |
 | `WinBoloHeadless` | Headless client (no window or sound) that runs a Lua brain | Windows, Linux, macOS |
+| `WinBoloBotHost` | Bot Host: runs a server's bots on another computer. `WinBolo` and `WinBoloDS` also start it as a child process, so each of them builds it and looks for it next to its own program (see [BOT_HOSTS.md](BOT_HOSTS.md)) | Windows, Linux, macOS |
 | `winbolo_gym` | ML training gym (shared lib) | Windows, Linux, macOS |
 | `BrainTest` | Brain debug viewer | Windows, Linux, macOS |
 | `WinBoloUnitTests` | Unit tests (run through ctest; needs `WinBoloHeadless` and `WinBoloDS` built too) | Windows, Linux, macOS |
@@ -575,6 +578,26 @@ cmake -B build -S . -DENABLE_SENTRY=OFF
 ```
 
 Users can also disable crash reporting at runtime with the `-nocrashreporting` flag.
+
+### Bot Hosts
+
+The game client, `WinBoloHeadless` and `WinBoloBotHost` can run a server's
+bots (see [BOT_HOSTS.md](BOT_HOSTS.md)). Four options set what a build
+allows and shows. The web, Android and iOS clients have no Bot Host of
+their own, and these options are not passed to their builds: their lobby
+always draws the server's Bot Hosts list, without this computer's "runs
+bots" line.
+
+| Option | Default | What it does |
+|---|---|---|
+| `WINBOLO_BOTHOST_OFFICIAL_ONLY` | `ON` | `ON`: the Bot Host inside a client never takes brain code from a server. It runs only the brains installed with the game (the rule for a brain that differs from the server's is in [BOT_HOSTS.md](BOT_HOSTS.md#official-brains-only)), and only with the init values on the allowed list. `OFF`: a server may send its own brain code, and the player is asked on each join before any of it runs. The `WinBoloBotHost` program is not changed by this option. |
+| `WINBOLO_BOTHOST_ALLOW_FULL_MAP` | `ON` | `ON`: a Bot Host tells the server that it takes bots that see the whole map, and a player's built-in host runs them. The player's computer then receives the whole map for those bots. `OFF`: a bot that sees the whole map never runs on a player's computer. |
+| `WINBOLO_HIDE_CLIENT_BOT_HOST_MSG` | `OFF` | `ON` hides the lobby line and the newswire message that say how many of the server's bots this computer runs. The Bot Host itself still runs. |
+| `WINBOLO_HIDE_LOBBY_BOT_HOSTS` | `OFF` | `ON` hides the Bot Hosts list in the lobby. System Info still shows each bot's host. |
+
+```bash
+cmake -B build -S . -DWINBOLO_BOTHOST_OFFICIAL_ONLY=OFF
+```
 
 ## Release builds and debug symbols
 

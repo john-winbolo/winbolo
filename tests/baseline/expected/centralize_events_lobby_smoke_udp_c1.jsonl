@@ -33,3 +33,8 @@
 {"tick":0,"type":"CTRL_ALLIANCE_RESET","allies":[1,2,0,0,0,0,0,0,0,0,0,0,0,0,0,0]}
 {"tick":0,"type":"CTRL_GAME_PHASE","phase":"RUNNING","countdownSeconds":0}
 {"tick":0,"type":"CTRL_SIM_RULES"}
+{"tick":0,"type":"CTRL_SERVER_BOT_SLOTS"}
+{"tick":0,"type":"CTRL_BOT_HOST_STATUS"}
+{"tick":0,"type":"CTRL_BOT_HOST_TICKET"}
+{"tick":0,"type":"CTRL_BOT_HOST_ROW_SLOTS"}
+{"tick":0,"type":"CTRL_BOT_HOST_ROW_LIMITS"}

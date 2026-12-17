@@ -423,7 +423,7 @@ static inline ServerVoiceMode infoPacketReadVoiceMode(BYTE flags) {
 #define BOLOPACKET_RSAACCEPT 68
 #define BOLOPACKET_RSAFAIL 69
 
-/* ---- New input-based protocol (Phase 6) ---- */
+/* ---- Input-based protocol ---- */
 
 /* Client -> Server */
 #define PACKET_INPUT           101   /* InputPacket (with redundancy) */
@@ -435,7 +435,7 @@ static inline ServerVoiceMode infoPacketReadVoiceMode(BYTE flags) {
 #define PACKET_STATE_SNAPSHOT  110   /* Tank positions + events */
 #define PACKET_JOIN_ACCEPT     111   /* Player number + map data */
 /* PACKET_JOIN_REJECT — server tells joiner why join failed.
- * Wire format (Phase 9d, unversioned/lockstep):
+ * Wire format (unversioned/lockstep):
  *   [header 8] [langid 2 BE] [argCount 1] [per arg: lenByte (0..PLAYER_NAME_LEN-1) + bytes]
  * argCount is 0..4. Arg slots map to MessageArgs in order:
  *   #1 -> playerName, #2 -> otherName, #3 -> string1, #4 -> string2.
@@ -448,15 +448,14 @@ static inline ServerVoiceMode infoPacketReadVoiceMode(BYTE flags) {
  * (fromPlayer):
  *   fromPlayer < MAX_TANKS  : player chat — unchanged
  *     [header 8] [fromPlayer 1] [destPlayer 1] [message N]
- *   fromPlayer == 0xFF      : server-source localized (Phase 9d)
+ *   fromPlayer == 0xFF      : server-source localized
  *     [header 8] [0xFF] [destPlayer=0xFF] [langid 2 BE] [argCount 1] [args...]
  *     Same arg encoding as PACKET_JOIN_REJECT above.
  *   fromPlayer == 0xFE      : server-source raw English (transitional)
  *     [header 8] [0xFE] [destPlayer=0xFF] [message N]
  *     Used by un-localized server-ops broadcasts (admin "say", lock
- *     toggle, ping enforcement). Phase 9d only localized the join
- *     reject + kick/rename announce paths; remaining ops messages stay
- *     English on the wire and are migrated to 0xFF as new langids land. */
+ *     toggle, ping enforcement). These stay English on the wire
+ *     until they are given langids and move to 0xFF. */
 #define PACKET_CHAT_BROADCAST  115
 #define PACKET_FULL_STATE      116   /* Periodic full reconciliation */
 #define PACKET_MAP_DELTA       117   /* Terrain changes */
@@ -502,7 +501,7 @@ static inline ServerVoiceMode infoPacketReadVoiceMode(BYTE flags) {
 #define PACKET_GAME_OVER         144  /* Signal game ended, return to lobby */
 #define PACKET_LOBBY_MAP_CHANGE  145  /* Server changed map, clients must re-download */
 #define PACKET_WBN_REAUTH       146  /* Client -> Server: re-authenticate WBN token after lobby reset */
-#define PACKET_WBN_REKEY        160  /* Server -> Client: rotate WBN session key (Phase 7/8 encodes/decodes; see plans/fixwbn.md "Lobby key rotation") */
+#define PACKET_WBN_REKEY        160  /* Server -> Client: rotate WBN session key */
 
 /* Team balance packets */
 #define PACKET_BALANCE_REQUEST   147  /* Client(host) -> Server: request WBN balance
@@ -518,16 +517,14 @@ static inline ServerVoiceMode infoPacketReadVoiceMode(BYTE flags) {
 #define PACKET_MAP_SKIP_VOTE    151  /* Client -> Server: toggle skip vote */
 #define PACKET_MAP_SKIP_STATE   152  /* Server -> Clients: current vote tally */
 
-/* Phase 3 — UDP hole-punching coordination via tracker. Numbered to
- * match tracker/udp.h (153-157 range chosen to avoid the existing
- * 130-133 lobby packet collision). Constants 153-155 are reserved
- * here for cross-codebase numbering but NOT implemented in this
- * commit — only the probe round-trip (156/157) ships now. */
+/* UDP hole-punching coordination via tracker. The tracker server uses the
+ * same numbers, so both must change together. 153-157 avoids the 130-133
+ * lobby packets. */
 #define PACKET_PUNCH_REQUEST        153   /* joiner → tracker */
 #define PACKET_PUNCH_NOTIFY         154   /* tracker → host */
 #define PACKET_PUNCH_REQUEST_ACK    155   /* tracker → joiner */
-#define PACKET_PUNCH_PROBE_REQUEST  156   /* host → tracker, this commit */
-#define PACKET_PUNCH_PROBE_REPLY    157   /* tracker → host, this commit */
+#define PACKET_PUNCH_PROBE_REQUEST  156   /* host → tracker */
+#define PACKET_PUNCH_PROBE_REPLY    157   /* tracker → host */
 
 /* The same three punch packets for an address of either family. 153, 154 and
  * 157 carry a 4-byte IPv4 address and stay for IPv4 targets and for trackers
@@ -535,8 +532,8 @@ static inline ServerVoiceMode infoPacketReadVoiceMode(BYTE flags) {
  * [family 1][address 16][port 2, big endian], PUNCH_ADDR_WIRE_SIZE bytes after
  * the header: family 6 is an IPv6 address in all 16 bytes, family 4 is an IPv4
  * address in the first 4 bytes and 12 zero bytes. No scope id is carried, so a
- * link-local address is never sent. The numbers must match the tracker's own
- * header (tracker/udp.h); they are not fixed until the tracker uses them.
+ * link-local address is never sent. The numbers must match the tracker
+ * server's; they are not fixed until the tracker uses them.
  *   PACKET_PUNCH_REQUEST6: joiner → tracker over IPv6; body is the host's
  *     address. The tracker takes the joiner's address from the datagram.
  *   PACKET_PUNCH_NOTIFY6: tracker → host; body is the joiner's address as
@@ -673,7 +670,7 @@ static inline ServerVoiceMode infoPacketReadVoiceMode(BYTE flags) {
                                               never echoed to other
                                               clients. */
 
-/* In-game vote system (back-to-lobby + surrender). See docs/voting_plan.md.
+/* In-game vote system (back-to-lobby + surrender).
  * Vote-kind values match GAME_VOTE_KIND_*. */
 #define PACKET_GAME_VOTE_TOGGLE        194  /* client → server
                                               { kind 1, on 1 }
@@ -1018,6 +1015,37 @@ static inline ServerVoiceMode infoPacketReadVoiceMode(BYTE flags) {
                                               is dropped, and the client
                                               asks again. */
 
+/* 237: 232 to 234 are the IPv6 punch packets. */
+#define PACKET_PAUSE_SET               237  /* client -> server
+                                              { target 1, paused 1 }
+                                              the manual pause of the bots
+                                              (target 0) or of the whole
+                                              game (target 1). The server
+                                              refuses it from every player
+                                              at present; a server pauses
+                                              from its console or its own
+                                              -cmd-stdin, and the change
+                                              reaches every client as
+                                              CTRL_PAUSE_STATE. A server
+                                              older than
+                                              this cannot decode it, so its
+                                              command sequence for that
+                                              client stops and it drops
+                                              every later command from
+                                              that client. No client sends
+                                              it at present. */
+
+#define PACKET_PLAYER_PAUSE            238  /* client -> server
+                                              { paused 1 }
+                                              a human player asking to
+                                              pause the whole game (1) or
+                                              to resume it (0), under the
+                                              Pauses per player rules. The
+                                              server answers with a command
+                                              accept or reject, and a
+                                              change reaches every client
+                                              as CTRL_PAUSE_STATE. */
+
 #define PACKET_LOBBY_BOT_POOL_REQ      231  /* client -> server
                                               { } (header only)
                                               the server's bot-name
@@ -1034,6 +1062,55 @@ static inline ServerVoiceMode infoPacketReadVoiceMode(BYTE flags) {
                                               dropped, and the client asks
                                               again. */
 
+/* The Bot Host packets take 241 to 245: 232 to 234 are the IPv6 punch
+ * packets above, whose numbers the tracker shares. */
+#define PACKET_BOT_TEAM_MSG            241  /* Bot Host bot -> server
+                                              { textLen u8, text }
+                                              a team message from a brain on
+                                              a Bot Host (CMD_BOT_TEAM_MSG).
+                                              Refused from any connection
+                                              that is not a Bot Host bot. */
+
+#define PACKET_BOT_STATS               242  /* Bot Host bot -> server
+                                              { think stats, tier, host name }
+                                              a Bot Host bot's think
+                                              statistics (CMD_BOT_STATS).
+                                              Refused from any connection
+                                              that is not a Bot Host bot. */
+
+/* How a Bot Host and a server find each other (bot_host_link.h). None of the
+ * three belongs to a connection. */
+#define PACKET_BOT_HOST_ANNOUNCE       243  /* Bot Host -> server game port
+                                              { BotHostAnnounce }
+                                              "I am open to take bots".
+                                              Taken only from a host on the
+                                              server's -bothosts list (any
+                                              host when the server has a key
+                                              and no list, or is in a bot
+                                              pool). */
+#define PACKET_BOT_HOST_QUERY          244  /* server -> Bot Host listen port
+                                              { proto 1 }
+                                              "do you have free slots?" The
+                                              host answers with an ANNOUNCE
+                                              when the server is on its
+                                              --servers list or its bot
+                                              pool's. */
+#define PACKET_BOT_HOST_INVITE         245  /* server -> Bot Host listen port
+                                              { proto 1 }
+                                              "connect now": the host opens
+                                              its control connection. */
+/* The bot pool (bot_host_pool.h): a Bot Host or a server and the tracker.
+ * None belongs to a connection, and none is built with packHeader: byte 3
+ * is the pool protocol version, and no sequence follows it. */
+#define PACKET_BOT_POOL_HELLO          246  /* client -> tracker */
+#define PACKET_BOT_POOL_CHALLENGE      247  /* tracker -> client */
+#define PACKET_BOT_POOL_REGISTER       248  /* client -> tracker */
+#define PACKET_BOT_POOL_REGISTERED     249  /* tracker -> client */
+#define PACKET_BOT_POOL_UPDATE         250  /* client -> tracker */
+#define PACKET_BOT_POOL_UPDATE_ACK     251  /* tracker -> client */
+#define PACKET_BOT_POOL_SERVERS        252  /* tracker -> Bot Host */
+#define PACKET_BOT_POOL_BYE            253  /* client -> tracker */
+#define PACKET_BOT_POOL_ERROR          254  /* tracker -> client */
 #define PACKET_JOIN_SIGN_IN            240  /* server -> joiner
                                               { serverKey[WBN_JOIN_KEY_WIRE_LEN] }
                                               answer to a rejoin JOIN into

@@ -1,4 +1,4 @@
-/* Client snapshot fuzz target (hardening plan §1.2).
+/* Client snapshot fuzz target.
  *
  * The fuzz input is a STATE_SNAPSHOT *body*; the WB_FUZZ seam in
  * transport_udp_client.c frames it with a valid header and feeds it to

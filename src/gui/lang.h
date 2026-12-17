@@ -145,7 +145,7 @@
 #define STR_DLGSYSINFO_TITLE                280
 #define STR_DLGSYSINFO_CPUUSAGE             281
 #define STR_DLGSYSINFO_SIMMODELING          282
-#define STR_DLGSYSINFO_COMPROCESSING        283
+#define STR_DLGSYSINFO_NETWORK              283
 #define STR_DLGSYSINFO_TOTAL                286
 
 /* TCP/IP setup dialog */
@@ -272,6 +272,11 @@
 #define STR_DLGSYSINFO_GRAPHICS             483
 #define STR_DLGSYSINFO_AITANKS              484
 
+/* System Info panel — the CPU row for the server this game hosts, shown
+   after the Total, and its tooltip */
+#define STR_DLGSYSINFO_HOSTSERVER           4045
+#define STR_DLGSYSINFO_HOSTSERVER_TIP       4046
+
 /* Network Info panel additions */
 #define STR_DLGNETINFO_SERVER               485
 #define STR_DLGNETINFO_THISGAME             486
@@ -350,7 +355,6 @@
 #define STR_MENU_OVERVIEW_IN_WINDOW         1990
 #define STR_MENU_EXIT                       542
 #define STR_MENU_EDIT                       543
-#define STR_MENU_FRAME_RATE                 544
 #define STR_MENU_WINDOW_SIZE                545
 #define STR_MENU_NORMAL                     546
 #define STR_MENU_DOUBLE                     547
@@ -370,7 +374,6 @@
 #define STR_MENU_NO_OWN_LABEL               560
 #define STR_MENU_PILLBOX_LABELS             561
 #define STR_MENU_BASE_LABELS                562
-#define STR_MENU_HIDE_MAIN                  563
 #define STR_MENU_DEVICE                     564
 #define STR_MENU_DESKTOP                    565
 #define STR_MENU_WINBOLO                    566
@@ -383,6 +386,8 @@
 #define STR_MENU_AI_MSGS                    573
 #define STR_MENU_NETSTATUS_MSGS             574
 #define STR_MENU_NETDEBUG_MSGS              575
+/* Settings, Messages, and the Log Viewer's Options menu: the offensive word filter */
+#define STR_MENU_FILTER_WORDS               4060
 #define STR_MENU_SETTINGS                   576
 #define STR_MENU_PLAYERS                    577
 #define STR_MENU_SEND_MESSAGE               578
@@ -459,6 +464,84 @@
 #define STR_DLGLOBBY_SPECTATORS_FMT         1848
 /* Sender-name tag prepended to a spectator's lobby chat line */
 #define STR_DLGLOBBY_SPECTATOR_TAG          1866
+/* A Bot Host row in System Info ({string1} = host name, {string2} = its
+ * state, {number} = bots it runs, {number2} = bots it can run), and the
+ * states, which the lobby's Bot Host rows show too */
+#define STR_DLGLOBBY_BOTHOST_ROW_FMT        3438
+#define STR_DLGLOBBY_BOTHOST_CONNECTED      3430
+#define STR_DLGLOBBY_BOTHOST_SYNCING_FMT    3431
+#define STR_DLGLOBBY_BOTHOST_READY          3432
+#define STR_DLGLOBBY_BOTHOST_LATE           3433
+/* Why Ready is off while a Bot Host gets the brain files ({number} = %) */
+#define STR_DLGLOBBY_READY_BOTHOST_SYNC_FMT 3434
+/* A Bot Host's brain recordings, in place of its state on its row:
+ * sending them ({number} = %, {number2} = bots sent, {number3} = bots to
+ * send), stopped for low disk, and the server merging them */
+#define STR_DLGLOBBY_BOTHOST_REC_UPLOAD_FMT 3435
+#define STR_DLGLOBBY_BOTHOST_REC_LOWDISK    3436
+#define STR_DLGLOBBY_BOTHOST_REC_MERGING    3437
+/* As STR_DLGLOBBY_BOTHOST_REC_UPLOAD_FMT, with the time left ({string1},
+ * H:MM, or "--:--" until it is known) */
+#define STR_DLGLOBBY_BOTHOST_REC_UPLOAD_ETA_FMT 3942
+/* A Bot Host row's second line when the server sends no brain code and
+ * the host runs a brain of its own ({string1} = the brain it runs): its
+ * installed copy differs from the server's, or the server's brain is not
+ * installed there */
+#define STR_DLGLOBBY_BOTHOST_BRAIN_DIFFERS_FMT 4715
+#define STR_DLGLOBBY_BOTHOST_BRAIN_MISSING_FMT 4716
+/* A Bot Host row's capacity line ({number} = the bots its CPU estimate
+ * says fit), the bots shown with a Max bots of Dynamic ({number} = the
+ * number it runs up to now) and its mouse-over */
+#define STR_DLGLOBBY_BOTHOST_FITS_FMT 4717
+#define STR_DLGLOBBY_BOTHOST_MAX_DYNAMIC_FMT 4718
+#define STR_DLGLOBBY_BOTHOST_MAX_DYNAMIC_TIP 4719
+/* The Keep CPU free box of the player's own Bot Host row, and its
+ * mouse-over */
+#define STR_DLGLOBBY_BOTHOST_RESERVE_LABEL 4721
+#define STR_DLGLOBBY_BOTHOST_RESERVE_TIP 4722
+/* The mouse-over of the Bot Hosts group header */
+#define STR_DLGLOBBY_BOTHOSTS_INTRO 4723
+/* The Bot Hosts group's first line: the bots all places may run */
+#define STR_DLGLOBBY_BOTHOSTS_TOTAL_FMT 4760
+/* The Bot Host inside this client: the lobby line under the Bot Host rows
+ * ({number} = bots it runs now, {number2} = bots it can run), and the
+ * newswire line when the count changes ({number} = bots it runs now) */
+#define STR_DLGLOBBY_CLIENT_BOTHOST_FMT     3600
+#define STR_CLIENT_BOTHOST_NEWS_FMT         3601
+/* The lobby's Server max bots row (Server Settings): its label, the
+ * warning on a value above the CPU test's recommendation ({number}), the
+ * mouse-over while -botcapacity locks it, the box with no cap, the box
+ * while the CPU test runs, and the mouse-over with the recommendation
+ * ({number}) */
+#define STR_DLGLOBBY_SERVER_BOT_SLOTS 3899
+#define STR_DLGLOBBY_SERVER_BOT_SLOTS_OVER 3900
+#define STR_DLGLOBBY_SERVER_BOT_SLOTS_LOCKED 3901
+#define STR_DLGLOBBY_SERVER_BOT_SLOTS_NONE 3902
+#define STR_DLGLOBBY_SERVER_BOT_SLOTS_MEASURING 3903
+#define STR_DLGLOBBY_SERVER_BOT_SLOTS_TIP 3904
+/* A Bot Host row that runs no bots because it shares its computer with the
+ * server ({string1} the row's name) or with another host ({string2}) */
+#define STR_DLGLOBBY_BOTHOST_SAME_SERVER 3905
+#define STR_DLGLOBBY_BOTHOST_SAME_HOST 3906
+/* Dynamic bot slots in the lobby's Bot Host rows: the note under the
+ * heading; a row ({string1} the row's name, {number} the free CPU percent
+ * it tries to keep); its Max bots box: the label, the mouse-over on a
+ * value above the bots its CPU estimate says fit (also the group's warning
+ * while more bots run than all places have room for), and the mouse-over on
+ * the player's own row, another player's row and a Bot Host program's
+ * row */
+#define STR_DLGLOBBY_BOTHOSTS_NOTE 3931
+#define STR_DLGLOBBY_BOTHOST_MAX_LABEL 3933
+#define STR_DLGLOBBY_BOTHOST_MAX_OVER 3934
+#define STR_DLGLOBBY_BOTHOST_MAX_OWN_TIP 3935
+#define STR_DLGLOBBY_BOTHOST_MAX_PLAYER_TIP 3936
+#define STR_DLGLOBBY_BOTHOST_MAX_DEDICATED_TIP 3937
+/* The question this computer's Bot Host asks before it runs bot code a
+ * server sent (a client built with WINBOLO_BOTHOST_OFFICIAL_ONLY off) */
+#define STR_DLGLOBBY_BOTHOST_CONSENT_TITLE 3927
+#define STR_DLGLOBBY_BOTHOST_CONSENT_TEXT 3928
+#define STR_DLGLOBBY_BOTHOST_CONSENT_YES 3929
+#define STR_DLGLOBBY_BOTHOST_CONSENT_NO 3930
 /* Map-preview start-picker tooltips and the assign-to-someone menu */
 #define STR_STARTPICK_TIP_FREE_HOST         1512
 #define STR_STARTPICK_TIP_FREE              1513
@@ -608,33 +691,8 @@
 
 /* WBN Log Browser dialog */
 #define STR_DLGWBN_WINTITLE                 708
-#define STR_DLGWBN_TITLE                    709
-#define STR_DLGWBN_TAB_RECENT               710
-#define STR_DLGWBN_TAB_TOPRATED             711
-#define STR_DLGWBN_TAB_MOSTDOWNLOADED       712
-#define STR_DLGWBN_TAB_SEARCH               713
-#define STR_DLGWBN_LOADING                  714
-#define STR_DLGWBN_NOCONNECT                715
-#define STR_DLGWBN_MINPLAYERS               716
-#define STR_DLGWBN_SEARCHFILTERS            717
-#define STR_DLGWBN_HINT_PLAYER              718
-#define STR_DLGWBN_HINT_MAP                 719
-#define STR_DLGWBN_SEARCH_BTN               720
-#define STR_DLGWBN_ERROR                    721
-#define STR_DLGWBN_COL_MAP                  722
-#define STR_DLGWBN_COL_TYPE                 723
-#define STR_DLGWBN_COL_PLAYERS              724
 #define STR_DLGWBN_COL_RATING               725
-#define STR_DLGWBN_COL_SIZE                 726
-#define STR_DLGWBN_COL_DATE                 727
-#define STR_DLGWBN_PLAYERS_LBL              728
-#define STR_DLGWBN_NUMPLAYERS_FMT           729
-#define STR_DLGWBN_PLAYERS_OTHERS_FMT       2860
-#define STR_DLGWBN_PLAYERS_OTHER_ONE        2861
-#define STR_DLGWBN_DURATION                 730
 #define STR_DLGWBN_RATING                   731
-#define STR_DLGWBN_DOWNLOADS_FMT            732
-#define STR_DLGWBN_SIZE                     733
 #define STR_DLGWBN_COMMENTS_FMT             734
 #define STR_DLGWBN_NOCOMMENTS               735
 #define STR_DLGWBN_ADDCOMMENT               736
@@ -643,24 +701,207 @@
 #define STR_DLGWBN_POSTED                   739
 #define STR_DLGWBN_LOADINGDETAIL            740
 #define STR_DLGWBN_DOWNLOADING              741
-#define STR_DLGWBN_VIEWLOG                  742
 #define STR_DLGWBN_NOLOG                    743
-#define STR_DLGWBN_PREV                     744
-#define STR_DLGWBN_NEXT                     745
-#define STR_DLGWBN_PAGE                     746
 #define STR_DLGWBN_OPENFILE                 747
-#define STR_DLGWBN_PARSERR                  748
 #define STR_DLGWBN_NETERR                   749
-#define STR_DLGWBN_LOADERR                  750
-#define STR_DLGWBN_DOWNLOAD_FAILED          751
-#define STR_DLGWBN_NOSAVEPATH               752
 #define STR_DLGWBN_SELECTPROMPT             753
-#define STR_DLGWBN_FETCHERR                 754
-#define STR_DLGWBN_UNKNOWN_ERR              755
 #define STR_DLGWBN_FILEFILTER               756
 #define STR_DLGWBN_TAB_MYGAMES              1863
-#define STR_DLGWBN_MYGAMES_SIGNIN           1864
 #define STR_DLGWBN_MYGAMES_NONE             1865
+
+/* Game Logs: Find a game, My games and On this device (imgui_wbn_browser.cpp).
+ * Placeholders: {number}, {number2} counts; {string1} a name or value. */
+#define STR_DLGWBN_GAMELOGS                      4120
+#define STR_DLGWBN_VIEW_FIND                     4121
+#define STR_DLGWBN_VIEW_MINE                     4122
+#define STR_DLGWBN_VIEW_DEVICE                   4123
+#define STR_DLGWBN_GAMES_WHERE                   4124
+#define STR_DLGWBN_ADD_CONDITION                 4125
+#define STR_DLGWBN_ADD_SHORT                     4126
+#define STR_DLGWBN_CLEAR_ALL                     4127
+#define STR_DLGWBN_MAX_CONDITIONS                4128
+#define STR_DLGWBN_CHIP_REMOVE_TIP               4129
+#define STR_DLGWBN_SORT                          4130
+#define STR_DLGWBN_SORT_FMT                      4131
+#define STR_DLGWBN_SORT_NEWEST                   4132
+#define STR_DLGWBN_SORT_OLDEST                   4133
+#define STR_DLGWBN_SORT_LONGEST                  4134
+#define STR_DLGWBN_SORT_RATED                    4135
+#define STR_DLGWBN_GAMES_FMT                     4136
+#define STR_DLGWBN_GAMES_ONE                     4137
+#define STR_DLGWBN_SHOWN_FMT                     4138
+#define STR_DLGWBN_TIMES_UTC                     4139
+#define STR_DLGWBN_FIRST                         4140
+#define STR_DLGWBN_PREVIOUS                      4141
+#define STR_DLGWBN_NEXTPAGE                      4142
+#define STR_DLGWBN_LAST                          4143
+#define STR_DLGWBN_PAGE_OF                       4144
+#define STR_DLGWBN_CAPPED_FMT                    4145
+#define STR_DLGWBN_PAST_END                      4146
+#define STR_DLGWBN_SEARCHING                     4147
+#define STR_DLGWBN_NONE_MATCH                    4148
+#define STR_DLGWBN_NONE_AT_ALL                   4149
+#define STR_DLGWBN_RATED_ONLY                    4150
+#define STR_DLGWBN_REMOVE_FMT                    4151
+#define STR_DLGWBN_ERR_NOREACH                   4152
+#define STR_DLGWBN_ERR_KEPT                      4153
+#define STR_DLGWBN_ERR_HTTP_FMT                  4154
+#define STR_DLGWBN_ERR_BAD                       4155
+#define STR_DLGWBN_ERR_BUSY                      4156
+#define STR_DLGWBN_ERR_WAIT_FMT                  4157
+#define STR_DLGWBN_ERR_UNAVAILABLE               4158
+#define STR_DLGWBN_TRY_AGAIN                     4159
+#define STR_DLGWBN_DEVICE_GAMES                  4160
+#define STR_DLGWBN_MINE_SIGNIN                   4161
+#define STR_DLGWBN_MINE_NOTE                     4162
+#define STR_DLGWBN_GUESTS_FMT                    4163
+#define STR_DLGWBN_AND_GUESTS_FMT                4164
+#define STR_DLGWBN_NOT_RATED                     4165
+#define STR_DLGWBN_PLAYERS_FMT                   4166
+#define STR_DLGWBN_PLAYERS_ONE                   4167
+#define STR_DLGWBN_LEN_MIN                       4168
+#define STR_DLGWBN_LEN_HMIN                      4169
+#define STR_DLGWBN_LEN_SERVER_TIP                4170
+#define STR_DLGWBN_THIS_GAME                     4171
+#define STR_DLGWBN_WHO_ELSE                      4172
+#define STR_DLGWBN_WHO_ON_PAGE                   4173
+#define STR_DLGWBN_WHO_NONE                      4174
+#define STR_DLGWBN_WHO_ADD_TIP                   4175
+#define STR_DLGWBN_GAME_TYPE_FMT                 4176
+#define STR_DLGWBN_OUT_OF_10                     4177
+#define STR_DLGWBN_RATINGS_FMT                   4178
+#define STR_DLGWBN_RATINGS_ONE                   4179
+#define STR_DLGWBN_DOWNLOADS_N                   4180
+#define STR_DLGWBN_DOWNLOADS_ONE                 4181
+#define STR_DLGWBN_PLAYERS_HEAD                  4182
+#define STR_DLGWBN_COMMENTS_N                    4183
+#define STR_DLGWBN_COMMENT_FAILED                4184
+#define STR_DLGWBN_WATCH                         4185
+#define STR_DLGWBN_SAVE_COPY                     4186
+#define STR_DLGWBN_WEBSITE                       4187
+#define STR_DLGWBN_COPY_LINK                     4188
+#define STR_DLGWBN_ADD_COMMENT                   4189
+#define STR_DLGWBN_LINK_COPIED                   4190
+#define STR_DLGWBN_SAVED                         4191
+#define STR_DLGWBN_SAVE_FAILED                   4192
+#define STR_DLGWBN_DL_FAILED                     4193
+#define STR_DLGWBN_GAME_N_OF                     4194
+#define STR_DLGWBN_COPY_SEARCH                   4195
+#define STR_DLGWBN_OPEN_SEARCH                   4196
+#define STR_DLGWBN_PASTE_SEARCH                  4197
+#define STR_DLGWBN_PASTE_NONE                    4198
+#define STR_DLGWBN_PASTE_DONE                    4199
+#define STR_DLGWBN_PASTE_SKIPPED                 4200
+#define STR_DLGWBN_EDIT_TITLE                    4201
+#define STR_DLGWBN_EDIT_TITLE_CHANGE             4202
+#define STR_DLGWBN_TICK_NOTE                     4203
+#define STR_DLGWBN_REMOVE_CONDITION              4204
+#define STR_DLGWBN_APPLY                         4205
+#define STR_DLGWBN_F_MAP                         4206
+#define STR_DLGWBN_F_PLAYERS                     4207
+#define STR_DLGWBN_F_COUNT                       4208
+#define STR_DLGWBN_F_DATE                        4209
+#define STR_DLGWBN_F_TYPE                        4210
+#define STR_DLGWBN_F_REPLAY                      4211
+#define STR_DLGWBN_F_LENGTH                      4212
+#define STR_DLGWBN_F_RATING                      4213
+#define STR_DLGWBN_OP_MAP_IS                     4214
+#define STR_DLGWBN_OP_MAP_LIKE                   4215
+#define STR_DLGWBN_OP_PLAYERS_ALL                4216
+#define STR_DLGWBN_OP_PLAYERS_ANY                4217
+#define STR_DLGWBN_OP_PLAYERS_NOT                4218
+#define STR_DLGWBN_OP_EXACTLY                    4219
+#define STR_DLGWBN_OP_AT_LEAST                   4220
+#define STR_DLGWBN_OP_AT_MOST                    4221
+#define STR_DLGWBN_OP_ON                         4222
+#define STR_DLGWBN_OP_ON_AFTER                   4223
+#define STR_DLGWBN_OP_ON_BEFORE                  4224
+#define STR_DLGWBN_OP_IS                         4225
+#define STR_DLGWBN_OP_IS_NOT                     4226
+#define STR_DLGWBN_CHIP_MAP                      4227
+#define STR_DLGWBN_CHIP_MAP_LIKE                 4228
+#define STR_DLGWBN_CHIP_PLAYERS                  4229
+#define STR_DLGWBN_CHIP_PLAYERS_ANY              4230
+#define STR_DLGWBN_CHIP_PLAYERS_NOT              4231
+#define STR_DLGWBN_CHIP_COUNT                    4232
+#define STR_DLGWBN_CHIP_COUNT_MIN                4233
+#define STR_DLGWBN_CHIP_COUNT_MAX                4234
+#define STR_DLGWBN_CHIP_DATE                     4235
+#define STR_DLGWBN_CHIP_DATE_FROM                4236
+#define STR_DLGWBN_CHIP_DATE_TO                  4237
+#define STR_DLGWBN_CHIP_TYPE                     4238
+#define STR_DLGWBN_CHIP_TYPE_NOT                 4239
+#define STR_DLGWBN_CHIP_REPLAY                   4240
+#define STR_DLGWBN_CHIP_LENGTH_MIN               4241
+#define STR_DLGWBN_CHIP_LENGTH_MAX               4242
+#define STR_DLGWBN_CHIP_RATING                   4243
+#define STR_DLGWBN_YES_LOWER                     4244
+#define STR_DLGWBN_NO_LOWER                      4245
+#define STR_DLGWBN_TYPE_OPEN                     4246
+#define STR_DLGWBN_TYPE_TOURNAMENT               4247
+#define STR_DLGWBN_TYPE_STRICT                   4248
+#define STR_DLGWBN_TYPE_SCRIPTED                 4249
+#define STR_DLGWBN_MAP_NAME                      4250
+#define STR_DLGWBN_PLAYER_NAME                   4251
+#define STR_DLGWBN_ADD_NAME                      4252
+#define STR_DLGWBN_UNIT_PLAYERS                  4253
+#define STR_DLGWBN_UNIT_MINUTES                  4254
+#define STR_DLGWBN_UNIT_RATING                   4255
+#define STR_DLGWBN_YEAR                          4256
+#define STR_DLGWBN_MONTH                         4257
+#define STR_DLGWBN_DAY                           4258
+#define STR_DLGWBN_TODAY                         4259
+#define STR_DLGWBN_7DAYS                         4260
+#define STR_DLGWBN_30DAYS                        4261
+#define STR_DLGWBN_NOTE_MAP_IS                   4262
+#define STR_DLGWBN_NOTE_MAP_LIKE                 4263
+#define STR_DLGWBN_NOTE_PLAYERS                  4264
+#define STR_DLGWBN_NOTE_COUNT                    4265
+#define STR_DLGWBN_NOTE_DATE                     4266
+#define STR_DLGWBN_NOTE_LENGTH                   4267
+#define STR_DLGWBN_NOTE_RATING                   4268
+#define STR_DLGWBN_NOTE_TYPE_NOT                 4269
+#define STR_DLGWBN_HINT_OPEN                     4270
+#define STR_DLGWBN_HINT_ADD                      4271
+#define STR_DLGWBN_HINT_SORT                     4272
+#define STR_DLGWBN_HINT_PAGE                     4273
+#define STR_DLGWBN_HINT_CLOSE                    4274
+#define STR_DLGWBN_HINT_PRESS                    4275
+#define STR_DLGWBN_HINT_PREVNEXT                 4276
+#define STR_DLGWBN_HINT_BACKLIST                 4277
+#define STR_DLGWBN_NAME_CONTAINS                 4278
+#define STR_DLGWBN_REFRESH                       4279
+#define STR_DLGWBN_DELETE                        4280
+#define STR_DLGWBN_DELETE_TITLE                  4281
+#define STR_DLGWBN_DELETE_BODY                   4282
+#define STR_DLGWBN_DEV_GAME                      4283
+#define STR_DLGWBN_DEV_DOWNLOADED                4284
+#define STR_DLGWBN_DEV_RECORDED                  4285
+#define STR_DLGWBN_DEV_NONE                      4286
+#define STR_DLGWBN_DEV_NONE_MATCH                4287
+#define STR_DLGWBN_MON_1                         4288
+#define STR_DLGWBN_MON_2                         4289
+#define STR_DLGWBN_MON_3                         4290
+#define STR_DLGWBN_MON_4                         4291
+#define STR_DLGWBN_MON_5                         4292
+#define STR_DLGWBN_MON_6                         4293
+#define STR_DLGWBN_MON_7                         4294
+#define STR_DLGWBN_MON_8                         4295
+#define STR_DLGWBN_MON_9                         4296
+#define STR_DLGWBN_MON_10                        4297
+#define STR_DLGWBN_MON_11                        4298
+#define STR_DLGWBN_MON_12                        4299
+#define STR_DLGWBN_F_ACCOUNTS                    4300
+#define STR_DLGWBN_CHIP_ACCOUNTS                 4301
+#define STR_DLGWBN_CHIP_ACCOUNTS_MIN             4302
+#define STR_DLGWBN_CHIP_ACCOUNTS_MAX             4303
+#define STR_DLGWBN_NOTE_ACCOUNTS                 4304
+#define STR_DLGWBN_DELETE_ALL_FMT                4305
+#define STR_DLGWBN_DELETE_SHOWN_FMT              4306
+#define STR_DLGWBN_DELETE_ALL_TITLE              4307
+#define STR_DLGWBN_DELETE_ALL_BODY               4308
+#define STR_DLGWBN_DELETE_SHOWN_BODY             4309
+#define STR_DLGWBN_HINT_DELETE_ALL               4310
 
 /* Lobby "Last round" panel — between-rounds scoreboard + awards.
  * 1866 reserved for STR_DLGLOBBY_SPECTATOR_TAG (merges from main). */
@@ -1509,7 +1750,7 @@
 #define STR_DLGSETTINGS_LANGUAGE_LBL        1187
 #define STR_DLGLANG_MIDGAME_NOTE            1188
 
-/* Hosted multiplayer / NAT traversal — Phase 1-4 networking work */
+/* Hosted multiplayer / NAT traversal */
 #define STR_DLGBROWSER_NEWGAME_PORTFWD_TIP  1189
 #define STR_GAMEFRONTERR_MAPLOAD            1190
 #define STR_GAMEFRONTERR_STARTSERVER        1191
@@ -1532,19 +1773,19 @@
 #define STR_DLGSETTINGS_USE_UPNP            1207
 #define STR_DLGSETTINGS_USE_NATTRAV         1208
 
-/* Player-name validation (Phase 2). */
+/* Player-name validation. */
 #define STR_NAME_INVALID_EMPTY              1209
 #define STR_NAME_INVALID_CHARS              1210
 #define STR_NAME_INVALID_MIXED_SCRIPTS      1211
 #define STR_NAME_INVALID_RESERVED_PREFIX    1212
 #define STR_NAME_INVALID_RESERVED_SUFFIX    1213
 
-/* Verified-priority collision policy (Phase 5). */
+/* Verified-priority collision policy. */
 #define STR_NAME_RENAMED_BY_VERIFIED        1215
 #define STR_NAME_TAKEN_BY_VERIFIED          1216
 #define STR_NAME_TAKEN_BY_OTHER_VERIFIED    1217
 
-/* Localized server→client messages (Phase 9d). Sent over the wire as
+/* Localized server→client messages. Sent over the wire as
  * langid + args by serverSendJoinReject / serverSendServerMessage so
  * each client renders in its own locale. */
 #define STR_REJECT_INCORRECT_PASSWORD       1218
@@ -1578,6 +1819,12 @@
 #define STR_DLGSYSINFO_SIMULATION           1236
 #define STR_DLGSYSINFO_BOTPREP              1237
 #define STR_DLGSYSINFO_BRAIN_OVERRUNS       1238
+/* The header over each host's bot rows, in System Info and in the Log
+   Viewer's Server timing: HOST_SERVER for bots in the server's process,
+   HOST_BOTHOST_FMT for a Bot Host, string1 its name as the lobby rows show
+   it ("?" when the name is not known). */
+#define STR_DLGSYSINFO_HOST_SERVER          3185
+#define STR_DLGSYSINFO_HOST_BOTHOST_FMT     3186
 
 /* macOS native menu — App / File / Window menu items mirrored by
  * src/gui/sdl3/platform/mac_menubar.mm. Not used by the in-window menu. */
@@ -1695,6 +1942,12 @@
 #define STR_DLGLOBBY_BOT_NAMING             1315
 #define STR_DLGLOBBY_ADDBOT_LBL             1316
 #define STR_DLGLOBBY_TOOLTIP_ADDBOT         1317
+/* Why Add Bot is off: the CPU speed test is running, or the bots that run
+   on this computer have reached the brain's capacity answer. */
+#define STR_DLGLOBBY_ADDBOT_MEASURING       3490
+#define STR_DLGLOBBY_ADDBOT_FULL            3491
+#define STR_DLGLOBBY_ADDBOT_SERVER_MEASURING 3492
+#define STR_DLGLOBBY_ADDBOT_SERVER_FULL     3493
 #define STR_DLGLOBBY_TOOLTIP_RMTEAM         1318
 #define STR_DLGLOBBY_TOOLTIP_DRAG           1319
 #define STR_DLGLOBBY_TAG_HOST               1320
@@ -1728,11 +1981,9 @@
 #define STR_DLGLOBBY_BOTCFG_CURRENTLY       1847
 
 /* Middle bot difficulty (wire value 1; Easy / Hard reuse 1337 / 1339).
- * 2172, not 2164: main's #323 claimed 2164 for STR_DLGPLAYERS_SELECT while
- * this branch was out, and the two defines live far enough apart in this
- * file that the merge kept both without a conflict. langGetText linear-scans
- * and returns the first hit, so the collision would have drawn the Players
- * panel's "Select:" as "Medium". The already-merged id keeps 2164. */
+ * 2172, not 2164: 2164 is STR_DLGPLAYERS_SELECT. langGetText linear-scans
+ * and returns the first hit, so sharing the id would draw the Players
+ * panel's "Select:" as "Medium". */
 #define STR_DLGLOBBY_BOTCFG_MEDIUM          2172
 
 /* Bot difficulty blurbs: tagline (leading token coloured) + description. */
@@ -1824,6 +2075,12 @@
 #define STR_DLGLOBBY_ALLIES_TREES_TIP       2012
 #define STR_DLGLOBBY_POSITIONAL_SOUND_CB    2694
 #define STR_DLGLOBBY_POSITIONAL_SOUND_TIP   2695
+#define STR_DLGLOBBY_PILLS_HEATED_CB        4005
+#define STR_DLGLOBBY_PILLS_HEATED_TIP       4006
+/* Pauses per player: the label, the choice that allows none, and its tooltip */
+#define STR_DLGLOBBY_PAUSES_PER_PLAYER      4031
+#define STR_DLGLOBBY_PAUSES_NONE            4032
+#define STR_DLGLOBBY_PAUSES_PER_PLAYER_TIP  4033
 /* Map overview live block, and what blocks sight inside it */
 #define STR_DLGLOBBY_OVERVIEW_WINDOW        2154
 #define STR_DLGLOBBY_OVERVIEW_WINDOW_TIP    2155
@@ -1881,6 +2138,11 @@
 #define STR_DLGSETTINGS_STATUS_TRANSPARENCY 2020
 #define STR_DLGSETTINGS_STATUS_TRANSPARENCY_TIP 2021
 #define STR_DLGSETTINGS_FULLSCREEN_TIP      2022
+/* Settings > Display > Frame rate: the two choices that are words, and the
+   help line. The choices 60 and 30 are numbers and are not strings. */
+#define STR_FRAMELIMIT_MATCH_DISPLAY        4047
+#define STR_FRAMELIMIT_UNLIMITED            4048
+#define STR_FRAMELIMIT_HELP                 4049
 /* Item view caption — the corner label and the full screen map's caption */
 #define STR_ITEMVIEW_PILL                   2023
 #define STR_ITEMVIEW_BASE                   2024
@@ -1969,6 +2231,10 @@
 #define STR_DLGSETTINGS_TAB_HOSTING             1906
 #define STR_DLGSETTINGS_HOSTING_PORT            1907
 #define STR_DLGSETTINGS_HOSTING_ALLOWSPEC       1908
+#define STR_DLGSETTINGS_HOSTING_ALLOWGUESTS     4061
+#define STR_DLGSETTINGS_HOSTING_ALLOWGUESTS_TIP 4062
+#define STR_DLGSETTINGS_HOSTING_PAUSES          4311
+#define STR_DLGSETTINGS_HOSTING_PAUSES_TIP      4312
 #define STR_DLGSETTINGS_HOSTING_MAXSPEC         1909
 #define STR_DLGSETTINGS_HOSTING_MAPUPLOADS      1910
 #define STR_DLGSETTINGS_HOSTING_UPLOAD_OFF      1911
@@ -1981,6 +2247,7 @@
 #define STR_DLGSETTINGS_HOSTING_LOGDIR          1919
 #define STR_DLGSETTINGS_HOSTING_SERVEREPLAY     1937
 #define STR_DLGSETTINGS_HOSTING_APPLYNOTE       1920
+#define STR_DLGSETTINGS_HOSTING_LOCKED          4613
 #define STR_DLGSETTINGS_HOSTING_VOICE           2119
 #define STR_DLGSETTINGS_HOSTING_VOICE_ON        2120
 #define STR_DLGSETTINGS_HOSTING_VOICE_OFF       2121
@@ -2026,6 +2293,44 @@
 
 /* Key setup — self-mute binding */
 #define STR_DLGKEYSETUP_MUTEMIC                 2059
+
+/* Key setup — pause game binding */
+#define STR_DLGKEYSETUP_PAUSE                   4007
+
+/* WinBolo menu — pause and resume a single player game */
+#define STR_MENU_PAUSE_GAME                     4008
+#define STR_MENU_RESUME_GAME                    4009
+
+/* WinBolo menu — the same item in a network game where the server lets
+   players pause: the pauses this player has left, and the seconds until the
+   item can be used, during the cooldown or before another player's pause
+   may be resumed */
+#define STR_MENU_PAUSE_GAME_LEFT                4036
+#define STR_MENU_PAUSE_GAME_IN                  4037
+#define STR_MENU_RESUME_GAME_IN                 4038
+
+/* Game view — the note shown while the player has paused a single player
+   game, and its button that resumes it */
+#define STR_PAUSE_NOTE                          4010
+#define STR_PAUSE_RESUME                        4011
+
+/* Game view — the note shown while the server has paused the whole game or
+   its AI players, on a player's screen and a spectator's. WAITING is the game
+   line while the server waits for a human player to join. */
+#define STR_PAUSE_NOTE_GAME                     4012
+#define STR_PAUSE_NOTE_AI                       4013
+#define STR_PAUSE_NOTE_WAITING                  4030
+
+/* Game view — the same note for a player's pause of a network game: who
+   paused it, the time left, that player's pauses left (one id for 1 and one
+   for any other count), the countdown before play starts again, and the
+   Resume button with the seconds until this player may press it */
+#define STR_PAUSE_NOTE_BY                       4039
+#define STR_PAUSE_NOTE_TIME_LEFT                4040
+#define STR_PAUSE_NOTE_PAUSES_LEFT              4041
+#define STR_PAUSE_NOTE_PAUSES_LEFT_ONE          4042
+#define STR_PAUSE_NOTE_COUNTDOWN                4043
+#define STR_PAUSE_RESUME_IN                     4044
 
 /* Players panel — microphone state icon */
 #define STR_PLAYER_TIP_VOICE_TALKING            2044
@@ -2155,7 +2460,7 @@
 #define STR_KICK_MAP_DESYNC                 1495
 
 /* Reject toast — server refused an Add Bot because the lobby is already
- * at the operator-configured -maxbots cap. */
+ * at the game bot limit. */
 #define STR_DLGLOBBY_REJECT_BOT_LIMIT       1496
 
 /* WinBolo.net 1v1 ladder position shown in the status block.
@@ -2226,6 +2531,8 @@
 #define STR_DLGWBN_LINK_HINT                1457
 #define STR_DLGWBN_ERR_STEAM_NOT_LINKED     1458
 #define STR_DLGWBN_CREATE_BROWSER           1459
+/* My Stats dialog: link that opens the account deletion page on the website */
+#define STR_DLGWBN_DELETE_ACCOUNT           4050
 #define STR_DLGWBN_EMAIL                    1460
 #define STR_DLGWBN_OR                       1461
 #define STR_DLGWBN_ERR_STEAM_TICKET         1462
@@ -2509,6 +2816,70 @@
 #define STR_WEB_JOIN_CODE_UNREACHABLE       1871
 #define STR_WEB_CONNECT_FAILED              1872
 #define STR_WEB_JOIN_NO_RESPONSE            1873
+#define STR_WEB_GUEST_PROMPT                4063
+#define STR_WEB_GUEST_NAME                  4064
+#define STR_WEB_GUEST_PLAY                  4065
+#define STR_WEB_GUEST_NAME_INVALID          4066
+#define STR_WEB_GUEST_NAME_TAKEN            4067
+#define STR_WEB_GUEST_NOT_ALLOWED           4068
+#define STR_WEB_GUEST_TRY_LATER             4069
+#define STR_WEB_GUEST_NAME_TOO_LONG         4070
+#define STR_WEB_JOIN_CANCELLED              4071
+
+/* Blocked players: the Settings tab and the players panel's row actions */
+#define STR_DLGSETTINGS_TAB_BLOCKED             4072
+#define STR_BLOCKED_HELP                        4073
+#define STR_BLOCKED_COL_CHAT                    4074
+#define STR_BLOCKED_COL_VOICE                   4075
+#define STR_BLOCKED_COL_PINGS                   4076
+#define STR_BLOCKED_STATE_BLOCKED               4077
+#define STR_BLOCKED_STATE_ALLOWED               4078
+#define STR_BLOCKED_REMOVE                      4079
+#define STR_BLOCKED_TAG_WBN                     4080
+#define STR_BLOCKED_TAG_UNVERIFIED              4081
+#define STR_BLOCKED_EMPTY                       4082
+#define STR_BLOCKED_ADD_LABEL                   4083
+#define STR_BLOCKED_ADD_HINT                    4084
+#define STR_BLOCKED_ADD                         4085
+#define STR_BLOCKED_ADD_BAD_NAME                4086
+#define STR_BLOCKED_LIST_FULL                   4087
+#define STR_BLOCKED_RECENT                      4088
+#define STR_BLOCKED_RECENT_EMPTY                4089
+#define STR_BLOCKED_BLOCK                       4090
+#define STR_BLOCKED_UNBLOCK                     4091
+#define STR_BLOCKED_LOAD_PROBLEM                4092
+#define STR_BLOCKED_TIP_UNVERIFIED              4093
+#define STR_DLGPLAYERS_SCORES                   4094
+#define STR_DLGPLAYERS_YOU                      4095
+#define STR_DLGPLAYERS_HIDE_PINGS               4100
+#define STR_DLGPLAYERS_SHOW_PINGS               4101
+#define STR_DLGPLAYERS_VOLUME                   4102
+#define STR_DLGPLAYERS_MORE                     4103
+#define STR_DLGPLAYERS_TIP_ALLIED               4107
+#define STR_DLGPLAYERS_TIP_NOT_ALLIED           4108
+#define STR_DLGPLAYERS_TIP_BLOCK                4109
+#define STR_DLGPLAYERS_HINT_OPEN                4110
+#define STR_DLGPLAYERS_HINT_CLOSE_ROW           4111
+#define STR_DLGPLAYERS_HINT_SELECT              4112
+#define STR_DLGPLAYERS_COL_PING                 4113
+/* The chat toggle on a player row, and the lobby's Block toggle beside it */
+#define STR_PLAYER_TIP_CHAT_SHOWN               4117
+#define STR_PLAYER_TIP_CHAT_MUTED               4118
+#define STR_DLGLOBBY_TOOLTIP_PLAYER_ACTIONS     4119
+/* Report: the button beside Block, and the reason choice it opens */
+#define STR_REPORT_BUTTON                       4600
+#define STR_REPORT_TIP                          4601
+#define STR_REPORT_TITLE                        4602
+#define STR_REPORT_PICK_REASON                  4603
+#define STR_REPORT_REASON_CHAT                  4604
+#define STR_REPORT_REASON_VOICE                 4605
+#define STR_REPORT_REASON_NAME                  4606
+#define STR_REPORT_REASON_CHEATING              4607
+#define STR_REPORT_REASON_OTHER                 4608
+#define STR_REPORT_OPENED                       4609
+#define STR_REPORT_OPEN_FAILED                  4610
+#define STR_REPORT_SUGGEST_BLOCK                4611
+#define STR_REPORT_BLOCKED                      4612
 
 /* Players menu — open the players panel */
 #define STR_MENU_PLAYERS_PANEL                  2058
@@ -3116,7 +3487,8 @@
  * at the end of the file after that. lgm_blast_shape took 3478. The Log
  * Viewer's strings took 3470, 3471 and 3480 to 3484 since, and the lobby's
  * IPv6 reachability text took 3429, so 3430 to
- * 3469, 3472 to 3477 and 3479 are left free. The
+ * 3469, 3472 to 3477 and 3479 are left free. pill_start_from_map took 4004,
+ * the next free one at the end of the file. The
  * order of the block is SIM_RULE_LIST's throughout, which is the order that
  * matters, and a hole in the numbers costs nothing: langTable is searched by
  * id rather than indexed by it. */
@@ -3278,6 +3650,7 @@
 #define STR_RULE_DESC_tank_hit_sets_off_mines    3042
 #define STR_RULE_DESC_man_dead_pill_terrain_speed 3428
 #define STR_RULE_DESC_lgm_blast_shape            3478
+#define STR_RULE_DESC_pill_start_from_map        4004
 
 /* Rule range wording */
 
@@ -3680,6 +4053,95 @@
 /* The replay's recording mode button, which shows the GIF controls */
 #define STR_REEL_RECORD_MODE_TIP                 3150
 
+/* The Log Viewer's Bot Hosts window (log_BotHostData): title, the line for a
+ * replay with no records, host names, the graph's lines, the decisions and
+ * the lines of a marker's tooltip */
+#define STR_LV_WIN_BOT_HOSTS                     3860
+#define STR_LV_BOTHOST_NONE                      3861
+#define STR_LV_BOTHOST_SERVER                    3862
+#define STR_LV_BOTHOST_PLAYER                    3863
+#define STR_LV_BOTHOST_LISTED                    3864
+#define STR_LV_BOTHOST_UNNAMED                   3865
+#define STR_LV_BOTHOST_RATE                      3866
+#define STR_LV_BOTHOST_FREE                      3867
+#define STR_LV_BOTHOST_BOT_CPU                   3868
+#define STR_LV_BOTHOST_BOTS                      3869
+#define STR_LV_BOTHOST_LIMIT                     3870
+#define STR_LV_BOTHOST_DEC_TRIGGER               3871
+#define STR_LV_BOTHOST_DEC_MOVE                  3872
+#define STR_LV_BOTHOST_DEC_CUT                   3873
+#define STR_LV_BOTHOST_DEC_RAISE                 3874
+#define STR_LV_BOTHOST_DEC_RAISE_REFUSED         3875
+#define STR_LV_BOTHOST_DEC_PLACE_REFUSED         3876
+#define STR_LV_BOTHOST_DEC_OTHER                 3877
+#define STR_LV_BOTHOST_TIP_TIME                  3878
+#define STR_LV_BOTHOST_TIP_REASON                3879
+#define STR_LV_BOTHOST_TIP_PREDICTED             3880
+#define STR_LV_BOTHOST_TIP_COST                  3881
+#define STR_LV_BOTHOST_TIP_FREE_AVG              3882
+#define STR_LV_BOTHOST_TIP_LOWEST_CLEAN          3883
+#define STR_LV_BOTHOST_TIP_HIGHEST_BAD           3884
+#define STR_LV_BOTHOST_TIP_LIMIT                 3885
+#define STR_LV_BOTHOST_TIP_BAD_SHARE             3886
+#define STR_LV_BOTHOST_TIP_SEAT                  3887
+#define STR_LV_BOTHOST_TIP_TO                    3888
+#define STR_LV_BOTHOST_NOT_KNOWN                 3889
+#define STR_LV_BOTHOST_NO_LIMIT                  3890
+#define STR_LV_BOTHOST_TIP_PROBE                 3891
+#define STR_LV_BOTHOST_TIP_BAD_PROBE             3892
+#define STR_LV_BOTHOST_TIP_READING               3893
+#define STR_LV_BOTHOST_TIP_BOTS                  3894
+/* A decision marker: the bot would move, but -bothost-nomove keeps it */
+#define STR_LV_BOTHOST_DEC_WOULD_MOVE            3895
+/* The overrun move (bothost record version 2): the decision, the window
+ * rate, the rates, rule, m and stay of a move, and the rule names */
+#define STR_LV_BOTHOST_DEC_NO_BETTER             3915
+#define STR_LV_BOTHOST_TIP_WINDOW_RATE           3916
+#define STR_LV_BOTHOST_TIP_RATES                 3917
+#define STR_LV_BOTHOST_TIP_MOVE_RULE             3918
+#define STR_LV_BOTHOST_TIP_STAY                  3919
+#define STR_LV_BOTHOST_RULE_NORMAL               3920
+#define STR_LV_BOTHOST_RULE_EMERGENCY            3921
+#define STR_LV_BOTHOST_RULE_TRIAL                3922
+/* Dynamic slots (bothost record version 3): the decisions (a raise, a game
+ * at the start, a game at the last game's limit) and a probe's start
+ * ({string1}) and ceiling ({number}) */
+#define STR_LV_BOTHOST_DEC_LIMIT_RAISE           3938
+#define STR_LV_BOTHOST_DEC_LIMIT_START           3939
+#define STR_LV_BOTHOST_DEC_LIMIT_CARRY           3940
+#define STR_LV_BOTHOST_TIP_DYNAMIC               3941
+/* The spread's decisions (bothost record): a server bot offered to a Bot
+ * Host, and a bot moved off a Bot Host */
+#define STR_LV_BOTHOST_DEC_PLACE                 4713
+#define STR_LV_BOTHOST_DEC_SPREAD_MOVE           4714
+
+/* The dedicated server's newswire line when it runs more bots than its own
+ * slots and no Bot Host can take one (-bothost-enforce-server-limit):
+ * {string1} = the bots it runs, {string2} = its slots */
+#define STR_BOTHOST_OVER_SLOTS                   3943
+
+/* The lobby reject toast's line for an Add Bot or a team move onto a new
+ * team that the map's scenario does not allow (CMD_REJECT_SCENARIO_TEAM) */
+#define STR_DLGLOBBY_REJECT_SCENARIO_TEAM        3944
+
+/* The single player lobby's Server max bots box (the bots of this
+ * computer): its mouse-over line ({number} = the brain's answer) and the
+ * line for a value above that answer */
+#define STR_DLGLOBBY_LOCAL_BOT_SLOTS_TIP         3950
+#define STR_DLGLOBBY_LOCAL_BOT_SLOTS_OVER        3951
+
+/* The Settings dialog's Network tab: the Bot Host Max bots row (the same
+ * setting as the lobby's Max bots box), its mouse-over line and its
+ * "Dynamic" item */
+#define STR_DLGSETTINGS_BOTHOST_MAX              3947
+#define STR_DLGSETTINGS_BOTHOST_MAX_TIP          3948
+#define STR_DLGSETTINGS_BOTHOST_MAX_AUTO         3949
+
+/* The lobby's Bot Host row of a player's computer when the server sent no
+ * name: the player's number, or, when that is not known, a plain name */
+#define STR_DLGLOBBY_BOTHOST_PLAYER_NAME         3925
+#define STR_DLGLOBBY_BOTHOST_NO_NAME             3926
+
 /* The Log Viewer's Chat panel: title, empty line, team and private notes */
 #define STR_LV_WIN_CHAT                          3100
 #define STR_LV_CHAT_NONE                         3101
@@ -3776,6 +4238,70 @@
  * of parts. */
 #define STR_LV_SLOW_TICK_PART_SEP                4002
 #define STR_LV_SLOW_TICK_PARTS_END               4003
+/* The slot floor of a bot slots box (botHostPlaceSlotFloor): the line on
+ * a value that may not be picked now, for the server's row and a Bot Host
+ * row, when the other places have no room or room for only some
+ * ({number} = bots it runs, {number2} = the lowest value, {number3} = the
+ * room); in single player ({number} = bots in the game); and the reject
+ * toast (CMD_REJECT_SLOT_FLOOR). */
+#define STR_DLGLOBBY_SERVER_SLOTS_FLOOR_NO_ROOM  4051
+#define STR_DLGLOBBY_SERVER_SLOTS_FLOOR_ROOM     4052
+#define STR_DLGLOBBY_BOTHOST_MAX_FLOOR_NO_ROOM   4053
+#define STR_DLGLOBBY_BOTHOST_MAX_FLOOR_ROOM      4054
+#define STR_DLGLOBBY_LOCAL_SLOTS_FLOOR           4055
+#define STR_DLGLOBBY_REJECT_SLOT_FLOOR           4056
+/* The capacity bands of a bot slots box: the mouse-over of a value above
+ * the brain's answer and at most its "less capacity" top, and of a value
+ * above that top. */
+#define STR_DLGLOBBY_SLOTS_LESS                  4057
+#define STR_DLGLOBBY_SLOTS_LIMITED               4058
+
+/* The lobby's Bot Hosts group header, closed by default: {number} = Bot
+ * Hosts, {string1} = their names (the server's row as the _SERVER word) */
+#define STR_DLGLOBBY_BOTHOSTS_SUMMARY_FMT        4700
+#define STR_DLGLOBBY_BOTHOSTS_SUMMARY_SERVER     4701
+
+/* The Hosting tab's Bot Hosts group: the -bothosts, -bothost-code and
+ * -bothostkey of a game hosted from the client (server_bothost_hosting.h).
+ * _BAD comes before the list parser's reason. */
+#define STR_DLGSETTINGS_HOSTING_BOTHOSTS_GROUP   4702
+#define STR_DLGSETTINGS_HOSTING_BOTHOSTS         4703
+#define STR_DLGSETTINGS_HOSTING_BOTHOSTS_TIP     4704
+#define STR_DLGSETTINGS_HOSTING_BOTHOSTS_BAD     4705
+#define STR_DLGSETTINGS_HOSTING_BOTHOSTCODE      4706
+#define STR_DLGSETTINGS_HOSTING_BOTHOSTCODE_TIP  4707
+#define STR_DLGSETTINGS_HOSTING_BOTHOSTCODE_OFFICIAL 4708
+#define STR_DLGSETTINGS_HOSTING_BOTHOSTCODE_CUSTOM 4709
+#define STR_DLGSETTINGS_HOSTING_BOTHOSTCODE_LOCKED 4710
+#define STR_DLGSETTINGS_HOSTING_BOTHOSTKEY       4711
+#define STR_DLGSETTINGS_HOSTING_BOTHOSTKEY_TIP   4712
+
+/* The Log Viewer's lines for a log_Pause and a log_Resume record (a pause of
+ * the AI players or of the whole game began or ended). {player} is the player
+ * who paused or resumed; {string1} is how long the pause lasted, as m:ss or
+ * h:mm:ss. GAME and AI with no more to their name are the lines for a who or
+ * a reason the viewer does not know. */
+#define STR_LV_PAUSE_GAME_BY                     4014
+#define STR_LV_PAUSE_AI_BY                       4015
+#define STR_LV_PAUSE_GAME_CONSOLE                4016
+#define STR_LV_PAUSE_AI_CONSOLE                  4017
+#define STR_LV_PAUSE_GAME_NO_HUMANS              4018
+#define STR_LV_PAUSE_GAME_SOLO                   4019
+#define STR_LV_PAUSE_GAME                        4020
+#define STR_LV_PAUSE_AI                          4021
+#define STR_LV_RESUME_GAME_BY                    4022
+#define STR_LV_RESUME_AI_BY                      4023
+#define STR_LV_RESUME_GAME_CONSOLE               4024
+#define STR_LV_RESUME_AI_CONSOLE                 4025
+#define STR_LV_RESUME_GAME_NO_HUMANS             4026
+#define STR_LV_RESUME_GAME_SOLO                  4027
+#define STR_LV_RESUME_GAME                       4028
+#define STR_LV_RESUME_AI                         4029
+/* The end of a player's own pause that the pauser did not end: it reached
+ * the longest time a pause may last, or the player who paused left. A
+ * player's pause and its other ends use the lines above. */
+#define STR_LV_RESUME_GAME_TIME_LIMIT            4034
+#define STR_LV_RESUME_GAME_PAUSER_LEFT           4035
 
 /* -------------------------------------------------------
  * C declarations — not processed by the RC compiler
@@ -3785,6 +4311,7 @@
 #include "global.h"
 #include "player_flags.h"
 #include "lang_message.h"
+#include "pause_state.h"   /* SIM_PAUSE_FLAG_*, SIM_PAUSE_REASON_* — langPauseNoteLines */
 
 #ifdef __cplusplus
 extern "C" {
@@ -3825,6 +4352,27 @@ char *langGetText(langid id);
  * buffers; the pointer remains valid until the calling thread makes
  * LANG_FMT_RING_BUFFERS more calls (currently 4). */
 const char *langGetTextFmt(langid id, const MessageArgs *args);
+
+/* The lines of the note that shows the server's pause (CTRL_PAUSE_STATE),
+ * from its SIM_PAUSE_FLAG_* flags and its SimPauseReason. The game line comes
+ * first: "Waiting for a player" while the server waits for a human player to
+ * join, else "Game paused". The AI players' line follows when the bots are
+ * paused. lines gets the ids in that order; returns how many, 0 to 2. The
+ * one place this choice is made, for the game client's note and the Log
+ * Viewer's spectator note alike. */
+static inline int langPauseNoteLines(uint8_t flags, uint8_t reason,
+                                     langid lines[2]) {
+    int n = 0;
+    if ((flags & SIM_PAUSE_FLAG_GAME) != 0) {
+        lines[n++] = (reason == (uint8_t)SIM_PAUSE_REASON_NO_HUMANS)
+                         ? (langid)STR_PAUSE_NOTE_WAITING
+                         : (langid)STR_PAUSE_NOTE_GAME;
+    }
+    if ((flags & SIM_PAUSE_FLAG_BOTS) != 0) {
+        lines[n++] = (langid)STR_PAUSE_NOTE_AI;
+    }
+    return n;
+}
 
 /* -------------------------------------------------------
  * Language picker — scans lang/<code>.txt files for the

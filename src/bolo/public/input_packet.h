@@ -245,7 +245,7 @@ typedef struct {
 typedef struct {
     uint8_t x, y;
     uint8_t owner;
-    uint8_t pillFlags;  /* PILL_IN_TANK, PILL_POS_CURRENT — see pillbox.h */
+    uint8_t pillFlags;  /* PILL_IN_TANK, PILL_POS_CURRENT, PILL_POS_LEFT — see pillbox.h */
     uint8_t armour;
 } PillSnapshot;
 
@@ -460,6 +460,8 @@ static inline bool gameEventIsReliable(uint8_t type) {
     case EVENT_PILL_PLACED:   /* one-shot: a new objective on the map */
     case EVENT_PILL_PICKED_UP:/* one-shot: a pill left the map */
     case EVENT_PILL_KILLED:   /* one-shot: a pill stopped firing */
+    case EVENT_PILL_CAPTURED: /* one-shot: the newswire line, the scoreboard */
+    case EVENT_BASE_CAPTURED: /* count and the Steam stat; in no snapshot  */
         return true;
     /* EVENT_BUILT is best-effort on purpose. A builder laying road fires one
      * per square for as long as it works, which is the firehose the split
@@ -472,9 +474,11 @@ static inline bool gameEventIsReliable(uint8_t type) {
     /* EVENT_PILL_UPDATE and EVENT_BASE_STOCK are best-effort: they fire
      * continuously as pill armour/reload and base stock change under combat (a
      * per-shot/per-refuel firehose), so they cannot sit on the reliable window.
-     * Best-effort newest-wins suits a state delta; the periodic full snapshot
-     * re-sync is the backstop for a dropped update. Base owner changes
-     * (EVENT_BASE_UPDATE) are split out above onto the reliable channel. */
+     * Best-effort newest-wins suits a state delta. The backstop for a dropped
+     * update is the list in the snapshot: the pill list every
+     * PILL_LIST_INTERVAL, the base list on the periodic full sync. Base owner
+     * changes (EVENT_BASE_UPDATE) are split out above onto the reliable
+     * channel. */
     default:
         return false;
     }

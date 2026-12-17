@@ -13,10 +13,9 @@
  * only) and the UDP path (either predicate) agree, and so WBN is told.
  *
  * These tests exercise the two game-start entry points:
- *   - serverSimStartGame        — countdown/wire path (networked games,
- *                                 dedicated servers, map rotation: the
- *                                 only games that talk to WBN)
- *   - serverSimStartGameInPlace — no-countdown in-process start
+ *   - serverSimStartGame        — the start every lobby countdown, admin
+ *                                 /start and map rotation runs
+ *   - serverSimStartGameInPlace — no-countdown start on the loaded world
  *
  * The unit-test binary links the real transport_udp_server.c, so
  * transportUdpServerGetLock() reflects the actual lock, and the

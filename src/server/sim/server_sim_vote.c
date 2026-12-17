@@ -99,7 +99,7 @@ void serverSimMapSkipVotesReset(ServerSim *sim) {
 }
 
 /* ----------------------------------------------------------------------
- * In-game vote system (back-to-lobby + surrender). See docs/voting_plan.md.
+ * In-game vote system (back-to-lobby + surrender).
  *
  * The state machine lives entirely on the server; clients are mirror-only.
  * Wire format: PACKET_GAME_VOTE_TOGGLE in, PACKET_GAME_VOTE_STATE out.
@@ -409,7 +409,9 @@ static void gameVoteFirePass(ServerSim *sim, struct ServerGameVote *gv,
          * etc. — but each tick decrements sim->returnToLobbyTicks
          * and at 0 the running tick transitions to gameOver. The
          * snapshot header carries the remaining ticks every frame
-         * so clients can render their own 3/2/1 countdown.
+         * so clients can render their own 3/2/1 countdown. In a paused
+         * game serverSimPausedGameFrame counts it down instead, at the
+         * same rate, and ends the game from the pause.
          *
          * Budget: 7 seconds at 100Hz (each serverSimTick call). */
         /* The vote leaves a line in the returning lobby explaining why the

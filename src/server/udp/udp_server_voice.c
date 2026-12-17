@@ -113,6 +113,7 @@ static void voiceStatsWrite(void) {
         uint32_t sent, ringDropped, budgetSkipped;
 
         if (!udpServer.clients[i].connected) continue;
+        if (udpServer.clients[i].botSlot) continue;
         channelGetBestEffortStats(&udpServer.channelMux[i], CHANNEL_VOICE,
                                   &sent, &ringDropped, &budgetSkipped);
         fprintf(fp, "%u,%d,%s,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n",
@@ -145,8 +146,8 @@ static void voiceStatsWrite(void) {
  * hitch parks three or four frames and flushes them together, and one server
  * tick then sees the lot. A ceiling of two discarded the rest permanently
  * while the very next tick sat idle, and every discarded frame arrived at the
- * listener as a concealed one — an audible click. Measured across a game on
- * 2026-09-12: eleven frames refused from one talker, eleven concealed frames
+ * listener as a concealed one — an audible click. Measured across one
+ * game: eleven frames refused from one talker, eleven concealed frames
  * reported by the listener, and the client nearest the server losing the most,
  * so the bunching is local scheduling rather than the network. Six absorbs a
  * hitch of that size and leaves the sustained rate at the capture cadence. */
@@ -215,6 +216,7 @@ void serverPumpVoice(ServerSim *sim) {
         /* A slot with no live remote client behind it — an empty slot or a
          * bot — has no voice to forward. */
         if (!udpServer.clients[from].connected) continue;
+        if (udpServer.clients[from].botSlot) continue;
 
         /* One tick's worth of credit, banked up to the burst depth. Pass 1
          * runs exactly once per tick in every server state, so this is the
@@ -341,6 +343,7 @@ void serverPumpVoice(ServerSim *sim) {
         int t, f;
 
         if (!udpServer.clients[to].connected) continue;
+        if (udpServer.clients[to].botSlot) continue;
 
         for (t = 0; t < talkerCount; t++) {
             int talker = talkers[t].slot;

@@ -1312,9 +1312,8 @@ void lobbyChooseMapRenderWindow(ClientSim *cs, SDL_Renderer *renderer,
     /* Master toggle for the bottom-right corner clamp. When false
      * the chooser is allowed to extend past the lobby's bottom-right
      * (only the top-left is held inside the gutter, so the title bar
-     * can always be grabbed). User asked for this behind a flag so
-     * the previous "snap fully inside on resize" behaviour can be
-     * re-enabled by flipping it back to true. */
+     * can always be grabbed). Set it to true to snap the chooser
+     * fully inside on resize. */
     static const bool kClampBottomRightInside = false;
 
     static ImVec2 s_lastWinPos(-1.0f, -1.0f);

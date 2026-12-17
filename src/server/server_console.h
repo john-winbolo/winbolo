@@ -71,6 +71,29 @@ typedef struct {
    * bot's Lua tables. May be NULL, in which case the commands say the
    * report is not available. Last, for the reason given above. */
   void (*memReport)(bool deep);
+  /* pausebots / resumebots / pausegame / resumegame — turn a manual pause
+   * on or off. target 0 = the bots, 1 = the whole game (SimPauseTarget in
+   * server_sim.h). resumegame also starts the countdown that ends a
+   * player's pause. Writes one line into msg saying what changed. May be
+   * NULL, in which case the commands say pausing is not available. Last,
+   * for the reason given above. */
+  void (*setPause)(int target, bool paused, char *msg, size_t msgLen);
+  /* pausestatus / botstatus — write the pause state, one line, into msg.
+   * May be NULL. Last, for the reason given above. */
+  void (*pauseStatus)(char *msg, size_t msgLen);
+  /* bot <n> difficulty <easy|medium|hard> / bot <n> brain <index> — change
+   * one bot seat's settings, as the lobby's bot popup does. `what` is
+   * "difficulty" or "brain" and `value` the word after it. Writes one line
+   * into msg either way. May be NULL, in which case the command says it is
+   * not available. Last, for the reason given above. */
+  bool (*botSet)(int player, const char *what, const char *value,
+                 char *msg, size_t msgLen);
+  /* cleardebug / brainmerge <session dir> <host dir> — the brain-debug
+   * recordings. `line` is the whole line with the operator's
+   * capitalisation (the paths need it). Writes one line into msg either
+   * way. May be NULL, in which case the commands say they are not
+   * available. Last, for the reason given above. */
+  bool (*debugCmd)(const char *line, char *msg, size_t msgLen);
 } ServerConsoleOps;
 
 /* Lower-case `s` in place. */

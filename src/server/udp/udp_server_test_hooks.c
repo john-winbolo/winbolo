@@ -351,7 +351,7 @@ bool transportUdpServerTestPeekChannelReset(int slot, uint32_t *ch0Baseline,
 
 #ifdef WB_FUZZ
 /* ================================================================
- * Fuzz-only dispatcher seam (hardening plan §1.2, tier 2)
+ * Fuzz-only dispatcher seam
  *
  * Feeds serverProcessPacket attacker-controlled bytes directly —
  * no socket, no recv thread. Compiled only under -DWB_FUZZ (the dedicated
@@ -455,8 +455,10 @@ void transportUdpServerFuzzInit(ServerSim *sim) {
      * way serverInstanceTick holds it in production. Idempotent. */
     threadsCreate(true);
     udpServerFreeScriptUploadBufs();  /* the memset would lose them */
+    serverBotHostsFree();             /* and the Bot Hosts' buffers */
     memset(&udpServer, 0, sizeof(udpServer));
     memset(punchQueue, 0, sizeof(punchQueue));
+    serverBotHostsReset();
     udpServer.sock = INVALID_SOCKET;
     udpServer.sockFamily = AF_INET;
     udpServer.running = true;

@@ -12,6 +12,12 @@
  *  overview hosts render labels through one body; the
  *  position maths stayed with each host, everything the
  *  label *is* moved here.
+ *
+ *  Nothing here asks about a player: the caller's
+ *  TankLabelFacts says it. The calls that remain are for
+ *  pictures — a country code's flag, the bot chip in its
+ *  ally or enemy colour, a voice glyph at a size — and the
+ *  render-thread check.
  *********************************************************/
 
 #include <ctype.h>
@@ -19,14 +25,9 @@
 
 #include "tank_label.h"
 #include "flags.h"           /* flagsGetSurface */
-#include "sdl3imgui.h"       /* sdl3ImguiPlayerIsBot, sdl3ImguiPlayerIsAlly,
-                                sdl3ImguiGetBotIconSurface,
-                                the voice-state accessors and MicIconGlyph */
-#include "sdl3draw_status.h" /* sdl3DrawOnRenderThread, the mic-icon setting */
-#if defined(WINBOLO_VOICE)
-#include "../voice.h"        /* who is talking, and who this client has muted */
-#include "player_flags.h"    /* PLAYER_FLAG_HAS_MIC, PLAYER_FLAG_VOICE_MUTED */
-#endif
+#include "sdl3imgui.h"       /* sdl3ImguiGetBotIconSurface, MicIconGlyph and
+                                sdl3ImguiCreateMicIconSurface */
+#include "sdl3draw_status.h" /* sdl3DrawOnRenderThread */
 
 /* The grey a tank label's name is drawn at — bright enough to read over dark
  * sea, short of white so it does not glare over sand. What a ping name is
@@ -43,57 +44,20 @@
 #define TANK_LABEL_VOICE_ALPHA      255
 #define TANK_LABEL_VOICE_ALPHA_DIM  200
 
-/* What a player's voice state puts beside their tank, or nothing. */
-typedef enum {
-    TANK_VOICE_NONE,
-    TANK_VOICE_TALKING,      /* plain speaker */
-    TANK_VOICE_SELF_MUTED    /* barred microphone, dimmed */
-} TankVoiceIcon;
-
-/* Resolved in renderPlayerMicCell's precedence order, so the map and the
- * players panel never disagree about which state a player is in. Three of the
- * panel's five states draw nothing here: an icon beside every player all the
- * time is clutter mid-fight, and talking and self-muted are the two worth
- * interrupting the map for.
- *
- * A limit this inherits rather than introduces: in a running game the server
- * strips the microphone bits for players this client is not allied with
- * (server_sim_snapshot.c), mirroring where voice is actually routed. An
- * enemy's no-microphone and self-muted states are therefore not known here
- * and read as blank. */
-static TankVoiceIcon tankVoiceIconFor(BYTE playerNum) {
-    uint8_t flags = sdl3ImguiPlayerFlags(playerNum);
-
-    /* A player this client has muted draws nothing, in every state. What is
-     * worth marking beside a tank is someone saying something now, and for a
-     * muted player that cannot be known here: their audio never reaches this
-     * client, and the server's talking set is published in the lobby and the
-     * countdown only — deliberately, because broadcasting it in a running game
-     * would tell a player that an enemy is speaking. Their row in the players
-     * panel is where being muted is shown, and where the click that undoes it
-     * lives. Checked first, so a player who is muted here and self-muted at
-     * their end draws nothing either. */
-    if (voiceIsPlayerMuted((int)playerNum))         return TANK_VOICE_NONE;
-    if ((flags & PLAYER_FLAG_HAS_MIC) == 0)         return TANK_VOICE_NONE;
-    if ((voiceGetTalkingMap() & ((PlayerBitMap)1u << playerNum)) != 0)
-                                                    return TANK_VOICE_TALKING;
-    if ((flags & PLAYER_FLAG_VOICE_MUTED) != 0)     return TANK_VOICE_SELF_MUTED;
-    return TANK_VOICE_NONE;
-}
-
 /* Textured per renderer beside the cached name and icon, and rasterized at
  * the height it is drawn at rather than scaled to it: the barred microphone
  * cuts its slash as thin negative space, and a draw-time downscale averages it
  * into grey until the icon stops reading as barred. Unlike the name and the
  * flag these are not part of the per-label rebuild — a player's voice state
- * changes from frame to frame, while the cache is keyed on the label string —
+ * changes from frame to frame, while the cache is keyed on the label string
+ * and the icon's facts —
  * so the size is the key instead: one that holds re-rasterizes nothing, and a
  * font or zoom change re-rasterizes once.
  *
  * The tint is set once here rather than per draw, because each texture serves
  * exactly one state. */
 static SDL_Texture *voiceTexFor(TankLabelCache *c, SDL_Renderer *r,
-                                TankVoiceIcon which, int px) {
+                                TankLabelVoice which, int px) {
     SDL_Texture **slot;
     MicIconGlyph  glyph;
     SDL_Surface  *surf;
@@ -105,7 +69,7 @@ static SDL_Texture *voiceTexFor(TankLabelCache *c, SDL_Renderer *r,
     }
 
     switch (which) {
-        case TANK_VOICE_SELF_MUTED:
+        case TANK_LABEL_VOICE_SELF_MUTED:
             slot = &c->micMutedTex; glyph = MIC_GLYPH_MIC_MUTED; break;
         default:
             slot = &c->speakerTex;  glyph = MIC_GLYPH_SPEAKER;   break;
@@ -126,7 +90,7 @@ static SDL_Texture *voiceTexFor(TankLabelCache *c, SDL_Renderer *r,
      * carry itself. Talking is drawn at full strength, self-muted a step below
      * it. */
     switch (which) {
-        case TANK_VOICE_SELF_MUTED:
+        case TANK_LABEL_VOICE_SELF_MUTED:
             SDL_SetTextureAlphaMod(*slot, TANK_LABEL_VOICE_ALPHA_DIM);
             break;
         default:
@@ -137,11 +101,12 @@ static SDL_Texture *voiceTexFor(TankLabelCache *c, SDL_Renderer *r,
 }
 #endif
 
-/* Rebuild the cached textures for one player when the label string changed.
- * Also decides, once per change, whether an icon rides beside the name. */
+/* Rebuild the cached textures for one player when the label string or a fact
+ * the icon is decided by changed. Also decides, once per change, whether an
+ * icon rides beside the name. */
 static void tankLabelRebuild(TankLabelCache *c, SDL_Renderer *r,
                              TTF_Font *font, const char *label,
-                             BYTE playerNum) {
+                             BYTE playerNum, const TankLabelFacts *facts) {
     if (c->nameTex[playerNum]) {
         SDL_DestroyTexture(c->nameTex[playerNum]);
         c->nameTex[playerNum] = NULL;
@@ -172,18 +137,19 @@ static void tankLabelRebuild(TankLabelCache *c, SDL_Renderer *r,
      * The chip rides with the label length, though, as a person's flag
      * does: a short label is the bare name for everyone. A bot's label text
      * is the same in both lengths, so the length is kept beside the icon
-     * and tankLabelNameTex rebuilds when it changes. */
+     * and tankLabelNameTex rebuilds when it changes. So are the bot and
+     * ally facts, which pick the chip and its colour. */
     char nameOnly[TANK_LABEL_NAME_LEN];
     strncpy(nameOnly, label, TANK_LABEL_NAME_LEN - 1);
     nameOnly[TANK_LABEL_NAME_LEN - 1] = '\0';
 
     SDL_Surface *iconSurf = NULL;
     char *at = strrchr(nameOnly, '@');
-    bool longLabels = sdl3ImguiTankLabelsLong();
-    c->longLabels[playerNum] = longLabels;
-    if (longLabels && sdl3ImguiPlayerIsBot(playerNum) &&
-        (iconSurf = sdl3ImguiGetBotIconSurface(
-             sdl3ImguiPlayerIsAlly(playerNum))) != NULL) {
+    c->longLabels[playerNum] = facts->longLabels;
+    c->isBot[playerNum]      = facts->isBot;
+    c->isAlly[playerNum]     = facts->isAlly;
+    if (facts->longLabels && facts->isBot &&
+        (iconSurf = sdl3ImguiGetBotIconSurface(facts->isAlly)) != NULL) {
         /* Drop a location if the label still carries one: a bot showing a
          * chip has nothing to add by also naming where it is not from. */
         if (at) *at = '\0';
@@ -231,7 +197,8 @@ static void tankLabelRebuild(TankLabelCache *c, SDL_Renderer *r,
  * texture is stale. */
 static SDL_Texture *tankLabelNameTex(TankLabelCache *c, SDL_Renderer *r,
                                      TTF_Font *font, const char *label,
-                                     BYTE playerNum) {
+                                     BYTE playerNum,
+                                     const TankLabelFacts *facts) {
     /* A zoom change reopens the fonts; a pop-out close/reopen changes the
      * renderer. Either way every cached texture is stale at once.
      *
@@ -251,20 +218,23 @@ static SDL_Texture *tankLabelNameTex(TankLabelCache *c, SDL_Renderer *r,
     if (!font) return NULL;
 
     if (strncmp(c->str[playerNum], label, TANK_LABEL_NAME_LEN - 1) != 0 ||
-        c->longLabels[playerNum] != sdl3ImguiTankLabelsLong()) {
-        tankLabelRebuild(c, r, font, label, playerNum);
+        c->longLabels[playerNum] != facts->longLabels ||
+        c->isBot[playerNum]      != facts->isBot ||
+        c->isAlly[playerNum]     != facts->isAlly) {
+        tankLabelRebuild(c, r, font, label, playerNum, facts);
     }
     return c->nameTex[playerNum];
 }
 
 bool tankLabelDraw(TankLabelCache *c, SDL_Renderer *r, TTF_Font *font,
                    const char *label, BYTE playerNum,
+                   const TankLabelFacts *facts,
                    float x, float y, float scale) {
     SDL_assert(sdl3DrawOnRenderThread());
-    if (!r || !label || label[0] == '\0') return false;
+    if (!r || !label || label[0] == '\0' || !facts) return false;
     if (playerNum >= MAX_TANKS) return false;
 
-    SDL_Texture *tex = tankLabelNameTex(c, r, font, label, playerNum);
+    SDL_Texture *tex = tankLabelNameTex(c, r, font, label, playerNum, facts);
     if (!tex) return false;
 
     float texW = 0.0f, texH = 0.0f;
@@ -308,9 +278,9 @@ bool tankLabelDraw(TankLabelCache *c, SDL_Renderer *r, TTF_Font *font,
      * the name when there was none. Never over our own tank: the game view's
      * own-microphone indicator carries that in game and the players list
      * carries it in the lobby, so a third copy here would say nothing new. */
-    if (sdl3DrawStatusGetShowMicIcons() && !sdl3ImguiPlayerIsSelf(playerNum)) {
-        TankVoiceIcon which = tankVoiceIconFor(playerNum);
-        if (which != TANK_VOICE_NONE) {
+    if (facts->showMicIcons && !facts->isSelf) {
+        TankLabelVoice which = facts->voice;
+        if (which != TANK_LABEL_VOICE_NONE) {
             /* The glyphs are square, at the flag's height. Drawn at the
              * texture's own size rather than the size asked for — the same
              * number unless the rasterizer clamped it, and either way nothing
@@ -343,13 +313,16 @@ bool tankLabelDrawNameCentred(TankLabelCache *c, SDL_Renderer *r,
                               TTF_Font *font, const char *name, BYTE playerNum,
                               float cx, float y, float scale, float alpha,
                               Uint8 grey) {
+    /* No icon is drawn here, so none is decided: the name is built as a
+     * human's with short labels, which leaves a bare name as it is. */
+    static const TankLabelFacts noFacts;
     SDL_assert(sdl3DrawOnRenderThread());
     if (!r || !name || name[0] == '\0') return false;
     if (playerNum >= MAX_TANKS) return false;
     if (alpha <= 0.0f) return false;
     if (alpha > 1.0f) alpha = 1.0f;
 
-    SDL_Texture *tex = tankLabelNameTex(c, r, font, name, playerNum);
+    SDL_Texture *tex = tankLabelNameTex(c, r, font, name, playerNum, &noFacts);
     if (!tex) return false;
 
     float texW = 0.0f, texH = 0.0f;

@@ -160,12 +160,14 @@ void srvSendTo(const uint8_t *buf, int len, const BoloAddr *addr) {
  * skip the source lookup srvSendTo makes: it reads the client and spectator
  * tables, which another thread may change under the mutex. The system picks
  * the source. They still pass through the outbound impairment layer, by the
- * same srvImpairPeer rule as srvSendTo: with lanonly=1 the tracker, an
- * Internet peer, gets no test lag. srvImpairPeer reads only the impairment
- * settings and the -bothosts list, both set before the server starts. */
+ * same address rule as srvSendTo: with lanonly=1 the tracker, an Internet
+ * peer, gets no test lag. srvImpairPeerFixed reads only the impairment
+ * settings and the -bothosts list, both set before the server starts; it
+ * leaves out srvImpairPeer's look at the connected Bot Hosts and clients,
+ * which another thread may change under the mutex. */
 void srvSendToNoSource(const uint8_t *buf, int len, const BoloAddr *addr) {
     if (netImpairEnabled(&srvImpairOut) &&
-        srvImpairPeer(&srvImpairOut, addr) &&
+        srvImpairPeerFixed(&srvImpairOut, addr) &&
         netImpairOffer(&srvImpairOut, buf, len, addr, srvNow())) {
         return;
     }
@@ -221,8 +223,10 @@ bool transportUdpServerCreate(unsigned short port,
     /* The memset below would lose any script buffer a server that was never
      * destroyed still holds. */
     udpServerFreeScriptUploadBufs();
+    serverBotHostsFree();             /* and the Bot Hosts' buffers */
     memset(&udpServer, 0, sizeof(udpServer));
     memset(punchQueue, 0, sizeof(punchQueue));
+    serverBotHostsReset();
     udpServerTrackerAddrCacheReset();
 
     udpServer.sockFamily = AF_INET;
@@ -326,6 +330,7 @@ bool transportUdpServerCreate(unsigned short port,
         udpServer.clients[i].claimDesiredName[0] = '\0';
         udpServer.clients[i].inboundCmdSeq = 0;
         udpServer.clients[i].controlSub = SUBSCRIBER_HANDLE_INVALID;
+        udpServerClearWebIdentity(i);
         memset(&udpServer.mapDownload[i], 0, sizeof(ClientMapDownload));
         udpServer.controlSyncInProgress[i] = false;
         /* No slot is this transport's until someone joins it. The sim can
@@ -381,6 +386,10 @@ void transportUdpServerDestroy(void) {
     /* Stop recv thread before touching the socket */
     udpServerRecvThreadStop();
 
+    /* The Bot Hosts, while the sim and the client slots are still here:
+     * their bots think in this process again and their memory is freed. */
+    serverBotHostsShutdown(serverSimGetActive());
+
     /* Publish first so the per-client subscriber encodes and unicasts
      * PACKET_SERVER_SHUTDOWN while the socket is still open, then close. */
     if (udpServer.sock != INVALID_SOCKET) {
@@ -409,6 +418,7 @@ void transportUdpServerDestroy(void) {
             udpServer.clients[i].nameStickySuffix = false;
             udpServer.clients[i].claimPending = false;
             udpServer.clients[i].claimDesiredName[0] = '\0';
+            udpServerClearWebIdentity(i);
             /* The sim can be ticked on without this transport (a host that
              * drops back to single player), so give every copy back to the
              * tick as the server goes down. */
@@ -431,15 +441,6 @@ void transportUdpServerDestroy(void) {
 
 uint32_t transportUdpServerGetTickCount(void) {
     return udpServer.tickCount;
-}
-
-bool transportUdpServerHasAnyClient(void) {
-    int i;
-    if (!udpServer.running) return false;
-    for (i = 0; i < MAX_TANKS; i++) {
-        if (udpServer.clients[i].connected) return true;
-    }
-    return false;
 }
 
 void transportUdpServerOnGameStart(ServerSim *sim) {
@@ -927,8 +928,12 @@ void transportUdpServerDrainEvents(ServerSim *sim) {
                     if (sourcePlayer & 0x80) {
                         /* Tank mine — broadcast to all */
                     } else {
-                        /* LGM mine — only placer and allies */
-                        if (c != sourcePlayer && !playersIsAllie(&serverSimGetGameSim(sim)->plyrs, (BYTE)c, sourcePlayer)) {
+                        /* LGM mine — only placer and allies. A full-view
+                         * Bot Host bot reads every mine, as an in-process
+                         * full-view bot reads them from the server map. */
+                        if (c != sourcePlayer &&
+                            !(udpServer.clients[c].botSlot && !culled) &&
+                            !playersIsAllie(&serverSimGetGameSim(sim)->plyrs, (BYTE)c, sourcePlayer)) {
                             continue;
                         }
                     }
@@ -1101,6 +1106,11 @@ void transportUdpServerCheckTimeouts(ServerSim *sim) {
                       i,
                       (unsigned)(udpServer.tickCount - udpServer.clients[i].lastReceivedTick),
                       (int)CLIENT_TIMEOUT_TICKS);
+            if (udpServer.clients[i].botSlot) {
+                /* The bot stays; its brain comes back in-process. */
+                serverBotSlotLost(sim, i, "timed out");
+                continue;
+            }
             serverCleanupMapDownload(i);
             serverDisconnectClient(sim, i, FALSE);
             serverSimRemovePlayer(sim, (BYTE)i);
@@ -1109,7 +1119,16 @@ void transportUdpServerCheckTimeouts(ServerSim *sim) {
                 (serverSimGetState(sim) == serverStateLobby || serverSimGetState(sim) == serverStateCountdown)) {
                 serverSimPublishLobbySlot(sim, (BYTE)i);
             }
+            continue;
         }
+
+        /* Keep a web slot's join code alive, and pick up the key a game
+         * gives it if its first verify did not answer. After the timeout
+         * check, so a slot that has just gone is never verified: each verify
+         * tells WinBolo.net the player is still in the game. This sweep runs
+         * in every server state, so the code is verified in the lobby as
+         * well as in a game. */
+        udpServerWebKeepAlive((BYTE)i);
     }
 
     /* Seed connected spectators outside running too (lobby / countdown /
@@ -1133,6 +1152,11 @@ void transportUdpServerCheckTimeouts(ServerSim *sim) {
             serverDisconnectSpectator(sim, i, false);
         }
     }
+
+    /* Bot Host connections, bot seat placement and the hosts' channels. */
+    serverServiceBotHosts(sim);
+    /* Every bot's think timing for the clients' System Info. */
+    serverServiceBotTiming(sim);
 }
 
 
@@ -1140,7 +1164,8 @@ int transportUdpServerGetClientCount(void) {
     int count = 0;
     int i;
     for (i = 0; i < MAX_TANKS; i++) {
-        if (udpServer.clients[i].connected) count++;
+        if (udpServer.clients[i].connected &&
+            !udpServer.clients[i].botSlot) count++;
     }
     return count;
 }
@@ -1157,13 +1182,40 @@ int transportUdpServerGetSpectatorCount(void) {
 uint16_t transportUdpServerGetClientPing(BYTE playerNum) {
     if (playerNum >= MAX_TANKS) return 0;
     if (!udpServer.clients[playerNum].connected) return 0;
+    /* An in-process bot shows no ping; a Bot Host bot shows the same. */
+    if (udpServer.clients[playerNum].botSlot) return 0;
     return udpServer.clients[playerNum].pingMs;
+}
+
+uint16_t transportUdpServerGetLagCompPingMs(BYTE playerNum) {
+    const BotHostSeat *seat;
+    const BotHostConn *hc;
+    double ms;
+    if (playerNum >= MAX_TANKS) return 0;
+    if (!udpServer.clients[playerNum].connected) return 0;
+    if (!udpServer.clients[playerNum].botSlot) {
+        return udpServer.clients[playerNum].pingMs;
+    }
+    /* A Bot Host bot. Only once its brain thinks on the host do its inputs
+     * come from there; before that (PENDING, BOUND) they come from the
+     * server's own process, with no delay. */
+    seat = &udpServer.botSeats[playerNum];
+    if (seat->state != BOT_SEAT_REMOTE || seat->host < 0 ||
+        seat->host >= MAX_BOT_HOSTS) {
+        return 0;
+    }
+    hc = &udpServer.botHosts[seat->host];
+    if (!hc->connected || !hc->lagKnown || !(hc->lagMs >= 0.0)) return 0;
+    ms = hc->lagMs + 0.5;
+    if (ms > 65534.0) ms = 65534.0;
+    return (uint16_t)ms;
 }
 
 bool transportUdpServerGetClientAddrStr(BYTE playerNum, char *out, size_t outLen) {
     if (out == NULL || outLen == 0) return false;
     out[0] = '\0';
-    if (playerNum >= MAX_TANKS || !udpServer.clients[playerNum].connected) {
+    if (playerNum >= MAX_TANKS || !udpServer.clients[playerNum].connected ||
+        udpServer.clients[playerNum].botSlot) {
         return false;
     }
     const BoloAddr *a = &udpServer.clients[playerNum].addr;

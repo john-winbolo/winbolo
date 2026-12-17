@@ -44,11 +44,10 @@
 #include "server_lifecycle.h"
 #include "server_dedicated_log.h"
 
-/* Module-private log state. Formerly extern globals owned by
- * servermain.c (fileName/isLogging/dontSendLog); made private in Phase 2a
- * so the module is self-contained and linkable outside WinBoloDS. The GUI
- * client defines its own unrelated fileName[], so these must NOT be
- * externs. servermain reads s_isLogging/s_logFileName back through
+/* Module-private log state, so the module is self-contained and linkable
+ * outside WinBoloDS. The GUI client defines its own unrelated fileName[], so
+ * these must NOT be externs. servermain reads s_isLogging/s_logFileName
+ * back through
  * serverDedicatedLogIsActive()/serverDedicatedLogCurrentFile() for its
  * teardown upload; s_dontSendLog arrives via serverDedicatedLogInstall(). */
 static char s_logFileName[512];
@@ -135,8 +134,7 @@ static bool s_lastSettingsValid = FALSE;
 static void serverDedicatedLogRenameForMap(ServerSim *sim);
 
 /* Generate a log file name from the current time and map name into
- * outFileName ("YYYYMMDDtHHMMSS_<map>", spaces → underscores). Moved from
- * servermain.c in Phase 2a so the module owns its own auto-naming. */
+ * outFileName ("YYYYMMDDtHHMMSS_<map>", spaces → underscores). */
 static void serverDedicatedLogMakeAutoName(char *outFileName, const char *mapName) {
     time_t t;
     struct tm *tmt;
@@ -616,6 +614,10 @@ void serverDedicatedLogSetServeMode(int mode) {
         return;
     }
     s_serveMode = mode;
+}
+
+void serverDedicatedLogSetBotHostData(bool on) {
+    transportUdpServerSetBotHostRecord(on);
 }
 
 /* RoundLogSource::serveEnabled. Auto resolves here rather than at install
