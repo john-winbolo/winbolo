@@ -3002,9 +3002,13 @@ local function send_refused(state, world, info, now, site, x, y, job, quiet)
   local ds_free = site == "place_pill" and C.DEFEND_DEAD_SUPPORT
                   and not C.DEFEND_DEAD_SUPPORT_KEEPOUT
                   and state.builder and state.builder.dead_support
+  -- C.FIREFIGHT_SEND_CHECKS: state._ff_full_check is set while the
+  -- emergency drop asks about a firefight / base square or a guard spot
+  -- beyond FIREFIGHT_PANIC_EXEMPT_RADIUS: no _place_forced exemption then.
+  local forced_free = site == "place_pill" and g and g._place_forced
+                      and not (C.FIREFIGHT_SEND_CHECKS and state._ff_full_check)
   if C.BUILDER_ENEMY_TANK_KEEPOUT and not ds_free
-     and not (g and (g.kind == "pill_place"
-                     or (site == "place_pill" and g._place_forced)))
+     and not (g and (g.kind == "pill_place" or forced_free))
      and require("builder_keepout").deny(state, info, now, site, x, y) then
     state._builder_no_dispatch = { tick = now, why = "enemy_keepout",
                                    site = site,
@@ -3932,7 +3936,12 @@ M._decide_inner = function(state, world, info, now)
       if et then
         local saved = state._builder_no_dispatch
         local function quiet(site, x, y, job)
-          return send_refused(state, world, info, now, site, x, y, job, true)
+          -- C.FIREFIGHT_SEND_CHECKS: these squares get the full send checks
+          -- (keep-out and trip race too); a refused one is skipped.
+          state._ff_full_check = C.FIREFIGHT_SEND_CHECKS or nil
+          local r = send_refused(state, world, info, now, site, x, y, job, true)
+          state._ff_full_check = nil
+          return r
         end
         -- C.PANIC_DROP_BASE_GUARD: the goal named a square by our base
         -- (goals.lua). The base squares go through the send check first;
@@ -3996,7 +4005,27 @@ M._decide_inner = function(state, world, info, now)
         end
         state._builder_no_dispatch = saved
       end
-      if refuse("place_pill", px, py) then return nil end
+      -- C.FIREFIGHT_SEND_CHECKS: the guard spot is the fallback. Within
+      -- FIREFIGHT_PANIC_EXEMPT_RADIUS (euclid squares) of the tank it keeps
+      -- the emergency exemption; farther out it gets the full send checks,
+      -- and a refused one keeps the pill in the tank this tick.
+      local ff_far = false
+      if C.FIREFIGHT_SEND_CHECKS and g and g._place_forced then
+        local tmx, tmy = bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8)
+        local gd = math.sqrt((px - tmx) ^ 2 + (py - tmy) ^ 2)
+        ff_far = gd > (C.FIREFIGHT_PANIC_EXEMPT_RADIUS or 2.0) + 1e-9
+        local fkey = string.format("%d,%d,%d,%d,%s", px, py, tmx, tmy, tostring(ff_far))
+        if b._ff_send_log ~= fkey then
+          b._ff_send_log = fkey
+          print2(string.format("FIREFIGHT_SEND_CHECKS t=%d guard=(%d,%d) tank=(%d,%d) dist=%.2f radius=%.1f -> %s",
+            now, px, py, tmx, tmy, gd, C.FIREFIGHT_PANIC_EXEMPT_RADIUS or 2.0,
+            ff_far and "full send checks" or "emergency exemption"))
+        end
+      end
+      state._ff_full_check = ff_far or nil
+      local gref = refuse("place_pill", px, py)
+      state._ff_full_check = nil
+      if gref then return nil end
       log.reason("build", { mode = "place_pill", why = "placing pill",
                              pill_mx = px, pill_my = py })
       return { x = px, y = py, action = BUILDMODE_PBOX }

@@ -96,7 +96,8 @@ function M.enemies(state, info)
         local r, kind = M.radius(info, e.id)
         list[#list + 1] = { mx = e.mx, my = e.my, pn = e.id, r = r, kind = kind,
                             wx = e.wx and e.wx / 256 or e.mx + 0.5,
-                            wy = e.wy and e.wy / 256 or e.my + 0.5 }
+                            wy = e.wy and e.wy / 256 or e.my + 0.5,
+                            dir = e.obj and e.obj.direction }
       end
     end
   else
@@ -106,7 +107,7 @@ function M.enemies(state, info)
         local r, kind = M.radius(info, ob.idnum)
         list[#list + 1] = { mx = bit.rshift(ob.x, 8), my = bit.rshift(ob.y, 8),
                             pn = ob.idnum, r = r, kind = kind,
-                            wx = ob.x / 256, wy = ob.y / 256 }
+                            wx = ob.x / 256, wy = ob.y / 256, dir = ob.direction }
       end
     end
   end
@@ -124,10 +125,10 @@ end
 -- sightings) and by race_list (from M.enemies). An entry older than the
 -- window is dropped. The keep-out (M.check) and the placement scan
 -- (M.cand_ctx) still see only tanks in view.
-local function seen_put(mem, pn, mx, my, wx, wy, now)
+local function seen_put(mem, pn, mx, my, wx, wy, now, dir)
   local r = mem[pn]
   if not r then r = {}; mem[pn] = r end
-  r.tick, r.mx, r.my, r.wx, r.wy = now, mx, my, wx, wy
+  r.tick, r.mx, r.my, r.wx, r.wy, r.dir = now, mx, my, wx, wy, dir
 end
 
 local function seen_prune(mem, now)
@@ -147,7 +148,8 @@ function M.remember(state, now, et)
     local e = et[i]
     if e.id ~= nil and e.mx and e.my then
       seen_put(mem, e.id, e.mx, e.my,
-               e.wx and e.wx / 256 or e.mx + 0.5, e.wy and e.wy / 256 or e.my + 0.5, now)
+               e.wx and e.wx / 256 or e.mx + 0.5, e.wy and e.wy / 256 or e.my + 0.5, now,
+               e.obj and e.obj.direction)
     end
   end
   seen_prune(mem, now)
@@ -173,7 +175,7 @@ local function race_list(state, info, list)
       local e = list[i]
       if e.pn ~= nil then
         inview[e.pn] = true
-        seen_put(mem, e.pn, e.mx, e.my, e.wx, e.wy, now)
+        seen_put(mem, e.pn, e.mx, e.my, e.wx, e.wy, now, e.dir)
       end
     end
   end
@@ -191,7 +193,7 @@ local function race_list(state, info, list)
       local m = mem[pn]
       local r, kind = M.radius(info, pn)
       out[#out + 1] = { mx = m.mx, my = m.my, pn = pn, r = r, kind = kind,
-                        wx = m.wx, wy = m.wy, mem = true, seen_t = m.tick }
+                        wx = m.wx, wy = m.wy, mem = true, seen_t = m.tick, dir = m.dir }
     end
   end
   state._btr_mlist = { tick = now, info = info, src = list, list = out }
@@ -824,11 +826,12 @@ end
 
 -- true = the enemy at (px, py) (tiles) cannot reach gun range of any trip
 -- tile by that tile's tick at speed vmax (wu/tick).
-function race.far(px, py, tiles, gun, vmax)
+function race.far(px, py, tiles, gun, vmax, margin)
+  margin = margin or 0   -- C.TRIP_RACE_LAND_TIME: the margin is drive time too
   for k = 1, #tiles do
     local tl = tiles[k]
     local dx, dy = tl[1] + 0.5 - px, tl[2] + 0.5 - py
-    if math.sqrt(dx * dx + dy * dy) - gun <= vmax * tl[3] / 256 then return false end
+    if math.sqrt(dx * dx + dy * dy) - gun <= vmax * (tl[3] + margin) / 256 then return false end
   end
   return true
 end
@@ -1012,11 +1015,87 @@ function race.load_union(world, centres)
   return nu
 end
 
+-- C.TRIP_RACE_LAND_TIME: the engine turn (tank.c tankTurn) of need
+-- bradians at turn rate rate: the first 6 ticks at rate / 8, then rate.
+local function turn_ticks(need, rate)
+  if need <= 0 then return 0 end
+  if rate <= 0 then return math.huge end
+  if need <= 0.75 * rate then return 8 * need / rate end
+  return 6 + (need - 0.75 * rate) / rate
+end
+race.turn_ticks = turn_ticks
+
+-- mapGetTurnRate (bolo_map.h MAP_TURN_T*) by brain terrain type; a pill or
+-- base square (no drive) is not a firing square anyway.
+local TURN_RATE = { [C.T_GRASS or 7] = 1, [C.T_ROAD or 4] = 1, [C.T_FOREST or 5] = 0.5,
+                    [C.T_SWAMP or 2] = 0.25, [C.T_CRATER or 3] = 0.25,
+                    [C.T_RUBBLE or 6] = 0.25, [C.T_RIVER or 1] = 0.25,
+                    [C.T_BOAT or 9] = 1, [C.T_DEEPSEA or 10] = 0.5 }
+
+-- C.TRIP_RACE_LAND_TIME: T_land for a shot from square (fx, fy), reached
+-- at drive tick a, at square (sx, sy) by a tank heading dir (bradians, 0 =
+-- north, clockwise; nil = unknown: no turn). See the constants.lua note.
+function race.land_tick(a, fx, fy, sx, sy, dir)
+  local dx, dy = sx - fx, sy - fy
+  local d = math.sqrt(dx * dx + dy * dy)
+  local tt = 0
+  if dir and d > 0 then
+    local brg = math.atan2(dx, -dy) * 128 / math.pi
+    local diff = math.abs((dir - brg + 128) % 256 - 128)
+    local tol = math.atan(0.5625 / d) * 128 / math.pi   -- R_hit 144 wu
+    local need = diff - tol
+    if need > 0 then
+      local tp = ttype(fx, fy)
+      tt = turn_ticks(need, (tp and TURN_RATE[tp]) or 1)
+    end
+  end
+  return math.max(a, tt) + 8 * d
+end
+
 -- The shooter for sample sm ({x, y, tick}) from flood reach ({[y*256+x] =
 -- arrival}): x, y, arrival of the earliest reached square (then the
 -- nearer) within gun range with a clear shot; nil = none.
-function race.shooter(world, reach, sm, gun)
+-- C.TRIP_RACE_LAND_TIME (dir = the enemy's heading, margin = M): the
+-- square with the earliest T_land (then the nearer) within gun range with
+-- a clear shot and T_land - M <= the sample tick; returns x, y, arrival,
+-- T_land.
+function race.shooter(world, reach, sm, gun, land, dir, margin)
   local sx, sy, st = sm[1], sm[2], sm[3]
+  if land then
+    local g = math.floor(gun)
+    local gun2 = gun * gun
+    local lim = st + (margin or 0)
+    local cand = {}
+    for dy = -g, g do
+      for dx = -g, g do
+        local d2 = dx * dx + dy * dy
+        if d2 <= gun2 then
+          local x, y = sx + dx, sy + dy
+          if x >= 0 and x <= 255 and y >= 0 and y <= 255 then
+            local a = reach[y * 256 + x]
+            if a and a <= lim then
+              local L = race.land_tick(a, x, y, sx, sy, dir)
+              if L <= lim then cand[#cand + 1] = { x, y, a, d2, L } end
+            end
+          end
+        end
+      end
+    end
+    table.sort(cand, function(p, q)
+      if p[5] ~= q[5] then return p[5] < q[5] end
+      if p[4] ~= q[4] then return p[4] < q[4] end
+      if p[2] ~= q[2] then return p[2] < q[2] end
+      return p[1] < q[1]
+    end)
+    for i = 1, #cand do
+      local c = cand[i]
+      if race.shot_clear(world, c[1] * 256 + 128, c[2] * 256 + 128,
+                         sx * 256 + 128, sy * 256 + 128) then
+        return c[1], c[2], c[3], c[5]
+      end
+    end
+    return nil
+  end
   local g = math.floor(gun)
   local gun2 = gun * gun
   local cand = {}
@@ -1055,8 +1134,9 @@ function race.log_reach(now, e, ce, mx, my, T, samples, hits, nd)
     local h = hits[k]
     ss[#ss + 1] = string.format("%d,%d@%d:%d", sm[1], sm[2], math.floor(sm[3] + 0.5), h and 1 or 0)
     if h then
-      hs[#hs + 1] = string.format("%d,%d@%d>%d,%d@%d", sm[1], sm[2], math.floor(sm[3] + 0.5),
-                                  h[1], h[2], math.floor(h[3] + 0.5))
+      hs[#hs + 1] = string.format("%d,%d@%d>%d,%d@%d%s", sm[1], sm[2], math.floor(sm[3] + 0.5),
+                                  h[1], h[2], math.floor(h[3] + 0.5),
+                                  h[4] and string.format("/L=%d", math.floor(h[4] + 0.5)) or "")
     end
   end
   local rs = {}
@@ -1068,8 +1148,10 @@ function race.log_reach(now, e, ce, mx, my, T, samples, hits, nd)
     rs[#rs + 1] = string.format("%d,%d@%d", q % 256, math.floor(q / 256), math.floor(ce.reach[q] + 0.5))
   end
   print2(string.format(
-    "BUILDER_TRIP_RACE_REACH t=%d enemy=p%s start=(%.1f,%.1f) pushed=(%.1f,%.1f) target=(%d,%d) cap=%d danger=%d/%d union=%d reached=%d flood_us=%d win_us=%d samples=%s shooters=%s reach=%s",
-    now or 0, tostring(e.pn), e.wx or ce.px, e.wy or ce.py, ce.px, ce.py, mx, my, math.floor(T + 0.5),
+    "BUILDER_TRIP_RACE_REACH t=%d enemy=p%s start=(%.1f,%.1f) pushed=(%.1f,%.1f) target=(%d,%d) cap=%d%s danger=%d/%d union=%d reached=%d flood_us=%d win_us=%d samples=%s shooters=%s reach=%s",
+    now or 0, tostring(e.pn), e.wx or ce.px, e.wy or ce.py, ce.px, ce.py, mx, my, math.floor((ce.t_flood or T) + 0.5),
+    C.TRIP_RACE_LAND_TIME and string.format(" land=M%g dir=%s", C.TRIP_RACE_LAND_MARGIN or 0,
+                                            e.dir and string.format("%.0f", e.dir) or "nil") or "",
     nd, #samples, ce.union or 0, ce.reach_n or 0, math.floor((ce.flood_us or 0) + 0.5),
     math.floor((ce.win_us or 0) + 0.5), table.concat(ss, ";"),
     #hs > 0 and table.concat(hs, ";") or "none", table.concat(rs, ";")))
@@ -1091,6 +1173,11 @@ function race.eval_reach(state, world, info, list, mx, my)
   local now = state and state.tick or 0
   local cache = race.drive_cache(state, now)
   local win_ticks = C.BUILDER_TRIP_RACE_CACHE_TICKS or 50
+  -- C.TRIP_RACE_LAND_TIME: the flood runs to the last sample plus the
+  -- margin (a shot that lands within the margin counts).
+  local land = C.TRIP_RACE_LAND_TIME and true or false
+  local margin = land and (C.TRIP_RACE_LAND_MARGIN or 0) or 0
+  local Tf = T + margin
   local kbase = (my * 256 + mx) * 65536
                 + bit.rshift(info.tanky, 8) * 256 + bit.rshift(info.tankx, 8)
   local can_flood = type(cpf_reach_flood) == "function"
@@ -1109,8 +1196,8 @@ function race.eval_reach(state, world, info, list, mx, my)
       ce = { tick = now, px = qx, py = qy, pushd = qd, pn = qn }
       cache[key] = ce
     end
-    local far = race.far(ce.px, ce.py, samples, gun, vmax)
-    local fresh = not far and can_flood and (ce.reach == nil or (ce.t_flood or -1) < T)
+    local far = race.far(ce.px, ce.py, samples, gun, vmax, margin)
+    local fresh = not far and can_flood and (ce.reach == nil or (ce.t_flood or -1) < Tf)
     if fresh then need = true end
     rows[i] = { e = e, ce = ce, far = far, fresh = fresh }
   end
@@ -1155,11 +1242,11 @@ function race.eval_reach(state, world, info, list, mx, my)
             if (pm.health or 0) > 0 and pm.mx then block[#block + 1] = pm.my * 256 + pm.mx end
           end
         end
-        ce.reach, ce.reach_n = cpf_reach_flood(math.floor(ce.px), math.floor(ce.py), T, speed, block,
+        ce.reach, ce.reach_n = cpf_reach_flood(math.floor(ce.px), math.floor(ce.py), Tf, speed, block,
                                                C.TRIP_RACE_REACH_TIME_ORDER and true or false)
         ce.flood_us = f0 and (clock() - f0) or 0
         ce.shoot = nil   -- a new flood: its shooters are stale
-        ce.win_us, ce.union, ce.t_flood = win_us, union, T
+        ce.win_us, ce.union, ce.t_flood = win_us, union, Tf
         n_flood = n_flood + 1
       end
       local sc = ce.shoot
@@ -1168,16 +1255,16 @@ function race.eval_reach(state, world, info, list, mx, my)
         local sm = samples[k]
         local key = (math.floor(sm[3] + 0.5) * 256 + sm[2]) * 256 + sm[1]
         local c = not race.nocache and sc[key]
-        local hx, hy, ha
-        if c and now >= c.tick and now - c.tick < win_ticks then
-          hx, hy, ha = c[1], c[2], c[3]
+        local hx, hy, ha, hl
+        if c and now >= c.tick and now - c.tick < win_ticks and c.land == land then
+          hx, hy, ha, hl = c[1], c[2], c[3], c[4]
         else
-          hx, hy, ha = race.shooter(world, ce.reach, sm, gun)
-          sc[key] = { hx or false, hy, ha, tick = now }
+          hx, hy, ha, hl = race.shooter(world, ce.reach, sm, gun, land, e.dir, margin)
+          sc[key] = { hx or false, hy, ha, hl, tick = now, land = land }
         end
         if hx then
           nd = nd + 1
-          hits[k] = { hx, hy, ha }
+          hits[k] = { hx, hy, ha, hl }
         end
       end
       if BRAIN_DEBUG_MODE then
@@ -1365,8 +1452,10 @@ function M.trip_log(state, now, job, mx, my, th, extra, key_ov)
   if not edge(state, "_btl_log", site, sub, key, now) then return end
   if th.race then
     print2(string.format(
-      "BUILDER_TRIP_RACE t=%d job=%s dest=(%d,%d) danger=%.2f (%d/%d) max=%.2f enemy=p%s%s push=%.1f shells=%d%s%s -> %s%s",
+      "BUILDER_TRIP_RACE t=%d job=%s dest=(%d,%d) danger=%.2f (%d/%d) max=%.2f%s enemy=p%s%s push=%.1f shells=%d%s%s -> %s%s",
       now or 0, site, mx, my, th.danger, th.nd, th.nt, C.BUILDER_TRIP_RACE_MAX_DANGER or 0.5,
+      (C.TRIP_RACE_LAND_TIME and C.BUILDER_TRIP_RACE_REACH)
+        and string.format(" land=M%g", C.TRIP_RACE_LAND_MARGIN or 0) or "",
       tostring(th.e.pn),
       -- C.BUILDER_TRIP_RACE_MEMORY: the worst enemy is a remembered tank
       -- (not in view): its last-seen tick and square.

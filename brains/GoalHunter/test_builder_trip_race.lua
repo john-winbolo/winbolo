@@ -25,6 +25,10 @@
 --      shooter round the end (no shot from the start), a red pill adds no
 --      danger, a green pill does not close squares, the danger union, the
 --      cache and the BUILDER_TRIP_RACE_REACH debug line.
+--  17. C.TRIP_RACE_LAND_TIME (sections 1..16 run with it off): the turn
+--      ticks (engine ramp), T_land (drive, turn, flight), heading toward
+--      vs away, the margin, never more danger than the reach race at
+--      margin 0, the log fields, the heading kept in the race memory.
 --  12. C.BUILDER_TRIP_RACE_FAST: knobs; the skip is exact (a skipped enemy
 --      has 0 danger in the full race); the same results as the full race
 --      on the cases above; the drive cache (no A* inside 50 ticks for the
@@ -261,7 +265,8 @@ local function tstate(enemies, pills)
   local et = {}
   for i, e in ipairs(enemies) do
     et[i] = { id = e[1], mx = e[2], my = e[3],
-              wx = e.wx or (e[2] * 256 + 128), wy = e.wy or (e[3] * 256 + 128) }
+              wx = e.wx or (e[2] * 256 + 128), wy = e.wy or (e[3] * 256 + 128),
+              obj = e.dir and { direction = e.dir } or nil }
   end
   local wp = {}
   for _, p in ipairs(pills or {}) do
@@ -311,6 +316,12 @@ do
 end
 -- Sections 1..14 test the A* race: REACH off until section 15.
 C.BUILDER_TRIP_RACE_REACH = false
+check("TRIP_RACE_LAND_TIME default true, margin set",
+      C.TRIP_RACE_LAND_TIME == true and type(C.TRIP_RACE_LAND_MARGIN) == "number")
+check("LAND_TIME off in KEEL and MAST",
+      C.PRESETS.keel.TRIP_RACE_LAND_TIME == false and C.PRESETS.mast.TRIP_RACE_LAND_TIME == false)
+-- Sections 1..16 test the reach race: LAND_TIME off until section 17.
+C.TRIP_RACE_LAND_TIME = false
 
 -- ── 1. timeline ──────────────────────────────────────────────────────────
 print("1. the builder's timeline")
@@ -1263,6 +1274,77 @@ do
   R.shooter = sh0
   rawset(gh_threat, "enemy_view_window", g0)
   _G.cpf_load_enemy_danger(0, 0, 0, nil)
+  clear_map()
+end
+
+-- ── 17. TRIP_RACE_LAND_TIME ──────────────────────────────────────────────
+print("17. LAND_TIME: a sample is danger when the shell can land by then")
+do
+  C.BUILDER_TRIP_RACE_REACH = true
+  local m0 = C.TRIP_RACE_LAND_MARGIN
+  clear_map(); LOG = {}
+  -- Turn ticks: the first 6 ticks at rate / 8, then the rate.
+  check("turn 0 = 0 ticks", R.turn_ticks(0, 1) == 0)
+  check("turn 0.5 on grass = 4 ticks (ramp)", near(R.turn_ticks(0.5, 1), 4))
+  check("turn 10 on grass = 6 + 9.25", near(R.turn_ticks(10, 1), 15.25))
+  check("turn 10 on swamp = 6 + 9.8125 / 0.25", near(R.turn_ticks(10, 0.25), 45.25))
+  -- T_land from (110,135) at (110,128): 7 squares, flight 56.
+  check("facing the target: drive + flight", near(R.land_tick(10, 110, 135, 110, 128, 0), 66))
+  check("heading unknown: no turn", near(R.land_tick(10, 110, 135, 110, 128, nil), 66))
+  local tol = math.atan(0.5625 / 7) * 128 / math.pi
+  check("facing away: turn 128 less the blast tolerance, then flight",
+        near(R.land_tick(10, 110, 135, 110, 128, 128), 6 + (128 - tol - 0.75) + 56))
+  check("a long drive hides the turn", near(R.land_tick(200, 110, 135, 110, 128, 128), 256))
+  -- Open grass, enemy 8 below the target: facing away has no more danger
+  -- than facing the target; a bigger margin has no less; margin 0 has no
+  -- more than the reach race.
+  local function nd(dir, land, margin)
+    C.TRIP_RACE_LAND_TIME = land
+    C.TRIP_RACE_LAND_MARGIN = margin
+    local st = tstate({ { 1, 110, 136, dir = dir } })
+    R.nocache = true
+    local r = BKO.trip(st, tinfo(), 110, 128)
+    R.nocache = nil
+    return r and r.nd or -1, r
+  end
+  local reach = nd(0, false, 0)
+  local tow0 = nd(0, true, 0)
+  local away0 = nd(128, true, 0)
+  local tow60 = nd(0, true, 60)
+  check("margin 0: no more danger than the reach race", tow0 <= reach, tow0 .. " " .. reach)
+  check("facing away: no more danger than facing the target", away0 <= tow0, away0 .. " " .. tow0)
+  check("margin 60: no less danger than margin 0", tow60 >= tow0, tow60 .. " " .. tow0)
+  -- The shooter returns T_land, and T_land - M <= the sample tick.
+  C.TRIP_RACE_LAND_TIME, C.TRIP_RACE_LAND_MARGIN = true, 20
+  local st = tstate({ { 1, 110, 136, dir = 0 } })
+  BKO.trip(st, tinfo(), 110, 128)
+  local ce
+  for k, v in pairs(st._btr_drive) do if k ~= "_sweep" then ce = v end end
+  local tl = R.timeline(tinfo(), 100.5, 128.5, 110, 128)
+  local sm = R.samples(tl, 110, 128, 50)
+  local hx, hy, ha, hl = R.shooter(st.world, ce.reach, sm[7], 7, true, 0, 20)
+  check("shooter: T_land returned, within the margin",
+        hx and hl and hl - 20 <= sm[7][3] and hl >= ha, hx and (hx .. "," .. hy .. "@" .. ha .. "/" .. hl))
+  check("flood runs to the last sample + margin", near(ce.t_flood, 300 + 20), ce.t_flood)
+  local _, _, _, hl_away = R.shooter(st.world, ce.reach, sm[7], 7, true, 128, 20)
+  check("facing away: the build sample's shell lands later (the turn counts)",
+        hl_away and hl and hl_away > hl, tostring(hl_away) .. " " .. tostring(hl))
+  -- Log fields.
+  _G.BRAIN_DEBUG_MODE = true
+  LOG = {}
+  local sd = tstate({ { 1, 110, 136, dir = 0 } })
+  BKO.trip(sd, tinfo(), 110, 128)
+  local l = ""
+  for _, x in ipairs(LOG) do if x:find("^BUILDER_TRIP_RACE_REACH ") then l = x end end
+  check("REACH line: land=M20 dir=0 and /L= on the shooters",
+        l:find(" cap=320 land=M20 dir=0 danger=") and l:find("/L=%d+"), l:sub(1, 200))
+  _G.BRAIN_DEBUG_MODE = nil
+  -- The race memory keeps the heading.
+  local sm2 = tstate({ { 1, 110, 136, dir = 77 } })
+  BKO.remember(sm2, sm2.tick, sm2.perc.enemy_tanks)
+  check("memory keeps the heading", sm2._btr_seen[1] and sm2._btr_seen[1].dir == 77)
+  C.TRIP_RACE_LAND_MARGIN = m0
+  C.TRIP_RACE_LAND_TIME = false
   clear_map()
 end
 
