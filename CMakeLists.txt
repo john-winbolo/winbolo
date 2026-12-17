@@ -5869,6 +5869,9 @@ set(WINBOLO_UNITTESTS_SOURCES
     # The hit areas the viewer draws round each tank and each builder: the
     # engine's own rules (lv_hitbox.h and hit_rules.h, header only).
     tests/unit/test_lv_hitbox.c
+    # The frames the viewer notes a shell's hit on a square or a pillbox's
+    # death on, read from a recording's map changes and health records.
+    tests/unit/test_lv_hitbox_stamps.c
     # The hit rules the engine and the log viewer share (hit_rules.h).
     tests/unit/test_hit_rules.c
     # A click on a tank on the viewer's map: which tank a point is on and
@@ -9439,6 +9442,8 @@ set(_unit_test_names
     lv_hitbox_lgm_fit
     lv_hitbox_lgm_pick
     lv_hitbox_outline
+    lv_hitbox_square_hit_by_version
+    lv_hitbox_square_hit_stamps
     lv_hitbox_zone_from_version
     hit_rules_builder_matches_engine
     hit_rules_tank_matches_engine
