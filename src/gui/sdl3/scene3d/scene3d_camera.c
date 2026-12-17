@@ -248,6 +248,7 @@ void scene3dCameraLookHold(Scene3dCamera *cam, bool held) {
     /* However many times round it was taken, it goes back the short way. */
     cam->lookYaw = wrapPi(cam->lookYaw);
   }
+  if (cam->lookHeld != held) cam->lookTurned = false;
   cam->lookHeld = held;
 }
 
@@ -255,6 +256,7 @@ void scene3dCameraLookBy(Scene3dCamera *cam, float yaw, float pitch) {
   if (!cam->lookHeld || !isfinite(yaw) || !isfinite(pitch)) return;
   cam->lookYaw = wrapPi(cam->lookYaw + yaw);
   cam->lookPitch += pitch;
+  cam->lookTurned = true;
 }
 
 void scene3dCameraLookKeep(Scene3dCamera *cam, bool keep) {
@@ -895,6 +897,11 @@ void scene3dCameraUpdate(Scene3dCamera *cam, float x, float y, float z,
      the rig's own way of facing (Bubble) waits until it is back to none. */
   const bool rigged = cam->rigSet || cam->lookYaw != 0.0f ||
                       cam->lookPitch != 0.0f;
+  /* While the player is turning a look on the tank, the way the camera
+     faces is theirs alone. */
+  const bool lookHolds = cam->placed && cam->lookHeld && cam->lookTurned &&
+                         !cam->offTank;
+  const float lookFacing = cam->followYaw + cam->lookYaw;
   float dx, dy, dz, wreck[3], taken;
   bool cut, bubbled;
 
@@ -1019,6 +1026,14 @@ void scene3dCameraUpdate(Scene3dCamera *cam, float x, float y, float z,
       cam->offBlend -= cam->offBlend * turn;
       if (cam->offBlend < 0.001f) cam->offBlend = 0.0f;
     }
+  }
+  if (lookHolds && cam->followYaw + cam->lookYaw != lookFacing) {
+    /* The rig underneath goes straight to where it is headed, so nothing is
+       left to turn once the look is let go, and the look takes up the
+       difference. */
+    cam->followYaw = wantYaw;
+    cam->followYawRate = 0.0f;
+    cam->lookYaw = wrapPi(lookFacing - wantYaw);
   }
   cam->wantYawLast = wantYaw;
   if (!cam->lookHeld && !cam->lookKeep && !cam->lookStay &&

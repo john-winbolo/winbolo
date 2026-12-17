@@ -238,6 +238,8 @@ typedef struct Scene3dCamera {
                        pitch: 0 unless the player is looking round or the */
   float lookPitch;  /* camera is on its way back */
   bool  lookHeld;   /* the player is looking round now */
+  bool  lookTurned; /* and has turned the look since taking hold of it: a
+                       press with no drag leaves the camera alone */
   bool  lookKeep;   /* a look let go stays where it was left
                        (scene3dCameraLookKeep) */
   bool  lookStay;   /* and the same whatever lookKeep says: the player's
@@ -342,8 +344,10 @@ void scene3dCameraSetSlide(Scene3dCamera *cam, float slide);
 /* A look round. While held, scene3dCameraLookBy turns the camera about what
  * it follows: yaw radians to the right and pitch radians further above it,
  * each added to what the look has already turned. The camera keeps following
- * the tank's place, and its heading below SCENE3D_CAM_FOLLOW_UNTIL, with the
- * look on top. It can be brought no lower than SCENE3D_CAM_LOOK_MIN_PITCH and
+ * the tank's place. From the first LookBy until it is let go only LookBy turns
+ * it: the tank turning under it does not, and the look is left as the turn
+ * from the way the rig then faces. (Off the tank the heading given is the
+ * camera's own facing, and still turns it.) It can be brought no lower than SCENE3D_CAM_LOOK_MIN_PITCH and
  * no higher than straight down. Let go, the camera goes back the short way to
  * where the rig puts it, over the next updates. LookBy does nothing unless
  * held. Both take effect at the next update or refresh. */

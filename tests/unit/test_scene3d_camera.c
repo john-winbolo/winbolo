@@ -787,12 +787,12 @@ int run_scene3d_camera_rig(void) {
         UT_ASSERT(cam.eye[1] > restEye[1]);
         UT_ASSERT(scene3dCameraWorldToScreen(&cam, tank, &tx, &ty));
         UT_ASSERT(tx > 0.0f && tx < 1280.0f && ty > 0.0f && ty < 720.0f);
-        /* It still follows the tank's heading underneath. */
+        /* The tank turning underneath does not turn it. */
         for (i = 0; i < 180; i++) {
             scene3dCameraUpdate(&cam, tank[0], tank[1], tank[2], 1.4f,
                                 1.0f / 60.0f);
+            UT_ASSERT(fabsf(cam.yaw - (restYaw + 0.5f)) < 1e-4f);
         }
-        UT_ASSERT(fabsf(cam.yaw - (1.4f + 0.5f)) < 0.01f);
 
         /* No lower than the least pitch and no higher than straight down,
          * and a drag back from either end moves it at once. */
@@ -996,6 +996,67 @@ int run_scene3d_camera_rig(void) {
         }
         UT_ASSERT(cam.lookYaw == 0.0f && cam.lookPitch == 0.0f);
         UT_ASSERT(cam.yaw == cam.followYaw);
+    }
+
+    /* ---- the tank turning under a look held ---- */
+    /* With each way the camera can follow a turn (at once, smoothed and
+     * Bubble), the camera faces one way while the look is held and the tank
+     * turns right round, the mouse still turns it, and let go in the middle
+     * of a turn it is left at that angle and goes round with the tank from
+     * there. A press with no drag does not hold it. */
+    {
+        int mode;
+        for (mode = 0; mode < 3; mode++) {
+            float aim = 1.0f, faced;
+            scene3dCameraInit(&cam);
+            scene3dCameraSetViewport(&cam, 1280.0f, 720.0f);
+            if (mode == 1) scene3dCameraSetTurnTime(&cam, 0.4f);
+            if (mode == 2) cam.headingMode = SCENE3D_CAM_HEADING_BUBBLE;
+            scene3dCameraLookStay(&cam, true);
+            scene3dCameraUpdate(&cam, tank[0], tank[1], tank[2], aim, 0.0f);
+            for (i = 0; i < 20; i++) {
+                aim += 0.03f;
+                scene3dCameraUpdate(&cam, tank[0], tank[1], tank[2], aim,
+                                    1.0f / 60.0f);
+            }
+
+            scene3dCameraLookHold(&cam, true);
+            faced = cam.yaw;
+            for (i = 0; i < 30; i++) {
+                aim += 0.03f;
+                scene3dCameraUpdate(&cam, tank[0], tank[1], tank[2], aim,
+                                    1.0f / 60.0f);
+            }
+            UT_ASSERT(cam.lookYaw == 0.0f);
+            if (mode != 2) UT_ASSERT(fabsf(wrapPiF(cam.yaw - faced)) > 0.5f);
+
+            faced = cam.yaw + 0.5f;
+            scene3dCameraLookBy(&cam, 0.5f, 0.05f);
+            for (i = 0; i < 240; i++) {
+                aim += 0.03f;
+                scene3dCameraUpdate(&cam, tank[0], tank[1], tank[2], aim,
+                                    1.0f / 60.0f);
+                UT_ASSERT(fabsf(wrapPiF(cam.yaw - faced)) < 1e-3f);
+            }
+            scene3dCameraLookBy(&cam, -0.2f, 0.0f);
+            faced -= 0.2f;
+            aim += 0.03f;
+            scene3dCameraUpdate(&cam, tank[0], tank[1], tank[2], aim,
+                                1.0f / 60.0f);
+            UT_ASSERT(fabsf(wrapPiF(cam.yaw - faced)) < 1e-3f);
+
+            scene3dCameraLookHold(&cam, false);
+            for (i = 0; i < 120; i++) {
+                scene3dCameraUpdate(&cam, tank[0], tank[1], tank[2], aim,
+                                    1.0f / 60.0f);
+                UT_ASSERT(fabsf(wrapPiF(cam.yaw - faced)) < 1e-3f);
+            }
+            for (i = 0; i < 240; i++) {
+                scene3dCameraUpdate(&cam, tank[0], tank[1], tank[2],
+                                    aim + 0.4f, 1.0f / 60.0f);
+            }
+            UT_ASSERT(fabsf(wrapPiF(cam.yaw - (faced + 0.4f))) < 0.01f);
+        }
     }
 
     /* ---- a look left standing ---- */
