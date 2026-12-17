@@ -1093,6 +1093,7 @@ static const UnitTestEntry s_tests[] = {
     { "bothost_rec_pool_raw_flag", run_bothost_rec_pool_raw_flag },
     { "bothost_rec_hold_keeps_place", run_bothost_rec_hold_keeps_place },
     { "bothost_rec_small_upload_done_after_bytes", run_bothost_rec_small_upload_done_after_bytes },
+    { "bothost_rec_clear_once_per_run", run_bothost_rec_clear_once_per_run },
     { "brainrec_host_path_checks", run_brainrec_host_path_checks },
     { "brainrec_dir_lock_orders_merge_and_gzip", run_brainrec_dir_lock_orders_merge_and_gzip },
     { "brainrec_host_make_absolute", run_brainrec_host_make_absolute },

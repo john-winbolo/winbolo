@@ -376,6 +376,104 @@ int run_bothost_rec_hold_keeps_place(void) {
     return 0;
 }
 
+static void tbhClear(uint32_t id) {
+    ControlEvent evt;
+    memset(&evt, 0, sizeof(evt));
+    evt.type = CTRL_BOT_HOST_REC;
+    evt.u.botHostRec.op = BOT_HOST_REC_OP_CLEAR;
+    evt.u.botHostRec.a = id;
+    hostRecOnEvent(0, &evt);
+}
+
+/* The connection to the server drops and comes back. */
+static void tbhReconnect(void) {
+    hostRecServerDown(0);
+    hostRecServerUp(0, "127.0.0.1:27680");
+}
+
+/* The server sends its last cleardebug's CLEAR at each connection. A host
+ * acts on each run once: a reconnect keeps the blocks recorded since, also
+ * after the host restarts. A host that missed a run, or whose stored id
+ * cannot be read, clears; a CLEAR with no id (an older server) always
+ * clears. */
+int run_bothost_rec_clear_once_per_run(void) {
+    char cache[1024], root[1100], idFile[1200];
+    const uint32_t run1 = 0x5EED0001u, run2 = 0x5EED0002u;
+
+    UT_ASSERT(utScratchPath(cache, sizeof(cache), "bhclear"));
+    UT_ASSERT(SDL_CreateDirectory(cache));
+    tbhStart(cache, 0.0);
+    snprintf(root, sizeof(root), "%s/recordings/127.0.0.1_27680", cache);
+    snprintf(idFile, sizeof(idFile), "%s/recordings/.clear_127.0.0.1_27680",
+             cache);
+    UT_ASSERT(SDL_CreateDirectory(root));
+    UT_ASSERT(tbhBlock(root, TBH_A));
+
+    /* The first CLEAR of a run deletes. */
+    tbhClear(run1);
+    UT_ASSERT(s_tbhCleared == 1);
+    UT_ASSERT(!tbhBlockKept(root, TBH_A));
+    UT_ASSERT(tbhExists(idFile));
+
+    /* A block recorded after it, then a reconnect before it is sent: the
+     * same CLEAR comes again and the block stays. */
+    UT_ASSERT(SDL_CreateDirectory(root));
+    UT_ASSERT(tbhBlock(root, TBH_B));
+    tbhReconnect();
+    tbhClear(run1);
+    UT_ASSERT_MSG(s_tbhCleared == 1, "CLEARED count %d", s_tbhCleared);
+    UT_ASSERT(tbhBlockKept(root, TBH_B));
+    /* The stored id is not taken for a block to send. */
+    tbhEvent(BOT_HOST_REC_OP_UPLOAD, 0, 0, NULL);
+    tbhPump(5000, 1, 400);
+    UT_ASSERT_MSG(s_tbhDone == 1 && strcmp(s_tbhDoneBlock, TBH_B) == 0,
+                  "DONE count %d, block %s", s_tbhDone, s_tbhDoneBlock);
+    tbhEvent(BOT_HOST_REC_OP_ACK, BOT_HOST_REC_ACK_MERGED,
+             BOT_HOST_REC_FAIL_NONE, TBH_B);
+
+    /* The host restarts: the id it acted on is still known. */
+    hostRecShutdown();
+    tbhStart(cache, 0.0);
+    tbhClear(run1);
+    UT_ASSERT_MSG(s_tbhCleared == 0, "CLEARED count %d", s_tbhCleared);
+    UT_ASSERT(tbhBlockKept(root, TBH_B));
+
+    /* A second cleardebug, run while this host was away: it clears at its
+     * next connection, and only once. */
+    tbhReconnect();
+    tbhClear(run2);
+    UT_ASSERT(s_tbhCleared == 1);
+    UT_ASSERT(!tbhBlockKept(root, TBH_B));
+    UT_ASSERT(SDL_CreateDirectory(root));
+    UT_ASSERT(tbhBlock(root, TBH_C));
+    tbhReconnect();
+    tbhClear(run2);
+    UT_ASSERT(s_tbhCleared == 1);
+    UT_ASSERT(tbhBlockKept(root, TBH_C));
+
+    /* A stored id that cannot be read counts as none. */
+    UT_ASSERT(tbhFile(idFile, "not an id"));
+    tbhReconnect();
+    tbhClear(run2);
+    UT_ASSERT(s_tbhCleared == 2);
+    UT_ASSERT(!tbhBlockKept(root, TBH_C));
+
+    /* No id: cleared each time, as before ids. */
+    UT_ASSERT(SDL_CreateDirectory(root));
+    UT_ASSERT(tbhBlock(root, TBH_A));
+    tbhClear(0);
+    UT_ASSERT(s_tbhCleared == 3);
+    UT_ASSERT(!tbhBlockKept(root, TBH_A));
+    UT_ASSERT(SDL_CreateDirectory(root));
+    UT_ASSERT(tbhBlock(root, TBH_A));
+    tbhReconnect();
+    tbhClear(0);
+    UT_ASSERT(s_tbhCleared == 4);
+    UT_ASSERT(!tbhBlockKept(root, TBH_A));
+    hostRecShutdown();
+    return 0;
+}
+
 /* ---- Over real channels --------------------------------------------------- */
 /* The host's control and bulk channels to a server, as bothost_main.c wires
  * them, and the server's side, which reads the control messages of each

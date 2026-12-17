@@ -103,7 +103,10 @@
                                      * only between games) */
 #define BOT_HOST_REC_OP_HOLD     4  /* a game starts: stop sending, keep
                                      * the place, go on at the next UPLOAD */
-#define BOT_HOST_REC_OP_CLEAR    5  /* delete this server's recordings */
+#define BOT_HOST_REC_OP_CLEAR    5  /* delete this server's recordings; a:
+                                     * the cleardebug run's id (0 from an
+                                     * older server): a host acts on each
+                                     * id once */
 #define BOT_HOST_REC_OP_ACK      6  /* a block upload was taken (state) */
 /* Host to server: */
 #define BOT_HOST_REC_OP_STATE    16 /* the recording state and progress;

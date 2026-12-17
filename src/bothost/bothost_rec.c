@@ -971,11 +971,72 @@ static SDL_EnumerationResult SDLCALL clearEntry(void *userdata,
     return SDL_ENUM_CONTINUE;
 }
 
-/* CLEAR: delete this server's finished blocks. */
-static void srvClear(int srv) {
+/* The id of the last cleardebug run of a server that this host acted on is
+ * kept in <cache>/recordings/.clear_<key>. The server sends its last run's
+ * CLEAR at each connection, before anything else of the recordings, so a
+ * host that acted on that id already must not act again: by then it may
+ * have recorded newer blocks. The name starts with a dot, which no server
+ * folder name has (brainRecSafeName), and it is a file, so nothing that
+ * lists the server folders or their blocks takes it for one, and a CLEAR
+ * (which deletes <cache>/recordings/<key>) leaves it. */
+static void clearIdPath(const RecSrv *sv, char *out, size_t sz,
+                        const char *suffix) {
+    snprintf(out, sz, "%s/.clear_%s%s", s_recRoot, sv->key, suffix);
+}
+
+/* The stored id, or 0 when there is none or the file cannot be read (as
+ * if this host never saw a clear: it clears again, as it did before ids
+ * were kept). */
+static uint32_t clearIdLoad(const RecSrv *sv) {
+    char path[800];
+    char text[24];
+    char *end = NULL;
+    unsigned long v;
+    size_t n;
+    FILE *f;
+    clearIdPath(sv, path, sizeof(path), "");
+    f = fopen(path, "rb");
+    if (f == NULL) return 0;
+    n = fread(text, 1, sizeof(text) - 1, f);
+    fclose(f);
+    text[n] = '\0';
+    if (n == 0) return 0;
+    v = strtoul(text, &end, 16);
+    if (end == text || (*end != '\0' && *end != '\n') || v > 0xFFFFFFFFul) {
+        return 0;
+    }
+    return (uint32_t)v;
+}
+
+/* Store id: written to a new file that then takes the old one's name, so
+ * a crash leaves the old id or the new one, never a part of either. */
+static bool clearIdStore(const RecSrv *sv, uint32_t id) {
+    char path[800], tmp[820];
+    FILE *f;
+    bool ok;
+    clearIdPath(sv, path, sizeof(path), "");
+    clearIdPath(sv, tmp, sizeof(tmp), ".tmp");
+    f = fopen(tmp, "wb");
+    if (f == NULL) return false;
+    ok = fprintf(f, "%08x\n", (unsigned)id) > 0;
+    ok = fclose(f) == 0 && ok;
+    if (ok) ok = SDL_RenamePath(tmp, path);
+    if (!ok) (void)SDL_RemovePath(tmp);
+    return ok;
+}
+
+/* CLEAR: delete this server's finished blocks. id: the cleardebug run
+ * (0 from an older server: acted on each time). */
+static void srvClear(int srv, uint32_t id) {
     RecSrv *sv = &s_srv[srv];
     uint64_t total = 0;
     uint32_t files = 0;
+    if (id != 0 && clearIdLoad(sv) == id) {
+        fprintf(stderr, "[bothost] %s: its recordings were cleared for this "
+                        "cleardebug already; the blocks recorded since are "
+                        "kept\n", sv->key);
+        return;
+    }
     if (sv->active) upReset(sv);
     if (recIsDir(sv->root)) {
         if (!sv->open) {
@@ -994,6 +1055,20 @@ static void srvClear(int srv) {
     fprintf(stderr, "[bothost] %s asked to clear its recordings: %.1f MB in "
                     "%u files deleted\n", sv->key,
             (double)total / (1024.0 * 1024.0), (unsigned)files);
+    /* The id is stored after the delete. A crash before it is stored means
+     * the same CLEAR is acted on again at the next connection, before that
+     * connection's OPEN, so only blocks from before this clear are there to
+     * delete. When the store fails, the delete above still stands: the
+     * operator asked for it, and a host that cannot write a small file in
+     * its recordings folder most likely cannot record new blocks there
+     * either, so acting on this id again later has little newer to delete.
+     * Not deleting would keep the blocks the operator asked to delete. */
+    if (id != 0 && !clearIdStore(sv, id)) {
+        fprintf(stderr, "[bothost] cannot store which cleardebug of %s was "
+                        "done in %s; its next connection clears again, and "
+                        "blocks recorded before then are deleted\n",
+                sv->key, s_recRoot);
+    }
     recSendEvt(srv, BOT_HOST_REC_OP_CLEARED, 0, 0, 0, 0, 0,
                (uint32_t)(total & 0xFFFFFFFFu), (uint32_t)(total >> 32), NULL);
 }
@@ -1084,7 +1159,7 @@ void hostRecOnEvent(int srv, const ControlEvent *evt) {
             }
             sv->held = true;
             break;
-        case BOT_HOST_REC_OP_CLEAR: srvClear(srv); break;
+        case BOT_HOST_REC_OP_CLEAR: srvClear(srv, evt->u.botHostRec.a); break;
         case BOT_HOST_REC_OP_ACK:   srvAck(srv, evt); break;
         default: break;
     }
