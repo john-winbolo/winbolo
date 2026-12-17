@@ -110,9 +110,9 @@ extern "C" {
 /* The line protocol's version, in the child's hello. 2: fullmap= in the
  * hello, the sandbox lines and the relay. 3: the dedicated server's child
  * (--ds-child, --lockstep and the brain options). 4: "max <n>" (Max
- * bots) in place of "withhold 0|1". 6: "reserve <pct>" (Keep CPU free),
- * "frame <us>" (the client's frame time) and "brain <name>" (the server's
- * bots' brain changed). */
+ * bots) in place of "withhold 0|1". 5 also gained "reserve <pct>" (Keep
+ * CPU free) without a new number. 6: "frame <us>" (the client's frame
+ * time) and "brain <name>" (the server's bots' brain changed). */
 #define BOT_HOST_CHILD_PROTOCOL 6
 /* The largest protocol number a hello may give; a larger one is not read. */
 #define BOT_HOST_CHILD_PROTOCOL_MAX 65535

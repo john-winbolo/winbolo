@@ -3600,7 +3600,6 @@ static int    jobIndices[BOT_HOST_MAX_SLOTS];
  * client's child process, from its "frame" lines. Only the Bot Host of a
  * client sets it. */
 static SDL_AtomicInt hostClientFrameUs;
-void botHostInprocSetClientFrameUs(int us);
 
 /* The per-bot budget for `bots` bots, by the formula --budget-legacy
  * picks. Inside a client the budget keeps one runner and the client's
