@@ -4597,6 +4597,20 @@ BOLO_STATIC_ASSERT(SERVER_BOT_SLOTS_TOP == MAX_TANKS,
  * gets it: a join to another server never comes here. No pick ("Auto")
  * leaves the CPU test's answer. Under the mutex: the host timer already
  * ticks the sim. */
+/* The saved Keep CPU free, or its default when none is saved. */
+static int gameFrontOwnServerReservePct(void) {
+  const int pct = botHostEmbedGetReserve();
+  return pct > 0 ? pct : BOT_HOST_RESERVE_DEFAULT;
+}
+
+void gameFrontApplyOwnServerReserve(void) {
+  threadsWaitForMutex();
+  if (spServerSimActive && spServerSim != NULL) {
+    serverBotHostOwnReserveApply(gameFrontOwnServerReservePct());
+  }
+  threadsReleaseMutex();
+}
+
 static void gameFrontApplySavedServerBotSlots(ServerSim *sim,
                                               const char *key) {
   char text[16];
@@ -4865,6 +4879,9 @@ bool gameFrontSetupServer(void) {
     bh.custom = gameFrontHostingBotHostCustom;
     threadsWaitForMutex();
     serverBotHostSettingsApply(spServerSim, &bh, botHostEmbedOfficialOnly());
+    /* The host's Keep CPU free: the free CPU this server keeps for its own
+     * bots, as the lobby's box on the host's own row sets it. */
+    serverBotHostOwnReserveApply(gameFrontOwnServerReservePct());
     threadsReleaseMutex();
   }
 

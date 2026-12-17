@@ -60,6 +60,10 @@ ServerBotHostPlan serverBotHostSettingsPlan(const ServerBotHostSettings *s,
     return plan;
 }
 
+void serverBotHostOwnReserveApply(int pct) {
+    transportUdpServerSetOwnReserve(pct);
+}
+
 bool serverBotHostSettingsApply(ServerSim *sim,
                                 const ServerBotHostSettings *s,
                                 bool officialOnly) {

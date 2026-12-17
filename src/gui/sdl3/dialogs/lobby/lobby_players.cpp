@@ -716,8 +716,8 @@ static void botHostLabelValue(const char *label, const char *value,
 
 /* The player's own Keep CPU free box: 5% to 75% in steps of 5, saved in
  * this client's config, and sent to the server by this computer's Bot Host
- * at once. */
-static void renderBotHostReserveBox(void) {
+ * at once. True when the player picked a new value. */
+static bool renderBotHostReserveBox(void) {
     const int cur = botHostEmbedGetReserve() > 0 ? botHostEmbedGetReserve()
                                                  : BOT_HOST_RESERVE_DEFAULT;
     const char *tip = langGetText(STR_DLGLOBBY_BOTHOST_RESERVE_TIP);
@@ -748,7 +748,9 @@ static void renderBotHostReserveBox(void) {
         prefsSetString(BOT_HOST_MAX_PREFS_SECTION, BOT_HOST_RESERVE_PREFS_KEY,
                        text);
         botHostEmbedSetReserve(picked);
+        return true;
     }
+    return false;
 }
 
 /* A Bot Host row's limits, under its name. On the player's own row: the
@@ -832,7 +834,7 @@ static void renderBotHostLimits(int idx, const ClientBotHostRow *r,
             botHostEmbedSetMax(max);
         }
         ImGui::SameLine(0.0f, ImGui::GetStyle().ItemSpacing.x * 3.0f);
-        renderBotHostReserveBox();
+        (void)renderBotHostReserveBox();
     } else {
         botHostLabelValue(label, preview, tip);
         if (r->rowLimitsHave && r->limitReserve != BOT_HOST_LIMIT_NONE) {
@@ -1252,6 +1254,21 @@ static void renderBotHostGroup(ClientSim *cs, int myPlayerNum) {
          * bots go to the server or another row. */
         if (!isServer && !sameComputer && (limits || ownRow)) {
             renderBotHostLimits(idx, r, ownRow);
+        }
+        /* The player's own computer is the server's, and this client runs
+         * that server: only the Keep CPU free box, which sets the free CPU
+         * the server keeps for its own bots. No Max bots box: the server
+         * row has its own max bots. */
+        if (!isServer &&
+            botHostServerReserveRow(ownName, sameComputer,
+                                    (int)r->machineKind,
+                                    gameFrontGetServerSim() != NULL)) {
+            ImGui::PushID(idx);
+            ImGui::Indent(indent);
+            ImGui::AlignTextToFramePadding();
+            if (renderBotHostReserveBox()) gameFrontApplyOwnServerReserve();
+            ImGui::Unindent(indent);
+            ImGui::PopID();
         }
     }
     /* Max slots 0 stops this computer's Bot Host, so the server has no row

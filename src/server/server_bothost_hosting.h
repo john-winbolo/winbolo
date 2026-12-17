@@ -70,6 +70,11 @@ const char *serverBotHostCodeWord(bool custom);
 ServerBotHostPlan serverBotHostSettingsPlan(const ServerBotHostSettings *s,
                                             bool officialOnly);
 
+/* The free CPU percent a hosted server keeps for its own bots: the host's
+ * Keep CPU free box (transportUdpServerSetOwnReserve). Call with the
+ * server mutex held. */
+void serverBotHostOwnReserveApply(int pct);
+
 /* Apply the settings to a hosted server, after serverInstanceStartup, as
  * servermain.c applies -bothostkey, -bothosts and -bothost-code. The
  * players' own Bot Hosts stay off (as -noplayerbothosts), as a hosted game
