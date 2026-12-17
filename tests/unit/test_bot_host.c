@@ -41,6 +41,8 @@
 #include "transport_udp.h"   /* transportUdpServerSetBotHostCode */
 #include "transport_udp_server_internal.h" /* serverBotHostsShutdown */
 #include "brain_pack.h"      /* BRAIN_PACK_CAP_FULL_MAP */
+#include "server_bothost_hosting.h" /* serverBotHostSettingsApply */
+#include "loopback_harness.h"
 #include "test_harness.h"
 
 /* ----------------------------------------------------------------
@@ -487,6 +489,80 @@ int run_bot_host_server_stop_takes_bots_back(void) {
     serverBotHostsShutdown(NULL);
 
     bh_fixture_teardown(&f);
+    return 0;
+}
+
+/* A game hosted from the client takes the players' own Bot Hosts, with no
+ * Bot Host list and no key: the settings turn the players' hosts on and
+ * with them the server's Bot Host connections. Before, a hosted game
+ * turned them off, so no player's computer ran a bot of it. */
+int run_bot_host_hosted_game_takes_player_hosts(void) {
+    BhFixture f;
+    ServerBotHostSettings s;
+    bool noPlayerBefore = udpServer.noPlayerBotHosts;
+    if (bh_fixture_setup(&f) != 0) {
+        bh_fixture_teardown(&f);
+        return 1;
+    }
+    serverBotHostsFree();
+    serverBotHostsReset();
+    udpServer.noPlayerBotHosts = true;
+    udpServer.botHostEnabled = false;
+    memset(&s, 0, sizeof(s));
+
+    UT_ASSERT(serverBotHostSettingsApply(f.sim, &s, true));
+
+    UT_ASSERT_MSG(!udpServer.noPlayerBotHosts,
+                  "a hosted game left the players' Bot Hosts off");
+    UT_ASSERT_MSG(udpServer.botHostEnabled,
+                  "a hosted game with no list and no key takes no Bot Host "
+                  "connection");
+
+    serverBotHostsShutdown(f.sim);
+    udpServer.noPlayerBotHosts = noPlayerBefore;
+    bh_fixture_teardown(&f);
+    return 0;
+}
+
+/* A player who joins a game hosted from the client is sent a ticket, the
+ * server's offer to run its bots on that player's computer. With the
+ * players' Bot Hosts off, as a hosted game had them before, none comes. */
+static bool bh_hosted_ticket_came(LoopbackHarness *h, void *user) {
+    (void)user;
+    return clientSimGetBotHostTicket(h->cs, NULL, NULL, NULL, NULL);
+}
+
+int run_bot_host_hosted_game_sends_player_ticket(void) {
+    LoopbackHarness h;
+    ServerBotHostSettings s;
+    bool noPlayerBefore;
+    uint8_t player = 0xFF;
+    int i;
+
+    UT_ASSERT_MSG(loopbackHarnessStart(&h, "Joiner", /*lobbyMode*/ true,
+                                       /*impairSpec*/ NULL, /*seed*/ 1u),
+                  "harness start failed");
+    noPlayerBefore = udpServer.noPlayerBotHosts;
+
+    transportUdpServerSetPlayerBotHosts(h.sim, false);
+    for (i = 0; i < 200; i++) loopbackHarnessPump(&h);
+    if (clientSimGetBotHostTicket(h.cs, NULL, NULL, NULL, NULL)) {
+        udpServer.noPlayerBotHosts = noPlayerBefore;
+        loopbackHarnessStop(&h);
+        UT_FAIL("a ticket came with the players' Bot Hosts off");
+    }
+
+    memset(&s, 0, sizeof(s));
+    if (!serverBotHostSettingsApply(h.sim, &s, true) ||
+        !loopbackHarnessPumpUntil(&h, 600, bh_hosted_ticket_came, NULL) ||
+        !clientSimGetBotHostTicket(h.cs, &player, NULL, NULL, NULL)) {
+        udpServer.noPlayerBotHosts = noPlayerBefore;
+        loopbackHarnessStop(&h);
+        UT_FAIL("the player who joined a hosted game was sent no ticket");
+    }
+    udpServer.noPlayerBotHosts = noPlayerBefore;
+    loopbackHarnessStop(&h);
+    UT_ASSERT_MSG(player < MAX_TANKS, "ticket for player %d", (int)player);
     return 0;
 }
 

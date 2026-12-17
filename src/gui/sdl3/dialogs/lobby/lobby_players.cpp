@@ -1010,6 +1010,8 @@ static void renderBotHostGroup(ClientSim *cs, int myPlayerNum) {
                     sizeof(names));
     }
     if (count == 0 && !serverRow) return;
+    /* No bot in the game: no list. */
+    if (!clientSimGameHasBot(cs)) return;
 
     /* The group is closed until the player opens it (ImGui keeps the open
      * state for the session; nothing is saved). Its header is the summary. */

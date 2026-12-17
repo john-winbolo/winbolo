@@ -67,9 +67,11 @@ bool serverBotHostSettingsApply(ServerSim *sim,
     bool ok = true;
     if (sim == NULL || s == NULL) return false;
     plan = serverBotHostSettingsPlan(s, officialOnly);
-    /* First, so the list or key below does not also turn on the players'
-     * own Bot Hosts: a hosted game has never had them. */
-    transportUdpServerSetPlayerBotHosts(sim, false);
+    /* The players' own Bot Hosts are on, as on a dedicated server with no
+     * -noplayerbothosts: each player who joins is sent a ticket, and that
+     * player's client offers its computer for this game's bots. The
+     * host's own client gets no bots: it is on the server's computer. */
+    transportUdpServerSetPlayerBotHosts(sim, true);
     if (plan.useKey && !transportUdpServerSetBotHostKey(sim, s->key)) {
         fprintf(stderr, "Bot Host key not used\n");
         ok = false;

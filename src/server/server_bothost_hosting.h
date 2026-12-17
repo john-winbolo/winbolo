@@ -72,8 +72,8 @@ ServerBotHostPlan serverBotHostSettingsPlan(const ServerBotHostSettings *s,
 
 /* Apply the settings to a hosted server, after serverInstanceStartup, as
  * servermain.c applies -bothostkey, -bothosts and -bothost-code. The
- * players' own Bot Hosts stay off (as -noplayerbothosts), as a hosted game
- * had them before. Call with the server mutex held: the host timer is
+ * players' own Bot Hosts are turned on, as on a dedicated server with no
+ * -noplayerbothosts. Call with the server mutex held: the host timer is
  * already ticking the sim. False when the list or the key was not taken
  * (the reason goes to stderr); the brain code is set either way. */
 bool serverBotHostSettingsApply(ServerSim *sim,

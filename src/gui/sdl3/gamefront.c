@@ -5067,8 +5067,8 @@ bool gameFrontSetupServer(void) {
   /* The Hosting tab's Bot Hosts, as the dedicated server applies
    * -bothostkey, -bothosts and -bothost-code. Under the mutex: the host
    * timer already ticks this sim, and the list turns on the Bot Host hooks
-   * of its bot manager. A blank list and key leave Bot Hosts off, as a
-   * hosted game had them before. */
+   * of its bot manager. With a blank list and key the game still takes
+   * the Bot Hosts of the players who join it. */
   {
     ServerBotHostSettings bh;
     SDL_strlcpy(bh.list, gameFrontHostingBotHosts, sizeof(bh.list));

@@ -867,6 +867,11 @@ const ClientBotHostRow *clientSimGetBotHostRow(const ClientSim *cs, uint8_t idx)
  * is not seen there until it gets a bot. */
 int clientSimBotHostRowsNoBots(const ClientSim *cs, uint8_t *idx, int cap);
 
+/* True while the game has a bot: a bot among the lobby's players, or a
+ * Bot Host row (the server's own included) that runs one. The lobby shows
+ * its Bot Hosts list only then: with no bot the list has nothing to say. */
+bool clientSimGameHasBot(const ClientSim *cs);
+
 /* The bots' think timing from the server's last CTRL_BOT_TIMING (sent once
  * a second while the game has bots), read into out. False when none came
  * (an older server, or a game with no bots yet). */

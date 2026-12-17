@@ -7008,6 +7008,8 @@ set(_unit_test_names
     bot_host_ping_gap
     bot_host_remote_seat_stays_bot
     bot_host_server_stop_takes_bots_back
+    bot_host_hosted_game_takes_player_hosts
+    bot_host_hosted_game_sends_player_ticket
     bot_host_lobby_lowered_slots_move_bound_bots
     bot_host_fit_info_kept_while_nothing_changes
     bot_host_fit_info_none_without_host
@@ -7094,6 +7096,7 @@ set(_unit_test_names
     bot_host_place_keep_oil_rig
     bot_host_place_keep_lag_join
     bot_host_sysinfo_empty_hosts
+    bot_host_list_hidden_without_bots
     bot_host_sync_no_bots
     bot_host_sync_zero_slots
     bot_host_sync_stall

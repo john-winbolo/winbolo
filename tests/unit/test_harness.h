@@ -1063,6 +1063,8 @@ int run_bot_host_team_msg_fanout(void);
 int run_bot_host_ping_gap(void);
 int run_bot_host_remote_seat_stays_bot(void);
 int run_bot_host_server_stop_takes_bots_back(void);
+int run_bot_host_hosted_game_takes_player_hosts(void);
+int run_bot_host_hosted_game_sends_player_ticket(void);
 int run_bot_host_lobby_lowered_slots_move_bound_bots(void);
 int run_bot_host_fit_info_kept_while_nothing_changes(void);
 int run_bot_host_fit_info_none_without_host(void);
@@ -1179,6 +1181,7 @@ int run_bot_host_enforce_off_keeps_fall_back(void);
 /* A Bot Host that joins a game in progress (test_bot_host_midgame.c). */
 int run_bot_host_place_keep_lag_join(void);
 int run_bot_host_sysinfo_empty_hosts(void);
+int run_bot_host_list_hidden_without_bots(void);
 /* The lobby's wait for a Bot Host's brain files
  * (test_bot_host_sync_wait.c). */
 int run_bot_host_sync_no_bots(void);
