@@ -106,8 +106,12 @@ def asap_enabled():
 
 
 def asap_args():
-    """The server flags to splice into the WinBoloDS command line."""
-    return ["-asap"] if _USE_ASAP else []
+    """The server flags to splice into the WinBoloDS command line.
+
+    -bots-in-process goes with them in both pacings: without it WinBoloDS
+    moves its bots to its Bot Host child at a tick that depends on how fast
+    the child starts, so two runs with the same seed would differ."""
+    return (["-asap"] if _USE_ASAP else []) + ["-bots-in-process"]
 
 
 def asap_mode():

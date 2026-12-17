@@ -280,14 +280,14 @@ int run_lobby_mods_enabled_codec(void) {
        composed the mods it was given — so the field has to read as off,
        meaning the mods run. If it is ever flipped to a positive sense this
        is the assertion that fails. The positional-sound byte, the two
-       pillbox start bytes and the pauses per player byte follow the mods
-       byte, so the cut is five bytes. */
+       pillbox start bytes, the pauses per player byte and the host bot
+       capacity byte follow the mods byte, so the cut is six bytes. */
     memset(&in, 0, sizeof(in));
     in.type = CTRL_LOBBY_SETTINGS;
     in.u.lobbySettings.lobbyModsOff = true;
     UT_ASSERT(benc(&in, NULL, body, sizeof(body), &len) == ENCODE_OK);
     memset(&out, 0, sizeof(out));
-    UT_ASSERT_MSG(bdec(body, len - 5, &out),
+    UT_ASSERT_MSG(bdec(body, len - 6, &out),
                   "a body with no mods byte failed to decode");
     UT_ASSERT_MSG(!out.u.lobbySettings.lobbyModsOff,
                   "a body with no mods byte must read as mods ON");

@@ -935,6 +935,13 @@ void brainCorePushInfo(lua_State *L, const BrainInfo *info) {
    * state for a clean respawn; it should early-return without acting. */
   lua_pushboolean(L, info->dead);
   lua_setfield(L, -2, "dead");
+  /* The network round trip, in ms, of a bot that a Bot Host runs (the host
+   * sets it from the bot's own connection to the server). Pushed only when
+   * set, so a bot that the server runs builds the very same info table. */
+  if (info->ping_ms != 0) {
+    lua_pushinteger(L, info->ping_ms);
+    lua_setfield(L, -2, "ping_ms");
+  }
 
   /* The rules this sim runs on (info.rules) and this tank's own modifiers
    * (info.mods, percent, 100 = classic) — persistent tables, overwritten in
@@ -1280,6 +1287,15 @@ static bool brc_should_suppress_crash_file(lua_State *L, time_t now) {
 static void (*s_log_flush_hook)(void) = NULL;
 
 void brainCoreSetLogFlushHook(void (*fn)(void)) { s_log_flush_hook = fn; }
+
+/* Set the same way; closes the brain log writer's open files. */
+static void (*s_log_release_hook)(void) = NULL;
+
+void brainCoreSetLogReleaseHook(void (*fn)(void)) { s_log_release_hook = fn; }
+
+void brainCoreReleaseLogFiles(void) {
+  if (s_log_release_hook) s_log_release_hook();
+}
 
 /* The end of the stderr crash line: what happened to the crash file. A host
  * not in brain debug mode writes no file at all, so the line must not name

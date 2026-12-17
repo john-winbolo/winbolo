@@ -67,6 +67,7 @@ Usage:
 Run from the repo root.
 """
 import argparse
+import shlex
 import json
 import re
 import shutil
@@ -76,6 +77,10 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+# session_log_io.py sits beside this file; find it from any folder and
+# under python -I, which leaves the script's folder off sys.path.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from session_log_io import log_exists, read_log_text
 
 try:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -105,6 +110,9 @@ SNAP_INTERVAL = 6000            # one snapshot row per game-minute
 TICKS_PER_MINUTE = 6000
 MIN15_TICK = 15 * TICKS_PER_MINUTE   # the short bench's measuring point
 MAX_THREADS = 12                # the machine has 12 logical CPUs
+# --ds-args: more WinBoloDS switches for every game, such as
+# "-bots-in-process" or "-bothost-child-cache DIR".
+EXTRA_DS_ARGS = []
 PORT_BASE = 50400
 PORT_TOP = 50460
 # The bench runs -brain-no-budget-kill, so a slow tick is never a kill; the
@@ -186,11 +194,18 @@ def game_cmd(mapfile, seed, port, ticks, snap, final, a_arg, b_arg, per_side,
            "-teams", f"{per_side},{per_side}",
            "-port", str(port), "-seed", str(seed), "-ticks", str(ticks),
            "-brain-no-budget-kill", "-brain-lua-seed", "42",
-           "-finaljson", str(final), "-quiet", "-asap"]
+           "-finaljson", str(final), "-quiet", "-asap",
+           # Room for every bot in the server's own process. A DS with Bot
+           # Host support gives itself slots from the machine's CPU count
+           # (3 on a 4-core box). It runs every bot past them too, but
+           # tells the players the bots may play worse, and on a small
+           # machine they may. A DS without -botcapacity ignores the flag.
+           "-botcapacity", str(n)]
     if snap:
         cmd += ["-snapjson", str(snap), "-snapinterval", str(SNAP_INTERVAL)]
     if debug:
         cmd += ["-brain-debug"]
+    cmd += EXTRA_DS_ARGS
     return cmd
 
 
@@ -615,11 +630,11 @@ def verify_tokens(mapfile, a_arg, b_arg, per_side, seed):
         for name, players, arg in (("A", A, a_arg), ("B", B, b_arg)):
             bot = players[0]
             p = sess / f"print2_bot{bot}.log"
-            if not p.exists():
+            if not log_exists(p):
                 print(f"  FAIL: no print2_bot{bot}.log for side {name}")
                 rc = 1
                 continue
-            text = p.read_text(encoding="utf-8", errors="replace")
+            text = read_log_text(p, errors="replace")
             lines = sorted(set(re.findall(r"\[(?:cfg|preset)\][^\n\"]*", text)))
             print(f"  side {name} (bot{bot}, init {arg!r}):")
             if not lines:
@@ -672,6 +687,9 @@ def main():
     ap.add_argument("--per-side", type=int, default=DEFAULT_PER_SIDE,
                     help="tanks per side (2 = 2v2, 6 = 6v6)")
     ap.add_argument("--label", default=None, help="cache directory name")
+    ap.add_argument("--ds-args", default="",
+                    help="more WinBoloDS switches for every game, one string "
+                         "(e.g. \"-bots-in-process\")")
     ap.add_argument("--force", action="store_true", help="replay cached seeds")
     ap.add_argument("--remeasure", action="store_true",
                     help="re-score every cached seed of this label from its kept "
@@ -682,7 +700,8 @@ def main():
                     help="300-tick -brain-debug run: show the [preset]/[cfg] "
                          "lines each side got, then delete the session")
     args = ap.parse_args()
-    global BRAIN_A, BRAIN_B
+    global BRAIN_A, BRAIN_B, EXTRA_DS_ARGS
+    EXTRA_DS_ARGS = shlex.split(args.ds_args) if args.ds_args else []
     BRAIN_A, BRAIN_B = args.brain_a, args.brain_b
     PORT_BASE = args.port_base
     PORT_TOP = PORT_BASE + 60   # games take base+slot; the verify run uses the top port

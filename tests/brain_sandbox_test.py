@@ -227,7 +227,7 @@ def check_hostile_metatable(build_dir, tmp):
          "-nolobby", "-gametype", "open", "-ai", "yes", "-limit", "20",
          "-bots", "1", "-brain", str(brain_dir / "init.lua"),
          "-ticks", "200", "-seed", "42", "-nowinbolonet", "-quiet",
-         "-threads", "1", "-asap"],
+         "-threads", "1", "-asap", "-bots-in-process"],
         cwd=str(tmp), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         timeout=300)
     log = done.stdout.decode("utf-8", "replace")
