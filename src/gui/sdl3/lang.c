@@ -2498,6 +2498,7 @@ static const LangEntry langTable[] = {
     {4721, "Keep CPU free"},
     {4722, "Bots are added only while this much CPU stays free. Higher keeps your game smoother; lower runs more bots."},
     {4723, "Computers that run this game's bots."},
+    {4760, "Total max bots: {number}"},
     {3600, "This computer runs {number} of the server's bots (room for {number2})"},
     {3601, "This computer now runs {number} of the server's bots for this game"},
     {3602, "Server"},
