@@ -2285,13 +2285,25 @@ static bool view3dKeyDown(int scancode) {
     return scancode > 0 && scancode < count && state != nullptr && state[scancode];
 }
 
+/* The name of a bound key, for the menu; nullptr for an unbound one (0). */
+static const char *view3dScancodeName(int scancode) {
+    const char *name = scancode > 0
+                           ? SDL_GetScancodeName((SDL_Scancode)scancode) : "";
+    return (name != nullptr && name[0] != '\0') ? name : nullptr;
+}
+
 /* The name of the key that switches the view, for the menu. */
 static const char *view3dKeyName(void) {
     keyItems keys;
     windowGetKeys(&keys);
-    const char *name = keys.kiView3d > 0
-                           ? SDL_GetScancodeName((SDL_Scancode)keys.kiView3d) : "";
-    return (name != nullptr && name[0] != '\0') ? name : nullptr;
+    return view3dScancodeName(keys.kiView3d);
+}
+
+/* The name of the straight down key, for the menu. */
+static const char *view3dOverheadKeyName(void) {
+    keyItems keys;
+    windowGetKeys(&keys);
+    return view3dScancodeName(keys.kiView3dStraightDown);
 }
 
 static bool view3dOffered(void) {
@@ -2957,13 +2969,6 @@ extern "C" const char *view3dSettingKeyName(void) {
     return view3dKeyName();
 }
 
-/* The menu's Save Picture: the scene of the next frame, without the panels,
- * as a PNG in <pref folder>/clips, where the GIFs go. The message that says
- * where comes up when it is written (view3dFrame). */
-static char s_view3dPicturePath[1024];
-static char s_view3dPictureNote[1100];
-static Uint64 s_view3dPictureNoteUntil = 0;
-
 /* Whether a file is there already, for a picture's name. */
 static bool view3dPathTaken(const char *path, void *ctx) {
     (void)ctx;
@@ -2987,13 +2992,6 @@ static bool view3dPicturePath(char *out, size_t cap, size_t *nameAt) {
     return scene3dPhotoFileName(out, cap, dir, dt.year, dt.month, dt.day,
                                 dt.hour, dt.minute, dt.second,
                                 view3dPathTaken, nullptr, nameAt);
-}
-
-static void view3dSavePicture(void) {
-    if (view3dPicturePath(s_view3dPicturePath, sizeof(s_view3dPicturePath),
-                          nullptr)) {
-        sdl3DrawScene3dRequestPicture(s_view3dPicturePath);
-    }
 }
 
 static const Scene3dFreeCamRules *view3dRules(void);
@@ -3273,28 +3271,7 @@ static void view3dFrame(ClientSim *cs) {
     photoFrame(cs);
     view3dFlatFrame(running && !want && !s_view3dApplied);
 
-    {
-        int saved = sdl3DrawScene3dTakePictureResult();
-        if (saved != 0) {
-            /* The path may be longer than a {string1} of langGetTextFmt
-               holds. */
-            langFillString1(langGetText(saved > 0 ? STR_VIEW3D_PICTURE_SAVED
-                                                  : STR_VIEW3D_PICTURE_NOT_SAVED),
-                            s_view3dPicturePath, s_view3dPictureNote,
-                            sizeof(s_view3dPictureNote));
-            s_view3dPictureNoteUntil = SDL_GetTicks() + VIEW3D_NOTICE_MS;
-        }
-    }
-    if (SDL_GetTicks() < s_view3dPictureNoteUntil) {
-        ImDrawList *dl   = ImGui::GetForegroundDrawList();
-        ImVec2      size = ImGui::CalcTextSize(s_view3dPictureNote);
-        ImVec2      pos((io.DisplaySize.x - size.x) * 0.5f,
-                        (float)MENU_BAR_HEIGHT + 12.0f);
-        dl->AddRectFilled(ImVec2(pos.x - 8.0f, pos.y - 5.0f),
-                          ImVec2(pos.x + size.x + 8.0f, pos.y + size.y + 5.0f),
-                          IM_COL32(0, 0, 0, 200), 4.0f);
-        dl->AddText(pos, IM_COL32(255, 255, 255, 255), s_view3dPictureNote);
-    } else if (s_view3dNoticeId != 0 && SDL_GetTicks() < s_view3dNoticeUntil) {
+    if (s_view3dNoticeId != 0 && SDL_GetTicks() < s_view3dNoticeUntil) {
         const char *notice = langGetText(s_view3dNoticeId);
         ImDrawList *dl   = ImGui::GetForegroundDrawList();
         ImVec2      size = ImGui::CalcTextSize(notice);
@@ -3373,10 +3350,9 @@ static void view3dInsetRenderOffscreen(void) {
         cam->follow = true;
         overviewViewSetFollowTank(s_view3dInset, true);
     }
-    /* No gunsight sprite: the scene shows the gunsight, and the overview's
-       own copy of the sprite is kept on the pop-out's renderer. The view's
-       render always leaves the window's target, so the one found on entry
-       is put back. */
+    /* With the gunsight, as the full screen map has it. The view's render
+       always leaves the window's target, so the one found on entry is put
+       back. */
     SDL_Texture *prevTarget = SDL_GetRenderTarget(s_renderer);
     /* The main renderer's padded sprite copy goes with its sheet, as it
        does for the full screen map. */
@@ -3385,7 +3361,8 @@ static void view3dInsetRenderOffscreen(void) {
     overviewViewRenderOffscreen(s_view3dInset, s_renderer,
                                 sdl3DrawGetTilesTexture(),
                                 sdl3DrawGetSheetScale(), insetSprites,
-                                insetAtlas, nullptr, px, px, snap, false);
+                                insetAtlas, sdl3DrawGetCrosshairTexture(), px, px,
+                                snap, false);
     SDL_SetRenderTarget(s_renderer, prevTarget);
     s_view3dInsetDrawn = overviewViewGetTexture(s_view3dInset) != nullptr;
 
@@ -4587,6 +4564,22 @@ static void view3dOverheadPress(ClientSim *cs) {
     } else {
         view3dOverheadOn(true, alive);
     }
+}
+
+/* Whether the straight down press does anything now, for the menu's item:
+   where the key is read (view3dFrame), and not where the press above is
+   lost. */
+static bool view3dOverheadOffered(ClientSim *cs) {
+    if (cs == nullptr || !clientSimIsRunning(cs) || !view3dOffered() ||
+        sdl3ImguiPhotoModeOn()) {
+        return false;
+    }
+    if (!s_view3dApplied) return true;
+    if (view3dKeptToWindow()) return false;
+    clientMutexWaitFor();
+    bool inItem = clientSimIsInItemView(cs);
+    clientMutexRelease();
+    return !inItem;
 }
 
 /* The 3D camera's keys, in the full screen map's terms: the arrows and the
@@ -12363,9 +12356,11 @@ static void renderMenuBar(ClientSim *cs) {
                                 cs != nullptr && clientSimIsRunning(cs))) {
                 view3dToggle();
             }
-            if (ImGui::MenuItem(langGetText(STR_MENU_VIEW3D_PICTURE), nullptr, false,
-                                sdl3DrawIsScene3d())) {
-                view3dSavePicture();
+            if (ImGui::MenuItem(langGetText(STR_MENU_VIEW3D_TOP_DOWN),
+                                view3dOverheadKeyName(),
+                                gameFrontView3d && s_view3dOverhead.on,
+                                view3dOverheadOffered(cs))) {
+                view3dOverheadPress(cs);
             }
             if (ImGui::MenuItem(langGetText(STR_PHOTO_MODE), photoKeyName(),
                                 false, sdl3ImguiPhotoModeOffered())) {
@@ -17520,11 +17515,11 @@ void sdl3ImguiDebugShots(struct ClientSim *cs) {
     }
     /* Long enough in each view for it to come up and its camera to settle. */
     framesIn++;
-    /* WINBOLO_DEBUG_PICTURE=1 saves the scene as the menu's Save Picture
-       does, early in each 3D picture's wait. */
+    /* WINBOLO_DEBUG_PICTURE=1 saves the scene as photo mode's F9 does,
+       early in each 3D picture's wait. */
     if (steps[step].view3d && framesIn == 4) {
         const char *picture = debugSwitchGet("WINBOLO_DEBUG_PICTURE");
-        if (picture != nullptr && SDL_strcmp(picture, "1") == 0) view3dSavePicture();
+        if (picture != nullptr && SDL_strcmp(picture, "1") == 0) photoShoot();
     }
     /* WINBOLO_DEBUG_CLICK=x,y puts the pointer at that fraction of the window
        and clicks once in each 3D picture's wait, so the square marker and the

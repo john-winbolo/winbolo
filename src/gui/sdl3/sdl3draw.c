@@ -366,10 +366,6 @@ static bool              gPrepLogoTried = FALSE;
    first time the screen is drawn in a run, and let go of with the renderer. */
 static SDL_Texture      *gPrepSplash      = NULL;
 static bool              gPrepSplashTried = FALSE;
-/* A picture of the scene asked for and not yet saved, and how the last one
-   went: 1 saved, -1 failed, 0 nothing to tell. */
-static char          gScene3dPicturePath[FILENAME_MAX] = "";
-static int           gScene3dPictureResult = 0;
 /* Photo mode's say over the frame (sdl3DrawSetScene3dPhoto). */
 static Sdl3DrawScene3dPhoto gScene3dPhoto = { FALSE, FALSE, 0.0f, 1.0f, TRUE };
 /* Photo mode's picture: the path asked for, the read back from the GPU on
@@ -1542,6 +1538,10 @@ SDL_Renderer *sdl3DrawGetRenderer(void) {
   return gRenderer;
 }
 
+SDL_Texture *sdl3DrawGetCrosshairTexture(void) {
+  return gCrosshairTex;
+}
+
 SDL_Texture *sdl3DrawGetTilesTexture(void) {
   return gTilesTex;
 }
@@ -2685,26 +2685,6 @@ struct Scene3dView *sdl3DrawScene3dView(void) {
   return gScene3dOn ? gScene3dView : NULL;
 #else
   return NULL;
-#endif
-}
-
-void sdl3DrawScene3dRequestPicture(const char *path) {
-#if defined(WINBOLO_SCENE3D)
-  if (path != NULL && gScene3dOn) {
-    SDL_strlcpy(gScene3dPicturePath, path, sizeof(gScene3dPicturePath));
-  }
-#else
-  (void)path;
-#endif
-}
-
-int sdl3DrawScene3dTakePictureResult(void) {
-#if defined(WINBOLO_SCENE3D)
-  int result = gScene3dPictureResult;
-  gScene3dPictureResult = 0;
-  return result;
-#else
-  return 0;
 #endif
 }
 
@@ -3886,34 +3866,6 @@ static SDL_Texture *scene3dFrame(int w, int h) {
   return scene;
 }
 
-/* Saves the scene just drawn, before any panel goes over it, to the path a
-   picture was asked for at: copied through a texture the renderer can read
-   back, and written without the scene's alpha. */
-static void scene3dSavePicture(SDL_Texture *scene, int w, int h) {
-  bool saved = FALSE;
-  SDL_Texture *copy = SDL_CreateTexture(gRenderer, SDL_PIXELFORMAT_RGBA32,
-                                        SDL_TEXTUREACCESS_TARGET, w, h);
-  if (copy != NULL) {
-    SDL_Texture *before = SDL_GetRenderTarget(gRenderer);
-    if (SDL_SetRenderTarget(gRenderer, copy)) {
-      SDL_SetTextureBlendMode(scene, SDL_BLENDMODE_NONE);
-      SDL_RenderTexture(gRenderer, scene, NULL, NULL);
-      SDL_Surface *pixels = SDL_RenderReadPixels(gRenderer, NULL);
-      SDL_Surface *opaque = pixels == NULL ? NULL
-          : SDL_ConvertSurface(pixels, SDL_PIXELFORMAT_RGB24);
-      if (opaque != NULL) {
-        saved = SDL_SavePNG(opaque, gScene3dPicturePath);
-        SDL_DestroySurface(opaque);
-      }
-      SDL_DestroySurface(pixels);
-    }
-    SDL_SetRenderTarget(gRenderer, before);
-    SDL_DestroyTexture(copy);
-  }
-  gScene3dPicturePath[0] = '\0';
-  gScene3dPictureResult = saved ? 1 : -1;
-}
-
 /* A photo mode picture on its way to its file, owned by the thread that
    writes it. */
 typedef struct Scene3dShotWrite {
@@ -3928,7 +3880,7 @@ static int SDLCALL scene3dShotWriteThread(void *data) {
   SDL_Surface *rgba = SDL_CreateSurfaceFrom(job->w, job->h,
                                             SDL_PIXELFORMAT_RGBA32, job->rgba,
                                             job->w * 4);
-  /* Without the scene's alpha, as the menu's pictures are written. */
+  /* Without the scene's alpha. */
   SDL_Surface *opaque = rgba != NULL
                             ? SDL_ConvertSurface(rgba, SDL_PIXELFORMAT_RGB24)
                             : NULL;
@@ -5830,9 +5782,6 @@ void sdl3DrawFlushOverviewInWindow(void) {
   }
   if (sceneTex == NULL) flatMarks = NULL;
   gScene3dSnapDrawn = sceneTex != NULL;
-  if (sceneTex != NULL && gScene3dPicturePath[0] != '\0') {
-    scene3dSavePicture(sceneTex, w, h);
-  }
   scene3dPhotoShotStep(sceneTex != NULL);
   /* From the start of the fade the map has the pointer, and the panels, the
      pings and the blackout are its own. */

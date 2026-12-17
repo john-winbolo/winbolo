@@ -223,12 +223,6 @@ void sdl3DrawSetScene3dFlat(bool on);
    true for every point while the picture is kept to none. */
 bool sdl3DrawIsScene3dWindowed(void);
 bool sdl3DrawScene3dWindowHas(float mapX, float mapY);
-/* Asks for the 3D scene, as the next frame draws it and with no panel over
-   it, to be saved as a PNG at path. Does nothing while the 3D view is off.
-   TakePictureResult says how the last one went, once: 1 saved, -1 failed, 0
-   nothing to tell. */
-void sdl3DrawScene3dRequestPicture(const char *path);
-int  sdl3DrawScene3dTakePictureResult(void);
 /* Photo mode's say over the 3D frame (scene3d_photo.h), copied, or NULL, as
    it starts, for none. While `on` the scene takes the whole window, outside
    the touch layout, with no panel, ping or marker drawn over it. While
@@ -422,6 +416,8 @@ int sdl3DrawGetSheetScale(void);
  * destroys it. A second window has to make its own copy: an SDL texture
  * only works on the renderer that created it. */
 SDL_Texture *sdl3DrawCreateCrosshairTexture(SDL_Renderer *r);
+/* The game window's own copy of it, on the main renderer. */
+SDL_Texture *sdl3DrawGetCrosshairTexture(void);
 
 SDL_Texture *sdl3DrawGetManStatusTexture(bool *ready);
 bool sdl3DrawGetManStatusState(bool *isDead, TURNTYPE *angle);

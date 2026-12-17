@@ -3808,10 +3808,10 @@ STR_LV_RESUME_GAME_PAUSER_LEFT=Game resumed after {string1} (the player who paus
 # The 3D view in a game
 STR_VIEW3D_TURN_ON_RESTART=Turn the 3D view on in Settings, 3D Renderer, then restart WinBolo to use it.
 STR_VIEW3D_NEXT_LAUNCH=The 3D view starts with the next launch of WinBolo. Restart to use it.
-STR_VIEW3D_PICTURE_SAVED=Saved a picture to {string1}
 STR_VIEW3D_PICTURE_NOT_SAVED=The picture could not be saved to {string1}
 STR_MENU_VIEW3D=3D View
 STR_MENU_VIEW3D_PICTURE=Save Picture of 3D Scene
+STR_MENU_VIEW3D_TOP_DOWN=3D View Top-Down
 STR_VIEW3D_HINT_NO_KEY=(no key)
 STR_VIEW3D_HINT_SHORT_LEAVE=3D view: {string1} leaves it
 STR_VIEW3D_HINT_SHORT_TILT_WHEEL={string1}, {string2}: tilt; wheel: zoom

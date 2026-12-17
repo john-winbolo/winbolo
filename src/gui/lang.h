@@ -4687,18 +4687,19 @@
 
 /* The 3D view in a game */
 /* The game's 3D view: the notes that it needs a restart ({string1} none),
- * the lines after the View menu's Save Picture ({string1} the file's path,
- * which may be long), the View menu's two items, and the camera hints in a
- * corner of the view. In the hints {string1}, {string2} and {string3} are the
- * names of bound keys (the 3D view key, the two tilt keys, the zoom key, the
+ * the Log Viewer's line for a picture it could not save ({string1} the
+ * file's path, which may be long), the menus' items for the 3D view (Save
+ * Picture is the Log Viewer's alone, Top-Down the game's), and the camera
+ * hints in a corner of the view. In the hints {string1}, {string2} and
+ * {string3} are the names of bound keys (the 3D view key, the two tilt keys, the zoom key, the
  * follow key or the straight down key) and "(no key)" stands for a key that
  * is not bound. The short hints are used where the long ones do not fit. */
 #define STR_VIEW3D_TURN_ON_RESTART               4628
 #define STR_VIEW3D_NEXT_LAUNCH                   4629
-#define STR_VIEW3D_PICTURE_SAVED                 4630
 #define STR_VIEW3D_PICTURE_NOT_SAVED             4631
 #define STR_MENU_VIEW3D                          4632
 #define STR_MENU_VIEW3D_PICTURE                  4633
+#define STR_MENU_VIEW3D_TOP_DOWN                 4831
 #define STR_VIEW3D_HINT_NO_KEY                   4634
 #define STR_VIEW3D_HINT_SHORT_LEAVE              4635
 #define STR_VIEW3D_HINT_SHORT_TILT_WHEEL         4636
