@@ -149,7 +149,7 @@ static void csCallbackMineVisible(void *ctx, BYTE mx, BYTE my, BYTE sourcePlayer
   /* no-op — client receives mine visibility via EVENT_MINE_VISIBLE from server */
 }
 
-/* Brain state now lives inside the ClientSim struct (see client_sim.h). */
+/* Brain state is in struct ClientSim (client_sim_internal.h). */
 
 /* Forward declaration — definition lives further down with the other
  * chatSendFunc helpers. clientSimCreate references this as the default

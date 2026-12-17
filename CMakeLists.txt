@@ -1414,7 +1414,7 @@ add_executable(WinBoloIOS MACOSX_BUNDLE
     # The lobby and gamefront.c call the Bot Host inside the client; iOS
     # runs no bots, so it takes the stubs (bothost_embed.h).
     src/bothost/bothost_embed_stub.c
-    # bothost_optout.c is the Max slots and Server bot slots text the lobby
+    # bothost_optout.c is the Max bots and Server max bots text the lobby
     # reads and saves; it has no system calls, so every client compiles it.
     src/bothost/bothost_optout.c
     src/client_frontend/client_frontend_connect.c
@@ -3744,11 +3744,6 @@ add_test(NAME gym.events
 set_tests_properties(gym.events PROPERTIES TIMEOUT 120)
 
 # ---------------------------------------------------------------------------
-# gym_batch_test (determinism baseline)
-# ---------------------------------------------------------------------------
-
-
-# ---------------------------------------------------------------------------
 # lua_strip — generic tool: strips named call-statement patterns from Lua
 # source files and syntax-checks the result via luaL_loadfile.
 # Brains use this to produce a debug-free opt/ copy; see each brain's
@@ -5077,7 +5072,7 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_brain_code_limit.c
     tests/unit/test_bothost_child_limits.c
     tests/unit/test_bothost_child_spawn.c
-    # A Bot Host's slots: Max slots (0 runs no bot on this computer) and its
+    # A Bot Host's slots: Max bots (0 runs no bot on this computer) and its
     # saved value, the 0-slot report, the server giving the bots back, and
     # the dynamic slots (the raise rule, the reserve, carry, KEEL, the
     # limits on the wire, the owner-only change).

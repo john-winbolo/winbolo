@@ -517,9 +517,9 @@ static inline ServerVoiceMode infoPacketReadVoiceMode(BYTE flags) {
 #define PACKET_MAP_SKIP_VOTE    151  /* Client -> Server: toggle skip vote */
 #define PACKET_MAP_SKIP_STATE   152  /* Server -> Clients: current vote tally */
 
-/* UDP hole-punching coordination via tracker. Numbered to match
- * tracker/udp.h (153-157 range chosen to avoid the existing 130-133
- * lobby packet collision). */
+/* UDP hole-punching coordination via tracker. The tracker server uses the
+ * same numbers, so both must change together. 153-157 avoids the 130-133
+ * lobby packets. */
 #define PACKET_PUNCH_REQUEST        153   /* joiner → tracker */
 #define PACKET_PUNCH_NOTIFY         154   /* tracker → host */
 #define PACKET_PUNCH_REQUEST_ACK    155   /* tracker → joiner */
@@ -532,8 +532,8 @@ static inline ServerVoiceMode infoPacketReadVoiceMode(BYTE flags) {
  * [family 1][address 16][port 2, big endian], PUNCH_ADDR_WIRE_SIZE bytes after
  * the header: family 6 is an IPv6 address in all 16 bytes, family 4 is an IPv4
  * address in the first 4 bytes and 12 zero bytes. No scope id is carried, so a
- * link-local address is never sent. The numbers must match the tracker's own
- * header (tracker/udp.h); they are not fixed until the tracker uses them.
+ * link-local address is never sent. The numbers must match the tracker
+ * server's; they are not fixed until the tracker uses them.
  *   PACKET_PUNCH_REQUEST6: joiner → tracker over IPv6; body is the host's
  *     address. The tracker takes the joiner's address from the datagram.
  *   PACKET_PUNCH_NOTIFY6: tracker → host; body is the joiner's address as

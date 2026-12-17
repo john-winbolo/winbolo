@@ -190,7 +190,7 @@ def main():
         if hits:
             print(f"warning: {target_path.name}:{n} '{name}' contains "
                   f"%-style format specifier(s) {hits}; should be a "
-                  f"named placeholder once Phase 3 lands",
+                  f"named placeholder",
                   file=sys.stderr)
             warnings += 1
 

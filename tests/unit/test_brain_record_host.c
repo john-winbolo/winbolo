@@ -397,8 +397,8 @@ int run_brainrec_host_merge_mid_block_move(void) {
 }
 
 /* ================================================================
- * A Bot Host on another BRAINREC_VERSION than the server: the merge once
- * read none of its files.
+ * A Bot Host on another BRAINREC_VERSION than the server: the merge must
+ * still read its files.
  * Two bots on the host (gen 1: assigned in the lobby, built again before
  * the round, no new gen), one on the server. Slot 0's brain is built
  * again inside the block, so its records are in two parts.

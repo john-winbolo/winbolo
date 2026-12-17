@@ -5,9 +5,10 @@
  * The answer comes from the 2 s CPU speed test (src/cpu_speed) and the
  * capacity answer of the server's bot brain (brain_capacity.h), or from
  * -botcapacity N, which skips the test. It goes into the sim
- * (serverSimSetHostBotCapacity), which refuses lobby Add Bot requests past
- * it and tells clients the number in the lobby settings, and into
- * BotPoolStats.hostBotCapacity.
+ * (serverSimSetHostBotCapacity), which tells clients the number in the lobby
+ * settings, and into BotPoolStats.hostBotCapacity. The lobby takes no Add Bot
+ * while the test runs, unless a Bot Host has a slot; an Add Bot past the
+ * number is a warning only.
  *
  * The test runs once for each version: the first time a lobby starts. A
  * finished test is stored (cpu_speed_store.h; WINBOLO_CPU_SPEED_FILE puts

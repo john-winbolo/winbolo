@@ -97,11 +97,12 @@ void mapPreviewPopupSetShowChange(bool show);
 
 struct ClientSim;
 /* Per-frame lobby context for start labels / click-to-claim. cs == NULL
- * disables the overlay. effectiveHost gates nothing here (labels are
- * read-only and claims are self-only). The context is consumed and
- * cleared by each mapPreviewPopupRenderModal, so a frame that doesn't
- * set it leaves the overlay off — keeping a stale ClientSim pointer
- * from leaking into non-lobby callers of the popup. */
+ * disables the overlay. effectiveHost: the viewer may move any player's
+ * start and use a start off that team's side; everyone else may only
+ * choose or move their own. The context is consumed and cleared by each
+ * mapPreviewPopupRenderModal, so a frame that doesn't set it leaves the
+ * overlay off — keeping a stale ClientSim pointer from leaking into
+ * non-lobby callers of the popup. */
 void mapPreviewPopupSetStartPicker(struct ClientSim *cs, int myPlayerNum,
                                    bool effectiveHost);
 

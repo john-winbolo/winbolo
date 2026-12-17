@@ -2975,15 +2975,13 @@ static float tile_hazard(const BrainPathfinder *pf, const DijkstraSlate *s,
  * touches that part of the chain (the caller then keeps its old pick).
  * Cost: 8 x limit integer compares, only on a fallback tick.
  *
- * Cost bound: the pick used g only as reached-or-not, so a
- * mined or pill-covered side tile could win over a safe one. The old veer
- * ranks by g, which carries exactly those terms, so it only takes such a tile
- * when every other neighbour is worse. Now a neighbour is skipped when the
- * step onto it cannot be made (edge_cost COST_INF from the tank's tile), or
- * when its hazard (tile_hazard: danger, overlay, mine) is more than the
- * hazard of the chain tile it touches plus the plain terrain cost of the
- * step. A tile ON the chain always passes: the path already pays it. The
- * chain-rank order among the rest is unchanged. */
+ * Cost bound: a neighbour is skipped when the step onto it cannot be made
+ * (edge_cost COST_INF from the tank's tile), or when its hazard (tile_hazard:
+ * danger, overlay, mine) is more than the hazard of the chain tile it touches
+ * plus the plain terrain cost of the step. The pick reads g only as
+ * reached-or-not, so without the bound a mined or pill-covered side tile could
+ * win over a safe one; the veer ranks by g, which carries those terms. A tile
+ * ON the chain always passes: the path already pays it. */
 static int chain_rank_pick(const BrainPathfinder *pf, const DijkstraSlate *s,
                            const int *chain, int limit,
                            int sx, int sy, int dx, int dy,

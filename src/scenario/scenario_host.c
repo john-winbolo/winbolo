@@ -5144,10 +5144,9 @@ static void scnScanRegions(ScenarioHost *h) {
  * while the run goes on, so a timer set mid-run can find the set fuller than
  * the run will leave it.
  *
- * The error count below is still against every running script. Whose a timer
- * is, is now known, so counting it against that one alone is possible and is
- * a separate decision from this one; it is left as it was so that this
- * change moves nothing but the question of who is calling. */
+ * The error count below is against every running script, although the set
+ * knows whose each timer is. Counting it against the owner alone would change
+ * what an operator reads and which file the limit switches off. */
 static void scnRunTimers(ScenarioHost *h) {
     ScnSandboxCall saved;
     uint32_t ids[SCN_TIMERS_MAX];
@@ -5186,11 +5185,8 @@ static void scnRunTimers(ScenarioHost *h) {
             scnSandboxDisarmCall(h->L, &saved);
             scnRunningLeave(h, outer);
             if (rc != 0) {
-                /* Against every running script, as it was before the set
-                   carried an owner. Narrowing it to owners[i] is a change to
-                   what an operator reads and to which file the limit
-                   switches off, so it is left for whoever wants that rather
-                   than taken on the way past. */
+                /* Against every running script and not the owner alone: see
+                   the note above this function. */
                 scnSay(h->lastError, sizeof(h->lastError),
                        "scenario: a timer raised: %s", scnLuaError(h->L));
                 scnErrorCountedAll(h);
