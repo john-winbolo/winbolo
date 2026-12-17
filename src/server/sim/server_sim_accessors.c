@@ -1546,9 +1546,9 @@ void serverSimSetGameBotLimit(ServerSim *sim, int limit, bool set) {
 }
 
 bool serverSimHostBotCapacityAllowsAdd(int capacity, int lobbyBots) {
-    /* The capacity is a warning only (the lobby's Server bot slots box):
+    /* The capacity is a warning only (the lobby's Server max bots box):
      * an add past it goes on. Only the CPU test's wait holds an add; the
-     * lobby's Server bot slots end that wait. */
+     * lobby's Server max bots end that wait. */
     (void)lobbyBots;
     return capacity != SERVER_HOST_BOT_CAPACITY_MEASURING;
 }

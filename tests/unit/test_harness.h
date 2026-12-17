@@ -992,6 +992,8 @@ int run_bot_host_team_msg_fanout(void);
 int run_bot_host_ping_gap(void);
 int run_bot_host_remote_seat_stays_bot(void);
 int run_bot_host_server_stop_takes_bots_back(void);
+int run_bot_host_hosted_game_takes_player_hosts(void);
+int run_bot_host_hosted_game_sends_player_ticket(void);
 int run_bot_host_lobby_lowered_slots_move_bound_bots(void);
 int run_bot_host_fit_info_kept_while_nothing_changes(void);
 int run_bot_host_fit_info_none_without_host(void);
@@ -1012,6 +1014,9 @@ int run_brain_sync_shipped_edited(void);
 int run_brain_sync_shipped_missing(void);
 int run_brain_sync_install_reads_once(void);
 int run_bot_host_manifest_wait(void);
+int run_bot_host_release_brain_pick(void);
+int run_bot_host_release_placement(void);
+int run_bot_host_release_default_brain_only(void);
 int run_brain_sync_crlf_hash(void);
 int run_brain_sync_crlf_table_agrees(void);
 int run_brain_sync_runtime_skip(void);
@@ -1074,6 +1079,21 @@ int run_bothost_ds_child_idle_keep(void);
 int run_bot_host_link_announce_codec(void);
 int run_bot_host_link_addr_list(void);
 int run_bot_host_link_allow(void);
+/* The bot pool: HMAC, the packets, the join proof, the registration
+ * client, the host's servers (test_bot_host_pool.c), and a live server's
+ * joins and announces (test_bot_host_pool_join.c). */
+int run_bot_pool_hmac_rfc4231(void);
+int run_bot_pool_fixtures(void);
+int run_bot_pool_join_proof(void);
+int run_bot_pool_damaged_input(void);
+int run_bot_pool_key_and_options(void);
+int run_bot_pool_client_register(void);
+int run_bot_pool_client_session(void);
+int run_bot_pool_server_set(void);
+int run_bot_pool_announce_limit(void);
+int run_bot_pool_join_paths(void);
+int run_bot_pool_announce_invite(void);
+int run_bot_pool_host_places(void);
 /* A hosted game's Bot Host settings (test_bothost_hosting.c). */
 int run_bothost_hosting_settings(void);
 int run_bothost_hosting_prefs(void);
@@ -1106,6 +1126,7 @@ int run_bot_host_enforce_off_keeps_fall_back(void);
 /* A Bot Host that joins a game in progress (test_bot_host_midgame.c). */
 int run_bot_host_place_keep_lag_join(void);
 int run_bot_host_sysinfo_empty_hosts(void);
+int run_bot_host_list_hidden_without_bots(void);
 /* The lobby's wait for a Bot Host's brain files
  * (test_bot_host_sync_wait.c). */
 int run_bot_host_sync_no_bots(void);
@@ -1157,6 +1178,7 @@ int run_bot_host_cpu_budget(void);
 int run_bot_host_cpu_bot_client_row(void);
 int run_bot_host_lag_codec(void);
 int run_bot_host_rec_bytes_codec(void);
+int run_bot_host_brain_note_codec(void);
 int run_bot_host_rec_eta(void);
 int run_bot_timing_codec(void);
 int run_bot_timing_client_copy(void);
@@ -1175,13 +1197,15 @@ int run_bot_host_machine_codec(void);
 int run_bot_host_machine_join_wait(void);
 int run_bot_host_same_server_codec(void);
 int run_bot_host_same_server_stop(void);
-/* A Bot Host's slots: Max slots and the dynamic slots
+/* A Bot Host's slots: Max bots and the dynamic slots
  * (test_bot_host_optout.c). */
 int run_bot_host_optout_slots_codec(void);
 int run_bot_host_optout_give_back(void);
 int run_bot_host_max_saved(void);
 int run_bot_host_server_slots_saved(void);
 int run_bot_host_max_zero_no_host(void);
+int run_bot_host_reserve_clamp(void);
+int run_bot_host_reserve_choice(void);
 int run_bot_host_dyn_raise_rule(void);
 int run_bot_host_dyn_under_reserve(void);
 int run_bot_host_dyn_carry(void);
@@ -1954,6 +1978,7 @@ int run_brainrec_host_upload_only_placed_bots(void);
 int run_brainrec_print2_host_too_big(void);
 int run_brainrec_host_print2_only_placed_bots(void);
 int run_bot_host_machine_keeps_zero_without_answer(void);
+int run_bot_host_server_reserve_row(void);
 int run_brain_limit_open_loop_stopped(void);
 int run_brain_limit_chunk_pcall_loop_stopped(void);
 int run_brain_limit_jit_state_restored(void);

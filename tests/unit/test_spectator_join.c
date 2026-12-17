@@ -1,5 +1,5 @@
 /*
- * Spectator JOIN handshake test (Phase 2b-i).
+ * Spectator JOIN handshake test.
  *
  * A JOIN_REQUEST carrying JOIN_FLAG_SPECTATOR registers a tankless viewer in
  * the transport's spectators[] array instead of allocating a tank slot. Like

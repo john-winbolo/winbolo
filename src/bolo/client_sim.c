@@ -149,8 +149,7 @@ static void csCallbackMineVisible(void *ctx, BYTE mx, BYTE my, BYTE sourcePlayer
   /* no-op — client receives mine visibility via EVENT_MINE_VISIBLE from server */
 }
 
-/* Brain state now lives inside the ClientSim struct (see client_sim.h).
- * The static globals were removed in the Phase 0 refactor. */
+/* Brain state is in struct ClientSim (client_sim_internal.h). */
 
 /* Forward declaration — definition lives further down with the other
  * chatSendFunc helpers. clientSimCreate references this as the default
@@ -2484,6 +2483,19 @@ int clientSimBotHostRowsNoBots(const ClientSim *cs, uint8_t *idx, int cap) {
     idx[n++] = (uint8_t)i;
   }
   return n;
+}
+
+bool clientSimGameHasBot(const ClientSim *cs) {
+  int i;
+  if (cs == NULL) return false;
+  for (i = 0; i < 16; i++) {
+    if (cs->lobbySlots[i].connected && cs->lobbySlots[i].isBot) return true;
+  }
+  for (i = 0; i < CLIENT_BOT_HOST_ROWS; i++) {
+    const ClientBotHostRow *r = &cs->botHostRows[i];
+    if (r->connected && (r->seats != 0 || r->used != 0)) return true;
+  }
+  return false;
 }
 
 bool clientSimGetBotTiming(const ClientSim *cs, OverrunRecord *out) {

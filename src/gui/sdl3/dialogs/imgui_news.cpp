@@ -255,7 +255,9 @@ static void emboldenTextFrom(int first) {
     ImDrawList *dl = ImGui::GetWindowDrawList();
     const int end = dl->VtxBuffer.Size;
     if (first >= end || (end - first) % 4 != 0) return;
-    const float shift = std::max(0.75f, ImGui::GetFontSize() / 24.0f);
+    /* In brackets, so the max macro of the Windows headers does not
+     * replace it. */
+    const float shift = (std::max)(0.75f, ImGui::GetFontSize() / 24.0f);
     for (int i = first; i < end; i += 4) {
         /* Copied out first: PrimReserve can move the buffer. */
         ImDrawVert quad[4];

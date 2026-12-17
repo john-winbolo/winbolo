@@ -73,7 +73,7 @@ bool botHostEmbedRunning(void);
  * (marked, and no running client holds their lock). */
 void botHostEmbedSweepSessions(const char *cacheDir);
 void botHostEmbedGetStatus(BotHostEmbedStatus *out);
-/* The player's Max slots (bothost_optout.h): 0 to 16, or
+/* The player's Max bots (bothost_optout.h): 0 to 16, or
  * BOT_HOST_MAX_AUTO for the brain's answer. It is this computer's ceiling:
  * a server with dynamic slots may raise its bots up to it (an older server
  * gets at most the brain's answer). 0: no host at all (botHostMaxRunsHost):
@@ -81,10 +81,19 @@ void botHostEmbedGetStatus(BotHostEmbedStatus *out);
  * server takes its bots back. Lowered below the bots it runs: the server
  * moves them, else
  * holds them. It holds across a start and a stop; the client reads it from
- * its config at start and the lobby's Max slots box sets it. Main thread
+ * its config at start and the lobby's Max bots box sets it. Main thread
  * only. */
 void botHostEmbedSetMax(int max);
 int  botHostEmbedGetMax(void);
+/* The player's Keep CPU free (bothost_optout.h): the free CPU percent,
+ * 5 to 75, this computer's host asks the server to keep while it adds
+ * bots; 0 for none, so the server keeps its -bothost-client-reserve-pct.
+ * It holds across a start and a stop, and a change goes to the server at
+ * once, so its next raise or step down uses it. The client reads it from
+ * its config at start and the lobby's Keep CPU free box sets it. Main
+ * thread only. */
+void botHostEmbedSetReserve(int pct);
+int  botHostEmbedGetReserve(void);
 /* The client's main-thread game tick and drawing time of one frame, in ms
  * (not the wait for the frame rate). Once a frame on the main thread. The
  * host keeps its moving average (the weight of its own tick average) and
@@ -118,6 +127,7 @@ void botHostInprocStop(bool tellServer);
 bool botHostInprocRunning(void);
 void botHostInprocGetStatus(BotHostEmbedStatus *out);
 void botHostInprocSetMax(int max);
+void botHostInprocSetReserve(int pct);
 void botHostInprocConsentAnswer(bool yes);
 void botHostInprocSetRecord(bool on);
 /* on: run only the install's brains, as a client built with

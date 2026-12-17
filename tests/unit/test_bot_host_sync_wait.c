@@ -144,7 +144,7 @@ int run_bot_host_sync_zero_slots(void) {
     UT_ASSERT(cs != NULL);
     clientSimCreate(cs);
 
-    /* Max slots 0 with 6 bots in the game. */
+    /* Max bots 0 with 6 bots in the game. */
     UT_ASSERT(!botHostSyncNeeded(6, 0));
     UT_ASSERT(!botHostSyncNeeded(6, -1));
     in = syncRowDownloading(botHostSyncNeeded(6, 0));
@@ -169,7 +169,7 @@ int run_bot_host_sync_zero_slots(void) {
     botHostSyncWatchReport(&w, 7, 0, 1010);
     for (t = 1010; t <= 1010 + 30000; t++) botHostSyncWatchHold(&w, t);
     UT_ASSERT(botHostSyncWatchCheck(&w, 31010) == BOT_HOST_SYNC_WAIT_ON);
-    /* The player sets Max slots 2 at tick 31010: the clocks go on from
+    /* The player sets Max bots 2 at tick 31010: the clocks go on from
      * the pause, so the stall comes 10 s later and not at once. */
     botHostSyncWatchResume(&w, 31010);
     UT_ASSERT(botHostSyncWatchCheck(&w, 31010 + BOT_HOST_SYNC_STALL_TICKS - 1)

@@ -124,6 +124,11 @@ bool botHostLinkParseVersion(const char *hex, uint64_t *out);
 /* The brain versions in a Bot Host cache (<root>/<brain>/<version>/), up to
  * max of them. Returns how many were found. */
 int  botHostLinkListCache(const char *root, BotHostLinkBrain *out, int max);
+/* The brains of an install folder (<root>/<brain>/ with an init.lua at the
+ * top or in opt/), in name order, up to max of them, each with the version
+ * its files give. Every file is read, so a caller asks once. Returns how
+ * many were found. */
+int  botHostLinkListInstall(const char *root, BotHostLinkBrain *out, int max);
 
 /* ---- Where a server places its bots ---------------------------------
  *
@@ -289,7 +294,7 @@ int  botHostPlaceBadBatch(BotHostPlaceHost *hosts, int n, int smallSlots,
 
 /* ---- The lowest slots a place may be set to (the slot floor) ----------
  *
- * A place (the server, or a Bot Host's Max slots) may be set lower than
+ * A place (the server, or a Bot Host's Max bots) may be set lower than
  * the bots it runs now only when the other places have room for the
  * bots over the new value. Room is what rule 1 above counts as room: each
  * other open place's slots less its bots, 0 when it has none free. The
@@ -309,7 +314,7 @@ bool botHostSlotFloorRefuses(int value, int floor, int cur);
 
 /* Dynamic slots stop at the chosen limit (-bothost-dynamic-above-limit 0):
  * no place's live limit goes above its chosen limit (the lobby's Server
- * bot slots or Max slots, or Auto: the brain's answer). The one exception
+ * max bots or Max bots, or Dynamic: the brain's answer). The one exception
  * is when the bots of the game do not fit: the open places' chosen limits,
  * with the bots on the places that are not open, are fewer than the game's
  * bots. Then botHostDynCapExtra gives the bots that have no room, one at a
@@ -613,6 +618,15 @@ void botHostOverrunReset(BotHostOverrunState *st);
  * place with no start. */
 int  botHostOverrunNewGame(BotHostOverrunState *st,
                            const BotHostOverrunCfg *cfg);
+/* The free CPU percent a Bot Host tries to keep while the server adds
+ * bots to it. The reserve the host sent (limReserve, with limHave) comes
+ * first: a Bot Host program's --cpu-reserve, or the Keep CPU free a player
+ * picked for their own computer. limReserve 0xFF (BOT_HOST_LIMIT_NONE) is
+ * none: then a player's computer gets clientReserve
+ * (-bothost-client-reserve-pct) and a Bot Host program raiseReserve
+ * (-bothost-raise-reserve-pct). */
+int  botHostReserveFor(bool playerHost, bool limHave, int limReserve,
+                       int clientReserve, int raiseReserve);
 /* Dynamic slots for a place: start (-1: none, the place has no live
  * limit), its ceiling, the free CPU it tries to keep (reservePct) and
  * whether that refuses new bots (reserveNew). Called each placement step;
@@ -909,7 +923,7 @@ bool botHostOverWarnStep(BotHostOverWarn *w, int serverBots, int serverSlots,
 void botHostOverCount(const BotHostPlaceHost *raw, int n, int serverSlots,
                       int child, int *bots, int *slots);
 /* ChildSlots: the slots the server's own child Bot Host may be given. The
- * lobby's Server bot slots count the bots on the server's computer, the
+ * lobby's Server max bots count the bots on the server's computer, the
  * server's process and the child together, so the child gets what it
  * offers but never more than serverSlots (4 slots and a child that offers
  * 11: 4). serverSlots < 0 (not known yet): what it offers. */

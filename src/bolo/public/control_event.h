@@ -77,6 +77,18 @@
 #define BOT_HOST_PACK_BITMAP_BYTES 128
 /* CTRL_BOT_HOST_LIMITS and _ROW_LIMITS: no value. */
 #define BOT_HOST_LIMIT_NONE 0xFFu
+/* CTRL_BOT_HOST_BRAIN_NOTE status: the brain a host runs in release mode
+ * (botHostReleaseBrainPick in bot_host_guard.h). SAME: the server's brain,
+ * file for file. DIFFERS: its own installed copy of the server's brain, a
+ * different version. MISSING: the server's brain is not installed, so it
+ * runs its default installed brain. NONE: no brain is installed; it runs
+ * no bot. */
+#define BOT_HOST_BRAIN_NOTE_SAME    0u
+#define BOT_HOST_BRAIN_NOTE_DIFFERS 1u
+#define BOT_HOST_BRAIN_NOTE_MISSING 2u
+#define BOT_HOST_BRAIN_NOTE_NONE    3u
+/* CTRL_BOT_HOST_BRAIN_NOTE idx from a Bot Host: its own note. */
+#define BOT_HOST_BRAIN_NOTE_IDX_SELF 0xFFu
 /* CTRL_BOT_HOST_ROW_SLOTS: no override, and no other row. */
 #define BOT_HOST_SLOT_OVERRIDE_NONE 0xFFu
 #define BOT_HOST_MACHINE_OTHER_NONE 0xFFu
@@ -674,12 +686,12 @@ typedef enum {
      * CTRL_BOT_HOST_LAG shows no ping. */
     CTRL_BOT_HOST_LAG,
     /* CTRL_SERVER_BOT_SLOTS — server to lobby players and spectators: the
-     * lobby's Server bot slots. value is the number in use (0..16, or the
+     * lobby's Server max bots. value is the number in use (0..16, or the
      * LOBBY_HOST_BOT_CAPACITY_WIRE_* bytes), recommended the CPU test's
      * (or -botcapacity's) number in the same form, locked non-zero when
      * -botcapacity set it. Sent with every lobby settings event and on
      * join. A type of its own, so an older client skips it; a client with
-     * none shows no Server bot slots row. */
+     * none shows no Server max bots row. */
     CTRL_SERVER_BOT_SLOTS,
     /* CTRL_BOT_HOST_MACHINE_SALT — server to Bot Host: a new random salt.
      * The host answers with CTRL_BOT_HOST_MACHINE_ANSWER, so the server can
@@ -764,12 +776,12 @@ typedef enum {
      * older host sends no answer and keeps fixed slots. */
     CTRL_BOT_HOST_LIMITS,
     /* CTRL_BOT_HOST_ROW_LIMITS — server to lobby players and spectators:
-     * for Bot Host row idx, its ceiling (the row's Max slots), the free
+     * for Bot Host row idx, its ceiling (the row's Max bots), the free
      * CPU percent it tries to keep, and the slots its own CPU estimate says
      * fit while it keeps that free (BOT_HOST_LIMIT_NONE before the first
      * CPU reading). Sent when it changes and on join. A type of its own,
      * so an older client skips it; a client of an older server gets none
-     * and shows the row with no Max slots box. */
+     * and shows the row with no Max bots box. */
     CTRL_BOT_HOST_ROW_LIMITS,
     /* CTRL_BOT_HOST_REC_BYTES — server to lobby players and spectators:
      * for Bot Host row idx while it uploads its recordings, the KiB sent
@@ -779,6 +791,19 @@ typedef enum {
      * it; a client of an older server, or of a server whose host is
      * older, gets none and shows the row with no time left. */
     CTRL_BOT_HOST_REC_BYTES,
+    /* CTRL_BOT_HOST_BRAIN_NOTE — both ways, in release mode
+     * (-bothost-code official). Bot Host to server, idx
+     * BOT_HOST_BRAIN_NOTE_IDX_SELF, with each brain file list, one for each
+     * brain of the list: which brain it would run for that brain, and why
+     * (BOT_HOST_BRAIN_NOTE_*). The server uses the note of its default
+     * brain: it may place a bot of that brain there, also when the host
+     * runs its own installed brain for it. Server to lobby players and
+     * spectators, idx the row: the note of the default brain, so the lobby
+     * shows a line under the row's name when the host runs a different
+     * brain. Sent when it changes and on join. A type of its own, so an
+     * older peer skips it: an older server places a bot only on a host that
+     * holds its brain, and an older client shows no line. */
+    CTRL_BOT_HOST_BRAIN_NOTE,
     CTRL_EVENT_TYPE_COUNT   /* sentinel — must stay last */
 } ControlEventType;
 
@@ -887,7 +912,7 @@ typedef enum {
  * one moving without the other is a build failure rather than a list the
  * host truncates in silence.
  *
- * Ten, which is Andrew's number: one scenario deciding the round and nine
+ * Ten: one scenario deciding the round and nine
  * mods changing how it plays. Nothing on the wire binds it — the event that
  * carries the list is chunked, and the command that sets it was measured
  * against COMMAND_MAX_WIRE_BYTES and fits at ten with room over. What it
@@ -1945,7 +1970,7 @@ typedef struct ControlEvent {
             uint8_t zero;
             uint8_t slotOverride;
             uint8_t slotLocked;
-            /* The slot floor (botHostPlaceSlotFloor): the lowest Max slots
+            /* The slot floor (botHostPlaceSlotFloor): the lowest Max bots
              * the row may be set to now, and the bots it runs. 0 and 0
              * from an older server: no floor. */
             uint8_t floor;
@@ -2060,6 +2085,19 @@ typedef struct ControlEvent {
             uint32_t sentKiB;    /* at most totalKiB */
             uint32_t totalKiB;
         } botHostRecBytes;
+
+        /* CTRL_BOT_HOST_BRAIN_NOTE — see the enum. */
+        struct {
+            uint8_t idx;         /* the row, 0..MAX_BOT_HOSTS - 1, or
+                                  * BOT_HOST_BRAIN_NOTE_IDX_SELF from a host */
+            uint8_t status;      /* BOT_HOST_BRAIN_NOTE_* */
+            uint8_t serverBrain; /* from a host: the brain of the server's
+                                  * list the note is about; 0 to a lobby */
+            uint32_t gen;        /* from a host: that list's generation; 0 to
+                                  * a lobby */
+            char    brain[BOT_HOST_BRAIN_NAME_LEN]; /* the brain it runs;
+                                  * empty for NONE */
+        } botHostBrainNote;
     } u;
 } ControlEvent;
 

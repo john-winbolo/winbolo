@@ -166,11 +166,19 @@ void botHostSlotOverrideNewLobby(BotHostSlotOverride *o);
  * player's computer (playerHost, its owner's player number), on their own
  * row. A Bot Host program's slots are its own (--slots-max). */
 bool botHostSlotSetAllowed(bool playerHost, int owner, int player);
-/* The slot floor a Max slots box takes (floor: the one the server sent for
- * the row). A player's own computer takes none: Max slots is the player's
+/* The slot floor a Max bots box takes (floor: the one the server sent for
+ * the row). A player's own computer takes none: Max bots is the player's
  * off switch, so 0 must be one pick away at any moment, whatever the
  * server sends. Any other row takes the floor. */
 int  botHostMaxSlotsFloor(bool ownComputer, int floor);
+/* Whether a Bot Host row gets a Keep CPU free box for the server: only the
+ * player's own computer (ownComputer) when it is the server's computer
+ * (sameComputer, with machineKind BOT_HOST_MACHINE_SERVER) and this client
+ * runs that server in its own process (inProcessServer). The box then sets
+ * the free CPU the server keeps for its own bots. A separate server program
+ * on the same computer cannot be reached from the client: no box. */
+bool botHostServerReserveRow(bool ownComputer, bool sameComputer,
+                             int machineKind, bool inProcessServer);
 
 /* -bothost-dynamic-slots for one run: 0 in a determinism run (-seed with
  * -brain-lua-seed and -brain-no-budget-kill), whose one canonical game must

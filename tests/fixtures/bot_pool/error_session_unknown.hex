@@ -1,0 +1,7 @@
+# POOL_ERROR (254) code 3 (session not known) for the host session id; no MAC
+# pool key "winbolo-pool-test-key-0001" (key id 1)
+# tracker challenge secret 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f, time 1764115200 (step 58803840)
+# host 192.0.2.10:27600, client nonce 0102030405060708, tracker nonce 5cbbabaa1800b4395d53d641757a1387
+# host session id 0a0b0c0d0e0f1011, session key 97a402effc3603fa9b8e10e9ca6aa0ec745653361ee02751fb5fab36870d9b1c
+# 14 bytes
+57 42 fe 01 0a 0b 0c 0d 0e 0f 10 11 03 01

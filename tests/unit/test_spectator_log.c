@@ -9,7 +9,7 @@
  *       out of the zip, and walk the framed byte stream to assert every field
  *       (type, slot, country, wbnFlags, reserved, and the pascal-string name /
  *       message) comes back exactly as written. This proves the on-disk shape
- *       of all three kinds — including the chat kind that has no emitter yet.
+ *       of all three kinds.
  *
  *   (2) Loopback emission: a real spectator joining a recording loopback server
  *       writes a log_SpectatorJoined; aging it out (timeout) writes a

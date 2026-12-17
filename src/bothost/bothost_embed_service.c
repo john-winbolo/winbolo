@@ -11,11 +11,11 @@
  * not used again: the host starts again only with a new ticket, which the
  * server makes for each new connection (a rejoin).
  *
- * The player's Max slots (bothost_optout.h) is the host's own setting
+ * The player's Max bots (bothost_optout.h) is the host's own setting
  * (botHostEmbedSetMax). Max 0 (botHostMaxRunsHost) means "I host no bots
  * here": the host (child or thread) does not start, and a running one
  * stops the normal way, so the server takes its bots back. The ticket is
- * not blocked: set back to Auto or a number, the host starts with it on
+ * not blocked: set back to Dynamic or a number, the host starts with it on
  * the next call.
  *
  * The host runs as a child process (WinBoloBotHost --embed-child,
@@ -74,6 +74,7 @@ static uint8_t embedRestartTicket[BOT_HOST_TICKET_LEN];
 static bool embedHaveRestartTicket = false;
 /* What the host is told, kept for a child started later. */
 static int embedMaxNow = BOT_HOST_MAX_AUTO;
+static int embedReserveNow = 0;
 static bool embedRecordNow = false;
 /* The last start found no sandbox: it said so in its own line. */
 static bool embedStartNoBots = false;
@@ -243,6 +244,18 @@ void botHostEmbedSetMax(int max) {
     embedMaxNow = max;
     botHostInprocSetMax(max);
     if (embedWhere == EMBED_CHILD) botHostChildClientSetMax(max);
+}
+
+void botHostEmbedSetReserve(int pct) {
+    pct = pct > 0 ? botHostReserveClamp(pct) : 0;
+    embedReserveNow = pct;
+    botHostInprocSetReserve(pct);
+    /* Kept for a child that starts later, and sent to a running one. */
+    botHostChildClientSetReserve(pct);
+}
+
+int botHostEmbedGetReserve(void) {
+    return embedReserveNow;
 }
 
 void botHostEmbedConsentAnswer(bool yes) {
@@ -420,8 +433,8 @@ void botHostEmbedService(struct ClientSim *cs) {
     }
     if (embedSettings.disabled) return;
     if (!botHostMaxRunsHost(botHostEmbedGetMax())) {
-        /* Max slots 0: no host. The ticket stays usable for a later
-         * Auto or number. */
+        /* Max bots 0: no host. The ticket stays usable for a later
+         * Dynamic or number. */
         embedStopNow(true, "the player set Max slots 0");
         embedHaveTicket = false;
         return;

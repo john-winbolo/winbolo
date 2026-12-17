@@ -1,8 +1,7 @@
 /*
  * Outbound command-queue send-trigger contract.
  *
- * plans/client-send-messages.md Step 3 specifies "eager-then-coalesce"
- * send timing for PACKET_COMMAND_TICK:
+ * PACKET_COMMAND_TICK uses "eager-then-coalesce" send timing:
  *
  *   - first submit (queue empty) drains immediately — eager-send timer
  *   - subsequent submits coalesce into "the next outgoing frame"

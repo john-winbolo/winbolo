@@ -354,7 +354,7 @@ static int s_lv_zoomStepsBuilt = -1;   /* Zoom submenu's per-step items rebuilt 
 - (void)onResetWindows:(id)sender { (void)sender; lv_g_reset_window_positions = true; }
 - (void)onToggleFullScreen:(id)sender { (void)sender; lv_windowToggleFullScreen(); }
 - (void)onResetWindowsIntoDock:(id)sender { (void)sender; lv_imgui_dock_request_layout(); }
-- (void)onHelp:(id)sender { (void)sender; /* Phase 3 — Help is a placeholder */ }
+- (void)onHelp:(id)sender { (void)sender; /* Help is a placeholder */ }
 @end
 
 /* Build the standalone Log Viewer application menu. The first NSMenuItem

@@ -49,7 +49,7 @@
 #include "test_harness.h"
 #include "../../src/common/wb_log.h"
 
-/* A 2 s hitch, the shape the plan's field reports describe. */
+/* A 2 s hitch. */
 #define HL_HITCH_DEBT_MS 2000u
 /* Two ticks of debt is three tick lengths on the clock — see the header. */
 #define HL_QUIET_DEBT_MS (3u * SERVER_TICK_LENGTH)

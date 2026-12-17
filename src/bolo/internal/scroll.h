@@ -120,7 +120,7 @@ struct ScrollState {
 /* ------------------------------------------------------------------
  * Scrolling mechanism selector (experiment scaffold).
  *
- * Switches the whole view-scroll algorithm. ENHANCED is John's current
+ * Switches the whole view-scroll algorithm. ENHANCED is the
  * sub-tile / threat-aware autoscroll. The CLASSIC_* modes reproduce the
  * original integer-tile WinBolo behaviour (no sub-tile smoothing) as a
  * starting point to build new mechanisms on. Two orthogonal knobs let a
@@ -131,7 +131,8 @@ typedef enum {
   SCROLL_MECH_CLASSIC_NO_AUTOSCROLL = 0, /* original, autoscroll off */
   SCROLL_MECH_CLASSIC_AUTOSCROLL    = 1, /* original gunsight-edge autoscroll */
   SCROLL_MECH_ENHANCED              = 2, /* current sub-tile / threat-aware */
-  SCROLL_MECH_ANDREW_ENHANCED       = 3, /* Andrew's variant (WIP; = enhanced for now) */
+  SCROLL_MECH_ANDREW_ENHANCED       = 3, /* v1 autoscroll; a crosshair at the
+                                          * edge scrolls hard, at any speed */
   SCROLL_MECH_V1_WITH_THREATS       = 4  /* v1 autoscroll + moving-only lateral
                                           * bias toward the side with threats */
 } ScrollMechanism;

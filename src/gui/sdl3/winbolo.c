@@ -869,6 +869,8 @@ int main(int argc, char *argv[]) {
         sdl3ImguiProcessEvents(cs);
         steam_run_callbacks();
         workshopSyncPoll();
+        /* A hosted game's bot capacity, for the lobby's Server max bots. */
+        gameFrontPollHostedBotCapacity();
         /* Steam overlay open/close (updated by steam_run_callbacks above):
            pause a single-player game — freezing both the client and the
            server tick — and rebase the wallclock on close so the catch-up

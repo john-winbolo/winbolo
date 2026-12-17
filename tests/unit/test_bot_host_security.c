@@ -14,8 +14,8 @@
  *   3. bot_host_unculled_not_player: a bot that sees the whole map goes to
  *      a player's host only when that host said yes (BRAIN_PACK_CAP_
  *      FULL_MAP); a host that said no, or an older host, never gets one;
- *      it may go to a standalone host; an official-only host needs the
- *      brain in place.
+ *      it may go to a standalone host; an official-only host that sent no
+ *      brain note needs the brain in place.
  *   4. bot_host_rec_upload_asked: a recording upload is taken only for a
  *      block the server asked that host for.
  *   5. bot_host_salt_limit: a connection gets few same-computer salts, and
@@ -49,6 +49,7 @@
 #include <lualib.h>
 
 #include "bot_host_guard.h"
+#include "control_event.h" /* BOT_HOST_BRAIN_NOTE_* */
 #include "brain_capacity.h"
 #include "brain_pack.h"
 #include "brain_sync.h"
@@ -814,5 +815,106 @@ int run_bot_host_manifest_wait(void) {
     UT_ASSERT(botHostManifestMustWait(true, 0xFFFFFF00u, 0x00000010u));
     UT_ASSERT(!botHostManifestMustWait(true, 0xFFFFFF00u,
                                        0xFFFFFF00u + BOT_HOST_MANIFEST_GAP_MS));
+    return 0;
+}
+
+/* Release mode (-bothost-code official): a host whose install differs from
+ * the server's brain still runs bots, with its own installed brain. */
+int run_bot_host_release_brain_pick(void) {
+    static const char *const both[] = { "Aindy", "GoalHunter" };
+    static const char *const other[] = { "Zed", "Aindy" };
+    static const char *const lower[] = { "goalhunter" };
+    char run[BOT_HOST_BRAIN_NAME_LEN];
+
+    /* The install holds the server's brain the same: it runs as it is. */
+    UT_ASSERT(botHostReleaseBrainPick("GoalHunter", true, both, 2, run,
+                                      sizeof(run)) ==
+              (int)BOT_HOST_BRAIN_NOTE_SAME);
+    UT_ASSERT(strcmp(run, "GoalHunter") == 0);
+
+    /* A different version installed: its own copy runs. */
+    UT_ASSERT(botHostReleaseBrainPick("GoalHunter", false, both, 2, run,
+                                      sizeof(run)) ==
+              (int)BOT_HOST_BRAIN_NOTE_DIFFERS);
+    UT_ASSERT(strcmp(run, "GoalHunter") == 0);
+    /* Any case matches, and the install's spelling runs. */
+    UT_ASSERT(botHostReleaseBrainPick("GOALHUNTER", false, lower, 1, run,
+                                      sizeof(run)) ==
+              (int)BOT_HOST_BRAIN_NOTE_DIFFERS);
+    UT_ASSERT(strcmp(run, "goalhunter") == 0);
+
+    /* The server's brain is not installed: the default brain runs,
+     * GoalHunter when installed, else the first installed brain. */
+    UT_ASSERT(botHostReleaseBrainPick("NewBrain", false, both, 2, run,
+                                      sizeof(run)) ==
+              (int)BOT_HOST_BRAIN_NOTE_MISSING);
+    UT_ASSERT(strcmp(run, "GoalHunter") == 0);
+    UT_ASSERT(botHostReleaseBrainPick("NewBrain", false, other, 2, run,
+                                      sizeof(run)) ==
+              (int)BOT_HOST_BRAIN_NOTE_MISSING);
+    UT_ASSERT(strcmp(run, "Zed") == 0);
+    /* "same" for a brain with no name is not the same. */
+    UT_ASSERT(botHostReleaseBrainPick("", true, both, 2, run, sizeof(run)) ==
+              (int)BOT_HOST_BRAIN_NOTE_MISSING);
+
+    /* Nothing installed: no brain runs. */
+    UT_ASSERT(botHostReleaseBrainPick("GoalHunter", false, NULL, 0, run,
+                                      sizeof(run)) ==
+              (int)BOT_HOST_BRAIN_NOTE_NONE);
+    UT_ASSERT(run[0] == '\0');
+
+    /* The offer: a match, a different version and a missing brain all
+     * offer the slots, the same; only no brain at all offers none. */
+    UT_ASSERT(botHostReleaseOffersSlots(BOT_HOST_BRAIN_NOTE_SAME));
+    UT_ASSERT(botHostReleaseOffersSlots(BOT_HOST_BRAIN_NOTE_DIFFERS));
+    UT_ASSERT(botHostReleaseOffersSlots(BOT_HOST_BRAIN_NOTE_MISSING));
+    UT_ASSERT(!botHostReleaseOffersSlots(BOT_HOST_BRAIN_NOTE_NONE));
+    return 0;
+}
+
+/* Release mode placement: a host that said it runs its installed brain
+ * takes a bot whose brain is not in place there, the same as a host whose
+ * install matches, when that brain is the server's default one. With no
+ * note (an older host), or for a bot of another brain, only a matching
+ * brain does. */
+int run_bot_host_release_placement(void) {
+    BotHostSeatFit f;
+    bool match, mismatch;
+
+    memset(&f, 0, sizeof(f));
+    f.officialOnly = true;
+    f.culled = true;
+    f.tokensAllowed = true;
+
+    /* An older host, no note: only a matching brain. */
+    f.brainInPlace = false;
+    f.runsInstalled = false;
+    f.defaultBrain = true;
+    UT_ASSERT(!botHostSeatMayRunOn(&f));
+
+    /* A bot of another brain than the server's default one: the host's own
+     * brain never stands in for it, and a matching brain runs it. */
+    f.runsInstalled = true;
+    f.defaultBrain = false;
+    UT_ASSERT(!botHostSeatMayRunOn(&f));
+    f.brainInPlace = true;
+    UT_ASSERT(botHostSeatMayRunOn(&f));
+
+    /* A host that runs its own brain: no preference between the two. */
+    f.defaultBrain = true;
+    f.brainInPlace = true;
+    match = botHostSeatMayRunOn(&f);
+    f.brainInPlace = false;
+    mismatch = botHostSeatMayRunOn(&f);
+    UT_ASSERT(match && mismatch);
+
+    /* The other rules stay: a player's host still takes only the listed
+     * init tokens, and no full-map bot unless it said so. */
+    f.playerHost = true;
+    f.tokensAllowed = false;
+    UT_ASSERT(!botHostSeatMayRunOn(&f));
+    f.tokensAllowed = true;
+    f.culled = false;
+    UT_ASSERT(!botHostSeatMayRunOn(&f));
     return 0;
 }

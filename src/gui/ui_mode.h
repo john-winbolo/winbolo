@@ -121,7 +121,7 @@ bool uiModeIsSteamDeckHardware(void);
 /*********************************************************
 *NAME:          uiShouldUseControllerMode
 *PURPOSE:
-*  Phase 8.1: returns true when the UI should run in
+*  Returns true when the UI should run in
 *  controller-first mode (menu bar hidden, Start opens the
 *  pause overlay, dialog auto-size disabled).  True when
 *  any of:

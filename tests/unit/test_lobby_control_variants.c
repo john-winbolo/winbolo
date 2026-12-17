@@ -1,6 +1,6 @@
 /*
  * Codec round-trip + apply-path coverage for the lobby ControlEvent
- * variants this branch added or extended:
+ * variants below:
  *
  *   CTRL_LOBBY_SETTINGS   — extended with lobbyOpenHost,
  *                            lobbyAutoLockOnGameStart, lobbyServerLocks

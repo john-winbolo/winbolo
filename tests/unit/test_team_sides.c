@@ -559,7 +559,7 @@ int run_team_sides_midgame_joiner_team(void) {
     UT_ASSERT(serverSimIsPlayerConnected(sim, 2));
     UT_ASSERT_MSG(!tsAllied(sim, 2, 0) && !tsAllied(sim, 2, 1),
                   "the joiner is allied with somebody");
-    /* A side of its own: the lowest team nobody is on (D3). */
+    /* A side of its own: the lowest team nobody is on. */
     UT_ASSERT_MSG(tsTeam(sim, 2) == 3, "the joiner is on team %u",
                   (unsigned)tsTeam(sim, 2));
     UT_ASSERT(sim->teams[3].in_use);
@@ -629,7 +629,7 @@ static int tsFindSlot(const TsEvents *c, int from, BYTE slot) {
 }
 
 /* Teams 1, 1, 2, 2 and 3. Seat 2 accepts seat 0: the accepter's team
-   survives and seat 0's whole team moves onto it (D2). Seat 4 is not part
+   survives and seat 0's whole team moves onto it. Seat 4 is not part
    of it. Each moved seat's slot goes out after the accept. */
 int run_team_sides_accept_moves_whole_team(void) {
     const BYTE teams[5] = { 1, 1, 2, 2, 3 };
@@ -713,7 +713,7 @@ int run_team_sides_accept_same_side_says_nothing(void) {
 }
 
 /* Teams 1, 1 and 2. Seat 1 leaves and is put on team 3, a new team set up
-   with D6's settings (D1). The leave goes out first, then the new team,
+   with the default settings. The leave goes out first, then the new team,
    then the slot. Seat 0, now alone on team 1, leaves too: the leave still
    goes out, and seat 0 keeps its team. */
 int run_team_sides_leave_takes_free_team(void) {
@@ -1940,7 +1940,7 @@ int run_team_sides_held_seat_allied_in_round(void) {
 /* Teams 1, 1 and 2, and a fourth seat that joins the round and so opens
    team 3. Seat 1 leaves for team 4, then seat 2 accepts it onto team 2, so
    team 4 is empty at the end. The next lobby lists teams 1, 2 and 3 and not
-   team 4 (D6). */
+   team 4. */
 int run_team_sides_lobby_drops_empty_teams(void) {
     const BYTE teams[3] = { 1, 1, 2 };
     ServerSim *sim = tsRunningSim(teams, 3);

@@ -6,7 +6,8 @@ thinks there, and the Bot Host sends the bot's keys back. There are three
 kinds:
 
 - the `WinBoloBotHost` program, run by a server owner on another computer
-  (or the same one) and listed in the server's `-bothosts`;
+  (or the same one) and listed in the server's `-bothosts`, or in the same
+  [bot pool](#bot-pool) as the server;
 - the Bot Host built into each player's client (`WinBolo` and
   `WinBoloHeadless`), which offers the bots the player's computer can run;
 - the dedicated server's own child: `WinBoloDS` starts a sandboxed
@@ -33,7 +34,7 @@ built from the same version as the server.
 
 | Option | Value | Default | What it does |
 |---|---|---|---|
-| `--servers <list>` | `ADDR[:PORT],...`, `@file` or a file name | none (required) | The servers this host offers its slots to. A file has one entry per line, with `#` comments. The port is the server's game port (default `27500`). |
+| `--servers <list>` | `ADDR[:PORT],...`, `@file` or a file name | none (required without `--pool`) | The servers this host offers its slots to. A file has one entry per line, with `#` comments. The port is the server's game port (default `27500`). |
 | `--listen <port>` | `1` to `65535` | `27510` | The UDP port for the servers' queries and invites. List it in the server's `-bothosts`. |
 | `--slots <N>` | `1` to `16` | `4` | The most bots this host runs, for all servers together. With a server that has dynamic slots, the bots it starts a game with. |
 | `--slots-max <N>` | `1` to `16` | `--slots` or logical CPUs - 1, the larger | With dynamic slots, the most bots the server may raise this host to. Never less than `--slots`. |
@@ -41,9 +42,15 @@ built from the same version as the server.
 | `--keel` | none | off | `--slots-max` equal to `--slots` and `--cpu-reserve 0` (fixed slots). An option given as well still counts. |
 | `--threads <N>` | number | one per CPU core | Brain threads. A number below 0 counts as `0`, the default. |
 | `--key <key>` | up to 64 characters | none | The servers' `-bothostkey`, when they have one. |
+| `--pool <host[:port]>` | a name or IPv4 address | none | The tracker of a bot pool (default port `50000`). The host registers there and offers its slots to the pool's servers as well as to `--servers`. Needs `--pool-key`. See [Bot pool](#bot-pool). |
+| `--pool-key <key\|@file>` | 16 to 64 characters with no space, or a file that holds the key | none | The pool's key. Use `@file` to keep the key out of the process list. |
+| `--pool-key-id <N>` | `1` to `255` | `1` | Which of the tracker's pool keys `--pool-key` is. |
+| `--region <text>` | up to 8 characters | none | Where this host is, for the tracker's pool page. It decides nothing. |
+| `--pool-code <official\|custom>` | `official`, `custom` | `official` | `official`: for a pool server this host runs only the brains of its own install and downloads nothing. When the server is `-bothost-code official` too, that may be another version of its default brain (see [Official brains only](#official-brains-only)); for a `custom` server the brain must be the same, file for file. `custom`: it also downloads a pool server's brain files, as for a `--servers` entry. Servers named in `--servers` are not changed by it. |
 | `--name <name>` | text | `Bot Host` | The name server owners and players see. |
 | `--cachedir <dir>` | folder | `bothost_cache` next to the program | Where the servers' brain files are kept. |
-| `--record-min-free-gb <N>` | number | `50` | Records the bots of a `-brain-debug` server only while the cache's disk has N GB free. |
+| `--record` | none | off | Lets a `-brain-debug` server record the bots this host runs for it. Without it this host records nothing, whatever the server asks. See [Recordings](#recordings). |
+| `--record-min-free-gb <N>` | number | `50` | With `--record`: records only while the cache's disk has N GB free. |
 | `--budget-legacy <on\|off>` | `on`, `off`, `1`, `0` | `off` | `on`: the old think budget, where the recorder's work and the server's 6 ms reserve come off each bot's budget. |
 | `--help`, `-h` | none | | Prints the options and exits. |
 
@@ -110,13 +117,13 @@ and keeps.
 | `--bothost-cache <DIR>` | folder | `bothost_cache` beside the program | Where this computer's Bot Host keeps the brain files a server sends. |
 | `--bothost-record` | none | off | Lets this computer's Bot Host record the bots it runs when a `-brain-debug` server asks. Without it this computer records nothing. `-bothost-record` is read the same. |
 
-These two options are for tests of a player who changes Max slots during
+These two options are for tests of a player who changes Max bots during
 a game.
 
 | Option | Value | Default | What it does |
 |---|---|---|---|
-| `--bothost-max-zero-at-tick <N>` | game tick | not set | At game tick N, sets this computer's Max slots to 0. The server takes this computer's bots back. |
-| `--bothost-max-auto-at-tick <N>` | game tick | not set | At game tick N, sets Max slots to the brain's answer again. This computer offers its slots again. |
+| `--bothost-max-zero-at-tick <N>` | game tick | not set | At game tick N, sets this computer's Max bots to 0. The server takes this computer's bots back. |
+| `--bothost-max-auto-at-tick <N>` | game tick | not set | At game tick N, sets Max bots to the brain's answer again. This computer offers its slots again. |
 
 ## The WinBolo client's command line
 
@@ -127,8 +134,8 @@ a game.
 ## The client's [BOT HOST] keys
 
 The `WinBolo` client reads these keys from the `[BOT HOST]` section of its
-config file. It reads the four child keys and `Max Slots` once, when it
-starts, and the two bot slots keys each time this computer starts a game
+config file. It reads the four child keys, `Max Slots` and `Keep CPU Free`
+once, when it starts, and the two bot slots keys each time this computer starts a game
 server (a hosted game or single player).
 
 | Key | Value | Default | What it does |
@@ -137,13 +144,17 @@ server (a hosted game or single player).
 | `Child Memory Limit MiB` | number | `4096` | The child's memory limit. `0`: none. A number that cannot be read, or below 0, gives the default. |
 | `Child CPU Limit Percent` | `0` to `100` | `75` | The child's CPU cap, as a percent of the whole computer. `0` or `100`: none. A number above 100 counts as 100. Windows only. |
 | `Child File Sandbox` | `Yes`, `No` | `Yes` | `No` (or `0`): the child runs with no file sandbox and with its own network. With `Yes`, when the sandbox cannot start this computer runs no bots. |
-| `Max Slots` | `Auto`, `0` to `16` | `Auto` | This computer's Max slots: the most of a server's bots its Bot Host offers to run. `Auto`: the brain's capacity answer. `0`: this computer runs no bots. A number above 16 counts as 16; any other text is `Auto`. The lobby's Max slots box on the player's own row and the Max slots setting in Settings write it. |
-| `Server Bot Slots` | `Auto`, `0` to `16` | `Auto` | The lobby's Server bot slots that the player last set in a game this computer hosted. The next hosted game's lobby starts with it. `Auto`: the CPU speed test's answer. A number above 16 counts as 16; any other text is `Auto`. A pick on another computer's server is not saved. |
+| `Max Slots` | `Auto`, `0` to `16` | `Auto` | This computer's Max bots: the most of a server's bots its Bot Host offers to run. `Auto`: the brain's capacity answer. `0`: this computer runs no bots. A number above 16 counts as 16; any other text is `Auto`. The lobby's Max bots box on the player's own row and the Bot Host max bots setting in Settings write it; both show `Auto` as Dynamic. |
+| `Keep CPU Free` | `5` to `75` | none | The CPU percent this computer keeps free: a server adds bots to its Bot Host only while that much stays free. Rounded to a step of 5. A missing key, or text that is not a number, leaves the value to the server (its `-bothost-client-reserve-pct`). In a game this computer hosts, it is the free CPU the server keeps for its own bots, 25 when the key is missing. The lobby's Keep CPU free box writes it. |
+| `Server Bot Slots` | `Auto`, `0` to `16` | `Auto` | The lobby's Server max bots that the player last set in a game this computer hosted. The next hosted game's lobby starts with it. `Auto`: the CPU speed test's answer. A number above 16 counts as 16; any other text is `Auto`. A pick on another computer's server is not saved. |
 | `Single Player Bot Slots` | `Auto`, `0` to `16` | `Auto` | The same, for single player, where the value only sets when the lobby warns. |
 
 ## The client's [HOSTING] keys
 
 A game hosted from the client takes Bot Hosts as a dedicated server does.
+On Windows, macOS and Linux it also runs the CPU speed test when its lobby
+opens and no result is stored, as a dedicated server does, and the lobby
+warns when Server max bots goes past the result.
 The client keeps the settings of its Hosting tab in these keys of the
 `[HOSTING]` section, reads them when it starts and writes them when they
 change. Each hosted game applies them when it starts. The `[HOSTING]`
@@ -155,8 +166,11 @@ section is never sent to WinBolo.net, so the key stays on this computer.
 | `Bot Host Key` | up to 64 characters | empty | The server's `-bothostkey`. Empty: none. |
 | `Bot Host Code` | `Official`, `Custom` | `Official` | The server's `-bothost-code`. `Custom` (in any case) is custom; any other text is official. A client built with `WINBOLO_BOTHOST_OFFICIAL_ONLY` always uses official, and stderr says so when the key is `Custom`. |
 
-A hosted game never takes the players' own Bot Hosts, as with the
-server's `-noplayerbothosts`.
+A hosted game takes the players' own Bot Hosts, as a dedicated server
+does without `-noplayerbothosts`: the client of each player who joins
+offers its computer for that game's bots, up to that player's Max bots.
+The host's own client runs no bots through its Bot Host, because it is on
+the server's computer; the hosted server runs its own bots itself.
 
 A player's child that cannot start, or that ends by itself too often, means
 the player's computer takes no bots for that game. The game does not run
@@ -182,6 +196,96 @@ for the total the child writes. 4 GiB holds every file a host uses: a brain
 file from a server (at most 64 MiB), a `print2` log and a recording. On
 Windows the child has no file size limit.
 
+## Bot pool
+
+A bot pool is a group of dedicated servers and `WinBoloBotHost` programs
+that find each other through a tracker. Each member is given the tracker's
+address and the pool's key, and nothing else: no server lists its hosts
+(`-bothosts`) and no host lists its servers (`--servers`). A member added
+later is found by the others within about 15 seconds.
+
+The tracker must have the pool turned on with the same key (see the README
+of the [tracker](https://github.com/john-winbolo/tracker)). The key is 16 to 64 characters with no space. Make one
+with:
+
+```bash
+openssl rand -hex 32 > pool.key
+chmod 600 pool.key
+```
+
+Copy the file to every member by a safe way. Four servers and two hosts:
+
+```bash
+# On each of the four server computers
+./WinBoloDS -port 27500 -botpool tracker.example.org -botpoolkey @pool.key -botpoolregion eu
+
+# On each of the two Bot Host computers
+./WinBoloBotHost --pool tracker.example.org --pool-key @pool.key --region eu --name vps-london
+```
+
+What to know:
+
+- **The same WinBolo version everywhere.** A server does not invite a host
+  whose version differs from its own, and writes that to its log once for
+  each such host. Update all members of a pool together.
+- **The same key everywhere.** The tracker can hold several keys, each with
+  its id (`-botpoolkeyid`, `--pool-key-id`), and lists all servers to all
+  hosts. But a server takes only the hosts that have its own key, so a host
+  and a server with different keys never connect. To change the key, add the
+  new one to the tracker and then move all members to it together.
+- **The key never goes over the network.** A member proves it holds the
+  key to the tracker, and a host proves it to each server it joins, with a
+  value computed from the key that is good for that one join from that one
+  address. A pool server takes a join with a right proof from any address.
+  A host never sends the pool key or its `--key` to a server it knows only
+  from the pool. A server that is in `--servers` and in the pool gets the
+  pool's proof, not `--key`.
+- **The tracker only introduces.** No game traffic goes through it. When
+  it stops, the hosts keep the servers they know, no bot moves, and the
+  servers and hosts register again when it is back. A server that leaves
+  the tracker's list while a host is connected to it keeps that host until
+  the server ends the connection.
+- **Two hosts behind one public address, or on one computer, need
+  different `--listen` ports.** The tracker keeps one host for each address
+  and listen port: a second host with the same pair takes the place of the
+  first. A pool host needs no port forwarding: it sends to the tracker and
+  to the servers first, and they answer.
+- **A member on the tracker's own computer needs the tracker's public name
+  or address**, not `127.0.0.1` or `localhost`. The tracker lists a server
+  at the address its packets come from, and hosts on other computers cannot
+  reach a local or Docker address.
+- **Official brains by default.** With `--pool-code official` a host runs a
+  pool server's bots only with the brains of its own install and takes no
+  brain file from the server. Its version of the server's default brain may
+  differ from the server's (see
+  [Official brains only](#official-brains-only)). `--pool-code custom` lets
+  pool servers send their brain files (the server needs
+  `-bothost-code custom` as well).
+  Whoever holds the key can then run brain code on the host inside the
+  [sandbox](#the-operating-system-sandbox-and-limits), so give the key only
+  to people you trust with that.
+- **A member that cannot register says so once in its log and keeps
+  trying.** "Does not answer" means the tracker's address or UDP port is
+  wrong, or no packet gets through. "Does not take the registration" means
+  the pool key is not the tracker's.
+- **A refused join waits 5 minutes.** When a pool server refuses a host's
+  join (a different key, for example), the host does not try that server
+  again for 5 minutes, or until the server restarts.
+- **Limits.** A host serves at most 16 servers, those of `--servers`
+  included, and logs when the pool has more. A server has 8 places for Bot
+  Hosts, shared by its own Bot Host child, the players' Bot Hosts and the
+  `WinBoloBotHost` programs. One place is kept for the child, and the pool's
+  hosts leave 2 for the players' Bot Hosts (none with `-noplayerbothosts`),
+  so a server with the default options takes at most 5 hosts of the pool.
+- `--servers`, `--key`, `-bothostkey` and `-bothosts` can be used together
+  with the pool.
+- The pool is for `WinBoloDS` and `WinBoloBotHost` only. A game hosted from
+  the WinBolo client, a player's built-in Bot Host and the child mode never
+  register with a pool.
+
+The server's options are in
+[SERVER_OPTIONS.md](SERVER_OPTIONS.md#bot-pool).
+
 ## Security
 
 These rules keep a server from running code of its own choice on a
@@ -193,12 +297,15 @@ are in `src/bolo/internal/bot_host_guard.h`.
 - A client built with `WINBOLO_BOTHOST_OFFICIAL_ONLY` (a CMake option, `ON`
   by default; see [BUILDING.md](BUILDING.md#bot-hosts)) runs only the
   brains installed with the game in its Bot Host. The host takes no brain
-  file from a server. It runs a server's bot only when the server's brain
-  is the same, file for file (checked with SHA-256), as the brain in its
-  own install; for any other brain it offers 0 slots. The game passes the
+  file from a server. With `-bothost-code custom` on the server it runs a
+  bot only when the server's brain is the same, file for file (checked with
+  SHA-256), as the brain in its own install. With `official` it may also
+  run its own installed brain for a bot of the server's default brain (see
+  `-bothost-code` below). The game passes the
   rule to its child (`--official-only`). The `WinBoloBotHost` program run
   by a server owner is never built with the rule: the server's
-  `-bothost-code` says what it may take.
+  `-bothost-code` says what it may take, and for a server it knows only
+  from a [bot pool](#bot-pool), its own `--pool-code` too.
 - The build also checks the install itself. The SHA-256 of each brain file
   the build ships goes into a table inside the program: `brain_shipped_table.h`,
   written at build time by `cmake/brain_shipped_table.cmake`. Before its
@@ -209,8 +316,15 @@ are in `src/bolo/internal/bot_host_guard.h`.
   [How a brain or scenario becomes official](#how-a-brain-or-scenario-becomes-official).
 - The server's `-bothost-code official|custom` (`official` by default; for
   a game hosted from the client, the `Bot Host Code` key above):
-  `official` sends no brain file to any Bot Host, and a bot runs on a host
-  only when the host's own install holds its brain, file for file.
+  `official` sends no brain file to any Bot Host; each host runs the brains
+  of its own install. A bot of the server's default brain runs on a host
+  with the host's copy of that brain, also when the copy is a different
+  version, or with the host's own default brain when that brain is not
+  installed there. The lobby shows a line under the host's name in both
+  cases. A bot that was given another brain (in the lobby, by a scenario or
+  by `-bot-init`) runs on a host only when the host's install holds that
+  brain, file for file; otherwise it stays on the server. The server's own
+  Bot Host child always needs the brain file for file.
   `custom` lets the hosts download the server's brain files. A player's
   built-in host built with `WINBOLO_BOTHOST_OFFICIAL_ONLY` still takes
   none.
@@ -262,12 +376,18 @@ host built before the option, or with it `OFF`, never gets one.
 
 ### Recordings
 
-A player's computer records the bots it runs for a `-brain-debug` server
-only when the player started the game with `-bothost-record`
-(`WinBoloHeadless`: `--bothost-record`). Without it nothing is recorded on
-a player's computer, whatever the server asks. The server takes a
+A Bot Host records the bots it runs for a `-brain-debug` server only when
+its owner agreed to it: `--record` for the `WinBoloBotHost` program, and
+`-bothost-record` for a player's game (`WinBoloHeadless`:
+`--bothost-record`). Without it nothing is recorded on that computer,
+whatever the server asks. The server takes a
 recording upload only for a block it opened to that host, and merges only
 the files of bots it put on that host.
+
+A host that takes no brain file from a `-brain-debug` server runs none of
+its bots, so there is nothing to record. For a server of the
+[bot pool](#bot-pool), recording needs `--pool-code custom` on the host and
+`-bothost-code custom` on the server as well as `--record`.
 
 ### How a brain or scenario becomes official
 
@@ -375,7 +495,7 @@ slots. The options are in
    answer, on a worker thread. A brain that does not load gives the default
    answer.
 3. `-botcapacity N` sets the number and runs no test. It also locks the
-   lobby's Server bot slots at N: the row is read-only for every player
+   lobby's Server max bots at N: the row is read-only for every player
    (mouse-over "Set by -botcapacity on the server"), and the server refuses
    a change.
 
@@ -383,7 +503,7 @@ One line on stderr gives the result:
 `Bot capacity: 3 bots of GoalHunter (CPU speed test, stored result)`,
 `... measured now`, or `Bot capacity: override 3 (-botcapacity)`.
 
-The lobby's Server bot slots (in Server Settings, 0 to 16) sets how many
+The lobby's Server max bots (in Server Settings, 0 to 16) sets how many
 bots the server runs in its own process: its slots in the bot placement and
 its part of the game bot limit. The default is the number above (the
 recommended value). A higher value is taken; the lobby shows a warning.
@@ -401,13 +521,13 @@ lower value moves only bots that may move, and none with `-bothost-nomove`.
   the bot is added.
 - In single player, and in a game this client hosts, the lobby warns once
   the bots reach the brain's capacity answer for the brain it would add (or
-  the lobby's Server bot slots, in single player).
+  the lobby's Server max bots, in single player).
 - In a game on a dedicated server, the server's own number is used: its bot
   slots, or the [game bot limit](#game-bot-limit-and-bot-hosts-on-one-computer)
-  when it takes Bot Hosts. The warning is on the Server bot slots box. A
+  when it takes Bot Hosts. The warning is on the Server max bots box. A
   server that sends no number gives no warning.
 - While the CPU speed test runs, every Add Bot request is refused, until a
-  player sets the Server bot slots.
+  player sets the Server max bots.
 - `-bots N` at start-up, scenario bots and headless bots are not limited.
 
 ## Where the dedicated server places its bots
@@ -450,6 +570,12 @@ option's value and default is in
     numbers that show the last bot that left (no bot left within T
     seconds). A bad reading with no clean reading at all cannot count the
     bots: one bot. `-bothost-free-batch 0` gives one bot a step.
+- When a Bot Host leaves during a game, its bots go back to the server at
+  once, and from there to another Bot Host with a slot when the server is
+  over its own slots. They go one at a time, a few seconds apart, and a bot
+  that carries a pillbox or has its builder out waits until it does not. A
+  bot that came back this way more than 3 times in one
+  game stays on the server to the next game.
 - The place a bot goes to: the server first, while it is good and below its
   slots; else the Bot Host with the best score (see the even spread below
   for the score).
@@ -483,7 +609,7 @@ bot on the server past its own slots, and a bot of a server over its slots
 good Bot Host with a slot. No bot is ever held for lack of a slot: with no
 such host, every bot runs on the server, as without Bot Hosts. At the step
 the server goes over its slots, the players and the spectators see one
-newswire line: "The server is running 6 bots but has only 3 bot slots. Bots
+newswire line: "The server is running 6 bots but has room for only 3. Bots
 might play worse." The game log records the same line. It comes again only
 after the server was back to its slots or under. While the server's own Bot
 Host child is linked, the server's process is not held to its slots: a bot
@@ -603,7 +729,7 @@ for the whole game.
   bot moves after that: no spread move, no lag move and no overrun move.
 - A fall-back still happens. A bot whose host leaves, times out, loses the
   bot's connection, changes its brain files or offers fewer slots (a player
-  who sets Max slots to 0, for example) goes back to the server and stays
+  who sets Max bots to 0, for example) goes back to the server and stays
   there.
 - The probes and the free CPU readings still run, and `-record-bothost-data`
   still records them. When the overrun check would move a bot, the console
@@ -648,7 +774,7 @@ Bot Host child runs on the server's own slots.
 
 The slots a Bot Host offers can only be lowered from the server's side:
 
-- A player's own host: the lobby's Max slots box on that player's row. Only
+- A player's own host: the lobby's Max bots box on that player's row. Only
   that player can change it. 0 runs no bot on that computer.
 - A `WinBoloBotHost` program: its own `--slots` and `--slots-max`. Players
   cannot change it from the lobby.

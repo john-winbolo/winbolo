@@ -81,8 +81,9 @@ typedef struct {
  * (JOIN_BOT_HOST_NAME_LEN bytes) and the host's listen port (2 bytes,
  * big-endian; left out by an older host) follow the cookie. Accepted only
  * when the server runs with -bothostkey or -bothosts, the key matches (with
- * a key) and the host is on the list (with a list). The connection holds no
- * tank seat and is not shown to players. */
+ * a key) and the host is on the list (with a list), or when the server is in
+ * a bot pool and the key field holds the pool's proof (botPoolJoinProof).
+ * The connection holds no tank seat and is not shown to players. */
 #define JOIN_FLAG_BOT_HOST          0x10
 
 #define JOIN_BOT_SLOT_TOKEN_LEN     16
@@ -641,7 +642,7 @@ typedef struct UdpServerClient {
     uint8_t pingKickStrikes;     /* consecutive pings >= kick threshold */
     bool    pingWarned;          /* warning already sent this streak */
     uint16_t lastEnforcedPingMs; /* pingMs value last time enforcement ran */
-    bool    nameStickySuffix;    /* Phase 5: server-renamed by verified-priority
+    bool    nameStickySuffix;    /* server-renamed by verified-priority
                                   * collision; keep the suffixed name for the
                                   * rest of the session.  Cleared on disconnect. */
     /* Provisional-claim bookkeeping: set when a will-authenticate joiner
@@ -943,6 +944,17 @@ uint32_t transportUdpServerGetTickCount(void);
  * whose brains run on a host. PrintBotHosts writes one line per connected
  * host to stdout for the info and status commands. */
 bool transportUdpServerSetBotHostKey(struct ServerSim *sim, const char *key);
+/* -botpool: this server is in the bot pool (bot_host_pool.h) under key. It
+ * registers with the tracker at host:port (port 0: the default) from the
+ * game port socket, and takes the Bot Hosts that prove the key. A NULL or
+ * empty host sets the key with no tracker (the unit tests). key NULL turns
+ * the pool off. Only WinBoloDS calls it: a game hosted from a client is
+ * never in a pool. False for a bad key, region or host. */
+struct BotPoolKey;
+bool transportUdpServerSetBotPool(struct ServerSim *sim, const char *host,
+                                  uint16_t port,
+                                  const struct BotPoolKey *key,
+                                  uint8_t keyId, const char *region);
 /* -bothosts: the Bot Hosts this server may use, "ip[:port],..." or a file of
  * them (see botHostAddrListLoad). The port is the host's listen port
  * (BOT_HOST_DEFAULT_LISTEN_PORT when left out). Turns Bot Host connections
@@ -1008,6 +1020,12 @@ typedef struct {
 void transportUdpServerSetBotHostOverrun(const BotHostOverrunFlags *f);
 /* Dynamic bot slots: BotHostDynamicFlags (bot_host_machine.h). */
 void transportUdpServerSetBotHostDynamic(const BotHostDynamicFlags *f);
+/* The free CPU percent the server keeps for its own bots, in place of
+ * -bothost-raise-reserve-pct (0 to 100; other values are clamped). A
+ * client that hosts the game in its own process sets it from the host's
+ * Keep CPU free box. Bot Host programs keep -bothost-raise-reserve-pct.
+ * Call with the server mutex held. */
+void transportUdpServerSetOwnReserve(int pct);
 /* Writes what the placement measured and chose into the round log (.wbv)
  * as log_BotHostData records (bothost_record.h). Off by default. */
 void transportUdpServerSetBotHostRecord(bool on);
@@ -1025,8 +1043,10 @@ void transportUdpServerSetBotHostSpreadEven(bool on);
 void transportUdpServerSetBotHostEnforceServerLimit(bool on);
 /* -bothost-code official|custom. Official (false, the default): the
  * server sends no brain file to any Bot Host and places a bot only on a host
- * whose install holds its brain, file for file. Custom (true): hosts
- * download the server's brain files, as before. */
+ * whose install holds its brain, file for file, or, for a bot of the
+ * server's default brain, on a host that runs its own installed brain for it
+ * (CTRL_BOT_HOST_BRAIN_NOTE). Custom (true): hosts download the server's
+ * brain files. */
 void transportUdpServerSetBotHostCode(bool custom);
 /* -bothost-nomove: no bot moves between places while a game runs; each bot
  * is placed once (BotHostNoMove in bot_host_link.h). Off by default. */
@@ -1040,7 +1060,7 @@ bool transportUdpServerAddBotHostSlots(const char *arg, char *err,
 /* The lobby's slot override of Bot Host row `row` (LST_BOT_HOST_SLOTS):
  * value 0 up to the slots the host reports, or 0xFF for none; player is
  * the player who set it. Only for a player's own host, by that player: a
- * dedicated host's Max slots is its own --slots-max. */
+ * dedicated host's Max bots is its own --slots-max. */
 enum {
     BOT_HOST_SLOT_SET_OK = 0,
     BOT_HOST_SLOT_SET_LOCKED,    /* -bothost-slots locks the row */

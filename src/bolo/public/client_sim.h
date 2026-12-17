@@ -150,6 +150,9 @@ enum {
     BOT_HOST_REC_STATE_MERGING   = 4
 };
 #define CLIENT_BOT_HOST_NAME_LEN 32
+/* A brain's name on a row (== BOT_HOST_BRAIN_NAME_LEN of control_event.h,
+ * checked in client_sim_control.c). */
+#define CLIENT_BOT_HOST_BRAIN_LEN 64
 typedef struct {
     bool    connected;
     uint8_t state;
@@ -198,13 +201,13 @@ typedef struct {
     bool    machineZero;
     uint8_t slotOverride;
     bool    slotLocked;
-    /* The slot floor from the same event: the lowest Max slots the row may
+    /* The slot floor from the same event: the lowest Max bots the row may
      * be set to now (its bots less the room the other places have for
      * them), and the bots it runs. 0 and 0 from an older server. */
     uint8_t slotFloor;
     uint8_t slotFloorBots;
     /* CTRL_BOT_HOST_ROW_LIMITS: rowLimitsHave once the server sends one
-     * (an older server never does). limitCeiling: the row's Max slots;
+     * (an older server never does). limitCeiling: the row's Max bots;
      * limitReserve: the free CPU percent it tries to keep; limitFits: the
      * slots its CPU estimate says fit while it keeps that free, 0xFF
      * before the first reading. limitLess: the top of the host brain's
@@ -222,6 +225,11 @@ typedef struct {
     uint32_t recSentKiB;
     uint32_t recTotalKiB;
     BotHostRecRate recRate;
+    /* CTRL_BOT_HOST_BRAIN_NOTE: in release mode, the brain the row's host
+     * runs (brainNoteName) and why (BOT_HOST_BRAIN_NOTE_*). SAME (0, also
+     * from an older server or host) shows no line. */
+    uint8_t brainNote;
+    char    brainNoteName[CLIENT_BOT_HOST_BRAIN_LEN];
     char    name[CLIENT_BOT_HOST_NAME_LEN];
 } ClientBotHostRow;
 
@@ -858,6 +866,11 @@ const ClientBotHostRow *clientSimGetBotHostRow(const ClientSim *cs, uint8_t idx)
  * these below that list; without them a host that joins a game in progress
  * is not seen there until it gets a bot. */
 int clientSimBotHostRowsNoBots(const ClientSim *cs, uint8_t *idx, int cap);
+
+/* True while the game has a bot: a bot among the lobby's players, or a
+ * Bot Host row (the server's own included) that runs one. The lobby shows
+ * its Bot Hosts list only then: with no bot the list has nothing to say. */
+bool clientSimGameHasBot(const ClientSim *cs);
 
 /* The bots' think timing from the server's last CTRL_BOT_TIMING (sent once
  * a second while the game has bots), read into out. False when none came
@@ -1564,7 +1577,7 @@ bool        clientSimGetAlliesInTrees(const ClientSim *cs);
  * back false until the first event arrives, and false plays every sound
  * centred, which is the classic behaviour. */
 bool        clientSimGetPositionalSound(const ClientSim *cs);
-/* The lobby's Server bot slots (CTRL_SERVER_BOT_SLOTS): value is the
+/* The lobby's Server max bots (CTRL_SERVER_BOT_SLOTS): value is the
  * number in use and recommended the CPU test's, each 0..16, -1 for none
  * (no cap) or -2 while the test runs; locked when -botcapacity set it.
  * False, and *out untouched, until a server sends one (an older server
@@ -1882,8 +1895,8 @@ bool     clientSimLobbyScriptSettingsSupported(const ClientSim *cs);
 
 /* Spectator feed drain — the session uses these to pull the captured seed and
  * the ordered forward records the bulk sink reassembled while connected as a
- * tankless spectator. The raw bytes are translated/fed to the decoder in a
- * later slice; this slice only captures and exposes them.
+ * tankless spectator. The bytes are raw: these only capture and expose them,
+ * and the caller feeds them to the decoder.
  *
  * One forward record handed back by clientSimSpectatorPopRecord: the server's
  * 9-byte transport header is already stripped. payload is owned by the caller

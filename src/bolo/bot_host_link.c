@@ -365,6 +365,54 @@ int botHostLinkListCache(const char *root, BotHostLinkBrain *out, int max) {
     return found;
 }
 
+static int linkNameCmp(const void *a, const void *b) {
+    return strcmp((const char *)a, (const char *)b);
+}
+
+int botHostLinkListInstall(const char *root, BotHostLinkBrain *out, int max) {
+    LinkDirNames *brains;
+    BrainSyncBrain *br;
+    int found = 0, b;
+    char path[1024], init[1200];
+    SDL_PathInfo info;
+
+    if (root == NULL || root[0] == '\0' || out == NULL || max <= 0) return 0;
+    brains = (LinkDirNames *)calloc(1, sizeof(*brains));
+    br = (BrainSyncBrain *)calloc(1, sizeof(*br));
+    if (brains == NULL || br == NULL) {
+        free(brains);
+        free(br);
+        return 0;
+    }
+    (void)SDL_EnumerateDirectory(root, linkCollectName, brains);
+    qsort(brains->names, (size_t)brains->count, sizeof(brains->names[0]),
+          linkNameCmp);
+    for (b = 0; b < brains->count && found < max; b++) {
+        if (!brainSyncNameSafe(brains->names[b])) continue;
+        SDL_snprintf(path, sizeof(path), "%s/%s", root, brains->names[b]);
+        SDL_snprintf(init, sizeof(init), "%s/init.lua", path);
+        if (!SDL_GetPathInfo(init, &info) || info.type != SDL_PATHTYPE_FILE) {
+            SDL_snprintf(init, sizeof(init), "%s/opt/init.lua", path);
+            if (!SDL_GetPathInfo(init, &info) ||
+                info.type != SDL_PATHTYPE_FILE) {
+                continue;
+            }
+        }
+        memset(br, 0, sizeof(*br));
+        if (brainSyncCollectBrain(br, brains->names[b], path, false, NULL)) {
+            SDL_strlcpy(out[found].name, brains->names[b],
+                        sizeof(out[found].name));
+            out[found].version = br->version;
+            found++;
+        }
+        free(br->files);
+        br->files = NULL;
+    }
+    free(brains);
+    free(br);
+    return found;
+}
+
 /* ---- Where a server places its bots ------------------------------------ */
 
 #define BOT_HOST_PLACE_EPS 1e-9
@@ -988,6 +1036,12 @@ int botHostOverrunNewGame(BotHostOverrunState *st,
     st->sinceChange = OVR_LONG_AGO;
     st->sinceRefuse = OVR_LONG_AGO;
     return kind;
+}
+
+int botHostReserveFor(bool playerHost, bool limHave, int limReserve,
+                      int clientReserve, int raiseReserve) {
+    if (limHave && limReserve >= 0 && limReserve <= 100) return limReserve;
+    return playerHost ? clientReserve : raiseReserve;
 }
 
 void botHostOverrunSetStart(BotHostOverrunState *st, int start, int ceiling,

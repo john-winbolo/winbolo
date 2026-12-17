@@ -5183,8 +5183,7 @@ void lv_screenProcessLog(unsigned short numEvents) {
       }
       break;
     case log_SpectatorChat:
-      /* No emitter yet (format-reserved for Phase 6); decode so the cursor
-         stays aligned and the line is ready when chat ships. */
+      /* A spectator's lobby chat line (serverSimReceiveSpectatorChat). */
       logReadBytes(&opt1, 1);  /* sender spectator slot */
       logReadBytes((BYTE *)mem, 1);
       logReadBytes((BYTE *)(mem+1), (unsigned char)mem[0]);
@@ -8123,8 +8122,8 @@ void lv_messageAddAt(lvEventKind kind, int mapX, int mapY,
   /* The events panel renders a single line per message — the channel
    * header (topId) is not displayed. Render the body via the lang
    * runtime so each viewer sees its own language; switching languages
-   * mid-replay does not retranslate prior entries (acceptable per the
-   * Phase 1 caveat — the events panel stores rendered strings). */
+   * mid-replay does not retranslate prior entries, because the
+   * events panel stores rendered strings. */
   char body[FILENAME_MAX];
   const char *rendered = langGetTextFmt(bodyId, args);
   body[0] = '\0';
@@ -9425,7 +9424,7 @@ static void lv_screenSeekToAbsoluteMs(uint32_t targetTime) {
 }
 
 /* --- Spectator live-DVR (declared in backend.h) ----------------------------
- * Head-time tracking (decision B, incremental, O(1) per record): following live
+ * Head-time tracking (incremental, O(1) per record): following live
  * re-anchors the tracked head time to the decoder's true timeRunning after the
  * slam-to-head; while parked it extrapolates from the latest drained record's
  * game tick (20ms/tick) off that anchor. Any parked-time drift is wiped on the

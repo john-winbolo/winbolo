@@ -296,6 +296,12 @@ int botHostMaxSlotsFloor(bool ownComputer, int floor) {
     return floor;
 }
 
+bool botHostServerReserveRow(bool ownComputer, bool sameComputer,
+                             int machineKind, bool inProcessServer) {
+    return ownComputer && sameComputer &&
+           machineKind == BOT_HOST_MACHINE_SERVER && inProcessServer;
+}
+
 int botHostDynamicForRun(int dynamic, bool seed, bool luaSeed,
                          bool noBudgetKill) {
     if (seed && luaSeed && noBudgetKill) return 0;

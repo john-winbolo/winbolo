@@ -9,7 +9,7 @@
  * The game's own Bot Host (bothost_embed.h) can run in the game's process,
  * on a thread, or in a child process: WinBoloBotHost started with
  * --embed-child. The child runs the same code the thread runs (the ticket
- * join, official-only brains, the consent question, the player's Max slots,
+ * join, official-only brains, the consent question, the player's Max bots,
  * the capacity answer, the recording rules) and connects to the server the
  * normal way. A brain crash or a stuck brain then stops only the child, and
  * the operating system limits the child's memory and CPU:
@@ -50,8 +50,10 @@
  * builds with no child (Web, Android) run brains with no OS sandbox.
  *
  * The game and the child talk in lines of text:
- *   game to child (stdin):  "ticket <hex>", "max <n>" (Max slots: -1 for
- *                           the brain's answer, 0 to 16), "consent 0|1",
+ *   game to child (stdin):  "ticket <hex>", "max <n>" (Max bots: -1 for
+ *                           the brain's answer, 0 to 16), "reserve <n>"
+ *                           (Keep CPU free, 5 to 75; 0: none picked),
+ *                           "consent 0|1",
  *                           "quit"; in the sandbox also "cpu <idle>
  *                           <total>" once a second, and "saltanswer
  *                           <salt hex> <hash hex>|none" for each
@@ -108,7 +110,7 @@ extern "C" {
 /* The line protocol's version, in the child's hello. 2: fullmap= in the
  * hello, the sandbox lines and the relay. 3: the dedicated server's child
  * (--ds-child, --lockstep and the brain options). 4: "max <n>" (Max
- * slots) in place of "withhold 0|1". */
+ * bots) in place of "withhold 0|1". */
 #define BOT_HOST_CHILD_PROTOCOL 5
 /* The largest protocol number a hello may give; a larger one is not read. */
 #define BOT_HOST_CHILD_PROTOCOL_MAX 65535
@@ -256,7 +258,7 @@ void botHostChildTicketHex(const uint8_t *ticket, size_t len, char *out,
 bool botHostChildTicketParse(const char *hex, uint8_t *ticket, size_t len);
 
 /* The game's first two lines to a child:
- * "ticket <hex>" and "max <n>" (Max slots, BOT_HOST_MAX_AUTO for the
+ * "ticket <hex>" and "max <n>" (Max bots, BOT_HOST_MAX_AUTO for the
  * brain's answer). */
 void botHostChildFormatFirstLines(const uint8_t *ticket, size_t ticketLen,
                                   int max, char *ticketLine,
@@ -671,7 +673,7 @@ typedef struct {
  * they run in the server's process. */
 BotHostDsWhere botHostDsChildWhere(const BotHostDsChildIn *in,
                                    const char **why);
-/* The Max slots the server gives its own child: BOT_HOST_MAX_AUTO, the
+/* The Max bots the server gives its own child: BOT_HOST_MAX_AUTO, the
  * brain's answer. The server's -botcapacity reaches the child as its
  * slots argument. Max 0 would offer the server 0 slots, and the server
  * would keep every bot in its own process. */
@@ -721,6 +723,10 @@ bool botHostChildClientActive(void);
 /* The last status the child sent; running is false once it ended. */
 void botHostChildClientStatus(BotHostChildStatus *out);
 void botHostChildClientSetMax(int max);
+/* The player's Keep CPU free (0: none): sent to a running child as a
+ * "reserve N" line, and kept for a child that starts later, which gets it
+ * after its first lines. */
+void botHostChildClientSetReserve(int pct);
 void botHostChildClientConsent(bool yes);
 
 /* How the child ended (valid when botHostChildClientActive and the status

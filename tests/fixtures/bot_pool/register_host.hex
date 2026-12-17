@@ -1,0 +1,14 @@
+# POOL_REGISTER (248) from the Bot Host: vps-london, eu, build 1.9.2, 2 brains; MAC with the pool key
+# pool key "winbolo-pool-test-key-0001" (key id 1)
+# tracker challenge secret 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f, time 1764115200 (step 58803840)
+# host 192.0.2.10:27600, client nonce 0102030405060708, tracker nonce 5cbbabaa1800b4395d53d641757a1387
+# host session id 0a0b0c0d0e0f1011, session key 97a402effc3603fa9b8e10e9ca6aa0ec745653361ee02751fb5fab36870d9b1c
+# 116 bytes
+57 42 f8 01 01 01 01 02 03 04 05 06 07 08 5c bb
+ab aa 18 00 b4 39 5d 53 d6 41 75 7a 13 87 00 44
+11 12 13 14 15 16 17 18 01 09 02 03 6b d0 03 06
+14 05 02 65 75 0a 76 70 73 2d 6c 6f 6e 64 6f 6e
+02 0a 47 6f 61 6c 48 75 6e 74 65 72 00 01 00 02
+00 03 00 04 01 05 52 6f 6f 73 74 00 00 00 00 00
+00 00 07 00 c5 28 99 da d6 ca 05 cd f2 46 5a f8
+68 3c ff cd
