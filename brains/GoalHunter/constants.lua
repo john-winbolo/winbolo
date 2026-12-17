@@ -8849,6 +8849,24 @@ M.BLITZ_BLOCKER_READY_UNSEEN_CMDR = true  -- 2026-12-08
 -- scan, so it was never _in_use and arena A job 3 sent no repair while the
 -- blocker went 15 -> 5. Off (MAST, KEEL) = _in_use blockers only.
 M.BLITZ_BLOCKER_QUICK_REPAIR = true  -- 2026-12-08
+-- BLITZ_BLOCKER_STANDING_COVER (Andrew 2026-12-16, HELM; hvm19 g45 P1): the
+-- blitz blocker builds nothing when pill take v2's own plan for this
+-- standoff builds nothing because the standing cover on the line (own
+-- pills, walls) already meets its need (the PT2_REUSE_BLOCKERS case:
+-- have >= need, PPT_COVER_TARGET_SHOTS). It reads v2's answer
+-- (goal._pt2.standing, pt2_attack.lua); no second count. Before, in g45 PT2
+-- said "no new blocker" and the blitz blocker still put pill #2 on
+-- (125,142), beside own pill #6 on the same line. Log: BLITZ_BLOCKER ...
+-- cancel why=standing_cover. Arena pair refit_standcover_g45_off/_on.
+-- Rule 2 (same knob, Andrew: "don't mess up our own shooting path / anyone
+-- else's path with a new blocker"): a new blocker never goes on a friendly
+-- shot line. blitz_blocker.pick_square: the commander runs the GO gate's
+-- margin test (go_test) from its standoff and setup point with the square as
+-- a pill (reject why=own_go_line), and every member skips a square on an
+-- ally's live blitz line (squad.blitz_shot_lines, why=blitz_line_pN). In g45
+-- p1 put #3 on (125,140) and the GO gate later said BLITZ_GO_BLOCKED by it.
+-- Arena pair refit_blkline_g45_off/_on. No new value. MAST, KEEL: false.
+M.BLITZ_BLOCKER_STANDING_COVER = true  -- Andrew 2026-12-16
 -- QUICK_REPAIR_OWN_SHELL_EXACT (2026-12-08, bug fix, HELM): with
 -- QUICK_REPAIR_SKIP_OWN_FIRE, our own shell counts as "at the target" by the
 -- engine's own flight and pill hit test: flown from our pose on its fire
@@ -10773,6 +10791,12 @@ M.SEND_STEER_YIELD_SWERVE = true
 -- keeps shooting (killing that pill protects him).
 -- Log: BUILDER_PILL_SHOT_PRED ... refuse ... nosteer=attack_target.
 -- No new numbers. false = the steer can take the tank off its target.
+-- Also (Andrew 2026-12-16, refit_blkline_g45_off/_on): a nav-path send
+-- (pill shots predicted, all miss) sets no tank lock while our attack_pill
+-- goal is in a fire substate (in_range_aim_pre, in_range_aim,
+-- in_range_aim_finetune, shoot_pill). The send still goes; the tank keeps
+-- its line and fires. Before, the lock drove p0 off its line and it never
+-- fired at #14.
 -- KEEL / MAST: false.
 M.SEND_STEER_YIELD_ATTACK_TARGET = true
 -- SEND_STEER_DROP_ON_JOB_END (2026-12-14, same g02 report, brain 44179).
@@ -12494,6 +12518,9 @@ M.PRESETS = {
     BLITZ_BLOCKER_READY_UNSEEN_CMDR = false,
     -- 2026-12-08: _in_use blockers only (BLITZ_BLOCKER_QUICK_REPAIR comment).
     BLITZ_BLOCKER_QUICK_REPAIR = false,
+    -- 2026-12-16 (Andrew): the blitz blocker ignores standing cover
+    -- (BLITZ_BLOCKER_STANDING_COVER comment).
+    BLITZ_BLOCKER_STANDING_COVER = false,
     -- 2026-12-08: the float walk (QUICK_REPAIR_OWN_SHELL_EXACT comment).
     QUICK_REPAIR_OWN_SHELL_EXACT = false,
     -- 2026-12-08: the cached terrain factor (PILL_DANGER_LIVE_TERRAIN comment).
@@ -14164,6 +14191,9 @@ M.PRESETS.mast = {
   -- Added after 2.2.1 (2026-12-08): 2.2.1 had no blocker pill
   -- (BLITZ_BLOCKER_QUICK_REPAIR comment).
   BLITZ_BLOCKER_QUICK_REPAIR        = false,
+  -- Added after 2.2.1 (2026-12-16, Andrew): 2.2.1 had no blitz blocker
+  -- (BLITZ_BLOCKER_STANDING_COVER comment).
+  BLITZ_BLOCKER_STANDING_COVER      = false,
   -- Added after 2.2.1 (2026-12-08): 2.2.1 had no quick repair
   -- (QUICK_REPAIR_OWN_SHELL_EXACT comment).
   QUICK_REPAIR_OWN_SHELL_EXACT      = false,

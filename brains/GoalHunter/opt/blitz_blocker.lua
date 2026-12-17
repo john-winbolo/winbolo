@@ -246,6 +246,18 @@ function M.candidates(world, pmx, pmy, spot_fx, spot_fy, omx, omy)
   return out
 end
 
+-- C.BLITZ_BLOCKER_STANDING_COVER: pill take v2's standing-cover answer for
+-- our current standoff ({ have, need }), or nil. v2 sets goal._pt2.standing
+-- when its pick builds nothing and the cover on the A ray meets the need;
+-- the standoff must still be that pick's point.
+function M.standing_cover(goal)
+  local st = goal and goal._pt2 and goal._pt2.standing
+  if not (st and goal.standoff_fx and goal.standoff_fy) then return nil end
+  if string.format("%.2f,%.2f", st.cx, st.cy)
+     ~= string.format("%.2f,%.2f", goal.standoff_fx, goal.standoff_fy) then return nil end
+  return st
+end
+
 -- Pick the square. ctx:
 --   world, pmx, pmy, tank_fx, tank_fy (our tank), spot_fx, spot_fy (our
 --   standoff), setup_fx, setup_fy (our setup / drive start), wallset (packed
@@ -321,6 +333,34 @@ function M.pick_square(ctx)
       end
     end
   end
+  -- C.BLITZ_BLOCKER_STANDING_COVER (Andrew 2026-12-16, hvm19 g45): the
+  -- commander's own square must not spoil its own GO gate. In g45 p1 (the
+  -- commander) put #3 on (125,140): the plain 5-aim test passed it, and at
+  -- b24285 the GO margin said BLITZ_GO_BLOCKED by own #3 (off 0.048). So
+  -- the commander runs go_test (the GO gate's margin test, the square read
+  -- as a pill: the gate's own-blocker exemption does not let it through)
+  -- from its standoff and its setup point. Only an origin that passes now
+  -- can be spoiled by a square.
+  local own_go = nil
+  if C.BLITZ_BLOCKER_STANDING_COVER and not ctx.arb and ctx.spot_fx then
+    own_go = {}
+    local origins = { { ctx.spot_fx, ctx.spot_fy } }
+    if ctx.setup_fx and (ctx.setup_fx ~= ctx.spot_fx or ctx.setup_fy ~= ctx.spot_fy) then
+      origins[#origins + 1] = { ctx.setup_fx, ctx.setup_fy }
+    end
+    for _, pt in ipairs(origins) do
+      if go_test(pt[1], pt[2], pmx, pmy, base, world, nil) then own_go[#own_go + 1] = pt end
+    end
+  end
+  local ally_lines = nil
+  if ctx.lines then
+    for _, ln in ipairs(ctx.lines) do
+      if ln.who ~= "self" then
+        ally_lines = ally_lines or {}
+        ally_lines[#ally_lines + 1] = ln
+      end
+    end
+  end
   local rejects = {}
   for _, c in ipairs(list) do
     local why = nil
@@ -380,6 +420,17 @@ function M.pick_square(ctx)
           end
         end
       end
+    end
+    if not why and own_go then
+      for _, pt in ipairs(own_go) do
+        if not go_test(pt[1], pt[2], pmx, pmy, ws, world, k) then
+          why = "own_go_line"; break
+        end
+      end
+    end
+    if not why and ally_lines then
+      local ln = require("squad").tile_on_blitz_line(world, ally_lines, c.mx, c.my, ctx.now or 0)
+      if ln then why = "blitz_line_" .. tostring(ln.who) end
     end
     if not why and cmdr_go then
       for _, pt in ipairs(cmdr_go.pts) do
@@ -712,6 +763,28 @@ function M.update(state, world, info, goal, pmx, pmy, now)
     goal._bbk_skip = nil
   end
 
+  -- C.BLITZ_BLOCKER_STANDING_COVER (Andrew 2026-12-16, hvm19 g45): pill take
+  -- v2's plan for this standoff builds nothing, because the standing cover
+  -- on the line already meets its need (goal._pt2.standing, set in
+  -- pt2_attack.lua with the PT2_REUSE_BLOCKERS numbers). Build no blocker:
+  -- a start not yet dispatched is cancelled, a plan is dropped.
+  if C.BLITZ_BLOCKER_STANDING_COVER and not (bk and bk.sent_tick) then
+    local st = M.standing_cover(goal)
+    if st then
+      local why = string.format("standing_cover have=%s need=%s", tostring(st.have), tostring(st.need))
+      if bk and (bk.phase == "start" or bk.phase == "plan") then
+        bk.phase = (bk.phase == "start") and "cancel" or "none"
+        if bk.phase == "none" then bk.mx, bk.my, bk.key = nil, nil, nil end
+        log(state, bk, now, "cancel", why)
+      elseif goal._bbk_stand ~= why then
+        log(state, bk, now, "cancel", why)
+      end
+      goal._bbk_stand = why
+      return
+    end
+    goal._bbk_stand = nil
+  end
+
   -- (Re)pick when our spot, the members' spots, the walls or the ally
   -- blocker set change; at most once per 25 ticks.
   local mkey = {}
@@ -763,12 +836,18 @@ function M.update(state, world, info, goal, pmx, pmy, now)
     end
     local omx, omy = math.floor(tank_fx), math.floor(tank_fy)
     local cands = M.candidates(world, pmx, pmy, goal.standoff_fx, goal.standoff_fy, omx, omy)
-    local sq, why = M.pick_square({
+    local sq, why, rej = M.pick_square({
       world = world, pmx = pmx, pmy = pmy, tank_fx = tank_fx, tank_fy = tank_fy,
       spot_fx = goal.standoff_fx, spot_fy = goal.standoff_fy,
       setup_fx = setup_fx, setup_fy = setup_fy,
       wallset = ws, members = members, cands = cands,
-      arb = state.squad_role ~= "c" and not goal._blitz_cmdr })
+      arb = state.squad_role ~= "c" and not goal._blitz_cmdr,
+      -- C.BLITZ_BLOCKER_STANDING_COVER: the allies' live blitz shot lines
+      -- (squad.blitz_shot_lines, PILL_PLACE_AVOID_BLITZ_LINE). Our own line
+      -- is tested in pick_square with the GO gate instead.
+      lines = C.BLITZ_BLOCKER_STANDING_COVER
+              and require("squad").blitz_shot_lines(state, world, now, self_pn) or nil,
+      now = now })
     bk = bk or { pn = info.player_number }
     goal._bbk = bk
     bk.key, bk.pick_tick, bk.pid = key, now, pid
@@ -778,6 +857,14 @@ function M.update(state, world, info, goal, pmx, pmy, now)
       -- C.BLITZ_BLOCKER_SPOT_NO_MOVE: no commander in view yet is a wait,
       -- not a 25-tick pick pause: pick as soon as its state arrives.
       if why == "no_cmdr_view" then bk.pick_tick = nil end
+      -- The first rejects (square:why), so the log shows which rule said no.
+      if why == "all_rejected" and rej and #rej > 0 then
+        local parts = {}
+        for i = 1, math.min(#rej, 4) do
+          parts[i] = string.format("(%d,%d):%s", rej[i].mx, rej[i].my, rej[i].why)
+        end
+        why = why .. " " .. table.concat(parts, ",")
+      end
       log(state, bk, now, "cancel", why)
       return
     end

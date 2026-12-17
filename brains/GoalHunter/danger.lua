@@ -2872,6 +2872,17 @@ function M.drop_job_steer(state, job, now, why)
   return true
 end
 
+-- C.SEND_STEER_YIELD_ATTACK_TARGET, nav-lock part (Andrew 2026-12-16,
+-- refit_blkline_g45): true while our attack_pill goal is in a fire substate
+-- (the tank is parked on its firing line or shooting).
+local FIRE_SUBSTATES = { in_range_aim_pre = true, in_range_aim = true,
+                         in_range_aim_finetune = true, shoot_pill = true }
+local function attack_firing(state)
+  local g = state and state.goal
+  return g ~= nil and g.kind == "attack_pill" and FIRE_SUBSTATES[g.substate or ""] == true
+end
+M.attack_firing = attack_firing
+
 function M.pill_send_check(state, world, info, now, site, job, mx, my)
   local cus = rawget(_G, "clock_us")
   local t0 = cus and cus() or nil
@@ -2896,10 +2907,15 @@ function M.pill_send_check(state, world, info, now, site, job, mx, my)
                                    _send_steer = true } }
   elseif res and not res.hit and (res.n or 0) > 0 and res.trk and (res.trk_n or 0) > 0
          and math.floor(C.BUILDER_SEND_STEER_PATHS or 0) >= 1
-         and not (C.SEND_STEER_YIELD_SWERVE and swerving(state)) then
+         and not (C.SEND_STEER_YIELD_SWERVE and swerving(state))
+         and not (C.SEND_STEER_YIELD_ATTACK_TARGET and attack_firing(state)) then
     -- A send on the nav path with pill shots predicted: the prediction is
     -- safe only if the tank drives that path, so it does, for the steer
     -- window or the trip: to the square the track has it on at that tick.
+    -- C.SEND_STEER_YIELD_ATTACK_TARGET: no lock while the take is firing.
+    -- In refit_blkline_g45_off the lock (from an old nav path) drove p0 off
+    -- its verified line at t=609, so it never fired at #14. The send still
+    -- goes; with the tank parked the same check said miss, and he lived.
     local S = math.floor((C.BUILDER_SEND_STEER_SECONDS or 5) * BRAIN_TICKS_PER_SEC)
     local win = math.min(S, (res.trip or 0) + (res.lag or 0))
     local k = math.min(win, res.trk_n)
@@ -2918,6 +2934,10 @@ function M.pill_send_check(state, world, info, now, site, job, mx, my)
                                      _send_steer = true } }
       res.nav_lock = state._send_steer
     end
+  end
+  if res and not res.hit and not res.steer and not res.nav_lock and (res.n or 0) > 0
+     and C.SEND_STEER_YIELD_ATTACK_TARGET and attack_firing(state) then
+    res.fire_yield = true
   end
   M.log_pill_shot_pred(state, now, site, job, mx, my, res)
   return res
@@ -2967,7 +2987,8 @@ function M.log_pill_shot_pred(state, now, site, job, mx, my, res)
     tostring(pill), (f and f > 0) and tostring(now + f) or "air", (now or 0) + (e or 0),
     d, tostring(h and h.how or (res.miss and "miss")), res.lag or 0, res.jit or 0,
     res.trip or 0, res.n or 0) .. (res.dest_sq and " nosteer=dest_square" or "")
-    .. (res.atk_target and " nosteer=attack_target" or ""))
+    .. (res.atk_target and " nosteer=attack_target" or "")
+    .. (res.fire_yield and " nolock=attack_firing" or ""))
   if res.cands then
     for i, c in ipairs(res.cands) do
       local r = c.res or {}
