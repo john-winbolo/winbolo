@@ -42,6 +42,7 @@
 #include "transport_udp_server_internal.h" /* serverBotHostsShutdown */
 #include "brain_pack.h"      /* BRAIN_PACK_CAP_FULL_MAP */
 #include "server_bothost_hosting.h" /* serverBotHostSettingsApply */
+#include "server_sim_lifecycle.h" /* serverSimSetBotBrainPath */
 #include "loopback_harness.h"
 #include "test_harness.h"
 
