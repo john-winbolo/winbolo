@@ -258,3 +258,35 @@ int run_bothost_child_frame_line(void) {
                                        0xFFFFFF00u + 1000u));
     return 0;
 }
+
+/* The bots' brain to the child: the line carries only a printable name
+ * that fits; the child reads back what was sent. */
+int run_bothost_child_brain_line(void) {
+    char line[128], name[64];
+    char longName[80];
+    UT_ASSERT(botHostChildFormatBrainLine("GoalHunter", line, sizeof(line)));
+    UT_ASSERT(strcmp(line, "brain GoalHunter") == 0);
+    UT_ASSERT(botHostChildParseBrainLine(line, name, sizeof(name)));
+    UT_ASSERT(strcmp(name, "GoalHunter") == 0);
+    UT_ASSERT(botHostChildParseBrainLine("brain GoalHunter\r", name,
+                                         sizeof(name)) &&
+              strcmp(name, "GoalHunter") == 0);
+    /* No name: no bot named one. */
+    UT_ASSERT(botHostChildFormatBrainLine("", line, sizeof(line)));
+    UT_ASSERT(botHostChildParseBrainLine(line, name, sizeof(name)) &&
+              name[0] == '\0');
+    /* A name that would split the line, or not fit, is refused. */
+    UT_ASSERT(!botHostChildFormatBrainLine("Goal\nquit", line, sizeof(line)));
+    UT_ASSERT(!botHostChildParseBrainLine("brain Goal\x01", name,
+                                          sizeof(name)));
+    memset(longName, 'a', sizeof(longName) - 1);
+    longName[sizeof(longName) - 1] = '\0';
+    UT_ASSERT(!botHostChildFormatBrainLine(longName, line, sizeof(line)));
+    SDL_snprintf(line, sizeof(line), "brain %s", longName);
+    UT_ASSERT(!botHostChildParseBrainLine(line, name, sizeof(name)));
+    UT_ASSERT(!botHostChildParseBrainLine("brainGoalHunter", name,
+                                          sizeof(name)));
+    UT_ASSERT(!botHostChildParseBrainLine("frame 10", name, sizeof(name)));
+    UT_ASSERT(!botHostChildFormatBrainLine("GoalHunter", line, 8));
+    return 0;
+}

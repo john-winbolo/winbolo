@@ -135,6 +135,11 @@ int  botHostInprocAddClientFrameMs(double ms);
 /* The client's frame time, in us, already averaged: a child's "frame"
  * line. */
 void botHostInprocSetClientFrameUs(int us);
+/* The server's bots now run brain name ("" for none), for the same ticket:
+ * the host's thread takes it and works out its offer, its capacity answer
+ * and, in release mode, the brain it runs for them again. False, and no
+ * change, for a name that is not a safe brain folder name. Any thread. */
+bool botHostInprocSetBrain(const char *name);
 void botHostInprocConsentAnswer(bool yes);
 void botHostInprocSetRecord(bool on);
 /* on: run only the install's brains, as a client built with

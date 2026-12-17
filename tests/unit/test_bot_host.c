@@ -1471,3 +1471,78 @@ done:
     if (fail != NULL) UT_FAIL("%s", fail);
     return 0;
 }
+
+/* A player who joined a lobby with no bot got a ticket naming no brain.
+ * When the first bot is added the same ticket goes again with its brain,
+ * once, a second after the last ticket; with nothing changed it does not
+ * go again. */
+int run_bot_host_ticket_again_on_brain_change(void) {
+    BhFixture f;
+    UdpServerClient saved = udpServer.clients[0];
+    uint32_t savedTick = udpServer.tickCount;
+    bool noPlayerBefore = udpServer.noPlayerBotHosts;
+    uint32_t sent;
+    int i;
+    const char *fail = NULL;
+    BYTE b;
+    if (bh_fixture_setup(&f) != 0) {
+        bh_fixture_teardown(&f);
+        return 1;
+    }
+    serverBotHostsFree();
+    serverBotHostsReset();
+    udpServer.botHostEnabled = true;
+    udpServer.noPlayerBotHosts = false;
+    for (b = 1; b <= 4; b++) f.sim->botMgr.bots[b].brainPath[0] = '\0';
+    memset(&udpServer.clients[0], 0, sizeof(udpServer.clients[0]));
+    udpServer.clients[0].connected = true;
+    udpServer.clients[0].connId = 0x1234;
+    udpServer.clients[0].controlSub = SUBSCRIBER_HANDLE_INVALID;
+    channelMuxInit(&udpServer.channelMux[0]);
+    udpServer.tickCount = 1000;
+    udpServer.playerTicketConnId[0] = 0;
+    for (i = 0; i < 60; i++) {
+        udpServer.tickCount++;
+        serverBotHostServiceTicketsForTest(f.sim);
+    }
+    if (udpServer.playerTicketStarts[0] == 0xFFFFFFFFu ||
+        udpServer.playerTicketBrain[0][0] != '\0') {
+        fail = "no first ticket, or it named a brain with no bot";
+        goto done;
+    }
+    sent = udpServer.playerTicketTick[0];
+    SDL_strlcpy(f.sim->botMgr.bots[1].brainPath, "brains/GoalHunter/init.lua",
+                sizeof(f.sim->botMgr.bots[1].brainPath));
+    for (i = 0; i < 100; i++) {
+        udpServer.tickCount++;
+        serverBotHostServiceTicketsForTest(f.sim);
+        if (udpServer.playerTicketTick[0] != sent) break;
+    }
+    if (strcmp(udpServer.playerTicketBrain[0], "GoalHunter") != 0) {
+        fail = "the ticket did not go again with the first bot's brain";
+        goto done;
+    }
+    if (udpServer.playerTicketTick[0] - sent < 50) {
+        fail = "the ticket went again less than a second after the last";
+        goto done;
+    }
+    sent = udpServer.playerTicketTick[0];
+    for (i = 0; i < 300; i++) {
+        udpServer.tickCount++;
+        serverBotHostServiceTicketsForTest(f.sim);
+    }
+    if (udpServer.playerTicketTick[0] != sent) {
+        fail = "the ticket went again with nothing changed";
+    }
+done:
+    udpServer.clients[0] = saved;
+    udpServer.tickCount = savedTick;
+    udpServer.noPlayerBotHosts = noPlayerBefore;
+    udpServer.playerTicketConnId[0] = 0;
+    serverBotHostsFree();
+    serverBotHostsReset();
+    udpServer.botHostEnabled = false;
+    bh_fixture_teardown(&f);
+    if (fail != NULL) UT_FAIL("%s", fail);
+    return 0;
+}

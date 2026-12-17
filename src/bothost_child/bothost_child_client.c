@@ -1160,6 +1160,14 @@ void botHostChildClientSetFrameUs(int us) {
     childFrameSentMs = now;
 }
 
+bool botHostChildClientSetBrain(const char *name) {
+    char line[96];   /* "brain " and a name of BOT_HOST_BRAIN_NAME_LEN */
+    if (!botHostChildFormatBrainLine(name, line, sizeof(line))) return false;
+    if (childProc == NULL || childEnded) return true;
+    childWrite(line);
+    return true;
+}
+
 void botHostChildClientConsent(bool yes) {
     if (childProc == NULL || childEnded) return;
     childWrite(yes ? "consent 1" : "consent 0");

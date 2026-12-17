@@ -4632,8 +4632,10 @@ void transportUdpServerSetBotHostPlacement(int smallSlots, double bias) {
 /* Each player gets a ticket for the host inside its client: once a second
  * after its connection is made (so the join's own events are done), again
  * at each game start and in the lobby, since a client may begin a new
- * session for a round. The ticket is the same for the whole connection;
- * a new connection (a rejoin) gets a new one. */
+ * session for a round, and again when the bots' brain it names changes
+ * (the lobby's first bot, or another brain), at most once a second. The
+ * ticket is the same for the whole connection; a new connection (a
+ * rejoin) gets a new one. */
 #define BOT_HOST_TICKET_DELAY_TICKS 50
 
 static void botHostServiceTickets(ServerSim *sim) {
@@ -4668,7 +4670,10 @@ static void botHostServiceTickets(ServerSim *sim) {
             udpServer.playerTicketStarts[s] = 0xFFFFFFFFu;
             continue;
         }
-        if (udpServer.playerTicketStarts[s] == starts) continue;
+        if (udpServer.playerTicketStarts[s] == starts &&
+            strcmp(udpServer.playerTicketBrain[s], brain) == 0) {
+            continue;
+        }
         if (udpServer.tickCount - udpServer.playerTicketTick[s] <
             BOT_HOST_TICKET_DELAY_TICKS) {
             continue;
@@ -4684,7 +4689,13 @@ static void botHostServiceTickets(ServerSim *sim) {
         if (udpServer.playerTicketStarts[s] == 0xFFFFFFFFu) {
             fprintf(stderr, "[bothost] player %d \"%s\" sent a Bot Host "
                             "ticket\n", s, c->playerName);
+        } else if (udpServer.playerTicketStarts[s] == starts) {
+            fprintf(stderr, "[bothost] player %d \"%s\" sent its Bot Host "
+                            "ticket again: the bots' brain is now \"%s\"\n",
+                    s, c->playerName, brain);
         }
+        SDL_strlcpy(udpServer.playerTicketBrain[s], brain,
+                    sizeof(udpServer.playerTicketBrain[s]));
         udpServer.playerTicketStarts[s] = starts;
         udpServer.playerTicketTick[s] = udpServer.tickCount;
     }
@@ -6715,6 +6726,10 @@ void serverBotHostPlaceStepForTest(ServerSim *sim, int st) {
 
 void serverBotHostUpdateFloorsForTest(ServerSim *sim) {
     botHostUpdateFloors(sim);
+}
+
+void serverBotHostServiceTicketsForTest(ServerSim *sim) {
+    botHostServiceTickets(sim);
 }
 
 uint32_t serverBotHostSaltRoundsForTest(void) {

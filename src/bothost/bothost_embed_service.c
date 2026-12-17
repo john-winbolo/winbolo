@@ -54,6 +54,9 @@ static char embedSettingsCache[1024];
 static struct ClientSim *embedCs = NULL;
 static uint8_t embedTicketNow[BOT_HOST_TICKET_LEN];
 static bool embedHaveTicket = false;
+/* The bots' brain the running host was last told: the ticket's brain at
+ * the start, then each new one the server sends with the same ticket. */
+static char embedBrainNow[BOT_HOST_BRAIN_NAME_LEN];
 /* A ticket not to use again: refused, or the player left that game. */
 static uint8_t embedBlocked[BOT_HOST_TICKET_LEN];
 static bool embedHaveBlocked = false;
@@ -341,6 +344,8 @@ static void embedStartFor(struct ClientSim *cs, uint8_t player,
 
     embedCs = cs;
     memcpy(embedTicketNow, ticket, sizeof(embedTicketNow));
+    SDL_strlcpy(embedBrainNow, brain != NULL ? brain : "",
+                sizeof(embedBrainNow));
     embedHaveTicket = true;
     embedLastBots = 0;
     if (!embedHaveRestartTicket ||
@@ -475,6 +480,17 @@ void botHostEmbedService(struct ClientSim *cs) {
                 embedBlock(embedTicketNow);
                 embedHaveTicket = false;
                 return;
+            }
+            if (strcmp(brain, embedBrainNow) != 0) {
+                /* The same ticket with another brain (the lobby's first
+                 * bot, or the bots' brain changed): the running host is
+                 * told, not restarted. */
+                SDL_strlcpy(embedBrainNow, brain, sizeof(embedBrainNow));
+                if (embedWhere == EMBED_CHILD) {
+                    (void)botHostChildClientSetBrain(brain);
+                } else {
+                    (void)botHostInprocSetBrain(brain);
+                }
             }
 #ifndef WINBOLO_HIDE_CLIENT_BOT_HOST_MSG
             if (st.connected && st.bots != embedLastBots) {

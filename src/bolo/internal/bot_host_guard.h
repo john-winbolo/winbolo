@@ -143,6 +143,16 @@ int botHostReleaseBrainPick(const char *serverBrain, bool same,
  * install with no brain at all offers none. */
 bool botHostReleaseOffersSlots(int status);
 
+/* True when a host that runs only its install's brains, with the server's
+ * code, offers the server its slots. brain is the index in the server's
+ * list of the brain the server's bots run, -1 when no bot named one yet
+ * or the name is not on the list; inPlace[b] says the install holds
+ * brain b file for file. A named brain offers when it is in place. With
+ * no named brain any brain in place offers: the server matches each bot
+ * against the brains in place. */
+bool botHostInstallOnlyOffersSlots(int brain, const bool *inPlace,
+                                   int count);
+
 /* ---- Brain files from a server ----------------------------------------- */
 
 /* The kinds of brain file data a server sends a host. */

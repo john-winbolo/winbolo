@@ -6741,6 +6741,7 @@ set(_unit_test_names
     bot_host_floor_counts_child_with_server
     bot_host_salt_rounds_spaced
     bot_host_seat_quit_then_host_quit
+    bot_host_ticket_again_on_brain_change
     bot_host_info_host_name
     bot_host_target_ms
     bot_host_embed_budget
@@ -6899,6 +6900,7 @@ set(_unit_test_names
     bot_host_rec_eta
     bot_host_brain_note_codec
     bot_host_release_brain_pick
+    bot_host_install_only_offer
     bot_host_release_placement
     bot_host_release_default_brain_only
     bot_timing_codec
@@ -7104,6 +7106,7 @@ set(_unit_test_names
     bothost_child_status_limits
     bothost_child_hello_limits
     bothost_child_frame_line
+    bothost_child_brain_line
     bothost_child_relay_rate
     bothost_child_ipv4_only
     bothost_child_two_relays_frames

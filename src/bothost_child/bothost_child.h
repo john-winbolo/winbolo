@@ -110,8 +110,9 @@ extern "C" {
 /* The line protocol's version, in the child's hello. 2: fullmap= in the
  * hello, the sandbox lines and the relay. 3: the dedicated server's child
  * (--ds-child, --lockstep and the brain options). 4: "max <n>" (Max
- * bots) in place of "withhold 0|1". 6: "reserve <pct>" (Keep CPU free)
- * and "frame <us>" (the client's frame time). */
+ * bots) in place of "withhold 0|1". 6: "reserve <pct>" (Keep CPU free),
+ * "frame <us>" (the client's frame time) and "brain <name>" (the server's
+ * bots' brain changed). */
 #define BOT_HOST_CHILD_PROTOCOL 6
 /* The largest protocol number a hello may give; a larger one is not read. */
 #define BOT_HOST_CHILD_PROTOCOL_MAX 65535
@@ -282,6 +283,16 @@ bool botHostChildParseFrameLine(const char *line, int *us);
  * least BOT_HOST_CHILD_FRAME_MIN_STEP_US and a tenth of sentUs. */
 bool botHostChildFrameSendDue(bool sentAny, int sentUs, uint32_t sentMs,
                               int us, uint32_t nowMs);
+
+/* A new brain for the server's bots, from the game to its child:
+ * "brain <name>" ("brain " with no name for none). The name is shorter
+ * than BOT_HOST_BRAIN_NAME_LEN and printable ASCII, so it cannot split
+ * the line; the child's host checks it again as a brain folder name
+ * (brainSyncNameSafe). Format: false, and nothing written, for a name
+ * that does not fit. Parse: false for any other line, or a bad name. */
+bool botHostChildFormatBrainLine(const char *name, char *out, size_t outSize);
+bool botHostChildParseBrainLine(const char *line, char *name,
+                                size_t nameSize);
 
 /* The game's answer to a child's "saltask <salt hex>" line: "saltanswer
  * <salt hex> <hash hex>", or "saltanswer <salt hex> none" when allowed is
@@ -749,6 +760,10 @@ void botHostChildClientSetReserve(int pct);
  * "frame N" line when botHostChildFrameSendDue says so, and kept for a
  * child that starts later, which gets it after its first lines. */
 void botHostChildClientSetFrameUs(int us);
+/* The server's bots' brain changed for the same ticket: sent to a running
+ * child as a "brain <name>" line. A child started later gets the brain
+ * on its command line. False for a name the line cannot carry. */
+bool botHostChildClientSetBrain(const char *name);
 void botHostChildClientConsent(bool yes);
 
 /* How the child ended (valid when botHostChildClientActive and the status

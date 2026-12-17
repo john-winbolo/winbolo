@@ -835,6 +835,9 @@ typedef struct UdpServerState {
     uint64_t    playerTicketConnId[MAX_TANKS];
     uint32_t    playerTicketTick[MAX_TANKS];
     uint32_t    playerTicketStarts[MAX_TANKS];
+    /* The bots' brain the player's last ticket named: the same ticket goes
+     * again when it changes. */
+    char        playerTicketBrain[MAX_TANKS][BOT_HOST_BRAIN_NAME_LEN];
     char        botHostKey[JOIN_BOT_HOST_KEY_LEN + 1];
     int          botHostAllowCount;
     BotHostAllow botHostAllow[BOT_HOST_LINK_MAX_ADDRS];
@@ -1200,6 +1203,8 @@ void serverBotHostUpdateFloorsForTest(struct ServerSim *sim);
  * (as a join, lobby or game start does); one tick of the rounds and the
  * groups, as serverServiceBotHosts runs it; whether Bot Host h's group is
  * known. */
+/* Tests only: one tick of the players' Bot Host tickets. */
+void serverBotHostServiceTicketsForTest(struct ServerSim *sim);
 uint32_t serverBotHostSaltRoundsForTest(void);
 void serverBotHostMachineRoundForTest(const char *why);
 void serverBotHostMachineTickForTest(void);

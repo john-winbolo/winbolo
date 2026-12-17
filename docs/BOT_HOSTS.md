@@ -299,7 +299,11 @@ are in `src/bolo/internal/bot_host_guard.h`.
   brains installed with the game in its Bot Host. The host takes no brain
   file from a server. With `-bothost-code custom` on the server it runs a
   bot only when the server's brain is the same, file for file (checked with
-  SHA-256), as the brain in its own install. With `official` it may also
+  SHA-256), as the brain in its own install; while no bot names a brain yet
+  (a lobby with no bot), it offers slots when any of the server's brains is
+  the same as its install. When the bots' brain changes later (the first bot
+  is added, or another brain is picked), the server tells the player's host,
+  which works out its slots again without a restart. With `official` it may also
   run its own installed brain for a bot of the server's default brain (see
   `-bothost-code` below). The game passes the
   rule to its child (`--official-only`). The `WinBoloBotHost` program run
