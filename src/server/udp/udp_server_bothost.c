@@ -100,6 +100,7 @@
 #include "bulk_transfer.h"   /* bulkSenderInit, bulkSenderReset, bulkReceiverInit */
 #include "brain_sync.h"      /* brainSyncBuildManifest, the Bot Host brain sync */
 #include "bot_manager.h"     /* botManager*, BotRemoteHooks */
+#include "server_sim_scenario.h" /* serverSimUnfieldBot */
 #include "brain_record.h"    /* brainRecordSetHostedInfoFn */
 #include "../../common/wb_log.h" /* WB_LOG_* */
 #include "tank.h"            /* tankGetNumCarriedPills */
@@ -4474,12 +4475,24 @@ static void botHostRemoveLostSeats(ServerSim *sim) {
             continue;
         }
         fprintf(stderr, "[bothost] bot %d \"%s\" leaves the game: the "
-                        "server's Bot Host child ended by itself too often "
+                        "server's Bot Host child is lost for this game "
                         "(game tick %u)\n",
                 s, botSeatName(sim, s), (unsigned)serverSimGetTick(sim));
         WB_LOG_INFO(WB_LOG_CAT_NET, "[bothost] bot %d leaves the game: the "
                     "server's Bot Host child is lost for this game", s);
-        botManagerRemoveBot(sim, (BYTE)s);
+        {
+            const LobbyPlayer *lp = serverSimGetLobbyPlayer(sim, (BYTE)s);
+            if (lp != NULL && lp->keepSeat) {
+                /* A seat the scenario owns goes back to being held, as the
+                   scenario takes its bots out: the scenario fields it
+                   again. */
+                serverSimUnfieldBot(sim, (BYTE)s);
+            } else {
+                /* Added again at the next lobby or map rotation
+                   (serverSimReAddLostBots). */
+                botManagerLoseBot(sim, (BYTE)s);
+            }
+        }
     }
 }
 

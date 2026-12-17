@@ -5088,6 +5088,7 @@ set(WINBOLO_UNITTESTS_SOURCES
     # sandbox, the relay and the machine id lines, and the game side's
     # list of stopped children (bothost_child_client.c).
     tests/unit/test_bothost_child.c
+    tests/unit/test_bot_lost_readd.c
     src/bothost_child/bothost_child.c src/bothost_child/bothost_child_client.c
     src/bothost_child/bothost_child_win.c src/bothost_child/bothost_child_posix.c
     src/bothost_child/bothost_child_relay.c
@@ -6786,6 +6787,11 @@ set(_unit_test_names
     bothost_child_silent_child_is_ended
     bothost_child_stall_rule
     bothost_ds_child_unlinked_rule
+    bot_lost_readd_lobby
+    bot_lost_readd_seat_taken
+    bot_lost_readd_rotation
+    bot_host_child_lost_scenario_seat
+    bot_host_child_lost_readd_stays
     bothost_child_machine_id
     bothost_child_no_unsafe
     bothost_child_copy_tree

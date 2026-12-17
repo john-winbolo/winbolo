@@ -314,6 +314,19 @@ typedef struct BotRemoteHooks {
     bool (*hostName)(void *ctx, BYTE seat, char *out, size_t cap);
 } BotRemoteHooks;
 
+/* A bot that left the game because the server's own Bot Host child was lost
+ * for that game (botManagerLoseBot): what it takes to add the same bot
+ * again (serverSimReAddLostBots). */
+typedef struct {
+    BYTE           slot;
+    char           name[PLAYER_NAME_LEN];
+    char           brainPath[256];
+    aiType         ai;
+    uint8_t        team;
+    LobbyBotConfig cfg;
+    ScnTable       init;
+} BotLostSeat;
+
 typedef struct BotManager {
     struct ServerSim *sim;  /* back-pointer; callbacks read it */
 
@@ -402,6 +415,11 @@ typedef struct BotManager {
      * starts the next inside one server tick, so the server state alone does
      * not show the Bot Host code that a new round began. */
     uint32_t       gameStarts;
+    /* The bots that left because the server's Bot Host child was lost for
+     * the game, one entry a seat, to be added again at the next lobby or
+     * map rotation (serverSimReAddLostBots). */
+    BotLostSeat    lost[MAX_TANKS];
+    int            lostCount;
 } BotManager;
 
 /* ---- One bot's think, shared by the in-process pool and the Bot Host ----
@@ -486,6 +504,14 @@ bool botManagerIsWaitingHost(const struct ServerSim *sim, BYTE playerNum);
  * server's child cannot start at all now). False when it was not waiting
  * or the build failed (it stays held to the next round start). */
 bool botManagerBuildWaiting(struct ServerSim *sim, BYTE playerNum);
+/* The bot leaves the game (botManagerRemoveBot) because the server's own
+ * Bot Host child was lost for the game; what it takes to add it again is
+ * kept (one entry a seat: a later loss of the same seat replaces it). */
+void botManagerLoseBot(struct ServerSim *sim, BYTE playerNum);
+/* The bots botManagerLoseBot kept, and forgetting them. */
+int  botManagerLostCount(const struct ServerSim *sim);
+const BotLostSeat *botManagerLostGet(const struct ServerSim *sim, int i);
+void botManagerLostClear(struct ServerSim *sim);
 void botManagerSetRemoteStats(struct ServerSim *sim, BYTE playerNum,
                               const CmdBotStats *st);
 const char *botManagerGetBrainPath(const struct ServerSim *sim,

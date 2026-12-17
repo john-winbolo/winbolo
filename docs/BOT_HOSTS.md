@@ -197,8 +197,17 @@ In each case:
   or join again after a crash, the bots still held leave the game, as a
   client that is gone does. Bots already on another Bot Host keep playing.
   The child is started again at the next game, or when the server goes back
-  to the lobby. The bots that left do not come back by themselves: nothing
-  re-adds the `-bots` bots or the lobby's bots after they leave.
+  to the lobby.
+- The bots that left this way come back once, at the same time: when the
+  server goes back to the lobby, or, with `-nolobby -maprotate`, when the
+  next map starts. Each has its name, brain, team, mode, difficulty and the
+  rest of its settings, in its old slot if that is free, else in another
+  free slot. With no free slot it stays out, and the server prints one line.
+  It never takes a player's slot. A bot that a player, the operator or a
+  scenario removed does not come back. A scenario's own bot seat does not
+  leave: it goes back to an empty seat the scenario fills again. A server
+  that goes back to the lobby empty, after its last player left, drops
+  every bot and these with them.
 
 A child that cannot start at all (see
 [SERVER_OPTIONS.md](SERVER_OPTIONS.md#bot-hosts)) still leaves the bots in

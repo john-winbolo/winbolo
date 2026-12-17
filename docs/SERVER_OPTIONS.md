@@ -400,7 +400,7 @@ the server refused it, or it did not join within 30 s), the server runs its
 bots in its own process for the rest of its run, and prints why. When the
 child ends by itself, the server starts it again after 2 s, and its bots
 wait with no brain; after 3 such restarts in one game those bots leave the
-game, and the child is tried again at the next game. See
+game, and the child and those bots come back at the next game. See
 [BOT_HOSTS.md](BOT_HOSTS.md#when-the-servers-own-child-ends).
 
 Every Bot Host must be built from the same version as the server: the Bot

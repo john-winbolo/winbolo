@@ -1059,6 +1059,12 @@ int run_bothost_child_relay_stop_with_frames_queued(void);
 int run_bothost_child_silent_child_is_ended(void);
 int run_bothost_child_stall_rule(void);
 int run_bothost_ds_child_unlinked_rule(void);
+/* Bots that left with a lost Bot Host child come back (test_bot_lost_readd.c). */
+int run_bot_lost_readd_lobby(void);
+int run_bot_lost_readd_seat_taken(void);
+int run_bot_lost_readd_rotation(void);
+int run_bot_host_child_lost_scenario_seat(void);
+int run_bot_host_child_lost_readd_stays(void);
 int run_bothost_child_machine_id(void);
 int run_bothost_child_no_unsafe(void);
 int run_bothost_child_copy_tree(void);

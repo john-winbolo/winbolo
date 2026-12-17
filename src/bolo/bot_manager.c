@@ -2370,6 +2370,7 @@ void botManagerRemoveBotKeepSeat(ServerSim *sim, BYTE playerNum) {
 void botManagerDestroy(ServerSim *sim) {
     BYTE i;
     if (sim == NULL) return;
+    botManagerLostClear(sim);
     for (i = 0; i < MAX_TANKS; i++) {
         if (sim->botMgr.bots[i].active) {
             botManagerRemoveBot(sim, i);
@@ -3195,6 +3196,53 @@ bool botManagerBuildWaiting(ServerSim *sim, BYTE playerNum) {
     bot->waitHost = false;
     return botManagerBuildHere(sim, bot, playerNum,
                                "waited for the server's Bot Host child");
+}
+
+void botManagerLoseBot(ServerSim *sim, BYTE playerNum) {
+    BotManager *bm;
+    BotContext *bot;
+    BotLostSeat *e = NULL;
+    const LobbyBotConfig *cfg;
+    const ScnTable *init;
+    int i;
+
+    if (sim == NULL || playerNum >= MAX_TANKS) return;
+    bm = &sim->botMgr;
+    bot = &bm->bots[playerNum];
+    if (!bot->active) return;
+    for (i = 0; i < bm->lostCount; i++) {
+        if (bm->lost[i].slot == playerNum) e = &bm->lost[i];
+    }
+    if (e == NULL && bm->lostCount < MAX_TANKS) e = &bm->lost[bm->lostCount++];
+    if (e != NULL) {
+        memset(e, 0, sizeof(*e));
+        e->slot = playerNum;
+        playersGetPlayerName(&sim->sim.plyrs, playerNum, e->name,
+                             sizeof(e->name), TRUE);
+        SDL_strlcpy(e->brainPath, bot->brainPath, sizeof(e->brainPath));
+        e->ai = bot->ai;
+        e->team = sim->lobbyPlayers[playerNum].teamNumber;
+        cfg = serverSimGetBotConfig(sim, playerNum);
+        if (cfg != NULL) e->cfg = *cfg;
+        init = botManagerGetBotInitTable(sim, playerNum);
+        if (init != NULL) e->init = *init;
+    }
+    botManagerRemoveBot(sim, playerNum);
+}
+
+int botManagerLostCount(const ServerSim *sim) {
+    return sim != NULL ? sim->botMgr.lostCount : 0;
+}
+
+const BotLostSeat *botManagerLostGet(const ServerSim *sim, int i) {
+    if (sim == NULL || i < 0 || i >= sim->botMgr.lostCount) return NULL;
+    return &sim->botMgr.lost[i];
+}
+
+void botManagerLostClear(ServerSim *sim) {
+    if (sim == NULL) return;
+    sim->botMgr.lostCount = 0;
+    memset(sim->botMgr.lost, 0, sizeof(sim->botMgr.lost));
 }
 
 bool botManagerClearRemote(ServerSim *sim, BYTE playerNum) {

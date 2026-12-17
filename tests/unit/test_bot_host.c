@@ -1351,6 +1351,10 @@ int run_bot_host_child_lost_holds_seats(void) {
             fail = "a bot on another Bot Host left with the lost child";
         }
         if (!botManagerIsBot(f.sim, 2)) f.cs[2] = NULL; /* torn down */
+        if (fail == NULL && (botManagerLostCount(f.sim) != 1 ||
+                             botManagerLostGet(f.sim, 0)->slot != 2)) {
+            fail = "the bot that left was not kept to come back";
+        }
     }
     /* A seat that comes back from the other host while the child is lost
      * leaves the game too: it is held, then removed. */
@@ -1365,6 +1369,11 @@ int run_bot_host_child_lost_holds_seats(void) {
         } else {
             f.cs[1] = NULL;
         }
+        /* Again: the list holds each seat once. */
+        serverServiceBotHosts(f.sim);
+        if (fail == NULL && botManagerLostCount(f.sim) != 2) {
+            fail = "the list of bots that left does not hold each once";
+        }
     }
     /* The child's next start clears the lost state. */
     if (fail == NULL) {
@@ -1372,6 +1381,85 @@ int run_bot_host_child_lost_holds_seats(void) {
         (void)transportUdpServerDsChildBegin(f.sim, secret);
     }
 
+    bh_child_teardown(&f);
+    if (fail != NULL) UT_FAIL("%s", fail);
+    return 0;
+}
+
+/* The bots that left come back as ordinary new seats. While the child is
+ * still lost for the game they are not removed again: only a seat that
+ * waits for the child leaves. */
+int run_bot_host_child_lost_readd_stays(void) {
+    BhFixture f;
+    const char *fail = NULL;
+    BYTE b;
+    int i;
+    if (bh_fixture_setup(&f) != 0) {
+        bh_fixture_teardown(&f);
+        return 1;
+    }
+    bh_child_setup(&f);
+    transportUdpServerDsChildEnd(f.sim, "test: the child crashed");
+    transportUdpServerDsChildLost(f.sim, "test: too many restarts");
+    for (b = 1; b <= 2; b++) {
+        if (!f.sim->botMgr.bots[b].active) f.cs[b] = NULL; /* torn down */
+    }
+    if (botManagerIsBot(f.sim, 1) || botManagerIsBot(f.sim, 2) ||
+        botManagerLostCount(f.sim) != 2) {
+        fail = "setup: the two held bots did not leave the game";
+    }
+    if (fail == NULL) {
+        ut_brain_stub_arm(true);
+        serverSimReAddLostBots(f.sim);
+        for (i = 0; i < 3; i++) serverServiceBotHosts(f.sim);
+        for (b = 1; b <= 2 && fail == NULL; b++) {
+            if (!botManagerIsBot(f.sim, b)) {
+                fail = "a bot that came back was removed again before the "
+                       "child was back";
+            } else if (botManagerIsWaitingHost(f.sim, b)) {
+                fail = "a bot that came back waits for the lost child";
+            }
+        }
+        for (b = 1; b <= 2; b++) {
+            if (botManagerIsBot(f.sim, b)) botManagerRemoveBot(f.sim, b);
+        }
+        ut_brain_stub_arm(false);
+    }
+    botManagerLostClear(f.sim);
+    bh_child_teardown(&f);
+    if (fail != NULL) UT_FAIL("%s", fail);
+    return 0;
+}
+
+/* A seat the scenario owns is not one of the bots that leave and come back:
+ * when the child is lost for the game it goes back to being held, as the
+ * scenario takes its bots out, so the scenario's own seating at the next
+ * game does not find a second copy of it. */
+int run_bot_host_child_lost_scenario_seat(void) {
+    BhFixture f;
+    const char *fail = NULL;
+    if (bh_fixture_setup(&f) != 0) {
+        bh_fixture_teardown(&f);
+        return 1;
+    }
+    bh_child_setup(&f);
+    f.sim->lobbyPlayers[2].keepSeat = true;
+    f.sim->lobbyPlayers[2].fielded = true;
+    transportUdpServerDsChildEnd(f.sim, "test: the child crashed");
+    transportUdpServerDsChildLost(f.sim, "test: too many restarts");
+    if (botManagerLostCount(f.sim) != 1 ||
+        botManagerLostGet(f.sim, 0)->slot != 1) {
+        fail = "the lost list does not hold just the bot that is not the "
+               "scenario's";
+    } else if (!f.sim->playerConnected[2] || f.sim->lobbyPlayers[2].fielded) {
+        fail = "the scenario's seat was not kept as a held seat";
+    } else if (botManagerIsWaitingHost(f.sim, 2)) {
+        fail = "the scenario's seat still waits for a Bot Host";
+    }
+    /* Torn down: bot 1 left, and the seat's runner went with the bot. */
+    if (!botManagerIsBot(f.sim, 1)) f.cs[1] = NULL;
+    if (!f.sim->botMgr.bots[2].active) f.cs[2] = NULL;
+    botManagerLostClear(f.sim);
     bh_child_teardown(&f);
     if (fail != NULL) UT_FAIL("%s", fail);
     return 0;
