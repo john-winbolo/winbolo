@@ -34,6 +34,9 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- ab8a36585 (Dec 5): PT2_DBL_NO_CROSS_INFLUENCE (default on) reads the
+-- influence map, a C function the game gives: 0 here (no front)
+_G.cpf_influence_at = _G.cpf_influence_at or function() return 0 end
 
 if math.atan2 then
   local _atan1, _atan2 = math.atan, math.atan2
