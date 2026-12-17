@@ -2334,6 +2334,73 @@ M.BUILDER_TRIP_RACE_ENEMY_GRID = 15       -- Andrew 2026-12-10: squares per side
 -- race (FAST or the full one). KEEL / MAST: false.
 M.BUILDER_TRIP_RACE_REACH = true          -- Andrew 2026-12-10
 M.BUILDER_TRIP_RACE_SAMPLE_TICKS = 50     -- Andrew 2026-12-10: 1 s (brain 3,000 = 1 min)
+-- TRIP_RACE_LAND_TIME (Andrew 2026-12-16, basedrop / free-kill arenas: the
+-- race counted an enemy as a shot the tick it could drive within gun range,
+-- with no turn and no shell flight). In plain words: the race asks "can the
+-- enemy's shell land on the builder in time?", not "can the enemy drive
+-- into gun range in time?". true => a race sample is danger when
+-- the enemy's shell can LAND on the sample square by the sample tick plus
+-- TRIP_RACE_LAND_MARGIN:  T_land - MARGIN <= sample tick, where
+--   T_land = max(T_drive, T_turn) + T_flight, the minimum over the firing
+--            squares F within BUILDER_TRIP_GUN_TILES of the sample square
+--            that the flood reaches and that have a clear shot;
+--   T_drive  = the flood's arrival tick at F;
+--   T_flight = 8 brain ticks per square F -> sample (32 wu per brain tick);
+--   T_turn   = the engine turn (tank.c tankTurn) from the enemy's heading
+--              now to the bearing F -> sample, less the blast tolerance
+--              atan(144 wu / dist); the first 6 ticks at rate / 8, then the
+--              rate (mapGetTurnRate at F: grass / road 1, forest 0.5,
+--              swamp / crater / rubble / river 0.25). Heading unknown: 0.
+-- The flood runs to the trip's last tick plus the margin. false => the
+-- reach race (an enemy on a firing square by the sample tick). Module
+-- builder_keepout.lua (race.shooter). Log: BUILDER_TRIP_RACE_REACH
+-- shooters ...>x,y@arrival/L=T_land, BUILDER_TRIP_RACE ... land=M.
+-- KEEL / MAST: false.
+M.TRIP_RACE_LAND_TIME = true              -- Andrew 2026-12-16
+-- TRIP_RACE_LAND_MARGIN (brain ticks, 3,000 = 1 min): the safety margin on
+-- T_land. In plain words: a shell that the model says lands up to this many
+-- ticks AFTER the builder has left a square still counts as a hit there,
+-- because the real enemy is often faster than the model and the real
+-- builder walk differs from the model's timeline. Offline calibration
+-- (hvm19, 25% of the parts, 204 builder kills by a tank shell): T_land
+-- minus the real landing tick is p50 -14, p90 +16; 40 covers 97% of the
+-- kills. Arena refit_ffdrop_g45_on: 10-30 still sends the builder far
+-- toward p3 (killed on the walk back), 40 refuses it. Andrew 2026-12-16: 40.
+M.TRIP_RACE_LAND_MARGIN = 40
+-- TRIP_RACE_PROJECT_NAV (Andrew 2026-12-16, REFIT): the trip race had the
+-- builder walk back to where our tank stood at the send. The tank drives
+-- on along its nav path while he is out, so the real walk back was longer
+-- (a tank that flees) or shorter (a tank that comes back) than the race.
+-- true => the race's walk back is an intercept of the moving tank: the
+-- tank is projected along state.pf.path_chain at C.MAP_SPEED (the race's
+-- drive speed) and stands at the path's end; each tick the builder steps
+-- toward the tank's projected place at his man speed, the y step then the
+-- x step, each only onto a square he can walk (lgmReturnStepCore); he is
+-- home inside the engine's box (lgm_return_tolerance on both axes; a tank
+-- in a boat: any square within lgm_boat_return_offset). The whole trip
+-- (walk out, the build, the intercept) runs the land race.
+-- At the send two tank plans are raced: (a) the current nav; (b) a meet
+-- plan (the tank drives straight at the builder, stopping at a square it
+-- cannot drive). (a) safe: send. (a) unsafe, (b) safe: send, and the tank
+-- drives to meet him (rescue_lgm, goals Override 0c). Both unsafe: refuse.
+-- The meet plan never passes a send the static race (the tank waits)
+-- refuses. The current nav plan can pass one: a tank whose nav brings it
+-- toward him shortens the walk back (trip_race_wall_end now sends).
+-- A plan is unsafe when its race refuses or he is stuck: not back by the
+-- horizon (the nav end plus one walk back from there) or no way home.
+-- A send with no race (the firefight guard spot's emergency exemption) is
+-- projected at the send for its record (both unsafe: the meet plan).
+-- While he is out the trip is raced again on each 50-tick sample and when
+-- the nav's end or goal changes; unsafe or stuck => the meet plan. The
+-- meet plan holds only on critical armour, not under fire
+-- (refit_tripnav_g45ffd). No nav path: the tank stands (the old race).
+-- Log: TRIP_PROJECT_NAV.
+-- KEEL / MAST: false.
+M.TRIP_RACE_PROJECT_NAV = true            -- Andrew 2026-12-16
+-- TRIP_STUCK_NO_PROGRESS_SAMPLES (50-tick samples, Andrew 2026-12-16): on
+-- his walk back, when the builder-to-tank distance does not shrink for
+-- this many samples in a row, the tank drives to meet him (rescue_lgm).
+M.TRIP_STUCK_NO_PROGRESS_SAMPLES = 2      -- Andrew 2026-12-16
 -- TRIP_RACE_REACH_TIME_ORDER (Fable review round 7, finding 6). The
 -- BUILDER_TRIP_RACE_REACH flood ordered its squares by enemy-view cost but
 -- cut them by drive time: a square closed on its cheapest path, and a
@@ -6104,6 +6171,21 @@ M.BUILDER_FIREFIGHT_SPOT = true
 M.PANIC_DROP_BASE_GUARD = true
 M.PANIC_DROP_BASE_GUARD_TANK_DIST = 4   -- Andrew 2026-12-15
 M.PANIC_DROP_BASE_GUARD_RADIUS = 2      -- Andrew 2026-12-15
+-- FIREFIGHT_SEND_CHECKS (Andrew 2026-12-16, hvm19 g45 p0 brain t=90871:
+-- "why did he send it out that far?"). The emergency drop (goal._place_forced)
+-- skipped the enemy-tank keep-out and the trip race for every square, so a
+-- shuffled square 5 away on the enemy's side got the pill and p3 killed the
+-- builder. true = the firefight squares (BUILDER_FIREFIGHT_SPOT) and the base
+-- squares (PANIC_DROP_BASE_GUARD) get the full send checks (keep-out and trip
+-- race too); a refused square is skipped and the search goes on in the same
+-- order, same per-tick cap. When none passes, the guard spot the goal named
+-- is the fallback in the same tick: it keeps the emergency exemption only
+-- within FIREFIGHT_PANIC_EXEMPT_RADIUS (euclid squares) of the tank; a farther
+-- guard spot gets the full checks too, and a refused one keeps the pill in
+-- the tank this tick. false = the old exemption for every drop square.
+-- Log: FIREFIGHT_SEND_CHECKS. KEEL / MAST: false.
+M.FIREFIGHT_SEND_CHECKS = true
+M.FIREFIGHT_PANIC_EXEMPT_RADIUS = 2.0   -- Andrew 2026-12-16
 -- Andrew 2026-12-11: "at ~30 degrees off from directly behind the line from
 -- enemy tank to our tank is usually pretty safe".
 M.BUILDER_FIREFIGHT_SPOT_ANGLE_DEG = 30
@@ -13974,6 +14056,12 @@ M.PRESETS = {
     BUILDER_FIREFIGHT_SPOT        = false,
     -- 2026-12-15: the guard drop never looked at the squares by our base.
     PANIC_DROP_BASE_GUARD         = false,
+    -- 2026-12-16: the emergency drop skipped the keep-out and trip race.
+    FIREFIGHT_SEND_CHECKS         = false,
+    -- 2026-12-16: the race counted a shot the tick the enemy got in range.
+    TRIP_RACE_LAND_TIME           = false,
+    -- 2026-12-16: the race walked the builder back to where the tank stood.
+    TRIP_RACE_PROJECT_NAV         = false,
     -- 2026-12-15: a diagonal boarding tile across a river corner (old pick).
     SEA_BOARD_NO_CORNER_CUT       = false,
     -- 2026-12-15: the stuck collapse aims at the tank's own square on a
@@ -14738,6 +14826,9 @@ M.PRESETS.mast = {
   ALLY_CLAIM_TIE_ETA                = false,  -- 2.2.1: a claim tie in the cost band went to the lower player number
   BUILDER_FIREFIGHT_SPOT            = false,  -- 2.2.1: a refused emergency drop waited for its one spot
   PANIC_DROP_BASE_GUARD             = false,  -- 2026-12-15: 2.2.1 never looked at the squares by our base
+  FIREFIGHT_SEND_CHECKS             = false,  -- 2026-12-16: 2.2.1 emergency drops skipped the keep-out and trip race
+  TRIP_RACE_LAND_TIME               = false,  -- 2026-12-16: 2.2.1 had no trip race
+  TRIP_RACE_PROJECT_NAV             = false,  -- 2026-12-16: 2.2.1 had no trip race
   BUILDER_SEND_KILL_FROM_RULES      = false,  -- 2026-12-12: 2.2.1 had no send steer; the old fixed 128 kill radius
   SEND_STEER_YIELD_ATTACK_TARGET    = false,  -- 2026-12-14: 2.2.1 had no send steer (no yield to the attack target)
   SEND_STEER_DROP_ON_JOB_END        = false,  -- 2026-12-14: 2.2.1 had no send steer (no lock to drop)

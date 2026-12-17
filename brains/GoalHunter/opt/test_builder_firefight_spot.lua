@@ -65,6 +65,11 @@ local danger = require("danger")
 local B      = require("builder")
 local BP     = require("builder_pool")
 local DM     = require("demine")
+-- C.FIREFIGHT_SEND_CHECKS (2026-12-16) adds the keep-out and the trip race
+-- to every drop square. Sections 1-5 test the drop as it was (knob off);
+-- section 6 tests the knob on.
+local FSC_DEFAULT = C.FIREFIGHT_SEND_CHECKS
+C.FIREFIGHT_SEND_CHECKS = false
 
 -- No blitz window, no blitz shot lines, no spike vote, no pill on a square.
 local SQ = require("squad")
@@ -465,6 +470,63 @@ do
   walk(5)
   math.random = mr
   check("no math.random draw on this path", not drawn)
+end
+
+-- ── 6. C.FIREFIGHT_SEND_CHECKS (Andrew 2026-12-16, hvm19 g45 b90871) ────
+-- Enemy tank 6 squares south: the keep-out (radius 6) covers the tank's own
+-- square, so every firefight square's walk is refused. The guard spot is
+-- the fallback: within FIREFIGHT_PANIC_EXEMPT_RADIUS it keeps the
+-- emergency exemption, farther out it gets the full send checks.
+print("6. send checks")
+do
+  check("FIREFIGHT_SEND_CHECKS default on", FSC_DEFAULT == true)
+  check("FIREFIGHT_PANIC_EXEMPT_RADIUS = 2.0", C.FIREFIGHT_PANIC_EXEMPT_RADIUS == 2.0)
+  check("  PRESETS.mast off", C.PRESETS.mast.FIREFIGHT_SEND_CHECKS == false)
+  check("  PRESETS.keel off", C.PRESETS.keel.FIREFIGHT_SEND_CHECKS == false)
+  C.FIREFIGHT_SEND_CHECKS = true
+
+  -- Guard spot (100,102), 2.0 from the tank, no shell kills him: sent there.
+  reset()
+  local st, w, inf = mk(true)
+  local cmd = B.decide(st, w, inf, st.tick)
+  check("on: firefight squares refused (keep-out), guard spot 2.0 away sent",
+        cmd and cmd.action == BUILDMODE_PBOX and cmd.x == 100 and cmd.y == 102, cmdstr(cmd))
+  if HAS_LOGS then
+    check("  log: emergency exemption",
+          log_has("^FIREFIGHT_SEND_CHECKS t=1000 guard=%(100,102%) tank=%(100,100%) dist=2.00 radius=2.0 %-> emergency exemption") ~= nil)
+    check("  log: firefight search found nothing",
+          log_has("^BUILDER_FIREFIGHT_SPOT t=1000 guard=%(100,102%) enemy=%(100,106%) tried=%d+ %-> guard spot") ~= nil)
+  end
+
+  -- Same, but a shell kills him on the guard spot: no send this tick.
+  reset()
+  st, w, inf = mk(true)
+  DEATH = enemy_side
+  cmd = B.decide(st, w, inf, st.tick)
+  check("on: guard spot refused too -> pill stays in the tank", cmd == nil, cmdstr(cmd))
+
+  -- Guard spot (100,103), 3.0 from the tank: full checks, keep-out refuses.
+  reset()
+  st, w, inf = mk(true)
+  st.goal.my, st.builder.pill_target.my = 103, 103
+  cmd = B.decide(st, w, inf, st.tick)
+  check("on: guard spot 3.0 away gets the keep-out -> no send", cmd == nil, cmdstr(cmd))
+  check("  bail enemy_keepout", st._builder_no_dispatch and st._builder_no_dispatch.why == "enemy_keepout",
+        st._builder_no_dispatch and st._builder_no_dispatch.why)
+  if HAS_LOGS then
+    check("  log: full send checks",
+          log_has("^FIREFIGHT_SEND_CHECKS t=1000 guard=%(100,103%) tank=%(100,100%) dist=3.00 radius=2.0 %-> full send checks") ~= nil)
+  end
+  check("  _ff_full_check cleared", st._ff_full_check == nil)
+
+  -- Knob off, same 3.0 guard spot: the old exemption sends a square.
+  reset()
+  st, w, inf = mk(true)
+  st.goal.my, st.builder.pill_target.my = 103, 103
+  C.FIREFIGHT_SEND_CHECKS = false
+  cmd = B.decide(st, w, inf, st.tick)
+  check("off: the drop goes out with the exemption (the old drop)",
+        cmd and cmd.action == BUILDMODE_PBOX, cmdstr(cmd))
 end
 
 print(string.format("\n%d passed, %d failed", pass, fail))
