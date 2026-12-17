@@ -31,8 +31,8 @@ that goes through `public/` runs the same code in every binary.
 The build knows two directories, not four tiers: `public/` (T1, T3, T4)
 and `internal/` (T2). T3 and T4 are names for what a public header is
 for. A third directory, `src/bolo/scenario_api/`, holds the calls a
-scenario script changes the world through; only the scenario runtime and
-the sim see it.
+scenario script changes the world through; only the scenario runtime,
+the sim and the directories with an exception (below) see it.
 
 ## Who sees what
 
@@ -135,7 +135,7 @@ There is no CI; these run in the local build and `ctest`.
 | Rule | Check |
 |---|---|
 | A public-only target cannot include a T2 header | The build: `internal/` is not on its include path. |
-| The `gui` and `scenario_host` profiles stay that narrow | `ctest -R include_rules.internal_hidden_from` builds a file that includes `game_sim.h` under each and expects the build to fail. |
+| The `gui`, `runtime_only` and `scenario_host` profiles stay that narrow | `ctest -R include_rules.internal_hidden_from` builds a file that includes `tank.h` under each and expects the compiler not to find it. |
 | A frontend cannot see `scenario_api/` | `ctest -R include_rules.scenario_api_hidden_from_gui` |
 | No file outside `src/bolo/` includes an internal header by path | `ctest -R include_rules.no_internal_include_by_path` |
 | Everything else in this file | Review. |
@@ -158,8 +158,8 @@ includes `frontend.h` to implement its callbacks.
 | Linking a renderer file into the unit tests | [architecture/testing.md](architecture/testing.md) |
 | Asking for an exception, a per-file grant, or what one directory may include | [architecture/include-rules.md](architecture/include-rules.md) |
 
-Comments in the source cite sections of this file by the names they had
-when it was one document. They are now here:
+Some comments in the source cite a section by name and give this file as
+its place. Those sections are here:
 
 | Section | File |
 |---|---|
@@ -175,8 +175,8 @@ when it was one document. They are now here:
 
 ## What belongs in these files
 
-This file grew to 3,600 lines because each change added a paragraph
-about itself. To keep it and its neighbours useful:
+These files are useful only while they are short enough to read before a
+change. To keep them that way:
 
 - **Write a rule, its reason, and how it is checked.** That is what a
   reader cannot get from the code.

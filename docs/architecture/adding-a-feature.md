@@ -176,7 +176,8 @@ public/internal split provides.
 | Punch address body (packets 232 to 234) | `packPunchAddr`, `unpackPunchAddr` and `buildPunchRequest` in `src/bolo/transport_udp_common.c`; the packet numbers and the body layout in `src/bolo/internal/netpacks.h`. See [Hole punching over IPv6](networking.md#hole-punching-over-ipv6) |
 
 These rows say where each payload is *defined*; **how** it is reliably
-carried is the channel-mux reliability layer (above): control events on
+carried is [the channel-mux reliability
+layer](networking.md#the-channel-mux-reliability-layer): control events on
 `CHANNEL_CONTROL`, terrain-change events on `CHANNEL_MAP`, per-tick game
 events on `CHANNEL_GAME`, and bulk blobs on `CHANNEL_BULK`.
 
@@ -407,7 +408,8 @@ publish recipe does not apply to them:
   `JOIN_REJECT`, `NAME_CHANGE_REJECT`, and `PONG` are point-to-point
   transport mechanics. The compressed map is not one of these: join
   download and resync stream on `CHANNEL_BULK` via `bulk_transfer.c`
-  (see the reliability layer above), not a bespoke
+  (see [The channel-mux reliability
+  layer](networking.md#the-channel-mux-reliability-layer)), not a bespoke
   `MAP_DOWNLOAD`/`MAP_ACK` pair. The one reliable carrier that still
   has its own packet pair is the client→server command **up-leg**:
   `PACKET_COMMAND_TICK` (client → server) and `PACKET_COMMAND_ACK`

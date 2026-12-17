@@ -17,7 +17,7 @@ is not a pure T1-only frontend — `servermain.c` and
 via per-file grant. (`server_dedicated_log.c`, formerly in that set,
 now takes T2 through `server_round_log_static`'s `sim_owner` profile
 instead, in the dedicated server and the web client alike.)
-See the `src/server/` table row and [Per-file T2 grants](include-rules.md#per-file-t2-grants).
+See [`src/server/`](include-rules.md#srcserver) and [Per-file T2 grants](include-rules.md#per-file-t2-grants).
 
 ### Client
 

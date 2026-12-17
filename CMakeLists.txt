@@ -4075,9 +4075,8 @@ target_link_libraries(MapEditor PRIVATE
 # the editor's map-render math — exactly the scope of the mapeditor
 # privileged exception in docs/architecture/include-rules.md. tools/ is a
 # public-only directory (T1+T3+T4); putting it there would have been a new,
-# undocumented
-# T2 exception. MAPEDITOR_SOURCES is an explicit list, not a glob, so this
-# file's main() cannot leak into the MapEditor binary.
+# undocumented T2 exception. MAPEDITOR_SOURCES is an explicit list, not a
+# glob, so this file's main() cannot leak into the MapEditor binary.
 # ---------------------------------------------------------------------------
 # test_stubs.c supplies the frontend / winbolonet / natPortMap link-time
 # defaults, the same way it does for WinBoloUnitTests; transport_udp_client.c
@@ -9914,12 +9913,14 @@ set_tests_properties(include_rules.scenario_api_hidden_from_gui PROPERTIES
                      WILL_FAIL TRUE)
 
 # ---- Include-rule check: sim internals are invisible outside the sim ------
-# The same shape as the check above, for src/bolo/internal/. One file that
-# includes game_sim.h by bare name is built under the two profiles that must
-# not resolve it: gui, which is every frontend, and scenario_host, which
-# sees public/ plus scenario_api/. If either profile is widened to admit
-# internal/, that build succeeds and its test goes red.
-foreach(_profile gui scenario_host)
+# For src/bolo/internal/. One file that includes tank.h by bare name is
+# built under each profile that must not resolve it: gui, the desktop,
+# mobile and web game clients; runtime_only, the dedicated server, the
+# headless runner, the log viewer and the Bot Host; and scenario_host, the
+# scenario runtime. The test passes only when the compiler reports that
+# tank.h was not found, so a build that fails for another reason does not
+# count. If a profile is widened to admit internal/, its test goes red.
+foreach(_profile gui runtime_only scenario_host)
     add_library(internal_hidden_from_${_profile} STATIC EXCLUDE_FROM_ALL
         tests/include_rules/internal_header.c)
     bolo_apply_include_rules(internal_hidden_from_${_profile} ${_profile})
@@ -9928,7 +9929,9 @@ foreach(_profile gui scenario_host)
                      --target internal_hidden_from_${_profile}
              WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
     set_tests_properties(include_rules.internal_hidden_from_${_profile}
-                         PROPERTIES TIMEOUT 120 WILL_FAIL TRUE)
+                         PROPERTIES TIMEOUT 120
+                         PASS_REGULAR_EXPRESSION
+                         "tank\\.h('|:) (file not found|No such file)")
 endforeach()
 
 # ---- Include-rule check: no internal header included by path --------------

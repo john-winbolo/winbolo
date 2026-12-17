@@ -31,7 +31,7 @@ set(KNOWN
 
 set(_files)
 foreach(_dir src brains tests tools android/app/src)
-    foreach(_ext c cpp h hpp m mm)
+    foreach(_ext c cpp h hpp inc m mm)
         file(GLOB_RECURSE _found
              LIST_DIRECTORIES false
              RELATIVE "${SOURCE_ROOT}"
@@ -41,7 +41,7 @@ foreach(_dir src brains tests tools android/app/src)
 endforeach()
 
 set(_pattern
-    "#[ \t]*include[ \t]*\"[^\"]*(internal|scenario_api)/[^\"/]+\"")
+    "#[ \t]*include[ \t]*[<\"][^<>\"]*(internal|scenario_api)/[^<>\"/]+[>\"]")
 
 set(_bad)
 set(_seen_known)
@@ -54,7 +54,7 @@ foreach(_file IN LISTS _files)
     foreach(_line IN LISTS _lines)
         # Only a path that climbs into the sim's directories counts: another
         # directory may have an internal/ of its own.
-        if(NOT _line MATCHES "\"[^\"]*(bolo/internal|bolo/scenario_api|\\.\\./internal|\\.\\./scenario_api)/([^\"/]+)\"")
+        if(NOT _line MATCHES "[<\"][^<>\"]*(bolo/internal|bolo/scenario_api|\\.\\./internal|\\.\\./scenario_api)/([^<>\"/]+)[>\"]")
             continue()
         endif()
         set(_entry "${_file}|${CMAKE_MATCH_2}")
