@@ -110,13 +110,13 @@ and keeps.
 | `--bothost-cache <DIR>` | folder | `bothost_cache` beside the program | Where this computer's Bot Host keeps the brain files a server sends. |
 | `--bothost-record` | none | off | Lets this computer's Bot Host record the bots it runs when a `-brain-debug` server asks. Without it this computer records nothing. `-bothost-record` is read the same. |
 
-These two options are for tests of a player who changes Max slots during
+These two options are for tests of a player who changes Max bots during
 a game.
 
 | Option | Value | Default | What it does |
 |---|---|---|---|
-| `--bothost-max-zero-at-tick <N>` | game tick | not set | At game tick N, sets this computer's Max slots to 0. The server takes this computer's bots back. |
-| `--bothost-max-auto-at-tick <N>` | game tick | not set | At game tick N, sets Max slots to the brain's answer again. This computer offers its slots again. |
+| `--bothost-max-zero-at-tick <N>` | game tick | not set | At game tick N, sets this computer's Max bots to 0. The server takes this computer's bots back. |
+| `--bothost-max-auto-at-tick <N>` | game tick | not set | At game tick N, sets Max bots to the brain's answer again. This computer offers its slots again. |
 
 ## The WinBolo client's command line
 
@@ -137,8 +137,8 @@ server (a hosted game or single player).
 | `Child Memory Limit MiB` | number | `4096` | The child's memory limit. `0`: none. A number that cannot be read, or below 0, gives the default. |
 | `Child CPU Limit Percent` | `0` to `100` | `75` | The child's CPU cap, as a percent of the whole computer. `0` or `100`: none. A number above 100 counts as 100. Windows only. |
 | `Child File Sandbox` | `Yes`, `No` | `Yes` | `No` (or `0`): the child runs with no file sandbox and with its own network. With `Yes`, when the sandbox cannot start this computer runs no bots. |
-| `Max Slots` | `Auto`, `0` to `16` | `Auto` | This computer's Max slots: the most of a server's bots its Bot Host offers to run. `Auto`: the brain's capacity answer. `0`: this computer runs no bots. A number above 16 counts as 16; any other text is `Auto`. The lobby's Max slots box on the player's own row and the Max slots setting in Settings write it. |
-| `Server Bot Slots` | `Auto`, `0` to `16` | `Auto` | The lobby's Server bot slots that the player last set in a game this computer hosted. The next hosted game's lobby starts with it. `Auto`: the CPU speed test's answer. A number above 16 counts as 16; any other text is `Auto`. A pick on another computer's server is not saved. |
+| `Max Slots` | `Auto`, `0` to `16` | `Auto` | This computer's Max bots: the most of a server's bots its Bot Host offers to run. `Auto`: the brain's capacity answer. `0`: this computer runs no bots. A number above 16 counts as 16; any other text is `Auto`. The lobby's Max bots box on the player's own row and the Bot Host max bots setting in Settings write it; both show `Auto` as Dynamic. |
+| `Server Bot Slots` | `Auto`, `0` to `16` | `Auto` | The lobby's Server max bots that the player last set in a game this computer hosted. The next hosted game's lobby starts with it. `Auto`: the CPU speed test's answer. A number above 16 counts as 16; any other text is `Auto`. A pick on another computer's server is not saved. |
 | `Single Player Bot Slots` | `Auto`, `0` to `16` | `Auto` | The same, for single player, where the value only sets when the lobby warns. |
 
 ## The client's [HOSTING] keys
@@ -157,7 +157,7 @@ section is never sent to WinBolo.net, so the key stays on this computer.
 
 A hosted game takes the players' own Bot Hosts, as a dedicated server
 does without `-noplayerbothosts`: the client of each player who joins
-offers its computer for that game's bots, up to that player's Max slots.
+offers its computer for that game's bots, up to that player's Max bots.
 The host's own client runs no bots through its Bot Host, because it is on
 the server's computer; the hosted server runs its own bots itself.
 
@@ -378,7 +378,7 @@ slots. The options are in
    answer, on a worker thread. A brain that does not load gives the default
    answer.
 3. `-botcapacity N` sets the number and runs no test. It also locks the
-   lobby's Server bot slots at N: the row is read-only for every player
+   lobby's Server max bots at N: the row is read-only for every player
    (mouse-over "Set by -botcapacity on the server"), and the server refuses
    a change.
 
@@ -386,7 +386,7 @@ One line on stderr gives the result:
 `Bot capacity: 3 bots of GoalHunter (CPU speed test, stored result)`,
 `... measured now`, or `Bot capacity: override 3 (-botcapacity)`.
 
-The lobby's Server bot slots (in Server Settings, 0 to 16) sets how many
+The lobby's Server max bots (in Server Settings, 0 to 16) sets how many
 bots the server runs in its own process: its slots in the bot placement and
 its part of the game bot limit. The default is the number above (the
 recommended value). A higher value is taken; the lobby shows a warning.
@@ -404,13 +404,13 @@ lower value moves only bots that may move, and none with `-bothost-nomove`.
   the bot is added.
 - In single player, and in a game this client hosts, the lobby warns once
   the bots reach the brain's capacity answer for the brain it would add (or
-  the lobby's Server bot slots, in single player).
+  the lobby's Server max bots, in single player).
 - In a game on a dedicated server, the server's own number is used: its bot
   slots, or the [game bot limit](#game-bot-limit-and-bot-hosts-on-one-computer)
-  when it takes Bot Hosts. The warning is on the Server bot slots box. A
+  when it takes Bot Hosts. The warning is on the Server max bots box. A
   server that sends no number gives no warning.
 - While the CPU speed test runs, every Add Bot request is refused, until a
-  player sets the Server bot slots.
+  player sets the Server max bots.
 - `-bots N` at start-up, scenario bots and headless bots are not limited.
 
 ## Where the dedicated server places its bots
@@ -606,7 +606,7 @@ for the whole game.
   bot moves after that: no spread move, no lag move and no overrun move.
 - A fall-back still happens. A bot whose host leaves, times out, loses the
   bot's connection, changes its brain files or offers fewer slots (a player
-  who sets Max slots to 0, for example) goes back to the server and stays
+  who sets Max bots to 0, for example) goes back to the server and stays
   there.
 - The probes and the free CPU readings still run, and `-record-bothost-data`
   still records them. When the overrun check would move a bot, the console
@@ -651,7 +651,7 @@ Bot Host child runs on the server's own slots.
 
 The slots a Bot Host offers can only be lowered from the server's side:
 
-- A player's own host: the lobby's Max slots box on that player's row. Only
+- A player's own host: the lobby's Max bots box on that player's row. Only
   that player can change it. 0 runs no bot on that computer.
 - A `WinBoloBotHost` program: its own `--slots` and `--slots-max`. Players
   cannot change it from the lobby.
