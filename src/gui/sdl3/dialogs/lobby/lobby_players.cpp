@@ -937,7 +937,8 @@ static const ImVec4 kOwnNameColor(1.0f, 1.0f, 0.4f, 1.0f);
 
 /* The server's row: "Max bots: 6" as plain text, or the Server max bots
  * box while this player may change it. */
-static void renderBotHostServerLimits(ClientSim *cs, int myPlayerNum) {
+static void renderBotHostServerLimits(ClientSim *cs, int myPlayerNum,
+                                      int used, int slots) {
     ClientServerBotSlots sb;
     if (!clientSimIsUdpTransport(cs) || !clientSimGetServerBotSlots(cs, &sb)) {
         return;
@@ -971,6 +972,15 @@ static void renderBotHostServerLimits(ClientSim *cs, int myPlayerNum) {
         }
         botHostLabelValue(langGetText(STR_DLGLOBBY_BOTHOST_MAX_LABEL), value,
                           tip);
+    }
+    /* The same orange warning as a Bot Host row's: the server runs more
+     * bots than its slots, or more than its recommended value. */
+    if (used > slots ||
+        botHostRowOverFits(used, sb.value, sb.recommended)) {
+        ImGui::PushStyleColor(ImGuiCol_Text,
+                              wbThemeColor(g_theme->capacityLessText));
+        ImGui::TextWrapped("%s", langGetText(STR_DLGLOBBY_BOTHOST_MAX_OVER));
+        ImGui::PopStyleColor();
     }
     ImGui::Unindent(ImGui::GetTreeNodeToLabelSpacing());
     ImGui::PopID();
@@ -1130,8 +1140,8 @@ static void renderBotHostGroup(ClientSim *cs, int myPlayerNum) {
                 SDL_strlcat(line, ")", sizeof(line));
             }
         }
-        /* A host that shares its computer: the line ends at "(runs no
-         * bots)", with no ping. */
+        /* A host that shares its computer: "same computer as ...", with
+         * no ping. */
         const bool sameComputer =
             !isServer && r->rowSlotsHave && r->machineZero;
         if (sameComputer) {
@@ -1171,11 +1181,14 @@ static void renderBotHostGroup(ClientSim *cs, int myPlayerNum) {
         }
 
         /* The player's own computer: its name is yellow, as the player's
-         * own name in the player list. */
-        const bool ownRow = playerRow && ownRunning &&
-                            (int)r->cpuBotOwner == myPlayerNum;
+         * own name in the player list, also while its Bot Host is off or
+         * shares the server's computer. Only a running Bot Host gets the
+         * boxes (ownRow). */
+        const bool ownName = playerRow && myPlayerNum >= 0 &&
+                             (int)r->cpuBotOwner == myPlayerNum;
+        const bool ownRow = ownName && ownRunning;
         const size_t nameLen = SDL_strlen(args.string1);
-        const bool nameFirst = ownRow && nameLen > 0 &&
+        const bool nameFirst = ownName && nameLen > 0 &&
                                SDL_strncmp(line, args.string1, nameLen) == 0;
 
         ImGui::Bullet();
@@ -1251,7 +1264,8 @@ static void renderBotHostGroup(ClientSim *cs, int myPlayerNum) {
          * player may change it (the same box as in the Server Settings),
          * else as plain text. */
         if (isServer) {
-            renderBotHostServerLimits(cs, myPlayerNum);
+            renderBotHostServerLimits(cs, myPlayerNum, (int)r->used,
+                                      args.number2);
         }
     }
     /* Max slots 0 stops this computer's Bot Host, so the server has no row
