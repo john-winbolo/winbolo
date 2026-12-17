@@ -431,6 +431,15 @@ bool botHostChildSandboxAdd(const char **list, int *count, const char *path);
  * compared. No system calls. */
 bool botHostChildBundleContents(const char *exeDir, char *out, size_t outSize);
 
+/* Rewrites path in place as the system's own form of it, with no ".." and
+ * no link in it, when the path exists and the result fits in size bytes;
+ * otherwise path is left as it was. botHostChildFindExe needs it: in a Mac
+ * application bundle the program's path is built as
+ * ".../Contents/Resources/../MacOS/WinBoloBotHost", and
+ * botHostChildBundleContents takes only a folder that ends in
+ * ".app/Contents/MacOS". On Windows the path is left as it was. */
+void botHostChildCleanPath(char *path, size_t size);
+
 /* True when this computer can run the child in its sandbox; else why not
  * in why. */
 bool botHostChildSandboxAvailable(char *why, size_t whySize);

@@ -53,6 +53,9 @@
 #endif
 
 #include <SDL3/SDL.h>
+#ifdef __APPLE__
+#include <mach-o/dyld.h>   /* _NSGetExecutablePath */
+#endif
 #ifndef WINBOLO_BOTHOST_EMBED
 #include <SDL3/SDL_main.h>
 #endif
@@ -1075,13 +1078,39 @@ static bool syncRootFor(char *out, size_t sz) {
     return true;
 }
 
+#ifdef __APPLE__
+/* The folder that holds this program, with a '/' at its end, from the
+ * system's own record of the program's path. False when it is not known
+ * or does not fit. */
+static bool syncProgramDir(char *out, size_t sz) {
+    char raw[PATH_MAX], real[PATH_MAX];
+    uint32_t rawSz = (uint32_t)sizeof(raw);
+    char *cut;
+    if (_NSGetExecutablePath(raw, &rawSz) != 0) return false;
+    if (realpath(raw, real) == NULL) return false;
+    cut = strrchr(real, '/');
+    if (cut == NULL) return false;
+    cut[1] = '\0';
+    if (strlen(real) >= sz) return false;
+    SDL_strlcpy(out, real, sz);
+    return true;
+}
+#endif
+
 /* The host's own brain folder, the release brains next to its program: a
  * source of files only, never written. WINBOLO_BOTHOST_INSTALL_DIR names
  * another one ("none": no install). "" when there is none. */
 static void syncInstallRoot(char *out, size_t sz) {
     const char *env = SDL_getenv("WINBOLO_BOTHOST_INSTALL_DIR");
     const char *base;
-    static const char *const names[] = { "Brains", "brains" };
+    static const char *const names[] = {
+        "Brains", "brains",
+#ifdef __APPLE__
+        /* In an application bundle the brains are in Contents/Resources,
+         * beside the program's Contents/MacOS (syncProgramDir). */
+        "../Resources/Brains",
+#endif
+    };
     int i;
     out[0] = '\0';
     if (env != NULL && env[0] != '\0') {
@@ -1089,8 +1118,17 @@ static void syncInstallRoot(char *out, size_t sz) {
         return;
     }
     base = SDL_GetBasePath();
+#ifdef __APPLE__
+    {
+        /* In an application bundle, inside the child's sandbox,
+         * SDL_GetBasePath gives nothing: the host then found no brain
+         * folder and a player's computer ran no bot. */
+        static char own[PATH_MAX + 2];
+        if (base == NULL && syncProgramDir(own, sizeof(own))) base = own;
+    }
+#endif
     if (base == NULL) return;
-    for (i = 0; i < 2; i++) {
+    for (i = 0; i < (int)(sizeof(names) / sizeof(names[0])); i++) {
         SDL_PathInfo pi;
         char dir[600];
         SDL_snprintf(dir, sizeof(dir), "%s%s", base, names[i]);
@@ -1394,6 +1432,14 @@ static void syncInstallOnlyManifest(HostServer *sv, BrainSyncManifest m,
         return;
     }
     syncInstallRoot(hs->installRoot, sizeof(hs->installRoot));
+    if (hs->installRoot[0] == '\0') {
+        /* Without this line "not the same as this install" below reads as
+         * a changed file, when no folder was looked at. */
+        const char *base = SDL_GetBasePath();
+        fprintf(stderr, "[bothost] no Brains folder found from \"%s\": this "
+                        "host has no install to run brains from\n",
+                base != NULL ? base : "(no base path)");
+    }
     for (b = 0; b < hs->man.brainCount; b++) {
         const BrainSyncBrain *br = &hs->man.brains[b];
         ControlEvent evt;
