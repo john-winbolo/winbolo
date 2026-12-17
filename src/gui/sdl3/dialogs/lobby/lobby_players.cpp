@@ -1135,7 +1135,7 @@ static void renderBotHostGroup(ClientSim *cs, int myPlayerNum) {
         const bool sameComputer =
             !isServer && r->rowSlotsHave && r->machineZero;
         if (sameComputer) {
-            /* "Laptop: same computer as the server (runs no bots)", or "as
+            /* "Laptop: same computer as the server", or "as
              * <other row's name>". */
             MessageArgs ma = {};
             SDL_strlcpy(ma.string1, botHostRowName(r), sizeof(ma.string1));
