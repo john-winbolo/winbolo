@@ -1158,9 +1158,15 @@ do
   check("planner step 1: half the judge calls of the old sweep (+-15%)",
         c_full > 0 and c5 <= 0.6 * c_full and c5 >= 0.4 * c_full, c5 .. "/" .. c_full)
   run(5, 1)
-  check("one PT2_EXIST_LANE line, format kept",
-        #lines == 1 and lines[1]:find("^PT2_EXIST_LANE t=1000 A=%(100,100%) pill=#2 %(100,95%) hp=8 brg=0.0 dist=5.00 | none rej=DEPTH:%d+ | v2 %-$") ~= nil,
-        lines[1])
+  -- the opt/ copy has its print2 calls stripped (no strip.sh beside it):
+  -- the log line is checked only where pt2_attack.lua still prints it
+  if io.open("strip.sh", "r") == nil then
+    print("  skip PT2_EXIST_LANE line check: print2 is stripped in this copy")
+  else
+    check("one PT2_EXIST_LANE line, format kept",
+          #lines == 1 and lines[1]:find("^PT2_EXIST_LANE t=1000 A=%(100,100%) pill=#2 %(100,95%) hp=8 brg=0.0 dist=5.00 | none rej=DEPTH:%d+ | v2 %-$") ~= nil,
+          lines[1])
+  end
   rawset(V2m, "judge", nil)
 end
 
