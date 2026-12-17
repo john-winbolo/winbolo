@@ -193,6 +193,54 @@ local function bss_wall_square(state, mx, my)
   return false
 end
 
+-- C.TREPAIR_ON_ROUTE: the squares of the route the tank drives on, steps 1
+-- to n ahead of the tank, as a set { [my*256+mx] = step }. Step 1 is the
+-- nav's next square (state.pf.next_mx / next_my, the square steering drives
+-- to, as in capture_keep_builder). Steps 2..n follow it along the traced
+-- route (state.pf.path_chain, a flat x, y list from the search's start to
+-- its end). A chain traced for another goal is not the route steering
+-- drives (the same test as danger.our_track_long), so it adds nothing. No
+-- next square: the chain is walked on from the tank's own square. No route
+-- at all: the set is empty (only the tank's own square is then allowed).
+local function route_ahead(state, info, n)
+  local set = {}
+  local pf = state.pf
+  if not pf or n < 1 then return set end
+  local tmx, tmy = bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8)
+  local chain = pf.path_chain
+  if chain and pf.chain_goal_kind then
+    local g = state.goal
+    if not g or g.kind ~= pf.chain_goal_kind or g.target_id ~= pf.chain_goal_tid then
+      chain = nil
+    end
+  end
+  local nwp = chain and math.floor(#chain / 2) or 0
+  local got, from = 0, nil
+  local nx, ny = pf.next_mx, pf.next_my
+  local fx, fy = tmx, tmy                -- the square the chain walk starts after
+  if nx and nx >= 0 and ny and pf.status ~= "failed" and not (nx == tmx and ny == tmy) then
+    got = 1
+    set[ny * 256 + nx] = 1
+    fx, fy = nx, ny
+  end
+  for i = 1, nwp do
+    if chain[2 * i - 1] == fx and chain[2 * i] == fy then from = i; break end
+  end
+  if from then
+    local i = from + 1
+    while got < n and i <= nwp do
+      local k = chain[2 * i] * 256 + chain[2 * i - 1]
+      if not set[k] then
+        got = got + 1
+        set[k] = got
+      end
+      i = i + 1
+    end
+  end
+  return set
+end
+M._route_ahead = route_ahead   -- tests
+
 -- Nearest repairable tile within TREPAIR_RADIUS, or nil.
 local function find_repair_target(state, world, info)
   local now = state.tick or 0
@@ -203,6 +251,13 @@ local function find_repair_target(state, world, info)
   local cd = state._trepair_cooldown
   local rt = repair_tt()
   local best_mx, best_my, best_d2, best_cost
+  -- C.TREPAIR_ON_ROUTE: only the tank's own square (route step 0) and route
+  -- steps 1..TREPAIR_ON_ROUTE_AHEAD may be paved. The route is read once,
+  -- when the first tile passes every other check. old_* is the tile the old
+  -- rule would have picked, for the log line.
+  local on_route = C.TREPAIR_ON_ROUTE
+  local route = nil
+  local old_mx, old_my, old_d2
   local dbg = BRAIN_DEBUG_MODE and { tick = now, tmx = tmx, tmy = tmy,
                                      range = R, cands = {} } or nil
   for dy = -R, R do
@@ -243,7 +298,12 @@ local function find_repair_target(state, world, info)
           if infl <= 0 then rej = "not our ground"
           elseif cd and cd[k] and cd[k] > now then rej = "cooldown"
           elseif not ok then rej = "open water"
-          elseif mx2 == tmx and my2 == tmy then rej = "under tank"
+          -- The engine paves the tank's own square (lgmCheckNewRequest
+          -- refuses only a river square with the tank on a boat on it), so
+          -- with C.TREPAIR_ON_ROUTE on only that case is refused here.
+          -- Off: the old rule, the tank's square is never paved.
+          elseif mx2 == tmx and my2 == tmy
+                 and (not on_route or (info.inboat and tt == C.T_RIVER)) then rej = "under tank"
           -- C.BASE_SHIELD_V2_SCHED: a base-shield wall square is the
           -- loop's. The builder builds the wall on the rubble or crater
           -- itself; a road there first is a wasted trip.
@@ -253,13 +313,35 @@ local function find_repair_target(state, world, info)
           -- trees an imminent pill place/repair needs.
           elseif (info.trees or 0) < cost + require("builder").road_tree_reserve(state, world, info) then rej = "low trees"
           else
-            if not best_d2 or d2 < best_d2 then
+            -- C.TREPAIR_ON_ROUTE (g06 hvm1211 bot2 t=7278): a tile the tank
+            -- will not drive over sends the builder out for nothing, maybe
+            -- under pill fire. Only the tank's square or route steps 1..N.
+            if on_route then
+              if not old_d2 or d2 < old_d2 then old_d2, old_mx, old_my = d2, mx2, my2 end
+              if not (mx2 == tmx and my2 == tmy) then
+                route = route or route_ahead(state, info, C.TREPAIR_ON_ROUTE_AHEAD or 3)
+                if not route[k] then rej = "off route" end
+              end
+            end
+            if not rej and (not best_d2 or d2 < best_d2) then
               best_d2, best_mx, best_my, best_cost = d2, mx2, my2, cost
             end
           end
           if dbg then dbg.cands[#dbg.cands + 1] = { mx = mx2, my = my2, tt = tt, cost = cost, rej = rej } end
         end
       end
+    end
+  end
+  -- C.TREPAIR_ON_ROUTE log: the tile the old rule would have picked was
+  -- refused for being off the route. One line per tile, then at most one
+  -- every TREPAIR_OFF_ROUTE_LOG_TICKS for the same tile.
+  if old_mx and not (old_mx == best_mx and old_my == best_my) then
+    local lk = old_my * 256 + old_mx
+    local L = state._trepair_off_route_log
+    if not L or L.k ~= lk or now - L.t >= (C.TREPAIR_OFF_ROUTE_LOG_TICKS or 100) then
+      state._trepair_off_route_log = { k = lk, t = now }
+      local pf = state.pf
+      local g = state.goal
     end
   end
   if dbg then dbg.best_mx, dbg.best_my = best_mx, best_my; state._trepair_viz = dbg end

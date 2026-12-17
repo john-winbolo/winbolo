@@ -1084,12 +1084,17 @@ do
   check("attack_tank: decide stays in (knob off)", cmd == nil, cmd and cmd.action)
 
   -- A terrain-repair job may start during attack_tank.
+  -- The crater is not on a tank route (no route here): the route rule
+  -- (C.TREPAIR_ON_ROUTE, test_trepair_on_route.lua) is off for this check.
   local function trepair(knob)
     reset(); set_knobs(true, true, knob)
+    local saved_route = C.TREPAIR_ON_ROUTE
+    C.TREPAIR_ON_ROUTE = false
     local s2, w2, i2 = mk("opportunistic", 15)
     s2.goal = { kind = "attack_tank", mx = 105, my = 100 }
     TER[100 * 256 + 102] = C.T_CRATER
     DM.update(s2, w2, i2)
+    C.TREPAIR_ON_ROUTE = saved_route
     return s2._trepair_job
   end
   local j = trepair(true)
