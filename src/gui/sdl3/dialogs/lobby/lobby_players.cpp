@@ -1121,13 +1121,11 @@ static void renderBotHostGroup(ClientSim *cs, int myPlayerNum) {
         /* The row: "Laptop: ready, 2 bots running, up to 4". A Bot Host
          * row from a server with dynamic slots shows the host's name and
          * the bots it runs ("Laptop: 2 bots running"), with the state
-         * after it while the host is not ready, and the line above as its
-         * mouse-over. No row names its bots. */
+         * after it while the host is not ready. No row has a mouse-over,
+         * and no row names its bots. */
         char line[512];
-        char rowTip[512];
-        SDL_strlcpy(rowTip, langGetTextFmt(STR_DLGLOBBY_BOTHOST_ROW_FMT, &args),
-                    sizeof(rowTip));
-        SDL_strlcpy(line, rowTip, sizeof(line));
+        SDL_strlcpy(line, langGetTextFmt(STR_DLGLOBBY_BOTHOST_ROW_FMT, &args),
+                    sizeof(line));
         const bool limits = !isServer && r->rowLimitsHave;
         if (limits) {
             SDL_strlcpy(line,
@@ -1209,25 +1207,16 @@ static void renderBotHostGroup(ClientSim *cs, int myPlayerNum) {
         bool pingDrawn = pingText[0] == '\0';
         if (nameFirst) {
             ImGui::TextColored(kOwnNameColor, "%s", args.string1);
-            if (limits && ImGui::IsItemHovered()) {
-                ImGui::SetTooltip("%s", rowTip);
-            }
             ImGui::SameLine(0.0f, 0.0f);
         }
         const char *rest = nameFirst ? line + nameLen : line;
         if (!pingDrawn && ImGui::CalcTextSize(line).x + pingW <= rowAvail) {
             ImGui::TextUnformatted(rest);
-            if (limits && ImGui::IsItemHovered()) {
-                ImGui::SetTooltip("%s", rowTip);
-            }
             ImGui::SameLine();
             ImGui::TextColored(lobbyPingColor(rowPing), "%s", pingText);
             pingDrawn = true;
         } else {
             ImGui::TextWrapped("%s", rest);
-            if (limits && ImGui::IsItemHovered()) {
-                ImGui::SetTooltip("%s", rowTip);
-            }
         }
         if (!pingDrawn) {
             ImGui::Indent(indent);
