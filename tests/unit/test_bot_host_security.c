@@ -534,12 +534,12 @@ static void sec_host_takes(const BotHostSyncTake *t, int kind, uint32_t gen,
     if (!botHostSyncTakesData(t, kind, gen)) return;
     if (!brainSyncDataIs(&br->files[0], data, len)) return;
     if (!brainSyncStageDir(stage, sizeof(stage), cacheRoot, br->name,
-                           br->version)) {
+                           br->version, 0)) {
         return;
     }
     SDL_snprintf(path, sizeof(path), "%s/%s", stage, br->files[0].path);
     if (!brainSyncWriteFile(path, data, len)) return;
-    (void)brainSyncCommitStage(cacheRoot, br);
+    (void)brainSyncCommitStage(cacheRoot, br, 0, true, NULL);
 }
 
 static bool sec_dir_exists(const char *path) {

@@ -307,11 +307,19 @@ typedef struct {
 bool brainSyncPlanCache(const BrainSyncManifest *m, const char *root,
                         BrainSyncPlan *plan);
 
-/* "<root>/<brain>/<version hex>.tmp", the stage folder of a version: files
- * are put together there and become the version folder only when every
- * one is in and checked. The cache list skips it (it is not 16 hex). */
+/* The stage folder tags: a host's place number of the server a transfer
+ * comes from, 0 to BRAIN_SYNC_STAGE_TAGS - 1. */
+#define BRAIN_SYNC_STAGE_TAGS 32
+
+/* "<root>/<brain>/<version hex>.<tag>.tmp", the stage folder of one
+ * transfer of a version: files are put together there and move into the
+ * version folder only when every one is in and checked. Each transfer has
+ * its own (tag), so two servers that send the same new version at once do
+ * not remove each other's files. The cache list and the copy from another
+ * version skip it (it is not 16 hex). False when tag is out of range or
+ * the path does not fit. */
 bool brainSyncStageDir(char *out, size_t outSz, const char *root,
-                       const char *brain, uint64_t version);
+                       const char *brain, uint64_t version, int tag);
 
 /* The plan for a v2 manifest (m->haveSha). installRoot, when not NULL, is
  * the host's own brain folder (the release brains next to its program):
@@ -321,12 +329,16 @@ bool brainSyncStageDir(char *out, size_t outSz, const char *root,
  * installRoot gives the same file list (every path, size, hash and sha),
  * the brain runs from there (inPlace) and nothing is copied. Else each file
  * is held when its version folder has it; or it is copied into the stage
- * folder from another version folder of the brain or from installRoot,
- * when the sha matches; or it is listed to download. A leftover stage
- * folder is removed first. False only when a path is refused or memory
- * runs out. The caller frees plan->need. */
+ * folder (tag's) from another version folder of the brain or from
+ * installRoot, when the sha matches; or it is listed to download. The
+ * brain's stage folders that no transfer running now uses are removed
+ * first, of every version: the form without a tag, tag's own, and each
+ * tag whose bit is not set in liveTags (the tags of the transfers running
+ * now). False only when a path or tag is refused or memory runs out. The
+ * caller frees plan->need. */
 bool brainSyncPlanPacked(const BrainSyncManifest *m, const char *root,
-                         const char *installRoot, BrainSyncPlan *plan);
+                         const char *installRoot, int tag, uint32_t liveTags,
+                         BrainSyncPlan *plan);
 
 /* True when the brain br in the install folder installRoot (the release
  * brains next to the program, only read) gives the same file list as br:
@@ -379,11 +391,18 @@ BrainSyncShippedResult brainSyncShippedCheck(const BrainSyncShippedFile *table,
 /* A short English phrase for a result ("changed since it shipped"). */
 const char *brainSyncShippedResultText(BrainSyncShippedResult r);
 
-/* Move a brain's stage folder into its version folder: a rename of the
- * whole folder when there is no version folder yet, else a move of each
- * file the stage holds, then the stage folder is removed. True when there
- * was no stage folder. */
-bool brainSyncCommitStage(const char *root, const BrainSyncBrain *br);
+/* Move a brain's stage folder (tag's) into its version folder: a rename
+ * of the whole folder when there is no version folder yet, else a move of
+ * each file the stage holds that the version folder does not already hold
+ * right (another transfer of the version may have put it there first; a
+ * file that is right is not replaced), then the stage folder is removed.
+ * Then every file of br must be in the version folder with its size and
+ * hash (and sha when useSha), stage folder or not: this reads and hashes
+ * each file once. False when a move fails (*badFile = -1) or a file is
+ * missing or wrong (*badFile = its index in br->files). badFile may be
+ * NULL. */
+bool brainSyncCommitStage(const char *root, const BrainSyncBrain *br,
+                          int tag, bool useSha, int *badFile);
 
 /* Remove a folder and everything in it. A link or junction inside is not
  * followed (and stays, so the folder stays too). True when the path is gone

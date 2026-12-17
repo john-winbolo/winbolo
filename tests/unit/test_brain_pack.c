@@ -19,6 +19,9 @@
  *   6. brain_pack_session: a session folder is gone after its end; a
  *      leftover marked folder is removed by a sweep only once its lock is
  *      free; a folder without the marker and the recordings are kept.
+ *   7. brain_pack_two_transfers: two servers that send the same new
+ *      version at once each stage into their own folder; neither removes
+ *      the other's files, and a stage that is not whole does not commit.
  */
 
 #include <stdint.h>
@@ -27,9 +30,13 @@
 #include <string.h>
 
 #include <SDL3/SDL.h>
+#ifndef _WIN32
+#include <sys/stat.h>
+#endif
 
 #include "brain_pack.h"
 #include "brain_sync.h"
+#include "bot_host_link.h"   /* botHostLinkParseVersion */
 #include "control_event.h"
 #include "transport_control_codec.h"
 #include "test_harness.h"
@@ -170,7 +177,7 @@ int run_brain_pack_all_equal(void) {
     /* The server's copy is the same brain. */
     UT_ASSERT(bp_collect(brainDir, &m));
 
-    UT_ASSERT(brainSyncPlanPacked(&m, cache, inst, &p));
+    UT_ASSERT(brainSyncPlanPacked(&m, cache, inst, 0, 0, &p));
     UT_ASSERT(p.inPlace[0]);
     UT_ASSERT(!p.staged[0]);
     UT_ASSERT_MSG(p.needCount == 0, "need %d", p.needCount);
@@ -182,7 +189,7 @@ int run_brain_pack_all_equal(void) {
     {
         char stage[1100], ver[1100];
         UT_ASSERT(brainSyncStageDir(stage, sizeof(stage), cache, "TestBrain",
-                                    m.brains[0].version));
+                                    m.brains[0].version, 0));
         UT_ASSERT(brainSyncCacheDir(ver, sizeof(ver), cache, "TestBrain",
                                     m.brains[0].version));
         UT_ASSERT(!bp_exists(stage));
@@ -194,14 +201,14 @@ int run_brain_pack_all_equal(void) {
      * from the install: every file is copied into the stage instead, and
      * still nothing is sent. */
     m.debugMode = true;
-    UT_ASSERT(brainSyncPlanPacked(&m, cache, inst, &p));
+    UT_ASSERT(brainSyncPlanPacked(&m, cache, inst, 0, 0, &p));
     UT_ASSERT(!p.inPlace[0]);
     UT_ASSERT(p.staged[0]);
     UT_ASSERT(p.needCount == 0);
     UT_ASSERT(p.installCount == m.brains[0].fileCount);
-    UT_ASSERT(brainSyncCommitStage(cache, &m.brains[0]));
+    UT_ASSERT(brainSyncCommitStage(cache, &m.brains[0], 0, true, NULL));
     free(p.need);
-    UT_ASSERT(brainSyncPlanPacked(&m, cache, inst, &p));
+    UT_ASSERT(brainSyncPlanPacked(&m, cache, inst, 0, 0, &p));
     UT_ASSERT(p.haveCount == m.brains[0].fileCount && p.needCount == 0);
     free(p.need);
     brainSyncFree(&m);
@@ -299,7 +306,7 @@ int run_brain_pack_one_changed(void) {
     UT_ASSERT(before != NULL);
 
     UT_ASSERT(bp_collect(srv, &m));
-    UT_ASSERT(brainSyncPlanPacked(&m, cache, inst, &p));
+    UT_ASSERT(brainSyncPlanPacked(&m, cache, inst, 0, 0, &p));
     UT_ASSERT(!p.inPlace[0]);
     UT_ASSERT_MSG(p.needCount == 1, "need %d", p.needCount);
     UT_ASSERT(strcmp(m.brains[0].files[p.need[0] & 0xffffu].path,
@@ -313,7 +320,7 @@ int run_brain_pack_one_changed(void) {
     UT_ASSERT(packed != NULL && packedLen > 0);
 
     UT_ASSERT(brainSyncStageDir(stage, sizeof(stage), cache, "TestBrain",
-                                m.brains[0].version));
+                                m.brains[0].version, 0));
     memset(&sink, 0, sizeof(sink));
     sink.br = &m.brains[0];
     sink.stage = stage;
@@ -333,7 +340,7 @@ int run_brain_pack_one_changed(void) {
     UT_ASSERT(brainSyncCacheDir(ver, sizeof(ver), cache, "TestBrain",
                                 m.brains[0].version));
     UT_ASSERT(!bp_exists(ver));
-    UT_ASSERT(brainSyncCommitStage(cache, &m.brains[0]));
+    UT_ASSERT(brainSyncCommitStage(cache, &m.brains[0], 0, true, NULL));
     UT_ASSERT(bp_exists(ver));
     UT_ASSERT(!bp_exists(stage));
     for (i = 0; i < m.brains[0].fileCount; i++) {
@@ -347,7 +354,7 @@ int run_brain_pack_one_changed(void) {
     free(p.need);
 
     /* Next time every file is held in the cache. */
-    UT_ASSERT(brainSyncPlanPacked(&m, cache, inst, &p));
+    UT_ASSERT(brainSyncPlanPacked(&m, cache, inst, 0, 0, &p));
     UT_ASSERT(p.needCount == 0 && p.haveCount == m.brains[0].fileCount);
     UT_ASSERT(p.cacheOf[0] == m.brains[0].fileCount);
     free(p.need);
@@ -543,5 +550,194 @@ int run_brain_pack_session(void) {
     SDL_snprintf(s.dir, sizeof(s.dir), "%s/recordings", root);
     UT_ASSERT(!brainSessionEnd(root, &s));
     UT_ASSERT(bp_exists(rec));
+    return 0;
+}
+
+/* ================================================================
+ * 7. Two servers send the same new version at once
+ * ================================================================ */
+
+/* File i of the brain, read from the server's copy in srv and written into
+ * the stage folder of tag (as bothost_main.c syncPackFile does). */
+static bool bp_stage(const char *srv, const char *cache,
+                     const BrainSyncBrain *br, int tag, int i) {
+    char from[1100], stage[1100], to[1400];
+    size_t len = 0;
+    void *data;
+    bool ok;
+    SDL_snprintf(from, sizeof(from), "%s/%s", srv, br->files[i].path);
+    data = brainSyncLoadFile(from, &len);
+    if (data == NULL) return false;
+    ok = brainSyncDataIs(&br->files[i], data, len) &&
+         brainSyncStageDir(stage, sizeof(stage), cache, br->name, br->version,
+                           tag) &&
+         (size_t)SDL_snprintf(to, sizeof(to), "%s/%s", stage,
+                              br->files[i].path) < sizeof(to) &&
+         brainSyncWriteFile(to, data, len);
+    SDL_free(data);
+    return ok;
+}
+
+/* Every file of br is in its version folder, as the list says. */
+static bool bp_version_whole(const char *cache, const BrainSyncBrain *br) {
+    int i;
+    for (i = 0; i < br->fileCount; i++) {
+        char path[1400];
+        if (!brainSyncCacheFile(path, sizeof(path), cache, br->name,
+                                br->version, br->files[i].path) ||
+            !brainSyncFileIs(path, &br->files[i], true)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* The file id of a version folder's file, to see that it was not replaced:
+ * its inode where there is one, else its change time. */
+static uint64_t bp_file_id(const char *cache, const BrainSyncBrain *br, int i) {
+    char path[1400];
+#ifdef _WIN32
+    SDL_PathInfo pi;
+    if (!brainSyncCacheFile(path, sizeof(path), cache, br->name, br->version,
+                            br->files[i].path) ||
+        !SDL_GetPathInfo(path, &pi)) {
+        return 0;
+    }
+    return (uint64_t)pi.create_time ^ (uint64_t)pi.modify_time;
+#else
+    struct stat st;
+    if (!brainSyncCacheFile(path, sizeof(path), cache, br->name, br->version,
+                            br->files[i].path) ||
+        stat(path, &st) != 0) {
+        return 0;
+    }
+    return (uint64_t)st.st_ino;
+#endif
+}
+
+/* Each transfer stages into its own folder: a second transfer of the same
+ * version does not remove the first one's files, whether it stops part way
+ * or finishes first or last. The transfer that finishes second finds every
+ * file in place, drops its stage and replaces nothing. A stage that leaves
+ * a file out does not pass its commit, and names the file. Leftover stage
+ * folders (the form without a tag, and tags of no transfer running now)
+ * are removed; a running transfer's is not. */
+int run_brain_pack_two_transfers(void) {
+    BrainSyncManifest m;
+    BrainSyncPlan p;
+    const BrainSyncBrain *br;
+    char srv[1024], cache[1024], stageA[1100], stageB[1100], ver[1100];
+    char old[1100], other[1100];
+    int i, order, bad;
+    uint64_t idBefore[8];
+
+    UT_ASSERT(utScratchPath(srv, sizeof(srv), "server/TestBrain"));
+    UT_ASSERT(bp_fill_brain(srv, "print('a new custom brain')\n"));
+    UT_ASSERT(bp_collect(srv, &m));
+    br = &m.brains[0];
+    UT_ASSERT(br->fileCount == 3 && br->fileCount <= 8);
+
+    /* A gets its first file; B starts the same version, gets one, and its
+     * server goes away; A finishes. */
+    UT_ASSERT(utScratchPath(cache, sizeof(cache), "cache1"));
+    UT_ASSERT(brainSyncPlanPacked(&m, cache, NULL, 0, 0, &p));
+    UT_ASSERT(p.needCount == 3 && p.staged[0]);
+    free(p.need);
+    UT_ASSERT(bp_stage(srv, cache, br, 0, 0));
+    UT_ASSERT(brainSyncPlanPacked(&m, cache, NULL, 1, 1u << 0, &p));
+    UT_ASSERT(p.needCount == 3);
+    free(p.need);
+    UT_ASSERT(brainSyncStageDir(stageA, sizeof(stageA), cache, br->name,
+                                br->version, 0));
+    UT_ASSERT(brainSyncStageDir(stageB, sizeof(stageB), cache, br->name,
+                                br->version, 1));
+    UT_ASSERT_MSG(bp_exists(stageA), "B's start removed A's stage %s", stageA);
+    UT_ASSERT(strcmp(stageA, stageB) != 0);
+    UT_ASSERT(bp_stage(srv, cache, br, 1, 1));
+    UT_ASSERT(bp_stage(srv, cache, br, 0, 1));
+    UT_ASSERT(bp_stage(srv, cache, br, 0, 2));
+    UT_ASSERT(brainSyncCommitStage(cache, br, 0, true, &bad));
+    UT_ASSERT(bp_version_whole(cache, br));
+    UT_ASSERT(!bp_exists(stageA));
+    /* A stage name is never taken for a version. */
+    UT_ASSERT(!botHostLinkParseVersion(strrchr(stageB, '/') + 1, NULL));
+
+    /* B's stage is left over, with one in the form before tags and one of
+     * a tag from an earlier run; a transfer with tag 3 runs now. The next
+     * list (tag 2) removes all but tag 3's. */
+    UT_ASSERT(brainSyncCacheDir(ver, sizeof(ver), cache, br->name,
+                                br->version));
+    SDL_snprintf(old, sizeof(old), "%s.tmp", ver);
+    SDL_snprintf(other, sizeof(other), "%s/%s/0123456789abcdef.9.tmp", cache,
+                 br->name);
+    UT_ASSERT(bp_write(old, "init.lua", "x"));
+    UT_ASSERT(bp_write(other, "init.lua", "x"));
+    UT_ASSERT(bp_stage(srv, cache, br, 3, 0));
+    UT_ASSERT(bp_exists(stageB));
+    UT_ASSERT(brainSyncPlanPacked(&m, cache, NULL, 2, 1u << 3, &p));
+    UT_ASSERT(p.needCount == 0 && p.haveCount == 3);
+    free(p.need);
+    UT_ASSERT(!bp_exists(stageB));
+    UT_ASSERT(!bp_exists(old));
+    UT_ASSERT(!bp_exists(other));
+    UT_ASSERT(brainSyncStageDir(stageB, sizeof(stageB), cache, br->name,
+                                br->version, 3));
+    UT_ASSERT(bp_exists(stageB));
+
+    /* Both finish, in each order. */
+    for (order = 0; order < 2; order++) {
+        int first = order == 0 ? 0 : 1, second = 1 - first;
+        char name[32];
+        SDL_snprintf(name, sizeof(name), "cache_order%d", order);
+        UT_ASSERT(utScratchPath(cache, sizeof(cache), name));
+        UT_ASSERT(brainSyncPlanPacked(&m, cache, NULL, 0, 0, &p));
+        free(p.need);
+        UT_ASSERT(brainSyncPlanPacked(&m, cache, NULL, 1, 1u << 0, &p));
+        free(p.need);
+        for (i = 0; i < br->fileCount; i++) {
+            UT_ASSERT(bp_stage(srv, cache, br, 0, i));
+            UT_ASSERT(bp_stage(srv, cache, br, 1, i));
+        }
+        UT_ASSERT(brainSyncCommitStage(cache, br, first, true, &bad));
+        UT_ASSERT(bp_version_whole(cache, br));
+        for (i = 0; i < br->fileCount; i++) idBefore[i] = bp_file_id(cache, br, i);
+        SDL_Delay(20);
+        UT_ASSERT_MSG(brainSyncCommitStage(cache, br, second, true, &bad),
+                      "order %d: the second commit failed (file %d)", order,
+                      bad);
+        UT_ASSERT(bp_version_whole(cache, br));
+        for (i = 0; i < br->fileCount; i++) {
+            UT_ASSERT_MSG(bp_file_id(cache, br, i) == idBefore[i],
+                          "order %d: %s was replaced", order,
+                          br->files[i].path);
+        }
+        UT_ASSERT(brainSyncStageDir(stageA, sizeof(stageA), cache, br->name,
+                                    br->version, second));
+        UT_ASSERT(!bp_exists(stageA));
+    }
+
+    /* A stage that left a file out is not whole: the commit fails and
+     * names the file, and passes once the file is staged. */
+    UT_ASSERT(utScratchPath(cache, sizeof(cache), "cache_part"));
+    UT_ASSERT(brainSyncPlanPacked(&m, cache, NULL, 0, 0, &p));
+    free(p.need);
+    UT_ASSERT(bp_stage(srv, cache, br, 0, 0));
+    UT_ASSERT(bp_stage(srv, cache, br, 0, 2));
+    bad = -2;
+    UT_ASSERT(!brainSyncCommitStage(cache, br, 0, true, &bad));
+    UT_ASSERT_MSG(bad == 1, "bad file %d", bad);
+    UT_ASSERT(bp_stage(srv, cache, br, 0, 1));
+    UT_ASSERT(brainSyncCommitStage(cache, br, 0, true, &bad));
+    UT_ASSERT(bp_version_whole(cache, br));
+    /* No stage at all is not whole either when a file is gone. */
+    {
+        char path[1400];
+        UT_ASSERT(brainSyncCacheFile(path, sizeof(path), cache, br->name,
+                                     br->version, br->files[2].path));
+        UT_ASSERT(SDL_RemovePath(path));
+        UT_ASSERT(!brainSyncCommitStage(cache, br, 0, true, &bad));
+        UT_ASSERT(bad == 2);
+    }
+    brainSyncFree(&m);
     return 0;
 }

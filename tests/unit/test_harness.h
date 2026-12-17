@@ -1029,6 +1029,7 @@ int run_brain_pack_one_changed(void);
 int run_brain_pack_bad_hash(void);
 int run_brain_pack_old_peer(void);
 int run_brain_pack_session(void);
+int run_brain_pack_two_transfers(void);
 /* The guards on the Bot Host inside a client (test_bot_host_security.c). */
 int run_bot_host_official_no_files(void);
 int run_bot_host_token_allow_list(void);

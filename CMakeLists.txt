@@ -6760,6 +6760,7 @@ set(_unit_test_names
     brain_pack_bad_hash
     brain_pack_old_peer
     brain_pack_session
+    brain_pack_two_transfers
     bot_host_official_no_files
     bot_host_token_allow_list
     bot_host_unculled_not_player
