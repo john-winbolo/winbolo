@@ -48,7 +48,8 @@ built from the same version as the server.
 | `--pool-code <official\|custom>` | `official`, `custom` | `official` | `official`: for a pool server this host runs only the brains of its own install, file for file, and downloads nothing. `custom`: it also downloads a pool server's brain files, as for a `--servers` entry. Servers named in `--servers` are not changed by it. |
 | `--name <name>` | text | `Bot Host` | The name server owners and players see. |
 | `--cachedir <dir>` | folder | `bothost_cache` next to the program | Where the servers' brain files are kept. |
-| `--record-min-free-gb <N>` | number | `50` | Records the bots of a `-brain-debug` server only while the cache's disk has N GB free. |
+| `--record` | none | off | Lets a `-brain-debug` server record the bots this host runs for it. Without it this host records nothing, whatever the server asks. See [Recordings](#recordings). |
+| `--record-min-free-gb <N>` | number | `50` | With `--record`: records only while the cache's disk has N GB free. |
 | `--budget-legacy <on\|off>` | `on`, `off`, `1`, `0` | `off` | `on`: the old think budget, where the recorder's work and the server's 6 ms reserve come off each bot's budget. |
 | `--help`, `-h` | none | | Prints the options and exits. |
 
@@ -339,10 +340,11 @@ host built before the option, or with it `OFF`, never gets one.
 
 ### Recordings
 
-A player's computer records the bots it runs for a `-brain-debug` server
-only when the player started the game with `-bothost-record`
-(`WinBoloHeadless`: `--bothost-record`). Without it nothing is recorded on
-a player's computer, whatever the server asks. The server takes a
+A Bot Host records the bots it runs for a `-brain-debug` server only when
+its owner agreed to it: `--record` for the `WinBoloBotHost` program, and
+`-bothost-record` for a player's game (`WinBoloHeadless`:
+`--bothost-record`). Without it nothing is recorded on that computer,
+whatever the server asks. The server takes a
 recording upload only for a block it opened to that host, and merges only
 the files of bots it put on that host.
 

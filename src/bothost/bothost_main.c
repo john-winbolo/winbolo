@@ -249,10 +249,11 @@ static bool embedOfficialOnlyRun;
 #ifdef WINBOLO_BOTHOST_EMBED
 static SDL_AtomicInt embedConsent;
 #endif
-/* The player started WinBolo with -bothost-record: the host inside the
- * client may record its bots' brains for a -brain-debug server. Off by
- * default. Set before the host starts (botHostEmbedSetRecord). */
-static bool embedRecord;
+/* The owner of this computer lets the host record its bots' brains for a
+ * -brain-debug server: --record for the Bot Host program, -bothost-record
+ * for the host inside a client. Off by default. Set before the host starts
+ * (parseArgs, botHostEmbedSetRecord). */
+static bool recordAllowed;
 /* --ds-child (botHostInprocSetDsChild): the dedicated server's own child.
  * --lockstep (botHostInprocSetLockstep): a think for each new snapshot.
  * Both set before the host starts; false in WinBoloBotHost itself. */
@@ -2285,17 +2286,17 @@ static void seatBuildBrain(HostSeat *hs) {
     fprintf(stderr, "Bot %d: brain init arg '%s'\n", (int)hs->seat,
             hs->initArg);
     if (!(HOST_EMBED
-              /* A player's computer: never --allow-unsafe-brains, and a
-               * debug brain only with -bothost-record. */
+              /* A player's computer: never --allow-unsafe-brains. A debug
+               * brain on any host only when its owner lets it record. */
               ? luaBrainInstanceCreateLimited(
                     &hs->bot.brain, path, hs->brainName, hs->cs,
-                    (aiType)hs->ai, sync->man.debugMode && embedRecord,
+                    (aiType)hs->ai, sync->man.debugMode && recordAllowed,
                     (int)hs->seat, &hs->bot.initTable, true,
                     BOT_HOST_BRAIN_CHUNK_BUDGET_MS, hostBuildStopFlag())
               : luaBrainInstanceCreateLimited(
                     &hs->bot.brain, path, hs->brainName, hs->cs,
-                    (aiType)hs->ai, sync->man.debugMode, (int)hs->seat,
-                    &hs->bot.initTable, false,
+                    (aiType)hs->ai, sync->man.debugMode && recordAllowed,
+                    (int)hs->seat, &hs->bot.initTable, false,
                     BOT_HOST_BRAIN_CHUNK_BUDGET_MS, hostBuildStopFlag()))) {
         fprintf(stderr, "[bothost] bot %d: brain \"%s\" failed to load; it "
                         "goes back to the server\n", (int)hs->seat,
@@ -3806,9 +3807,10 @@ static void printUsage(const char *prog) {
             "                  (default: Bot Host)\n"
             "  --cachedir DIR  where the servers' brain files are kept\n"
             "                  (default: bothost_cache next to this program)\n"
-            "  --record-min-free-gb N  record the bots of a -brain-debug\n"
-            "                  server only while the cache's disk has N GB\n"
-            "                  free (default 50)\n"
+            "  --record        let a -brain-debug server record the bots this\n"
+            "                  host runs for it (default: nothing is recorded)\n"
+            "  --record-min-free-gb N  with --record: only while the cache's\n"
+            "                  disk has N GB free (default 50)\n"
             "  --budget-legacy on|off  on: the old think budget (the\n"
             "                  recorder's work and the server's 6 ms sim\n"
             "                  reserve come off each bot's budget). Default\n"
@@ -3861,6 +3863,10 @@ static bool parseArgs(int argc, char **argv) {
         }
         if (strcmp(a, "--keel") == 0) {
             keel = true;
+            continue;
+        }
+        if (strcmp(a, "--record") == 0) {
+            recordAllowed = true;
             continue;
         }
         if (v == NULL) {
@@ -4162,7 +4168,10 @@ int main(int argc, char *argv[]) {
     }
     if (hostPoolOn) hostPoolStart();
     fprintf(stderr, "[bothost] brain cache: %s\n", optCacheDir);
-    {
+    if (!recordAllowed) {
+        fprintf(stderr, "[bothost] brain recordings: off (--record lets a "
+                        "-brain-debug server record the bots it has here)\n");
+    } else {
         /* Brain recordings for -brain-debug servers. print2 starts off and
          * is turned on per block (its log goes into the block's folder);
          * the jsonl log is not recorded here. */
@@ -4244,7 +4253,7 @@ static SDL_AtomicInt embedUsedNow;
 static SDL_AtomicInt embedRefusedNow;
 static bool          embedSendQuit;
 static double        embedRecordMinFreeGb = 50.0;
-/* embedRecord as it was when this host started: it set the recording up. */
+/* recordAllowed as it was when this host started: it set the recording up. */
 static bool          embedRecordOn;
 static int           embedSavedParts[4];
 
@@ -4505,7 +4514,7 @@ bool botHostInprocStart(const BotHostEmbedConfig *cfg) {
         char recRoot[600];
         luaBrainsGetDebugParts(&embedSavedParts[0], &embedSavedParts[1],
                                &embedSavedParts[2], &embedSavedParts[3]);
-        embedRecordOn = embedRecord;
+        embedRecordOn = recordAllowed;
         if (embedRecordOn) {
             /* Only with -bothost-record: a player's computer records
              * nothing by default. */
@@ -4628,7 +4637,7 @@ void botHostInprocConsentAnswer(bool yes) {
 }
 
 void botHostInprocSetRecord(bool on) {
-    embedRecord = on;
+    recordAllowed = on;
 }
 
 void botHostInprocSetOfficialOnly(bool on) {
