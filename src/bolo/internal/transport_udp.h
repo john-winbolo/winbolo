@@ -968,11 +968,14 @@ void transportUdpServerSetPlayerBotHosts(struct ServerSim *sim, bool on);
 /* The server's own Bot Host child (src/server/ds_bot_child.c). Begin
  * makes a new secret of BOT_HOST_TICKET_LEN bytes (the child joins with
  * it, JOIN_BOT_HOST_DS_CHILD_MARK) and turns Bot Host connections on. False when no secret can be made.
- * End forgets the secret and drops the child: its bots come back
- * in-process. GiveUp is for a child that will not start again: the server
- * no longer wants it, so Bot Host connections are on only when the key,
- * the list or the players' own hosts want them, and the join rate limit
- * applies to this computer again. Connected: the child is joined now. */
+ * End forgets the secret and drops the child: while the server still
+ * wants it, its bots wait with no brain for a Bot Host (the restarted
+ * child or another); when it does not, they come back in-process. GiveUp
+ * is for a child that will not start again: the server no longer wants
+ * it, so a bot still waiting gets its brain in-process, Bot Host
+ * connections are on only when the key, the list or the players' own
+ * hosts want them, and the join rate limit applies to this computer
+ * again. Connected: the child is joined now. */
 bool transportUdpServerDsChildBegin(struct ServerSim *sim,
                                     uint8_t *secretOut);
 void transportUdpServerDsChildEnd(struct ServerSim *sim, const char *why);

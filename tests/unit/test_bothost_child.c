@@ -1304,16 +1304,6 @@ int run_bothost_ds_child_where(void) {
     UT_ASSERT(botHostDsChildWhere(&in, &why) == BOT_HOST_DS_INPROC);
     UT_ASSERT(why != NULL);
 
-    /* The restart limit: in the server's process, even after a start that
-     * worked. */
-    memset(&in, 0, sizeof(in));
-    in.restartLimit = true;
-    in.tried = true;
-    in.start = BOT_HOST_CHILD_STARTED;
-    why = NULL;
-    UT_ASSERT(botHostDsChildWhere(&in, &why) == BOT_HOST_DS_INPROC);
-    UT_ASSERT(why != NULL && strstr(why, "too many") != NULL);
-
     /* The child's arguments carry the server's options. */
     {
         BotHostChildParams p;

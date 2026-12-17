@@ -3233,8 +3233,8 @@ static void botHostDrop(ServerSim *sim, int h, const char *why) {
      * held with no brain and the server brakes their tanks. They go to the
      * restarted child or to another Bot Host with a free slot at once
      * (botHostPlaceHeld); none is built in the server's process. A child
-     * the server no longer wants (it cannot start, or the server stops)
-     * gives its bots back in-process. */
+     * the server no longer wants (it cannot start) gives its bots back
+     * in-process. */
     for (s = 0; s < MAX_TANKS; s++) {
         if (udpServer.botSeats[s].state != BOT_SEAT_LOCAL &&
             udpServer.botSeats[s].host == h) {
@@ -6886,8 +6886,9 @@ void serverServiceBotHosts(ServerSim *sim) {
             botHostDrop(sim, h, "its player left");
         }
     }
-    /* A seat that comes back from another host while the server's child
-     * is lost for the game leaves it too. */
+    /* A waiting seat that was offered to another host while the server's
+     * child is lost for the game, and that the host refused or did not
+     * connect, leaves the game too. */
     botHostRemoveLostSeats(sim);
     botHostServiceTickets(sim);
     botHostMachineUpdate();

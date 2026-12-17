@@ -30,11 +30,17 @@
  *   - -allow-unsafe-brains (the child runs brains only in the Lua sandbox);
  *   - the child or its sandbox cannot start (no WinBoloBotHost, no
  *     Landlock on Linux, a failed start, a hello that does not match, the
- *     server refused it, or it did not join in time);
- *   - the child ended by itself more than BOT_HOST_CHILD_MAX_RESTARTS
- *     times in one game.
+ *     server refused it, or it did not join in time).
  * A player's game differs: it runs no bots then (botHostChildFailRule),
  * because the brain code is the server's, not the player's.
+ *
+ * A child that ran and then ended by itself (a crash, a stall, a link
+ * timeout) is started again, and its bots wait with no brain meanwhile,
+ * never in the server's process. After BOT_HOST_CHILD_MAX_RESTARTS
+ * restarts in one game, or a start after a crash that fails, the child is
+ * lost for that game: the bots still waiting leave it, and the child and
+ * those bots come back at the next game (transportUdpServerDsChildLost,
+ * serverSimReAddLostBots).
  *
  * The child's thread ("ds-bot-child") starts, watches and stops the child.
  * The server's tick never waits for it.

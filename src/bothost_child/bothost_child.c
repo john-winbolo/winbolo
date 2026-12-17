@@ -945,9 +945,6 @@ BotHostDsWhere botHostDsChildWhere(const BotHostDsChildIn *in,
         w = "-allow-unsafe-brains: the child runs its brains only in the "
             "Lua sandbox";
         where = BOT_HOST_DS_INPROC;
-    } else if (in->restartLimit) {
-        w = "the child ended by itself too many times";
-        where = BOT_HOST_DS_INPROC;
     } else if (in->tried) {
         switch (in->start) {
         case BOT_HOST_CHILD_STARTED:

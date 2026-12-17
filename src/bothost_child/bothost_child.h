@@ -689,7 +689,6 @@ typedef struct {
      * move to it at a tick that changes from run to run). */
     bool              repeatable;
     bool              allowUnsafe;    /* -allow-unsafe-brains */
-    bool              restartLimit;   /* it ended by itself too often */
     bool              tried;          /* start is the last start's answer */
     BotHostChildStart start;
 } BotHostDsChildIn;
