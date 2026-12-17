@@ -24528,6 +24528,45 @@ local function goal_selection(state, world, info, quiet)
   end
 
   -- ════════════════════════════════════════════════════════════════════
+  -- Override 0c: C.TRIP_RACE_PROJECT_NAV (Andrew, 2026-12-16). The trip
+  -- race chose the meet plan for the builder's trip (builder_keepout:
+  -- trip_project at the send, or trip_update while he is out: the walk back
+  -- to the tank on its nav path is unsafe, or he makes no progress home).
+  -- The tank drives to meet him (rescue_lgm, which chases his live place).
+  -- Only critical armour stops it. The stranded rescue's fire gate
+  -- (Override 0b) does not: under fire the normal goals drive the tank
+  -- away from his walk back, which is the failure this plan exists for
+  -- (refit_ffdrop_g45: flee_to_base under p3's fire strands him).
+  -- ════════════════════════════════════════════════════════════════════
+  if not result and C.TRIP_RACE_PROJECT_NAV and info.man_status == C.LGM_MOVING
+     and state._trip_out and state._trip_out.meet then
+    local tr = state._trip_out
+    local now = state.tick or 0
+    local hold = nil
+    if critical then
+      hold = string.format("critical armour %d", info.armour or -1)
+    end
+    local lmx, lmy = bit.rshift(info.man_x, 8), bit.rshift(info.man_y, 8)
+    if hold then
+      log.reason("goal", { pick = "rescue_lgm-trip_meet-held", why = hold, mx = lmx, my = lmy })
+    else
+      result = { kind = "rescue_lgm", mx = lmx, my = lmy, wx = info.man_x, wy = info.man_y,
+                 _trip_meet = tr.meet }
+      desc = string.format("rescue_lgm@(%d,%d) [trip_project_nav meet: %s, dest (%d,%d)]",
+                           lmx, lmy, tostring(tr.meet), tr.mx, tr.my)
+      log.reason("goal", { pick = "rescue_lgm", why = "trip meet plan " .. tostring(tr.meet),
+                           mx = lmx, my = lmy })
+    end
+    local k = string.format("%d,%d|%s", tr.mx, tr.my, hold and hold:match("^%S+") or "meet")
+    if not quiet and state._trip_meet_log ~= k then
+      state._trip_meet_log = k
+      print2(string.format("TRIP_PROJECT_NAV t=%d goal dest=(%d,%d) man=(%d,%d) why=%s -> %s",
+        now, tr.mx, tr.my, lmx, lmy, tostring(tr.meet),
+        hold and ("hold (" .. hold .. ")") or "rescue_lgm: tank drives to meet the builder"))
+    end
+  end
+
+  -- ════════════════════════════════════════════════════════════════════
   -- Critical armour → inject a very low-cost flee_to_base into pool 1 so
   -- it wins cost competition naturally (no bypass / no ⚡ override badge).
   -- Same base-selection logic as the old Override 1 (FLEE_DANGER_WEIGHT

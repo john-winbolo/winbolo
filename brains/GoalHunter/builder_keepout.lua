@@ -96,7 +96,8 @@ function M.enemies(state, info)
         local r, kind = M.radius(info, e.id)
         list[#list + 1] = { mx = e.mx, my = e.my, pn = e.id, r = r, kind = kind,
                             wx = e.wx and e.wx / 256 or e.mx + 0.5,
-                            wy = e.wy and e.wy / 256 or e.my + 0.5 }
+                            wy = e.wy and e.wy / 256 or e.my + 0.5,
+                            dir = e.obj and e.obj.direction }
       end
     end
   else
@@ -106,7 +107,7 @@ function M.enemies(state, info)
         local r, kind = M.radius(info, ob.idnum)
         list[#list + 1] = { mx = bit.rshift(ob.x, 8), my = bit.rshift(ob.y, 8),
                             pn = ob.idnum, r = r, kind = kind,
-                            wx = ob.x / 256, wy = ob.y / 256 }
+                            wx = ob.x / 256, wy = ob.y / 256, dir = ob.direction }
       end
     end
   end
@@ -124,10 +125,10 @@ end
 -- sightings) and by race_list (from M.enemies). An entry older than the
 -- window is dropped. The keep-out (M.check) and the placement scan
 -- (M.cand_ctx) still see only tanks in view.
-local function seen_put(mem, pn, mx, my, wx, wy, now)
+local function seen_put(mem, pn, mx, my, wx, wy, now, dir)
   local r = mem[pn]
   if not r then r = {}; mem[pn] = r end
-  r.tick, r.mx, r.my, r.wx, r.wy = now, mx, my, wx, wy
+  r.tick, r.mx, r.my, r.wx, r.wy, r.dir = now, mx, my, wx, wy, dir
 end
 
 local function seen_prune(mem, now)
@@ -147,7 +148,8 @@ function M.remember(state, now, et)
     local e = et[i]
     if e.id ~= nil and e.mx and e.my then
       seen_put(mem, e.id, e.mx, e.my,
-               e.wx and e.wx / 256 or e.mx + 0.5, e.wy and e.wy / 256 or e.my + 0.5, now)
+               e.wx and e.wx / 256 or e.mx + 0.5, e.wy and e.wy / 256 or e.my + 0.5, now,
+               e.obj and e.obj.direction)
     end
   end
   seen_prune(mem, now)
@@ -173,7 +175,7 @@ local function race_list(state, info, list)
       local e = list[i]
       if e.pn ~= nil then
         inview[e.pn] = true
-        seen_put(mem, e.pn, e.mx, e.my, e.wx, e.wy, now)
+        seen_put(mem, e.pn, e.mx, e.my, e.wx, e.wy, now, e.dir)
       end
     end
   end
@@ -191,7 +193,7 @@ local function race_list(state, info, list)
       local m = mem[pn]
       local r, kind = M.radius(info, pn)
       out[#out + 1] = { mx = m.mx, my = m.my, pn = pn, r = r, kind = kind,
-                        wx = m.wx, wy = m.wy, mem = true, seen_t = m.tick }
+                        wx = m.wx, wy = m.wy, mem = true, seen_t = m.tick, dir = m.dir }
     end
   end
   state._btr_mlist = { tick = now, info = info, src = list, list = out }
@@ -467,8 +469,9 @@ end
 
 -- The man's straight walk (x0, y0) -> (x1, y1) (tiles, floats) from tick t0:
 -- appends { mx, my, t } for each square he steps onto (the first square
--- included) to out. Returns the arrival tick.
-local function walk(out, x0, y0, x1, y1, t0)
+-- included) to out. Returns the arrival tick. dense (optional,
+-- C.TRIP_RACE_PROJECT_NAV): gets his place { x, y } after each step.
+local function walk(out, x0, y0, x1, y1, t0, dense)
   local dx, dy = x1 - x0, y1 - y0
   local len = math.sqrt(dx * dx + dy * dy)
   local x, y, t = x0, y0, t0
@@ -487,6 +490,7 @@ local function walk(out, x0, y0, x1, y1, t0)
     end
     x, y = x + ux * step, y + uy * step
     left = left - step
+    if dense then dense[#dense + 1] = { x, y } end
     local nmx, nmy = math.floor(x), math.floor(y)
     if nmx ~= cmx or nmy ~= cmy then
       cmx, cmy = nmx, nmy
@@ -824,11 +828,12 @@ end
 
 -- true = the enemy at (px, py) (tiles) cannot reach gun range of any trip
 -- tile by that tile's tick at speed vmax (wu/tick).
-function race.far(px, py, tiles, gun, vmax)
+function race.far(px, py, tiles, gun, vmax, margin)
+  margin = margin or 0   -- C.TRIP_RACE_LAND_TIME: the margin is drive time too
   for k = 1, #tiles do
     local tl = tiles[k]
     local dx, dy = tl[1] + 0.5 - px, tl[2] + 0.5 - py
-    if math.sqrt(dx * dx + dy * dy) - gun <= vmax * tl[3] / 256 then return false end
+    if math.sqrt(dx * dx + dy * dy) - gun <= vmax * (tl[3] + margin) / 256 then return false end
   end
   return true
 end
@@ -1012,11 +1017,87 @@ function race.load_union(world, centres)
   return nu
 end
 
+-- C.TRIP_RACE_LAND_TIME: the engine turn (tank.c tankTurn) of need
+-- bradians at turn rate rate: the first 6 ticks at rate / 8, then rate.
+local function turn_ticks(need, rate)
+  if need <= 0 then return 0 end
+  if rate <= 0 then return math.huge end
+  if need <= 0.75 * rate then return 8 * need / rate end
+  return 6 + (need - 0.75 * rate) / rate
+end
+race.turn_ticks = turn_ticks
+
+-- mapGetTurnRate (bolo_map.h MAP_TURN_T*) by brain terrain type; a pill or
+-- base square (no drive) is not a firing square anyway.
+local TURN_RATE = { [C.T_GRASS or 7] = 1, [C.T_ROAD or 4] = 1, [C.T_FOREST or 5] = 0.5,
+                    [C.T_SWAMP or 2] = 0.25, [C.T_CRATER or 3] = 0.25,
+                    [C.T_RUBBLE or 6] = 0.25, [C.T_RIVER or 1] = 0.25,
+                    [C.T_BOAT or 9] = 1, [C.T_DEEPSEA or 10] = 0.5 }
+
+-- C.TRIP_RACE_LAND_TIME: T_land for a shot from square (fx, fy), reached
+-- at drive tick a, at square (sx, sy) by a tank heading dir (bradians, 0 =
+-- north, clockwise; nil = unknown: no turn). See the constants.lua note.
+function race.land_tick(a, fx, fy, sx, sy, dir)
+  local dx, dy = sx - fx, sy - fy
+  local d = math.sqrt(dx * dx + dy * dy)
+  local tt = 0
+  if dir and d > 0 then
+    local brg = math.atan2(dx, -dy) * 128 / math.pi
+    local diff = math.abs((dir - brg + 128) % 256 - 128)
+    local tol = math.atan(0.5625 / d) * 128 / math.pi   -- R_hit 144 wu
+    local need = diff - tol
+    if need > 0 then
+      local tp = ttype(fx, fy)
+      tt = turn_ticks(need, (tp and TURN_RATE[tp]) or 1)
+    end
+  end
+  return math.max(a, tt) + 8 * d
+end
+
 -- The shooter for sample sm ({x, y, tick}) from flood reach ({[y*256+x] =
 -- arrival}): x, y, arrival of the earliest reached square (then the
 -- nearer) within gun range with a clear shot; nil = none.
-function race.shooter(world, reach, sm, gun)
+-- C.TRIP_RACE_LAND_TIME (dir = the enemy's heading, margin = M): the
+-- square with the earliest T_land (then the nearer) within gun range with
+-- a clear shot and T_land - M <= the sample tick; returns x, y, arrival,
+-- T_land.
+function race.shooter(world, reach, sm, gun, land, dir, margin)
   local sx, sy, st = sm[1], sm[2], sm[3]
+  if land then
+    local g = math.floor(gun)
+    local gun2 = gun * gun
+    local lim = st + (margin or 0)
+    local cand = {}
+    for dy = -g, g do
+      for dx = -g, g do
+        local d2 = dx * dx + dy * dy
+        if d2 <= gun2 then
+          local x, y = sx + dx, sy + dy
+          if x >= 0 and x <= 255 and y >= 0 and y <= 255 then
+            local a = reach[y * 256 + x]
+            if a and a <= lim then
+              local L = race.land_tick(a, x, y, sx, sy, dir)
+              if L <= lim then cand[#cand + 1] = { x, y, a, d2, L } end
+            end
+          end
+        end
+      end
+    end
+    table.sort(cand, function(p, q)
+      if p[5] ~= q[5] then return p[5] < q[5] end
+      if p[4] ~= q[4] then return p[4] < q[4] end
+      if p[2] ~= q[2] then return p[2] < q[2] end
+      return p[1] < q[1]
+    end)
+    for i = 1, #cand do
+      local c = cand[i]
+      if race.shot_clear(world, c[1] * 256 + 128, c[2] * 256 + 128,
+                         sx * 256 + 128, sy * 256 + 128) then
+        return c[1], c[2], c[3], c[5]
+      end
+    end
+    return nil
+  end
   local g = math.floor(gun)
   local gun2 = gun * gun
   local cand = {}
@@ -1055,8 +1136,9 @@ function race.log_reach(now, e, ce, mx, my, T, samples, hits, nd)
     local h = hits[k]
     ss[#ss + 1] = string.format("%d,%d@%d:%d", sm[1], sm[2], math.floor(sm[3] + 0.5), h and 1 or 0)
     if h then
-      hs[#hs + 1] = string.format("%d,%d@%d>%d,%d@%d", sm[1], sm[2], math.floor(sm[3] + 0.5),
-                                  h[1], h[2], math.floor(h[3] + 0.5))
+      hs[#hs + 1] = string.format("%d,%d@%d>%d,%d@%d%s", sm[1], sm[2], math.floor(sm[3] + 0.5),
+                                  h[1], h[2], math.floor(h[3] + 0.5),
+                                  h[4] and string.format("/L=%d", math.floor(h[4] + 0.5)) or "")
     end
   end
   local rs = {}
@@ -1068,19 +1150,23 @@ function race.log_reach(now, e, ce, mx, my, T, samples, hits, nd)
     rs[#rs + 1] = string.format("%d,%d@%d", q % 256, math.floor(q / 256), math.floor(ce.reach[q] + 0.5))
   end
   print2(string.format(
-    "BUILDER_TRIP_RACE_REACH t=%d enemy=p%s start=(%.1f,%.1f) pushed=(%.1f,%.1f) target=(%d,%d) cap=%d danger=%d/%d union=%d reached=%d flood_us=%d win_us=%d samples=%s shooters=%s reach=%s",
-    now or 0, tostring(e.pn), e.wx or ce.px, e.wy or ce.py, ce.px, ce.py, mx, my, math.floor(T + 0.5),
+    "BUILDER_TRIP_RACE_REACH t=%d enemy=p%s start=(%.1f,%.1f) pushed=(%.1f,%.1f) target=(%d,%d) cap=%d%s danger=%d/%d union=%d reached=%d flood_us=%d win_us=%d samples=%s shooters=%s reach=%s",
+    now or 0, tostring(e.pn), e.wx or ce.px, e.wy or ce.py, ce.px, ce.py, mx, my, math.floor((ce.t_flood or T) + 0.5),
+    C.TRIP_RACE_LAND_TIME and string.format(" land=M%g dir=%s", C.TRIP_RACE_LAND_MARGIN or 0,
+                                            e.dir and string.format("%.0f", e.dir) or "nil") or "",
     nd, #samples, ce.union or 0, ce.reach_n or 0, math.floor((ce.flood_us or 0) + 0.5),
     math.floor((ce.win_us or 0) + 0.5), table.concat(ss, ";"),
     #hs > 0 and table.concat(hs, ";") or "none", table.concat(rs, ";")))
 end
 
-function race.eval_reach(state, world, info, list, mx, my)
+-- tiles (optional, C.TRIP_RACE_PROJECT_NAV): the trip timeline to race
+-- instead of race.timeline (the walk back to the moving tank).
+function race.eval_reach(state, world, info, list, mx, my, tiles)
   local clock = _G.clock_us
   local t0 = clock and clock()
   world = world or {}
   local sx, sy = info.tankx / 256, info.tanky / 256
-  local tiles = race.timeline(info, sx, sy, mx, my)
+  tiles = tiles or race.timeline(info, sx, sy, mx, my)
   local samples = race.samples(tiles, mx, my, C.BUILDER_TRIP_RACE_SAMPLE_TICKS or 50)
   local ns = #samples
   local T = 0
@@ -1091,6 +1177,11 @@ function race.eval_reach(state, world, info, list, mx, my)
   local now = state and state.tick or 0
   local cache = race.drive_cache(state, now)
   local win_ticks = C.BUILDER_TRIP_RACE_CACHE_TICKS or 50
+  -- C.TRIP_RACE_LAND_TIME: the flood runs to the last sample plus the
+  -- margin (a shot that lands within the margin counts).
+  local land = C.TRIP_RACE_LAND_TIME and true or false
+  local margin = land and (C.TRIP_RACE_LAND_MARGIN or 0) or 0
+  local Tf = T + margin
   local kbase = (my * 256 + mx) * 65536
                 + bit.rshift(info.tanky, 8) * 256 + bit.rshift(info.tankx, 8)
   local can_flood = type(cpf_reach_flood) == "function"
@@ -1109,8 +1200,8 @@ function race.eval_reach(state, world, info, list, mx, my)
       ce = { tick = now, px = qx, py = qy, pushd = qd, pn = qn }
       cache[key] = ce
     end
-    local far = race.far(ce.px, ce.py, samples, gun, vmax)
-    local fresh = not far and can_flood and (ce.reach == nil or (ce.t_flood or -1) < T)
+    local far = race.far(ce.px, ce.py, samples, gun, vmax, margin)
+    local fresh = not far and can_flood and (ce.reach == nil or (ce.t_flood or -1) < Tf)
     if fresh then need = true end
     rows[i] = { e = e, ce = ce, far = far, fresh = fresh }
   end
@@ -1155,11 +1246,11 @@ function race.eval_reach(state, world, info, list, mx, my)
             if (pm.health or 0) > 0 and pm.mx then block[#block + 1] = pm.my * 256 + pm.mx end
           end
         end
-        ce.reach, ce.reach_n = cpf_reach_flood(math.floor(ce.px), math.floor(ce.py), T, speed, block,
+        ce.reach, ce.reach_n = cpf_reach_flood(math.floor(ce.px), math.floor(ce.py), Tf, speed, block,
                                                C.TRIP_RACE_REACH_TIME_ORDER and true or false)
         ce.flood_us = f0 and (clock() - f0) or 0
         ce.shoot = nil   -- a new flood: its shooters are stale
-        ce.win_us, ce.union, ce.t_flood = win_us, union, T
+        ce.win_us, ce.union, ce.t_flood = win_us, union, Tf
         n_flood = n_flood + 1
       end
       local sc = ce.shoot
@@ -1168,16 +1259,16 @@ function race.eval_reach(state, world, info, list, mx, my)
         local sm = samples[k]
         local key = (math.floor(sm[3] + 0.5) * 256 + sm[2]) * 256 + sm[1]
         local c = not race.nocache and sc[key]
-        local hx, hy, ha
-        if c and now >= c.tick and now - c.tick < win_ticks then
-          hx, hy, ha = c[1], c[2], c[3]
+        local hx, hy, ha, hl
+        if c and now >= c.tick and now - c.tick < win_ticks and c.land == land then
+          hx, hy, ha, hl = c[1], c[2], c[3], c[4]
         else
-          hx, hy, ha = race.shooter(world, ce.reach, sm, gun)
-          sc[key] = { hx or false, hy, ha, tick = now }
+          hx, hy, ha, hl = race.shooter(world, ce.reach, sm, gun, land, e.dir, margin)
+          sc[key] = { hx or false, hy, ha, hl, tick = now, land = land }
         end
         if hx then
           nd = nd + 1
-          hits[k] = { hx, hy, ha }
+          hits[k] = { hx, hy, ha, hl }
         end
       end
       if BRAIN_DEBUG_MODE then
@@ -1196,8 +1287,8 @@ function race.eval_reach(state, world, info, list, mx, my)
   return best
 end
 
-function race.eval(state, world, info, list, mx, my)
-  if C.BUILDER_TRIP_RACE_REACH then return race.eval_reach(state, world, info, list, mx, my) end
+function race.eval(state, world, info, list, mx, my, tiles)
+  if C.BUILDER_TRIP_RACE_REACH then return race.eval_reach(state, world, info, list, mx, my, tiles) end
   local t0 = _G.clock_us and _G.clock_us()
   world = world or {}
   local sx, sy = info.tankx / 256, info.tanky / 256
@@ -1293,6 +1384,322 @@ function race.eval(state, world, info, list, mx, my)
   return best
 end
 
+-- =========================================================================
+-- C.TRIP_RACE_PROJECT_NAV: the walk back to the moving tank.
+--
+-- race.timeline walks the builder back to where our tank stood at the send.
+-- The tank drives on along its nav path while he is out. proj projects the
+-- tank along that path (state.pf.path_chain) at C.MAP_SPEED, the race's
+-- drive speed, and walks him back to it as lgm.c lgmReturn does: each tick
+-- he turns to the tank's place and steps his square's man speed. At the
+-- send two plans are raced (M.trip): the current nav, and the meet plan (the
+-- tank drives at him). While he is out the trip is raced again
+-- (M.trip_update); unsafe => the meet plan, which goals.lua Override 0c
+-- drives as a rescue_lgm goal.
+-- =========================================================================
+local proj = {}
+race.proj = proj
+
+-- A square the man cannot step onto: man speed 0 (C.MAN_SPEED: deep sea,
+-- building, river, half building, pillbox) or off the map.
+local function man_blocked(mx, my)
+  local tt = ttype(mx, my)
+  if not tt then return true end
+  local s = C.MAN_SPEED and C.MAN_SPEED[tt]
+  return s ~= nil and s <= 0
+end
+
+-- A square the tank cannot drive onto: no map speed, off the map, or deep
+-- sea when it is not in a boat (it would drown).
+local function tank_blocked(mx, my, inboat)
+  local tt = ttype(mx, my)
+  if not tt then return true end
+  if tt == C.T_DEEPSEA and not inboat then return true end
+  return tank_speed(mx, my) <= 0
+end
+proj.man_blocked, proj.tank_blocked = man_blocked, tank_blocked
+
+-- The nav chain steering drives, snapped to the tank as danger.our_track
+-- does (nearest waypoint within BUILDER_POOL_RETURN_PREDICT_ROUTE_SNAP; the
+-- drive starts after the tank's own square). nil: no chain, the tank is off
+-- it, or C.BUILDER_SEND_NAV_LOCK_GUARD and the chain is for another goal.
+function proj.chain(state, info)
+  local pf = state and state.pf
+  local chain = pf and pf.path_chain
+  local nwp = chain and math.floor(#chain / 2) or 0
+  if nwp < 1 then return nil end
+  if C.BUILDER_SEND_NAV_LOCK_GUARD and pf.chain_goal_kind then
+    local sg = state.goal
+    if not sg or sg.kind ~= pf.chain_goal_kind or sg.target_id ~= pf.chain_goal_tid then
+      return nil
+    end
+  end
+  local tmx, tmy = bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8)
+  local best_i, best_d = nil, math.huge
+  for i = 1, nwp do
+    local dx, dy = chain[2 * i - 1] - tmx, chain[2 * i] - tmy
+    local d = dx * dx + dy * dy
+    if d < best_d then best_d, best_i = d, i end
+  end
+  local snap = C.BUILDER_POOL_RETURN_PREDICT_ROUTE_SNAP or 2
+  if best_d > snap * snap then return nil end
+  local first = (best_d == 0) and best_i + 1 or best_i
+  if first > nwp then return nil end
+  return chain, first, nwp
+end
+
+-- The tank's projected drive: nodes { x, y, t } (tiles; t = ticks from
+-- now) from where it stands along the nav chain to each waypoint's centre,
+-- at the C.MAP_SPEED of the square it leaves (of the next one when that is
+-- 0); it stands at the last node after. Returns nodes, t_end, has_nav. No
+-- chain: one node (it stands), t_end = 0.
+function proj.route(state, info)
+  local sx, sy = info.tankx / 256, info.tanky / 256
+  local nodes = { { sx, sy, 0 } }
+  local chain, first, nwp = proj.chain(state, info)
+  if not chain then return nodes, 0, false end
+  local x, y, t = sx, sy, 0
+  for i = first, nwp do
+    local cx, cy = chain[2 * i - 1], chain[2 * i]
+    local nx, ny = cx + 0.5, cy + 0.5
+    local dx, dy = nx - x, ny - y
+    local d = math.sqrt(dx * dx + dy * dy)
+    if d > 0 then
+      local v = tank_speed(math.floor(x), math.floor(y))
+      if v <= 0 then v = tank_speed(cx, cy) end
+      if v <= 0 then break end
+      t = t + d * 256 / v
+      x, y = nx, ny
+      nodes[#nodes + 1] = { x, y, t }
+    end
+  end
+  return nodes, t, #nodes > 1
+end
+
+-- A cursor over route nodes: f(t) = the tank's place on tick t (t must not
+-- go down between calls).
+function proj.cursor(nodes)
+  local i, n = 2, #nodes
+  return function(t)
+    while i <= n and nodes[i][3] < t do i = i + 1 end
+    if i > n then return nodes[n][1], nodes[n][2] end
+    local a, b = nodes[i - 1], nodes[i]
+    if t <= a[3] then return a[1], a[2] end
+    local f = (t - a[3]) / (b[3] - a[3])
+    return a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f
+  end
+end
+
+-- The man's walk to the tank (lgm.c lgmReturn / lgmReturnStepCore, in
+-- tiles): from (x, y) on tick t, each tick he turns to the tank's place
+-- tank_at(t, x, y) and steps his square's man speed (race walk: a square of
+-- man speed 0 is MAN_SPEED_BLESSED), the y step and then the x step, each
+-- only onto a square he can walk or the blessed square (bx, by: until he
+-- steps off it). With the tank in a boat (inboat) and within
+-- rules.lgm_boat_return_offset (LGM_TANKBOAT_RETURN) on both axes, any
+-- square. He is home when he is within rules.lgm_return_tolerance
+-- (LGM_RETURN_MAX_GOAL) of the tank on both axes (lgmReturn). A static tank
+-- gives walk()'s walk back. Appends { mx, my, t } for each square he steps
+-- onto to out. Returns the home tick, or nil when he is not home by tick H
+-- (stuck). A tick where neither he nor the tank moves repeats for ever:
+-- stuck at once.
+function proj.intercept(out, x, y, t, tank_at, H, bx, by, inboat, rules)
+  local tol = ((rules and rules.lgm_return_tolerance) or 128) / 256
+  local boff = ((rules and rules.lgm_boat_return_offset) or 160) / 256
+  local cmx, cmy = math.floor(x), math.floor(y)
+  local px, py, ptx, pty
+  while true do
+    local tx, ty = tank_at(t, x, y)
+    local dx, dy = tx - x, ty - y
+    if math.abs(dx) <= tol and math.abs(dy) <= tol then return t end
+    if x == px and y == py and tx == ptx and ty == pty then return nil end
+    if t > H then return nil end
+    px, py, ptx, pty = x, y, tx, ty
+    local d = math.sqrt(dx * dx + dy * dy)
+    local boat = inboat and math.abs(dx) < boff and math.abs(dy) < boff
+    local step = man_speed(cmx, cmy) / 256
+    if step > d then step = d end
+    local ux, uy = dx / d * step, dy / d * step
+    local ny = y + uy
+    local nmy = math.floor(ny)
+    if boat or (cmx == bx and nmy == by) or not man_blocked(cmx, nmy) then
+      y = ny
+    else
+      nmy = cmy
+    end
+    local nx = x + ux
+    local nmx = math.floor(nx)
+    if boat or (nmx == bx and nmy == by) or not man_blocked(nmx, nmy) then
+      x = nx
+    end
+    t = t + 1
+    local qx, qy = math.floor(x), math.floor(y)
+    if qx ~= cmx or qy ~= cmy then
+      cmx, cmy = qx, qy
+      out[#out + 1] = { cmx, cmy, t }
+    end
+    if bx and (cmx ~= bx or cmy ~= by) then bx, by = nil, nil end
+  end
+end
+
+-- The trip under the current nav plan, from the man's place (x0, y0)
+-- (tiles, floats) on tick 0 (now), in phase "out" (he walks to square
+-- (mx, my), then builds `dwell` ticks), "work" (he builds `dwell` more
+-- ticks) or "back" (he walks home now). Returns tiles (race.timeline's
+-- form), t_out (the tick the build ends; the back phase: 0), t_home (nil:
+-- stuck), H (the horizon: the nav end or t_out, the later, plus one walk
+-- from where the walk back starts to the nav end).
+function proj.trip(info, nodes, t_end, x0, y0, mx, my, dwell, phase)
+  local tx, ty = mx + 0.5, my + 0.5
+  local out, t_out, bx, by, x, y = {}, 0, nil, nil, x0, y0
+  if phase == "out" then
+    local t_arr = walk(out, x0, y0, tx, ty, 0)
+    local last = out[#out]
+    if last[1] == mx and last[2] == my then out[#out] = nil end
+    t_out = t_arr + dwell
+    out[#out + 1] = { mx, my, t_out }
+    x, y, bx, by = tx, ty, mx, my
+  elseif phase == "work" then
+    t_out = dwell
+    out[#out + 1] = { mx, my, t_out }
+    x, y, bx, by = tx, ty, mx, my
+  else
+    out[#out + 1] = { math.floor(x0), math.floor(y0), 0 }
+    if math.floor(x0) == mx and math.floor(y0) == my then bx, by = mx, my end
+  end
+  local en = nodes[#nodes]
+  local H = math.max(t_out, t_end) + walk({}, x, y, en[1], en[2], 0)
+  local cur = proj.cursor(nodes)
+  local th = proj.intercept(out, x, y, t_out, cur, H, bx, by, info.inboat and true or false,
+                           info.rules)
+  return out, t_out, th, H
+end
+
+-- The meet plan from the send: he walks from the tank to square (mx, my)
+-- and builds `dwell` ticks (race.timeline's walk out); each tick from the
+-- send the tank drives straight at his place at the C.MAP_SPEED of its
+-- square and stops before a square it cannot drive; after the build he
+-- walks to the tank (proj.intercept). H = the build end plus one walk from
+-- the build square back to where the tank stood. Returns tiles, t_out,
+-- t_home (nil: stuck), H.
+function proj.meet(info, mx, my, dwell)
+  local sx, sy = info.tankx / 256, info.tanky / 256
+  local tx, ty = mx + 0.5, my + 0.5
+  local inboat = info.inboat and true or false
+  local out, dense = {}, {}
+  local t_arr = walk(out, sx, sy, tx, ty, 0, dense)
+  local last = out[#out]
+  if last[1] == mx and last[2] == my then out[#out] = nil end
+  local t_out = t_arr + dwell
+  out[#out + 1] = { mx, my, t_out }
+  local ex, ey = sx, sy
+  local function drive(px, py)
+    local dx, dy = px - ex, py - ey
+    local d = math.sqrt(dx * dx + dy * dy)
+    if d <= 0 then return end
+    local v = tank_speed(math.floor(ex), math.floor(ey)) / 256
+    if v <= 0 then return end
+    if v > d then v = d end
+    local nx, ny = ex + dx / d * v, ey + dy / d * v
+    local qx, qy = math.floor(nx), math.floor(ny)
+    if (qx ~= math.floor(ex) or qy ~= math.floor(ey)) and tank_blocked(qx, qy, inboat) then
+      return
+    end
+    ex, ey = nx, ny
+  end
+  -- The walk out and the build: dense[k] is his place on tick k.
+  local k = 1
+  while k <= t_out do
+    local p = dense[k]
+    if p then drive(p[1], p[2]) else drive(tx, ty) end
+    k = k + 1
+  end
+  local H = t_out + walk({}, tx, ty, sx, sy, 0)
+  local t_last = t_out
+  local function tank_at(t, x, y)
+    if t > t_last then
+      drive(x, y)
+      t_last = t
+    end
+    return ex, ey
+  end
+  local th = proj.intercept(out, tx, ty, t_out, tank_at, H, mx, my, inboat, info.rules)
+  return out, t_out, th, H
+end
+
+-- The enemy list the race takes (M.trip's): nil when none is seen.
+local function trip_list(state, info)
+  local list = M.enemies(state, info)
+  if C.BUILDER_TRIP_RACE_MEMORY and C.BUILDER_ENEMY_TANK_KEEPOUT then
+    list = race_list(state, info, list)
+  end
+  return list
+end
+
+local function build_dwell(info)
+  local rules = info and info.rules
+  return (rules and rules.lgm_build_ticks) or C.LGM_BUILD_TIME or 20
+end
+
+-- The send test with C.TRIP_RACE_PROJECT_NAV: race the current nav plan;
+-- when it is unsafe (the race refuses, or he is stuck), race the meet plan.
+-- The meet plan never loosens the static race (the tank waits, as with
+-- the knob off): a send the static race refuses stays refused
+-- (refit_tripnav_g45ffd: the meet plan passed a far firefight spot the
+-- static race refused, and the builder died there). The knob only adds
+-- refusals and rescues.
+-- Returns the race result of the plan taken (refuse = both unsafe) with
+-- r.proj = { plan = "current" | "meet" | "refuse", reason, t_out, stuck,
+-- t_home, H, t_end, nav, meet = { danger, nd, nt, t_home, H } }.
+local function trip_project(state, info, list, mx, my)
+  local world = state and state.world
+  local nodes, t_end, nav = proj.route(state, info)
+  local dwell = build_dwell(info)
+  local tiles, t_out, th, H = proj.trip(info, nodes, t_end, info.tankx / 256, info.tanky / 256,
+                                        mx, my, dwell, "out")
+  -- Stuck: unsafe whatever the race says; race only the walk out and the
+  -- build (the worst enemy and its danger for the log).
+  if not th then
+    local cut = {}
+    for k = 1, #tiles do
+      if tiles[k][3] <= t_out then cut[#cut + 1] = tiles[k] end
+    end
+    tiles = cut
+  end
+  local res = race.eval(state, world, info, list, mx, my, tiles)
+  if not res then return nil end
+  local p = { t_out = t_out, stuck = th == nil, t_home = th, H = H, t_end = t_end, nav = nav }
+  res.proj = p
+  if th and not res.refuse then
+    p.plan = "current"
+    p.reason = nav and "nav_safe" or "no_nav_safe"
+    return res
+  end
+  local why = th and "nav_unsafe" or "nav_stuck"
+  local sres = race.eval(state, world, info, list, mx, my)
+  if sres and sres.refuse then
+    p.plan = "refuse"
+    p.reason = why .. "+static_unsafe"
+    sres.proj = p
+    return sres
+  end
+  local mt, m_out, mth, mH = proj.meet(info, mx, my, dwell)
+  local mres = race.eval(state, world, info, list, mx, my, mt)
+  p.meet = { danger = mres and mres.danger or 0, nd = mres and mres.nd or 0,
+             nt = mres and mres.nt or 0, t_home = mth, H = mH }
+  if mth and mres and not mres.refuse then
+    mres.proj = p
+    p.plan = "meet"
+    p.reason = why .. "+meet_safe"
+    return mres
+  end
+  p.plan = "refuse"
+  p.reason = why .. (mth and "+meet_unsafe" or "+meet_stuck")
+  res.refuse = true
+  return res
+end
+race.trip_project = trip_project
+
 -- M.trip's race branch, cached per tick and (target, our square).
 local function trip_race(state, info, list, mx, my)
   local now = state and state.tick or 0
@@ -1305,11 +1712,16 @@ local function trip_race(state, info, list, mx, my)
               + bit.rshift(info.tanky, 8) * 256 + bit.rshift(info.tankx, 8)
   local r = memo[key]
   if r == nil then
-    local res = race.eval(state, state and state.world, info, list, mx, my)
+    local res
+    if C.TRIP_RACE_PROJECT_NAV and C.BUILDER_TRIP_RACE_REACH then
+      res = trip_project(state, info, list, mx, my)
+    else
+      res = race.eval(state, state and state.world, info, list, mx, my)
+    end
     r = res and { trip = true, race = true, refuse = res.refuse, danger = res.danger,
                   nd = res.nd, nt = res.nt, e = res.e, push = res.push,
                   shells = res.shells, us = res.us, skip = res.skip,
-                  reuse = res.reuse, astar = res.astar } or false
+                  reuse = res.reuse, astar = res.astar, proj = res.proj } or false
     memo[key] = r
   end
   return r or nil
@@ -1365,8 +1777,10 @@ function M.trip_log(state, now, job, mx, my, th, extra, key_ov)
   if not edge(state, "_btl_log", site, sub, key, now) then return end
   if th.race then
     print2(string.format(
-      "BUILDER_TRIP_RACE t=%d job=%s dest=(%d,%d) danger=%.2f (%d/%d) max=%.2f enemy=p%s%s push=%.1f shells=%d%s%s -> %s%s",
+      "BUILDER_TRIP_RACE t=%d job=%s dest=(%d,%d) danger=%.2f (%d/%d) max=%.2f%s enemy=p%s%s push=%.1f shells=%d%s%s -> %s%s",
       now or 0, site, mx, my, th.danger, th.nd, th.nt, C.BUILDER_TRIP_RACE_MAX_DANGER or 0.5,
+      (C.TRIP_RACE_LAND_TIME and C.BUILDER_TRIP_RACE_REACH)
+        and string.format(" land=M%g", C.TRIP_RACE_LAND_MARGIN or 0) or "",
       tostring(th.e.pn),
       -- C.BUILDER_TRIP_RACE_MEMORY: the worst enemy is a remembered tank
       -- (not in view): its last-seen tick and square.
@@ -1384,6 +1798,170 @@ function M.trip_log(state, now, job, mx, my, th, extra, key_ov)
     tostring(th.e.pn), verdict, extra and (" " .. extra) or ""))
 end
 
+-- C.TRIP_RACE_PROJECT_NAV: one TRIP_PROJECT_NAV line for a send test,
+-- edge-triggered per site and destination like M.trip_log (key = plan,
+-- reason, enemy).
+function M.proj_log(state, now, job, mx, my, th)
+  local p = th and th.proj
+  if not p then return end
+  local key = string.format("%d,%d|%s|%s|%s", mx, my, p.plan, p.reason, tostring(th.e and th.e.pn))
+  if not edge(state, "_tpn_log", tostring(job), my * 256 + mx, key, now) then return end
+  local m = p.meet
+  print2(string.format(
+    "TRIP_PROJECT_NAV t=%d job=%s dest=(%d,%d) plan=%s reason=%s t_out=%.0f stuck=%s nav=%s nav_end=%.0f H=%.0f home=%s danger=%.2f (%d/%d) enemy=p%s%s",
+    now or 0, tostring(job), mx, my, p.plan, p.reason, p.t_out, tostring(p.stuck),
+    tostring(p.nav), p.t_end or 0, p.H or 0, p.t_home and string.format("%.0f", p.t_home) or "nil",
+    th.danger or 0, th.nd or 0, th.nt or 0, tostring(th.e and th.e.pn),
+    m and string.format(" meet_danger=%.2f (%d/%d) meet_home=%s meet_H=%.0f", m.danger, m.nd, m.nt,
+                        m.t_home and string.format("%.0f", m.t_home) or "nil", m.H or 0) or ""))
+end
+
+-- C.TRIP_RACE_PROJECT_NAV: the nav chain's signature. The nav "changes"
+-- when its end square or goal changes (steering rebuilds the chain table
+-- each replan and trims it as the tank drives, so neither the table nor
+-- its length is a change).
+local function chain_sig(state)
+  local pf = state.pf
+  local c = pf and pf.path_chain
+  if not c or #c < 2 then return "none" end
+  return string.format("%d,%d|%s|%s", c[#c - 1], c[#c], tostring(pf.chain_goal_kind),
+                       tostring(pf.chain_goal_tid))
+end
+
+-- The trip record (state._trip_out) for a send issued this tick to square
+-- (mx, my) (init.lua, where state._lgm_dispatch is set). Only a send that
+-- this tick's trip race passed (M.trip's memo) gets one: the meet plan when
+-- that race chose it. Fields: tick, mx, my, meet (nil, or the reason),
+-- chain (chain_sig at the last check), out_seen, reach_tick, last_d,
+-- np (samples in a row with no progress).
+function M.trip_start(state, info, mx, my, now)
+  if not (C.TRIP_RACE_PROJECT_NAV and state and mx and my and info and info.tankx) then return end
+  state._trip_out = nil
+  local memo = state._btr_memo
+  local r = nil
+  if memo and memo.tick == now and memo.info == info then
+    r = memo[(my * 256 + mx) * 65536 + bit.rshift(info.tanky, 8) * 256 + bit.rshift(info.tankx, 8)]
+  end
+  local exempt = false
+  if r == nil then
+    -- A send with no race this tick (the firefight guard spot's emergency
+    -- exemption): it goes anyway; project it now for the record, so the
+    -- live checks watch his walk back. Both plans unsafe: meet him (the
+    -- send is made; driving off is the worse plan).
+    r = M.trip(state, info, mx, my)
+    exempt = true
+  end
+  if not (r and r.proj and (exempt or not r.refuse)) then return end
+  local tr = { tick = now, mx = mx, my = my, np = 0, chain = chain_sig(state) }
+  if r.proj.plan == "meet" then tr.meet = r.proj.reason end
+  if exempt and r.proj.plan == "refuse" then tr.meet = r.proj.reason .. "+exempt" end
+  state._trip_out = tr
+  print2(string.format("TRIP_PROJECT_NAV t=%d send%s dest=(%d,%d) plan=%s reason=%s t_out=%.0f stuck=%s%s",
+    now, exempt and " exempt" or "", mx, my, r.proj.plan, r.proj.reason, r.proj.t_out, tostring(r.proj.stuck),
+    tr.meet and " -> rescue_lgm (tank drives to meet him)" or ""))
+end
+
+local function trip_end(state, now, why)
+  local tr = state._trip_out
+  state._trip_out = nil
+  if tr and BRAIN_DEBUG_MODE then
+    print2(string.format("TRIP_PROJECT_NAV t=%d end dest=(%d,%d) why=%s meet=%s", now, tr.mx, tr.my,
+                         why, tostring(tr.meet)))
+  end
+end
+
+-- Each tick (init.lua, before the goal pick): the trip record's life and
+-- the live recheck. While he is out on a current-nav trip, on each
+-- BUILDER_TRIP_RACE_SAMPLE_TICKS sample from the send and when the nav
+-- chain changes, the rest of the trip is raced again from his place
+-- (phase out / work / back); the race refuses => the meet plan. On his
+-- walk back, at each sample, the builder-to-tank distance not shrinking
+-- for TRIP_STUCK_NO_PROGRESS_SAMPLES samples in a row => the meet plan.
+-- The projection says he never reaches the tank on its nav (stuck: the
+-- tank stops where his walk cannot reach it, e.g. a river square, before
+-- the horizon) => the meet plan, as at the send. The stranded checks
+-- (lgm_bless) act only once he stands blocked; this acts on the plan.
+function M.trip_update(state, info, now)
+  local tr = state and state._trip_out
+  if not tr then return end
+  if not C.TRIP_RACE_PROJECT_NAV then state._trip_out = nil; return end
+  local ms = info.man_status
+  if ms == C.LGM_DEAD then return trip_end(state, now, "dead") end
+  if ms ~= C.LGM_MOVING then
+    local ld = state._lgm_dispatch
+    if tr.out_seen then return trip_end(state, now, "home") end
+    if not ld or ld.tick ~= tr.tick then return trip_end(state, now, "no_dispatch") end
+    return
+  end
+  tr.out_seen = true
+  if not (info.man_x and info.man_y and info.tankx and info.tanky) then return end
+  local x, y = info.man_x / 256, info.man_y / 256
+  local qx, qy = math.floor(x), math.floor(y)
+  if not tr.reach_tick and qx == tr.mx and qy == tr.my then tr.reach_tick = now end
+  if tr.meet then return end
+  local dwell = build_dwell(info)
+  local phase, left = "out", dwell
+  if tr.reach_tick then
+    left = dwell - (now - tr.reach_tick)
+    phase = left > 0 and "work" or "back"
+  end
+  local step = C.BUILDER_TRIP_RACE_SAMPLE_TICKS or 50
+  local sample = (now - tr.tick) % step == 0
+  local chain = chain_sig(state)
+  local nav_new = chain ~= tr.chain
+  tr.chain = chain
+  if not (sample or nav_new) then return end
+  local why
+  -- No progress home (samples only).
+  if sample and phase == "back" then
+    local dx, dy = info.tankx / 256 - x, info.tanky / 256 - y
+    local d = math.sqrt(dx * dx + dy * dy)
+    if tr.last_d and d >= tr.last_d then tr.np = tr.np + 1 else tr.np = 0 end
+    tr.last_d = d
+    if tr.np >= (C.TRIP_STUCK_NO_PROGRESS_SAMPLES or 2) then why = "no_progress" end
+  end
+  local res, t_out, th, H
+  local list = trip_list(state, info)
+  if list then
+    local nodes, t_end = proj.route(state, info)
+    local tiles
+    tiles, t_out, th, H = proj.trip(info, nodes, t_end, x, y, tr.mx, tr.my, left, phase)
+    local emx, emy = tr.mx, tr.my
+    if phase == "back" then emx, emy = -1, -1 end
+    res = race.eval(state, state.world, info, list, emx, emy, tiles)
+    if not why and not th then why = "stuck" end
+    if not why and res and res.refuse then why = "unsafe" end
+  end
+  if why then tr.meet = why end
+  print2(string.format(
+    "TRIP_PROJECT_NAV t=%d live dest=(%d,%d) phase=%s on=%s plan=%s reason=%s t_out=%.0f stuck=%s home=%s H=%.0f danger=%s np=%d%s",
+    now, tr.mx, tr.my, phase, (sample and "sample" or "") .. (nav_new and (sample and "+nav" or "nav") or ""),
+    why and "meet" or "current", why or "safe", t_out or 0, tostring(th == nil and t_out ~= nil),
+    th and string.format("%.0f", th) or "nil", H or 0,
+    res and string.format("%.2f(%d/%d)p%s", res.danger, res.nd, res.nt, tostring(res.e and res.e.pn)) or "none",
+    tr.np, why and " -> rescue_lgm (tank drives to meet him)" or ""))
+end
+
+-- The urgent replan edge (init.lua): "meet" the first tick the trip is on
+-- the meet plan with him out and the goal not yet rescue_lgm; "builder_back"
+-- once per meet goal when its trip is over. nil otherwise.
+function M.trip_edge(state, info)
+  if not C.TRIP_RACE_PROJECT_NAV then return nil end
+  local tr = state._trip_out
+  local g = state.goal
+  if tr and tr.meet and not tr.edge and info.man_status == C.LGM_MOVING
+     and not (g and g.kind == "rescue_lgm") then
+    tr.edge = true
+    return "meet"
+  end
+  if g and g.kind == "rescue_lgm" and g._trip_meet and not (tr and tr.meet)
+     and state._trip_edge_goal ~= g then
+    state._trip_edge_goal = g
+    return "builder_back"
+  end
+  return nil
+end
+
 -- A send site's test: true = do not send (logged action=deny). The walk
 -- starts on the tank's square. Then C.BUILDER_TRIP_LIMIT (both must pass).
 function M.deny(state, info, now, job, mx, my)
@@ -1397,6 +1975,7 @@ function M.deny(state, info, now, job, mx, my)
   end
   local th = M.trip(state, info, mx, my, M.job_bonus(job))
   if not th then return false end
+  if th.proj then M.proj_log(state, now or 0, job, mx, my, th) end
   if th.refuse then
     M.trip_log(state, now or 0, job, mx, my, th)
     return true, th

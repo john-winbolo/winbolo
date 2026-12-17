@@ -67,6 +67,10 @@ local danger = require("danger")
 local B      = require("builder")
 local BP     = require("builder_pool")
 local DM     = require("demine")
+-- C.FIREFIGHT_SEND_CHECKS (2026-12-16): the base squares get the keep-out
+-- and the trip race too. Sections 1-5 test the drop as it was (knob off);
+-- section 6 tests the knob on.
+C.FIREFIGHT_SEND_CHECKS = false
 
 -- No blitz window, no blitz shot lines, no spike vote, no pill on a square.
 local SQ = require("squad")
@@ -270,6 +274,26 @@ do
   cmd = B.decide(st, w, inf, st.tick)
   check("  no base guard on the goal: firefight path (not a base square)",
         cmd and cheb(cmd.x, cmd.y) > 2 and log_has("^BASE_GUARD_SPOT") == nil, cmdstr(cmd))
+end
+
+print("6. FIREFIGHT_SEND_CHECKS on")
+do
+  -- Enemy (136,142): the keep-out (radius 6) refuses the base squares nearer
+  -- the enemy, (139,138) first. (142,139), a base square 1 from the tank
+  -- and 6.7 from the enemy, passes the full send checks and gets the pill.
+  C.FIREFIGHT_SEND_CHECKS = true
+  reset()
+  local st, w, inf = mk({ id = 7, mx = BX, my = BY })
+  local cmd = B.decide(st, w, inf, st.tick)
+  check("on: (139,138) refused (keep-out), base square (142,139) sent",
+        cmd and cmd.action == BUILDMODE_PBOX and cmd.x == 142 and cmd.y == 139, cmdstr(cmd))
+  if HAS_BG_LOGS then
+    check("  BASE_GUARD_SPOT: send (142,139)",
+          log_has("^BASE_GUARD_SPOT t=1000 site=firefight base=%(140,137%).* %-> send %(142,139%)") ~= nil)
+  end
+  check("  keep-out refused (139,138)",
+        log_has("^BUILDER_KEEPOUT t=1000 job=place_pill target=%(139,138%)") ~= nil)
+  C.FIREFIGHT_SEND_CHECKS = false
 end
 
 print(string.format("\n%d passed, %d failed", pass, fail))

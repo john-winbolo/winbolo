@@ -85,6 +85,9 @@ end
 C.BUILDER_ENEMY_TANK_KEEPOUT = true
 C.BUILDER_TRIP_LIMIT = true
 C.BUILDER_TRIP_RACE = true
+-- The race is stubbed (no map): no nav projection (it walks the map;
+-- test_builder_trip_race.lua section 18).
+C.TRIP_RACE_PROJECT_NAV = false
 local T0 = 5000
 
 -- ── 0. knobs ─────────────────────────────────────────────────────────────
