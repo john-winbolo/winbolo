@@ -1,4 +1,4 @@
-# Packet-parser fuzzing (hardening plan §1.2)
+# Packet-parser fuzzing
 
 Both sides of the wire hand-parse binary with manual bounds checks. With
 open-source self-compilable clients, hostile packets are a certainty, and one

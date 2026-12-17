@@ -146,8 +146,8 @@ static void voiceStatsWrite(void) {
  * hitch parks three or four frames and flushes them together, and one server
  * tick then sees the lot. A ceiling of two discarded the rest permanently
  * while the very next tick sat idle, and every discarded frame arrived at the
- * listener as a concealed one — an audible click. Measured across a game on
- * 2026-09-12: eleven frames refused from one talker, eleven concealed frames
+ * listener as a concealed one — an audible click. Measured across one
+ * game: eleven frames refused from one talker, eleven concealed frames
  * reported by the listener, and the client nearest the server losing the most,
  * so the bunching is local scheduling rather than the network. Six absorbs a
  * hitch of that size and leaves the sustained rate at the capture cadence. */

@@ -1044,11 +1044,12 @@ option(BOLO_PORTMAP "Enable UPnP/NAT-PMP automatic port mapping" ON)
 
 # The Bot Host inside each client (bothost_embed.h) runs only the stock
 # brains installed with the game. ON: it never takes brain code from a
-# server. It runs a server's bot only when the server's brain is the same,
-# file for file, as this install, and only with the init tokens on the
-# list in bot_host_guard.h. OFF: a server may send its own brain code, and
-# the player is asked on each join before any of it runs. The standalone
-# WinBoloBotHost is not changed by this option.
+# server. On a -bothost-code official server it runs the brains of its own
+# install; on a custom one it runs a bot only when the server's brain is the
+# same, file for file, as this install. Either way it takes only the init
+# tokens on the list in bot_host_guard.h. OFF: a server may send its own
+# brain code, and the player is asked on each join before any of it runs.
+# The standalone WinBoloBotHost is not changed by this option.
 option(WINBOLO_BOTHOST_OFFICIAL_ONLY
     "Client Bot Host runs only the brains installed with the game" ON)
 
@@ -1983,7 +1984,7 @@ if(WB_VOICEDEBUG)
 endif()
 
 # Fuzzing: libFuzzer targets over the wire parsers and the server packet
-# dispatcher (hardening plan §1.2). Linux + Clang only. This is a DEDICATED
+# dispatcher. Linux + Clang only. This is a DEDICATED
 # build config, not mixed with a normal build: when ON, the whole build is
 # instrumented with AddressSanitizer + libFuzzer coverage. Normal MSVC/GCC
 # builds never set WB_FUZZ, so they are untouched. The WB_FUZZ define is
@@ -3743,7 +3744,7 @@ add_test(NAME gym.events
 set_tests_properties(gym.events PROPERTIES TIMEOUT 120)
 
 # ---------------------------------------------------------------------------
-# gym_batch_test (Phase 0 determinism baseline)
+# gym_batch_test (determinism baseline)
 # ---------------------------------------------------------------------------
 
 

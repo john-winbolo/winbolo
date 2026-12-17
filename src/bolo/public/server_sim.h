@@ -509,7 +509,8 @@ typedef struct {
                                  * this server runs in its own process, from
                                  * its CPU speed test and its bot brain, or
                                  * -botcapacity. 0..16; -1 no cap; -2 while
-                                 * the test runs. The lobby Add Bot limit. */
+                                 * the test runs. Advice only: the lobby
+                                 * warns past it. */
 } BotPoolStats;
 
 /* This process's own memory, in bytes, filled by serverSimReadProcessMemory.
@@ -2595,8 +2596,8 @@ bool          serverSimIsAcceptingJoins(const ServerSim *sim);
 /* Cap on join slots; 0 in the struct field falls back to MAX_TANKS. */
 BYTE          serverSimGetMaxPlayers(const ServerSim *sim);
 /* How many bots this server can run in its own process at full strength:
- * the dedicated server's CPU speed test and its bot brain's capacity answer,
- * or -botcapacity. 0..16 (BRAIN_CAPACITY_MIN..MAX); NONE when nothing set a
+ * its CPU speed test and its bot brain's capacity answer, or
+ * -botcapacity. 0..16 (BRAIN_CAPACITY_MIN..MAX); NONE when nothing set a
  * value (no cap); MEASURING while the test runs, when the lobby takes no
  * Add Bot unless a Bot Host has a slot (CMD_REJECT_BOT_LIMIT). A lobby
  * Add Bot past the game bot limit (this plus each Bot Host's slots) is not
@@ -2608,7 +2609,7 @@ BYTE          serverSimGetMaxPlayers(const ServerSim *sim);
 #define SERVER_HOST_BOT_CAPACITY_MEASURING (-2)
 int           serverSimGetHostBotCapacity(const ServerSim *sim);
 void          serverSimSetHostBotCapacity(ServerSim *sim, int capacity);
-/* The lobby's Server bot slots. serverSimGetHostBotCapacity above gives
+/* The lobby's Server max bots. serverSimGetHostBotCapacity above gives
  * the value in use: the lobby's choice (0..16) when a player made one,
  * else the host bot capacity. The host bot capacity itself (the CPU speed
  * test, or -botcapacity) is the recommended value. */

@@ -10,12 +10,10 @@
 #   * placeholder-token multiset mismatch — FAIL
 #   * missing ID (just-not-translated-yet) — WARN (runtime falls back
 #     to English, so this is non-fatal)
-#   * %s/%d in the value — WARN (Phase 3 converts the last holdouts;
-#     once Phase 3 lands, tighten this to FAIL)
+#   * %s/%d in the value — WARN (use a named placeholder)
 #
-# Phase 6 will populate K_LENGTH_BUDGETS with per-ID character caps so
-# the validator can flag UI overflows; the loop is wired up now and
-# silently passes until the table has entries.
+# K_LENGTH_BUDGETS can hold per-ID character caps so the validator flags
+# UI overflows. It is empty, so that check passes everything.
 #
 # Usage:
 #   python3 tools/validate_lang.py data/lang/de.txt
@@ -34,7 +32,7 @@ DEFAULT_EN = REPO_ROOT / "data" / "lang" / "en.txt"
 
 # Tokens substituted at render time. The validator counts occurrences
 # per-ID; the per-string multiset must match (ordering may differ —
-# that's the whole point of using named placeholders, see localize.md).
+# that's the whole point of using named placeholders).
 PLACEHOLDER_TOKENS = (
     "{player}", "{other}",
     "{number}", "{number2}", "{number3}", "{number4}",
@@ -44,9 +42,8 @@ PLACEHOLDER_TOKENS = (
     "{SCROLL_UP}", "{SCROLL_DOWN}", "{SCROLL_LEFT}", "{SCROLL_RIGHT}",
 )
 
-# TODO Phase 6: populate per-ID budgets, e.g.
+# TODO: populate per-ID budgets, e.g.
 #   "STR_DLGOPENING_OPTION1": 32,
-# The check loop below is wired up now so Phase 6 only adds data.
 K_LENGTH_BUDGETS = {}
 
 PRINTF_RE = re.compile(r"%[-+0# ]*\d*(?:\.\d+)?[diouxXeEfgGsc%]")
@@ -186,8 +183,8 @@ def main():
                 print(f"    {tok}: en={ea} target={ta}", file=sys.stderr)
             failures += 1
 
-    # Printf-style format-specifier warnings (don't yet fail — Phase 3
-    # converts the last %s/%d holdouts to named placeholders).
+    # Printf-style format-specifier warnings (a warning, not
+    # a failure).
     for name, val, n in tg_entries:
         hits = PRINTF_RE.findall(val)
         if hits:
@@ -197,7 +194,7 @@ def main():
                   file=sys.stderr)
             warnings += 1
 
-    # Length budgets (currently empty; Phase 6 populates the table).
+    # Length budgets (the table is empty).
     for name, val, n in tg_entries:
         budget = K_LENGTH_BUDGETS.get(name)
         if budget is None:

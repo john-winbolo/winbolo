@@ -167,7 +167,7 @@ int run_pill_pos_current_lookups(void) {
     return 0;
 }
 
-/* 2. The pill-number split this phase rests on: the gameplay lookup skips a
+/* 2. The pill-number split: the gameplay lookup skips a
  *    pill whose square is not current, the camera's finds it, and both agree
  *    once the flag clears. */
 int run_pill_pos_current_num_split(void) {

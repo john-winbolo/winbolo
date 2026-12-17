@@ -1041,7 +1041,7 @@ void serverSimReturnToLobby(ServerSim *sim) {
      *
      * A team above 2 that nobody is on now was opened during the round for
      * a leaver or a joiner, or emptied by an accept. It is marked unused so
-     * the lobby does not list it (D6). Teams 1 and 2 stay, as the lobby
+     * the lobby does not list it. Teams 1 and 2 stay, as the lobby
      * always keeps them, and so does a team the scenario's lobby names. */
     {
         bool held[MAX_TANKS];

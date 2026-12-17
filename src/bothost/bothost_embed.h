@@ -73,7 +73,7 @@ bool botHostEmbedRunning(void);
  * (marked, and no running client holds their lock). */
 void botHostEmbedSweepSessions(const char *cacheDir);
 void botHostEmbedGetStatus(BotHostEmbedStatus *out);
-/* The player's Max slots (bothost_optout.h): 0 to 16, or
+/* The player's Max bots (bothost_optout.h): 0 to 16, or
  * BOT_HOST_MAX_AUTO for the brain's answer. It is this computer's ceiling:
  * a server with dynamic slots may raise its bots up to it (an older server
  * gets at most the brain's answer). 0: no host at all (botHostMaxRunsHost):
@@ -81,7 +81,7 @@ void botHostEmbedGetStatus(BotHostEmbedStatus *out);
  * server takes its bots back. Lowered below the bots it runs: the server
  * moves them, else
  * holds them. It holds across a start and a stop; the client reads it from
- * its config at start and the lobby's Max slots box sets it. Main thread
+ * its config at start and the lobby's Max bots box sets it. Main thread
  * only. */
 void botHostEmbedSetMax(int max);
 int  botHostEmbedGetMax(void);

@@ -98,8 +98,8 @@ typedef struct {
     bool           debugMode;  /* the server loads brains in debug mode */
     bool           haveSha;    /* each file's sha is set (not a v1 list) */
     bool           noCode;     /* the server sends no brain file: a host
-                                * runs only the brains of its install
-                                * that match (-bothost-code official).
+                                * runs only the brains of its own
+                                * install (-bothost-code official).
                                 * Not part of the version hash. */
     uint64_t       version;    /* hash over every brain's name and version */
     BrainSyncBrain brains[BRAIN_SYNC_MAX_BRAINS];

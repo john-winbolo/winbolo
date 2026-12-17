@@ -574,18 +574,20 @@ struct ServerSim {
                                     * speed test, or -botcapacity): 0..16,
                                     * SERVER_HOST_BOT_CAPACITY_NONE for no
                                     * cap, _MEASURING while the test runs.
-                                    * Only the dedicated server sets it.
+                                    * Set by server_bot_capacity.c: the
+                                    * dedicated server, and the desktop
+                                    * client for a game it hosts.
                                     * The recommended value for the
-                                    * lobby's Server bot slots. */
+                                    * lobby's Server max bots. */
     int      hostBotCapacityLess;  /* the top of the "less capacity" band
                                     * of hostBotCapacity (the brain's
                                     * capacity_bands), 1..16, or -1 for
                                     * none */
-    int      serverBotSlots;       /* the lobby's Server bot slots: 0..16,
+    int      serverBotSlots;       /* the lobby's Server max bots: 0..16,
                                     * or -1 to follow hostBotCapacity */
     bool     serverBotSlotsLocked; /* -botcapacity set it: no change */
-    int      serverBotSlotsFloor;  /* the slot floor: the lowest Server bot
-                                    * slots allowed now (the UDP server's
+    int      serverBotSlotsFloor;  /* the slot floor: the lowest Server max
+                                    * bots allowed now (the UDP server's
                                     * bots less the Bot Hosts' room); 0
                                     * for none */
     int      serverBotSlotsBots;   /* the bots it runs, for the floor's
@@ -1165,7 +1167,7 @@ struct ServerSim {
     bool mapSkipVotes[MAX_TANKS]; /* per-slot map skip vote */
 
     /* In-game vote state (back-to-lobby + surrender). Indexed by
-     * (kind - 1). See netpacks.h GAME_VOTE_KIND_* / docs/voting_plan.md. */
+     * (kind - 1). See netpacks.h GAME_VOTE_KIND_*. */
     struct ServerGameVote {
         uint8_t  kind;             /* GAME_VOTE_KIND_* (BACK_TO_LOBBY/SURRENDER) */
         uint8_t  active;           /* GAME_VOTE_ACTIVE_* */

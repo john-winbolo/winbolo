@@ -171,7 +171,7 @@ int run_brain_list_texts_read(void) {
     UT_ASSERT_MSG(truncated == true,
                   "an over-long commands.txt must report the truncation");
 
-    /* ── The brain this branch actually ships, if it is in the tree ── */
+    /* ── The brain the repo ships, if it is in the tree ── */
     {
         char shipped[512];
         SDL_snprintf(shipped, sizeof(shipped), "brains%cGoalHunter", SEP);

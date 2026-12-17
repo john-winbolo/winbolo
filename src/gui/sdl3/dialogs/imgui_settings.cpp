@@ -71,9 +71,9 @@ extern "C" {
 #include "imgui_keysetup.h"
 #include "imgui_winbolonet.h"
 #include "imgui_news.h"
-#include "../../../bothost/bothost_embed.h"  /* botHostEmbedGet/SetMax — the Bot Host Max slots row */
+#include "../../../bothost/bothost_embed.h"  /* botHostEmbedGet/SetMax — the Bot Host Max bots row */
 #include "../../../bothost/bothost_optout.h" /* BOT_HOST_MAX_*, botHostMaxFormat */
-#include "../../../common/prefs.h"           /* prefsSetString — the saved Max slots */
+#include "../../../common/prefs.h"           /* prefsSetString — the saved Max bots */
 #if defined(WINBOLO_VOICE)
 #include "../../voice.h"
 #include "voice_core.h"  /* VOICE_DEVICE_NAME_MAX — the device name buffers */

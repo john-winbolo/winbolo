@@ -132,7 +132,7 @@ static uint16_t optListenPort  = BOT_HOST_DEFAULT_LISTEN_PORT;
 static int      optSlots       = 4;
 /* The top of the brain's "less capacity" band beside optSlots (the host
  * inside a client asks its brain; capacity_bands), sent to a server with
- * dynamic slots for the lobby's Max slots box. 0: none. */
+ * dynamic slots for the lobby's Max bots box. 0: none. */
 static int      optSlotsLess   = 0;
 /* --slots-max: the ceiling for a server with dynamic slots; 0 for
  * max(--slots, logical CPUs - 1), at most BOT_HOST_MAX_SLOTS. */
@@ -171,7 +171,7 @@ static int      embedSlotsFixed;
 static uint32_t embedCapacityGen;
 /* The server refused the host: it does not try again. */
 static bool     embedRefused;
-/* The player's Max slots plus 1, so 0 (the start value) is
+/* The player's Max bots plus 1, so 0 (the start value) is
  * BOT_HOST_MAX_AUTO. Max 0: the host offers the server 0 slots and takes no
  * new seat, but stays connected, so it can offer its slots again. Set by
  * the client's main thread (botHostInprocSetMax), read by the host's
@@ -184,8 +184,10 @@ static SDL_AtomicInt embedMaxPlus1;
 static SDL_AtomicInt embedReservePct;
 /* WINBOLO_BOTHOST_OFFICIAL_ONLY (a CMake option, on by default): the Bot
  * Host inside a client runs only the brains of its own install, checked
- * file by file with SHA-256. No brain file is taken from a server; a brain
- * that differs from the install is not run, and the host offers 0 slots.
+ * file by file with SHA-256. No brain file is taken from a server. When the
+ * server's brain differs from the install, the host runs its own installed
+ * brain on a -bothost-code official server (botHostReleaseBrainPick), and
+ * offers 0 slots on a custom one.
  * The Bot Host program is never built with it: its operator chose to run
  * it, and a server's -bothost-code tells it what it may take. */
 #if HOST_EMBED && defined(WINBOLO_BOTHOST_OFFICIAL_ONLY)
@@ -273,7 +275,7 @@ static bool hostStopped(void) {
 }
 
 /* The host offers no slots now (the Bot Host inside a client only): its
- * player set Max slots 0, or it stopped for this join. */
+ * player set Max bots 0, or it stopped for this join. */
 static bool hostWithheld(void) {
     return HOST_EMBED &&
            (SDL_GetAtomicInt(&embedMaxPlus1) == 1 || hostStopped());
@@ -632,7 +634,7 @@ static bool syncOffersNone(const HostSync *hs) {
 
 /* The most bots this host runs (its ceiling): the Bot Host program's
  * --slots-max, at least --slots; the host inside a client its player's
- * Max slots, or the brain's answer when the player set none. */
+ * Max bots, or the brain's answer when the player set none. */
 static int hostCeiling(void) {
 #ifdef WINBOLO_BOTHOST_EMBED
     return botHostMaxCeiling(SDL_GetAtomicInt(&embedMaxPlus1) - 1, optSlots);
@@ -1201,7 +1203,7 @@ static int embedCapacityFor(const HostServer *sv, int *lessOut) {
 /* The slots this computer offers: the server's bot brain's own answer for
  * this machine, once its files are here. It is set before the ready
  * report, so the server never places more. Not while the player has set
- * Max slots 0 on this computer, nor while the host may run none of the
+ * Max bots 0 on this computer, nor while the host may run none of the
  * server's bots: the brain's code does not run then. */
 static void syncCapacityIfOwed(HostServer *sv) {
     HostSync *hs = &sv->sync;
@@ -1406,8 +1408,8 @@ static void syncDropManifest(HostServer *sv) {
 
 /* True when brain name in the install folder root is, file for file, the
  * one this build shipped (brainShippedTable). Else one line names the file
- * and the brain is not run here, as for a brain that differs from the
- * server's. A build without the table (not official-only) takes any. */
+ * and the brain is not run here. A build without the table (not
+ * official-only) takes any. */
 static bool syncShippedSame(const char *root, const char *name) {
 #if HOST_SHIPPED_TABLE
     char file[BRAIN_SYNC_PATH_MAX];
@@ -2563,7 +2565,7 @@ static void onMachineSalt(HostServer *sv, const ControlEvent *evt) {
     ControlEvent a;
     if (HOST_EMBED &&
         !botHostMaxRunsHost(SDL_GetAtomicInt(&embedMaxPlus1) - 1)) {
-        /* Max slots 0: the host stops on the client's next frame
+        /* Max bots 0: the host stops on the client's next frame
          * (bothost_embed_service.c); until then it gives no hash. */
         fprintf(stderr, "[bothost] %s: Max slots 0; no same-computer "
                         "answer\n", sv->label);

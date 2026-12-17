@@ -16,7 +16,6 @@
 #   python3 tools/dump_lang_en.py                          (run from repo root)
 #   python3 tools/dump_lang_en.py --check                  (exit 1 if outputs would change)
 #
-# This is Phase 0 plumbing for the localization plan in plans/localize.md.
 # Translators edit data/lang/<code>.txt files; they never touch the C table.
 
 import argparse

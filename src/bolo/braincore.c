@@ -3404,13 +3404,11 @@ static int l_overlay_hud_rect(lua_State *L) {
   return 0;
 }
 
-/* UNUSED ON THIS BRANCH — kept in lockstep with the BrainTest source
- * line so future merges don't conflict. Registers overlay_* Lua
- * globals (debug-shape drawing) backed by a per-brain OverlayCmdBuffer.
- * No caller wires up `bufPtr` here, so the brain's viz.lua wrappers
+/* Registers overlay_* Lua globals (debug-shape drawing) backed by a
+ * per-brain OverlayCmdBuffer. luabrainshandler.c calls this after creating
+ * the brain instance. Where nothing calls it, the brain's viz.lua wrappers
  * see overlay_* as nil and silently no-op (`if not overlay_text then
- * return end`). When BrainTest is wired in on a future branch, it
- * calls this from luabrainshandler.c after creating the brain instance. */
+ * return end`). */
 void brainCoreRegisterOverlay(lua_State *L, OverlayCmdBuffer **bufPtr) {
   static const struct { const char *name; lua_CFunction func; } funcs[] = {
     { "overlay_clear",    l_overlay_clear },

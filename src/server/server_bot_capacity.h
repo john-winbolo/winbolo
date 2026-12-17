@@ -30,8 +30,8 @@ extern "C" {
 #endif
 
 /* Call once for each server, after the sim and its bot brain path are set
- * and before the first poll. override is the -botcapacity value (0..16), or -1 for none.
- * With an override the sim gets it at once and no test runs. */
+ * and before the first poll. override is the -botcapacity value (0..16), or
+ * -1 for none. With an override the sim gets it at once and no test runs. */
 void serverBotCapacityInit(ServerSim *sim, int override);
 
 /* Call from one thread only, outside the sim mutex: WinBoloDS on its tick

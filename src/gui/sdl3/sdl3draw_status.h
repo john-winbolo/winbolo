@@ -23,9 +23,8 @@
 *Purpose:
 *  Status-panel and message/HUD rendering split out of
 *  sdl3draw.c so the standalone log viewer can reuse the
-*  exact same SDL renderers as the live game (Phase C of
-*  plans/ctrailer.md). Linked into both the live game
-*  client and LOGVIEWER_IMGUI_SOURCES.
+*  exact same SDL renderers as the live game. Linked into
+*  both the live game client and LOGVIEWER_IMGUI_SOURCES.
 *
 *  The module owns its own copies of the renderer / atlas
 *  / fonts / zoom state. The live game's sdl3draw.c keeps
@@ -93,9 +92,8 @@ void sdl3DrawStatusGetCachedBaseStats(BYTE *shells, BYTE *mines,
                                       BYTE *armour, bool *hasBase);
 
 /* -----------------------------------------------------------------
- * Moved status / message / HUD renderers (bodies unchanged).
- * Signatures match sdl3draw.h prior to Phase C; sdl3draw.h now
- * includes this header so existing callers compile unchanged.
+ * Status / message / HUD renderers. sdl3draw.h includes this header,
+ * so its callers get these too.
  * ----------------------------------------------------------------- */
 void sdl3DrawSetBasesStatusClear(void);
 void sdl3DrawStatusBase(BYTE baseNum, baseAlliance ba, bool labels);

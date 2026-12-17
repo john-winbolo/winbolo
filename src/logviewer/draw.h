@@ -308,10 +308,9 @@ bool lv_drawGetMapBlit(float src[4], float dst[4], float *pxScale);
 *NAME:          lv_drawGetTilesTexture / lv_drawGetSheetScale
 *PURPOSE:
 *  Expose the unified SVG/PNG/BMP tile atlas (and its build
-*  scale) so the standalone game-view path (Phase D of
-*  plans/ctrailer.md) can construct a MapViewCtx pointing at
-*  the same atlas this module already maintains. The atlas is
-*  built at 4 times the classic layout (64 px a square), or
+*  scale) so the standalone game-view path can construct a
+*  MapViewCtx pointing at the same atlas this module
+*  already maintains. The atlas is built at 4 times the classic layout (64 px a square), or
 *  less when the renderer cannot hold it: a reader of a cell
 *  at (x, y, w, h) of the classic 1x layout multiplies all
 *  four by lv_drawGetSheetScale.

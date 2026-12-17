@@ -1406,7 +1406,7 @@ int run_bothost_ds_child_first_lines(void) {
     UT_ASSERT(strncmp(maxLine, "max ", 4) == 0);
     UT_ASSERT(atoi(maxLine + 4) == BOT_HOST_MAX_AUTO);
 
-    /* A player's Max slots goes through the same lines. */
+    /* A player's Max bots goes through the same lines. */
     botHostChildFormatFirstLines(ticket, sizeof(ticket), 0, ticketLine,
                                  sizeof(ticketLine), maxLine,
                                  sizeof(maxLine));

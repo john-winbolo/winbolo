@@ -1559,7 +1559,7 @@ int botHostChildMain(int argc, char **argv) {
     /* It may wait in a read for ever; the process ends without it. */
     SDL_DetachThread(reader);
 
-    /* The game's first lines: the ticket, then Max slots. */
+    /* The game's first lines: the ticket, then Max bots. */
     waitStartMs = (uint32_t)SDL_GetTicks();
     while (!haveTicket) {
         while (takeLine(line, sizeof(line))) {

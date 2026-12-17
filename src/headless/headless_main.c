@@ -170,7 +170,7 @@ static int optBotHostMemMb = -1;
 static int optBotHostCpuPct = -1;
 /* The child with no file sandbox and its own network (--bothost-no-sandbox). */
 static bool optBotHostNoSandbox = false;
-/* A test of the lobby's Max slots: set this computer's Max slots to 0 at
+/* A test of the lobby's Max bots: set this computer's Max bots to 0 at
  * one tick and back to the brain's answer at another (0: never). */
 static int optBotHostMaxZeroAtTick = 0;
 static int optBotHostMaxAutoAtTick = 0;
@@ -3339,7 +3339,7 @@ static int runNetworkMode(void) {
       break;
     }
 
-    /* The lobby's Max slots, as the player would set it. */
+    /* The lobby's Max bots, as the player would set it. */
     if (optBotHostMaxZeroAtTick > 0 && tickCount == optBotHostMaxZeroAtTick) {
       fprintf(stderr, "Setting this computer's Max slots to 0 at tick %d "
                       "(a test).\n", tickCount);

@@ -98,8 +98,7 @@ void mapPreviewPopupSetShowChange(bool show);
 struct ClientSim;
 /* Per-frame lobby context for start labels / click-to-claim. cs == NULL
  * disables the overlay. effectiveHost gates nothing here (labels are
- * read-only and claims are self-only this phase) but is stored for the
- * later host arm-and-click enhancement. The context is consumed and
+ * read-only and claims are self-only). The context is consumed and
  * cleared by each mapPreviewPopupRenderModal, so a frame that doesn't
  * set it leaves the overlay off — keeping a stale ClientSim pointer
  * from leaking into non-lobby callers of the popup. */
