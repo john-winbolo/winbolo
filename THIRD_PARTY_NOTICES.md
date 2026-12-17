@@ -10,10 +10,10 @@ that can be combined with it, except the Steamworks SDK, which is covered by
 ## Bolo graphics and sounds
 
 - Designs copyright 1987-1995 Stuart Cheshire. **Not licensed under the GPL.**
-- WinBolo's versions of them, including the high-resolution redraws, were made
-  by John Morrison from the original Bolo graphics and sounds. Because they
-  reproduce Stuart Cheshire's designs, they cannot be licensed without him,
-  and the GPL does not apply to them.
+- WinBolo's versions of them, including the high-resolution redraws and
+  greyscale versions, were made by John Morrison from the original Bolo
+  graphics and sounds. Because they reproduce Stuart Cheshire's designs, they
+  cannot be licensed without him, and the GPL does not apply to them.
 - Used with the permission of Stuart Cheshire, for distribution as part of
   WinBolo. This permission does not extend to any other use. If you
   distribute WinBolo or a modified version, these files remain Stuart
@@ -24,6 +24,7 @@ that can be combined with it, except the Steamworks SDK, which is covered by
   - `data/tile.bmp`, `data/tanks.bmp`, `data/pillbox.bmp`, `data/base.bmp`,
     `data/boats.bmp`, `data/items.bmp` and `data/skin.bmp`
   - every file in `data/svg/` (the high-resolution tiles and sprites)
+  - every image in `data/skins/classic-greyscale/` (the Classic Greyscale skin)
   - the game sounds in `data/sounds/`: `big_explosion_*`, `bubbles`,
     `farming_tree_*`, `hit_tank_*`, `man_building_*`, `man_dying_*`,
     `man_lay_mine_near`, `mine_explosion_*`, `shooting_*`, `shot_building_*`,
