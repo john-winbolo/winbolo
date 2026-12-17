@@ -43,6 +43,11 @@ typedef struct {
     /* The server's wide bulk receive ring, from an UPLOAD's a field
      * ((segment size << 20) | window; 0: none). May be NULL. */
     void (*bulkWide)(int srv, uint32_t wide);
+    /* True when the bulk sender of srv has no transfer in flight and the
+     * server has acknowledged every bulk byte. DONE waits for this: the
+     * server reads its control messages before its bulk data, so a DONE
+     * sent while the last piece is still on the way reaches it first. */
+    bool (*bulkAcked)(int srv);
 } HostRecIo;
 
 /* cacheDir: the brain cache ('/' separators). minFreeGb: record only while

@@ -830,8 +830,11 @@ static void upPiece(int srv) {
     size_t got;
 
     if (sv->fileIdx >= sv->fileCount) {
-        /* Every piece is queued: say so once the last one left. */
-        if (s_io.bulkIdle != NULL && !s_io.bulkIdle(srv)) return;
+        /* Every piece is queued: say so once the server has acknowledged
+         * the last one. Handed to the channel is not enough: a small block
+         * fits the channel's buffer at once, and the DONE would reach the
+         * server ahead of its only piece. */
+        if (s_io.bulkAcked != NULL && !s_io.bulkAcked(srv)) return;
         recSendEvt64(srv, BOT_HOST_REC_OP_DONE,
                      sv->upLowDisk ? BOT_HOST_REC_F_LOWDISK : 0, 0, 100,
                      (uint8_t)sv->bots, (uint8_t)sv->bots,

@@ -1029,6 +1029,13 @@ static bool recIoBulkSend(int srv, const BulkStreamHeader *h,
     return true;
 }
 
+/* Nothing of the recorder's bulk data is waiting to be sent or for the
+ * server's acknowledgement. */
+static bool recIoBulkAcked(int srv) {
+    if (!recIoBulkIdle(srv)) return false;
+    return channelBulkSendIdle(&servers[srv].mux);
+}
+
 static void recIoBulkWide(int srv, uint32_t wide) {
     HostServer *sv;
     uint32_t win = wide & 0xFFFFFu, seg = wide >> 20;
@@ -4400,7 +4407,8 @@ int main(int argc, char *argv[]) {
          * is turned on per block (its log goes into the block's folder);
          * the jsonl log is not recorded here. */
         static const HostRecIo io = { recIoSendEvent, recIoBulkIdle,
-                                      recIoBulkSend, recIoBulkWide };
+                                      recIoBulkSend, recIoBulkWide,
+                                      recIoBulkAcked };
         char recRoot[600];
         SDL_snprintf(recRoot, sizeof(recRoot), "%s/recordings", optCacheDir);
         luaBrainsSetDebugParts(0, 1, 1, 0);
@@ -4747,7 +4755,8 @@ bool botHostInprocStart(const BotHostEmbedConfig *cfg) {
          * one Bot Host at a time; if other bots must ever record in
          * another way at the same time, these need per-host options. */
         static const HostRecIo io = { recIoSendEvent, recIoBulkIdle,
-                                      recIoBulkSend, recIoBulkWide };
+                                      recIoBulkSend, recIoBulkWide,
+                                      recIoBulkAcked };
         char recRoot[600];
         luaBrainsGetDebugParts(&embedSavedParts[0], &embedSavedParts[1],
                                &embedSavedParts[2], &embedSavedParts[3]);
