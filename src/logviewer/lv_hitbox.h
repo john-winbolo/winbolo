@@ -339,8 +339,8 @@ static inline int lvHitboxBuilderReach(int shape, int pillRange) {
    its square solid. Every later version plays both. The engine has no
    version check (it always plays the new rules); this is only so the
    viewer draws an older recording as it was played. A development build
-   between 2.2.1 and the next release also reports 2.2.1, so its recordings
-   draw with the old rules. */
+   made between 2.2.1 and 2.2.2 also reports 2.2.1, so its recordings draw
+   with the old rules. */
 #define LV_HITBOX_SQUARE_HIT_MAJOR    2
 #define LV_HITBOX_SQUARE_HIT_MINOR    2
 #define LV_HITBOX_SQUARE_HIT_REVISION 2

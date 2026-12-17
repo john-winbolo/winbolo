@@ -46,11 +46,10 @@
  *
  *   lv_hitbox_square_hit_by_version - that the square a shell's hit changed
  *       on this frame is solid only in a recording of 2.2.2 or later
- *       (lvHitboxSquareHitForVersion). In a 2.2.1 recording it is
- *       open ground, as the hit box drew it before that rule: only a wall
- *       is solid.
- *       A pillbox the same way: in 2.2.1 every pill on the map is solid,
- *       dead or alive; in 2.2.2 a dead pill's square is open ground.
+ *       (lvHitboxSquareHitForVersion). In a 2.2.1 recording it is open
+ *       ground: only a wall is solid. A pillbox the same way: in 2.2.1
+ *       every pill on the map is solid, dead or alive; in 2.2.2 a dead
+ *       pill's square is open ground.
  *
  *   The tank test is also checked for the square of games before the
  *   circle, and against the size the outline is drawn at.
@@ -218,10 +217,9 @@ int run_lv_hitbox_sums(void) {
 
     /* The shot that turns a wall to rubble, on the square to his left: the
        blast at that square's middle, 128 from him on the first world unit of
-       his own square, does not catch him, as
-       for any hit on a wall. The same blast on rubble with no hit this frame
-       does. And the same shot on his own square catches him in its far
-       corner, 178 away. */
+       his own square, does not catch him, as for any hit on a wall. The same
+       blast on rubble with no hit this frame does. And the same shot on his
+       own square catches him in its far corner, 178 away. */
     {
         unsigned leftHit   = lvHitboxSquareSolid(false, true, true) ? SQ(0, 1) : 0;
         unsigned leftOpen  = lvHitboxSquareSolid(false, false, true) ? SQ(0, 1) : 0;
