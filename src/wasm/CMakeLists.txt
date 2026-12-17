@@ -280,7 +280,7 @@ set(GUI_SOURCES
     # lobby_players.cpp calls the Bot Host inside the client; the web client
     # runs no bots, so it takes the stubs (bothost_embed.h).
     ${SRC_ROOT}/bothost/bothost_embed_stub.c
-    # bothost_optout.c is the Max slots and Server bot slots text the lobby
+    # bothost_optout.c is the Max bots and Server max bots text the lobby
     # reads and saves; it has no system calls, so every client compiles it.
     ${SRC_ROOT}/bothost/bothost_optout.c
     ${SRC_ROOT}/gui/sdl3/dialogs/lobby/lobby_map_preview.cpp

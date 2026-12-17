@@ -311,7 +311,7 @@ bool playersSetPlayerName(ClientSim *csParam, GameSim *sim, players *plrs, BYTE 
         memcpy(args.otherCountry, args.playerCountry, sizeof(args.otherCountry));
         sim->callbacks.messageAdd(sim->callbacks.ctx, newsWireMessage, MESSAGE_NEWSWIRE, MESSAGE_CHANGENAME, &args);
       }
-      /* Update the name. Defense-in-depth bound (Phase 9 / Phase 5):
+      /* Update the name. Defense-in-depth bound:
        * upstream validators cap names at the wire size, but harden the
        * raw write against a future validator regression. */
       strncpy((*plrs)->item[playerNum].playerName, playerName, PLAYER_NAME_LAST);

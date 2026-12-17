@@ -42,6 +42,7 @@
 #include "transport_udp_server_internal.h" /* serverBotHostsShutdown */
 #include "brain_pack.h"      /* BRAIN_PACK_CAP_FULL_MAP */
 #include "server_bothost_hosting.h" /* serverBotHostSettingsApply */
+#include "server_sim_lifecycle.h" /* serverSimSetBotBrainPath */
 #include "loopback_harness.h"
 #include "test_harness.h"
 
@@ -833,7 +834,7 @@ static void bh_place_teardown(void) {
 
 /* In the lobby every seat on a host is bound (a seat is thinking there
  * only after its first input, and no input is taken outside a running
- * game). A player who lowers their host's Max slots from 4 to 1 in the
+ * game). A player who lowers their host's Max bots from 4 to 1 in the
  * lobby gets 3 of its 4 bots back on the server before the game starts. */
 int run_bot_host_lobby_lowered_slots_move_bound_bots(void) {
     BhFixture f;
@@ -867,7 +868,7 @@ int run_bot_host_lobby_lowered_slots_move_bound_bots(void) {
         bh_fixture_teardown(&f);
         UT_FAIL("a host with room for its 4 bound bots kept %d", bound);
     }
-    /* Max slots lowered to 1. */
+    /* Max bots lowered to 1. */
     hc->slots = 1;
     for (i = 0; i < 20; i++) {
         udpServer.tickCount++;

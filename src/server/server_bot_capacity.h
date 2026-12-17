@@ -5,9 +5,10 @@
  * The answer comes from the 2 s CPU speed test (src/cpu_speed) and the
  * capacity answer of the server's bot brain (brain_capacity.h), or from
  * -botcapacity N, which skips the test. It goes into the sim
- * (serverSimSetHostBotCapacity), which refuses lobby Add Bot requests past
- * it and tells clients the number in the lobby settings, and into
- * BotPoolStats.hostBotCapacity.
+ * (serverSimSetHostBotCapacity), which tells clients the number in the lobby
+ * settings, and into BotPoolStats.hostBotCapacity. The lobby takes no Add Bot
+ * while the test runs, unless a Bot Host has a slot; an Add Bot past the
+ * number is a warning only.
  *
  * The test runs once for each version: the first time a lobby starts. A
  * finished test is stored (cpu_speed_store.h; WINBOLO_CPU_SPEED_FILE puts
@@ -30,8 +31,8 @@ extern "C" {
 #endif
 
 /* Call once for each server, after the sim and its bot brain path are set
- * and before the first poll. override is the -botcapacity value (0..16), or -1 for none.
- * With an override the sim gets it at once and no test runs. */
+ * and before the first poll. override is the -botcapacity value (0..16), or
+ * -1 for none. With an override the sim gets it at once and no test runs. */
 void serverBotCapacityInit(ServerSim *sim, int override);
 
 /* Call from one thread only, outside the sim mutex: WinBoloDS on its tick

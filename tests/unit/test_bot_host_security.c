@@ -14,8 +14,8 @@
  *   3. bot_host_unculled_not_player: a bot that sees the whole map goes to
  *      a player's host only when that host said yes (BRAIN_PACK_CAP_
  *      FULL_MAP); a host that said no, or an older host, never gets one;
- *      it may go to a standalone host; an official-only host needs the
- *      brain in place.
+ *      it may go to a standalone host; an official-only host that sent no
+ *      brain note needs the brain in place.
  *   4. bot_host_rec_upload_asked: a recording upload is taken only for a
  *      block the server asked that host for.
  *   5. bot_host_salt_limit: a connection gets few same-computer salts, and

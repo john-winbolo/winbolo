@@ -10,8 +10,7 @@
  * ClientSim read are serialised even though the sim tick is on a
  * separate thread.
  *
- * Sanitizers should not flag the subscriber dispatch path. The test
- * is the canary the §3.4 / §3.0 audit hinges on — if a future change
+ * Sanitizers should not flag the subscriber dispatch path. If a future change
  * starts reaching into ClientSim state from a worker thread without
  * the lock, this is where it surfaces.
  */

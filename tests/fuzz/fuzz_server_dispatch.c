@@ -2,10 +2,10 @@
  *
  * Feeds attacker-controlled datagrams through serverProcessPacket (via the
  * WB_FUZZ-gated seam in transport_udp_server.c), exercising the whole packet
- * switch plus the hand-written count-loops and chunk reassembly that Cluster A
- * codegen did NOT touch — COMMAND_TICK, MAP_ACK, the reliable game/map event
+ * switch plus the hand-written count-loops and chunk reassembly that the wire
+ * codegen does NOT cover — COMMAND_TICK, MAP_ACK, the reliable game/map event
  * loops, and the lobby/map handlers. That hand-rolled residue is the highest
- * remaining over-read surface; this target is where §1.2 earns its keep.
+ * remaining over-read surface.
  *
  * The ServerSim is built once over a known-good map in LLVMFuzzerInitialize;
  * the seam runs socket-free and thread-free (sock = INVALID_SOCKET), so no

@@ -56,7 +56,7 @@ extern "C" {
 #include "../../../lang.h"       /* langGetText / langGetTextFmt / MessageArgs / STR_DLGLOBBY_* */
 #include "brain_capacity.h"   /* brainCapacityLookupName / AddState / NameFromPath */
 #include "../../../../common/wb_log.h"  /* WB_LOG_INFO — the CPU speed test's lines */
-#include "../../../../common/prefs.h"   /* prefsSetString — the saved Server bot slots */
+#include "../../../../common/prefs.h"   /* prefsSetString — the saved Server max bots */
 #include "../../../../bothost/bothost_optout.h"  /* SERVER_BOT_SLOTS_* — its saved text */
 #ifdef WINBOLO_CPU_SPEED_TEST
 #include "cpu_speed_store.h"     /* cpuSpeedBackground* — the lobby's speed test */
@@ -655,7 +655,7 @@ void lobbySendAddBotDebounced(ClientSim *cs,
     if (!cs) return;
     /* The buttons are off while the CPU speed test runs; a click queued
      * before they went off is refused here too. At the capacity (FULL) the
-     * add goes on: that is a warning only, on the Server bot slots box. */
+     * add goes on: that is a warning only, on the Server max bots box. */
     if (brainCapacityAddBlocks(lobbyAddBotState(cs, NULL))) return;
     /* Drop the call entirely if anything already added a bot this
      * frame — the visible button was probably stale-clicked. */
@@ -780,7 +780,7 @@ BrainCapacityAddState lobbyAddBotState(ClientSim *cs, int *capacityOut) {
     }
     bool measuring = false;
     int capacity = lobbyLocalBotCapacity(cs, &measuring);
-    /* The player's own Server bot slots (single player): the value to warn
+    /* The player's own Server max bots (single player): the value to warn
      * at, and the CPU speed test is not waited for. */
     if (clientSimIsSinglePlayer(cs)) {
         ServerSim *sim = gameFrontGetSinglePlayerServerSim();

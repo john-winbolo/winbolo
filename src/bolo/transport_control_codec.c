@@ -39,7 +39,7 @@
  *  of how its body uses the `recipient` argument. The
  *  carrier path encodes lazily at send time against the
  *  recipient's then-current state, so anything mutable
- *  matters for Phase 3+.
+ *  matters.
  *********************************************************/
 
 #include "transport_control_codec.h"
@@ -4439,8 +4439,8 @@ static bool decodeBotHostRecBytesBody(const uint8_t *buf, size_t len,
 }
 
 /* CTRL_BOT_HOST_BRAIN_NOTE body: [idx 1][status 1][serverBrain 1][gen 4]
- * [brain str]. Later bytes skipped. A row that is not a Bot Host row (and not the host's own
- * BOT_HOST_BRAIN_NOTE_IDX_SELF), or a status past
+ * [brain str]. Later bytes skipped. A row that is not a Bot Host row (and
+ * not the host's own BOT_HOST_BRAIN_NOTE_IDX_SELF), or a status past
  * BOT_HOST_BRAIN_NOTE_NONE, is refused. */
 #define BOT_HOST_BRAIN_NOTE_FIXED_LEN 7
 
@@ -5228,8 +5228,7 @@ static const ControlEncodeFn s_encoders[CTRL_EVENT_TYPE_COUNT] = {
 
 /* ================================================================
  * Body lookups — indexed by ControlEventType, 1:1 with s_encoders
- * above. Used by the reliable carrier path (Phase 4+); no callers
- * outside this file today. Same NULL slots as s_encoders for
+ * above. Used by the reliable carrier path. Same NULL slots as s_encoders for
  * variants that have no wire form (CTRL_MAP_DOWNLOAD_COMPLETE).
  * ================================================================ */
 

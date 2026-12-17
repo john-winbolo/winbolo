@@ -1394,7 +1394,7 @@ static const char *lobbySlotsBandTip(int band, bool haveLess,
     return band == SLOTS_BAND_LESS ? lessTip : limitedTip;
 }
 
-/* The Server bot slots row: how many bots the server runs in its own
+/* The Server max bots row: how many bots the server runs in its own
  * process. Values above the CPU test's recommendation show in their
  * capacity band's colour, in the list and on the closed box, with a
  * mouse-over warning. Read-only for a player who may not change the other
@@ -1560,7 +1560,7 @@ void lobbyRenderServerBotSlotsRow(ClientSim *cs, bool mayEdit) {
         SDL_strlcpy(overTip, both, sizeof(overTip));
     }
 
-    /* "Server bot slots:", with the colon added here as the Visibility
+    /* "Server max bots:", with the colon added here as the Visibility
      * row does, so the lang string stays the bare name. */
     char label[96];
     SDL_snprintf(label, sizeof(label), "%s:",

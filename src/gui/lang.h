@@ -464,9 +464,9 @@
 #define STR_DLGLOBBY_SPECTATORS_FMT         1848
 /* Sender-name tag prepended to a spectator's lobby chat line */
 #define STR_DLGLOBBY_SPECTATOR_TAG          1866
-/* Lobby list of the Bot Hosts that run the server's bots: header ({number}
- * = hosts), a row ({string1} = host name, {string2} = its state, {number} =
- * bots it runs, {number2} = bots it can run), and the states */
+/* A Bot Host row in System Info ({string1} = host name, {string2} = its
+ * state, {number} = bots it runs, {number2} = bots it can run), and the
+ * states, which the lobby's Bot Host rows show too */
 #define STR_DLGLOBBY_BOTHOST_ROW_FMT        3438
 #define STR_DLGLOBBY_BOTHOST_CONNECTED      3430
 #define STR_DLGLOBBY_BOTHOST_SYNCING_FMT    3431
@@ -519,7 +519,7 @@
 #define STR_DLGLOBBY_SERVER_BOT_SLOTS_NONE 3902
 #define STR_DLGLOBBY_SERVER_BOT_SLOTS_MEASURING 3903
 #define STR_DLGLOBBY_SERVER_BOT_SLOTS_TIP 3904
-/* A Bot Host row that gets 0 slots because it shares its computer with the
+/* A Bot Host row that runs no bots because it shares its computer with the
  * server ({string1} the row's name) or with another host ({string2}) */
 #define STR_DLGLOBBY_BOTHOST_SAME_SERVER 3905
 #define STR_DLGLOBBY_BOTHOST_SAME_HOST 3906
@@ -527,8 +527,9 @@
  * heading; a row ({string1} the row's name, {number} the free CPU percent
  * it tries to keep); its Max bots box: the label, the mouse-over on a
  * value above the bots its CPU estimate says fit (also the group's warning
- * while more bots run than all places have room for), and the mouse-over on the player's own row, another player's row and a Bot Host
- * program's row */
+ * while more bots run than all places have room for), and the mouse-over on
+ * the player's own row, another player's row and a Bot Host program's
+ * row */
 #define STR_DLGLOBBY_BOTHOSTS_NOTE 3931
 #define STR_DLGLOBBY_BOTHOST_MAX_LABEL 3933
 #define STR_DLGLOBBY_BOTHOST_MAX_OVER 3934
@@ -1749,7 +1750,7 @@
 #define STR_DLGSETTINGS_LANGUAGE_LBL        1187
 #define STR_DLGLANG_MIDGAME_NOTE            1188
 
-/* Hosted multiplayer / NAT traversal — Phase 1-4 networking work */
+/* Hosted multiplayer / NAT traversal */
 #define STR_DLGBROWSER_NEWGAME_PORTFWD_TIP  1189
 #define STR_GAMEFRONTERR_MAPLOAD            1190
 #define STR_GAMEFRONTERR_STARTSERVER        1191
@@ -1772,19 +1773,19 @@
 #define STR_DLGSETTINGS_USE_UPNP            1207
 #define STR_DLGSETTINGS_USE_NATTRAV         1208
 
-/* Player-name validation (Phase 2). */
+/* Player-name validation. */
 #define STR_NAME_INVALID_EMPTY              1209
 #define STR_NAME_INVALID_CHARS              1210
 #define STR_NAME_INVALID_MIXED_SCRIPTS      1211
 #define STR_NAME_INVALID_RESERVED_PREFIX    1212
 #define STR_NAME_INVALID_RESERVED_SUFFIX    1213
 
-/* Verified-priority collision policy (Phase 5). */
+/* Verified-priority collision policy. */
 #define STR_NAME_RENAMED_BY_VERIFIED        1215
 #define STR_NAME_TAKEN_BY_VERIFIED          1216
 #define STR_NAME_TAKEN_BY_OTHER_VERIFIED    1217
 
-/* Localized server→client messages (Phase 9d). Sent over the wire as
+/* Localized server→client messages. Sent over the wire as
  * langid + args by serverSendJoinReject / serverSendServerMessage so
  * each client renders in its own locale. */
 #define STR_REJECT_INCORRECT_PASSWORD       1218
@@ -1980,11 +1981,9 @@
 #define STR_DLGLOBBY_BOTCFG_CURRENTLY       1847
 
 /* Middle bot difficulty (wire value 1; Easy / Hard reuse 1337 / 1339).
- * 2172, not 2164: main's #323 claimed 2164 for STR_DLGPLAYERS_SELECT while
- * this branch was out, and the two defines live far enough apart in this
- * file that the merge kept both without a conflict. langGetText linear-scans
- * and returns the first hit, so the collision would have drawn the Players
- * panel's "Select:" as "Medium". The already-merged id keeps 2164. */
+ * 2172, not 2164: 2164 is STR_DLGPLAYERS_SELECT. langGetText linear-scans
+ * and returns the first hit, so sharing the id would draw the Players
+ * panel's "Select:" as "Medium". */
 #define STR_DLGLOBBY_BOTCFG_MEDIUM          2172
 
 /* Bot difficulty blurbs: tagline (leading token coloured) + description. */
@@ -4125,15 +4124,15 @@
  * team that the map's scenario does not allow (CMD_REJECT_SCENARIO_TEAM) */
 #define STR_DLGLOBBY_REJECT_SCENARIO_TEAM        3944
 
-/* The single player lobby's Server bot slots box (the bots of this
+/* The single player lobby's Server max bots box (the bots of this
  * computer): its mouse-over line ({number} = the brain's answer) and the
  * line for a value above that answer */
 #define STR_DLGLOBBY_LOCAL_BOT_SLOTS_TIP         3950
 #define STR_DLGLOBBY_LOCAL_BOT_SLOTS_OVER        3951
 
-/* The Settings dialog's Network tab: the Bot Host Max slots row (the same
- * setting as the lobby's Max slots box), its mouse-over line and its
- * "Auto" item */
+/* The Settings dialog's Network tab: the Bot Host Max bots row (the same
+ * setting as the lobby's Max bots box), its mouse-over line and its
+ * "Dynamic" item */
 #define STR_DLGSETTINGS_BOTHOST_MAX              3947
 #define STR_DLGSETTINGS_BOTHOST_MAX_TIP          3948
 #define STR_DLGSETTINGS_BOTHOST_MAX_AUTO         3949

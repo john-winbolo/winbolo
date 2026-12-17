@@ -68,8 +68,8 @@ extern "C" {
 #include "../../map_preview_popup.h"  /* mapPreviewPopupFocusMapSquare */
 #include "../../../../winbolonet/winbolonet_core.h"  /* winbolonetIsRunning */
 #include "../../../../bothost/bothost_embed.h" /* botHostEmbedGetStatus — this computer's own Bot Host */
-#include "../../../../bothost/bothost_optout.h" /* botHostMaxFormat — the saved Max slots */
-#include "../../../../common/prefs.h"           /* prefsSetString — the saved Max slots */
+#include "../../../../bothost/bothost_optout.h" /* botHostMaxFormat — the saved Max bots */
+#include "../../../../common/prefs.h"           /* prefsSetString — the saved Max bots */
 #if defined(WINBOLO_VOICE)
 #include "../../../voice.h"   /* voiceGetTalkingMap — lobby mic icons;
                                * the own-row voice sub-row's state */
@@ -1780,7 +1780,7 @@ void lobbyRenderTeamGroupedPlayers(ClientSim *cs,
             ImVec2 addBtnPos = ImGui::GetCursorScreenPos();
             /* Off, with the reason on mouse-over, while the CPU speed test
              * runs. Past the capacity it stays on: the warning is on the
-             * Server bot slots box. */
+             * Server max bots box. */
             const char *addBtnOffReason = lobbyAddBotOffReason(cs);
             bool addBtnPending = lobbyAddBotPending(cs) || addBtnOffReason != NULL;
             if (botsAllowed) {
@@ -2425,9 +2425,7 @@ void lobbyRenderTeamGroupedPlayers(ClientSim *cs,
                     if (botTex) {
                         /* THREE CHIPS, immediately right of the tank icon. The
                          * first is the bot badge that has always been here; the
-                         * other two are the difficulty, moved off the name tags
-                         * (Andrew: "moving the chips from the tag mode to be now
-                         * on the left side just to the right of the tank icon").
+                         * other two are the difficulty.
                          *
                          * A lit chip is the TEAM's colour — green for an ally,
                          * red for anyone else — so a run is all green or all red
@@ -2507,11 +2505,9 @@ void lobbyRenderTeamGroupedPlayers(ClientSim *cs,
                     }
                     /* The config gear, right after the bot badge — the same
                      * column and the same place in the run that a human row
-                     * puts the local player's voice gear (Andrew: "we might as
-                     * well match the bot positions with that"). It used to sit
-                     * in the ping column, a long way right of the human one,
-                     * which made two gears on adjacent rows read as unrelated
-                     * controls.
+                     * puts the local player's voice gear. In the ping column, a
+                     * long way right of the human one, two gears on adjacent
+                     * rows read as unrelated controls.
                      *
                      * Shown only to a client with lobby-edit authority (host /
                      * openHost / admin); anyone else gets no control rather
@@ -2858,11 +2854,9 @@ void lobbyRenderTeamGroupedPlayers(ClientSim *cs,
                  * abbreviations — "GH", three chips, a one-word mode — so the
                  * hover spells them out ("Codebase: GoalHunter").
                  *
-                 * This used to draw the hover as a PILL in the tag's own
-                 * colours. It read badly (Andrew: "the tag of 'Difficulty:
-                 * Easy' looks weird"), so it is now the same plain tooltip
-                 * every other control in the lobby uses. Call it straight after
-                 * the tag, while that tag is still the current item. */
+                 * The same plain tooltip every other control in the lobby
+                 * uses, not a pill in the tag's own colours. Call it
+                 * straight after the tag, while that tag is still the current item. */
                 auto tagTooltip = [&](const char *lbl) {
                     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", lbl);
                 };
@@ -2899,10 +2893,8 @@ void lobbyRenderTeamGroupedPlayers(ClientSim *cs,
                     if (showBotDetailTags && botModeTag[0]) {
                         /* The mode, when it is not the default one — one word
                          * ("Turtle"). Its own indigo, NOT the difficulty's
-                         * amber set it used to borrow: the difficulty tag sits
-                         * immediately beside it and is amber at Medium, so the
-                         * two ran together (Andrew: "the mode tag orangey is
-                         * the same as the medium tag orangey which looks bad").
+                         * amber set: the difficulty tag sits immediately beside it
+                         * and is amber at Medium, so the two would run together.
                          * Indigo is taken by nothing else in the run — host is
                          * yellow, admin teal, BOT blue-grey, difficulty
                          * green/amber/red. The brain's own tag is drawn
@@ -3804,9 +3796,7 @@ static void renderBotAiConfig(ClientSim *cs,
      * hide itself at one entry, on the reasoning that a one-entry dropdown
      * invites "what else is there?" — but players are going to be able to add
      * their own brains, and a control that appears only once a second one is
-     * installed is a control nobody knows to look for. Andrew: "we need a
-     * Codebase dropdown, even if it's only GoalHunter right now (we will
-     * allow users to add their own later)". */
+     * installed is a control nobody knows to look for. */
     bool  botCodeShown  = (bl->count > 0);
     const float comboW  = 240.0f * s;
     if (botCodeShown) {

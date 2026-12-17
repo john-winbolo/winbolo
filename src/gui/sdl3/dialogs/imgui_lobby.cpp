@@ -2739,7 +2739,7 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
             lobbyChooser()->focusedOnce = false;
         }
 
-        /* Map chooser sub-window (Phase 1). Rendered after the main
+        /* Map chooser sub-window. Rendered after the main
          * lobby End() so it's a top-level ImGui window that the user
          * can drag around freely. Only renders when s_chooser.open is
          * true, set by the "Choose Map" button on the Map tab.

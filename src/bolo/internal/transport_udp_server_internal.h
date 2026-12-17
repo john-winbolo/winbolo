@@ -418,7 +418,8 @@ typedef struct {
     /* Brain b of the current manifest runs from the host's install: its
      * pack request asked for no file and took every file from there. A
      * host that runs only official brains (-bothost-code official, or
-     * BRAIN_PACK_CAP_OFFICIAL_ONLY) is given only such brains' bots. */
+     * BRAIN_PACK_CAP_OFFICIAL_ONLY) is given only such brains' bots, and
+     * those brainNote below allows. */
     bool     brainInPlace[BRAIN_SYNC_MAX_BRAINS];
     /* Brain b's PACK_REQ was taken for the current list: a repeat is
      * dropped. */
@@ -673,7 +674,7 @@ typedef struct UdpServerState {
      * fired by serverSimRegisterSubscriber, so one carrier datagram
      * packs all replayed events instead of one per event.  Set/cleared
      * by the UDP server around the register call; consumed by the
-     * carrier path (Phase 5).  Unused in Phase 3. */
+     * carrier path. */
     bool                    controlSyncInProgress[MAX_TANKS];
     /* Slots that overflowed their control-event queue inside a deliver
      * callback (mid-publish) and need a deferred disconnect. The disconnect

@@ -1021,7 +1021,7 @@ static void serverSimSyncSubscriber(
     serverSimFillLobbySettingsEvent(sim, &evt);
     deliver(ctx, &evt);
 
-    /* The lobby's Server bot slots, after the settings (an older client
+    /* The lobby's Server max bots, after the settings (an older client
      * skips it). */
     serverSimFillServerBotSlotsEvent(sim, &evt);
     deliver(ctx, &evt);

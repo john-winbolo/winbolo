@@ -1004,8 +1004,8 @@ static int logSerializeEvent(logitem itemNum, BYTE opt1, BYTE opt2, BYTE opt3, B
     out[off++] = (BYTE)(short1 & 0xFF);
     break;
   case log_SpectatorChat:
-    /* Format-reserved (no emitter yet): sender spectator slot + pascal-string
-       message. Mirrors log_MessageAll so the on-disk shape is locked now. */
+    /* A spectator's lobby chat line: sender spectator slot + pascal-string
+       message, the same shape as log_MessageAll. */
     out[off++] = log_SpectatorChat;
     out[off++] = opt1;
     wordsLen = (unsigned short)((BYTE)words[0]) + 1;

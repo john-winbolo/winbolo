@@ -1204,8 +1204,8 @@ bool gameFrontWasmStart(const char *cmdLine, keyItems *keys,
        * its join. They are in force already and this changes nothing. */
       serverSimScenarioApplyLobbyRules(wasmServerSim);
     }
-    /* Phase 2: connect registers the auto-subscriber. Clear the
-     * legacy handle so the teardown path's unregister is a no-op. */
+    /* Connect registers the auto-subscriber. Clear this
+     * handle so the teardown path's unregister is a no-op. */
     wasmControlSub = SUBSCRIBER_HANDLE_INVALID;
     printf("[WASM] Single-player ServerSim ready\n");
   }

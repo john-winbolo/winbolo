@@ -19,7 +19,7 @@
  * Name:          game_view
  * Filename:      game_view.c
  * Purpose:
- *   Phase D of plans/ctrailer.md — drives the live game's
+ *   Drives the live game's
  *   render path (mapview.c + sdl3draw_status.c) from the
  *   standalone LogViewer's replayed state. Output is
  *   pixel-identical to live-game footage of the same map.
@@ -1157,7 +1157,7 @@ void lv_drawGameViewFrame(void *screenView, void *mineView,
                       (int)lv_gameViewGetDeaths(camera));
 
   /* Step 14 — tank labels for every visible non-camera, in-use, alive
-   * tank (decision §2: "other tanks only" — camera tank's name is
+   * tank (other tanks only: the camera tank's name is
    * already in the tanks status panel). Strategy (i): walk
    * lv_playersIsInUse + lv_playersGetTankDetails directly. */
   {

@@ -326,7 +326,7 @@ static int              manualProbeWaitTicks = 0;
 #define MANUAL_PROBE_TIMEOUT_TICKS 100   /* 2 s @ 50 Hz */
 
 /* 1500 slices @ ~50Hz (SERVER_TICK_LENGTH = 20ms) ≈ 30s.  After this many
- * ticks without a successful libplum mapping, give up and let Phase 2d's
+ * ticks without a successful libplum mapping, give up and let the
  * lobby UI surface the "could not open port automatically" state. */
 #define NAT_PORTMAP_TIMEOUT_TICKS 1500
 
