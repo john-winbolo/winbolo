@@ -22,7 +22,8 @@
 -- What is counted (the scenario API, on_built / on_lgm_died / on_tank_hit
 -- and the tiles of the 8 pad ring squares):
 --   builds   on_built "building" on a pad ring square, the tank on the pad
---            area (within 1 square of the pad: a shell hit shoves it)
+--            area (within 1 square of the pad: a shell hit shoves it); the
+--            first ring wall counts wherever the tank is (wall before pad)
 --   repairs  a ring square that was a half wall made whole (the engine
 --            says "building"; watch_ring's tile before tells), pad area
 --   harvests on_built "trees" with the tank on the pad area (a sustain
@@ -98,6 +99,17 @@ function on_built(g, p, action, x, y, scripted)
   local t = g.tank(p0)
   local near = t and math.abs(t.mx - PAD[1]) <= 1 and math.abs(t.my - PAD[2]) <= 1
   local k = near and ring_key(x, y)
+  local far_first = false
+  -- the first ring wall counts wherever the tank is: SHIELD_WALL_BEFORE_PAD
+  -- builds it before the tank drives onto the pad (a half wall made whole
+  -- is a repair, never a first wall)
+  if not k and action == "building" and not A.first_wall then
+    local kf = ring_key(x, y)
+    if kf and not (A.ring[kf] and A.ring[kf]:sub(1, #tostring(g.TERRAIN.half_building) + 1)
+                   == tostring(g.TERRAIN.half_building) .. "/") then
+      k, far_first = kf, true
+    end
+  end
   if A.trip then A.trip.acts = A.trip.acts + 1; A.trip.what = (A.trip.what or "") .. action .. " " end
   if k and action == "road" then A.ring_roads = A.ring_roads + 1 end
   if action == "trees" and near then
@@ -121,7 +133,7 @@ function on_built(g, p, action, x, y, scripted)
     A.other_built = A.other_built + 1
   end
   g.log(string.format("BSV2_BUILT t=%d %s (%d,%d)%s tank=(%s,%s) arm=%s trees=%s",
-    g.tick(), action, x, y, k and " ring" or "", tostring(t and t.mx), tostring(t and t.my),
+    g.tick(), action, x, y, k and (far_first and " ring first_far" or " ring") or "", tostring(t and t.mx), tostring(t and t.my),
     tostring(t and t.armour), tostring(t and t.trees)))
 end
 
