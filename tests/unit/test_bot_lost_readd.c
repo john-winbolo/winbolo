@@ -255,3 +255,34 @@ int run_bot_lost_readd_rotation(void) {
     if (fail != NULL) UT_FAIL("%s", fail);
     return 0;
 }
+
+/* A player took the bot's name while it was out: the bot stays out, so no
+ * two tanks share a name, and it is not kept for another try. */
+int run_bot_lost_readd_name_taken(void) {
+    const char *fail = NULL;
+    ServerSim *sim = lr_make_sim(true);
+    UT_ASSERT(sim != NULL);
+    ut_brain_stub_arm(true);
+    ut_brain_stub_lua(true);
+    threadsWaitForMutex();
+    serverSimAddPlayer(sim, LR_HUMAN, "Person", false);
+    if (!lr_add_bot(sim, LR_BOT, "Lost")) fail = "setup: the bot was not added";
+    if (fail == NULL) {
+        serverSimStartGame(sim);
+        botManagerLoseBot(sim, LR_BOT);
+        serverSimAddPlayer(sim, 6, "Lost", false);
+        serverSimReturnToLobby(sim);
+        if (lr_count_named(sim, "Lost") != 1) {
+            fail = "the bot came back under a name a player has";
+        } else if (botManagerIsBot(sim, LR_BOT) || serverSimIsBot(sim, 6)) {
+            fail = "the bot came back, or took the player's seat";
+        } else if (botManagerLostCount(sim) != 0) {
+            fail = "a bot whose name was taken was kept for another try";
+        }
+    }
+    threadsReleaseMutex();
+    serverSimDestroy(sim);
+    ut_brain_stub_arm(false);
+    if (fail != NULL) UT_FAIL("%s", fail);
+    return 0;
+}

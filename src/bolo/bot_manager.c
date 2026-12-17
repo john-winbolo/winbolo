@@ -865,9 +865,11 @@ bool botManagerSetBrainIdx(ServerSim *sim, BYTE playerNum,
     if (SDL_strcasecmp(sim->botMgr.bots[playerNum].brainPath, brainPath) == 0) {
         return true;
     }
-    if (sim->botMgr.bots[playerNum].remote) {
-        /* The brain is on a Bot Host. The path is the seat's record; the
-           Bot Host side sees it change and has the host rebuild. */
+    if (sim->botMgr.bots[playerNum].remote ||
+        sim->botMgr.bots[playerNum].waitHost) {
+        /* The brain is on a Bot Host, or waits for one and is never built
+           here. The path is the seat's record; the Bot Host side sees it
+           change and has the host rebuild, or builds it there first. */
         SDL_strlcpy(sim->botMgr.bots[playerNum].brainPath, brainPath,
                     sizeof(sim->botMgr.bots[playerNum].brainPath));
         return true;

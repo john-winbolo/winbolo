@@ -1356,8 +1356,8 @@ int run_bot_host_child_lost_holds_seats(void) {
             fail = "the bot that left was not kept to come back";
         }
     }
-    /* A seat that comes back from the other host while the child is lost
-     * leaves the game too: it is held, then removed. */
+    /* A waiting seat whose offer to the other host ends (refused, or never
+     * connected) while the child is lost leaves the game too. */
     if (fail == NULL) {
         f.sim->botMgr.bots[1].held = true;
         f.sim->botMgr.bots[1].waitHost = true;
@@ -1525,5 +1525,39 @@ int run_bot_host_held_seat_brakes(void) {
     UT_ASSERT_MSG(held == INPUT_BTN_DECEL,
                   "a held bot's tank kept keys 0x%02x (want the brake 0x%02x)",
                   (unsigned)held, (unsigned)INPUT_BTN_DECEL);
+    return 0;
+}
+
+/* A lobby brain change on a seat that waits for a Bot Host builds no brain
+ * in the server's process: the seat keeps the new path, and the host that
+ * takes it builds that brain. */
+int run_bot_host_held_seat_brain_change(void) {
+    BhFixture f;
+    const char *fail = NULL;
+    if (bh_fixture_setup(&f) != 0) {
+        bh_fixture_teardown(&f);
+        return 1;
+    }
+    bh_child_setup(&f);
+    transportUdpServerDsChildEnd(f.sim, "test: the child crashed");
+    ut_brain_stub_arm(true);
+    ut_brain_stub_lua(true);
+    SDL_strlcpy(f.sim->botMgr.bots[1].brainPath, "brains/Other/init.lua",
+                sizeof(f.sim->botMgr.bots[1].brainPath));
+    if (!botManagerIsWaitingHost(f.sim, 1)) {
+        fail = "setup: the bot does not wait for a Bot Host";
+    } else if (!botManagerSetBrainIdx(f.sim, 1, 0xFF)) {
+        fail = "the brain change of a waiting seat was refused";
+    } else if (f.sim->botMgr.bots[1].brain.L != NULL) {
+        fail = "a brain change built a waiting seat's brain in the server";
+    } else if (strcmp(f.sim->botMgr.bots[1].brainPath,
+                      "brains/GoalHunter/init.lua") != 0) {
+        fail = "the waiting seat did not keep the new brain's path";
+    } else if (!botManagerIsWaitingHost(f.sim, 1)) {
+        fail = "the brain change ended the seat's wait for a Bot Host";
+    }
+    ut_brain_stub_arm(false);
+    bh_child_teardown(&f);
+    if (fail != NULL) UT_FAIL("%s", fail);
     return 0;
 }

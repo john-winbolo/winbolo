@@ -536,8 +536,20 @@ void serverSimReAddLostBots(ServerSim *sim) {
     for (i = 0; i < n; i++) {
         const BotLostSeat *e = botManagerLostGet(sim, i);
         LobbyBotConfig *cfg;
+        char name[PLAYER_NAME_LEN];
         int slot;
         if (e == NULL) continue;
+        /* Never a second tank of one name: a player who joined, or a bot
+           added, while it was out may have taken it. The Add Bot and the
+           join refuse a name in use too. */
+        SDL_strlcpy(name, e->name, sizeof(name));
+        if (name[0] == '\0' || playersNameTaken(&sim->sim.plyrs, name)) {
+            fprintf(stderr, "[bothost] bot \"%s\" stays out: another player "
+                            "or bot has its name now\n", e->name);
+            WB_LOG_WARN(WB_LOG_CAT_SERVER, "[bothost] bot \"%s\" stays out: "
+                        "its name is taken", e->name);
+            continue;
+        }
         /* Never in front of anyone: the same seat only when nobody took it. */
         slot = e->slot;
         if (slot >= MAX_TANKS || sim->playerConnected[slot] ||

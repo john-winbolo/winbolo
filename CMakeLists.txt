@@ -6736,6 +6736,7 @@ set(_unit_test_names
     bot_host_child_lost_holds_seats
     bot_host_child_given_up_runs_in_process
     bot_host_held_seat_brakes
+    bot_host_held_seat_brain_change
     bot_host_server_stop_takes_bots_back
     bot_host_hosted_game_takes_player_hosts
     bot_host_hosted_game_sends_player_ticket
@@ -6793,6 +6794,7 @@ set(_unit_test_names
     bot_lost_readd_lobby
     bot_lost_readd_seat_taken
     bot_lost_readd_rotation
+    bot_lost_readd_name_taken
     bot_host_child_lost_scenario_seat
     bot_host_child_lost_readd_stays
     bothost_child_machine_id

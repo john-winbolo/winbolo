@@ -183,8 +183,9 @@ brains with no operating system sandbox.
 
 The dedicated server's child (`WinBoloDS`) is started again 2 s after it
 ends by itself: a crash, a memory limit, a hang, or a bot loop that stopped
-(see below). The server also drops the child when it sends nothing for 5 s.
-In each case:
+(see below). The server also drops the child when it sends nothing for 5 s;
+a child that still runs joins again by itself, and one that has not done so
+30 s later is ended by the server, which counts as a crash. In each case:
 
 - The child's bots keep their seats, names and scores, but get no brain in
   the server's process. The server brakes their tanks: they do not drive,
@@ -202,8 +203,9 @@ In each case:
   server goes back to the lobby, or, with `-nolobby -maprotate`, when the
   next map starts. Each has its name, brain, team, mode, difficulty and the
   rest of its settings, in its old slot if that is free, else in another
-  free slot. With no free slot it stays out, and the server prints one line.
-  It never takes a player's slot. A bot that a player, the operator or a
+  free slot. With no free slot, or when another player or bot has its name
+  now, it stays out, and the server prints one line. It never takes a
+  player's slot. A bot that a player, the operator or a
   scenario removed does not come back. A scenario's own bot seat does not
   leave: it goes back to an empty seat the scenario fills again. A server
   that goes back to the lobby empty, after its last player left, drops
