@@ -673,6 +673,7 @@ static const UnitTestEntry s_tests[] = {
     { "bot_host_fit_info_kept_while_nothing_changes", run_bot_host_fit_info_kept_while_nothing_changes },
     { "bot_host_fit_info_none_without_host", run_bot_host_fit_info_none_without_host },
     { "bot_host_fit_info_built_again_on_each_change", run_bot_host_fit_info_built_again_on_each_change },
+    { "bot_host_bind_refused_when_subscribers_full", run_bot_host_bind_refused_when_subscribers_full },
     { "bot_host_info_host_name", run_bot_host_info_host_name },
     { "bot_host_target_ms", run_bot_host_target_ms },
     { "bot_host_embed_budget", run_bot_host_embed_budget },

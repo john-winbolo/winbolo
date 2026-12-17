@@ -3940,11 +3940,32 @@ void serverBindBotSlot(ServerSim *sim, const BoloAddr *fromAddr,
         }
         udpServer.compressedMapSize = (uint32_t)mapLen;
     }
-    serverSendJoinAccept(s, sim, fromAddr);
 
+    /* Registered before the accept goes out, so a full subscriber table
+     * refuses the connection instead of accepting one that would get no
+     * control event. The replay is queued on the channel and not flushed
+     * while controlSyncInProgress is set, so it still follows the accept. */
     udpServer.controlSyncInProgress[s] = true;
     c->controlSub = serverSimRegisterSubscriber(sim, udpClientDeliverControl, c);
     udpServer.controlSyncInProgress[s] = false;
+    if (c->controlSub == SUBSCRIBER_HANDLE_INVALID) {
+        c->connected = false;
+        c->botSlot = false;
+        c->connId = 0;
+        channelMuxInit(&udpServer.channelMux[s]);
+        serverSimSetShadowCulled(sim, (BYTE)s, false);
+        serverSimShadowSeed(sim, (BYTE)s);
+        serverSendJoinReject(fromAddr, STR_REJECT_SERVER_FULL, 0, NULL);
+        fprintf(stderr, "[bothost] bot %d \"%s\" connection refused: the "
+                        "control subscriber table is full\n",
+                s, botSeatName(sim, s));
+        WB_LOG_WARN(WB_LOG_CAT_NET, "[bothost] bot %d connection refused: "
+                    "subscriber table full", s);
+        botSeatFallBack(sim, s, "its connection could not be registered",
+                        true);
+        return;
+    }
+    serverSendJoinAccept(s, sim, fromAddr);
     botSlotSendAlliances(sim, s);
     if (serverSimGetState(sim) != serverStateRunning) {
         transportUdpServerFlushChannel(s);

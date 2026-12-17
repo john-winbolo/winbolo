@@ -1206,3 +1206,60 @@ done:
     if (fail != NULL) UT_FAIL("%s", fail);
     return 0;
 }
+
+/* A bot's connection that cannot be registered on the control bus is
+ * refused before the accept goes out, and the bot stays on the server:
+ * the client slot is free again and the seat is back in-process. */
+static void bh_noop_deliver(void *ctx, const struct ControlEvent *evt) {
+    (void)ctx;
+    (void)evt;
+}
+
+int run_bot_host_bind_refused_when_subscribers_full(void) {
+    BhFixture f;
+    BotHostConn *hc = &udpServer.botHosts[0];
+    SubscriberHandle held[2 * MAX_TANKS + 1 + MAX_SPECTATORS + 1];
+    uint8_t token[JOIN_BOT_SLOT_TOKEN_LEN];
+    BoloAddr from;
+    int n = 0, i;
+    bool connected, botSlot;
+    uint8_t state;
+    if (bh_fixture_setup(&f) != 0) {
+        bh_fixture_teardown(&f);
+        return 1;
+    }
+    bh_place_setup(&f, 4);
+    UT_ASSERT(boloAddrParse("127.0.0.1:27500", 1, &from));
+    hc->addr = from;
+    memset(&udpServer.clients[2], 0, sizeof(udpServer.clients[2]));
+    udpServer.clients[2].controlSub = SUBSCRIBER_HANDLE_INVALID;
+    for (i = 0; i < JOIN_BOT_SLOT_TOKEN_LEN; i++) token[i] = (uint8_t)(i + 1);
+    udpServer.botSeats[2].state = BOT_SEAT_PENDING;
+    udpServer.botSeats[2].host = 0;
+    memcpy(udpServer.botSeats[2].token, token, sizeof(token));
+    while (n < (int)(sizeof(held) / sizeof(held[0]))) {
+        SubscriberHandle hh =
+            serverSimRegisterSubscriber(f.sim, bh_noop_deliver, NULL);
+        if (hh == SUBSCRIBER_HANDLE_INVALID) break;
+        held[n++] = hh;
+    }
+
+    serverBindBotSlot(f.sim, &from, token, (int)sizeof(token), 0);
+    connected = udpServer.clients[2].connected;
+    botSlot = udpServer.clients[2].botSlot;
+    state = udpServer.botSeats[2].state;
+
+    for (i = 0; i < n; i++) serverSimUnregisterSubscriber(f.sim, held[i]);
+    udpServer.clients[2].connected = false;
+    udpServer.clients[2].botSlot = false;
+    bh_place_teardown();
+    bh_fixture_teardown(&f);
+    UT_ASSERT_MSG(!connected && !botSlot,
+                  "a bot connection with no control subscription was "
+                  "accepted (connected=%d botSlot=%d)", (int)connected,
+                  (int)botSlot);
+    UT_ASSERT_MSG(state == BOT_SEAT_LOCAL,
+                  "the refused bot's seat is in state %d, not back on the "
+                  "server", (int)state);
+    return 0;
+}

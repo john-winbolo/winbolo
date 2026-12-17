@@ -45,10 +45,12 @@
  * shared accumulator/timeline types, defined in round_stats.h (included above)
  * so the offline log viewer rebuilds them from the same records. */
 
-/* Control-event subscriber capacity: one slot per tank, one for the local
- * host/SP ClientSim, plus one per possible spectator. Single source of truth
- * for both the subscriber arrays below and every loop bound in server_sim.c. */
-#define SUBSCRIBER_SLOT_COUNT (MAX_TANKS + 1 + MAX_SPECTATORS)
+/* Control-event subscriber capacity: two slots per tank, one for the local
+ * host/SP ClientSim, plus one per possible spectator. A bot whose brain runs
+ * on a Bot Host holds two subscriptions: the in-process bot keeps its own and
+ * the host's bot connection adds a second. Single source of truth for both
+ * the subscriber arrays below and every loop bound in server_sim.c. */
+#define SUBSCRIBER_SLOT_COUNT (2 * MAX_TANKS + 1 + MAX_SPECTATORS)
 
 /* Cap on the current-session lobby-chat catch-up buffer (oldest dropped). */
 #define LOBBY_CHAT_BUFFER_MAX 200

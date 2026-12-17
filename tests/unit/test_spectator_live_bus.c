@@ -15,8 +15,8 @@
  *                          allowlist: player-targeted variants hold the
  *                          spectator's control seq; broadcast lobby control and
  *                          0xFF chat advance it.
- *   subscriber_capacity  — MAX_TANKS + MAX_SPECTATORS subscribers all register
- *                          (guards the SUBSCRIBER_SLOT_COUNT bump); past
+ *   subscriber_capacity  — 2 * MAX_TANKS + MAX_SPECTATORS subscribers all
+ *                          register (guards SUBSCRIBER_SLOT_COUNT); past
  *                          capacity returns SUBSCRIBER_HANDLE_INVALID, never a
  *                          silent drop.
  *   roster_to_spectators — the enumerator seeds the spectator roster into every
@@ -414,8 +414,8 @@ static void lbNoopDeliver(void *ctx, const struct ControlEvent *evt) {
 
 int run_spectator_subscriber_capacity(void) {
     ServerSim *sim = ut_make_running_sim("Cap");
-    const int cap = MAX_TANKS + 1 + MAX_SPECTATORS;   /* SUBSCRIBER_SLOT_COUNT */
-    SubscriberHandle handles[MAX_TANKS + 1 + MAX_SPECTATORS];
+    const int cap = 2 * MAX_TANKS + 1 + MAX_SPECTATORS;   /* SUBSCRIBER_SLOT_COUNT */
+    SubscriberHandle handles[2 * MAX_TANKS + 1 + MAX_SPECTATORS];
     int n = 0, i;
 
     UT_ASSERT_MSG(sim != NULL, "ut_make_running_sim returned NULL");
@@ -425,10 +425,10 @@ int run_spectator_subscriber_capacity(void) {
         if (hh == SUBSCRIBER_HANDLE_INVALID) break;
         handles[n++] = hh;
     }
-    UT_ASSERT_MSG(n >= MAX_TANKS + MAX_SPECTATORS,
+    UT_ASSERT_MSG(n >= 2 * MAX_TANKS + MAX_SPECTATORS,
                   "only %d subscribers registered; expected >= %d "
                   "(SUBSCRIBER_SLOT_COUNT bump missing?)",
-                  n, MAX_TANKS + MAX_SPECTATORS);
+                  n, 2 * MAX_TANKS + MAX_SPECTATORS);
     /* Past capacity returns INVALID, not a silent drop. */
     UT_ASSERT_MSG(serverSimRegisterSubscriber(sim, lbNoopDeliver, NULL)
                   == SUBSCRIBER_HANDLE_INVALID,
