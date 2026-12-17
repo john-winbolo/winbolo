@@ -202,9 +202,14 @@ typedef struct {
      * held is true when the seat came back from a Bot Host and the
      * in-process build failed: the seat keeps its tank, its name and its
      * stats, thinks nothing, and is built again at the next round start.
+     * waitHost is true for a held seat whose Bot Host was the server's own
+     * child and was lost (a crash, a stall, a link timeout): its brain is
+     * never built here, not at a round start either. It waits for the
+     * child or another Bot Host to take it, or leaves the game.
      * remoteStats is the last CMD_BOT_STATS the host sent for the seat. */
     bool            remote;
     bool            held;
+    bool            waitHost;
     bool            remoteStatsValid;
     CmdBotStats     remoteStats;
 } BotContext;
@@ -470,6 +475,17 @@ bool botManagerDefaultDebugMode(const struct ServerSim *sim);
 bool botManagerIsHeld(const struct ServerSim *sim, BYTE playerNum);
 bool botManagerSetRemote(struct ServerSim *sim, BYTE playerNum);
 bool botManagerClearRemote(struct ServerSim *sim, BYTE playerNum);
+/* The seat's host was the server's own child, which was lost: the seat
+ * leaves its host but no brain is built here. It is held with waitHost
+ * (no brain, the server brakes its tank) until a host takes it
+ * (botManagerSetRemote) or it is removed. False when it was not remote. */
+bool botManagerHoldRemote(struct ServerSim *sim, BYTE playerNum);
+/* True for a seat held by botManagerHoldRemote. */
+bool botManagerIsWaitingHost(const struct ServerSim *sim, BYTE playerNum);
+/* A seat held by botManagerHoldRemote gets its brain here after all (the
+ * server's child cannot start at all now). False when it was not waiting
+ * or the build failed (it stays held to the next round start). */
+bool botManagerBuildWaiting(struct ServerSim *sim, BYTE playerNum);
 void botManagerSetRemoteStats(struct ServerSim *sim, BYTE playerNum,
                               const CmdBotStats *st);
 const char *botManagerGetBrainPath(const struct ServerSim *sim,

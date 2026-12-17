@@ -132,6 +132,7 @@ extern "C" {
 #define BOT_HOST_CHILD_EXIT_NO_MEM   4  /* --test-alloc-mb: memory refused */
 #define BOT_HOST_CHILD_EXIT_SANDBOX  5  /* it is not in its sandbox */
 #define BOT_HOST_CHILD_EXIT_DENIED   6  /* a --test-* access was refused */
+#define BOT_HOST_CHILD_EXIT_STALLED  7  /* its bot loop stopped (a crash) */
 
 #define BOT_HOST_CHILD_MAX_ARGS 64
 
@@ -151,6 +152,30 @@ extern "C" {
  * BOT_HOST_CHILD_STATUS_WAIT_MS or more before nowMs (the 32-bit time
  * wraps). */
 bool botHostChildStatusLate(uint32_t lastMs, uint32_t nowMs);
+
+/* The child's watch on its own bot loop. The status lines come from the
+ * child's main thread, which runs on while the host's thread is stuck (a
+ * brain think that never returns), so the game cannot see that. The main
+ * thread reads the host's progress count (botHostInprocProgress) each pass:
+ * when it has not changed for BOT_HOST_CHILD_STALL_MS of the main thread's
+ * own running time, the child writes one log line and ends with
+ * BOT_HOST_CHILD_EXIT_STALLED, which the game counts as a crash. Each pass
+ * counts at most BOT_HOST_CHILD_STALL_PASS_MS, so a computer that slept
+ * (one long pass) does not end it. */
+#define BOT_HOST_CHILD_STALL_MS       20000u
+#define BOT_HOST_CHILD_STALL_PASS_MS  100u
+
+typedef struct {
+    bool     have;      /* progress holds a reading */
+    uint32_t progress;  /* the last count read */
+    uint32_t stillMs;   /* running time since it last changed */
+} BotHostChildStall;
+
+void botHostChildStallInit(BotHostChildStall *s);
+/* One pass of the main thread, passMs after the last: true when the loop
+ * has stalled. */
+bool botHostChildStallStep(BotHostChildStall *s, uint32_t progress,
+                           uint32_t passMs);
 /* How long a kill waits for the child to end. A child that has not ended
  * by then is reaped later (botHostChildClientPoll), so no caller waits
  * longer than this for a kill. */

@@ -934,10 +934,10 @@ static void serverLifecycleRotateRound(ServerSim *sim) {
    * freshly-loaded world, recreate their tanks and reset brain state. Mirrors
    * the countdown->running transition's botManagerOnGameStart call — the
    * no-lobby rotation path skips that transition, so it must do this itself, or
-   * a -maprotate -bots server would keep stale round-1 bot state. */
-  if (serverSimGetNumBots(sim) > 0) {
-    botManagerOnGameStart(sim);
-  }
+   * a -maprotate -bots server would keep stale round-1 bot state. Called with
+   * no bots too: it counts the game start (botManagerGameStarts), which the
+   * server's Bot Host child waits for after it was lost for a game. */
+  botManagerOnGameStart(sim);
 
   /* WBN session rotation around the round-log upload. End the finished round's
    * session (server/quit) so WBN accepts the upload against the still-live

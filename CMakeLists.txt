@@ -6729,6 +6729,9 @@ set(_unit_test_names
     bot_host_team_msg_fanout
     bot_host_ping_gap
     bot_host_remote_seat_stays_bot
+    bot_host_child_lost_holds_seats
+    bot_host_child_given_up_runs_in_process
+    bot_host_held_seat_brakes
     bot_host_server_stop_takes_bots_back
     bot_host_hosted_game_takes_player_hosts
     bot_host_hosted_game_sends_player_ticket
@@ -6781,6 +6784,7 @@ set(_unit_test_names
     bothost_child_relay
     bothost_child_relay_stop_with_frames_queued
     bothost_child_silent_child_is_ended
+    bothost_child_stall_rule
     bothost_child_machine_id
     bothost_child_no_unsafe
     bothost_child_copy_tree

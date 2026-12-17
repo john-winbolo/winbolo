@@ -2258,3 +2258,39 @@ int run_bothost_child_silent_child_is_ended(void) {
     UT_ASSERT_MSG(!st.running, "a silent child still counts as running");
     return 0;
 }
+
+/* The child's watch on its bot loop (botHostChildStallStep): a progress
+ * count that does not change for BOT_HOST_CHILD_STALL_MS of the main
+ * thread's running time is a stall. Each pass counts at most
+ * BOT_HOST_CHILD_STALL_PASS_MS, so one long pass (the computer slept) is
+ * no stall, and any change starts the count again. */
+int run_bothost_child_stall_rule(void) {
+    BotHostChildStall s;
+    uint32_t t;
+
+    botHostChildStallInit(&s);
+    /* The first reading only sets the count. */
+    UT_ASSERT(!botHostChildStallStep(&s, 5u, 60000u));
+    /* One very long pass counts as one capped pass. */
+    UT_ASSERT(!botHostChildStallStep(&s, 5u, 60000u));
+    UT_ASSERT(s.stillMs == BOT_HOST_CHILD_STALL_PASS_MS);
+    /* 10 ms passes up to just under the limit: no stall. */
+    for (t = s.stillMs; t + 10u < BOT_HOST_CHILD_STALL_MS; t += 10u) {
+        UT_ASSERT(!botHostChildStallStep(&s, 5u, 10u));
+    }
+    /* A change starts again. */
+    UT_ASSERT(!botHostChildStallStep(&s, 6u, 10u));
+    UT_ASSERT(s.stillMs == 0u);
+    for (t = 0; t + 10u < BOT_HOST_CHILD_STALL_MS; t += 10u) {
+        UT_ASSERT(!botHostChildStallStep(&s, 6u, 10u));
+    }
+    UT_ASSERT_MSG(botHostChildStallStep(&s, 6u, 10u),
+                  "no stall after %u ms with no progress",
+                  (unsigned)BOT_HOST_CHILD_STALL_MS);
+    /* The count wraps: a change is a change. */
+    botHostChildStallInit(&s);
+    UT_ASSERT(!botHostChildStallStep(&s, 0xFFFFFFFFu, 10u));
+    UT_ASSERT(!botHostChildStallStep(&s, 0u, 10u));
+    UT_ASSERT(s.stillMs == 0u);
+    return 0;
+}

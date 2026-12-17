@@ -971,3 +971,25 @@ BotHostDsWhere botHostDsChildWhere(const BotHostDsChildIn *in,
 bool botHostChildStatusLate(uint32_t lastMs, uint32_t nowMs) {
     return (uint32_t)(nowMs - lastMs) >= BOT_HOST_CHILD_STATUS_WAIT_MS;
 }
+
+void botHostChildStallInit(BotHostChildStall *s) {
+    if (s == NULL) return;
+    memset(s, 0, sizeof(*s));
+}
+
+bool botHostChildStallStep(BotHostChildStall *s, uint32_t progress,
+                           uint32_t passMs) {
+    if (s == NULL) return false;
+    if (!s->have || progress != s->progress) {
+        s->have = true;
+        s->progress = progress;
+        s->stillMs = 0;
+        return false;
+    }
+    if (passMs > BOT_HOST_CHILD_STALL_PASS_MS) {
+        passMs = BOT_HOST_CHILD_STALL_PASS_MS;
+    }
+    s->stillMs += passMs;
+    if (s->stillMs > BOT_HOST_CHILD_STALL_MS) s->stillMs = BOT_HOST_CHILD_STALL_MS;
+    return s->stillMs >= BOT_HOST_CHILD_STALL_MS;
+}

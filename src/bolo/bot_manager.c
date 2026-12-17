@@ -2079,6 +2079,9 @@ void botManagerOnGameStart(ServerSim *sim) {
             bot->brain.isFirst = true;
             continue;
         }
+        /* A seat that waits for a Bot Host after the server's child was
+         * lost gets no brain here: it keeps its new tank and waits. */
+        if (bot->waitHost) continue;
         /* A seat on a Bot Host gets its fresh brain there. The hook sends
          * the host the reload; false means the seat is no longer on a host
          * and is rebuilt here like any other. */
@@ -2300,6 +2303,7 @@ void botManagerRemoveBot(ServerSim *sim, BYTE playerNum) {
         bot->remoteStatsValid = false;
     }
     bot->held = false;
+    bot->waitHost = false;
 
     /* Deactivate FIRST: serverSimRemovePlayer below publishes and can
      * re-enter walkers (all-ready checks, scenario hooks) that iterate
@@ -2349,6 +2353,15 @@ void botManagerRemoveBotKeepSeat(ServerSim *sim, BYTE playerNum) {
      * table; the round ending, a destroy, or the seat leaving the roster
      * releases them instead. */
     bot->parked = true;
+
+    if (bot->held) {
+        /* A held seat has no brain to keep: its runner goes, and the next
+         * fielding builds a fresh one. */
+        bot->held = false;
+        bot->waitHost = false;
+        botManagerReleaseParkedRunner(sim, playerNum);
+        return;
+    }
 
     WB_LOG_INFO(WB_LOG_CAT_SIM,
             "botManager: bot %d off the field, runner parked", playerNum);
@@ -2548,6 +2561,7 @@ bool botManagerGetBotInfo(const ServerSim *sim, BYTE playerNum, BotInfo *out) {
     out->thinkCount   = bot->thinkCount;
     out->remote       = bot->remote;
     out->held         = bot->held;
+    out->waitHost     = bot->waitHost;
     if (bot->remote) {
         /* The think runs on the Bot Host; its last report is the truth. */
         out->hasBrain = true;
@@ -3129,6 +3143,7 @@ bool botManagerSetRemote(ServerSim *sim, BYTE playerNum) {
     bot->consecutiveCrashes   = 0;
     bot->remote               = true;
     bot->held                 = false;
+    bot->waitHost             = false;
     bot->remoteStatsValid     = false;
     memset(&bot->remoteStats, 0, sizeof(bot->remoteStats));
     {
@@ -3147,6 +3162,40 @@ bool botManagerSetRemote(ServerSim *sim, BYTE playerNum) {
 
 static bool botManagerBuildHere(ServerSim *sim, BotContext *bot,
                                 BYTE playerNum, const char *from);
+
+bool botManagerHoldRemote(ServerSim *sim, BYTE playerNum) {
+    BotContext *bot;
+
+    if (sim == NULL || playerNum >= MAX_TANKS) return false;
+    bot = &sim->botMgr.bots[playerNum];
+    if (!bot->active || !bot->remote) return false;
+
+    bot->remote           = false;
+    bot->remoteStatsValid = false;
+    bot->held             = true;
+    bot->waitHost         = true;
+    WB_LOG_INFO(WB_LOG_CAT_SIM,
+                "[bothost] bot %d held with no brain: its Bot Host was the "
+                "server's child", (int)playerNum);
+    return true;
+}
+
+bool botManagerIsWaitingHost(const ServerSim *sim, BYTE playerNum) {
+    if (sim == NULL || playerNum >= MAX_TANKS) return false;
+    return sim->botMgr.bots[playerNum].active &&
+           sim->botMgr.bots[playerNum].waitHost;
+}
+
+bool botManagerBuildWaiting(ServerSim *sim, BYTE playerNum) {
+    BotContext *bot;
+
+    if (sim == NULL || playerNum >= MAX_TANKS) return false;
+    bot = &sim->botMgr.bots[playerNum];
+    if (!bot->active || !bot->waitHost) return false;
+    bot->waitHost = false;
+    return botManagerBuildHere(sim, bot, playerNum,
+                               "waited for the server's Bot Host child");
+}
 
 bool botManagerClearRemote(ServerSim *sim, BYTE playerNum) {
     BotContext *bot;

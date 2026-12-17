@@ -179,6 +179,39 @@ is the server's, not the player's. Only `Run As Child Process` = `No` and
 `Child File Sandbox` = `No` (or the two `WinBoloHeadless` options) run
 brains with no operating system sandbox.
 
+## When the server's own child ends
+
+The dedicated server's child (`WinBoloDS`) is started again 2 s after it
+ends by itself: a crash, a memory limit, a hang, or a bot loop that stopped
+(see below). The server also drops the child when it sends nothing for 5 s.
+In each case:
+
+- The child's bots keep their seats, names and scores, but get no brain in
+  the server's process. The server brakes their tanks: they do not drive,
+  fire, lay mines or build. Not at a round start either. The server's
+  `info` command shows them as "held".
+- Each such bot goes at once to the restarted child, or to any other Bot
+  Host with a free slot that may run it, even while it carries a pillbox or
+  its builder is out.
+- If the child ends by itself more than 3 times in one game, or cannot start
+  or join again after a crash, the bots still held leave the game, as a
+  client that is gone does. Bots already on another Bot Host keep playing.
+  The child is started again at the next game, or when the server goes back
+  to the lobby. The bots that left do not come back by themselves: nothing
+  re-adds the `-bots` bots or the lobby's bots after they leave.
+
+A child that cannot start at all (see
+[SERVER_OPTIONS.md](SERVER_OPTIONS.md#bot-hosts)) still leaves the bots in
+the server's process, as does `-bots-in-process`. One limit stays: the
+server loads each bot's brain once in its own process when the bot is
+created, before the child first takes it.
+
+The child also watches its own bot loop. Its status lines to the server come
+from another thread than the bots', so a brain that never returns from a
+think did not stop them. When the bot loop makes no progress for 20 s of the
+child's own running time, the child writes one line to its log and ends with
+exit code 7, which counts as a crash. A player's child does the same.
+
 ## The operating system sandbox and limits
 
 | System | Limits | File sandbox |

@@ -977,6 +977,12 @@ bool transportUdpServerDsChildBegin(struct ServerSim *sim,
                                     uint8_t *secretOut);
 void transportUdpServerDsChildEnd(struct ServerSim *sim, const char *why);
 void transportUdpServerDsChildGiveUp(struct ServerSim *sim);
+/* The server's child is lost for this game (it ended by itself more than
+ * BOT_HOST_CHILD_MAX_RESTARTS times, or could not start again after a
+ * crash): it is dropped, and each bot still held for it leaves the game.
+ * The server still wants the child: its next start, at the next game,
+ * begins afresh. */
+void transportUdpServerDsChildLost(struct ServerSim *sim, const char *why);
 bool transportUdpServerDsChildConnected(void);
 /* Lockstep with the child (bot_host_lockstep.h). After the snapshot send,
  * Arm keeps the input count of each seat the child runs. Before the next
