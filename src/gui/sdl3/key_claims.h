@@ -51,6 +51,7 @@ static inline bool keyIsClaimedByGame(const keyItems *k, int scancode) {
            /* The 3D view's keys, in the builds that have the view. */
            || scancode == k->kiView3d
            || scancode == k->kiView3dSlideUp || scancode == k->kiView3dSlideDown
+           || scancode == k->kiView3dStraightDown
            || scancode == k->kiPhotoMode
 #endif
 #if defined(WINBOLO_FRAME_GRAPH)

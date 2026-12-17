@@ -89,6 +89,7 @@ extern "C" {
 #include "scene3d_view.h"
 #include "scene3d_inset.h"
 #include "scene3d_handover.h"
+#include "scene3d_overhead.h"
 #include "scene3d_freecam.h"
 #include "scene3d_prep.h"     /* SCENE3D_PREP_*: the loading screen's steps */
 #include "scene3d_vram.h"   /* the Video memory (3D view) row */
@@ -2018,7 +2019,8 @@ extern "C" bool sdl3ImguiFramePointerOnScene(void) {
 
 /* A key switches the view in a game (F3 unless rebound); two more (Page Up
  * and Page Down), or the mouse wheel over the scene, slide the camera
- * between the chase position and straight down. The three are in the key
+ * between the chase position and straight down, and one more (F4) takes the
+ * camera straight down over the tank and back. The four are in the key
  * setup dialog. */
 #define VIEW3D_LOOK_PER_PIXEL 0.005f /* radians a look round turns for each
                                         pixel the pointer is dragged */
@@ -2106,7 +2108,8 @@ static struct {
        follows the tank with the spot panned to kept where it is in the
        picture. Home and the follow key take it back to none, over a moment
        from where it was (panFrom, panBackT 0 to 1, panBack while under
-       way). */
+       way), and the straight down key's second press takes it back the same
+       way to the pan it had before the first. */
     float  panAcross, panAhead;
     bool   panBack;
     float  panFromAcross, panFromAhead, panBackT;
@@ -2145,6 +2148,43 @@ static struct {
 
 static void view3dMapForget(void);
 static void view3dMapFrame(bool shown);
+
+/* The straight down key (scene3d_overhead.h): one press takes the camera
+   high up over the tank looking straight down, the next brings it back to
+   the tank as the player had it. While it is on the player's own slide and
+   zoom are left as they were and the camera has its own, so neither a save
+   of the settings nor the end of the game can keep the camera's. It belongs
+   to this game. The key is read on its edge every frame (keyWas). */
+static Scene3dOverhead s_view3dOverhead;
+static bool            s_view3dOverheadKeyWas = false;
+
+/* The slide and zoom the camera is drawn at now (a view's zoom, the rung
+   the slide allows): the player's own, or the straight down key's. */
+static void view3dSlideZoomShown(float *slide, float *zoom) {
+    scene3dOverheadShown(&s_view3dOverhead, gameFrontView3dSlide,
+                         gameFrontView3dZoom, slide, zoom);
+}
+
+static float view3dSlideShown(void) {
+    float slide = 0.0f, zoom = 1.0f;
+    view3dSlideZoomShown(&slide, &zoom);
+    return slide;
+}
+
+/* The slide and the player's chosen zoom the hands move this frame. */
+static void view3dSlideZoomHands(float *slide, float *zoom) {
+    scene3dOverheadHands(&s_view3dOverhead, gameFrontView3dSlide,
+                         gameFrontView3dZoom, slide, zoom);
+}
+
+/* The drawing is told of every change, for the next frame's picture. */
+static void view3dOverheadTell(void) {
+    sdl3DrawSetScene3dOverhead(&s_view3dOverhead);
+}
+
+static void view3dOverheadOn(bool eased, bool alive);
+static void view3dOverheadOff(bool eased, bool alive);
+static void view3dOverheadPress(ClientSim *cs);
 
 /* The 3D view's photo mode (scene3d_photo.h), below view3dInput. */
 static void photoFrame(ClientSim *cs);
@@ -2187,15 +2227,18 @@ static void view3dLookToNone(void) {
     s_view3dCam.lookBack = true;
 }
 
-/* The rig goes back to none, over a moment from where it is now: the pan
-   and the raise, and the look round. Bubble places the camera again once
-   it is there. */
+static void view3dPanNow(float *across, float *ahead, float *up);
+
+/* The rig goes back to none, over a moment from where it is drawn now: the
+   pan and the raise, and the look round. Bubble places the camera again
+   once it is there. */
 static void view3dRigToNone(void) {
-    if (s_view3dCam.panAcross != 0.0f || s_view3dCam.panAhead != 0.0f ||
-        s_view3dCam.panUp != 0.0f) {
-        s_view3dCam.panFromAcross = s_view3dCam.panAcross;
-        s_view3dCam.panFromAhead  = s_view3dCam.panAhead;
-        s_view3dCam.panFromUp     = s_view3dCam.panUp;
+    float across = 0.0f, ahead = 0.0f, up = 0.0f;
+    view3dPanNow(&across, &ahead, &up);
+    if (across != 0.0f || ahead != 0.0f || up != 0.0f) {
+        s_view3dCam.panFromAcross = across;
+        s_view3dCam.panFromAhead  = ahead;
+        s_view3dCam.panFromUp     = up;
         s_view3dCam.panBackT      = 0.0f;
         s_view3dCam.panBack       = true;
     }
@@ -2205,14 +2248,19 @@ static void view3dRigToNone(void) {
     view3dLookToNone();
 }
 
-/* The pan drawn this frame: the pan itself, or part way back from it. */
+/* The pan drawn this frame: the pan itself, or part way to it from where
+   it was (panFrom). Each part is worked from its own fields alone, so the
+   pan may be given its own fields to hold what is drawn. */
 static void view3dPanNow(float *across, float *ahead, float *up) {
     if (s_view3dCam.panBack) {
         float t = s_view3dCam.panBackT;
         float e = 1.0f - t * t * (3.0f - 2.0f * t);
-        *across = s_view3dCam.panFromAcross * e;
-        *ahead  = s_view3dCam.panFromAhead * e;
-        *up     = s_view3dCam.panFromUp * e;
+        *across = s_view3dCam.panAcross +
+                  (s_view3dCam.panFromAcross - s_view3dCam.panAcross) * e;
+        *ahead  = s_view3dCam.panAhead +
+                  (s_view3dCam.panFromAhead - s_view3dCam.panAhead) * e;
+        *up     = s_view3dCam.panUp +
+                  (s_view3dCam.panFromUp - s_view3dCam.panUp) * e;
     } else {
         *across = s_view3dCam.panAcross;
         *ahead  = s_view3dCam.panAhead;
@@ -2322,6 +2370,10 @@ static void view3dGameOver(void) {
         scene3dViewSetLookAngles(view, 0.0f, 0.0f);
     }
     view3dMapForget();
+    /* The straight down key belongs to the game too: the next starts with
+       it off, and nothing of it was ever in the player's settings. */
+    scene3dOverheadInit(&s_view3dOverhead);
+    view3dOverheadTell();
     sdl3DrawSetScene3d(false);
     sdl3DrawSetScene3dInClassic(false);
     sdl3DrawSetScene3dFlat(false);
@@ -2999,12 +3051,14 @@ static void view3dPlaceWindow(ClientSim *cs) {
             at.y = s_view3dCam.y;
             scene3dFreeCamWindowSquare(&at, &midX, &midY);
         } else {
-            /* With straight down kept, the camera looks north whichever way
-               the tank faces, and that is the way the window goes. */
-            float angle = gameFrontView3dTopDown
+            /* With straight down kept, or the straight down key's camera,
+               the camera looks north whichever way the tank faces, and that
+               is the way the window goes. */
+            float angle = scene3dOverheadStraightDown(&s_view3dOverhead,
+                                                      gameFrontView3dTopDown)
                 ? 0.0f
                 : (float)clientSimGetTank256Dir(cs) * (6.2831853f / 256.0f);
-            float lead  = VIEW3D_WINDOW_LEAD * (1.0f - gameFrontView3dSlide);
+            float lead  = VIEW3D_WINDOW_LEAD * (1.0f - view3dSlideShown());
             midX = (int)SDL_floorf(tankX + SDL_sinf(angle) * lead);
             midY = (int)SDL_floorf(tankY - SDL_cosf(angle) * lead);
         }
@@ -3112,6 +3166,24 @@ static void view3dFrame(ClientSim *cs) {
     }
     s_view3dKeyWasDown = keyDown;
 
+    /* The straight down key, read on its edge every frame so a press made
+       where it does nothing is not kept for later. Never with Alt held, so
+       Alt+F4 only ever closes the window, nor with the Command key. It
+       works in a game only, not in photo mode, and not while a text box or
+       Key Setup has the keyboard. */
+    {
+        bool down = view3dKeyDown(keys.kiView3dStraightDown);
+        bool pressed = down && !s_view3dOverheadKeyWas;
+        s_view3dOverheadKeyWas = down;
+        if ((SDL_GetModState() & (SDL_KMOD_ALT | SDL_KMOD_GUI)) != 0) {
+            pressed = false;
+        }
+        if (pressed && running && view3dOffered() && !io.WantTextInput &&
+            !imguiKeySetupIsCapturingInGameKey() && !sdl3ImguiPhotoModeOn()) {
+            view3dOverheadPress(cs);
+        }
+    }
+
     /* The manual hold kept for when the 3D view is left belongs to the game
        it was kept in. A game that ends in the 3D view, and one that starts
        with the scroll still standing from the game before, drops it, so the
@@ -3165,6 +3237,13 @@ static void view3dFrame(ClientSim *cs) {
     /* Kept to the classic view's squares, the window is the classic view's
        own and stays the classic scroll's: it is not kept to be put back. */
     const bool kept = want && overviewSuppressed();
+    /* The view going down, or the 3D View setting turned off, ends the
+       straight down key's camera, and the player's own camera is as it was
+       before it for the next time the view is up. */
+    if (s_view3dOverhead.on &&
+        (!gameFrontView3d || (!want && s_view3dApplied))) {
+        view3dOverheadOff(false, false);
+    }
     if (want != s_view3dApplied) {
         if (want) {
             if (!kept) view3dSaveWindow(cs);
@@ -3174,6 +3253,9 @@ static void view3dFrame(ClientSim *cs) {
         view3dApply(want);
         s_view3dApplied = want;
     }
+    scene3dOverheadStep(&s_view3dOverhead, gameFrontView3dSlide,
+                        gameFrontView3dZoom, io.DeltaTime);
+    view3dOverheadTell();
     if (!running) s_view3dHaveScroll = false;
     /* The classic scroll does not follow the tank while the 3D view places
        the window. Kept to the classic view's squares it places it, as it
@@ -3851,12 +3933,12 @@ static void view3dHint(ImDrawList *dl, float rx, float ry, float rw, float rh,
 
     keyItems keys;
     windowGetKeys(&keys);
-    enum { HINT_LINES = 5 };
-    const char *names[5];
-    const int codes[5] = { keys.kiView3d, keys.kiView3dSlideUp,
-                           keys.kiView3dSlideDown, keys.kiOverviewFollow,
-                           keys.kiOverviewZoom };
-    for (int i = 0; i < 5; i++) {
+    enum { HINT_LINES = 6, HINT_KEYS = 6 };
+    const char *names[HINT_KEYS];
+    const int codes[HINT_KEYS] = { keys.kiView3d, keys.kiView3dSlideUp,
+                                   keys.kiView3dSlideDown, keys.kiOverviewFollow,
+                                   keys.kiOverviewZoom, keys.kiView3dStraightDown };
+    for (int i = 0; i < HINT_KEYS; i++) {
         const char *name = codes[i] > 0 ? SDL_GetScancodeName((SDL_Scancode)codes[i]) : "";
         names[i] = (name != nullptr && name[0] != '\0') ? name
                                                         : langGetText(STR_VIEW3D_HINT_NO_KEY);
@@ -3895,14 +3977,16 @@ static void view3dHint(ImDrawList *dl, float rx, float ry, float rw, float rh,
                 hint(lines[1], sizeof(lines[1]), STR_VIEW3D_HINT_SHORT_TILT_KEY,
                      names[1], names[2], names[4]);
             }
-            hint(lines[2], sizeof(lines[2]),
+            hint(lines[2], sizeof(lines[2]), STR_VIEW3D_HINT_SHORT_STRAIGHT,
+                 names[5], nullptr, nullptr);
+            hint(lines[3], sizeof(lines[3]),
                  arrows ? STR_VIEW3D_HINT_SHORT_MOVE_ARROWS
                         : STR_VIEW3D_HINT_SHORT_MOVE_SCROLL,
                  names[3], nullptr, nullptr);
-            SDL_utf8strlcpy(lines[3], langGetText(STR_VIEW3D_HINT_SHORT_LOOK),
-                        sizeof(lines[3]));
-            SDL_utf8strlcpy(lines[4], langGetText(STR_VIEW3D_HINT_SHORT_BUILD),
+            SDL_utf8strlcpy(lines[4], langGetText(STR_VIEW3D_HINT_SHORT_LOOK),
                         sizeof(lines[4]));
+            SDL_utf8strlcpy(lines[5], langGetText(STR_VIEW3D_HINT_SHORT_BUILD),
+                        sizeof(lines[5]));
         } else {
             hint(lines[0], sizeof(lines[0]), STR_VIEW3D_HINT_LEAVE, names[0],
                  nullptr, nullptr);
@@ -3913,13 +3997,15 @@ static void view3dHint(ImDrawList *dl, float rx, float ry, float rw, float rh,
                 hint(lines[1], sizeof(lines[1]), STR_VIEW3D_HINT_TILT_KEY,
                      names[1], names[2], names[4]);
             }
-            hint(lines[2], sizeof(lines[2]),
+            hint(lines[2], sizeof(lines[2]), STR_VIEW3D_HINT_STRAIGHT,
+                 names[5], nullptr, nullptr);
+            hint(lines[3], sizeof(lines[3]),
                  arrows ? STR_VIEW3D_HINT_MOVE_ARROWS : STR_VIEW3D_HINT_MOVE_SCROLL,
                  names[3], nullptr, nullptr);
-            SDL_utf8strlcpy(lines[3], langGetText(STR_VIEW3D_HINT_LOOK),
-                        sizeof(lines[3]));
-            SDL_utf8strlcpy(lines[4], langGetText(STR_VIEW3D_HINT_BUILD),
+            SDL_utf8strlcpy(lines[4], langGetText(STR_VIEW3D_HINT_LOOK),
                         sizeof(lines[4]));
+            SDL_utf8strlcpy(lines[5], langGetText(STR_VIEW3D_HINT_BUILD),
+                        sizeof(lines[5]));
         }
         widest = 0.0f;
         for (int i = 0; i < HINT_LINES; i++) {
@@ -4292,9 +4378,11 @@ static void view3dCameraNotice(ImDrawList *dl, const keyItems *keys, float x,
                         sizeof(follow));
         }
     }
-    /* The zoom as how much nearer than the rig the camera is drawn. */
-    double zoom = 1.0 / (double)scene3dCameraZoomAllowed(gameFrontView3dZoom,
-                                                         gameFrontView3dSlide);
+    /* The zoom as how much nearer than the rig the camera is drawn, as the
+       player chose it (the straight down key's camera's while it is on). */
+    float handSlide = 0.0f, handZoom = 1.0f;
+    view3dSlideZoomHands(&handSlide, &handZoom);
+    double zoom = 1.0 / (double)scene3dCameraZoomAllowed(handZoom, handSlide);
     char text[128];
     switch (s_view3dCam.noticeKind) {
     case VIEW3D_NOTICE_ZOOM:
@@ -4373,6 +4461,132 @@ static void view3dCameraBack(bool alive) {
         s_view3dCam.returnT   = 0.0f;
     }
     s_view3dCam.free = false;
+}
+
+/* The straight down key's camera goes on (scene3d_overhead.h), with the
+   player's own camera kept to give back: their slide and zoom, which are
+   left alone, and their pan, raise and look round, which are kept here and
+   taken out of the way. A camera off the tank comes back to it. With eased
+   the camera goes there over a moment, the pan going back to none and the
+   look round with it; without, for a view only now coming up, at once. A
+   look round held now is let go. */
+static void view3dOverheadOn(bool eased, bool alive) {
+    if (s_view3dOverhead.on) return;
+    Scene3dView *view = sdl3DrawScene3dView();
+    const Scene3dCamera *cam = view != nullptr ? scene3dViewCamera(view)
+                                               : nullptr;
+    Scene3dOverheadRig rig = {};
+    /* The pan it has, or is on its way to. */
+    rig.panAcross = s_view3dCam.panAcross;
+    rig.panAhead  = s_view3dCam.panAhead;
+    rig.panUp     = s_view3dCam.panUp;
+    /* A look on its way back to none is none. */
+    if (cam != nullptr && !s_view3dCam.lookBack) {
+        rig.lookYaw   = cam->lookYaw;
+        rig.lookPitch = cam->lookPitch;
+    }
+    if (s_view3dCam.free) view3dCameraBack(eased && alive);
+    scene3dOverheadOn(&s_view3dOverhead, gameFrontView3dSlide,
+                      gameFrontView3dZoom, &rig, eased);
+    if (view != nullptr && scene3dViewLookHeld(view)) {
+        scene3dViewLookHold(view, false);
+    }
+    if (eased) {
+        view3dRigToNone();
+    } else {
+        s_view3dCam.panAcross = 0.0f;
+        s_view3dCam.panAhead  = 0.0f;
+        s_view3dCam.panUp     = 0.0f;
+        s_view3dCam.panBack   = false;
+        s_view3dCam.lookBack  = false;
+        if (view != nullptr) scene3dViewSetLookAngles(view, 0.0f, 0.0f);
+    }
+    view3dOverheadTell();
+}
+
+/* And off: the camera follows the tank again at the player's own slide and
+   zoom, with the pan, raise and look round kept when it went on, whatever
+   was done to the camera in between. A camera moved off the tank meanwhile
+   comes back to it. With eased all of it goes back over a moment from where
+   it is drawn; without, at once. */
+static void view3dOverheadOff(bool eased, bool alive) {
+    Scene3dOverheadRig rig = {};
+    if (!scene3dOverheadOff(&s_view3dOverhead, gameFrontView3dSlide,
+                            gameFrontView3dZoom,
+                            (bool)gameFrontView3dTopDown, &rig, eased)) {
+        return;
+    }
+    if (s_view3dCam.free) view3dCameraBack(eased && alive);
+    /* The pan, from the one drawn now to the one kept. */
+    float across = 0.0f, ahead = 0.0f, up = 0.0f;
+    view3dPanNow(&across, &ahead, &up);
+    s_view3dCam.panAcross = rig.panAcross;
+    s_view3dCam.panAhead  = rig.panAhead;
+    s_view3dCam.panUp     = rig.panUp;
+    s_view3dCam.panBack   = false;
+    if (eased && (across != rig.panAcross || ahead != rig.panAhead ||
+                  up != rig.panUp)) {
+        s_view3dCam.panFromAcross = across;
+        s_view3dCam.panFromAhead  = ahead;
+        s_view3dCam.panFromUp     = up;
+        s_view3dCam.panBackT      = 0.0f;
+        s_view3dCam.panBack       = true;
+    }
+    /* The look round stays as it was left (scene3dViewLookStay), told at
+       once so the next picture does not let it go. Straight down is still
+       eased off then, and the camera hides a look that stays while it is,
+       so the look comes in as straight down goes. */
+    s_view3dCam.lookBack = false;
+    Scene3dView *view = sdl3DrawScene3dView();
+    if (view != nullptr) {
+        if (scene3dViewLookHeld(view)) scene3dViewLookHold(view, false);
+        scene3dViewLookStay(view, !(bool)gameFrontView3dTopDown &&
+                                      !view3dKeptToWindow());
+        scene3dViewSetLookAngles(view, rig.lookYaw, rig.lookPitch);
+    }
+    view3dOverheadTell();
+}
+
+/* A press of the straight down key in a game. In the 2D view it puts the 3D
+   view on as its own key does (view3dToggle) and the view comes up looking
+   straight down; while the view is on its way up it changes which way it
+   comes up. In the 3D view it goes on or off, also from the full screen map
+   the camera handed over to by zooming out, which it brings back from.
+   Nothing while the camera is the classic window's, or in a pillbox, base
+   or ally view, where the camera is the item's: such a press is lost, and
+   what the key keeps stays kept. */
+static void view3dOverheadPress(ClientSim *cs) {
+    bool alive = false, inItem = false;
+    if (cs != nullptr) {
+        clientMutexWaitFor();
+        alive = clientSimIsMyTankAlive(cs);
+        inItem = clientSimIsInItemView(cs);
+        clientMutexRelease();
+    }
+    if (!s_view3dApplied) {
+        if (!gameFrontView3d) view3dToggle();
+        if (!gameFrontView3d) return;
+        if (s_view3dOverhead.on) {
+            view3dOverheadOff(false, false);
+        } else {
+            view3dOverheadOn(false, false);
+        }
+        return;
+    }
+    if (view3dKeptToWindow() || inItem) return;
+    if (scene3dHandoverActive(&s_view3dMap.h)) {
+        /* Back from the map, to the tank either way: the map's camera,
+           which the change back reads, follows it, and is put back as the
+           player had it once the 3D view has the picture. */
+        OverviewView *map = sdl3DrawOverviewInWindowView();
+        if (map != nullptr) overviewViewCamera(map)->follow = true;
+        scene3dHandoverTo3d(&s_view3dMap.h);
+    }
+    if (s_view3dOverhead.on) {
+        view3dOverheadOff(true, alive);
+    } else {
+        view3dOverheadOn(true, alive);
+    }
 }
 
 /* The 3D camera's keys, in the full screen map's terms: the arrows and the
@@ -4931,8 +5145,7 @@ static void view3dPanInput(ClientSim *cs, Scene3dView *view,
         Scene3dFreeCam moved = {};
         moved.x = s_view3dCam.x;
         moved.y = s_view3dCam.y;
-        moved.slide = gameFrontView3dSlide;
-        moved.zoom = gameFrontView3dZoom;
+        view3dSlideZoomHands(&moved.slide, &moved.zoom);
         scene3dFreeCamMoveBy(&moved, view3dRules(), ax, ay, bx, by);
         s_view3dCam.x = moved.x;
         s_view3dCam.y = moved.y;
@@ -4953,8 +5166,7 @@ static void view3dPanInput(ClientSim *cs, Scene3dView *view,
     Scene3dFreeCam moved = {};
     moved.x = at[0];
     moved.y = at[2];
-    moved.slide = gameFrontView3dSlide;
-    moved.zoom = gameFrontView3dZoom;
+    view3dSlideZoomHands(&moved.slide, &moved.zoom);
     scene3dFreeCamMoveBy(&moved, view3dRules(), ax, ay, bx, by);
     float wx = moved.x - at[0], wz = moved.y - at[2];
     const float cy = SDL_cosf(cam->yaw), sy = SDL_sinf(cam->yaw);
@@ -5002,7 +5214,11 @@ static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
     /* A text box or Key Setup learning a key has the keyboard. */
     bool keysFree = !io.WantTextInput && !imguiKeySetupIsCapturingInGameKey();
 
-    float slide = gameFrontView3dSlide;
+    /* The player's own slide and zoom, or the straight down key's camera's
+       while it is on: the player's are then left as they were. */
+    float slide = 0.0f, zoom = 1.0f;
+    view3dSlideZoomHands(&slide, &zoom);
+    const float slideWas = slide, zoomWas = zoom;
     int zoomSteps = view3dZoomInput(cs, &keys, onMap, keysFree);
     bool slideUp = false, slideDown = false;
     view3dSlidePresses(&keys, keysFree, &slideUp, &slideDown);
@@ -5029,7 +5245,6 @@ static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
         }
         zoomSteps = 0;
     }
-    float zoom = gameFrontView3dZoom;
     if (!kept && !scene3dHandoverActive(handover)) {
         /* The held tilt keys and the controller's two slide bindings, and
            the zoom along the rungs, raising the camera past the furthest
@@ -5059,14 +5274,20 @@ static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
         zoom = cam.zoom;
         /* A step that changes the picture puts up the readout. */
         if (scene3dCameraZoomAllowed(zoom, slide) !=
-            scene3dCameraZoomAllowed(gameFrontView3dZoom, slide)) {
+            scene3dCameraZoomAllowed(zoomWas, slide)) {
             view3dCameraNoticeStart(VIEW3D_NOTICE_ZOOM);
         }
     }
-    if (slide != gameFrontView3dSlide || zoom != gameFrontView3dZoom) {
-        gameFrontView3dSlide = slide;
-        gameFrontView3dZoom  = zoom;
-        s_view3dSlideSaveAt  = now + 1000;
+    if (slide != slideWas || zoom != zoomWas) {
+        /* The player's own are saved a second after they stop changing;
+           the straight down key's camera's are its own and never saved. */
+        if (scene3dOverheadTakeHands(&s_view3dOverhead, slide, zoom)) {
+            gameFrontView3dSlide = slide;
+            gameFrontView3dZoom  = zoom;
+            s_view3dSlideSaveAt  = now + 1000;
+        } else {
+            view3dOverheadTell();
+        }
     } else if (s_view3dSlideSaveAt != 0 && now >= s_view3dSlideSaveAt) {
         s_view3dSlideSaveAt = 0;
         gameFrontSaveCurrentPrefs();
@@ -5089,7 +5310,9 @@ static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
     /* A look let go stays where it was left, as a turn from behind the tank
        (or from north), on the tank or off it: the player's rig. It goes back
        instead while Home or the follow key is taking the rig back to none,
-       until it is there, and under Always look straight down. */
+       until it is there, under Always look straight down, and while the
+       straight down key has the camera, which keeps the player's own look
+       for when it goes off. */
     if (s_view3dCam.lookBack) {
         const Scene3dCamera *cam = scene3dViewCamera(view);
         if (scene3dViewLookHeld(view) ||
@@ -5098,7 +5321,8 @@ static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
         }
     }
     scene3dViewLookStay(view, !kept && !s_view3dCam.lookBack &&
-                                  !(bool)gameFrontView3dTopDown);
+                                  !(bool)gameFrontView3dTopDown &&
+                                  !s_view3dOverhead.on);
 
     /* A look round: the right button held on the scene and dragged turns
        the camera, as a right drag pans the full screen map. It starts only
@@ -5557,8 +5781,10 @@ static void photoEnter(ClientSim *cs) {
         start.y = at[2];
         start.heading = was->yaw;
         start.tilt = was->slide;
-        start.zoom = scene3dCameraZoomAllowed(gameFrontView3dZoom,
-                                              gameFrontView3dSlide);
+        {
+            float shownSlide = 0.0f;
+            view3dSlideZoomShown(&shownSlide, &start.zoom);
+        }
         start.lens = 1.0f;
         scene3dPhotoBegin(&s_photo.cam, &start);
         Scene3dPhotoLimits *lim = &s_photo.limits;
@@ -7861,7 +8087,7 @@ static void renderOverviewInWindow(ClientSim *cs) {
                which has the overview window for the map. */
             /* Nor where the 3D picture is kept to the classic view's
                squares: the map is withheld there. */
-            if (gameFrontView3dSlide >= 0.9f || inClassic ||
+            if (view3dSlideShown() >= 0.9f || inClassic ||
                 sdl3DrawIsScene3dWindowed() ||
                 scene3dHandoverActive(&s_view3dMap.h)) {
                 insetSize = 0.0f;

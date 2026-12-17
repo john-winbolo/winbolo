@@ -5022,7 +5022,7 @@ bool gameFrontSetupServer(void) {
    default is offered again on a later run if the key is free by then. The
    player's own binding is untouched, and Key Setup binds the 3D key as any
    other. */
-#define VIEW3D_KEY_COUNT 5
+#define VIEW3D_KEY_COUNT 6
 static bool gameFrontView3dKeyHeld[VIEW3D_KEY_COUNT];
 
 /* The field of the i'th of those keys and its name in [KEYS]; NULL past the
@@ -5036,6 +5036,7 @@ static int *gameFrontView3dKey(keyItems *keys, int i, const char **name) {
 #if defined(WINBOLO_FRAME_GRAPH)
     case 4: *name = "Frame Graph";        return &keys->kiFrameGraph;
 #endif
+    case 5: *name = "3D View Straight Down"; return &keys->kiView3dStraightDown;
     default: *name = NULL;                return NULL;
   }
 }
@@ -5413,11 +5414,15 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
   intToStr(DEFAULT_VIEW3D_SLIDE_DOWN, def, sizeof(def));
   prefsGetString("KEYS", "3D View Slide Down", def, buff, FILENAME_MAX);
   keys->kiView3dSlideDown = atoi(buff);
+  intToStr(DEFAULT_VIEW3D_STRAIGHT_DOWN, def, sizeof(def));
+  prefsGetString("KEYS", "3D View Straight Down", def, buff, FILENAME_MAX);
+  keys->kiView3dStraightDown = atoi(buff);
 #else
   /* No 3D view in this build, so nothing is bound to its keys. */
   keys->kiView3d = 0;
   keys->kiView3dSlideUp = 0;
   keys->kiView3dSlideDown = 0;
+  keys->kiView3dStraightDown = 0;
 #endif
 #if defined(WINBOLO_FRAME_GRAPH)
   keys->kiFrameGraph = frameGraphKeyRead();
@@ -6388,6 +6393,9 @@ void gameFrontPutPrefs(keyItems *keys) {
   intToStr(keys->kiView3dSlideDown, buff, sizeof(buff));
   if (!gameFrontView3dKeyLeftOut(2, keys->kiView3dSlideDown))
     prefsSetString("KEYS", "3D View Slide Down", buff);
+  intToStr(keys->kiView3dStraightDown, buff, sizeof(buff));
+  if (!gameFrontView3dKeyLeftOut(5, keys->kiView3dStraightDown))
+    prefsSetString("KEYS", "3D View Straight Down", buff);
 #endif
 #if defined(WINBOLO_FRAME_GRAPH)
 #if defined(WINBOLO_SCENE3D)

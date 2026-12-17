@@ -4690,9 +4690,9 @@
  * the lines after the View menu's Save Picture ({string1} the file's path,
  * which may be long), the View menu's two items, and the camera hints in a
  * corner of the view. In the hints {string1}, {string2} and {string3} are the
- * names of bound keys (the 3D view key, the two tilt keys, the zoom key or
- * the follow key) and "(no key)" stands for a key that is not bound. The
- * short hints are used where the long ones do not fit. */
+ * names of bound keys (the 3D view key, the two tilt keys, the zoom key, the
+ * follow key or the straight down key) and "(no key)" stands for a key that
+ * is not bound. The short hints are used where the long ones do not fit. */
 #define STR_VIEW3D_TURN_ON_RESTART               4628
 #define STR_VIEW3D_NEXT_LAUNCH                   4629
 #define STR_VIEW3D_PICTURE_SAVED                 4630
@@ -4714,6 +4714,8 @@
 #define STR_VIEW3D_HINT_MOVE_SCROLL              4646
 #define STR_VIEW3D_HINT_LOOK                     4647
 #define STR_VIEW3D_HINT_BUILD                    4648
+#define STR_VIEW3D_HINT_SHORT_STRAIGHT           4829
+#define STR_VIEW3D_HINT_STRAIGHT                 4830
 
 /* The 3D view's keys and controls */
 /* Key Setup's rows for the 3D view's keys and the controller's rows for
@@ -4722,6 +4724,7 @@
 #define STR_DLGKEYSETUP_VIEW3D                   4649
 #define STR_DLGKEYSETUP_VIEW3D_UP                4650
 #define STR_DLGKEYSETUP_VIEW3D_DOWN              4651
+#define STR_DLGKEYSETUP_VIEW3D_STRAIGHT_DOWN     4828
 #define STR_GP_ACTION_VIEW3D_UP                  4652
 #define STR_GP_ACTION_VIEW3D_DOWN                4653
 #define STR_DLGLOBBY_REEL_GIF_2D                 4654
@@ -4735,9 +4738,10 @@
 /* Settings, 3D tab: the quality picker's label, the switch for the 3D
  * view and its tooltip in two parts ({string1} the 3D view key, {string2}
  * and {string3} the keys that move the camera towards straight above and
- * towards behind the tank; in the second part {string1} is the follow key),
- * the note when it needs a restart, and the rows of the View, Camera,
- * Markers and Sky sections with their tooltips. Follow Aim and Bubble are
+ * towards behind the tank; in the second part {string1} is the follow key
+ * and {string2} the straight down key), the note when it needs a restart,
+ * and the rows of the View, Camera, Markers and Sky sections with their
+ * tooltips. Follow Aim and Bubble are
  * the camera heading's two choices, named in its tooltip too. */
 #define STR_DLG3D_QUALITY                        4656
 #define STR_DLG3D_ENABLE                         4657

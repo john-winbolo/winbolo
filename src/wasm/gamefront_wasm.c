@@ -426,7 +426,7 @@ static void wasmView3dLocalSave(void) {
    to another action. Such a key, when the document does not name it, is
    left unbound, and not written back while it stays unbound, so the default
    is offered again once the key is free. */
-#define VIEW3D_WEB_KEY_COUNT 3
+#define VIEW3D_WEB_KEY_COUNT 4
 static bool s_view3dKeyHeld[VIEW3D_WEB_KEY_COUNT];
 
 static int *wasmView3dKey(keyItems *keys, int i, const char **name, int *dflt) {
@@ -434,6 +434,8 @@ static int *wasmView3dKey(keyItems *keys, int i, const char **name, int *dflt) {
     case 0: *name = "3D View";            *dflt = DEFAULT_VIEW3D;            return &keys->kiView3d;
     case 1: *name = "3D View Slide Up";   *dflt = DEFAULT_VIEW3D_SLIDE_UP;   return &keys->kiView3dSlideUp;
     case 2: *name = "3D View Slide Down"; *dflt = DEFAULT_VIEW3D_SLIDE_DOWN; return &keys->kiView3dSlideDown;
+    case 3: *name = "3D View Straight Down"; *dflt = DEFAULT_VIEW3D_STRAIGHT_DOWN;
+            return &keys->kiView3dStraightDown;
     default: *name = NULL;                *dflt = 0;                         return NULL;
   }
 }
@@ -622,6 +624,7 @@ static void gameFrontSetDefaultKeys(keyItems *keys) {
   keys->kiView3d          = DEFAULT_VIEW3D;
   keys->kiView3dSlideUp   = DEFAULT_VIEW3D_SLIDE_UP;
   keys->kiView3dSlideDown = DEFAULT_VIEW3D_SLIDE_DOWN;
+  keys->kiView3dStraightDown = DEFAULT_VIEW3D_STRAIGHT_DOWN;
   keys->kiFrameGraph   = 0;  /* no frame-time graph in the web client */
   /* Smart-ping chord slots. The web client runs the same pie menu as the
      desktop (ping_overlay.cpp is in the wasm build and shared sdl3imgui.cpp
@@ -2026,6 +2029,8 @@ void gameFrontPutPrefs(keyItems *keys) {
     wasmPrefsSetInt("KEYS", "3D View Slide Up",   keys->kiView3dSlideUp);
   if (!wasmView3dKeyLeftOut(2, keys->kiView3dSlideDown))
     wasmPrefsSetInt("KEYS", "3D View Slide Down", keys->kiView3dSlideDown);
+  if (!wasmView3dKeyLeftOut(3, keys->kiView3dStraightDown))
+    wasmPrefsSetInt("KEYS", "3D View Straight Down", keys->kiView3dStraightDown);
   if (s_wasmPrefsRecord == NULL) {
     gameFrontView3dPrefsWrite();
     prefsHoldWrites(false);

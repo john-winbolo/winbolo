@@ -3827,11 +3827,14 @@ STR_VIEW3D_HINT_MOVE_ARROWS=The arrow keys move the camera off the tank, and {st
 STR_VIEW3D_HINT_MOVE_SCROLL=The scroll keys move the camera off the tank, and {string1} or Home bring it back
 STR_VIEW3D_HINT_LOOK=Drag with the right button to look round
 STR_VIEW3D_HINT_BUILD=A left click sends the builder to that square
+STR_VIEW3D_HINT_SHORT_STRAIGHT={string1}: straight down and back
+STR_VIEW3D_HINT_STRAIGHT={string1} looks straight down on the tank, and pressed again goes back
 
 # The 3D view's keys and controls
 STR_DLGKEYSETUP_VIEW3D=3D view on / off
 STR_DLGKEYSETUP_VIEW3D_UP=3D camera towards top-down
 STR_DLGKEYSETUP_VIEW3D_DOWN=3D camera towards chase
+STR_DLGKEYSETUP_VIEW3D_STRAIGHT_DOWN=Straight down, and back
 STR_GP_ACTION_VIEW3D_UP=3D camera towards straight above
 STR_GP_ACTION_VIEW3D_DOWN=3D camera towards behind the tank
 STR_DLGLOBBY_REEL_GIF_2D=A GIF is made from the 2D view
@@ -3843,7 +3846,7 @@ STR_DISPLAYMODE_RATE={string1} Hz
 STR_DLG3D_QUALITY=3D quality
 STR_DLG3D_ENABLE=Enable 3D Renderer
 STR_DLG3D_ENABLE_TIP_1=Shows the game in 3D with a camera that follows your tank. {string1} switches it, on the menu and in the lobby as in a game; {string2} and {string3} move the camera between behind the tank and straight above it, and the map's zoom keys, or Ctrl with the mouse wheel, bring it nearer or further, going on up to the view from above when it is as far as it goes.
-STR_DLG3D_ENABLE_TIP_2=The arrow keys move the camera off the tank. Drag with the right mouse button to look round, with the middle button to move the camera, and with Shift and the middle button to raise or lower it; it stays where you leave it as your tank drives and turns. {string1} or Home bring it back.
+STR_DLG3D_ENABLE_TIP_2=The arrow keys move the camera off the tank. Drag with the right mouse button to look round, with the middle button to move the camera, and with Shift and the middle button to raise or lower it; it stays where you leave it as your tank drives and turns. {string1} or Home bring it back. {string2} takes the camera high over your tank looking straight down, and pressed again brings it back as you had it.
 STR_DLG3D_RESTART=Restart WinBolo to use the 3D view.
 STR_DLG3D_TILES=Classic tiles on the 3D ground
 STR_DLG3D_TILES_TIP=Off, the 3D ground is painted. On, each square wears the tile the classic view draws.

@@ -2423,6 +2423,8 @@ static void view3dEnableSwitch() {
                                     sizeof(enableTip));
         SDL_zero(args);
         view3dKeyNameInto(keys.kiOverviewFollow, args.string1, sizeof(args.string1));
+        view3dKeyNameInto(keys.kiView3dStraightDown, args.string2,
+                          sizeof(args.string2));
         if (at + 1 < sizeof(enableTip)) {
             enableTip[at++] = ' ';
             SDL_utf8strlcpy(enableTip + at,

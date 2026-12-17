@@ -75,7 +75,7 @@ enum KeySetupField {
     ksScrollUp, ksScrollDown, ksScrollLeft, ksScrollRight,
     ksQuickTree, ksQuickRoad, ksQuickWall, ksQuickPillbox, ksQuickMine,
     ksPushToTalk, ksMuteMic,
-    ksView3d, ksView3dSlideUp, ksView3dSlideDown,
+    ksView3d, ksView3dSlideUp, ksView3dSlideDown, ksView3dStraightDown,
     ksFrameGraph, ksPhotoMode,
     ksPause,
 };
@@ -123,6 +123,7 @@ static int *fieldPtr(KeySetupField f, keyItems *ki) {
         case ksView3d:          return &ki->kiView3d;
         case ksView3dSlideUp:   return &ki->kiView3dSlideUp;
         case ksView3dSlideDown: return &ki->kiView3dSlideDown;
+        case ksView3dStraightDown: return &ki->kiView3dStraightDown;
         case ksFrameGraph:  return &ki->kiFrameGraph;
         case ksPhotoMode:       return &ki->kiPhotoMode;
         case ksPause:       return &ki->kiPause;
@@ -624,6 +625,8 @@ static void renderKeyRows(float extraFooterReserve = 0.0f) {
             keyRow(langGetText(STR_DLGKEYSETUP_VIEW3D),      ksView3d);
             keyRow(langGetText(STR_DLGKEYSETUP_VIEW3D_UP),   ksView3dSlideUp);
             keyRow(langGetText(STR_DLGKEYSETUP_VIEW3D_DOWN), ksView3dSlideDown);
+            keyRow(langGetText(STR_DLGKEYSETUP_VIEW3D_STRAIGHT_DOWN),
+                   ksView3dStraightDown);
             keyRow(langGetText(STR_PHOTO_KEYSETUP), ksPhotoMode);
 #endif
             endSection();

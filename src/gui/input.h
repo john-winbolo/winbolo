@@ -89,11 +89,13 @@ typedef struct {
   int kiPing[PING_BIND_SLOTS];
   int kiPingDirect[PING_BIND_DIRECT_SLOTS];
   /* The 3D view: the key that changes between it and the classic view in a
-     game, and the two that slide its camera towards straight down and
-     towards the chase position. Scancodes. */
+     game, the two that slide its camera towards straight down and towards
+     the chase position, and the one that takes the camera straight down
+     over the tank and back again. Scancodes. */
   int kiView3d;
   int kiView3dSlideUp;
   int kiView3dSlideDown;
+  int kiView3dStraightDown;
   /* Shows and hides the frame-time graph over the game (frame_graph.h).
      A scancode; 0 for no key. */
   int kiFrameGraph;

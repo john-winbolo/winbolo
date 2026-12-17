@@ -74,6 +74,7 @@
 #include "../gui/sdl3/scene3d/scene3d_freecam.h"
 #include "../gui/sdl3/scene3d/scene3d_gpu.h"
 #include "../gui/sdl3/scene3d/scene3d_models.h"
+#include "../gui/sdl3/scene3d/scene3d_overhead.h"
 #include "../gui/sdl3/scene3d/scene3d_palette.h"
 #include "../gui/sdl3/scene3d/scene3d_prep.h"
 #include "../gui/sdl3/scene3d/scene3d_view.h"
@@ -351,6 +352,9 @@ static bool s_showing;      /* the 3D picture is up */
 static bool s_inGame;       /* a game frame since the last web3dFrame */
 static bool s_inGameLast;   /* ... and before that one */
 static bool s_switchPressed;
+/* The straight down key was pressed (switchWatch), to be acted on in the
+   next frame. */
+static bool s_straightPressed;
 static bool s_watching;     /* the switch's event watch is in */
 /* A quality or ground the page's address asks for (?gpu3d=...:medium,
    :high, :tiles), over the player's settings; -1 for none. */
@@ -399,6 +403,11 @@ static int s_zoomSteps;          /* the wheel's notches since the last frame */
 static bool s_zoomInWas, s_zoomOutWas, s_slideUpWas;
 static Scene3dFreeCamRules s_rules;
 static bool s_rulesMade;
+/* The straight down key's camera (scene3d_overhead.h), as on the desktop:
+   while it is on the camera has a slide and zoom of its own and the
+   player's settings are left as they were. It belongs to this game. The
+   web's camera has no pan and no look round, so there is no rig to keep. */
+static Scene3dOverhead s_overhead;
 
 /* The square under the pointer, and a click waiting to be sent. */
 static int s_hoverX = -1, s_hoverY = -1;
@@ -573,19 +582,24 @@ static bool keyIs(int bound, SDL_Scancode fallback, SDL_Scancode code) {
   return (bound > 0 ? (SDL_Scancode)bound : fallback) == code;
 }
 
-/* Runs as SDL queues each event: notes a press of the switch, unless a
-   text field has the keyboard or Key Setup is learning a key. The press is
-   acted on in the next frame. */
+/* Runs as SDL queues each event: notes a press of the switch or of the
+   straight down key, unless a text field has the keyboard or Key Setup is
+   learning a key. The press is acted on in the next frame. The straight
+   down key is never taken with Alt or the Command key held. */
 static bool SDLCALL switchWatch(void *data, SDL_Event *ev) {
   (void)data;
   if (ev->type != SDL_EVENT_KEY_DOWN || ev->key.repeat) return true;
   keyItems keys;
   windowGetKeys(&keys);
-  if (!keyIs(keys.kiView3d, SDL_SCANCODE_F3, ev->key.scancode)) return true;
+  bool view3d = keyIs(keys.kiView3d, SDL_SCANCODE_F3, ev->key.scancode);
+  bool straight = keyIs(keys.kiView3dStraightDown, SDL_SCANCODE_F4, ev->key.scancode) &&
+                  (ev->key.mod & (SDL_KMOD_ALT | SDL_KMOD_GUI)) == 0;
+  if (!view3d && !straight) return true;
   SDL_Window *window = sdl3DrawGetWindow();
   if (window != NULL && SDL_TextInputActive(window)) return true;
   if (imguiKeySetupIsCapturingInGameKey()) return true;
-  s_switchPressed = true;
+  if (view3d) s_switchPressed = true;
+  else s_straightPressed = true;
   return true;
 }
 
@@ -901,20 +915,26 @@ static void cameraInput(void) {
       gameFrontView3dSlide = 1.0f;
     }
   }
+  /* The player's own slide and zoom, or the straight down key's camera's
+     while it is on, which are never saved. */
   Scene3dFreeCam cam;
   SDL_zero(cam);
-  cam.slide = gameFrontView3dSlide;
-  cam.zoom = gameFrontView3dZoom;
+  scene3dOverheadHands(&s_overhead, gameFrontView3dSlide, gameFrontView3dZoom, &cam.slide,
+                       &cam.zoom);
+  const float slideWas = cam.slide, zoomWas = cam.zoom;
   (void)scene3dFreeCamApply(&cam, camRules(), &in);
   Uint64 nowMsTicks = SDL_GetTicks();
-  if (cam.slide != gameFrontView3dSlide || cam.zoom != gameFrontView3dZoom) {
-    gameFrontView3dSlide = cam.slide;
-    gameFrontView3dZoom = cam.zoom;
-    s_camSaveAt = nowMsTicks + 1000;
+  if (cam.slide != slideWas || cam.zoom != zoomWas) {
+    if (scene3dOverheadTakeHands(&s_overhead, cam.slide, cam.zoom)) {
+      gameFrontView3dSlide = cam.slide;
+      gameFrontView3dZoom = cam.zoom;
+      s_camSaveAt = nowMsTicks + 1000;
+    }
   } else if (s_camSaveAt != 0 && nowMsTicks >= s_camSaveAt) {
     s_camSaveAt = 0;
     gameFrontSaveCurrentPrefs();
   }
+  scene3dOverheadStep(&s_overhead, gameFrontView3dSlide, gameFrontView3dZoom, in.dt);
 }
 
 /* The tile sheet the classic view draws from, for the ground's tiles,
@@ -986,8 +1006,12 @@ static void applySettings(void) {
   extern bool showBaseLabels;
   /* The player's settings (Settings, 3D), applied as the desktop applies
      them (sdl3draw.c) each frame. */
-  scene3dViewSetSlide(s_view, gameFrontView3dSlide);
-  scene3dViewSetZoom(s_view, scene3dCameraZoomAllowed(gameFrontView3dZoom, gameFrontView3dSlide));
+  {
+    float slide = 0.0f, zoom = 1.0f;
+    scene3dOverheadShown(&s_overhead, gameFrontView3dSlide, gameFrontView3dZoom, &slide, &zoom);
+    scene3dViewSetSlide(s_view, slide);
+    scene3dViewSetZoom(s_view, zoom);
+  }
   scene3dViewSetMarkedPlayer(s_view, SCENE3D_VIEW_MARK_NONE);
   scene3dViewSetLabelSelf(s_view, labelSelf);
   scene3dViewSetNumberLabels(s_view, showPillLabels, showBaseLabels);
@@ -1011,7 +1035,8 @@ static void applySettings(void) {
   scene3dViewSetGrid(s_view, scene3dViewSkinGrid(s_view, gameFrontView3dGrid));
   scene3dViewSetGunsightShown(s_view, true);
   scene3dViewSetShake(s_view, gameFrontView3dShake);
-  scene3dViewSetCameraTopDown(s_view, gameFrontView3dTopDown);
+  scene3dViewSetCameraTopDown(s_view,
+                              scene3dOverheadStraightDown(&s_overhead, gameFrontView3dTopDown));
   scene3dViewSetCameraTopPitch(s_view, gameFrontView3dTopAngle);
   scene3dViewSetCameraTurnTime(s_view, gameFrontView3dTurnTime);
   scene3dViewSetCameraHeadingMode(s_view, gameFrontView3dCamHeading);
@@ -1240,6 +1265,7 @@ void web3dNewGame(void) {
   s_ownArmour = 0;
   s_refused = false;
   s_camOpened = false;
+  scene3dOverheadInit(&s_overhead);
   s_hoverX = s_hoverY = -1;
   s_clickWaiting = false;
 }
@@ -1478,6 +1504,35 @@ void web3dFrame(void) {
       else switchOn(cs);
     }
   }
+  /* The straight down key acts in a game only. In the classic view it puts
+     the 3D view on as the switch does, and the view comes up looking
+     straight down; in the 3D view it goes on and off, easing either way
+     once the picture is up. */
+  if (s_straightPressed) {
+    s_straightPressed = false;
+    if (s_refused && (s_inGame || s_inGameLast)) {
+      tell(cs, STR_VIEW3D_WEB_SERVER_REFUSES);
+    } else if (s_inGame || s_inGameLast) {
+      if (!s_want) {
+        switchOn(cs);
+        if (s_want) {
+          scene3dOverheadOn(&s_overhead, gameFrontView3dSlide, gameFrontView3dZoom, NULL,
+                            false);
+        }
+      } else if (s_overhead.on) {
+        scene3dOverheadOff(&s_overhead, gameFrontView3dSlide, gameFrontView3dZoom,
+                           gameFrontView3dTopDown, NULL, s_showing);
+      } else {
+        scene3dOverheadOn(&s_overhead, gameFrontView3dSlide, gameFrontView3dZoom, NULL,
+                          s_showing);
+      }
+    }
+  }
+  /* The view off, however it went, ends the straight down key's camera. */
+  if (!s_want && s_overhead.on) {
+    scene3dOverheadOff(&s_overhead, gameFrontView3dSlide, gameFrontView3dZoom,
+                       gameFrontView3dTopDown, NULL, false);
+  }
   /* A device lost while the view had it: the classic view, and the next
      press asks the browser again. */
   if (s_device != NULL && webGpuPageDeviceFailed(NULL)) {
@@ -1497,6 +1552,9 @@ void web3dFrame(void) {
      back with the next game frame. */
   if (s_showing && !s_inGame) hidePicture();
   if (!s_inGame) s_camOpened = false;
+  /* Out of the game for a second frame, the straight down key's camera
+     goes with it; the next game starts with it off (web3dNewGame too). */
+  if (!s_inGame && !s_inGameLast) scene3dOverheadInit(&s_overhead);
   filterOn(s_showing);
   s_inGameLast = s_inGame;
   s_inGame = false;

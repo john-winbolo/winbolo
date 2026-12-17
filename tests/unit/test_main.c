@@ -4051,6 +4051,7 @@ static const UnitTestEntry s_tests[] = {
     { "scene3d_chunk_reach",                   run_scene3d_chunk_reach                     },
     { "scene3d_compass",                       run_scene3d_compass                         },
     { "scene3d_handover",                      run_scene3d_handover                        },
+    { "scene3d_overhead",                      run_scene3d_overhead                        },
     { "scene3d_death_hold",                    run_scene3d_death_hold                      },
     { "scene3d_marks_build_square", run_scene3d_marks_build_square },
     { "scene3d_marks_notice", run_scene3d_marks_notice },

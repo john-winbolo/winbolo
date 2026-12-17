@@ -1386,6 +1386,8 @@ void wasmApplyJoinPrefs(const char *prefsJson, int len) {
     keys.kiView3d       = prefInt(k, "3D View",            keys.kiView3d);
     keys.kiView3dSlideUp   = prefInt(k, "3D View Slide Up",   keys.kiView3dSlideUp);
     keys.kiView3dSlideDown = prefInt(k, "3D View Slide Down", keys.kiView3dSlideDown);
+    keys.kiView3dStraightDown = prefInt(k, "3D View Straight Down",
+                                        keys.kiView3dStraightDown);
     keys.kiPing[0]      = prefInt(k, "Ping 1",         keys.kiPing[0]);
     keys.kiPing[1]      = prefInt(k, "Ping 2",         keys.kiPing[1]);
     keys.kiPing[2]      = prefInt(k, "Ping 3",         keys.kiPing[2]);

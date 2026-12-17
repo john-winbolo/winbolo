@@ -6676,6 +6676,10 @@ int run_scene3d_compass(void);
 /* The 3D view's change to the full screen map and back, and the camera's
  * turn to straight down that lines the two up (test_scene3d_handover.c). */
 int run_scene3d_handover(void);
+/* The 3D view's straight down key and back: the camera's own slide and zoom
+ * while it is on, the player's rig kept and given back, and the ease either
+ * way (test_scene3d_overhead.c). */
+int run_scene3d_overhead(void);
 /* The 3D view's picture kept after the player's own tank dies, before its
  * black fades in (test_scene3d_death_hold.c). */
 int run_scene3d_death_hold(void);

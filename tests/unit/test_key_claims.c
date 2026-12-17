@@ -58,6 +58,7 @@ int run_key_claims(void) {
         k.kiView3d          = KC_FIRST_SENTINEL + 28;
         k.kiView3dSlideUp   = KC_FIRST_SENTINEL + 29;
         k.kiView3dSlideDown = KC_FIRST_SENTINEL + 30;
+        k.kiView3dStraightDown = KC_FIRST_SENTINEL + 31;
         for (i = 0; i < PING_BIND_SLOTS; i++) k.kiPing[i] = 0;
         for (i = 0; i < PING_BIND_DIRECT_SLOTS; i++) k.kiPingDirect[i] = 0;
 
@@ -77,7 +78,7 @@ int run_key_claims(void) {
         UT_ASSERT_MSG(!keyIsClaimedByGame(&k, KC_FIRST_SENTINEL + 26),
                       "no frame graph in this build, so its key is free");
 #endif
-        for (i = 27; i <= 30; i++) {
+        for (i = 27; i <= 31; i++) {
 #if defined(WINBOLO_SCENE3D)
             UT_ASSERT_MSG(keyIsClaimedByGame(&k, KC_FIRST_SENTINEL + i),
                           "the 3D view's key %d must be claimed",
@@ -141,6 +142,7 @@ int run_key_claims(void) {
         k.kiView3d          = 60;  /* SDL_SCANCODE_F3       */
         k.kiView3dSlideUp   = 75;  /* SDL_SCANCODE_PAGEUP   */
         k.kiView3dSlideDown = 78;  /* SDL_SCANCODE_PAGEDOWN */
+        k.kiView3dStraightDown = 61;  /* SDL_SCANCODE_F4 */
         for (i = 0; i < PING_BIND_SLOTS; i++) k.kiPing[i] = 0;
         for (i = 0; i < PING_BIND_DIRECT_SLOTS; i++) k.kiPingDirect[i] = 0;
 
@@ -149,13 +151,18 @@ int run_key_claims(void) {
         UT_ASSERT_MSG(keyIsClaimedByGame(&k, 72),  /* SDL_SCANCODE_PAUSE */
                       "the Pause key pauses the game by default");
 
-        /* F8 goes into the 3D view's photo mode, so the overview leaves it
-         * alone too — in a build with the 3D view. Without one, F3, F8 and
-         * Page Up and Down do nothing in the game and stay free. */
+        /* F8 goes into the 3D view's photo mode and F4 takes its camera
+         * straight down and back, so the overview leaves them alone too — in
+         * a build with the 3D view. Without one, F3, F4, F8 and Page Up and
+         * Down do nothing in the game and stay free. */
 #if defined(WINBOLO_SCENE3D)
         UT_ASSERT_MSG(keyIsClaimedByGame(&k, 65),  /* SDL_SCANCODE_F8 */
                       "F8 goes into photo mode by default");
+        UT_ASSERT_MSG(keyIsClaimedByGame(&k, 61),  /* SDL_SCANCODE_F4 */
+                      "F4 takes the 3D camera straight down by default");
 #else
+        UT_ASSERT_MSG(!keyIsClaimedByGame(&k, 61), /* SDL_SCANCODE_F4 */
+                      "F4 is free without the 3D view");
         UT_ASSERT_MSG(!keyIsClaimedByGame(&k, 65), /* SDL_SCANCODE_F8 */
                       "F8 is free without the 3D view");
         UT_ASSERT_MSG(!keyIsClaimedByGame(&k, 60), /* SDL_SCANCODE_F3 */
@@ -238,6 +245,22 @@ int run_key_claims(void) {
         UT_ASSERT_MSG(!keyDefaultGiveWay(&k, &k.kiPhotoMode, false),
                       "a default on a free key is kept");
         UT_ASSERT_MSG(k.kiPhotoMode == 65, "kiPhotoMode is %d, not 65", k.kiPhotoMode);
+
+        /* The straight down key's F4 on a key the player gave to another
+         * action gives way the same way; F4 free, it is kept. */
+        k.kiQuickMine = 61;    /* SDL_SCANCODE_F4: the player's quick mine */
+        k.kiView3dStraightDown = 61;
+        UT_ASSERT_MSG(keyDefaultGiveWay(&k, &k.kiView3dStraightDown, false),
+                      "a default on the player's quick mine key gives way");
+        UT_ASSERT_MSG(k.kiView3dStraightDown == 0, "kiView3dStraightDown is %d, not 0",
+                      k.kiView3dStraightDown);
+        UT_ASSERT_MSG(k.kiQuickMine == 61, "kiQuickMine is %d, not 61", k.kiQuickMine);
+        k.kiQuickMine = 0;
+        k.kiView3dStraightDown = 61;
+        UT_ASSERT_MSG(!keyDefaultGiveWay(&k, &k.kiView3dStraightDown, false),
+                      "a free F4 is kept");
+        UT_ASSERT_MSG(k.kiView3dStraightDown == 61, "kiView3dStraightDown is %d, not 61",
+                      k.kiView3dStraightDown);
 
         /* An unbound field stays unbound. */
         k.kiView3dSlideDown = 0;

@@ -69,6 +69,7 @@
 #include "scene3d/scene3d_entities.h" /* SCENE3D_DAMAGE_UNKNOWN */
 #include "scene3d/scene3d_camera.h"
 #include "scene3d/scene3d_handover.h"
+#include "scene3d/scene3d_overhead.h"
 #include "scene3d/scene3d_death_hold.h"
 #include "scene3d/scene3d_window.h"
 #include "view_policy.h" /* overviewWindowNone */
@@ -391,6 +392,11 @@ static bool          gScene3dPaused     = FALSE;
 static int           gScene3dHoverX     = -1;
 /* The change to the full screen map (sdl3DrawSetScene3dHandover). */
 static Scene3dHandover gScene3dHandover = { 0.0f, 0 };
+/* The straight down key's camera (sdl3DrawSetScene3dOverhead): off, as
+   scene3dOverheadInit leaves it, until the client says otherwise. */
+static Scene3dOverhead gScene3dOverhead = {
+    false, SCENE3D_OVERHEAD_SLIDE, 1.0f, { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },
+    false, 0.0f, 1.0f };
 static int           gScene3dHoverY     = -1;
 /* Whether that square is drawn faint (sdl3DrawSetScene3dHoverFaint). */
 static bool          gScene3dHoverFaint = FALSE;
@@ -2724,6 +2730,18 @@ void sdl3DrawSetScene3dHandover(const struct Scene3dHandover *h) {
 #endif
 }
 
+void sdl3DrawSetScene3dOverhead(const struct Scene3dOverhead *o) {
+#if defined(WINBOLO_SCENE3D)
+  if (o != NULL) {
+    gScene3dOverhead = *o;
+  } else {
+    scene3dOverheadInit(&gScene3dOverhead);
+  }
+#else
+  (void)o;
+#endif
+}
+
 void sdl3DrawSetScene3dHoverSquare(int mapX, int mapY) {
 #if defined(WINBOLO_SCENE3D)
   gScene3dHoverX = mapX;
@@ -3723,10 +3741,13 @@ static SDL_Texture *scene3dFrame(int w, int h) {
     scene3dViewSetSlide(gScene3dView, gScene3dPhoto.slide);
     scene3dViewSetZoom(gScene3dView, gScene3dPhoto.zoom);
   } else {
-    scene3dViewSetSlide(gScene3dView, gameFrontView3dSlide);
-    scene3dViewSetZoom(gScene3dView,
-                       scene3dCameraZoomAllowed(gameFrontView3dZoom,
-                                                gameFrontView3dSlide));
+    /* The player's own slide and zoom, or the straight down key's camera
+       while it is on or easing back (scene3d_overhead.h). */
+    float slide = 0.0f, zoom = 1.0f;
+    scene3dOverheadShown(&gScene3dOverhead, gameFrontView3dSlide,
+                         gameFrontView3dZoom, &slide, &zoom);
+    scene3dViewSetSlide(gScene3dView, slide);
+    scene3dViewSetZoom(gScene3dView, zoom);
   }
   /* No ring on the ground under the player's own tank: the camera is on it
      already. */
@@ -3772,7 +3793,9 @@ static SDL_Texture *scene3dFrame(int w, int h) {
     scene3dViewSetCameraTurnTime(gScene3dView, 0.0f);
     scene3dViewSetCameraHeadingMode(gScene3dView, SCENE3D_CAM_HEADING_FOLLOW);
   } else {
-    scene3dViewSetCameraTopDown(gScene3dView, gameFrontView3dTopDown);
+    scene3dViewSetCameraTopDown(
+        gScene3dView, scene3dOverheadStraightDown(&gScene3dOverhead,
+                                                  gameFrontView3dTopDown));
     scene3dViewSetCameraTopPitch(gScene3dView, gameFrontView3dTopAngle);
     scene3dViewSetCameraTurnTime(gScene3dView, gameFrontView3dTurnTime);
     SDL_COMPILE_TIME_ASSERT(camHeadingFollow, VIEW3D_CAM_HEADING_FOLLOW ==
