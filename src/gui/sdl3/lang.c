@@ -3829,7 +3829,7 @@ static const LangEntry langTable[] = {
     {4825, "How strong the focus blur is. 100% is its own strength; 0% is none."},
     {4826, "blur out of sight {number}%"},
     {4827, "focus blur {string1}"},
-    {4828, "Straight down, and back"},
+    {4828, "3D view top-down on / off"},
     {4829, "{string1}: straight down and back"},
     {4830, "{string1} looks straight down on the tank, and pressed again goes back"},
     {4831, "3D View Top-Down"},
