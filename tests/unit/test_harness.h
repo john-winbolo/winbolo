@@ -1001,6 +1001,7 @@ int run_bot_host_fit_info_built_again_on_each_change(void);
 int run_bot_host_bind_refused_when_subscribers_full(void);
 int run_bot_host_floor_counts_child_with_server(void);
 int run_bot_host_salt_rounds_spaced(void);
+int run_bot_host_seat_quit_then_host_quit(void);
 /* A Bot Host seat's info names its host as the lobby rows do. */
 int run_bot_host_info_host_name(void);
 int run_bot_host_target_ms(void);

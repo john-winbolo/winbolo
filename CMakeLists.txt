@@ -6740,6 +6740,7 @@ set(_unit_test_names
     bot_host_bind_refused_when_subscribers_full
     bot_host_floor_counts_child_with_server
     bot_host_salt_rounds_spaced
+    bot_host_seat_quit_then_host_quit
     bot_host_info_host_name
     bot_host_target_ms
     bot_host_embed_budget

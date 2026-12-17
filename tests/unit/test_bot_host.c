@@ -1383,3 +1383,91 @@ done:
     if (fail != NULL) UT_FAIL("%s", fail);
     return 0;
 }
+
+/* A host that stops sends its bots' quits and then its own. Either order
+ * leaves the bot free to go to a host again; and the give-back limit still
+ * holds: past BOT_HOST_GIVE_BACK_MAX in one game the bot stays in-process. */
+static void bh_quit_place(int conn, BoloAddr *addr) {
+    BotHostConn *hc = &udpServer.botHosts[0];
+    UdpServerClient *c = &udpServer.clients[2];
+    hc->connected = true;
+    hc->playerHost = true;
+    hc->connId = (uint64_t)conn;
+    hc->addr = *addr;
+    channelMuxInit(&hc->channelMux);
+    memset(c, 0, sizeof(*c));
+    c->connected = true;
+    c->botSlot = true;
+    c->controlSub = SUBSCRIBER_HANDLE_INVALID;
+    udpServer.botSeats[2].state = BOT_SEAT_REMOTE;
+    udpServer.botSeats[2].host = 0;
+}
+
+int run_bot_host_seat_quit_then_host_quit(void) {
+    BhFixture f;
+    BoloAddr addr;
+    const char *fail = NULL;
+    char why[160];
+    int i;
+    if (bh_fixture_setup(&f) != 0) {
+        bh_fixture_teardown(&f);
+        return 1;
+    }
+    bh_place_setup(&f, 4);
+    /* No ClientSim and no brain: a bot taken back is held, not built. */
+    f.sim->botMgr.bots[2].cs = NULL;
+    f.sim->botMgr.bots[2].brainPath[0] = '\0';
+    (void)boloAddrParse("10.9.8.7:27500", 1, &addr);
+
+    /* The bot's quit first, then the host's. */
+    bh_quit_place(101, &addr);
+    serverBotSlotLost(f.sim, 2, "quit");
+    if (!udpServer.botSeats[2].noReturn) {
+        fail = "a bot's own quit did not keep it in-process for now";
+        goto done;
+    }
+    (void)serverBotHostHandleQuit(f.sim, &addr);
+    if (udpServer.botSeats[2].state != BOT_SEAT_LOCAL ||
+        udpServer.botSeats[2].noReturn) {
+        fail = "bot quit, then host quit: the bot may not go to a host again";
+        goto done;
+    }
+
+    /* The host's quit first, then the bot's. */
+    bh_quit_place(102, &addr);
+    (void)serverBotHostHandleQuit(f.sim, &addr);
+    serverBotSlotLost(f.sim, 2, "quit");
+    if (udpServer.botSeats[2].state != BOT_SEAT_LOCAL ||
+        udpServer.botSeats[2].noReturn) {
+        fail = "host quit, then bot quit: the bot may not go to a host again";
+        goto done;
+    }
+
+    /* Two give-backs so far this game. The limit is reached on the next
+     * ones; one past it keeps the bot in-process. */
+    for (i = 2; i < BOT_HOST_GIVE_BACK_MAX; i++) {
+        bh_quit_place(103 + i, &addr);
+        serverBotSlotLost(f.sim, 2, "quit");
+        (void)serverBotHostHandleQuit(f.sim, &addr);
+        if (udpServer.botSeats[2].noReturn) {
+            SDL_snprintf(why, sizeof(why), "give-back %d of %d kept the bot "
+                         "in-process", i + 1, BOT_HOST_GIVE_BACK_MAX);
+            fail = why;
+            goto done;
+        }
+    }
+    bh_quit_place(200, &addr);
+    serverBotSlotLost(f.sim, 2, "quit");
+    (void)serverBotHostHandleQuit(f.sim, &addr);
+    if (!udpServer.botSeats[2].noReturn) {
+        fail = "a give-back past the limit let the bot go to a host again";
+    }
+done:
+    udpServer.clients[2].connected = false;
+    udpServer.clients[2].botSlot = false;
+    f.sim->botMgr.bots[2].held = false;
+    bh_place_teardown();
+    bh_fixture_teardown(&f);
+    if (fail != NULL) UT_FAIL("%s", fail);
+    return 0;
+}
