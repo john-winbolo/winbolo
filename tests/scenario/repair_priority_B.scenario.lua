@@ -45,8 +45,12 @@ local p0 = 0
 local BOT_BRAIN = "../brains/GoalHunter/init.lua"
 -- The driver's TOKENS["B"]: capture priced out so the tank leaves the corpses
 -- alone, and both seeding feeders priced out so the pool's own ordering runs.
+-- CAPTURE_FREE_PILL_WSIM=false: since 74d106825 (Dec 11) a capture the world
+-- sim says we survive costs at most CAPTURE_FREE_PILL_COST_CAP (8), which undid
+-- the 1e30 capture price (CAPTURE_FREE ... cost=1e30 -> 8.0). This arena tests
+-- the builder pool's repair order, not that pricing.
 local TOKENS = "cfg=CAPTURE_PILL_BASE_COST=1e30;cfg=REPAIR_BASE_COST=1e30;" ..
-               "cfg=DEFEND_REPAIR_COST=1e30"
+               "cfg=DEFEND_REPAIR_COST=1e30;cfg=CAPTURE_FREE_PILL_WSIM=false"
 
 local filled = false
 local traced = nil               -- { { index, x, y, start_hp }, ... }
