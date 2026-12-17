@@ -398,6 +398,7 @@ class Job(object):
                "-seed", str(o["seed"]),
                "-ticks", str(o["ticks"]),
                "-asap",
+               "-bots-in-process",
                "-brain-lua-seed", str(o["seed"]),
                "-nowinbolonet",
                "-threads", "1"]

@@ -138,7 +138,9 @@ COMMANDS="$DIR/commands"
 #                 macOS=3), so the value depends on where the test is
 #                 built. The fixtures were recorded on Linux (=2); the
 #                 runner's platform isn't a regression target.
-NORMALIZE_EVENTS_SED='s/"tick":[0-9]+,//; s/"pingMs":[0-9]+/"pingMs":0/; s/"countryCode":"[^"]*"/"countryCode":"??"/g; s/"country":"[^"]*"/"country":"??"/g; s/"clientType":[0-9]+/"clientType":2/g'
+# The Bot Host load rows (CPU, per-bot CPU, lag) go out on a wall-clock
+# cadence, so how many a run logs varies; they are dropped before the diff.
+NORMALIZE_EVENTS_SED='/"type":"CTRL_BOT_HOST_(CPU|CPU_BOT|LAG)"/d; s/"tick":[0-9]+,//; s/"pingMs":[0-9]+/"pingMs":0/; s/"countryCode":"[^"]*"/"countryCode":"??"/g; s/"country":"[^"]*"/"country":"??"/g; s/"clientType":[0-9]+/"clientType":2/g'
 
 # Windows text streams write CRLF; committed fixtures use LF. Compare all
 # other bytes as before. JSON strings encode carriage returns as escapes.

@@ -464,6 +464,67 @@
 #define STR_DLGLOBBY_SPECTATORS_FMT         1848
 /* Sender-name tag prepended to a spectator's lobby chat line */
 #define STR_DLGLOBBY_SPECTATOR_TAG          1866
+/* Lobby list of the Bot Hosts that run the server's bots: header ({number}
+ * = hosts), a row ({string1} = host name, {string2} = its state, {number} =
+ * bots it runs, {number2} = bots it can run), and the states */
+#define STR_DLGLOBBY_BOTHOST_ROW_FMT        3438
+#define STR_DLGLOBBY_BOTHOST_CONNECTED      3430
+#define STR_DLGLOBBY_BOTHOST_SYNCING_FMT    3431
+#define STR_DLGLOBBY_BOTHOST_READY          3432
+#define STR_DLGLOBBY_BOTHOST_LATE           3433
+/* Why Ready is off while a Bot Host gets the brain files ({number} = %) */
+#define STR_DLGLOBBY_READY_BOTHOST_SYNC_FMT 3434
+/* A Bot Host's brain recordings, in place of its state on its row:
+ * sending them ({number} = %, {number2} = bots sent, {number3} = bots to
+ * send), stopped for low disk, and the server merging them */
+#define STR_DLGLOBBY_BOTHOST_REC_UPLOAD_FMT 3435
+#define STR_DLGLOBBY_BOTHOST_REC_LOWDISK    3436
+#define STR_DLGLOBBY_BOTHOST_REC_MERGING    3437
+/* As STR_DLGLOBBY_BOTHOST_REC_UPLOAD_FMT, with the time left ({string1},
+ * H:MM, or "--:--" until it is known) */
+#define STR_DLGLOBBY_BOTHOST_REC_UPLOAD_ETA_FMT 3942
+/* The Bot Host inside this client: the lobby line under the Bot Host rows
+ * ({number} = bots it runs now, {number2} = bots it can run), and the
+ * newswire line when the count changes ({number} = bots it runs now) */
+#define STR_DLGLOBBY_CLIENT_BOTHOST_FMT     3600
+#define STR_CLIENT_BOTHOST_NEWS_FMT         3601
+/* The server's own row at the bottom of the lobby's Bot Host rows: its
+ * name, and what it shows in place of the brain file state */
+#define STR_DLGLOBBY_BOTHOST_SERVER_NAME    3602
+#define STR_DLGLOBBY_BOTHOST_SERVER_STATE   3603
+/* The lobby's Server bot slots row (Server Settings): its label, the
+ * warning on a value above the CPU test's recommendation ({number}), the
+ * mouse-over while -botcapacity locks it, the box with no cap, the box
+ * while the CPU test runs, and the mouse-over with the recommendation
+ * ({number}) */
+#define STR_DLGLOBBY_SERVER_BOT_SLOTS 3899
+#define STR_DLGLOBBY_SERVER_BOT_SLOTS_OVER 3900
+#define STR_DLGLOBBY_SERVER_BOT_SLOTS_LOCKED 3901
+#define STR_DLGLOBBY_SERVER_BOT_SLOTS_NONE 3902
+#define STR_DLGLOBBY_SERVER_BOT_SLOTS_MEASURING 3903
+#define STR_DLGLOBBY_SERVER_BOT_SLOTS_TIP 3904
+/* A Bot Host row that gets 0 slots because it shares its computer with the
+ * server ({string1} the row's name) or with another host ({string2}) */
+#define STR_DLGLOBBY_BOTHOST_SAME_SERVER 3905
+#define STR_DLGLOBBY_BOTHOST_SAME_HOST 3906
+/* Dynamic bot slots in the lobby's Bot Host rows: the note under the
+ * heading; a row ({string1} the row's name, {number} the free CPU percent
+ * it tries to keep); its Max slots box: the label, the mouse-over on a
+ * value above the slots its CPU estimate says fit ({number}), and the
+ * mouse-over on the player's own row, another player's row and a Bot Host
+ * program's row */
+#define STR_DLGLOBBY_BOTHOSTS_NOTE 3931
+#define STR_DLGLOBBY_BOTHOST_MAX_LABEL 3933
+#define STR_DLGLOBBY_BOTHOST_MAX_OVER 3934
+#define STR_DLGLOBBY_BOTHOST_MAX_OWN_TIP 3935
+#define STR_DLGLOBBY_BOTHOST_MAX_PLAYER_TIP 3936
+#define STR_DLGLOBBY_BOTHOST_MAX_DEDICATED_TIP 3937
+/* The question this computer's Bot Host asks before it runs bot code a
+ * server sent (a client built with WINBOLO_BOTHOST_OFFICIAL_ONLY off) */
+#define STR_DLGLOBBY_BOTHOST_CONSENT_TITLE 3927
+#define STR_DLGLOBBY_BOTHOST_CONSENT_TEXT 3928
+#define STR_DLGLOBBY_BOTHOST_CONSENT_YES 3929
+#define STR_DLGLOBBY_BOTHOST_CONSENT_NO 3930
 /* Map-preview start-picker tooltips and the assign-to-someone menu */
 #define STR_STARTPICK_TIP_FREE_HOST         1512
 #define STR_STARTPICK_TIP_FREE              1513
@@ -894,11 +955,11 @@
 #define STR_DLGLOBBY_REEL_SPAWN_START_FAILED 2914
 #define STR_DLGLOBBY_REEL_SPAWN_STARTED      2916
 /* The lobby replay's view switch and automatic camera button. */
-#define STR_DLGLOBBY_REEL_VIEW_3D            3947
-#define STR_DLGLOBBY_REEL_VIEW_2D            3948
-#define STR_DLGLOBBY_REEL_VIEW_3D_TIP        3949
-#define STR_DLGLOBBY_REEL_VIEW_2D_TIP        3950
-#define STR_DLGLOBBY_REEL_AUTO_CAM           3951
+#define STR_DLGLOBBY_REEL_VIEW_3D            4800
+#define STR_DLGLOBBY_REEL_VIEW_2D            4801
+#define STR_DLGLOBBY_REEL_VIEW_3D_TIP        4802
+#define STR_DLGLOBBY_REEL_VIEW_2D_TIP        4803
+#define STR_DLGLOBBY_REEL_AUTO_CAM           4804
 #define STR_DLGLOBBY_REEL_AUTO_CAM_TIP       3952
 #define STR_DLGLOBBY_REEL_AUTO_CAM_ON_TIP    3953
 
@@ -1753,6 +1814,12 @@
 #define STR_DLGSYSINFO_SIMULATION           1236
 #define STR_DLGSYSINFO_BOTPREP              1237
 #define STR_DLGSYSINFO_BRAIN_OVERRUNS       1238
+/* The header over each host's bot rows, in System Info and in the Log
+   Viewer's Server timing: HOST_SERVER for bots in the server's process,
+   HOST_BOTHOST_FMT for a Bot Host, string1 its name as the lobby rows show
+   it ("?" when the name is not known). */
+#define STR_DLGSYSINFO_HOST_SERVER          3185
+#define STR_DLGSYSINFO_HOST_BOTHOST_FMT     3186
 
 /* macOS native menu — App / File / Window menu items mirrored by
  * src/gui/sdl3/platform/mac_menubar.mm. Not used by the in-window menu. */
@@ -1873,6 +1940,12 @@
 #define STR_DLGLOBBY_BOT_NAMING             1315
 #define STR_DLGLOBBY_ADDBOT_LBL             1316
 #define STR_DLGLOBBY_TOOLTIP_ADDBOT         1317
+/* Why Add Bot is off: the CPU speed test is running, or the bots that run
+   on this computer have reached the brain's capacity answer. */
+#define STR_DLGLOBBY_ADDBOT_MEASURING       3490
+#define STR_DLGLOBBY_ADDBOT_FULL            3491
+#define STR_DLGLOBBY_ADDBOT_SERVER_MEASURING 3492
+#define STR_DLGLOBBY_ADDBOT_SERVER_FULL     3493
 #define STR_DLGLOBBY_TOOLTIP_RMTEAM         1318
 #define STR_DLGLOBBY_TOOLTIP_DRAG           1319
 #define STR_DLGLOBBY_TAG_HOST               1320
@@ -2390,7 +2463,7 @@
 #define STR_KICK_MAP_DESYNC                 1495
 
 /* Reject toast — server refused an Add Bot because the lobby is already
- * at the operator-configured -maxbots cap. */
+ * at the game bot limit. */
 #define STR_DLGLOBBY_REJECT_BOT_LIMIT       1496
 
 /* WinBolo.net 1v1 ladder position shown in the status block.
@@ -4043,6 +4116,95 @@
 /* The replay's recording mode button, which shows the GIF controls */
 #define STR_REEL_RECORD_MODE_TIP                 3150
 
+/* The Log Viewer's Bot Hosts window (log_BotHostData): title, the line for a
+ * replay with no records, host names, the graph's lines, the decisions and
+ * the lines of a marker's tooltip */
+#define STR_LV_WIN_BOT_HOSTS                     3860
+#define STR_LV_BOTHOST_NONE                      3861
+#define STR_LV_BOTHOST_SERVER                    3862
+#define STR_LV_BOTHOST_PLAYER                    3863
+#define STR_LV_BOTHOST_LISTED                    3864
+#define STR_LV_BOTHOST_UNNAMED                   3865
+#define STR_LV_BOTHOST_RATE                      3866
+#define STR_LV_BOTHOST_FREE                      3867
+#define STR_LV_BOTHOST_BOT_CPU                   3868
+#define STR_LV_BOTHOST_BOTS                      3869
+#define STR_LV_BOTHOST_LIMIT                     3870
+#define STR_LV_BOTHOST_DEC_TRIGGER               3871
+#define STR_LV_BOTHOST_DEC_MOVE                  3872
+#define STR_LV_BOTHOST_DEC_CUT                   3873
+#define STR_LV_BOTHOST_DEC_RAISE                 3874
+#define STR_LV_BOTHOST_DEC_RAISE_REFUSED         3875
+#define STR_LV_BOTHOST_DEC_PLACE_REFUSED         3876
+#define STR_LV_BOTHOST_DEC_OTHER                 3877
+#define STR_LV_BOTHOST_TIP_TIME                  3878
+#define STR_LV_BOTHOST_TIP_REASON                3879
+#define STR_LV_BOTHOST_TIP_PREDICTED             3880
+#define STR_LV_BOTHOST_TIP_COST                  3881
+#define STR_LV_BOTHOST_TIP_FREE_AVG              3882
+#define STR_LV_BOTHOST_TIP_LOWEST_CLEAN          3883
+#define STR_LV_BOTHOST_TIP_HIGHEST_BAD           3884
+#define STR_LV_BOTHOST_TIP_LIMIT                 3885
+#define STR_LV_BOTHOST_TIP_BAD_SHARE             3886
+#define STR_LV_BOTHOST_TIP_SEAT                  3887
+#define STR_LV_BOTHOST_TIP_TO                    3888
+#define STR_LV_BOTHOST_NOT_KNOWN                 3889
+#define STR_LV_BOTHOST_NO_LIMIT                  3890
+#define STR_LV_BOTHOST_TIP_PROBE                 3891
+#define STR_LV_BOTHOST_TIP_BAD_PROBE             3892
+#define STR_LV_BOTHOST_TIP_READING               3893
+#define STR_LV_BOTHOST_TIP_BOTS                  3894
+/* A decision marker: the bot would move, but -bothost-nomove keeps it */
+#define STR_LV_BOTHOST_DEC_WOULD_MOVE            3895
+/* The overrun move (bothost record version 2): the decision, the window
+ * rate, the rates, rule, m and stay of a move, and the rule names */
+#define STR_LV_BOTHOST_DEC_NO_BETTER             3915
+#define STR_LV_BOTHOST_TIP_WINDOW_RATE           3916
+#define STR_LV_BOTHOST_TIP_RATES                 3917
+#define STR_LV_BOTHOST_TIP_MOVE_RULE             3918
+#define STR_LV_BOTHOST_TIP_STAY                  3919
+#define STR_LV_BOTHOST_RULE_NORMAL               3920
+#define STR_LV_BOTHOST_RULE_EMERGENCY            3921
+#define STR_LV_BOTHOST_RULE_TRIAL                3922
+/* Dynamic slots (bothost record version 3): the decisions (a raise, a game
+ * at the start, a game at the last game's limit) and a probe's start
+ * ({string1}) and ceiling ({number}) */
+#define STR_LV_BOTHOST_DEC_LIMIT_RAISE           3938
+#define STR_LV_BOTHOST_DEC_LIMIT_START           3939
+#define STR_LV_BOTHOST_DEC_LIMIT_CARRY           3940
+#define STR_LV_BOTHOST_TIP_DYNAMIC               3941
+/* The spread's decisions (bothost record): a server bot offered to a Bot
+ * Host, and a bot moved off a Bot Host */
+#define STR_LV_BOTHOST_DEC_PLACE                 4713
+#define STR_LV_BOTHOST_DEC_SPREAD_MOVE           4714
+
+/* The dedicated server's newswire line when it runs more bots than its own
+ * slots and no Bot Host can take one (-bothost-enforce-server-limit):
+ * {string1} = the bots it runs, {string2} = its slots */
+#define STR_BOTHOST_OVER_SLOTS                   3943
+
+/* The lobby reject toast's line for an Add Bot or a team move onto a new
+ * team that the map's scenario does not allow (CMD_REJECT_SCENARIO_TEAM) */
+#define STR_DLGLOBBY_REJECT_SCENARIO_TEAM        3944
+
+/* The single player lobby's Server bot slots box (the bots of this
+ * computer): its mouse-over line ({number} = the brain's answer) and the
+ * line for a value above that answer */
+#define STR_DLGLOBBY_LOCAL_BOT_SLOTS_TIP         3950
+#define STR_DLGLOBBY_LOCAL_BOT_SLOTS_OVER        3951
+
+/* The Settings dialog's Network tab: the Bot Host Max slots row (the same
+ * setting as the lobby's Max slots box), its mouse-over line and its
+ * "Auto" item */
+#define STR_DLGSETTINGS_BOTHOST_MAX              3947
+#define STR_DLGSETTINGS_BOTHOST_MAX_TIP          3948
+#define STR_DLGSETTINGS_BOTHOST_MAX_AUTO         3949
+
+/* The lobby's Bot Host row of a player's computer when the server sent no
+ * name: the player's number, or, when that is not known, a plain name */
+#define STR_DLGLOBBY_BOTHOST_PLAYER_NAME         3925
+#define STR_DLGLOBBY_BOTHOST_NO_NAME             3926
+
 /* The Log Viewer's Chat panel: title, empty line, team and private notes */
 #define STR_LV_WIN_CHAT                          3100
 #define STR_LV_CHAT_NONE                         3101
@@ -4156,8 +4318,8 @@
 #define STR_MAPPREVIEW_RESET_TIP                 4343
 #define STR_MAPPREVIEW_3D_NEXT_START             4344
 #define STR_MAPPREVIEW_3D_NEVER                  4356
-#define STR_DLGSETTINGS_3D_TANK_FLAGS            4051
-#define STR_DLGSETTINGS_3D_TANK_FLAGS_TIP        4052
+#define STR_DLGSETTINGS_3D_TANK_FLAGS            4805
+#define STR_DLGSETTINGS_3D_TANK_FLAGS_TIP        4806
 #define STR_DLGSETTINGS_3D_WIND                  4353
 #define STR_DLGSETTINGS_3D_WIND_TIP              4354
 /* The Settings dialog's Skin tab, which holds the skin picker and the
@@ -4165,18 +4327,18 @@
 #define STR_DLGSETTINGS_TAB_SKIN                 4355
 /* The Settings dialog's tab for the 3D view, and the headings its settings are
  * grouped under below the quality and the skin. */
-#define STR_DLGSETTINGS_TAB_3D                   4053
-#define STR_DLGSETTINGS_3D_VIEW                  4054
-#define STR_DLGSETTINGS_3D_CAMERA                4055
-#define STR_DLGSETTINGS_3D_MARKERS               4056
-#define STR_DLGSETTINGS_3D_SKY                   4057
+#define STR_DLGSETTINGS_TAB_3D                   4807
+#define STR_DLGSETTINGS_3D_VIEW                  4808
+#define STR_DLGSETTINGS_3D_CAMERA                4809
+#define STR_DLGSETTINGS_3D_MARKERS               4810
+#define STR_DLGSETTINGS_3D_SKY                   4811
 /* The 3D tab's first tick box: the 2D view drawn with the 3D skin. */
 #define STR_DLGSETTINGS_3D_2D_SKIN               4618
 #define STR_DLGSETTINGS_3D_2D_SKIN_TIP           4619
 /* The 3D Renderer tab's Benchmark section: its headings, choices and
  * buttons, the line shown over a run, the results' columns and header, and
  * why a run has no figures. */
-#define STR_BENCH3D_HEADING                      4058
+#define STR_BENCH3D_HEADING                      4812
 #define STR_BENCH3D_INTRO                        4059
 #define STR_BENCH3D_RESOLUTION                   4357
 #define STR_BENCH3D_SKIN                         4358
@@ -4457,6 +4619,44 @@
 #define STR_BENCH3D_REC_WHY_BUSY                 4339
 #define STR_BENCH3D_LAST_RUN_PLAYED              4340
 #define STR_BENCH3D_REC_UNNAMED                  4341
+/* The slot floor of a bot slots box (botHostPlaceSlotFloor): the line on
+ * a value that may not be picked now, for the server's row and a Bot Host
+ * row, when the other places have no room or room for only some
+ * ({number} = bots it runs, {number2} = the lowest value, {number3} = the
+ * room); in single player ({number} = bots in the game); and the reject
+ * toast (CMD_REJECT_SLOT_FLOOR). */
+#define STR_DLGLOBBY_SERVER_SLOTS_FLOOR_NO_ROOM  4051
+#define STR_DLGLOBBY_SERVER_SLOTS_FLOOR_ROOM     4052
+#define STR_DLGLOBBY_BOTHOST_MAX_FLOOR_NO_ROOM   4053
+#define STR_DLGLOBBY_BOTHOST_MAX_FLOOR_ROOM      4054
+#define STR_DLGLOBBY_LOCAL_SLOTS_FLOOR           4055
+#define STR_DLGLOBBY_REJECT_SLOT_FLOOR           4056
+/* The capacity bands of a bot slots box: the mouse-over of a value above
+ * the brain's answer and at most its "less capacity" top, and of a value
+ * above that top. */
+#define STR_DLGLOBBY_SLOTS_LESS                  4057
+#define STR_DLGLOBBY_SLOTS_LIMITED               4058
+
+/* The lobby's Bot Hosts group header, closed by default: {number} = Bot
+ * Hosts, {string1} = their names (the server's row as the _SERVER word),
+ * {number2} = slots used, {number3} = slots in all */
+#define STR_DLGLOBBY_BOTHOSTS_SUMMARY_FMT        4700
+#define STR_DLGLOBBY_BOTHOSTS_SUMMARY_SERVER     4701
+
+/* The Hosting tab's Bot Hosts group: the -bothosts, -bothost-code and
+ * -bothostkey of a game hosted from the client (server_bothost_hosting.h).
+ * _BAD comes before the list parser's reason. */
+#define STR_DLGSETTINGS_HOSTING_BOTHOSTS_GROUP   4702
+#define STR_DLGSETTINGS_HOSTING_BOTHOSTS         4703
+#define STR_DLGSETTINGS_HOSTING_BOTHOSTS_TIP     4704
+#define STR_DLGSETTINGS_HOSTING_BOTHOSTS_BAD     4705
+#define STR_DLGSETTINGS_HOSTING_BOTHOSTCODE      4706
+#define STR_DLGSETTINGS_HOSTING_BOTHOSTCODE_TIP  4707
+#define STR_DLGSETTINGS_HOSTING_BOTHOSTCODE_OFFICIAL 4708
+#define STR_DLGSETTINGS_HOSTING_BOTHOSTCODE_CUSTOM 4709
+#define STR_DLGSETTINGS_HOSTING_BOTHOSTCODE_LOCKED 4710
+#define STR_DLGSETTINGS_HOSTING_BOTHOSTKEY       4711
+#define STR_DLGSETTINGS_HOSTING_BOTHOSTKEY_TIP   4712
 
 /* The Log Viewer's lines for a log_Pause and a log_Resume record (a pause of
  * the AI players or of the whole game began or ended). {player} is the player
@@ -4589,21 +4789,21 @@
  * percentage, {string1} one of the focus blur's kinds). */
 #define STR_DLG3D_SIGHT_HEADING                  4698
 #define STR_DLG3D_SIGHT_DIM                      4699
-#define STR_DLG3D_SIGHT_DIM_TIP                  4700
-#define STR_DLG3D_SIGHT_BLUR                     4701
-#define STR_DLG3D_SIGHT_BLUR_TIP                 4702
-#define STR_DLG3D_SIGHT_LINE                     4703
-#define STR_DLG3D_SIGHT_LINE_TIP                 4704
-#define STR_DLG3D_FOCUS                          4705
-#define STR_DLG3D_FOCUS_TIP                      4706
-#define STR_DLG3D_FOCUS_TOP_BOTTOM               4707
-#define STR_DLG3D_FOCUS_DISTANCE                 4708
-#define STR_DLG3D_FOCUS_BAND                     4709
-#define STR_DLG3D_FOCUS_CLOSE                    4710
-#define STR_DLG3D_FOCUS_STRENGTH                 4711
-#define STR_DLG3D_FOCUS_STRENGTH_TIP             4712
-#define STR_DLG3D_SKIN_VALUES_BLUR               4713
-#define STR_DLG3D_SKIN_VALUES_FOCUS              4714
+#define STR_DLG3D_SIGHT_DIM_TIP                  4813
+#define STR_DLG3D_SIGHT_BLUR                     4814
+#define STR_DLG3D_SIGHT_BLUR_TIP                 4815
+#define STR_DLG3D_SIGHT_LINE                     4816
+#define STR_DLG3D_SIGHT_LINE_TIP                 4817
+#define STR_DLG3D_FOCUS                          4818
+#define STR_DLG3D_FOCUS_TIP                      4819
+#define STR_DLG3D_FOCUS_TOP_BOTTOM               4820
+#define STR_DLG3D_FOCUS_DISTANCE                 4821
+#define STR_DLG3D_FOCUS_BAND                     4822
+#define STR_DLG3D_FOCUS_CLOSE                    4823
+#define STR_DLG3D_FOCUS_STRENGTH                 4824
+#define STR_DLG3D_FOCUS_STRENGTH_TIP             4825
+#define STR_DLG3D_SKIN_VALUES_BLUR               4826
+#define STR_DLG3D_SKIN_VALUES_FOCUS              4827
 #define STR_DLG3D_SKIN_VALUES_STRENGTH           4715
 
 /* Log Viewer 3D view */

@@ -74,6 +74,8 @@ void serverHandleInput(const uint8_t *buf, int len,
     uint8_t inputCount;
     uint64_t connId = 0;
     bool rehome = false;
+    uint32_t packetNewest = 0;
+    bool gotInput = false;
     int i;
 
     /* Match the session by connId first so a client whose NAT mapping rebound
@@ -85,6 +87,11 @@ void serverHandleInput(const uint8_t *buf, int len,
     }
     clientIdx = transportUdpServerFindByConnId(udpServer.clients, connId,
                                                fromAddr, &rehome);
+    if (clientIdx == UDP_SERVER_CONN_ID_REFUSED) {
+        /* A bot connection's connId from another address: dropped, and not
+         * handed to the IP:port lookup as the sender's own input. */
+        return;
+    }
     if (clientIdx >= 0) {
         if (rehome) {
             char oldAddr[BOLO_ADDR_STR_LEN];
@@ -113,6 +120,13 @@ void serverHandleInput(const uint8_t *buf, int len,
         return;
     }
 
+    /* A Bot Host bot's input drives the tank only once the seat's brain has
+     * moved to the host; the first one is what moves it. */
+    if (udpServer.clients[clientIdx].botSlot &&
+        !serverBotSlotOnInput(sim, clientIdx)) {
+        return;
+    }
+
     if (len < pos + 1) return;
     inputCount = buf[pos++];
     if (inputCount > INPUT_REDUNDANCY_COUNT) inputCount = INPUT_REDUNDANCY_COUNT;
@@ -125,8 +139,24 @@ void serverHandleInput(const uint8_t *buf, int len,
         unpackInputPacket(buf + pos, &pkt);
         pos += INPUT_PACKET_WIRE_SIZE;
 
+        if (!gotInput || pkt.tick > packetNewest) packetNewest = pkt.tick;
+        gotInput = true;
+
         /* Override playerNum to prevent spoofing */
         pkt.playerNum = (uint8_t)clientIdx;
+
+        /* The bots are paused: a bot whose brain runs on a Bot Host does
+         * what a paused bot on the server does (runBotPausedJob in
+         * bot_manager.c). It slows down and gives no other order. The
+         * host's brain is not told of the pause, so what it sends is
+         * replaced here. */
+        if (udpServer.clients[clientIdx].botSlot &&
+            serverSimAreBotsPaused(sim)) {
+            pkt.buttons = INPUT_BTN_DECEL;
+            pkt.actions = 0;
+            pkt.buildAction = 0;
+            pkt.flags &= (uint8_t)~INPUT_FLAG_GUNSIGHT_MASK;
+        }
 
         /* pkt.mapEventAck is not read. It dates from when map events rode
          * the snapshot tail and this was their ack; they ride CHANNEL_MAP now
@@ -167,6 +197,18 @@ void serverHandleInput(const uint8_t *buf, int len,
             serverSimApplyInput(sim, &pkt);
             udpServer.clients[clientIdx].inputsThisTick++;
         }
+    }
+
+    /* The lockstep wait for the server's own Bot Host child
+     * (transportUdpServerLockstepWait) counts each packet whose newest
+     * input tick differs from the packet before: a new move, not a resend.
+     * "Differs", not "is newer", so a new round's lower ticks count too. */
+    if (gotInput &&
+        (!udpServer.clients[clientIdx].inputNewestHave ||
+         packetNewest != udpServer.clients[clientIdx].inputNewestTick)) {
+        udpServer.clients[clientIdx].inputNewestTick = packetNewest;
+        udpServer.clients[clientIdx].inputNewestHave = true;
+        udpServer.clients[clientIdx].inputNewCount++;
     }
 
     /* Anything past the inputs is the parallel channel layer's trailer. */

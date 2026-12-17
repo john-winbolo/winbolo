@@ -43,6 +43,7 @@
 #include "lv_early_blast.h" /* LvEarlyBlastStats */
 #include "lv_overrun.h"     /* LvOverrunNow */
 #include "lv_slowtick.h"    /* LvSlowTickNow */
+#include "lv_bothost.h"     /* LvBotHostTrack */
 
 /* The viewer calls the game's tank, builder and shell lists (screentank.h,
    screenlgm.h and screenbullet.h, above) and the game's tile joining
@@ -906,6 +907,13 @@ void lv_screenPlayerLagSnapshot(int slot, LvPlayerLag *out);
  * part of the lag view, so the "Player Lag View" preference does not hide it.
  * Hold the client mutex. */
 void lv_screenOverrunNow(LvOverrunNow *out);
+
+/* The recording's log_BotHostData records (bothost_record.h), all of them in
+ * time order: what the server's bot placement measured and chose for each
+ * host. Empty for a recording made without -record-bothost-data. Hold the
+ * client mutex while reading it: a live feed adds records on the timer
+ * thread. Never NULL. */
+const LvBotHostTrack *lv_screenBotHostTrack(void);
 
 /* The recording's log_SlowTick record (one server frame that took more than
  * 20 ms or started late, with the time of each of its parts) read closest to

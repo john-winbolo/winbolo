@@ -21,3 +21,8 @@
 {"tick":220,"type":"CTRL_ALLIANCE_LEAVE","playerNum":0}
 {"tick":220,"type":"CTRL_ALLIANCE_RESET","allies":[1,2,0,0,0,0,0,0,0,0,0,0,0,0,0,0]}
 {"tick":220,"type":"CTRL_LOBBY_SLOT","playerNum":0,"slot":{"connected":true,"playerName":"HeadlessBot1","teamNumber":2,"ready":false,"isBot":false,"pingMs":20,"countryCode":"XX","clientFlags":0,"clientType":2}}
+{"tick":0,"type":"CTRL_SERVER_BOT_SLOTS"}
+{"tick":0,"type":"CTRL_BOT_HOST_STATUS"}
+{"tick":178,"type":"CTRL_BOT_HOST_ROW_SLOTS"}
+{"tick":178,"type":"CTRL_BOT_HOST_ROW_LIMITS"}
+{"tick":200,"type":"CTRL_BOT_HOST_TICKET"}

@@ -30,8 +30,8 @@
 # --app NAME   Sign only the named target instead of every bundle in
 #              BUILD_DIR. Repeat the flag to select several. NAME is a
 #              bundle/binary name, e.g. "WinBolo.app", "MapEditor.app",
-#              "Log Viewer.app", or "WinBoloDS". Without --app, all
-#              targets found in BUILD_DIR are processed.
+#              "Log Viewer.app", "WinBoloDS" or "WinBoloBotHost". Without
+#              --app, all targets found in BUILD_DIR are processed.
 #
 # Environment overrides:
 #   APPLE_DEVELOPER_ID_APPLICATION  Force a specific signing identity.
@@ -42,14 +42,16 @@
 set -euo pipefail
 
 # All targets the build produces, in processing order. The leading entries
-# are .app bundles (individually notarized + stapled); WinBoloDS is a bare
-# Mach-O signed but not individually notarized. KNOWN_TARGETS drives both
-# --app validation and the default "process everything" behavior.
+# are .app bundles (individually notarized + stapled); WinBoloDS and
+# WinBoloBotHost are bare Mach-Os signed but not individually notarized.
+# KNOWN_TARGETS drives both --app validation and the default "process
+# everything" behavior.
 KNOWN_TARGETS=(
     "WinBolo.app"
     "MapEditor.app"
     "Log Viewer.app"
     "WinBoloDS"
+    "WinBoloBotHost"
 )
 
 # Parse optional --app filters and the positional BUILD_DIR.
@@ -168,7 +170,7 @@ for APP in "${APPS[@]}"; do
     # Sign nested Mach-Os first, then the bundle. NOT --deep: --deep signs
     # nested code with the outer signature's options but WITHOUT the
     # entitlements, and the helper executables in Contents/MacOS
-    # (WinBoloHeadless, BrainTest, WinBoloDS) run LuaJIT — without
+    # (WinBoloHeadless, BrainTest, WinBoloDS, WinBoloBotHost) run LuaJIT — without
     # allow-jit the hardened runtime SIGKILLs them on the first compiled
     # trace. Dylibs don't need entitlements (they run in the host
     # executable's context), so they're signed without.
@@ -226,30 +228,34 @@ EOF
     echo "  ✓ $APP signed, notarized, and stapled"
 done
 
-# Dedicated-server CLI binary. It's a bare Mach-O, not a .app, so we sign
-# it with hardened runtime + entitlements but skip individual notarization
-# (you can't staple a tickets onto a bare binary). Notarization happens at
-# the DMG level in package_macos.sh — that single notarytool submission
-# covers every signed binary inside the DMG.
-SERVER_BIN="$BUILD_DIR/WinBoloDS"
-if want_target "$SERVER_BIN" && [[ -f "$SERVER_BIN" ]]; then
-    ANY_PROCESSED=1
-    echo ""
-    echo "=== $SERVER_BIN ==="
+# Dedicated-server CLI binary, and the WinBoloBotHost it starts next to
+# itself to run its bots (the server looks for it in its own folder). Each
+# is a bare Mach-O, not a .app, so we sign it with hardened runtime +
+# entitlements but skip individual notarization (you can't staple a ticket
+# onto a bare binary). WinBoloBotHost runs LuaJIT, so it needs the same
+# entitlements as WinBoloDS. Notarization happens at the DMG level in
+# package_macos.sh — that single notarytool submission covers every signed
+# binary inside the DMG.
+for SERVER_BIN in "$BUILD_DIR/WinBoloDS" "$BUILD_DIR/WinBoloBotHost"; do
+    if want_target "$SERVER_BIN" && [[ -f "$SERVER_BIN" ]]; then
+        ANY_PROCESSED=1
+        echo ""
+        echo "=== $SERVER_BIN ==="
 
-    echo "  [1/2] codesign (hardened runtime + entitlements)"
-    codesign --force --options runtime --timestamp \
-             --entitlements "$ENTITLEMENTS" \
-             --sign "$CERT_NAME" \
-             "$SERVER_BIN"
+        echo "  [1/2] codesign (hardened runtime + entitlements)"
+        codesign --force --options runtime --timestamp \
+                 --entitlements "$ENTITLEMENTS" \
+                 --sign "$CERT_NAME" \
+                 "$SERVER_BIN"
 
-    echo "  [2/2] codesign --verify"
-    codesign --verify --strict --verbose=2 "$SERVER_BIN" 2>&1 | sed 's/^/        /'
+        echo "  [2/2] codesign --verify"
+        codesign --verify --strict --verbose=2 "$SERVER_BIN" 2>&1 | sed 's/^/        /'
 
-    echo "  ✓ $SERVER_BIN signed (notarized via DMG)"
-elif want_target "$SERVER_BIN"; then
-    echo "Skipping $SERVER_BIN (not built)"
-fi
+        echo "  ✓ $SERVER_BIN signed (notarized via DMG)"
+    elif want_target "$SERVER_BIN"; then
+        echo "Skipping $SERVER_BIN (not built)"
+    fi
+done
 
 if [[ "$ANY_PROCESSED" -eq 0 ]]; then
     echo ""

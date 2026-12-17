@@ -30,3 +30,8 @@
 {"tick":1118,"type":"CTRL_PLAYER_LEAVE","playerNum":1,"name":"HeadlessBot2","country":"XX"}
 {"tick":1118,"type":"CTRL_ALLIANCE_LEAVE","playerNum":1}
 {"tick":1118,"type":"CTRL_LOBBY_SETTINGS","mapName":"Everard Island","lobbyGameType":1,"lobbyHiddenMines":true,"lobbyAiType":0,"lobbyTimeLimit":-1,"lobbyPillCount":16,"lobbyBaseCount":11,"lobbyStartCount":16,"mapSkipAvailable":false,"netStat":3,"hasLobby":false,"voiceMode":0}
+{"tick":0,"type":"CTRL_SERVER_BOT_SLOTS"}
+{"tick":0,"type":"CTRL_BOT_HOST_STATUS"}
+{"tick":180,"type":"CTRL_BOT_HOST_ROW_SLOTS"}
+{"tick":180,"type":"CTRL_BOT_HOST_ROW_LIMITS"}
+{"tick":222,"type":"CTRL_BOT_HOST_TICKET"}

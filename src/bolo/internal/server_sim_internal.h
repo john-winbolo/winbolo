@@ -569,7 +569,32 @@ struct ServerSim {
                                     * in the same process calls. Cleared
                                     * when the seat's player leaves. */
     BYTE     maxPlayers;           /* cap on join slots; 0 falls back to MAX_TANKS */
-    BYTE     maxBots;              /* cap on AI bots in the lobby; 0 = no cap */
+    int      hostBotCapacity;      /* how many bots this server runs in its
+                                    * own process at full strength (the CPU
+                                    * speed test, or -botcapacity): 0..16,
+                                    * SERVER_HOST_BOT_CAPACITY_NONE for no
+                                    * cap, _MEASURING while the test runs.
+                                    * Only the dedicated server sets it.
+                                    * The recommended value for the
+                                    * lobby's Server bot slots. */
+    int      hostBotCapacityLess;  /* the top of the "less capacity" band
+                                    * of hostBotCapacity (the brain's
+                                    * capacity_bands), 1..16, or -1 for
+                                    * none */
+    int      serverBotSlots;       /* the lobby's Server bot slots: 0..16,
+                                    * or -1 to follow hostBotCapacity */
+    bool     serverBotSlotsLocked; /* -botcapacity set it: no change */
+    int      serverBotSlotsFloor;  /* the slot floor: the lowest Server bot
+                                    * slots allowed now (the UDP server's
+                                    * bots less the Bot Hosts' room); 0
+                                    * for none */
+    int      serverBotSlotsBots;   /* the bots it runs, for the floor's
+                                    * words in the lobby */
+    int      gameBotLimit;         /* the game bot limit (the server's bot
+                                    * slots plus each Bot Host's), when
+                                    * gameBotLimitSet; else the limit is
+                                    * the server's own */
+    bool     gameBotLimitSet;
     BYTE     maxSpectators;        /* 0 = spectating disabled */
     uint32_t specDelayTicks;       /* spectator view delay in ticks (50 ticks/s) */
 
@@ -804,6 +829,11 @@ struct ServerSim {
     BYTE         pendingHarvestBuildX[MAX_TANKS];
     BYTE         pendingHarvestBuildY[MAX_TANKS];
     uint16_t     playerPing[MAX_TANKS];           /* Per-player ping in ms (server-measured RTT) */
+    /* The round trip the lag-compensation ping estimate uses
+     * (transportUdpServerGetLagCompPingMs). The same as playerPing for a
+     * human; for a bot on a remote Bot Host, the host's lag, where playerPing
+     * (the ping shown) is 0. */
+    uint16_t     lagCompPingMs[MAX_TANKS];
 
     /* Input jitter buffer — delay processing until buffer reaches target depth */
 #define JITTER_BUFFER_MIN       1   /* Minimum buffer depth (ticks) */
@@ -1969,8 +1999,10 @@ typedef struct {
  * While a viewPolicyKey category is granting the item the client reports
  * watching, that item's screen is the only one it gets: key is one view at a
  * time, so the tank screen (and the last-known one behind it) is left out for
- * as long as it lasts. Returns the count, which can be 0 (a slot that never
- * had a tank, with every category off). */
+ * as long as it lasts. A bot recipient (serverSimIsBot) also gets a screen for
+ * every allied pillbox whenever the pill policy is not viewPolicyOff, since a
+ * bot never picks a pill view; human recipients never do. Returns the count,
+ * which can be 0 (a slot that never had a tank, with every category off). */
 int  serverSimBuildViewports(ServerSim *sim, BYTE clientIdx, ViewportRect *out, int maxOut);
 bool inAnyViewport(const ViewportRect *vps, int count, int mx, int my);
 

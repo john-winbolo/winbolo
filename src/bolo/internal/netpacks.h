@@ -1065,6 +1065,41 @@ static inline ServerVoiceMode infoPacketReadVoiceMode(BYTE flags) {
                                               dropped, and the client asks
                                               again. */
 
+/* The Bot Host packets take 241 to 245: 232 to 234 are the IPv6 punch
+ * packets above, whose numbers the tracker shares. */
+#define PACKET_BOT_TEAM_MSG            241  /* Bot Host bot -> server
+                                              { textLen u8, text }
+                                              a team message from a brain on
+                                              a Bot Host (CMD_BOT_TEAM_MSG).
+                                              Refused from any connection
+                                              that is not a Bot Host bot. */
+
+#define PACKET_BOT_STATS               242  /* Bot Host bot -> server
+                                              { think stats, tier, host name }
+                                              a Bot Host bot's think
+                                              statistics (CMD_BOT_STATS).
+                                              Refused from any connection
+                                              that is not a Bot Host bot. */
+
+/* How a Bot Host and a server find each other (bot_host_link.h). None of the
+ * three belongs to a connection. */
+#define PACKET_BOT_HOST_ANNOUNCE       243  /* Bot Host -> server game port
+                                              { BotHostAnnounce }
+                                              "I am open to take bots".
+                                              Taken only from a host on the
+                                              server's -bothosts list (any
+                                              host when the server has a key
+                                              and no list). */
+#define PACKET_BOT_HOST_QUERY          244  /* server -> Bot Host listen port
+                                              { proto 1 }
+                                              "do you have free slots?" The
+                                              host answers with an ANNOUNCE
+                                              when the server is on its
+                                              --servers list. */
+#define PACKET_BOT_HOST_INVITE         245  /* server -> Bot Host listen port
+                                              { proto 1 }
+                                              "connect now": the host opens
+                                              its control connection. */
 #define PACKET_JOIN_SIGN_IN            240  /* server -> joiner
                                               { serverKey[WBN_JOIN_KEY_WIRE_LEN] }
                                               answer to a rejoin JOIN into
