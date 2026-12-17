@@ -3574,7 +3574,7 @@ STR_DLGLOBBY_SLOTS_LIMITED=Limited capacity: bots play much weaker (tier 6 and l
 # The lobby's Bot Hosts group header, closed by default ({number} = Bot Hosts,
 # {string1} = their names, the server's row as the word below, {number2} =
 # slots used, {number3} = slots in all)
-STR_DLGLOBBY_BOTHOSTS_SUMMARY_FMT=Bot Hosts: {number} ({string1}) - {number2} bots running, up to {number3}
+STR_DLGLOBBY_BOTHOSTS_SUMMARY_FMT=Bot Hosts: {number} ({string1})
 STR_DLGLOBBY_BOTHOSTS_SUMMARY_SERVER=server
 STR_DLGSETTINGS_HOSTING_BOTHOSTS_GROUP=Bot Hosts
 STR_DLGSETTINGS_HOSTING_BOTHOSTS=Bot Host addresses
