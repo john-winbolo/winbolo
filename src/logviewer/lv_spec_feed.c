@@ -20,7 +20,6 @@
 #include "lv_global.h"
 #include "logviewer.h"     /* LogViewerState: isLoaded, gamePhase */
 #include "lv_host.h"       /* g_lv */
-#include "draw.h"         /* lv_drawDirtyScreen */
 #include "imgui/imgui_events.h"
 #include "lv_spec_feed.h"
 
@@ -104,10 +103,9 @@ LvSpecFeedResult lvSpecFeedRecord(const SpecDrainRecord *rec) {
             g_lv->isLoaded = FALSE;
             result = LV_SPEC_FEED_LOST;
         } else {
-            /* Match the initial-seed path: drop the previous segment's cached
-               overview tiles and stale event feed so a lobby map change fully
-               redraws to the new map instead of lingering on the old one. */
-            lv_drawDirtyScreen();
+            /* Match the initial-seed path: ask for the map to be drawn again
+               and drop the stale event feed, so a lobby map change shows the
+               new map instead of lingering on the old one. */
             g_lv->wantScreenUpdate = TRUE;
             lv_imgui_events_clear();
             /* Refresh lobby-chat sender names + phase from the new segment's

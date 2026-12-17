@@ -2091,11 +2091,14 @@ do
     return table.concat(out)
   end
 
-  local function cache_path()
-    -- Normalize: strip trailing /opt so both source and opt/ runs share
-    -- the same cache file in the source brain directory.
+  local function cache_path(for_save)
+    -- A load reads the copy in the brain's own folder: an opt/ run reads
+    -- opt/los_stamp_cache.lua, which is among the brain files a Bot Host
+    -- checks before it runs the brain. (The copy in the folder above is
+    -- left out of that check for an opt/ run, so it must not be loaded.)
+    -- A save, debug mode only, goes to the source brain folder.
     local dir = _G.BRAIN_DIR or "."
-    dir = dir:gsub("[/\\]opt$", "")
+    if for_save then dir = dir:gsub("[/\\]opt$", "") end
     return dir .. "/los_stamp_cache.lua"
   end
 
@@ -2122,7 +2125,7 @@ do
     -- change ever invalidates the committed file, production still computes
     -- the stamps in memory above — it just won't write a file to disk.
     if not BRAIN_DEBUG_MODE then return end
-    local path = cache_path()
+    local path = cache_path(true)
     local f = io.open(path, "w")
     if not f then return end
     f:write(serialize_stamps(stamps))

@@ -203,7 +203,14 @@ uint8_t getPacketType(const uint8_t *buf, int len) {
     X(PACKET_PLAYER_MUTE, "PLAYER_MUTE") \
     X(PACKET_VOICE_STATE, "VOICE_STATE") \
     X(PACKET_MAP_PING, "MAP_PING") \
-    X(PACKET_PLAYER_PING_MUTE, "PLAYER_PING_MUTE")
+    X(PACKET_PLAYER_PING_MUTE, "PLAYER_PING_MUTE") \
+    X(PACKET_PAUSE_SET, "PAUSE_SET") \
+    X(PACKET_PLAYER_PAUSE, "PLAYER_PAUSE") \
+    X(PACKET_BOT_TEAM_MSG, "BOT_TEAM_MSG") \
+    X(PACKET_BOT_STATS, "BOT_STATS") \
+    X(PACKET_BOT_HOST_ANNOUNCE, "BOT_HOST_ANNOUNCE") \
+    X(PACKET_BOT_HOST_QUERY, "BOT_HOST_QUERY") \
+    X(PACKET_BOT_HOST_INVITE, "BOT_HOST_INVITE")
 
 const char *packetTypeName(uint8_t type) {
     switch (type) {
@@ -478,6 +485,16 @@ static SOCKET udpOpenDualStackSocket(void) {
  *   server already held on 127.0.0.1. Datagrams to 127.0.0.1:port then
  *   went to that server, the more specific bind, and the client never
  *   heard its own server's replies. */
+static const UdpSocketHooks *udpHooks;
+
+void udpSetSocketHooks(const UdpSocketHooks *hooks) {
+    udpHooks = hooks;
+}
+
+bool udpSocketHooksOn(void) {
+    return udpHooks != NULL;
+}
+
 SOCKET createUdpSocket(bool exclusive, int *outFamily) {
     SOCKET sock;
     int family = AF_INET6;
@@ -486,6 +503,16 @@ SOCKET createUdpSocket(bool exclusive, int *outFamily) {
     int reuse = 1;
 #endif
 
+    if (udpHooks != NULL) {
+        /* No socket can listen through the hooks. The hooks carry IPv4
+         * addresses only. */
+        if (exclusive) return INVALID_SOCKET;
+        sock = udpHooks->create();
+        if (sock != INVALID_SOCKET && outFamily != NULL) {
+            *outFamily = AF_INET;
+        }
+        return sock;
+    }
     sock = udpOpenDualStackSocket();
     if (sock == INVALID_SOCKET) {
         family = AF_INET;
@@ -505,6 +532,16 @@ SOCKET createUdpSocket(bool exclusive, int *outFamily) {
 #else
     (void)exclusive;
 #endif
+    {
+        /* 4 MB socket buffers: a Bot Host's recording upload has about
+         * 1.3 MB in flight, and the default buffer (64 KB on Windows) drops
+         * a burst of it. Only a request: the system may give less. */
+        int bufBytes = 4 * 1024 * 1024;
+        setsockopt(sock, SOL_SOCKET, SO_RCVBUF, (const char *)&bufBytes,
+                   sizeof(bufBytes));
+        setsockopt(sock, SOL_SOCKET, SO_SNDBUF, (const char *)&bufBytes,
+                   sizeof(bufBytes));
+    }
     ioctlsocket(sock, FIONBIO, &nonBlock);
     return sock;
 }
@@ -578,6 +615,20 @@ void udpSendTo(SOCKET sock, int sockFamily, const uint8_t *buf, int len,
                const BoloAddr *addr) {
     BoloAddr dest;
 
+    if (udpHooks != NULL) {
+        /* The hooks carry IPv4 only: an IPv6 destination is not sent. */
+        struct in_addr v4;
+        struct sockaddr_in to;
+        if (!boloAddrV4(addr, &v4)) {
+            return;
+        }
+        memset(&to, 0, sizeof(to));
+        to.sin_family = AF_INET;
+        to.sin_addr = v4;
+        to.sin_port = htons(boloAddrPort(addr));
+        udpHooks->send(sock, buf, len, &to);
+        return;
+    }
     if (!udpPrepareSend(sockFamily, len, addr, &dest)) {
         return;
     }
@@ -1109,7 +1160,8 @@ void udpSendToFrom(SOCKET sock, int sockFamily, const uint8_t *buf, int len,
     int err = 0;
     int rc;
 
-    if (localAddr == NULL || boloAddrIsUnspecified(localAddr)) {
+    if (localAddr == NULL || boloAddrIsUnspecified(localAddr) ||
+        udpHooks != NULL) {
         udpSendTo(sock, sockFamily, buf, len, addr);
         return;
     }
@@ -1151,6 +1203,16 @@ int udpRecvFrom(SOCKET sock, uint8_t *buf, int maxLen, BoloAddr *fromAddr) {
     socklen_t addrLen = (socklen_t)sizeof(ss);
     int ret;
 
+    if (udpHooks != NULL) {
+        struct sockaddr_in from;
+        memset(&from, 0, sizeof(from));
+        ret = udpHooks->recv(sock, buf, maxLen, &from);
+        if (ret >= 0) {
+            boloAddrFromV4(from.sin_addr, (uint16_t)ntohs(from.sin_port),
+                           fromAddr);
+        }
+        return ret;
+    }
     memset(&ss, 0, sizeof(ss));
     ret = recvfrom(sock, (char *)buf, maxLen, 0,
                    (struct sockaddr *)&ss, &addrLen);
@@ -1162,4 +1224,13 @@ int udpRecvFrom(SOCKET sock, uint8_t *buf, int maxLen, BoloAddr *fromAddr) {
         return -1;
     }
     return ret;
+}
+
+void udpCloseSocket(SOCKET sock) {
+    if (sock == INVALID_SOCKET) return;
+    if (udpHooks != NULL) {
+        udpHooks->close(sock);
+        return;
+    }
+    closesocket(sock);
 }

@@ -28,8 +28,6 @@ extern "C" {
     #include "logviewer.h"
     #include "../lv_team_colour.h"
     #include "../../gui/sdl3/map_colours.h"  /* mapColourTeam */
-
-    void lv_drawDirtyScreen(void);
 }
 
 static LogViewerState *s_lv = nullptr;
@@ -327,11 +325,8 @@ static void render_team_colours_dialog(void) {
 
         /* Buttons */
         if (ImGui::Button(langGetText(STR_OK), ImVec2(80, 0))) {
-            /* Apply changes. The pillboxes and bases of the map are kept
-             * from frame to frame, so the map is told to draw them again:
-             * the new colours then show on the next frame. */
+            /* Apply changes. */
             save_team_colours_to_tc();
-            lv_drawDirtyScreen();
             
             /* Save to preferences */
             for (int i = 0; i < MAX_PLAYERS; i++) {

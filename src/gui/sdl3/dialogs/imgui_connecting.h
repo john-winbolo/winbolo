@@ -5,15 +5,16 @@
 
 /*********************************************************
  * Name:          imgui_connecting.h
- * Purpose:       The "Connecting to <host>..." screen the
- *                iOS client shows while a join waits on the
- *                network: the server's info reply, the
- *                WinBolo.net token check and the join
- *                itself. The waiting is done by the
- *                caller's step function, called once a
- *                frame; this screen only draws, pumps
- *                events and offers Cancel. Built for iOS
- *                only.
+ * Purpose:       The "Connecting to <host>..." screen shown
+ *                while a join waits on the network. iOS and
+ *                Android show it for the server's info
+ *                reply, the WinBolo.net token check and the
+ *                join itself; the desktop shows it for the
+ *                token check alone, and only when that runs
+ *                long (gameFrontCheckWbnBeforeJoin). The
+ *                waiting is done by the caller's step
+ *                function, called once a frame; this screen
+ *                only draws, pumps events and offers Cancel.
  *********************************************************/
 
 #ifndef IMGUI_CONNECTING_H

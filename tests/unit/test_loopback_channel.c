@@ -1023,6 +1023,155 @@ static int run_map_channel_pacing(void) {
     return 0;
 }
 
+/* Case 9a: a full drain of map changes leaves room for the reliable game
+ * events that arrive with it. The client takes both channels' events into the
+ * one snapshot event array, game events ahead of map changes. A map change
+ * taken off its channel is acknowledged and never sent again, so one the
+ * array then had no room for was lost for good: the square stayed as it was
+ * until a map resync.
+ *
+ * It needs no loss. A running tick sends the map changes its snapshot
+ * trailer has no room for in standalone frames behind the snapshot, and the
+ * client holds those for the next snapshot's drain. Game events go into the
+ * trailer first, so the more of them a tick has, the fewer map changes ride
+ * the trailer and the more are held: with SHARE_GAME_PER_PUMP game events a
+ * tick and the map channel's window full, the next drain is offered about 88
+ * held map changes beside its own game events.
+ *
+ * So: SHARE_MAP_BURST changes staged in one tick, as case 9 does, and
+ * SHARE_GAME_PER_PUMP reliable game events with every snapshot while they are
+ * carried. Every square must land, over the channel. The game events are
+ * captures by nobody, which the client leaves alone. Lockstep, so each pump
+ * is one snapshot and its drain. */
+#define SHARE_MAP_BURST      PACE_BURST
+#define SHARE_GAME_PER_PUMP   48
+#define SHARE_DELIVER_MAX    200  /* short of the three full syncs a map
+                                   * resync waits for */
+
+static int run_drain_shares_event_room(void) {
+    LoopbackHarness h;
+    Transport *ct;
+    int slot;
+    static uint8_t xs[SHARE_MAP_BURST];
+    static uint8_t ys[SHARE_MAP_BURST];
+    uint32_t inputTick = 1;
+    uint32_t resync0 = 0, resync1 = 0;
+    uint32_t mapSeq = 0, mapSeqPrev = 0, maxTaken = 0;
+    GameEvent ev;
+    int i, k, landed = 0;
+
+    UT_ASSERT_MSG(loopbackHarnessStart(&h, "ChanShare", /*lobbyMode*/ false,
+                                       /*impairSpec*/ NULL, /*seed*/ 0x5A4E1u),
+                  "harness start (shared drain) failed");
+    loopbackHarnessUseVirtualClock(&h, true);
+
+    if (loopbackHarnessPumpUntil(&h, CONNECT_MAX, pred_connected, NULL) < 0) {
+        loopbackHarnessStop(&h);
+        UT_FAIL("client never reached CONNECTED within %d pumps", CONNECT_MAX);
+    }
+    if (loopbackHarnessPumpUntil(&h, CONNECT_MAX,
+                                 pred_server_download_complete, NULL) < 0) {
+        loopbackHarnessStop(&h);
+        UT_FAIL("server never completed the join download within %d pumps",
+                CONNECT_MAX);
+    }
+    /* Let the join's own traffic finish, so the only map changes and game
+     * events in flight are the ones staged below. */
+    for (i = 0; i < SETTLE_PUMPS; i++) {
+        inputTick = feed_input(&h, inputTick);
+        loopbackHarnessPump(&h);
+    }
+
+    ct   = &h.cs->transport;
+    slot = (int)clientSimGetMyPlayerNum(h.cs);
+    transportUdpClientTestMapState(ct, NULL, &resync0);
+    transportUdpClientChannelTestStats(ct, CHANNEL_MAP, &mapSeqPrev, NULL, NULL);
+
+    if (!collect_changeable_cells(h.cs, CRATER, xs, ys, SHARE_MAP_BURST)) {
+        loopbackHarnessStop(&h);
+        UT_FAIL("could not find %d changeable land squares in the scanned span",
+                SHARE_MAP_BURST);
+    }
+    for (k = 0; k < SHARE_MAP_BURST; k++) {
+        if (!transportUdpServerTestAddMapEvent(h.sim, slot, xs[k], ys[k],
+                                               CRATER)) {
+            loopbackHarnessStop(&h);
+            UT_FAIL("hold buffer refused change %d of %d", k, SHARE_MAP_BURST);
+        }
+    }
+
+    memset(&ev, 0, sizeof(ev));
+    ev.type    = EVENT_PILL_CAPTURED;
+    ev.data[0] = NEUTRAL;   /* new owner: nobody, so the client does nothing */
+    ev.data[1] = NEUTRAL;
+    ev.data[3] = 1;         /* quiet */
+    for (i = 1; i <= SHARE_DELIVER_MAX; i++) {
+        for (k = 0; k < SHARE_GAME_PER_PUMP; k++) {
+            if (!transportUdpServerTestAddGameEvent(slot, &ev)) {
+                loopbackHarnessStop(&h);
+                UT_FAIL("game channel refused an event on pump %d", i);
+            }
+        }
+        inputTick = feed_input(&h, inputTick);
+        loopbackHarnessPump(&h);
+
+        transportUdpClientChannelTestStats(ct, CHANNEL_MAP, &mapSeq, NULL, NULL);
+        if (mapSeq - mapSeqPrev > maxTaken) {
+            maxTaken = mapSeq - mapSeqPrev;
+        }
+        mapSeqPrev = mapSeq;
+
+        landed = 0;
+        for (k = 0; k < SHARE_MAP_BURST; k++) {
+            if (clientSimGetMapTerrain(h.cs, xs[k], ys[k]) == CRATER) {
+                landed++;
+            }
+        }
+        if (landed == SHARE_MAP_BURST) {
+            break;
+        }
+    }
+    transportUdpClientTestMapState(ct, NULL, &resync1);
+
+    fprintf(stderr, "  shared drain: %d/%d squares after %d pump(s) (cap %d), "
+                    "most map changes taken in one pump %u\n",
+            landed, SHARE_MAP_BURST, i, SHARE_DELIVER_MAX, (unsigned)maxTaken);
+
+    if (landed != SHARE_MAP_BURST) {
+        loopbackHarnessStop(&h);
+        UT_FAIL("only %d of %d map changes reached the client's map within "
+                "%d pumps: the rest were taken off the channel and dropped",
+                landed, SHARE_MAP_BURST, SHARE_DELIVER_MAX);
+    }
+    /* The case only means something if some drain was offered more than the
+     * array holds, which shows as a drain that took map changes until the
+     * array was full. */
+    if (maxTaken < (uint32_t)(MAX_SNAPSHOT_EVENTS - SHARE_GAME_PER_PUMP)) {
+        loopbackHarnessStop(&h);
+        UT_FAIL("no drain took more than %u map changes, so the event array "
+                "was never full and nothing was tested", (unsigned)maxTaken);
+    }
+    /* Over the channel: a resync would install a fresh map and hide a lost
+     * change. */
+    if (resync1 != resync0) {
+        loopbackHarnessStop(&h);
+        UT_FAIL("a map resync ran (count %u -> %u), so the squares may not "
+                "have arrived over the channel",
+                (unsigned)resync0, (unsigned)resync1);
+    }
+    if (transportUdpServerTestPendingRemove(slot)) {
+        loopbackHarnessStop(&h);
+        UT_FAIL("slot %d was flagged for removal", slot);
+    }
+    if (clientSimGetConnectState(h.cs) != CLIENT_CONNECT_CONNECTED) {
+        loopbackHarnessStop(&h);
+        UT_FAIL("client dropped during the shared drain");
+    }
+
+    loopbackHarnessStop(&h);
+    return 0;
+}
+
 /* Case 9b: a scenario's fill reaches a remote client whole. The op covers more
  * squares than one tick's tile budget, so the funnel paints what it can, keeps
  * the rest and answers SCN_OP_QUEUED; the sim drains the remainder on the next
@@ -1359,6 +1508,8 @@ int run_loopback_channel(void) {
     rc = run_straggler_gate();
     if (rc != 0) return rc;
     rc = run_map_channel_pacing();
+    if (rc != 0) return rc;
+    rc = run_drain_shares_event_room();
     if (rc != 0) return rc;
     rc = run_scenario_fill_over_the_wire();
     if (rc != 0) return rc;

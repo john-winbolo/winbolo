@@ -360,6 +360,9 @@ int run_sim_rules_classic_defaults(void) {
     SR_EQ(man_dead_pill_terrain_speed, 0);
     SR_EQ(lgm_blast_shape, 2);
 
+    /* Starting pillbox speed */
+    SR_EQ(pill_start_from_map, 0);
+
     return 0;
 }
 

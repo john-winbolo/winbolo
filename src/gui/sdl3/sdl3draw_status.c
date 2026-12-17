@@ -930,6 +930,7 @@ void sdl3DrawKillsDeaths(int x, int y, int kills, int deaths) {
 }
 
 void sdl3DrawTankLabel(char *str, BYTE playerNum,
+                       const TankLabelFacts *facts,
                        BYTE mx, BYTE my, BYTE px, BYTE py) {
   if (!gRenderer) return;
 
@@ -970,7 +971,7 @@ void sdl3DrawTankLabel(char *str, BYTE playerNum,
 
   /* The face is already opened at 13 px times the zoom, so the glyphs draw
    * at the size they were rendered. */
-  tankLabelDraw(&gLabelCache, gRenderer, gFontMsg, str, playerNum,
+  tankLabelDraw(&gLabelCache, gRenderer, gFontMsg, str, playerNum, facts,
                 sx, sy, 1.0f);
 }
 

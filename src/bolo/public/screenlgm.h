@@ -32,9 +32,9 @@
 #ifndef SCREENLGMS_H
 #define SCREENLGMS_H
 
-#include "global.h"
-
-struct ClientSim;
+/* BYTE only, so the log viewer, which has its own global.h, can include
+   this too. */
+#include "platform_types.h"
 
 /* Empty / Non Empty / Head / Tail Macros */
 #define IsEmpty(list) ((list) ==NULL)
@@ -58,6 +58,8 @@ struct screenLgmObj {
   BYTE wx;        /* X world offset inside the map square, 0-255. wx >> 4 == px */
   BYTE wy;        /* Y world offset inside the map square, 0-255. wy >> 4 == py */
   BYTE frame;     /* The direction it is facing */
+  BYTE slot;      /* Whose builder it is; set after the add by
+                     screenLgmSetLastSlot, 0 otherwise */
 };
 
 
@@ -75,24 +77,6 @@ struct screenLgmObj {
 *  value - New item to create
 *********************************************************/
 void screenLgmCreate(screenLgm *value);
-
-/*********************************************************
-*NAME:          screenLgmPrepare
-*AUTHOR:        John Morrison
-*CREATION DATE: 19/2/99
-*LAST MODIFIED: 19/2/99
-*PURPOSE:
-*  Prepares the screenLgms data structure prior to
-*  displaying
-*
-*ARGUMENTS:
-*  value  - Pointer to the screenLgm data structure
-*  leftPos   - Left bounds of the screen
-*  rightPos  - Right bounds of the screen
-*  top    - Top bounds of the screen
-*  bottom - Bottom bounds of the screen
-*********************************************************/
-void screenLgmPrepare(struct ClientSim *cs, screenLgm *value, BYTE leftPos, BYTE rightPos, BYTE top, BYTE bottom);
 
 /*********************************************************
 *NAME:          screenLgmGetNumEntries
@@ -126,7 +110,8 @@ void screenLgmDestroy(screenLgm *value);
 *CREATION DATE: 19/2/98
 *LAST MODIFIED: 19/2/98
 *PURPOSE:
-*  Adds a data set for a specific lgm
+*  Adds a data set for a specific lgm. Its slot is set
+*  to zero; screenLgmSetLastSlot sets it.
 *
 *ARGUMENTS:
 *  value      - Pointer to the screenBullets data structure
@@ -175,6 +160,33 @@ void screenLgmGetItem(const screenLgm *value, BYTE itemNum, BYTE *mx, BYTE *my, 
 *  wy         - Y world offset inside the map square
 *********************************************************/
 void screenLgmGetSubPixel(const screenLgm *value, BYTE itemNum, BYTE *wx, BYTE *wy);
+
+/*********************************************************
+*NAME:          screenLgmSetLastSlot
+*PURPOSE:
+*  Sets whose builder the item added last is. The log
+*  viewer sets it; the game does not, and it reads as zero.
+*  The item added last is the head of the list. Does
+*  nothing on an empty list.
+*
+*ARGUMENTS:
+*  value - Pointer to the screenLgm data structure
+*  slot  - The player whose builder it is
+*********************************************************/
+void screenLgmSetLastSlot(screenLgm *value, BYTE slot);
+
+/*********************************************************
+*NAME:          screenLgmGetSlot
+*PURPOSE:
+*  Returns whose builder an item is, numbered from 1 as
+*  screenLgmGetItem numbers them, or NEUTRAL (0xFF) for an
+*  item number off the list.
+*
+*ARGUMENTS:
+*  value   - Pointer to the screenLgm data structure
+*  itemNum - The item number to get
+*********************************************************/
+BYTE screenLgmGetSlot(const screenLgm *value, BYTE itemNum);
 
 #endif /* SCREENLGMS_H */
 

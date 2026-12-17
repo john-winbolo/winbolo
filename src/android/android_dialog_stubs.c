@@ -30,6 +30,14 @@
    run on Android, so it cannot have asked (the same body as ios_stubs.c). */
 bool logViewerAppQuitRequested(void) { return false; }
 
+#include "../logviewer/logviewer_settings.h"  /* LogViewerSettingsFn */
+
+/* gamefront.c gives the viewer the game's Settings window before it runs.
+   The mobile screens that stand in for the viewer have no Settings item. */
+void logViewerSetSettingsHandler(LogViewerSettingsFn fn) {
+    (void)fn;
+}
+
 /* ---- window state stubs (desktop-only persistence in sdl3/winbolo.c) ---- */
 
 void windowGetSavedPosition(int *x, int *y) {

@@ -283,6 +283,14 @@ void simRulesClassic(SimRules *out) {
      * box. */
     out->lgm_blast_shape = LGM_BLAST_SHAPE_CLASSIC;
 
+    /* ---- Starting pillbox speed ---- */
+    /* 0: every pillbox starts the game at pill_attack_ticks, whatever speed
+     * the map file gives it. Many maps hold a faster speed that nobody
+     * chose, and their pillboxes fired at about twice the normal rate for
+     * the first half minute. 1 starts each pillbox at the map's speed, for
+     * a map whose author means it. This rule has no constant of its own. */
+    out->pill_start_from_map = 0;
+
 }
 
 /* ---- Against the classic table -------------------------------------------
@@ -677,7 +685,9 @@ static void simRulesWhyFloat(char *why, size_t whyLen, const char *field,
     /* Dead pillbox builder speed */                                        \
     X(man_dead_pill_terrain_speed, INT,  0,      1)                         \
     /* Builder blast shape: one of the three LGM_BLAST_SHAPE_* values. */     \
-    X(lgm_blast_shape,           INT,    0,      2)
+    X(lgm_blast_shape,           INT,    0,      2)                          \
+    /* Starting pillbox speed */                                            \
+    X(pill_start_from_map,       INT,    0,      1)
 
 /* The rules a single other rule also caps, as the pairs below hold them.
  * Only a direct field against other_field test is here: where a ceiling is

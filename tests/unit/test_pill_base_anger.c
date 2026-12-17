@@ -1,5 +1,5 @@
-/* Which allied pills a shot base heats: the WinBolo square, inclusive, by
- * default, and the Mac Bolo circle, exclusive, when the shape rule asks. */
+/* Which allied pills a shot base heats: the Mac Bolo circle, exclusive, by
+ * default, and the old WinBolo square, inclusive, when the shape rule asks. */
 #include "global.h"
 #include "pillbox.h"
 #include "game_sim.h"
@@ -14,7 +14,7 @@ int run_pill_base_anger_radius(void) {
         int dy;
         bool angry;
     } cases[] = {
-        /* The classic square takes the range on each axis, edge included. */
+        /* The old square takes the range on each axis, edge included. */
         { PILL_BASE_HIT_SQUARE, 9, 0, 0, TRUE },
         { PILL_BASE_HIT_SQUARE, 9, 9, 0, TRUE },
         { PILL_BASE_HIT_SQUARE, 9, 9, 9, TRUE },
@@ -52,8 +52,8 @@ int run_pill_base_anger_radius(void) {
     UT_ASSERT(cs != NULL);
     clientSimCreate(cs);
     gs = clientSimGetGameSim(cs);
-    UT_ASSERT(gs->rules.pill_base_defend_range == 9);
-    UT_ASSERT(gs->rules.pill_base_defend_shape == PILL_BASE_HIT_SQUARE);
+    UT_ASSERT(gs->rules.pill_base_defend_range == 7);
+    UT_ASSERT(gs->rules.pill_base_defend_shape == PILL_BASE_HIT_CIRCLE);
     pillsSetNumPills(&gs->pb, 1);
     (*gs->pb).active[0] = TRUE;
     (*gs->pb).item[0].owner = 0;

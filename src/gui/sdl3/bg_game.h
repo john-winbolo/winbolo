@@ -54,6 +54,13 @@ typedef struct BgGame {
      * only needs the scale mode re-applied, not a new sheet, so this is
      * checked separately from the generation. */
     GfxTextureFilter tilesFilter;
+    /* Multiple of the 1x sheet tilesTex was built at: tileLoaderAtlasScaleFor
+     * of the zoom the scene is drawn at. sheetScaleTried is the last scale a
+     * build was attempted at on this renderer and generation, so a build
+     * that failed is not tried again every frame; the old sheet keeps
+     * drawing until the zoom, the renderer or the tiles move. */
+    int          sheetScale;
+    int          sheetScaleTried;
     /* The padded copy of the moving sprites, off the same sheet as
      * tilesTex and on the same renderer, so a filtered sample does not
      * blend in the sprite packed next door (sprite_atlas.h). Built and
@@ -92,8 +99,9 @@ typedef struct BgGame {
     bool         tankHave[MAX_TANKS];       /* alive at the last tick */
     WORLD        tankPrevX[MAX_TANKS], tankPrevY[MAX_TANKS];
     WORLD        tankCurX[MAX_TANKS], tankCurY[MAX_TANKS];
-    /* The drawn scene, kept so the Frame Rate setting can redraw it every
-     * n-th refresh and copy it on the others (see bgFrameRender). Same
+    /* The drawn scene, kept so that it can be redrawn on every n-th
+     * refresh and copied on the others, when the Frame rate setting gives
+     * an n of 2 or more (see bgFrameRender). Same
      * lifetime rules as tilesTex: a renderer change forgets it, a resize
      * or bgGameDestroy destroys it. frameBroken = it could not be made on
      * this renderer at this size; the scene draws direct. The 1.5x zoom

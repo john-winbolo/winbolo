@@ -43,6 +43,7 @@
 #include "../gui/sdl3/minimap_render.h"
 #include "../gui/sdl3/dialogs/dialog_footer.h"
 #include "../gui/sdl3/dialogs/imgui_touch.h"
+#include "../gui/sdl3/settings_shortcut.h"  /* SETTINGS_SHORTCUT_LABEL */
 
 static SDL_Renderer *s_meRenderer = nullptr;
 
@@ -185,6 +186,11 @@ bool mapEditorImguiProcessEvent(const SDL_Event *event) {
 
 bool mapEditorImguiWantKeyboard(void) {
     return ImGui::GetIO().WantCaptureKeyboard;
+}
+
+bool mapEditorImguiTypingOrPopup(void) {
+    return ImGui::GetIO().WantTextInput ||
+           ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup);
 }
 
 bool mapEditorImguiWantMouse(void) {
@@ -400,7 +406,8 @@ void mapEditorImguiMenuBar(MapEditorMenuAction *action,
             }
             if (hasSettings) {
                 ImGui::Separator();
-                if (ImGui::MenuItem(langGetText(STR_MENU_SETTINGS))) {
+                if (ImGui::MenuItem(langGetText(STR_MENU_SETTINGS),
+                                    SETTINGS_SHORTCUT_LABEL)) {
                     action->wantSettings = true;
                 }
             }
@@ -424,8 +431,12 @@ void mapEditorImguiMenuBar(MapEditorMenuAction *action,
 
 int mapEditorImguiUnsavedModal(void) {
     int result = 0;
+    const char *title = langGetText(STR_MAPEDIT_UNSAVED_TITLE);
+    /* Whether the box was open when this was last called. */
+    static bool s_unsavedShown = false;
+    bool openNow;
     static bool s_unsavedOpen = true; s_unsavedOpen = true;
-    if (ImGui::BeginPopupModal(langGetText(STR_MAPEDIT_UNSAVED_TITLE), &s_unsavedOpen,
+    if (ImGui::BeginPopupModal(title, &s_unsavedOpen,
                                ImGuiWindowFlags_AlwaysAutoResize |
                                ImGuiWindowFlags_NoMove)) {
         ImGui::TextUnformatted(langGetText(STR_MAPEDIT_UNSAVED_BLURB));
@@ -443,13 +454,26 @@ int mapEditorImguiUnsavedModal(void) {
         }
         ImGui::EndPopup();
     }
+    /* A box that was open and now is not, with no button pressed, was closed
+     * some other way: its title-bar X was clicked, or the error box opened
+     * and took its place. Either returns 3, the same as Cancel, so the
+     * caller drops the New, Open or Quit that raised the box. */
+    openNow = ImGui::IsPopupOpen(title);
+    if (result == 0 && s_unsavedShown && !openNow) {
+        result = 3;
+    }
+    s_unsavedShown = openNow;
     return result;
 }
 
 bool mapEditorImguiErrorModal(const char *message) {
     bool dismissed = false;
+    const char *title = langGetText(STR_ERR_TITLE);
+    /* Whether the box was open when this was last called. */
+    static bool s_meErrShown = false;
+    bool openNow;
     static bool s_meErrOpen = true; s_meErrOpen = true;
-    if (ImGui::BeginPopupModal(langGetText(STR_ERR_TITLE), &s_meErrOpen,
+    if (ImGui::BeginPopupModal(title, &s_meErrOpen,
                                ImGuiWindowFlags_AlwaysAutoResize |
                                ImGuiWindowFlags_NoMove)) {
         ImGui::TextWrapped("%s", message);
@@ -461,6 +485,16 @@ bool mapEditorImguiErrorModal(const char *message) {
         }
         ImGui::EndPopup();
     }
+    /* A box that was open and now is not, with OK not pressed, was closed
+     * some other way: its title-bar X was clicked, or the unsaved-changes
+     * box opened and took its place. Either is reported as dismissed, the
+     * same as OK, so the caller clears the error and the next one opens the
+     * box. */
+    openNow = ImGui::IsPopupOpen(title);
+    if (!dismissed && s_meErrShown && !openNow) {
+        dismissed = true;
+    }
+    s_meErrShown = openNow;
     return dismissed;
 }
 

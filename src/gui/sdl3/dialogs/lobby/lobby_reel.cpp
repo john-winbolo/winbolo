@@ -625,7 +625,7 @@ static bool lobbyReelGifToolsShown(void) {
 #endif
 
 /* The tank names over the reel's image. They are not in the texture, which is
- * 1x pixel art the Image magnifies, so they are rasterized at the size they
+ * pixel art the Image scales, so they are rasterized at the size they
  * appear and drawn here instead: the game's look, grey over a black shadow
  * offset about one glyph pixel. srcX/srcY and zoom are the slice the Image
  * drew and its scale. Rasterized at the framebuffer's density and drawn back

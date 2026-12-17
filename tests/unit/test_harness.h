@@ -134,6 +134,7 @@ int run_sp_local_map_repair(void);
 int run_sp_frame_queue_repairs_after_drop(void);
 int run_sp_frame_queue_resets_on_lobby(void);
 int run_sp_lobby_first_start_matches_second(void);
+int run_sp_lobby_start_is_silent(void);
 int run_sp_frame_queue_resets_on_map_change(void);
 int run_sp_frame_queue_keeps_departed_player_gone(void);
 int run_prefs_document_roundtrip(void);
@@ -143,6 +144,17 @@ int run_prefs_doc_defaults(void);
 int run_prefs_doc_special_chars(void);
 int run_prefs_doc_unknown_preserved(void);
 int run_prefs_doc_save_atomic(void);
+int run_mute_list_roundtrip(void);
+int run_mute_list_corrupt_file(void);
+int run_mute_list_cap(void);
+int run_mute_list_match_kinds(void);
+int run_mute_list_name_case(void);
+int run_report_link_example(void);
+int run_report_link_encoding(void);
+int run_report_link_server(void);
+int run_report_link_version(void);
+int run_report_link_length_cap(void);
+int run_report_link_time(void);
 int run_prefs_api_roundtrip(void);
 int run_prefs_api_defaults(void);
 int run_prefs_api_corrupt_backup(void);
@@ -242,8 +254,11 @@ int run_lobby_add_bot_rejects_ai_none(void);
 int run_lobby_add_bot_rejects_not_in_lobby(void);
 int run_lobby_add_bot_rejects_non_host_sender(void);
 int run_lobby_bot_count_counts_only_connected_bots(void);
-int run_lobby_maxbots_cap_boundary(void);
-int run_lobby_add_bot_rejects_when_at_maxbots(void);
+int run_lobby_add_bot_past_host_capacity(void);
+int run_server_bot_slots_codec(void);
+int run_server_bot_slots_setting(void);
+int run_server_bot_slots_locked(void);
+int run_server_bot_slots_floor(void);
 int run_transfer_host_promotes_target(void);
 int run_transfer_host_rejects_non_host_sender(void);
 int run_transfer_host_openhost_does_not_grant(void);
@@ -417,6 +432,15 @@ int run_allies_in_trees_classic_mode(void);
 int run_positional_sound_defaults(void);
 int run_positional_sound_classic_mode(void);
 int run_positional_sound_lobby_event(void);
+/* Pillboxes start at the normal fire rate unless the lobby option or the
+ * rule pill_start_from_map keeps the map's speeds
+ * (test_pills_start_calm.c). */
+int run_pills_start_calm_default(void);
+int run_pills_start_heated_lobby_option(void);
+int run_pills_start_heated_rule(void);
+int run_pills_start_heated_lobby_event(void);
+int run_pills_start_heated_map_change_resets(void);
+int run_pills_set_normal_speed_stops_cooldown(void);
 int run_lobby_mods_enabled_defaults(void);
 int run_lobby_mods_enabled_dispatch(void);
 int run_lobby_mods_enabled_codec(void);
@@ -514,6 +538,9 @@ int run_tick_core_passive_local_pumps_keys_half(void);
 int run_tick_core_lobby_preserves_parity(void);
 int run_transport_ticks_server_lifecycle(void);
 int run_local_join_slot_after_seated_bots(void);
+int run_client_front_pause_reasons_independent(void);
+int run_client_front_pause_repeat_reports_no_edge(void);
+int run_client_front_pause_outside_table_refused(void);
 int run_await_join_connected_immediate(void);
 int run_await_join_lobby_latch(void);
 int run_await_join_timeout_and_error(void);
@@ -616,6 +643,9 @@ int run_local_map_index(void);
 int run_brain_crash_log_writes_file(void);
 int run_brain_crash_log_falls_back_to_luaptr(void);
 int run_brain_push_rules_written_on_change(void);
+/* info.ping_ms from ClientSim::brainPingMs (test_bot_host_brain_ping.c). */
+int run_bot_host_brain_ping_push(void);
+int run_bot_host_brain_ping_measured(void);
 int run_brain_bounds_tail_bad_steps(void);
 int run_brain_bounds_tail_bad_neutral(void);
 int run_brain_bounds_think_errors(void);
@@ -741,12 +771,17 @@ int run_channel_mux_control_backlog_delivers_in_order(void);
 int run_channel_mux_control_backlog_full_refuses(void);
 int run_channel_mux_game_channel_still_refuses_at_window(void);
 int run_channel_mux_control_reset_clears_backlog(void);
+int run_channel_mux_bulk_wide(void);
+int run_channel_mux_wide_recv_held_segments_not_a_gap(void);
 
 /* Spectator delayed-stream ring (test_spectator_ring.c): segmentation,
  * keyframe-at-segment-start, mid-interval seek + replay, segment isolation,
  * previous-generation read, cold start and the retention window boundary,
  * proven with synthetic byte payloads. */
 int run_spectator_ring(void);
+/* A bot pause on and off reaches the spectator ring as log_Pause and
+ * log_Resume (test_spectator_ring.c). */
+int run_spectator_stream_has_pause_records(void);
 
 /* Spectator ring records without a .wbv log (test_spectator_ring_nolog.c):
  * a registered ring driven by serverSimTick (logWriteTick) populates and a
@@ -947,6 +982,216 @@ int run_bot_ping_rate_limit_drops_extras(void);
 int run_bot_ping_ignores_bad_slot(void);
 int run_bot_ping_ignores_a_slot_that_is_not_a_bot(void);
 
+/* Bot Host wire messages and remote seats (test_bot_host.c). */
+int run_bot_host_assign_codec(void);
+int run_bot_host_unassign_codec(void);
+int run_bot_host_table_codec(void);
+int run_bot_host_team_msg_codec(void);
+int run_bot_host_commands_codec(void);
+int run_bot_host_team_msg_fanout(void);
+int run_bot_host_ping_gap(void);
+int run_bot_host_remote_seat_stays_bot(void);
+int run_bot_host_server_stop_takes_bots_back(void);
+int run_bot_host_lobby_lowered_slots_move_bound_bots(void);
+int run_bot_host_fit_info_kept_while_nothing_changes(void);
+int run_bot_host_fit_info_none_without_host(void);
+int run_bot_host_fit_info_built_again_on_each_change(void);
+/* A Bot Host seat's info names its host as the lobby rows do. */
+int run_bot_host_info_host_name(void);
+int run_bot_host_target_ms(void);
+int run_bot_host_embed_budget(void);
+int run_bot_host_sync_codec(void);
+
+/* Bot Host brain sync (test_brain_sync.c). */
+int run_brain_sync_path_check(void);
+int run_brain_sync_manifest_codec(void);
+int run_brain_sync_cache_plan(void);
+int run_brain_sync_chunk(void);
+int run_brain_sync_shipped_match(void);
+int run_brain_sync_shipped_edited(void);
+int run_brain_sync_shipped_missing(void);
+int run_brain_sync_install_reads_once(void);
+int run_bot_host_manifest_wait(void);
+int run_brain_sync_crlf_hash(void);
+int run_brain_sync_crlf_table_agrees(void);
+int run_brain_sync_runtime_skip(void);
+int run_brain_sync_test_skip(void);
+int run_brain_sync_warn_once(void);
+/* Packed brain sync and session folders (test_brain_pack.c). */
+int run_brain_pack_manifest_v2(void);
+int run_brain_pack_all_equal(void);
+int run_brain_pack_one_changed(void);
+int run_brain_pack_bad_hash(void);
+int run_brain_pack_old_peer(void);
+int run_brain_pack_session(void);
+/* The guards on the Bot Host inside a client (test_bot_host_security.c). */
+int run_bot_host_official_no_files(void);
+int run_bot_host_token_allow_list(void);
+int run_bot_host_unculled_not_player(void);
+int run_bot_host_rec_upload_asked(void);
+int run_bot_host_salt_limit(void);
+int run_bot_host_child_bind_with_list(void);
+int run_brain_capacity_throwing_index(void);
+int run_bot_host_refused_takes_no_file(void);
+int run_brain_capacity_memory_limit(void);
+int run_bot_host_reset_limit(void);
+int run_bot_host_brain_name_opt(void);
+
+/* The built-in Bot Host as a child process (test_bothost_child.c). */
+int run_bothost_child_args(void);
+int run_bothost_child_quote(void);
+int run_bothost_child_codec(void);
+int run_bothost_child_restart(void);
+int run_bothost_child_job_limits(void);
+int run_bothost_child_relay_codec(void);
+int run_bothost_child_sandbox_files(void);
+int run_bothost_child_sandbox_net(void);
+int run_bothost_child_relay(void);
+int run_bothost_child_relay_stop_with_frames_queued(void);
+int run_bothost_child_silent_child_is_ended(void);
+int run_bothost_child_machine_id(void);
+int run_bothost_child_no_unsafe(void);
+int run_bothost_child_copy_tree(void);
+int run_bothost_child_fail_rule(void);
+int run_bothost_child_copy_wanted(void);
+int run_bothost_child_bundle_contents(void);
+int run_bothost_child_bundle_program_path_cleaned(void);
+int run_bothost_child_env_keep(void);
+int run_bothost_ds_child_where(void);
+int run_bothost_ds_child_first_lines(void);
+int run_bot_host_lockstep(void);
+int run_bot_host_lockstep_slow_seat_rests(void);
+int run_bothost_child_seccomp(void);
+int run_bothost_child_stdin_full(void);
+int run_bothost_child_dgram_ring(void);
+int run_bothost_child_get_line(void);
+int run_bothost_child_kill_reap(void);
+int run_bothost_child_log_no_link(void);
+int run_bothost_child_line_cap(void);
+int run_bothost_ds_child_idle_keep(void);
+
+/* Bot Host link: announce, query, invite, lists (test_bot_host_link.c). */
+int run_bot_host_link_announce_codec(void);
+int run_bot_host_link_addr_list(void);
+int run_bot_host_link_allow(void);
+/* A hosted game's Bot Host settings (test_bothost_hosting.c). */
+int run_bothost_hosting_settings(void);
+int run_bothost_hosting_prefs(void);
+int run_bot_host_slots_codec(void);
+int run_bot_host_place_spread(void);
+int run_bot_host_place_lag(void);
+int run_bot_host_place_server_cap(void);
+/* Keep bots where they run well (test_bot_host_keep.c). */
+int run_bot_host_place_keep_server_first(void);
+int run_bot_host_place_keep_lopsided(void);
+int run_bot_host_place_keep_bad_source(void);
+int run_bot_host_place_keep_no_return(void);
+int run_bot_host_place_keep_oil_rig(void);
+int run_bot_host_place_keep_scaled_wait(void);
+int run_bot_host_place_keep_step_min_old(void);
+int run_bot_host_place_keep_free_batch(void);
+int run_bot_host_place_keep_batch_no_target(void);
+int run_bot_host_slot_floor(void);
+int run_bot_host_dyn_cap(void);
+int run_bot_host_place_keep_batch_off(void);
+int run_bot_host_place_keep_batch_server_room(void);
+int run_bot_host_place_keep_batch_no_reading(void);
+int run_bot_host_place_keep_batch_slot_limit(void);
+int run_bot_host_place_keep_batch_cpu_limit(void);
+int run_bot_host_enforce_over_warns(void);
+int run_bot_host_enforce_good_host(void);
+int run_bot_host_enforce_over_child_count(void);
+int run_bot_host_child_slots_cap(void);
+int run_bot_host_enforce_off_keeps_fall_back(void);
+/* A Bot Host that joins a game in progress (test_bot_host_midgame.c). */
+int run_bot_host_place_keep_lag_join(void);
+int run_bot_host_sysinfo_empty_hosts(void);
+/* The lobby's wait for a Bot Host's brain files
+ * (test_bot_host_sync_wait.c). */
+int run_bot_host_sync_no_bots(void);
+int run_bot_host_sync_zero_slots(void);
+int run_bot_host_sync_stall(void);
+int run_bot_host_sync_new_gen(void);
+int run_bot_host_sync_packed_big_file(void);
+int run_bot_host_sync_slots_flap(void);
+int run_bot_host_sync_server_step(void);
+int run_bot_host_sync_late_back(void);
+/* The overrun check of the bot placement, the free CPU percent and the
+ * log_BotHostData payload (test_bot_host_overrun.c). */
+int run_bot_host_overrun_window_rate(void);
+int run_bot_host_overrun_step_spacing(void);
+int run_bot_host_overrun_steady_moves_one(void);
+int run_bot_host_overrun_all_same_no_move(void);
+int run_bot_host_overrun_target_not_below(void);
+int run_bot_host_overrun_gain_per_move(void);
+int run_bot_host_overrun_stay_times(void);
+int run_bot_host_overrun_emergency(void);
+int run_bot_host_overrun_target_order(void);
+int run_bot_host_overrun_forced_no_m(void);
+int run_bot_host_overrun_nomove_blocks(void);
+int run_bot_host_overrun_server_fallback(void);
+int run_bot_host_overrun_raise_clean_evidence(void);
+int run_bot_host_overrun_no_raise_clean_too_free(void);
+int run_bot_host_overrun_no_raise_bad_reading(void);
+int run_bot_host_overrun_no_raise_no_free_data(void);
+int run_bot_host_overrun_new_game_reset(void);
+int run_bot_host_overrun_may_take(void);
+int run_bot_host_cpu_free_codec(void);
+int run_machine_cpu_proc_stat_steal(void);
+int run_bothost_record_roundtrip(void);
+/* -bothost-nomove (test_bot_host_overrun.c; the record in
+ * test_log_roundtrip.c). */
+int run_bot_host_nomove_no_move_running(void);
+int run_bot_host_nomove_fallback(void);
+int run_bot_host_nomove_lobby_places(void);
+int run_bot_host_nomove_would_move_record(void);
+/* The lobby's CPU estimate per Bot Host row (test_bot_host_cpu.c). */
+int run_bot_host_cpu_percent(void);
+int run_bot_host_cpu_meter(void);
+int run_bot_host_cpu_codec(void);
+int run_bot_host_cpu_client_row(void);
+int run_bot_host_cpu_bot_format(void);
+int run_bot_host_cpu_bot_meter(void);
+int run_bot_host_cpu_bot_codec(void);
+int run_bot_host_cpu_budget(void);
+int run_bot_host_cpu_bot_client_row(void);
+int run_bot_host_lag_codec(void);
+int run_bot_host_rec_bytes_codec(void);
+int run_bot_host_rec_eta(void);
+int run_bot_timing_codec(void);
+int run_bot_timing_client_copy(void);
+/* Bot Hosts on one computer, the game bot limit and the row slot override
+ * (test_bot_host_machine.c). */
+int run_bot_host_machine_addr(void);
+int run_machine_id_token(void);
+int run_machine_id_salt_repeat(void);
+int run_bot_host_machine_server_group(void);
+int run_bot_host_machine_client_group(void);
+int run_bot_host_machine_leader_leaves(void);
+int run_bot_host_game_bot_limit(void);
+int run_bot_host_slots_override(void);
+int run_bot_host_slots_arg_parse(void);
+int run_bot_host_machine_codec(void);
+int run_bot_host_machine_join_wait(void);
+int run_bot_host_same_server_codec(void);
+int run_bot_host_same_server_stop(void);
+/* A Bot Host's slots: Max slots and the dynamic slots
+ * (test_bot_host_optout.c). */
+int run_bot_host_optout_slots_codec(void);
+int run_bot_host_optout_give_back(void);
+int run_bot_host_max_saved(void);
+int run_bot_host_server_slots_saved(void);
+int run_bot_host_max_zero_no_host(void);
+int run_bot_host_dyn_raise_rule(void);
+int run_bot_host_dyn_under_reserve(void);
+int run_bot_host_dyn_carry(void);
+int run_bot_host_dyn_keel(void);
+int run_bot_host_dyn_pct_off(void);
+int run_bot_host_dyn_determinism(void);
+int run_bot_host_limits_codec(void);
+int run_bot_host_slot_owner_only(void);
+int run_bot_host_embed_server_ipv6(void);
+
 /* Internal brain-message routing (test_brain_internal_msg_routing.c) —
  * pins botManagerDeliverInternalMessage: bot brains sending with
  * messagedest=0 fan out into allied bot inboxes only, never the chat
@@ -1001,6 +1246,15 @@ int run_autoclose_boot_does_not_close_while_empty(void);
 int run_autoclose_closes_after_last_player_leaves(void);
 int run_autoclose_lobby_boot_waits_for_a_joiner(void);
 int run_autoclose_failed_bot_add_leaves_check_armed(void);
+/* Only human players count: bots staying on does not hold the server open,
+ * and bots alone never close it. */
+int run_autoclose_human_leaves_bots_stay_closes(void);
+int run_autoclose_bots_only_never_closes(void);
+int run_autoclose_lobby_round_human_leaves_closes(void);
+/* The same with real ticks on a lobby server: the round ends, the hold runs
+ * and the server goes back to the lobby, where it must quit. */
+int run_autoclose_lobby_round_ticks_to_lobby_closes(void);
+int run_autoclose_lobby_all_quit_in_hold_closes(void);
 
 /* Round transition off the tick thread (test_round_transition_tick.c). The
  * boundary queues server/quit, the round-log upload and server/register for
@@ -1010,6 +1264,39 @@ int run_round_transition_tick_does_not_block(void);
 int run_round_transition_during_rotation_deferred(void);
 int run_round_transition_worker_down_sends_inline(void);
 int run_round_transition_failed_register_no_announce(void);
+/* The round's result ahead of the quit (also test_round_transition_tick.c).
+ * Every path that ends a round has handed WinBolo.net the round's result by
+ * the time the lifecycle asks for the session's quit: the game-over edge,
+ * the worker-down rotation, a rotation deferred behind a register, an empty
+ * server resetting or rotating, and the server closing. */
+int run_round_transition_game_over_ahead_of_quit(void);
+int run_round_transition_worker_down_game_over_first(void);
+int run_round_transition_deferred_keeps_game_over(void);
+int run_round_transition_empty_reset_reports(void);
+int run_round_transition_empty_rotation_reports(void);
+int run_round_transition_closing_reports(void);
+/* The result of a round, as WinBolo.net is told it (test_game_result.c):
+ * the reason and the winning teams for every way a round ends, and the list
+ * of every player's stays, leavers included. */
+int run_game_result_all_bases_alliance(void);
+int run_game_result_team_win(void);
+int run_game_result_surrender(void);
+int run_game_result_time_limit(void);
+int run_game_result_tick_limit(void);
+int run_game_result_vote_lobby(void);
+int run_game_result_limit_keeps_vote_reason(void);
+int run_game_result_abandoned(void);
+int run_game_result_scenario_winner(void);
+int run_game_result_scenario_no_winner(void);
+int run_game_result_bots_only(void);
+int run_game_result_no_lobby_reports(void);
+int run_game_result_server_empty_and_shutdown(void);
+int run_game_result_lobby_reports_nothing(void);
+int run_game_result_winner_on_no_team(void);
+int run_game_result_leave_and_rejoin_two_rows(void);
+int run_game_result_bot_removed_and_added(void);
+int run_game_result_stays_capped(void);
+int run_game_result_leave_after_end_not_a_leaver(void);
 
 /* Re-authentication off the tick thread (test_reauth_result.c). The reauth
  * captures the slot and queues client/verify; the reply stamps the slot on a
@@ -1025,10 +1312,24 @@ int run_reauth_result_failure_releases_anonymous_join(void);
 int run_reauth_result_lost_still_announces(void);
 /* And the web slot's join code, the last WinBolo.net call that ran on the
  * tick: resolved off it, cached and stamped when the reply lands, dropped
- * when the slot was reused meanwhile. */
+ * when the slot was reused meanwhile. Its player_key is stored for guest and
+ * account alike, a name another slot holds is settled at the stamp, the code
+ * is verified again on a keep-alive and after each session rotation, and a
+ * web slot may not rename itself. */
 int run_reauth_web_code_verified_off_tick(void);
 int run_reauth_web_code_after_slot_reuse_discarded(void);
-int run_reauth_web_code_guest_stays_anonymous(void);
+int run_reauth_web_code_guest_stamped(void);
+int run_reauth_web_code_key_stored_and_left(void);
+int run_reauth_web_guest_name_taken_suffixed(void);
+int run_reauth_web_guest_refused_name_keeps_join_name(void);
+int run_reauth_web_first_verify_failure_retries_soon(void);
+int run_reauth_web_account_renames_unverified_holder(void);
+int run_reauth_web_account_beside_verified_keyless(void);
+int run_reauth_web_code_clears_claim(void);
+int run_reauth_web_rename_refused(void);
+int run_reauth_web_keepalive_reverifies(void);
+int run_reauth_web_rotation_reverify_keys_join(void);
+int run_reauth_web_rotation_reverify_failure_unkeyed(void);
 
 /* Deferred WBN PLAYER_JOIN core (test_wbn_deferred_join.c). The join
  * event is held until the slot's identity is known for the session —
@@ -1154,6 +1455,24 @@ int run_entity_record_seek_lands_on_the_right_liveness(void);
  * number, and the -brain-debug recording carries the same masks per frame. */
 int run_brain_removed_items_info_masks(void);
 int run_brain_removed_items_recording_masks(void);
+
+/* The brainrec.btr container (test_btr_container.c): a zstd recording reads
+ * back through the frame walker and the BrainTest walk, and so does a gzip
+ * copy of it; skip across blocks; a cut file reads its prefix; a finished
+ * block's brain logs compress to .gz. */
+int run_btr_zstd_recording_reads_back(void);
+int run_btr_zstd_skip_across_blocks(void);
+/* A skip past 2 GiB in an old gzip .btr. */
+int run_btr_gzip_skip_past_2gib(void);
+int run_btr_zstd_cut_file_reads_its_prefix(void);
+int run_btr_block_logs_compress(void);
+/* Record frames of a running sim into dir with the -brain-debug recorder. */
+bool utBtrRecordSession(const char *dir, int frames, uint32_t *firstTick,
+                        uint32_t *lastTick);
+
+/* brainrec_split cuts the brain logs at the right brain tick
+ * (test_brainrec_split.c). */
+int run_brainrec_split_cuts_brain_logs_by_engine_tick(void);
 
 /* The entity-sync control event (test_entity_sync.c). CTRL_ENTITY_SYNC
  * carries three 16-bit masks, one per item list, saying which indices hold
@@ -1410,6 +1729,7 @@ int run_team_sides_rejoin_signed_in_leave_clears(void);
 int run_team_sides_rejoin_signed_in_outlives_same_name_join(void);
 int run_team_sides_rejoin_signed_in_outlives_same_name_rejoin(void);
 int run_team_sides_rejoin_signed_in_keeps_address(void);
+int run_team_sides_rejoin_web_record_marked(void);
 int run_team_sides_rejoin_signed_in_name_taken_restored(void);
 int run_team_sides_rejoin_no_record_confirm_changes_nothing(void);
 int run_team_sides_joiner_slot_before_join(void);
@@ -1443,6 +1763,16 @@ int run_log_roundtrip_player_lag_recorded(void);
 /* log_OverrunStats: the record through the writer and back, and a recorded
  * round's records at 0:30, 1:00 and the round end. */
 int run_log_roundtrip_overrun_stats(void);
+/* log_OverrunStats version 2: each bot's host and the host table; a
+ * version 1 record reads with every host not known; the host table's
+ * places. */
+int run_overrun_record_hosts(void);
+int run_overrun_record_v1_hosts(void);
+int run_overrun_record_host_place(void);
+int run_overrun_record_sections(void);
+/* log_BotHostData through the round log, and nothing with the option off. */
+int run_log_roundtrip_bothost_data(void);
+int run_bothost_record_off_writes_nothing(void);
 int run_log_roundtrip_builder_check(void);
 int run_log_roundtrip_overrun_stats_recorded(void);
 /* The same with two thinking bots: each record has each bot's thinks. */
@@ -1526,7 +1856,10 @@ int run_lv_overrun_read(void);
 int run_log_roundtrip_slow_tick(void);
 int run_slow_tick_record_rule(void);
 int run_slow_tick_forget(void);
+int run_slow_tick_paused_frame_no_record(void);
 int run_lv_slow_tick_read(void);
+/* The viewer reads log_BotHostData records into its bot host track at load, every number of each probe, reading and decision, and adds none twice on playback. */
+int run_lv_bothost_read(void);
 /* log_Ping's six payload bytes: sender, kind, and two big-endian u16 WORLD
  * coordinates, byte for byte through the writer and back. */
 int run_log_roundtrip_ping(void);
@@ -1537,6 +1870,19 @@ int run_log_roundtrip_snapshot_tank_stocks(void);
 /* log_TankSetStock carries the player and the four values, and is written only
  * when one of them changed since the last record for that tank. */
 int run_log_roundtrip_tank_stock_record(void);
+/* log_Pause and log_Resume (test_log_roundtrip.c): the payload codec; a
+ * recorded bot pause and game pause; a recording closed during a game pause
+ * or a single player freeze keeps its log_Pause; the wait for a human player;
+ * the single player freeze; logStop writing the events still waiting; and a
+ * pause record from a second thread that holds the threads mutex. */
+int run_pause_record_codec(void);
+int run_log_roundtrip_pause_records(void);
+int run_log_pause_record_at_close(void);
+int run_log_pause_records_no_humans(void);
+int run_log_solo_freeze_records(void);
+int run_log_solo_freeze_record_at_close(void);
+int run_log_stop_keeps_pending_events(void);
+int run_log_pause_record_other_thread(void);
 
 /* Record-and-decode round trip (test_replay_roundtrip.c, on the
  * replay_harness fixture): records a round in which a terrain cell, a base's
@@ -1573,6 +1919,52 @@ int run_replay_v1_pill_health_nibble(void);
  * the frames are raw snapshot structs and the structs changed size. The check
  * every reader shares has to refuse it rather than walk it. */
 int run_brainrec_version_rejects_old(void);
+/* Bot Host brain recordings (test_brain_record_host.c). */
+int run_brainrec_host_merge_by_tick(void);
+int run_brainrec_host_merge_mid_block_move(void);
+int run_brainrec_host_merge_other_version_rebuilt_brain(void);
+int run_brainrec_host_merge_missing_block(void);
+int run_brainrec_host_merge_dir_keeps_raw(void);
+int run_brainrec_host_merge_verdict(void);
+int run_brainrec_host_merge_again_acks_merged(void);
+int run_brainrec_host_merge_replace_waits(void);
+int run_brainrec_host_ack_target_rejoined(void);
+int run_brainrec_host_upload_waits_for_game_end(void);
+/* The Bot Host's recorder keeps its blocks (test_bothost_rec.c). */
+int run_bothost_rec_upload_keeps_files(void);
+int run_bothost_rec_lowdisk_keeps_files(void);
+int run_bothost_rec_pool_raw_flag(void);
+int run_bothost_rec_hold_keeps_place(void);
+int run_brainrec_host_path_checks(void);
+int run_brainrec_dir_lock_orders_merge_and_gzip(void);
+int run_brainrec_host_make_absolute(void);
+int run_brainrec_host_print2_gz(void);
+int run_brainrec_print2_zst_round_trip(void);
+int run_brainrec_print2_line_cap(void);
+int run_brainrec_host_rec_codec(void);
+int run_brainrec_host_legend_unclosed(void);
+int run_brainrec_host_upload_no_session(void);
+int run_brainrec_host_merge_dir_other_names(void);
+int run_brainrec_host_upload_file_cap(void);
+int run_brainrec_host_merge_many_files(void);
+int run_brainrec_host_merge_empty_name_is_a_name(void);
+int run_brainrec_host_upload_refused_at_once(void);
+int run_brainrec_host_upload_refused_on_low_disk(void);
+int run_brainrec_host_upload_only_placed_bots(void);
+int run_brainrec_print2_host_too_big(void);
+int run_brainrec_host_print2_only_placed_bots(void);
+int run_bot_host_machine_keeps_zero_without_answer(void);
+int run_brain_limit_open_loop_stopped(void);
+int run_brain_limit_chunk_pcall_loop_stopped(void);
+int run_brain_limit_jit_state_restored(void);
+int run_bothost_child_status_limits(void);
+int run_bothost_child_hello_limits(void);
+int run_bothost_child_relay_rate(void);
+int run_bothost_child_ipv4_only(void);
+int run_bothost_child_two_relays_frames(void);
+int run_bothost_child_spawn_missing_exe(void);
+int run_bothost_child_spawn_fast_exit_started(void);
+int run_bothost_child_spawn_nowait_status(void);
 
 /* Viewer-side decode of per-tank stocks (test_lv_tank_stocks.c): hand-built
  * snapshot bodies and forward records through lv_specSeedLoad /
@@ -1642,6 +2034,41 @@ int run_byte_order_pathfinder_blob(void);
  * dispatch-only, never run under CTest. */
 int run_wbv_fixture_summaries(void);
 int run_wbv_summary_capture(void);
+/* wbvsummary's JSON (test_wbv_summary_json.c): the committed goldens beside
+ * each fixture, two runs alike, no address in the output, the map hash, the
+ * inflate limit, a cut-off recording and files that are not recordings.
+ * wbvsummary_capture rewrites the goldens and is dispatch-only. */
+int run_wbvsummary_goldens(void);
+int run_wbvsummary_capture(void);
+int run_wbvsummary_determinism(void);
+int run_wbvsummary_privacy(void);
+int run_wbvsummary_map_hash(void);
+int run_wbvsummary_limits(void);
+int run_wbvsummary_truncated(void);
+int run_wbvsummary_rejects(void);
+/* wbvsummary on hand-built recordings, and its parts on their own
+ * (test_wbv_summary_cases.c). */
+int run_wbvsummary_track_round(void);
+int run_wbvsummary_seat_stays(void);
+int run_wbvsummary_account(void);
+int run_wbvsummary_seat_change_v1(void);
+int run_wbvsummary_map_scan(void);
+int run_wbvsummary_many_stays(void);
+int run_wbvsummary_scenario_winner(void);
+int run_wbvsummary_surrender_team(void);
+int run_wbvsummary_award_seats(void);
+int run_wbvsummary_clock_clamp(void);
+int run_wbvsummary_event_budget(void);
+int run_wbvsummary_time_limit(void);
+int run_wbvsummary_out_files(void);
+int run_wbvsummary_doc_size(void);
+int run_wbvsummary_time_capped(void);
+int run_wbvsummary_pill_kills(void);
+int run_wbvsummary_map_run_bounds(void);
+/* wbvsummary --map against the game's own map loader
+ * (test_wbv_summary_map_loader.c): a map file far from the middle, with
+ * items the loader moves and takes off, hashes as the game's loaded map. */
+int run_wbvsummary_map_as_game_loads(void);
 
 /* Highlight clip-time calibration anchors (test_lv_calibration.c): builds
  * synthetic v2 .wbv logs and asserts lv_walkFindBaseOwnerTimes resolves
@@ -1680,9 +2107,28 @@ int run_lv_same_map_runs(void);
 int run_lv_event_list_replay(void);
 int run_lv_event_list_pinned(void);
 
-/* WinBolo.net log browser table sort (test_wbn_browser_sort.c): each column's
- * key in both directions, ties and no sort in the server's order. */
-int run_wbn_browser_sort(void);
+/* WinBolo.net game search (test_wbn_game_search.c): the query string of every
+ * parameter, names with a comma, website addresses read back, the documented
+ * answers (a page, past the end, capped, 400, 429, 503), the two player
+ * counts, dates, chips and the Game Logs dialog's layout rule. */
+int run_wbn_game_search_query_params(void);
+int run_wbn_game_search_query_comma_names(void);
+int run_wbn_game_search_address_round_trip(void);
+int run_wbn_game_search_accounts(void);
+int run_wbn_game_search_parse_page(void);
+int run_wbn_game_search_parse_counts(void);
+int run_wbn_game_search_parse_empty_page(void);
+int run_wbn_game_search_parse_capped(void);
+int run_wbn_game_search_parse_400(void);
+int run_wbn_game_search_parse_429(void);
+int run_wbn_game_search_parse_503(void);
+int run_wbn_game_search_dates(void);
+int run_wbn_game_search_chips(void);
+int run_wbn_game_search_layout(void);
+/* The longest search fits its buffers, and an answer's numbers and array
+ * length are kept inside what the fields and a page can hold. */
+int run_wbn_game_search_query_longest(void);
+int run_wbn_game_search_parse_untrusted(void);
 int run_nav_outline_first_enter_shows(void);
 int run_nav_outline_first_space_shows(void);
 int run_nav_outline_first_arrow_shows(void);
@@ -1693,6 +2139,28 @@ int run_nav_outline_alt_arrow_not_claimed(void);
 int run_nav_outline_first_home_end_shows(void);
 int run_nav_outline_first_page_keys_shows(void);
 int run_nav_outline_destroyed_context_forgets_focus(void);
+
+/* Boxes another popup can take the place of (test_popup_reshow.cpp): the
+ * Controller Disconnected box and the tutorial message come back once that
+ * popup closes, and a reconnect or the round's end drops them instead. */
+int run_controller_disconnect_reshows_after_popup(void);
+int run_controller_disconnect_reconnect_while_replaced(void);
+int run_controller_disconnect_reconnect_as_replaced(void);
+int run_controller_disconnect_close_drops_for_next_game(void);
+int run_tutorial_overlay_reshows_after_popup(void);
+int run_tutorial_overlay_close_drops_waiting(void);
+
+/* Selecting the lobby chat history (test_lobby_chat_select.cpp): what a mouse
+ * drag copies, when the selection is kept or dropped, the right-click menu,
+ * and a finger. */
+int run_lobby_chat_select_wrapped_row(void);
+int run_lobby_chat_select_across_newline(void);
+int run_lobby_chat_select_multibyte(void);
+int run_lobby_chat_select_link_row(void);
+int run_lobby_chat_select_append_keeps(void);
+int run_lobby_chat_select_clear_drops(void);
+int run_lobby_chat_select_right_click_line(void);
+int run_lobby_chat_select_touch(void);
 
 /* Game browser server version test (test_browser_version.c): the old "M.mr"
  * and the "M.m.r" forms, with and without a letter suffix, against 1.1.9,
@@ -1872,6 +2340,11 @@ int run_log_path_directory_arg_appends_wbv(void);
  * sizing the redundancy window, the InputPacket wire roundtrip + packet
  * size bound, and sim-level dedup of redundant duplicate ticks. */
 int run_input_redundancy(void);
+
+/* The input rate limit and the channel trailer
+ * (test_input_rate_limit_trailer.c): a datagram whose inputs are refused
+ * because the per-tick allowance is used up still has its trailer read. */
+int run_input_rate_limit_keeps_trailer(void);
 
 /* Edge-send predicate (test_edge_send.c): udpInputEdgeChanged flags a
  * button/action change as an edge that promotes a recorded input to an
@@ -2104,6 +2577,9 @@ int run_view_pill_pos_bot_advantage(void);
  * comes back into view. */
 int run_view_pill_pos_allied(void);
 int run_view_pill_reveal_full_sync(void);
+int run_view_bot_ally_pill_sends_tank(void);
+int run_view_bot_ally_pill_decay_bypass(void);
+int run_view_bot_ally_pill_always_one_rect(void);
 
 /* Server-side tree hide (test_tree_hide.c): serverSimBuildSnapshot ships a
  * tank standing in trees more than MIN_TREEHIDE_DIST from the recipient on
@@ -2353,6 +2829,18 @@ int run_fog_road_edge_masks(void);
  * does nothing where the window does not own the flag. */
 int run_fullscreen_key_action(void);
 
+/* The Settings key (test_settings_shortcut.c): Ctrl+comma, Cmd+comma on
+ * Apple, with no other modifier, and not on a repeat, while typing or while
+ * key setup waits for a key. */
+int run_settings_shortcut(void);
+
+/* The lobby's Settings panel (test_settings_locks.c): what it greys for a
+ * host, a single player lobby and a joiner, when it may open, and the player
+ * list's slot taking a renamed player's new name. */
+int run_settings_locks(void);
+int run_lobby_slot_follows_rename(void);
+int run_rename_own_capitals(void);
+
 /* The game window's held status panel draws and its text texture cache
  * (test_status_draw_hold.c): a draw asked for before the frame waits and is
  * dropped when the frame repaints the panels (status_draw_hold.h), and a
@@ -2503,7 +2991,48 @@ int run_map_colours_team(void);
  * marks. */
 int run_map_markers_tank_reach(void);
 
+/* The shared ground drawer (test_map_terrain.c), drawn into a software
+ * renderer on a surface: a tile, a mine over a tile and an unseen square in
+ * the sprite view; the ground colour and a marker in the simple view; and
+ * the item callback's texture and marker colour in each. */
+int run_map_terrain_sprite(void);
+int run_map_terrain_simple(void);
+int run_map_terrain_item(void);
+
+/* The classic map view's ground (test_mapview_tiles.c): mapViewDrawTiles
+ * against the tile, mine and fog loop it drew with before it drew its tiles
+ * through mapTerrainDraw, byte for byte in a software renderer, at one zoom
+ * and sheet scale a case, every edge offset and each fog look. */
+int run_mapview_tiles_zoom1(void);
+int run_mapview_tiles_zoom2_sheet1(void);
+int run_mapview_tiles_zoom2_sheet2(void);
+int run_mapview_tiles_zoom3_sheet1(void);
+int run_mapview_tiles_zoom3_sheet3(void);
+int run_mapview_tiles_zoom4_sheet1(void);
+int run_mapview_tiles_zoom4_sheet4(void);
+
+/* The tank drawers' callback (test_mapview_draw.c), in a software renderer
+ * on a surface: mapViewDrawTanks draws the picture the callback gives for a
+ * tank it answers for and the sheet's sprite for one it refuses, and draws
+ * the same bytes with no callback as with one that refuses every tank;
+ * mapViewDrawTankMarkers draws a triangle in the callback's colour, or in
+ * the allegiance colour without one. */
+int run_mapview_draw_tanks_look(void);
+int run_mapview_draw_tanks_unchanged(void);
+int run_mapview_draw_tank_markers_look(void);
+
+/* The tank label drawer and its facts (test_tank_label.c), in a software
+ * renderer on a surface: the same facts draw the same bytes; the bot, ally,
+ * long-labels and voice facts change what is drawn and rebuild the cached
+ * slot; the drawer asks the game nothing; and tankLabelFactsLive returns
+ * what the game's accessors answer. */
+int run_tank_label_facts_repeatable(void);
+int run_tank_label_facts_icons(void);
+int run_tank_label_facts_voice(void);
+int run_tank_label_facts_live(void);
+
 int run_stall_advances_processed_tick(void);
+int run_stall_bothost_stale_keys(void);
 int run_turn_release_no_overshoot(void);
 int run_turn_gap_preserves_ramp(void);
 int run_turn_long_gap_no_duplicate(void);
@@ -2642,6 +3171,7 @@ int run_screen_bullets_build(void);
  * primitives — window-minimum tracking as samples slide out, EWMA constant
  * convergence, and a monotonic overshoot-free step response. */
 int run_ping_smoother(void);
+int run_lobby_ping_color(void);
 
 /* Client timing estimator (test_client_timing.c): min-over-window clock
  * offset / pipeline depth / RTT and inter-arrival jitter over synthetic clean
@@ -2793,6 +3323,9 @@ int run_loopback_quiet_lobby_control_loss(void);
 int run_loopback_command_liveness(void);
 int run_loopback_command_queued_behind_map_change(void);
 int run_loopback_command_submitted_during_rejoin(void);
+/* A lobby map change re-sends JOIN_ACCEPT with no roster replay after it: the
+ * client keeps its own slot's flags (PLAYER_FLAG_BOT for a Bot Host bot). */
+int run_loopback_map_change_keeps_own_flags(void);
 /* Parallel channel layer over the loopback transport: empty-flow inertness
  * plus a synthetic message round-trip under loss + jitter + dup. */
 int run_loopback_channel(void);
@@ -2983,11 +3516,15 @@ int run_join_locked_rejoin_wbn_other_name_rejects(void);
 int run_join_locked_rejoin_wbn_timeout_rejects(void);
 int run_join_locked_rejoin_ask_gets_question(void);
 int run_join_locked_rejoin_unlocked_unchanged(void);
+int run_join_locked_rejoin_web_record_no_address(void);
 
 /* Per-source-IP JOIN rate limit (test_join_rate_limit.c): a burst of valid
  * JOINs from distinct loopback ephemeral ports (one source IP) draws at most
  * JOIN_RL_BURST accepts, while a JOIN from a distinct source IP is unaffected. */
 int run_join_rate_limit(void);
+/* The server's own Bot Host child joins from this computer with no rate
+ * limit; after a give-up the limit applies again. */
+int run_join_rate_limit_ds_child(void);
 /* The limiter's IPv6 buckets, driven directly: two addresses in one /64
  * share a bucket, and an address in another /64 has its own. */
 int run_join_rate_limit_v6_same_prefix(void);
@@ -3086,6 +3623,15 @@ int run_pill_shadow_crc_matches(void);
 int run_pill_shadow_blob_identical(void);
 int run_pill_shadow_fullsync_move_matches(void);
 int run_pill_shadow_withheld_crc_matches(void);
+/* A pillbox moved out of a recipient's sight: the terrain the resync blob's
+ * loader turns to road on the square the recipient holds for it comes back
+ * through the catch-up sweep, and the controls (in a tank, still on the
+ * square) leave the record alone. */
+int run_pill_shadow_moved_terrain_resent(void);
+int run_pill_shadow_in_tank_terrain_kept(void);
+int run_pill_shadow_on_square_terrain_kept(void);
+int run_pill_shadow_moved_revealed_converges(void);
+int run_pill_shadow_moved_no_blob_terrain_kept(void);
 
 /* Map-event culling over the loopback transport (test_loopback_map_cull.c): a
  * change a wire client cannot see is neither queued to it nor written into its
@@ -3095,6 +3641,8 @@ int run_pill_shadow_withheld_crc_matches(void);
  * resync while the client is behind: the blob is its copy, not the live map. */
 int run_loopback_map_cull(void);
 int run_loopback_map_cull_resync(void);
+int run_loopback_map_unculled_drop_heals(void);
+int run_console_bot_set(void);
 
 /* Sound culling over the loopback transport (test_sound_delivery_wire.c): for a
  * recipient whose only viewport rect is its own tank screen, both delivery
@@ -3137,6 +3685,8 @@ int run_conn_migration_e2e(void);
  * snapshot serverTick, 0 until two are applied). */
 int run_viewtick_rewind(void);
 int run_viewtick_displayed_tick(void);
+/* A Bot Host bot with view tick 0 is rewound by its host's measured lag. */
+int run_viewtick_rewind_bot_host(void);
 
 /* Differential check of the generated flat-leaf-snapshot codecs against the
  * hand-rolled packers (test_wire_corpus.c). The capture entry regenerates the
@@ -3162,11 +3712,17 @@ int run_punch_probe_reply_status(void);
  * four orthogonal neighbours only as "wet or bridged", so RIVER / ROAD /
  * DEEP_SEA / BOAT are interchangeable there — the contract the four
  * RIVER_END1..4 arms broke by asking for == RIVER, which drew corner
- * pieces instead of end pieces around a road laid on a river cross. Also
- * pins the log viewer's hand-kept copy against the game's. */
+ * pieces instead of end pieces around a road laid on a river cross. */
 int run_screencalc_river_road_counts_as_water(void);
 int run_screencalc_river_arms_of_road_centred_cross(void);
-int run_screencalc_river_copies_agree(void);
+
+/* The tank and builder lists (test_screen_lists.c): screenTanksSetLastLook
+ * and screenLgmSetLastSlot set the entry added last and no other, an entry
+ * added with no set reads zero, and a name longer than an entry holds is
+ * cut to PLAYER_NAME_LEN - 1 characters. */
+int run_screen_lists_tank_look(void);
+int run_screen_lists_tank_name_cut(void);
+int run_screen_lists_lgm_slot(void);
 
 /* Smart-ping pure headers and wire shape (test_ping.c): the chord packing
  * and its exact-modifier match rule, the pie's slice selection including the
@@ -3602,6 +4158,13 @@ int run_skin_source_dir_and_zip(void);
 /* The loaded skin vs the player's chosen one (test_skin_source.c). */
 int run_skin_active_vs_requested(void);
 
+/* The skin and Tile Detail read out of WinBolo.json (test_gfx_prefs.c). */
+int run_gfx_prefs_skin_and_tile_detail(void);
+
+/* Where the loaded skin's files are, saved by the game for the standalone
+ * Log Viewer (test_gfx_prefs.c). */
+int run_gfx_prefs_skin_path(void);
+
 /* Writing a Workshop id into a directory skin and into an archive
  * (test_skin_source.c). */
 int run_skin_workshop_id_roundtrip(void);
@@ -3617,6 +4180,9 @@ int run_skin_density_scan(void);
 int run_sheet_bleed_edges(void);
 int run_sheet_no_key_under_alpha(void);
 int run_bmp_sheet_no_key_under_alpha(void);
+/* The tile sheet scale a view builds for a draw zoom
+ * (tileLoaderAtlasScaleFor, test_skin_density.c). */
+int run_tile_atlas_scale_for(void);
 
 /* The ring of texels around a sprite slot, on the padded atlas the tank,
  * shell and LGM drawers sample and on the packed sheet it is copied out
@@ -3645,6 +4211,132 @@ int run_pascal_string_roundtrip(void);
  * (test_server_console.c). */
 int run_console_lock_unlock(void);
 int run_console_mem_report(void);
+int run_console_pause_commands(void);
+/* The bot pause and the game pause (test_sim_pause.c). */
+int run_sim_pause_manual_not_resumed_by_join(void);
+int run_sim_pause_command(void);
+int run_sim_pause_bots_no_budget_kill(void);
+int run_sim_pause_game_state_frozen(void);
+/* In test_log_roundtrip.c, beside the walk that counts writer ticks. */
+int run_sim_pause_recording_round_trip(void);
+int run_sim_pause_notice(void);
+int run_sim_pause_join_sync(void);
+int run_sim_pause_when_empty_starts_paused(void);
+int run_sim_pause_when_empty_off(void);
+int run_sim_pause_when_empty_lobby(void);
+int run_sim_pause_when_empty_manual(void);
+int run_sim_pause_when_empty_rejoin_keeps_game(void);
+int run_sim_pause_when_empty_no_human_ever(void);
+int run_sim_pause_when_empty_noemptyreset_pauses(void);
+int run_sim_pause_when_empty_check_off(void);
+/* -pausewhenempty's new game after the empty time, through
+ * serverInstanceTick (test_pause_when_empty_reset.c). */
+int run_pause_when_empty_new_game(void);
+int run_pause_when_empty_new_game_maprotate(void);
+/* -autoclose and -maprotate with bots on the server, through
+ * serverInstanceTick (test_pause_when_empty_reset.c): without
+ * -pausewhenempty -autoclose quits as soon as the last human player leaves;
+ * with it, the quit waits for the empty time (also with -noemptyreset), a
+ * human player rejoining in that time cancels it, and -maprotate with
+ * -autoclose starts a new game instead of quitting. */
+int run_autoclose_bots_quits_when_last_human_leaves(void);
+int run_autoclose_bots_only_never_quits(void);
+int run_pause_when_empty_autoclose_waits(void);
+int run_pause_when_empty_autoclose_rejoin_cancels(void);
+int run_pause_when_empty_autoclose_noemptyreset_quits(void);
+int run_pause_when_empty_maprotate_autoclose_rotates(void);
+/* -maprotate with -noemptyreset: no rotation when the empty time is up; the
+ * game is paused on the same map. */
+int run_pause_when_empty_maprotate_noemptyreset_pauses(void);
+int run_sim_pause_determinism(void);
+int run_loopback_join_waiting_server(void);
+int run_loopback_spectator_does_not_start_waiting_game(void);
+/* A spectator is told the server's pause state (test_sim_pause.c). */
+int run_loopback_spectator_sees_game_pause(void);
+int run_loopback_spectator_joins_paused_game(void);
+int run_loopback_spectator_waiting_server(void);
+int run_loopback_spectator_live_lobby_pause(void);
+int run_loopback_spectator_bot_pause_not_repeated(void);
+int run_loopback_spectator_survives_long_pause(void);
+int run_loopback_spectator_survives_long_wait(void);
+int run_spec_drain_server_pause(void);
+int run_pause_note_lines(void);
+int run_cmd_stdin_line_due(void);
+int run_client_pause_state_apply(void);
+int run_loopback_game_pause_prediction(void);
+int run_loopback_join_paused_game(void);
+int run_loopback_pause_set_refused(void);
+/* CTRL_PAUSE_STATE body-codec round-trip (test_pause_state_codec.c). */
+int run_pause_event_codec_full(void);
+/* The Pauses per player setting (test_player_pause.c). */
+int run_player_pauses_setting_clamps(void);
+int run_player_pauses_lobby_setting(void);
+int run_player_pauses_zeroed_config_none(void);
+int run_player_pauses_hosting_value_carries(void);
+int run_player_pauses_hosting_pref(void);
+int run_player_pauses_settings_blob(void);
+/* A player's own pause of the game (test_player_pause.c; the records in
+ * test_log_roundtrip.c). */
+int run_player_pause_count(void);
+int run_player_pause_setting_none(void);
+int run_player_pause_time_limit(void);
+int run_player_pause_other_resume(void);
+int run_player_pause_countdown_no_tick(void);
+int run_player_pause_cooldown(void);
+int run_player_pause_pauser_leaves(void);
+int run_player_pause_leave_clears_count(void);
+int run_player_pause_bot_refused(void);
+int run_player_pause_not_in_game(void);
+int run_player_pause_manual_holds(void);
+int run_player_pause_console_resume(void);
+int run_player_pause_records(void);
+/* The records of a long pause past the 64 KB buffer wait in order and are
+ * written over the ticks after it, one entry a tick, and by logStop; a pause
+ * that fits is written as before (test_log_roundtrip.c). */
+int run_pause_records_many_fit(void);
+int run_pause_records_backlog_keeps_order(void);
+int run_pause_records_small_unchanged(void);
+int run_pause_records_stop_writes_backlog(void);
+/* No periodic snapshot is written while those records wait. */
+int run_pause_records_no_snapshot_while_waiting(void);
+int run_player_pause_command_codec(void);
+int run_player_pause_command_dispatch(void);
+/* A vote in a player's pause: one that passes ends the game from the pause,
+ * one nobody answers fails at its deadline (test_player_pause.c). */
+int run_player_pause_vote_passes_in_pause(void);
+int run_player_pause_vote_deadline_in_pause(void);
+/* What CTRL_PAUSE_STATE tells the players and what the client keeps of it
+ * (test_player_pause.c; the spectator's copy in test_sim_pause.c). */
+int run_pause_event_fields(void);
+int run_pause_event_countdown_published(void);
+int run_pause_event_setting_zero_unchanged(void);
+int run_pause_event_join_sync(void);
+int run_pause_event_new_game_counts(void);
+int run_pause_event_spectator_countdown(void);
+int run_client_pause_state_applied(void);
+/* The player's pause control (test_client_pause_control.c), the two
+ * command script ops (test_cmd_stdin.c) and a player's pause seen by two
+ * UDP clients (test_sim_pause.c), also through its time limit, through
+ * the pauser being dropped and through a vote that returns both to the
+ * lobby. */
+int run_client_pause_control_states(void);
+/* The CPU Usage rows of the System Info panel
+ * (test_client_frontend_cpu.c). */
+int run_client_frontend_cpu_percent(void);
+int run_client_frontend_cpu_figures(void);
+int run_client_frontend_cpu_exclusive(void);
+int run_client_frontend_cpu_window(void);
+/* The rules of the Frame rate setting (test_frame_pacing.c). */
+int run_frame_pacing_pref_parse(void);
+int run_frame_pacing_plan(void);
+int run_frame_pacing_deadline(void);
+int run_frame_pacing_vsync_broken(void);
+int run_frame_pacing_bg_every_n(void);
+int run_cmd_stdin_player_pause_ops(void);
+int run_loopback_player_pause_two_clients(void);
+int run_loopback_player_pause_survives_time_limit(void);
+int run_loopback_player_pause_pauser_dropped(void);
+int run_loopback_player_pause_vote_to_lobby(void);
 int run_memreport_flags(void);
 int run_memreport_process_na(void);
 int run_memreport_deep_walk_cap(void);
@@ -3819,6 +4511,11 @@ int run_loopback_entity_change(void);
  * middle to cover a migration. */
 int run_loopback_scenario_seat_keeps_pills(void);
 
+/* A pillbox change whose update is lost, over the real loopback transport
+ * (test_loopback_pill_list.c): the client is put right by the next pill list,
+ * with no full sync in the window. */
+int run_loopback_pill_list_recovers_lost_update(void);
+
 /* A second player joining a lobby full of bots over the real loopback
  * transport (test_loopback_join_burst.c): the join replay's control burst
  * against the control channel's window, with every bot seat filled and with
@@ -3966,6 +4663,7 @@ int run_lobby_template_reset_reseats(void);
 int run_lobby_template_preview_is_inert(void);
 int run_lobby_template_plain_map_clears(void);
 int run_lobby_template_map_commit_drops_prior_bots(void);
+int run_lobby_bot_default_team_on_add(void);
 int run_lobby_template_caps_humans_only(void);
 int run_lobby_template_cap_seats_human_above_bots(void);
 int run_lobby_template_cap_refuses_extra_human(void);
@@ -4027,6 +4725,7 @@ int run_unfielded_seat_unfield_is_quiet(void);
 int run_unfielded_seat_unfield_keeps_sync(void);
 int run_unfielded_seat_spawn_keeps_alliances(void);
 int run_unfielded_seat_on_the_wire(void);
+int run_unfielded_seat_server_row_lists_held(void);
 
 /* What a wave costs (test_scenario_wave_cost.c): the brain, the ClientSim and
  * the control subscription behind a held seat, built across the countdown
@@ -4679,6 +5378,23 @@ int run_scenario_dir_merges_shipped_mods(void);
 int run_scenario_dir_entry_roundtrip(void);
 int run_scenario_dir_chunk_not_in_flight(void);
 
+/* The CPU speed test, its stored result and the brain capacity answer
+ * (test_cpu_speed.c). */
+int run_cpu_speed_test_short(void);
+int run_cpu_speed_test_cancel(void);
+int run_cpu_speed_store_roundtrip(void);
+int run_cpu_speed_background(void);
+int run_cpu_speed_background_cancel(void);
+int run_brain_capacity_default_clamp(void);
+int run_brain_capacity_cache(void);
+int run_brain_capacity_c_brain(void);
+int run_brain_capacity_name_from_path(void);
+int run_brain_capacity_lua_fallback(void);
+int run_brain_capacity_less(void);
+int run_brain_capacity_add_state(void);
+int run_brain_capacity_parse_override(void);
+int run_host_bot_capacity(void);
+
 /* A script's details (test_scenario_callbacks.c): the manifest's callbacks
  * block kept, cut and warned about at load, the rules and callbacks packed
  * into one blob per file, fetched by a client one file at a time over the
@@ -5003,6 +5719,16 @@ int run_lv_zoom_big_sums(void);
 int run_lv_dock_fit_margins(void);
 int run_lv_dock_layout_sides(void);
 int run_lv_dock_layout_tree(void);
+/* The scale the log viewer's map is drawn into its render target at
+ * (test_lv_dock_fit.c, lv_target_scale.h): the zoom on the display rounded
+ * up, 1 below 1x, held to the tile sheet's scale and to the largest
+ * texture. */
+int run_lv_target_scale(void);
+/* The keys the log viewer's kept ground is redrawn by (test_lv_dock_fit.c,
+ * lv_terrain_cache.h): a square's key the same for the same inputs and
+ * different when any one differs; every square redrawn when the picture's
+ * key differs or the kept ground was lost. */
+int run_lv_terrain_cache(void);
 /* Where slot n of a status panel sits (test_status_grid.c, status_grid.h):
  * each of the sixteen slots of the bases, pillboxes and tanks panels where
  * the explicit macros of positions.h put it. */
@@ -5117,6 +5843,16 @@ int run_lv_panel_set_live(void);
 int run_lv_chat_view_fade(void);
 int run_lv_chat_view_visible(void);
 int run_lv_chat_view_parts(void);
+/* The offensive word filter (test_word_filter.c): whole-word matching, the
+ * languages in use, Chinese / Japanese / Korean, the setting, the generated
+ * table, the game's own text, and the message window. */
+int run_word_filter_whole_words(void);
+int run_word_filter_languages(void);
+int run_word_filter_unspaced(void);
+int run_word_filter_setting(void);
+int run_word_filter_table_sorted_and_folded(void);
+int run_word_filter_game_text_unchanged(void);
+int run_word_filter_message_window(void);
 /* The one list of ticked kinds of the Controls and Events panels, and the
  * Events panel's saved choice. */
 int run_lv_event_kinds_filter(void);
@@ -5129,6 +5865,14 @@ int run_lv_ping_marker(void);
 int run_lv_ping_phase(void);
 int run_lv_dump_ping(void);
 int run_lv_dump_slow_tick(void);
+/* The dump lines and events panel lines of log_Pause and log_Resume
+ * (test_lv_dump.c). */
+int run_lv_pause_event_lines(void);
+int run_lv_pause_line_player(void);
+/* The spectator host's stall and wait-message choices (lv_spec_stall.h),
+ * in test_lv_dump.c. */
+int run_lv_spec_feed_stalled(void);
+int run_lv_spec_wait_message(void);
 /* The log viewer's playback times as text and the ring flashed round an
  * event's place (test_lv_time_fmt.c); and a jump to an event stopping on the
  * event's own tick (test_lv_presentation.c). */
@@ -5437,9 +6181,13 @@ int ut_status_tank_last_alliance(void);
 const char *ut_messages_last_top(void);
 const char *ut_messages_last_bottom(void);
 
-/* The path the wbn_api_get_public stub in test_stubs.c was last handed. An
- * empty string until the first call. */
+/* The path the wbn_api_get_public and wbn_api_get_public_cancellable stubs
+ * in test_stubs.c were last handed. An empty string until the first call. */
 const char *ut_wbn_get_public_last_path(void);
+
+/* The cancel flag the last of those two calls was handed; NULL when it was
+ * handed none. */
+volatile int *ut_wbn_get_public_last_cancel_flag(void);
 
 #ifdef __cplusplus
 }

@@ -39,6 +39,7 @@
 #include "client_snapshot.h"  /* clientApplyEntityChange */
 #include "client_sim_internal.h"
 #include "client_sim.h"
+#include "bot_host_cpu.h"  /* BOT_HOST_CPU_UNKNOWN */
 #include "client_command.h"  /* VIEW_KIND_ALLY, VIEW_CYCLE_FROM_NONE */
 #include "bolo_map.h"    /* mapClampToRules — the re-clamp a new table needs */
 #include "sim_rules.h"   /* simRulesCheckCarried — the check before the keep */
@@ -338,6 +339,14 @@ void clientSimApplyControl(ClientSim *cs, const ControlEvent *evt) {
         playersSetPlayerName(cs, &cs->sim, &cs->sim.plyrs, cs->myPlayerNum,
                              evt->u.playerName.playerNum, nameBuf, FALSE,
                              evt->u.playerName.quiet == 0);
+        /* The lobby's player list is drawn from the slots, and a rename
+         * publishes no slot. */
+        {
+            ClientLobbySlot *slot = &cs->lobbySlots[evt->u.playerName.playerNum];
+            if (slot->connected) {
+                SDL_strlcpy(slot->playerName, nameBuf, sizeof(slot->playerName));
+            }
+        }
         break;
     }
 
@@ -420,11 +429,198 @@ void clientSimApplyControl(ClientSim *cs, const ControlEvent *evt) {
         }
         break;
 
+    case CTRL_BOT_HOST_TICKET:
+        /* Only a player's own connection gets one; a bot connection or a
+         * spectator has no use for it. */
+        if (!cs->isBot && !cs->isSpectator) {
+            cs->botHostTicketValid = true;
+            cs->botHostTicketPlayer = evt->u.botHostTicket.player;
+            memcpy(cs->botHostTicket, evt->u.botHostTicket.ticket,
+                   sizeof(cs->botHostTicket));
+            SDL_strlcpy(cs->botHostTicketBrain, evt->u.botHostTicket.brain,
+                        sizeof(cs->botHostTicketBrain));
+            cs->botHostTicketGen++;
+        }
+        break;
+
+    case CTRL_BOT_HOST_STATUS:
+        if (evt->u.botHostStatus.idx < CLIENT_BOT_HOST_ROWS) {
+            ClientBotHostRow *r = &cs->botHostRows[evt->u.botHostStatus.idx];
+            /* The CPU estimate comes in its own event: a row that stays
+             * connected keeps it, a new row has none yet. */
+            uint8_t cpu = r->connected ? r->cpu : (uint8_t)BOT_HOST_CPU_UNKNOWN;
+            bool cpuBotHave = r->connected && r->cpuBotHave;
+            uint8_t cpuBotOwner = r->cpuBotOwner;
+            uint32_t cpuBot = r->cpuBot;
+            uint8_t cpuBotSrc = r->cpuBotSrc;
+            uint16_t lagMs = r->connected ? r->lagMs
+                                          : (uint16_t)BOT_HOST_LAG_UNKNOWN;
+            /* The held seats come in their own event too. */
+            uint16_t held = r->connected ? r->held : 0;
+            /* The row's computer and override, as the CPU estimate. */
+            ClientBotHostRow keep = *r;
+            bool keepSlots = r->connected && r->rowSlotsHave;
+            memset(r, 0, sizeof(*r));
+            r->lagMs = (uint16_t)BOT_HOST_LAG_UNKNOWN;
+            r->cpu = (uint8_t)BOT_HOST_CPU_UNKNOWN;
+            r->cpuBot = BOT_HOST_CPU_MILLI_UNKNOWN;
+            r->cpuBotOwner = (uint8_t)BOT_HOST_CPU_OWNER_NONE;
+            r->connected = evt->u.botHostStatus.connected != 0;
+            if (r->connected) {
+                r->cpu     = cpu;
+                r->lagMs   = lagMs;
+                r->held    = held;
+                if (keepSlots) {
+                    r->rowSlotsHave = true;
+                    r->machineKind  = keep.machineKind;
+                    r->machineOther = keep.machineOther;
+                    r->machineZero  = keep.machineZero;
+                    r->slotOverride = keep.slotOverride;
+                    r->slotLocked   = keep.slotLocked;
+                }
+                /* The upload's bytes and rate, while it goes on. */
+                if (keep.connected && keep.recBytesHave &&
+                    evt->u.botHostStatus.recState ==
+                        BOT_HOST_REC_STATE_UPLOADING) {
+                    r->recBytesHave = true;
+                    r->recSentKiB   = keep.recSentKiB;
+                    r->recTotalKiB  = keep.recTotalKiB;
+                    r->recRate      = keep.recRate;
+                }
+                if (keep.connected && keep.rowLimitsHave) {
+                    r->rowLimitsHave = true;
+                    r->limitCeiling  = keep.limitCeiling;
+                    r->limitReserve  = keep.limitReserve;
+                    r->limitFits     = keep.limitFits;
+                    r->limitLess     = keep.limitLess;
+                }
+                if (cpuBotHave) {
+                    r->cpuBotHave = true;
+                    r->cpuBotOwner = cpuBotOwner;
+                    r->cpuBot = cpuBot;
+                    r->cpuBotSrc = cpuBotSrc;
+                }
+                r->state   = evt->u.botHostStatus.state;
+                r->percent = evt->u.botHostStatus.percent;
+                r->used    = evt->u.botHostStatus.used;
+                r->slots   = evt->u.botHostStatus.slots;
+                r->seats   = evt->u.botHostStatus.seats;
+                r->recState   = evt->u.botHostStatus.recState;
+                r->recPercent = evt->u.botHostStatus.recPercent;
+                r->recBotsDone = evt->u.botHostStatus.recBotsDone;
+                r->recBots     = evt->u.botHostStatus.recBots;
+                SDL_strlcpy(r->name, evt->u.botHostStatus.name,
+                            sizeof(r->name));
+            }
+        }
+        break;
+
+    case CTRL_BOT_HOST_CPU:
+        if (evt->u.botHostCpu.idx < CLIENT_BOT_HOST_ROWS) {
+            ClientBotHostRow *r = &cs->botHostRows[evt->u.botHostCpu.idx];
+            if (r->connected) r->cpu = evt->u.botHostCpu.cpu;
+        }
+        break;
+
+    case CTRL_SERVER_BOT_SLOTS:
+        cs->serverBotSlotsHave = true;
+        cs->serverBotSlots.value =
+            lobbyHostBotCapacityFromWire(evt->u.serverBotSlots.value);
+        cs->serverBotSlots.recommended =
+            lobbyHostBotCapacityFromWire(evt->u.serverBotSlots.recommended);
+        cs->serverBotSlots.locked = evt->u.serverBotSlots.locked != 0;
+        cs->serverBotSlots.floor = evt->u.serverBotSlots.floor;
+        cs->serverBotSlots.bots = evt->u.serverBotSlots.bots;
+        cs->serverBotSlots.less = evt->u.serverBotSlots.less > 0
+                                      ? (int)evt->u.serverBotSlots.less : -1;
+        break;
+
+    case CTRL_BOT_HOST_ROW_SLOTS:
+        if (evt->u.botHostRowSlots.idx < CLIENT_BOT_HOST_ROWS) {
+            ClientBotHostRow *r = &cs->botHostRows[evt->u.botHostRowSlots.idx];
+            if (r->connected) {
+                r->rowSlotsHave = true;
+                r->machineKind  = evt->u.botHostRowSlots.machineKind;
+                r->machineOther = evt->u.botHostRowSlots.machineOther;
+                r->machineZero  = evt->u.botHostRowSlots.zero != 0;
+                r->slotOverride = evt->u.botHostRowSlots.slotOverride;
+                r->slotLocked   = evt->u.botHostRowSlots.slotLocked != 0;
+                r->slotFloor    = evt->u.botHostRowSlots.floor;
+                r->slotFloorBots = evt->u.botHostRowSlots.bots;
+            }
+        }
+        break;
+
+    case CTRL_BOT_HOST_ROW_LIMITS:
+        if (evt->u.botHostRowLimits.idx < CLIENT_BOT_HOST_ROWS) {
+            ClientBotHostRow *r = &cs->botHostRows[evt->u.botHostRowLimits.idx];
+            if (r->connected) {
+                r->rowLimitsHave = true;
+                r->limitCeiling = evt->u.botHostRowLimits.ceiling;
+                r->limitReserve = evt->u.botHostRowLimits.reserve;
+                r->limitFits    = evt->u.botHostRowLimits.fits;
+                r->limitLess    = evt->u.botHostRowLimits.less;
+            }
+        }
+        break;
+
+    case CTRL_BOT_HOST_REC_BYTES:
+        if (evt->u.botHostRecBytes.idx < CLIENT_BOT_HOST_ROWS) {
+            ClientBotHostRow *r = &cs->botHostRows[evt->u.botHostRecBytes.idx];
+            if (r->connected) {
+                if (!r->recBytesHave) botHostRecRateReset(&r->recRate);
+                r->recBytesHave = true;
+                r->recSentKiB   = evt->u.botHostRecBytes.sentKiB;
+                r->recTotalKiB  = evt->u.botHostRecBytes.totalKiB;
+                botHostRecRateSample(&r->recRate, (uint32_t)SDL_GetTicks(),
+                                     r->recSentKiB, r->recTotalKiB);
+            }
+        }
+        break;
+
+    case CTRL_BOT_HOST_LAG:
+        if (evt->u.botHostLag.idx < CLIENT_BOT_HOST_ROWS) {
+            ClientBotHostRow *r = &cs->botHostRows[evt->u.botHostLag.idx];
+            if (r->connected) r->lagMs = evt->u.botHostLag.lagMs;
+        }
+        break;
+
+    case CTRL_BOT_HOST_HELD:
+        if (evt->u.botHostHeld.idx < CLIENT_BOT_HOST_ROWS) {
+            ClientBotHostRow *r = &cs->botHostRows[evt->u.botHostHeld.idx];
+            if (r->connected) r->held = evt->u.botHostHeld.held;
+        }
+        break;
+
+    case CTRL_BOT_TIMING:
+        if (evt->u.botTiming.len <= sizeof(cs->botTimingBytes)) {
+            memcpy(cs->botTimingBytes, evt->u.botTiming.bytes,
+                   evt->u.botTiming.len);
+            cs->botTimingLen = evt->u.botTiming.len;
+        }
+        break;
+
+    case CTRL_BOT_HOST_CPU_BOT:
+        if (evt->u.botHostCpuBot.idx < CLIENT_BOT_HOST_ROWS) {
+            ClientBotHostRow *r = &cs->botHostRows[evt->u.botHostCpuBot.idx];
+            if (r->connected) {
+                r->cpuBotHave = true;
+                r->cpuBotOwner = evt->u.botHostCpuBot.owner;
+                r->cpuBot = evt->u.botHostCpuBot.milli;
+                r->cpuBotSrc = evt->u.botHostCpuBot.source;
+            }
+        }
+        break;
+
     case CTRL_SPECTATOR_CHAT: {
         /* A spectator's lobby chat line. Resolve the sender's name from the
          * mirrored spectator roster and render it [Spectator]-tagged in the
          * shared lobby chat log. No self-skip: the sending spectator owns no
-         * slot to echo locally, so seeing its own round-trip line is intended. */
+         * slot to echo locally, so seeing its own round-trip line is intended.
+         * A spectator this client has muted is dropped here, line and sound. */
+        if (clientSimIsSpectatorChatMuted(cs, evt->u.spectatorChat.specIdx)) {
+            break;
+        }
         const ClientSpectatorSlot *sp =
             clientSimGetSpectatorSlot(cs, evt->u.spectatorChat.specIdx);
         const char *senderName =
@@ -550,6 +746,8 @@ void clientSimApplyControl(ClientSim *cs, const ControlEvent *evt) {
         cs->classicMode = evt->u.lobbySettings.lobbyClassicMode;
         cs->alliesInTrees = evt->u.lobbySettings.lobbyAlliesInTrees;
         cs->positionalSound = evt->u.lobbySettings.lobbyPositionalSound;
+        cs->lobbyHostBotCapacity = lobbyHostBotCapacityFromWire(
+            evt->u.lobbySettings.lobbyHostBotCapacity);
         /* The server chooses what the map overview keeps live and what
          * blocks sight inside it; the keys no longer do. A byte this
          * build has no name for reads as the default rather than
@@ -564,6 +762,13 @@ void clientSimApplyControl(ClientSim *cs, const ControlEvent *evt) {
                               : (uint8_t)lineOfSightOff;
         cs->lobbySmartPingsOff = evt->u.lobbySettings.lobbySmartPingsOff;
         cs->lobbyModsOff       = evt->u.lobbySettings.lobbyModsOff;
+        cs->lobbyPillsStartHeated = evt->u.lobbySettings.lobbyPillsStartHeated;
+        cs->lobbyHeatedPillCount  = evt->u.lobbySettings.lobbyHeatedPillCount;
+        /* A count above the top the setting has reads as the top. */
+        cs->lobbyPausesPerPlayer =
+            (evt->u.lobbySettings.lobbyPausesPerPlayer > SIM_PAUSES_PER_PLAYER_MAX)
+                ? (uint8_t)SIM_PAUSES_PER_PLAYER_MAX
+                : evt->u.lobbySettings.lobbyPausesPerPlayer;
         cs->serverVoiceMode = evt->u.lobbySettings.voiceMode;
         /* Adopt the server's authoritative game-timing settings. The
          * server's lobbyTimeLimit field carries its current remaining
@@ -1021,7 +1226,7 @@ void clientSimApplyControl(ClientSim *cs, const ControlEvent *evt) {
          * arrives carrying inLobby=true, which only happens on hosts
          * with lobbyEnabled. */
         cs->inLobby = true;
-        frontEndAudioReturningToLobby(false);
+        if (!cs->noFrontEnd) frontEndAudioReturningToLobby(false);
         /* Clear the predicted-tank latch so the next round's first
          * snapshot takes clientApplySnapshot's first-snapshot init
          * branch (sets stocks, jump-cuts the camera via
@@ -1051,7 +1256,7 @@ void clientSimApplyControl(ClientSim *cs, const ControlEvent *evt) {
         /* Round-only scope: the previous round's stats panel clears when
          * the next round's countdown starts. */
         cs->lastRoundStatsValid = false;
-        frontEndAudioReturningToLobby(false);
+        if (!cs->noFrontEnd) frontEndAudioReturningToLobby(false);
         break;
     case CTRL_GAME_PHASE_RUNNING:
         cs->netStat = netRunning;
@@ -1119,7 +1324,7 @@ void clientSimApplyControl(ClientSim *cs, const ControlEvent *evt) {
          * snapshot doesn't register a spurious death or respawn edge against
          * the previous game's last value. */
         cs->lastServerDestroyed = FALSE;
-        frontEndAudioReturningToLobby(false);
+        if (!cs->noFrontEnd) frontEndAudioReturningToLobby(false);
         break;
     case CTRL_GAME_PHASE_GAME_OVER:
         /* Reset countdown unconditionally — used to be gated on
@@ -1135,7 +1340,7 @@ void clientSimApplyControl(ClientSim *cs, const ControlEvent *evt) {
         /* Silence in-flight playback so engine/shell/explosion
          * sounds don't keep draining behind the "Returning to
          * lobby" caption. Restored on the next phase event. */
-        frontEndAudioReturningToLobby(true);
+        if (!cs->noFrontEnd) frontEndAudioReturningToLobby(true);
         break;
 
     case CTRL_GAME_OVER: {
@@ -1290,8 +1495,12 @@ void clientSimApplyControl(ClientSim *cs, const ControlEvent *evt) {
             : ((destPlayer == 0xFF) || (destPlayer == myPN)
                || (CHAT_DEST_IS_TEAM(destPlayer) && myTeam != 0
                    && CHAT_DEST_TEAM_OF(destPlayer) == myTeam));
+        /* A player this client has muted is dropped here, line and sound,
+         * in the lobby and in a game alike. The server is not told and goes
+         * on sending, so the mute is this client's alone. */
         if (for_me && fromPlayer < MAX_TANKS && bodyLen > 0
-            && (cs->isSpectator || fromPlayer != myPN)) {
+            && (cs->isSpectator || fromPlayer != myPN)
+            && !clientSimIsChatMuted(cs, fromPlayer)) {
             char msg[PACKET_MAX_CHAT_MESSAGE + 1];
             uint16_t copyLen = bodyLen;
             if (copyLen > PACKET_MAX_CHAT_MESSAGE) copyLen = PACKET_MAX_CHAT_MESSAGE;
@@ -1353,6 +1562,9 @@ void clientSimApplyControl(ClientSim *cs, const ControlEvent *evt) {
          * spammer would otherwise start the next occupant off already over
          * the cap. Same argument as voiceForgetPlayer on the voice mute. */
         clientSimSetPingMuted(cs, pNum, false);
+        /* The chat mute is on the player too. mute_session.c sets it again
+         * from the saved list if the same player comes back. */
+        clientSimSetChatMuted(cs, pNum, false);
         memset(cs->pingRenderMs[pNum], 0, sizeof(cs->pingRenderMs[pNum]));
         cs->pingRenderIdx[pNum] = 0;
         if (cs->inLobby && evt->u.playerLeave.quiet == 0) {
@@ -1446,6 +1658,26 @@ void clientSimApplyControl(ClientSim *cs, const ControlEvent *evt) {
          * starts is clientSimSettleVoiceEveryone's call. */
         cs->scnVoiceEveryone = evt->u.voiceEveryone.on;
         clientSimSettleVoiceEveryone(cs);
+        break;
+
+    case CTRL_PAUSE_STATE:
+        /* The server's pause state, kept until the next event says
+         * otherwise. The server sends one on every change, on a reliable
+         * channel, so it needs no ageing; a spectator is also sent it again
+         * every 2 s while the game is paused, and the count of events is
+         * how its viewer knows the server is still heard from. The seconds
+         * are counted down from the time it arrived. */
+        cs->serverPauseFlags  = evt->u.pauseState.flags;
+        cs->serverPauseReason = evt->u.pauseState.reason;
+        cs->serverPauseWho    = evt->u.pauseState.who;
+        cs->serverPauseTimeLeftSec  = evt->u.pauseState.timeLeftSec;
+        cs->serverPauseCountdownSec = evt->u.pauseState.countdownSec;
+        cs->serverPauseCooldownSec  = evt->u.pauseState.cooldownSec;
+        cs->serverPausesPerPlayer   = evt->u.pauseState.pausesPerPlayer;
+        memcpy(cs->serverPausesLeft, evt->u.pauseState.pausesLeft,
+               sizeof(cs->serverPausesLeft));
+        cs->serverPauseArrivedMs    = SDL_GetTicks();
+        cs->serverPauseEventCount++;
         break;
 
     case CTRL_SHELL_DEATH: {

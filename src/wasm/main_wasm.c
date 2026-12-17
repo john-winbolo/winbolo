@@ -27,6 +27,8 @@
 #include "bolo_rand.h"
 #include "client_render.h"
 #include "client_frontend_tick.h"
+#include "client_frontend_cpu.h"
+#include "frame_pacing.h"  /* FRAME_LIMIT_DISPLAY */
 #include "client_frontend_render.h"
 #include "client_frontend_common.h"
 #include "client_sim.h"
@@ -34,6 +36,7 @@
 #include "client_net.h"
 #include "gui_message.h"
 #include "playername_validate.h"
+#include "word_filter.h"
 #include "../gui/brainsHandler.h"
 #include "../gui/clientmutex.h"
 #include "../gui/draw.h"
@@ -70,8 +73,10 @@ extern ClientSim *humanSim;
  * Globals declared by winbolo.h
  * ------------------------------------------------------- */
 
-int frameRate = FRAME_RATE_30;
-static int frameRateTime = (int)(MILLISECONDS / FRAME_RATE_30) - 1;
+/* The choice of the Frame rate setting, a FrameLimit (frame_pacing.h). The
+   browser paces the web game, so nothing here reads it; it is defined
+   because the shared settings code refers to it. */
+int frameRate = FRAME_LIMIT_DISPLAY;
 
 bool showGunsight = TRUE;  /* WASM default: gunsight on unless synced prefs override */
 bool soundEffects = TRUE;
@@ -101,14 +106,6 @@ labelLen labelTank = lblShort;
 bool isInMenu = FALSE;
 
 keyItems keys;
-
-/* Timing */
-static DWORD dwSysFrameTotal = 0;
-static DWORD dwSysFrame = 0;
-static DWORD dwSysGameTotal = 0;
-static DWORD dwSysGame = 0;
-static DWORD dwSysBrainTotal = 0;
-static DWORD dwSysBrain = 0;
 
 static bool drawBusy = FALSE;
 static bool winboloQuit = FALSE;
@@ -154,19 +151,20 @@ void wasmReportConnectFailure(const char *reason) {
 }
 
 static DWORD oldTick = 0;
-static DWORD ttick = 0;
 static time_t ticks = 0;
 
 /* Frame-based tick accumulator (replaces SDL_AddTimer) */
 static double gameTickAccum = 0.0;
 static double lastFrameTime = 0.0;
 
-/* On while a tutorial message or scenario popup is open in the tutorial,
- * whose server runs in the page: the page loop then runs no game ticks and
- * owes none, as for a hidden page. Set by windowTutorialPause, only when
- * clientFrontPopupPausesGame says the game is a shipped tutorial; a joined
- * network game never sets it. */
-static bool s_tutorialDialogPause = FALSE;
+/* Turn off the pause reasons this driver sets (windowTutorialPause,
+ * windowUserPause, windowSettingsPause). Run as a game ends and again before
+ * the next one starts: a pause left on would stop the next game's ticks. */
+static void wasmClearPauses(void) {
+  (void)clientFrontPauseSet(CLIENT_FRONT_PAUSE_TUTORIAL, false);
+  (void)clientFrontPauseSet(CLIENT_FRONT_PAUSE_USER, false);
+  (void)clientFrontPauseSet(CLIENT_FRONT_PAUSE_SETTINGS, false);
+}
 
 /* Flips on each 10 ms client step; the page ticks a practice game's server
  * on every second one (see wasmTickLocalServer). */
@@ -229,7 +227,6 @@ EM_JS(int, wasmPageHidden, (void), {
  * ------------------------------------------------------- */
 static void windowRunGameTick(ClientSim *cs) {
   static bool inBrain = FALSE;
-  static BYTE t2 = 0;
   static int trackerTime = 11500;
   bool used = FALSE;
   bool brainRunning;
@@ -241,14 +238,15 @@ static void windowRunGameTick(ClientSim *cs) {
   }
 
   /* One keys/game/lobby half-step lives in the shared client-frontend tick
-   * core (both desktop and web call it); the brain and per-second stat
-   * rollover below stay here in the single-threaded driver. */
+   * core (both desktop and web call it); the brain run below stays here in
+   * the single-threaded driver. */
+  clientFrontCpuBegin(CLIENT_FRONT_CPU_SIM);
   if (clientFrontRunTickStep(cs)) {
-    t2++;
     trackerTime++;
     ticks++;
     used = TRUE;
   }
+  clientFrontCpuEnd();
 
   /* AI */
   if (used == TRUE && inBrain == FALSE && brainRunning == TRUE &&
@@ -256,23 +254,14 @@ static void windowRunGameTick(ClientSim *cs) {
     clientMutexWaitFor();
     inBrain = TRUE;
     clientMutexRelease();
-    ttick = SDL_GetTicks();
+    clientFrontCpuBegin(CLIENT_FRONT_CPU_AI);
     brainHandlerRun();
-    dwSysBrain += SDL_GetTicks() - ttick;
+    clientFrontCpuEnd();
     clientMutexWaitFor();
     inBrain = FALSE;
     clientMutexRelease();
   }
 
-  if (t2 >= 19) {
-    dwSysFrameTotal = dwSysFrame;
-    dwSysGameTotal = dwSysGame;
-    dwSysBrainTotal = dwSysBrain;
-    dwSysBrain = 0;
-    dwSysFrame = 0;
-    dwSysGame = 0;
-    t2 = 0;
-  }
 }
 
 /* Tick the local server of a game whose transport does not tick it itself
@@ -289,7 +278,11 @@ static void wasmTickLocalServer(ClientSim *cs) {
   }
   s_serverTickDue = !s_serverTickDue;
   if (s_serverTickDue) {
+    /* The page's own thread runs this server, so its time is a slice here
+       rather than a running total kept by the server's thread. */
+    clientFrontCpuBegin(CLIENT_FRONT_CPU_SERVER);
     serverInstanceTick(srv);
+    clientFrontCpuEnd();
   }
 }
 
@@ -368,10 +361,14 @@ static void main_loop_iteration(void) {
    *
    * A single-player game (practice or the tutorial, whose server runs in the
    * page) pauses while the page is hidden: it runs no ticks and owes none, so
-   * it resumes where it stopped. The tutorial pauses the same way while its
-   * dialog is open (s_tutorialDialogPause), so there is no burst of ticks
-   * when the dialog closes. A network game keeps ticking while hidden to
-   * stay in step with its server. */
+   * it resumes where it stopped. It pauses the same way while any reason in
+   * the pause table is on (clientFrontAnyPause): the player's own pause, the
+   * Settings panel, or the tutorial's dialog. The hooks below that set those
+   * reasons turn one on only for a game whose server runs in the page. Since
+   * each paused frame drops the owed time and still moves lastFrameTime on,
+   * the first frame after a pause ends owes only its own gap, so there is no
+   * burst of ticks. A network game keeps ticking while hidden to stay in step
+   * with its server. */
   if (!s_connFailed && clientSimHasTransport(cs)) {
     const double MAX_ELAPSED_MS  = 200.0;  /* per-frame catch-up bound (ordinary jank) */
     const double STALL_RESET_MS  = 500.0;  /* gap above this = background/suspend → drop */
@@ -379,8 +376,20 @@ static void main_loop_iteration(void) {
     double now = emscripten_get_now();
     double gap = now - lastFrameTime;
     lastFrameTime = now;
-    if (gameFrontGetServerSim() != NULL &&
-        (wasmPageHidden() || s_tutorialDialogPause)) {
+    /* Whether the last pass had the page's game frozen. Each change is an
+     * edge of the freeze, and the recording gets its log_Pause or
+     * log_Resume (serverSimNoteSoloFreeze); a hidden page counts, since its
+     * ticks stop too. The page's thread is the only one that runs the
+     * server, and threads_wasm.c makes the threads mutex the call asks for
+     * a no-op. */
+    static bool soloFrozen = false;
+    bool frozenNow = gameFrontGetServerSim() != NULL &&
+                     (wasmPageHidden() || clientFrontAnyPause());
+    if (frozenNow != soloFrozen) {
+      serverSimNoteSoloFreeze(gameFrontGetServerSim(), frozenNow);
+      soloFrozen = frozenNow;
+    }
+    if (frozenNow) {
       gameTickAccum = 0.0;
     } else if (gap > STALL_RESET_MS) {
       gameTickAccum = 0.0;
@@ -413,6 +422,7 @@ static void main_loop_iteration(void) {
    * instead of a blank screen; the lobby is the one case that clears instead
    * of rendering (see below). */
   tick = SDL_GetTicks();
+  clientFrontCpuBegin(CLIENT_FRONT_CPU_GRAPHICS);
   clientMutexWaitFor();
   if (finishedLoop == FALSE && !s_connFailed) {
     if (cs != NULL && clientSimIsInLobby(cs)) {
@@ -446,7 +456,7 @@ static void main_loop_iteration(void) {
   /* The in-window map overview draws from the snapshot the frame above
      filled, now that the lock is off. */
   sdl3DrawFlushOverviewInWindow();
-  dwSysFrame += (SDL_GetTicks() - tick);
+  clientFrontCpuEnd();
 
   /* ImGui overlay + present */
   sdl3ImguiPumpAndRender(cs);
@@ -654,20 +664,31 @@ bool wasmFinderTakeBack(void) {
 /* The server key of the game the finder's Join picked; empty when the
  * finder closed any other way. */
 static char s_finderJoinKey[128] = "";
+/* Set when the pick was the finder's Play as guest rather than its Join. */
+static bool s_finderJoinGuest = FALSE;
 
-/* Called by the game finder's Join, which then closes the finder: record
- * the game to join. wasmShowFinder hands it to main, which starts it in this
- * page. */
-void wasmFinderJoin(const char *serverKey) {
+/* Called by the game finder's Join and Play as guest, either of which then
+ * closes the finder: record the game to join, and whether the player chose
+ * to play it as a guest. wasmShowFinder hands it to main, which starts it in
+ * this page. */
+void wasmFinderJoin(const char *serverKey, bool asGuest) {
   SDL_strlcpy(s_finderJoinKey, serverKey ? serverKey : "",
               sizeof(s_finderJoinKey));
+  s_finderJoinGuest = asGuest;
 }
 
 /* Run the current game until it ends: a game over or quit (finishedLoop) or
  * a leave request (windowLeaveGame). Back or Forward off the game's history
  * entry leaves it the same way, network or single player. */
 static void wasmRunGame(void) {
+  /* The System Info panel's CPU rows start from this game. The page's
+     thread ticks any local server itself, as a slice, so there is no
+     server total to read. */
+  clientFrontCpuReset(humanSim, 0);
   while (!finishedLoop && !s_leaveRequested) {
+    /* Once a second, turn the time gathered into the CPU rows, paused or
+       not. */
+    clientFrontCpuSample(0);
     main_loop_iteration();
     if (wasmTakeNavRequest()) {
       s_leftByHistory = TRUE;
@@ -675,6 +696,8 @@ static void wasmRunGame(void) {
     }
     wasmFrameWait();
   }
+  /* The rows stop reading this game's ClientSim, which may go from here. */
+  clientFrontCpuReset(NULL, 0);
 }
 
 /* -------------------------------------------------------
@@ -802,6 +825,7 @@ static bool wasmShowFinder(bool launched) {
   wasmRelayProbeStart();
   s_finderLeftByHistory = FALSE;
   s_finderJoinKey[0] = '\0';
+  s_finderJoinGuest = FALSE;
   if (launched) {
     wasmHistoryMarkFinder();
   } else {
@@ -832,14 +856,16 @@ static bool wasmShowFinder(bool launched) {
   return joined;
 }
 
-/* Set next up to join the game the finder's Join picked: a network game
- * with the finder's server key and no dev proxy or password. */
+/* Set next up to join the game the finder's Join or Play as guest picked: a
+ * network game with the finder's server key and no dev proxy or password,
+ * played as a guest when that was the button. */
 static void wasmUseFinderJoin(WasmLaunch *next) {
   next->mode = WASM_GAME_JOIN;
   SDL_strlcpy(next->gameKey, s_finderJoinKey, sizeof(next->gameKey));
   next->devProxy[0] = '\0';
   next->password[0] = '\0';
   next->inPage = TRUE;
+  next->guest = s_finderJoinGuest;
 }
 
 /* End a game, network or single player, so the menu, and then another game,
@@ -847,7 +873,8 @@ static void wasmUseFinderJoin(WasmLaunch *next) {
  * desktop's game end runs them (winbolo.c): the voice talkers go with their
  * game, then the game's ImGui context, then the sims, and with the client
  * sim a network game's transport and its socket. The lobby and tutorial
- * overlay state is per-game too and is dropped last. */
+ * overlay state and the pause reasons are per-game too and are dropped
+ * last. */
 static void wasmEndGame(void) {
   voiceReset();
   sdl3ImguiCleanup();
@@ -857,7 +884,7 @@ static void wasmEndGame(void) {
   }
   imguiLobbyFrameReset();
   tutorialOverlayReset();
-  s_tutorialDialogPause = FALSE;
+  wasmClearPauses();
 
   /* The in-game menu's toggles change only the live settings, as on the
    * desktop, which writes them when its game ends; do the same here, after
@@ -1082,6 +1109,7 @@ int main(int argc, char *argv[]) {
           next.devProxy[0] = '\0';
           next.password[0] = '\0';
           next.inPage = FALSE;
+          next.guest = FALSE;
           wasmHistoryPushGame(next.mode);
           s_gameEntryPushed = TRUE;
         } else if (r == openInternet) {
@@ -1164,8 +1192,8 @@ void windowSetQuitting(void) { quitRequested = TRUE; winboloQuit = TRUE; finishe
 bool windowIsQuitting(void)   { return quitRequested; }
 
 /* Runs before each game: put back the per-game state the last game may have
- * left behind — the tutorial pause, the connection-failure latch, the loop
- * and quit flags, the tick accumulator and clocks, and the timing totals. */
+ * left behind — the pause reasons, the connection-failure latch, the loop
+ * and quit flags, and the tick accumulator and clocks. */
 static void wasmGameStateReset(void) {
   s_connFailed = FALSE;
   s_connErrorShown = FALSE;
@@ -1176,16 +1204,10 @@ static void wasmGameStateReset(void) {
   s_leaveRequested = FALSE;
   isInMenu = FALSE;
   gameTickAccum = 0.0;
-  s_tutorialDialogPause = FALSE;
+  wasmClearPauses();
   s_serverTickDue = FALSE;
   lastFrameTime = emscripten_get_now();
   oldTick = SDL_GetTicks();
-  dwSysFrameTotal = 0;
-  dwSysFrame = 0;
-  dwSysGameTotal = 0;
-  dwSysGame = 0;
-  dwSysBrainTotal = 0;
-  dwSysBrain = 0;
 }
 
 /* Leave the game: ask wasmRunGame to end it after the current frame. main
@@ -1299,6 +1321,7 @@ void wasmApplyJoinPrefs(const char *prefsJson, int len) {
     keys.kiQuickWall    = prefInt(k, "Quick Wall",     keys.kiQuickWall);
     keys.kiQuickPillbox = prefInt(k, "Quick Pillbox",  keys.kiQuickPillbox);
     keys.kiQuickMine    = prefInt(k, "Quick Mine",     keys.kiQuickMine);
+    keys.kiPause        = prefInt(k, "Pause",          keys.kiPause);
     keys.kiPing[0]      = prefInt(k, "Ping 1",         keys.kiPing[0]);
     keys.kiPing[1]      = prefInt(k, "Ping 2",         keys.kiPing[1]);
     keys.kiPing[2]      = prefInt(k, "Ping 3",         keys.kiPing[2]);
@@ -1317,6 +1340,7 @@ void wasmApplyJoinPrefs(const char *prefsJson, int len) {
     showGunsight              = prefBool(m, "Show Gunsight",                 showGunsight);
     soundEffects              = prefBool(m, "Sound Effects",                 soundEffects);
     showNewswireMessages      = prefBool(m, "Show Newswire Messages",        showNewswireMessages);
+    wordFilterSetEnabled(prefBool(m, "Filter Offensive Words", wordFilterIsEnabled() != 0) ? 1 : 0);
     showAssistantMessages     = prefBool(m, "Show Assistant Messages",       showAssistantMessages);
     showAIMessages            = prefBool(m, "Show AI Messages",              showAIMessages);
     showNetworkStatusMessages = prefBool(m, "Show Network Status Messages",  showNetworkStatusMessages);
@@ -1409,11 +1433,6 @@ void wasmApplyJoinPrefs(const char *prefsJson, int len) {
   printf("[WASM] applied join prefs\n");
 }
 
-int windowGetDrawTime(void) { return (int)dwSysFrameTotal; }
-int windowGetNetTime(void)  { return netGetNetTime(); }
-int windowGetAiTime(void)   { return (int)dwSysBrainTotal; }
-int windowGetSimTime(void)  { return (int)dwSysGameTotal; }
-
 void windowGetKeys(keyItems *value) { *value = keys; }
 void windowSetKeys(keyItems *value) { keys = *value; }
 
@@ -1430,17 +1449,12 @@ void windowZoomChange(BYTE amount, bool fromDragResize) {
   (void)fromDragResize;
 }
 
+/* The browser paces the web game, so the Frame rate setting is hidden here
+ * and this only stores the value, a FrameLimit (frame_pacing.h). Kept as the
+ * symbol the shared code in sdl3imgui.cpp and imgui_settings.cpp links
+ * against. setTimer is not used. */
 void windowSetFrameRate(int newFrameRate, bool setTimer) {
   (void)setTimer;
-  switch (newFrameRate) {
-  case FRAME_RATE_10: frameRateTime = (int)(MILLISECONDS / FRAME_RATE_10); break;
-  case FRAME_RATE_12: frameRateTime = (int)(MILLISECONDS / FRAME_RATE_12); break;
-  case FRAME_RATE_15: frameRateTime = (int)(MILLISECONDS / FRAME_RATE_15); break;
-  case FRAME_RATE_20: frameRateTime = (int)(MILLISECONDS / FRAME_RATE_20) - 1; break;
-  case FRAME_RATE_30: frameRateTime = (int)(MILLISECONDS / FRAME_RATE_30) - 1; break;
-  case FRAME_RATE_50: frameRateTime = (int)(MILLISECONDS / FRAME_RATE_50) - 4; break;
-  case FRAME_RATE_60: frameRateTime = (int)(MILLISECONDS / FRAME_RATE_60) - 4; break;
-  }
   frameRate = newFrameRate;
 }
 
@@ -1561,16 +1575,35 @@ void windowAllowPlayerNameChange(bool allow) { (void)allow; }
  * (and solo-server) sim and mutes audio while backgrounded, while a
  * controller is lost, or while the Deck/tutorial pause menus are up.  The
  * browser build has no OS-level background/foreground or controller hot-plug
- * lifecycle to drive these, so they are no-ops, except the tutorial's: its
- * dialog stops the page loop's game ticks (s_tutorialDialogPause). */
+ * lifecycle to drive these, so those are no-ops. The player's pause, the
+ * Settings panel's and the tutorial dialog's set their reason in the pause
+ * table, and the page loop runs no game ticks while any reason is on. The
+ * sound is not muted for any of them. */
 void windowSuspendBackground(ClientSim *cs) { (void)cs; }
 void windowResumeForeground(ClientSim *cs) { (void)cs; }
 void windowControllerLostPause(ClientSim *cs, bool active) { (void)cs; (void)active; }
 void windowDeckPause(ClientSim *cs, bool active) { (void)cs; (void)active; }
+
+/* Turn one pause reason on or off. Turning on is accepted only for a game
+ * whose server runs in the page (practice or the tutorial); a joined network
+ * game is never paused. Turning off always clears, so a pause can never
+ * outlive what turned it on. */
+static void wasmSetPause(ClientSim *cs, ClientFrontPause which, bool active) {
+  (void)clientFrontPauseSet(which,
+                            active && cs != NULL && gameFrontGetServerSim() != NULL);
+}
+
+void windowUserPause(ClientSim *cs, bool active) {
+  wasmSetPause(cs, CLIENT_FRONT_PAUSE_USER, active);
+}
+void windowSettingsPause(ClientSim *cs, bool active) {
+  wasmSetPause(cs, CLIENT_FRONT_PAUSE_SETTINGS, active);
+}
 void windowTutorialPause(ClientSim *cs, bool active) {
   /* Opening pauses only the tutorial with its server in the page; closing
      always clears, so a pause can never outlive its dialog. */
-  s_tutorialDialogPause = active && clientFrontPopupPausesGame(cs);
+  wasmSetPause(cs, CLIENT_FRONT_PAUSE_TUTORIAL,
+               active && clientFrontPopupPausesGame(cs));
 }
 
 /* -------------------------------------------------------

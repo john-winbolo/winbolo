@@ -363,8 +363,10 @@ void clipGifCaptureStep(ClipGifSession *s, const ClipGifReplay *r) {
             (s->frame > 0 && !r->advance(r->user, &ended)) ||
             !r->target(r->user, &renderer, &texture) ||
             !clipGifFrameTexture(s, renderer) ||
-            !clipGifComposeFrame(renderer, texture, &s->crop, s->frameTex,
-                                 s->frameW, s->frameH, r->drawNames, r->user) ||
+            !clipGifComposeFrame(renderer, texture, &s->crop,
+                                 r->texelScale != NULL ? r->texelScale(r->user) : 1,
+                                 s->frameTex, s->frameW, s->frameH,
+                                 r->drawNames, r->user) ||
             !clipGifEncodeFrame(renderer, s->frameTex, &whole, &s->enc)) {
             /* A frame that cannot be made (a render target made smaller by
              * a window resize is one) stops the GIF here, rather than

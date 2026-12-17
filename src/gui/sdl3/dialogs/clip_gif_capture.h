@@ -69,16 +69,22 @@ typedef struct ClipGifReplay {
      * replay has no more to play. False when the frame cannot be made. Not
      * called for the first frame, which is the moment the start seeked to. */
     bool (*advance)(void *user, bool *ended);
-    /* The renderer and the render target (the 1x pixel art of the map) a
+    /* The renderer and the render target (the pixel art of the map) a
      * frame is made from. */
     bool (*target)(void *user, SDL_Renderer **renderer, SDL_Texture **texture);
-    /* The scale the screen draws the render target at now: its pixels per
-     * target pixel (zoom times pixel density). The frames are made at
-     * clipGifFrameScale of it, read once as the capture opens. NULL: 1. */
+    /* The scale the screen draws the map at now: its pixels per pixel of the
+     * map at 1x, 16 a square (zoom times pixel density). The frames are made
+     * at clipGifFrameScale of it, read once as the capture opens. NULL: 1. */
     float (*scale)(void *user);
     /* Draws the tank names over a frame, as the screen draws them over its
      * own image (clip_gif_frame.h). NULL: no names. */
     ClipGifDrawNames drawNames;
+    /* Pixels of the render target to each pixel of the map at 1x: the map
+     * can be drawn into it at a whole number of pixels an art pixel. The
+     * crop, the view and the scale above are all in pixels of the map at 1x;
+     * the frame reads the crop times this out of the target. Asked for each
+     * frame. NULL: 1. */
+    int (*texelScale)(void *user);
 } ClipGifReplay;
 
 /* A press or a drag on the zoomed timeline (clipGifZoomRow) that moves the
@@ -107,7 +113,8 @@ typedef struct ClipGifSession {
     MsfGifState enc;
     int         frame;
     int         total;
-    SDL_Rect    crop;      /* in the render target, fixed for the capture */
+    SDL_Rect    crop;      /* in pixels of the map at 1x (texelScale), fixed
+                              for the capture */
     /* The frame: crop drawn at scale into a texture of frameW x frameH
      * pixels (clipGifComposeFrame), which the encoder was opened at. The
      * texture is made on the renderer the first frame comes from and ends
@@ -204,8 +211,9 @@ typedef struct ClipGifStartFrom {
     void (*seekClip)(void *user, uint32_t startMs);
     uint32_t startMs;
     uint32_t lenMs;
-    /* After the seek: the part of the render target that shows now, in
-     * its pixels (*shown), and the render target's size. The crop frame is
+    /* After the seek: the part of the render target that shows now (*shown)
+     * and the render target's size, both in pixels of the map at 1x (the
+     * target's own pixels over ClipGifReplay.texelScale). The crop frame is
      * a fraction of *shown. False when there is no target to read. */
     bool (*view)(void *user, ClipGifRect *shown, int *texW, int *texH);
 } ClipGifStartFrom;

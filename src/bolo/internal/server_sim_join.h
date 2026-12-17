@@ -88,6 +88,12 @@ void serverSimRejoinSignedIn(ServerSim *sim, BYTE slot);
  * Defined in server_sim_players.c. */
 void serverSimSetRejoinAddress(ServerSim *sim, BYTE slot, const BoloAddr *addr);
 
+/* Tells the sim the person in slot verified a web join code. The rejoin
+ * record made when the seat leaves is then marked as a web player's, as it
+ * is for any seat whose client type is web, and a rejoin on a locked game is
+ * never matched to it by address. Defined in server_sim_players.c. */
+void serverSimSetRejoinWeb(ServerSim *sim, BYTE slot, bool web);
+
 /* Gives the lobby host role to a person who has just joined, when
  * -firstjoinhost is on and the slot holding the role holds a bot or holds
  * nobody. Call it from a human join path once the slot's name, flags and

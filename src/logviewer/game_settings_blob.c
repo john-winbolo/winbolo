@@ -56,6 +56,11 @@ bool lvGameSettingsDecode(const unsigned char *payload, int len,
             (payload[16] & LV_GAME_SETTINGS_FLAG_POSITIONAL_SOUND) != 0;
     }
 
+    /* Byte 17 is the pauses per player count. Absent means 0. */
+    if (len >= 18) {
+        s.pausesPerPlayer = payload[17];
+    }
+
     *out = s;
     return true;
 }

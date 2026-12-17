@@ -119,7 +119,7 @@ FetchContent_Declare(
     # stale run could free the device while its audio thread was still
     # converting stream data -> EXCEPTION_ACCESS_VIOLATION_READ in
     # SDL_Convert_S16_to_F32_SSE2 (Sentry crash on Windows, WinBolo 2.02).
-    GIT_TAG        release-3.4.14
+    GIT_TAG        release-3.4.22
     GIT_SHALLOW    TRUE
     SYSTEM
     EXCLUDE_FROM_ALL
@@ -127,7 +127,7 @@ FetchContent_Declare(
 FetchContent_Declare(
     sdl3_ttf
     GIT_REPOSITORY https://github.com/libsdl-org/SDL_ttf.git
-    GIT_TAG        release-3.2.0
+    GIT_TAG        release-3.2.2
     GIT_SHALLOW    TRUE
     SYSTEM
     EXCLUDE_FROM_ALL
@@ -141,7 +141,7 @@ FetchContent_Declare(
 FetchContent_Declare(
     imgui
     GIT_REPOSITORY https://github.com/ocornut/imgui.git
-    GIT_TAG        v1.92.9b-docking
+    GIT_TAG        v1.93.1-docking
     GIT_SHALLOW    TRUE
     SYSTEM
     EXCLUDE_FROM_ALL
@@ -157,15 +157,27 @@ FetchContent_Declare(
 FetchContent_Declare(
     zlib
     GIT_REPOSITORY https://github.com/madler/zlib.git
-    GIT_TAG        v1.3.1
+    GIT_TAG        v1.4
     GIT_SHALLOW    TRUE
+    SYSTEM
+    EXCLUDE_FROM_ALL
+)
+# zstd compresses brain-debug recordings (.btr). Static only, no programs,
+# no tests, no legacy formats, no worker threads (the recorder compresses on
+# the caller's thread; MT would also need pthreads on Emscripten).
+FetchContent_Declare(
+    zstd
+    GIT_REPOSITORY https://github.com/facebook/zstd.git
+    GIT_TAG        v1.5.7
+    GIT_SHALLOW    TRUE
+    SOURCE_SUBDIR  build/cmake
     SYSTEM
     EXCLUDE_FROM_ALL
 )
 FetchContent_Declare(
     libmaxminddb
     GIT_REPOSITORY https://github.com/maxmind/libmaxminddb.git
-    GIT_TAG        1.12.2
+    GIT_TAG        1.14.1
     GIT_SHALLOW    TRUE
     SYSTEM
     EXCLUDE_FROM_ALL
@@ -173,7 +185,7 @@ FetchContent_Declare(
 FetchContent_Declare(
     cjson
     GIT_REPOSITORY https://github.com/DaveGamble/cJSON.git
-    GIT_TAG        v1.7.18
+    GIT_TAG        v1.7.19
     GIT_SHALLOW    TRUE
     SYSTEM
     EXCLUDE_FROM_ALL
@@ -181,7 +193,7 @@ FetchContent_Declare(
 FetchContent_Declare(
     opus
     GIT_REPOSITORY https://github.com/xiph/opus.git
-    GIT_TAG        v1.5.2
+    GIT_TAG        v1.6.1
     GIT_SHALLOW    TRUE
     SYSTEM
     EXCLUDE_FROM_ALL
@@ -202,7 +214,7 @@ if(WIN32)
     FetchContent_Declare(
         curl
         GIT_REPOSITORY https://github.com/curl/curl.git
-        GIT_TAG        curl-8_12_1
+        GIT_TAG        curl-8_23_0
         GIT_SHALLOW    TRUE
         SYSTEM
         EXCLUDE_FROM_ALL
@@ -609,7 +621,11 @@ if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
     # to look for SDL3::SDL3-shared.  Force it OFF so it uses the static SDL3.
     set(_saved_build_shared_libs "${BUILD_SHARED_LIBS}")
     set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
-    set(ZLIB_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+    # zlib 1.4 builds a shared library, its tests (which join ctest) and
+    # install rules unless told not to; only zlibstatic is linked.
+    set(ZLIB_BUILD_TESTING OFF CACHE BOOL "" FORCE)
+    set(ZLIB_BUILD_SHARED OFF CACHE BOOL "" FORCE)
+    set(ZLIB_INSTALL OFF CACHE BOOL "" FORCE)
     FetchContent_MakeAvailable(sdl3_ttf imgui zlib)
     set(BUILD_SHARED_LIBS "${_saved_build_shared_libs}" CACHE BOOL "" FORCE)
     # Restore try_compile mode now that all probing dependencies are fetched
@@ -622,9 +638,31 @@ else()
         set(SDLTTF_VENDORED ON CACHE BOOL "" FORCE)
         set(SDLTTF_HARFBUZZ OFF CACHE BOOL "" FORCE)
     endif()
-    set(ZLIB_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+    # zlib 1.4 builds a shared library, its tests (which join ctest) and
+    # install rules unless told not to; only zlibstatic is linked.
+    set(ZLIB_BUILD_TESTING OFF CACHE BOOL "" FORCE)
+    set(ZLIB_BUILD_SHARED OFF CACHE BOOL "" FORCE)
+    set(ZLIB_INSTALL OFF CACHE BOOL "" FORCE)
     FetchContent_MakeAvailable(sdl3_ttf imgui zlib)
 endif()
+include(cmake/bolo_zlib.cmake)
+bolo_zlib_use_configured_zconf()
+
+# zstd (static).  Same BUILD_SHARED_LIBS save/restore as above so the
+# shared library is never configured.
+set(_saved_build_shared_libs_zstd "${BUILD_SHARED_LIBS}")
+set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+set(ZSTD_BUILD_STATIC ON CACHE BOOL "" FORCE)
+set(ZSTD_BUILD_SHARED OFF CACHE BOOL "" FORCE)
+set(ZSTD_BUILD_PROGRAMS OFF CACHE BOOL "" FORCE)
+set(ZSTD_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(ZSTD_BUILD_CONTRIB OFF CACHE BOOL "" FORCE)
+set(ZSTD_LEGACY_SUPPORT OFF CACHE BOOL "" FORCE)
+set(ZSTD_MULTITHREAD_SUPPORT OFF CACHE BOOL "" FORCE)
+set(ZSTD_PROGRAMS_LINK_SHARED OFF CACHE BOOL "" FORCE)
+FetchContent_MakeAvailable(zstd)
+set(BUILD_SHARED_LIBS "${_saved_build_shared_libs_zstd}" CACHE BOOL "" FORCE)
+target_include_directories(libzstd_static SYSTEM INTERFACE "$<BUILD_INTERFACE:${zstd_SOURCE_DIR}/lib>")
 
 # MinGW debug builds: HarfBuzz's single-file amalgamation overflows COFF debug
 # section limits. Use -Wa,-mbig-obj so the assembler emits PE-COFF bigobj format.
@@ -763,6 +801,47 @@ if(MSVC)
     target_compile_options(utf8proc PRIVATE /wd4244 /wd4267)
 endif()
 
+# CoreMark — EEMBC's CPU benchmark (vendored, Apache 2.0, upstream files
+# unmodified; see src/third_party/coremark/WINBOLO_CHANGES.txt). WinBolo's own
+# port in winbolo/ replaces CoreMark's port directories. It takes the same
+# Release flags as the rest of the build (the compile options above), which
+# the speed test's scores depend on. core_main.c is built for its iterate();
+# its main is renamed so it does not clash with the program's own.
+add_library(coremark STATIC
+    src/third_party/coremark/core_list_join.c
+    src/third_party/coremark/core_main.c
+    src/third_party/coremark/core_matrix.c
+    src/third_party/coremark/core_state.c
+    src/third_party/coremark/core_util.c
+    src/third_party/coremark/winbolo/core_portme.c)
+target_include_directories(coremark SYSTEM PUBLIC
+    src/third_party/coremark
+    src/third_party/coremark/winbolo)
+set_source_files_properties(src/third_party/coremark/core_main.c
+    PROPERTIES COMPILE_DEFINITIONS "main=coremark_main")
+set_target_properties(coremark PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_link_libraries(coremark PRIVATE SDL3::SDL3)
+if(MSVC)
+    target_compile_options(coremark PRIVATE /wd4244 /wd4267 /wd4204 /wd4206)
+else()
+    target_compile_options(coremark PRIVATE -w)
+endif()
+
+# The CPU speed test (-cputest) built on CoreMark, and the CPU facts that go
+# with it (name, logical and physical cores).
+# The stored result (cpu_speed.json, read with cJSON) and the background
+# run live here too.
+add_library(cpu_speed_test STATIC
+    src/cpu_speed/cpu_speed_test.c
+    src/cpu_speed/cpu_speed_store.c)
+target_include_directories(cpu_speed_test PUBLIC src/cpu_speed)
+target_include_directories(cpu_speed_test PRIVATE ${cjson_SOURCE_DIR})
+set_target_properties(cpu_speed_test PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_link_libraries(cpu_speed_test PUBLIC coremark PRIVATE SDL3::SDL3 cjson)
+if(WIN32)
+    target_link_libraries(cpu_speed_test PRIVATE advapi32)
+endif()
+
 # ImGui backends library for SDL3 + SDL Renderer
 add_library(imgui_backends STATIC
     ${imgui_SOURCE_DIR}/imgui.cpp
@@ -846,7 +925,9 @@ else()
         src/gui/sdl3/dialogs/imgui_lobby.cpp
         src/gui/sdl3/dialogs/lobby/lobby_assets.cpp
         src/gui/sdl3/dialogs/lobby/lobby_chat.cpp
+        src/gui/sdl3/dialogs/lobby/lobby_chat_select.cpp
         src/gui/sdl3/dialogs/lobby/lobby_settings.cpp
+        src/gui/sdl3/dialogs/lobby/lobby_settings_panel.cpp
         src/gui/sdl3/dialogs/lobby/lobby_status.cpp
         src/gui/sdl3/dialogs/lobby/lobby_players.cpp
         src/gui/sdl3/dialogs/lobby/lobby_map_preview.cpp
@@ -940,7 +1021,7 @@ set(HAVE_SENTRY_IOS FALSE)
 if(ENABLE_SENTRY AND CMAKE_SYSTEM_NAME STREQUAL "iOS")
     FetchContent_Declare(
         sentry_cocoa
-        URL https://github.com/getsentry/sentry-cocoa/releases/download/9.8.0/Sentry.xcframework.zip
+        URL https://github.com/getsentry/sentry-cocoa/releases/download/9.36.1/Sentry.xcframework.zip
         DOWNLOAD_EXTRACT_TIMESTAMP TRUE
         SOURCE_DIR "${CMAKE_BINARY_DIR}/_deps/Sentry.xcframework"
     )
@@ -961,6 +1042,100 @@ endif()
 # When OFF, src/bolo/nat_portmap.c compiles to no-op stubs.
 option(BOLO_PORTMAP "Enable UPnP/NAT-PMP automatic port mapping" ON)
 
+# The Bot Host inside each client (bothost_embed.h) runs only the stock
+# brains installed with the game. ON: it never takes brain code from a
+# server. It runs a server's bot only when the server's brain is the same,
+# file for file, as this install, and only with the init tokens on the
+# list in bot_host_guard.h. OFF: a server may send its own brain code, and
+# the player is asked on each join before any of it runs. The standalone
+# WinBoloBotHost is not changed by this option.
+option(WINBOLO_BOTHOST_OFFICIAL_ONLY
+    "Client Bot Host runs only the brains installed with the game" ON)
+
+# ON (the default): a Bot Host tells the server it takes bots that see the
+# whole map (an AI level other than aiYes), and a player's built-in host
+# runs them. The player's computer then receives the whole map for those
+# bots, so a modified client could read it. OFF: the old rule; a bot that
+# sees the whole map never runs on a player's computer. The server places
+# such a bot on a player's host only when the host said yes, so a host
+# built before this option (or with it OFF) never gets one.
+option(WINBOLO_BOTHOST_ALLOW_FULL_MAP
+    "Bot Hosts (also a player's built-in host) take bots that see the whole map" ON)
+
+# The lobby line and newswire message that say how many of the server's bots
+# this computer runs (the Bot Host inside each client, bothost_embed.h).
+# ON hides both; the host itself still runs.
+option(WINBOLO_HIDE_CLIENT_BOT_HOST_MSG
+    "Hide the lobby line and newswire message of the client's own Bot Host" OFF)
+# The whole Bot Hosts list in the lobby: every host's row, its slot box and
+# this computer's "runs bots" line. ON hides it; the opt-out box stays, and
+# System Info still shows each bot's host.
+option(WINBOLO_HIDE_LOBBY_BOT_HOSTS
+    "Hide the Bot Hosts list in the lobby (System Info keeps it)" OFF)
+
+# The brains this build ships: every folder under brains/ with an init.lua
+# or an opt/init.lua (cmake/brain_folders.cmake). No list names them, so a
+# brain folder that a merge adds ships with the next build: the copy steps
+# (winbolo_copy_brains) and the table below find it on their own. The
+# CONFIGURE_DEPENDS glob makes a new or removed brain file configure again.
+include(cmake/brain_folders.cmake)
+file(GLOB_RECURSE WINBOLO_SHIPPED_BRAIN_FILES CONFIGURE_DEPENDS
+    "${CMAKE_SOURCE_DIR}/brains/*/*")
+# Not the *.md notes or the test scripts (WINBOLO_BRAIN_NOT_SHIPPED_REGEX).
+list(FILTER WINBOLO_SHIPPED_BRAIN_FILES EXCLUDE REGEX
+    "${WINBOLO_BRAIN_NOT_SHIPPED_REGEX}")
+
+# Copy every shipped brain folder into dest (a Brains/ folder) after tgt is
+# built, without the *.md notes or the test scripts.
+function(winbolo_copy_brains tgt dest)
+    add_custom_command(TARGET ${tgt} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${dest}"
+        COMMAND ${CMAKE_COMMAND}
+            -DSOURCE_DIR=${CMAKE_SOURCE_DIR}/brains
+            -DDEST_DIR=${dest}
+            -DALL_BRAINS=ON
+            -P ${CMAKE_SOURCE_DIR}/cmake/copy_brains.cmake
+        COMMENT "Copying the brains for ${tgt} into its Brains/ directory (excludes *.md and tests)"
+        VERBATIM)
+endfunction()
+
+# The table of the brain files this build ships, with the SHA-256 of each,
+# for a client built with WINBOLO_BOTHOST_OFFICIAL_ONLY: its Bot Host runs
+# a brain only when the files in its Brains folder are these
+# (brainSyncShippedCheck). Written again at build time when a brain file
+# changes; the header changes only when a hash or a file name does.
+set(WINBOLO_BRAIN_SHIPPED_DIR "${CMAKE_BINARY_DIR}/generated/brain_shipped")
+add_custom_command(
+    OUTPUT "${WINBOLO_BRAIN_SHIPPED_DIR}/brain_shipped_table.stamp"
+    BYPRODUCTS "${WINBOLO_BRAIN_SHIPPED_DIR}/brain_shipped_table.h"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${WINBOLO_BRAIN_SHIPPED_DIR}"
+    COMMAND ${CMAKE_COMMAND}
+        -DBRAINS_DIR=${CMAKE_SOURCE_DIR}/brains
+        -DOUT=${WINBOLO_BRAIN_SHIPPED_DIR}/brain_shipped_table.h
+        -DSTAMP=${WINBOLO_BRAIN_SHIPPED_DIR}/brain_shipped_table.stamp
+        -P ${CMAKE_SOURCE_DIR}/cmake/brain_shipped_table.cmake
+    DEPENDS ${WINBOLO_SHIPPED_BRAIN_FILES}
+        ${CMAKE_SOURCE_DIR}/cmake/brain_shipped_table.cmake
+        ${CMAKE_SOURCE_DIR}/cmake/brain_folders.cmake
+    COMMENT "Hashing the shipped brain files into brain_shipped_table.h"
+    VERBATIM)
+add_custom_target(winbolo_brain_shipped_table
+    DEPENDS "${WINBOLO_BRAIN_SHIPPED_DIR}/brain_shipped_table.stamp")
+
+# tgt compiles bothost_embed.c in an official-only build: the game and
+# WinBoloHeadless, and WinBoloBotHost for the Bot Host child that the game
+# starts with --official-only. bothost_embed.c then includes the table
+# (WINBOLO_BRAIN_SHIPPED_TABLE), so the table is written before tgt
+# compiles. The define is set on bothost_embed.c only.
+function(winbolo_use_brain_shipped_table tgt)
+    add_dependencies(${tgt} winbolo_brain_shipped_table)
+    target_include_directories(${tgt} PRIVATE "${WINBOLO_BRAIN_SHIPPED_DIR}")
+    set_source_files_properties(src/bothost/bothost_embed.c
+        DIRECTORY ${CMAKE_SOURCE_DIR}
+        TARGET_DIRECTORY ${tgt}
+        PROPERTIES COMPILE_DEFINITIONS WINBOLO_BRAIN_SHIPPED_TABLE=1)
+endfunction()
+
 # Fetches libplum and sets HAVE_LIBPLUM. A macro so the fetched variables and
 # HAVE_LIBPLUM land in the caller's scope. Called from both branches below
 # rather than here: the desktop branch adds compile options first (the fuzz
@@ -973,7 +1148,7 @@ macro(bolo_fetch_libplum)
         FetchContent_Declare(
             libplum
             GIT_REPOSITORY https://github.com/paullouisageneau/libplum.git
-            GIT_TAG        v0.5.3
+            GIT_TAG        v0.6.0
             GIT_SHALLOW    TRUE
             SYSTEM
             EXCLUDE_FROM_ALL
@@ -1119,6 +1294,8 @@ set(IOS_SERVER_SOURCES
 set(IOS_GUI_SOURCES
     src/gui/sdl3/clientmutex.c
     src/gui/sdl3/sdl3imgui.cpp
+    src/gui/sdl3/players_panel.cpp
+    src/gui/sdl3/dialogs/imgui_report_player.cpp
     src/gui/sdl3/scenario_panel_draw.cpp
     src/gui/sdl3/scenario_marker.c
     src/gui/sdl3/imgui_steam_nav.cpp
@@ -1127,14 +1304,17 @@ set(IOS_GUI_SOURCES
     src/gui/sdl3/newswire_slide.c
     src/gui/sdl3/sdl3draw_status.c
     src/gui/sdl3/tank_label.c
+    src/gui/sdl3/tank_label_live.c
     src/gui/sdl3/mapview.c
     src/gui/sdl3/mapview_overlay.c
     src/gui/sdl3/map_colours.c
     src/gui/sdl3/map_markers.c
+    src/gui/sdl3/map_terrain.c
     src/gui/sdl3/sprite_positions.c
     src/gui/sdl3/tileloader.c
     src/gui/sdl3/skin_source.c
     src/gui/sdl3/gfx_settings.c
+    src/gui/sdl3/gfx_prefs.c
     src/gui/sdl3/sdl_bmp.c
     src/gui/sdl3/sound.c
     src/gui/sdl3/sound_variants.c
@@ -1174,7 +1354,9 @@ set(IOS_GUI_SOURCES
     src/gui/sdl3/dialogs/imgui_lobby.cpp
     src/gui/sdl3/dialogs/lobby/lobby_assets.cpp
     src/gui/sdl3/dialogs/lobby/lobby_chat.cpp
+    src/gui/sdl3/dialogs/lobby/lobby_chat_select.cpp
     src/gui/sdl3/dialogs/lobby/lobby_settings.cpp
+    src/gui/sdl3/dialogs/lobby/lobby_settings_panel.cpp
     src/gui/sdl3/dialogs/lobby/lobby_status.cpp
     src/gui/sdl3/dialogs/lobby/lobby_players.cpp
     src/gui/sdl3/dialogs/lobby/lobby_map_preview.cpp
@@ -1211,10 +1393,9 @@ set(IOS_GUI_SOURCES
     src/gui/sdl3/wb_theme.cpp
 )
 
-# Shared mobile UI (touch input, legacy players panel for non-tablet mode)
+# Shared mobile UI (touch input)
 set(IOS_MOBILE_SOURCES
     src/gui/mobile/touch_input.c
-    src/gui/mobile/players_panel.cpp
 )
 
 # Lua brain scripts to bundle
@@ -1229,10 +1410,24 @@ add_executable(WinBoloIOS MACOSX_BUNDLE
     src/gui/sdl3/cursor.c
     src/gui/ios/imgui_ios.cpp
     src/gui/sdl3/gamefront.c
+    # The lobby and gamefront.c call the Bot Host inside the client; iOS
+    # runs no bots, so it takes the stubs (bothost_embed.h).
+    src/bothost/bothost_embed_stub.c
+    # bothost_optout.c is the Max slots and Server bot slots text the lobby
+    # reads and saves; it has no system calls, so every client compiles it.
+    src/bothost/bothost_optout.c
     src/client_frontend/client_frontend_connect.c
     src/client_frontend/client_frontend_tick.c
+    src/client_frontend/client_frontend_cpu.c
+    src/client_frontend/frame_pacing.c
+    src/client_frontend/client_frontend_pause.c
+    src/client_frontend/client_frontend_pause_control.c
     src/client_frontend/client_frontend_common.c
     src/client_frontend/client_frontend_sp.c
+    src/client_frontend/mute_list.c
+    src/client_frontend/mute_session.c
+    # The address of WinBolo.net's report form for a player.
+    src/client_frontend/report_link.c
     src/bolo/lobby_bot_pools_json.c
     src/gui/sdl3/dialog_backend.c
     # PNG writer for the map chooser's thumbnail cache (imgui_mapchooser.cpp).
@@ -1438,6 +1633,7 @@ bolo_apply_include_rules(winbolonet_core runtime_only)
 
 add_library(winbolonet_client STATIC
     src/winbolonet/winbolonet_client.c
+    src/winbolonet/wbn_game_search.c
     src/winbolonet/wbn_comments.cpp
     src/winbolonet/wbn_news.cpp
     src/winbolonet/wbn_news_parser.cpp
@@ -1496,6 +1692,7 @@ target_sources(WinBoloIOS PRIVATE
 # folder (cmake/copy_brains.cmake); without it iOS ran the full source, which
 # costs more per think.
 file(GLOB IOS_BRAIN_OPT_SCRIPTS "${CMAKE_SOURCE_DIR}/brains/GoalHunter/opt/*.lua")
+list(FILTER IOS_BRAIN_OPT_SCRIPTS EXCLUDE REGEX "${WINBOLO_BRAIN_NOT_SHIPPED_REGEX}")
 target_sources(WinBoloIOS PRIVATE ${IOS_BRAIN_OPT_SCRIPTS})
 set_source_files_properties(${IOS_BRAIN_OPT_SCRIPTS} PROPERTIES
     MACOSX_PACKAGE_LOCATION "Brains/GoalHunter/opt"
@@ -1506,8 +1703,8 @@ source_group("Brains/opt" FILES ${IOS_BRAIN_OPT_SCRIPTS})
 # auto-capitalisation or autocorrect, and drag to scroll. Run from
 # dialogDrawNavOutline, so it reaches every dialog and the in-game frame.
 target_sources(WinBoloIOS PRIVATE src/gui/sdl3/dialogs/imgui_touch.cpp)
-# The "Connecting to <host>..." screen gamefront.c shows on iOS while a join
-# waits on the network.
+# The "Connecting to <host>..." screen gamefront.c shows while a join waits on
+# the network. The desktop lists it in CLIENT_SOURCES.
 target_sources(WinBoloIOS PRIVATE src/gui/sdl3/dialogs/imgui_connecting.cpp)
 # The LAN search through the system's Bonjour API (see ios_discovery.m).
 target_sources(WinBoloIOS PRIVATE src/gui/ios/ios_discovery.m)
@@ -1519,7 +1716,7 @@ target_sources(WinBoloIOS PRIVATE src/gui/ios/ios_netpath.m)
 set_source_files_properties(src/gui/ios/ios_netpath.m
     PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
 target_link_libraries(WinBoloIOS PRIVATE SDL3::SDL3 SDL3_ttf::SDL3_ttf imgui_backends lua_static
-    nanosvg stb_image utf8proc zlibstatic minizip cjson
+    nanosvg stb_image utf8proc zlibstatic libzstd_static minizip cjson
     "-framework CoreText" "-framework CoreFoundation" "-framework CoreGraphics"
     "-framework AVFoundation"
     "-framework GameController"
@@ -1604,10 +1801,6 @@ set(IOS_LOGVIEWER_SOURCES
     src/logviewer/lv_attribution.c
     src/logviewer/snapshot.c
     src/logviewer/screen.c
-    src/logviewer/screencalc.c
-    src/logviewer/screentank.c
-    src/logviewer/screenlgm.c
-    src/logviewer/screenbullet.c
     src/logviewer/spec_seed_load.c
     src/logviewer/lv_spec_feed.c
     src/logviewer/players.c
@@ -1623,6 +1816,9 @@ set(IOS_LOGVIEWER_SOURCES
     src/logviewer/global.c
     src/logviewer/util.c
     src/logviewer/draw.c
+    # draw.c's way to the game's sprite drawers in mapview.c, which this
+    # target already compiles for the game.
+    src/logviewer/lv_mapdraw.c
     src/logviewer/game_view_stubs.c
     src/logviewer/clientmutex.c
     src/logviewer/dns.c
@@ -1649,7 +1845,6 @@ target_link_libraries(WinBoloIOS PRIVATE server_round_log_static)
 # is already in the news and ratings block above.
 target_sources(WinBoloIOS PRIVATE
     src/gui/sdl3/dialogs/imgui_wbn_browser.cpp
-    src/gui/sdl3/dialogs/wbn_browser_sort.c
     src/gui/mobile/mobile_log_player.cpp
     # The live spectator feed in the reel, in place of the modal viewer's
     # spectatorRun.
@@ -1975,7 +2170,7 @@ if(ENABLE_SENTRY AND NOT CMAKE_SYSTEM_NAME STREQUAL "iOS" AND NOT EMSCRIPTEN)
     FetchContent_Declare(
         sentry
         GIT_REPOSITORY https://github.com/getsentry/sentry-native.git
-        GIT_TAG        0.14.2
+        GIT_TAG        0.17.7
         GIT_SHALLOW    TRUE
         SYSTEM
         EXCLUDE_FROM_ALL
@@ -2094,6 +2289,7 @@ bolo_apply_include_rules(winbolonet_server runtime_only)
 
 add_library(winbolonet_client STATIC
     src/winbolonet/winbolonet_client.c
+    src/winbolonet/wbn_game_search.c
     src/winbolonet/wbn_comments.cpp
     src/winbolonet/wbn_news.cpp
     src/winbolonet/wbn_news_parser.cpp
@@ -2111,10 +2307,18 @@ bolo_apply_include_rules(winbolonet_client runtime_only)
 set(CLIENT_SOURCES
     src/bolo/transport_udp_client.c
     src/bolo/nat_portmap.c
+    # The Bot Host inside the client: bothost_main.c built a second time.
+    src/bothost/bothost_embed.c src/bothost/bothost_embed_service.c
+    src/bothost/bothost_optout.c
+    src/bothost/bothost_rec.c
+    # The built-in Bot Host as a child process (bothost_child.h).
+    src/bothost_child/bothost_child.c src/bothost_child/bothost_child_client.c
+    src/bothost_child/bothost_child_win.c src/bothost_child/bothost_child_posix.c
+    src/bothost_child/bothost_child_relay.c
     src/gui/ui_mode.c
     src/gui/visibility_presets.c
     src/gui/scn_panel_prefs.c
-    src/gui/sdl3/clientmutex.c src/gui/sdl3/sdl3imgui.cpp src/gui/sdl3/imgui_steam_nav.cpp src/gui/sdl3/sdl3imgui_tablet.cpp src/gui/sdl3/luabrainshandler.c src/gui/sdl3/wb_theme.cpp
+    src/gui/sdl3/clientmutex.c src/gui/sdl3/sdl3imgui.cpp src/gui/sdl3/players_panel.cpp src/gui/sdl3/dialogs/imgui_report_player.cpp src/gui/sdl3/imgui_steam_nav.cpp src/gui/sdl3/sdl3imgui_tablet.cpp src/gui/sdl3/luabrainshandler.c src/gui/sdl3/wb_theme.cpp
     # The scenario panel's display list, drawn with ImGui's own 2D calls.
     # Written against ImGui, public/scenario_panel.h and the tile lookup in
     # sprite_positions.c alone, so the log viewer and the wasm target can
@@ -2126,13 +2330,24 @@ set(CLIENT_SOURCES
     src/gui/sdl3/scenario_marker.c
     src/gui/sdl3/cursor.c src/gui/sdl3/flags.c src/gui/sdl3/dns_lookups.c
     src/gui/sdl3/winbolo.c src/gui/sdl3/gamefront.c
+    # The Frame rate setting applied to the game's renderer: vsync on or off
+    # and the wait between frames. Desktop game only.
+    src/gui/sdl3/frame_limit.c
     src/client_frontend/client_frontend_connect.c
     src/client_frontend/client_frontend_tick.c
+    src/client_frontend/client_frontend_cpu.c
+    src/client_frontend/frame_pacing.c
+    src/client_frontend/client_frontend_pause.c
+    src/client_frontend/client_frontend_pause_control.c
     src/client_frontend/client_frontend_common.c
     src/client_frontend/client_frontend_sp.c
-    src/gui/sdl3/dialog_backend.c src/gui/sdl3/dialogs/imgui_welcome.cpp src/gui/sdl3/dialogs/imgui_mapchooser.cpp src/gui/sdl3/dialogs/imgui_udpsetup.cpp src/gui/sdl3/dialogs/imgui_gamebrowser.cpp src/gui/sdl3/dialogs/imgui_setname.cpp src/gui/sdl3/dialogs/imgui_trackersetup.cpp src/gui/sdl3/dialogs/imgui_winbolonet.cpp src/gui/sdl3/dialogs/imgui_messagebox.cpp src/gui/sdl3/dialogs/imgui_keycap.cpp src/gui/sdl3/dialogs/imgui_lobby.cpp src/gui/sdl3/dialogs/lobby/lobby_assets.cpp src/gui/sdl3/dialogs/lobby/lobby_chat.cpp src/gui/sdl3/dialogs/lobby/lobby_settings.cpp src/gui/sdl3/dialogs/lobby/lobby_status.cpp src/gui/sdl3/dialogs/lobby/lobby_players.cpp src/gui/sdl3/dialogs/lobby/lobby_map_preview.cpp src/gui/sdl3/dialogs/lobby/lobby_commands.cpp src/gui/sdl3/dialogs/lobby/lobby_recap.cpp src/gui/sdl3/dialogs/lobby/lobby_rating.cpp src/gui/sdl3/dialogs/lobby/lobby_reel.cpp src/gui/sdl3/dialogs/lobby/lobby_clip_gif.cpp src/gui/sdl3/dialogs/clip_gif_capture.cpp src/gui/sdl3/dialogs/clip_gif_gallery.cpp src/gui/sdl3/dialogs/lobby/lobby_chooser.cpp src/gui/sdl3/dialogs/lobby/lobby_scenario_chooser.cpp src/gui/sdl3/dialogs/lobby/lobby_wbn_maps.cpp src/gui/sdl3/dialogs/imgui_settings.cpp src/gui/sdl3/dialogs/imgui_keysetup.cpp src/gui/sdl3/dialogs/imgui_deck_pause.cpp src/gui/sdl3/dialogs/imgui_tutorial_overlay.cpp src/gui/sdl3/dialogs/imgui_keyboard.cpp src/gui/sdl3/dialogs/imgui_quickchat.cpp src/gui/sdl3/dialogs/imgui_controller_prompt.cpp src/gui/sdl3/dialogs/imgui_controller_disconnect.cpp src/gui/sdl3/dialogs/imgui_onboarding.cpp src/gui/sdl3/dialogs/imgui_nav_outline.cpp src/gui/sdl3/dialogs/dialog_quit.cpp src/gui/sdl3/dialogs/imgui_wbn_browser.cpp src/gui/sdl3/dialogs/imgui_news.cpp src/gui/sdl3/dialogs/imgui_about.cpp src/gui/sdl3/dialogs/dialog_footer.cpp
+    # The saved mute list and its application to a game's players.
+    src/client_frontend/mute_list.c
+    src/client_frontend/mute_session.c
+    # The address of WinBolo.net's report form for a player.
+    src/client_frontend/report_link.c
+    src/gui/sdl3/dialog_backend.c src/gui/sdl3/dialogs/imgui_welcome.cpp src/gui/sdl3/dialogs/imgui_mapchooser.cpp src/gui/sdl3/dialogs/imgui_udpsetup.cpp src/gui/sdl3/dialogs/imgui_gamebrowser.cpp src/gui/sdl3/dialogs/imgui_setname.cpp src/gui/sdl3/dialogs/imgui_trackersetup.cpp src/gui/sdl3/dialogs/imgui_winbolonet.cpp src/gui/sdl3/dialogs/imgui_messagebox.cpp src/gui/sdl3/dialogs/imgui_keycap.cpp src/gui/sdl3/dialogs/imgui_lobby.cpp src/gui/sdl3/dialogs/lobby/lobby_assets.cpp src/gui/sdl3/dialogs/lobby/lobby_chat.cpp src/gui/sdl3/dialogs/lobby/lobby_chat_select.cpp src/gui/sdl3/dialogs/lobby/lobby_settings.cpp src/gui/sdl3/dialogs/lobby/lobby_settings_panel.cpp src/gui/sdl3/dialogs/lobby/lobby_status.cpp src/gui/sdl3/dialogs/lobby/lobby_players.cpp src/gui/sdl3/dialogs/lobby/lobby_map_preview.cpp src/gui/sdl3/dialogs/lobby/lobby_commands.cpp src/gui/sdl3/dialogs/lobby/lobby_recap.cpp src/gui/sdl3/dialogs/lobby/lobby_rating.cpp src/gui/sdl3/dialogs/lobby/lobby_reel.cpp src/gui/sdl3/dialogs/lobby/lobby_clip_gif.cpp src/gui/sdl3/dialogs/clip_gif_capture.cpp src/gui/sdl3/dialogs/clip_gif_gallery.cpp src/gui/sdl3/dialogs/lobby/lobby_chooser.cpp src/gui/sdl3/dialogs/lobby/lobby_scenario_chooser.cpp src/gui/sdl3/dialogs/lobby/lobby_wbn_maps.cpp src/gui/sdl3/dialogs/imgui_settings.cpp src/gui/sdl3/dialogs/imgui_keysetup.cpp src/gui/sdl3/dialogs/imgui_deck_pause.cpp src/gui/sdl3/dialogs/imgui_tutorial_overlay.cpp src/gui/sdl3/dialogs/imgui_keyboard.cpp src/gui/sdl3/dialogs/imgui_quickchat.cpp src/gui/sdl3/dialogs/imgui_controller_prompt.cpp src/gui/sdl3/dialogs/imgui_controller_disconnect.cpp src/gui/sdl3/dialogs/imgui_onboarding.cpp src/gui/sdl3/dialogs/imgui_nav_outline.cpp src/gui/sdl3/dialogs/dialog_quit.cpp src/gui/sdl3/dialogs/imgui_wbn_browser.cpp src/gui/sdl3/dialogs/imgui_news.cpp src/gui/sdl3/dialogs/imgui_about.cpp src/gui/sdl3/dialogs/dialog_footer.cpp src/gui/sdl3/dialogs/imgui_connecting.cpp
     src/gui/sdl3/dialogs/imgui_star_rating.cpp
-    src/gui/sdl3/dialogs/wbn_browser_sort.c
     src/gui/sdl3/map_preview_popup.cpp
     src/gui/sdl3/lobby_start_list.cpp
     src/gui/sdl3/map_preview_view.cpp
@@ -2165,7 +2380,7 @@ set(CLIENT_SOURCES
     src/gui/sdl3/ping_marker.c
     src/gui/sdl3/ring_band.c
     src/gui/sdl3/minimap_render.c
-    src/gui/sdl3/bg_game.c src/gui/sdl3/mapview.c src/gui/sdl3/mapview_overlay.c src/gui/sdl3/map_colours.c src/gui/sdl3/map_markers.c src/gui/sdl3/sprite_positions.c src/gui/sdl3/tileloader.c src/gui/sdl3/skin_source.c src/gui/sdl3/skin_preview.c src/gui/sdl3/gfx_settings.c src/gui/sdl3/sdl3draw.c src/gui/sdl3/newswire_slide.c src/gui/sdl3/sdl3draw_status.c src/gui/sdl3/tank_label.c src/gui/sdl3/sdl_bmp.c src/gui/sdl3/input.c src/gui/sdl3/input_touch.c src/gui/sdl3/input_joystick.c src/gui/sdl3/input_gamepad.c src/gui/sdl3/glyphs.c src/gui/sdl3/build_cursor.c src/gui/sdl3/input_source.c
+    src/gui/sdl3/bg_game.c src/gui/sdl3/mapview.c src/gui/sdl3/mapview_overlay.c src/gui/sdl3/map_colours.c src/gui/sdl3/map_markers.c src/gui/sdl3/map_terrain.c src/gui/sdl3/sprite_positions.c src/gui/sdl3/tileloader.c src/gui/sdl3/skin_source.c src/gui/sdl3/skin_preview.c src/gui/sdl3/gfx_settings.c src/gui/sdl3/gfx_prefs.c src/gui/sdl3/sdl3draw.c src/gui/sdl3/newswire_slide.c src/gui/sdl3/sdl3draw_status.c src/gui/sdl3/tank_label.c src/gui/sdl3/tank_label_live.c src/gui/sdl3/sdl_bmp.c src/gui/sdl3/input.c src/gui/sdl3/input_touch.c src/gui/sdl3/input_joystick.c src/gui/sdl3/input_gamepad.c src/gui/sdl3/glyphs.c src/gui/sdl3/build_cursor.c src/gui/sdl3/input_source.c
     # Real bodies for the spectator_input.h seam: the embedded LogViewer's
     # spectatorRun reads the controller through it for overview pan/zoom. Reads
     # the singleton gamepad input_gamepad.c owns. The standalone LogViewer links
@@ -2250,10 +2465,6 @@ set(LOGVIEWER_LIB_SOURCES
     src/logviewer/bases.c
     src/logviewer/bolo_map.c
     src/logviewer/starts.c
-    src/logviewer/screencalc.c
-    src/logviewer/screentank.c
-    src/logviewer/screenlgm.c
-    src/logviewer/screenbullet.c
     src/logviewer/sounddist.c
     src/logviewer/clientmutex.c
     src/logviewer/dns.c
@@ -2281,6 +2492,7 @@ set(LOGVIEWER_LIB_SOURCES
     src/logviewer/imgui/imgui_overview.cpp
     src/logviewer/imgui/imgui_tank.cpp
     src/logviewer/imgui/imgui_chat.cpp
+    src/logviewer/imgui/imgui_bothosts.cpp
     src/logviewer/imgui/imgui_lv_icons.cpp
     src/logviewer/imgui/imgui_game_view.cpp
     src/logviewer/imgui/imgui_comments.cpp
@@ -2290,10 +2502,14 @@ set(LOGVIEWER_LIB_SOURCES
     src/logviewer/imgui/imgui_clip_gif.cpp
     src/logviewer/platform/platform_config.c
     src/logviewer/platform/platform_dialogs.c
-    # The client links the real game-view renderer (game_view.c) plus an
-    # lv-accessor-bound copy of mapview.c through the winbolo_render_island
-    # object library (defined after the WinBolo target), so the empty
-    # game_view_stubs.c is no longer linked here.
+    # The game view (the grave key in Watch a Log). It draws through the
+    # client's own mapview.c and reaches the viewer's state through extern
+    # declarations, so it includes no viewer header that clashes with the
+    # game's. The iOS, Android and web clients link game_view_stubs.c instead.
+    src/logviewer/game_view.c
+    # draw.c's way to the client's sprite drawers in mapview.c, which draw.c
+    # cannot include; on the game's side of the header line, as game_view.c is.
+    src/logviewer/lv_mapdraw.c
 )
 list(APPEND CLIENT_SOURCES ${LOGVIEWER_LIB_SOURCES})
 
@@ -2375,17 +2591,39 @@ bolo_apply_include_rules(WinBolo gui)
 # at which point the grant deletes.
 bolo_grant_internal_source_access(WinBolo
     src/bolo/transport_udp_client.c
+    src/bothost/bothost_embed.c
+    src/bothost/bothost_rec.c
     src/gui/sdl3/bg_game.c
     src/mapeditor/mapeditor.c
     src/mapeditor/mapeditor_export.c
     src/mapeditor/mapeditor_validate.c)
+target_include_directories(WinBolo PRIVATE src/bothost)
+if(WINBOLO_BOTHOST_OFFICIAL_ONLY)
+    target_compile_definitions(WinBolo PRIVATE
+        WINBOLO_BOTHOST_OFFICIAL_ONLY=1)
+    winbolo_use_brain_shipped_table(WinBolo)
+endif()
+if(WINBOLO_BOTHOST_ALLOW_FULL_MAP)
+    target_compile_definitions(WinBolo PRIVATE
+        WINBOLO_BOTHOST_ALLOW_FULL_MAP=1)
+endif()
+if(WINBOLO_HIDE_CLIENT_BOT_HOST_MSG)
+    target_compile_definitions(WinBolo PRIVATE
+        WINBOLO_HIDE_CLIENT_BOT_HOST_MSG=1)
+endif()
+if(WINBOLO_HIDE_LOBBY_BOT_HOSTS)
+    target_compile_definitions(WinBolo PRIVATE
+        WINBOLO_HIDE_LOBBY_BOT_HOSTS=1)
+endif()
 
 if(WIN32)
     target_sources(WinBolo PRIVATE
         src/res/winbolo.rc
     )
     set_target_properties(WinBolo PROPERTIES WIN32_EXECUTABLE TRUE)
-    target_link_libraries(WinBolo PRIVATE ws2_32 winmm user32 comctl32 dbghelp)
+    # userenv: bothost_child_win.c (the AppContainer profile calls).
+    target_link_libraries(WinBolo PRIVATE ws2_32 winmm user32 comctl32 dbghelp
+                          userenv)
     target_compile_options(WinBolo PRIVATE -fcommon)
     if(MSVC)
         target_link_options(WinBolo PRIVATE "/SUBSYSTEM:WINDOWS,10.0" "/MANIFEST:NO")
@@ -2416,6 +2654,13 @@ endif()
 target_link_libraries(WinBolo PRIVATE
     SDL3::SDL3 SDL3_ttf::SDL3_ttf imgui_backends minizip lua_static CURL::libcurl
     nanosvg stb_image utf8proc cjson)
+
+# The CPU speed test runs in the background when a game lobby first opens
+# for each new version, and its stored result gives Brain.capacity its
+# machine facts. WINBOLO_CPU_SPEED_TEST turns that code on in the lobby
+# sources, which the Android, web and iOS targets also build without it.
+target_link_libraries(WinBolo PRIVATE cpu_speed_test)
+target_compile_definitions(WinBolo PRIVATE WINBOLO_CPU_SPEED_TEST=1)
 
 # Voice capture/playback (src/gui/sdl3/voice.c + src/client_frontend/voice_core.c).
 # WINBOLO_VOICE gates the settings-dialog controls, which also compile into
@@ -2500,75 +2745,6 @@ else()
     message(STATUS "Steamworks SDK not found — Steam integration disabled (stubs)")
 endif()
 
-# ---------------------------------------------------------------------------
-# Render island — link the real log-viewer game-view renderer into the client.
-#
-# game_view.c draws the log viewer's reconstructed world, whose
-# screen/screenMines/screenTanks buffers use a pointer layout that differs
-# from the client's inline-array bolo layout. mapViewDraw* read those buffers
-# ONLY through the screen* accessors, so a second copy of mapview.c whose
-# accessors are rebound (at build time) to the lv_* bodies renders lv-layout
-# data correctly. The remap is target-scoped, so the client's own bolo-bound
-# mapview.o and the standalone LogViewer build are untouched.
-#
-#   * mapViewDraw{Tiles,Shells,Tanks,LGMs} and the file-scope
-#     mapViewCalcSquare/mapViewRenderCentered are renamed lvg_* so the island
-#     copies don't clash with the client's live-game mapview.o; game_view.c's
-#     calls are renamed to match.
-#   * The eleven screen* accessors mapView* references rebind to the existing
-#     lv_* bodies (already linked via LOGVIEWER_LIB_SOURCES — no new symbols).
-#     screenTanksGetItem has a different parameter list on the two sides, so it
-#     maps to lvg_screenTanksGetItem (render_island_screentank_adapter.c)
-#     rather than a plain macro. The three GetSubPixel accessors take the same
-#     parameters on both sides, so they map straight to their lv_ bodies.
-#     Every accessor the Draw* path calls must appear below: an unmapped one
-#     still links, against bolo's body, and reads an lv-layout struct through
-#     the wrong offsets.
-#
-# game-view stays gated off by ownsWindow (draw.c), so this renderer is
-# linked-but-dormant.
-# ---------------------------------------------------------------------------
-add_library(winbolo_render_island OBJECT
-    src/gui/sdl3/mapview.c
-    src/logviewer/game_view.c
-    src/logviewer/render_island_screentank_adapter.c
-)
-# PIC so the objects link into the client regardless of its PIE setting
-# (no effect on MSVC).
-set_target_properties(winbolo_render_island PROPERTIES POSITION_INDEPENDENT_CODE ON)
-# Compile these sources against the same headers and definitions the client
-# uses for them (mirrors WinBolo's include dirs + compile defs at generate
-# time, including the bolo public-header access granted by gui rules).
-target_include_directories(winbolo_render_island PRIVATE
-    $<TARGET_PROPERTY:WinBolo,INCLUDE_DIRECTORIES>)
-target_compile_definitions(winbolo_render_island PRIVATE
-    $<TARGET_PROPERTY:WinBolo,COMPILE_DEFINITIONS>)
-bolo_apply_include_rules(winbolo_render_island gui)
-# SDL3 / SDL3_ttf headers reached by game_view.c.
-target_link_libraries(winbolo_render_island PRIVATE
-    SDL3::SDL3 SDL3_ttf::SDL3_ttf)
-# Build-time symbol remap that makes this the lv-bound island (see comment).
-target_compile_definitions(winbolo_render_island PRIVATE
-    mapViewDrawTiles=lvg_mapViewDrawTiles
-    mapViewDrawShells=lvg_mapViewDrawShells
-    mapViewDrawTanks=lvg_mapViewDrawTanks
-    mapViewDrawLGMs=lvg_mapViewDrawLGMs
-    mapViewCalcSquare=lvg_mapViewCalcSquare
-    mapViewRenderCentered=lvg_mapViewRenderCentered
-    screenGetPos=lv_screenGetPos
-    screenIsMine=lv_screenIsMine
-    screenBulletsGetNumEntries=lv_screenBulletsGetNumEntries
-    screenBulletsGetItem=lv_screenBulletsGetItem
-    screenBulletsGetSubPixel=lv_screenBulletsGetSubPixel
-    screenTanksGetNumEntries=lv_screenTanksGetNumEntries
-    screenLgmGetNumEntries=lv_screenLgmGetNumEntries
-    screenLgmGetItem=lv_screenLgmGetItem
-    screenLgmGetSubPixel=lv_screenLgmGetSubPixel
-    screenTanksGetItem=lvg_screenTanksGetItem
-    screenTanksGetSubPixel=lv_screenTanksGetSubPixel
-)
-target_link_libraries(WinBolo PRIVATE winbolo_render_island)
-
 # Copy data assets and brain scripts to the correct location.
 # On macOS bundles, SDL_GetBasePath() returns Contents/Resources/, so assets go there.
 # On Windows/Linux, they go next to the executable.
@@ -2605,14 +2781,7 @@ add_custom_command(TARGET WinBolo POST_BUILD
     COMMENT "Copying About-box markdown docs and the licence to data/"
 )
 
-add_custom_command(TARGET WinBolo POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E make_directory "${WINBOLO_DATA_DIR}/Brains/GoalHunter"
-    COMMAND ${CMAKE_COMMAND}
-        -DSOURCE_DIR=${CMAKE_SOURCE_DIR}/brains/GoalHunter
-        -DDEST_DIR=${WINBOLO_DATA_DIR}/Brains/GoalHunter
-        -P ${CMAKE_SOURCE_DIR}/cmake/copy_brains.cmake
-    COMMENT "Copying brain scripts (GoalHunter) to output Brains/ directory (excludes *.md)"
-)
+winbolo_copy_brains(WinBolo "${WINBOLO_DATA_DIR}/Brains")
 
 # Steam Input action manifest + per-controller binding files — Steam reads
 # them from <install dir>/controller_config/ at runtime. Copy the whole
@@ -2733,10 +2902,17 @@ set(SERVER_SOURCES
     # The -mod flags and -setting off the command line. Public headers
     # only, so it takes no grant below; the unit tests compile it too.
     src/server/server_args.c
+    # The host bot capacity: -botcapacity, or the lobby CPU speed test.
+    src/server/server_bot_capacity.c
     src/server/server_frontend_stubs.c
     src/gui/sdl3/luabrainshandler.c
     src/headless/cmd_stdin.c
     src/third_party/tweetnacl/tweetnacl.c
+    # The server's bots in a sandboxed child Bot Host (ds_bot_child.h).
+    src/server/ds_bot_child.c
+    src/bothost_child/bothost_child.c src/bothost_child/bothost_child_client.c
+    src/bothost_child/bothost_child_win.c src/bothost_child/bothost_child_posix.c
+    src/bothost_child/bothost_child_relay.c
 )
 
 
@@ -2763,14 +2939,21 @@ bolo_apply_include_rules(WinBoloDS runtime_only)
 bolo_grant_internal_source_access(WinBoloDS
     src/bolo/transport_udp_client.c
     src/server/servermain.c
-    src/server/server_frontend_stubs.c)
+    src/server/server_frontend_stubs.c
+    src/server/ds_bot_child.c)
+if(WINBOLO_BOTHOST_ALLOW_FULL_MAP)
+    # The child's hello says the same (botHostChildBuildFullMap).
+    target_compile_definitions(WinBoloDS PRIVATE
+        WINBOLO_BOTHOST_ALLOW_FULL_MAP=1)
+endif()
 
 if(WIN32)
     target_sources(WinBoloDS PRIVATE
         src/gui/sdl3/lang.c
         src/res/winbolods.rc
     )
-    target_link_libraries(WinBoloDS PRIVATE ws2_32 winmm shell32)
+    # userenv: bothost_child_win.c (the AppContainer profile calls).
+    target_link_libraries(WinBoloDS PRIVATE ws2_32 winmm shell32 userenv)
     target_compile_options(WinBoloDS PRIVATE -fcommon)
     if(MSVC)
         target_link_options(WinBoloDS PRIVATE "/SUBSYSTEM:CONSOLE,10.0")
@@ -2798,7 +2981,7 @@ target_link_libraries(WinBoloDS PRIVATE
     winbolonet_core
     winbolonet_server
     winbolonet_client)
-target_link_libraries(WinBoloDS PRIVATE minizip SDL3::SDL3 CURL::libcurl lua_static cjson utf8proc)
+target_link_libraries(WinBoloDS PRIVATE minizip SDL3::SDL3 CURL::libcurl lua_static cjson utf8proc cpu_speed_test)
 
 # libplum NAT port mapping (optional). nat_portmap.c stays per-target
 # so its #ifdef BOLO_PORTMAP block compiles against this binary's view.
@@ -2906,13 +3089,7 @@ if(HAVE_SENTRY AND TARGET crashpad_handler)
     )
 endif()
 # Copy Lua brain scripts to output Brains/ directory (server)
-add_custom_command(TARGET WinBoloDS POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:WinBoloDS>/Brains"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-        "${CMAKE_SOURCE_DIR}/brains/GoalHunter"
-        "$<TARGET_FILE_DIR:WinBoloDS>/Brains/GoalHunter"
-    COMMENT "Copying brain scripts to WinBoloDS output Brains/ directory"
-)
+winbolo_copy_brains(WinBoloDS "$<TARGET_FILE_DIR:WinBoloDS>/Brains")
 
 # ---------------------------------------------------------------------------
 # LogViewer (cross-platform: Windows, Linux, macOS)
@@ -2927,17 +3104,20 @@ endif()
 # with logviewer/backend.h if pulled into a TU that also sees logviewer types.
 list(FILTER LOGVIEWER_SOURCES EXCLUDE REGEX ".*logviewer/bolo_shim\\.c$")
 list(FILTER LOGVIEWER_SOURCES EXCLUDE REGEX ".*logviewer/game_view\\.c$")
+# lv_mapdraw.c is on the game's side of the header line, as game_view.c is,
+# and is added by name beside it.
+list(FILTER LOGVIEWER_SOURCES EXCLUDE REGEX ".*logviewer/lv_mapdraw\\.c$")
 # game_view_stubs.c is the embedded-only stub set; standalone uses the
 # real game_view.c via LOGVIEWER_IMGUI_SOURCES — drop the stubs from the
 # glob so the standalone link doesn't see duplicate symbols.
 list(FILTER LOGVIEWER_SOURCES EXCLUDE REGEX ".*logviewer/game_view_stubs\\.c$")
-# render_island_screentank_adapter.c is a client-only shim: it bridges the
-# game-view render island's screenTanksGetItem to lv_screenTanksGetItem.
-# The standalone uses bolo_shim.c for that, so drop the adapter from the glob.
-list(FILTER LOGVIEWER_SOURCES EXCLUDE REGEX ".*logviewer/render_island_screentank_adapter\\.c$")
 # lv_fullscreen_game.c is client-only: it calls the game's full screen
 # command. The standalone has no game; its body of the function is in main.c.
 list(FILTER LOGVIEWER_SOURCES EXCLUDE REGEX ".*logviewer/lv_fullscreen_game\\.c$")
+# lv_summary.c is wbvsummary's (src/tools/wbvsummary/wbvsummary.cmake): the
+# viewer calls none of it, and it needs the SHA-256 source the viewer does
+# not compile, so with it in the glob the viewer does not link.
+list(FILTER LOGVIEWER_SOURCES EXCLUDE REGEX ".*logviewer/lv_summary\\.c$")
 # spectator_drain_stub.c is added explicitly to the LogViewer target below;
 # drop it from the glob so it is listed once. It stubs the spectator_drain.h
 # seam for the standalone (which carries spectatorRun but links no bolo sim).
@@ -2968,6 +3148,7 @@ set(LOGVIEWER_IMGUI_SOURCES
     src/logviewer/imgui/imgui_overview.cpp
     src/logviewer/imgui/imgui_tank.cpp
     src/logviewer/imgui/imgui_chat.cpp
+    src/logviewer/imgui/imgui_bothosts.cpp
     src/logviewer/imgui/imgui_lv_icons.cpp
     src/logviewer/imgui/imgui_game_view.cpp
     src/logviewer/imgui/imgui_comments.cpp
@@ -2976,10 +3157,12 @@ set(LOGVIEWER_IMGUI_SOURCES
     src/gui/sdl3/dialogs/imgui_nav_outline.cpp
     src/gui/sdl3/dialogs/dialog_quit.cpp
     src/gui/sdl3/mapview.c
+    src/gui/sdl3/map_terrain.c
     src/gui/sdl3/sdl3draw_status.c
     src/gui/sdl3/tank_label.c
     src/logviewer/bolo_shim.c
     src/logviewer/game_view.c
+    src/logviewer/lv_mapdraw.c
 )
 
 # Reuse the SDL3 main-game WBN browser dialog. LogViewer provides stubs for
@@ -2988,7 +3171,6 @@ set(LOGVIEWER_IMGUI_SOURCES
 # LOGVIEWER_LIB_SOURCES because the WinBolo client already links its own copy.
 set(LOGVIEWER_WBN_BROWSER_SOURCES
     src/gui/sdl3/dialogs/imgui_wbn_browser.cpp
-    src/gui/sdl3/dialogs/wbn_browser_sort.c
     src/gui/sdl3/dialogs/imgui_star_rating.cpp
     src/gui/sdl3/dialogs/dialog_footer.cpp
     src/gui/sdl3/dialogs/imgui_nav_outline.cpp
@@ -3038,6 +3220,18 @@ add_executable(LogViewer
     # round_stats.h / attribution_track.h), so it compiles in directly like
     # spectator_replay.c — the standalone links no bolo sim.
     src/bolo/round_stats_derive.c
+    # The game's tile joining and its shell, tank and builder lists, which
+    # the viewer and the copy of mapview.c here both call, global.c for
+    # the allocator the shell and builder lists' New / Dispose use, and
+    # util_dir.c for the utilGetDir mapview.c and lv_mapdraw.c call. The
+    # standalone links no bolo_static, so they compile in directly. Public
+    # headers and libc only.
+    src/bolo/screencalc.c
+    src/bolo/screenbullet.c
+    src/bolo/screentank.c
+    src/bolo/screenlgm.c
+    src/bolo/global.c
+    src/bolo/util_dir.c
     # No-op stubs for the spectator_drain.h seam: logviewer.c carries
     # spectatorRun, but the standalone links no bolo sim (the real wrappers
     # live in client_sim.c / bolo_static for the WinBolo client) and never
@@ -3055,6 +3249,10 @@ add_executable(LogViewer
     # parser compile in directly. Both call nothing but libc.
     src/bolo/sim_rules.c
     src/bolo/scenario_panel.c
+    # The offensive word filter the chat panel, the message window and the
+    # tank labels call, and lang.c tells the language to. libc only; the
+    # standalone links no bolo_static, so it compiles in directly.
+    src/bolo/word_filter.c
     # The panel square's drawer, the game's own. It needs ImGui, the public
     # scenario_panel.h and sprite_positions.c below, and nothing else.
     src/gui/sdl3/scenario_panel_draw.cpp
@@ -3069,6 +3267,8 @@ add_executable(LogViewer
     src/gui/sdl3/tileloader.c
     src/gui/sdl3/skin_source.c
     src/gui/sdl3/gfx_settings.c
+    # The skin and Tile Detail the game chose, which main.c reads.
+    src/gui/sdl3/gfx_prefs.c
     # The zoomed-out ground colours, which draw.c fills a square with below
     # 1x, and the shapes it draws on top of them. Plain SDL, the tile numbers
     # and ring_band.c, all of which this target already has.
@@ -3176,6 +3376,18 @@ else()
 endif()
 
 # ---------------------------------------------------------------------------
+# wbvsummary: a recording described as JSON, for WinBolo.net
+# (docs/TOOLS.md). The log viewer's decoder with no window; links minizip
+# and cJSON and nothing else. src/tools/wbvsummary/CMakeLists.txt builds the
+# same target on its own.
+# ---------------------------------------------------------------------------
+
+if(NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    include(src/tools/wbvsummary/wbvsummary.cmake)
+    wbvsummary_add_target("${CMAKE_SOURCE_DIR}" "${WINBOLO_GIT_HASH}")
+endif()
+
+# ---------------------------------------------------------------------------
 # WinBoloHeadless (headless client for automated testing)
 # ---------------------------------------------------------------------------
 
@@ -3187,6 +3399,14 @@ set(HEADLESS_SOURCES
     src/gui/sdl3/dns_lookups.c
     src/headless/headless_main.c src/headless/headless_frontend.c
     src/headless/cmd_stdin.c
+    # The Bot Host inside the client: bothost_main.c built a second time.
+    src/bothost/bothost_embed.c src/bothost/bothost_embed_service.c
+    src/bothost/bothost_optout.c
+    src/bothost/bothost_rec.c
+    # The built-in Bot Host as a child process (bothost_child.h).
+    src/bothost_child/bothost_child.c src/bothost_child/bothost_child_client.c
+    src/bothost_child/bothost_child_win.c src/bothost_child/bothost_child_posix.c
+    src/bothost_child/bothost_child_relay.c
     src/third_party/tweetnacl/tweetnacl.c
 )
 
@@ -3224,10 +3444,27 @@ target_include_directories(WinBoloHeadless PRIVATE
 )
 bolo_apply_include_rules(WinBoloHeadless runtime_only)
 bolo_grant_internal_source_access(WinBoloHeadless
-    src/bolo/transport_udp_client.c)
+    src/bolo/transport_udp_client.c
+    src/bothost/bothost_embed.c
+    src/bothost/bothost_rec.c)
+target_include_directories(WinBoloHeadless PRIVATE src/bothost)
+if(WINBOLO_BOTHOST_OFFICIAL_ONLY)
+    target_compile_definitions(WinBoloHeadless PRIVATE
+        WINBOLO_BOTHOST_OFFICIAL_ONLY=1)
+    winbolo_use_brain_shipped_table(WinBoloHeadless)
+endif()
+if(WINBOLO_BOTHOST_ALLOW_FULL_MAP)
+    target_compile_definitions(WinBoloHeadless PRIVATE
+        WINBOLO_BOTHOST_ALLOW_FULL_MAP=1)
+endif()
+if(WINBOLO_HIDE_CLIENT_BOT_HOST_MSG)
+    target_compile_definitions(WinBoloHeadless PRIVATE
+        WINBOLO_HIDE_CLIENT_BOT_HOST_MSG=1)
+endif()
 
 if(WIN32)
-    target_link_libraries(WinBoloHeadless PRIVATE ws2_32 winmm user32)
+    # userenv: bothost_child_win.c (the AppContainer profile calls).
+    target_link_libraries(WinBoloHeadless PRIVATE ws2_32 winmm user32 userenv)
     target_compile_options(WinBoloHeadless PRIVATE -fcommon)
 else()
     target_link_libraries(WinBoloHeadless PRIVATE ${MATH_LIB} pthread)
@@ -3248,7 +3485,7 @@ target_link_libraries(WinBoloHeadless PRIVATE
     winbolonet_server
     winbolonet_client)
 target_link_libraries(WinBoloHeadless PRIVATE
-    SDL3::SDL3 minizip lua_static CURL::libcurl cjson utf8proc)
+    SDL3::SDL3 minizip lua_static CURL::libcurl cjson utf8proc cpu_speed_test)
 
 # Sentry crash reporting (always compile — stubs when HAVE_SENTRY is off)
 target_sources(WinBoloHeadless PRIVATE src/common/sentry_integration.c)
@@ -3273,13 +3510,7 @@ add_custom_command(TARGET WinBoloHeadless POST_BUILD
     COMMENT "Copying SDL3 shared library to WinBoloHeadless output directory"
 )
 winbolo_stage_onnxruntime(WinBoloHeadless)
-add_custom_command(TARGET WinBoloHeadless POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:WinBoloHeadless>/Brains"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-        "${CMAKE_SOURCE_DIR}/brains/GoalHunter"
-        "$<TARGET_FILE_DIR:WinBoloHeadless>/Brains/GoalHunter"
-    COMMENT "Copying brain scripts to WinBoloHeadless output directory"
-)
+winbolo_copy_brains(WinBoloHeadless "$<TARGET_FILE_DIR:WinBoloHeadless>/Brains")
 add_custom_command(TARGET WinBoloHeadless POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory
         "${CMAKE_SOURCE_DIR}/data/lang" "$<TARGET_FILE_DIR:WinBoloHeadless>/data/lang"
@@ -3291,6 +3522,120 @@ if(HAVE_SENTRY AND TARGET crashpad_handler)
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "$<TARGET_FILE:crashpad_handler>" "$<TARGET_FILE_DIR:WinBoloHeadless>"
         COMMENT "Copying crashpad_handler to WinBoloHeadless output directory"
+    )
+endif()
+
+# ---------------------------------------------------------------------------
+# WinBoloBotHost (runs a WinBoloDS server's bot brains on another machine)
+# ---------------------------------------------------------------------------
+
+set(BOTHOST_SOURCES
+    src/bolo/transport_udp_client.c
+    src/bolo/nat_portmap.c
+    src/gui/sdl3/clientmutex.c src/gui/sdl3/luabrainshandler.c
+    src/gui/sdl3/lang.c
+    src/gui/sdl3/dns_lookups.c
+    src/bothost/bothost_main.c src/headless/headless_frontend.c
+    src/bothost/bothost_optout.c
+    src/bothost/bothost_rec.c
+    # --embed-child: the game's built-in Bot Host as a child process. It
+    # runs the embed copy of bothost_main.c, as the game does
+    # (bothost_child.h).
+    src/bothost/bothost_embed.c
+    src/bothost_child/bothost_child.c src/bothost_child/bothost_child_main.c
+    src/third_party/tweetnacl/tweetnacl.c
+)
+file(GLOB BOTHOST_BSD_SOURCES src/bsd/*.c)
+list(APPEND BOTHOST_SOURCES ${BOTHOST_BSD_SOURCES})
+file(GLOB BOTHOST_COMMON_SOURCES src/common/*.c)
+list(APPEND BOTHOST_SOURCES ${BOTHOST_COMMON_SOURCES})
+if(NOT WIN32)
+    list(FILTER BOTHOST_SOURCES EXCLUDE REGEX ".*common/util\\.c$")
+endif()
+
+add_executable(WinBoloBotHost ${BOTHOST_SOURCES})
+target_sources(WinBoloBotHost PRIVATE src/steam/steam_wrapper_stub.c)
+if(WINBOLO_BOTHOST_OFFICIAL_ONLY)
+    winbolo_use_brain_shipped_table(WinBoloBotHost)
+endif()
+if(WINBOLO_BOTHOST_ALLOW_FULL_MAP)
+    target_compile_definitions(WinBoloBotHost PRIVATE
+        WINBOLO_BOTHOST_ALLOW_FULL_MAP=1)
+endif()
+target_compile_definitions(WinBoloBotHost PRIVATE
+    HAVE_SCREEN_C=1
+    WINBOLO_VERSION="${WINBOLO_VERSION}"
+    WINBOLO_DISPLAY_VERSION="${WINBOLO_DISPLAY_VERSION}"
+    BOLO_VERSION_MAJOR=${BOLO_VERSION_MAJOR}
+    BOLO_VERSION_MINOR=${BOLO_VERSION_MINOR}
+    BOLO_VERSION_REVISION=${BOLO_VERSION_REVISION}
+)
+target_include_directories(WinBoloBotHost PRIVATE
+    src/gui/sdl3
+    src/gui
+    src/server
+    src/headless
+    src/bothost
+    src/mapeditor
+    ${cjson_SOURCE_DIR}
+    src/third_party/tweetnacl
+)
+bolo_apply_include_rules(WinBoloBotHost runtime_only)
+# The host drives bot ClientSims with the server's bot runner, so its main
+# file reads bot and transport internals, as transport_udp_client.c does.
+bolo_grant_internal_source_access(WinBoloBotHost
+    src/bolo/transport_udp_client.c
+    src/bothost/bothost_main.c
+    src/bothost/bothost_embed.c
+    src/bothost/bothost_rec.c)
+
+if(WIN32)
+    target_link_libraries(WinBoloBotHost PRIVATE ws2_32 winmm user32)
+    target_compile_options(WinBoloBotHost PRIVATE -fcommon)
+else()
+    target_link_libraries(WinBoloBotHost PRIVATE ${MATH_LIB} pthread)
+    target_compile_options(WinBoloBotHost PRIVATE -fcommon)
+endif()
+if(TARGET maxminddb)
+    target_link_libraries(WinBoloBotHost PRIVATE maxminddb)
+    target_compile_definitions(WinBoloBotHost PRIVATE HAVE_MAXMINDDB=1)
+endif()
+target_link_libraries(WinBoloBotHost PRIVATE
+    bolo_static
+    scenario_static
+    ${SERVER_LINK_GROUP}
+    bot_brains_static
+    winbolonet_core
+    winbolonet_server
+    winbolonet_client)
+target_link_libraries(WinBoloBotHost PRIVATE
+    SDL3::SDL3 minizip lua_static CURL::libcurl cjson utf8proc cpu_speed_test)
+
+target_sources(WinBoloBotHost PRIVATE src/common/sentry_integration.c)
+if(HAVE_SENTRY)
+    target_compile_definitions(WinBoloBotHost PRIVATE HAVE_SENTRY=1)
+    if(SENTRY_DSN)
+        target_compile_definitions(WinBoloBotHost PRIVATE SENTRY_DSN="${SENTRY_DSN}")
+    endif()
+    target_link_libraries(WinBoloBotHost PRIVATE sentry::sentry)
+endif()
+
+add_custom_command(TARGET WinBoloBotHost POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:SDL3::SDL3>" "$<TARGET_FILE_DIR:WinBoloBotHost>"
+    COMMENT "Copying SDL3 shared library to WinBoloBotHost output directory"
+)
+winbolo_stage_onnxruntime(WinBoloBotHost)
+winbolo_copy_brains(WinBoloBotHost "$<TARGET_FILE_DIR:WinBoloBotHost>/Brains")
+add_custom_command(TARGET WinBoloBotHost POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+        "${CMAKE_SOURCE_DIR}/data/lang" "$<TARGET_FILE_DIR:WinBoloBotHost>/data/lang"
+    COMMENT "Copying lang files to WinBoloBotHost output directory"
+)
+if(HAVE_SENTRY AND TARGET crashpad_handler)
+    add_custom_command(TARGET WinBoloBotHost POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "$<TARGET_FILE:crashpad_handler>" "$<TARGET_FILE_DIR:WinBoloBotHost>"
+        COMMENT "Copying crashpad_handler to WinBoloBotHost output directory"
     )
 endif()
 
@@ -3416,16 +3761,18 @@ endif()
 # BrainTest can load one at a time. A long full-pool recording is gigabytes
 # on disk, and btLoadSession materialises every frame, so loading a whole
 # game can cost more RAM than the machine has; halving the frames halves it.
-# Links brain_record_walk.c (the shared brainrec.btr frame walker) rather
+# Links brain_record_walk.c (the shared brainrec.btr frame walker) and
+# brain_record_io.c (the .btr container) rather
 # than bolo_static, so the tool doesn't drag in the sim, Lua or SDL's
 # runtime — SDL3 is here for its filesystem calls and for the headers the
 # format structs live behind.
 # ---------------------------------------------------------------------------
 add_executable(brainrec_split
     src/tools/brainrec_split.c
-    src/bolo/brain_record_walk.c)
+    src/bolo/brain_record_walk.c
+    src/bolo/brain_record_io.c)
 bolo_apply_include_rules(brainrec_split runtime_only)
-target_link_libraries(brainrec_split PRIVATE SDL3::SDL3 zlibstatic)
+target_link_libraries(brainrec_split PRIVATE SDL3::SDL3 zlibstatic libzstd_static)
 if(WIN32)
     target_link_libraries(brainrec_split PRIVATE psapi)
 endif()
@@ -3439,6 +3786,11 @@ set(BRAINTEST_SOURCES
     src/gui/sdl3/clientmutex.c src/gui/sdl3/luabrainshandler.c
     src/gui/sdl3/lang.c
     src/gui/sdl3/mapview.c src/gui/sdl3/sprite_positions.c src/gui/sdl3/tileloader.c src/gui/sdl3/skin_source.c src/gui/sdl3/gfx_settings.c
+    # map_terrain.c draws the ground of a map view; map_colours.c and
+    # map_markers.c are the flat colours and marker shapes it draws when a
+    # square is too small for its sprite, and ring_band.c is what a pillbox
+    # disc is built from.
+    src/gui/sdl3/map_terrain.c src/gui/sdl3/map_colours.c src/gui/sdl3/map_markers.c src/gui/sdl3/ring_band.c
     src/server/server_stubs.c
     src/braintest/braintest_lifecycle_stub.c
     src/braintest/braintest_main.c src/braintest/braintest_frontend.c
@@ -3552,6 +3904,33 @@ add_custom_command(TARGET BrainTest POST_BUILD
 # runtime, which is all these terminal-launched tools need to notarize and run.
 # This makes a WinBolo-only build also build the tools; turn it off with
 # -DWINBOLO_BUNDLE_DEV_TOOLS=OFF for faster WinBolo iteration.
+
+# The game's built-in Bot Host runs WinBoloBotHost as a child process
+# (src/bothost_child). The game looks for it next to its own program: in
+# the build folder on Windows and Linux, and in WinBolo.app/Contents/MacOS
+# on macOS, for every build (not only with WINBOLO_BUNDLE_DEV_TOOLS).
+# Web, Android and iOS have no built-in Bot Host (bothost_embed_stub.c), so
+# none of this applies there.
+if(TARGET WinBoloBotHost AND TARGET WinBolo)
+    add_dependencies(WinBolo WinBoloBotHost)
+endif()
+if(TARGET WinBoloBotHost AND TARGET WinBoloHeadless)
+    add_dependencies(WinBoloHeadless WinBoloBotHost)
+endif()
+# WinBoloDS runs its own bots in a WinBoloBotHost child next to it
+# (src/server/ds_bot_child.h).
+if(TARGET WinBoloBotHost AND TARGET WinBoloDS)
+    add_dependencies(WinBoloDS WinBoloBotHost)
+endif()
+if(APPLE AND NOT CMAKE_SYSTEM_NAME STREQUAL "iOS" AND TARGET WinBolo
+   AND TARGET WinBoloBotHost)
+    add_custom_command(TARGET WinBolo POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "$<TARGET_FILE:WinBoloBotHost>" "$<TARGET_FILE_DIR:WinBolo>"
+        COMMENT "Bundling WinBoloBotHost into WinBolo.app/Contents/MacOS"
+    )
+endif()
+
 option(WINBOLO_BUNDLE_DEV_TOOLS
     "Bundle WinBoloDS, BrainTest, and WinBoloHeadless inside WinBolo.app (macOS)" ON)
 if(APPLE AND WINBOLO_BUNDLE_DEV_TOOLS)
@@ -3587,7 +3966,7 @@ set(MAPEDITOR_SOURCES
     src/gui/sdl3/lang.c
     src/gui/sdl3/sim_rules_phrase.c
     src/gui/sdl3/gamefront_stubs.c
-    src/gui/sdl3/mapview.c src/gui/sdl3/sprite_positions.c src/gui/sdl3/tileloader.c src/gui/sdl3/skin_source.c src/gui/sdl3/gfx_settings.c
+    src/gui/sdl3/mapview.c src/gui/sdl3/map_terrain.c src/gui/sdl3/sprite_positions.c src/gui/sdl3/tileloader.c src/gui/sdl3/skin_source.c src/gui/sdl3/gfx_settings.c
     src/server/server_stubs.c
     src/mapeditor/mapeditor.c src/mapeditor/mapeditor_imgui.cpp src/mapeditor/mapgen_imgui.cpp src/mapeditor/mapeditor_undo.c src/mapeditor/mapeditor_validate.c src/mapeditor/mapeditor_symmetry.c src/mapeditor/mapeditor_text.c src/mapeditor/mapeditor_fonts.c src/mapeditor/mapeditor_stats.c src/mapeditor/mapeditor_image.c src/mapeditor/mapeditor_stamp.c src/mapeditor/mapeditor_export.c
     # The scenario panel: the script buffer and the file handling in C, the
@@ -3795,7 +4174,7 @@ endif()
 # MinGW: statically link the GCC/C++ runtime so the executables don't need
 # libgcc_s_seh-1.dll, libstdc++-6.dll, or libwinpthread-1.dll at runtime.
 if(MINGW)
-    foreach(_tgt WinBolo WinBoloDS LogViewer WinBoloHeadless BrainTest MapEditor)
+    foreach(_tgt WinBolo WinBoloDS LogViewer WinBoloHeadless WinBoloBotHost BrainTest MapEditor)
         if(TARGET ${_tgt})
             target_link_options(${_tgt} PRIVATE -static)
         endif()
@@ -3806,6 +4185,7 @@ set_flat_output(LogViewer        "${CMAKE_BINARY_DIR}")
 set_flat_output(WinBolo          "${CMAKE_BINARY_DIR}")
 set_flat_output(WinBoloDS        "${CMAKE_BINARY_DIR}")
 set_flat_output(WinBoloHeadless  "${CMAKE_BINARY_DIR}")
+set_flat_output(WinBoloBotHost   "${CMAKE_BINARY_DIR}")
 set_flat_output(BrainTest        "${CMAKE_BINARY_DIR}")
 set_flat_output(MapEditor        "${CMAKE_BINARY_DIR}")
 set_flat_output(winbolo_gym      "${CMAKE_BINARY_DIR}")
@@ -3912,11 +4292,13 @@ add_custom_target(dist
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/THIRD_PARTY_NOTICES.md" "${DIST_DIR}/THIRD_PARTY_NOTICES.md"
     ${DIST_ORT_NOTICES_CMD}
 
-    # Brain scripts (excludes *.md plan/roadmap notes via copy_brains.cmake)
-    COMMAND ${CMAKE_COMMAND} -E make_directory "${DIST_DIR}/Brains/GoalHunter"
+    # Brain scripts (excludes *.md plan/roadmap notes and test scripts via
+    # copy_brains.cmake)
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${DIST_DIR}/Brains"
     COMMAND ${CMAKE_COMMAND}
-        -DSOURCE_DIR=${CMAKE_SOURCE_DIR}/brains/GoalHunter
-        -DDEST_DIR=${DIST_DIR}/Brains/GoalHunter
+        -DSOURCE_DIR=${CMAKE_SOURCE_DIR}/brains
+        -DDEST_DIR=${DIST_DIR}/Brains
+        -DALL_BRAINS=ON
         -P ${CMAKE_SOURCE_DIR}/cmake/copy_brains.cmake
 
     # Strip debug info from the staged Linux binaries (no-op on Win/macOS)
@@ -3999,6 +4381,16 @@ add_test(NAME warmup.ds        COMMAND $<TARGET_FILE:WinBoloDS> -nocrashreportin
 add_test(NAME warmup.unittests COMMAND $<TARGET_FILE:WinBoloUnitTests> --list)
 set_tests_properties(warmup.headless warmup.ds warmup.unittests
                      PROPERTIES FIXTURES_SETUP warm_binaries TIMEOUT 60)
+
+# The brains a build ships are found with no list to edit: a brain folder
+# added to brains/ is in the table of shipped files and in the copy step on
+# the next run (cmake/brain_folders.cmake). A CMake script, no binary.
+add_test(NAME brain_shipped_table_glob
+         COMMAND ${CMAKE_COMMAND}
+             -DSOURCE_DIR=${CMAKE_SOURCE_DIR}
+             -DWORK_DIR=${CMAKE_BINARY_DIR}/brain_shipped_table_test
+             -P ${CMAKE_SOURCE_DIR}/tests/cmake/brain_shipped_table_test.cmake)
+set_tests_properties(brain_shipped_table_glob PROPERTIES TIMEOUT 60)
 
 # Per-scenario CTest entries. Scenario names must stay in sync with the
 # dispatch_scenario case in tests/baseline/run.sh. --fast scenarios have
@@ -4133,6 +4525,10 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_sp_frame_queue.c
     tests/unit/test_prefs_roundtrip.c
     tests/unit/test_prefs_doc.c
+    tests/unit/test_mute_list.c
+    src/client_frontend/mute_list.c
+    tests/unit/test_report_link.c
+    src/client_frontend/report_link.c
     tests/unit/test_prefs_api.c
     tests/unit/test_prefs_merge.c
     src/common/prefs_doc.c
@@ -4227,6 +4623,11 @@ set(WINBOLO_UNITTESTS_SOURCES
     # against committed golden bytes and decoded back.
     tests/unit/test_scenario_dir.c
     tests/unit/test_scenario_callbacks.c
+    # The 2 s CPU speed test (a short run), its stored result, the
+    # background run and its cancel, and the brain capacity answer: the
+    # default, the clamp, the kept answers, a C brain, Brain.capacity through
+    # a real Lua state, and the lobby's Add Bot rule.
+    tests/unit/test_cpu_speed.c
     # Who wrote a script and when it last changed: both manifest readers,
     # the list trailer and the V3 details reply, and the shipped scripts.
     tests/unit/test_scenario_identity.c
@@ -4523,6 +4924,9 @@ set(WINBOLO_UNITTESTS_SOURCES
     # The positional-sound setting: apply, classic mode, lock and the
     # lobby-settings byte.
     tests/unit/test_positional_sound_settings.c
+    # Pillboxes start at the normal fire rate unless the game keeps the
+    # map's speeds.
+    tests/unit/test_pills_start_calm.c
     tests/unit/test_lobby_mods_enabled.c
     # The dedicated server's -mod, -mod-required and -mod-locked: name
     # matching, the CMD_SET_SCRIPT_LIST refusals, the re-apply at each new
@@ -4583,6 +4987,7 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_brain_binding_bounds.c
     tests/unit/test_brain_sandbox_hostile.c
     tests/unit/test_brain_push_rules.c
+    tests/unit/test_bot_host_brain_ping.c
     tests/unit/test_brain_inbox.c
     tests/unit/test_brain_list_scan.c
     tests/unit/test_brain_list_texts.c
@@ -4611,12 +5016,24 @@ set(WINBOLO_UNITTESTS_SOURCES
     # is emscripten-only but the parse compiles everywhere).
     tests/unit/test_proxy_meta_parse.c
     # Shared client-frontend cores: the tick cadence (keys-half pump gated
-    # on clientSimTransportTicksServer) and the connect/landing wait. The
-    # core sources compile here against the stubs in the test files;
+    # on clientSimTransportTicksServer), the connect/landing wait and the
+    # table of pause reasons and the state of the pause control. The core
+    # sources compile here against the stubs in the test files;
     # client_frontend_common.c stays out (it drags the sdl3 draw layer).
     src/client_frontend/client_frontend_tick.c
+    src/client_frontend/client_frontend_cpu.c
+    src/client_frontend/frame_pacing.c
+    src/client_frontend/client_frontend_pause.c
+    src/client_frontend/client_frontend_pause_control.c
     src/client_frontend/client_frontend_connect.c
     tests/unit/test_client_frontend_tick.c
+    # The CPU Usage rows of the System Info panel: the percentages of a
+    # sample and the time a slice keeps once the slices inside it are out.
+    tests/unit/test_client_frontend_cpu.c
+    # The Frame rate setting's rules: the pref strings, vsync or the pacer.
+    tests/unit/test_frame_pacing.c
+    tests/unit/test_client_frontend_pause.c
+    tests/unit/test_client_pause_control.c
     tests/unit/test_await_join.c
     tests/unit/test_net_impair.c
     tests/unit/test_srv_impair_peer.c
@@ -4624,12 +5041,62 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_bot_chat_routing.c
     tests/unit/test_bot_ping.c
     tests/unit/test_brain_internal_msg_routing.c
+    tests/unit/test_bot_host.c
+    # Bot Host brain sync: the manifest codec, the cache path checks and the
+    # cache plan (held, copied from another version, to download).
+    tests/unit/test_brain_sync.c
+    tests/unit/test_brain_pack.c
+    # The guards on the Bot Host inside a client: no brain code in official
+    # mode, the init token list, unculled bots, asked uploads, salts and the
+    # limited capacity question.
+    tests/unit/test_bot_host_security.c
+    # Bot Host link: the announce codec, the address lists and the allow
+    # list a server and a Bot Host use to find each other.
+    tests/unit/test_bot_host_link.c
+    # The Hosting tab's Bot Hosts: the list check, the brain code word, the
+    # plan a hosted game applies and the [HOSTING] keys.
+    tests/unit/test_bothost_hosting.c
+    tests/unit/test_bot_host_keep.c
+    # A Bot Host that joins a game in progress: the lag rule of the keep
+    # placement and System Info's hosts with no bot.
+    tests/unit/test_bot_host_midgame.c
+    # The lobby's wait for a Bot Host's brain files: no wait with no bot or
+    # 0 slots, and no wait past 10 s with no progress.
+    tests/unit/test_bot_host_sync_wait.c
+    # The overrun check of the bot placement, the free CPU percent and the
+    # log_BotHostData payload.
+    tests/unit/test_bot_host_overrun.c
+    # The lobby's CPU estimate per Bot Host row: the percent, the meter,
+    # CTRL_BOT_HOST_CPU and the client's row.
+    tests/unit/test_bot_host_cpu.c
+    tests/unit/test_bot_host_machine.c
+    tests/unit/test_brain_code_limit.c
+    tests/unit/test_bothost_child_limits.c
+    tests/unit/test_bothost_child_spawn.c
+    # A Bot Host's slots: Max slots (0 runs no bot on this computer) and its
+    # saved value, the 0-slot report, the server giving the bots back, and
+    # the dynamic slots (the raise rule, the reserve, carry, KEEL, the
+    # limits on the wire, the owner-only change).
+    tests/unit/test_bot_host_optout.c
+    src/bothost/bothost_optout.c
+    # The built-in Bot Host as a child process: arguments, the line codec,
+    # the restart counter, on Windows the job's limits, and the file
+    # sandbox, the relay and the machine id lines, and the game side's
+    # list of stopped children (bothost_child_client.c).
+    tests/unit/test_bothost_child.c
+    src/bothost_child/bothost_child.c src/bothost_child/bothost_child_client.c
+    src/bothost_child/bothost_child_win.c src/bothost_child/bothost_child_posix.c
+    src/bothost_child/bothost_child_relay.c
     tests/unit/test_subscriber_arm_orphans.c
     tests/unit/test_identity_survives_reset.c
     tests/unit/test_wbn_session_rotation.c
     tests/unit/test_maprotate_rotation.c
     tests/unit/test_autoclose_empty_server.c
     tests/unit/test_round_transition_tick.c
+    # The result of a round, as WinBolo.net is told it in server/game_over:
+    # the reason and the winning teams for every way a round ends, and the
+    # list of every player's stays in the round, leavers included.
+    tests/unit/test_game_result.c
     tests/unit/test_reauth_result.c
     tests/unit/test_wbn_deferred_join.c
     tests/unit/test_join_collision.c
@@ -4646,7 +5113,8 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_entity_sync.c
     tests/unit/test_entity_record.c
     tests/unit/test_brain_removed_items.c
-    src/bolo/brain_record_walk.c
+    tests/unit/test_btr_container.c
+    tests/unit/test_brainrec_split.c
     tests/unit/test_starts_pick_incremental.c
     tests/unit/test_starts_assign_batch.c
     tests/unit/test_starts_open_ideal.c
@@ -4661,6 +5129,7 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_starts_side_integration.c
     tests/unit/test_mod_lobby_starts.c
     tests/unit/test_input_redundancy.c
+    tests/unit/test_input_rate_limit_trailer.c
     tests/unit/test_edge_send.c
     tests/unit/test_stall_advance.c
     tests/unit/test_turn_release.c
@@ -4720,6 +5189,12 @@ set(WINBOLO_UNITTESTS_SOURCES
     # What Alt+Enter does in a game the server keeps in classic mode;
     # header-only logic (fullscreen_key.h).
     tests/unit/test_fullscreen_key.c
+    # When Ctrl+, (Cmd+, on Apple) opens Settings; header-only logic
+    # (settings_shortcut.h).
+    tests/unit/test_settings_shortcut.c
+    # What the lobby's Settings panel greys out and when it may open;
+    # header-only logic (settings_locks.h).
+    tests/unit/test_settings_locks.c
     # Which status panel draws wait for the frame (status_draw_hold.h) and
     # which slot of the text texture cache a string uses (text_cache_pick.h);
     # both header-only logic.
@@ -4734,6 +5209,12 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_mapview_overlay.c
     tests/unit/test_map_colours.c
     tests/unit/test_map_markers.c
+    tests/unit/test_map_terrain.c
+    tests/unit/test_mapview_tiles.c
+    tests/unit/test_mapview_draw.c
+    # Compiles tank_label.c and tank_label_live.c into itself, with voice on
+    # as the game clients build them; see the file's header.
+    tests/unit/test_tank_label.c
     tests/unit/test_stall_lockout_rebase.c
     # The catch-up loop behind a hitch, driven without a sim through
     # serverTickCatchUp (server_lifecycle.c, in with server_static).
@@ -4791,6 +5272,7 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_replay_version_compat.c
     # The brain recorder's own version check.
     tests/unit/test_brainrec_version.c
+    tests/unit/test_brain_record_host.c
     # Loopback transport tests: real UDP client + server over localhost,
     # sharing the loopback_harness fixture.
     tests/unit/loopback_harness.c
@@ -4800,6 +5282,7 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_loopback_quiet_lobby_control_loss.c
     tests/unit/test_loopback_command_liveness.c
     tests/unit/test_loopback_command_rejoin.c
+    tests/unit/test_loopback_rejoin_keeps_flags.c
     tests/unit/test_loopback_channel.c
     # A server hitch and its catch-up burst, over an impaired path: the slot
     # it locks out has to start applying real inputs again and keep doing it.
@@ -4837,6 +5320,9 @@ set(WINBOLO_UNITTESTS_SOURCES
     # holds keeps its owner while a held seat is fielded and taken off again,
     # with no full sync in the middle to cover a migration.
     tests/unit/test_loopback_scenario_seat.c
+    # A pillbox change whose update is lost on the wire: the next pill list
+    # puts the client right, well before the next full sync.
+    tests/unit/test_loopback_pill_list.c
     # A second player joining a lobby full of bots: the join replay's control
     # burst against the control channel's window.
     tests/unit/test_loopback_join_burst.c
@@ -5046,9 +5532,11 @@ set(WINBOLO_UNITTESTS_SOURCES
     # difficulty <-> word round trip -difficulty and the preference share.
     tests/unit/test_bot_init_arg.c
     # River tile lookup: ROAD must read as "the river continues" in all four
-    # RIVER_END arms (a bridge on a river cross drew corner pieces), plus the
-    # game vs log-viewer copies of screenCalcRiver never disagreeing.
+    # RIVER_END arms (a bridge on a river cross drew corner pieces).
     tests/unit/test_screencalc_river.c
+    # The tank and builder lists: the log viewer's extra fields, set on the
+    # entry added last, and the name cut to fit an entry.
+    tests/unit/test_screen_lists.c
     tests/unit/test_client_type.c
     # A downloaded map's bases/pillboxes/starts are memcpy'd from the wire, so
     # the file-load setters' per-field clamps never run on that path.
@@ -5102,6 +5590,9 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_skin_source.c
     src/gui/sdl3/skin_source.c
     src/gui/sdl3/gfx_settings.c
+    # The skin and Tile Detail read out of WinBolo.json.
+    tests/unit/test_gfx_prefs.c
+    src/gui/sdl3/gfx_prefs.c
     # Which densities a skin serves and what each Tile Detail mode picks.
     # Needs the tile loader itself, which no other unit test pulls in.
     tests/unit/test_skin_density.c
@@ -5139,6 +5630,20 @@ set(WINBOLO_UNITTESTS_SOURCES
     # with recording callbacks instead of a live server (server_console.c
     # itself comes in with server_static).
     tests/unit/test_server_console.c
+    tests/unit/test_sim_pause.c
+    # -pausewhenempty's new game after the empty time, through
+    # serverInstanceTick with no network.
+    tests/unit/test_pause_when_empty_reset.c
+    tests/unit/test_pause_state_codec.c
+    # The Pauses per player setting: the server's range, the lobby setting
+    # and its byte to the client, and the recorded game settings; and a
+    # player's own pause of the game under it.
+    tests/unit/test_player_pause.c
+    # The due rule of a queued -cmd-stdin line, which WinBoloDS and
+    # WinBoloHeadless --server share: every line is due while the game is
+    # paused.
+    tests/unit/test_cmd_stdin.c
+    src/headless/cmd_stdin.c
     # The T1 memory accessors on server_sim.h that the client's System Info
     # panel reads: the process figures, each bot's Lua heap and the world
     # list counts of a hosted sim.
@@ -5157,8 +5662,8 @@ set(WINBOLO_UNITTESTS_SOURCES
     # test_overview_hud_layout.cpp / test_mapview_sprite_scale.c exercising
     # them directly. Like the other src/gui/sdl3 files in this target they
     # are leaves a test can call with no display attached: no ImGui, and no
-    # window, renderer or device of their own. The drawing halves
-    # (overview_view.cpp, mapview.c) stay out. They keep the gui profile's
+    # window, renderer or device of their own. The overview's drawing half
+    # (overview_view.cpp) stays out. They keep the gui profile's
     # public-only access rather than borrowing this target's T2;
     # ARCHITECTURE.md's "Linked GUI sources" carries the rule a file has to
     # meet to be added here, and when the exception lapses.
@@ -5185,6 +5690,17 @@ set(WINBOLO_UNITTESTS_SOURCES
     # which this target already has. test_map_markers.c asks it how far the
     # tank triangle reaches; nothing here draws one.
     src/gui/sdl3/map_markers.c
+    # mapview.c and map_terrain.c qualify on the same footing as map_markers.c:
+    # neither has a window, renderer or device of its own, and each draws
+    # with the SDL_Renderer it is handed. map_terrain.c is the map views'
+    # ground, drawn from the tile sheet or in the flat colours above, and
+    # test_map_terrain.c draws it into a software renderer on a surface.
+    # mapview.c's other calls are the screen lists and screencalc.c in
+    # bolo_static, the ServerSim readers in the server library, and
+    # gfx_settings.c, tileloader.c and sprite_positions.c, which this target
+    # already builds.
+    src/gui/sdl3/mapview.c
+    src/gui/sdl3/map_terrain.c
     # news_image_budget.cpp qualifies too: it is the news image cache's
     # eviction rule over URLs, byte counts and frame numbers, with no SDL,
     # no ImGui and no textures. test_news_image_budget.cpp drives it.
@@ -5227,6 +5743,16 @@ set(WINBOLO_UNITTESTS_SOURCES
     # the viewer and its summary compared with <name>.summary; the same
     # file holds the on-demand capture that rewrites those summaries.
     tests/unit/test_wbv_fixture_summaries.c
+    # wbvsummary's summary.json and tracks.json against the committed goldens,
+    # with the privacy, map hash, limit and truncation checks.
+    tests/unit/test_wbv_summary_json.c
+    # wbvsummary on hand-built recordings; it includes lv_summary.c to reach
+    # its static functions, so lv_summary.c is not listed on its own.
+    tests/unit/test_wbv_summary_cases.c
+    # wbvsummary --map against the game's own map loader: a map file the
+    # loader moves and takes items off must hash as the game's loaded map.
+    tests/unit/test_wbv_summary_map_loader.c
+    src/tools/wbvsummary/write_outputs.c
     tests/unit/test_attribution_reader.c
     # The formats' little-endian fields (byte_order.h), pinned through their
     # writers and readers.
@@ -5251,11 +5777,17 @@ set(WINBOLO_UNITTESTS_SOURCES
     # Log viewer events panel list: replays after a seek back and pinned
     # lines (test_lv_event_list.c).
     tests/unit/test_lv_event_list.c
-    # WinBolo.net log browser table sort rule (test_wbn_browser_sort.c).
-    tests/unit/test_wbn_browser_sort.c
+    # The WinBolo.net game search's conditions, addresses and answers
+    # (test_wbn_game_search.c).
+    tests/unit/test_wbn_game_search.c
     # The focus outline's key rule: the first Enter, Space or arrow with the
     # outline hidden only shows it (test_nav_outline.cpp).
     tests/unit/test_nav_outline.cpp
+    # The Controller Disconnected box and the tutorial message come back after
+    # another popup took their place (test_popup_reshow.cpp).
+    tests/unit/test_popup_reshow.cpp
+    # Selecting and copying the lobby chat history (test_lobby_chat_select.cpp).
+    tests/unit/test_lobby_chat_select.cpp
     # The game browser's server version test (browser_version.h) and the
     # protocol bytes from WINBOLO_VERSION (test_browser_version.c).
     tests/unit/test_browser_version.c
@@ -5373,6 +5905,10 @@ set(WINBOLO_UNITTESTS_SOURCES
     # (lv_chat_view.h, header only), and the chat parts of a line of the
     # events list (lv_event_list.c).
     tests/unit/test_lv_chat_view.c
+    # The offensive word filter (src/bolo/word_filter.c, in bolo_static): the
+    # matching rules, the languages, the generated table, the game's own
+    # text in every translation, and the message window.
+    tests/unit/test_word_filter.c
     # The viewer's playback times as text, to the hundredth of a second, and
     # the ring flashed on the map round an event's place (lv_time_fmt.h,
     # lv_event_flash.h, header only).
@@ -5470,10 +6006,6 @@ set(WINBOLO_UNITTESTS_SOURCES
     src/logviewer/starts.c
     src/logviewer/shells.c
     src/logviewer/bolo_map.c
-    src/logviewer/screencalc.c
-    src/logviewer/screentank.c
-    src/logviewer/screenlgm.c
-    src/logviewer/screenbullet.c
     src/logviewer/sounddist.c
     src/logviewer/allience.c
     src/logviewer/labels.c
@@ -5487,15 +6019,24 @@ set(WINBOLO_UNITTESTS_SOURCES
     src/logviewer/game_settings_blob.c
     # The text dump "Log Viewer.exe -dump" writes, for test_lv_dump.c.
     src/logviewer/lv_dump.c
+    # The SHA-256 wbvsummary's map hash uses (lv_summary.c is compiled by
+    # test_wbv_summary_cases.c, which includes it).
+    src/third_party/sha256/sha256.c
     src/logviewer/lv_spmap.c
     # The events panel's line list. Plain C with no ImGui headers, split out
     # of imgui_events.cpp so test_lv_event_list.c drives the code the panel
     # runs.
     src/logviewer/lv_event_list.c
-    # The WinBolo.net log browser's sort rule, for test_wbn_browser_sort.c.
-    src/gui/sdl3/dialogs/wbn_browser_sort.c
+    # The WinBolo.net game search, for test_wbn_game_search.c.
+    src/winbolonet/wbn_game_search.c
     # The focus outline, for test_nav_outline.cpp (needs imgui_backends).
     src/gui/sdl3/dialogs/imgui_nav_outline.cpp
+    # The Controller Disconnected box and the tutorial message, for
+    # test_popup_reshow.cpp, which stubs what they call outside themselves.
+    src/gui/sdl3/dialogs/imgui_controller_disconnect.cpp
+    src/gui/sdl3/dialogs/imgui_tutorial_overlay.cpp
+    # Selecting the lobby chat history, for test_lobby_chat_select.cpp.
+    src/gui/sdl3/dialogs/lobby/lobby_chat_select.cpp
     # The recap clip GIF rules, for test_clip_gif_core.c.
     src/gui/sdl3/dialogs/clip_gif_core.c
 )
@@ -5505,6 +6046,10 @@ if(WB_NETDEBUG)
 endif()
 
 add_executable(WinBoloUnitTests ${WINBOLO_UNITTESTS_SOURCES})
+# The bothost_child_* tests start WinBoloBotHost from the tests' folder.
+if(TARGET WinBoloBotHost)
+    add_dependencies(WinBoloUnitTests WinBoloBotHost)
+endif()
 # struct in6_pktinfo needs _GNU_SOURCE before the forced luajit_compat.h
 # include; see the same setting in src/bolo/CMakeLists.txt.
 if(UNIX AND NOT APPLE AND NOT EMSCRIPTEN)
@@ -5525,7 +6070,16 @@ target_sources(WinBoloUnitTests PRIVATE src/steam/steam_wrapper_stub.c
     src/bolo/voice_segment.c
     tests/unit/test_voice_segment.c
     src/bolo/voice_talker_select.c
-    tests/unit/test_voice_talker_select.c)
+    tests/unit/test_voice_talker_select.c
+    # The Bot Host's recorder, for its upload and keep rules.
+    src/bothost/bothost_rec.c
+    tests/unit/test_bothost_rec.c)
+if(WINBOLO_BOTHOST_ALLOW_FULL_MAP)
+    # The tests start the real WinBoloBotHost child, whose hello says this
+    # value; botHostChildBuildFullMap here must say the same.
+    target_compile_definitions(WinBoloUnitTests PRIVATE
+        WINBOLO_BOTHOST_ALLOW_FULL_MAP=1)
+endif()
 target_compile_definitions(WinBoloUnitTests PRIVATE
     HAVE_SCREEN_C=1
     WINBOLO_VERSION="${WINBOLO_VERSION}"
@@ -5540,6 +6094,9 @@ target_compile_definitions(WinBoloUnitTests PRIVATE
     # server library this target links (SERVER_TEST_LINK_GROUP); every
     # shipping target links server_static, which keeps WB_ENABLE_NETIMPAIR=0.
     WB_ENABLE_NETIMPAIR=1
+    # The Linux test that runs the Bot Host child with the seccomp filter
+    # and no Landlock (bothost_child_posix.c). Off in every shipped program.
+    WB_BOTHOST_TEST_SECCOMP_ONLY=1
     # Compile the WIRE_CORPUS_TAP calls into this target's per-target
     # transport_udp_common.c (shipping builds leave them out), and point the
     # differential test at the committed fixture directory.
@@ -5574,6 +6131,9 @@ target_compile_definitions(WinBoloUnitTests PRIVATE
     # The shipped maps and their scripts: the Survival lobby-round case
     # starts a round on data/maps/Survival.map with the script beside it.
     WB_DATA_MAPS_DIR="${CMAKE_SOURCE_DIR}/data/maps"
+    # Test-only maps that are not shipped: RespawnLoadoutTest keeps its
+    # script beside it here, where the map finds it as a shipped map does.
+    WB_SCENARIO_TEST_MAPS_DIR="${CMAKE_SOURCE_DIR}/tests/scenario/maps"
     # The scenario runtime's own sources. The trigger router is a .lua file
     # embedded in the binary by tools/embed_lua.py, which is run by hand, so
     # scenario_hooks_router_matches_source reads the .lua from here and holds
@@ -5599,6 +6159,13 @@ add_custom_command(TARGET WinBoloUnitTests POST_BUILD
 # like the game does. Stage the library here so a tests-only build runs,
 # rather than depending on WinBoloDS's copy of it into the same directory.
 winbolo_stage_onnxruntime(WinBoloUnitTests)
+# The same for SDL3_ttf, which test_tank_label.c links: WinBolo's copy of it
+# lands in this directory only when WinBolo has been built.
+add_custom_command(TARGET WinBoloUnitTests POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "$<TARGET_FILE:SDL3_ttf::SDL3_ttf>" "$<TARGET_FILE_DIR:WinBoloUnitTests>"
+    COMMENT "Copying SDL3_ttf to WinBoloUnitTests output directory"
+)
 
 target_include_directories(WinBoloUnitTests PRIVATE
     src/gui/sdl3
@@ -5621,14 +6188,19 @@ target_include_directories(WinBoloUnitTests PRIVATE
     # mapeditor_scenario_*.c TUs compiled above; no other mapeditor source
     # is linked here.
     src/mapeditor
+    # bothost_rec.h for test_bothost_rec.c (bothost_rec.c compiled above).
+    src/bothost
     ${CMAKE_SOURCE_DIR}/tests/unit
     ${cjson_SOURCE_DIR}
+    # SDL_ttf.h, reached through sdl3draw.h by imgui_controller_disconnect.cpp.
+    # Only its declarations are used, so the library itself is not linked.
+    $<TARGET_PROPERTY:SDL3_ttf::SDL3_ttf,INTERFACE_INCLUDE_DIRECTORIES>
 )
 bolo_apply_include_rules(WinBoloUnitTests unittests)
 
 target_link_libraries(WinBoloUnitTests PRIVATE
     bolo_static scenario_static ${SERVER_TEST_LINK_GROUP} bot_brains_static
-    SDL3::SDL3 minizip lua_static cjson utf8proc
+    SDL3::SDL3 minizip lua_static cjson utf8proc cpu_speed_test
     # tileloader.c reads SVG through nanosvg and PNG through stb_image.
     nanosvg stb_image
     # mdns is header-only; linked for its include dir so test_mdns_discovery.c
@@ -5637,11 +6209,17 @@ target_link_libraries(WinBoloUnitTests PRIVATE
     mdns
     # voice_core.c is compiled into this target for the codec round-trip test.
     Opus::opus
-    # imgui_nav_outline.cpp and test_nav_outline.cpp drive a real ImGui context.
-    imgui_backends)
+    # imgui_nav_outline.cpp, lobby_chat_select.cpp and their tests drive a real
+    # ImGui context.
+    imgui_backends
+    # test_tank_label.c draws tank names with the game's face.
+    SDL3_ttf::SDL3_ttf)
 
 if(WIN32)
-    target_link_libraries(WinBoloUnitTests PRIVATE ws2_32 winmm user32)
+    # psapi: test_brainrec_split.c compiles the brainrec_split tool.
+    # userenv: bothost_child_win.c (the AppContainer profile calls).
+    target_link_libraries(WinBoloUnitTests PRIVATE ws2_32 winmm user32 psapi
+                          userenv)
     target_compile_options(WinBoloUnitTests PRIVATE -fcommon)
     # 8 MB stack, matching the Linux default.
     #
@@ -5682,6 +6260,7 @@ set(_unit_test_names
     sp_frame_queue_repairs_after_drop
     sp_frame_queue_resets_on_lobby
     sp_lobby_first_start_matches_second
+    sp_lobby_start_is_silent
     sp_frame_queue_resets_on_map_change
     sp_frame_queue_keeps_departed_player_gone
     prefs_document_roundtrip
@@ -5691,6 +6270,17 @@ set(_unit_test_names
     prefs_doc_special_chars
     prefs_doc_unknown_preserved
     prefs_doc_save_atomic
+    mute_list_roundtrip
+    mute_list_corrupt_file
+    mute_list_cap
+    mute_list_match_kinds
+    mute_list_name_case
+    report_link_example
+    report_link_encoding
+    report_link_server
+    report_link_version
+    report_link_length_cap
+    report_link_time
     prefs_api_roundtrip
     prefs_api_defaults
     prefs_api_corrupt_backup
@@ -5897,6 +6487,12 @@ set(_unit_test_names
     positional_sound_defaults
     positional_sound_classic_mode
     positional_sound_lobby_event
+    pills_start_calm_default
+    pills_start_heated_lobby_option
+    pills_start_heated_rule
+    pills_start_heated_lobby_event
+    pills_start_heated_map_change_resets
+    pills_set_normal_speed_stops_cooldown
     lobby_mods_enabled_defaults
     lobby_mods_enabled_dispatch
     lobby_mods_enabled_codec
@@ -6028,6 +6624,8 @@ set(_unit_test_names
     brain_crash_log_writes_file
     brain_crash_log_falls_back_to_luaptr
     brain_push_rules_written_on_change
+    bot_host_brain_ping_push
+    bot_host_brain_ping_measured
     brain_bounds_tail_bad_steps
     brain_bounds_tail_bad_neutral
     brain_bounds_think_errors
@@ -6118,6 +6716,191 @@ set(_unit_test_names
     bot_ping_ignores_bad_slot
     bot_ping_ignores_a_slot_that_is_not_a_bot
     internal_msg_reaches_allied_bot
+    bot_host_assign_codec
+    bot_host_unassign_codec
+    bot_host_table_codec
+    bot_host_team_msg_codec
+    bot_host_commands_codec
+    bot_host_team_msg_fanout
+    bot_host_ping_gap
+    bot_host_remote_seat_stays_bot
+    bot_host_server_stop_takes_bots_back
+    bot_host_lobby_lowered_slots_move_bound_bots
+    bot_host_fit_info_kept_while_nothing_changes
+    bot_host_fit_info_none_without_host
+    bot_host_fit_info_built_again_on_each_change
+    bot_host_info_host_name
+    bot_host_target_ms
+    bot_host_embed_budget
+    bot_host_sync_codec
+    brain_sync_path_check
+    brain_sync_manifest_codec
+    brain_sync_cache_plan
+    brain_sync_chunk
+    brain_sync_shipped_match
+    brain_sync_shipped_edited
+    brain_sync_shipped_missing
+    brain_sync_install_reads_once
+    bot_host_manifest_wait
+    brain_sync_crlf_hash
+    brain_sync_crlf_table_agrees
+    brain_sync_runtime_skip
+    brain_sync_test_skip
+    brain_sync_warn_once
+    brain_pack_manifest_v2
+    brain_pack_all_equal
+    brain_pack_one_changed
+    brain_pack_bad_hash
+    brain_pack_old_peer
+    brain_pack_session
+    bot_host_official_no_files
+    bot_host_token_allow_list
+    bot_host_unculled_not_player
+    bot_host_rec_upload_asked
+    bot_host_salt_limit
+    bot_host_child_bind_with_list
+    brain_capacity_throwing_index
+    bot_host_refused_takes_no_file
+    brain_capacity_memory_limit
+    bot_host_reset_limit
+    bothost_child_args
+    bothost_child_quote
+    bothost_child_codec
+    bothost_child_restart
+    bothost_child_job_limits
+    bothost_child_relay_codec
+    bothost_child_sandbox_files
+    bothost_child_sandbox_net
+    bothost_child_relay
+    bothost_child_relay_stop_with_frames_queued
+    bothost_child_silent_child_is_ended
+    bothost_child_machine_id
+    bothost_child_no_unsafe
+    bothost_child_copy_tree
+    bothost_child_fail_rule
+    bothost_child_copy_wanted
+    bothost_child_bundle_contents
+    bothost_child_bundle_program_path_cleaned
+    bothost_child_env_keep
+    bothost_ds_child_where
+    bothost_ds_child_first_lines
+    bot_host_lockstep
+    bot_host_lockstep_slow_seat_rests
+    bothost_child_seccomp
+    bothost_child_stdin_full
+    bothost_child_dgram_ring
+    bothost_child_get_line
+    bothost_child_kill_reap
+    bothost_child_log_no_link
+    bothost_child_line_cap
+    bothost_ds_child_idle_keep
+    bot_host_brain_name_opt
+    bot_host_link_announce_codec
+    bot_host_link_addr_list
+    bot_host_link_allow
+    bothost_hosting_settings
+    bothost_hosting_prefs
+    bot_host_slots_codec
+    bot_host_place_spread
+    bot_host_place_lag
+    bot_host_place_server_cap
+    bot_host_place_keep_server_first
+    bot_host_place_keep_lopsided
+    bot_host_place_keep_bad_source
+    bot_host_place_keep_no_return
+    bot_host_place_keep_oil_rig
+    bot_host_place_keep_lag_join
+    bot_host_sysinfo_empty_hosts
+    bot_host_sync_no_bots
+    bot_host_sync_zero_slots
+    bot_host_sync_stall
+    bot_host_sync_new_gen
+    bot_host_sync_packed_big_file
+    bot_host_sync_slots_flap
+    bot_host_sync_server_step
+    bot_host_sync_late_back
+    bot_host_place_keep_scaled_wait
+    bot_host_place_keep_step_min_old
+    bot_host_place_keep_free_batch
+    bot_host_place_keep_batch_no_target
+    bot_host_slot_floor
+    bot_host_dyn_cap
+    bot_host_place_keep_batch_off
+    bot_host_place_keep_batch_server_room
+    bot_host_place_keep_batch_no_reading
+    bot_host_place_keep_batch_slot_limit
+    bot_host_place_keep_batch_cpu_limit
+    bot_host_enforce_over_warns
+    bot_host_enforce_good_host
+    bot_host_enforce_over_child_count
+    bot_host_child_slots_cap
+    bot_host_enforce_off_keeps_fall_back
+    bot_host_overrun_window_rate
+    bot_host_overrun_step_spacing
+    bot_host_overrun_steady_moves_one
+    bot_host_overrun_all_same_no_move
+    bot_host_overrun_target_not_below
+    bot_host_overrun_gain_per_move
+    bot_host_overrun_stay_times
+    bot_host_overrun_emergency
+    bot_host_overrun_target_order
+    bot_host_overrun_forced_no_m
+    bot_host_overrun_nomove_blocks
+    bot_host_overrun_server_fallback
+    bot_host_overrun_raise_clean_evidence
+    bot_host_overrun_no_raise_clean_too_free
+    bot_host_overrun_no_raise_bad_reading
+    bot_host_overrun_no_raise_no_free_data
+    bot_host_overrun_new_game_reset
+    bot_host_overrun_may_take
+    bot_host_cpu_free_codec
+    machine_cpu_proc_stat_steal
+    bothost_record_roundtrip
+    bot_host_nomove_no_move_running
+    bot_host_nomove_fallback
+    bot_host_nomove_lobby_places
+    bot_host_nomove_would_move_record
+    bot_host_cpu_percent
+    bot_host_cpu_meter
+    bot_host_cpu_codec
+    bot_host_cpu_client_row
+    bot_host_cpu_bot_format
+    bot_host_cpu_bot_meter
+    bot_host_cpu_bot_codec
+    bot_host_cpu_budget
+    bot_host_cpu_bot_client_row
+    bot_host_lag_codec
+    bot_host_rec_bytes_codec
+    bot_host_rec_eta
+    bot_timing_codec
+    bot_timing_client_copy
+    bot_host_machine_addr
+    machine_id_token
+    machine_id_salt_repeat
+    bot_host_machine_server_group
+    bot_host_machine_client_group
+    bot_host_machine_leader_leaves
+    bot_host_game_bot_limit
+    bot_host_slots_override
+    bot_host_slots_arg_parse
+    bot_host_machine_codec
+    bot_host_machine_join_wait
+    bot_host_same_server_codec
+    bot_host_same_server_stop
+    bot_host_optout_slots_codec
+    bot_host_optout_give_back
+    bot_host_max_saved
+    bot_host_server_slots_saved
+    bot_host_max_zero_no_host
+    bot_host_dyn_raise_rule
+    bot_host_dyn_under_reserve
+    bot_host_dyn_carry
+    bot_host_dyn_keel
+    bot_host_dyn_pct_off
+    bot_host_dyn_determinism
+    bot_host_limits_codec
+    bot_host_slot_owner_only
+    bot_host_embed_server_ipv6
     internal_msg_skips_sender_self
     internal_msg_skips_non_allied_bot
     internal_msg_skips_inactive_bot_slot
@@ -6167,6 +6950,12 @@ set(_unit_test_names
     log_roundtrip_player_lag
     log_roundtrip_player_lag_recorded
     log_roundtrip_overrun_stats
+    overrun_record_hosts
+    overrun_record_v1_hosts
+    overrun_record_host_place
+    overrun_record_sections
+    log_roundtrip_bothost_data
+    bothost_record_off_writes_nothing
     log_roundtrip_builder_check
     log_roundtrip_overrun_stats_recorded
     log_roundtrip_overrun_stats_bots
@@ -6222,10 +7011,20 @@ set(_unit_test_names
     log_roundtrip_slow_tick
     slow_tick_record_rule
     slow_tick_forget
+    slow_tick_paused_frame_no_record
     lv_slow_tick_read
+    lv_bothost_read
     log_roundtrip_ping
     log_roundtrip_snapshot_tank_stocks
     log_roundtrip_tank_stock_record
+    pause_record_codec
+    log_roundtrip_pause_records
+    log_pause_record_at_close
+    log_pause_records_no_humans
+    log_solo_freeze_records
+    log_solo_freeze_record_at_close
+    log_stop_keeps_pending_events
+    log_pause_record_other_thread
     replay_roundtrip_world
     replay_roundtrip_base_migrate
     replay_roundtrip_base_damage
@@ -6234,6 +7033,50 @@ set(_unit_test_names
     replay_v2_pill_health_nibble
     replay_v1_pill_health_nibble
     brainrec_version_rejects_old
+    brainrec_host_merge_by_tick
+    brainrec_host_merge_mid_block_move
+    brainrec_host_merge_other_version_rebuilt_brain
+    brainrec_host_merge_missing_block
+    brainrec_host_merge_dir_keeps_raw
+    brainrec_host_merge_verdict
+    brainrec_host_merge_again_acks_merged
+    brainrec_host_merge_replace_waits
+    brainrec_host_ack_target_rejoined
+    brainrec_host_upload_waits_for_game_end
+    bothost_rec_upload_keeps_files
+    bothost_rec_lowdisk_keeps_files
+    bothost_rec_pool_raw_flag
+    bothost_rec_hold_keeps_place
+    brainrec_host_path_checks
+    brainrec_dir_lock_orders_merge_and_gzip
+    brainrec_host_make_absolute
+    brainrec_host_print2_gz
+    brainrec_print2_zst_round_trip
+    brainrec_print2_line_cap
+    brainrec_host_rec_codec
+    brainrec_host_legend_unclosed
+    brainrec_host_upload_no_session
+    brainrec_host_merge_dir_other_names
+    brainrec_host_upload_file_cap
+    brainrec_host_merge_many_files
+    brainrec_host_merge_empty_name_is_a_name
+    brainrec_host_upload_refused_at_once
+    brainrec_host_upload_refused_on_low_disk
+    brainrec_host_upload_only_placed_bots
+    brainrec_print2_host_too_big
+    brainrec_host_print2_only_placed_bots
+    bot_host_machine_keeps_zero_without_answer
+    brain_limit_open_loop_stopped
+    brain_limit_chunk_pcall_loop_stopped
+    brain_limit_jit_state_restored
+    bothost_child_status_limits
+    bothost_child_hello_limits
+    bothost_child_relay_rate
+    bothost_child_ipv4_only
+    bothost_child_two_relays_frames
+    bothost_child_spawn_missing_exe
+    bothost_child_spawn_fast_exit_started
+    bothost_child_spawn_nowait_status
     lv_tank_stocks_from_snapshot
     lv_team_colours_from_snapshot
     lv_team_colours_events
@@ -6273,7 +7116,22 @@ set(_unit_test_names
     lv_same_map_runs
     lv_event_list_replay
     lv_event_list_pinned
-    wbn_browser_sort
+    wbn_game_search_query_params
+    wbn_game_search_query_comma_names
+    wbn_game_search_address_round_trip
+    wbn_game_search_accounts
+    wbn_game_search_parse_page
+    wbn_game_search_parse_counts
+    wbn_game_search_parse_empty_page
+    wbn_game_search_parse_capped
+    wbn_game_search_parse_400
+    wbn_game_search_parse_429
+    wbn_game_search_parse_503
+    wbn_game_search_dates
+    wbn_game_search_chips
+    wbn_game_search_layout
+    wbn_game_search_query_longest
+    wbn_game_search_parse_untrusted
     nav_outline_first_enter_shows
     nav_outline_first_space_shows
     nav_outline_first_arrow_shows
@@ -6284,6 +7142,20 @@ set(_unit_test_names
     nav_outline_first_home_end_shows
     nav_outline_first_page_keys_shows
     nav_outline_destroyed_context_forgets_focus
+    controller_disconnect_reshows_after_popup
+    controller_disconnect_reconnect_while_replaced
+    controller_disconnect_reconnect_as_replaced
+    controller_disconnect_close_drops_for_next_game
+    tutorial_overlay_reshows_after_popup
+    tutorial_overlay_close_drops_waiting
+    lobby_chat_select_wrapped_row
+    lobby_chat_select_across_newline
+    lobby_chat_select_multibyte
+    lobby_chat_select_link_row
+    lobby_chat_select_append_keeps
+    lobby_chat_select_clear_drops
+    lobby_chat_select_right_click_line
+    lobby_chat_select_touch
     browser_version_parse
     version_protocol_bytes
     clip_gif_len_sync
@@ -6406,6 +7278,7 @@ set(_unit_test_names
     team_sides_rejoin_signed_in_outlives_same_name_join
     team_sides_rejoin_signed_in_outlives_same_name_rejoin
     team_sides_rejoin_signed_in_keeps_address
+    team_sides_rejoin_web_record_marked
     team_sides_rejoin_signed_in_name_taken_restored
     team_sides_rejoin_no_record_confirm_changes_nothing
     team_sides_joiner_slot_before_join
@@ -6462,6 +7335,12 @@ set(_unit_test_names
     entity_record_seek_lands_on_the_right_liveness
     brain_removed_items_info_masks
     brain_removed_items_recording_masks
+    btr_zstd_recording_reads_back
+    btr_zstd_skip_across_blocks
+    btr_gzip_skip_past_2gib
+    btr_zstd_cut_file_reads_its_prefix
+    btr_block_logs_compress
+    brainrec_split_cuts_brain_logs_by_engine_tick
     starts_pick_cluster_nearest_teammate
     starts_pick_farthest_when_solo
     starts_pick_none_when_all_taken
@@ -6540,6 +7419,7 @@ set(_unit_test_names
     lobby_default_sides_same_side_pick_kept
     lobby_ds_bot_team_naming_pools
     lobby_ds_bot_start_teams
+    lobby_bot_default_team_on_add
     lobby_ds_bot_default_brain
     starts_side_end_to_end_four_v_twelve
     starts_side_region_sweep
@@ -6561,6 +7441,7 @@ set(_unit_test_names
     choose_start_override_onto_other_reservation
     choose_start_script_ignoring_lobby_unchanged
     input_redundancy
+    input_rate_limit_keeps_trailer
     bases_closest_for_player
     base_stock_visibility
     base_half_tick_per_sim_sequence
@@ -6638,6 +7519,9 @@ set(_unit_test_names
     view_pill_pos_bot_advantage
     view_pill_pos_allied
     view_pill_reveal_full_sync
+    view_bot_ally_pill_sends_tank
+    view_bot_ally_pill_decay_bypass
+    view_bot_ally_pill_always_one_rect
     tree_hide_enemy
     tree_hide_ally_option
     lgm_visibility_tank_in_trees
@@ -6695,6 +7579,10 @@ set(_unit_test_names
     fog_road_edges
     fog_road_edge_masks
     fullscreen_key_action
+    settings_shortcut
+    settings_locks
+    lobby_slot_follows_rename
+    rename_own_capitals
     status_draw_hold
     text_cache_slot_pick
     overview_hud_layout
@@ -6732,7 +7620,25 @@ set(_unit_test_names
     map_colours_palette_key
     map_colours_team
     map_markers_tank_reach
+    map_terrain_sprite
+    map_terrain_simple
+    map_terrain_item
+    mapview_tiles_zoom1
+    mapview_tiles_zoom2_sheet1
+    mapview_tiles_zoom2_sheet2
+    mapview_tiles_zoom3_sheet1
+    mapview_tiles_zoom3_sheet3
+    mapview_tiles_zoom4_sheet1
+    mapview_tiles_zoom4_sheet4
+    mapview_draw_tanks_look
+    mapview_draw_tanks_unchanged
+    mapview_draw_tank_markers_look
+    tank_label_facts_repeatable
+    tank_label_facts_icons
+    tank_label_facts_voice
+    tank_label_facts_live
     stall_advances_processed_tick
+    stall_bothost_stale_keys
     turn_release_no_overshoot
     turn_gap_preserves_ramp
     turn_long_gap_no_duplicate
@@ -6845,6 +7751,7 @@ set(_unit_test_names
     sim_rules_desc_range_phrase
     screen_bullets_build
     ping_smoother
+    lobby_ping_color
     client_timing
     interp_render
     interp_respawn_no_death_flash
@@ -6935,6 +7842,7 @@ set(_unit_test_names
     loopback_command_liveness
     loopback_command_queued_behind_map_change
     loopback_command_submitted_during_rejoin
+    loopback_map_change_keeps_own_flags
     loopback_channel
     loopback_hitch_recovers
     prediction_slow_tank_no_corrections
@@ -7030,7 +7938,9 @@ set(_unit_test_names
     join_locked_rejoin_wbn_timeout_rejects
     join_locked_rejoin_ask_gets_question
     join_locked_rejoin_unlocked_unchanged
+    join_locked_rejoin_web_record_no_address
     join_rate_limit
+    join_rate_limit_ds_child
     join_rate_limit_v6_same_prefix
     join_rate_limit_v6_other_prefix
     cookie_handshake
@@ -7066,8 +7976,15 @@ set(_unit_test_names
     pill_shadow_blob_identical
     pill_shadow_fullsync_move_matches
     pill_shadow_withheld_crc_matches
+    pill_shadow_moved_terrain_resent
+    pill_shadow_in_tank_terrain_kept
+    pill_shadow_on_square_terrain_kept
+    pill_shadow_moved_revealed_converges
+    pill_shadow_moved_no_blob_terrain_kept
     loopback_map_cull
     loopback_map_cull_resync
+    loopback_map_unculled_drop_heals
+    console_bot_set
     sound_delivery_wire_cull
     sound_tier_playback
     view_ally_loopback
@@ -7078,6 +7995,7 @@ set(_unit_test_names
     conn_migration_rehome
     conn_migration_e2e
     viewtick_rewind
+    viewtick_rewind_bot_host
     viewtick_displayed_tick
     wire_corpus
     channel_mux
@@ -7086,7 +8004,10 @@ set(_unit_test_names
     channel_mux_control_backlog_full_refuses
     channel_mux_game_channel_still_refuses_at_window
     channel_mux_control_reset_clears_backlog
+    channel_mux_bulk_wide
+    channel_mux_wide_recv_held_segments_not_a_gap
     spectator_ring
+    spectator_stream_has_pause_records
     spectator_ring_nolog
     spectator_ring_nolog_tick_anchors
     spectator_replay
@@ -7177,7 +8098,9 @@ set(_unit_test_names
     dialog_quit
     screencalc_river_road_counts_as_water
     screencalc_river_arms_of_road_centred_cross
-    screencalc_river_copies_agree
+    screen_lists_tank_look
+    screen_lists_tank_name_cut
+    screen_lists_lgm_slot
     mdns_discovery
     mdns_discovery_aaaa_only
     mdns_discovery_both_prefers_v4
@@ -7258,6 +8181,9 @@ set(_unit_test_names
     tick_core_lobby_preserves_parity
     transport_ticks_server_lifecycle
     local_join_slot_after_seated_bots
+    client_front_pause_reasons_independent
+    client_front_pause_repeat_reports_no_edge
+    client_front_pause_outside_table_refused
     await_join_connected_immediate
     await_join_lobby_latch
     await_join_timeout_and_error
@@ -7294,6 +8220,31 @@ set(_unit_test_names
     round_transition_during_rotation_deferred
     round_transition_worker_down_sends_inline
     round_transition_failed_register_no_announce
+    round_transition_game_over_ahead_of_quit
+    round_transition_worker_down_game_over_first
+    round_transition_deferred_keeps_game_over
+    round_transition_empty_reset_reports
+    round_transition_empty_rotation_reports
+    round_transition_closing_reports
+    game_result_all_bases_alliance
+    game_result_team_win
+    game_result_surrender
+    game_result_time_limit
+    game_result_tick_limit
+    game_result_vote_lobby
+    game_result_limit_keeps_vote_reason
+    game_result_abandoned
+    game_result_scenario_winner
+    game_result_scenario_no_winner
+    game_result_bots_only
+    game_result_no_lobby_reports
+    game_result_server_empty_and_shutdown
+    game_result_lobby_reports_nothing
+    game_result_winner_on_no_team
+    game_result_leave_and_rejoin_two_rows
+    game_result_bot_removed_and_added
+    game_result_stays_capped
+    game_result_leave_after_end_not_a_leaver
     reauth_result_after_slot_reuse_discarded
     reauth_result_stamps_slot
     reauth_repeat_while_verify_out_refused
@@ -7302,7 +8253,18 @@ set(_unit_test_names
     reauth_result_lost_still_announces
     reauth_web_code_verified_off_tick
     reauth_web_code_after_slot_reuse_discarded
-    reauth_web_code_guest_stays_anonymous
+    reauth_web_code_guest_stamped
+    reauth_web_code_key_stored_and_left
+    reauth_web_guest_name_taken_suffixed
+    reauth_web_guest_refused_name_keeps_join_name
+    reauth_web_first_verify_failure_retries_soon
+    reauth_web_account_renames_unverified_holder
+    reauth_web_account_beside_verified_keyless
+    reauth_web_code_clears_claim
+    reauth_web_rename_refused
+    reauth_web_keepalive_reverifies
+    reauth_web_rotation_reverify_keys_join
+    reauth_web_rotation_reverify_failure_unkeyed
     maprotate_restarts_round_and_rearms
     maprotate_boot_does_not_rotate_while_empty
     maprotate_gameover_is_not_terminal
@@ -7312,15 +8274,23 @@ set(_unit_test_names
     autoclose_closes_after_last_player_leaves
     autoclose_lobby_boot_waits_for_a_joiner
     autoclose_failed_bot_add_leaves_check_armed
+    autoclose_human_leaves_bots_stay_closes
+    autoclose_bots_only_never_closes
+    autoclose_lobby_round_human_leaves_closes
+    autoclose_lobby_round_ticks_to_lobby_closes
+    autoclose_lobby_all_quit_in_hold_closes
     game_vote_state_codec_surrender_passed
     game_vote_state_codec_back_to_lobby
     game_vote_state_decoder_rejects_short
     server_text_codec_via_chat_wire
     vote_surrender_blocked_without_lobby
     vote_back_to_lobby_blocked_without_lobby
-    lobby_add_bot_rejects_when_at_maxbots
+    lobby_add_bot_past_host_capacity
+    server_bot_slots_codec
+    server_bot_slots_setting
+    server_bot_slots_locked
+    server_bot_slots_floor
     lobby_bot_count_counts_only_connected_bots
-    lobby_maxbots_cap_boundary
     empty_return_to_lobby_removes_bots_and_unlocks
     bot_pool_wire_chunk_transport
     bot_pool_catalog_id
@@ -7362,12 +8332,15 @@ set(_unit_test_names
     active_sim_cleared_on_cross_thread_destroy
     skin_source_dir_and_zip
     skin_active_vs_requested
+    gfx_prefs_skin_and_tile_detail
+    gfx_prefs_skin_path
     skin_workshop_id_roundtrip
     skin_map_palette
     skin_density_scan
     sheet_bleed_edges
     sheet_no_key_under_alpha
     bmp_sheet_no_key_under_alpha
+    tile_atlas_scale_for
     sprite_atlas_isolated
     sprite_atlas_lookup
     sprite_atlas_packed_sheet_unsafe
@@ -7381,6 +8354,99 @@ set(_unit_test_names
     pascal_string_roundtrip
     console_lock_unlock
     console_mem_report
+    console_pause_commands
+    sim_pause_manual_not_resumed_by_join
+    sim_pause_command
+    sim_pause_bots_no_budget_kill
+    sim_pause_game_state_frozen
+    sim_pause_recording_round_trip
+    sim_pause_notice
+    sim_pause_join_sync
+    sim_pause_when_empty_starts_paused
+    sim_pause_when_empty_off
+    sim_pause_when_empty_lobby
+    sim_pause_when_empty_manual
+    sim_pause_when_empty_rejoin_keeps_game
+    sim_pause_when_empty_no_human_ever
+    sim_pause_when_empty_noemptyreset_pauses
+    sim_pause_when_empty_check_off
+    pause_when_empty_new_game
+    pause_when_empty_new_game_maprotate
+    autoclose_bots_quits_when_last_human_leaves
+    autoclose_bots_only_never_quits
+    pause_when_empty_autoclose_waits
+    pause_when_empty_autoclose_rejoin_cancels
+    pause_when_empty_autoclose_noemptyreset_quits
+    pause_when_empty_maprotate_autoclose_rotates
+    pause_when_empty_maprotate_noemptyreset_pauses
+    sim_pause_determinism
+    loopback_join_waiting_server
+    loopback_spectator_does_not_start_waiting_game
+    loopback_spectator_sees_game_pause
+    loopback_spectator_joins_paused_game
+    loopback_spectator_waiting_server
+    loopback_spectator_live_lobby_pause
+    loopback_spectator_bot_pause_not_repeated
+    loopback_spectator_survives_long_pause
+    loopback_spectator_survives_long_wait
+    spec_drain_server_pause
+    pause_note_lines
+    cmd_stdin_line_due
+    client_pause_state_apply
+    loopback_game_pause_prediction
+    loopback_join_paused_game
+    loopback_pause_set_refused
+    pause_event_codec_full
+    player_pauses_setting_clamps
+    player_pauses_lobby_setting
+    player_pauses_zeroed_config_none
+    player_pauses_hosting_value_carries
+    player_pauses_hosting_pref
+    player_pauses_settings_blob
+    player_pause_count
+    player_pause_setting_none
+    player_pause_time_limit
+    player_pause_other_resume
+    player_pause_countdown_no_tick
+    player_pause_cooldown
+    player_pause_pauser_leaves
+    player_pause_leave_clears_count
+    player_pause_bot_refused
+    player_pause_not_in_game
+    player_pause_manual_holds
+    player_pause_console_resume
+    player_pause_records
+    pause_records_many_fit
+    pause_records_backlog_keeps_order
+    pause_records_small_unchanged
+    pause_records_stop_writes_backlog
+    pause_records_no_snapshot_while_waiting
+    player_pause_command_codec
+    player_pause_command_dispatch
+    player_pause_vote_passes_in_pause
+    player_pause_vote_deadline_in_pause
+    pause_event_fields
+    pause_event_countdown_published
+    pause_event_setting_zero_unchanged
+    pause_event_join_sync
+    pause_event_new_game_counts
+    pause_event_spectator_countdown
+    client_pause_state_applied
+    client_pause_control_states
+    client_frontend_cpu_percent
+    client_frontend_cpu_figures
+    client_frontend_cpu_exclusive
+    client_frontend_cpu_window
+    frame_pacing_pref_parse
+    frame_pacing_plan
+    frame_pacing_deadline
+    frame_pacing_vsync_broken
+    frame_pacing_bg_every_n
+    cmd_stdin_player_pause_ops
+    loopback_player_pause_two_clients
+    loopback_player_pause_survives_time_limit
+    loopback_player_pause_pauser_dropped
+    loopback_player_pause_vote_to_lobby
     memreport_flags
     memreport_process_na
     memreport_deep_walk_cap
@@ -7396,6 +8462,31 @@ set(_unit_test_names
     console_read_reports_eof
     console_read_timeout_then_eof
     wbv_fixture_summaries
+    wbvsummary_goldens
+    wbvsummary_determinism
+    wbvsummary_privacy
+    wbvsummary_map_hash
+    wbvsummary_limits
+    wbvsummary_truncated
+    wbvsummary_rejects
+    wbvsummary_track_round
+    wbvsummary_seat_stays
+    wbvsummary_account
+    wbvsummary_seat_change_v1
+    wbvsummary_map_scan
+    wbvsummary_many_stays
+    wbvsummary_scenario_winner
+    wbvsummary_surrender_team
+    wbvsummary_award_seats
+    wbvsummary_clock_clamp
+    wbvsummary_event_budget
+    wbvsummary_time_limit
+    wbvsummary_out_files
+    wbvsummary_doc_size
+    wbvsummary_time_capped
+    wbvsummary_pill_kills
+    wbvsummary_map_run_bounds
+    wbvsummary_map_as_game_loads
     tank_diagonal_steps_both_axes
     tank_mod_speed_caps_on_road
     tank_mod_speed_river_still_moves
@@ -7512,6 +8603,7 @@ set(_unit_test_names
     scenario_entity_add_out_null
     loopback_entity_change
     loopback_scenario_seat_keeps_pills
+    loopback_pill_list_recovers_lost_update
     loopback_join_lobby_burst
     loopback_join_small_lobby
     pill_armour_scale_classic_cap
@@ -7648,6 +8740,7 @@ set(_unit_test_names
     unfielded_seat_unfield_keeps_sync
     unfielded_seat_spawn_keeps_alliances
     unfielded_seat_on_the_wire
+    unfielded_seat_server_row_lists_held
     scenario_wave_cost_refield_resumes
     scenario_wave_cost_seats_swap_counts
     scenario_wave_cost_other_brain_rebuilds
@@ -8081,6 +9174,20 @@ set(_unit_test_names
     scenario_dir_merges_shipped_mods
     scenario_dir_entry_roundtrip
     scenario_dir_chunk_not_in_flight
+    cpu_speed_test_short
+    cpu_speed_test_cancel
+    cpu_speed_store_roundtrip
+    cpu_speed_background
+    cpu_speed_background_cancel
+    brain_capacity_default_clamp
+    brain_capacity_cache
+    brain_capacity_c_brain
+    brain_capacity_name_from_path
+    brain_capacity_lua_fallback
+    brain_capacity_less
+    brain_capacity_add_state
+    brain_capacity_parse_override
+    host_bot_capacity
     scenario_callbacks_manifest
     scenario_callbacks_over_cap
     scenario_callbacks_json
@@ -8288,6 +9395,8 @@ set(_unit_test_names
     status_grid_slots
     lv_dock_layout_sides
     lv_dock_layout_tree
+    lv_target_scale
+    lv_terrain_cache
     lv_hud_sums
     lv_team_sprite_sums
     lv_team_colour_lookup
@@ -8338,6 +9447,13 @@ set(_unit_test_names
     lv_chat_view_fade
     lv_chat_view_visible
     lv_chat_view_parts
+    word_filter_whole_words
+    word_filter_languages
+    word_filter_unspaced
+    word_filter_setting
+    word_filter_table_sorted_and_folded
+    word_filter_game_text_unchanged
+    word_filter_message_window
     lv_event_kinds_filter
     lv_event_kinds_prefs
     lv_event_marker
@@ -8346,6 +9462,10 @@ set(_unit_test_names
     lv_ping_phase
     lv_dump_ping
     lv_dump_slow_tick
+    lv_pause_event_lines
+    lv_pause_line_player
+    lv_spec_feed_stalled
+    lv_spec_wait_message
     lv_time_fmt_sums
     lv_time_parse_sums
     lv_event_flash_sums
@@ -8478,6 +9598,9 @@ set(_unit_test_names
 # wbv_summary_capture is omitted for the same reason: it (re)writes the
 # committed tests/fixtures/wbv/*.summary files that wbv_fixture_summaries
 # compares against, via `WinBoloUnitTests --test wbv_summary_capture`.
+# wbvsummary_capture is omitted for the same reason: it (re)writes the
+# committed tests/fixtures/wbv/*.summary.json and *.tracks.json files that
+# wbvsummary_goldens compares against.
 
 # unit_test_names_match: every test registered in tests/unit/test_main.c
 # must be in _unit_test_names, so CTest runs it. Left out on purpose: the
@@ -8490,6 +9613,7 @@ set(_unit_test_on_demand
     spectator_seed_capture
     wbv_v2_capture
     wbv_summary_capture
+    wbvsummary_capture
 )
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
              "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/test_main.c")
@@ -8524,6 +9648,14 @@ endforeach()
 # A 4 MiB package over the loopback bulk channel is a few thousand pumps of
 # at least a millisecond each; give it room on a loaded machine.
 set_tests_properties(unit.loopback_script_upload_at_cap PROPERTIES TIMEOUT 180)
+# A player's pause run to its 2 minute limit is over 6000 pumps of two
+# clients; the same room.
+set_tests_properties(unit.loopback_player_pause_survives_time_limit
+                     PROPERTIES TIMEOUT 180)
+# Two clients through the lobby's start countdown, a player's pause, the
+# return-to-lobby countdown and the game-over hold: about 1500 pumps.
+set_tests_properties(unit.loopback_player_pause_vote_to_lobby
+                     PROPERTIES TIMEOUT 120)
 # A test that needs an input given on ask returns UT_SKIP_RC (test_harness.h)
 # without it, which CTest then shows as skipped.
 set_tests_properties(unit.lv_shell_owner_recording PROPERTIES SKIP_RETURN_CODE 77)
@@ -8575,9 +9707,12 @@ add_executable(WinBoloWbnTests
     tests/wbn/test_wbn_queue_cap.c
     tests/wbn/test_wbn_forced_update_full_queue.c
     tests/wbn/test_wbn_scenario_fields.c
+    tests/wbn/test_wbn_join_code_reply.c
     tests/wbn/test_wbn_announce.c
     tests/wbn/test_wbn_map_lookup_restarts_http.c
     tests/wbn/test_wbn_stop_during_lookup.c
+    tests/wbn/test_wbn_start_off_main_thread.c
+    tests/wbn/test_wbn_game_over.c
     src/bolo/global.c
     src/common/prefs.c
     src/common/prefs_doc.c
@@ -8661,6 +9796,12 @@ add_test(NAME wbn.scenario_fields
          COMMAND $<TARGET_FILE:WinBoloWbnTests> scenario_fields)
 set_tests_properties(wbn.scenario_fields PROPERTIES TIMEOUT 60)
 
+# What the server reads out of a client/verify_join_code reply: the key, a
+# key too long for a slot, and a name cut at a whole character. No network.
+add_test(NAME wbn.join_code_reply
+         COMMAND $<TARGET_FILE:WinBoloWbnTests> join_code_reply)
+set_tests_properties(wbn.join_code_reply PROPERTIES TIMEOUT 60)
+
 # server/announce: the host rule and the per-request URL, which touch no
 # network, then a hosted job against two listeners and a register followed by
 # both announces against one. Nothing is held: a few seconds each at most.
@@ -8688,6 +9829,44 @@ set_tests_properties(wbn.map_lookup_restarts_http PROPERTIES TIMEOUT 60)
 add_test(NAME wbn.stop_during_lookup
          COMMAND $<TARGET_FILE:WinBoloWbnTests> stop_during_lookup)
 set_tests_properties(wbn.stop_during_lookup PROPERTIES TIMEOUT 60)
+
+# httpCreate on a worker thread, as the sign-in check before a join makes it:
+# the preferences are left alone. Nothing is sent.
+add_test(NAME wbn.start_off_main_thread
+         COMMAND $<TARGET_FILE:WinBoloWbnTests> start_off_main_thread)
+set_tests_properties(wbn.start_off_main_thread PROPERTIES TIMEOUT 60)
+
+# server/game_over. The first builds request bodies and reads them back with
+# no network. The rest post a round's result and the session quit against one
+# listener and read the order they arrived in: on the worker, on the calling
+# thread with the worker gone, at shutdown, and across a rotation that waited
+# for a register. Three of them have the listener answer the first
+# server/game_over with a 500 and the last one with a 400. Nothing is held
+# but one register for 300 ms.
+add_test(NAME wbn.game_over_json
+         COMMAND $<TARGET_FILE:WinBoloWbnTests> game_over_json)
+set_tests_properties(wbn.game_over_json PROPERTIES TIMEOUT 30)
+add_test(NAME wbn.game_over_before_quit_queued
+         COMMAND $<TARGET_FILE:WinBoloWbnTests> game_over_before_quit_queued)
+set_tests_properties(wbn.game_over_before_quit_queued PROPERTIES TIMEOUT 60)
+add_test(NAME wbn.game_over_before_quit_on_caller
+         COMMAND $<TARGET_FILE:WinBoloWbnTests> game_over_before_quit_on_caller)
+set_tests_properties(wbn.game_over_before_quit_on_caller PROPERTIES TIMEOUT 60)
+add_test(NAME wbn.game_over_before_quit_goodbye
+         COMMAND $<TARGET_FILE:WinBoloWbnTests> game_over_before_quit_goodbye)
+set_tests_properties(wbn.game_over_before_quit_goodbye PROPERTIES TIMEOUT 60)
+add_test(NAME wbn.game_over_deferred_rotation
+         COMMAND $<TARGET_FILE:WinBoloWbnTests> game_over_deferred_rotation)
+set_tests_properties(wbn.game_over_deferred_rotation PROPERTIES TIMEOUT 60)
+add_test(NAME wbn.game_over_refused_not_repeated
+         COMMAND $<TARGET_FILE:WinBoloWbnTests> game_over_refused_not_repeated)
+set_tests_properties(wbn.game_over_refused_not_repeated PROPERTIES TIMEOUT 60)
+# A result still held when WinBolo.net is switched off (a register that got
+# no reply, or a teardown with it already off) is dropped, and the quit of
+# the next game registered in the same process carries no result.
+add_test(NAME wbn.game_over_dropped_when_switched_off
+         COMMAND $<TARGET_FILE:WinBoloWbnTests> game_over_dropped_when_switched_off)
+set_tests_properties(wbn.game_over_dropped_when_switched_off PROPERTIES TIMEOUT 60)
 
 # ---- Include-rule check: the scenario surface is invisible to a frontend --
 # src/bolo/scenario_api/ is on the include path of scenario_host, sim_owner
@@ -8860,10 +10039,6 @@ if(WB_FUZZ)
         src/logviewer/starts.c
         src/logviewer/shells.c
         src/logviewer/bolo_map.c
-        src/logviewer/screencalc.c
-        src/logviewer/screentank.c
-        src/logviewer/screenlgm.c
-        src/logviewer/screenbullet.c
         src/logviewer/sounddist.c
         src/logviewer/allience.c
         src/logviewer/labels.c
@@ -8893,6 +10068,23 @@ if(WB_FUZZ)
              COMMAND $<TARGET_FILE:fuzz_replay> -runs=0
                      ${WB_FUZZ_CORPUS_DIR}/replay ${WB_FUZZ_CRASH_DIR})
     set_tests_properties(fuzz.replay PROPERTIES TIMEOUT 120)
+
+    # wbvsummary describing a .wbv (lvSummaryRun). The same input as
+    # fuzz_replay, and seeded from its corpus, plus corpus/summary: inputs
+    # that carry an attribution.trk, and map files for the tool's --map
+    # (lvSummaryMapFile). Built from the tool's own source list
+    # (wbvsummary.cmake), so it links what the tool links and nothing more:
+    # no SDL, no bolo_static, no stubs.
+    add_executable(fuzz_summary tests/fuzz/fuzz_summary.c)
+    wbvsummary_add_sources(fuzz_summary "${CMAKE_SOURCE_DIR}")
+    target_compile_options(fuzz_summary PRIVATE -fcommon)
+    target_link_options(fuzz_summary PRIVATE -fsanitize=fuzzer)
+    set_flat_output(fuzz_summary "${CMAKE_BINARY_DIR}")
+    add_test(NAME fuzz.summary
+             COMMAND $<TARGET_FILE:fuzz_summary> -runs=0
+                     ${WB_FUZZ_CORPUS_DIR}/replay ${WB_FUZZ_CORPUS_DIR}/summary
+                     ${WB_FUZZ_CRASH_DIR})
+    set_tests_properties(fuzz.summary PROPERTIES TIMEOUT 120)
 
     # Tier 1 — the channel-mux frame parser (channelRecvFrame), the single
     # bounds-checked decode site the reliability rework collapsed every reliable

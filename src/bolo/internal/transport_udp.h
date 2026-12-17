@@ -39,6 +39,7 @@
 #include "gametype.h"
 #include "client_connect_state.h"
 #include "server_sim.h"      /* SubscriberHandle */
+#include "bot_host_machine.h" /* BotHostDynamicFlags */
 
 /* Forward declarations */
 struct ClientSim;
@@ -70,6 +71,41 @@ typedef struct {
 /* bit 2: client requests a tankless spectator connection rather than a tank
  * slot.  Branches the join handler to the spectator-accept path. */
 #define JOIN_FLAG_SPECTATOR         0x04
+/* bit 3: the joiner is a Bot Host bot connection for a bot seat the server
+ * already holds. JOIN_BOT_SLOT_TOKEN_LEN bytes of one-time token follow the
+ * address-proof cookie. The server binds the connection to the seat the token
+ * was issued for, without a roster join; it never takes a free seat. */
+#define JOIN_FLAG_BOT_SLOT          0x08
+/* bit 4: the joiner is a Bot Host control connection. A key
+ * (JOIN_BOT_HOST_KEY_LEN bytes), a slot count (1 byte), a host name
+ * (JOIN_BOT_HOST_NAME_LEN bytes) and the host's listen port (2 bytes,
+ * big-endian; left out by an older host) follow the cookie. Accepted only
+ * when the server runs with -bothostkey or -bothosts, the key matches (with
+ * a key) and the host is on the list (with a list). The connection holds no
+ * tank seat and is not shown to players. */
+#define JOIN_FLAG_BOT_HOST          0x10
+
+#define JOIN_BOT_SLOT_TOKEN_LEN     16
+#define JOIN_BOT_HOST_KEY_LEN       64
+#define JOIN_BOT_HOST_NAME_LEN      32
+/* A player's own Bot Host (the one inside a WinBolo client) adds to the Bot
+ * Host join, after the listen port: JOIN_BOT_HOST_PLAYER_MARK (1 byte), its
+ * player number (1 byte) and the CTRL_BOT_HOST_TICKET ticket the server sent
+ * that player (BOT_HOST_TICKET_LEN bytes). The ticket stands in for the key
+ * and the list: the server takes the host only while that player is
+ * connected and only from the player's address. */
+#define JOIN_BOT_HOST_PLAYER_MARK   0x50
+#define JOIN_BOT_HOST_PLAYER_LEN    (1 + 1 + 16)
+/* The dedicated server's own Bot Host child (ds_bot_child.h) joins the same
+ * way with this mark, a player number it does not use and the 16-byte
+ * secret the server gave it on its stdin in place of the ticket. The server
+ * takes it only from its own computer (a loopback address or one of its
+ * own addresses) and only with the secret of the child it started. */
+#define JOIN_BOT_HOST_DS_CHILD_MARK 0x51
+/* Most bot connections one Bot Host may offer. */
+#define BOT_HOST_MAX_SLOTS          MAX_TANKS
+/* Most Bot Host control connections one server holds at once. */
+#define MAX_BOT_HOSTS               8
 /* bit 5: this client can show the rejoin question. A Join (no
  * JOIN_FLAG_WANT_REJOIN) with this bit, while a rejoin record has the
  * name, is not seated: the server answers with a JOIN_REJECT that carries
@@ -92,6 +128,9 @@ typedef struct {
  * its accept handling off this sentinel; a player-join client sees it as an
  * out-of-range slot (>= MAX_TANKS) and rejects the accept. */
 #define SPECTATOR_ACCEPT_NO_SLOT    0xFFu
+/* JOIN_ACCEPT slot byte the server sends to a Bot Host control connection. The
+ * connection holds no tank seat, like a spectator, but is not one. */
+#define BOT_HOST_ACCEPT_NO_SLOT     0xFEu
 
 /* Cap on concurrent tankless spectator connections held transport-side in
  * spectators[], independent of the MAX_TANKS player slots.  The operator's
@@ -266,6 +305,12 @@ Transport transportUdpClientCreate(struct ClientSim *clientSim,
 
 /* Destroys a client-side UDP transport. */
 void transportUdpClientDestroy(Transport *t);
+
+/* Turns a new client transport into a Bot Host bot connection: its JOINs
+ * carry JOIN_FLAG_BOT_SLOT and the one-time token
+ * (JOIN_BOT_SLOT_TOKEN_LEN bytes) from the server's CTRL_BOT_HOST_ASSIGN.
+ * Call it right after the connect, before the first tick. */
+bool transportUdpClientSetBotSlotToken(Transport *t, const uint8_t *token);
 
 /* Returns the client join state (for UI to display connecting/error). */
 UdpClientJoinState transportUdpClientGetJoinState(Transport *t);
@@ -459,6 +504,10 @@ void transportUdpClientGetVoiceChannelStats(Transport *t, uint32_t *outSent,
                                             uint32_t *outRingDropped,
                                             uint32_t *outBudgetSkipped);
 
+/* The WinBolo.net server key held for the connected server, copied into
+ * out (outSize bytes); "" when there is none. Returns whether there is one. */
+bool transportUdpClientGetWbnServerKey(Transport *t, char *out, size_t outSize);
+
 /* Returns the server's reject reason string after a failed join.
  * Returns NULL if no reject reason is available. */
 const char *transportUdpClientGetJoinRejectReason(Transport *t);
@@ -483,6 +532,8 @@ const BYTE *transportUdpClientGetMapData(Transport *t, int *outLen);
  * by comparing against an earlier sample — the invalidation itself is a
  * transient that a polling observer can step over. */
 uint32_t transportUdpClientGetMapInvalidateCount(Transport *t);
+/* The serverTick of the newest snapshot taken (0: none yet). */
+uint32_t transportUdpClientGetNewestSnapshotTick(Transport *t);
 
 /* Returns map-download progress as 0..100. Returns 100 when nothing is
  * in flight (no buffer allocated yet, or zero-sized total — neither
@@ -579,6 +630,12 @@ typedef struct UdpServerClient {
     uint32_t lastPongSentMs;     /* SDL_GetTicks() when last PONG was sent */
     char countryCode[3];         /* ISO 3166-1 alpha-2 from GeoIP lookup */
     uint16_t inputsThisTick;     /* Inputs applied this tick cycle (for rate limiting) */
+    /* The newest input tick that came (any input in a packet, applied or
+     * not), and how many times it rose: the lockstep wait for the server's
+     * own Bot Host child (transportUdpServerLockstepWait) waits for a rise. */
+    uint32_t inputNewestTick;
+    bool     inputNewestHave;
+    uint32_t inputNewCount;
     bool wantRejoin;             /* Client requested rejoin (restore pills/bases) */
     uint8_t pingWarnStrikes;     /* consecutive pings >= warn threshold */
     uint8_t pingKickStrikes;     /* consecutive pings >= kick threshold */
@@ -613,16 +670,34 @@ typedef struct UdpServerClient {
                                   * serverSimReturnToLobby clears that flag
                                   * just before the rekey broadcast runs.
                                   * Cleared on disconnect/slot-reset. */
-    /* WEB (CLIENT_TYPE_WEB) join-code identity, verified ONCE per connection
-     * and re-stamped from here on later reauths.  The join_code expires at TTL
-     * (~300s, shorter than a round) and the server_key rotates between rounds,
-     * so re-verifying would fail; caching sidesteps both.  Zeroed at JOIN and
+    /* WEB (CLIENT_TYPE_WEB) join-code identity, cached from the first verify
+     * that succeeds.  WinBolo.net never consumes a join code and binds it to
+     * this server's address and port, so the code verifies again under every
+     * new server key: the server keeps it and re-verifies it to keep the code
+     * alive (it expires after 30 minutes without a verify) and to fetch the
+     * player_key each new game gives it.  player_name and is_logged_in never
+     * change for a code, so the identity is cached once.  Zeroed at JOIN and
      * on disconnect/slot-clear. */
     bool wbnWebIdentityCached;                  /* first WEB verify has succeeded */
     bool wbnWebIsLoggedIn;                      /* cached is_logged_in */
     char wbnWebName[PACKET_MAX_PLAYER_NAME];    /* cached WBN player_name */
     char wbnWebCountry[3];                      /* cached ISO-2 + NUL */
     int  wbnWebUserId;                          /* cached user_id, -1 when null */
+    char wbnWebJoinCode[WBN_JOIN_KEY_WIRE_LEN]; /* the code the REAUTH carried,
+                                                 * "" until one arrives */
+    bool wbnWebCodeDead;                        /* WinBolo.net answered 404:
+                                                 * the code is gone for good */
+    bool wbnWebKeyless;                         /* seated unverified because its
+                                                 * account was already seated
+                                                 * verified: no key, no
+                                                 * re-verify, no keyed events
+                                                 * for the rest of the
+                                                 * connection */
+    uint32_t wbnWebNextVerifyTick;              /* tick the keep-alive verify
+                                                 * is next due */
+    uint8_t  wbnWebRetries;                     /* verifies that failed in a
+                                                 * row before any succeeded;
+                                                 * see WBN_WEB_RETRY_LIMIT */
     /* Bit N set = this client has muted player N's voice. Only the voice
      * fan-out consults it; chat is never muted. Slots are recycled, so it is
      * cleared on disconnect. */
@@ -632,6 +707,12 @@ typedef struct UdpServerClient {
                                   * encodes via the codec table and unicasts
                                   * to this client.  SUBSCRIBER_HANDLE_INVALID
                                   * when no subscription is active. */
+    bool botSlot;                /* this connection is a Bot Host bot
+                                  * connection bound to the bot seat of the
+                                  * same index. It is not a player: it never
+                                  * joined the roster and is never counted,
+                                  * listed or announced. Cleared when the
+                                  * connection is released. */
 } UdpServerClient;
 
 /* The port the server's socket is actually bound to, valid once
@@ -662,6 +743,10 @@ void transportUdpServerSend(struct ServerSim *sim);
 
 /* Drain the recv thread's packet queue (use when recv thread is active). */
 void transportUdpServerDrainRecvQueue(struct ServerSim *sim);
+/* The packets that wait (the socket, or the recv thread's queue), with no
+ * new tick: the tick count, the cooldowns and the per-tick input count stay
+ * as they are. For a wait inside a tick (transportUdpServerLockstepWait). */
+void transportUdpServerRecvPacketsOnly(struct ServerSim *sim);
 
 /* Enable runtime network impairment on both the inbound (client->server)
  * and outbound (server->client) datagram paths from an impairment spec
@@ -719,6 +804,15 @@ int transportUdpServerGetSpectatorCount(void);
 /* Returns ping for a given player (0 if not connected). */
 uint16_t transportUdpServerGetClientPing(BYTE playerNum);
 
+/* The round trip in ms the server's lag-compensation ping estimate uses for
+ * a player (serverSimComputeLagCompTicks, used when the input has no view
+ * tick). A human: his ping, the same as transportUdpServerGetClientPing. A
+ * bot whose brain thinks on a remote Bot Host: that host's smoothed lag, so
+ * the bot gets the rewind a human that far away gets. Any other bot, or a
+ * host with no lag measured yet: 0. Only the rewind reads it; the ping shown
+ * for a bot stays 0. */
+uint16_t transportUdpServerGetLagCompPingMs(BYTE playerNum);
+
 /* Test seam: overwrite a connected slot's measured ping so the high-ping
  * enforcement path (transportUdpServerEnforcePing) can be driven
  * deterministically. Real RTT over the unit tests' loopback socket is ~0ms and
@@ -731,6 +825,11 @@ void transportUdpServerSetClientPingForTest(BYTE playerNum, uint16_t pingMs);
  * this tick, so the sweep stops deferring to it. Lets a case reach the
  * lapsed-hold path without running WBN_REAUTH_HOLD_TICKS ticks of clock. */
 void transportUdpServerExpireReauthHoldForTest(BYTE playerNum);
+
+/* Test seam: makes a web slot's join-code keep-alive verify due on this
+ * tick, so a case reaches it without running WBN_WEB_REVERIFY_TICKS ticks
+ * of clock. */
+void transportUdpServerDueWebReverifyForTest(BYTE playerNum);
 
 /* Test seam: makes the WinBolo.net check of a rejoin into a locked game
  * run as if WinBolo.net runs: a fake server key, and verify jobs that only
@@ -838,6 +937,137 @@ void transportUdpServerOnGameStart(struct ServerSim *sim);
  * gate on sim->tick because that field stops advancing during countdown
  * and gameOver states). */
 uint32_t transportUdpServerGetTickCount(void);
+
+/* Bot Host. SetBotHostKey turns Bot Host connections on with this key (an
+ * empty key turns them off) and hands the bot manager the hooks for seats
+ * whose brains run on a host. PrintBotHosts writes one line per connected
+ * host to stdout for the info and status commands. */
+bool transportUdpServerSetBotHostKey(struct ServerSim *sim, const char *key);
+/* -bothosts: the Bot Hosts this server may use, "ip[:port],..." or a file of
+ * them (see botHostAddrListLoad). The port is the host's listen port
+ * (BOT_HOST_DEFAULT_LISTEN_PORT when left out). Turns Bot Host connections
+ * on as a key does. False when the list cannot be read or a host name does
+ * not resolve. */
+bool transportUdpServerSetBotHostList(struct ServerSim *sim, const char *arg);
+/* The players' own Bot Hosts (on unless -noplayerbothosts): each player is
+ * sent a ticket, and the Bot Host inside that player's client joins with it
+ * in place of a key. Turns Bot Host connections on as a key does. */
+void transportUdpServerSetPlayerBotHosts(struct ServerSim *sim, bool on);
+/* The server's own Bot Host child (src/server/ds_bot_child.c). Begin
+ * makes a new secret of BOT_HOST_TICKET_LEN bytes (the child joins with
+ * it, JOIN_BOT_HOST_DS_CHILD_MARK) and turns Bot Host connections on. False when no secret can be made.
+ * End forgets the secret and drops the child: its bots come back
+ * in-process. GiveUp is for a child that will not start again: the server
+ * no longer wants it, so Bot Host connections are on only when the key,
+ * the list or the players' own hosts want them, and the join rate limit
+ * applies to this computer again. Connected: the child is joined now. */
+bool transportUdpServerDsChildBegin(struct ServerSim *sim,
+                                    uint8_t *secretOut);
+void transportUdpServerDsChildEnd(struct ServerSim *sim, const char *why);
+void transportUdpServerDsChildGiveUp(struct ServerSim *sim);
+bool transportUdpServerDsChildConnected(void);
+/* Lockstep with the child (bot_host_lockstep.h). After the snapshot send,
+ * Arm keeps the input count of each seat the child runs. Before the next
+ * sim tick, Wait takes packets until each of these seats sent a new move,
+ * or until the wait time (-bothost-child-wait-ms; 0: no wait). A move
+ * that comes later takes the late-input rule of every player (the jitter
+ * buffer and the stall-advance). Wait returns the ms it waited. */
+#define TRANSPORT_UDP_LOCKSTEP_WAIT_MS_DEFAULT 15
+/* The most -bothost-child-wait-ms takes: below the 20 ms tick. */
+#define TRANSPORT_UDP_LOCKSTEP_WAIT_MS_MAX 18
+void transportUdpServerSetLockstepWaitMs(int ms);
+int transportUdpServerGetLockstepWaitMs(void);
+void transportUdpServerLockstepArm(struct ServerSim *sim);
+double transportUdpServerLockstepWait(struct ServerSim *sim);
+void transportUdpServerLockstepStats(uint32_t *armed, uint32_t *met,
+                                     uint32_t *late, double *waitMs);
+/* Placement: a host of smallSlots slots or fewer counts bias slots fewer,
+ * so it fills a little later (-bothost-small-slots, -bothost-small-bias).
+ * A negative value keeps that default (BOT_HOST_SMALL_SLOTS_DEFAULT,
+ * BOT_HOST_SMALL_BIAS_DEFAULT in bot_host_link.h). */
+void transportUdpServerSetBotHostPlacement(int smallSlots, double bias);
+/* The lag rules of the bot placement (BotHostPlaceLag in bot_host_link.h):
+ * refMs (0: lag not counted) and maxMs (0: no ceiling); below 0: the
+ * default. */
+void transportUdpServerSetBotHostLag(int refMs, int maxMs);
+/* The overrun move of the bot placement (BotHostOverrunCfg in
+ * bot_host_link.h). Each value below 0 keeps its default. */
+typedef struct {
+    double pct;          /* the target rate in percent; 0: the check is off */
+    double emergencyPct; /* the emergency rate in percent; 0: no emergency */
+    double gain;         /* the target rate part for each move of a bot */
+    double stayFactor;   /* the stay time grows by this for each move */
+    int staySecs;        /* the stay time after the first move */
+    int windowSecs;      /* the time the rate is counted over */
+    int stepSecs;        /* at most one move per host in this time */
+    int stepMinSecs;     /* the shortest wait, for a rate far over */
+    int freeBatch;       /* 1: low free CPU gives up to n bots a step */
+    int freeSampleSecs;  /* the free CPU sample time */
+    int freeHistorySecs; /* the free CPU history kept */
+} BotHostOverrunFlags;
+void transportUdpServerSetBotHostOverrun(const BotHostOverrunFlags *f);
+/* Dynamic bot slots: BotHostDynamicFlags (bot_host_machine.h). */
+void transportUdpServerSetBotHostDynamic(const BotHostDynamicFlags *f);
+/* Writes what the placement measured and chose into the round log (.wbv)
+ * as log_BotHostData records (bothost_record.h). Off by default. */
+void transportUdpServerSetBotHostRecord(bool on);
+/* -bothost-spread-even: the old proportional spread of the bot placement,
+ * which also moves bots between good hosts to even out their counts and
+ * lag. Off by default: a bot stays where it runs well
+ * (botHostPlaceRebalanceKeep in bot_host_link.h). */
+void transportUdpServerSetBotHostSpreadEven(bool on);
+/* -bothost-enforce-server-limit <0|1>: 1 (the default), the placement puts
+ * no bot on the server past its own slots, and a bot past them moves to a
+ * good Bot Host with a slot. No bot is held: with no such host every bot
+ * runs on the server, and the players are told once that the bots may play
+ * worse. 0, the placement puts bots on the server past its slots, as
+ * before. */
+void transportUdpServerSetBotHostEnforceServerLimit(bool on);
+/* -bothost-code official|custom. Official (false, the default): the
+ * server sends no brain file to any Bot Host and places a bot only on a host
+ * whose install holds its brain, file for file. Custom (true): hosts
+ * download the server's brain files, as before. */
+void transportUdpServerSetBotHostCode(bool custom);
+/* -bothost-nomove: no bot moves between places while a game runs; each bot
+ * is placed once (BotHostNoMove in bot_host_link.h). Off by default. */
+void transportUdpServerSetBotHostNoMove(bool on);
+/* -bothost-slots name=N: the most slots Bot Host `name` (its listed name,
+ * or the player's name for a player's own host) is given, locked for the
+ * lobby. Once per host; several flags are allowed. False, with the reason
+ * in err, for bad input. */
+bool transportUdpServerAddBotHostSlots(const char *arg, char *err,
+                                       size_t errSz);
+/* The lobby's slot override of Bot Host row `row` (LST_BOT_HOST_SLOTS):
+ * value 0 up to the slots the host reports, or 0xFF for none; player is
+ * the player who set it. Only for a player's own host, by that player: a
+ * dedicated host's Max slots is its own --slots-max. */
+enum {
+    BOT_HOST_SLOT_SET_OK = 0,
+    BOT_HOST_SLOT_SET_LOCKED,    /* -bothost-slots locks the row */
+    BOT_HOST_SLOT_SET_INVALID,   /* above the host's slots, or no such row */
+    BOT_HOST_SLOT_SET_NOT_OWNER, /* only a player's own host, by that player */
+    BOT_HOST_SLOT_SET_FLOOR,     /* below the row's slot floor: its extra
+                                  * bots have no room elsewhere */
+};
+struct ServerSim;
+int  serverBotHostSetSlotOverride(struct ServerSim *sim, int row, int value,
+                                  int player);
+void transportUdpServerPrintBotHosts(void);
+
+/* -brain-debug session blocks, for the Bot Hosts' recordings: RecOpen when
+ * a block opens (dir is "debug_sessions/<name>", tick the server tick),
+ * RecClose when it closes. The hosts record their bots into a folder of the
+ * same name and send it after the game; the server merges it into dir. */
+void transportUdpServerRecOpen(const char *dir, uint32_t tick);
+void transportUdpServerRecClose(void);
+/* Console: "cleardebug" deletes debug_sessions/ except the open block and
+ * tells every Bot Host, now and when it next connects, to delete its
+ * recordings of this server. "brainmerge <session dir> <host dir>" merges a
+ * host's recordings by hand. Each writes one line into msg; false on a
+ * refusal or failure. */
+bool transportUdpServerClearDebug(char *msg, size_t msgLen);
+bool transportUdpServerBrainMerge(const char *sessionDir, const char *hostDir,
+                                  char *msg, size_t msgLen);
 
 /* Refresh the server's compressed map data and re-prime each connected
  * client for download (resend JOIN_ACCEPT, reset chunk tracking).
@@ -954,7 +1184,15 @@ uint64_t transportUdpServerGetClientConnId(BYTE playerNum);
  * caller then falls back to an IP:port lookup). On a match from a source
  * address that differs from the slot's stored one, *outRehome is set true so
  * the caller re-homes the slot. A pure read of the client table — it does not
- * mutate, so the match-and-rehome decision is testable in isolation. */
+ * mutate, so the match-and-rehome decision is testable in isolation.
+ *
+ * A Bot Host bot connection (botSlot) is never re-homed: a match from another
+ * address returns UDP_SERVER_CONN_ID_REFUSED, and the caller drops the packet
+ * with no IP:port fallback. A connId is not a secret, and whoever a bot's
+ * slot is re-homed to drives that bot's tank and is sent its snapshots. A
+ * host whose address really changed loses the connection and the bot goes
+ * back to the server. */
+#define UDP_SERVER_CONN_ID_REFUSED (-2)
 int transportUdpServerFindByConnId(const UdpServerClient *clients,
                                    uint64_t connId,
                                    const BoloAddr *fromAddr,
@@ -1185,10 +1423,13 @@ bool transportUdpServerGetSpectatorCountdown(int s, uint32_t *outRemaining);
  * window keeps draining without a real spectator channel endpoint. */
 void transportUdpServerTestSpectatorAckBulk(int s);
 /* Read a spectator's CHANNEL_CONTROL send sequence (nextSeq). The deliver
- * allowlist (serverSpectatorDeliverControl) is the only writer of that channel
- * for a live spectator, so a test can publish one control event and check
- * whether this advanced (event passed) or held (event dropped). Returns 0 for
- * an invalid slot. */
+ * allowlist (serverSpectatorDeliverControl) is the only bus writer of that
+ * channel for a live spectator, so a test can publish one control event and
+ * check whether this advanced (event passed) or held (event dropped). Outside
+ * the bus the server also writes the countdown, a channel reset on a lobby map
+ * re-arm, and CTRL_PAUSE_STATE when the pause state changes (or a spectator
+ * connects while a pause is on) and every 2 seconds while the game is
+ * paused; with no pause on and no map change, those leave it alone. Returns 0 for an invalid slot. */
 uint32_t transportUdpServerGetSpectatorControlSeq(int s);
 
 /* Player-slot peer of the above: read a connected client's CHANNEL_CONTROL
