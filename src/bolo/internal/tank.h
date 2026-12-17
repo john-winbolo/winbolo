@@ -270,6 +270,40 @@ typedef struct {
     BYTE right;
 } TankBoundingBox;
 
+/* The pure parts of a tank's push and building nudge, shared by the engine
+ * (tankShellKnockback, tankMoveUnified) and the brain's c-sim
+ * (brain_worldsim.c) so the two cannot drift. Each takes the rule values it
+ * reads; the engine passes sim->rules, the brain its BrainRules copy. */
+
+/* Whether the square at (x, y) stops a tank; sets the BumpInfo flags it
+ * finds (firstBump: the first pass, when the boat and shore flags count). */
+typedef bool (*TankSolidFn)(void *ctx, WORLD x, WORLD y, bool firstBump,
+                            BumpInfo *bumptype);
+
+/* The push a shell hit sets (tankKnockbackPush). */
+typedef struct {
+    int32_t bumpX, bumpY;
+    double  slideX, slideY, slideRetention;
+} TankPush;
+
+int32_t tankBumpStep(int32_t bump);
+int32_t tankBumpDecay(int32_t bump, int32_t shift);
+int tankStepSlide(double *remaining, double retention);
+void tankKnockbackPush(int slideMac, int slideStep, int fullArmour,
+                       int armourBonus, int decayShift, TURNTYPE angle,
+                       BYTE armourBefore, TankPush *out);
+BumpInfo tankNudgeMacCore(TURNTYPE angle, int maxNudges, WORLD *x, WORLD *y,
+                          TankSolidFn solid, void *ctx);
+BumpInfo tankNudgeCircleCore(int hitRadius, int maxNudges, WORLD *x, WORLD *y,
+                             TankSolidFn solid, void *ctx);
+BumpInfo tankNudgeCore(bool collisionMac, int hitRadius, TURNTYPE angle,
+                       int maxNudges, WORLD *x, WORLD *y,
+                       TankSolidFn solid, void *ctx);
+BumpInfo tankNudgeAndGlide(bool collisionMac, int hitRadius, float wallGlide,
+                           TURNTYPE angle, int maxNudges,
+                           int xAmount, int yAmount, WORLD *x, WORLD *y,
+                           TankSolidFn solid, void *ctx);
+
 /* Collision constants */
 #define TANK_COLLISION_DISTANCE   256    /* Tank-to-tank overlap distance (1 map square in WORLD units) */
 #define TANK_NUDGE_THRESHOLD      96     /* X vs Y axis nudge priority threshold in WORLD units */

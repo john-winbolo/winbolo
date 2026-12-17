@@ -127,6 +127,27 @@ typedef struct {
      * in milliseconds. Updated every botManagerTick. Surfaced via
      * botManagerGetLastThinkMs so HUDs / perf graphs can read it. */
     double          lastThinkMs;
+    /* -brain-model-clock only (zero otherwise): the model ms of the most
+     * recent think (the brain reads it as brain.lastThinkMs), the model
+     * clock at that think's end in ns (the next think starts at or after
+     * it), and the brain's double take part count after it (log only). */
+    double          mcLastModelMs;
+    uint64_t        mcEndNs;
+    double          mcDblParts;
+    /* The last budget kill was the model kill (1), or the wall deadline
+     * (0: the real kill, or with the model clock on the 1000 ms hang stop).
+     * Set by brainBudgetHook on the worker, read after the join. */
+    int             killByModel;
+    /* The brain clock (brainClockUs) when the last think's Lua call returned,
+     * and the C time after that return up to the think's end, in us. The
+     * next think gets both (brain.last_ret_us, brain.last_post_us) beside
+     * its own kill deadline (brain.deadline_us). Written by the bot's worker
+     * only, like lastThinkMs. */
+    double          lastRetUs;
+    double          lastPostUs;
+    /* The last think's C time before its Lua call, in parts (log only;
+     * brain.gap_*, luaBrainSetGap). Written by the bot's worker only. */
+    LuaBrainGap     lastGap;
     /* Number of ticks this bot's think exceeded targetMs * 1.5. Counts
      * every overrun; see lastOverrunWarnTick for the rate-limited log.
      * Reset at each round start (botManagerOnGameStart) and when a parked
@@ -191,7 +212,47 @@ typedef struct {
      * needs no lock. The gap it enforces is BOT_PING_MIN_GAP_TICKS; the
      * server's own ping rate limit still applies after it. */
     uint32_t        lastPingTick;
+    /* -brain-lag-ms state (test only): the snapshots and brain maps this
+     * bot has been sent but not yet "received", and the inputs it has sent
+     * that have not yet "arrived". NULL when the option is off, which is
+     * every real game. Owned here; freed by botTearDownRunner. */
+    struct BotLagState *lag;
+    /* The pinned tier line (-brain-tier, -brain-tier-player) was written to
+     * stderr for this bot this round. Cleared at each round start, so the
+     * line comes once per bot per game. */
+    bool            tierPinLogged;
 } BotContext;
+
+/* The host tier (CAPACITY_HOST_TIER in the GoalHunter constants): one
+ * capacity tier for every bot this host runs. Fed each tick with the average
+ * over the bots of think ms / target ms; botManagerHostTierStep smooths it
+ * and moves the tier at most 1 step per dropHoldS (down) and only after
+ * raiseHoldS with no drop condition (up). Passed to each brain as
+ * brain.host_tier. */
+typedef struct {
+    int      tier;           /* 1..10; anything else means "not set up yet" */
+    double   ratioEwma;      /* smoothed average think ms / target ms */
+    bool     seeded;         /* ratioEwma holds a value */
+    bool     dropped;        /* lastDropTick holds a value */
+    uint32_t lastDropTick;   /* game tick of the last drop */
+    uint32_t calmSinceTick;  /* last tick with a drop condition, or of the last raise */
+    /* Cheaper-only (cfg->cheaperOnly): the smoothed ratio measured while the
+     * host ran at each tier (index 1..10), and whether it has a value. */
+    double   tierRatio[11];
+    bool     tierSeen[11];
+} BotHostTier;
+
+/* The host tier's rule values. A brain sends them (brain.host_drop_hold_s,
+ * host_raise_hold_s, host_drop_ratio, host_raise_ratio); these are the
+ * defaults when no brain has. */
+typedef struct {
+    double dropHoldS;   /* seconds between two drops (1) */
+    double raiseHoldS;  /* seconds with no drop condition before a raise (10) */
+    double dropRatio;   /* drop condition: smoothed ratio over this (1.2) */
+    double raiseRatio;  /* raise only with the smoothed ratio under this (0.7) */
+    double cheaperOnly; /* != 0: a drop must be cheaper (CAPACITY_DROP_CHEAPER_ONLY, 1) */
+    double cheaperMin;  /* "cheaper" = at least this fraction lower (0.05) */
+} BotHostTierCfg;
 
 /* Per-bot scratch carried across the three within-tick stages
  * (snapshot/sync, brain tick, input dispatch). One instance per bot
@@ -331,10 +392,18 @@ typedef struct BotManager {
     double       lastSerialMs;
 
     /* Wall-clock cost of the most recent dispatched brain-think stage, in
-     * milliseconds. Set per-tick at the end of botManagerTick; reserved
-     * for future refinements (e.g. computing the EWMA from the full
-     * serverInstanceTick instead of approximating it via kReservedSimMs). */
+     * milliseconds. Set per-tick at the end of botManagerTick. The frame
+     * recorder (botManagerRecordFrameMs) takes it off the whole frame's
+     * work to get the frame's non-brain ms for the sim reserve. */
     double       lastBrainPhaseMs;
+    /* Sim reserve (-brain-sim-reserve auto): the envelope of the non-brain
+     * ms per frame (whole frame work minus the brain dispatch: sim, serial,
+     * network, mutex). Up at once to a bigger frame, down 2% per frame
+     * toward a smaller one. reserveFrames counts the frames recorded since
+     * the round start; the first BOT_SIM_RESERVE_WARMUP_FRAMES use the
+     * fixed 6 ms while the envelope collects data. */
+    double       nonBrainEnvMs;
+    uint32_t     reserveFrames;
     /* EWMA of the brain-think stage cost (ms). Display-only — the budget
      * formula reads serialMsEwma, not this. */
     double       brainPhaseMsEwma;
@@ -343,11 +412,34 @@ typedef struct BotManager {
      * before dispatch so the input-send overrun check and any future server
      * info command can read the same number the brains were given. */
     double       lastTargetMs;
+    /* The sim reserve that lastTargetMs kept back (same tick). */
+    double       lastReserveMs;
+
+    /* The DS frame's start (SDL performance counter), set by the host
+     * through botManagerSetFrameStart just before the frame's sim tick and
+     * taken (then zeroed) by botManagerTick. 0 = not set this frame; the
+     * tick then uses its own start. */
+    uint64_t     frameStartCounter;
+    /* After-think GC moved out of the think jobs (bots > runners): the
+     * frame deadline the GC run works to. Written by the producer before
+     * the GC run, read by its jobs. */
+    bool         deferGc;
+    uint64_t     gcDeadlineCounter;
 
     BotJobCtx    jobs[MAX_TANKS];
     int          jobIndices[MAX_TANKS];
+    /* jobIndices in dispatch order: longest last think first, ties by
+     * slot. Only the pool reads it; every serial stage walks jobIndices. */
+    int          dispatchOrder[MAX_TANKS];
 
     void       (*preThinkHook)(int playerNum);
+
+    /* The host tier for all bots on this host (see BotHostTier). Set back to
+     * tier 10 at each round start. hostCfg holds the values the first brain
+     * that sent them sent (hostCfgSet), else the defaults. */
+    BotHostTier    hostTier;
+    BotHostTierCfg hostCfg;
+    bool           hostCfgSet;
 } BotManager;
 
 /*********************************************************
@@ -563,6 +655,17 @@ bool botManagerAddBot(struct ServerSim *sim, BYTE playerNum,
  * a path. */
 bool botManagerSetBrainIdx(struct ServerSim *sim, BYTE playerNum,
                            uint8_t brainIdx);
+
+/*********************************************************
+ *NAME:          botRunnerCollectGarbage
+ *PURPOSE:
+ *  After a bot's think (and the pool capture), run Lua
+ *  collection in the time left before the bot's think
+ *  deadline, for a brain that set BRAIN_GC_MODE = "slack"
+ *  (brain_gc.h). Call on the thread that ran the think.
+ *  For any other brain it only samples the heap.
+ *********************************************************/
+void botRunnerCollectGarbage(BotContext *bot);
 
 /*********************************************************
  *NAME:          botManagerTick
@@ -935,11 +1038,17 @@ double botManagerGetLastThinkMs(const struct ServerSim *sim, BYTE playerNum);
 /*********************************************************
  *NAME:          botManagerComputePerBotTargetMs
  *PURPOSE:
- *  Returns the per-bot brain-tick budget for the next
- *  tick, in milliseconds, given the currently active bot
- *  count. Folds in an EWMA of recent serial-stage cost so
- *  the budget tightens when the rest of the tick gets
- *  busier and loosens when it doesn't.
+ *  Returns the per-bot brain-tick budget estimate, in
+ *  milliseconds, for the given bot count, with the fixed
+ *  6 ms sim reserve. This is the figure for bot-count
+ *  estimates (the lobby's bot host rows): it does not move
+ *  with the live sim reserve, so an estimate does not jump
+ *  after a round. The target the brains are given each
+ *  tick uses the live reserve (-brain-sim-reserve) instead;
+ *  read it from botManagerGetPoolStats / GetBotInfo.
+ *  Folds in an EWMA of recent serial-stage cost so the
+ *  budget tightens when the rest of the tick gets busier
+ *  and loosens when it doesn't.
  *
  *  Producer-thread only — reads the EWMA without
  *  synchronisation. Returns the full tick target if the
@@ -950,6 +1059,18 @@ double botManagerGetLastThinkMs(const struct ServerSim *sim, BYTE playerNum);
  *********************************************************/
 double botManagerComputePerBotTargetMs(const struct ServerSim *sim,
                                        int activeBots);
+
+/*********************************************************
+ *NAME:          botManagerSetFrameStart
+ *PURPOSE:
+ *  The host gives the start of this frame (an SDL
+ *  performance counter) before the frame's sim tick. When
+ *  bots are more than runners, the after-think GC runs
+ *  after all thinks, up to 20 ms from this start minus the
+ *  2 ms safety margin. Without it the tick uses its own
+ *  start. Producer thread only.
+ *********************************************************/
+void botManagerSetFrameStart(struct ServerSim *sim, uint64_t counter);
 
 /*********************************************************
  *NAME:          botManagerSetSlowMoDebug / botManagerGetSlowMoDebug
@@ -976,6 +1097,51 @@ void botManagerSetSlowMoDebug(int on);
 int  botManagerGetSlowMoDebug(void);
 
 /*********************************************************
+ *NAME:          botManagerSetModelClock
+ *PURPOSE:
+ *  -brain-model-clock <profile> (measurement runs only). The brain's
+ *  clocks (clock_us, os.clock, brain.lastThinkMs, brain.targetMs) read
+ *  MODEL time made from the C work counts and the cost table
+ *  (brain_cost_table.h) x the profile's speed, so a seeded game is the
+ *  same game on any PC and any -threads, and the brain plans as on the
+ *  profile's host. The caller also turns on slow-mo (no truncation, no
+ *  crash kick). Returns 0 for an unknown profile. Process-global; set
+ *  before any brain loads. Off by default.
+ *********************************************************/
+int  botManagerSetModelClock(const char *profile);
+int  botManagerGetModelClockOn(void);
+/* The profile names, comma separated, for help and errors. */
+const char *botManagerModelClockProfiles(void);
+
+/*********************************************************
+ *NAME:          botManagerSetModelKill
+ *PURPOSE:
+ *  -brain-model-kill on|off (with -brain-model-clock only). On: the
+ *  budget hook kills a think when its MODEL elapsed time reaches the
+ *  model target (brain.targetMs), the same rule as the real kill on wall
+ *  time, through the same tick_budget_exceeded path (brain.wasKilled next
+ *  tick, overrun count, killbot.log). Model time only, so it is
+ *  deterministic. Default: on when the model clock is on. Off: model runs
+ *  as before (no think is killed). Returns 0 for a bad spec.
+ *  Process-global. botManagerGetModelKillOn is 1 only with the model
+ *  clock on and the kill not turned off.
+ *********************************************************/
+int  botManagerSetModelKill(const char *spec);
+int  botManagerGetModelKillOn(void);
+/* The model kill limit in ns for a model target in ms (rounded); 0 for a
+ * target <= 0. */
+uint64_t botManagerModelKillLimitNs(double targetMs);
+/* 1 when a think with this model elapsed ns is at or past the limit; never
+ * for limit 0 (the model kill is off). */
+int  botManagerModelKillDue(uint64_t elapsedNs, uint64_t limitNs);
+/* The model kill's share of the fixed think cost, in ps, after hookFires
+ * budget hook fires (1000 Lua instructions each): the fixed cost (the dead
+ * one for a dead tank) x hookFires / the typical fire count of a think,
+ * rounded down, and the whole fixed cost from that count on. 0 at 0 fires.
+ * The model ms the brain reads always has the whole fixed cost. */
+uint64_t botManagerModelFixedSoFarPs(uint32_t hookFires, int dead);
+
+/*********************************************************
  *NAME:          botManagerSetBrainTierOverride
  *PURPOSE:
  *  Pin every brain's capacity tier to `tier` (1..10); 0 restores
@@ -991,6 +1157,41 @@ int  botManagerGetSlowMoDebug(void);
  *********************************************************/
 void botManagerSetBrainTierOverride(int tier);
 int  botManagerGetBrainTierOverride(void);
+
+/*********************************************************
+ *NAME:          botManagerSetBrainTierPlayer
+ *PURPOSE:
+ *  Test only (-brain-tier-player <player>:<tier>): pin one player's
+ *  capacity tier to `tier` (1..10) for the whole game; 0 clears it.
+ *  `player` is the 0-based player number the server logs print
+ *  ("bot N"). Wins over -brain-tier and over the host tier for that
+ *  player. Returns false for a player or tier out of range.
+ *
+ *  Process-global (a debug toggle, not per-sim game state).
+ *********************************************************/
+bool botManagerSetBrainTierPlayer(int player, int tier);
+int  botManagerGetBrainTierPlayer(int player);
+
+/*********************************************************
+ *NAME:          botManagerHostTierReset / botManagerHostTierStep
+ *PURPOSE:
+ *  The host tier rule as pure functions (unit tested).
+ *  Reset: tier 10, no history, calm from `tick`.
+ *  Step: feed one tick's average think ms / target ms. The
+ *  smoothed ratio (0.8 old + 0.2 new) over cfg->dropRatio is a
+ *  drop condition: it drops 1 step if cfg->dropHoldS has passed
+ *  since the last drop. With cfg->cheaperOnly, the ratio is also
+ *  smoothed per tier, and tier t drops to t-1 only when t-1 is at
+ *  least cfg->cheaperMin lower than t; a t-1 with no value yet
+ *  counts as cheaper only if the step down to t was itself cheaper
+ *  (or t is 10). A drop that is not cheaper does not happen and
+ *  does not start the drop hold. Under cfg->raiseRatio, with no drop
+ *  condition for cfg->raiseHoldS, it raises 1 step. Holds are in
+ *  game ticks, 50 per second. Returns the tier.
+ *********************************************************/
+void botManagerHostTierReset(BotHostTier *h, uint32_t tick);
+int  botManagerHostTierStep(BotHostTier *h, const BotHostTierCfg *cfg,
+                            double ratio, uint32_t tick);
 
 /*********************************************************
  *NAME:          botManagerSetBrainLuaSeed
@@ -1009,6 +1210,29 @@ int  botManagerGetBrainTierOverride(void);
  *********************************************************/
 void botManagerSetBrainLuaSeed(long seed);
 long botManagerGetBrainLuaSeed(void);
+
+/*********************************************************
+ *NAME:          botManagerSetBrainLagMs
+ *PURPOSE:
+ *  Test only (-brain-lag-ms). Make every in-server brain play as a
+ *  client with this round trip: it sees snapshots (and its terrain)
+ *  half a round trip late, its inputs reach the server half a round
+ *  trip late, it predicts its own tank like a UDP client, its inputs
+ *  carry viewTick so its shots get the rewind a client with that view
+ *  age gets, and info.ping_ms is the round trip. 0 (the default) is
+ *  the zero-lag path, unchanged. Clamped to 0..BOT_LAG_MAX_RTT_MS.
+ *  Call before any bot is added. Process-global, like the seed.
+ *********************************************************/
+#define BOT_LAG_MAX_RTT_MS 600
+void botManagerSetBrainLagMs(int rttMs);
+int  botManagerGetBrainLagMs(void);
+
+/* Splits a round trip into whole 20 ms frames: the total is the round
+ * trip rounded to the nearest frame (half up), the down leg (snapshot
+ * age) takes the smaller half and the up leg (input delay) the rest.
+ * 60 ms = 1 down + 2 up, 150 ms = 4 + 4. Negative counts as 0; above
+ * BOT_LAG_MAX_RTT_MS counts as the maximum. Pure. */
+void botLagSplitFrames(int rttMs, int *downFrames, int *upFrames);
 
 /*********************************************************
  *NAME:          botManagerFlushBrainLogs
@@ -1045,6 +1269,71 @@ void botManagerFlushBrainLogs(struct ServerSim *sim);
  *       serial stages (snapshot/sync + input send).
  *********************************************************/
 void botManagerRecordSerialMs(struct ServerSim *sim, double ms);
+
+/*********************************************************
+ *NAME:          botManagerSetSimReserve
+ *PURPOSE:
+ *  -brain-sim-reserve auto|<ms> (process-global). The ms
+ *  the per-bot target keeps back for the frame's non-brain
+ *  work (sim, serial, network, mutex).
+ *  "auto" (the default): reserve = clamp(1.5 x env + 0.5,
+ *  1, 6) ms, env = the envelope of the measured non-brain
+ *  ms per frame (up at once, down 2% per frame); 6 ms for
+ *  the first 50 frames of a round. Under the model clock,
+ *  "auto" is a fixed reserve per profile with no wall-clock
+ *  measurement: clamp(1.5 x 300 us x speed + 500 us,
+ *  1000 us, 6000 us).
+ *  "<ms>": that fixed reserve, live and model alike ("6" is
+ *  the old fixed reserve). 0..20.
+ *
+ *RETURNS:
+ *  1 on success, 0 if the text is neither auto nor a ms
+ *  value in range.
+ *********************************************************/
+int  botManagerSetSimReserve(const char *spec);
+
+/*********************************************************
+ *NAME:          botManagerRecordFrameMs
+ *PURPOSE:
+ *  Feed the sim reserve envelope with one running frame's
+ *  whole work ms (no sleep to the next frame). The frame's
+ *  non-brain ms is that minus the frame's brain dispatch
+ *  ms (lastBrainPhaseMs). Producer thread only, once per
+ *  frame that ran the bot tick.
+ *********************************************************/
+void botManagerRecordFrameMs(struct ServerSim *sim, double frameWorkMs);
+
+/*********************************************************
+ *NAME:          botManagerGetSimReserveMs
+ *PURPOSE:
+ *  The sim reserve the next target uses, in ms: the model
+ *  reserve under the model clock, else the live one.
+ *********************************************************/
+double botManagerGetSimReserveMs(const struct ServerSim *sim);
+
+/*********************************************************
+ *NAME:          botManagerSimReserveEnvStep
+ *PURPOSE:
+ *  One envelope step (pure; for tests): up at once to a
+ *  bigger sample, else down 2% of the gap.
+ *********************************************************/
+double botManagerSimReserveEnvStep(double env, double sampleMs);
+
+/*********************************************************
+ *NAME:          botManagerSimReserveFromEnv
+ *PURPOSE:
+ *  reserve = clamp(1.5 x env + 0.5, 1, 6) ms (pure).
+ *********************************************************/
+double botManagerSimReserveFromEnv(double envMs);
+
+/*********************************************************
+ *NAME:          botManagerModelSimReserveUs
+ *PURPOSE:
+ *  The model clock's auto reserve in us for a profile
+ *  speed (pure, integer): clamp(450 x speedMilli / 1000 +
+ *  500, 1000, 6000).
+ *********************************************************/
+uint32_t botManagerModelSimReserveUs(uint32_t speedMilli);
 
 /*********************************************************
  *NAME:          botManagerHasAnyBot

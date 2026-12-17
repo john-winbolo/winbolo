@@ -152,6 +152,11 @@ typedef struct {
                                        * (tutorial, gym, bg_game, braintest,
                                        * headless --fast). Mutually exclusive
                                        * with lobbyEnabled. */
+  bool           teamSidesNoLobby;    /* -teamsides: a skipLobby start puts
+                                       * teams 1 and 2 on the default side
+                                       * pair for the map's shape, as a
+                                       * lobby start does. Not used without
+                                       * skipLobby. Zero-init = no sides. */
   bool           emptyResetEnabled;   /* serverSimSetEmptyResetEnabled */
   bool           hasPassword;         /* serverSimSetHasPassword */
   const char    *botBrainPath;        /* serverSimSetBotBrainPath; NULL =
@@ -468,5 +473,54 @@ typedef bool (*ServerTickStepFn)(void *ctx);
  * ticks may be NULL; oldTick and step may not. */
 uint32_t serverTickCatchUp(uint32_t nowMs, uint32_t *oldTick, uint32_t *ticks,
                            ServerTickStepFn step, void *ctx);
+
+/* ── -brain-debug recording blocks ───────────────────────────────────────
+ * A -brain-debug game is recorded as a run of blocks, one dir each under
+ * debug_sessions/. A block ends after SERVER_BRAINDBG_BLOCK_TICKS_DEFAULT
+ * engine ticks of game time (-bd-block-ticks N; 0 = no tick limit) or
+ * after 3 minutes of wall clock, whichever comes first.
+ *
+ * While the game runs a block is "<ts>_<B>[_<label>]", the name BrainTest
+ * has always read (and still reads after a crash). When the game's
+ * recording closes, every block is renamed into ONE series
+ * "<ts>_1[_<label>]_part<K>of<N>", the shape brainrec_split parts have. */
+#define SERVER_BRAINDBG_BLOCK_TICKS_DEFAULT 10500u   /* 1:45 of game time */
+
+/* Engine ticks per block; 0 turns the tick limit off (wall clock only). */
+void     serverLifecycleSetBraindbgBlockTicks(uint32_t ticks);
+uint32_t serverLifecycleGetBraindbgBlockTicks(void);
+
+/* True when a block that has run ticksInBlock engine ticks and msInBlock
+ * wall-clock ms is due to end. blockTicks 0 = no tick limit. */
+bool serverLifecycleBraindbgBlockDue(uint32_t ticksInBlock, uint32_t blockTicks,
+                                     uint64_t msInBlock);
+
+/* A block dir path: root "/" "<ts>_<block>[_<label>]" when partN is 0
+ * (the live name), else root "/" "<ts>_1[_<label>]_part<partK>of<partN>"
+ * (the closed name). label may be NULL or "". */
+void serverLifecycleBraindbgBlockName(char *out, size_t outSz, const char *root,
+                                      const char *ts, int block, const char *label,
+                                      int partK, int partN);
+
+/* Rename blocks 1..blocks of one game under root from their live names to
+ * the part series. A block already renamed is skipped. Returns true when
+ * every block has its part name; false leaves the rest for a later call
+ * (a dir with an open file in it cannot be renamed on Windows). */
+bool serverLifecycleBraindbgRenameSeries(const char *root, const char *ts,
+                                         const char *label, int blocks);
+
+/* Rename every finished game's blocks that are still waiting. The dedicated
+ * server calls this after the bots are gone (their brains hold log files
+ * open in the last block). */
+void serverLifecycleBraindbgFinishPending(void);
+
+/* Cut each player<N>.jsonl that a closed game left whole in part 1 into its
+ * parts, so every part carries its own jsonl, the same as a brainrec_split
+ * part. The cut for part K is the first "===TICK n===" of part K's own
+ * print2_bot<N>.log. Lines before the first tick row stay in part 1. Runs on
+ * the final names (<ts>_1[_<label>]_part<K>of<parts>). Returns false when a
+ * file could not be sliced; that file is left whole in part 1. */
+bool serverLifecycleBraindbgSliceJsonl(const char *root, const char *ts, const char *label,
+                                       int parts);
 
 #endif /* SERVER_LIFECYCLE_H */

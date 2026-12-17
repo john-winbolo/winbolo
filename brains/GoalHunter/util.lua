@@ -90,6 +90,74 @@ function M.ttype_peek(mx, my)
   return bit.band(get_terrain(mx, my), TERRAIN_MASK)
 end
 
+-- -------------------------------------------------------------------------
+-- DEATH line record (DEBUG ONLY, observation only). init.lua calls these
+-- from inside `if BRAIN_DEBUG_MODE` blocks; nothing else reads rec, so the
+-- bot plays the same with or without them.
+--
+-- death_log_observe(rec, info, now) runs every think, dead or alive:
+--   * a new player number (a slot move) drops the old tank's record, so
+--     the next death is not reported with another tank's place;
+--   * it latches this tick's EVENT_TANK_KILLED addressed to us;
+--   * on an alive tick it keeps the tank's place, armour and haul, but
+--     only when the tank has a place on the map. The first think after a
+--     Bot Host handover can come before the first real snapshot, with no
+--     tank place (0,0) and default armour; that is not a life.
+--
+-- death_log_should_report(rec) is true when this brain saw its tank alive
+-- since the last death. It is false when the brain took over a tank that
+-- was already dead (a slot move or a Bot Host handover): the old brain
+-- logged that death, and the new one has no place or goal to name.
+-- -------------------------------------------------------------------------
+function M.death_log_observe(rec, info, now)
+  local me = info.player_number
+  if rec.pn ~= me then
+    rec.pn = me
+    rec.alive_tick, rec.alive_mx, rec.alive_my = nil, nil, nil
+    rec.alive_armour, rec.alive_carry, rec.drop_tick = nil, nil, nil
+    rec.evt_tick, rec.evt_cause, rec.evt_killer, rec.evt_carry = nil, nil, nil, nil
+  end
+  if info.events and me ~= nil then
+    for _, ev in ipairs(info.events) do
+      local d = ev.data
+      -- data = [killer, killed, deathCause, carriedPills]
+      if ev.type == EVENT_TANK_KILLED and d and d[2] == me then
+        rec.evt_cause  = d[3]
+        rec.evt_killer = d[1]
+        rec.evt_tick   = now
+        -- 4th data byte = how many pillboxes we were hauling when we died.
+        rec.evt_carry  = d[4]
+      end
+    end
+  end
+  local tx, ty = info.tankx or 0, info.tanky or 0
+  if not info.dead and tx > 0 and ty > 0 then
+    local arm = info.armour or 0
+    if rec.alive_armour ~= nil and arm < rec.alive_armour then
+      rec.drop_tick = now
+    end
+    rec.alive_tick   = now
+    rec.alive_mx     = bit.rshift(tx, 8)
+    rec.alive_my     = bit.rshift(ty, 8)
+    rec.alive_armour = arm
+    -- Carried pills as of the last ALIVE tick: by the time info.dead is true
+    -- the haul is already on the ground, so this is the only in-brain view of
+    -- what the tank was carrying. The engine's own count rides on the kill
+    -- event (evt_carry) and is preferred when the event landed.
+    rec.alive_carry  = info.carried_pills or 0
+  end
+end
+
+function M.death_log_should_report(rec)
+  return rec.alive_tick ~= nil
+end
+
+-- A death closes the life: the next DEATH line needs a new alive tick.
+function M.death_log_reported(rec)
+  rec.reported   = true
+  rec.alive_tick = nil
+end
+
 function M.in_map(mx, my)
   return mx >= 0 and mx <= 255 and my >= 0 and my <= 255
 end
@@ -119,6 +187,12 @@ local function _stay_parse()
   if #rects == 0 then return nil end
   _stay.rects = rects
   return rects
+end
+
+-- The STAY_AREA rectangles { {x1, y1, x2, y2}, ... } (inclusive), or nil
+-- when none is set. For gh_pt2_old.c (inp.c_std); do not change them.
+function M.stay_rects()
+  return _stay_parse()
 end
 
 -- True when a STAY_AREA is set.
@@ -257,6 +331,43 @@ function M.edist(mx1, my1, mx2, my2)
   return math.sqrt(dx * dx + dy * dy)
 end
 
+-- Range distance for C.RANGE_EUCLID (2026-12-11): straight-line distance
+-- with the knob on, the old Manhattan distance with it off. Use it for
+-- every range cut, search radius, score distance or travel estimate.
+-- Keep mdist for neighbour tests (<= 1, == 1) and 4-way square walks.
+function M.rdist(mx1, my1, mx2, my2)
+  if C.RANGE_EUCLID then return M.edist(mx1, my1, mx2, my2) end
+  return M.mdist(mx1, my1, mx2, my2)
+end
+
+-- Builder walk limits: the builder leashes (builder_pool) and
+-- PLACE_DISPATCH_MAX_DIST (the long send). The engine's builder walks a
+-- straight line, so with C.BUILDER_LEASH_EUCLID (default true) every one of
+-- them measures straight-line distance. false = the old Manhattan measure.
+function M.leash_dist(mx1, my1, mx2, my2)
+  if C.BUILDER_LEASH_EUCLID then return M.edist(mx1, my1, mx2, my2) end
+  return M.mdist(mx1, my1, mx2, my2)
+end
+
+-- A builder walk distance for a log or panel line: one decimal when it is
+-- not a whole number (straight line), the old integer text when it is.
+function M.fmt_ld(d)
+  if d == nil then return "-" end
+  if d == math.floor(d) then return string.format("%d", d) end
+  return string.format("%.1f", d)
+end
+
+-- Half width of row dy of the tiles within builder reach r of a centre
+-- (|dx| <= this): the circle with BUILDER_LEASH_EUCLID, else the diamond.
+function M.leash_row_w(r, dy)
+  if C.BUILDER_LEASH_EUCLID then
+    local q = r * r - dy * dy
+    if q < 0 then return -1 end
+    return math.floor(math.sqrt(q) + 1e-9)
+  end
+  return r - math.abs(dy)
+end
+
 -- Chebyshev: diagonal neighbours are distance 1. "Beside" in the sense the
 -- pill-spacing rule means -- the 8 tiles touching a pill are all distance 1.
 function M.cdist(mx1, my1, mx2, my2)
@@ -328,6 +439,27 @@ function M.adiff(a, b)
   return d >= 128 and d - 256 or d
 end
 
+-- The gun heading every aim check compares against (C.AIM_FLOAT_ANGLE).
+-- Knob on: info.tank_angle, the exact float the engine fires shells at
+-- (falls back to info.direction when absent). Knob off: info.direction,
+-- the engine angle floored to a byte (the old behaviour). The result can
+-- be a float: do not pass it to bit ops (bit.band rounds 255.5 to 0).
+function M.gun_angle(info)
+  if C.AIM_FLOAT_ANGLE then return info.tank_angle or info.direction end
+  return info.direction
+end
+
+-- Per-think stamps on the engine's info table, then note_shell_rules.
+-- Brain.think calls this once at its top (in place of note_shell_rules) so
+-- think's own aim checks can read info.gun_angle (= U.gun_angle(info)) as a
+-- plain field: think() sits a few bytecodes under LuaJIT's jump limit
+-- ("function too long for return fixup"), and a call per site does not fit.
+function M.note_info(world, info)
+  info.gun_angle = M.gun_angle(info)
+  M.note_base_give_rules(info)   -- usable base stock (C.REFUEL_BASE_USABLE_STOCK)
+  return M.note_shell_rules(world, info)
+end
+
 function M.is_water(tt)
   return tt == C.T_RIVER or tt == C.T_DEEPSEA
 end
@@ -391,6 +523,46 @@ end
 -- visited tile via viz.rect. When viz_color is set, viz_id MUST also
 -- be supplied (the V-dialog checkbox the rect is gated by); calling
 -- with viz_color and no viz_id raises a Lua error from viz.rect.
+-- Every tile the segment (fx0,fy0)-(fx1,fy1) touches, in order (grid
+-- traversal, Amanatides-Woo). line_walk samples every 0.5 tile and can skip a
+-- tile the line only clips at a corner; this one cannot. A line through an
+-- exact tile corner visits both side tiles. fn(mx, my) returning a truthy
+-- value stops the walk and that value is returned.
+function M.line_walk_tiles(fx0, fy0, fx1, fy1, fn)
+  local mx, my = math.floor(fx0), math.floor(fy0)
+  local ex, ey = math.floor(fx1), math.floor(fy1)
+  local dx, dy = fx1 - fx0, fy1 - fy0
+  local sx = dx > 0 and 1 or (dx < 0 and -1 or 0)
+  local sy = dy > 0 and 1 or (dy < 0 and -1 or 0)
+  local tdx = sx ~= 0 and math.abs(1 / dx) or math.huge
+  local tdy = sy ~= 0 and math.abs(1 / dy) or math.huge
+  local tmx = sx > 0 and (mx + 1 - fx0) * tdx or (sx < 0 and (fx0 - mx) * tdx or math.huge)
+  local tmy = sy > 0 and (my + 1 - fy0) * tdy or (sy < 0 and (fy0 - my) * tdy or math.huge)
+  local r = fn(mx, my)
+  if r then return r end
+  local n = math.abs(ex - mx) + math.abs(ey - my)
+  for _ = 1, n + 2 do
+    if mx == ex and my == ey then return nil end
+    if math.abs(tmx - tmy) < 1e-9 then
+      -- Exact corner: visit both side tiles, then the diagonal one.
+      r = fn(mx + sx, my); if r then return r end
+      r = fn(mx, my + sy); if r then return r end
+      mx, my = mx + sx, my + sy
+      tmx, tmy = tmx + tdx, tmy + tdy
+    elseif tmx < tmy then
+      mx = mx + sx; tmx = tmx + tdx
+    else
+      my = my + sy; tmy = tmy + tdy
+    end
+    if tmx > 1 + 1e-9 and tmy > 1 + 1e-9 and not (mx == ex and my == ey) then
+      -- Float drift past the end: stop on the end tile.
+      mx, my = ex, ey
+    end
+    r = fn(mx, my); if r then return r end
+  end
+  return nil
+end
+
 function M.line_walk(fx0, fy0, fx1, fy1, fn, viz_color, viz_id)
   local ddx = fx1 - fx0
   local ddy = fy1 - fy0
@@ -436,6 +608,14 @@ end
 --   rushes can pass a higher value.
 -- min_speed: floor for braking (default 4).  ws_retreat passes lower.
 -- =========================================================================
+-- The turn speed cap's shape (steering.lua's turn cap, and the c-sim
+-- copies of it: cworldsim.set_real_turn, danger.lua bod_fill). Past START
+-- bradians of heading error the top speed falls from the base cap to FLOOR
+-- (speed units of info.speed) over RAMP more bradians. RAMP is the same
+-- number as WSIM_TURN_CAP_RAMP in src/bolo/internal/brain_worldsim.h.
+M.TURN_CAP_START = 10
+M.TURN_CAP_RAMP  = 70
+M.TURN_CAP_FLOOR = 6
 -- nav_turn_cap(nav_cap, turn_cap) — the speed a corner is taken at.
 -- nav_cap is a top-speed cap (C.NAV_TOP_SPEED / C.NAV_CRUISE_SPEED) and
 -- turn_cap its turn-radius twin (C.NAV_TURN_*). Normally the lower of the
@@ -527,11 +707,151 @@ function M.nav_turn_speed(corr, speed, max_speed, min_speed)
 end
 
 -- =========================================================================
+-- Shells and bases: does a base on the shell line stop the shell?
+--
+-- The engine rule (src/bolo/shells.c, the base check in the shell update, and
+-- src/bolo/bases.c basesCanHit):
+--   * a shell fired by a tank ON A BOAT stops at ANY base;
+--   * otherwise it stops at a base only when basesCanHit is true: the base
+--     owner is not allied to the shooter, the base is not neutral, and the
+--     base armour is above rules.base_hit_armour;
+--   * a pill shell has owner NEUTRAL (pillbox.c), so basesCanHit is always
+--     false and no base ever stops it.
+-- So a tank on land shoots over its own bases, allied bases, neutral bases and
+-- hostile bases at or below base_hit_armour. Every shell-line check in this
+-- brain asks THESE functions, so the copies cannot disagree again.
+--
+-- What the player can see: the base owner ("friendly" = ours or an ally's,
+-- "neutral", "hostile") and, for a hostile base, only 1 or 0 in base.health
+-- (bases.c basesGetBrainBaseInRect: 1 = armour above base_capture_armour,
+-- 0 = at or below it). The real armour of a hostile base is not known, so a
+-- hostile base blocks unless that bit PROVES armour <= base_hit_armour, which
+-- is only when health is 0 and base_hit_armour >= base_capture_armour.
+-- An owner the brain does not know also blocks (the old answer).
+-- =========================================================================
+local CLASSIC_BASE_HIT_ARMOUR     = 4   -- sim_rules.c: BASE_MIN_CAN_HIT
+local CLASSIC_BASE_CAPTURE_ARMOUR = 9
+M.CLASSIC_BASE_HIT_ARMOUR     = CLASSIC_BASE_HIT_ARMOUR
+M.CLASSIC_BASE_CAPTURE_ARMOUR = CLASSIC_BASE_CAPTURE_ARMOUR
+
+--- Save this think's shell rules on the world: base_hit_armour and
+--- base_capture_armour from info.rules (classic 4 / 9 when the host does
+--- not send them), and whether our tank is on a boat (info.inboat).
+--- Brain.think calls it once per think; every helper below reads it, and
+--- falls back to classic rules on land when it was never called (tests).
+function M.note_shell_rules(world, info)
+  if not world then return end
+  local sr = world._shell_rules
+  if not sr then sr = {}; world._shell_rules = sr end
+  local r = info and info.rules
+  local hit = r and r.base_hit_armour
+  if type(hit) ~= "number" then hit = CLASSIC_BASE_HIT_ARMOUR end
+  local cap = r and r.base_capture_armour
+  if type(cap) ~= "number" or cap <= 0 then cap = CLASSIC_BASE_CAPTURE_ARMOUR end
+  sr.hit    = hit
+  sr.cap    = cap
+  sr.inboat = (info and info.inboat) and true or false
+end
+
+--- Is a tank shell fired from tile (omx, omy) a shot from a boat?
+--- Deep sea or a boat tile: yes (a tank there is on a boat). River: only
+--- when our tank is on a boat now (it keeps the boat on the river). Any
+--- land tile: no (a tank leaves its boat when it drives onto land).
+function M.tank_shell_on_boat(world, omx, omy)
+  if omx == nil or omy == nil then
+    local sr = world and world._shell_rules
+    return (sr and sr.inboat) or false
+  end
+  local tt = M.ttype_peek(omx, omy)
+  if tt == C.T_DEEPSEA or tt == C.T_BOAT then return true end
+  if tt == C.T_RIVER then
+    local sr = world and world._shell_rules
+    return (sr and sr.inboat) or false
+  end
+  return false
+end
+
+--- Does `base` (a world.bases entry) stop a shell from OUR tank?
+--- on_boat: the shot is fired from a boat (see tank_shell_on_boat).
+function M.base_stops_tank_shell(world, base, on_boat)
+  if not base then return false end
+  if on_boat then return true end
+  local owner = base.owner
+  if owner == "friendly" or owner == "allied" or owner == "neutral" then
+    return false
+  end
+  if owner ~= "hostile" then return true end
+  local sr = world and world._shell_rules
+  local hit = (sr and sr.hit) or CLASSIC_BASE_HIT_ARMOUR
+  local cap = (sr and sr.cap) or CLASSIC_BASE_CAPTURE_ARMOUR
+  if (base.health or 1) <= 0 and hit >= cap then return false end
+  return true
+end
+
+--- Does the base on tile (mx, my), if any, stop a shell our tank fires from
+--- tile (omx, omy)? False when no base stands on (mx, my).
+function M.base_tile_stops_tank_shell(world, mx, my, omx, omy)
+  local ba = world and world.base_at
+  local e = ba and ba[my * 256 + mx]
+  local b = e and e.base
+  if not b then return false end
+  return M.base_stops_tank_shell(world, b, M.tank_shell_on_boat(world, omx, omy))
+end
+
+--- Does the world.pill_at entry e on square (mx, my) stop a tank shell?
+--- C.SHOT_PATH_SKIP_DEAD_PILLS on: only a live pill on that square (health
+--- > 0, not in a tank), checked against the live table world.pills[e.id].
+--- That is the engine rule (pillbox.c pillsHitSlot): a dead pill lets the
+--- shell pass, a live pill of ANY owner (ours too) stops it.
+--- Knob off: every entry with a pill stops it (the old rule).
+function M.pill_entry_stops_shell(world, e, mx, my)
+  if not C.SHOT_PATH_SKIP_DEAD_PILLS then return e.pill ~= nil end
+  local p = (e.id and world.pills and world.pills[e.id]) or e.pill
+  if not p or p.in_tank or (p.health or 0) <= 0 then return false end
+  if p.mx ~= nil and (p.mx ~= mx or p.my ~= my) then return false end
+  return true
+end
+
+--- A pill shell: no base ever stops it (owner NEUTRAL, see above).
+function M.base_stops_pill_shell()
+  return false
+end
+
+--- Mark each base for the C attack sweep (gh_attack.c aim_line_trees):
+--- base._shell_pass_land = true when a shell from our tank ON LAND flies over
+--- it. The C reads this flag and applies the boat rule itself, so the rule
+--- above stays the only copy. A base without the flag blocks (the old answer).
+function M.mark_base_shell_pass(world)
+  local ba = world and world.base_at
+  if not ba then return end
+  for _, e in pairs(ba) do
+    local b = e.base
+    if b then b._shell_pass_land = not M.base_stops_tank_shell(world, b, false) end
+  end
+end
+
+-- =========================================================================
 -- is_placeable — can a pillbox be placed at (mx, my)?
 -- Checks terrain type and ensures no existing pill or base occupies it.
 -- =========================================================================
 function M.is_placeable(mx, my, world)
   local tt = M.ttype(mx, my)
+  if not (tt == C.T_GRASS or tt == C.T_ROAD or tt == C.T_RUBBLE
+          or tt == C.T_SWAMP or tt == C.T_CRATER or tt == C.T_FOREST) then
+    return false
+  end
+  local k = my * C.MAP_W + mx
+  if world.pill_at[k] then return false end
+  if world.base_at[k] then return false end
+  return true
+end
+
+-- is_placeable_peek: the same answer, but the terrain read goes through
+-- ttype_peek, so it does not record the tile in the terrain change list.
+-- For read-only planners (focus_vote.lua): a plan that reads tiles the bot
+-- would not read otherwise must not change which terrain changes it sees.
+function M.is_placeable_peek(mx, my, world)
+  local tt = M.ttype_peek(mx, my)
   if not (tt == C.T_GRASS or tt == C.T_ROAD or tt == C.T_RUBBLE
           or tt == C.T_SWAMP or tt == C.T_CRATER or tt == C.T_FOREST) then
     return false
@@ -602,6 +922,17 @@ function M.human_ally_count(info)
     mask = bit.rshift(mask, 1)
   end
   return n
+end
+
+-- THE HUMAN-ALLY GATE for the factors that exist only to help a human
+-- team-mate (REPAIR_BOOST, REPAIR_SMALL_TOPUP, DEFEND_BOOST; Andrew Nov 19:
+-- "all these are just for bots that are allies to humans"). true when the
+-- team has at least one human ally, or when the test-only knob
+-- HUMAN_ALLY_BOOST_TEST_FORCE is on (bot-only bench games). A bot-only game
+-- reads false, so its behaviour does not change.
+function M.human_ally_boost(info)
+  if C.HUMAN_ALLY_BOOST_TEST_FORCE then return true end
+  return M.human_ally_count(info) >= 1
 end
 
 -- IS A HUMAN TEAM-MATE STANDING CLOSE TO US?
@@ -746,14 +1077,115 @@ end
 --                 / x REFUEL_LOW_SHELLS_MULT for each resource we need that
 --                 a fresh observation (now - obs_tick < REFUEL_OBS_STALE)
 --                 has below REFUEL_MIN_STOCK.  See refuel_low_stock_mult in
---                 goals.lua for why, and for the obs_armour units note.
+--                 goals.lua for why.
+--
+-- UNITS.  b.obs_armour is RAW engine base armour (0..90), see
+-- base_armour_steps below.  REFUEL_MIN_STOCK counts armour in steps of five
+-- (the info.base.armour number), so these rules compare
+-- base_armour_steps(b.obs_armour) against it.  Shells are raw on every path
+-- and are compared as they are.
 -- =========================================================================
+
+-- BASE ARMOUR UNITS.  world.bases[id].obs_armour always holds RAW engine
+-- base armour, 0..90 (bases.h BASE_FULL_ARMOUR), which is the number
+-- EVENT_BASE_STOCK carries.  One tank refuel moves the same raw amount from
+-- the base to the tank (bases.c basesRefueling), and the attack_base markup and
+-- steal (goals.lua base_armour_obs) count shells against it.
+-- info.base.armour is that number divided by five and rounded down (bases.c
+-- basesGetBrainBaseItem: armour / 5, so a full 90 reads 18).
+local BASE_ARMOUR_STEP = 5
+
+-- Raw base armour -> the info.base.armour number (steps of five).
+function M.base_armour_steps(raw)
+  return math.floor((raw or 0) / BASE_ARMOUR_STEP)
+end
+
+-- The raw armour to store for an info.base.armour reading.  When the raw
+-- number already stored (from EVENT_BASE_STOCK) rounds down to this same
+-- reading, it is the exact value and is kept.  Else the reading times five,
+-- the lowest raw armour that gives this reading.
+function M.base_armour_raw_from_info(steps, prev_raw)
+  steps = steps or 0
+  if prev_raw and M.base_armour_steps(prev_raw) == steps then
+    return prev_raw
+  end
+  return steps * BASE_ARMOUR_STEP
+end
+
+-- ---- USABLE BASE STOCK (C.REFUEL_BASE_USABLE_STOCK) ---------------------
+-- A base does not hand out all it holds.  bases.c basesRefueling gives one
+-- stock to a tank only while
+--     base_stock - base_<stock>_give >= base_min_<stock>
+-- and then moves at most base_<stock>_give of it.  Classic rules
+-- (internal/bases.h): armour min 10, give 5; shells min 0, give 1.  So a
+-- base holding 10-14 armour gives NO armour at all, and one holding 20
+-- gives 10 (20 -> 15 -> 10, then 10 - 5 < 10 stops it).  Usable stock is
+--     give * floor((raw - min) / give)   for raw >= min, else 0
+-- (a full give each refuel; a tank a little short of full takes less, which
+-- only leaves the base more).  Shells under classic rules: usable = raw.
+--
+-- Bug (2026-12-05, debug session 20261205_115959_4_shakedown_bcb, player 1,
+-- brain tick 77439): HELM parked on its own base #15 holding 12-13 armour,
+-- read it as 13 armour to give, gained nothing, and died at 0 armour to a
+-- pill.  28 deaths over two Bob's Country Bunker games.
+--
+-- info.rules has no base_min_* / base_*_give today (braincore.c rule list);
+-- when it does, note_base_give_rules reads them, else the classic numbers.
+-- false = the old rule: every unit the base holds counts (raw stock).
+local BASE_GIVE = { min_arm = 10, give_arm = 5, min_sh = 0, give_sh = 1 }
+M._BASE_GIVE = BASE_GIVE   -- unit tests
+
+function M.note_base_give_rules(info)
+  local r = info and info.rules
+  local function num(v, dflt, lo)
+    if type(v) == "number" and v >= lo then return v end
+    return dflt
+  end
+  BASE_GIVE.min_arm  = num(r and r.base_min_armour,  10, 0)
+  BASE_GIVE.give_arm = num(r and r.base_armour_give,  5, 1)
+  BASE_GIVE.min_sh   = num(r and r.base_min_shells,   0, 0)
+  BASE_GIVE.give_sh  = num(r and r.base_shells_give,  1, 1)
+end
+
+local function usable_stock(raw, min, give)
+  raw = raw or 0
+  if raw - give < min then return 0 end
+  return give * math.floor((raw - min) / give)
+end
+
+-- Raw base armour -> the raw armour the engine will hand out.  Knob off:
+-- the raw number, as before.
+function M.base_usable_armour(raw)
+  if not C.REFUEL_BASE_USABLE_STOCK then return raw or 0 end
+  return usable_stock(raw, BASE_GIVE.min_arm, BASE_GIVE.give_arm)
+end
+
+-- Raw base shells -> the shells the engine will hand out.
+function M.base_usable_shells(raw)
+  if not C.REFUEL_BASE_USABLE_STOCK then return raw or 0 end
+  return usable_stock(raw, BASE_GIVE.min_sh, BASE_GIVE.give_sh)
+end
+
+-- info.base.armour (steps of five) -> usable armour in the same steps.
+-- The steps are turned back to raw as steps * 5, the lowest raw for that
+-- reading; under classic rules (min and give both multiples of five) every
+-- raw with that reading has the same usable stock, so this is exact there.
+function M.base_info_usable_armour_steps(steps)
+  if not C.REFUEL_BASE_USABLE_STOCK then return steps or 0 end
+  return M.base_armour_steps(M.base_usable_armour(M.base_armour_raw_from_info(steps)))
+end
+
+-- Usable armour of a world.bases entry, in steps of five (the unit
+-- REFUEL_MIN_STOCK counts armour in).
+local function obs_usable_arm_steps(b)
+  return M.base_armour_steps(M.base_usable_armour(b.obs_armour))
+end
 
 -- Rule 1.  True when the base is seen holding 0 of everything we need.
 function M.refuel_base_empty(b, need_a, need_s)
   if not b.obs_tick then return false end
-  local has_a = (b.obs_armour or 0) > 0
-  local has_s = (b.obs_shells or 0) > 0
+  local has_a = obs_usable_arm_steps(b) > 0
+  local has_s = M.base_usable_shells(b.obs_shells) > 0
   return not ((need_a and has_a) or (need_s and has_s))
 end
 
@@ -763,19 +1195,41 @@ function M.refuel_base_low_stock(b, need_a, need_s, now)
   if not (b.obs_tick and now > 0 and (now - b.obs_tick) < C.REFUEL_OBS_STALE) then
     return false
   end
-  if need_a and (b.obs_armour or 0) >= C.REFUEL_MIN_STOCK then return false end
-  if need_s and (b.obs_shells or 0) >= C.REFUEL_MIN_STOCK then return false end
+  if need_a and obs_usable_arm_steps(b) >= C.REFUEL_MIN_STOCK then return false end
+  if need_s and M.base_usable_shells(b.obs_shells) >= C.REFUEL_MIN_STOCK then return false end
+  return true
+end
+
+-- Rule 2b (C.REFUEL_BASE_USABLE_STOCK).  True when we need armour, a fresh
+-- observation shows the base can give none (usable armour 0, see
+-- base_usable_armour), and it cannot give us shells we also need.  Rule 2
+-- passes such a base whenever any one needed stock is high, so a base with
+-- 13 armour and 70 shells won the refuel for a tank short of armour only
+-- and the tank sat on it gaining nothing.  A base we need for shells too
+-- still passes (it is scored on what it can give); one we need only for
+-- shells is never rejected here.  need_a / need_s should be the refuel
+-- reasons (below the armour / shell targets), not "below full".
+function M.refuel_base_no_usable_armour(b, need_a, need_s, now)
+  if not C.REFUEL_BASE_USABLE_STOCK or not need_a then return false end
+  if not (b.obs_tick and now > 0 and (now - b.obs_tick) < C.REFUEL_OBS_STALE) then
+    return false
+  end
+  if M.base_usable_armour(b.obs_armour) > 0 then return false end
+  if need_s and M.base_usable_shells(b.obs_shells) > 0 then return false end
   return true
 end
 
 -- Rule 3.  Returns mult, detail.  detail carries the chip inputs for the
 -- panels: fresh, low_arm, low_sh, need_arm, need_sh (need_* are set only
--- on a fresh observation), obs_sh, obs_arm, age.
+-- on a fresh observation), obs_sh, obs_arm (armour in steps of five, the
+-- number compared against REFUEL_MIN_STOCK), obs_arm_raw, age.
 function M.refuel_base_low_mult(b, need_a, need_s, now)
   local d = {
     fresh = false, low_arm = false, low_sh = false,
     need_arm = false, need_sh = false,
-    obs_sh = b.obs_shells, obs_arm = b.obs_armour,
+    obs_sh = b.obs_shells,
+    obs_arm = b.obs_armour and M.base_armour_steps(b.obs_armour) or nil,
+    obs_arm_raw = b.obs_armour,
     age = b.obs_tick and (now - b.obs_tick) or nil,
   }
   if not d.age or d.age >= (C.REFUEL_OBS_STALE or 500) then
@@ -785,11 +1239,11 @@ function M.refuel_base_low_mult(b, need_a, need_s, now)
   d.need_arm = need_a and true or false
   d.need_sh  = need_s and true or false
   local mult = 1.0
-  if d.need_arm and (b.obs_armour or 0) < C.REFUEL_MIN_STOCK then
+  if d.need_arm and obs_usable_arm_steps(b) < C.REFUEL_MIN_STOCK then
     d.low_arm = true
     mult = mult * (C.REFUEL_LOW_ARMOUR_MULT or 1.0)
   end
-  if d.need_sh and (b.obs_shells or 0) < C.REFUEL_MIN_STOCK then
+  if d.need_sh and M.base_usable_shells(b.obs_shells) < C.REFUEL_MIN_STOCK then
     d.low_sh = true
     mult = mult * (C.REFUEL_LOW_SHELLS_MULT or 1.0)
   end
@@ -801,8 +1255,139 @@ end
 function M.refuel_base_verdict(b, need_a, need_s, now)
   if M.refuel_base_empty(b, need_a, need_s) then return "empty" end
   if M.refuel_base_low_stock(b, need_a, need_s, now) then return "low_stock" end
+  if M.refuel_base_no_usable_armour(b, need_a, need_s, now) then return "low_stock" end
   local mult, d = M.refuel_base_low_mult(b, need_a, need_s, now)
   return nil, mult, d
+end
+
+-- =========================================================================
+-- REFUEL PAD PARK (C.REFUEL_PAD_PARK, Andrew 2026-12-05).  Chew Toy 3 bot0
+-- t=5400: bases #11 and #12 sat 8.5 / 8.6 tiles from a neutral pill, so the
+-- pad-reach test called them hit (one corner of each tile was in range) and
+-- the tank drove 28 tiles to base #10.  The engine fires when the euclidean
+-- distance from the PILL tile centre to the TANK world position is <= 8.0
+-- tiles, and the engine refuels anywhere on the base tile, so a tank that
+-- parks in the far part of the tile is not shot at all.
+--
+-- Per live hostile/neutral pill (the refuel_pad_pill_reach filter), with
+-- d = tile-centre distance in tiles:
+--   d >  PILL_FIRE_RANGE + REFUEL_PAD_TANK_OFFSET  -- cannot reach the tile
+--   d <= PILL_FIRE_RANGE - REFUEL_PAD_TANK_OFFSET  -- covers the whole tile
+--   otherwise                                      -- partial
+-- Only a base whose reaching pills are ALL partial gets the detail pass: a
+-- 5x5 grid of park points, REFUEL_PARK_EDGE_MARGIN tiles in from the tile
+-- edges.  A point is safe when every partial pill is more than
+-- PILL_FIRE_RANGE + REFUEL_PARK_MARGIN tiles from it.  The pick is the point
+-- whose NEAREST partial pill is farthest away (first in scan order on a tie).
+--
+-- Returns ONE reused result table (no allocation per call); read it before
+-- the next call.  Fields:
+--   cls     "none" | "partial" | "full"
+--   safe    true when cls == "partial" and a safe point exists
+--   tx, ty  the park point in tiles (absolute, fractional); wx, wy in wu
+--   margin  best point's nearest-pill distance - PILL_FIRE_RANGE (tiles),
+--           for the best point whether or not it is safe (nil if not run)
+--   n, ids[], ds[], pmx[], pmy[]  the partial pills, sorted by id
+--   full_id, full_d  the nearest full-cover pill (cls "full"), else nil
+-- =========================================================================
+local PARK_R = { cls = "none", safe = false, n = 0,
+                 ids = {}, ds = {}, pmx = {}, pmy = {} }
+function M.refuel_pad_park(world, mx, my)
+  local R = PARK_R
+  R.cls, R.safe, R.n = "none", false, 0
+  R.tx, R.ty, R.wx, R.wy, R.margin = nil, nil, nil, nil, nil
+  R.full_id, R.full_d = nil, nil
+  local fire = C.PILL_FIRE_RANGE or 8
+  local off  = C.REFUEL_PAD_TANK_OFFSET or 0.7071
+  local hi, lo = fire + off, fire - off
+  local ids, ds, pmx, pmy = R.ids, R.ds, R.pmx, R.pmy
+  local n = 0
+  local pills = world and world.pills
+  if pills then
+    for id, p in pairs(pills) do
+      if (p.owner == "hostile" or p.owner == "neutral")
+         and (p.health or 0) > 0
+         and not p.in_tank and not p.carrier and not p._synth_carry then
+        local d = M.edist(p.mx, p.my, mx, my)
+        if d <= lo then
+          if R.full_id == nil or d < R.full_d
+             or (d == R.full_d and id < R.full_id) then
+            R.full_id, R.full_d = id, d
+          end
+        elseif d <= hi then
+          -- insertion by id, so logs and sums are the same in every replay
+          n = n + 1
+          local i = n
+          while i > 1 and ids[i - 1] > id do
+            ids[i], ds[i], pmx[i], pmy[i] = ids[i - 1], ds[i - 1], pmx[i - 1], pmy[i - 1]
+            i = i - 1
+          end
+          ids[i], ds[i], pmx[i], pmy[i] = id, d, p.mx, p.my
+        end
+      end
+    end
+  end
+  R.n = n
+  if R.full_id ~= nil then R.cls = "full"; return R end
+  if n == 0 then return R end
+  R.cls = "partial"
+  local e    = C.REFUEL_PARK_EDGE_MARGIN or 0.15
+  local need = fire + (C.REFUEL_PARK_MARGIN or 0.15)
+  local step = (1 - 2 * e) / 4
+  local best_m, bx, by = -math.huge, nil, nil
+  for j = 0, 4 do
+    local py = my + e + step * j
+    for i = 0, 4 do
+      local px = mx + e + step * i
+      local m = math.huge
+      for k = 1, n do
+        local dx, dy = px - (pmx[k] + 0.5), py - (pmy[k] + 0.5)
+        local dd = math.sqrt(dx * dx + dy * dy)
+        if dd < m then m = dd end
+      end
+      if m > best_m then best_m, bx, by = m, px, py end
+    end
+  end
+  R.tx, R.ty, R.margin = bx, by, best_m - fire
+  R.wx = math.floor(bx * 256 + 0.5)
+  R.wy = math.floor(by * 256 + 0.5)
+  R.safe = best_m > need
+  return R
+end
+
+-- Debug text for one refuel_pad_park result (debug logs only).
+function M.refuel_park_desc(R)
+  local parts = {}
+  if R.full_id ~= nil then
+    parts[#parts + 1] = string.format("#%s full %.2f", tostring(R.full_id), R.full_d)
+  end
+  for k = 1, R.n do
+    parts[#parts + 1] = string.format("#%s %.2f", tostring(R.ids[k]), R.ds[k])
+  end
+  local s = R.cls .. "{" .. table.concat(parts, ", ") .. "}"
+  if R.cls == "partial" then
+    if R.safe then
+      s = s .. string.format(" park (%.2f,%.2f) margin %.2f > %.2f",
+        R.tx, R.ty, R.margin, C.REFUEL_PARK_MARGIN or 0.15)
+    else
+      s = s .. string.format(" no safe point (best (%.2f,%.2f) margin %.2f <= %.2f)",
+        R.tx, R.ty, R.margin, C.REFUEL_PARK_MARGIN or 0.15)
+    end
+  end
+  return s
+end
+
+-- Is world point (wx, wy) out of fire range + REFUEL_PARK_MARGIN of every
+-- pill in the flat list pills = { mx1, my1, mx2, my2, ... }?  Steering's
+-- "parked in the safe part of the base" test.
+function M.refuel_park_clear(pills, wx, wy)
+  local need = ((C.PILL_FIRE_RANGE or 8) + (C.REFUEL_PARK_MARGIN or 0.15)) * 256
+  for k = 1, #pills, 2 do
+    local dx = wx - (pills[k] * 256 + 128)
+    local dy = wy - (pills[k + 1] * 256 + 128)
+    if dx * dx + dy * dy <= need * need then return false end
+  end
+  return true
 end
 
 -- Live game rules -> physics constants (see live_physics.lua). Reached
@@ -885,5 +1470,9 @@ function M.lgm_open_blast_reach()
   if pr and pr < r then r = math.max(pr, 0) end
   return r
 end
+
+-- The square tests gh_pt2_old.c copies (pilltake_v2_old.world_inp, inp.c_std). A
+-- test that puts its own function in one of these places keeps the Lua.
+M.C_COPIED = { in_map = M.in_map, stay_in = M.stay_in, is_water = M.is_water }
 
 return M

@@ -87,6 +87,10 @@ function(wbvsummary_add_sources target repo_root)
     if(UNIX)
         target_link_libraries(${target} PRIVATE m)
     endif()
+    # src/logviewer/screen.c calls ntohl/ntohs, which live in Winsock.
+    if(WIN32)
+        target_link_libraries(${target} PRIVATE ws2_32)
+    endif()
 endfunction()
 
 function(wbvsummary_add_target repo_root git_hash)

@@ -62,14 +62,14 @@ typedef struct ClientSim ClientSim;
  * back. C's >> on a negative value rounds toward -infinity, so shifting
  * the signed value moved a push with a west or north component one world
  * unit further per tick than the same push east or south. */
-static int32_t tankBumpStep(int32_t bump) {
+int32_t tankBumpStep(int32_t bump) {
   return bump >= 0 ? (bump >> 9) : -((-bump) >> 9);
 }
 
 /* A bump component after one tick's decay: its magnitude loses
  * (magnitude >> shift) + 1 and stops at zero, so the decay is the same in
  * every direction and a push that has died out stays at zero. */
-static int32_t tankBumpDecay(int32_t bump, int32_t shift) {
+int32_t tankBumpDecay(int32_t bump, int32_t shift) {
   int32_t mag = bump >= 0 ? bump : -bump;
 
   mag -= (mag >> shift) + 1;
@@ -291,14 +291,15 @@ static WORLD tankPixelBefore(WORLD w) {
 *  value     - The tank
 *  maxNudges - The most passes to make
 *********************************************************/
-static BumpInfo tankNudgeBuildingsMac(GameSim *sim, tank *value, int maxNudges) {
+BumpInfo tankNudgeMacCore(TURNTYPE angle, int maxNudges, WORLD *px, WORLD *py,
+                          TankSolidFn solid, void *ctx) {
   /* The tank's box is the opaque area of its land sprite for the way it
    * faces (tank_bbox_land), on a boat as on land.
    *
    * A heading exactly halfway between two of the sixteen directions counts
    * as the lower one, like the sprite and the movement, so a tank always
    * collides with the box of the way it is facing and going. */
-  const TankBoundingBox *box = &tank_bbox_land[utilGetDir((*value)->angle)];
+  const TankBoundingBox *box = &tank_bbox_land[utilGetDir(angle)];
   /* How far the box reaches from the tank's position, in world units. The
    * sprite's 16 pixels run 0 to 15 and the tank's position is pixel 8, so
    * the first opaque pixel is 8 - margin up or left of it and the last is
@@ -308,8 +309,8 @@ static BumpInfo tankNudgeBuildingsMac(GameSim *sim, tank *value, int maxNudges) 
   const int reachDown = (7 - (int)box->bottom) * 16;
   const int reachRight = (7 - (int)box->right) * 16;
   BumpInfo bumptype = BumpInfo_None;
-  WORLD x = (*value)->x;
-  WORLD y = (*value)->y;
+  WORLD x = *px;
+  WORLD y = *py;
   int pass;
 
   for (pass = 0; pass < maxNudges; pass++) {
@@ -319,16 +320,16 @@ static BumpInfo tankNudgeBuildingsMac(GameSim *sim, tank *value, int maxNudges) 
     const WORLD bottom = (WORLD)(y + reachDown);
     const WORLD right = (WORLD)(x + reachRight);
     /* Whether a solid square presses on each side of the box */
-    bool above = tankBuildingCollision(sim, value, x, top, &bumptype, first);
-    bool below = tankBuildingCollision(sim, value, x, bottom, &bumptype, first);
-    bool toLeft = tankBuildingCollision(sim, value, left, y, &bumptype, first);
-    bool toRight = tankBuildingCollision(sim, value, right, y, &bumptype, first);
+    bool above = solid(ctx, x, top, first, &bumptype);
+    bool below = solid(ctx, x, bottom, first, &bumptype);
+    bool toLeft = solid(ctx, left, y, first, &bumptype);
+    bool toRight = solid(ctx, right, y, first, &bumptype);
 
     if (!above && !below && !toLeft && !toRight) {
-      bool northWest = tankBuildingCollision(sim, value, left, top, &bumptype, first);
-      bool northEast = tankBuildingCollision(sim, value, right, top, &bumptype, first);
-      bool southWest = tankBuildingCollision(sim, value, left, bottom, &bumptype, first);
-      bool southEast = tankBuildingCollision(sim, value, right, bottom, &bumptype, first);
+      bool northWest = solid(ctx, left, top, first, &bumptype);
+      bool northEast = solid(ctx, right, top, first, &bumptype);
+      bool southWest = solid(ctx, left, bottom, first, &bumptype);
+      bool southEast = solid(ctx, right, bottom, first, &bumptype);
 
       above = northWest || northEast;
       below = southWest || southEast;
@@ -355,34 +356,32 @@ static BumpInfo tankNudgeBuildingsMac(GameSim *sim, tank *value, int maxNudges) 
       x = tankPixelAfter(x);
     }
   }
-  (*value)->x = x;
-  (*value)->y = y;
+  *px = x;
+  *py = y;
   return bumptype;
 }
 
-/*********************************************************
- * tankNudgeBuildings - Iteratively nudge tank out of
- * building collisions using the direction-dependent
- * bounding box. Returns accumulated BumpInfo flags.
- *********************************************************/
-static BumpInfo tankNudgeBuildings(GameSim *sim, tank *value, int maxNudges) {
-  BumpInfo bumptype = BumpInfo_None;
-  bool isFirstBump = TRUE;
+/* tankBuildingCollision for the nudge cores: ctx is a TankSolidCtx. */
+typedef struct {
+  GameSim *sim;
+  tank *value;
+} TankSolidCtx;
 
-  if (sim->rules.tank_collision_mac) {
-    return tankNudgeBuildingsMac(sim, value, maxNudges);
-  }
+static bool tankSolidAdapter(void *ctx, WORLD x, WORLD y, bool firstBump,
+                             BumpInfo *bumptype) {
+  TankSolidCtx *c = (TankSolidCtx *)ctx;
+  return tankBuildingCollision(c->sim, c->value, x, y, bumptype, firstBump);
+}
 
 #ifndef BOLO_LEGACY_SQUARE_COLLISION
-  /* Circle-vs-AABB resolver (default). The tank is a circle of radius
-   * tank_hit_radius; each solid map tile is a 256-WU axis-aligned box. Each
-   * pass, push the circle out of every overlapping solid tile along its
-   * minimum-translation vector (toward the closest point on the box).
-   * Perpendicular push with the tangential component untouched = smooth
-   * sliding along walls and around corners. */
-  const int R    = (int) sim->rules.tank_hit_radius;
+/* The circle resolver (the default): see tankNudgeBuildings. */
+BumpInfo tankNudgeCircleCore(int hitRadius, int maxNudges, WORLD *px, WORLD *py,
+                             TankSolidFn solid, void *ctx) {
+  BumpInfo bumptype = BumpInfo_None;
+  bool isFirstBump = TRUE;
+  const int R    = hitRadius;
   const int TILE = 1 << TANK_SHIFT_MAPSIZE;
-  int cx = (int)(*value)->x, cy = (int)(*value)->y;
+  int cx = (int)*px, cy = (int)*py;
   int pass;
   for (pass = 0; pass < maxNudges; pass++) {
     int cmx = cx >> TANK_SHIFT_MAPSIZE;
@@ -393,9 +392,9 @@ static BumpInfo tankNudgeBuildings(GameSim *sim, tank *value, int maxNudges) {
         BumpInfo bt = BumpInfo_None;
         int minX, maxX, minY, maxY, qx, qy, dx, dy, d2;
         if (gx < 0 || gy < 0 || gx > 255 || gy > 255) continue;
-        if (!tankBuildingCollision(sim, value,
+        if (!solid(ctx,
               (WORLD)((gx << TANK_SHIFT_MAPSIZE) + TILE / 2),
-              (WORLD)((gy << TANK_SHIFT_MAPSIZE) + TILE / 2), &bt, isFirstBump))
+              (WORLD)((gy << TANK_SHIFT_MAPSIZE) + TILE / 2), isFirstBump, &bt))
           continue;                              /* tile not solid */
         minX = gx << TANK_SHIFT_MAPSIZE; maxX = minX + TILE;
         minY = gy << TANK_SHIFT_MAPSIZE; maxY = minY + TILE;
@@ -430,9 +429,92 @@ static BumpInfo tankNudgeBuildings(GameSim *sim, tank *value, int maxNudges) {
   }
   if (cx < 0) cx = 0; else if (cx > WORLD_MAX) cx = WORLD_MAX;
   if (cy < 0) cy = 0; else if (cy > WORLD_MAX) cy = WORLD_MAX;
-  (*value)->x = (WORLD)cx;
-  (*value)->y = (WORLD)cy;
+  *px = (WORLD)cx;
+  *py = (WORLD)cy;
   return bumptype;
+}
+
+BumpInfo tankNudgeCore(bool collisionMac, int hitRadius, TURNTYPE angle,
+                       int maxNudges, WORLD *x, WORLD *y,
+                       TankSolidFn solid, void *ctx) {
+  if (collisionMac) {
+    return tankNudgeMacCore(angle, maxNudges, x, y, solid, ctx);
+  }
+  return tankNudgeCircleCore(hitRadius, maxNudges, x, y, solid, ctx);
+}
+
+/* tankMoveUnified Step 4 in circle mode: the nudge, then the glide along
+ * the wall for the drive (xAmount, yAmount) the wall blocked, then the
+ * nudge again. */
+BumpInfo tankNudgeAndGlide(bool collisionMac, int hitRadius, float wallGlide,
+                           TURNTYPE angle, int maxNudges,
+                           int xAmount, int yAmount, WORLD *x, WORLD *y,
+                           TankSolidFn solid, void *ctx) {
+  int preX = (int)*x, preY = (int)*y;
+  BumpInfo bumptype = tankNudgeCore(collisionMac, hitRadius, angle, maxNudges,
+                                    x, y, solid, ctx);
+  int pushX = (int)*x - preX, pushY = (int)*y - preY;
+  if (!collisionMac && (pushX || pushY) && (xAmount || yAmount)) {
+    const float SLIP = wallGlide; /* 0 = plain slide, 1 = frictionless */
+    float nlen = sqrtf((float)(pushX * pushX + pushY * pushY));
+    float nx = pushX / nlen, ny = pushY / nlen;            /* outward normal  */
+    float mdotn = (float)xAmount * nx + (float)yAmount * ny;
+    float tx = (float)xAmount - mdotn * nx;                /* tangential part */
+    float ty = (float)yAmount - mdotn * ny;
+    float tmag = sqrtf(tx * tx + ty * ty);
+    float mmag = sqrtf((float)(xAmount * xAmount + yAmount * yAmount));
+    float add  = (mmag - tmag) * SLIP;     /* glide needed for full wall speed */
+    if (tmag > 0.001f && add > 0.0f) {
+      int gx = (int)(tx / tmag * add), gy = (int)(ty / tmag * add);
+      int nxp = (int)*x + gx, nyp = (int)*y + gy;
+      if (nxp < 0) nxp = 0; else if (nxp > WORLD_MAX) nxp = WORLD_MAX;
+      if (nyp < 0) nyp = 0; else if (nyp > WORLD_MAX) nyp = WORLD_MAX;
+      *x = (WORLD)nxp; *y = (WORLD)nyp;
+      bumptype |= tankNudgeCore(collisionMac, hitRadius, angle, maxNudges,
+                                x, y, solid, ctx);
+    }
+  }
+  return bumptype;
+}
+#endif /* !BOLO_LEGACY_SQUARE_COLLISION */
+
+/*********************************************************
+ * tankNudgeBuildings - Iteratively nudge tank out of
+ * building collisions using the direction-dependent
+ * bounding box. Returns accumulated BumpInfo flags.
+ *********************************************************/
+static BumpInfo tankNudgeBuildings(GameSim *sim, tank *value, int maxNudges) {
+  BumpInfo bumptype = BumpInfo_None;
+  bool isFirstBump = TRUE;
+  TankSolidCtx sctx;
+  sctx.sim = sim;
+  sctx.value = value;
+
+  if (sim->rules.tank_collision_mac) {
+    WORLD x = (*value)->x, y = (*value)->y;
+    bumptype = tankNudgeMacCore((*value)->angle, maxNudges, &x, &y,
+                                tankSolidAdapter, &sctx);
+    (*value)->x = x;
+    (*value)->y = y;
+    return bumptype;
+  }
+
+#ifndef BOLO_LEGACY_SQUARE_COLLISION
+  /* Circle-vs-AABB resolver (default). The tank is a circle of radius
+   * tank_hit_radius; each solid map tile is a 256-WU axis-aligned box. Each
+   * pass, push the circle out of every overlapping solid tile along its
+   * minimum-translation vector (toward the closest point on the box).
+   * Perpendicular push with the tangential component untouched = smooth
+   * sliding along walls and around corners. tankNudgeCircleCore. */
+  {
+    WORLD x = (*value)->x, y = (*value)->y;
+    (void)isFirstBump;
+    bumptype = tankNudgeCircleCore((int) sim->rules.tank_hit_radius, maxNudges,
+                                   &x, &y, tankSolidAdapter, &sctx);
+    (*value)->x = x;
+    (*value)->y = y;
+    return bumptype;
+  }
 #else
   /* Legacy direction-dependent bounding-box grid-snap nudge. */
   const TankBoundingBox *table = (*value)->onBoat ? tank_bbox_boat : tank_bbox_land;
@@ -1533,7 +1615,7 @@ void tankSetWorld(GameSim *sim, tank *value, WORLD x, WORLD y, TURNTYPE angle, b
  * fractions, and subtracting rounded endpoints carries those fractions
  * between ticks without directional bias or losing distance to repeated
  * rounding. */
-static int tankStepSlide(double *remaining, double retention) {
+int tankStepSlide(double *remaining, double retention) {
   double before = *remaining;
   double after = before * retention;
 
@@ -1556,41 +1638,58 @@ static int tankStepSlide(double *remaining, double retention) {
  * and tank_bump_decay_shift are read per 40 ms rather than per tick, so a
  * push travels step * 2^shift in all, moved every tick. A zero
  * tank_slide_step is no push at all, bonus included. */
-static void tankShellKnockback(GameSim *sim, tank *value, TURNTYPE angle,
-                               BYTE armourBefore) {
-  int step = (int) sim->rules.tank_slide_step;
+void tankKnockbackPush(int slideMac, int slideStep, int fullArmour,
+                       int armourBonus, int decayShift, TURNTYPE angle,
+                       BYTE armourBefore, TankPush *out) {
+  int step = slideStep;
   int newX, newY;
 
-  if (!sim->rules.tank_slide_mac) {
+  if (!slideMac) {
     utilCalcDistance(&newX, &newY, angle, step);
-    (*value)->bumpX = newX * 512;
-    (*value)->bumpY = newY * 512;
-    (*value)->slideX = 0;
-    (*value)->slideY = 0;
-    (*value)->slideRetention = 0;
+    out->bumpX = newX * 512;
+    out->bumpY = newY * 512;
+    out->slideX = 0;
+    out->slideY = 0;
+    out->slideRetention = 0;
     return;
   }
 
   {
-    int capacity = (int) sim->rules.tank_full_armour;
+    int capacity = fullArmour;
     int missing = capacity > armourBefore ? capacity - armourBefore : 0;
 
     if (step > 0) {
       step += capacity > 0
-          ? (int) sim->rules.tank_slide_armour_bonus * missing / capacity
-          : (int) sim->rules.tank_slide_armour_bonus;
+          ? armourBonus * missing / capacity
+          : armourBonus;
     }
   }
   utilCalcDistance(&newX, &newY, angle, step);
-  (*value)->bumpX = 0;
-  (*value)->bumpY = 0;
+  out->bumpX = 0;
+  out->bumpY = 0;
   /* A 40 ms step with decay fraction 2^-shift travels step * 2^shift in
    * total. Keep that distance while applying smaller steps every tick. */
-  (*value)->slideX = ldexp((double)newX, sim->rules.tank_bump_decay_shift);
-  (*value)->slideY = ldexp((double)newY, sim->rules.tank_bump_decay_shift);
+  out->slideX = ldexp((double)newX, decayShift);
+  out->slideY = ldexp((double)newY, decayShift);
   /* Take the decay with the push: a later rule change affects the next
    * hit, rather than suddenly using up a long push's remaining distance. */
-  (*value)->slideRetention = sqrt(1.0 - ldexp(1.0, -sim->rules.tank_bump_decay_shift));
+  out->slideRetention = sqrt(1.0 - ldexp(1.0, -decayShift));
+}
+
+static void tankShellKnockback(GameSim *sim, tank *value, TURNTYPE angle,
+                               BYTE armourBefore) {
+  TankPush p;
+  tankKnockbackPush((int) sim->rules.tank_slide_mac,
+                    (int) sim->rules.tank_slide_step,
+                    (int) sim->rules.tank_full_armour,
+                    (int) sim->rules.tank_slide_armour_bonus,
+                    (int) sim->rules.tank_bump_decay_shift,
+                    angle, armourBefore, &p);
+  (*value)->bumpX = p.bumpX;
+  (*value)->bumpY = p.bumpY;
+  (*value)->slideX = p.slideX;
+  (*value)->slideY = p.slideY;
+  (*value)->slideRetention = p.slideRetention;
 }
 
 /*********************************************************
@@ -1648,12 +1747,15 @@ bool tankShellInHitZone(GameSim *sim, tank *value, WORLD tankX, WORLD tankY,
 		return FALSE;
 	}
 	/* Shell hit-zone test — circle by default (see tank_hit_radius in
-	 * internal/tank.h). The tank's WORLD coordinates are its centre, so a
-	 * hit is a shell centre within tank_hit_radius of it.
-	 * The rule is hitRulesTankShellInZone (hit_rules.h), the one the Log
-	 * Viewer draws its hit boxes from. */
-	return hitRulesTankShellInZone((int)tankX - (int)shellX, (int)tankY - (int)shellY,
-	                               (int) sim->rules.tank_hit_radius);
+	 * internal/tank.h), the 128 box under BOLO_LEGACY_SQUARE_COLLISION.
+	 * The tank's WORLD coordinates are its centre, so a hit is a shell
+	 * centre within tank_hit_radius of it. The test itself is
+	 * utilIsTankHit, the one the pill aim prediction and the brain's shot
+	 * simulator use too, so the three cannot drift apart.
+	 * utilIsTankHit applies hitRulesTankShellInZone (hit_rules.h), the
+	 * rule the Log Viewer draws its hit boxes from. */
+	return utilIsTankHit(tankX, tankY, 0, shellX, shellY, 0,
+	                     (WORLD) sim->rules.tank_hit_radius);
 }
 
 
@@ -2066,28 +2168,19 @@ static void tankMoveUnified(GameSim *sim, tank *value, BYTE bmx, BYTE bmy,
    * The legacy grid-snap nudge + collision slowdown (Step 5) are bypassed in
    * this mode. */
   {
-    int preX = (int)(*value)->x, preY = (int)(*value)->y;
-    BumpInfo bumptype = tankNudgeBuildings(sim, value, (int) sim->rules.tank_nudge_iterations);
-    int pushX = (int)(*value)->x - preX, pushY = (int)(*value)->y - preY;
-    if (!sim->rules.tank_collision_mac && (pushX || pushY) && (xAmount || yAmount)) {
-      const float SLIP = sim->rules.tank_wall_glide; /* 0 = plain slide, 1 = frictionless */
-      float nlen = sqrtf((float)(pushX * pushX + pushY * pushY));
-      float nx = pushX / nlen, ny = pushY / nlen;            /* outward normal  */
-      float mdotn = (float)xAmount * nx + (float)yAmount * ny;
-      float tx = (float)xAmount - mdotn * nx;                /* tangential part */
-      float ty = (float)yAmount - mdotn * ny;
-      float tmag = sqrtf(tx * tx + ty * ty);
-      float mmag = sqrtf((float)(xAmount * xAmount + yAmount * yAmount));
-      float add  = (mmag - tmag) * SLIP;     /* glide needed for full wall speed */
-      if (tmag > 0.001f && add > 0.0f) {
-        int gx = (int)(tx / tmag * add), gy = (int)(ty / tmag * add);
-        int nxp = (int)(*value)->x + gx, nyp = (int)(*value)->y + gy;
-        if (nxp < 0) nxp = 0; else if (nxp > WORLD_MAX) nxp = WORLD_MAX;
-        if (nyp < 0) nyp = 0; else if (nyp > WORLD_MAX) nyp = WORLD_MAX;
-        (*value)->x = (WORLD)nxp; (*value)->y = (WORLD)nyp;
-        bumptype |= tankNudgeBuildings(sim, value, (int) sim->rules.tank_nudge_iterations);
-      }
-    }
+    TankSolidCtx sctx;
+    WORLD nx = (*value)->x, ny = (*value)->y;
+    BumpInfo bumptype;
+    sctx.sim = sim;
+    sctx.value = value;
+    bumptype = tankNudgeAndGlide(sim->rules.tank_collision_mac != 0,
+                                 (int) sim->rules.tank_hit_radius,
+                                 sim->rules.tank_wall_glide, (*value)->angle,
+                                 (int) sim->rules.tank_nudge_iterations,
+                                 xAmount, yAmount, &nx, &ny,
+                                 tankSolidAdapter, &sctx);
+    (*value)->x = nx;
+    (*value)->y = ny;
     /* Compare with the start of movement, not the start of the nudge.
      * A small correction after sliding past a wall must not report stuck:
      * Mac pill aiming disables its lead when this flag is set. */

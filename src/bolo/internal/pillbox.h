@@ -515,6 +515,25 @@ bool pillsIsPillTile(BYTE tile);
 *  onBoat - Is the tank on a boat
 *********************************************************/
 /* obstructed suppresses the lead in Mac aiming mode, even at nonzero speed. */
+/* The pure pill aim, shared by the engine (pillsTargetTank) and the brain's
+ * c-sim: the rule values it reads, and a test of whether the target's
+ * predicted step onto a square happens (the engine: mapGetSpeed and the
+ * boat exit speed). */
+typedef struct {
+  int   aim_mac;          /* pill_aim_mac */
+  int   massage_range;    /* pill_massage_range */
+  float massage_cosine;   /* pill_massage_cosine */
+  int   aim_iterations;   /* pill_aim_iterations */
+  int   shell_speed;      /* shell_speed */
+  int   shell_start_add;  /* shell_start_add */
+  int   tank_hit_radius;  /* tank_hit_radius */
+} PillAimRules;
+typedef bool (*PillAimMovesFn)(void *ctx, BYTE mx, BYTE my);
+struct SimRules;
+void pillsAimRulesFrom(const struct SimRules *rules, PillAimRules *out);
+TURNTYPE pillsAimCore(const PillAimRules *r, WORLD xValue, WORLD yValue, WORLD tankX, WORLD tankY, TURNTYPE angle, BYTE speed, bool obstructed, PillAimMovesFn moves, void *ctx);
+TURNTYPE pillsTargetTankMoveCore(const PillAimRules *r, WORLD xValue, WORLD yValue, WORLD tankX, WORLD tankY, TURNTYPE angle, BYTE speed, PillAimMovesFn moves, void *ctx);
+TURNTYPE pillsTargetTankMac(WORLD px, WORLD py, WORLD tx, WORLD ty, TURNTYPE heading, BYTE speed, bool obstructed);
 TURNTYPE pillsTargetTank(struct GameSim *sim, map *mp, pillboxes *pb, bases *bs, WORLD xValue, WORLD yValue, WORLD tankX, WORLD tankY, TURNTYPE angle, BYTE speed, bool onBoat, BYTE boatExitSpeed, bool obstructed);
 
 /*********************************************************

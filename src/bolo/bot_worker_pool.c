@@ -25,22 +25,31 @@
  *  (the main thread). botManagerTick runs each tick's bot
  *  brain thinks on it.
  *
- *  Queueing model — per-worker semaphore pairs:
- *    Each worker owns one go semaphore, one done semaphore,
- *    and a single job slot. The producer dispatches by
- *    writing the slot then signalling that worker's go.
- *    On queue wrap (count > workerCount) the producer
- *    waits on that specific worker's done before reusing
- *    its slot.
+ *  Queueing model - one shared job list per run:
+ *    The producer writes the run (job list, count, job
+ *    function, user data) and resets a shared atomic job
+ *    index, then signals the go semaphore of each worker it
+ *    needs. Every runner (the woken workers and the producer
+ *    itself) takes the next job with an atomic fetch-add on
+ *    that index and runs it, until the index passes the
+ *    count. Then each woken worker signals its own done
+ *    semaphore once, and the producer waits on exactly those
+ *    done semaphores.
  *
- *    Picked over a shared queue with a single done sem
- *    because per-worker ownership makes "this slot is
- *    free" trivially provable from the matching done-wait,
- *    with no ambiguity about which worker actually freed
- *    it. A generic done signal only tells you SOME worker
- *    finished, so reusing a slot after one such signal
- *    can race a still-running worker. Per-worker pairs
- *    sidestep this; bookkeeping stays O(workerCount).
+ *    So a free runner always takes the next job. The old
+ *    per-worker slots handed job i to worker i % N, and on
+ *    wrap job i waited for that one worker even when others
+ *    were idle.
+ *
+ *    The jobs run in the order of the list the caller gives;
+ *    botManagerTick puts the longest last think first.
+ *
+ *    The run fields are written before the go signals and
+ *    read after the go waits; each job's writes are made
+ *    before its runner's done signal and read after the
+ *    producer's done wait. Each semaphore pair is a
+ *    release/acquire. No worker reads the run after it
+ *    signals done, so the next run can write it again.
  *********************************************************/
 
 #include "bot_worker_pool.h"
@@ -81,12 +90,6 @@ typedef struct BotWorker {
     SDL_Semaphore *go;
     SDL_Semaphore *done;
     int            id;
-    /* Job slot. Producer writes these before SDL_SignalSemaphore(go);
-     * worker reads them after SDL_WaitSemaphore(go). The signal/wait
-     * pair is a release/acquire, so no explicit barriers are needed. */
-    BotJobFn       jobFn;
-    void          *userData;
-    int            botIndex;
 } BotWorker;
 
 static struct {
@@ -94,6 +97,28 @@ static struct {
     int           workerCount;
     SDL_AtomicInt quit;
 } g_pool;
+
+/* The current run. Producer writes every field (and sets next to 0) before
+ * it signals any go; runners read them after their go wait. */
+static struct {
+    const int    *botIndices;
+    int           count;
+    BotJobFn      jobFn;
+    void         *userData;
+    SDL_AtomicInt next;   /* the next job to take (fetch-add) */
+} g_run;
+
+/* Take and run jobs from the current run until none is left. Called by
+ * each woken worker and by the producer. */
+static void runTakeJobs(void) {
+    for (;;) {
+        int k = SDL_AddAtomicInt(&g_run.next, 1);
+        if (k >= g_run.count) {
+            return;
+        }
+        g_run.jobFn(g_run.botIndices[k], g_run.userData);
+    }
+}
 
 static int workerThreadFn(void *data) {
     BotWorker *w = (BotWorker *)data;
@@ -106,7 +131,7 @@ static int workerThreadFn(void *data) {
         if (SDL_GetAtomicInt(&g_pool.quit)) {
             return 0;
         }
-        w->jobFn(w->botIndex, w->userData);
+        runTakeJobs();
         SDL_SignalSemaphore(w->done);
     }
 }
@@ -227,35 +252,26 @@ void botWorkerPoolRun(const int *botIndices, int count,
         return;
     }
 
-    const int N = g_pool.workerCount;
-    const int toDispatch = count - 1;
-
-    /* Push toDispatch jobs into per-worker slots round-robin. On wrap
-     * we wait on the specific slot's done semaphore — that is what
-     * makes "the slot is free" provable; a generic done signal would
-     * only tell us SOME worker finished. */
-    for (int i = 0; i < toDispatch; i++) {
-        BotWorker *w = &g_pool.workers[i % N];
-        if (i >= N) {
-            SDL_WaitSemaphore(w->done);
-        }
-        w->jobFn    = jobFn;
-        w->userData = userData;
-        w->botIndex = botIndices[i];
-        SDL_SignalSemaphore(w->go);
+    /* Wake only as many workers as there are jobs past the producer's
+     * own first one; a woken worker that finds no job left just signals
+     * done. */
+    const int woken = (count - 1 < g_pool.workerCount) ? count - 1
+                                                       : g_pool.workerCount;
+    g_run.botIndices = botIndices;
+    g_run.count      = count;
+    g_run.jobFn      = jobFn;
+    g_run.userData   = userData;
+    SDL_SetAtomicInt(&g_run.next, 0);
+    for (int i = 0; i < woken; i++) {
+        SDL_SignalSemaphore(g_pool.workers[i].go);
     }
 
-    /* Producer runs the last job inline so it isn't idle on the wait;
-     * with workerCount = N-1 plus the producer this delivers honest
-     * N-way parallelism. */
-    jobFn(botIndices[count - 1], userData);
+    /* The producer takes jobs too, so it is never idle on the wait. */
+    runTakeJobs();
 
-    /* Drain the remaining done signals. After the dispatch loop above,
-     * every worker that ran any jobs has exactly one outstanding done
-     * (later wraps absorbed all earlier ones). When toDispatch < N,
-     * only the first toDispatch workers ran anything. */
-    const int outstanding = (toDispatch < N) ? toDispatch : N;
-    for (int i = 0; i < outstanding; i++) {
+    /* Each woken worker signals its done exactly once per run, after its
+     * last job; once all are in, no worker touches g_run. */
+    for (int i = 0; i < woken; i++) {
         SDL_WaitSemaphore(g_pool.workers[i].done);
     }
 }

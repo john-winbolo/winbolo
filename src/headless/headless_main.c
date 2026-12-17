@@ -2601,10 +2601,8 @@ static bool fastModeSetupGame(bool withBotBrain) {
      number, and the sim's own view follows it. */
   playerNum = clientSimGetMyPlayerNum(humanSim);
   serverSimSetViewPlayer(fastServerSim, playerNum);
-  /* The brain this harness drives reads each sound's map square. The slot is
-   * an ordinary local player, not a bot-manager bot, so without this the
-   * server would send it a near/far tier and a bearing instead. */
-  serverSimSetSoundSquares(fastServerSim, playerNum, true);
+  /* No serverSimSetSoundSquares here: the brain this harness drives is sent
+   * each sound's pan and dist, as every player and bot is, and reads that. */
 
   /* The lobby a scenario asks for. Its template reached the sim at the attach
    * and stays there, so a reset seats it again as the first setup did.

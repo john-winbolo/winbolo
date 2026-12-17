@@ -236,6 +236,56 @@ typedef struct {
 	   half-square circle (radius 128), 1 the Mac Bolo box (|dx| and |dy|
 	   under 128), 2 the Mac Bolo equivalent area circle (radius 144). */
 	int32_t lgm_blast_shape;
+	/* How a shell starts and what it hits: the steps of shell_speed it is
+	   moved out of the shooter before its first tick, the circle around a
+	   tank centre a shell has to reach (WORLD units), and how far a pill's
+	   shell flies (map squares). */
+	int32_t shell_start_add;
+	int32_t tank_hit_radius;
+	float   pill_fire_length;
+	/* A shell hit's push and the building nudge (tank.c tankShellKnockback,
+	   tankMoveUnified, tankNudgeBuildings). */
+	int32_t tank_slide_step;
+	int32_t tank_bump_decay_shift;
+	int32_t tank_slide_mac;
+	int32_t tank_slide_armour_bonus;
+	int32_t tank_nudge_iterations;
+	int32_t tank_nudge_threshold;
+	int32_t tank_nudge_amount;
+	int32_t tank_collision_mac;
+	float   tank_wall_glide;
+	/* How a pill leads a moving tank (pillbox.c pillsTargetTank). */
+	int32_t pill_aim_iterations;
+	int32_t pill_massage_range;
+	float   pill_massage_cosine;
+	int32_t pill_aim_mac;
+	/* The builder's walk home (lgm.c lgmReturn, bolo_map.c mapGetManSpeed). */
+	int32_t lgm_return_tolerance;
+	int32_t lgm_boat_return_offset;
+	int32_t man_dead_pill_terrain_speed;
+	/* How near his goal a builder counts as arrived (lgm.c), and the trees
+	   a wall repair costs. */
+	int32_t lgm_arrive_tolerance;
+	int32_t lgm_cost_repair_building;
+	/* A base's refuel (bases.c basesRefuel): the stock a base keeps for
+	   itself, what one give hands over, and the ticks between gives (the
+	   shell and mine ticks are halves, basesHalfTickCalulator). */
+	int32_t base_min_armour;
+	int32_t base_min_shells;
+	int32_t base_min_mines;
+	int32_t base_armour_give;
+	int32_t base_shells_give;
+	int32_t base_mines_give;
+	int32_t base_refuel_armour_ticks;
+	float   base_refuel_shells_ticks;
+	float   base_refuel_mines_ticks;
+	/* World units off centre a mine still hurts, the shortest gunsight,
+	   the map squares round a shot base its pills defend, and how close
+	   two tanks shove. */
+	int32_t mine_damage_range;
+	int32_t gunsight_min;
+	int32_t pill_base_defend_range;
+	int32_t tank_collision_distance;
 } BrainRules;
 
 /* This tank's own modifiers, each a percent of the classic figure. The
@@ -313,6 +363,10 @@ typedef struct
 
 /* This header file describes Bolo BrainInfo structure version 3 */
 #define CURRENT_BRAININFO_VERSION 3
+
+/* Room for the map's start squares in BrainInfo (num_starts, start_x,
+ * start_y). Equal to MAX_STARTS (types.h); brain_data.c checks it. */
+#define BRAIN_MAX_STARTS 16
 
 enum { BRAIN_OPEN=0, BRAIN_CLOSE, BRAIN_THINK, BRAIN_MENU=200 };
 
@@ -476,6 +530,27 @@ typedef struct
 	// once per tick. Appended, like everything else here.
 	BrainTankMods mods;
 	BYTE    reload_ticks;
+
+	// The round trip this brain plays with, in ms (info.ping_ms). Only the
+	// test option -brain-lag-ms sets it; 0 otherwise, and 0 is not pushed.
+	// Appended, like everything else here.
+	uint16_t ping_ms;
+
+	// The lobby's positional sound option (info.gameinfo.positional_sound),
+	// as this player's client knows it (CTRL_LOBBY_SETTINGS). On, a human
+	// hears a sound's side and rough distance; off, only near or far. A
+	// brain reads it to hear no more than a human would. Appended.
+	BYTE    positional_sound;
+
+	// The map's player start squares, live ones only, in start-number
+	// order: start_x[i], start_y[i] for i < num_starts. Map squares, the
+	// same space as the bases' squares (both come from the loaded map and
+	// move together when it is centred). 0 starts before the map arrives.
+	// brain_data.c fills them once per tick. Appended, like everything else
+	// here (Andrew, 2026-12-06: placement exempts squares near a start).
+	BYTE    num_starts;
+	BYTE    start_x[BRAIN_MAX_STARTS];
+	BYTE    start_y[BRAIN_MAX_STARTS];
 
 	} BrainInfo;
 

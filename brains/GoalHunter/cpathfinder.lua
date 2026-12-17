@@ -188,6 +188,15 @@ function M.configure(opts)
   local chain_veer = opts.nextstep_chain_veer
   if chain_veer == nil then chain_veer = C.PF_NEXTSTEP_CHAIN_VEER end
   cpf_set_config("nextstep_chain_veer", chain_veer and 1 or 0)
+
+  -- Slate root heading (C.PF_START_HEADING; PRESETS.keel = false): the root's
+  -- first steps pay the turn cost from the tank heading passed to
+  -- dijkstra_start. Same explicit-false handling as the rules above. An
+  -- engine without the key ignores it, and with the key off the C side drops
+  -- the heading, so the old results are kept.
+  local start_heading = opts.start_heading
+  if start_heading == nil then start_heading = C.PF_START_HEADING end
+  cpf_set_config("start_heading", start_heading and 1 or 0)
 end
 
 -- Last veto sequence number seen from the C pathfinder, so the debug print
@@ -279,6 +288,68 @@ function M.rebuild_influence_tail(seed_min, radius, start, neutral_step, water_s
                              (enemy_tail == false) and 0 or 1)
 end
 function M.merge_influence_tail() cpf_merge_influence_tail() end
+
+--- Influence skip (think, before the stamp loop). The influence grid after
+--- the merge is a function of: the stamps (owner side, place, radius and
+--- strength, in stamp order) and the tail grid. The tail is rebuilt only when
+--- the stamped + neutral pill signature changes or EXPAND_REFRESH_TICKS pass.
+--- This builds the EXACT list of what the stamp loop and the signatures read
+--- (ids, sides, places, the 4 stamp constants, EXPAND_ENABLED), in the same
+--- pairs order the stamp loop walks, and compares it with the last list. True
+--- = the same list: the same stamps in the same order and the same tail
+--- signature, so the grid from the last think is already the grid this think
+--- would make. Two buffers in state are swapped, so no table per think.
+-- C.INF_BASES_MAX_LIVE_PILLS: bases stamp only while the live friendly +
+-- hostile pills (not carried) number this many or fewer (nil = always).
+function M.inf_use_bases(world)
+  local cap = C.INF_BASES_MAX_LIVE_PILLS
+  if not cap then return true, -1 end
+  local live = 0
+  for _, pm in pairs(world.pills) do
+    if pm.health > 0 and not pm.in_tank
+       and (pm.owner == "friendly" or pm.owner == "hostile") then
+      live = live + 1
+    end
+  end
+  return live <= cap, live
+end
+
+function M.inf_stamps_same(state, world)
+  local cur = state._inf_keys_b or {}
+  local prev = state._inf_keys
+  cur[1] = C.BASE_INFLUENCE_RADIUS; cur[2] = C.BASE_INFLUENCE_STRENGTH
+  cur[3] = C.PILL_INFLUENCE_RADIUS; cur[4] = C.PILL_INFLUENCE_STRENGTH
+  cur[5] = C.EXPAND_ENABLED and 1 or 0
+  cur[6] = C.INF_BASES_MAX_LIVE_PILLS or 1e9
+  local n = 6
+  for id, b in pairs(world.bases) do
+    local o = b.owner
+    if o == "friendly" or o == "hostile" then
+      cur[n + 1] = id; cur[n + 2] = (o == "friendly") and 1 or 2
+      cur[n + 3] = b.mx; cur[n + 4] = b.my
+      n = n + 4
+    end
+  end
+  for id, pm in pairs(world.pills) do
+    if pm.health > 0 and not pm.in_tank then
+      local o = pm.owner
+      local k = (o == "friendly" and 3) or (o == "hostile" and 4) or (o == "neutral" and 5) or nil
+      if k then
+        cur[n + 1] = id; cur[n + 2] = k; cur[n + 3] = pm.mx; cur[n + 4] = pm.my
+        n = n + 4
+      end
+    end
+  end
+  for i = #cur, n + 1, -1 do cur[i] = nil end
+  local same = prev ~= nil and #prev == n
+  if same then
+    for i = 1, n do
+      if prev[i] ~= cur[i] then same = false; break end
+    end
+  end
+  state._inf_keys, state._inf_keys_b = cur, prev
+  return same
+end
 --- Tail value at (x,y) if the tail won the merge there, else 0 (viz).
 function M.influence_tail_at(x, y) return cpf_influence_tail_at(x, y) end
 --- After a merge: tail cells (+,-), cells the tail won (+,-), front cells on
@@ -322,6 +393,165 @@ end
 -- panel can label "search (dijkstra)" vs "search (A*)".
 M._last_method = "dij"
 
+-- Route keep (C.PF_REROUTE_KEEP_MARGIN / C.PF_REROUTE_KEEP_FRAC; PRESETS.keel
+-- = 0 and 0, off). The slates are rooted at the tank, and each new slate can
+-- pick a different first step from a route of near equal cost, so the tank
+-- turned from one to the other (debug session
+-- 20261103_165532_1_v3_anchor_helm_s205, player 2, brain ticks 1524-2266).
+-- When a NEW slate answers with another first step, the old route is priced
+-- again (cpf_dijkstra_keep_check) and the old step is kept when
+--   g_keep <= g_new + max(PF_REROUTE_KEEP_MARGIN, PF_REROUTE_KEEP_FRAC * g_new).
+-- One check per new slate answer, not per tick.
+--
+-- The old step is never kept when (reason in the PF_KEEP line):
+--   dest      the destination changed            (start over below)
+--   boat      the tank boarded or left a boat    (start over below)
+--   jump      the tank moved more than one square: respawn (start over below)
+--   reroot    init.lua re-rooted the slates (boat change or respawn) and
+--             called M.route_keep_reset
+--   (none)    the tank is on the old step: a normal advance
+--   backup    an older slate answered, because the newest slate has not
+--             reached the destination yet (C rc 2)
+--   not_next  the old step is not one of the tank's 8 neighbours
+--   ally      the old step is in the live obstacle set (an ally tank)
+--   overlay   the old step has overlay 32767 (C rc 3)
+--   inf       the new slate does not reach the old step (C rc 4)
+--   off_route the old step is not on the saved route (C rc 5)
+--   limit     the same step was kept for PF_REROUTE_KEEP_MAX_RESTARTS new
+--             slates in a row
+-- A keep ends when the tank reaches the old step, at the next check, or when
+-- the old step stops being a neighbour, an ally moves onto it or its overlay
+-- goes to 32767 (reason "drop:<why>").
+--
+-- The PF_FLIP guard in steering.lua sees the step this returns, as before.
+-- Its fresh A* calls path_to with skip_dijkstra, and every A* answer ends the
+-- memory here (M.route_keep_reset), so no keep runs across an A* hold.
+local _keep = { dx = -1, dy = -1, n = 0, keeping = false }
+local KEEP_SKIP = { [1] = "no_answer", [2] = "backup", [3] = "overlay",
+                    [4] = "inf", [5] = "off_route" }
+
+function M.route_keep_reset()
+  local K = _keep
+  K.dx, K.dy, K.ox, K.oy, K.sx, K.sy = -1, -1, nil, nil, nil, nil
+  K.boat, K.ia, K.ib, K.ic = nil, nil, nil, nil
+  K.keeping, K.n = false, 0
+end
+
+-- true when tile (x,y) is in the live obstacle set: a list of packed keys
+-- (y*256+x) or a key set, as M.flip_astar in steering.lua reads it.
+local function _keep_obstacle(obstacles, x, y)
+  if not obstacles then return false end
+  local key = y * 256 + x
+  for k, v in pairs(obstacles) do
+    if ((v == true) and k or v) == key then return true end
+  end
+  return false
+end
+
+-- Follow this answer: save its route and take its step as the old step.
+local function _keep_adopt(K, sx, sy, dx, dy, in_boat, nx, ny, ia, ib, ic)
+  cpf_dijkstra_route_save()
+  K.dx, K.dy, K.sx, K.sy, K.boat = dx, dy, sx, sy, in_boat
+  K.ox, K.oy, K.ia, K.ib, K.ic = nx, ny, ia, ib, ic
+  K.keeping, K.n = false, 0
+end
+
+local function _keep_log(sx, sy, dx, dy, K, nx, ny, g_new, g_keep, margin, what)
+  if BRAIN_DEBUG_MODE then print2(string.format(
+    "PF_KEEP t=%d tile=(%d,%d) dest=(%d,%d) old=(%d,%d) new=(%d,%d) g_new=%.1f g_keep=%.1f gap=%.1f margin=%.1f -> %s kept=%d",
+    _G._BRAIN_TICK or 0, sx, sy, dx, dy, K.ox or -1, K.oy or -1, nx, ny,
+    g_new or 0, g_keep or 0, (g_keep or 0) - (g_new or 0), margin or 0,
+    what, K.n)) end
+end
+
+--- M.route_keep(sx, sy, dx, dy, in_boat, nx, ny, obstacles) -> x, y, what
+--- Called by M.path_to right after a Dijkstra next step (nx,ny). Returns the
+--- step to take: (nx,ny), or the old step while a keep holds. what (for
+--- tests) is nil when no check ran, else "keep", "switch", "skip:<reason>"
+--- or "drop:<reason>". With both knobs 0 it returns (nx,ny) and calls nothing.
+function M.route_keep(sx, sy, dx, dy, in_boat, nx, ny, obstacles)
+  local margin0 = C.PF_REROUTE_KEEP_MARGIN or 0
+  local frac = C.PF_REROUTE_KEEP_FRAC or 0
+  if margin0 <= 0 and frac <= 0 then return nx, ny end
+  if not rawget(_G, "cpf_dijkstra_keep_check") then return nx, ny end
+  local K = _keep
+  local slate, started, version, fresh = cpf_dijkstra_answer()
+  if not slate then
+    M.route_keep_reset()
+    return nx, ny
+  end
+  -- Answer identity: slates 0/1 (SHORT) and 2/3 (LONG) copy into each other
+  -- with started_tick and version, so a backup copy is the same answer.
+  local ia, ib, ic = math.floor(slate / 2), started, version
+
+  -- Start over: no memory, a new destination, a boat change, or a jump.
+  if K.ox == nil or K.dx ~= dx or K.dy ~= dy or K.boat ~= in_boat
+     or math.abs(sx - K.sx) > 1 or math.abs(sy - K.sy) > 1 then
+    _keep_adopt(K, sx, sy, dx, dy, in_boat, nx, ny, ia, ib, ic)
+    return nx, ny
+  end
+  -- Normal advance: the tank is on the old step.
+  if sx == K.ox and sy == K.oy then
+    _keep_adopt(K, sx, sy, dx, dy, in_boat, nx, ny, ia, ib, ic)
+    return nx, ny
+  end
+
+  local not_next = math.abs(K.ox - sx) > 1 or math.abs(K.oy - sy) > 1
+  if K.ia == ia and K.ib == ib and K.ic == ic then
+    -- The same answer as before.
+    if K.keeping then
+      local why = not_next and "not_next"
+               or _keep_obstacle(obstacles, K.ox, K.oy) and "ally"
+               or (cpf_get_overlay(K.ox, K.oy) or 0) >= 32767 and "overlay"
+               or nil
+      if not why then
+        K.sx, K.sy = sx, sy
+        return K.ox, K.oy, "keep"
+      end
+      _keep_log(sx, sy, dx, dy, K, nx, ny, nil, nil, nil, "drop:" .. why)
+      _keep_adopt(K, sx, sy, dx, dy, in_boat, nx, ny, ia, ib, ic)
+      return nx, ny, "drop:" .. why
+    end
+    -- Follow it. A running slate can change its step as it grows: save the
+    -- route again so the old step is on the saved route.
+    if nx ~= K.ox or ny ~= K.oy then cpf_dijkstra_route_save() end
+    K.sx, K.sy, K.ox, K.oy = sx, sy, nx, ny
+    return nx, ny
+  end
+
+  -- A new slate answers.
+  if nx == K.ox and ny == K.oy then
+    _keep_adopt(K, sx, sy, dx, dy, in_boat, nx, ny, ia, ib, ic)
+    return nx, ny
+  end
+  -- It wants another first step: one check.
+  local why
+  if not fresh then why = "backup"
+  elseif not_next then why = "not_next"
+  elseif _keep_obstacle(obstacles, K.ox, K.oy) then why = "ally"
+  elseif K.keeping and K.n >= (C.PF_REROUTE_KEEP_MAX_RESTARTS or 3) then why = "limit"
+  end
+  local g_new, g_keep, margin
+  if not why then
+    local rc
+    rc, g_new, g_keep = cpf_dijkstra_keep_check(sx, sy, K.ox, K.oy, dx, dy)
+    if rc ~= 0 then why = KEEP_SKIP[rc] or ("rc" .. tostring(rc)) end
+  end
+  if not why then
+    margin = math.max(margin0, frac * g_new)
+    if g_keep <= g_new + margin then
+      K.keeping, K.n = true, K.n + 1
+      _keep_log(sx, sy, dx, dy, K, nx, ny, g_new, g_keep, margin, "keep")
+      K.sx, K.sy, K.ia, K.ib, K.ic = sx, sy, ia, ib, ic
+      return K.ox, K.oy, "keep"
+    end
+  end
+  local what = why and ("skip:" .. why) or "switch"
+  _keep_log(sx, sy, dx, dy, K, nx, ny, g_new, g_keep, margin, what)
+  _keep_adopt(K, sx, sy, dx, dy, in_boat, nx, ny, ia, ib, ic)
+  return nx, ny, what
+end
+
 function M.path_to(sx, sy, dx, dy, in_boat, shells, trees, mines, armour, budget, skip_dijkstra, obstacles, avoid_penalty)
   -- Try Dijkstra first — same cost surface, no duplicate A* search.
   -- Uses KIND_NORMAL (0) for general navigation.
@@ -342,6 +572,7 @@ function M.path_to(sx, sy, dx, dy, in_boat, shells, trees, mines, armour, budget
                                           obstacles, avoid_penalty, in_boat)
     _report_sea_veto()
     if nx then
+      nx, ny = M.route_keep(sx, sy, dx, dy, in_boat, nx, ny, obstacles)
       if BRAIN_DEBUG_MODE then
         print2(string.format("nav: dij (%d,%d)->(%d,%d) next=(%d,%d)", sx, sy, dx, dy, nx, ny))
       end
@@ -352,7 +583,9 @@ function M.path_to(sx, sy, dx, dy, in_boat, shells, trees, mines, armour, budget
       print2(string.format("nav: dij MISS (%d,%d)->(%d,%d) — falling back to A*", sx, sy, dx, dy))
     end
   end
-  -- Fallback to A* if Dijkstra hasn't reached the destination yet
+  -- Fallback to A* if Dijkstra hasn't reached the destination yet. An A*
+  -- step is not a slate step, so the route keep starts over after it.
+  if _keep.ox then M.route_keep_reset() end
   local status, nx, ny = cpf_path_to(sx, sy, dx, dy, in_boat, shells, trees, mines, armour, budget)
   if BRAIN_DEBUG_MODE then
     print2(string.format("nav: A* (%d,%d)->(%d,%d) status=%d next=(%s,%s)",
@@ -408,12 +641,15 @@ end
 ---   exact: nil/true = exact wall_shoot shell tracking, false = optimistic
 ---   danger_scale: per-slate danger weighting (1.0 = standard)
 ---   kind: matcher tag — lookups search slates with the same kind
+---   heading: tank direction 0..255 at the root, or nil. The C side uses it
+---            only while "start_heading" is on (C.PF_START_HEADING).
 function M.dijkstra_start(slate, tick, sx, sy, in_boat, shells, trees, mines, armour,
-                          max_cost, exact, danger_scale, kind, allow_boat)
+                          max_cost, exact, danger_scale, kind, allow_boat, heading)
   if exact == nil then exact = true end
   if allow_boat == nil then allow_boat = 1 end
   cpf_dijkstra_start(slate, tick, sx, sy, in_boat, shells, trees, mines, armour,
-                     max_cost or 0, exact, danger_scale or 1.0, kind or 0, allow_boat)
+                     max_cost or 0, exact, danger_scale or 1.0, kind or 0, allow_boat,
+                     heading)
 end
 
 function M.dijkstra_copy_slate(src, dst)
@@ -490,6 +726,62 @@ function M.smart_cost(kind, sx, sy, dx, dy, in_boat, shells, trees, mines, armou
   return cpf_cost_to(sx, sy, dx, dy, in_boat, shells, trees, mines, armour,
                      budget or 4000,
                      allow_boat == nil and 1 or (allow_boat and 1 or 0))
+end
+
+--- smart_cost split in two: (total, danger_part, src).
+--- danger_part is the share of `total` that the pill danger field added
+--- along the path (danger * danger_scale * 16/speed per tile, x1.41 on a
+--- diagonal step); total - danger_part is the terrain/turn/overlay part.
+---   Dijkstra (src "dij"): exact. The slate path is traced, each path tile
+---     gets its live danger, and cpf_dijkstra_lookup_subtract_by_kind
+---     removes that from the slate cost with the slate's own formula
+---     (wall, road-build and diagonal branches included).
+---   A* fallback (src "astar"): the traced A* path is walked here with the
+---     normal-tile formula (danger_scale 1.0; walls at speed 3).
+--- danger_part is clamped to [0, total]. Used by take_cover
+--- (C.TAKE_COVER_PATH_DANGER_W). 4th value: the traced path (flat x,y
+--- list; nil when none) for take_cover's lethal path test
+--- (C.TAKE_COVER_LETHAL_PATH).
+function M.smart_cost_split(kind, sx, sy, dx, dy, in_boat, shells, trees, mines, armour)
+  local boat = in_boat or 0
+  local total, path, src
+  if C.DIJKSTRA_USE_FOR_GOALS then
+    local c = cpf_dijkstra_lookup_by_kind(kind, dx, dy, boat)
+    if c < 1e29 then
+      total, src = c, "dij"
+      path = cpf_dijkstra_trace_path_by_kind(kind, dx, dy, 2048)
+      if not path or #path == 0 then return total, 0, src end
+      local tbl = {}
+      for i = 1, #path, 2 do
+        local x, y = path[i], path[i + 1]
+        local d = cpf_danger_at(x, y) or 0
+        if d > 0 then tbl[y * 256 + x] = d end
+      end
+      local rest = cpf_dijkstra_lookup_subtract_by_kind(kind, dx, dy, boat, tbl)
+      local dp = total - (rest or total)
+      if dp < 0 then dp = 0 elseif dp > total then dp = total end
+      return total, dp, src, path
+    end
+  end
+  total = cpf_cost_to(sx, sy, dx, dy, in_boat, shells, trees, mines, armour, 4000, 1)
+  if not total or total >= 1e29 then return total, 0, "astar" end
+  path = cpf_trace_last_search(dx, dy)
+  if not path or #path < 4 then return total, 0, "astar" end
+  local ts = C.TERRAIN_SPEED or {}
+  local dp = 0
+  for i = 3, #path, 2 do
+    local x, y = path[i], path[i + 1]
+    local d = cpf_danger_at(x, y) or 0
+    if d > 0 then
+      local tt = bit.band(get_terrain(x, y), 0x0F)
+      local spd = (tt == C.T_BUILDING or tt == C.T_HALFBUILD) and 3 or (ts[tt] or 16)
+      if spd < 0.1 then spd = 0.1 end
+      local diag = (x ~= path[i - 2] and y ~= path[i - 1]) and 1.41 or 1.0
+      dp = dp + d * (16 / spd) * diag
+    end
+  end
+  if dp > total then dp = total end
+  return total, dp, "astar", path
 end
 
 --- Same as smart_cost but NO A* fallback. Returns math.huge when no
@@ -603,7 +895,9 @@ end
 ---
 --- shooter_type: M.SHOT_TANK (default) or M.SHOT_PILL.
 --- sight_len:    tank sightLen 1..14; 0 (default) = GUNSIGHT_MAX.
----               Ignored for SHOT_PILL (uses PILLBOX_FIRE_DISTANCE).
+---               Ignored for SHOT_PILL (the sim's pill_fire_length).
+--- SHOT_PILL aims with the pill's own utilCalcAngle, SHOT_TANK with
+--- atan2 (C.SHOT_SIM_ENGINE_EXACT; false = atan2 for both).
 function M.simulate_shot(ox, oy, tx, ty, shooter_type, sight_len)
   -- Defensive: cpf_simulate_shot's C binding uses luaL_checkinteger
   -- on the wu coords, which crashes the brain if a float slips
@@ -613,7 +907,8 @@ function M.simulate_shot(ox, oy, tx, ty, shooter_type, sight_len)
     math.floor(ox + 0.5), math.floor(oy + 0.5),
     math.floor(tx + 0.5), math.floor(ty + 0.5),
     shooter_type or M.SHOT_TANK,
-    sight_len or 0)
+    sight_len or 0,
+    C.SHOT_SIM_ENGINE_EXACT ~= false)
 end
 
 --- Bit-exact shell trajectory simulation: pass the firing angle
@@ -628,7 +923,8 @@ function M.simulate_shot_angle(ox, oy, angle, shooter_type, sight_len)
     math.floor(ox + 0.5), math.floor(oy + 0.5),
     angle,                              -- pass float through
     shooter_type or M.SHOT_TANK,
-    sight_len or 0)
+    sight_len or 0,
+    C.SHOT_SIM_ENGINE_EXACT ~= false)
 end
 
 --- Predict the tank's resting position if it begins braking THIS tick, using
@@ -661,7 +957,8 @@ function M.predict_stop(tankx, tanky, angle, speed, terrain_cap, trace, min_spee
 end
 
 --- Tank-aware shot simulation: same as simulate_shot but also checks
---- for tank hitbox intersections (128 wu box). Returns entries with
+--- for tank hits on the engine's hit circle (tank_hit_radius; the old
+--- 128 wu box when C.SHOT_SIM_ENGINE_EXACT is false). Returns entries with
 --- hit_type=0 (tile) or hit_type=1 (tank hit, hit_id=player_num).
 --- Shell stops on the first tank hit (consumed).
 --- tanks: array of {wx=, wy=, player_num=} entries.
@@ -676,7 +973,8 @@ function M.simulate_shot_with_tanks(ox, oy, tx, ty, shooter_type, sight_len, tan
     shooter_type or M.SHOT_TANK,
     sight_len or 0,
     tanks,
-    owner_player)
+    owner_player,
+    C.SHOT_SIM_ENGINE_EXACT ~= false)
 end
 
 function M.get_overlay(mx, my)
@@ -713,6 +1011,10 @@ end
 function M.lgm_travel_ticks_map(smx, smy, dmx, dmy, bless_mx, bless_my, max_ticks, stuck_ticks)
   return cpf_lgm_travel_ticks_map(smx, smy, dmx, dmy, bless_mx, bless_my, max_ticks, stuck_ticks)
 end
+-- The wrapper above, kept: while M.lgm_travel_ticks_map is still this
+-- function (a test may put its own there), C may run the same walk itself
+-- (pilltake_v2_old.lua world_inp, inp.c_reach).
+M.LGM_TTM_WRAP = M.lgm_travel_ticks_map
 
 --- The SAME walk as lgm_travel_ticks_map, but handing back WHERE the man is
 --- on each tick instead of only how long he takes. `out` is a table the caller
@@ -773,8 +1075,10 @@ end
 --- older-slate fallback — the single-slate dijkstra_trace_path picks
 --- the "best" slate which may be a newer one that hasn't expanded to
 --- (dx, dy) yet, returning nil even though some other slate has it.
-function M.dijkstra_trace_path_by_kind(kind, dx, dy)
-  return cpf_dijkstra_trace_path_by_kind(kind, dx, dy)
+--- max_steps (optional, default 64, at most 2048): the path is cut to its
+--- first max_steps tiles from the source.
+function M.dijkstra_trace_path_by_kind(kind, dx, dy, max_steps)
+  return cpf_dijkstra_trace_path_by_kind(kind, dx, dy, max_steps)
 end
 
 function M.estimate_tank_travel_ticks(sx, sy, dx, dy, in_boat, max_ticks, stuck_ticks)

@@ -67,11 +67,19 @@ local PILL_OK_SUB = { plan_position = true, approach = true }
 
 -- Shared push/start eligibility (goal-shape only — the mine push adds its
 -- own DEMINE_ENABLE + shells gates; the repair job needs neither).
-local function eligible(state, info)
+-- for_repair: the terrain-repair job's own question. C.BUILDER_FREE_COMBAT_GOALS
+-- (2026-11-04) lets that job start during attack_tank, which only denied it
+-- to keep the builder in for the fight; the mine push keeps the full list.
+local function eligible(state, info, for_repair)
   if state.command_goal then return false end
   if info.inboat then return false end
   local g = state.goal
-  if not g or DENY_KINDS[g.kind] then return false end
+  if not g then return false end
+  if DENY_KINDS[g.kind]
+     and not (for_repair and C.BUILDER_FREE_COMBAT_GOALS
+              and g.kind == "attack_tank") then
+    return false
+  end
   if g.kind == "attack_pill" and not PILL_OK_SUB[g.substate or ""] then
     return false
   end
@@ -118,7 +126,7 @@ local function find_target(state, world, info)
             rej = "our LGM near"
           else
             local bearing = U.aim_at(info.tankx, info.tanky, wx, wy)
-            local adiff   = math.abs(U.adiff(info.direction, bearing))
+            local adiff   = math.abs(U.adiff(U.gun_angle(info), bearing))
             cost = dist * (1.0 + (C.DEMINE_BEHIND_MULT or 2.0) * (adiff / 128.0))
             if not best_cost or cost < best_cost then
               best_cost, best_mx, best_my = cost, mx2, my2
@@ -174,6 +182,17 @@ local function repair_threatened(state, info)
   return false
 end
 
+-- True when (mx, my) is a wall square of the live base-shield plan
+-- (state._bss.walls, builder.lua base_shield_sustain).
+local function bss_wall_square(state, mx, my)
+  local S = state._bss
+  if not (S and S.walls) then return false end
+  for _, w in ipairs(S.walls) do
+    if w.mx == mx and w.my == my then return true end
+  end
+  return false
+end
+
 -- Nearest repairable tile within TREPAIR_RADIUS, or nil.
 local function find_repair_target(state, world, info)
   local now = state.tick or 0
@@ -225,6 +244,10 @@ local function find_repair_target(state, world, info)
           elseif cd and cd[k] and cd[k] > now then rej = "cooldown"
           elseif not ok then rej = "open water"
           elseif mx2 == tmx and my2 == tmy then rej = "under tank"
+          -- C.BASE_SHIELD_V2_SCHED: a base-shield wall square is the
+          -- loop's. The builder builds the wall on the rubble or crater
+          -- itself; a road there first is a wasted trip.
+          elseif C.BASE_SHIELD_V2_SCHED and bss_wall_square(state, mx2, my2) then rej = "shield wall square"
           -- Dynamic reserve (lazy require; builder never requires demine, so
           -- no cycle): terrain repair is a luxury road too — don't pave with
           -- trees an imminent pill place/repair needs.
@@ -244,8 +267,11 @@ local function find_repair_target(state, world, info)
   -- The LGM must be able to walk there (bless the dest — the target tile
   -- itself is the unwalkable thing we're fixing) and the walk must be safe.
   local reach = cpf_lgm_travel_ticks_map(tmx, tmy, best_mx, best_my, best_mx, best_my, 2000, 150) ~= -1
-  local safe  = reach and require("danger").lgm_path_safe_enhanced(info, best_mx, best_my,
-                                                     C.LGM_DANGER_LOW, now, world)
+  -- BUILDER_SEND_CERTAIN_DEATH_ONLY: the danger sample is a fire check, so it
+  -- is off; builder.decide's trepair send asks danger.lgm_certain_death.
+  local safe  = reach and (C.BUILDER_SEND_CERTAIN_DEATH_ONLY
+                           or require("danger").lgm_path_safe_enhanced(info, best_mx, best_my,
+                                                     C.LGM_DANGER_LOW, now, world))
   if not (reach and safe) then
     state._trepair_cooldown = state._trepair_cooldown or {}
     state._trepair_cooldown[best_my * 256 + best_mx] = now + 300
@@ -267,6 +293,8 @@ end
 -- kill_mine back to the saved goal, or — when a shootable mine / repairable
 -- tile exists over an interruptible goal — pushes a kill_mine goal (mines
 -- first) or starts a parallel repair job.
+M._find_repair_target = find_repair_target   -- tests
+
 function M.update(state, world, info)
   local now = state.tick or 0
   local g = state.goal
@@ -282,7 +310,7 @@ function M.update(state, world, info)
     local timeout    = (now - (job.start or now)) > (C.TREPAIR_MAX_TICKS or 400)
     local threatened = repair_threatened(state, info)
     local left_behind = info.man_status == C.LGM_INTANK
-      and U.mdist(bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8), job.mx, job.my)
+      and U.rdist(bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8), job.mx, job.my)
           > (C.TREPAIR_ABANDON_DIST or 6)
     if paved or timeout or threatened or left_behind then
       if not paved then
@@ -324,12 +352,13 @@ function M.update(state, world, info)
   end
 
   -- ── No interrupt active: consider a mine push / repair job start ────
-  if not eligible(state, info) then return end
+  local mine_ok = eligible(state, info)
+  if not (mine_ok or eligible(state, info, true)) then return end
   if (now - (state._demine_scan_tick or -1e9)) < (C.DEMINE_SCAN_PERIOD or 5) then
     return
   end
   state._demine_scan_tick = now
-  if C.DEMINE_ENABLE ~= false
+  if mine_ok and C.DEMINE_ENABLE ~= false
      and (info.shells or 0) >= (C.DEMINE_MIN_SHELLS or 3) then
     local mx, my, cost = find_target(state, world, info)
     if mx then
