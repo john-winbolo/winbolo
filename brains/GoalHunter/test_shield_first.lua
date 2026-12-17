@@ -21,6 +21,9 @@
 --   8. builder dies during the wait: END outcome=builder_died.
 --   9. tank dies: END outcome=tank_died.
 --  10. the goal changes before the base: END outcome=left_unrefuelled.
+--  11. the pill too angry (BASE_SHIELD_ANGRY_SKIP): SKIP why=angry, no
+--      send, the base blocked and the refuel goal dropped; angry during
+--      the wait with the builder in: END gave_up:angry; builder out: goes on.
 -- No engine: terrain, the plan and the walks are stubs.
 --
 -- Run from this directory with the LuaJIT built beside the game:
@@ -385,6 +388,60 @@ do
     check("END outcome=left_unrefuelled", count_log("^SHIELD_WALL_FIRST_END .* outcome=left_unrefuelled ") == 1,
           last_log("END"))
   end
+end
+
+-- 11. the pill is too angry (base_shield_v2.pill_angry_skip, the
+-- BASE_SHIELD_ANGRY_SKIP start gate): no wall-first send, no drive-in
+-- (bsv2_shield_e_angry: the builder died twice on the wall square)
+print("11. angry pill: no send")
+do
+  local BSV2 = require("base_shield_v2")
+  local real = BSV2.pill_angry_skip
+  BSV2.pill_angry_skip = function() return true, 6, "model", 6, "model", 50 end
+  reset()
+  local st, w, inf, goal = mk()
+  local P = SF.active(st, w, inf, goal)
+  check("angry: rule off", P == nil)
+  check("angry: no START", count_log("SHIELD_WALL_FIRST_START") == 0)
+  if HAS_PRINT2 then
+    check("angry: SKIP why=angry", count_log("^SHIELD_WALL_FIRST_SKIP t=200 base=%(115,140%) pill=%(111,135%) .* why=angry$") == 1,
+          last_log("SKIP"))
+    check("angry: BASE_SHIELD_ANGRY_SKIP logged", count_log("^BASE_SHIELD_ANGRY_SKIP t=200 base=%(115,140%) pill=%(111,135%)") == 1,
+          last_log("ANGRY"))
+  end
+  check("angry: base blocked for refuel", G.refuel_pad_blocked(st, BMX, BMY))
+  check("angry: refuel goal drop marked", st._bsv2_leave and st._bsv2_leave.mx == BMX and st._bsv2_leave.why == "angry")
+  check("angry: goal dropped next think", BSV2.leave_drops_goal(st, goal, st.tick) ~= nil)
+  tick(st)
+  B.set_mode(st, w, inf, goal)
+  check("angry: builder not sent (no base_shield mode)", st.builder.mode ~= "base_shield", st.builder.mode)
+  check("angry: no START later in the trip", count_log("SHIELD_WALL_FIRST_START") == 0)
+  -- calm: today's wall-first send
+  BSV2.pill_angry_skip = function() return false, 100, "model" end
+  reset()
+  st, w, inf, goal = mk()
+  check("calm: rule on", SF.active(st, w, inf, goal) ~= nil)
+  check("calm: base not blocked", not G.refuel_pad_blocked(st, BMX, BMY))
+  -- the pill turns angry during the wait, builder still in the tank: END
+  tick(st)
+  BSV2.pill_angry_skip = function() return true, 6, "engine", 6, "engine", 50 end
+  check("angry in the wait, builder in: rule off", SF.active(st, w, inf, goal) == nil)
+  if HAS_PRINT2 then
+    check("END outcome=gave_up:angry", count_log("^SHIELD_WALL_FIRST_END .* outcome=gave_up:angry ") == 1,
+          last_log("END"))
+  end
+  check("angry in the wait: base blocked", G.refuel_pad_blocked(st, BMX, BMY))
+  -- builder already sent when the pill turns angry: no recall, the use goes on
+  BSV2.pill_angry_skip = function() return false, 100, "model" end
+  reset()
+  st, w, inf, goal = mk()
+  SF.active(st, w, inf, goal)
+  inf.man_status = 2
+  tick(st)
+  BSV2.pill_angry_skip = function() return true, 6, "engine", 6, "engine", 50 end
+  check("angry, builder out: use goes on", SF.active(st, w, inf, goal) ~= nil)
+  check("angry, builder out: no END", count_log("SHIELD_WALL_FIRST_END") == 0)
+  BSV2.pill_angry_skip = real
 end
 
 C.SHIELD_WALL_BEFORE_PAD = true

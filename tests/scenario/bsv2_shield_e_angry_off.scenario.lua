@@ -56,6 +56,7 @@ local FULL = 40
 local GAP_HARVESTS = 2           -- harvest trips with a ring wall up (in the repair gaps)
 local MIN_REPAIRS = 3            -- repair cycles in the refuel
 local ANGRY_NEAR = 99            -- the pill is angry from the start (squares from the pad)
+local PILL_RANGE = 8             -- the pill's fire range, squares (C.PILL_FIRE_RANGE)
 
 local A = { pill_n = nil, stocked = false, filled = false, next_stock = 300,
             flip = 0, next_angry = 0, angry_low = false,
@@ -110,6 +111,7 @@ function on_built(g, p, action, x, y, scripted)
       k, far_first = kf, true
     end
   end
+  if action == "building" and not ring_key(x, y) and not A.off_ring_at then A.off_ring_at = g.tick() end
   if A.trip then A.trip.acts = A.trip.acts + 1; A.trip.what = (A.trip.what or "") .. action .. " " end
   if k and action == "road" then A.ring_roads = A.ring_roads + 1 end
   if action == "trees" and near then
@@ -234,7 +236,19 @@ function on_tick(g, tick)
   if A.min_arm == nil or t.armour < A.min_arm then A.min_arm = t.armour end
   if t.armour > A.max_arm then A.max_arm = t.armour end
   local on_pad = t.mx == PAD[1] and t.my == PAD[2]
-  if A.tank_dead == 0 and math.abs(t.mx - PAD[1]) <= 4 and math.abs(t.my - PAD[2]) <= 4 then A.came_near = true end
+  -- skip: the tank in the angry pill's fire range (PILL_FIRE_RANGE 8
+  -- squares, centre to centre) before its first death, its first shot or
+  -- its first wall off the pad ring (a refuel trip does neither; a pill
+  -- attack, another goal, fires or builds its blocker walls)
+  if A.stocked and not A.fired and t.shells < SHELLS0 then
+    A.fired = tick
+    g.log(string.format("BSV2_ARENA first_shot t=%d tank=(%d,%d)", tick, t.mx, t.my))
+  end
+  if A.tank_dead == 0 and not A.fired and not A.off_ring_at and ANGRY and A.angry_on and not A.in_range_at
+     and (t.mx - PILL[1]) ^ 2 + (t.my - PILL[2]) ^ 2 <= PILL_RANGE * PILL_RANGE then
+    A.in_range_at = tick
+    g.log(string.format("BSV2_ARENA in_range t=%d tank=(%d,%d)", tick, t.mx, t.my))
+  end
   if on_pad and not A.arrive then
     A.arrive = tick
     g.log(string.format("BSV2_ARENA on_pad t=%d (%.1f s) arm=%d trees=%d", tick, tick / 100, t.armour, t.trees))
@@ -302,7 +316,8 @@ VERDICT_CHECK = function(g)
     if A.max_arm < FULL then return false, "armour never full; " .. s end
     return true, s
   elseif WANT == "skip" then
-    if not A.came_near then return false, "never came within 4 squares of the pad; " .. s end
+    if A.in_range_at then
+      return false, string.format("entered the angry pill's range at t=%d; ", A.in_range_at) .. s end
     if A.builds > 0 or A.repairs > 0 then return false, "a ring wall went up; " .. s end
     if A.out_near > 0 then return false, "builder sent near the pad; " .. s end
     if A.lgm_dead > 0 then return false, "builder died; " .. s end

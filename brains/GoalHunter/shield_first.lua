@@ -26,6 +26,10 @@
 -- base_shield_v2 first_fire wait never applies to this wall: the build is
 -- sent by the base_shield wall dispatch, not by the sustain loop's gate.
 --
+-- No wall-first and no drive-in when the pill is too angry for the shield
+-- by our arrival (base_shield_v2.start_skip, BASE_SHIELD_ANGRY_SKIP): the
+-- base is blocked for refuel until the predicted calm time and the refuel
+-- goal is dropped (SKIP why=angry).
 -- Today's behaviour (drive in, shield on the base) when: the knob is off;
 -- the builder is dead; the trees are short (BASE_SHIELD_BUILD_COST) with
 -- the builder in; no plan, or the plan is for another pill; a planned wall
@@ -204,6 +208,25 @@ function M.active(state, world, info, goal)
     return nil
   end
   if use and not pill_live(world, P.pill) then return give_up(state, P, info, "gave_up:pill_gone") end
+  -- The angry-pill start gate (base_shield_v2.start_skip, the
+  -- BASE_SHIELD_ANGRY_SKIP test the refuel pick uses; Andrew, Dec 17: "if
+  -- we know it's that angry don't even try"): a pill too angry for the
+  -- shield by our arrival gets no wall-first send and no drive-in. The base
+  -- is blocked for refuel until the predicted calm time (start_skip), and
+  -- the committed refuel goal is dropped on the next think (the
+  -- BSV2_LEAVE_DROP_GOAL mark, base_shield_v2.leave_drops_goal). The test
+  -- runs before START and again each tick of an open use while the builder
+  -- is still in the tank (the pill's anger is seen as its hits come in; a
+  -- builder already sent is not recalled).
+  if (not use or info.man_status == C.LGM_INTANK) and C.BASE_SHIELD_V2_STAY and C.BASE_SHIELD_V2_PLAN
+     and require("base_shield_v2").start_skip(state, world, info, { mx = goal.mx, my = goal.my },
+                                              tmx, tmy, now) then
+    if C.BSV2_LEAVE_DROP_GOAL then
+      state._bsv2_leave = { mx = goal.mx, my = goal.my, t = now, why = "angry" }
+    end
+    if use then return give_up(state, P, info, "gave_up:angry") end
+    return skip(state, P, info, "angry")
+  end
   if not P.walls then
     local sp, _, _, walls = require("goals").refuel_wall_trip(state, world, goal.mx, goal.my)
     if not sp or not walls or #walls == 0 then return skip(state, P, info, "no_plan") end
