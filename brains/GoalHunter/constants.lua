@@ -7455,6 +7455,24 @@ M.TREPAIR_ABANDON_DIST = 6   -- drop the job if the tank is this many tiles past
 -- false = the old dispatch; false in PRESETS.mast and PRESETS.keel.
 M.TREPAIR_REACH_CHECK = true
 M.TREPAIR_REACH_CACHE_TICKS = 25  -- brain ticks (0.5 s)
+-- TREPAIR_ON_ROUTE (bug fix 2026-12-17, Andrew approved, HELM): g06 hvm1211
+-- bot2 t=7278. On capture_pill after a kill, the road repair picked rubble
+-- 3 squares from the tank that the tank was not going to drive over, and the
+-- builder went out under pill fire. CAPTURE_KEEP_BUILDER only refuses such
+-- roads within 2.5 squares of the dead pill, so it missed this. With the
+-- knob on, demine.lua find_repair_target paves only route step 0 (the tank's
+-- own square) or route steps 1..TREPAIR_ON_ROUTE_AHEAD: step 1 is the nav's
+-- next square (state.pf.next), the later steps follow the traced route of
+-- the current goal (state.pf.path_chain). No route: only the tank's square.
+-- The engine paves the tank's square (it refuses only a river square under
+-- a boat), so the old "under tank" reject is lifted for step 0 when on.
+-- A refused tile shows "off route" in the trepair_scan overlay and prints
+-- one TREPAIR_OFF_ROUTE line (per tile, then every
+-- TREPAIR_OFF_ROUTE_LOG_TICKS). false = the old pick (any tile within
+-- TREPAIR_RADIUS but the tank's own). PRESETS.mast and PRESETS.keel = false.
+M.TREPAIR_ON_ROUTE = true
+M.TREPAIR_ON_ROUTE_AHEAD = 3          -- route steps after the tank's square (Andrew approved)
+M.TREPAIR_OFF_ROUTE_LOG_TICKS = 100   -- brain ticks (2 s), log only
 
 -- Friendly pill as barrier bonus (aIndy: use friendly pills as shields)
 M.FPILL_BARRIER_BONUS           = 80    -- cost reduction when friendly pill is between us and target
@@ -13790,6 +13808,8 @@ M.PRESETS = {
     STRATEGIC_PLACE_DURING_ATTACK_PILL = false,
     -- 2026-12-05: the terrain-repair dispatch never re-checked builder reach (old rule).
     TREPAIR_REACH_CHECK = false,
+    -- 2026-12-17: the road repair paved any tile near the tank, on its route or not (old rule).
+    TREPAIR_ON_ROUTE = false,
     -- 2026-12-05: a refuel base a live pill reaches only cost more (old rule).
     REFUEL_PADHIT_REJECT = false,
     -- 2026-12-05: a pill that reaches part of a refuel base counts against the whole base (old rule).
@@ -14817,6 +14837,7 @@ M.PRESETS.mast = {
   PLACE_SC9_EUCLID_FIRE             = false,  -- 2.2.1: sc9 "in danger" = Manhattan <= 7 to the nearest pill
   STRATEGIC_PLACE_DURING_ATTACK_PILL = false, -- 2.2.1: no strategic build on attack_pill / in a blitz window
   TREPAIR_REACH_CHECK               = false,  -- 2.2.1: the terrain-repair dispatch never re-checked builder reach
+  TREPAIR_ON_ROUTE                  = false,  -- 2026-12-17: 2.2.1 paved any tile near the tank, on its route or not
   REFUEL_PADHIT_REJECT              = false,  -- 2.2.1: a refuel base a live pill reaches only cost more
   REFUEL_PAD_PARK                   = false,  -- 2.2.1: a pill reaching part of a refuel base counted against the whole base
   REFUEL_BASE_USABLE_STOCK          = false,  -- 2.2.1: a base's raw stock counted, even armour it cannot give

@@ -1,5 +1,7 @@
--- g06_send_lock_freeze -- a builder send must not lock the tank on a stale
--- route while a pill shoots it (C.BUILDER_SEND_NAV_LOCK_GUARD, afd32d5b0).
+-- g06_send_lock_freeze -- after a kill the road repair must not send the
+-- builder to rubble off the tank's route while a pill shoots it
+-- (C.TREPAIR_ON_ROUTE, 2026-12-17). First written for the send-steer lock
+-- (C.BUILDER_SEND_NAV_LOCK_GUARD, afd32d5b0); that lock does not form here.
 --
 -- THE INCIDENT. Debug session 20261211_084947_1_hvm1211_g06_part2of29,
 -- bot2 (HELM, brain 7f727bdcb), brain tick 7278. The bot killed pill #12
@@ -8,7 +10,10 @@
 -- at (134,119) and the builder was sent. The capture_pill route was not yet
 -- traced, so the send check used the old attack_pill route, which ended on
 -- the tank's own square. The tank was locked there (BPSP_NAV lock until
--- 7515, 237 ticks) and pill #3 at (139,124) hit it.
+-- 7515, 237 ticks) and pill #3 at (139,124) hit it. The root: the rubble
+-- was within TREPAIR_RADIUS (3) of the tank but not on its route, so the
+-- trip was for nothing. C.CAPTURE_KEEP_BUILDER (8065afc7b) refuses such
+-- roads only within 2.5 squares of the dead pill, so it did not stop it.
 --
 -- THE ARENA. Map: data/maps/DH-Oil Rig Corners.map, unchanged (the loader
 -- moves it by (-2,-2); every square below is a game square, as the bot's log
@@ -23,31 +28,51 @@
 --     knows it at the kill.
 --   * When #12 dies, rubble goes on the line from the tank to #12, RUB_D (3)
 --     squares out, as (134,119) was at g06. The kill handoff makes the goal
---     capture_pill, the goal change makes the road repair job on the rubble,
---     and the builder is sent with a send-steer lock (BPSP_NAV) in #3's fire.
--- The tank cannot die, so the run measures the whole lock.
+--     capture_pill, and the goal change looks for a road repair. Without
+--     the fix it picks the rubble and sends the builder in #3's fire.
+-- The tank cannot die, so the run measures the whole capture leg.
 --
--- NOTE. This arena makes the lock and the #3 hit while it holds, but not the
--- stale route: with one bot the capture_pill search ends in the handoff
--- tick, so the route is fresh and the tank is not held on its own square.
--- It tests the other end of the guard: the lock ends when our armour falls
--- (SEND_STEER_DROP why=armour).
+-- KNOB VARIANT. SLF_CFG (set by a wrapper such as g06_send_lock_freeze_off)
+-- goes to seat 0 through game.bot_init at frame 3; SLF_WANT picks the
+-- verdict ("fix" here, "old" in the _off wrapper). Both are read on the
+-- first tick: the wrapper's text comes after this file.
 --
--- THE MEASURE. LEFT: brain ticks from the kill until our tank is first out
--- of #3's range (FIRE_R 8.0 squares from its centre).
+-- NOTE. This arena makes the road repair and the #3 hit, but not the stale
+-- route: with one bot the capture_pill search ends in the handoff tick, so
+-- the route is fresh and the tank is not held on its own square. At
+-- 8e96877db no send-steer lock forms here at all (the old gate wanted one
+-- and failed): the repair builder goes out on the rubble at (134,121) while
+-- the tank drives north and west and never crosses it.
 --
--- THE VERDICT: LEFT <= LEAVE_LIMIT (200 brain ticks, 4 s; test-only
--- threshold). The gate also wants the repair job made by the capture goal
--- (print2 TREPAIR_JOB ... during capture_pill) and a send-steer lock
--- (print2 BPSP_NAV lock=(x,y)), so a run without the send proves nothing.
--- At 7f727bdcb the lock holds after the hit and the tank leaves at about
--- 228 ticks. At afd32d5b0 and later (knob on) the hit ends the lock and the
--- tank leaves at about 171 ticks.
+-- THE FIX UNDER TEST: C.TREPAIR_ON_ROUTE (2026-12-17, Andrew approved; HELM
+-- on, MAST / KEEL off). The road repair paves only the tank's own square or
+-- the next 1 to 3 squares of the route steering drives (demine.lua
+-- find_repair_target). The rubble here is off that route, so the repair is
+-- refused (print2 TREPAIR_OFF_ROUTE) and the builder stays in the tank.
+--
+-- THE MEASURES (from the kill to WATCH brain ticks after it).
+--   LEFT: brain ticks until our tank is first out of #3's range (FIRE_R 8.0
+--     squares from its centre).
+--   OFF: builder road trips off the tank's route. A road trip is the builder
+--     out on job "road"; its square is where he is when he turns back (or
+--     dies). The trip is off the route when the tank is never on that square
+--     between the kill and WATCH. Every trip and every road built is logged
+--     (SLF trip / SLF built).
+--   The send-steer lock (print2 BPSP_NAV lock=) is info only: look for it in
+--   the debug session; the gate no longer needs it.
+--
+-- THE VERDICT (knob on, this file): PASS when OFF = 0 and LEFT <=
+-- LEAVE_LIMIT (200 brain ticks, 4 s; test-only threshold). The gate also
+-- wants the refusal (print2 TREPAIR_OFF_ROUTE ... during capture_pill), so a
+-- run where the repair never came up proves nothing.
+-- g06_send_lock_freeze_off (the knob off, SLF_WANT "old"): PASS when OFF >=
+-- 1, the old off-route repair job (print2 TREPAIR_JOB ... during
+-- capture_pill) shows the bug.
 --
 -- One arena frame is one brain tick (the hook tick steps by 2).
 --
 -- GATE: ticks=12000 bots=1 ai=yesfull gametype=open
--- GATE: print2=TREPAIR_JOB\st=\d+\stile@\S+\stt=6\scost=\d+\sduring\scapture_pill,BPSP_NAV\st=\d+\slock=\(\d+
+-- GATE: print2=TREPAIR_OFF_ROUTE\st=\d+\stile@\S+.*during\scapture_pill
 
 local US = 0
 local P3, P12 = { 139, 124 }, { 129, 122 }
@@ -65,6 +90,18 @@ local p12n, p3n = nil, nil
 local p12a = nil
 local job = nil
 local said = false
+local CFG, WANT = nil, "fix"   -- read on frame 1 (SLF_CFG / SLF_WANT)
+local cfg_sent = false
+local TV = {}        -- tank squares from the kill to WATCH, [my*256+mx] = true
+local trips = {}     -- builder road trips after the kill: { x, y, f, how }
+local btrip = nil    -- the builder trip in progress: { job, x, y, f }
+local built = {}     -- roads our builder built after the kill: { x, y, f }
+
+local function opt(name, dflt)
+  local v = _G[name]
+  if v == nil then return dflt end
+  return v
+end
 
 function can_die(g, kind, n) if kind == "tank" and n == US then return false end return nil end
 
@@ -85,7 +122,15 @@ end
 
 function on_tick(g, tick)
   frame = frame + 1
-  if frame == 1 then place_world(g) end
+  if frame == 1 then
+    CFG, WANT = opt("SLF_CFG", nil), opt("SLF_WANT", "fix")
+    place_world(g)
+  end
+  if CFG and not cfg_sent and frame >= 3 then
+    cfg_sent = true
+    local ok, code = g.bot_init(US, { cfg = CFG })
+    g.log("SLF KNOB cfg=" .. CFG .. " bot_init " .. tostring(ok) .. " " .. tostring(code))
+  end
   local t = g.tank(US)
   if not t or t.dead then return end
   if not job then
@@ -130,15 +175,47 @@ function on_tick(g, tick)
     if not said then
       said = true
       local left = job.left or (WATCH + 1)
-      g.log(string.format("SLF result left=%d limit=%d hits=%d still_max=%d",
-        left, LEAVE_LIMIT, job.hits, job.max))
-      verdict(left <= LEAVE_LIMIT,
-        string.format("left #3 range after %d ticks (limit %d), hits %d",
-          left, LEAVE_LIMIT, job.hits))
+      -- A trip still out at WATCH counts with the square he is on.
+      if btrip and btrip.job == "road" then
+        trips[#trips + 1] = { x = btrip.x, y = btrip.y, f = btrip.f, how = "still out" }
+      end
+      local off = 0
+      for _, r in ipairs(trips) do
+        local on = TV[r.y * 256 + r.x] and true or false
+        if not on then off = off + 1 end
+        g.log(string.format("SLF trip road (%d,%d) from f+%d %s tank_over=%s -> %s",
+          r.x, r.y, r.f, r.how, tostring(on), on and "on route" or "OFF ROUTE"))
+      end
+      g.log(string.format("SLF result want=%s left=%d limit=%d hits=%d still_max=%d road_trips=%d off_route=%d built=%d",
+        WANT, left, LEAVE_LIMIT, job.hits, job.max, #trips, off, #built))
+      if WANT == "old" then
+        verdict(off >= 1,
+          string.format("knob off: %d road trip(s) off the tank route (want >= 1); left #3 range after %d ticks",
+            off, left))
+      else
+        verdict(off == 0 and left <= LEAVE_LIMIT,
+          string.format("%d road trip(s) off the tank route (want 0); left #3 range after %d ticks (limit %d), hits %d",
+            off, left, LEAVE_LIMIT, job.hits))
+      end
     end
     return
   end
+  TV[t.my * 256 + t.mx] = true
   local b = g.builder(US)
+  -- Builder road trips: the square where he turns back (or dies) is the
+  -- square he went to pave.
+  if b and b.state == "going" then
+    btrip = btrip or { f = f }
+    btrip.job = b.job or btrip.job
+    btrip.x, btrip.y = b.mx, b.my
+  elseif btrip then
+    if btrip.job == "road" then
+      trips[#trips + 1] = { x = btrip.x, y = btrip.y, f = btrip.f, how = b and b.state or "?" }
+      g.log(string.format("SLF trip road (%d,%d) f+%d..f+%d then %s", btrip.x, btrip.y,
+        btrip.f, f, b and b.state or "?"))
+    end
+    btrip = nil
+  end
   local out = b and b.state ~= "in_tank"
   local x, y = t.wx / 256, t.wy / 256
   local near = job.ax and math.abs(x - job.ax) <= STILL_R and math.abs(y - job.ay) <= STILL_R
@@ -166,4 +243,15 @@ function on_tick(g, tick)
     g.log(string.format("SLF f+%d us=(%d,%d) d3=%.1f arm=%d builder=%s run=%d max=%d",
       f, t.mx, t.my, d3(t), t.armour, b and b.state or "?", job.run, job.max))
   end
+end
+
+-- Every road our builder builds after the kill (log; the trips decide).
+function on_built(g, p, action, x, y, scripted)
+  if p ~= US or scripted or not (job and job.k0) then return end
+  local f = frame - job.k0
+  if f > WATCH or action ~= "road" then return end
+  built[#built + 1] = { x = x, y = y, f = f }
+  local t = g.tank(US)
+  g.log(string.format("SLF built road (%d,%d) f+%d tank=(%s,%s)", x, y, f,
+    tostring(t and t.mx), tostring(t and t.my)))
 end
