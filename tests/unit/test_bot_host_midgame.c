@@ -30,6 +30,7 @@
 #include "bot_host_link.h"
 #include "client_sim.h"
 #include "client_sim_control.h"  /* clientSimApplyControl */
+#include "client_sim_internal.h" /* lobbySlots */
 #include "control_event.h"
 #include "test_harness.h"
 
@@ -226,6 +227,45 @@ int run_bot_host_sysinfo_empty_hosts(void) {
     /* A host that goes is not listed. */
     midRow(cs, 0, false, "", 0);
     UT_ASSERT(clientSimBotHostRowsNoBots(cs, idx, CLIENT_BOT_HOST_ROWS) == 0);
+
+    clientSimDestroy(cs);
+    return 0;
+}
+
+/* The lobby shows its Bot Hosts list only while the game has a bot: a bot
+ * among the lobby's players, or a row that runs one. Before, the list
+ * showed "server 0 of N" in a game with no bot. */
+int run_bot_host_list_hidden_without_bots(void) {
+    ClientSim *cs = clientSimAlloc();
+
+    UT_ASSERT(cs != NULL);
+    clientSimCreate(cs);
+    UT_ASSERT(!clientSimGameHasBot(NULL));
+    UT_ASSERT(!clientSimGameHasBot(cs));
+
+    /* The server's row and a player's host, no bot anywhere. */
+    midRow(cs, CLIENT_BOT_HOST_SERVER_ROW, true, "Server", 0);
+    midRow(cs, 2, true, "Elvis2", 0);
+    cs->lobbySlots[0].connected = true;
+    cs->lobbySlots[0].isBot = false;
+    UT_ASSERT_MSG(!clientSimGameHasBot(cs),
+                  "a game of players only counts as having a bot");
+
+    /* A bot joins the lobby: the list shows on every client. */
+    cs->lobbySlots[5].connected = true;
+    cs->lobbySlots[5].isBot = true;
+    UT_ASSERT(clientSimGameHasBot(cs));
+
+    /* The bot leaves: hidden again. A slot that kept its bot mark after
+     * it emptied does not count. */
+    cs->lobbySlots[5].connected = false;
+    UT_ASSERT(!clientSimGameHasBot(cs));
+
+    /* A row that runs a bot counts by itself. */
+    midRow(cs, 2, true, "Elvis2", 0x0020u);
+    UT_ASSERT(clientSimGameHasBot(cs));
+    midRow(cs, 2, false, "", 0);
+    UT_ASSERT(!clientSimGameHasBot(cs));
 
     clientSimDestroy(cs);
     return 0;

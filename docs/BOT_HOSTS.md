@@ -155,8 +155,11 @@ section is never sent to WinBolo.net, so the key stays on this computer.
 | `Bot Host Key` | up to 64 characters | empty | The server's `-bothostkey`. Empty: none. |
 | `Bot Host Code` | `Official`, `Custom` | `Official` | The server's `-bothost-code`. `Custom` (in any case) is custom; any other text is official. A client built with `WINBOLO_BOTHOST_OFFICIAL_ONLY` always uses official, and stderr says so when the key is `Custom`. |
 
-A hosted game never takes the players' own Bot Hosts, as with the
-server's `-noplayerbothosts`.
+A hosted game takes the players' own Bot Hosts, as a dedicated server
+does without `-noplayerbothosts`: the client of each player who joins
+offers its computer for that game's bots, up to that player's Max slots.
+The host's own client runs no bots through its Bot Host, because it is on
+the server's computer; the hosted server runs its own bots itself.
 
 A player's child that cannot start, or that ends by itself too often, means
 the player's computer takes no bots for that game. The game does not run
