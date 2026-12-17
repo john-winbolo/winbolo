@@ -678,6 +678,8 @@ static const UnitTestEntry s_tests[] = {
     { "bot_host_salt_rounds_spaced", run_bot_host_salt_rounds_spaced },
     { "bot_host_seat_quit_then_host_quit", run_bot_host_seat_quit_then_host_quit },
     { "bot_host_ticket_again_on_brain_change", run_bot_host_ticket_again_on_brain_change },
+    { "bot_host_paused_bot_commands_dropped", run_bot_host_paused_bot_commands_dropped },
+    { "bot_host_lockstep_not_armed_in_game_pause", run_bot_host_lockstep_not_armed_in_game_pause },
     { "bot_host_info_host_name", run_bot_host_info_host_name },
     { "bot_host_target_ms", run_bot_host_target_ms },
     { "bot_host_embed_budget", run_bot_host_embed_budget },

@@ -1003,6 +1003,8 @@ int run_bot_host_floor_counts_child_with_server(void);
 int run_bot_host_salt_rounds_spaced(void);
 int run_bot_host_seat_quit_then_host_quit(void);
 int run_bot_host_ticket_again_on_brain_change(void);
+int run_bot_host_paused_bot_commands_dropped(void);
+int run_bot_host_lockstep_not_armed_in_game_pause(void);
 /* A Bot Host seat's info names its host as the lobby rows do. */
 int run_bot_host_info_host_name(void);
 int run_bot_host_target_ms(void);

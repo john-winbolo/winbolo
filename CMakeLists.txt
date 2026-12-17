@@ -6742,6 +6742,8 @@ set(_unit_test_names
     bot_host_salt_rounds_spaced
     bot_host_seat_quit_then_host_quit
     bot_host_ticket_again_on_brain_change
+    bot_host_paused_bot_commands_dropped
+    bot_host_lockstep_not_armed_in_game_pause
     bot_host_info_host_name
     bot_host_target_ms
     bot_host_embed_budget

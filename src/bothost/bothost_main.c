@@ -3748,9 +3748,13 @@ static bool seatsService(void) {
     return built;
 }
 
+/* Seats whose bots are paused this tick (SIM_PAUSE_FLAG_BOTS from their
+ * server): a brake input in place of the think. */
+static int pausedIndices[BOT_HOST_MAX_SLOTS];
+
 /* startLate is how late the loop started this tick (ms). */
 static void hostTick(uint32_t startLate) {
-    int i, active = 0, runners;
+    int i, active = 0, runners, pausedCount = 0;
     bool anyFirst = false;
     bool built;
     Uint64 setupStart, brainStart, brainEnd, sendEnd;
@@ -3776,6 +3780,12 @@ static void hostTick(uint32_t startLate) {
         if (ns == netLobby || ns == netLobbyCountdown) continue;
         if (clientSimIsInLobby(hs->cs)) continue;
         if (MY_TANK(hs->cs) == NULL) continue;
+        /* The whole game is paused: no think and no input (the server's
+         * game does not tick); the connection stays alive in
+         * seatsService. */
+        if (clientSimGetServerPauseFlags(hs->cs) & SIM_PAUSE_FLAG_GAME) {
+            continue;
+        }
 
         hs->job.bot = &hs->bot;
         hs->job.sim = NULL;
@@ -3786,7 +3796,23 @@ static void hostTick(uint32_t startLate) {
         hs->job.pendingInternalMsgCount = 0;
         hs->pingCount = 0;
         hs->inputTick += 2;
+        /* The bots are paused: no think, but a brake input, so the server
+         * keeps getting this bot's input (and the server's child keeps its
+         * lockstep fed), as a paused bot on the server does. */
+        if (clientSimGetServerPauseFlags(hs->cs) & SIM_PAUSE_FLAG_BOTS) {
+            pausedIndices[pausedCount++] = i;
+            continue;
+        }
         jobIndices[active++] = i;
+    }
+    for (i = 0; i < pausedCount; i++) {
+        HostSeat *hs = &seats[pausedIndices[i]];
+        botRunnerBrakeInput(&hs->job, hs->inputTick);
+        if (hs->job.hasInput) {
+            hs->recSeqOffset = hs->job.pkt1.tick - hs->inputTick;
+            clientSimNetRecordInput(hs->cs, &hs->job.pkt1);
+            clientSimNetSendInput(hs->cs, &hs->job.pkt2);
+        }
     }
     botManagerSetHostActiveBots(poolUsed());
 

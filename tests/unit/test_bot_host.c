@@ -1546,3 +1546,123 @@ done:
     if (fail != NULL) UT_FAIL("%s", fail);
     return 0;
 }
+
+/* While the bots are paused no brain thinks: a hosted bot's team message
+ * (sent before its host saw the pause) is dropped but acked, so the next
+ * command is taken; after the resume one is delivered again. */
+static void bh_send_team_msg(ServerSim *sim, BoloAddr *from, uint32_t seq,
+                             const char *text) {
+    ClientCommand cmd;
+    uint8_t enc[COMMAND_MAX_WIRE_BYTES];
+    uint8_t pkt[PACKET_HEADER_SIZE + 3 + COMMAND_MAX_WIRE_BYTES];
+    size_t len = 0;
+    memset(&cmd, 0, sizeof(cmd));
+    cmd.type = CMD_BOT_TEAM_MSG;
+    cmd.cmdSeq = seq;
+    SDL_strlcpy(cmd.u.botTeamMsg.text, text, sizeof(cmd.u.botTeamMsg.text));
+    if (!commandCodecEncode(&cmd, enc, sizeof(enc), &len)) return;
+    packHeader(pkt, PACKET_COMMAND_TICK, seq);
+    pkt[PACKET_HEADER_SIZE] = 1;
+    packU16(pkt + PACKET_HEADER_SIZE + 1, (uint16_t)len);
+    memcpy(pkt + PACKET_HEADER_SIZE + 3, enc, len);
+    serverProcessPacket(sim, pkt, (int)(PACKET_HEADER_SIZE + 3 + len), from);
+}
+
+int run_bot_host_paused_bot_commands_dropped(void) {
+    BhFixture f;
+    UdpServerClient saved = udpServer.clients[2];
+    BoloAddr from;
+    int inPaused, afterResume;
+    uint32_t seqPaused;
+    if (bh_fixture_setup(&f) != 0) {
+        bh_fixture_teardown(&f);
+        return 1;
+    }
+    (void)boloAddrParse("10.7.7.7:27501", 1, &from);
+    f.sim->botMgr.bots[2].remote = true;
+    memset(&udpServer.clients[2], 0, sizeof(udpServer.clients[2]));
+    udpServer.clients[2].connected = true;
+    udpServer.clients[2].botSlot = true;
+    udpServer.clients[2].addr = from;
+    udpServer.clients[2].controlSub = SUBSCRIBER_HANDLE_INVALID;
+
+    UT_ASSERT(serverSimSetManualPause(f.sim, SIM_PAUSE_BOTS, true,
+                                      SIM_PAUSE_WHO_CONSOLE));
+    bh_send_team_msg(f.sim, &from, 1, "/info state goal=attack");
+    inPaused = messageInboxCount(clientSimGetMessages(f.cs[3]));
+    seqPaused = udpServer.clients[2].inboundCmdSeq;
+    UT_ASSERT(serverSimSetManualPause(f.sim, SIM_PAUSE_BOTS, false,
+                                      SIM_PAUSE_WHO_CONSOLE));
+    bh_send_team_msg(f.sim, &from, 2, "/info state goal=defend");
+    afterResume = messageInboxCount(clientSimGetMessages(f.cs[3]));
+
+    udpServer.clients[2] = saved;
+    bh_fixture_teardown(&f);
+    UT_ASSERT_MSG(inPaused == 0, "a hosted bot's team message reached an "
+                  "ally while the bots were paused");
+    UT_ASSERT_MSG(seqPaused == 1, "the dropped command was not taken "
+                  "(inboundCmdSeq %u)", (unsigned)seqPaused);
+    UT_ASSERT_MSG(afterResume == 1, "after the resume the team message "
+                  "reached %d allies' inboxes, want 1", afterResume);
+    return 0;
+}
+
+/* A whole-game pause: the server's child sends no move, so the server does
+ * not wait for one each tick. While only the bots are paused it still waits
+ * (the child sends a brake move for each snapshot). */
+int run_bot_host_lockstep_not_armed_in_game_pause(void) {
+    BhFixture f;
+    BotHostConn *hc = &udpServer.botHosts[0];
+    UdpServerClient saved = udpServer.clients[2];
+    int savedWait = transportUdpServerGetLockstepWaitMs();
+    uint32_t a0, a1, a2;
+    const char *fail = NULL;
+    if (bh_fixture_setup(&f) != 0) {
+        bh_fixture_teardown(&f);
+        return 1;
+    }
+    bh_place_setup(&f, 4);
+    hc->playerHost = false;
+    hc->localChild = true;
+    memset(&udpServer.clients[2], 0, sizeof(udpServer.clients[2]));
+    udpServer.clients[2].connected = true;
+    udpServer.clients[2].botSlot = true;
+    udpServer.clients[2].controlSub = SUBSCRIBER_HANDLE_INVALID;
+    udpServer.botSeats[2].state = BOT_SEAT_REMOTE;
+    udpServer.botSeats[2].host = 0;
+    transportUdpServerSetLockstepWaitMs(2);
+    /* The seat is waited for once its first new input came. */
+    transportUdpServerLockstepArm(f.sim);
+    (void)transportUdpServerLockstepWait(f.sim);
+    udpServer.clients[2].inputNewCount++;
+    transportUdpServerLockstepArm(f.sim);
+    (void)transportUdpServerLockstepWait(f.sim);
+    udpServer.clients[2].inputNewCount++;
+
+    transportUdpServerLockstepStats(&a0, NULL, NULL, NULL);
+    transportUdpServerLockstepArm(f.sim);
+    (void)transportUdpServerLockstepWait(f.sim);
+    transportUdpServerLockstepStats(&a1, NULL, NULL, NULL);
+    if (a1 != a0 + 1) {
+        fail = "a running game did not wait for the child's move";
+        goto done;
+    }
+    (void)serverSimSetManualPause(f.sim, SIM_PAUSE_GAME, true,
+                                  SIM_PAUSE_WHO_CONSOLE);
+    udpServer.clients[2].inputNewCount++;
+    transportUdpServerLockstepArm(f.sim);
+    (void)transportUdpServerLockstepWait(f.sim);
+    transportUdpServerLockstepStats(&a2, NULL, NULL, NULL);
+    if (a2 != a1) {
+        fail = "the server waited for the child's move in a game pause";
+    }
+    (void)serverSimSetManualPause(f.sim, SIM_PAUSE_GAME, false,
+                                  SIM_PAUSE_WHO_CONSOLE);
+done:
+    transportUdpServerSetLockstepWaitMs(savedWait);
+    udpServer.clients[2] = saved;
+    bh_place_teardown();
+    bh_fixture_teardown(&f);
+    if (fail != NULL) UT_FAIL("%s", fail);
+    return 0;
+}

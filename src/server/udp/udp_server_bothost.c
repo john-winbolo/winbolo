@@ -4518,8 +4518,13 @@ void transportUdpServerLockstepArm(ServerSim *sim) {
     uint32_t cnt[MAX_TANKS];
     int s;
     dsLockArmed = false;
+    /* A whole-game pause: the state stays running and the server keeps
+     * sending, but the child's bots send no move, so the server does not
+     * wait for one. (While only the bots are paused the child sends a
+     * brake move for each snapshot, as for a think.) */
     if (sim == NULL || dsLockWaitMs <= 0 || !udpServer.botHostEnabled ||
-        serverSimGetState(sim) != serverStateRunning) {
+        serverSimGetState(sim) != serverStateRunning ||
+        serverSimIsGamePaused(sim)) {
         return;
     }
     for (s = 0; s < MAX_TANKS; s++) {
