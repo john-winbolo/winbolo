@@ -171,15 +171,19 @@ M._own_aim = own_aim   -- unit tests
 -- the other aims, then blitz_go_margin) passes from origin (ofx,ofy) when
 -- one aim passes both the shell walk (wallset ws) and the LOS margin. With
 -- sqk set, that square is a pill in the margin too (the commander's GO gate
--- exempts only its own square, not a soldier's). Margin 0: the 5-aim shell
--- test. true = the GO gate passes.
-local function go_test(ofx, ofy, pmx, pmy, ws, world, sqk)
+-- exempts only its own square, not a soldier's). With own_k set, that
+-- square is left out of the margin, as the GO gate does for our own blocker
+-- (attack.lua blitz_go_margin: ctx.memo[own_k] = false); the shell walk
+-- (ws) still holds it. Margin 0: the 5-aim shell test. true = the GO gate
+-- passes.
+local function go_test(ofx, ofy, pmx, pmy, ws, world, sqk, own_k)
   local margin = C.BLITZ_SPOT_LOS_MARGIN or 0
   if margin <= 0 then
     return require("attack")._blitz_clear_aim(ofx, ofy, pmx, pmy, ws, world) ~= nil
   end
   local ctx = SM.new_ctx(world, pmx, pmy)
   if sqk then ctx.memo[sqk] = "pill" end
+  if own_k then ctx.memo[own_k] = false end
   return SM.clear_aim_margin(math.floor(ofx * 256 + 0.5), math.floor(ofy * 256 + 0.5),
     pmx, pmy, world, margin, { ctx = ctx, wallset = ws, quiet = true }) ~= nil
 end
@@ -422,8 +426,14 @@ function M.pick_square(ctx)
       end
     end
     if not why and own_go then
+      -- C.BLITZ_BLOCKER_OWN_GO_EXEMPT (Andrew 2026-12-17): the commander's
+      -- own square is left out of its own GO margin, the same exemption
+      -- the real GO gate gives our own blocker. false = the square counts
+      -- as a pill (the 2026-12-16 rule).
+      local gsq, gown = k, nil
+      if C.BLITZ_BLOCKER_OWN_GO_EXEMPT then gsq, gown = nil, k end
       for _, pt in ipairs(own_go) do
-        if not go_test(pt[1], pt[2], pmx, pmy, ws, world, k) then
+        if not go_test(pt[1], pt[2], pmx, pmy, ws, world, gsq, gown) then
           why = "own_go_line"; break
         end
       end
