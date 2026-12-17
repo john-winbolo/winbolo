@@ -36,8 +36,7 @@
  *  The decision itself is here, and not inline beside the
  *  dialogs, so it can be tested: it opens no window, holds
  *  no ImGui context and calls nothing back into SDL — the
- *  "leaf a test can call with no display attached" rule in
- *  docs/ARCHITECTURE.md.
+ *  "Linked GUI sources" rule in docs/architecture/testing.md.
  *********************************************************/
 
 #include "dialog_quit.h"

@@ -787,8 +787,8 @@ void lv_mac_menubar_install(struct SDL_Window *win, struct LogViewerState *lvSta
 
     [optionsMenu addItem:[NSMenuItem separatorItem]];
 
-    /* Exception to the both-bars rule (docs/ARCHITECTURE.md, "Contract -
-     * both bars in lockstep"): the in-window View menu's player lag view
+    /* Exception to the both-bars rule (docs/architecture/frontends.md,
+     * "Contract — both bars in lockstep"): the in-window View menu's player lag view
      * item (STR_LV_LAG_MENU, imgui_main_menu.cpp) has no native twin. The
      * item is there only while the "Player Lag View" setting is on, and is
      * enabled only for the selected tank at the playhead. The Tank panel's
