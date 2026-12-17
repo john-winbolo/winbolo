@@ -503,6 +503,8 @@
 #define STR_DLGLOBBY_BOTHOST_RESERVE_TIP 4722
 /* The mouse-over of the Bot Hosts group header */
 #define STR_DLGLOBBY_BOTHOSTS_INTRO 4723
+/* The Bot Hosts group's first line: the bots all places may run */
+#define STR_DLGLOBBY_BOTHOSTS_TOTAL_FMT 4760
 /* The Bot Host inside this client: the lobby line under the Bot Host rows
  * ({number} = bots it runs now, {number2} = bots it can run), and the
  * newswire line when the count changes ({number} = bots it runs now) */

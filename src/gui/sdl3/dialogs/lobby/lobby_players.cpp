@@ -758,9 +758,8 @@ static void renderBotHostReserveBox(void) {
  * bots its CPU estimate says fit show greyer, as in the Server max bots
  * row. On every other row the same two values are plain text: "Max bots:
  * 4   Keep CPU free: 25%". Under them, once the server has a reading, the
- * row's capacity ("Up to 3 bots can be run at full strength"), and an
- * orange warning when the bots it runs or its Max bots are more than
- * that. */
+ * row's capacity ("Up to 3 bots can be run at full strength"). The
+ * group's one orange warning is at its top. */
 static void renderBotHostLimits(int idx, const ClientBotHostRow *r,
                                 bool own) {
     int value = r->rowLimitsHave ? (int)r->limitCeiling : (int)r->slots;
@@ -850,15 +849,6 @@ static void renderBotHostLimits(int idx, const ClientBotHostRow *r,
         fa.number = fits;
         ImGui::TextDisabled("%s",
                             langGetTextFmt(STR_DLGLOBBY_BOTHOST_FITS_FMT, &fa));
-        /* With Dynamic the server raises the host only while it has free
-         * CPU, so only the bots it runs count. */
-        if (botHostRowOverFits((int)r->used, autoNow ? 0 : value, fits)) {
-            /* Orange: the amber of the "less capacity" band. */
-            ImGui::PushStyleColor(ImGuiCol_Text,
-                                  wbThemeColor(g_theme->capacityLessText));
-            ImGui::TextWrapped("%s", overTip);
-            ImGui::PopStyleColor();
-        }
     }
     ImGui::Unindent(ImGui::GetTreeNodeToLabelSpacing());
     ImGui::PopID();
@@ -938,8 +928,7 @@ static const ImVec4 kOwnNameColor(1.0f, 1.0f, 0.4f, 1.0f);
 /* The server's line: "Server max bots: 6" as plain text, or the Server
  * max bots box while this player may change it (the same box as in the
  * Server Settings). */
-static void renderBotHostServerLimits(ClientSim *cs, int myPlayerNum,
-                                      int used, int slots) {
+static void renderBotHostServerLimits(ClientSim *cs, int myPlayerNum) {
     ClientServerBotSlots sb;
     if (!clientSimIsUdpTransport(cs) || !clientSimGetServerBotSlots(cs, &sb)) {
         return;
@@ -973,15 +962,6 @@ static void renderBotHostServerLimits(ClientSim *cs, int myPlayerNum,
         }
         botHostLabelValue(langGetText(STR_DLGLOBBY_SERVER_BOT_SLOTS), value,
                           tip);
-    }
-    /* The same orange warning as a Bot Host row's: the server runs more
-     * bots than its slots, or more than its recommended value. */
-    if (used > slots ||
-        botHostRowOverFits(used, sb.value, sb.recommended)) {
-        ImGui::PushStyleColor(ImGuiCol_Text,
-                              wbThemeColor(g_theme->capacityLessText));
-        ImGui::TextWrapped("%s", langGetText(STR_DLGLOBBY_BOTHOST_MAX_OVER));
-        ImGui::PopStyleColor();
     }
     ImGui::Unindent(ImGui::GetTreeNodeToLabelSpacing());
     ImGui::PopID();
@@ -1033,6 +1013,10 @@ static void renderBotHostGroup(ClientSim *cs, int myPlayerNum) {
     ImGui::PushStyleColor(ImGuiCol_Text,
                           ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
     const bool groupOpen = ImGui::TreeNodeEx("##bothosts", 0, "%s", header);
+    /* The header's text starts here; the group's top lines start at the
+     * same place, so they line up under "Bot Hosts". */
+    const float headerTextX =
+        ImGui::GetItemRectMin().x + ImGui::GetTreeNodeToLabelSpacing();
     ImGui::PopStyleColor();
     /* The mouse-over says what the group is, for a new player, then the
      * full list of names, which the header may cut. */
@@ -1044,8 +1028,27 @@ static void renderBotHostGroup(ClientSim *cs, int myPlayerNum) {
         ImGui::PopID();
         return;
     }
-    if (count > 0) {
-        ImGui::TextDisabled("%s", langGetText(STR_DLGLOBBY_BOTHOSTS_NOTE));
+    /* At the top: the bots all places may run, how bots are placed, and
+     * one orange warning when more bots run than that total. */
+    const auto atHeaderText = [headerTextX]() {
+        ImGui::SetCursorScreenPos(
+            ImVec2(headerTextX, ImGui::GetCursorScreenPos().y));
+    };
+    {
+        MessageArgs ta = {};
+        ta.number = slotsAll;
+        atHeaderText();
+        ImGui::TextDisabled("%s",
+                            langGetTextFmt(STR_DLGLOBBY_BOTHOSTS_TOTAL_FMT, &ta));
+    }
+    atHeaderText();
+    ImGui::TextDisabled("%s", langGetText(STR_DLGLOBBY_BOTHOSTS_NOTE));
+    if (usedAll > slotsAll) {
+        atHeaderText();
+        ImGui::PushStyleColor(ImGuiCol_Text,
+                              wbThemeColor(g_theme->capacityLessText));
+        ImGui::TextWrapped("%s", langGetText(STR_DLGLOBBY_BOTHOST_MAX_OVER));
+        ImGui::PopStyleColor();
     }
     for (int idx = 0; ; idx++) {
         const ClientBotHostRow *r = clientSimGetBotHostRow(cs, (uint8_t)idx);
@@ -1056,8 +1059,7 @@ static void renderBotHostGroup(ClientSim *cs, int myPlayerNum) {
         const bool isServer = (idx == CLIENT_BOT_HOST_SERVER_ROW);
         /* The server has no row line, only "Server max bots: N". */
         if (isServer) {
-            renderBotHostServerLimits(cs, myPlayerNum, (int)r->used,
-                                      botHostRowEffSlots(r, true));
+            renderBotHostServerLimits(cs, myPlayerNum);
             continue;
         }
         switch (isServer ? 0xFF : r->state) {
