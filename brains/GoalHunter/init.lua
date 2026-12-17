@@ -6297,6 +6297,11 @@ function Brain.think(info)
   -- escape_water. A* restarts every tile move (tank_moved), so it's often
   -- "running" with next=-1 for 1-3 ticks — we must wait for it to finish
   -- before deciding to escape, or we get an infinite escape loop.
+  -- C.TRIP_RACE_PROJECT_NAV: the builder trip record and its live recheck
+  -- (builder_keepout.trip_update), before the goal pick.
+  if C.TRIP_RACE_PROJECT_NAV then
+    require("builder_keepout").trip_update(state, info, now)
+  end
   local pf_routing = state.pf.status == "running"
                   or (state.pf.status == "done" and state.pf.next_mx >= 0)
 
@@ -7750,6 +7755,11 @@ function Brain.think(info)
       end
     end
     state._as_if_bg_new = nil
+    -- C.TRIP_RACE_PROJECT_NAV: replan now when the builder's trip turns to
+    -- the meet plan (the tank drives to meet him, goals Override 0c), and
+    -- once when that drive is over. One-shots (builder_keepout.trip_edge).
+    local trip_edge = C.TRIP_RACE_PROJECT_NAV
+                      and require("builder_keepout").trip_edge(state, info) or nil
     state.prev_carried_pills = carried_now
     -- Trigger a one-shot urgent replan the first tick a brand-new base
     -- enters world.bases. world.bases is monotonic (entries persist once
@@ -7868,6 +7878,7 @@ function Brain.think(info)
                      or blitz_call_new or tank_died_seen
                      or panic_tank_appeared or pill_picked_up
                      or as_if_edge ~= nil
+                     or trip_edge ~= nil
     -- Soft reasons are level conditions that hold for as long as the world
     -- stays put: goal=none (which persists until a replan finds something) and
     -- the attack_pill tank preempt. Unbounded, either one turns every tick into
@@ -7914,6 +7925,7 @@ function Brain.think(info)
       elseif dead_pill_appeared then reason = "DEAD PILL"
       elseif pill_picked_up     then reason = "PILL PICKED UP (carrying)"
       elseif as_if_edge         then reason = "AS_IF_BUILDER " .. as_if_edge
+      elseif trip_edge          then reason = "TRIP_PROJECT_NAV " .. trip_edge
       elseif new_base_appeared  then reason = "BASE DISCOVERED"
       elseif tank_died_seen     then reason = "TANK DIED"
       elseif panic_tank_appeared then reason = "TANK IN PANIC RANGE (carrying pill)"
@@ -10916,6 +10928,11 @@ function Brain.think(info)
                               -- order (lgm_bless.lua), for the walk sims
                               bless = require("lgm_bless").for_dispatch(
                                 build_cmd.action, build_cmd.x, build_cmd.y, world) }
+      -- C.TRIP_RACE_PROJECT_NAV: the trip record for this send (the plan
+      -- this tick's trip race chose: current nav or meet).
+      if C.TRIP_RACE_PROJECT_NAV then
+        require("builder_keepout").trip_start(state, info, build_cmd.x, build_cmd.y, now)
+      end
       state._repair_dispatch_eta = nil
     end
     -- Placement trip flag. ONE record per placement dispatch (harvest or

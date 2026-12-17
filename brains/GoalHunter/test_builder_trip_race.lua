@@ -29,6 +29,11 @@
 --      ticks (engine ramp), T_land (drive, turn, flight), heading toward
 --      vs away, the margin, never more danger than the reach race at
 --      margin 0, the log fields, the heading kept in the race memory.
+--  18. C.TRIP_RACE_PROJECT_NAV: knobs; a static tank = race.timeline;
+--      the route; a fleeing tank (meet plan), an approaching tank (current
+--      nav safe), the meet plan at the send (deny, log, trip record,
+--      replan edges), stuck by sea (meet / refuse / in a boat), the live
+--      recheck (no progress, nav change, dead), knob off.
 --  12. C.BUILDER_TRIP_RACE_FAST: knobs; the skip is exact (a skipped enemy
 --      has 0 danger in the full race); the same results as the full race
 --      on the cases above; the drive cache (no A* inside 50 ticks for the
@@ -1345,6 +1350,279 @@ do
   check("memory keeps the heading", sm2._btr_seen[1] and sm2._btr_seen[1].dir == 77)
   C.TRIP_RACE_LAND_MARGIN = m0
   C.TRIP_RACE_LAND_TIME = false
+  clear_map()
+end
+
+-- ── 18. TRIP_RACE_PROJECT_NAV ────────────────────────────────────────────
+print("18. PROJECT_NAV: the walk back to the moving tank, the meet plan")
+do
+  C.BUILDER_TRIP_RACE_REACH = true
+  local l0, m0 = C.TRIP_RACE_LAND_TIME, C.TRIP_RACE_LAND_MARGIN
+  C.TRIP_RACE_LAND_TIME, C.TRIP_RACE_LAND_MARGIN = true, 40
+  clear_map(); LOG = {}
+  local P = R.proj
+  check("knob default true, KEEL and MAST off",
+        C.TRIP_RACE_PROJECT_NAV == true and C.PRESETS.keel.TRIP_RACE_PROJECT_NAV == false
+        and C.PRESETS.mast.TRIP_RACE_PROJECT_NAV == false)
+  check("TRIP_STUCK_NO_PROGRESS_SAMPLES = 2", C.TRIP_STUCK_NO_PROGRESS_SAMPLES == 2)
+  -- A nav chain (squares) on the straight line (x0, y0) -> (x1, y1).
+  local function line(x0, y0, x1, y1)
+    local c = {}
+    local n = math.max(math.abs(x1 - x0), math.abs(y1 - y0))
+    for i = 0, n do
+      c[#c + 1] = x0 + math.floor((x1 - x0) * i / n + 0.5)
+      c[#c + 1] = y0 + math.floor((y1 - y0) * i / n + 0.5)
+    end
+    return c
+  end
+  local function trip(enemy, chain, mx, my)
+    local st = tstate({ enemy })
+    st.pf = { path_chain = chain }
+    R.nocache = true
+    local r = BKO.trip(st, tinfo(), mx or 110, my or 128)
+    R.nocache = nil
+    return r, r and r.proj, st
+  end
+  -- A static tank: the intercept is race.timeline's walk back, up to the
+  -- engine's home box (lgm_return_tolerance, 128 wu on each axis): he is
+  -- home half a square before the tank's centre, so one square fewer.
+  do
+    local info = tinfo()
+    local nodes, t_end, nav = P.route({ pf = {} }, info)
+    local a = P.trip(info, nodes, t_end, 100.5, 128.5, 110, 128, 20, "out")
+    local b = R.timeline(info, 100.5, 128.5, 110, 128)
+    local same = #a == #b - 1
+    for k = 1, math.min(#a, #b) do
+      if a[k][1] ~= b[k][1] or a[k][2] ~= b[k][2] or not near(a[k][3], b[k][3], 1e-6) then same = false end
+    end
+    check("no nav: one node, the tank stands", #nodes == 1 and t_end == 0 and nav == false)
+    check("static tank: race.timeline's tiles and ticks, less the tank's square", same, #a .. " vs " .. #b)
+  end
+  -- The route: grass 12 wu a tick, 256 / 12 ticks a square; the tank stands
+  -- at the end.
+  do
+    local nodes, t_end, nav = P.route({ pf = { path_chain = line(100, 128, 80, 128) } }, tinfo())
+    check("route: 20 squares west at 256/12 ticks each", nav and near(t_end, 20 * 256 / 12, 1e-6), t_end)
+    local at = P.cursor(nodes)
+    local x1 = at(256 / 12)
+    local x2, y2 = at(1e6)
+    check("route: one square on tick 256/12, at the end after", near(x1, 99.5) and near(x2, 80.5) and near(y2, 128.5),
+          tostring(x1) .. " " .. tostring(x2))
+  end
+  -- Fleeing tank: p1 at (95,140). The static race sends (2/7); the tank
+  -- driving 20 squares west makes the walk back 652 ticks, not 332 (home
+  -- box: 128 wu at 16 wu a tick, 8 ticks before the centre), past
+  -- p1: the current plan is unsafe, the meet plan (the tank drives at him)
+  -- is safe: send, plan meet.
+  local r0, p0 = trip({ 1, 95, 140 }, nil)
+  local r1, p1 = trip({ 1, 95, 140 }, line(100, 128, 80, 128))
+  check("flee: the static race sends (current, no nav)", p0 and p0.plan == "current" and not r0.refuse,
+        p0 and p0.plan)
+  check("flee: home on tick 652, not 332", p0 and p1 and near(p0.t_home, 332, 1e-6) and near(p1.t_home, 652, 1e-6),
+        p1 and p1.t_home)
+  check("flee: the current nav is unsafe, the meet plan is safe -> send, plan meet",
+        p1 and p1.plan == "meet" and p1.reason == "nav_unsafe+meet_safe" and not r1.refuse,
+        p1 and (p1.plan .. " " .. p1.reason))
+  check("flee: the meet plan has no danger", p1 and p1.meet and p1.meet.danger == 0, p1 and p1.meet and p1.meet.danger)
+  -- Approaching tank: p1 at (115,140). Static: unsafe, refused; the tank driving 8 squares east toward the
+  -- target cuts the walk back to 204 ticks: the current nav is safe.
+  local r2, p2 = trip({ 1, 115, 140 }, nil)
+  local r3, p3 = trip({ 1, 115, 140 }, line(100, 128, 108, 128))
+  check("approach: no nav, static unsafe -> refuse (the meet plan does not loosen the static race)",
+        p2 and p2.plan == "refuse" and p2.reason == "nav_unsafe+static_unsafe" and r2.refuse,
+        p2 and (p2.plan .. " " .. p2.reason))
+  check("approach: home on tick 204, current nav safe, no meet",
+        p3 and p3.plan == "current" and p3.reason == "nav_safe" and near(p3.t_home, 204, 1e-6)
+        and not r3.refuse and p3.meet == nil, p3 and (p3.plan .. " " .. tostring(p3.t_home)))
+  -- Meet plan at the send: M.deny lets it go and logs it; the dispatch
+  -- starts the trip record on the meet plan; the replan edge fires once.
+  do
+    LOG = {}
+    local st = tstate({ { 1, 95, 140 } })
+    st.pf = { path_chain = line(100, 128, 80, 128) }
+    local info = tinfo()
+    R.nocache = true
+    local no = BKO.deny(st, info, st.tick, "pool:farm", 110, 128)
+    R.nocache = nil
+    check("meet: deny = false (send)", no == false)
+    check("meet: TRIP_PROJECT_NAV line plan=meet reason= t_out= stuck=",
+          logged("^TRIP_PROJECT_NAV t=%d+ job=pool:farm dest=%(110,128%) plan=meet reason=nav_unsafe%+meet_safe t_out=180 stuck=false"))
+    BKO.trip_start(st, info, 110, 128, st.tick)
+    check("meet: trip record on the meet plan", st._trip_out and st._trip_out.meet == "nav_unsafe+meet_safe")
+    check("meet: send line", logged("^TRIP_PROJECT_NAV t=%d+ send dest=%(110,128%) plan=meet"))
+    st._lgm_dispatch = { tick = st.tick }
+    info.man_status = C.LGM_MOVING
+    st.goal = { kind = "farm" }
+    check("meet: replan edge once", BKO.trip_edge(st, info) == "meet" and BKO.trip_edge(st, info) == nil)
+    -- Home: the record ends, the meet goal's edge fires once.
+    st._trip_out.out_seen = true
+    info.man_status = C.LGM_INTANK
+    st.goal = { kind = "rescue_lgm", _trip_meet = "x" }
+    BKO.trip_update(st, info, st.tick + 1)
+    check("meet: home ends the record", st._trip_out == nil)
+    check("meet: builder_back edge once", BKO.trip_edge(st, info) == "builder_back" and BKO.trip_edge(st, info) == nil)
+    -- A current-nav send: the record has no meet. A send the race did not
+    -- check this tick (the firefight guard spot's emergency exemption) is
+    -- projected at the send: a record marked exempt.
+    local s2 = tstate({ { 1, 95, 140 } })
+    R.nocache = true
+    BKO.deny(s2, info, s2.tick, "pool:farm", 110, 128)
+    R.nocache = nil
+    BKO.trip_start(s2, info, 110, 128, s2.tick)
+    check("current: record without meet", s2._trip_out and s2._trip_out.meet == nil)
+    BKO.trip_start(s2, info, 111, 128, s2.tick)
+    check("unchecked send: projected at the send, exempt record",
+          s2._trip_out and s2._trip_out.mx == 111 and logged("^TRIP_PROJECT_NAV t=%d+ send exempt dest=%(111,128%)"))
+    -- An exempt send both plans refuse (p1 by the path, static unsafe):
+    -- it goes anyway; the record takes the meet plan (+exempt).
+    local s3 = tstate({ { 1, 115, 140 } })
+    R.nocache = true
+    BKO.trip_start(s3, info, 110, 128, s3.tick)
+    R.nocache = nil
+    check("exempt send, both unsafe: record on the meet plan",
+          s3._trip_out and s3._trip_out.meet == "nav_unsafe+static_unsafe+exempt",
+          s3._trip_out and s3._trip_out.meet)
+  end
+  -- Stuck by sea. (a) Deep sea x = 101..102, y = 100..127: the tank drives
+  -- north to (100,120); his straight walk back meets the sea and he cannot
+  -- get round it: stuck. The meet plan (the tank drives at him, south of
+  -- the sea) is safe.
+  do
+    clear_map()
+    for y = 100, 127 do GRID[y * 256 + 101] = C.T_DEEPSEA; GRID[y * 256 + 102] = C.T_DEEPSEA end
+    local r, p = trip({ 1, 140, 160 }, line(100, 128, 100, 120), 104, 128)
+    check("sea (a): current stuck, meet safe -> send, plan meet",
+          p and p.stuck == true and p.t_home == nil and p.plan == "meet" and p.reason == "nav_stuck+meet_safe"
+          and not r.refuse, p and (p.plan .. " " .. p.reason))
+    -- (b) Deep sea x = 101..102 on every row: his walk back from (104,128)
+    -- to the tank standing at (100,128) is blocked, and the tank cannot
+    -- drive into deep sea to meet him: both stuck, refused.
+    clear_map()
+    for y = 0, 255 do GRID[y * 256 + 101] = C.T_DEEPSEA; GRID[y * 256 + 102] = C.T_DEEPSEA end
+    local rb, pb = trip({ 1, 140, 160 }, nil, 104, 128)
+    check("sea (b): both stuck -> refuse", pb and pb.plan == "refuse" and pb.reason == "nav_stuck+meet_stuck"
+          and rb.refuse == true, pb and (pb.plan .. " " .. pb.reason))
+    -- The same with the tank in a boat: he walks any square only within
+    -- lgm_boat_return_offset (160 wu) of it (lgmCheckTankBoat), so the sea
+    -- still stops his walk back (stuck); the boat drives to him: meet.
+    local st = tstate({ { 1, 140, 160 } })
+    local ib = tinfo(); ib.inboat = true
+    R.nocache = true
+    local rc = BKO.trip(st, ib, 104, 128)
+    R.nocache = nil
+    check("sea (b), tank in a boat: walk back stuck, the boat meets him",
+          rc and rc.proj and rc.proj.stuck == true and rc.proj.plan == "meet" and not rc.refuse,
+          rc and rc.proj and (rc.proj.plan .. " " .. rc.proj.reason))
+    clear_map()
+  end
+  -- Live: on his walk back the distance to the tank does not shrink for 2
+  -- samples in a row -> meet (no_progress). A nav change rechecks at once.
+  do
+    LOG = {}
+    local st = tstate({ { 1, 160, 170 } })
+    local info = tinfo()
+    info.man_status = C.LGM_MOVING
+    info.man_x, info.man_y = 110 * 256 + 128, 128 * 256 + 128
+    local t0 = st.tick
+    st._lgm_dispatch = { tick = t0 }
+    st._trip_out = { tick = t0, mx = 110, my = 128, np = 0, chain = nil }
+    BKO.trip_update(st, info, t0 + 40)               -- on the square: reach
+    check("live: reach tick kept", st._trip_out.reach_tick == t0 + 40)
+    BKO.trip_update(st, info, t0 + 50)               -- work: sample, safe
+    check("live: work phase sample, safe", st._trip_out.meet == nil
+          and logged("^TRIP_PROJECT_NAV t=%d+ live dest=%(110,128%) phase=work on=sample plan=current reason=safe"))
+    BKO.trip_update(st, info, t0 + 100)              -- back: first distance
+    BKO.trip_update(st, info, t0 + 150)              -- same distance: 1
+    check("live: one sample with no progress, still current", st._trip_out.np == 1 and st._trip_out.meet == nil)
+    BKO.trip_update(st, info, t0 + 175)              -- not a sample: nothing
+    check("live: no recheck between samples", st._trip_out.np == 1)
+    BKO.trip_update(st, info, t0 + 200)              -- 2 in a row: meet
+    check("live: 2 samples with no progress -> meet", st._trip_out.meet == "no_progress"
+          and logged("plan=meet reason=no_progress .* np=2 %-> rescue_lgm"))
+    -- Progress resets the count.
+    local s2 = tstate({ { 1, 160, 170 } })
+    s2._lgm_dispatch = { tick = t0 }
+    s2._trip_out = { tick = t0, mx = 110, my = 128, np = 0, reach_tick = t0 }
+    BKO.trip_update(s2, info, t0 + 100)
+    BKO.trip_update(s2, info, t0 + 150)
+    info.man_x = 106 * 256 + 128
+    BKO.trip_update(s2, info, t0 + 200)
+    check("live: progress resets the count", s2._trip_out.np == 0 and s2._trip_out.meet == nil)
+    -- Nav change: rechecked off the sample grid. p1 by the path home makes
+    -- it unsafe -> meet.
+    local s3 = tstate({ { 1, 100, 132 } })
+    s3._lgm_dispatch = { tick = t0 }
+    s3._trip_out = { tick = t0, mx = 110, my = 128, np = 0 }
+    info.man_x = 106 * 256 + 128
+    s3.pf = { path_chain = line(100, 128, 96, 128) }
+    R.nocache = true
+    BKO.trip_update(s3, info, t0 + 7)
+    R.nocache = nil
+    check("live: nav change rechecks, unsafe -> meet", s3._trip_out.meet == "unsafe"
+          and logged("^TRIP_PROJECT_NAV t=%d+ live dest=%(110,128%) phase=out on=nav plan=meet reason=unsafe"))
+    -- The builder dead: the record ends.
+    info.man_status = C.LGM_DEAD
+    BKO.trip_update(s3, info, t0 + 8)
+    check("live: dead ends the record", s3._trip_out == nil)
+  end
+  -- Nav change by content: a new chain table with the same squares and
+  -- goal is no change (steering rebuilds it each replan): no recheck off
+  -- the sample grid.
+  do
+    LOG = {}
+    local st = tstate({ { 1, 160, 170 } })
+    local info = tinfo()
+    info.man_status = C.LGM_MOVING
+    info.man_x, info.man_y = 106 * 256 + 128, 128 * 256 + 128
+    local t0 = st.tick
+    st._lgm_dispatch = { tick = t0 }
+    st.pf = { path_chain = line(100, 128, 96, 128) }
+    st._trip_out = { tick = t0, mx = 110, my = 128, np = 0, reach_tick = t0 }
+    BKO.trip_update(st, info, t0 + 7)
+    local n1 = #LOG
+    st.pf = { path_chain = line(100, 128, 96, 128) }
+    BKO.trip_update(st, info, t0 + 8)
+    check("live: same nav in a new table, no recheck", #LOG == n1, #LOG .. " vs " .. n1)
+    st.pf = { path_chain = line(99, 128, 96, 128) }
+    BKO.trip_update(st, info, t0 + 8)
+    check("live: the nav trimmed as the tank drives, no recheck", #LOG == n1, #LOG .. " vs " .. n1)
+    st.pf = { path_chain = line(100, 128, 94, 128) }
+    BKO.trip_update(st, info, t0 + 9)
+    check("live: nav end moves, recheck", #LOG == n1 + 1 and logged("on=nav"), #LOG .. " vs " .. n1)
+  end
+  -- Live stuck (refit_ffdrop_g45): the tank's nav ends in a river at
+  -- (96,128); river x = 96..97. His walk back stops at x = 98, 1.5 squares
+  -- from the tank, outside the home box: the projection says stuck ->
+  -- the meet plan at once, with no enemy near.
+  do
+    LOG = {}
+    clear_map()
+    for y = 120, 136 do GRID[y * 256 + 96] = C.T_RIVER; GRID[y * 256 + 97] = C.T_RIVER end
+    local st = tstate({ { 1, 160, 170 } })
+    local info = tinfo()
+    info.man_status = C.LGM_MOVING
+    info.man_x, info.man_y = 106 * 256 + 128, 128 * 256 + 128
+    local t0 = st.tick
+    st._lgm_dispatch = { tick = t0 }
+    st.pf = { path_chain = line(100, 128, 96, 128) }
+    st._trip_out = { tick = t0, mx = 110, my = 128, np = 0, reach_tick = t0 }
+    R.nocache = true
+    BKO.trip_update(st, info, t0 + 7)
+    R.nocache = nil
+    check("live: the tank stops in a river past his reach -> stuck, meet",
+          st._trip_out.meet == "stuck"
+          and logged("^TRIP_PROJECT_NAV t=%d+ live dest=%(110,128%) phase=work on=nav plan=meet reason=stuck .*stuck=true"),
+          st._trip_out.meet)
+    clear_map()
+  end
+  -- Knob off: no proj, the old race.
+  do
+    C.TRIP_RACE_PROJECT_NAV = false
+    local r, p = trip({ 1, 95, 140 }, line(100, 128, 80, 128))
+    check("knob off: no proj, the static race (send)", r and p == nil and not r.refuse)
+    C.TRIP_RACE_PROJECT_NAV = true
+  end
+  C.TRIP_RACE_LAND_TIME, C.TRIP_RACE_LAND_MARGIN = l0, m0
   clear_map()
 end
 

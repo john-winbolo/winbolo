@@ -2367,6 +2367,40 @@ M.TRIP_RACE_LAND_TIME = true              -- Andrew 2026-12-16
 -- kills. Arena refit_ffdrop_g45_on: 10-30 still sends the builder far
 -- toward p3 (killed on the walk back), 40 refuses it. Andrew 2026-12-16: 40.
 M.TRIP_RACE_LAND_MARGIN = 40
+-- TRIP_RACE_PROJECT_NAV (Andrew 2026-12-16, REFIT): the trip race had the
+-- builder walk back to where our tank stood at the send. The tank drives
+-- on along its nav path while he is out, so the real walk back was longer
+-- (a tank that flees) or shorter (a tank that comes back) than the race.
+-- true => the race's walk back is an intercept of the moving tank: the
+-- tank is projected along state.pf.path_chain at C.MAP_SPEED (the race's
+-- drive speed) and stands at the path's end; each tick the builder steps
+-- toward the tank's projected place at his man speed, the y step then the
+-- x step, each only onto a square he can walk (lgmReturnStepCore); he is
+-- home inside the engine's box (lgm_return_tolerance on both axes; a tank
+-- in a boat: any square within lgm_boat_return_offset). The whole trip
+-- (walk out, the build, the intercept) runs the land race.
+-- At the send two tank plans are raced: (a) the current nav; (b) a meet
+-- plan (the tank drives straight at the builder, stopping at a square it
+-- cannot drive). (a) safe: send. (a) unsafe, (b) safe: send, and the tank
+-- drives to meet him (rescue_lgm, goals Override 0c). Both unsafe: refuse.
+-- The meet plan never passes a send the static race (the tank waits)
+-- refuses. The current nav plan can pass one: a tank whose nav brings it
+-- toward him shortens the walk back (trip_race_wall_end now sends).
+-- A plan is unsafe when its race refuses or he is stuck: not back by the
+-- horizon (the nav end plus one walk back from there) or no way home.
+-- A send with no race (the firefight guard spot's emergency exemption) is
+-- projected at the send for its record (both unsafe: the meet plan).
+-- While he is out the trip is raced again on each 50-tick sample and when
+-- the nav's end or goal changes; unsafe or stuck => the meet plan. The
+-- meet plan holds only on critical armour, not under fire
+-- (refit_tripnav_g45ffd). No nav path: the tank stands (the old race).
+-- Log: TRIP_PROJECT_NAV.
+-- KEEL / MAST: false.
+M.TRIP_RACE_PROJECT_NAV = true            -- Andrew 2026-12-16
+-- TRIP_STUCK_NO_PROGRESS_SAMPLES (50-tick samples, Andrew 2026-12-16): on
+-- his walk back, when the builder-to-tank distance does not shrink for
+-- this many samples in a row, the tank drives to meet him (rescue_lgm).
+M.TRIP_STUCK_NO_PROGRESS_SAMPLES = 2      -- Andrew 2026-12-16
 -- TRIP_RACE_REACH_TIME_ORDER (Fable review round 7, finding 6). The
 -- BUILDER_TRIP_RACE_REACH flood ordered its squares by enemy-view cost but
 -- cut them by drive time: a square closed on its cheapest path, and a
@@ -14026,6 +14060,8 @@ M.PRESETS = {
     FIREFIGHT_SEND_CHECKS         = false,
     -- 2026-12-16: the race counted a shot the tick the enemy got in range.
     TRIP_RACE_LAND_TIME           = false,
+    -- 2026-12-16: the race walked the builder back to where the tank stood.
+    TRIP_RACE_PROJECT_NAV         = false,
     -- 2026-12-15: a diagonal boarding tile across a river corner (old pick).
     SEA_BOARD_NO_CORNER_CUT       = false,
     -- 2026-12-15: the stuck collapse aims at the tank's own square on a
@@ -14792,6 +14828,7 @@ M.PRESETS.mast = {
   PANIC_DROP_BASE_GUARD             = false,  -- 2026-12-15: 2.2.1 never looked at the squares by our base
   FIREFIGHT_SEND_CHECKS             = false,  -- 2026-12-16: 2.2.1 emergency drops skipped the keep-out and trip race
   TRIP_RACE_LAND_TIME               = false,  -- 2026-12-16: 2.2.1 had no trip race
+  TRIP_RACE_PROJECT_NAV             = false,  -- 2026-12-16: 2.2.1 had no trip race
   BUILDER_SEND_KILL_FROM_RULES      = false,  -- 2026-12-12: 2.2.1 had no send steer; the old fixed 128 kill radius
   SEND_STEER_YIELD_ATTACK_TARGET    = false,  -- 2026-12-14: 2.2.1 had no send steer (no yield to the attack target)
   SEND_STEER_DROP_ON_JOB_END        = false,  -- 2026-12-14: 2.2.1 had no send steer (no lock to drop)
