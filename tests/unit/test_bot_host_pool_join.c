@@ -10,10 +10,11 @@
  *  A live server and Bot Host joins made here, packet by
  *  packet: which joins a server in the bot pool takes (the
  *  pool's proof, from the address its cookie was made for),
- *  which it refuses, that -bothostkey and -bothosts decide
- *  as before with and without a pool, where a pool host's
- *  bot connections may come from, and which announces from
- *  unlisted addresses are answered with an invite.
+ *  which it refuses, that a join with no proof is judged by
+ *  -bothostkey and -bothosts alone, with and without a pool,
+ *  where a pool host's bot connections may come from, which
+ *  announces from unlisted addresses are answered with an
+ *  invite, and which places pool hosts leave free.
  *
  *  Every address is a loopback address.
  *********************************************************/
@@ -279,7 +280,7 @@ int run_bot_pool_join_paths(void) {
                  "its own address and only for its own seats");
     pjDrop(&h, &e);
 
-    /* ---- No pool: the list and the key as they always were. ---- */
+    /* ---- No pool: the list and the key alone decide. ---- */
     threadsWaitForMutex();
     ok = transportUdpServerSetBotPool(h.sim, NULL, 0, NULL, 0, NULL);
     threadsReleaseMutex();

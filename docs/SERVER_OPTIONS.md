@@ -358,9 +358,6 @@ address from the tracker and offer it their slots; the server needs no
 ./WinBoloDS -port 27500 -botpool tracker.example.org -botpoolkey @pool.key -botpoolregion eu
 ```
 
-- The key is 16 to 64 characters with no space, the same for every member
-  of the pool and for the tracker. `openssl rand -hex 32 > pool.key` makes
-  one. `@pool.key` reads it from a file, so it is not in the process list.
 - `-botpoolkey` with no `-botpool` uses the `-tracker` address and port.
   `-notracker` stops only the game list reports: with `-botpool` the server
   still joins the pool. `-botpoolkey` with `-notracker` and no `-botpool`
@@ -370,19 +367,10 @@ address from the tracker and offer it their slots; the server needs no
 - The server registers from its game port, so the tracker lists the
   address and port that players use. It tells the tracker every 15 seconds
   whether it wants hosts, and leaves the pool when it shuts down.
-- A pool host joins with a proof computed from the key. The server takes
-  such a join from any address, and that host's bot connections only from
-  the host's own address. The key itself is never sent.
-- All members of a pool need the same WinBolo version: the server does not
-  invite a host of another version, and logs that once for each such host.
-- `-bothostkey` and `-bothosts` work as before, also together with the
-  pool. The limit of 8 Bot Host programs for each server stays.
-- While the tracker does not answer, the hosts already connected stay and
-  no bot moves.
 
-Only `WinBoloDS` has these options. A game hosted from the WinBolo client
-never joins a pool. [BOT_HOSTS.md](BOT_HOSTS.md#bot-pool) has the host's
-side and a full example.
+Only `WinBoloDS` has these options. [BOT_HOSTS.md](BOT_HOSTS.md#bot-pool)
+says how to make the key, how a host proves it, how many hosts a server
+takes, and what happens while the tracker is down.
 
 ### The server's Bot Host child
 

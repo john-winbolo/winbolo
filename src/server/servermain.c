@@ -1046,7 +1046,8 @@ void printArgs() {
   fprintf(stderr, "                change -ai: with -ai no players cannot add bots in the\n");
   fprintf(stderr, "                lobby. With -ranked, -bots warns and adds no bots.\n");
   fprintf(stderr, "-botcapacity <N> - The most bots this server runs in its own process\n");
-  fprintf(stderr, "                (0-16; 0 = none). Skips the CPU speed test. Without it\n");
+  fprintf(stderr, "                (0-16; with 0 it takes a bot only when no Bot Host can\n");
+  fprintf(stderr, "                run it). Skips the CPU speed test. Without it\n");
   fprintf(stderr, "                the server runs the 2 s test the first time its lobby\n");
   fprintf(stderr, "                opens (once for each version; the result is stored, and\n");
   fprintf(stderr, "                WINBOLO_CPU_SPEED_FILE names the file) and asks the bot\n");

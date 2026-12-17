@@ -1,7 +1,8 @@
 /*
  * WinBoloBotHost - runs WinBoloDS servers' bot brains on another machine.
  *
- * The host is given a list of servers (--servers) and listens on a UDP port
+ * The host is given its servers by a list (--servers), by the tracker of a
+ * bot pool (--pool, bot_host_pool.h), or by both, and listens on a UDP port
  * of its own (--listen). It tells each server it is open to take bots (a
  * PACKET_BOT_HOST_ANNOUNCE) at start, every BOT_HOST_ANNOUNCE_MS while it
  * has free slots, and each time its free slots change. A server that wants
@@ -33,7 +34,10 @@
  * Usage:
  *   WinBoloBotHost --servers ADDR[:PORT],... [--listen PORT] [--key KEY]
  *                  [--slots N] [--slots-max N] [--cpu-reserve PCT]
- *                  [--threads N] [--name NAME] [--cachedir DIR]
+ *                  [--threads N] [--name NAME] [--cachedir DIR] [--record]
+ *   WinBoloBotHost --pool HOST[:PORT] --pool-key KEY|@FILE
+ *                  [--pool-key-id N] [--region TEXT]
+ *                  [--pool-code official|custom] [the options above]
  *
  * Dynamic slots: a server that knows them sends the CTRL_BOT_HOST_LIMITS
  * hello. The host then offers it its ceiling (--slots-max) and tells it
@@ -219,7 +223,9 @@ static SDL_AtomicInt embedReservePct;
  * brain on a -bothost-code official server (botHostReleaseBrainPick), and
  * offers 0 slots on a custom one.
  * The Bot Host program is never built with it: its operator chose to run
- * it, and a server's -bothost-code tells it what it may take. */
+ * it, and a server's -bothost-code tells it what it may take. For a server
+ * that comes only from the bot pool, --pool-code decides too
+ * (svOfficialOnly). */
 #if HOST_EMBED && defined(WINBOLO_BOTHOST_OFFICIAL_ONLY)
 #define HOST_OFFICIAL_ONLY_BUILD 1
 #else
@@ -476,7 +482,7 @@ typedef struct {
     int               fromInstall;
     int               fromCache;
     /* installOnly: this manifest's brains run only from the install
-     * (the server's -bothost-code official, or HOST_OFFICIAL_ONLY); no file
+     * (the server's -bothost-code official, or svOfficialOnly); no file
      * is asked for. refused: the manifest cannot be run that way (a v1 or
      * debug-mode list): no bot runs here. */
     bool              installOnly;
@@ -1678,7 +1684,7 @@ static bool syncInstallInitPath(const HostSync *hs, const char *name,
 }
 
 /* A manifest of the official brains only (the server's -bothost-code
- * official, or HOST_OFFICIAL_ONLY): no file is asked for. Each brain runs
+ * official, or svOfficialOnly): no file is asked for. Each brain runs
  * from the install when the install holds it file for file (SHA-256); in
  * release mode the install's own brain may run in its place, else it does
  * not run. A v1 list (no SHA-256) or a debug-mode one (a debug brain
@@ -3054,7 +3060,7 @@ static void ctlService(HostServer *sv) {
 /* Announce, query and invite                                          */
 /* ------------------------------------------------------------------ */
 
-/* Only the stand-alone host has a listen port and a --servers list. The
+/* Only the stand-alone host has a listen port, a --servers list and a pool. The
  * Bot Host inside a client announces nothing: it joins its one server with
  * the player's ticket. */
 #ifndef WINBOLO_BOTHOST_EMBED
@@ -3111,7 +3117,7 @@ static void announceService(void) {
 }
 
 /* The place that holds the server at a. Two places can hold the same one
- * for a time (svShadowed): the one in use comes first. */
+ * for a time (svShadowed): one that is not skipped comes first. */
 static HostServer *serverForAddr(const BoloAddr *a) {
     HostServer *found = NULL;
     int i;

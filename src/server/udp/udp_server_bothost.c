@@ -11,10 +11,11 @@
  *  runs bot brains for this server on another machine.
  *
  *  Finding each other (bot_host_link.h): a Bot Host sends an
- *  ANNOUNCE to each server on its --servers list. The server
- *  takes ANNOUNCEs only from hosts on its -bothosts list (or,
- *  with no list, from any host, which must then give the
- *  -bothostkey key). It sends a QUERY to each listed host at
+ *  ANNOUNCE to each server on its --servers list or in its
+ *  bot pool (bot_host_pool.h). The server takes ANNOUNCEs
+ *  only from hosts on its -bothosts list; with no list, or in
+ *  a pool, from any host, which must then give the
+ *  -bothostkey key or the pool's proof when it joins. It sends a QUERY to each listed host at
  *  start, after each game, and when a player joins an empty
  *  lobby; a host answers with an ANNOUNCE. To an ANNOUNCE with
  *  free slots, while the server wants bots run, it answers
@@ -23,8 +24,9 @@
  *  seats for 60 s while nothing wants bots is released.
  *
  *  A Bot Host opens one control connection (JOIN_FLAG_BOT_HOST
- *  with the -bothostkey key, when set). It holds no tank seat and no
- *  player ever sees it. Through it the server hands the host
+ *  with the -bothostkey key, when set, or the pool's proof).
+ *  It holds no tank seat and no player ever sees it. Through
+ *  it the server hands the host
  *  bot seats: CTRL_BOT_HOST_ASSIGN carries what the host needs
  *  to build the seat's brain and a one-time token, and the
  *  host then opens a bot connection for the seat
@@ -57,7 +59,8 @@
  *  reports its count (CTRL_BOT_HOST_SLOTS) and turns down an
  *  assign that finds its pool full; that seat stays in-process.
  *  A seat that came back from a host on a fault is offered
- *  again only at the next round start or in the lobby.
+ *  again only at the next round start, in the lobby, or when
+ *  that host leaves.
  *
  *  The players' own Bot Hosts: unless -noplayerbothosts, each
  *  player is sent a ticket (CTRL_BOT_HOST_TICKET) made for that

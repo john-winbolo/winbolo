@@ -1086,13 +1086,15 @@ static inline ServerVoiceMode infoPacketReadVoiceMode(BYTE flags) {
                                               Taken only from a host on the
                                               server's -bothosts list (any
                                               host when the server has a key
-                                              and no list). */
+                                              and no list, or is in a bot
+                                              pool). */
 #define PACKET_BOT_HOST_QUERY          244  /* server -> Bot Host listen port
                                               { proto 1 }
                                               "do you have free slots?" The
                                               host answers with an ANNOUNCE
                                               when the server is on its
-                                              --servers list. */
+                                              --servers list or its bot
+                                              pool's. */
 #define PACKET_BOT_HOST_INVITE         245  /* server -> Bot Host listen port
                                               { proto 1 }
                                               "connect now": the host opens

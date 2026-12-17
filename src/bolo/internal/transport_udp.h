@@ -81,8 +81,9 @@ typedef struct {
  * (JOIN_BOT_HOST_NAME_LEN bytes) and the host's listen port (2 bytes,
  * big-endian; left out by an older host) follow the cookie. Accepted only
  * when the server runs with -bothostkey or -bothosts, the key matches (with
- * a key) and the host is on the list (with a list). The connection holds no
- * tank seat and is not shown to players. */
+ * a key) and the host is on the list (with a list), or when the server is in
+ * a bot pool and the key field holds the pool's proof (botPoolJoinProof).
+ * The connection holds no tank seat and is not shown to players. */
 #define JOIN_FLAG_BOT_HOST          0x10
 
 #define JOIN_BOT_SLOT_TOKEN_LEN     16

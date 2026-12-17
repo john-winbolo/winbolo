@@ -6,7 +6,8 @@ thinks there, and the Bot Host sends the bot's keys back. There are three
 kinds:
 
 - the `WinBoloBotHost` program, run by a server owner on another computer
-  (or the same one) and listed in the server's `-bothosts`;
+  (or the same one) and listed in the server's `-bothosts`, or in the same
+  [bot pool](#bot-pool) as the server;
 - the Bot Host built into each player's client (`WinBolo` and
   `WinBoloHeadless`), which offers the bots the player's computer can run;
 - the dedicated server's own child: `WinBoloDS` starts a sandboxed
@@ -203,8 +204,8 @@ address and the pool's key, and nothing else: no server lists its hosts
 (`-bothosts`) and no host lists its servers (`--servers`). A member added
 later is found by the others within about 15 seconds.
 
-The tracker must have the pool turned on with the same key (see the
-tracker's README). The key is 16 to 64 characters with no space. Make one
+The tracker must have the pool turned on with the same key (see the README
+of the [tracker](https://github.com/john-winbolo/tracker)). The key is 16 to 64 characters with no space. Make one
 with:
 
 ```bash
@@ -227,6 +228,11 @@ What to know:
 - **The same WinBolo version everywhere.** A server does not invite a host
   whose version differs from its own, and writes that to its log once for
   each such host. Update all members of a pool together.
+- **The same key everywhere.** The tracker can hold several keys, each with
+  its id (`-botpoolkeyid`, `--pool-key-id`), and lists all servers to all
+  hosts. But a server takes only the hosts that have its own key, so a host
+  and a server with different keys never connect. To change the key, add the
+  new one to the tracker and then move all members to it together.
 - **The key never goes over the network.** A member proves it holds the
   key to the tracker, and a host proves it to each server it joins, with a
   value computed from the key that is good for that one join from that one
@@ -242,8 +248,8 @@ What to know:
 - **Two hosts behind one public address, or on one computer, need
   different `--listen` ports.** The tracker keeps one host for each address
   and listen port: a second host with the same pair takes the place of the
-  first. A router must forward each host's `--listen` port to it, as for a
-  host on a `-bothosts` list.
+  first. A pool host needs no port forwarding: it sends to the tracker and
+  to the servers first, and they answer.
 - **A member on the tracker's own computer needs the tracker's public name
   or address**, not `127.0.0.1` or `localhost`. The tracker lists a server
   at the address its packets come from, and hosts on other computers cannot
@@ -252,8 +258,9 @@ What to know:
   pool server's bots only with the brains of its own install and takes no
   brain file from the server. Its version of the server's default brain may
   differ from the server's (see
-  [Official brains only](#official-brains-only)). `--pool-code custom` lets pool servers send
-  their brain files (the server needs `-bothost-code custom` as well).
+  [Official brains only](#official-brains-only)). `--pool-code custom` lets
+  pool servers send their brain files (the server needs
+  `-bothost-code custom` as well).
   Whoever holds the key can then run brain code on the host inside the
   [sandbox](#the-operating-system-sandbox-and-limits), so give the key only
   to people you trust with that.
@@ -264,8 +271,14 @@ What to know:
 - **A refused join waits 5 minutes.** When a pool server refuses a host's
   join (a different key, for example), the host does not try that server
   again for 5 minutes, or until the server restarts.
-- `--servers`, `--key`, `-bothostkey` and `-bothosts` work as before, also
-  together with the pool. A server at most takes 8 Bot Host programs.
+- **Limits.** A host serves at most 16 servers, those of `--servers`
+  included, and logs when the pool has more. A server has 8 places for Bot
+  Hosts, shared by its own Bot Host child, the players' Bot Hosts and the
+  `WinBoloBotHost` programs. One place is kept for the child, and the pool's
+  hosts leave 2 for the players' Bot Hosts (none with `-noplayerbothosts`),
+  so a server with the default options takes at most 5 hosts of the pool.
+- `--servers`, `--key`, `-bothostkey` and `-bothosts` can be used together
+  with the pool.
 - The pool is for `WinBoloDS` and `WinBoloBotHost` only. A game hosted from
   the WinBolo client, a player's built-in Bot Host and the child mode never
   register with a pool.
@@ -291,7 +304,8 @@ are in `src/bolo/internal/bot_host_guard.h`.
   `-bothost-code` below). The game passes the
   rule to its child (`--official-only`). The `WinBoloBotHost` program run
   by a server owner is never built with the rule: the server's
-  `-bothost-code` says what it may take.
+  `-bothost-code` says what it may take, and for a server it knows only
+  from a [bot pool](#bot-pool), its own `--pool-code` too.
 - The build also checks the install itself. The SHA-256 of each brain file
   the build ships goes into a table inside the program: `brain_shipped_table.h`,
   written at build time by `cmake/brain_shipped_table.cmake`. Before its
@@ -369,6 +383,11 @@ its owner agreed to it: `--record` for the `WinBoloBotHost` program, and
 whatever the server asks. The server takes a
 recording upload only for a block it opened to that host, and merges only
 the files of bots it put on that host.
+
+A host that takes no brain file from a `-brain-debug` server runs none of
+its bots, so there is nothing to record. For a server of the
+[bot pool](#bot-pool), recording needs `--pool-code custom` on the host and
+`-bothost-code custom` on the server as well as `--record`.
 
 ### How a brain or scenario becomes official
 

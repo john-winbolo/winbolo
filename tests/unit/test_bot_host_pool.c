@@ -495,7 +495,7 @@ int run_bot_pool_join_proof(void) {
                   BOT_POOL_JOIN_WRONG_KEY);
     }
 
-    /* No pool: -bothostkey and -bothosts as before. */
+    /* No pool: -bothostkey and -bothosts alone decide. */
     memset(&rule, 0, sizeof(rule));
     UT_ASSERT(botPoolJoinVerdict(&rule, cookie, plain, tail) ==
               BOT_POOL_JOIN_NO_HOSTS);
