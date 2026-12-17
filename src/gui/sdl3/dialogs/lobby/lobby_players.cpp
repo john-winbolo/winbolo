@@ -934,8 +934,12 @@ static void renderBotHostServerLimits(ClientSim *cs, int myPlayerNum) {
         return;
     }
     ImGui::PushID("bothostserver");
-    ImGui::Indent(ImGui::GetTreeNodeToLabelSpacing());
-    if (lobbyServerBotsEditable(cs, myPlayerNum)) {
+    /* A bullet, as the Bot Host rows have. With the box, the bullet sits
+     * on the box's text line. */
+    const bool editable = lobbyServerBotsEditable(cs, myPlayerNum);
+    if (editable) ImGui::AlignTextToFramePadding();
+    ImGui::Bullet();
+    if (editable) {
         lobbyRenderServerBotSlotsRow(cs, true);
     } else {
         char value[64];
@@ -963,7 +967,6 @@ static void renderBotHostServerLimits(ClientSim *cs, int myPlayerNum) {
         botHostLabelValue(langGetText(STR_DLGLOBBY_SERVER_BOT_SLOTS), value,
                           tip);
     }
-    ImGui::Unindent(ImGui::GetTreeNodeToLabelSpacing());
     ImGui::PopID();
 }
 
