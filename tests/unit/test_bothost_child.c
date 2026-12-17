@@ -2114,6 +2114,65 @@ int run_bothost_child_bundle_contents(void) {
     return 0;
 }
 
+/* The program's path in a Mac application bundle is built from the
+ * Resources folder with a ".." in it. Cleaned, its folder is the bundle's
+ * MacOS folder, so the child is given the bundle's Contents to read and
+ * finds Brains in Resources. Uncleaned, it is given no folder above the
+ * program's, which is how a player's computer came to run no bot. */
+int run_bothost_child_bundle_program_path_cleaned(void) {
+#ifdef _WIN32
+    char same[64] = "C:\\x\\..\\y";
+    botHostChildCleanPath(same, sizeof(same));
+    UT_ASSERT(strcmp(same, "C:\\x\\..\\y") == 0);
+    return 0;
+#else
+    char root[1024], dir[1200], exe[1400], contents[1400], small[8];
+    FILE *f;
+    size_t n;
+
+    UT_ASSERT(utScratchPath(root, sizeof(root), "bundleclean"));
+    snprintf(dir, sizeof(dir), "%s/Game.app", root);
+    UT_ASSERT(SDL_CreateDirectory(dir));
+    snprintf(dir, sizeof(dir), "%s/Game.app/Contents/Resources/Brains", root);
+    UT_ASSERT(SDL_CreateDirectory(dir));
+    snprintf(dir, sizeof(dir), "%s/Game.app/Contents/MacOS", root);
+    UT_ASSERT(SDL_CreateDirectory(dir));
+    snprintf(exe, sizeof(exe), "%s/Game.app/Contents/MacOS/tool", root);
+    f = fopen(exe, "wb");
+    UT_ASSERT(f != NULL);
+    fclose(f);
+
+    /* The path as botHostChildFindExe builds it in a bundle. */
+    snprintf(exe, sizeof(exe), "%s/Game.app/Contents/Resources/../MacOS/tool",
+             root);
+    snprintf(dir, sizeof(dir), "%s/Game.app/Contents/Resources/../MacOS",
+             root);
+    UT_ASSERT(!botHostChildBundleContents(dir, contents, sizeof(contents)));
+
+    botHostChildCleanPath(exe, sizeof(exe));
+    UT_ASSERT_MSG(strstr(exe, "..") == NULL, "got '%s'", exe);
+    n = strlen(exe);
+    UT_ASSERT(n > 5 && strcmp(exe + n - 5, "/tool") == 0);
+    exe[n - 5] = '\0';
+    UT_ASSERT_MSG(botHostChildBundleContents(exe, contents, sizeof(contents)),
+                  "not a bundle's MacOS folder: '%s'", exe);
+    n = strlen(contents);
+    UT_ASSERT_MSG(n > 18 &&
+                  strcmp(contents + n - 18, "/Game.app/Contents") == 0,
+                  "got '%s'", contents);
+
+    /* A path that is not there, and a buffer too small: left as it was. */
+    snprintf(exe, sizeof(exe), "%s/none/../tool", root);
+    snprintf(dir, sizeof(dir), "%s", exe);
+    botHostChildCleanPath(exe, sizeof(exe));
+    UT_ASSERT(strcmp(exe, dir) == 0);
+    SDL_strlcpy(small, "/tmp/..", sizeof(small));
+    botHostChildCleanPath(small, 1);
+    UT_ASSERT(strcmp(small, "/tmp/..") == 0);
+    return 0;
+#endif
+}
+
 /* A child that said hello and then sends no status line, but does not
  * exit, hangs: after BOT_HOST_CHILD_STATUS_WAIT_MS the game ends it and
  * counts it as a crash, so the restart rule applies. A child whose last

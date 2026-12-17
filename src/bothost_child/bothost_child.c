@@ -606,6 +606,20 @@ bool botHostChildBundleContents(const char *exeDir, char *out,
     return true;
 }
 
+void botHostChildCleanPath(char *path, size_t size) {
+#ifdef _WIN32
+    (void)path;
+    (void)size;
+#else
+    char *real;
+    if (path == NULL || size == 0 || path[0] == '\0') return;
+    real = realpath(path, NULL);
+    if (real == NULL) return;
+    if (strlen(real) < size) SDL_strlcpy(path, real, size);
+    free(real);
+#endif
+}
+
 bool botHostChildSandboxAdd(const char **list, int *count, const char *path) {
     if (list == NULL || count == NULL || path == NULL || path[0] == '\0') {
         return false;

@@ -184,23 +184,34 @@ static bool recIsDir(const char *p) {
     return SDL_GetPathInfo(p, &pi) && pi.type == SDL_PATHTYPE_DIRECTORY;
 }
 
-/* True when the disk that holds path has less than REC_DISK_FLOOR_BYTES
+/* The free space kept, in bytes: REC_DISK_FLOOR_BYTES unless a unit test
+ * set what it needs (serverBotRecSetDiskFloor). Set on the tick thread
+ * while no merge runs; the merge thread reads it. */
+static uint64_t s_recDiskFloor = REC_DISK_FLOOR_BYTES;
+
+/* True when the disk that holds path has less than the floor (s_recDiskFloor)
  * free. An unknown answer counts as enough, as for the server's own
  * recording. */
 static bool recDiskLow(const char *path) {
 #ifdef _WIN32
     ULARGE_INTEGER freeAvail;
     if (GetDiskFreeSpaceExA(path, &freeAvail, NULL, NULL)) {
-        return (uint64_t)freeAvail.QuadPart < REC_DISK_FLOOR_BYTES;
+        return (uint64_t)freeAvail.QuadPart < s_recDiskFloor;
     }
 #else
     struct statvfs vfs;
     if (statvfs(path, &vfs) == 0) {
         return (uint64_t)vfs.f_bavail * (uint64_t)vfs.f_frsize <
-               REC_DISK_FLOOR_BYTES;
+               s_recDiskFloor;
     }
 #endif
     return false;
+}
+
+uint64_t serverBotRecSetDiskFloor(uint64_t bytes) {
+    uint64_t was = s_recDiskFloor;
+    s_recDiskFloor = bytes;
+    return was;
 }
 
 static void recHostSafe(const BotHostConn *hc, char *out, size_t sz) {
@@ -721,7 +732,7 @@ static void recPiece(BotHostConn *hc, const BulkStreamHeader *hd,
             fprintf(stderr, "[bothost] the disk has less than %.0f GB free; "
                             "the recordings of Bot Host \"%s\" for %s are "
                             "refused\n",
-                    (double)REC_DISK_FLOOR_BYTES / (1024.0 * 1024.0 * 1024.0),
+                    (double)s_recDiskFloor / (1024.0 * 1024.0 * 1024.0),
                     hc->name, hc->recBlock);
             recRefuseNow(hc);
             return;

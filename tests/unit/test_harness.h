@@ -1055,6 +1055,7 @@ int run_bothost_child_copy_tree(void);
 int run_bothost_child_fail_rule(void);
 int run_bothost_child_copy_wanted(void);
 int run_bothost_child_bundle_contents(void);
+int run_bothost_child_bundle_program_path_cleaned(void);
 int run_bothost_child_env_keep(void);
 int run_bothost_ds_child_where(void);
 int run_bothost_ds_child_first_lines(void);
@@ -1948,6 +1949,7 @@ int run_brainrec_host_upload_file_cap(void);
 int run_brainrec_host_merge_many_files(void);
 int run_brainrec_host_merge_empty_name_is_a_name(void);
 int run_brainrec_host_upload_refused_at_once(void);
+int run_brainrec_host_upload_refused_on_low_disk(void);
 int run_brainrec_host_upload_only_placed_bots(void);
 int run_brainrec_print2_host_too_big(void);
 int run_brainrec_host_print2_only_placed_bots(void);
@@ -2575,6 +2577,9 @@ int run_view_pill_pos_bot_advantage(void);
  * comes back into view. */
 int run_view_pill_pos_allied(void);
 int run_view_pill_reveal_full_sync(void);
+int run_view_bot_ally_pill_sends_tank(void);
+int run_view_bot_ally_pill_decay_bypass(void);
+int run_view_bot_ally_pill_always_one_rect(void);
 
 /* Server-side tree hide (test_tree_hide.c): serverSimBuildSnapshot ships a
  * tank standing in trees more than MIN_TREEHIDE_DIST from the recipient on

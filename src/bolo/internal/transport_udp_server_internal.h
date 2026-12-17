@@ -1228,6 +1228,11 @@ void serverBotRecPiece(int h, const BulkStreamHeader *hd,
  * block, as an OPEN does: an upload is taken only for such a block. For the
  * unit tests, which send pieces with no OPEN. */
 void serverBotRecNoteAsked(const char *block, int h);
+/* Set the free disk space the server keeps before it takes or merges an
+ * upload, in bytes, and return the value it had (50 GiB when never set).
+ * For the unit tests: each sets what it writes, so its result does not
+ * depend on how full the machine's disk is, and puts the old value back. */
+uint64_t serverBotRecSetDiskFloor(uint64_t bytes);
 /* Note that the bot of seat slot was put on host h with place number gen:
  * only then is host h's recording of (slot, gen) merged into the block
  * open now. */

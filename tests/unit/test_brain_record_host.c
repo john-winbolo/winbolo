@@ -1556,6 +1556,21 @@ int run_brainrec_host_merge_dir_other_names(void) {
     return 0;
 }
 
+/* The size of a file in bytes, 0 when it is not there. */
+static uint64_t tbrFileBytes(const char *path) {
+    SDL_PathInfo pi;
+    if (!SDL_GetPathInfo(path, &pi) || pi.type != SDL_PATHTYPE_FILE) return 0;
+    return (uint64_t)pi.size;
+}
+
+/* Set the free disk space the server keeps to what one upload test needs:
+ * the bytes the test sends, twice (the staged copy, then the merged or raw
+ * copy). With the server's own floor of 50 GiB these tests failed on a
+ * machine with less free than that. Returns the floor to put back. */
+static uint64_t tbrFloorFor(uint64_t sendBytes) {
+    return serverBotRecSetDiskFloor(2u * sendBytes);
+}
+
 /* The upload's file cap counts a file when it opens. Pieces that each
  * open a new file and never finish it still count; at the cap the next
  * new file is refused and not made. */
@@ -1568,6 +1583,7 @@ int run_brainrec_host_upload_file_cap(void) {
     uint8_t data[4];
     uint32_t opened, finished, openedAtCap;
     bool bad, madeAtCap, sessMade;
+    uint64_t floorWas;
     int i;
 
     snprintf(sess, sizeof(sess), "debug_sessions/%s", block);
@@ -1578,6 +1594,8 @@ int run_brainrec_host_upload_file_cap(void) {
     /* The server asked this host for the block (an OPEN). */
     serverBotRecNoteAsked(block, 0);
     memset(data, 0x5A, sizeof(data));
+    /* Four pieces of sizeof(data) bytes are sent. */
+    floorWas = tbrFloorFor(4u * sizeof(data));
 
     /* Three files, each 4 bytes long, each sent no further than byte 0. */
     for (i = 0; i < 3; i++) {
@@ -1609,6 +1627,7 @@ int run_brainrec_host_upload_file_cap(void) {
 
     if (hc->recFile != NULL) fclose(hc->recFile);
     *hc = saved;
+    (void)serverBotRecSetDiskFloor(floorWas);
     for (i = 0; i < 10; i++) {
         snprintf(p, sizeof(p), "%s/print2_bot%d.log", stage, i);
         (void)SDL_RemovePath(p);
@@ -1733,6 +1752,7 @@ int run_brainrec_host_upload_refused_at_once(void) {
     bool leftoverGone;
     int n, acks, acksLate;
     uint32_t tickWas = udpServer.tickCount;
+    uint64_t floorWas;
 
     snprintf(sess, sizeof(sess), "debug_sessions/%s", block);
     sessMade = SDL_CreateDirectory(sess);
@@ -1744,6 +1764,8 @@ int run_brainrec_host_upload_refused_at_once(void) {
     hc->connId = 22;
     serverBotRecNoteAsked(block, 0);
     memset(data, 0x5A, sizeof(data));
+    /* Four pieces of sizeof(data) bytes are sent. */
+    floorWas = tbrFloorFor(4u * sizeof(data));
 
     /* One file starts. */
     memset(&hd, 0, sizeof(hd));
@@ -1793,6 +1815,7 @@ int run_brainrec_host_upload_refused_at_once(void) {
     if (hc->recFile != NULL) fclose(hc->recFile);
     udpServer.tickCount = tickWas;
     *hc = saved;
+    (void)serverBotRecSetDiskFloor(floorWas);
     snprintf(p, sizeof(p), "%s/print2_bot1.log", stage);
     (void)SDL_RemovePath(p);
     if (stage[0] != '\0') (void)SDL_RemovePath(stage);
@@ -1808,6 +1831,67 @@ int run_brainrec_host_upload_refused_at_once(void) {
     UT_ASSERT_MSG(acksLate == 1, "ACKs after a late piece %d", acksLate);
     UT_ASSERT(startedAgain);
     UT_ASSERT(leftoverGone);
+    return 0;
+}
+
+/* With less free disk than the server keeps, the first piece of an upload
+ * is refused: the host gets its answer at once and nothing is written.
+ * The floor is set to more than any disk holds, so the result does not
+ * depend on the machine. */
+int run_brainrec_host_upload_refused_on_low_disk(void) {
+    static BotHostConn saved;
+    static const char *block = "ut_lowdisk_block";
+    BotHostConn *hc = &udpServer.botHosts[0];
+    BulkStreamHeader hd;
+    char sess[256], stage[512], p[700];
+    uint8_t data[4];
+    uint8_t ops[64];
+    bool sessMade, bad, early, madeFile;
+    uint64_t floorWas;
+    int n, acks;
+
+    snprintf(sess, sizeof(sess), "debug_sessions/%s", block);
+    (void)SDL_CreateDirectory("debug_sessions");
+    sessMade = SDL_CreateDirectory(sess);
+    saved = *hc;
+    memset(hc, 0, sizeof(*hc));
+    channelMuxInit(&hc->channelMux);
+    SDL_strlcpy(hc->name, "utlowdisk", sizeof(hc->name));
+    hc->connected = true;
+    hc->connId = 31;
+    serverBotRecNoteAsked(block, 0);
+    memset(data, 0x5A, sizeof(data));
+    floorWas = serverBotRecSetDiskFloor(UINT64_MAX);
+
+    memset(&hd, 0, sizeof(hd));
+    hd.kind = BULK_KIND_REC_CHUNK;
+    hd.gen = sizeof(data);
+    hd.totalSize = sizeof(data);
+    snprintf(hd.path, sizeof(hd.path), "%s/print2_bot1.log/0", block);
+    hd.pathLen = (uint8_t)strlen(hd.path);
+    serverBotRecPiece(0, &hd, data);
+
+    bad = hc->recBad;
+    early = hc->recAckedEarly;
+    SDL_strlcpy(stage, hc->recStage, sizeof(stage));
+    snprintf(p, sizeof(p), "%s_bothost_utlowdisk/print2_bot1.log", sess);
+    madeFile = tbrExists(p);
+    n = tbrRecOps(0, ops, 64);
+    acks = tbrRecOpCount(ops, n, BOT_HOST_REC_OP_ACK);
+
+    if (hc->recFile != NULL) fclose(hc->recFile);
+    *hc = saved;
+    (void)serverBotRecSetDiskFloor(floorWas);
+    (void)SDL_RemovePath(p);
+    if (stage[0] != '\0') (void)SDL_RemovePath(stage);
+    (void)SDL_RemovePath(sess);
+
+    UT_ASSERT(sessMade);
+    UT_ASSERT(bad);
+    UT_ASSERT(early);
+    UT_ASSERT(!madeFile);
+    UT_ASSERT_MSG(acks == 1, "ACKs at the refusal %d", acks);
+    UT_ASSERT(floorWas == 50ull * 1024u * 1024u * 1024u);
     return 0;
 }
 
@@ -1852,6 +1936,7 @@ int run_brainrec_host_upload_only_placed_bots(void) {
     uint8_t ops[64];
     char err[256];
     uint32_t n1, n2;
+    uint64_t floorWas;
     int i, acks = 0, rawCount = 0, notPlaced = 0;
     char **names;
     bool sessMade, merged;
@@ -1881,6 +1966,12 @@ int run_brainrec_host_upload_only_placed_bots(void) {
     serverBotRecNotePlaced(0, 1, 5);
     transportUdpServerRecClose();
 
+    /* Both host files are sent, and the merge writes the session's
+     * recording again. */
+    snprintf(btr, sizeof(btr), "%s/%s", sess, BRAINREC_FILENAME);
+    floorWas = tbrFloorFor(tbrFileBytes(p1) + tbrFileBytes(p2) +
+                           tbrFileBytes(btr));
+
     n1 = tbrUploadFile(block, "bot1_g5.hbr", p1);
     n2 = tbrUploadFile(block, "bot2_g9.hbr", p2);
     memset(&evt, 0, sizeof(evt));
@@ -1900,6 +1991,7 @@ int run_brainrec_host_upload_only_placed_bots(void) {
         if (acks == 0) SDL_Delay(10);
     }
     *hc = saved;
+    (void)serverBotRecSetDiskFloor(floorWas);
 
     snprintf(raw, sizeof(raw), "%s/%s", sess, BRAINREC_HOST_RAW_DIR);
     names = SDL_GlobDirectory(raw, "*", 0, &rawCount);
@@ -2173,6 +2265,7 @@ int run_brainrec_host_print2_only_placed_bots(void) {
     ControlEvent evt;
     uint8_t ops[64];
     uint32_t n1, n0;
+    uint64_t floorWas;
     int i, acks = 0, rawCount = 0, notPlaced = 0;
     char **names;
     bool own1 = false, evil0 = false, beside0;
@@ -2201,6 +2294,12 @@ int run_brainrec_host_print2_only_placed_bots(void) {
     serverBotRecNotePlaced(0, 1, 5);
     transportUdpServerRecClose();
 
+    /* Both logs are sent, and the merge writes the session's recording
+     * again. */
+    snprintf(path, sizeof(path), "%s/%s", sess, BRAINREC_FILENAME);
+    floorWas = tbrFloorFor(tbrFileBytes(p1) + tbrFileBytes(p0) +
+                           tbrFileBytes(path));
+
     n1 = tbrUploadFile(block, "print2_bot1.log", p1);
     n0 = tbrUploadFile(block, "print2_bot0.log", p0);
     memset(&evt, 0, sizeof(evt));
@@ -2218,6 +2317,7 @@ int run_brainrec_host_print2_only_placed_bots(void) {
         if (acks == 0) SDL_Delay(10);
     }
     *hc = saved;
+    (void)serverBotRecSetDiskFloor(floorWas);
 
     snprintf(raw, sizeof(raw), "%s/%s", sess, BRAINREC_HOST_RAW_DIR);
     names = SDL_GlobDirectory(raw, "*", 0, &rawCount);

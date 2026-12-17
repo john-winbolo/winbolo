@@ -160,6 +160,12 @@ bool botHostChildFindExe(char *out, size_t outSize) {
         SDL_PathInfo pi;
         SDL_snprintf(out, outSize, "%s%s%s", base, subdirs[i], name);
         if (SDL_GetPathInfo(out, &pi) && pi.type == SDL_PATHTYPE_FILE) {
+            /* Without the ".." the program's folder ends in
+             * ".app/Contents/MacOS", so childSandboxPaths gives the child
+             * the bundle's Contents folder to read. With it the child was
+             * given the MacOS folder only, did not find Brains in
+             * Resources, and ran no bot. */
+            botHostChildCleanPath(out, outSize);
             return true;
         }
     }

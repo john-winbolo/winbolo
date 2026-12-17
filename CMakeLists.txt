@@ -6780,6 +6780,7 @@ set(_unit_test_names
     bothost_child_fail_rule
     bothost_child_copy_wanted
     bothost_child_bundle_contents
+    bothost_child_bundle_program_path_cleaned
     bothost_child_env_keep
     bothost_ds_child_where
     bothost_ds_child_first_lines
@@ -7060,6 +7061,7 @@ set(_unit_test_names
     brainrec_host_merge_many_files
     brainrec_host_merge_empty_name_is_a_name
     brainrec_host_upload_refused_at_once
+    brainrec_host_upload_refused_on_low_disk
     brainrec_host_upload_only_placed_bots
     brainrec_print2_host_too_big
     brainrec_host_print2_only_placed_bots
@@ -7517,6 +7519,9 @@ set(_unit_test_names
     view_pill_pos_bot_advantage
     view_pill_pos_allied
     view_pill_reveal_full_sync
+    view_bot_ally_pill_sends_tank
+    view_bot_ally_pill_decay_bypass
+    view_bot_ally_pill_always_one_rect
     tree_hide_enemy
     tree_hide_ally_option
     lgm_visibility_tank_in_trees
