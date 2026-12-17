@@ -2098,6 +2098,7 @@ int run_brainrec_host_upload_only_placed_bots(void);
 int run_brainrec_print2_host_too_big(void);
 int run_brainrec_host_print2_only_placed_bots(void);
 int run_bot_host_machine_keeps_zero_without_answer(void);
+int run_bot_host_server_reserve_row(void);
 int run_brain_limit_open_loop_stopped(void);
 int run_brain_limit_chunk_pcall_loop_stopped(void);
 int run_brain_limit_jit_state_restored(void);

@@ -1037,6 +1037,12 @@ typedef struct {
 void transportUdpServerSetBotHostOverrun(const BotHostOverrunFlags *f);
 /* Dynamic bot slots: BotHostDynamicFlags (bot_host_machine.h). */
 void transportUdpServerSetBotHostDynamic(const BotHostDynamicFlags *f);
+/* The free CPU percent the server keeps for its own bots, in place of
+ * -bothost-raise-reserve-pct (0 to 100; other values are clamped). A
+ * client that hosts the game in its own process sets it from the host's
+ * Keep CPU free box. Bot Host programs keep -bothost-raise-reserve-pct.
+ * Call with the server mutex held. */
+void transportUdpServerSetOwnReserve(int pct);
 /* Writes what the placement measured and chose into the round log (.wbv)
  * as log_BotHostData records (bothost_record.h). Off by default. */
 void transportUdpServerSetBotHostRecord(bool on);

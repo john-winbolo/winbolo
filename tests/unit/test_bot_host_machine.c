@@ -685,3 +685,24 @@ int run_bot_host_machine_keeps_zero_without_answer(void) {
     UT_ASSERT(!botHostMachineKeepsZero(NULL, &now, true));
     return 0;
 }
+
+/* The Keep CPU free box for the server: only on the player's own row that
+ * shares the server's computer, and only when this client runs that server
+ * in its own process. */
+int run_bot_host_server_reserve_row(void) {
+    UT_ASSERT(botHostServerReserveRow(true, true, BOT_HOST_MACHINE_SERVER,
+                                      true));
+    /* A separate server program on the same computer: no box. */
+    UT_ASSERT(!botHostServerReserveRow(true, true, BOT_HOST_MACHINE_SERVER,
+                                       false));
+    /* Another player's row on the server's computer: no box. */
+    UT_ASSERT(!botHostServerReserveRow(false, true, BOT_HOST_MACHINE_SERVER,
+                                       true));
+    /* The same computer as another Bot Host, not the server: no box. */
+    UT_ASSERT(!botHostServerReserveRow(true, true, BOT_HOST_MACHINE_HOST,
+                                       true));
+    /* A computer of its own: the row keeps its usual boxes, not this one. */
+    UT_ASSERT(!botHostServerReserveRow(true, false, BOT_HOST_MACHINE_SERVER,
+                                       true));
+    return 0;
+}

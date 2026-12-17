@@ -1006,6 +1006,16 @@ void gameFrontSetServerPaused(bool paused);
 ServerSim *gameFrontGetServerSim(void);
 
 /*********************************************************
+*NAME:          gameFrontApplyOwnServerReserve
+*PURPOSE:
+*  Sends the saved Keep CPU free to the server this client
+*  hosts in its own process: the free CPU it keeps for its
+*  own bots. Does nothing when no such server runs. Takes
+*  the server mutex.
+*********************************************************/
+void gameFrontApplyOwnServerReserve(void);
+
+/*********************************************************
 *NAME:          gameFrontGetPlayerNum
 *PURPOSE:
 *  Returns the local player's slot number, as the server

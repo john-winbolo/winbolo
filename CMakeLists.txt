@@ -7377,6 +7377,7 @@ set(_unit_test_names
     brainrec_print2_host_too_big
     brainrec_host_print2_only_placed_bots
     bot_host_machine_keeps_zero_without_answer
+    bot_host_server_reserve_row
     brain_limit_open_loop_stopped
     brain_limit_chunk_pcall_loop_stopped
     brain_limit_jit_state_restored

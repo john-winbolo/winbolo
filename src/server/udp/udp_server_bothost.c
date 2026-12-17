@@ -300,6 +300,11 @@ static int               botHostDynRaiseReserve =
                              BOT_HOST_RAISE_RESERVE_PCT_DEFAULT;
 static int               botHostDynClientReserve =
                              BOT_HOST_CLIENT_RESERVE_PCT_DEFAULT;
+/* The free CPU the server keeps for its own bots when a client hosts the
+ * game in its own process: the host's Keep CPU free box
+ * (transportUdpServerSetOwnReserve). -1: none, so the server keeps
+ * -bothost-raise-reserve-pct. */
+static int               botHostDynOwnReserve = -1;
 static int               botHostDynServerCeil;
 /* -bothost-dynamic-above-limit: false (the default) stops each place's
  * live limit at its chosen limit (botHostDynChosen: the lobby's Server bot
@@ -2252,7 +2257,10 @@ static void botHostFillCpu(int h, uint8_t cpu, ControlEvent *evt) {
  * -bothost-raise-reserve-pct (botHostReserveFor). */
 static int botHostDynReserve(int i) {
     const BotHostConn *hc;
-    if (i <= 0) return botHostDynRaiseReserve;
+    if (i <= 0) {
+        return botHostDynOwnReserve >= 0 ? botHostDynOwnReserve
+                                         : botHostDynRaiseReserve;
+    }
     hc = &udpServer.botHosts[i - 1];
     return botHostReserveFor(hc->playerHost, hc->limHave,
                              hc->limReserve == BOT_HOST_LIMIT_NONE
@@ -5691,6 +5699,13 @@ void transportUdpServerSetBotHostDynamic(const BotHostDynamicFlags *f) {
                       "room under any limit go past one, to the place with "
                       "the most CPU room");
     }
+}
+
+void transportUdpServerSetOwnReserve(int pct) {
+    botHostDynOwnReserve = pct < 0 ? 0 : pct > 100 ? 100 : pct;
+    /* A new value during a game: the server's next raise or step down
+     * uses it, as for a player's computer. */
+    botHostOvr[0].reservePct = (double)botHostDynOwnReserve;
 }
 
 void transportUdpServerSetBotHostSpreadEven(bool on) {
