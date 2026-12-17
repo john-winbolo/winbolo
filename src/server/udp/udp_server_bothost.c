@@ -594,6 +594,48 @@ static bool botHostWanted(ServerSim *sim, int *humans) {
     return people > 0 || bots > 0;
 }
 
+/* Who asks for one of the MAX_BOT_HOSTS places. */
+typedef enum {
+    BOT_HOST_PLACE_CHILD,     /* the server's own child */
+    BOT_HOST_PLACE_PLAYER,    /* a player's own host */
+    BOT_HOST_PLACE_PROGRAM,   /* a host of the key or the list */
+    BOT_HOST_PLACE_POOL       /* a host of the bot pool, not on the list */
+} BotHostPlaceKind;
+
+/* The places the hosts of the bot pool leave to the players' own hosts.
+ * Every host of a pool joins every server of it, so without this a large
+ * pool would take them all. */
+#define BOT_HOST_PLAYER_PLACES 2
+
+/* A free place for a host of this kind, or -1. The server's own child can
+ * have any. The others leave one to the child while it is wanted and not
+ * connected (it may be starting again after a crash), and a pool host also
+ * leaves BOT_HOST_PLAYER_PLACES to the players' hosts, less those that are
+ * connected. */
+static int botHostFreePlace(BotHostPlaceKind kind) {
+    int h, first = -1, freePlaces = 0, players = 0, keep = 0;
+    bool child = false;
+    for (h = 0; h < MAX_BOT_HOSTS; h++) {
+        const BotHostConn *hc = &udpServer.botHosts[h];
+        if (!hc->connected) {
+            if (first < 0) first = h;
+            freePlaces++;
+        } else if (hc->localChild) {
+            child = true;
+        } else if (hc->playerHost) {
+            players++;
+        }
+    }
+    if (kind != BOT_HOST_PLACE_CHILD && udpServer.dsChildWanted && !child) {
+        keep++;
+    }
+    if (kind == BOT_HOST_PLACE_POOL && !udpServer.noPlayerBotHosts &&
+        players < BOT_HOST_PLAYER_PLACES) {
+        keep += BOT_HOST_PLAYER_PLACES - players;
+    }
+    return freePlaces > keep ? first : -1;
+}
+
 /* Ask every listed host that is not connected whether it has free slots.
  * A host with free slots answers with an ANNOUNCE, which the server
  * answers with an INVITE. */
@@ -636,6 +678,14 @@ bool serverBotHostIdleReleasable(int h) {
     if (!hc->connected || hc->playerHost || hc->localChild) return false;
     return botHostUsedSlots(h) == 0 && !serverBotRecBusy(h);
 }
+
+/* bot_host_pool.h has the sizes of a join's fields under names of its own. */
+BOLO_STATIC_ASSERT(BOT_POOL_JOIN_PROOF_LEN == JOIN_BOT_HOST_KEY_LEN,
+                   bot_pool_join_proof_len_drift);
+BOLO_STATIC_ASSERT(BOT_POOL_JOIN_COOKIE_LEN == JOIN_COOKIE_LEN,
+                   bot_pool_join_cookie_len_drift);
+BOLO_STATIC_ASSERT(BOT_POOL_JOIN_TAIL_LEN == 1 + JOIN_BOT_HOST_NAME_LEN + 2,
+                   bot_pool_join_tail_len_drift);
 
 /* ── Brain sync ────────────────────────────────────────────────────────── */
 
@@ -3277,12 +3327,7 @@ void serverAcceptBotHost(ServerSim *sim, const BoloAddr *fromAddr,
         if (hostName[0] == '\0') {
             SDL_strlcpy(hostName, "server child", sizeof(hostName));
         }
-        for (h = 0; h < MAX_BOT_HOSTS; h++) {
-            if (!udpServer.botHosts[h].connected) {
-                freeIdx = h;
-                break;
-            }
-        }
+        freeIdx = botHostFreePlace(BOT_HOST_PLACE_CHILD);
         if (freeIdx < 0) {
             fprintf(stderr, "[bothost] server Bot Host child refused: %d Bot "
                             "Hosts already connected\n", MAX_BOT_HOSTS);
@@ -3366,15 +3411,10 @@ void serverAcceptBotHost(ServerSim *sim, const BoloAddr *fromAddr,
          * with no name sends an empty one, and each client shows its own
          * text for the row. */
         SDL_strlcpy(hostName, oc->playerName, sizeof(hostName));
-        for (h = 0; h < MAX_BOT_HOSTS; h++) {
-            if (!udpServer.botHosts[h].connected) {
-                freeIdx = h;
-                break;
-            }
-        }
+        freeIdx = botHostFreePlace(BOT_HOST_PLACE_PLAYER);
         if (freeIdx < 0) {
-            fprintf(stderr, "[bothost] player %u's Bot Host refused: %d Bot "
-                            "Hosts already connected\n",
+            fprintf(stderr, "[bothost] player %u's Bot Host refused: no "
+                            "place is free for it (%d Bot Hosts at most)\n",
                     (unsigned)owner, MAX_BOT_HOSTS);
             serverSendJoinReject(fromAddr, STR_REJECT_SERVER_FULL, 0, NULL);
             return;
@@ -3433,6 +3473,19 @@ void serverAcceptBotHost(ServerSim *sim, const BoloAddr *fromAddr,
         serverSendJoinReject(fromAddr, STR_REJECT_INCORRECT_PASSWORD, 0, NULL);
         return;
     }
+    if (verdict == BOT_POOL_JOIN_UNLISTED && serverBotPoolKey() != NULL) {
+        /* This server invites unlisted hosts, so it answers them too: with
+         * no answer a host with another pool key would join again every few
+         * seconds and not wait BOT_POOL_REFUSED_WAIT_MS. The join's cookie
+         * was right, so the answer goes to the host that asked. */
+        if (botHostRefusalLogOk()) {
+            fprintf(stderr, "[bothost] Bot Host join from %s refused: not on "
+                            "the -bothosts list, and no proof of the pool "
+                            "key\n", addr);
+        }
+        serverSendJoinReject(fromAddr, STR_REJECT_INCORRECT_PASSWORD, 0, NULL);
+        return;
+    }
     if (verdict == BOT_POOL_JOIN_UNLISTED) {
         /* Not on the list: ignored, as its announces are. */
         botHostLogIgnored(fromAddr, "Bot Host join");
@@ -3472,15 +3525,12 @@ void serverAcceptBotHost(ServerSim *sim, const BoloAddr *fromAddr,
         h = botHostFindByListen(&la);
         if (h >= 0) botHostDrop(sim, h, "it joined again");
     }
-    for (h = 0; h < MAX_BOT_HOSTS; h++) {
-        if (!udpServer.botHosts[h].connected) {
-            freeIdx = h;
-            break;
-        }
-    }
+    freeIdx = botHostFreePlace(verdict == BOT_POOL_JOIN_POOL && entry < 0
+                                   ? BOT_HOST_PLACE_POOL
+                                   : BOT_HOST_PLACE_PROGRAM);
     if (freeIdx < 0) {
-        fprintf(stderr, "[bothost] Bot Host \"%s\" from %s refused: %d Bot "
-                        "Hosts already connected\n",
+        fprintf(stderr, "[bothost] Bot Host \"%s\" from %s refused: no place "
+                        "is free for it (%d Bot Hosts at most)\n",
                 hostName, addr, MAX_BOT_HOSTS);
         serverSendJoinReject(fromAddr, STR_REJECT_SERVER_FULL, 0, NULL);
         return;
@@ -3621,7 +3671,7 @@ void serverBotHostHandleAnnounce(ServerSim *sim, const uint8_t *buf, int len,
                                  const BoloAddr *fromAddr) {
     BotHostAnnounce a;
     char addr[48];
-    int entry, h, freeIdx = -1;
+    int entry;
     bool changed = true;
     bool open = false;
 
@@ -3731,16 +3781,12 @@ void serverBotHostHandleAnnounce(ServerSim *sim, const uint8_t *buf, int len,
         }
         return;
     }
-    for (h = 0; h < MAX_BOT_HOSTS; h++) {
-        if (!udpServer.botHosts[h].connected) {
-            freeIdx = h;
-            break;
-        }
-    }
-    if (freeIdx < 0) {
+    if (botHostFreePlace(entry < 0 && serverBotPoolKey() != NULL
+                             ? BOT_HOST_PLACE_POOL
+                             : BOT_HOST_PLACE_PROGRAM) < 0) {
         if (changed) {
-            fprintf(stderr, "[bothost] Bot Host \"%s\" not invited: %d Bot "
-                            "Hosts already connected\n", a.name,
+            fprintf(stderr, "[bothost] Bot Host \"%s\" not invited: no place "
+                            "is free for it (%d Bot Hosts at most)\n", a.name,
                     MAX_BOT_HOSTS);
         }
         return;
@@ -4200,7 +4246,7 @@ bool serverBotHostCodeIsCustom(void) {
 void serverBotPoolFillUpdate(ServerSim *sim, BotPoolServerUpdate *u) {
     ServerState st;
     uint16_t held;
-    int s, h, n, freeHosts = 0;
+    int s, n;
 
     memset(u, 0, sizeof(*u));
     if (sim == NULL) return;
@@ -4234,11 +4280,9 @@ void serverBotPoolFillUpdate(ServerSim *sim, BotPoolServerUpdate *u) {
     }
     n = serverBotHostServerSlots(sim);
     u->ownSlots = (uint8_t)(n < 0 ? 0 : n > 255 ? 255 : n);
-    for (h = 0; h < MAX_BOT_HOSTS; h++) {
-        if (!udpServer.botHosts[h].connected) freeHosts++;
-    }
     u->wantsHosts = udpServer.botHostEnabled && udpServer.botHostOpen &&
-                    freeHosts > 0 && botHostWanted(sim, NULL);
+                    botHostFreePlace(BOT_HOST_PLACE_POOL) >= 0 &&
+                    botHostWanted(sim, NULL);
     for (s = 0; s < udpServer.brainManifest.brainCount &&
                 u->brainCount < BOT_POOL_MAX_SERVER_BRAINS; s++) {
         const BrainSyncBrain *b = &udpServer.brainManifest.brains[s];

@@ -110,11 +110,12 @@ bool transportUdpServerSetBotPool(struct ServerSim *sim, const char *host,
                             "server does not register\n", s_pool.host);
         } else {
             s_pool.haveTracker = true;
+            fprintf(stderr, "[botpool] this server registers with the bot "
+                            "pool at %s:%u (key id %u%s%s)\n", s_pool.host,
+                    (unsigned)s_pool.port, (unsigned)keyId,
+                    s_pool.region[0] != '\0' ? ", region " : "",
+                    s_pool.region);
         }
-        fprintf(stderr, "[botpool] this server registers with the bot pool "
-                        "at %s:%u (key id %u%s%s)\n", s_pool.host,
-                (unsigned)s_pool.port, (unsigned)keyId,
-                s_pool.region[0] != '\0' ? ", region " : "", s_pool.region);
     }
     serverBotHostPoolChanged(sim);
     return true;

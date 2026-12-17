@@ -129,6 +129,12 @@
 #define BOT_HOST_STATS_TICKS       50      /* CMD_BOT_STATS about once a second */
 #define BOT_HOST_CONNECT_MS        30000   /* a bot connection must join in this */
 #define BOT_HOST_MAX_SERVERS       BOT_HOST_LINK_MAX_ADDRS
+/* hostSet (bot_host_pool.h) is indexed by the same place numbers as
+ * servers[], and an UPDATE to the tracker has a row for each place. */
+BOLO_STATIC_ASSERT(BOT_POOL_MAX_SERVERS == BOT_HOST_MAX_SERVERS,
+                   bot_pool_server_places_drift);
+BOLO_STATIC_ASSERT(BOT_POOL_MAX_ROWS >= BOT_HOST_MAX_SERVERS,
+                   bot_pool_update_rows_drift);
 
 static uint16_t optListenPort  = BOT_HOST_DEFAULT_LISTEN_PORT;
 static int      optSlots       = 4;
@@ -3375,6 +3381,7 @@ static void hostPoolStart(void) {
     if (hostPoolResolver == NULL) {
         fprintf(stderr, "[bothost] cannot start the lookup of %s; this host "
                         "does not register with the bot pool\n", optPoolHost);
+        return;
     }
     fprintf(stderr, "[bothost] bot pool at %s:%u (key id %u%s%s); brains for "
                     "its servers: %s\n", optPoolHost, (unsigned)optPoolPort,

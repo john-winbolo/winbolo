@@ -1093,6 +1093,7 @@ int run_bot_pool_server_set(void);
 int run_bot_pool_announce_limit(void);
 int run_bot_pool_join_paths(void);
 int run_bot_pool_announce_invite(void);
+int run_bot_pool_host_places(void);
 /* A hosted game's Bot Host settings (test_bothost_hosting.c). */
 int run_bothost_hosting_settings(void);
 int run_bothost_hosting_prefs(void);

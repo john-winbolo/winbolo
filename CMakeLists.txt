@@ -6816,6 +6816,7 @@ set(_unit_test_names
     bot_pool_announce_limit
     bot_pool_join_paths
     bot_pool_announce_invite
+    bot_pool_host_places
     bothost_hosting_settings
     bothost_hosting_prefs
     bot_host_slots_codec

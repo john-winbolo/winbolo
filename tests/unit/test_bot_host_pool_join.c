@@ -503,3 +503,184 @@ int run_bot_pool_announce_invite(void) {
     loopbackHarnessStop(&h);
     return 0;
 }
+
+/* ---- The places for Bot Hosts --------------------------------------------- */
+
+/* A join of a player's own host or of the server's child: the mark, the
+ * player number and the 16-byte ticket or secret after the listen port. */
+static void pjSendMarked(LoopbackHarness *h, const BoloAddr *from,
+                         uint8_t mark, uint8_t player, const uint8_t *ticket) {
+    uint8_t buf[512], cookie[JOIN_COOKIE_LEN], zero[JOIN_BOT_HOST_KEY_LEN];
+    BoloAddr src = *from;
+    int len;
+    memset(zero, 0, sizeof(zero));
+    threadsWaitForMutex();
+    (void)pjCookie(from, cookie);
+    len = pjJoinPacket(buf, cookie, zero, 2, "marked", 0);
+    buf[len++] = mark;
+    buf[len++] = player;
+    memcpy(buf + len, ticket, BOT_HOST_TICKET_LEN);
+    len += BOT_HOST_TICKET_LEN;
+    serverProcessPacket(h->sim, buf, len, &src);
+    threadsReleaseMutex();
+}
+
+/* What the server tells the tracker: it wants more pool hosts. */
+static bool pjWantsHosts(LoopbackHarness *h) {
+    BotPoolServerUpdate u;
+    threadsWaitForMutex();
+    serverBotPoolFillUpdate(h->sim, &u);
+    threadsReleaseMutex();
+    return u.wantsHosts;
+}
+
+/* The refusals waiting on the socket, read for a short while. */
+static int paRejects(SOCKET s, const BoloAddr *server) {
+    uint8_t in[512];
+    int n, tries, rejects = 0;
+    for (tries = 0; tries < 20; tries++) {
+        while ((n = loopbackRecvFromServer(s, in, sizeof(in), server)) > 0) {
+            if (getPacketType(in, n) == PACKET_JOIN_REJECT) rejects++;
+        }
+        if (rejects > 0) break;
+        SDL_Delay(5);
+    }
+    return rejects;
+}
+
+/* Pool hosts leave one of the 8 places to the server's own child and two to
+ * the players' hosts; a host of the key leaves the child's. An unlisted host
+ * with no proof is told so by a server that has a list and a pool. */
+int run_bot_pool_host_places(void) {
+    LoopbackHarness h;
+    BotPoolKey key;
+    BoloAddr serverAddr, me, pool[7], key1, key2, player, child;
+    SOCKET sock = INVALID_SOCKET;
+    uint8_t secret[BOT_HOST_TICKET_LEN], ticket[BOT_HOST_TICKET_LEN];
+    uint8_t plain[64], zero[64];
+    char err[64], why[160], name[32];
+    int i, s, owner = -1;
+    bool ok;
+
+    UT_ASSERT(botPoolKeyFromText(PJ_POOL_KEY, strlen(PJ_POOL_KEY), &key, err,
+                                 sizeof(err)));
+    for (i = 0; i < 7; i++) {
+        snprintf(name, sizeof(name), "127.0.0.%d", 20 + i);
+        UT_ASSERT(boloAddrParse(name, 40100, &pool[i]));
+    }
+    (void)boloAddrParse("127.0.0.40", 40100, &key1);
+    (void)boloAddrParse("127.0.0.41", 40100, &key2);
+    (void)boloAddrParse("127.0.0.1", 40201, &player);
+    (void)boloAddrParse("127.0.0.1", 40202, &child);
+    memset(zero, 0, sizeof(zero));
+    memset(ticket, 0x5a, sizeof(ticket));
+    pjPlainKey(plain, "sesame-key");
+
+    UT_ASSERT_MSG(loopbackHarnessStart(&h, "Joiner", /*lobbyMode*/ true,
+                                       /*impairSpec*/ NULL, /*seed*/ 1u),
+                  "harness start failed");
+    sock = paOpenSocket(&me);
+
+#define PP_CHECK(cond, ...)                                                 \
+    do {                                                                    \
+        if (!(cond)) {                                                      \
+            if (sock != INVALID_SOCKET) closesocket(sock);                  \
+            loopbackHarnessStop(&h);                                        \
+            /* MSVC hands __VA_ARGS__ on as one argument. */                \
+            snprintf(why, sizeof(why), __VA_ARGS__);                        \
+            UT_ASSERT_MSG(0, "%s", why);                                    \
+        }                                                                   \
+    } while (0)
+
+    PP_CHECK(sock != INVALID_SOCKET, "no loopback socket");
+    PP_CHECK(boloAddrParse("127.0.0.1", h.port, &serverAddr),
+             "no server address");
+    PP_CHECK(loopbackHarnessPumpUntil(&h, 500, paPlayerSeated, NULL) >= 0,
+             "the player did not join");
+
+    threadsWaitForMutex();
+    ok = transportUdpServerDsChildBegin(h.sim, secret) &&
+         transportUdpServerSetBotPool(h.sim, NULL, 0, &key, 1, NULL) &&
+         transportUdpServerSetBotHostKey(h.sim, "sesame-key");
+    for (s = 0; s < MAX_TANKS; s++) {
+        if (udpServer.clients[s].connected && !udpServer.clients[s].botSlot) {
+            owner = s;
+            udpServer.playerTicketConnId[s] = udpServer.clients[s].connId;
+            memcpy(udpServer.playerTicket[s], ticket, sizeof(ticket));
+        }
+    }
+    threadsReleaseMutex();
+    PP_CHECK(ok && owner >= 0, "the server's settings were not taken");
+
+    /* The child is wanted and not connected, and no player's host is here:
+     * 5 of the 8 places are for the pool. */
+    for (i = 0; i < 5; i++) {
+        PP_CHECK(pjWantsHosts(&h), "no more hosts wanted with %d", i);
+        snprintf(name, sizeof(name), "pool-%d", i);
+        pjSendProof(&h, &key, &pool[i], name);
+        PP_CHECK(pjHost(&pool[i], NULL) >= 0, "pool host %d was refused", i);
+    }
+    PP_CHECK(!pjWantsHosts(&h), "hosts wanted with no place for one");
+    pjSendProof(&h, &key, &pool[5], "pool-5");
+    PP_CHECK(pjHost(&pool[5], NULL) < 0, "a pool host took a place that is "
+                                         "kept");
+
+    /* A player's host and a host of the key get in, and still leave the
+     * child's place. */
+    pjSendMarked(&h, &player, JOIN_BOT_HOST_PLAYER_MARK, (uint8_t)owner,
+                 ticket);
+    PP_CHECK(pjHost(&player, NULL) >= 0, "the player's host was refused");
+    pjSend(&h, &key1, &key1, plain, 2, "key-1");
+    PP_CHECK(pjHost(&key1, NULL) >= 0, "the host of the key was refused");
+    pjSend(&h, &key2, &key2, plain, 2, "key-2");
+    PP_CHECK(pjHost(&key2, NULL) < 0, "a host of the key took the child's "
+                                      "place");
+    pjSendMarked(&h, &child, JOIN_BOT_HOST_DS_CHILD_MARK, 0xff, secret);
+    PP_CHECK(pjHost(&child, NULL) >= 0, "the server's child was refused");
+
+    /* The child stops, to start again: its place stays free. */
+    threadsWaitForMutex();
+    transportUdpServerDsChildEnd(h.sim, "test");
+    threadsReleaseMutex();
+    pjSend(&h, &key2, &key2, plain, 2, "key-2");
+    PP_CHECK(pjHost(&key2, NULL) < 0, "the place of a child that starts "
+                                      "again was taken");
+    /* It will not start again: the place is for anyone else. */
+    threadsWaitForMutex();
+    transportUdpServerDsChildGiveUp(h.sim);
+    threadsReleaseMutex();
+    pjSend(&h, &key2, &key2, plain, 2, "key-2");
+    PP_CHECK(pjHost(&key2, NULL) >= 0, "the place of a child given up was "
+                                       "still kept");
+
+    /* -noplayerbothosts: nothing is kept for the players' hosts. */
+    threadsWaitForMutex();
+    transportUdpServerSetPlayerBotHosts(h.sim, false);
+    threadsReleaseMutex();
+    pjSendProof(&h, &key, &pool[5], "pool-5");
+    PP_CHECK(pjHost(&pool[5], NULL) >= 0, "a place was kept for players' "
+                                          "hosts that may not join");
+
+    /* An unlisted host with no proof, on a server with a list: refused with
+     * an answer while the server is in a pool, ignored when it is not. */
+    threadsWaitForMutex();
+    ok = transportUdpServerSetBotHostKey(h.sim, "") &&
+         transportUdpServerSetBotHostList(h.sim, "127.0.0.9:27600");
+    threadsReleaseMutex();
+    PP_CHECK(ok, "the list was not taken");
+    pjSend(&h, &me, &me, zero, 2, "unlisted");
+    PP_CHECK(paRejects(sock, &serverAddr) == 1, "an unlisted host got no "
+                                                "answer from a pool server");
+    threadsWaitForMutex();
+    ok = transportUdpServerSetBotPool(h.sim, NULL, 0, NULL, 0, NULL);
+    threadsReleaseMutex();
+    PP_CHECK(ok, "the pool did not turn off");
+    pjSend(&h, &me, &me, zero, 2, "unlisted");
+    PP_CHECK(paRejects(sock, &serverAddr) == 0, "an unlisted host was "
+                                                "answered with no pool");
+
+#undef PP_CHECK
+    closesocket(sock);
+    loopbackHarnessStop(&h);
+    return 0;
+}
