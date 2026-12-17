@@ -4951,6 +4951,10 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
   prefsGetString(BOT_HOST_MAX_PREFS_SECTION, BOT_HOST_MAX_PREFS_KEY, "Auto",
                  buff, FILENAME_MAX);
   botHostEmbedSetMax(botHostMaxParse(buff));
+  /* Its Keep CPU free; a missing key is the default (25%). */
+  prefsGetString(BOT_HOST_MAX_PREFS_SECTION, BOT_HOST_RESERVE_PREFS_KEY, "",
+                 buff, FILENAME_MAX);
+  botHostEmbedSetReserve(botHostReserveParse(buff));
 
   /* Hosting settings ([HOSTING] section — the port/spectator/upload knobs
    * for a game hosted from the finder). Clamp on read to the same ranges the
