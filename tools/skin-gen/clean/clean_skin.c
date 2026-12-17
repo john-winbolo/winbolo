@@ -38,9 +38,9 @@
  * built-in meshes from libscene3d.a (scene3dModel*), drawn from straight
  * above by the small rasteriser below at 24 canvas pixels to one sprite
  * pixel and averaged down. They are lit as the game's 3D view lights them
- * (scene3d_view.c viewFrameLight: the sun in the south west, ambient 0.5 and
+ * (scene3d_view.c viewFrameLight: the sun in the north west, ambient 0.5 and
  * sun 0.6), shaded by the fragment shader's rules (scene3d.frag.hlsl), cast
- * shadows to the north east at the view's strength (0.75), and the finishing
+ * shadows to the south east at the view's strength (0.75), and the finishing
  * pass's fold above 0.72 (scene3d_final.frag.hlsl) is applied last.
  *
  * The ground is drawn by rule from the ground builder's own colours
@@ -65,6 +65,7 @@
 #include "scene3d_mesh.h"
 #include "scene3d_models.h"
 #include "scene3d_ground.h"
+#include "scene3d_look.h"
 #include "scene3d_types.h"
 #include "stb_image_write.h"
 #include "tilemap.h"
@@ -166,13 +167,14 @@ static const uint8_t kSideEvil[4] = {214, 50, 40, 255};
 static const uint8_t kSideNeutral[4] = {236, 200, 56, 255};
 static const uint8_t kBuilderPlain[4] = {214, 206, 186, 255};
 
-/* The game's light (scene3d_view.c viewFrameLight): it travels east, down
- * and north, so the sun is in the south west; ambient 0.5 and sun 0.6, and
- * shadows take 0.75 of the sun (VIEW_SHADOW_STRENGTH). */
+/* The game's light (scene3d_view.c viewFrameLight): it comes from
+ * SCENE3D_LIGHT_BEARING, so the sun is in the north west and the light
+ * travels east, down and south; ambient 0.5 and sun 0.6, and shadows take
+ * 0.75 of the sun (VIEW_SHADOW_STRENGTH). */
 static float gToSun[3];
 static const float kAmbient = 0.50f, kSun = 0.60f, kShadow = 0.75f;
-/* Where a shadow falls, per unit of height, in squares east and north. */
-static float gShadowEast, gShadowNorth;
+/* Where a shadow falls, per unit of height, in squares east and south. */
+static float gShadowEast, gShadowSouth;
 
 /* The shader's light: ambient times a sky term plus the sun's share.
  * *sunPart is the share of it that the sun gives, which a shadow takes 0.75
@@ -380,21 +382,21 @@ static void cvGround(Canvas *cv, GroundFn f, const void *ctx) {
 
 /* Shadows. Every solid pixel casts along the light until its ray reaches
  * something as high: the ground, a roof, a wall. The mask is softened as the
- * view's shadow map is, and fades out near the north and east edges of the
+ * view's shadow map is, and fades out near the south and east edges of the
  * square so that a shadow that would run on into the next square ends
  * softly and not in a straight line at the edge. `top` holds the heights of
  * what is drawn (ground and objects together). Returns a mask, 0..1. */
 static float *castShadows(const Canvas *top, float edgeFade) {
   int w = top->w, h = top->h;
   float *m = calloc((size_t)w * h, sizeof(float));
-  float ex = gShadowEast * TS, ny = gShadowNorth * TS; /* canvas pixels per unit of height */
-  float stepT = 1.0f / fmaxf(ex, ny);
+  float ex = gShadowEast * TS, sy = gShadowSouth * TS; /* canvas pixels per unit of height */
+  float stepT = 1.0f / fmaxf(ex, sy);
   for (int y = 0; y < h; y++)
     for (int x = 0; x < w; x++) {
       float hz = top->z[y * w + x];
       if (hz <= NO_Z * 0.5f) continue;
       for (float t = stepT; t < 2.0f; t += stepT) {
-        int tx = (int)floorf(x + 0.5f + ex * t), ty = (int)floorf(y + 0.5f - ny * t);
+        int tx = (int)floorf(x + 0.5f + ex * t), ty = (int)floorf(y + 0.5f + sy * t);
         if (tx < 0 || ty < 0 || tx >= w || ty >= h) break;
         float rayZ = hz - t, there = top->z[ty * w + tx];
         if (there >= rayZ) break;
@@ -423,8 +425,8 @@ static float *castShadows(const Canvas *top, float edgeFade) {
   if (edgeFade > 0) {
     for (int y = 0; y < h; y++)
       for (int x = 0; x < w; x++) {
-        float toNorth = (y + 0.5f) / h, toEast = 1 - (x + 0.5f) / w;
-        m[y * w + x] *= smooth01(0, edgeFade, toNorth) * smooth01(0, edgeFade, toEast);
+        float toSouth = 1 - (y + 0.5f) / h, toEast = 1 - (x + 0.5f) / w;
+        m[y * w + x] *= smooth01(0, edgeFade, toSouth) * smooth01(0, edgeFade, toEast);
       }
   }
   return m;
@@ -820,8 +822,8 @@ static Rgb grassAt(float u, float v) { return litFlat(groundPattern(rgbOf(G.gras
 
 /* The map for reading at a glance (--look=1): the classic view's own rule
  * that a road is black, so roads, crossings, bridges' decks and paving are
- * near black and dark grey (no longer the 3D view's asphalt and slabs);
- * rubble a dark broken ground under lighter lumps; walls edged in near
+ * near black and dark grey, not the colours of the 3D view's asphalt and
+ * slabs; rubble a dark broken ground under lighter lumps; walls edged in near
  * black; a half wall as stumps of the wall's own stone, broken and edged.
  * What blocks a tank is light and edged, what it drives on is dark or
  * grass. */
@@ -1251,7 +1253,7 @@ static const float kTankFit = 0.88f;
  * gun with a wider muzzle drawn at each density on its own. Every heading
  * gets the same treatment, measured along the way the tank faces against
  * the hull's own length; colours keep their hue. */
-static int gFacing = 1;                /* 0: the tanks as they were */
+static int gFacing = 1;                /* 0: the tanks as the model is */
 static const float kGlacisLift = 0.28f; /* the front's light, added towards white */
 static const float kDeckDark = 0.52f;   /* what multiplies the rear deck */
 static const float kExhaustDark = 0.32f; /* and the exhaust along the back edge */
@@ -1447,7 +1449,7 @@ static void writeTanks(void) {
  *      underneath, unchanged.
  *   AB both: A's damage first, then B's gauge on the footing (A stops at
  *      the wall, so the footing it leaves is the gauge's to draw on).
- *   0  the pillboxes as they were.
+ *   0  the pillboxes as the model is, nothing added.
  * gPills holds 'A', 'B', '0', or 'C' for AB. */
 static char gPills = 'A';
 
@@ -1616,7 +1618,10 @@ static void writeBases(void) {
     Canvas obj = cvNew(TS, TS), cv = cvNew(TS, TS);
     raster(&obj, &m, placeAt(0.5f, 0.5f, 1.0f, 0), -1);
     cvGround(&cv, plainAt, &pad);
-    finishGround(&cv, &obj, kName[s], G_BASE, NULL);
+    /* shadows cast as by things a third as tall, so that the flag pole's, in
+       the north west corner, stays off the middle of the pad, whose colour
+       says whose base it is */
+    finishGroundS(&cv, &obj, kName[s], G_BASE, NULL, 0.33f);
     cvFree(&obj);
     cvFree(&cv);
     scene3dMeshFree(&m);
@@ -2417,12 +2422,12 @@ static void writeWoods(void) {
         if (cu + r <= 0 || cu - r >= 1 || cv0 + r <= 0 || cv0 - r >= 1) continue;
         if (forest[s]) woodTree(&own, w, cu, cv0);
       }
-      /* the trees whose shadows fall in from the squares to the south, west
-         and south west that are forest, taken as the full piece's */
+      /* the trees whose shadows fall in from the squares to the north, west
+         and north west that are forest, taken as the full piece's */
       for (int dx = -1; dx <= 0; dx++)
-        for (int dy = 0; dy <= 1; dy++) {
+        for (int dy = -1; dy <= 0; dy++) {
           if (dx == 0 && dy == 0) continue;
-          int there = (dx == 0 || forest[S_LEFT]) && (dy == 0 || forest[S_BOTTOM]);
+          int there = (dx == 0 || forest[S_LEFT]) && (dy == 0 || forest[S_TOP]);
           if (there) woodTree(&near, w, w->u + dx, w->v + dy);
         }
     }
@@ -2581,13 +2586,15 @@ int main(int argc, char **argv) {
   mkdir(gOut, 0755);
   scene3dGroundColoursBuiltIn(&G);
   {
-    const float L[3] = {0.35f, -0.8f, -0.5f};
+    /* viewFrameLight's: this far across the ground for this far down */
+    float L[3];
+    scene3dLookLightDir(SCENE3D_LIGHT_BEARING, 0.6103278f, 0.8f, L);
     float len = sqrtf(L[0] * L[0] + L[1] * L[1] + L[2] * L[2]);
     for (int k = 0; k < 3; k++) gToSun[k] = -L[k] / len;
     /* a point at height h throws its shadow h * (0.35 / 0.8) east and
-       h * (0.5 / 0.8) north */
-    gShadowEast = 0.35f / 0.8f;
-    gShadowNorth = 0.5f / 0.8f;
+       h * (0.5 / 0.8) south */
+    gShadowEast = L[0] / -L[1];
+    gShadowSouth = L[2] / -L[1];
     const float up[3] = {0, 1, 0};
     gFlatLight = lightOf(up, &gFlatSun);
   }
