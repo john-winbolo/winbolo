@@ -34,6 +34,9 @@
 --      nav safe), the meet plan at the send (deny, log, trip record,
 --      replan edges), stuck by sea (meet / refuse / in a boat), the live
 --      recheck (no progress, nav change, dead), knob off.
+--  19. push-back under the HELM race (REACH, LAND_TIME M=40, PROJECT_NAV
+--      on): 4/7 refused, 4 shells push 2 and send at 2/7, PUSH_MAX = 0
+--      refuses, 1 shell = 3/7, shells going away or wide do not push.
 --  12. C.BUILDER_TRIP_RACE_FAST: knobs; the skip is exact (a skipped enemy
 --      has 0 danger in the full race); the same results as the full race
 --      on the cases above; the drive cache (no A* inside 50 ticks for the
@@ -1661,6 +1664,82 @@ do
     C.TRIP_RACE_PROJECT_NAV = true
   end
   C.TRIP_RACE_LAND_TIME, C.TRIP_RACE_LAND_MARGIN = l0, m0
+  clear_map()
+end
+
+-- ── 19. push-back under the HELM race ────────────────────────────────────
+-- Section 7 runs the old race (REACH, LAND_TIME and PROJECT_NAV off). This
+-- runs the same idea with all three on, as HELM plays. It replaces the
+-- trip_push_back / trip_push_back_off arenas (Andrew, 2026-12-17), which
+-- held our tank still and so could not tell the push from PROJECT_NAV's
+-- walk-back guess.
+--   * our tank stands (no nav), so PROJECT_NAV's walk back is the static one;
+--   * p1 14 squares below the target, in the open: 4/7, refused;
+--   * 4 of our pill's shells flying at p1 (south, 2-3.5 squares short of
+--     it): push 2 tiles, 2/7, sent; the log line carries the push;
+--   * the same shells with BUILDER_TRIP_PUSH_MAX = 0: still 4/7, refused;
+--   * 1 shell: push 0.5, 3/7, sent (the steps: 4/7, 3/7, 2/7);
+--   * the same 4 shells flying away from p1 (north): no push, refused;
+--   * the same 4 shells 2 squares wide of p1: no push, refused.
+print("19. push-back under the HELM race (REACH, LAND_TIME M=40, PROJECT_NAV)")
+do
+  local k0 = { C.BUILDER_TRIP_RACE_REACH, C.TRIP_RACE_LAND_TIME, C.TRIP_RACE_LAND_MARGIN,
+               C.TRIP_RACE_PROJECT_NAV, C.BUILDER_TRIP_PUSH_MAX }
+  C.BUILDER_TRIP_RACE_REACH = true
+  C.TRIP_RACE_LAND_TIME, C.TRIP_RACE_LAND_MARGIN = true, 40
+  C.TRIP_RACE_PROJECT_NAV = true
+  local EY = 142
+  local pills = { { 3, 110, 131, "friendly", 8 } }
+  local function shells(n, x, dir)
+    local o = {}
+    for i = 1, n do o[i] = shell(x or 110.5, EY - 6 + i * 0.5, dir or DIR_S, 2) end
+    return o
+  end
+  local function run(objs)
+    clear_map(); LOG = {}
+    R.nocache = true
+    local r = BKO.trip(tstate({ { 1, 110, EY } }, pills), tinfo(objs), 110, 128)
+    R.nocache = nil
+    return r
+  end
+  local function f(r)
+    return r and string.format("%s %d/%d push=%s shells=%s", r.refuse and "refuse" or "send",
+                               r.nd, r.nt, tostring(r.push), tostring(r.shells)) or "nil"
+  end
+  local r0 = run(nil)
+  check("no shells: 4/7, refused", r0 and r0.refuse == true and r0.push == 0
+        and r0.nd == 4 and r0.nt == 7, f(r0))
+  local r4 = run(shells(4))
+  check("4 shells at p1: push 2, 2/7, sent", r4 and r4.refuse == false and r4.push == 2
+        and r4.shells == 4 and r4.nd == 2 and r4.nt == 7, f(r4))
+  check("the push alone flips it: danger fell", r0 and r4 and r4.danger < r0.danger
+        and r0.danger > C.BUILDER_TRIP_RACE_MAX_DANGER and r4.danger <= C.BUILDER_TRIP_RACE_MAX_DANGER)
+  if HAS_PRINT2 then
+    clear_map(); LOG = {}
+    _G.BRAIN_DEBUG_MODE = true
+    R.nocache = true
+    BKO.deny(tstate({ { 1, 110, EY } }, pills), tinfo(shells(4)), NOW, "repair", 110, 128)
+    R.nocache = nil
+    _G.BRAIN_DEBUG_MODE = nil
+    check("the send's log line carries the push",
+          logged("^BUILDER_TRIP_RACE t=%d+ .*danger=0%.29 %(2/7%).*push=2%.0 shells=4.*%-> ok"), LOG[1])
+  end
+  C.BUILDER_TRIP_PUSH_MAX = 0
+  local rz = run(shells(4))
+  C.BUILDER_TRIP_PUSH_MAX = k0[5]
+  check("PUSH_MAX = 0: the same shells push 0, 4/7, refused",
+        rz and rz.refuse == true and rz.push == 0 and rz.nd == 4, f(rz))
+  local r1 = run(shells(1))
+  check("1 shell: push 0.5, 3/7, sent (each shell counts)",
+        r1 and r1.refuse == false and r1.push == 0.5 and r1.nd == 3, f(r1))
+  local ra = run(shells(4, 110.5, DIR_N))
+  check("4 shells flying away from p1: no push, refused",
+        ra and ra.refuse == true and ra.push == 0, f(ra))
+  local rw = run(shells(4, 112.5))
+  check("4 shells 2 squares wide of p1: no push, refused",
+        rw and rw.refuse == true and rw.push == 0, f(rw))
+  C.BUILDER_TRIP_RACE_REACH, C.TRIP_RACE_LAND_TIME, C.TRIP_RACE_LAND_MARGIN,
+    C.TRIP_RACE_PROJECT_NAV, C.BUILDER_TRIP_PUSH_MAX = k0[1], k0[2], k0[3], k0[4], k0[5]
   clear_map()
 end
 

@@ -43,7 +43,7 @@
 -- most trip squares near the target are in its shot.
 -- cfg=BUILDER_TRIP_PUSH_MAX=0: the worn pill's shells at the enemy push
 -- its start back and flip the refusal to a send after a few seconds
--- (trip_push_back tests that); here the race alone is under test. The
+-- (test_builder_trip_race.lua section 19 tests that); here the race alone is under test. The
 -- enemy is held on its start square for the whole watch (it drifts out of
 -- our tank's 29 x 29 view otherwise, and an unseen enemy is not raced).
 --
