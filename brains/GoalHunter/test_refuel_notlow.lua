@@ -31,6 +31,9 @@ _G.clock_us = _G.clock_us or function() return os.clock() * 1e6 end
 local PATH = 100
 _G.cpf_dijkstra_lookup_by_kind = function() return PATH end
 _G.cpf_influence_at = _G.cpf_influence_at or function() return 0 end
+-- smart_cost_split traces the Dijkstra path (f5ca8ad06; the refuel base pick
+-- calls it since cc4afc55f, Dec 15): no route without the engine.
+_G.cpf_dijkstra_trace_path_by_kind = _G.cpf_dijkstra_trace_path_by_kind or function() return nil end
 -- The pool panel traces a path for display; no route without the engine.
 _G.cpf_dijkstra_next_step = _G.cpf_dijkstra_next_step or function() return nil end
 _G.TERRAIN_MASK, _G.TERRAIN_MINE_FLAG = 0x0F, 0x40

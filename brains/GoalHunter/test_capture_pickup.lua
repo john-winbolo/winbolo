@@ -197,8 +197,10 @@ print("no meet")
 do
   check("capture_pickup_goal gone", S.capture_pickup_goal == nil)
   local f = io.open("steering.lua", "r"); local src = f:read("*a"); f:close()
+  -- e77ae2679 (Dec 14) split the line: "local keys, taps" then, when
+  -- dead_support does not steer, "keys, taps = steer_core(..., goal)".
   check("steer drives the goal as given",
-        src:find("local keys, taps = steer_core(state, world, info, goal)", 1, true) ~= nil)
+        src:find("keys, taps = steer_core(state, world, info, goal)", 1, true) ~= nil)
   f = io.open("init.lua", "r"); src = f:read("*a"); f:close()
   check("no _capture_pickup stuck line", src:find("_capture_pickup", 1, true) == nil)
 end

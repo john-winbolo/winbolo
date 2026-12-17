@@ -30,6 +30,10 @@ package.path = "./?.lua;" .. package.path
 OBJECT_SHOT    = OBJECT_SHOT or 1
 OBJECT_HOSTILE = OBJECT_HOSTILE or 0x10
 OBJECT_NEUTRAL = OBJECT_NEUTRAL or 0x20
+-- SHOT_CHECK_SPAWN_SQUARE (8de8c6926, Dec 16) reads the gun's spawn square:
+-- grass everywhere, so no spawn is blocked.
+_G.TERRAIN_MASK = _G.TERRAIN_MASK or 0x0F
+_G.get_terrain = _G.get_terrain or function() return 7 end
 
 local C  = require("constants")
 local ST = require("shot_tracker")

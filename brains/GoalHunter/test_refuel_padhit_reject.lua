@@ -50,6 +50,9 @@ _G.cpf_dijkstra_lookup_by_kind = function(kind, x, y)
   return (math.abs(x - TMX) + math.abs(y - TMY)) * 10
 end
 _G.cpf_influence_at = _G.cpf_influence_at or function() return 0 end
+-- smart_cost_split traces the Dijkstra path (f5ca8ad06; the refuel base pick
+-- calls it since cc4afc55f, Dec 15): no route without the engine.
+_G.cpf_dijkstra_trace_path_by_kind = _G.cpf_dijkstra_trace_path_by_kind or function() return nil end
 -- A* (the dead-pill pools ask it): no route without the engine.
 _G.cpf_cost_to = _G.cpf_cost_to or function() return 1e30 end
 _G.cpf_set_config = _G.cpf_set_config or function() end
@@ -151,13 +154,19 @@ for _, path in ipairs({ { "pool1", run_finalize }, { "eval_refuel", run_eval } }
   local KNOB = C.REFUEL_PADHIT_REJECT
 
   -- 1. Knob off: the old pick, the near base #1 under the pill.
+  -- REFUEL_REJECT_UNSHIELDABLE (9a549e67d, Dec 11) also rejects #1 (no square
+  -- beside its pad takes a wall): off here, so this block shows the pick
+  -- before both rules.
+  local UNSH = C.REFUEL_REJECT_UNSHIELDABLE
   C.REFUEL_PADHIT_REJECT = false
+  C.REFUEL_REJECT_UNSHIELDABLE = false
   local st, err = run(mkworld())
   check(pname .. " knob off: runs", st ~= nil, err)
   check(pname .. " knob off: near padhit base #1 picked (old pick)", pick(st) == 1, pick(st))
   check(pname .. " knob off: no padadj REJECT line", not log_has("REJECT padadj"),
         log_has("REJECT padadj"))
   C.REFUEL_PADHIT_REJECT = KNOB
+  C.REFUEL_REJECT_UNSHIELDABLE = UNSH
 
   -- 2. Knob on: hostile pill beside #1 -> #1 rejected, #2 picked.
   st, err = run(mkworld())

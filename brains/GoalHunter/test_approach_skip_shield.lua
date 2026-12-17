@@ -40,6 +40,9 @@ if math.atan2 then
 end
 package.loaded["print2"] = setmetatable({ set_tick = function() end }, { __call = function() end })
 _G.print2 = _G.print2 or function() end
+-- pt2_dbl.cross_bar reads the influence grid (ab8a36585 / 10db53b76): none
+-- without the engine.
+_G.cpf_influence_at = _G.cpf_influence_at or function() return 0 end
 
 local C   = require("constants")
 local U   = require("util")
