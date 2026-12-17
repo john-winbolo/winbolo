@@ -6649,11 +6649,34 @@ static void botHostUpdateFloors(ServerSim *sim) {
         botHostFloor[h] = botHostPlaceSlotFloor(hosts, 1 + MAX_BOT_HOSTS, h);
         botHostFloorBots[h] = bots;
     }
+    /* The server and its own child are one place for the server's floor:
+     * the server's Server max bots covers the bots of both, and the child's
+     * room is not room elsewhere. The child's own row keeps its floor
+     * from the table above. */
+    for (h = 0; h < MAX_BOT_HOSTS; h++) {
+        if (udpServer.botHosts[h].connected &&
+            udpServer.botHosts[h].localChild) {
+            BotHostPlaceHost one[1 + MAX_BOT_HOSTS];
+            int bots;
+            memcpy(one, hosts, sizeof(one));
+            one[0].bots += one[h + 1].bots;
+            one[h + 1].bots = 0;
+            one[h + 1].open = false;
+            bots = one[0].bots > MAX_TANKS ? MAX_TANKS : one[0].bots;
+            botHostFloor[0] = botHostPlaceSlotFloor(one, 1 + MAX_BOT_HOSTS, 0);
+            botHostFloorBots[0] = bots;
+            break;
+        }
+    }
     serverSimSetServerBotSlotsFloor(sim, botHostFloor[0], botHostFloorBots[0]);
 }
 
 void serverBotHostPlaceStepForTest(ServerSim *sim, int st) {
     botHostPlaceStep(sim, (ServerState)st);
+}
+
+void serverBotHostUpdateFloorsForTest(ServerSim *sim) {
+    botHostUpdateFloors(sim);
 }
 
 void serverBotHostMachineKnownForTest(int h) {

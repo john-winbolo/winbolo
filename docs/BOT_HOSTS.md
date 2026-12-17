@@ -509,7 +509,9 @@ its part of the game bot limit. The default is the number above (the
 recommended value). A higher value is taken; the lobby shows a warning.
 Players who may change the other settings may change it, in the lobby and
 while a game runs. A lower value is refused when it is below the bots the
-server runs less the room the Bot Hosts have for them. During a game a
+server runs less the room the Bot Hosts have for them. The bots of the
+server's own child Bot Host count as the server's here, and the child's
+room does not count as room. During a game a
 lower value moves only bots that may move, and none with `-bothost-nomove`.
 
 `tests/ds_bot_capacity_test.py` tests these steps; see

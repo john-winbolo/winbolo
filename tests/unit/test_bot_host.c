@@ -1263,3 +1263,34 @@ int run_bot_host_bind_refused_when_subscribers_full(void) {
                   "server", (int)state);
     return 0;
 }
+
+/* The server and its own child Bot Host are one place for the server's
+ * slot floor: with every bot on the child and no other host, Server max
+ * bots may not go below the bots. */
+int run_bot_host_floor_counts_child_with_server(void) {
+    BhFixture f;
+    BotHostConn *hc = &udpServer.botHosts[0];
+    int floor, bots;
+    BYTE b;
+    if (bh_fixture_setup(&f) != 0) {
+        bh_fixture_teardown(&f);
+        return 1;
+    }
+    bh_place_setup(&f, 8);
+    hc->playerHost = false;
+    hc->localChild = true;
+    for (b = 1; b <= 4; b++) {
+        udpServer.botSeats[b].state = BOT_SEAT_BOUND;
+        udpServer.botSeats[b].host = 0;
+    }
+    serverBotHostUpdateFloorsForTest(f.sim);
+    floor = serverSimGetServerBotSlotsFloor(f.sim);
+    bots = f.sim->serverBotSlotsBots;
+    bh_place_teardown();
+    bh_fixture_teardown(&f);
+    UT_ASSERT_MSG(floor == 4 && bots == 4,
+                  "4 bots on the server's child and no other host: the "
+                  "server's floor is %d with %d bots (want 4 and 4)", floor,
+                  bots);
+    return 0;
+}

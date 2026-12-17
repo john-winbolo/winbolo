@@ -1193,6 +1193,9 @@ void serverEnumBotHostRows(void (*deliver)(void *, const ControlEvent *),
  * Hosts) as serverServiceBotHosts runs it each tick in state st (a
  * ServerState). */
 void serverBotHostPlaceStepForTest(struct ServerSim *sim, int st);
+/* Tests only: the slot floors of the server and every Bot Host, worked out
+ * as serverServiceBotHosts does each tick. */
+void serverBotHostUpdateFloorsForTest(struct ServerSim *sim);
 /* Tests only: Bot Host h's computer is known and has no other host or the
  * server on it, so its slots count (the same-computer groups). */
 void serverBotHostMachineKnownForTest(int h);
