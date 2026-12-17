@@ -1059,6 +1059,25 @@ static void renderBotHostGroup(ClientSim *cs, int myPlayerNum) {
             ImGui::Unindent(indent);
         }
         if (dim) ImGui::PopStyleColor();
+        /* The server sends no brain code and this row's host runs a brain
+         * of its own: a yellow line under its name, for everyone in the
+         * lobby. None when the brains match, and none from an older server
+         * or host. */
+        if (!isServer && !sameComputer && r->brainNoteName[0] != '\0' &&
+            (r->brainNote == BOT_HOST_BRAIN_NOTE_DIFFERS ||
+             r->brainNote == BOT_HOST_BRAIN_NOTE_MISSING)) {
+            MessageArgs na = {};
+            SDL_strlcpy(na.string1, r->brainNoteName, sizeof(na.string1));
+            ImGui::Indent(indent);
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 0.4f, 1.0f));
+            ImGui::TextWrapped(
+                "%s", langGetTextFmt(r->brainNote == BOT_HOST_BRAIN_NOTE_DIFFERS
+                                         ? STR_DLGLOBBY_BOTHOST_BRAIN_DIFFERS_FMT
+                                         : STR_DLGLOBBY_BOTHOST_BRAIN_MISSING_FMT,
+                                     &na));
+            ImGui::PopStyleColor();
+            ImGui::Unindent(indent);
+        }
         /* The Max slots box: on each Bot Host row from a server with
          * dynamic slots, and on the player's own row from any server, so
          * Max 0 stays one click away. None on a row whose computer's slots

@@ -483,6 +483,12 @@
 /* As STR_DLGLOBBY_BOTHOST_REC_UPLOAD_FMT, with the time left ({string1},
  * H:MM, or "--:--" until it is known) */
 #define STR_DLGLOBBY_BOTHOST_REC_UPLOAD_ETA_FMT 3942
+/* A Bot Host row's second line when the server sends no brain code and
+ * the host runs a brain of its own ({string1} = the brain it runs): its
+ * installed copy differs from the server's, or the server's brain is not
+ * installed there */
+#define STR_DLGLOBBY_BOTHOST_BRAIN_DIFFERS_FMT 4715
+#define STR_DLGLOBBY_BOTHOST_BRAIN_MISSING_FMT 4716
 /* The Bot Host inside this client: the lobby line under the Bot Host rows
  * ({number} = bots it runs now, {number2} = bots it can run), and the
  * newswire line when the count changes ({number} = bots it runs now) */

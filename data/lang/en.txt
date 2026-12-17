@@ -434,6 +434,13 @@ STR_DLGLOBBY_BOTHOST_REC_LOWDISK=not recording: low disk
 STR_DLGLOBBY_BOTHOST_REC_MERGING=merging recordings
 STR_DLGLOBBY_BOTHOST_REC_UPLOAD_ETA_FMT=uploading recordings {number}%, {number2} of {number3} bots, {string1} left
 
+# A Bot Host row's second line when the server sends no brain code and
+# the host runs a brain of its own ({string1} = the brain it runs): its
+# installed copy differs from the server's, or the server's brain is not
+# installed there
+STR_DLGLOBBY_BOTHOST_BRAIN_DIFFERS_FMT=Runs its installed {string1}: a different version from the server's.
+STR_DLGLOBBY_BOTHOST_BRAIN_MISSING_FMT=Runs its installed {string1}: the server's brain is not installed.
+
 # The Bot Host inside this client: the lobby line under the Bot Host rows
 # ({number} = bots it runs now, {number2} = bots it can run), and the
 # newswire line when the count changes ({number} = bots it runs now)

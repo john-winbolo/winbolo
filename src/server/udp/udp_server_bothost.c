@@ -317,6 +317,9 @@ static int               botHostDynExtraLogged[1 + MAX_BOT_HOSTS];
 /* The CTRL_BOT_HOST_ROW_LIMITS values last sent, one per Bot Host row. */
 static bool              botHostRowLimitsSentHave[MAX_BOT_HOSTS];
 static ControlEvent      botHostRowLimitsSent[MAX_BOT_HOSTS];
+/* The CTRL_BOT_HOST_BRAIN_NOTE values last sent, one per Bot Host row. */
+static bool              botHostRowBrainSentHave[MAX_BOT_HOSTS];
+static ControlEvent      botHostRowBrainSent[MAX_BOT_HOSTS];
 /* The why of a place under its CPU reserve (botHostPlaceMarkBad). */
 static const char        BOT_HOST_WHY_UNDER_RESERVE[] =
                              "under its CPU reserve";
@@ -1608,7 +1611,7 @@ static void botHostOnControl(int h, const uint8_t *msg, uint16_t len) {
         msg[0] != CTRL_BOT_HOST_CPU_BUDGET &&
         msg[0] != CTRL_BOT_HOST_MACHINE_ANSWER &&
         msg[0] != CTRL_BOT_HOST_SYNC_CAPS && msg[0] != CTRL_BOT_HOST_PACK_REQ &&
-        msg[0] != CTRL_BOT_HOST_LIMITS) {
+        msg[0] != CTRL_BOT_HOST_LIMITS && msg[0] != CTRL_BOT_HOST_BRAIN_NOTE) {
         return;
     }
     dec = transportControlCodecBodyDecoder((ControlEventType)msg[0]);
@@ -1719,6 +1722,35 @@ static void botHostOnControl(int h, const uint8_t *msg, uint16_t len) {
         memcpy(hc->packQBits[hc->packQueue], evt.u.botHostPackReq.bits,
                sizeof(hc->packQBits[0]));
         hc->packQueue++;
+        return;
+    }
+    if (evt.type == CTRL_BOT_HOST_BRAIN_NOTE) {
+        /* Release mode: the brain the host runs for the server's brain.
+         * Only the host's own note, and only when the server sends no
+         * code: with custom code a host runs the server's brain or none. */
+        if (evt.u.botHostBrainNote.idx != BOT_HOST_BRAIN_NOTE_IDX_SELF ||
+            botHostCodeCustom) {
+            return;
+        }
+        if (!hc->brainNoteHave || hc->brainNote != evt.u.botHostBrainNote.status ||
+            strcmp(hc->brainNoteName, evt.u.botHostBrainNote.brain) != 0) {
+            fprintf(stderr, "[bothost] Bot Host \"%s\": %s\n", hc->name,
+                    evt.u.botHostBrainNote.status == BOT_HOST_BRAIN_NOTE_SAME
+                        ? "runs the server's brain, the same as its install"
+                    : evt.u.botHostBrainNote.status ==
+                              BOT_HOST_BRAIN_NOTE_DIFFERS
+                        ? "runs its installed copy of the server's brain, a "
+                          "different version"
+                    : evt.u.botHostBrainNote.status ==
+                              BOT_HOST_BRAIN_NOTE_MISSING
+                        ? "does not have the server's brain installed; it "
+                          "runs its own default brain"
+                        : "has no brain installed; it runs no bot");
+        }
+        hc->brainNoteHave = true;
+        hc->brainNote = evt.u.botHostBrainNote.status;
+        SDL_strlcpy(hc->brainNoteName, evt.u.botHostBrainNote.brain,
+                    sizeof(hc->brainNoteName));
         return;
     }
     if (evt.type == CTRL_BOT_HOST_LIMITS) {
@@ -2244,6 +2276,23 @@ static void botHostFillRowLimits(int h, ControlEvent *evt) {
         hc->limHave && hc->limLess <= MAX_TANKS ? hc->limLess : 0u;
 }
 
+/* CTRL_BOT_HOST_BRAIN_NOTE of Bot Host h for the lobby: the brain its
+ * host runs in release mode. False when the host sent no note (an older
+ * host, or a server with custom code). */
+static bool botHostFillRowBrainNote(int h, ControlEvent *evt) {
+    const BotHostConn *hc = &udpServer.botHosts[h];
+    if (!hc->connected || !hc->brainNoteHave || botHostCodeCustom) {
+        return false;
+    }
+    memset(evt, 0, sizeof(*evt));
+    evt->type = CTRL_BOT_HOST_BRAIN_NOTE;
+    evt->u.botHostBrainNote.idx = (uint8_t)h;
+    evt->u.botHostBrainNote.status = hc->brainNote;
+    SDL_strlcpy(evt->u.botHostBrainNote.brain, hc->brainNoteName,
+                sizeof(evt->u.botHostBrainNote.brain));
+    return true;
+}
+
 /* A lobby row event goes on the sim's control bus, as the other lobby
  * controls do, so every subscriber gets it: the UDP players and
  * spectators, and a client in the server's own process too. With no sim
@@ -2358,6 +2407,22 @@ static void botHostBroadcastRows(void) {
                     botHostRowLimitsSent[h] = le;
                     botHostPublishRow(&le);
                 }
+            }
+        }
+        if (h < MAX_BOT_HOSTS) {
+            /* The brain the row's host runs (release mode), when it
+             * changes. */
+            ControlEvent ne;
+            if (!evt.u.botHostStatus.connected ||
+                !botHostFillRowBrainNote(h, &ne)) {
+                botHostRowBrainSentHave[h] = false;
+            } else if (!botHostRowBrainSentHave[h] ||
+                       memcmp(&ne.u.botHostBrainNote,
+                              &botHostRowBrainSent[h].u.botHostBrainNote,
+                              sizeof(ne.u.botHostBrainNote)) != 0) {
+                botHostRowBrainSentHave[h] = true;
+                botHostRowBrainSent[h] = ne;
+                botHostPublishRow(&ne);
             }
         }
         if (h < MAX_BOT_HOSTS) {
@@ -2478,6 +2543,10 @@ void serverEnumBotHostRows(void (*deliver)(void *, const ControlEvent *),
         {
             ControlEvent be;
             if (botHostFillRecBytes(h, &be)) deliver(deliverCtx, &be);
+        }
+        {
+            ControlEvent ne;
+            if (botHostFillRowBrainNote(h, &ne)) deliver(deliverCtx, &ne);
         }
     }
     {
@@ -2783,6 +2852,10 @@ static bool botSeatFitsHost(const BotSeatFitInfo *info, int h) {
                        hc->brainInPlace[info->brain];
     fit.tokensAllowed = info->tokensAllowed;
     fit.fullMapOk = (hc->caps & BRAIN_PACK_CAP_FULL_MAP) != 0;
+    /* Release mode: a host that said it runs its own installed brain takes
+     * any bot, the same as a host whose install matches. */
+    fit.runsInstalled = !botHostCodeCustom && hc->brainNoteHave &&
+                        hc->brainNote != BOT_HOST_BRAIN_NOTE_NONE;
     return botHostSeatMayRunOn(&fit);
 }
 
@@ -4297,6 +4370,7 @@ void serverBotHostsReset(void) {
     memset(botHostRecBytesSentHave, 0, sizeof(botHostRecBytesSentHave));
     memset(botHostRowSlotsSentHave, 0, sizeof(botHostRowSlotsSentHave));
     memset(botHostRowLimitsSentHave, 0, sizeof(botHostRowLimitsSentHave));
+    memset(botHostRowBrainSentHave, 0, sizeof(botHostRowBrainSentHave));
     memset(botHostMachine, 0, sizeof(botHostMachine));
     for (h = 0; h < MAX_BOT_HOSTS; h++) botHostMachine[h].other = -1;
     memset(botHostMachineKnown, 0, sizeof(botHostMachineKnown));

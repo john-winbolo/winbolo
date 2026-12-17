@@ -54,6 +54,10 @@
 #include "../common/wb_log.h"
 #include "../common/mp_diag_log.h"
 
+/* A row keeps a brain note's whole name. */
+BOLO_STATIC_ASSERT(CLIENT_BOT_HOST_BRAIN_LEN == BOT_HOST_BRAIN_NAME_LEN,
+                   client_bot_host_brain_len_matches_the_wire);
+
 /* The recipient test the three targeted CTRL_SCN_* events share with
  * CTRL_SERVER_TEXT: destTeam 0 means everyone, destPlayer 0xFF means
  * everyone. In-process subscribers (SP-host, bots) receive every
@@ -494,6 +498,12 @@ void clientSimApplyControl(ClientSim *cs, const ControlEvent *evt) {
                     r->limitFits     = keep.limitFits;
                     r->limitLess     = keep.limitLess;
                 }
+                /* The brain note, as the limits. */
+                if (keep.connected) {
+                    r->brainNote = keep.brainNote;
+                    SDL_strlcpy(r->brainNoteName, keep.brainNoteName,
+                                sizeof(r->brainNoteName));
+                }
                 if (cpuBotHave) {
                     r->cpuBotHave = true;
                     r->cpuBotOwner = cpuBotOwner;
@@ -560,6 +570,17 @@ void clientSimApplyControl(ClientSim *cs, const ControlEvent *evt) {
                 r->limitReserve = evt->u.botHostRowLimits.reserve;
                 r->limitFits    = evt->u.botHostRowLimits.fits;
                 r->limitLess    = evt->u.botHostRowLimits.less;
+            }
+        }
+        break;
+
+    case CTRL_BOT_HOST_BRAIN_NOTE:
+        if (evt->u.botHostBrainNote.idx < CLIENT_BOT_HOST_ROWS) {
+            ClientBotHostRow *r = &cs->botHostRows[evt->u.botHostBrainNote.idx];
+            if (r->connected) {
+                r->brainNote = evt->u.botHostBrainNote.status;
+                SDL_strlcpy(r->brainNoteName, evt->u.botHostBrainNote.brain,
+                            sizeof(r->brainNoteName));
             }
         }
         break;
