@@ -82,18 +82,13 @@ int botHostReserveClamp(int pct) {
 int botHostReserveParse(const char *text) {
     long v = 0;
     const char *p = text;
-    if (p == NULL || *p == '\0') return BOT_HOST_RESERVE_DEFAULT;
+    if (p == NULL || *p == '\0') return 0;
     while (*p >= '0' && *p <= '9') {
         if (v < 1000) v = v * 10 + (*p - '0');
         p++;
     }
-    if (p == text || *p != '\0') return BOT_HOST_RESERVE_DEFAULT;
+    if (p == text || *p != '\0') return 0;
     return botHostReserveClamp((int)v);
-}
-
-bool botHostRowOverFits(int used, int max, int fits) {
-    if (fits < 0) return false;
-    return used > fits || max > fits;
 }
 
 void botHostRunJoin(BotHostRun *r) {

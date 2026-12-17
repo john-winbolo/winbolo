@@ -646,6 +646,7 @@ static void botHostFileReset(BotHostConn *hc) {
     hc->packRaw = hc->packComp = 0;
     hc->packLogged = false;
     memset(hc->brainInPlace, 0, sizeof(hc->brainInPlace));
+    memset(hc->brainNoteHave, 0, sizeof(hc->brainNoteHave));
 }
 
 /* The host holds every file of the current manifest. */
@@ -1601,6 +1602,7 @@ static uint32_t botHostCpuLastGet(const char *name) {
 }
 
 static int botHostDynReserve(int i);
+static int botHostDefaultBrain(const ServerSim *sim);
 
 static void botHostOnControl(int h, const uint8_t *msg, uint16_t len) {
     BotHostConn *hc = &udpServer.botHosts[h];
@@ -1732,32 +1734,39 @@ static void botHostOnControl(int h, const uint8_t *msg, uint16_t len) {
         return;
     }
     if (evt.type == CTRL_BOT_HOST_BRAIN_NOTE) {
-        /* Release mode: the brain the host runs for the server's brain.
-         * Only the host's own note, and only when the server sends no
-         * code: with custom code a host runs the server's brain or none. */
+        /* Release mode: the brain the host runs for one brain of the list.
+         * Only the host's own note, only for the current list, and only
+         * when the server sends no code: with custom code a host runs the
+         * server's brain or none. The name goes to every lobby, so it must
+         * be a brain folder's name, or empty with NONE. */
+        const char *name = evt.u.botHostBrainNote.brain;
+        uint8_t status = evt.u.botHostBrainNote.status;
+        int b = evt.u.botHostBrainNote.serverBrain;
         if (evt.u.botHostBrainNote.idx != BOT_HOST_BRAIN_NOTE_IDX_SELF ||
-            botHostCodeCustom) {
+            botHostCodeCustom ||
+            evt.u.botHostBrainNote.gen != udpServer.brainManifestGen ||
+            b >= udpServer.brainManifest.brainCount ||
+            (status == BOT_HOST_BRAIN_NOTE_NONE ? name[0] != '\0'
+                                                : !brainSyncNameSafe(name))) {
             return;
         }
-        if (!hc->brainNoteHave || hc->brainNote != evt.u.botHostBrainNote.status ||
-            strcmp(hc->brainNoteName, evt.u.botHostBrainNote.brain) != 0) {
+        if ((!hc->brainNoteHave[b] || hc->brainNote[b] != status ||
+             strcmp(hc->brainNoteName[b], name) != 0) &&
+            b == botHostDefaultBrain(botHostSim)) {
             fprintf(stderr, "[bothost] Bot Host \"%s\": %s\n", hc->name,
-                    evt.u.botHostBrainNote.status == BOT_HOST_BRAIN_NOTE_SAME
+                    status == BOT_HOST_BRAIN_NOTE_SAME
                         ? "runs the server's brain, the same as its install"
-                    : evt.u.botHostBrainNote.status ==
-                              BOT_HOST_BRAIN_NOTE_DIFFERS
+                    : status == BOT_HOST_BRAIN_NOTE_DIFFERS
                         ? "runs its installed copy of the server's brain, a "
                           "different version"
-                    : evt.u.botHostBrainNote.status ==
-                              BOT_HOST_BRAIN_NOTE_MISSING
+                    : status == BOT_HOST_BRAIN_NOTE_MISSING
                         ? "does not have the server's brain installed; it "
                           "runs its own default brain"
                         : "has no brain installed; it runs no bot");
         }
-        hc->brainNoteHave = true;
-        hc->brainNote = evt.u.botHostBrainNote.status;
-        SDL_strlcpy(hc->brainNoteName, evt.u.botHostBrainNote.brain,
-                    sizeof(hc->brainNoteName));
+        hc->brainNoteHave[b] = true;
+        hc->brainNote[b] = status;
+        SDL_strlcpy(hc->brainNoteName[b], name, sizeof(hc->brainNoteName[b]));
         return;
     }
     if (evt.type == CTRL_BOT_HOST_LIMITS) {
@@ -2291,18 +2300,20 @@ static void botHostFillRowLimits(int h, ControlEvent *evt) {
 }
 
 /* CTRL_BOT_HOST_BRAIN_NOTE of Bot Host h for the lobby: the brain its
- * host runs in release mode. False when the host sent no note (an older
+ * host runs for the server's default brain in release mode. False when the host sent no note (an older
  * host, or a server with custom code). */
 static bool botHostFillRowBrainNote(int h, ControlEvent *evt) {
     const BotHostConn *hc = &udpServer.botHosts[h];
-    if (!hc->connected || !hc->brainNoteHave || botHostCodeCustom) {
+    int b = botHostDefaultBrain(botHostSim);
+    if (!hc->connected || b < 0 || !hc->brainNoteHave[b] ||
+        botHostCodeCustom) {
         return false;
     }
     memset(evt, 0, sizeof(*evt));
     evt->type = CTRL_BOT_HOST_BRAIN_NOTE;
     evt->u.botHostBrainNote.idx = (uint8_t)h;
-    evt->u.botHostBrainNote.status = hc->brainNote;
-    SDL_strlcpy(evt->u.botHostBrainNote.brain, hc->brainNoteName,
+    evt->u.botHostBrainNote.status = hc->brainNote[b];
+    SDL_strlcpy(evt->u.botHostBrainNote.brain, hc->brainNoteName[b],
                 sizeof(evt->u.botHostBrainNote.brain));
     return true;
 }
@@ -2721,6 +2732,16 @@ static int botHostManifestIndex(const char *brain) {
     return -1;
 }
 
+/* The index in the manifest of the server's default brain, the one a bot
+ * given no other brain runs; -1 when there is none. */
+static int botHostDefaultBrain(const ServerSim *sim) {
+    char brain[BOT_HOST_BRAIN_NAME_LEN];
+    const char *path = sim != NULL ? serverSimGetBotBrainPath(sim) : NULL;
+    if (path == NULL || path[0] == '\0') return -1;
+    serverBotHostBrainName(path, brain, sizeof(brain));
+    return botHostManifestIndex(brain);
+}
+
 /* What decides where a seat may run (bot_host_guard.h), worked out once:
  * its brain's index in the manifest, whether its view is culled, and
  * whether its init arg and table are on the list a player's official-only
@@ -2851,7 +2872,9 @@ static bool botHostOfficialOnly(int h) {
  * view runs on a player's computer only when that host said it takes one
  * (BRAIN_PACK_CAP_FULL_MAP; a host that has not sent its caps yet, or an
  * older host, has not); a host that runs only official
- * brains takes a bot only when its install holds the bot's brain; and a
+ * brains takes a bot only when its install holds the bot's brain, or the
+ * bot runs the server's default brain and the host said it runs its own
+ * installed brain for it; and a
  * player's official-only host takes only the init tokens on the list. */
 static bool botSeatFitsHost(const BotSeatFitInfo *info, int h) {
     const BotHostConn *hc;
@@ -2866,10 +2889,14 @@ static bool botSeatFitsHost(const BotSeatFitInfo *info, int h) {
                        hc->brainInPlace[info->brain];
     fit.tokensAllowed = info->tokensAllowed;
     fit.fullMapOk = (hc->caps & BRAIN_PACK_CAP_FULL_MAP) != 0;
-    /* Release mode: a host that said it runs its own installed brain takes
-     * any bot, the same as a host whose install matches. */
-    fit.runsInstalled = !botHostCodeCustom && hc->brainNoteHave &&
-                        hc->brainNote != BOT_HOST_BRAIN_NOTE_NONE;
+    /* Release mode: the host's own installed brain may stand in for the
+     * server's default brain only. */
+    fit.defaultBrain = info->brain >= 0 &&
+                       info->brain < BRAIN_SYNC_MAX_BRAINS &&
+                       info->brain == botHostDefaultBrain(botHostSim);
+    fit.runsInstalled = !botHostCodeCustom && fit.defaultBrain &&
+                        hc->brainNoteHave[info->brain] &&
+                        hc->brainNote[info->brain] != BOT_HOST_BRAIN_NOTE_NONE;
     return botHostSeatMayRunOn(&fit);
 }
 
@@ -6334,6 +6361,21 @@ void serverBotHostMachineKnownForTest(int h) {
 bool serverBotHostSeatMayRunForTest(ServerSim *sim, int s, int h) {
     if (s < 0 || s >= MAX_TANKS) return false;
     return botSeatHostMayRun(sim, s, h);
+}
+
+void serverBotHostControlForTest(ServerSim *sim, int h,
+                                 const ControlEvent *evt) {
+    uint8_t msg[512];
+    size_t len = 0;
+    ControlEncodeBodyFn enc = transportControlCodecBodyEncoder(evt->type);
+    if (h < 0 || h >= MAX_BOT_HOSTS || enc == NULL ||
+        enc(evt, NULL, msg + 3, sizeof(msg) - 3, &len) != ENCODE_OK) {
+        return;
+    }
+    botHostSim = sim;
+    msg[0] = (uint8_t)evt->type;
+    packU16(msg + 1, (uint16_t)len);
+    botHostOnControl(h, msg, (uint16_t)(len + 3));
 }
 
 unsigned serverBotHostFitBuilds(void) {

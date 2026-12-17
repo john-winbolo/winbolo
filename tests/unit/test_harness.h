@@ -1016,6 +1016,7 @@ int run_brain_sync_install_reads_once(void);
 int run_bot_host_manifest_wait(void);
 int run_bot_host_release_brain_pick(void);
 int run_bot_host_release_placement(void);
+int run_bot_host_release_default_brain_only(void);
 int run_brain_sync_crlf_hash(void);
 int run_brain_sync_crlf_table_agrees(void);
 int run_brain_sync_runtime_skip(void);

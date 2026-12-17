@@ -44,6 +44,14 @@ int botHostEmbedGetMax(void) {
     return -1;
 }
 
+void botHostEmbedSetReserve(int pct) {
+    (void)pct;
+}
+
+int botHostEmbedGetReserve(void) {
+    return 0;
+}
+
 void botHostEmbedSetClientFrameMs(double ms) {
     (void)ms;
 }

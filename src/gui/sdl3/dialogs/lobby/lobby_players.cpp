@@ -670,16 +670,16 @@ static void renderSpectatorGroup(ClientSim *cs, int myPlayerNum, float s) {
     }
 }
 
-/* The Bot Hosts list, below the spectators: each machine that runs the
- * server's bots, with how many it runs, which bots they are, and whether
- * it holds the server's brain files yet. A Bot Host is not a player and has
- * no roster slot, so it appears only here. The server's own row (the bots
- * it runs itself, against its own capacity) is always the last; it is not a
- * connection and has no controls. Nothing is drawn when the server sends no
+/* The Bot Hosts list, below the spectators: each machine that may run the
+ * server's bots, with how many it can run and whether it holds the
+ * server's brain files yet. A Bot Host is not a player and has
+ * no roster slot, so it appears only here. The server's own row is
+ * always the last; it is not a connection, and shows only its Server max
+ * bots. Nothing is drawn when the server sends no
  * rows (a local game, or a server with Bot Hosts off). */
 /* WINBOLO_HIDE_LOBBY_BOT_HOSTS hides the whole Bot Hosts list below (rows,
- * Max slots boxes and the "this computer runs bots" line). The saved Max
- * slots still holds. System Info still shows every bot's host. */
+ * Max bots boxes and the "this computer runs bots" line). The saved Max
+ * bots still holds. System Info still shows every bot's host. */
 #ifndef WINBOLO_HIDE_LOBBY_BOT_HOSTS
 /* The text of a Max bots of Dynamic: "Dynamic (4)", with the number of
  * bots the row may run now (the row's live Max from the server, which is
@@ -716,10 +716,11 @@ static void botHostLabelValue(const char *label, const char *value,
 
 /* The player's own Keep CPU free box: 5% to 75% in steps of 5, saved in
  * this client's config, and sent to the server by this computer's Bot Host
- * at once. True when the player picked a new value. */
-static bool renderBotHostReserveBox(void) {
-    const int cur = botHostEmbedGetReserve() > 0 ? botHostEmbedGetReserve()
-                                                 : BOT_HOST_RESERVE_DEFAULT;
+ * at once. inUse: the value that holds while the player has picked none.
+ * True when the player picked a value. */
+static bool renderBotHostReserveBox(int inUse) {
+    const int saved = botHostEmbedGetReserve();
+    const int cur = saved > 0 ? saved : inUse;
     const char *tip = langGetText(STR_DLGLOBBY_BOTHOST_RESERVE_TIP);
     char preview[16];
     SDL_snprintf(preview, sizeof(preview), "%d%%", cur);
@@ -729,7 +730,7 @@ static bool renderBotHostReserveBox(void) {
     const ImGuiStyle &st = ImGui::GetStyle();
     ImGui::SetNextItemWidth(ImGui::CalcTextSize("000%").x +
                             st.FramePadding.x * 2.0f + ImGui::GetFrameHeight());
-    int picked = cur;
+    int picked = 0;
     if (ImGui::BeginCombo("##bothostreserve", preview)) {
         for (int v = BOT_HOST_RESERVE_MIN; v <= BOT_HOST_RESERVE_MAX;
              v += BOT_HOST_RESERVE_STEP) {
@@ -742,7 +743,7 @@ static bool renderBotHostReserveBox(void) {
     } else if (ImGui::IsItemHovered()) {
         ImGui::SetTooltip("%s", tip);
     }
-    if (picked != cur) {
+    if (picked > 0 && picked != saved) {
         char text[16];
         SDL_snprintf(text, sizeof(text), "%d", picked);
         prefsSetString(BOT_HOST_MAX_PREFS_SECTION, BOT_HOST_RESERVE_PREFS_KEY,
@@ -834,7 +835,9 @@ static void renderBotHostLimits(int idx, const ClientBotHostRow *r,
             botHostEmbedSetMax(max);
         }
         ImGui::SameLine(0.0f, ImGui::GetStyle().ItemSpacing.x * 3.0f);
-        (void)renderBotHostReserveBox();
+        (void)renderBotHostReserveBox(
+            r->rowLimitsHave && r->limitReserve != BOT_HOST_LIMIT_NONE
+                ? (int)r->limitReserve : BOT_HOST_RESERVE_DEFAULT);
     } else {
         botHostLabelValue(label, preview, tip);
         if (r->rowLimitsHave && r->limitReserve != BOT_HOST_LIMIT_NONE) {
@@ -886,16 +889,12 @@ static int botHostRowEffSlots(const ClientBotHostRow *r, bool isServer) {
 }
 
 /* The group's one-line header: "Bot Hosts: 3 (bsmt, Lenovo, laptop,
- * server)". The names are cut with "..." when the line
- * is wider than avail (or the names are longer than a message string), so
- * it never wraps. */
-static void botHostSummaryLine(int count, const char *names, int used,
-                               int slots, float avail, char *out,
-                               size_t outSize) {
+ * server)". The names are cut with "..." when the line is wider than avail
+ * (or the names are longer than a message string), so it never wraps. */
+static void botHostSummaryLine(int count, const char *names, float avail,
+                               char *out, size_t outSize) {
     MessageArgs args = {};
     args.number = count;
-    args.number2 = used;
-    args.number3 = slots;
     size_t len = SDL_strlen(names);
     bool cut = false;
     if (len >= sizeof(args.string1)) {
@@ -1012,7 +1011,7 @@ static void renderBotHostGroup(ClientSim *cs, int myPlayerNum) {
     /* The group is closed until the player opens it (ImGui keeps the open
      * state for the session; nothing is saved). Its header is the summary. */
     char header[512];
-    botHostSummaryLine(count, names, usedAll, slotsAll,
+    botHostSummaryLine(count, names,
                        ImGui::GetContentRegionAvail().x -
                            ImGui::GetTreeNodeToLabelSpacing(),
                        header, sizeof(header));
@@ -1062,18 +1061,12 @@ static void renderBotHostGroup(ClientSim *cs, int myPlayerNum) {
         if (!r->connected) continue;
 
         MessageArgs args = {};
-        const bool isServer = (idx == CLIENT_BOT_HOST_SERVER_ROW);
         /* The server has no row line, only "Server max bots: N". */
-        if (isServer) {
+        if (idx == CLIENT_BOT_HOST_SERVER_ROW) {
             renderBotHostServerLimits(cs, myPlayerNum);
             continue;
         }
-        switch (isServer ? 0xFF : r->state) {
-            case 0xFF:
-                SDL_strlcpy(args.string2,
-                            langGetText(STR_DLGLOBBY_BOTHOST_SERVER_STATE),
-                            sizeof(args.string2));
-                break;
+        switch (r->state) {
             case BOT_HOST_SYNC_SYNCING: {
                 MessageArgs pa = {};
                 pa.number = r->percent;
@@ -1124,12 +1117,7 @@ static void renderBotHostGroup(ClientSim *cs, int myPlayerNum) {
                         langGetText(STR_DLGLOBBY_BOTHOST_REC_LOWDISK),
                         sizeof(args.string2));
         }
-        SDL_strlcpy(args.string1,
-                    isServer ? langGetText(STR_DLGLOBBY_BOTHOST_SERVER_NAME)
-                             : botHostRowName(r),
-                    sizeof(args.string1));
-        args.number = r->used;
-        args.number2 = botHostRowEffSlots(r, isServer);
+        SDL_strlcpy(args.string1, botHostRowName(r), sizeof(args.string1));
 
         /* The row: the host's name ("Laptop"), with its state after it
          * while the host is not ready ("Laptop (syncing 40%)"). The Bot
@@ -1137,7 +1125,7 @@ static void renderBotHostGroup(ClientSim *cs, int myPlayerNum) {
          * it runs or whose they are, and no row has a mouse-over. */
         char line[512];
         SDL_strlcpy(line, args.string1, sizeof(line));
-        const bool limits = !isServer && r->rowLimitsHave;
+        const bool limits = r->rowLimitsHave;
         if (r->state != BOT_HOST_SYNC_READY ||
             r->recState == BOT_HOST_REC_STATE_UPLOADING ||
             r->recState == BOT_HOST_REC_STATE_MERGING ||
@@ -1148,8 +1136,7 @@ static void renderBotHostGroup(ClientSim *cs, int myPlayerNum) {
         }
         /* A host that shares its computer: "same computer as ...", with
          * no ping. */
-        const bool sameComputer =
-            !isServer && r->rowSlotsHave && r->machineZero;
+        const bool sameComputer = r->rowSlotsHave && r->machineZero;
         if (sameComputer) {
             /* "Laptop: same computer as the server", or "as
              * <other row's name>". */
@@ -1174,14 +1161,13 @@ static void renderBotHostGroup(ClientSim *cs, int myPlayerNum) {
         /* A Bot Host program's ping, in the player list's form and colours
          * ("45ms"): the lag the server measures for the placement, smoothed
          * over about 10 s. None on a player's computer (the player list
-         * shows that player's ping), none on the server's own row, and none
-         * from an older server. */
+         * shows that player's ping), and none from an older server. */
         char pingText[16] = "";
         const uint16_t rowPing = r->lagMs;
-        const bool playerRow = !isServer && r->cpuBotHave &&
+        const bool playerRow = r->cpuBotHave &&
                                r->cpuBotOwner != BOT_HOST_CPU_OWNER_NONE &&
                                r->cpuBotOwner < MAX_TANKS;
-        if (!isServer && !playerRow && !sameComputer &&
+        if (!playerRow && !sameComputer &&
             rowPing != BOT_HOST_LAG_UNKNOWN) {
             SDL_snprintf(pingText, sizeof(pingText), "%dms", (int)rowPing);
         }
@@ -1234,7 +1220,7 @@ static void renderBotHostGroup(ClientSim *cs, int myPlayerNum) {
          * of its own: a yellow line under its name, for everyone in the
          * lobby. None when the brains match, and none from an older server
          * or host. */
-        if (!isServer && !sameComputer && r->brainNoteName[0] != '\0' &&
+        if (!sameComputer && r->brainNoteName[0] != '\0' &&
             (r->brainNote == BOT_HOST_BRAIN_NOTE_DIFFERS ||
              r->brainNote == BOT_HOST_BRAIN_NOTE_MISSING)) {
             MessageArgs na = {};
@@ -1254,26 +1240,27 @@ static void renderBotHostGroup(ClientSim *cs, int myPlayerNum) {
          * server, so Max 0 stays one click away. Boxes on the player's own
          * row, plain text on the others. None on a row whose computer's
          * bots go to the server or another row. */
-        if (!isServer && !sameComputer && (limits || ownRow)) {
+        if (!sameComputer && (limits || ownRow)) {
             renderBotHostLimits(idx, r, ownRow);
         }
         /* The player's own computer is the server's, and this client runs
          * that server: only the Keep CPU free box, which sets the free CPU
          * the server keeps for its own bots. No Max bots box: the server
          * row has its own max bots. */
-        if (!isServer &&
-            botHostServerReserveRow(ownName, sameComputer,
+        if (botHostServerReserveRow(ownName, sameComputer,
                                     (int)r->machineKind,
                                     gameFrontGetServerSim() != NULL)) {
             ImGui::PushID(idx);
             ImGui::Indent(indent);
             ImGui::AlignTextToFramePadding();
-            if (renderBotHostReserveBox()) gameFrontApplyOwnServerReserve();
+            if (renderBotHostReserveBox(BOT_HOST_RESERVE_DEFAULT)) {
+                gameFrontApplyOwnServerReserve();
+            }
             ImGui::Unindent(indent);
             ImGui::PopID();
         }
     }
-    /* Max slots 0 stops this computer's Bot Host, so the server has no row
+    /* Max bots 0 stops this computer's Bot Host, so the server has no row
      * for it and the box above went with the row. While the server offers
      * this player a host (its ticket came), a line for this computer keeps
      * the box, laid out as an own row, so the value can be raised again. */

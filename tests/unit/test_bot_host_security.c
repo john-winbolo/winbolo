@@ -874,7 +874,9 @@ int run_bot_host_release_brain_pick(void) {
 
 /* Release mode placement: a host that said it runs its installed brain
  * takes a bot whose brain is not in place there, the same as a host whose
- * install matches. Without that note (an older host) the old rule stays. */
+ * install matches, when that brain is the server's default one. With no
+ * note (an older host), or for a bot of another brain, only a matching
+ * brain does. */
 int run_bot_host_release_placement(void) {
     BotHostSeatFit f;
     bool match, mismatch;
@@ -887,10 +889,19 @@ int run_bot_host_release_placement(void) {
     /* An older host, no note: only a matching brain. */
     f.brainInPlace = false;
     f.runsInstalled = false;
+    f.defaultBrain = true;
     UT_ASSERT(!botHostSeatMayRunOn(&f));
 
-    /* A host that runs its own brain: no preference between the two. */
+    /* A bot of another brain than the server's default one: the host's own
+     * brain never stands in for it, and a matching brain runs it. */
     f.runsInstalled = true;
+    f.defaultBrain = false;
+    UT_ASSERT(!botHostSeatMayRunOn(&f));
+    f.brainInPlace = true;
+    UT_ASSERT(botHostSeatMayRunOn(&f));
+
+    /* A host that runs its own brain: no preference between the two. */
+    f.defaultBrain = true;
     f.brainInPlace = true;
     match = botHostSeatMayRunOn(&f);
     f.brainInPlace = false;

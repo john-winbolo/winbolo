@@ -4438,11 +4438,11 @@ static bool decodeBotHostRecBytesBody(const uint8_t *buf, size_t len,
     return true;
 }
 
-/* CTRL_BOT_HOST_BRAIN_NOTE body: [idx 1][status 1][brain str]. Later
- * bytes skipped. A row that is not a Bot Host row (and not the host's own
+/* CTRL_BOT_HOST_BRAIN_NOTE body: [idx 1][status 1][serverBrain 1][gen 4]
+ * [brain str]. Later bytes skipped. A row that is not a Bot Host row (and not the host's own
  * BOT_HOST_BRAIN_NOTE_IDX_SELF), or a status past
  * BOT_HOST_BRAIN_NOTE_NONE, is refused. */
-#define BOT_HOST_BRAIN_NOTE_FIXED_LEN 2
+#define BOT_HOST_BRAIN_NOTE_FIXED_LEN 7
 
 /* recipient: safe — ignored. */
 static EncodeResult encodeBotHostBrainNoteBody(const ControlEvent *evt,
@@ -4454,6 +4454,9 @@ static EncodeResult encodeBotHostBrainNoteBody(const ControlEvent *evt,
     if (bufCap < BOT_HOST_BRAIN_NOTE_FIXED_LEN) return ENCODE_OVERFLOW;
     buf[pos++] = evt->u.botHostBrainNote.idx;
     buf[pos++] = evt->u.botHostBrainNote.status;
+    buf[pos++] = evt->u.botHostBrainNote.serverBrain;
+    packU32(buf + pos, evt->u.botHostBrainNote.gen);
+    pos += 4;
     if (!botHostPutStr(buf, bufCap, &pos, evt->u.botHostBrainNote.brain,
                        sizeof(evt->u.botHostBrainNote.brain))) {
         return ENCODE_OVERFLOW;
@@ -4478,6 +4481,9 @@ static bool decodeBotHostBrainNoteBody(const uint8_t *buf, size_t len,
     outEvt->type = CTRL_BOT_HOST_BRAIN_NOTE;
     outEvt->u.botHostBrainNote.idx = buf[pos++];
     outEvt->u.botHostBrainNote.status = buf[pos++];
+    outEvt->u.botHostBrainNote.serverBrain = buf[pos++];
+    outEvt->u.botHostBrainNote.gen = unpackU32(buf + pos);
+    pos += 4;
     return botHostGetStr(buf, len, &pos, outEvt->u.botHostBrainNote.brain,
                          sizeof(outEvt->u.botHostBrainNote.brain));
 }

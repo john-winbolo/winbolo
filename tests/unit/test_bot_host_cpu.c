@@ -920,14 +920,18 @@ int run_bot_host_brain_note_codec(void) {
     in.type = CTRL_BOT_HOST_BRAIN_NOTE;
     in.u.botHostBrainNote.idx = (uint8_t)BOT_HOST_BRAIN_NOTE_IDX_SELF;
     in.u.botHostBrainNote.status = BOT_HOST_BRAIN_NOTE_DIFFERS;
+    in.u.botHostBrainNote.serverBrain = 5;
+    in.u.botHostBrainNote.gen = 0x01020304u;
     SDL_strlcpy(in.u.botHostBrainNote.brain, "GoalHunter",
                 sizeof(in.u.botHostBrainNote.brain));
     UT_ASSERT(enc(&in, NULL, buf, sizeof(buf), &len) == ENCODE_OK);
-    UT_ASSERT(len == 2 + 1 + 10);
+    UT_ASSERT(len == 7 + 1 + 10);
     UT_ASSERT(dec(buf, len, &out));
     UT_ASSERT(out.type == CTRL_BOT_HOST_BRAIN_NOTE);
     UT_ASSERT(out.u.botHostBrainNote.idx == BOT_HOST_BRAIN_NOTE_IDX_SELF);
     UT_ASSERT(out.u.botHostBrainNote.status == BOT_HOST_BRAIN_NOTE_DIFFERS);
+    UT_ASSERT(out.u.botHostBrainNote.serverBrain == 5);
+    UT_ASSERT(out.u.botHostBrainNote.gen == 0x01020304u);
     UT_ASSERT(strcmp(out.u.botHostBrainNote.brain, "GoalHunter") == 0);
 
     /* A lobby row's note, and the empty name of NONE. */
@@ -940,7 +944,7 @@ int run_bot_host_brain_note_codec(void) {
     in.u.botHostBrainNote.status = BOT_HOST_BRAIN_NOTE_NONE;
     in.u.botHostBrainNote.brain[0] = '\0';
     UT_ASSERT(enc(&in, NULL, buf, sizeof(buf), &len) == ENCODE_OK);
-    UT_ASSERT(len == 3);
+    UT_ASSERT(len == 8);
     UT_ASSERT(dec(buf, len, &out));
     UT_ASSERT(out.u.botHostBrainNote.brain[0] == '\0');
 
@@ -960,9 +964,9 @@ int run_bot_host_brain_note_codec(void) {
     buf[1] = BOT_HOST_BRAIN_NOTE_NONE + 1;
     UT_ASSERT(!dec(buf, len, &out));
     buf[1] = BOT_HOST_BRAIN_NOTE_DIFFERS;
-    buf[2] = BOT_HOST_BRAIN_NAME_LEN;
+    buf[7] = BOT_HOST_BRAIN_NAME_LEN;
     UT_ASSERT(!dec(buf, sizeof(buf), &out));
-    UT_ASSERT(enc(&in, NULL, buf, 2, &len) != ENCODE_OK);
+    UT_ASSERT(enc(&in, NULL, buf, 7, &len) != ENCODE_OK);
 
     /* The client's row: no note from an older server (no line); the note
      * kept through a STATUS; gone with the row. */

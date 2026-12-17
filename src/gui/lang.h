@@ -491,12 +491,10 @@
 #define STR_DLGLOBBY_BOTHOST_BRAIN_MISSING_FMT 4716
 /* A Bot Host row's capacity line ({number} = the bots its CPU estimate
  * says fit), the bots shown with a Max bots of Dynamic ({number} = the
- * number it runs up to now) and its mouse-over, and a Bot Host row's line
- * with its bot count */
+ * number it runs up to now) and its mouse-over */
 #define STR_DLGLOBBY_BOTHOST_FITS_FMT 4717
 #define STR_DLGLOBBY_BOTHOST_MAX_DYNAMIC_FMT 4718
 #define STR_DLGLOBBY_BOTHOST_MAX_DYNAMIC_TIP 4719
-#define STR_DLGLOBBY_BOTHOST_ROW_BOTS_FMT 4720
 /* The Keep CPU free box of the player's own Bot Host row, and its
  * mouse-over */
 #define STR_DLGLOBBY_BOTHOST_RESERVE_LABEL 4721
@@ -510,11 +508,7 @@
  * newswire line when the count changes ({number} = bots it runs now) */
 #define STR_DLGLOBBY_CLIENT_BOTHOST_FMT     3600
 #define STR_CLIENT_BOTHOST_NEWS_FMT         3601
-/* The server's own row at the bottom of the lobby's Bot Host rows: its
- * name, and what it shows in place of the brain file state */
-#define STR_DLGLOBBY_BOTHOST_SERVER_NAME    3602
-#define STR_DLGLOBBY_BOTHOST_SERVER_STATE   3603
-/* The lobby's Server bot slots row (Server Settings): its label, the
+/* The lobby's Server max bots row (Server Settings): its label, the
  * warning on a value above the CPU test's recommendation ({number}), the
  * mouse-over while -botcapacity locks it, the box with no cap, the box
  * while the CPU test runs, and the mouse-over with the recommendation
@@ -531,9 +525,9 @@
 #define STR_DLGLOBBY_BOTHOST_SAME_HOST 3906
 /* Dynamic bot slots in the lobby's Bot Host rows: the note under the
  * heading; a row ({string1} the row's name, {number} the free CPU percent
- * it tries to keep); its Max slots box: the label, the mouse-over on a
- * value above the slots its CPU estimate says fit ({number}), and the
- * mouse-over on the player's own row, another player's row and a Bot Host
+ * it tries to keep); its Max bots box: the label, the mouse-over on a
+ * value above the bots its CPU estimate says fit (also the group's warning
+ * while more bots run than all places have room for), and the mouse-over on the player's own row, another player's row and a Bot Host
  * program's row */
 #define STR_DLGLOBBY_BOTHOSTS_NOTE 3931
 #define STR_DLGLOBBY_BOTHOST_MAX_LABEL 3933
@@ -4264,8 +4258,7 @@
 #define STR_DLGLOBBY_SLOTS_LIMITED               4058
 
 /* The lobby's Bot Hosts group header, closed by default: {number} = Bot
- * Hosts, {string1} = their names (the server's row as the _SERVER word),
- * {number2} = slots used, {number3} = slots in all */
+ * Hosts, {string1} = their names (the server's row as the _SERVER word) */
 #define STR_DLGLOBBY_BOTHOSTS_SUMMARY_FMT        4700
 #define STR_DLGLOBBY_BOTHOSTS_SUMMARY_SERVER     4701
 

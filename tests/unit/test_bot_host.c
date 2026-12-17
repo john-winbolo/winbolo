@@ -494,8 +494,7 @@ int run_bot_host_server_stop_takes_bots_back(void) {
 
 /* A game hosted from the client takes the players' own Bot Hosts, with no
  * Bot Host list and no key: the settings turn the players' hosts on and
- * with them the server's Bot Host connections. Before, a hosted game
- * turned them off, so no player's computer ran a bot of it. */
+ * with them the server's Bot Host connections. */
 int run_bot_host_hosted_game_takes_player_hosts(void) {
     BhFixture f;
     ServerBotHostSettings s;
@@ -525,8 +524,7 @@ int run_bot_host_hosted_game_takes_player_hosts(void) {
 }
 
 /* A player who joins a game hosted from the client is sent a ticket, the
- * server's offer to run its bots on that player's computer. With the
- * players' Bot Hosts off, as a hosted game had them before, none comes. */
+ * server's offer to run its bots on that player's computer. */
 static bool bh_hosted_ticket_came(LoopbackHarness *h, void *user) {
     (void)user;
     return clientSimGetBotHostTicket(h->cs, NULL, NULL, NULL, NULL);
@@ -936,6 +934,91 @@ int run_bot_host_fit_info_none_without_host(void) {
     bh_place_teardown();
     bh_fixture_teardown(&f);
     UT_ASSERT_MSG(builds == 0, "no host: %u fit builds, want 0", builds);
+    return 0;
+}
+
+/* One brain note of Bot Host 0, as it comes from the host. */
+static void bh_brain_note(ServerSim *sim, uint32_t gen, int serverBrain,
+                          uint8_t status, const char *name) {
+    ControlEvent evt;
+    memset(&evt, 0, sizeof(evt));
+    evt.type = CTRL_BOT_HOST_BRAIN_NOTE;
+    evt.u.botHostBrainNote.idx = (uint8_t)BOT_HOST_BRAIN_NOTE_IDX_SELF;
+    evt.u.botHostBrainNote.status = status;
+    evt.u.botHostBrainNote.serverBrain = (uint8_t)serverBrain;
+    evt.u.botHostBrainNote.gen = gen;
+    SDL_strlcpy(evt.u.botHostBrainNote.brain, name,
+                sizeof(evt.u.botHostBrainNote.brain));
+    serverBotHostControlForTest(sim, 0, &evt);
+}
+
+/* Release mode, a list of two brains with the server's default one second.
+ * A host whose install differs takes the bots of the default brain with its
+ * own brain, and no bot of the other brain. A note about another brain, of
+ * an older list or with a name that is no brain folder's changes nothing. */
+int run_bot_host_release_default_brain_only(void) {
+    BhFixture f;
+    BotHostConn *hc = &udpServer.botHosts[0];
+    BrainSyncManifest *man = &udpServer.brainManifest;
+    const char *fail = NULL;
+    if (bh_fixture_setup(&f) != 0) {
+        bh_fixture_teardown(&f);
+        return 1;
+    }
+    bh_place_setup(&f, 4);
+    transportUdpServerSetBotHostCode(false);
+    hc->caps = BRAIN_PACK_CAP_FULL_MAP | BRAIN_PACK_CAP_OFFICIAL_ONLY;
+    man->brainCount = 2;
+    SDL_strlcpy(man->brains[0].name, "Another", sizeof(man->brains[0].name));
+    SDL_strlcpy(man->brains[1].name, "GoalHunter",
+                sizeof(man->brains[1].name));
+    serverSimSetBotBrainPath(f.sim, "brains/GoalHunter/init.lua");
+    SDL_strlcpy(f.sim->botMgr.bots[1].brainPath, "brains/GoalHunter/init.lua",
+                sizeof(f.sim->botMgr.bots[1].brainPath));
+    SDL_strlcpy(f.sim->botMgr.bots[2].brainPath, "brains/Another/init.lua",
+                sizeof(f.sim->botMgr.bots[2].brainPath));
+
+    (void)bh_fit_steps(f.sim, 1);
+    if (serverBotHostSeatMayRunForTest(f.sim, 1, 0)) {
+        fail = "a host that sent no note took a bot its install differs for";
+        goto done;
+    }
+    bh_brain_note(f.sim, 1, 0, BOT_HOST_BRAIN_NOTE_MISSING, "GoalHunter");
+    if (serverBotHostSeatMayRunForTest(f.sim, 1, 0)) {
+        fail = "a note about the other brain counted for the default brain";
+        goto done;
+    }
+    bh_brain_note(f.sim, 2, 1, BOT_HOST_BRAIN_NOTE_DIFFERS, "GoalHunter");
+    bh_brain_note(f.sim, 1, 1, BOT_HOST_BRAIN_NOTE_DIFFERS, "../GoalHunter");
+    bh_brain_note(f.sim, 1, 1, BOT_HOST_BRAIN_NOTE_DIFFERS, "");
+    if (hc->brainNoteHave[1]) {
+        fail = "a note of another list, or with a bad name, was kept";
+        goto done;
+    }
+    bh_brain_note(f.sim, 1, 1, BOT_HOST_BRAIN_NOTE_DIFFERS, "GoalHunter");
+    if (!serverBotHostSeatMayRunForTest(f.sim, 1, 0)) {
+        fail = "the host's own brain did not stand in for the default brain";
+        goto done;
+    }
+    if (serverBotHostSeatMayRunForTest(f.sim, 2, 0)) {
+        fail = "the host's own brain stood in for a brain that is not the "
+               "server's default";
+        goto done;
+    }
+    hc->brainInPlace[0] = true;
+    if (!serverBotHostSeatMayRunForTest(f.sim, 2, 0)) {
+        fail = "a host that holds the other brain did not take its bot";
+        goto done;
+    }
+    bh_brain_note(f.sim, 1, 1, BOT_HOST_BRAIN_NOTE_NONE, "");
+    if (serverBotHostSeatMayRunForTest(f.sim, 1, 0)) {
+        fail = "a host with no brain installed took a bot";
+    }
+done:
+    man->brainCount = 0;
+    bh_place_teardown();
+    bh_fixture_teardown(&f);
+    UT_ASSERT_MSG(fail == NULL, "%s", fail != NULL ? fail : "");
     return 0;
 }
 

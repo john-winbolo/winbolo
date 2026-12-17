@@ -77,10 +77,11 @@ int  botHostSlotsMaxDefault(int slotsMax, int slots, int cpus, bool keel);
 
 /* Keep CPU free: the free CPU percent the Bot Host inside a client asks
  * the server to keep on this computer while it adds bots (the lobby's box
- * on the player's own Bot Host row). 5 to 75 in steps of 5, 25 by default,
- * saved in the same config section as Max slots. A server that knows it
- * uses it in place of its -bothost-client-reserve-pct for this computer;
- * an older server keeps its own value. */
+ * on the player's own Bot Host row). 5 to 75 in steps of 5, saved in the
+ * same config section as Max bots. A server that knows it uses it in place
+ * of its -bothost-client-reserve-pct for this computer; an older server
+ * keeps its own value, and so does any server while the player has picked
+ * none. BOT_HOST_RESERVE_DEFAULT is for a game this client hosts. */
 #define BOT_HOST_RESERVE_PREFS_KEY "Keep CPU Free"
 #define BOT_HOST_RESERVE_MIN       5
 #define BOT_HOST_RESERVE_MAX       75
@@ -89,12 +90,8 @@ int  botHostSlotsMaxDefault(int slotsMax, int slots, int cpus, bool keel);
 /* pct to the nearest step, then into 5 to 75. */
 int  botHostReserveClamp(int pct);
 /* Keep CPU free from its saved text: a number is clamped as above, and
- * NULL, "" or any other text is the default. */
+ * NULL, "" or any other text is 0: none picked. */
 int  botHostReserveParse(const char *text);
-/* A Bot Host row's yellow warning: true when the bots it runs, or its Max
- * bots, are more than fits (the bots its CPU estimate says fit). fits
- * below 0 is not known yet: no warning. */
-bool botHostRowOverFits(int used, int max, int fits);
 
 /* The built-in Bot Host on the server's own computer. When the server
  * finds that this computer is its own (CTRL_BOT_HOST_SAME_SERVER), the

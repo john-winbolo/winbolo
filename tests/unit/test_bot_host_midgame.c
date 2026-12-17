@@ -233,8 +233,7 @@ int run_bot_host_sysinfo_empty_hosts(void) {
 }
 
 /* The lobby shows its Bot Hosts list only while the game has a bot: a bot
- * among the lobby's players, or a row that runs one. Before, the list
- * showed "server 0 of N" in a game with no bot. */
+ * among the lobby's players, or a row that runs one. */
 int run_bot_host_list_hidden_without_bots(void) {
     ClientSim *cs = clientSimAlloc();
 

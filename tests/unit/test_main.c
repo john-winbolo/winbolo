@@ -688,6 +688,7 @@ static const UnitTestEntry s_tests[] = {
     { "bot_host_manifest_wait", run_bot_host_manifest_wait },
     { "bot_host_release_brain_pick", run_bot_host_release_brain_pick },
     { "bot_host_release_placement", run_bot_host_release_placement },
+    { "bot_host_release_default_brain_only", run_bot_host_release_default_brain_only },
     { "brain_sync_crlf_hash", run_brain_sync_crlf_hash },
     { "brain_sync_crlf_table_agrees", run_brain_sync_crlf_table_agrees },
     { "brain_sync_runtime_skip", run_brain_sync_runtime_skip },

@@ -764,8 +764,8 @@ BrainCapacityAddState lobbyAddBotState(ClientSim *cs, int *capacityOut) {
      * machine. Over UDP the bots run on the server: this machine's answer is
      * not theirs, and the server's own answer (its host bot capacity, from
      * the lobby settings) is the one to use. It checks every add itself as
-     * well. A server that says nothing (an older one, or a game a client
-     * hosts) gives no cap. */
+     * well. A server that says nothing (an older one, or a game hosted
+     * on a phone) gives no cap. */
     bool botsRunHere = !clientSimIsUdpTransport(cs);
     if (!botsRunHere) {
         int serverCap = clientSimGetLobbyHostBotCapacity(cs);

@@ -51,7 +51,9 @@
  *
  * The game and the child talk in lines of text:
  *   game to child (stdin):  "ticket <hex>", "max <n>" (Max slots: -1 for
- *                           the brain's answer, 0 to 16), "consent 0|1",
+ *                           the brain's answer, 0 to 16), "reserve <n>"
+ *                           (Keep CPU free, 5 to 75; 0: none picked),
+ *                           "consent 0|1",
  *                           "quit"; in the sandbox also "cpu <idle>
  *                           <total>" once a second, and "saltanswer
  *                           <salt hex> <hash hex>|none" for each

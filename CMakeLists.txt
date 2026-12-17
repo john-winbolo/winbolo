@@ -6881,6 +6881,7 @@ set(_unit_test_names
     bot_host_brain_note_codec
     bot_host_release_brain_pick
     bot_host_release_placement
+    bot_host_release_default_brain_only
     bot_timing_codec
     bot_timing_client_copy
     bot_host_machine_addr

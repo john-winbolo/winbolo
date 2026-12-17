@@ -1499,8 +1499,8 @@ static int syncReleasePick(const HostSync *hs, const char *name, char *run,
                                    hs->installedCount, run, runSz);
 }
 
-/* The server's brain, the one the lobby line speaks of: the ticket's brain
- * on a player's computer, else the first brain of the list. */
+/* The server's brain, as far as this host knows it: the ticket's brain on a
+ * player's computer, else the first brain of the list. */
 static const char *syncServerBrain(const HostSync *hs) {
     if (embedBrain[0] != '\0') return embedBrain;
     if (hs->haveManifest && hs->man.brainCount > 0) {
@@ -1509,16 +1509,24 @@ static const char *syncServerBrain(const HostSync *hs) {
     return "";
 }
 
-/* Tell the server which brain this host runs for its brain, and why. */
-static void syncSendBrainNote(HostServer *sv) {
-    ControlEvent evt;
-    memset(&evt, 0, sizeof(evt));
-    evt.type = CTRL_BOT_HOST_BRAIN_NOTE;
-    evt.u.botHostBrainNote.idx = (uint8_t)BOT_HOST_BRAIN_NOTE_IDX_SELF;
-    evt.u.botHostBrainNote.status = sv->sync.brainStatus;
-    SDL_strlcpy(evt.u.botHostBrainNote.brain, sv->sync.runBrain,
-                sizeof(evt.u.botHostBrainNote.brain));
-    ctlSendEvent(sv, &evt);
+/* Tell the server, for each brain of its list, which brain this host runs
+ * for it, and why. The server knows which one is its default brain; this
+ * host may not. */
+static void syncSendBrainNotes(HostServer *sv) {
+    const HostSync *hs = &sv->sync;
+    int b;
+    for (b = 0; b < hs->man.brainCount; b++) {
+        ControlEvent evt;
+        memset(&evt, 0, sizeof(evt));
+        evt.type = CTRL_BOT_HOST_BRAIN_NOTE;
+        evt.u.botHostBrainNote.idx = (uint8_t)BOT_HOST_BRAIN_NOTE_IDX_SELF;
+        evt.u.botHostBrainNote.serverBrain = (uint8_t)b;
+        evt.u.botHostBrainNote.gen = hs->gen;
+        evt.u.botHostBrainNote.status = (uint8_t)syncReleasePick(
+            hs, hs->man.brains[b].name, evt.u.botHostBrainNote.brain,
+            sizeof(evt.u.botHostBrainNote.brain));
+        ctlSendEvent(sv, &evt);
+    }
 }
 
 /* The init.lua of brain name in the install. */
@@ -1533,8 +1541,9 @@ static bool syncInstallInitPath(const HostSync *hs, const char *name,
 
 /* A manifest of the official brains only (the server's -bothost-code
  * official, or HOST_OFFICIAL_ONLY): no file is asked for. Each brain runs
- * from the install when the install holds it file for file (SHA-256), else
- * not at all. A v1 list (no SHA-256) or a debug-mode one (a debug brain
+ * from the install when the install holds it file for file (SHA-256); in
+ * release mode the install's own brain may run in its place, else it does
+ * not run. A v1 list (no SHA-256) or a debug-mode one (a debug brain
  * writes into its own folder) is refused: no bot runs here for it. */
 static void syncInstallOnlyManifest(HostServer *sv, BrainSyncManifest m,
                                     uint32_t gen) {
@@ -1598,7 +1607,7 @@ static void syncInstallOnlyManifest(HostServer *sv, BrainSyncManifest m,
         ctlSendEvent(sv, &evt);
         fprintf(stderr, "[bothost]   brain \"%s\": %s\n", br->name,
                 hs->inPlace[b] ? "the same as this install; it runs from there"
-                               : "not the same as this install; not run here");
+                               : "not the same as this install");
     }
     HOST_EVENT("[bothost] Bot Host \"%s\": official brains only; %d of the "
                "%d brains of %s (generation %u) are the same as this install; "
@@ -1606,10 +1615,10 @@ static void syncInstallOnlyManifest(HostServer *sv, BrainSyncManifest m,
                sv->label, (unsigned)gen);
     /* Release mode: the server sends no code, so a brain that differs runs
      * as this install's own copy, and a brain not installed runs as the
-     * default installed brain. The server's own child keeps the old rule:
-     * it runs on the server's computer, with the server's brains. With
-     * custom code (an official-only client on a custom server) it keeps
-     * the old rule too. */
+     * default installed brain. The server's own child runs only a brain
+     * that matches file for file: it is on the server's computer, with the
+     * server's brains. So does an official-only client on a server with
+     * custom code. */
     if (hs->man.noCode && !(HOST_EMBED && embedDsChild)) {
         const char *want = syncServerBrain(hs);
         hs->release = true;
@@ -1634,7 +1643,7 @@ static void syncInstallOnlyManifest(HostServer *sv, BrainSyncManifest m,
         default:
             break;
         }
-        syncSendBrainNote(sv);
+        syncSendBrainNotes(sv);
     }
     syncFinishIfDone(sv);
 }
@@ -2272,7 +2281,8 @@ static void seatBuildBrain(HostSeat *hs) {
         (br == NULL || !sync->inPlace[br - sync->man.brains])) {
         /* Release mode: the install does not hold the bot's brain the
          * same. Its own copy runs, or its default brain when the brain is
-         * not installed. */
+         * not installed. The server sends such a bot only when its brain is
+         * the server's default one. */
         int why = syncReleasePick(sync, hs->brainName, runName,
                                   sizeof(runName));
         if (why == BOT_HOST_BRAIN_NOTE_NONE ||

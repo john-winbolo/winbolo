@@ -793,13 +793,14 @@ typedef enum {
     CTRL_BOT_HOST_REC_BYTES,
     /* CTRL_BOT_HOST_BRAIN_NOTE — both ways, in release mode
      * (-bothost-code official). Bot Host to server, idx
-     * BOT_HOST_BRAIN_NOTE_IDX_SELF, with each brain file list: which brain
-     * it runs for the server's brain, and why (BOT_HOST_BRAIN_NOTE_*). It
-     * also tells the server the host runs its own installed brain for a
-     * bot whose brain its install does not hold the same, so the server may
-     * place any bot there. Server to lobby players and spectators, idx the
-     * row: the same, so the lobby shows a line under the row's name when
-     * the host runs a different brain. Sent when it changes and on join. A
+     * BOT_HOST_BRAIN_NOTE_IDX_SELF, with each brain file list, one for each
+     * brain of the list: which brain it would run for that brain, and why
+     * (BOT_HOST_BRAIN_NOTE_*). The server uses the note of its default
+     * brain: it may place a bot of that brain there, also when the host
+     * runs its own installed brain for it. Server to lobby players and
+     * spectators, idx the row: the note of the default brain, so the lobby
+     * shows a line under the row's name when the host runs a different
+     * brain. Sent when it changes and on join. A
      * type of its own, so an older peer skips it: an older server places
      * as before and an older client shows no line. */
     CTRL_BOT_HOST_BRAIN_NOTE,
@@ -2090,6 +2091,10 @@ typedef struct ControlEvent {
             uint8_t idx;         /* the row, 0..MAX_BOT_HOSTS - 1, or
                                   * BOT_HOST_BRAIN_NOTE_IDX_SELF from a host */
             uint8_t status;      /* BOT_HOST_BRAIN_NOTE_* */
+            uint8_t serverBrain; /* from a host: the brain of the server's
+                                  * list the note is about; 0 to a lobby */
+            uint32_t gen;        /* from a host: that list's generation; 0 to
+                                  * a lobby */
             char    brain[BOT_HOST_BRAIN_NAME_LEN]; /* the brain it runs;
                                   * empty for NONE */
         } botHostBrainNote;

@@ -566,8 +566,15 @@ void lobbySendSetting(ClientSim *cs,
                       uint8_t settingType,
                       const uint8_t *value, uint8_t valueLen);
 
-/* A bot slots box, 0 to MAX_TANKS: the Server bot slots row and the Max
- * slots box of each Bot Host row. Values above recommended (-1: none yet)
+/* The Server max bots row of the Server Settings: its label and box.
+ * Also drawn on the server's row of the Bot Hosts group while
+ * lobbyServerBotsEditable. */
+void lobbyRenderServerBotSlotsRow(ClientSim *cs, bool mayEdit);
+/* True when this player may change the Server max bots now: the host, an
+ * open lobby or an admin, and -botcapacity did not set it. */
+bool lobbyServerBotsEditable(ClientSim *cs, int myPlayerNum);
+/* A bot slots box, 0 to MAX_TANKS: the Server max bots row and the Max
+ * bots box of each Bot Host row. Values above recommended (-1: none yet)
  * show greyer, in the list and on the closed box, with overTip on mouse-
  * over; they stay selectable. tip shows on the closed box otherwise, or
  * first when tipFirst; NULL for none. Read-only when !editable. Values
@@ -581,13 +588,6 @@ void lobbySendSetting(ClientSim *cs,
  * colour. autoItem, when not NULL, is a first item (Auto: the brain's
  * answer, as in Settings > Network), shown as chosen when autoNow; picking
  * it returns LOBBY_SLOTS_PICKED_AUTO. */
-/* The Server max bots row of the Server Settings: its label and box.
- * Also drawn on the server's row of the Bot Hosts group while
- * lobbyServerBotsEditable. */
-void lobbyRenderServerBotSlotsRow(ClientSim *cs, bool mayEdit);
-/* True when this player may change the Server max bots now: the host, an
- * open lobby or an admin, and -botcapacity did not set it. */
-bool lobbyServerBotsEditable(ClientSim *cs, int myPlayerNum);
 #define LOBBY_SLOTS_PICKED_AUTO (-2)
 int lobbyBotSlotsCombo(const char *id, int value, const char *preview,
                        int recommended, bool editable, const char *tip,

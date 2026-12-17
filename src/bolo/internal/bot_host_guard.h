@@ -32,9 +32,10 @@
  *    Recordings: a server takes a recording upload only
  *      for a block it opened to that host.
  *    Release mode (-bothost-code official): a host whose
- *      install differs from the server's brain still runs
- *      bots, with its own installed brain
- *      (botHostReleaseBrainPick).
+ *      install differs from the server's default brain
+ *      still runs the bots of that brain, with its own
+ *      installed brain (botHostReleaseBrainPick). A bot of
+ *      any other brain needs that brain, file for file.
  *
  *  Pure functions, so the unit tests can check them.
  *********************************************************/
@@ -102,6 +103,11 @@ typedef struct {
                          * install does not hold the same
                          * (CTRL_BOT_HOST_BRAIN_NOTE). An older host never
                          * says so. */
+    bool defaultBrain;  /* the seat's brain is the server's default one. Only
+                         * then may the host's own brain stand in for it: a
+                         * bot that was given another brain (in the lobby, by
+                         * a scenario, by -bot-init) runs that brain or
+                         * stays on the server */
 } BotHostSeatFit;
 
 /* True when the seat may run on the host. */

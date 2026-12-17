@@ -127,8 +127,8 @@ a game.
 ## The client's [BOT HOST] keys
 
 The `WinBolo` client reads these keys from the `[BOT HOST]` section of its
-config file. It reads the four child keys and `Max Slots` once, when it
-starts, and the two bot slots keys each time this computer starts a game
+config file. It reads the four child keys, `Max Slots` and `Keep CPU Free`
+once, when it starts, and the two bot slots keys each time this computer starts a game
 server (a hosted game or single player).
 
 | Key | Value | Default | What it does |
@@ -138,12 +138,16 @@ server (a hosted game or single player).
 | `Child CPU Limit Percent` | `0` to `100` | `75` | The child's CPU cap, as a percent of the whole computer. `0` or `100`: none. A number above 100 counts as 100. Windows only. |
 | `Child File Sandbox` | `Yes`, `No` | `Yes` | `No` (or `0`): the child runs with no file sandbox and with its own network. With `Yes`, when the sandbox cannot start this computer runs no bots. |
 | `Max Slots` | `Auto`, `0` to `16` | `Auto` | This computer's Max bots: the most of a server's bots its Bot Host offers to run. `Auto`: the brain's capacity answer. `0`: this computer runs no bots. A number above 16 counts as 16; any other text is `Auto`. The lobby's Max bots box on the player's own row and the Bot Host max bots setting in Settings write it; both show `Auto` as Dynamic. |
+| `Keep CPU Free` | `5` to `75` | none | The CPU percent this computer keeps free: a server adds bots to its Bot Host only while that much stays free. Rounded to a step of 5. A missing key, or text that is not a number, leaves the value to the server (its `-bothost-client-reserve-pct`). In a game this computer hosts, it is the free CPU the server keeps for its own bots, 25 when the key is missing. The lobby's Keep CPU free box writes it. |
 | `Server Bot Slots` | `Auto`, `0` to `16` | `Auto` | The lobby's Server max bots that the player last set in a game this computer hosted. The next hosted game's lobby starts with it. `Auto`: the CPU speed test's answer. A number above 16 counts as 16; any other text is `Auto`. A pick on another computer's server is not saved. |
 | `Single Player Bot Slots` | `Auto`, `0` to `16` | `Auto` | The same, for single player, where the value only sets when the lobby warns. |
 
 ## The client's [HOSTING] keys
 
 A game hosted from the client takes Bot Hosts as a dedicated server does.
+On Windows, macOS and Linux it also runs the CPU speed test when its lobby
+opens and no result is stored, as a dedicated server does, and the lobby
+warns when Server max bots goes past the result.
 The client keeps the settings of its Hosting tab in these keys of the
 `[HOSTING]` section, reads them when it starts and writes them when they
 change. Each hosted game applies them when it starts. The `[HOSTING]`
@@ -196,9 +200,11 @@ are in `src/bolo/internal/bot_host_guard.h`.
 - A client built with `WINBOLO_BOTHOST_OFFICIAL_ONLY` (a CMake option, `ON`
   by default; see [BUILDING.md](BUILDING.md#bot-hosts)) runs only the
   brains installed with the game in its Bot Host. The host takes no brain
-  file from a server. It runs a server's bot only when the server's brain
-  is the same, file for file (checked with SHA-256), as the brain in its
-  own install; for any other brain it offers 0 slots. The game passes the
+  file from a server. With `-bothost-code custom` on the server it runs a
+  bot only when the server's brain is the same, file for file (checked with
+  SHA-256), as the brain in its own install. With `official` it may also
+  run its own installed brain for a bot of the server's default brain (see
+  `-bothost-code` below). The game passes the
   rule to its child (`--official-only`). The `WinBoloBotHost` program run
   by a server owner is never built with the rule: the server's
   `-bothost-code` says what it may take.
@@ -212,8 +218,15 @@ are in `src/bolo/internal/bot_host_guard.h`.
   [How a brain or scenario becomes official](#how-a-brain-or-scenario-becomes-official).
 - The server's `-bothost-code official|custom` (`official` by default; for
   a game hosted from the client, the `Bot Host Code` key above):
-  `official` sends no brain file to any Bot Host, and a bot runs on a host
-  only when the host's own install holds its brain, file for file.
+  `official` sends no brain file to any Bot Host; each host runs the brains
+  of its own install. A bot of the server's default brain runs on a host
+  with the host's copy of that brain, also when the copy is a different
+  version, or with the host's own default brain when that brain is not
+  installed there. The lobby shows a line under the host's name in both
+  cases. A bot that was given another brain (in the lobby, by a scenario or
+  by `-bot-init`) runs on a host only when the host's install holds that
+  brain, file for file; otherwise it stays on the server. The server's own
+  Bot Host child always needs the brain file for file.
   `custom` lets the hosts download the server's brain files. A player's
   built-in host built with `WINBOLO_BOTHOST_OFFICIAL_ONLY` still takes
   none.
@@ -486,7 +499,7 @@ bot on the server past its own slots, and a bot of a server over its slots
 good Bot Host with a slot. No bot is ever held for lack of a slot: with no
 such host, every bot runs on the server, as without Bot Hosts. At the step
 the server goes over its slots, the players and the spectators see one
-newswire line: "The server is running 6 bots but has only 3 bot slots. Bots
+newswire line: "The server is running 6 bots but has room for only 3. Bots
 might play worse." The game log records the same line. It comes again only
 after the server was back to its slots or under. While the server's own Bot
 Host child is linked, the server's process is not held to its slots: a bot

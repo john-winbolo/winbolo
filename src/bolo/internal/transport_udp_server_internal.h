@@ -423,14 +423,13 @@ typedef struct {
     /* Brain b's PACK_REQ was taken for the current list: a repeat is
      * dropped. */
     bool     packReqSeen[BRAIN_SYNC_MAX_BRAINS];
-    /* CTRL_BOT_HOST_BRAIN_NOTE from the host in release mode: brainNoteHave
-     * once one came (an older host never sends one). brainNote is a
-     * BOT_HOST_BRAIN_NOTE_*, brainNoteName the brain it runs. Any note but
-     * NONE says the host runs its own installed brain for a bot whose brain
-     * is not in place there. */
-    bool     brainNoteHave;
-    uint8_t  brainNote;
-    char     brainNoteName[BOT_HOST_BRAIN_NAME_LEN];
+    /* CTRL_BOT_HOST_BRAIN_NOTE from the host in release mode, for each brain
+     * of the current list: brainNoteHave once one came (an older host never
+     * sends one), brainNote its BOT_HOST_BRAIN_NOTE_*, brainNoteName the
+     * brain the host runs for it. */
+    bool     brainNoteHave[BRAIN_SYNC_MAX_BRAINS];
+    uint8_t  brainNote[BRAIN_SYNC_MAX_BRAINS];
+    char     brainNoteName[BRAIN_SYNC_MAX_BRAINS][BOT_HOST_BRAIN_NAME_LEN];
     /* The stream being sent: its brain, its bitmap, the next file to look
      * at, the piece count, and the file being read into it. */
     BrainPackWriter *packW;
@@ -1170,6 +1169,10 @@ void serverBotHostMachineKnownForTest(int h);
 /* Tests only: whether seat s may run on Bot Host h now, from the seat's
  * kept fit info (bot_host_guard.h). */
 bool serverBotHostSeatMayRunForTest(struct ServerSim *sim, int s, int h);
+/* Tests only: evt as if it came from Bot Host h on its control channel,
+ * encoded and decoded as on the wire. */
+void serverBotHostControlForTest(struct ServerSim *sim, int h,
+                                 const ControlEvent *evt);
 /* How many times a seat's fit info (where it may run) was built since the
  * last serverBotHostsReset. */
 unsigned serverBotHostFitBuilds(void);

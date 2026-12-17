@@ -333,11 +333,11 @@ int run_bot_host_reserve_clamp(void) {
     UT_ASSERT(botHostReserveClamp(76) == BOT_HOST_RESERVE_MAX);
     UT_ASSERT(botHostReserveClamp(100) == 75);
     UT_ASSERT(botHostReserveClamp(1000) == 75);
-    UT_ASSERT(botHostReserveParse(NULL) == BOT_HOST_RESERVE_DEFAULT);
-    UT_ASSERT(botHostReserveParse("") == 25);
-    UT_ASSERT(botHostReserveParse("Auto") == 25);
-    UT_ASSERT(botHostReserveParse("30%") == 25);
-    UT_ASSERT(botHostReserveParse("-5") == 25);
+    UT_ASSERT(botHostReserveParse(NULL) == 0);
+    UT_ASSERT(botHostReserveParse("") == 0);
+    UT_ASSERT(botHostReserveParse("Auto") == 0);
+    UT_ASSERT(botHostReserveParse("30%") == 0);
+    UT_ASSERT(botHostReserveParse("-5") == 0);
     UT_ASSERT(botHostReserveParse("40") == 40);
     UT_ASSERT(botHostReserveParse("2") == 5);
     UT_ASSERT(botHostReserveParse("99") == 75);
@@ -369,12 +369,6 @@ int run_bot_host_reserve_choice(void) {
     UT_ASSERT(botHostReserveFor(false, true, 0, 25, 30) == 0);
     /* Not a percent: none. */
     UT_ASSERT(botHostReserveFor(true, true, 0xFF, 25, 30) == 25);
-    /* The lobby's orange warning: the bots run, or Max bots, over fits. */
-    UT_ASSERT(!botHostRowOverFits(2, 4, -1));
-    UT_ASSERT(!botHostRowOverFits(2, 4, 4));
-    UT_ASSERT(botHostRowOverFits(2, 5, 4));
-    UT_ASSERT(botHostRowOverFits(5, 0, 4));
-    UT_ASSERT(!botHostRowOverFits(0, 0, 0));
     return 0;
 }
 
