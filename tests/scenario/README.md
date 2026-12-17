@@ -182,6 +182,43 @@ The matches are written into the arena's log. The `blitz_safety_*` arenas
 use this. Note: the server writes no session below 30 GiB free on the drive
 of `debug_sessions`, and the check then fails.
 
+`print2=` asks only whether a line is there. A `log` line asks what the old
+python drivers asked of print2: on which bot, at which tick, with which
+numbers, and next to which other line. One check goes on each line:
+
+```
+-- GATE: log <mode> [id=<name>] [bot=<n,n|*>] [first] [tick=<a>..<b>]
+--       /<re>/ [until /<re>/] [with|withbot|withany /<re>/]...
+--       [each /<re>/] [count<op><n> | distinct(<name>)<op><n>] [where <expr>]
+```
+
+- `expect` needs at least one hit. `forbid` needs none. `every` needs every
+  main line to be a hit.
+- The main `/<re>/` is searched in each line of the named bots'
+  `print2_bot<N>.log`. Its named groups `(?P<x>...)` become names in `where`,
+  and a group that reads as a number is a number.
+- `tick=a..b` and `until /re/` cut the main lines by brain tick. The tick is
+  read from the log's `===TICK N===` markers. `first` keeps the first main
+  line per bot that is left.
+- `with` joins a line of the same bot at the same tick. `withbot` joins one of
+  the same bot at any tick. `withany` joins one of any bot, and gives `jbot`
+  and `jtick`. `each` walks every match inside the last line, such as the
+  objects of an `ENGINE_DUMP`.
+- `where` is a Python expression over the names, `bot`, `tick` and `line`. It
+  can use `abs min max len int float str`, `hexint`, `words`, `dist` (straight
+  line) and `mdist` (Manhattan).
+- A check too long for one line continues on `-- GATE: + <more>`. Write a
+  slash inside a regex as `\/`.
+
+Log checks also turn on `-brain-debug`. A PASS from `VERDICT_CHECK` becomes a
+FAIL when any check fails. It also fails when there is no session, or a named
+bot has no log or no `===TICK` marker; the message then says "log checks need
+-brain-debug". A Lua error in a named bot's log fails it too. Each check writes
+a `[gate] log ok|FAIL <id>: ...` line into the arena's log. An arena that
+only has log checks still needs a `VERDICT_CHECK`, one that says the round
+ran. The `blitz_contested_*` arenas use this. The full syntax is in the docstring of `run_gate.py`, and
+`test_run_gate.py` checks the parser and the evaluator.
+
 ## Traps, all of them paid for once already
 
 **`io` is not in the sandbox**, and neither is `os.getenv`. Every arena that

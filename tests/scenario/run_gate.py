@@ -90,6 +90,61 @@ does the same on the session's brain recording (brainrec.btr, gzip): each
 item must be in its bytes, for what the brain records but does not print
 (the pool rows' terms, for one).
 
+LOG CHECKS. print2= asks "is this line anywhere". A `log` GATE line asks
+more, the way the old python drivers read print2: on which bot, at which
+tick, with which numbers, and beside which other line. One check per line:
+
+    -- GATE: log <mode> [id=<name>] [bot=<n,n|*>] [first] [tick=<a>..<b>]
+    --       /<re>/ [until /<re>/] [with|withbot|withany /<re>/]...
+    --       [each /<re>/] [count<op><n> | distinct(<name>)<op><n>]
+    --       [where <expr>]
+
+A check too long for one line goes on with `-- GATE: + <more words>`.
+A regular expression sits between slashes and may hold spaces; write a
+slash inside one as `\/`. The words, in this order of work:
+
+  /<re>/      the MAIN pattern, searched in each line of the named bots'
+              print2_bot<N>.log (bot=* or no bot= reads every log). Its
+              named groups (?P<x>...) become names in the expression;
+              a group that reads as a number is a number.
+  tick=a..b   only main lines whose brain tick (the log's ===TICK N===
+              marker) is in [a,b].
+  until /re/  only main lines before the tick of the first line of the
+              same bot that matches <re> (no such line: no limit).
+  first       only the first main line per bot that is left.
+  with /re/   joins a line of the same bot at the same tick,
+  withbot /re/   a line of the same bot at any tick,
+  withany /re/   a line of any bot at any tick. A join's named groups
+              join the names; a name in two patterns must hold the same
+              value. `jbot` and `jtick` are the joined line's bot and tick.
+  each /re/   every match of <re> inside the last line matched (the main
+              line, or the last joined one) -- the objects of an
+              ENGINE_DUMP line, say.
+  where <expr>  the rest of the line: a Python expression over the
+              names, `bot`, `tick`, `line` (the main line's text), `jbot`
+              and `jtick`, with and/or/not, comparisons, `in`, + - * / %
+              & and the functions abs min max len int float str
+              hexint(s) (hex digits to a number), words(s) (split on
+              spaces), dist(x1,y1,x2,y2) (straight line, tiles) and
+              mdist(x1,y1,x2,y2) (Manhattan, tiles).
+
+A main line is a HIT when at least one way of filling the joins and each
+gives `where` true (no where: true). The modes:
+
+  expect    at least one hit; with count<op><n> the number of hits must
+            meet it, with distinct(x)<op><n> the number of different values
+            of x over all hits must.
+  forbid    no hit at all.
+  every     every main line left after the filters is a hit (no main
+            line: nothing to fail).
+
+Any of these switches -brain-debug on, as print2= does. A PASS becomes a
+FAIL when any check fails, when a bot a check names has no print2 log or no
+===TICK marker in it (the message says "log checks need -brain-debug"),
+and when a named bot's log has a Lua error in it. Each check writes one
+"[gate] log ok|FAIL <id> ..." line into the arena's log, with the first
+hit or the first line that broke it.
+
 USAGE, from the repo root, where <dir> is the build directory holding
 WinBoloDS (left out, it is build-own):
 
@@ -242,11 +297,21 @@ def gate_options(name):
     opts = dict(DEFAULTS)
     opts["skip"] = None
     opts["expect"] = None
+    opts["log"] = []
     path = os.path.join(HERE, name + ".scenario.lua")
     with open(path, encoding="utf-8", errors="replace") as f:
         for line in f:
             m = GATE_RE.match(line)
             if not m:
+                continue
+            body = m.group(1).strip()
+            # LOG CHECKS: a line of their own, read by parse_log_check.
+            if body.startswith("log ") or body == "log":
+                opts["log"].append(body[3:].strip())
+                continue
+            if body.startswith("+"):
+                if opts["log"]:
+                    opts["log"][-1] += " " + body[1:].strip()
                 continue
             # A GATE line is read left to right. A `key=value` word starts a
             # new key; every word after it belongs to that key's value, so a
@@ -269,6 +334,391 @@ def gate_options(name):
                 elif last is not None:
                     opts[last] += " " + word
     return opts
+
+
+# ── Log checks ──────────────────────────────────────────────────────────
+# The `-- GATE: log ...` lines; the syntax is in the docstring at the top.
+
+LOG_MODES = ("expect", "forbid", "every")
+LOG_JOINS = ("with", "withbot", "withany")
+TICK_MARK_RE = re.compile(r"^===TICK (\d+)===")
+# The old drivers' Lua error test on a print2 log (blitz_contested_test.py).
+LUA_ERR_RE = re.compile(r"(?:stack traceback|attempt to (?:index|call|compare"
+                        r"|perform|concatenate)|\.lua:\d+: )")
+COUNT_RE = re.compile(r"^(count|distinct\((\w+)\))(==|!=|<=|>=|<|>)(\d+)$")
+NUM_RE = re.compile(r"^-?\d+$")
+FLOAT_RE = re.compile(r"^-?(\d+\.\d*|\.\d+)$")
+
+
+class LogCheckError(ValueError):
+    pass
+
+
+def _read_regex(text, i):
+    """The /.../ starting at text[i]; returns (pattern, index after it)."""
+    j = i + 1
+    out = []
+    while j < len(text):
+        c = text[j]
+        if c == "\\" and j + 1 < len(text):
+            if text[j + 1] == "/":
+                out.append("/")
+            else:
+                out.append(text[j:j + 2])
+            j += 2
+            continue
+        if c == "/":
+            return "".join(out), j + 1
+        out.append(c)
+        j += 1
+    raise LogCheckError("unclosed /regex/ in: " + text)
+
+
+def parse_log_check(text):
+    """One log check, as a dict. Raises LogCheckError on a bad line."""
+    import ast
+    chk = {"src": text, "mode": None, "id": None, "bots": None,
+           "first": False, "tick": None, "main": None, "until": None,
+           "steps": [], "count": None, "where": None, "where_code": None}
+    i, n = 0, len(text)
+    pending = None              # a keyword that wants a /regex/ next
+    while i < n:
+        if text[i].isspace():
+            i += 1
+            continue
+        if text[i] == "/":
+            rx, i = _read_regex(text, i)
+            try:
+                crx = re.compile(rx)
+            except re.error as e:
+                raise LogCheckError("bad regex /%s/: %s" % (rx, e))
+            if pending is None:
+                if chk["main"] is not None:
+                    raise LogCheckError("two main patterns in: " + text)
+                chk["main"] = crx
+            elif pending == "until":
+                chk["until"] = crx
+            else:
+                chk["steps"].append((pending, crx))
+            pending = None
+            continue
+        j = i
+        while j < n and not text[j].isspace():
+            j += 1
+        word = text[i:j]
+        if pending is not None:
+            raise LogCheckError("%s wants a /regex/, got %r" % (pending, word))
+        if word == "where":
+            chk["where"] = text[j:].strip()
+            break
+        i = j
+        if chk["mode"] is None:
+            if word not in LOG_MODES:
+                raise LogCheckError("a log check starts with one of %s, not %r"
+                                    % ("/".join(LOG_MODES), word))
+            chk["mode"] = word
+        elif word.startswith("id="):
+            chk["id"] = word[3:]
+        elif word.startswith("bot="):
+            v = word[4:]
+            if v != "*":
+                try:
+                    chk["bots"] = [int(x) for x in v.split(",") if x]
+                except ValueError:
+                    raise LogCheckError("bad bot= list %r" % v)
+        elif word == "first":
+            chk["first"] = True
+        elif word.startswith("tick="):
+            m = re.match(r"^tick=(\d*)\.\.(\d*)$", word)
+            if not m:
+                raise LogCheckError("tick= takes a..b, got %r" % word)
+            chk["tick"] = (int(m.group(1)) if m.group(1) else None,
+                           int(m.group(2)) if m.group(2) else None)
+        elif word in LOG_JOINS or word in ("each", "until"):
+            pending = word
+        elif COUNT_RE.match(word):
+            m = COUNT_RE.match(word)
+            chk["count"] = (m.group(2), m.group(3), int(m.group(4)))
+        else:
+            raise LogCheckError("unknown word %r in log check: %s" % (word, text))
+    if pending is not None:
+        raise LogCheckError("%s with no /regex/ after it" % pending)
+    if chk["mode"] is None or chk["main"] is None:
+        raise LogCheckError("a log check needs a mode and a /main regex/: " + text)
+    if chk["count"] is not None and chk["mode"] != "expect":
+        raise LogCheckError("count / distinct goes with expect only")
+    if chk["where"]:
+        try:
+            tree = ast.parse(chk["where"], mode="eval")
+        except SyntaxError as e:
+            raise LogCheckError("bad where expression %r: %s" % (chk["where"], e))
+        _check_ast(tree)
+        chk["where_code"] = compile(tree, "<where>", "eval")
+    if chk["id"] is None:
+        chk["id"] = text[:40]
+    return chk
+
+
+def _hexint(v):
+    return int(str(v), 16)
+
+
+def _dist(x1, y1, x2, y2):
+    return ((x1 - x2) ** 2 + (y1 - y2) ** 2) ** 0.5
+
+
+def _mdist(x1, y1, x2, y2):
+    return abs(x1 - x2) + abs(y1 - y2)
+
+
+def _words(v):
+    return str(v).split() if v is not None else []
+
+
+WHERE_FUNCS = {"abs": abs, "min": min, "max": max, "len": len, "int": int,
+               "float": float, "str": str, "hexint": _hexint, "dist": _dist,
+               "mdist": _mdist, "words": _words}
+
+
+def _check_ast(tree):
+    """Only plain expressions: no attributes, no lambdas, no calls but ours."""
+    import ast
+    ok = (ast.Expression, ast.BoolOp, ast.And, ast.Or, ast.UnaryOp, ast.Not,
+          ast.USub, ast.UAdd, ast.BinOp, ast.Add, ast.Sub, ast.Mult, ast.Div,
+          ast.Mod, ast.BitAnd, ast.BitOr, ast.Compare, ast.Eq, ast.NotEq,
+          ast.Lt, ast.LtE, ast.Gt, ast.GtE, ast.In, ast.NotIn, ast.Name,
+          ast.Load, ast.Constant, ast.Tuple, ast.List, ast.Call, ast.IfExp,
+          ast.Subscript, ast.Index if hasattr(ast, "Index") else ast.Constant)
+    for node in ast.walk(tree):
+        if not isinstance(node, ok):
+            raise LogCheckError("where: %s is not allowed"
+                                % type(node).__name__)
+        if isinstance(node, ast.Call):
+            if not (isinstance(node.func, ast.Name)
+                    and node.func.id in WHERE_FUNCS) or node.keywords:
+                raise LogCheckError("where: only the functions %s may be called"
+                                    % ", ".join(sorted(WHERE_FUNCS)))
+        if isinstance(node, ast.Name) and node.id.startswith("_"):
+            raise LogCheckError("where: name %r is not allowed" % node.id)
+
+
+def _value(s):
+    if s is None:
+        return None
+    if NUM_RE.match(s):
+        return int(s)
+    if FLOAT_RE.match(s):
+        return float(s)
+    return s
+
+
+def _caps(m):
+    return {k: _value(v) for k, v in m.groupdict().items()}
+
+
+def _merge(a, b):
+    """a and b joined, or None when a shared name differs."""
+    out = dict(a)
+    for k, v in b.items():
+        if k in out and out[k] != v:
+            return None
+        out[k] = v
+    return out
+
+
+class BotLogs(object):
+    """Every bot's print2 lines as (tick, text), and the regex matches over
+    them, cached by pattern."""
+
+    def __init__(self, logs):
+        # logs: {bot: [text, ...]} -- the text of each session part, in order
+        self.lines = {}
+        for bot, texts in logs.items():
+            rows, tick = [], -1
+            for text in texts:
+                for ln in text.splitlines():
+                    m = TICK_MARK_RE.match(ln)
+                    if m:
+                        tick = int(m.group(1))
+                    rows.append((tick, ln))
+            self.lines[bot] = rows
+        self._cache = {}
+
+    def bots(self):
+        return sorted(self.lines)
+
+    def matches(self, rx, bot):
+        """[(index, tick, match)] of rx in bot's lines."""
+        key = (rx.pattern, bot)
+        got = self._cache.get(key)
+        if got is None:
+            got = []
+            for i, (tick, ln) in enumerate(self.lines.get(bot, [])):
+                m = rx.search(ln)
+                if m:
+                    got.append((i, tick, m))
+            self._cache[key] = got
+        return got
+
+    def by_tick(self, rx, bot):
+        key = ("T", rx.pattern, bot)
+        got = self._cache.get(key)
+        if got is None:
+            got = {}
+            for row in self.matches(rx, bot):
+                got.setdefault(row[1], []).append(row)
+            self._cache[key] = got
+        return got
+
+    def text(self, bot, i):
+        return self.lines[bot][i][1]
+
+
+def _bindings(chk, logs, bot, idx, tick, m):
+    """Every way of filling chk's joins and each for one main line."""
+    base = _caps(m)
+    base.update(bot=bot, tick=tick, line=logs.text(bot, idx).strip())
+    states = [(base, bot, idx)]        # binding, bot of last line, its index
+    for kind, rx in chk["steps"]:
+        nxt = []
+        for b, lb, li in states:
+            if kind == "each":
+                for em in rx.finditer(logs.text(lb, li)):
+                    c = _merge(b, _caps(em))
+                    if c is not None:
+                        nxt.append((c, lb, li))
+                continue
+            if kind == "with":
+                cands = [(bot, r) for r in logs.by_tick(rx, bot).get(tick, [])]
+            elif kind == "withbot":
+                cands = [(bot, r) for r in logs.matches(rx, bot)]
+            else:
+                cands = [(ob, r) for ob in logs.bots()
+                         for r in logs.matches(rx, ob)]
+            for ob, (oi, ot, om) in cands:
+                c = _merge(b, _caps(om))
+                if c is None:
+                    continue
+                c["jbot"], c["jtick"] = ob, ot
+                nxt.append((c, ob, oi))
+        states = nxt
+        if not states:
+            break
+    return [s[0] for s in states]
+
+
+def _where(chk, b):
+    if chk["where_code"] is None:
+        return True
+    env = dict(WHERE_FUNCS)
+    env.update(b)
+    try:
+        return bool(eval(chk["where_code"], {"__builtins__": {}}, env))
+    except Exception as e:  # noqa: BLE001 - reported, never swallowed
+        raise LogCheckError("where %r on bot%s t=%s: %s: %s"
+                            % (chk["where"], b.get("bot"), b.get("tick"),
+                               type(e).__name__, e))
+
+
+def _cmp(a, op, b):
+    return {"==": a == b, "!=": a != b, "<=": a <= b, ">=": a >= b,
+            "<": a < b, ">": a > b}[op]
+
+
+def eval_log_check(chk, logs):
+    """(ok, message) for one parsed check against BotLogs."""
+    bots = chk["bots"] if chk["bots"] is not None else logs.bots()
+    mains = []
+    for bot in bots:
+        rows = logs.matches(chk["main"], bot)
+        if chk["tick"] is not None:
+            lo, hi = chk["tick"]
+            rows = [r for r in rows if (lo is None or r[1] >= lo)
+                    and (hi is None or r[1] <= hi)]
+        if chk["until"] is not None:
+            stop = logs.matches(chk["until"], bot)
+            if stop:
+                rows = [r for r in rows if r[1] < stop[0][1]]
+        if chk["first"]:
+            rows = rows[:1]
+        mains.extend((bot, r) for r in rows)
+    hits, misses, values = [], [], set()
+    for bot, (idx, tick, m) in mains:
+        good = [b for b in _bindings(chk, logs, bot, idx, tick, m)
+                if _where(chk, b)]
+        if good:
+            hits.append((bot, tick, idx))
+            if chk["count"] and chk["count"][0]:
+                name = chk["count"][0]
+                for b in good:
+                    if name not in b:
+                        raise LogCheckError("distinct(%s): no such name" % name)
+                    values.add(b[name])
+        else:
+            misses.append((bot, tick, idx))
+
+    def show(row):
+        bot, tick, idx = row
+        return "bot%d t=%d: %s" % (bot, tick, logs.text(bot, idx).strip()[:220])
+
+    mode = chk["mode"]
+    if mode == "forbid":
+        if hits:
+            return False, "%d forbidden line(s), first %s" % (len(hits), show(hits[0]))
+        return True, "none of %d line(s) matched" % len(mains)
+    if mode == "every":
+        if misses:
+            return False, ("%d of %d line(s) fail it, first %s"
+                           % (len(misses), len(mains), show(misses[0])))
+        return True, "all %d line(s) hold" % len(mains)
+    # expect
+    if chk["count"] is None:
+        if not hits:
+            return False, ("no line matched (%d main line(s) before the "
+                           "joins and where)" % len(mains))
+        return True, "%d hit(s), first %s" % (len(hits), show(hits[0]))
+    name, op, want = chk["count"]
+    got = len(values) if name else len(hits)
+    what = ("distinct(%s)=%d %s" % (name, got, sorted(values, key=str)[:6])
+            if name else "count=%d" % got)
+    ok = _cmp(got, op, want)
+    first = (", first " + show(hits[0])) if hits else ""
+    return ok, "%s, wanted %s%d%s" % (what, op, want, first)
+
+
+def run_log_checks(checks, logs):
+    """[(id, ok, message)], plus the sanity rows the old drivers ran first.
+
+    `checks` are parsed checks; `logs` is BotLogs. A bot a check names must
+    have a log with ===TICK markers in it and no Lua error."""
+    out = []
+    named = set()
+    for c in checks:
+        if c["bots"] is not None:
+            named.update(c["bots"])
+    if not logs.bots():
+        return [("logs", False, "no print2 logs: log checks need -brain-debug")]
+    for bot in sorted(named):
+        rows = logs.lines.get(bot)
+        if rows is None:
+            out.append(("bot%d" % bot, False, "no print2_bot%d log: log "
+                        "checks need -brain-debug" % bot))
+            continue
+        if not any(TICK_MARK_RE.match(ln) for _, ln in rows):
+            out.append(("bot%d" % bot, False, "print2_bot%d has no ===TICK "
+                        "marker: the bot never thought" % bot))
+            continue
+        err = next((ln for _, ln in rows if LUA_ERR_RE.search(ln)), None)
+        if err is not None:
+            out.append(("bot%d" % bot, False, "Lua error in print2_bot%d: %s"
+                        % (bot, err.strip()[:200])))
+    for c in checks:
+        try:
+            ok, msg = eval_log_check(c, logs)
+        except LogCheckError as e:
+            ok, msg = False, str(e)
+        out.append((c["id"], ok, msg))
+    return out
 
 
 # ── The test brains ───────────────────────────────────────────
@@ -346,6 +796,13 @@ class Job(object):
         self.build_dir = None
         self.label = None        # debug-session label (print2= arenas)
         self.sessions_before = set()
+        # LOG CHECKS, parsed now so a bad line stops the run before it starts.
+        self.log_checks = []
+        for text in opts.get("log") or []:
+            try:
+                self.log_checks.append(parse_log_check(text))
+            except LogCheckError as e:
+                sys.exit("%s: bad GATE log line: %s" % (name, e))
 
     def prepare(self):
         self.work = tempfile.mkdtemp(prefix="scngate_" + self.name + "_")
@@ -498,7 +955,7 @@ class Job(object):
 
     def wants_print2(self):
         return bool(self.opts.get("print2") or self.opts.get("print2_not")
-                    or self.opts.get("brainrec"))
+                    or self.opts.get("brainrec") or self.log_checks)
 
     def session_dirs(self):
         d = os.path.join(self.build_dir, "debug_sessions")
@@ -534,9 +991,10 @@ class Job(object):
                     found.add(w)
         return found
 
-    def print2_lines(self):
-        """(session file, line number, text) of every print2 line of the round.
-        A file that cannot be read goes into self.read_errors."""
+    def print2_files(self):
+        """(session file, bot, text) of every print2 log of the round, the
+        session parts in order. A file that cannot be read goes into
+        self.read_errors."""
         base = os.path.join(self.build_dir, "debug_sessions")
         self.read_errors = []
         for n in self.new_sessions():
@@ -561,8 +1019,38 @@ class Job(object):
                             .decode("utf-8", "replace")
                 else:
                     continue
-                for i, ln in enumerate(text.splitlines(), 1):
-                    yield os.path.join(n, f), i, ln
+                m = re.match(r"print2_bot(\d+)", f)
+                yield os.path.join(n, f), (int(m.group(1)) if m else -1), text
+
+    def print2_lines(self):
+        """(session file, line number, text) of every print2 line of the round."""
+        for where, _bot, text in self.print2_files():
+            for i, ln in enumerate(text.splitlines(), 1):
+                yield where, i, ln
+
+    def check_logs(self):
+        """LOG CHECKS: a PASS turns into a FAIL on any failed check."""
+        logs = {}
+        for _where, bot, text in self.print2_files():
+            logs.setdefault(bot, []).append(text)
+        rows = []
+        if not self.new_sessions():
+            rows.append(("session", False, "no debug session with label %s: "
+                         "log checks need -brain-debug" % self.label))
+        for e in self.read_errors:
+            rows.append(("read", False, e))
+        rows += run_log_checks(self.log_checks, BotLogs(logs))
+        bad = []
+        with open(self.log_path, "a", encoding="utf-8", errors="replace") as log:
+            for cid, ok, msg in rows:
+                log.write("[gate] log %s %s: %s\n" % ("ok" if ok else "FAIL", cid, msg))
+                if not ok:
+                    bad.append("%s: %s" % (cid, msg))
+        self.log_results = rows
+        if bad and self.verdict == "PASS":
+            self.verdict = "FAIL"
+            self.why = "log " + "; ".join(bad)
+
 
     def check_print2(self):
         """THE BRAIN'S OWN LINES: a PASS turns into a FAIL on a missing line."""
@@ -625,6 +1113,8 @@ class Job(object):
         self.read_verdict()
         if self.wants_print2():
             self.check_print2()
+        if self.log_checks:
+            self.check_logs()
         if self.work and os.path.isdir(self.work):
             shutil.rmtree(self.work, ignore_errors=True)
         unstage_tutorials(self.staged)
