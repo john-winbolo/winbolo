@@ -138,8 +138,10 @@ static uint32_t s_startTick;
 static uint32_t s_seq;
 /* cleardebug runs; each host is told once. */
 static uint32_t s_clearGen;
-/* The last run's id: random and never 0, so it differs from every
- * earlier run's, also after a restart of this server. */
+/* The last run's id: random, never 0 and never the run before's, so a
+ * host that acted on an earlier run (also one before a restart of this
+ * server) clears again; two runs share an id by chance about once in
+ * 4 billion. */
 static uint32_t s_clearId;
 /* The blocks opened to each host (by name and kind): a host may upload
  * only those. */
