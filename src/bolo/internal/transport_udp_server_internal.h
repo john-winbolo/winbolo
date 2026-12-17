@@ -1199,12 +1199,12 @@ void serverBotHostPlaceStepForTest(struct ServerSim *sim, int st);
 /* Tests only: the slot floors of the server and every Bot Host, worked out
  * as serverServiceBotHosts does each tick. */
 void serverBotHostUpdateFloorsForTest(struct ServerSim *sim);
+/* Tests only: one tick of the players' Bot Host tickets. */
+void serverBotHostServiceTicketsForTest(struct ServerSim *sim);
 /* Tests only: the same-computer salt rounds sent so far; ask for a round
  * (as a join, lobby or game start does); one tick of the rounds and the
  * groups, as serverServiceBotHosts runs it; whether Bot Host h's group is
  * known. */
-/* Tests only: one tick of the players' Bot Host tickets. */
-void serverBotHostServiceTicketsForTest(struct ServerSim *sim);
 uint32_t serverBotHostSaltRoundsForTest(void);
 void serverBotHostMachineRoundForTest(const char *why);
 void serverBotHostMachineTickForTest(void);
