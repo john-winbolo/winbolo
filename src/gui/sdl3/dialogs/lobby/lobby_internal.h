@@ -581,6 +581,13 @@ void lobbySendSetting(ClientSim *cs,
  * colour. autoItem, when not NULL, is a first item (Auto: the brain's
  * answer, as in Settings > Network), shown as chosen when autoNow; picking
  * it returns LOBBY_SLOTS_PICKED_AUTO. */
+/* The Server max bots row of the Server Settings: its label and box.
+ * Also drawn on the server's row of the Bot Hosts group while
+ * lobbyServerBotsEditable. */
+void lobbyRenderServerBotSlotsRow(ClientSim *cs, bool mayEdit);
+/* True when this player may change the Server max bots now: the host, an
+ * open lobby or an admin, and -botcapacity did not set it. */
+bool lobbyServerBotsEditable(ClientSim *cs, int myPlayerNum);
 #define LOBBY_SLOTS_PICKED_AUTO (-2)
 int lobbyBotSlotsCombo(const char *id, int value, const char *preview,
                        int recommended, bool editable, const char *tip,

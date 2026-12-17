@@ -6898,6 +6898,8 @@ set(_unit_test_names
     bot_host_max_saved
     bot_host_server_slots_saved
     bot_host_max_zero_no_host
+    bot_host_reserve_clamp
+    bot_host_reserve_choice
     bot_host_dyn_raise_rule
     bot_host_dyn_under_reserve
     bot_host_dyn_carry

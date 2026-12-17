@@ -177,6 +177,11 @@ static bool     embedRefused;
  * the client's main thread (botHostInprocSetMax), read by the host's
  * thread. */
 static SDL_AtomicInt embedMaxPlus1;
+/* The player's Keep CPU free, in percent (bothost_optout.h); 0: none
+ * picked, so the server keeps its -bothost-client-reserve-pct. Set by the
+ * client's main thread (botHostInprocSetReserve), read by the host's
+ * thread, which sends it with its dynamic slots answer. */
+static SDL_AtomicInt embedReservePct;
 /* WINBOLO_BOTHOST_OFFICIAL_ONLY (a CMake option, on by default): the Bot
  * Host inside a client runs only the brains of its own install, checked
  * file by file with SHA-256. No brain file is taken from a server; a brain
@@ -912,8 +917,9 @@ static void ctlSendSlots(HostServer *sv, uint8_t refuseSeat, uint16_t refuseGen)
 
 /* The dynamic slots answer, packed to see a change: start, ceiling,
  * reserve and the brain's less capacity top (0 none). The host inside a
- * client leaves start and reserve to the server (-bothost-client-start,
- * -bothost-client-reserve-pct). */
+ * client leaves its start to the server (-bothost-client-start), and sends
+ * the player's Keep CPU free as its reserve; with none picked it leaves
+ * that to the server too (-bothost-client-reserve-pct). */
 static void hostLimits(uint8_t *start, uint8_t *ceiling, uint8_t *reserve,
                        uint8_t *less) {
     int c = hostStopped() ? 0 : hostCeiling();
@@ -922,8 +928,9 @@ static void hostLimits(uint8_t *start, uint8_t *ceiling, uint8_t *reserve,
                               optSlotsLess <= BOT_HOST_MAX_SLOTS
                           ? optSlotsLess : 0);
     if (HOST_EMBED) {
+        int keep = SDL_GetAtomicInt(&embedReservePct);
         *start = (uint8_t)BOT_HOST_LIMIT_NONE;
-        *reserve = (uint8_t)BOT_HOST_LIMIT_NONE;
+        *reserve = keep > 0 ? (uint8_t)keep : (uint8_t)BOT_HOST_LIMIT_NONE;
     } else {
         *start = (uint8_t)(optSlots < c ? optSlots : c);
         *reserve = (uint8_t)optCpuReserve;
@@ -4189,6 +4196,18 @@ void botHostInprocSetMax(int max) {
 
 int botHostEmbedGetMax(void) {
     return SDL_GetAtomicInt(&embedMaxPlus1) - 1;
+}
+
+void botHostInprocSetReserve(int pct) {
+    if (pct > 0) pct = botHostReserveClamp(pct);
+    if (pct < 0) pct = 0;
+    if (SDL_GetAtomicInt(&embedReservePct) == pct) return;
+    SDL_SetAtomicInt(&embedReservePct, pct);
+    /* The host's thread sees the new answer and sends it to each server
+     * that knows dynamic slots. */
+    if (embedThread == NULL) return;
+    HOST_EVENT("[bothost] Bot Host \"%s\": the player set Keep CPU free "
+               "to %d%%", optName, pct);
 }
 
 void botHostEmbedSetClientFrameMs(double ms) {

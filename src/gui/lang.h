@@ -489,6 +489,20 @@
  * installed there */
 #define STR_DLGLOBBY_BOTHOST_BRAIN_DIFFERS_FMT 4715
 #define STR_DLGLOBBY_BOTHOST_BRAIN_MISSING_FMT 4716
+/* A Bot Host row's capacity line ({number} = the bots its CPU estimate
+ * says fit), the bots shown with a Max bots of Dynamic ({number} = the
+ * number it runs up to now) and its mouse-over, and a Bot Host row's line
+ * with its bot count */
+#define STR_DLGLOBBY_BOTHOST_FITS_FMT 4717
+#define STR_DLGLOBBY_BOTHOST_MAX_DYNAMIC_FMT 4718
+#define STR_DLGLOBBY_BOTHOST_MAX_DYNAMIC_TIP 4719
+#define STR_DLGLOBBY_BOTHOST_ROW_BOTS_FMT 4720
+/* The Keep CPU free box of the player's own Bot Host row, and its
+ * mouse-over */
+#define STR_DLGLOBBY_BOTHOST_RESERVE_LABEL 4721
+#define STR_DLGLOBBY_BOTHOST_RESERVE_TIP 4722
+/* The mouse-over of the Bot Hosts group header */
+#define STR_DLGLOBBY_BOTHOSTS_INTRO 4723
 /* The Bot Host inside this client: the lobby line under the Bot Host rows
  * ({number} = bots it runs now, {number2} = bots it can run), and the
  * newswire line when the count changes ({number} = bots it runs now) */

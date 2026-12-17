@@ -1595,6 +1595,8 @@ static uint32_t botHostCpuLastGet(const char *name) {
     return BOT_HOST_CPU_MILLI_UNKNOWN;
 }
 
+static int botHostDynReserve(int i);
+
 static void botHostOnControl(int h, const uint8_t *msg, uint16_t len) {
     BotHostConn *hc = &udpServer.botHosts[h];
     ControlDecodeBodyFn dec;
@@ -1783,6 +1785,9 @@ static void botHostOnControl(int h, const uint8_t *msg, uint16_t len) {
         hc->limCeil = evt.u.botHostLimits.ceiling;
         hc->limReserve = evt.u.botHostLimits.reserve;
         hc->limLess = evt.u.botHostLimits.less;
+        /* A new reserve during a game: the next raise or step down uses
+         * it. The rest of the place's dynamic state stays. */
+        botHostOvr[h + 1].reservePct = (double)botHostDynReserve(h + 1);
         return;
     }
     if (evt.type == CTRL_BOT_HOST_CPU_FREE) {
@@ -2241,17 +2246,18 @@ static void botHostFillCpu(int h, uint8_t cpu, ControlEvent *evt) {
 }
 
 /* The free CPU percent place i (0: the server, h + 1: Bot Host h) tries
- * to keep: a player's computer -bothost-client-reserve-pct, a Bot Host
- * program its --cpu-reserve, else -bothost-raise-reserve-pct. */
+ * to keep: the reserve the host sent (a Bot Host program's --cpu-reserve,
+ * or the Keep CPU free a player picked for their own computer), else a
+ * player's computer -bothost-client-reserve-pct, else
+ * -bothost-raise-reserve-pct (botHostReserveFor). */
 static int botHostDynReserve(int i) {
     const BotHostConn *hc;
     if (i <= 0) return botHostDynRaiseReserve;
     hc = &udpServer.botHosts[i - 1];
-    if (hc->playerHost) return botHostDynClientReserve;
-    if (hc->limHave && hc->limReserve != BOT_HOST_LIMIT_NONE) {
-        return hc->limReserve;
-    }
-    return botHostDynRaiseReserve;
+    return botHostReserveFor(hc->playerHost, hc->limHave,
+                             hc->limReserve == BOT_HOST_LIMIT_NONE
+                                 ? -1 : (int)hc->limReserve,
+                             botHostDynClientReserve, botHostDynRaiseReserve);
 }
 
 /* CTRL_BOT_HOST_ROW_LIMITS of Bot Host h: its Max slots (what it offers),

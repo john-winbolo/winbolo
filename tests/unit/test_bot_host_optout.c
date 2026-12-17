@@ -318,6 +318,66 @@ int run_bot_host_max_zero_no_host(void) {
     return 0;
 }
 
+/* Keep CPU free: the lobby's box gives 5 to 75 in steps of 5, and a saved
+ * value from a hand-edited config is pulled into that range. */
+int run_bot_host_reserve_clamp(void) {
+    UT_ASSERT(botHostReserveClamp(-10) == BOT_HOST_RESERVE_MIN);
+    UT_ASSERT(botHostReserveClamp(0) == 5);
+    UT_ASSERT(botHostReserveClamp(4) == 5);
+    UT_ASSERT(botHostReserveClamp(5) == 5);
+    UT_ASSERT(botHostReserveClamp(7) == 5);
+    UT_ASSERT(botHostReserveClamp(8) == 10);
+    UT_ASSERT(botHostReserveClamp(25) == 25);
+    UT_ASSERT(botHostReserveClamp(74) == 75);
+    UT_ASSERT(botHostReserveClamp(75) == 75);
+    UT_ASSERT(botHostReserveClamp(76) == BOT_HOST_RESERVE_MAX);
+    UT_ASSERT(botHostReserveClamp(100) == 75);
+    UT_ASSERT(botHostReserveClamp(1000) == 75);
+    UT_ASSERT(botHostReserveParse(NULL) == BOT_HOST_RESERVE_DEFAULT);
+    UT_ASSERT(botHostReserveParse("") == 25);
+    UT_ASSERT(botHostReserveParse("Auto") == 25);
+    UT_ASSERT(botHostReserveParse("30%") == 25);
+    UT_ASSERT(botHostReserveParse("-5") == 25);
+    UT_ASSERT(botHostReserveParse("40") == 40);
+    UT_ASSERT(botHostReserveParse("2") == 5);
+    UT_ASSERT(botHostReserveParse("99") == 75);
+    UT_ASSERT(botHostReserveParse("99999999999") == 75);
+    /* Every value the box lists stays as it is. */
+    for (int v = BOT_HOST_RESERVE_MIN; v <= BOT_HOST_RESERVE_MAX;
+         v += BOT_HOST_RESERVE_STEP) {
+        UT_ASSERT(botHostReserveClamp(v) == v);
+    }
+    return 0;
+}
+
+/* The free CPU a place keeps: what the host sent comes first, for a
+ * player's computer too; with none sent, a player's computer gets the
+ * server's -bothost-client-reserve-pct and a Bot Host program the
+ * -bothost-raise-reserve-pct. An older client sends none (0xFF), so its
+ * computer keeps the server's value. */
+int run_bot_host_reserve_choice(void) {
+    /* A player's computer with a Keep CPU free of 40. */
+    UT_ASSERT(botHostReserveFor(true, true, 40, 25, 30) == 40);
+    /* A player's computer that sent none, or no limits at all. */
+    UT_ASSERT(botHostReserveFor(true, true, -1, 25, 30) == 25);
+    UT_ASSERT(botHostReserveFor(true, false, 40, 25, 30) == 25);
+    /* A Bot Host program with --cpu-reserve 10, and with none. */
+    UT_ASSERT(botHostReserveFor(false, true, 10, 25, 30) == 10);
+    UT_ASSERT(botHostReserveFor(false, true, -1, 25, 30) == 30);
+    UT_ASSERT(botHostReserveFor(false, false, 10, 25, 30) == 30);
+    /* A reserve of 0 (a Bot Host program's --keel) is a value. */
+    UT_ASSERT(botHostReserveFor(false, true, 0, 25, 30) == 0);
+    /* Not a percent: none. */
+    UT_ASSERT(botHostReserveFor(true, true, 0xFF, 25, 30) == 25);
+    /* The lobby's orange warning: the bots run, or Max bots, over fits. */
+    UT_ASSERT(!botHostRowOverFits(2, 4, -1));
+    UT_ASSERT(!botHostRowOverFits(2, 4, 4));
+    UT_ASSERT(botHostRowOverFits(2, 5, 4));
+    UT_ASSERT(botHostRowOverFits(5, 0, 4));
+    UT_ASSERT(!botHostRowOverFits(0, 0, 0));
+    return 0;
+}
+
 int run_bot_host_max_saved(void) {
     char path[1024], buf[32];
     char *body;
