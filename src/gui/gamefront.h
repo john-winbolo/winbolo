@@ -986,6 +986,12 @@ void gameFrontShutdownServer(void);
 *********************************************************/
 bool gameFrontHasLocalServer(void);
 
+/* Steps the host bot capacity of a game this client hosts (the CPU speed
+ * test and the bot brain's answer, as WinBoloDS finds its own). Call once
+ * a frame on the main thread, outside the sim mutex. Does nothing in single
+ * player or with no hosted game. */
+void gameFrontPollHostedBotCapacity(void);
+
 /*********************************************************
 *NAME:          gameFrontSetServerPaused
 *PURPOSE:

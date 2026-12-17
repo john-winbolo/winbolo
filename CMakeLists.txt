@@ -2346,6 +2346,9 @@ bolo_apply_include_rules(winbolonet_client runtime_only)
 set(CLIENT_SOURCES
     src/bolo/transport_udp_client.c
     src/bolo/nat_portmap.c
+    # The host bot capacity of a game this client hosts, as WinBoloDS finds
+    # its own: the lobby CPU speed test and the bot brain's answer.
+    src/server/server_bot_capacity.c
     # The Bot Host inside the client: bothost_main.c built a second time.
     src/bothost/bothost_embed.c src/bothost/bothost_embed_service.c
     src/bothost/bothost_optout.c

@@ -102,6 +102,7 @@
 #include "server_text.h"   /* serverTextSanitize — the hosting server name / description */
 #include "client_net.h"
 #include "../../server/server_lifecycle.h"
+#include "../../server/server_bot_capacity.h" /* a hosted game's bot capacity */
 #include "../../server/server_dedicated_log.h"
 #include "../../winbolonet/winbolonet_client.h"
 #include "../../winbolonet/winbolonet_core.h"
@@ -563,6 +564,13 @@ static SubscriberHandle spHumanSubHandle = SUBSCRIBER_HANDLE_INVALID;
 
 static bool spServerSimActive = FALSE;
 static SDL_TimerID hostedServerTimerID = 0;
+/* A game this client hosts (Local or Internet -> New) finds its host bot
+ * capacity as WinBoloDS does (server_bot_capacity.h): the CPU speed test
+ * and the bot brain's answer go into the sim, which sends them to every
+ * lobby with the Server bot slots. True from the hosted start until the
+ * server shuts down. A single-player game never sets it: its lobby works
+ * the numbers out itself (lobbyLocalBotSlots). */
+static bool spHostedBotCapacity = false;
 
 /* Set true by gameFrontShutdownServer the moment shutdown begins so
  * any in-flight or already-scheduled callback bails out and returns 0
@@ -4463,6 +4471,13 @@ void gameFrontShutdownServer(void) {
   spFrameQueueSim = NULL;
   threadsReleaseMutex();
 
+  /* A hosted game's bot capacity: stop its CPU speed test and wait for its
+   * worker threads. The tick has stopped and the sim is not yet freed. */
+  if (spHostedBotCapacity) {
+    spHostedBotCapacity = false;
+    serverBotCapacityShutdown();
+  }
+
   /* Finalize the current round's log and upload it before serverInstanceShutdown
    * tears WinBolo.net down — otherwise a host that plays a round and then leaves
    * or quits never uploads that final round (only round transitions flush).
@@ -4501,6 +4516,16 @@ void gameFrontShutdownServer(void) {
 
 bool gameFrontHasLocalServer(void) {
   return spServerSimActive;
+}
+
+void gameFrontPollHostedBotCapacity(void) {
+  /* The main thread, as the start and the shutdown above, so spServerSim
+   * cannot go away under it; outside the sim mutex, which the poll takes
+   * itself. */
+  if (!spHostedBotCapacity || !spServerSimActive || spServerSim == NULL) {
+    return;
+  }
+  serverBotCapacityPoll(spServerSim);
 }
 
 bool gameFrontPreferencesExist(void) {
@@ -5078,6 +5103,12 @@ bool gameFrontSetupServer(void) {
   }
   /* The host's last Server bot slots pick for a hosted game. */
   gameFrontApplySavedServerBotSlots(spServerSim, SERVER_BOT_SLOTS_PREFS_KEY);
+  /* The host bot capacity, as the dedicated server finds it: without it the
+   * lobby's Server max bots has no recommendation, so no band colours and
+   * no warning past what this computer runs. No override; the frame loop
+   * steps it (gameFrontPollHostedBotCapacity). */
+  serverBotCapacityInit(spServerSim, -1);
+  spHostedBotCapacity = true;
   /* The Hosting tab's Bot Hosts, as the dedicated server applies
    * -bothostkey, -bothosts and -bothost-code. Under the mutex: the host
    * timer already ticks this sim, and the list turns on the Bot Host hooks
