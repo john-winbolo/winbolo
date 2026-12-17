@@ -221,6 +221,11 @@ do
   local details = {}
   _G.overlay_detail = function(id) details[#details + 1] = id end
   _G.overlay_detail_text = function() end
+  -- 4774aeff7 (Nov 30) leaves the shadow cells out of a time-sliced
+  -- capture unless PT2_SPLIT_FULL_VIZ: pin it on so the cells and the
+  -- pt2_shadow layer are still checked (restored at the block end)
+  local old_full_viz = C.PT2_SPLIT_FULL_VIZ
+  C.PT2_SPLIT_FULL_VIZ = true
   C.PILLTAKE_V2_EVALUATOR = false; _G.BRAIN_DEBUG_MODE = true; _G._PRINT2_ENABLED = true
   local world, pill = make_world()
   local goal = { scan_spots = spots(), _is_ppt = true, mx = PMX, my = PMY }
@@ -279,6 +284,7 @@ do
   _G.overlay_line, _G.overlay_rect, _G.overlay_circle, _G.overlay_text = nil, nil, nil, nil
   _G.overlay_detail, _G.overlay_detail_text, _G._BT_VIZ_IDS = nil, nil, nil
   _G.BRAIN_DEBUG_MODE = false
+  C.PT2_SPLIT_FULL_VIZ = old_full_viz
 end
 
 print("== HOLD chain: next pill from the same spot")
