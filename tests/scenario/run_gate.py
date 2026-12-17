@@ -73,7 +73,8 @@ Each item is a regular expression with no spaces (`\s` stands in for one),
 items separated by commas. The server is then started with -brain-debug (added when the
 command line does not have it) and a debug-session label of its own:
 g_<name>, or <caller's WINBOLO_BRAINDBG_LABEL>_<name> when the caller set
-one, so arenas run in parallel never share a label. The server keeps 23
+one, so arenas run in parallel never share a label (an arena with no log
+checks gets the same label when --ds-args has -brain-debug). The server keeps 23
 characters of a label; a longer one is cut and ends in a short hash of the
 whole label, so two long names that start the same still differ. After the
 round the runner reads print2_bot*.log (or .zst) in every new
@@ -947,6 +948,14 @@ class Job(object):
             self.label = session_label(self.name, env.get("WINBOLO_BRAINDBG_LABEL"))
             env["WINBOLO_BRAINDBG_LABEL"] = self.label
             self.sessions_before = set(self.session_dirs())
+        elif "-brain-debug" in cmd:
+            # An arena with no log checks that still records a session
+            # (--ds-args=-brain-debug) gets a label of its own too: with only
+            # the caller's label, two arenas started in the same second wrote
+            # into one debug_sessions folder.
+            env = dict(os.environ)
+            self.label = session_label(self.name, env.get("WINBOLO_BRAINDBG_LABEL"))
+            env["WINBOLO_BRAINDBG_LABEL"] = self.label
         self.log.write("[gate] " + " ".join(cmd) + "\n")
         self.log.flush()
         self.t0 = time.time()
