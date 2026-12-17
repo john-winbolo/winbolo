@@ -375,6 +375,11 @@ for _, split in ipairs({ true, false }) do
   print(string.format("== 5. v2 given up after kills (%s)", tag))
   do
     local tries = C.SHIELD_SCAN_BLACKLIST_TRIES or 2
+    -- 44914e0ec (Nov 30): with PT2_SLICE_BY_TIME (default on) a killed
+    -- part runs again and v2 never gives up on kills, so this case pins
+    -- the slice-by-time mode off (restored at the block end)
+    local old_sbt = C.PT2_SLICE_BY_TIME
+    C.PT2_SLICE_BY_TIME = false
     -- split: part 1 (v2 on the target) killed TRIES times; one go: the run
     -- killed TRIES times (one_go's own count)
     local o, n = both(3, function() return kill_at(V2, "evaluate", 1, tries) end)
@@ -383,6 +388,7 @@ for _, split in ipairs({ true, false }) do
     check("new order: one scan, after the give-up", n.scans == 1, n.scans)
     check("ends with a plan set", n.res[#n.res] == "set", ticks(n))
     check("flag cleared, marks gone", marks_gone(n.env.goal), nil)
+    C.PT2_SLICE_BY_TIME = old_sbt
   end
 
   print(string.format("== 6. a budget kill in the fallback scan (%s)", tag))
