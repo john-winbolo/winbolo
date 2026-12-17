@@ -542,8 +542,9 @@ bool serverSimPillPosVisible(ServerSim *sim, BYTE slot, BYTE pillIdx,
     }
     /* A player always knows where their own and their allies' pills are: the
      * pill view cycles through them, and a camera parked on a square the pill
-     * has left shows nothing. Server-side bots keep the view-area rule, so
-     * what their brains are told does not change. */
+     * has left shows nothing. Server-side bots keep the view-area rule; their
+     * view areas include every allied pillbox's screen unless pill view is
+     * off (viewBotSeesAllPills), and with it the square that pill stands on. */
     if (!serverSimIsBot(sim, slot) &&
         playersIsAllie(&sim->sim.plyrs, (*sim->sim.pb).item[pillIdx].owner,
                        slot) == TRUE) {
@@ -879,6 +880,19 @@ static bool viewCategorySweeps(const ServerSim *sim, ViewCategory cat) {
     return policy == viewPolicyAlways || policy == viewPolicyDecay;
 }
 
+/* Whether this recipient is a bot that is sent every allied pillbox's screen
+ * whatever the pill policy says, short of viewPolicyOff. A bot never picks a
+ * pill view, so under key it would otherwise never be told about a tank
+ * attacking one of its pillboxes from outside its own screen; its brain sweeps
+ * every team pill's screen on its client copy and needs the tanks in them to
+ * be there. A lobby that turns pill view off turns it off for bots as well.
+ * Human recipients are never given this, so nothing a human client receives
+ * or draws changes. */
+static bool viewBotSeesAllPills(ServerSim *sim, BYTE clientIdx) {
+    return sim->viewPolicy[viewCategoryPill] != viewPolicyOff &&
+           serverSimIsBot(sim, clientIdx);
+}
+
 /* Whether an item is one this recipient may see through at all, policy aside:
  * an allied pillbox that is alive and on the map rather than in a tank (the
  * same test as pillsCanView, own pills counting as allied), an owned allied
@@ -1118,11 +1132,13 @@ int serverSimBuildViewports(ServerSim *sim, BYTE clientIdx, ViewportRect *out, i
     int halfView = (SNAPSHOT_SCREEN_SIZE / 2) + SNAPSHOT_VIEWPORT_MARGIN;
     WORLD clientWX = 0, clientWY = 0;
     bool hasTankRect = false;
+    bool botAllPills;
 
     /* The per-recipient view state below is indexed by slot. */
     if (clientIdx >= MAX_TANKS) {
         return 0;
     }
+    botAllPills = viewBotSeesAllPills(sim, clientIdx);
 
     /* The recipient's own tank screen is always in the set, whatever they are
      * watching. Watching an item under viewPolicyKey adds that item's screen
@@ -1144,13 +1160,17 @@ int serverSimBuildViewports(ServerSim *sim, BYTE clientIdx, ViewportRect *out, i
         hasTankRect = true;
     }
 
-    /* Allied pillboxes. */
-    if (sim->sim.pb != NULL && viewCategorySweeps(sim, viewCategoryPill)) {
+    /* Allied pillboxes: swept under always and decay, and for a bot under any
+     * policy but off (viewBotSeesAllPills), in which case the decay window
+     * does not apply either. */
+    if (sim->sim.pb != NULL && (botAllPills ||
+                                viewCategorySweeps(sim, viewCategoryPill))) {
         BYTE np = pillsGetNumPills(&sim->sim.pb);
         BYTE p;
         for (p = 0; p < np && n < maxOut; p++) {
             if (!viewPillQualifies(sim, clientIdx, p)) continue;
-            if (!viewItemInWindow(sim, viewCategoryPill,
+            if (!botAllPills &&
+                !viewItemInWindow(sim, viewCategoryPill,
                                   sim->pillNearTick[clientIdx][p])) continue;
             addViewRect(out, &n, (*sim->sim.pb).item[p].x,
                         (*sim->sim.pb).item[p].y, halfView);
