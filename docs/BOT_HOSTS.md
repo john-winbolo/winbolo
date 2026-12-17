@@ -758,8 +758,10 @@ Bot Host child runs on the server's own slots.
     For each lobby, each game and each host join, the server sends a new
     16-byte salt. Each host answers SHA-256(id || salt). The id never leaves
     the computer. A host answers each salt once only (it keeps the last 64
-    in `machine_salts`, beside the id). No answer in 5 s counts as another
-    computer.
+    in `machine_salts`, beside the id), and at most one a second. Two salts
+    go out at least 1.5 s apart: one asked for sooner (a second host joins
+    at once) waits, and a host that joined meanwhile gets no bot until it
+    has answered. No answer in 5 s counts as another computer.
 - A player's own host on the server's computer gets 0 slots. A listed host
   there keeps its slots. Of hosts on one other computer, the first-joined
   host that offers slots keeps them, and the others get 0. When it leaves,

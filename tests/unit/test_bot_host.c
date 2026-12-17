@@ -1294,3 +1294,92 @@ int run_bot_host_floor_counts_child_with_server(void) {
                   bots);
     return 0;
 }
+
+/* Two Bot Hosts that join within a second: the second join's salt round
+ * waits until 1.5 s after the first, so each host can answer it (a host
+ * answers at most one salt a second, and only the newest round counts).
+ * While that round is owed the new host's group is not known, so it gets
+ * no bot. A server reset forgets an owed round. */
+int run_bot_host_salt_rounds_spaced(void) {
+    BhFixture f;
+    uint32_t savedTick = udpServer.tickCount;
+    uint32_t r0;
+    const char *fail = NULL;
+    char why[160];
+    if (bh_fixture_setup(&f) != 0) {
+        bh_fixture_teardown(&f);
+        return 1;
+    }
+    serverBotHostsFree();
+    serverBotHostsReset();
+    udpServer.botHostEnabled = true;
+    udpServer.tickCount = 1000;
+    udpServer.botHosts[0].connected = true;
+    udpServer.botHosts[0].playerHost = true;
+    channelMuxInit(&udpServer.botHosts[0].channelMux);
+    (void)boloAddrParse("10.1.2.3:27500", 1, &udpServer.botHosts[0].addr);
+    serverBotHostMachineRoundForTest("a Bot Host joined");
+    r0 = serverBotHostSaltRoundsForTest();
+
+    udpServer.tickCount += 10;
+    udpServer.botHosts[1].connected = true;
+    udpServer.botHosts[1].playerHost = true;
+    channelMuxInit(&udpServer.botHosts[1].channelMux);
+    (void)boloAddrParse("10.1.2.4:27500", 1, &udpServer.botHosts[1].addr);
+    serverBotHostMachineRoundForTest("a Bot Host joined");
+    serverBotHostMachineTickForTest();
+    if (serverBotHostSaltRoundsForTest() != r0) {
+        fail = "a second round went out 10 ticks after the first";
+        goto done;
+    }
+    if (serverBotHostMachineKnownGetForTest(1)) {
+        fail = "the new host's group was known while its round was owed";
+        goto done;
+    }
+    udpServer.tickCount += 64;
+    serverBotHostMachineTickForTest();
+    if (serverBotHostSaltRoundsForTest() != r0) {
+        fail = "the owed round went out before 75 ticks";
+        goto done;
+    }
+    udpServer.tickCount += 1;
+    serverBotHostMachineTickForTest();
+    if (serverBotHostSaltRoundsForTest() != r0 + 1) {
+        SDL_snprintf(why, sizeof(why), "75 ticks after the first round: %u "
+                     "rounds since it, want 1",
+                     (unsigned)(serverBotHostSaltRoundsForTest() - r0));
+        fail = why;
+        goto done;
+    }
+    /* Sent once only. */
+    udpServer.tickCount += 200;
+    serverBotHostMachineTickForTest();
+    if (serverBotHostSaltRoundsForTest() != r0 + 1) {
+        fail = "the owed round went out twice";
+        goto done;
+    }
+    /* Past the gap a round goes at once. */
+    serverBotHostMachineRoundForTest("lobby");
+    if (serverBotHostSaltRoundsForTest() != r0 + 2) {
+        fail = "a round past the gap did not go out at once";
+        goto done;
+    }
+    /* An owed round is forgotten by a reset. */
+    udpServer.tickCount += 1;
+    serverBotHostMachineRoundForTest("game");
+    serverBotHostsFree();
+    serverBotHostsReset();
+    udpServer.tickCount += 200;
+    serverBotHostMachineTickForTest();
+    if (serverBotHostSaltRoundsForTest() != r0 + 2) {
+        fail = "a round owed before a reset went out after it";
+    }
+done:
+    serverBotHostsFree();
+    serverBotHostsReset();
+    udpServer.botHostEnabled = false;
+    udpServer.tickCount = savedTick;
+    bh_fixture_teardown(&f);
+    if (fail != NULL) UT_FAIL("%s", fail);
+    return 0;
+}

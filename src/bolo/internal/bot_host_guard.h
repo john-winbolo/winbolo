@@ -184,8 +184,9 @@ bool botHostManifestMustWait(bool haveLast, uint32_t lastMs, uint32_t nowMs);
 /* ---- Same-computer salts ----------------------------------------------- */
 
 /* The most salts one connection is answered, and the least time between
- * two answers. A server sends one at the join, each lobby and each game
- * start: about two a game, never two in one second. */
+ * two answers. A server sends one at each host's join, each lobby and each
+ * game start, about two a game, and keeps two rounds at least 1.5 s apart
+ * (a round asked for sooner waits), so a host can answer every round. */
 #define BOT_HOST_SALT_MAX_PER_CONN 32
 #define BOT_HOST_SALT_MIN_GAP_MS   1000u
 

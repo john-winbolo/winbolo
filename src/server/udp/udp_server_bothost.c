@@ -290,6 +290,14 @@ static uint8_t           botHostSalt[MACHINE_SALT_LEN];
 static bool              botHostSaltHave;
 static uint32_t          botHostSaltSeq;
 static uint32_t          botHostSaltTick;
+/* Rounds are at least BOT_HOST_SALT_ROUND_GAP_TICKS apart: a host answers
+ * at most one salt a second (BOT_HOST_SALT_MIN_GAP_MS) and only an answer to
+ * the newest round counts, so two rounds close together would leave the
+ * first answer of a host uncounted and its second refused. A round asked
+ * for sooner is owed, with the latest reason, and goes out when due. */
+#define BOT_HOST_SALT_ROUND_GAP_TICKS 75  /* 1.5 s */
+static bool              botHostRoundOwed;
+static const char       *botHostRoundOwedWhy = "";
 static uint8_t           botHostServerHash[MACHINE_HASH_LEN];
 static bool              botHostServerHashHave;
 static uint32_t          botHostJoinSeqNext = 1;
@@ -854,7 +862,7 @@ static void botHostOwnIpsRefresh(void) {
 
 /* A new salt round: every host is sent a new salt, and the server works
  * out its own answer. A host keeps its group until the answers are in. */
-static void botHostMachineRound(const char *why) {
+static void botHostMachineRoundNow(const char *why) {
     ControlEvent evt;
     uint8_t id[MACHINE_ID_LEN];
     int h, sent = 0;
@@ -891,6 +899,30 @@ static void botHostMachineRound(const char *why) {
         WB_LOG_INFO(WB_LOG_CAT_NET, "[bothost] same-computer check: new salt "
                     "for %d hosts (%s)", sent, why);
     }
+}
+
+/* A salt round now, or owed until BOT_HOST_SALT_ROUND_GAP_TICKS have
+ * passed since the last one (botHostMachineRoundDue sends it). */
+static void botHostMachineRound(const char *why) {
+    if (botHostSaltHave &&
+        udpServer.tickCount - botHostSaltTick < BOT_HOST_SALT_ROUND_GAP_TICKS) {
+        botHostRoundOwed = true;
+        botHostRoundOwedWhy = why;
+        return;
+    }
+    botHostRoundOwed = false;
+    botHostMachineRoundNow(why);
+}
+
+/* Each tick: the owed round, once it is due. */
+static void botHostMachineRoundDue(void) {
+    if (!botHostRoundOwed) return;
+    if (botHostSaltHave &&
+        udpServer.tickCount - botHostSaltTick < BOT_HOST_SALT_ROUND_GAP_TICKS) {
+        return;
+    }
+    botHostRoundOwed = false;
+    botHostMachineRoundNow(botHostRoundOwedWhy);
 }
 
 static void botHostMachineName(int h, char *out, size_t sz) {
@@ -996,9 +1028,13 @@ static void botHostMachineUpdate(void) {
         if (!hc->connected || hc->localChild) continue;
         if (!hc->machineHave || hc->machineSeq != botHostSaltSeq) all = false;
     }
+    /* An owed round counts as waiting: a host that joined after the last
+     * round has had no salt yet, and the wait for answers starts again when
+     * the owed round goes out. */
     waiting = !all && botHostSaltHave &&
-              udpServer.tickCount - botHostSaltTick <
-                  BOT_HOST_MACHINE_WAIT_TICKS;
+              (botHostRoundOwed ||
+               udpServer.tickCount - botHostSaltTick <
+                   BOT_HOST_MACHINE_WAIT_TICKS);
     memset(in, 0, sizeof(in));
     otherComputer = botHostTestOtherComputer;
     for (h = 0; h < MAX_BOT_HOSTS; h++) {
@@ -4716,6 +4752,8 @@ void serverBotHostsReset(void) {
     memset(botHostMachineKnown, 0, sizeof(botHostMachineKnown));
     botHostMachineLogged[0] = '\0';
     botHostSaltHave = false;
+    botHostRoundOwed = false;
+    botHostRoundOwedWhy = "";
     botHostLimitLogged = -100;
     botHostServerCpuInit = false;
     botHostServerCpuValue = (uint8_t)BOT_HOST_CPU_UNKNOWN;
@@ -6679,6 +6717,24 @@ void serverBotHostUpdateFloorsForTest(ServerSim *sim) {
     botHostUpdateFloors(sim);
 }
 
+uint32_t serverBotHostSaltRoundsForTest(void) {
+    return botHostSaltSeq;
+}
+
+void serverBotHostMachineRoundForTest(const char *why) {
+    botHostMachineRound(why);
+}
+
+void serverBotHostMachineTickForTest(void) {
+    botHostMachineRoundDue();
+    botHostMachineUpdate();
+}
+
+bool serverBotHostMachineKnownGetForTest(int h) {
+    if (h < 0 || h >= MAX_BOT_HOSTS) return false;
+    return botHostMachineKnown[h];
+}
+
 void serverBotHostMachineKnownForTest(int h) {
     if (h < 0 || h >= MAX_BOT_HOSTS) return;
     botHostMachineKnown[h] = true;
@@ -6796,6 +6852,7 @@ void serverServiceBotHosts(ServerSim *sim) {
         }
     }
     botHostServiceTickets(sim);
+    botHostMachineRoundDue();
     botHostMachineUpdate();
     botHostTellSameServer();
     botHostUpdateGameBotLimit(sim);
