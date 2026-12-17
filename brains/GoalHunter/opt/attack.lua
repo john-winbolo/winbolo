@@ -9840,6 +9840,12 @@ local function update_attack_substate_body(goal, state, world, info)
       if C.APPROACH_AVOID_BLOCKED_TILE then
         require("approach_nudge").check(goal, info, world, now, pmx, pmy)
       end
+      -- C.SETUP_NO_WATER (setup_water.land_setup): a tank with no boat never
+      -- drives into the river to reach a setup point there. Every source of
+      -- the setup point reaches this step, so one check covers them all.
+      if C.SETUP_NO_WATER then
+        SW.land_setup(goal, info, world, now, "setup")
+      end
       local afx = goal.approach_fx or (goal.approach_mx + 0.5)
       local afy = goal.approach_fy or (goal.approach_my + 0.5)
       local awx = math.floor(afx * 256 + 0.5)
@@ -9867,6 +9873,24 @@ local function update_attack_substate_body(goal, state, world, info)
       -- the angle-ban / plan_position transition; we want a fresh
       -- goal selection at the top, not a same-pill retry.
       local APPROACH_STALL_GIVE_UP_TICKS = 500
+      -- C.SETUP_NO_WATER: a tank with no boat stalled on a river square short
+      -- of the setup point (approach_nudge.STALL_TICKS with no progress, so
+      -- before the steering stuck detector) gets the setup logic, not
+      -- STUCK_RECOVERY / escape_water: a river setup point moves to land,
+      -- else this angle is banned and the take plans again. The river drains
+      -- shells, so the tank never waits there.
+      if C.SETUP_NO_WATER and not info.inboat
+         and (now - goal._approach_last_progress) >= require("approach_nudge").STALL_TICKS then
+        local tmx, tmy = bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8)
+        if U.ttype(tmx, tmy) == C.T_RIVER then
+          if not SW.land_setup(goal, info, world, now, "stall") then
+            goal._sw_shore = true
+            setup_water_replan(state, goal, pmx, pmy, now, "stall",
+              string.format("river_stall_(%d,%d)", tmx, tmy))
+          end
+          return
+        end
+      end
       if (now - goal._approach_last_progress) > APPROACH_STALL_GIVE_UP_TICKS then
         print(string.format(TAG ..
           " ATTACK: approach stalled (no progress in %d ticks, dist=%.0f) — abandoning attack_pill",
@@ -9894,21 +9918,24 @@ local function update_attack_substate_body(goal, state, world, info)
       -- HUD overlay near the tank: current distance + threshold so we
       -- can see live what's blocking the transition.
 
+      -- C.SETUP_NO_WATER: parked at the setup point. River squares on the
+      -- leg to the standoff are roaded first (the builder, builder.lua
+      -- setup_road); the tank waits here at most SETUP_ROAD_WAIT_TICKS.
+      -- This runs on distance + stopped, before the facing test: a tank that
+      -- turns slowly (in river, g45 brain 86300) must not miss it
+      -- (refit_riversetup_g45).
+      if C.SETUP_NO_WATER and adist <= DIST_TOL and info.speed <= SPEED_TOL then
+        local _swv, _swwhy = SW.arrival(state, world, info, goal, now)
+        if _swv == "hold" then
+          goal._approach_last_progress = now
+          return
+        elseif _swv == "reject" then
+          setup_water_replan(state, goal, pmx, pmy, now, "arrival", _swwhy)
+          return
+        end
+      end
       if adist <= DIST_TOL and facing_ok and
          effectively_stopped(state, info, now, SPEED_TOL, 5, "approach") then
-        -- C.SETUP_NO_WATER: parked at the setup point. River squares on the
-        -- leg to the standoff are roaded first (the builder, builder.lua
-        -- setup_road); the tank waits here at most SETUP_ROAD_WAIT_TICKS.
-        if C.SETUP_NO_WATER then
-          local _swv, _swwhy = SW.arrival(state, world, info, goal, now)
-          if _swv == "hold" then
-            goal._approach_last_progress = now
-            return
-          elseif _swv == "reject" then
-            setup_water_replan(state, goal, pmx, pmy, now, "arrival", _swwhy)
-            return
-          end
-        end
         -- Blitz routing at the setup point:
         --   * a JOINER already answered (>=1 squadmate), OR it's a non-PPT take —
         --     SKIP walls and rally now (blitz_wait → GO). The simultaneous
