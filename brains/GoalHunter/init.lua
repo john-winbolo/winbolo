@@ -6326,7 +6326,14 @@ function Brain.think(info)
     -- exactly that, three times. goals.sea_update owns the release: it clears
     -- state._sea_afloat as soon as the cluster is collected or the water is no
     -- longer safe, and normal escape resumes on the same tick.
-    if not pf_routing and not state._sea_afloat then
+    -- C.SETUP_NO_WATER (setup_water.lua, refit_riversetup_g45): a take that
+    -- moved its setup point out of the river for a tank with no boat
+    -- (goal._sw_shore) drives the tank to land itself; escape_water does
+    -- not replace it. The take's own river-stall check and stall give-up
+    -- still end it when it cannot get out.
+    local sw_shore = C.SETUP_NO_WATER and state.goal.kind == "attack_pill"
+                     and state.goal._sw_shore
+    if not pf_routing and not state._sea_afloat and not sw_shore then
       -- state/now let find_dry_land skip destinations the stuck handler
       -- blocked, so a wall-pinned escape target rotates instead of being
       -- re-picked every tick forever (5-8 min idles on river-maze maps).
@@ -6347,6 +6354,8 @@ function Brain.think(info)
   else
     state.water_build = nil
     state.water_build_logged = false
+    -- On land: the take no longer needs to drive the tank out of the river.
+    if state.goal._sw_shore then state.goal._sw_shore = nil end
 
     -- Clear escape_water goal once on dry land and trigger immediate replan
     if state.goal.kind == "escape_water" then

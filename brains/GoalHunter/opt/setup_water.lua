@@ -35,7 +35,30 @@
 -- parked boat (builder.lua sends setup_road above its in-boat bail); with
 -- the road done the tank drives off its boat onto the road.
 --
--- Logs: SETUP_WATER (reject / road start / road done / wait end).
+-- A TANK WITH NO BOAT (Andrew, 2026-12-16, hvm19 g45 p0 brain 86300, REFIT
+-- refit_riversetup_g45): the setup point (130.94,138.84) was on the river
+-- square (130,138) and the tank had no boat. It drove into the river, stopped
+-- 60 wu from the setup point and turned slowly to face the pill (a tank turns
+-- slowly in river). The arrival check waited for the facing, the stuck
+-- detector fired first, escape_water replaced the take and the pill lived.
+-- The river also drains shells every tick (tank.c tankInWater), so a tank
+-- with no boat must never wait in it. With the knob on:
+--   * land_setup: a setup point on a river square, for a tank not in a boat,
+--     moves along the leg towards the standoff (the same LEG_STEP samples) to
+--     the first sample on a square a tank can stand on that is not water.
+--     With none, the point stays: the boat / road design above owns it (a
+--     tank may still board a boat on its way; refit_watersetup_g45_on).
+--     River squares left on the leg past the new point are roaded by the
+--     arrival logic below, with the tank parked on land. Called each tick of
+--     the approach step, so it covers every source of the setup point.
+--   * attack.lua runs the arrival logic on distance + stopped, before the
+--     facing test, and a tank with no boat that stalls on a river square
+--     short of the setup point gets the same move, else a reject + new plan.
+--   * goal._sw_shore marks a take that drives a tank with no boat out of the
+--     river to a land setup; init.lua's escape_water does not replace that
+--     take while it routes.
+--
+-- Logs: SETUP_WATER (reject / road start / road done / wait end / land_setup).
 -- With the knob off, nothing here is called.
 -- =========================================================================
 local C = require("constants")
@@ -121,6 +144,52 @@ local function sq_list(l)
   local t = {}
   for i, q in ipairs(l or {}) do t[i] = string.format("(%d,%d)", q[1], q[2]) end
   return table.concat(t, ",")
+end
+
+local function is_water(tt)
+  return tt == C.T_RIVER or tt == C.T_BOAT or tt == C.T_DEEPSEA
+end
+
+-- A tank with no boat and a setup point on a river square: move the setup
+-- point along the leg towards the standoff to the first sample on a land
+-- square a tank can enter (approach_nudge.blocked_reason). With no land
+-- sample on the leg it does nothing. Returns true when it moved the point. why: the caller's reason
+-- for the log ("setup" each tick, "stall" on a river stall).
+function M.land_setup(goal, info, world, now, why)
+  if not C.SETUP_NO_WATER then return false end
+  if not info or info.inboat then return false end
+  local sq, afx, afy, sfx, sfy = goal_leg(goal)
+  if not sq then return false end
+  if U.ttype(floor(afx), floor(afy)) ~= C.T_RIVER then return false end
+  local AN = require("approach_nudge")
+  local dx, dy = sfx - afx, sfy - afy
+  local len = sqrt(dx * dx + dy * dy)
+  local n = max(1, ceil(len / LEG_STEP - 1e-9))
+  local nfx, nfy, kind
+  for i = 1, n - 1 do
+    local px, py = afx + dx * i / n, afy + dy * i / n
+    local mx, my = floor(px), floor(py)
+    if U.in_map(mx, my) and not is_water(U.ttype(mx, my))
+       and not AN.blocked_reason(world, info, mx, my) then
+      nfx, nfy, kind = px, py, "line"
+      break
+    end
+  end
+  if not nfx then return false end
+  -- fast_setup.lua compares the approach with its saved S point; keep that
+  -- link when the moved point was S (as approach_nudge does).
+  local fs = goal._fs_appr
+  if fs and fs.sfx == goal.approach_fx and fs.sfy == goal.approach_fy then
+    fs.sfx, fs.sfy = nfx, nfy
+  end
+  goal.approach_fx, goal.approach_fy = nfx, nfy
+  goal.approach_mx = U.mclamp(floor(nfx))
+  goal.approach_my = U.mclamp(floor(nfy))
+  goal._sw = nil
+  goal._sw_shore = true
+  goal._approach_last_progress = now
+  goal._approach_last_dist = nil
+  return true
 end
 
 -- At the plan -> approach step: a leg that can never be used (boat / deep
