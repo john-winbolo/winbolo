@@ -1123,6 +1123,10 @@ int run_bot_pool_client_register(void) {
         if (k == 0) memcpy(first, h.clientNonce, 8);
         UT_ASSERT(memcmp(first, h.clientNonce, 8) == 0);
         UT_ASSERT(botPoolClientTick(&c, at, pkt2, sizeof(pkt2)) == 0);
+        /* The missing answer is told once, with the second HELLO. */
+        UT_ASSERT_MSG(botPoolClientSilent(&c) ==
+                          (k == 1 ? BOT_POOL_SILENT_HELLO : 0),
+                      "the missing answer at HELLO %d", (int)k);
     }
     UT_ASSERT(!c.haveSession);
 
@@ -1160,6 +1164,7 @@ int run_bot_pool_client_register(void) {
     UT_ASSERT(botPoolClientTick(&c, t0 + 8000, pkt2, sizeof(pkt2)) == len);
     UT_ASSERT(memcmp(pkt, pkt2, (size_t)len) == 0);
     UT_ASSERT(botPoolClientTick(&c, t0 + 14999, pkt2, sizeof(pkt2)) == 0);
+    UT_ASSERT(botPoolClientSilent(&c) == 0);
     /* A second CHALLENGE while the REGISTER is out changes nothing. */
     UT_ASSERT(botPoolClientOnPacket(&c, ans, (size_t)m, t0 + 9000) == 0);
     /* No REGISTERED 15 s after the CHALLENGE: a HELLO with a new nonce. */
@@ -1167,6 +1172,13 @@ int run_bot_pool_client_register(void) {
     UT_ASSERT(n == BOT_POOL_HELLO_LEN);
     UT_ASSERT(botPoolHelloDecode(pkt2, (size_t)n, &h));
     UT_ASSERT(memcmp(h.clientNonce, first, 8) != 0);
+    /* As with a wrong key: told once, and not as a tracker that is away. */
+    UT_ASSERT(botPoolClientSilent(&c) == BOT_POOL_SILENT_REGISTER);
+    UT_ASSERT(botPoolClientSilent(&c) == 0);
+    UT_ASSERT(strstr(botPoolSilentText(BOT_POOL_SILENT_REGISTER), "key") !=
+              NULL);
+    UT_ASSERT(strstr(botPoolSilentText(BOT_POOL_SILENT_HELLO), "address") !=
+              NULL);
     /* The REGISTERED of the registration given up is dropped. */
     m = fakeRegistered(&t, pkt, len, 0x1111, 10, ans);
     UT_ASSERT(m == BOT_POOL_REGISTERED_LEN);
@@ -1208,6 +1220,14 @@ int run_bot_pool_client_register(void) {
      * does not start the session again. */
     UT_ASSERT(botPoolClientOnPacket(&c, ans, (size_t)m, t0 + 10) == 0);
     UT_ASSERT(c.outSeq == 1);
+    /* The tracker stops answering after that: told again. */
+    UT_ASSERT(botPoolClientTick(&c, t0 + 45000, pkt, sizeof(pkt)) ==
+              BOT_POOL_HELLO_LEN);
+    UT_ASSERT(botPoolClientSilent(&c) == 0);
+    for (k = 0; k < 3; k++) {
+        (void)botPoolClientTick(&c, t0 + 50000, pkt, sizeof(pkt));
+    }
+    UT_ASSERT(botPoolClientSilent(&c) == BOT_POOL_SILENT_HELLO);
     return 0;
 }
 

@@ -36,6 +36,7 @@
 #include "scenario_table.h"
 #include "server_sim.h"
 #include "server_sim_internal.h"
+#include "server_sim_lifecycle.h" /* serverSimSetBotBrainPath */
 #include "transport_command_codec.h"
 #include "transport_control_codec.h"
 #include "transport_udp.h"   /* transportUdpServerSetBotHostCode */

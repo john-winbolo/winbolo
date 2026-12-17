@@ -44,7 +44,7 @@ built from the same version as the server.
 | `--pool <host[:port]>` | a name or IPv4 address | none | The tracker of a bot pool (default port `50000`). The host registers there and offers its slots to the pool's servers as well as to `--servers`. Needs `--pool-key`. See [Bot pool](#bot-pool). |
 | `--pool-key <key\|@file>` | 16 to 64 characters with no space, or a file that holds the key | none | The pool's key. Use `@file` to keep the key out of the process list. |
 | `--pool-key-id <N>` | `1` to `255` | `1` | Which of the tracker's pool keys `--pool-key` is. |
-| `--region <text>` | up to 16 characters | none | Where this host is, for the tracker's pool page. It decides nothing. |
+| `--region <text>` | up to 8 characters | none | Where this host is, for the tracker's pool page. It decides nothing. |
 | `--pool-code <official\|custom>` | `official`, `custom` | `official` | `official`: for a pool server this host runs only the brains of its own install and downloads nothing. When the server is `-bothost-code official` too, that may be another version of its default brain (see [Official brains only](#official-brains-only)); for a `custom` server the brain must be the same, file for file. `custom`: it also downloads a pool server's brain files, as for a `--servers` entry. Servers named in `--servers` are not changed by it. |
 | `--name <name>` | text | `Bot Host` | The name server owners and players see. |
 | `--cachedir <dir>` | folder | `bothost_cache` next to the program | Where the servers' brain files are kept. |
@@ -250,11 +250,17 @@ What to know:
   reach a local or Docker address.
 - **Official brains by default.** With `--pool-code official` a host runs a
   pool server's bots only with the brains of its own install and takes no
-  brain file from the server. `--pool-code custom` lets pool servers send
+  brain file from the server. Its version of the server's default brain may
+  differ from the server's (see
+  [Official brains only](#official-brains-only)). `--pool-code custom` lets pool servers send
   their brain files (the server needs `-bothost-code custom` as well).
   Whoever holds the key can then run brain code on the host inside the
   [sandbox](#the-operating-system-sandbox-and-limits), so give the key only
   to people you trust with that.
+- **A member that cannot register says so once in its log and keeps
+  trying.** "Does not answer" means the tracker's address or UDP port is
+  wrong, or no packet gets through. "Does not take the registration" means
+  the pool key is not the tracker's.
 - **A refused join waits 5 minutes.** When a pool server refuses a host's
   join (a different key, for example), the host does not try that server
   again for 5 minutes, or until the server restarts.

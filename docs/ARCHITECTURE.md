@@ -3592,9 +3592,9 @@ too, all from `src/bolo/internal/`: `tank.h`, `messages.h`,
 `braincore.h`, `bot_manager.h`, `bot_worker_pool.h`, `channel_mux.h`,
 `bulk_transfer.h`, `brain_sync.h`, `brain_pack.h`, `bot_host_link.h`,
 `client_sim_internal.h`, `transport_control_codec.h`, `transport_udp.h`,
-`transport_udp_internal.h` and `bot_host_guard.h`. `bothost_rec.c`
-includes one, `bot_manager.h`. The other files in `src/bothost/` include
-public headers only.
+`transport_udp_internal.h`, `bot_host_guard.h`, `bot_host_pool.h` and
+`bot_pool_resolver.h`. `bothost_rec.c` includes one, `bot_manager.h`.
+The other files in `src/bothost/` include public headers only.
 
 Rule 4's concern does not apply to these grants. The asymmetric-runtime
 bug class is a frontend that writes the sim state behind its own copy of

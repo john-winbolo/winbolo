@@ -32,8 +32,9 @@ CHECKS (one PASS/FAIL line each)
                  servers, and from there they go to H2, which has room
                  (at least one: a bot that carries a pillbox or has its
                  builder out does not move until it does not). H1 is
-                 started again and both servers take it again. (A bot that runs well where it is does not move, so
-                 the bots H1 gets after that are those of checks 4 and 6.)
+                 started again and both servers take it again. (A bot that
+                 runs well where it is does not move, so the bots H1 gets
+                 after that are those of checks 4 and 6.)
     4. server:   server B quits and starts again on the same port. Both
                  hosts connect to the new B and bots think on them there.
     5. wrongkey: a host with another key registers nowhere, and when it is

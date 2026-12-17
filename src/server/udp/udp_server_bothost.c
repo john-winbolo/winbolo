@@ -178,6 +178,16 @@ static bool botHostTestOtherComputer;
  * whether the placement rule was printed. File statics, so
  * serverBotHostsReset clears them. */
 static BotPoolAnnounceLimit botHostAnnounceLimit;
+/* The last announce written to the log from an address that is not on the
+ * list, so that a host that says the same again is not logged again. The
+ * oldest goes when the table is full. */
+#define BOT_HOST_ANNOUNCE_LOGGED 16
+static struct {
+    bool            used;
+    uint8_t         key[BOT_POOL_ADDR_KEY_LEN];
+    BotHostAnnounce a;
+} botHostAnnounceLogged[BOT_HOST_ANNOUNCE_LOGGED];
+static int botHostAnnounceLoggedNext;
 static bool     botHostVersionLogged[BOT_HOST_LINK_MAX_ADDRS];
 static BoloAddr botHostVersionLoggedAddr[16];
 static int      botHostVersionLoggedCount;
@@ -3041,9 +3051,10 @@ static void botSeatReset(int s, bool noReturn) {
 }
 
 /* Seat s came back from its host by no fault of its own, by something the
- * host chose (it offers 0 slots, or it left): it may go to a host again at once, up to BOT_HOST_GIVE_BACK_MAX times a game. After
- * that it stays in-process to the next game (noReturn), since each give-
- * back makes the server build the brain.
+ * host chose (it offers 0 slots, or it left): it may go to a host again at
+ * once, up to BOT_HOST_GIVE_BACK_MAX times a game. After that it stays
+ * in-process to the next game (noReturn), since each give-back makes the
+ * server build the brain.
  *
  * The moves the server itself decides are not counted here, and clear
  * noReturn directly: a move by the spread or for overruns (each has its
@@ -3573,6 +3584,38 @@ static void botHostCacheText(const BotHostAnnounce *a, char *out, size_t sz) {
     }
 }
 
+/* The place of address key lk in botHostAnnounceLogged, or -1. */
+static int botHostAnnounceLoggedFind(const uint8_t *lk) {
+    int i;
+    for (i = 0; i < BOT_HOST_ANNOUNCE_LOGGED; i++) {
+        if (botHostAnnounceLogged[i].used &&
+            memcmp(botHostAnnounceLogged[i].key, lk,
+                   BOT_POOL_ADDR_KEY_LEN) == 0) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+/* True when a differs from the last announce logged from lk. */
+static bool botHostAnnounceIsNews(const uint8_t *lk,
+                                  const BotHostAnnounce *a) {
+    int i = botHostAnnounceLoggedFind(lk);
+    return i < 0 || memcmp(&botHostAnnounceLogged[i].a, a, sizeof(*a)) != 0;
+}
+
+static void botHostAnnounceLoggedSet(const uint8_t *lk,
+                                     const BotHostAnnounce *a) {
+    int i = botHostAnnounceLoggedFind(lk);
+    if (i < 0) {
+        i = botHostAnnounceLoggedNext;
+        botHostAnnounceLoggedNext = (i + 1) % BOT_HOST_ANNOUNCE_LOGGED;
+    }
+    botHostAnnounceLogged[i].used = true;
+    memcpy(botHostAnnounceLogged[i].key, lk, BOT_POOL_ADDR_KEY_LEN);
+    botHostAnnounceLogged[i].a = *a;
+}
+
 void serverBotHostHandleAnnounce(ServerSim *sim, const uint8_t *buf, int len,
                                  const BoloAddr *fromAddr) {
     BotHostAnnounce a;
@@ -3615,7 +3658,8 @@ void serverBotHostHandleAnnounce(ServerSim *sim, const uint8_t *buf, int len,
          * once in each half second, and the addresses are counted in a
          * bounded table (bot_host_pool.h). An address that has not passed
          * a join here is written to the log only as often as a refused
-         * join is. */
+         * join is, and an announce that says the same as the last one from
+         * its address is not written again. */
         uint8_t lk[BOT_POOL_ADDR_KEY_LEN];
         botHostLimitKey(fromAddr, boloAddrPort(fromAddr), lk);
         if (!botPoolAnnounceLimitTake(&botHostAnnounceLimit, lk,
@@ -3623,8 +3667,10 @@ void serverBotHostHandleAnnounce(ServerSim *sim, const uint8_t *buf, int len,
             return;
         }
         open = true;
-        changed = botPoolAnnounceLimitIsProven(&botHostAnnounceLimit, lk) ||
-                  botHostRefusalLogOk();
+        changed = botHostAnnounceIsNews(lk, &a) &&
+                  (botPoolAnnounceLimitIsProven(&botHostAnnounceLimit, lk) ||
+                   botHostRefusalLogOk());
+        if (changed) botHostAnnounceLoggedSet(lk, &a);
     }
     if (changed) {
         char cached[512];
@@ -4609,6 +4655,8 @@ void serverBotHostsReset(void) {
     botHostServerFreeValue = (uint8_t)BOT_HOST_FREE_UNKNOWN;
     botHostRecWasOn = false;
     botPoolAnnounceLimitInit(&botHostAnnounceLimit);
+    memset(botHostAnnounceLogged, 0, sizeof(botHostAnnounceLogged));
+    botHostAnnounceLoggedNext = 0;
     memset(botHostVersionLogged, 0, sizeof(botHostVersionLogged));
     botHostVersionLoggedCount = 0;
     botHostVersionLoggedNext = 0;

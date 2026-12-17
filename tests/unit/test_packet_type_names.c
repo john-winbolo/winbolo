@@ -176,7 +176,8 @@ int run_packet_type_names(void) {
         }
     }
 
-    /* 255 is not a defined PACKET_* (the ids in use top out at 254), so it resolves to the default case. */
+    /* 255 is not a defined PACKET_* (the ids in use top out at 254), so it
+     * resolves to the default case. */
     UT_ASSERT_MSG(strcmp(packetTypeName(255), "UNKNOWN") == 0,
                   "unmapped packet type should be UNKNOWN");
     return 0;

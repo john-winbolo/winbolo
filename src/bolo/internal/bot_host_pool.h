@@ -571,7 +571,19 @@ typedef struct {
     uint8_t  seenAddr[4];
     uint16_t seenPort;
     uint8_t  lastError;      /* the last ERROR code taken */
+
+    /* BOT_POOL_SILENT_* bits: what the tracker left unanswered since the
+     * last REGISTERED, and what botPoolClientSilent gave out of that. */
+    uint8_t  silent;
+    uint8_t  silentTold;
 } BotPoolClient;
+
+/* No answer to a HELLO: the tracker is not there, or no packet gets
+ * through. */
+#define BOT_POOL_SILENT_HELLO    0x01u
+/* A CHALLENGE came, and no REGISTERED after it: the tracker gives no answer
+ * to a REGISTER made with another key. */
+#define BOT_POOL_SILENT_REGISTER 0x02u
 
 /* A client with no session; its first HELLO goes out at the first tick. */
 void botPoolClientInit(BotPoolClient *c, uint8_t role, uint8_t keyId,
@@ -602,6 +614,12 @@ void botPoolClientTrackerMoved(BotPoolClient *c, uint64_t nowMs);
 /* The BYE for a normal exit: its length, or 0 with no session. The session
  * is closed. */
 int  botPoolClientBye(BotPoolClient *c, uint8_t *out, size_t cap);
+/* What the tracker left unanswered, for the log: one BOT_POOL_SILENT_*, or
+ * 0 for nothing new. Each is given once, and again only after a REGISTERED
+ * or a new tracker address. */
+uint8_t botPoolClientSilent(BotPoolClient *c);
+/* Its text for the log, after "the tracker at <address> ". */
+const char *botPoolSilentText(uint8_t silent);
 /* True while a session is open and the tracker answered an UPDATE within
  * BOT_POOL_ACK_TIMEOUT_MS. */
 bool botPoolClientLive(const BotPoolClient *c, uint64_t nowMs);

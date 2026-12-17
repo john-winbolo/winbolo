@@ -1957,8 +1957,8 @@ static bool syncParseChunkPath(const char *p, uint32_t *bi, uint32_t *fi,
 /* True when the host may take brain file data of kind
  * (BOT_HOST_SYNC_DATA_*) for generation gen from sv: never on a host that
  * runs only its install's brains (HOST_OFFICIAL_ONLY, a pool server with
- * --pool-code official, or an install-only or refused manifest). Checked before a piece is taken in and again
- * before it is written. */
+ * --pool-code official, or an install-only or refused manifest). Checked
+ * before a piece is taken in and again before it is written. */
 static bool syncTakesData(const HostServer *sv, int kind, uint32_t gen) {
     const HostSync *hs = &sv->sync;
     BotHostSyncTake t;
@@ -3394,6 +3394,7 @@ static void hostPoolService(void) {
     BoloAddr a;
     bool failed = false;
     int i, n, guard = 0;
+    uint8_t silent;
 
     if (!hostPoolOn) return;
     for (i = 0; i < BOT_HOST_MAX_SERVERS; i++) {
@@ -3450,6 +3451,11 @@ static void hostPoolService(void) {
     while (guard++ < 4 &&
            (n = botPoolClientTick(&hostPool, now, pkt, sizeof(pkt))) > 0) {
         udpSendTo(listenSock, listenFamily, pkt, n, &hostPoolAddr);
+    }
+    silent = botPoolClientSilent(&hostPool);
+    if (silent != 0) {
+        fprintf(stderr, "[bothost] the tracker at %s:%u %s\n", optPoolHost,
+                (unsigned)optPoolPort, botPoolSilentText(silent));
     }
 }
 

@@ -1230,12 +1230,15 @@ int botPoolClientTick(BotPoolClient *c, uint64_t nowMs, uint8_t *out,
     }
     if (c->reg == BOT_POOL_REG_REGISTER &&
         nowMs - c->challengeMs >= BOT_POOL_REGISTER_GIVE_UP_MS) {
+        c->silent |= BOT_POOL_SILENT_REGISTER;
         clientStartHello(c);
     }
     if (c->reg == BOT_POOL_REG_HELLO &&
         (c->sendNow || nowMs >= c->nextSendMs)) {
         BotPoolHello h;
         int n;
+        /* Sent again: the one before had no answer. */
+        if (!c->sendNow) c->silent |= BOT_POOL_SILENT_HELLO;
         h.role = c->role;
         h.keyId = c->keyId;
         memcpy(h.clientNonce, c->clientNonce, BOT_POOL_NONCE_LEN);
@@ -1387,6 +1390,7 @@ unsigned botPoolClientOnPacket(BotPoolClient *c, const uint8_t *buf,
         c->lastAckMs = nowMs;
         c->reg = BOT_POOL_REG_NONE;
         c->registerLen = 0;
+        c->silent = c->silentTold = 0;
         if (c->haveSeen && (memcmp(c->seenAddr, r.addr, 4) != 0 ||
                             c->seenPort != r.port)) {
             ev |= BOT_POOL_EV_ADDR_CHANGED;
@@ -1437,7 +1441,26 @@ unsigned botPoolClientOnPacket(BotPoolClient *c, const uint8_t *buf,
 void botPoolClientTrackerMoved(BotPoolClient *c, uint64_t nowMs) {
     (void)nowMs;
     if (c == NULL || c->byeSent) return;
+    c->silent = c->silentTold = 0;
     clientStartHello(c);
+}
+
+uint8_t botPoolClientSilent(BotPoolClient *c) {
+    uint8_t s;
+    if (c == NULL) return 0;
+    s = (uint8_t)(c->silent & ~c->silentTold);
+    /* A CHALLENGE came: the tracker is there, so that says more. */
+    if (s & BOT_POOL_SILENT_REGISTER) s = BOT_POOL_SILENT_REGISTER;
+    c->silentTold |= s;
+    return s;
+}
+
+const char *botPoolSilentText(uint8_t silent) {
+    if (silent == BOT_POOL_SILENT_REGISTER) {
+        return "is there but does not take the registration; check the pool "
+               "key. Trying again";
+    }
+    return "does not answer; check its address and UDP port. Trying again";
 }
 
 int botPoolClientBye(BotPoolClient *c, uint8_t *out, size_t cap) {

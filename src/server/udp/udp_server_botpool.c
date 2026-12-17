@@ -189,6 +189,7 @@ void serverBotPoolService(struct ServerSim *sim) {
     uint8_t pkt[BOT_POOL_MAX_PACKET];
     uint64_t now;
     int n, guard = 0;
+    uint8_t silent;
 
     if (sim == NULL || !s_pool.on || !s_pool.haveTracker ||
         udpServer.sock == INVALID_SOCKET) {
@@ -212,6 +213,14 @@ void serverBotPoolService(struct ServerSim *sim) {
     while (guard++ < 4 &&
            (n = botPoolClientTick(&s_pool.client, now, pkt, sizeof(pkt))) > 0) {
         srvSendToNoSource(pkt, n, &s_pool.addr);
+    }
+    silent = botPoolClientSilent(&s_pool.client);
+    if (silent != 0) {
+        fprintf(stderr, "[botpool] the tracker at %s:%u %s\n", s_pool.host,
+                (unsigned)s_pool.port, botPoolSilentText(silent));
+        WB_LOG_WARN(WB_LOG_CAT_NET, "[botpool] the tracker at %s:%u %s",
+                    s_pool.host, (unsigned)s_pool.port,
+                    botPoolSilentText(silent));
     }
 }
 
