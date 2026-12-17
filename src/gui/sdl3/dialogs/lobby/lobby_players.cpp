@@ -1018,11 +1018,10 @@ static void renderBotHostGroup(ClientSim *cs, int myPlayerNum) {
     const float headerTextX =
         ImGui::GetItemRectMin().x + ImGui::GetTreeNodeToLabelSpacing();
     ImGui::PopStyleColor();
-    /* The mouse-over says what the group is, for a new player, then the
-     * full list of names, which the header may cut. */
+    /* The mouse-over says what the group is, for a new player. It lists
+     * no names. */
     if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("%s\n%s", langGetText(STR_DLGLOBBY_BOTHOSTS_INTRO),
-                          names);
+        ImGui::SetTooltip("%s", langGetText(STR_DLGLOBBY_BOTHOSTS_INTRO));
     }
     if (!groupOpen) {
         ImGui::PopID();
