@@ -13,6 +13,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local LOG = {}
 package.loaded["print2"] = setmetatable({ set_tick = function() end }, {
@@ -244,9 +248,11 @@ do
         cmd and st.builder.pill_target.mx == cmd.x and st.builder.pill_target.my == cmd.y
         and st.goal.mx == cmd.x and st.goal.my == cmd.y)
   check("  no bail left", st._builder_no_dispatch == nil)
-  check("  one BUILDER_FIREFIGHT_SPOT line, send",
-        log_has("^BUILDER_FIREFIGHT_SPOT t=1000 guard=%(100,102%) enemy=%(100,106%) tried=%d+ %-> send") ~= nil,
-        LOG[#LOG])
+  if HAS_PRINT2 then
+    check("  one BUILDER_FIREFIGHT_SPOT line, send",
+          log_has("^BUILDER_FIREFIGHT_SPOT t=1000 guard=%(100,102%) enemy=%(100,106%) tried=%d+ %-> send") ~= nil,
+          LOG[#LOG])
+  end
   if HAS_LOGS then
     local n = 0
     for i = 1, #LOG do if LOG[i]:find("^BUILDER_CERTAIN_DEATH") then n = n + 1 end end
@@ -286,8 +292,10 @@ do
   check("every square refused: no send", cmd == nil, cmdstr(cmd))
   check("  bail shell_will_hit (the guard spot fallback)",
         st._builder_no_dispatch and st._builder_no_dispatch.why == "shell_will_hit")
-  check("  log -> guard spot, 12 looked at",
-        log_has("^BUILDER_FIREFIGHT_SPOT .*%-> guard spot .*looked=12 from=1 ") ~= nil, LOG[#LOG])
+  if HAS_PRINT2 then
+    check("  log -> guard spot, 12 looked at",
+          log_has("^BUILDER_FIREFIGHT_SPOT .*%-> guard spot .*looked=12 from=1 ") ~= nil, LOG[#LOG])
+  end
   check("  the shuffled cursor goes on at 9 (4 top + 8 walked)",
         st._ff_cur and st._ff_cur.i == 9, st._ff_cur and st._ff_cur.i)
   -- The same guard spot, enemy and result next tick: no second line.
@@ -296,7 +304,9 @@ do
   B.decide(st, w, inf, st.tick)
   local nff = 0
   for i = 1, #LOG do if LOG[i]:find("^BUILDER_FIREFIGHT_SPOT") then nff = nff + 1 end end
-  check("  same decision next tick: still one BUILDER_FIREFIGHT_SPOT line", nff == 1, nff)
+  if HAS_PRINT2 then
+    check("  same decision next tick: still one BUILDER_FIREFIGHT_SPOT line", nff == 1, nff)
+  end
   -- The enemy moves: a new line.
   st.perc.enemy_tanks = { { mx = EX + 1, my = EY, dist = 6 } }
   st._builder_no_dispatch = nil
@@ -304,7 +314,9 @@ do
   B.decide(st, w, inf, st.tick)
   nff = 0
   for i = 1, #LOG do if LOG[i]:find("^BUILDER_FIREFIGHT_SPOT") then nff = nff + 1 end end
-  check("  enemy moved: a second line", nff == 2, nff)
+  if HAS_PRINT2 then
+    check("  enemy moved: a second line", nff == 2, nff)
+  end
   -- The block does not run for a while (gap past PLACE_GATE_STALE_TICKS),
   -- then the same case comes back: the key was cleared, a third line.
   st._builder_no_dispatch = nil
@@ -312,7 +324,9 @@ do
   B.decide(st, w, inf, st.tick)
   nff = 0
   for i = 1, #LOG do if LOG[i]:find("^BUILDER_FIREFIGHT_SPOT") then nff = nff + 1 end end
-  check("  same case after a gap: a third line", nff == 3, nff)
+  if HAS_PRINT2 then
+    check("  same case after a gap: a third line", nff == 3, nff)
+  end
 
   -- This tick's 12 squares refused, the guard spot fine: the guard spot.
   reset()
@@ -330,7 +344,9 @@ do
   cmd = B.decide(st, w, inf, st.tick)
   check("first choice: the 30-deg square, not the guard spot",
         cmd and cmd.x == L1[1].mx and cmd.y == L1[1].my, cmdstr(cmd))
-  check("  log -> send", log_has("^BUILDER_FIREFIGHT_SPOT .*%-> send") ~= nil, LOG[#LOG])
+  if HAS_PRINT2 then
+    check("  log -> send", log_has("^BUILDER_FIREFIGHT_SPOT .*%-> send") ~= nil, LOG[#LOG])
+  end
   check("  cursor reset after a send", st._ff_cur == nil)
 
   -- Knob off, nothing refused: the guard spot, no search.

@@ -17,6 +17,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local LOG = {}
 local function cap(...)
@@ -209,8 +213,10 @@ do
   check("differs from the knob-off pick", old_goal and r
         and (old_goal.mx ~= r.goal.mx or old_goal.my ~= r.goal.my))
   local s = logged("^PLACE_ALARM_SUPPORT t=18047 pill#4@%(120,128%) attacker=#9@11.0t%(131,128%) r=6 n=%d+ pick=")
-  check("PLACE_ALARM_SUPPORT pick log, reaches_attacker=yes (+60)",
-        s and s:find("reaches_attacker=yes %(%+60%)") ~= nil, logged("PLACE_ALARM_SUPPORT"))
+  if HAS_PRINT2 then
+    check("PLACE_ALARM_SUPPORT pick log, reaches_attacker=yes (+60)",
+          s and s:find("reaches_attacker=yes %(%+60%)") ~= nil, logged("PLACE_ALARM_SUPPORT"))
+  end
   -- Every candidate is in the disc; the formula shows the bonus.
   local all_in, n60, n0 = true, 0, 0
   for _, c in ipairs((r and r.cands) or {}) do
@@ -218,12 +224,16 @@ do
     if c.formula:find("alarm_sup{%+60") then n60 = n60 + 1 end
     if c.formula:find("alarm_sup{%+0") then n0 = n0 + 1 end
   end
-  check("every candidate within 6 of the pill", r and #r.cands > 0 and all_in, r and #r.cands)
-  check("bonus on reaching tiles, 0 on the rest", n60 > 0 and n0 > 0, n60 .. "/" .. n0)
+  if HAS_PRINT2 then
+    check("every candidate within 6 of the pill", r and #r.cands > 0 and all_in, r and #r.cands)
+    check("bonus on reaching tiles, 0 on the rest", n60 > 0 and n0 > 0, n60 .. "/" .. n0)
+  end
   -- _spot_score (the harvest resume's reference) leaves the bonus out.
   local sc = s and tonumber(s:match("score=(%-?[%d%.]+)"))
-  check("_spot_score = score - 60", sc and r and math.abs(r.goal._spot_score - (sc - 60)) < 0.1,
-        r and r.goal._spot_score)
+  if HAS_PRINT2 then
+    check("_spot_score = score - 60", sc and r and math.abs(r.goal._spot_score - (sc - 60)) < 0.1,
+          r and r.goal._spot_score)
+  end
   -- Bonus 0: the tank-distance term pulls the pick west, out of reach.
   C.PLACE_ALARM_SUPPORT_ATTACKER_BONUS = 0
   local _, r0 = replan(true)
@@ -249,16 +259,20 @@ do
   local d, r = replan(true)
   check("defend row still there", d and d.goal.target_id == 4)
   check("no placement row", r == nil, r and at(r.goal))
-  check("PLACE_ALARM_SUPPORT no_spot log",
-        logged("^PLACE_ALARM_SUPPORT t=18047 pill#4@%(120,128%) .* n=0 no_spot %-> no place row, defend wins") ~= nil,
-        logged("PLACE_ALARM_SUPPORT"))
+  if HAS_PRINT2 then
+    check("PLACE_ALARM_SUPPORT no_spot log",
+          logged("^PLACE_ALARM_SUPPORT t=18047 pill#4@%(120,128%) .* n=0 no_spot %-> no place row, defend wins") ~= nil,
+          logged("PLACE_ALARM_SUPPORT"))
+  end
   placeable = function() return true end
   -- Under the min-score floor: same answer.
   C.STRATEGIC_PLACE_MIN_SCORE, C.STRATEGIC_PLACE_MIN_SCORE_FLOOR = 1e9, 1e9
   local _, r2 = replan(true)
   check("lowscore: no placement row", r2 == nil, r2 and at(r2.goal))
-  check("lowscore log", logged("^PLACE_ALARM_SUPPORT .* lowscore %-> no place row, defend wins") ~= nil,
-        logged("PLACE_ALARM_SUPPORT"))
+  if HAS_PRINT2 then
+    check("lowscore log", logged("^PLACE_ALARM_SUPPORT .* lowscore %-> no place row, defend wins") ~= nil,
+          logged("PLACE_ALARM_SUPPORT"))
+  end
   C.STRATEGIC_PLACE_MIN_SCORE, C.STRATEGIC_PLACE_MIN_SCORE_FLOOR = -1e9, -1e9
   _G.BRAIN_DEBUG_MODE = nil
 end
@@ -335,9 +349,11 @@ do
   check("latched: pick reaches the attacker",
         r2 and (r2.goal.mx - 131) ^ 2 + (r2.goal.my - 128) ^ 2 <= 64, at(r2 and r2.goal))
   check("latched: goal keeps _als_id = 4", r2 and r2.goal._als_id == 4)
-  check("latched: log says latched(too_close)",
-        logged("^PLACE_ALARM_SUPPORT t=18047 pill#4@%(120,128%) latched%(too_close%) attacker=#9") ~= nil,
-        logged("PLACE_ALARM_SUPPORT"))
+  if HAS_PRINT2 then
+    check("latched: log says latched(too_close)",
+          logged("^PLACE_ALARM_SUPPORT t=18047 pill#4@%(120,128%) latched%(too_close%) attacker=#9") ~= nil,
+          logged("PLACE_ALARM_SUPPORT"))
+  end
   -- Another goal kind with the same id does not latch.
   local _, _, st3 = run8({ kind = "attack_pill", mx = 1, my = 1, _als_id = 4 })
   check("other goal kind: no latch", st3._alarm_sup and #st3._alarm_sup.list == 0)

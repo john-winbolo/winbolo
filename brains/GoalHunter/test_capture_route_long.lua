@@ -15,6 +15,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 if math.atan2 then
   local _atan1, _atan2 = math.atan, math.atan2
@@ -151,7 +155,9 @@ check("verdict marked long (20 tiles), no trunc/partial", ent and ent.long == 20
 local saw = false
 for _, l in ipairs(LOG) do if l:find("CAPTURE_ROUTE_LONG t=100 pill#11 tiles=20", 1, true)
   and l:find("why=complete -> direct", 1, true) then saw = true end end
-check("CAPTURE_ROUTE_LONG line logged", saw)
+if HAS_PRINT2 then
+  check("CAPTURE_ROUTE_LONG line logged", saw)
+end
 
 reset({ truncated = true })
 st, ent = run_probe(far, 120, 100)

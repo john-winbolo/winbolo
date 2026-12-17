@@ -16,6 +16,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local LOG = {}
 local function cap(...)
@@ -227,10 +231,14 @@ do
   local r = run()
   check("place row", r and r.goal and r.goal.kind == "place_pill_strategic")
   local near, far = split(r)
-  check("every disc square is a candidate (49; the stub says all placeable)", #near == 49, #near)
+  if HAS_PRINT2 then
+    check("every disc square is a candidate (49; the stub says all placeable)", #near == 49, #near)
+  end
   -- C.PLACE_FEW_CHOICES_DRIVE_CLOSER: the goal carries the scored count.
-  check("goal._place_n_cands = the scored squares", r and r.goal._place_n_cands == #r.cands,
-        r and (tostring(r.goal._place_n_cands) .. " vs " .. #r.cands))
+  if HAS_PRINT2 then
+    check("goal._place_n_cands = the scored squares", r and r.goal._place_n_cands == #r.cands,
+          r and (tostring(r.goal._place_n_cands) .. " vs " .. #r.cands))
+  end
   local all100, once = true, true
   for _, c in ipairs(near) do
     if not (c.formula and c.formula:find("dpill{+100:", 1, true)) then all100 = false end
@@ -242,14 +250,18 @@ do
     if c.formula and c.formula:find("dpill{", 1, true) then nb = nb + 1 end
   end
   check("no other row has dpill{}", nb == 0, nb)
-  check("PSV2 still focuses #10 (its win is the old one)",
-        logged("PSV2 t=6604 focus=zero_sup pill#10@(130,112)") ~= nil)
-  check("PSV2 line names the dead pill", any_logged("dpill=[#5@(152,116)]"))
-  check("PLACE_CAND_TOP lines carry dpill=", any_logged(" dpill="))
+  if HAS_PRINT2 then
+    check("PSV2 still focuses #10 (its win is the old one)",
+          logged("PSV2 t=6604 focus=zero_sup pill#10@(130,112)") ~= nil)
+    check("PSV2 line names the dead pill", any_logged("dpill=[#5@(152,116)]"))
+    check("PLACE_CAND_TOP lines carry dpill=", any_logged(" dpill="))
+  end
   on_pick = r and r.goal
   local pick_near = on_pick and edist(on_pick.mx, on_pick.my, DPX, DPY) <= 4
   local top = logged("PLACE_CAND_TOP t=6604 pick=(" .. at(on_pick) .. ") n=") or ""
-  check("PLACE_CAND_TOP #1 dpill matches the pick", top:find(pick_near and "dpill=100" or "dpill=0", 1, true) ~= nil, top)
+  if HAS_PRINT2 then
+    check("PLACE_CAND_TOP #1 dpill matches the pick", top:find(pick_near and "dpill=100" or "dpill=0", 1, true) ~= nil, top)
+  end
 end
 
 print("3b. the bonus decides: same square scores 100 more than without it")
@@ -270,14 +282,18 @@ do
     return b
   end
   local b0, b1 = best_near(r0), best_near(r1)
-  check("best disc square found both ways", b0 and b1)
+  if HAS_PRINT2 then
+    check("best disc square found both ways", b0 and b1)
+  end
   -- cand cost = win cost + (best score - row score): 100 more score = 100 less
   -- cost, relative to the far rows (whose cost is the same both ways).
   local fx, fy = 132, 112
   local d0 = b0 and cost_at(r0, b0.mx, b0.my) - (cost_at(r0, fx, fy) or 0)
   local d1 = b0 and cost_at(r1, b0.mx, b0.my) - (cost_at(r1, fx, fy) or 0)
-  check("disc square vs (132,112): 100 better with the bonus (once, not stacked)",
-        d0 and d1 and math.abs((d0 - d1) - 100) < 0.01, d0 and d1 and (d0 - d1))
+  if HAS_PRINT2 then
+    check("disc square vs (132,112): 100 better with the bonus (once, not stacked)",
+          d0 and d1 and math.abs((d0 - d1) - 100) < 0.01, d0 and d1 and (d0 - d1))
+  end
 end
 
 print("3c. two overlapping dead pills: +100 once")
@@ -288,7 +304,9 @@ do
     if c.formula and c.formula:find("dpill{+200", 1, true) then twice = true end
   end
   check("no square gets +200", not twice)
-  check("PSV2 line names both", any_logged("dpill=[#5@(152,116) #6@(154,116)]"))
+  if HAS_PRINT2 then
+    check("PSV2 line names both", any_logged("dpill=[#5@(152,116) #6@(154,116)]"))
+  end
 end
 
 print("3d. allied pill near the dead pill: skipped")

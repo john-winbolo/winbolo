@@ -14,6 +14,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local logs = {}
 local function cap(s) logs[#logs + 1] = s end
@@ -107,14 +111,20 @@ do
   logs = {}
   local x, y, f, h, s = run(w)
   check("pair #13/#15, mid (131,133)", f == 13 and h == 15 and x == 131 and y == 133, s)
-  check("one PILL_WAR_PICK log", #logs == 1 and logs[1]:find("PILL_WAR_PICK t=12800 pair=#13/15 mid=(131,133) support=0 dist=2 tank_dist=- was=#-", 1, true) ~= nil, logs[1])
+  if HAS_PRINT2 then
+    check("one PILL_WAR_PICK log", #logs == 1 and logs[1]:find("PILL_WAR_PICK t=12800 pair=#13/15 mid=(131,133) support=0 dist=2 tank_dist=- was=#-", 1, true) ~= nil, logs[1])
+  end
   run(w)
-  check("same pick again: no new log", #logs == 1, #logs)
+  if HAS_PRINT2 then
+    check("same pick again: no new log", #logs == 1, #logs)
+  end
   -- #13 dies: #11 (support 0) pairs #2 (dist 9) over #6 (15) and #15 (16)
   w.pills[13].health = 0
   local _, _, f2, h2, s2 = run(w)
   check("#13 dead: #11/#2", f2 == 11 and h2 == 2, s2)
-  check("change logged with was=#13/15", #logs == 2 and logs[2]:find("pair=#11/2", 1, true) and logs[2]:find("was=#13/15", 1, true), logs[2])
+  if HAS_PRINT2 then
+    check("change logged with was=#13/15", #logs == 2 and logs[2]:find("pair=#11/2", 1, true) and logs[2]:find("was=#13/15", 1, true), logs[2])
+  end
 end
 
 print("1b. t=12800, knob on, C.RANGE_EUCLID on (straight line)")
@@ -125,7 +135,9 @@ do
   local x, y, f, h, s = run(w)
   check("on: same pair #13/#15, mid (131,133)", f == 13 and h == 15 and x == 131 and y == 133, s)
   -- The pair is one diagonal step apart: 1.41, logged with %d as 1.
-  check("on: PILL_WAR_PICK log says dist=1", #logs == 1 and logs[1]:find("pair=#13/15 mid=(131,133) support=0 dist=1 ", 1, true) ~= nil, logs[1])
+  if HAS_PRINT2 then
+    check("on: PILL_WAR_PICK log says dist=1", #logs == 1 and logs[1]:find("pair=#13/15 mid=(131,133) support=0 dist=1 ", 1, true) ~= nil, logs[1])
+  end
   C.RANGE_EUCLID = false
 end
 
@@ -236,7 +248,9 @@ do
   logs = {}
   local _, _, f, h, s = run(w, 150, 110)
   check("knob on: near pair #3/#4", f == 3 and h == 4, s)
-  check("log has tank_dist=11.2", logs[1] and logs[1]:find("tank_dist=11.2 ", 1, true) ~= nil, logs[1])
+  if HAS_PRINT2 then
+    check("log has tank_dist=11.2", logs[1] and logs[1]:find("tank_dist=11.2 ", 1, true) ~= nil, logs[1])
+  end
   local _, _, f2, h2, s2 = run(w)
   check("knob on, no tank: old order, #1/#2", f2 == 1 and h2 == 2, s2)
   C.PILL_WAR_NEAR_TANK = false

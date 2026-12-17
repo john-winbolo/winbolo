@@ -23,6 +23,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local LOG = {}
 local function cap(s) LOG[#LOG + 1] = tostring(s) end
@@ -145,8 +149,10 @@ do
   LOG = {}
   local st, w, inf = mkA(137, 121)
   step(st, w, inf)
-  check("PLACE_GIVEUP reason=unreachable on the first tick",
-        logged("^PLACE_GIVEUP t=19847 tile=%(129,126%) reason=unreachable") ~= nil, gave_up())
+  if HAS_PRINT2 then
+    check("PLACE_GIVEUP reason=unreachable on the first tick",
+          logged("^PLACE_GIVEUP t=19847 tile=%(129,126%) reason=unreachable") ~= nil, gave_up())
+  end
   check("goal cleared", st.goal == nil or st.goal.kind ~= "place_pill_strategic", st.goal and st.goal.kind)
   check("no PLACE_DRIVE_UP log", logged("PLACE_DRIVE_UP") == nil)
   C.PLACE_UNREACH_DRIVE_UP = true
@@ -163,8 +169,10 @@ do
   -- (137,121) -> (129,126) is (8,5): 13 in Manhattan (C.RANGE_EUCLID off),
   -- 9.43 in straight line (on; the log's %d prints 9).
   local _pd = C.RANGE_EUCLID and 9 or 13
-  check("PLACE_DRIVE_UP logged at pdist " .. _pd,
-        logged("^PLACE_DRIVE_UP t=19847 target=%(129,126%) tank=%(137,121%) pdist=" .. _pd .. " ") ~= nil, LOG[#LOG])
+  if HAS_PRINT2 then
+    check("PLACE_DRIVE_UP logged at pdist " .. _pd,
+          logged("^PLACE_DRIVE_UP t=19847 target=%(129,126%) tank=%(137,121%) pdist=" .. _pd .. " ") ~= nil, LOG[#LOG])
+  end
   do
     -- Both knob values, from a fresh state each.
     local _range_euclid0 = C.RANGE_EUCLID
@@ -175,8 +183,10 @@ do
       local st2, w2, inf2 = mkA(137, 121)
       step(st2, w2, inf2)
       local want = eu and 9 or 13
-      check(string.format("[RANGE_EUCLID %s] PLACE_DRIVE_UP logged at pdist %d", eu and "on" or "off", want),
-            logged("^PLACE_DRIVE_UP t=19847 target=%(129,126%) tank=%(137,121%) pdist=" .. want .. " ") ~= nil, LOG[#LOG])
+      if HAS_PRINT2 then
+        check(string.format("[RANGE_EUCLID %s] PLACE_DRIVE_UP logged at pdist %d", eu and "on" or "off", want),
+              logged("^PLACE_DRIVE_UP t=19847 target=%(129,126%) tank=%(137,121%) pdist=" .. want .. " ") ~= nil, LOG[#LOG])
+      end
     end
     C.RANGE_EUCLID = _range_euclid0
     LOG = _log0
@@ -207,9 +217,11 @@ do
   local st, w, inf = mkA(137, 121)
   local n = 0
   while not gave_up() and n < 300 do step(st, w, inf); n = n + 1 end
-  check("PLACE_GIVEUP reason=refused", logged("^PLACE_GIVEUP .* reason=refused") ~= nil, gave_up())
-  check("after about PLACE_REFUSE_GIVEUP_TICKS ticks",
-        n >= (C.PLACE_REFUSE_GIVEUP_TICKS or 100) and n <= (C.PLACE_REFUSE_GIVEUP_TICKS or 100) + 2, n)
+  if HAS_PRINT2 then
+    check("PLACE_GIVEUP reason=refused", logged("^PLACE_GIVEUP .* reason=refused") ~= nil, gave_up())
+    check("after about PLACE_REFUSE_GIVEUP_TICKS ticks",
+          n >= (C.PLACE_REFUSE_GIVEUP_TICKS or 100) and n <= (C.PLACE_REFUSE_GIVEUP_TICKS or 100) + 2, n)
+  end
   check("tile blocked", st.blocked and st.blocked[U.mkey(SX, SY)] ~= nil)
 end
 
@@ -218,7 +230,9 @@ do
   LOG = {}
   local st, w, inf = mkA(137, 121, 20)
   step(st, w, inf)
-  check("PLACE_GIVEUP reason=unreachable", logged("^PLACE_GIVEUP .* reason=unreachable") ~= nil, gave_up())
+  if HAS_PRINT2 then
+    check("PLACE_GIVEUP reason=unreachable", logged("^PLACE_GIVEUP .* reason=unreachable") ~= nil, gave_up())
+  end
 end
 
 print("A5. place_drive_up on its own")
@@ -319,7 +333,9 @@ do
         logged("PLACE_BLOCKED"))
   LOG = {}
   check("knob on, tank in fire range (131,124): nil", evB(131, 124) == nil)
-  check("  PLACE_BLOCKED strategic_scan logged", logged("site=strategic_scan reason=blitz_active") ~= nil)
+  if HAS_PRINT2 then
+    check("  PLACE_BLOCKED strategic_scan logged", logged("site=strategic_scan reason=blitz_active") ~= nil)
+  end
 end
 
 print("B3. builder.place_tile_check (the set_mode net)")

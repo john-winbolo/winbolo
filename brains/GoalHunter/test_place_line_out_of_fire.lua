@@ -16,6 +16,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local LOG = {}
 local function cap(s) LOG[#LOG + 1] = tostring(s) end
@@ -153,7 +157,9 @@ do
   LOG = {}
   local st = new_state()
   local r = ev(st, case_world())
-  check("line scan centre (150,128)", logged("^PLACE_LINE_SCAN t=19847 centre=%(150,128%)") ~= nil, LOG[1])
+  if HAS_PRINT2 then
+    check("line scan centre (150,128)", logged("^PLACE_LINE_SCAN t=19847 centre=%(150,128%)") ~= nil, LOG[1])
+  end
   check("no PLACE_LINE_EXTRA log", logged("PLACE_LINE_EXTRA") == nil)
   check("no extra box", st._pls_box and st._pls_box.extra == nil)
   check("winner in the line square (y 126..130)", r and r.goal.my >= 126 and r.goal.my <= 130,
@@ -168,14 +174,18 @@ do
   LOG = {}
   local st = new_state()
   local r = ev(st, case_world())
-  check("line scan centre unchanged (150,128)", logged("^PLACE_LINE_SCAN t=19847 centre=%(150,128%)") ~= nil)
-  check("PLACE_LINE_EXTRA centre=(150,135)",
-        logged("^PLACE_LINE_EXTRA t=19847 line=%(150,128%) centre=%(150,135%) R=2") ~= nil, logged("PLACE_LINE_EXTRA"))
+  if HAS_PRINT2 then
+    check("line scan centre unchanged (150,128)", logged("^PLACE_LINE_SCAN t=19847 centre=%(150,128%)") ~= nil)
+    check("PLACE_LINE_EXTRA centre=(150,135)",
+          logged("^PLACE_LINE_EXTRA t=19847 line=%(150,128%) centre=%(150,135%) R=2") ~= nil, logged("PLACE_LINE_EXTRA"))
+  end
   local ex = st._pls_box and st._pls_box.extra
   check("extra box (148..152, 133..137)", ex and ex.x0 == 148 and ex.x1 == 152 and ex.y0 == 133 and ex.y1 == 137)
   check("winner in the extra square, out of fire", r and r.goal.my >= 133 and r.goal.my <= 137
         and (r.goal.mx - 145) ^ 2 + (r.goal.my - 128) ^ 2 > 64, r and (r.goal.mx .. "," .. r.goal.my))
-  check("PLACE_LINE_EXTRA_BEST wins=yes", logged("^PLACE_LINE_EXTRA_BEST .* wins=yes") ~= nil, logged("EXTRA_BEST"))
+  if HAS_PRINT2 then
+    check("PLACE_LINE_EXTRA_BEST wins=yes", logged("^PLACE_LINE_EXTRA_BEST .* wins=yes") ~= nil, logged("EXTRA_BEST"))
+  end
   check("knob off picked a different spot", old_goal and r and (old_goal.my ~= r.goal.my or old_goal.mx ~= r.goal.mx))
   -- The heatmap overlay shows the extra square (viz matches the scan).
   local ok, hm = pcall(G.get_strategic_place_heatmap, st, case_world(), info())
@@ -198,20 +208,26 @@ do
   LOG = {}
   local st = new_state()
   ev(st, world({ [2] = hpill(130, 128) }, { [1] = hbase(145, 128) }))
-  check("same_centre skip", logged("^PLACE_LINE_EXTRA_SKIP t=19847 line=%(150,128%) why=same_centre") ~= nil,
-        logged("PLACE_LINE_EXTRA"))
+  if HAS_PRINT2 then
+    check("same_centre skip", logged("^PLACE_LINE_EXTRA_SKIP t=19847 line=%(150,128%) why=same_centre") ~= nil,
+          logged("PLACE_LINE_EXTRA"))
+  end
   check("  no extra box", st._pls_box and st._pls_box.extra == nil)
   -- R 12: the extra square (138..162, 123..147) is mostly in the line square.
   LOG = {}
   st = new_state(12)
   ev(st, case_world())
-  check("overlap skip at R 12", logged("^PLACE_LINE_EXTRA_SKIP t=19847 line=%(150,128%) why=overlap centre=%(150,135%)") ~= nil,
-        logged("PLACE_LINE_EXTRA"))
+  if HAS_PRINT2 then
+    check("overlap skip at R 12", logged("^PLACE_LINE_EXTRA_SKIP t=19847 line=%(150,128%) why=overlap centre=%(150,135%)") ~= nil,
+          logged("PLACE_LINE_EXTRA"))
+  end
   -- Every band tile in fire.
   LOG = {}
   st = new_state()
   ev(st, world({ [2] = hpill(145, 128) }))
-  check("none_out_of_fire skip", logged("why=none_out_of_fire") ~= nil, logged("PLACE_LINE_EXTRA"))
+  if HAS_PRINT2 then
+    check("none_out_of_fire skip", logged("why=none_out_of_fire") ~= nil, logged("PLACE_LINE_EXTRA"))
+  end
 end
 
 -- ── 5. sc9: Euclidean fire test ──────────────────────────────────────────

@@ -25,6 +25,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local LOG = {}
 local function cap(...)
@@ -147,10 +151,12 @@ do
   check("d_min 8", r and near(r.d_min, 8), r and r.d_min)
   check("L_max 2", r and near(r.L_max, 2), r and r.L_max)
   check("3-tile walk refused", BKO.deny(st, tinfo(), NOW, "farm", 103, 128) == true)
-  check("log line",
-        logged("^BUILDER_TRIP_LIMIT") ==
-        "BUILDER_TRIP_LIMIT t=5000 job=farm dest=(103,128) L=3.0 d_min=8.0 n=0 d_eff=8.0 L_max=2.0 enemy=p1 -> refuse",
-        logged("^BUILDER_TRIP_LIMIT"))
+  if HAS_PRINT2 then
+    check("log line",
+          logged("^BUILDER_TRIP_LIMIT") ==
+          "BUILDER_TRIP_LIMIT t=5000 job=farm dest=(103,128) L=3.0 d_min=8.0 n=0 d_eff=8.0 L_max=2.0 enemy=p1 -> refuse",
+          logged("^BUILDER_TRIP_LIMIT"))
+  end
   check("2-tile walk allowed", BKO.deny(st, tinfo(), NOW, "farm", 102, 128) == false)
 end
 
@@ -236,7 +242,9 @@ do
   local st = tstate({ { 1, 110, 136 } })
   check("refused", builder._send_refused(st, {}, tinfo(), NOW, "gather", 120, 128) == true)
   check("bail recorded", st._builder_no_dispatch and st._builder_no_dispatch.site == "gather")
-  check("logged job=gather", logged("^BUILDER_TRIP_LIMIT .*job=gather .*%-> refuse") ~= nil, LOG[1])
+  if HAS_PRINT2 then
+    check("logged job=gather", logged("^BUILDER_TRIP_LIMIT .*job=gather .*%-> refuse") ~= nil, LOG[1])
+  end
   local sp = tstate({ { 1, 110, 136 } })
   sp.goal = { kind = "pill_place" }
   check("pill_place order exempt", builder._send_refused(sp, {}, tinfo(), NOW, "place_pill", 120, 128) == false)
@@ -256,7 +264,9 @@ do
   check("row.reject trip_limit",
         row.reject == "trip_limit(p1 L=20.0 L_max=2.0 d_min=8.0 n=0)", row.reject)
   check("row.reject_key", row.reject_key == "trip_limit:p1", row.reject_key)
-  check("log job=pool:repair", logged("job=pool:repair dest=%(120,128%)") ~= nil, LOG[1])
+  if HAS_PRINT2 then
+    check("log job=pool:repair", logged("job=pool:repair dest=%(120,128%)") ~= nil, LOG[1])
+  end
   local row2 = { type = "farm", mx = 102, my = 128 }
   check("2-tile row allowed", BKO.pool_deny(st, tinfo(), NOW, row2) == false and row2.reject == nil)
 end
@@ -301,9 +311,11 @@ do
   end
   local n = 0
   for _, l in ipairs(LOG) do if l:find("^BUILDER_TRIP_LIMIT") then n = n + 1 end end
-  check("two rows, 4 ticks: 2 lines", n == 2, n)
-  check("row (120,128) logged", logged("job=pool:repair dest=%(120,128%)") ~= nil)
-  check("row (121,128) logged", logged("job=pool:repair dest=%(121,128%)") ~= nil)
+  if HAS_PRINT2 then
+    check("two rows, 4 ticks: 2 lines", n == 2, n)
+    check("row (120,128) logged", logged("job=pool:repair dest=%(120,128%)") ~= nil)
+    check("row (121,128) logged", logged("job=pool:repair dest=%(121,128%)") ~= nil)
+  end
   -- Keep-out lines too (enemy within the radius of both rows).
   LOG = {}
   local sk = tstate({ { 1, 120, 131 } })
@@ -313,11 +325,15 @@ do
   end
   local k = 0
   for _, l in ipairs(LOG) do if l:find("^BUILDER_KEEPOUT") then k = k + 1 end end
-  check("keep-out: two rows, 4 ticks: 2 lines", k == 2, k)
+  if HAS_PRINT2 then
+    check("keep-out: two rows, 4 ticks: 2 lines", k == 2, k)
+  end
   -- A gap of 2 ticks logs again.
   LOG = {}
   BKO.pool_deny(sk, tinfo(), NOW + 16, { type = "farm", mx = 120, my = 128 })
-  check("after a gap: logs again", logged("^BUILDER_KEEPOUT") ~= nil)
+  if HAS_PRINT2 then
+    check("after a gap: logs again", logged("^BUILDER_KEEPOUT") ~= nil)
+  end
 end
 
 -- ── 11. ok lines, keep-out first ─────────────────────────────────────────
@@ -330,7 +346,9 @@ do
   check("no ok line without debug", logged("BUILDER_TRIP_LIMIT") == nil, LOG[1])
   BRAIN_DEBUG_MODE = true
   BKO.deny(st, tinfo(), NOW, "farm", 105, 128)
-  check("ok line in debug", logged("^BUILDER_TRIP_LIMIT .*job=farm dest=%(105,128%) .*%-> ok$") ~= nil, LOG[1])
+  if HAS_PRINT2 then
+    check("ok line in debug", logged("^BUILDER_TRIP_LIMIT .*job=farm dest=%(105,128%) .*%-> ok$") ~= nil, LOG[1])
+  end
   BRAIN_DEBUG_MODE = nil
   -- No enemy, debug on: no ok line.
   LOG = {}
@@ -342,8 +360,10 @@ do
   LOG = {}
   local sk = tstate({ { 1, 110, 131 } })
   check("keep-out denies", BKO.deny(sk, tinfo(), NOW, "farm", 120, 128) == true)
-  check("keep-out line, no trip line",
-        logged("^BUILDER_KEEPOUT") ~= nil and logged("BUILDER_TRIP_LIMIT") == nil, LOG[1])
+  if HAS_PRINT2 then
+    check("keep-out line, no trip line",
+          logged("^BUILDER_KEEPOUT") ~= nil and logged("BUILDER_TRIP_LIMIT") == nil, LOG[1])
+  end
 end
 
 -- ── 12. BUILDER_TRIP_ALL_ENEMIES (Andrew, 2026-12-08) ────────────────────
@@ -369,10 +389,12 @@ do
         r and near(r.d_min, 9) and r.n == 0 and near(r.d_eff, 9) and near(r.L_max, 2),
         r and r.L_max)
   check("on: 4-tile walk refused", BKO.deny(two(), tinfo(), NOW, "farm", 104, 128) == true)
-  check("on: log names p2",
-        logged("^BUILDER_TRIP_LIMIT") ==
-        "BUILDER_TRIP_LIMIT t=5000 job=farm dest=(104,128) L=4.0 d_min=9.0 n=0 d_eff=9.0 L_max=2.0 enemy=p2 -> refuse",
-        logged("^BUILDER_TRIP_LIMIT"))
+  if HAS_PRINT2 then
+    check("on: log names p2",
+          logged("^BUILDER_TRIP_LIMIT") ==
+          "BUILDER_TRIP_LIMIT t=5000 job=farm dest=(104,128) L=4.0 d_min=9.0 n=0 d_eff=9.0 L_max=2.0 enemy=p2 -> refuse",
+          logged("^BUILDER_TRIP_LIMIT"))
+  end
   C.BUILDER_TRIP_ALL_ENEMIES = false
   LOG = {}
   local r0 = BKO.trip(two(), tinfo(), 104, 128)
@@ -425,9 +447,11 @@ do
   local r6 = { type = "topup", mx = 106, my = 128 }
   check("repair 6-tile walk refused (L_max 5)", BKO.pool_deny(st(), tinfo(), NOW, r6) == true, r6.reject)
   check("repair reject shows bonus", r6.reject and r6.reject:find("L_max=5.0 .*bonus=3%)$") ~= nil, r6.reject)
-  check("log line shows bonus=3",
-        logged("^BUILDER_TRIP_LIMIT t=5000 job=pool:topup dest=%(106,128%) .*L_max=5.0 bonus=3 enemy=p1 %-> refuse$") ~= nil,
-        logged("BUILDER_TRIP_LIMIT"))
+  if HAS_PRINT2 then
+    check("log line shows bonus=3",
+          logged("^BUILDER_TRIP_LIMIT t=5000 job=pool:topup dest=%(106,128%) .*L_max=5.0 bonus=3 enemy=p1 %-> refuse$") ~= nil,
+          logged("BUILDER_TRIP_LIMIT"))
+  end
   -- No limit (d_eff >= 23) stays no limit.
   local far = BKO.trip(tstate({ { 1, 102, 160 } }), tinfo(), 104, 128, 3)
   check("unlimited stays unlimited", far and far.L_max == math.huge and far.refuse == false, far and far.L_max)

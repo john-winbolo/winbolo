@@ -28,6 +28,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local LOG = {}
 package.loaded["print2"] = setmetatable({ set_tick = function() end }, {
@@ -241,7 +245,9 @@ do
         st.builder.mode == "base_shield" and st.builder.bss and st.builder.bss.kind == "repair"
         and st.builder.bss.cost == 1, st.builder.bss and st.builder.bss.kind)
   check("decide BUILD (102,132)", is(c, BUILDMODE_BUILD, 102, 132), fmt(c))
-  check("repair logged", #LOG > 0 and LOG[#LOG]:find("^BASE_SHIELD_SUSTAIN t=2197 repair pad=%(102,131%) wall=%(102,132%) tt=8 trees=8 cost=1") ~= nil, last_log())
+  if HAS_PRINT2 then
+    check("repair logged", #LOG > 0 and LOG[#LOG]:find("^BASE_SHIELD_SUSTAIN t=2197 repair pad=%(102,131%) wall=%(102,132%) tt=8 trees=8 cost=1") ~= nil, last_log())
+  end
   check("tank keeps its park point", goal._bsc_park ~= nil)
   -- 1 tree is enough for a repair
   reset(true)
@@ -265,7 +271,9 @@ do
   check("rubble: kind rebuild", st.builder.bss and st.builder.bss.kind == "rebuild",
         st.builder.bss and st.builder.bss.kind)
   check("decide BUILD (102,132)", is(c, BUILDMODE_BUILD, 102, 132), fmt(c))
-  check("rebuild logged", LOG[#LOG]:find("rebuild pad=%(102,131%) wall=%(102,132%) tt=6") ~= nil, last_log())
+  if HAS_PRINT2 then
+    check("rebuild logged", LOG[#LOG]:find("rebuild pad=%(102,131%) wall=%(102,132%) tt=6") ~= nil, last_log())
+  end
   -- rubble never seen standing: build
   reset(true)
   TER[132 * 256 + 102] = C.T_RUBBLE
@@ -282,7 +290,9 @@ do
   local c = step(st, w, inf, goal)
   check("act farm", st.builder.bss and st.builder.bss.act == "farm", st.builder.bss and st.builder.bss.act)
   check("decide FARM (105,131)", is(c, BUILDMODE_FARM, 105, 131), fmt(c))
-  check("farm logged", LOG[#LOG]:find("farm pad=%(102,131%) forest=%(105,131%) d=3 trees=0 need=2") ~= nil, last_log())
+  if HAS_PRINT2 then
+    check("farm logged", LOG[#LOG]:find("farm pad=%(102,131%) forest=%(105,131%) d=3 trees=0 need=2") ~= nil, last_log())
+  end
   local P = goal._bsc_park
   check("tank keeps its park point while he harvests", P ~= nil)
   -- he is out: the tank still drives to the park point, then brakes there
@@ -300,20 +310,26 @@ do
   c = step(st, w, inf, goal)
   local fr = 0
   for i = 1, #LOG do if LOG[i]:find("farm_return pad=%(102,131%) forest=%(105,131%) trees=0%->4") then fr = fr + 1 end end
-  check("farm_return logged once", fr == 1, fr)
+  if HAS_PRINT2 then
+    check("farm_return logged once", fr == 1, fr)
+  end
   check("then BUILD (102,132)", is(c, BUILDMODE_BUILD, 102, 132), fmt(c))
   -- trees 0 and no forest: no order, give_up once, old park rule (none)
   reset(true)
   st, w, inf, goal = mk(101, 132, { anger = 1.0, trees = 0 })
   c = step(st, w, inf, goal)
   check("no forest: no order", c == nil, fmt(c))
-  check("no forest: give_up why=no_forest", LOG[#LOG]:find("give_up pad=%(102,131%) why=no_forest") ~= nil, last_log())
+  if HAS_PRINT2 then
+    check("no forest: give_up why=no_forest", LOG[#LOG]:find("give_up pad=%(102,131%) why=no_forest") ~= nil, last_log())
+  end
   check("no forest: no park point", goal._bsc_park == nil)
   st.tick = NOW + 1
   step(st, w, inf, goal)
   local n = 0
   for i = 1, #LOG do if LOG[i]:find("why=no_forest") then n = n + 1 end end
-  check("give_up logged once", n == 1, n)
+  if HAS_PRINT2 then
+    check("give_up logged once", n == 1, n)
+  end
   -- a forest next to the pad is not harvested (it can shield the pad)
   reset(true)
   TER[130 * 256 + 103] = C.T_FOREST
@@ -342,8 +358,10 @@ do
   st, w, inf, goal = mk(97, 131, { anger = 0, trees = 0, guns = true, heard = NOW })
   c = step(st, w, inf, goal)
   check("only (99,130): no order", c == nil, fmt(c))
-  check("give_up why=no_safe_forest on_fire_line=1",
-        LOG[#LOG]:find("give_up pad=%(102,131%) why=no_safe_forest forests=1 on_fire_line=1") ~= nil, last_log())
+  if HAS_PRINT2 then
+    check("give_up why=no_safe_forest on_fire_line=1",
+          LOG[#LOG]:find("give_up pad=%(102,131%) why=no_safe_forest forests=1 on_fire_line=1") ~= nil, last_log())
+  end
   -- a forest on the line itself (the pill's shell stops on it): skipped
   reset(true)
   TER[132 * 256 + 99] = C.T_FOREST
@@ -371,9 +389,11 @@ do
     c = step(st, w, inf, goal)
     check(tag .. "decide FARM (99,129), not (106,131)", is(c, BUILDMODE_FARM, 99, 129), fmt(c))
     if not eu then
-      check(tag .. "BUILDER_KEEPOUT logged for (106,131)", (function()
-        for i = 1, #LOG do if LOG[i]:find("BUILDER_KEEPOUT .*target=%(106,131%)") then return true end end
-      end)(), LOG[1])
+      if HAS_PRINT2 then
+        check(tag .. "BUILDER_KEEPOUT logged for (106,131)", (function()
+          for i = 1, #LOG do if LOG[i]:find("BUILDER_KEEPOUT .*target=%(106,131%)") then return true end end
+        end)(), LOG[1])
+      end
     end
   end
   C.RANGE_EUCLID = _range_euclid0
@@ -382,7 +402,9 @@ do
   st, w, inf, goal = mk(101, 132, { anger = 1.0, trees = 0, enemies = en })
   c = step(st, w, inf, goal)
   check("only (106,131): no order", c == nil, fmt(c))
-  check("hold why=refused logged", LOG[#LOG]:find("hold pad=%(102,131%) farm why=refused tried=1") ~= nil, last_log())
+  if HAS_PRINT2 then
+    check("hold why=refused logged", LOG[#LOG]:find("hold pad=%(102,131%) farm why=refused tried=1") ~= nil, last_log())
+  end
   check("park point kept while he waits", goal._bsc_park ~= nil)
 end
 
@@ -394,9 +416,11 @@ do
   local c = step(st, w, inf, goal)
   check("no order", c == nil, fmt(c))
   check("no sustain act", st.builder.bss == nil)
-  check("give_up why=builder_dead", (function()
-    for i = 1, #LOG do if LOG[i]:find("give_up pad=%(102,131%) why=builder_dead") then return true end end
-  end)(), last_log())
+  if HAS_PRINT2 then
+    check("give_up why=builder_dead", (function()
+      for i = 1, #LOG do if LOG[i]:find("give_up pad=%(102,131%) why=builder_dead") then return true end end
+    end)(), last_log())
+  end
 end
 
 print("8. pill shell due on the wall square: hold, then sent in the gap")
@@ -410,13 +434,19 @@ do
     local st, w, inf, goal = mk(97, 131, { anger = 0, guns = true, heard = NOW - k })
     local c = step(st, w, inf, goal)
     if c then sent[#sent + 1] = k
-    elseif LOG[#LOG]:find("hold pad=%(102,131%) repair wall=%(101,131%) why=shell_due pill#15") then
+    elseif HAS_PRINT2
+           and LOG[#LOG]:find("hold pad=%(102,131%) repair wall=%(101,131%) why=shell_due pill#15") then
       held[#held + 1] = k
     end
   end
-  check("some fire ticks: held (shell_due)", #held > 0, table.concat(held, ","))
+  -- "held" is read from the hold line, so these two need print2
+  if HAS_PRINT2 then
+    check("some fire ticks: held (shell_due)", #held > 0, table.concat(held, ","))
+  end
   check("other fire ticks: sent", #sent > 0, table.concat(sent, ","))
-  check("every case either held or sent", #held + #sent == 34, #held + #sent)
+  if HAS_PRINT2 then
+    check("every case either held or sent", #held + #sent == 34, #held + #sent)
+  end
   print("    held: fired " .. table.concat(held, ",") .. " ticks ago")
   print("    sent: fired " .. table.concat(sent, ",") .. " ticks ago")
   -- just fired: next shell in 100, the trip ends first
@@ -431,7 +461,9 @@ do
   st, w, inf, goal = mk(97, 131, { anger = 0, guns = true, heard = NOW - 90 })
   c = step(st, w, inf, goal)
   check("fired 90 ago: held", c == nil, fmt(c))
-  check("hold names the wall square", LOG[#LOG]:find("lands %(101,131%)") ~= nil, last_log())
+  if HAS_PRINT2 then
+    check("hold names the wall square", LOG[#LOG]:find("lands %(101,131%)") ~= nil, last_log())
+  end
 end
 
 print("9. knob off: old behaviour")

@@ -17,6 +17,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local LOG = {}
 local function cap(...)
@@ -235,8 +239,10 @@ do
   local st, r = run(goal_parked(), info_on(PAD_MX, PAD_MY))
   check("on, parked: no sim run", #CALLS == 0, table.concat(CALLS, ","))
   check("on, parked: held keys dropped, no veto", st._bo_keys == nil and r == false)
-  check("on, parked: one shield_hold line", count("^BUILDER_RESIM t=965 why=every goal=refuel_at_base#3 shield_hold$") == 1,
-        LOG[1])
+  if HAS_PRINT2 then
+    check("on, parked: one shield_hold line", count("^BUILDER_RESIM t=965 why=every goal=refuel_at_base#3 shield_hold$") == 1,
+          LOG[1])
+  end
   -- Not arrived yet: the dodge runs.
   local g = goal_parked(); g._bsc_arrived = nil
   st = run(g, info_on(PAD_MX, PAD_MY))

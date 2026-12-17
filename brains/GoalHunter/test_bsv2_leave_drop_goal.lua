@@ -21,6 +21,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local LOG = {}
 package.loaded["print2"] = setmetatable({ set_tick = function() end }, {
@@ -70,7 +74,9 @@ do
         st.blocked[U.mkey(PAD_X, PAD_Y)] == 521 + C.BSV2_LEAVE_HOLD_GT, st.blocked[U.mkey(PAD_X, PAD_Y)])
   local n = 0
   for _, l in ipairs(LOG) do if l:find("^BASE_SHIELD_V2_LEAVE t=521 ") then n = n + 1 end end
-  check("one LEAVE line", n == 1, n)
+  if HAS_PRINT2 then
+    check("one LEAVE line", n == 1, n)
+  end
   st._bsv2_leave = nil
   BSV2.leave(st, PAD_X, PAD_Y, "last_hit iv=42 rest=495", 522)
   check("repeat leave (already blocked): marked again", st._bsv2_leave and st._bsv2_leave.t == 522)
@@ -124,7 +130,9 @@ do
   local i = src:find('gk == "refuel_at_base" or gk == "flee_to_base"', 1, true)
   local j = src:find('require("base_shield_v2").leave_drops_goal(state, state.goal, now)', 1, true)
   check("the refuel goal check asks leave_drops_goal", i and j and j > i, j)
-  check("log line", src:find("REFUEL_GOAL_REJECT t=%d base#%s @(%d,%d) now _reject=bsv2_leave", 1, true) ~= nil)
+  if HAS_PRINT2 then
+    check("log line", src:find("REFUEL_GOAL_REJECT t=%d base#%s @(%d,%d) now _reject=bsv2_leave", 1, true) ~= nil)
+  end
 end
 
 C.BSV2_LEAVE_DROP_GOAL = K0

@@ -21,6 +21,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local C = require("constants")
 local DEFAULT = C.PT2_DBL_NO_CROSS_BASE_PHASE
@@ -116,11 +120,15 @@ do
   check("target #4: no stand wrap (no chain partner left)", i4._stand_ours == nil)
   local i6 = build(st, {}, info, world, N6, false, 0, 0, 2401)
   check("target #6: chains off", i6.chains == false, i6.chains)
-  check("two SKIP lines why=cross_influence_base_phase", count("why=cross_influence_base_phase") == 2, count("why=cross_influence_base_phase"))
+  if HAS_PRINT2 then
+    check("two SKIP lines why=cross_influence_base_phase", count("why=cross_influence_base_phase") == 2, count("why=cross_influence_base_phase"))
+  end
   check("no PT2_DBL_STAND line", count("PT2_DBL_STAND") == 0)
   build(st, {}, info, world, N4, false, 0, 0, 2402)
   build(st, {}, info, world, N6, false, 0, 0, 2403)
-  check("same answer: no new line", count("PT2_DBL_SKIP") == 2, count("PT2_DBL_SKIP"))
+  if HAS_PRINT2 then
+    check("same answer: no new line", count("PT2_DBL_SKIP") == 2, count("PT2_DBL_SKIP"))
+  end
 
   -- get: no run for #6; #4 runs without #6 (no chain)
   runs = 0

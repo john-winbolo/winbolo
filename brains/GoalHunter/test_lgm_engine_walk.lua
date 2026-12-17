@@ -20,6 +20,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local LOG = {}
 package.loaded["print2"] = setmetatable({ set_tick = function() end }, {
@@ -193,8 +197,10 @@ local d = h and math.sqrt((h.lx - 36423) ^ 2 + (h.ly - 30692) ^ 2)
 check("  builder within 24 of the server's tested place (36423, 30692)",
       d and d < 24, d)
 danger.log_certain_death(3253, "on_path_farm", FMX, FMY, h or {})
-check("  log line names walk_home=track",
-      LOG[#LOG] and LOG[#LOG]:find("walk_home=track", 1, true) ~= nil, LOG[#LOG])
+if HAS_PRINT2 then
+  check("  log line names walk_home=track",
+        LOG[#LOG] and LOG[#LOG]:find("walk_home=track", 1, true) ~= nil, LOG[#LOG])
+end
 
 print("3. same send, knob off (the old walk)")
 h = run(false, CHAIN)
@@ -238,8 +244,10 @@ h = run(true, CHAIN, "farm")
 check("farm: refused as with no job named (expiry, +50)",
       h and h.how == "expiry" and h.t == 50 and h.job == "farm", hit_str(h))
 danger.log_certain_death(3253, "pool:farm", FMX, FMY, h or {})
-check("  log line names job=farm",
-      LOG[#LOG] and LOG[#LOG]:find("job=farm", 1, true) ~= nil, LOG[#LOG])
+if HAS_PRINT2 then
+  check("  log line names job=farm",
+        LOG[#LOG] and LOG[#LOG]:find("job=farm", 1, true) ~= nil, LOG[#LOG])
+end
 h = run(true, CHAIN, "wall")
 check("wall on a forest is a farm (lgmCheckNewRequest): same refusal",
       h and h.how == "expiry" and h.t == 50 and h.job == "farm", hit_str(h))

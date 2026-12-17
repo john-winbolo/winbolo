@@ -17,6 +17,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local C      = require("constants")
 C.REPAIR_BOOST, C.REPAIR_SMALL_TOPUP = false, false
@@ -155,10 +159,12 @@ do
   print("     " .. pl)
   local trip = tonumber(field(pl, "trip") or "999")
   check("fetch starts", started == true and st._gpb ~= nil)
-  check("GPB_PLAN n=2 why=ok", field(pl, "n") == "2" and field(pl, "why") == "ok", pl)
-  check("base=#5", field(pl, "base") == "#5", field(pl, "base"))
-  check("trip <= 40 (#4 -> #5 -> #3 = 5 + 14.3)", trip <= 40 and math.abs(trip - 19.3) < 0.1, trip)
-  check("pill2_d = 2.0 (#8 to #4)", field(pl, "pill2_d") == "2.0", field(pl, "pill2_d"))
+  if HAS_PRINT2 then
+    check("GPB_PLAN n=2 why=ok", field(pl, "n") == "2" and field(pl, "why") == "ok", pl)
+    check("base=#5", field(pl, "base") == "#5", field(pl, "base"))
+    check("trip <= 40 (#4 -> #5 -> #3 = 5 + 14.3)", trip <= 40 and math.abs(trip - 19.3) < 0.1, trip)
+    check("pill2_d = 2.0 (#8 to #4)", field(pl, "pill2_d") == "2.0", field(pl, "pill2_d"))
+  end
   check("first fetch is #8", goal.kind == "capture_pill" and goal.target_id == 8
         and goal._for_take == 3, goal.target_id)
   check("plan holds #4 as pill 2", st._gpb.plan_n == 2 and st._gpb.p2.pid == 4)
@@ -171,8 +177,10 @@ do
         and goal.target_id == 5 and goal._for_take == 3 and st._gpb and st._gpb.phase == "refuel",
         goal.kind)
   check("fallback refuel reruns GPB", st._gpb and st._gpb.rerun == true)
-  check("GPB_REFUEL start why=fallback", (find_log("GPB_REFUEL") or ""):find("start why=fallback", 1, true),
-        find_log("GPB_REFUEL"))
+  if HAS_PRINT2 then
+    check("GPB_REFUEL start why=fallback", (find_log("GPB_REFUEL") or ""):find("start why=fallback", 1, true),
+          find_log("GPB_REFUEL"))
+  end
   check("init.lua shell goal during the step = 40", A.gpb_refuel_shells(st) == 40,
         A.gpb_refuel_shells(st))
   -- the step holds against an ordinary replan winner
@@ -189,16 +197,20 @@ do
   check("full: the take resumes on #3", st._gpb == nil and goal.kind == "attack_pill"
         and goal.target_id == 3 and goal.substate == "plan_position" and goal._gpb_resume == true)
   check("GPB decides once more (_gpb_done cleared)", goal._gpb_done == nil)
-  check("GPB_REFUEL end result=refueled", (find_log("GPB_REFUEL") or ""):find("end result=refueled", 1, true),
-        find_log("GPB_REFUEL"))
+  if HAS_PRINT2 then
+    check("GPB_REFUEL end result=refueled", (find_log("GPB_REFUEL") or ""):find("end result=refueled", 1, true),
+          find_log("GPB_REFUEL"))
+  end
   -- The rerun: carry 1, 40 shells -> fetch #4 (n=1, cap room 1).
   -- (plan_position runs the shield scan again before GPB decides)
   goal._is_ppt, goal._shield_scan = true, {}
   started = A.gpb_start(st, w, info, goal, NOW + 610)
   pl = plan_line()
   print("     " .. pl)
-  check("rerun: fetch #4 with n=1 (why=cap)", started == true and goal.kind == "capture_pill"
-        and goal.target_id == 4 and field(pl, "n") == "1" and field(pl, "why") == "cap", pl)
+  if HAS_PRINT2 then
+    check("rerun: fetch #4 with n=1 (why=cap)", started == true and goal.kind == "capture_pill"
+          and goal.target_id == 4 and field(pl, "n") == "1" and field(pl, "why") == "cap", pl)
+  end
   -- a further decision on the same take waits a minute
 end
 
@@ -211,12 +223,16 @@ do
   local st = new_state(goal)
   local info = info_at(117, 122, 40, 0)
   A.gpb_start(st, w, info, goal, NOW)
-  check("n=2, fetch #8", field(plan_line(), "n") == "2" and goal.target_id == 8, plan_line())
+  if HAS_PRINT2 then
+    check("n=2, fetch #8", field(plan_line(), "n") == "2" and goal.target_id == 8, plan_line())
+  end
   w.pills[8].in_tank, w.pills[8].owner_player = true, ME
   info = info_at(127, 123, 30, 1)
   A.gpb_tick(st, w, info, NOW + 200)
-  check("after #8: fetch #4", goal.kind == "capture_pill" and goal.target_id == 4
-        and find_log("result=next"), goal.target_id)
+  if HAS_PRINT2 then
+    check("after #8: fetch #4", goal.kind == "capture_pill" and goal.target_id == 4
+          and find_log("result=next"), goal.target_id)
+  end
   w.pills[4].in_tank, w.pills[4].owner_player = true, ME
   info = info_at(127, 121, 20, 2)
   A.gpb_tick(st, w, info, NOW + 400)
@@ -252,39 +268,57 @@ do
   end
   -- far 2nd pill: #4 at (115,113): 15.0 from #8; #13 gone.
   local started, pl, st, goal = run({ p4 = { 115, 113 }, no13 = true }, 21)
-  check("far 2nd pill: n=1 why=pill2 (refuel first: 21 shells)",
-        field(pl, "n") == "1" and field(pl, "why") == "pill2" and field(pl, "step") == "refuel_first"
-        and goal.kind == "refuel_at_base", pl)
+  if HAS_PRINT2 then
+    check("far 2nd pill: n=1 why=pill2 (refuel first: 21 shells)",
+          field(pl, "n") == "1" and field(pl, "why") == "pill2" and field(pl, "step") == "refuel_first"
+          and goal.kind == "refuel_at_base", pl)
+  end
   started, pl = run({ p4 = { 115, 113 }, no13 = true }, 40)
-  check("far 2nd pill, 40 shells: n=1 fetch", field(pl, "n") == "1" and field(pl, "step") == "fetch", pl)
+  if HAS_PRINT2 then
+    check("far 2nd pill, 40 shells: n=1 fetch", field(pl, "n") == "1" and field(pl, "step") == "fetch", pl)
+  end
   -- no usable base
   started, pl, st, goal = run({ base = false }, 40)
-  check("no base: n=1 why=no_base, fetch #8", field(pl, "n") == "1" and field(pl, "why") == "no_base"
-        and goal.target_id == 8, pl)
+  if HAS_PRINT2 then
+    check("no base: n=1 why=no_base, fetch #8", field(pl, "n") == "1" and field(pl, "why") == "no_base"
+          and goal.target_id == 8, pl)
+  end
   -- trip > 40: base far east
   started, pl = run({ base = { 170, 125 } }, 40)
-  check("trip > 40: n=1 why=trip", field(pl, "n") == "1" and field(pl, "why") == "trip"
-        and tonumber(field(pl, "trip")) > 40, pl)
+  if HAS_PRINT2 then
+    check("trip > 40: n=1 why=trip", field(pl, "n") == "1" and field(pl, "why") == "trip"
+          and tonumber(field(pl, "trip")) > 40, pl)
+  end
   -- base in a hostile pill's fire range: #3 at (124,111), base (124,118)
   started, pl = run({ base = { 124, 118 } }, 40)
-  check("base under a hostile pill: n=1 why=base_pill", field(pl, "n") == "1"
-        and field(pl, "why") == "base_pill", pl)
+  if HAS_PRINT2 then
+    check("base under a hostile pill: n=1 why=base_pill", field(pl, "n") == "1"
+          and field(pl, "why") == "base_pill", pl)
+  end
   -- front would drop below target - 1
   started, pl = run({ front = true }, 40)
   local tg = PP.targets(10)
-  check(string.format("front 3 - 2 = 1 < target %d - 1: n=1 why=front", tg.front),
-        field(pl, "n") == "1" and field(pl, "why") == "front" and field(pl, "front") == "1/" .. tg.front, pl)
+  if HAS_PRINT2 then
+    check(string.format("front 3 - 2 = 1 < target %d - 1: n=1 why=front", tg.front),
+          field(pl, "n") == "1" and field(pl, "why") == "front" and field(pl, "front") == "1/" .. tg.front, pl)
+  end
   -- cap room for only 1: 7 team pills -> cap 1
   started, pl, st = run({ fillers = 4 }, 40)
-  check("cap room 1: n=1 why=cap, left 1", field(pl, "n") == "1" and field(pl, "why") == "cap"
-        and st._gpb and st._gpb.left == 1, pl)
+  if HAS_PRINT2 then
+    check("cap room 1: n=1 why=cap, left 1", field(pl, "n") == "1" and field(pl, "why") == "cap"
+          and st._gpb and st._gpb.left == 1, pl)
+  end
   -- we carry 1 already
   started, pl = run({}, 40, 1)
-  check("carrying 1: n=1 why=cap", field(pl, "n") == "1" and field(pl, "why") == "cap", pl)
+  if HAS_PRINT2 then
+    check("carrying 1: n=1 why=cap", field(pl, "n") == "1" and field(pl, "why") == "cap", pl)
+  end
   -- 2 pills but shells < pill 1's health: no first step -> 1 / refuel first
   started, pl, st, goal = run({}, 12)
-  check("12 shells: why=shells_p1, refuel first", field(pl, "why") == "shells_p1"
-        and field(pl, "step") == "refuel_first" and goal.kind == "refuel_at_base", pl)
+  if HAS_PRINT2 then
+    check("12 shells: why=shells_p1, refuel first", field(pl, "why") == "shells_p1"
+          and field(pl, "step") == "refuel_first" and goal.kind == "refuel_at_base", pl)
+  end
 end
 
 -- ── 4. A: refuel first ───────────────────────────────────────────────────
@@ -299,9 +333,11 @@ do
   local started = A.gpb_start(st, w, info, goal, NOW)
   local pl = plan_line()
   print("     " .. pl)
-  check("no_shells + base: refuel step at #5", started == true and goal.kind == "refuel_at_base"
-        and goal.target_id == 5 and field(pl, "step") == "refuel_first" and field(pl, "n") == "1", pl)
-  check("old skip line kept", find_log("skip=no_shells") ~= nil)
+  if HAS_PRINT2 then
+    check("no_shells + base: refuel step at #5", started == true and goal.kind == "refuel_at_base"
+          and goal.target_id == 5 and field(pl, "step") == "refuel_first" and field(pl, "n") == "1", pl)
+    check("old skip line kept", find_log("skip=no_shells") ~= nil)
+  end
   check("team in_use 1 (a fetch may follow)", A.gpb_team(st, w, info, NOW) == 1)
   info = info_at(127, 125, 40, 0)
   A.gpb_tick(st, w, info, NOW + 400)
@@ -316,21 +352,27 @@ do
   goal = take_goal(); st = new_state(goal)
   st._gpb_memo = { tid = 3, tick = NOW, after_refuel = true }
   started = A.gpb_start(st, w, info_at(127, 125, 25, 0), goal, NOW + 20)
-  check("rerun short of shells: skip, no second refuel", started == false and goal.kind == "attack_pill"
-        and field(plan_line(), "n") == "0", plan_line())
+  if HAS_PRINT2 then
+    check("rerun short of shells: skip, no second refuel", started == false and goal.kind == "attack_pill"
+          and field(plan_line(), "n") == "0", plan_line())
+  end
   -- no usable base: the old skip
   LOG = {}
   goal = take_goal(); st = new_state(goal)
   started = A.gpb_start(st, w44405({ base = false }), info_at(117, 122, 21, 0), goal, NOW)
-  check("no base: skip, n=0 why=no_shells/no_base", started == false
-        and field(plan_line(), "why") == "no_shells/no_base", plan_line())
+  if HAS_PRINT2 then
+    check("no base: skip, n=0 why=no_shells/no_base", started == false
+          and field(plan_line(), "why") == "no_shells/no_base", plan_line())
+  end
   -- a hostile base pill-range / stock rule: base with 5 fresh shells
   LOG = {}
   local wl = w44405(); wl.bases[5].obs_shells = 5
   goal = take_goal(); st = new_state(goal)
   started = A.gpb_start(st, wl, info_at(117, 122, 21, 0), goal, NOW)
-  check("base stock too low: skip why=no_shells/base_stock", started == false
-        and field(plan_line(), "why") == "no_shells/base_stock", plan_line())
+  if HAS_PRINT2 then
+    check("base stock too low: skip why=no_shells/base_stock", started == false
+          and field(plan_line(), "why") == "no_shells/base_stock", plan_line())
+  end
   -- preempted refuel step: no resume
   goal = take_goal(); st = new_state(goal)
   A.gpb_start(st, w, info_at(117, 122, 21, 0), goal, NOW)
@@ -341,8 +383,10 @@ do
   goal = take_goal(); st = new_state(goal)
   A.gpb_start(st, w, info_at(117, 122, 21, 0), goal, NOW)
   A.gpb_tick(st, w, info_at(117, 122, 21, 0), NOW + C.GPB_REFUEL_TIMEOUT_TICKS + 1)
-  check("refuel timeout: take resumes", st._gpb == nil and goal.kind == "attack_pill"
-        and find_log("end result=refuel_timeout"))
+  if HAS_PRINT2 then
+    check("refuel timeout: take resumes", st._gpb == nil and goal.kind == "attack_pill"
+          and find_log("end result=refuel_timeout"))
+  end
   C.GPB_TWO_WITH_REFUEL = true
 end
 
@@ -388,8 +432,10 @@ do
   local goal = take_goal()
   local st = new_state(goal)
   local started = A.gpb_start(st, w44405(), info_at(117, 122, 21, 0), goal, NOW)
-  check("21 shells: skip=no_shells, goal kept", started == false and goal.kind == "attack_pill"
-        and find_log("skip=no_shells"))
+  if HAS_PRINT2 then
+    check("21 shells: skip=no_shells, goal kept", started == false and goal.kind == "attack_pill"
+          and find_log("skip=no_shells"))
+  end
   check("no GPB_PLAN line", find_log("GPB_PLAN") == nil)
   LOG = {}
   goal = take_goal(); st = new_state(goal)

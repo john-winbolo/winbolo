@@ -9,6 +9,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local C = require("constants")
 _G.TERRAIN_MASK = 0x0F
@@ -47,7 +51,9 @@ check("held kept while carrying and placing goal", st._pph ~= nil)
 _G._last_p2 = nil
 ticks(st, { { 1, place_goal() } })
 check("carried 2 -> 1: cleared", st._pph == nil)
-check("print2 why=placed", _G._last_p2 and _G._last_p2:find("PLACE_PICK_HOLD_CLEAR t=1 held=%(10,10%) why=placed") ~= nil, _G._last_p2)
+if HAS_PRINT2 then
+  check("print2 why=placed", _G._last_p2 and _G._last_p2:find("PLACE_PICK_HOLD_CLEAR t=1 held=%(10,10%) why=placed") ~= nil, _G._last_p2)
+end
 st = { _pph = held() }
 ticks(st, { { 3, "capture_base" }, { 2, "capture_base" } })
 check("placed under another goal: cleared", st._pph == nil)
@@ -65,7 +71,9 @@ st = { _pph = held() }
 _G._last_p2 = nil
 ticks(st, { { 1, place_goal() }, { 1, "explore" } })
 check("place goal -> explore: cleared", st._pph == nil)
-check("print2 why=goal_end", _G._last_p2 and _G._last_p2:find("why=goal_end") ~= nil, _G._last_p2)
+if HAS_PRINT2 then
+  check("print2 why=goal_end", _G._last_p2 and _G._last_p2:find("why=goal_end") ~= nil, _G._last_p2)
+end
 st = { _pph = held() }
 ticks(st, { { 1, place_goal() }, { 1, "none" } })
 check("place goal -> none (done/failed/death): cleared", st._pph == nil)

@@ -22,6 +22,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local LOG = {}
 local function cap(...)
@@ -186,14 +190,20 @@ do
   local ok, pick, err = run(false)
   check("old: pick_goal ran", ok, err)
   local k = row("kill_me_wait") or ""
-  check("old: kill_me_wait hyst target sw 15 cmt 50",
-        k:find("hyst=target sw=15.0 cmt=50.0", 1, true) ~= nil, k)
-  check("old: histT=0 histK=10", k:find("histT=0 histK=10", 1, true) ~= nil, k)
-  check("old: kill_me_wait total 222.5", k:find("total=222.5", 1, true) ~= nil, k)
+  if HAS_PRINT2 then
+    check("old: kill_me_wait hyst target sw 15 cmt 50",
+          k:find("hyst=target sw=15.0 cmt=50.0", 1, true) ~= nil, k)
+    check("old: histT=0 histK=10", k:find("histT=0 histK=10", 1, true) ~= nil, k)
+    check("old: kill_me_wait total 222.5", k:find("total=222.5", 1, true) ~= nil, k)
+  end
   local r = row("refuel_at_base") or ""
-  check("old: refuel hyst type sw 30 cmt 50", r:find("hyst=type sw=30.0 cmt=50.0", 1, true) ~= nil, r)
+  if HAS_PRINT2 then
+    check("old: refuel hyst type sw 30 cmt 50", r:find("hyst=type sw=30.0 cmt=50.0", 1, true) ~= nil, r)
+  end
   local rt = total(r)
-  check("old: refuel total below 222.5", rt and rt < 222.5, rt)
+  if HAS_PRINT2 then
+    check("old: refuel total below 222.5", rt and rt < 222.5, rt)
+  end
   print(string.format("       refuel row: total=%s (log 69.4)", tostring(rt)))
   check("old: refuel_at_base wins", pick.kind == "refuel_at_base", pick.kind)
   check("old: no KILL_ME_STICKY line", log_has("KILL_ME_STICKY") == nil)
@@ -202,22 +212,28 @@ do
   ok, pick, err = run(true)
   check("new: pick_goal ran", ok, err)
   k = row("kill_me_wait") or ""
-  check("new: hyst none:km_sticky sw 0 cmt 0",
-        k:find("hyst=none:km_sticky sw=0.0 cmt=0.0", 1, true) ~= nil, k)
-  check("new: no history (histT=0 histK=0)", k:find("histT=0 histK=0", 1, true) ~= nil, k)
-  check("new: kill_me_wait total 7.5", k:find("total=7.5", 1, true) ~= nil, k)
+  if HAS_PRINT2 then
+    check("new: hyst none:km_sticky sw 0 cmt 0",
+          k:find("hyst=none:km_sticky sw=0.0 cmt=0.0", 1, true) ~= nil, k)
+    check("new: no history (histT=0 histK=0)", k:find("histT=0 histK=0", 1, true) ~= nil, k)
+    check("new: kill_me_wait total 7.5", k:find("total=7.5", 1, true) ~= nil, k)
+  end
   check("new: kill_me_wait wins", pick.kind == "kill_me_wait", pick.kind)
   local l = log_has("KILL_ME_STICKY t=8647 tile_was=128,146 tile_now=129,144 sw_was=15.0 cmt_was=50.0 hist_was=150.0 (histT=0 histK=10) claim=p0")
-  check("new: KILL_ME_STICKY logged", l ~= nil, l)
-  check("new: desc carries km_sticky", k:find("km_sticky{", 1, true) ~= nil, k)
+  if HAS_PRINT2 then
+    check("new: KILL_ME_STICKY logged", l ~= nil, l)
+    check("new: desc carries km_sticky", k:find("km_sticky{", 1, true) ~= nil, k)
+  end
 
   -- Same tile: nothing to waive, no log line.
   ok, pick, err = run(true, function(st)
     st.pool_cache[15].goal = cur_goal()
   end)
   k = row("kill_me_wait") or ""
-  check("same tile: hyst - and total 7.5",
-        k:find("hyst=- sw=0.0 cmt=0.0", 1, true) ~= nil and k:find("total=7.5", 1, true) ~= nil, k)
+  if HAS_PRINT2 then
+    check("same tile: hyst - and total 7.5",
+          k:find("hyst=- sw=0.0 cmt=0.0", 1, true) ~= nil and k:find("total=7.5", 1, true) ~= nil, k)
+  end
   check("same tile: no KILL_ME_STICKY", log_has("KILL_ME_STICKY") == nil)
 
   -- A different current goal: a kill_me_wait row pays as before.
@@ -226,7 +242,9 @@ do
     st.goal_history = {}
   end)
   k = row("kill_me_wait") or ""
-  check("cur refuel: kill_me_wait pays hyst type", k:find("hyst=type sw=30.0", 1, true) ~= nil, k)
+  if HAS_PRINT2 then
+    check("cur refuel: kill_me_wait pays hyst type", k:find("hyst=type sw=30.0", 1, true) ~= nil, k)
+  end
   check("cur refuel: no KILL_ME_STICKY", log_has("KILL_ME_STICKY") == nil)
 end
 

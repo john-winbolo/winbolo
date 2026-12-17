@@ -28,6 +28,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local LOG = {}
 package.loaded["print2"] = setmetatable({ set_tick = function() end }, {
@@ -178,9 +182,11 @@ do
   BP.rung = saved_rung
   check("decide: BUILD on (116,140)", c and c.action == BUILDMODE_BUILD and c.x == 116 and c.y == 140, fmt(c))
   B.set_mode(st, w, inf, goal)
-  check("BASE_SHIELD_ANY_GOAL logged once",
-        count_log("^BASE_SHIELD_ANY_GOAL t=18451 goal=flee_to_base#15 goal_base=%(116,141%) pad=%(116,141%) base#15 wall=%(116,140%) pill=%(117,135%) dist=6.0 anger=1.00 trees=16$") == 1
-        and count_log("BASE_SHIELD_ANY_GOAL") == 1, count_log("BASE_SHIELD_ANY_GOAL"))
+  if HAS_PRINT2 then
+    check("BASE_SHIELD_ANY_GOAL logged once",
+          count_log("^BASE_SHIELD_ANY_GOAL t=18451 goal=flee_to_base#15 goal_base=%(116,141%) pad=%(116,141%) base#15 wall=%(116,140%) pill=%(117,135%) dist=6.0 anger=1.00 trees=16$") == 1
+          and count_log("BASE_SHIELD_ANY_GOAL") == 1, count_log("BASE_SHIELD_ANY_GOAL"))
+  end
 end
 
 -- 3. refuel_at_base #14 with the tank on pad #15
@@ -191,8 +197,10 @@ do
   B.set_mode(st, w, inf, goal)
   check("b.mode == base_shield", st.builder.mode == "base_shield", st.builder.mode)
   check("wall target (116,140)", wall_is(st.builder, 116, 140))
-  check("log names pad and goal base",
-        count_log("goal=refuel_at_base#14 goal_base=%(118,114%) pad=%(116,141%) base#15") == 1)
+  if HAS_PRINT2 then
+    check("log names pad and goal base",
+          count_log("goal=refuel_at_base#14 goal_base=%(118,114%) pad=%(116,141%) base#15") == 1)
+  end
 end
 
 -- 4. knob off
@@ -306,8 +314,10 @@ do
   check("refuel #15 on pad #15: base_shield, wall (116,140)",
         st.builder.mode == "base_shield" and wall_is(st.builder, 116, 140), st.builder.mode)
   check("  ... goal._bsa set, old-rule wall (no close plan)", goal._bsa == true and st.builder.close_shield == nil)
-  check("  ... log goal=refuel_at_base#15 goal_base=(116,141) pad=(116,141)",
-        count_log("goal=refuel_at_base#15 goal_base=%(116,141%) pad=%(116,141%) base#15 wall=%(116,140%)") == 1)
+  if HAS_PRINT2 then
+    check("  ... log goal=refuel_at_base#15 goal_base=(116,141) pad=(116,141)",
+          count_log("goal=refuel_at_base#15 goal_base=%(116,141%) pad=%(116,141%) base#15 wall=%(116,140%)") == 1)
+  end
   local c = decide(st, w, inf)
   check("  ... decide: BUILD (116,140)", c and c.action == BUILDMODE_BUILD and c.x == 116 and c.y == 140, fmt(c))
   C.BASE_SHIELD_ANY_GOAL = false
@@ -344,8 +354,10 @@ do
   st = arm("refuel_at_base", 116, 141, { tx = 118, ty = 114, pmx = 118, pmy = 108, pdist = 6 })
   check("refuel #15, tank on friendly pad #14, pill 6 north: shield wall (118,113)",
         st.builder.mode == "base_shield" and wall_is(st.builder, 118, 113), st.builder.mode)
-  check("  ... log names base#14 and goal #15",
-        count_log("goal=refuel_at_base#15 goal_base=%(116,141%) pad=%(118,114%) base#14 wall=%(118,113%)") == 1)
+  if HAS_PRINT2 then
+    check("  ... log names base#14 and goal #15",
+          count_log("goal=refuel_at_base#15 goal_base=%(116,141%) pad=%(118,114%) base#14 wall=%(118,113%)") == 1)
+  end
   st = arm("flee_to_base", 116, 141, { tx = 118, ty = 114, pmx = 118, pmy = 108, pdist = 6 })
   check("flee to #15, tank on pad #14: no shield (flee needs its own base)", st.builder.mode ~= "base_shield")
 end
@@ -474,18 +486,26 @@ print("18. log once, again on a new key")
 do
   local st, w, inf, goal = arm("flee_to_base", 116, 141)
   for _ = 1, 4 do B.set_mode(st, w, inf, goal) end
-  check("5 ticks: 1 line", count_log("^BASE_SHIELD_ANY_GOAL") == 1, count_log("^BASE_SHIELD_ANY_GOAL"))
+  if HAS_PRINT2 then
+    check("5 ticks: 1 line", count_log("^BASE_SHIELD_ANY_GOAL") == 1, count_log("^BASE_SHIELD_ANY_GOAL"))
+  end
   goal.kind = "refuel_at_base"
   B.set_mode(st, w, inf, goal)
-  check("kind refuel: a 2nd line", count_log("^BASE_SHIELD_ANY_GOAL") == 2)
+  if HAS_PRINT2 then
+    check("kind refuel: a 2nd line", count_log("^BASE_SHIELD_ANY_GOAL") == 2)
+  end
   goal.kind = "flee_to_base"
   B.set_mode(st, w, inf, goal)
-  check("back to flee: a 3rd line (one key slot)", count_log("^BASE_SHIELD_ANY_GOAL") == 3)
+  if HAS_PRINT2 then
+    check("back to flee: a 3rd line (one key slot)", count_log("^BASE_SHIELD_ANY_GOAL") == 3)
+  end
   st.perc.pill_threats[1].pill.mx, st.perc.pill_threats[1].pill.my = 122, 141
   st.perc.pill_threats[1].dist = 6
   B.set_mode(st, w, inf, goal)
-  check("pill moves east: wall (117,141), a 4th line",
-        wall_is(st.builder, 117, 141) and count_log("^BASE_SHIELD_ANY_GOAL") == 4, count_log("^BASE_SHIELD_ANY_GOAL"))
+  if HAS_PRINT2 then
+    check("pill moves east: wall (117,141), a 4th line",
+          wall_is(st.builder, 117, 141) and count_log("^BASE_SHIELD_ANY_GOAL") == 4, count_log("^BASE_SHIELD_ANY_GOAL"))
+  end
 end
 
 print("19. old-rule wall square")

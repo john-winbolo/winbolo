@@ -19,6 +19,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 -- PT2_DBL_NO_CROSS_INFLUENCE reads the influence map: 0 here (no front)
 _G.cpf_influence_at = _G.cpf_influence_at or function() return 0 end
 
@@ -742,9 +746,11 @@ do
   _G.print, _G.BRAIN_DEBUG_MODE = o_print, o_dbg
   C.PT2_DBL_STDERR_LOG, C.PT2_DBL_EVENT_FILE = o_se, o_ef
   _G.brain.wasKilled = false
-  check("kill gap: debug build keeps the line for after set_tick", kept ~= nil and kept:find("^PT2_KILL_GAP") ~= nil, kept)
-  check("kill gap: emit writes it once and clears it", n_debug == 1 and st._pt2_kill_gap_line == nil, n_debug)
-  check("kill gap: release build writes it at once", #got == 2, #got)
+  if HAS_PRINT2 then
+    check("kill gap: debug build keeps the line for after set_tick", kept ~= nil and kept:find("^PT2_KILL_GAP") ~= nil, kept)
+    check("kill gap: emit writes it once and clears it", n_debug == 1 and st._pt2_kill_gap_line == nil, n_debug)
+    check("kill gap: release build writes it at once", #got == 2, #got)
+  end
   -- PT2_GAP_SAMPLE_EVERY: one think in N logs the last think's gap parts
   local o_every = C.PT2_GAP_SAMPLE_EVERY
   C.PT2_GAP_SAMPLE_EVERY = 2
@@ -761,9 +767,11 @@ do
   D.time_think_start(st)
   local l2 = st._pt2_gap_sample_line
   _G.BRAIN_DEBUG_MODE = o_dbg
-  check("gap sample: one think in N", l1 == nil and l2 ~= nil and l2:find("^PT2_GAP_SAMPLE") ~= nil, l2)
-  check("gap sample: the parts", l2 and l2:find("info_ms=1.200", 1, true) and l2:find("cpu_ms=1.500", 1, true)
-        and l2:find("luapre_ms=0.050", 1, true) and l2:find("coast=3", 1, true), l2)
+  if HAS_PRINT2 then
+    check("gap sample: one think in N", l1 == nil and l2 ~= nil and l2:find("^PT2_GAP_SAMPLE") ~= nil, l2)
+    check("gap sample: the parts", l2 and l2:find("info_ms=1.200", 1, true) and l2:find("cpu_ms=1.500", 1, true)
+          and l2:find("luapre_ms=0.050", 1, true) and l2:find("coast=3", 1, true), l2)
+  end
   st._pt2_gap_sample_line = nil
   C.PT2_GAP_SAMPLE_EVERY = 0
   tt.n_gap = 0

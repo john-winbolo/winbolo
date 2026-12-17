@@ -24,6 +24,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local LOG = {}
 package.loaded["print2"] = setmetatable({ set_tick = function() end }, {
@@ -153,18 +157,26 @@ do
   LOG = {}
   check("armour 4 < 1 hit x 5: hold", BSV2.leave_hold(st, mk_info(4), mk_S(), BARM, NOW, X, "bsv2", "last_hit", nil) == true)
   local l = log_has("PAD_LEAVE_HOLD")
-  check("PAD_LEAVE_HOLD logged", l and l:find("arm=4 hits_need=1", 1, true) and l:find("exit_gt=92", 1, true)
-        and l:find("iv=42", 1, true) and l:find("site=bsv2 why=last_hit", 1, true), l)
+  if HAS_PRINT2 then
+    check("PAD_LEAVE_HOLD logged", l and l:find("arm=4 hits_need=1", 1, true) and l:find("exit_gt=92", 1, true)
+          and l:find("iv=42", 1, true) and l:find("site=bsv2 why=last_hit", 1, true), l)
+  end
   BSV2.leave_hold(st, mk_info(4), mk_S(), BARM, NOW + 1, X, "bsv2", "last_hit", nil)
-  check("logged on change only", log_count("PAD_LEAVE_HOLD") == 1, log_count("PAD_LEAVE_HOLD"))
+  if HAS_PRINT2 then
+    check("logged on change only", log_count("PAD_LEAVE_HOLD") == 1, log_count("PAD_LEAVE_HOLD"))
+  end
   check("armour 5 = 1 hit: go (the engine kills only on damage > armour)",
         BSV2.leave_hold(st, mk_info(5), mk_S(), BARM, NOW, X, "bsv2", "last_hit", nil) == false)
   l = log_has("PAD_LEAVE_GO")
-  check("PAD_LEAVE_GO go=survive", l and l:find("go=survive", 1, true) and l:find("arm=5", 1, true), l)
+  if HAS_PRINT2 then
+    check("PAD_LEAVE_GO go=survive", l and l:find("go=survive", 1, true) and l:find("arm=5", 1, true), l)
+  end
   LEFT, FRONT = 0, nil
   check("no front wall: go (staying gains nothing)",
         BSV2.leave_hold(st, mk_info(4), mk_S(), BARM, NOW, X, "bsv2", "rate", nil) == false)
-  check("go=no_gain logged", (log_has("PAD_LEAVE_GO") or ""):find("go=no_gain", 1, true))
+  if HAS_PRINT2 then
+    check("go=no_gain logged", (log_has("PAD_LEAVE_GO") or ""):find("go=no_gain", 1, true))
+  end
   LEFT, FRONT = 1, PAD_Y * 256 + PILL_X
   check("base armour under BSV2_BASE_GIVE_MIN: go",
         BSV2.leave_hold(st, mk_info(4), mk_S(), C.BSV2_BASE_GIVE_MIN - 1, NOW, X, "bsv2", "last_hit", nil) == false)
@@ -209,13 +221,17 @@ do
   check("armour 4: no pin", st._refuel_angry == nil)
   check("armour 4: no goal drop mark", st._bsv2_leave == nil)
   local l = log_has("PAD_LEAVE_HOLD")
-  check("PAD_LEAVE_HOLD site=angry_move dest=(110,131)",
-        l and l:find("site=angry_move", 1, true) and l:find("dest=(110,131)", 1, true), l)
+  if HAS_PRINT2 then
+    check("PAD_LEAVE_HOLD site=angry_move dest=(110,131)",
+          l and l:find("site=angry_move", 1, true) and l:find("dest=(110,131)", 1, true), l)
+  end
   r, st, S, blk = run(5, true)
   check("armour 5: leaves (step true)", r == true, r)
   check("armour 5: pad blocked, pin set", blk ~= nil and st._refuel_angry and st._refuel_angry.id == 7)
   check("armour 5: goal drop mark (BSV2_LEAVE_DROP_GOAL)", st._bsv2_leave and st._bsv2_leave.why == "angry_move")
-  check("PAD_LEAVE_GO go=survive", (log_has("PAD_LEAVE_GO") or ""):find("go=survive", 1, true))
+  if HAS_PRINT2 then
+    check("PAD_LEAVE_GO go=survive", (log_has("PAD_LEAVE_GO") or ""):find("go=survive", 1, true))
+  end
   r, st, S, blk = run(4, false)
   check("knob off, armour 4: leaves", r == true and blk ~= nil, r)
   C.PAD_LEAVE_SURVIVE_TURN = K0

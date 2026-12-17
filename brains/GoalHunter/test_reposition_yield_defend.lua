@@ -22,6 +22,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local C      = require("constants")
 C.REPAIR_BOOST, C.REPAIR_SMALL_TOPUP = false, false
@@ -163,9 +167,11 @@ do
   local r, st = repo({ alarm = { 6 } })
   check("reject defend_exclude", r and r._reject == "defend_exclude", r and r._reject)
   check("approval kept", st._repo_approved_pid == 14, st._repo_approved_pid)
-  check("REPO_YIELD_DEFEND logged",
-        count("^REPO_YIELD_DEFEND t=33447 repo_pid=14 defend_pid=6 action=exclude") == 1,
-        LOG[#LOG])
+  if HAS_PRINT2 then
+    check("REPO_YIELD_DEFEND logged",
+          count("^REPO_YIELD_DEFEND t=33447 repo_pid=14 defend_pid=6 action=exclude") == 1,
+          LOG[#LOG])
+  end
   check("defend row free of hysteresis", G.repo_yield_row(st) == true, G.repo_yield_row(st))
   -- Next finalize without a yield: the stash tick moves on, the row pays again.
   st._alarm_sup = { tick = NOW + 50, list = {} }
@@ -190,7 +196,9 @@ do
   check("cost = honest bid total", r and c and math.abs(r.cost - math.max(1, c.score)) < 1e-6,
         r and r.cost)
   check("goal skips influence", r and r.goal._repo_yield_unlock == true, r and r.goal._repo_yield_unlock)
-  check("action=unlock logged", count("action=unlock") == 1, count("action=unlock"))
+  if HAS_PRINT2 then
+    check("action=unlock logged", count("action=unlock") == 1, count("action=unlock"))
+  end
 end
 
 -- ── 5. carrying ──────────────────────────────────────────────────────────
@@ -234,9 +242,11 @@ do
   check("reject defend_handoff", r and r._reject == "defend_handoff", r and r._reject)
   check("rvh queued", st._repo_outbox and st._repo_outbox[1] == "/info rvh 14 0",
         st._repo_outbox and st._repo_outbox[1])
-  check("REPO_HANDOFF offer logged",
-        count("^REPO_HANDOFF t=33447 pid=14 from=p1 to=p0 why=defend#6 dist_from=22%.0 dist_to=14%.4 st=offer") == 1,
-        LOG[1])
+  if HAS_PRINT2 then
+    check("REPO_HANDOFF offer logged",
+          count("^REPO_HANDOFF t=33447 pid=14 from=p1 to=p0 why=defend#6 dist_from=22%.0 dist_to=14%.4 st=offer") == 1,
+          LOG[1])
+  end
   check("approval still ours until the answer", st._repo_approved_pid == 14, st._repo_approved_pid)
   -- Busy ally (defend_pill): no handoff, exclude.
   ally_state.init()
@@ -284,8 +294,10 @@ do
   local sent = false
   for _, m in ipairs(st._repo_outbox or {}) do if m == "/info rva 14 1" then sent = true end end
   check("  rva 14 1 queued", sent, st._repo_outbox and table.concat(st._repo_outbox, ";"))
-  check("  REPO_HANDOFF accept logged", count("REPO_HANDOFF t=33450 pid=14 from=p1 to=p0 st=accept") == 1,
-        LOG[1])
+  if HAS_PRINT2 then
+    check("  REPO_HANDOFF accept logged", count("REPO_HANDOFF t=33450 pid=14 from=p1 to=p0 st=accept") == 1,
+          LOG[1])
+  end
   st = recv({ goal = { kind = "defend_pill", target_id = 2, mx = 0, my = 0, alarm = true } })
   check("defending: refuses", st._repo_approved_pid == nil, st._repo_approved_pid)
   sent = false
@@ -319,8 +331,10 @@ do
   local st = holder(true)
   check("accepted: our approval dropped", st._repo_approved_pid == nil, st._repo_approved_pid)
   check("  lock released", st._reposition_lock_tick == nil, st._reposition_lock_tick)
-  check("  REPO_HANDOFF accepted logged", count("REPO_HANDOFF t=33452 pid=14 from=p1 to=p0 why=defend#6 st=accepted") == 1,
-        LOG[1])
+  if HAS_PRINT2 then
+    check("  REPO_HANDOFF accepted logged", count("REPO_HANDOFF t=33452 pid=14 from=p1 to=p0 why=defend#6 st=accepted") == 1,
+          LOG[1])
+  end
   st = holder(false)
   check("refused: approval kept", st._repo_approved_pid == 14, st._repo_approved_pid)
   check("  p0 not asked again", st._repo_ho.refused[0] == true and st._repo_ho.to == nil,

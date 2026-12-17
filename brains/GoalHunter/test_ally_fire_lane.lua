@@ -17,6 +17,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 _G.OBJECT_TANK, _G.OBJECT_SHOT = 0, 1
 local C   = require("constants")
@@ -91,7 +95,9 @@ do
   check("far pill #4 gives no lane", AFL.on_lane(st, 133, 133) == nil)
   local seen = false
   for _, s in ipairs(logs) do if s:find("ALLY_FIRE_LANE t=100 p1@%(126,126%):#1 ") then seen = true end end
-  check("ALLY_FIRE_LANE log names pill #1 only", seen, logs[#logs])
+  if HAS_PRINT2 then
+    check("ALLY_FIRE_LANE log names pill #1 only", seen, logs[#logs])
+  end
   -- he turns east to B: B's lane starts; A's holds until the window ends
   local inf = info()
   inf.objects[2] = { type = 1, owner = 1, x = W(127), y = W(126), angle = 64, life = 50 }

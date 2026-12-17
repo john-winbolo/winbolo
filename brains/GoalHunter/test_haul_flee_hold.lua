@@ -31,6 +31,10 @@ for _, a in ipairs(arg or {}) do
   if v then SRC = v end
 end
 package.path = (SRC and (SRC .. "/?.lua;") or "") .. "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 if math.atan2 then
   local _a1, _a2 = math.atan, math.atan2
@@ -203,10 +207,12 @@ do
   for dt = 2, 160 do s.tick = 9000 + dt; inject(s, quiet()) end
   local n = 0
   for i = 1, #LOG do if LOG[i]:find("^HAUL_FLEE_HOLD") then n = n + 1 end end
-  check("3 lines (start, hold, end)", n == 3, n)
-  check("start line", LOG[1] and LOG[1]:find("^HAUL_FLEE_HOLD t=9000 state=start left=150 why=no_blocker") ~= nil, LOG[1])
-  check("hold line", LOG[2] and LOG[2]:find("^HAUL_FLEE_HOLD t=9002 state=hold left=149 why=no_trigger") ~= nil, LOG[2])
-  check("end line", LOG[3] and LOG[3]:find("^HAUL_FLEE_HOLD t=9151 state=end left=0 why=expired") ~= nil, LOG[3])
+  if HAS_PRINT2 then
+    check("3 lines (start, hold, end)", n == 3, n)
+    check("start line", LOG[1] and LOG[1]:find("^HAUL_FLEE_HOLD t=9000 state=start left=150 why=no_blocker") ~= nil, LOG[1])
+    check("hold line", LOG[2] and LOG[2]:find("^HAUL_FLEE_HOLD t=9002 state=hold left=149 why=no_trigger") ~= nil, LOG[2])
+    check("end line", LOG[3] and LOG[3]:find("^HAUL_FLEE_HOLD t=9151 state=end left=0 why=expired") ~= nil, LOG[3])
+  end
 end
 
 -- ── 11. goals.lua source ────────────────────────────────────────────────

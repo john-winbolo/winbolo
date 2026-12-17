@@ -18,6 +18,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local LOG = {}
 local function cap(...)
@@ -115,7 +119,9 @@ do
   check("trees 3: low_trees set", h.low_trees ~= nil, h.low_trees)
   local l
   for _, s in ipairs(LOG) do if s:find("HAUL_LOW_TREES t=20447 tank=2", 1, true) then l = s end end
-  check("HAUL_LOW_TREES logged", l ~= nil, LOG[#LOG])
+  if HAS_PRINT2 then
+    check("HAUL_LOW_TREES logged", l ~= nil, LOG[#LOG])
+  end
 
   h = G.haul_flee_eval(state(), info(4), TMX, TMY, world())
   check("trees 4: no low_trees", h.low_trees == nil, h.low_trees)
@@ -166,7 +172,9 @@ do
   check("off: pick_goal ran", ok, err)
   check("off, trees 3: attack_tank (old rule)", pick.kind == "attack_tank", pick.kind)
   local tc = row("take_cover") or ""
-  check("off: take_cover pays sw 30", tc:find("sw=30.0", 1, true) ~= nil, tc)
+  if HAS_PRINT2 then
+    check("off: take_cover pays sw 30", tc:find("sw=30.0", 1, true) ~= nil, tc)
+  end
 
   -- Knob on, trees 3: no attack_tank, the haul take_cover wins.
   ok, pick, err = run(true, 3)
@@ -174,17 +182,23 @@ do
   check("on, trees 3: not attack_tank", pick.kind ~= "attack_tank", pick.kind)
   check("on, trees 3: take_cover (haul) wins", pick.kind == "take_cover", pick.kind)
   local at = row("attack_tank") or ""
-  check("on: attack_tank row rejected", at:find("haul_low_trees", 1, true) ~= nil
-        or at:find("total=1e+30", 1, true) ~= nil, at)
+  if HAS_PRINT2 then
+    check("on: attack_tank row rejected", at:find("haul_low_trees", 1, true) ~= nil
+          or at:find("total=1e+30", 1, true) ~= nil, at)
+  end
   tc = row("take_cover") or ""
-  check("on: take_cover hyst none:low_trees sw 0 cmt 0",
-        tc:find("hyst=none:low_trees sw=0.0 cmt=0.0", 1, true) ~= nil, tc)
+  if HAS_PRINT2 then
+    check("on: take_cover hyst none:low_trees sw 0 cmt 0",
+          tc:find("hyst=none:low_trees sw=0.0 cmt=0.0", 1, true) ~= nil, tc)
+  end
 
   -- Knob on, trees 4: old behaviour, attack_tank wins.
   ok, pick, err = run(true, 4)
   check("on, trees 4: attack_tank (old behaviour)", pick.kind == "attack_tank", pick.kind)
   tc = row("take_cover") or ""
-  check("on, trees 4: take_cover pays sw 30", tc:find("sw=30.0", 1, true) ~= nil, tc)
+  if HAS_PRINT2 then
+    check("on, trees 4: take_cover pays sw 30", tc:find("sw=30.0", 1, true) ~= nil, tc)
+  end
 end
 
 print(string.format("\n%d passed, %d failed", pass, fail))

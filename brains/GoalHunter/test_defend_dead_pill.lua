@@ -12,6 +12,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local LOG = {}
 local function cap(...)
@@ -196,7 +200,9 @@ check("swap: latch clears when the pill is alive", st._dd_swap == nil, st._dd_sw
 
 local saw_swap = false
 for _, l in ipairs(LOG) do if l:find("DEFEND_DEAD_SWAP", 1, true) then saw_swap = true end end
-check("swap: DEFEND_DEAD_SWAP line printed", saw_swap)
+if HAS_PRINT2 then
+  check("swap: DEFEND_DEAD_SWAP line printed", saw_swap)
+end
 
 -- 2026-12-14 overnight follow-up (g18 pill #14 still lost: the row cost
 -- 18.8 raw but paid switch 30 + commit 54.5 and lost to a place at 99.7).
@@ -299,7 +305,9 @@ do
   check("wins: attack_tank + refuel kept", pool[5].cost == 40 and pool[6].cost == 60)
   local saw = false
   for _, l in ipairs(LOG) do if l:find("DEFEND_DEAD_WINS", 1, true) then saw = true end end
-  check("wins: DEFEND_DEAD_WINS line", saw)
+  if HAS_PRINT2 then
+    check("wins: DEFEND_DEAD_WINS line", saw)
+  end
   local pool2 = { row("place_pill_strategic", 14.7), row("capture_pill", 0.5, { reposition = true }) }
   G.defend_dead_wins_pass(mkstate(), pool2)
   check("wins: no dead-pill row -> nothing rejected", pool2[1].cost == 14.7 and pool2[2].cost == 0.5)

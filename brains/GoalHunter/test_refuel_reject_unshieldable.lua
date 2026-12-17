@@ -26,6 +26,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local LOG = {}
 package.loaded["print2"] = setmetatable({ set_tick = function() end }, {
@@ -162,8 +166,10 @@ for _, path in ipairs({ { "pool1", run_finalize }, { "eval_refuel", run_eval } }
           ce and ce._reject)
     check(pname .. " #1 row cost INF", ce and ce.cost >= 1e29, ce and ce.cost)
   else
-    check(pname .. " REFUEL_CAND REJECT line for #1",
-          log_has("^REFUEL_CAND base#1 @%(140,121%) REJECT unshieldable{builder_dead: #14") ~= nil, LOG[1])
+    if HAS_PRINT2 then
+      check(pname .. " REFUEL_CAND REJECT line for #1",
+            log_has("^REFUEL_CAND base#1 @%(140,121%) REJECT unshieldable{builder_dead: #14") ~= nil, LOG[1])
+    end
   end
 
   -- 2. A wall standing in the shell line (natural blocker) -> #1 picked.
@@ -228,7 +234,9 @@ for _, path in ipairs({ { "pool1", run_finalize }, { "eval_refuel", run_eval } }
     check(pname .. " all deep sea: tag no_wall_spot",
           ce and tostring(ce._reject):find("^unshieldable{no_wall_spot: #14") ~= nil, ce and ce._reject)
   else
-    check(pname .. " all deep sea: REJECT line", log_has("REJECT unshieldable{no_wall_spot: #14") ~= nil, LOG[1])
+    if HAS_PRINT2 then
+      check(pname .. " all deep sea: REJECT line", log_has("REJECT unshieldable{no_wall_spot: #14") ~= nil, LOG[1])
+    end
   end
   -- deep sea + enemy base + enemy pill (health 0, still on its square)
   WALLS = { [sq(139, 122)] = C.T_DEEPSEA }
@@ -325,16 +333,22 @@ do
   local state, world, info = pad(C.LGM_DEAD)
   RFF.tick(state, world, info, 5000)
   check("8a: arrival with a natural blocker: goal kept", state.goal.kind == "refuel_at_base", state.goal.kind)
-  check("8a: REFUEL_FIRE_NOBUILDER_OK logged", log_has("^REFUEL_FIRE_NOBUILDER_OK t=5000 base#1") ~= nil, LOG[1])
+  if HAS_PRINT2 then
+    check("8a: REFUEL_FIRE_NOBUILDER_OK logged", log_has("^REFUEL_FIRE_NOBUILDER_OK t=5000 base#1") ~= nil, LOG[1])
+  end
   -- 8b. Then a hit: abort, and the pad is marked for the pick.
   state.took_damage_this_tick = true
   RFF.tick(state, world, info, 5010)
-  check("8b: hit aborts builder_dead", log_has("REFUEL_FIRE_ABORT.*why=builder_dead") ~= nil, LOG[#LOG])
+  if HAS_PRINT2 then
+    check("8b: hit aborts builder_dead", log_has("REFUEL_FIRE_ABORT.*why=builder_dead") ~= nil, LOG[#LOG])
+  end
   check("8b: knob on: the pad is blocked 30 s (REFUEL_UNUSABLE_BLOCK_TICKS)",
         state.blocked and state.blocked[U.mkey(140, 121)] == 5010 + C.REFUEL_UNUSABLE_BLOCK_TICKS
           and C.REFUEL_UNUSABLE_BLOCK_TICKS == 1500,
         state.blocked and state.blocked[U.mkey(140, 121)])
-  check("8b: abort log says block 1500", log_has("REFUEL_FIRE_ABORT.*%-> block 1500, replan") ~= nil, LOG[#LOG])
+  if HAS_PRINT2 then
+    check("8b: abort log says block 1500", log_has("REFUEL_FIRE_ABORT.*%-> block 1500, replan") ~= nil, LOG[#LOG])
+  end
   check("8b: pad marked", state._rexnb_hit and state._rexnb_hit[U.mkey(140, 121)] == 14,
         state._rexnb_hit and state._rexnb_hit[U.mkey(140, 121)])
   local ex, id = G.refuel_unshieldable(state, world, info, 140, 121)
@@ -344,8 +358,10 @@ do
   C.REFUEL_REJECT_UNSHIELDABLE = false
   state, world, info = pad(C.LGM_DEAD)
   RFF.tick(state, world, info, 5000)
-  check("8c: knob off: arrival aborts builder_dead",
-        log_has("REFUEL_FIRE_ABORT.*trig=reach#14.*why=builder_dead") ~= nil, LOG[1])
+  if HAS_PRINT2 then
+    check("8c: knob off: arrival aborts builder_dead",
+          log_has("REFUEL_FIRE_ABORT.*trig=reach#14.*why=builder_dead") ~= nil, LOG[1])
+  end
   check("8c: knob off: the old 200-tick block",
         state.blocked and state.blocked[U.mkey(140, 121)] == 5000 + RFF.BLOCK_TICKS and RFF.BLOCK_TICKS == 200,
         state.blocked and state.blocked[U.mkey(140, 121)])
@@ -355,8 +371,10 @@ do
   WALLS = {}
   state, world, info = pad(C.LGM_DEAD)
   RFF.tick(state, world, info, 5000)
-  check("8d: clear line: arrival aborts builder_dead",
-        log_has("REFUEL_FIRE_ABORT.*trig=reach#14.*why=builder_dead") ~= nil, LOG[1])
+  if HAS_PRINT2 then
+    check("8d: clear line: arrival aborts builder_dead",
+          log_has("REFUEL_FIRE_ABORT.*trig=reach#14.*why=builder_dead") ~= nil, LOG[1])
+  end
   check("8d: arrival abort: blocked 1500",
         state.blocked and state.blocked[U.mkey(140, 121)] == 5000 + 1500,
         state.blocked and state.blocked[U.mkey(140, 121)])
@@ -372,9 +390,11 @@ do
   state.took_damage_this_tick = true
   RFF.tick(state, world, info, 5000)
   local ab = log_has("REFUEL_FIRE_ABORT.*why=no_wall_spot")
-  check("8e: live builder, no spot: abort with a block of 1500",
-        ab ~= nil and state.blocked and state.blocked[U.mkey(140, 121)] == 6500,
-        tostring(LOG[#LOG]))
+  if HAS_PRINT2 then
+    check("8e: live builder, no spot: abort with a block of 1500",
+          ab ~= nil and state.blocked and state.blocked[U.mkey(140, 121)] == 6500,
+          tostring(LOG[#LOG]))
+  end
   B.base_shield_pick = stub_pick
   WALLS = {}
 

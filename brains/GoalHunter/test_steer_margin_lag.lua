@@ -14,6 +14,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 local LOG = {}
 local cap = function(s) LOG[#LOG + 1] = s end
 package.loaded["print2"] = cap
@@ -76,10 +80,12 @@ local n1 = #LOG
 m(41)
 local n2 = #LOG
 check("no new line for the same margin and ping", n0 <= 1, n0)
-check("one line when the margin changes", n1 == n0 + 1, n1 - n0)
-check("one line when only the ping changes", n2 == n1 + 1, n2 - n1)
-check("line format", LOG[n1] and LOG[n1]:find("SEND_STEER_MARGIN t=1 margin=96 ping=40 lag=2 cap=128", 1, true),
-      LOG[n1])
+if HAS_PRINT2 then
+  check("one line when the margin changes", n1 == n0 + 1, n1 - n0)
+  check("one line when only the ping changes", n2 == n1 + 1, n2 - n1)
+  check("line format", LOG[n1] and LOG[n1]:find("SEND_STEER_MARGIN t=1 margin=96 ping=40 lag=2 cap=128", 1, true),
+        LOG[n1])
+end
 
 print(string.format("\n%d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)

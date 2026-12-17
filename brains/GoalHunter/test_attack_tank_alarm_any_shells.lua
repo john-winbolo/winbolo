@@ -18,6 +18,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 if math.atan2 then
   local _atan1, _atan2 = math.atan, math.atan2
@@ -160,7 +164,9 @@ do
   check("non-trigger #5 still low_shells", rows[5] and rows[5].skipped == "low_shells(9<10)",
         rows[5] and rows[5].skipped)
   check("winner returned", ok and r ~= nil)
-  check("ALARM_ANY_SHELLS line", has_line("ALARM_ANY_SHELLS t=9897 attack_tank enemy=#3"))
+  if HAS_PRINT2 then
+    check("ALARM_ANY_SHELLS line", has_line("ALARM_ANY_SHELLS t=9897 attack_tank enemy=#3"))
+  end
   -- the low-shells cost term still applies (cost terms stay as normal)
   check("low-shells penalty still charged", rows[3] and (rows[3].low_shells_penalty or 0) > 0,
         rows[3] and rows[3].low_shells_penalty)

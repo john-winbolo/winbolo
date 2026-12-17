@@ -16,6 +16,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 local logged = {}
 package.loaded["print2"] = function(s) logged[#logged + 1] = s end
 _G.cpf_influence_at = _G.cpf_influence_at or function() return 0 end
@@ -51,21 +55,31 @@ local st = { tick = 2761 }
 local g = { kind = "attack_pill", substate = "approach", mx = 128, my = 113 }
 _G.BRAIN_DEBUG_MODE = true
 check("facing away (err 76): turn first", S.fast_approach_turn_first(st, g, info(36), 76, "approach") == true)
-check("on logged once", #logged == 1 and logged[1]:find("^FAST_APPROACH_TURN_FIRST on t=2761 where=approach") ~= nil,
-      logged[1])
-check("on line has err and spd", logged[1]:find("err=76") and logged[1]:find("spd=36"), logged[1])
+if HAS_PRINT2 then
+  check("on logged once", #logged == 1 and logged[1]:find("^FAST_APPROACH_TURN_FIRST on t=2761 where=approach") ~= nil,
+        logged[1])
+  check("on line has err and spd", logged[1]:find("err=76") and logged[1]:find("spd=36"), logged[1])
+end
 st.tick = 2762
 check("still over (err 40): turn first", S.fast_approach_turn_first(st, g, info(20), 40, "approach") == true)
-check("no repeat line while on", #logged == 1, #logged)
+if HAS_PRINT2 then
+  check("no repeat line while on", #logged == 1, #logged)
+end
 st.tick = 2763
 check("at the limit (err 32): drive", S.fast_approach_turn_first(st, g, info(4), 32, "approach") == false)
-check("off logged once", #logged == 2 and logged[2]:find("^FAST_APPROACH_TURN_FIRST off t=2763") ~= nil, logged[2])
+if HAS_PRINT2 then
+  check("off logged once", #logged == 2 and logged[2]:find("^FAST_APPROACH_TURN_FIRST off t=2763") ~= nil, logged[2])
+end
 st.tick = 2764
 check("lined up (err 3): drive", S.fast_approach_turn_first(st, g, info(8), 3, "approach") == false)
-check("no repeat line while off", #logged == 2, #logged)
+if HAS_PRINT2 then
+  check("no repeat line while off", #logged == 2, #logged)
+end
 local g2 = { kind = "attack_pill", substate = "in_range_position", mx = 128, my = 113 }
 check("in_range copy: err 33 turns first", S.fast_approach_turn_first(st, g2, info(30), 33, "in_range") == true)
-check("in_range line names where", #logged == 3 and logged[3]:find("where=in_range") ~= nil, logged[3])
+if HAS_PRINT2 then
+  check("in_range line names where", #logged == 3 and logged[3]:find("where=in_range") ~= nil, logged[3])
+end
 
 -- ── Knob off: never ───────────────────────────────────────────────────────
 print("knob off")

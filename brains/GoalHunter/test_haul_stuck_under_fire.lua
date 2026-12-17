@@ -31,6 +31,10 @@ for _, a in ipairs(arg or {}) do
   if v then SRC = v end
 end
 package.path = (SRC and (SRC .. "/?.lua;") or "") .. "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 if math.atan2 then
   local _a1, _a2 = math.atan, math.atan2
@@ -120,7 +124,9 @@ do
   check("replan forced", state._force_replan_reason == "haul_stuck_fire", state._force_replan_reason)
   local seen = false
   for _, l in ipairs(LOG) do if l:find("^HAUL_STUCK_FIRE t=") and l:find("carry=2") then seen = true end end
-  check("HAUL_STUCK_FIRE logged", seen)
+  if HAS_PRINT2 then
+    check("HAUL_STUCK_FIRE logged", seen)
+  end
 end
 
 -- ── 3. haul does not fire ────────────────────────────────────────────────
@@ -205,7 +211,9 @@ do
     if l:find("^KILL_LGM_STUCK t=" .. (1000 + WK)) and l:find("still_ticks=") and l:find("last_fire_age=")
        and l:find("dmg_age=") and l:find("target=3") then seen = true end
   end
-  check("KILL_LGM_STUCK logged", seen)
+  if HAS_PRINT2 then
+    check("KILL_LGM_STUCK logged", seen)
+  end
 end
 
 -- ── 7. kill_lgm stuck, under fire ────────────────────────────────────────

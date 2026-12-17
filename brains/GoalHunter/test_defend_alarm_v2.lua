@@ -16,6 +16,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local LOG = {}
 local function cap(...)
@@ -270,9 +274,11 @@ do
   check("LOW: defend row for #10", d and d.goal.target_id == PID)
   check("  goal.alarm_level low", d and d.goal.alarm_level == "low", d and d.goal.alarm_level)
   local l = logged("DEFEND_ALARM_ON") or ""
-  check("  DEFEND_ALARM_ON says net{150 = 100 - 0x10 + low 50} level=LOW aim=p3/60t/off0t n_aim=1 low_add=50",
-        l:find("net{150 = 100 - 0x10 + low 50}", 1, true) ~= nil
-        and l:find("level=LOW aim=p3/60t/off0t n_aim=1 low_add=50", 1, true) ~= nil, l)
+  if HAS_PRINT2 then
+    check("  DEFEND_ALARM_ON says net{150 = 100 - 0x10 + low 50} level=LOW aim=p3/60t/off0t n_aim=1 low_add=50",
+          l:find("net{150 = 100 - 0x10 + low 50}", 1, true) ~= nil
+          and l:find("level=LOW aim=p3/60t/off0t n_aim=1 low_add=50", 1, true) ~= nil, l)
+  end
   check("  stash _alarm_lvl[10] = low", st._alarm_lvl and st._alarm_lvl[PID] == "low")
   check("  REPOSITION_HANDOFF stash has #10 (LOW counts)",
         st._alarm_sup and st._alarm_sup.list[1] and st._alarm_sup.list[1].id == PID)
@@ -282,13 +288,17 @@ do
   d = replan(true, P3)
   check("FULL: goal.alarm_level full", d and d.goal.alarm_level == "full")
   l = logged("DEFEND_ALARM_ON") or ""
-  check("  log level=FULL low_add=0", l:find("level=FULL", 1, true) ~= nil and l:find("low_add=0", 1, true) ~= nil, l)
+  if HAS_PRINT2 then
+    check("  log level=FULL low_add=0", l:find("level=FULL", 1, true) ~= nil and l:find("low_add=0", 1, true) ~= nil, l)
+  end
   -- Knob off: no level on the goal, no level in the log.
   C.DEFEND_ALARM_V2 = false
   d = replan(true, P3)
   check("knob off: goal.alarm_level nil", d and d.goal.alarm_level == nil)
   l = logged("DEFEND_ALARM_ON") or ""
-  check("knob off: no level token", l ~= "" and l:find("level=", 1, true) == nil, l)
+  if HAS_PRINT2 then
+    check("knob off: no level token", l ~= "" and l:find("level=", 1, true) == nil, l)
+  end
   C.DEFEND_ALARM_V2 = true
 end
 

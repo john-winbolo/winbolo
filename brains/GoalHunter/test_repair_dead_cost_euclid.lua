@@ -18,6 +18,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 _G.gh_threat = _G.gh_threat or setmetatable({}, { __index = function()
   return function() return 0 end
@@ -92,8 +96,10 @@ check("dist term about 8,425 (knee 132 + 30 x (2^8.12 - 1))",
       near(dist_on, 8425, 5), dist_on)
 check("terrain term = (500 - 30.2 x 16) x 0.1, about 1.6",
       near(terr_on, (WALK - line_tiles * 16) * 0.1, 0.01), terr_on)
-check("print2 line shows tiles=30.2 line",
-      lines[#lines] and lines[#lines]:find("tiles=30.2 line", 1, true) ~= nil, lines[#lines])
+if HAS_PRINT2 then
+  check("print2 line shows tiles=30.2 line",
+        lines[#lines] and lines[#lines]:find("tiles=30.2 line", 1, true) ~= nil, lines[#lines])
+end
 
 -- ── 2. knob off: Manhattan, the old cost ─────────────────────────────────
 print("2. REPAIR_DEAD_COST_EUCLID off: Manhattan")
@@ -105,8 +111,10 @@ check("cost = by-hand Manhattan cost (42 tiles)", near(off, want_off, 0.01), off
 check("dist term = 491,622", near(dist_off, 491622, 0.01), dist_off)
 check("terrain term 0 (500 < 42 x 16)", terr_off == 0, terr_off)
 check("old cost = 40 + 491,622 = 491,662", near(off, 491662, 0.01), off)
-check("print2 line shows tiles=42.0 manh",
-      lines[#lines] and lines[#lines]:find("tiles=42.0 manh", 1, true) ~= nil, lines[#lines])
+if HAS_PRINT2 then
+  check("print2 line shows tiles=42.0 manh",
+        lines[#lines] and lines[#lines]:find("tiles=42.0 manh", 1, true) ~= nil, lines[#lines])
+end
 check("on is about 58x cheaper than off", off / on > 50, off / on)
 
 -- ── 3. straight trip: same either way ────────────────────────────────────

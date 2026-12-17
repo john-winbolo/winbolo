@@ -16,6 +16,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local LOG = {}
 package.loaded["print2"] = setmetatable({ set_tick = function() end }, {
@@ -109,10 +113,12 @@ do
   check("knob on -> passes", r.reject == nil, r.reject)
   check("  row reserve used = 0", r.f_reserve == 0, r.f_reserve)
   check("  r_drop = 4", r.r_drop == 4, r.r_drop)
-  check("  BP_DEAD_REBUILD_RESERVE logged",
-        log_has("^BP_DEAD_REBUILD_RESERVE t=75678 pill#13@%(111,126%) have=5 need=4"
-                .. " reserve_full=4 reserve_used=0 %(base 4 dropped%) %-> pass") ~= nil,
-        LOG[1])
+  if HAS_PRINT2 then
+    check("  BP_DEAD_REBUILD_RESERVE logged",
+          log_has("^BP_DEAD_REBUILD_RESERVE t=75678 pill#13@%(111,126%) have=5 need=4"
+                  .. " reserve_full=4 reserve_used=0 %(base 4 dropped%) %-> pass") ~= nil,
+          LOG[1])
+  end
   r = gate(false, 5, 0)
   check("knob off -> tree_reserve(4,5,4)", r.reject == "tree_reserve(4,5,4)", r.reject)
   check("  row reserve used = 4", r.f_reserve == 4, r.f_reserve)
@@ -134,12 +140,16 @@ do
   BP.gate_row(st, w, inf, st.tick + 1, row(0), ctx)
   local n = 0
   for i = 1, #LOG do if LOG[i]:find("^BP_DEAD_REBUILD_RESERVE") then n = n + 1 end end
-  check("two ticks, same numbers -> one line", n == 1, n)
+  if HAS_PRINT2 then
+    check("two ticks, same numbers -> one line", n == 1, n)
+  end
   inf.trees = 6
   BP.gate_row(st, w, inf, st.tick + 2, row(0), ctx)
   n = 0
   for i = 1, #LOG do if LOG[i]:find("^BP_DEAD_REBUILD_RESERVE") then n = n + 1 end end
-  check("trees change -> a second line", n == 2, n)
+  if HAS_PRINT2 then
+    check("trees change -> a second line", n == 2, n)
+  end
 end
 
 print("3. damaged (alive) pill top-up keeps the full reserve")
@@ -159,8 +169,10 @@ do
   local r, ctx = gate(true, 5, 0, 1)
   check("carried pill: reserve 8", ctx.reserve == 8, ctx.reserve)
   check("carried pill, 5 trees -> tree_reserve(4,5,4)", r.reject == "tree_reserve(4,5,4)", r.reject)
-  check("  log says still_short",
-        log_has("reserve_full=8 reserve_used=4 %(base 4 dropped%) %-> still_short") ~= nil, LOG[1])
+  if HAS_PRINT2 then
+    check("  log says still_short",
+          log_has("reserve_full=8 reserve_used=4 %(base 4 dropped%) %-> still_short") ~= nil, LOG[1])
+  end
   r = gate(true, 8, 0, 1)
   check("carried pill, 8 trees -> passes", r.reject == nil, r.reject)
   r = gate(false, 8, 0, 1)

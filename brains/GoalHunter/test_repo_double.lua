@@ -16,6 +16,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local C      = require("constants")
 C.REPAIR_BOOST, C.REPAIR_SMALL_TOPUP = false, false
@@ -191,7 +195,9 @@ do
   local op = st._repo_rx_open and st._repo_rx_open[1]
   check("7-field rvo: pill 1", op and op.pid == 1 and op.mx == 100 and op.score == 20, op and op.pid)
   check("7-field rvo: pill 2", op and op.pid2 == 2 and op.mx2 == 106 and op.my2 == 108, op and op.pid2)
-  check("REPO_RX log shows pill2", logged("REPO_RX rvo from p1 pill=1 @%(100,100%) score=20 pill2=2"), "")
+  if HAS_PRINT2 then
+    check("REPO_RX log shows pill2", logged("REPO_RX rvo from p1 pill=1 @%(100,100%) score=20 pill2=2"), "")
+  end
   st = {}
   comms.process_message(1, "/info rvo 1 100 100 20", NOW, st)
   op = st._repo_rx_open and st._repo_rx_open[1]
@@ -223,9 +229,11 @@ do
   local st, w = state(), world()
   step(st, w, info(40), NOW)
   check("rvo carries pill 2", outbox(st, "^/info rvo 1 100 100 20 2 106 108$"), st._repo_outbox and st._repo_outbox[1])
-  check("OPEN log pill#1+#2", logged("REPO_VOTE t=%d+ OPEN pill#1%+#2 @"), "")
-  check("REPO_DOUBLE pick log", logged("REPO_DOUBLE t=%d+ pill#1%+#2 pick d=10.0 plan=straight"), "")
-  check("REPO_DOUBLE log gives the range reject", logged("rej=#3:range%(11.0%)"), "")
+  if HAS_PRINT2 then
+    check("OPEN log pill#1+#2", logged("REPO_VOTE t=%d+ OPEN pill#1%+#2 @"), "")
+    check("REPO_DOUBLE pick log", logged("REPO_DOUBLE t=%d+ pill#1%+#2 pick d=10.0 plan=straight"), "")
+    check("REPO_DOUBLE log gives the range reject", logged("rej=#3:range%(11.0%)"), "")
+  end
   check("vote holds pill 2", st._repo_my_vote and st._repo_my_vote.pid2 == 2, "")
   step(st, w, info(40), NOW + 1)
   check("pass: approval pill 1", st._repo_approved_pid == 1, st._repo_approved_pid)
@@ -260,7 +268,9 @@ do
   BASE = { 5, { mx = 104, my = 112 }, 20 }
   local st, w = state(), world()
   step(st, w, info(20), NOW)
-  check("plan refuel", logged("plan=refuel base=#5"), "")
+  if HAS_PRINT2 then
+    check("plan refuel", logged("plan=refuel base=#5"), "")
+  end
   step(st, w, info(20), NOW + 1)
   w.pills[1].health = 0
   step(st, w, info(5), NOW + 40)
@@ -293,7 +303,9 @@ do
   BASE = nil
   step(st, w, info(10, 1), NOW + 60)
   check("released", st._repo_dbl == nil, st._repo_dbl)
-  check("release log", logged("REPO_DOUBLE t=%d+ pill#1%+#2 release why=shells/no_base"), "")
+  if HAS_PRINT2 then
+    check("release log", logged("REPO_DOUBLE t=%d+ pill#1%+#2 release why=shells/no_base"), "")
+  end
   check("no pill 2 approval", st._repo_approved_pid == nil, st._repo_approved_pid)
   BASE = { 5, { mx = 104, my = 112 }, 20 }
   -- no base at the OPEN: a single vote
@@ -301,7 +313,9 @@ do
   BASE = nil
   st = step(state(), world(), info(20), NOW)
   check("OPEN single (4-field rvo)", outbox(st, "^/info rvo 1 100 100 20$"), st._repo_outbox and st._repo_outbox[1])
-  check("REPO_DOUBLE single why=shells", logged("REPO_DOUBLE t=%d+ pill#1 single why=shells"), "")
+  if HAS_PRINT2 then
+    check("REPO_DOUBLE single why=shells", logged("REPO_DOUBLE t=%d+ pill#1 single why=shells"), "")
+  end
   BASE = { 5, { mx = 104, my = 112 }, 20 }
 end
 
@@ -321,7 +335,9 @@ do
   local w = world(); w.pills[2]._in_use = true
   LOG = {}
   check("pill 2 NO: rvn 1 2", ballot(w, true) == "/info rvn 1 2", ballot(w, true))
-  check("ballot log reason=pill2:blocker", logged("cast NO on pill#1%+#2 .* reason=pill2:blocker"), "")
+  if HAS_PRINT2 then
+    check("ballot log reason=pill2:blocker", logged("cast NO on pill#1%+#2 .* reason=pill2:blocker"), "")
+  end
   w = world(); w.pills[1]._in_use = true
   check("pill 1 NO: rvn 1", ballot(w, true) == "/info rvn 1", ballot(w, true))
   w = world(); w.pills[2]._in_use = true
@@ -342,7 +358,9 @@ do
   check("rvr 1 0 sent", outbox(st, "^/info rvr 1 0$"), "")
   check("single vote on pill 1 opened same pass", outbox(st, "^/info rvo 1 100 100 20$")
         and st._repo_my_vote and st._repo_my_vote.pid == 1 and st._repo_my_vote.pid2 == nil, "")
-  check("REPO_DOUBLE single why=vote", logged("REPO_DOUBLE t=%d+ pill#1 single why=vote"), "")
+  if HAS_PRINT2 then
+    check("REPO_DOUBLE single why=vote", logged("REPO_DOUBLE t=%d+ pill#1 single why=vote"), "")
+  end
   -- a NO on pill 1 fails as before
   st, w = state(), world()
   step(st, w, info(40), NOW)

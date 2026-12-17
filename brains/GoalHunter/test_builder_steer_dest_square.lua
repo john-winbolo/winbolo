@@ -22,6 +22,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local LOG = {}
 local function cap(...)
@@ -121,8 +125,10 @@ do
   check("candidates ran", cand_runs >= 1, cand_runs)
   check("steered, sent", r and not r.hit and r.steer ~= nil and not r.dest_sq, r and r.hit)
   check("steer orders", st._send_steer ~= nil)
-  check("steer log", logged("^BUILDER_PILL_SHOT_PRED t=1175 steer site=base_shield_sustain job=wall dest=%(101,131%)") ~= nil,
-        LOG[1])
+  if HAS_PRINT2 then
+    check("steer log", logged("^BUILDER_PILL_SHOT_PRED t=1175 steer site=base_shield_sustain job=wall dest=%(101,131%)") ~= nil,
+          LOG[1])
+  end
 end
 
 print("4. wall hit on another square, knob on: steer")
@@ -144,9 +150,11 @@ end
 print("6. log")
 do
   run(true, sq_hit(101, 131, "wall"), 101, 131)
-  check("refuse line with nosteer=dest_square",
-        logged("^BUILDER_PILL_SHOT_PRED t=1175 refuse site=base_shield_sustain job=wall dest=%(101,131%) pill=#0 shot_tick=1223 hit_tick=1223 miss_dist=0%.00 how=wall lag=10 jit=5 trip=42 shells=11 nosteer=dest_square$") ~= nil,
-        LOG[1])
+  if HAS_PRINT2 then
+    check("refuse line with nosteer=dest_square",
+          logged("^BUILDER_PILL_SHOT_PRED t=1175 refuse site=base_shield_sustain job=wall dest=%(101,131%) pill=#0 shot_tick=1223 hit_tick=1223 miss_dist=0%.00 how=wall lag=10 jit=5 trip=42 shells=11 nosteer=dest_square$") ~= nil,
+          LOG[1])
+  end
   run(false, sq_hit(101, 131, "wall"), 101, 131)
   check("knob off: no nosteer tag", logged("nosteer=") == nil, LOG[1])
 end

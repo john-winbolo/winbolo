@@ -19,6 +19,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local LOG = {}
 local function cap(...)
@@ -241,13 +245,15 @@ do
   check("A: alt score >= row score", alt and alt.score >= row.score, alt and alt.score)
   check("A: alt keeps the step-from square", alt and alt.blk_x == 111 and alt.blk_y == 124)
   local ln = logged("^FARM_BLK_FWD t=1148 ")
-  check("A: FARM_BLK_FWD line, pick (112,124)",
-        ln and ln:find("row=(111,124)", 1, true) and ln:find("pick (112,124)", 1, true), ln)
-  check("A: (111,123) not asked (not further east)", ln and not ln:find("(111,123)", 1, true), ln)
-  check("A: (112,124) out +16 = one grass tile -> ok",
-        ln and ln:find("(112,124) along=3.47 out=72/56 trip=144 fwd=0.49 score=28 ok", 1, true), ln)
-  check("A: (112,123) further off the line -> blocked=wider",
-        ln and ln:find("(112,123) along=3.47 wide=3.00>2.00 blocked=wider", 1, true), ln)
+  if HAS_PRINT2 then
+    check("A: FARM_BLK_FWD line, pick (112,124)",
+          ln and ln:find("row=(111,124)", 1, true) and ln:find("pick (112,124)", 1, true), ln)
+    check("A: (111,123) not asked (not further east)", ln and not ln:find("(111,123)", 1, true), ln)
+    check("A: (112,124) out +16 = one grass tile -> ok",
+          ln and ln:find("(112,124) along=3.47 out=72/56 trip=144 fwd=0.49 score=28 ok", 1, true), ln)
+    check("A: (112,123) further off the line -> blocked=wider",
+          ln and ln:find("(112,123) along=3.47 wide=3.00>2.00 blocked=wider", 1, true), ln)
+  end
   -- B: the step costs more than the ahead factor gives back: 168 x 0.7 = 118 > 112.
   st, inf, row, ctx = setup({ [K(111, 124)] = 112, [K(112, 124)] = 168, [K(112, 123)] = 200 })
   check("B: too far -> keep the row (nil)", BP.farm_block_fwd(st, W, inf, 1148, row, ctx) == nil)
@@ -287,10 +293,12 @@ do
   local af, lf = blk(111, 126, clump(109, 128), 109, 128,
                      { [K(109, 128)] = 60, [K(110, 128)] = 68, [K(110, 129)] = 76 })
   check("F: S2A trip 2 -> keep (nil)", af == nil, af and string.format("(%d,%d)", af.mx, af.my))
-  check("F: (110,128) blocked=behind",
-        lf and lf:find("(110,128) along=-0.53 blocked=behind", 1, true), lf)
-  check("F: (110,129) blocked=behind",
-        lf and lf:find("(110,129) along=-0.53 blocked=behind", 1, true), lf)
+  if HAS_PRINT2 then
+    check("F: (110,128) blocked=behind",
+          lf and lf:find("(110,128) along=-0.53 blocked=behind", 1, true), lf)
+    check("F: (110,129) blocked=behind",
+          lf and lf:find("(110,129) along=-0.53 blocked=behind", 1, true), lf)
+  end
   -- G: M2A s1 trip 1 (t=1212): tank (112,126) east, forest 117..118 x
   -- 128..130, row (117,128). Real trips 190 / 254 (out +32); here scaled
   -- to 90 / 154 so the row passes the min score with this mock's value.
@@ -300,12 +308,14 @@ do
   local ag, lg = blk(112, 126, clump(117, 128), 117, 128,
                      { [K(117, 128)] = 90, [K(118, 128)] = 154, [K(118, 129)] = 186 })
   check("G: M2A trip 1 -> keep (nil)", ag == nil, ag and string.format("(%d,%d)", ag.mx, ag.my))
-  check("G: (118,128) blocked=forest_walk(+32>16)",
-        lg and lg:find("(118,128) along=6.47 out=77/45", 1, true)
-           and lg:find("blocked=forest_walk(+32>16)", 1, true), lg)
-  check("G: (118,129) blocked=wider",
-        lg and lg:find("(118,129) along=6.47 wide=3.00>2.00 blocked=wider", 1, true), lg)
-  check("G: verdict keep", lg and lg:find("-> keep", 1, true), lg)
+  if HAS_PRINT2 then
+    check("G: (118,128) blocked=forest_walk(+32>16)",
+          lg and lg:find("(118,128) along=6.47 out=77/45", 1, true)
+             and lg:find("blocked=forest_walk(+32>16)", 1, true), lg)
+    check("G: (118,129) blocked=wider",
+          lg and lg:find("(118,129) along=6.47 wide=3.00>2.00 blocked=wider", 1, true), lg)
+    check("G: verdict keep", lg and lg:find("-> keep", 1, true), lg)
+  end
   TER = {}
   for _, p in ipairs({ { 111, 123 }, { 112, 123 }, { 111, 124 }, { 112, 124 } }) do
     TER[p[2] * 256 + p[1]] = C.T_FOREST
@@ -374,8 +384,10 @@ do
   check("A: ahead way 120", near(ahd, 56 / 3 + 256 / 3 + 16), ahd)
   local rec = BP.slow_build_tile(st, world, IA(), 900, 100, 100)
   check("A: slow_build_tile record (102,100)", rec.x == 102 and rec.y == 100)
-  check("A: SLOW_BUILD_FWD line", logged("^SLOW_BUILD_FWD t=900 pick=%(102,100%) idx=2 man=110 eta=147 own=212 ahd=120$") ~= nil,
-        LOG[1])
+  if HAS_PRINT2 then
+    check("A: SLOW_BUILD_FWD line", logged("^SLOW_BUILD_FWD t=900 pick=%(102,100%) idx=2 man=110 eta=147 own=212 ahd=120$") ~= nil,
+          LOG[1])
+  end
   LOG = {}
   BP.slow_build_tile(st, world, IA(), 901, 100, 100)
   check("A: no second line while the pick holds", #LOG == 0, #LOG)

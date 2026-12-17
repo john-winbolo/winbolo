@@ -39,6 +39,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local LOG = {}
 package.loaded["print2"] = setmetatable({ set_tick = function() end }, {
@@ -227,12 +231,16 @@ for _, path in ipairs({ { "pool1", run_finalize }, { "eval_refuel", run_eval } }
   check(name .. " 1.2: near #6 (lower rank)", pick(s) == 6, pick(s))
   local c_two = pcost(s)
   if name == "pool1" then
-    check("pool1 REFUEL_FINALIZE has the tw rank chip",
-      log_has("tw{x1.2 rank=[") ~= nil, log_has("REFUEL_FINALIZE"))
-    check("pool1 REFUEL_P1 tw chip", log_has("tw{x1.2 travel 30 rank") ~= nil, log_has("REFUEL_P1"))
+    if HAS_PRINT2 then
+      check("pool1 REFUEL_FINALIZE has the tw rank chip",
+        log_has("tw{x1.2 rank=[") ~= nil, log_has("REFUEL_FINALIZE"))
+      check("pool1 REFUEL_P1 tw chip", log_has("tw{x1.2 travel 30 rank") ~= nil, log_has("REFUEL_P1"))
+    end
   else
-    check("eval REFUEL_CAND tw chip", log_has("tw{x1.2 travel 30.0 rank 106.0}") ~= nil,
-      log_has("REFUEL_CAND"))
+    if HAS_PRINT2 then
+      check("eval REFUEL_CAND tw chip", log_has("tw{x1.2 travel 30.0 rank 106.0}") ~= nil,
+        log_has("REFUEL_CAND"))
+    end
   end
   print(name .. ": armour floor (REFUEL_TW_SPF_MIN_ARMOUR 20)")
   s, err = run(mkworld(), mkinfo(nil, nil, 19))
@@ -414,7 +422,9 @@ check("on: runs", s ~= nil, err)
 check("on: picked", pick(s) == 1, pick(s))
 check("on: pad pill danger off", ce and ce._dv == 0, ce and ce._dv)
 check("on: no x danger", ce and ce._safe_refuel == true, ce and ce._safe_refuel)
-check("on: P1 chip", log_has("single_pill_free{#20") ~= nil, log_has("REFUEL_P1"))
+if HAS_PRINT2 then
+  check("on: P1 chip", log_has("single_pill_free{#20") ~= nil, log_has("REFUEL_P1"))
+end
 check("on: no x danger chip", not (log_has("REFUEL_P1") or ""):find("×danger", 1, true), log_has("REFUEL_P1"))
 check("on (a): cost = raw + base + wall trip", ce and math.abs(ce.cost - (60 + C.REFUEL_BASE_COST + TRIP)) < 1e-6, ce and ce.cost)
 local cost_on = ce and ce.cost
@@ -473,14 +483,18 @@ print("pool 1: no blocker possible keeps the penalty")
 reset(); ANGRY = true
 s, ce = p1(mkworld({ [20] = pill20() }))
 check("angry: x danger kept", ce and not ce._safe_refuel and ce._dv == PAD_PILL, ce and ce._dv)
-check("angry: skip chip", log_has("single_pill_free_skip{#20") ~= nil, log_has("REFUEL_P1"))
+if HAS_PRINT2 then
+  check("angry: skip chip", log_has("single_pill_free_skip{#20") ~= nil, log_has("REFUEL_P1"))
+end
 
 print("pool 1: no wall plan keeps the penalty")
 reset()
 BSV2.plan = function() return nil end
 s, ce = p1(mkworld({ [20] = pill20() }))
 check("no plan: x danger kept", ce and not ce._safe_refuel and ce._dv == PAD_PILL, ce and ce._dv)
-check("no plan: skip chip", log_has("single_pill_free_skip{#20 no wall plan}") ~= nil, log_has("REFUEL_P1"))
+if HAS_PRINT2 then
+  check("no plan: skip chip", log_has("single_pill_free_skip{#20 no wall plan}") ~= nil, log_has("REFUEL_P1"))
+end
 BSV2.plan = plan_stub
 
 print("pool 1: no builder, wall blocks the line: free")
@@ -494,8 +508,10 @@ check("walled (b): cost = raw + base, no trip", ce and math.abs(ce.cost - (60 + 
 print("eval_refuel (nearest_resupply_base): free price, pad pill danger off")
 reset()
 s = run_eval(mkworld({ [20] = pill20() }))
-check("eval: REFUEL_CAND free chip", log_has("single_pill_free{#20") ~= nil, log_has("REFUEL_CAND"))
-check("eval: padcut", log_has("padcut{-300.0") ~= nil, log_has("REFUEL_CAND"))
+if HAS_PRINT2 then
+  check("eval: REFUEL_CAND free chip", log_has("single_pill_free{#20") ~= nil, log_has("REFUEL_CAND"))
+  check("eval: padcut", log_has("padcut{-300.0") ~= nil, log_has("REFUEL_CAND"))
+end
 
 print("route fire check leaves the free pill out")
 reset()

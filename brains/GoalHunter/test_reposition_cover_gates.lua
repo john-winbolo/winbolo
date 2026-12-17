@@ -19,6 +19,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local C      = require("constants")
 C.REPAIR_BOOST, C.REPAIR_SMALL_TOPUP = false, false
@@ -168,9 +172,11 @@ do
   check("knobs on: no candidate", st._repo_candidate == nil, st._repo_candidate)
   check("knobs on: surplus block flag for the viz", st._repo_surplus_block == true,
         st._repo_surplus_block)
-  check("knobs on: pills 2 and 12 fail front-iso as not_isolated",
-        count("REPO_FRONT_ISO t=%d+ pill#2 @%(110,115%) not_isolated") == 1
-        and count("REPO_FRONT_ISO t=%d+ pill#12 @%(109,116%) not_isolated") == 1, #LOG)
+  if HAS_PRINT2 then
+    check("knobs on: pills 2 and 12 fail front-iso as not_isolated",
+          count("REPO_FRONT_ISO t=%d+ pill#2 @%(110,115%) not_isolated") == 1
+          and count("REPO_FRONT_ISO t=%d+ pill#12 @%(109,116%) not_isolated") == 1, #LOG)
+  end
 
   knobs(false); g016_balance()
   r, st = repo(g016_world())
@@ -269,7 +275,9 @@ do
   check("cand row front_iso", c20 and c20.front_iso == true, c20 and c20.front_iso)
   check("vote candidate carries front_iso (no pair)", st._repo_candidate
         and st._repo_candidate.front_iso == true, st._repo_candidate and st._repo_candidate.front_iso)
-  check("log REPO_FRONT_ISO ok", count("REPO_FRONT_ISO t=%d+ pill#20 @%(60,60%) ok") == 1, #LOG)
+  if HAS_PRINT2 then
+    check("log REPO_FRONT_ISO ok", count("REPO_FRONT_ISO t=%d+ pill#20 @%(60,60%) ok") == 1, #LOG)
+  end
   check("back pill #21 still blocked (no surplus)",
         G.repo_pill_cand(st, 21) and G.repo_pill_cand(st, 21).front_iso == false, "-")
 
@@ -290,39 +298,59 @@ do
 
   local w = iso_world(); w.pills[22] = pill(64, 64, "friendly", "back")   -- mdist 8
   local why, rr = why_of(w)
-  check("friendly pill at 8 tiles -> not_isolated", why == "not_isolated", why)
+  if HAS_PRINT2 then
+    check("friendly pill at 8 tiles -> not_isolated", why == "not_isolated", why)
+  end
   check("  ... no pick", rr and rr._reject == "no_back_surplus", rr and rr._reject)
   w = iso_world(); w.pills[22] = pill(64, 65, "friendly", "back")         -- mdist 9
   why = why_of(w)
-  check("friendly pill at 9 tiles -> ok", why == "ok", why)
+  if HAS_PRINT2 then
+    check("friendly pill at 9 tiles -> ok", why == "ok", why)
+  end
   -- C.RANGE_EUCLID on: the same pill is 6.40 straight-line tiles away.
   C.RANGE_EUCLID = true
   w = iso_world(); w.pills[22] = pill(64, 65, "friendly", "back")         -- edist 6.40
   why = why_of(w)
-  check("RANGE_EUCLID on: friendly pill at 6.40 tiles -> not_isolated", why == "not_isolated", why)
+  if HAS_PRINT2 then
+    check("RANGE_EUCLID on: friendly pill at 6.40 tiles -> not_isolated", why == "not_isolated", why)
+  end
   w = iso_world(); w.pills[22] = pill(66, 66, "friendly", "back")         -- edist 8.49, mdist 12
   why = why_of(w)
-  check("RANGE_EUCLID on: friendly pill at 8.49 tiles -> ok", why == "ok", why)
+  if HAS_PRINT2 then
+    check("RANGE_EUCLID on: friendly pill at 8.49 tiles -> ok", why == "ok", why)
+  end
   C.RANGE_EUCLID = false
 
   w = iso_world(); w.bases[2] = base(66, 62, "friendly")                   -- mdist 8
   why = why_of(w)
-  check("friendly base within 8 -> covers_base", why == "covers_base", why)
+  if HAS_PRINT2 then
+    check("friendly base within 8 -> covers_base", why == "covers_base", why)
+  end
 
   why = why_of(iso_world(), { enemy_tanks = { { mx = 70, my = 60 } } })   -- mdist 10 <= 13
-  check("enemy tank within tank radius -> enemy_near", why == "enemy_near", why)
+  if HAS_PRINT2 then
+    check("enemy tank within tank radius -> enemy_near", why == "enemy_near", why)
+  end
 
   why = why_of(iso_world(), { act = { [20] = NOW - 100 } })
-  check("recent enemy activity -> enemy_near", why == "enemy_near", why)
+  if HAS_PRINT2 then
+    check("recent enemy activity -> enemy_near", why == "enemy_near", why)
+  end
   why = why_of(iso_world(), { act = { [20] = NOW - 2000 } })
-  check("decayed enemy activity -> ok", why == "ok", why)
+  if HAS_PRINT2 then
+    check("decayed enemy activity -> ok", why == "ok", why)
+  end
 
   w = iso_world(); w.pills[30] = pill(66, 68, "hostile")                   -- edist 10
   why = why_of(w)
-  check("hostile pill within 10 -> enemy_pill", why == "enemy_pill", why)
+  if HAS_PRINT2 then
+    check("hostile pill within 10 -> enemy_pill", why == "enemy_pill", why)
+  end
   w = iso_world(); w.pills[30] = pill(67, 68, "hostile")                   -- edist 10.6
   why = why_of(w)
-  check("hostile pill at 10.6 -> ok", why == "ok", why)
+  if HAS_PRINT2 then
+    check("hostile pill at 10.6 -> ok", why == "ok", why)
+  end
 
   knobs(false); C.REPOSITION_REQUIRE_BACK_SURPLUS = true
   LOG = {}

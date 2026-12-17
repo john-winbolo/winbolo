@@ -19,6 +19,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local LOG = {}
 package.loaded["print2"] = setmetatable({ set_tick = function() end }, {
@@ -133,9 +137,11 @@ check("  on errand tick 0", ok and h and h.t == 0, ok and h and h.t)
 check("  hull point is where the tank stands now",
       ok and h and h.hull_x == X and h.hull_y == Y,
       ok and h and string.format("(%s,%s)", tostring(h.hull_x), tostring(h.hull_y)))
-check("  the LGM_HULL_TRACK line is logged",
-      ok and LOG[#LOG] and LOG[#LOG]:find("LGM_HULL_TRACK", 1, true) ~= nil,
-      LOG[#LOG])
+if HAS_PRINT2 then
+  check("  the LGM_HULL_TRACK line is logged",
+        ok and LOG[#LOG] and LOG[#LOG]:find("LGM_HULL_TRACK", 1, true) ~= nil,
+        LOG[#LOG])
+end
 
 print("3. same shell with life 1: the track's tick 1 (unchanged)")
 ok, h = run(1, "farm")

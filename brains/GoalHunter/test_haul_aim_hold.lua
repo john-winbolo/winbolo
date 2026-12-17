@@ -17,6 +17,10 @@ for _, a in ipairs(arg or {}) do
   if v then SRC = v end
 end
 package.path = (SRC and (SRC .. "/?.lua;") or "") .. "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 if math.atan2 then
   local _a1, _a2 = math.atan, math.atan2
@@ -185,13 +189,19 @@ do
   check("mark set", g._aim_hold == "anger" and g._aim_hold_tick == 101, g._aim_hold_tick)
   local n = 0
   for _, l in ipairs(LOG) do if l:find("^AIM_HOLD ") then n = n + 1 end end
-  check("edge: one line for two same-why calls", n == 1, n)
-  check("  line fields", LOG[1] and LOG[1]:find("AIM_HOLD t=100 why=anger anger=1.00 hp=3 eta=1050 armour=20", 1, true) ~= nil, LOG[1])
+  if HAS_PRINT2 then
+    check("edge: one line for two same-why calls", n == 1, n)
+    check("  line fields", LOG[1] and LOG[1]:find("AIM_HOLD t=100 why=anger anger=1.00 hp=3 eta=1050 armour=20", 1, true) ~= nil, LOG[1])
+  end
   G.aim_hold_mark(g, "repair", 102, pill, info)
-  check("why change prints", #LOG == 2 and LOG[2]:find("why=repair", 1, true) ~= nil, LOG[2])
+  if HAS_PRINT2 then
+    check("why change prints", #LOG == 2 and LOG[2]:find("why=repair", 1, true) ~= nil, LOG[2])
+  end
   G.aim_hold_mark(g, nil, 103, { anger = 0.5, health = 3 }, info)
   check("end clears mark", g._aim_hold == nil and g._aim_hold_tick == nil)
-  check("end prints why=none eta=0", #LOG == 3 and LOG[3]:find("why=none anger=0.50 hp=3 eta=0", 1, true) ~= nil, LOG[3])
+  if HAS_PRINT2 then
+    check("end prints why=none eta=0", #LOG == 3 and LOG[3]:find("why=none anger=0.50 hp=3 eta=0", 1, true) ~= nil, LOG[3])
+  end
 end
 
 -- ── 6. attack.lua aim block wiring ───────────────────────────────────────

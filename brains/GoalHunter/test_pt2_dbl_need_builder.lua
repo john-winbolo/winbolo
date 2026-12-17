@@ -21,6 +21,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local C = require("constants")
 local D = require("pt2_dbl")
@@ -75,7 +79,9 @@ local function src(name)
   return s
 end
 check("goals.lua passes info", src("goals.lua"):find("D.qualifies(de, info)", 1, true) ~= nil)
-check("goals.lua logs PT2_DBL_NOBUILD", src("goals.lua"):find("PT2_DBL_NOBUILD", 1, true) ~= nil)
+if HAS_PRINT2 then
+  check("goals.lua logs PT2_DBL_NOBUILD", src("goals.lua"):find("PT2_DBL_NOBUILD", 1, true) ~= nil)
+end
 check("no_blitz passes info", src("pt2_dbl.lua"):find("M.qualifies(e, info)", 1, true) ~= nil)
 check("pool_render C_NAMES lists the knob", src("pool_render.lua"):find('"PT2_DBL_NEED_BUILDER",', 1, true) ~= nil)
 

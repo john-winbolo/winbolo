@@ -32,6 +32,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local LOG = {}
 package.loaded["print2"] = setmetatable({ set_tick = function() end }, {
@@ -178,9 +182,11 @@ for _, path in ipairs({ { "pool1", run_finalize }, { "eval_refuel", run_eval } }
           ce and ce._reject == "padadj{#14 beside base}", ce and ce._reject)
     check(pname .. " #1 row cost INF", ce and ce.cost >= 1e29, ce and ce.cost)
   else
-    check(pname .. " REFUEL_CAND REJECT line for #1",
-          log_has("^REFUEL_CAND base#1 @%(140,121%) REJECT padadj{#14 beside base}$") ~= nil,
-          LOG[1])
+    if HAS_PRINT2 then
+      check(pname .. " REFUEL_CAND REJECT line for #1",
+            log_has("^REFUEL_CAND base#1 @%(140,121%) REJECT padadj{#14 beside base}$") ~= nil,
+            LOG[1])
+    end
   end
 
   -- 2b. Neutral pill beside -> rejected too.
@@ -222,8 +228,10 @@ for _, path in ipairs({ { "pool1", run_finalize }, { "eval_refuel", run_eval } }
     check(pname .. " two beside: tag names #14", ce and ce._reject == "padadj{#14 beside base}",
           ce and ce._reject)
   else
-    check(pname .. " two beside: line names #14",
-          log_has("REJECT padadj{#14 beside base}") ~= nil, LOG[1])
+    if HAS_PRINT2 then
+      check(pname .. " two beside: line names #14",
+            log_has("REJECT padadj{#14 beside base}") ~= nil, LOG[1])
+    end
   end
 
   -- 3. Every base hit: no refuel pick.

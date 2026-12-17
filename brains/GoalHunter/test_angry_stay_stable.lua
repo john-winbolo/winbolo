@@ -19,6 +19,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local LOG = {}
 package.loaded["print2"] = setmetatable({ set_tick = function() end }, {
@@ -100,8 +104,10 @@ end
 print("1-2. 6 builder trips, one ally-claimed base")
 trips(6)
 for _, s in ipairs(LOG) do print("    log: " .. s) end
-check("1: one STAY line", count("REFUEL_ANGRY_STAY") == 1, count("REFUEL_ANGRY_STAY"))
-check("1: why=ally_claimed", count("REFUEL_ANGRY_STAY.*why=ally_claimed") == 1, LOG[1])
+if HAS_PRINT2 then
+  check("1: one STAY line", count("REFUEL_ANGRY_STAY") == 1, count("REFUEL_ANGRY_STAY"))
+  check("1: why=ally_claimed", count("REFUEL_ANGRY_STAY.*why=ally_claimed") == 1, LOG[1])
+end
 check("2: no MOVE", count("REFUEL_ANGRY_MOVE") == 0)
 check("2: never holds the loop", not any_hold)
 check("2: no pin", state._refuel_angry == nil)
@@ -109,12 +115,16 @@ check("2: no pin", state._refuel_angry == nil)
 print("3. a new friendly base far away: one more STAY line")
 world.bases[2] = { mx = 160, my = 160, owner = "friendly" }
 trips(3)
-check("3: two STAY lines", count("REFUEL_ANGRY_STAY") == 2, count("REFUEL_ANGRY_STAY"))
+if HAS_PRINT2 then
+  check("3: two STAY lines", count("REFUEL_ANGRY_STAY") == 2, count("REFUEL_ANGRY_STAY"))
+end
 world.bases[2] = nil
 
 print("4. calm, then angry again: one more STAY line")
 IV = 120; trips(1); IV = 47; trips(3)
-check("4: three STAY lines", count("REFUEL_ANGRY_STAY") == 3, count("REFUEL_ANGRY_STAY"))
+if HAS_PRINT2 then
+  check("4: three STAY lines", count("REFUEL_ANGRY_STAY") == 3, count("REFUEL_ANGRY_STAY"))
+end
 
 print(string.format("\n%d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)

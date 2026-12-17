@@ -18,6 +18,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local LOG = {}
 local function cap(s) LOG[#LOG + 1] = tostring(s) end
@@ -136,7 +140,9 @@ do
   local st = new_state()
   local r = ev(st)
   check("knob off: no row (tank square has no front tile)", r == nil, r and (r.goal.mx .. "," .. r.goal.my))
-  check("knob off: PLACE_NO_SPOT", logged("^PLACE_NO_SPOT") ~= nil)
+  if HAS_PRINT2 then
+    check("knob off: PLACE_NO_SPOT", logged("^PLACE_NO_SPOT") ~= nil)
+  end
   check("knob off: no PLACE_LINE_SCAN log", logged("PLACE_LINE_SCAN") == nil)
   check("knob off: place_line.lua never loaded", package.loaded["place_line"] == nil)
   check("knob off: no box", st._pls_box == nil)
@@ -154,8 +160,10 @@ do
         r and r.goal.mx == 150 and r.goal.my >= 122 and r.goal.my <= 134,
         r and (r.goal.mx .. "," .. r.goal.my))
   local s = logged("^PLACE_LINE_SCAN t=30000 centre=%(150,128%) tank_dist=30 R=12 best=%(150,%d+%)")
-  check("  PLACE_LINE_SCAN log", s ~= nil, LOG[#LOG])
-  check("  beats_tank_square=yes", s and s:find("beats_tank_square=yes") ~= nil, s)
+  if HAS_PRINT2 then
+    check("  PLACE_LINE_SCAN log", s ~= nil, LOG[#LOG])
+    check("  beats_tank_square=yes", s and s:find("beats_tank_square=yes") ~= nil, s)
+  end
   check("  box = (138..162, 116..140)", st._pls_box and st._pls_box.x0 == 138 and st._pls_box.x1 == 162
         and st._pls_box.y0 == 116 and st._pls_box.y1 == 140)
   local n = #LOG
@@ -179,8 +187,10 @@ do
   LOG = {}
   local st = new_state()
   local r = ev(st, nil, { tx = 160 })
-  check("tank at 160: near_tank skip",
-        logged("^PLACE_LINE_SCAN_SKIP t=30000 why=near_tank centre=%(150,128%) tank_dist=10 R=12") ~= nil, LOG[#LOG])
+  if HAS_PRINT2 then
+    check("tank at 160: near_tank skip",
+          logged("^PLACE_LINE_SCAN_SKIP t=30000 why=near_tank centre=%(150,128%) tank_dist=10 R=12") ~= nil, LOG[#LOG])
+  end
   check("  no box", st._pls_box == nil)
   C.PLACE_SCAN_PILL_LINE = false
   local st2 = new_state()
@@ -198,7 +208,9 @@ do
   local w = world()
   w.pills[2].mx = 100        -- no band tile within 8 of the target
   local r = ev(st, w)
-  check("no_band skip", logged("^PLACE_LINE_SCAN_SKIP t=30000 why=no_band") ~= nil, LOG[#LOG])
+  if HAS_PRINT2 then
+    check("no_band skip", logged("^PLACE_LINE_SCAN_SKIP t=30000 why=no_band") ~= nil, LOG[#LOG])
+  end
   check("  no row", r == nil)
 end
 
@@ -213,8 +225,10 @@ do
   local w = { pills = { [2] = { owner = "hostile", mx = 145, my = 128, health = 15 } }, bases = {} }
   local box = PL.prep(st, w, info({ carry = 1 }), TMX, TMY, 12, nil, nil, nil)
   check("carry 1, team_util 1 <= target 1: skip", box == nil)
-  check("  log why=team_util team_util=1 target=1 carry=1",
-        logged("^PLACE_LINE_SCAN_SKIP t=30000 why=team_util team_util=1 target=1 carry=1") ~= nil, LOG[#LOG])
+  if HAS_PRINT2 then
+    check("  log why=team_util team_util=1 target=1 carry=1",
+          logged("^PLACE_LINE_SCAN_SKIP t=30000 why=team_util team_util=1 target=1 carry=1") ~= nil, LOG[#LOG])
+  end
   -- an ally carries 2 more: team_util 3, total 3, target 1 -> allowed
   w.pills[3] = { owner = "allied", in_tank = true, health = 0, mx = 1, my = 1 }
   w.pills[4] = { owner = "allied", in_tank = true, health = 0, mx = 1, my = 1 }

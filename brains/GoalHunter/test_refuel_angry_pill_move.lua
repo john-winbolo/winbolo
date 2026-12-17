@@ -19,6 +19,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local LOG = {}
 package.loaded["print2"] = setmetatable({ set_tick = function() end }, {
@@ -173,8 +177,10 @@ check("move: pin #2", st._refuel_angry and st._refuel_angry.id == 2, st._refuel_
 check("move: pin until now + trip 40 + hold", st._refuel_angry and st._refuel_angry.until_t == NOW + 40 + C.BSV2_LEAVE_HOLD_GT,
       st._refuel_angry and st._refuel_angry.until_t)
 local l = log_has("REFUEL_ANGRY_MOVE")
-check("move: log", l and l:find("pad=(100,100) pill=(101,103) iv=50<100 -> base#2 @(110,100) dist=10.0", 1, true)
-      and l:find(" leave", 1, true), l)
+if HAS_PRINT2 then
+  check("move: log", l and l:find("pad=(100,100) pill=(101,103) iv=50<100 -> base#2 @(110,100) dist=10.0", 1, true)
+        and l:find(" leave", 1, true), l)
+end
 check("move: marks the pad for the goal drop (BSV2_LEAVE_DROP_GOAL)",
       st._bsv2_leave and st._bsv2_leave.mx == PX and st._bsv2_leave.my == PY
       and st._bsv2_leave.why == "angry_move", st._bsv2_leave and st._bsv2_leave.why)
@@ -204,28 +210,38 @@ held, st, S = step(50)
 check("not ours: stay", held == false, held)
 check("not ours: no block", not blocked(st, PX, PY))
 l = log_has("REFUEL_ANGRY_STAY")
-check("not ours: why=no_safe_base", l and l:find("why=no_safe_base", 1, true), l)
+if HAS_PRINT2 then
+  check("not ours: why=no_safe_base", l and l:find("why=no_safe_base", 1, true), l)
+end
 S.v2.f1 = NOW + 50   -- a new fire: re-check, same answer
 RAM.step(st, mkworld(), mkinfo(), S, NOW + 51, X)
-check("not ours: logged once (on change)", log_count("REFUEL_ANGRY_STAY") == 1, log_count("REFUEL_ANGRY_STAY"))
+if HAS_PRINT2 then
+  check("not ours: logged once (on change)", log_count("REFUEL_ANGRY_STAY") == 1, log_count("REFUEL_ANGRY_STAY"))
+end
 
 print("angry, Q too far / padhit / no path")
 setup(116, 60); clear_log()   -- 16 tiles
 held, st = step(50)
 check("16 tiles: stay", held == false and not blocked(st, PX, PY), held)
 l = log_has("REFUEL_ANGRY_STAY")
-check("16 tiles: why=no_safe_base far=1", l and l:find("why=no_safe_base", 1, true) and l:find("far=1", 1, true), l)
+if HAS_PRINT2 then
+  check("16 tiles: why=no_safe_base far=1", l and l:find("why=no_safe_base", 1, true) and l:find("far=1", 1, true), l)
+end
 setup(115, 60); clear_log()   -- 15 tiles: counts
 held, st = step(50)
 check("15 tiles: moves", held == true and st._refuel_angry and st._refuel_angry.id == 2, held)
 setup(108, 60); clear_log()   -- 8.6 tiles from the pill: padhit
 held, st = step(50)
 l = log_has("REFUEL_ANGRY_STAY")
-check("padhit Q: stay", held == false and l and l:find("padhit=1", 1, true), l)
+if HAS_PRINT2 then
+  check("padhit Q: stay", held == false and l and l:find("padhit=1", 1, true), l)
+end
 setup(110, 1e30); clear_log()
 held, st = step(50)
 l = log_has("REFUEL_ANGRY_STAY")
-check("no path: stay", held == false and l and l:find("nopath=1", 1, true), l)
+if HAS_PRINT2 then
+  check("no path: stay", held == false and l and l:find("nopath=1", 1, true), l)
+end
 
 print("angry, Q ally-claimed")
 setup(110, 60); clear_log()
@@ -233,7 +249,9 @@ AS.set_info(3, NOW, { goal = "refuel_at_base", target = "2" })
 held, st = step(50)
 check("ally: stay", held == false and not blocked(st, PX, PY), held)
 l = log_has("REFUEL_ANGRY_STAY")
-check("ally: why=ally_claimed", l and l:find("why=ally_claimed", 1, true), l)
+if HAS_PRINT2 then
+  check("ally: why=ally_claimed", l and l:find("why=ally_claimed", 1, true), l)
+end
 AS.init()
 AS.set_info(3, NOW, { goal = "refuel_at_base", target = "1" })   -- ally on our pad, not Q
 held, st = step(50)
@@ -245,7 +263,9 @@ setup(110, 60, nil, 0); clear_log()
 held, st = step(50)
 check("low stock: stay", held == false and not blocked(st, PX, PY), held)
 l = log_has("REFUEL_ANGRY_STAY")
-check("low stock: why=low_stock", l and l:find("why=low_stock", 1, true), l)
+if HAS_PRINT2 then
+  check("low stock: why=low_stock", l and l:find("why=low_stock", 1, true), l)
+end
 setup(110, 60, nil, 40); clear_log()
 held, st = step(50)
 check("good stock seen: moves", held == true, held)
@@ -257,25 +277,35 @@ check("out near: hold (wait for him)", held == true, held)
 check("out near: pad not blocked yet", not blocked(st, PX, PY))
 check("out near: no pin yet", st._refuel_angry == nil)
 l = log_has("REFUEL_ANGRY_MOVE")
-check("out near: wait log", l and l:find("wait=builder_out", 1, true) and l:find("job=(102,100)", 1, true), l)
+if HAS_PRINT2 then
+  check("out near: wait log", l and l:find("wait=builder_out", 1, true) and l:find("job=(102,100)", 1, true), l)
+end
 JOB = nil; clear_log()   -- he is back in
 held = RAM.step(st, mkworld(), mkinfo(), S, NOW + 2, X)
 check("back in: leave", held == true and blocked(st, PX, PY) and st._refuel_angry and st._refuel_angry.id == 2, held)
-check("back in: leave log", log_has(" leave"), LOG[1])
+if HAS_PRINT2 then
+  check("back in: leave log", log_has(" leave"), LOG[1])
+end
 setup(110, 60, nil, nil, { 96, 100 }); clear_log()    -- job 14 tiles from Q (rule B would take it)
 held, st = step(50)
 check("out far from job: stay", held == false and not blocked(st, PX, PY), held)
 l = log_has("REFUEL_ANGRY_STAY")
-check("out far: far=1", l and l:find("far=1", 1, true), l)
+if HAS_PRINT2 then
+  check("out far: far=1", l and l:find("far=1", 1, true), l)
+end
 
 print("builder hold during the trip")
 setup(110, 60); clear_log()
 held, st, S = step(50)
 clear_log()
 check("trip: hold the builder", RAM.hold_builder(st, NOW + 1, 103, 100) == true)
-check("trip: hold logged once", log_count("REFUEL_ANGRY_HOLD_BUILDER") == 1, log_count("REFUEL_ANGRY_HOLD_BUILDER"))
+if HAS_PRINT2 then
+  check("trip: hold logged once", log_count("REFUEL_ANGRY_HOLD_BUILDER") == 1, log_count("REFUEL_ANGRY_HOLD_BUILDER"))
+end
 RAM.hold_builder(st, NOW + 2, 104, 100)
-check("trip: no second hold log", log_count("REFUEL_ANGRY_HOLD_BUILDER") == 1, log_count("REFUEL_ANGRY_HOLD_BUILDER"))
+if HAS_PRINT2 then
+  check("trip: no second hold log", log_count("REFUEL_ANGRY_HOLD_BUILDER") == 1, log_count("REFUEL_ANGRY_HOLD_BUILDER"))
+end
 check("trip: arrival frees the builder", RAM.hold_builder(st, NOW + 3, 110, 100) == false and st._refuel_angry == nil)
 check("trip: no move, no hold", RAM.hold_builder(mkstate(), NOW, 100, 100) == false)
 C.BSV2_LEAVE_DROP_GOAL = false
@@ -345,9 +375,13 @@ for _, path in ipairs({ { "pool1", run_finalize }, { "eval_refuel", run_eval } }
   local s2 = run({ id = 2, mx = 110, my = 100, until_t = NOW + 300 })
   check(pname .. " pin: Q", pick(s2) == 2, pick(s2))
   if pname == "pool1" then
-    check(pname .. " pin: log", log_has("REFUEL_ANGRY_PIN"), LOG[#LOG])
+    if HAS_PRINT2 then
+      check(pname .. " pin: log", log_has("REFUEL_ANGRY_PIN"), LOG[#LOG])
+    end
   else
-    check(pname .. " pin: chip", log_has("angrymove{pin #2}"), LOG[#LOG])
+    if HAS_PRINT2 then
+      check(pname .. " pin: chip", log_has("angrymove{pin #2}"), LOG[#LOG])
+    end
   end
   C.REFUEL_ANGRY_PILL_MOVE = false
   local s3 = run({ id = 2, mx = 110, my = 100, until_t = NOW + 300 })

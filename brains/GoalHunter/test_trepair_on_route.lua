@@ -21,6 +21,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local LOG = {}
 package.loaded["print2"] = setmetatable({ set_tick = function() end }, {
@@ -167,16 +171,22 @@ with_knob(true, function()
   mx, my = DM._find_repair_target(st, w, inf)
   check("off-route (98,98): refused", mx == nil, sq(mx, my))
   check("off-route: overlay says off route", cand_rej(st, 98, 98) == "off route", cand_rej(st, 98, 98))
-  check("off-route: one TREPAIR_OFF_ROUTE line", count_log("TREPAIR_OFF_ROUTE t=7278 tile@%(98,98%)") == 1,
-        LOG[1])
-  check("off-route line says no repair", count_log("%-> no repair") == 1, LOG[1])
+  if HAS_PRINT2 then
+    check("off-route: one TREPAIR_OFF_ROUTE line", count_log("TREPAIR_OFF_ROUTE t=7278 tile@%(98,98%)") == 1,
+          LOG[1])
+    check("off-route line says no repair", count_log("%-> no repair") == 1, LOG[1])
+  end
   DM._find_repair_target(st, w, inf)
-  check("same tile, same tick: no second line", count_log("TREPAIR_OFF_ROUTE") == 1,
-        count_log("TREPAIR_OFF_ROUTE"))
+  if HAS_PRINT2 then
+    check("same tile, same tick: no second line", count_log("TREPAIR_OFF_ROUTE") == 1,
+          count_log("TREPAIR_OFF_ROUTE"))
+  end
   st.tick = 7278 + C.TREPAIR_OFF_ROUTE_LOG_TICKS
   DM._find_repair_target(st, w, inf)
-  check("same tile after the log gap: a second line", count_log("TREPAIR_OFF_ROUTE") == 2,
-        count_log("TREPAIR_OFF_ROUTE"))
+  if HAS_PRINT2 then
+    check("same tile after the log gap: a second line", count_log("TREPAIR_OFF_ROUTE") == 2,
+          count_log("TREPAIR_OFF_ROUTE"))
+  end
 end)
 
 print("knob on: a route tile wins over a nearer off-route tile")
@@ -187,8 +197,10 @@ with_knob(true, function()
   local st, w, inf = mk()
   local mx, my = DM._find_repair_target(st, w, inf)
   check("route step 3 picked", mx == STEP[3][1] and my == STEP[3][2], sq(mx, my))
-  check("the line names the refused tile and the route tile",
-        count_log("tile@%(99,99%).*%-> route tile@%(101,102%)") == 1, LOG[1])
+  if HAS_PRINT2 then
+    check("the line names the refused tile and the route tile",
+          count_log("tile@%(99,99%).*%-> route tile@%(101,102%)") == 1, LOG[1])
+  end
 end)
 
 print("knob on: no route = only the tank's square")
@@ -239,7 +251,9 @@ with_knob(true, function()
   DM.update(st, w, inf)
   check("no TREPAIR_JOB off the route", st._trepair_job == nil and count_log("TREPAIR_JOB") == 0,
         st._trepair_job and sq(st._trepair_job.mx, st._trepair_job.my))
-  check("one TREPAIR_OFF_ROUTE line", count_log("TREPAIR_OFF_ROUTE") == 1, count_log("TREPAIR_OFF_ROUTE"))
+  if HAS_PRINT2 then
+    check("one TREPAIR_OFF_ROUTE line", count_log("TREPAIR_OFF_ROUTE") == 1, count_log("TREPAIR_OFF_ROUTE"))
+  end
   reset()
   rubble(STEP[2][1], STEP[2][2])
   st, w, inf = mk(7290)

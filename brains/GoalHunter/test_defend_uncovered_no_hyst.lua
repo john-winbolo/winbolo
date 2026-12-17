@@ -22,6 +22,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local LOG = {}
 local function cap(...)
@@ -243,46 +247,62 @@ do
   local ok, pick, err = run(false, false)
   check("old: pick_goal ran", ok, err)
   local d = row("defend_pill") or ""
-  check("old: defend sw 30 + cmt 325", d:find("sw=30.0 cmt=325.0", 1, true) ~= nil, d)
+  if HAS_PRINT2 then
+    check("old: defend sw 30 + cmt 325", d:find("sw=30.0 cmt=325.0", 1, true) ~= nil, d)
+  end
   -- 389.5 here: the log's base 34.5 is rounded (raw 53 x the attenuated pw).
-  check("old: defend total 389.5 (log 389.4)", d:find("total=389.5", 1, true) ~= nil, d)
+  if HAS_PRINT2 then
+    check("old: defend total 389.5 (log 389.4)", d:find("total=389.5", 1, true) ~= nil, d)
+  end
   check("old: capture_base kept", pick.kind == "capture_base", pick.kind)
 
   -- Fix 2 only: no shot at base #14 -> plain commitment 75.
   ok, pick, err = run(false, true)
   d = row("defend_pill") or ""
-  check("cb only: defend cmt 75 (no 250)", d:find("sw=30.0 cmt=75.0", 1, true) ~= nil, d)
-  check("cb only: cbcmt=0:no_shot", d:find("cbcmt=0:no_shot", 1, true) ~= nil, d)
+  if HAS_PRINT2 then
+    check("cb only: defend cmt 75 (no 250)", d:find("sw=30.0 cmt=75.0", 1, true) ~= nil, d)
+    check("cb only: cbcmt=0:no_shot", d:find("cbcmt=0:no_shot", 1, true) ~= nil, d)
+  end
   check("cb only: defend 139.5 still loses", pick.kind == "capture_base", pick.kind)
 
   -- Both fixes (defaults): defend 34.5 < capture_base 62.6.
   ok, pick, err = run(true, true)
   check("new: pick_goal ran", ok, err)
   d = row("defend_pill") or ""
-  check("new: defend hyst none:alarm_uncovered sw 0 cmt 0",
-        d:find("hyst=none:alarm_uncovered sw=0.0 cmt=0.0", 1, true) ~= nil, d)
-  check("new: defend total 34.5", d:find("total=34.5", 1, true) ~= nil, d)
+  if HAS_PRINT2 then
+    check("new: defend hyst none:alarm_uncovered sw 0 cmt 0",
+          d:find("hyst=none:alarm_uncovered sw=0.0 cmt=0.0", 1, true) ~= nil, d)
+    check("new: defend total 34.5", d:find("total=34.5", 1, true) ~= nil, d)
+  end
   check("new: defend_pill wins", pick.kind == "defend_pill", pick.kind)
   local l = log_has("DEFEND_UNCOVERED_NO_HYST t=37550 pill#15@129,122 cur=capture_base@137,109 sw_was=30.0 cmt_was=75.0")
-  check("new: DEFEND_UNCOVERED_NO_HYST logged", l ~= nil, l)
+  if HAS_PRINT2 then
+    check("new: DEFEND_UNCOVERED_NO_HYST logged", l ~= nil, l)
+  end
 
   -- Fix 1 only: the 250 is still there but waived with the rest.
   ok, pick, err = run(true, false)
   l = log_has("DEFEND_UNCOVERED_NO_HYST") or ""
-  check("unc only: cmt_was 325", l:find("cmt_was=325.0", 1, true) ~= nil, l)
+  if HAS_PRINT2 then
+    check("unc only: cmt_was 325", l:find("cmt_was=325.0", 1, true) ~= nil, l)
+  end
   check("unc only: defend_pill wins", pick.kind == "defend_pill", pick.kind)
 
   -- An ally on defend_pill for pill #15 (two foes, so the alarm stays on):
   -- normal hysteresis.
   ok, pick, err = run(true, true, nil, { goal = "defend_pill", target = tostring(PID) }, true)
   d = row("defend_pill") or ""
-  check("ally defend: hyst type sw 30 cmt 75", d:find("hyst=type sw=30.0 cmt=75.0", 1, true) ~= nil, d)
+  if HAS_PRINT2 then
+    check("ally defend: hyst type sw 30 cmt 75", d:find("hyst=type sw=30.0 cmt=75.0", 1, true) ~= nil, d)
+  end
   check("ally defend: no skip log", log_has("DEFEND_UNCOVERED_NO_HYST") == nil)
   check("ally defend: capture_base kept", pick.kind == "capture_base", pick.kind)
 
   ok, pick, err = run(true, true, nil, { goal = "repair_pill", target = tostring(PID) }, true)
   d = row("defend_pill") or ""
-  check("ally repair: hyst type", d:find("hyst=type sw=30.0", 1, true) ~= nil, d)
+  if HAS_PRINT2 then
+    check("ally repair: hyst type", d:find("hyst=type sw=30.0", 1, true) ~= nil, d)
+  end
 
   -- Non-alarm defend row: unchanged.
   do
@@ -307,7 +327,9 @@ do
     pcall(G.pick_goal, st2, w, info(), false)
     _G.BRAIN_DEBUG_MODE = nil
     d = row("defend_pill") or ""
-    check("non-alarm defend: hyst type", d:find("hyst=type sw=30.0 cmt=75.0", 1, true) ~= nil, d)
+    if HAS_PRINT2 then
+      check("non-alarm defend: hyst type", d:find("hyst=type sw=30.0 cmt=75.0", 1, true) ~= nil, d)
+    end
     C.DEFEND_ALARM_UNCOVERED_NO_HYST = s1
   end
 
@@ -316,7 +338,9 @@ do
   ok, pick, err = run(true, true, alarm_goal())
   check("on defend: pick_goal ran", ok, err)
   local c = row("capture_base") or ""
-  check("on defend: capture_base hyst type", c:find("hyst=type sw=30.0", 1, true) ~= nil, c)
+  if HAS_PRINT2 then
+    check("on defend: capture_base hyst type", c:find("hyst=type sw=30.0", 1, true) ~= nil, c)
+  end
   check("on defend: defend_pill kept", pick.kind == "defend_pill", pick.kind)
   check("on defend: no skip log", log_has("DEFEND_UNCOVERED_NO_HYST") == nil)
 
@@ -325,7 +349,9 @@ do
   ok, pick, err = run(true, true, alarm_goal(), nil, false,
                       function(st) st.goal_set_tick = NOW end)
   c = row("capture_base") or ""
-  check("fresh defend: capture_base total 92.6", c:find("total=92.6", 1, true) ~= nil, c)
+  if HAS_PRINT2 then
+    check("fresh defend: capture_base total 92.6", c:find("total=92.6", 1, true) ~= nil, c)
+  end
   check("fresh defend: defend_pill kept", pick.kind == "defend_pill", pick.kind)
 
   -- capture_base after our own attack_base shots on #14 (150 ticks ago),
@@ -333,8 +359,10 @@ do
   ok, pick, err = run(true, true, nil, { goal = "defend_pill", target = tostring(PID) }, true,
                       function(st) st._base_commit = { mx = BMX, my = BMY, tick = NOW - 150 } end)
   d = row("defend_pill") or ""
-  check("shot base: defend cmt 325", d:find("sw=30.0 cmt=325.0", 1, true) ~= nil, d)
-  check("shot base: cbcmt=250:shot", d:find("cbcmt=250:shot", 1, true) ~= nil, d)
+  if HAS_PRINT2 then
+    check("shot base: defend cmt 325", d:find("sw=30.0 cmt=325.0", 1, true) ~= nil, d)
+    check("shot base: cbcmt=250:shot", d:find("cbcmt=250:shot", 1, true) ~= nil, d)
+  end
 
   -- C.DEFEND_ALARM_V2 (2026-12-06): a LOW alarm row (goal.alarm_level =
   -- "low", set only with the knob on) that no ally answers pays
@@ -344,19 +372,25 @@ do
                       function(st) st.pool_cache[2].goal.alarm_level = "low" end)
   check("low: pick_goal ran", ok, err)
   d = row("defend_pill") or ""
-  check("low: hyst half:alarm_low_uncovered sw 15 cmt 37.5",
-        d:find("hyst=half:alarm_low_uncovered sw=15.0 cmt=37.5", 1, true) ~= nil, d)
-  check("low: defend total 87.0", d:find("total=87.0", 1, true) ~= nil, d)
+  if HAS_PRINT2 then
+    check("low: hyst half:alarm_low_uncovered sw 15 cmt 37.5",
+          d:find("hyst=half:alarm_low_uncovered sw=15.0 cmt=37.5", 1, true) ~= nil, d)
+    check("low: defend total 87.0", d:find("total=87.0", 1, true) ~= nil, d)
+  end
   check("low: capture_base kept", pick.kind == "capture_base", pick.kind)
   local l = log_has("DEFEND_UNCOVERED_NO_HYST t=37550") or ""
-  check("low: log says sw 15.0 + cmt 37.5, alarm LOW",
-        l:find("-> sw 15.0 + cmt 37.5 (no ally answers the alarm; alarm LOW", 1, true) ~= nil, l)
+  if HAS_PRINT2 then
+    check("low: log says sw 15.0 + cmt 37.5, alarm LOW",
+          l:find("-> sw 15.0 + cmt 37.5 (no ally answers the alarm; alarm LOW", 1, true) ~= nil, l)
+  end
   -- FULL ("full") is the old waiver.
   ok, pick, err = run(true, true, nil, nil, false,
                       function(st) st.pool_cache[2].goal.alarm_level = "full" end)
   d = row("defend_pill") or ""
-  check("full: hyst none:alarm_uncovered sw 0 cmt 0",
-        d:find("hyst=none:alarm_uncovered sw=0.0 cmt=0.0", 1, true) ~= nil, d)
+  if HAS_PRINT2 then
+    check("full: hyst none:alarm_uncovered sw 0 cmt 0",
+          d:find("hyst=none:alarm_uncovered sw=0.0 cmt=0.0", 1, true) ~= nil, d)
+  end
   check("full: defend_pill wins", pick.kind == "defend_pill", pick.kind)
 end
 

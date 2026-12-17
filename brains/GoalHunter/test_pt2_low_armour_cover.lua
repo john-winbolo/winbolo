@@ -19,6 +19,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 _G.cpf_influence_at = _G.cpf_influence_at or function() return 0 end
 
 if math.atan2 then
@@ -289,7 +293,9 @@ do
   C.PT2_LOW_ARMOUR_COVER = false
   check("pool: knob off clears", PA.low_arm_pool(st, e, info, 20, false) == false and e._reject == nil, e._reject)
   C.PT2_LOW_ARMOUR_COVER = KNOB
-  check("one PT2_LOW_ARMOUR_REJECT line per fail", #lines >= 1 and lines[1]:find("^PT2_LOW_ARMOUR_REJECT t=1347 pill#4 why=no_plan") ~= nil, lines[1])
+  if HAS_PRINT2 then
+    check("one PT2_LOW_ARMOUR_REJECT line per fail", #lines >= 1 and lines[1]:find("^PT2_LOW_ARMOUR_REJECT t=1347 pill#4 why=no_plan") ~= nil, lines[1])
+  end
 end
 
 print(string.format("\n%d passed, %d failed", pass, fail))

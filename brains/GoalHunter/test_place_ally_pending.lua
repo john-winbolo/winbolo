@@ -22,6 +22,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local LOG = {}
 package.loaded["print2"] = setmetatable({ set_tick = function() end },
@@ -224,8 +228,10 @@ if eval_pps then
   check("knob off: the old pick is next to (126,114)", (mdist(r_off, 126, 114) or 99) <= 2, pick(r_off))
   check("knob on: the pick moves away from (126,114)", (mdist(r_on, 126, 114) or 0) > (mdist(r_off, 126, 114) or 0),
         pick(r_on))
-  check("knob on: PLACE_ALLY_PENDING logged", log_has("PLACE_ALLY_PENDING t=1000 (126,114)p0:lgm") ~= nil,
-        LOG[1])
+  if HAS_PRINT2 then
+    check("knob on: PLACE_ALLY_PENDING logged", log_has("PLACE_ALLY_PENDING t=1000 (126,114)p0:lgm") ~= nil,
+          LOG[1])
+  end
   check("after the scan: no virtual pill left", W.pills[-(114 * 256 + 126) - 1] == nil and W._ppv == nil)
   -- (126,113) score: the base is guarded (sc13) and has a pill near (sc2).
   C.PLACE_ALLY_PENDING_AS_PILL = false
@@ -323,7 +329,9 @@ do
   local inf = info_at(127, 111, 1, 1, { tank_obj(0, 138, 124), tank_obj(1, 127, 111) })
   for k in pairs(LOG) do LOG[k] = nil end
   check("we are closer: ally claim not counted", #PPD.claims(W, inf, NOW, st) == 0)
-  check("PLACE_CLAIM_KEEP logged", log_has("PLACE_CLAIM_KEEP") ~= nil)
+  if HAS_PRINT2 then
+    check("PLACE_CLAIM_KEEP logged", log_has("PLACE_CLAIM_KEEP") ~= nil)
+  end
   local inf2 = info_at(140, 126, 1, 1, { tank_obj(0, 127, 111), tank_obj(1, 140, 126) })
   check("ally is closer: its claim counts", #PPD.claims(W, inf2, NOW, st) == 1)
   C.PLACE_YIELD_TO_CLOSER_ALLY = false

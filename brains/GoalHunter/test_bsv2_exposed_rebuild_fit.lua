@@ -15,6 +15,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local LOG = {}
 package.loaded["print2"] = setmetatable({ set_tick = function() end }, {
@@ -242,7 +246,9 @@ do
   local why = V2.verdict(st, world, info, S, nil, NOW, X)
   check("on, iv 42, no fit: leave (pill outshoots the base)",
         why and why:find("^no_rebuild%(walk=15%+35>42%-1 wall=%(101,131%)%) rate="), why)
-  check("on: no_rebuild_fit logged", log_has("no_rebuild_fit pad=(102,131) iv=42 why=walk=15+35>42-1") ~= nil, LOG[#LOG])
+  if HAS_PRINT2 then
+    check("on: no_rebuild_fit logged", log_has("no_rebuild_fit pad=(102,131) iv=42 why=walk=15+35>42-1") ~= nil, LOG[#LOG])
+  end
   local n0 = #LOG
   V2.verdict(st, world, info, S, nil, NOW + 1, X)
   local again = false

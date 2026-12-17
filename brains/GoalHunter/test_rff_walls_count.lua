@@ -20,6 +20,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local LOG = {}
 package.loaded["print2"] = setmetatable({ set_tick = function() end }, {
@@ -78,10 +82,12 @@ do
   local pk = { v2 = true, tx = 131.5, ty = 118.5, wsq = { { mx = 132, my = 118 } } }
   local s = arrive({ pill, 4.5, nil, nil, {}, pk }, 8)
   print("    log: " .. s)
-  check("1: why=shield", s:find("REFUEL_FIRE_SHIELD_WAIT") and s:find("why=shield"), s)
-  check("1: walls=1", num(s, "walls") == 1, num(s, "walls"))
-  check("1: new=0 standing=1", num(s, "new") == 0 and num(s, "standing") == 1, s)
-  check("1: need=0", num(s, "need") == 0, num(s, "need"))
+  if HAS_PRINT2 then
+    check("1: why=shield", s:find("REFUEL_FIRE_SHIELD_WAIT") and s:find("why=shield"), s)
+    check("1: walls=1", num(s, "walls") == 1, num(s, "walls"))
+    check("1: new=0 standing=1", num(s, "new") == 0 and num(s, "standing") == 1, s)
+    check("1: need=0", num(s, "need") == 0, num(s, "need"))
+  end
 end
 
 print("2. one new wall (also in wsq) plus one standing (V2)")
@@ -90,9 +96,11 @@ do
                wsq = { { mx = 132, my = 118 }, { mx = 132, my = 119 } } }
   local s = arrive({ pill, 4.5, 132, 119, { { mx = 132, my = 119 } }, pk }, 8)
   print("    log: " .. s)
-  check("2: walls=2", num(s, "walls") == 2, num(s, "walls"))
-  check("2: new=1 standing=1", num(s, "new") == 1 and num(s, "standing") == 1, s)
-  check("2: need = BASE_SHIELD_BUILD_COST", num(s, "need") == C.BASE_SHIELD_BUILD_COST, num(s, "need"))
+  if HAS_PRINT2 then
+    check("2: walls=2", num(s, "walls") == 2, num(s, "walls"))
+    check("2: new=1 standing=1", num(s, "new") == 1 and num(s, "standing") == 1, s)
+    check("2: need = BASE_SHIELD_BUILD_COST", num(s, "need") == C.BASE_SHIELD_BUILD_COST, num(s, "need"))
+  end
 end
 
 print("3. no_wood counts only the new wall")
@@ -102,17 +110,23 @@ do
                wsq = { { mx = 132, my = 118 }, { mx = 132, my = 119 } } }
   local s, state = arrive({ pill, 4.5, 132, 119, { { mx = 132, my = 119 } }, pk }, 0)
   print("    log: " .. s)
-  check("3: abort why=no_wood", s:find("REFUEL_FIRE_ABORT") and s:find("why=no_wood"), s)
+  if HAS_PRINT2 then
+    check("3: abort why=no_wood", s:find("REFUEL_FIRE_ABORT") and s:find("why=no_wood"), s)
+  end
   check("3: goal cleared", state.goal.kind == "none", state.goal.kind)
   local s2 = arrive({ pill, 4.5, nil, nil, {}, { v2 = true, tx = 131.5, ty = 118.5, wsq = { { mx = 132, my = 118 } } } }, 0)
-  check("3: standing wall only, 0 trees -> no no_wood abort", s2:find("why=shield") ~= nil, s2)
+  if HAS_PRINT2 then
+    check("3: standing wall only, 0 trees -> no no_wood abort", s2:find("why=shield") ~= nil, s2)
+  end
 end
 
 print("4. old side-square plan (no list, no park)")
 do
   local s = arrive({ pill, 4.5, 132, 118 }, 8)
   print("    log: " .. s)
-  check("4: walls=1 new=1 standing=0", num(s, "walls") == 1 and num(s, "new") == 1 and num(s, "standing") == 0, s)
+  if HAS_PRINT2 then
+    check("4: walls=1 new=1 standing=0", num(s, "walls") == 1 and num(s, "new") == 1 and num(s, "standing") == 0, s)
+  end
 end
 
 print(string.format("\n%d passed, %d failed", pass, fail))

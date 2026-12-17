@@ -22,6 +22,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local LOG = {}
 package.loaded["print2"] = setmetatable({ set_tick = function() end }, {
@@ -160,8 +164,10 @@ for _, path in ipairs({ { "pool1", run_finalize }, { "eval_refuel", run_eval } }
     check(string.format("%s gap %d: runs", pname, gap), st ~= nil, err)
     check(string.format("%s gap %d: current #6 kept", pname, gap), pick(st) == 6, pick(st))
     local l = log_has("^REFUEL_STICK")
-    check(string.format("%s gap %d: REFUEL_STICK keep=#6 best=#14 margin=15", pname, gap),
-          l and l:find("keep=#6 ") and l:find("best=#14 ") and l:find("margin=15$"), l)
+    if HAS_PRINT2 then
+      check(string.format("%s gap %d: REFUEL_STICK keep=#6 best=#14 margin=15", pname, gap),
+            l and l:find("keep=#6 ") and l:find("best=#14 ") and l:find("margin=15$"), l)
+    end
   end
 
   -- 2b. The kept base keeps its own cost (no discount): same pool-1 cost

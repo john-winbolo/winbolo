@@ -15,6 +15,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 local LOG = {}
 local function cap(s) LOG[#LOG + 1] = tostring(s) end
@@ -73,8 +77,10 @@ do
         st._repo_my_vote and st._repo_my_vote.pid)
   check("rvo #10 queued", st._repo_outbox and st._repo_outbox[1] and st._repo_outbox[1]:find("^/info rvo 10 ") ~= nil,
         st._repo_outbox and st._repo_outbox[1])
-  check("log: approval pill#2 dropped for pill#10", logged("approval pill#2 dropped for pill#10"), "")
-  check("log: REPO_VOTE_TBL ev=dropped pid=2", logged("REPO_VOTE_TBL t=%d+ ev=dropped pid=2 "), "")
+  if HAS_PRINT2 then
+    check("log: approval pill#2 dropped for pill#10", logged("approval pill#2 dropped for pill#10"), "")
+    check("log: REPO_VOTE_TBL ev=dropped pid=2", logged("REPO_VOTE_TBL t=%d+ ev=dropped pid=2 "), "")
+  end
   check("no recent-memory for #2", st._repo_last_seen_tick == nil, st._repo_last_seen_tick)
   check("no rvx broadcast", not (st._repo_outbox[1] or ""):find("rvx") and st._repo_outbox[2] == nil,
         st._repo_outbox[2])
@@ -128,7 +134,9 @@ do
   local fired = run_bid(st, w, NOW, LIMIT + 5)
   check("BID TIMEOUT fired", fired ~= nil, fired)
   check("_repo_fail_tick unchanged", st._repo_fail_tick == 1234, st._repo_fail_tick)
-  check("log says no fail cooldown", logged("BID TIMEOUT pill#10 .*no fail cooldown"), "")
+  if HAS_PRINT2 then
+    check("log says no fail cooldown", logged("BID TIMEOUT pill#10 .*no fail cooldown"), "")
+  end
   check("marks cleared", st._repo_bid_opened == nil and st._repo_bid_selfblock == nil, st._repo_bid_selfblock)
 end
 
@@ -148,7 +156,9 @@ do
       st._repo_rx_votes = { [1] = { pid = 10, tick = t, no = true } }
     end
   end
-  check("vote was opened", st._repo_bid_opened == nil and logged("OPEN pill#10"), "")
+  if HAS_PRINT2 then
+    check("vote was opened", st._repo_bid_opened == nil and logged("OPEN pill#10"), "")
+  end
   check("BID TIMEOUT fired", fired ~= nil, fired)
   check("_repo_fail_tick = timeout tick", st._repo_fail_tick == fired, st._repo_fail_tick)
 end
@@ -183,7 +193,9 @@ do
   local st, w = state_held(), world()
   local fired = run_bid(st, w, NOW, LIMIT + 5)
   check("no BID TIMEOUT", fired == nil, fired)
-  check("vote opened for #10", logged("OPEN pill#10"), "")
+  if HAS_PRINT2 then
+    check("vote opened for #10", logged("OPEN pill#10"), "")
+  end
   -- no allies in the stub: every ballot is in at once, silence = yes
   check("approval now #10", st._repo_approved_pid == 10, st._repo_approved_pid)
   check("no fail cooldown", st._repo_fail_tick == nil, st._repo_fail_tick)

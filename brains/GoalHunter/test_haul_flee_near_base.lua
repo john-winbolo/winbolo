@@ -28,6 +28,10 @@ for _, a in ipairs(arg or {}) do
   if v then SRC = v end
 end
 package.path = (SRC and (SRC .. "/?.lua;") or "") .. "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 
 if math.atan2 then
   local _a1, _a2 = math.atan, math.atan2
@@ -224,7 +228,9 @@ do
   for i = #LOG, 1, -1 do LOG[i] = nil end
   local st = mkstate(flee_goal(12))
   check("#12 100 vs #4 90: keeps #12", pick(st, mkinfo(110, 137), cands(90, 100), 4, 90) == 12)
-  check("  ... REFUEL_STICK site=haul_flee", count_log("^REFUEL_STICK t=%d+ site=haul_flee keep=#12 ") == 1, LOG[1])
+  if HAS_PRINT2 then
+    check("  ... REFUEL_STICK site=haul_flee", count_log("^REFUEL_STICK t=%d+ site=haul_flee keep=#12 ") == 1, LOG[1])
+  end
   check("  ... note kept", st._ha_flee_note:find(" kept}") ~= nil, st._ha_flee_note)
   st = mkstate(flee_goal(12))
   check("#12 100 vs #4 84 (gap 16): #4", pick(st, mkinfo(110, 137), cands(84, 100), 4, 84) == 4)
@@ -317,13 +323,19 @@ do
   for i = #LOG, 1, -1 do LOG[i] = nil end
   local st = mkstate(flee_goal(4))
   pick(st, mkinfo(121, 133))
-  check("one HAUL_FLEE_NEAR line", count_log("^HAUL_FLEE_NEAR ") == 1, #LOG)
+  if HAS_PRINT2 then
+    check("one HAUL_FLEE_NEAR line", count_log("^HAUL_FLEE_NEAR ") == 1, #LOG)
+  end
   local l = LOG[#LOG]
-  check("  ... names pill #13 on us and every base",
-        l:find("pick=#4 here_pills=13 cur=#4 bases=%[#11 route=0 cost=168 ally=0; #12 route=0 cost=153 ally=0; "
-               .. "#4 route=0 cost=117 ally=0; #5 route=%d+ cost=333 ally=0%]$") ~= nil, l)
+  if HAS_PRINT2 then
+    check("  ... names pill #13 on us and every base",
+          l:find("pick=#4 here_pills=13 cur=#4 bases=%[#11 route=0 cost=168 ally=0; #12 route=0 cost=153 ally=0; "
+                 .. "#4 route=0 cost=117 ally=0; #5 route=%d+ cost=333 ally=0%]$") ~= nil, l)
+  end
   pick(st, mkinfo(121, 133))
-  check("same pick: no new line", count_log("^HAUL_FLEE_NEAR ") == 1, #LOG)
+  if HAS_PRINT2 then
+    check("same pick: no new line", count_log("^HAUL_FLEE_NEAR ") == 1, #LOG)
+  end
   C.HAUL_FLEE_NEAR_BASE = false
   for i = #LOG, 1, -1 do LOG[i] = nil end
   st = mkstate(flee_goal(4))
