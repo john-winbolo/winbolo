@@ -3587,9 +3587,11 @@ static HostTickStats tickStats;
 static int    jobIndices[BOT_HOST_MAX_SLOTS];
 
 /* The client's main-thread game and drawing time a frame, in us: the
- * average botHostEmbedSetClientFrameMs keeps. Only the Bot Host inside a
+ * average botHostEmbedSetClientFrameMs keeps, set here directly or, in the
+ * client's child process, from its "frame" lines. Only the Bot Host of a
  * client sets it. */
 static SDL_AtomicInt hostClientFrameUs;
+void botHostInprocSetClientFrameUs(int us);
 
 /* The per-bot budget for `bots` bots, by the formula --budget-legacy
  * picks. Inside a client the budget keeps one runner and the client's
@@ -4854,11 +4856,21 @@ void botHostInprocSetReserve(int pct) {
                "to %d%%", optName, pct);
 }
 
-void botHostEmbedSetClientFrameMs(double ms) {
+int botHostInprocAddClientFrameMs(double ms) {
     static double ewma = 0.0;   /* main thread only */
+    double us;
     if (ms < 0.0) ms = 0.0;
     ewma = botRunnerEwma(ewma, ms);
-    SDL_SetAtomicInt(&hostClientFrameUs, (int)(ewma * 1000.0 + 0.5));
+    us = ewma * 1000.0 + 0.5;
+    botHostInprocSetClientFrameUs(us > 1000000.0 ? 1000000 : (int)us);
+    return SDL_GetAtomicInt(&hostClientFrameUs);
+}
+
+void botHostInprocSetClientFrameUs(int us) {
+    /* At most 1 s, as BOT_HOST_CHILD_FRAME_US_MAX for the child's line. */
+    if (us < 0) us = 0;
+    if (us > 1000000) us = 1000000;
+    SDL_SetAtomicInt(&hostClientFrameUs, us);
 }
 
 void botHostInprocGetStatus(BotHostEmbedStatus *out) {

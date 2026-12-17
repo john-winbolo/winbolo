@@ -1988,6 +1988,7 @@ int run_brain_limit_chunk_pcall_loop_stopped(void);
 int run_brain_limit_jit_state_restored(void);
 int run_bothost_child_status_limits(void);
 int run_bothost_child_hello_limits(void);
+int run_bothost_child_frame_line(void);
 int run_bothost_child_relay_rate(void);
 int run_bothost_child_ipv4_only(void);
 int run_bothost_child_two_relays_frames(void);

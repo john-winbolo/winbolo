@@ -226,6 +226,32 @@ bool botHostChildParseStatus(const char *line, BotHostChildStatus *out) {
     return true;
 }
 
+bool botHostChildParseFrameLine(const char *line, int *us) {
+    long v;
+    const char *c;
+    if (line == NULL) return false;
+    if (strncmp(line, "frame", 5) != 0) return false;
+    c = line + 5;
+    if (!takeNumber(&c, "", 0, BOT_HOST_CHILD_FRAME_US_MAX, &v)) return false;
+    while (*c == ' ' || *c == '\r' || *c == '\n') c++;
+    if (*c != '\0') return false;
+    if (us != NULL) *us = (int)v;
+    return true;
+}
+
+bool botHostChildFrameSendDue(bool sentAny, int sentUs, uint32_t sentMs,
+                              int us, uint32_t nowMs) {
+    int step, diff;
+    if (!sentAny) return true;
+    if (nowMs - sentMs < BOT_HOST_CHILD_FRAME_GAP_MS) return false;
+    step = sentUs / 10;
+    if (step < BOT_HOST_CHILD_FRAME_MIN_STEP_US) {
+        step = BOT_HOST_CHILD_FRAME_MIN_STEP_US;
+    }
+    diff = us > sentUs ? us - sentUs : sentUs - us;
+    return diff >= step;
+}
+
 void botHostChildFormatHello(int protocol, bool officialOnly, bool fullMap,
                              bool shippedTable, char *out, size_t outSize) {
     snprintf(out, outSize, "hello %d official=%d fullmap=%d table=%d",

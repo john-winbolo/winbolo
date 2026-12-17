@@ -258,6 +258,12 @@ int botHostEmbedGetReserve(void) {
     return embedReserveNow;
 }
 
+void botHostEmbedSetClientFrameMs(double ms) {
+    /* The host on a thread here reads the average at once; a child is sent
+     * it now and then, and a child that starts later gets the latest. */
+    botHostChildClientSetFrameUs(botHostInprocAddClientFrameMs(ms));
+}
+
 void botHostEmbedConsentAnswer(bool yes) {
     if (embedWhere == EMBED_CHILD) {
         BotHostEmbedStatus st;

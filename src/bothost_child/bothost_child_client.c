@@ -67,6 +67,12 @@ static bool               childOfficialWanted;
 static bool               childTableWanted;
 static int                childMax;
 static int                childReserve;
+/* The client's frame time (botHostChildClientSetFrameUs), and the last one
+ * the running child was sent. */
+static int                childFrameUs;
+static bool               childFrameSent;
+static int                childFrameSentUs;
+static uint32_t           childFrameSentMs;
 static char               childLine[512];
 static size_t             childLineLen;
 static bool               childSandboxed;
@@ -812,6 +818,15 @@ BotHostChildStart botHostChildClientStart(const BotHostChildParams *p,
                      childReserve);
         childWrite(reserveLine);
     }
+    childFrameSent = false;
+    if (childFrameUs > 0) {
+        char frameLine[32];
+        SDL_snprintf(frameLine, sizeof(frameLine), "frame %d", childFrameUs);
+        childWrite(frameLine);
+        childFrameSent = true;
+        childFrameSentUs = childFrameUs;
+        childFrameSentMs = (uint32_t)SDL_GetTicks();
+    }
 #ifdef _WIN32
     const char *cpuNote = "";
 #else
@@ -1124,6 +1139,25 @@ void botHostChildClientSetReserve(int pct) {
     if (childProc == NULL || childEnded) return;
     SDL_snprintf(line, sizeof(line), "reserve %d", pct);
     childWrite(line);
+}
+
+void botHostChildClientSetFrameUs(int us) {
+    char line[32];
+    uint32_t now;
+    if (us < 0) us = 0;
+    if (us > BOT_HOST_CHILD_FRAME_US_MAX) us = BOT_HOST_CHILD_FRAME_US_MAX;
+    childFrameUs = us;
+    if (childProc == NULL || childEnded) return;
+    now = (uint32_t)SDL_GetTicks();
+    if (!botHostChildFrameSendDue(childFrameSent, childFrameSentUs,
+                                  childFrameSentMs, us, now)) {
+        return;
+    }
+    SDL_snprintf(line, sizeof(line), "frame %d", us);
+    childWrite(line);
+    childFrameSent = true;
+    childFrameSentUs = us;
+    childFrameSentMs = now;
 }
 
 void botHostChildClientConsent(bool yes) {

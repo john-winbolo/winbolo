@@ -1121,6 +1121,7 @@ static const UnitTestEntry s_tests[] = {
     { "brain_limit_jit_state_restored", run_brain_limit_jit_state_restored },
     { "bothost_child_status_limits", run_bothost_child_status_limits },
     { "bothost_child_hello_limits", run_bothost_child_hello_limits },
+    { "bothost_child_frame_line", run_bothost_child_frame_line },
     { "bothost_child_relay_rate", run_bothost_child_relay_rate },
     { "bothost_child_ipv4_only", run_bothost_child_ipv4_only },
     { "bothost_child_two_relays_frames", run_bothost_child_two_relays_frames },
