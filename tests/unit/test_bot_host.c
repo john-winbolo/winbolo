@@ -1207,18 +1207,18 @@ done:
     return 0;
 }
 
-/* A bot's connection that cannot be registered on the control bus is
- * refused before the accept goes out, and the bot stays on the server:
- * the client slot is free again and the seat is back in-process. */
 static void bh_noop_deliver(void *ctx, const struct ControlEvent *evt) {
     (void)ctx;
     (void)evt;
 }
 
+/* A bot's connection that cannot be registered on the control bus is
+ * refused before the accept goes out, and the bot stays on the server:
+ * the client slot is free again and the seat is back in-process. */
 int run_bot_host_bind_refused_when_subscribers_full(void) {
     BhFixture f;
     BotHostConn *hc = &udpServer.botHosts[0];
-    SubscriberHandle held[2 * MAX_TANKS + 1 + MAX_SPECTATORS + 1];
+    SubscriberHandle held[SUBSCRIBER_SLOT_COUNT + 1];
     uint8_t token[JOIN_BOT_SLOT_TOKEN_LEN];
     BoloAddr from;
     int n = 0, i;
