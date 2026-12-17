@@ -8980,6 +8980,18 @@ M.BLITZ_BLOCKER_QUICK_REPAIR = true  -- 2026-12-08
 -- p1 put #3 on (125,140) and the GO gate later said BLITZ_GO_BLOCKED by it.
 -- Arena pair refit_blkline_g45_off/_on. No new value. MAST, KEEL: false.
 M.BLITZ_BLOCKER_STANDING_COVER = true  -- Andrew 2026-12-16
+-- BLITZ_BLOCKER_OWN_GO_EXEMPT (Andrew 2026-12-17, HELM; arena
+-- qr_dead_pill_shell t=2408): in the own_go_line test above
+-- (BLITZ_BLOCKER_STANDING_COVER rule 2), the commander's own candidate
+-- square does not count as a blocker on its own GO line. The real GO gate
+-- (attack.lua blitz_go_margin) already leaves our own blocker out of the
+-- margin, so the old test was stricter than the gate it copies. At t=2408
+-- it refused (139,125) (gap=FAIL off=0.000) although the commander built
+-- that square and hit pill T through it in brain 0c3642ed5, and the arena
+-- dropped from 6 triggers to 1. The square stays in the shell walk. No new
+-- value. false = the square counts as a pill (the 2026-12-16 rule).
+-- MAST, KEEL: false.
+M.BLITZ_BLOCKER_OWN_GO_EXEMPT = true  -- Andrew 2026-12-17
 -- QUICK_REPAIR_OWN_SHELL_EXACT (2026-12-08, bug fix, HELM): with
 -- QUICK_REPAIR_SKIP_OWN_FIRE, our own shell counts as "at the target" by the
 -- engine's own flight and pill hit test: flown from our pose on its fire
@@ -12634,6 +12646,9 @@ M.PRESETS = {
     -- 2026-12-16 (Andrew): the blitz blocker ignores standing cover
     -- (BLITZ_BLOCKER_STANDING_COVER comment).
     BLITZ_BLOCKER_STANDING_COVER = false,
+    -- 2026-12-17 (Andrew): the own square counts on the own GO line
+    -- (BLITZ_BLOCKER_OWN_GO_EXEMPT comment).
+    BLITZ_BLOCKER_OWN_GO_EXEMPT = false,
     -- 2026-12-08: the float walk (QUICK_REPAIR_OWN_SHELL_EXACT comment).
     QUICK_REPAIR_OWN_SHELL_EXACT = false,
     -- 2026-12-08: the cached terrain factor (PILL_DANGER_LIVE_TERRAIN comment).
@@ -14317,6 +14332,9 @@ M.PRESETS.mast = {
   -- Added after 2.2.1 (2026-12-16, Andrew): 2.2.1 had no blitz blocker
   -- (BLITZ_BLOCKER_STANDING_COVER comment).
   BLITZ_BLOCKER_STANDING_COVER      = false,
+  -- Added after 2.2.1 (2026-12-17, Andrew): 2.2.1 had no blitz blocker
+  -- (BLITZ_BLOCKER_OWN_GO_EXEMPT comment).
+  BLITZ_BLOCKER_OWN_GO_EXEMPT       = false,
   -- Added after 2.2.1 (2026-12-08): 2.2.1 had no quick repair
   -- (QUICK_REPAIR_OWN_SHELL_EXACT comment).
   QUICK_REPAIR_OWN_SHELL_EXACT      = false,

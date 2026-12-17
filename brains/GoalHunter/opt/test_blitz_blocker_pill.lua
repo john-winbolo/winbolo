@@ -1664,5 +1664,46 @@ do
   check("bbk: resent at the beat", #sent == n + 1 and sent[#sent] == "/info bbk 5 103 104 b", sent[#sent])
 end
 
+print("14. own GO line: our own square is exempt (BLITZ_BLOCKER_OWN_GO_EXEMPT, 2026-12-17)")
+do
+  -- Arena qr_dead_pill_shell t=2408: pill T (140,125), the commander's
+  -- standoff (134.67,120.94), its working blocker square (139,125).
+  local TX, TY = 140, 125
+  local OX, OY = 134.67, 120.94
+  local MX, MY = 139, 125
+  local K = MY * 256 + MX
+  local w = new_world()
+  -- A wall on (140,124) blocks the one corner aim (3) the square leaves
+  -- open, as the map did there (BBKGODIAG: a1 shell=blocked). Aims 1, 2, 4
+  -- and 5 then fail only on the square's gap (a1 need 0.043, a2 0.006).
+  local WK = 124 * 256 + 140
+  check("BLITZ_BLOCKER_OWN_GO_EXEMPT default true (HELM)", C.BLITZ_BLOCKER_OWN_GO_EXEMPT == true)
+  check("PRESETS.mast BLITZ_BLOCKER_OWN_GO_EXEMPT = false", C.PRESETS.mast.BLITZ_BLOCKER_OWN_GO_EXEMPT == false)
+  check("PRESETS.keel BLITZ_BLOCKER_OWN_GO_EXEMPT = false", C.PRESETS.keel.BLITZ_BLOCKER_OWN_GO_EXEMPT == false)
+  check("GO test passes with no square", BB._go_test(OX, OY, TX, TY, { [WK] = true }, w, nil) == true)
+  check("square read as a pill: GO test fails (the old rule)",
+        BB._go_test(OX, OY, TX, TY, { [WK] = true, [K] = true }, w, K) == false)
+  check("own square left out of the margin: GO test passes",
+        BB._go_test(OX, OY, TX, TY, { [WK] = true, [K] = true }, w, nil, K) == true)
+  local stx, sty = BB.setup_point(TX, TY, OX, OY)
+  local function pick(knob)
+    local k0, s0 = C.BLITZ_BLOCKER_OWN_GO_EXEMPT, C.BLITZ_BLOCKER_STANDING_COVER
+    C.BLITZ_BLOCKER_OWN_GO_EXEMPT, C.BLITZ_BLOCKER_STANDING_COVER = knob, true
+    local sq, why, rej = BB.pick_square({ world = w, pmx = TX, pmy = TY,
+      tank_fx = OX, tank_fy = OY, spot_fx = OX, spot_fy = OY, setup_fx = stx, setup_fy = sty,
+      wallset = { [WK] = true }, members = {}, cands = { { mx = MX, my = MY } } })
+    C.BLITZ_BLOCKER_OWN_GO_EXEMPT, C.BLITZ_BLOCKER_STANDING_COVER = k0, s0
+    return sq, why, rej
+  end
+  local sq0, why0, rej0 = pick(false)
+  check("knob off: (139,125) rejected why=own_go_line (2026-12-16 rule)",
+        sq0 == nil and rej0 and rej0[1] and rej0[1].why == "own_go_line",
+        rej0 and rej0[1] and rej0[1].why or why0)
+  local sq1, why1, rej1 = pick(true)
+  check("knob on: (139,125) picked",
+        sq1 ~= nil and sq1.mx == MX and sq1.my == MY,
+        sq1 and string.format("(%d,%d)", sq1.mx, sq1.my) or (rej1 and rej1[1] and rej1[1].why or why1))
+end
+
 print(string.format("\n%d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)
