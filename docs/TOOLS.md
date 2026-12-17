@@ -68,7 +68,7 @@ back into the server sim, so lighter link sets don't resolve.
 It lives under `src/mapeditor/` rather than `tools/` because it needs bolo's
 T2 map-data headers (`bolo_map.h`, `starts.h`, `bases.h`, `pillbox.h`) and the
 editor's map-render math — the scope of the `mapeditor` privileged exception in
-[ARCHITECTURE.md](ARCHITECTURE.md#srcmapeditor). `tools/` is a public-only
+[architecture/include-rules.md](architecture/include-rules.md#srcmapeditor-1). `tools/` is a public-only
 directory (T1 + T3 + T4), so putting it there would have meant a new
 undocumented T2 exception.
 
