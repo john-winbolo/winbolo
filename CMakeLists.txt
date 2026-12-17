@@ -5052,6 +5052,11 @@ set(WINBOLO_UNITTESTS_SOURCES
     # Bot Host link: the announce codec, the address lists and the allow
     # list a server and a Bot Host use to find each other.
     tests/unit/test_bot_host_link.c
+    # The bot pool: HMAC-SHA256, the packet fixtures the tracker shares, the
+    # join proof, the registration client, the host's set of servers, and a
+    # live server's joins and announces.
+    tests/unit/test_bot_host_pool.c
+    tests/unit/test_bot_host_pool_join.c
     # The Hosting tab's Bot Hosts: the list check, the brain code word, the
     # plan a hosted game applies and the [HOSTING] keys.
     tests/unit/test_bothost_hosting.c
@@ -6101,6 +6106,7 @@ target_compile_definitions(WinBoloUnitTests PRIVATE
     # differential test at the committed fixture directory.
     WB_WIRE_CORPUS_CAPTURE=1
     WB_WIRE_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures/wire"
+    WB_BOT_POOL_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures/bot_pool"
     # Root for every scratch file a test writes, under the BUILD dir rather
     # than the source tree or /tmp: two worktrees then cannot pick the same
     # path. scratch_dir.c adds a pid and the test name beneath it and sweeps
@@ -6799,6 +6805,18 @@ set(_unit_test_names
     bot_host_link_announce_codec
     bot_host_link_addr_list
     bot_host_link_allow
+    bot_pool_hmac_rfc4231
+    bot_pool_fixtures
+    bot_pool_join_proof
+    bot_pool_damaged_input
+    bot_pool_key_and_options
+    bot_pool_client_register
+    bot_pool_client_session
+    bot_pool_server_set
+    bot_pool_announce_limit
+    bot_pool_join_paths
+    bot_pool_announce_invite
+    bot_pool_host_places
     bothost_hosting_settings
     bothost_hosting_prefs
     bot_host_slots_codec

@@ -257,8 +257,8 @@ players add bots when `-ai` is not `no`. `-bots` does not change `-ai`.
 | Option | Value | Default | What it does |
 |---|---|---|---|
 | `-bots <N>` | `0` to `16` | `0` | Number of bots the server adds when it starts. They run the `-brain` brain, or the default brain (see below). A number above 16 means 16. `-botcapacity` and `-maxbots` do not limit it. A bot with no team from `-allybots` or `-teams` gets its team from the lobby's join rule when it is created, the same as a bot added in the lobby. On a ranked server (`-ranked`) the server prints `Warning: -bots <N> ignored: a ranked game has no bots` and adds none. |
-| `-botcapacity <N>` | `0` to `16` | from the CPU test | The most bots the server runs in its own process (its bot slots); `0` means none. Skips the CPU speed test. Without it the server runs the 2 s test the first time its lobby opens (once for each version; the result is stored, and `WINBOLO_CPU_SPEED_FILE` names the file) and asks the bot brain. Players see a warning when Add Bot goes past it, but it does not stop them; only while the CPU speed test runs does the server refuse Add Bot. `-bots` and scenario bots are not capped. It locks the lobby's Server max bots at N. When the server's Bot Host child runs (see [Bot Hosts](#bot-hosts)), the child takes these slots, and the server's own process keeps only the slots the child does not take. With Bot Hosts, bots past the server's slots go to a host with room (see [Bot Hosts](#bot-hosts)). |
-| `-maxbots <N>` | `1` to `16` | none | Another name for `-botcapacity <N>`: the same setting. `0`, a negative number or a number above 16 means no limit: it sets nothing, the server prints a note, and the CPU speed test decides as without the option. Use `-botcapacity 0` for no bots in the server's own process. It is not a limit on the bots in the game. When both are given, `-botcapacity` wins, and a note says so. |
+| `-botcapacity <N>` | `0` to `16` | from the CPU test | The most bots the server runs in its own process (its bot slots). With `0` the server takes a bot only when no Bot Host can run it: while none is connected or has room, or when a Bot Host leaves. Skips the CPU speed test. Without it the server runs the 2 s test the first time its lobby opens (once for each version; the result is stored, and `WINBOLO_CPU_SPEED_FILE` names the file) and asks the bot brain. Players see a warning when Add Bot goes past it, but it does not stop them; only while the CPU speed test runs does the server refuse Add Bot. `-bots` and scenario bots are not capped. It locks the lobby's Server max bots at N. When the server's Bot Host child runs (see [Bot Hosts](#bot-hosts)), the child takes these slots, and the server's own process keeps only the slots the child does not take. With Bot Hosts, bots past the server's slots go to a host with room (see [Bot Hosts](#bot-hosts)). |
+| `-maxbots <N>` | `1` to `16` | none | Another name for `-botcapacity <N>`: the same setting. `0`, a negative number or a number above 16 means no limit: it sets nothing, the server prints a note, and the CPU speed test decides as without the option. Use `-botcapacity 0` to leave the bots to the Bot Hosts while they have room. It is not a limit on the bots in the game. When both are given, `-botcapacity` wins, and a note says so. |
 | `-botcapacity-max <N>` | `0` to `16` | `-botcapacity` when given, else logical CPUs - 1 | With dynamic slots (`-bothost-dynamic-slots 1`), the server's ceiling for its own bots. |
 | `-cputest` | none | off | Runs the 2 s CPU speed test (a fixed workload on one thread, then on every logical core), prints one line to read and one line of JSON, and exits without starting a server. Exits 0 when every check value matched, 1 when not. |
 | `-brain <path>` | path to a brain's `init.lua` | see below | The brain every bot runs. |
@@ -305,6 +305,10 @@ sandbox on each system and the environment variables.
 |---|---|---|---|
 | `-bothostkey <key>` | up to 64 characters | none | Lets `WinBoloBotHost` programs that give this key run this server's bots. |
 | `-bothosts <ip[:port],...>` | a list, `@file` or a file name | none | The `WinBoloBotHost` programs this server may use. A file has one entry per line, with `#` comments. The port is the host's `--listen` port. The server asks them for free slots at start, after each game and when a player joins an empty lobby. With `-bothostkey` too, a listed host must also give the key; without it the list alone is the proof. IPv4 only. |
+| `-botpool <host[:port]>` | a name or IPv4 address | none | Joins the bot pool of the tracker at this address (default port `50000`). Needs `-botpoolkey`. See [Bot pool](#bot-pool). |
+| `-botpoolkey <key\|@file>` | 16 to 64 characters with no space, or a file that holds the key | none | The pool's key. Without `-botpool` the pool is at the `-tracker` address. |
+| `-botpoolkeyid <n>` | `1` to `255` | `1` | Which of the tracker's pool keys `-botpoolkey` is. |
+| `-botpoolregion <text>` | up to 8 characters | none | Where this server is, for the tracker's pool page. It decides nothing. |
 | `-noplayerbothosts` | none | off | Does not let players' clients run this server's bots. |
 | `-bothost-slots <name>=<n>` | `0` to `16` | none | Gives Bot Host `<name>` (its listed name, or the player's name for a player's own host) at most n bots. It can only lower the slots the host offers, and it locks that host's lobby slot box. Give each host once; several flags are allowed. The game bot limit (lobby Add Bot) is the server's bot slots plus each Bot Host's; a host on the same computer as the server or as another counted host counts 0. |
 | `-bothost-code <official\|custom>` | `official`, `custom` | `official` | `official`: no brain file goes to a Bot Host, and each host runs the brains of its own install. For a bot of the server's default brain that may be a different version, or the host's default brain when that brain is not installed there; the lobby shows it. A bot given another brain runs on a host only when the host's install holds that brain, file for file. `custom`: hosts download this server's brain files (a player's built-in host built to run only official brains still takes none). |
@@ -342,6 +346,31 @@ sandbox on each system and the environment variables.
 | `-bots-in-process` | none | off | Runs this server's bots in its own process, as before the Bot Host child existed. Without it they run in a sandboxed child `WinBoloBotHost` (see below). |
 | `-bothost-child-wait-ms <ms>` | number | `15` | Each tick the server waits at most this long for the moves of its child's bots. A move that comes later is handled by the late-input rule. `0`: no wait. At most `18`, below the 20 ms tick: a number above it counts as `18`, and a number below 0 counts as `0`. |
 | `-bothost-child-cache <dir>` | folder | `bothost_ds_cache` in the WinBolo per-user folder | The child's cache folder. The server makes the folder when it is missing. The child's log is not in this folder: it is `bothost-ds-child.log` in the WinBolo per-user folder, unless `WINBOLO_BOTHOST_CHILD_LOG` is set. |
+
+### Bot pool
+
+With `-botpool` and `-botpoolkey` the server registers with a tracker's
+bot pool. The `WinBoloBotHost` programs of the pool learn this server's
+address from the tracker and offer it their slots; the server needs no
+`-bothosts` list and no `-bothostkey`.
+
+```bash
+./WinBoloDS -port 27500 -botpool tracker.example.org -botpoolkey @pool.key -botpoolregion eu
+```
+
+- `-botpoolkey` with no `-botpool` uses the `-tracker` address and port.
+  `-notracker` stops only the game list reports: with `-botpool` the server
+  still joins the pool. `-botpoolkey` with `-notracker` and no `-botpool`
+  is an error, as there is no address.
+- A wrong value (a key that is too short, a region that is too long,
+  `-botpool` with no key) stops the server at start with a message.
+- The server registers from its game port, so the tracker lists the
+  address and port that players use. It tells the tracker every 15 seconds
+  whether it wants hosts, and leaves the pool when it shuts down.
+
+Only `WinBoloDS` has these options. [BOT_HOSTS.md](BOT_HOSTS.md#bot-pool)
+says how to make the key, how a host proves it, how many hosts a server
+takes, and what happens while the tracker is down.
 
 ### The server's Bot Host child
 

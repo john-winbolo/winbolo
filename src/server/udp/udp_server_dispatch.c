@@ -1920,6 +1920,14 @@ void serverProcessPacket(ServerSim *sim, uint8_t *buf, int len,
         case PACKET_BOT_HOST_ANNOUNCE:
             serverBotHostHandleAnnounce(sim, buf, len, fromAddr);
             break;
+        case PACKET_BOT_POOL_CHALLENGE:
+        case PACKET_BOT_POOL_REGISTERED:
+        case PACKET_BOT_POOL_UPDATE_ACK:
+        case PACKET_BOT_POOL_ERROR:
+            /* From the bot pool's tracker; from any other address they are
+             * dropped. */
+            (void)serverBotPoolHandlePacket(buf, len, fromAddr);
+            break;
         case PACKET_JOIN_REQUEST:
             serverHandleJoinRequest(buf, len, fromAddr, sim);
             break;

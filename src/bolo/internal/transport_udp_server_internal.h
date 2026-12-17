@@ -336,6 +336,10 @@ typedef struct {
      * never refused by the same-computer rule, the server's own slots go
      * to it, and the server waits for its bots' moves each tick. */
     bool     localChild;
+    /* A host of the bot pool: it joined with the pool's proof. It need not
+     * be on the -bothosts list, so its bot connections must come from the
+     * address its join came from. */
+    bool     poolHost;
     uint32_t lastReceivedTick;
     uint32_t outSequence;
     uint16_t pingMs;
@@ -531,8 +535,11 @@ typedef struct {
      * holds the round's map. */
     bool     reloadOwed;
     /* The seat fell back to in-process: it goes back to a host only at the
-     * next round start or in the lobby. */
+     * next round start or in the lobby, or when the host it came back from
+     * leaves (lostHostConn). */
     bool     noReturn;
+    /* The connId of the host the seat last came back from, 0 for none. */
+    uint64_t lostHostConn;
     /* Full-view seats: the server's mines are sent to the bot connection
      * once its map download is done, a column range per tick. */
     bool     mineSeedDone;
@@ -541,8 +548,8 @@ typedef struct {
      * the token): the hosted marker in brainrec.btr names it, and the
      * host's recording file of the seat carries it too. */
     uint16_t placeGen;
-    /* Give-backs without fault (a host offers 0 slots, a player's host
-     * leaves) in the game whose start count is giveBackStarts. Kept by
+    /* Give-backs without fault (a host offers 0 slots, a host leaves) in
+     * the game whose start count is giveBackStarts. Kept by
      * botSeatReset. Past BOT_HOST_GIVE_BACK_MAX the seat stays in-process
      * to the next game, so a host cannot make the server build the brain
      * again and again. */
@@ -805,13 +812,15 @@ typedef struct UdpServerState {
      * computes back to the same empty set and is never sent. */
     bool voiceTalkingResend;
 
-    /* Bot Host. botHostEnabled is set by -bothostkey or -bothosts; with it
-     * off every Bot Host join is refused and no seat ever leaves the
-     * process. With a list only the listed hosts are heard; with a key a
-     * host must give it; with both, both. */
+    /* Bot Host. botHostEnabled is set by -bothostkey, -bothosts or
+     * -botpool; with it off every Bot Host join is refused and no seat ever
+     * leaves the process. With a list only the listed hosts are heard;
+     * with a key a host must give it; with both, both. A host of the bot
+     * pool is taken by the pool's proof alone, whatever the key and the
+     * list say. */
     bool        botHostEnabled;
-    /* A key or a list is set: hosts other than the players' own may join.
-     * Without it the only hosts are the players' own. */
+    /* A key, a list or a pool is set: hosts other than the players' own
+     * may join. Without it the only hosts are the players' own. */
     bool        botHostOpen;
     /* -noplayerbothosts: the players are sent no ticket. */
     bool        noPlayerBotHosts;
@@ -1096,7 +1105,7 @@ void serverSendBotHostAccept(int h, struct ServerSim *sim);
 void serverAcceptBotHost(struct ServerSim *sim,
                          const BoloAddr *fromAddr,
                          const char *name, const uint8_t *extra,
-                         int extraLen);
+                         int extraLen, const uint8_t *joinCookie);
 void serverBindBotSlot(struct ServerSim *sim,
                        const BoloAddr *fromAddr,
                        const uint8_t *extra, int extraLen,
@@ -1136,6 +1145,26 @@ bool serverBotSlotPingAllowed(struct ServerSim *sim, int slot);
  * Returns true when it was written. */
 bool serverBotHostRecordPut(const BotHostRecord *rec);
 void serverServiceBotHosts(struct ServerSim *sim);
+/* The bot pool (udp_server_botpool.c). The key this server's pool hosts
+ * must prove, or NULL when it is in no pool. */
+const struct BotPoolKey *serverBotPoolKey(void);
+/* Each tick: the registration with the tracker and its UPDATEs. */
+void serverBotPoolService(struct ServerSim *sim);
+/* A pool packet: true when it came from the tracker's address and was
+ * given to the registration. */
+bool serverBotPoolHandlePacket(const uint8_t *buf, int len,
+                               const BoloAddr *fromAddr);
+/* BYE, and the pool is off. */
+void serverBotPoolShutdown(void);
+bool serverBotPoolRegistered(void);
+/* The pool was turned on or off: Bot Host connections follow. */
+void serverBotHostPoolChanged(struct ServerSim *sim);
+/* -bothost-code custom is set. */
+bool serverBotHostCodeIsCustom(void);
+/* The numbers of a server's UPDATE to the pool. */
+struct BotPoolServerUpdate;
+void serverBotPoolFillUpdate(struct ServerSim *sim,
+                             struct BotPoolServerUpdate *u);
 /* CTRL_BOT_TIMING to every player and spectator: once a second while the
  * game has bots, then once with no bots when the last bot goes. Each
  * server tick. */

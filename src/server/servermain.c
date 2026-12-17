@@ -56,6 +56,7 @@
 #include "log.h"
 #include "transport_udp.h"
 #include "bot_host_machine.h"   /* botHostDynamicForRun, the flags */
+#include "bot_host_pool.h"      /* the bot pool options */
 #include "transport_udp_server_internal.h"  /* infoReplyServerDescRoom */
 #include "net_impair.h"   /* WB_ENABLE_NETIMPAIR master switch */
 #include "bot_manager.h"
@@ -172,6 +173,8 @@ static SDL_Mutex    *g_serverTickLock = NULL;
 static char  sTrackerAddr[FILENAME_MAX] = "";
 static unsigned short sTrackerPort = 0;
 static bool  sTrackerUse = FALSE;
+/* The bot pool options, checked before anything is set up. */
+static BotPoolServerOpts sBotPoolOpts;
 
 #define WIND_CLASSNAME "WinBoloServ"
 #define WIND_TITLE "WinBoloServ"
@@ -1043,7 +1046,8 @@ void printArgs() {
   fprintf(stderr, "                change -ai: with -ai no players cannot add bots in the\n");
   fprintf(stderr, "                lobby. With -ranked, -bots warns and adds no bots.\n");
   fprintf(stderr, "-botcapacity <N> - The most bots this server runs in its own process\n");
-  fprintf(stderr, "                (0-16; 0 = none). Skips the CPU speed test. Without it\n");
+  fprintf(stderr, "                (0-16; with 0 it takes a bot only when no Bot Host can\n");
+  fprintf(stderr, "                run it). Skips the CPU speed test. Without it\n");
   fprintf(stderr, "                the server runs the 2 s test the first time its lobby\n");
   fprintf(stderr, "                opens (once for each version; the result is stored, and\n");
   fprintf(stderr, "                WINBOLO_CPU_SPEED_FILE names the file) and asks the bot\n");
@@ -1147,6 +1151,15 @@ void printArgs() {
   fprintf(stderr, "                asks them for free slots at start, after each game and when a\n");
   fprintf(stderr, "                player joins an empty lobby. With -bothostkey too, a listed host\n");
   fprintf(stderr, "                must also give the key; without it the list alone is the proof.\n");
+  fprintf(stderr, "-botpool <host[:port]> - join the bot pool of the tracker at this address\n");
+  fprintf(stderr, "                (default port %d): the pool's WinBoloBotHost programs find\n", BOT_POOL_DEFAULT_PORT);
+  fprintf(stderr, "                this server through the tracker and run its bots. Needs\n");
+  fprintf(stderr, "                -botpoolkey. Works with -notracker, which stops only the game list.\n");
+  fprintf(stderr, "-botpoolkey <key|@file> - the pool's key, %d to %d characters with no space,\n", BOT_POOL_KEY_MIN, BOT_POOL_KEY_MAX);
+  fprintf(stderr, "                or a file that holds it. Without -botpool the pool is at the\n");
+  fprintf(stderr, "                -tracker address.\n");
+  fprintf(stderr, "-botpoolkeyid <n> - which of the tracker's pool keys this is, 1 to 255 (default 1)\n");
+  fprintf(stderr, "-botpoolregion <text> - this server's region for the pool, up to %d characters\n", BOT_POOL_REGION_LEN);
   fprintf(stderr, "-noplayerbothosts - do not let each player's client run this server's bots\n");
   fprintf(stderr, "                (on by default: a joining player's client offers the bots its\n");
   fprintf(stderr, "                computer can run, and gives them back when the player leaves).\n");
@@ -2300,6 +2313,31 @@ int main(int argc, char **argv) {
       strncmp(mapName, "-randommap", 10) != 0) {
     fprintf(stderr, "Error: -randommapsize works only with -randommap\n");
     exit(1);
+  }
+
+  /* The bot pool options. A bad value is a mistake in the command line,
+     and a server that started without its pool would look as if it worked,
+     so it does not start. The key is never printed. */
+  {
+    static const char *const names[4] = {
+      "botpool", "botpoolkey", "botpoolkeyid", "botpoolregion" };
+    const char *vals[4];
+    char err[256];
+    int i;
+    for (i = 0; i < 4; i++) {
+      int argNum = findArg(argc, argv, names[i]);
+      vals[i] = argNum != ARG_NOT_FOUND ? (const char *)argv[argNum] : NULL;
+      if (vals[i] == NULL && argExist(argc, argv, (char *)names[i]) == TRUE) {
+        fprintf(stderr, "Error: -%s needs a value\n", names[i]);
+        exit(1);
+      }
+    }
+    if (!botPoolServerOptsCheck(vals[0], vals[1], vals[2], vals[3],
+                                trackerUse, trackerAddr, trackerPort,
+                                &sBotPoolOpts, err, sizeof(err))) {
+      fprintf(stderr, "Error: %s\n", err);
+      exit(1);
+    }
   }
 
   /* Copy tracker settings to file-scope globals for the timer */
@@ -3625,6 +3663,19 @@ int main(int argc, char **argv) {
         if (!transportUdpServerSetBotHostList(serverSim, argv[argNum])) {
           fprintf(stderr, "Bot Host list not used\n");
         }
+      }
+      /* The bot pool: this server registers with the tracker, and the
+       * pool's hosts may join. Only these options turn it on. */
+      if (sBotPoolOpts.on) {
+        if (!transportUdpServerSetBotPool(serverSim, sBotPoolOpts.host,
+                                          sBotPoolOpts.port,
+                                          &sBotPoolOpts.key,
+                                          sBotPoolOpts.keyId,
+                                          sBotPoolOpts.region)) {
+          fprintf(stderr, "Bot pool not used\n");
+        }
+        /* The transport holds its own copy. */
+        memset(&sBotPoolOpts, 0, sizeof(sBotPoolOpts));
       }
       transportUdpServerSetPlayerBotHosts(
           serverSim, !argExist(argc, argv, "noplayerbothosts"));

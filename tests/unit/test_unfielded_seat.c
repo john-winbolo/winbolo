@@ -58,6 +58,8 @@
 #include "control_event.h"
 #include "transport_control_codec.h"
 #include "transport_udp_internal.h" /* PACKET_HEADER_SIZE */
+#include "transport_udp_server_internal.h" /* serverBotPoolFillUpdate */
+#include "bot_host_pool.h"
 #include "game_sim.h"
 #include "everard_map.h"
 #include "test_harness.h"
@@ -742,8 +744,8 @@ int run_unfielded_seat_on_the_wire(void) {
 /* The lobby's Bot Host list names a held seat under the server's own row,
  * with the server's bots. The seat has no bot running anywhere, so it is in
  * neither the row's used count nor its seats: it comes in CTRL_BOT_HOST_HELD
- * (serverSimHeldBotSeats), which nothing but the list reads. A fielded bot
- * and a human are not held. */
+ * (serverSimHeldBotSeats). The bot pool is told only how many there are. A
+ * fielded bot and a human are not held. */
 #define UF_FIELDED_SEAT 5
 
 int run_unfielded_seat_server_row_lists_held(void) {
@@ -754,6 +756,7 @@ int run_unfielded_seat_server_row_lists_held(void) {
     uint8_t body[16];
     size_t bodyLen = 0;
     uint16_t held;
+    BotPoolServerUpdate upd;
     ClientSim *cs;
     const ClientBotHostRow *row;
     int s, used = 0;
@@ -774,6 +777,10 @@ int run_unfielded_seat_server_row_lists_held(void) {
     UT_ASSERT_MSG(held == (uint16_t)(1u << UF_SEAT),
                   "held seats 0x%04x, expected 0x%04x", (unsigned)held,
                   (unsigned)(1u << UF_SEAT));
+    serverBotPoolFillUpdate(sim, &upd);
+    UT_ASSERT_MSG(upd.botsHeld == 1 && upd.bots == 1,
+                  "the bot pool is told %d held and %d bots, expected 1 and 1",
+                  (int)upd.botsHeld, (int)upd.bots);
 
     /* The server row's used count is its bot pool's bots, as
        botHostFillServerRow counts them: the held seat is not one. */
