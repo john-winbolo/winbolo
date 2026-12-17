@@ -110,6 +110,8 @@
 #include "bot_host_machine.h" /* the same-computer groups, the slot override */
 #include "bot_host_guard.h" /* what a Bot Host may run: official brains, tokens */
 #include "bot_host_lockstep.h" /* the wait for the server's own child */
+#include "bot_host_pool.h"  /* the bot pool: the join proof, announces from
+                             * any address */
 #ifndef _WIN32
 #include <ifaddrs.h>        /* getifaddrs: the server's own addresses */
 #endif
@@ -169,11 +171,17 @@ static bool botHostRecWasOn;
  * as another computer than the server's, so one desktop can play a server
  * with a remote player host. Read once in serverBotHostsReset. */
 static bool botHostTestOtherComputer;
-/* With no list, the last announce the server answered (at most one in
- * each half second), and whether the placement rule was printed. File
- * statics, so serverBotHostsReset clears them. */
-static uint32_t botHostOpenAnnounceTick;
-static bool     botHostOpenAnnounceAny;
+/* The announces from addresses that are on no list (a server with a key
+ * and no list, or in the bot pool): how often each address is answered
+ * (bot_host_pool.h). Then the hosts already logged for announcing another
+ * WinBolo version: each list entry, and the last few other addresses. Then
+ * whether the placement rule was printed. File statics, so
+ * serverBotHostsReset clears them. */
+static BotPoolAnnounceLimit botHostAnnounceLimit;
+static bool     botHostVersionLogged[BOT_HOST_LINK_MAX_ADDRS];
+static BoloAddr botHostVersionLoggedAddr[16];
+static int      botHostVersionLoggedCount;
+static int      botHostVersionLoggedNext;
 static bool     botHostRuleShown;
 
 /* The state of the server's own slots and of the placement steps. They
@@ -463,10 +471,26 @@ static bool botHostIpListed(uint32_t ip) {
     return false;
 }
 
-/* A key or a list is set: hosts other than the players' own may join and
- * announce. */
+/* A key, a list or a pool is set: hosts other than the players' own may
+ * join and announce. */
 static bool botHostOpenToAll(void) {
-    return udpServer.botHostKey[0] != '\0' || udpServer.botHostAllowCount > 0;
+    return udpServer.botHostKey[0] != '\0' ||
+           udpServer.botHostAllowCount > 0 || serverBotPoolKey() != NULL;
+}
+
+/* The address a and the port a host listens on, for the announce limit. */
+static void botHostLimitKey(const BoloAddr *a, uint16_t port,
+                            uint8_t key[BOT_POOL_ADDR_KEY_LEN]) {
+    const uint8_t *v6;
+    memset(key, 0, BOT_POOL_ADDR_KEY_LEN);
+    if (boloAddrV4Bytes(a, key + 1)) {
+        key[0] = 4;
+    } else if ((v6 = boloAddrV6Bytes(a)) != NULL) {
+        key[0] = 6;
+        memcpy(key + 1, v6, 16);
+    }
+    key[17] = (uint8_t)(port >> 8);
+    key[18] = (uint8_t)port;
 }
 
 /* The player that owns host h is still on the connection it had when the
@@ -3058,9 +3082,9 @@ void serverSendBotHostAccept(int h, ServerSim *sim) {
 
 void serverAcceptBotHost(ServerSim *sim, const BoloAddr *fromAddr,
                          const char *name, const uint8_t *extra,
-                         int extraLen) {
-    uint8_t key[JOIN_BOT_HOST_KEY_LEN];
-    uint8_t want[JOIN_BOT_HOST_KEY_LEN];
+                         int extraLen, const uint8_t *joinCookie) {
+    BotPoolJoinRule rule;
+    BotPoolJoinVerdict verdict;
     char hostName[JOIN_BOT_HOST_NAME_LEN];
     char addr[48];
     uint8_t slots;
@@ -3249,7 +3273,23 @@ void serverAcceptBotHost(ServerSim *sim, const BoloAddr *fromAddr,
                     addr, (unsigned)slots);
         goto accepted;
     }
-    if (!udpServer.botHostEnabled || !udpServer.botHostOpen) {
+    /* The pool's proof first: a pool host need not be on the list or know
+     * the key. A join without the proof is judged by the key and the list
+     * as it is on a server in no pool. */
+    memset(&rule, 0, sizeof(rule));
+    rule.enabled = udpServer.botHostEnabled && udpServer.botHostOpen;
+    rule.poolKey = serverBotPoolKey();
+    rule.haveKey = udpServer.botHostKey[0] != '\0';
+    memcpy(rule.key, udpServer.botHostKey,
+           strlen(udpServer.botHostKey) < sizeof(rule.key)
+               ? strlen(udpServer.botHostKey) : sizeof(rule.key));
+    rule.haveList = udpServer.botHostAllowCount > 0;
+    rule.listed = botHostListed(botHostV4(fromAddr), listenPort, &entry);
+    verdict = botPoolJoinVerdict(&rule, joinCookie, extra,
+                                 extraLen >= baseLen + 2
+                                     ? extra + JOIN_BOT_HOST_KEY_LEN : NULL);
+    SDL_memset(&rule, 0, sizeof(rule));
+    if (verdict == BOT_POOL_JOIN_NO_HOSTS) {
         if (botHostRefusalLogOk()) {
             fprintf(stderr, "[bothost] Bot Host join from %s refused: this "
                             "server takes no Bot Host\n", addr);
@@ -3257,18 +3297,12 @@ void serverAcceptBotHost(ServerSim *sim, const BoloAddr *fromAddr,
         serverSendJoinReject(fromAddr, STR_REJECT_INCORRECT_PASSWORD, 0, NULL);
         return;
     }
-    if (!botHostListed(botHostV4(fromAddr), listenPort, &entry)) {
+    if (verdict == BOT_POOL_JOIN_UNLISTED) {
         /* Not on the list: ignored, as its announces are. */
         botHostLogIgnored(fromAddr, "Bot Host join");
         return;
     }
-    memcpy(key, extra, JOIN_BOT_HOST_KEY_LEN);
-    memset(want, 0, sizeof(want));
-    memcpy(want, udpServer.botHostKey,
-           strlen(udpServer.botHostKey) < sizeof(want)
-               ? strlen(udpServer.botHostKey) : sizeof(want));
-    if (udpServer.botHostKey[0] != '\0' &&
-        !botHostBytesEqual(key, want, JOIN_BOT_HOST_KEY_LEN)) {
+    if (verdict == BOT_POOL_JOIN_WRONG_KEY) {
         if (botHostRefusalLogOk()) {
             fprintf(stderr, "[bothost] Bot Host join from %s refused: wrong "
                             "key\n", addr);
@@ -3277,6 +3311,15 @@ void serverAcceptBotHost(ServerSim *sim, const BoloAddr *fromAddr,
         }
         serverSendJoinReject(fromAddr, STR_REJECT_INCORRECT_PASSWORD, 0, NULL);
         return;
+    }
+    if (listenPort != 0 &&
+        (verdict == BOT_POOL_JOIN_POOL || udpServer.botHostAllowCount == 0)) {
+        /* A host that proved a key from this address: the announces from
+         * its listen port keep a place of their own among those from
+         * unlisted addresses. */
+        uint8_t lk[BOT_POOL_ADDR_KEY_LEN];
+        botHostLimitKey(fromAddr, listenPort, lk);
+        botPoolAnnounceLimitProven(&botHostAnnounceLimit, lk);
     }
     slots = extra[JOIN_BOT_HOST_KEY_LEN];
     if (slots > BOT_HOST_MAX_SLOTS) slots = BOT_HOST_MAX_SLOTS;
@@ -3323,6 +3366,7 @@ void serverAcceptBotHost(ServerSim *sim, const BoloAddr *fromAddr,
         botHostOvrResetHost(freeIdx + 1);
         hc->lagKnown = false;
         hc->lagConnTick = udpServer.tickCount;
+        hc->poolHost = verdict == BOT_POOL_JOIN_POOL;
         hc->lastReceivedTick = udpServer.tickCount;
         hc->outSequence = 1;
         channelMuxInit(&hc->channelMux);
@@ -3330,9 +3374,11 @@ void serverAcceptBotHost(ServerSim *sim, const BoloAddr *fromAddr,
         bulkSenderInit(&hc->bulk);
     }
     fprintf(stderr, "[bothost] Bot Host \"%s\" connected from %s with %u "
-                    "slots\n", hostName, addr, (unsigned)slots);
+                    "slots%s\n", hostName, addr, (unsigned)slots,
+            verdict == BOT_POOL_JOIN_POOL ? " (bot pool)" : "");
     WB_LOG_INFO(WB_LOG_CAT_NET, "[bothost] Bot Host \"%s\" connected from %s "
-                "slots=%u", hostName, addr, (unsigned)slots);
+                "slots=%u pool=%d", hostName, addr, (unsigned)slots,
+                verdict == BOT_POOL_JOIN_POOL ? 1 : 0);
 accepted:
     {
         /* Its join order, its slot override (none, or -bothost-slots), and
@@ -3409,6 +3455,7 @@ void serverBotHostHandleAnnounce(ServerSim *sim, const uint8_t *buf, int len,
     char addr[48];
     int entry, h, freeIdx = -1;
     bool changed = true;
+    bool open = false;
 
     if (sim == NULL || !udpServer.botHostEnabled || !udpServer.botHostOpen) {
         return;
@@ -3420,8 +3467,13 @@ void serverBotHostHandleAnnounce(ServerSim *sim, const uint8_t *buf, int len,
     }
     if (!botHostListed(botHostV4(fromAddr), boloAddrPort(fromAddr),
                        &entry)) {
-        botHostLogIgnored(fromAddr, "Bot Host announce");
-        return;
+        if (serverBotPoolKey() == NULL) {
+            botHostLogIgnored(fromAddr, "Bot Host announce");
+            return;
+        }
+        /* In the bot pool: a host that is not on the list may be a pool
+         * host, which shows only when it joins. */
+        entry = -1;
     }
     /* A host already connected tells its slots over its connection. */
     if (botHostFindByListen(fromAddr) >= 0) return;
@@ -3435,14 +3487,20 @@ void serverBotHostHandleAnnounce(ServerSim *sim, const uint8_t *buf, int len,
             udpServer.botHostAnnounceTick[entry] = 1;
         }
     } else {
-        /* No list: anyone may announce, so the server answers at most one
-         * announce in each half second. */
-        if (botHostOpenAnnounceAny &&
-            udpServer.tickCount - botHostOpenAnnounceTick < 25) {
+        /* Anyone may announce here, so each address is answered at most
+         * once in each half second, and the addresses are counted in a
+         * bounded table (bot_host_pool.h). An address that has not passed
+         * a join here is written to the log only as often as a refused
+         * join is. */
+        uint8_t lk[BOT_POOL_ADDR_KEY_LEN];
+        botHostLimitKey(fromAddr, boloAddrPort(fromAddr), lk);
+        if (!botPoolAnnounceLimitTake(&botHostAnnounceLimit, lk,
+                                      udpServer.tickCount)) {
             return;
         }
-        botHostOpenAnnounceAny = true;
-        botHostOpenAnnounceTick = udpServer.tickCount;
+        open = true;
+        changed = botPoolAnnounceLimitIsProven(&botHostAnnounceLimit, lk) ||
+                  botHostRefusalLogOk();
     }
     if (changed) {
         char cached[512];
@@ -3451,6 +3509,48 @@ void serverBotHostHandleAnnounce(ServerSim *sim, const uint8_t *buf, int len,
                         "slots free; cached brains: %s\n",
                 a.name, addr, (unsigned)a.freeSlots, (unsigned)a.slots,
                 cached);
+    }
+    if (a.verMajor != BOLO_VERSION_MAJOR ||
+        a.verMinor != BOLO_VERSION_MINOR ||
+        a.verRevision != BOLO_VERSION_REVISION) {
+        /* Its join would be refused for the version: no invite. Logged
+         * once for each host. */
+        bool log = false;
+        if (entry >= 0) {
+            log = !botHostVersionLogged[entry];
+            botHostVersionLogged[entry] = true;
+        } else {
+            int i;
+            log = changed;
+            for (i = 0; i < botHostVersionLoggedCount; i++) {
+                if (botHostAddrEqual(&botHostVersionLoggedAddr[i], fromAddr)) {
+                    log = false;
+                }
+            }
+            if (log) {
+                int cap = (int)(sizeof(botHostVersionLoggedAddr) /
+                                sizeof(botHostVersionLoggedAddr[0]));
+                botHostVersionLoggedAddr[botHostVersionLoggedNext] = *fromAddr;
+                botHostVersionLoggedNext = (botHostVersionLoggedNext + 1) % cap;
+                if (botHostVersionLoggedCount < cap) {
+                    botHostVersionLoggedCount++;
+                }
+            }
+        }
+        if (log) {
+            fprintf(stderr, "[bothost] Bot Host \"%s\" at %s not invited: it "
+                            "runs WinBolo %u.%u.%u and this server %u.%u.%u "
+                            "(logged once)\n", a.name, addr,
+                    (unsigned)a.verMajor, (unsigned)a.verMinor,
+                    (unsigned)a.verRevision, (unsigned)BOLO_VERSION_MAJOR,
+                    (unsigned)BOLO_VERSION_MINOR,
+                    (unsigned)BOLO_VERSION_REVISION);
+            WB_LOG_WARN(WB_LOG_CAT_NET, "[bothost] Bot Host at %s not "
+                        "invited: version %u.%u.%u", addr,
+                        (unsigned)a.verMajor, (unsigned)a.verMinor,
+                        (unsigned)a.verRevision);
+        }
+        return;
     }
     if (a.freeSlots == 0) return;
     if (!botHostWanted(sim, NULL)) {
@@ -3480,9 +3580,12 @@ void serverBotHostHandleAnnounce(ServerSim *sim, const uint8_t *buf, int len,
         inv[PACKET_HEADER_SIZE] = BOT_HOST_LINK_PROTO;
         srvSendTo(inv, sizeof(inv), fromAddr);
     }
-    fprintf(stderr, "[bothost] Bot Host \"%s\" at %s invited\n", a.name, addr);
-    WB_LOG_INFO(WB_LOG_CAT_NET, "[bothost] Bot Host \"%s\" at %s invited",
-                a.name, addr);
+    if (!open || changed) {
+        fprintf(stderr, "[bothost] Bot Host \"%s\" at %s invited\n", a.name,
+                addr);
+        WB_LOG_INFO(WB_LOG_CAT_NET, "[bothost] Bot Host \"%s\" at %s invited",
+                    a.name, addr);
+    }
 }
 
 /* The seat's own alliance row and every other seat's, straight onto the bot
@@ -3505,13 +3608,15 @@ static void botSlotSendAlliances(ServerSim *sim, int s) {
  * token) come from fromAddr? A player's host and the server's own child are
  * not on the -bothosts list, so their bot connections must come from the
  * computer their host connection came from: the player's, or this one for
- * the child (loopback or one of the server's own addresses). The bot
+ * the child (loopback or one of the server's own addresses). So must those
+ * of a host of the bot pool, which need not be listed either. The bot
  * connection of any other host must come from a listed address, when there
  * is a list. */
 bool serverBotSlotAddrAllowed(int host, const BoloAddr *fromAddr) {
     if (host >= 0 && host < MAX_BOT_HOSTS &&
         (udpServer.botHosts[host].playerHost ||
-         udpServer.botHosts[host].localChild)) {
+         udpServer.botHosts[host].localChild ||
+         udpServer.botHosts[host].poolHost)) {
         return boloAddrSameHost(&udpServer.botHosts[host].addr, fromAddr);
     }
     return botHostIpListed(botHostV4(fromAddr));
@@ -3901,9 +4006,72 @@ static void botHostPrintRule(void) {
         fprintf(stderr, "[bothost] Bot Hosts taken: any that gives the key "
                         "(no list, so none is asked for free slots)\n");
     }
+    if (serverBotPoolKey() != NULL) {
+        fprintf(stderr, "[bothost] Bot Hosts taken: the hosts of the bot "
+                        "pool, from any address\n");
+    }
     if (!udpServer.noPlayerBotHosts) {
         fprintf(stderr, "[bothost] each player's client runs a Bot Host for "
                         "this server's bots (-noplayerbothosts turns it off)\n");
+    }
+}
+
+void serverBotHostPoolChanged(ServerSim *sim) {
+    if (sim == NULL) return;
+    botHostSim = sim;
+    botHostApplySettings(sim);
+}
+
+bool serverBotHostCodeIsCustom(void) {
+    return botHostCodeCustom;
+}
+
+void serverBotPoolFillUpdate(ServerSim *sim, BotPoolServerUpdate *u) {
+    ServerState st;
+    int s, h, n, freeHosts = 0;
+
+    memset(u, 0, sizeof(*u));
+    if (sim == NULL) return;
+    st = serverSimGetState(sim);
+    u->state = st == serverStateCountdown ? BOT_POOL_STATE_COUNTDOWN
+             : st == serverStateRunning   ? BOT_POOL_STATE_RUNNING
+             : st == serverStateGameOver  ? BOT_POOL_STATE_GAME_OVER
+                                          : BOT_POOL_STATE_LOBBY;
+    for (s = 0; s < MAX_TANKS; s++) {
+        const BotHostSeat *seat = &udpServer.botSeats[s];
+        if (udpServer.clients[s].connected && !udpServer.clients[s].botSlot) {
+            u->humans++;
+        }
+        if (!botManagerIsBot(sim, (BYTE)s)) continue;
+        u->bots++;
+        if (seat->state == BOT_SEAT_LOCAL || seat->host < 0 ||
+            seat->host >= MAX_BOT_HOSTS ||
+            udpServer.botHosts[seat->host].localChild) {
+            /* In this process or in the server's own child. */
+            u->botsServer++;
+        } else if (udpServer.botHosts[seat->host].playerHost) {
+            u->botsPlayers++;
+        } else {
+            u->botsPool++;
+        }
+    }
+    n = (int)serverSimHeldBotSeats(sim);
+    u->botsHeld = (uint8_t)(n > 255 ? 255 : n);
+    n = serverBotHostServerSlots(sim);
+    u->ownSlots = (uint8_t)(n < 0 ? 0 : n > 255 ? 255 : n);
+    for (h = 0; h < MAX_BOT_HOSTS; h++) {
+        if (!udpServer.botHosts[h].connected) freeHosts++;
+    }
+    u->wantsHosts = udpServer.botHostEnabled && udpServer.botHostOpen &&
+                    freeHosts > 0 && botHostWanted(sim, NULL);
+    for (s = 0; s < udpServer.brainManifest.brainCount &&
+                u->brainCount < BOT_POOL_MAX_SERVER_BRAINS; s++) {
+        const BrainSyncBrain *b = &udpServer.brainManifest.brains[s];
+        BotPoolBrain *out = &u->brains[u->brainCount];
+        if (strlen(b->name) > BOT_POOL_BRAIN_LEN) continue;
+        SDL_strlcpy(out->name, b->name, sizeof(out->name));
+        out->version = b->version;
+        u->brainCount++;
     }
 }
 
@@ -4275,6 +4443,8 @@ void serverBotHostsShutdown(ServerSim *sim) {
         botManagerSetRemoteHooks(sim, NULL);
     }
     brainRecordSetHostedInfoFn(NULL);
+    /* While the socket is still open: BYE to the bot pool. */
+    serverBotPoolShutdown();
     udpServer.botHostEnabled = false;
     serverBotHostsFree();
     serverBotHostsReset();
@@ -4309,8 +4479,10 @@ void serverBotHostsReset(void) {
     botHostServerFreeHave = false;
     botHostServerFreeValue = (uint8_t)BOT_HOST_FREE_UNKNOWN;
     botHostRecWasOn = false;
-    botHostOpenAnnounceTick = 0;
-    botHostOpenAnnounceAny = false;
+    botPoolAnnounceLimitInit(&botHostAnnounceLimit);
+    memset(botHostVersionLogged, 0, sizeof(botHostVersionLogged));
+    botHostVersionLoggedCount = 0;
+    botHostVersionLoggedNext = 0;
     botHostRuleShown = false;
     botHostTestOtherComputer =
         SDL_getenv("WINBOLO_BOTHOST_TEST_OTHER_COMPUTER") != NULL;
@@ -6318,6 +6490,7 @@ void serverServiceBotHosts(ServerSim *sim) {
         botHostRuleShown = true;
         botHostPrintRule();
     }
+    serverBotPoolService(sim);
 
     for (h = 0; h < MAX_BOT_HOSTS; h++) {
         BotHostConn *hc = &udpServer.botHosts[h];

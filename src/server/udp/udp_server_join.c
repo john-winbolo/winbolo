@@ -949,7 +949,8 @@ void serverHandleJoinRequest(const uint8_t *buf, int len,
      * one-time token the server handed the host), so neither takes the game
      * password, the game lock or a free seat. */
     if (isBotHost) {
-        serverAcceptBotHost(sim, fromAddr, name, buf + pos, len - pos);
+        serverAcceptBotHost(sim, fromAddr, name, buf + pos, len - pos,
+                            joinCookie);
         return;
     }
     if (isBotSlot) {

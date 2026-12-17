@@ -1074,6 +1074,20 @@ int run_bothost_ds_child_idle_keep(void);
 int run_bot_host_link_announce_codec(void);
 int run_bot_host_link_addr_list(void);
 int run_bot_host_link_allow(void);
+/* The bot pool: HMAC, the packets, the join proof, the registration
+ * client, the host's servers (test_bot_host_pool.c), and a live server's
+ * joins and announces (test_bot_host_pool_join.c). */
+int run_bot_pool_hmac_rfc4231(void);
+int run_bot_pool_fixtures(void);
+int run_bot_pool_join_proof(void);
+int run_bot_pool_damaged_input(void);
+int run_bot_pool_key_and_options(void);
+int run_bot_pool_client_register(void);
+int run_bot_pool_client_session(void);
+int run_bot_pool_server_set(void);
+int run_bot_pool_announce_limit(void);
+int run_bot_pool_join_paths(void);
+int run_bot_pool_announce_invite(void);
 /* A hosted game's Bot Host settings (test_bothost_hosting.c). */
 int run_bothost_hosting_settings(void);
 int run_bothost_hosting_prefs(void);

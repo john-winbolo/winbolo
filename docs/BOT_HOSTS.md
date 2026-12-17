@@ -33,7 +33,7 @@ built from the same version as the server.
 
 | Option | Value | Default | What it does |
 |---|---|---|---|
-| `--servers <list>` | `ADDR[:PORT],...`, `@file` or a file name | none (required) | The servers this host offers its slots to. A file has one entry per line, with `#` comments. The port is the server's game port (default `27500`). |
+| `--servers <list>` | `ADDR[:PORT],...`, `@file` or a file name | none (required without `--pool`) | The servers this host offers its slots to. A file has one entry per line, with `#` comments. The port is the server's game port (default `27500`). |
 | `--listen <port>` | `1` to `65535` | `27510` | The UDP port for the servers' queries and invites. List it in the server's `-bothosts`. |
 | `--slots <N>` | `1` to `16` | `4` | The most bots this host runs, for all servers together. With a server that has dynamic slots, the bots it starts a game with. |
 | `--slots-max <N>` | `1` to `16` | `--slots` or logical CPUs - 1, the larger | With dynamic slots, the most bots the server may raise this host to. Never less than `--slots`. |
@@ -41,6 +41,11 @@ built from the same version as the server.
 | `--keel` | none | off | `--slots-max` equal to `--slots` and `--cpu-reserve 0` (fixed slots). An option given as well still counts. |
 | `--threads <N>` | number | one per CPU core | Brain threads. A number below 0 counts as `0`, the default. |
 | `--key <key>` | up to 64 characters | none | The servers' `-bothostkey`, when they have one. |
+| `--pool <host[:port]>` | a name or IPv4 address | none | The tracker of a bot pool (default port `50000`). The host registers there and offers its slots to the pool's servers as well as to `--servers`. Needs `--pool-key`. See [Bot pool](#bot-pool). |
+| `--pool-key <key\|@file>` | 16 to 64 characters with no space, or a file that holds the key | none | The pool's key. Use `@file` to keep the key out of the process list. |
+| `--pool-key-id <N>` | `1` to `255` | `1` | Which of the tracker's pool keys `--pool-key` is. |
+| `--region <text>` | up to 16 characters | none | Where this host is, for the tracker's pool page. It decides nothing. |
+| `--pool-code <official\|custom>` | `official`, `custom` | `official` | `official`: for a pool server this host runs only the brains of its own install, file for file, and downloads nothing. `custom`: it also downloads a pool server's brain files, as for a `--servers` entry. Servers named in `--servers` are not changed by it. |
 | `--name <name>` | text | `Bot Host` | The name server owners and players see. |
 | `--cachedir <dir>` | folder | `bothost_cache` next to the program | Where the servers' brain files are kept. |
 | `--record-min-free-gb <N>` | number | `50` | Records the bots of a `-brain-debug` server only while the cache's disk has N GB free. |
@@ -181,6 +186,78 @@ past it fails, and the child does not end. The limit is for each file, not
 for the total the child writes. 4 GiB holds every file a host uses: a brain
 file from a server (at most 64 MiB), a `print2` log and a recording. On
 Windows the child has no file size limit.
+
+## Bot pool
+
+A bot pool is a group of dedicated servers and `WinBoloBotHost` programs
+that find each other through a tracker. Each member is given the tracker's
+address and the pool's key, and nothing else: no server lists its hosts
+(`-bothosts`) and no host lists its servers (`--servers`). A member added
+later is found by the others within about 15 seconds.
+
+The tracker must have the pool turned on with the same key (see the
+tracker's README). The key is 16 to 64 characters with no space. Make one
+with:
+
+```bash
+openssl rand -hex 32 > pool.key
+chmod 600 pool.key
+```
+
+Copy the file to every member by a safe way. Four servers and two hosts:
+
+```bash
+# On each of the four server computers
+./WinBoloDS -port 27500 -botpool tracker.example.org -botpoolkey @pool.key -botpoolregion eu
+
+# On each of the two Bot Host computers
+./WinBoloBotHost --pool tracker.example.org --pool-key @pool.key --region eu --name vps-london
+```
+
+What to know:
+
+- **The same WinBolo version everywhere.** A server does not invite a host
+  whose version differs from its own, and writes that to its log once for
+  each such host. Update all members of a pool together.
+- **The key never goes over the network.** A member proves it holds the
+  key to the tracker, and a host proves it to each server it joins, with a
+  value computed from the key that is good for that one join from that one
+  address. A pool server takes a join with a right proof from any address.
+  A host never sends the pool key or its `--key` to a server it knows only
+  from the pool. A server that is in `--servers` and in the pool gets the
+  pool's proof, not `--key`.
+- **The tracker only introduces.** No game traffic goes through it. When
+  it stops, the hosts keep the servers they know, no bot moves, and the
+  servers and hosts register again when it is back. A server that leaves
+  the tracker's list while a host is connected to it keeps that host until
+  the server ends the connection.
+- **Two hosts behind one public address, or on one computer, need
+  different `--listen` ports.** The tracker keeps one host for each address
+  and listen port: a second host with the same pair takes the place of the
+  first. A router must forward each host's `--listen` port to it, as for a
+  host on a `-bothosts` list.
+- **A member on the tracker's own computer needs the tracker's public name
+  or address**, not `127.0.0.1` or `localhost`. The tracker lists a server
+  at the address its packets come from, and hosts on other computers cannot
+  reach a local or Docker address.
+- **Official brains by default.** With `--pool-code official` a host runs a
+  pool server's bots only with the brains of its own install and takes no
+  brain file from the server. `--pool-code custom` lets pool servers send
+  their brain files (the server needs `-bothost-code custom` as well).
+  Whoever holds the key can then run brain code on the host inside the
+  [sandbox](#the-operating-system-sandbox-and-limits), so give the key only
+  to people you trust with that.
+- **A refused join waits 5 minutes.** When a pool server refuses a host's
+  join (a different key, for example), the host does not try that server
+  again for 5 minutes, or until the server restarts.
+- `--servers`, `--key`, `-bothostkey` and `-bothosts` work as before, also
+  together with the pool. A server at most takes 8 Bot Host programs.
+- The pool is for `WinBoloDS` and `WinBoloBotHost` only. A game hosted from
+  the WinBolo client, a player's built-in Bot Host and the child mode never
+  register with a pool.
+
+The server's options are in
+[SERVER_OPTIONS.md](SERVER_OPTIONS.md#bot-pool).
 
 ## Security
 
