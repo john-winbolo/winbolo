@@ -200,6 +200,10 @@ print("base-shield wall square: no road (BASE_SHIELD_V2_SCHED)")
 do
   reset()
   local DM = require("demine")
+  -- The tile is not on a tank route (this test has none): the route rule
+  -- (C.TREPAIR_ON_ROUTE, test_trepair_on_route.lua) is off here.
+  local saved_route = C.TREPAIR_ON_ROUTE
+  C.TREPAIR_ON_ROUTE = false
   local st, w, inf = mk()
   st._trepair_job = nil
   TER[JY * 256 + JX] = C.T_RUBBLE
@@ -215,6 +219,7 @@ do
   mx, my = DM._find_repair_target(st, w, inf)
   check("knob off: the old road", mx == JX and my == JY, mx and string.format("(%d,%d)", mx, my))
   C.BASE_SHIELD_V2_SCHED = saved
+  C.TREPAIR_ON_ROUTE = saved_route
   TER[JY * 256 + JX] = C.T_CRATER
 end
 
