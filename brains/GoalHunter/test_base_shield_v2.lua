@@ -32,6 +32,9 @@
 package.path = "./?.lua;" .. package.path
 
 local LOG = {}
+-- the opt/ copy has its print2 calls stripped (no strip.sh beside it):
+-- log-line checks run only where the source still prints them
+local IN_OPT = io.open("strip.sh", "r") == nil
 package.loaded["print2"] = setmetatable({ set_tick = function() end }, {
   __call = function(_, s) LOG[#LOG + 1] = tostring(s) end })
 _G.print2 = function(s) LOG[#LOG + 1] = tostring(s) end
@@ -478,7 +481,9 @@ do
     V2.skip_log(st, TX, TY, { pill = { mx = 101, my = 131 }, dist = 1 })
     V2.skip_log(st, TX, TY, { pill = { mx = 102, my = 130 }, dist = 1 })
   end
-  check("skip log: one line per pad and pill", count_log("BASE_SHIELD_V2_SKIP") == 2, count_log("BASE_SHIELD_V2_SKIP"))
+  if not IN_OPT then
+    check("skip log: one line per pad and pill", count_log("BASE_SHIELD_V2_SKIP") == 2, count_log("BASE_SHIELD_V2_SKIP"))
+  end
 end
 
 print("12. base_shield_pick: any distance and anger")
@@ -552,7 +557,7 @@ do
   B._decide_inner = function() return { x = fx, y = fy, action = BUILDMODE_FARM } end
   local c = B.decide(st, w, inf, st.tick)
   check("FARM on the cover forest: refused", c == nil, c and c.action)
-  check("refusal logged", count_log("BASE_SHIELD_V2 reject") >= 1)
+  if not IN_OPT then check("refusal logged", count_log("BASE_SHIELD_V2 reject") >= 1) end
   B._decide_inner = function() st._bsv2_clear_ok = k; return { x = fx, y = fy, action = BUILDMODE_FARM } end
   c = B.decide(st, w, inf, st.tick)
   check("the schedule's own clear order: allowed", c and c.action == BUILDMODE_FARM)
