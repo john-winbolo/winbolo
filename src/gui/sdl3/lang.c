@@ -2489,6 +2489,8 @@ static const LangEntry langTable[] = {
     {3436, "not recording: low disk"},
     {3437, "merging recordings"},
     {3942, "uploading recordings {number}%, {number2} of {number3} bots, {string1} left"},
+    {4715, "Runs its installed {string1}: a different version from the server's."},
+    {4716, "Runs its installed {string1}: the server's brain is not installed."},
     {3600, "This computer runs {number} of the server's bots (room for {number2})"},
     {3601, "This computer now runs {number} of the server's bots for this game"},
     {3602, "Server"},

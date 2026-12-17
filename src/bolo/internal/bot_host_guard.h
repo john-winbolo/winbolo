@@ -31,6 +31,10 @@
  *      connection, so a server cannot collect hashes.
  *    Recordings: a server takes a recording upload only
  *      for a block it opened to that host.
+ *    Release mode (-bothost-code official): a host whose
+ *      install differs from the server's brain still runs
+ *      bots, with its own installed brain
+ *      (botHostReleaseBrainPick).
  *
  *  Pure functions, so the unit tests can check them.
  *********************************************************/
@@ -93,6 +97,11 @@ typedef struct {
     bool tokensAllowed; /* the seat's init arg and table pass the list */
     bool fullMapOk;     /* the host said it takes bots that see the whole
                          * map (BRAIN_PACK_CAP_FULL_MAP) */
+    bool runsInstalled; /* release mode: the host said it runs its own
+                         * installed brain for a bot whose brain its
+                         * install does not hold the same
+                         * (CTRL_BOT_HOST_BRAIN_NOTE). An older host never
+                         * says so. */
 } BotHostSeatFit;
 
 /* True when the seat may run on the host. */
@@ -103,6 +112,30 @@ bool botHostSeatMayRunOn(const BotHostSeatFit *f);
  * takes every file from the install: the host runs the brain in place. */
 bool botHostPackReqAllInstall(const uint8_t *bits, size_t bitsLen,
                               uint16_t fileCount, uint16_t fromInstall);
+
+/* ---- Release mode: the brain a host runs -------------------------------- */
+
+/* The brain a host runs in release mode for a bot of brain serverBrain.
+ * same: the install holds serverBrain file for file. installed: the
+ * names of the brains the install holds that this host may run, count of
+ * them. The name to run goes in run (runSz bytes). Gives a
+ * BOT_HOST_BRAIN_NOTE_* value (control_event.h):
+ *   SAME     the server's brain, as it is;
+ *   DIFFERS  the installed copy of serverBrain, a different version;
+ *   MISSING  serverBrain is not installed: the host's default brain,
+ *            GoalHunter when installed, else the first name of installed;
+ *   NONE     nothing is installed: run is empty and no bot runs here.
+ * A name matches with any case, as the brain folders do on Windows; run
+ * gets the install's own spelling. */
+int botHostReleaseBrainPick(const char *serverBrain, bool same,
+                            const char *const *installed, int count,
+                            char *run, size_t runSz);
+
+/* True when a host in release mode offers the server its slots, given the
+ * BOT_HOST_BRAIN_NOTE_* of the server's brain: a matching brain, a
+ * different version and a missing brain all offer, the same; only an
+ * install with no brain at all offers none. */
+bool botHostReleaseOffersSlots(int status);
 
 /* ---- Brain files from a server ----------------------------------------- */
 

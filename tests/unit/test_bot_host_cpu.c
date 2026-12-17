@@ -899,6 +899,101 @@ int run_bot_host_rec_bytes_codec(void) {
     return 0;
 }
 
+/* CTRL_BOT_HOST_BRAIN_NOTE: round trip both ways (the host's own note and
+ * a lobby row's), bad bodies refused, and the client's row keeps the note
+ * through a STATUS and drops it when the row goes. */
+int run_bot_host_brain_note_codec(void) {
+    ControlEncodeBodyFn enc = transportControlCodecBodyEncoder(CTRL_BOT_HOST_BRAIN_NOTE);
+    ControlDecodeBodyFn dec = transportControlCodecBodyDecoder(CTRL_BOT_HOST_BRAIN_NOTE);
+    ControlEvent in, out, gone;
+    uint8_t buf[96];
+    size_t len = 0;
+    ClientSim *cs;
+    const ClientBotHostRow *r;
+
+    UT_ASSERT(enc != NULL && dec != NULL);
+    UT_ASSERT(strcmp(controlEventTypeName(CTRL_BOT_HOST_BRAIN_NOTE),
+                     "CTRL_BOT_HOST_BRAIN_NOTE") == 0);
+
+    /* The host's own note. */
+    memset(&in, 0, sizeof(in));
+    in.type = CTRL_BOT_HOST_BRAIN_NOTE;
+    in.u.botHostBrainNote.idx = (uint8_t)BOT_HOST_BRAIN_NOTE_IDX_SELF;
+    in.u.botHostBrainNote.status = BOT_HOST_BRAIN_NOTE_DIFFERS;
+    SDL_strlcpy(in.u.botHostBrainNote.brain, "GoalHunter",
+                sizeof(in.u.botHostBrainNote.brain));
+    UT_ASSERT(enc(&in, NULL, buf, sizeof(buf), &len) == ENCODE_OK);
+    UT_ASSERT(len == 2 + 1 + 10);
+    UT_ASSERT(dec(buf, len, &out));
+    UT_ASSERT(out.type == CTRL_BOT_HOST_BRAIN_NOTE);
+    UT_ASSERT(out.u.botHostBrainNote.idx == BOT_HOST_BRAIN_NOTE_IDX_SELF);
+    UT_ASSERT(out.u.botHostBrainNote.status == BOT_HOST_BRAIN_NOTE_DIFFERS);
+    UT_ASSERT(strcmp(out.u.botHostBrainNote.brain, "GoalHunter") == 0);
+
+    /* A lobby row's note, and the empty name of NONE. */
+    in.u.botHostBrainNote.idx = 3;
+    in.u.botHostBrainNote.status = BOT_HOST_BRAIN_NOTE_MISSING;
+    UT_ASSERT(enc(&in, NULL, buf, sizeof(buf), &len) == ENCODE_OK);
+    UT_ASSERT(dec(buf, len, &out));
+    UT_ASSERT(out.u.botHostBrainNote.idx == 3);
+    UT_ASSERT(out.u.botHostBrainNote.status == BOT_HOST_BRAIN_NOTE_MISSING);
+    in.u.botHostBrainNote.status = BOT_HOST_BRAIN_NOTE_NONE;
+    in.u.botHostBrainNote.brain[0] = '\0';
+    UT_ASSERT(enc(&in, NULL, buf, sizeof(buf), &len) == ENCODE_OK);
+    UT_ASSERT(len == 3);
+    UT_ASSERT(dec(buf, len, &out));
+    UT_ASSERT(out.u.botHostBrainNote.brain[0] == '\0');
+
+    /* Later bytes skipped; short bodies, the server's row, an unknown
+     * status and a name past its length refused. */
+    in.u.botHostBrainNote.status = BOT_HOST_BRAIN_NOTE_DIFFERS;
+    SDL_strlcpy(in.u.botHostBrainNote.brain, "GoalHunter",
+                sizeof(in.u.botHostBrainNote.brain));
+    UT_ASSERT(enc(&in, NULL, buf, sizeof(buf), &len) == ENCODE_OK);
+    buf[len] = 0x77;
+    UT_ASSERT(dec(buf, len + 1, &out));
+    UT_ASSERT(!dec(buf, len - 1, &out));
+    UT_ASSERT(!dec(buf, 1, &out));
+    buf[0] = BOT_HOST_STATUS_ROWS - 1;
+    UT_ASSERT(!dec(buf, len, &out));
+    buf[0] = 3;
+    buf[1] = BOT_HOST_BRAIN_NOTE_NONE + 1;
+    UT_ASSERT(!dec(buf, len, &out));
+    buf[1] = BOT_HOST_BRAIN_NOTE_DIFFERS;
+    buf[2] = BOT_HOST_BRAIN_NAME_LEN;
+    UT_ASSERT(!dec(buf, sizeof(buf), &out));
+    UT_ASSERT(enc(&in, NULL, buf, 2, &len) != ENCODE_OK);
+
+    /* The client's row: no note from an older server (no line); the note
+     * kept through a STATUS; gone with the row. */
+    cs = clientSimAlloc();
+    UT_ASSERT(cs != NULL);
+    clientSimCreate(cs);
+    applyRecStatus(cs, 1, BOT_HOST_REC_STATE_NONE);
+    r = clientSimGetBotHostRow(cs, 1);
+    UT_ASSERT(r->brainNote == BOT_HOST_BRAIN_NOTE_SAME);
+    UT_ASSERT(r->brainNoteName[0] == '\0');
+    in.u.botHostBrainNote.idx = 1;
+    in.u.botHostBrainNote.status = BOT_HOST_BRAIN_NOTE_MISSING;
+    clientSimApplyControl(cs, &in);
+    UT_ASSERT(r->brainNote == BOT_HOST_BRAIN_NOTE_MISSING);
+    UT_ASSERT(strcmp(r->brainNoteName, "GoalHunter") == 0);
+    applyRecStatus(cs, 1, BOT_HOST_REC_STATE_NONE);
+    UT_ASSERT(r->brainNote == BOT_HOST_BRAIN_NOTE_MISSING);
+    UT_ASSERT(strcmp(r->brainNoteName, "GoalHunter") == 0);
+    memset(&gone, 0, sizeof(gone));
+    gone.type = CTRL_BOT_HOST_STATUS;
+    gone.u.botHostStatus.idx = 1;
+    clientSimApplyControl(cs, &gone);
+    UT_ASSERT(r->brainNote == BOT_HOST_BRAIN_NOTE_SAME);
+    UT_ASSERT(r->brainNoteName[0] == '\0');
+    /* A note for a row that is not there is not kept. */
+    clientSimApplyControl(cs, &in);
+    UT_ASSERT(r->brainNote == BOT_HOST_BRAIN_NOTE_SAME);
+    clientSimDestroy(cs);
+    return 0;
+}
+
 /* The lobby's time left: H:MM rounded up, "--:--" until the rate is known
  * or when no bytes came in for a window, and a new upload starts over. */
 int run_bot_host_rec_eta(void) {

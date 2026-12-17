@@ -423,6 +423,14 @@ typedef struct {
     /* Brain b's PACK_REQ was taken for the current list: a repeat is
      * dropped. */
     bool     packReqSeen[BRAIN_SYNC_MAX_BRAINS];
+    /* CTRL_BOT_HOST_BRAIN_NOTE from the host in release mode: brainNoteHave
+     * once one came (an older host never sends one). brainNote is a
+     * BOT_HOST_BRAIN_NOTE_*, brainNoteName the brain it runs. Any note but
+     * NONE says the host runs its own installed brain for a bot whose brain
+     * is not in place there. */
+    bool     brainNoteHave;
+    uint8_t  brainNote;
+    char     brainNoteName[BOT_HOST_BRAIN_NAME_LEN];
     /* The stream being sent: its brain, its bitmap, the next file to look
      * at, the piece count, and the file being read into it. */
     BrainPackWriter *packW;
