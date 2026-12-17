@@ -527,8 +527,11 @@ typedef struct {
      * holds the round's map. */
     bool     reloadOwed;
     /* The seat fell back to in-process: it goes back to a host only at the
-     * next round start or in the lobby. */
+     * next round start or in the lobby, or when the host it came back from
+     * leaves (lostHostConn). */
     bool     noReturn;
+    /* The connId of the host the seat last came back from, 0 for none. */
+    uint64_t lostHostConn;
     /* Full-view seats: the server's mines are sent to the bot connection
      * once its map download is done, a column range per tick. */
     bool     mineSeedDone;
@@ -537,8 +540,8 @@ typedef struct {
      * the token): the hosted marker in brainrec.btr names it, and the
      * host's recording file of the seat carries it too. */
     uint16_t placeGen;
-    /* Give-backs without fault (a host offers 0 slots, a player's host
-     * leaves) in the game whose start count is giveBackStarts. Kept by
+    /* Give-backs without fault (a host offers 0 slots, a host leaves) in
+     * the game whose start count is giveBackStarts. Kept by
      * botSeatReset. Past BOT_HOST_GIVE_BACK_MAX the seat stays in-process
      * to the next game, so a host cannot make the server build the brain
      * again and again. */

@@ -527,6 +527,12 @@ option's value and default is in
     numbers that show the last bot that left (no bot left within T
     seconds). A bad reading with no clean reading at all cannot count the
     bots: one bot. `-bothost-free-batch 0` gives one bot a step.
+- When a Bot Host leaves during a game, its bots go back to the server at
+  once, and from there to another Bot Host with a slot when the server is
+  over its own slots. They go one at a time, a few seconds apart, and a bot
+  that carries a pillbox or has its builder out waits until it does not. A
+  bot that came back this way more than 3 times in one
+  game stays on the server to the next game.
 - The place a bot goes to: the server first, while it is good and below its
   slots; else the Bot Host with the best score (see the even spread below
   for the score).

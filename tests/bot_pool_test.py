@@ -29,8 +29,10 @@ CHECKS (one PASS/FAIL line each)
                  servers. After it starts again (with nothing remembered)
                  all four members register again.
     3. host:     H1 is killed (no goodbye). Its bots go back to their
-                 servers. H1 is started again and both servers take it
-                 again. (A bot that runs well where it is does not move, so
+                 servers, and from there they go to H2, which has room
+                 (at least one: a bot that carries a pillbox or has its
+                 builder out does not move until it does not). H1 is
+                 started again and both servers take it again. (A bot that runs well where it is does not move, so
                  the bots H1 gets after that are those of checks 4 and 6.)
     4. server:   server B quits and starts again on the same port. Both
                  hosts connect to the new B and bots think on them there.
@@ -42,6 +44,9 @@ CHECKS (one PASS/FAIL line each)
                  H1 that was started again too.
     7. both:     a host that names server A in --servers as well, with a
                  --key that A does not have, joins A with the pool's proof.
+    8. leave:    a host that runs bots of server C is stopped (it says
+                 goodbye). Its bots go back to C, and from there at least
+                 one goes to another host, as in check 3.
 
 Usage: python tests/bot_pool_test.py --tracker-bin PATH [--build DIR]
            [--port N] [--out DIR] [--bots N]
@@ -431,13 +436,18 @@ def run_checks(run):
     came_back = all(set(backs[s.label]) >= set(had[s.label]) for s in (sa, sb)) \
         and any(had.values())
     run.say("bots back on their servers from %s: %s" % (HOSTS[0], backs))
+    on_h2 = run.wait_for(
+        "a bot of %s to think on %s" % (HOSTS[0], HOSTS[1]),
+        lambda: any(set(bots_on(s.text(), HOSTS[1])) & set(had[s.label])
+                    for s in (sa, sb)), 120)
     mark = {s.label: len(s.text()) for s in (sa, sb)}
     h1 = run.start_host(HOSTS[0], l1)
     used = run.wait_for(
         "both servers to take the new %s" % HOSTS[0],
         lambda: all(HOSTS[0] in pool_joins(s.text()[mark[s.label]:])
                     for s in (sa, sb)), 90)
-    results.append(("host", bool(gone and came_back and used)))
+    results.append(("host", bool(gone and came_back and on_h2
+                                 and used)))
 
     # 4. server: B quits and starts again on the same port
     run.say("server B quits")
@@ -506,6 +516,23 @@ def run_checks(run):
     both = run.wait_for("the host with --servers and --pool to join server A",
                         lambda: "pool-both" in pool_joins(sa.text()), 45)
     results.append(("both", bool(both)))
+
+    # 8. leave: a host that runs bots of server C says goodbye
+    quiet(run, (sc,), 10, 60)
+    gone_host = max((h1, h2), key=lambda h: len(bots_on(sc.text(), h.label)))
+    had_c = bots_on(sc.text(), gone_host.label)
+    run.say("%s is stopped; it ran bots %s of server C" %
+            (gone_host.label, had_c))
+    gone_host.stop("term")
+
+    def moved_on():
+        where = locations(sc.text())
+        return any(where[b] not in ("server", gone_host.label)
+                   and not where[b].startswith("offered") for b in had_c)
+    left_ok = run.wait_for("one of those bots to think on another host",
+                           moved_on, 120)
+    run.say("now on %s" % {b: locations(sc.text()).get(b) for b in had_c})
+    results.append(("leave", bool(had_c and left_ok)))
     return results
 
 
@@ -553,7 +580,7 @@ def main():
         print("%s: %s" % ("PASS" if ok else "FAIL", name))
         allok = allok and ok
     print("logs: %s" % a.out)
-    return 0 if allok and len(results) == 7 else 1
+    return 0 if allok and len(results) == 8 else 1
 
 
 if __name__ == "__main__":

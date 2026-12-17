@@ -2927,8 +2927,7 @@ static void botSeatReset(int s, bool noReturn) {
 }
 
 /* Seat s came back from its host by no fault of its own, by something the
- * host chose (it offers 0 slots, or a player's host left): it may go to a
- * host again at once, up to BOT_HOST_GIVE_BACK_MAX times a game. After
+ * host chose (it offers 0 slots, or it left): it may go to a host again at once, up to BOT_HOST_GIVE_BACK_MAX times a game. After
  * that it stays in-process to the next game (noReturn), since each give-
  * back makes the server build the brain.
  *
@@ -2978,9 +2977,13 @@ static void botSeatFallBack(ServerSim *sim, int s, const char *why,
     BotHostSeat *seat = &udpServer.botSeats[s];
     bool wasRemote;
     const char *hostName = "?";
+    uint64_t hostConn = 0;
 
     if (seat->state == BOT_SEAT_LOCAL) return;
-    if (seat->host >= 0) hostName = udpServer.botHosts[seat->host].name;
+    if (seat->host >= 0) {
+        hostName = udpServer.botHosts[seat->host].name;
+        hostConn = udpServer.botHosts[seat->host].connId;
+    }
     botSlotRelease(sim, s);
     wasRemote = botManagerIsRemote(sim, (BYTE)s);
     if (tellHost) botSeatSendUnassign(s);
@@ -2992,6 +2995,7 @@ static void botSeatFallBack(ServerSim *sim, int s, const char *why,
                 "[bothost] bot %d back in-process from Bot Host \"%s\" (%s)",
                 s, hostName, why);
     botSeatReset(s, true);
+    seat->lostHostConn = hostConn;
     /* A fall-back has no penalty: the seat's m stays (an overrun move
      * counts itself as voluntary after this). */
     botHostOvrMovesNote(&botHostOvrMv, s, BOT_HOST_MOVE_FORCED,
@@ -3024,13 +3028,19 @@ static void botHostDrop(ServerSim *sim, int h, const char *why) {
         if (udpServer.botSeats[s].state != BOT_SEAT_LOCAL &&
             udpServer.botSeats[s].host == h) {
             botSeatFallBack(sim, s, why, false);
-            if (hc->playerHost) {
-                /* A player's host goes when the player does, which is no
-                 * fault of the seat: it may go to another host at once, or
-                 * back to this player's host when the player rejoins (up
-                 * to BOT_HOST_GIVE_BACK_MAX times a game). */
-                botSeatGivenBack(sim, s);
-            }
+        }
+    }
+    /* A host that leaves is no fault of its seats: each may go to another
+     * host at once, or back to this one when it returns (up to
+     * BOT_HOST_GIVE_BACK_MAX times a game). Often the bots' own connections
+     * ended just before the host's, so the seats that already came back
+     * from it count too. Not for the server's own child: its bots stay in
+     * the server's process to the next game. */
+    for (s = 0; s < MAX_TANKS && !hc->localChild; s++) {
+        const BotHostSeat *seat = &udpServer.botSeats[s];
+        if (seat->state == BOT_SEAT_LOCAL && seat->noReturn &&
+            seat->lostHostConn != 0 && seat->lostHostConn == hc->connId) {
+            botSeatGivenBack(sim, s);
         }
     }
     serverBotRecHostGone(h);
@@ -6629,7 +6639,11 @@ void serverServiceBotHosts(ServerSim *sim) {
                                 "connect it; it stays in-process\n",
                         s, udpServer.botHosts[seat->host].name);
                 botSeatSendUnassign(s);
-                botSeatReset(s, true);
+                {
+                    uint64_t conn = udpServer.botHosts[seat->host].connId;
+                    botSeatReset(s, true);
+                    seat->lostHostConn = conn;
+                }
             }
             continue;
         }
