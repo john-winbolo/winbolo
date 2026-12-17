@@ -2294,3 +2294,29 @@ int run_bothost_child_stall_rule(void) {
     UT_ASSERT(s.stillMs == 0u);
     return 0;
 }
+
+/* The server's own child, joined and then dropped by the server
+ * (botHostDsChildUnlinkedStep): it is ended once its link has been down
+ * BOT_HOST_DS_CHILD_UNLINKED_MS, and a link that comes back starts the
+ * count again. */
+int run_bothost_ds_child_unlinked_rule(void) {
+    BotHostDsUnlinked u;
+    memset(&u, 0, sizeof(u));
+    UT_ASSERT(!botHostDsChildUnlinkedStep(&u, true, 1000u));
+    UT_ASSERT(!botHostDsChildUnlinkedStep(&u, false, 2000u));
+    UT_ASSERT(!botHostDsChildUnlinkedStep(&u, false,
+                                          2000u + BOT_HOST_DS_CHILD_UNLINKED_MS - 1u));
+    UT_ASSERT(botHostDsChildUnlinkedStep(&u, false,
+                                         2000u + BOT_HOST_DS_CHILD_UNLINKED_MS));
+    /* It joined again: the count starts again. */
+    UT_ASSERT(!botHostDsChildUnlinkedStep(&u, true, 40000u));
+    UT_ASSERT(!botHostDsChildUnlinkedStep(&u, false, 50000u));
+    UT_ASSERT(!botHostDsChildUnlinkedStep(&u, false, 60000u));
+    /* The 32-bit time wraps. */
+    memset(&u, 0, sizeof(u));
+    UT_ASSERT(!botHostDsChildUnlinkedStep(&u, false, 0xFFFFFF00u));
+    UT_ASSERT(!botHostDsChildUnlinkedStep(&u, false, 0x00000010u));
+    UT_ASSERT(botHostDsChildUnlinkedStep(&u, false,
+                                         0xFFFFFF00u + BOT_HOST_DS_CHILD_UNLINKED_MS));
+    return 0;
+}

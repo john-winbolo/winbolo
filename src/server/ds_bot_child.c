@@ -26,6 +26,9 @@
 #define DS_CHILD_JOIN_WAIT_MS 30000u
 /* How often the thread looks at the child. */
 #define DS_CHILD_POLL_MS 20u
+/* How often the thread asks the server whether a joined child is still
+ * linked (botHostDsChildUnlinkedStep). */
+#define DS_CHILD_LINK_CHECK_MS 500u
 /* How often a start that waits for the sandbox's folders asks again. */
 #define DS_CHILD_PREP_RETRY_MS 100u
 /* After its last stop, the thread waits at most this long for a child that
@@ -226,6 +229,8 @@ static int SDLCALL dsThreadFn(void *unused) {
      * child for this game (dsLost) and never puts them in this process. */
     bool afterCrash = false;
     const char *lostWhy = NULL;
+    BotHostDsUnlinked unlinked;
+    uint32_t linkCheckMs = 0;
     const char *why = NULL;
     (void)unused;
 
@@ -296,11 +301,13 @@ static int SDLCALL dsThreadFn(void *unused) {
             running = true;
             joined = false;
             startMs = now;
+            memset(&unlinked, 0, sizeof(unlinked));
             continue;
         }
         botHostChildClientPoll();
         {
             BotHostChildStatus st;
+            bool cutOff;
             botHostChildClientStatus(&st);
             if (st.connected && !joined) {
                 joined = true;
@@ -323,8 +330,29 @@ static int SDLCALL dsThreadFn(void *unused) {
                 dsInProcess("the child did not join the server in 30 s");
                 return 0;
             }
+            /* A joined child that the server dropped and that does not join
+             * again: its bots wait with no brain. It is ended and counts as
+             * a crash. */
+            cutOff = false;
+            if (st.running && joined &&
+                now - linkCheckMs >= DS_CHILD_LINK_CHECK_MS) {
+                bool linked;
+                linkCheckMs = now;
+                threadsWaitForMutex();
+                linked = transportUdpServerDsChildConnected();
+                threadsReleaseMutex();
+                cutOff = botHostDsChildUnlinkedStep(&unlinked, linked, now);
+            }
+            if (cutOff) {
+                fprintf(stderr, "[bothost] the server's Bot Host child "
+                                "runs but has not been linked to the "
+                                "server for %u ms: it is ended\n",
+                        (unsigned)BOT_HOST_DS_CHILD_UNLINKED_MS);
+                st.running = false;
+            }
             if (!st.running) {
-                BotHostChildEnd e = botHostChildClientEnd();
+                BotHostChildEnd e = cutOff ? BOT_HOST_CHILD_ENDED_CRASH
+                                           : botHostChildClientEnd();
                 uint32_t starts;
                 botHostChildClientStop(false);
                 running = false;

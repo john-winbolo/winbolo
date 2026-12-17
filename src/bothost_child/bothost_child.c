@@ -972,6 +972,21 @@ bool botHostChildStatusLate(uint32_t lastMs, uint32_t nowMs) {
     return (uint32_t)(nowMs - lastMs) >= BOT_HOST_CHILD_STATUS_WAIT_MS;
 }
 
+bool botHostDsChildUnlinkedStep(BotHostDsUnlinked *u, bool linked,
+                                uint32_t nowMs) {
+    if (u == NULL) return false;
+    if (linked) {
+        u->unlinked = false;
+        return false;
+    }
+    if (!u->unlinked) {
+        u->unlinked = true;
+        u->sinceMs = nowMs;
+        return false;
+    }
+    return (uint32_t)(nowMs - u->sinceMs) >= BOT_HOST_DS_CHILD_UNLINKED_MS;
+}
+
 void botHostChildStallInit(BotHostChildStall *s) {
     if (s == NULL) return;
     memset(s, 0, sizeof(*s));

@@ -704,6 +704,25 @@ BotHostDsWhere botHostDsChildWhere(const BotHostDsChildIn *in,
  * would keep every bot in its own process. */
 int botHostDsChildMax(void);
 
+/* The server's own child joined, and the server then dropped its link (it
+ * sent nothing for 5 s: a slow or suspended child, or a suspended server).
+ * Its bots are held with no brain meanwhile. A child that still runs joins
+ * again by itself after its own 5 s of silence and a 5 s wait, so it is
+ * given BOT_HOST_DS_CHILD_UNLINKED_MS to do so; after that the server ends
+ * it, and that counts as a crash (the restart rule applies). */
+#define BOT_HOST_DS_CHILD_UNLINKED_MS 30000u
+
+typedef struct {
+    bool     unlinked;  /* the link was seen down */
+    uint32_t sinceMs;   /* when it was first seen down */
+} BotHostDsUnlinked;
+
+/* One look at the link at nowMs: true when it has been down for
+ * BOT_HOST_DS_CHILD_UNLINKED_MS or more (the 32-bit time wraps). A link
+ * that is up starts the count again. */
+bool botHostDsChildUnlinkedStep(BotHostDsUnlinked *u, bool linked,
+                                uint32_t nowMs);
+
 /* Starts the child for one join; sandbox: in the file sandbox. On POSIX
  * the spawn sets SIGPIPE to SIG_IGN for the whole program, once, when it
  * was SIG_DFL: a write to a child that ended then fails with EPIPE in

@@ -1058,6 +1058,7 @@ int run_bothost_child_relay(void);
 int run_bothost_child_relay_stop_with_frames_queued(void);
 int run_bothost_child_silent_child_is_ended(void);
 int run_bothost_child_stall_rule(void);
+int run_bothost_ds_child_unlinked_rule(void);
 int run_bothost_child_machine_id(void);
 int run_bothost_child_no_unsafe(void);
 int run_bothost_child_copy_tree(void);

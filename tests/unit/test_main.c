@@ -725,6 +725,7 @@ static const UnitTestEntry s_tests[] = {
     { "bothost_child_relay_stop_with_frames_queued", run_bothost_child_relay_stop_with_frames_queued },
     { "bothost_child_silent_child_is_ended", run_bothost_child_silent_child_is_ended },
     { "bothost_child_stall_rule", run_bothost_child_stall_rule },
+    { "bothost_ds_child_unlinked_rule", run_bothost_ds_child_unlinked_rule },
     { "bothost_child_machine_id", run_bothost_child_machine_id },
     { "bothost_child_no_unsafe", run_bothost_child_no_unsafe },
     { "bothost_child_copy_tree", run_bothost_child_copy_tree },

@@ -6785,6 +6785,7 @@ set(_unit_test_names
     bothost_child_relay_stop_with_frames_queued
     bothost_child_silent_child_is_ended
     bothost_child_stall_rule
+    bothost_ds_child_unlinked_rule
     bothost_child_machine_id
     bothost_child_no_unsafe
     bothost_child_copy_tree

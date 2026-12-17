@@ -294,14 +294,14 @@ static SDL_AtomicInt embedSameServerNow;
  * Bot Host inside a client ends it at once. */
 #define BOT_HOST_BRAIN_CHUNK_BUDGET_MS 10000u
 
-/* The flag that stops a brain's code at once when the host stops; NULL
- * for the standalone host (its process just ends). */
 /* The host thread's progress count (botHostInprocProgress): one more each
  * pass of its loop and around each long step that is not stuck (a brain
  * build, the capacity query, a check of the brain files). */
 static SDL_AtomicInt hostProgress;
 static void hostProgressNote(void) { (void)SDL_AddAtomicInt(&hostProgress, 1); }
 
+/* The flag that stops a brain's code at once when the host stops; NULL
+ * for the standalone host (its process just ends). */
 #ifdef WINBOLO_BOTHOST_EMBED
 static SDL_AtomicInt *hostBuildStopFlag(void);
 #else
