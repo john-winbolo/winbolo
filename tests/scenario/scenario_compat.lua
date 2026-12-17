@@ -326,10 +326,27 @@ local function init_table_from(text)
   return t
 end
 
+-- A spawn the host refuses because it cannot find the brain fails the arena
+-- at once with "spawn refused". Without this, a build folder with no
+-- brains/GoalHunter (or no staged test brain) spawns no bot, and the arena
+-- fails later with a message about the bot's play ("the pill never went
+-- down"), which points at the bot instead of at the missing brain. The
+-- check is here and not in each arena because a spawn issued in on_setup is
+-- queued (see "roster ops inside on_setup" below): the arena only gets
+-- `true, "queued"` back and never sees the refusal itself. Only a refusal
+-- that names a brain counts; any other refusal is returned as before.
+local function spawn_checked(t)
+  local u, code, msg = raw_spawn_bot(t)
+  if u == nil and string.find(tostring(msg), "brain '", 1, true) then
+    verdict_fail("spawn refused: " .. tostring(msg))
+  end
+  return u, code, msg
+end
+
 game.spawn_bot = function(a, brain, team, mode, init, start)
   if type(a) == "table" then
     if a.brain ~= nil then a.brain = brain_name(a.brain) end
-    return raw_spawn_bot(a)
+    return spawn_checked(a)
   end
   local t = {}
   if a     ~= nil then t.name    = a     end
@@ -338,7 +355,7 @@ game.spawn_bot = function(a, brain, team, mode, init, start)
   if mode  ~= nil then t.loadout = mode  end
   if start ~= nil then t.start   = start end
   if init  ~= nil then t.init    = init_table_from(init) end
-  return raw_spawn_bot(t)
+  return spawn_checked(t)
 end
 
 -- ── roster ops inside on_setup ───────────────────────────────────────────

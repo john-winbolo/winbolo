@@ -35,13 +35,18 @@
 --   fix (refit_standcover_g45_on): p0 places no pill next to #6, and p0 does
 --     not die.
 --
+-- SETUP_NO_WATER is pinned off (cfg=SETUP_NO_WATER=false). That knob
+-- (fcede69d6, Dec 16) moves p0's setup point, so the blitz blocker went to
+-- (125,144) instead of (125,142) and no pill went down next to #6: the
+-- case was not shown. With the knob off the blocker goes to (125,142) again.
+--
 -- Clock: game.tick() counts 100 a second (engine tick, 6,000 = 1 min).
 -- Brain t is half the game tick (3,000 = 1 min).
 --
 -- GATE: ticks=2200 bots=0 ai=yesfull gametype=open seed=12149145
 -- GATE: print2=BLITZ_BLOCKER
 
-local TOKENS = "cfg=TEST_FORCE_GOAL=attack_pill:125:138;cfg=BLITZ_BLOCKER_STANDING_COVER=false"
+local TOKENS = "cfg=TEST_FORCE_GOAL=attack_pill:125:138;cfg=BLITZ_BLOCKER_STANDING_COVER=false;cfg=SETUP_NO_WATER=false"
 local WANT   = "bug"          -- "bug" or "fix"
 local TAG    = "STANDCOVER"
 
