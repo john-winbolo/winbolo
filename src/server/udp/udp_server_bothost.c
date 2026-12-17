@@ -4038,6 +4038,7 @@ bool serverBotHostCodeIsCustom(void) {
 
 void serverBotPoolFillUpdate(ServerSim *sim, BotPoolServerUpdate *u) {
     ServerState st;
+    uint16_t held;
     int s, h, n, freeHosts = 0;
 
     memset(u, 0, sizeof(*u));
@@ -4065,8 +4066,11 @@ void serverBotPoolFillUpdate(ServerSim *sim, BotPoolServerUpdate *u) {
             u->botsPool++;
         }
     }
-    n = (int)serverSimHeldBotSeats(sim);
-    u->botsHeld = (uint8_t)(n > 255 ? 255 : n);
+    /* One bit for each seat. */
+    held = serverSimHeldBotSeats(sim);
+    for (s = 0; s < MAX_TANKS; s++) {
+        if (held & (1u << s)) u->botsHeld++;
+    }
     n = serverBotHostServerSlots(sim);
     u->ownSlots = (uint8_t)(n < 0 ? 0 : n > 255 ? 255 : n);
     for (h = 0; h < MAX_BOT_HOSTS; h++) {
