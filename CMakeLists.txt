@@ -1069,8 +1069,9 @@ option(WINBOLO_BOTHOST_ALLOW_FULL_MAP
 option(WINBOLO_HIDE_CLIENT_BOT_HOST_MSG
     "Hide the lobby line and newswire message of the client's own Bot Host" OFF)
 # The whole Bot Hosts list in the lobby: every host's row, its slot box and
-# this computer's "runs bots" line. ON hides it; the opt-out box stays, and
-# System Info still shows each bot's host.
+# this computer's "runs bots" line. ON hides it; the Max bots setting in
+# Settings stays (0 runs no Bot Host on this computer), and System Info
+# still shows each bot's host.
 option(WINBOLO_HIDE_LOBBY_BOT_HOSTS
     "Hide the Bot Hosts list in the lobby (System Info keeps it)" OFF)
 
