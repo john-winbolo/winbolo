@@ -894,7 +894,7 @@ static int botHostRowEffSlots(const ClientBotHostRow *r, bool isServer) {
 }
 
 /* The group's one-line header: "Bot Hosts: 3 (bsmt, Lenovo, laptop,
- * server) - 4 of 7 slots used". The names are cut with "..." when the line
+ * server)". The names are cut with "..." when the line
  * is wider than avail (or the names are longer than a message string), so
  * it never wraps. */
 static void botHostSummaryLine(int count, const char *names, int used,
@@ -935,8 +935,9 @@ static void botHostSummaryLine(int count, const char *names, int used,
  * line. */
 static const ImVec4 kOwnNameColor(1.0f, 1.0f, 0.4f, 1.0f);
 
-/* The server's row: "Max bots: 6" as plain text, or the Server max bots
- * box while this player may change it. */
+/* The server's line: "Server max bots: 6" as plain text, or the Server
+ * max bots box while this player may change it (the same box as in the
+ * Server Settings). */
 static void renderBotHostServerLimits(ClientSim *cs, int myPlayerNum,
                                       int used, int slots) {
     ClientServerBotSlots sb;
@@ -970,7 +971,7 @@ static void renderBotHostServerLimits(ClientSim *cs, int myPlayerNum,
                         langGetTextFmt(STR_DLGLOBBY_SERVER_BOT_SLOTS_TIP, &ma),
                         sizeof(tip));
         }
-        botHostLabelValue(langGetText(STR_DLGLOBBY_BOTHOST_MAX_LABEL), value,
+        botHostLabelValue(langGetText(STR_DLGLOBBY_SERVER_BOT_SLOTS), value,
                           tip);
     }
     /* The same orange warning as a Bot Host row's: the server runs more
@@ -1053,6 +1054,12 @@ static void renderBotHostGroup(ClientSim *cs, int myPlayerNum) {
 
         MessageArgs args = {};
         const bool isServer = (idx == CLIENT_BOT_HOST_SERVER_ROW);
+        /* The server has no row line, only "Server max bots: N". */
+        if (isServer) {
+            renderBotHostServerLimits(cs, myPlayerNum, (int)r->used,
+                                      botHostRowEffSlots(r, true));
+            continue;
+        }
         switch (isServer ? 0xFF : r->state) {
             case 0xFF:
                 SDL_strlcpy(args.string2,
@@ -1116,27 +1123,20 @@ static void renderBotHostGroup(ClientSim *cs, int myPlayerNum) {
         args.number = r->used;
         args.number2 = botHostRowEffSlots(r, isServer);
 
-        /* The row: "Laptop: ready, 2 bots running, up to 4". A Bot Host
-         * row from a server with dynamic slots shows the host's name and
-         * the bots it runs ("Laptop: 2 bots running"), with the state
-         * after it while the host is not ready. No row has a mouse-over,
-         * and no row names its bots. */
+        /* The row: the host's name ("Laptop"), with its state after it
+         * while the host is not ready ("Laptop (syncing 40%)"). The Bot
+         * Hosts group is about room for bots: no row says how many bots
+         * it runs or whose they are, and no row has a mouse-over. */
         char line[512];
-        SDL_strlcpy(line, langGetTextFmt(STR_DLGLOBBY_BOTHOST_ROW_FMT, &args),
-                    sizeof(line));
+        SDL_strlcpy(line, args.string1, sizeof(line));
         const bool limits = !isServer && r->rowLimitsHave;
-        if (limits) {
-            SDL_strlcpy(line,
-                        langGetTextFmt(STR_DLGLOBBY_BOTHOST_ROW_BOTS_FMT, &args),
-                        sizeof(line));
-            if (r->state != BOT_HOST_SYNC_READY ||
-                r->recState == BOT_HOST_REC_STATE_UPLOADING ||
-                r->recState == BOT_HOST_REC_STATE_MERGING ||
-                r->recState == BOT_HOST_REC_STATE_LOWDISK) {
-                SDL_strlcat(line, " (", sizeof(line));
-                SDL_strlcat(line, args.string2, sizeof(line));
-                SDL_strlcat(line, ")", sizeof(line));
-            }
+        if (r->state != BOT_HOST_SYNC_READY ||
+            r->recState == BOT_HOST_REC_STATE_UPLOADING ||
+            r->recState == BOT_HOST_REC_STATE_MERGING ||
+            r->recState == BOT_HOST_REC_STATE_LOWDISK) {
+            SDL_strlcat(line, " (", sizeof(line));
+            SDL_strlcat(line, args.string2, sizeof(line));
+            SDL_strlcat(line, ")", sizeof(line));
         }
         /* A host that shares its computer: "same computer as ...", with
          * no ping. */
@@ -1248,13 +1248,6 @@ static void renderBotHostGroup(ClientSim *cs, int myPlayerNum) {
          * bots go to the server or another row. */
         if (!isServer && !sameComputer && (limits || ownRow)) {
             renderBotHostLimits(idx, r, ownRow);
-        }
-        /* The server's row: its Server max bots, as a box while this
-         * player may change it (the same box as in the Server Settings),
-         * else as plain text. */
-        if (isServer) {
-            renderBotHostServerLimits(cs, myPlayerNum, (int)r->used,
-                                      args.number2);
         }
     }
     /* Max slots 0 stops this computer's Bot Host, so the server has no row
