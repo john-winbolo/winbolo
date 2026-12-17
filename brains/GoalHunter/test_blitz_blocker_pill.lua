@@ -1705,5 +1705,66 @@ do
         sq1 and string.format("(%d,%d)", sq1.mx, sq1.my) or (rej1 and rej1[1] and rej1[1].why or why1))
 end
 
+print("15. ally line: a spot the arbitration rejected is no line (BLITZ_BLOCKER_OWN_GO_EXEMPT, 2026-12-17)")
+do
+  -- Arena qr_dead_pill_shell t=2408: pill T (140,125), the commander p0's
+  -- standoff (134.67,120.94), its square (139,125). p1 offered
+  -- (134.83,120.74), 0.26 from p0: BLITZ_ARB_REJECT reason=clash, so p1
+  -- repicks and never fires from there. p1's line still refused the square
+  -- (why=blitz_line_p1), and the late re-pick cancelled why=no_time.
+  local SQ = require("squad")
+  local TX, TY = 140, 125
+  local OX, OY = 134.67, 120.94
+  -- p1's spot here is due west of T, so the shell walk stand-in runs
+  -- through (139,125) (the arena's (134.83,120.74) needed the map's walls
+  -- and the LOS margin).
+  local P1X, P1Y = 133.50, 125.50
+  local MX, MY = 139, 125
+  local w = new_world()
+  local stx, sty = BB.setup_point(TX, TY, OX, OY)
+  local line = { fx = P1X, fy = P1Y, pmx = TX, pmy = TY, who = "p1", pn = 1 }
+  local function pick(knob, rej)
+    local k0, s0 = C.BLITZ_BLOCKER_OWN_GO_EXEMPT, C.BLITZ_BLOCKER_STANDING_COVER
+    C.BLITZ_BLOCKER_OWN_GO_EXEMPT, C.BLITZ_BLOCKER_STANDING_COVER = knob, true
+    local sq, why, rj = BB.pick_square({ world = w, pmx = TX, pmy = TY,
+      tank_fx = OX, tank_fy = OY, spot_fx = OX, spot_fy = OY, setup_fx = stx, setup_fy = sty,
+      wallset = {}, members = {}, cands = { { mx = MX, my = MY } },
+      lines = { line }, arb_rejects = rej, now = 2408 })
+    C.BLITZ_BLOCKER_OWN_GO_EXEMPT, C.BLITZ_BLOCKER_STANDING_COVER = k0, s0
+    local got = sq and string.format("(%d,%d)", sq.mx, sq.my) or (rj and rj[1] and rj[1].why or why)
+    return sq, got
+  end
+  -- Arbitration side: the rejected spot is kept with its tick.
+  local st = { _blitz_arb_rej = { t = 2408, spots = { [1] = { fx = P1X, fy = P1Y } } } }
+  local rej = SQ.arb_rejected_spots(st, 2408, 0)
+  check("arb_rejected_spots: p1's spot, same tick", rej and rej[1] and rej[1].fx == P1X)
+  check("arb_rejected_spots: next tick still fresh", SQ.arb_rejected_spots(st, 2409, 0) ~= nil)
+  check("arb_rejected_spots: two ticks old = none", SQ.arb_rejected_spots(st, 2410, 0) == nil)
+  check("spot_rejected: same spot (4dp round trip)", SQ.spot_rejected(rej, 1, 133.5000, 125.5000) == true)
+  check("spot_rejected: p1 now offers a new spot = not rejected", SQ.spot_rejected(rej, 1, 133.50, 119.50) == false)
+  check("spot_rejected: another ally = not rejected", SQ.spot_rejected(rej, 2, P1X, P1Y) == false)
+  -- Soldier side: the commander's brj broadcast.
+  AS.set_handshake(0, 2400, "brj", "1:[133.5000,125.5000]")
+  local srej = SQ.arb_rejected_spots({ squad_cmdr = 0 }, 2408, 3)
+  check("arb_rejected_spots: a soldier reads the commander's brj",
+        srej and srej[1] and math.abs(srej[1].fx - P1X) < 1e-9 and math.abs(srej[1].fy - P1Y) < 1e-9)
+  AS.set_handshake(0, 2400, "brj", nil)
+
+  local sq_a, got_a = pick(true, nil)
+  check("no reject: p1's line refuses (139,125) why=blitz_line_p1",
+        sq_a == nil and got_a == "blitz_line_p1", got_a)
+  local sq_b, got_b = pick(true, rej)
+  check("knob on, p1's spot rejected: (139,125) picked",
+        sq_b ~= nil and sq_b.mx == MX and sq_b.my == MY, got_b)
+  local sq_c, got_c = pick(false, rej)
+  check("knob off, p1's spot rejected: still refused why=blitz_line_p1", sq_c == nil and got_c == "blitz_line_p1", got_c)
+  local sq_d, got_d = pick(true, { [1] = { fx = 133.50, fy = 119.50 } })
+  check("knob on, an old reject for another p1 spot: still refused why=blitz_line_p1",
+        sq_d == nil and got_d == "blitz_line_p1", got_d)
+  local sq_e, got_e = pick(true, { [2] = { fx = P1X, fy = P1Y } })
+  check("knob on, p2 rejected (not p1): p1's line still refuses why=blitz_line_p1",
+        sq_e == nil and got_e == "blitz_line_p1", got_e)
+end
+
 print(string.format("\n%d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)

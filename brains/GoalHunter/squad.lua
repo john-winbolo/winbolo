@@ -998,7 +998,7 @@ function M.blitz_shot_lines_raw(state, world, now, self_pn)
     local fx, fy = M.parse_bes(bes)
     if fx then
       lines[#lines + 1] = { fx = fx, fy = fy,
-                            pmx = pmx, pmy = pmy, who = "p" .. tostring(pn) }
+                            pmx = pmx, pmy = pmy, who = "p" .. tostring(pn), pn = pn }
     end
   end
   for pn, slot in ally_state.iter_active(now, C.SQUAD_ALLY_MAX_AGE or 1750) do
@@ -1324,6 +1324,50 @@ function M.blitz_arbitrate(state, info, now, self_pn)
   state.squad_blitz_roster = roster
   state.squad_blitz_reject = (#rlist > 0) and table.concat(rlist, ";") or nil
   state.squad_blitz_accept = (#alist > 0) and table.concat(alist, ",") or nil
+  -- C.BLITZ_BLOCKER_OWN_GO_EXEMPT (2026-12-17): the rejected spots of this
+  -- pass, stamped with the tick, for our own blocker pick (arb_rejected_spots).
+  local rspots = nil
+  for _, p in ipairs(parts) do
+    if p.pn ~= self_pn and p.fx and reject[p.pn] then
+      rspots = rspots or {}
+      rspots[p.pn] = { fx = p.fx, fy = p.fy }
+    end
+  end
+  state._blitz_arb_rej = rspots and { t = now, spots = rspots } or nil
+end
+
+-- M.arb_rejected_spots(state, now, self_pn) -> { [pn] = {fx, fy} } or nil
+--   The ally spots the commander's arbitration rejected (C.BLITZ_BLOCKER_OWN_GO_EXEMPT,
+--   arena qr_dead_pill_shell t=2408). The soldier must repick, so it never
+--   fires from that spot. On the commander: its own last pass, only when it
+--   ran this tick or the tick before. On a soldier: the commander's brj
+--   broadcast (ally_state drops it after HS_KEEP_TICKS.brj). A reader matches
+--   the spot to the ally's current bes (spot_rejected), so an old reject never
+--   hides a spot the ally offers now.
+function M.arb_rejected_spots(state, now, self_pn)
+  local own = state._blitz_arb_rej
+  if own and now - own.t <= 1 and now >= own.t then return own.spots end
+  local cmdr = state.squad_cmdr
+  if not cmdr or cmdr == self_pn then return nil end
+  local brj = ally_state.get_key(cmdr, "brj")
+  if not brj or brj == "" then return nil end
+  local out = nil
+  for entry in string.gmatch(brj, "[^;]+") do
+    local pn, fx, fy = entry:match("^(%d+):%[(%-?[%d.]+),(%-?[%d.]+)%]$")
+    if pn then
+      out = out or {}
+      out[tonumber(pn)] = { fx = tonumber(fx), fy = tonumber(fy) }
+    end
+  end
+  return out
+end
+
+-- M.spot_rejected(rej, pn, fx, fy) -> true when rej (arb_rejected_spots)
+--   names ally pn at this spot. 0.01 tile: the spot round-trips as a 4dp
+--   float string (the same tolerance read_cmdr_brj uses).
+function M.spot_rejected(rej, pn, fx, fy)
+  local r = rej and pn and rej[pn]
+  return r ~= nil and fx ~= nil and math.abs(r.fx - fx) < 0.01 and math.abs(r.fy - fy) < 0.01
 end
 
 -- If our commander's brj reject list names us, flag a repick (closer tank
