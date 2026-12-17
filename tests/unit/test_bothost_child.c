@@ -2167,7 +2167,7 @@ int run_bothost_child_bundle_program_path_cleaned(void) {
     botHostChildCleanPath(exe, sizeof(exe));
     UT_ASSERT(strcmp(exe, dir) == 0);
     SDL_strlcpy(small, "/tmp/..", sizeof(small));
-    botHostChildCleanPath(small, 2);
+    botHostChildCleanPath(small, 1);
     UT_ASSERT(strcmp(small, "/tmp/..") == 0);
     return 0;
 #endif
