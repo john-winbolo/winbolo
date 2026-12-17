@@ -1383,7 +1383,7 @@ static const LangEntry langTable[] = {
     {1187, "Language:"},
     {1188, "Existing message-log entries won't change language until they're regenerated."},
 
-    /* Hosted multiplayer / NAT traversal — Phase 1-4 networking work */
+    /* Hosted multiplayer / NAT traversal */
     {1189, "Requires port forwarding for non-LAN players to join. (Coming: automatic NAT setup.)"},
     {1190, "Failed to load map from server"},
     {1191, "Error starting server"},

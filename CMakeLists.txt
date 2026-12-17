@@ -1044,11 +1044,12 @@ option(BOLO_PORTMAP "Enable UPnP/NAT-PMP automatic port mapping" ON)
 
 # The Bot Host inside each client (bothost_embed.h) runs only the stock
 # brains installed with the game. ON: it never takes brain code from a
-# server. It runs a server's bot only when the server's brain is the same,
-# file for file, as this install, and only with the init tokens on the
-# list in bot_host_guard.h. OFF: a server may send its own brain code, and
-# the player is asked on each join before any of it runs. The standalone
-# WinBoloBotHost is not changed by this option.
+# server. On a -bothost-code official server it runs the brains of its own
+# install; on a custom one it runs a bot only when the server's brain is the
+# same, file for file, as this install. Either way it takes only the init
+# tokens on the list in bot_host_guard.h. OFF: a server may send its own
+# brain code, and the player is asked on each join before any of it runs.
+# The standalone WinBoloBotHost is not changed by this option.
 option(WINBOLO_BOTHOST_OFFICIAL_ONLY
     "Client Bot Host runs only the brains installed with the game" ON)
 
@@ -1413,7 +1414,7 @@ add_executable(WinBoloIOS MACOSX_BUNDLE
     # The lobby and gamefront.c call the Bot Host inside the client; iOS
     # runs no bots, so it takes the stubs (bothost_embed.h).
     src/bothost/bothost_embed_stub.c
-    # bothost_optout.c is the Max slots and Server bot slots text the lobby
+    # bothost_optout.c is the Max bots and Server max bots text the lobby
     # reads and saves; it has no system calls, so every client compiles it.
     src/bothost/bothost_optout.c
     src/client_frontend/client_frontend_connect.c
@@ -1983,7 +1984,7 @@ if(WB_VOICEDEBUG)
 endif()
 
 # Fuzzing: libFuzzer targets over the wire parsers and the server packet
-# dispatcher (hardening plan §1.2). Linux + Clang only. This is a DEDICATED
+# dispatcher. Linux + Clang only. This is a DEDICATED
 # build config, not mixed with a normal build: when ON, the whole build is
 # instrumented with AddressSanitizer + libFuzzer coverage. Normal MSVC/GCC
 # builds never set WB_FUZZ, so they are untouched. The WB_FUZZ define is
@@ -3743,11 +3744,6 @@ add_test(NAME gym.events
 set_tests_properties(gym.events PROPERTIES TIMEOUT 120)
 
 # ---------------------------------------------------------------------------
-# gym_batch_test (Phase 0 determinism baseline)
-# ---------------------------------------------------------------------------
-
-
-# ---------------------------------------------------------------------------
 # lua_strip — generic tool: strips named call-statement patterns from Lua
 # source files and syntax-checks the result via luaL_loadfile.
 # Brains use this to produce a debug-free opt/ copy; see each brain's
@@ -5081,7 +5077,7 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_brain_code_limit.c
     tests/unit/test_bothost_child_limits.c
     tests/unit/test_bothost_child_spawn.c
-    # A Bot Host's slots: Max slots (0 runs no bot on this computer) and its
+    # A Bot Host's slots: Max bots (0 runs no bot on this computer) and its
     # saved value, the 0-slot report, the server giving the bots back, and
     # the dynamic slots (the raise rule, the reserve, carry, KEEL, the
     # limits on the wire, the owner-only change).

@@ -175,7 +175,7 @@ int run_lobby_add_bot_past_host_capacity(void) {
 }
 
 /* ================================================================
- * The lobby's Server bot slots (LST_SERVER_BOT_SLOTS)
+ * The lobby's Server max bots (LST_SERVER_BOT_SLOTS)
  * ================================================================ */
 static CmdResult apply_server_bot_slots(ServerSim *sim, int senderSlot,
                                         const uint8_t *value, uint8_t len) {

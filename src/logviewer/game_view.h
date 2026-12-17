@@ -23,7 +23,7 @@
  *   Wires the live game's renderers (mapview.c +
  *   sdl3draw_status.c) to the logviewer's replayed state so
  *   recorded WBM logs render pixel-identical to live game
- *   footage. Phase D of plans/ctrailer.md.
+ *   footage.
  *
  *   game_view.c sees the bolo-side type names (screen,
  *   screenTanks, etc. via mapview.h) and so cannot include
@@ -48,7 +48,7 @@ void lv_drawGameViewSetup(int zoomFactor);
 void lv_drawGameViewTeardown(void);
 
 /* Returns the active zoom factor (1..4) while game view is up, or 0
- * when game view is inactive. Used by the Phase E zoom selector to
+ * when game view is inactive. Used by the zoom selector to
  * elide a no-op teardown+setup when the user picks the active zoom. */
 int  lv_drawGameViewGetZoom(void);
 

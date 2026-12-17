@@ -60,7 +60,7 @@
  * there only when the host's pack request for its brain asked for no file. */
 #define BRAIN_PACK_CAP_OFFICIAL_ONLY 0x02u
 /* Sent again with the other bits when the host drops a download (its
- * player set Max slots 0): the server drops the files it was sending
+ * player set Max bots 0): the server drops the files it was sending
  * that host and the pack requests it holds. */
 #define BRAIN_PACK_CAP_RESET    0x04u
 /* The host takes bots that see the whole map (an AI level other than

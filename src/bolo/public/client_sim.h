@@ -201,13 +201,13 @@ typedef struct {
     bool    machineZero;
     uint8_t slotOverride;
     bool    slotLocked;
-    /* The slot floor from the same event: the lowest Max slots the row may
+    /* The slot floor from the same event: the lowest Max bots the row may
      * be set to now (its bots less the room the other places have for
      * them), and the bots it runs. 0 and 0 from an older server. */
     uint8_t slotFloor;
     uint8_t slotFloorBots;
     /* CTRL_BOT_HOST_ROW_LIMITS: rowLimitsHave once the server sends one
-     * (an older server never does). limitCeiling: the row's Max slots;
+     * (an older server never does). limitCeiling: the row's Max bots;
      * limitReserve: the free CPU percent it tries to keep; limitFits: the
      * slots its CPU estimate says fit while it keeps that free, 0xFF
      * before the first reading. limitLess: the top of the host brain's
@@ -1577,7 +1577,7 @@ bool        clientSimGetAlliesInTrees(const ClientSim *cs);
  * back false until the first event arrives, and false plays every sound
  * centred, which is the classic behaviour. */
 bool        clientSimGetPositionalSound(const ClientSim *cs);
-/* The lobby's Server bot slots (CTRL_SERVER_BOT_SLOTS): value is the
+/* The lobby's Server max bots (CTRL_SERVER_BOT_SLOTS): value is the
  * number in use and recommended the CPU test's, each 0..16, -1 for none
  * (no cap) or -2 while the test runs; locked when -botcapacity set it.
  * False, and *out untouched, until a server sends one (an older server
@@ -1895,8 +1895,8 @@ bool     clientSimLobbyScriptSettingsSupported(const ClientSim *cs);
 
 /* Spectator feed drain — the session uses these to pull the captured seed and
  * the ordered forward records the bulk sink reassembled while connected as a
- * tankless spectator. The raw bytes are translated/fed to the decoder in a
- * later slice; this slice only captures and exposes them.
+ * tankless spectator. The bytes are raw: these only capture and expose them,
+ * and the caller feeds them to the decoder.
  *
  * One forward record handed back by clientSimSpectatorPopRecord: the server's
  * 9-byte transport header is already stripped. payload is owned by the caller

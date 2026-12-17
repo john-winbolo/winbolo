@@ -114,7 +114,7 @@ typedef struct ClientSpecRecordNode {
 } ClientSpecRecordNode;
 
 /* Per-connection spectator feed buffer. The bulk sink captures the one seed
- * blob (the delayed ring keyframe, raw — translated in a later slice) and the
+ * blob (the delayed ring keyframe, raw) and the
  * ordered forward records that follow it, both off CHANNEL_BULK; the spectator
  * session drains them via the clientSimSpectator* accessors. Empty (all NULL/0)
  * until a spectator connect populates it; freed on teardown. */
@@ -216,7 +216,7 @@ struct ClientSim {
     ShellSnapshot serverShellSnaps[MAX_SNAPSHOT_SHELLS];
     int         serverShellCount;
 
-    /* Client-side predicted shells (Phase 4 of client-prediction) */
+    /* Client-side predicted shells */
     PredictedShell predictedShells[MAX_PREDICTED_SHELLS];
     int         predictedShellCount;
 
@@ -1351,7 +1351,7 @@ BOLO_STATIC_ASSERT(offsetof(struct ClientSim, sim) == 0,
  * branch of CTRL_LOBBY_MAP_CHANGE reads the bound server through
  * clientSimGetBoundServerSim; clientSimConnectLocal{,Passive} record
  * the binding via clientSimSetBoundServerSim. clientSimSetConnectErrorReason
- * is the single writer used by both connect paths and (Phase 2) the UDP
+ * is the single writer used by both connect paths and the UDP
  * JOIN_REJECT handler. */
 void                    clientSimSetBoundServerSim(ClientSim *cs, struct ServerSim *sim);
 struct ServerSim       *clientSimGetBoundServerSim(const ClientSim *cs);

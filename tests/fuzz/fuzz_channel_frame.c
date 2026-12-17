@@ -16,9 +16,7 @@
  * parsed segments feed, not just the parse. The mux is reinitialised per input
  * for determinism (a fresh sequence space each run).
  *
- * This is the architecture plan's A.5 follow-up: the hand-written codec
- * channelRecvFrame is the residue codegen did not cover, and it is net-new
- * attack surface the queue-era fuzz targets never reached.
+ * channelRecvFrame is hand-written: the wire codegen does not cover it.
  */
 #include <stddef.h>
 #include <stdint.h>

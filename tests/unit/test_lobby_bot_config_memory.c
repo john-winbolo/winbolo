@@ -528,8 +528,8 @@ int run_lobby_bot_config_memory_open_game_start_mode(void) {
                       bcm_open_game_start_mode);
 }
 
-/* Andrew: "turtle bots should only go in open OR if the last bot you added
- * IN THAT LOBBY was a turtle bot". Single player's base is the saved
+/* A bot starts in Turtle only on Open, or when the last bot added by hand
+ * in that lobby was a Turtle bot. Single player's base is the saved
  * "Chosen Mode" pref, which outlives the lobby it was picked in, so a Turtle
  * base must not start a Tournament bot in Turtle. The saved level is kept.
  * A Turtle pick made by hand in THIS lobby still reaches the next Add Bot,

@@ -1,5 +1,5 @@
 /*
- * A Bot Host's slots: Max slots, the offer, and the same-computer stop
+ * A Bot Host's slots: Max bots, the offer, and the same-computer stop
  * (bothost_optout.h).
  */
 #include <stdio.h>
@@ -30,7 +30,7 @@ void botHostMaxFormat(int max, char *out, size_t outSize) {
 }
 
 int serverBotSlotsParse(const char *text) {
-    /* The same text rule as Max slots, with no pick for "Auto". */
+    /* The same text rule as Max bots, with no pick for "Auto". */
     int v = botHostMaxParse(text);
     if (v < 0) return SERVER_BOT_SLOTS_AUTO;
     return v > SERVER_BOT_SLOTS_TOP ? SERVER_BOT_SLOTS_TOP : v;

@@ -99,7 +99,7 @@ void serverSimMapSkipVotesReset(ServerSim *sim) {
 }
 
 /* ----------------------------------------------------------------------
- * In-game vote system (back-to-lobby + surrender). See docs/voting_plan.md.
+ * In-game vote system (back-to-lobby + surrender).
  *
  * The state machine lives entirely on the server; clients are mirror-only.
  * Wire format: PACKET_GAME_VOTE_TOGGLE in, PACKET_GAME_VOTE_STATE out.

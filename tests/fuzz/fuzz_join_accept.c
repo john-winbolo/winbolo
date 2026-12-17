@@ -1,4 +1,4 @@
-/* JOIN_ACCEPT fuzz target (hardening plan §1.2).
+/* JOIN_ACCEPT fuzz target.
  *
  * The join handshake was a coverage blind spot — the snapshot target sets
  * joinState=CONNECTED and never enters it — yet the audit found a real bug

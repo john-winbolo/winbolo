@@ -1196,7 +1196,7 @@ int run_bot_host_machine_codec(void);
 int run_bot_host_machine_join_wait(void);
 int run_bot_host_same_server_codec(void);
 int run_bot_host_same_server_stop(void);
-/* A Bot Host's slots: Max slots and the dynamic slots
+/* A Bot Host's slots: Max bots and the dynamic slots
  * (test_bot_host_optout.c). */
 int run_bot_host_optout_slots_codec(void);
 int run_bot_host_optout_give_back(void);

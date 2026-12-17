@@ -10,8 +10,8 @@
 /*********************************************************
  * Name:          playername_validate.h
  * Purpose:       Player-name validation, normalization, and
- *                comparison primitives.  See plans/playername.md
- *                Phase 2 for the rule set.
+ *                comparison primitives.  The rules are in
+ *                playername_validate.c (validateCommon).
  *********************************************************/
 
 #ifndef WINBOLO_PLAYERNAME_VALIDATE_H
@@ -45,8 +45,8 @@ typedef enum {
  *            the 63-byte wire cap plus terminator.
  * `err`    — optional; receives the failure reason on a `false` return.
  *
- * Returns true on success, false on rejection.  Rules and order are
- * documented in plans/playername.md (Phase 2).  This is the strict
+ * Returns true on success, false on rejection.  The rules and their
+ * order are in validateCommon (playername_validate.c).  This is the strict
  * (non-verified) variant: the `-unverified` suffix is rejected.
  */
 bool playerNameValidate(const char *in, char *out, size_t outSize,
@@ -54,7 +54,7 @@ bool playerNameValidate(const char *in, char *out, size_t outSize,
 
 /*
  * Same as playerNameValidate, but allows the `-unverified` suffix.  Used
- * for the verified-WBN exception in Phase 5.  Wired by callers as needed.
+ * for a player verified with WinBolo.net.
  */
 bool playerNameValidateForVerified(const char *in, char *out, size_t outSize,
                                    PlayerNameValidationError *err);

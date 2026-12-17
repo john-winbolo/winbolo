@@ -294,7 +294,7 @@ int  botHostPlaceBadBatch(BotHostPlaceHost *hosts, int n, int smallSlots,
 
 /* ---- The lowest slots a place may be set to (the slot floor) ----------
  *
- * A place (the server, or a Bot Host's Max slots) may be set lower than
+ * A place (the server, or a Bot Host's Max bots) may be set lower than
  * the bots it runs now only when the other places have room for the
  * bots over the new value. Room is what rule 1 above counts as room: each
  * other open place's slots less its bots, 0 when it has none free. The
@@ -314,7 +314,7 @@ bool botHostSlotFloorRefuses(int value, int floor, int cur);
 
 /* Dynamic slots stop at the chosen limit (-bothost-dynamic-above-limit 0):
  * no place's live limit goes above its chosen limit (the lobby's Server
- * bot slots or Max slots, or Auto: the brain's answer). The one exception
+ * max bots or Max bots, or Dynamic: the brain's answer). The one exception
  * is when the bots of the game do not fit: the open places' chosen limits,
  * with the bots on the places that are not open, are fewer than the game's
  * bots. Then botHostDynCapExtra gives the bots that have no room, one at a
@@ -923,7 +923,7 @@ bool botHostOverWarnStep(BotHostOverWarn *w, int serverBots, int serverSlots,
 void botHostOverCount(const BotHostPlaceHost *raw, int n, int serverSlots,
                       int child, int *bots, int *slots);
 /* ChildSlots: the slots the server's own child Bot Host may be given. The
- * lobby's Server bot slots count the bots on the server's computer, the
+ * lobby's Server max bots count the bots on the server's computer, the
  * server's process and the child together, so the child gets what it
  * offers but never more than serverSlots (4 slots and a child that offers
  * 11: 4). serverSlots < 0 (not known yet): what it offers. */

@@ -38,7 +38,7 @@ void fillAndPublishPlayerJoin(ServerSim *sim, BYTE slot);
 
 /* A person who joins a running round is put on a side of their own: the
  * lowest team id nobody is on and no rejoin record holds
- * (serverSimFreeTeam), or no team when every id has somebody (#424, D3). A
+ * (serverSimFreeTeam), or no team when every id has somebody (#424). A
  * rejoin is a join and takes the same path; only the pills and bases that
  * are neutral now come back. A rejoiner whose old team has nobody on it
  * goes straight back onto it, because the rejoin record held the number. A

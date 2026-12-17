@@ -11,11 +11,11 @@
  * not used again: the host starts again only with a new ticket, which the
  * server makes for each new connection (a rejoin).
  *
- * The player's Max slots (bothost_optout.h) is the host's own setting
+ * The player's Max bots (bothost_optout.h) is the host's own setting
  * (botHostEmbedSetMax). Max 0 (botHostMaxRunsHost) means "I host no bots
  * here": the host (child or thread) does not start, and a running one
  * stops the normal way, so the server takes its bots back. The ticket is
- * not blocked: set back to Auto or a number, the host starts with it on
+ * not blocked: set back to Dynamic or a number, the host starts with it on
  * the next call.
  *
  * The host runs as a child process (WinBoloBotHost --embed-child,
@@ -433,8 +433,8 @@ void botHostEmbedService(struct ClientSim *cs) {
     }
     if (embedSettings.disabled) return;
     if (!botHostMaxRunsHost(botHostEmbedGetMax())) {
-        /* Max slots 0: no host. The ticket stays usable for a later
-         * Auto or number. */
+        /* Max bots 0: no host. The ticket stays usable for a later
+         * Dynamic or number. */
         embedStopNow(true, "the player set Max slots 0");
         embedHaveTicket = false;
         return;

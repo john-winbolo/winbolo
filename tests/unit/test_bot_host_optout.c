@@ -1,5 +1,5 @@
 /*
- * A Bot Host's slots: the lobby's Max slots of a player's own Bot Host
+ * A Bot Host's slots: the lobby's Max bots of a player's own Bot Host
  * (Max 0 runs no bot on this computer) and the dynamic slots of each
  * place (start, ceiling and live limit).
  *
@@ -20,7 +20,7 @@
  *      host that shares another computer. The client's built-in host
  *      stops on it (0 slots), only for the server's kind; a new join runs
  *      it again.
- *   5. bot_host_max_saved: Max slots from and to its saved text, the
+ *   5. bot_host_max_saved: Max bots from and to its saved text, the
  *      ceiling and the offer, and the client config keeps it in a section
  *      that does not go to WinBolo.net.
  *   6. bot_host_dyn_raise_rule: a live limit goes up by up to the raise
@@ -45,7 +45,7 @@
  *      stop that or ask for an overrun move, and the under-reserve rule
  *      and the row's fit work. With dynamic slots off too (KEEL) the probe
  *      does nothing, as before.
- *  14. bot_host_server_slots_saved: the lobby's Server bot slots from and
+ *  14. bot_host_server_slots_saved: the lobby's Server max bots from and
  *      to its saved text ("Auto" is no pick, a number above 16 is 16), and
  *      the client config keeps the single player key and the hosted game
  *      key apart, in the section that does not go to WinBolo.net.
@@ -302,9 +302,9 @@ int run_bot_host_same_server_stop(void) {
 }
 
 /* ================================================================
- * 5. Max slots, saved
+ * 5. Max bots, saved
  * ================================================================ */
-/* Max slots 0 means "I host no bots here": the Bot Host inside a client
+/* Max bots 0 means "I host no bots here": the Bot Host inside a client
  * does not start (botHostEmbedService), and gives no same-computer answer
  * (onMachineSalt). Auto and 1 to 16 run it. */
 int run_bot_host_max_zero_no_host(void) {
@@ -447,7 +447,7 @@ int run_bot_host_max_saved(void) {
     return 0;
 }
 
-/* 14. The lobby's Server bot slots, saved. */
+/* 14. The lobby's Server max bots, saved. */
 int run_bot_host_server_slots_saved(void) {
     char path[1024], buf[32], sp[32], mp[32];
     char *body;

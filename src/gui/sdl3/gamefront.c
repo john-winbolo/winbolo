@@ -353,7 +353,7 @@ int gameFrontLineOfSight       = LINE_OF_SIGHT_STOCK;
 static bool gameFrontShowTutorialButton = TRUE;
 
 /* Persisted BCP-47 language code (e.g. "en", "de", "pt-br"). Empty
- * string means the user has not picked one yet — Phase 5 startup runs
+ * string means the user has not picked one yet — startup runs
  * langAutoDetect() in that case. */
 static char gameFrontLanguageCode[32] = "";
 
@@ -3087,9 +3087,8 @@ bool gameFrontSetDlgState(openingStates newState) {
             clientFrontTellScenarioPlayer(spServerSim,
                                           clientSimGetMyPlayerNum(humanSim));
             threadsReleaseMutex();
-            /* Phase 2 leaves the legacy spHumanSubHandle field unset —
-             * the auto-subscriber registered by connect lives inside
-             * the ClientSim. Phase 4 deletes the field. */
+            /* spHumanSubHandle stays unset: the auto-subscriber
+             * registered by connect lives inside the ClientSim. */
             spHumanSubHandle = SUBSCRIBER_HANDLE_INVALID;
             if (gameFrontRemeber) clientSimSetMyLastPlayerName(humanSim, gameFrontName);
             /* Set up networking state after ClientSim is fully initialized */
@@ -3108,7 +3107,7 @@ bool gameFrontSetDlgState(openingStates newState) {
               clientSimSetInLobby(humanSim, true);
               clientSimSetNetStatus(humanSim, netLobby);
               clientSimSetMapDownloadComplete(humanSim, true);
-              /* The lobby's Server bot slots box opens on the player's
+              /* The lobby's Server max bots box opens on the player's
                * last single player pick. */
               gameFrontApplySavedServerBotSlots(spServerSim,
                                                 SERVER_BOT_SLOTS_SP_PREFS_KEY);
@@ -4899,7 +4898,7 @@ bool gameFrontSetupServer(void) {
     serverSimScenarioApplyLobbyRules(spServerSim);
     threadsReleaseMutex();
   }
-  /* The host's last Server bot slots pick for a hosted game. */
+  /* The host's last Server max bots pick for a hosted game. */
   gameFrontApplySavedServerBotSlots(spServerSim, SERVER_BOT_SLOTS_PREFS_KEY);
 #ifdef WINBOLO_CPU_SPEED_TEST
   /* The host bot capacity, as the dedicated server finds it: without it the
@@ -5005,7 +5004,7 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
   prefsGetString("SETTINGS", "UDP Port", def, buff, FILENAME_MAX);
   gameFrontMyUdp = atoi(buff);
 
-  /* The Max slots of this computer's Bot Host (the lobby's own Bot Host
+  /* The Max bots of this computer's Bot Host (the lobby's own Bot Host
    * row); a missing key is the brain's answer. */
   prefsGetString(BOT_HOST_MAX_PREFS_SECTION, BOT_HOST_MAX_PREFS_KEY, "Auto",
                  buff, FILENAME_MAX);
