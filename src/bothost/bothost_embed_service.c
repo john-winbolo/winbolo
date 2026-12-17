@@ -74,6 +74,7 @@ static uint8_t embedRestartTicket[BOT_HOST_TICKET_LEN];
 static bool embedHaveRestartTicket = false;
 /* What the host is told, kept for a child started later. */
 static int embedMaxNow = BOT_HOST_MAX_AUTO;
+static int embedReserveNow = 0;
 static bool embedRecordNow = false;
 /* The last start found no sandbox: it said so in its own line. */
 static bool embedStartNoBots = false;
@@ -243,6 +244,18 @@ void botHostEmbedSetMax(int max) {
     embedMaxNow = max;
     botHostInprocSetMax(max);
     if (embedWhere == EMBED_CHILD) botHostChildClientSetMax(max);
+}
+
+void botHostEmbedSetReserve(int pct) {
+    pct = pct > 0 ? botHostReserveClamp(pct) : 0;
+    embedReserveNow = pct;
+    botHostInprocSetReserve(pct);
+    /* Kept for a child that starts later, and sent to a running one. */
+    botHostChildClientSetReserve(pct);
+}
+
+int botHostEmbedGetReserve(void) {
+    return embedReserveNow;
 }
 
 void botHostEmbedConsentAnswer(bool yes) {

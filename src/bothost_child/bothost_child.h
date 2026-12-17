@@ -51,7 +51,9 @@
  *
  * The game and the child talk in lines of text:
  *   game to child (stdin):  "ticket <hex>", "max <n>" (Max slots: -1 for
- *                           the brain's answer, 0 to 16), "consent 0|1",
+ *                           the brain's answer, 0 to 16), "reserve <n>"
+ *                           (Keep CPU free, 5 to 75; 0: none picked),
+ *                           "consent 0|1",
  *                           "quit"; in the sandbox also "cpu <idle>
  *                           <total>" once a second, and "saltanswer
  *                           <salt hex> <hash hex>|none" for each
@@ -721,6 +723,10 @@ bool botHostChildClientActive(void);
 /* The last status the child sent; running is false once it ended. */
 void botHostChildClientStatus(BotHostChildStatus *out);
 void botHostChildClientSetMax(int max);
+/* The player's Keep CPU free (0: none): sent to a running child as a
+ * "reserve N" line, and kept for a child that starts later, which gets it
+ * after its first lines. */
+void botHostChildClientSetReserve(int pct);
 void botHostChildClientConsent(bool yes);
 
 /* How the child ended (valid when botHostChildClientActive and the status

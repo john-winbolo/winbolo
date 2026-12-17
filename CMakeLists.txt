@@ -2307,6 +2307,9 @@ bolo_apply_include_rules(winbolonet_client runtime_only)
 set(CLIENT_SOURCES
     src/bolo/transport_udp_client.c
     src/bolo/nat_portmap.c
+    # The host bot capacity of a game this client hosts, as WinBoloDS finds
+    # its own: the lobby CPU speed test and the bot brain's answer.
+    src/server/server_bot_capacity.c
     # The Bot Host inside the client: bothost_main.c built a second time.
     src/bothost/bothost_embed.c src/bothost/bothost_embed_service.c
     src/bothost/bothost_optout.c
@@ -6725,6 +6728,8 @@ set(_unit_test_names
     bot_host_ping_gap
     bot_host_remote_seat_stays_bot
     bot_host_server_stop_takes_bots_back
+    bot_host_hosted_game_takes_player_hosts
+    bot_host_hosted_game_sends_player_ticket
     bot_host_lobby_lowered_slots_move_bound_bots
     bot_host_fit_info_kept_while_nothing_changes
     bot_host_fit_info_none_without_host
@@ -6811,6 +6816,7 @@ set(_unit_test_names
     bot_host_place_keep_oil_rig
     bot_host_place_keep_lag_join
     bot_host_sysinfo_empty_hosts
+    bot_host_list_hidden_without_bots
     bot_host_sync_no_bots
     bot_host_sync_zero_slots
     bot_host_sync_stall
@@ -6872,6 +6878,10 @@ set(_unit_test_names
     bot_host_lag_codec
     bot_host_rec_bytes_codec
     bot_host_rec_eta
+    bot_host_brain_note_codec
+    bot_host_release_brain_pick
+    bot_host_release_placement
+    bot_host_release_default_brain_only
     bot_timing_codec
     bot_timing_client_copy
     bot_host_machine_addr
@@ -6892,6 +6902,8 @@ set(_unit_test_names
     bot_host_max_saved
     bot_host_server_slots_saved
     bot_host_max_zero_no_host
+    bot_host_reserve_clamp
+    bot_host_reserve_choice
     bot_host_dyn_raise_rule
     bot_host_dyn_under_reserve
     bot_host_dyn_carry
@@ -7066,6 +7078,7 @@ set(_unit_test_names
     brainrec_print2_host_too_big
     brainrec_host_print2_only_placed_bots
     bot_host_machine_keeps_zero_without_answer
+    bot_host_server_reserve_row
     brain_limit_open_loop_stopped
     brain_limit_chunk_pcall_loop_stopped
     brain_limit_jit_state_restored

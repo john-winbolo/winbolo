@@ -423,8 +423,8 @@ STR_DLGLOBBY_SPECTATORS_FMT=Spectators ({number}):
 
 # Lobby list of the Bot Hosts that run the server's bots. Header ({number} =
 # hosts); a row ({string1} = host name, {string2} = its state, {number} = bots
-# it runs, {number2} = the slots it has); the states
-STR_DLGLOBBY_BOTHOST_ROW_FMT={string1}: {string2}, {number} of {number2} slots
+# it runs, {number2} = the most it runs); the states
+STR_DLGLOBBY_BOTHOST_ROW_FMT={string1}: {string2}, {number} bots running, up to {number2}
 STR_DLGLOBBY_BOTHOST_CONNECTED=connected
 STR_DLGLOBBY_BOTHOST_SYNCING_FMT=syncing {number}%
 STR_DLGLOBBY_BOTHOST_READY=ready
@@ -434,31 +434,40 @@ STR_DLGLOBBY_BOTHOST_REC_LOWDISK=not recording: low disk
 STR_DLGLOBBY_BOTHOST_REC_MERGING=merging recordings
 STR_DLGLOBBY_BOTHOST_REC_UPLOAD_ETA_FMT=uploading recordings {number}%, {number2} of {number3} bots, {string1} left
 
+# A Bot Host row's second line when the server sends no brain code and
+# the host runs a brain of its own ({string1} = the brain it runs): its
+# installed copy differs from the server's, or the server's brain is not
+# installed there
+STR_DLGLOBBY_BOTHOST_BRAIN_DIFFERS_FMT=Runs its installed {string1}: a different version from the server's.
+STR_DLGLOBBY_BOTHOST_BRAIN_MISSING_FMT=Runs its installed {string1}: the server's brain is not installed.
+STR_DLGLOBBY_BOTHOST_FITS_FMT=Up to {number} bots can be run at full strength
+STR_DLGLOBBY_BOTHOST_MAX_DYNAMIC_FMT=Dynamic ({number})
+STR_DLGLOBBY_BOTHOST_MAX_DYNAMIC_TIP=Number of bots run may change depending on CPU available
+STR_DLGLOBBY_BOTHOST_RESERVE_LABEL=Keep CPU free
+STR_DLGLOBBY_BOTHOST_RESERVE_TIP=Bots are added only while this much CPU stays free. Higher keeps your game smoother; lower runs more bots.
+STR_DLGLOBBY_BOTHOSTS_INTRO=Computers that run this game's bots.
+
 # The Bot Host inside this client: the lobby line under the Bot Host rows
 # ({number} = bots it runs now, {number2} = bots it can run), and the
 # newswire line when the count changes ({number} = bots it runs now)
 STR_DLGLOBBY_CLIENT_BOTHOST_FMT=This computer runs {number} of the server's bots (room for {number2})
 STR_CLIENT_BOTHOST_NEWS_FMT=This computer now runs {number} of the server's bots for this game
 
-# The server's own row at the bottom of the lobby's Bot Host rows: its
-# name, and what it shows in place of the brain file state
-STR_DLGLOBBY_BOTHOST_SERVER_NAME=Server
-STR_DLGLOBBY_BOTHOST_SERVER_STATE=runs bots itself
-
-# The lobby's Server bot slots row (Server Settings), and a Bot Host row that
+# The lobby's Server max bots row (Server Settings), and a Bot Host row that
 # gets 0 slots because it shares its computer with the server or another
 # host, with its slot box
-STR_DLGLOBBY_SERVER_BOT_SLOTS=Server bot slots
-STR_DLGLOBBY_SERVER_BOT_SLOTS_OVER=More than the {number} slots this server's CPU test recommends. Bots on the server may think slower and play worse.
+STR_DLGLOBBY_SERVER_BOT_SLOTS=Server max bots
+STR_DLGLOBBY_SERVER_BOT_SLOTS_OVER=More than the {number} bots this server's CPU test recommends. Bots on the server may think slower and play worse.
 STR_DLGLOBBY_SERVER_BOT_SLOTS_LOCKED=Set by -botcapacity on the server
 STR_DLGLOBBY_SERVER_BOT_SLOTS_NONE=No limit
 STR_DLGLOBBY_SERVER_BOT_SLOTS_MEASURING=CPU test running
 STR_DLGLOBBY_SERVER_BOT_SLOTS_TIP=How many bots the server runs in its own process. Its CPU test recommends {number}.
-STR_DLGLOBBY_BOTHOST_SAME_SERVER={string1}: same computer as the server (0 slots)
-STR_DLGLOBBY_BOTHOST_SAME_HOST={string1}: same computer as {string2} (0 slots)
+STR_DLGLOBBY_BOTHOST_SAME_SERVER={string1}: same computer as the server
+STR_DLGLOBBY_BOTHOST_SAME_HOST={string1}: same computer as {string2}
 STR_DLGLOBBY_BOTHOSTS_NOTE=Bots move between hosts by lag and free CPU.
-STR_DLGLOBBY_BOTHOST_MAX_LABEL=Max slots
-STR_DLGLOBBY_BOTHOST_MAX_OVER=More than the {number} slots this computer's CPU estimate says fit. Its bots may think slower and play worse.
+STR_DLGLOBBY_BOTHOSTS_TOTAL_FMT=Total max bots: {number}
+STR_DLGLOBBY_BOTHOST_MAX_LABEL=Max bots
+STR_DLGLOBBY_BOTHOST_MAX_OVER=Bots might run at degraded performance
 STR_DLGLOBBY_BOTHOST_MAX_OWN_TIP=The most of the server's bots this computer runs. The server starts it lower and adds bots while the computer has free CPU. Saved on this computer for later games. 0 runs no bot here.
 STR_DLGLOBBY_BOTHOST_MAX_PLAYER_TIP=The most bots this player's computer runs. Only that player can change it.
 STR_DLGLOBBY_BOTHOST_MAX_DEDICATED_TIP=The most bots this Bot Host runs. Set by --slots-max on the Bot Host.
@@ -3425,20 +3434,20 @@ STR_LV_BOTHOST_RULE_TRIAL=trial
 
 # The dedicated server's newswire line when it runs more bots than its own
 # slots and no Bot Host can take one (-bothost-enforce-server-limit):
-# {string1} = the bots it runs, {string2} = its slots
-STR_BOTHOST_OVER_SLOTS=The server is running {string1} bots but has only {string2} bot slots. Bots might play worse.
+# {string1} = the bots it runs, {string2} = the most it has room for
+STR_BOTHOST_OVER_SLOTS=The server is running {string1} bots but has room for only {string2}. Bots might play worse.
 # The lobby reject toast's line for an Add Bot onto a new team that the
 # map's scenario does not allow
 STR_DLGLOBBY_REJECT_SCENARIO_TEAM=The map's scenario does not allow new teams
-# The single player lobby's Server bot slots box (the bots of this
+# The single player lobby's Server max bots box (the bots of this
 # computer): its mouse-over line and the line above the recommendation
 STR_DLGLOBBY_LOCAL_BOT_SLOTS_TIP=How many bots this computer runs. Its CPU test recommends {number}.
-# The Settings dialog's Network tab: the Bot Host Max slots row, its
-# mouse-over line and its "Auto" item
-STR_DLGSETTINGS_BOTHOST_MAX=Bot Host max slots
-STR_DLGSETTINGS_BOTHOST_MAX_TIP=The most of a server's bots this computer runs while you play on it. Auto: the bot brain's answer for this computer. 0: this computer hosts no bots, and its Bot Host does not start. The same setting as the lobby's Max slots box.
-STR_DLGSETTINGS_BOTHOST_MAX_AUTO=Auto
-STR_DLGLOBBY_LOCAL_BOT_SLOTS_OVER=More than the {number} slots this computer's CPU test recommends. Bots may think slower and play worse.
+# The Settings dialog's Network tab: the Bot Host max bots row, its
+# mouse-over line and its "Dynamic" item
+STR_DLGSETTINGS_BOTHOST_MAX=Bot Host max bots
+STR_DLGSETTINGS_BOTHOST_MAX_TIP=The most of a server's bots this computer runs while you play on it. Dynamic: the number of bots run may change depending on CPU available. 0: this computer hosts no bots, and its Bot Host does not start. The same setting as the lobby's Max bots box.
+STR_DLGSETTINGS_BOTHOST_MAX_AUTO=Dynamic
+STR_DLGLOBBY_LOCAL_BOT_SLOTS_OVER=More than the {number} bots this computer's CPU test recommends. Bots may think slower and play worse.
 # The lobby's Bot Host row of a player's computer when the server sent no
 # name: the player's number, or a plain name when that is not known
 STR_DLGLOBBY_BOTHOST_PLAYER_NAME=Player {number}
@@ -3542,16 +3551,15 @@ STR_DLGLOBBY_SLOTS_LESS=Less capacity: bots play a little weaker (tiers 7-9).
 STR_DLGLOBBY_SLOTS_LIMITED=Limited capacity: bots play much weaker (tier 6 and lower).
 
 # The lobby's Bot Hosts group header, closed by default ({number} = Bot Hosts,
-# {string1} = their names, the server's row as the word below, {number2} =
-# slots used, {number3} = slots in all)
-STR_DLGLOBBY_BOTHOSTS_SUMMARY_FMT=Bot Hosts: {number} ({string1}) - {number2} of {number3} slots used
+# {string1} = their names, the server's row as the word below)
+STR_DLGLOBBY_BOTHOSTS_SUMMARY_FMT=Bot Hosts: {number} ({string1})
 STR_DLGLOBBY_BOTHOSTS_SUMMARY_SERVER=server
 STR_DLGSETTINGS_HOSTING_BOTHOSTS_GROUP=Bot Hosts
 STR_DLGSETTINGS_HOSTING_BOTHOSTS=Bot Host addresses
 STR_DLGSETTINGS_HOSTING_BOTHOSTS_TIP=The WinBoloBotHost programs on other computers that may run the bots of a game you host. Type ip[:port] entries split by commas, for example 192.168.0.130,192.168.0.58:27510. The port is the Bot Host's listen port (27510 when you leave it out). Your game asks these Bot Hosts for free slots when it starts, after each game and when a player joins an empty lobby. Empty: no Bot Hosts. The change applies to the next game you host.
 STR_DLGSETTINGS_HOSTING_BOTHOSTS_BAD=Not used:
 STR_DLGSETTINGS_HOSTING_BOTHOSTCODE=Bot Host brains
-STR_DLGSETTINGS_HOSTING_BOTHOSTCODE_TIP=Official: no brain file goes to a Bot Host. A bot runs on a Bot Host only when that computer has the same brain installed, file for file. Custom: the Bot Hosts download the brain files of this computer.
+STR_DLGSETTINGS_HOSTING_BOTHOSTCODE_TIP=Official: no brain file goes to a Bot Host. Each Bot Host runs the brain installed on its own computer, and the lobby says when that brain is not the same as this computer's. Custom: the Bot Hosts download the brain files of this computer.
 STR_DLGSETTINGS_HOSTING_BOTHOSTCODE_OFFICIAL=Official
 STR_DLGSETTINGS_HOSTING_BOTHOSTCODE_CUSTOM=Custom
 STR_DLGSETTINGS_HOSTING_BOTHOSTCODE_LOCKED=This build of WinBolo runs only official brains on Bot Hosts, so Custom is not available.

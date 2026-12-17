@@ -1439,6 +1439,10 @@ bool gameFrontSetupServer(void)               { return FALSE; }
 /* The page's own server: a practice game's (or the tutorial's), from its
  * creation in gameFrontWasmStart to gameFrontEnd. */
 bool gameFrontHasLocalServer(void)            { return wasmServerSim != NULL; }
+/* The web client hosts no game, so it has no hosted server to measure or to
+ * keep CPU free for. */
+void gameFrontPollHostedBotCapacity(void)     { }
+void gameFrontApplyOwnServerReserve(void)     { }
 
 /* Lobby/host helpers the in-game lobby pulls in now that it renders in the
  * web build (C6). Host-only / Steam / persistence features that are inert in
