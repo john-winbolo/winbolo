@@ -356,10 +356,17 @@ function M.pick_square(ctx)
       if go_test(pt[1], pt[2], pmx, pmy, base, world, nil) then own_go[#own_go + 1] = pt end
     end
   end
+  -- C.BLITZ_BLOCKER_OWN_GO_EXEMPT (Andrew 2026-12-17, arena
+  -- qr_dead_pill_shell t=2408): an ally line whose spot the commander's
+  -- arbitration rejected (ctx.arb_rejects, squad.arb_rejected_spots) is no
+  -- line: that ally must repick and never fires from it. Only the spot it
+  -- still offers now counts as rejected (squad.spot_rejected).
+  local arb_rej = C.BLITZ_BLOCKER_OWN_GO_EXEMPT and ctx.arb_rejects or nil
   local ally_lines = nil
   if ctx.lines then
     for _, ln in ipairs(ctx.lines) do
-      if ln.who ~= "self" then
+      if ln.who ~= "self"
+         and not (arb_rej and require("squad").spot_rejected(arb_rej, ln.pn, ln.fx, ln.fy)) then
         ally_lines = ally_lines or {}
         ally_lines[#ally_lines + 1] = ln
       end
@@ -857,6 +864,9 @@ function M.update(state, world, info, goal, pmx, pmy, now)
       -- is tested in pick_square with the GO gate instead.
       lines = C.BLITZ_BLOCKER_STANDING_COVER
               and require("squad").blitz_shot_lines(state, world, now, self_pn) or nil,
+      -- C.BLITZ_BLOCKER_OWN_GO_EXEMPT: the ally spots arbitration rejected.
+      arb_rejects = C.BLITZ_BLOCKER_STANDING_COVER and C.BLITZ_BLOCKER_OWN_GO_EXEMPT
+                    and require("squad").arb_rejected_spots(state, now, self_pn) or nil,
       now = now })
     bk = bk or { pn = info.player_number }
     goal._bbk = bk
