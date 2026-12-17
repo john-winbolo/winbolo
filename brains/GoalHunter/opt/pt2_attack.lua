@@ -910,6 +910,12 @@ local function finish(a, inp, res, cost)
       for _, w in ipairs(kept) do bg.walls[#bg.walls + 1] = w end
     end
   end
+  -- BLITZ_BLOCKER_STANDING_COVER (2026-12-16): the pick builds nothing and
+  -- the standing cover on its A ray meets the need. The blitz blocker reads
+  -- this (blitz_blocker.lua) and builds nothing at this standoff.
+  if #(b.plan or {}) == 0 and b.have and b.need and b.have >= b.need then
+    goal._pt2.standing = { cx = b.cx, cy = b.cy, have = b.have, need = b.need }
+  end
   -- PT2_REUSE_EXISTING_BLOCKERS (2026-12-06): the pick builds nothing, so
   -- its cover stands now and every plan that builds ranked below it
   if inp.reuse_blockers and #(b.plan or {}) == 0 and _G._PRINT2_ENABLED then
