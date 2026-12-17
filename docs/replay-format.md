@@ -187,7 +187,7 @@ Selected event types (see the `logitem` enum for the complete list):
 | 71 | `log_PlayerLag` | One player's network lag: RTT and the rewind the server used (below) |
 | 72 | `log_OverrunStats` | The server's tick timing and each bot's overruns, as the console's overrun lines print them (below) |
 | 73 | `log_BotHostData` | What the bot placement measured and chose for each host: probes, free CPU readings and decisions (below). Only with `-record-bothost-data` |
-| 74 | `log_BuilderCheck` | What the server tested when a shell's blast came near a builder who was out, and what it found (below). In the `.wbv` only, never in the spectator stream. Code 73 is reserved for `log_BotHostData` |
+| 74 | `log_BuilderCheck` | What the server tested when a shell's blast came near a builder who was out, and what it found (below). In the `.wbv` only, never in the spectator stream |
 | 75 | `log_SlowTick` | One server frame that took more than 20 ms, or started late, and the time of each of its parts (below) |
 | 76 | `log_Pause` | A pause of the AI players or of the whole game began, or a single player game was stopped: what, who and why (below) |
 | 77 | `log_Resume` | That pause ended: what, who, why and how long it lasted (below) |

@@ -614,12 +614,11 @@ static bool sandboxHere(void) {
         return false;
     }
 #if defined(__APPLE__)
-    printf("    (the macOS sandbox is not tested here)\n");
-    return false;
+    printf("    (the macOS sandbox)\n");
 #else
     printf("    (Landlock ABI %d; -1: not Linux)\n", botHostChildLandlockAbi());
-    return true;
 #endif
+    return true;
 }
 
 /* The sandbox the game would give: the program's folder read, the read
@@ -942,20 +941,69 @@ int run_bothost_child_relay(void) {
     return 0;
 }
 
-int run_bothost_child_machine_id(void) {
-    char exe[1024], exeDir[1024], root[1024], idDir[1100], log[1200];
-    char out[2048], line[BOT_HOST_CHILD_LINE_MAX], hex[80], want[80];
-    static char lines[BOT_HOST_CHILD_MACHINE_LINES][BOT_HOST_CHILD_LINE_MAX];
-    uint8_t id[MACHINE_ID_LEN], s1[MACHINE_SALT_LEN], s2[MACHINE_SALT_LEN];
-    uint8_t hash[MACHINE_HASH_LEN];
-    char s1hex[40], s2hex[40];
+/* The child fills the relay pipe with OPEN and CLOSE pairs for one socket
+ * and is then killed, so frames are still in the pipe when the relay is
+ * stopped. The poller has ended by then and no closing socket becomes free
+ * again; the reader must leave at its next frame, not wait on each OPEN, so
+ * botHostRelayStop returns at once. */
+int run_bothost_child_relay_stop_with_frames_queued(void) {
+    char exe[1024], exeDir[1024], root[1024], log[1200];
     BotHostChildSandbox sb;
     BotHostChildProc *p;
-    int code = 99, n, i;
+    BotHostRelay *r;
+    uint32_t start, took;
+    int code = 0;
 
     UT_ASSERT_MSG(childExePath(exe, sizeof(exe)),
                   "no WinBoloBotHost: build it first");
     if (!sandboxHere()) return 0;
+    UT_ASSERT(bolo_net_init() == 0);
+    exeDirOf(exe, exeDir, sizeof(exeDir));
+    UT_ASSERT(makeTestDir("relaystop", root, sizeof(root)));
+    SDL_snprintf(log, sizeof(log), "%s/child.log", root);
+    UT_ASSERT(prepareSandbox(&sb, exeDir, NULL, NULL));
+    {
+        const char *a[] = { "--test-relay-churn", "100000", NULL };
+        p = spawnTest(exe, a, &sb, log);
+        UT_ASSERT(p != NULL);
+    }
+    r = botHostRelayStart(p, "127.0.0.1", 9);
+    UT_ASSERT(r != NULL && botHostRelayRunning(r));
+    /* The pipe fills while the reader works through the first pairs. */
+    SDL_Delay(500);
+    UT_ASSERT_MSG(botHostChildAlive(p, &code),
+                  "the child ended before the relay stopped (exit %d)", code);
+    botHostChildKill(p);
+    start = (uint32_t)SDL_GetTicks();
+    botHostRelayStop(r);
+    took = (uint32_t)SDL_GetTicks() - start;
+    botHostChildFree(p);
+    printf("    the relay stopped in %u ms with frames queued\n",
+           (unsigned)took);
+    UT_ASSERT_MSG(took < 2000u,
+                  "botHostRelayStop took %u ms with frames queued",
+                  (unsigned)took);
+    removeTestDir(root);
+    return 0;
+}
+
+int run_bothost_child_machine_id(void) {
+    char exe[1024], exeDir[1024], root[1024], idDir[1100], log[1200];
+    char out[2048], line[BOT_HOST_CHILD_LINE_MAX], hex[80], want[80];
+    char reply1[BOT_HOST_CHILD_LINE_MAX], reply2[BOT_HOST_CHILD_LINE_MAX];
+    char idHex[2 * MACHINE_ID_LEN + 1];
+    uint8_t id[MACHINE_ID_LEN], s1[MACHINE_SALT_LEN], s2[MACHINE_SALT_LEN];
+    uint8_t s3[MACHINE_SALT_LEN];
+    uint8_t hash[MACHINE_HASH_LEN], got[MACHINE_HASH_LEN];
+    char s1hex[40], s2hex[40], s3hex[40];
+    BotHostChildSandbox sb;
+    BotHostChildProc *p;
+    int code = 99, asks = 0;
+    bool inSandbox;
+    const char *c;
+
+    UT_ASSERT_MSG(childExePath(exe, sizeof(exe)),
+                  "no WinBoloBotHost: build it first");
     exeDirOf(exe, exeDir, sizeof(exeDir));
     UT_ASSERT(makeTestDir("machine", root, sizeof(root)));
     SDL_snprintf(idDir, sizeof(idDir), "%s/id", root);
@@ -967,26 +1015,58 @@ int run_bothost_child_machine_id(void) {
     UT_ASSERT(machineIdInit());
     UT_ASSERT(machineIdGet(id));
     UT_ASSERT(machineRandomBytes(s1, sizeof(s1)) &&
-              machineRandomBytes(s2, sizeof(s2)));
-    /* The game answered s2 before: the child must not answer it again. */
+              machineRandomBytes(s2, sizeof(s2)) &&
+              machineRandomBytes(s3, sizeof(s3)));
+    /* The game answered s2 before: the child gets no answer for it. */
     UT_ASSERT(machineIdAnswerSalt(s2, hash));
     botHostChildTicketHex(s1, sizeof(s1), s1hex, sizeof(s1hex));
     botHostChildTicketHex(s2, sizeof(s2), s2hex, sizeof(s2hex));
+    botHostChildTicketHex(s3, sizeof(s3), s3hex, sizeof(s3hex));
+    botHostChildTicketHex(id, sizeof(id), idHex, sizeof(idHex));
     machineIdHashSalt(id, s1, hash);
     botHostChildTicketHex(hash, sizeof(hash), want, sizeof(want));
 
-    UT_ASSERT(prepareSandbox(&sb, exeDir, NULL, NULL));
+    /* The game's side. It gives the hash for a new salt, none for a salt
+     * it answered, none when the child is over its limit, and no reply to
+     * a damaged line. No reply holds the id. */
+    SDL_snprintf(line, sizeof(line), "saltask %s", s1hex);
+    UT_ASSERT(botHostChildSaltReply(line, true, reply1, sizeof(reply1)));
+    UT_ASSERT(botHostChildSaltAnswerParse(reply1, s1, got));
+    UT_ASSERT(memcmp(got, hash, sizeof(hash)) == 0);
+    UT_ASSERT(!botHostChildSaltAnswerParse(reply1, s2, got));
+    UT_ASSERT(strstr(reply1, idHex) == NULL);
+    /* The game keeps the salt: no program here answers it again. */
+    UT_ASSERT(!machineIdAnswerSalt(s1, got));
+    SDL_snprintf(line, sizeof(line), "saltask %s", s2hex);
+    UT_ASSERT(botHostChildSaltReply(line, true, reply2, sizeof(reply2)));
+    UT_ASSERT(strstr(reply2, " none") != NULL);
+    UT_ASSERT(!botHostChildSaltAnswerParse(reply2, s2, got));
+    SDL_snprintf(line, sizeof(line), "saltask %s", s3hex);
+    UT_ASSERT(botHostChildSaltReply(line, false, out, sizeof(out)));
+    UT_ASSERT(strstr(out, " none") != NULL);
+    /* Refused over the limit, so the salt was not answered or kept. */
+    UT_ASSERT(machineIdAnswerSalt(s3, got));
+    UT_ASSERT(!botHostChildSaltReply("saltask 1234", true, out, sizeof(out)));
+    UT_ASSERT(!botHostChildSaltReply("salt x", true, out, sizeof(out)));
+
+    /* The child's side: in the sandbox where this test can use it, else
+     * without. It is given no id: it writes "saltask" and takes the
+     * game's line as the answer. */
+    inSandbox = sandboxHere();
+    if (inSandbox) UT_ASSERT(prepareSandbox(&sb, exeDir, NULL, NULL));
     {
         const char *a[] = { "--test-salt", NULL };
-        p = spawnTest(exe, a, &sb, log);
+        p = spawnTest(exe, a, inSandbox ? &sb : NULL, log);
         UT_ASSERT(p != NULL);
     }
-    n = botHostChildMachineLines(lines, BOT_HOST_CHILD_MACHINE_LINES);
-    UT_ASSERT_MSG(n >= 2, "%d machine lines", n);
-    for (i = 0; i < n; i++) UT_ASSERT(botHostChildWriteLine(p, lines[i]));
     SDL_snprintf(line, sizeof(line), "ask %s", s1hex);
     UT_ASSERT(botHostChildWriteLine(p, line));
+    UT_ASSERT(botHostChildWriteLine(p, reply1));
     SDL_snprintf(line, sizeof(line), "ask %s", s2hex);
+    UT_ASSERT(botHostChildWriteLine(p, line));
+    UT_ASSERT(botHostChildWriteLine(p, reply2));
+    /* s1 again: the child answers no salt twice, and does not ask. */
+    SDL_snprintf(line, sizeof(line), "ask %s", s1hex);
     UT_ASSERT(botHostChildWriteLine(p, line));
     UT_ASSERT(botHostChildWriteLine(p, "end"));
     UT_ASSERT(readUntilEnd(p, out, sizeof(out), 30000, &code));
@@ -997,13 +1077,9 @@ int run_bothost_child_machine_id(void) {
     /* The same answer as the game: the server sees one computer. */
     UT_ASSERT_MSG(strstr(out, hex) != NULL, "want [%s]", hex);
     UT_ASSERT(strstr(out, "answer none") != NULL);
-    SDL_snprintf(line, sizeof(line), "salt %s", s1hex);
-    UT_ASSERT_MSG(strstr(out, line) != NULL, "no [%s]", line);
-    SDL_snprintf(line, sizeof(line), "salt %s", s2hex);
-    UT_ASSERT(strstr(out, line) == NULL);
-    /* The game keeps the salt the child answered. */
-    machineIdNoteSalt(s1);
-    UT_ASSERT(!machineIdAnswerSalt(s1, hash));
+    for (c = out; (c = strstr(c, "saltask ")) != NULL; c += 8) asks++;
+    UT_ASSERT_MSG(asks == 2, "%d saltask lines", asks);
+    UT_ASSERT(strstr(out, idHex) == NULL);
     setEnv("WINBOLO_MACHINE_ID_DIR", NULL);
     removeTestDir(root);
     return 0;
@@ -1389,9 +1465,11 @@ int run_bothost_child_copy_wanted(void) {
     return 0;
 }
 
+#ifdef __linux__
 static bool hasLine(const char *out, const char *line) {
     return strstr(out, line) != NULL;
 }
+#endif
 
 int run_bothost_child_seccomp(void) {
 #ifndef __linux__
@@ -1950,5 +2028,233 @@ int run_bothost_ds_child_idle_keep(void) {
     UT_ASSERT(!gone);
     UT_ASSERT(!rec);
     UT_ASSERT(!bad);
+    return 0;
+}
+
+/* The child's log is never opened through a symbolic link. The game and
+ * the dedicated server open it outside every sandbox, so a link left at
+ * its name must not send the child's output into the file the link names,
+ * nor empty that file. */
+#ifndef _WIN32
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
+int run_bothost_child_log_no_link(void) {
+#ifdef _WIN32
+    printf("    (POSIX only)\n");
+    return 0;
+#else
+    char exe[1024], root[1024], log[1200], target[1200], got[64];
+    const char *a[] = { "--test-sleep-ms", "10", NULL };
+    BotHostChildProc *p;
+    struct stat st;
+    FILE *f;
+    size_t n;
+    int code = 99, i;
+
+    UT_ASSERT_MSG(childExePath(exe, sizeof(exe)),
+                  "no WinBoloBotHost: build it first");
+    UT_ASSERT(makeTestDir("lognolink", root, sizeof(root)));
+    SDL_snprintf(log, sizeof(log), "%s/child.log", root);
+    SDL_snprintf(target, sizeof(target), "%s/target.txt", root);
+    f = fopen(target, "wb");
+    UT_ASSERT(f != NULL);
+    fputs("keep me", f);
+    fclose(f);
+    UT_ASSERT(symlink(target, log) == 0);
+
+    p = spawnTest(exe, a, NULL, log);
+    UT_ASSERT(p != NULL);
+    for (i = 0; i < 500 && botHostChildAlive(p, &code); i++) SDL_Delay(10);
+    (void)botHostChildKill(p);
+    botHostChildFree(p);
+
+    f = fopen(target, "rb");
+    UT_ASSERT(f != NULL);
+    n = fread(got, 1, sizeof(got) - 1, f);
+    fclose(f);
+    got[n] = '\0';
+    UT_ASSERT_MSG(strcmp(got, "keep me") == 0,
+                  "the file the link named was changed: '%s'", got);
+    UT_ASSERT(lstat(log, &st) == 0);
+    UT_ASSERT_MSG(S_ISREG(st.st_mode),
+                  "the log is not a plain file (mode %o)",
+                  (unsigned)st.st_mode);
+    removeTestDir(root);
+    return 0;
+#endif
+}
+
+/* macOS: the child is given the folder above the program's folder only
+ * when that is an application bundle's Contents. */
+int run_bothost_child_bundle_contents(void) {
+    char out[256];
+    UT_ASSERT(botHostChildBundleContents(
+        "/Applications/WinBolo.app/Contents/MacOS", out, sizeof(out)));
+    UT_ASSERT_MSG(strcmp(out, "/Applications/WinBolo.app/Contents") == 0,
+                  "got '%s'", out);
+    UT_ASSERT(botHostChildBundleContents(
+        "/x/My Game.APP/contents/macos/", out, sizeof(out)));
+    UT_ASSERT_MSG(strcmp(out, "/x/My Game.APP/contents") == 0,
+                  "got '%s'", out);
+    /* A bare program in a folder of the user's: nothing above it. */
+    UT_ASSERT(!botHostChildBundleContents("/Users/me/Downloads/wbds", out,
+                                          sizeof(out)));
+    UT_ASSERT(out[0] == '\0');
+    UT_ASSERT(!botHostChildBundleContents("/Users/me/build", out, sizeof(out)));
+    UT_ASSERT(!botHostChildBundleContents("/Users/me/Contents/MacOS", out,
+                                          sizeof(out)));
+    UT_ASSERT(!botHostChildBundleContents(".app/Contents/MacOS", out,
+                                          sizeof(out)));
+    UT_ASSERT(!botHostChildBundleContents("", out, sizeof(out)));
+    UT_ASSERT(!botHostChildBundleContents(NULL, out, sizeof(out)));
+    /* An out too small: false, not a cut path. */
+    UT_ASSERT(!botHostChildBundleContents(
+        "/Applications/WinBolo.app/Contents/MacOS", out, 8));
+    return 0;
+}
+
+/* The program's path in a Mac application bundle is built from the
+ * Resources folder with a ".." in it. Cleaned, its folder is the bundle's
+ * MacOS folder, so the child is given the bundle's Contents to read and
+ * finds Brains in Resources. Uncleaned, it is given no folder above the
+ * program's, which is how a player's computer came to run no bot. */
+int run_bothost_child_bundle_program_path_cleaned(void) {
+#ifdef _WIN32
+    char same[64] = "C:\\x\\..\\y";
+    botHostChildCleanPath(same, sizeof(same));
+    UT_ASSERT(strcmp(same, "C:\\x\\..\\y") == 0);
+    return 0;
+#else
+    char root[1024], dir[1200], exe[1400], contents[1400], small[8];
+    FILE *f;
+    size_t n;
+
+    UT_ASSERT(utScratchPath(root, sizeof(root), "bundleclean"));
+    snprintf(dir, sizeof(dir), "%s/Game.app", root);
+    UT_ASSERT(SDL_CreateDirectory(dir));
+    snprintf(dir, sizeof(dir), "%s/Game.app/Contents/Resources/Brains", root);
+    UT_ASSERT(SDL_CreateDirectory(dir));
+    snprintf(dir, sizeof(dir), "%s/Game.app/Contents/MacOS", root);
+    UT_ASSERT(SDL_CreateDirectory(dir));
+    snprintf(exe, sizeof(exe), "%s/Game.app/Contents/MacOS/tool", root);
+    f = fopen(exe, "wb");
+    UT_ASSERT(f != NULL);
+    fclose(f);
+
+    /* The path as botHostChildFindExe builds it in a bundle. */
+    snprintf(exe, sizeof(exe), "%s/Game.app/Contents/Resources/../MacOS/tool",
+             root);
+    snprintf(dir, sizeof(dir), "%s/Game.app/Contents/Resources/../MacOS",
+             root);
+    UT_ASSERT(!botHostChildBundleContents(dir, contents, sizeof(contents)));
+
+    botHostChildCleanPath(exe, sizeof(exe));
+    UT_ASSERT_MSG(strstr(exe, "..") == NULL, "got '%s'", exe);
+    n = strlen(exe);
+    UT_ASSERT(n > 5 && strcmp(exe + n - 5, "/tool") == 0);
+    exe[n - 5] = '\0';
+    UT_ASSERT_MSG(botHostChildBundleContents(exe, contents, sizeof(contents)),
+                  "not a bundle's MacOS folder: '%s'", exe);
+    n = strlen(contents);
+    UT_ASSERT_MSG(n > 18 &&
+                  strcmp(contents + n - 18, "/Game.app/Contents") == 0,
+                  "got '%s'", contents);
+
+    /* A path that is not there, and a buffer too small: left as it was. */
+    snprintf(exe, sizeof(exe), "%s/none/../tool", root);
+    snprintf(dir, sizeof(dir), "%s", exe);
+    botHostChildCleanPath(exe, sizeof(exe));
+    UT_ASSERT(strcmp(exe, dir) == 0);
+    SDL_strlcpy(small, "/tmp/..", sizeof(small));
+    botHostChildCleanPath(small, 1);
+    UT_ASSERT(strcmp(small, "/tmp/..") == 0);
+    return 0;
+#endif
+}
+
+/* A child that said hello and then sends no status line, but does not
+ * exit, hangs: after BOT_HOST_CHILD_STATUS_WAIT_MS the game ends it and
+ * counts it as a crash, so the restart rule applies. A child whose last
+ * line is recent is left alone. The child here is --test-sleep-ms, which
+ * writes nothing. */
+int run_bothost_child_silent_child_is_ended(void) {
+    char exe[1024], root[1024], log[1200];
+    BotHostChildProc *p;
+    BotHostChildStatus st;
+    BotHostChildEnd end;
+    uint32_t start, now;
+
+    UT_ASSERT(!botHostChildStatusLate(1000u, 1000u));
+    UT_ASSERT(!botHostChildStatusLate(1000u,
+                                      1000u + BOT_HOST_CHILD_STATUS_WAIT_MS - 1u));
+    UT_ASSERT(botHostChildStatusLate(1000u,
+                                     1000u + BOT_HOST_CHILD_STATUS_WAIT_MS));
+    /* The 32-bit time wraps. */
+    UT_ASSERT(!botHostChildStatusLate(0xFFFFFF00u, 0x00000010u));
+    UT_ASSERT(botHostChildStatusLate(0xFFFFFF00u,
+                                     0xFFFFFF00u + BOT_HOST_CHILD_STATUS_WAIT_MS));
+
+    UT_ASSERT_MSG(childExePath(exe, sizeof(exe)),
+                  "no WinBoloBotHost: build it first");
+    UT_ASSERT(makeTestDir("silent", root, sizeof(root)));
+    SDL_snprintf(log, sizeof(log), "%s/child.log", root);
+
+    /* Its last line just now: it runs on. */
+    {
+        const char *a[] = { "--test-sleep-ms", "60000", NULL };
+        p = spawnTest(exe, a, NULL, log);
+        UT_ASSERT(p != NULL);
+    }
+    botHostChildClientAdoptForTest(p, (uint32_t)SDL_GetTicks());
+    start = (uint32_t)SDL_GetTicks();
+    while ((uint32_t)SDL_GetTicks() - start < 500u) {
+        botHostChildClientPoll();
+        SDL_Delay(20);
+    }
+    end = botHostChildClientEnd();
+    botHostChildClientStatus(&st);
+    if (end != BOT_HOST_CHILD_RUNS || !st.running) {
+        botHostChildClientStop(false);
+        UT_FAIL("a child whose last status line was just now was ended "
+                "(end %d)", (int)end);
+    }
+    botHostChildClientStop(false);
+    for (start = (uint32_t)SDL_GetTicks();
+         botHostChildClientReaping() &&
+         (uint32_t)SDL_GetTicks() - start < 5000u;) {
+        botHostChildClientPoll();
+        SDL_Delay(20);
+    }
+
+    /* Its last line was BOT_HOST_CHILD_STATUS_WAIT_MS ago: it is ended as a
+     * crash. */
+    {
+        const char *a[] = { "--test-sleep-ms", "60000", NULL };
+        p = spawnTest(exe, a, NULL, log);
+        UT_ASSERT(p != NULL);
+    }
+    now = (uint32_t)SDL_GetTicks();
+    botHostChildClientAdoptForTest(p, now - BOT_HOST_CHILD_STATUS_WAIT_MS);
+    start = now;
+    do {
+        botHostChildClientPoll();
+        end = botHostChildClientEnd();
+        if (end != BOT_HOST_CHILD_RUNS) break;
+        SDL_Delay(20);
+    } while ((uint32_t)SDL_GetTicks() - start < 5000u);
+    botHostChildClientStatus(&st);
+    botHostChildClientStop(false);
+    for (start = (uint32_t)SDL_GetTicks();
+         botHostChildClientReaping() &&
+         (uint32_t)SDL_GetTicks() - start < 5000u;) {
+        botHostChildClientPoll();
+        SDL_Delay(20);
+    }
+    removeTestDir(root);
+    UT_ASSERT_MSG(end == BOT_HOST_CHILD_ENDED_CRASH,
+                  "a silent child: end %d, want a crash (%d)", (int)end,
+                  (int)BOT_HOST_CHILD_ENDED_CRASH);
+    UT_ASSERT_MSG(!st.running, "a silent child still counts as running");
     return 0;
 }

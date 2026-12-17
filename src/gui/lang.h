@@ -467,7 +467,6 @@
 /* Lobby list of the Bot Hosts that run the server's bots: header ({number}
  * = hosts), a row ({string1} = host name, {string2} = its state, {number} =
  * bots it runs, {number2} = bots it can run), and the states */
-#define STR_DLGLOBBY_BOTHOSTS_FMT           3599
 #define STR_DLGLOBBY_BOTHOST_ROW_FMT        3438
 #define STR_DLGLOBBY_BOTHOST_CONNECTED      3430
 #define STR_DLGLOBBY_BOTHOST_SYNCING_FMT    3431
@@ -484,6 +483,42 @@
 /* As STR_DLGLOBBY_BOTHOST_REC_UPLOAD_FMT, with the time left ({string1},
  * H:MM, or "--:--" until it is known) */
 #define STR_DLGLOBBY_BOTHOST_REC_UPLOAD_ETA_FMT 3942
+/* A Bot Host row's second line when the server sends no brain code and
+ * the host runs a brain of its own ({string1} = the brain it runs): its
+ * installed copy differs from the server's, or the server's brain is not
+ * installed there */
+#define STR_DLGLOBBY_BOTHOST_BRAIN_DIFFERS_FMT 4715
+#define STR_DLGLOBBY_BOTHOST_BRAIN_MISSING_FMT 4716
+/* A Bot Host row's capacity line ({number} = the bots its CPU estimate
+ * says fit), the bots shown with a Max bots of Dynamic ({number} = the
+ * number it runs up to now) and its mouse-over, and a Bot Host row's line
+ * with its bot count */
+#define STR_DLGLOBBY_BOTHOST_FITS_FMT 4717
+#define STR_DLGLOBBY_BOTHOST_MAX_DYNAMIC_FMT 4718
+#define STR_DLGLOBBY_BOTHOST_MAX_DYNAMIC_TIP 4719
+#define STR_DLGLOBBY_BOTHOST_ROW_BOTS_FMT 4720
+/* The Keep CPU free box of the player's own Bot Host row, and its
+ * mouse-over */
+#define STR_DLGLOBBY_BOTHOST_RESERVE_LABEL 4721
+#define STR_DLGLOBBY_BOTHOST_RESERVE_TIP 4722
+/* The mouse-over of the Bot Hosts group header */
+#define STR_DLGLOBBY_BOTHOSTS_INTRO 4723
+/* Supporter purchase (combined-test numbering) */
+#define STR_SUPPORTER_HEADING               4724
+#define STR_SUPPORTER_THANKS                4725
+#define STR_SUPPORTER_NOT_YET               4726
+#define STR_SUPPORTER_BUY                   4727
+#define STR_SUPPORTER_BUY_PRICE_FMT         4728
+#define STR_SUPPORTER_OPEN_STORE            4729
+#define STR_SUPPORTER_RESTORE               4730
+#define STR_SUPPORTER_BUYING                4731
+#define STR_SUPPORTER_RESTORING             4732
+#define STR_SUPPORTER_BOUGHT                4733
+#define STR_SUPPORTER_RESTORED              4734
+#define STR_SUPPORTER_BUY_FAILED            4735
+#define STR_SUPPORTER_RESTORE_NONE          4736
+#define STR_SUPPORTER_OTHER_ACCOUNT         4737
+#define STR_SUPPORTER_ATTACHING             4738
 /* The Bot Host inside this client: the lobby line under the Bot Host rows
  * ({number} = bots it runs now, {number2} = bots it can run), and the
  * newswire line when the count changes ({number} = bots it runs now) */
@@ -2233,7 +2268,7 @@
 #define STR_DLGSETTINGS_HOSTING_LOGDIR          1919
 #define STR_DLGSETTINGS_HOSTING_SERVEREPLAY     1937
 #define STR_DLGSETTINGS_HOSTING_APPLYNOTE       1920
-#define STR_DLGSETTINGS_HOSTING_LOCKED          4713
+#define STR_DLGSETTINGS_HOSTING_LOCKED          4613
 #define STR_DLGSETTINGS_HOSTING_VOICE           2119
 #define STR_DLGSETTINGS_HOSTING_VOICE_ON        2120
 #define STR_DLGSETTINGS_HOSTING_VOICE_OFF       2121
@@ -2519,25 +2554,6 @@
 #define STR_DLGWBN_CREATE_BROWSER           1459
 /* My Stats dialog: link that opens the account deletion page on the website */
 #define STR_DLGWBN_DELETE_ACCOUNT           4050
-/* Settings, General: the Supporter section (imgui_supporter.cpp), and the
- * About dialog's Supporter line (STR_SUPPORTER_THANKS). No string names a
- * store: the same text ships in every build. STR_SUPPORTER_BUY_PRICE_FMT:
- * {string1} = the store's price. */
-#define STR_SUPPORTER_HEADING               4613
-#define STR_SUPPORTER_THANKS                4614
-#define STR_SUPPORTER_NOT_YET               4615
-#define STR_SUPPORTER_BUY                   4616
-#define STR_SUPPORTER_BUY_PRICE_FMT         4617
-#define STR_SUPPORTER_OPEN_STORE            4618
-#define STR_SUPPORTER_RESTORE               4619
-#define STR_SUPPORTER_BUYING                4620
-#define STR_SUPPORTER_RESTORING             4621
-#define STR_SUPPORTER_BOUGHT                4622
-#define STR_SUPPORTER_RESTORED              4623
-#define STR_SUPPORTER_BUY_FAILED            4624
-#define STR_SUPPORTER_RESTORE_NONE          4625
-#define STR_SUPPORTER_OTHER_ACCOUNT         4626
-#define STR_SUPPORTER_ATTACHING             4627
 #define STR_DLGWBN_EMAIL                    1460
 #define STR_DLGWBN_OR                       1461
 #define STR_DLGWBN_ERR_STEAM_TICKET         1462
@@ -4115,6 +4131,10 @@
 #define STR_LV_BOTHOST_DEC_LIMIT_START           3939
 #define STR_LV_BOTHOST_DEC_LIMIT_CARRY           3940
 #define STR_LV_BOTHOST_TIP_DYNAMIC               3941
+/* The spread's decisions (bothost record): a server bot offered to a Bot
+ * Host, and a bot moved off a Bot Host */
+#define STR_LV_BOTHOST_DEC_PLACE                 4713
+#define STR_LV_BOTHOST_DEC_SPREAD_MOVE           4714
 
 /* The dedicated server's newswire line when it runs more bots than its own
  * slots and no Bot Host can take one (-bothost-enforce-server-limit):
@@ -4245,17 +4265,38 @@
  * ({number} = bots it runs, {number2} = the lowest value, {number3} = the
  * room); in single player ({number} = bots in the game); and the reject
  * toast (CMD_REJECT_SLOT_FLOOR). */
-#define STR_DLGLOBBY_SERVER_SLOTS_FLOOR_NO_ROOM  4628
-#define STR_DLGLOBBY_SERVER_SLOTS_FLOOR_ROOM     4629
-#define STR_DLGLOBBY_BOTHOST_MAX_FLOOR_NO_ROOM   4630
-#define STR_DLGLOBBY_BOTHOST_MAX_FLOOR_ROOM      4631
-#define STR_DLGLOBBY_LOCAL_SLOTS_FLOOR           4632
-#define STR_DLGLOBBY_REJECT_SLOT_FLOOR           4633
+#define STR_DLGLOBBY_SERVER_SLOTS_FLOOR_NO_ROOM  4051
+#define STR_DLGLOBBY_SERVER_SLOTS_FLOOR_ROOM     4052
+#define STR_DLGLOBBY_BOTHOST_MAX_FLOOR_NO_ROOM   4053
+#define STR_DLGLOBBY_BOTHOST_MAX_FLOOR_ROOM      4054
+#define STR_DLGLOBBY_LOCAL_SLOTS_FLOOR           4055
+#define STR_DLGLOBBY_REJECT_SLOT_FLOOR           4056
 /* The capacity bands of a bot slots box: the mouse-over of a value above
  * the brain's answer and at most its "less capacity" top, and of a value
  * above that top. */
-#define STR_DLGLOBBY_SLOTS_LESS                  4634
-#define STR_DLGLOBBY_SLOTS_LIMITED               4635
+#define STR_DLGLOBBY_SLOTS_LESS                  4057
+#define STR_DLGLOBBY_SLOTS_LIMITED               4058
+
+/* The lobby's Bot Hosts group header, closed by default: {number} = Bot
+ * Hosts, {string1} = their names (the server's row as the _SERVER word),
+ * {number2} = slots used, {number3} = slots in all */
+#define STR_DLGLOBBY_BOTHOSTS_SUMMARY_FMT        4700
+#define STR_DLGLOBBY_BOTHOSTS_SUMMARY_SERVER     4701
+
+/* The Hosting tab's Bot Hosts group: the -bothosts, -bothost-code and
+ * -bothostkey of a game hosted from the client (server_bothost_hosting.h).
+ * _BAD comes before the list parser's reason. */
+#define STR_DLGSETTINGS_HOSTING_BOTHOSTS_GROUP   4702
+#define STR_DLGSETTINGS_HOSTING_BOTHOSTS         4703
+#define STR_DLGSETTINGS_HOSTING_BOTHOSTS_TIP     4704
+#define STR_DLGSETTINGS_HOSTING_BOTHOSTS_BAD     4705
+#define STR_DLGSETTINGS_HOSTING_BOTHOSTCODE      4706
+#define STR_DLGSETTINGS_HOSTING_BOTHOSTCODE_TIP  4707
+#define STR_DLGSETTINGS_HOSTING_BOTHOSTCODE_OFFICIAL 4708
+#define STR_DLGSETTINGS_HOSTING_BOTHOSTCODE_CUSTOM 4709
+#define STR_DLGSETTINGS_HOSTING_BOTHOSTCODE_LOCKED 4710
+#define STR_DLGSETTINGS_HOSTING_BOTHOSTKEY       4711
+#define STR_DLGSETTINGS_HOSTING_BOTHOSTKEY_TIP   4712
 
 /* The Log Viewer's lines for a log_Pause and a log_Resume record (a pause of
  * the AI players or of the whole game began or ended). {player} is the player
@@ -4283,27 +4324,6 @@
  * player's pause and its other ends use the lines above. */
 #define STR_LV_RESUME_GAME_TIME_LIMIT            4034
 #define STR_LV_RESUME_GAME_PAUSER_LEFT           4035
-
-/* The lobby's Bot Hosts group header, closed by default: {number} = Bot
- * Hosts, {string1} = their names (the server's row as the _SERVER word),
- * {number2} = slots used, {number3} = slots in all */
-#define STR_DLGLOBBY_BOTHOSTS_SUMMARY_FMT        4700
-#define STR_DLGLOBBY_BOTHOSTS_SUMMARY_SERVER     4701
-
-/* The Hosting tab's Bot Hosts group: the -bothosts, -bothost-code and
- * -bothostkey of a game hosted from the client (server_bothost_hosting.h).
- * _BAD comes before the list parser's reason. */
-#define STR_DLGSETTINGS_HOSTING_BOTHOSTS_GROUP   4702
-#define STR_DLGSETTINGS_HOSTING_BOTHOSTS         4703
-#define STR_DLGSETTINGS_HOSTING_BOTHOSTS_TIP     4704
-#define STR_DLGSETTINGS_HOSTING_BOTHOSTS_BAD     4705
-#define STR_DLGSETTINGS_HOSTING_BOTHOSTCODE      4706
-#define STR_DLGSETTINGS_HOSTING_BOTHOSTCODE_TIP  4707
-#define STR_DLGSETTINGS_HOSTING_BOTHOSTCODE_OFFICIAL 4708
-#define STR_DLGSETTINGS_HOSTING_BOTHOSTCODE_CUSTOM 4709
-#define STR_DLGSETTINGS_HOSTING_BOTHOSTCODE_LOCKED 4710
-#define STR_DLGSETTINGS_HOSTING_BOTHOSTKEY       4711
-#define STR_DLGSETTINGS_HOSTING_BOTHOSTKEY_TIP   4712
 
 /* -------------------------------------------------------
  * C declarations — not processed by the RC compiler

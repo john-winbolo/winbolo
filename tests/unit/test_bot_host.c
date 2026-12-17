@@ -38,6 +38,9 @@
 #include "server_sim_internal.h"
 #include "transport_command_codec.h"
 #include "transport_control_codec.h"
+#include "transport_udp.h"   /* transportUdpServerSetBotHostCode */
+#include "transport_udp_server_internal.h" /* serverBotHostsShutdown */
+#include "brain_pack.h"      /* BRAIN_PACK_CAP_FULL_MAP */
 #include "test_harness.h"
 
 /* ----------------------------------------------------------------
@@ -414,6 +417,79 @@ int run_bot_host_remote_seat_stays_bot(void) {
     return 0;
 }
 
+/* When the server's transport stops, the sim holds no hook into the
+ * transport, the seats and hosts are cleared, and the hosts' buffers and
+ * the brain file list are freed. Without this each server start lost the
+ * buffers, and the sim kept hooks into a stopped server. */
+static void bh_stop_hook_team_msg(void *ctx, BYTE seat, BYTE from,
+                                  const char *msg) {
+    (void)seat; (void)from; (void)msg;
+    (*(int *)ctx)++;
+}
+
+int run_bot_host_server_stop_takes_bots_back(void) {
+    BhFixture f;
+    BotRemoteHooks hooks;
+    int calls = 0;
+    if (bh_fixture_setup(&f) != 0) {
+        bh_fixture_teardown(&f);
+        return 1;
+    }
+    serverBotHostsFree();
+    serverBotHostsReset();
+    memset(&hooks, 0, sizeof(hooks));
+    hooks.ctx = &calls;
+    hooks.teamMsg = bh_stop_hook_team_msg;
+    botManagerSetRemoteHooks(f.sim, &hooks);
+
+    UT_ASSERT(botManagerSetRemote(f.sim, 3));
+    udpServer.botHostEnabled = true;
+    udpServer.botHosts[0].connected = true;
+    SDL_strlcpy(udpServer.botHosts[0].name, "stophost",
+                sizeof(udpServer.botHosts[0].name));
+    udpServer.botHosts[0].fileData = (uint8_t *)SDL_malloc(64);
+    udpServer.botHosts[0].packData = (uint8_t *)SDL_malloc(64);
+    udpServer.botSeats[3].state = BOT_SEAT_REMOTE;
+    udpServer.botSeats[3].host = 0;
+    /* A seat still waiting for a host that never connected. */
+    udpServer.botSeats[2].state = BOT_SEAT_PENDING;
+    udpServer.botSeats[2].host = 1;
+    udpServer.brainManifestBlob = (uint8_t *)malloc(32);
+    udpServer.brainManifestBlobLen = 32;
+    udpServer.brainManifestBlob2 = (uint8_t *)malloc(32);
+    udpServer.brainManifestBlob2Len = 32;
+    udpServer.brainManifestGen = 7;
+    /* An upload under way: its piece buffer goes too. */
+    udpServer.botHosts[0].recRecv.dst = (uint8_t *)malloc(64);
+    udpServer.botHosts[0].recRecv.state = BULK_RECV_BODY;
+
+    serverBotHostsShutdown(f.sim);
+
+    UT_ASSERT(serverSimIsBot(f.sim, 3));
+    UT_ASSERT(udpServer.botSeats[3].state == BOT_SEAT_LOCAL);
+    UT_ASSERT(udpServer.botSeats[3].host == -1);
+    UT_ASSERT(udpServer.botSeats[2].state == BOT_SEAT_LOCAL);
+    UT_ASSERT(!udpServer.botHosts[0].connected);
+    UT_ASSERT(udpServer.botHosts[0].fileData == NULL);
+    UT_ASSERT(udpServer.botHosts[0].packData == NULL);
+    UT_ASSERT(udpServer.botHosts[0].recRecv.dst == NULL);
+    UT_ASSERT(udpServer.brainManifestBlob == NULL);
+    UT_ASSERT(udpServer.brainManifestBlob2 == NULL);
+    UT_ASSERT(udpServer.brainManifestGen == 0);
+    UT_ASSERT(!udpServer.botHostEnabled);
+    UT_ASSERT_MSG(f.sim->botMgr.remoteHooks.teamMsg == NULL,
+                  "the sim still holds a hook into the stopped server");
+    /* A team message now goes to no hook. */
+    botManagerDeliverInternalMessage(f.sim, 1, "/info state goal=attack");
+    UT_ASSERT(calls == 0);
+    /* A second stop, and a stop with no sim, are harmless. */
+    serverBotHostsShutdown(f.sim);
+    serverBotHostsShutdown(NULL);
+
+    bh_fixture_teardown(&f);
+    return 0;
+}
+
 /* A Bot Host seat's info names its host as the lobby's rows do, from the
  * server's hook, before and after the host's first CMD_BOT_STATS report;
  * with no name from the hook it keeps the report's name. */
@@ -635,5 +711,338 @@ int run_bot_host_sync_codec(void) {
             UT_ASSERT(!dec(buf, len, &out));
         }
     }
+    return 0;
+}
+
+/* ================================================================
+ * The placement step with one player's Bot Host connected: the bots of
+ * the fixture (seats 1-4), the server and host 0.
+ * ================================================================ */
+
+static UdpServerClient bhPlaceSavedClients[5];
+static uint32_t bhPlaceSavedTick;
+
+static void bh_place_setup(BhFixture *f, uint8_t slots) {
+    BotHostConn *hc = &udpServer.botHosts[0];
+    BYTE b;
+    serverBotHostsFree();
+    serverBotHostsReset();
+    bhPlaceSavedTick = udpServer.tickCount;
+    for (b = 1; b <= 4; b++) bhPlaceSavedClients[b] = udpServer.clients[b];
+    /* Custom code, and a host that takes full-map bots: every bot fits. */
+    transportUdpServerSetBotHostCode(true);
+    udpServer.botHostEnabled = true;
+    udpServer.brainManifestGen = 1;
+    hc->connected = true;
+    hc->playerHost = true;
+    hc->slots = slots;
+    hc->slotOvr.override = -1;
+    hc->syncReady = true;
+    hc->syncGen = 1;
+    hc->caps = BRAIN_PACK_CAP_FULL_MAP;
+    SDL_strlcpy(hc->name, "placehost", sizeof(hc->name));
+    channelMuxInit(&hc->channelMux);
+    serverBotHostMachineKnownForTest(0);
+    (void)f;
+}
+
+static void bh_place_teardown(void) {
+    BYTE b;
+    serverBotHostsFree();
+    serverBotHostsReset();
+    udpServer.botHostEnabled = false;
+    udpServer.brainManifestGen = 0;
+    transportUdpServerSetBotHostCode(false);
+    for (b = 1; b <= 4; b++) udpServer.clients[b] = bhPlaceSavedClients[b];
+    udpServer.tickCount = bhPlaceSavedTick;
+}
+
+/* In the lobby every seat on a host is bound (a seat is thinking there
+ * only after its first input, and no input is taken outside a running
+ * game). A player who lowers their host's Max slots from 4 to 1 in the
+ * lobby gets 3 of its 4 bots back on the server before the game starts. */
+int run_bot_host_lobby_lowered_slots_move_bound_bots(void) {
+    BhFixture f;
+    BotHostConn *hc = &udpServer.botHosts[0];
+    int i, bound = 0, onServer = 0;
+    BYTE b;
+    if (bh_fixture_setup(&f) != 0) {
+        bh_fixture_teardown(&f);
+        return 1;
+    }
+    bh_place_setup(&f, 4);
+    for (b = 1; b <= 4; b++) {
+        UdpServerClient *c = &udpServer.clients[b];
+        memset(c, 0, sizeof(*c));
+        c->connected = true;
+        c->botSlot = true;
+        c->controlSub = SUBSCRIBER_HANDLE_INVALID;
+        udpServer.botSeats[b].state = BOT_SEAT_BOUND;
+        udpServer.botSeats[b].host = 0;
+    }
+    /* Four slots for four bots: nothing moves. */
+    for (i = 0; i < 20; i++) {
+        udpServer.tickCount++;
+        serverBotHostPlaceStepForTest(f.sim, (int)serverStateLobby);
+    }
+    for (b = 1; b <= 4; b++) {
+        if (udpServer.botSeats[b].state == BOT_SEAT_BOUND) bound++;
+    }
+    if (bound != 4) {
+        bh_place_teardown();
+        bh_fixture_teardown(&f);
+        UT_FAIL("a host with room for its 4 bound bots kept %d", bound);
+    }
+    /* Max slots lowered to 1. */
+    hc->slots = 1;
+    for (i = 0; i < 20; i++) {
+        udpServer.tickCount++;
+        serverBotHostPlaceStepForTest(f.sim, (int)serverStateLobby);
+    }
+    bound = 0;
+    for (b = 1; b <= 4; b++) {
+        if (udpServer.botSeats[b].state == BOT_SEAT_BOUND &&
+            udpServer.botSeats[b].host == 0) {
+            bound++;
+        } else if (udpServer.botSeats[b].state == BOT_SEAT_LOCAL) {
+            onServer++;
+        }
+    }
+    bh_place_teardown();
+    bh_fixture_teardown(&f);
+    UT_ASSERT_MSG(bound == 1 && onServer == 3,
+                  "after Max slots went to 1 in the lobby: %d bots on the "
+                  "host, %d back on the server (want 1 and 3)", bound, onServer);
+    return 0;
+}
+
+/* Steps the placement n ticks in the lobby; the fit builds they made. */
+static unsigned bh_fit_steps(ServerSim *sim, int n) {
+    unsigned before = serverBotHostFitBuilds();
+    int i;
+    for (i = 0; i < n; i++) {
+        udpServer.tickCount++;
+        serverBotHostPlaceStepForTest(sim, (int)serverStateLobby);
+    }
+    return serverBotHostFitBuilds() - before;
+}
+
+/* While a Bot Host is open the placement asks each tick where every bot
+ * may run, and building that answer reads the brain's modes.txt. With
+ * nothing changing it is built once for each bot, not once each tick. */
+int run_bot_host_fit_info_kept_while_nothing_changes(void) {
+    BhFixture f;
+    unsigned builds;
+    if (bh_fixture_setup(&f) != 0) {
+        bh_fixture_teardown(&f);
+        return 1;
+    }
+    bh_place_setup(&f, 4);
+    builds = bh_fit_steps(f.sim, 500);
+    bh_place_teardown();
+    bh_fixture_teardown(&f);
+    UT_ASSERT_MSG(builds == 4, "4 bots over 500 ticks: %u fit builds, want 4",
+                  builds);
+    return 0;
+}
+
+/* With no Bot Host connected nothing is built, as before. */
+int run_bot_host_fit_info_none_without_host(void) {
+    BhFixture f;
+    unsigned builds;
+    if (bh_fixture_setup(&f) != 0) {
+        bh_fixture_teardown(&f);
+        return 1;
+    }
+    bh_place_setup(&f, 4);
+    udpServer.botHosts[0].connected = false;
+    builds = bh_fit_steps(f.sim, 500);
+    bh_place_teardown();
+    bh_fixture_teardown(&f);
+    UT_ASSERT_MSG(builds == 0, "no host: %u fit builds, want 0", builds);
+    return 0;
+}
+
+/* Each input of a seat's fit info builds that seat once again at the next
+ * step, and the new answer is the one used: the brain, the AI level (a
+ * player's host with no full-map bots takes only a culled bot), the team,
+ * the lobby mode and difficulty, a new brain file list (every seat), a seat
+ * whose bot went and another took, and an init table with a token off the
+ * list (a player's official-only host then is not offered the bot). */
+int run_bot_host_fit_info_built_again_on_each_change(void) {
+    BhFixture f;
+    BotHostConn *hc = &udpServer.botHosts[0];
+    ScnTable t;
+    unsigned n;
+    int i;
+    const char *fail = NULL;
+    char why[160];
+    if (bh_fixture_setup(&f) != 0) {
+        bh_fixture_teardown(&f);
+        return 1;
+    }
+    bh_place_setup(&f, 4);
+    why[0] = '\0';
+    /* A player's host that takes no full-map bot: only a culled bot fits. */
+    hc->caps = 0;
+    f.sim->botMgr.bots[2].ai = aiNone;
+    (void)bh_fit_steps(f.sim, 5);
+    if (serverBotHostSeatMayRunForTest(f.sim, 2, 0)) {
+        fail = "a full-map bot fits a player's host with no full-map cap";
+        goto done;
+    }
+
+    /* AI level: the bot's view is culled now, and the host takes it. */
+    f.sim->botMgr.bots[2].ai = aiYes;
+    n = bh_fit_steps(f.sim, 1);
+    if (n != 1 || !serverBotHostSeatMayRunForTest(f.sim, 2, 0)) {
+        SDL_snprintf(why, sizeof(why), "AI level change: %u builds, fits %d",
+                     n, (int)serverBotHostSeatMayRunForTest(f.sim, 2, 0));
+        fail = why;
+        goto done;
+    }
+    hc->caps = BRAIN_PACK_CAP_FULL_MAP;
+
+    /* The brain. */
+    SDL_strlcpy(f.sim->botMgr.bots[3].brainPath, "brains/Other/init.lua",
+                sizeof(f.sim->botMgr.bots[3].brainPath));
+    n = bh_fit_steps(f.sim, 1);
+    if (n != 1) {
+        SDL_snprintf(why, sizeof(why), "brain change: %u builds", n);
+        fail = why;
+        goto done;
+    }
+
+    /* The team. */
+    f.sim->lobbyPlayers[3].teamNumber =
+        (uint8_t)(f.sim->lobbyPlayers[3].teamNumber + 1);
+    n = bh_fit_steps(f.sim, 1);
+    if (n != 1) {
+        SDL_snprintf(why, sizeof(why), "team change: %u builds", n);
+        fail = why;
+        goto done;
+    }
+
+    /* The lobby mode, then the difficulty. */
+    f.sim->botConfigs[4].mode = (uint8_t)(f.sim->botConfigs[4].mode + 1);
+    n = bh_fit_steps(f.sim, 1);
+    if (n != 1) {
+        SDL_snprintf(why, sizeof(why), "mode change: %u builds", n);
+        fail = why;
+        goto done;
+    }
+    f.sim->botConfigs[4].difficulty =
+        (uint8_t)(f.sim->botConfigs[4].difficulty + 1);
+    n = bh_fit_steps(f.sim, 1);
+    if (n != 1) {
+        SDL_snprintf(why, sizeof(why), "difficulty change: %u builds", n);
+        fail = why;
+        goto done;
+    }
+
+    /* A new brain file list: every seat. */
+    udpServer.brainManifestGen = 2;
+    hc->syncGen = 2;
+    n = bh_fit_steps(f.sim, 1);
+    if (n != 4) {
+        SDL_snprintf(why, sizeof(why), "new manifest: %u builds, want 4", n);
+        fail = why;
+        goto done;
+    }
+
+    /* Seat 4's bot goes, and a different bot (another brain) takes the
+     * seat. */
+    f.sim->botMgr.bots[4].active = false;
+    (void)bh_fit_steps(f.sim, 1);
+    f.sim->botMgr.bots[4].active = true;
+    SDL_strlcpy(f.sim->botMgr.bots[4].brainPath, "brains/Third/init.lua",
+                sizeof(f.sim->botMgr.bots[4].brainPath));
+    n = bh_fit_steps(f.sim, 1);
+    if (n != 1) {
+        SDL_snprintf(why, sizeof(why), "seat taken by a new bot: %u builds",
+                     n);
+        fail = why;
+        goto done;
+    }
+
+    /* Nothing changed: no build at all. */
+    n = bh_fit_steps(f.sim, 200);
+    if (n != 0) {
+        SDL_snprintf(why, sizeof(why), "no change over 200 ticks: %u builds",
+                     n);
+        fail = why;
+        goto done;
+    }
+
+    /* The init table. A player's host that runs only official brains, which
+     * holds seat 1's brain; only seat 1 may go to it. The server's bot
+     * slots are set to 1, so the server is over its slots and the spread
+     * offers a bot that fits to the host, which has room. */
+    hc->caps = BRAIN_PACK_CAP_FULL_MAP | BRAIN_PACK_CAP_OFFICIAL_ONLY;
+    udpServer.brainManifest.brainCount = 1;
+    SDL_strlcpy(udpServer.brainManifest.brains[0].name, "GoalHunter",
+                sizeof(udpServer.brainManifest.brains[0].name));
+    hc->brainInPlace[0] = true;
+    udpServer.brainManifestGen = 3;
+    hc->syncGen = 3;
+    SDL_strlcpy(f.sim->botMgr.bots[1].brainPath,
+                "brains/GoalHunter/init.lua",
+                sizeof(f.sim->botMgr.bots[1].brainPath));
+    memset(&t, 0, sizeof(t));
+    t.count = 1;
+    SDL_strlcpy(t.kv[0].key, "goal", sizeof(t.kv[0].key));
+    SDL_strlcpy(t.kv[0].value, "attack", sizeof(t.kv[0].value));
+    f.sim->botMgr.bots[1].initTable = t;
+    transportUdpServerSetBotHostSpreadEven(true);
+    f.sim->serverBotSlots = 1;
+    (void)bh_fit_steps(f.sim, 1);
+    if (serverBotHostSeatMayRunForTest(f.sim, 1, 0)) {
+        fail = "a bot with a token off the list fits a player's official-only "
+               "host";
+        goto done;
+    }
+    for (i = 0; i < 20; i++) {
+        (void)bh_fit_steps(f.sim, 1);
+        if (udpServer.botSeats[1].state != BOT_SEAT_LOCAL) break;
+    }
+    if (udpServer.botSeats[1].state != BOT_SEAT_LOCAL) {
+        fail = "a bot with a token off the list was offered to a player's "
+               "official-only host";
+        goto done;
+    }
+    /* The token goes: one build, the bot fits, and it is offered. */
+    scnTableClear(&f.sim->botMgr.bots[1].initTable);
+    n = bh_fit_steps(f.sim, 1);
+    if (n != 1 || !serverBotHostSeatMayRunForTest(f.sim, 1, 0)) {
+        SDL_snprintf(why, sizeof(why), "init table change: %u builds, fits %d",
+                     n, (int)serverBotHostSeatMayRunForTest(f.sim, 1, 0));
+        fail = why;
+        goto done;
+    }
+    for (i = 0; i < 20 && udpServer.botSeats[1].state == BOT_SEAT_LOCAL; i++) {
+        (void)bh_fit_steps(f.sim, 1);
+    }
+    if (udpServer.botSeats[1].state != BOT_SEAT_PENDING) {
+        fail = "with its init table on the list the bot was not offered to "
+               "the host";
+        goto done;
+    }
+    /* An off-list token again: one build, and the bot no longer fits. */
+    f.sim->botMgr.bots[1].initTable = t;
+    n = bh_fit_steps(f.sim, 1);
+    if (n != 1 || serverBotHostSeatMayRunForTest(f.sim, 1, 0)) {
+        SDL_snprintf(why, sizeof(why), "off-list token: %u builds, fits %d",
+                     n, (int)serverBotHostSeatMayRunForTest(f.sim, 1, 0));
+        fail = why;
+        goto done;
+    }
+
+done:
+    transportUdpServerSetBotHostSpreadEven(false);
+    f.sim->serverBotSlots = -1;
+    udpServer.brainManifest.brainCount = 0;
+    bh_place_teardown();
+    bh_fixture_teardown(&f);
+    if (fail != NULL) UT_FAIL("%s", fail);
     return 0;
 }

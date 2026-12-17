@@ -102,6 +102,21 @@ size_t brainRecBodyDropPool(uint8_t *p, size_t len);
 #define HOSTREC_EXT            ".hbr"
 #define HOSTREC_HOST_LEN       32
 #define HOSTREC_BLOCK_LEN      64
+/* Limits on what the server reads from a host file (they come from
+ * another computer). A host legend is a few KB and one record (one think
+ * of one bot, its pool sample included) is well under 1 MB. */
+#define HOSTREC_LEGEND_MAX     (4u << 20)
+#define HOSTREC_RECORD_MAX     (16u << 20)
+/* Host files one merge holds open at the same time. A file is opened when
+ * the .btr first has an entry for its bot and place, and closed at its end
+ * or when the bot moved to a later place. While this many are open, a file
+ * waits and is opened at a later entry, once another has reached its end;
+ * the entries before that get nothing from it. Each open file holds a zstd
+ * window (32 MiB) and two records. */
+#define HOSTREC_MERGE_MAX_FILES 64
+/* The largest legend a merged .btr may have: what its readers accept. A
+ * host legend that would take the merged legend past it is left out. */
+#define BRAINREC_MERGE_LEGEND_MAX (16u << 20)
 
 typedef struct {
     char     magic[HOSTREC_MAGIC_LEN];
@@ -165,6 +180,10 @@ typedef struct {
     uint32_t hostFilesSkipped; /* host files that could not be read */
     uint32_t hostFilesUnused;  /* host files read that filled no entry */
     uint32_t btrMissing;   /* 1: host files came, the session has no .btr */
+    uint32_t otherHost;    /* markers of another host, left as they are */
+    uint64_t hostBytes;    /* decompressed host record bytes read */
+    uint32_t legendsLeftOut;  /* host legends left out: the merged legend
+                               * would pass BRAINREC_MERGE_LEGEND_MAX */
 } BrainRecMergeStats;
 
 /* The ACK a merge earns: BOT_HOST_REC_FAIL_NONE (merged) only when the
@@ -191,9 +210,15 @@ const char *brainRecMergeFailText(uint8_t reason);
 /* Merge the host files into the .btr at btrPath, writing outPath. The
  * output is checked with the frame walker; false (and err) on any
  * failure, with outPath removed. A host file that cannot be read is
- * skipped and its markers stay. */
+ * skipped and its markers stay. markerHost (may be NULL: any host) is
+ * the server's name of the host that sent the files: only the markers
+ * that name it are filled, so one host's files cannot fill the slots of
+ * another. A .btr that is damaged before its end fails the merge; one
+ * that ends inside a frame (the server was stopped) keeps its whole
+ * frames. */
 bool brainRecMergeFiles(const char *btrPath, const char *const *hostFiles,
                         int hostCount, const char *outPath,
+                        const char *markerHost,
                         BrainRecMergeStats *st, char *err, size_t errSz);
 
 /* Add a slot's legend to the .btr legend blob ({..., "slots":{...}}),
@@ -209,12 +234,37 @@ char *brainRecLegendAddSlot(const char *legend, int slot,
  * expands to one line with no line end. */
 #define BRAINREC_PRINT2_LINE_MAX (16u << 20)
 
+/* The most text a host's print2 log may unpack to: this many times its
+ * size on disk, plus the slack for a very small file. Real print2 text
+ * compresses about 10 to 30 times. Past it the merge of that log stops
+ * (false, a line on stderr, no outPath), and brainRecMergeDir keeps the
+ * host's file beside the server's, as it came. */
+#define BRAINREC_PRINT2_HOST_RATIO 200u
+#define BRAINREC_PRINT2_HOST_SLACK (64u << 20)
+
+/* A print2 merge asks this each BRAINREC_PRINT2_CHECK_BYTES it writes,
+ * with its output path; false stops the merge the same way. The server
+ * sets it to its free disk check. NULL (the default): never asked. Set it
+ * before a merge starts, not during one. */
+#define BRAINREC_PRINT2_CHECK_BYTES (64u << 20)
+typedef bool (*BrainRecMergeGoOnFn)(const char *outPath);
+void brainRecMergeSetGoOn(BrainRecMergeGoOnFn fn);
+
+/* True when the host's print2 log at path (plain, gzip or zstd) can be
+ * read to its end and unpacks to at most BRAINREC_PRINT2_HOST_RATIO times
+ * its size on disk plus BRAINREC_PRINT2_HOST_SLACK, with no line past
+ * BRAINREC_PRINT2_LINE_MAX. The merge asks this before a host's log takes
+ * the name of a bot's log. */
+bool brainRecPrint2HostWithinLimit(const char *path);
+
 /* Merge print2 logs: both files are runs of "===TICK n===" blocks (any
  * lines before the first block are kept at the top). The blocks of both
  * are written to outPath in tick order, a's first on equal ticks. Each
  * input may be plain, gzip or zstd (brainRecInOpen detects it); outFmt
- * is the form of outPath. A line longer than BRAINREC_PRINT2_LINE_MAX
- * stops the merge: false, a line on stderr, and no outPath. */
+ * is the form of outPath. b is the host's file. A line longer than
+ * BRAINREC_PRINT2_LINE_MAX, a b past BRAINREC_PRINT2_HOST_RATIO, or a no
+ * from brainRecMergeSetGoOn's check stops the merge: false, a line on
+ * stderr, and no outPath. */
 bool brainRecMergePrint2(const char *a, const char *b, const char *outPath,
                          BrainLogFormat outFmt);
 
@@ -237,8 +287,10 @@ typedef void (*BrainRecMergeLogFn)(void *ctx, const char *line);
  * does not fit. */
 bool brainRecMakeAbsolute(char *path, size_t sz);
 
+/* hostName names the raw copies; markerHost goes to brainRecMergeFiles. */
 bool brainRecMergeDir(const char *sessionDir, const char *hostDir,
-                      const char *hostName, BrainRecMergeStats *st,
+                      const char *hostName, const char *markerHost,
+                      BrainRecMergeStats *st,
                       BrainRecMergeLogFn log, void *logCtx);
 
 /* ---- Folder helpers ------------------------------------------------------ */

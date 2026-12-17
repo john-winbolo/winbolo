@@ -508,9 +508,28 @@ BOLO_STATIC_ASSERT(LUA_BRAINS_PATH_MAX == BRAIN_SANDBOX_PATH_MAX,
 typedef struct {
   bool           forceSandbox; /* sandboxed even with --allow-unsafe-brains */
   unsigned       budgetMs;     /* capacityOnly: the most time the brain's
-                                  chunk and capacity code take; 0 none */
-  SDL_AtomicInt *abortFlag;    /* capacityOnly: not 0 stops that code */
+                                  chunk and capacity code take; a game VM:
+                                  the most time its chunk, capacity code
+                                  and brain.open take together; 0 none */
+  SDL_AtomicInt *abortFlag;    /* not 0 stops that code; NULL none */
 } BrainCreateLimits;
+
+/* The time left of lim->budgetMs since start: at least 1 ms, so a limit
+ * that has run out stops the next code at once; 0 when there is no time
+ * limit. */
+static unsigned brain_limit_left(const BrainCreateLimits *lim, Uint64 start) {
+  Uint64 used = SDL_GetTicks() - start;
+  if (lim->budgetMs == 0) return 0;
+  return used >= lim->budgetMs ? 1u : lim->budgetMs - (unsigned)used;
+}
+
+/* Ends the limit a game VM's brain code ran under while the VM was made
+ * (chunkLimited in brain_instance_create): the count hook is removed and
+ * the JIT is as it was before. */
+static void brain_chunk_limit_end(lua_State *L, bool jitWasOn) {
+  brainCapacityLimitClear(L);
+  brainCapacityJitRestore(L, jitWasOn);
+}
 
 static bool brain_instance_create(LuaBrainInstance *inst, const char *path,
                                   const char *name, ClientSim *cs,
@@ -532,6 +551,20 @@ bool luaBrainInstanceCreateSandboxed(LuaBrainInstance *inst, const char *path,
                                      aiType aiMode, bool debug_mode,
                                      int player_num, const ScnTable *init) {
   BrainCreateLimits lim = { true, 0, NULL };
+  return brain_instance_create(inst, path, name, cs, aiMode, debug_mode,
+                               player_num, init, false, &lim);
+}
+
+bool luaBrainInstanceCreateLimited(LuaBrainInstance *inst, const char *path,
+                                   const char *name, ClientSim *cs,
+                                   aiType aiMode, bool debug_mode,
+                                   int player_num, const ScnTable *init,
+                                   bool sandboxed, unsigned budgetMs,
+                                   SDL_AtomicInt *abortFlag) {
+  BrainCreateLimits lim;
+  lim.forceSandbox = sandboxed;
+  lim.budgetMs = budgetMs;
+  lim.abortFlag = abortFlag;
   return brain_instance_create(inst, path, name, cs, aiMode, debug_mode,
                                player_num, init, false, &lim);
 }
@@ -574,6 +607,12 @@ static bool brain_instance_create(LuaBrainInstance *inst, const char *path,
   /* The brain's chunk and capacity code run under a limit (capacityOnly). */
   const bool limited = capacityOnly && lim != NULL &&
                        (lim->budgetMs > 0 || lim->abortFlag != NULL);
+  /* A game VM's brain code (its top-level code with the modules it
+   * requires, its capacity code and brain.open) runs under the limit too,
+   * when the caller gives one. */
+  const bool chunkLimited = !capacityOnly && lim != NULL &&
+                            (lim->budgetMs > 0 || lim->abortFlag != NULL);
+  bool jitWasOn = false;
   Uint64 limitStart = 0;
   /* limited: the VM's memory limit (brain_capacity.h). The VM never
    * leaves this function then, so it may live on this stack. */
@@ -1022,11 +1061,22 @@ static bool brain_instance_create(LuaBrainInstance *inst, const char *path,
     limitStart = SDL_GetTicks();
     brainCapacityLimitSet(L, lim->budgetMs, lim->abortFlag);
     brainCapacityMemArm(L, true);
+  } else if (chunkLimited) {
+    /* The count hook does not run inside LuaJIT compiled traces, so every
+     * piece of the brain's code this function runs (its chunk here, then
+     * its capacity code and brain.open below) runs without the JIT, under
+     * one time limit and the host's stop flag. brain_chunk_limit_end ends
+     * both on every way out. */
+    limitStart = SDL_GetTicks();
+    jitWasOn = brainCapacityJitOff(L);
+    brainCapacityLimitSet(L, lim->budgetMs, lim->abortFlag);
   }
   runErr = lua_pcall(L, 0, 1, 0);
   if (limited) brainCapacityMemArm(L, false);
   if (runErr != LUA_OK) {
-    const char *e = lua_tostring(L, -1);
+    const char *e;
+    if (chunkLimited) brain_chunk_limit_end(L, jitWasOn);
+    e = lua_tostring(L, -1);
     if (limited) brainCapacityLimitClear(L);
     WB_LOG_ERROR(WB_LOG_CAT_LUA, "luaBrainInstance: error running '%s': %s",
             path, e);
@@ -1036,6 +1086,7 @@ static bool brain_instance_create(LuaBrainInstance *inst, const char *path,
     return false;
   }
   if (!lua_istable(L, -1)) {
+    if (chunkLimited) brain_chunk_limit_end(L, jitWasOn);
     WB_LOG_ERROR(WB_LOG_CAT_LUA, "luaBrainInstance: '%s' did not return a table", path);
     if (debug_mode) { FILE *ef = fopen("brain_error.log", "a");
     if (ef) { fprintf(ef, "luaBrainInstance: '%s' did not return a table\n", path); fclose(ef); } }
@@ -1056,6 +1107,18 @@ static bool brain_instance_create(LuaBrainInstance *inst, const char *path,
     }
     inst->capacity = brainCapacityResolveLuaEx(L, path, name, left,
                                                lim->abortFlag);
+  } else if (chunkLimited) {
+    /* The capacity code gets its own limit, as in a VM with no limit, but
+     * never past the time left; brain.open then gets the time left. */
+    unsigned capMs = brain_limit_left(lim, limitStart);
+    if (capMs == 0 || capMs > BRAIN_CAPACITY_LUA_BUDGET_MS) {
+      capMs = BRAIN_CAPACITY_LUA_BUDGET_MS;
+    }
+    brainCapacityLimitClear(L);
+    inst->capacity = brainCapacityResolveLuaEx(L, path, name, capMs,
+                                               lim->abortFlag);
+    brainCapacityLimitSet(L, brain_limit_left(lim, limitStart),
+                          lim->abortFlag);
   } else {
     inst->capacity = brainCapacityResolveLua(L, path, name);
   }
@@ -1092,10 +1155,12 @@ static bool brain_instance_create(LuaBrainInstance *inst, const char *path,
   }
 
   if (!brainCoreCallMethod(L, &inst->bInfo, "open")) {
+    if (chunkLimited) brain_chunk_limit_end(L, jitWasOn);
     brainDataExtractInfo(cs, &inst->bInfo);
     lua_close(L);
     return false;
   }
+  if (chunkLimited) brain_chunk_limit_end(L, jitWasOn);
   brainDataExtractInfo(cs, &inst->bInfo);
 
   /* Install the per-think allocation counter now that every early-exit

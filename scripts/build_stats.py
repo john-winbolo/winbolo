@@ -4,7 +4,9 @@
     python scripts/build_stats.py build/debug_sessions/<session> [bot ...]
 
 Reads print2_bot<N>.log (-brain-debug). A finished block holds
-print2_bot<N>.log.gz instead (or both: the .gz part is read first). Per bot and totals:
+print2_bot<N>.log.zst instead (older builds wrote .gz), or both: the
+compressed part is read first. A .zst file needs the Python "zstandard"
+package or the "zstd" program on PATH. Per bot and totals:
   * panic builds, and how many fired with NO enemy within 15, NO shell within
     3 and NO angry pill covering us (should be 0 -- the bug the design fixes)
   * offensive builds, vetoes (a veto with both distances > 8 = veto broken)
@@ -13,17 +15,39 @@ print2_bot<N>.log.gz instead (or both: the .gz part is read first). Per bot and 
   * spacing class at placement time (clear should dominate, orthogonal rare)
   * placement trips: set/ended by reason; harvest set / resumed / dropped by reason
 """
-import re, sys, glob, os, gzip
+import re, sys, glob, os, gzip, io, shutil, subprocess
 from collections import Counter, defaultdict
 
 RE_T = re.compile(r"\bt=(\d+)")
 
+def zst_text(p):
+    """The text of a .zst log (zstd with a window of up to 128 MiB)."""
+    try:
+        import zstandard
+    except ImportError:
+        zstandard = None
+    if zstandard is not None:
+        with open(p, "rb") as f:
+            d = zstandard.ZstdDecompressor(max_window_size=1 << 27)
+            with d.stream_reader(f) as r:
+                data = r.read()
+    else:
+        exe = shutil.which("zstd")
+        if exe is None:
+            sys.exit(p + ": reading a .zst log needs the Python 'zstandard' "
+                     "package or the 'zstd' program")
+        data = subprocess.run([exe, "-dc", "--long=27", p], check=True,
+                              stdout=subprocess.PIPE).stdout
+    return data.decode("utf-8", errors="replace")
+
 def log_lines(path):
-    """Lines of <path>.gz then <path>, whichever exist."""
-    for p in (path + ".gz", path):
+    """Lines of <path>.zst, <path>.gz, then <path>, whichever exist."""
+    for p in (path + ".zst", path + ".gz", path):
         if not os.path.isfile(p):
             continue
-        if p.endswith(".gz"):
+        if p.endswith(".zst"):
+            f = io.StringIO(zst_text(p))
+        elif p.endswith(".gz"):
             f = gzip.open(p, "rt", encoding="utf-8", errors="replace")
         else:
             f = open(p, encoding="utf-8", errors="replace")
@@ -108,7 +132,8 @@ def main():
     d = sys.argv[1]
     bots = sys.argv[2:]
     logs = sorted(set(glob.glob(os.path.join(d, "print2_bot*.log"))) |
-                  {g[:-3] for g in glob.glob(os.path.join(d, "print2_bot*.log.gz"))})
+                  {g[:-3] for g in glob.glob(os.path.join(d, "print2_bot*.log.gz"))} |
+                  {g[:-4] for g in glob.glob(os.path.join(d, "print2_bot*.log.zst"))})
     if bots:
         logs = [l for l in logs if re.search(r"bot(\d+)\.log$", l).group(1) in bots]
     total = defaultdict(Counter)

@@ -10,7 +10,13 @@
  * fork and exec, so the child can set its own limits before the exec:
  *   - RLIMIT_AS: the memory limit (address space). Note: macOS does not
  *     apply RLIMIT_AS well (it may not stop a large allocation), so on
- *     macOS the limit is a request, not a promise;
+ *     macOS the limit is a request, not a promise. On macOS the game reads
+ *     the child's memory in use itself (botHostChildOverMemory) and ends
+ *     a child that is over the limit;
+ *   - RLIMIT_FSIZE: no file the child writes grows past
+ *     CHILD_FILE_MAX_BYTES (a write past it fails with EFBIG; SIGXFSZ is
+ *     ignored, so the child does not end). It limits each file, not the
+ *     total the child writes;
  *   - nice +10: the game and other programs come first for the CPU. There
  *     is no CPU rate cap here, only the lower priority;
  *   - Linux: PR_SET_PDEATHSIG = SIGKILL, so the child dies with the game;
@@ -68,6 +74,10 @@
 #include <linux/filter.h>
 #include <linux/seccomp.h>
 #endif
+#include <poll.h>
+#ifdef __APPLE__
+#include <libproc.h>  /* proc_pid_rusage */
+#endif
 
 #include "bothost_child.h"
 
@@ -81,12 +91,35 @@
 /* The relay pipes' size, where the system lets it change. */
 #define RELAY_PIPE_BYTES (256 * 1024)
 
+/* The largest file the child may write (RLIMIT_FSIZE). The child writes
+ * into its cache folder the brains a server sends (at most 64 MiB a file,
+ * BRAIN_SYNC_FILE_MAX_BYTES), the print2 logs and the recordings, and
+ * writes its stderr into the log file. A recording file of a long game is
+ * 400 MB and more, and a host sends a file of up to 4 GiB (its size goes
+ * in 32 bits, bothost_rec.c), so the limit is 4 GiB: every file the host
+ * can use fits. */
+#define CHILD_FILE_MAX_BYTES_64 (4ull * 1024ull * 1024ull * 1024ull)
+/* 0 where rlim_t cannot hold it (32 bits): then no limit is set. */
+#define CHILD_FILE_MAX_BYTES \
+    ((rlim_t)CHILD_FILE_MAX_BYTES_64 == CHILD_FILE_MAX_BYTES_64 \
+         ? (rlim_t)CHILD_FILE_MAX_BYTES_64 : (rlim_t)0)
+
+/* The longest the spawn waits for the child's exec (the status pipe): a
+ * child that has neither run its program nor written a status by then is
+ * killed and the start fails. A normal exec takes milliseconds; the first
+ * start of a new program on macOS can take longer while the system checks
+ * its signature. */
+#define CHILD_STATUS_WAIT_MS 10000
+
 struct BotHostChildProc {
     pid_t pid;
+    rlim_t memBytes;  /* the memory limit; 0: none */
     int   stdinW;   /* -1 when closed */
     int   stdoutR;  /* -1 when closed */
     int   relayW;   /* the game's end of the relay to the child; or -1 */
     int   relayR;   /* the game's end of the relay from the child */
+    int   statusR;  /* botHostChildSpawnNoWait: the start status pipe; -1
+                     * when there is none or the answer was read */
     bool  reaped;
     int   exitCode;
 };
@@ -602,10 +635,18 @@ static int filterPidSlot[CHILD_PID_SLOTS];
 /* Unit tests only (bothost_child_seccomp): with no Landlock, a sandbox
  * request gets the seccomp filter alone, so a kernel before 5.13 can test
  * the filter. The game never sets it: there, no Landlock means no sandbox
- * and so no bots. */
+ * and so no bots. It weakens the sandbox, so only the unit test build
+ * (WB_BOTHOST_TEST_SECCOMP_ONLY, set on WinBoloUnitTests alone) has it;
+ * in every other build it is always off and the setter does nothing. */
+#ifdef WB_BOTHOST_TEST_SECCOMP_ONLY
 static bool testSeccompOnly;
 
 void botHostChildTestSeccompOnly(bool on) { testSeccompOnly = on; }
+#else
+#define testSeccompOnly false
+
+void botHostChildTestSeccompOnly(bool on) { (void)on; }
+#endif
 
 static bool prepareChildSandbox(ChildSandbox *cs,
                                 const BotHostChildSandbox *sb, char *err,
@@ -797,13 +838,17 @@ static void childExec(const char *exe, char *const *argv, ChildSetup *c) {
     int fds[6], i;
     long fd;
 
+    /* Each failure before the exec writes its step to the status pipe
+     * (childFail), so the game never takes a child that ended here for a
+     * started one: c->statusW is the pipe's first write end until the dups
+     * below, and stays open after them. */
 #ifdef __linux__
     /* Dies with the game; the game may already be gone. */
     (void)prctl(PR_SET_PDEATHSIG, SIGKILL);
-    if (getppid() != c->parent) _exit(127);
+    if (getppid() != c->parent) childFail(c, 12);
 #endif
     /* The filter's kill(0) rule needs the child to lead its own group. */
-    if (setpgid(0, 0) != 0) _exit(127);
+    if (setpgid(0, 0) != 0) childFail(c, 13);
 
     /* Every fd that goes on is first moved above 9, so no dup2 below
      * overwrites another one. */
@@ -816,7 +861,7 @@ static void childExec(const char *exe, char *const *argv, ChildSetup *c) {
     for (i = 0; i < 6; i++) {
         if (fds[i] < 0) continue;
         fds[i] = fcntl(fds[i], F_DUPFD_CLOEXEC, 10);
-        if (fds[i] < 0) _exit(127);
+        if (fds[i] < 0) childFail(c, 14);
     }
     c->statusW = fds[5];
     if (dup2(fds[0], 0) < 0 || dup2(fds[1], 1) < 0 || dup2(fds[2], 2) < 0) {
@@ -857,6 +902,29 @@ static void childExec(const char *exe, char *const *argv, ChildSetup *c) {
         rl.rlim_max = c->memBytes;
         (void)setrlimit(RLIMIT_AS, &rl);
     }
+    {
+        /* A write past the limit fails with EFBIG; with SIGXFSZ at its
+         * default it would end the child. An ignored signal stays ignored
+         * after the exec. */
+        struct rlimit rl;
+        struct sigaction ign;
+        memset(&ign, 0, sizeof(ign));
+        ign.sa_handler = SIG_IGN;
+        (void)sigaction(SIGXFSZ, &ign, NULL);
+        /* A limit already lower stays (only root may raise a hard one). */
+        if (getrlimit(RLIMIT_FSIZE, &rl) == 0 &&
+            CHILD_FILE_MAX_BYTES != 0 &&
+            rl.rlim_max > CHILD_FILE_MAX_BYTES) {
+            if (rl.rlim_cur > CHILD_FILE_MAX_BYTES) {
+                rl.rlim_cur = CHILD_FILE_MAX_BYTES;
+            }
+            rl.rlim_max = CHILD_FILE_MAX_BYTES;
+            (void)setrlimit(RLIMIT_FSIZE, &rl);
+        }
+    }
+    /* No RLIMIT_NPROC: on Linux it counts every process of the user (the
+     * game included), not the child's own, so it could stop the child
+     * from starting its threads. The child's threads have no limit here. */
     (void)setpriority(PRIO_PROCESS, 0, 10);
 
 #if CHILD_LINUX_SANDBOX
@@ -928,11 +996,89 @@ static const char **sandboxArgv(const char *const *argv,
     return out;
 }
 
+#define STATUS_TIMEOUT (-2)
+
+/* Waits at most CHILD_STATUS_WAIT_MS for the status pipe. Returns 1 (a
+ * failed step, in *step), 0 (the exec closed the pipe: the child runs its
+ * program), -1 (a poll or read error, in errno) or STATUS_TIMEOUT (the
+ * pipe is still open: the child has neither run its program nor failed). */
+static int readStatus(int fd, unsigned char *step) {
+    struct timespec t0, now;
+    (void)clock_gettime(CLOCK_MONOTONIC, &t0);
+    for (;;) {
+        struct pollfd pf;
+        long gone;
+        int n;
+        ssize_t r;
+        (void)clock_gettime(CLOCK_MONOTONIC, &now);
+        gone = (long)(now.tv_sec - t0.tv_sec) * 1000L +
+               (long)(now.tv_nsec - t0.tv_nsec) / 1000000L;
+        if (gone >= CHILD_STATUS_WAIT_MS) return STATUS_TIMEOUT;
+        pf.fd = fd;
+        pf.events = POLLIN;
+        pf.revents = 0;
+        n = poll(&pf, 1, (int)(CHILD_STATUS_WAIT_MS - gone));
+        if (n < 0 && errno == EINTR) continue;
+        if (n < 0) return -1;
+        if (n == 0) return STATUS_TIMEOUT;
+        /* Ready (a byte, or the write end closed): this read does not
+         * wait. */
+        r = read(fd, step, 1);
+        if (r < 0 && errno == EINTR) continue;
+        if (r < 0) return -1;
+        return r > 0 ? 1 : 0;
+    }
+}
+
+static BotHostChildProc *childSpawn(const char *exe, const char *const *argv,
+                                    const BotHostChildLimits *lim,
+                                    const BotHostChildSandbox *sb,
+                                    const char *logPath, char *err,
+                                    size_t errSize, bool *sandboxFailed,
+                                    bool waitStart);
+
 BotHostChildProc *botHostChildSpawn(const char *exe, const char *const *argv,
                                     const BotHostChildLimits *lim,
                                     const BotHostChildSandbox *sb,
                                     const char *logPath, char *err,
                                     size_t errSize, bool *sandboxFailed) {
+    return childSpawn(exe, argv, lim, sb, logPath, err, errSize,
+                      sandboxFailed, true);
+}
+
+BotHostChildProc *botHostChildSpawnNoWait(const char *exe,
+                                          const char *const *argv,
+                                          const BotHostChildLimits *lim,
+                                          const BotHostChildSandbox *sb,
+                                          const char *logPath, char *err,
+                                          size_t errSize) {
+    return childSpawn(exe, argv, lim, sb, logPath, err, errSize, NULL, false);
+}
+
+int botHostChildStartStatus(BotHostChildProc *p, unsigned char *step) {
+    unsigned char b = 0;
+    ssize_t r;
+    if (step != NULL) *step = 0;
+    if (p == NULL || p->statusR < 0) return 1;
+    r = read(p->statusR, &b, 1);
+    if (r < 0 && (errno == EAGAIN || errno == EWOULDBLOCK ||
+                  errno == EINTR)) {
+        return 0;
+    }
+    close(p->statusR);
+    p->statusR = -1;
+    /* 0 bytes: the exec closed the pipe, the child runs in its sandbox. */
+    if (r == 0) return 1;
+    if (r > 0 && step != NULL) *step = b;
+    return -1;
+}
+
+static BotHostChildProc *childSpawn(const char *exe, const char *const *argv,
+                                    const BotHostChildLimits *lim,
+                                    const BotHostChildSandbox *sb,
+                                    const char *logPath, char *err,
+                                    size_t errSize, bool *sandboxFailed,
+                                    bool waitStart) {
     int inPipe[2] = { -1, -1 }, outPipe[2] = { -1, -1 };
     int rin[2] = { -1, -1 }, rout[2] = { -1, -1 }, st[2] = { -1, -1 };
     int logFd = -1;
@@ -987,6 +1133,7 @@ BotHostChildProc *botHostChildSpawn(const char *exe, const char *const *argv,
     p = (BotHostChildProc *)calloc(1, sizeof(*p));
     if (p == NULL) return NULL;
     p->relayW = p->relayR = -1;
+    p->statusR = -1;
 
     /* A write to a child that ended must not end the game. This is for
      * the whole program, and stays (see botHostChildClientStart). */
@@ -1024,7 +1171,15 @@ BotHostChildProc *botHostChildSpawn(const char *exe, const char *const *argv,
         c.statusW = st[1];
     }
     if (logPath != NULL && logPath[0] != '\0') {
-        logFd = open(logPath, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+        /* A new file each start, never one that is there already: a
+         * symbolic link at this name must not be followed, or the child's
+         * output would go into the file it names, emptied first. The name
+         * is taken away, then made again with O_EXCL, which fails on any
+         * file or link that came back in between. With no file the log
+         * goes to /dev/null below. */
+        (void)unlink(logPath);
+        logFd = open(logPath, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW |
+                              O_CLOEXEC, 0644);
     }
     if (logFd < 0) logFd = open("/dev/null", O_WRONLY | O_CLOEXEC);
     if (logFd < 0) {
@@ -1052,10 +1207,24 @@ BotHostChildProc *botHostChildSpawn(const char *exe, const char *const *argv,
     close(logFd);
     logFd = -1;
     p->pid = pid;
+    p->memBytes = c.memBytes;
     p->exitCode = -1;
-    if (sandbox) {
+    if (sandbox && !waitStart) {
+        /* The caller reads the status (botHostChildStartStatus). */
+        close(rin[0]);
+        rin[0] = -1;
+        close(rout[1]);
+        rout[1] = -1;
+        close(st[1]);
+        st[1] = -1;
+        (void)fcntl(st[0], F_SETFL, fcntl(st[0], F_GETFL) | O_NONBLOCK);
+        p->statusR = st[0];
+        st[0] = -1;
+        p->relayW = rin[1];
+        p->relayR = rout[0];
+    } else if (sandbox) {
         unsigned char step = 0;
-        ssize_t r;
+        int r, readErr;
         close(rin[0]);
         rin[0] = -1;
         close(rout[1]);
@@ -1063,19 +1232,35 @@ BotHostChildProc *botHostChildSpawn(const char *exe, const char *const *argv,
         close(st[1]);
         st[1] = -1;
         /* 0 bytes: the exec closed it, the child runs in its sandbox. */
-        do {
-            r = read(st[0], &step, 1);
-        } while (r < 0 && errno == EINTR);
+        r = readStatus(st[0], &step);
+        readErr = errno;
         close(st[0]);
         st[0] = -1;
         if (r != 0) {
-            int status;
             if (err != NULL && errSize > 0) {
-                snprintf(err, errSize, "the child could not enter its "
-                                       "sandbox (step %u)", (unsigned)step);
+                if (r == STATUS_TIMEOUT) {
+                    snprintf(err, errSize, "the child did not start its "
+                                           "program in %d ms",
+                             CHILD_STATUS_WAIT_MS);
+                } else if (r < 0) {
+                    snprintf(err, errSize, "the child's start status could "
+                                           "not be read (%s)",
+                             strerror(readErr));
+                } else if (step < 10) {
+                    snprintf(err, errSize, "the child could not enter its "
+                                           "sandbox (step %u)",
+                             (unsigned)step);
+                } else {
+                    snprintf(err, errSize, "the child did not start (step "
+                                           "%u)", (unsigned)step);
+                }
             }
-            if (sandboxFailed != NULL) *sandboxFailed = step < 10;
-            (void)waitpid(pid, &status, 0);
+            if (sandboxFailed != NULL) *sandboxFailed = r == 1 && step < 10;
+            /* Killed first, so no wait below is for a child that does not
+             * end by itself; and a bounded wait (WNOHANG steps), never a
+             * blocking waitpid. A child that the system still holds after
+             * that is not reaped. */
+            (void)botHostChildKillWait(p);
             close(inPipe[1]);
             close(outPipe[0]);
             close(rin[1]);
@@ -1237,11 +1422,48 @@ void botHostChildFree(BotHostChildProc *p) {
     if (p->stdoutR >= 0) close(p->stdoutR);
     if (p->relayW >= 0) close(p->relayW);
     if (p->relayR >= 0) close(p->relayR);
+    if (p->statusR >= 0) close(p->statusR);
     free(p);
 }
 
 unsigned long botHostChildPid(const BotHostChildProc *p) {
     return p != NULL ? (unsigned long)p->pid : 0ul;
+}
+
+bool botHostChildMemoryBytes(const BotHostChildProc *p, uint64_t *bytes) {
+    /* Only a child not yet reaped: until the reap its pid cannot belong to
+     * another process. */
+    if (p == NULL || p->reaped || bytes == NULL) return false;
+#ifdef __APPLE__
+    {
+        /* The physical footprint: what Activity Monitor shows as the
+         * process's memory, and what the system counts against it. */
+        struct rusage_info_v2 ri;
+        memset(&ri, 0, sizeof(ri));
+        if (proc_pid_rusage((int)p->pid, RUSAGE_INFO_V2,
+                            (rusage_info_t *)&ri) != 0) {
+            return false;
+        }
+        *bytes = (uint64_t)ri.ri_phys_footprint;
+        return true;
+    }
+#else
+    /* Not read on Linux yet: there RLIMIT_AS holds the child. */
+    return false;
+#endif
+}
+
+bool botHostChildOverMemory(const BotHostChildProc *p) {
+#ifdef __APPLE__
+    uint64_t used = 0;
+    if (p == NULL || p->memBytes == 0) return false;
+    return botHostChildMemoryBytes(p, &used) &&
+           used > (uint64_t)p->memBytes;
+#else
+    /* RLIMIT_AS applies: the system refuses the memory itself. */
+    (void)p;
+    return false;
+#endif
 }
 
 bool botHostChildCloseJobForTest(BotHostChildProc *p) {

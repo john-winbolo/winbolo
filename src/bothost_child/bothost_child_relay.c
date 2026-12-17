@@ -11,14 +11,16 @@
  *   - the reader takes the child's frames. OPEN makes a real UDP socket
  *     for one of the child's sockets, SEND sends a datagram from it, but
  *     only to the server the game knows (another address is refused and
- *     counted, with one log line), CLOSE marks the socket to close;
+ *     counted, with one log line), CLOSE marks the socket to close; what
+ *     the child sends over BOT_HOST_RELAY_MAX_BYTES_PER_SEC is dropped
+ *     and counted;
  *   - the poller waits on the open sockets (5 ms at a time), passes on
  *     each datagram from the server as a RECV frame and drops the rest,
  *     and closes the marked sockets. Only it closes sockets, so no socket
  *     closes while it waits on it.
  * The reader ends when the child's end of the pipe closes (the child
- * ended or was killed); the poller ends when told to, or when a write to
- * the child fails.
+ * ended or was killed) or, at its next frame, when told to stop; the poller
+ * ends when told to, or when a write to the child fails.
  *
  * A frame that fails its checks ends the reader on purpose: only a broken
  * or compromised child sends one. The child then blocks on its next pipe
@@ -66,6 +68,15 @@ struct BotHostRelay {
     SDL_AtomicInt     fromServer;
     SDL_AtomicInt     refused;
     SDL_AtomicInt     refusedSaid;  /* the one log line was written */
+    SDL_AtomicInt     overLimit;    /* dropped: over the bytes a second */
+    bool              failed;       /* a thread did not start */
+    BotHostRelayRate  rate;         /* the reader's only */
+    /* Each relay's own buffers (two relays can run at once: a stopped
+     * child's, kept until it ended, and the new child's). In the relay,
+     * which is on the heap, not on the threads' stacks. */
+    uint8_t body[BOT_HOST_RELAY_ADDR + BOT_HOST_RELAY_MAX_DATAGRAM]; /* reader */
+    uint8_t recvBuf[BOT_HOST_RELAY_MAX_DATAGRAM];                    /* poller */
+    uint8_t frame[BOT_HOST_RELAY_MAX_FRAME];                         /* poller */
 };
 
 static bolo_socket_t relayOpenSocket(void) {
@@ -110,10 +121,14 @@ static void relayRefused(BotHostRelay *r, const char *what) {
 static int SDLCALL relayReaderFn(void *arg) {
     BotHostRelay *r = (BotHostRelay *)arg;
     uint8_t hdr[BOT_HOST_RELAY_HDR];
-    static uint8_t body[BOT_HOST_RELAY_ADDR + BOT_HOST_RELAY_MAX_DATAGRAM];
+    uint8_t *body = r->body;
     for (;;) {
         uint8_t type, id;
         uint16_t len;
+        /* After botHostRelayStop the poller has ended, so no CLOSING slot
+         * becomes FREE again; frames still buffered in the pipe are not
+         * worth reading, and each OPEN on such a slot would wait below. */
+        if (SDL_GetAtomicInt(&r->stop)) break;
         if (!botHostChildRelayRead(r->proc, hdr, sizeof(hdr))) break;
         if (!botHostRelayParseHeader(hdr, &type, &id, &len)) {
             fprintf(stderr, "[bothost] the relay got a bad frame from the "
@@ -130,10 +145,14 @@ static int SDLCALL relayReaderFn(void *arg) {
                 SDL_LockMutex(r->lock);
                 st = r->slots[id].state;
                 SDL_UnlockMutex(r->lock);
-                if (st != SLOT_CLOSING || waited >= 100) break;
+                if (st != SLOT_CLOSING || waited >= 100 ||
+                    SDL_GetAtomicInt(&r->stop)) {
+                    break;
+                }
                 SDL_Delay(1);
                 waited++;
             }
+            if (SDL_GetAtomicInt(&r->stop)) break;
             SDL_LockMutex(r->lock);
             if (r->slots[id].state != SLOT_FREE) {
                 /* Opened twice, or still closing: refused. Only the
@@ -169,6 +188,19 @@ static int SDLCALL relayReaderFn(void *arg) {
                 relayRefused(r, "datagram to another address");
                 continue;
             }
+            if (!botHostRelayRateTake(&r->rate, (uint32_t)SDL_GetTicks(), n,
+                                      BOT_HOST_RELAY_MAX_BYTES_PER_SEC)) {
+                /* Over the limit: dropped, as a full network would drop
+                 * it. The first one says so once; the stop gives the
+                 * count. */
+                if (SDL_AddAtomicInt(&r->overLimit, 1) == 0) {
+                    fprintf(stderr, "[bothost] the relay drops the child's "
+                                    "datagrams over %u bytes a second; it "
+                                    "says this once\n",
+                            (unsigned)BOT_HOST_RELAY_MAX_BYTES_PER_SEC);
+                }
+                continue;
+            }
             SDL_LockMutex(r->lock);
             if (r->slots[id].state == SLOT_OPEN) s = r->slots[id].sock;
             if (s != BOLO_INVALID_SOCKET) {
@@ -191,8 +223,10 @@ static int SDLCALL relayReaderFn(void *arg) {
 
 static int SDLCALL relayPollerFn(void *arg) {
     BotHostRelay *r = (BotHostRelay *)arg;
-    static uint8_t buf[BOT_HOST_RELAY_MAX_DATAGRAM];
-    static uint8_t frame[BOT_HOST_RELAY_MAX_FRAME];
+    uint8_t *buf = r->recvBuf;
+    uint8_t *frame = r->frame;
+    const size_t bufSize = sizeof(r->recvBuf);
+    const size_t frameSize = sizeof(r->frame);
     while (!SDL_GetAtomicInt(&r->stop)) {
 #ifdef _WIN32
         /* Windows' fd_set is a list of sockets, so any socket fits. */
@@ -252,10 +286,17 @@ static int SDLCALL relayPollerFn(void *arg) {
                 continue;
             }
 #endif
-            for (;;) {
+            /* At most BOT_HOST_RELAY_RECV_PER_PASS from this socket now:
+             * a flood from another address takes the refused branch each
+             * time, and must not keep the poller here. The rest waits for
+             * the next pass. */
+            int taken;
+            for (taken = 0; taken < BOT_HOST_RELAY_RECV_PER_PASS &&
+                            !SDL_GetAtomicInt(&r->stop);
+                 taken++) {
                 struct sockaddr_in from;
                 socklen_t fl = sizeof(from);
-                int got = (int)recvfrom(socks[i], (char *)buf, sizeof(buf), 0,
+                int got = (int)recvfrom(socks[i], (char *)buf, (int)bufSize, 0,
                                         (struct sockaddr *)&from, &fl);
                 size_t fn;
                 if (got < 0) break;
@@ -266,8 +307,7 @@ static int SDLCALL relayPollerFn(void *arg) {
                 }
                 fn = botHostRelayEncode(BOT_HOST_RELAY_RECV, (uint8_t)ids[i],
                                         from.sin_addr.s_addr, from.sin_port,
-                                        buf, (size_t)got, frame,
-                                        sizeof(frame));
+                                        buf, (size_t)got, frame, frameSize);
                 if (fn == 0) continue;
                 if (!botHostChildRelayWrite(r->proc, frame, fn)) {
                     /* The child is gone. */
@@ -310,14 +350,25 @@ BotHostRelay *botHostRelayStart(BotHostChildProc *p, const char *serverHost,
     r->reader = SDL_CreateThread(relayReaderFn, "bothost-relay-in", r);
     r->poller = SDL_CreateThread(relayPollerFn, "bothost-relay-out", r);
     if (r->reader == NULL || r->poller == NULL) {
-        /* With no relay the child cannot run: it ends, and so does a
-         * reader that started. */
+        /* With no relay the child cannot run. No kill and no join here: a
+         * reader that started waits on the child's pipe until the child
+         * ended, and the caller's thread must not wait for that. The
+         * caller kills the child and stops the relay once the child ended
+         * (botHostRelayRunning). A poller that started ends at its next
+         * pass. */
         fprintf(stderr, "[bothost] the relay's threads did not start\n");
-        botHostChildKill(p);
-        botHostRelayStop(r);
-        return NULL;
+        r->failed = true;
+        SDL_SetAtomicInt(&r->stop, 1);
     }
     return r;
+}
+
+bool botHostRelayRunning(const BotHostRelay *r) {
+    return r != NULL && !r->failed;
+}
+
+unsigned long botHostRelayOverLimit(BotHostRelay *r) {
+    return r != NULL ? (unsigned long)SDL_GetAtomicInt(&r->overLimit) : 0ul;
 }
 
 void botHostRelayStop(BotHostRelay *r) {

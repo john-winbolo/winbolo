@@ -79,10 +79,15 @@ static void cap_hook(lua_State *L, lua_Debug *ar) {
   lim = (const CapLimit *)lua_touserdata(L, -1);
   lua_pop(L, 1);
   if (lim == NULL) return;
+  /* After the first stop the hook runs on every instruction, so a pcall
+   * that catches the error gets no more time: the next instruction after
+   * it raises the error again. */
   if (lim->abortFlag != NULL && SDL_GetAtomicInt(lim->abortFlag) != 0) {
+    lua_sethook(L, cap_hook, LUA_MASKCOUNT, 1);
     luaL_error(L, "stopped: the host is stopping");
   }
   if (lim->deadline != 0 && SDL_GetTicks() > lim->deadline) {
+    lua_sethook(L, cap_hook, LUA_MASKCOUNT, 1);
     luaL_error(L, "stopped: the time limit for this brain code ran out");
   }
 }
@@ -103,6 +108,176 @@ void brainCapacityLimitClear(struct lua_State *L) {
   lua_pushlightuserdata(L, (void *)&capLimitKey);
   lua_pushnil(L);
   lua_rawset(L, LUA_REGISTRYINDEX);
+}
+
+/* ---- The JIT while a brain's code runs under the limit -------------------- */
+
+/* The registry key of the VM's own jit table while brainCapacityJitOff is in
+ * force, and of the engine state the brain asked for in that time (a
+ * boolean). */
+static const char capJitSavedKey = 0;
+static const char capJitWishKey = 0;
+
+/* Pushes the VM's global table, with no metamethod on the way. */
+static void cap_push_globals(lua_State *L) {
+#ifdef LUA_GLOBALSINDEX
+  lua_pushvalue(L, LUA_GLOBALSINDEX);
+#else
+  lua_rawgeti(L, LUA_REGISTRYINDEX, LUA_RIDX_GLOBALS);
+#endif
+}
+
+/* Sets the global "jit" and package.loaded.jit to the value at idx (a
+ * positive index). Raw sets: the brain may have put a metatable on _G or on
+ * package.loaded, and an error here would have no protected call to stop
+ * it. */
+static void cap_set_jit(lua_State *L, int idx) {
+  cap_push_globals(L);
+  lua_pushstring(L, "jit");
+  lua_pushvalue(L, idx);
+  lua_rawset(L, -3);
+  lua_pushstring(L, "package");
+  lua_rawget(L, -2);
+  if (lua_istable(L, -1)) {
+    lua_pushstring(L, "loaded");
+    lua_rawget(L, -2);
+    if (lua_istable(L, -1)) {
+      lua_pushstring(L, "jit");
+      lua_pushvalue(L, idx);
+      lua_rawset(L, -3);
+    }
+    lua_pop(L, 1);
+  }
+  lua_pop(L, 2);
+}
+
+/* The brain's jit.on or jit.off while brainCapacityJitOff is in force.
+ * Upvalue 1: the VM's own function; upvalue 2: true for jit.on.
+ *
+ * A call for the whole engine (no argument, or nil first) does not reach
+ * the engine then: it is noted, and brainCapacityJitRestore acts on it.
+ * A call for one function goes through: it only marks that function, and
+ * the engine stays off. After brainCapacityJitRestore every call goes
+ * through, so a brain that kept this function keeps a working one.
+ *
+ * jit.off(true) means the function that called jit.off; called through
+ * this C function, LuaJIT would take this function instead, so the caller
+ * is passed by value. */
+static int cap_jit_guard(lua_State *L) {
+  int n = lua_gettop(L);
+  bool inForce;
+  lua_pushlightuserdata(L, (void *)&capJitSavedKey);
+  lua_rawget(L, LUA_REGISTRYINDEX);
+  inForce = lua_istable(L, -1);
+  lua_pop(L, 1);
+  if (n == 0 || lua_isnil(L, 1)) {
+    if (inForce) {
+      lua_pushlightuserdata(L, (void *)&capJitWishKey);
+      lua_pushvalue(L, lua_upvalueindex(2));
+      lua_rawset(L, LUA_REGISTRYINDEX);
+      return 0;
+    }
+  } else if (lua_isboolean(L, 1) && lua_toboolean(L, 1)) {
+    lua_Debug ar;
+    if (lua_getstack(L, 1, &ar) && lua_getinfo(L, "f", &ar)) {
+      lua_replace(L, 1);
+    }
+  }
+  lua_pushvalue(L, lua_upvalueindex(1));
+  lua_insert(L, 1);
+  lua_call(L, n, LUA_MULTRET);
+  return lua_gettop(L);
+}
+
+/* Puts a cap_jit_guard for real[field] into stand[field]. */
+static void cap_jit_guard_field(lua_State *L, int real, int stand,
+                                const char *field, bool on) {
+  lua_getfield(L, real, field);
+  if (!lua_isfunction(L, -1)) {
+    lua_pop(L, 1);
+    return;
+  }
+  lua_pushboolean(L, on);
+  lua_pushcclosure(L, cap_jit_guard, 2);
+  lua_setfield(L, stand, field);
+}
+
+bool brainCapacityJitOff(struct lua_State *L) {
+  int top = lua_gettop(L);
+  int real, stand;
+  bool wasOn = false;
+
+  cap_push_globals(L);
+  lua_pushstring(L, "jit");
+  lua_rawget(L, -2);
+  lua_remove(L, -2);
+  if (!lua_istable(L, -1)) {   /* PUC-Lua, or no jit library */
+    lua_settop(L, top);
+    return false;
+  }
+  real = lua_gettop(L);
+  lua_getfield(L, real, "status");
+  if (lua_isfunction(L, -1) && lua_pcall(L, 0, 1, 0) == LUA_OK) {
+    wasOn = lua_toboolean(L, -1) != 0;
+  }
+  lua_settop(L, real);
+  lua_getfield(L, real, "off");
+  if (lua_isfunction(L, -1)) (void)lua_pcall(L, 0, 0, 0);
+  lua_settop(L, real);
+
+  /* The brain sees a copy of the table with guarded on and off. */
+  lua_newtable(L);
+  stand = lua_gettop(L);
+  lua_pushnil(L);
+  while (lua_next(L, real) != 0) {
+    lua_pushvalue(L, -2);
+    lua_insert(L, -2);
+    lua_rawset(L, stand);
+  }
+  cap_jit_guard_field(L, real, stand, "on", true);
+  cap_jit_guard_field(L, real, stand, "off", false);
+
+  lua_pushlightuserdata(L, (void *)&capJitSavedKey);
+  lua_pushvalue(L, real);
+  lua_rawset(L, LUA_REGISTRYINDEX);
+  lua_pushlightuserdata(L, (void *)&capJitWishKey);
+  lua_pushboolean(L, wasOn);
+  lua_rawset(L, LUA_REGISTRYINDEX);
+  cap_set_jit(L, stand);
+  lua_settop(L, top);
+  return wasOn;
+}
+
+void brainCapacityJitRestore(struct lua_State *L, bool wasOn) {
+  int top = lua_gettop(L);
+  int real;
+  bool on = wasOn;
+
+  lua_pushlightuserdata(L, (void *)&capJitSavedKey);
+  lua_rawget(L, LUA_REGISTRYINDEX);
+  if (!lua_istable(L, -1)) {
+    lua_settop(L, top);
+    return;
+  }
+  real = lua_gettop(L);
+  lua_pushlightuserdata(L, (void *)&capJitWishKey);
+  lua_rawget(L, LUA_REGISTRYINDEX);
+  if (lua_isboolean(L, -1)) on = lua_toboolean(L, -1) != 0;
+  lua_pop(L, 1);
+  /* Forget the saved table first: from here on the guarded on and off pass
+   * every call through. */
+  lua_pushlightuserdata(L, (void *)&capJitSavedKey);
+  lua_pushnil(L);
+  lua_rawset(L, LUA_REGISTRYINDEX);
+  lua_pushlightuserdata(L, (void *)&capJitWishKey);
+  lua_pushnil(L);
+  lua_rawset(L, LUA_REGISTRYINDEX);
+  cap_set_jit(L, real);
+  if (on) {
+    lua_getfield(L, real, "on");
+    if (lua_isfunction(L, -1)) (void)lua_pcall(L, 0, 0, 0);
+  }
+  lua_settop(L, top);
 }
 
 /* ---- The memory limit on a capacity-only VM ----------------------------- */
@@ -251,6 +426,7 @@ int brainCapacityResolveLuaEx(struct lua_State *L, const char *path,
   int top = lua_gettop(L);
   int value, pcallErr;
   bool ok = false, haveFn = false, isTable = false, limited;
+  bool capFailed = false;
   double raw = 0.0;
   lua_Hook oldHook = lua_gethook(L);
   int oldMask = lua_gethookmask(L);
@@ -318,6 +494,7 @@ int brainCapacityResolveLuaEx(struct lua_State *L, const char *path,
   } else {
     const char *e = lua_tostring(L, -1);
     haveFn = true;   /* it failed: the default, as before */
+    capFailed = true;
     WB_LOG_WARN(WB_LOG_CAT_LUA,
                 "brain '%s': capacity() failed: %s; using the default",
                 name, e ? e : "(no message)");
@@ -328,7 +505,13 @@ int brainCapacityResolveLuaEx(struct lua_State *L, const char *path,
   }
 
   value = brainCapacityFromAnswer(ok, raw, &machine);
-  brainCapacityStore(name, version, value);
+  /* Only an answer the brain gave is kept. A capacity() that raised, ran
+     past the time limit or was stopped by the stop flag gives the default
+     for this ask only: the next ask runs it again. */
+  if (!capFailed &&
+      (abortFlag == NULL || SDL_GetAtomicInt(abortFlag) == 0)) {
+    brainCapacityStore(name, version, value);
+  }
   /* The less band: only beside a real answer from Brain.capacity. */
   if (ok) {
     int less = BRAIN_CAPACITY_UNKNOWN;

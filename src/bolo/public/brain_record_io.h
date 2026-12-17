@@ -111,6 +111,12 @@ uint64_t brainRecInFileSize(const BrainRecIn *in);
 /* True after a decode or read error. */
 bool brainRecInError(const BrainRecIn *in);
 
+/* Refuse zstd frames whose window is larger than 1 << wlog (the reader
+ * takes 1 << 27 by default, for the print2 logs). Call before the first
+ * read. A file that comes from another computer takes the window its
+ * writer uses, so it cannot make the reader hold more memory. */
+bool brainRecInSetWindowLogMax(BrainRecIn *in, int wlog);
+
 /* True if the data ended inside a compressed frame (a file cut off by a
  * hard kill). Valid after a read came back short. */
 bool brainRecInTruncated(const BrainRecIn *in);

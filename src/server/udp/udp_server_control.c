@@ -148,6 +148,18 @@ void udpClientDeliverControl(void *ctx, const ControlEvent *evt) {
     if (client->botSlot && evt->type == CTRL_SERVER_SHUTDOWN) {
         return;
     }
+    /* The lobby's Bot Host rows and bot timing are for the people in the
+     * lobby; a bot connection never showed them (they went to the players
+     * and spectators only before they moved to the bus). */
+    if (client->botSlot &&
+        (evt->type == CTRL_BOT_HOST_STATUS || evt->type == CTRL_BOT_HOST_HELD ||
+         evt->type == CTRL_BOT_HOST_CPU || evt->type == CTRL_BOT_HOST_CPU_BOT ||
+         evt->type == CTRL_BOT_HOST_ROW_SLOTS ||
+         evt->type == CTRL_BOT_HOST_ROW_LIMITS ||
+         evt->type == CTRL_BOT_HOST_LAG || evt->type == CTRL_BOT_HOST_REC_BYTES ||
+         evt->type == CTRL_BOT_TIMING)) {
+        return;
+    }
 
     /* Per-recipient filtering for single-target variants.  The codec
      * stays UdpServerClient-agnostic; the slot comparison lives here

@@ -529,6 +529,9 @@ set(ANDROID_SOURCES
     # The lobby and gamefront.c call the Bot Host inside the client; Android
     # runs no bots, so it takes the stubs (bothost_embed.h).
     ${PROJ_ROOT}/src/bothost/bothost_embed_stub.c
+    # bothost_optout.c is the Max slots and Server bot slots text the lobby
+    # reads and saves; it has no system calls, so every client compiles it.
+    ${PROJ_ROOT}/src/bothost/bothost_optout.c
     # The shared sim-driving cores every client platform calls: the
     # keys/game tick step, the join wait, the guarded frontEnd* bodies with
     # the tutorial sequencer, and the single-player lobby seeding.

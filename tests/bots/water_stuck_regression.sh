@@ -39,8 +39,10 @@ set -u
 MAX_REPEAT=5     # same-pos escape_water stuck events per bot before failing
 MAX_TOTAL=15     # total escape_water stuck events per bot before failing
 
-# Print a brain log: <name>.gz (a finished block) then <name>, whichever exist.
+# Print a brain log: <name>.zst (a finished block; older builds wrote
+# <name>.gz) then <name>, whichever exist. A .zst log needs the zstd program.
 cat_log() {
+  if [ -f "$1.zst" ]; then zstd -dc --long=27 "$1.zst"; fi
   if [ -f "$1.gz" ]; then gzip -dc "$1.gz"; fi
   if [ -f "$1" ]; then cat "$1"; fi
 }
@@ -71,8 +73,9 @@ analyze() {
       echo "  FAIL: bot pinned in water (worst_same_pos=$worst >= $MAX_REPEAT or total=$total >= $MAX_TOTAL)"
       fail=1
     fi
-  done < <(for g in "$session"/print2_bot*.log "$session"/print2_bot*.log.gz; do
-             echo "${g%.gz}"; done | sort -u)
+  done < <(for g in "$session"/print2_bot*.log "$session"/print2_bot*.log.gz \
+                    "$session"/print2_bot*.log.zst; do
+             g="${g%.gz}"; echo "${g%.zst}"; done | sort -u)
   # A crashed brain idles too — count any crash report as a failure.
   for c in "$session"/brain_crash_*.log; do
     echo "FAIL: brain crash report present: $(basename "$c")"

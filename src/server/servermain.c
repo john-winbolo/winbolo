@@ -825,6 +825,9 @@ static void processCmdStdin(CmdStdin *cs) {
                         "cmd-stdin: line %d: op '%s' not valid in WinBoloDS mode\n",
                         cmd.lineNumber, cmdOpName(cmd.op));
                 threadsReleaseMutex();
+                /* The child's thread ends first: the exit handler of the
+                 * child client reads what that thread owns. */
+                dsBotChildStop();
                 exit(2);
         }
         threadsReleaseMutex();
@@ -1178,13 +1181,16 @@ void printArgs() {
   fprintf(stderr, "                the server runs the 2 s test the first time its lobby\n");
   fprintf(stderr, "                opens (once for each version; the result is stored, and\n");
   fprintf(stderr, "                WINBOLO_CPU_SPEED_FILE names the file) and asks the bot\n");
-  fprintf(stderr, "                brain. Caps lobby \"Add Bot\" requests; -bots and\n");
-  fprintf(stderr, "                scenario bots are not capped. It locks the lobby's\n");
-  fprintf(stderr, "                Server bot slots at N: no player may change it.\n");
-  fprintf(stderr, "-maxbots <N>  - Another name for -botcapacity <N>: the same setting\n");
-  fprintf(stderr, "                and the same 0-16 range. It is NOT a limit on the\n");
-  fprintf(stderr, "                bots in the game. When both are given, -botcapacity\n");
-  fprintf(stderr, "                wins.\n");
+  fprintf(stderr, "                brain. A lobby \"Add Bot\" past the game's bot limit\n");
+  fprintf(stderr, "                (N plus the slots of each Bot Host) still adds the\n");
+  fprintf(stderr, "                bot, with a warning in the lobby; -bots and scenario\n");
+  fprintf(stderr, "                bots get no warning. It locks the lobby's Server bot\n");
+  fprintf(stderr, "                slots at N: no player may change it.\n");
+  fprintf(stderr, "-maxbots <N>  - 1-16: another name for -botcapacity <N>, the same\n");
+  fprintf(stderr, "                setting. 0, a negative number or a number above 16\n");
+  fprintf(stderr, "                means no limit and sets nothing. It is NOT a limit on\n");
+  fprintf(stderr, "                the bots in the game. When both are given,\n");
+  fprintf(stderr, "                -botcapacity wins.\n");
   fprintf(stderr, "-brain <path> - Path to the Lua brain script for bots. Without -brain,\n");
   fprintf(stderr, "                when -ai is not \"no\" or -bots is above 0, the server\n");
   fprintf(stderr, "                uses the first of Brains/GoalHunter/init.lua,\n");
@@ -1362,10 +1368,13 @@ void printArgs() {
   fprintf(stderr, "                -brain-debug, -allow-unsafe-brains, and -seed with -brain-lua-seed and\n");
   fprintf(stderr, "                -brain-no-budget-kill (all three) also keep the bots in the server's process.\n");
   fprintf(stderr, "-bothost-child-wait-ms <ms> - each tick the server waits at most ms for the moves of its child's\n");
-  fprintf(stderr, "                bots; a later move takes the late-input rule. 0 = no wait (default %d)\n",
+  fprintf(stderr, "                bots; a later move takes the late-input rule. 0 = no wait, at most %d\n",
+          TRANSPORT_UDP_LOCKSTEP_WAIT_MS_MAX);
+  fprintf(stderr, "                (below the 20 ms tick; default %d)\n",
           TRANSPORT_UDP_LOCKSTEP_WAIT_MS_DEFAULT);
   fprintf(stderr, "-bothost-child-cache <dir> - the child's cache folder (default bothost_ds_cache in the WinBolo\n");
-  fprintf(stderr, "                per-user folder); its log is bothost-ds-child.log in it\n");
+  fprintf(stderr, "                per-user folder). The child's log is bothost-ds-child.log in the\n");
+  fprintf(stderr, "                WinBolo per-user folder, not in the cache folder\n");
   fprintf(stderr, "-upnp         - request automatic UPnP/NAT-PMP port mapping\n");
   fprintf(stderr, "-no-natpunch  - disable hole-punch keepalive (on by default with tracker)\n");
   fprintf(stderr, "-wbnhost      - WinBolo.net host to connect to (overrides preferences file).\n");
@@ -1535,12 +1544,8 @@ void printArgs() {
   fprintf(stderr, "                lanonly=1 impairs only loopback, private-LAN and\n");
   fprintf(stderr, "                link-local peers (127/8, 10/8, 172.16/12, 192.168/16,\n");
   fprintf(stderr, "                169.254/16); internet peers pass with no delay or loss.\n");
-#ifdef BOT_HOST_LINK_H
-  /* -bothosts comes with Bot Host support. BOT_HOST_LINK_H is the include
-   * guard of bot_host_link.h; srvImpairPeer in udp_server_recv.c uses the
-   * same test for the exemption this line describes. */
-  fprintf(stderr, "                A -bothosts address is never impaired.\n");
-#endif
+  fprintf(stderr, "                A -bothosts address, a Bot Host taken by the key and\n");
+  fprintf(stderr, "                the server's own Bot Host child are never impaired.\n");
   fprintf(stderr, "                Combine with -seed for a reproducible impaired run.\n");
 #endif
   fprintf(stderr, "-cmd-stdin <File> - Read commands from File, one JSON object per line,\n");
@@ -2537,9 +2542,12 @@ int main(int argc, char **argv) {
   }
 
   /* -botcapacity N: the host bot capacity by hand, and no CPU speed test.
-   * -maxbots N is another name for it (Andrew, Nov 15 2026): the same
-   * setting, not a limit on the bots in the game. -botcapacity wins when
-   * both are given. capName is the name the messages below print. */
+   * -maxbots N is another name for it: the same setting, not a limit on
+   * the bots in the game. -botcapacity wins when both are given.
+   * -maxbots 0, a negative number or a number above 16 means no limit, as
+   * it always did: it sets nothing, so an old command line with
+   * -maxbots 0 does not turn the server's own bots off. capName is the
+   * name the messages below print. */
   {
   char *capName = NULL;
   if (argExist(argc, argv, "botcapacity") == TRUE) {
@@ -2549,7 +2557,23 @@ int main(int argc, char **argv) {
                       "both given, using -botcapacity\n");
     }
   } else if (argExist(argc, argv, "maxbots") == TRUE) {
-    capName = "maxbots";
+    /* The alias takes only what brainCapacityParseOverride takes from 1 to
+     * 16. Anything else (0, a negative number, a number above 16, or text
+     * that is not a number) sets nothing, with this one note: an old
+     * command line still starts the server. */
+    int mbArg = findArg(argc, argv, "maxbots");
+    const char *mbText = mbArg != ARG_NOT_FOUND ? (char *) argv[mbArg] : "";
+    bool mbClamped = false;
+    int mb = brainCapacityParseOverride(mbText, &mbClamped);
+    if (mb == BRAIN_CAPACITY_UNKNOWN || mb == 0 || mbClamped) {
+      fprintf(stderr, "Note: -maxbots %s sets nothing: only 1 to %d sets the "
+                      "host bot capacity, and any other value means no "
+                      "limit, as it always did (use -botcapacity 0 for no "
+                      "bots in the server's own process)\n",
+              mbText, BRAIN_CAPACITY_MAX);
+    } else {
+      capName = "maxbots";
+    }
   }
   if (capName != NULL) {
     int capArg = findArg(argc, argv, capName);
@@ -4750,7 +4774,14 @@ int main(int argc, char **argv) {
     if (a != ARG_NOT_FOUND) dcfg.cacheDir = (char *)argv[a];
     a = findArg(argc, argv, "bothost-child-wait-ms");
     if (a != ARG_NOT_FOUND) {
-      transportUdpServerSetLockstepWaitMs(atoi((char *)argv[a]));
+      int waitMs = atoi((char *)argv[a]);
+      transportUdpServerSetLockstepWaitMs(waitMs);
+      if (waitMs != transportUdpServerGetLockstepWaitMs()) {
+        fprintf(stderr, "Note: -bothost-child-wait-ms is 0 to %d (below the "
+                        "20 ms tick); using %d\n",
+                TRANSPORT_UDP_LOCKSTEP_WAIT_MS_MAX,
+                transportUdpServerGetLockstepWaitMs());
+      }
     }
     dcfg.serverAddr = useAddr;
     dcfg.serverPort = port;
@@ -4765,6 +4796,9 @@ int main(int argc, char **argv) {
       if (cmdStream == NULL) {
         fprintf(stderr, "Error: failed to open -cmd-stdin file '%s'\n",
                 (char *)argv[cmdArg]);
+        /* The child's thread first, as at the normal end below: it takes
+         * the server mutex and reads the sim, which this path frees. */
+        dsBotChildStop();
         serverQuiesceGameTimer();
         serverBotCapacityShutdown();
         botWorkerPoolDestroy();

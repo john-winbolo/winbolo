@@ -6,6 +6,7 @@
 # Prerequisites:
 #   1. All four targets already signed by sign_macos.sh:
 #        WinBolo.app, MapEditor.app, Log Viewer.app, WinBoloDS
+#      (and WinBoloBotHost, which WinBoloDS starts from its own folder)
 #   2. create-dmg installed:
 #        brew install create-dmg
 #   3. Same Developer ID Application certificate + notarytool keychain
@@ -79,6 +80,11 @@ done
 if [[ -f "$BUILD_DIR/WinBoloDS" ]]; then
     cp "$BUILD_DIR/WinBoloDS" "$STAGE/"
     STAGED=1
+    # WinBoloDS runs its bots in a WinBoloBotHost child that it looks for
+    # in its own folder; without it the bots run in the server's process.
+    if [[ -f "$BUILD_DIR/WinBoloBotHost" ]]; then
+        cp "$BUILD_DIR/WinBoloBotHost" "$STAGE/"
+    fi
 fi
 
 if [[ "$STAGED" -eq 0 ]]; then

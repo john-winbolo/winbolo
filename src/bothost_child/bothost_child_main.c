@@ -33,8 +33,8 @@
  * is in it, or (macOS) enters it itself; it ends with
  * BOT_HOST_CHILD_EXIT_SANDBOX when it is not. Its sockets then go through
  * the relay pipes (--relay: the handles on Windows, fds 3 and 4
- * elsewhere), and it takes the machine id and the CPU counters from the
- * game.
+ * elsewhere), it takes the CPU counters from the game, and the game
+ * answers its same-computer salts: the child never has the machine id.
  *
  * --ds-child: the dedicated server's own child (ds_bot_child.h). It joins
  * with the server's secret in place of a player's ticket, takes the
@@ -57,9 +57,14 @@
  *                       send "ping" through the relay and wait for "pong"
  *                       (and send "stray" to PORT + 1, which the relay
  *                       must refuse): "relay ok" (0) or "relay none"
- *   --test-salt         read the machine id lines, then "ask <salt>"
- *                       lines until "end": "answer <hash>" or "answer
- *                       none" for each
+ *   --test-relay-churn N
+ *                       write N OPEN and CLOSE frame pairs for socket 0
+ *                       through the relay as fast as the pipe takes them,
+ *                       then "churn sent" (0); the game kills it first
+ *   --test-salt         read "ask <salt>" lines until "end". For each,
+ *                       write "saltask <salt>" and read the next line
+ *                       as the game's "saltanswer": "answer <hash>" or
+ *                       "answer none"
  *   --test-seccomp      Linux: start threads and a LuaJIT state, then try
  *                       fork, a clone with no CLONE_THREAD, the pid
  *                       calls on the game (its parent) and on itself,
@@ -94,6 +99,11 @@
 #include <sys/socket.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
+#endif
+#ifdef __APPLE__
+#include <pthread.h>
+#include <sys/types.h>
+#include <sys/event.h>  /* kqueue: the game's end */
 #endif
 #endif
 
@@ -141,6 +151,7 @@ static double coRecordMinFreeGb;
 static char   coCpuSpeedFile[1024];
 static long   coTestAllocMb = -1;
 static long   coTestSleepMs = -1;
+static long   coTestRelayChurn = -1;
 static bool   coUnsafeAsked;
 static bool   coSandbox;
 static const char *coSbRead[BOT_HOST_SANDBOX_MAX_PATHS];
@@ -169,7 +180,8 @@ static bool   coTestSeccomp;
 
 static const char *const childTestModes[] = {
     "--test-alloc-mb", "--test-sleep-ms", "--test-read", "--test-write",
-    "--test-net", "--test-relay", "--test-salt", "--test-seccomp",
+    "--test-net", "--test-relay", "--test-relay-churn", "--test-salt",
+    "--test-seccomp",
 };
 
 bool botHostChildWanted(int argc, char **argv) {
@@ -269,6 +281,8 @@ static bool parseChildArgs(int argc, char **argv) {
             coTestAllocMb = atol(v);
         } else if (strcmp(a, "--test-sleep-ms") == 0) {
             coTestSleepMs = atol(v);
+        } else if (strcmp(a, "--test-relay-churn") == 0) {
+            coTestRelayChurn = atol(v);
         } else if (strcmp(a, "--sandbox-read") == 0) {
             (void)botHostChildSandboxAdd(coSbRead, &coSbReadCount, v);
         } else if (strcmp(a, "--sandbox-file") == 0) {
@@ -331,12 +345,13 @@ extern int sandbox_init_with_parameters(const char *profile, uint64_t flags,
                                         char **errorbuf);
 extern void sandbox_free_error(char *errorbuf);
 
-/* Untested: no Mac to run it on yet. Deny by default; read the system's
- * libraries and the given folders; read and write the cache; no network;
- * signals to itself only; the few mach services the C library, the
- * notify system and the system log need at start (a guess until it runs
- * on a Mac: a child that fails here exits with code 5, and the player
- * gets no bots). */
+/* Deny by default; read the system's libraries and the given folders;
+ * read and write the cache; no network; signals to itself only; the few
+ * mach services the C library, the notify system and the system log need
+ * at start. A child that fails here exits with code 5, and the player
+ * gets no bots. The unit tests bothost_child_sandbox_files,
+ * bothost_child_sandbox_net, bothost_child_relay and
+ * bothost_child_machine_id run it on macOS. */
 static bool enterMacSandbox(void) {
     char profile[4096];
     static char real[3 * BOT_HOST_SANDBOX_MAX_PATHS][PATH_MAX];
@@ -389,6 +404,75 @@ static bool enterMacSandbox(void) {
         if (err != NULL) sandbox_free_error(err);
         return false;
     }
+    return true;
+}
+#endif
+
+#if defined(__APPLE__)
+/* macOS has no PR_SET_PDEATHSIG, and stdin's end of file comes only to a
+ * child whose stdin thread still runs. So a thread of its own waits for
+ * the game (the parent) to end, and then ends the child at once with
+ * _exit: no brain thread, hung or hostile, can keep the child alive
+ * without the game. The kqueue watch on the parent is set up before the
+ * sandbox (the profile allows no process-info operations, and a watch on
+ * another process may count as one); waiting on a watch already set up
+ * needs no permission. The thread also checks getppid() once a
+ * second, in case the watch could not be set up. */
+static pid_t parentPid;
+static int   parentKq = -1;
+
+static void *parentWatchFn(void *arg) {
+    (void)arg;
+    for (;;) {
+        struct kevent ev;
+        struct timespec second = { 1, 0 };
+        int n = -1;
+        if (parentKq >= 0) {
+            n = kevent(parentKq, NULL, 0, &ev, 1, &second);
+        } else {
+            (void)nanosleep(&second, NULL);
+        }
+        if (n > 0 || getppid() != parentPid) break;
+        if (n < 0 && errno != EINTR) {
+            /* The kqueue failed: getppid() only, once a second. */
+            (void)nanosleep(&second, NULL);
+        }
+    }
+    /* Raw write: another thread may hold stderr's lock. */
+    {
+        static const char msg[] =
+            "[bothost] the game ended: the child ends now\n";
+        (void)write(2, msg, sizeof(msg) - 1);
+    }
+    _exit(BOT_HOST_CHILD_EXIT_OK);
+}
+
+/* Starts the watch. False when the game has already ended (the child was
+ * given to launchd, pid 1, or the watch saw it end); the caller then ends
+ * at once. */
+static bool startParentWatch(void) {
+    pthread_t t;
+    parentPid = getppid();
+    if (parentPid <= 1) return false;
+    parentKq = kqueue();
+    if (parentKq >= 0) {
+        struct kevent ev;
+        EV_SET(&ev, (uintptr_t)parentPid, EVFILT_PROC, EV_ADD | EV_ONESHOT,
+               NOTE_EXIT, 0, NULL);
+        if (kevent(parentKq, &ev, 1, NULL, 0, NULL) != 0) {
+            if (errno == ESRCH) return false;  /* the game is gone */
+            (void)close(parentKq);
+            parentKq = -1;
+        }
+    }
+    /* The game may have ended between getppid() and the watch. */
+    if (getppid() != parentPid) return false;
+    if (pthread_create(&t, NULL, parentWatchFn, NULL) != 0) {
+        fprintf(stderr, "[bothost] no thread to watch the game: the child "
+                        "ends only when its stdin closes\n");
+        return true;
+    }
+    (void)pthread_detach(t);
     return true;
 }
 #endif
@@ -707,18 +791,9 @@ static bool startRelay(void) {
 
 /* ---- The game's machine id and CPU counters -------------------------- */
 
-static uint8_t           mlId[MACHINE_ID_LEN];
-static bool              mlHaveId;
-static MachineSaltMemory mlSalts;
 static SDL_Mutex        *cpuLock;
 static uint64_t          cpuIdle, cpuTotal;
 static bool              cpuHave;
-
-static void saltObserver(const uint8_t salt[MACHINE_SALT_LEN]) {
-    char hex[2 * MACHINE_SALT_LEN + 1];
-    botHostChildTicketHex(salt, MACHINE_SALT_LEN, hex, sizeof(hex));
-    childOut("salt %s", hex);
-}
 
 static bool cpuFromGame(uint64_t *idle, uint64_t *total) {
     bool have;
@@ -731,28 +806,8 @@ static bool cpuFromGame(uint64_t *idle, uint64_t *total) {
     return have;
 }
 
-/* A machine id or CPU line from the game: true when it was one. */
+/* A CPU line from the game: true when it was one. */
 static bool takeMachineLine(const char *line) {
-    if (strncmp(line, "machineid ", 10) == 0) {
-        mlHaveId = botHostChildTicketParse(line + 10, mlId, sizeof(mlId));
-        return true;
-    }
-    if (strncmp(line, "salts", 5) == 0) {
-        const char *c = line + 5;
-        while (*c == ' ') {
-            uint8_t salt[MACHINE_SALT_LEN];
-            char hex[2 * MACHINE_SALT_LEN + 1];
-            c++;
-            if (strlen(c) < 2 * MACHINE_SALT_LEN) break;
-            memcpy(hex, c, 2 * MACHINE_SALT_LEN);
-            hex[2 * MACHINE_SALT_LEN] = '\0';
-            if (botHostChildTicketParse(hex, salt, sizeof(salt))) {
-                machineSaltMemoryAdd(&mlSalts, salt);
-            }
-            c += 2 * MACHINE_SALT_LEN;
-        }
-        return true;
-    }
     if (strncmp(line, "cpu ", 4) == 0) {
         unsigned long long idle = 0, total = 0;
         if (sscanf(line + 4, "%llu %llu", &idle, &total) == 2 &&
@@ -768,19 +823,80 @@ static bool takeMachineLine(const char *line) {
     return false;
 }
 
-/* The game's id and salts in place of the files (which the sandbox may
- * not let the child read). */
-static void useGameMachineId(void) {
-    if (mlHaveId) {
-        machineIdUseGiven(mlId, &mlSalts);
-        memset(mlId, 0, sizeof(mlId));
-    } else {
-        fprintf(stderr, "[bothost] no machine id from the game: the child "
-                        "reads its own\n");
-        (void)machineIdInit();
+/* ---- Same-computer salts: the game answers ------------------------- */
+
+/* One question at a time. The host's thread asks and waits; the stdin
+ * thread takes the game's "saltanswer" line. */
+static SDL_Mutex     *askOne;
+static SDL_Mutex     *askLock;
+static SDL_Condition *askCond;
+static bool           askWaiting, askDone, askOk;
+static uint8_t        askSalt[MACHINE_SALT_LEN];
+static uint8_t        askHash[MACHINE_HASH_LEN];
+static bool           askFromStdin;   /* --test-salt: no stdin thread */
+
+/* A "saltanswer" line from the game: true when it was one. */
+static bool takeSaltAnswer(const char *line) {
+    if (strncmp(line, "saltanswer ", 11) != 0) return false;
+    if (askLock == NULL) return true;
+    SDL_LockMutex(askLock);
+    if (askWaiting && !askDone) {
+        askOk = botHostChildSaltAnswerParse(line, askSalt, askHash);
+        askDone = true;
+        SDL_SignalCondition(askCond);
     }
-    /* The game keeps the salt file: it hears of each answer. */
-    machineIdSetSaltObserver(saltObserver);
+    SDL_UnlockMutex(askLock);
+    return true;
+}
+
+/* machine_id.h's asker: the game holds the id. False (no answer) when the
+ * game says none or gives no answer in BOT_HOST_CHILD_SALT_WAIT_MS. */
+static bool askGameSalt(const uint8_t salt[MACHINE_SALT_LEN],
+                        uint8_t out[MACHINE_HASH_LEN]) {
+    char hex[2 * MACHINE_SALT_LEN + 1];
+    bool ok = false;
+    botHostChildTicketHex(salt, MACHINE_SALT_LEN, hex, sizeof(hex));
+    if (askFromStdin) {
+        char line[BOT_HOST_CHILD_LINE_MAX];
+        childOut("saltask %s", hex);
+        if (fgets(line, sizeof(line), stdin) == NULL) return false;
+        return botHostChildSaltAnswerParse(line, salt, out);
+    }
+    if (askOne == NULL || askLock == NULL || askCond == NULL) return false;
+    SDL_LockMutex(askOne);
+    SDL_LockMutex(askLock);
+    memcpy(askSalt, salt, sizeof(askSalt));
+    askWaiting = true;
+    askDone = false;
+    askOk = false;
+    SDL_UnlockMutex(askLock);
+    childOut("saltask %s", hex);
+    SDL_LockMutex(askLock);
+    {
+        uint32_t start = (uint32_t)SDL_GetTicks();
+        while (!askDone) {
+            uint32_t gone = (uint32_t)SDL_GetTicks() - start;
+            if (gone >= BOT_HOST_CHILD_SALT_WAIT_MS) break;
+            (void)SDL_WaitConditionTimeout(
+                askCond, askLock,
+                (Sint32)(BOT_HOST_CHILD_SALT_WAIT_MS - gone));
+        }
+    }
+    ok = askDone && askOk;
+    if (ok) memcpy(out, askHash, MACHINE_HASH_LEN);
+    askWaiting = false;
+    SDL_UnlockMutex(askLock);
+    SDL_UnlockMutex(askOne);
+    if (!ok) {
+        fprintf(stderr, "[bothost] the game gave no same-computer answer "
+                        "for a salt\n");
+    }
+    return ok;
+}
+
+/* In the sandbox the child has no machine id: the game answers. */
+static void useGameMachineId(void) {
+    machineIdUseAsker(askGameSalt);
 }
 
 /* ---- Test modes ------------------------------------------------------ */
@@ -895,6 +1011,22 @@ static int testRelay(const char *ip, int port) {
     return BOT_HOST_CHILD_EXIT_DENIED;
 }
 
+/* Many OPEN and CLOSE pairs for one socket id, so the game's relay reader
+ * meets an OPEN on a slot that is still closing again and again. */
+static int testRelayChurn(long pairs) {
+    long i;
+    if (!startRelay()) {
+        childOut("churn none (no pipes)");
+        return BOT_HOST_CHILD_EXIT_DENIED;
+    }
+    for (i = 0; i < pairs; i++) {
+        relaySendFrame(BOT_HOST_RELAY_OPEN, 0, NULL, NULL, 0);
+        relaySendFrame(BOT_HOST_RELAY_CLOSE, 0, NULL, NULL, 0);
+    }
+    childOut("churn sent");
+    return BOT_HOST_CHILD_EXIT_OK;
+}
+
 static int testSalt(void) {
     char line[BOT_HOST_CHILD_LINE_MAX];
     bool set = false;
@@ -904,13 +1036,13 @@ static int testSalt(void) {
         while (n > 0 && (line[n - 1] == '\n' || line[n - 1] == '\r')) {
             line[--n] = '\0';
         }
-        if (takeMachineLine(line)) continue;
         if (strcmp(line, "end") == 0) break;
         if (strncmp(line, "ask ", 4) == 0) {
             uint8_t salt[MACHINE_SALT_LEN], hash[MACHINE_HASH_LEN];
             char hex[2 * MACHINE_HASH_LEN + 1];
             if (!set) {
-                useGameMachineId();
+                askFromStdin = true;
+                machineIdUseAsker(askGameSalt);
                 set = true;
             }
             asked++;
@@ -926,6 +1058,7 @@ static int testSalt(void) {
     return asked > 0 ? BOT_HOST_CHILD_EXIT_OK : BOT_HOST_CHILD_EXIT_ARGS;
 }
 
+#ifdef __linux__
 static int SDLCALL seccompThread(void *arg) {
     volatile unsigned long sum = 0;
     unsigned long i;
@@ -933,6 +1066,7 @@ static int SDLCALL seccompThread(void *arg) {
     *(unsigned long *)arg = sum;
     return 0;
 }
+#endif
 
 #ifdef __linux__
 /* "<what> denied" when the call failed with EPERM, else "<what> allowed". */
@@ -1207,6 +1341,7 @@ static int runTestMode(void) {
     if (coTestRelayIp != NULL) {
         return testRelay(coTestRelayIp, coTestRelayPort);
     }
+    if (coTestRelayChurn >= 0) return testRelayChurn(coTestRelayChurn);
     if (coTestSalt) return testSalt();
     if (coTestSeccomp) return testSeccomp();
     return -1;
@@ -1217,6 +1352,11 @@ static int runTestMode(void) {
 /* The game's lines, read on a thread of their own: a read of a pipe waits,
  * and the host's loop must not. */
 #define CHILD_QUEUE 64
+/* With --exit-on-stdin-close: the longest the child runs on after its
+ * stdin closed (POSIX). The game itself waits 2 s after "quit" and the
+ * close before its kill (bothost_child_client.c), so this matters only
+ * when the game is gone. */
+#define CHILD_STDIN_CLOSED_EXIT_MS 5000u
 static SDL_Mutex     *inLock;
 static char           inLines[CHILD_QUEUE][BOT_HOST_CHILD_LINE_MAX];
 static int            inHead, inCount;
@@ -1234,6 +1374,9 @@ static int SDLCALL stdinThreadFn(void *arg) {
                     BOT_HOST_CHILD_LINE_MAX);
             continue;
         }
+        /* Taken here, not in the main loop: the host's thread waits for
+         * it. */
+        if (takeSaltAnswer(line)) continue;
         SDL_LockMutex(inLock);
         if (inCount < CHILD_QUEUE) {
             SDL_strlcpy(inLines[(inHead + inCount) % CHILD_QUEUE], line,
@@ -1243,6 +1386,20 @@ static int SDLCALL stdinThreadFn(void *arg) {
         SDL_UnlockMutex(inLock);
     }
     SDL_SetAtomicInt(&inClosed, 1);
+#ifndef _WIN32
+    if (coExitOnStdinClose) {
+        /* The main loop now stops the host; a brain thread that hangs
+         * could keep that stop from ending. This thread has nothing else
+         * to do: it waits, then ends the child if it still runs. A raw
+         * write, as another thread may hold stderr's lock. */
+        static const char msg[] =
+            "[bothost] the child did not stop after its stdin closed: it "
+            "ends now\n";
+        SDL_Delay(CHILD_STDIN_CLOSED_EXIT_MS);
+        (void)write(2, msg, sizeof(msg) - 1);
+        _exit(BOT_HOST_CHILD_EXIT_OK);
+    }
+#endif
     return 0;
 }
 
@@ -1307,6 +1464,14 @@ int botHostChildMain(int argc, char **argv) {
     SetUnhandledExceptionFilter(childCrashFilter);
 #endif
     if (!parseChildArgs(argc, argv)) return BOT_HOST_CHILD_EXIT_ARGS;
+#if defined(__APPLE__)
+    /* Before the sandbox and before any brain code. */
+    if (!startParentWatch()) {
+        fprintf(stderr, "[bothost] the game has already ended: the child "
+                        "stops\n");
+        return BOT_HOST_CHILD_EXIT_OK;
+    }
+#endif
     /* Two layers: the Lua sandbox inside the OS sandbox. The game never
      * asks for unsafe brains, so this is not the game. */
     luaBrainsSetAllowUnsafe(0);
@@ -1338,10 +1503,14 @@ int botHostChildMain(int argc, char **argv) {
 
     /* As the game sets up before its host starts. No crash reporter: it
      * would start a second program, which the job does not allow. In the
-     * sandbox the machine id comes from the game, before the ticket. */
+     * sandbox the child has no machine id: the game answers the salts. */
     bolo_srand((uint64_t)time(NULL) ^ (uint64_t)getpid());
     if (!coSandbox) (void)machineIdInit();
     cpuLock = SDL_CreateMutex();
+    /* Before the stdin thread starts: it reads these. */
+    askOne = SDL_CreateMutex();
+    askLock = SDL_CreateMutex();
+    askCond = SDL_CreateCondition();
     if (coSandbox) {
         /* Used only when the child cannot read the counters itself. */
         machineCpuFreeSetFallback(cpuFromGame);
@@ -1400,6 +1569,8 @@ int botHostChildMain(int argc, char **argv) {
                                                      sizeof(ticket));
             } else if (strncmp(line, "max ", 4) == 0) {
                 botHostInprocSetMax(atoi(line + 4));
+            } else if (strncmp(line, "reserve ", 8) == 0) {
+                botHostInprocSetReserve(atoi(line + 8));
             } else if (strcmp(line, "quit") == 0) {
                 return BOT_HOST_CHILD_EXIT_OK;
             }
@@ -1451,11 +1622,13 @@ int botHostChildMain(int argc, char **argv) {
     while (!quit) {
         while (takeLine(line, sizeof(line))) {
             if (takeMachineLine(line)) {
-                /* The id and salts count only before the host starts. */
+                /* A CPU line. */
             } else if (strcmp(line, "quit") == 0) {
                 quit = true;
             } else if (strncmp(line, "max ", 4) == 0) {
                 botHostInprocSetMax(atoi(line + 4));
+            } else if (strncmp(line, "reserve ", 8) == 0) {
+                botHostInprocSetReserve(atoi(line + 8));
             } else if (strcmp(line, "consent 1") == 0) {
                 botHostInprocConsentAnswer(true);
             } else if (strcmp(line, "consent 0") == 0) {

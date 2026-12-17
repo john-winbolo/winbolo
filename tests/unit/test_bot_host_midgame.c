@@ -29,6 +29,7 @@
 
 #include "bot_host_link.h"
 #include "client_sim.h"
+#include "client_sim_control.h"  /* clientSimApplyControl */
 #include "control_event.h"
 #include "test_harness.h"
 

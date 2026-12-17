@@ -52,18 +52,19 @@
  * The game and the child talk in lines of text:
  *   game to child (stdin):  "ticket <hex>", "max <n>" (Max slots: -1 for
  *                           the brain's answer, 0 to 16), "consent 0|1",
- *                           "quit"; in the sandbox also, before the
- *                           ticket, "machineid <hex>" and "salts <hex>..."
- *                           (the game's machine id and the salts it
- *                           answered), and "cpu <idle> <total>" once a
- *                           second
+ *                           "quit"; in the sandbox also "cpu <idle>
+ *                           <total>" once a second, and "saltanswer
+ *                           <salt hex> <hash hex>|none" for each
+ *                           "saltask"
  *   child to game (stdout): "hello <protocol> official=0|1 fullmap=0|1
  *                           table=0|1",
  *                           then "status <running> <connected> <refused>
  *                           <slots> <bots> <sameServer> <consentAsking>"
  *                           on each change and once a second; in the
- *                           sandbox also "salt <hex>" for each salt the
- *                           child answered.
+ *                           sandbox also "saltask <salt hex>" for each
+ *                           same-computer salt a server sends: the
+ *                           game holds the machine id and gives the
+ *                           answer; the child never has the id.
  * The child's stderr goes to a log file (bothost-child.log in the WinBolo
  * per-user folder, or WINBOLO_BOTHOST_CHILD_LOG; the three runs before it
  * are .1, .2 and .3).
@@ -108,7 +109,9 @@ extern "C" {
  * hello, the sandbox lines and the relay. 3: the dedicated server's child
  * (--ds-child, --lockstep and the brain options). 4: "max <n>" (Max
  * slots) in place of "withhold 0|1". */
-#define BOT_HOST_CHILD_PROTOCOL 4
+#define BOT_HOST_CHILD_PROTOCOL 5
+/* The largest protocol number a hello may give; a larger one is not read. */
+#define BOT_HOST_CHILD_PROTOCOL_MAX 65535
 
 /* The limits' defaults. 0 turns a limit off. Values to confirm. */
 #define BOT_HOST_CHILD_DEFAULT_MEM_MB   4096
@@ -137,17 +140,29 @@ extern "C" {
  * (botHostChildClientStart), so the prepare thread's copy of the program
  * is not in it. */
 #define BOT_HOST_CHILD_HELLO_WAIT_MS 15000u
+/* After its hello the child writes a status line at least once a second.
+ * One that sends none this long runs but does nothing (it hangs): it is
+ * ended and counts as a crash. Ten times the child's interval, so a slow
+ * computer or a busy game is not taken for a hang. */
+#define BOT_HOST_CHILD_STATUS_WAIT_MS 10000u
+/* True when the last hello or status line, at lastMs, is
+ * BOT_HOST_CHILD_STATUS_WAIT_MS or more before nowMs (the 32-bit time
+ * wraps). */
+bool botHostChildStatusLate(uint32_t lastMs, uint32_t nowMs);
 /* How long a kill waits for the child to end. A child that has not ended
  * by then is reaped later (botHostChildClientPoll), so no caller waits
  * longer than this for a kill. */
 #define BOT_HOST_CHILD_KILL_WAIT_MS 100u
 /* The longest botHostChildKillWait waits for a killed child to end, so a
- * child the system holds cannot freeze the dedicated server. Andrew
- * approved Nov 24. */
+ * child the system holds cannot freeze the dedicated server. */
 #define BOT_HOST_CHILD_KILL_WAIT_MAX_MS 5000u
-/* The "salt" lines one child may send; more are not kept (a child
- * answers one salt for each round of the server's same-computer check). */
-#define BOT_HOST_CHILD_MAX_SALT_LINES 16
+/* The "saltask" lines the game answers for one child; more get "none".
+ * As many as a host answers for one connection
+ * (BOT_HOST_SALT_MAX_PER_CONN): a child cannot get more hashes of this
+ * computer's id than a server can. */
+#define BOT_HOST_CHILD_MAX_SALT_LINES 32
+/* The longest a child waits for the game's "saltanswer". */
+#define BOT_HOST_CHILD_SALT_WAIT_MS 1000u
 
 /* The longest line either way, with its newline. */
 #define BOT_HOST_CHILD_LINE_MAX 200
@@ -240,7 +255,7 @@ void botHostChildTicketHex(const uint8_t *ticket, size_t len, char *out,
                            size_t outSize);
 bool botHostChildTicketParse(const char *hex, uint8_t *ticket, size_t len);
 
-/* The game's first two lines to a child after its machine lines:
+/* The game's first two lines to a child:
  * "ticket <hex>" and "max <n>" (Max slots, BOT_HOST_MAX_AUTO for the
  * brain's answer). */
 void botHostChildFormatFirstLines(const uint8_t *ticket, size_t ticketLen,
@@ -248,14 +263,17 @@ void botHostChildFormatFirstLines(const uint8_t *ticket, size_t ticketLen,
                                   size_t ticketLineSize, char *maxLine,
                                   size_t maxLineSize);
 
-/* The lines that give a sandboxed child this computer's machine id and
- * the salts it answered: "machineid <hex>", then "salts <hex>..." with up
- * to BOT_HOST_CHILD_SALTS_PER_LINE salts each. Returns the line count, or
- * 0 when this computer has no machine id. */
-#define BOT_HOST_CHILD_SALTS_PER_LINE 4
-#define BOT_HOST_CHILD_MACHINE_LINES  20
-int botHostChildMachineLines(char lines[][BOT_HOST_CHILD_LINE_MAX],
-                             int maxLines);
+/* The game's answer to a child's "saltask <salt hex>" line: "saltanswer
+ * <salt hex> <hash hex>", or "saltanswer <salt hex> none" when allowed is
+ * false, there is no machine id, or this program answered the salt
+ * before. The salt goes in the salt file. False (no reply) when the line
+ * is not a saltask line with a whole salt. */
+bool botHostChildSaltReply(const char *askLine, bool allowed, char *out,
+                           size_t outSize);
+/* The child's side: the hash from a "saltanswer" line for salt. False
+ * when the line is for another salt, says none, or is damaged. */
+bool botHostChildSaltAnswerParse(const char *line, const uint8_t *salt,
+                                 uint8_t *hash);
 
 /* ---- The relay codec ------------------------------------------------- */
 
@@ -284,6 +302,40 @@ bool botHostRelayParseHeader(const uint8_t *hdr, uint8_t *type,
 bool botHostRelayParseBody(const uint8_t *body, uint16_t bodyLen,
                            uint32_t *ipNet, uint16_t *portNet,
                            const uint8_t **data, size_t *len);
+
+/* The most bytes a second the relay sends to the server for one child;
+ * what is over it is dropped and counted. A bot sends one input datagram
+ * at most once a game tick (GAME_TICK_LENGTH 10 ms: 100 a second), and a
+ * datagram is at most UDP_MAX_SEND (1232) bytes: 16 bots send at most
+ * 16 * 100 * 1232 = about 1.9 MiB a second, and far less in a real game
+ * (an input datagram is mostly well under 200 bytes). The child also
+ * uploads its recordings through the relay, as fast as the bulk channel
+ * takes them (its window is 2048 frames of 640 bytes, 1.25 MiB in flight,
+ * sent again each millisecond on a fast link), and a limit near the bots'
+ * rate dropped most of that with the child's acks. 64 MiB a second is
+ * above what an upload sends and still bounds a child that sends without
+ * pause. */
+#define BOT_HOST_RELAY_MAX_BYTES_PER_SEC (64u * 1024u * 1024u)
+/* The datagrams the poller takes from one socket on each pass, so a flood
+ * on one socket does not keep it from the others or from its stop. */
+#define BOT_HOST_RELAY_RECV_PER_PASS 64
+
+/* A count of the bytes sent in the current second. */
+typedef struct {
+    bool     started;
+    uint32_t windowStartMs;
+    uint32_t windowBytes;
+} BotHostRelayRate;
+void botHostRelayRateInit(BotHostRelayRate *r);
+/* True, and bytes counted, when bytes more at nowMs stay within maxPerSec
+ * for the second that started at the first count of it; false (nothing
+ * counted) when they would go over. */
+bool botHostRelayRateTake(BotHostRelayRate *r, uint32_t nowMs, size_t bytes,
+                          uint32_t maxPerSec);
+
+/* True for a dotted IPv4 address ("192.0.2.1"), the only server address
+ * the relay can use; false for an IPv6 address or a name. */
+bool botHostChildHostIsIpv4(const char *host);
 
 /* ---- The child's datagram queue -------------------------------------- *
  *
@@ -369,6 +421,25 @@ typedef struct {
 /* Adds a path to a list of sb; false when the list is full. */
 bool botHostChildSandboxAdd(const char **list, int *count, const char *path);
 
+/* macOS: when exeDir is the MacOS folder of an application bundle
+ * (".../Name.app/Contents/MacOS"), writes the bundle's Contents folder to
+ * out and returns true: the child must read Frameworks and Resources beside
+ * MacOS. For any other folder it returns false and the child is given
+ * nothing above the program's folder. A bare WinBoloDS in a folder of the
+ * user's (Downloads, the home folder) must not give the child the folder
+ * above it. Trailing slashes are ignored; the letters' case is not
+ * compared. No system calls. */
+bool botHostChildBundleContents(const char *exeDir, char *out, size_t outSize);
+
+/* Rewrites path in place as the system's own form of it, with no ".." and
+ * no link in it, when the path exists and the result fits in size bytes;
+ * otherwise path is left as it was. botHostChildFindExe needs it: in a Mac
+ * application bundle the program's path is built as
+ * ".../Contents/Resources/../MacOS/WinBoloBotHost", and
+ * botHostChildBundleContents takes only a folder that ends in
+ * ".app/Contents/MacOS". On Windows the path is left as it was. */
+void botHostChildCleanPath(char *path, size_t size);
+
 /* True when this computer can run the child in its sandbox; else why not
  * in why. */
 bool botHostChildSandboxAvailable(char *why, size_t whySize);
@@ -425,6 +496,31 @@ BotHostChildProc *botHostChildSpawn(const char *exe, const char *const *argv,
                                     const BotHostChildSandbox *sb,
                                     const char *logPath, char *err,
                                     size_t errSize, bool *sandboxFailed);
+
+/* botHostChildSpawn that does not wait for a sandboxed child to start its
+ * program. botHostChildSpawn waits for that, up to 10 s when a child hangs
+ * before its exec, and then up to 5 s more to end it; the game calls its
+ * spawn on the thread that draws the window. Here the caller asks
+ * botHostChildStartStatus until the answer is known. NULL only for a
+ * failure before the fork. On Windows the two spawns are the same. */
+BotHostChildProc *botHostChildSpawnNoWait(const char *exe,
+                                          const char *const *argv,
+                                          const BotHostChildLimits *lim,
+                                          const BotHostChildSandbox *sb,
+                                          const char *logPath, char *err,
+                                          size_t errSize);
+
+/* The most time a caller of botHostChildSpawnNoWait gives the child to
+ * start its program. */
+#define BOT_HOST_CHILD_START_WAIT_MS 10000u
+
+/* For a child of botHostChildSpawnNoWait; never waits. 0: not known yet.
+ * 1: the child started its program in its sandbox (also for a child with
+ * no sandbox, one of botHostChildSpawn, and on Windows). -1: it did not;
+ * *step (may be NULL) is the step that failed, below 10 for a sandbox
+ * step, and 0 when the answer could not be read. The caller ends the
+ * child. After 1 or -1 each later call gives 1. */
+int botHostChildStartStatus(BotHostChildProc *p, unsigned char *step);
 /* Writes one line (a newline is added). It never waits: the pipe does
  * not block. False when the pipe is closed, or full (a child that does not
  * read its stdin), or the line does not fit at once. */
@@ -456,6 +552,17 @@ bool botHostChildKillWait(BotHostChildProc *p);
 void botHostChildFree(BotHostChildProc *p);
 /* The child's process id. */
 unsigned long botHostChildPid(const BotHostChildProc *p);
+#ifndef _WIN32
+/* bothost_child_posix.c only. The child's memory in use now, in bytes
+ * (macOS: its physical footprint). False when this system cannot tell
+ * (Linux for now) or the child has ended. */
+bool botHostChildMemoryBytes(const BotHostChildProc *p, uint64_t *bytes);
+/* True when the child uses more memory than its limit (lim->memMb at the
+ * spawn) on a system that does not apply the limit itself: macOS, where
+ * RLIMIT_AS does not hold. Always false on Linux (RLIMIT_AS holds there)
+ * and with no limit. The caller then kills the child and says why. */
+bool botHostChildOverMemory(const BotHostChildProc *p);
+#endif
 /* The relay pipes (the game's ends), for bothost_child_relay.c. Both
  * wait; false at the end of the pipe or on an error. */
 bool botHostChildHasRelay(const BotHostChildProc *p);
@@ -475,17 +582,27 @@ bool botHostChildQueryJobForTest(BotHostChildProc *p, int *memMb,
 
 typedef struct BotHostRelay BotHostRelay;
 /* Starts the relay threads for the child p, to the server at
- * serverHost:serverPort (dotted IPv4) only. NULL when p has no relay or
- * the threads did not start. */
+ * serverHost:serverPort (dotted IPv4) only. NULL when p has no relay, the
+ * address is not IPv4 or the relay could not be made. When one of its
+ * threads did not start, the relay is returned all the same and
+ * botHostRelayRunning says false: the caller kills the child and stops the
+ * relay only once the child ended (its reader may wait on the child's pipe
+ * until then), as for any stopped child. */
 BotHostRelay *botHostRelayStart(BotHostChildProc *p, const char *serverHost,
                                 uint16_t serverPort);
-/* Once the child ended (or was killed): waits for the threads and closes
- * the sockets. Before botHostChildFree. */
+/* False when a thread of r did not start. */
+bool botHostRelayRunning(const BotHostRelay *r);
+/* Once the child ended (or was killed and ended): waits for the threads
+ * and closes the sockets. Before botHostChildFree. It has no time limit:
+ * never call it while the child may still run. */
 void botHostRelayStop(BotHostRelay *r);
 /* Datagrams passed each way, and the ones refused (to or from another
  * address). */
 void botHostRelayCounts(BotHostRelay *r, unsigned long *toServer,
                         unsigned long *fromServer, unsigned long *refused);
+/* The child's datagrams dropped because they were over
+ * BOT_HOST_RELAY_MAX_BYTES_PER_SEC. */
+unsigned long botHostRelayOverLimit(BotHostRelay *r);
 
 /* ---- The game's side (bothost_child_client.c) ------------------------ */
 
@@ -573,16 +690,28 @@ BotHostChildStart botHostChildClientStart(const BotHostChildParams *p,
  * frees each stopped child that has ended since its kill (the reap).
  * Call it also when no child runs while botHostChildClientReaping. */
 void botHostChildClientPoll(void);
-/* tellServer: "quit", stdin closed, a short wait, then the kill; false:
- * the kill at once (the server times the host out). A killed child that
- * has not ended in BOT_HOST_CHILD_KILL_WAIT_MS is kept, with its relay,
- * until botHostChildClientPoll sees its end. */
+/* tellServer: "quit" and stdin closed, and no wait: the child is kept,
+ * with its relay, and botHostChildClientPoll kills it if it still runs
+ * 2 s later (it tells the server it leaves in that time); false: the kill
+ * at once (the server times the host out). A killed child that has not
+ * ended in BOT_HOST_CHILD_KILL_WAIT_MS is kept the same way until
+ * botHostChildClientPoll sees its end. So the child may still run when
+ * this returns: keep calling botHostChildClientPoll while
+ * botHostChildClientReaping. At the program's exit (atexit) every kept
+ * child is killed, after the rest of its 2 s when it was told to quit. */
 void botHostChildClientStop(bool tellServer);
 /* A stopped child has not ended yet: botHostChildClientPoll reaps it. */
 bool botHostChildClientReaping(void);
+/* Ends now each child told to quit that still runs, without the rest of
+ * its 2 s: for a caller that will not call botHostChildClientPoll again
+ * for a time (the player went back to the menus). */
+void botHostChildClientKillKept(void);
 /* For the tests: keep p as a stopped child (no relay) until it ends, as
  * botHostChildClientStop does. False when the list is full. */
 bool botHostChildClientReapForTest(BotHostChildProc *p);
+/* For the tests: take p as the running child, as if it said hello, with
+ * its last status line at statusMs (no relay, no sandbox). */
+void botHostChildClientAdoptForTest(BotHostChildProc *p, uint32_t statusMs);
 /* For the tests: keep p as a lost child, as a stop does when the list
  * above is full and p has not ended BOT_HOST_CHILD_KILL_WAIT_MAX_MS after
  * its kill. botHostChildClientPoll frees it once it ended. */
@@ -592,6 +721,10 @@ bool botHostChildClientActive(void);
 /* The last status the child sent; running is false once it ended. */
 void botHostChildClientStatus(BotHostChildStatus *out);
 void botHostChildClientSetMax(int max);
+/* The player's Keep CPU free (0: none): sent to a running child as a
+ * "reserve N" line, and kept for a child that starts later, which gets it
+ * after its first lines. */
+void botHostChildClientSetReserve(int pct);
 void botHostChildClientConsent(bool yes);
 
 /* How the child ended (valid when botHostChildClientActive and the status

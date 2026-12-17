@@ -1062,6 +1062,17 @@ option(WINBOLO_BOTHOST_OFFICIAL_ONLY
 option(WINBOLO_BOTHOST_ALLOW_FULL_MAP
     "Bot Hosts (also a player's built-in host) take bots that see the whole map" ON)
 
+# The lobby line and newswire message that say how many of the server's bots
+# this computer runs (the Bot Host inside each client, bothost_embed.h).
+# ON hides both; the host itself still runs.
+option(WINBOLO_HIDE_CLIENT_BOT_HOST_MSG
+    "Hide the lobby line and newswire message of the client's own Bot Host" OFF)
+# The whole Bot Hosts list in the lobby: every host's row, its slot box and
+# this computer's "runs bots" line. ON hides it; the opt-out box stays, and
+# System Info still shows each bot's host.
+option(WINBOLO_HIDE_LOBBY_BOT_HOSTS
+    "Hide the Bot Hosts list in the lobby (System Info keeps it)" OFF)
+
 # The brains this build ships: every folder under brains/ with an init.lua
 # or an opt/init.lua (cmake/brain_folders.cmake). No list names them, so a
 # brain folder that a merge adds ships with the next build: the copy steps
@@ -1403,6 +1414,9 @@ add_executable(WinBoloIOS MACOSX_BUNDLE
     # The lobby and gamefront.c call the Bot Host inside the client; iOS
     # runs no bots, so it takes the stubs (bothost_embed.h).
     src/bothost/bothost_embed_stub.c
+    # bothost_optout.c is the Max slots and Server bot slots text the lobby
+    # reads and saves; it has no system calls, so every client compiles it.
+    src/bothost/bothost_optout.c
     src/client_frontend/client_frontend_connect.c
     src/client_frontend/client_frontend_tick.c
     src/client_frontend/client_frontend_cpu.c
@@ -2646,7 +2660,9 @@ if(WIN32)
         src/res/winbolo.rc
     )
     set_target_properties(WinBolo PROPERTIES WIN32_EXECUTABLE TRUE)
-    target_link_libraries(WinBolo PRIVATE ws2_32 winmm user32 comctl32 dbghelp)
+    # userenv: bothost_child_win.c (the AppContainer profile calls).
+    target_link_libraries(WinBolo PRIVATE ws2_32 winmm user32 comctl32 dbghelp
+                          userenv)
     target_compile_options(WinBolo PRIVATE -fcommon)
     if(MSVC)
         target_link_options(WinBolo PRIVATE "/SUBSYSTEM:WINDOWS,10.0" "/MANIFEST:NO")
@@ -2978,7 +2994,8 @@ if(WIN32)
         src/gui/sdl3/lang.c
         src/res/winbolods.rc
     )
-    target_link_libraries(WinBoloDS PRIVATE ws2_32 winmm shell32)
+    # userenv: bothost_child_win.c (the AppContainer profile calls).
+    target_link_libraries(WinBoloDS PRIVATE ws2_32 winmm shell32 userenv)
     target_compile_options(WinBoloDS PRIVATE -fcommon)
     if(MSVC)
         target_link_options(WinBoloDS PRIVATE "/SUBSYSTEM:CONSOLE,10.0")
@@ -3617,7 +3634,8 @@ if(WINBOLO_HIDE_CLIENT_BOT_HOST_MSG)
 endif()
 
 if(WIN32)
-    target_link_libraries(WinBoloHeadless PRIVATE ws2_32 winmm user32)
+    # userenv: bothost_child_win.c (the AppContainer profile calls).
+    target_link_libraries(WinBoloHeadless PRIVATE ws2_32 winmm user32 userenv)
     target_compile_options(WinBoloHeadless PRIVATE -fcommon)
 else()
     target_link_libraries(WinBoloHeadless PRIVATE ${MATH_LIB} pthread)
@@ -4064,16 +4082,6 @@ add_custom_command(TARGET BrainTest POST_BUILD
 # runtime, which is all these terminal-launched tools need to notarize and run.
 # This makes a WinBolo-only build also build the tools; turn it off with
 # -DWINBOLO_BUNDLE_DEV_TOOLS=OFF for faster WinBolo iteration.
-# The lobby line and newswire message that say how many of the server's bots
-# this computer runs (the Bot Host inside each client, bothost_embed.h).
-# ON hides both; the host itself still runs.
-option(WINBOLO_HIDE_CLIENT_BOT_HOST_MSG
-    "Hide the lobby line and newswire message of the client's own Bot Host" OFF)
-# The whole Bot Hosts list in the lobby: every host's row, its slot box and
-# this computer's "runs bots" line. ON hides it; the opt-out box stays, and
-# System Info still shows each bot's host.
-option(WINBOLO_HIDE_LOBBY_BOT_HOSTS
-    "Hide the Bot Hosts list in the lobby (System Info keeps it)" OFF)
 
 # The game's built-in Bot Host runs WinBoloBotHost as a child process
 # (src/bothost_child). The game looks for it next to its own program: in
@@ -5277,6 +5285,9 @@ set(WINBOLO_UNITTESTS_SOURCES
     # CTRL_BOT_HOST_CPU and the client's row.
     tests/unit/test_bot_host_cpu.c
     tests/unit/test_bot_host_machine.c
+    tests/unit/test_brain_code_limit.c
+    tests/unit/test_bothost_child_limits.c
+    tests/unit/test_bothost_child_spawn.c
     # A Bot Host's slots: Max slots (0 runs no bot on this computer) and its
     # saved value, the 0-slot report, the server giving the bots back, and
     # the dynamic slots (the raise rule, the reserve, carry, KEEL, the
@@ -6304,6 +6315,12 @@ target_sources(WinBoloUnitTests PRIVATE src/steam/steam_wrapper_stub.c
     # The Bot Host's recorder, for its upload and keep rules.
     src/bothost/bothost_rec.c
     tests/unit/test_bothost_rec.c)
+if(WINBOLO_BOTHOST_ALLOW_FULL_MAP)
+    # The tests start the real WinBoloBotHost child, whose hello says this
+    # value; botHostChildBuildFullMap here must say the same.
+    target_compile_definitions(WinBoloUnitTests PRIVATE
+        WINBOLO_BOTHOST_ALLOW_FULL_MAP=1)
+endif()
 target_compile_definitions(WinBoloUnitTests PRIVATE
     HAVE_SCREEN_C=1
     WINBOLO_VERSION="${WINBOLO_VERSION}"
@@ -6318,6 +6335,9 @@ target_compile_definitions(WinBoloUnitTests PRIVATE
     # server library this target links (SERVER_TEST_LINK_GROUP); every
     # shipping target links server_static, which keeps WB_ENABLE_NETIMPAIR=0.
     WB_ENABLE_NETIMPAIR=1
+    # The Linux test that runs the Bot Host child with the seccomp filter
+    # and no Landlock (bothost_child_posix.c). Off in every shipped program.
+    WB_BOTHOST_TEST_SECCOMP_ONLY=1
     # Compile the WIRE_CORPUS_TAP calls into this target's per-target
     # transport_udp_common.c (shipping builds leave them out), and point the
     # differential test at the committed fixture directory.
@@ -6438,7 +6458,9 @@ target_link_libraries(WinBoloUnitTests PRIVATE
 
 if(WIN32)
     # psapi: test_brainrec_split.c compiles the brainrec_split tool.
-    target_link_libraries(WinBoloUnitTests PRIVATE ws2_32 winmm user32 psapi)
+    # userenv: bothost_child_win.c (the AppContainer profile calls).
+    target_link_libraries(WinBoloUnitTests PRIVATE ws2_32 winmm user32 psapi
+                          userenv)
     target_compile_options(WinBoloUnitTests PRIVATE -fcommon)
     # 8 MB stack, matching the Linux default.
     #
@@ -6985,6 +7007,11 @@ set(_unit_test_names
     bot_host_team_msg_fanout
     bot_host_ping_gap
     bot_host_remote_seat_stays_bot
+    bot_host_server_stop_takes_bots_back
+    bot_host_lobby_lowered_slots_move_bound_bots
+    bot_host_fit_info_kept_while_nothing_changes
+    bot_host_fit_info_none_without_host
+    bot_host_fit_info_built_again_on_each_change
     bot_host_info_host_name
     bot_host_target_ms
     bot_host_embed_budget
@@ -6996,6 +7023,8 @@ set(_unit_test_names
     brain_sync_shipped_match
     brain_sync_shipped_edited
     brain_sync_shipped_missing
+    brain_sync_install_reads_once
+    bot_host_manifest_wait
     brain_sync_crlf_hash
     brain_sync_crlf_table_agrees
     brain_sync_runtime_skip
@@ -7012,6 +7041,7 @@ set(_unit_test_names
     bot_host_unculled_not_player
     bot_host_rec_upload_asked
     bot_host_salt_limit
+    bot_host_child_bind_with_list
     brain_capacity_throwing_index
     bot_host_refused_takes_no_file
     brain_capacity_memory_limit
@@ -7025,20 +7055,26 @@ set(_unit_test_names
     bothost_child_sandbox_files
     bothost_child_sandbox_net
     bothost_child_relay
+    bothost_child_relay_stop_with_frames_queued
+    bothost_child_silent_child_is_ended
     bothost_child_machine_id
     bothost_child_no_unsafe
     bothost_child_copy_tree
     bothost_child_fail_rule
     bothost_child_copy_wanted
+    bothost_child_bundle_contents
+    bothost_child_bundle_program_path_cleaned
     bothost_child_env_keep
     bothost_ds_child_where
     bothost_ds_child_first_lines
     bot_host_lockstep
+    bot_host_lockstep_slow_seat_rests
     bothost_child_seccomp
     bothost_child_stdin_full
     bothost_child_dgram_ring
     bothost_child_get_line
     bothost_child_kill_reap
+    bothost_child_log_no_link
     bothost_child_line_cap
     bothost_ds_child_idle_keep
     bot_host_brain_name_opt
@@ -7119,6 +7155,9 @@ set(_unit_test_names
     bot_host_lag_codec
     bot_host_rec_bytes_codec
     bot_host_rec_eta
+    bot_host_brain_note_codec
+    bot_host_release_brain_pick
+    bot_host_release_placement
     bot_timing_codec
     bot_timing_client_copy
     bot_host_machine_addr
@@ -7139,6 +7178,8 @@ set(_unit_test_names
     bot_host_max_saved
     bot_host_server_slots_saved
     bot_host_max_zero_no_host
+    bot_host_reserve_clamp
+    bot_host_reserve_choice
     bot_host_dyn_raise_rule
     bot_host_dyn_under_reserve
     bot_host_dyn_carry
@@ -7325,6 +7366,25 @@ set(_unit_test_names
     brainrec_host_upload_no_session
     brainrec_host_merge_dir_other_names
     brainrec_host_upload_file_cap
+    brainrec_host_merge_many_files
+    brainrec_host_merge_empty_name_is_a_name
+    brainrec_host_upload_refused_at_once
+    brainrec_host_upload_refused_on_low_disk
+    brainrec_host_upload_only_placed_bots
+    brainrec_print2_host_too_big
+    brainrec_host_print2_only_placed_bots
+    bot_host_machine_keeps_zero_without_answer
+    brain_limit_open_loop_stopped
+    brain_limit_chunk_pcall_loop_stopped
+    brain_limit_jit_state_restored
+    bothost_child_status_limits
+    bothost_child_hello_limits
+    bothost_child_relay_rate
+    bothost_child_ipv4_only
+    bothost_child_two_relays_frames
+    bothost_child_spawn_missing_exe
+    bothost_child_spawn_fast_exit_started
+    bothost_child_spawn_nowait_status
     lv_tank_stocks_from_snapshot
     lv_team_colours_from_snapshot
     lv_team_colours_events
@@ -8284,6 +8344,7 @@ set(_unit_test_names
     channel_mux_game_channel_still_refuses_at_window
     channel_mux_control_reset_clears_backlog
     channel_mux_bulk_wide
+    channel_mux_wide_recv_held_segments_not_a_gap
     spectator_ring
     spectator_stream_has_pause_records
     spectator_ring_nolog

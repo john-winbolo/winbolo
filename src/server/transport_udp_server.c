@@ -160,12 +160,14 @@ void srvSendTo(const uint8_t *buf, int len, const BoloAddr *addr) {
  * skip the source lookup srvSendTo makes: it reads the client and spectator
  * tables, which another thread may change under the mutex. The system picks
  * the source. They still pass through the outbound impairment layer, by the
- * same srvImpairPeer rule as srvSendTo: with lanonly=1 the tracker, an
- * Internet peer, gets no test lag. srvImpairPeer reads only the impairment
- * settings and the -bothosts list, both set before the server starts. */
+ * same address rule as srvSendTo: with lanonly=1 the tracker, an Internet
+ * peer, gets no test lag. srvImpairPeerFixed reads only the impairment
+ * settings and the -bothosts list, both set before the server starts; it
+ * leaves out srvImpairPeer's look at the connected Bot Hosts and clients,
+ * which another thread may change under the mutex. */
 void srvSendToNoSource(const uint8_t *buf, int len, const BoloAddr *addr) {
     if (netImpairEnabled(&srvImpairOut) &&
-        srvImpairPeer(&srvImpairOut, addr) &&
+        srvImpairPeerFixed(&srvImpairOut, addr) &&
         netImpairOffer(&srvImpairOut, buf, len, addr, srvNow())) {
         return;
     }
@@ -221,6 +223,7 @@ bool transportUdpServerCreate(unsigned short port,
     /* The memset below would lose any script buffer a server that was never
      * destroyed still holds. */
     udpServerFreeScriptUploadBufs();
+    serverBotHostsFree();             /* and the Bot Hosts' buffers */
     memset(&udpServer, 0, sizeof(udpServer));
     memset(punchQueue, 0, sizeof(punchQueue));
     serverBotHostsReset();
@@ -382,6 +385,10 @@ void transportUdpServerDestroy(void) {
 
     /* Stop recv thread before touching the socket */
     udpServerRecvThreadStop();
+
+    /* The Bot Hosts, while the sim and the client slots are still here:
+     * their bots think in this process again and their memory is freed. */
+    serverBotHostsShutdown(serverSimGetActive());
 
     /* Publish first so the per-client subscriber encodes and unicasts
      * PACKET_SERVER_SHUTDOWN while the socket is still open, then close. */

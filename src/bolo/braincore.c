@@ -1037,8 +1037,9 @@ void brainCorePushInfo(lua_State *L, const BrainInfo *info) {
    * state for a clean respawn; it should early-return without acting. */
   lua_pushboolean(L, info->dead);
   lua_setfield(L, -2, "dead");
-  /* The round trip under the test option -brain-lag-ms. Pushed only when
-   * set, so a game without it builds the very same info table. */
+  /* The network round trip, in ms, of a bot that a Bot Host runs (the host
+   * sets it from the bot's own connection to the server). Pushed only when
+   * set, so a bot that the server runs builds the very same info table. */
   if (info->ping_ms != 0) {
     lua_pushinteger(L, info->ping_ms);
     lua_setfield(L, -2, "ping_ms");

@@ -31,6 +31,10 @@
  *      connection, so a server cannot collect hashes.
  *    Recordings: a server takes a recording upload only
  *      for a block it opened to that host.
+ *    Release mode (-bothost-code official): a host whose
+ *      install differs from the server's brain still runs
+ *      bots, with its own installed brain
+ *      (botHostReleaseBrainPick).
  *
  *  Pure functions, so the unit tests can check them.
  *********************************************************/
@@ -93,6 +97,11 @@ typedef struct {
     bool tokensAllowed; /* the seat's init arg and table pass the list */
     bool fullMapOk;     /* the host said it takes bots that see the whole
                          * map (BRAIN_PACK_CAP_FULL_MAP) */
+    bool runsInstalled; /* release mode: the host said it runs its own
+                         * installed brain for a bot whose brain its
+                         * install does not hold the same
+                         * (CTRL_BOT_HOST_BRAIN_NOTE). An older host never
+                         * says so. */
 } BotHostSeatFit;
 
 /* True when the seat may run on the host. */
@@ -103,6 +112,30 @@ bool botHostSeatMayRunOn(const BotHostSeatFit *f);
  * takes every file from the install: the host runs the brain in place. */
 bool botHostPackReqAllInstall(const uint8_t *bits, size_t bitsLen,
                               uint16_t fileCount, uint16_t fromInstall);
+
+/* ---- Release mode: the brain a host runs -------------------------------- */
+
+/* The brain a host runs in release mode for a bot of brain serverBrain.
+ * same: the install holds serverBrain file for file. installed: the
+ * names of the brains the install holds that this host may run, count of
+ * them. The name to run goes in run (runSz bytes). Gives a
+ * BOT_HOST_BRAIN_NOTE_* value (control_event.h):
+ *   SAME     the server's brain, as it is;
+ *   DIFFERS  the installed copy of serverBrain, a different version;
+ *   MISSING  serverBrain is not installed: the host's default brain,
+ *            GoalHunter when installed, else the first name of installed;
+ *   NONE     nothing is installed: run is empty and no bot runs here.
+ * A name matches with any case, as the brain folders do on Windows; run
+ * gets the install's own spelling. */
+int botHostReleaseBrainPick(const char *serverBrain, bool same,
+                            const char *const *installed, int count,
+                            char *run, size_t runSz);
+
+/* True when a host in release mode offers the server its slots, given the
+ * BOT_HOST_BRAIN_NOTE_* of the server's brain: a matching brain, a
+ * different version and a missing brain all offer, the same; only an
+ * install with no brain at all offers none. */
+bool botHostReleaseOffersSlots(int status);
 
 /* ---- Brain files from a server ----------------------------------------- */
 
@@ -129,6 +162,18 @@ typedef struct {
  * generation gen. Never on an official-only host, nor for an install-only
  * or refused manifest: those hosts write no byte a server sends. */
 bool botHostSyncTakesData(const BotHostSyncTake *s, int kind, uint32_t gen);
+
+/* The least time between two brain file lists a host works on for one
+ * connection. A server makes a new list when a brain file changes; a
+ * server that sends list after list would have the host list its brain
+ * folders, and unload and load its bots, each time. */
+#define BOT_HOST_MANIFEST_GAP_MS 2000u
+
+/* True when a list that came at nowMs must wait: the host took one for
+ * this connection less than BOT_HOST_MANIFEST_GAP_MS before (haveLast,
+ * lastMs). The host keeps only the newest waiting list. The times are
+ * SDL_GetTicks cut to 32 bits; the difference wraps safely. */
+bool botHostManifestMustWait(bool haveLast, uint32_t lastMs, uint32_t nowMs);
 
 /* ---- Same-computer salts ----------------------------------------------- */
 
@@ -168,17 +213,42 @@ bool botHostResetLimitTake(BotHostResetLimit *l);
 
 /* ---- Recording uploads ------------------------------------------------- */
 
-/* The blocks the server opened to its hosts, by host name and kind. Kept
- * for the whole run of the server, so a host that comes back (a new
- * connection) may still send a block it recorded. */
+/* The blocks the server opened to its hosts, by host name, kind and
+ * address. Kept for the whole run of the server, so a host that comes back
+ * (a new connection) may still send a block it recorded. The address is
+ * part of the key: a host of another address that takes the name of a host
+ * that left may not send that host's blocks. */
 #define BOT_HOST_REC_ASKED_MAX   256
 #define BOT_HOST_REC_ASKED_BLOCK 64
 #define BOT_HOST_REC_ASKED_NAME  32
+#define BOT_HOST_REC_ASKED_ADDR  64
+/* The most merges the hosts of one address and kind may start for one
+ * block, whatever names they give: a host tries a block again up to three
+ * times after a failed merge (REC_MAX_FAILS in bothost_rec.c), and several
+ * hosts can share an address. Each merge keeps a copy of the uploaded
+ * files in the session's bothost_raw/ folder and takes the merge thread,
+ * so this bounds both. */
+#define BOT_HOST_REC_MERGES_MAX  8
+/* The most entries one address and kind may have for one block: a host
+ * that joins again and again under new names cannot push the other hosts'
+ * entries out of the table. */
+#define BOT_HOST_REC_NAMES_MAX   16
+/* The bot places (seat and place number) kept for one entry: the bots the
+ * server put on that host while the block was open. A host's files fill
+ * only these. A bot that moves to a host gets a new place number each
+ * time. */
+#define BOT_HOST_REC_PLACES_MAX  64
 
 typedef struct {
     char    block[BOT_HOST_REC_ASKED_BLOCK];
     char    host[BOT_HOST_REC_ASKED_NAME];
+    char    addr[BOT_HOST_REC_ASKED_ADDR];  /* the host's address as text,
+                                             * without its port */
     bool    playerHost;
+    uint8_t merges;   /* merges started for it */
+    uint8_t placeCount;
+    uint8_t placeSlot[BOT_HOST_REC_PLACES_MAX];
+    uint16_t placeGen[BOT_HOST_REC_PLACES_MAX];
 } BotHostRecAskedEntry;
 
 typedef struct {
@@ -187,13 +257,47 @@ typedef struct {
     int next;   /* the entry the next new one replaces when full */
 } BotHostRecAsked;
 
+/* What a host may do with a block (botHostRecAskedUpload). */
+typedef enum {
+    BOT_HOST_REC_UPLOAD_OK = 0,     /* it may send the block */
+    BOT_HOST_REC_UPLOAD_NOT_ASKED,  /* the block was never opened to it */
+    BOT_HOST_REC_UPLOAD_TOO_MANY    /* BOT_HOST_REC_MERGES_MAX merges ran
+                                     * for its address and kind */
+} BotHostRecUpload;
+
 void botHostRecAskedInit(BotHostRecAsked *a);
-/* Note that block was opened to the host. */
+/* Note that block was opened to the host. addr: the host's address as
+ * text, without its port. */
 void botHostRecAskedNote(BotHostRecAsked *a, const char *block,
-                         const char *host, bool playerHost);
-/* True when block was opened to a host of that name and kind. */
+                         const char *host, const char *addr, bool playerHost);
+/* True when block was opened to a host of that name, address and kind. */
 bool botHostRecAskedHas(const BotHostRecAsked *a, const char *block,
-                        const char *host, bool playerHost);
+                        const char *host, const char *addr, bool playerHost);
+/* Whether the host may send block now. */
+BotHostRecUpload botHostRecAskedUpload(const BotHostRecAsked *a,
+                                       const char *block, const char *host,
+                                       const char *addr, bool playerHost);
+/* Count one merge started for the block of that host. */
+void botHostRecAskedMergeStarted(BotHostRecAsked *a, const char *block,
+                                 const char *host, const char *addr,
+                                 bool playerHost);
+/* Note that the server put the bot of seat slot on that host with place
+ * number gen while block was open. False when the entry is missing or
+ * holds BOT_HOST_REC_PLACES_MAX places. */
+bool botHostRecAskedPlace(BotHostRecAsked *a, const char *block,
+                          const char *host, const char *addr,
+                          bool playerHost, uint8_t slot, uint16_t gen);
+/* True when the server put seat slot on that host with place number gen
+ * while block was open: only then may the host's file for (slot, gen) be
+ * merged. */
+/* Copies the places of that host's entry for block into slots and gens
+ * (room for max each); returns how many. */
+int botHostRecAskedPlaces(const BotHostRecAsked *a, const char *block,
+                          const char *host, const char *addr, bool playerHost,
+                          uint8_t *slots, uint16_t *gens, int max);
+bool botHostRecAskedPlaced(const BotHostRecAsked *a, const char *block,
+                           const char *host, const char *addr,
+                           bool playerHost, uint8_t slot, uint16_t gen);
 
 #ifdef __cplusplus
 }

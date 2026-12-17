@@ -326,6 +326,9 @@ static bool in_refill(BrainRecIn *in) {
             in->iPos = 0;
             in->compPos += in->iLen;
             if (in->iLen == 0) {
+                /* A read error gives no bytes, as the end of the file
+                 * does: it is an error, not the end. */
+                if (ferror(in->fp)) { in->err = true; return false; }
                 in->eof = true;
                 if (in->lastRet != 0) in->truncated = true;
                 return false;
@@ -443,6 +446,13 @@ uint64_t brainRecInCompressedPos(const BrainRecIn *in) {
 
 uint64_t brainRecInFileSize(const BrainRecIn *in) { return in ? in->fileSize : 0; }
 bool brainRecInError(const BrainRecIn *in)      { return in ? in->err : true; }
+
+bool brainRecInSetWindowLogMax(BrainRecIn *in, int wlog) {
+    if (in == NULL) return false;
+    if (in->fmt == BRAINREC_FMT_GZIP || in->dctx == NULL) return true;
+    return !ZSTD_isError(ZSTD_DCtx_setParameter(in->dctx,
+                                                ZSTD_d_windowLogMax, wlog));
+}
 bool brainRecInTruncated(const BrainRecIn *in) {
     if (!in) return false;
     if (in->fmt == BRAINREC_FMT_GZIP) return false;   /* zlib does not say */

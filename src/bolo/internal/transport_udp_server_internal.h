@@ -423,6 +423,14 @@ typedef struct {
     /* Brain b's PACK_REQ was taken for the current list: a repeat is
      * dropped. */
     bool     packReqSeen[BRAIN_SYNC_MAX_BRAINS];
+    /* CTRL_BOT_HOST_BRAIN_NOTE from the host in release mode: brainNoteHave
+     * once one came (an older host never sends one). brainNote is a
+     * BOT_HOST_BRAIN_NOTE_*, brainNoteName the brain it runs. Any note but
+     * NONE says the host runs its own installed brain for a bot whose brain
+     * is not in place there. */
+    bool     brainNoteHave;
+    uint8_t  brainNote;
+    char     brainNoteName[BOT_HOST_BRAIN_NAME_LEN];
     /* The stream being sent: its brain, its bitmap, the next file to look
      * at, the piece count, and the file being read into it. */
     BrainPackWriter *packW;
@@ -464,6 +472,13 @@ typedef struct {
     char     recStage[600];
     bool     recNoSession;    /* no finished session folder: nothing written */
     bool     recBad;          /* a piece was refused: the upload fails */
+    bool     recAlready;      /* with recNoSession: this host's merge of the
+                               * block succeeded before, or it used all its
+                               * merges; its DONE is answered as merged */
+    bool     recAckedEarly;   /* with recBad: the FAILED answer went out when
+                               * the piece was refused, at recRefusedTick */
+    uint32_t recRefusedTick;
+    bool     recCapLogged;    /* the connection-total line was written */
     FILE    *recFile;
     char     recFileName[96];
     uint32_t recFileOffset;
@@ -472,8 +487,17 @@ typedef struct {
     uint64_t recBytes;        /* bytes written */
     bool     recDoneOwed;     /* the host's DONE came; the bytes may not have */
     uint32_t recDoneFiles;
-    uint32_t recDoneBytes;
+    uint64_t recDoneBytes;
     uint32_t recDoneTick;
+    /* The tick of the upload's last piece, or its start; it does not move
+     * on while a game runs (the host holds its upload then). */
+    uint32_t recLastTick;
+    /* What this connection wrote since its last upload went to the merge.
+     * A piece of another block starts a new upload, but these go on
+     * counting, so switching blocks cannot reset the caps. */
+    uint64_t recConnBytes;
+    uint32_t recConnFiles;
+    uint64_t recDiskCheckAt;  /* recConnBytes at the next free-space check */
 } BotHostConn;
 
 /* Where one bot seat's brain runs.
@@ -517,7 +541,18 @@ typedef struct {
      * the token): the hosted marker in brainrec.btr names it, and the
      * host's recording file of the seat carries it too. */
     uint16_t placeGen;
+    /* Give-backs without fault (a host offers 0 slots, a player's host
+     * leaves) in the game whose start count is giveBackStarts. Kept by
+     * botSeatReset. Past BOT_HOST_GIVE_BACK_MAX the seat stays in-process
+     * to the next game, so a host cannot make the server build the brain
+     * again and again. */
+    uint8_t  giveBacks;
+    uint32_t giveBackStarts;
 } BotHostSeat;
+
+/* The give-backs without fault one seat may have in one game before it
+ * stays in-process to the next game. */
+#define BOT_HOST_GIVE_BACK_MAX 3
 
 /* Server-side global state */
 typedef struct UdpServerState {
@@ -1066,6 +1101,9 @@ void serverBindBotSlot(struct ServerSim *sim,
                        const BoloAddr *fromAddr,
                        const uint8_t *extra, int extraLen,
                        uint8_t clientType);
+/* serverBindBotSlot's address rule, on its own for the unit tests: may a
+ * bot connection for a seat of host `host` (-1: none) come from fromAddr? */
+bool serverBotSlotAddrAllowed(int host, const BoloAddr *fromAddr);
 bool serverBotHostHandlePing(const uint8_t *buf, int len,
                              const BoloAddr *fromAddr);
 bool serverBotHostHandleChannel(const uint8_t *buf, int len,
@@ -1103,11 +1141,38 @@ void serverServiceBotHosts(struct ServerSim *sim);
  * server tick. */
 void serverServiceBotTiming(struct ServerSim *sim);
 void serverBotHostsReset(void);
+/* Frees what the Bot Hosts hold on the heap: each host's file and pack
+ * buffers, its open recording upload, and the brain file list with its
+ * two encoded forms. For a caller
+ * about to clear udpServer, which would lose the pointers. Safe on a
+ * cleared udpServer. */
+void serverBotHostsFree(void);
+/* The Bot Host side of transportUdpServerDestroy: the remote hooks come
+ * off the sim, the hosts are dropped and their memory freed. A bot that a
+ * host ran stays marked as a host's bot: the caller destroys the bot
+ * manager next. sim NULL: only the memory and the tables. */
+void serverBotHostsShutdown(struct ServerSim *sim);
+/* The recording side of it: a merge thread that still runs is left to end,
+ * and its answer is sent to no host. */
+void serverBotRecShutdown(void);
 /* One CTRL_BOT_HOST_STATUS per connected Bot Host through deliver: the join
  * replay's part of the lobby's Bot Host list. serverEnumSpectatorRoster
  * calls it. */
 void serverEnumBotHostRows(void (*deliver)(void *, const ControlEvent *),
                            void *deliverCtx);
+/* Tests only: one placement step (the spread over the server and the Bot
+ * Hosts) as serverServiceBotHosts runs it each tick in state st (a
+ * ServerState). */
+void serverBotHostPlaceStepForTest(struct ServerSim *sim, int st);
+/* Tests only: Bot Host h's computer is known and has no other host or the
+ * server on it, so its slots count (the same-computer groups). */
+void serverBotHostMachineKnownForTest(int h);
+/* Tests only: whether seat s may run on Bot Host h now, from the seat's
+ * kept fit info (bot_host_guard.h). */
+bool serverBotHostSeatMayRunForTest(struct ServerSim *sim, int s, int h);
+/* How many times a seat's fit info (where it may run) was built since the
+ * last serverBotHostsReset. */
+unsigned serverBotHostFitBuilds(void);
 /* Queue one control event on Bot Host h's control channel. */
 bool serverBotHostSendEvent(int h, const ControlEvent *evt);
 /* The wide bulk receive ring of Bot Host h, as an UPLOAD's a field:
@@ -1167,11 +1232,22 @@ int  serverBotRecAckTarget(int was, uint64_t connId, bool playerHost,
  * calls it; the unit tests call it straight. */
 void serverBotRecPiece(int h, const BulkStreamHeader *hd,
                        const uint8_t *data);
-/* Note that this server asked host (by name and kind) to record block, as
- * an OPEN does: an upload is taken only for such a block. For the unit
- * tests, which send pieces with no OPEN. */
-void serverBotRecNoteAsked(const char *block, const char *host,
-                           bool playerHost);
+/* Note that this server asked host h (by name, kind and address) to record
+ * block, as an OPEN does: an upload is taken only for such a block. For the
+ * unit tests, which send pieces with no OPEN. */
+void serverBotRecNoteAsked(const char *block, int h);
+/* Set the free disk space the server keeps before it takes or merges an
+ * upload, in bytes, and return the value it had (50 GiB when never set).
+ * For the unit tests: each sets what it writes, so its result does not
+ * depend on how full the machine's disk is, and puts the old value back. */
+uint64_t serverBotRecSetDiskFloor(uint64_t bytes);
+/* Note that the bot of seat slot was put on host h with place number gen:
+ * only then is host h's recording of (slot, gen) merged into the block
+ * open now. */
+void serverBotRecNotePlaced(int h, uint8_t slot, uint16_t gen);
+/* srvImpairPeer without the tables of connected hosts and clients: for
+ * senders that run outside the server mutex. */
+bool srvImpairPeerFixed(const NetImpair *ni, const BoloAddr *addr);
 void serverSendServerEnglishBroadcast(struct ServerSim *sim,
                                       const char *message);
 void serverSendServerMessage(struct ServerSim *sim, langid id, int argCount,

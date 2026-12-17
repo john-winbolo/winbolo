@@ -473,6 +473,79 @@ int run_brain_sync_shipped_missing(void) {
     return 0;
 }
 
+/* 7b. A second check of the same install folder reads no file again; a
+ *     changed file is read again, alone, and the change is seen. A server
+ *     that sends brain file list after list must not have the host hash
+ *     its whole install each time. */
+int run_brain_sync_install_reads_once(void) {
+    char root[1024], dir[1100], file[BRAIN_SYNC_PATH_MAX];
+    BrainSyncBrain br;
+    unsigned first;
+    int i;
+    int r = bs_make_shipped("ship_reads", root, sizeof(root));
+    UT_ASSERT_MSG(r == 0, "fixture failed (%d)", r);
+    SDL_snprintf(dir, sizeof(dir), "%s/Shipped", root);
+
+    brainSyncInstallForget();
+    UT_ASSERT(brainSyncInstallFileReads() == 0);
+    UT_ASSERT(bs_check(root, file, sizeof(file)) == BRAIN_SYNC_SHIPPED_OK);
+    first = brainSyncInstallFileReads();
+    UT_ASSERT_MSG(first >= 4, "the first check read %u files", first);
+
+    /* The server's list of the same brain, and 20 more checks of both
+     * kinds: no file is read. */
+    UT_ASSERT(brainSyncCollectBrain(&br, "Shipped", dir, false, NULL));
+    for (i = 0; i < 20; i++) {
+        UT_ASSERT(brainSyncInstallMatches(root, &br));
+        UT_ASSERT(bs_check(root, file, sizeof(file)) ==
+                  BRAIN_SYNC_SHIPPED_OK);
+    }
+    UT_ASSERT_MSG(brainSyncInstallFileReads() == first,
+                  "40 more checks read %u files",
+                  brainSyncInstallFileReads() - first);
+
+    /* One file changes: it alone is read, and both checks see it. */
+    UT_ASSERT(bs_write(dir, "opt/lib.lua", "return { fast = false }\n"));
+    UT_ASSERT(bs_check(root, file, sizeof(file)) ==
+              BRAIN_SYNC_SHIPPED_CHANGED);
+    UT_ASSERT_MSG(strcmp(file, "opt/lib.lua") == 0, "named \"%s\"", file);
+    UT_ASSERT_MSG(brainSyncInstallFileReads() == first + 1,
+                  "one changed file: %u files read",
+                  brainSyncInstallFileReads() - first);
+    UT_ASSERT(!brainSyncInstallMatches(root, &br));
+    UT_ASSERT(brainSyncInstallFileReads() == first + 1);
+
+    /* A file added, and one removed, are seen too. */
+    UT_ASSERT(bs_write(dir, "opt/lib.lua", "return { fast = true }\n"));
+    UT_ASSERT(bs_write(dir, "opt/extra.lua", "os.exit()\n"));
+    UT_ASSERT(bs_check(root, file, sizeof(file)) == BRAIN_SYNC_SHIPPED_EXTRA);
+    UT_ASSERT(!brainSyncInstallMatches(root, &br));
+    SDL_snprintf(file, sizeof(file), "%s/opt/extra.lua", dir);
+    UT_ASSERT(SDL_RemovePath(file));
+    UT_ASSERT(brainSyncInstallMatches(root, &br));
+    SDL_snprintf(file, sizeof(file), "%s/util.lua", dir);
+    UT_ASSERT(SDL_RemovePath(file));
+    UT_ASSERT(!brainSyncInstallMatches(root, &br));
+    UT_ASSERT(bs_check(root, file, sizeof(file)) ==
+              BRAIN_SYNC_SHIPPED_MISSING);
+
+    /* More folders than are kept: each is still checked rightly. */
+    for (i = 0; i < 12; i++) {
+        char leaf[64], r2[1024], d2[1100];
+        BrainSyncBrain b2;
+        SDL_snprintf(leaf, sizeof(leaf), "ship_reads_%d", i);
+        UT_ASSERT(bs_make_shipped(leaf, r2, sizeof(r2)) == 0);
+        SDL_snprintf(d2, sizeof(d2), "%s/Shipped", r2);
+        UT_ASSERT(brainSyncCollectBrain(&b2, "Shipped", d2, false, NULL));
+        UT_ASSERT(brainSyncInstallMatches(r2, &b2));
+        UT_ASSERT(!brainSyncInstallMatches(root, &b2));
+        free(b2.files);
+    }
+    free(br.files);
+    brainSyncInstallForget();
+    return 0;
+}
+
 /* ================================================================
  * 8-9. Line endings: a CRLF copy of a text brain file is the same file
  * ================================================================ */

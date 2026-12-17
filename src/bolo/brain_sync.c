@@ -1139,6 +1139,120 @@ bool brainSyncRemoveTree(const char *path) {
     return SDL_RemovePath(path);
 }
 
+/* ── The install's file lists, kept ────────────────────────────────────── */
+
+/* The last file list made for each of a few install brain folders. A check
+ * of the same folder reads again only a file whose size or change time is
+ * another now (brainSyncCollectBrain's prev). Without this each brain file
+ * list from a server had a host read and hash every file of its install
+ * twice (18 MB for one brain), and a server may send many lists. A file
+ * changed with the same size and the same change time is not seen until
+ * the program starts again; a server cannot write the install folder. */
+#define INSTALL_KEEP 8
+static struct {
+    char           dir[1024];
+    BrainSyncBrain brain;      /* files: malloc, owned here */
+    bool           used;
+} s_installKeep[INSTALL_KEEP];
+static int s_installKeepNext;
+static unsigned s_installKeepReads;
+static SDL_SpinLock s_installKeepLock;
+
+unsigned brainSyncInstallFileReads(void) {
+    unsigned n;
+    SDL_LockSpinlock(&s_installKeepLock);
+    n = s_installKeepReads;
+    SDL_UnlockSpinlock(&s_installKeepLock);
+    return n;
+}
+
+void brainSyncInstallForget(void) {
+    int i;
+    SDL_LockSpinlock(&s_installKeepLock);
+    for (i = 0; i < INSTALL_KEEP; i++) {
+        free(s_installKeep[i].brain.files);
+        memset(&s_installKeep[i], 0, sizeof(s_installKeep[i]));
+    }
+    s_installKeepNext = 0;
+    s_installKeepReads = 0;
+    SDL_UnlockSpinlock(&s_installKeepLock);
+}
+
+/* A copy of b with its own file list; false when memory runs out. */
+static bool installCopy(BrainSyncBrain *out, const BrainSyncBrain *b) {
+    *out = *b;
+    out->files = NULL;
+    if (b->fileCount <= 0 || b->files == NULL) {
+        out->fileCount = 0;
+        return true;
+    }
+    out->files = (BrainSyncFile *)malloc(sizeof(*out->files) *
+                                         (size_t)b->fileCount);
+    if (out->files == NULL) {
+        out->fileCount = 0;
+        return false;
+    }
+    memcpy(out->files, b->files, sizeof(*out->files) * (size_t)b->fileCount);
+    return true;
+}
+
+/* brainSyncCollectBrain for an install folder (not debug mode), with the
+ * kept list of the folder as prev. The lock is held only for the copies,
+ * not while files are read. */
+static bool installCollect(BrainSyncBrain *out, const char *name,
+                           const char *dir) {
+    BrainSyncBrain prev, keep;
+    bool havePrev = false, ok;
+    unsigned reads = 0;
+    int i, j;
+
+    memset(&prev, 0, sizeof(prev));
+    SDL_LockSpinlock(&s_installKeepLock);
+    for (i = 0; i < INSTALL_KEEP && !havePrev; i++) {
+        if (s_installKeep[i].used && strcmp(s_installKeep[i].dir, dir) == 0) {
+            havePrev = installCopy(&prev, &s_installKeep[i].brain);
+        }
+    }
+    SDL_UnlockSpinlock(&s_installKeepLock);
+
+    ok = brainSyncCollectBrain(out, name, dir, false, havePrev ? &prev : NULL);
+    if (ok) {
+        /* The files read now: those prev did not give. */
+        for (i = 0; i < out->fileCount; i++) {
+            bool kept = false;
+            for (j = 0; havePrev && j < prev.fileCount && !kept; j++) {
+                kept = strcmp(prev.files[j].path, out->files[i].path) == 0 &&
+                       prev.files[j].rawSize == out->files[i].rawSize &&
+                       prev.files[j].mtime == out->files[i].mtime &&
+                       out->files[i].mtime != 0;
+            }
+            if (!kept) reads++;
+        }
+    }
+    free(prev.files);
+    if (!ok || strlen(dir) >= sizeof(s_installKeep[0].dir) ||
+        !installCopy(&keep, out)) {
+        return ok;
+    }
+    SDL_LockSpinlock(&s_installKeepLock);
+    s_installKeepReads += reads;
+    for (i = 0; i < INSTALL_KEEP; i++) {
+        if (s_installKeep[i].used && strcmp(s_installKeep[i].dir, dir) == 0) {
+            break;
+        }
+    }
+    if (i == INSTALL_KEEP) {
+        i = s_installKeepNext;
+        s_installKeepNext = (s_installKeepNext + 1) % INSTALL_KEEP;
+    }
+    free(s_installKeep[i].brain.files);
+    s_installKeep[i].brain = keep;
+    SDL_strlcpy(s_installKeep[i].dir, dir, sizeof(s_installKeep[i].dir));
+    s_installKeep[i].used = true;
+    SDL_UnlockSpinlock(&s_installKeepLock);
+    return true;
+}
+
 /* True when the install folder's copy of br is br, file for file. */
 static bool installIsSame(const char *installRoot, const BrainSyncBrain *br) {
     BrainSyncBrain local;
@@ -1149,7 +1263,7 @@ static bool installIsSame(const char *installRoot, const BrainSyncBrain *br) {
         >= sizeof(dir)) {
         return false;
     }
-    if (!brainSyncCollectBrain(&local, br->name, dir, false, NULL)) return false;
+    if (!installCollect(&local, br->name, dir)) return false;
     same = local.version == br->version && local.fileCount == br->fileCount;
     for (i = 0; same && i < br->fileCount; i++) {
         same = memcmp(local.files[i].sha, br->files[i].sha,
@@ -1241,7 +1355,7 @@ BrainSyncShippedResult brainSyncShippedCheck(const BrainSyncShippedFile *table,
     if (installRoot == NULL ||
         (size_t)SDL_snprintf(dir, sizeof(dir), "%s/%s", installRoot, name)
         >= sizeof(dir) ||
-        !brainSyncCollectBrain(&local, name, dir, false, NULL)) {
+        !installCollect(&local, name, dir)) {
         return BRAIN_SYNC_SHIPPED_UNREADABLE;
     }
 

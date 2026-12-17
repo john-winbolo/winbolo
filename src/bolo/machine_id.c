@@ -249,7 +249,8 @@ static bool machineMakeDir(const char *path) {
     return true;
 }
 
-/* True when a file can be made in dir. */
+#if !defined(_WIN32) && !defined(__APPLE__)
+/* True when a file can be made in dir. Linux only: the folder below. */
 static bool machineDirWritable(const char *dir) {
     char probe[600];
     FILE *f;
@@ -261,6 +262,7 @@ static bool machineDirWritable(const char *dir) {
     (void)remove(probe);
     return true;
 }
+#endif
 
 static bool machineReadId(const char *path, uint8_t out[MACHINE_ID_LEN]) {
     FILE *f = fopen(path, "rb");
@@ -410,64 +412,41 @@ bool machineIdGet(uint8_t out[MACHINE_ID_LEN]) {
     return have;
 }
 
-static MachineSaltObserver s_saltObserver;
+static MachineSaltAsker s_asker;
 
 bool machineIdAnswerSalt(const uint8_t salt[MACHINE_SALT_LEN],
                          uint8_t out[MACHINE_HASH_LEN]) {
     bool ok;
-    MachineSaltObserver obs;
+    MachineSaltAsker asker;
     if (salt == NULL || out == NULL) return false;
     SDL_LockSpinlock(&s_lock);
     machineInitLocked();
-    ok = s_haveId && machineSaltAnswer(&s_salts, s_id, salt, out);
-    if (ok) machineSaveSalt(salt);
-    obs = s_saltObserver;
+    asker = s_asker;
+    if (asker == NULL) {
+        ok = s_haveId && machineSaltAnswer(&s_salts, s_id, salt, out);
+        if (ok) machineSaveSalt(salt);
+        SDL_UnlockSpinlock(&s_lock);
+        return ok;
+    }
+    /* The id is in another program. The salt is kept before the question,
+     * so two threads cannot both ask for one salt. */
+    ok = !machineSaltMemorySeen(&s_salts, salt);
+    if (ok) machineSaltMemoryAdd(&s_salts, salt);
     SDL_UnlockSpinlock(&s_lock);
-    if (ok && obs != NULL) obs(salt);
-    return ok;
+    return ok && asker(salt, out);
 }
 
-void machineIdUseGiven(const uint8_t id[MACHINE_ID_LEN],
-                       const MachineSaltMemory *salts) {
-    if (id == NULL) return;
+void machineIdUseAsker(MachineSaltAsker fn) {
     SDL_LockSpinlock(&s_lock);
     s_inited = true;
-    s_haveId = true;
-    memcpy(s_id, id, MACHINE_ID_LEN);
-    if (salts != NULL) {
-        s_salts = *salts;
-    } else {
-        memset(&s_salts, 0, sizeof(s_salts));
-    }
-    /* No files: the program that gave the id keeps them. */
+    s_haveId = false;
+    memset(s_id, 0, sizeof(s_id));
+    memset(&s_salts, 0, sizeof(s_salts));
+    /* No files: the program that holds the id keeps them. */
     s_dir[0] = '\0';
     s_saltPath[0] = '\0';
     s_saltRecords = 0;
-    SDL_UnlockSpinlock(&s_lock);
-}
-
-void machineIdSaltSnapshot(MachineSaltMemory *out) {
-    if (out == NULL) return;
-    SDL_LockSpinlock(&s_lock);
-    machineInitLocked();
-    *out = s_salts;
-    SDL_UnlockSpinlock(&s_lock);
-}
-
-void machineIdNoteSalt(const uint8_t salt[MACHINE_SALT_LEN]) {
-    if (salt == NULL) return;
-    SDL_LockSpinlock(&s_lock);
-    machineInitLocked();
-    if (!machineSaltMemorySeen(&s_salts, salt)) {
-        machineSaltMemoryAdd(&s_salts, salt);
-        machineSaveSalt(salt);
-    }
-    SDL_UnlockSpinlock(&s_lock);
-}
-
-void machineIdSetSaltObserver(MachineSaltObserver fn) {
-    SDL_LockSpinlock(&s_lock);
-    s_saltObserver = fn;
+    s_asker = fn;
     SDL_UnlockSpinlock(&s_lock);
 }
 

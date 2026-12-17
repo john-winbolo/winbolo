@@ -398,7 +398,8 @@ int  botHostTrailPickSeat(const BotHostTrail *t, const int *seats,
  *
  * Forced moves (a host leaves, times out or loses the bot, a fall-back,
  * changed brain files, fewer slots, a host on the server's computer) do
- * not count in m. m starts at 0 again in the lobby (BotHostOvrMoves).
+ * not count in m. m starts at 0 again when a game ends: in the lobby, or
+ * at the next game of a map rotation (BotHostOvrMoves).
  *
  * The free CPU history: each freeSampleSecs the host's last reading of its
  * machine's free CPU (all cores, 0..100, BOT_HOST_FREE_UNKNOWN when not
@@ -612,6 +613,15 @@ void botHostOverrunReset(BotHostOverrunState *st);
  * place with no start. */
 int  botHostOverrunNewGame(BotHostOverrunState *st,
                            const BotHostOverrunCfg *cfg);
+/* The free CPU percent a Bot Host tries to keep while the server adds
+ * bots to it. The reserve the host sent (limReserve, with limHave) comes
+ * first: a Bot Host program's --cpu-reserve, or the Keep CPU free a player
+ * picked for their own computer. limReserve 0xFF (BOT_HOST_LIMIT_NONE) is
+ * none: then a player's computer gets clientReserve
+ * (-bothost-client-reserve-pct) and a Bot Host program raiseReserve
+ * (-bothost-raise-reserve-pct). */
+int  botHostReserveFor(bool playerHost, bool limHave, int limReserve,
+                       int clientReserve, int raiseReserve);
 /* Dynamic slots for a place: start (-1: none, the place has no live
  * limit), its ceiling, the free CPU it tries to keep (reservePct) and
  * whether that refuses new bots (reserveNew). Called each placement step;

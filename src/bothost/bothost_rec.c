@@ -59,6 +59,9 @@
 #define REC_SENT_MARKER    "sent.marker"
 /* Written into a block that stopped early for low disk. */
 #define REC_LOWDISK_MARKER "lowdisk.marker"
+/* Written into a block larger than a server takes
+ * (BOT_HOST_REC_UPLOAD_MAX_BYTES or _FILES): it is never sent. */
+#define REC_TOOBIG_MARKER  "toobig.marker"
 
 typedef struct {
     uint32_t    seq;
@@ -173,9 +176,9 @@ static RecSrv *recSrv(int srv) {
     return &s_srv[srv];
 }
 
-static void recSendEvt(int srv, uint8_t op, uint8_t flags, uint8_t state,
-                       uint8_t pct, uint8_t done, uint8_t total, uint32_t a,
-                       uint32_t b, const char *block) {
+static void recSendEvt64(int srv, uint8_t op, uint8_t flags, uint8_t state,
+                         uint8_t pct, uint8_t done, uint8_t total, uint32_t a,
+                         uint64_t b, const char *block) {
     ControlEvent evt;
     if (s_io.sendEvent == NULL) return;
     memset(&evt, 0, sizeof(evt));
@@ -187,12 +190,19 @@ static void recSendEvt(int srv, uint8_t op, uint8_t flags, uint8_t state,
     evt.u.botHostRec.botsDone = done;
     evt.u.botHostRec.botsTotal = total;
     evt.u.botHostRec.a = a;
-    evt.u.botHostRec.b = b;
+    evt.u.botHostRec.b = (uint32_t)b;
+    evt.u.botHostRec.bHi = (uint32_t)(b >> 32);
     if (block != NULL) {
         SDL_strlcpy(evt.u.botHostRec.block, block,
                     sizeof(evt.u.botHostRec.block));
     }
     s_io.sendEvent(srv, &evt);
+}
+
+static void recSendEvt(int srv, uint8_t op, uint8_t flags, uint8_t state,
+                       uint8_t pct, uint8_t done, uint8_t total, uint32_t a,
+                       uint32_t b, const char *block) {
+    recSendEvt64(srv, op, flags, state, pct, done, total, a, b, block);
 }
 
 static bool recIsDir(const char *p) {
@@ -638,6 +648,8 @@ static SDL_EnumerationResult SDLCALL upPickEntry(void *userdata,
     if (recIsFile(marker)) return SDL_ENUM_CONTINUE;
     snprintf(marker, sizeof(marker), "%s/%s", path, REC_SENT_MARKER);
     if (recIsFile(marker)) return SDL_ENUM_CONTINUE;
+    snprintf(marker, sizeof(marker), "%s/%s", path, REC_TOOBIG_MARKER);
+    if (recIsFile(marker)) return SDL_ENUM_CONTINUE;
     /* The oldest name first: the names start with the date and time. */
     if (c->found[0] == '\0' || strcmp(fname, c->found) < 0) {
         SDL_strlcpy(c->found, fname, sizeof(c->found));
@@ -666,7 +678,8 @@ static SDL_EnumerationResult SDLCALL upListEntry(void *userdata,
         return SDL_ENUM_CONTINUE;
     }
     if (strcmp(fname, REC_SENT_MARKER) == 0 ||
-        strcmp(fname, REC_UPLOADED_MARKER) == 0) {
+        strcmp(fname, REC_UPLOADED_MARKER) == 0 ||
+        strcmp(fname, REC_TOOBIG_MARKER) == 0) {
         return SDL_ENUM_CONTINUE;
     }
     if (!brainRecNameOk(fname, true)) return SDL_ENUM_CONTINUE;
@@ -770,6 +783,18 @@ static bool upStart(int srv) {
         upReset(sv);
         return false;
     }
+    if (sv->total > BOT_HOST_REC_UPLOAD_MAX_BYTES ||
+        (uint32_t)sv->fileCount > BOT_HOST_REC_UPLOAD_MAX_FILES) {
+        /* A server refuses it, so sending it would only be sent again at
+         * each connection. It stays here, marked, and is not sent. */
+        fprintf(stderr, "[bothost] block %s is too large to send (%d files, "
+                        "%.1f MB); it stays here and is not sent\n", pc.found,
+                sv->fileCount, (double)sv->total / (1024.0 * 1024.0));
+        recTouch(lc.dir, REC_TOOBIG_MARKER);
+        upReset(sv);
+        sv->retryAtMs = (uint32_t)SDL_GetTicks() + REC_STATE_MS;
+        return true;
+    }
     SDL_strlcpy(sv->upBlock, pc.found, sizeof(sv->upBlock));
     sv->active = true;
     fprintf(stderr, "[bothost] sending block %s to %s: %d files, %.1f MB\n",
@@ -807,10 +832,10 @@ static void upPiece(int srv) {
     if (sv->fileIdx >= sv->fileCount) {
         /* Every piece is queued: say so once the last one left. */
         if (s_io.bulkIdle != NULL && !s_io.bulkIdle(srv)) return;
-        recSendEvt(srv, BOT_HOST_REC_OP_DONE,
-                   sv->upLowDisk ? BOT_HOST_REC_F_LOWDISK : 0, 0, 100,
-                   (uint8_t)sv->bots, (uint8_t)sv->bots,
-                   (uint32_t)sv->fileCount, (uint32_t)sv->total, sv->upBlock);
+        recSendEvt64(srv, BOT_HOST_REC_OP_DONE,
+                     sv->upLowDisk ? BOT_HOST_REC_F_LOWDISK : 0, 0, 100,
+                     (uint8_t)sv->bots, (uint8_t)sv->bots,
+                     (uint32_t)sv->fileCount, sv->total, sv->upBlock);
         sv->waitAck = true;
         sv->ackDeadline = (uint32_t)SDL_GetTicks() + REC_ACK_WAIT_MS;
         return;

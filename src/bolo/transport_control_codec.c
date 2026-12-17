@@ -4438,6 +4438,50 @@ static bool decodeBotHostRecBytesBody(const uint8_t *buf, size_t len,
     return true;
 }
 
+/* CTRL_BOT_HOST_BRAIN_NOTE body: [idx 1][status 1][brain str]. Later
+ * bytes skipped. A row that is not a Bot Host row (and not the host's own
+ * BOT_HOST_BRAIN_NOTE_IDX_SELF), or a status past
+ * BOT_HOST_BRAIN_NOTE_NONE, is refused. */
+#define BOT_HOST_BRAIN_NOTE_FIXED_LEN 2
+
+/* recipient: safe — ignored. */
+static EncodeResult encodeBotHostBrainNoteBody(const ControlEvent *evt,
+                                               const struct UdpServerClient *recipient,
+                                               uint8_t *buf, size_t bufCap,
+                                               size_t *outLen) {
+    size_t pos = 0;
+    (void)recipient;
+    if (bufCap < BOT_HOST_BRAIN_NOTE_FIXED_LEN) return ENCODE_OVERFLOW;
+    buf[pos++] = evt->u.botHostBrainNote.idx;
+    buf[pos++] = evt->u.botHostBrainNote.status;
+    if (!botHostPutStr(buf, bufCap, &pos, evt->u.botHostBrainNote.brain,
+                       sizeof(evt->u.botHostBrainNote.brain))) {
+        return ENCODE_OVERFLOW;
+    }
+    *outLen = pos;
+    return ENCODE_OK;
+}
+
+static bool decodeBotHostBrainNoteBody(const uint8_t *buf, size_t len,
+                                       ControlEvent *outEvt) {
+    size_t pos = 0;
+    if (buf == NULL || outEvt == NULL ||
+        len < BOT_HOST_BRAIN_NOTE_FIXED_LEN) {
+        return false;
+    }
+    if (buf[0] != BOT_HOST_BRAIN_NOTE_IDX_SELF &&
+        buf[0] >= BOT_HOST_STATUS_ROWS - 1) {
+        return false;   /* not a Bot Host row */
+    }
+    if (buf[1] > BOT_HOST_BRAIN_NOTE_NONE) return false;
+    memset(outEvt, 0, sizeof(*outEvt));
+    outEvt->type = CTRL_BOT_HOST_BRAIN_NOTE;
+    outEvt->u.botHostBrainNote.idx = buf[pos++];
+    outEvt->u.botHostBrainNote.status = buf[pos++];
+    return botHostGetStr(buf, len, &pos, outEvt->u.botHostBrainNote.brain,
+                         sizeof(outEvt->u.botHostBrainNote.brain));
+}
+
 /* CTRL_BOT_HOST_PACK_REQ body: [gen 4][brain 1][fileCount 2]
  * [fromInstall 2][fromCache 2][bits (fileCount + 7) / 8]. A fileCount of 0
  * or above 8 * BOT_HOST_PACK_BITMAP_BYTES, or a body too short for its
@@ -4670,6 +4714,13 @@ static EncodeResult encodeBotHostRecBody(const ControlEvent *evt,
                        sizeof(evt->u.botHostRec.block))) {
         return ENCODE_OVERFLOW;
     }
+    /* A DONE of 4 GiB or more: the high half of the byte count. Only then,
+     * so every other message stays as it was. */
+    if (evt->u.botHostRec.bHi != 0) {
+        if (bufCap - pos < 4) return ENCODE_OVERFLOW;
+        packU32(buf + pos, evt->u.botHostRec.bHi);
+        pos += 4;
+    }
     *outLen = pos;
     return ENCODE_OK;
 }
@@ -4705,6 +4756,10 @@ static bool decodeBotHostRecBody(const uint8_t *buf, size_t len,
         return false;
     }
     if (!botHostRecBlockOk(outEvt->u.botHostRec.block)) return false;
+    if (len - pos == 4) {
+        outEvt->u.botHostRec.bHi = unpackU32(buf + pos);
+        pos += 4;
+    }
     return pos == len;
 }
 
@@ -5257,6 +5312,7 @@ static const ControlEncodeBodyFn s_bodyEncoders[CTRL_EVENT_TYPE_COUNT] = {
     [CTRL_BOT_HOST_LIMITS]         = encodeBotHostLimitsBody,
     [CTRL_BOT_HOST_ROW_LIMITS]     = encodeBotHostRowLimitsBody,
     [CTRL_BOT_HOST_REC_BYTES]      = encodeBotHostRecBytesBody,
+    [CTRL_BOT_HOST_BRAIN_NOTE]     = encodeBotHostBrainNoteBody,
 };
 
 static const ControlDecodeBodyFn s_bodyDecoders[CTRL_EVENT_TYPE_COUNT] = {
@@ -5344,6 +5400,7 @@ static const ControlDecodeBodyFn s_bodyDecoders[CTRL_EVENT_TYPE_COUNT] = {
     [CTRL_BOT_HOST_LIMITS]         = decodeBotHostLimitsBody,
     [CTRL_BOT_HOST_ROW_LIMITS]     = decodeBotHostRowLimitsBody,
     [CTRL_BOT_HOST_REC_BYTES]      = decodeBotHostRecBytesBody,
+    [CTRL_BOT_HOST_BRAIN_NOTE]     = decodeBotHostBrainNoteBody,
 };
 
 ControlEncodeFn transportControlCodecEncoder(ControlEventType type) {
@@ -5495,6 +5552,7 @@ const char *controlEventTypeName(ControlEventType type) {
     case CTRL_BOT_HOST_LIMITS:        return "CTRL_BOT_HOST_LIMITS";
     case CTRL_BOT_HOST_ROW_LIMITS:    return "CTRL_BOT_HOST_ROW_LIMITS";
     case CTRL_BOT_HOST_REC_BYTES:     return "CTRL_BOT_HOST_REC_BYTES";
+    case CTRL_BOT_HOST_BRAIN_NOTE:    return "CTRL_BOT_HOST_BRAIN_NOTE";
     case CTRL_EVENT_TYPE_COUNT:
         break;
     }

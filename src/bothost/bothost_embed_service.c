@@ -46,7 +46,7 @@
 #include "../gui/lang.h"    /* langGetTextFmt, STR_CLIENT_BOTHOST_NEWS_FMT */
 
 static BotHostEmbedSettings embedSettings = {
-    false, 0, NULL, false, -1, -1
+    false, 0, NULL, false, -1, -1, false
 };
 static char embedSettingsCache[1024];
 
@@ -74,6 +74,7 @@ static uint8_t embedRestartTicket[BOT_HOST_TICKET_LEN];
 static bool embedHaveRestartTicket = false;
 /* What the host is told, kept for a child started later. */
 static int embedMaxNow = BOT_HOST_MAX_AUTO;
+static int embedReserveNow = 0;
 static bool embedRecordNow = false;
 /* The last start found no sandbox: it said so in its own line. */
 static bool embedStartNoBots = false;
@@ -243,6 +244,18 @@ void botHostEmbedSetMax(int max) {
     embedMaxNow = max;
     botHostInprocSetMax(max);
     if (embedWhere == EMBED_CHILD) botHostChildClientSetMax(max);
+}
+
+void botHostEmbedSetReserve(int pct) {
+    pct = pct > 0 ? botHostReserveClamp(pct) : 0;
+    embedReserveNow = pct;
+    botHostInprocSetReserve(pct);
+    /* Kept for a child that starts later, and sent to a running one. */
+    botHostChildClientSetReserve(pct);
+}
+
+int botHostEmbedGetReserve(void) {
+    return embedReserveNow;
 }
 
 void botHostEmbedConsentAnswer(bool yes) {
@@ -498,6 +511,9 @@ void botHostEmbedService(struct ClientSim *cs) {
     embedStartFor(cs, player, ticket, brain);
 }
 
+/* The longest botHostEmbedLeave waits for the child to end by itself. */
+#define EMBED_LEAVE_WAIT_MS 300u
+
 void botHostEmbedLeave(const char *why) {
     if (embedRestart.waiting && embedHaveRestartTicket) {
         /* The player left while a child waited to start again. */
@@ -508,4 +524,18 @@ void botHostEmbedLeave(const char *why) {
     embedStopNow(true, why != NULL ? why : "the player left the game");
     embedHaveTicket = false;
     embedCs = NULL;
+    /* The child tells the server it leaves, so the server takes its bots
+     * back before the player's own quit: a short wait for that (it takes
+     * the child a few 10 ms). The menus do not call the service, so a
+     * child that still runs after the wait is ended now and not left to
+     * run until the next game. */
+    {
+        Uint64 start = SDL_GetTicks();
+        while (botHostChildClientReaping() &&
+               SDL_GetTicks() - start < EMBED_LEAVE_WAIT_MS) {
+            SDL_Delay(5);
+            botHostChildClientPoll();
+        }
+        if (botHostChildClientReaping()) botHostChildClientKillKept();
+    }
 }

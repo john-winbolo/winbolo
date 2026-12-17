@@ -47,6 +47,7 @@
 #include "global.h"
 #include "bot_host_link.h"
 #include "client_sim.h"
+#include "client_sim_control.h"  /* clientSimApplyControl */
 #include "control_event.h"
 #include "transport_udp_server_internal.h" /* udpServer, serverBotHostSync* */
 #include "test_harness.h"
@@ -430,7 +431,7 @@ int run_bot_host_sync_packed_big_file(void) {
 int run_bot_host_sync_slots_flap(void) {
     BotHostSyncWatch stuck, moving;
     const uint32_t t0 = 3000;
-    uint32_t t, needed = 0, stuckAt = 0, lateAt = 0, done = 0;
+    uint32_t t, stuckAt = 0, lateAt = 0, done = 0;
 
     /* The host offers 0 slots for one tick each 9 s (450 ticks). Before,
      * each such tick started both clocks again, so a host stuck at 0%
@@ -454,7 +455,6 @@ int run_bot_host_sync_slots_flap(void) {
         }
         botHostSyncWatchResume(&stuck, t);
         botHostSyncWatchResume(&moving, t);
-        needed++;
         if (stuckAt == 0 &&
             botHostSyncWatchCheck(&stuck, t) == BOT_HOST_SYNC_WAIT_STALLED) {
             stuckAt = t;

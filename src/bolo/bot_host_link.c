@@ -990,6 +990,12 @@ int botHostOverrunNewGame(BotHostOverrunState *st,
     return kind;
 }
 
+int botHostReserveFor(bool playerHost, bool limHave, int limReserve,
+                      int clientReserve, int raiseReserve) {
+    if (limHave && limReserve >= 0 && limReserve <= 100) return limReserve;
+    return playerHost ? clientReserve : raiseReserve;
+}
+
 void botHostOverrunSetStart(BotHostOverrunState *st, int start, int ceiling,
                             double reservePct, bool reserveNew) {
     if (st == NULL) return;

@@ -391,20 +391,7 @@ server that has both runs the loose one.
 
 ## How a brain or scenario becomes official
 
-Merge it into main, and the next release ships it. A client runs bots only
-with brain files that its own build shipped. Init tokens that a scenario
-passes to bots must be on the allow-list in `src/bolo/bot_host_guard.c`.
-
-There is no other step. The build finds each brain on its own: every folder
-under `brains/` that holds an `init.lua` or an `opt/init.lua` is copied
-into the game's `Brains/` folder, and the SHA-256 of each of its files goes
-into a table inside the program (`cmake/brain_folders.cmake`,
-`cmake/brain_shipped_table.cmake`). A client built with
-`WINBOLO_BOTHOST_OFFICIAL_ONLY` checks its `Brains/` folder against that
-table before its Bot Host runs a bot. A brain file that was changed, added
-or removed after the build is not run, and one line in the log names it.
-An older client that does not have a new brain runs none of its bots: the
-server runs those bots itself, or on a Bot Host that has the brain.
+See [How a brain or scenario becomes official](BOT_HOSTS.md#how-a-brain-or-scenario-becomes-official) in BOT_HOSTS.md, with the init tokens a scenario may pass to bots.
 
 ---
 

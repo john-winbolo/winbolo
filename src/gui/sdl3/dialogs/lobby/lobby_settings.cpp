@@ -1276,6 +1276,21 @@ void lobbySettingsPostGameEdge(bool showLastRound) {
     s_settings.prevShowLastRound = showLastRound;
 }
 
+bool lobbyServerBotsEditable(ClientSim *cs, int myPlayerNum) {
+    ClientServerBotSlots sb;
+    const bool botsHere = !clientSimIsUdpTransport(cs);
+    if (clientSimIsSpectator(cs)) return false;
+    if (botsHere ? !lobbyLocalBotSlots(cs, &sb)
+              : !clientSimGetServerBotSlots(cs, &sb)) {
+        return false;
+    }
+    if (sb.locked) return false;
+    return lobbyIsHost(cs, myPlayerNum) || clientSimGetLobbyOpenHost(cs) ||
+           (myPlayerNum >= 0 && myPlayerNum < MAX_TANKS &&
+            (clientSimGetLobbySlot(cs, (BYTE)(myPlayerNum))->clientFlags &
+             PLAYER_FLAG_ADMIN));
+}
+
 void lobbyRenderGameSettingsPanel(ClientSim *cs,
                                     int myPlayerNum, float s) {
     const bool spectator = clientSimIsSpectator(cs);
@@ -1389,7 +1404,8 @@ int lobbyBotSlotsCombo(const char *id, int value, const char *preview,
                        int recommended, bool editable, const char *tip,
                        bool tipFirst, const char *overTip, int floor,
                        const char *floorTip, int less, const char *lessTip,
-                       const char *limitedTip) {
+                       const char *limitedTip, const char *autoItem,
+                       bool autoNow) {
     const ImGuiStyle &st = ImGui::GetStyle();
     const bool haveLess = recommended >= 0 && less > recommended;
     const int valueBand = lobbySlotsBand(value, recommended, less);
@@ -1414,6 +1430,12 @@ int lobbyBotSlotsCombo(const char *id, int value, const char *preview,
         }
     }
     if (open) {
+        if (autoItem != NULL) {
+            if (ImGui::Selectable(autoItem, autoNow) && !autoNow) {
+                picked = LOBBY_SLOTS_PICKED_AUTO;
+            }
+            if (autoNow) ImGui::SetItemDefaultFocus();
+        }
         for (int v = 0; v <= MAX_TANKS; v++) {
             const int band = lobbySlotsBand(v, recommended, less);
             const char *bandTip = lobbySlotsBandTip(band, haveLess, overTip,
@@ -1425,7 +1447,8 @@ int lobbyBotSlotsCombo(const char *id, int value, const char *preview,
              * the value may not be picked. A raise is always allowed. */
             const bool low = v < floor && v < value;
             if (low) ImGui::BeginDisabled();
-            if (ImGui::Selectable(item, v == value) && v != value && !low) {
+            const bool chosen = v == value && !autoNow;
+            if (ImGui::Selectable(item, chosen) && !chosen && !low) {
                 picked = v;
             }
             if (low) {
@@ -1441,7 +1464,7 @@ int lobbyBotSlotsCombo(const char *id, int value, const char *preview,
                     ImGui::SetTooltip("%s", bandTip);
                 }
             }
-            if (v == value) ImGui::SetItemDefaultFocus();
+            if (chosen) ImGui::SetItemDefaultFocus();
         }
         ImGui::EndCombo();
     }
@@ -1486,7 +1509,7 @@ void lobbySlotFloorTip(char *out, size_t outLen, bool server, int bots,
  * for this computer (lobbyLocalBotSlots), with the brain's answer as the
  * recommendation. The box's mouse-over also carries the Add Bot capacity
  * warning (lobbyAddBotWarning): past the capacity Add Bot stays on. */
-static void lobbyRenderServerBotSlotsRow(ClientSim *cs, bool mayEdit) {
+void lobbyRenderServerBotSlotsRow(ClientSim *cs, bool mayEdit) {
     ClientServerBotSlots sb;
     const bool botsHere = !clientSimIsUdpTransport(cs);
     if (botsHere ? !lobbyLocalBotSlots(cs, &sb)
@@ -1574,7 +1597,7 @@ static void lobbyRenderServerBotSlotsRow(ClientSim *cs, bool mayEdit) {
                                sb.recommended, editable,
                                tip[0] != '\0' ? tip : NULL, sb.locked,
                                overTip, sb.floor, floorTip, sb.less, lessTip,
-                               limitedTip);
+                               limitedTip, NULL, false);
     if (v >= 0) {
         if (botsHere) {
             lobbySetLocalBotSlots(cs, v);

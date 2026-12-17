@@ -455,6 +455,7 @@ void transportUdpServerFuzzInit(ServerSim *sim) {
      * way serverInstanceTick holds it in production. Idempotent. */
     threadsCreate(true);
     udpServerFreeScriptUploadBufs();  /* the memset would lose them */
+    serverBotHostsFree();             /* and the Bot Hosts' buffers */
     memset(&udpServer, 0, sizeof(udpServer));
     memset(punchQueue, 0, sizeof(punchQueue));
     serverBotHostsReset();

@@ -204,6 +204,19 @@ void brainCapacityLimitSet(struct lua_State *L, unsigned budgetMs,
                            struct SDL_AtomicInt *abortFlag);
 void brainCapacityLimitClear(struct lua_State *L);
 
+/* Turn the LuaJIT compiler off for L while a brain's code runs under the
+   limit above, so the count hook runs on every path. The brain sees a copy
+   of its jit table in which jit.on() and jit.off() for the whole engine
+   are noted but do nothing; the forms for one function (jit.off(true,
+   true) and the like) still work. Returns true when the compiler was on.
+   brainCapacityJitRestore(L, that answer) gives the brain its own table
+   back and turns the compiler on when it was on (or when the brain called
+   jit.on() in the meantime). Nothing on PUC-Lua. Only code compiled while
+   the compiler is off is safe: a trace made before this call still runs,
+   so call it before the brain's first code. */
+bool brainCapacityJitOff(struct lua_State *L);
+void brainCapacityJitRestore(struct lua_State *L, bool wasOn);
+
 /* A memory limit on a VM that only answers the capacity question. While
    it is armed, an allocation that would take the VM past limit bytes
    fails, so the call raises "not enough memory" (string.rep with a very

@@ -10,6 +10,7 @@
  * lines, the relay frames and the restart counter. The unit tests run all
  * of it.
  */
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -29,6 +30,7 @@
 
 #include "bothost_child.h"
 #include "../bothost/bothost_optout.h" /* BOT_HOST_MAX_AUTO */
+#include "game_limits.h"                /* MAX_TANKS */
 #include "machine_id.h"
 
 /* ---- Arguments ------------------------------------------------------- */
@@ -175,19 +177,50 @@ void botHostChildFormatStatus(const BotHostChildStatus *st, char *out,
              st->sameServer ? 1 : 0, st->consentAsking ? 1 : 0);
 }
 
+/* One number at *s: one or more spaces, then key (may be ""), then a
+ * decimal number from lo to hi. *s moves past it. False, with *s as it
+ * was, when there is none or it is out of range. The child is not trusted:
+ * every number it sends is read here, with its limits. */
+static bool takeNumber(const char **s, const char *key, long lo, long hi,
+                       long *out) {
+    const char *c = *s;
+    size_t klen = strlen(key);
+    char *end;
+    long v;
+    if (*c != ' ') return false;
+    while (*c == ' ') c++;
+    if (strncmp(c, key, klen) != 0) return false;
+    c += klen;
+    if (!((*c >= '0' && *c <= '9') || *c == '-')) return false;
+    errno = 0;
+    v = strtol(c, &end, 10);
+    if (end == c || errno == ERANGE || v < lo || v > hi) return false;
+    *s = end;
+    *out = v;
+    return true;
+}
+
 bool botHostChildParseStatus(const char *line, BotHostChildStatus *out) {
-    int v[7];
+    /* The limits of each number: the flags are 0 or 1; a host has at most
+     * MAX_TANKS slots and bots (BOT_HOST_MAX_SLOTS is MAX_TANKS). */
+    static const long hi[7] = { 1, 1, 1, MAX_TANKS, MAX_TANKS, 1, 1 };
+    long v[7];
+    const char *c;
+    int i;
     if (line == NULL || out == NULL) return false;
-    if (sscanf(line, "status %d %d %d %d %d %d %d", &v[0], &v[1], &v[2],
-               &v[3], &v[4], &v[5], &v[6]) != 7) {
-        return false;
+    if (strncmp(line, "status", 6) != 0) return false;
+    c = line + 6;
+    for (i = 0; i < 7; i++) {
+        if (!takeNumber(&c, "", 0, hi[i], &v[i])) return false;
     }
-    if (v[3] < 0 || v[4] < 0) return false;
+    /* Nothing but spaces and the line's end after them. */
+    while (*c == ' ' || *c == '\r' || *c == '\n') c++;
+    if (*c != '\0') return false;
     out->running = v[0] != 0;
     out->connected = v[1] != 0;
     out->refused = v[2] != 0;
-    out->slots = v[3];
-    out->bots = v[4];
+    out->slots = (int)v[3];
+    out->bots = (int)v[4];
     out->sameServer = v[5] != 0;
     out->consentAsking = v[6] != 0;
     return true;
@@ -203,16 +236,29 @@ void botHostChildFormatHello(int protocol, bool officialOnly, bool fullMap,
 bool botHostChildParseHello(const char *line, int *protocol,
                             bool *officialOnly, bool *fullMap,
                             bool *shippedTable) {
-    int proto, off, full = 0, table = 0, got;
+    long proto, off, full = 0, table = 0;
+    const char *c;
     if (line == NULL) return false;
-    got = sscanf(line, "hello %d official=%d fullmap=%d table=%d", &proto,
-                 &off, &full, &table);
-    if (got < 2) return false;
-    /* Protocol 1 had no fullmap=; the caller refuses that protocol. */
-    if (got < 3) full = -1;
-    /* No table=: a child with no table. */
-    if (got < 4) table = 0;
-    if (protocol != NULL) *protocol = proto;
+    if (strncmp(line, "hello", 5) != 0) return false;
+    c = line + 5;
+    /* The protocol is a small number; the flags are 0 or 1. Text after
+     * the last field read is left alone (a later protocol may add some). */
+    if (!takeNumber(&c, "", 0, BOT_HOST_CHILD_PROTOCOL_MAX, &proto) ||
+        !takeNumber(&c, "official=", 0, 1, &off)) {
+        return false;
+    }
+    if (strncmp(c, " fullmap=", 9) != 0) {
+        /* Protocol 1 had no fullmap=; the caller refuses that protocol. */
+        full = -1;
+    } else if (!takeNumber(&c, "fullmap=", 0, 1, &full)) {
+        return false;
+    } else if (strncmp(c, " table=", 7) != 0) {
+        /* No table=: a child with no table. */
+        table = 0;
+    } else if (!takeNumber(&c, "table=", 0, 1, &table)) {
+        return false;
+    }
+    if (protocol != NULL) *protocol = (int)proto;
     if (officialOnly != NULL) *officialOnly = off != 0;
     if (fullMap != NULL) *fullMap = full == 1;
     if (shippedTable != NULL) *shippedTable = table == 1;
@@ -282,33 +328,41 @@ bool botHostChildTicketParse(const char *hex, uint8_t *ticket, size_t len) {
     return true;
 }
 
-int botHostChildMachineLines(char lines[][BOT_HOST_CHILD_LINE_MAX],
-                             int maxLines) {
-    uint8_t id[MACHINE_ID_LEN];
-    static MachineSaltMemory salts; /* large: not on the stack */
-    char hex[2 * MACHINE_ID_LEN + 1];
-    int n = 0, i;
-    if (lines == NULL || maxLines < 1 || !machineIdGet(id)) return 0;
-    botHostChildTicketHex(id, sizeof(id), hex, sizeof(hex));
-    snprintf(lines[n++], BOT_HOST_CHILD_LINE_MAX, "machineid %s", hex);
-    memset(id, 0, sizeof(id));
-    machineIdSaltSnapshot(&salts);
-    for (i = 0; i < salts.count && n < maxLines;) {
-        size_t len = (size_t)snprintf(lines[n], BOT_HOST_CHILD_LINE_MAX,
-                                      "salts");
-        int k;
-        for (k = 0; k < BOT_HOST_CHILD_SALTS_PER_LINE && i < salts.count;
-             k++, i++) {
-            char sh[2 * MACHINE_SALT_LEN + 1];
-            botHostChildTicketHex(salts.salt[i], MACHINE_SALT_LEN, sh,
-                                  sizeof(sh));
-            len += (size_t)snprintf(lines[n] + len,
-                                    BOT_HOST_CHILD_LINE_MAX - len, " %s",
-                                    sh);
-        }
-        n++;
+bool botHostChildSaltReply(const char *askLine, bool allowed, char *out,
+                           size_t outSize) {
+    uint8_t salt[MACHINE_SALT_LEN], hash[MACHINE_HASH_LEN];
+    char sh[2 * MACHINE_SALT_LEN + 1], hh[2 * MACHINE_HASH_LEN + 1];
+    if (askLine == NULL || out == NULL ||
+        strncmp(askLine, "saltask ", 8) != 0 ||
+        !botHostChildTicketParse(askLine + 8, salt, sizeof(salt))) {
+        return false;
     }
-    return n;
+    botHostChildTicketHex(salt, sizeof(salt), sh, sizeof(sh));
+    if (allowed && machineIdAnswerSalt(salt, hash)) {
+        botHostChildTicketHex(hash, sizeof(hash), hh, sizeof(hh));
+        snprintf(out, outSize, "saltanswer %s %s", sh, hh);
+    } else {
+        snprintf(out, outSize, "saltanswer %s none", sh);
+    }
+    return true;
+}
+
+bool botHostChildSaltAnswerParse(const char *line, const uint8_t *salt,
+                                 uint8_t *hash) {
+    char sh[2 * MACHINE_SALT_LEN + 1];
+    const char *c;
+    if (line == NULL || salt == NULL || hash == NULL ||
+        strncmp(line, "saltanswer ", 11) != 0) {
+        return false;
+    }
+    c = line + 11;
+    botHostChildTicketHex(salt, MACHINE_SALT_LEN, sh, sizeof(sh));
+    if (strncmp(c, sh, 2 * MACHINE_SALT_LEN) != 0 ||
+        c[2 * MACHINE_SALT_LEN] != ' ') {
+        return false;
+    }
+    return botHostChildTicketParse(c + 2 * MACHINE_SALT_LEN + 1, hash,
+                                   MACHINE_HASH_LEN);
 }
 
 /* ---- The relay codec ------------------------------------------------- */
@@ -378,6 +432,47 @@ bool botHostRelayParseBody(const uint8_t *body, uint16_t bodyLen,
     if (data != NULL) *data = body + BOT_HOST_RELAY_ADDR;
     if (len != NULL) *len = (size_t)bodyLen - BOT_HOST_RELAY_ADDR;
     return true;
+}
+
+void botHostRelayRateInit(BotHostRelayRate *r) {
+    if (r == NULL) return;
+    memset(r, 0, sizeof(*r));
+}
+
+bool botHostRelayRateTake(BotHostRelayRate *r, uint32_t nowMs, size_t bytes,
+                          uint32_t maxPerSec) {
+    if (r == NULL) return false;
+    /* A new second: the count starts again. */
+    if (!r->started || nowMs - r->windowStartMs >= 1000u) {
+        r->started = true;
+        r->windowStartMs = nowMs;
+        r->windowBytes = 0;
+    }
+    if ((uint64_t)r->windowBytes + (uint64_t)bytes > (uint64_t)maxPerSec) {
+        return false;
+    }
+    r->windowBytes += (uint32_t)bytes;
+    return true;
+}
+
+bool botHostChildHostIsIpv4(const char *host) {
+    int part;
+    const char *c = host;
+    if (c == NULL) return false;
+    for (part = 0; part < 4; part++) {
+        int digits = 0, v = 0;
+        if (part > 0) {
+            if (*c != '.') return false;
+            c++;
+        }
+        while (*c >= '0' && *c <= '9' && digits < 4) {
+            v = v * 10 + (*c - '0');
+            digits++;
+            c++;
+        }
+        if (digits == 0 || digits > 3 || v > 255) return false;
+    }
+    return *c == '\0';
 }
 
 /* ---- The child's datagram queue -------------------------------------- */
@@ -488,6 +583,42 @@ int botHostChildGetLine(FILE *in, char *out, size_t outSize) {
 }
 
 /* ---- The sandbox's paths --------------------------------------------- */
+
+bool botHostChildBundleContents(const char *exeDir, char *out,
+                                size_t outSize) {
+    static const char tail[] = ".app/Contents/MacOS";
+    const size_t tailLen = sizeof(tail) - 1;
+    size_t n;
+    if (out == NULL || outSize == 0) return false;
+    out[0] = '\0';
+    if (exeDir == NULL) return false;
+    n = strlen(exeDir);
+    while (n > 0 && exeDir[n - 1] == '/') n--;
+    /* A name before ".app": at least "/x". */
+    if (n < tailLen + 2) return false;
+    if (SDL_strncasecmp(exeDir + n - tailLen, tail, tailLen) != 0) {
+        return false;
+    }
+    n -= sizeof("/MacOS") - 1;
+    if (n + 1 > outSize) return false;
+    memcpy(out, exeDir, n);
+    out[n] = '\0';
+    return true;
+}
+
+void botHostChildCleanPath(char *path, size_t size) {
+#ifdef _WIN32
+    (void)path;
+    (void)size;
+#else
+    char *real;
+    if (path == NULL || size == 0 || path[0] == '\0') return;
+    real = realpath(path, NULL);
+    if (real == NULL) return;
+    if (strlen(real) < size) SDL_strlcpy(path, real, size);
+    free(real);
+#endif
+}
 
 bool botHostChildSandboxAdd(const char **list, int *count, const char *path) {
     if (list == NULL || count == NULL || path == NULL || path[0] == '\0') {
@@ -835,4 +966,8 @@ BotHostDsWhere botHostDsChildWhere(const BotHostDsChildIn *in,
     }
     if (why != NULL) *why = w;
     return where;
+}
+
+bool botHostChildStatusLate(uint32_t lastMs, uint32_t nowMs) {
+    return (uint32_t)(nowMs - lastMs) >= BOT_HOST_CHILD_STATUS_WAIT_MS;
 }

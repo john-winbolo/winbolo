@@ -468,8 +468,10 @@ int transportUdpServerFindByConnId(const UdpServerClient *clients,
         if (!clients[i].connected || clients[i].connId != connId) {
             continue;
         }
-        if (outRehome && !boloAddrEqual(&clients[i].addr, fromAddr)) {
-            *outRehome = true;
+        if (!boloAddrEqual(&clients[i].addr, fromAddr)) {
+            /* A bot connection stays at the address it joined from. */
+            if (clients[i].botSlot) return UDP_SERVER_CONN_ID_REFUSED;
+            if (outRehome) *outRehome = true;
         }
         return i;
     }

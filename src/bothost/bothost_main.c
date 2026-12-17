@@ -53,12 +53,17 @@
 #endif
 
 #include <SDL3/SDL.h>
+#ifdef __APPLE__
+#include <mach-o/dyld.h>   /* _NSGetExecutablePath */
+#endif
 #ifndef WINBOLO_BOTHOST_EMBED
 #include <SDL3/SDL_main.h>
 #endif
 
 #include <signal.h>
 #include <stdio.h>
+#include <errno.h>
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -172,6 +177,11 @@ static bool     embedRefused;
  * the client's main thread (botHostInprocSetMax), read by the host's
  * thread. */
 static SDL_AtomicInt embedMaxPlus1;
+/* The player's Keep CPU free, in percent (bothost_optout.h); 0: none
+ * picked, so the server keeps its -bothost-client-reserve-pct. Set by the
+ * client's main thread (botHostInprocSetReserve), read by the host's
+ * thread, which sends it with its dynamic slots answer. */
+static SDL_AtomicInt embedReservePct;
 /* WINBOLO_BOTHOST_OFFICIAL_ONLY (a CMake option, on by default): the Bot
  * Host inside a client runs only the brains of its own install, checked
  * file by file with SHA-256. No brain file is taken from a server; a brain
@@ -217,7 +227,9 @@ static bool embedOfficialOnlyRun;
  * sends brain files that differ from the install. Set by the client's main
  * thread (botHostEmbedConsentAnswer), read by the host's thread;
  * botHostEmbedStart clears it. */
+#ifdef WINBOLO_BOTHOST_EMBED
 static SDL_AtomicInt embedConsent;
+#endif
 /* The player started WinBolo with -bothost-record: the host inside the
  * client may record its bots' brains for a -brain-debug server. Off by
  * default. Set before the host starts (botHostEmbedSetRecord). */
@@ -235,6 +247,20 @@ static bool embedLockstep;
  * main thread reads (botHostEmbedGetStatus). */
 static BotHostRun    embedRun;
 static SDL_AtomicInt embedSameServerNow;
+#endif
+
+/* The most time a brain's code may take when a bot is built on this host:
+ * its top-level code (with the modules it requires), its capacity code and
+ * brain.open together, all run without the LuaJIT compiler. A stop of the
+ * Bot Host inside a client ends it at once. */
+#define BOT_HOST_BRAIN_CHUNK_BUDGET_MS 10000u
+
+/* The flag that stops a brain's code at once when the host stops; NULL
+ * for the standalone host (its process just ends). */
+#ifdef WINBOLO_BOTHOST_EMBED
+static SDL_AtomicInt *hostBuildStopFlag(void);
+#else
+static SDL_AtomicInt *hostBuildStopFlag(void) { return NULL; }
 #endif
 
 /* The host is stopped for this join: the server is on this computer. */
@@ -369,6 +395,9 @@ typedef enum {
     CTL_CONNECTED
 } CtlState;
 
+/* The most installed brains release mode picks from. */
+#define BOT_HOST_INSTALLED_MAX 16
+
 /* Brain sync with one server. The server sends the list of its brain files
  * (the manifest) when the host connects and each time the files change. The
  * host keeps each brain version in its own folder of the cache,
@@ -419,6 +448,18 @@ typedef struct {
      * debug-mode list): no bot runs here. */
     bool              installOnly;
     bool              refused;
+    /* Release mode (the server's -bothost-code official, the manifest's
+     * noCode): a brain the install does not hold the same still runs, as
+     * the install's own copy, or as its default brain when it is not
+     * installed (botHostReleaseBrainPick). brainStatus: a
+     * BOT_HOST_BRAIN_NOTE_* for the server's brain, and runBrain the brain
+     * run for it. installed: the brains of the install this host may run,
+     * by name, sorted. */
+    bool              release;
+    uint8_t           brainStatus;
+    char              runBrain[BOT_HOST_BRAIN_NAME_LEN];
+    char              installed[BOT_HOST_INSTALLED_MAX][BOT_HOST_BRAIN_NAME_LEN];
+    int               installedCount;
     /* The last manifest as it came, kept while it waits: for the player's
      * answer (embedConsent) or for the player to turn bots on again
      * (hostWithheld). pending: it waits now. */
@@ -427,6 +468,13 @@ typedef struct {
     uint32_t          lastGen;
     bool              pending;
     int               pendWhy;     /* SYNC_PEND_* */
+    /* The time the last list from the server was taken, and the newest
+     * list that came too soon after it (botHostManifestMustWait). */
+    bool              manTaken;
+    uint32_t          manTakenMs;
+    uint8_t          *heldBuf;
+    uint32_t          heldLen;
+    uint32_t          heldGen;
 } HostSync;
 
 /* Why a manifest waits (HostSync.pending). */
@@ -563,11 +611,15 @@ static int syncBrainIndex(const HostSync *hs, const char *name) {
 /* The Bot Host inside a client offers this server no slot now: its brain
  * list was refused, it waits for the player's answer or for bots to be
  * turned on again, or (official brains only) its install does not hold
- * the server's bot brain. */
+ * the server's bot brain. In release mode only an install with no brain
+ * at all offers none: it runs its own brain for the others. */
 static bool syncOffersNone(const HostSync *hs) {
     int b;
     if (!HOST_EMBED) return false;
     if (hs->refused || hs->pending) return true;
+    if (hs->haveManifest && hs->release) {
+        return !botHostReleaseOffersSlots(hs->brainStatus);
+    }
     /* The server's own child takes each brain the server finds in place
      * (seat by seat): its -brain is only the default brain, and -bot-init
      * may give the bots others. */
@@ -865,8 +917,9 @@ static void ctlSendSlots(HostServer *sv, uint8_t refuseSeat, uint16_t refuseGen)
 
 /* The dynamic slots answer, packed to see a change: start, ceiling,
  * reserve and the brain's less capacity top (0 none). The host inside a
- * client leaves start and reserve to the server (-bothost-client-start,
- * -bothost-client-reserve-pct). */
+ * client leaves its start to the server (-bothost-client-start), and sends
+ * the player's Keep CPU free as its reserve; with none picked it leaves
+ * that to the server too (-bothost-client-reserve-pct). */
 static void hostLimits(uint8_t *start, uint8_t *ceiling, uint8_t *reserve,
                        uint8_t *less) {
     int c = hostStopped() ? 0 : hostCeiling();
@@ -875,8 +928,9 @@ static void hostLimits(uint8_t *start, uint8_t *ceiling, uint8_t *reserve,
                               optSlotsLess <= BOT_HOST_MAX_SLOTS
                           ? optSlotsLess : 0);
     if (HOST_EMBED) {
+        int keep = SDL_GetAtomicInt(&embedReservePct);
         *start = (uint8_t)BOT_HOST_LIMIT_NONE;
-        *reserve = (uint8_t)BOT_HOST_LIMIT_NONE;
+        *reserve = keep > 0 ? (uint8_t)keep : (uint8_t)BOT_HOST_LIMIT_NONE;
     } else {
         *start = (uint8_t)(optSlots < c ? optSlots : c);
         *reserve = (uint8_t)optCpuReserve;
@@ -993,14 +1047,27 @@ static void syncDropReaders(HostSync *hs) {
     hs->packPending = 0;
 }
 
+/* Forget release mode's brain pick (a new manifest, or none). */
+static void syncClearRelease(HostSync *hs) {
+    hs->release = false;
+    hs->brainStatus = BOT_HOST_BRAIN_NOTE_SAME;
+    hs->runBrain[0] = '\0';
+    hs->installedCount = 0;
+}
+
 /* Forget the manifest and any transfer under way (connection lost). */
 static void syncReset(HostSync *hs) {
+    free(hs->heldBuf);
+    hs->heldBuf = NULL;
+    hs->heldLen = hs->heldGen = 0;
+    hs->manTaken = false;
     free(hs->lastBuf);
     hs->lastBuf = NULL;
     hs->lastLen = hs->lastGen = 0;
     hs->pending = false;
     hs->installOnly = false;
     hs->refused = false;
+    syncClearRelease(hs);
     syncDropReaders(hs);
     hs->packMode = false;
     memset(hs->inPlace, 0, sizeof(hs->inPlace));
@@ -1046,13 +1113,39 @@ static bool syncRootFor(char *out, size_t sz) {
     return true;
 }
 
+#ifdef __APPLE__
+/* The folder that holds this program, with a '/' at its end, from the
+ * system's own record of the program's path. False when it is not known
+ * or does not fit. */
+static bool syncProgramDir(char *out, size_t sz) {
+    char raw[PATH_MAX], real[PATH_MAX];
+    uint32_t rawSz = (uint32_t)sizeof(raw);
+    char *cut;
+    if (_NSGetExecutablePath(raw, &rawSz) != 0) return false;
+    if (realpath(raw, real) == NULL) return false;
+    cut = strrchr(real, '/');
+    if (cut == NULL) return false;
+    cut[1] = '\0';
+    if (strlen(real) >= sz) return false;
+    SDL_strlcpy(out, real, sz);
+    return true;
+}
+#endif
+
 /* The host's own brain folder, the release brains next to its program: a
  * source of files only, never written. WINBOLO_BOTHOST_INSTALL_DIR names
  * another one ("none": no install). "" when there is none. */
 static void syncInstallRoot(char *out, size_t sz) {
     const char *env = SDL_getenv("WINBOLO_BOTHOST_INSTALL_DIR");
     const char *base;
-    static const char *const names[] = { "Brains", "brains" };
+    static const char *const names[] = {
+        "Brains", "brains",
+#ifdef __APPLE__
+        /* In an application bundle the brains are in Contents/Resources,
+         * beside the program's Contents/MacOS (syncProgramDir). */
+        "../Resources/Brains",
+#endif
+    };
     int i;
     out[0] = '\0';
     if (env != NULL && env[0] != '\0') {
@@ -1060,8 +1153,17 @@ static void syncInstallRoot(char *out, size_t sz) {
         return;
     }
     base = SDL_GetBasePath();
+#ifdef __APPLE__
+    {
+        /* In an application bundle, inside the child's sandbox,
+         * SDL_GetBasePath gives nothing: the host then found no brain
+         * folder and a player's computer ran no bot. */
+        static char own[PATH_MAX + 2];
+        if (base == NULL && syncProgramDir(own, sizeof(own))) base = own;
+    }
+#endif
     if (base == NULL) return;
-    for (i = 0; i < 2; i++) {
+    for (i = 0; i < (int)(sizeof(names) / sizeof(names[0])); i++) {
         SDL_PathInfo pi;
         char dir[600];
         SDL_snprintf(dir, sizeof(dir), "%s%s", base, names[i]);
@@ -1168,6 +1270,7 @@ static void syncProcessManifest(HostServer *sv, BrainSyncManifest m,
     hs->need = NULL;
     hs->installOnly = false;
     hs->refused = false;
+    syncClearRelease(hs);
     hs->man = m;
     hs->gen = gen;
     hs->haveManifest = true;
@@ -1210,6 +1313,9 @@ static void syncProcessManifest(HostServer *sv, BrainSyncManifest m,
     hs->need = plan.need;
     hs->needCount = plan.needCount;
     hs->total = plan.needBytes;
+    /* No file of this list is written yet (syncOnChunk and syncPackFile
+     * mark each one they write). */
+    memset(hs->packGot, 0, sizeof(hs->packGot));
     fprintf(stderr, "[bothost] brain file list from %s, generation %u (%s): "
                     "%d brains; %d files held, %d copied from another "
                     "version, %d from the install, %d to download (%u "
@@ -1292,6 +1398,7 @@ static void syncDropManifest(HostServer *sv) {
     hs->ready = false;
     hs->installOnly = false;
     hs->refused = false;
+    syncClearRelease(hs);
     hs->done = hs->total = 0;
     memset(hs->inPlace, 0, sizeof(hs->inPlace));
     memset(hs->staged, 0, sizeof(hs->staged));
@@ -1324,6 +1431,104 @@ static bool syncShippedSame(const char *root, const char *name) {
     (void)name;
     return true;
 #endif
+}
+
+/* The folder names of the install, for syncScanInstalled. */
+typedef struct {
+    char names[BOT_HOST_INSTALLED_MAX * 4][BOT_HOST_BRAIN_NAME_LEN];
+    int  count;
+} SyncDirNames;
+
+static SDL_EnumerationResult SDLCALL syncCollectName(void *userdata,
+                                                     const char *dirname,
+                                                     const char *fname) {
+    SyncDirNames *dn = (SyncDirNames *)userdata;
+    (void)dirname;
+    if (dn->count >= (int)(sizeof(dn->names) / sizeof(dn->names[0]))) {
+        return SDL_ENUM_SUCCESS;
+    }
+    if (strlen(fname) >= BOT_HOST_BRAIN_NAME_LEN) return SDL_ENUM_CONTINUE;
+    SDL_strlcpy(dn->names[dn->count++], fname, BOT_HOST_BRAIN_NAME_LEN);
+    return SDL_ENUM_CONTINUE;
+}
+
+static int syncNameCompare(const void *a, const void *b) {
+    return strcmp((const char *)a, (const char *)b);
+}
+
+/* Release mode: list the brains of the install this host may run, each a
+ * folder with its init.lua. An official-only client takes only the ones
+ * it shipped, file for file. */
+static void syncScanInstalled(HostSync *hs) {
+    SyncDirNames *dn;
+    int i;
+    hs->installedCount = 0;
+    if (hs->installRoot[0] == '\0') return;
+    dn = (SyncDirNames *)calloc(1, sizeof(*dn));
+    if (dn == NULL) return;
+    (void)SDL_EnumerateDirectory(hs->installRoot, syncCollectName, dn);
+    qsort(dn->names, (size_t)dn->count, sizeof(dn->names[0]), syncNameCompare);
+    for (i = 0; i < dn->count && hs->installedCount < BOT_HOST_INSTALLED_MAX;
+         i++) {
+        char init[700];
+        SDL_PathInfo pi;
+        if (!brainSyncNameSafe(dn->names[i])) continue;
+        SDL_snprintf(init, sizeof(init), "%s/%s/init.lua", hs->installRoot,
+                     dn->names[i]);
+        if (!SDL_GetPathInfo(init, &pi) || pi.type != SDL_PATHTYPE_FILE) {
+            continue;
+        }
+        if (HOST_OFFICIAL_ONLY &&
+            !syncShippedSame(hs->installRoot, dn->names[i])) {
+            continue;
+        }
+        SDL_strlcpy(hs->installed[hs->installedCount++], dn->names[i],
+                    BOT_HOST_BRAIN_NAME_LEN);
+    }
+    free(dn);
+}
+
+/* Release mode: the brain this host runs for a bot of brain name, and its
+ * BOT_HOST_BRAIN_NOTE_* (botHostReleaseBrainPick). */
+static int syncReleasePick(const HostSync *hs, const char *name, char *run,
+                           size_t runSz) {
+    const char *list[BOT_HOST_INSTALLED_MAX];
+    int i, b = syncBrainIndex(hs, name);
+    for (i = 0; i < hs->installedCount; i++) list[i] = hs->installed[i];
+    return botHostReleaseBrainPick(name, b >= 0 && hs->inPlace[b], list,
+                                   hs->installedCount, run, runSz);
+}
+
+/* The server's brain, the one the lobby line speaks of: the ticket's brain
+ * on a player's computer, else the first brain of the list. */
+static const char *syncServerBrain(const HostSync *hs) {
+    if (embedBrain[0] != '\0') return embedBrain;
+    if (hs->haveManifest && hs->man.brainCount > 0) {
+        return hs->man.brains[0].name;
+    }
+    return "";
+}
+
+/* Tell the server which brain this host runs for its brain, and why. */
+static void syncSendBrainNote(HostServer *sv) {
+    ControlEvent evt;
+    memset(&evt, 0, sizeof(evt));
+    evt.type = CTRL_BOT_HOST_BRAIN_NOTE;
+    evt.u.botHostBrainNote.idx = (uint8_t)BOT_HOST_BRAIN_NOTE_IDX_SELF;
+    evt.u.botHostBrainNote.status = sv->sync.brainStatus;
+    SDL_strlcpy(evt.u.botHostBrainNote.brain, sv->sync.runBrain,
+                sizeof(evt.u.botHostBrainNote.brain));
+    ctlSendEvent(sv, &evt);
+}
+
+/* The init.lua of brain name in the install. */
+static bool syncInstallInitPath(const HostSync *hs, const char *name,
+                                char *out, size_t sz) {
+    if (hs->installRoot[0] == '\0' || name == NULL || name[0] == '\0') {
+        return false;
+    }
+    return (size_t)SDL_snprintf(out, sz, "%s/%s/init.lua", hs->installRoot,
+                                name) < sz;
 }
 
 /* A manifest of the official brains only (the server's -bothost-code
@@ -1362,6 +1567,14 @@ static void syncInstallOnlyManifest(HostServer *sv, BrainSyncManifest m,
         return;
     }
     syncInstallRoot(hs->installRoot, sizeof(hs->installRoot));
+    if (hs->installRoot[0] == '\0') {
+        /* Without this line "not the same as this install" below reads as
+         * a changed file, when no folder was looked at. */
+        const char *base = SDL_GetBasePath();
+        fprintf(stderr, "[bothost] no Brains folder found from \"%s\": this "
+                        "host has no install to run brains from\n",
+                base != NULL ? base : "(no base path)");
+    }
     for (b = 0; b < hs->man.brainCount; b++) {
         const BrainSyncBrain *br = &hs->man.brains[b];
         ControlEvent evt;
@@ -1391,6 +1604,38 @@ static void syncInstallOnlyManifest(HostServer *sv, BrainSyncManifest m,
                "%d brains of %s (generation %u) are the same as this install; "
                "no file is downloaded", optName, held, hs->man.brainCount,
                sv->label, (unsigned)gen);
+    /* Release mode: the server sends no code, so a brain that differs runs
+     * as this install's own copy, and a brain not installed runs as the
+     * default installed brain. The server's own child keeps the old rule:
+     * it runs on the server's computer, with the server's brains. With
+     * custom code (an official-only client on a custom server) it keeps
+     * the old rule too. */
+    if (hs->man.noCode && !(HOST_EMBED && embedDsChild)) {
+        const char *want = syncServerBrain(hs);
+        hs->release = true;
+        syncScanInstalled(hs);
+        hs->brainStatus = (uint8_t)syncReleasePick(hs, want, hs->runBrain,
+                                                   sizeof(hs->runBrain));
+        switch (hs->brainStatus) {
+        case BOT_HOST_BRAIN_NOTE_DIFFERS:
+            HOST_EVENT("[bothost] Bot Host \"%s\": brain \"%s\" differs from "
+                       "the server's; this host runs its installed copy",
+                       optName, hs->runBrain);
+            break;
+        case BOT_HOST_BRAIN_NOTE_MISSING:
+            HOST_EVENT("[bothost] Bot Host \"%s\": brain \"%s\" is not "
+                       "installed; this host runs its installed \"%s\"",
+                       optName, want, hs->runBrain);
+            break;
+        case BOT_HOST_BRAIN_NOTE_NONE:
+            HOST_EVENT("[bothost] Bot Host \"%s\": no brain is installed; "
+                       "this host runs no bot", optName);
+            break;
+        default:
+            break;
+        }
+        syncSendBrainNote(sv);
+    }
     syncFinishIfDone(sv);
 }
 
@@ -1428,6 +1673,22 @@ static void syncOnManifest(HostServer *sv, const uint8_t *buf, uint32_t len,
     HostSync *hs = &sv->sync;
     BrainSyncManifest m;
 
+    if (buf != hs->lastBuf) {
+        /* From the server (not the kept copy of a list that waited for the
+         * player). Too soon after the last one: only the newest is kept,
+         * and syncServiceHeld takes it when the time is up. */
+        if (botHostManifestMustWait(hs->manTaken, hs->manTakenMs, nowMs())) {
+            uint8_t *copy = (uint8_t *)malloc(len > 0 ? len : 1);
+            if (copy != NULL) memcpy(copy, buf, len);
+            free(hs->heldBuf);
+            hs->heldBuf = copy;
+            hs->heldLen = copy != NULL ? len : 0;
+            hs->heldGen = gen;
+            return;
+        }
+        hs->manTaken = true;
+        hs->manTakenMs = nowMs();
+    }
     if (!brainSyncManifestDecode(buf, len, &m)) {
         fprintf(stderr, "[bothost] the brain file list from %s is damaged; "
                         "ignored\n", sv->label);
@@ -1472,6 +1733,25 @@ static void syncOnManifest(HostServer *sv, const uint8_t *buf, uint32_t len,
     }
 #endif
     syncProcessManifest(sv, m, gen);
+}
+
+/* A list that came too soon after the last one is taken when the time is
+ * up. */
+static void syncServiceHeld(HostServer *sv) {
+    HostSync *hs = &sv->sync;
+    uint8_t *buf;
+    uint32_t len, gen;
+    if (hs->heldBuf == NULL ||
+        botHostManifestMustWait(hs->manTaken, hs->manTakenMs, nowMs())) {
+        return;
+    }
+    buf = hs->heldBuf;
+    len = hs->heldLen;
+    gen = hs->heldGen;
+    hs->heldBuf = NULL;
+    hs->heldLen = hs->heldGen = 0;
+    syncOnManifest(sv, buf, len, gen);
+    free(buf);
 }
 
 /* The Bot Host inside a client: a manifest that waits goes on once its
@@ -1553,6 +1833,15 @@ static bool syncTakesData(const HostServer *sv, int kind, uint32_t gen) {
     return botHostSyncTakesData(&t, kind, gen);
 }
 
+/* id is one of the files this host asked for. */
+static bool syncNeeds(const HostSync *hs, uint32_t id) {
+    int i;
+    for (i = 0; i < hs->needCount; i++) {
+        if (hs->need[i] == id) return true;
+    }
+    return false;
+}
+
 static void syncOnChunk(HostServer *sv, const BulkStreamHeader *h,
                         const uint8_t *buf) {
     HostSync *hs = &sv->sync;
@@ -1570,6 +1859,12 @@ static void syncOnChunk(HostServer *sv, const BulkStreamHeader *h,
     if (fi >= (uint32_t)br->fileCount) return;
     f = &br->files[fi];
     id = (bi << 16) | fi;
+    /* Only a file this host asked for and has not written yet: a file the
+     * server sends twice must not count twice in gotCount, or the sync
+     * would end with a file still missing. */
+    if (!syncNeeds(hs, id) || brainPackBitGet(hs->packGot[bi], (int)fi)) {
+        return;
+    }
     if (off == 0) {
         syncDropFile(hs);
         hs->fileBuf = (uint8_t *)malloc(f->size > 0 ? f->size : 1);
@@ -1620,6 +1915,7 @@ static void syncOnChunk(HostServer *sv, const BulkStreamHeader *h,
         return;
     }
     syncDropFile(hs);
+    brainPackBitSet(hs->packGot[bi], (int)fi);
     hs->gotCount++;
     syncRequestMore(sv);
     syncSendProgress(sv);
@@ -1960,23 +2256,49 @@ static bool seatOpenConnection(HostSeat *hs) {
 /* Build the seat's brain the way the bot pool builds an in-process one. */
 static void seatBuildBrain(HostSeat *hs) {
     char path[512];
+    char runName[BOT_HOST_BRAIN_NAME_LEN];
     const BrainSyncBrain *br;
     const HostSync *sync = &servers[hs->srv].sync;
+    bool own = false;
 
     hs->wantBuild = false;
     seatDestroyBrain(hs);
+    SDL_strlcpy(runName, hs->brainName, sizeof(runName));
     /* The brain runs from the cache: the server's own files, sent to this
      * host. */
     br = (sync->haveManifest && sync->ready)
              ? brainSyncFindBrain(&sync->man, hs->brainName) : NULL;
-    if (br == NULL || !syncBrainInitPath(sync, br, path, sizeof(path))) {
+    if (sync->haveManifest && sync->ready && sync->release &&
+        (br == NULL || !sync->inPlace[br - sync->man.brains])) {
+        /* Release mode: the install does not hold the bot's brain the
+         * same. Its own copy runs, or its default brain when the brain is
+         * not installed. */
+        int why = syncReleasePick(sync, hs->brainName, runName,
+                                  sizeof(runName));
+        if (why == BOT_HOST_BRAIN_NOTE_NONE ||
+            !syncInstallInitPath(sync, runName, path, sizeof(path))) {
+            HOST_EVENT("[bothost] bot %d: no installed brain can run for "
+                       "\"%s\" of %s; it goes back to the server",
+                       (int)hs->seat, hs->brainName, servers[hs->srv].label);
+            hs->buildFailed = true;
+            return;
+        }
+        HOST_EVENT("[bothost] bot %d: brain \"%s\" of %s %s; it runs this "
+                   "install's \"%s\"", (int)hs->seat, hs->brainName,
+                   servers[hs->srv].label,
+                   why == BOT_HOST_BRAIN_NOTE_DIFFERS
+                       ? "differs from this install"
+                       : "is not installed",
+                   runName);
+        own = true;
+    } else if (br == NULL || !syncBrainInitPath(sync, br, path, sizeof(path))) {
         fprintf(stderr, "[bothost] bot %d: the brain \"%s\" of %s is not in "
                         "the cache; it goes back to the server\n",
                 (int)hs->seat, hs->brainName, servers[hs->srv].label);
         hs->buildFailed = true;
         return;
     }
-    if (sync->installOnly && !sync->inPlace[br - sync->man.brains]) {
+    if (!own && sync->installOnly && !sync->inPlace[br - sync->man.brains]) {
         HOST_EVENT("[bothost] bot %d: brain \"%s\" of %s is not the same as "
                    "this install; it goes back to the server", (int)hs->seat,
                    hs->brainName, servers[hs->srv].label);
@@ -2029,17 +2351,19 @@ static void seatBuildBrain(HostSeat *hs) {
     if (!(HOST_EMBED
               /* A player's computer: never --allow-unsafe-brains, and a
                * debug brain only with -bothost-record. */
-              ? luaBrainInstanceCreateSandboxed(
-                    &hs->bot.brain, path, hs->brainName, hs->cs,
+              ? luaBrainInstanceCreateLimited(
+                    &hs->bot.brain, path, runName, hs->cs,
                     (aiType)hs->ai, sync->man.debugMode && embedRecord,
-                    (int)hs->seat, &hs->bot.initTable)
-              : luaBrainInstanceCreate(&hs->bot.brain, path, hs->brainName,
-                                       hs->cs, (aiType)hs->ai,
-                                       sync->man.debugMode, (int)hs->seat,
-                                       &hs->bot.initTable))) {
+                    (int)hs->seat, &hs->bot.initTable, true,
+                    BOT_HOST_BRAIN_CHUNK_BUDGET_MS, hostBuildStopFlag())
+              : luaBrainInstanceCreateLimited(
+                    &hs->bot.brain, path, runName, hs->cs,
+                    (aiType)hs->ai, sync->man.debugMode, (int)hs->seat,
+                    &hs->bot.initTable, false,
+                    BOT_HOST_BRAIN_CHUNK_BUDGET_MS, hostBuildStopFlag()))) {
         fprintf(stderr, "[bothost] bot %d: brain \"%s\" failed to load; it "
                         "goes back to the server\n", (int)hs->seat,
-                hs->brainName);
+                runName);
         memset(&hs->bot.brain, 0, sizeof(hs->bot.brain));
         hs->buildFailed = true;
         return;
@@ -2049,7 +2373,7 @@ static void seatBuildBrain(HostSeat *hs) {
     hostRecSeatBuilt((int)(hs - seats), hs->srv, hs->bot.brain.L);
     HOST_EVENT("[bothost] bot %d \"%s\" of %s runs brain \"%s\" (ai %d) on "
                "Bot Host \"%s\"", (int)hs->seat, hs->name,
-               servers[hs->srv].label, hs->brainName, (int)hs->ai, optName);
+               servers[hs->srv].label, runName, (int)hs->ai, optName);
 }
 
 /* ------------------------------------------------------------------ */
@@ -2496,6 +2820,7 @@ static void ctlService(HostServer *sv) {
             if (sv->lastPingMs == 0 || t - sv->lastPingMs >= BOT_HOST_PING_MS) {
                 ctlSendPing(sv);
             }
+            syncServiceHeld(sv);
             syncServicePending(sv);
             syncCapacityIfOwed(sv);
             if (sv->limHello && hostLimitsPacked() != sv->lastLimitsSent) {
@@ -2553,6 +2878,10 @@ static void ctlService(HostServer *sv) {
 /* Announce, query and invite                                          */
 /* ------------------------------------------------------------------ */
 
+/* Only the stand-alone host has a listen port and a --servers list. The
+ * Bot Host inside a client announces nothing: it joins its one server with
+ * the player's ticket. */
+#ifndef WINBOLO_BOTHOST_EMBED
 static void announceSend(HostServer *sv, const BoloAddr *to) {
     BotHostAnnounce a;
     uint8_t buf[PACKET_HEADER_SIZE + 1024];
@@ -2586,9 +2915,6 @@ static void announceSend(HostServer *sv, const BoloAddr *to) {
 static void announceService(void) {
     int i, freeNow = poolFree();
     uint32_t t = nowMs();
-    /* The Bot Host inside a client announces nothing: it joins its one
-     * server with the player's ticket. */
-    if (HOST_EMBED) return;
     for (i = 0; i < serverCount; i++) {
         HostServer *sv = &servers[i];
         bool due;
@@ -2678,6 +3004,7 @@ static void listenReceive(void) {
         ctlStartJoin(sv);
     }
 }
+#endif /* !WINBOLO_BOTHOST_EMBED */
 
 /* ------------------------------------------------------------------ */
 /* The think loop                                                      */
@@ -3152,9 +3479,35 @@ static void printUsage(const char *prog) {
 
 static double optRecordMinFreeGb = 50.0;
 
+/* v as a whole number (all of it, no text after the digits) into *out. */
+static bool argLong(const char *v, long *out) {
+    char *end = NULL;
+    long n;
+    if (v == NULL || v[0] == '\0') return false;
+    errno = 0;
+    n = strtol(v, &end, 10);
+    if (errno != 0 || end == v || *end != '\0') return false;
+    *out = n;
+    return true;
+}
+
+/* v as a number (all of it) into *out. */
+static bool argDouble(const char *v, double *out) {
+    char *end = NULL;
+    double n;
+    if (v == NULL || v[0] == '\0') return false;
+    errno = 0;
+    n = strtod(v, &end);
+    if (errno != 0 || end == v || *end != '\0') return false;
+    *out = n;
+    return true;
+}
+
 static bool parseArgs(int argc, char **argv) {
     int i;
+    long n;
     bool haveServers = false, keel = false, haveReserve = false;
+    bool haveSlotsMax = false;
     for (i = 1; i < argc; i++) {
         const char *a = argv[i];
         const char *v = (i + 1 < argc) ? argv[i + 1] : NULL;
@@ -3181,25 +3534,26 @@ static bool parseArgs(int argc, char **argv) {
             fprintf(stderr, "%s is gone: use --servers ADDR[:PORT],...\n", a);
             return false;
         } else if (strcmp(a, "--listen") == 0) {
-            int p = atoi(v);
-            if (p <= 0 || p > 65535) {
+            if (!argLong(v, &n) || n <= 0 || n > 65535) {
                 fprintf(stderr, "bad port %s\n", v);
                 return false;
             }
-            optListenPort = (uint16_t)p;
+            optListenPort = (uint16_t)n;
         } else if (strcmp(a, "--slots") == 0) {
-            optSlots = atoi(v);
-            if (optSlots < 1 || optSlots > BOT_HOST_MAX_SLOTS) {
-                fprintf(stderr, "--slots takes 1 to %d\n", BOT_HOST_MAX_SLOTS);
+            if (!argLong(v, &n) || n < 1 || n > BOT_HOST_MAX_SLOTS) {
+                fprintf(stderr, "--slots takes a whole number from 1 to %d, "
+                                "not %s\n", BOT_HOST_MAX_SLOTS, v);
                 return false;
             }
+            optSlots = (int)n;
         } else if (strcmp(a, "--slots-max") == 0) {
-            optSlotsMax = atoi(v);
-            if (optSlotsMax < 1 || optSlotsMax > BOT_HOST_MAX_SLOTS) {
-                fprintf(stderr, "--slots-max takes 1 to %d\n",
-                        BOT_HOST_MAX_SLOTS);
+            if (!argLong(v, &n) || n < 1 || n > BOT_HOST_MAX_SLOTS) {
+                fprintf(stderr, "--slots-max takes a whole number from 1 to "
+                                "%d, not %s\n", BOT_HOST_MAX_SLOTS, v);
                 return false;
             }
+            optSlotsMax = (int)n;
+            haveSlotsMax = true;
         } else if (strcmp(a, "--cpu-reserve") == 0) {
             if (!botHostParsePercent(v, &optCpuReserve)) {
                 fprintf(stderr, "--cpu-reserve takes 0 to 100\n");
@@ -3207,8 +3561,12 @@ static bool parseArgs(int argc, char **argv) {
             }
             haveReserve = true;
         } else if (strcmp(a, "--threads") == 0) {
-            optThreads = atoi(v);
-            if (optThreads < 0) optThreads = 0;
+            if (!argLong(v, &n)) {
+                fprintf(stderr, "--threads takes a whole number, not %s\n",
+                        v);
+                return false;
+            }
+            optThreads = n < 0 ? 0 : n > INT_MAX ? INT_MAX : (int)n;
         } else if (strcmp(a, "--key") == 0) {
             if (strlen(v) > JOIN_BOT_HOST_KEY_LEN) {
                 fprintf(stderr, "--key takes up to %d characters\n",
@@ -3230,7 +3588,11 @@ static bool parseArgs(int argc, char **argv) {
                 return false;
             }
         } else if (strcmp(a, "--record-min-free-gb") == 0) {
-            optRecordMinFreeGb = atof(v);
+            if (!argDouble(v, &optRecordMinFreeGb)) {
+                fprintf(stderr, "--record-min-free-gb takes a number, not "
+                                "%s\n", v);
+                return false;
+            }
             if (optRecordMinFreeGb < 0.0) optRecordMinFreeGb = 0.0;
         } else {
             fprintf(stderr, "unknown option %s\n", a);
@@ -3269,6 +3631,12 @@ static bool parseArgs(int argc, char **argv) {
         SDL_strlcpy(optName, "Bot Host", sizeof(optName));
     }
     SDL_strlcpy(optStatsName, optName, sizeof(optStatsName));
+    if (haveSlotsMax && optSlotsMax < optSlots) {
+        fprintf(stderr, "--slots-max %d is below --slots %d: the most bots "
+                        "cannot be fewer than the start\n", optSlotsMax,
+                optSlots);
+        return false;
+    }
     /* The KEEL values: fixed slots, no reserve. */
     if (keel && !haveReserve) optCpuReserve = 0;
     optSlotsMax = botHostSlotsMaxDefault(optSlotsMax, optSlots,
@@ -3460,6 +3828,7 @@ int main(int argc, char *argv[]) {
 
 static SDL_Thread   *embedThread;
 static SDL_AtomicInt embedStop;
+static SDL_AtomicInt *hostBuildStopFlag(void) { return &embedStop; }
 static SDL_AtomicInt embedAlive;      /* the thread runs its loop */
 static SDL_AtomicInt embedConnected;  /* the control connection is up */
 static SDL_AtomicInt embedSlotsNow;
@@ -3487,7 +3856,20 @@ static int embedCapacityFor(const HostServer *sv, int *lessOut) {
     *lessOut = 0;
 
     brainCapacityGetMachine(&machine);
-    if (sv->sync.haveManifest) {
+    if (sv->sync.haveManifest && sv->sync.release &&
+        sv->sync.brainStatus != BOT_HOST_BRAIN_NOTE_SAME) {
+        /* Release mode with a brain of its own: that brain answers. */
+        if (syncInstallInitPath(&sv->sync, sv->sync.runBrain, path,
+                                sizeof(path))) {
+            cap = luaBrainQueryCapacityLimited(path, sv->sync.runBrain,
+                                               BOT_HOST_CAPACITY_BUDGET_MS,
+                                               &embedStop);
+            if (cap >= 0) {
+                int less = brainCapacityLookupNameLess(sv->sync.runBrain);
+                if (less > cap) *lessOut = less;
+            }
+        }
+    } else if (sv->sync.haveManifest) {
         /* Only the ticket's own brain: one not in the list gives the
          * default answer. */
         br = brainSyncFindBrain(&sv->sync.man, embedBrain);
@@ -3817,6 +4199,18 @@ void botHostInprocSetMax(int max) {
 
 int botHostEmbedGetMax(void) {
     return SDL_GetAtomicInt(&embedMaxPlus1) - 1;
+}
+
+void botHostInprocSetReserve(int pct) {
+    if (pct > 0) pct = botHostReserveClamp(pct);
+    if (pct < 0) pct = 0;
+    if (SDL_GetAtomicInt(&embedReservePct) == pct) return;
+    SDL_SetAtomicInt(&embedReservePct, pct);
+    /* The host's thread sees the new answer and sends it to each server
+     * that knows dynamic slots. */
+    if (embedThread == NULL) return;
+    HOST_EVENT("[bothost] Bot Host \"%s\": the player set Keep CPU free "
+               "to %d%%", optName, pct);
 }
 
 void botHostEmbedSetClientFrameMs(double ms) {

@@ -6,6 +6,7 @@
 /* The Bot Host guard rules (bot_host_guard.h). */
 
 #include "bot_host_guard.h"
+#include "control_event.h" /* BOT_HOST_BRAIN_NOTE_* */
 
 #include <stdlib.h>
 #include <string.h>
@@ -188,7 +189,9 @@ bool botHostInitTableAllowed(const ScnTable *t) {
 bool botHostSeatMayRunOn(const BotHostSeatFit *f) {
     if (f == NULL) return false;
     if (f->playerHost && !f->culled && !f->fullMapOk) return false;
-    if (f->officialOnly && !f->brainInPlace) return false;
+    if (f->officialOnly && !f->brainInPlace && !f->runsInstalled) {
+        return false;
+    }
     if (f->playerHost && f->officialOnly && !f->tokensAllowed) return false;
     return true;
 }
@@ -203,7 +206,60 @@ bool botHostPackReqAllInstall(const uint8_t *bits, size_t bitsLen,
     return fromInstall == fileCount;
 }
 
+/* ---- Release mode: the brain a host runs -------------------------------- */
+
+/* The brain the lobby gives a new bot (lobbyDefaultBrainIdx). */
+#define BOT_HOST_DEFAULT_BRAIN "GoalHunter"
+
+static int releaseFind(const char *name, const char *const *installed,
+                       int count) {
+    int i;
+    if (name == NULL || name[0] == '\0') return -1;
+    for (i = 0; i < count; i++) {
+        if (installed[i] != NULL && SDL_strcasecmp(installed[i], name) == 0) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+int botHostReleaseBrainPick(const char *serverBrain, bool same,
+                            const char *const *installed, int count,
+                            char *run, size_t runSz) {
+    int i;
+    if (run != NULL && runSz > 0) run[0] = '\0';
+    if (installed == NULL || count < 0) count = 0;
+    if (same && serverBrain != NULL && serverBrain[0] != '\0') {
+        if (run != NULL) SDL_strlcpy(run, serverBrain, runSz);
+        return BOT_HOST_BRAIN_NOTE_SAME;
+    }
+    i = releaseFind(serverBrain, installed, count);
+    if (i >= 0) {
+        if (run != NULL) SDL_strlcpy(run, installed[i], runSz);
+        return BOT_HOST_BRAIN_NOTE_DIFFERS;
+    }
+    i = releaseFind(BOT_HOST_DEFAULT_BRAIN, installed, count);
+    if (i < 0) {
+        for (i = 0; i < count && (installed[i] == NULL ||
+                                  installed[i][0] == '\0'); i++) {
+        }
+    }
+    if (i >= count) return BOT_HOST_BRAIN_NOTE_NONE;
+    if (run != NULL) SDL_strlcpy(run, installed[i], runSz);
+    return BOT_HOST_BRAIN_NOTE_MISSING;
+}
+
+bool botHostReleaseOffersSlots(int status) {
+    return status == BOT_HOST_BRAIN_NOTE_SAME ||
+           status == BOT_HOST_BRAIN_NOTE_DIFFERS ||
+           status == BOT_HOST_BRAIN_NOTE_MISSING;
+}
+
 /* ---- Brain files from a server ----------------------------------------- */
+
+bool botHostManifestMustWait(bool haveLast, uint32_t lastMs, uint32_t nowMs) {
+    return haveLast && (uint32_t)(nowMs - lastMs) < BOT_HOST_MANIFEST_GAP_MS;
+}
 
 bool botHostSyncTakesData(const BotHostSyncTake *s, int kind, uint32_t gen) {
     if (s == NULL) return false;
@@ -252,32 +308,128 @@ void botHostRecAskedInit(BotHostRecAsked *a) {
     if (a != NULL) memset(a, 0, sizeof(*a));
 }
 
+/* The entry of block for that host, or NULL. */
+static BotHostRecAskedEntry *recAskedFind(const BotHostRecAsked *a,
+                                          const char *block, const char *host,
+                                          const char *addr, bool playerHost) {
+    int i;
+    if (a == NULL || block == NULL || host == NULL || addr == NULL) return NULL;
+    for (i = 0; i < a->count; i++) {
+        const BotHostRecAskedEntry *e = &a->e[i];
+        if (e->playerHost == playerHost && strcmp(e->block, block) == 0 &&
+            strcmp(e->host, host) == 0 && strcmp(e->addr, addr) == 0) {
+            return (BotHostRecAskedEntry *)e;
+        }
+    }
+    return NULL;
+}
+
+/* Entries and merges of one block for one address and kind, all names. */
+static void recAskedAddrTotals(const BotHostRecAsked *a, const char *block,
+                               const char *addr, bool playerHost,
+                               int *entries, int *merges) {
+    int i;
+    *entries = 0;
+    *merges = 0;
+    for (i = 0; i < a->count; i++) {
+        const BotHostRecAskedEntry *e = &a->e[i];
+        if (e->playerHost != playerHost || strcmp(e->block, block) != 0 ||
+            strcmp(e->addr, addr) != 0) {
+            continue;
+        }
+        (*entries)++;
+        *merges += e->merges;
+    }
+}
+
 void botHostRecAskedNote(BotHostRecAsked *a, const char *block,
-                         const char *host, bool playerHost) {
+                         const char *host, const char *addr, bool playerHost) {
     BotHostRecAskedEntry *e;
-    if (a == NULL || block == NULL || host == NULL || block[0] == '\0') return;
-    if (botHostRecAskedHas(a, block, host, playerHost)) return;
+    int entries, merges;
+    if (a == NULL || block == NULL || host == NULL || addr == NULL ||
+        block[0] == '\0') {
+        return;
+    }
+    if (botHostRecAskedHas(a, block, host, addr, playerHost)) return;
+    recAskedAddrTotals(a, block, addr, playerHost, &entries, &merges);
+    if (entries >= BOT_HOST_REC_NAMES_MAX) return;
     if (a->count < BOT_HOST_REC_ASKED_MAX) {
         e = &a->e[a->count++];
     } else {
         e = &a->e[a->next];
         a->next = (a->next + 1) % BOT_HOST_REC_ASKED_MAX;
     }
+    memset(e, 0, sizeof(*e));
     SDL_strlcpy(e->block, block, sizeof(e->block));
     SDL_strlcpy(e->host, host, sizeof(e->host));
+    SDL_strlcpy(e->addr, addr, sizeof(e->addr));
     e->playerHost = playerHost;
 }
 
 bool botHostRecAskedHas(const BotHostRecAsked *a, const char *block,
-                        const char *host, bool playerHost) {
+                        const char *host, const char *addr, bool playerHost) {
+    return recAskedFind(a, block, host, addr, playerHost) != NULL;
+}
+
+BotHostRecUpload botHostRecAskedUpload(const BotHostRecAsked *a,
+                                       const char *block, const char *host,
+                                       const char *addr, bool playerHost) {
+    int entries, merges;
+    if (recAskedFind(a, block, host, addr, playerHost) == NULL) {
+        return BOT_HOST_REC_UPLOAD_NOT_ASKED;
+    }
+    recAskedAddrTotals(a, block, addr, playerHost, &entries, &merges);
+    if (merges >= BOT_HOST_REC_MERGES_MAX) return BOT_HOST_REC_UPLOAD_TOO_MANY;
+    return BOT_HOST_REC_UPLOAD_OK;
+}
+
+void botHostRecAskedMergeStarted(BotHostRecAsked *a, const char *block,
+                                 const char *host, const char *addr,
+                                 bool playerHost) {
+    BotHostRecAskedEntry *e = recAskedFind(a, block, host, addr, playerHost);
+    if (e != NULL && e->merges < 255) e->merges++;
+}
+
+bool botHostRecAskedPlace(BotHostRecAsked *a, const char *block,
+                          const char *host, const char *addr,
+                          bool playerHost, uint8_t slot, uint16_t gen) {
+    BotHostRecAskedEntry *e = recAskedFind(a, block, host, addr, playerHost);
     int i;
-    if (a == NULL || block == NULL || host == NULL) return false;
-    for (i = 0; i < a->count; i++) {
-        const BotHostRecAskedEntry *e = &a->e[i];
-        if (e->playerHost == playerHost && strcmp(e->block, block) == 0 &&
-            strcmp(e->host, host) == 0) {
-            return true;
-        }
+    if (e == NULL) return false;
+    for (i = 0; i < e->placeCount; i++) {
+        if (e->placeSlot[i] == slot && e->placeGen[i] == gen) return true;
+    }
+    if (e->placeCount >= BOT_HOST_REC_PLACES_MAX) return false;
+    e->placeSlot[e->placeCount] = slot;
+    e->placeGen[e->placeCount] = gen;
+    e->placeCount++;
+    return true;
+}
+
+bool botHostRecAskedPlaced(const BotHostRecAsked *a, const char *block,
+                           const char *host, const char *addr,
+                           bool playerHost, uint8_t slot, uint16_t gen) {
+    const BotHostRecAskedEntry *e =
+        recAskedFind(a, block, host, addr, playerHost);
+    int i;
+    if (e == NULL) return false;
+    for (i = 0; i < e->placeCount; i++) {
+        if (e->placeSlot[i] == slot && e->placeGen[i] == gen) return true;
     }
     return false;
+}
+
+int botHostRecAskedPlaces(const BotHostRecAsked *a, const char *block,
+                          const char *host, const char *addr, bool playerHost,
+                          uint8_t *slots, uint16_t *gens, int max) {
+    const BotHostRecAskedEntry *e =
+        recAskedFind(a, block, host, addr, playerHost);
+    int i, n;
+    if (e == NULL || slots == NULL || gens == NULL) return 0;
+    n = e->placeCount < max ? e->placeCount : max;
+    for (i = 0; i < n; i++) {
+        slots[i] = e->placeSlot[i];
+        gens[i] = e->placeGen[i];
+    }
+    return n;
 }

@@ -49,6 +49,7 @@
 #include <lualib.h>
 
 #include "bot_host_guard.h"
+#include "control_event.h" /* BOT_HOST_BRAIN_NOTE_* */
 #include "brain_capacity.h"
 #include "brain_pack.h"
 #include "brain_sync.h"
@@ -301,23 +302,79 @@ int run_bot_host_rec_upload_asked(void) {
     int i;
 
     botHostRecAskedInit(&a);
-    UT_ASSERT(!botHostRecAskedHas(&a, "blk001", "hostA", true));
-    botHostRecAskedNote(&a, "blk001", "hostA", true);
-    UT_ASSERT(botHostRecAskedHas(&a, "blk001", "hostA", true));
-    /* Another block, another host, or the other kind of host: refused. */
-    UT_ASSERT(!botHostRecAskedHas(&a, "blk002", "hostA", true));
-    UT_ASSERT(!botHostRecAskedHas(&a, "blk001", "hostB", true));
-    UT_ASSERT(!botHostRecAskedHas(&a, "blk001", "hostA", false));
-    UT_ASSERT(!botHostRecAskedHas(&a, NULL, "hostA", true));
+    UT_ASSERT(!botHostRecAskedHas(&a, "blk001", "hostA", "10.0.0.1", true));
+    botHostRecAskedNote(&a, "blk001", "hostA", "10.0.0.1", true);
+    UT_ASSERT(botHostRecAskedHas(&a, "blk001", "hostA", "10.0.0.1", true));
+    /* Another block, another host, another address, or the other kind of
+     * host: refused. */
+    UT_ASSERT(!botHostRecAskedHas(&a, "blk002", "hostA", "10.0.0.1", true));
+    UT_ASSERT(!botHostRecAskedHas(&a, "blk001", "hostB", "10.0.0.1", true));
+    UT_ASSERT(!botHostRecAskedHas(&a, "blk001", "hostA", "10.0.0.2", true));
+    UT_ASSERT(!botHostRecAskedHas(&a, "blk001", "hostA", "10.0.0.1", false));
+    UT_ASSERT(!botHostRecAskedHas(&a, NULL, "hostA", "10.0.0.1", true));
+    UT_ASSERT(!botHostRecAskedHas(&a, "blk001", "hostA", NULL, true));
+
+    /* A host of another address that takes the name may not send the block,
+     * and is told so as "not asked". */
+    UT_ASSERT(botHostRecAskedUpload(&a, "blk001", "hostA", "10.0.0.2", true) ==
+              BOT_HOST_REC_UPLOAD_NOT_ASKED);
+    UT_ASSERT(botHostRecAskedUpload(&a, "blk001", "hostA", "10.0.0.1", true) ==
+              BOT_HOST_REC_UPLOAD_OK);
+
+    /* Merges are counted for an address and kind, whatever name the host
+     * gives: after BOT_HOST_REC_MERGES_MAX of them the block is refused to
+     * every name at that address. Another address has its own count. */
+    botHostRecAskedNote(&a, "blk001", "hostB", "10.0.0.3", false);
+    botHostRecAskedNote(&a, "blk001", "hostA2", "10.0.0.1", true);
+    for (i = 0; i < BOT_HOST_REC_MERGES_MAX; i++) {
+        UT_ASSERT(botHostRecAskedUpload(&a, "blk001", "hostA", "10.0.0.1",
+                                        true) == BOT_HOST_REC_UPLOAD_OK);
+        botHostRecAskedMergeStarted(&a, "blk001",
+                                    (i % 2) == 0 ? "hostA" : "hostA2",
+                                    "10.0.0.1", true);
+    }
+    UT_ASSERT(botHostRecAskedUpload(&a, "blk001", "hostA", "10.0.0.1", true) ==
+              BOT_HOST_REC_UPLOAD_TOO_MANY);
+    UT_ASSERT(botHostRecAskedUpload(&a, "blk001", "hostA2", "10.0.0.1", true) ==
+              BOT_HOST_REC_UPLOAD_TOO_MANY);
+    UT_ASSERT(botHostRecAskedUpload(&a, "blk001", "hostB", "10.0.0.3", false) ==
+              BOT_HOST_REC_UPLOAD_OK);
+
+    /* A host's files are merged only for the bots the server put on it
+     * while the block was open. */
+    UT_ASSERT(!botHostRecAskedPlaced(&a, "blk001", "hostB", "10.0.0.3", false,
+                                     3, 7));
+    UT_ASSERT(botHostRecAskedPlace(&a, "blk001", "hostB", "10.0.0.3", false,
+                                   3, 7));
+    UT_ASSERT(botHostRecAskedPlaced(&a, "blk001", "hostB", "10.0.0.3", false,
+                                    3, 7));
+    UT_ASSERT(!botHostRecAskedPlaced(&a, "blk001", "hostB", "10.0.0.3", false,
+                                     3, 8));
+    UT_ASSERT(!botHostRecAskedPlaced(&a, "blk001", "hostB", "10.0.0.3", false,
+                                     4, 7));
+    UT_ASSERT(!botHostRecAskedPlaced(&a, "blk001", "hostA", "10.0.0.1", true,
+                                     3, 7));
+    UT_ASSERT(!botHostRecAskedPlace(&a, "blk009", "hostB", "10.0.0.3", false,
+                                    3, 7));
+
+    /* One address may hold BOT_HOST_REC_NAMES_MAX names for one block:
+     * more names do not push other hosts' entries out. */
+    for (i = 0; i < BOT_HOST_REC_NAMES_MAX + 4; i++) {
+        SDL_snprintf(block, sizeof(block), "name%02d", i);
+        botHostRecAskedNote(&a, "blk002", block, "10.0.0.9", false);
+    }
+    UT_ASSERT(botHostRecAskedHas(&a, "blk002", "name00", "10.0.0.9", false));
+    SDL_snprintf(block, sizeof(block), "name%02d", BOT_HOST_REC_NAMES_MAX);
+    UT_ASSERT(!botHostRecAskedHas(&a, "blk002", block, "10.0.0.9", false));
 
     /* Old entries make room for new ones; the newest are kept. */
     for (i = 0; i < BOT_HOST_REC_ASKED_MAX + 10; i++) {
         SDL_snprintf(block, sizeof(block), "b%04d", i);
-        botHostRecAskedNote(&a, block, "hostC", false);
+        botHostRecAskedNote(&a, block, "hostC", "10.0.0.4", false);
     }
-    UT_ASSERT(botHostRecAskedHas(&a, block, "hostC", false));
-    UT_ASSERT(!botHostRecAskedHas(&a, "b0000", "hostC", false));
-    UT_ASSERT(!botHostRecAskedHas(&a, "blk001", "hostA", true));
+    UT_ASSERT(botHostRecAskedHas(&a, block, "hostC", "10.0.0.4", false));
+    UT_ASSERT(!botHostRecAskedHas(&a, "b0000", "hostC", "10.0.0.4", false));
+    UT_ASSERT(!botHostRecAskedHas(&a, "blk001", "hostA", "10.0.0.1", true));
     return 0;
 }
 
@@ -670,5 +727,183 @@ int run_bot_host_brain_name_opt(void) {
         serverBotHostBrainName("brains/GoalHunter/opt/init.lua", n, sizeof(n));
         UT_ASSERT(strcmp(n, c) == 0);
     }
+    return 0;
+}
+
+/* The address a bot connection may come from (serverBotSlotAddrAllowed).
+ * With a -bothosts list set, the server's own child is not on the list:
+ * its bot connections come from this computer and must still be taken, or
+ * its seats wait for ever. A player's host is the same. Any other host's
+ * bot connection must come from a listed address. */
+int run_bot_host_child_bind_with_list(void) {
+    static BotHostConn saved0, saved1, saved2;
+    int savedCount = udpServer.botHostAllowCount;
+    BotHostAllow savedFirst = udpServer.botHostAllow[0];
+    BoloAddr loop, loopBot, lanPlayer, lanPlayerBot, listed, other;
+    bool childOk, childOther, playerOk, playerOther, listedOk, otherOk;
+    bool noSeatListed, noSeatOther, noListOther;
+
+    (void)boloAddrParse("127.0.0.1", 40000, &loop);
+    (void)boloAddrParse("127.0.0.1", 40001, &loopBot);
+    (void)boloAddrParse("192.168.0.20", 41000, &lanPlayer);
+    (void)boloAddrParse("192.168.0.20", 41001, &lanPlayerBot);
+    (void)boloAddrParse("192.168.0.130", 42001, &listed);
+    (void)boloAddrParse("192.168.0.99", 43001, &other);
+
+    saved0 = udpServer.botHosts[0];
+    saved1 = udpServer.botHosts[1];
+    saved2 = udpServer.botHosts[2];
+    memset(&udpServer.botHosts[0], 0, sizeof(udpServer.botHosts[0]));
+    memset(&udpServer.botHosts[1], 0, sizeof(udpServer.botHosts[1]));
+    memset(&udpServer.botHosts[2], 0, sizeof(udpServer.botHosts[2]));
+    udpServer.botHosts[0].connected = true;       /* the server's child */
+    udpServer.botHosts[0].localChild = true;
+    udpServer.botHosts[0].addr = loop;
+    udpServer.botHosts[1].connected = true;       /* a player's host */
+    udpServer.botHosts[1].playerHost = true;
+    udpServer.botHosts[1].addr = lanPlayer;
+    udpServer.botHosts[2].connected = true;       /* a listed host */
+    udpServer.botHosts[2].addr = listed;
+    (void)inet_pton(AF_INET, "192.168.0.130", &udpServer.botHostAllow[0].ip);
+    udpServer.botHostAllow[0].port = 0;
+    udpServer.botHostAllowCount = 1;
+
+    childOk = serverBotSlotAddrAllowed(0, &loopBot);
+    childOther = serverBotSlotAddrAllowed(0, &other);
+    playerOk = serverBotSlotAddrAllowed(1, &lanPlayerBot);
+    playerOther = serverBotSlotAddrAllowed(1, &listed);
+    listedOk = serverBotSlotAddrAllowed(2, &listed);
+    otherOk = serverBotSlotAddrAllowed(2, &other);
+    noSeatListed = serverBotSlotAddrAllowed(-1, &listed);
+    noSeatOther = serverBotSlotAddrAllowed(-1, &loopBot);
+    udpServer.botHostAllowCount = 0;
+    noListOther = serverBotSlotAddrAllowed(2, &other);
+
+    udpServer.botHosts[0] = saved0;
+    udpServer.botHosts[1] = saved1;
+    udpServer.botHosts[2] = saved2;
+    udpServer.botHostAllow[0] = savedFirst;
+    udpServer.botHostAllowCount = savedCount;
+
+    UT_ASSERT_MSG(childOk, "the child's bot connection from this computer "
+                           "was refused with a -bothosts list set");
+    UT_ASSERT_MSG(!childOther, "a bot connection for the child's seat came "
+                               "from another computer and was taken");
+    UT_ASSERT(playerOk);
+    UT_ASSERT_MSG(!playerOther, "a listed address may not take a player "
+                                "host's seat");
+    UT_ASSERT(listedOk);
+    UT_ASSERT(!otherOk);
+    UT_ASSERT(noSeatListed);
+    UT_ASSERT(!noSeatOther);
+    UT_ASSERT_MSG(noListOther, "with no list, any address may bind");
+    return 0;
+}
+
+/* A host works on at most one brain file list in each
+ * BOT_HOST_MANIFEST_GAP_MS for a connection; the first is taken at once. */
+int run_bot_host_manifest_wait(void) {
+    UT_ASSERT(!botHostManifestMustWait(false, 0, 0));
+    UT_ASSERT(!botHostManifestMustWait(false, 5000, 5001));
+    UT_ASSERT(botHostManifestMustWait(true, 5000, 5000));
+    UT_ASSERT(botHostManifestMustWait(true, 5000, 5001));
+    UT_ASSERT(botHostManifestMustWait(true, 5000,
+                                      5000 + BOT_HOST_MANIFEST_GAP_MS - 1));
+    UT_ASSERT(!botHostManifestMustWait(true, 5000,
+                                       5000 + BOT_HOST_MANIFEST_GAP_MS));
+    /* The 32-bit time wraps. */
+    UT_ASSERT(botHostManifestMustWait(true, 0xFFFFFF00u, 0x00000010u));
+    UT_ASSERT(!botHostManifestMustWait(true, 0xFFFFFF00u,
+                                       0xFFFFFF00u + BOT_HOST_MANIFEST_GAP_MS));
+    return 0;
+}
+
+/* Release mode (-bothost-code official): a host whose install differs from
+ * the server's brain still runs bots, with its own installed brain. */
+int run_bot_host_release_brain_pick(void) {
+    static const char *const both[] = { "Aindy", "GoalHunter" };
+    static const char *const other[] = { "Zed", "Aindy" };
+    static const char *const lower[] = { "goalhunter" };
+    char run[BOT_HOST_BRAIN_NAME_LEN];
+
+    /* The install holds the server's brain the same: it runs as it is. */
+    UT_ASSERT(botHostReleaseBrainPick("GoalHunter", true, both, 2, run,
+                                      sizeof(run)) ==
+              (int)BOT_HOST_BRAIN_NOTE_SAME);
+    UT_ASSERT(strcmp(run, "GoalHunter") == 0);
+
+    /* A different version installed: its own copy runs. */
+    UT_ASSERT(botHostReleaseBrainPick("GoalHunter", false, both, 2, run,
+                                      sizeof(run)) ==
+              (int)BOT_HOST_BRAIN_NOTE_DIFFERS);
+    UT_ASSERT(strcmp(run, "GoalHunter") == 0);
+    /* Any case matches, and the install's spelling runs. */
+    UT_ASSERT(botHostReleaseBrainPick("GOALHUNTER", false, lower, 1, run,
+                                      sizeof(run)) ==
+              (int)BOT_HOST_BRAIN_NOTE_DIFFERS);
+    UT_ASSERT(strcmp(run, "goalhunter") == 0);
+
+    /* The server's brain is not installed: the default brain runs,
+     * GoalHunter when installed, else the first installed brain. */
+    UT_ASSERT(botHostReleaseBrainPick("NewBrain", false, both, 2, run,
+                                      sizeof(run)) ==
+              (int)BOT_HOST_BRAIN_NOTE_MISSING);
+    UT_ASSERT(strcmp(run, "GoalHunter") == 0);
+    UT_ASSERT(botHostReleaseBrainPick("NewBrain", false, other, 2, run,
+                                      sizeof(run)) ==
+              (int)BOT_HOST_BRAIN_NOTE_MISSING);
+    UT_ASSERT(strcmp(run, "Zed") == 0);
+    /* "same" for a brain with no name is not the same. */
+    UT_ASSERT(botHostReleaseBrainPick("", true, both, 2, run, sizeof(run)) ==
+              (int)BOT_HOST_BRAIN_NOTE_MISSING);
+
+    /* Nothing installed: no brain runs. */
+    UT_ASSERT(botHostReleaseBrainPick("GoalHunter", false, NULL, 0, run,
+                                      sizeof(run)) ==
+              (int)BOT_HOST_BRAIN_NOTE_NONE);
+    UT_ASSERT(run[0] == '\0');
+
+    /* The offer: a match, a different version and a missing brain all
+     * offer the slots, the same; only no brain at all offers none. */
+    UT_ASSERT(botHostReleaseOffersSlots(BOT_HOST_BRAIN_NOTE_SAME));
+    UT_ASSERT(botHostReleaseOffersSlots(BOT_HOST_BRAIN_NOTE_DIFFERS));
+    UT_ASSERT(botHostReleaseOffersSlots(BOT_HOST_BRAIN_NOTE_MISSING));
+    UT_ASSERT(!botHostReleaseOffersSlots(BOT_HOST_BRAIN_NOTE_NONE));
+    return 0;
+}
+
+/* Release mode placement: a host that said it runs its installed brain
+ * takes a bot whose brain is not in place there, the same as a host whose
+ * install matches. Without that note (an older host) the old rule stays. */
+int run_bot_host_release_placement(void) {
+    BotHostSeatFit f;
+    bool match, mismatch;
+
+    memset(&f, 0, sizeof(f));
+    f.officialOnly = true;
+    f.culled = true;
+    f.tokensAllowed = true;
+
+    /* An older host, no note: only a matching brain. */
+    f.brainInPlace = false;
+    f.runsInstalled = false;
+    UT_ASSERT(!botHostSeatMayRunOn(&f));
+
+    /* A host that runs its own brain: no preference between the two. */
+    f.runsInstalled = true;
+    f.brainInPlace = true;
+    match = botHostSeatMayRunOn(&f);
+    f.brainInPlace = false;
+    mismatch = botHostSeatMayRunOn(&f);
+    UT_ASSERT(match && mismatch);
+
+    /* The other rules stay: a player's host still takes only the listed
+     * init tokens, and no full-map bot unless it said so. */
+    f.playerHost = true;
+    f.tokensAllowed = false;
+    UT_ASSERT(!botHostSeatMayRunOn(&f));
+    f.tokensAllowed = true;
+    f.culled = false;
+    UT_ASSERT(!botHostSeatMayRunOn(&f));
     return 0;
 }

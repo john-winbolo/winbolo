@@ -1115,7 +1115,7 @@ int run_bot_host_child_slots_cap(void) {
     UT_ASSERT(botHostChildSlots(11, -1) == 11);
     UT_ASSERT(botHostChildSlots(-3, 4) == 0);
 
-    /* Andrew's case: 4 server bot slots, a child that offers 11, and 13
+    /* 4 server bot slots, a child that offers 11, and 13
      * bots with no other Bot Host. The child gets 4 slots and runs 4; the
      * server's process keeps 0 slots and runs the other 9 (no bot is
      * held). The warning names 13 bots for 4 slots. */

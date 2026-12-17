@@ -77,6 +77,18 @@
 #define BOT_HOST_PACK_BITMAP_BYTES 128
 /* CTRL_BOT_HOST_LIMITS and _ROW_LIMITS: no value. */
 #define BOT_HOST_LIMIT_NONE 0xFFu
+/* CTRL_BOT_HOST_BRAIN_NOTE status: the brain a host runs in release mode
+ * (botHostReleaseBrainPick in bot_host_guard.h). SAME: the server's brain,
+ * file for file. DIFFERS: its own installed copy of the server's brain, a
+ * different version. MISSING: the server's brain is not installed, so it
+ * runs its default installed brain. NONE: no brain is installed; it runs
+ * no bot. */
+#define BOT_HOST_BRAIN_NOTE_SAME    0u
+#define BOT_HOST_BRAIN_NOTE_DIFFERS 1u
+#define BOT_HOST_BRAIN_NOTE_MISSING 2u
+#define BOT_HOST_BRAIN_NOTE_NONE    3u
+/* CTRL_BOT_HOST_BRAIN_NOTE idx from a Bot Host: its own note. */
+#define BOT_HOST_BRAIN_NOTE_IDX_SELF 0xFFu
 /* CTRL_BOT_HOST_ROW_SLOTS: no override, and no other row. */
 #define BOT_HOST_SLOT_OVERRIDE_NONE 0xFFu
 #define BOT_HOST_MACHINE_OTHER_NONE 0xFFu
@@ -139,6 +151,12 @@
 #define BOT_HOST_REC_FAIL_UNREADABLE 6  /* a host file could not be read */
 #define BOT_HOST_REC_FAIL_NO_FILL    7  /* a host file filled no entry */
 #define BOT_HOST_REC_BLOCK_LEN   64
+/* The most one host may send of one block, and the most files. A server
+ * refuses a larger upload, so a host does not send one. The largest block
+ * measured was about 650 MB for 4 bots (about 165 MB a bot); a host runs
+ * at most 16 bots, so about 2.6 GB. */
+#define BOT_HOST_REC_UPLOAD_MAX_BYTES (3ull * 1024u * 1024u * 1024u)
+#define BOT_HOST_REC_UPLOAD_MAX_FILES 4096u
 
 #ifndef LOBBY_TEAM_NAME_LEN
 #define LOBBY_TEAM_NAME_LEN 32
@@ -773,6 +791,18 @@ typedef enum {
      * it; a client of an older server, or of a server whose host is
      * older, gets none and shows the row with no time left. */
     CTRL_BOT_HOST_REC_BYTES,
+    /* CTRL_BOT_HOST_BRAIN_NOTE — both ways, in release mode
+     * (-bothost-code official). Bot Host to server, idx
+     * BOT_HOST_BRAIN_NOTE_IDX_SELF, with each brain file list: which brain
+     * it runs for the server's brain, and why (BOT_HOST_BRAIN_NOTE_*). It
+     * also tells the server the host runs its own installed brain for a
+     * bot whose brain its install does not hold the same, so the server may
+     * place any bot there. Server to lobby players and spectators, idx the
+     * row: the same, so the lobby shows a line under the row's name when
+     * the host runs a different brain. Sent when it changes and on join. A
+     * type of its own, so an older peer skips it: an older server places
+     * as before and an older client shows no line. */
+    CTRL_BOT_HOST_BRAIN_NOTE,
     CTRL_EVENT_TYPE_COUNT   /* sentinel — must stay last */
 } ControlEventType;
 
@@ -2015,7 +2045,9 @@ typedef struct ControlEvent {
             uint8_t  botsDone;   /* STATE: bots whose files are sent */
             uint8_t  botsTotal;  /* STATE: bots with files to send */
             uint32_t a;          /* OPEN: start tick; DONE: files; CLEARED: bytes lo */
-            uint32_t b;          /* DONE: bytes; CLEARED: bytes hi */
+            uint32_t b;          /* DONE: bytes lo; CLEARED: bytes hi */
+            uint32_t bHi;        /* DONE: bytes hi. On the wire only when
+                                  * not 0, after the block name */
             char     block[BOT_HOST_REC_BLOCK_LEN]; /* session folder name */
         } botHostRec;
 
@@ -2052,6 +2084,15 @@ typedef struct ControlEvent {
             uint32_t sentKiB;    /* at most totalKiB */
             uint32_t totalKiB;
         } botHostRecBytes;
+
+        /* CTRL_BOT_HOST_BRAIN_NOTE — see the enum. */
+        struct {
+            uint8_t idx;         /* the row, 0..MAX_BOT_HOSTS - 1, or
+                                  * BOT_HOST_BRAIN_NOTE_IDX_SELF from a host */
+            uint8_t status;      /* BOT_HOST_BRAIN_NOTE_* */
+            char    brain[BOT_HOST_BRAIN_NAME_LEN]; /* the brain it runs;
+                                  * empty for NONE */
+        } botHostBrainNote;
     } u;
 } ControlEvent;
 
