@@ -1062,11 +1062,12 @@ option(BOLO_PORTMAP "Enable UPnP/NAT-PMP automatic port mapping" ON)
 
 # The Bot Host inside each client (bothost_embed.h) runs only the stock
 # brains installed with the game. ON: it never takes brain code from a
-# server. It runs a server's bot only when the server's brain is the same,
-# file for file, as this install, and only with the init tokens on the
-# list in bot_host_guard.h. OFF: a server may send its own brain code, and
-# the player is asked on each join before any of it runs. The standalone
-# WinBoloBotHost is not changed by this option.
+# server. On a -bothost-code official server it runs the brains of its own
+# install; on a custom one it runs a bot only when the server's brain is the
+# same, file for file, as this install. Either way it takes only the init
+# tokens on the list in bot_host_guard.h. OFF: a server may send its own
+# brain code, and the player is asked on each join before any of it runs.
+# The standalone WinBoloBotHost is not changed by this option.
 option(WINBOLO_BOTHOST_OFFICIAL_ONLY
     "Client Bot Host runs only the brains installed with the game" ON)
 
@@ -1435,7 +1436,7 @@ add_executable(WinBoloIOS MACOSX_BUNDLE
     # The lobby and gamefront.c call the Bot Host inside the client; iOS
     # runs no bots, so it takes the stubs (bothost_embed.h).
     src/bothost/bothost_embed_stub.c
-    # bothost_optout.c is the Max slots and Server bot slots text the lobby
+    # bothost_optout.c is the Max bots and Server max bots text the lobby
     # reads and saves; it has no system calls, so every client compiles it.
     src/bothost/bothost_optout.c
     src/client_frontend/client_frontend_connect.c
@@ -2032,7 +2033,7 @@ else()
 endif()
 
 # Fuzzing: libFuzzer targets over the wire parsers and the server packet
-# dispatcher (hardening plan §1.2). Linux + Clang only. This is a DEDICATED
+# dispatcher. Linux + Clang only. This is a DEDICATED
 # build config, not mixed with a normal build: when ON, the whole build is
 # instrumented with AddressSanitizer + libFuzzer coverage. Normal MSVC/GCC
 # builds never set WB_FUZZ, so they are untouched. The WB_FUZZ define is
@@ -2356,6 +2357,9 @@ bolo_apply_include_rules(winbolonet_client runtime_only)
 set(CLIENT_SOURCES
     src/bolo/transport_udp_client.c
     src/bolo/nat_portmap.c
+    # The host bot capacity of a game this client hosts, as WinBoloDS finds
+    # its own: the lobby CPU speed test and the bot brain's answer.
+    src/server/server_bot_capacity.c
     # The Bot Host inside the client: bothost_main.c built a second time.
     src/bothost/bothost_embed.c src/bothost/bothost_embed_service.c
     src/bothost/bothost_optout.c
@@ -3813,11 +3817,6 @@ add_test(NAME gym.events
          COMMAND $<TARGET_FILE:WinBoloGymEvents> ${CMAKE_SOURCE_DIR}/tests/test_arena.map
          WORKING_DIRECTORY $<TARGET_FILE_DIR:winbolo_gym>)
 set_tests_properties(gym.events PROPERTIES TIMEOUT 120)
-
-# ---------------------------------------------------------------------------
-# gym_batch_test (Phase 0 determinism baseline)
-# ---------------------------------------------------------------------------
-
 
 # ---------------------------------------------------------------------------
 # lua_strip — generic tool: strips named call-statement patterns from Lua
@@ -5343,7 +5342,7 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_brain_code_limit.c
     tests/unit/test_bothost_child_limits.c
     tests/unit/test_bothost_child_spawn.c
-    # A Bot Host's slots: Max slots (0 runs no bot on this computer) and its
+    # A Bot Host's slots: Max bots (0 runs no bot on this computer) and its
     # saved value, the 0-slot report, the server giving the bots back, and
     # the dynamic slots (the raise rule, the reserve, carry, KEEL, the
     # limits on the wire, the owner-only change).
@@ -7216,6 +7215,8 @@ set(_unit_test_names
     bot_host_ping_gap
     bot_host_remote_seat_stays_bot
     bot_host_server_stop_takes_bots_back
+    bot_host_hosted_game_takes_player_hosts
+    bot_host_hosted_game_sends_player_ticket
     bot_host_lobby_lowered_slots_move_bound_bots
     bot_host_fit_info_kept_while_nothing_changes
     bot_host_fit_info_none_without_host
@@ -7302,6 +7303,7 @@ set(_unit_test_names
     bot_host_place_keep_oil_rig
     bot_host_place_keep_lag_join
     bot_host_sysinfo_empty_hosts
+    bot_host_list_hidden_without_bots
     bot_host_sync_no_bots
     bot_host_sync_zero_slots
     bot_host_sync_stall
@@ -7363,6 +7365,10 @@ set(_unit_test_names
     bot_host_lag_codec
     bot_host_rec_bytes_codec
     bot_host_rec_eta
+    bot_host_brain_note_codec
+    bot_host_release_brain_pick
+    bot_host_release_placement
+    bot_host_release_default_brain_only
     bot_timing_codec
     bot_timing_client_copy
     bot_host_machine_addr
@@ -7383,6 +7389,8 @@ set(_unit_test_names
     bot_host_max_saved
     bot_host_server_slots_saved
     bot_host_max_zero_no_host
+    bot_host_reserve_clamp
+    bot_host_reserve_choice
     bot_host_dyn_raise_rule
     bot_host_dyn_under_reserve
     bot_host_dyn_carry
@@ -7565,6 +7573,7 @@ set(_unit_test_names
     brainrec_print2_host_too_big
     brainrec_host_print2_only_placed_bots
     bot_host_machine_keeps_zero_without_answer
+    bot_host_server_reserve_row
     brain_limit_open_loop_stopped
     brain_limit_chunk_pcall_loop_stopped
     brain_limit_jit_state_restored

@@ -547,7 +547,7 @@ void serverSendJoinAccept(int slot, ServerSim *sim,
     srvSendTo(acceptBuf, pos, addr);
 }
 
-/* Phase 5 verified-priority preempt — rename `victimSlot` to `chosenName`
+/* Verified-priority preempt — rename `victimSlot` to `chosenName`
  * and broadcast the change to all connected clients.  Sets the
  * sticky-suffix flag so the slot keeps its renamed form for the rest of
  * the session.  `incomingName` and `incomingCountry` describe the
@@ -583,8 +583,8 @@ void serverPreemptRename(ServerSim *sim, int victimSlot,
      * future server-side listener picks it up automatically.  Clients
      * generate their own MESSAGE_CHANGENAME announce when they apply
      * PACKET_NAME_CHANGE, so the visible chat update on each client comes
-     * from that path; the verified-specific phrasing is informational
-     * for now (Phase 11 wires it to chat). */
+     * from that path; the verified-specific phrasing goes out
+     * by the broadcast below. */
     {
         MessageArgs args;
         memset(&args, 0, sizeof(args));
@@ -609,7 +609,7 @@ void serverPreemptRename(ServerSim *sim, int victimSlot,
                                  STR_NAME_RENAMED_BY_VERIFIED, &args);
     }
 
-    /* Phase 5.1: surface the announcement to clients via the server-message
+    /* Surface the announcement to clients via the server-message
      * broadcast path (the messageAdd callback above drops on the server). */
     {
         const char *renameArgs[2];
@@ -1140,8 +1140,8 @@ void serverHandleJoinRequest(const uint8_t *buf, int len,
         }
     }
 
-    /* Find free slot for the incoming player.  Slot allocation moved
-     * ahead of the duplicate check (Phase 5) so the WBN-verification
+    /* Find free slot for the incoming player.  Slot allocation comes
+     * ahead of the duplicate check so the WBN-verification
      * step below has a slot to bind its player_key to, and the collision
      * policy has the slot available before applying any preempt. */
     slot = serverSimFindFreeSlot(sim, false);
@@ -1188,8 +1188,7 @@ void serverHandleJoinRequest(const uint8_t *buf, int len,
      * PACKET_WBN_REKEY, as every joiner is. */
     bool incomingIsWBN = lockedSignInOk;
 
-    /* Verified-priority collision policy (Phase 5).  Replaces the older
-     * single-rule "Name already in use" check.  Loop terminates on the
+    /* Verified-priority collision policy.  Loop terminates on the
      * first match (existing duplicate-loop semantics). */
     {
         int i;

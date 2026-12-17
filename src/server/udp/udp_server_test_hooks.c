@@ -351,7 +351,7 @@ bool transportUdpServerTestPeekChannelReset(int slot, uint32_t *ch0Baseline,
 
 #ifdef WB_FUZZ
 /* ================================================================
- * Fuzz-only dispatcher seam (hardening plan §1.2, tier 2)
+ * Fuzz-only dispatcher seam
  *
  * Feeds serverProcessPacket attacker-controlled bytes directly —
  * no socket, no recv thread. Compiled only under -DWB_FUZZ (the dedicated

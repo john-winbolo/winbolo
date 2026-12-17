@@ -66,6 +66,7 @@ static BotHostChildEnd    childEnd;
 static bool               childOfficialWanted;
 static bool               childTableWanted;
 static int                childMax;
+static int                childReserve;
 static char               childLine[512];
 static size_t             childLineLen;
 static bool               childSandboxed;
@@ -805,6 +806,12 @@ BotHostChildStart botHostChildClientStart(const BotHostChildParams *p,
                                  maxLine, sizeof(maxLine));
     childWrite(line);
     childWrite(maxLine);
+    if (childReserve > 0) {
+        char reserveLine[32];
+        SDL_snprintf(reserveLine, sizeof(reserveLine), "reserve %d",
+                     childReserve);
+        childWrite(reserveLine);
+    }
 #ifdef _WIN32
     const char *cpuNote = "";
 #else
@@ -1107,6 +1114,15 @@ void botHostChildClientSetMax(int max) {
     if (childProc == NULL || childEnded || max == childMax) return;
     childMax = max;
     SDL_snprintf(line, sizeof(line), "max %d", max);
+    childWrite(line);
+}
+
+void botHostChildClientSetReserve(int pct) {
+    char line[32];
+    if (pct == childReserve) return;
+    childReserve = pct;
+    if (childProc == NULL || childEnded) return;
+    SDL_snprintf(line, sizeof(line), "reserve %d", pct);
     childWrite(line);
 }
 

@@ -279,8 +279,8 @@ typedef struct {
                                         * is a stale change the fresh blob already
                                         * carries and is dropped on the drain. */
 
-    /* Join reject reason from server, rendered locally via langGetTextFmt
-     * after Phase 9d wire format change. Sized for the longest expected
+    /* Join reject reason from server, rendered locally via
+     * langGetTextFmt. Sized for the longest expected
      * localized rendering. */
     char joinRejectReason[256];
 
@@ -332,7 +332,7 @@ typedef struct {
      * once the map installs. The delayed-ring seed is a separate source. */
     bool specLobbyMapDownloading;
 
-    /* Phase 3 — UDP hole-punching fallback. Empty trackerAddr disables
+    /* UDP hole-punching fallback. Empty trackerAddr disables
      * punch entirely (LAN/manual-connect joiners). */
     char           trackerAddr[FILENAME_MAX];
     unsigned short trackerPort;
@@ -2692,7 +2692,7 @@ static void clientBulkOnComplete(void *ctx, const BulkStreamHeader *h,
     }
 }
 
-/* Parse the WS↔UDP relay's 0x01 metadata frame. Layout (Phase 0):
+/* Parse the WS↔UDP relay's 0x01 metadata frame. Layout:
  *   [0]      0x01
  *   [1]      N           name length
  *   [2..]    name        N bytes, UTF-8, not NUL-terminated
@@ -3032,7 +3032,7 @@ static void udpClientProcessPacket(TransportUdpClientCtx *c,
         break;
 
     case PACKET_JOIN_REJECT: {
-        /* Wire format (Phase 9d):
+        /* Wire format:
          *   [header 8] [langid 2 BE] [argCount 1] [args...] */
         langid id = 0;
         MessageArgs args;
@@ -6731,7 +6731,7 @@ uint8_t transportUdpClientGetLobbyMapUploadProgressPercent(Transport *t) {
 
 #ifdef WB_FUZZ
 /* ================================================================
- * Fuzz-only client-snapshot seam (hardening plan §1.2)
+ * Fuzz-only client-snapshot seam
  *
  * Drives udpClientProcessPacket's PACKET_STATE_SNAPSHOT path with attacker-
  * controlled bytes. udpClientProcessPacket and TransportUdpClientCtx have

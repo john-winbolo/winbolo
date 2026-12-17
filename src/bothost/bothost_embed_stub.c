@@ -7,7 +7,7 @@
  * The Bot Host inside a WinBolo client, for the clients that run no bots:
  * iOS, Android and the web client. Their lobby and front end call the same
  * functions as the desktop game (bothost_embed.h); here the host never
- * starts, the lobby shows no Max slots box for it, and the status is all zero. The
+ * starts, the lobby shows no Max bots box for it, and the status is all zero. The
  * desktop game and WinBoloHeadless build bothost_embed.c and
  * bothost_embed_service.c in place of this file, never with it.
  */
@@ -42,6 +42,14 @@ void botHostEmbedSetMax(int max) {
 
 int botHostEmbedGetMax(void) {
     return -1;
+}
+
+void botHostEmbedSetReserve(int pct) {
+    (void)pct;
+}
+
+int botHostEmbedGetReserve(void) {
+    return 0;
 }
 
 void botHostEmbedSetClientFrameMs(double ms) {

@@ -21,14 +21,9 @@
 *Name:          SDL3 Draw Mirror
 *Filename:      sdl3draw.h
 *Purpose:
-*  Phase 1-4 SDL3 mirror renderer. Opens a second window
-*  alongside the Win32/DirectDraw window. Functions are
-*  prefixed sdl3Draw* to avoid symbol collision while
-*  both renderers coexist. Will be renamed draw* once
-*  the Win32 path is removed.
-*
-*  Phase 4 adds sprites (shells/tanks/LGMs), status
-*  panel render targets, bar textures and man-status.
+*  The SDL3 renderer: map tiles, sprites
+*  (shells/tanks/LGMs), status panel render targets, bar
+*  textures, man-status and text.
 *********************************************************/
 
 #ifndef SDL3DRAW_H
@@ -50,9 +45,8 @@ extern "C" {
 #include "screenbullet.h"    /* screenBullets */
 #include "screenlgm.h"       /* screenLgm */
 #include "client_sim.h"
-/* Status / message / HUD renderers extracted in Phase C of
- * plans/ctrailer.md. sdl3draw.h re-exposes them transparently so
- * existing callers compile unchanged. */
+/* Status / message / HUD renderers. Included here so a caller of sdl3draw.h
+ * gets them too. */
 #include "sdl3draw_status.h"
 /* Pure geometry — no SDL, no ImGui — so both the drawing side and the ImGui
  * side can work from the same rectangles. */
@@ -603,7 +597,7 @@ void sdl3DrawRedrawAll(ClientSim *cs, buildSelect value, RECT *rcWindow,
 *NAME:          sdl3DrawDownloadScreen
 *PURPOSE:
 *  Blacks the window and optionally shows a
-*  "Downloading map data..." message (Phase 5).
+*  "Downloading map data..." message.
 *********************************************************/
 void sdl3DrawDownloadScreen(ClientSim *cs, RECT *rcWindow, bool justBlack);
 
@@ -626,7 +620,7 @@ void sdl3DrawReturningToLobby(ClientSim *cs);
 void sdl3DrawMainScreenBlack(RECT *rcWindow);
 
 /* -------------------------------------------------------
- * Phase 4 — Status panel render-target functions
+ * Status panel render-target functions
  * ------------------------------------------------------- */
 
 /* sdl3DrawSetBasesStatusClear / sdl3DrawStatusBase / sdl3DrawCopyBasesStatus

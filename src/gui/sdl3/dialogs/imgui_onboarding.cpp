@@ -333,8 +333,8 @@ extern "C" int imguiOnboardingShow(void) {
         switch (currentStep) {
         case ONBOARD_STEP_ACCOUNT:
             /* WBN sign-in widget — draws the Sign In button / signed-in
-             * status and runs its own login popup. Sign In only; the
-             * browser create-account path lands in a later phase. */
+             * status and runs its own login popup, which also
+             * has the create-account link. */
             imguiWinbolonetDrawSection(false);
             break;
         case ONBOARD_STEP_NAME:

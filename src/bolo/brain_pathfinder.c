@@ -3052,15 +3052,13 @@ static float tile_hazard(const BrainPathfinder *pf, const DijkstraSlate *s,
  * touches that part of the chain (the caller then keeps its old pick).
  * Cost: 8 x limit integer compares, only on a fallback tick.
  *
- * Cost bound (2026-09-26): the pick used g only as reached-or-not, so a
- * mined or pill-covered side tile could win over a safe one. The old veer
- * ranks by g, which carries exactly those terms, so it only takes such a tile
- * when every other neighbour is worse. Now a neighbour is skipped when the
- * step onto it cannot be made (edge_cost COST_INF from the tank's tile), or
- * when its hazard (tile_hazard: danger, overlay, mine) is more than the
- * hazard of the chain tile it touches plus the plain terrain cost of the
- * step. A tile ON the chain always passes: the path already pays it. The
- * chain-rank order among the rest is unchanged. */
+ * Cost bound: a neighbour is skipped when the step onto it cannot be made
+ * (edge_cost COST_INF from the tank's tile), or when its hazard (tile_hazard:
+ * danger, overlay, mine) is more than the hazard of the chain tile it touches
+ * plus the plain terrain cost of the step. The pick reads g only as
+ * reached-or-not, so without the bound a mined or pill-covered side tile could
+ * win over a safe one; the veer ranks by g, which carries those terms. A tile
+ * ON the chain always passes: the path already pays it. */
 static int chain_rank_pick(const BrainPathfinder *pf, const DijkstraSlate *s,
                            const int *chain, int limit,
                            int sx, int sy, int dx, int dy,
@@ -3142,7 +3140,7 @@ int brainPathfinderDijkstraNextStep(BrainPathfinder *pf, int kind,
      * movement, so for a few ticks after a tank boards a boat every live slate
      * still says "on foot" -- and the rule would then refuse to let the boat
      * step onto the water. That is what broke the sea-pill harvest
-     * (tests/sea_pills_test.py variant B, 2026-09-06): the boat lost its first
+     * (tests/scenario/sea_pills_B.scenario.lua): the boat lost its first
      * moves after boarding and the raft split came out differently.
      *
      * s->in_boat stays as the fallback for the callers that do not know (viz
@@ -3228,7 +3226,7 @@ int brainPathfinderDijkstraNextStep(BrainPathfinder *pf, int kind,
              * reached and its g is always COST_INF -- a boatless tank could
              * then never be told to step onto a boat at all, which broke the
              * sea-pill harvest's walk to the water
-             * (tests/sea_pills_test.py variant B, 2026-09-06). What kills a
+             * (tests/scenario/sea_pills_B.scenario.lua). What kills a
              * boatless tank is entering DEEP SEA, and foot_step_ok above is
              * what refuses that. */
             float g  = (gb < gl) ? gb : gl;

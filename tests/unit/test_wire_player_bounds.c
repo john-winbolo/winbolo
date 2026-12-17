@@ -1,6 +1,6 @@
 /*
- * Regression coverage for the wire player-index bounds hardening
- * (hardening plan §1.2 audit). A hostile or buggy server can put an
+ * Regression coverage for the wire player-index bounds hardening.
+ * A hostile or buggy server can put an
  * out-of-range player number in a control event or a player accessor's
  * argument; before the guards these indexed the fixed item[MAX_TANKS]
  * array / lobbySlots[MAX_TANKS] mirror out of bounds (OOB read, and in

@@ -50,7 +50,7 @@
 #include "voice_backend.h"
 #include "voice_core.h"
 
-/* Samples of echo the filter can cancel - 200 ms at 48 kHz.  The plan's range
+/* Samples of echo the filter can cancel - 200 ms at 48 kHz.  The useful range
  * is 100-200 ms: a longer tail covers a more reverberant room and costs more
  * CPU per frame, and one mono canceller at 48 kHz is affordable on a desktop
  * where the whole voice path is 20 ms of work every 20 ms.  Taken at the top

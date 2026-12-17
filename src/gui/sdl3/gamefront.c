@@ -110,6 +110,9 @@
 #include "server_text.h"   /* serverTextSanitize — the hosting server name / description */
 #include "client_net.h"
 #include "../../server/server_lifecycle.h"
+#ifdef WINBOLO_CPU_SPEED_TEST
+#include "../../server/server_bot_capacity.h" /* a hosted game's bot capacity */
+#endif
 #include "../../server/server_dedicated_log.h"
 #include "../../winbolonet/winbolonet_client.h"
 #include "../../winbolonet/winbolonet_core.h"
@@ -359,7 +362,7 @@ int gameFrontLineOfSight       = LINE_OF_SIGHT_STOCK;
 static bool gameFrontShowTutorialButton = TRUE;
 
 /* Persisted BCP-47 language code (e.g. "en", "de", "pt-br"). Empty
- * string means the user has not picked one yet — Phase 5 startup runs
+ * string means the user has not picked one yet — startup runs
  * langAutoDetect() in that case. */
 static char gameFrontLanguageCode[32] = "";
 
@@ -566,6 +569,16 @@ static SubscriberHandle spHumanSubHandle = SUBSCRIBER_HANDLE_INVALID;
 
 static bool spServerSimActive = FALSE;
 static SDL_TimerID hostedServerTimerID = 0;
+#ifdef WINBOLO_CPU_SPEED_TEST
+/* A game this client hosts (Local or Internet -> New) finds its host bot
+ * capacity as WinBoloDS does (server_bot_capacity.h): the CPU speed test
+ * and the bot brain's answer go into the sim, which sends them to every
+ * lobby with the Server max bots. True from the hosted start until the
+ * server shuts down. A single-player game never sets it: its lobby works
+ * the numbers out itself (lobbyLocalBotSlots). iOS and Android have no CPU
+ * speed test, so a game they host sends no recommendation. */
+static bool spHostedBotCapacity = false;
+#endif
 
 /* Set true by gameFrontShutdownServer the moment shutdown begins so
  * any in-flight or already-scheduled callback bails out and returns 0
@@ -3159,9 +3172,8 @@ bool gameFrontSetDlgState(openingStates newState) {
             clientFrontTellScenarioPlayer(spServerSim,
                                           clientSimGetMyPlayerNum(humanSim));
             threadsReleaseMutex();
-            /* Phase 2 leaves the legacy spHumanSubHandle field unset —
-             * the auto-subscriber registered by connect lives inside
-             * the ClientSim. Phase 4 deletes the field. */
+            /* spHumanSubHandle stays unset: the auto-subscriber
+             * registered by connect lives inside the ClientSim. */
             spHumanSubHandle = SUBSCRIBER_HANDLE_INVALID;
             if (gameFrontRemeber) clientSimSetMyLastPlayerName(humanSim, gameFrontName);
             /* Set up networking state after ClientSim is fully initialized */
@@ -3180,7 +3192,7 @@ bool gameFrontSetDlgState(openingStates newState) {
               clientSimSetInLobby(humanSim, true);
               clientSimSetNetStatus(humanSim, netLobby);
               clientSimSetMapDownloadComplete(humanSim, true);
-              /* The lobby's Server bot slots box opens on the player's
+              /* The lobby's Server max bots box opens on the player's
                * last single player pick. */
               gameFrontApplySavedServerBotSlots(spServerSim,
                                                 SERVER_BOT_SLOTS_SP_PREFS_KEY);
@@ -4364,6 +4376,15 @@ void gameFrontShutdownServer(void) {
   spFrameQueueSim = NULL;
   threadsReleaseMutex();
 
+#ifdef WINBOLO_CPU_SPEED_TEST
+  /* A hosted game's bot capacity: stop its CPU speed test and wait for its
+   * worker threads. The tick has stopped and the sim is not yet freed. */
+  if (spHostedBotCapacity) {
+    spHostedBotCapacity = false;
+    serverBotCapacityShutdown();
+  }
+#endif
+
   /* Finalize the current round's log and upload it before serverInstanceShutdown
    * tears WinBolo.net down — otherwise a host that plays a round and then leaves
    * or quits never uploads that final round (only round transitions flush).
@@ -4402,6 +4423,18 @@ void gameFrontShutdownServer(void) {
 
 bool gameFrontHasLocalServer(void) {
   return spServerSimActive;
+}
+
+void gameFrontPollHostedBotCapacity(void) {
+#ifdef WINBOLO_CPU_SPEED_TEST
+  /* The main thread, as the start and the shutdown above, so spServerSim
+   * cannot go away under it; outside the sim mutex, which the poll takes
+   * itself. */
+  if (!spHostedBotCapacity || !spServerSimActive || spServerSim == NULL) {
+    return;
+  }
+  serverBotCapacityPoll(spServerSim);
+#endif
 }
 
 bool gameFrontPreferencesExist(void) {
@@ -4702,7 +4735,21 @@ BOLO_STATIC_ASSERT(serverVoiceOn == 0, server_voice_default_is_on);
 BOLO_STATIC_ASSERT(SERVER_BOT_SLOTS_TOP == MAX_TANKS,
                    server_bot_slots_top_is_max_tanks);
 
-/* The player's last Server bot slots pick (key: SERVER_BOT_SLOTS_PREFS_KEY
+/* The saved Keep CPU free, or its default when none is saved. */
+static int gameFrontOwnServerReservePct(void) {
+  const int pct = botHostEmbedGetReserve();
+  return pct > 0 ? pct : BOT_HOST_RESERVE_DEFAULT;
+}
+
+void gameFrontApplyOwnServerReserve(void) {
+  threadsWaitForMutex();
+  if (spServerSimActive && spServerSim != NULL) {
+    serverBotHostOwnReserveApply(gameFrontOwnServerReservePct());
+  }
+  threadsReleaseMutex();
+}
+
+/* The player's last Server max bots pick (key: SERVER_BOT_SLOTS_PREFS_KEY
  * for a hosted game, SERVER_BOT_SLOTS_SP_PREFS_KEY for single player) on
  * the server this process just started. Only this computer's own server
  * gets it: a join to another server never comes here. No pick ("Auto")
@@ -4962,13 +5009,21 @@ bool gameFrontSetupServer(void) {
     serverSimScenarioApplyLobbyRules(spServerSim);
     threadsReleaseMutex();
   }
-  /* The host's last Server bot slots pick for a hosted game. */
+  /* The host's last Server max bots pick for a hosted game. */
   gameFrontApplySavedServerBotSlots(spServerSim, SERVER_BOT_SLOTS_PREFS_KEY);
+#ifdef WINBOLO_CPU_SPEED_TEST
+  /* The host bot capacity, as the dedicated server finds it: without it the
+   * lobby's Server max bots has no recommendation, so no band colours and
+   * no warning past what this computer runs. No override; the frame loop
+   * steps it (gameFrontPollHostedBotCapacity). */
+  serverBotCapacityInit(spServerSim, -1);
+  spHostedBotCapacity = true;
+#endif
   /* The Hosting tab's Bot Hosts, as the dedicated server applies
    * -bothostkey, -bothosts and -bothost-code. Under the mutex: the host
    * timer already ticks this sim, and the list turns on the Bot Host hooks
-   * of its bot manager. A blank list and key leave Bot Hosts off, as a
-   * hosted game had them before. */
+   * of its bot manager. With a blank list and key the game still takes
+   * the Bot Hosts of the players who join it. */
   {
     ServerBotHostSettings bh;
     SDL_strlcpy(bh.list, gameFrontHostingBotHosts, sizeof(bh.list));
@@ -4976,6 +5031,9 @@ bool gameFrontSetupServer(void) {
     bh.custom = gameFrontHostingBotHostCustom;
     threadsWaitForMutex();
     serverBotHostSettingsApply(spServerSim, &bh, botHostEmbedOfficialOnly());
+    /* The host's Keep CPU free: the free CPU this server keeps for its own
+     * bots, as the lobby's box on the host's own row sets it. */
+    serverBotHostOwnReserveApply(gameFrontOwnServerReservePct());
     threadsReleaseMutex();
   }
 
@@ -5137,11 +5195,15 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
   prefsGetString("SETTINGS", "UDP Port", def, buff, FILENAME_MAX);
   gameFrontMyUdp = atoi(buff);
 
-  /* The Max slots of this computer's Bot Host (the lobby's own Bot Host
+  /* The Max bots of this computer's Bot Host (the lobby's own Bot Host
    * row); a missing key is the brain's answer. */
   prefsGetString(BOT_HOST_MAX_PREFS_SECTION, BOT_HOST_MAX_PREFS_KEY, "Auto",
                  buff, FILENAME_MAX);
   botHostEmbedSetMax(botHostMaxParse(buff));
+  /* Its Keep CPU free; a missing key leaves the value to the server. */
+  prefsGetString(BOT_HOST_MAX_PREFS_SECTION, BOT_HOST_RESERVE_PREFS_KEY, "",
+                 buff, FILENAME_MAX);
+  botHostEmbedSetReserve(botHostReserveParse(buff));
 
   /* Hosting settings ([HOSTING] section — the port/spectator/upload knobs
    * for a game hosted from the finder). Clamp on read to the same ranges the

@@ -103,7 +103,7 @@
 #include "platform/mac_menubar.h"
 #endif
 
-/* Game-view accessors (Phase D of plans/ctrailer.md). game_view.c includes
+/* Game-view accessors. game_view.c includes
  * the bolo-side mapview.h headers and so cannot include backend.h (the two
  * share type names but use different layouts). These accessors expose
  * pointers/values from g_lv as void* /scalar so game_view.c can drive the
@@ -2566,7 +2566,7 @@ static bool lvHostHandleGameViewKey(SDL_Event sdlEvent, bool allowToggle,
         return TRUE;
     }
 
-    /* Phase E: zoom hotkeys 1/2/3/4 — only meaningful while
+    /* Zoom hotkeys 1/2/3/4 — only meaningful while
      * game view is active. Tear down and re-set up at the
      * new zoom; preserves cameraSlot since that's on
      * LogViewerState, not in game_view.c's statics. */

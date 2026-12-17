@@ -486,9 +486,8 @@ typedef struct ScnScriptEntry {
     /* The script, read once at the attach and run again at every round
      * start. NULL for a slot holding no script. This entry frees it.
      *
-     * Per script and not per host, which is the change this phase is: the
-     * host held one set of bytes, so a list of two could be stored and
-     * published and only the first of them could ever be loaded. */
+     * Per script and not per host, so every script on a list can be loaded
+     * and not only the first. */
     char               *src;
     size_t              srcLen;
 
@@ -2728,7 +2727,7 @@ static void scnPushTriggers(lua_State *L, const ScenarioManifest *m) {
 }
 
 /* A package's manifest as the scenario global, in the shape scnReadManifest
- * above reads and Appendix G of the plan specifies. Put on the state before
+ * above reads. Put on the state before
  * the chunk runs, and only for a script that came out of a container.
  *
  * What it buys: a packaged script may declare no scenario at all and still
@@ -3494,11 +3493,10 @@ static void scnErrorTickRestore(ScenarioHost *h) {
  * which for a list of one is that one script and is exactly what a single
  * shared count did.
  *
- * It is the wrong answer for a longer list and it is the honest one until
- * the owner is known. Phase 4 tags a timer with the script that set it —
- * the timers are one id space of sixty-four on the host — and the queue is
- * one queue for the list by design, so a tick that overflows it really has
- * lost events belonging to all of them. */
+ * The event queue is one queue for the list by design, so a tick that
+ * overflows it really has lost events belonging to all of them. A timer does
+ * have an owner, and is still counted against every script: see the note on
+ * scnRunTimers. */
 static void scnErrorCountedAll(ScenarioHost *h) {
     int i;
 
@@ -3776,8 +3774,7 @@ static bool scnHookBegin(ScenarioHost *h, ScnHookId id) {
  * zero results, so a hook two scripts define is simply run twice and there
  * is no semantic decision to make. The policies are the other kind of
  * call and are a different matter — their answers are read — which is
- * why they stay one call to one script until phase 4 settles how the
- * answers combine.
+ * why they do not come through here.
  *
  * One that raises carries its own script's count toward the limit and one
  * that returns puts its own script's count back to zero.
@@ -3969,8 +3966,7 @@ static bool scnEntryReady(ScnScriptEntry *e) {
  *  7. this script's twenty-five hooks, where the caller wants them.
  *
  * The api check belongs to the caller and not here, because the three
- * callers word it differently and this phase changes no line a player or a
- * host can read.
+ * callers word it differently.
  *
  * All of it before the next script's chunk runs, which is what the loop at
  * each of the three callers gives it. The separate environments are what
@@ -3978,13 +3974,8 @@ static bool scnEntryReady(ScnScriptEntry *e) {
  * on to whichever script wrote the global last — and doing the whole cycle
  * per script keeps it true whatever else changes.
  *
- * The plan this was built from put the package comparison at step 4 and the
- * router at step 6, after the hooks. Both had to move: the comparison's
- * reason for being early was that the right table had to still be live,
- * which the environment now guarantees wherever it sits, and a router
- * installed after the hooks were resolved would be installed for nobody.
- * Leaving the comparison where the single-script host had it also keeps the
- * message a bad package gets exactly as it was. */
+ * The package comparison can come as late as step 6 because the environment
+ * keeps the right table live wherever the comparison sits. */
 static bool scnScriptLoad(lua_State *L, ScnScriptEntry *e,
                           const ScnScriptLoad *in, char *err, size_t errLen,
                           ScnParseReport *rep) {
@@ -4233,8 +4224,7 @@ static void scnConflictAdd(ScnConflictLog *log, ScnConflictKind kind,
  * and what comes out is byte for byte what the copy this function used to be
  * produced — the rules included, since one file states each rule once and
  * they go back in the order it stated them. That is on purpose: the single
- * script case is every round played before this phase and it must not
- * move. */
+ * script case must play exactly as that script's own table says. */
 static bool scnComposeInto(ScenarioManifest *into,
                            const ScnScriptEntry *entry, int n, int base,
                            ScnConflictLog *log, char *err, size_t errLen) {
@@ -5154,10 +5144,9 @@ static void scnScanRegions(ScenarioHost *h) {
  * while the run goes on, so a timer set mid-run can find the set fuller than
  * the run will leave it.
  *
- * The error count below is still against every running script. Whose a timer
- * is, is now known, so counting it against that one alone is possible and is
- * a separate decision from this one; it is left as it was so that this
- * change moves nothing but the question of who is calling. */
+ * The error count below is against every running script, although the set
+ * knows whose each timer is. Counting it against the owner alone would change
+ * what an operator reads and which file the limit switches off. */
 static void scnRunTimers(ScenarioHost *h) {
     ScnSandboxCall saved;
     uint32_t ids[SCN_TIMERS_MAX];
@@ -5196,11 +5185,8 @@ static void scnRunTimers(ScenarioHost *h) {
             scnSandboxDisarmCall(h->L, &saved);
             scnRunningLeave(h, outer);
             if (rc != 0) {
-                /* Against every running script, as it was before the set
-                   carried an owner. Narrowing it to owners[i] is a change to
-                   what an operator reads and to which file the limit
-                   switches off, so it is left for whoever wants that rather
-                   than taken on the way past. */
+                /* Against every running script and not the owner alone: see
+                   the note above this function. */
                 scnSay(h->lastError, sizeof(h->lastError),
                        "scenario: a timer raised: %s", scnLuaError(h->L));
                 scnErrorCountedAll(h);
@@ -6630,8 +6616,8 @@ static void scnRoundBootLocked(ScenarioHost *h) {
     /* The list this round plays, in list order, one descriptor per script
        the host is holding bytes for.
 
-       Read off the entries and not off the host: the bytes are the entry's
-       from this phase on, which is what lets a round boot every script the
+       Read off the entries and not off the host: the bytes are the
+       entry's, which is what lets a round boot every script the
        lobby picked rather than the first of them.
 
        A package's own table goes on before each chunk, exactly as it did at

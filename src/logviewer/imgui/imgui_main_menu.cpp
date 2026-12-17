@@ -152,7 +152,7 @@ static bool s_seek_anim = true;
 static bool s_dns_lookups = false;
 static bool s_mode_information = true;  /* true = Information, false = Select Team */
 
-/* Forward declarations for dialog callbacks (Phase 3) */
+/* Forward declarations for dialog callbacks */
 static void show_team_colours_dialog(void);
 static void show_about_dialog(void);
 
@@ -1244,7 +1244,7 @@ int lv_imgui_main_menu_bar(void) {
         /* Help Menu */
         if (ImGui::BeginMenu(langGetText(STR_MENU_HELP))) {
             if (ImGui::MenuItem(langGetText(STR_MENU_HELP))) {
-                /* Open help file - Phase 3 */
+                /* Placeholder: opens nothing. */
                 clicked = 1;
             }
             if (ImGui::MenuItem(langGetText(STR_MENU_ABOUT))) {

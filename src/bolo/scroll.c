@@ -962,7 +962,7 @@ bool scrollUpdate(ScrollState *ss, GameSim *sim, BYTE *xValue, BYTE *yValue, BYT
                                             gunsightX, gunsightY, angle);
     }
   } else {
-    /* SCROLL_MECH_ENHANCED — John's current sub-tile / threat-aware path. */
+    /* SCROLL_MECH_ENHANCED — the sub-tile / threat-aware path. */
     if (manual == TRUE) {
       returnValue = scrollManual(ss, xValue, yValue, objectX, objectY, angle);
     } else if (ss->autoScroll == TRUE && isTank == TRUE && tankIsDead == FALSE) {

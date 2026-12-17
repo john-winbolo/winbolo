@@ -95,9 +95,9 @@ extern "C" {
 #include "imgui_keysetup.h"
 #include "imgui_winbolonet.h"
 #include "imgui_news.h"
-#include "../../../bothost/bothost_embed.h"  /* botHostEmbedGet/SetMax — the Bot Host Max slots row */
+#include "../../../bothost/bothost_embed.h"  /* botHostEmbedGet/SetMax — the Bot Host Max bots row */
 #include "../../../bothost/bothost_optout.h" /* BOT_HOST_MAX_*, botHostMaxFormat */
-#include "../../../common/prefs.h"           /* prefsSetString — the saved Max slots */
+#include "../../../common/prefs.h"           /* prefsSetString — the saved Max bots */
 #if defined(WINBOLO_VOICE)
 #include "../../voice.h"
 #include "voice_core.h"  /* VOICE_DEVICE_NAME_MAX — the device name buffers */
@@ -3806,13 +3806,24 @@ extern "C" void imguiSettingsRenderNetworkTab(SettingsRenderCtx *ctx) {
         }
     }
 #if !BOLO_MOBILE && !defined(WINBOLO_HIDE_LOBBY_BOT_HOSTS)
-    /* This computer's Bot Host Max slots, before a join: the same saved
-     * setting as the lobby's Max slots box (Auto, 0 to 16). 0 runs no Bot
-     * Host here at all. */
+    /* This computer's Bot Host max bots, before a join: the same saved
+     * setting as the lobby's Max bots box (Dynamic, 0 to 16). 0 runs no
+     * Bot Host here at all. Dynamic shows the bots the host offers now,
+     * "Dynamic (4)", while it is connected to a server. */
     {
         const int max = botHostEmbedGetMax();
-        char preview[32];
-        if (max < 0) {
+        char preview[48];
+        BotHostEmbedStatus hostNow;
+        botHostEmbedGetStatus(&hostNow);
+        if (max < 0 && hostNow.running && hostNow.connected &&
+            !hostNow.sameServer) {
+            MessageArgs da = {};
+            da.number = hostNow.slots;
+            SDL_strlcpy(preview,
+                        langGetTextFmt(STR_DLGLOBBY_BOTHOST_MAX_DYNAMIC_FMT,
+                                       &da),
+                        sizeof(preview));
+        } else if (max < 0) {
             SDL_strlcpy(preview,
                         langGetText(STR_DLGSETTINGS_BOTHOST_MAX_AUTO),
                         sizeof(preview));
@@ -3843,6 +3854,10 @@ extern "C" void imguiSettingsRenderNetworkTab(SettingsRenderCtx *ctx) {
                 }
                 ImGui::PushID(v + 1);
                 if (ImGui::Selectable(item, v == max)) picked = v;
+                if (v < 0 && ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip("%s",
+                        langGetText(STR_DLGLOBBY_BOTHOST_MAX_DYNAMIC_TIP));
+                }
                 if (v == max) ImGui::SetItemDefaultFocus();
                 ImGui::PopID();
             }

@@ -192,8 +192,8 @@ static struct {
     ServerState lastSt;
     uint32_t    lastProbeTick;
     bool        probed;
-    /* A place whose slots went down below its bots (a lower Max slots or
-     * Server bot slots): its extra bots move at once, with no wait
+    /* A place whose slots went down below its bots (a lower Max bots or
+     * Server max bots): its extra bots move at once, with no wait
      * between the moves, until it is at or under its slots. lastSlots is
      * the slots of the step before, -1 before the first. */
     int         lastSlots[1 + MAX_BOT_HOSTS];
@@ -243,9 +243,10 @@ static bool botHostEnforceServerLimit = true;
 static BotHostOverWarn botHostOverWarn;
 /* -bothost-code official|custom. Official (the default): the server sends
  * no brain file to any Bot Host, and places a bot only on a host whose own
- * install holds the bot's brain, file for file. Custom: hosts download the
- * server's brain files, as before (a player's built-in host built with
- * WINBOLO_BOTHOST_OFFICIAL_ONLY still takes none). */
+ * install holds the bot's brain, file for file, or that said it runs its
+ * own installed brain for the server's default one (botSeatFitsHost).
+ * Custom: hosts download the server's brain files (a player's built-in
+ * host built with WINBOLO_BOTHOST_OFFICIAL_ONLY still takes none). */
 static bool botHostCodeCustom;
 /* The most files a host may ask for again in one list, past one request
  * for each file (the host's own limit is 3: BOT_HOST_SYNC_MAX_RETRIES in
@@ -300,10 +301,15 @@ static int               botHostDynRaiseReserve =
                              BOT_HOST_RAISE_RESERVE_PCT_DEFAULT;
 static int               botHostDynClientReserve =
                              BOT_HOST_CLIENT_RESERVE_PCT_DEFAULT;
+/* The free CPU the server keeps for its own bots when a client hosts the
+ * game in its own process: the host's Keep CPU free box
+ * (transportUdpServerSetOwnReserve). -1: none, so the server keeps
+ * -bothost-raise-reserve-pct. */
+static int               botHostDynOwnReserve = -1;
 static int               botHostDynServerCeil;
 /* -bothost-dynamic-above-limit: false (the default) stops each place's
- * live limit at its chosen limit (botHostDynChosen: the lobby's Server bot
- * slots or Max slots, or the brain's answer); true gives the old ceilings
+ * live limit at its chosen limit (botHostDynChosen: the lobby's Server max
+ * bots or Max bots, or the brain's answer); true gives the old ceilings
  * (botHostDynOldCeil: -botcapacity-max or logical CPUs - 1 for the server,
  * a Bot Host program's --slots-max). botHostDynExtra: the bots a place may
  * take past its live limit when the game's bots have no room under the
@@ -317,6 +323,9 @@ static int               botHostDynExtraLogged[1 + MAX_BOT_HOSTS];
 /* The CTRL_BOT_HOST_ROW_LIMITS values last sent, one per Bot Host row. */
 static bool              botHostRowLimitsSentHave[MAX_BOT_HOSTS];
 static ControlEvent      botHostRowLimitsSent[MAX_BOT_HOSTS];
+/* The CTRL_BOT_HOST_BRAIN_NOTE values last sent, one per Bot Host row. */
+static bool              botHostRowBrainSentHave[MAX_BOT_HOSTS];
+static ControlEvent      botHostRowBrainSent[MAX_BOT_HOSTS];
 /* The why of a place under its CPU reserve (botHostPlaceMarkBad). */
 static const char        BOT_HOST_WHY_UNDER_RESERVE[] =
                              "under its CPU reserve";
@@ -638,6 +647,7 @@ static void botHostFileReset(BotHostConn *hc) {
     hc->packRaw = hc->packComp = 0;
     hc->packLogged = false;
     memset(hc->brainInPlace, 0, sizeof(hc->brainInPlace));
+    memset(hc->brainNoteHave, 0, sizeof(hc->brainNoteHave));
 }
 
 /* The host holds every file of the current manifest. */
@@ -1093,7 +1103,7 @@ int serverBotHostSetSlotOverride(ServerSim *sim, int row, int value,
     hc = &udpServer.botHosts[row];
     if (!hc->connected) return BOT_HOST_SLOT_SET_INVALID;
     if (!botHostSlotSetAllowed(hc->playerHost, (int)hc->ownerSlot, player)) {
-        /* A dedicated host's Max slots is its own; a player's computer is
+        /* A dedicated host's Max bots is its own; a player's computer is
          * changed only by that player. */
         fprintf(stderr, "[bothost] Bot Host \"%s\": slot change by player "
                         "%d refused (%s)\n",
@@ -1107,7 +1117,7 @@ int serverBotHostSetSlotOverride(ServerSim *sim, int row, int value,
                 hc->name, player);
         return BOT_HOST_SLOT_SET_LOCKED;
     }
-    /* Only a player's own computer gets here, and its Max slots is the
+    /* Only a player's own computer gets here, and its Max bots is the
      * off switch: botHostMaxSlotsFloor gives it no floor, so no value is
      * refused for one. The bots over the new value go back to the
      * server. */
@@ -1592,6 +1602,9 @@ static uint32_t botHostCpuLastGet(const char *name) {
     return BOT_HOST_CPU_MILLI_UNKNOWN;
 }
 
+static int botHostDynReserve(int i);
+static int botHostDefaultBrain(const ServerSim *sim);
+
 static void botHostOnControl(int h, const uint8_t *msg, uint16_t len) {
     BotHostConn *hc = &udpServer.botHosts[h];
     ControlDecodeBodyFn dec;
@@ -1608,7 +1621,7 @@ static void botHostOnControl(int h, const uint8_t *msg, uint16_t len) {
         msg[0] != CTRL_BOT_HOST_CPU_BUDGET &&
         msg[0] != CTRL_BOT_HOST_MACHINE_ANSWER &&
         msg[0] != CTRL_BOT_HOST_SYNC_CAPS && msg[0] != CTRL_BOT_HOST_PACK_REQ &&
-        msg[0] != CTRL_BOT_HOST_LIMITS) {
+        msg[0] != CTRL_BOT_HOST_LIMITS && msg[0] != CTRL_BOT_HOST_BRAIN_NOTE) {
         return;
     }
     dec = transportControlCodecBodyDecoder((ControlEventType)msg[0]);
@@ -1712,13 +1725,49 @@ static void botHostOnControl(int h, const uint8_t *msg, uint16_t len) {
         hc->packFromCache += evt.u.botHostPackReq.fromCache;
         if (!botHostCodeCustom) {
             /* -bothost-code official: no brain file goes to a host. The
-             * host runs the brain from its install, or not at all. */
+             * host runs a brain from its own install. */
             return;
         }
         hc->packQBrain[hc->packQueue] = (uint8_t)b;
         memcpy(hc->packQBits[hc->packQueue], evt.u.botHostPackReq.bits,
                sizeof(hc->packQBits[0]));
         hc->packQueue++;
+        return;
+    }
+    if (evt.type == CTRL_BOT_HOST_BRAIN_NOTE) {
+        /* Release mode: the brain the host runs for one brain of the list.
+         * Only the host's own note, only for the current list, and only
+         * when the server sends no code: with custom code a host runs the
+         * server's brain or none. The name goes to every lobby, so it must
+         * be a brain folder's name, or empty with NONE. */
+        const char *name = evt.u.botHostBrainNote.brain;
+        uint8_t status = evt.u.botHostBrainNote.status;
+        int b = evt.u.botHostBrainNote.serverBrain;
+        if (evt.u.botHostBrainNote.idx != BOT_HOST_BRAIN_NOTE_IDX_SELF ||
+            botHostCodeCustom ||
+            evt.u.botHostBrainNote.gen != udpServer.brainManifestGen ||
+            b >= udpServer.brainManifest.brainCount ||
+            (status == BOT_HOST_BRAIN_NOTE_NONE ? name[0] != '\0'
+                                                : !brainSyncNameSafe(name))) {
+            return;
+        }
+        if ((!hc->brainNoteHave[b] || hc->brainNote[b] != status ||
+             strcmp(hc->brainNoteName[b], name) != 0) &&
+            b == botHostDefaultBrain(botHostSim)) {
+            fprintf(stderr, "[bothost] Bot Host \"%s\": %s\n", hc->name,
+                    status == BOT_HOST_BRAIN_NOTE_SAME
+                        ? "runs the server's brain, the same as its install"
+                    : status == BOT_HOST_BRAIN_NOTE_DIFFERS
+                        ? "runs its installed copy of the server's brain, a "
+                          "different version"
+                    : status == BOT_HOST_BRAIN_NOTE_MISSING
+                        ? "does not have the server's brain installed; it "
+                          "runs its own default brain"
+                        : "has no brain installed; it runs no bot");
+        }
+        hc->brainNoteHave[b] = true;
+        hc->brainNote[b] = status;
+        SDL_strlcpy(hc->brainNoteName[b], name, sizeof(hc->brainNoteName[b]));
         return;
     }
     if (evt.type == CTRL_BOT_HOST_LIMITS) {
@@ -1751,6 +1800,9 @@ static void botHostOnControl(int h, const uint8_t *msg, uint16_t len) {
         hc->limCeil = evt.u.botHostLimits.ceiling;
         hc->limReserve = evt.u.botHostLimits.reserve;
         hc->limLess = evt.u.botHostLimits.less;
+        /* A new reserve during a game: the next raise or step down uses
+         * it. The rest of the place's dynamic state stays. */
+        botHostOvr[h + 1].reservePct = (double)botHostDynReserve(h + 1);
         return;
     }
     if (evt.type == CTRL_BOT_HOST_CPU_FREE) {
@@ -1798,7 +1850,7 @@ static void botHostOnControl(int h, const uint8_t *msg, uint16_t len) {
         if (botHostSlotFloorRefuses((int)evt.u.botHostSlots.slots,
                                     botHostFloor[h + 1],
                                     (int)hc->slots)) {
-            /* The host's own Max slots, not a lobby command: there is
+            /* The host's own Max bots, not a lobby command: there is
              * nothing to refuse, since the host may also leave. The bots
              * over its slots stay until a place has room for them (a 0
              * gives them all back below). The lobby box does not offer
@@ -1813,7 +1865,7 @@ static void botHostOnControl(int h, const uint8_t *msg, uint16_t len) {
         hc->slots = evt.u.botHostSlots.slots;
         {
             /* 0 slots: the host gives every bot back at once, as when it
-             * leaves (a player set Max slots 0 on their own Bot Host row).
+             * leaves (a player set Max bots 0 on their own Bot Host row).
              * The host stays connected, so it takes bots again when it
              * offers slots again. A lower Max above 0 moves the bots over
              * it by the spread, to a place with room. */
@@ -2209,20 +2261,24 @@ static void botHostFillCpu(int h, uint8_t cpu, ControlEvent *evt) {
 }
 
 /* The free CPU percent place i (0: the server, h + 1: Bot Host h) tries
- * to keep: a player's computer -bothost-client-reserve-pct, a Bot Host
- * program its --cpu-reserve, else -bothost-raise-reserve-pct. */
+ * to keep: the reserve the host sent (a Bot Host program's --cpu-reserve,
+ * or the Keep CPU free a player picked for their own computer), else a
+ * player's computer -bothost-client-reserve-pct, else
+ * -bothost-raise-reserve-pct (botHostReserveFor). */
 static int botHostDynReserve(int i) {
     const BotHostConn *hc;
-    if (i <= 0) return botHostDynRaiseReserve;
-    hc = &udpServer.botHosts[i - 1];
-    if (hc->playerHost) return botHostDynClientReserve;
-    if (hc->limHave && hc->limReserve != BOT_HOST_LIMIT_NONE) {
-        return hc->limReserve;
+    if (i <= 0) {
+        return botHostDynOwnReserve >= 0 ? botHostDynOwnReserve
+                                         : botHostDynRaiseReserve;
     }
-    return botHostDynRaiseReserve;
+    hc = &udpServer.botHosts[i - 1];
+    return botHostReserveFor(hc->playerHost, hc->limHave,
+                             hc->limReserve == BOT_HOST_LIMIT_NONE
+                                 ? -1 : (int)hc->limReserve,
+                             botHostDynClientReserve, botHostDynRaiseReserve);
 }
 
-/* CTRL_BOT_HOST_ROW_LIMITS of Bot Host h: its Max slots (what it offers),
+/* CTRL_BOT_HOST_ROW_LIMITS of Bot Host h: its Max bots (what it offers),
  * its reserve, and the slots its CPU estimate says fit. */
 static void botHostFillRowLimits(int h, ControlEvent *evt) {
     const BotHostConn *hc = &udpServer.botHosts[h];
@@ -2242,6 +2298,25 @@ static void botHostFillRowLimits(int h, ControlEvent *evt) {
     /* The host brain's "less capacity" top, for the box's amber band. */
     evt->u.botHostRowLimits.less =
         hc->limHave && hc->limLess <= MAX_TANKS ? hc->limLess : 0u;
+}
+
+/* CTRL_BOT_HOST_BRAIN_NOTE of Bot Host h for the lobby: the brain its
+ * host runs for the server's default brain in release mode. False when the
+ * host sent no note (an older host, or a server with custom code). */
+static bool botHostFillRowBrainNote(int h, ControlEvent *evt) {
+    const BotHostConn *hc = &udpServer.botHosts[h];
+    int b = botHostDefaultBrain(botHostSim);
+    if (!hc->connected || b < 0 || !hc->brainNoteHave[b] ||
+        botHostCodeCustom) {
+        return false;
+    }
+    memset(evt, 0, sizeof(*evt));
+    evt->type = CTRL_BOT_HOST_BRAIN_NOTE;
+    evt->u.botHostBrainNote.idx = (uint8_t)h;
+    evt->u.botHostBrainNote.status = hc->brainNote[b];
+    SDL_strlcpy(evt->u.botHostBrainNote.brain, hc->brainNoteName[b],
+                sizeof(evt->u.botHostBrainNote.brain));
+    return true;
 }
 
 /* A lobby row event goes on the sim's control bus, as the other lobby
@@ -2344,7 +2419,7 @@ static void botHostBroadcastRows(void) {
             }
         }
         if (h < MAX_BOT_HOSTS) {
-            /* The row's Max slots, reserve and fit, when they change. */
+            /* The row's Max bots, reserve and fit, when they change. */
             if (!evt.u.botHostStatus.connected) {
                 botHostRowLimitsSentHave[h] = false;
             } else {
@@ -2358,6 +2433,22 @@ static void botHostBroadcastRows(void) {
                     botHostRowLimitsSent[h] = le;
                     botHostPublishRow(&le);
                 }
+            }
+        }
+        if (h < MAX_BOT_HOSTS) {
+            /* The brain the row's host runs (release mode), when it
+             * changes. */
+            ControlEvent ne;
+            if (!evt.u.botHostStatus.connected ||
+                !botHostFillRowBrainNote(h, &ne)) {
+                botHostRowBrainSentHave[h] = false;
+            } else if (!botHostRowBrainSentHave[h] ||
+                       memcmp(&ne.u.botHostBrainNote,
+                              &botHostRowBrainSent[h].u.botHostBrainNote,
+                              sizeof(ne.u.botHostBrainNote)) != 0) {
+                botHostRowBrainSentHave[h] = true;
+                botHostRowBrainSent[h] = ne;
+                botHostPublishRow(&ne);
             }
         }
         if (h < MAX_BOT_HOSTS) {
@@ -2478,6 +2569,10 @@ void serverEnumBotHostRows(void (*deliver)(void *, const ControlEvent *),
         {
             ControlEvent be;
             if (botHostFillRecBytes(h, &be)) deliver(deliverCtx, &be);
+        }
+        {
+            ControlEvent ne;
+            if (botHostFillRowBrainNote(h, &ne)) deliver(deliverCtx, &ne);
         }
     }
     {
@@ -2638,6 +2733,16 @@ static int botHostManifestIndex(const char *brain) {
     return -1;
 }
 
+/* The index in the manifest of the server's default brain, the one a bot
+ * given no other brain runs; -1 when there is none. */
+static int botHostDefaultBrain(const ServerSim *sim) {
+    char brain[BOT_HOST_BRAIN_NAME_LEN];
+    const char *path = sim != NULL ? serverSimGetBotBrainPath(sim) : NULL;
+    if (path == NULL || path[0] == '\0') return -1;
+    serverBotHostBrainName(path, brain, sizeof(brain));
+    return botHostManifestIndex(brain);
+}
+
 /* What decides where a seat may run (bot_host_guard.h), worked out once:
  * its brain's index in the manifest, whether its view is culled, and
  * whether its init arg and table are on the list a player's official-only
@@ -2767,9 +2872,11 @@ static bool botHostOfficialOnly(int h) {
 /* True when a seat with info may run on Bot Host h: a bot with an unculled
  * view runs on a player's computer only when that host said it takes one
  * (BRAIN_PACK_CAP_FULL_MAP; a host that has not sent its caps yet, or an
- * older host, has not); a host that runs only official
- * brains takes a bot only when its install holds the bot's brain; and a
- * player's official-only host takes only the init tokens on the list. */
+ * older host, has not); a host that runs only official brains takes a bot
+ * only when its install holds the bot's brain, or the bot runs the server's
+ * default brain and the host said it runs its own installed brain for it;
+ * and a player's official-only host takes only the init tokens on the
+ * list. */
 static bool botSeatFitsHost(const BotSeatFitInfo *info, int h) {
     const BotHostConn *hc;
     BotHostSeatFit fit;
@@ -2783,6 +2890,14 @@ static bool botSeatFitsHost(const BotSeatFitInfo *info, int h) {
                        hc->brainInPlace[info->brain];
     fit.tokensAllowed = info->tokensAllowed;
     fit.fullMapOk = (hc->caps & BRAIN_PACK_CAP_FULL_MAP) != 0;
+    /* Release mode: the host's own installed brain may stand in for the
+     * server's default brain only. */
+    fit.defaultBrain = info->brain >= 0 &&
+                       info->brain < BRAIN_SYNC_MAX_BRAINS &&
+                       info->brain == botHostDefaultBrain(botHostSim);
+    fit.runsInstalled = !botHostCodeCustom && fit.defaultBrain &&
+                        hc->brainNoteHave[info->brain] &&
+                        hc->brainNote[info->brain] != BOT_HOST_BRAIN_NOTE_NONE;
     return botHostSeatMayRunOn(&fit);
 }
 
@@ -4297,6 +4412,7 @@ void serverBotHostsReset(void) {
     memset(botHostRecBytesSentHave, 0, sizeof(botHostRecBytesSentHave));
     memset(botHostRowSlotsSentHave, 0, sizeof(botHostRowSlotsSentHave));
     memset(botHostRowLimitsSentHave, 0, sizeof(botHostRowLimitsSentHave));
+    memset(botHostRowBrainSentHave, 0, sizeof(botHostRowBrainSentHave));
     memset(botHostMachine, 0, sizeof(botHostMachine));
     for (h = 0; h < MAX_BOT_HOSTS; h++) botHostMachine[h].other = -1;
     memset(botHostMachineKnown, 0, sizeof(botHostMachineKnown));
@@ -4452,7 +4568,7 @@ static int botHostServerSlots(ServerSim *sim) {
         }
     }
     if (serverSimGetServerBotSlots(sim) >= 0) {
-        /* The lobby's Server bot slots: a change counts at once. */
+        /* The lobby's Server max bots: a change counts at once. */
         botHostSrvSlots.known = serverSimGetServerBotSlots(sim);
         botHostSrvSlots.knownFrom = serverSimIsServerBotSlotsLocked(sim)
                         ? "-botcapacity" : "the lobby's Server bot slots";
@@ -5031,7 +5147,7 @@ static void botHostDynSetup(BotHostPlaceHost *hosts, int gameBots) {
             }
             /* A Bot Host program offers its --slots-max; its chosen limit
              * is its --slots (its start), or the row's override. A
-             * player's computer offers its Max slots, already chosen. */
+             * player's computer offers its Max bots, already chosen. */
             if (capOn && !hc->playerHost &&
                 hc->limStart != BOT_HOST_LIMIT_NONE &&
                 hc->slotOvr.override < 0 && hc->limStart < ceiling) {
@@ -5613,6 +5729,13 @@ void transportUdpServerSetBotHostDynamic(const BotHostDynamicFlags *f) {
     }
 }
 
+void transportUdpServerSetOwnReserve(int pct) {
+    botHostDynOwnReserve = pct < 0 ? 0 : pct > 100 ? 100 : pct;
+    /* A new value during a game: the server's next raise or step down
+     * uses it, as for a player's computer. */
+    botHostOvr[0].reservePct = (double)botHostDynOwnReserve;
+}
+
 void transportUdpServerSetBotHostSpreadEven(bool on) {
     botHostSpreadEven = on;
     if (on) {
@@ -6016,7 +6139,7 @@ static void botHostPlaceStep(ServerSim *sim, ServerState st) {
      * the free CPU check on the table the spread uses. Only while the game
      * runs: in the lobby no bot thinks, so there is no reading to judge, and
      * the lobby fills each host up to its slots (the CPU test, the
-     * override, the same-computer groups and Max slots already set
+     * override, the same-computer groups and Max bots already set
      * those). */
     memcpy(raw, hosts, sizeof(raw));
     /* A place whose slots just went down below its bots: its extra bots
@@ -6239,6 +6362,21 @@ void serverBotHostMachineKnownForTest(int h) {
 bool serverBotHostSeatMayRunForTest(ServerSim *sim, int s, int h) {
     if (s < 0 || s >= MAX_TANKS) return false;
     return botSeatHostMayRun(sim, s, h);
+}
+
+void serverBotHostControlForTest(ServerSim *sim, int h,
+                                 const ControlEvent *evt) {
+    uint8_t msg[512];
+    size_t len = 0;
+    ControlEncodeBodyFn enc = transportControlCodecBodyEncoder(evt->type);
+    if (h < 0 || h >= MAX_BOT_HOSTS || enc == NULL ||
+        enc(evt, NULL, msg + 3, sizeof(msg) - 3, &len) != ENCODE_OK) {
+        return;
+    }
+    botHostSim = sim;
+    msg[0] = (uint8_t)evt->type;
+    packU16(msg + 1, (uint16_t)len);
+    botHostOnControl(h, msg, (uint16_t)(len + 3));
 }
 
 unsigned serverBotHostFitBuilds(void) {

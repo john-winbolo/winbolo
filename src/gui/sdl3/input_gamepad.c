@@ -216,7 +216,7 @@ void inputGamepadBindingsResetDefaults(GamepadBindings *out) {
     out->b[i].pri = kNone;
     out->b[i].sec = kNone;
   }
-  /* Default layout (Andrew's controller scheme): used when no saved or
+  /* Default layout: used when no saved or
      cloud-synced bindings exist.  Triggers drive Fire-adjacent verbs (LT mine,
      RT build cursor), face buttons cover build type + fire, shoulders adjust
      gunsight range, and the D-pad handles views / chat. */
@@ -638,9 +638,8 @@ bool inputGamepadReadPhoto(GamepadPhoto *out) {
   return true;
 }
 
-/* Path B only for V1.  Phase 7B will translate Path A's
-   ESteamInputType to a glyph atlas selector via a separate lookup;
-   no need to forge an SDL_GamepadType here. */
+/* Path B only.  Path A's controller is an ESteamInputType and is not
+   turned into an SDL_GamepadType here. */
 SDL_GamepadType inputGamepadGetActiveType(void) {
   return s_activeType;
 }

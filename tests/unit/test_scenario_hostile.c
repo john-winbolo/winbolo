@@ -708,7 +708,7 @@ int run_scenario_hostile_string_metatable_rewrite(void) {
  * the answer and adds one — about ten VM instructions on either VM, since the
  * C side of the row is not counted by the hook. 1024 turns are then about
  * 10,000 instructions, a hundredth of the call's budget, so the loop always
- * finishes and it is the funnel that says no. A loop of the plan's hundred
+ * finishes and it is the funnel that says no. A loop of a hundred
  * thousand turns would be a million instructions at that rate, and the
  * budget rather than the funnel would stop it. */
 #define HF_FLOOD (SCN_OPS_PER_TICK * 4)

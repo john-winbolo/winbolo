@@ -641,7 +641,7 @@ typedef struct UdpServerClient {
     uint8_t pingKickStrikes;     /* consecutive pings >= kick threshold */
     bool    pingWarned;          /* warning already sent this streak */
     uint16_t lastEnforcedPingMs; /* pingMs value last time enforcement ran */
-    bool    nameStickySuffix;    /* Phase 5: server-renamed by verified-priority
+    bool    nameStickySuffix;    /* server-renamed by verified-priority
                                   * collision; keep the suffixed name for the
                                   * rest of the session.  Cleared on disconnect. */
     /* Provisional-claim bookkeeping: set when a will-authenticate joiner
@@ -1008,6 +1008,12 @@ typedef struct {
 void transportUdpServerSetBotHostOverrun(const BotHostOverrunFlags *f);
 /* Dynamic bot slots: BotHostDynamicFlags (bot_host_machine.h). */
 void transportUdpServerSetBotHostDynamic(const BotHostDynamicFlags *f);
+/* The free CPU percent the server keeps for its own bots, in place of
+ * -bothost-raise-reserve-pct (0 to 100; other values are clamped). A
+ * client that hosts the game in its own process sets it from the host's
+ * Keep CPU free box. Bot Host programs keep -bothost-raise-reserve-pct.
+ * Call with the server mutex held. */
+void transportUdpServerSetOwnReserve(int pct);
 /* Writes what the placement measured and chose into the round log (.wbv)
  * as log_BotHostData records (bothost_record.h). Off by default. */
 void transportUdpServerSetBotHostRecord(bool on);
@@ -1025,8 +1031,10 @@ void transportUdpServerSetBotHostSpreadEven(bool on);
 void transportUdpServerSetBotHostEnforceServerLimit(bool on);
 /* -bothost-code official|custom. Official (false, the default): the
  * server sends no brain file to any Bot Host and places a bot only on a host
- * whose install holds its brain, file for file. Custom (true): hosts
- * download the server's brain files, as before. */
+ * whose install holds its brain, file for file, or, for a bot of the
+ * server's default brain, on a host that runs its own installed brain for it
+ * (CTRL_BOT_HOST_BRAIN_NOTE). Custom (true): hosts download the server's
+ * brain files. */
 void transportUdpServerSetBotHostCode(bool custom);
 /* -bothost-nomove: no bot moves between places while a game runs; each bot
  * is placed once (BotHostNoMove in bot_host_link.h). Off by default. */
@@ -1040,7 +1048,7 @@ bool transportUdpServerAddBotHostSlots(const char *arg, char *err,
 /* The lobby's slot override of Bot Host row `row` (LST_BOT_HOST_SLOTS):
  * value 0 up to the slots the host reports, or 0xFF for none; player is
  * the player who set it. Only for a player's own host, by that player: a
- * dedicated host's Max slots is its own --slots-max. */
+ * dedicated host's Max bots is its own --slots-max. */
 enum {
     BOT_HOST_SLOT_SET_OK = 0,
     BOT_HOST_SLOT_SET_LOCKED,    /* -bothost-slots locks the row */

@@ -665,10 +665,9 @@ static int scnLuaNumStarts(lua_State *L) {
     return 1;
 }
 
-/* serverSimGetStartInfo rather than serverSimGetStart, which Appendix E
- * names: the two read the same start and only the first carries the flag
- * that tells a live slot from one a removal left behind, which is what the
- * nil above is. */
+/* serverSimGetStartInfo rather than serverSimGetStart: the two read the same
+ * start and only the first carries the flag that tells a live slot from one a
+ * removal left behind, which is what the nil above is. */
 static int scnLuaStart(lua_State *L) {
     const ScnLuaCtx   *c = scnCtx(L);
     ServerSimStartInfo info;

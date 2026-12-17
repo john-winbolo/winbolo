@@ -438,7 +438,7 @@ static CmdResult applyCommandInner(ServerSim *sim, int senderSlot,
     }
     case CMD_LOBBY_SETTING: {
         const CmdLobbySetting *p = &cmd->u.lobbySetting;
-        /* The Server bot slots: in the lobby and while a game runs, by the
+        /* The Server max bots: in the lobby and while a game runs, by the
            players who may change the other settings. It is about the
            server, so it leaves the ready marks alone. A lower value during
            a game moves only bots that may move (and none with
@@ -948,8 +948,8 @@ static CmdResult applyCommandInner(ServerSim *sim, int senderSlot,
         }
         /* The game bot limit: the bots this server runs in its own
          * process (the CPU speed test, -botcapacity or the lobby's Server
-         * bot slots) plus the slots of each Bot Host that runs bots. Past
-         * it is a warning only (the lobby's Server bot slots box): the add
+         * max bots) plus the slots of each Bot Host that runs bots. Past
+         * it is a warning only (the lobby's Server max bots box): the add
          * goes on. It holds every add while the test runs and no host has
          * a slot. The client greys its button then too, from the lobby
          * settings; this is for a client that has not heard it yet.

@@ -237,7 +237,7 @@ typedef struct {
     /* Path to open after unsaved-changes modal (for recent files) */
     char   pendingOpenPath[ME_PATH_MAX];
 
-    /* --- Phase 3: Terrain painting tools --- */
+    /* --- Terrain painting tools --- */
 
     /* Active terrain index (into meTerrainEntries[]) */
     int   activeTerrainIdx;
@@ -317,7 +317,7 @@ typedef struct {
     /* Undo/redo */
     UndoStack undoStack;
 
-    /* --- Phase 5: Object placement and selection --- */
+    /* --- Object placement and selection --- */
 
     /* Object selection */
     int   selectedObjKind;   /* ME_SEL_NONE / ME_SEL_BASE / ME_SEL_PILL / ME_SEL_START */
@@ -335,7 +335,7 @@ typedef struct {
     char  statusMessage[128];
     Uint64 statusMessageTime;
 
-    /* --- Phase 6: Minimap and navigation --- */
+    /* --- Minimap and navigation --- */
 
     /* Minimap */
     SDL_Texture *minimapTex;
@@ -348,12 +348,12 @@ typedef struct {
     /* Go To Coordinates dialog */
     bool openGotoDialog;
 
-    /* --- Phase 7: Validation --- */
+    /* --- Validation --- */
     ValidateResult lastValidation;
     bool showValidationPanel;
     bool validationErrorModalOpen;
 
-    /* --- Phase 11: Map generation --- */
+    /* --- Map generation --- */
     bool showGenerateDialog;
     bool generateSelectionScope;
     MapGenConfig genConfig;

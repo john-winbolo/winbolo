@@ -1,14 +1,13 @@
 /* Tier-1 fuzz target — the bounded wire-record parsers.
  *
  * Feeds attacker-controlled bytes straight into every generated `unpack*`
- * codec (the single bounds-checked path that Cluster A's codegen produced)
+ * codec (the single bounds-checked path for those records)
  * plus `commandCodecDecode`. Each of these takes an explicit `avail`/`len`
  * bound, so they are safe to call with an arbitrary buffer: AddressSanitizer
  * turns any read past `size` into a hard abort with the triggering bytes.
  *
- * This is the lowest-friction half of hardening plan §1.2 and doubles as the
- * architecture plan's A.5 differential guard — it exercises the generated
- * unpack output rather than the retired hand-rolled offset arithmetic.
+ * It exercises the generated unpack output, not the hand-rolled offset
+ * arithmetic that output replaced.
  *
  * `unpackGameEvent` is the variable-length residue codegen left hand-written;
  * it now takes an `avail` bound (a truncated trailing event used to over-read

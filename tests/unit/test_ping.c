@@ -297,7 +297,7 @@ int run_ping_pie_slices(void) {
                       "slice %d kind mismatch", i);
     }
 
-    /* The order Andrew asked for: Caution at the top, then clockwise. */
+    /* The order: Caution at the top, then clockwise. */
     UT_ASSERT(kPingPieSlices[0] == PING_KIND_CAUTION);
     UT_ASSERT(kPingPieSlices[1] == PING_KIND_ASSIST);
     UT_ASSERT(kPingPieSlices[2] == PING_KIND_ATTACK);

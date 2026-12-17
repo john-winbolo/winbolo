@@ -11,8 +11,6 @@
  *     threaded); later calls are a single registry rawget.
  *   - lua_isinteger (5.3): approximate as "a number with no fractional part".
  *   - LUA_EXTRASPACE: some code may reference the size; define it.
- *
- * This is part of the experimental lua-jit branch — see docs/luajit-port.md.
  */
 #ifndef WINBOLO_LUAJIT_COMPAT_H
 #define WINBOLO_LUAJIT_COMPAT_H

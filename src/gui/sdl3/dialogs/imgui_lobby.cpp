@@ -504,6 +504,9 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
 
     /* A CPU speed test that has ended gives its result to the brains. */
     lobbyCpuSpeedPoll();
+    /* A game this client hosts: its server's bot capacity, which the
+       Server max bots row shows (gameFrontPollHostedBotCapacity). */
+    gameFrontPollHostedBotCapacity();
     /* The saved mutes, applied to whoever holds each slot. The blocking
        lobby runs its own loop and never reaches the game's pump, which makes
        the same call, so it is made here for both hosts. */
@@ -2792,7 +2795,7 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
             lobbyChooser()->focusedOnce = false;
         }
 
-        /* Map chooser sub-window (Phase 1). Rendered after the main
+        /* Map chooser sub-window. Rendered after the main
          * lobby End() so it's a top-level ImGui window that the user
          * can drag around freely. Only renders when s_chooser.open is
          * true, set by the "Choose Map" button on the Map tab.

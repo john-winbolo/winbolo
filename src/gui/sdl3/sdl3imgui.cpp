@@ -11526,13 +11526,8 @@ static void renderAllianceRequest(ClientSim *cs) {
 }
 
 /* -------------------------------------------------------
- * Gamepad binding helpers — orphaned from their original host
- * popup (renderKeySetupModal, removed when main moved the in-game
- * Key Setup popup to imgui_keysetup.cpp:imguiKeySetupRenderInGamePopup).
- * Kept here so a follow-up commit can hook them into the new popup
- * to restore controller rebinding UI.  The keyboard-side scaffolding
- * (keySetupRow, keySetupFieldPtr, keySetupScancodeLabel) is gone with
- * the popup; its replacement lives in imgui_keysetup.cpp.
+ * Gamepad binding helpers.  gamepadSetupRow has no caller: the
+ * controller tab in imgui_keysetup.cpp does this job.
  * ------------------------------------------------------- */
 
 /* Returns a stable short label for the binding's button/axis using

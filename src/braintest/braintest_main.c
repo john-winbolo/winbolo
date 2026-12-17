@@ -258,8 +258,7 @@ typedef struct {
 
     /* Goal info for scrubber tick markers. The scrubber detects
      * replan ticks by diffing consecutive frames' goal info, so no
-     * explicit wasReplan flag — this branch's BrainGoalInfo doesn't
-     * carry one. */
+     * explicit wasReplan flag — BrainGoalInfo doesn't carry one. */
     BrainGoalInfo goalInfo;
     bool          goalInfoValid;
 
@@ -4988,8 +4987,7 @@ static void renderControlBar(BrainTestApp *app, int screenW, int screenH) {
     SDL_RenderLine(app->renderer, L.trackL, L.trackY, fillX, L.trackY);
 
     /* Goal-change tick markers (yellow vertical lines). Detected by
-     * diffing consecutive frames' goalInfo — simpler than the
-     * optimize branch which had an explicit wasReplan flag. */
+     * diffing consecutive frames' goalInfo. */
     SDL_SetRenderDrawColor(app->renderer, 255, 220, 50, 200);
     for (int i = 1; i < app->recording.count; i++) {
         if (!app->recording.frames[i].goalInfoValid) continue;

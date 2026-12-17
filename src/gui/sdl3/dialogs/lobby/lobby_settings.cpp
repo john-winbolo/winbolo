@@ -1276,6 +1276,21 @@ void lobbySettingsPostGameEdge(bool showLastRound) {
     s_settings.prevShowLastRound = showLastRound;
 }
 
+bool lobbyServerBotsEditable(ClientSim *cs, int myPlayerNum) {
+    ClientServerBotSlots sb;
+    const bool botsHere = !clientSimIsUdpTransport(cs);
+    if (clientSimIsSpectator(cs)) return false;
+    if (botsHere ? !lobbyLocalBotSlots(cs, &sb)
+              : !clientSimGetServerBotSlots(cs, &sb)) {
+        return false;
+    }
+    if (sb.locked) return false;
+    return lobbyIsHost(cs, myPlayerNum) || clientSimGetLobbyOpenHost(cs) ||
+           (myPlayerNum >= 0 && myPlayerNum < MAX_TANKS &&
+            (clientSimGetLobbySlot(cs, (BYTE)(myPlayerNum))->clientFlags &
+             PLAYER_FLAG_ADMIN));
+}
+
 void lobbyRenderGameSettingsPanel(ClientSim *cs,
                                     int myPlayerNum, float s) {
     const bool spectator = clientSimIsSpectator(cs);
@@ -1379,7 +1394,7 @@ static const char *lobbySlotsBandTip(int band, bool haveLess,
     return band == SLOTS_BAND_LESS ? lessTip : limitedTip;
 }
 
-/* The Server bot slots row: how many bots the server runs in its own
+/* The Server max bots row: how many bots the server runs in its own
  * process. Values above the CPU test's recommendation show in their
  * capacity band's colour, in the list and on the closed box, with a
  * mouse-over warning. Read-only for a player who may not change the other
@@ -1494,7 +1509,7 @@ void lobbySlotFloorTip(char *out, size_t outLen, bool server, int bots,
  * for this computer (lobbyLocalBotSlots), with the brain's answer as the
  * recommendation. The box's mouse-over also carries the Add Bot capacity
  * warning (lobbyAddBotWarning): past the capacity Add Bot stays on. */
-static void lobbyRenderServerBotSlotsRow(ClientSim *cs, bool mayEdit) {
+void lobbyRenderServerBotSlotsRow(ClientSim *cs, bool mayEdit) {
     ClientServerBotSlots sb;
     const bool botsHere = !clientSimIsUdpTransport(cs);
     if (botsHere ? !lobbyLocalBotSlots(cs, &sb)
@@ -1545,7 +1560,7 @@ static void lobbyRenderServerBotSlotsRow(ClientSim *cs, bool mayEdit) {
         SDL_strlcpy(overTip, both, sizeof(overTip));
     }
 
-    /* "Server bot slots:", with the colon added here as the Visibility
+    /* "Server max bots:", with the colon added here as the Visibility
      * row does, so the lang string stays the bare name. */
     char label[96];
     SDL_snprintf(label, sizeof(label), "%s:",

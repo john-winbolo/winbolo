@@ -988,8 +988,8 @@ void mac_menubar_install(struct SDL_Window *win, void *clientSim) {
     /* Edit menu — mirrors the ImGui Edit menu (renderMenuBar() in
      * sdl3imgui.cpp). Titles are localized via langGetText so the native
      * menu tracks the in-window menu across all 17 supported languages.
-     * State sync (checkmarks / disabled state) is intentionally not done
-     * here — that lands in a later phase. */
+     * State sync (checkmarks / disabled state) is done by
+     * mac_menubar_refresh, not here. */
     NSMenuItem *editItem = [mainMenu addItemWithTitle:LANG_STR(STR_MENU_EDIT) action:nil keyEquivalent:@""];
     NSMenu *editMenu = [[NSMenu alloc] initWithTitle:LANG_STR(STR_MENU_EDIT)];
     [editItem setSubmenu:editMenu];
@@ -1120,8 +1120,8 @@ void mac_menubar_install(struct SDL_Window *win, void *clientSim) {
     /* WinBolo menu — game-state toggles and player commands. Mirrors the
      * ImGui WinBolo menu in renderMenuBar(). The in-window Settings entry
      * is intentionally dropped here — App > Preferences (⌘,) opens the
-     * same panel. State sync (checkmarks for the toggles) lands in a
-     * later phase; for now items render unchecked regardless of state. */
+     * same panel. State sync (checkmarks for the toggles) is
+     * done by mac_menubar_refresh. */
     NSMenuItem *winBoloItem = [mainMenu addItemWithTitle:LANG_STR(STR_MENU_WINBOLO) action:nil keyEquivalent:@""];
     NSMenu *winBoloMenu = [[NSMenu alloc] initWithTitle:LANG_STR(STR_MENU_WINBOLO)];
     [winBoloItem setSubmenu:winBoloMenu];

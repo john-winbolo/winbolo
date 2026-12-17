@@ -1,5 +1,5 @@
 /*
- * A Bot Host's slots: Max slots, the offer, and the same-computer stop
+ * A Bot Host's slots: Max bots, the offer, and the same-computer stop
  * (bothost_optout.h).
  */
 #include <stdio.h>
@@ -30,7 +30,7 @@ void botHostMaxFormat(int max, char *out, size_t outSize) {
 }
 
 int serverBotSlotsParse(const char *text) {
-    /* The same text rule as Max slots, with no pick for "Auto". */
+    /* The same text rule as Max bots, with no pick for "Auto". */
     int v = botHostMaxParse(text);
     if (v < 0) return SERVER_BOT_SLOTS_AUTO;
     return v > SERVER_BOT_SLOTS_TOP ? SERVER_BOT_SLOTS_TOP : v;
@@ -68,6 +68,27 @@ int botHostMaxOffer(int ceiling, int start, bool hello) {
     if (hello) return ceiling;
     if (start < 0) start = 0;
     return start < ceiling ? start : ceiling;
+}
+
+int botHostReserveClamp(int pct) {
+    if (pct < BOT_HOST_RESERVE_MIN) return BOT_HOST_RESERVE_MIN;
+    if (pct > BOT_HOST_RESERVE_MAX) return BOT_HOST_RESERVE_MAX;
+    /* To the nearest step, a half step going up. */
+    pct = (pct + BOT_HOST_RESERVE_STEP / 2) / BOT_HOST_RESERVE_STEP *
+          BOT_HOST_RESERVE_STEP;
+    return pct > BOT_HOST_RESERVE_MAX ? BOT_HOST_RESERVE_MAX : pct;
+}
+
+int botHostReserveParse(const char *text) {
+    long v = 0;
+    const char *p = text;
+    if (p == NULL || *p == '\0') return 0;
+    while (*p >= '0' && *p <= '9') {
+        if (v < 1000) v = v * 10 + (*p - '0');
+        p++;
+    }
+    if (p == text || *p != '\0') return 0;
+    return botHostReserveClamp((int)v);
 }
 
 void botHostRunJoin(BotHostRun *r) {

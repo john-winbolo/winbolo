@@ -15,12 +15,12 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-/* The dedicated server's host bot capacity - see server_bot_capacity.h.
+/* A server's host bot capacity - see server_bot_capacity.h.
  *
- * A small state machine, stepped by serverBotCapacityPoll on the tick
- * thread:
+ * A small state machine, stepped by serverBotCapacityPoll (WinBoloDS on its
+ * tick thread, the client on its main thread):
  *   IDLE       - nothing known yet. Reads the stored result once. With none
- *                stored, starts the test the first tick the server is in its
+ *                stored, starts the test the first poll the server is in its
  *                lobby.
  *   TESTING    - the CPU speed test runs on its own threads. The game
  *                starting stops it (CANCELLING); a finished test is read
@@ -28,7 +28,7 @@
  *   CANCELLING - waits for the stopped test's threads, then back to IDLE,
  *                so the next lobby tries again.
  *   QUERY      - a worker thread loads the bot brain to ask Brain.capacity
- *                (a brain load is too slow for the tick thread).
+ *                (a brain load is too slow for the polling thread).
  *   DONE       - the sim has its number.
  * The sim reads MEASURING through TESTING and QUERY, so a lobby Add Bot
  * waits for the number; NONE (no cap) when there is no result. */
@@ -136,7 +136,7 @@ void serverBotCapacityInit(ServerSim *sim, int override) {
     }
     fprintf(stderr, "Bot capacity: override %d (-botcapacity)\n", override);
     sbcSetSim(sim, override);
-    /* The lobby's Server bot slots show it, and no player may change it. */
+    /* The lobby's Server max bots show it, and no player may change it. */
     threadsWaitForMutex();
     serverSimLockServerBotSlots(sim, override);
     threadsReleaseMutex();
