@@ -139,6 +139,10 @@ BOLO_STATIC_ASSERT(BOT_POOL_MAX_SERVERS == BOT_HOST_MAX_SERVERS,
                    bot_pool_server_places_drift);
 BOLO_STATIC_ASSERT(BOT_POOL_MAX_ROWS >= BOT_HOST_MAX_SERVERS,
                    bot_pool_update_rows_drift);
+/* A server's place number names its brain stage folders (brainSyncStageDir):
+ * a place past the tags could never take a custom brain. */
+BOLO_STATIC_ASSERT(BOT_HOST_MAX_SERVERS <= BRAIN_SYNC_STAGE_TAGS,
+                   bot_host_places_past_stage_tags);
 
 static uint16_t optListenPort  = BOT_HOST_DEFAULT_LISTEN_PORT;
 static int      optSlots       = 4;
@@ -1408,7 +1412,8 @@ static void syncFinishIfDone(HostServer *sv) {
     for (b = 0; b < hs->man.brainCount; b++) {
         if (!hs->staged[b]) continue;
         /* This also checks each file of the brain in its version folder:
-         * read and hashed here, once for each brain that had files staged. */
+         * each is read and hashed here, for each brain that had files
+         * staged. */
         if (!brainSyncCommitStage(hs->root, &hs->man.brains[b],
                                   serverIndex(sv), hs->man.haveSha, &bad)) {
             if (bad >= 0) {
@@ -1423,6 +1428,13 @@ static void syncFinishIfDone(HostServer *sv) {
                     syncSendProgress(sv);
                     return;
                 }
+                fprintf(stderr, "[bothost] the files of brain \"%s\" are not "
+                                "all in place after %d files were asked for "
+                                "again; this host waits for its next brain "
+                                "file list (sent again when it connects "
+                                "again)\n", hs->man.brains[b].name,
+                        BOT_HOST_SYNC_MAX_RETRIES);
+                return;
             }
             fprintf(stderr, "[bothost] the files of brain \"%s\" could not be "
                             "moved into place; this host waits for its next "

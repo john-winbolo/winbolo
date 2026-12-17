@@ -21,7 +21,8 @@
  *      free; a folder without the marker and the recordings are kept.
  *   7. brain_pack_two_transfers: two servers that send the same new
  *      version at once each stage into their own folder; neither removes
- *      the other's files, and a stage that is not whole does not commit.
+ *      the other's files, and a stage that is not whole does not commit;
+ *      a stage folder that cannot be removed does not fail a commit.
  */
 
 #include <stdint.h>
@@ -621,7 +622,8 @@ static uint64_t bp_file_id(const char *cache, const BrainSyncBrain *br, int i) {
  * file in place, drops its stage and replaces nothing. A stage that leaves
  * a file out does not pass its commit, and names the file. Leftover stage
  * folders (the form without a tag, and tags of no transfer running now)
- * are removed; a running transfer's is not. */
+ * are removed; a running transfer's is not. A stage folder that cannot be
+ * removed does not fail a commit whose files are all in place. */
 int run_brain_pack_two_transfers(void) {
     BrainSyncManifest m;
     BrainSyncPlan p;
@@ -738,6 +740,40 @@ int run_brain_pack_two_transfers(void) {
         UT_ASSERT(!brainSyncCommitStage(cache, br, 0, true, &bad));
         UT_ASSERT(bad == 2);
     }
+#ifndef _WIN32
+    /* A stage folder that cannot be removed (here a folder in it that may
+     * not be written) does not fail a commit whose files are all in place:
+     * it stays until the next file list removes it. */
+    {
+        char junk[1200];
+        bool committed, stays;
+        UT_ASSERT(utScratchPath(cache, sizeof(cache), "cache_stuck"));
+        UT_ASSERT(brainSyncPlanPacked(&m, cache, NULL, 0, 0, &p));
+        free(p.need);
+        for (i = 0; i < br->fileCount; i++) {
+            UT_ASSERT(bp_stage(srv, cache, br, 0, i));
+            UT_ASSERT(bp_stage(srv, cache, br, 1, i));
+        }
+        UT_ASSERT(brainSyncCommitStage(cache, br, 0, true, &bad));
+        UT_ASSERT(brainSyncStageDir(stageB, sizeof(stageB), cache, br->name,
+                                    br->version, 1));
+        SDL_snprintf(junk, sizeof(junk), "%s/junk", stageB);
+        UT_ASSERT(bp_write(junk, "f", "x"));
+        UT_ASSERT(chmod(junk, 0555) == 0);
+        committed = brainSyncCommitStage(cache, br, 1, true, &bad);
+        stays = bp_exists(stageB);
+        /* Writable again before any check, so a failure leaves nothing the
+         * scratch cleanup cannot remove. */
+        UT_ASSERT(chmod(junk, 0755) == 0);
+        UT_ASSERT_MSG(committed, "a stage that stays failed the commit (file "
+                      "%d)", bad);
+        UT_ASSERT(stays);
+        UT_ASSERT(bp_version_whole(cache, br));
+        UT_ASSERT(brainSyncPlanPacked(&m, cache, NULL, 1, 0, &p));
+        free(p.need);
+        UT_ASSERT(!bp_exists(stageB));
+    }
+#endif
     brainSyncFree(&m);
     return 0;
 }

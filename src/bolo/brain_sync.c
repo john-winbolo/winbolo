@@ -23,6 +23,7 @@
 #include "brain_sync.h"
 #include "brain_list_internal.h"   /* brainListScan, BRAIN_LIST_PATH_LEN */
 #include "machine_id.h"            /* machineSha256 */
+#include "platform_types.h"        /* BOLO_STATIC_ASSERT */
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -1085,8 +1086,11 @@ bool brainSyncStageDir(char *out, size_t outSz, const char *root,
     return (size_t)SDL_snprintf(out, outSz, "%s.%d.tmp", dir, tag) < outSz;
 }
 
-/* True when name is a stage folder's: 16 hex digits, then ".tmp" (the form
- * before tags: *tag = -1) or "." and a tag then ".tmp". */
+/* liveTags (brainSyncPlanPacked) has one bit for each tag. */
+BOLO_STATIC_ASSERT(BRAIN_SYNC_STAGE_TAGS <= 32, brain_sync_stage_tags_mask);
+
+/* True when name is a stage folder's: 16 hex digits, then ".tmp" (the name
+ * an older host used: *tag = -1) or "." and a tag then ".tmp". */
 static bool stageNameParse(const char *name, int *tag) {
     int i, t = 0, digits = 0;
     const char *p;
@@ -1114,8 +1118,8 @@ static bool stageNameParse(const char *name, int *tag) {
 }
 
 /* Remove the stage folders of a brain, of every version, that no transfer
- * running now uses: the form before tags, tag's own (its earlier list is
- * over), and each tag not in liveTags. */
+ * running now uses: those an older host named without a tag, tag's own
+ * (its earlier list is over), and each tag not in liveTags. */
 static void removeLeftoverStages(const char *root, const char *brain, int tag,
                                  uint32_t liveTags) {
     DirNames *dn;
@@ -1132,7 +1136,8 @@ static void removeLeftoverStages(const char *root, const char *brain, int tag,
             char path[1200];
             int t;
             if (!stageNameParse(dn->names[i], &t)) continue;
-            if (t >= 0 && t != tag && t < 32 && (liveTags & (1u << t))) {
+            if (t >= 0 && t != tag && t < BRAIN_SYNC_STAGE_TAGS &&
+                (liveTags & (1u << t))) {
                 continue;
             }
             if ((size_t)SDL_snprintf(path, sizeof(path), "%s/%s", brainDir,
@@ -1584,8 +1589,11 @@ bool brainSyncCommitStage(const char *root, const BrainSyncBrain *br,
             (void)SDL_RemovePath(to);
             if (!SDL_RenamePath(from, to)) ok = false;
         }
-        if (!moved && !brainSyncRemoveTree(stage)) ok = false;
         if (!ok) return false;
+        /* A stage folder that cannot be removed now (on Windows a file in
+         * it may be open for a moment) does not fail the commit: the check
+         * below decides, and the next file list removes the folder. */
+        if (!moved) (void)brainSyncRemoveTree(stage);
     }
     /* Every file of the brain is in its version folder and is the file
      * the list names. A missing stage folder is no proof: something else

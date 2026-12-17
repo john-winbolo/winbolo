@@ -395,10 +395,11 @@ const char *brainSyncShippedResultText(BrainSyncShippedResult r);
  * of the whole folder when there is no version folder yet, else a move of
  * each file the stage holds that the version folder does not already hold
  * right (another transfer of the version may have put it there first; a
- * file that is right is not replaced), then the stage folder is removed.
+ * file that is right is not replaced), then the stage folder is removed
+ * (a folder that cannot be removed now stays for the next file list).
  * Then every file of br must be in the version folder with its size and
  * hash (and sha when useSha), stage folder or not: this reads and hashes
- * each file once. False when a move fails (*badFile = -1) or a file is
+ * each file of br. False when a move fails (*badFile = -1) or a file is
  * missing or wrong (*badFile = its index in br->files). badFile may be
  * NULL. */
 bool brainSyncCommitStage(const char *root, const BrainSyncBrain *br,
