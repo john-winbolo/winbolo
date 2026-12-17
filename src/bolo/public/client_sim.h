@@ -150,6 +150,9 @@ enum {
     BOT_HOST_REC_STATE_MERGING   = 4
 };
 #define CLIENT_BOT_HOST_NAME_LEN 32
+/* A brain's name on a row (== BOT_HOST_BRAIN_NAME_LEN of control_event.h,
+ * checked in client_sim_control.c). */
+#define CLIENT_BOT_HOST_BRAIN_LEN 64
 typedef struct {
     bool    connected;
     uint8_t state;
@@ -222,6 +225,11 @@ typedef struct {
     uint32_t recSentKiB;
     uint32_t recTotalKiB;
     BotHostRecRate recRate;
+    /* CTRL_BOT_HOST_BRAIN_NOTE: in release mode, the brain the row's host
+     * runs (brainNoteName) and why (BOT_HOST_BRAIN_NOTE_*). SAME (0, also
+     * from an older server or host) shows no line. */
+    uint8_t brainNote;
+    char    brainNoteName[CLIENT_BOT_HOST_BRAIN_LEN];
     char    name[CLIENT_BOT_HOST_NAME_LEN];
 } ClientBotHostRow;
 
@@ -858,6 +866,11 @@ const ClientBotHostRow *clientSimGetBotHostRow(const ClientSim *cs, uint8_t idx)
  * these below that list; without them a host that joins a game in progress
  * is not seen there until it gets a bot. */
 int clientSimBotHostRowsNoBots(const ClientSim *cs, uint8_t *idx, int cap);
+
+/* True while the game has a bot: a bot among the lobby's players, or a
+ * Bot Host row (the server's own included) that runs one. The lobby shows
+ * its Bot Hosts list only then: with no bot the list has nothing to say. */
+bool clientSimGameHasBot(const ClientSim *cs);
 
 /* The bots' think timing from the server's last CTRL_BOT_TIMING (sent once
  * a second while the game has bots), read into out. False when none came

@@ -2486,6 +2486,19 @@ int clientSimBotHostRowsNoBots(const ClientSim *cs, uint8_t *idx, int cap) {
   return n;
 }
 
+bool clientSimGameHasBot(const ClientSim *cs) {
+  int i;
+  if (cs == NULL) return false;
+  for (i = 0; i < 16; i++) {
+    if (cs->lobbySlots[i].connected && cs->lobbySlots[i].isBot) return true;
+  }
+  for (i = 0; i < CLIENT_BOT_HOST_ROWS; i++) {
+    const ClientBotHostRow *r = &cs->botHostRows[i];
+    if (r->connected && (r->seats != 0 || r->used != 0)) return true;
+  }
+  return false;
+}
+
 bool clientSimGetBotTiming(const ClientSim *cs, OverrunRecord *out) {
   uint8_t bytes[OVERRUN_RECORD_MAX_BYTES];
   uint16_t len;

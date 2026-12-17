@@ -1569,6 +1569,8 @@ int botHostChildMain(int argc, char **argv) {
                                                      sizeof(ticket));
             } else if (strncmp(line, "max ", 4) == 0) {
                 botHostInprocSetMax(atoi(line + 4));
+            } else if (strncmp(line, "reserve ", 8) == 0) {
+                botHostInprocSetReserve(atoi(line + 8));
             } else if (strcmp(line, "quit") == 0) {
                 return BOT_HOST_CHILD_EXIT_OK;
             }
@@ -1625,6 +1627,8 @@ int botHostChildMain(int argc, char **argv) {
                 quit = true;
             } else if (strncmp(line, "max ", 4) == 0) {
                 botHostInprocSetMax(atoi(line + 4));
+            } else if (strncmp(line, "reserve ", 8) == 0) {
+                botHostInprocSetReserve(atoi(line + 8));
             } else if (strcmp(line, "consent 1") == 0) {
                 botHostInprocConsentAnswer(true);
             } else if (strcmp(line, "consent 0") == 0) {

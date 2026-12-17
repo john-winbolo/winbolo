@@ -171,6 +171,14 @@ bool botHostSlotSetAllowed(bool playerHost, int owner, int player);
  * off switch, so 0 must be one pick away at any moment, whatever the
  * server sends. Any other row takes the floor. */
 int  botHostMaxSlotsFloor(bool ownComputer, int floor);
+/* Whether a Bot Host row gets a Keep CPU free box for the server: only the
+ * player's own computer (ownComputer) when it is the server's computer
+ * (sameComputer, with machineKind BOT_HOST_MACHINE_SERVER) and this client
+ * runs that server in its own process (inProcessServer). The box then sets
+ * the free CPU the server keeps for its own bots. A separate server program
+ * on the same computer cannot be reached from the client: no box. */
+bool botHostServerReserveRow(bool ownComputer, bool sameComputer,
+                             int machineKind, bool inProcessServer);
 
 /* -bothost-dynamic-slots for one run: 0 in a determinism run (-seed with
  * -brain-lua-seed and -brain-no-budget-kill), whose one canonical game must

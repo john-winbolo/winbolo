@@ -70,6 +70,27 @@ int botHostMaxOffer(int ceiling, int start, bool hello) {
     return start < ceiling ? start : ceiling;
 }
 
+int botHostReserveClamp(int pct) {
+    if (pct < BOT_HOST_RESERVE_MIN) return BOT_HOST_RESERVE_MIN;
+    if (pct > BOT_HOST_RESERVE_MAX) return BOT_HOST_RESERVE_MAX;
+    /* To the nearest step, a half step going up. */
+    pct = (pct + BOT_HOST_RESERVE_STEP / 2) / BOT_HOST_RESERVE_STEP *
+          BOT_HOST_RESERVE_STEP;
+    return pct > BOT_HOST_RESERVE_MAX ? BOT_HOST_RESERVE_MAX : pct;
+}
+
+int botHostReserveParse(const char *text) {
+    long v = 0;
+    const char *p = text;
+    if (p == NULL || *p == '\0') return 0;
+    while (*p >= '0' && *p <= '9') {
+        if (v < 1000) v = v * 10 + (*p - '0');
+        p++;
+    }
+    if (p == text || *p != '\0') return 0;
+    return botHostReserveClamp((int)v);
+}
+
 void botHostRunJoin(BotHostRun *r) {
     if (r == NULL) return;
     memset(r, 0, sizeof(*r));

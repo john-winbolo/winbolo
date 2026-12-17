@@ -85,6 +85,15 @@ void botHostEmbedGetStatus(BotHostEmbedStatus *out);
  * only. */
 void botHostEmbedSetMax(int max);
 int  botHostEmbedGetMax(void);
+/* The player's Keep CPU free (bothost_optout.h): the free CPU percent,
+ * 5 to 75, this computer's host asks the server to keep while it adds
+ * bots; 0 for none, so the server keeps its -bothost-client-reserve-pct.
+ * It holds across a start and a stop, and a change goes to the server at
+ * once, so its next raise or step down uses it. The client reads it from
+ * its config at start and the lobby's Keep CPU free box sets it. Main
+ * thread only. */
+void botHostEmbedSetReserve(int pct);
+int  botHostEmbedGetReserve(void);
 /* The client's main-thread game tick and drawing time of one frame, in ms
  * (not the wait for the frame rate). Once a frame on the main thread. The
  * host keeps its moving average (the weight of its own tick average) and
@@ -118,6 +127,7 @@ void botHostInprocStop(bool tellServer);
 bool botHostInprocRunning(void);
 void botHostInprocGetStatus(BotHostEmbedStatus *out);
 void botHostInprocSetMax(int max);
+void botHostInprocSetReserve(int pct);
 void botHostInprocConsentAnswer(bool yes);
 void botHostInprocSetRecord(bool on);
 /* on: run only the install's brains, as a client built with
