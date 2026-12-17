@@ -2908,7 +2908,7 @@ end
 -- -------------------------------------------------------------------------
 local SEND_SITE_JOB = {
   road_ahead = "road", water_build = "road", slow_build = "road",
-  trepair = "road",
+  trepair = "road", setup_road = "road",
   gather = "farm", onpath_farm = "farm", farm_en_route = "farm", base_shield_sustain_farm = "farm",
   sea_mine = "mine",
   sea_boat = "wall",              -- BUILDMODE_BUILD on a river: a boat
