@@ -2145,6 +2145,18 @@ function M.gate_row(state, world, info, now, row, ctx)
       row.reject_key = "capture_keep_builder"
     end
   end
+  -- C.FARM_EN_ROUTE_ONLY: a pill take before its standoff (plan_position,
+  -- approach) farms only en route: a farm row is a tree ahead on the nav
+  -- path whose trip meets the tank on the way (farm_en_route.pool_reject).
+  -- farm_en_route_on: the pool's reserve farm sent him to wood behind the
+  -- tank while plan_position held the tank for him.
+  if not reject and C.FARM_EN_ROUTE_ONLY and row.type == "farm" then
+    local fr = require("farm_en_route").pool_reject(state, info, row.mx, row.my)
+    if fr then
+      reject = fr
+      row.reject_key = "farm_en_route"
+    end
+  end
   -- C.CAPTURE_FREE_NO_BUILDER_TRIPS: no new trip of any kind on a free
   -- capture (capture_keep_builder.free_trip_block).
   if not reject and C.CAPTURE_FREE_NO_BUILDER_TRIPS then

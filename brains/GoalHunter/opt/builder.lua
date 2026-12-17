@@ -2038,6 +2038,7 @@ function M.set_mode(state, world, info, goal)
   b.close_shield   = nil
   b._bs_pick       = nil   -- C.BASE_SHIELD_SUSTAIN
   b.bss            = nil
+  b.farm_en_route  = nil   -- C.FARM_EN_ROUTE_ONLY (farm_en_route.lua)
 
   -- Pre-flight tree gather for PPT pill takes. The plan_position substate
   -- transitions here when the bot is short on trees for the planned shield
@@ -2047,6 +2048,19 @@ function M.set_mode(state, world, info, goal)
   if kind == "attack_pill" and goal.substate == "gather_trees" then
     b.mode       = "gather"
     b.need_trees = goal._trees_for_walls or 0
+  end
+  -- C.FARM_EN_ROUTE_ONLY: the take drives to its standoff short of trees
+  -- (attack.lua plan_position set goal._fer_need). decide() may farm a tree
+  -- ahead on the path whose trip meets the tank on the way
+  -- (farm_en_route.pick). The mode stays as it is.
+  if C.FARM_EN_ROUTE_ONLY and kind == "attack_pill" and goal._fer_need
+     and goal._is_ppt and not goal._charge_now
+     and (goal.substate == "approach" or goal.substate == "plan_position")
+     and (info.trees or 0) < goal._fer_need then
+    b.farm_en_route = { need = goal._fer_need }
+  elseif not (kind == "attack_pill"
+              and (goal.substate == "approach" or goal.substate == "plan_position")) then
+    b._fer_log = nil   -- the FARM_EN_ROUTE log's edges start again
   end
 
   -- SEA-PILL HARVEST (capture_pill's deep-sea branch). Three of the substates
@@ -2895,7 +2909,7 @@ end
 local SEND_SITE_JOB = {
   road_ahead = "road", water_build = "road", slow_build = "road",
   trepair = "road",
-  gather = "farm", onpath_farm = "farm", base_shield_sustain_farm = "farm",
+  gather = "farm", onpath_farm = "farm", farm_en_route = "farm", base_shield_sustain_farm = "farm",
   sea_mine = "mine",
   sea_boat = "wall",              -- BUILDMODE_BUILD on a river: a boat
   place_pill = "pill", trail_drop = "pill",  -- a pill on a pill: a repair
@@ -3666,6 +3680,22 @@ M._decide_inner = function(state, world, info, now)
   do
     local bp_cmd = bpool.rung(state, world, info, now)
     if bp_cmd then return bp_cmd end
+  end
+
+  -- Priority 1d: C.FARM_EN_ROUTE_ONLY — a pill take driving to its standoff
+  -- short of trees farms only a tree ahead on its path whose trip meets the
+  -- tank on the way (farm_en_route.lua). Above the "suppressed" bail (the
+  -- take's own mode), below the pool's side-quests.
+  if b.farm_en_route then
+    local maxd = C.LGM_GATHER_MAX_DANGER or 20
+    local cmd = require("farm_en_route").pick(state, world, info, now, b, {
+      can_reach = lgm_can_reach,
+      safe = function(i, mx, my)
+        return danger.lgm_path_safe_enhanced(i, mx, my, maxd, now, world)
+      end,
+      refuse = refuse,
+    })
+    if cmd then return cmd end
   end
 
   -- Priority 2: suppressed — no builder activity

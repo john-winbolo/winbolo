@@ -9587,6 +9587,17 @@ local function update_attack_substate_body(goal, state, world, info)
             end
           end
         end
+        -- C.FARM_EN_ROUTE_ONLY: no stop for wood. The tank drives to its
+        -- standoff now; builder.set_mode farms only trees ahead on the nav
+        -- path whose trip meets the tank on the way (farm_en_route.lua).
+        -- The standoff's tree check builds walls only with trees on hand.
+        goal._fer_need = nil
+        if need_gather and C.FARM_EN_ROUTE_ONLY then
+          need_gather = false
+          goal._fer_need = trees_needed
+          print2(string.format("FARM_EN_ROUTE t=%d plan trees=%d/%d walls=%d -> drive (no gather_trees)",
+                 now, info.trees or 0, trees_needed, n_pots))
+        end
         if need_gather then
           goal.substate = "gather_trees"
           goal._trees_for_walls = trees_needed

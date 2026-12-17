@@ -2448,6 +2448,19 @@ M.TRIP_RACE_PROJECT_NAV = true            -- Andrew 2026-12-16
 -- his walk back, when the builder-to-tank distance does not shrink for
 -- this many samples in a row, the tank drives to meet him (rescue_lgm).
 M.TRIP_STUCK_NO_PROGRESS_SAMPLES = 2      -- Andrew 2026-12-16
+-- FARM_EN_ROUTE_ONLY (Andrew 2026-12-17, blitz_blocker_B job 4): a pill take
+-- short of trees for its shield walls stopped in gather_trees and waited for
+-- wood. With no forest near, it stood still until steering called it stuck,
+-- and the goal dropped. true => no gather_trees: the tank drives to its
+-- standoff (or blitz spot) at once. While it drives, the builder farms only a
+-- tree that is (a) within LGM_DEPLOY_DIST_REFUEL of a square of the nav path,
+-- (b) ahead of the tank on that path, (c) on a trip whose walk back meets the
+-- moving tank before the tank reaches the path's end (TRIP_RACE_PROJECT_NAV's
+-- projection; with an enemy seen, the race must pass on the current nav plan),
+-- (d) under lgm_path_safe_enhanced at LGM_GATHER_MAX_DANGER. No such tree: no
+-- farm; walls only with the trees on hand (the standoff's tree check).
+-- Log: FARM_EN_ROUTE. KEEL / MAST: false.
+M.FARM_EN_ROUTE_ONLY = true               -- Andrew 2026-12-17
 -- TRIP_RACE_REACH_TIME_ORDER (Fable review round 7, finding 6). The
 -- BUILDER_TRIP_RACE_REACH flood ordered its squares by enemy-view cost but
 -- cut them by drive time: a square closed on its cheapest path, and a
@@ -14160,6 +14173,8 @@ M.PRESETS = {
     TRIP_RACE_LAND_TIME           = false,
     -- 2026-12-16: the race walked the builder back to where the tank stood.
     TRIP_RACE_PROJECT_NAV         = false,
+    -- 2026-12-17: a take short of trees stood in gather_trees for wood.
+    FARM_EN_ROUTE_ONLY            = false,
     -- 2026-12-15: a diagonal boarding tile across a river corner (old pick).
     SEA_BOARD_NO_CORNER_CUT       = false,
     -- 2026-12-15: the stuck collapse aims at the tank's own square on a
@@ -14927,6 +14942,7 @@ M.PRESETS.mast = {
   FIREFIGHT_SEND_CHECKS             = false,  -- 2026-12-16: 2.2.1 emergency drops skipped the keep-out and trip race
   TRIP_RACE_LAND_TIME               = false,  -- 2026-12-16: 2.2.1 had no trip race
   TRIP_RACE_PROJECT_NAV             = false,  -- 2026-12-16: 2.2.1 had no trip race
+  FARM_EN_ROUTE_ONLY                = false,  -- 2026-12-17: 2.2.1 stood in gather_trees for wood
   BUILDER_SEND_KILL_FROM_RULES      = false,  -- 2026-12-12: 2.2.1 had no send steer; the old fixed 128 kill radius
   SEND_STEER_YIELD_ATTACK_TARGET    = false,  -- 2026-12-14: 2.2.1 had no send steer (no yield to the attack target)
   SEND_STEER_DROP_ON_JOB_END        = false,  -- 2026-12-14: 2.2.1 had no send steer (no lock to drop)
