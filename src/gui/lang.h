@@ -519,6 +519,8 @@
 #define STR_SUPPORTER_RESTORE_NONE          4736
 #define STR_SUPPORTER_OTHER_ACCOUNT         4737
 #define STR_SUPPORTER_ATTACHING             4738
+/* The Bot Hosts group's first line: the bots all places may run */
+#define STR_DLGLOBBY_BOTHOSTS_TOTAL_FMT 4760
 /* The Bot Host inside this client: the lobby line under the Bot Host rows
  * ({number} = bots it runs now, {number2} = bots it can run), and the
  * newswire line when the count changes ({number} = bots it runs now) */
