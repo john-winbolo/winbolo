@@ -200,6 +200,10 @@ print("REPAIR_BOOST pool 5")
 local PATH = 100
 _G.cpf_dijkstra_lookup_by_kind = function() return PATH end
 _G.cpf_influence_at = _G.cpf_influence_at or function() return 0 end
+-- fe37f981f / f5ca8ad06 (Dec 9): TAKE_COVER_PATH_DANGER (default on) has
+-- take_cover's pool 14 trace the Dijkstra path through the game's
+-- cpf_dijkstra_trace_path_by_kind: no path here (no path danger)
+_G.cpf_dijkstra_trace_path_by_kind = _G.cpf_dijkstra_trace_path_by_kind or function() return {} end
 _G.TERRAIN_MASK, _G.TERRAIN_MINE_FLAG = 0x0F, 0x40
 _G.get_terrain = function() return 7 end
 _G.gh_threat = _G.gh_threat or setmetatable({}, { __index = function()
