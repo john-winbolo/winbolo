@@ -126,7 +126,7 @@ int run_bench3d_check_length(void) {
   UT_ASSERT(bench3dWarmupSeconds(BENCH3D_CHECK) > 0.5f);
   UT_ASSERT(nearTo(bench3dWarmupSeconds(BENCH3D_CHECK) +
                    bench3dMeasureSeconds(BENCH3D_CHECK), 3.0f, 0.001f));
-  /* Quick and Full are as they were. */
+  /* Quick: 1.5 s of warm-up and 8 s measured. Full: 3 s and 20 s. */
   UT_ASSERT(nearTo(bench3dWarmupSeconds(BENCH3D_QUICK), 1.5f, 0.001f));
   UT_ASSERT(nearTo(bench3dMeasureSeconds(BENCH3D_QUICK), 8.0f, 0.001f));
   UT_ASSERT(nearTo(bench3dWarmupSeconds(BENCH3D_FULL), 3.0f, 0.001f));
@@ -676,8 +676,8 @@ int run_auto_quality_never_saved(void) {
   prefsShutdown();
   cleanup(path);
 
-  /* An existing player whose file holds the default, Medium, as every file
-     written before this did: chosen, so never asked. */
+  /* A player whose file holds Medium, the same value as the default: chosen,
+     so never asked. */
   prefsInit(path);
   UT_ASSERT(prefsSetString("WINDOW", "3D View Quality", "1"));
   prefsShutdown();

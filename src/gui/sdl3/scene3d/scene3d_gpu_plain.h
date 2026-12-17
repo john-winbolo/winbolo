@@ -22,7 +22,8 @@
  *  The choices the 3D view's drawer (scene3d_gpu.c) makes
  *  that need no GPU: where a small upload goes in its kept
  *  transfer buffer, which images a set of detail values
- *  needs, and when a run of frames the GPU would not take
+ *  needs, what is drawn before and after smoke drawn at half
+ *  size, and when a run of frames the GPU would not take
  *  means the device is lost. Plain C, so the unit tests
  *  compile it directly.
  *********************************************************/
@@ -47,7 +48,8 @@ extern "C" {
  * of the frame being drawn: once that one has had fresh storage and filled it
  * too, an upload goes through a transfer buffer of its own. On Direct3D 12
  * every storage a cycled transfer buffer is given is kept until the buffer is
- * released, so cycling it for each upload of a busy frame kept hundreds. */
+ * released, so cycling it for each upload of a busy frame would keep
+ * hundreds. */
 
 /* Where in the buffer each upload starts: a multiple of this, which every
  * GPU driver takes as the start of a copy into a texture. */

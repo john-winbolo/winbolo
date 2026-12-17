@@ -3918,9 +3918,9 @@ int run_scene3d_entities_own_smoke_aim(void) {
     {
         /* Builds: the player's own tank, then an enemy, standing at the same
            place facing north with no armour left, the eye behind and over
-           it as the chase camera has it, a quarter of a turn of the
-           camera's distance further out than the rig's own so the smoke is
-           not thinned for the eye's nearness, at medium and ultra quality. */
+           it as the chase camera has it, half as far out again as the rig's
+           own distance so the smoke is not thinned for the eye's nearness,
+           at medium and ultra quality. */
         static const float kAt[1][2] = { { 20.5f, 40.5f } };
         static const uint8_t kExhaust[3] = { 62, 60, 60 };
         Scene3dEntityState *es = scene3dEntityStateCreate();
@@ -4296,8 +4296,8 @@ int run_scene3d_entities_water_birds_hidden(void) {
     }
     scene3dEntitiesSetWallClockIn(es, false);
     scene3dEntitiesSetQualityIn(es, SCENE3D_QUALITY_HIGH);
-    /* 0: gulls hidden; 1: ducks hidden; 2: the same after a reset; 3: both
-       shown; 4: both shown with the birds off. */
+    /* 0: gulls hidden; 1: ducks hidden; 2: gulls hidden, kept through a
+       reset; 3: both shown; 4: both shown with the birds off. */
     for (step = 0; step < 5; step++) {
         bool gulls = step != 0 && step != 2 ? true : false;
         bool ducks = step != 1;

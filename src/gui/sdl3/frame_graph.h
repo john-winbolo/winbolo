@@ -83,7 +83,7 @@ typedef struct FrameGraphStats {
 /* False, with out zeroed, for no frames. Nothing is allocated. */
 bool frameGraphStatsOf(const FrameGraph *g, FrameGraphStats *out);
 
-/* The time the top of the graph stands for: the first of 20, 33.3, 50,
+/* The time the top of the graph stands for: the first of 20, 33.4, 50,
  * 66.7, 100, 200, 500 and 1000 ms that the slowest frame fits under, and
  * that is at least twice the display's interval (refreshMs; 0 or less for
  * not known) so its guide line is no higher than half way up; 2000 for

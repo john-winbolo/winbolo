@@ -45,7 +45,8 @@ extern "C" {
 #define HEIGHT_SHADE_DEFAULT_STEP 6
 
 /* How many strengths of shadow and of light there are, and the alpha one
-   strength adds. A slope twice as steep is one strength darker. */
+   strength adds. Every two height units more of slope (heightShadeLight) is
+   one strength more. */
 #define HEIGHT_SHADE_DARK_LEVELS  8
 #define HEIGHT_SHADE_LIGHT_LEVELS 6
 #define HEIGHT_SHADE_DARK_ALPHA   18

@@ -15,21 +15,25 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-/* classic_blocky.c: writes the "Classic (blocky)" 3D skin for WinBolo's 3D
- * view, made from the classic 16x16 pixel art in data/tile.bmp.
+/* classic_blocky.c: writes the "Classic (blocky) 2" 3D skin for WinBolo's
+ * 3D view, made from the classic 16x16 pixel art in data/tile.bmp.
  *
  *   classic_blocky <tile.bmp> <skin folder> [--slopes]
  *
- * Every model is the classic sprite's own pixels stood up as blocks: one
- * sprite pixel is one block a sixteenth of a square across (the shell's
- * are a thirty-second, the parachute's 0.06), coloured with the pixel's own
- * colour. How tall a block stands, and where it starts, comes from what the
- * pixel is, by one table (kH below) used by every model. Seen from straight
- * above, each model is its sprite.
+ * The boat, builder, pillboxes, base, mine, shell and explosion are the
+ * classic sprites' own pixels stood up as blocks: one sprite pixel is one
+ * block a sixteenth of a square across (the shell's are a thirty-second,
+ * the parachute's 0.06), coloured with the pixel's own colour. How tall a
+ * block of the boat, pillboxes, base or mine stands, and where it starts,
+ * comes from what the pixel is, by one table (kH below). Seen from straight
+ * above, each of these models is its sprite, but for the builder, who
+ * stands upright because his sprite is drawn from the front. The tank and
+ * its wreck are the Classic (smooth) skin's solids instead.
  *
- * Trees are boxes whose faces wear the classic forest tile, because a tree
- * may have only 96 triangles (its far crown 24). Ground images are the
- * classic tiles, sixteen times larger with every pixel kept square.
+ * Trees are boxes whose faces wear the classic forest tile, which keeps
+ * them well under the game's triangle limits for a tree (256, its far crown
+ * 128). Ground images are the classic tiles, sixteen times larger with
+ * every pixel kept square.
  *
  * Every model is read back after it is written and held to the game's size
  * rule (and the trees to their triangle and cover limits), as the alien
@@ -1031,7 +1035,7 @@ static void texBox(float x0, float y0, float z0, float x1, float y1, float z1, i
   }
 }
 
-typedef struct Tier { int half, y0, y1; } Tier; /* half: half-width in sixteenths (may be .5 via *2) */
+typedef struct Tier { int half, y0, y1; } Tier; /* half: half-width in half-sixteenths */
 typedef struct TreeKind {
   int trunkTop;
   int nTiers;
@@ -1204,10 +1208,10 @@ static void makeGround(void) {
  *     open, corner_inner where both sides join and the diagonal does not,
  *     and its roof is the 3D view's own flat (ground_roof.png) wherever
  *     none of those lie: a strip 0.12 of a square wide along each open
- *     side and a 0.12 square at each such corner. Nothing in the block's
- *     pieces is told whether a side next to an open one joins on, so the
- *     slope along a side cannot run in further than that strip, and an
- *     outside corner cannot be hipped: there the two sides' slopes cross.
+ *     side and a 0.12 square at each such corner. The slope along a side
+ *     runs in no further than that strip. This skin does not give the
+ *     pieces for a hipped outside corner (parapet_hip_w and parapet_hip_e),
+ *     so there the two sides' slopes cross.
  *
  * So lone buildings and lines one square thick are the classic tiles' full
  * pyramids, ridges, hipped ends, corners, T's and crosses, eight pixel steps

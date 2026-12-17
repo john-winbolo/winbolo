@@ -235,8 +235,9 @@ typedef struct Scene3dCamera {
   float followYawRate; /* how fast followYaw is turning, radians a second:
                           kept only while the turn is smoothed (turnTime) */
   float lookYaw;    /* a look round, added to followYaw and to the rig's
-                       pitch: 0 unless the player is looking round or the */
-  float lookPitch;  /* camera is on its way back */
+                       pitch: 0 unless the player is looking round, the */
+  float lookPitch;  /* camera is on its way back, or a look was left
+                       standing (lookKeep, lookStay) */
   bool  lookHeld;   /* the player is looking round now */
   bool  lookTurned; /* and has turned the look since taking hold of it: a
                        press with no drag leaves the camera alone */
@@ -402,14 +403,15 @@ void scene3dCameraSetTopDown(Scene3dCamera *cam, bool topDown);
 /* How far below the horizon the camera looks at slide 1, in degrees, held to
  * SCENE3D_CAM_TOP_PITCH_MIN..SCENE3D_CAM_TOP_PITCH: 90 is straight down, less
  * a tilted picture from the same distance. The slide between moves to it as
- * it moved to straight down. A look round may still bring the camera to
+ * it does to straight down. A look round may still bring the camera to
  * straight down. Takes effect at the next update or refresh. */
 void scene3dCameraSetTopPitch(Scene3dCamera *cam, float degrees);
 
 /* Smooths the turn of the camera to a new direction: behind a tank that has
  * turned, or to and from north as the slide passes SCENE3D_CAM_FOLLOW_UNTIL.
- * With a time of 0 the camera closes on the new direction at
- * SCENE3D_CAM_YAW_RATE, quickest at the start. With a time above
+ * With a time of 0 the camera turns with the tank at once, and closes on a
+ * larger change of direction (over SCENE3D_CAM_YAW_CARRY_MAX in one update)
+ * at SCENE3D_CAM_YAW_RATE, quickest at the start. With a time above
  * SCENE3D_CAM_TURN_TIME_MIN it gathers speed and slows again, reaching the
  * direction in about that many seconds, so a short turn of the tank and back
  * hardly moves it and a tank that keeps turning is seen to turn in the

@@ -118,8 +118,7 @@ void scene3dOverheadStep(Scene3dOverhead *o, float playerSlide,
 
 /* The slide and the zoom (a view's zoom, the rung held to what the slide
  * allows) the camera is drawn at this frame. Off and not easing, that is
- * the player's own slide and scene3dCameraZoomAllowed of their zoom, as it
- * was before there was a key. */
+ * the player's own slide and scene3dCameraZoomAllowed of their zoom. */
 void scene3dOverheadShown(const Scene3dOverhead *o, float playerSlide,
                           float playerZoom, float *slide, float *zoom);
 

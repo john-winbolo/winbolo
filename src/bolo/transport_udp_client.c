@@ -6226,11 +6226,11 @@ static void udpClientUploadCleanup(TransportUdpClientCtx *c) {
  * USE_LOCAL first when the caller derived a data/maps-relative path,
  * else announce via BEGIN. `buf` is copied; caller retains ownership. */
 /* useLocalLen is what the USE_LOCAL pre-check reports and hashes over, which
- * for a packed map is its map body rather than the whole file: the server
- * answers that check from serverSimReadMapFile, which trims a map at its
- * terminator, so comparing whole files would NACK every packed map both
- * sides already have. len stays the whole file — that is what a fallback
- * upload sends, container and all. */
+ * for a packed map is its map body and ground heights (boloMapIdentityBytes)
+ * rather than the whole file: the server answers that check from
+ * serverSimReadMapFile, which leaves out the scenario container, so comparing
+ * whole files would NACK every packed map both sides already have. len stays
+ * the whole file — that is what a fallback upload sends, container and all. */
 /* kind (UPLOAD_KIND_MAP / _SCRIPT) picks the size cap and rides BEGIN. */
 static bool udpClientUploadStart(TransportUdpClientCtx *c,
                                   uint8_t kind,
@@ -6579,11 +6579,11 @@ bool transportUdpClientStartLobbyMapUploadFromPath(Transport *t,
     }
     /* What the pre-check asks about is the map, not the file. A packed map
        carries a scenario container after its terminator, and the server
-       answers from serverSimReadMapFile, which trims there — so a whole-file
-       hash and length would miss on every packed map both sides already have
-       and the client would upload one it did not need to. A file with no map
-       in it keeps its whole length, which is what the check has always
-       compared. */
+       answers from serverSimReadMapFile, which leaves that container out —
+       so a whole-file hash and length would miss on every packed map both
+       sides already have and the client would upload one it did not need to.
+       A file with no map in it keeps its whole length, which is what the
+       server answers about for such a file. */
     bodyLen = fileLen;
     if (haveRelPath) {
         /* The map and its ground heights, which is what the server answers

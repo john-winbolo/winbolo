@@ -376,12 +376,12 @@ static void syncTiles(MapPreview3d *p) {
                (double)(SDL_GetTicksNS() - sheetFrom) / 1.0e6, sinceAsked(p));
 }
 
+static int wantedSamples(const MapPreview3d *p);
+
 /* Starts making a view for renderer on a thread of its own; made here and
  * now where no thread can be had. False, with nothing started, while older
  * previews' views are still being made (scene3dMakerStart): asked again on
  * the next frame. */
-static int wantedSamples(const MapPreview3d *p);
-
 static bool startMaker(MapPreview3d *p, SDL_Renderer *renderer) {
   SDL_GPUDevice *device = sdl3DrawGetGpuDevice();
   p->maker = scene3dViewMakerStart(device, renderer, wantedSamples(p),

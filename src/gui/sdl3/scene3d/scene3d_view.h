@@ -476,7 +476,7 @@ bool scene3dViewSetTankPicture(Scene3dView *v, int playerNum,
  * damage holds; players past it are unknown, and NULL makes every one
  * unknown, which is how the view starts. A tank known to be damaged
  * SCENE3D_SMOKE_FROM or more trails smoke, more and darker the worse it is,
- * at medium and high quality (scene3dEntitiesSetDamage). Kept until it is
+ * at medium quality and up (scene3dEntitiesSetDamage). Kept until it is
  * given again. A host gives only what its viewer may know: the game, its
  * player's own tank and no other. */
 void scene3dViewSetPlayerDamage(Scene3dView *v, const float *damage,
@@ -819,7 +819,6 @@ bool scene3dViewPickPoint(const Scene3dView *v, float px, float py,
 int                     scene3dViewLabelCount(const Scene3dView *v);
 const Scene3dViewLabel *scene3dViewLabels(const Scene3dView *v);
 
-/* Every tank the last render drew. */
 /* A pillbox in sight within the range its number is drawn at, at the last
  * render: the middle of its square and the armour its tile shows, 0 (dead)
  * to SCENE3D_VIEW_PILL_ARMOUR_FULL. scene3dViewNumberPoint gives where a
@@ -833,6 +832,7 @@ typedef struct Scene3dViewPill {
 int                    scene3dViewPillCount(const Scene3dView *v);
 const Scene3dViewPill *scene3dViewPills(const Scene3dView *v);
 
+/* Every tank the last render drew. */
 int                    scene3dViewTankCount(const Scene3dView *v);
 const Scene3dViewTank *scene3dViewTanks(const Scene3dView *v);
 

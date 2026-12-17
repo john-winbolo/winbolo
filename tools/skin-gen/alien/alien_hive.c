@@ -16,7 +16,7 @@
  */
 
 /* alien_hive.c, included by alien_world.c: the alien skin's buildings as
- * grown shells, in place of alien_world.c's ceramic blocks.
+ * grown shells.
  *
  * A building is a cluster of pods. Each square's side is a lobe that bulges
  * out a little at its waist and is pinched into a groove where it meets the

@@ -98,8 +98,7 @@ void imguiSettingsRenderSkinTab(SettingsRenderCtx *ctx);
  * and a plain list of the skins by name at the top, then the rest of the 3D
  * view's settings under headings.  Each setting applies and is saved as it is
  * changed; a skin pick is returned via ctx->wantSkinReload, as the Skin
- * tab's is.  Shown where the Display tab showed the 3D view's settings: not
- * on the touch layout. */
+ * tab's is.  Not shown on the touch layout. */
 void imguiSettingsRender3dTab(SettingsRenderCtx *ctx);
 /* The names of a Custom quality value's levels (scene3d_detail.h), in
    order, as the 3D tab's Quality details show them: written to out, which

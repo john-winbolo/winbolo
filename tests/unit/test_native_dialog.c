@@ -140,8 +140,8 @@ int run_native_dialog_after_close(void) {
     /* Arguments: minimised at open, focused at open, minimised now,
        focused now, still open. */
 
-    /* The case that was wrong: shown and focused when the dialog opened,
-       minimised by SDL when the dialog took the focus. */
+    /* Shown and focused when the dialog opened, minimised by SDL when the
+       dialog took the focus: restored and raised. */
     UT_ASSERT(nativeDialogAfterClose(false, true, true, false, 0) ==
               (NATIVE_DIALOG_AFTER_RESTORE | NATIVE_DIALOG_AFTER_RAISE));
     /* Shown throughout and the focus not back yet: raised. */

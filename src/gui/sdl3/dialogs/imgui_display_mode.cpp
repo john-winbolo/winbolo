@@ -19,12 +19,11 @@
  * Name:          imgui_display_mode.cpp
  * Purpose:       See imgui_display_mode.h.
  *
- *                The full screen flag is still the one the game always had
- *                (gameFrontFullScreen, saved as "Show Full Screen Map"), set
- *                the way the old Full Screen tick set it. What is new is the
- *                kind of full screen, which is set on the window
- *                (display_mode_window.h), so Alt+Enter, the menus and the
- *                full screen map all use it without knowing about it.
+ *                The full screen flag is gameFrontFullScreen, saved as
+ *                "Show Full Screen Map". The kind of full screen is set on
+ *                the window (display_mode_window.h), so Alt+Enter, the menus
+ *                and the full screen map all use it without knowing about
+ *                it.
  *********************************************************/
 
 #include "imgui_display_mode.h"

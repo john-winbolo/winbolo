@@ -100,6 +100,9 @@
  *  A square has to get past both rules to be seen: the wood
  *  hides what is behind it whatever the walls say, and the
  *  walls hide what is behind them whatever the trees say.
+ *  The height_sight rule adds the ground to what stops a
+ *  line, and lets a line pass over a wall: see
+ *  sightBuildMaskRules.
  *********************************************************/
 
 #ifndef SIGHT_H
@@ -210,7 +213,7 @@ void sightBuildMask(map *mp, pillboxes *pb, BYTE originX, BYTE originY,
  * second the height_sight rule.
  *
  * SIGHT_RULE_WALLS   - buildings, live pillboxes and woods, as sightBuildMask
- *                      has always answered them.
+ *                      answers them.
  * SIGHT_RULE_HEIGHTS - the ground itself. The eye is SIGHT_EYE_HEIGHT above
  *                      the ground of its square and looks at a point the same
  *                      height above the ground of the square asked about, so

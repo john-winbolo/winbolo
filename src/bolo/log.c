@@ -646,7 +646,7 @@ void logStop() {
       }
       /* Third member: the scripts the round ran, as the scenario host
        * described them at round boot. Only a round that ran scripts has
-       * any text, so a plain round's archive stays log.dat and the track. */
+       * any text, so any other round's archive has no such member. */
       size_t slen = 0;
       const char *stext = serverSimGetScenarioRecordText(logSsim, &slen);
       if (stext != NULL && slen > 0) {

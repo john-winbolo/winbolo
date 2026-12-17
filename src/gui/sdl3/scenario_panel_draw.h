@@ -1260,7 +1260,7 @@ bool scnPanelColourRGBA(uint8_t index, uint8_t *r, uint8_t *g, uint8_t *b,
  *
  * There is no "unset": a zeroed env is a panel that draws nothing at all,
  * so a frontend that builds one of these must fill this in. 1.0f is the
- * value that means "as it was before this existed".
+ * value that draws as the script asked.
  *
  * tiles is the skin's tile sheet as the frontend's ImGui backend takes it —
  * the SDL_Texture the desktop client and the log viewer each keep their own

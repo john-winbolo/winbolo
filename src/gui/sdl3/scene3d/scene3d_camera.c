@@ -556,8 +556,8 @@ float scene3dCameraGroundSpan(const Scene3dCamera *cam) {
 
 float scene3dCameraFollowWeight(float slide) {
   /* All or nothing. A heading goes round a circle and a part of a heading
-     does not: any rule that takes a fraction of it must jump somewhere, and
-     the old one jumped as the tank faced south. */
+     does not: any rule that takes a fraction of it must jump somewhere. Half
+     the heading, for one, would jump as the tank faced south. */
   return slide < SCENE3D_CAM_FOLLOW_UNTIL ? 1.0f : 0.0f;
 }
 

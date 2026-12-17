@@ -308,7 +308,8 @@ static OverviewMap *mixedMap(uint8_t **heightsOut) {
                                ? kRows[row]
                                : GRASS;
             om->tile[x][y] = tile;
-            /* A third remembered, in a band down the chunk. */
+            /* Six of the chunk's sixteen columns remembered, in a band down
+             * it. */
             om->flags[x][y] = x >= X0 + 10 ? 0 : LIVE;
             /* A hill and a cliff on the grass. */
             if (tile == GRASS && x > X0 + 4 && x < X0 + 9) {

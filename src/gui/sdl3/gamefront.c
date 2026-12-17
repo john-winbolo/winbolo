@@ -5953,12 +5953,12 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
     }
 
     /* What the host last chose, which is what a game hosted from here
-     * starts on. The eight keys above have already put the last values on
-     * the globals; this writes the chosen set over them, so a preset that
+     * starts on. The keys above have already put the last values on the
+     * globals; this writes the chosen set over them, so a preset that
      * is later given a different value follows the host's choice rather
      * than the values it happened to have when they made it. An INI with
      * no "Visibility Preset" key — every INI that predates this — reads as
-     * whichever preset the seven values already add up to, so nothing
+     * whichever preset the values read above already add up to, so nothing
      * moves on the first run. A new player has chosen nothing yet and
      * starts on "Line of sight", which reaches the games this machine
      * hosts only: a dedicated server starts on the stock set. */

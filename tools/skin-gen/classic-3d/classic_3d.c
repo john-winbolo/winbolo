@@ -20,20 +20,23 @@
  *
  *   classic_3d <tile.bmp> <skin folder> [--slopes|--steps] [--trees=blocky|round|textured|tile] [--brown=#rrggbb]
  *
- * Every model is the classic sprite's own pixels stood up as blocks: one
- * sprite pixel is one block a sixteenth of a square across (the shell's
- * are a thirty-second, the parachute's 0.06), coloured with the pixel's own
- * colour. How tall a block stands, and where it starts, comes from what the
- * pixel is, by one table (kH below) used by every model. Seen from straight
- * above, each model is its sprite.
+ * The boat, builder, pillboxes, base, mine, shell and explosion are the
+ * classic sprites' own pixels stood up as blocks: one sprite pixel is one
+ * block a sixteenth of a square across (the shell's are a thirty-second,
+ * the parachute's 0.06), coloured with the pixel's own colour. How tall a
+ * block of the boat, pillboxes, base or mine stands, and where it starts,
+ * comes from what the pixel is, by one table (kH below). Seen from straight
+ * above, each of these models is its sprite, but for the builder, who
+ * stands upright because his sprite is drawn from the front. The tank and
+ * its wreck are the Classic (smooth) skin's solids instead.
  *
  * Each forest square has one tree after the bright 2x2 blocks of the forest
- * tile, in one of four styles (--trees, see buildTree): Round,
- * upright crowns on stumps, in
- * round_tree.h's newer sizes (../common/round_tree.h); Textured, Blocky's
- * balls wearing the 2D forest tile; Blocky (the default), a cluster of
- * blocky green balls; or Tile, a block a square across wearing the 2D forest tile. Ground images are the
- * classic tiles, sixteen times larger with every pixel kept square.
+ * tile, in one of four styles (--trees, see buildTree): Round, upright
+ * crowns on stumps (../common/round_tree.h); Textured, Blocky's balls
+ * wearing the 2D forest tile; Blocky (the default), a cluster of blocky
+ * green balls; or Tile, a block a square across wearing the 2D forest tile.
+ * Ground images are the classic tiles, sixteen times larger with every
+ * pixel kept square.
  *
  * Every model is read back after it is written and held to the game's size
  * rule (and the trees to their triangle and cover limits), as the alien
@@ -1402,7 +1405,7 @@ static void makeGround(void) {
   /* Under Tile and Textured trees the forest floor is never seen: the block
      or the tree's mat covers its square, wearing the forest tile itself. But
      the 3D view blends a square's ground softly into its neighbours', so a
-     forest-tile floor smeared a fading band of it over the grass beside the
+     forest-tile floor would show as a fading band over the grass beside the
      forest. There the floor is the grass tile and the grass colour, so the
      blend is grass into grass and every grass square is grass to its edge,
      as in 2D. */
@@ -1411,8 +1414,8 @@ static void makeGround(void) {
   else
     groundFrom("forest_floor", 48, 16, NULL, 0, 16, NULL, NULL, "ForestFloor");
   /* The shore image is also the bed seen through every river and the sea
-     (it multiplies RiverBed and SeaBed). The grass tile there showed its
-     dots and square edges inside the water, so it is one solid colour:
+     (it multiplies RiverBed and SeaBed). The grass tile there would show
+     its dots and square edges inside the water, so it is one solid colour:
      the grass tile's blend for the strip along the shore, and a plain bed
      under the water. */
   gGroundSolid = 1;
@@ -1431,7 +1434,6 @@ static void makeGround(void) {
      of road or one by itself (it multiplies Road too) */
   groundFrom("road_solid", 160, 0, NULL, 0, 16, road, NULL, "");
   groundFrom("paving", 160, 0, NULL, 0, 16, NULL, NULL, "Paving");
-  /* the building's chequer */
   /* the walls, their foot, their tops and a filled block's flat roof: all
      the one brown (kBrown), solid, so their light and dark is the 3D
      view's own */
@@ -1483,27 +1485,31 @@ static void makeGround(void) {
  *     open, corner_inner where both sides join and the diagonal does not,
  *     and its roof is the 3D view's own flat (ground_roof.png) wherever
  *     none of those lie: a strip 0.12 of a square wide along each open
- *     side and a 0.12 square at each such corner. Nothing in the block's
- *     pieces is told whether a side next to an open one joins on, so the
- *     slope along a side cannot run in further than that strip, and an
- *     outside corner cannot be hipped: there the two sides' slopes cross.
+ *     side and a 0.12 square at each such corner. With --slopes (the
+ *     default) the skin's RoofRim makes the strip half a square wide, and
+ *     parapet_hip_w and parapet_hip_e give a side that ends at an outside
+ *     corner a hipped end. With --steps neither is written, and the two
+ *     sides' slopes cross at an outside corner.
  *
  * So lone buildings and lines one square thick are the classic tiles' full
- * pyramids, ridges, hipped ends, corners, T's and crosses, eight pixel steps
- * from the eave to the ridge; a filled block has a flat top at the 3D view's
- * building height (1.0) with two pixel steps down to its eave all round,
- * and (with --slopes) the lines one square thick have their ridge at the
- * block's flat top, on the square's half line, so that where one runs into
- * a block its ridge meets the block's roof edge end to end.
+ * pyramids, ridges, hipped ends, corners, T's and crosses, with their eave
+ * half a square up. A filled block has a flat top at the 3D view's building
+ * height (1.0).
  *
- * Every step is one pixel across (a sixteenth) and one tall. The eave is
- * two steps under 1.0 everywhere. Slopes are the tiles' middle brown, every
- * seam a black pipe (the seams, below), the walls the filled block's chequer (an image over
- * them), with a darker foot. The tiles' four facings (lit tan to the east,
- * dark red to the west and so on) are not copied: the game turns a piece a
- * quarter at a time to fit it, so a face coloured for the east would face
- * north as often as east. The 3D view's own light shades each slope by
- * where it faces. */
+ * With --slopes (the default) a block's open sides are 45 degree bevels
+ * from an eave half a square up (BS_RIM), and a line's ridge stands at 1.0
+ * on the square's half line, so that where one runs into a block its ridge
+ * meets the block's roof edge end to end. With --steps a block has two
+ * pixel steps down to an eave two sixteenths under 1.0, and a line's roof
+ * rises a thirty-second of a square for each pixel in from its eave.
+ *
+ * Every face is the one brown (kBrown), with bricks laid over the walls
+ * and, with --slopes, over the slopes looking south (WallBricks). With
+ * --slopes every roof seam is a black pipe (the seams, below). The tiles'
+ * four facings (lit tan to the east, dark red to the west and so on) are
+ * not copied: the game turns a piece a quarter at a time to fit it, so a
+ * face coloured for the east would face north as often as east. The 3D
+ * view's own light shades each slope by where it faces. */
 
 #define B_EAVE 14   /* the eave, in steps of a sixteenth */
 #define B_STEP (1.0f / 16)
@@ -1531,7 +1537,6 @@ static float gRim, gEave;
 #define W_UP (1.0f / 32)  /* one level of a wall piece, up */
 #define W_RISE 2          /* levels of W_UP the roof rises for each pixel */
 #define W_EAVE 16         /* the eave, in levels of W_UP: 1/2 */
-#define W_FOOT 3          /* the darker foot course, levels -1 to this */
 
 static uint8_t kBlack[4], kDark[4], kMid[4], kTan[4], kFoot[4];
 
@@ -1671,7 +1676,7 @@ static void buildWallPiece(void *ctx) {
 
 /* A block's open side, as the north side: the wall, chequered a pixel at a
  * time from its footing to the eave, its top course the slope's brown. And
- * a face from the eave to the top 0.12 in, which the slope in front of it
+ * a face from the eave to the top gRim in, which the slope in front of it
  * hides, but which closes the eave under the classic tiles' flat roof when
  * the 3D view draws the ground from the tile sheet (the side pieces alone
  * are used there). */
@@ -1722,10 +1727,11 @@ static void buildInsideCorner(void *ctx) {
   rect(2, -1, 0, z1, z2, 0.5f, e + s, kBrown);
 }
 
-/* parapet_corner: the side slopes, which cross at an outside corner, cover
- * every corner it is put at, so it draws only one small triangle inside the
- * building where it is never seen (a piece must draw something). It must be
- * given, or the 3D view puts its own parapet there. */
+/* parapet_corner: the side slopes, which meet (or with --steps cross) at an
+ * outside corner, cover every corner it is put at, so it draws only one
+ * small triangle inside the building where it is never seen (a piece must
+ * draw something). It must be given, or the 3D view puts its own parapet
+ * there. */
 static void buildHidden(void *ctx) {
   (void)ctx;
   uint32_t a = vtx(0.05f, 0.5f, 0.05f, 0, 1, 0, kBrown, SCENE3D_UV_NONE, SCENE3D_UV_NONE);
@@ -2249,8 +2255,9 @@ static const char *kIni =
   "; the water as the 2D tiles show it: rivers and the deep sea the same light\n"
   "; clear blue, each bed the same so neither shows mottled, and the deep sea\n"
   "; told by the 2D tile's blue dots, small bumps where the tile has them\n"
-  "; (SeaDots; set by eye against the ortho top-down shot, through the 3D view's\n"
-  "; water and its light); the sea beyond the map comes out as the drawn sea\n"
+  "; (SeaDots; the colour is chosen to match the 2D tile's once drawn through\n"
+  "; the 3D view's water and its light); the sea beyond the map comes out as\n"
+  "; the drawn sea\n"
   "FarSea=#008dac\n"
   "River=#007a95\n"
   "DeepSea=#007a95\n"

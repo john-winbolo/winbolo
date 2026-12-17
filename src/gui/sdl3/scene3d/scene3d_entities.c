@@ -415,11 +415,9 @@ static float tankOnGround(const Scene3dEntityState *es,
                                   most one bubble comes up in it */
 /* In ten thousand of those turns, one does, by how the swamp's water is
  * drawn. Every swamp square that shows water bubbles (fxBubbleSpot), so the
- * odds are what keeps them few: each look's are set so that as many come up
- * round a tank, over the swamps of the maps in data/maps, as when only a
- * square's wider pools gave bubbles (60 in 1000 turns, of which about one in
- * seventeen found water in the built-in look and one in two in the
- * miniature look). A skin's mask keeps 60 in 1000. */
+ * odds are what keeps them few round a tank. The looks show water on
+ * different shares of their swamp, so each has odds of its own. A skin's
+ * mask has 60 in 1000. */
 #define AMB_BUBBLE_ODDS_BUILT_IN  69u
 #define AMB_BUBBLE_ODDS_MINIATURE 317u
 #define AMB_BUBBLE_ODDS_MASK      600u
@@ -5809,7 +5807,6 @@ static void fxDrawAmbient(Scene3dEntityState *es, const OverviewMap *om,
   }
 }
 
-/* A tank has blown up: what is left of it burns where it stood. */
 /* ---- splashes ---- */
 
 /* Whether the splashes of a boat taken or left and of a tank going down in
@@ -5908,6 +5905,8 @@ void scene3dEntitiesBoatSplashesIn(const Scene3dEntityState *state,
   if (left != NULL) *left = es->boatsLeft;
 }
 
+/* A tank has been lost: what is left of it burns where it stood, or sinks on
+ * the water. */
 static void fxWreck(Scene3dEntityState *es, FxTank *t, const OverviewMap *om) {
   FxSpot *w;
   /* Gone down in deep water with no boat: it sinks, and nothing blows up. */
@@ -9360,7 +9359,8 @@ static void fxTankPoint(const float pos[3], float heading, float pitch,
 
 /* Where the tip of a tank's barrel is in the world, raised by lift, and how
    steeply the barrel climbs there: height for each square along the ground.
-   With nothing raised or leaned, the muzzle as it has always been put. */
+   With nothing raised or leaned, the muzzle's own place on a level tank,
+   with no climb. */
 static float fxGunTip(const Scene3dEntityState *es, const float pos[3],
                       float heading, float pitch, float roll, float lift,
                       float tip[3]) {
@@ -9808,8 +9808,10 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
      that go have driven out of sight, into trees or out of the ground the
      player is shown, and those leave nothing. One that went from open ground
      in plain sight, which is still in plain sight, with an explosion that
-     has just gone off on top of it, blew up. A tank that dies any other way
-     leaves no wreck, which is better than a wreck where no tank died. */
+     has just gone off on top of it, blew up. One lost there in deep sea with
+     no boat leaves a wreck with no explosion, where the splashes are on
+     (fxSplashesOn). Another player's tank that dies any other way leaves no
+     wreck, which is better than a wreck where no tank died. */
   for (i = 0; effects && i < MAX_TANKS; i++) {
     FxTank *t = &es->tank[i];
     bool own;

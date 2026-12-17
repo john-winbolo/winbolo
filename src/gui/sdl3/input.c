@@ -168,8 +168,8 @@ void inputSwallowKeyUntilRelease(int scancode) {
    latch the manual-scroll override, so the player drops back to a view sitting
    somewhere they never scrolled it to. The item views are unaffected: they
    take the keys before either map sees them, and stepping between items is
-   still what they do there. The gamepad stick is unaffected too — it drives
-   the build cursor as well, and neither of those has moved.
+   still what they do there. The gamepad stick is unaffected too: it drives
+   the build cursor as well as the classic view's scroll.
 
    Only under an overview window whose live block is centred on the tank, where
    the classic view can sit anywhere without changing the picture. A window

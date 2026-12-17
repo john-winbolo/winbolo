@@ -6,8 +6,8 @@
 #
 # Like tools/embed_lua.py, this is run by hand and its output is committed.
 # The build does not invoke it, so no shader compiler becomes a build
-# dependency. Re-run it after editing either .hlsl file and commit the source
-# and the .inc together.
+# dependency. Re-run it after editing any .hlsl file in
+# src/gui/sdl3/scene3d/shaders and commit the source and the .inc together.
 #
 # Three outputs per shader:
 #   SPIR-V  for SDL's Vulkan driver (Linux, Steam Deck, Android, Windows)

@@ -339,7 +339,7 @@ int run_scene3d_sky_marks(void) {
         /* Due east: straight west. */
         scene3dLookLightDir(90.0f, 1.0f, 1.0f, l);
         UT_ASSERT(near1(l[0], -1.0f) && near1(l[2], 0.0f));
-        /* The view's old light from the south west comes back from 215. */
+        /* From the south west, bearing 215: travelling north and east. */
         scene3dLookLightDir(215.0f, 0.6103278f, 0.8f, l);
         UT_ASSERT(fabsf(l[0] - 0.35f) < 1e-4f && fabsf(l[2] + 0.5f) < 1e-4f);
     }

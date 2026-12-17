@@ -4,8 +4,8 @@
  */
 
 /*
- * The two rules that read ground height: height_slope_speed and
- * height_step_block.
+ * The two rules that make ground height matter to movement:
+ * height_slope_speed and height_step_block.
  *
  *   height_rules_classic_inert - with both rules at their classic 0, a tank
  *     and a builder cross a hill and a cliff tick for tick as they cross

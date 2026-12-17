@@ -543,7 +543,7 @@ int run_scene3d_swell_sea_marks(void) {
         UT_ASSERT(markedRiding(&m, kShoreBoat[0], kShoreBoat[1], &all,
                                water) > 0);
         UT_ASSERT(water[1] == 1.0f && water[0] >= 0.0f);
-        /* On the river: the river's swell, as before. */
+        /* On the river: the river's swell. */
         UT_ASSERT(markedRiding(&m, kRiverBoat[0], kRiverBoat[1], &all,
                                water) > 0);
         UT_ASSERT(water[0] == 0.0f && water[1] == 0.0f);

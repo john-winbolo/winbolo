@@ -48,12 +48,12 @@
  *
  *  Remembered ground. A square that is not live, or is
  *  hidden, has its vertex colours multiplied by
- *  SCENE3D_REMEMBERED_RGB, so the drawer dims it by doing
- *  nothing at all. On painted ground the one fades into the
- *  other over four squares either side of the line between
- *  them, and what stands on a square fades with the ground
- *  under it, so the live block has no outline even from
- *  straight above. A view whose drawer colours remembered
+ *  SCENE3D_REMEMBERED_R, _G and _B, so the drawer dims it
+ *  by doing nothing at all. On painted ground the one fades
+ *  into the other over four squares either side of the line
+ *  between them, and what stands on a square fades with the
+ *  ground under it, so the live block has no outline even
+ *  from straight above. A view whose drawer colours remembered
  *  ground itself, so that it can brighten and dim over time
  *  (scene3dGroundSeenSetLitByDrawer), has its chunks built
  *  all live and does the same in its shader.
@@ -443,12 +443,12 @@ typedef bool (*Scene3dGroundModelFn)(void *ctx, Scene3dMesh *out, int kind,
  * tinted and placed the same as in it. image[i] is the id the model builder
  * gave for mesh[i]'s image. A tree's whole model and its crown always go in
  * the same mesh, so a mesh of trees has the detail a chunk's own mesh has
- * (scene3d_gpu.h). SCENE3D_GROUND_IMAGES_MAX is one for each model a skin can
- * give the ground an image for, the sixteen stages of a pillbox, a base, a
- * boat, a mine and four trees; past it a model goes into the chunk's own
- * mesh with no texture coordinates. Made by the caller, readied by
- * scene3dGroundImagesInit and kept from one build to the next so that its
- * meshes keep their memory.
+ * (scene3d_gpu.h). SCENE3D_GROUND_IMAGES_MAX is room for the sixteen stages
+ * of a pillbox, a base, a boat, a mine and four trees; a skin may give more
+ * images than that (up to ten trees, and building pieces), and past it a
+ * model goes into the chunk's own mesh with no texture coordinates. Made by
+ * the caller, readied by scene3dGroundImagesInit and kept from one build to
+ * the next so that its meshes keep their memory.
  *
  * Beside them, the chimneys of the chunk that smoke (scene3d_chimney.h):
  * where each one's smoke comes from, in world space, the top of its flue,
@@ -552,7 +552,7 @@ void scene3dGroundImagesFree(Scene3dGroundImages *images);
  * that changes can be found, and with that everything else that is read
  * about the ground it draws, so that two views in one process (a game and
  * the welcome background, a replay, the lobby's reel) never read each
- * other's. Made by the caller (one is about 200 KB) and readied by
+ * other's. Made by the caller (one is a little over 256 KB) and readied by
  * scene3dGroundSeenReset; one that is all zeroes is ready too. */
 typedef struct Scene3dGroundSeen {
   uint8_t tile[MAP_ARRAY_SIZE][MAP_ARRAY_SIZE];
@@ -664,9 +664,9 @@ void scene3dGroundSetColours(const Scene3dGroundColours *colours);
 
 /* The surfaces that have an image, a bit (1 << surface) for each
  * Scene3dGroundSurface, which the painted chunks built with this record mark
- * for the drawer; 0 for none, which builds every chunk as it was built before
- * there were images. A reset keeps them. True when they are not what they
- * were, and every chunk built with the record is then out of date.
+ * for the drawer; 0 for none, which marks no vertex. A reset keeps them. True
+ * when they are not what they were, and every chunk built with the record is
+ * then out of date.
  * scene3dGroundSetSurfaces is the same for chunks built with no record.
  * Ground drawn from a tile sheet is never marked. Where swamp has an image,
  * the built-in look of the ground round it is given no swamp: the drawer's
@@ -841,10 +841,11 @@ bool scene3dGroundSetFresh(const uint8_t (*squares)[2], int count);
  * again for it. Off to begin with; a reset keeps it. */
 void scene3dGroundSeenSetLitByDrawer(Scene3dGroundSeen *seen, bool on);
 
-/* Forgets everything but the style, whether the drawer colours remembered
- * ground, the colours of pillboxes and bases and the colours of the ground,
- * the choice of small things as well, so
- * the next sync marks every chunk that has ground. The style stays, so that
+/* Forgets the squares seen, the craters noted as filling and the choice of
+ * small things (scene3dGroundSeenSetDetail), so the next sync marks every
+ * chunk that has ground. Everything else the record has been told stays: the
+ * style, whether the drawer colours remembered ground, the colours, the
+ * models, the surfaces, the look and its rules. The style stays so that
  * heights read between a reset and the view's next chunk are still read in
  * that view's own style. */
 void scene3dGroundSeenReset(Scene3dGroundSeen *seen);
@@ -874,7 +875,7 @@ bool scene3dGroundBuildChunkImages(Scene3dGroundSeen *seen, Scene3dMesh *out,
                                    const uint8_t *heights, int chunkX,
                                    int chunkY, Scene3dGroundStyle style);
 
-/* Tells a record its view's style without building anything. A reset forgets
+/* Tells a record its view's style without building anything. A reset keeps
  * it. */
 void scene3dGroundSeenSetStyle(Scene3dGroundSeen *seen,
                                Scene3dGroundStyle style);
@@ -936,7 +937,7 @@ const uint8_t *scene3dGroundTops(void);
 /* The trees a forest square is drawn with: where each stands in the square
  * (0..1 across and down), its SCENE3D_MODEL_TREE variant, its size and the
  * way it is turned. The same every time for the same square. Returns how
- * many, 2 or 3. */
+ * many, 2 or 3, or 1 with SCENE3D_TREE_SINGLE. */
 typedef struct Scene3dGroundTree {
   float    fx, fz;
   float    scale;
@@ -971,7 +972,7 @@ bool scene3dGroundForestIsDeep(const OverviewMap *om, int mx, int my);
 /* Whether a square is forest with forest two squares out all round. Such a
  * square is built with no whole trees: the tops of its trees' crowns stand
  * over one dark face, the shade under them (SCENE3D_MATERIAL_CANOPY); in
- * the miniature look, with its own trees, over the forest floor with no face.
+ * the miniature look, or with its firs, over the forest floor with no face.
  * Any other forest square has its trees, so a forest's two outermost rows are
  * whole trees. */
 bool scene3dGroundForestIsRoofed(const OverviewMap *om, int mx, int my);

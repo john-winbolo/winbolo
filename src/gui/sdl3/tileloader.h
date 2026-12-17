@@ -65,7 +65,10 @@ SDL_Surface *tileLoaderBuildSheet(int tileSize);
  *   Then, at N == 1 and whenever none of those loaded:
  *     5. skin <name>.svg
  *     6. skin <name>.png
- *     7. crop from the skin's tiles.bmp or skin.bmp
+ *     7. crop from the skin's tiles.bmp or skin.bmp (not
+ *        for the crater_ pieces; a skin with its own
+ *        crater gets that crater in place of the pieces
+ *        it lacks)
  *     8. data/svg/<name>.svg
  *     9. data/svg/<name>.png
  *    10. crop from data/skin.bmp

@@ -201,11 +201,11 @@ def blur(m, r):
 # ---------------------------------------------------------------- reading at a glance
 
 # --look: the classic view's own rule that a road is black, so roads,
-# crossings and paving are near black and dark grey (no longer the 3D view's
-# asphalt and pale slabs); rubble dark and rough; walls a brighter brick
-# edged in near black; a half wall stumps of that brick, broken and edged,
-# over rubble. What blocks a tank is bright and edged, what it drives on is
-# dark or grass. The 3D view keeps its own colours.
+# crossings and paving are near black and dark grey, not the colours of the
+# 3D view's asphalt and pale slabs; rubble dark and rough; walls a brighter
+# brick edged in near black; a half wall stumps of that brick, broken and
+# edged, over rubble. What blocks a tank is bright and edged, what it drives
+# on is dark or grass. The 3D view keeps its own colours.
 ROAD2D = np.array([0.090, 0.092, 0.100])    # asphalt
 PAVE2D = np.array([0.165, 0.160, 0.155])    # paving slabs (darker than the swamp)
 RUBBLE_DARK = 0.62                          # what multiplies rubble's light

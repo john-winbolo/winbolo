@@ -2244,6 +2244,9 @@ static bool lvHostDrawView3d(void) {
  *   <prefix>-3d-100.bmp   following, slide 1 (top-down)
  *   <prefix>-3d-free.bmp  the free camera, moved, turned and low
  *   <prefix>-3d-far.bmp   the free camera straight down from far off
+ *   <prefix>-photo.bmp    photo mode, which also saves a picture at each size
+ *                         into the clips folder
+ *   <prefix>-after.bmp    following again, with the panels back
  * Called just before the frame is presented. */
 static void lvHostDebugShots(void) {
     struct Step { const char *name; bool view3d; int mode; float slide; float zoom; float turn; bool photo; int wheel; int wait; };

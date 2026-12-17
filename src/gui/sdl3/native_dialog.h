@@ -24,10 +24,10 @@
  *                the window whenever it loses focus, so that the desktop's
  *                own mode comes back when the player switches away
  *                (SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS, "auto"). A system
- *                dialog takes the focus too, so the window was minimised
- *                the moment the dialog opened; on Windows a dialog owned by
- *                a minimised window is hidden with it, and the player saw
- *                the desktop and nothing else.
+ *                dialog takes the focus too, so without the functions here
+ *                the window is minimised the moment the dialog opens; on
+ *                Windows a dialog owned by a minimised window is hidden
+ *                with it, and the player sees the desktop and nothing else.
  *
  *                Every system dialog the game, the Log Viewer and the map
  *                editor open goes through the functions here. While one is

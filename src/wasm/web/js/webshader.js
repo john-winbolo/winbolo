@@ -28,9 +28,10 @@ function webshaderMain() {
        from, with the colour targets the 3D view draws them into, small ones
        first. Each program is drawn again into the other targets the same
        shaders are used with, since a browser may build its shader again for
-       a different set of targets. "scene-vertex" is not one the 3D view
-       uses: the scene's vertex shader with a fragment shader that only takes
-       its outputs, to show the vertex shader's share of the cost. */
+       a different set of targets. The ones whose uses begin with "none" are
+       not ones the 3D view draws with. Of those, "scene-vertex" is the
+       scene's vertex shader with a fragment shader that only takes its
+       outputs, to show the vertex shader's share of the cost. */
     var PROGRAMS = [
         { key: 'contact', name: 'contact', vs: 'kScene3dScreenVert', fs: 'kScene3dContactFrag',
           depth: false, targets: ['rgba16f'], variants: [],

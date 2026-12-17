@@ -43,8 +43,8 @@ extern "C" {
 bool imguiDisplayModeOffered(void);
 
 /* The group, drawn by the Display tab. Apply records the change: the full
- * screen flag in ctx->pendingFullScreen, as the old tick did, and the kind
- * for imguiDisplayModeApplyPending. */
+ * screen flag in ctx->pendingFullScreen, and the kind for
+ * imguiDisplayModeApplyPending. */
 void imguiDisplayModeGroup(SettingsRenderCtx *ctx);
 
 /* The Keep box. Each shell calls it every frame at the top level, outside

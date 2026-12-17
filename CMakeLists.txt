@@ -50,11 +50,10 @@ include(cmake/bolo_version.cmake)
 
 # The commit hash and build date go only on the files that print them.
 # Both values are read at configure time, and every edit to this file
-# reconfigures, so as target-wide defines they changed the compile command of
-# every source in every target that carried them (about 1,000 files, the 570
-# of WinBoloUnitTests among them) and MSBuild recompiled the lot after nearly
-# any commit. Here a new hash or date recompiles these two files and nothing
-# else. Every target that compiles them is defined in this file, which is the
+# reconfigures. As target-wide defines they would change the compile command
+# of every source in those targets, and MSBuild would recompile them all after
+# nearly any commit. Here a new hash or date recompiles only the files listed
+# below. Every target that compiles them is defined in this file, which is the
 # scope a source file property has.
 set_source_files_properties(
     src/gui/sdl3/dialogs/imgui_about.cpp
@@ -10726,9 +10725,10 @@ bolo_apply_include_rules(Scene3dShot gui)
 #   SkinGenTileTest       tile_test, which lays a test map out of a skin's
 #                         2D sprites
 # They write files with POSIX calls, so they are built on Linux and macOS.
-# No target here runs one. The skins they make that ship with the game, Clean,
-# Classic 3D and Alien, are files in data/skins; tools/skin-gen/
-# build_shipped_skins.sh writes those again.
+# No target here runs one. The skins they make that ship with the game are
+# files in data/skins: tools/skin-gen/build_shipped_skins.sh writes Clean,
+# Classic 3D and Alien again, and tools/skin-gen/miniature/build_skin.sh the
+# Miniature skin's sprites.
 option(WINBOLO_BUILD_SKIN_GEN "Build the skin generators in tools/skin-gen" OFF)
 if(WINBOLO_BUILD_SKIN_GEN AND WIN32)
     message(WARNING "WINBOLO_BUILD_SKIN_GEN: the skin generators are built on Linux and macOS only")
@@ -10736,9 +10736,10 @@ elseif(WINBOLO_BUILD_SKIN_GEN AND TARGET Scene3dShot)
     set(_skin_gen_dir ${CMAKE_BINARY_DIR}/skin-gen)
     set(_skin_gen_includes src/third_party/stb src/gui/sdl3/scene3d
         src/gui/sdl3)
-    # A copy of Scene3dShot from when it drew its own ground and models,
-    # with four more options for pictures taken straight down
-    # (tools/skin-gen/miniature/mini_shot.c).
+    # Draws a scene with no window, as Scene3dShot does, but through the
+    # ground and model builders and the drawer directly rather than the
+    # game's 3D view, with four more options for pictures taken straight
+    # down (tools/skin-gen/miniature/mini_shot.c).
     add_executable(SkinGenMiniShot
         tools/skin-gen/miniature/mini_shot.c
         src/third_party/stb/stb_image_write_impl.c

@@ -40,8 +40,8 @@ extern "C" {
 
 /* What the window does when it is full screen. DESKTOP is a borderless
  * window over the whole display at the desktop's own resolution (SDL's
- * default, and the only kind the game had before). RESOLUTION is a display
- * mode of the player's choosing (SDL_SetWindowFullscreenMode). */
+ * default). RESOLUTION is a display mode of the player's choosing
+ * (SDL_SetWindowFullscreenMode). */
 typedef enum {
     DISPLAY_KIND_DESKTOP = 0,
     DISPLAY_KIND_RESOLUTION = 1

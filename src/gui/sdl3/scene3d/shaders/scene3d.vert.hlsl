@@ -375,7 +375,7 @@ VertexOutput main(VertexInput input) {
   float3 inNormal = input.normal;
   float floodCode = -1.0;
   /* What tag[1] says, less any lift a marked vertex of the ground carries
-   * (SCENE3D_GROUND_FLOOD_LIFT), which floodLift keeps. */
+   * (SCENE3D_GROUND_FLOOD_LIFT_STEP), which floodLift keeps. */
   float tagY = input.tag.y;
   float floodLift = 0.0;
   if (uFloodInfo.y > 0.5) {

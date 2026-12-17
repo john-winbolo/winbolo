@@ -176,9 +176,10 @@ static void overviewTankBlock(const OverviewViewInputs *in, BYTE tankMX,
 }
 
 /* Rewrites every square of an inclusive rect from the current sim state.
- * This and overviewClearPillSquare below are the only writers of
- * OverviewMap::tile in the codebase - nothing else may touch it, or the
- * memory stops being a record of what was seen.
+ * Apart from overviewMapReset, this and overviewClearPillSquare below are the
+ * only writers of the tiles of the player's map memory - nothing else may
+ * touch them, or the memory stops being a record of what was seen. (The 3D
+ * views and previews fill OverviewMaps of their own.)
  * Returns TRUE if any byte came out different.
  *
  * A live rect grants sight along with the ground. Both bits come from the
@@ -277,9 +278,10 @@ static bool overviewStampRect(OverviewMap *om, struct GameSim *sim, BYTE me,
 }
 
 /* Takes a pillbox off one square of the memory, for a pill the player knows
- * has left it. The only writer of OverviewMap::tile besides overviewStampRect,
- * and it writes one thing: the base or the ground that was under the pillbox
- * when the square was last written, which overviewStampRect noted at the time.
+ * has left it. The only writer of the memory's tiles besides overviewStampRect
+ * and overviewMapReset, and it writes one thing: the base or the ground that
+ * was under the pillbox when the square was last written, which
+ * overviewStampRect noted at the time.
  * Returns TRUE if any byte moved.
  *
  * It reads nothing from the sim. The square may be one the player cannot see
@@ -1002,8 +1004,8 @@ void overviewMapUpdate(OverviewMap *om, struct GameSim *sim, BYTE myPlayerNum,
    * rect - the tank's block from the tank, and for a tank that has died and is
    * holding its block, from where it died.
    *
-   * With sight off nothing is masked at all and no square ever carries the
-   * flag, which is the picture the map has always drawn. */
+   * With nothing to block sight (sightRules 0) no square is masked and none
+   * carries the flag. */
   om->sightRules = (BYTE)sightRulesFor(sim, (BYTE)in->lineOfSight);
   hideOn = (om->sightRules != 0 && om->liveCount > 0);
   om->hiddenActive = hideOn;
@@ -1021,8 +1023,8 @@ void overviewMapUpdate(OverviewMap *om, struct GameSim *sim, BYTE myPlayerNum,
       int pos = 0;
 
       /* Every square seen until something says otherwise, so a block
-       * sightBuildMask refuses reads as nothing being hidden rather than as
-       * whatever the last one left behind. No block reaches here that it can
+       * sightBuildMaskRules refuses reads as nothing being hidden rather than
+       * as whatever the last one left behind. No block reaches here that it can
        * refuse for width: the static assertions at the top of this file pin
        * both halves inside SIGHT_MAX_SIDE. */
       memset(vis, 1, sizeof(vis));

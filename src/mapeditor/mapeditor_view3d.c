@@ -52,8 +52,8 @@ extern unsigned int sdl3DrawGetTilesGeneration(void);
 /* Ground coming into sight is built on the view's builder threads, and on
  * this one for no more than this long a frame (scene3dViewSetBuildBudget):
  * built all here, the ground a camera moving under the arrow keys brings
- * into sight took long enough to miss the display's refresh, and the next
- * move jumped. */
+ * into sight can take long enough to miss the display's refresh, and the next
+ * move then jumps. */
 #define ME3D_BUILD_MS       4.0f
 
 static Scene3dView   *s_view = NULL;

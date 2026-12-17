@@ -160,7 +160,9 @@
  *             while the tank is not listed (the player is
  *             watching a pillbox, a base or an ally), and,
  *             with nothing said, one with no explosion on
- *             it, such as sinking in deep sea.
+ *             it, but for a tank lost in deep sea with no
+ *             boat where the splashes are on (medium
+ *             quality up, unless BoatSplash=Off).
  *    Other wreck
  *             A tank leaves the lists from open ground in
  *             plain sight (its square and the eight round
@@ -169,9 +171,10 @@
  *             seen from its start within 0.55 of it each
  *             way. Missed: a death beside or in forest, at
  *             the edge of what is shown, with no explosion
- *             on the tank, or with one first listed part
- *             burnt. A tank that drives out of sight leaves
- *             nothing, which is the point.
+ *             on the tank (but in deep sea with no boat,
+ *             where the splashes are on), or with one first
+ *             listed part burnt. A tank that drives out of
+ *             sight leaves nothing, which is the point.
  *    On the water
  *             Either wreck, where the tank was on a boat or
  *             its square is water: a hull that goes under
@@ -291,13 +294,15 @@
  *  turn or start on soft ground flings clods, and swamp mud
  *  at any pace. Its marks are prints of its links, on a
  *  forest's floor and in a crater too, following its heading
- *  round a turn, filled with water in swamp, fading over
- *  half a minute; marks on a square whose ground changes
- *  go. A builder walking on dry ground kicks up a little
- *  dust. Felled trees are the ground builder's own trees as
- *  they stood (scene3dGroundFelledAt), falling away from the
- *  explosion that felled them and shaking leaves into the
- *  air.
+ *  round a turn, filled with water in swamp, the links' bars
+ *  gone in about a quarter of a minute and the strips
+ *  lasting as long as the ground holds them
+ *  (scene3dTrackMarkLife); marks on a square whose ground
+ *  changes go. A builder walking on dry ground kicks up a
+ *  little dust. Felled trees are the ground builder's own
+ *  trees as they stood (scene3dGroundFelledAt), falling away
+ *  from the explosion that felled them and shaking leaves
+ *  into the air.
  *
  *  Effects. After the three lists come things nothing in
  *  the snapshot names: the flash at a gun that has just
@@ -305,13 +310,12 @@
  *  a boat, a splash where an explosion is over water, smoke
  *  that hangs after an explosion, smoke from a pillbox
  *  with little armour left and from a tank the host says is
- *  damaged, those two not at low quality. The first, the
- *  splash and the
- *  pillbox smoke are worked out from the one snapshot; dust
- *  and hanging smoke come from a short memory this module
- *  keeps between builds, so there is one such memory for the
- *  process. scene3dEntitiesAdvance tells it how much time
- *  has passed.
+ *  damaged, those two not at low quality. The splash and the
+ *  pillbox smoke are worked out from the one snapshot; the
+ *  flash, dust and hanging smoke come from a short memory
+ *  this module keeps between builds, one for the process
+ *  unless a view makes its own (Scene3dEntityState).
+ *  scene3dEntitiesAdvance tells it how much time has passed.
  *********************************************************/
 
 #ifndef SCENE3D_ENTITIES_H

@@ -6,9 +6,9 @@
  * the built-in green, black and grey unless the active skin's skin.ini names
  * others. These cases pin the section's parsing (the key names, the colour
  * spellings, black as a value, a bad value leaving its key alone, the section
- * kept apart from [MapPalette]), the built-ins drawing exactly what the
- * window drew before the keys existed, and the table following the active
- * skin as it is loaded, changed and unloaded.
+ * kept apart from [MapPalette]), the built-in colours being exactly the
+ * classic window's green, black and grey, and the table following the
+ * active skin as it is loaded, changed and unloaded.
  */
 
 #include <stdio.h>
@@ -43,7 +43,8 @@ static void removeSkin(const char *dir) {
     SDL_RemovePath(dir);
 }
 
-/* Each colour against what the window drew before a skin could set it. */
+/* Each colour against the classic window's own, which show when no skin
+ * sets one. */
 static int checkBuiltIns(const char *label) {
     static const unsigned long want[WINDOW_COLOUR_COUNT] = {
         0x00ff00ul,  /* bars */

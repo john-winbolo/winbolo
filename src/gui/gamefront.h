@@ -1274,8 +1274,8 @@ extern bool  gameFrontView3dTopDown;
 extern int   gameFrontView3dCamHeading;
 /* Each tank's hull keeps to the way it travels, the sixteenth of a turn the
    game moves it along, and its turret and gun turn to where it aims (Hull
-   Follows Travel), for a tank whose 3D model has a turret. Off, a tank faces
-   where it aims, as the 3D view has always drawn it. */
+   Follows Travel), for a tank whose 3D model has a turret. Off, the whole
+   tank faces where it aims. */
 extern bool  gameFrontView3dHullFollows;
 extern float gameFrontView3dTopAngle;
 extern float gameFrontView3dTurnTime;

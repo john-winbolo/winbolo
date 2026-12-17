@@ -7,12 +7,11 @@
  * viewport with the scroll offset subtracted from each square; the map
  * overview asks for the whole map with nothing subtracted. Each list is pinned
  * entry for entry — square, sub-pixel, frame, world bytes and angle — against
- * the
- * arithmetic the two views used to carry separately: a shell outside the
- * viewport is absent from the classic list and present in the whole-map one,
- * an expired prediction is in neither, a projected shell of the local
- * player's is skipped, and a bot's list reads the server snapshots instead of
- * the projected layer.
+ * values this test works out for itself: a shell outside the viewport is
+ * absent from the classic list and present in the whole-map one, an expired
+ * prediction is in neither, a projected shell of the local player's is
+ * skipped, and a bot's list reads the server snapshots instead of the
+ * projected layer.
  */
 
 #include <math.h>

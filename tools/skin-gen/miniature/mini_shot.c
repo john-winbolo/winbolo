@@ -19,26 +19,23 @@
  *Name:          Miniature skin shot
  *Filename:      mini_shot.c
  *Purpose:
- *  A copy of src/tools/scene3d_shot.c (Scene3dShot) from
- *  when it built its own ground and models and drew them
- *  through scene3d_gpu, with four more options, used by
- *  capture.py to draw the pictures the Miniature skin's 2D
- *  sprites are cut from:
+ *  Draws the pictures the Miniature skin's 2D sprites are
+ *  cut from, for capture.py. It is like
+ *  src/tools/scene3d_shot.c (Scene3dShot), but calls the 3D
+ *  view's ground and model builders and its drawer
+ *  (scene3d_gpu) itself, where Scene3dShot draws through the
+ *  game's 3D view (scene3d_view.h). Four options are for the
+ *  sprites:
  *    --ortho W      straight down with no perspective, W
  *                   squares across
  *    --sprites FILE models from a list (see mapSceneAddSprites)
  *    --no-ground 1  no ground built
  *    --key r,g,b    that colour where nothing is drawn
- *  Everything else is that Scene3dShot's own and is
- *  described below. It builds against the scene3d library
- *  as it is and draws with the 3D view's own drawer and
- *  ground and model builders; Scene3dShot itself now draws
- *  through the game's 3D view (scene3d_view.h), so this file
- *  is kept whole rather than copied again. The code marked
+ *  The other options are described below. The code marked
  *  "mini_shot" is the four options, the model list reader
  *  and the printed light.
  *
- *  Scene3dShot itself:
+ *  The rest of the program:
  *  Draws a small built-in scene through scene3d_gpu with no
  *  window and writes the picture as a PNG, so the 3D view's
  *  drawer can be looked at, and tested, on a machine with no
@@ -56,14 +53,14 @@
  *    a dark blended shadow under the single wall block
  *
  *  Usage:
- *    Scene3dShot [--out file.png] [--size WxH]
- *                [--eye x,y,z] [--target x,y,z] [--up x,y,z]
- *                [--fov degrees] [--msaa 1|2|4|8]
- *                [--fog start,end] [--tile path/to/tile.bmp]
- *                [--compose]
- *    Scene3dShot --scene sample|models|effects [--slide 0..1] [--zoom z] ...
- *    Scene3dShot --map file.map [--focus mx,my] [--slide 0..1] ...
- *    Scene3dShot --selftest [--out file.png]
+ *    mini_shot [--out file.png] [--size WxH]
+ *              [--eye x,y,z] [--target x,y,z] [--up x,y,z]
+ *              [--fov degrees] [--msaa 1|2|4|8]
+ *              [--fog start,end] [--tile path/to/tile.bmp]
+ *              [--compose]
+ *    mini_shot --scene sample|models|effects [--slide 0..1] [--zoom z] ...
+ *    mini_shot --map file.map [--focus mx,my] [--slide 0..1] ...
+ *    mini_shot --selftest [--out file.png]
  *
  *  --scene sample draws a hand-made piece of map with one of
  *  everything on it, and --map a map file, both built by the
@@ -108,7 +105,7 @@
  *  [Scene3d] section of its skin.ini (scene3d_look.h), as
  *  the game's view does with the active skin's.
  *
- *  --compose shows the scene the way the game will: an SDL
+ *  --compose shows the scene the way the game does: an SDL
  *  GPU 2D renderer on the same device draws the off-screen
  *  target as an ordinary texture, with 2D drawing over it,
  *  and the PNG is that renderer's picture.
@@ -2317,8 +2314,8 @@ typedef struct Options {
                              changing the square it lands on, on the sample
                              map or a map file */
   bool        syncChunks; /* a play builds the chunks whose ground changed
-                             on the frame's thread, as the view did before
-                             it had a builder */
+                             on the frame's thread, not on the ground
+                             builder's */
   int         groundThreads; /* the builder's threads, or -1 for as many as
                                 the game's view has */
   int         drawers;    /* how many drawers are made on the device before
@@ -4621,11 +4618,12 @@ static void playTimesPrint(PlayTime *times, int count, int worst) {
  * As the game's view keeps it: a square that changes puts the chunks whose
  * meshes read it out of date (scene3dGroundMarkSquare), and each frame the
  * nearest of them are started on the ground builder's threads and uploaded
- * once built, or with --sync-chunks built and uploaded on the frame's thread
- * as the view did before it had a builder. */
+ * once built, or with --sync-chunks built and uploaded on the frame's
+ * thread. */
 
-/* How many out-of-date chunks a frame starts or, with --sync-chunks, builds;
- * and the time a frame spends uploading finished ones: the view's. */
+/* How many out-of-date chunks a frame starts, and the time it spends
+ * uploading finished ones: the view's. PLAY_REBUILDS_SYNC, how many a frame
+ * builds with --sync-chunks, is this program's own. */
 #define PLAY_REBUILDS_A_FRAME      4
 #define PLAY_REBUILDS_A_FRAME_HERE 1
 #define PLAY_REBUILDS_SYNC         3
@@ -4705,7 +4703,7 @@ static int playGroundPick(const PlayGround *g, const Scene3dCamera *cam,
   return count;
 }
 
-/* Builds a chunk here and now and uploads it, as the view did. */
+/* Builds a chunk on this thread and uploads it. */
 static bool playGroundBuildHere(PlayGround *g, Scene3dGpu *gpu,
                                 MapScene *scene, const OverviewMap *om,
                                 const Scene3dAtlas *atlas, int index,
@@ -5868,7 +5866,7 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   return ok;
 }
 
-/* Draws the scene the way the game will show it: into the off-screen target,
+/* Draws the scene the way the game shows it: into the off-screen target,
  * which an SDL GPU 2D renderer on the same device then draws as an ordinary
  * texture with 2D drawing over it, all in one frame. Two frames are drawn so
  * the second has to replace the first. Leaves the finished 2D picture in

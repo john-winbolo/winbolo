@@ -187,7 +187,7 @@ static int drawnAt(const Scene3dCamera *cam, float x, float z, float *sx,
 
 /* Straight above the window's middle, north up and east to the right, its
  * corners on the corners of a square picture to a hundredth of a pixel, the
- * lines between its squares every sixteenth of the side, whatever the rig
+ * lines between its squares every fifteenth of the side, whatever the rig
  * was doing before. */
 static int windowCameraSquare(void) {
     const float side = 240.0f;
@@ -246,7 +246,7 @@ static int windowCameraShapes(void) {
 }
 
 /* A pixel picks, on level ground, the square the classic view draws at that
- * pixel: in a field of 15 squares of 16 pixels, the pixel's own sixteenth,
+ * pixel: in a field of 15 squares of 16 pixels, the square the pixel is in,
  * from the first pixel to the last. */
 static int windowCameraPick(void) {
     const float side = 240.0f;

@@ -77,11 +77,13 @@
  * as on grass, and is neither an ally's green nor an enemy's red, where the
  * host gives no colours for the players. */
 static const uint8_t kViewOwnColour[4] = {226, 222, 204, 255};
-/* Room for an image from every skin file a model can come from: a tank, a
+/* The most images of one skin's files kept on the GPU at once. The tank, the
  * tank on a boat, the builder's five poses, the parachute, the wreck, the
- * shell and the explosion's eight stages from the table, and the sixteen
- * stages of a pillbox, a base, a boat, a mine and the four trees on the
- * ground, 41 in all. Files whose images are the same share one. */
+ * shell, the explosion's eight stages, the sixteen stages of a pillbox, the
+ * base, the boat, the mine and four trees come to 41; a skin may have more
+ * with its birds, other trees and building pieces, and a model whose image
+ * finds no room is drawn in its vertex colours (viewTexture). Files whose
+ * images are the same share one. */
 #define VIEW_MAX_TEXTURES    48
 #define VIEW_MAX_LABELS      96
 /* How many colours of base beam are kept built at once: the three a base's
@@ -1150,11 +1152,11 @@ bool scene3dViewSetTileSheet(Scene3dView *v, const uint8_t *rgba, int width,
     }
     /* The whole tile, in from its sides by a hair (TILE_EDGE_IN of a sheet
      * pixel) so that a square's far side never reads the next tile. Half a
-     * pixel in, the tile's outer pixels drew half as wide as the rest, and
-     * a pattern that runs across squares (the building's chequer) showed a
-     * line of small checks along every side. The sampler takes the nearest
-     * pixel and each tile has its own smaller sizes, so no wider margin is
-     * needed. */
+     * pixel in would draw the tile's outer pixels half as wide as the rest,
+     * and a pattern that runs across squares (the building's chequer) would
+     * show a line of small checks along every side. The sampler takes the
+     * nearest pixel and each tile has its own smaller sizes, so no wider
+     * margin is needed. */
     v->atlas.tile[i].u0 = (x + TILE_EDGE_IN) / (float)width;
     v->atlas.tile[i].v0 = (y + TILE_EDGE_IN) / (float)height;
     v->atlas.tile[i].u1 = (x + tile - TILE_EDGE_IN) / (float)width;
@@ -1851,9 +1853,9 @@ void scene3dViewSetSkinModels(Scene3dView *v,
   scene3dSkinShareLetGo(v->share);
   v->share = now;
   v->skin = scene3dSkinShareSkin(now);
-  /* A skin this view alone holds takes its look as it is, as the view's own
-   * skin did; one other views hold already has theirs, which is the same
-   * skin's look and comes to this view with its next scene3dViewSetLook. */
+  /* A skin this view alone holds is given this view's look now; one other
+   * views hold already has theirs, which is the same skin's look and comes to
+   * this view with its next scene3dViewSetLook. */
   if (scene3dSkinShareHolders(now) == 1) {
     scene3dSkinSetPalette(v->skin, scene3dLookPalette(&v->look));
     scene3dSkinSetBoatDeck(v->skin, v->look.points.boatDeck);
@@ -4094,10 +4096,10 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
       scene3dEntityPlaceMatrixIn(v->entities, p, draw.model);
       memcpy(draw.anim, p->anim, sizeof draw.anim);
       /* A track with no texture of its own is drawn one steady colour, its
-       * links at full blur: the shader's light and dark links (0.55 and
-       * 1.75 of the track's colour, bright enough to bloom) ran along the
-       * tread as the tank drove and flashed white and grey. A textured
-       * track keeps its links' motion and smear. */
+       * links at full blur: otherwise the shader's light and dark links
+       * (0.55 and 1.75 of the track's colour, bright enough to bloom) would
+       * run along the tread as the tank drives and flash white and grey. A
+       * textured track keeps its links' motion and smear. */
       for (int side = 0; side < 2; side++) {
         if (model->texture == NULL ||
             (model->advance[side][0] == 0.0f &&

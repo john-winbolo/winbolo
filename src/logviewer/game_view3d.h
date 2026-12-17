@@ -188,7 +188,7 @@ void  lv_view3dSetWind(bool on);
  * while its turret takes the aim (scene3dViewSetHullFollows). The game's own
  * setting, which the viewer reads and does not change. Not applied while the
  * recording's tank_free_steering rule is on at the playhead
- * (LvSceneFeed::freeSteering), as the game does. Off unless set. */
+ * (LvSceneFeed::freeSteering), as the game does. On unless set. */
 void  lv_view3dSetHullFollows(bool on);
 /* Whether damaged tanks trail smoke, each by its armour as the recording
  * states it (scene3dViewSetPlayerDamage). Every tank may: a recording is

@@ -3165,7 +3165,7 @@ bool scene3dModelPuff(Scene3dMesh *out, const uint8_t colour[4], int stage) {
   alpha = (int)(215.0f * (1.0f - t) * (1.0f - t * 0.3f)) + 18;
   /* Two soft discs that face the eye, one a little up and to one side of
      the other and in front of it: smoke with no edge to it. A solid lump
-     with flat sides, which this was, showed as a dark box close to. */
+     with flat sides would show as a dark box close to. */
   return addSoftDisc(out, 0.0f, 0.0f, 0.0f, r, 9, 0.3f, low, alpha) &&
          addSoftDisc(out, r * 0.42f, r * 0.38f, 0.01f, r * 0.74f, 8, 1.1f, col,
                      alpha);
@@ -3321,7 +3321,7 @@ bool scene3dModelDebris(Scene3dMesh *out, const uint8_t colour[4], int stage) {
 }
 
 bool scene3dModelCanopy(Scene3dMesh *out, int stage) {
-  /* The dome's shape in the air, as scene3dModelBuilderPose's canopy: its
+  /* The dome's shape in the air, as scene3dModelBuilderFull's canopy: its
      rings from the vent down to the skirt, by angle from the top. */
   enum { GORES = 12, RINGS = 5 };
   static const float kPhi[RINGS] = { 0.0f, 0.45f, 0.86f, 1.20f, 1.48f };
@@ -3713,7 +3713,7 @@ static bool addRisingLobe(Scene3dMesh *out, float x, float y, float rise,
 }
 
 /* A soft lobe with nothing lifted: its place is in the picture plane alone.
- * sides is what the flat discs these once were had, and is not needed. */
+ * sides is not used. */
 static bool addLobe(Scene3dMesh *out, float x, float y, float z, float r,
                     int sides, float turn, const uint8_t rgb[4], float alpha,
                     bool glow) {

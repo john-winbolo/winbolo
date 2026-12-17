@@ -115,9 +115,9 @@ int run_scene3d_world_clock_pause(void) {
     t = scene3dWorldClockFrame(&c, 10.5f, 0.5f, 0.5f, false);
     UT_ASSERT(fabsf(t - 0.6f) < 1e-3f);
 
-    /* The glide of a thing towards where the lists have it: as before while
-       the world moves, held where it was drawn while it stands still, and on
-       from there after. */
+    /* The glide of a thing towards where the lists have it: eased at its
+       rate while the world moves, held where it was drawn while it stands
+       still, and on from there after. */
     {
         const float rate = 30.0f;
         float straight = 0.0f, paused = 0.0f, at;

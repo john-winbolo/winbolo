@@ -15,8 +15,8 @@
  *   there; ?gpu0=shown starts with it shown. Without the
  *   parameter none of it runs.
  *
- *   The game's frame loops call these once a frame: the
- *   main menu's and the game's (main_wasm.c).
+ *   The frame loops call these once a frame: the main
+ *   menu's (imgui_welcome.cpp) and the game's (main_wasm.c).
  *********************************************************/
 
 #ifndef WEBGPU_TRIANGLE_H

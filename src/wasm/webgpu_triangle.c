@@ -71,7 +71,7 @@ static double s_costMs;
 static int s_costFrames;
 
 /* The page's ?gpu0: 0 without it, 1 for the switch, 2 to start shown.
-   shell.html reads it when the page loads, as the game replaces the
+   web_gpu_tests.js reads it when the page loads, as the game replaces the
    address once it starts. */
 EM_JS(int, webGpuTrianglePageSetting, (void), {
   var v = String((typeof Module !== "undefined" && Module.wbGpu0) || "");

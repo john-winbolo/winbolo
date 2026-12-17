@@ -14,7 +14,7 @@
  *   animated background entirely. The two BgGame functions are unreachable
  *   at runtime but still need to resolve.
  * - gameFrontGetWinbolonetToken reads the same token the main game writes,
- *   straight from the shared WinBolo.ini.
+ *   straight from the shared WinBolo.json.
  * - imguiWinbolonetDrawSection renders a short "sign in via WinBolo (in the
  *   main game)" message. LogViewer has no SRP login flow of its own.
  * - sdl3ImguiView3dSwitchEvent / sdl3ImguiView3dSwitchNotice, the game's
@@ -79,7 +79,7 @@ void imguiWinbolonetDrawSection(bool inGame) {
 }
 
 /* The My Games tab's sign-in button calls these. LogViewer has no SRP login
- * flow of its own (it reads the token the main game wrote to WinBolo.ini), so
+ * flow of its own (it reads the token the main game wrote to WinBolo.json), so
  * opening/rendering the shared popup are no-ops here — the button is inert and
  * the user signs in from the main game. */
 void imguiWinbolonetOpenLoginPopup(void)   {}

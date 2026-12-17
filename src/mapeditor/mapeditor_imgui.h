@@ -200,7 +200,7 @@ void mapEditorImguiCanvasNote(const char *text);
 #define ME_MINE_CLEAR       3   /* Remove mines */
 #define ME_MINE_PATTERN_COUNT 4
 
-/* Brush shape modes for pencil/line tools */
+/* Brush shape modes for the pencil, line and height tools */
 #define ME_BRUSH_SQUARE     0
 #define ME_BRUSH_CIRCLE     1
 #define ME_BRUSH_SIZE_COUNT 5

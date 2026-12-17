@@ -601,7 +601,9 @@ void mapClampToRules(struct GameSim *sim);
 *  compressed data length
 *
 *  The blob is one zlib stream over the bases, pillbox and
-*  starts structs followed by the terrain array.
+*  starts structs followed by the terrain array and, for a
+*  map with ground heights, the height array stored as
+*  differences.
 *
 *ARGUMENTS:
 *  value     - Pointer to the map data structure

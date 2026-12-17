@@ -41,20 +41,20 @@
  *                [--fov degrees] [--msaa 1|2|4|8]
  *                [--fog start,end] [--tile path/to/tile.bmp]
  *                [--compose] [--tiles-out file.txt]
- *    Scene3dShot --scene sample|models|effects|mines [--slide 0..1] [--zoom z] ...
+ *    Scene3dShot --scene sample|models|effects|hero|pills|mines|birds
+ *                [--slide 0..1] [--zoom z] ...
  *    Scene3dShot --map file.map [--focus mx,my] [--slide 0..1] ...
  *    Scene3dShot --selftest [--out file.png]
  *
  *  --scene sample draws a hand-made piece of map with one of
  *  everything on it, and --map a map file, both drawn by the
  *  game's own 3D view (scene3d_view.h) on a 2D renderer with
- *  no window, as the game draws its frames, its ground from
- *  the tile sheet and seen through its camera rig: --slide 0
- *  is the chase camera and 1 is straight down. The ring round
- *  the player's tank and the labels over the tanks,
- *  pillboxes and bases are drawn as the game draws them
- *  (the labels in SDL's own small font) unless --no-ring or
- *  --no-labels leaves them out. --top-down
+ *  no window, as the game draws its frames, seen through its
+ *  camera rig: --slide 0 is the chase camera and 1 is
+ *  straight down. The ring round the player's tank and the
+ *  labels over the tanks, pillboxes and bases are drawn as
+ *  the game draws them (the labels in SDL's own small font)
+ *  unless --no-ring or --no-labels leaves them out. --top-down
  *  looks straight down with north up at every slide and
  *  --top-angle is how far below the horizon the camera looks
  *  at slide 1, as the 3D view's own two settings do. --flat
@@ -65,8 +65,9 @@
  *  of ground near the tank as out of its sight, as line of
  *  sight leaves behind a pillbox. --zoom moves
  *  the eye along its line of sight as the 3D view's zoom
- *  does: 1 is the rig's own distance and 6 the furthest the
- *  view goes, where clouds lie under the eye. --no-clouds
+ *  does: 1 is the rig's own distance, 2 the game's furthest
+ *  zoom step, and the view takes up to 64; from far enough
+ *  out the clouds lie under the eye. --no-clouds
  *  leaves the clouds on their sheet out, under the eye and
  *  overhead, and --no-overhead only those overhead, as the
  *  view's two cloud settings do. --no-wind stands the trees
@@ -104,7 +105,7 @@
  *  --skin, WINBOLO_DEBUG_SKIN3D names one as it does in the
  *  game.
  *
- *  --compose shows the scene the way the game will: an SDL
+ *  --compose shows the scene the way the game does: an SDL
  *  GPU 2D renderer on the same device draws the off-screen
  *  target as an ordinary texture, with 2D drawing over it,
  *  and the PNG is that renderer's picture.
@@ -426,8 +427,7 @@ static uint8_t *loadBmpRgba(const char *path, int *w, int *h) {
 
 /* ---- a piece of map, as terrain ---- */
 
-/* How far from the focus square the ground is built, and how far it is live:
- * the same 29x29 block the server feeds a client. */
+/* How far from the focus square the ground is built, in squares. */
 #define MAP_BUILD_HALF 56
 #define MAP_MODELS_MAX 640
 /* The most placements a play's frame takes from the entity builder. */
@@ -1522,8 +1522,8 @@ typedef struct Options {
   bool        playDie;    /* the player's own tank is the one blown up */
   bool        playFireball; /* in place of the play: tanks killed by shells,
                                their fireballs flying (fireballLists) */
-  bool        fireballTip;  /* and the camera kept on the player's wreck, as
-                               it was before it followed the fireball */
+  bool        fireballTip;  /* and the camera kept on the player's wreck, not
+                               following the fireball */
   int         fireballClose; /* and the camera close: FIRE_CLOSE_* */
   bool        fireballSea;   /* and the player's fireball into the sea */
   bool        playSink;   /* the ally on the boat is blown up, and the camera
@@ -2017,8 +2017,8 @@ static int usage(void) {
   return 2;
 }
 
-/* An option for the drawing the game's 3D view now does itself: accepted,
- * and said to do nothing. */
+/* An option with no effect, because the game's 3D view does that drawing:
+ * accepted, and said to do nothing. */
 static void shotNoLonger(const char *arg) {
   printf("Scene3dShot: %s no longer does anything: pictures are drawn by "
          "the game's 3D view\n", arg);
@@ -2220,7 +2220,8 @@ static bool parseOptions(int argc, char **argv, Options *o) {
       continue;
     }
     if (strcmp(arg, "--as-game") == 0) {
-      /* What this asked for is how every picture is drawn now. */
+      /* Accepted, and does nothing: the map scenes are always drawn by the
+         game's 3D view. */
       continue;
     }
     if (strcmp(arg, "--no-ring") == 0) {
@@ -2898,13 +2899,13 @@ static void playPlace(BYTE *mx, BYTE *my, BYTE *wx, BYTE *wy, float x,
   *wy = (BYTE)((z - floorf(z)) * 256.0f);
 }
 
-/* An explosion's frame `since` seconds after it began, or 0 once it is over
- * or before it has begun. */
 static uint8_t shotHit(int x, int y, uint8_t terrain);
 
 /* An explosion steps on a frame every EXPLOAD_UPDATE_TIME game ticks
  * (explosions.c): three of 20 ms. */
 #define PLAY_BANG_STEP 0.06f
+/* An explosion's frame `since` seconds after it began, or 0 once it is over
+ * or before it has begun. */
 static BYTE playBangFrame(float since) {
   int stage = (int)floorf(since / PLAY_BANG_STEP);
   if (since < 0.0f || stage >= 8) return 0;
@@ -3113,7 +3114,7 @@ static void fireList(const FireRun *f, float t,
  * killed and throws a big one forty steps north over the grass. self is
  * what the game's view follows: the player's tank, then their fireball
  * where it is (fireFollowed set), and then where it went off; with wreck
- * set, as the view did before, the place their tank died. */
+ * set it stays at the place their tank died. */
 static void fireballLists(float t, bool wreck, bool sea, screenTanks *tanks,
                           struct screenBulletsObj shot[FIRE_SHOTS],
                           screenBullets *bullets, float self[3],
@@ -4205,9 +4206,10 @@ static void lifeLists(float t, screenTanks *tanks,
 }
 
 /* Finds a clock at which the life o->life asks for is about the tank at the
- * focus: steps the entity builder's clock on from 1 and builds the tank
- * alone at each until a bubble lies 1 to 6 squares from it, gulls 4 to 10,
- * or ducks sitting 2.6 to 7. Leaves the play's start in gLife. */
+ * focus: steps the entity builder's clock on from 1, or from what --life-at
+ * gives, and builds the tank alone at each until a bubble lies 1 to 6 squares
+ * from it, gulls 4 to 10, or ducks sitting 2.6 to 7. Leaves the play's start
+ * in gLife. */
 static bool lifeFind(const Options *o, const ShotMap *map,
                      const OverviewMap *om, Scene3dPlacement *placed,
                      int maxPlaced) {
@@ -4497,16 +4499,17 @@ static bool fellLists(float t, float step, ShotMap *map, screenTanks *tanks,
 /* The --hits play: the player's tank stands still facing north while a
  * shell lands every HITS_EVERY seconds on a square within HITS_REACH of a
  * point HITS_AHEAD squares in front of it, picked the same way every run,
- * and changes it in the step it lands: a building is knocked down to half a
- * building and a half building to rubble, a forest is felled to grass, and
- * grass, swamp, a road or rubble is cratered. A square that would not change
- * is passed over for the next one picked. Every other shell is aimed, in
- * turn, at land beside water, at a wall (a line of buildings one square
- * thick, which it breaches), at a forest's edge and at any building, where
- * the region has one. Each shell bursts where it lands. The region covers
- * parts of several chunks, so the ground changes in a different chunk from
- * one moment to the next. self is the tank; (x, z) is where it stands.
- * Returns true when the map changed at this step. */
+ * and changes it in the step it lands: a building becomes a half building, a
+ * half building rubble and rubble river once the hits each can take are used
+ * up (shotHit), a forest is felled to grass, and grass, swamp or a road is
+ * cratered. A square of ground a shell leaves as it is is passed over for the
+ * next one picked. Every other shell is aimed, in turn, at land beside water,
+ * at a wall (a line of buildings one square thick, which it breaches), at a
+ * forest's edge and at any building, where the region has one. Each shell
+ * bursts where it lands. The region covers parts of several chunks, so the
+ * ground changes in a different chunk from one moment to the next. self is
+ * the tank; (x, z) is where it stands. Returns true when the map changed at
+ * this step. */
 #define HITS_EVERY 0.06f
 #define HITS_REACH 11
 #define HITS_AHEAD 6
@@ -4514,7 +4517,9 @@ static bool fellLists(float t, float step, ShotMap *map, screenTanks *tanks,
 #define HITS_SHOWN 8
 #define HITS_AIMS  4
 
-/* What a shell landing on terrain leaves, or 255 for no change. */
+/* 255 for terrain a shell leaves as it is. For a forest, grass, swamp or a
+ * road, what the shell leaves; for a building, a half building or rubble only
+ * that a shell can change it, as shotHit counts their hits. */
 static uint8_t hitsChange(uint8_t terrain) {
   switch (terrain) {
     case BUILDING: return HALFBUILDING;
@@ -4729,12 +4734,6 @@ static bool hitsLists(float t, float step, float x, float z, ShotMap *map,
 #define BUILD_STAND      0.4f  /* seconds he stands on the square: 20 game
                                   ticks (lgm_build_ticks) */
 
-/* The lists as they stand `t` seconds into a builder's errand, and the map
- * changed to match: he walks north from in front of the tank to the square,
- * the square becomes what --build names the moment he reaches its middle, as
- * it does in the game, he stands there BUILD_STAND seconds and then walks
- * back. With "past" the square is a wall all along and he walks onto it and
- * back. Returns true when the map changed at this step. */
 /* --build land: the player's builder comes in under his parachute from the
  * north west at the game's speed (lgm_helicopter_speed, 3 world units a
  * tick), lands LAND_AT seconds in on the grass north west of the tank, and
@@ -4780,6 +4779,12 @@ static void landLists(float t, screenTanks *tanks, struct screenLgmObj lgm[2],
   }
 }
 
+/* The lists as they stand `t` seconds into a builder's errand, and the map
+ * changed to match: he walks north from in front of the tank to the square,
+ * the square becomes what --build names the moment he reaches its middle, as
+ * it does in the game, he stands there BUILD_STAND seconds and then walks
+ * back. With "past" the square is a wall all along and he walks onto it and
+ * back. Returns true when the map changed at this step. */
 static bool buildLists(float t, float step, const char *what, ShotMap *map,
                        screenTanks *tanks, struct screenLgmObj lgm[2],
                        float self[3]) {
@@ -4889,7 +4894,7 @@ static bool captureLists(float t, float step, ShotMap *map,
 
 /* The --pill-fire play: the player's tank stands north of the enemy
  * pillbox at (PILL_FIRE_X, PILL_FIRE_Y) facing east, and the pillbox fires
- * north at it at each of PILL_FIRE_AT. A shell is listed as the game lists a
+ * north at it at each of kPillFireAt. A shell is listed as the game lists a
  * pillbox's, a game tick at a time: first 0.75 of a square out from the
  * pillbox's middle and a step of 0.125 on each tick, and gone with an
  * explosion where it is once it reaches the tank's side, the tank's armour
@@ -5098,11 +5103,11 @@ static bool growLists(float t, float step, ShotMap *map, screenTanks *tanks,
 
 /* --flood: the player's tank stands on the grass south of a river laid
  * across the sample map, looking north at it, and each square --flood
- * lists is a crater until its second comes and then river. The river runs
- * west to east two squares wide along rows FLOOD_RIVER_Y - 1 and
- * FLOOD_RIVER_Y, with an arm running south from its east end down column
- * FLOOD_ARM_X, so that a crater in the corner between the two has water on
- * two sides. */
+ * lists is a crater until its second comes and then river, or the terrain
+ * listed with it. The river runs west to east two squares wide along rows
+ * FLOOD_RIVER_Y - 1 and FLOOD_RIVER_Y, with an arm running south from its
+ * east end down column FLOOD_ARM_X, so that a crater in the corner between
+ * the two has water on two sides. */
 #define FLOOD_RIVER_Y  27
 #define FLOOD_RIVER_X0 14
 #define FLOOD_RIVER_X1 29
@@ -5337,7 +5342,8 @@ static bool playListsAt(PlayLists *p, const Options *o, float t,
 /* How fast it drives up to its place and when it stops there. */
 #define HERO_SPEED  1.3f
 #define HERO_ARRIVE (HERO_END - 0.05f)
-/* Where the island is, moved from where it was laid out. */
+/* How far the island is moved from the squares its parts are given in
+ * below. */
 #define HERO_ISLE_X (-8)
 #define HERO_ISLE_Z 2
 
@@ -5412,7 +5418,7 @@ static void heroMap(ShotMap *m, uint8_t *heights) {
             (int)(3.0f * heroHash(x / 3, y / 3));
       } else if (island < 1.0f + 0.08f * (n - 0.5f)) {
         m->terrain[x][y] = GRASS;
-        /* Low on its east side, a bluff on its west. */
+        /* About 9 units up all over, uneven by a unit. */
         h = 9 + (int)(2.0f * heroHash(x / 2, y / 2));
       }
       if (heights != NULL) {
@@ -5608,8 +5614,6 @@ static const HeroShot kHeroShots[HERO_SHOTS] = {
   {{22.0f, 16.0f, 72.0f}, {42.0f, 0.0f, 48.0f}, 50.0f, 200.0f},
 };
 
-/* Draws the sample map, a map file or the model sheet and leaves the picture
- * in rgbaOut. */
 /* The heights the map scenes are built on, into gHeights: --hills' made-up
  * ones or --heights' file, and none (flat ground) without either. False
  * where the file is not a map's heights. */
@@ -5624,8 +5628,8 @@ static bool shotHeights(const Options *o) {
   }
 #endif
   if (o->hills && o->heights == NULL) {
-    /* Rolling ground, level along the river, with a block of high ground
-     * north east of the tank to make cliffs. */
+    /* Rolling ground, with two blocks of high ground to make cliffs, one
+     * north of the sample map's tank and one west of it. */
     gHeights = SDL_calloc(MAP_ARRAY_SIZE, MAP_ARRAY_SIZE);
     if (gHeights == NULL) return false;
     for (int x = 0; x < MAP_ARRAY_SIZE; x++) {
@@ -5776,8 +5780,7 @@ static bool shotViewSkin(Scene3dView *v, const char *path) {
 
 /* Makes the renderer and the view and gives the view what the options say.
  * The settings a host gives its view from the player's choices are given
- * here from the options; kept here until the hosts share a way of giving
- * them. */
+ * here from the options. */
 static bool shotViewOpen(ShotView *sv, SDL_GPUDevice *device, const Options *o,
                          const uint8_t *sheet, int sheetW, int sheetH,
                          bool hero) {
@@ -5922,7 +5925,7 @@ static SDL_Texture *shotViewFrame(ShotView *sv, const Scene3dViewParts *parts,
  * in the picture is built and then the chunks and models drawn have stayed
  * the same for SHOT_SETTLED frames running, or SHOT_SETTLE_MAX frames have
  * gone by since they were all built: the rule the map preview's first
- * picture is handed out by. Kept here until the hosts share it. */
+ * picture is handed out by. */
 static SDL_Texture *shotViewSettle(ShotView *sv,
                                    const Scene3dViewParts *parts) {
   SDL_Texture *tex = NULL;

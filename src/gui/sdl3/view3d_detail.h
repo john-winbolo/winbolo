@@ -89,8 +89,8 @@ void view3dQualityInEffect(const View3dQuality *q, bool tankMotion,
 
 /* Read from and written to the preferences' [WINDOW] keys. No "3D View
  * Quality" key reads as Medium, never chosen, and a choice never chosen
- * writes no such key. A choice out of range reads as Medium, chosen; a Custom value out of range as the level showing
- * when Custom was made, which is Medium where no key says. */
+ * writes no such key. A choice out of range reads as Medium, chosen; a
+ * Custom value missing or out of range reads as Medium's. */
 void view3dQualityRead(View3dQuality *q);
 void view3dQualityWrite(const View3dQuality *q);
 

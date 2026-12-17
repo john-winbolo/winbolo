@@ -125,8 +125,9 @@ bool gpuUsageGet(GpuUsageFigures *out);
  * the game's drawing ends. A later gpuUsageWanted starts it again. */
 void gpuUsageShutdown(void);
 
-/* What each platform's file gives: the state it keeps between reads,
- * made on the reading thread by the first read and freed by the last. */
+/* What each platform's file gives: the state it keeps between reads, made
+ * by gpuUsageSourceOpen as the reading thread starts and freed by
+ * gpuUsageSourceClose as it ends. */
 typedef struct GpuUsageSource GpuUsageSource;
 GpuUsageSource *gpuUsageSourceOpen(const char *deviceName);
 /* Reads the figures now into out (cleared first). */

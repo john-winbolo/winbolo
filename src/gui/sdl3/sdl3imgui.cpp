@@ -134,8 +134,8 @@ extern "C" {
 #include "client_frontend_pause_control.h"  /* clientFrontPauseControl */
 #include "client_frontend_common.h"  /* clientFrontPopupPausesGame */
 #include "tutorial_maps.h"           /* tutorialMapsPopupMayOpen */
-#include "client_frontend_cpu.h"
-#include "gpu_usage.h"            /* the Graphics card block's system figures */  /* clientFrontCpuGet: the CPU Usage rows */
+#include "client_frontend_cpu.h"  /* clientFrontCpuGet: the CPU Usage rows */
+#include "gpu_usage.h"            /* the Graphics card block's system figures */
 
 /* Include input.h for keyItems — SDL3 already included, safe here */
 extern "C" {
@@ -1825,7 +1825,7 @@ static bool fullScreenFlagIsMapChoice(SDL_Window *win) {
 
 /* What a full screen request does right now (fullscreen_key.h): the map, the
  * window, or nothing. Shared by Alt+Enter, the macOS Window menu and the
- * in-game Settings tick, so all three follow one rule. */
+ * in-game Settings choice, so all three follow one rule. */
 static FullScreenKeyAction fullScreenActionNow(ClientSim *cs) {
     /* On the web the 3D view goes with the frame: in the classic view's
        place while the frame is down and in the map's place while it is up
@@ -2434,9 +2434,9 @@ bool sdl3ImguiView3dAboutToOpen(struct ClientSim *cs) {
 static bool s_view3dToldNever = false;
 
 /* The switch key and the menu item. Where the view is available it changes
- * the setting and saves it. Where it is not, it says why and changes nothing:
- * the saved setting decides which renderer the next start makes, and only
- * the Settings dialog changes that. */
+ * the setting and saves it. Where it cannot be drawn, it says why and leaves
+ * the setting alone. Where it is still to be made, it turns the setting on
+ * and the view comes up once made. */
 /* Whether the switch turned the setting on to start the view's first making
    under the bar, so that a view that turns out not to be drawable here puts
    the setting back as the switch found it. */
@@ -2837,18 +2837,18 @@ static void view3dPrepareScreen(void) {
         if (underBar) {
             sdl3DrawScene3dPrepareWant(gameFrontView3d);
         }
-        /* Behind the loading screen the slice is small, and the pipelines
-           are made on a thread of their own. */
+        /* The slice is shorter under the bar, where the game goes on, than
+           behind the loading screen. The pipelines are made on a thread of
+           their own. */
         sdl3DrawScene3dPrepareSlice();
     }
     const bool now = sdl3DrawScene3dPreparing();
     if (sdl3DrawScene3dPrepareTakeFailed()) {
-        /* The existing "not available" handling takes over: the switch's
-           notice, and the setting as the switch found it. Under the bar a
-           press turned it on, whichever way it came (the key, the menu,
-           Settings, the Log Viewer or the map editor in the window), so it
-           goes off again rather than staying on where it cannot be
-           drawn. */
+        /* The view cannot be drawn here. Where a press turned the setting
+           on, the switch's notice is shown and the setting goes back off.
+           Under the bar a press always did, whichever way it came (the key,
+           the menu, Settings, the Log Viewer or the map editor in the
+           window). */
         if ((s_view3dPrepTurnedOn || underBar) && gameFrontView3d) {
             gameFrontView3d = false;
             gameFrontSaveCurrentPrefs();
@@ -7894,8 +7894,8 @@ static void renderOverviewInWindow(ClientSim *cs) {
            Enter, Alt) while a panel or dialog holds that focus makes
            IsItemHovered answer for the focused item instead, until the
            mouse next moves or clicks; this item never takes the focus, so
-           the map read as not under the pointer and the wheel moved neither
-           the gunsight nor the zoom. */
+           without NoNavOverride the map would read as not under the pointer
+           and the wheel would move neither the gunsight nor the zoom. */
         bool hovered = ImGui::IsItemHovered(ImGuiHoveredFlags_NoNavOverride);
 
         /* A left click on the map is a click on the game, so it takes the
@@ -12007,9 +12007,9 @@ static void renderSettingsPanel(ClientSim *cs) {
         }
     }
 
-    /* With ten tabs the bar is wider than a 1280-wide window: it scrolls,
-       so every name is shown whole, and the chosen tab is brought into
-       view. */
+    /* With ten or eleven tabs the bar is wider than a 1280-wide window: it
+       scrolls, so every name is shown whole, and the chosen tab is brought
+       into view. */
     if (ImGui::BeginTabBar("##settingsTabs",
                            ImGuiTabBarFlags_FittingPolicyScroll)) {
         if (ImGui::BeginTabItem(langGetText(STR_DLGLOBBY_CHAT_GENERAL), nullptr,
@@ -13478,9 +13478,8 @@ void sdl3ImguiProcessEvents(ClientSim *cs) {
            It has to: the map overview lays an InvisibleButton over its
            picture to catch a right-drag as a pan, so handing ImGui the press
            first starts a pan, and the capture-flag block further down then
-           drops the event before the game handler ever sees it — which is
-           exactly why Ctrl+right click did nothing but pan in full-screen map
-           mode.
+           drops the event before the game handler ever sees it: Ctrl+right
+           click would do nothing but pan in full-screen map mode.
            Running first means io.WantCaptureMouse cannot be consulted, so
            "over the map and not over a panel" is answered from what the
            frame just drawn recorded (pingOverlaySetClassicSurface /
@@ -15832,7 +15831,7 @@ void sdl3ImguiPumpAndRender(ClientSim *cs) {
         } else if (cs != nullptr && clientSimIsRunning(cs) &&
                    fullScreenActionNow(cs) == FULLSCREEN_KEY_WINDOW) {
             /* A game whose server withholds the map (classic mode): the
-               map would refuse to open, so the tick moves the window, the
+               map would refuse to open, so the choice moves the window, the
                same as Alt+Enter does here. */
             windowFullScreenChoose(want);
         } else {

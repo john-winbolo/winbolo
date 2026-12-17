@@ -199,11 +199,11 @@ static bool buildCover(Scene3dGroundSeen *seen, Scene3dMesh *out,
                                      SCENE3D_GROUND_STYLE_PAINTED);
 }
 
-/* In each look: a swamp built exactly as before with the built-in ways given
- * and with every cover piece given but none built; the reeds taken from a
- * skin's piece, in its colour, in the tuft material, and never taller than
- * SCENE3D_COVER_TALLEST however tall the piece; none with the density 0;
- * and reeds on grass only where the skin says they grow there. */
+/* In each look: a swamp built the same with the built-in ways given as with
+ * none; the reeds taken from a skin's piece, in its colour, in the tuft
+ * material, and never taller than SCENE3D_COVER_TALLEST however tall the
+ * piece; none with the density 0; and reeds on grass only where the skin
+ * says they grow there. */
 int run_scene3d_ground_cover(void) {
     OverviewMap *swamp = coverMap(SWAMP), *grass = coverMap(GRASS);
     Scene3dGroundSeen *seen = (Scene3dGroundSeen *)calloc(1, sizeof(*seen));
@@ -394,9 +394,10 @@ static void marshCount(const Scene3dMesh *m, int x, int y0, int y1,
     }
 }
 
-/* In each look, swamps built as marsh: the same every time; ground with no
- * swamp exactly as before; reeds thicker in the swamp's squares beside water
- * than before and thinner inside it; and in the plain look, swaying. */
+/* In each look, swamps built as marsh against the same with marsh off: the
+ * same every time; ground with no swamp unchanged; reeds thicker in the
+ * swamp's squares beside water and thinner inside it; and in the plain look,
+ * swaying. */
 int run_scene3d_ground_marsh(void) {
     OverviewMap *om = coverMap(SWAMP), *grass = coverMap(GRASS);
     Scene3dGroundSeen *seen = (Scene3dGroundSeen *)calloc(1, sizeof(*seen));
@@ -431,7 +432,7 @@ int run_scene3d_ground_marsh(void) {
                      pass);
         UT_CHECK_MSG(!coverSame(&marsh, &before), "pass %d: no change", pass);
 
-        /* Beside the river: more than before. */
+        /* Beside the river: more than with marsh off. */
         marshCount(&before, edge, CY0 + 1, CY0 + 14, &t0, &s0);
         marshCount(&marsh, edge, CY0 + 1, CY0 + 14, &t1, &s1);
         UT_CHECK_MSG(t1 > t0 + t0 / 2, "pass %d: %u by the water, %u before",
@@ -440,7 +441,7 @@ int run_scene3d_ground_marsh(void) {
             UT_CHECK_MSG(s0 == 0 && s1 == t1, "pass %d: %u of %u sway", pass,
                          s1, t1);
         }
-        /* Inside: fewer than before. */
+        /* Inside: fewer than with marsh off. */
         i0 = i1 = 0;
         for (k = (uint32_t)inside0; k <= (uint32_t)inside1; k++) {
             marshCount(&before, (int)k, CY0 + 2, CY0 + 13, &t0, &s0);

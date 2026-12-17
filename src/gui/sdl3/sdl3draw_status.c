@@ -295,6 +295,8 @@ static bool newswireSuffixFits(const char *s, size_t n, void *user) {
   return fit == n;
 }
 
+static SDL_Color statusTextColour(void);
+
 /* Draw one newswire line at (x, y): the rightmost characters of text that fit
    in maxW, which is how a line scrolling in from the right reads in a box too
    narrow for all of it. The font is the fixed-width Sarasa Mono, so each
@@ -302,8 +304,6 @@ static bool newswireSuffixFits(const char *s, size_t n, void *user) {
    two lines stay in step. CJK characters there are two cells wide and more
    than one byte long, so the part shown is found by measuring suffixes, not
    by counting from the start. An empty text drops the texture. */
-static SDL_Color statusTextColour(void);
-
 static void newswireLineDraw(TTF_Font *font, const char *text, float x,
                              float y, float maxW, Uint8 alpha,
                              NewswireLineCache *c) {

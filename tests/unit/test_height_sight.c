@@ -161,7 +161,8 @@ int run_height_sight_flat(void) {
     UT_ASSERT_MSG(memcmp(hsVis, hsVisB, SIGHT_MASK_BYTES) == 0,
                   "on a flat map the height rule changed what the walls hide");
 
-    /* The walls rule alone through the new entry is the old one exactly. */
+    /* sightBuildMaskRules with the walls rule alone gives exactly what
+       sightBuildMask gives. */
     memset(hsVis, 0x5A, sizeof(hsVis));
     sightBuildMaskRules(&hsMap, NULL, 100, 100, 37, 201, &block, hsVis,
                         SIGHT_RULE_WALLS);

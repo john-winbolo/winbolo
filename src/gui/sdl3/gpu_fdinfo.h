@@ -34,10 +34,10 @@
  *                                      (xe gives these)
  *    drm-total-<region>, drm-resident-<region>
  *    drm-memory-<region>               amdgpu's older key
- *  with a value in bytes, KiB or MiB. drm-engine-capacity-
- *  is not an engine. Several open files of one client give
- *  the same figures, so a client is counted once, by its
- *  card and client id.
+ *  with a value in bytes, KiB, MiB or GiB.
+ *  drm-engine-capacity- is not an engine. Several open files
+ *  of one client give the same figures, so a client is
+ *  counted once, by its card and client id.
  *********************************************************/
 
 #ifndef GPU_FDINFO_H

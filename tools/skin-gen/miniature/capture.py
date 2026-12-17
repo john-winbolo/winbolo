@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Draws everything the Miniature skin's 2D sprites are made from with the
-game's own 3D drawer (mini_shot, a copy of Scene3dShot that can look straight
-down with no perspective), in the Miniature skin, at Ultra quality, lit as
-the game's view lights it, at 128 pixels to a map square.
+game's own 3D drawer (mini_shot, a program like Scene3dShot that can also look
+straight down with no perspective), in the Miniature skin, at Ultra quality,
+lit as the game's view lights it, at 128 pixels to a map square.
 
   capture.py <build folder> <work folder>
 

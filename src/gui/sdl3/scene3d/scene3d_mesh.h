@@ -100,8 +100,8 @@ bool scene3dMeshAddQuad(Scene3dMesh *m, const float p0[3], const float p1[3],
 /* Gives every vertex from firstVert to the end the material `material`, one
  * of SCENE3D_MATERIAL_*, by making its normal that long. Call it straight
  * after adding the faces it is for. A vertex with no normal is left unlit.
- * scene3dMeshAppend makes normals unit length again, so what it appends is
- * plain. */
+ * scene3dMeshAppend through a matrix makes normals unit length again, so what
+ * it appends that way is plain; with no matrix it keeps them. */
 void scene3dMeshSetMaterial(Scene3dMesh *m, uint32_t firstVert,
                             float material);
 

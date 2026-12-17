@@ -60,7 +60,7 @@ extern "C" bool gameFrontView3dTankMotion;
 extern "C" bool gameFrontView3dShake;
 
 /* The build's version, commit and date, as the About box shows them; the
-   last two are given to this file and that one alone (CMakeLists.txt). */
+   last two are given only to the files that print them (CMakeLists.txt). */
 #ifndef WINBOLO_DISPLAY_VERSION
 #define WINBOLO_DISPLAY_VERSION "?"
 #endif

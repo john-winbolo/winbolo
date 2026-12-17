@@ -376,6 +376,10 @@ const Scene3dGroundColours *scene3dLookGround(const Scene3dLook *look);
  * surface. */
 float scene3dLookRepeat(const Scene3dLook *look, int surface);
 
+/* Whether the grid is drawn with this look, where the player's own setting
+ * is `setting`: the skin's Grid where it gives one, the setting where not. */
+bool scene3dLookGrid(const Scene3dLook *look, bool setting);
+
 /* Puts a look into a frame that has been filled in as it would be without
  * one: the colours it gives, and in place of the frame's own, the light, the
  * ambient light, the haze's colour (as the clear colour too) and the shadow's
@@ -384,10 +388,6 @@ float scene3dLookRepeat(const Scene3dLook *look, int surface);
  * eye's own distance from what it looks at for the view, which keeps a frame
  * from above as clear of haze as it was. A shadow of 0 is no shadows. A NULL
  * look changes nothing. */
-/* Whether the grid is drawn with this look, where the player's own setting
- * is `setting`: the skin's Grid where it gives one, the setting where not. */
-bool scene3dLookGrid(const Scene3dLook *look, bool setting);
-
 void scene3dLookFrame(const Scene3dLook *look, Scene3dGpuFrame *frame,
                       float hazeFrom);
 

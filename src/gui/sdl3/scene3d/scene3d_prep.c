@@ -28,11 +28,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* PIPELINES, MODELS, IMAGES, GROUND: each step's share of the time, from
-   cold first switches measured on lavapipe (pipelines 14.3 s, models about
-   140 ms, images about 20 ms, ground about 250 ms) and the 4 s the
-   pipelines took on a Windows GPU with nothing cached, where the other
-   steps take about what they take here. */
+/* PIPELINES, MODELS, IMAGES, GROUND: each step's share of the time, set for
+   the pipelines at about 4 s, as on a desktop GPU with nothing cached (see
+   scene3dPrepWeight in scene3d_prep.h for the measured times). */
 static const float kWeight[SCENE3D_PREP_STEPS] = {0.88f, 0.05f, 0.01f, 0.06f};
 
 float scene3dPrepWeight(int step) {

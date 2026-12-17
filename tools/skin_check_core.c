@@ -882,9 +882,11 @@ static bool plainNumber(const char *v, double *out) {
   return true;
 }
 
-/* One [Scene3d], [Scene3dBuildings] or [Scene3dCover] key, applied by the
- * game's own ApplyKey to an empty struct: whether the key is known, whether
- * the value read, and where it was changed on the way in. */
+/* One [Scene3d], [Scene3dBuildings] or [Scene3dCover] key, applied to an
+ * empty struct by the game's own function for that section
+ * (skinScene3dApplyKey, skinScene3dBuildingsApplyKey or
+ * skinScene3dCoverApplyKey): whether the key is known, whether the value
+ * read, and where it was changed on the way in. */
 typedef bool (*ApplyFn)(void *out, const char *key, const char *value);
 
 static bool applyS3d(void *o, const char *k, const char *v) {

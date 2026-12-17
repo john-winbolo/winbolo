@@ -53,10 +53,10 @@ extern "C" {
  *  False when that slot has no tank in the list, which is
  *  what keeps a follow marker off the screen when its
  *  player is dead, has not joined, or is somewhere the view
- *  does not reach. Both desktop views prepare the same
- *  screenTanks the tank sprites come out of, so a follow
- *  marker rides exactly the tank the player can see and the
- *  two views cannot disagree about where it is.
+ *  does not reach. Every desktop view passes the
+ *  screenTanks it draws its tanks from, so a follow marker
+ *  rides exactly the tank the player can see and the views
+ *  cannot disagree about where it is.
  *
  *ARGUMENTS:
  *  tks          - the tanks this view is drawing

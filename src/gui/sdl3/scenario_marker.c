@@ -7,10 +7,12 @@
  * A scenario's map marker, drawn with the SDL renderer.
  *
  * Everything about how it looks is decided here: the outline, the pointer
- * above it, the breathing and the colour's alpha. The callers hand in where
- * the square is and how big it is in their own pixels, and nothing else.
- * That is the rule ping_marker.c already keeps, and for the same reason —
- * two views draw this and they have to agree.
+ * above it, the breathing and the colour's alpha. The callers hand in only
+ * the colour's index, the clock and where the square is in their own pixels:
+ * its middle and size, or for the 3D view its corners and the pointer's
+ * place (ScnMarkerGround). That is the rule ping_marker.c already keeps, and
+ * for the same reason — more than one view draws this and they have to
+ * agree.
  */
 
 #include "scenario_marker.h"

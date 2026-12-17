@@ -437,10 +437,8 @@ static void swampRates(long counted[3]) {
 }
 
 /* How many bubbles come up on the marsh in a round of the clock, held to
- * within a tenth: every square with water bubbles now, and the odds
- * (AMB_BUBBLE_ODDS_*) keep them as few as when only a square's wider pools
- * did, over the maps in data/maps. This marsh is wider and wetter than most
- * of theirs, and had 1772, 6042 and 5809 then. */
+ * within a tenth: every square with water bubbles, and the odds
+ * (AMB_BUBBLE_ODDS_*) keep them few. */
 int run_scene3d_swamp_bubble_rate(void) {
     static const long kWant[3] = {1199, 6013, 6028};
     long counted[3];

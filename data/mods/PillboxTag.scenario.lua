@@ -175,7 +175,7 @@ local DEEP_WATER_SECONDS  = 10   -- how long the holder may carry the prize
 
 local MINE_EVERY        = 30    -- seconds between a tank's mines
 local BASE_DOWN_SECONDS = 30    -- how long a used base stays off the map
-local REFRESH_SECONDS   = 0.2   -- how often each player's compass is redrawn
+local REFRESH_SECONDS   = 0.2   -- how often each player's panel is worked out
 local SCORE_LABEL       = "HELD"
 local AIM_REFRESH       = 8     -- seconds before a bot is told the same order again
 local CHANGE_AFTER      = 4     -- seconds a bot keeps an order before it is changed

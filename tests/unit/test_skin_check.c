@@ -237,7 +237,7 @@ int run_skin_check_broken(void) {
   UT_CHECK(skinCheckRun(dir, &r));
   UT_CHECK(strcmp(r.skinName, "Broken") == 0);
 
-  /* skin_scene3d.c's ApplyKey does not know Lok: ignored, Look suggested. */
+  /* skinScene3dApplyKey does not know Lok: ignored, Look suggested. */
   l = lineWith(&r, SKIN_CHECK_AREA_INI, "[Scene3d] Lok", SKIN_CHECK_PROBLEM);
   UT_CHECK(l != NULL && strstr(l->text, "Look") != NULL);
   /* Shadow is held to its range; Sky is a [Scene3dPalette] key. */

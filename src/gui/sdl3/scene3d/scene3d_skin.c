@@ -34,8 +34,9 @@
 #include "scene3d_mesh.h"
 #include "scene3d_pieces.h"
 
-/* Room for every file of the skin set: the set has 50 that are read, and
- * each variant of each building piece. */
+/* Room for every file of the skin set: the 50 of the model list that are
+ * read, the two files of each tree past the built-in four, and each variant
+ * of each piece. */
 #define SKIN_FILES_MAX (51 + 2 * (SCENE3D_TREE_SLOTS - SCENE3D_TREE_VARIANTS) + \
                         SCENE3D_PIECES * SCENE3D_PIECE_VARIANTS)
 #define SKIN_NAME_SIZE 64
@@ -2373,8 +2374,8 @@ bool scene3dSkinGround(Scene3dSkin *s, Scene3dSkinGround *out) {
       continue;
     }
     from[i] = image.width;
-    /* Brought down to the most that is drawn at once, so that nineteen
-     * images of the largest size are never held together. */
+    /* Brought down to the most that is drawn at once, so that images of the
+     * largest size for every surface are never held together. */
     while (image.width > SCENE3D_SKIN_GROUND_SIDE_MAX) {
       int half = image.width / 2;
       uint8_t *smaller = (uint8_t *)malloc((size_t)half * (size_t)half * 4u);

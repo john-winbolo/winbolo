@@ -19,7 +19,8 @@
  * A tank leaning in a crater on ground with no heights,
  * its barrel raised to the ground ahead, and its muzzle
  * flash and shells starting from the raised barrel's tip
- * (scene3d_entities.c, Leaning and Raising the barrel).
+ * (Leaning in scene3d_entities.c, Raising the barrel in
+ * scene3d_entities.h).
  *********************************************************/
 
 #include <math.h>
@@ -300,7 +301,7 @@ int run_scene3d_lean_trench(void) {
 }
 
 /* Boats, wading tanks and tanks on a road, by the water or on a bridge lean
- * on nothing on ground with no heights, as before. */
+ * on nothing on ground with no heights. */
 int run_scene3d_lean_not_here(void) {
     LeanWorld w;
     const Scene3dPlacement *p;

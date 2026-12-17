@@ -41,7 +41,7 @@
 #include "zip.h"
 #include "ioapi.h"
 
-#include "bolo_map_validate.h" /* boloMapBodyLength — where a map file ends */
+#include "bolo_map_validate.h" /* boloMapFindChunk — the container after a map */
 
 #include "scenario_package.h"
 

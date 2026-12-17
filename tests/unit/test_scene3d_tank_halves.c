@@ -79,8 +79,8 @@ static bool halvesBounds(const Scene3dMesh *m, uint32_t first, float lo[3],
     return true;
 }
 
-/* The area of the triangles from firstIndex on that face down, within
- * `near` of the lowest point of the mesh. */
+/* The area of the triangles that face down and lie within nearBand of the
+ * lowest point of the mesh. */
 static float halvesUnderArea(const Scene3dMesh *m, float nearBand) {
     float lo[3], hi[3], area = 0.0f;
     uint32_t i;

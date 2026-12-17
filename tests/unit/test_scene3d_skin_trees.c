@@ -965,8 +965,9 @@ static void uvOf(const Scene3dMesh *m, float material, bool *any, bool *all) {
     }
 }
 
-/* Puts variant 0's pair with every vertex given texture coordinates and the
- * whole tree an 8 by 8 image, and the crown that image (same) or another. */
+/* Puts every built-in variant's pair with every vertex given texture
+ * coordinates, each whole tree an 8 by 8 image, and each crown that image
+ * (same) or another. */
 static bool putTextured(Fake *f, bool same) {
     Scene3dGltfImage image;
     Scene3dMesh m;

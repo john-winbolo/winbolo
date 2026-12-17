@@ -877,7 +877,7 @@ int run_scene3d_ground_crater_joins(void) {
     om->tile[22][29] = CRATER;
     om->tile[25][20] = CRATER;                          /* corner to corner */
     om->tile[26][21] = CRATER;
-    for (x = 20; x < 23; x++) {                         /* a block of four */
+    for (x = 20; x < 23; x++) {                         /* a block of six */
         for (y = 23; y < 25; y++) om->tile[x][y] = CRATER;
     }
     scene3dGroundSeenReset(seen);
@@ -898,7 +898,7 @@ int run_scene3d_ground_crater_joins(void) {
             UT_ASSERT(floodMeshHeight(&east, 21.0f, 20.5f) > bed + 0.05f);
             UT_ASSERT(floodMeshHeight(&east, 20.5f, 19.5f) > -0.02f);
             UT_ASSERT(floodMeshHeight(&east, 21.5f, 20.5f) > -0.02f);
-            /* A block of four: one bed across its inner edges and middle. */
+            /* A block of six: one bed across its inner edges and middle. */
             UT_ASSERT(fabsf(floodMeshHeight(&east, 21.0f, 24.0f) - bed) < 0.01f);
             UT_ASSERT(fabsf(floodMeshHeight(&east, 21.0f, 23.5f) - bed) < 0.01f);
             UT_ASSERT(fabsf(floodMeshHeight(&east, 22.0f, 24.0f) - bed) < 0.01f);
@@ -1137,8 +1137,8 @@ static float floodMeshWater(const Scene3dMesh *mesh, float x, float z) {
  * has one; beside a square the view saw fill from a crater it has none, the
  * bed running on at one depth, and that square's water comes down under the
  * bed before the edge between them, so the crater holds none. The list
- * changes nothing where no crater is beside a square on it, and an empty
- * list builds every chunk as it was built before there was one. */
+ * changes nothing where no crater is beside a square on it, and with an
+ * empty list every crater beside water has a sill. */
 int run_scene3d_ground_flood_fresh(void) {
     OverviewMap *om = calloc(1, sizeof(*om));
     static const uint8_t fresh[][2] = { { 22, 21 } };
@@ -1431,13 +1431,14 @@ static int floodRowOf(float (*rows)[4], int n, int x, int y) {
     return -1;
 }
 
-/* The owner's case, W C C C R: a trench of craters running south from the
- * river to a road, turning one after another, the road becoming a bridge as
- * the last crater beside it turns. The water comes from the river alone: no
- * crater takes the road's side for water, the road square joins the body
- * as the last of it, and the times rise from the river to the road. And
- * the mirror: a bridge that was over water before any crater turned is
- * water the trench fills from; a boat's square always is. */
+/* Water, three craters and a road in a row: a trench of craters running
+ * south from the river to a road, turning one after another, the road
+ * becoming a bridge as the last crater beside it turns. The water comes from
+ * the river alone: no crater takes the road's side for water, the road
+ * square joins the body as the last of it, and the times rise from the river
+ * to the road. And the mirror: a bridge that was over water before any
+ * crater turned is water the trench fills from; a boat's square always
+ * is. */
 int run_scene3d_entities_road_source(void) {
     OverviewMap *om = floodMap();
     float rows[SCENE3D_FLOODING_MAX * SCENE3D_FLOOD_ROWS][4];

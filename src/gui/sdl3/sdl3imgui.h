@@ -125,9 +125,10 @@ void sdl3ImguiSetExtraRenderCallback(sdl3ImguiExtraRenderFn fn);
 *  once at startup with the Frame rate setting's wait, so a
 *  dialog opened during a game is paced when the setting has
 *  turned vsync off. Nothing else calls it; without a call,
-*  or with NULL, a dialog's loop makes no wait. Has no effect
-*  on Android, iOS and the web, whose dialog loops have a
-*  wait of their own.
+*  or with NULL, a dialog's loop makes only the fallback wait
+*  (frame_fallback.h), which waits only when the present did
+*  not. Has no effect on Android, iOS and the web, whose
+*  dialog loops have a wait of their own.
 *********************************************************/
 void sdl3ImguiSetDialogFrameWait(void (*fn)(void));
 
@@ -187,10 +188,11 @@ void sdl3ImguiShowMapOverview(bool open);
 /* In-window Map Overview: the map fills the game window and the window goes
  * fullscreen. Desktop only, like the pop-out above. */
 void sdl3ImguiShowOverviewInWindow(bool active);
-/* The one full screen command. In a game it is the full screen map above,
- * which carries the window full screen with it; outside one there is no map
- * to show, so it is the plain app full screen flag. Alt+Enter and the macOS
- * Window menu item both come through here so the two routes cannot drift. */
+/* The one full screen command. In a game it is the full screen map above, or
+ * with the 3D view up that view in the full screen layout, and either carries
+ * the window full screen with it; outside one there is no map to show, so it
+ * is the plain app full screen flag. Alt+Enter and the macOS Window menu item
+ * both come through here so the two routes cannot drift. */
 void sdl3ImguiToggleFullScreen(struct ClientSim *cs);
 void sdl3ImguiShowPlayersPanel(bool open);
 

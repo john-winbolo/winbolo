@@ -1378,8 +1378,9 @@ SDL_GPUTransferBuffer *SDL_CreateGPUTransferBuffer(
   return t;
 }
 
-/* Frees a block nothing uses any more, unless it is its buffer's current
-   one or one of a few kept for cycling. */
+/* Frees a block nothing uses any more once its transfer buffer has been
+   released. A live buffer keeps its blocks for cycling, and
+   SDL_MapGPUTransferBuffer frees the spare ones past a few. */
 static void blockSettle(TransferBlock *b) {
   if (b->pending > 0) return;
   if (b->orphan) {
@@ -1855,8 +1856,7 @@ static WGPUStencilFaceState stencilFaceOf(const SDL_GPUStencilOpState *s) {
   return f;
 }
 
-/* A pipeline made in the background has come, or failed. One released
-   while it was on its way is let go of now. */
+/* Frees a pipeline and lets go of its error record. */
 static void freePipeline(SDL_GPUGraphicsPipeline *p) {
   if (p->pipeline != NULL) wgpuRenderPipelineRelease(p->pipeline);
   cellDrop(p->error);
@@ -1992,6 +1992,8 @@ static bool askLater(SDL_GPUGraphicsPipeline *p, WGPUDevice device,
   return true;
 }
 
+/* A pipeline made in the background has come, or failed. One released
+   while it was on its way is let go of here. */
 static void pipelineMade(WGPUCreatePipelineAsyncStatus status, WGPURenderPipeline pipeline,
                          WGPUStringView message, void *u1, void *u2) {
   SDL_GPUGraphicsPipeline *p = u1;
@@ -2001,7 +2003,7 @@ static void pipelineMade(WGPUCreatePipelineAsyncStatus status, WGPURenderPipelin
   double took = now - p->askedAt;
   p->waiting = false;
   if (p->oneAtATime && s_oneWithBrowser) {
-    /* The next, once the page has had a few frames: the browser's thread
+    /* The next, once the page has had about a frame: the browser's thread
        that built this one is the one the page's WebGL waits on. */
     s_oneWithBrowser = false;
     if (s_laterFirst != NULL && !s_nextDue) {

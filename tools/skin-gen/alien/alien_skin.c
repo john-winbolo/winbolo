@@ -2551,8 +2551,8 @@ int main(int argc, char **argv) {
   snprintf(dir, sizeof dir, "%s", path);
   gDir = dir;
   if (getenv("ALIEN_WATERBIRDS_ONLY") != NULL) {
-    /* Only gull.glb, duck.glb and duck_sitting.glb, for a skin made
-       before they were, to add to its 3d/ folder. */
+    /* Only gull.glb, duck.glb and duck_sitting.glb, to add to the 3d/
+       folder of an Alien skin that has none. */
     writeWaterBirds();
     printf(gFailures ? "%d PROBLEMS\n" : "all files pass the size and tree rules\n", gFailures);
     return gFailures ? 1 : 0;
@@ -2628,7 +2628,6 @@ int main(int argc, char **argv) {
 
   makeGround();
   write2d(argv[1]);
-  /* Last, so that nothing before it changes. */
   writeModel("bird", SCENE3D_MODEL_BIRD, SCENE3D_BIRD_REST, buildFlyer, NULL, NULL, 0, 0);
   {
     /* The saucer with nobody aboard, rising away once it has set him down
@@ -2638,7 +2637,6 @@ int main(int argc, char **argv) {
   }
   makeSky();
   makeWorld(argv[1]);
-  /* Last, so that nothing before them changes. */
   writeWaterBirds();
   printf(gFailures ? "%d PROBLEMS\n" : "all files pass the size and tree rules\n", gFailures);
   return gFailures ? 1 : 0;

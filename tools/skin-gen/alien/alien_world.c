@@ -22,8 +22,8 @@
  *                 grown shells of lobed sides under domes and tube halls,
  *                 ducts for walls, and broken shells for wrecks
  *   cover_*.glb   the fifteen kinds of ground cover as alien growths
- *   tree_4..9     six more trees and their far crowns, beside the four the
- *                 skin had (tree_0..3)
+ *   tree_4..9     six more trees and their far crowns, beside tree_0..3,
+ *                 which alien_skin.c writes
  *   skin.ini      [Scene3dPalette], [Scene3dBuildings] and [Scene3dCover]
  *
  * Every piece is read back as the game reads it and held to the piece rules

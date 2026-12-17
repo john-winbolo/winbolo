@@ -38,7 +38,7 @@
 #include "server_sim_join.h"        /* serverSimAssignLobbyStartOnJoin — start reconcile after a map change */
 #include "server_sim_scenario.h"    /* serverSimScenarioListDir — what the public scenario enumeration copies from */
 #include "bolo_rand.h"              /* bolo_rand_below — the rotation's random pick */
-#include "bolo_map_validate.h"      /* boloMapBodyLength — where the preview's read stops */
+#include "bolo_map_validate.h"      /* boloMapIdentityBytes — the part of a map file a client is sent */
 #include "client_sim.h"             /* clientSimGetGameSim — the in-process client map reload */
 #include "client_sim_internal.h"    /* LOBBY_SCENARIO_LIST_MAX — the listing a -mod name is found in */
 #include "../../common/md5.h"       /* the compressed-map hash the preview paths compare */

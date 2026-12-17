@@ -83,8 +83,8 @@ bool web3dWheelOnPicture(void);
 bool web3dBar(float *alpha, int *step, float *progress, SDL_FRect *place);
 struct Scene3dView *web3dOverlayView(SDL_FRect *place, float *perPixelX,
                                      float *perPixelY, bool *hover);
-/* For Settings, 3D: true once this browser has been found unable to draw
-   the 3D view (no WebGPU, or a device or view that could not be made). */
+/* For Settings, 3D Renderer: true once this browser has been found unable to
+   draw the 3D view (no WebGPU, or a device or view that could not be made). */
 bool web3dCannotDraw(void);
 
 /* The game the marks over the picture are read from. */

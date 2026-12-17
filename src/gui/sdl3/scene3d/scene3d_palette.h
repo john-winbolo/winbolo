@@ -52,9 +52,11 @@
  *  builds with (PALRGB) and the shaders through their
  *  uniforms (PAL(SCENE3D_PALI_X) and the rest).
  *
- *  A skin's [Scene3d] colours still change what they change:
- *  the colours below are the built-in ones, which a skin's
- *  colour moves as it moved the colours these replace.
+ *  A skin's [Scene3d] colours count in this look too: a
+ *  colour below that goes with one of them (the bricks with
+ *  Wall, the grass with Grass) is changed, channel by
+ *  channel, as the skin's colour differs from the plain
+ *  look's built-in one.
  *
  *  Its last sections hold the colours of both looks that
  *  a skin may name as well: the effects (explosions, fire,
@@ -210,7 +212,7 @@
  * so the sky sits with the ground. */
 #define SCENE3D_PAL_SKY_COLOUR    0.72
 /* How much the frame's finish adds to the strength of colour in the middle
- * tones (it added 0.16). */
+ * tones; below 0 it takes some away. */
 #define SCENE3D_GRADE_COLOUR      -0.04
 
 /* Effects at every quality and in both looks: what a tank, a shell or a fall
@@ -383,10 +385,10 @@
 
 /* The ring of sea the game mines round the map's edge, as a map preview
  * marks it (SCENE3D_VIEW_SQUARE_MINED): the sea there darkened towards
- * MineRing, a mine's yellow cross on each block of three squares by three
- * close up, and the yellow along the ring's inner edge. The cross is the
- * plain mine's (scene3dModelMine). Built in for both looks and named in no skin: like
- * the mines themselves, it is not scenery. */
+ * SCENE3D_PAL_MINE_RING, a mine's yellow cross on each block of three squares
+ * by three close up, and the yellow along the ring's inner edge. The cross is
+ * the plain mine's (scene3dModelMine). Built in for both looks and named in no
+ * skin: like the mines themselves, it is not scenery. */
 #define SCENE3D_PAL_MINE_RING           16, 20, 28
 #define SCENE3D_PAL_MINE_CROSS          255, 226, 40
 #define SCENE3D_PAL_MINE_CROSS_EDGE     34, 28, 8

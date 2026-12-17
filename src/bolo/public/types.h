@@ -91,8 +91,8 @@ typedef struct mapObj *map;
 
 /* Ground height. One unit is an eighth of a wall, so a building stands
  * MAP_HEIGHT_PER_WALL units above the square it is on and the tallest hill a
- * map can hold is just under 32 walls. 0 is the flat ground every map had
- * before heights, and what water and deep sea sit at. */
+ * map can hold is just under 32 walls. 0 is flat ground, which is all a map
+ * file with no height chunk has, and what water and deep sea sit at. */
 #define MAP_HEIGHT_PER_WALL 8
 #define MAP_HEIGHT_MAX 255
 

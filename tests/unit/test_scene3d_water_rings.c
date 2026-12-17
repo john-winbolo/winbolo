@@ -19,10 +19,11 @@
  * The rings an explosion sends out on the water in the 3D
  * view (scene3d_entities.c): a set of them at high and
  * ultra quality for one on the water or on land beside
- * it, one at medium as before, none for one on land away
- * from water, and the most there are at once, where a
- * busy fight loses its fainter rings and never the first
- * ring of a new explosion.
+ * it, a single ring at medium and low for one on the
+ * water alone, none for one on land away from water, and
+ * the most there are at once, where a busy fight loses its
+ * fainter rings and never the first ring of a new
+ * explosion.
  *********************************************************/
 
 #include <math.h>

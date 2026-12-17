@@ -19,14 +19,14 @@
  *Name:          GPU Renderer
  *Filename:      gpu_renderer.h
  *Purpose:
- *  Creates a window's one 2D renderer for the game client
- *  and the Log Viewer alike: SDL's GPU 2D renderer when it
- *  is asked for and a GPU device can be made, and the
- *  renderer SDL picks by default otherwise. The 3D view
- *  draws with the GPU renderer's device, so it is offered
- *  only where this returned one.
+ *  Creates a window's one 2D renderer for the game client,
+ *  the Log Viewer and the map editor alike: SDL's GPU 2D
+ *  renderer when it is asked for and a GPU device can be
+ *  made, and the renderer SDL picks by default otherwise.
+ *  The 3D view draws with the GPU renderer's device, so it
+ *  is offered only where this returned one.
  *
- *  Header only, over SDL alone, so both programs share the
+ *  Header only, over SDL alone, so the programs share the
  *  one function without sharing a source list.
  *********************************************************/
 

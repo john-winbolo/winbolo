@@ -25,12 +25,12 @@
  * A vertex's material is the length of its normal, a SCENE3D_MATERIAL_*
  * value from scene3d_types.h: 0 unlit, 1 plain, 2 water, 3 ground, 4 masonry,
  * 5 swamp, 6 rock, 7 glow, 8 track, 9 leaves, 10 cloth, 11 gun, 12 bow wave,
- * 13 leaves from far off, 15 a forest's middle, 16 small things on the ground,
- * 17 paving, 18 foam.
- * A vertex that names its material in its tag (SCENE3D_TAG_NONE) has it in
- * tag.x instead, as the vertex shader passes it on, and what it carries in
- * tag.y. Leaves, cloth and a gun are moved by the vertex shader and drawn
- * here as plain.
+ * 13 leaves from far off, 14 a flat shape facing the eye, 15 a forest's middle,
+ * 16 small things on the ground, 17 paving, 18 foam, 20 and 21 a soft lobe of
+ * smoke or fire (scene3d_models.h), 23 a seam's pipe. A vertex that names its
+ * material in its tag (SCENE3D_TAG_NONE) has it in tag.x instead, as the vertex
+ * shader passes it on, and what it carries in tag.y. Leaves, cloth and a gun
+ * are moved by the vertex shader and drawn here as plain.
  *
  * Colours may come out brighter than white: a face in full sun, a glint on
  * water, anything that glows. A frame drawn for finishing keeps that and the
@@ -87,14 +87,14 @@
 #define PAL(i) (uPalette[i].rgb)
 /* A palette colour times a fixed number (SCENE3D_PALS_* in
  * scene3d_palette_names.h), worked out with the palette before the frame,
- * as the compiler worked it out when the palette was fixed numbers. */
+ * and not here for each pixel. */
 #define PALS(i) (uPaletteScaled[i].rgb)
 /* A number of the palette (SCENE3D_PALN_*), and one of three numbers. */
 #define PALN(i) (uPaletteNumbers[(i) >> 2][(i) & 3])
 #define PALN3(i) float3(PALN(i), PALN((i) + 1), PALN((i) + 2))
 /* Where DustSpare's edges, a tenth either side of it, come among the
- * numbers: worked out with the palette, as the compiler worked them out
- * when it was a fixed number. */
+ * numbers: worked out with the palette before the frame, and not here for
+ * each pixel. */
 #define PALN_SPARE_LOW  SCENE3D_PAL_NUMBERS
 #define PALN_SPARE_HIGH (SCENE3D_PAL_NUMBERS + 1)
 /* lerp between two palette colours, in the one way the compiler takes when
@@ -129,8 +129,8 @@ SamplerState   uFloodSampler  : register(s7, space2);
 
 cbuffer FragmentUniforms : register(b0, space3) {
   float4   uLightDir;    /* xyz: the direction the light travels, world
-                            space; w: where small things on the ground end,
-                            which the vertex shader now sees to: not used */
+                            space; w: not used (the vertex shader ends small
+                            things on the ground) */
   float4   uLightColour; /* rgb; w the skin's SunCurve, 0 for none */
   float4   uAmbient;     /* rgb */
   float4   uFogColour;   /* rgb */
@@ -454,8 +454,8 @@ float sunReaching(float3 worldPos, float3 normal, float seaBed) {
    * further a sample reaches across it. Each sample allows for the depth the
    * surface can sink by on this slant over its own reach, and half a map
    * pixel more, so a flat roof or a slope does not shadow itself in bands
-   * (it did with a map 2048 across). The middle sample keeps the small
-   * fixed allowance, so a shadow still meets what casts it. */
+   * (without this it does with a map 2048 across). The middle sample keeps
+   * the small fixed allowance, so a shadow still meets what casts it. */
   float mapSide = max(uShadowMapSize.x, 1.0);
   float perWorld = max(length(mul(uShadowViewProj, float4(1.0, 0.0, 0.0, 0.0)).xy),
                        length(mul(uShadowViewProj, float4(0.0, 0.0, 1.0, 0.0)).xy));
@@ -1524,8 +1524,8 @@ float3 ultraBaseOf(uint own, bool asphalt) {
 }
 
 /* Remembered ground's colour in the miniature look, part of the way remembered:
- * it loses most of its colour and turns a little cool, as at the other
- * qualities, but in place of being darkened all over its brightness is
+ * it loses most of its colour and turns a little cool, as in the plain
+ * look, but in place of being darkened all over its brightness is
  * drawn towards a middle grey and lowered a little, so dark leaves and
  * forest floor stay readable and fine light and dark detail is flattened,
  * as something not seen now is remembered without its detail. A colour
@@ -1805,7 +1805,7 @@ float3 ultraGrassNear(float2 p, float pixel, float3 c) {
     dark *= lerp(0.92, 1.0 + 0.25 * pick, leaf);
     g = lerp(g, dark, clover * 0.85);
   }
-  /* A dry stalk lying with the wind, in one cell in fifteen of a grid long
+  /* A dry stalk lying with the wind, in one cell in fifty of a grid long
    * along it. */
   float stalkShow = saturate(1.0 - pixel * 90.0);
   if (stalkShow > 0.0) {
@@ -2551,7 +2551,7 @@ float3 ultraDeckLook(float2 p, uint own, float pixel) {
 }
 
 /* A paved field in the miniature look, in the palette's colours: slabs two rows
- * to a square, every other row half a slab along as at the other qualities, but
+ * to a square, every other row half a slab along as in the plain look, but
  * each slab its own stone, buff, grey or between, a little tipped so it
  * catches the light its own way (tilt), some cracked and a few broken into
  * pieces with grit between; joints dark, filled with grit and in places moss
@@ -2686,7 +2686,7 @@ float uUnderWindow(float along, float pixel) {
   return max(one, two);
 }
 
-/* Brick: courses a thirtieth of a storey pair high, each brick three times
+/* Brick: courses a fortieth of a square high, each brick three times
  * as long, every other course half a brick along; each brick its own tone,
  * some burnt dark, some pale, now and then a patch of newer brick, and the
  * mortar between them grey and set back, darkest in the shadow of the
@@ -4404,8 +4404,8 @@ float4 SCENE3D_SHADE(FragmentInput input) : SV_Target0 {
     /* The sun's glitter: where the level water would throw the sun at the
      * eye, the tops of the ripples flash brighter than white. */
     float3 halfway = normalize(toCamera / max(distance, 0.001) - uLightDir.xyz);
-    /* Kept under white: brighter, the glow round it joined the flashes into
-     * white patches that lay on the water like ice. */
+    /* Kept under white: any brighter, and the glow round it would join the
+     * flashes into white patches on the water. */
     float sun = pow(saturate(halfway.y), 120.0) * glint * 0.45 * input.colour.b;
     if (uWater.x < 1.0) {
       /* Less of the ripples, glints and blotches, to none at all. */
@@ -4462,7 +4462,7 @@ float4 SCENE3D_SHADE(FragmentInput input) : SV_Target0 {
         reach += 0.030 * min(uRich.w, 2.0) * shoreBreath(p);
       }
       /* None over a river's bed of dirt, where a pale line along the
-       * bank looked like a kerb. */
+       * bank would look like a kerb. */
       float foam = (1.0 - smoothstep(reach * 0.5, reach, depth)) *
                    (0.55 + 0.45 * valueNoise(p * 13.0 + time * 0.4)) *
                    (1.0 - riverShare * (1.0 - uWater.y));

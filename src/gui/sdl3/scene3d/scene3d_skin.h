@@ -146,10 +146,11 @@
  *    SCENE3D_TREE_SLOTS variants on its own, as two files:
  *    tree_<n>.glb (n 0 to 9), the whole tree, and
  *    tree_<n>_far.glb, its far crown, which stands in for it
- *    from far off and casts its shadow. The names are the
- *    ones skins with four trees have always used, so tree_2
- *    stays variant 2. A forest picks among the built-in
- *    four, or among as many as the highest variant the skin
+ *    from far off and casts its shadow. A skin with only
+ *    four trees names them tree_0 to tree_3, and tree_2 is
+ *    variant 2 however many a skin gives. A forest picks
+ *    among the built-in four, or among as many as the
+ *    highest variant the skin
  *    gives (scene3dSkinTreeSlots); each variant it does not
  *    give, or whose whole tree is refused, is built in: the
  *    plain look's round tree, or the miniature look's fir
@@ -206,7 +207,7 @@
  *    again. scene3dSkinDrop forgets all of it, for a skin
  *    change. The trees, in the forms the forest plants, are
  *    made once and kept apart from the cap until a drop: at
- *    the triangle limits below, under 600 KB for all ten.
+ *    the triangle limits below, about 1.2 MB for all ten.
  *
  *  Ground images
  *    3d/ground_<name>.png, or .jpg where there is no .png,

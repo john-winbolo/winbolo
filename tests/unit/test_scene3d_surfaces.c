@@ -283,10 +283,10 @@ static bool inSquare(const float *p, int dx, int dy) {
            p[2] >= (float)(Y0 + dy) - 1e-4f && p[2] <= (float)(Y0 + dy + 1) + 1e-4f;
 }
 
-/* With no images every chunk is built as it was before there were any: the
- * same mesh with a record told nothing, a record told none, one told some and
- * then none, and the process's own; and from a tile sheet the images make no
- * difference at all. */
+/* With no images no vertex is marked, and a chunk is the same mesh with a
+ * record told nothing, a record told none, one told some and then none, and
+ * the process's own; and from a tile sheet the images make no difference at
+ * all. */
 int run_scene3d_ground_surfaces_none(void) {
     uint8_t *heights = NULL;
     OverviewMap *om = surfaceMap(&heights);

@@ -27,11 +27,11 @@
  *     game         the 3D view on from the first game, as if
  *                   the key had been pressed
  *   The value may also hold, anywhere in it: low, medium or
- *   high for that quality (the player's, from Settings, 3D,
- *   otherwise); tiles for the ground from the classic tiles;
- *   gputime for the GPU time of each render pass in the
- *   page's globalThis.wbGpuTime; nomirror for the float
- *   copies of depth textures not brought up to date (the
+ *   high for that quality (the player's, from Settings, 3D
+ *   Renderer, otherwise); tiles for the ground from the
+ *   classic tiles; gputime for the GPU time of each render
+ *   pass in the page's globalThis.wbGpuTime; nomirror for the
+ *   float copies of depth textures not brought up to date (the
  *   picture is then wrong, for timing the frame without them);
  *   msaa1 for one sample a pixel rather than four; debug for
  *   every line of the GPU layer; together for the pipelines
@@ -356,7 +356,7 @@ static bool s_switchPressed;
    next frame. */
 static bool s_straightPressed;
 static bool s_watching;     /* the switch's event watch is in */
-/* A quality or ground the page's address asks for (?gpu3d=...:medium,
+/* A quality or ground the page's address asks for (?gpu3d=...:low, :medium,
    :high, :tiles), over the player's settings; -1 for none. */
 static int s_qualityForced = -1;
 static int s_tilesForced = -1;
@@ -489,9 +489,9 @@ static void web3dReadQuality(const char *setting) {
 }
 #endif
 
-/* The quality drawn: the player's (Settings, 3D), at most High, which is
-   the most the web offers; Ultra and Custom, which a preferences document
-   may hold, draw as High. */
+/* The quality drawn: the player's (Settings, 3D Renderer), at most High,
+   which is the most the web offers; Ultra and Custom, which a preferences
+   document may hold, draw as High. */
 static int qualityNow(void) {
   if (s_qualityForced >= 0) return s_qualityForced;
   int q = gameFrontView3dQuality;
@@ -1004,8 +1004,8 @@ static void applySettings(void) {
   extern bool labelSelf;
   extern bool showPillLabels;
   extern bool showBaseLabels;
-  /* The player's settings (Settings, 3D), applied as the desktop applies
-     them (sdl3draw.c) each frame. */
+  /* The player's settings (Settings, 3D Renderer), applied as the desktop
+     applies them (sdl3draw.c) each frame. */
   {
     float slide = 0.0f, zoom = 1.0f;
     scene3dOverheadShown(&s_overhead, gameFrontView3dSlide, gameFrontView3dZoom, &slide, &zoom);

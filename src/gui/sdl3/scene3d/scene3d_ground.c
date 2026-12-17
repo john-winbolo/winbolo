@@ -116,8 +116,8 @@
 static const uint8_t kWhite[4] = { 255, 255, 255, 255 };
 static const uint8_t kFriendly[4] = { 40, 184, 96, 255 };
 static const uint8_t kHostile[4] = { 214, 50, 40, 255 };
-/* A base nobody holds: the yellow the classic tiles draw one in. Grey, which
- * it was, was lost on a road and on its own pad. */
+/* A base nobody holds: the yellow the classic tiles draw one in. Grey would
+ * be lost on a road and on its own pad. */
 static const uint8_t kNeutral[4] = { 236, 200, 56, 255 };
 
 /* The models a chunk places many times, built once for each build. */
@@ -2632,10 +2632,10 @@ static int seaDotsTile(const GroundSquare next[8]) {
  * drawn with what is see-through, a shade short of solid, so that the pass
  * that darkens creases does not ring each with the deep water's bed round
  * it; out is the mesh that goes in after all of the chunk's water
- * (GroundScratch.shoreFoam). Their vertices ride the swell of water
- * (swellWater) at ultra quality. With SeaDotsShallow and SeaDotsDeep they
- * lie under the water instead, solid tops alone, and out is the chunk's
- * own mesh. */
+ * (GroundScratch.shoreFoam). In the miniature look their vertices ride the
+ * swell of water (swellWater) at ultra quality. With SeaDotsShallow and
+ * SeaDotsDeep they lie under the water instead, solid tops alone, and out is
+ * the chunk's own mesh. */
 static bool addSeaDots(Scene3dMesh *out, int mx, int my,
                        const GroundSquare next[8], float level,
                        const float water[2], const uint8_t tint[4]) {
@@ -3586,9 +3586,9 @@ typedef struct SoftPaint {
 /* How far from a point a square still counts towards its tint, in squares
  * from the square's middle. The line where live ground meets remembered
  * ground is not a line on the ground, so the one fades into the other over
- * several squares and reads as haze. Two squares was a soft line from
- * behind the tank and still the plain outline of a rectangle from straight
- * above, where the whole block is in the picture. */
+ * several squares and reads as haze. A reach of two squares would still show
+ * the plain outline of a rectangle from straight above, where the whole block
+ * is in the picture. */
 #define SOFT_TINT_REACH 4.0f
 #define SOFT_TINT_SQUARES 4 /* SOFT_TINT_REACH in whole squares: how far a
                                square's being live or not changes the ground
@@ -3780,11 +3780,11 @@ static void softSolidColour(const SoftPaint *paint, const SoftVert *v, int mx,
         ((paint->crater && craterColoured(paint, fx, fz)) ||
          (paint->craterBeside && v->s.wet > 0.0f && v->s.y > v->s.water))) {
       /* A ring of thrown-up earth, paler than the ground, round a dish
-         that darkens as it deepens: a hole with a lip, where one dark patch
-         from edge to edge looked like a slab lying on the grass. How deep
-         the point lies decides it, so that craters side by side are one
-         dish. Water beside a crater colours its side of the crater's sill,
-         where that stands over the water, the same way. */
+         that darkens as it deepens: a hole with a lip. One dark patch from
+         edge to edge would look like a slab lying on the grass. How deep the
+         point lies decides it, so that craters side by side are one dish.
+         Water beside a crater colours its side of the crater's sill, where
+         that stands over the water, the same way. */
       float in = (paint->craterGround - v->pos[1]) / -CRATER_BED;
       in = in < 0.0f ? 0.0f : in > 1.0f ? 1.0f : in;
       for (k = 0; k < 3; k++) {
@@ -5550,9 +5550,9 @@ static bool plainRoofThing(uint32_t h) {
   return (h % 5u) * 4u < (unsigned)gLayout->roofProps;
 }
 
-/* Something small on a building's roof, on one square in five that has roof
- * all round it: a vent, a skylight or a darker panel, each a low block well
- * inside the square. */
+/* Something small on a building's roof, on the squares plainRoofThing picks
+ * (one in five, built in) of those with roof all round them: a vent, a
+ * skylight or a darker panel, each a low block well inside the square. */
 static bool addRoofFurniture(Scene3dMesh *out, int mx, int my, float roofY,
                              const uint8_t tint[4]) {
   /* Each goes with the roof. */
@@ -7179,7 +7179,8 @@ static bool ultraPitchedRoof(Scene3dMesh *out, GroundScratch *scratch,
                            SCENE3D_FACE_ALL & ~SCENE3D_FACE_DOWN);
   }
   ultraPart(out, tiles, U_PART_TILES);
-  /* A chimney on one square in three, up through one slope. */
+  /* A chimney on one square in `chimneys` (three, built in), up through one
+     slope. */
   if (ok && gLayout->chimneys > 0 &&
       hashSquare(mx, my, 769u) % (uint32_t)gLayout->chimneys == 0u) {
     uint32_t hc = hashSquare(mx, my, 773u);
@@ -7355,8 +7356,9 @@ static bool ultraBuilding(Scene3dMesh *out, GroundScratch *scratch, int mx,
     side.cornerB = open[jb] && !(gCapture != NULL && gCapture->noCorners);
     side.coping = !pitched;
     side.hash = hashSquare(mx, my, 791u + (uint32_t)i);
-    /* A door on one side in three that looks out over a road or open
-       ground, not water. */
+    /* A door on one side in `doors` (three, built in) that looks out over
+       open ground, on twice as many over a road, and on none over water or
+       ground never seen. */
     side.door = !wall && doors > 0u && !isWater(next[i].kind) &&
                 next[i].kind != SCENE3D_GROUND_UNSEEN &&
                 ((hDoor >> (i * 4)) % doors == 0u ||
@@ -9046,22 +9048,22 @@ static Scene3dMesh *treeDest(Scene3dMesh *out, GroundScratch *scratch,
 
 /* ---- trees in the miniature look ----
  *
- * Built in place of the built-in tree models in the miniature look
- * (gMiniature), where the model builder gives the built-in tree for every
- * variant (ultraOwnTrees). The wood is of firs: each a trunk to its top and
- * five or six ragged tiers of drooping tips, dark underneath, with the trunk
- * showing between them, from 0.8 to 1.35 tall. Among them, more in some stands
- * than in others, stands a broadleaf whose crown is five to nine separate
- * clumps of leaves on a trunk that splits into limbs, with gaps between the
- * clumps. Every tree is made where it stands, from a hash of its square, so no
- * two stand alike and every build makes the same ones. A tree is laid out first
- * as balls of leaves, sticks of wood and tiers of needles (UtPlant), then
- * written in each form it is drawn in (UT_WHOLE and the rest) through utVert,
- * so that it sways, shrinks into its far crown, casts its shadow and thins
- * round a tank as the built-in trees do. Its colours are the palette's
- * (scene3d_palette.h), in a shade that changes from tree to tree and from
- * stand to stand, some stands darker and bluer and some yellower, with now
- * and then a broadleaf in autumn.
+ * Built in place of the built-in tree models where the chunk has firs (gFirs:
+ * the miniature look's own choice, or a skin's Trees) and the model builder
+ * gives the built-in tree for every variant (ultraOwnTrees). The wood is of
+ * firs: each a trunk to its top and five or six ragged tiers of drooping tips,
+ * dark underneath, with the trunk showing between them, from 0.8 to 1.35 tall.
+ * Among them, more in some stands than in others, stands a broadleaf whose
+ * crown is six to eight separate clumps of leaves on a trunk that splits into
+ * limbs, with gaps between the clumps. Every tree is made where it stands,
+ * from a hash of its square, so no two stand alike and every build makes the
+ * same ones. A tree is laid out first as balls of leaves, sticks of wood and
+ * tiers of needles (UtPlant), then written in each form it is drawn in
+ * (UT_WHOLE and the rest) through utVert, so that it sways, shrinks into its
+ * far crown, casts its shadow and thins round a tank as the built-in trees do.
+ * Its colours are the palette's (scene3d_palette.h), in a shade that changes
+ * from tree to tree and from stand to stand, some stands darker and bluer and
+ * some yellower, with now and then a broadleaf in autumn.
  *
  * A forest's two outer rows of squares stand whole trees. Further in, where
  * forest lies two squares out all round, a square's trees are a roof of
@@ -10728,10 +10730,11 @@ bool scene3dGroundFelledModel(Scene3dMesh *out, int which) {
  * at a corner whose four squares are all such squares and comes down to the
  * ground, and to the ground's colour, at any other, so along the rim it is a
  * slope seen between the trunks of the whole trees and nothing stands up
- * like a wall. A square on the rim has whole crowns, since their undersides
- * show there; further in only the top halves are built. None of it is in the
- * shadow map but the rim's crowns, which is all that casts on anything but
- * the forest itself. */
+ * like a wall. In the plain look a square on the rim has whole crowns, since
+ * their undersides show there; further in, and everywhere in the miniature
+ * look, only the top halves are built. None of it is in the shadow map but
+ * the rim's crowns, which is all that casts on anything but the forest
+ * itself. */
 static bool addCanopy(Scene3dMesh *out, GroundScratch *scratch,
                       const OverviewMap *om, int mx, int my,
                       const float corner[4], const SoftCtx *soft,
@@ -11310,7 +11313,9 @@ static void marshSway(Scene3dMesh *out, uint32_t first) {
  * (SCENE3D_MATERIAL_TUFT): tufts on grass, with a flower here and there,
  * reeds in swamp, and stones at the foot of a cliff. None is as tall as a
  * builder or wide enough to hide a mine, and a square with a mine has none.
- * At most twenty one triangles to a square and about four on average. */
+ * With the built-in cover, at most twenty one triangles to a square, or
+ * thirty three to a swamp square built as marsh with water on every side, and
+ * about four on average. */
 static bool addGroundDetail(Scene3dMesh *out, GroundScratch *scratch,
                             bool detail, const GroundSquare *mine,
                             const GroundSquare next[8], uint8_t flags,
@@ -14159,7 +14164,7 @@ static bool ultraGroundDetail(Scene3dMesh *out, GroundScratch *scratch,
       }
     }
   } else if (mine->kind == SCENE3D_GROUND_RUBBLE) {
-    /* Weeds come up through the rubble, and a dock or two. */
+    /* Weeds come up through the rubble. */
     count = U_ON(WEED, RUBBLE) ? coverCount(SCENE3D_COVER_WEED, (int)(h % 3u), h)
                                : 0;
     for (i = 0; i < count && ok; i++) {
@@ -14487,8 +14492,8 @@ static bool ultraRockless(Scene3dGroundKind kind) {
 }
 
 /* The rocks on one square along a shore in the miniature look: along each side
- * that meets the other of land and water, now and then a boulder with one
- * or two smaller ones by it, near the waterline. */
+ * that meets the other of land and water, now and then a boulder, alone or
+ * with a smaller one by it, near the waterline. */
 static bool ultraShoreRocks(Scene3dMesh *out, GroundScratch *scratch,
                             const SoftCtx *ctx, const GroundSquare *mine,
                             const GroundSquare next[8], const uint8_t tint[4]) {
@@ -15279,12 +15284,6 @@ static bool buildSquare(Scene3dMesh *out, GroundScratch *scratch,
   return ok;
 }
 
-/* The squares of a chunk nothing has been seen of that lie within
- * SOFT_TINT_SQUARES of ground that has: a plain dark surface, so that a
- * remembered wall at the edge of what is known stands beside something and
- * not over the sea behind the map. That is as far as scene3dGroundMarkSquare
- * reaches, so a chunk is built again when a square near it is first seen. On
- * level ground each run of them along a row is one face. */
 /* How many squares an unseen square lies from the nearest known one, going
  * by rows and columns: 0 for a known square, SOFT_TINT_SQUARES + 1 for one
  * further off than the dark face reaches or off the map. */
@@ -15324,7 +15323,14 @@ static bool ultraSeaOnly(const OverviewMap *om, int mx, int my) {
   return any;
 }
 
-/* The dark face is whole out to two squares short of where it ends and fades
+/* The squares of a chunk nothing has been seen of that lie within
+ * SOFT_TINT_SQUARES of ground that has: a plain dark surface, so that a
+ * remembered wall at the edge of what is known stands beside something and
+ * not over the sea behind the map. That is as far as scene3dGroundMarkSquare
+ * reaches, so a chunk is built again when a square near it is first seen. On
+ * level ground each run of them along a row is one face.
+ *
+ * The dark face is whole out to two squares short of where it ends and fades
  * to nothing over those two, so it has no outer edge against the sea. A
  * corner is as near known ground as the nearest of its four squares. */
 static bool addUnseen(Scene3dMesh *out, const OverviewMap *om,
@@ -15767,8 +15773,8 @@ static void floodCtx(SoftCtx *ctx, const OverviewMap *om,
 
 /* Puts into the vertices from `from` on of mesh how far each point of the
  * painted ground must move to lie on the ground of map `to` from where it
- * lies on the ground of map `at` (SCENE3D_GROUND_FLOOD_LIFT): every vertex
- * of the surface itself, and nothing on it. */
+ * lies on the ground of map `at` (SCENE3D_GROUND_FLOOD_LIFT_STEP, _ZERO and
+ * _UNIT): every vertex of the surface itself, and nothing on it. */
 static void floodLifts(Scene3dMesh *mesh, uint32_t from, const OverviewMap *at,
                        const OverviewMap *to, const uint8_t *heights,
                        const uint8_t *only) {

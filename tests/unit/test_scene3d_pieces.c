@@ -21,7 +21,7 @@
  * ranges; its building pieces, found, read and refused by
  * the skin; and the ground builder taking them in place of
  * its own, turned, coloured and meeting at their rims, and
- * building as before where a skin gives none.
+ * building its own where a skin gives none.
  *********************************************************/
 
 #include <math.h>
@@ -83,7 +83,7 @@ static int checkBuildingsSection(const SkinScene3dBuildings *s,
 }
 
 /* [Scene3dBuildings] from text and from a folder skin, the rules it makes,
- * and the built-in rules, which are the ones the 3D view always had. */
+ * and the built-in rules, checked against their values. */
 int run_skin_scene3d_buildings(void) {
     SkinScene3dBuildings fromText;
     SkinInfo info;
@@ -688,9 +688,9 @@ static uint32_t countColour(const Scene3dMesh *m, const uint8_t rgb[3]) {
     return n;
 }
 
-/* The ground with a skin's pieces: a chunk built exactly as before with no
- * pieces, with pieces a model builder builds nothing for, and with the
- * built-in rules given; the plain look's sides of a block of four
+/* The ground with a skin's pieces: a chunk built the same with no pieces,
+ * with pieces a model builder builds nothing for, and with the built-in
+ * rules given; the plain look's sides of a block of four
  * buildings each a facade_bay, turned to face out, its team part in the
  * wall's colour; and a wreck's walls meeting at their rims. */
 int run_scene3d_ground_pieces(void) {
@@ -734,7 +734,8 @@ int run_scene3d_ground_pieces(void) {
                                            SCENE3D_GROUND_STYLE_PAINTED));
         UT_CHECK_MSG(meshSameAs(&got, &builtIn), "pass %d", pass);
 
-        /* Every piece given, but the builder builds none: as before. */
+        /* Every piece given, but the builder builds none: the same
+           chunk as with no pieces. */
         memset(&set, 0, sizeof(set));
         for (i = 0; i < SCENE3D_PIECES; i++) set.variants[i] = 1;
         UT_CHECK(scene3dGroundSeenSetPieces(seen, &set));
@@ -809,7 +810,7 @@ int run_scene3d_ground_pieces(void) {
                      seenAt[0][1] == 2 && seenAt[1][1] == 2);
         }
 
-        /* No pieces again: as before. */
+        /* No pieces again: the first chunk again. */
         UT_CHECK(scene3dGroundSeenSetPieces(seen, NULL));
         UT_CHECK(scene3dGroundBuildChunkIn(seen, &got, om, NULL, NULL, PCX, PCY,
                                            SCENE3D_GROUND_STYLE_PAINTED));

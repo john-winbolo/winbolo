@@ -1887,7 +1887,9 @@ int32_t mapPrepareRun(map *value, bmapRun *run, BYTE *xPos, BYTE *yPos) {
 *  compressed data length
 *
 *  The blob is one zlib stream over the bases, pillbox and
-*  starts structs followed by the terrain array.
+*  starts structs followed by the terrain array and, for a
+*  map with ground heights, the height array stored as
+*  differences.
 *
 *ARGUMENTS:
 *  value     - Pointer to the map data structure
@@ -2080,10 +2082,9 @@ bool mapLoadCompressedMap(map *value, pillboxes *pb, bases *bs, starts *ss, BYTE
   basesRemoveBorderBases(bs);
   startsRemoveBorderStarts(ss);
 
-  /* Map. The terrain has to fill the array exactly and end the stream: the
-   * one spare byte of room is how a stream carrying more than that is told
-   * apart from one that has only its end marker left to read. Bytes after
-   * the end of the stream are refused too. */
+  /* Map. The terrain has to fill the array exactly. The stream then either
+   * ends or goes on with the ground heights, and the one spare byte of room
+   * tells the two apart. Bytes after the end of the stream are refused. */
   ret = mapInflateInto(&z, (BYTE *) (*value)->mapItem, (uInt) sizeof((*value)->mapItem));
   mapClearHeights(value);
   if (ret == Z_OK) {
@@ -2126,7 +2127,7 @@ bool mapLoadCompressedMap(map *value, pillboxes *pb, bases *bs, starts *ss, BYTE
       }
     } else if (ret == Z_OK || ret == Z_BUF_ERROR) {
       /* Nothing came out and the stream has not ended: ask for
-         its end, as the flat read always has. */
+         its end, as the read after the heights above does. */
       ret = inflate(&z, Z_FINISH);
       if (z.avail_out != 1) {
         ret = Z_DATA_ERROR;

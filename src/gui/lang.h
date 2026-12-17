@@ -3494,26 +3494,10 @@
  * rule's own name is not translated — it is what a manifest, a script and an
  * operator line all spell — so there is no id for it here.
  *
- * The numbers run in six stretches rather than one. The first eleven rules
- * had 2334 to 2344, which the fog style strings took as well; moving these
- * eleven to the end was the smaller change of the two. Fifty-three more are
- * the rules the table gained after the middle stretch was numbered, and the
- * next pair are the pillmassage rules, which start again past the map
- * editor's scenario strings because everything up to them was taken.
- * The pill shell cap pair, pill_base_defend_shape and then the Mac Bolo
- * shell push pair came after all of those and took the next free numbers,
- * at the end of the file, and tank_deep_sea_safe took the next free one
- * after those. tank_hit_sets_off_mines took the next free one at the end of
- * the file after that, and man_dead_pill_terrain_speed took the next free one
- * at the end of the file after that. lgm_blast_shape took 3478. The Log
- * Viewer's strings took 3470, 3471 and 3480 to 3484 since, and the lobby's
- * IPv6 reachability text took 3429, so 3430 to 3469, 3472 to 3477 and 3479
- * are left free. tank_free_steering and the three height rules came after
- * those and took 3954 to 3957, the next free numbers at the end, and
- * pill_start_from_map took 4004, the next free one at the end after that. The
- * order of the block is SIM_RULE_LIST's throughout, which is the order that
- * matters, and a hole in the numbers costs nothing: langTable is searched by
- * id rather than indexed by it. */
+ * The numbers are not one run: a rule takes whatever id is free when its
+ * text is added. The order of the block is SIM_RULE_LIST's throughout, which
+ * is the order that matters, and a hole or a jump in the numbers costs
+ * nothing: langTable is searched by id rather than indexed by it. */
 #define STR_RULE_DESC_tank_reload_ticks          2539
 #define STR_RULE_DESC_tank_full_shells           2540
 #define STR_RULE_DESC_tank_full_mines            2541
@@ -3947,8 +3931,7 @@
 #define STR_BENCH3D_COL_VRAM                     4509
 /* The CPU Usage block's row of the time spent drawing a frame, and the
  * Graphics card block's time spent waiting on the card, with their
- * tooltips. STR_DLGSYSINFO_DRAWING takes the place of the older
- * STR_DLGSYSINFO_GRAPHICS label. */
+ * tooltips. */
 #define STR_DLGSYSINFO_DRAWING                   4510
 #define STR_DLGSYSINFO_DRAWING_TIP               4511
 #define STR_DLGSYSINFO_GPU_WAIT                  4512

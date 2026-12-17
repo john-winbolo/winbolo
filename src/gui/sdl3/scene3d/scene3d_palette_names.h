@@ -215,8 +215,8 @@
 #define SCENE3D_PAL_COLOURS 173
 /* The colours the shaders read, the first of them; the rest are the
  * builders' alone. FX_CRATER_SMOKE and FX_ROAD_FRESH stand among the first
- * though no shader reads them: they fill two numbers no colour had, so that
- * the numbers in the compiled shaders stay right. */
+ * though no shader reads them: moving them would renumber the colours after
+ * them, whose numbers are in the compiled shaders. */
 #define SCENE3D_PAL_SHADER_COLOURS 61
 
 /* Each colour with its name in a skin file and its built-in value. */
@@ -451,9 +451,8 @@
 
 /* ---- palette colours times fixed numbers ----
  * The shaders' palette colours scaled by a fixed number (PALS), each worked
- * out with the palette before a frame, in double precision as the shader
- * compiler worked it out when the palette was fixed numbers, so the
- * built-in palette draws exactly as it did then. A new product in a shader
+ * out with the palette before a frame, in double precision, as a shader
+ * compiler works out a product of two constants. A new product in a shader
  * goes in here, with its colour and its number. */
 #define SCENE3D_PALS_GRASS_SHADE_06         0
 #define SCENE3D_PALS_DUST_085               1

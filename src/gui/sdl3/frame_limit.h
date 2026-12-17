@@ -24,9 +24,10 @@
  *    the 3D benchmark: it turns vsync off for its runs and puts it back
  *    after them, and calls frameLimitPresentUncapped and
  *    frameLimitPresentRestore when it does.
- *  - Vsync and the pacer are never both in force. With vsync on, no function
- *    here waits; a wait runs only after the renderer has accepted vsync off.
- *    Both at once makes frames miss refreshes.
+ *  - Vsync and the pacer are never both in force: both at once makes frames
+ *    miss refreshes. The pacer waits only after the renderer has accepted
+ *    vsync off. With vsync on, the only waits here are frameLimitHiddenWait
+ *    and the fallback wait (frame_fallback.h).
  *
  * Every function is called on the thread that owns the renderer. Each one
  * does nothing harmful when the window or the renderer does not exist.

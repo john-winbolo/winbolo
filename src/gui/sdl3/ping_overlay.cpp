@@ -36,11 +36,12 @@
  *     through overviewCameraScreenToWorld and
  *     overviewCameraWorldToScreen, which work in whole map
  *     squares one way and fractional ones the other.
- *   the 3D view in the overview's place - the camera of its
- *     last picture, through scene3dViewPickSquare and
- *     scene3dViewProject, which follow the hills (a wall on
- *     the ground does not stop a pick). A square behind that
- *     camera has no point in the picture at all.
+ *   the 3D view, in the overview's place or over the classic
+ *     view's play field - the camera of its last picture,
+ *     through scene3dViewPickSquare and scene3dViewProject,
+ *     which follow the hills (a wall on the ground does not
+ *     stop a pick). A square behind that camera has no point
+ *     in the picture at all.
  *
  * Which of them is up is recorded by the drawing side each
  * frame (pingOverlaySetClassicSurface /

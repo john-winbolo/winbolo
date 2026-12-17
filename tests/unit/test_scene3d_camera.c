@@ -1271,7 +1271,7 @@ int run_scene3d_camera_off_tank(void) {
     int i;
     const float tx = 120.5f, tz = 90.5f, tankHeading = 2.2f;
 
-    /* ---- following is as it was ---- */
+    /* ---- following, the camera not off the tank ---- */
     /* Off unless set, and the point looked at is the tank with the rig's
      * look-ahead along the way it faces. */
     {

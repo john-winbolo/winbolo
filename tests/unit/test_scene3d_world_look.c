@@ -176,8 +176,9 @@ static bool buildWorld(Scene3dGroundSeen *seen, Scene3dMesh *out,
 }
 
 /* The trees a skin picks: firs in the plain look and the round trees in the
- * miniature look build their forests otherwise, and the look's own as
- * before; and the plain look's tufts take their colours from the palette. */
+ * miniature look build their forests otherwise, and naming the look's own
+ * trees gives the same forest as naming none; and the plain look's tufts
+ * take their colours from the palette. */
 int run_scene3d_ground_world(void) {
     OverviewMap *forest = worldMap(FOREST), *grass = worldMap(GRASS);
     Scene3dGroundSeen *seen = (Scene3dGroundSeen *)calloc(1, sizeof(*seen));

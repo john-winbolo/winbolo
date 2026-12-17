@@ -23,8 +23,7 @@
  *                                 them.
  *   - view3d_detail_of_quality:   each SCENE3D_QUALITY_* gives the values
  *                                 the drawer, the view and the entity
- *                                 builder decided from the level before
- *                                 there were values.
+ *                                 builder are meant to have at that level.
  *   - view3d_detail_ground_pace:  when the view compares its ground with
  *                                 the map memory: a change of detail at
  *                                 the next frame.
@@ -144,9 +143,9 @@ int run_view3d_detail_presets(void) {
 }
 
 int run_view3d_detail_of_quality(void) {
-  /* What each level decided before there were values, written out as the
-   * drawer, the view and the entity builder asked it: the drawer told
-   * ultra it was high and kept "ultra" beside it. */
+  /* What each level must give, written out as conditions on the level. Ultra
+   * counts as high too, with `ultra` set beside it for what only ultra
+   * has. */
   static const uint32_t qualities[] = {
       SCENE3D_QUALITY_DEFAULT, SCENE3D_QUALITY_LOW, SCENE3D_QUALITY_MEDIUM,
       SCENE3D_QUALITY_HIGH, SCENE3D_QUALITY_ULTRA, 99};
@@ -185,8 +184,8 @@ int run_view3d_detail_of_quality(void) {
                   asked);
     UT_ASSERT_MSG(d.lighting == ultra, "%u lighting", asked);
     UT_ASSERT_MSG(d.focusKinds == ultra, "%u focus kinds", asked);
-    /* The one change from before: the anti-aliasing, which was 4 at every
-     * level, is 2 at low and 8 at ultra. */
+    /* The anti-aliasing: 2 samples at low, 8 at ultra and 4 at the levels
+     * between. */
     UT_ASSERT_MSG(d.samples == (low ? 2 : ultra ? 8 : 4), "%u samples",
                   asked);
     /* The entity builder and the view. */

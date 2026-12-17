@@ -23,9 +23,8 @@ bool boloMapValidate(const char *path, char *outMapName, size_t outMapNameSize);
  *
  * A measure rather than a parse: it decodes no terrain, builds nothing and
  * allocates nothing, and every step checks the bytes are there before it
- * walks over them. The parser cannot answer this — mapReadRuns reads one
- * more run header after the terminator, so its position is up to four bytes
- * past the end. */
+ * walks over them. It is separate from the parser, which fills a whole map
+ * structure to find the same place. */
 bool boloMapBodyLength(const unsigned char *data, size_t len, size_t *outLen);
 
 /* What follows the map body is a run of chunks, each led by the same frame:

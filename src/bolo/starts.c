@@ -371,21 +371,23 @@ bool startsExistPos(starts *value, BYTE xValue, BYTE yValue) {
   return returnValue;
 }
 
+static bool startsHasWayOff(GameSim *sim, BYTE mx, BYTE my);
+
 /*********************************************************
 *NAME:          startsIsValidSquare
 *AUTHOR:        John Morrison
 *CREATION DATE: 24/4/26
 *LAST MODIFIED: 24/4/26
 *PURPOSE:
-*  Returns whether a map square is deep sea with no mine.
+*  Returns whether a map square is deep sea with no mine,
+*  and a tank put on it could drive off it
+*  (startsHasWayOff).
 *
 *ARGUMENTS:
 *  sim - Pointer to the game simulation
 *  mx  - Map X coordinate
 *  my  - Map Y coordinate
 *********************************************************/
-static bool startsHasWayOff(GameSim *sim, BYTE mx, BYTE my);
-
 static bool startsIsValidSquare(GameSim *sim, BYTE mx, BYTE my) {
   return (mapGetPos(&sim->mp, mx, my) == DEEP_SEA && mapIsMine(&sim->mp, mx, my) == FALSE &&
           startsHasWayOff(sim, mx, my) == TRUE);
@@ -611,7 +613,7 @@ static void startsGetStartOpen(GameSim *sim, starts *value, BYTE *x, BYTE *y, TU
     sx = (*value)->item[idx].x;
     sy = (*value)->item[idx].y;
 
-    /* Must be deep sea with no mine */
+    /* Must be deep sea with no mine and a way off it */
     if (startsIsValidSquare(sim, sx, sy) == FALSE) {
       continue;
     }
@@ -779,7 +781,7 @@ static void startsGetStartTournament(GameSim *sim, starts *value, BYTE *x, BYTE 
     sx = (*value)->item[count].x;
     sy = (*value)->item[count].y;
 
-    /* Must be deep sea with no mine */
+    /* Must be deep sea with no mine and a way off it */
     if (startsIsValidSquare(sim, sx, sy) == FALSE) {
       continue;
     }

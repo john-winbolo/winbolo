@@ -727,7 +727,7 @@ static bool skinWorkshopEdge(const char *activeId, SettingsRenderCtx *ctx) {
     const bool      workshopChanged   = workshopGen != s_workshopGenSeen;
     s_workshopGenSeen = workshopGen;
 #else
-    /* No Workshop on these builds: the stub's edge never fired here. */
+    /* No Workshop on these builds, so no download ever finishes. */
     const bool workshopChanged = false;
 #endif
     if (workshopChanged && activeId[0] != '\0' &&
@@ -1319,9 +1319,9 @@ static void renderFullScreenPanelSettings(bool touchLayout) {
 extern "C" void imguiSettingsRenderDisplayTab(SettingsRenderCtx *ctx) {
 #if !BOLO_MOBILE && !defined(__EMSCRIPTEN__)
     /* ---- Window: windowed, full screen, or full screen at a resolution ----
-       Its full screen flag goes out through ctx->pendingFullScreen, as the
-       Full Screen tick's did, and its kind is set on the window after the
-       frame (imguiDisplayModeApplyPending). */
+       Its full screen flag goes out through ctx->pendingFullScreen, and its
+       kind is set on the window after the frame
+       (imguiDisplayModeApplyPending). */
     imguiDisplayModeGroup(ctx);
 #endif
 
@@ -4350,7 +4350,7 @@ static void settingsShowLoop(bool inTool, SDL_Texture *backdrop,
         /* The shared Controls tab requests key setup via the flag; honour it
            through the existing showKeySetup teardown below. */
         if (ctx.wantKeySetup) showKeySetup = true;
-        /* The Display tab's full screen tick rides the same teardown: the
+        /* The Display tab's full screen choice uses the same teardown: the
            window changes size, so the context has to be rebuilt for it. */
         if (ctx.pendingFullScreen >= 0) pendingFullScreen = ctx.pendingFullScreen;
 #endif
@@ -4520,7 +4520,7 @@ static void settingsShowLoop(bool inTool, SDL_Texture *backdrop,
             /* Which tab is open lived in the context we just destroyed, so the
                tab bar would come back on the first one.  s_pgActiveTab is file
                scope and survived; force the bar back to it so the player lands
-               where they left off — on Display for a full screen tick, on
+               where they left off — on Display for a full screen change, on
                Controls coming back out of key setup. */
             s_pgForceTab = s_pgActiveTab;
 #if !BOLO_MOBILE && !defined(__EMSCRIPTEN__)

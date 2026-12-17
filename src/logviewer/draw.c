@@ -4302,8 +4302,10 @@ SDL_Renderer* lv_drawGetSDLRenderer(void) {
 }
 
 /* The GPU device behind the renderer, which the 3D view draws with. NULL on
- * any renderer but SDL's GPU one: the standalone viewer started without
- * WINBOLO_GPU_RENDERER=1, or a host whose own renderer is not the GPU one. */
+ * any renderer but SDL's GPU one: the standalone viewer started with
+ * WINBOLO_GPU_RENDERER=0, built without the 3D view and started without
+ * WINBOLO_GPU_RENDERER=1, or run where no GPU device could be made; or a host
+ * whose own renderer is not the GPU one. */
 SDL_GPUDevice* lv_drawGetGpuDevice(void) {
     return (sdlRenderer != NULL) ? SDL_GetGPURendererDevice(sdlRenderer) : NULL;
 }

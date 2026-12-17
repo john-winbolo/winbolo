@@ -18,8 +18,8 @@
 /*********************************************************
  * What the mouse and the keys do to the 3D view's free
  * camera (scene3d_freecam.c), by the rules each host that
- * shows the view gives it, and the zoom rungs every host
- * now steps as the game's 3D view did.
+ * shows the view gives it, and the zoom rungs, which are
+ * the same for every host.
  *********************************************************/
 
 #include <math.h>
@@ -51,9 +51,8 @@ static Scene3dFreeCamInput noInput(void) {
     return in;
 }
 
-/* The game's 3D view's zoom and tilt as it stepped them before the free
- * camera took them over (sdl3imgui.cpp's view3dInput), kept here to hold
- * the shared code to it: the held tilt, then the rung loops, then the step
+/* The zoom and tilt steps worked out apart from scene3dFreeCamApply, to
+ * check it against: the held tilt, then the rung loops, then the step
  * past. */
 static int referenceStep(float *slide, float *zoom, float tiltKeys, float dt,
                          int zoomSteps, bool upPress) {
@@ -159,8 +158,8 @@ static int freecamRungs(void) {
     for (int i = 0; i < 5; i++) scene3dFreeCamApply(&c, &r, &in);
     UT_ASSERT(c.zoom == 1.0f / SCENE3D_CAM_ZOOM_CHASE_NEAREST);
 
-    /* Every mix of keys and steps from every slide and rung does what the
-     * game's own steps did. */
+    /* Every mix of keys and steps from every slide and rung gives what
+     * referenceStep gives. */
     static const float slides[] = { 0.0f, 0.2f, 0.34f, 0.5f, 0.875f, 0.95f, 1.0f };
     static const float zooms[] = { 0.5f, 1.0f / 1.5f, 1.0f, 1.0f / 0.75f, 2.0f };
     for (int si = 0; si < 7; si++) {
@@ -300,8 +299,7 @@ static int classicMiddles(float tank, float *least, float *most) {
 static int freecamWindow(void) {
     Scene3dFreeCamRules r;
     scene3dFreeCamRulesInit(&r);
-    /* Left out, neither the pace nor the hold does anything, so the Log
-     * Viewer and the map editor are as they were. */
+    /* Left out, neither the pace nor the hold does anything. */
     UT_ASSERT(r.keyPanSquares == 0.0f && r.windowSquares == 0.0f);
     Scene3dFreeCam c = camAt(0.3f, 1.0f);
     c.x = 300.0f;

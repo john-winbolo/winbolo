@@ -667,22 +667,23 @@ void lobbyDrawPreviewStartOverlay(ClientSim *cs, int myPlayerNum,
     s_mapPreview.hoveredStartChoice = -1;   /* consume */
 }
 
+static bool lobbyPreviewInteractAt(ClientSim *cs, int myPlayerNum,
+                                   bool effHostMap, int st, bool hov);
+
 /* Interaction layer for the inline map preview. Called right after the map
- * Image, which stays the last item (so the caller's mapPreviewPopupOnClick
- * still works). No invisible button — that grabbed nav focus and drew a
- * light-blue focus outline. Clicking a free start moves you there, and — with
- * shared starts on — so does clicking one others already hold, which joins
- * them rather than pushing anyone off; pressing a start you hold, or (host)
- * one somebody else holds, and dragging reassigns that player (a manual drag).
+ * Image, which stays the last item (so the caller's ImGui::IsItemClicked()
+ * still reads the Image). No invisible button — that grabbed nav focus and
+ * drew a light-blue focus outline. Clicking a free start moves you there, and
+ * — with shared starts on — so does clicking one others already hold, which
+ * joins them rather than pushing anyone off; pressing a start you hold, or
+ * (host) one somebody else holds, and dragging reassigns that player (a manual
+ * drag).
  * A start that the placed player's team side rejects — the dragged player
  * during a drag, the viewer otherwise — takes neither a click nor a drop
  * from a player who is not the host — the server would refuse the claim —
  * and shows the arrow cursor and a tooltip saying so; the host keeps every
  * action and is told which team the start is off-side for.
  * Returns true if it consumed the click so the caller skips the zoom popup. */
-static bool lobbyPreviewInteractAt(ClientSim *cs, int myPlayerNum,
-                                   bool effHostMap, int st, bool hov);
-
 bool lobbyPreviewInteract(ClientSim *cs, int myPlayerNum, bool effHostMap,
                                  ImVec2 imgMin, float innerSize,
                                  int bx0, int by0, int bx1, int by1) {

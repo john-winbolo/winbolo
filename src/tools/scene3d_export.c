@@ -614,8 +614,6 @@ static int exCover(const ExCase *cases, int caseCount, uint32_t bits,
 
 #define EX_WORDS_MAX 512
 
-/* Writes the triangles of set, each in the parts its cases call for, as
- * dir/build_<name>[_<variant + 1>].glb. */
 /* While a tree is written by exWrite: its file's name, less ".glb", and
  * the model it is checked against for its size. */
 static struct {
@@ -623,6 +621,8 @@ static struct {
   int         what, slot;
 } s_exTree;
 
+/* Writes the triangles of set, each in the parts its cases call for, as
+ * dir/build_<name>[_<variant + 1>].glb. */
 static bool exWrite(const char *dir, int piece, int variant,
                     const ExCase *cases, int caseCount, uint32_t bits,
                     const ExSet *set) {
@@ -868,12 +868,12 @@ static const ExPiece kExPieces[] = {
   { SCENE3D_PIECE_RUBBLE_WALL, 4, 0u },
 };
 
-/* Sets up case c's map and want for a piece's choices on square (mx, my). */
 /* The height of a wreck's rim at its corners the wreck pieces are built
  * with: about the mean of ultraRimAt's, so that what the _rim parts move by
  * to meet their neighbours is as little as it can be. */
 #define EX_WRECK_RIM 0.37f
 
+/* Sets up case c's map and want for a piece's choices on square (mx, my). */
 static void exSetUp(ExCase *c, int piece, uint32_t ch, int mx, int my,
                     int variant) {
   OverviewMap *om = c->om;

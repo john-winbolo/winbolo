@@ -49,10 +49,11 @@
  *  things, the darkened creases, and the last pass that
  *  folds the brightness back and blurs the far edges.
  *
- *  What a frame draws at each quality is decided in
- *  scene3dGpuFrameBegin. The vertex shader moves tracks,
- *  guns, flags and leaves and shrinks a far tree into its
- *  crown; its uniform block and
+ *  What each quality draws is in scene3d_detail.c;
+ *  scene3dGpuFrameBegin takes the frame's own detail values,
+ *  or its quality's, and sets the frame up by them. The
+ *  vertex shader moves tracks, guns, flags and leaves and
+ *  shrinks a far tree into its crown; its uniform block and
  *  the fragment shader's are the two structs below, byte
  *  for byte.
  *********************************************************/
@@ -245,8 +246,8 @@ typedef char scene3dGpuBlastsAreTheFullNumber[
 /* The fragment shader's cbuffer, byte for byte. */
 typedef struct Scene3dFragmentUniforms {
   float lightDir[4]; /* w: for a draw with small things on the ground, the
-                        distance they end at; the fragment shader no longer
-                        reads it */
+                        distance they end at; the fragment shader does not
+                        read it */
   float lightColour[4];
   float ambient[4];
   float fogColour[4];
@@ -268,9 +269,10 @@ typedef struct Scene3dFragmentUniforms {
   float fade[4];    /* how many of fadeAt; 0 to leave out a tree's cut
                        pixels, 1 to draw them alone and see-through, 2 to
                        leave out those more than a fifth thinned (the
-                       shadow map), -1 to -4 the cut mask's passes
-                       (scene3d.frag.hlsl); SCENE3D_THIN_KEEP, or the line's
-                       colour in the cut mask; SCENE3D_THIN_SOFT */
+                       shadow map), -1 to -6 the passes that write or read
+                       the cut mask (scene3d.frag.hlsl); SCENE3D_THIN_KEEP,
+                       or the line's colour in the cut mask;
+                       SCENE3D_THIN_SOFT */
   float fadeAt[SCENE3D_CLEARINGS_MAX][4]; /* the middle of a tank or a
                                              builder, x, y, z, and its
                                              reach */
@@ -367,9 +369,9 @@ typedef struct Scene3dPaletteUniforms {
 typedef char scene3dGpuBlastWallsAreFour[SCENE3D_BLAST_WALLS == 4 ? 1 : -1];
 
 /* The textures scene3d.frag.hlsl reads: the draw's own, the shadow map, the
- * lit map, the ground's images, a model's normal map and finish map, and at
- * ultra quality the solid picture's distances, which soft lobes fade
- * against. */
+ * lit map, the ground's images, a model's normal map and finish map, the
+ * solid picture's distances, which soft lobes fade against at ultra quality,
+ * or the cut mask in the passes that read it, and the flood map. */
 #define SCENE3D_FRAG_SAMPLERS 8
 
 /* scene3d.frag.hlsl has five rows of each. */
@@ -385,8 +387,8 @@ typedef char scene3dGpuFlagsDownAre24[SCENE3D_FLAGS_DOWN == 24 ? 1 : -1];
 typedef char scene3dGpuGrowingAreEight[SCENE3D_GROWING_MAX == 8 ? 1 : -1];
 typedef char scene3dGpuClearingsAre16[SCENE3D_CLEARINGS_MAX == 16 ? 1 : -1];
 
-/* The cbuffers of the sky, glow and final shaders, byte for byte. */
-/* How much more an ultra quality frame is exposed than the others. */
+/* How much more a frame in the miniature look with the rich lighting is
+ * exposed than the others. */
 #define SCENE3D_ULTRA_EXPOSURE 1.15f
 
 /* A colour with only `keep` of its strength of colour left, its brightness
@@ -398,12 +400,12 @@ static void scene3dKeepColour(float rgb[3], float keep) {
   }
 }
 
-/* The sky and the haze of a frame at ultra quality, held to the palette
- * (scene3d_palette.h): the sky overhead and at the horizon, the haze and the
- * clear colour keep the palette's SkyColour of their colour, so that a strong
- * blue does not stand apart from the earthy ground under it. The sky
- * overhead is worked out from the haze, as the frame's uniforms would, where
- * the frame does not give it. */
+/* The sky and the haze of a frame in the miniature look, or of one whose skin
+ * asks for it, held to the palette (scene3d_palette.h): the sky overhead and
+ * at the horizon, the haze and the clear colour keep the palette's SkyColour
+ * of their colour, so that a strong blue does not stand apart from the earthy
+ * ground under it. The sky overhead is worked out from the haze, as the
+ * frame's uniforms would, where the frame does not give it. */
 static void scene3dUltraSky(Scene3dGpuFrame *frame,
                             const Scene3dPalette *palette) {
   const float keep = (float)palette->number[SCENE3D_PALN_SKY_COLOUR];
@@ -424,10 +426,9 @@ static void scene3dUltraSky(Scene3dGpuFrame *frame,
 /* The miniature look's colours for the shaders, 0..1: the frame's palette,
  * or the built-in for none. Each colour's lightness (lumaOf in
  * scene3d.frag.hlsl) goes in its w, and each product the shader takes
- * (PALS) is worked out here: both as the shader compiler worked them out
- * when the palette was fixed numbers in the shader, the lightness in single
- * precision a part at a time and the products in double precision, so the
- * built-in palette draws exactly as it did then. */
+ * (PALS) is worked out here: the lightness in single precision a part at a
+ * time and the products in double precision, as a shader compiler works out
+ * fixed numbers. */
 static void scene3dFillPalette(Scene3dPaletteUniforms *fu,
                                const Scene3dPalette *palette) {
   float (*out)[4] = fu->palette;
@@ -462,7 +463,7 @@ static void scene3dFillPalette(Scene3dPaletteUniforms *fu,
   numbers[SCENE3D_PAL_NUMBERS + 1] = (float)(spare + 0.10);
 }
 
-/* The sea beyond the map at ultra quality where no skin gives it, before
+/* The sea beyond the map in the miniature look where no skin gives it, before
  * the light: the palette's (scene3d_palette.h). */
 static void scene3dUltraFarSea(float out[3], const Scene3dPalette *palette) {
   for (int i = 0; i < 3; i++) {
@@ -470,6 +471,7 @@ static void scene3dUltraFarSea(float out[3], const Scene3dPalette *palette) {
   }
 }
 
+/* The cbuffers of the sky, glow, contact and final shaders, byte for byte. */
 typedef struct Scene3dSkyUniforms {
   float invViewProj[16];
   float cameraPos[4];     /* xyz; how much brighter the sky is due north */
@@ -915,9 +917,10 @@ struct Scene3dGpuMesh {
   Uint32         simpleSpare; /* the last part of it: what a frame that draws
                                  fewer trees leaves out */
   Uint32         solidCount;  /* the four together: where the blended start */
-  /* The detail is kept in SCENE3D_DETAIL_CELLS parts, one for each cell of a
-   * grid over the mesh from above, so that a frame draws only the parts close
-   * to the eye: where each part ends, and a ball round it. */
+  /* The detail is kept in SCENE3D_DETAIL_PARTS parts, for the small things on
+   * the ground and then for the leaves one for each cell of a grid over the
+   * mesh from above, so that a frame draws only the parts close to the eye:
+   * where each part ends, and a ball round it. */
   Uint32         detailEnd[SCENE3D_DETAIL_PARTS];
   float          detailCentre[SCENE3D_DETAIL_PARTS][3];
   float          detailRadius[SCENE3D_DETAIL_PARTS];
@@ -1020,8 +1023,8 @@ static int scene3dSampleCountNumber(SDL_GPUSampleCount count) {
 /* The most the drawer's kept transfer buffer holds. Mapping it with cycling
  * while an earlier copy is still waiting makes the GPU driver another buffer
  * of its whole size, and on Direct3D 12 every one of those is kept until the
- * transfer buffer is released: a kept buffer that had grown to hold a tile
- * sheet, cycled once for each ground chunk of a big map in one frame, took
+ * transfer buffer is released: a kept buffer big enough for a tile sheet,
+ * cycled once for each ground chunk of a big map in one frame, would take
  * ten gigabytes. So it stays small, and anything bigger goes through a
  * transfer buffer of its own that is released as soon as its copy is
  * recorded. */
@@ -1034,7 +1037,7 @@ static int scene3dSampleCountNumber(SDL_GPUSampleCount count) {
 
 /* Copies bytes into a GPU buffer or texture. Small uploads, which is what a
  * frame makes many of, go one after another into the drawer's one kept
- * transfer buffer: making one for each cost a third of a millisecond a frame
+ * transfer buffer: making one for each costs a third of a millisecond a frame
  * on Direct3D 12. It is given fresh storage (mapped with cycling) only when
  * the next upload does not fit, and at most once for the frame's command
  * buffer; past that, and for a big upload (a ground chunk or a texture, made

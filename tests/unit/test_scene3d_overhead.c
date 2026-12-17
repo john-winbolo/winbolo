@@ -44,7 +44,7 @@ static int stepToEnd(Scene3dOverhead *o, float playerSlide, float playerZoom) {
     return o->easing ? -1 : n;
 }
 
-/* Off it is the player's camera exactly, as before there was a key. */
+/* Off it is the player's camera exactly. */
 static int overheadOffIsThePlayers(void) {
     Scene3dOverhead o;
     float slide = -1.0f, zoom = -1.0f;
@@ -248,8 +248,7 @@ static int overheadEases(void) {
     scene3dOverheadShown(&o, playerSlide, playerZoom, &slide, &zoom);
     UT_ASSERT(slide == playerSlide);
 
-    /* Off and done, the player's own slide moves the picture at once, as
-     * the tilt keys always have. */
+    /* Off and done, the player's own slide moves the picture at once. */
     scene3dOverheadShown(&o, 0.55f, playerZoom, &slide, &zoom);
     UT_ASSERT(slide == 0.55f);
     return 0;

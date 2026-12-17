@@ -236,8 +236,9 @@ static bool          gOverviewInWindow = FALSE;
 static OverviewView *gOverviewView     = NULL;
 #if defined(WINBOLO_SCENE3D)
 /* The 3D view, which takes the full screen map's place in the window while
-   gScene3dOn is set. It is made on the first 3D frame and lives until the
-   renderer goes. */
+   gScene3dOn is set. It is made when first asked for or by the preparation,
+   made again when the anti-aliasing changes, and goes with the renderer or a
+   lost GPU device. */
 static Scene3dView  *gScene3dView       = NULL;
 static bool          gScene3dOn         = FALSE;
 /* The game's tank_free_steering rule, as the last frame read it: a tank
@@ -2554,8 +2555,9 @@ int sdl3DrawScene3dWhyNot(void) {
     return SDL3DRAW_SCENE3D_OK;
   }
   if (sdl3DrawScene3dAvailable()) return SDL3DRAW_SCENE3D_OK;
-  /* The plain renderer, with no GPU one tried: a start with the setting on
-     tries it. Anything else has been tried at this start and failed. */
+  /* The plain renderer, with no GPU one tried, because
+     WINBOLO_GPU_RENDERER=0 refused it: a start without that tries it.
+     Anything else has been tried at this start and failed. */
   if (gGpuDevice == NULL && !gGpuFellBack) return SDL3DRAW_SCENE3D_NEXT_START;
   return SDL3DRAW_SCENE3D_NEVER;
 #else
@@ -3601,8 +3603,6 @@ static bool scene3dDeathSceneOff(void) {
                                   overviewSnapshotBlackout(gOverviewSnapshot));
 }
 
-/* Draws the 3D scene for the prepared snapshot and returns the picture, or
-   NULL when the view cannot be made. */
 static void scene3dDestroyView(void);
 
 /* Waits for the thread making pipelines for another sample count, asked to
@@ -3659,6 +3659,8 @@ static bool scene3dRemakeReady(int samples) {
   return false;
 }
 
+/* Draws the 3D scene for the prepared snapshot and returns the picture, or
+   NULL when the view cannot be made. */
 static SDL_Texture *scene3dFrame(int w, int h) {
   Scene3dDetail detail;
   gameFrontView3dDetailInEffect(&detail);
@@ -5460,9 +5462,12 @@ static void sdl3DrawOverviewHudFrame(const SDL_FRect *r, float scale,
   }
 }
 
-/* In-window Map Overview: the whole game window is the map, and neither the
-   classic 15x15 view nor the chrome is drawn. The view renders at window size
-   into its own offscreen and is blitted straight to the window — going through
+/* In-window Map Overview, and the 3D view: the whole game window is the map
+   or the 3D scene, and neither the classic 15x15 view nor the panels round it
+   are drawn. Two layouts keep the classic frame, drawn just before this: the
+   3D scene in the classic window takes that frame's play field, and the touch
+   layout's map its game view. The map renders at the size of its place into
+   its own offscreen and is blitted straight to the window — going through
    gGameRenderTarget would letterbox the map to the 515:325 chrome aspect. The
    status panels and the newswire go over the map afterwards, as slices of a
    classic frame drawn offscreen alongside the view.

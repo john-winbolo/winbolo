@@ -46,7 +46,7 @@
 #include "screen_prepare.h"  /* screenTanksPrepare, screenLgmPrepare */
 #include "frontend.h"
 #include "interpolation.h"
-#include "sight.h"         /* sightBuildMask — which squares the tank can see */
+#include "sight.h"         /* sightBuildMaskRules — which squares the tank can see */
 #include "util.h"
 
 /* Returns TRUE iff the proposed view origin (newXOff, newYOff) leaves
@@ -154,8 +154,8 @@ static void manScrollLog(const char *dir, ClientSim *cs) {
  * same watched item agree.
  *
  * out and vis belong to the caller and have to outlive the returned pointer.
- * vis is filled as all seen first, so a block sightBuildMask refuses reads as
- * nothing hidden rather than as everything hidden. */
+ * vis is filled as all seen first, so a block sightBuildMaskRules refuses
+ * reads as nothing hidden rather than as everything hidden. */
 static const ViewSight *clientRenderBuildSight(ClientSim *csPtr, ViewSight *out,
                                                BYTE *vis) {
   BYTE mx; /* The square the view is looked out of */
@@ -478,8 +478,8 @@ void clientRenderFrame(ClientSim *csPtr, updateType value) {
                             clientSimGetXOffset(csPtr),
                             clientSimGetYOffset(csPtr));
     /* Nothing moving is drawn on a square the player cannot see into. The view
-     * fill above decided which squares those are; with sight off none of them
-     * is, and the three lists go through untouched. */
+     * fill above decided which squares those are; with nothing blocking sight
+     * none of them is, and the three lists go through untouched. */
     if (sightRulesFor(clientSimGetGameSim(csPtr),
                       clientSimGetLineOfSight(csPtr)) != 0) {
       const screenHidden *hidden = clientSimGetHiddenView(csPtr);

@@ -352,8 +352,8 @@ int run_scene3d_track_marks_life(void) {
         uint32_t quality = kLast[q];
         float road = scene3dTrackMarkLife(SCENE3D_GROUND_ROAD, quality);
         UT_ASSERT(scene3dTrackMarksLast(quality));
-        /* Soft ground holds a mark longer than it did, a road a few
-           seconds. */
+        /* Soft ground holds a mark longer than at the lower qualities, a
+           road a few seconds. */
         UT_ASSERT(scene3dTrackMarkLife(SCENE3D_GROUND_GRASS, quality) > 60.0f);
         UT_ASSERT(scene3dTrackMarkLife(SCENE3D_GROUND_SWAMP, quality) > 60.0f);
         UT_ASSERT(scene3dTrackMarkLife(SCENE3D_GROUND_RUBBLE, quality) > 60.0f);
@@ -363,7 +363,7 @@ int run_scene3d_track_marks_life(void) {
         UT_ASSERT(scene3dTrackMarksKept(quality) >
                   2 * SCENE3D_TRACK_MARKS_GOING);
     }
-    /* A forest's floor at ultra quality alone, as before. */
+    /* A forest's floor at ultra quality alone. */
     UT_ASSERT(scene3dTrackMarkLife(SCENE3D_GROUND_FOREST,
                                    SCENE3D_QUALITY_HIGH) == 0.0f);
     UT_ASSERT(scene3dTrackMarkLife(SCENE3D_GROUND_FOREST,
@@ -427,7 +427,7 @@ static void lookColumn(OverviewMap *om, BYTE tile) {
     for (y = 0; y < MAP_ARRAY_SIZE; y++) om->tile[100][y] = tile;
 }
 
-/* A mark on grass outlasts the minute it had at high quality and not at
+/* A mark on grass lasts more than a minute at high quality and a minute at
  * medium, is gone when its ground's time is up, and a road's is gone in
  * seconds; none on a bridge or water; they lie on the ground; and with the
  * world standing still nothing about them changes. */
@@ -547,7 +547,7 @@ int run_scene3d_track_marks_last(void) {
             UT_ASSERT_MSG((n > 0) == kGround[g].takes, "tile %d: %d marks",
                           (int)kGround[g].tile, n);
             if (kGround[g].takes) {
-                /* Longer than the old minute. */
+                /* Longer than the minute marks last at medium quality. */
                 lookWait(&tanks, out, om, 70.0f);
                 UT_ASSERT(scene3dEntitiesTrackMarksIn(NULL) == n);
             }
@@ -904,12 +904,12 @@ static bool shoreSame(const Scene3dMesh *a, const Scene3dMesh *b) {
                   sizeof(*a->indices) * a->indexCount) == 0;
 }
 
-/* The ground built for the band: with it off, and on ground with no water,
- * exactly as before; with it on, the ground beside a river says how far it
- * stands over the water, the bank's foot lowest, and the ground two squares
- * and more from the water says nothing; a road along the water, and a
- * wall, say nothing either; and ground a tile sheet draws is the same
- * either way. */
+/* The ground built for the band: with it off nothing says how far it stands
+ * over water, and on ground with no water the band changes nothing; with it
+ * on, the ground beside a river says how far it stands over the water, the
+ * bank's foot lowest, and the ground two squares and more from the water
+ * says nothing; a road along the water, and a wall, say nothing either; and
+ * ground a tile sheet draws is the same either way. */
 int run_scene3d_shore_band_ground(void) {
     OverviewMap *grass = lookGrass(), *river = lookGrass();
     OverviewMap *road = lookGrass();

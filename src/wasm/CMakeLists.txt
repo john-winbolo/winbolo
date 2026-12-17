@@ -508,11 +508,11 @@ set(WASM_SOURCES
     ${SRC_ROOT}/gui/sdl3/voice_settings.c
 )
 
-# The 3D view: the files the desktop's scene3d library is made of
-# (SCENE3D_SOURCES in the top CMakeLists.txt, which this project cannot
-# read, so they are listed again here). They take sdl_gpu_web.h ahead of
-# everything, and the WGSL shaders in place of the desktop's
-# (SCENE3D_SHADERS_WGSL, scene3d_shaders_wgsl.inc).
+# The 3D view: the files of the desktop's scene3d library (SCENE3D_SOURCES
+# in the top CMakeLists.txt, which this project cannot read, so they are
+# listed again here) except scene3d_marks.c, and two more at the end. They
+# take sdl_gpu_web.h ahead of everything, and the WGSL shaders in place of
+# the desktop's (SCENE3D_SHADERS_WGSL, scene3d_shaders_wgsl.inc).
 set(SCENE3D_DIR ${SRC_ROOT}/gui/sdl3/scene3d)
 set(SCENE3D_SOURCES
     ${SCENE3D_DIR}/scene3d_gpu.c

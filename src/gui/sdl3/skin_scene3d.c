@@ -53,7 +53,7 @@ int32_t skinParseColour(const char *v) {
 }
 
 /* The [Scene3d] keys, where each one lands, and for a number its range. A
-   row with min above max is a colour. */
+   row with min above max is a colour, or a word entry when it has words. */
 typedef struct Scene3dKey {
     const char        *key;
     size_t             offset;

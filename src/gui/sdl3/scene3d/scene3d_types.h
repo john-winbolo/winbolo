@@ -166,7 +166,7 @@ typedef struct Scene3dPalette {
 /* The miniature look's named materials: built-in surface patterns in the
  * shader that a skin chooses between for each slot (WallMaterial and the
  * rest in its [Scene3d] section), colouring them through its palette. 0 is
- * each slot's built-in material, which the miniature look always had:
+ * each slot's built-in material, the first one named for it here:
  *   WALL       a building's faces: Brick (rendered where the builder says),
  *              Render, Plain; coloured by Brick, BrickDark, BrickBuff,
  *              BrickBurnt, Stone and Render
@@ -537,7 +537,7 @@ void scene3dEntitiesSetDetail(const Scene3dDetail *detail);
 void scene3dEntitiesSetStyle(uint32_t style);
 
 /* The same for a state a view owns (scene3d_entities.h); NULL is the
- * process's own, which the four above work on. */
+ * process's own, which the functions above work on. */
 typedef struct Scene3dEntityState Scene3dEntityState;
 int scene3dEntitiesClearingsIn(const Scene3dEntityState *state,
                                float (*clear)[4], int max);

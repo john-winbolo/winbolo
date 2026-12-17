@@ -4034,7 +4034,8 @@ int run_map_height_local_join(void);
 int run_map_height_udp_join(void);
 int run_map_height_mapgen(void);
 int run_map_height_fixture(void);
-/* The two rules that read ground height (test_height_rules.c). */
+/* The two rules that make ground height matter to movement
+ * (test_height_rules.c). */
 int run_height_rules_classic_inert(void);
 int run_height_rule_slope_speed(void);
 int run_height_rule_step_block(void);

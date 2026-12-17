@@ -22,8 +22,10 @@
  *  The 3D view's drawer. It takes the plain triangle meshes
  *  of scene3d_types.h, uploads them and draws them into an
  *  off-screen colour target with a depth buffer. Every SDL
- *  GPU call the 3D view makes is in scene3d_gpu.c, so a
- *  different backend can replace that one file.
+ *  GPU call the 3D view makes is in scene3d_gpu.c, or in
+ *  scene3d_vram.c, which creates and releases its textures
+ *  and buffers, so a different backend can replace those two
+ *  files.
  *
  *  One frame:
  *    scene3dGpuFrameBegin(gpu, target, &frame);
@@ -51,8 +53,12 @@
  *  quality.
  *
  *  Every call here belongs on the thread that created the
- *  device, but for scene3dGpuCreate and scene3dGpuDestroy.
- *  Failures are logged through SDL_LogError.
+ *  device, but for scene3dGpuCreate, scene3dGpuDestroy, the
+ *  calls about what a device's drawers share
+ *  (scene3dGpuKeepShared, scene3dGpuShared* and
+ *  scene3dGpuMaking*) and scene3dGpuMeshOrderMake and
+ *  scene3dGpuMeshOrderFree. Failures are logged through
+ *  SDL_LogError.
  *********************************************************/
 
 #ifndef SCENE3D_GPU_H
@@ -320,10 +326,11 @@ typedef struct Scene3dGpuFrame {
  *   low     no finishing (see SCENE3D_FRAME_NO_FINISH: no glow, no creases
  *           darkened, no blur), no clouds, a 1024-pixel shadow map
  *   medium  everything, with a 2048-pixel shadow map
- *   high    the same with a 4096-pixel shadow map and smoother shadow edges
+ *   high    the same with a 4096-pixel shadow map, smoother shadow edges, a
+ *           wider glow, trees detailed further off, more effects, and birds
+ *           and bubbles
  *   ultra   everything high has, plus the showier lighting, water, sky and
- *           effects; the three levels below it draw as they did before it
- *           was added
+ *           effects
  */
 #define SCENE3D_QUALITY_DEFAULT 0u /* medium */
 #define SCENE3D_QUALITY_LOW     1u
@@ -462,16 +469,16 @@ typedef struct Scene3dGpuFrame {
  * and in the shadow alike.
  *
  * Small see-through things are batched. A mesh with no more than 160
- * see-through triangles, none of a material the vertex shader moves, drawn
- * with no cutoff, haze or motion of its own, is not drawn by itself: the
- * drawer puts its triangles where the draw places them and draws them from
- * one buffer, a draw for each texture they are drawn with (none being one),
- * furthest first within each. A thing joins the draw of the last one with
- * its texture before it, furthest first, unless something between them in
- * that order may cover the same pixels, when it starts a draw of its own;
- * two see-through things that share no pixel look the same drawn in either
- * order. A frame with a hundred puffs of smoke and explosions painted from
- * one image is a draw or two more than a frame with none.
+ * see-through triangles (640 at ultra quality), none of a material the vertex
+ * shader moves, drawn with no cutoff, haze or motion of its own, is not drawn
+ * by itself: the drawer puts its triangles where the draw places them and
+ * draws them from one buffer, a draw for each texture they are drawn with
+ * (none being one), furthest first within each. A thing joins the draw of the
+ * last one with its texture before it, furthest first, unless something
+ * between them in that order may cover the same pixels, when it starts a draw
+ * of its own; two see-through things that share no pixel look the same drawn
+ * in either order. A frame with a hundred puffs of smoke and explosions
+ * painted from one image is a draw or two more than a frame with none.
  *
  * A SCENE3D_MATERIAL_FACING vertex is turned to face the eye round the place
  * the draw puts the mesh's origin, and lit as something facing the sky (or
@@ -581,7 +588,8 @@ float scene3dGpuClock(float frameTime);
 /* A drawer on a device the caller owns and keeps alive until
  * scene3dGpuDestroy. msaaSamples is 1, 2, 4 or 8 and is lowered to what the
  * device supports. NULL when the device takes none of the shader formats
- * this module carries (SPIR-V, DXIL and MSL).
+ * this module carries (SPIR-V, DXIL and MSL, or WGSL alone in the web
+ * client).
  *
  * The shaders, pipelines and samplers are the device's, not the drawer's:
  * the first drawer made on a device for a sample count builds them, which
@@ -858,13 +866,17 @@ typedef struct Scene3dGpuStats {
   uint32_t uploadSubmits;
 } Scene3dGpuStats;
 
-/* The drawer asks the entity builder for two things by itself, so a caller
- * has nothing to do for either. When a frame ends it draws the marks on the
- * ground (scene3dEntitiesMarks) if the entities were built since the frame
+/* The drawer works with the entity builder by itself, so a caller has nothing
+ * to do for it. As a frame begins it reads the lights from blasts, what
+ * pushes the ground cover aside, the craters filling, the trees growing and
+ * where trees are cut away. When a frame ends it draws the marks on the
+ * ground (scene3dEntitiesMarks) and the boats' white water
+ * (scene3dEntitiesWakesIn) if the entities were built since the frame
  * before; scene3dGpuSetMarks(gpu, false) stops that for a caller that draws
  * them itself or wants none. And when a frame begins it tells the builder
- * the quality in use (scene3dEntitiesSetQuality), which is how low quality
- * gets fewer effects and no camera shake. */
+ * the detail values and the look in use (scene3dEntitiesSetDetailIn,
+ * scene3dEntitiesSetStyleIn), which is how low quality gets fewer effects and
+ * no camera shake. */
 void scene3dGpuSetMarks(Scene3dGpu *gpu, bool on);
 
 /* Whether the wind moves trees and ground cover: the player's setting. On

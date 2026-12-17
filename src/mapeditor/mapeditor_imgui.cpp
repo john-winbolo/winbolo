@@ -1027,7 +1027,8 @@ bool mapEditorImguiToolbar(int *activeTool,
                 ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.25f, 0.55f, 1.0f, 1.0f));
                 ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.10f, 0.35f, 0.85f, 1.0f));
             }
-            /* As wide as its label needs: a fixed width cut "Lower" short. */
+            /* As wide as its label needs: a fixed width would cut "Lower"
+               short. */
             if (ImGui::Button(langGetText(heightTools[i].label), ImVec2(0, btnSize))) {
                 *activeTool = heightTools[i].toolIdx;
                 changed = true;

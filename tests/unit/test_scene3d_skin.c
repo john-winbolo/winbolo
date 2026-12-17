@@ -340,9 +340,9 @@ int run_scene3d_skin_models(void) {
                      fake.file[i].notes);
         files++;
     }
-    /* The skin set less its eight tree files: 28 models, the shell and the
-       explosion's eight stages, which joined the set, the bird, the
-       builder's empty craft, and the gull and the two ducks. */
+    /* The skin set less its eight tree files: 28 models, the shell, the
+       explosion's eight stages, the bird, the builder's empty craft, the
+       gull and the two ducks. */
     UT_CHECK_MSG(files == 42, "%d files", files);
     /* tree_1 alone, with no tree_0 and no far crown: variant 1 is the
        skin's, its far crown made from it, and variant 0 is built in; the
@@ -408,7 +408,7 @@ int run_scene3d_skin_built_in(void) {
      * explosion's past 0, which are not asked for once stage 0 is found
      * missing: of the 62 files, 42 models (the shell, the explosion's eight
      * stages, the bird, the builder's empty craft, the gull and the two
-     * ducks joined the set) and the 20 tree files, which a tree asks for
+     * ducks among them) and the 20 tree files, which a tree asks for
      * together. */
     UT_CHECK_MSG(fake.count == 62 - SCENE3D_PILL_DAMAGE_MAX -
                                    (SCENE3D_EXPLOSION_STAGES - 1),

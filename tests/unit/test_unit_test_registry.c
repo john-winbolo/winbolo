@@ -25,9 +25,11 @@
  * brain_list_texts_read and lobby_brain_docs_chunk_codec_roundtrip.
  *
  * So this case reads both files off disk (WB_REPO_ROOT_DIR names the tree the
- * binary was built from) and compares the two lists. Text, not symbols: the
- * dispatch table is file-static inside test_main.c, and CMakeLists.txt is not
- * C at all.
+ * binary was built from) and compares the table with the CMake lists:
+ * _unit_test_names, and _unit_test_names_heights and
+ * _unit_test_names_no_heights, of which a build adds one to the first. Text,
+ * not symbols: the dispatch table is file-static inside test_main.c, and
+ * CMakeLists.txt is not C at all.
  *
  * TWO GROUPS ARE LEFT OUT OF THE CMAKE LIST ON PURPOSE and are not failures:
  *

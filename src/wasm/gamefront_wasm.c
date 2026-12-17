@@ -312,8 +312,8 @@ int gameFrontDialogX = -1;
 int gameFrontDialogY = -1;
 
 /* Lobby players/map divider offsets ([WINDOW] section on desktop). The wasm
- * build never persists window settings, but the shared lobby dialog code
- * (imgui_lobby.cpp) references the symbols. */
+ * build does not keep these between page loads, but the shared lobby dialog
+ * code (imgui_lobby.cpp) references the symbols. */
 float gameFrontLobbySplit = 0.0f;
 float gameFrontLobbySplitRecap = 0.0f;
 
@@ -470,8 +470,8 @@ static bool wasmView3dKeyLeftOut(int i, int code) {
 }
 
 /* Scenario panel position, size and two opacities (-1 = never moved/resized/set;
- * [WINDOW] section on desktop). The wasm build never persists window
- * settings, but the shared scenario panel in sdl3imgui.cpp reads and writes
+ * [WINDOW] section on desktop). The wasm build does not keep these between
+ * page loads, but the shared scenario panel in sdl3imgui.cpp reads and writes
  * the symbols. */
 int gameFrontScnPanelX = -1;
 int gameFrontScnPanelY = -1;
@@ -1924,13 +1924,13 @@ static void wasmPrefsSetFloat(const char *section, const char *key,
 }
 
 /* Write the settings the web applies from a WinBolo.net prefs document
- * (wasmApplyJoinPrefs in main_wasm.c), one for one: every key that function
- * reads, this writes, under the desktop's section and name, and nothing
- * else. The
- * document lives on MEMFS for the page; wbPrefsPumpUpload sends it to
- * WinBolo.net when the player is signed in. A write that changes nothing
- * leaves the document clean, so calling this with no change uploads
- * nothing. */
+ * (wasmApplyJoinPrefs in main_wasm.c): every key that function reads, this
+ * writes, under the desktop's section and name, except a 3D view key left
+ * unbound for one of the player's own. It also writes the 3D view's settings,
+ * which this browser keeps. The document lives on MEMFS for the page;
+ * wbPrefsPumpUpload sends it to WinBolo.net when the player is signed in. A
+ * write that changes nothing leaves the document clean, so calling this with
+ * no change uploads nothing. */
 void gameFrontPutPrefs(keyItems *keys) {
   int i;
 

@@ -215,14 +215,14 @@ typedef struct MapGenConfig {
      * optional "Z" suffix so seeds written before it read as full. */
     int size;
 
-    /* Ground heights. 0, the default, leaves the map flat, which is what
-     * every generator made before heights. 1 to MAPGEN_HILLS_MAX raises
-     * hills on the land the generator made, taller for a bigger number; 5
-     * gives hills four or five walls high. The terrain and the objects are
-     * the same squares either way: the heights are worked out afterwards,
-     * from the seed, on their own sequence of random numbers. Travels in
-     * the seed string as an optional "Y" suffix, so a flat map's seed is
-     * the one it always had. */
+    /* Ground heights. 0, the default, leaves the map flat. 1 to
+     * MAPGEN_HILLS_MAX raises hills on the land the generator made, taller
+     * for a bigger number; 5 gives hills four or five walls high. The
+     * terrain and the objects are the same squares either way: the heights
+     * are worked out afterwards, from the seed, on their own sequence of
+     * random numbers. Travels in the seed string (mapGenConfigToSeed). A
+     * flat map's seed says nothing of hills, so a full seed written by a
+     * build without hills names the same flat map. */
     int hills;
 
     /* Generator-specific parameters */

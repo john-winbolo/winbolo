@@ -189,7 +189,7 @@ static bool buildPodSitting(Scene3dMesh *out, const uint8_t team[4], void *ctx) 
   return true;
 }
 
-/* Writes the three files; called last, so nothing before them changes. */
+/* Writes the three files. */
 static void writeWaterBirds(void) {
   writeModel("gull", SCENE3D_MODEL_BIRD, SCENE3D_BIRD_GULL_REST, buildSkate, NULL, NULL, 0, 0);
   writeModel("duck", SCENE3D_MODEL_BIRD, SCENE3D_BIRD_DUCK_REST, buildPodFlying, NULL, NULL, 0, 0);

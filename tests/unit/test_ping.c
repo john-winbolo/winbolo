@@ -1,8 +1,8 @@
 /*
  * Smart-ping geometry, bindings and wire shape (test_ping.c).
  *
- * Three headers with no state, no SDL window and no game behind them, and
- * the shape of the event they end up producing:
+ * Headers with no state, no SDL window and no game behind them, and the
+ * shape of the event they end up producing:
  *
  *   ping_binding.h - packing a chord (modifiers plus a key OR a mouse
  *                    button) into the plain int keyItems and the prefs file

@@ -1518,8 +1518,9 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
                                                                   mapBounds.maxX, mapBounds.maxY);
                                 }
                             }
-                            /* Read here, while the last item is still the one
-                             * the click check has always read. */
+                            /* IsItemClicked asks about the last item drawn,
+                             * so it is read before the start menu and the 3D
+                             * switch below draw theirs. */
                             flatClicked = ImGui::IsItemClicked();
                             /* A right click on a start opens its menu. */
                             lobbyPreviewStartMenu(cs, (int)myPlayerNum, effHostMap);
@@ -2448,8 +2449,9 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
                                                  bx0, by0, bx1, by1);
                     /* Painted last so the rose sits over any start label in its corner. */
                     lobbyDrawPreviewCompass(cs, effHostMap, miniMin, innerSize, gapPx, s);
-                    /* Read here, while the last item is still the one the click
-                     * check has always read. */
+                    /* IsItemClicked asks about the last item drawn, so it is
+                     * read before the start menu and the 3D switch below draw
+                     * theirs. */
                     flatClicked = ImGui::IsItemClicked();
                     /* A right click on a start opens its menu. */
                     lobbyPreviewStartMenu(cs, (int)myPlayerNum, effHostMap);

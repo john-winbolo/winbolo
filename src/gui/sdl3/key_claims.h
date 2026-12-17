@@ -15,10 +15,12 @@
    and the window does without it. Scancode 0 means "unbound", and is never
    claimed, so an unset binding cannot swallow a key.
 
-   Every field of keyItems is compared — a field added there and not added
-   here is a key the game owns and a second window silently steals. The 3D
-   view's keys and the frame graph's are compared only in the builds that
-   have them; elsewhere the game has no action on them. */
+   Every field of keyItems is compared but the two voice keys (kiPushToTalk
+   and kiMuteMic), which keyIsTakenByPlayer adds — any other field added
+   there and not added here is a key the game owns and a second window
+   silently steals. The 3D view's keys and the frame graph's are compared
+   only in the builds that have them; elsewhere the game has no action on
+   them. */
 static inline bool keyIsClaimedByGame(const keyItems *k, int scancode) {
     int i;
     if (!k || scancode <= 0) return false;

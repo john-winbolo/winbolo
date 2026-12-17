@@ -49,10 +49,11 @@
  * obvious next thing to want. */
 #define OVERVIEW_F_SIGHT     0x04
 /* Inside a live region and not seen out of that region's own origin all the
- * same - behind a building, or deep in a wood. The square keeps the tile it
- * last showed rather than being rewritten, nothing moving on it is drawn, and
- * it is left in full fog. Only set while line of sight is masking the live
- * blocks. */
+ * same - behind a building, deep in a wood, or behind higher ground under the
+ * height_sight rule. The square keeps the tile it last showed rather than
+ * being rewritten, nothing moving on it is drawn, and it is left in full fog.
+ * Only set while the Line Of Sight setting or the height_sight rule is masking
+ * the live blocks. */
 #define OVERVIEW_F_HIDDEN    0x08
 
 /* The tank region is the full scroll envelope of the main view. An item view

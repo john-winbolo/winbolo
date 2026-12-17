@@ -639,7 +639,7 @@ void mapPreviewPopupStartMenuItems(ClientSim *cs, int st, int mySlot,
         if (anySection) ImGui::Separator();
         anySection = true;
         /* Whose entries these are — only worth saying when the start is
-         * shared, so a single holder's menu reads as it always did. */
+         * shared; a single holder's menu has no such heading. */
         if (nHold > 1) {
             const ClientLobbySlot *hs = clientSimGetLobbySlot(cs, (BYTE)holder);
             ImGui::TextDisabled("%s", (hs && hs->playerName[0])

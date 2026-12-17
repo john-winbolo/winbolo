@@ -41,8 +41,9 @@ static bool startsWith(const char *s, size_t len, const char *prefix,
   return true;
 }
 
-/* A number at the start of value, with its unit: none for bytes, KiB or
- * MiB. False for no digits or another unit. */
+/* A number at the start of v and, for a memory value, its unit: none for
+ * bytes, KiB, MiB or GiB. False for no digits, or a memory value with
+ * another unit. */
 static bool readNumber(const char *v, size_t len, uint64_t *out,
                        bool memory) {
   size_t i = 0;

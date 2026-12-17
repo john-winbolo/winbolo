@@ -53,21 +53,11 @@ static const langid srdDescIds[] = {
 #undef SRD_ID_ROW
 
 /* The stretches of ids the descriptions were given, either end of each
- * included. They are ten rather than one because the first eleven rules'
- * numbers were taken by the fog style strings and moved to the end of the
- * file, because the rules the table gained later were numbered on from
- * there, because the pillmassage pair start again past the map editor's
- * scenario strings, and because the pill shell cap pair,
- * pill_base_defend_shape and then the Mac Bolo shell push pair took the next
- * free numbers after everything else, tank_deep_sea_safe took the next
- * free one after those, tank_hit_sets_off_mines took the next free one at
- * the end of the file after that, man_dead_pill_terrain_speed took the
- * next free one at the end of the file after that, and lgm_blast_shape took
- * 3478, tank_free_steering took 3954 and the three height rules, which
- * only a build with WINBOLO_HEIGHTS has, 3955 to 3957
- * at the end of the file after everything else, and pill_start_from_map
- * took 4004, the next free one at the end of the file after that. See the
- * block comment in lang.h. */
+ * included. They are ten rather than one because other strings' numbers lie
+ * between them: a rule added to the table takes a free number at the end of
+ * lang.h, not one beside the other rules. The ninth stretch holds
+ * tank_free_steering (3954) and, only in a build with WINBOLO_HEIGHTS, the
+ * three height rules (3955 to 3957). See the block comment in lang.h. */
 #define SRD_FIRST_ID  2345u
 #define SRD_LAST_ID   2425u
 #define SRD_FIRST_ID2 2486u

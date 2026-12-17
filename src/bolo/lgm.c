@@ -645,6 +645,35 @@ BYTE lgmRequestRefusal(GameSim *sim, lgm *lgman, tank *tnk, BYTE mapX, BYTE mapY
  * base keeps pace with him, and the danger lasts as long as it does. */
 #define LGM_START_OFFSET 16
 
+/* height_slope_speed for the builder: his walking speed cut going uphill and
+ * raised a little going down, by the rise from the square he is on to the
+ * square one square's length away along the way he is walking. A speed that
+ * was above nothing stays above nothing. With the rule at 0 the speed comes
+ * back as it went in. */
+static BYTE lgmSlopeSpeed(GameSim *sim, lgm *lgman, TURNTYPE angle, BYTE speed) {
+  int aheadX;
+  int aheadY;
+  int scaled;
+
+  if (SIM_RULES_HEIGHT_SLOPE_SPEED(&sim->rules) == 0 || speed == 0) {
+    return speed;
+  }
+  utilCalcDistance(&aheadX, &aheadY, angle, 1 << TANK_SHIFT_MAPSIZE);
+  aheadX += (int) (*lgman)->x;
+  aheadY += (int) (*lgman)->y;
+  if (aheadX < 0) aheadX = 0; else if (aheadX > WORLD_MAX) aheadX = WORLD_MAX;
+  if (aheadY < 0) aheadY = 0; else if (aheadY > WORLD_MAX) aheadY = WORLD_MAX;
+  scaled = (int) speed *
+           mapHeightSlopePct(sim, &sim->mp,
+                             (BYTE) ((*lgman)->x >> TANK_SHIFT_MAPSIZE),
+                             (BYTE) ((*lgman)->y >> TANK_SHIFT_MAPSIZE),
+                             (BYTE) (aheadX >> TANK_SHIFT_MAPSIZE),
+                             (BYTE) (aheadY >> TANK_SHIFT_MAPSIZE)) / 100;
+  if (scaled < 1) scaled = 1;
+  if (scaled > 255) scaled = 255;
+  return (BYTE) scaled;
+}
+
 /*********************************************************
 *NAME:          lgmApplyStartOffset
 *AUTHOR:        Andrew Roth
@@ -701,35 +730,6 @@ BYTE lgmRequestRefusal(GameSim *sim, lgm *lgman, tank *tnk, BYTE mapX, BYTE mapY
 *          tank's centre with destX/destY set
 *  tnk   - Pointer to the tank structure
 *********************************************************/
-/* height_slope_speed for the builder: his walking speed cut going uphill and
- * raised a little going down, by the rise from the square he is on to the
- * square one square's length away along the way he is walking. A speed that
- * was above nothing stays above nothing. With the rule at 0 the speed comes
- * back as it went in. */
-static BYTE lgmSlopeSpeed(GameSim *sim, lgm *lgman, TURNTYPE angle, BYTE speed) {
-  int aheadX;
-  int aheadY;
-  int scaled;
-
-  if (SIM_RULES_HEIGHT_SLOPE_SPEED(&sim->rules) == 0 || speed == 0) {
-    return speed;
-  }
-  utilCalcDistance(&aheadX, &aheadY, angle, 1 << TANK_SHIFT_MAPSIZE);
-  aheadX += (int) (*lgman)->x;
-  aheadY += (int) (*lgman)->y;
-  if (aheadX < 0) aheadX = 0; else if (aheadX > WORLD_MAX) aheadX = WORLD_MAX;
-  if (aheadY < 0) aheadY = 0; else if (aheadY > WORLD_MAX) aheadY = WORLD_MAX;
-  scaled = (int) speed *
-           mapHeightSlopePct(sim, &sim->mp,
-                             (BYTE) ((*lgman)->x >> TANK_SHIFT_MAPSIZE),
-                             (BYTE) ((*lgman)->y >> TANK_SHIFT_MAPSIZE),
-                             (BYTE) (aheadX >> TANK_SHIFT_MAPSIZE),
-                             (BYTE) (aheadY >> TANK_SHIFT_MAPSIZE)) / 100;
-  if (scaled < 1) scaled = 1;
-  if (scaled > 255) scaled = 255;
-  return (BYTE) scaled;
-}
-
 static void lgmApplyStartOffset(GameSim *sim, lgm *lgman, tank *tnk) {
   int dx = (int) (*lgman)->destX - (int) (*lgman)->x;
   int dy = (int) (*lgman)->destY - (int) (*lgman)->y;

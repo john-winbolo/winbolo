@@ -71,8 +71,9 @@
  *  and work the amounts out the same way (floodAgeAt,
  *  floodFill and the FLOOD_* sizes) and must stay the same.
  *  The entity builder (scene3d_entities.c) keeps the
- *  records: scene3dEntitiesFloodingIn hands them to the
- *  drawer.
+ *  records: scene3dEntitiesFloodMapIn hands them to the
+ *  drawer, and scene3dEntitiesFloodingIn to the view for the
+ *  ground builder.
  *
  *  Plain C over the C library, with no GPU, so the unit
  *  tests run it directly.
@@ -92,8 +93,8 @@ extern "C" {
  * a field of mines going off together turns. A square that turns with every
  * one of them playing joins no body and is simply water. */
 #define SCENE3D_FLOODING_MAX 128
-/* The rows of four numbers the drawer is given for each square
- * (scene3dEntitiesFloodingIn). */
+/* The rows of four numbers scene3dEntitiesFloodingIn gives for each square,
+ * which the ground builder reads. */
 #define SCENE3D_FLOOD_ROWS 4
 
 /* The sides of a square, a bit for each of its eight neighbours. North is

@@ -98,8 +98,8 @@
  *    A point below y 0 is a footing, stretched down to the
  *    lowest ground round the square, the lowest point of
  *    the piece going there. The pieces that lie on the
- *    ground (PIECE_LIES) are laid over it instead, each
- *    point its own height over the ground under it.
+ *    ground (scene3dPieceLies) are laid over it instead,
+ *    each point its own height over the ground under it.
  *
  *  Colour classes
  *    Each building's lot has a colour of each class, as
@@ -490,11 +490,12 @@ bool scene3dPieceFile(int piece, int variant, char *out, int size);
 /* The most triangles one building piece (build_*.glb) may have, and one
  * ground cover piece (cover_*.glb). A piece is added to a chunk's mesh for
  * every square of the chunk's 16 by 16 it stands on: a wall square takes one
- * piece, a building square no more than 16 (two facades, four corners, the
- * roof and eight parapet cells, or a pitched roof's four), and a square of
- * cover a few dozen at the greatest density. The skins shipped with the game
- * and their generators have at most 2,846 triangles in a building piece (the
- * alien skin's wall_cross) and 160 in a cover piece (its tussock). */
+ * piece, a building square no more than 18 (four facades, four corners, the
+ * roof, eight parapet cells and a roof prop; fewer with a pitched roof), and a
+ * square of cover a few dozen at the greatest density. The skins shipped with
+ * the game and their generators have at most 2,846 triangles in a building
+ * piece (the alien skin's wall_cross) and 160 in a cover piece (its
+ * tussock). */
 #define SCENE3D_PIECE_TRIS_MAX       4096u
 #define SCENE3D_COVER_PIECE_TRIS_MAX 256u
 
@@ -528,8 +529,8 @@ bool scene3dPieceSetAny(const Scene3dPieceSet *set);
 
 /* The rules buildings are laid out by ([Scene3dBuildings] in a skin's
  * skin.ini). Every entry holds a value inside its range (SCENE3D_BUILD_*);
- * the built-in values are the ones the 3D view has always laid its buildings
- * out by. Zeroed whole first, so that two compare by their bytes.
+ * the built-in values are the ones the 3D view lays its buildings out by with
+ * no skin. Zeroed whole first, so that two compare by their bytes.
  *   lotSizeMin, lotSizeMax  how many squares a lot of the miniature look
  *                 may run each way: every lotSizeMax-th column and row of
  *                 the map starts a new lot, and no lot is narrower than
@@ -675,7 +676,7 @@ void scene3dBuildingsHold(Scene3dBuildings *b);
 /* How a skin's ground cover grows ([Scene3dCover] in its skin.ini), each
  * kind on its own (Ground cover, above). Every entry holds a value inside
  * its range (SCENE3D_COVER_*); the built-in values are the ones the 3D view
- * has always scattered its small things by. Zeroed whole first, so that two
+ * scatters its small things by with no skin. Zeroed whole first, so that two
  * compare by their bytes.
  *   density  how many there are, times the built-in number: where several
  *            stand on a square that many times as many, and where one

@@ -61,8 +61,8 @@ void viewportRecalc(ViewPort *vp);
  * memory is the client's record of what every square last showed, which is
  * where a hidden square takes its tile and its mine from.
  *
- * The whole struct is passed as NULL while buildings do not block sight, and
- * every square then goes through the path it has always gone through. */
+ * The whole struct is passed as NULL while nothing blocks sight (sightRulesFor
+ * answers 0), and every square then shows what is there. */
 typedef struct ViewSight {
     const BYTE        *vis;
     OverviewRect       block;

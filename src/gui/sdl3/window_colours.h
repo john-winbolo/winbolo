@@ -57,8 +57,8 @@ SDL_Color windowColour(WindowColour which);
 /*********************************************************
  *NAME:          windowColourBuiltIn
  *PURPOSE:
- *  The colour with no skin, as the game has always drawn
- *  it: green bars, black fills, grey 200 text.
+ *  The colour with no skin: green bars, black fills, grey
+ *  200 text.
  *
  *ARGUMENTS:
  *  which - the colour; outside the list it is the bars'

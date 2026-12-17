@@ -1088,8 +1088,9 @@ int main(int argc, char *argv[]) {
   }
 
   /* Initialise the in-memory preferences document. The MEMFS path is a scratch
-   * backing only — persistence is the WinBolo.net API (prefs_bridge_wasm.c),
-   * not the browser filesystem. */
+   * backing only. The WinBolo.net API (prefs_bridge_wasm.c) keeps the synced
+   * settings, and the browser's localStorage keeps the 3D view's
+   * (gamefront_wasm.c). */
   prefsInit(WASM_PREFS_PATH);
 
   /* Voice runs for the life of the process. It comes up before

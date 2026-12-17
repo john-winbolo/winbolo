@@ -128,16 +128,14 @@ void scene3dFreeCamRulesInit(Scene3dFreeCamRules *r);
  * heading turned against the drag (the ground goes the way the pointer
  * does), a drag up the picture raising the slide, the keys away from the
  * ground raising it. Then the zoom steps along the camera's zoom rungs
- * (scene3dCameraZoomStep), as the game's 3D view has always stepped them:
- * a step out with the camera already at its furthest rung raises it
- * SCENE3D_FREECAM_ZOOM_TILT towards straight down instead, and a step in
- * lowers it that far back towards the low camera before it comes any
- * nearer, so one pull back and one push in go all the way from close
- * behind to the whole view from above. One more step out from straight
- * down at the furthest rung, or a fresh tilt press away from the ground
- * with the camera straight down at the start of the frame, comes back as
- * SCENE3D_FREECAM_ZOOM_PAST and changes nothing more. The slide stays
- * 0..1. */
+ * (scene3dCameraZoomStep): a step out with the camera already at its furthest
+ * rung raises it SCENE3D_FREECAM_ZOOM_TILT towards straight down instead, and
+ * a step in lowers it that far back towards the low camera before it comes any
+ * nearer, so one pull back and one push in go all the way from close behind to
+ * the whole view from above. One more step out from straight down at the
+ * furthest rung, or a fresh tilt press away from the ground with the camera
+ * straight down at the start of the frame, comes back as
+ * SCENE3D_FREECAM_ZOOM_PAST and changes nothing more. The slide stays 0..1. */
 unsigned scene3dFreeCamApply(Scene3dFreeCam *cam, const Scene3dFreeCamRules *r,
                              const Scene3dFreeCamInput *in);
 

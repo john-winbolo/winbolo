@@ -312,9 +312,9 @@ int run_scene3d_models(void) {
     scene3dMeshInit(&m);
 
     /* Every model, at every argument that changes its shape: something is
-     * built, it is the right way out, and it fits the square it stands on
-     * (the tall tree and the parachute are the two that rise above a
-     * wall). */
+     * built, it is the right way out, and it fits the square it stands on,
+     * give or take a little (a leaning tank, a tank on a boat and things in
+     * the air reach further). */
     for (kind = 0; kind < SCENE3D_MODEL_COUNT; kind++) {
         int params = kind == SCENE3D_MODEL_PILL ? SCENE3D_PILL_DAMAGE_MAX + 1
                      : kind == SCENE3D_MODEL_TREE ? SCENE3D_TREE_VARIANTS

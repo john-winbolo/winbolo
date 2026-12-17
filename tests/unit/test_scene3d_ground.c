@@ -1290,7 +1290,8 @@ static float postFoot(const Scene3dMesh *m, int mx, int side, bool *down) {
 
 /* BridgePosts On: each post goes down through the water into the bed under
  * it, the river's or, beside the deep sea, the sea's deeper one, with no
- * bottom face, where it once stopped at the slab under the deck. */
+ * bottom face. A post that stops at the slab under the deck is the fault this
+ * catches. */
 int run_scene3d_ground_bridge_posts(void) {
     OverviewMap *om = makeMap();
     Scene3dGroundColours posts;
@@ -1543,8 +1544,8 @@ int run_scene3d_ground_overlap(void) {
     om->tile[X0 + 2][Y0 + 3] = om->tile[X0 + 4][Y0 + 3] = BUILDING;
     for (x = 6; x <= 8; x++) om->tile[X0 + x][Y0 + 1] = BUILDING;
     om->tile[X0 + 6][Y0 + 3] = om->tile[X0 + 8][Y0 + 3] = BUILDING;
-    /* A river along row 6, bridged where the corner's road and the T
-       junction's road would cross it, and once more out in the open. */
+    /* A river along row 6, bridged where the corner's road would cross it,
+       and once more out in the open. */
     for (x = 0; x < SCENE3D_CHUNK_SQUARES; x++) om->tile[X0 + x][Y0 + 6] = RIVER;
     om->tile[X0 + 11][Y0 + 6] = ROAD_WATER10;
     om->tile[X0 + 14][Y0 + 6] = ROAD_WATER10;
@@ -1632,7 +1633,7 @@ int run_scene3d_ground_lit_by_drawer(void) {
     }
 
     /* Built without it, and with the record told otherwise, the remembered
-     * half is dimmed as before and the sync sees it. */
+     * half is dimmed and the sync sees it. */
     UT_ASSERT(scene3dGroundBuildChunkStyled(&baked, om, NULL, NULL, CX, CY,
                                             SCENE3D_GROUND_STYLE_PAINTED));
     UT_ASSERT(baked.vertCount == live.vertCount);
@@ -1990,10 +1991,11 @@ done:
     return rc;
 }
 
-/* With no image to give, the chunk with images is the chunk as it was built
- * before, byte for byte, and has none: models built in, a builder that gives
- * none, and a builder that gives them to a caller that asks for none. A
- * chunk off the map has none either. */
+/* With no image to give, scene3dGroundBuildChunkImages gives none and builds,
+ * byte for byte, the chunk scene3dGroundBuildChunkStyled builds with no model
+ * builder set: models built in, a builder that gives none, and a builder that
+ * gives them to a caller that asks for none. A chunk off the map has none
+ * either. */
 int run_scene3d_ground_images_none(void) {
     OverviewMap *om = makeMap();
     Scene3dGroundImages images;
@@ -2111,9 +2113,9 @@ static float squareTop(const Scene3dMesh *m, int mx, int my) {
 /* The ground under a pillbox: which of what the map memory holds there is
  * taken as the ground (scene3dGroundTileBeneath), that the ground is drawn
  * as that ground with the pillbox over it, that a pillbox nothing is known
- * to stand on is drawn on grass as before, that a pillbox in water stands
- * down in it, and that a change to the ground under a pillbox alone is a
- * change the record finds. */
+ * to stand on is drawn on grass, that a pillbox in water stands down in it,
+ * and that a change to the ground under a pillbox alone is a change the
+ * record finds. */
 int run_scene3d_ground_pill_under(void) {
     OverviewMap *om = makeMap();
     Scene3dGroundSeen *seen = (Scene3dGroundSeen *)calloc(1, sizeof(*seen));

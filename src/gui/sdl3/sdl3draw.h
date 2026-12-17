@@ -86,8 +86,9 @@ SDL_Texture *sdl3DrawGetTilesTexture(void);
 SDL_Texture *sdl3DrawGetSpritesTexture(const SpriteAtlas **atlas);
 
 /* The GPU device the window's renderer draws with, for the 3D view to draw
-   with too. NULL when the renderer is not SDL's GPU 2D renderer: the game was
-   started without WINBOLO_GPU_RENDERER=1, or no GPU device could be made. The
+   with too. NULL when the renderer is not SDL's GPU 2D renderer:
+   WINBOLO_GPU_RENDERER=0 refused it, the build has no 3D view and
+   WINBOLO_GPU_RENDERER=1 was not set, or no GPU device could be made. The
    renderer owns the device; never destroy it. Render thread only. */
 SDL_GPUDevice *sdl3DrawGetGpuDevice(void);
 /* Makes a texture the window's renderer can draw from a GPU colour texture
@@ -109,9 +110,8 @@ SDL_Texture *sdl3DrawWrapGpuTexture(SDL_GPUTexture *colour, int width,
    shows it in its play field. Available is false unless the window's renderer is the
    GPU one and the view could be made on its device, which the first call
    finds out by making it. Setting it on where it is not available does
-   nothing. IsScene3d
-   is true while the 3D scene is what the window shows. The view is NULL until
-   the first 3D frame has been drawn. */
+   nothing. IsScene3d is true while the 3D scene is what the window shows. The
+   view is NULL while the 3D view is off. */
 struct Scene3dView;
 bool sdl3DrawScene3dAvailable(void);
 /* The same answer without making the view to find out: false where there is
@@ -126,10 +126,10 @@ bool sdl3DrawScene3dMayBeAvailable(void);
    so that it is made on the pipelines the preparation made. */
 int sdl3DrawScene3dSamples(void);
 /* Why the 3D view is not available. NEXT_START: the window has the plain
-   renderer and the GPU one was not asked for, so a start with the 3D setting
-   on can bring it. NEVER: the GPU renderer was tried at this start and could
-   not be made, or the view could not be made on its device; a restart
-   changes nothing. */
+   renderer because WINBOLO_GPU_RENDERER=0 refused the GPU one, so a start
+   without it can bring the view. NEVER: the GPU renderer was tried at this
+   start and could not be made, or the view could not be made on its device; a
+   restart changes nothing. */
 #define SDL3DRAW_SCENE3D_OK         0
 #define SDL3DRAW_SCENE3D_NEXT_START 1
 #define SDL3DRAW_SCENE3D_NEVER      2
@@ -162,8 +162,8 @@ int  sdl3DrawScene3dWhyNot(void);
    PrepareTakeFailed is true once after it ended because the view cannot be
    drawn here. A view that shows calls PrepareGroundDrawn after it draws, so
    that the loading screen waits for its first ground, which the view
-   builds in its first frame: handing it to the builder's
-   threads behind the screen took longer, as the frames between drew the
+   builds in its first frame: handing it to the builder's threads behind
+   the screen would take longer, as the frames between would draw both the
    view and the screen.
    PrepareLogo is the main menu's logo on the window's renderer, or NULL.
    PrepareSplash is the picture behind the loading screen: one of the JPEGs
@@ -276,20 +276,22 @@ void sdl3DrawSetScene3dOverhead(const struct Scene3dOverhead *o);
    when no 3D scene has been drawn since the last call. The snapshot stays
    the renderer's own and valid until the next frame fills it. */
 const struct OverviewSnapshot *sdl3DrawScene3dTakeSnapshot(void);
-/* A check for machines with no display to look at: with WINBOLO_FRAME_DUMP
-   set to a .bmp path, saves the picture about to be presented, once, on the
-   180th call. Called just before SDL_RenderPresent by the welcome screen and
-   the in-game loop; does nothing without the variable. */
 /* True while the WINBOLO_DEBUG_UI script holds the key with that scancode. */
 bool sdl3DrawDebugUiKeyHeld(int scancode);
 /* Whether a WINBOLO_DEBUG_UI pingdown step is holding that SDL mouse button. */
 bool sdl3DrawDebugUiButtonHeld(int button);
+/* A check for machines with no display to look at: with WINBOLO_FRAME_DUMP
+   set to a .bmp path, saves the picture about to be presented, once, on the
+   180th call. Also runs the WINBOLO_DEBUG_UI script. Both only in a build with
+   the debug switches. Called just before SDL_RenderPresent by the game's loop
+   and by the screens outside a game. */
 void sdl3DrawDebugFrameDump(void);
 /* Saves the picture about to be presented to a .bmp path, now. */
 bool sdl3DrawDebugDumpTo(const char *path);
 
-/* In-window Map Overview mode: the overview fills the game window and the
-   classic 15x15 view and chrome are not drawn. */
+/* In-window Map Overview mode: the overview, or the 3D view while it is on,
+   fills the game window, and the classic 15x15 view and the panels round it
+   are not drawn. */
 void sdl3DrawSetOverviewInWindow(bool active);
 bool sdl3DrawIsOverviewInWindow(void);
 struct OverviewView *sdl3DrawOverviewInWindowView(void);

@@ -12,7 +12,7 @@
  *   map_height_chunk_beside_scenario - the height chunk and a scenario
  *     container on one file, in either order: both are found.
  *   map_height_absent_reads_flat   - a map with no chunk reads flat, a flat
- *     map writes no chunk, and a flat compressed map is the size it was.
+ *     map writes no chunk, and a flat compressed map carries no heights.
  *   map_height_blob_round_trip     - heights through mapSaveCompressedMap
  *     and mapLoadCompressedMap, and the streams that are refused.
  *   map_height_local_join          - a client joining in process holds the
@@ -579,7 +579,7 @@ int run_map_height_mapgen(void) {
     int     raised = 0;
     int     tallest = 0;
 
-    /* No hills asked for: a flat map, as every generated map was. */
+    /* No hills asked for: a flat map. */
     mhGenerate(&flat, 0);
     UT_ASSERT_MSG(mapHasHeights(&flat.mp) == FALSE,
                   "a config with hills 0 generated heights");

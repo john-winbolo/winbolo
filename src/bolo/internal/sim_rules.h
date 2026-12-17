@@ -288,8 +288,8 @@ typedef struct SimRules {
 #ifdef WINBOLO_HEIGHTS
     /* ---- Ground height ---- last, so that a build without them has
      * every other rule at the index it has in a build with them.
-     * Both are 0 in the classic table, where a height does nothing; on a
-     * flat map they do nothing at any value. Heights are in
+     * All three are 0 in the classic table, where a height does nothing; on
+     * a flat map they do nothing at any value. Heights are in
      * MAP_HEIGHT_PER_WALL units (types.h). */
     int32_t height_slope_speed;  /* percent of its speed a tank or a builder
                                     loses for each unit the ground rises over
