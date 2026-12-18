@@ -269,10 +269,11 @@ void serverBotRecNotePlaced(int h, uint8_t slot, uint16_t gen) {
     botHostRecAskedNote(&s_asked, s_block, hc->name, addr, hc->playerHost);
     if (!botHostRecAskedPlace(&s_asked, s_block, hc->name, addr,
                               hc->playerHost, slot, gen)) {
-        fprintf(stderr, "[bothost] the recording of bot %u on Bot Host "
+        WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                        "[bothost] the recording of bot %u on Bot Host "
                         "\"%s\" in %s will not be merged: the host has had "
-                        "%d bot places in this block\n", (unsigned)slot,
-                hc->name, s_block, BOT_HOST_REC_PLACES_MAX);
+                        "%d bot places in this block", (unsigned)slot,
+                        hc->name, s_block, BOT_HOST_REC_PLACES_MAX);
     }
 }
 
@@ -380,9 +381,10 @@ void transportUdpServerRecOpen(const char *dir, uint32_t tick) {
     SDL_strlcpy(s_dir, dir, sizeof(s_dir));
     SDL_strlcpy(s_block, recBase(dir), sizeof(s_block));
     if (!brainRecNameOk(s_block, false)) {
-        fprintf(stderr, "[bothost] the session folder name \"%s\" cannot be "
-                        "sent to Bot Hosts; their bots are not recorded\n",
-                s_block);
+        WB_CONSOLE_WARN(WB_LOG_CAT_NET,
+                        "[bothost] the session folder name \"%s\" cannot be "
+                        "sent to Bot Hosts; their bots are not recorded",
+                        s_block);
         s_open = false;
         s_block[0] = '\0';
         s_seq++;
@@ -509,9 +511,10 @@ void serverBotRecOnControl(int h, const ControlEvent *evt) {
             if (st > BOT_HOST_REC_STATE_MERGING) return;
             if (st == BOT_HOST_REC_STATE_LOWDISK && !hc->recLowDiskLogged) {
                 hc->recLowDiskLogged = true;
-                fprintf(stderr, "[bothost] Bot Host \"%s\" not recording: low "
-                                "disk; its bots have no host data in %s\n",
-                        hc->name, s_open ? s_block : "the next block");
+                WB_CONSOLE_WARN(WB_LOG_CAT_NET,
+                                "[bothost] Bot Host \"%s\" not recording: low "
+                                "disk; its bots have no host data in %s",
+                                hc->name, s_open ? s_block : "the next block");
                 WB_LOG_INFO(WB_LOG_CAT_NET, "[bothost] Bot Host \"%s\" not "
                             "recording: low disk", hc->name);
             } else if (st == BOT_HOST_REC_STATE_RECORDING) {
@@ -519,20 +522,22 @@ void serverBotRecOnControl(int h, const ControlEvent *evt) {
             }
             if (st == BOT_HOST_REC_STATE_UPLOADING &&
                 hc->recState != BOT_HOST_REC_STATE_UPLOADING) {
-                fprintf(stderr, "[bothost] Bot Host \"%s\" sends its "
-                                "recordings (%u bots)\n", hc->name,
-                        (unsigned)evt->u.botHostRec.botsTotal);
+                WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                                "[bothost] Bot Host \"%s\" sends its "
+                                "recordings (%u bots)", hc->name,
+                                (unsigned)evt->u.botHostRec.botsTotal);
             }
             /* The lobby row text, each 25%, so the log shows the upload
              * move on. */
             if (st == BOT_HOST_REC_STATE_UPLOADING &&
                 (hc->recState != BOT_HOST_REC_STATE_UPLOADING ||
                  evt->u.botHostRec.percent / 25 != hc->recPercent / 25)) {
-                fprintf(stderr, "[bothost] %s: uploading recordings %u%%, %u "
-                                "of %u bots\n", hc->name,
-                        (unsigned)evt->u.botHostRec.percent,
-                        (unsigned)evt->u.botHostRec.botsDone,
-                        (unsigned)evt->u.botHostRec.botsTotal);
+                WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                                "[bothost] %s: uploading recordings %u%%, %u "
+                                "of %u bots", hc->name,
+                                (unsigned)evt->u.botHostRec.percent,
+                                (unsigned)evt->u.botHostRec.botsDone,
+                                (unsigned)evt->u.botHostRec.botsTotal);
             }
             hc->recState = st;
             hc->recPercent = evt->u.botHostRec.percent;
@@ -571,16 +576,18 @@ void serverBotRecOnControl(int h, const ControlEvent *evt) {
                                evt->u.botHostRec.b;
             hc->recDoneTick = udpServer.tickCount;
             if (evt->u.botHostRec.flags & BOT_HOST_REC_F_LOWDISK) {
-                fprintf(stderr, "[bothost] Bot Host \"%s\" stopped recording "
-                                "%s early: low disk\n", hc->name, block);
+                WB_CONSOLE_WARN(WB_LOG_CAT_NET,
+                                "[bothost] Bot Host \"%s\" stopped recording "
+                                "%s early: low disk", hc->name, block);
             }
             return;
         case BOT_HOST_REC_OP_CLEARED: {
             uint64_t bytes = ((uint64_t)evt->u.botHostRec.b << 32) |
                              evt->u.botHostRec.a;
-            fprintf(stderr, "[bothost] Bot Host \"%s\" deleted its recordings "
-                            "of this server: %.1f MB\n", hc->name,
-                    (double)bytes / (1024.0 * 1024.0));
+            WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                            "[bothost] Bot Host \"%s\" deleted its recordings "
+                            "of this server: %.1f MB", hc->name,
+                            (double)bytes / (1024.0 * 1024.0));
             WB_LOG_INFO(WB_LOG_CAT_NET, "[bothost] Bot Host \"%s\" cleared "
                         "%llu bytes", hc->name, (unsigned long long)bytes);
             return;
@@ -645,18 +652,20 @@ static void recStartBlock(BotHostConn *hc, const char *block) {
         case BOT_HOST_REC_UPLOAD_NOT_ASKED:
             /* This server never opened that block to a host of this name
              * at this address. */
-            fprintf(stderr, "[bothost] Bot Host \"%s\" sent recordings for "
+            WB_CONSOLE_WARN(WB_LOG_CAT_NET,
+                            "[bothost] Bot Host \"%s\" sent recordings for "
                             "%s, a block it was not asked to record; "
-                            "refused\n", hc->name, block);
+                            "refused", hc->name, block);
             hc->recNoSession = true;
             recRefuseAtStart(hc, BOT_HOST_REC_FAIL_NO_SESSION);
             return;
         case BOT_HOST_REC_UPLOAD_TOO_MANY:
         default:
-            fprintf(stderr, "[bothost] Bot Host \"%s\" sent recordings for "
+            WB_CONSOLE_WARN(WB_LOG_CAT_NET,
+                            "[bothost] Bot Host \"%s\" sent recordings for "
                             "%s after %d merges of that block from its "
-                            "address; no more are taken\n",
-                    hc->name, block, BOT_HOST_REC_MERGES_MAX);
+                            "address; no more are taken",
+                            hc->name, block, BOT_HOST_REC_MERGES_MAX);
             hc->recNoSession = true;
             hc->recAlready = true;
             recRefuseAtStart(hc, BOT_HOST_REC_FAIL_NO_FILL);
@@ -681,9 +690,10 @@ static void recStartBlock(BotHostConn *hc, const char *block) {
      * upload and the merge takes only what this upload sent. */
     (void)brainRecRemoveTree(REC_ROOT, hc->recStage, NULL, NULL);
     if (!SDL_CreateDirectory(hc->recStage)) {
-        fprintf(stderr, "[bothost] cannot make %s (%s); the recordings of Bot "
-                        "Host \"%s\" are refused\n", hc->recStage,
-                SDL_GetError(), hc->name);
+        WB_CONSOLE_WARN(WB_LOG_CAT_NET,
+                        "[bothost] cannot make %s (%s); the recordings of Bot "
+                        "Host \"%s\" are refused", hc->recStage,
+                        SDL_GetError(), hc->name);
         hc->recBad = true;
         return;
     }
@@ -715,9 +725,10 @@ static void recPiece(BotHostConn *hc, const BulkStreamHeader *hd,
     hc->recLastTick = udpServer.tickCount;
     if (hc->recBad || hc->recNoSession) return;
     if (hc->recBytes + hd->totalSize > REC_UPLOAD_MAX_BYTES) {
-        fprintf(stderr, "[bothost] the recordings of Bot Host \"%s\" for %s "
-                        "are larger than %llu bytes; refused\n", hc->name,
-                hc->recBlock, (unsigned long long)REC_UPLOAD_MAX_BYTES);
+        WB_CONSOLE_WARN(WB_LOG_CAT_NET,
+                        "[bothost] the recordings of Bot Host \"%s\" for %s "
+                        "are larger than %llu bytes; refused", hc->name,
+                        hc->recBlock, (unsigned long long)REC_UPLOAD_MAX_BYTES);
         recRefuseNow(hc);
         return;
     }
@@ -726,11 +737,12 @@ static void recPiece(BotHostConn *hc, const BulkStreamHeader *hd,
          * piece would write this line for each. */
         if (!hc->recCapLogged) {
             hc->recCapLogged = true;
-            fprintf(stderr, "[bothost] Bot Host \"%s\" sent more than %llu "
+            WB_CONSOLE_WARN(WB_LOG_CAT_NET,
+                            "[bothost] Bot Host \"%s\" sent more than %llu "
                             "bytes of recordings with no upload merged; %s "
-                            "and its later uploads are refused\n",
-                    hc->name, (unsigned long long)REC_CONN_MAX_BYTES,
-                    hc->recBlock);
+                            "and its later uploads are refused",
+                            hc->name, (unsigned long long)REC_CONN_MAX_BYTES,
+                            hc->recBlock);
         }
         recRefuseNow(hc);
         return;
@@ -738,11 +750,12 @@ static void recPiece(BotHostConn *hc, const BulkStreamHeader *hd,
     if (hc->recConnBytes >= hc->recDiskCheckAt) {
         hc->recDiskCheckAt = hc->recConnBytes + REC_DISK_CHECK_BYTES;
         if (recDiskLow(hc->recStage)) {
-            fprintf(stderr, "[bothost] the disk has less than %.0f GB free; "
+            WB_CONSOLE_WARN(WB_LOG_CAT_NET,
+                            "[bothost] the disk has less than %.0f GB free; "
                             "the recordings of Bot Host \"%s\" for %s are "
-                            "refused\n",
-                    (double)s_recDiskFloor / (1024.0 * 1024.0 * 1024.0),
-                    hc->name, hc->recBlock);
+                            "refused",
+                            (double)s_recDiskFloor / (1024.0 * 1024.0 * 1024.0),
+                            hc->name, hc->recBlock);
             recRefuseNow(hc);
             return;
         }
@@ -759,11 +772,12 @@ static void recPiece(BotHostConn *hc, const BulkStreamHeader *hd,
          * still made a file in the staging folder. */
         if (hc->recFilesOpened >= REC_UPLOAD_MAX_FILES ||
             hc->recConnFiles >= REC_CONN_MAX_FILES) {
-            fprintf(stderr, "[bothost] the recordings of Bot Host \"%s\" for "
+            WB_CONSOLE_WARN(WB_LOG_CAT_NET,
+                            "[bothost] the recordings of Bot Host \"%s\" for "
                             "%s have too many files (%u in the upload, %u "
-                            "since the last merge); refused\n", hc->name,
-                    hc->recBlock, (unsigned)hc->recFilesOpened,
-                    (unsigned)hc->recConnFiles);
+                            "since the last merge); refused", hc->name,
+                            hc->recBlock, (unsigned)hc->recFilesOpened,
+                            (unsigned)hc->recConnFiles);
             recRefuseNow(hc);
             return;
         }
@@ -774,7 +788,7 @@ static void recPiece(BotHostConn *hc, const BulkStreamHeader *hd,
         }
         hc->recFile = fopen(path, "wb");
         if (hc->recFile == NULL) {
-            fprintf(stderr, "[bothost] cannot write %s\n", path);
+            WB_CONSOLE_WARN(WB_LOG_CAT_NET, "[bothost] cannot write %s", path);
             hc->recBad = true;
             return;
         }
@@ -852,8 +866,7 @@ void serverBotRecDrainBulk(int h) {
 static void recMergeNote(const char *sessionDir, const char *line) {
     char path[1100];
     FILE *f;
-    fprintf(stderr, "%s\n", line);
-    WB_LOG_INFO(WB_LOG_CAT_NET, "%s", line);
+    WB_CONSOLE_INFO(WB_LOG_CAT_NET, "%s", line);
     if (sessionDir == NULL || sessionDir[0] == '\0') return;
     snprintf(path, sizeof(path), "%s/bothost_merge.log", sessionDir);
     f = fopen(path, "ab");
@@ -944,10 +957,11 @@ static void recMergeDropUnplaced(RecMergeJob *j) {
     }
     SDL_free(names);
     if (dropped > 0) {
-        fprintf(stderr, "[bothost] %d recording file(s) from Bot Host \"%s\" "
+        WB_CONSOLE_WARN(WB_LOG_CAT_NET,
+                        "[bothost] %d recording file(s) from Bot Host \"%s\" "
                         "for %s are for bots the server did not put on that "
-                        "host; they are not merged\n", dropped, j->hostName,
-                j->block);
+                        "host; they are not merged", dropped, j->hostName,
+                        j->block);
     }
 }
 
@@ -1036,8 +1050,9 @@ static void recMergeStart(int h) {
     }
     s_job.thread = SDL_CreateThread(recMergeThread, "brainrec_merge", &s_job);
     if (s_job.thread == NULL) {
-        fprintf(stderr, "[bothost] cannot start the merge thread (%s); the "
-                        "files stay in %s\n", SDL_GetError(), s_job.stage);
+        WB_CONSOLE_WARN(WB_LOG_CAT_NET,
+                        "[bothost] cannot start the merge thread (%s); the "
+                        "files stay in %s", SDL_GetError(), s_job.stage);
         recSendAck(h, BOT_HOST_REC_FAIL_NO_THREAD, 0, 0, hc->recBlock);
         /* recResetUpload forgets the folder, so it is not deleted. */
         recResetUpload(hc);
@@ -1214,11 +1229,12 @@ void serverBotRecService(ServerSim *sim, bool betweenGames) {
                 hc->recLastTick = udpServer.tickCount;
             } else if (udpServer.tickCount - hc->recLastTick >
                        REC_IDLE_TICKS) {
-                fprintf(stderr, "[bothost] the recordings of Bot Host \"%s\" "
+                WB_CONSOLE_WARN(WB_LOG_CAT_NET,
+                                "[bothost] the recordings of Bot Host \"%s\" "
                                 "for %s stopped part way (no piece and no "
                                 "end in %u s); dropped, it sends them again "
-                                "later\n", hc->name, hc->recBlock,
-                        (unsigned)(REC_IDLE_TICKS / 50u));
+                                "later", hc->name, hc->recBlock,
+                                (unsigned)(REC_IDLE_TICKS / 50u));
                 recDropStage(hc);
                 recResetUpload(hc);
             }
@@ -1235,9 +1251,10 @@ void serverBotRecService(ServerSim *sim, bool betweenGames) {
             recResetUpload(hc);
         } else if (hc->recDoneOwed && hc->recNoSession) {
             /* Nothing of it was written. */
-            fprintf(stderr, "[bothost] the recordings of Bot Host \"%s\" for "
+            WB_CONSOLE_WARN(WB_LOG_CAT_NET,
+                            "[bothost] the recordings of Bot Host \"%s\" for "
                             "%s are refused: the server has no such finished "
-                            "session folder\n", hc->name, hc->recBlock);
+                            "session folder", hc->name, hc->recBlock);
             if (!hc->recAckedEarly) {
                 recSendAck(h, BOT_HOST_REC_FAIL_NO_SESSION, 0, 0,
                            hc->recBlock);
@@ -1249,13 +1266,14 @@ void serverBotRecService(ServerSim *sim, bool betweenGames) {
                          hc->recFile == NULL;
             if (hc->recBad || (!whole && udpServer.tickCount - hc->recDoneTick >
                                              REC_DONE_WAIT_TICKS)) {
-                fprintf(stderr, "[bothost] the recordings of Bot Host \"%s\" "
+                WB_CONSOLE_WARN(WB_LOG_CAT_NET,
+                                "[bothost] the recordings of Bot Host \"%s\" "
                                 "for %s came in broken (%u of %u files, %llu "
-                                "of %llu bytes); it sends them again later\n",
-                        hc->name, hc->recBlock, (unsigned)hc->recFiles,
-                        (unsigned)hc->recDoneFiles,
-                        (unsigned long long)hc->recBytes,
-                        (unsigned long long)hc->recDoneBytes);
+                                "of %llu bytes); it sends them again later",
+                                hc->name, hc->recBlock, (unsigned)hc->recFiles,
+                                (unsigned)hc->recDoneFiles,
+                                (unsigned long long)hc->recBytes,
+                                (unsigned long long)hc->recDoneBytes);
                 /* An upload refused part way was answered then. */
                 if (!hc->recAckedEarly) {
                     recSendAck(h, BOT_HOST_REC_FAIL_BROKEN, 0, 0,

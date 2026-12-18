@@ -7759,6 +7759,7 @@ set(_unit_test_names
     wb_log_console_long
     wb_log_console_off_sdl
     wb_log_shutdown_silent
+    wb_log_console_libc_format
     input_catchup
     catchup_ignores_redundant_duplicates
     input_tick_offset_adopts_jump
@@ -9824,6 +9825,8 @@ add_executable(WinBoloWbnTests
     src/bolo/global.c
     src/common/prefs.c
     src/common/prefs_doc.c
+    # http.c's and winbolonet_server.c's console lines (wb_log_console).
+    src/common/wb_log.c
     src/third_party/tweetnacl/tweetnacl.c
 )
 target_include_directories(WinBoloWbnTests PRIVATE

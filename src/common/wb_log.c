@@ -360,18 +360,24 @@ void wb_log_console(int category, SDL_LogPriority priority,
 
     if (!fmt) return;
 
+    /* The C library's vsnprintf, not SDL_vsnprintf: the lines moved here
+       were fprintf calls, and SDL formats %f, %g and %e differently (it
+       truncates %.0f, has no %e, and its %g has no exponent). With the
+       same formatter the stderr text stays what fprintf printed. */
     va_start(ap, fmt);
-    int n = SDL_vsnprintf(stackBuf, sizeof stackBuf, fmt, ap);
+    int n = vsnprintf(stackBuf, sizeof stackBuf, fmt, ap);
     va_end(ap);
     if (n < 0) {
         msg = fmt;  /* formatting failed: print the format text as it is */
     } else if ((size_t)n >= sizeof stackBuf) {
-        va_start(ap, fmt);
-        if (SDL_vasprintf(&heapBuf, fmt, ap) >= 0 && heapBuf) {
+        heapBuf = (char *)malloc((size_t)n + 1);
+        if (heapBuf) {
+            va_start(ap, fmt);
+            vsnprintf(heapBuf, (size_t)n + 1, fmt, ap);
+            va_end(ap);
             msg = heapBuf;
         }
         /* Otherwise the cut-short stackBuf is printed. */
-        va_end(ap);
     }
 
     /* stderr: the operator's line, exactly the text given. One fprintf
@@ -388,7 +394,7 @@ void wb_log_console(int category, SDL_LogPriority priority,
         write_file_line(category, priority, msg);
     }
 
-    if (heapBuf) SDL_free(heapBuf);
+    free(heapBuf);
 }
 
 void wb_log_set_console(bool on) {

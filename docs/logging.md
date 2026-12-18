@@ -311,7 +311,9 @@ WB_CONSOLE_ERROR(WB_LOG_CAT_NET, "Error: cannot listen on UDP port %u", port);
 These call `wb_log_console(category, priority, fmt, ...)`, which:
 
 - always writes the message and one newline to stderr, exactly the text
-  given with no prefix, even when `wb_log_init` was never called;
+  given with no prefix, even when `wb_log_init` was never called. The
+  text is formatted by the C library's `vsnprintf`, so it is what
+  `fprintf(stderr, ...)` printed with the same format;
 - also writes the line to the log file, in the usual file format, when
   a file is open and `WINBOLO_LOG` lets that category and priority
   through;
@@ -326,9 +328,45 @@ INFO and WARN; ERROR still prints, and the file half does not change.
 It applies the same rule to the `WB_LOG_*` lines SDL prints on the
 console when `WINBOLO_LOG` is set. WinBoloBotHost's `--quiet` calls it.
 
-Use `WB_LOG_*` for diagnostics that only matter when someone has turned
-logging on. Use `WB_CONSOLE_*` for a line the operator of a console
-program should see every time.
+### Who uses it
+
+- WinBoloBotHost and the Bot Host child: their connection, bot pool,
+  bot, brain file and recording lines.
+- WinBoloDS, and the game when it hosts a game (the same server code):
+  the `[bothost]`, `[botpool]`, `[UDP SERVER]`, `[TRACKER]` and
+  `[tickstats]` lines, bot capacity, map directory, round log and
+  WinBolo.net lines, the console messages (`serverMessageConsoleMessage`,
+  for example "Game started!"), and the startup lines and option
+  warnings and errors in `servermain.c`.
+- The game client: voice, WinBolo.net (`http.c`, `winbolonet_*.c`),
+  brain recording and merging, brain file sync, the Lua brain `print`,
+  bot init arguments, cursor and glyph errors, and its UDP client
+  lockstep line.
+
+These lines are written to `winbolods.log` or `winbolo.log` when
+`WINBOLO_LOG` lets their category and priority through. Each line keeps
+the text it had as a plain `fprintf`.
+
+### Which call to use
+
+- `WB_CONSOLE_INFO` / `WB_CONSOLE_WARN` / `WB_CONSOLE_ERROR`: an event,
+  warning or error the person running the program should see on the
+  console every time, and that should also be in the log file. Pick
+  INFO for a normal event, WARN for a problem the program goes on
+  after, and ERROR for a failure. A later quiet switch hides INFO and
+  WARN, so a line that must always show is ERROR. The message has no
+  trailing `"\n"`; build a line in a buffer first rather than printing
+  it in pieces.
+- `WB_LOG_*`: diagnostics that only matter when someone has turned
+  logging on.
+- A plain `fprintf` / `printf`: program output rather than an event —
+  usage and help text (`printArgs`), command-line argument errors the
+  game prints before it starts, answers to typed server console
+  commands, `-cputest`, `-validate` and `-pack` reports, the Bot Host
+  child's stdout protocol, and the tools (BrainTest, the map editor,
+  `src/tools`, LogViewer, the gym, WinBoloHeadless's own command line).
+  Never call `wb_log_console` from a signal handler or the crash path
+  (`crash_handler.c`, `sentry_nsexception.m`): it takes a lock.
 
 ## Existing `SDL_Log` calls
 

@@ -774,7 +774,8 @@ static void botManagerStageInitArg(struct ServerSim *sim, BYTE playerNum,
      * to read. A brain's own print() goes nowhere in a headless game, so
      * this is the only confirmation the difficulty token landed — and the
      * server log is where anyone debugging a bot looks first. */
-    fprintf(stderr, "Bot %d: brain init arg '%s'\n", (int)playerNum, arg);
+    WB_CONSOLE_INFO(WB_LOG_CAT_LUA,
+                    "Bot %d: brain init arg '%s'", (int)playerNum, arg);
 }
 
 /* Extract a display name from a brain path. The path convention is

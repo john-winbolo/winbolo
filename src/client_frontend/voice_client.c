@@ -45,6 +45,7 @@
 #include "voice_core.h"
 #include "voice_backend.h"
 #include "voice.h"
+#include "../common/wb_log.h"
 #if defined(WINBOLO_VOICE_AEC)
 #include "voice_aec.h"
 #endif
@@ -528,7 +529,7 @@ bool voiceInit(void) {
     encoder = voiceEncoderCreate(VOICE_DEFAULT_BITRATE, VOICE_DEFAULT_COMPLEXITY);
     decoder = voiceDecoderCreate();
     if (!encoder || !decoder) {
-        fprintf(stderr, "Voice error: create codec\n");
+        WB_CONSOLE_ERROR(WB_LOG_CAT_AUDIO, "Voice error: create codec");
         fflush(stderr);
         voiceCleanup();
         return false;
@@ -540,7 +541,8 @@ bool voiceInit(void) {
      * Said once, because nothing else tells the two apart: the on/off
      * setting reports what the player asked for, not what came up. */
     if (!voiceAecInit()) {
-        fprintf(stderr, "Voice error: echo canceller unavailable\n");
+        WB_CONSOLE_ERROR(WB_LOG_CAT_AUDIO,
+                         "Voice error: echo canceller unavailable");
         fflush(stderr);
     }
 #endif
@@ -1960,7 +1962,8 @@ static FILE *voiceStatsFile(FILE **slot, const char *name,
             static bool warned = false;
             if (!warned) {
                 warned = true;
-                fprintf(stderr, "Voice stats: cannot write %s\n", name);
+                WB_CONSOLE_WARN(WB_LOG_CAT_AUDIO,
+                                "Voice stats: cannot write %s", name);
                 fflush(stderr);
             }
             return NULL;
@@ -2660,10 +2663,10 @@ void voiceTick(struct ClientSim *cs) {
                  * decode to noise, so drop the frame. */
                 VOICE_STAT_INC(statsTooLarge);
                 if (!warnedFrameTooLarge) {
-                    fprintf(stderr,
-                            "Voice error: %d byte frame exceeds the %d byte "
-                            "limit, dropping\n",
-                            encodedLen, CLIENT_VOICE_MAX_FRAME_BYTES);
+                    WB_CONSOLE_WARN(WB_LOG_CAT_AUDIO,
+                                    "Voice error: %d byte frame exceeds the %d byte "
+                                    "limit, dropping",
+                                    encodedLen, CLIENT_VOICE_MAX_FRAME_BYTES);
                     fflush(stderr);
                     warnedFrameTooLarge = true;
                 }

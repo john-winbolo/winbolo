@@ -89,8 +89,9 @@ static int SDLCALL serverRecvThreadFunc(void *userdata) {
                 SDL_AddAtomicInt(&recvSeenTotal, 1);
 #endif
                 if ((recvDropCount & 255) == 1) {
-                    fprintf(stderr, "[UDP SERVER] Recv queue full, dropped %u packets\n",
-                            recvDropCount);
+                    WB_CONSOLE_WARN(WB_LOG_CAT_NET,
+                                    "[UDP SERVER] Recv queue full, dropped %u packets",
+                                    recvDropCount);
                 }
                 continue;
             }

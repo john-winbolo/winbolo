@@ -26,6 +26,7 @@
                                             * PunchQueueEntry, INFO_PACKET,
                                             * serverSimGetTimeCreated, and via
                                             * bolo_addr.h bolo_resolve_addr */
+#include "../../common/wb_log.h"
 
 /* Public-address override populated by transportUdpServerSetPublicAddress
  * once libplum negotiates a UPnP/NAT-PMP/PCP mapping.  When non-empty the
@@ -124,8 +125,8 @@ void transportUdpServerSendTrackerUpdate(ServerSim *sim,
 
     if (trackerAddr == NULL ||
         !trackerAddrs(trackerAddr, trackerPort, &dest, NULL, NULL)) {
-        fprintf(stderr, "[TRACKER] Failed to resolve %s\n",
-                trackerAddr != NULL ? trackerAddr : "(null)");
+        WB_CONSOLE_WARN(WB_LOG_CAT_NET, "[TRACKER] Failed to resolve %s",
+                        trackerAddr != NULL ? trackerAddr : "(null)");
         return;
     }
 
