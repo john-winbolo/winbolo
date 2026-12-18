@@ -15,18 +15,25 @@
 --
 -- THE VERDICT.
 --   * the builder went out at least SORTIES_MIN times;
---   * our own shells hit our pill at least HITS_MIN times in all;
---   * at least one of those hits came after a sortie ended (the bot fires
---     again once the builder is clear);
---   * our own shell never killed our builder.
+--   * our own shell never killed our builder;
+--   * the bot held fire at least once for our builder: a FIRE_BLOCK
+--     ... builder=ours line in its print2 log (the GATE log check below).
+--     The check only holds a shot that would catch a builder who is out.
+-- Hits on our pill are counted for the tally only. The bot no longer has
+-- to hit the pill: the pill is hot from firing at the foe, so the bot does
+-- not heat it, and since e37137d39 it fires at the foe on a clear line.
 -- fire_block_A_off is the same arena with the check turned off. It is
 -- marked expect=fail: the bot kills its own builder there.
 
 local OUR_BRAIN  = "../brains/GoalHunter/init.lua"
 local OUR_SLOT   = 0
 local FOE_SLOT   = 1
+-- cfg=BUILDER_ENEMY_TANK_KEEPOUT=false: the idle foe sits 3.2 squares from
+-- our pill, inside the 6-tile enemy keep-out (556c33c2d, 2026-12-06), so
+-- with the knob on the builder is never sent to repair. The keep-out is
+-- right in real games; this arena tests the fire check, not the keep-out.
 local OUR_TOKENS = FB_TOKENS or
-  "cfg=PILL_REPOSITION_ENABLED=false;cfg=HEAT_REQUIRE_ENEMY_RANGE=0"
+  "cfg=PILL_REPOSITION_ENABLED=false;cfg=HEAT_REQUIRE_ENEMY_RANGE=0;cfg=BUILDER_ENEMY_TANK_KEEPOUT=false"
 local OURS       = { 126, 125 }
 local SPAWN      = { 123, 126 }
 local FOE_SPAWN  = { 129, 126 }
@@ -39,7 +46,6 @@ local TOPUP_ARMOUR   = 11
 local REDAMAGE_AFTER = 32
 local PILL_CALM      = 100     -- PILLBOX_ATTACK_NORMAL: calm, so the bot heats it again
 local SORTIES_MIN = 3
-local HITS_MIN    = 4
 local p0 = 0
 
 local us_tried, spawn_tried = false, false
@@ -180,6 +186,7 @@ function on_tick(g, tick)
 end
 
 -- GATE: ticks=12000 bots=0 ai=yesfull gametype=open
+-- GATE: log expect id=hold_ours bot=0 /FIRE_BLOCK t=\d+ .* builder=ours /
 
 VERDICT_CHECK = function(g)
   local tally = string.format(
@@ -192,9 +199,5 @@ VERDICT_CHECK = function(g)
                                 first_kill, tally)
   end
   if sorties < SORTIES_MIN then return false, "too few sorties: " .. tally end
-  if hits < HITS_MIN then return false, "the bot did not heat the pill: " .. tally end
-  if hits_after_back < 1 then
-    return false, "the bot never fired again once the builder was back: " .. tally
-  end
   return true, tally
 end

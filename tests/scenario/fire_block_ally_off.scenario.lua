@@ -20,8 +20,14 @@
 --
 -- THE VERDICT.
 --   * the ally's builder went out at least SORTIES_MIN times;
---   * our own shells hit our pill at least HITS_MIN times;
---   * our own shell never killed the ally's builder, nor ours.
+--   * our own shell never killed the ally's builder, nor ours;
+--   * the bot held fire at least once for the ally's builder: a
+--     FIRE_BLOCK ... builder=ally line in its print2 log (the GATE log
+--     check below). The check only holds a shot that would catch a builder
+--     who is out.
+-- Hits on our pill are counted for the tally only. The bot no longer has
+-- to hit the pill: the pill is hot from firing at the foe, so the bot does
+-- not heat it, and since e37137d39 it fires at the foe on a clear line.
 
 local OUR_BRAIN  = "../brains/GoalHunter/init.lua"
 local OUR_SLOT   = 0
@@ -45,7 +51,6 @@ local REDAMAGE_AFTER = 32
 local PILL_CALM      = 100     -- PILLBOX_ATTACK_NORMAL: calm, so the bot heats it again
 local ALLY_REST   = 400     -- ticks the ally waits at home between repairs, so the bot has time to heat
 local SORTIES_MIN = 3
-local HITS_MIN    = 2       -- the bot still heats the pill: the check does not hold fire for good
 local p0 = 0
 
 local us_tried, spawn_tried, ally_tried = false, false, false
@@ -212,6 +217,5 @@ VERDICT_CHECK = function(g)
                                 first_kill, tally)
   end
   if ally_sorties < SORTIES_MIN then return false, "too few ally sorties: " .. tally end
-  if hits < HITS_MIN then return false, "the bot did not heat the pill: " .. tally end
   return true, tally
 end
