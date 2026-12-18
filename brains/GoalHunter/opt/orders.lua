@@ -3815,6 +3815,22 @@ function M.shooting_pill(state)
   return g ~= nil and g.kind == "attack_pill" and SHOOTING_PILL[g.substate] == true
 end
 
+-- C.ORDER_BEATS_SELF_ABANDON: true when the bot holds a person's
+-- attack_pill order (not a scenario hint), runs it (goal attack_pill on that
+-- pill), and its tank is inside the pill's fire (PILLBOX_RANGE_WU, euclid).
+function M.ordered_take_in_fire(state, info)
+  if not C.ORDER_BEATS_SELF_ABANDON then return false end
+  local o = state and state._order
+  local g = state and state.goal
+  if not (o and o.kind == "attack_pill" and o.sender ~= (M.HINT_SENDER or 255)) then return false end
+  if not (g and g.kind == "attack_pill" and g.target_id == o.tid and g.mx and g.my) then return false end
+  if not (info and info.tankx and info.tanky) then return false end
+  local dx = info.tankx - (g.mx * 256 + 128)
+  local dy = info.tanky - (g.my * 256 + 128)
+  local r = C.PILLBOX_RANGE_WU or 2048
+  return dx * dx + dy * dy <= r * r
+end
+
 -- `retreat` = true for a caution-ping retreat on this bot: getting out of a
 -- pill's fire is the one order a pill take must not refuse.
 function M.busy(state, info, retreat)
@@ -3828,6 +3844,11 @@ function M.busy(state, info, retreat)
   -- it chose the pill or was ordered to it.  The set-up phases (trees,
   -- planning, the approach, blockers) do not count.
   if C.ORDER_HANDOFF and not retreat and M.shooting_pill(state) then
+    return true, "taking pill"
+  end
+  -- C.ORDER_BEATS_SELF_ABANDON: a bot on a person's attack_pill order that
+  -- is inside the pill's fire is taking it, whatever the phase.
+  if C.ORDER_HANDOFF and not retreat and M.ordered_take_in_fire(state, info) then
     return true, "taking pill"
   end
   -- THE MAN BEING OUT DOES NOT MAKE A BOT BUSY (Andrew, 2026-09-24:

@@ -11943,6 +11943,20 @@ M.ORDER_HANDOFF_WAIT_TICKS = 100     -- keel 0
 -- FREE bots only.  A bot already in the chain (MASK) never bids on it.
 -- 0 or 1 = holders answer every relief "no" (single hop; keel).
 M.ORDER_HANDOFF_MAX_HOPS = 3         -- keel 0
+-- ORDER_BEATS_SELF_ABANDON (Andrew 2026-12-18, order_handoff_busy): a
+-- person's attack_pill order wins over the bot's own give-up on that pill.
+--   * A pill the bot took off its own pool (_pp_blacklist: shield lane
+--     abandon, sanity replans, blitz leave, PP_BLACKLIST_TICKS) does not block
+--     a held person's order on it. The tick-budget sweep kill still holds the
+--     pill off (that one is CPU, not a play choice).
+--   * The shield scan's narrow-lane check takes the last spot it can try
+--     (best available) instead of giving the ordered take up.
+--   * A bot on that order and inside the pill's fire (PILL_FIRE_RANGE) is
+--     busy ("taking pill"), so a new auction goes to a free bot and the
+--     holder makes no handoff bid.
+-- A scenario hint is not a person's order. Log: ORDER_BEATS_ABANDON.
+-- KEEL / MAST: false.
+M.ORDER_BEATS_SELF_ABANDON = true    -- Andrew 2026-12-18
 -- 2026-10-16: A HELD ORDER SKIPS THE WARM-UP.  pick_goal (goals.lua) runs
 -- goal selection from the first think a bot holds a usable order, and skips
 -- special_mode_goal (harasser / circle reinforce) while it holds one.
@@ -14166,6 +14180,8 @@ M.PRESETS = {
     TRIP_RACE_LAND_TIME           = false,
     -- 2026-12-16: the race walked the builder back to where the tank stood.
     TRIP_RACE_PROJECT_NAV         = false,
+    -- 2026-12-18: the bot's own give-up on a pill blocked a person's order.
+    ORDER_BEATS_SELF_ABANDON      = false,
     -- 2026-12-17: a take short of trees stood in gather_trees for wood.
     FARM_EN_ROUTE_ONLY            = false,
     -- 2026-12-15: a diagonal boarding tile across a river corner (old pick).
@@ -14944,6 +14960,7 @@ M.PRESETS.mast = {
   FIREFIGHT_SEND_CHECKS             = false,  -- 2026-12-16: 2.2.1 emergency drops skipped the keep-out and trip race
   TRIP_RACE_LAND_TIME               = false,  -- 2026-12-16: 2.2.1 had no trip race
   TRIP_RACE_PROJECT_NAV             = false,  -- 2026-12-16: 2.2.1 had no trip race
+  ORDER_BEATS_SELF_ABANDON          = false,  -- 2026-12-18: 2.2.1 let a self-abandon block a person's order
   FARM_EN_ROUTE_ONLY                = false,  -- 2026-12-17: 2.2.1 stood in gather_trees for wood
   BUILDER_SEND_KILL_FROM_RULES      = false,  -- 2026-12-12: 2.2.1 had no send steer; the old fixed 128 kill radius
   SEND_STEER_YIELD_ATTACK_TARGET    = false,  -- 2026-12-14: 2.2.1 had no send steer (no yield to the attack target)

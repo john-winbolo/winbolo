@@ -3743,14 +3743,37 @@ end
 -- Is this pill's angle sweep currently abandoned (budget-killed too many
 -- times)? Read by plan_position and by goals.eval_attack_pill's candidate
 -- filter so pick_goal can't re-adopt the take we just gave up on.
+-- C.ORDER_BEATS_SELF_ABANDON: true while this bot holds a PERSON's
+-- attack_pill order (state._order, not a scenario hint) on pill `pid`.
+function M.order_beats_abandon(state, pid)
+  if not C.ORDER_BEATS_SELF_ABANDON or pid == nil then return false end
+  local o = state and state._order
+  return (o ~= nil and o.kind == "attack_pill" and o.tid == pid
+          and o.sender ~= 255) and true or false
+end
+
 function M.pp_blacklisted(state, pid, now)
   local bl = state and state._pp_blacklist
   if not bl or pid == nil then return false end
   local untl = bl[pid]
   if not untl then return false end
   now = now or (state.tick or 0)
-  if untl > now then return true end
+  if untl > now then
+    -- C.ORDER_BEATS_SELF_ABANDON: the bot's own give-up does not block a
+    -- person's order on this pill. A tick-budget sweep kill still does.
+    local budget = state._pp_blacklist_budget and state._pp_blacklist_budget[pid]
+    if not budget and M.order_beats_abandon(state, pid) then
+      if state._oba_log ~= pid then
+        state._oba_log = pid
+        print2(string.format("ORDER_BEATS_ABANDON t=%d pill#%s blacklist until t=%d ignored: a person's order",
+          now, tostring(pid), untl))
+      end
+      return false
+    end
+    return true
+  end
   bl[pid] = nil
+  if state._pp_blacklist_budget then state._pp_blacklist_budget[pid] = nil end
   return false
 end
 
@@ -3811,6 +3834,8 @@ function M.advance_pill_eval_chunk(state, world, info, tmx, tmy, pid, pill)
     local until_t = now + (C.PP_BLACKLIST_TICKS or 500)
     state._pp_blacklist = state._pp_blacklist or {}
     state._pp_blacklist[pid] = until_t
+    state._pp_blacklist_budget = state._pp_blacklist_budget or {}
+    state._pp_blacklist_budget[pid] = true
     state._pill_eval_progress[pid] = nil
     state._pp_chunk_attempt = nil
     print2(string.format(
@@ -9528,6 +9553,14 @@ local function update_attack_substate_body(goal, state, world, info)
           print2(string.format("SHIELD_LANE t=%d pill=(%d,%d) spot=(%.2f,%.2f) aim=%s angle=%.3f left=%.4f right=%.4f need=%.2f -> %s",
             now, pmx, pmy, w.cx, w.cy, shield.AIM_NAMES[goal.aim_idx] or tostring(goal.aim_idx),
             _a0, _l, _r, _mlb, _ok and "ok" or "narrow, replan"))
+          -- C.ORDER_BEATS_SELF_ABANDON: on a person's order the last spot the
+          -- take may try is kept (best available) instead of giving up.
+          if not _ok and M.order_beats_abandon(state, goal.target_id)
+             and (goal._sanity_pill_replans or 0) + 1 >= (C.SANITY_PILL_REPLANS_MAX or 3) then
+            print2(string.format("ORDER_BEATS_ABANDON t=%d pill=(%d,%d) narrow lane kept on a person's order (replans=%d)",
+              now, pmx, pmy, goal._sanity_pill_replans or 0))
+            _ok = true
+          end
           if not _ok then
             local abandon, bucket, tries = blocked_line_replan(state, goal, pmx, pmy, now)
             if bucket then
