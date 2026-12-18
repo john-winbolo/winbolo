@@ -2338,7 +2338,14 @@ void botManagerRemoveBotKeepSeat(ServerSim *sim, BYTE playerNum) {
         sim->botMgr.remoteHooks.released(sim->botMgr.remoteHooks.ctx,
                                          playerNum);
     }
-    if (bot->remote) {
+    if (bot->remote && sim->botMgr.remoteHooks.noBrainHere != NULL &&
+        sim->botMgr.remoteHooks.noBrainHere(sim->botMgr.remoteHooks.ctx)) {
+        /* The server's own child is away: no brain is built here for the
+         * park. The seat is held, so its runner goes below. */
+        bot->remote           = false;
+        bot->remoteStatsValid = false;
+        bot->held             = true;
+    } else if (bot->remote) {
         (void)botManagerClearRemote(sim, playerNum);
     }
 
@@ -2361,7 +2368,7 @@ void botManagerRemoveBotKeepSeat(ServerSim *sim, BYTE playerNum) {
          * fielding builds a fresh one. */
         bot->held = false;
         bot->waitHost = false;
-        botManagerReleaseParkedRunner(sim, playerNum);
+            botManagerReleaseParkedRunner(sim, playerNum);
         return;
     }
 
@@ -3178,8 +3185,8 @@ bool botManagerHoldRemote(ServerSim *sim, BYTE playerNum) {
     bot->held             = true;
     bot->waitHost         = true;
     WB_LOG_INFO(WB_LOG_CAT_SIM,
-                "[bothost] bot %d held with no brain: its Bot Host was the "
-                "server's child", (int)playerNum);
+                "[bothost] bot %d held with no brain: the server's Bot Host "
+                "child is away", (int)playerNum);
     return true;
 }
 

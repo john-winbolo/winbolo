@@ -6737,6 +6737,11 @@ set(_unit_test_names
     bot_host_child_given_up_runs_in_process
     bot_host_held_seat_brakes
     bot_host_held_seat_brain_change
+    bot_host_child_away_spread_no_server
+    bot_host_child_away_move_holds
+    bot_host_child_away_drop_holds
+    bot_host_child_away_scenario_park
+    bot_host_child_back_fallback_builds
     bot_host_held_seat_live_limit
     bot_host_server_stop_takes_bots_back
     bot_host_hosted_game_takes_player_hosts

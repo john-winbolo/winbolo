@@ -202,10 +202,11 @@ typedef struct {
      * held is true when the seat came back from a Bot Host and the
      * in-process build failed: the seat keeps its tank, its name and its
      * stats, thinks nothing, and is built again at the next round start.
-     * waitHost is true for a held seat whose Bot Host was the server's own
-     * child and was lost (a crash, a stall, a link timeout): its brain is
-     * never built here, not at a round start either. It waits for the
-     * child or another Bot Host to take it, or leaves the game.
+     * waitHost is true for a held seat that left its Bot Host while the
+     * server's own child was lost or away (a crash, a stall, a link
+     * timeout): its brain is never built here, not at a round start
+     * either. It waits for the child or another Bot Host to take it, or
+     * leaves the game.
      * remoteStats is the last CMD_BOT_STATS the host sent for the seat. */
     bool            remote;
     bool            held;
@@ -303,7 +304,10 @@ typedef struct {
  *                let it go and its bot connection is released
  *   hostName   - the name of the Bot Host the seat's brain runs on, as the
  *                lobby's Bot Host rows show it, into out (cap bytes); false
- *                when the seat has no connected host */
+ *                when the seat has no connected host
+ *   noBrainHere - true when a seat that leaves its Bot Host must get no
+ *                brain in this process now (the server's own child is
+ *                away); NULL answers false */
 typedef struct BotRemoteHooks {
     void  *ctx;
     void (*teamMsg)(void *ctx, BYTE seat, BYTE fromPlayer, const char *msg);
@@ -312,6 +316,7 @@ typedef struct BotRemoteHooks {
     bool (*roundStart)(void *ctx, BYTE seat);
     void (*released)(void *ctx, BYTE seat);
     bool (*hostName)(void *ctx, BYTE seat, char *out, size_t cap);
+    bool (*noBrainHere)(void *ctx);
 } BotRemoteHooks;
 
 /* A bot that left the game because the server's own Bot Host child was lost
@@ -493,8 +498,9 @@ bool botManagerDefaultDebugMode(const struct ServerSim *sim);
 bool botManagerIsHeld(const struct ServerSim *sim, BYTE playerNum);
 bool botManagerSetRemote(struct ServerSim *sim, BYTE playerNum);
 bool botManagerClearRemote(struct ServerSim *sim, BYTE playerNum);
-/* The seat's host was the server's own child, which was lost: the seat
- * leaves its host but no brain is built here. It is held with waitHost
+/* The server's own child is away (it was the seat's host and was lost, or
+ * the seat leaves another host meanwhile): the seat leaves its host but no
+ * brain is built here. It is held with waitHost
  * (no brain, the server brakes its tank) until a host takes it
  * (botManagerSetRemote) or it is removed. False when it was not remote. */
 bool botManagerHoldRemote(struct ServerSim *sim, BYTE playerNum);
