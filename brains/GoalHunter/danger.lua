@@ -1579,6 +1579,54 @@ local function track_point(TRACK, trk_n, e)
   return TANKS[1], TANKS[2]
 end
 
+-- C.PLACE_NUDGE_SIM (Andrew 2026-12-17, ex20_pdt_dodge engine t=18010):
+-- the pill his job puts down (or repairs) is solid, and the engine pushes
+-- our tank out of it when the tank's circle overlaps its square
+-- (tankNudgeCircleCore; fast_setup.nudge_circle). A shell predicted to hit
+-- the tank on its track can then miss the pushed tank, fly on, and hit
+-- the new pill next to him. The push moves the tank, and its later moves
+-- start from where the push left it, so the push carries on to the rest of
+-- the track (the offset). Returns n, track: our tank's points for errand
+-- ticks 1 .. n (n = max(trk_n, need)); on each tick the pill stands
+-- (EW.dest_pill(e - lag)) and the tank's circle overlaps its square, the
+-- point is pushed out. Returns nil when no point moves. R, iters: the
+-- tank_hit_radius and tank_nudge_iterations rules.
+local NUDGE_TRK = {}
+local function place_nudge_track(world, trk_n, trk, need, lag, R, iters)
+  if not (EW.after_pill and (EW.nw or 0) >= 1 and EW.dmx) then return nil end
+  local FS = require("fast_setup")
+  local dmx, dmy = EW.dmx, EW.dmy
+  local minx, miny = dmx * 256, dmy * 256
+  local base = FS.solid_fn(world)
+  local function solid(mx, my)
+    return (mx == dmx and my == dmy) or base(mx, my)
+  end
+  local R2 = R * R
+  local n = math.max(trk_n, need)
+  local any = false
+  local ox, oy = 0, 0
+  for e = 1, n do
+    local tx, ty = track_point(trk, trk_n, e)
+    local x, y = tx + ox, ty + oy
+    if EW.dest_pill(e - lag, dmx, dmy) then
+      local qx = x < minx and minx or (x > minx + 256 and minx + 256 or x)
+      local qy = y < miny and miny or (y > miny + 256 and miny + 256 or y)
+      if (x - qx) ^ 2 + (y - qy) ^ 2 < R2 then
+        local nx, ny, moved = FS.nudge_circle(x, y, R, iters, solid)
+        if moved then
+          any = true
+          x, y = nx, ny
+          ox, oy = x - tx, y - ty
+        end
+      end
+    end
+    NUDGE_TRK[2 * e - 1], NUDGE_TRK[2 * e] = x, y
+  end
+  if not any then return nil end
+  return n, NUDGE_TRK
+end
+M._place_nudge_track = place_nudge_track   -- unit tests
+
 local function fly_shell(cx, ob, off, hp)
   local world, info, N = cx.world, cx.info, cx.N
   local man_at, nw, dwell = cx.man_at, cx.nw, cx.dwell
@@ -1741,7 +1789,14 @@ local function fly_shell(cx, ob, off, hp)
         local hx = sx - tx
         local hy = sy - ty
         local d2 = hx * hx + hy * hy
-        if d2 < TANK_HIT2 then
+        if i == 0 and cx.nudge_pass and d2 < TANK_HIT2 then
+          -- C.PLACE_NUDGE_SIM pass: after the push the real tank is off
+          -- its c-sim track (ex20_pdt_dodge: 81 wu off 23 ticks later), so
+          -- our tank does not stop the shell. A blast test here, as for
+          -- "tank_near", and the shell flies on.
+          local h = test(t, sx, sy, "tank_near", tx, ty)
+          if h then return h end
+        elseif d2 < TANK_HIT2 then
           hit = true
           how = (i == 0) and "tank" or ("tank_p" .. tostring(TANKS[i * 3 + 3]))
           if i == 0 then htx, hty = tx, ty end
@@ -2511,6 +2566,16 @@ function M.pill_shot_predict(state, world, info, now, dest_mx, dest_my, job, can
   -- its track; the shells, his walk home and the pills' aim use the pushed
   -- track. The steer lock follows the planned one (res.trk).
   local plan_n, plan_trk = trk_n, trk
+  -- C.PLACE_NUDGE_SIM: our tank pushed out of the pill his job puts down
+  -- (place_nudge_track), from the planned track. No knock on it: in the
+  -- nudge pass our tank stops no shell (see below).
+  local nudge_n, nudge_trk
+  if C.PLACE_NUDGE_SIM then
+    local R = tonumber(x.tank_hit_radius) or rad
+    local iters = tonumber(x.tank_nudge_iterations)
+                  or LP.CLASSIC.tank_nudge_iterations
+    nudge_n, nudge_trk = place_nudge_track(world, trk_n, trk, need, total, R, iters)
+  end
   if C.BUILDER_SIM_TANK_MOVE then
     trk_n, trk = knock_track(world, info, nt, trk_n, trk, need, KTRK_P, true)
   end
@@ -2578,6 +2643,29 @@ function M.pill_shot_predict(state, world, info, now, dest_mx, dest_my, job, can
         break
       end
     end
+  end
+  -- C.PLACE_NUDGE_SIM: the shells in the air again, with our tank pushed
+  -- out of the pill his job puts down (place_nudge_track). In this pass
+  -- our tank stops no shell (cx.nudge_pass, fly_shell): the real tank
+  -- drives on from where the push left it, off the c-sim track. A shell
+  -- inside the hit radius of the pushed track is a blast test there and
+  -- flies on. A blast that catches him refuses the send (res.hit.nudge;
+  -- the log says how=<how>+nudge).
+  if not res.hit and nudge_n then
+    cx.trk_n, cx.trk = nudge_n, nudge_trk
+    cx.nudge_pass = true
+    for _, ob in ipairs(info.objects or {}) do
+      if ob.type == OBJECT_SHOT then
+        local h = fly_shell(cx, ob, 0, nil)
+        if h then
+          h.pill, h.f, h.nudge = shell_src(ob), nil, true
+          res.hit = h
+          break
+        end
+      end
+    end
+    cx.trk_n, cx.trk = trk_n, trk
+    cx.nudge_pass = nil
   end
 
   -- The pills' coming shots.
@@ -2985,7 +3073,7 @@ function M.log_pill_shot_pred(state, now, site, job, mx, my, res)
     "BUILDER_PILL_SHOT_PRED t=%d %s site=%s job=%s dest=(%d,%d) pill=#%s shot_tick=%s hit_tick=%d miss_dist=%.2f how=%s lag=%d jit=%d trip=%d shells=%d",
     now or 0, verdict, tostring(site), tostring(job), mx or -1, my or -1,
     tostring(pill), (f and f > 0) and tostring(now + f) or "air", (now or 0) + (e or 0),
-    d, tostring(h and h.how or (res.miss and "miss")), res.lag or 0, res.jit or 0,
+    d, tostring(h and (h.nudge and (tostring(h.how) .. "+nudge") or h.how) or (res.miss and "miss")), res.lag or 0, res.jit or 0,
     res.trip or 0, res.n or 0) .. (res.dest_sq and " nosteer=dest_square" or "")
     .. (res.atk_target and " nosteer=attack_target" or "")
     .. (res.fire_yield and " nolock=attack_firing" or ""))

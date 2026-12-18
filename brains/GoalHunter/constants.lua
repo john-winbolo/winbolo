@@ -10744,6 +10744,21 @@ M.BUILDER_SEND_KILL_FROM_RULES = true
 -- false => only a shell inside the hit radius ends on our tank.
 -- PRESETS.mast and PRESETS.keel = false.
 M.BUILDER_SEND_STEER_MARGIN_TANK = true
+-- PLACE_NUDGE_SIM (2026-12-17, Andrew: ex20_pdt_dodge, engine t=18010):
+-- the pill the builder puts down (or repairs) is solid, and the engine
+-- pushes our tank out of its square when the tank's circle overlaps it
+-- (tank.c tankNudgeCircleCore). There the send check had p2's shell in the
+-- air end on our tank; the pushed tank was out of its way, the shell hit
+-- the new pill, and the blast killed the builder walking back.
+-- true => the send check (danger.lua pill_shot_predict) flies the shells
+-- in the air again against our tank pushed out of that pill
+-- (fast_setup.nudge_circle, the engine's push copied). A blast that then
+-- catches him refuses the send (BUILDER_PILL_SHOT_PRED how=<how>+nudge).
+-- In that pass our tank stops no shell: after the push the real tank drives
+-- on off its c-sim track (there 81 wu off 23 ticks later), so a shell inside
+-- the hit radius is a blast test there and flies on.
+-- false => the tank stays on its track. PRESETS.keel and PRESETS.mast = false.
+M.PLACE_NUDGE_SIM = true
 -- A predicted pill shot ends at the first thing it hits, as the engine
 -- does (Andrew/Lead 2026-12-11, base shield sustain false alarms; arena
 -- ex2_bss_on brain t=775: 9 refusals "how=tank miss_dist=0.42"). The
@@ -13578,6 +13593,8 @@ M.PRESETS = {
     BUILDER_SEND_STEER_PATHS      = 0,
     --   2026-12-11: a shell near our tank's c-sim track may hit it.
     BUILDER_SEND_STEER_MARGIN_TANK = false,
+    --   2026-12-17: the tank pushed out of the pill the builder puts down.
+    PLACE_NUDGE_SIM = false,
     --   2026-12-13: the send steer margin grows with lag (64 to 128).
     BUILDER_SEND_STEER_MARGIN_LAG = false,
     --   2026-12-11: a predicted pill shot ends on the square it stands on
@@ -14527,6 +14544,7 @@ M.PRESETS.mast = {
   BUILDER_HOLD_UNDER_PILL_FIRE      = false,
   BUILDER_SEND_STEER_PATHS          = 0,
   BUILDER_SEND_STEER_MARGIN_TANK    = false,  -- 2.2.1 had no send steer or its margin
+  PLACE_NUDGE_SIM                   = false,  -- 2.2.1 had no send shot prediction
   BUILDER_SEND_STEER_MARGIN_LAG     = false,  -- 2.2.1 had no send margin
   PILL_SHOT_PRED_FIRE_SQUARE        = false,  -- 2.2.1 had no pill shot prediction
   BUILDER_SEND_MARGIN_EXACT         = false,  -- 2.2.1 had no send margin

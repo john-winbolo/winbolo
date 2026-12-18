@@ -357,6 +357,64 @@ function M.body_fit(cx, cy, R, solid)
   return true
 end
 
+-- C.PLACE_NUDGE_SIM: where the engine pushes the tank's centre (cx, cy) wu
+-- out of solid squares. A port of src/bolo/tank.c tankNudgeCircleCore (the
+-- default circle resolver; see M.body_fit for R and the boxes). Up to
+-- `iters` passes (the tank_nudge_iterations rule); each pass looks at the 3 x
+-- 3 squares around the centre's square, row by row, and for each solid
+-- square the circle overlaps (d2 < R*R) moves the centre along the vector
+-- from the box's closest point by R - dist, cast to int (C truncation toward
+-- 0). A centre inside the box goes out through the shallowest edge by that
+-- edge's depth + R. A pass that moves nothing ends the loop. The result is
+-- clamped to 0 .. 65535 (WORLD_MAX). The engine computes the scale in
+-- float; this uses double, so a result can differ by 1 wu at most.
+-- Returns x, y, moved (true when the centre moved).
+local function trunc(v) return v >= 0 and floor(v) or ceil(v) end
+function M.nudge_circle(cx, cy, R, iters, solid)
+  cx, cy = floor(cx), floor(cy)
+  local x0, y0 = cx, cy
+  local R2 = R * R
+  for _ = 1, iters do
+    local cmx, cmy = floor(cx / 256), floor(cy / 256)
+    local moved = false
+    for gy = cmy - 1, cmy + 1 do
+      for gx = cmx - 1, cmx + 1 do
+        if gx >= 0 and gy >= 0 and gx <= 255 and gy <= 255 and solid(gx, gy) then
+          local minx, miny = gx * 256, gy * 256
+          local maxx, maxy = minx + 256, miny + 256
+          local qx = cx < minx and minx or (cx > maxx and maxx or cx)
+          local qy = cy < miny and miny or (cy > maxy and maxy or cy)
+          local dx, dy = cx - qx, cy - qy
+          local d2 = dx * dx + dy * dy
+          if d2 < R2 then
+            if d2 > 0 then
+              local dist = sqrt(d2)
+              local scale = (R - dist) / dist
+              cx = cx + trunc(dx * scale)
+              cy = cy + trunc(dy * scale)
+            else
+              local pL, pR, pT, pB = cx - minx, maxx - cx, cy - miny, maxy - cy
+              local m, ax = pL, 0
+              if pR < m then m, ax = pR, 1 end
+              if pT < m then m, ax = pT, 2 end
+              if pB < m then m, ax = pB, 3 end
+              if ax == 0 then cx = cx - (m + R)
+              elseif ax == 1 then cx = cx + (m + R)
+              elseif ax == 2 then cy = cy - (m + R)
+              else cy = cy + (m + R) end
+            end
+            moved = true
+          end
+        end
+      end
+    end
+    if not moved then break end
+  end
+  if cx < 0 then cx = 0 elseif cx > 65535 then cx = 65535 end
+  if cy < 0 then cy = 0 elseif cy > 65535 then cy = 65535 end
+  return cx, cy, (cx ~= x0 or cy ~= y0)
+end
+
 -- The engine's solid squares for our tank (tank.c:183
 -- tankBuildingCollision): a building or half building; a pill with armour
 -- left; a base we cannot drive on (basesCantDrive: not ours, not neutral,
@@ -379,6 +437,7 @@ local function solid_fn(world)
   end
 end
 M._solid_fn = solid_fn   -- unit tests
+M.solid_fn = solid_fn    -- danger.lua C.PLACE_NUDGE_SIM
 
 -- The refusal tally for the log: "miss:16,pill:2" (sorted), "-" for none.
 function M.why_tally(t)

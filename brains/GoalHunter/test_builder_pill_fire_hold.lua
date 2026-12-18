@@ -35,6 +35,10 @@
 --      change and every BUILDER_OUT_RESIM_EVERY ticks only.
 --  16. the kill radius from the rules (C.BUILDER_SEND_KILL_FROM_RULES): a
 --      blast 268 wu from him is outside 128 + 128 and inside 144 + 128.
+--  17. a forest an earlier shell cleared (C.SHELL_PRED_FOREST_CLEAR).
+--  18. our tank pushed out of the new pill (C.PLACE_NUDGE_SIM): a shell
+--      that ends on the still tank flies past the pushed one and hits
+--      the pill he builds; knob off: sent as today.
 --
 -- Run from this directory with the LuaJIT built beside the game:
 --   ../../build-own/_deps/luajit_src-src/src/luajit.exe test_builder_pill_fire_hold.lua
@@ -1200,6 +1204,67 @@ do
   check("knob off: B stops on the forest: send (the g31 miss)", r and not r.hit, desc(r))
   TT[129 * 256 + 112] = nil
   C.SHELL_PRED_FOREST_CLEAR, C.BLAST_TERRAIN_SQUARE_HIT = f0, t0
+end
+
+-- ── 18. our tank pushed out of the new pill (PLACE_NUDGE_SIM) ──────────
+-- Arena ex20_pdt_dodge (engine t=18010, brain 9005): the builder put a pill
+-- on (126,120) with our tank's circle over that square. The engine pushed
+-- the tank 89 wu west out of it (tank.c tankNudgeCircleCore); p2's shell,
+-- predicted to end on the tank, flew on, hit the new pill and the blast
+-- killed him. Here: the tank stands at x = 27391 (1 wu west of square
+-- 107), y = 33920 (row 132); he puts a pill on (107,132). The push takes
+-- the tank to x = 27280 once the pill stands (his errand tick nw).
+print("18. tank pushed out of the new pill (PLACE_NUDGE_SIM)")
+do
+  local n0 = C.PLACE_NUDGE_SIM
+  check("PLACE_NUDGE_SIM default true", C.PLACE_NUDGE_SIM == true)
+  check("  PRESETS.keel off", C.PRESETS.keel.PLACE_NUDGE_SIM == false)
+  check("  PRESETS.mast off", C.PRESETS.mast.PLACE_NUDGE_SIM == false)
+  local W = { pills = {}, pill_at = {} }
+  local PX, PY = 107 * 256 - 1, 132 * 256 + 128
+  local function run(on, shells)
+    LOG = {}
+    C.PLACE_NUDGE_SIM = on
+    return predict(tstate(), W, tinfo(PX, PY, shells), 107, 132, "pill")
+  end
+  local function how(r) return r and r.hit and (tostring(r.hit.how) .. (r.hit.nudge and "+nudge" or "")) or "-" end
+  -- He walks east 8 ticks to (107,132); the pill stands from errand tick 8,
+  -- and he stands on its square until tick 28 (the build, 20 ticks).
+  local r = run(true, {})
+  check("no shell: send", r and not r.hit, desc(r))
+  -- Shell A flies east along y = 34020, 100 wu south of the tank's centre,
+  -- and reaches square 107 on tick 20 (x 27392). Still tank: it ends on
+  -- the tank on tick 19 (x 27360: 105 wu from the centre), out of his
+  -- blast reach: sent. Pushed tank (x 27280): it passes within the hit
+  -- radius on ticks 16-18 (x 27264 .. 27328), flies on, and hits the new
+  -- pill on tick 20 while he builds there.
+  local SA = { 26752, 34020, 64, 2, 40 }
+  r = run(false, { SA })
+  check("A, knob off: ends on the still tank: sent (today)", r and not r.hit, desc(r))
+  r = run(true, { SA })
+  check("A, knob on: flies past the pushed tank (inside its hit radius) and hits the pill: refused",
+        r and r.hit and r.hit.nudge == true and r.hit.how == "pill" and r.hit.t == 20,
+        desc(r) .. " how=" .. how(r))
+  -- Shell B flies north-east (angle 32); its line passes 49 wu from the
+  -- still tank's centre (it ends there on tick 18) and 127 wu from the
+  -- pushed one (a miss). It enters (107,132) on tick 20: the arena case.
+  local SB = { 26950, 34430, 32, 2, 40 }
+  r = run(false, { SB })
+  check("B, knob off: ends on the still tank: sent (today)", r and not r.hit, desc(r))
+  r = run(true, { SB })
+  check("B, knob on: misses the pushed tank and hits the pill: refused",
+        r and r.hit and r.hit.nudge == true and r.hit.how == "pill" and r.hit.t == 20,
+        desc(r) .. " how=" .. how(r))
+  -- The tank clear of the pill's square (x 27250, 142 wu west): no push,
+  -- no second pass; A still ends on the tank.
+  LOG = {}
+  C.PLACE_NUDGE_SIM = true
+  r = predict(tstate(), W, tinfo(27250, PY, { { 26611, 34020, 64, 2, 40 } }), 107, 132, "pill")
+  check("tank clear of the square: no push: sent", r and not r.hit, desc(r))
+  -- Another job (a road on that square): no pill, no push.
+  r = predict(tstate(), W, tinfo(PX, PY, { SA }), 107, 132, "road")
+  check("road job: no pill, no push: no nudge hit", not (r and r.hit and r.hit.nudge), desc(r))
+  C.PLACE_NUDGE_SIM = n0
 end
 
 print(string.format("\n%d passed, %d failed", pass, fail))
