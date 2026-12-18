@@ -4,8 +4,8 @@
  */
 
 /*
- * The two names wb_log.h takes from SDL3/SDL_log.h, for the wbvsummary
- * build, which has no SDL. The tool compiles every log call out
+ * The names wb_log.h takes from SDL3/SDL_log.h, for the wbvsummary build,
+ * which has no SDL. The tool compiles every log call out
  * (WB_LOG_LEVEL above the highest level), so nothing here is ever called.
  */
 
@@ -16,5 +16,10 @@
 
 #define SDL_LOG_CATEGORY_CUSTOM 19
 typedef int SDL_LogPriority;
+
+/* Format-check markers on wb_log_console; empty here, as SDL leaves them
+   for a compiler it has no checks for. */
+#define SDL_PRINTF_FORMAT_STRING
+#define SDL_PRINTF_VARARG_FUNC(fmtargnumber)
 
 #endif
