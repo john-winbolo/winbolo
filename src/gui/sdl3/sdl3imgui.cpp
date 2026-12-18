@@ -2388,7 +2388,6 @@ static void view3dGameOver(void) {
     view3dOverheadTell();
     sdl3DrawSetScene3d(false);
     sdl3DrawSetScene3dInClassic(false);
-    sdl3DrawSetScene3dFlat(false);
     s_view3dClassic = false;
     s_view3dApplied = false;
     s_view3dOpened  = false;
@@ -3115,27 +3114,6 @@ static void view3dRestoreWindow(ClientSim *cs) {
     clientMutexRelease();
 }
 
-/* The 2D side of the switch drawn by the 3D view with the 3D skin, as the
- * 3D tab's "Use the 3D skin in the 2D view" asks (sdl3DrawSetScene3dFlat),
- * while `twoD` says the game is running and showing the 2D view. Everything
- * but the picture stays the
- * 2D view's: the classic scroll, the full screen map's camera, the pointer,
- * the keys and the panels, so nothing of the 3D camera's own rig, its look
- * round, its pan or Bubble, comes into it. The first making of the view in
- * a run is started as a press of the switch would start it, under the bar,
- * which the switch being off takes straight back, so the 2D view stays up
- * and playable and the picture changes once the view is made. Where the 3D
- * view cannot be drawn the classic sprites draw it. */
-static void view3dFlatFrame(bool twoD) {
-    bool want = twoD && !gameFrontView3d && view3dOffered() &&
-                gameFrontView3d2dView == VIEW3D_2D_VIEW_SKIN;
-    if (want) {
-        want = sdl3DrawScene3dPreparing() ? sdl3DrawScene3dAvailable()
-                                          : sdl3DrawScene3dAvailableOnPress();
-    }
-    sdl3DrawSetScene3dFlat(want);
-}
-
 /* Once a frame in a game: the switch key, bringing the view in line with the
  * setting, and the message that says why the view did not come up. The key
  * changes the setting in every state of the game's frame, as it does on the
@@ -3269,7 +3247,6 @@ static void view3dFrame(ClientSim *cs) {
     if (placed) view3dPlaceWindow(cs);
     view3dMapFrame(want);
     photoFrame(cs);
-    view3dFlatFrame(running && !want && !s_view3dApplied);
 
     if (s_view3dNoticeId != 0 && SDL_GetTicks() < s_view3dNoticeUntil) {
         const char *notice = langGetText(s_view3dNoticeId);

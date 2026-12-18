@@ -57,13 +57,10 @@
  *  unless --no-ring or --no-labels leaves them out. --top-down
  *  looks straight down with north up at every slide and
  *  --top-angle is how far below the horizon the camera looks
- *  at slide 1, as the 3D view's own two settings do. --flat
- *  mx,my,tall frames the picture as the 2D view drawn with
- *  the 3D skin does: straight down from high up on the map
- *  point mx,my, with tall squares from top to bottom
- *  (scene3dViewSetFlat). --sight-shadows marks strips
- *  of ground near the tank as out of its sight, as line of
- *  sight leaves behind a pillbox. --zoom moves
+ *  at slide 1, as the 3D view's own two settings do.
+ *  --sight-shadows marks strips of ground near the tank as
+ *  out of its sight, as line of sight leaves behind a
+ *  pillbox. --zoom moves
  *  the eye along its line of sight as the 3D view's zoom
  *  does: 1 is the rig's own distance, 2 the game's furthest
  *  zoom step, and the view takes up to 64; from far enough
@@ -1478,8 +1475,6 @@ typedef struct Options {
   const char *map;        /* a map file, or NULL */
   float       slide;      /* the camera rig's slide for the map scenes */
   bool        topDown;    /* straight down with north up at every slide */
-  bool        flat;       /* framed on a 2D view's squares (--flat) */
-  float       flatX, flatY, flatTall;
   float       topAngle;   /* degrees below the horizon at slide 1; 0 is
                              straight down */
   float       zoom;       /* and how far out the eye is, as the 3D view's
@@ -1796,7 +1791,6 @@ static int usage(void) {
           "                   [--slide 0..1]\n"
           "                   [--zoom 0.4..6]\n"
           "                   [--top-down] [--top-angle 45..90]\n"
-          "                   [--flat mx,my,tall]\n"
           "                   [--sight-shadows]\n"
           "                   [--heading 0..255] [--time seconds]\n"
           "                   [--all-live] [--tiles] [--no-ring] [--no-labels]\n"
@@ -2185,14 +2179,6 @@ static bool parseOptions(int argc, char **argv, Options *o) {
     }
     if (strcmp(arg, "--top-down") == 0) {
       o->topDown = true;
-      continue;
-    }
-    if (strcmp(arg, "--flat") == 0 && i + 1 < argc) {
-      if (sscanf(argv[++i], "%f,%f,%f", &o->flatX, &o->flatY,
-                 &o->flatTall) != 3 || !(o->flatTall > 0.0f)) {
-        return false;
-      }
-      o->flat = true;
       continue;
     }
     if (strcmp(arg, "--no-clouds") == 0) {
@@ -5822,9 +5808,6 @@ static bool shotViewOpen(ShotView *sv, SDL_GPUDevice *device, const Options *o,
   scene3dViewSetZoom(v, o->zoom);
   scene3dViewSetCameraTopDown(v, o->topDown);
   if (o->topAngle > 0.0f) scene3dViewSetCameraTopPitch(v, o->topAngle);
-  if (o->flat) {
-    scene3dViewSetFlat(v, true, o->flatX, o->flatY, o->flatTall);
-  }
   if (o->eyeGiven) {
     float eye[3] = {o->eye.x, o->eye.y, o->eye.z};
     float target[3] = {o->target.x, o->target.y, o->target.z};

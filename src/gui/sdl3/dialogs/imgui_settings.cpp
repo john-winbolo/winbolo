@@ -2355,26 +2355,6 @@ static void view3dSkinPicker(SettingsRenderCtx *ctx) {
     }
 }
 
-#if !defined(__EMSCRIPTEN__)
-/* Whether the 2D side of the 2D/3D switch is drawn with the 3D skin, the
-   first thing on the tab. It stands with the 3D view's own switch off as
-   well: the 2D view is what shows then. Greyed where the 3D view cannot be
-   drawn on this computer, since the classic sprites draw the 2D view there
-   whatever it says. The web has no such choice: its 2D view is always the
-   classic one. */
-static void view3d2dSkinSwitch() {
-    bool skin = gameFrontView3d2dView == VIEW3D_2D_VIEW_SKIN;
-    ImGui::BeginDisabled(sdl3DrawScene3dWhyNot() == SDL3DRAW_SCENE3D_NEVER);
-    if (settingsRowCheckbox(langGetText(STR_DLGSETTINGS_3D_2D_SKIN), &skin,
-                            langGetText(STR_DLGSETTINGS_3D_2D_SKIN_TIP))) {
-        gameFrontView3d2dView = skin ? VIEW3D_2D_VIEW_SKIN
-                                     : VIEW3D_2D_VIEW_CLASSIC;
-        gameFrontSaveCurrentPrefs();
-    }
-    ImGui::EndDisabled();
-}
-#endif
-
 /* The name of the key bound to code into out, or "(no key)" where none
    is. */
 static void view3dKeyNameInto(int code, char *out, size_t cap) {
@@ -2674,9 +2654,6 @@ static void view3dSkySection() {
 }
 
 extern "C" void imguiSettingsRender3dTab(SettingsRenderCtx *ctx) {
-#if !defined(__EMSCRIPTEN__)
-    view3d2dSkinSwitch();
-#endif
     view3dEnableSwitch();
     view3dQuality(ctx);
 #if !defined(__EMSCRIPTEN__)

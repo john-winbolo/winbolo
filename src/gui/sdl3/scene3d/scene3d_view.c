@@ -92,10 +92,6 @@ static const uint8_t kViewOwnColour[4] = {226, 222, 204, 255};
 /* Chunks whose centre is further than this from the point the camera looks
  * at are not drawn. The haze is complete well inside it. */
 #define VIEW_DRAW_RADIUS     46.0f
-/* The shadows' reach round what the camera looks at, in squares, at slide 1
- * and no zoom (viewFrameBaseReach): a picture framed on a 2D view's squares
- * reaches further in step with it where its corners are further off. */
-#define VIEW_FLAT_SHADOW_REACH 26.0f
 /* How much of the sun a shadow takes away, unless a skin says (Shadow). */
 #define VIEW_SHADOW_STRENGTH 0.75f
 /* Half the diagonal of a chunk, in squares. */
@@ -453,11 +449,6 @@ struct Scene3dView {
    * the window covers do. */
   Scene3dWindow   window;
   float           windowColour[3];
-  /* The 2D view's squares the picture is framed on (scene3dViewSetFlat):
-   * their middle in map squares and how many are from the top edge to the
-   * bottom. */
-  bool            flat;
-  float           flatX, flatY, flatTall;
   OverviewMap    *windowMap;
   int             windowMapped[4];
   unsigned        windowFrom, windowGeneration;
@@ -2652,15 +2643,6 @@ static void viewMoveCamera(Scene3dView *v, const Scene3dViewInput *in,
                       v->panUp != 0.0f);
   scene3dCameraUpdate(&v->camera, x, scene3dGroundHeightAtIn(v->seen, heights, x, z), z,
                       heading, dt);
-  /* Framed on a 2D view's squares, the picture is those squares from high
-   * straight above with north up, whatever the rig, the window or anything
-   * else would make of it, the squares fitting at the height of level
-   * ground as a 2D view draws every square the same size. The rig is still
-   * updated, as it is under a window. */
-  if (v->flat) {
-    scene3dCameraFlat(&v->camera, v->flatX, v->flatY, 0.0f, v->flatTall);
-    return;
-  }
   /* Kept to a window, the picture is the window's squares from straight
    * above with north up, whatever the rig, its zoom, a look round or a turn
    * to the map would make of it: the window fills the shorter side and its
@@ -2735,15 +2717,6 @@ static void viewFixEye(Scene3dView *v) {
  * view's own, taken towards the height a turn to straight down is going to
  * (scene3dViewSetTopDown), and never less than 1. */
 static float viewReach(const Scene3dView *v) {
-  /* Framed on a 2D view's squares, far enough that the ground is built and
-   * the shadows lie to the picture's corners. */
-  if (v->flat) {
-    float aspect = v->camera.viewH > 0.0f
-                       ? v->camera.viewW / v->camera.viewH : 1.0f;
-    float corner = 0.5f * v->flatTall * sqrtf(1.0f + aspect * aspect);
-    float reach = corner / VIEW_FLAT_SHADOW_REACH;
-    return reach > 1.0f ? reach : 1.0f;
-  }
   float zoom = v->zoom;
   if (v->topDown > 0.0f) {
     float top = scene3dCameraTopDistance(v->camera.viewW, v->camera.viewH);
@@ -3438,9 +3411,8 @@ static void viewFrameSetup(const Scene3dView *v, Scene3dGpuFrame *frame) {
   viewFrameBaseReach(frame, cam, v->zoom, viewReach(v), v->quality);
   frame->detail = &v->detail;
   /* A turn to straight down is on its way to a flat map, which has no blur
-   * and no clouds: both go as it turns. A 2D view drawn with the skin is
-   * that flat map. */
-  frame->tiltShiftCut = v->flat ? 1.0f : v->topDown;
+   * and no clouds: both go as it turns. */
+  frame->tiltShiftCut = v->topDown;
   if (v->grid) {
     frame->flags |= SCENE3D_FRAME_GRID;
     frame->gridStrength = v->gridStrength;
@@ -3464,10 +3436,7 @@ static void viewFrameSetup(const Scene3dView *v, Scene3dGpuFrame *frame) {
         v->cloudsOverhead ? scene3dCameraCloudsOverhead(cam) : 0.0f;
     frame->cloudLevel = scene3dCameraCloudLevel(cam);
     frame->cloudSize = scene3dCameraCloudSize();
-    if (v->flat) {
-      frame->clouds = 0.0f;
-      frame->cloudsOverhead = 0.0f;
-    } else if (v->topDown > 0.0f) {
+    if (v->topDown > 0.0f) {
       float keep = v->topDown < 1.0f ? 1.0f - v->topDown : 0.0f;
       frame->clouds *= keep;
       frame->cloudsOverhead *= keep;
@@ -3713,7 +3682,7 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
    * its own again every frame, so they are back once the window goes. And
    * the picture is drawn from the map with every other square taken out. */
   Scene3dViewInput kept;
-  if (v->window.on || v->flat) {
+  if (v->window.on) {
     scene3dCameraSetSlide(&v->camera, 1.0f);
     v->zoom = 1.0f;
     v->topDown = 0.0f;
@@ -5062,18 +5031,6 @@ void scene3dViewSetWindow(Scene3dView *v, const Scene3dWindow *window,
   if (colour != NULL) {
     memcpy(v->windowColour, colour, sizeof v->windowColour);
   }
-}
-
-void scene3dViewSetFlat(Scene3dView *v, bool on, float mapX, float mapY,
-                        float tall) {
-  if (v == NULL) {
-    return;
-  }
-  v->flat = on && isfinite(mapX) && isfinite(mapY) && tall > 0.0f &&
-            isfinite(tall);
-  v->flatX = v->flat ? mapX : 0.0f;
-  v->flatY = v->flat ? mapY : 0.0f;
-  v->flatTall = v->flat ? tall : 0.0f;
 }
 
 bool scene3dViewWindowHas(const Scene3dView *v, float mapX, float mapY) {

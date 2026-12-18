@@ -2430,11 +2430,6 @@ you have marked in the list. Its 3D parts are used from the next picture the 3D
 view draws. After you change a file, pick another skin and then yours again to
 have it read again: picking the skin that is already chosen does nothing.
 
-**In the 2D view too.** With the setting
-[Use the 3D skin in the 2D view](SKINS.md#your-3d-skin-in-the-2d-view) on, the
-2D view is drawn with your 3D skin from straight above, so look at your models
-from there as well.
-
 ### Trying it without picking it
 
 Set the environment variable `WINBOLO_DEBUG_SKIN3D` to a skin folder, or to a

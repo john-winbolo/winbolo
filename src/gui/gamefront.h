@@ -1222,13 +1222,6 @@ extern int   gameFrontView3dOpen;
 /* Whether the 3D ground wears the classic tiles in place of the painted
    style. */
 extern bool  gameFrontView3dTiles;
-/* How the 2D side of the 3D view's switch is drawn: by the classic
-   sprites, or by the 3D view with the 3D skin, looking straight down with
-   north up on the squares the classic view would show. Only where the 3D
-   view can be drawn; elsewhere the classic sprites draw it. */
-#define VIEW3D_2D_VIEW_CLASSIC 0
-#define VIEW3D_2D_VIEW_SKIN    1
-extern int   gameFrontView3d2dView;
 /* What the 3D view spends on its looks: 0 low, 1 medium, 2 high, 3 ultra,
    4 Custom, whose values are kept with it (view3d_detail.h). */
 extern int   gameFrontView3dQuality;

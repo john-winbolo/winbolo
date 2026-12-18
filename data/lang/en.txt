@@ -3559,10 +3559,6 @@ STR_DLGSETTINGS_3D_VIEW=View
 STR_DLGSETTINGS_3D_CAMERA=Camera
 STR_DLGSETTINGS_3D_MARKERS=Markers
 STR_DLGSETTINGS_3D_SKY=Sky and effects
-
-# The 3D tab's first tick box: the 2D view drawn with the 3D skin.
-STR_DLGSETTINGS_3D_2D_SKIN=Use the 3D skin in the 2D view
-STR_DLGSETTINGS_3D_2D_SKIN_TIP=Draws the 2D view, the one F3 shows with the 3D view off, with your 3D skin: the 3D view looking straight down, with north at the top, on the same squares the classic view shows. It scrolls, zooms and plays as the classic view does; F3 still goes to the 3D camera and back. Off, the 2D view is drawn with the classic tiles and sprites.
 STR_BENCH3D_HEADING=Benchmark
 STR_BENCH3D_INTRO=Draws the same 3D scene of {string1} with each combination you tick, one after another, and measures how fast it is drawn. Nothing you have set is changed: your skin, quality and VSync are put back afterwards.
 STR_BENCH3D_RESOLUTION=Resolution

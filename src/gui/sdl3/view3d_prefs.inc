@@ -33,7 +33,6 @@ float gameFrontView3dSlide = 0.0f;
 float gameFrontView3dZoom = 1.0f;
 int   gameFrontView3dOpen = VIEW3D_OPEN_TOP_DOWN;
 bool  gameFrontView3dTiles = FALSE;
-int   gameFrontView3d2dView = VIEW3D_2D_VIEW_CLASSIC;
 int   gameFrontView3dQuality = 1;
 #if VIEW3D_PREFS_DETAIL
 /* The 3D view's Custom values, and whether they have been made. */
@@ -171,12 +170,6 @@ static void gameFrontView3dPrefsRead(void) {
   }
   prefsGetString("WINDOW", "3D View Classic Tiles", "No", buff, FILENAME_MAX);
   gameFrontView3dTiles = YESNO_TO_TRUEFALSE(buff[0]);
-  prefsGetString("WINDOW", "3D View 2D View", "0", buff, FILENAME_MAX);
-  gameFrontView3d2dView = atoi(buff);
-  if (gameFrontView3d2dView < VIEW3D_2D_VIEW_CLASSIC ||
-      gameFrontView3d2dView > VIEW3D_2D_VIEW_SKIN) {
-    gameFrontView3d2dView = VIEW3D_2D_VIEW_CLASSIC;
-  }
 #if VIEW3D_PREFS_DETAIL
   {
     View3dQuality quality;
@@ -325,8 +318,6 @@ static void gameFrontView3dPrefsWrite(void) {
   prefsSetString("WINDOW", "3D View Opens", buff);
   prefsSetString("WINDOW", "3D View Classic Tiles",
                  TRUEFALSE_TO_STR(gameFrontView3dTiles));
-  view3dPrefsIntToStr(gameFrontView3d2dView, buff, sizeof(buff));
-  prefsSetString("WINDOW", "3D View 2D View", buff);
 #if VIEW3D_PREFS_DETAIL
   {
     View3dQuality quality;

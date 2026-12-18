@@ -50,10 +50,6 @@ extern "C" {
 /* Squares and game pixels here are in the sprite lists' frame: the classic
    view's 17x17 buffer squares, the overview's absolute map squares. */
 typedef struct MapViewOverlay {
-  /* Only the marks: the build cursor, the tank names, the gunsight and the
-     numbers, with no shell, tank or builder drawn, for a picture whose
-     things the 3D view draws (sdl3DrawSetScene3dFlat). */
-  bool             marksOnly;
   /* Draw each tank as a triangle pointing the way it faces, in the shared
      marker palette (map_colours.h), instead of its sprite. The overview
      asks for this at the zooms where a tank sprite is a smudge. */

@@ -50,15 +50,6 @@ files and settings it finds.
 The 3D side of a skin has a guide of its own,
 [Making a 3D skin for WinBolo](SKINS_3D.md).
 
-### Your 3D skin in the 2D view
-
-A player can have the 2D view drawn with the 3D skin instead of sprites. The
-setting is **Use the 3D skin in the 2D view**, the first on the **3D Renderer**
-tab in Settings. With it on, the 2D view is the 3D view looking straight down,
-with north at the top, on the same squares the sprites would show. Your sprites
-are not used there. With it off, which is how it starts, the 2D view is drawn
-with sprites.
-
 ### Skins to learn from
 
 These come with the game on Windows, macOS and Linux, in `data/skins` beside the

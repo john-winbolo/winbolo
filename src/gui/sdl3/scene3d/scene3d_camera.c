@@ -752,17 +752,6 @@ void scene3dCameraOverSquares(Scene3dCamera *cam, float x, float z,
   cameraStraightDown(cam, x, z, ground, d, fovY);
 }
 
-void scene3dCameraFlat(Scene3dCamera *cam, float x, float z, float ground,
-                       float tall) {
-  if (!isfinite(x) || !isfinite(z) || !isfinite(ground) ||
-      !(tall > 0.0f) || !isfinite(tall)) {
-    return;
-  }
-  float fovY = SCENE3D_CAM_FLAT_FOV * DEG_TO_RAD;
-  cameraStraightDown(cam, x, z, ground, (tall * 0.5f) / tanf(fovY * 0.5f),
-                     fovY);
-}
-
 float scene3dCameraTopDistance(float viewW, float viewH) {
   /* Far enough at the top that the span fits the view's shorter side. */
   float d = (SCENE3D_CAM_TOP_SPAN * 0.5f) /

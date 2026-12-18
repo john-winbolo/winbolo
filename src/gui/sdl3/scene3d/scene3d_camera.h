@@ -548,16 +548,6 @@ float scene3dCameraRigDistance(float slide, float item, float viewW,
 void scene3dCameraOverSquares(Scene3dCamera *cam, float x, float z,
                               float ground, float squares);
 
-/* The same for a 2D view drawn with the 3D skin: straight above (x, z) with
- * north at the top, through a narrow lens of SCENE3D_CAM_FLAT_FOV degrees,
- * as far up as shows `tall` squares of the plane y = ground from the
- * picture's top edge to its bottom. From that far off a wall or a tree at
- * the picture's edge leans very little, and the squares lie where a 2D view
- * of that many squares draws them. */
-#define SCENE3D_CAM_FLAT_FOV 8.0f
-void scene3dCameraFlat(Scene3dCamera *cam, float x, float z, float ground,
-                       float tall);
-
 /* How far the eye stands from what it looks at at slide 1 with no zoom, for
  * a view of this size in pixels: far enough that SCENE3D_CAM_TOP_SPAN squares
  * fit across the shorter side. */

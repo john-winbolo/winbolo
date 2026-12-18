@@ -3509,8 +3509,6 @@ static const LangEntry langTable[] = {
     {4809, "Camera"},
     {4810, "Markers"},
     {4811, "Sky and effects"},
-    {4618, "Use the 3D skin in the 2D view"},
-    {4619, "Draws the 2D view, the one F3 shows with the 3D view off, with your 3D skin: the 3D view looking straight down, with north at the top, on the same squares the classic view shows. It scrolls, zooms and plays as the classic view does; F3 still goes to the 3D camera and back. Off, the 2D view is drawn with the classic tiles and sprites."},
     {4812, "Benchmark"},
     {4059, "Draws the same 3D scene of {string1} with each combination you tick, one after another, and measures how fast it is drawn. Nothing you have set is changed: your skin, quality and VSync are put back afterwards."},
     {4357, "Resolution"},
