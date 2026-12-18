@@ -323,6 +323,8 @@ These call `wb_log_console(category, priority, fmt, ...)`, which:
 `WB_CONSOLE_*` are not removed by `WB_LOG_LEVEL`; the arguments are
 always evaluated. `wb_log_set_console(false)` stops the stderr half for
 INFO and WARN; ERROR still prints, and the file half does not change.
+It applies the same rule to the `WB_LOG_*` lines SDL prints on the
+console when `WINBOLO_LOG` is set. WinBoloBotHost's `--quiet` calls it.
 
 Use `WB_LOG_*` for diagnostics that only matter when someone has turned
 logging on. Use `WB_CONSOLE_*` for a line the operator of a console

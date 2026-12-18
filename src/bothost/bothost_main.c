@@ -35,6 +35,7 @@
  *   WinBoloBotHost --servers ADDR[:PORT],... [--listen PORT] [--key KEY]
  *                  [--slots N] [--slots-max N] [--cpu-reserve PCT]
  *                  [--threads N] [--name NAME] [--cachedir DIR] [--record]
+ *                  [--quiet] [--interactive]
  *   WinBoloBotHost --pool HOST[:PORT] --pool-key KEY|@FILE
  *                  [--pool-key-id N] [--region TEXT]
  *                  [--pool-code official|custom] [the options above]
@@ -44,6 +45,13 @@
  * its start (--slots) and the free CPU it tries to keep (--cpu-reserve);
  * the server starts the host at --slots and raises it while it has free
  * CPU. An older server sends no hello and gets at most --slots.
+ *
+ * --quiet: no INFO or WARN event lines on stderr (wb_log_set_console);
+ * ERROR lines, option errors and the usage text still print, and every
+ * line still goes to the log file when WINBOLO_LOG is set.
+ * --interactive: commands from stdin, one per line (info, help, quit).
+ * A reader thread reads stdin and hands whole lines to the main loop,
+ * which runs them; the answers go to stdout.
  */
 
 #ifdef _WIN32
@@ -54,6 +62,7 @@
 #define getpid _getpid
 #else
 #include <unistd.h>
+#include <fcntl.h>   /* fcntl(F_GETFD): is fd 0 open (--interactive) */
 #endif
 
 #include <SDL3/SDL.h>
@@ -117,6 +126,7 @@
 #include "bothost_embed.h"
 #else
 #include "../bothost_child/bothost_child.h" /* the --embed-child mode */
+#include "bothost_console.h"   /* --interactive: lines and commands */
 #endif
 
 /* ------------------------------------------------------------------ */
@@ -1662,15 +1672,15 @@ static bool syncShippedSame(const char *root, const char *name) {
         brainShippedTable, brainShippedCount, root, name, file, sizeof(file));
     if (r == BRAIN_SYNC_SHIPPED_OK) return true;
     if (file[0] != '\0') {
-        HOST_EVENT("[bothost] Bot Host \"%s\": brain \"%s\" is not run: "
-                   "file \"%s\" is %s; this client runs only the brain "
-                   "files it shipped with", optName, name, file,
-                   brainSyncShippedResultText(r));
+        HOST_WARN("[bothost] Bot Host \"%s\": brain \"%s\" is not run: "
+                  "file \"%s\" is %s; this client runs only the brain "
+                  "files it shipped with", optName, name, file,
+                  brainSyncShippedResultText(r));
     } else {
-        HOST_EVENT("[bothost] Bot Host \"%s\": brain \"%s\" is not run: "
-                   "the brain is %s; this client runs only the brain files "
-                   "it shipped with", optName, name,
-                   brainSyncShippedResultText(r));
+        HOST_WARN("[bothost] Bot Host \"%s\": brain \"%s\" is not run: "
+                  "the brain is %s; this client runs only the brain files "
+                  "it shipped with", optName, name,
+                  brainSyncShippedResultText(r));
     }
     return false;
 #else
@@ -1814,11 +1824,11 @@ static void syncInstallOnlyManifest(HostServer *sv, BrainSyncManifest m,
          * server sends unasked (syncTakesData). */
         hs->refused = true;
         hs->packMode = false;
-        HOST_EVENT("[bothost] Bot Host \"%s\": the brain file list from %s "
-                   "is %s; this host runs only the brains of its own install, "
-                   "so it runs no bot for this server", optName, sv->label,
-                   !m.haveSha ? "the old form (no SHA-256)"
-                              : "for a -brain-debug server");
+        HOST_WARN("[bothost] Bot Host \"%s\": the brain file list from %s "
+                  "is %s; this host runs only the brains of its own install, "
+                  "so it runs no bot for this server", optName, sv->label,
+                  !m.haveSha ? "the old form (no SHA-256)"
+                             : "for a -brain-debug server");
         syncSendProgress(sv);
         return;
     }
@@ -1886,8 +1896,8 @@ static void syncInstallOnlyManifest(HostServer *sv, BrainSyncManifest m,
                        optName, want, hs->runBrain);
             break;
         case BOT_HOST_BRAIN_NOTE_NONE:
-            HOST_EVENT("[bothost] Bot Host \"%s\": no brain is installed; "
-                       "this host runs no bot", optName);
+            HOST_WARN("[bothost] Bot Host \"%s\": no brain is installed; "
+                      "this host runs no bot", optName);
             break;
         default:
             break;
@@ -2546,9 +2556,9 @@ static void seatBuildBrain(HostSeat *hs) {
                                   sizeof(runName));
         if (why == BOT_HOST_BRAIN_NOTE_NONE ||
             !syncInstallInitPath(sync, runName, path, sizeof(path))) {
-            HOST_EVENT("[bothost] bot %d: no installed brain can run for "
-                       "\"%s\" of %s; it goes back to the server",
-                       (int)hs->seat, hs->brainName, servers[hs->srv].label);
+            HOST_WARN("[bothost] bot %d: no installed brain can run for "
+                      "\"%s\" of %s; it goes back to the server",
+                      (int)hs->seat, hs->brainName, servers[hs->srv].label);
             hs->buildFailed = true;
             return;
         }
@@ -2568,9 +2578,9 @@ static void seatBuildBrain(HostSeat *hs) {
         return;
     }
     if (!own && sync->installOnly && !sync->inPlace[br - sync->man.brains]) {
-        HOST_EVENT("[bothost] bot %d: brain \"%s\" of %s is not the same as "
-                   "this install; it goes back to the server", (int)hs->seat,
-                   hs->brainName, servers[hs->srv].label);
+        HOST_WARN("[bothost] bot %d: brain \"%s\" of %s is not the same as "
+                  "this install; it goes back to the server", (int)hs->seat,
+                  hs->brainName, servers[hs->srv].label);
         hs->buildFailed = true;
         return;
     }
@@ -2579,17 +2589,17 @@ static void seatBuildBrain(HostSeat *hs) {
         /* Built with WINBOLO_BOTHOST_ALLOW_FULL_MAP OFF: a bot that sees
          * the whole map never runs on a player's computer, because the
          * player could read what it sees. */
-        HOST_EVENT("[bothost] bot %d: its AI level sees the whole map; it "
-                   "goes back to the server", (int)hs->seat);
+        HOST_WARN("[bothost] bot %d: its AI level sees the whole map; it "
+                  "goes back to the server", (int)hs->seat);
         hs->buildFailed = true;
         return;
     }
     if (HOST_EMBED && !embedDsChild && sync->installOnly &&
         (!botHostInitArgAllowed(hs->initArg) ||
          !botHostInitTableAllowed(&hs->bot.initTable))) {
-        HOST_EVENT("[bothost] bot %d: its init tokens are not on the list "
-                   "this host takes; it goes back to the server",
-                   (int)hs->seat);
+        HOST_WARN("[bothost] bot %d: its init tokens are not on the list "
+                  "this host takes; it goes back to the server",
+                  (int)hs->seat);
         hs->buildFailed = true;
         return;
     }
@@ -2759,9 +2769,9 @@ static void onInitTable(HostServer *sv, const ControlEvent *evt) {
         !botHostInitTableAllowed(&hs->tableIn)) {
         /* Tokens off the list this host takes (bot_host_guard.h): the
          * brain does not read them; the bot goes back to the server. */
-        HOST_EVENT("[bothost] bot %d \"%s\": its init table holds tokens "
-                   "this host does not take; it goes back to the server",
-                   (int)s, hs->name);
+        HOST_WARN("[bothost] bot %d \"%s\": its init table holds tokens "
+                  "this host does not take; it goes back to the server",
+                  (int)s, hs->name);
         scnTableClear(&hs->tableIn);
         hs->awaitTable = false;
         hs->buildFailed = true;
@@ -2928,9 +2938,15 @@ static void svGoIdle(HostServer *sv) {
 }
 
 /* The control connection dropped: the server's seats go back to it, which
- * runs them in-process; the host announces again. */
-static void ctlDrop(HostServer *sv, const char *why) {
-    HOST_EVENT("[bothost] connection to %s ended (%s)", sv->label, why);
+ * runs them in-process; the host announces again. problem: the server
+ * stopped answering (a WARN line); a server that closed the connection
+ * itself is a normal event. */
+static void ctlDrop(HostServer *sv, const char *why, bool problem) {
+    if (problem) {
+        HOST_WARN("[bothost] connection to %s ended (%s)", sv->label, why);
+    } else {
+        HOST_EVENT("[bothost] connection to %s ended (%s)", sv->label, why);
+    }
     clearSeats(serverIndex(sv), "connection to the server ended");
     syncReset(&sv->sync);
     syncSessionEnd();
@@ -3079,7 +3095,7 @@ static void ctlReceive(HostServer *sv) {
                 break;
             case PACKET_KICKED:
                 if (sv->state == CTL_CONNECTED) {
-                    ctlDrop(sv, "the server closed it");
+                    ctlDrop(sv, "the server closed it", false);
                     return;
                 }
                 break;
@@ -3112,7 +3128,7 @@ static void ctlService(HostServer *sv) {
             break;
         case CTL_CONNECTED:
             if (t - sv->lastRecvMs >= BOT_HOST_SILENCE_MS) {
-                ctlDrop(sv, "no reply");
+                ctlDrop(sv, "no reply", true);
                 break;
             }
             if (sv->lastPingMs == 0 || t - sv->lastPingMs >= BOT_HOST_PING_MS) {
@@ -4200,7 +4216,14 @@ static void printUsage(const char *prog) {
             "  --budget-legacy on|off  on: the old think budget (the\n"
             "                  recorder's work and the server's 6 ms sim\n"
             "                  reserve come off each bot's budget). Default\n"
-            "                  off\n",
+            "                  off\n"
+            "  --quiet         print no event lines on stderr, only errors.\n"
+            "                  With WINBOLO_LOG set the lines still go to the\n"
+            "                  log file; without it they are recorded nowhere\n"
+            "  --interactive   read commands from stdin, one per line: info\n"
+            "                  (slots, servers, CPU, bot pool), help, quit\n"
+            "                  (stops as Ctrl+C does). The answers go to\n"
+            "                  stdout, with --quiet too\n",
             prog, prog, BOT_HOST_DEFAULT_SERVER_PORT, BOT_POOL_DEFAULT_PORT,
             BOT_POOL_KEY_MIN, BOT_POOL_KEY_MAX, BOT_POOL_REGION_LEN,
             BOT_HOST_DEFAULT_LISTEN_PORT, BOT_HOST_MAX_SLOTS,
@@ -4208,6 +4231,10 @@ static void printUsage(const char *prog) {
 }
 
 static double optRecordMinFreeGb = 50.0;
+/* --quiet: no INFO or WARN event lines on stderr. --interactive: commands
+ * from stdin. */
+static bool optQuiet;
+static bool optInteractive;
 
 /* v as a whole number (all of it, no text after the digits) into *out. */
 static bool argLong(const char *v, long *out) {
@@ -4253,6 +4280,14 @@ static bool parseArgs(int argc, char **argv) {
         }
         if (strcmp(a, "--record") == 0) {
             recordAllowed = true;
+            continue;
+        }
+        if (strcmp(a, "--quiet") == 0) {
+            optQuiet = true;
+            continue;
+        }
+        if (strcmp(a, "--interactive") == 0) {
+            optInteractive = true;
             continue;
         }
         if (v == NULL) {
@@ -4463,9 +4498,296 @@ static bool openListenSocket(void) {
     return true;
 }
 
+/* ------------------------------------------------------------------ */
+/* The console (--interactive)                                         */
+/* ------------------------------------------------------------------ */
+
+/* When the main loop started, for info's running time. */
+static Uint64 hostStartTicks;
+
+/* Whole lines from the reader thread to the main loop, oldest first. The
+ * reader waits while the queue is full, so no line is lost. */
+#define CONSOLE_QUEUE_LEN 8
+typedef struct {
+    char line[BOT_HOST_CONSOLE_LINE_MAX + 1];
+    bool overlong;
+} ConsoleLine;
+static SDL_Mutex  *consoleLock;
+static ConsoleLine consoleQueue[CONSOLE_QUEUE_LEN];   /* consoleLock */
+static int         consoleHead, consoleCount;         /* consoleLock */
+
+/* The reader thread: one whole line. */
+static void consoleOnLine(void *ctx, const char *line, bool overlong) {
+    (void)ctx;
+    for (;;) {
+        SDL_LockMutex(consoleLock);
+        if (consoleCount < CONSOLE_QUEUE_LEN) {
+            ConsoleLine *c = &consoleQueue[(consoleHead + consoleCount) %
+                                           CONSOLE_QUEUE_LEN];
+            SDL_strlcpy(c->line, line, sizeof(c->line));
+            c->overlong = overlong;
+            consoleCount++;
+            SDL_UnlockMutex(consoleLock);
+            return;
+        }
+        SDL_UnlockMutex(consoleLock);
+        SDL_Delay(5);
+    }
+}
+
+/* The reader thread. It reads fd 0 (the stdin handle on Windows) itself
+ * and not through stdio: a thread blocked in a stdio read holds the
+ * stream's lock, and on some C libraries exit then waits for it while it
+ * flushes the streams. Nothing waits for this thread: it is detached, and
+ * the process ends while it is blocked in its read. At the end of the
+ * input (or a read error) it ends, and the host runs on. */
+static int SDLCALL consoleReader(void *data) {
+    BotHostConsoleSplit split;
+    char buf[512];
+    (void)data;
+    botHostConsoleSplitInit(&split);
+    for (;;) {
+#ifdef _WIN32
+        DWORD got = 0;
+        HANDLE in = GetStdHandle(STD_INPUT_HANDLE);
+        if (in == NULL || in == INVALID_HANDLE_VALUE ||
+            !ReadFile(in, buf, (DWORD)sizeof(buf), &got, NULL) || got == 0) {
+            break;
+        }
+#else
+        ssize_t got = read(0, buf, sizeof(buf));
+        if (got < 0 && errno == EINTR) continue;
+        if (got <= 0) break;
+#endif
+        botHostConsoleSplitFeed(&split, buf, (size_t)got, consoleOnLine,
+                                NULL);
+    }
+    botHostConsoleSplitEnd(&split, consoleOnLine, NULL);
+    return 0;
+}
+
+/* True when the program was started with a stdin. main asks this before
+ * anything else runs: with fd 0 closed (not /dev/null), the next descriptor
+ * the program opens gets the number 0, and the reader would take what comes
+ * in on it as commands. */
+static bool consoleStdinIsOpen(void) {
+#ifdef _WIN32
+    HANDLE in = GetStdHandle(STD_INPUT_HANDLE);
+    return in != NULL && in != INVALID_HANDLE_VALUE;
+#else
+    return fcntl(0, F_GETFD) != -1;
+#endif
+}
+
+static bool consoleStart(void) {
+    SDL_Thread *t;
+    consoleLock = SDL_CreateMutex();
+    if (consoleLock == NULL) return false;
+    t = SDL_CreateThread(consoleReader, "bothost-console", NULL);
+    if (t == NULL) return false;
+    SDL_DetachThread(t);
+    return true;
+}
+
+/* The text of one info answer, built whole so it prints as one block. */
+typedef struct {
+    char   buf[8192];
+    size_t len;
+} InfoText;
+
+static void infoAdd(InfoText *t, SDL_PRINTF_FORMAT_STRING const char *fmt,
+                    ...) SDL_PRINTF_VARARG_FUNC(2);
+static void infoAdd(InfoText *t, const char *fmt, ...) {
+    va_list ap;
+    int n;
+    if (t->len >= sizeof(t->buf) - 1) return;
+    va_start(ap, fmt);
+    n = SDL_vsnprintf(t->buf + t->len, sizeof(t->buf) - t->len, fmt, ap);
+    va_end(ap);
+    if (n < 0) return;
+    t->len += (size_t)n;
+    if (t->len > sizeof(t->buf) - 1) t->len = sizeof(t->buf) - 1;
+}
+
+/* A CPU percent byte of this host (hostCpuValue, hostFreeValue) as text:
+ * 0 to 100, BOT_HOST_CPU_UNDER_ONE, or any other value for unknown
+ * (BOT_HOST_CPU_UNKNOWN, MACHINE_CPU_FREE_UNKNOWN). */
+static void infoCpuByte(uint8_t v, char *out, size_t cap) {
+    if (v == BOT_HOST_CPU_UNDER_ONE) {
+        SDL_strlcpy(out, "<1% of this machine's CPU", cap);
+    } else if (v > 100) {
+        SDL_strlcpy(out, "unknown", cap);
+    } else {
+        SDL_snprintf(out, cap, "%u%% of this machine's CPU", (unsigned)v);
+    }
+}
+
+/* A per-bot value (thousandths of a percent) as text. */
+static void infoCpuMilli(uint32_t milli, char *out, size_t cap) {
+    char pct[16];
+    if (milli == BOT_HOST_CPU_MILLI_UNKNOWN) {
+        SDL_strlcpy(out, "unknown", cap);
+        return;
+    }
+    botHostCpuFormatMilli(milli, pct, sizeof(pct));
+    SDL_snprintf(out, cap, "%s%% of this machine's CPU", pct);
+}
+
+/* The state of server i, in the words of the host's event lines. */
+static void infoServerState(int i, char *out, size_t cap) {
+    const HostServer *sv = &servers[i];
+    if (sv->refused) {
+        SDL_strlcpy(out, "refused the key, not tried again", cap);
+    } else if (sv->poolWait) {
+        uint64_t until = hostSet.e[i].refusedUntilMs, now = SDL_GetTicks();
+        unsigned min = until > now
+                           ? (unsigned)((until - now + 59999u) / 60000u) : 0u;
+        SDL_snprintf(out, cap, "refused this host's pool proof, tried again "
+                               "in %u min", min);
+    } else if (!sv->resolved) {
+        SDL_strlcpy(out, "cannot resolve the name", cap);
+    } else if (sv->state == CTL_CONNECTED) {
+        SDL_snprintf(out, cap, "connected, ping %u ms", (unsigned)sv->rttMs);
+        if (sv->limHello) {
+            size_t n = strlen(out);
+            SDL_snprintf(out + n, cap - n, ", dynamic slots");
+        }
+    } else if (sv->state == CTL_JOINING) {
+        SDL_strlcpy(out, "connecting", cap);
+    } else if (svShadowed(sv)) {
+        SDL_strlcpy(out, "the same server as another entry", cap);
+    } else {
+        SDL_strlcpy(out, "not connected, waiting for an invite", cap);
+    }
+}
+
+/* info: the host's state now, one item a line ("Label: value"). */
+static void consolePrintInfo(void) {
+    static InfoText t;
+    char a[160], b[160];
+    uint64_t up = (SDL_GetTicks() - hostStartTicks) / 1000u;
+    int i, shown = 0;
+
+    t.len = 0;
+    t.buf[0] = '\0';
+    infoAdd(&t, "Bot Host: \"%s\"\n", optName);
+    if (up < 60) {
+        infoAdd(&t, "Running for: %u s\n", (unsigned)up);
+    } else if (up < 3600) {
+        infoAdd(&t, "Running for: %u min %u s\n", (unsigned)(up / 60),
+                (unsigned)(up % 60));
+    } else {
+        infoAdd(&t, "Running for: %u h %u min\n", (unsigned)(up / 3600),
+                (unsigned)(up / 60 % 60));
+    }
+    infoAdd(&t, "Listening on: UDP port %u\n", (unsigned)optListenPort);
+    infoAdd(&t, "Slots used: %d/%d\n", poolUsed(), hostCeiling());
+    infoAdd(&t, "Slots free: %d\n", poolFree());
+    infoAdd(&t, "Slots: %d (--slots); with dynamic slots up to %d "
+                "(--slots-max)\n", optSlots, optSlotsMax);
+    for (i = 0; i < serverCount; i++) {
+        const HostServer *sv = &servers[i];
+        int n = poolUsedFor(i);
+        if (sv->vacant) continue;
+        infoServerState(i, a, sizeof(a));
+        infoAdd(&t, "Server: %s, %s, %s, %d bot%s\n", sv->label, a,
+                !sv->fromList ? "from the bot pool"
+                : (hostPoolOn && hostSet.e[i].inPool)
+                    ? "from --servers and the bot pool"
+                    : "from --servers",
+                n, n == 1 ? "" : "s");
+        shown++;
+    }
+    if (shown == 0) infoAdd(&t, "Server: none\n");
+    infoCpuByte(hostCpuValue, a, sizeof(a));
+    infoAdd(&t, "CPU of the bots: %s\n", a);
+    infoCpuByte(hostFreeValue, a, sizeof(a));
+    infoAdd(&t, "Free CPU: %s\n", a);
+    infoAdd(&t, "Keep CPU free: %d%% (--cpu-reserve)\n", optCpuReserve);
+    infoCpuMilli(hostCpuMeter.perBotMilli, a, sizeof(a));
+    infoAdd(&t, "CPU per bot, measured: %s\n", a);
+    infoCpuMilli(hostCpuBudgetMilli, a, sizeof(a));
+    infoAdd(&t, "CPU per bot, full budget: %s\n", a);
+    if (!hostPoolOn) {
+        infoAdd(&t, "Bot pool: off\n");
+    } else {
+        if (hostPool.haveList) {
+            SDL_snprintf(b, sizeof(b), ", it lists %u server%s",
+                         (unsigned)hostPool.list.count,
+                         hostPool.list.count == 1 ? "" : "s");
+        } else {
+            b[0] = '\0';
+        }
+        infoAdd(&t, "Bot pool: %s:%u, %s%s\n", optPoolHost,
+                (unsigned)optPoolPort,
+                hostPool.haveSession ? "registered" : "not registered",
+                b);
+    }
+    if (!recordAllowed) {
+        infoAdd(&t, "Brain recordings: off\n");
+    } else {
+        infoAdd(&t, "Brain recordings: %s/recordings (only while %.0f GB "
+                    "are free)\n", optCacheDir, optRecordMinFreeGb);
+    }
+    fputs(t.buf, stdout);
+    fflush(stdout);
+}
+
+/* One line from stdin, on the main loop. */
+static void consoleRun(const ConsoleLine *c) {
+    char word[BOT_HOST_CONSOLE_LINE_MAX + 1];
+    char out[BOT_HOST_CONSOLE_LINE_MAX + 80];
+    if (c->overlong) {
+        fputs(botHostConsoleOverlongText(), stdout);
+        fflush(stdout);
+        return;
+    }
+    switch (botHostConsoleParse(c->line, word, sizeof(word))) {
+    case BOT_HOST_CMD_NONE:
+        return;
+    case BOT_HOST_CMD_QUIT:
+        fputs("Stopping the Bot Host\n", stdout);
+        fflush(stdout);
+        hostQuit = 1;
+        return;
+    case BOT_HOST_CMD_INFO:
+        consolePrintInfo();
+        return;
+    case BOT_HOST_CMD_HELP:
+        fputs(botHostConsoleHelpText(), stdout);
+        fflush(stdout);
+        return;
+    case BOT_HOST_CMD_UNKNOWN:
+    default:
+        botHostConsoleUnknownText(word, out, sizeof(out));
+        fputs(out, stdout);
+        fflush(stdout);
+        return;
+    }
+}
+
+/* The main loop: run the lines the reader thread has handed over. After a
+ * quit the rest are not run. */
+static void consoleService(void) {
+    ConsoleLine got[CONSOLE_QUEUE_LEN];
+    int i, n;
+    if (consoleLock == NULL) return;
+    SDL_LockMutex(consoleLock);
+    n = consoleCount;
+    for (i = 0; i < n; i++) {
+        got[i] = consoleQueue[(consoleHead + i) % CONSOLE_QUEUE_LEN];
+    }
+    consoleHead = (consoleHead + n) % CONSOLE_QUEUE_LEN;
+    consoleCount = 0;
+    SDL_UnlockMutex(consoleLock);
+    for (i = 0; i < n && !hostQuit; i++) consoleRun(&got[i]);
+}
+
 int main(int argc, char *argv[]) {
     uint32_t nextTick;
     int i;
+    /* Asked first, before the program opens any descriptor of its own. */
+    const bool stdinOpen = consoleStdinIsOpen();
 
     /* The game's built-in Bot Host as a child process (bothost_child.h). */
     if (botHostChildWanted(argc, argv)) return botHostChildMain(argc, argv);
@@ -4475,6 +4797,13 @@ int main(int argc, char *argv[]) {
     atexit(sentryClose);
 
     if (!parseArgs(argc, argv)) return 1;
+    /* --quiet: from here on only ERROR lines print on stderr. */
+    if (optQuiet) wb_log_set_console(false);
+    if (optInteractive && !stdinOpen) {
+        HOST_WARN("[bothost] --interactive: stdin is closed; no commands "
+                  "are read");
+        optInteractive = false;
+    }
     /* This computer's id and the salts answered before, read now, so two
      * programs on one computer both answer a new salt. */
     (void)machineIdInit();
@@ -4483,6 +4812,12 @@ int main(int argc, char *argv[]) {
     signal(SIGTERM, signalHandler);
 #ifdef SIGBREAK
     signal(SIGBREAK, signalHandler);
+#endif
+#ifdef SIGPIPE
+    /* --interactive answers on stdout. With stdout a pipe whose reader has
+     * gone, the write then fails and the host runs on; left at its default,
+     * the signal would end the host at its next answer. */
+    if (optInteractive) signal(SIGPIPE, SIG_IGN);
 #endif
 
     if (!SDL_Init(0)) {
@@ -4573,10 +4908,23 @@ int main(int argc, char *argv[]) {
                    "are free)", recRoot, optRecordMinFreeGb);
     }
 
+    hostStartTicks = SDL_GetTicks();
+    if (optInteractive) {
+        if (!consoleStart()) {
+            HOST_ERROR("Error: cannot start the --interactive reader: %s",
+                       SDL_GetError());
+            return 1;
+        }
+        fputs("Type help for the list of commands\n", stdout);
+        fflush(stdout);
+    }
+
     nextTick = nowMs();
     while (!hostQuit) {
         uint32_t t;
         bool anyUsable = false;
+        consoleService();
+        if (hostQuit) break;
         hostPoolService();
         listenReceive();
         for (i = 0; i < serverCount; i++) {
@@ -4789,8 +5137,8 @@ static int SDLCALL embedThreadFn(void *arg) {
         }
         hostRecPumpUploads();
         if (!anyUsable) {
-            HOST_EVENT("[bothost] Bot Host \"%s\": the server refused it",
-                       optName);
+            HOST_WARN("[bothost] Bot Host \"%s\": the server refused it",
+                      optName);
             break;
         }
         t = nowMs();
