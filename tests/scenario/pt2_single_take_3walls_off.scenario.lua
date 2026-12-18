@@ -1,4 +1,4 @@
--- GATE: ticks=15000 bots=0 ai=yesfull gametype=open expect=fail our first shells hit our own wall 1 (v2 wall on the real lane)
+-- GATE: ticks=15000 bots=0 ai=yesfull gametype=open
 --
 -- pt2_single_take_3walls_off -- the pt2_single_take_3walls arena with the
 -- fast setup run off (PT2_FAST_SETUP=false), to compare. Same map and layout.
@@ -35,13 +35,12 @@
 -- brad. A shell that passes a wall's corner by a few wu can be called
 -- either way; the bot's tick log (playerN.jsonl) has the real shells.
 --
--- EXPECTED FAIL (Nov 18): the bot's first 4 shells hit wall 1 at (126,117).
--- The tank fires from (32701,31596) at 251.24 brad; the shells pass
--- (126.99,117.08), 2.5 wu inside the wall's square, so wall 1 stops them
--- until it is rubble. v2 tested the lane at aim 3 (251.70) and found it
--- clear; the finetune ends 0.46 brad off that. Fast setup's own test finds
--- no clear lane there. Pay this debt when v2 keeps its walls off the angle
--- the finetune really ends on (awaits Andrew).
+-- WAS EXPECTED FAIL (Nov 18): the bot's first 4 shells hit wall 1 at
+-- (126,117), one square south of A: v2 tested the lane at aim 3 and the
+-- finetune ended 0.46 brad off it. 2026-12-18 on #664 (6b54e846b) the
+-- walls go up at (126,120), (126,121) and (126,122), four squares south
+-- of A, and no shell hits them: A ours t=3032, shells 15: A 14 wall 0. The
+-- expect=fail mark was removed.
 --
 -- pt2_single_take_3walls_off is the same arena with PT2_FAST_SETUP off.
 -- 2026-11-18.
