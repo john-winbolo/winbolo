@@ -71,6 +71,8 @@ check("inf 50 -> x1 (above 50 only)", G.influence_mult_at(30, 30) == 1.0)
 check("inf 0 -> x1", G.influence_mult_at(40, 40) == 1.0)
 
 print("neutral own ground factor")
+local NEAR_ON = C.NEUTRAL_NEAR_ENEMY_ONLY
+C.NEUTRAL_NEAR_ENEMY_ONLY = false  -- the old rule below
 local NP = { owner = "neutral", health = 15, mx = 10, my = 10 }
 check("neutral live, inf 80 -> 0.75", G.neutral_own_ground_mult(NP, 80) == 0.75)
 check("neutral live, inf 50 -> 1", G.neutral_own_ground_mult(NP, 50) == 1.0)
@@ -96,6 +98,35 @@ C.NEUTRAL_FACTOR_ANYWHERE = ANY
 C.NEUTRAL_PILL_OWN_GROUND_FACTOR = 1.0
 check("knob 1.0 -> 1", G.neutral_own_ground_mult(NP, 80) == 1.0)
 set_knobs(DEFAULTS)
+C.NEUTRAL_NEAR_ENEMY_ONLY = NEAR_ON
+
+print("NEUTRAL_NEAR_ENEMY_ONLY (Andrew 2026-12-18)")
+check("knob default true", C.NEUTRAL_NEAR_ENEMY_ONLY == true)
+check("factor 0.95", C.NEUTRAL_NEAR_ENEMY_FACTOR == 0.95)
+do
+  local N = { owner = "neutral", health = 15, mx = 10, my = 10 }
+  local H8 = { owner = "hostile", health = 15, mx = 18, my = 10 }   -- 8 squares
+  local H9 = { owner = "hostile", health = 15, mx = 19, my = 10 }   -- 9 squares
+  local Hdead = { owner = "hostile", health = 0, mx = 12, my = 10 }
+  local F = { owner = "friendly", health = 15, mx = 11, my = 10 }
+  local N2 = { owner = "neutral", health = 15, mx = 11, my = 11 }
+  check("hostile at 8 -> 0.95", G.neutral_own_ground_mult(N, 80, nil, { N, H8 }) == 0.95)
+  check("hostile at 9 -> 1", G.neutral_own_ground_mult(N, 80, nil, { N, H9 }) == 1.0)
+  check("dead hostile -> 1", G.neutral_own_ground_mult(N, 80, nil, { N, Hdead }) == 1.0)
+  check("friendly / neutral only -> 1", G.neutral_own_ground_mult(N, 80, nil, { N, F, N2 }) == 1.0)
+  check("no pills given -> 1", G.neutral_own_ground_mult(N, 80, nil, nil) == 1.0)
+  check("ground gate still applies (inf -80, bases stamp) -> 1",
+    G.neutral_own_ground_mult(N, -80, true, { N, H8 }) == 1.0)
+  check("anywhere: bases off, inf -80, hostile near -> 0.95",
+    G.neutral_own_ground_mult(N, -80, false, { N, H8 }) == 0.95)
+  check("hostile pill itself -> 1", G.neutral_own_ground_mult(H8, 80, nil, { N, H8 }) == 1.0)
+  C.NEUTRAL_NEAR_ENEMY_ONLY = false
+  check("knob off: no hostile -> 0.75 (old)", G.neutral_own_ground_mult(N, 80, nil, { N }) == 0.75)
+  C.NEUTRAL_NEAR_ENEMY_ONLY = NEAR_ON
+  local mast, keel = C.PRESETS and C.PRESETS.mast, C.PRESETS and C.PRESETS.keel
+  if mast then check("mast preset false", mast.NEUTRAL_NEAR_ENEMY_ONLY == false) end
+  if keel then check("keel preset false", keel.NEUTRAL_NEAR_ENEMY_ONLY == false) end
+end
 
 print("phase weight (same formula as before)")
 -- middle: attack_pill 0.6, fall-off 30 squares. Tank at (100,100).
