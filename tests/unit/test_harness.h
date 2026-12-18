@@ -1050,6 +1050,8 @@ int run_brain_pack_one_changed(void);
 int run_brain_pack_bad_hash(void);
 int run_brain_pack_old_peer(void);
 int run_brain_pack_session(void);
+int run_brain_pack_two_transfers(void);
+int run_brain_pack_progress_notes(void);
 /* The guards on the Bot Host inside a client (test_bot_host_security.c). */
 int run_bot_host_official_no_files(void);
 int run_bot_host_token_allow_list(void);
@@ -1990,6 +1992,8 @@ int run_bothost_rec_upload_keeps_files(void);
 int run_bothost_rec_lowdisk_keeps_files(void);
 int run_bothost_rec_pool_raw_flag(void);
 int run_bothost_rec_hold_keeps_place(void);
+int run_bothost_rec_small_upload_done_after_bytes(void);
+int run_bothost_rec_clear_once_per_run(void);
 int run_brainrec_host_path_checks(void);
 int run_brainrec_dir_lock_orders_merge_and_gzip(void);
 int run_brainrec_host_make_absolute(void);
