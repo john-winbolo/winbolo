@@ -25,7 +25,7 @@
 -- 2.2 tiles from it as the take's weapon.) The script also puts a spare
 -- own pill into the tank, and at engine tick 600 kills our middle front
 -- pill (armour 0). The bot picks it up (builder pickup of a dead own
--- pill). Once our tank is 2+ squares off that tile, the script adds an ENEMY pill
+-- pill). In the pickup callback itself (same tick) the script adds an ENEMY pill
 -- (seat 3, armour 15) on the exact tile our pill left.
 --
 -- Counted: where the killed pill is put down, its Euclidean distance to the
@@ -72,7 +72,14 @@ function on_pill_picked_up(g, n, p, scripted)
   if own and sq then A.left[n] = { sq[1], sq[2], g.tick() } end
   if n == KILL_N and not A.kill_pick_t then
     A.kill_pick_t = g.tick()
-    if sq then A.enemy_due = { sq[1], sq[2] } end
+    -- Andrew 2026-12-18: the enemy pill appears the moment ours is picked
+    -- up (same tick, before the bot picks where to put it).
+    if sq then
+      local en, code = g.add_pill(sq[1], sq[2], ENEMY, 15)
+      A.enemy_n, A.enemy_sq = en, { sq[1], sq[2] }
+      g.log(string.format("INFGHOSTYLD_ENEMY_PILL t=%d pill#%s at (%d,%d) owner=%d armour=15 %s",
+        g.tick(), tostring(en), sq[1], sq[2], ENEMY, tostring(code or "")))
+    end
   end
 end
 
@@ -124,11 +131,7 @@ function on_tick(g, tick)
     g.log(string.format("INFGHOSTYLD_ARENA stocked t=%d", tick))
     return
   end
-  -- Andrew 2026-12-18: let our tank drive fully off the old square before
-  -- the enemy pill appears there (it used to appear the tick after pickup,
-  -- with our tank still on the square).
-  if A.enemy_due and not A.enemy_n and t and not t.dead
-     and math.max(math.abs(t.mx - A.enemy_due[1]), math.abs(t.my - A.enemy_due[2])) >= 2 then
+  if A.enemy_due and not A.enemy_n then
     local e = A.enemy_due
     A.enemy_due = false
     local en, code = g.add_pill(e[1], e[2], ENEMY, 15)
