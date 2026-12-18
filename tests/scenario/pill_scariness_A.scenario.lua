@@ -3,16 +3,10 @@
 --
 -- GATE: ticks=6200 bots=0 ai=yesfull gametype=open limit=20
 --
--- MEASURED 2026-09-15 on main's GoalHunter, at the driver's own seed,
--- budget and pin.  A5 holds: the bot does go and fetch the free body rather
--- than park on watch.  A4 does not: our pill still ends the run at 3 of 15,
--- so leaving is no longer enough to keep it healthy on this ground.  The pin
--- is landing -- the same arena with the cfg token dropped finishes at 6 of 15
--- instead of 3 -- so this is the bot's behaviour and not a lost knob.  What
--- it would take to repay: find out whether the bot is coming back into the
--- neutral's range after the fetch, which needs the goal trace the driver had
--- and a scenario has not.
--- GATE: expect=fail A5 holds (the free body is collected) but A4 does not: our pill ends at 3 of 15, under the healthy line of 10
+-- MEASURED 2026-09-15 on main's GoalHunter: A5 held (the free body was
+-- collected) but A4 did not (our pill ended at 3 of 15), so the arena was
+-- marked expect=fail. 2026-12-18 on #664 (f98dd5143) it passes: our pill
+-- ends at 14 of 15 and the free body is collected. The mark was removed.
 --
 -- Three jobs.
 --
