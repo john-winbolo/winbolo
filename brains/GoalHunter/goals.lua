@@ -20504,12 +20504,34 @@ end
 -- cpathfinder.inf_use_bases answer (state._inf_ub); false = bases no longer
 -- stamp, and the factor applies at any influence. nil = not known: the old
 -- influence > 50 test.
-function M.neutral_own_ground_mult(pill, inf, use_bases)
+-- NEUTRAL_NEAR_ENEMY_ONLY: is a live hostile pill within PILL_FIRE_RANGE
+-- (euclidean, square centres) of the neutral pill? pills = world.pills.
+function M.neutral_near_enemy(pill, pills)
+  if not pill or not pills then return false end
+  local r = C.PILL_FIRE_RANGE or 8
+  local r2 = r * r
+  for _, q in pairs(pills) do
+    if q ~= pill and q.owner == "hostile" and (q.health or 0) > 0 and not q.in_tank
+       and q.mx and q.my then
+      local dx, dy = q.mx - pill.mx, q.my - pill.my
+      if dx * dx + dy * dy <= r2 then return true end
+    end
+  end
+  return false
+end
+
+function M.neutral_own_ground_mult(pill, inf, use_bases, pills)
   local f = C.NEUTRAL_PILL_OWN_GROUND_FACTOR or 1.0
   if f == 1.0 or not pill then return 1.0 end
   if pill.owner == "neutral" and (pill.health or 0) > 0 then
-    if (inf or 0) > 50 then return f end
-    if C.NEUTRAL_FACTOR_ANYWHERE and use_bases == false then return f end
+    local hit = (inf or 0) > 50
+      or (C.NEUTRAL_FACTOR_ANYWHERE and use_bases == false)
+    if not hit then return 1.0 end
+    if C.NEUTRAL_NEAR_ENEMY_ONLY then
+      if not M.neutral_near_enemy(pill, pills) then return 1.0 end
+      return C.NEUTRAL_NEAR_ENEMY_FACTOR or 0.95
+    end
+    return f
   end
   return 1.0
 end
@@ -20531,7 +20553,8 @@ function M.pool6_pick_factors(state, info, mx, my, pill, phase_weights)
     local m
     m, inf = M.influence_mult_at(mx, my)
     if with_f then im = m end
-    nm = M.neutral_own_ground_mult(pill, inf, state._inf_ub)
+    nm = M.neutral_own_ground_mult(pill, inf, state._inf_ub,
+      state.world and state.world.pills)
   end
   return pw, im, nm, inf
 end
@@ -25137,7 +25160,8 @@ local function goal_selection(state, world, info, quiet)
           -- (attack_pill row, the bot's own pill record) costs x0.75 more, on
           -- top of the x0.5. Its own multiplier, so the breakdown shows it.
           if c.goal.kind == "attack_pill" then
-            local nm = M.neutral_own_ground_mult(c._pill, inf, state._inf_ub)
+            local nm = M.neutral_own_ground_mult(c._pill, inf, state._inf_ub,
+              world and world.pills)
             if nm ~= 1.0 then
               c.cost = c.cost * nm
               c._neutral_mult = nm
