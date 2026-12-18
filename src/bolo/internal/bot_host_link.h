@@ -931,6 +931,23 @@ void botHostOverCount(const BotHostPlaceHost *raw, int n, int serverSlots,
  * 11: 4). serverSlots < 0 (not known yet): what it offers. */
 int botHostChildSlots(int offered, int serverSlots);
 
+/* ---- -nolocalbots ------------------------------------------------------
+ *
+ * With -nolocalbots the server's computer runs no bot brain: a bot runs on
+ * a Bot Host on another computer, or waits with no brain for one to take
+ * it (botManagerIsWaitingHost).
+ *
+ * NoLocalRoom: how many more bots the Bot Hosts can take. For each of the
+ *   n hosts, slots[i] is the bots it may be given now (after its row's
+ *   override, its same-computer group and its live limit), bots[i] the
+ *   bots given to it (offered, bound or running), and open[i] false for a
+ *   host that may be given none (not connected, the server's own child,
+ *   sitting out the game). waiting is the bots that wait for a host now:
+ *   they take that room first. The free slots of the open hosts, less
+ *   waiting; never below 0. */
+int botHostNoLocalRoom(const int *slots, const int *bots, const bool *open,
+                       int n, int waiting);
+
 /* ---- The lobby's wait for a Bot Host's brain files --------------------- */
 
 /* While a Bot Host gets the server's brain files the lobby waits for it

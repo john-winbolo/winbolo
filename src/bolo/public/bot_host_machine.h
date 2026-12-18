@@ -93,6 +93,10 @@ void botHostMachineStep(const BotHostMachineIn *in, int n,
 /* The slots a host may be given: 0 while its group is not known, 0 when
  * its group gives it 0, else offered (after the override). */
 int botHostMachineSlots(bool known, const BotHostMachineOut *m, int offered);
+/* -nolocalbots: every host found on the server's computer (kind SERVER),
+ * a listed host too, gets 0 slots and counts 0. Returns how many of the n
+ * hosts it set to 0 that had slots before. */
+int botHostMachineNoLocal(BotHostMachineOut *out, int n);
 /* True when a host that answered an earlier salt round and not this one
  * keeps what that answer gave it. before: its group from its last answer;
  * now: its group from this round; otherHere: the host before->other names

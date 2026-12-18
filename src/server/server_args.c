@@ -303,3 +303,22 @@ bool serverArgsApplySetting(ServerSim *sim, const char *arg,
     serverArgsSay(say, ctx, "Setting %s:%s = %s%s", file, id, shown, how);
     return true;
 }
+
+bool serverArgsNoLocalBotsCapacity(int capacity, int *out) {
+    if (capacity > 0) return false;
+    if (out != NULL) *out = 0;
+    return true;
+}
+
+bool serverArgsNoLocalBotsWait(const char *text, uint32_t *msOut) {
+    long secs = 0;
+    const char *p = text;
+    if (p == NULL || *p == '\0') return false;
+    for (; *p != '\0'; p++) {
+        if (*p < '0' || *p > '9') return false;
+        secs = secs * 10 + (*p - '0');
+        if (secs > SERVER_NO_LOCAL_BOTS_WAIT_MAX_SECS) return false;
+    }
+    if (msOut != NULL) *msOut = (uint32_t)secs * 1000u;
+    return true;
+}

@@ -140,6 +140,24 @@ static ServerSim *botHostSim = NULL;
 /* Counts one give-back of seat s this game (defined below). */
 static void botSeatGivenBack(ServerSim *sim, int s);
 
+/* -nolocalbots (transport_udp.h): no bot runs on the server's computer. */
+static bool botHostNoLocal = false;
+/* With -nolocalbots, why each seat waits for a Bot Host, for the line when
+ * it is dropped; empty for a seat that has had no host. */
+static char botSeatWaitWhy[MAX_TANKS][80];
+/* With -nolocalbots, a seat whose bot connection could not be registered is
+ * not offered again before this tick (0: no wait). */
+static uint32_t botSeatHeldRetryTick[MAX_TANKS];
+#define BOT_NO_LOCAL_RETRY_TICKS 250
+/* The bots that waited for a Bot Host at the last line about them. */
+static int botHostWaitingLogged = 0;
+/* With -nolocalbots, why seat s waits for a Bot Host now (defined below). */
+static void botSeatWaitNote(int s, const char *fmt, const char *a,
+                            const char *b);
+/* A newswire line for every player (defined below). */
+static void botHostTellAll(ServerSim *sim, langid id, int argCount,
+                           const char *const args[]);
+
 /* The overrun check of the placement (botHostOvrProbeAll), one state per
  * place in the host table: 0 the server, h + 1 Bot Host h. */
 static BotHostOverrunCfg   botHostOvrCfg;
@@ -1107,6 +1125,9 @@ static void botHostMachineUpdate(void) {
         botHostMachine[h].zero = false;
         botHostMachineKnown[h] = true;
     }
+    /* -nolocalbots: a host on the server's computer, a listed host too,
+     * runs no bot. */
+    if (botHostNoLocal) botHostMachineNoLocal(botHostMachine, MAX_BOT_HOSTS);
     if (!waiting) botHostMachineLog();
 }
 
@@ -1164,7 +1185,10 @@ static void botHostUpdateGameBotLimit(ServerSim *sim) {
         }
     }
     serverCap = serverSimGetHostBotCapacity(sim);
-    if (serverCap >= 0 && botHostOverrunDynamic(&botHostOvr[0], cfg) &&
+    if (botHostNoLocal) {
+        /* -nolocalbots: the server runs no bot, dynamic slots or not. */
+        serverCap = 0;
+    } else if (serverCap >= 0 && botHostOverrunDynamic(&botHostOvr[0], cfg) &&
         botHostOvr[0].limit > serverCap) {
         /* The server's live limit went above its slots. */
         serverCap = botHostOvr[0].limit;
@@ -2017,11 +2041,21 @@ static void botHostOnControl(int h, const uint8_t *msg, uint16_t len) {
             if (seat->state == BOT_SEAT_PENDING && seat->host == h &&
                 seat->gen == evt.u.botHostSlots.refuseGen) {
                 /* Another server took the host's last slot first. The seat
-                 * stays in-process; it may go to a host again when one has
-                 * a free slot. */
-                fprintf(stderr, "[bothost] bot %d: Bot Host \"%s\" is full "
-                                "(another server was first); it stays "
-                                "in-process\n", (int)rs, hc->name);
+                 * stays in-process (with -nolocalbots it waits for a Bot
+                 * Host); it may go to a host again when one has a free
+                 * slot. */
+                if (botHostNoLocal) {
+                    fprintf(stderr, "[bothost] bot %d: Bot Host \"%s\" is "
+                                    "full (another server was first); it "
+                                    "waits for a Bot Host\n",
+                            (int)rs, hc->name);
+                    botSeatWaitNote(rs, "Bot Host \"%s\" was full%s",
+                                    hc->name, "");
+                } else {
+                    fprintf(stderr, "[bothost] bot %d: Bot Host \"%s\" is "
+                                    "full (another server was first); it "
+                                    "stays in-process\n", (int)rs, hc->name);
+                }
                 botSeatReset(rs, false);
             }
         }
@@ -3156,6 +3190,10 @@ static void botSeatReset(int s, bool noReturn) {
 static void botSeatGivenBack(ServerSim *sim, int s) {
     BotHostSeat *seat = &udpServer.botSeats[s];
     uint32_t starts = sim != NULL ? botManagerGameStarts(sim) : 0u;
+    /* -nolocalbots: no brain is built on the server for it, so there is
+     * nothing to count: it waits for a Bot Host, however often it came
+     * back (botSeatLocalOfferable). */
+    if (botHostNoLocal) return;
     if (seat->giveBackStarts != starts) {
         seat->giveBackStarts = starts;
         seat->giveBacks = 0;
@@ -3209,6 +3247,22 @@ static bool botHostDsChildAway(void) {
     return dsChildLostGame || dsChildDropped;
 }
 
+/* No brain may be built in the server's process now: never with
+ * -nolocalbots, else while the server's own child is away. A seat that
+ * leaves a host then waits for a Bot Host with no brain, and the placement
+ * moves no bot to the server. */
+static bool botHostNoBrainHere(void) {
+    return botHostNoLocal || botHostDsChildAway();
+}
+
+/* With -nolocalbots, why seat s waits for a Bot Host now. */
+static void botSeatWaitNote(int s, const char *fmt, const char *a,
+                            const char *b) {
+    if (!botHostNoLocal || s < 0 || s >= MAX_TANKS) return;
+    SDL_snprintf(botSeatWaitWhy[s], sizeof(botSeatWaitWhy[s]), fmt,
+                 a != NULL ? a : "", b != NULL ? b : "");
+}
+
 /* Each service pass: the dropped child counts as back once it is linked
  * and holds the current brain files. */
 static void botHostDsChildBackStep(void) {
@@ -3223,9 +3277,10 @@ static void botHostDsChildBackStep(void) {
     }
 }
 
-/* A seat leaves its host. hold: the server's own child is away
- * (botHostDsChildAway), or the host was that child: no brain is built here
- * (botManagerHoldRemote), and the seat may go to a host again at once.
+/* A seat leaves its host. hold: no brain may be built in the server's
+ * process (botHostNoBrainHere), or the host was the server's own child: no
+ * brain is built here (botManagerHoldRemote), and the seat may go to a host
+ * again at once.
  * Otherwise its brain comes back in-process. */
 static void botSeatLeaveHost(ServerSim *sim, int s, const char *why,
                              bool tellHost, bool hold) {
@@ -3243,11 +3298,20 @@ static void botSeatLeaveHost(ServerSim *sim, int s, const char *why,
     wasRemote = botManagerIsRemote(sim, (BYTE)s);
     if (tellHost) botSeatSendUnassign(s);
     if (hold && (wasRemote || botManagerIsWaitingHost(sim, (BYTE)s))) {
-        fprintf(stderr, "[bothost] bot %d \"%s\" held with no brain, its "
-                        "tank braking, until a Bot Host takes it: Bot Host "
-                        "\"%s\" lost (%s, game tick %u)\n",
-                s, botSeatName(sim, s), hostName, why,
-                (unsigned)serverSimGetTick(sim));
+        if (botHostNoLocal) {
+            fprintf(stderr, "[bothost] bot %d \"%s\" waits for a Bot Host "
+                            "with no brain, its tank braking: it left Bot "
+                            "Host \"%s\" (%s, game tick %u)\n",
+                    s, botSeatName(sim, s), hostName, why,
+                    (unsigned)serverSimGetTick(sim));
+            botSeatWaitNote(s, "%s, Bot Host \"%s\"", why, hostName);
+        } else {
+            fprintf(stderr, "[bothost] bot %d \"%s\" held with no brain, its "
+                            "tank braking, until a Bot Host takes it: Bot "
+                            "Host \"%s\" lost (%s, game tick %u)\n",
+                    s, botSeatName(sim, s), hostName, why,
+                    (unsigned)serverSimGetTick(sim));
+        }
         WB_LOG_INFO(WB_LOG_CAT_NET,
                     "[bothost] bot %d held from Bot Host \"%s\" (%s)",
                     s, hostName, why);
@@ -3282,10 +3346,11 @@ static void botSeatLeaveHost(ServerSim *sim, int s, const char *why,
 /* Every way off a host but the server's own child dropping
  * (botHostDrop). While the child is away the seat waits for a Bot Host
  * with no brain, so a brain that may have ended the child is not built in
- * the server's process. */
+ * the server's process. With -nolocalbots it waits the same way, always
+ * (botHostNoBrainHere). */
 static void botSeatFallBack(ServerSim *sim, int s, const char *why,
                             bool tellHost) {
-    botSeatLeaveHost(sim, s, why, tellHost, botHostDsChildAway());
+    botSeatLeaveHost(sim, s, why, tellHost, botHostNoBrainHere());
 }
 
 void serverBotSlotLost(ServerSim *sim, int slot, const char *why) {
@@ -3312,9 +3377,10 @@ static void botHostDrop(ServerSim *sim, int h, const char *why) {
      * (botHostPlaceHeld); none is built in the server's process. A child
      * the server no longer wants (it cannot start) gives its bots back
      * in-process. The bots of another host that leaves while the child is
-     * away are held the same way. */
+     * away are held the same way, and so are the bots of any host that
+     * leaves with -nolocalbots. */
     hold = (hc->localChild && udpServer.dsChildWanted) ||
-           botHostDsChildAway();
+           botHostNoBrainHere();
     for (s = 0; s < MAX_TANKS; s++) {
         if (udpServer.botSeats[s].state != BOT_SEAT_LOCAL &&
             udpServer.botSeats[s].host == h) {
@@ -4078,7 +4144,16 @@ void serverBindBotSlot(ServerSim *sim, const BoloAddr *fromAddr,
                     "subscriber table full", s);
         botSeatFallBack(sim, s, "its connection could not be registered",
                         true);
-        if (botManagerIsWaitingHost(sim, (BYTE)s)) {
+        if (botHostNoLocal) {
+            /* -nolocalbots: it waits for a Bot Host, as any bot with none
+             * does, and is not offered again for a few seconds, so it is
+             * not refused again each tick. */
+            botSeatHeldRetryTick[s] =
+                (udpServer.tickCount + BOT_NO_LOCAL_RETRY_TICKS) | 1u;
+            fprintf(stderr, "[bothost] bot %d \"%s\" waits for a Bot Host: "
+                            "its connection could not be registered\n",
+                    s, botSeatName(sim, s));
+        } else if (botManagerIsWaitingHost(sim, (BYTE)s)) {
             /* The server's own child is away, so the seat waits for a Bot
              * Host and would be offered again at once, and refused again,
              * each tick (botHostPlaceHeld). It leaves the game instead,
@@ -4313,7 +4388,7 @@ static bool botHookHostName(void *ctx, BYTE seat, char *out, size_t cap) {
  * brain is not built here for the park. */
 static bool botHookNoBrainHere(void *ctx) {
     (void)ctx;
-    return botHostDsChildAway();
+    return botHostNoBrainHere();
 }
 
 /* The bot manager's hooks for the seats on Bot Hosts. */
@@ -4600,13 +4675,74 @@ static void botHostWaitingSeatLeave(ServerSim *sim, int s) {
     }
 }
 
+/* -nolocalbots, each service pass, at a safe point (not inside the bot
+ * manager's hooks or the input path): in a running game that is not
+ * paused, a seat that has waited -nolocalbots-wait for a Bot Host
+ * (botManagerNoLocalWaitedTooLong) is dropped from the game as a lobby
+ * Remove does, or a scenario's own seat goes back to being held, and the
+ * players are told. In the lobby a seat waits with no limit. Then one
+ * console line when the number of waiting bots changes. */
+static void botHostNoLocalDropStep(ServerSim *sim) {
+    int s, waiting = 0;
+    bool counting = serverSimGetState(sim) == serverStateRunning &&
+                    !serverSimIsGamePaused(sim) &&
+                    !serverSimAreBotsPaused(sim);
+    unsigned secs = (unsigned)(botManagerNoLocalWaitMs() / 1000u);
+    for (s = 0; s < MAX_TANKS; s++) {
+        char name[sizeof(botSeatNames[0])];
+        const char *why;
+        const char *args[1];
+        const LobbyPlayer *lp;
+        if (udpServer.botSeats[s].state != BOT_SEAT_LOCAL ||
+            !botManagerIsWaitingHost(sim, (BYTE)s)) {
+            continue;
+        }
+        if (!counting || !botManagerNoLocalWaitedTooLong(sim, (BYTE)s)) {
+            waiting++;
+            continue;
+        }
+        SDL_strlcpy(name, botSeatName(sim, s), sizeof(name));
+        why = botSeatWaitWhy[s][0] != '\0' ? botSeatWaitWhy[s]
+                                           : "it has had no Bot Host";
+        fprintf(stderr, "[bothost] bot %d \"%s\" dropped: no Bot Host took "
+                        "it within %u s and -nolocalbots is set (%s)\n",
+                s, name, secs, why);
+        WB_LOG_INFO(WB_LOG_CAT_NET, "[bothost] bot %d dropped: no Bot Host "
+                    "took it within %u s and -nolocalbots is set (%s)",
+                    s, secs, why);
+        botSeatWaitWhy[s][0] = '\0';
+        botSeatHeldRetryTick[s] = 0;
+        lp = serverSimGetLobbyPlayer(sim, (BYTE)s);
+        if (lp != NULL && lp->keepSeat) {
+            /* A seat the scenario owns goes back to being held, as the
+               scenario takes its bots out: the scenario fields it again. */
+            serverSimUnfieldBot(sim, (BYTE)s);
+        } else {
+            serverSimRemoveBot(sim, (BYTE)s);
+        }
+        args[0] = name;
+        botHostTellAll(sim, STR_BOTHOST_NO_LOCAL_DROPPED, 1, args);
+    }
+    if (waiting != botHostWaitingLogged) {
+        botHostWaitingLogged = waiting;
+        fprintf(stderr, "[bothost] %d bot%s wait%s for a Bot Host "
+                        "(-nolocalbots)\n", waiting, waiting == 1 ? "" : "s",
+                waiting == 1 ? "s" : "");
+    }
+}
+
 /* A seat still waiting for a Bot Host leaves the game, as a client that is
  * gone does, while the child is lost for the game, or once it has waited
  * BOT_WAIT_HOST_MAX_MS in a running game (botManagerWaitedTooLong). A seat
- * another host took or is taking stays: an offer ends first. */
+ * another host took or is taking stays: an offer ends first. With
+ * -nolocalbots botHostNoLocalDropStep decides instead. */
 static void botHostRemoveWaitingSeats(ServerSim *sim) {
     int s;
     if (sim == NULL) return;
+    if (botHostNoLocal) {
+        botHostNoLocalDropStep(sim);
+        return;
+    }
     for (s = 0; s < MAX_TANKS; s++) {
         if (udpServer.botSeats[s].state != BOT_SEAT_LOCAL ||
             !botManagerIsWaitingHost(sim, (BYTE)s)) {
@@ -4977,6 +5113,9 @@ void serverBotHostsReset(void) {
     udpServer.botHostLastState = -1;
     dsChildLostGame = false;
     dsChildDropped = false;
+    memset(botSeatWaitWhy, 0, sizeof(botSeatWaitWhy));
+    memset(botSeatHeldRetryTick, 0, sizeof(botSeatHeldRetryTick));
+    botHostWaitingLogged = 0;
 }
 
 /* ── Per-tick service ──────────────────────────────────────────────────── */
@@ -5082,6 +5221,14 @@ static void botHostPump(int h) {
  * brains, or the last one known, or the default for this machine (logical
  * cores - 1). */
 static int botHostServerSlots(ServerSim *sim) {
+    if (botHostNoLocal) {
+        if (botHostSrvSlots.logged != 0) {
+            botHostSrvSlots.logged = 0;
+            fprintf(stderr, "[bothost] the server counts as a host with 0 "
+                    "slots (-nolocalbots)\n");
+        }
+        return 0;
+    }
     if (!botHostSrvSlots.polled ||
         udpServer.tickCount - botHostSrvSlots.lastTick >=
             BOT_HOST_CAP_POLL_TICKS) {
@@ -5172,8 +5319,8 @@ static bool botSeatLocalOfferable(ServerSim *sim, int s) {
     const char *path;
     char brainName[BOT_HOST_BRAIN_NAME_LEN];
     if (seat->state != BOT_SEAT_LOCAL) return false;
-    /* A seat that waits for a host after the server's child was lost may
-     * go at once, however often it came back. */
+    /* A seat that waits for a host (the server's child was lost, or
+     * -nolocalbots) may go at once, however often it came back. */
     if (seat->noReturn && !botManagerIsWaitingHost(sim, (BYTE)s)) {
         return false;
     }
@@ -5667,6 +5814,7 @@ static void botHostDynSetup(BotHostPlaceHost *hosts, int gameBots) {
         ceil = botHostDynMachineMax;
     }
     if (ceil > MAX_TANKS) ceil = MAX_TANKS;
+    if (botHostNoLocal) ceil = 0;   /* the server's limit stays 0 */
     if (ceil < cap) ceil = cap;
     botHostDynOldCeil[0] = ceil;
     botHostDynChosen[0] = capOn ? cap : ceil;
@@ -5889,6 +6037,9 @@ static bool botHostOvrProbeAll(ServerSim *sim, const BotHostPlaceHost *raw,
 
         memset(rep, 0, sizeof(*rep));
         if (i > 0 && !udpServer.botHosts[i - 1].connected) continue;
+        /* -nolocalbots: the server thinks for no bot, so it has no rate,
+         * no limit to raise and no bot to give. */
+        if (i == 0 && botHostNoLocal) continue;
         if (recOn && !botHostRecHostSent[i]) botHostRecHost(i);
 
         memset(&in, 0, sizeof(in));
@@ -6294,6 +6445,12 @@ void transportUdpServerSetBotHostSpreadEven(bool on) {
 
 void transportUdpServerSetBotHostEnforceServerLimit(bool on) {
     botHostEnforceServerLimit = on;
+    if (botHostNoLocal) {
+        fprintf(stderr, "[bothost] placement: the server takes no bot "
+                        "(-nolocalbots), whatever "
+                        "-bothost-enforce-server-limit says\n");
+        return;
+    }
     fprintf(stderr, "[bothost] placement: the server's bot limit "
                     "(-bothost-enforce-server-limit %d): %s\n", on ? 1 : 0,
             on ? "no bot is placed on the server past its own slots; with "
@@ -6554,6 +6711,14 @@ static bool botHostPlaceHeld(ServerSim *sim, const BotHostPlaceHost *hosts) {
     for (s = 0; s < MAX_TANKS; s++) {
         if (!botManagerIsWaitingHost(sim, (BYTE)s)) continue;
         if (!botSeatLocalOfferable(sim, s)) continue;
+        /* -nolocalbots: a seat whose connection could not be registered
+         * waits a few seconds before it is offered again. */
+        if (botSeatHeldRetryTick[s] != 0) {
+            if ((int32_t)(udpServer.tickCount - botSeatHeldRetryTick[s]) < 0) {
+                continue;
+            }
+            botSeatHeldRetryTick[s] = 0;
+        }
         for (pass = 0; pass < 2; pass++) {
             for (h = 0; h < MAX_BOT_HOSTS; h++) {
                 const BotHostConn *hc = &udpServer.botHosts[h];
@@ -6641,7 +6806,7 @@ static void botHostPlaceStep(ServerSim *sim, ServerState st) {
      * process: a host over its slots keeps its bot until the child or
      * another host has room. */
     botHostDsChildBackStep();
-    hosts[0].open = !botHostDsChildAway();
+    hosts[0].open = !botHostNoBrainHere();
     hosts[0].unlimited = true;
     /* -bothost-enforce-server-limit: no bot past its slots after all. Not
      * with the server's own child linked: then the server's process is not
@@ -6661,6 +6826,8 @@ static void botHostPlaceStep(ServerSim *sim, ServerState st) {
         if (!serverSimIsBot(sim, (BYTE)s)) {
             botHostTrailClear(&botHostTrail, s);
             botSeatFitForget(s);
+            botSeatWaitWhy[s][0] = '\0';
+            botSeatHeldRetryTick[s] = 0;
         }
         if (seat->state == BOT_SEAT_PENDING) anyPending = true;
         if (seat->state == BOT_SEAT_LOCAL) {
@@ -6793,7 +6960,9 @@ static void botHostPlaceStep(ServerSim *sim, ServerState st) {
     /* While the game runs, which places run their bots badly. In the lobby
      * no bot thinks, so every place counts as good there. */
     if (running) botHostPlaceMarkBad(hosts, badWhy, badShort, badRate);
-    if (botHostEnforceServerLimit) {
+    /* -nolocalbots: the server runs no bot, so it is never over its
+     * slots. */
+    if (botHostEnforceServerLimit && !botHostNoLocal) {
         botHostOverStep(sim, raw, hosts, anyPending);
     }
     /* Seats held after the server's child was lost go before any spread
@@ -6971,6 +7140,13 @@ static void botHostUpdateFloors(ServerSim *sim) {
         botHostFloor[0] = botHostPlaceSlotFloor(one, 1 + MAX_BOT_HOSTS, 0);
         botHostFloorBots[0] = bots;
     }
+    /* -nolocalbots: the server runs no bot and its slots are locked at 0.
+     * A waiting bot has no brain anywhere and is no bot of the server's, so
+     * the server's floor is 0. */
+    if (botHostNoLocal) {
+        botHostFloor[0] = 0;
+        botHostFloorBots[0] = 0;
+    }
     serverSimSetServerBotSlotsFloor(sim, botHostFloor[0], botHostFloorBots[0]);
 }
 
@@ -7098,6 +7274,154 @@ bool serverBotHostLateBack(int h, bool inLobby) {
                     "(generation %u)\n",
             hc->name, (unsigned)hc->syncGen);
     return true;
+}
+
+void transportUdpServerSetNoLocalBots(bool on) {
+    botHostNoLocal = on;
+}
+
+bool transportUdpServerNoLocalBots(void) {
+    return botHostNoLocal;
+}
+
+/* The fit info (botSeatFitInfo) of the bot a lobby Add Bot would make now
+ * on team (0: the join rule's team): the lobby's brain, the lobby's AI
+ * setting, no init table, and the mode and difficulty the add gives it
+ * (serverSimApplyNewBotDefaults). False when the lobby's brain is not in
+ * the brain files, so no host may run the bot. */
+static bool botHostNewBotFitInfo(ServerSim *sim, int team,
+                                 BotSeatFitInfo *out) {
+    char brain[BOT_HOST_BRAIN_NAME_LEN];
+    char initArg[BOT_HOST_INIT_ARG_LEN];
+    const char *path = serverSimGetBotBrainPath(sim);
+    uint8_t mode = 0, level = BOT_DIFFICULTY_HARD;
+    if (path == NULL || path[0] == '\0') return false;
+    serverBotHostBrainName(path, brain, sizeof(brain));
+    out->brain = botHostManifestIndex(brain);
+    if (out->brain < 0) return false;
+    out->culled = serverSimGetBotAiType(sim) == aiYes;
+    (void)serverSimResolveNewBotConfig(sim, team, path, true, &mode, &level);
+    initArg[0] = '\0';
+    botInitArgAppendForBrainPath(initArg, sizeof(initArg), path, mode, level,
+                                 -1);
+    out->tokensAllowed = botHostInitArgAllowed(initArg);
+    return true;
+}
+
+/* -nolocalbots: whether Bot Host h may take a lobby bot for the Add Bot
+ * room count: connected, not the server's own child, not sitting out this
+ * game for late brain files, and holding the brain files or still getting
+ * them. A host without the files counts: they go to every host, with or
+ * without a bot in the game, and with no bot in the game nothing makes a
+ * host late, so asking for the files first would refuse the first Add Bot
+ * of every lobby. The bot waits until the files are in, as any waiting
+ * bot does. */
+static bool botHostNoLocalTakes(ServerSim *sim, int h) {
+    const BotHostConn *hc = &udpServer.botHosts[h];
+    return hc->connected && !hc->localChild && !botHostSkipsGame(sim, h);
+}
+
+/* -nolocalbots: whether Bot Host h may run a bot with fit info, as
+ * botSeatFitsHost answers it. Before the host holds the brain files the
+ * server does not know which brains its install holds: that part of the
+ * answer is taken as yes, and the rest (a player's computer and a full map
+ * view, the init tokens) is asked as usual. */
+static bool botHostNoLocalFits(const BotSeatFitInfo *info, int h) {
+    const BotHostConn *hc = &udpServer.botHosts[h];
+    BotHostSeatFit fit;
+    if (botHostSynced(h)) return botSeatFitsHost(info, h);
+    memset(&fit, 0, sizeof(fit));
+    fit.playerHost = hc->playerHost;
+    fit.officialOnly = botHostOfficialOnly(h);
+    fit.culled = info->culled;
+    fit.brainInPlace = true;
+    fit.tokensAllowed = info->tokensAllowed;
+    fit.fullMapOk = (hc->caps & BRAIN_PACK_CAP_FULL_MAP) != 0;
+    return botHostSeatMayRunOn(&fit);
+}
+
+int transportUdpServerNoLocalBotsRoom(ServerSim *sim, int team) {
+    const BotHostOverrunCfg *cfg;
+    BotSeatFitInfo newInfo, seatInfo[MAX_TANKS];
+    bool seatHave[MAX_TANKS];
+    BotHostDynCapPlace places[1 + MAX_BOT_HOSTS];
+    int extra[1 + MAX_BOT_HOSTS];
+    int slots[MAX_BOT_HOSTS], bots[MAX_BOT_HOSTS], h, s, waiting = 0;
+    bool open[MAX_BOT_HOSTS], fitsNew[MAX_BOT_HOSTS];
+    if (sim == NULL) return 0;
+    /* A bot whose brain is not in the brain files is never offered to a
+     * host (botSeatLocalOfferable). */
+    if (!botHostNewBotFitInfo(sim, team, &newInfo)) return 0;
+    cfg = botHostOvrConfig();
+    botHostOvrEnsure();
+    for (s = 0; s < MAX_TANKS; s++) {
+        seatHave[s] = serverSimIsBot(sim, (BYTE)s) &&
+                      (!udpServer.clients[s].connected ||
+                       udpServer.clients[s].botSlot);
+        if (seatHave[s]) botSeatFitInfo(sim, s, &seatInfo[s]);
+        if (udpServer.botSeats[s].state == BOT_SEAT_LOCAL &&
+            botManagerIsWaitingHost(sim, (BYTE)s)) {
+            waiting++;
+        }
+    }
+    /* The placement's table, as the next placement step builds it with the
+     * new bot in the game: each host's slots (0 while its computer is not
+     * known, and on the server's computer), and its row open when it may
+     * run one of the game's bots or the new one. */
+    memset(places, 0, sizeof(places));
+    places[0].open = false;   /* the server runs no bot */
+    places[0].bots = serverBotHostServerBots(sim);
+    places[0].fits = -1;
+    for (h = 0; h < MAX_BOT_HOSTS; h++) {
+        bool any = false;
+        open[h] = false;
+        fitsNew[h] = false;
+        slots[h] = 0;
+        bots[h] = 0;
+        places[h + 1].fits = -1;
+        if (!udpServer.botHosts[h].connected) continue;
+        slots[h] = botHostEffSlots(h);
+        bots[h] = botHostUsedSlots(h);
+        if (botHostNoLocalTakes(sim, h)) {
+            fitsNew[h] = botHostNoLocalFits(&newInfo, h);
+            any = fitsNew[h];
+            for (s = 0; s < MAX_TANKS && !any; s++) {
+                any = seatHave[s] && botHostNoLocalFits(&seatInfo[s], h);
+            }
+            open[h] = any;
+        }
+        places[h + 1].open = open[h];
+        places[h + 1].bots = bots[h];
+        places[h + 1].chosen = botHostDynChosen[h + 1];
+        places[h + 1].ceiling = botHostDynOldCeil[h + 1];
+        places[h + 1].fits = botHostOverrunFits(&botHostOvr[h + 1], cfg,
+                                                bots[h]);
+    }
+    /* Dynamic slots: the lobby fills each host up to its live limit, plus
+     * the bots it may take past its chosen limit (botHostDynCapExtras)
+     * when the game's bots, the new one with them, have no room under the
+     * chosen limits. */
+    memset(extra, 0, sizeof(extra));
+    if (cfg->dynamic && !botHostDynAboveLimit) {
+        (void)botHostDynCapExtra(places, 1 + MAX_BOT_HOSTS,
+                                 botHostGameBots(sim) + 1, extra);
+    }
+    for (h = 0; h < MAX_BOT_HOSTS; h++) {
+        if (!open[h]) continue;
+        if (botHostOverrunDynamic(&botHostOvr[h + 1], cfg)) {
+            int lim = botHostOverrunLimit(&botHostOvr[h + 1], slots[h]);
+            if (extra[h + 1] > 0) {
+                lim += extra[h + 1];
+                if (lim > botHostDynOldCeil[h + 1]) {
+                    lim = botHostDynOldCeil[h + 1];
+                }
+            }
+            slots[h] = lim;
+        }
+        /* Only a host that may run the new bot gives it room. */
+        if (!fitsNew[h]) open[h] = false;
+    }
+    return botHostNoLocalRoom(slots, bots, open, MAX_BOT_HOSTS, waiting);
 }
 
 void serverServiceBotHosts(ServerSim *sim) {
@@ -7251,9 +7575,19 @@ void serverServiceBotHosts(ServerSim *sim) {
             if (!udpServer.botHosts[seat->host].localChild &&
                 botHostPendingExpired(udpServer.tickCount, seat->sinceTick,
                                       SDL_GetTicks(), seat->sinceMs)) {
-                fprintf(stderr, "[bothost] bot %d: Bot Host \"%s\" did not "
-                                "connect it; it stays in-process\n",
-                        s, udpServer.botHosts[seat->host].name);
+                if (botHostNoLocal) {
+                    fprintf(stderr, "[bothost] bot %d: Bot Host \"%s\" did "
+                                    "not connect it; it waits for a Bot "
+                                    "Host\n",
+                            s, udpServer.botHosts[seat->host].name);
+                    botSeatWaitNote(s, "Bot Host \"%s\" did not connect "
+                                    "it%s",
+                                    udpServer.botHosts[seat->host].name, "");
+                } else {
+                    fprintf(stderr, "[bothost] bot %d: Bot Host \"%s\" did "
+                                    "not connect it; it stays in-process\n",
+                            s, udpServer.botHosts[seat->host].name);
+                }
                 botSeatSendUnassign(s);
                 {
                     uint64_t conn = udpServer.botHosts[seat->host].connId;

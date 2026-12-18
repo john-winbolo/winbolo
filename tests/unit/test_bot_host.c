@@ -2073,6 +2073,581 @@ int run_bot_host_floor_counts_child_with_server(void) {
     return 0;
 }
 
+/* ================================================================
+ * -nolocalbots: the server's computer runs no bot. A bot with no Bot Host
+ * waits with no brain (the waiting state of a lost child's bots), and in a
+ * running game one that no host takes within -nolocalbots-wait is dropped.
+ * ================================================================ */
+
+/* Turns -nolocalbots off: the transport's and the bot manager's switches,
+ * the wait back to its default, and the brain stub back to failing. */
+static void nlbOptionOff(void) {
+    transportUdpServerSetNoLocalBots(false);
+    botManagerSetNoLocalBrains(false);
+    botManagerSetNoLocalWaitMs(BOT_NO_LOCAL_WAIT_DEFAULT_MS);
+    ut_brain_stub_arm(false);
+}
+
+/* Bots 1 and 2 wait for a Bot Host; bots 3 and 4 think elsewhere (remote).
+ * No Bot Host is connected. waitMs: -nolocalbots-wait. The brain stub is
+ * on, so a build on the server would be counted. */
+static void bh_nl_setup(BhFixture *f, uint32_t waitMs) {
+    BrainSyncManifest *man = &udpServer.brainManifest;
+    BYTE b;
+    bh_place_setup(f, 4);
+    memset(&udpServer.botHosts[0], 0, sizeof(udpServer.botHosts[0]));
+    man->brainCount = 1;
+    SDL_strlcpy(man->brains[0].name, "GoalHunter", sizeof(man->brains[0].name));
+    serverSimSetBotBrainPath(f->sim, "brains/GoalHunter/init.lua");
+    for (b = 1; b <= 4; b++) {
+        BotContext *bot = &f->sim->botMgr.bots[b];
+        SDL_strlcpy(bot->brainPath, "brains/GoalHunter/init.lua",
+                    sizeof(bot->brainPath));
+        bot->playerNum = b;
+        memset(&udpServer.clients[b], 0, sizeof(udpServer.clients[b]));
+        udpServer.clients[b].controlSub = SUBSCRIBER_HANDLE_INVALID;
+        if (b <= 2) {
+            bot->held = true;
+            bot->waitHost = true;
+            bot->waitHostFrames = 0;
+        } else {
+            bot->remote = true;
+        }
+    }
+    f->sim->botMgr.numBots = 4;
+    transportUdpServerSetNoLocalBots(true);
+    botManagerSetNoLocalBrains(true);
+    botManagerSetNoLocalWaitMs(waitMs);
+    ut_brain_stub_arm(true);
+}
+
+static void bh_nl_teardown(BhFixture *f) {
+    BYTE b;
+    transportUdpServerSetNoLocalBots(false);
+    botManagerSetNoLocalBrains(false);
+    botManagerSetNoLocalWaitMs(BOT_NO_LOCAL_WAIT_DEFAULT_MS);
+    for (b = 1; b <= 4; b++) {
+        BotContext *bot = &f->sim->botMgr.bots[b];
+        if (!bot->active) {
+            f->cs[b] = NULL;   /* torn down with the bot */
+            continue;
+        }
+        bot->held = false;
+        bot->waitHost = false;
+    }
+    f->sim->botMgr.numBots = 0;
+    botManagerLostClear(f->sim);
+    ut_brain_stub_arm(false);
+    udpServer.brainManifest.brainCount = 0;
+    serverSimSetBotBrainPath(f->sim, "");
+    bh_child_teardown(f);
+}
+
+/* One frame of a running game, as the server's tick runs it. */
+static void bh_nl_frames(ServerSim *sim, uint32_t n) {
+    uint32_t i;
+    for (i = 0; i < n; i++) (void)serverSimLocalTick(sim, i, NULL, NULL);
+}
+
+/* A waiting bot is dropped once it has waited -nolocalbots-wait (10 s here)
+ * of running, unpaused game: not one frame before. A game pause and a pause
+ * of the AI players do not count, the lobby has no limit, and a host that
+ * takes the bot ends its wait: when it comes back its time starts again.
+ * The bot leaves as a lobby Remove does: it is not kept to come back. */
+static int nlb_wait_drop_body(void) {
+    BhFixture f;
+    const char *fail = NULL;
+    const uint32_t frames = 10000u / (uint32_t)(GAME_TICK_LENGTH * 2);
+    if (bh_fixture_setup(&f) != 0) {
+        bh_fixture_teardown(&f);
+        return 1;
+    }
+    bh_nl_setup(&f, 10000u);
+
+    /* The lobby: no limit, however long. */
+    f.sim->state = serverStateLobby;
+    f.sim->botMgr.bots[1].waitHostFrames = frames * 10u;
+    serverServiceBotHosts(f.sim);
+    if (!botManagerIsWaitingHost(f.sim, 1)) {
+        fail = "a waiting bot was dropped in the lobby";
+    }
+    f.sim->state = serverStateRunning;
+    f.sim->botMgr.bots[1].waitHostFrames = 0;
+
+    if (fail == NULL) {
+        bh_nl_frames(f.sim, frames / 2u);
+        /* Bot 2 is taken by a Bot Host, and comes back: it waits again from
+         * now. */
+        if (!botManagerSetRemote(f.sim, 2) ||
+            botManagerIsWaitingHost(f.sim, 2)) {
+            fail = "setup: a host could not take bot 2";
+        } else if (!botManagerHoldRemote(f.sim, 2)) {
+            fail = "setup: bot 2 could not come back to wait";
+        }
+    }
+    if (fail == NULL) {
+        bh_nl_frames(f.sim, frames - 1u - frames / 2u);
+        (void)serverSimSetManualPause(f.sim, SIM_PAUSE_GAME, true,
+                                      SIM_PAUSE_WHO_NONE);
+        bh_nl_frames(f.sim, 10);
+        serverServiceBotHosts(f.sim);
+        if (!botManagerIsWaitingHost(f.sim, 1)) {
+            fail = "a waiting bot was dropped while the game was paused";
+        }
+        (void)serverSimSetManualPause(f.sim, SIM_PAUSE_GAME, false,
+                                      SIM_PAUSE_WHO_NONE);
+        (void)serverSimSetManualPause(f.sim, SIM_PAUSE_BOTS, true,
+                                      SIM_PAUSE_WHO_NONE);
+        bh_nl_frames(f.sim, 10);
+        serverServiceBotHosts(f.sim);
+        if (fail == NULL && !botManagerIsWaitingHost(f.sim, 1)) {
+            fail = "a waiting bot was dropped while the AI players were "
+                   "paused";
+        }
+        (void)serverSimSetManualPause(f.sim, SIM_PAUSE_BOTS, false,
+                                      SIM_PAUSE_WHO_NONE);
+        serverServiceBotHosts(f.sim);
+        if (fail == NULL && !botManagerIsWaitingHost(f.sim, 1)) {
+            fail = "a waiting bot was dropped a frame before its time";
+        }
+    }
+    /* Its last frame: dropped. Bot 2 waits on. */
+    if (fail == NULL) {
+        bh_nl_frames(f.sim, 1);
+        serverServiceBotHosts(f.sim);
+        if (botManagerIsBot(f.sim, 1) || f.sim->playerConnected[1]) {
+            fail = "a bot that waited its whole time for a Bot Host stayed "
+                   "in the game";
+        } else if (botManagerLostCount(f.sim) != 0) {
+            fail = "a dropped bot was kept to come back at the next game";
+        } else if (!botManagerIsWaitingHost(f.sim, 2)) {
+            fail = "the bot a host took and gave back was dropped on the "
+                   "time it had waited before";
+        } else if (ut_brain_stub_creates(1) != 0 ||
+                   ut_brain_stub_creates(2) != 0) {
+            fail = "a waiting bot got a brain on the server";
+        }
+    }
+    /* Bot 2's own time runs out later. */
+    if (fail == NULL) {
+        bh_nl_frames(f.sim, frames);
+        serverServiceBotHosts(f.sim);
+        if (botManagerIsBot(f.sim, 2)) {
+            fail = "the bot a host gave back was not dropped after its own "
+                   "wait";
+        }
+    }
+    bh_nl_teardown(&f);
+    if (fail != NULL) UT_FAIL("%s", fail);
+    return 0;
+}
+
+/* -nolocalbots-wait 0: a waiting bot goes at the first service of a running
+ * game that is not paused; never in the lobby or a pause. */
+static int nlb_wait_zero_body(void) {
+    BhFixture f;
+    const char *fail = NULL;
+    if (bh_fixture_setup(&f) != 0) {
+        bh_fixture_teardown(&f);
+        return 1;
+    }
+    bh_nl_setup(&f, 0u);
+    f.sim->state = serverStateLobby;
+    serverServiceBotHosts(f.sim);
+    if (!botManagerIsWaitingHost(f.sim, 1)) {
+        fail = "with -nolocalbots-wait 0 a bot was dropped in the lobby";
+    }
+    f.sim->state = serverStateRunning;
+    if (fail == NULL) {
+        (void)serverSimSetManualPause(f.sim, SIM_PAUSE_GAME, true,
+                                      SIM_PAUSE_WHO_NONE);
+        serverServiceBotHosts(f.sim);
+        if (!botManagerIsWaitingHost(f.sim, 1)) {
+            fail = "with -nolocalbots-wait 0 a bot was dropped in a paused "
+                   "game";
+        }
+        (void)serverSimSetManualPause(f.sim, SIM_PAUSE_GAME, false,
+                                      SIM_PAUSE_WHO_NONE);
+    }
+    if (fail == NULL) {
+        serverServiceBotHosts(f.sim);
+        if (botManagerIsBot(f.sim, 1) || botManagerIsBot(f.sim, 2)) {
+            fail = "with -nolocalbots-wait 0 a waiting bot was not dropped "
+                   "at once in a running game";
+        }
+    }
+    bh_nl_teardown(&f);
+    if (fail != NULL) UT_FAIL("%s", fail);
+    return 0;
+}
+
+/* A bot that has never had a Bot Host (from -bots, a scenario, or a lobby
+ * Add Bot whose room went) is added waiting, with no brain. Time it spent
+ * before the game does not count: its wait starts at the game start. */
+static int nlb_game_start_never_placed_body(void) {
+    BhFixture f;
+    const char *fail = NULL;
+    const uint32_t frames = 10000u / (uint32_t)(GAME_TICK_LENGTH * 2);
+    const BYTE seat = 6;
+    BYTE b;
+    if (bh_fixture_setup(&f) != 0) {
+        bh_fixture_teardown(&f);
+        return 1;
+    }
+    bh_nl_setup(&f, 10000u);
+    /* The fixture's bots are no part of this case. */
+    for (b = 1; b <= 4; b++) {
+        f.sim->botMgr.bots[b].brainPath[0] = '\0';
+        f.sim->botMgr.bots[b].held = false;
+        f.sim->botMgr.bots[b].waitHost = false;
+        f.sim->botMgr.bots[b].remote = true;
+    }
+    if (!botManagerAddBot(f.sim, seat, "brains/GoalHunter/init.lua", "Never",
+                          aiYes, gameOpen, false, 0, NULL)) {
+        fail = "setup: the bot could not be added";
+    } else if (!botManagerIsWaitingHost(f.sim, seat) ||
+               ut_brain_stub_creates(seat) != 0) {
+        fail = "a bot added with -nolocalbots got a brain on the server";
+    }
+    if (fail == NULL) {
+        /* It waited before the game (a running game's frames, say the last
+         * game's): the game start begins its wait again. */
+        f.sim->botMgr.bots[seat].waitHostFrames = frames + 50u;
+        botManagerOnGameStart(f.sim);
+        serverServiceBotHosts(f.sim);
+        if (!botManagerIsWaitingHost(f.sim, seat)) {
+            fail = "a bot waiting at the game start was dropped on time "
+                   "from before the game";
+        } else if (ut_brain_stub_creates(seat) != 0) {
+            fail = "the game start built a waiting bot's brain";
+        }
+    }
+    if (fail == NULL) {
+        bh_nl_frames(f.sim, frames - 1u);
+        serverServiceBotHosts(f.sim);
+        if (!botManagerIsWaitingHost(f.sim, seat)) {
+            fail = "a never-placed bot was dropped before its time";
+        }
+    }
+    if (fail == NULL) {
+        bh_nl_frames(f.sim, 1);
+        serverServiceBotHosts(f.sim);
+        if (botManagerIsBot(f.sim, seat)) {
+            fail = "a never-placed bot was not dropped after its wait";
+        }
+    }
+    if (botManagerIsBot(f.sim, seat)) botManagerRemoveBot(f.sim, seat);
+    for (b = 1; b <= 4; b++) f.sim->botMgr.bots[b].remote = false;
+    bh_nl_teardown(&f);
+    if (fail != NULL) UT_FAIL("%s", fail);
+    return 0;
+}
+
+/* The server's slot floor with -nolocalbots: the server runs no bot and its
+ * Server max bots is 0, so the bots waiting for a Bot Host are no bots of
+ * the server's and its floor stays 0 with a full Bot Host. The same waiting
+ * bots count as the server's when its child is away without the option. */
+static int nlb_floor_body(void) {
+    const char *fail = NULL;
+    int pass;
+    for (pass = 0; pass < 2 && fail == NULL; pass++) {
+        BhFixture f;
+        int floor, bots;
+        BYTE b;
+        if (bh_fixture_setup(&f) != 0) {
+            bh_fixture_teardown(&f);
+            return 1;
+        }
+        bh_nl_setup(&f, 30000u);
+        if (pass == 1) {
+            /* Without the option: the server's child is away, and its
+             * bots wait the same way. */
+            transportUdpServerSetNoLocalBots(false);
+            botManagerSetNoLocalBrains(false);
+            udpServer.dsChildWanted = true;
+            transportUdpServerDsChildEnd(f.sim, "test: the child crashed");
+            serverSimSetServerBotSlots(f.sim, 0);
+        }
+        /* Bot Host 1 runs bots 3 and 4 and has no slot to spare. */
+        bh_child_host(1, 2, false);
+        for (b = 3; b <= 4; b++) {
+            udpServer.botSeats[b].state = BOT_SEAT_BOUND;
+            udpServer.botSeats[b].host = 1;
+        }
+        serverBotHostUpdateFloorsForTest(f.sim);
+        floor = serverSimGetServerBotSlotsFloor(f.sim);
+        bots = f.sim->serverBotSlotsBots;
+        if (pass == 0 && (floor != 0 || bots != 0)) {
+            fail = "with -nolocalbots the waiting bots raised the server's "
+                   "slot floor";
+        } else if (pass == 1 && (floor != 2 || bots != 2)) {
+            fail = "without the option the bots waiting for the lost child "
+                   "do not count as the server's";
+        }
+        if (fail == NULL && pass == 0 &&
+            transportUdpServerNoLocalBotsRoom(f.sim, 0) != 0) {
+            fail = "a full Bot Host counted as room";
+        }
+        udpServer.dsChildWanted = false;
+        bh_nl_teardown(&f);
+    }
+    if (fail != NULL) UT_FAIL("%s", fail);
+    return 0;
+}
+
+/* A bot connection that cannot be registered for the control events is
+ * refused. With -nolocalbots the bot waits for a Bot Host (it does not
+ * leave the game, and gets no brain on the server), and it is not offered
+ * again for a few seconds. */
+static int nlb_bind_refused_waits_body(void) {
+    BhFixture f;
+    BotHostConn *hc;
+    SubscriberHandle held[SUBSCRIBER_SLOT_COUNT + 1];
+    uint8_t token[JOIN_BOT_SLOT_TOKEN_LEN];
+    BoloAddr from;
+    const char *fail = NULL;
+    int n = 0, i;
+    if (bh_fixture_setup(&f) != 0) {
+        bh_fixture_teardown(&f);
+        return 1;
+    }
+    bh_nl_setup(&f, 30000u);
+    bh_child_host(0, 4, false);
+    hc = &udpServer.botHosts[0];
+    UT_ASSERT(boloAddrParse("127.0.0.1:27500", 1, &from));
+    hc->addr = from;
+    for (i = 0; i < JOIN_BOT_SLOT_TOKEN_LEN; i++) token[i] = (uint8_t)(i + 1);
+    udpServer.botSeats[2].state = BOT_SEAT_PENDING;
+    udpServer.botSeats[2].host = 0;
+    memcpy(udpServer.botSeats[2].token, token, sizeof(token));
+    while (n < (int)(sizeof(held) / sizeof(held[0]))) {
+        SubscriberHandle hh =
+            serverSimRegisterSubscriber(f.sim, bh_noop_deliver, NULL);
+        if (hh == SUBSCRIBER_HANDLE_INVALID) break;
+        held[n++] = hh;
+    }
+    serverBindBotSlot(f.sim, &from, token, (int)sizeof(token), 0);
+    for (i = 0; i < n; i++) serverSimUnregisterSubscriber(f.sim, held[i]);
+
+    if (udpServer.clients[2].connected ||
+        udpServer.botSeats[2].state != BOT_SEAT_LOCAL) {
+        fail = "setup: the bot connection was not refused";
+    } else if (!botManagerIsBot(f.sim, 2) || botManagerLostCount(f.sim) != 0) {
+        fail = "with -nolocalbots a refused bot connection took the bot out "
+               "of the game";
+    } else if (!botManagerIsWaitingHost(f.sim, 2) ||
+               ut_brain_stub_creates(2) != 0) {
+        fail = "with -nolocalbots a refused bot connection does not wait "
+               "for a Bot Host";
+    }
+    /* Not offered again at once; offered once its few seconds are up. In
+     * the lobby, which fills a host up to its slots with no CPU reading. */
+    if (fail == NULL) {
+        for (i = 0; i < 5; i++) {
+            udpServer.tickCount++;
+            serverBotHostPlaceStepForTest(f.sim, (int)serverStateLobby);
+        }
+        if (udpServer.botSeats[2].state != BOT_SEAT_LOCAL) {
+            fail = "a refused bot was offered again at once";
+        }
+    }
+    if (fail == NULL) {
+        udpServer.tickCount += 300;
+        udpServer.botHosts[0].lastReceivedTick = udpServer.tickCount;
+        for (i = 0; i < 5; i++) {
+            udpServer.tickCount++;
+            serverBotHostPlaceStepForTest(f.sim, (int)serverStateLobby);
+        }
+        if (udpServer.botSeats[2].state != BOT_SEAT_PENDING ||
+            udpServer.botSeats[2].host != 0) {
+            fail = "the refused bot was not offered again after the wait";
+        }
+    }
+    udpServer.clients[2].connected = false;
+    udpServer.clients[2].botSlot = false;
+    bh_nl_teardown(&f);
+    if (fail != NULL) UT_FAIL("%s", fail);
+    return 0;
+}
+
+/* With -nolocalbots a bot that leaves its Bot Host by any way waits with no
+ * brain: the host times out, the bot's own connection ends, the host offers
+ * 0 slots. The spread moves no bot from a full host to the server. A host
+ * that joins with room takes a waiting bot. */
+static int nlb_host_leaves_waits_body(void) {
+    BhFixture f;
+    const char *fail = NULL;
+    int i;
+    BYTE b;
+    if (bh_fixture_setup(&f) != 0) {
+        bh_fixture_teardown(&f);
+        return 1;
+    }
+    bh_nl_setup(&f, 30000u);
+    /* Bots 1 and 2 are on Bot Host 1 (one slot: over it), 3 and 4 on Bot
+     * Host 2. */
+    bh_child_host(1, 1, false);
+    bh_child_host(2, 4, false);
+    for (b = 1; b <= 4; b++) {
+        BotContext *bot = &f.sim->botMgr.bots[b];
+        bot->held = false;
+        bot->waitHost = false;
+        bot->remote = false;
+        (void)botManagerSetRemote(f.sim, b);
+        udpServer.botSeats[b].state = BOT_SEAT_REMOTE;
+        udpServer.botSeats[b].host = b <= 2 ? 1 : 2;
+        udpServer.clients[b].connected = true;
+        udpServer.clients[b].botSlot = true;
+    }
+    /* The spread, lobby and running: Bot Host 1 keeps both. */
+    for (i = 0; i < 400; i++) {
+        udpServer.tickCount++;
+        udpServer.botHosts[1].lastReceivedTick = udpServer.tickCount;
+        udpServer.botHosts[2].lastReceivedTick = udpServer.tickCount;
+        serverBotHostPlaceStepForTest(f.sim, i < 200 ? (int)serverStateLobby
+                                                     : (int)serverStateRunning);
+    }
+    for (b = 1; b <= 2 && fail == NULL; b++) {
+        if (udpServer.botSeats[b].state == BOT_SEAT_LOCAL ||
+            ut_brain_stub_creates(b) != 0) {
+            fail = "the spread moved a bot to the server with -nolocalbots";
+        }
+    }
+    /* Host 1 times out, and bot 3's connection ends. */
+    if (fail == NULL) {
+        udpServer.botHosts[1].lastReceivedTick = 0;
+        udpServer.tickCount += 1000;
+        udpServer.botHosts[2].lastReceivedTick = udpServer.tickCount;
+        udpServer.clients[3].connected = false;
+        udpServer.botHostEnabled = false;   /* no new offer in this pass */
+        serverServiceBotHosts(f.sim);
+        udpServer.botHostEnabled = true;
+        for (b = 1; b <= 3 && fail == NULL; b++) {
+            if (!botManagerIsWaitingHost(f.sim, b) ||
+                ut_brain_stub_creates(b) != 0) {
+                fail = b < 3 ? "a bot whose Bot Host left does not wait with "
+                               "no brain"
+                             : "a bot whose connection ended does not wait "
+                               "with no brain";
+            }
+        }
+    }
+    /* Host 2 offers 0 slots: bot 4 comes back and waits. */
+    if (fail == NULL) {
+        ControlEvent evt;
+        memset(&evt, 0, sizeof(evt));
+        evt.type = CTRL_BOT_HOST_SLOTS;
+        evt.u.botHostSlots.slots = 0;
+        evt.u.botHostSlots.refuseSeat = BOT_HOST_SLOTS_NO_REFUSE;
+        serverBotHostControlForTest(f.sim, 2, &evt);
+        if (!botManagerIsWaitingHost(f.sim, 4) ||
+            ut_brain_stub_creates(4) != 0) {
+            fail = "a bot whose host offers 0 slots does not wait with no "
+                   "brain";
+        }
+    }
+    /* Host 2 offers 2 slots again: two waiting bots go to it. */
+    if (fail == NULL) {
+        int offered = 0;
+        udpServer.botHosts[2].slots = 2;
+        bh_child_steps(f.sim, 6);
+        for (b = 1; b <= 4; b++) {
+            if (udpServer.botSeats[b].state == BOT_SEAT_PENDING &&
+                udpServer.botSeats[b].host == 2) {
+                offered++;
+            }
+        }
+        if (offered != 2) {
+            fail = "a Bot Host with room did not take the waiting bots";
+        }
+    }
+    for (b = 1; b <= 4; b++) {
+        udpServer.clients[b].connected = false;
+        udpServer.clients[b].botSlot = false;
+    }
+    bh_nl_teardown(&f);
+    if (fail != NULL) UT_FAIL("%s", fail);
+    return 0;
+}
+
+/* Without -nolocalbots nothing changes: the server's lost child still holds
+ * its bots with no brain, a child the server does not want gives them back
+ * in-process, a bot that leaves another host while there is no child gets
+ * its brain on the server, and a held bot leaves only after
+ * BOT_WAIT_HOST_MAX_MS, to come back at the next game. */
+static int nlb_off_unchanged_body(void) {
+    BhFixture f;
+    const char *fail = NULL;
+    const uint32_t frames30 = 30000u / (uint32_t)(GAME_TICK_LENGTH * 2);
+    BYTE b;
+    if (transportUdpServerNoLocalBots() || botManagerNoLocalBrains()) {
+        UT_FAIL("setup: -nolocalbots is on");
+    }
+    if (bh_fixture_setup(&f) != 0) {
+        bh_fixture_teardown(&f);
+        return 1;
+    }
+    bh_child_setup(&f);
+    for (b = 1; b <= 4; b++) {
+        /* A build counts to the bot's own slot (ut_brain_stub_creates). */
+        f.sim->botMgr.bots[b].playerNum = b;
+    }
+    ut_brain_stub_arm(true);
+    transportUdpServerDsChildEnd(f.sim, "test: the child crashed");
+    if (!botManagerIsWaitingHost(f.sim, 1) || !botManagerIsWaitingHost(f.sim, 2)
+        || ut_brain_stub_creates(1) != 0) {
+        fail = "the lost child's bots are not held with no brain";
+    }
+    /* 30 s of play: no -nolocalbots limit applies. */
+    if (fail == NULL) {
+        f.sim->botMgr.bots[1].waitHostFrames = frames30 + 1u;
+        serverServiceBotHosts(f.sim);
+        if (!botManagerIsWaitingHost(f.sim, 1)) {
+            fail = "without -nolocalbots a held bot left after 30 s";
+        }
+    }
+    /* 60 s: it leaves, kept to come back. */
+    if (fail == NULL) {
+        f.sim->botMgr.bots[1].waitHostFrames = BOT_WAIT_HOST_MAX_FRAMES;
+        serverServiceBotHosts(f.sim);
+        if (botManagerIsBot(f.sim, 1) || botManagerLostCount(f.sim) != 1) {
+            fail = "without -nolocalbots a held bot did not leave after 60 s "
+                   "to come back";
+        }
+        if (!botManagerIsBot(f.sim, 1)) f.cs[1] = NULL;
+    }
+    /* The server gives its child up: bot 2 runs in its process. */
+    if (fail == NULL) {
+        transportUdpServerDsChildGiveUp(f.sim);
+        if (botManagerIsWaitingHost(f.sim, 2) || ut_brain_stub_creates(2) != 1) {
+            fail = "without -nolocalbots a held bot did not get its brain on "
+                   "the server when the child was given up";
+        }
+    }
+    /* No child: a bot whose connection to another host ends runs on the
+     * server. */
+    if (fail == NULL) {
+        bh_child_host(1, 4, false);
+        (void)botManagerSetRemote(f.sim, 3);
+        udpServer.botSeats[3].state = BOT_SEAT_REMOTE;
+        udpServer.botSeats[3].host = 1;
+        udpServer.clients[3].connected = false;
+        udpServer.botHostEnabled = false;
+        serverServiceBotHosts(f.sim);
+        udpServer.botHostEnabled = true;
+        if (botManagerIsWaitingHost(f.sim, 3) ||
+            ut_brain_stub_creates(3) != 1) {
+            fail = "without -nolocalbots and with no child a bot back from "
+                   "its host did not run on the server";
+        }
+    }
+    botManagerLostClear(f.sim);
+    ut_brain_stub_arm(false);
+    bh_child_teardown(&f);
+    if (fail != NULL) UT_FAIL("%s", fail);
+    return 0;
+}
+
 /* Two Bot Hosts that join within a second: the second join's salt round
  * waits until 1.5 s after the first, so each host can answer it (a host
  * answers at most one salt a second, and only the newest round counts).
@@ -2523,4 +3098,221 @@ done:
     bh_child_teardown(&f);
     if (fail != NULL) UT_FAIL("%s", fail);
     return 0;
+}
+
+/* The lobby Add Bot room with -nolocalbots asks what the placement asks of
+ * a host for the bot the add would make: the lobby's brain in the brain
+ * files and on the host (an official-only host takes a bot only when its
+ * install holds the brain), a full-map bot only on a player's computer that
+ * takes one, and no host that sits out the game. A host still getting the
+ * brain files counts: they go to it with no bot in the game, and asking for
+ * them first would refuse every lobby's first Add Bot. Bots 1 and 2 wait,
+ * so a host with 4 free slots has room for 2. */
+static int nlb_room_brain_body(void) {
+    BhFixture f;
+    BotHostConn *hc;
+    const char *fail = NULL;
+    int room;
+    if (bh_fixture_setup(&f) != 0) {
+        bh_fixture_teardown(&f);
+        return 1;
+    }
+    bh_nl_setup(&f, 30000u);
+    bh_child_host(1, 4, false);
+    hc = &udpServer.botHosts[1];
+    if ((room = transportUdpServerNoLocalBotsRoom(f.sim, 0)) != 2) {
+        fail = "setup: a host with 4 free slots and 2 waiting bots is not "
+               "room for 2";
+    }
+    /* Official brains only, and the host's install lacks the brain. */
+    if (fail == NULL) {
+        transportUdpServerSetBotHostCode(false);
+        if ((room = transportUdpServerNoLocalBotsRoom(f.sim, 0)) != 0) {
+            fail = "a host whose install lacks the lobby's brain counted as "
+                   "room";
+        }
+        hc->brainInPlace[0] = true;
+        if (fail == NULL &&
+            (room = transportUdpServerNoLocalBotsRoom(f.sim, 0)) != 2) {
+            fail = "a host whose install holds the lobby's brain is no room";
+        }
+        hc->brainInPlace[0] = false;
+    }
+    /* Still getting the brain files: it counts. */
+    if (fail == NULL) {
+        hc->syncReady = false;
+        if ((room = transportUdpServerNoLocalBotsRoom(f.sim, 0)) != 2) {
+            fail = "a host still getting the brain files is no room";
+        }
+        hc->syncReady = true;
+        transportUdpServerSetBotHostCode(true);
+    }
+    /* It sits out the game for late brain files. */
+    if (fail == NULL) {
+        hc->skipGame = true;
+        hc->skipUntilStarts = botManagerGameStarts(f.sim) + 1u;
+        if ((room = transportUdpServerNoLocalBotsRoom(f.sim, 0)) != 0) {
+            fail = "a host that sits out the game counted as room";
+        }
+        hc->skipGame = false;
+    }
+    /* The lobby's brain is not in the brain files. */
+    if (fail == NULL) {
+        serverSimSetBotBrainPath(f.sim, "brains/NotSent/init.lua");
+        if ((room = transportUdpServerNoLocalBotsRoom(f.sim, 0)) != 0) {
+            fail = "a lobby brain no host was sent counted as room";
+        }
+        serverSimSetBotBrainPath(f.sim, "brains/GoalHunter/init.lua");
+    }
+    /* A player's computer that takes no full-map bot, and the lobby's AI
+     * sees the whole map. */
+    if (fail == NULL) {
+        hc->playerHost = true;
+        hc->caps = 0;
+        serverSimSetBotAiType(f.sim, aiFull);
+        if ((room = transportUdpServerNoLocalBotsRoom(f.sim, 0)) != 0) {
+            fail = "a player's computer that takes no full-map bot counted "
+                   "as room for one";
+        }
+        hc->caps = BRAIN_PACK_CAP_FULL_MAP;
+        if (fail == NULL &&
+            (room = transportUdpServerNoLocalBotsRoom(f.sim, 0)) != 2) {
+            fail = "a player's computer that takes full-map bots is no room";
+        }
+        serverSimSetBotAiType(f.sim, aiYes);
+        hc->playerHost = false;
+    }
+    bh_nl_teardown(&f);
+    if (fail != NULL) UT_FAIL("%s (room %d)", fail, room);
+    return 0;
+}
+
+/* With dynamic slots a host with --slots 2 and --slots-max 6 is filled in
+ * the lobby past its chosen limit when the game's bots have no room under
+ * it (botHostDynCapExtra). The Add Bot room counts the same: it says yes
+ * exactly while the placement places the new bot, up to the host's
+ * ceiling. */
+static int nlb_room_dynamic_body(void) {
+    BhFixture f;
+    BotHostConn *hc;
+    const char *fail = NULL;
+    int room = -1, i, added;
+    BYTE b;
+    if (bh_fixture_setup(&f) != 0) {
+        bh_fixture_teardown(&f);
+        return 1;
+    }
+    bh_nl_setup(&f, 30000u);
+    bh_child_host(1, 6, false);
+    hc = &udpServer.botHosts[1];
+    hc->limHave = true;
+    hc->limStart = 2;
+    hc->limReserve = BOT_HOST_LIMIT_NONE;
+    for (b = 3; b <= 4; b++) {
+        udpServer.botSeats[b].state = BOT_SEAT_BOUND;
+        udpServer.botSeats[b].host = 1;
+    }
+    /* The lobby places bots 1 and 2 on the host, past its limit of 2. */
+    for (i = 0; i < 20; i++) {
+        udpServer.tickCount++;
+        hc->lastReceivedTick = udpServer.tickCount;
+        serverBotHostPlaceStepForTest(f.sim, (int)serverStateLobby);
+    }
+    if (udpServer.botSeats[1].state != BOT_SEAT_PENDING ||
+        udpServer.botSeats[2].state != BOT_SEAT_PENDING) {
+        fail = "setup: the lobby did not place the waiting bots past the "
+               "host's limit";
+    }
+    /* Each Add Bot up to the ceiling of 6: counted as room, and placed. */
+    for (added = 0; added < 2 && fail == NULL; added++) {
+        BYTE seat = (BYTE)(5 + added);
+        if ((room = transportUdpServerNoLocalBotsRoom(f.sim, 0)) != 1) {
+            fail = "a host the placement fills past its limit is no room "
+                   "for an Add Bot";
+            break;
+        }
+        if (!botManagerAddBot(f.sim, seat, "brains/GoalHunter/init.lua",
+                              added == 0 ? "Fifth" : "Sixth", aiYes, gameOpen,
+                              false, 0, NULL)) {
+            fail = "setup: the bot could not be added";
+            break;
+        }
+        for (i = 0; i < 20; i++) {
+            udpServer.tickCount++;
+            hc->lastReceivedTick = udpServer.tickCount;
+            serverBotHostPlaceStepForTest(f.sim, (int)serverStateLobby);
+        }
+        if (udpServer.botSeats[seat].state != BOT_SEAT_PENDING ||
+            udpServer.botSeats[seat].host != 1) {
+            fail = "the placement did not place a bot the room count "
+                   "said had room";
+        }
+    }
+    /* At the ceiling: no room, and none is made. */
+    if (fail == NULL &&
+        (room = transportUdpServerNoLocalBotsRoom(f.sim, 0)) != 0) {
+        fail = "a host at its ceiling counted as room";
+    }
+    for (b = 5; b <= 6; b++) {
+        if (botManagerIsBot(f.sim, b)) botManagerRemoveBot(f.sim, b);
+    }
+    bh_nl_teardown(&f);
+    if (fail != NULL) UT_FAIL("%s (room %d)", fail, room);
+    return 0;
+}
+
+/* Each -nolocalbots case turns the option off whatever its end, a failed
+ * assertion included, so a failure leaves it on for no later test. */
+int run_no_local_bots_wait_drop(void) {
+    int rc = nlb_wait_drop_body();
+    nlbOptionOff();
+    return rc;
+}
+
+int run_no_local_bots_wait_zero(void) {
+    int rc = nlb_wait_zero_body();
+    nlbOptionOff();
+    return rc;
+}
+
+int run_no_local_bots_game_start_never_placed(void) {
+    int rc = nlb_game_start_never_placed_body();
+    nlbOptionOff();
+    return rc;
+}
+
+int run_no_local_bots_floor(void) {
+    int rc = nlb_floor_body();
+    nlbOptionOff();
+    return rc;
+}
+
+int run_no_local_bots_bind_refused_waits(void) {
+    int rc = nlb_bind_refused_waits_body();
+    nlbOptionOff();
+    return rc;
+}
+
+int run_no_local_bots_host_leaves_waits(void) {
+    int rc = nlb_host_leaves_waits_body();
+    nlbOptionOff();
+    return rc;
+}
+
+int run_no_local_bots_off_unchanged(void) {
+    int rc = nlb_off_unchanged_body();
+    nlbOptionOff();
+    return rc;
+}
+
+int run_no_local_bots_room_brain(void) {
+    int rc = nlb_room_brain_body();
+    nlbOptionOff();
+    return rc;
+}
+
+int run_no_local_bots_room_dynamic(void) {
+    int rc = nlb_room_dynamic_body();
+    nlbOptionOff();
+    return rc;
 }
