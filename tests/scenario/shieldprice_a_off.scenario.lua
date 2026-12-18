@@ -31,7 +31,10 @@
 --
 -- Clock: game.tick() counts 100 a second (engine ticks).
 
-local TOKENS = "cfg=REFUEL_SHIELDED_PRICE=false"
+-- REFUEL_SINGLE_PILL_FREE (cc4afc55f, 2026-12-15) also prices this one-pill
+-- base low, so it is off here too (2026-12-18): with it on, the tank drank at
+-- FULL with REFUEL_SHIELDED_PRICE off and the control no longer showed the bug.
+local TOKENS = "cfg=REFUEL_SHIELDED_PRICE=false;cfg=REFUEL_SINGLE_PILL_FREE=false"
 local WANT   = "bug"          -- "bug", "fix" or "old"
 local p0 = 0
 local FULL = { 102, 131 }
