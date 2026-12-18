@@ -64,7 +64,7 @@ function(wbvsummary_add_sources target repo_root)
     # The same include rules as the LogViewer (cmake/bolo_lib.cmake): the
     # sim's public headers for every file, and its internal ones for
     # sim_rules.c alone, which spells the classic values in the sim's own
-    # constants (docs/ARCHITECTURE.md, "Per-file T2 grants").
+    # constants (docs/architecture/include-rules.md, "Per-file T2 grants").
     bolo_apply_include_rules(${target} runtime_only)
     bolo_grant_internal_source_access(${target}
         ${_src}/bolo/sim_rules.c)

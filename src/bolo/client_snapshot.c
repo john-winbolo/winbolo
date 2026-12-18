@@ -790,7 +790,7 @@ static void clientApplyGameEventsInner(ClientSim *csPtr,
                * hands it to every brain allied with slot 0 regardless of view
                * rect. Park each gap in the "off the map" state instead — in-tank
                * with no carrier, which every world, draw and brain path skips —
-               * and let the next full sync fill in the real record.
+               * and let the next pill list fill in the real record.
                *
                * Gaps are reachable because EVENT_PILL_UPDATE is best-effort: a
                * created pill goes in-tank immediately and its snapshot never
@@ -1669,7 +1669,7 @@ void clientApplySnapshot(ClientSim *csPtr,
       pillsSetNumPills(&csPtr->sim.pb, (BYTE)newCount);
     }
     for (i = 0; i < pillCount && i < MAX_PILLS; i++) {
-      /* What the full sync says about the pill's square: the two position bits
+      /* What the pill list says about the pill's square: the two position bits
        * decide it, and the server sets them for this recipient. */
       pillsUpdatePosState(&csPtr->sim.pb, (BYTE)i,
                           pillPosCurrentFromByte(pillSnaps[i].pillFlags),

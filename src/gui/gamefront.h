@@ -39,6 +39,7 @@
 #include "winbolo.h"
 #include "visibility_presets.h"  /* VisibilitySettings / VisibilityPreset */
 #include "../winbolonet/winbolonet_client.h"  /* WbnStats */
+#include "../server/server_bothost_hosting.h"  /* SERVER_BOT_HOSTS_TEXT_LEN */
 
 
 /* Default keys — SDL_Scancode values (USB HID page 07) */
@@ -185,6 +186,9 @@ bool gameFrontStart(const char *cmdLine, keyItems *keys, bool isLoaded, struct C
 *  isQuiting  - TRUE if we are quiting
 *********************************************************/
 void gameFrontEnd(keyItems *keys, bool gamePlayed, bool isQuiting);
+/* Once a frame: runs the Bot Host inside this program while the player is
+ * in a game on a server, and stops it when not (bothost_embed.h). */
+void gameFrontBotHostService(struct ClientSim *cs);
 
 /*********************************************************
 *NAME:          gameFrontSaveTankPrefs
@@ -934,6 +938,12 @@ void gameFrontShutdownServer(void);
 *********************************************************/
 bool gameFrontHasLocalServer(void);
 
+/* Steps the host bot capacity of a game this client hosts (the CPU speed
+ * test and the bot brain's answer, as WinBoloDS finds its own). Call once
+ * a frame on the main thread, outside the sim mutex. Does nothing in single
+ * player or with no hosted game. */
+void gameFrontPollHostedBotCapacity(void);
+
 /*********************************************************
 *NAME:          gameFrontSetServerPaused
 *PURPOSE:
@@ -952,6 +962,16 @@ void gameFrontSetServerPaused(bool paused);
 *  or NULL if not in single-player mode.
 *********************************************************/
 ServerSim *gameFrontGetServerSim(void);
+
+/*********************************************************
+*NAME:          gameFrontApplyOwnServerReserve
+*PURPOSE:
+*  Sends the saved Keep CPU free to the server this client
+*  hosts in its own process: the free CPU it keeps for its
+*  own bots. Does nothing when no such server runs. Takes
+*  the server mutex.
+*********************************************************/
+void gameFrontApplyOwnServerReserve(void);
 
 /*********************************************************
 *NAME:          gameFrontGetPlayerNum
@@ -1190,6 +1210,13 @@ extern bool           gameFrontHostingAllowGuests;     /* default Yes   */
                                * Reaches the server as
                                * ServerInstanceConfig.allowGuests, which
                                * only tells WinBolo.net. */
+extern int            gameFrontHostingPausesPerPlayer;  /* default 2 */
+                              /* The Pauses per player a hosted game's
+                               * lobby starts with, 0 to
+                               * SIM_PAUSES_PER_PLAYER_MAX. Set on the sim
+                               * before the server starts, so an emptied
+                               * lobby goes back to it; the lobby's own
+                               * control does not change it. */
 extern bool           gameFrontHostingScripts;          /* default Yes   */
                               /* Run the script beside a hosted map. Off
                                * hosts the map plainly, so a player with a
@@ -1249,6 +1276,15 @@ extern char           gameFrontHostingServerDesc[SERVER_DESC_LEN];
                               /* The longer description shown beside it;
                                * "" = none. At most 200 bytes
                                * (SERVER_DESC_MAX). */
+extern char           gameFrontHostingBotHosts[SERVER_BOT_HOSTS_TEXT_LEN];
+                              /* The WinBoloBotHost programs a hosted game may
+                               * use, as -bothosts: "ip[:port],..."; blank =
+                               * none (the default). */
+extern char           gameFrontHostingBotHostKey[SERVER_BOT_HOST_KEY_MAX + 1];
+                              /* As -bothostkey; "" = none (the default). */
+extern bool           gameFrontHostingBotHostCustom;   /* default No (Official) */
+                              /* As -bothost-code custom: Bot Hosts download
+                               * this server's brain files. */
 extern char           gameFrontLobbyServerName[SERVER_NAME_LEN];
                               /* The name of the server the lobby is for: the
                                * host's own name when hosting, else the name
@@ -1258,6 +1294,7 @@ extern char           gameFrontLobbyServerName[SERVER_NAME_LEN];
 void gameFrontSetHostingPort(unsigned short port);
 void gameFrontSetHostingAllowSpec(bool allow);
 void gameFrontSetHostingAllowGuests(bool allow);
+void gameFrontSetHostingPausesPerPlayer(int count);
 void gameFrontSetHostingScripts(bool allow);
 void gameFrontSetHostingMaxSpec(int maxSpec);
 void gameFrontSetHostingSpecDelay(int seconds);
@@ -1279,6 +1316,12 @@ void gameFrontSetHostingVoiceMode(int mode);
  * description to [HOSTING] Server Name / Server Description. */
 void gameFrontSetHostingServerName(const char *name);
 void gameFrontSetHostingServerDesc(const char *desc);
+/* Store and persist the hosted game's Bot Host settings to [HOSTING]
+ * "Bot Hosts" / "Bot Host Key" / "Bot Host Code" (server_bothost_hosting.h).
+ * The next hosted game applies them. */
+void gameFrontSetHostingBotHosts(const char *list);
+void gameFrontSetHostingBotHostKey(const char *key);
+void gameFrontSetHostingBotHostCustom(bool custom);
 
 /* Visibility rules a hosted game starts with ([GAME OPTIONS] section).
  * Read by gameFrontGetPrefs and pushed onto the sim with

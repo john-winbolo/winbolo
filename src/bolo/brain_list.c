@@ -932,9 +932,8 @@ static bool brainListParseModes(char *blob, BrainModes *out) {
 
     /* Resolve each mode's default level. A mode with NO levels is kept, not
      * dropped: a brain is allowed to say it has one way of playing and no
-     * difficulty at all (Andrew: "allow bots to also just not give any
-     * difficulty levels and then we don't need the 3-chips control"). The
-     * lobby then shows no difficulty tag and no difficulty dropdown for it.
+     * difficulty at all. The lobby then shows no difficulty tag and no
+     * difficulty dropdown for it.
      *
      * The cost of allowing this: a `levels` line whose every entry is
      * malformed also lands on zero levels, and now reads as "no difficulty"

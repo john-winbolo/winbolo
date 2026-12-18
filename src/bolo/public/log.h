@@ -133,7 +133,7 @@ log_GameVoteCast,    // opt1=kind, opt2=player,    opt3=voteYes
 log_GameVoteEnd,     // opt1=kind, opt2=result (0=failed,1=passed)
 log_SpectatorJoined, // opt1=spectator slot, opt2/opt3=country[0]/[1], opt4=wbnFlags, reserved byte, then name pstr
 log_SpectatorLeft,   // opt1=spectator slot, then name pstr (names the leaver across slot reuse)
-log_SpectatorChat,   // format-reserved: opt1=sender spectator slot + message pstr (no emitter yet)
+log_SpectatorChat,   // a spectator's lobby chat line: opt1=sender spectator slot + message pstr
 log_GameSettings,    // pascal-string blob of every lobby setting (layout in docs/replay-format.md)
 log_Ping,            // opt1=sender, opt2=kind, then worldX/worldY as two big-endian u16 (layout in docs/replay-format.md)
 log_TankSetStock,    // opt1=player, opt2=shells, opt3=mines, opt4=armour, short1=trees
@@ -154,8 +154,9 @@ log_VoiceEveryone,   // whether a scenario sent the round's voice to every playe
 log_MapName,         // the name of the map the round is played on, as a pascal string. Written when the round starts; the header's name is the map loaded when the log opened, which a lobby can change (layout in docs/replay-format.md)
 log_PlayerLag,       // one player's network lag: opt1=player, short1=round-trip time in ms, opt2=the rewind computed from that player's last input, which a shell fired then would use, in 20 ms entries. Written about once a second, when a value changes by a clear amount, at the round's first entry and at each snapshot (layout in docs/replay-format.md)
 log_OverrunStats,    // the server's timing and each bot's overruns, the numbers the console's overrun lines print: a payload of short1 bytes (overrun_record.h). Written every 30 seconds of the round, and when the round's log closes (layout in docs/replay-format.md)
-/* Code 73 is reserved for log_BotHostData. log_BuilderCheck has the fixed
-   code 74, whether or not a build has a record with code 73. */
+log_BotHostData,     // what the server's bot placement measured and chose for each host: a payload of short1 bytes (bothost_record.h). Written only when the server runs with -record-bothost-data (layout in docs/replay-format.md)
+/* log_BotHostData above is code 73. log_BuilderCheck came from another
+   branch with its code written out as 74, so the two never take one code. */
 log_BuilderCheck = 74, // what the server tested when a shell's blast came near a builder who was out, and what it found: a payload of short1 bytes (builder_check_record.h). Written to the .wbv only, never to the spectator stream (layout in docs/replay-format.md)
 log_SlowTick = 75,   // one server frame that took more than 20 ms, or started late, and the time of each of its parts: a payload of short1 bytes (slow_tick_record.h). Written after each such frame, in the next entry, to the .wbv only, never to the spectator stream (layout in docs/replay-format.md)
 log_Pause = 76,      // a pause of the bots or of the whole game began, or a single player game was stopped: a payload of short1 bytes, target, who and reason (pause_record.h). Written to the .wbv and the spectator stream (layout in docs/replay-format.md)

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Regenerate the tier-1 (wire_codec) seed corpus from the committed wire
 # fixtures. Each non-empty line of tests/fixtures/wire/*.hex is one captured
-# record (real session bytes dumped by Cluster A's WIRE_CORPUS_TAP); we decode
+# record (real session bytes dumped by WIRE_CORPUS_TAP); we decode
 # the hex to a raw binary seed file libFuzzer can load directly.
 #
 # Idempotent: safe to re-run after the fixtures change. Seeds are committed so

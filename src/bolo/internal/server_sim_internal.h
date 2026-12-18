@@ -569,7 +569,34 @@ struct ServerSim {
                                     * in the same process calls. Cleared
                                     * when the seat's player leaves. */
     BYTE     maxPlayers;           /* cap on join slots; 0 falls back to MAX_TANKS */
-    BYTE     maxBots;              /* cap on AI bots in the lobby; 0 = no cap */
+    int      hostBotCapacity;      /* how many bots this server runs in its
+                                    * own process at full strength (the CPU
+                                    * speed test, or -botcapacity): 0..16,
+                                    * SERVER_HOST_BOT_CAPACITY_NONE for no
+                                    * cap, _MEASURING while the test runs.
+                                    * Set by server_bot_capacity.c: the
+                                    * dedicated server, and the desktop
+                                    * client for a game it hosts.
+                                    * The recommended value for the
+                                    * lobby's Server max bots. */
+    int      hostBotCapacityLess;  /* the top of the "less capacity" band
+                                    * of hostBotCapacity (the brain's
+                                    * capacity_bands), 1..16, or -1 for
+                                    * none */
+    int      serverBotSlots;       /* the lobby's Server max bots: 0..16,
+                                    * or -1 to follow hostBotCapacity */
+    bool     serverBotSlotsLocked; /* -botcapacity set it: no change */
+    int      serverBotSlotsFloor;  /* the slot floor: the lowest Server max
+                                    * bots allowed now (the UDP server's
+                                    * bots less the Bot Hosts' room); 0
+                                    * for none */
+    int      serverBotSlotsBots;   /* the bots it runs, for the floor's
+                                    * words in the lobby */
+    int      gameBotLimit;         /* the game bot limit (the server's bot
+                                    * slots plus each Bot Host's), when
+                                    * gameBotLimitSet; else the limit is
+                                    * the server's own */
+    bool     gameBotLimitSet;
     BYTE     maxSpectators;        /* 0 = spectating disabled */
     uint32_t specDelayTicks;       /* spectator view delay in ticks (50 ticks/s) */
 
@@ -796,7 +823,7 @@ struct ServerSim {
                                                   * the queue, applied or dropped */
     uint8_t      lastInputButtons[MAX_TANKS];    /* Last button bitmask for stall continuity */
     uint32_t     lastActionAppliedTick[MAX_TANKS]; /* newest input tick whose one-shot
-                                                    * action (fire/mine/build) was
+                                                    * action (mine/build) was
                                                     * executed or harvested */
     uint8_t      pendingHarvestActions[MAX_TANKS]; /* harvested LAY_MINE bit awaiting
                                                     * the next applied input */
@@ -804,6 +831,11 @@ struct ServerSim {
     BYTE         pendingHarvestBuildX[MAX_TANKS];
     BYTE         pendingHarvestBuildY[MAX_TANKS];
     uint16_t     playerPing[MAX_TANKS];           /* Per-player ping in ms (server-measured RTT) */
+    /* The round trip the lag-compensation ping estimate uses
+     * (transportUdpServerGetLagCompPingMs). The same as playerPing for a
+     * human; for a bot on a remote Bot Host, the host's lag, where playerPing
+     * (the ping shown) is 0. */
+    uint16_t     lagCompPingMs[MAX_TANKS];
 
     /* Input jitter buffer — delay processing until buffer reaches target depth */
 #define JITTER_BUFFER_MIN       1   /* Minimum buffer depth (ticks) */
@@ -827,8 +859,14 @@ struct ServerSim {
  * dry half-step may be routine send-burst cadence ripple: hold the tank
  * state and wait, so the in-flight real input still applies exactly once
  * at its true tick. After this grace period, substitutes advance both the
- * tank and lastProcessedInput. */
-#define STALL_ADVANCE_DRY_TICKS 4
+ * tank and lastProcessedInput.
+ *
+ * 6 half-steps is 60 ms, three input packets. An input rides in four
+ * consecutive packets, so the packet after a burst of three lost ones still
+ * carries every tick the burst held. With the tick or two the jitter buffer
+ * holds, 6 keeps the server waiting until that packet lands; at 4 it had
+ * already substituted, and the real inputs were dropped as stale. */
+#define STALL_ADVANCE_DRY_TICKS 6
     uint8_t inputBufferFilled[MAX_TANKS];  /* true once initial fill reached */
     uint8_t  jitterTarget[MAX_TANKS];      /* Current adaptive buffer depth */
     uint8_t  jitterStallCount[MAX_TANKS];  /* Consecutive ticks queue was empty when expected */
@@ -997,6 +1035,12 @@ struct ServerSim {
      * first client built each interval consume it and starve the rest. */
     uint32_t     lastFullSyncTick[MAX_TANKS];
 
+    /* The sim tick of the last snapshot built for each recipient that carried
+     * the pill list, on a full sync or between two (PILL_LIST_INTERVAL). No
+     * reset of its own: everything that forces a full sync zeroes
+     * lastFullSyncTick, and a full sync carries the list and writes this. */
+    uint32_t     lastPillListTick[MAX_TANKS];
+
     /* viewPolicyDecay: last sim tick the player's tank was within
      * VIEW_DECAY_NEAR_TILES of the item. 0 = never (not viewable). */
     uint32_t     pillNearTick[MAX_TANKS][MAX_PILLS];
@@ -1123,7 +1167,7 @@ struct ServerSim {
     bool mapSkipVotes[MAX_TANKS]; /* per-slot map skip vote */
 
     /* In-game vote state (back-to-lobby + surrender). Indexed by
-     * (kind - 1). See netpacks.h GAME_VOTE_KIND_* / docs/voting_plan.md. */
+     * (kind - 1). See netpacks.h GAME_VOTE_KIND_*. */
     struct ServerGameVote {
         uint8_t  kind;             /* GAME_VOTE_KIND_* (BACK_TO_LOBBY/SURRENDER) */
         uint8_t  active;           /* GAME_VOTE_ACTIVE_* */
@@ -1957,8 +2001,10 @@ typedef struct {
  * While a viewPolicyKey category is granting the item the client reports
  * watching, that item's screen is the only one it gets: key is one view at a
  * time, so the tank screen (and the last-known one behind it) is left out for
- * as long as it lasts. Returns the count, which can be 0 (a slot that never
- * had a tank, with every category off). */
+ * as long as it lasts. A bot recipient (serverSimIsBot) also gets a screen for
+ * every allied pillbox whenever the pill policy is not viewPolicyOff, since a
+ * bot never picks a pill view; human recipients never do. Returns the count,
+ * which can be 0 (a slot that never had a tank, with every category off). */
 int  serverSimBuildViewports(ServerSim *sim, BYTE clientIdx, ViewportRect *out, int maxOut);
 bool inAnyViewport(const ViewportRect *vps, int count, int mx, int my);
 

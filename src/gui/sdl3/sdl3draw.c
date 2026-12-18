@@ -21,15 +21,12 @@
 *Name:          SDL3 Draw Mirror
 *Filename:      sdl3draw.c
 *Purpose:
-*  Phase 1-5 SDL3 mirror renderer. Opens a second window
-*  alongside the Win32/DirectDraw window. Phase 2 adds the
-*  background bitmap. Phase 3 adds scrolling map tiles.
-*  Phase 4 adds sprites (shells/tanks/LGMs), status panel
-*  render targets, bar textures and man-status circle.
-*  Phase 5 adds text via SDL_ttf: tank labels, messages,
-*  kills/deaths counter, pill-view and net-failed overlays.
-*  Functions are prefixed sdl3Draw* to avoid symbol
-*  collision while both renderers coexist.
+*  The SDL3 renderer. Draws the background bitmap, the
+*  scrolling map tiles, the sprites (shells/tanks/LGMs),
+*  the status panel render targets, the bar textures and
+*  the man-status circle, and text via SDL_ttf: tank
+*  labels, messages, kills/deaths counter, pill-view and
+*  net-failed overlays.
 *********************************************************/
 
 /* Must be included before any bolo headers that use #pragma pack */
@@ -165,7 +162,7 @@ static unsigned int  gTilesGeneration = 0;
    game did before the setting existed. */
 static SDL_ScaleMode gTilesScaleMode = SDL_SCALEMODE_NEAREST;
 
-/* Phase 4 render-target textures.
+/* Render-target textures.
    Status icon panels (bases/pills/tanks) are drawn directly to the
    framebuffer each frame rather than cached in off-screen textures,
    which avoids render-target-switching issues. */
@@ -480,7 +477,7 @@ static DWORD g_dwFrameTime  = 0;
 static DWORD g_dwFrameCount = 0;
 static DWORD g_dwFrameTotal = 0;
 
-/* Phase 5 — SDL_ttf fonts.
+/* SDL_ttf fonts.
    gFontMsg  : newswire / overlay text (slightly smaller — fits more chars)
    gFontKD   : kills/deaths counters   (slightly larger  — easier to read) */
 static TTF_Font    *gFontMsg  = NULL;
@@ -2254,7 +2251,7 @@ bool sdl3DrawSetup(int zoomFactor) {
   /* Load custom crosshair (17×17 PNG, center pixel (8,8) = aim point). */
   gCrosshairTex = sdl3DrawCreateCrosshairTexture(gRenderer);
 
-  /* Create Phase 4 render-target textures.
+  /* Create the render-target textures.
      Man-status is created at zoom-factor resolution so the circle is drawn
      at actual screen pixels — no upscaling means no clipping or jaggedness.
      Add 2 pixels of padding so the arrow can reach the circle edge without
@@ -2265,9 +2262,9 @@ bool sdl3DrawSetup(int zoomFactor) {
   gTankBarsTex    = sdl3CreateRenderTarget(STATUS_TANK_BARS_TOTALWIDTH, STATUS_TANK_BARS_HEIGHT);
   gBaseBarsTex    = sdl3CreateRenderTarget(STATUS_BASE_BARS_MAX_WIDTH,  STATUS_BASE_BARS_TOTALHEIGHT);
 
-  /* Phase C of plans/ctrailer.md — push renderer / atlas / fonts /
-     zoom / bar textures into sdl3draw_status's private copies so the
-     moved status renderers see live state. openInGameFonts and
+  /* Push renderer / atlas / fonts / zoom / bar textures into
+     sdl3draw_status's private copies so the status renderers there see
+     live state. openInGameFonts and
      sdl3LoadTiles above already pushed fonts and atlas individually;
      Init covers the gRenderer and bar textures and re-asserts the rest. */
   sdl3DrawStatusInit(gRenderer, gTilesTex, gSheetScale, gZoomFactor,
@@ -2327,9 +2324,8 @@ void sdl3DrawCleanup(void) {
   newsPopupShutdown();
 #endif
 
-  /* Phase 5 — destroy text/label caches via the status module (which
-     owns them since Phase C of plans/ctrailer.md), then close fonts
-     and shut down TTF. */
+  /* Destroy text/label caches via the status module (which owns them),
+     then close fonts and shut down TTF. */
   sdl3DrawStatusShutdown();
   if (gFontMsg)  { TTF_CloseFont(gFontMsg);  gFontMsg  = NULL; }
   closeTabletNewswireFont();
@@ -3793,7 +3789,7 @@ void sdl3DrawMainScreen(ClientSim *cs, screen *value, screenMines *mineView, scr
                          (float)tileW, (float)tileH,
                          (float)edgeX, (float)edgeY);
 
-      /* Phase 5 overlays (inside clip rect so they stay within the game area) */
+      /* Overlays (inside clip rect so they stay within the game area) */
       if (isItemView) {
         sdl3DrawItemInView(cs);
       }
@@ -4382,7 +4378,7 @@ int drawGetFrameRate(void) {
 }
 
 /* -------------------------------------------------------
- * Phase 4 — Status panel implementations
+ * Status panel implementations
  * ------------------------------------------------------- */
 
 /* Status-panel renderers (sdl3DrawSetBasesStatusClear / sdl3DrawStatusBase

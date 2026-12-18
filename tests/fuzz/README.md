@@ -1,4 +1,4 @@
-# Packet-parser fuzzing (hardening plan §1.2)
+# Packet-parser fuzzing
 
 Both sides of the wire hand-parse binary with manual bounds checks. With
 open-source self-compilable clients, hostile packets are a certainty, and one
@@ -23,7 +23,7 @@ is the default because it needs no external driver.
 
 | Target | Surface |
 |---|---|
-| `fuzz_wire_codec` (tier 1) | The bounded generated `unpack*` codecs + `commandCodecDecode` — the single bounds-checked path Cluster A codegen produced. Pure, no context. Doubles as the architecture plan's A.5 differential guard. |
+| `fuzz_wire_codec` (tier 1) | The bounded generated `unpack*` codecs + `commandCodecDecode` — the single bounds-checked path for the generated wire records. Pure, no context. |
 | `fuzz_channel_frame` (tier 1) | `channelRecvFrame` — the one variable-length frame parser the channel-mux rework collapsed every reliable queue, the `CONTROL_TICK`/`_ACK` carrier, and the three bulk chunkers onto. Every reliable byte the transport receives now passes through it. Pure, no context; reinitialises a `ChannelMux` per input and drains every channel afterward to exercise in-order delivery + stream reassembly, not just the parse. |
 | `fuzz_voice_segment` (tier 1) | `voiceSegmentUnpackUp` / `voiceSegmentUnpackDown` — the parse sites for everything carried on `CHANNEL_VOICE`. Voice is best-effort, so a segment arrives with nothing upstream vouching for it, and each parse hands back an opus pointer into the caller's buffer plus a length that is passed straight on. Pure, no context; every accepted payload is summed into a volatile sink so ASan sees an over-long `opusLen` rather than a silent walk off the end. |
 | `fuzz_tutorial_tokens` (tier 1) | `tutorialTokensSplit` / `tutorialTokensExpand` — the key tokens (`{ACCEL}`, `{FIRE}` ...) in a scenario's popup, status line and announcement. That text comes from whatever server the player joined, and every client splits it and writes the tokens out as key names into fixed buffers. Input is `[u8 cap][u8 max][text]`; the text is copied onto an exact-size heap buffer. Each input runs the split and three expands (no names, one-byte names, long names) and aborts if the pieces do not join back into the text or the expand leaves its buffer, misses its NUL or misreports its length. |
@@ -111,7 +111,7 @@ ls <repo>/tests/fuzz/crashes/
 ## Corpus
 
 - `corpus/wire_codec/` — seeded from the committed wire fixtures
-  (`tests/fixtures/wire/*.hex`, real session bytes captured by Cluster A's
+  (`tests/fixtures/wire/*.hex`, real session bytes captured by
   `WIRE_CORPUS_TAP`). Regenerate with `tests/fuzz/seed_from_fixtures.sh`.
 - `corpus/channel_frame/` — hand-authored well-formed channel frames covering
   the codec's shapes: the empty "go quiet" frame, an ack-only frame, a single

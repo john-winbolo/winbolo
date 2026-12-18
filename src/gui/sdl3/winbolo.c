@@ -50,6 +50,9 @@
 #endif
 
 #include "../../common/wb_log.h"
+#ifdef WINBOLO_CPU_SPEED_TEST
+#include "cpu_speed_capacity.h"  /* cpuSpeedApplyStoredToBrains */
+#endif
 #include "../../winbolonet/winbolonet_core.h"
 #include "bolo_rand.h"
 #include "platform_net.h"
@@ -99,6 +102,7 @@
 #include "dialogs/imgui_tutorial_overlay.h"
 #include "tutorial_text.h"
 #include "../../common/sentry_integration.h"
+#include "../../bothost/bothost_embed.h" /* botHostEmbedSetRecord */
 #include "../../common/crash_handler.h"
 #ifdef _WIN32
 #include "../../logviewer/lv_utf8_path.h"
@@ -179,6 +183,9 @@ labelLen labelTank = lblShort;
 
 /* SDL timer */
 static SDL_TimerID timerGameID = 0;
+/* This frame's main-thread game tick and drawing time, in performance
+ * counter units, for the Bot Host's budget (botHostEmbedSetClientFrameMs). */
+static Uint64 frameWorkCount = 0;
 
 /* Key Settings */
 keyItems keys;
@@ -415,6 +422,14 @@ int main(int argc, char *argv[]) {
       luaBrainsSetAllowUnsafe(1);
       continue;
     }
+    /* This computer's own Bot Host records the bots it runs (brain debug
+     * files a server can fetch) only with this switch. Without it nothing
+     * is recorded on this computer. */
+    if (strcmp(argv[i], "-bothost-record") == 0 ||
+        strcmp(argv[i], "--bothost-record") == 0) {
+      botHostEmbedSetRecord(true);
+      continue;
+    }
     /* The same opt-out for the scenario scripts a game this client hosts
      * runs: the full Lua library and no memory or time limits, uploaded maps'
      * scripts included. One answer for the process, set here before any game
@@ -510,6 +525,13 @@ int main(int argc, char *argv[]) {
 
   wb_log_init("WinBolo", "WinBolo", "winbolo.log");
   atexit(wb_log_shutdown);
+
+#ifdef WINBOLO_CPU_SPEED_TEST
+  /* Before any brain loads: a CPU speed test result stored for this version
+     gives Brain.capacity its speed_1t and speed_all. With none stored
+     they stay 0, and the first game lobby runs the test (lobby_commands). */
+  (void)cpuSpeedApplyStoredToBrains(WINBOLO_VERSION);
+#endif
 
   if (!serverSimBotPoolInit(0)) {
     fprintf(stderr, "serverSimBotPoolInit failed\n");
@@ -847,6 +869,8 @@ int main(int argc, char *argv[]) {
         sdl3ImguiProcessEvents(cs);
         steam_run_callbacks();
         workshopSyncPoll();
+        /* A hosted game's bot capacity, for the lobby's Server max bots. */
+        gameFrontPollHostedBotCapacity();
         /* Steam overlay open/close (updated by steam_run_callbacks above):
            pause a single-player game — freezing both the client and the
            server tick — and rebase the wallclock on close so the catch-up
@@ -883,6 +907,9 @@ int main(int argc, char *argv[]) {
         if (finishedLoop == FALSE) {
           windowTickAndVoice(cs);
         }
+
+        /* This computer's Bot Host: started on the server's ticket. */
+        gameFrontBotHostService(cs);
 
         /* Detect game-over returning to lobby */
         if (clientFrontInLobbyPhase(cs)) {
@@ -940,6 +967,7 @@ int main(int argc, char *argv[]) {
            "jump-back" flicker. */
         {
           DWORD tick = SDL_GetTicks();
+          Uint64 drawStart = SDL_GetPerformanceCounter();
           clientFrontCpuBegin(CLIENT_FRONT_CPU_GRAPHICS);
           clientMutexWaitFor();
           if (finishedLoop == FALSE) {
@@ -955,10 +983,18 @@ int main(int argc, char *argv[]) {
              above filled, now that the lock is off. */
           sdl3DrawFlushOverviewInWindow();
           clientFrontCpuEnd();
+          /* Render the ImGui overlay. The present below is left out of the
+             Bot Host's frame time: with vsync it waits, and a wait is not
+             work. */
+          sdl3ImguiPumpAndRender(cs);
+          frameWorkCount += SDL_GetPerformanceCounter() - drawStart;
+          botHostEmbedSetClientFrameMs(
+              (double)frameWorkCount * 1000.0 /
+              (double)SDL_GetPerformanceFrequency());
+          frameWorkCount = 0;
         }
 
-        /* Render the ImGui overlay and present the frame */
-        sdl3ImguiPumpAndRender(cs);
+        /* Present the frame */
         {
           SDL_Renderer *ren = sdl3DrawGetRenderer();
           if (ren) SDL_RenderPresent(ren);
@@ -1084,6 +1120,12 @@ int main(int argc, char *argv[]) {
   steam_input_shutdown();
   steam_shutdown();
   serverSimBotPoolDestroy();
+#ifdef WINBOLO_CPU_SPEED_TEST
+  /* A lobby's CPU speed test is stopped when the lobby closes, but its
+     threads finish the step they are on. Let them end before SDL goes. */
+  cpuSpeedBackgroundCancel();
+  (void)cpuSpeedBackgroundWait(2000);
+#endif
   SDL_Quit();
   threadsDestroy();
   sentryClose();
@@ -1156,6 +1198,7 @@ static void windowRunGameTick(ClientSim *cs) {
   }
 
   ttick = SDL_GetTicks();
+  Uint64 workStart = SDL_GetPerformanceCounter();
   clientFrontCpuBegin(CLIENT_FRONT_CPU_SIM);
   /* Update the game objects if required */
   if ((ttick - oldTick) > GAME_TICK_LENGTH) {
@@ -1176,6 +1219,7 @@ static void windowRunGameTick(ClientSim *cs) {
     }
   }
   clientFrontCpuEnd();
+  frameWorkCount += SDL_GetPerformanceCounter() - workStart;
 
   /* AI */
   if (used == TRUE && inBrain == FALSE && brainRunning == TRUE && clientSimGetNetStatus(cs) != netFailed) {

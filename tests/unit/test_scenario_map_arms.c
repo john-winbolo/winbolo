@@ -441,10 +441,9 @@ static void maFillHookTick(void *ctx) {
     hk->result = serverSimApplyScenarioOp(hk->sim, &op, NULL);
 }
 
-/* SCN_TILES_PER_TICK squares change per tick and the rest queue. 300 is
- * Appendix G's stated boundary for the constant: past one tick's budget,
- * inside two. Run in the lobby, where a tick runs no simulation, so the only
- * thing writing terrain is the fill.
+/* SCN_TILES_PER_TICK squares change per tick and the rest queue. 300 is past
+ * one tick's budget and inside two. Run in the lobby, where a tick runs no
+ * simulation, so the only thing writing terrain is the fill.
  *
  * Nothing is written twice: the budget is fixed, so a square painted a second
  * time would spend a slot another square needed and the first tick would end

@@ -1384,7 +1384,7 @@ static void gymComputeRewardsMut(WinBoloGym *g, WinBoloObs *obs,
     /* ── CATEGORY 10: Multi-agent (placeholders — always zero) ── */
     /* comp[RC_DECOY_ASSIST] = 0; comp[RC_TEAM_COORDINATION] = 0; comp[RC_MESSAGE_USEFUL] = 0; */
 
-    /* ── CATEGORY 11: Phase 1 Shaping ── */
+    /* ── CATEGORY 11: Shaping ── */
     if (w[RC_EXPLORATION_BONUS] != 0.0f || w[RC_BASE_PROXIMITY] != 0.0f ||
         w[RC_SPEED_BONUS] != 0.0f || w[RC_BOAT_OVERSTAY] != 0.0f ||
         w[RC_ON_LAND_BONUS] != 0.0f || w[RC_APPROACH_PILLBOX] != 0.0f ||

@@ -128,6 +128,7 @@ bool wbnTestHostedJobHost(void);
 bool wbnTestAnnouncePosts(void);
 bool wbnTestMapLookupRestartsHttp(void);
 bool wbnTestStopDuringLookup(void);
+bool wbnTestStartOffMainThread(void);
 bool wbnTestGameOverJson(void);
 bool wbnTestGameOverBeforeQuitQueued(void);
 bool wbnTestGameOverBeforeQuitOnCaller(void);

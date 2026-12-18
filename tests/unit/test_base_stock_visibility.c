@@ -1,8 +1,7 @@
 /*
  * Base-visibility integration tests (the per-recipient stock cull).
  *
- * Two off-line CODE-VERIFIABLE pins for plans/network-optimization.md §2
- * ("Bases"):
+ * Two checks:
  *
  *   1. basesGetClosestForPlayer returns the correct neutral/allied-in-range
  *      base per player, excludes enemy bases (BASE_NOT_FOUND), re-includes a

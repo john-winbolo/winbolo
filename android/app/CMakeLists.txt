@@ -128,6 +128,27 @@ FetchContent_MakeAvailable(sdl3 sdl3_ttf imgui zlib libmaxminddb cjson)
 include(${PROJ_ROOT}/cmake/bolo_zlib.cmake)
 bolo_zlib_use_configured_zconf()
 
+# zstd: bolo_static links libzstd_static (brain_record_io.c and brain_pack.c
+# include zstd.h). The same release and switches as the root CMakeLists.txt:
+# static only, no programs, no tests, no legacy formats, no worker threads.
+FetchContent_Declare(
+    zstd
+    URL      https://github.com/facebook/zstd/archive/refs/tags/v1.5.7.tar.gz
+    SOURCE_SUBDIR build/cmake
+    SYSTEM
+    EXCLUDE_FROM_ALL
+)
+set(ZSTD_BUILD_STATIC ON CACHE BOOL "" FORCE)
+set(ZSTD_BUILD_SHARED OFF CACHE BOOL "" FORCE)
+set(ZSTD_BUILD_PROGRAMS OFF CACHE BOOL "" FORCE)
+set(ZSTD_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(ZSTD_BUILD_CONTRIB OFF CACHE BOOL "" FORCE)
+set(ZSTD_LEGACY_SUPPORT OFF CACHE BOOL "" FORCE)
+set(ZSTD_MULTITHREAD_SUPPORT OFF CACHE BOOL "" FORCE)
+set(ZSTD_PROGRAMS_LINK_SHARED OFF CACHE BOOL "" FORCE)
+FetchContent_MakeAvailable(zstd)
+target_include_directories(libzstd_static SYSTEM INTERFACE "$<BUILD_INTERFACE:${zstd_SOURCE_DIR}/lib>")
+
 # ---------------------------------------------------------------------------
 # LuaJIT, for the bot brains, as the desktop builds run them: the commit the
 # root CMakeLists.txt pins, cross-compiled for this ABI by LuaJIT's own make
@@ -423,6 +444,7 @@ set(ANDROID_SOURCES
     ${PROJ_ROOT}/src/gui/sdl3/clientmutex.c
     ${PROJ_ROOT}/src/gui/sdl3/sdl3imgui.cpp
     ${PROJ_ROOT}/src/gui/sdl3/players_panel.cpp
+    ${PROJ_ROOT}/src/gui/sdl3/dialogs/imgui_report_player.cpp
     ${PROJ_ROOT}/src/gui/sdl3/scenario_panel_draw.cpp
     ${PROJ_ROOT}/src/gui/sdl3/scenario_marker.c
     ${PROJ_ROOT}/src/gui/sdl3/imgui_steam_nav.cpp
@@ -437,15 +459,17 @@ set(ANDROID_SOURCES
     # from dialogDrawNavOutline, so it reaches every dialog and the in-game
     # frame.
     ${PROJ_ROOT}/src/gui/sdl3/dialogs/imgui_touch.cpp
-    # The "Connecting to <host>..." screen gamefront.c shows on mobile while
-    # a join waits on the network.
+    # The "Connecting to <host>..." screen gamefront.c shows while a join
+    # waits on the network.
     ${PROJ_ROOT}/src/gui/sdl3/dialogs/imgui_connecting.cpp
     ${PROJ_ROOT}/src/gui/sdl3/dialogs/imgui_messagebox.cpp
     ${PROJ_ROOT}/src/gui/sdl3/dialogs/imgui_keycap.cpp
     ${PROJ_ROOT}/src/gui/sdl3/dialogs/imgui_lobby.cpp
     ${PROJ_ROOT}/src/gui/sdl3/dialogs/lobby/lobby_assets.cpp
     ${PROJ_ROOT}/src/gui/sdl3/dialogs/lobby/lobby_chat.cpp
+    ${PROJ_ROOT}/src/gui/sdl3/dialogs/lobby/lobby_chat_select.cpp
     ${PROJ_ROOT}/src/gui/sdl3/dialogs/lobby/lobby_settings.cpp
+    ${PROJ_ROOT}/src/gui/sdl3/dialogs/lobby/lobby_settings_panel.cpp
     ${PROJ_ROOT}/src/gui/sdl3/dialogs/lobby/lobby_status.cpp
     ${PROJ_ROOT}/src/gui/sdl3/dialogs/lobby/lobby_players.cpp
     ${PROJ_ROOT}/src/gui/sdl3/dialogs/lobby/lobby_map_preview.cpp
@@ -497,6 +521,12 @@ set(ANDROID_SOURCES
     ${PROJ_ROOT}/src/gui/sdl3/flags.c
     ${PROJ_ROOT}/src/gui/sdl3/dns_lookups.c
     ${PROJ_ROOT}/src/gui/sdl3/gamefront.c
+    # The lobby and gamefront.c call the Bot Host inside the client; Android
+    # runs no bots, so it takes the stubs (bothost_embed.h).
+    ${PROJ_ROOT}/src/bothost/bothost_embed_stub.c
+    # bothost_optout.c is the Max slots and Server bot slots text the lobby
+    # reads and saves; it has no system calls, so every client compiles it.
+    ${PROJ_ROOT}/src/bothost/bothost_optout.c
     # The shared sim-driving cores every client platform calls: the
     # keys/game tick step, the join wait, the guarded frontEnd* bodies with
     # the tutorial sequencer, and the single-player lobby seeding.
@@ -510,6 +540,7 @@ set(ANDROID_SOURCES
     ${PROJ_ROOT}/src/client_frontend/client_frontend_sp.c
     ${PROJ_ROOT}/src/client_frontend/mute_list.c
     ${PROJ_ROOT}/src/client_frontend/mute_session.c
+    ${PROJ_ROOT}/src/client_frontend/report_link.c
     ${PROJ_ROOT}/src/gui/sdl3/bg_game.c
     ${PROJ_ROOT}/src/gui/sdl3/mapview.c
     ${PROJ_ROOT}/src/gui/sdl3/mapview_overlay.c
@@ -700,8 +731,8 @@ bolo_grant_internal_source_access(main
     ${PROJ_ROOT}/src/bolo/transport_udp_client.c
     ${PROJ_ROOT}/src/gui/sdl3/bg_game.c)
 # The embedded map editor's three sim-co-owner files take the same per-file
-# grant the desktop and iOS targets give them (docs/ARCHITECTURE.md,
-# "Privileged exceptions"); the rest of the target keeps the gui profile.
+# grant the desktop and iOS targets give them (docs/architecture/include-rules.md,
+# "Per-file T2 grants"); the rest of the target keeps the gui profile.
 bolo_grant_internal_source_access(main
     ${PROJ_ROOT}/src/mapeditor/mapeditor.c
     ${PROJ_ROOT}/src/mapeditor/mapeditor_export.c

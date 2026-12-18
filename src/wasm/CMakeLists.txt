@@ -124,6 +124,29 @@ FetchContent_MakeAvailable(sdl3 sdl3_ttf imgui lua zlib cjson opus)
 include(${REPO_ROOT}/cmake/bolo_zlib.cmake)
 bolo_zlib_use_configured_zconf()
 
+# zstd: bolo_static links libzstd_static (brain_record_io.c and brain_pack.c
+# include zstd.h). The same release and switches as the root CMakeLists.txt:
+# static only, no programs, no tests, no legacy formats, no worker threads.
+FetchContent_Declare(zstd
+    GIT_REPOSITORY https://github.com/facebook/zstd.git
+    GIT_TAG        v1.5.7
+    GIT_SHALLOW    TRUE
+    SOURCE_SUBDIR  build/cmake
+    SYSTEM
+    EXCLUDE_FROM_ALL
+)
+set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+set(ZSTD_BUILD_STATIC ON CACHE BOOL "" FORCE)
+set(ZSTD_BUILD_SHARED OFF CACHE BOOL "" FORCE)
+set(ZSTD_BUILD_PROGRAMS OFF CACHE BOOL "" FORCE)
+set(ZSTD_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(ZSTD_BUILD_CONTRIB OFF CACHE BOOL "" FORCE)
+set(ZSTD_LEGACY_SUPPORT OFF CACHE BOOL "" FORCE)
+set(ZSTD_MULTITHREAD_SUPPORT OFF CACHE BOOL "" FORCE)
+set(ZSTD_PROGRAMS_LINK_SHARED OFF CACHE BOOL "" FORCE)
+FetchContent_MakeAvailable(zstd)
+target_include_directories(libzstd_static SYSTEM INTERFACE "$<BUILD_INTERFACE:${zstd_SOURCE_DIR}/lib>")
+
 ###
 # nanosvg — header-only SVG parser/rasterizer (vendored)
 #
@@ -220,6 +243,7 @@ set(GUI_SOURCES
     ${SRC_ROOT}/gui/scn_panel_prefs.c
     ${SRC_ROOT}/gui/sdl3/sdl3imgui.cpp
     ${SRC_ROOT}/gui/sdl3/players_panel.cpp
+    ${SRC_ROOT}/gui/sdl3/dialogs/imgui_report_player.cpp
     ${SRC_ROOT}/gui/sdl3/imgui_steam_nav.cpp
     ${SRC_ROOT}/gui/sdl3/sdl3imgui_tablet.cpp
     # The scenario panel's display list and a scenario's map markers.
@@ -248,9 +272,17 @@ set(GUI_SOURCES
     ${SRC_ROOT}/gui/sdl3/dialogs/imgui_lobby.cpp
     ${SRC_ROOT}/gui/sdl3/dialogs/lobby/lobby_assets.cpp
     ${SRC_ROOT}/gui/sdl3/dialogs/lobby/lobby_chat.cpp
+    ${SRC_ROOT}/gui/sdl3/dialogs/lobby/lobby_chat_select.cpp
     ${SRC_ROOT}/gui/sdl3/dialogs/lobby/lobby_settings.cpp
+    ${SRC_ROOT}/gui/sdl3/dialogs/lobby/lobby_settings_panel.cpp
     ${SRC_ROOT}/gui/sdl3/dialogs/lobby/lobby_status.cpp
     ${SRC_ROOT}/gui/sdl3/dialogs/lobby/lobby_players.cpp
+    # lobby_players.cpp calls the Bot Host inside the client; the web client
+    # runs no bots, so it takes the stubs (bothost_embed.h).
+    ${SRC_ROOT}/bothost/bothost_embed_stub.c
+    # bothost_optout.c is the Max bots and Server max bots text the lobby
+    # reads and saves; it has no system calls, so every client compiles it.
+    ${SRC_ROOT}/bothost/bothost_optout.c
     ${SRC_ROOT}/gui/sdl3/dialogs/lobby/lobby_map_preview.cpp
     ${SRC_ROOT}/gui/sdl3/dialogs/lobby/lobby_commands.cpp
     ${SRC_ROOT}/gui/sdl3/dialogs/lobby/lobby_recap.cpp
@@ -435,6 +467,8 @@ set(WASM_SOURCES
     # to a game's players.
     ${SRC_ROOT}/client_frontend/mute_list.c
     ${SRC_ROOT}/client_frontend/mute_session.c
+    # The address of WinBolo.net's report form for a player.
+    ${SRC_ROOT}/client_frontend/report_link.c
     # Voice: the Opus wrappers and the client voice runtime, shared with the
     # desktop build. voice_wasm.c is this platform's half of voice_backend.h,
     # standing in for gui/sdl3/voice.c.

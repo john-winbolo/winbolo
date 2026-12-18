@@ -42,10 +42,8 @@
  *   drawn along the edge of the screen.
  *
  *   FOG_EDGE_ALL_TERRAIN says which terrain the band lands
- *   on. Andrew chose all terrain on 15 Sep 2026, so it is 1
- *   and every fogged square at the fog line is banded. Set it
- *   to 0 to go back to banding road only, which is the case
- *   the look was first written for.
+ *   on. It is 1, so every fogged square at the fog line is
+ *   banded. Set it to 0 to band road only.
  *
  *   Arithmetic only — no SDL, so it compiles into the unit
  *   test binary. The drawing half is fog_roads_draw.h.
@@ -66,8 +64,8 @@
 
 /* ---- The one place the band's look is set. Tune here. ----
  *
- * Andrew wants this subtle: a slight lifting of the fog, not a grey stripe
- * ruled along it. So the band is white at a low alpha over ground that has
+ * The band is meant to be subtle: a slight lifting of the fog, not a grey
+ * stripe ruled along it. So the band is white at a low alpha over ground that has
  * just been taken to black, and the fade is short.
  *
  * How many bands the fade is cut into, and how strong the one at the very edge
@@ -117,11 +115,10 @@ static inline int fogRoadIsRoadTile(unsigned char tile) {
 }
 
 /* Which terrain the band lands on. 1, the default, bands every fogged square
- * at the fog line, whatever is on it: Andrew looked at both on 15 Sep 2026 and
- * picked this one. 0 bands fogged road only, which is where the darkening
- * cannot show the fog line at all. The constant is kept so roads only is one
- * switch away. Not a setting and not in the dialog: define it on the
- * compiler's command line to build the other way. */
+ * at the fog line, whatever is on it. 0 bands fogged road only, which is where
+ * the darkening cannot show the fog line at all. The constant is kept so roads
+ * only is one switch away. Not a setting and not in the dialog: define it on
+ * the compiler's command line to build the other way. */
 #ifndef FOG_EDGE_ALL_TERRAIN
 #define FOG_EDGE_ALL_TERRAIN 1
 #endif

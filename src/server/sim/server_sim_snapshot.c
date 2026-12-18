@@ -542,8 +542,9 @@ bool serverSimPillPosVisible(ServerSim *sim, BYTE slot, BYTE pillIdx,
     }
     /* A player always knows where their own and their allies' pills are: the
      * pill view cycles through them, and a camera parked on a square the pill
-     * has left shows nothing. Server-side bots keep the view-area rule, so
-     * what their brains are told does not change. */
+     * has left shows nothing. Server-side bots keep the view-area rule; their
+     * view areas include every allied pillbox's screen unless pill view is
+     * off (viewBotSeesAllPills), and with it the square that pill stands on. */
     if (!serverSimIsBot(sim, slot) &&
         playersIsAllie(&sim->sim.plyrs, (*sim->sim.pb).item[pillIdx].owner,
                        slot) == TRUE) {
@@ -556,7 +557,7 @@ bool serverSimPillPosVisible(ServerSim *sim, BYTE slot, BYTE pillIdx,
 /* Whether the square a slot holds for a pill it cannot see is one the pill has
  * left since the slot was given it: the pill is on the map and a reveal is due
  * (see serverSimPillShadowTick). Both places that send that slot the square it
- * holds — the full-sync pill block and the pill update event — say so with
+ * holds — the snapshot's pill list and the pill update event — say so with
  * PILL_POS_LEFT, so the client stops drawing a pill there. Where the pill went
  * stays withheld, and that includes whether it came back: a pill carried off
  * and put down again out of sight is reported the same whichever square it
@@ -879,6 +880,19 @@ static bool viewCategorySweeps(const ServerSim *sim, ViewCategory cat) {
     return policy == viewPolicyAlways || policy == viewPolicyDecay;
 }
 
+/* Whether this recipient is a bot that is sent every allied pillbox's screen
+ * whatever the pill policy says, short of viewPolicyOff. A bot never picks a
+ * pill view, so under key it would otherwise never be told about a tank
+ * attacking one of its pillboxes from outside its own screen; its brain sweeps
+ * every team pill's screen on its client copy and needs the tanks in them to
+ * be there. A lobby that turns pill view off turns it off for bots as well.
+ * Human recipients are never given this, so nothing a human client receives
+ * or draws changes. */
+static bool viewBotSeesAllPills(ServerSim *sim, BYTE clientIdx) {
+    return sim->viewPolicy[viewCategoryPill] != viewPolicyOff &&
+           serverSimIsBot(sim, clientIdx);
+}
+
 /* Whether an item is one this recipient may see through at all, policy aside:
  * an allied pillbox that is alive and on the map rather than in a tank (the
  * same test as pillsCanView, own pills counting as allied), an owned allied
@@ -1118,11 +1132,13 @@ int serverSimBuildViewports(ServerSim *sim, BYTE clientIdx, ViewportRect *out, i
     int halfView = (SNAPSHOT_SCREEN_SIZE / 2) + SNAPSHOT_VIEWPORT_MARGIN;
     WORLD clientWX = 0, clientWY = 0;
     bool hasTankRect = false;
+    bool botAllPills;
 
     /* The per-recipient view state below is indexed by slot. */
     if (clientIdx >= MAX_TANKS) {
         return 0;
     }
+    botAllPills = viewBotSeesAllPills(sim, clientIdx);
 
     /* The recipient's own tank screen is always in the set, whatever they are
      * watching. Watching an item under viewPolicyKey adds that item's screen
@@ -1144,13 +1160,17 @@ int serverSimBuildViewports(ServerSim *sim, BYTE clientIdx, ViewportRect *out, i
         hasTankRect = true;
     }
 
-    /* Allied pillboxes. */
-    if (sim->sim.pb != NULL && viewCategorySweeps(sim, viewCategoryPill)) {
+    /* Allied pillboxes: swept under always and decay, and for a bot under any
+     * policy but off (viewBotSeesAllPills), in which case the decay window
+     * does not apply either. */
+    if (sim->sim.pb != NULL && (botAllPills ||
+                                viewCategorySweeps(sim, viewCategoryPill))) {
         BYTE np = pillsGetNumPills(&sim->sim.pb);
         BYTE p;
         for (p = 0; p < np && n < maxOut; p++) {
             if (!viewPillQualifies(sim, clientIdx, p)) continue;
-            if (!viewItemInWindow(sim, viewCategoryPill,
+            if (!botAllPills &&
+                !viewItemInWindow(sim, viewCategoryPill,
                                   sim->pillNearTick[clientIdx][p])) continue;
             addViewRect(out, &n, (*sim->sim.pb).item[p].x,
                         (*sim->sim.pb).item[p].y, halfView);
@@ -1577,8 +1597,24 @@ void serverSimBuildSnapshot(ServerSim *sim, BYTE clientIdx,
     bool recipientIsBot = serverSimIsBot(sim, clientIdx);
 
     /* Periodic full base/pill/map sync to correct any client drift */
-    if (sim->lastFullSyncTick[clientIdx] == 0 ||
-        sim->tick - sim->lastFullSyncTick[clientIdx] >= FULL_SYNC_INTERVAL) {
+    bool fullSync =
+        sim->lastFullSyncTick[clientIdx] == 0 ||
+        sim->tick - sim->lastFullSyncTick[clientIdx] >= FULL_SYNC_INTERVAL;
+    /* The pill list goes out between full syncs as well, every
+     * PILL_LIST_INTERVAL: a pill change is sent once, best-effort, and this is
+     * what puts right a client that missed it. It is the same block a full
+     * sync sends, built the same way, so it says nothing a full sync on this
+     * tick would not, and a client applies it the same whichever carries it.
+     * A bot keeps the list on the full sync, so what its brain is told does
+     * not change, and so does a recording build (noCull), which is not a
+     * client and would otherwise use up the turn of the player whose slot it
+     * builds for. */
+    bool pillList =
+        fullSync ||
+        (!recipientIsBot && !noCull &&
+         sim->tick - sim->lastPillListTick[clientIdx] >= PILL_LIST_INTERVAL);
+
+    if (fullSync) {
         hdr->baseCount = (uint8_t)serverSimGetBases(sim, basesOut, maxBases);
         if (!recipientIsBot) {
             /* Per-recipient base visibility (owner is always real):
@@ -1609,6 +1645,11 @@ void serverSimBuildSnapshot(ServerSim *sim, BYTE clientIdx,
                 }
             }
         }
+    } else {
+        hdr->baseCount = 0;
+    }
+
+    if (pillList) {
         hdr->pillCount = (uint8_t)serverSimGetPills(sim, pillsOut, maxPills);
         /* Per-recipient pill visibility (everything but the square is public):
          * a pill inside one of this recipient's rects reports its real square
@@ -1632,6 +1673,12 @@ void serverSimBuildSnapshot(ServerSim *sim, BYTE clientIdx,
                             pillInTankFromByte(pillsOut[i].pillFlags)));
             }
         }
+        sim->lastPillListTick[clientIdx] = sim->tick;
+    } else {
+        hdr->pillCount = 0;
+    }
+
+    if (fullSync) {
         /* Checksum the terrain and the pill squares this recipient has actually
          * been given — its own records — so the comparison the client makes is
          * against the map and the pill list it was sent. mapCalcChecksum folds
@@ -1651,8 +1698,6 @@ void serverSimBuildSnapshot(ServerSim *sim, BYTE clientIdx,
         }
         sim->lastFullSyncTick[clientIdx] = sim->tick;
     } else {
-        hdr->baseCount = 0;
-        hdr->pillCount = 0;
         hdr->mapChecksum = 0;
     }
 

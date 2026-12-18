@@ -159,7 +159,95 @@ bool readLinkedImage(const std::string &md, size_t pos,
     return true;
 }
 
+bool isBlank(char c) { return c == ' ' || c == '\t'; }
+
+/* True if line[pos..) is three or more of one of '-', '*' or '_' with
+ * nothing but spaces and tabs between and after them. */
+bool isRule(const std::string &line, size_t pos) {
+    if (pos >= line.size()) return false;
+    const char mark = line[pos];
+    if (mark != '-' && mark != '*' && mark != '_') return false;
+    size_t count = 0;
+    for (; pos < line.size(); pos++) {
+        if (line[pos] == mark) {
+            count++;
+        } else if (!isBlank(line[pos])) {
+            return false;
+        }
+    }
+    return count >= 3;
+}
+
+/* True if line[pos] is a bullet marker followed by a space or tab. */
+bool isBullet(const std::string &line, size_t pos) {
+    if (pos + 1 >= line.size()) return false;
+    const char mark = line[pos];
+    return (mark == '-' || mark == '*' || mark == '+') &&
+           isBlank(line[pos + 1]);
+}
+
+/* Appends one line of a news body, given without its line ending, to
+ * out as newsNormaliseMarkdown describes. `open` holds the indents of
+ * the list items this line could be nested in, outermost first. */
+void appendNormalisedLine(const std::string &line, std::vector<size_t> &open,
+                          std::string &out) {
+    size_t pos = 0, indent = 0;
+    while (pos < line.size() && isBlank(line[pos])) {
+        indent = line[pos] == '\t' ? (indent / 4 + 1) * 4 : indent + 1;
+        pos++;
+    }
+    /* When it collapses blank lines, imgui_markdown counts the spaces on
+     * one as part of the next line, which indents that line and stops
+     * bold text or a rule at its start from being recognised. */
+    if (pos == line.size()) return;
+
+    /* Before bullets, so "- - -" and "* * *" are rules. */
+    if (indent <= 3 && isRule(line, pos)) {
+        open.clear();
+        out.append("***");
+        return;
+    }
+
+    if (!isBullet(line, pos)) {
+        if (pos == 0) open.clear();
+        out.append(line);
+        return;
+    }
+
+    while (open.size() > 1 && indent < open.back()) open.pop_back();
+    if (open.empty() || indent >= open.back() + 2) {
+        open.push_back(indent);
+    } else if (indent < open.back()) {
+        /* Less indented than the outermost item: later items nest
+         * relative to this one. */
+        open.back() = indent;
+    }
+    pos++;
+    while (pos < line.size() && isBlank(line[pos])) pos++;
+    out.append(2 * open.size(), ' ');
+    out.append("* ");
+    out.append(line, pos, std::string::npos);
+}
+
 } /* anonymous namespace */
+
+std::string newsNormaliseMarkdown(const std::string &md) {
+    std::string out;
+    out.reserve(md.size());
+    std::vector<size_t> open;
+    size_t pos = 0;
+    while (pos < md.size()) {
+        size_t end = md.find_first_of("\r\n", pos);
+        const bool hasNewline = end != std::string::npos;
+        if (!hasNewline) end = md.size();
+        appendNormalisedLine(md.substr(pos, end - pos), open, out);
+        if (!hasNewline) break;
+        out.push_back('\n');
+        pos = end + 1;
+        if (md[end] == '\r' && pos < md.size() && md[pos] == '\n') pos++;
+    }
+    return out;
+}
 
 std::string newsUnwrapLinkedImages(const std::string &md,
                                    std::vector<WbnNewsImageLink> &outLinks) {

@@ -186,7 +186,7 @@ extern "C" {
 #define RC_DECOY_ASSIST          45
 #define RC_TEAM_COORDINATION     46
 #define RC_MESSAGE_USEFUL        47
-/* Category 11: Phase 1 shaping */
+/* Category 11: Shaping */
 #define RC_EXPLORATION_BONUS     48
 #define RC_BASE_PROXIMITY        49
 #define RC_SPEED_BONUS           50
@@ -276,7 +276,7 @@ typedef struct {
     int tick;
     bool has_prev;
 
-    /* Phase 1 shaping: exploration tracking (256x256 bitfield = 8KB) */
+    /* Shaping: exploration tracking (256x256 bitfield = 8KB) */
     uint8_t visited_tiles[256][256 / 8];
     int visited_count;
 

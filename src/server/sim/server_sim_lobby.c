@@ -43,7 +43,6 @@
 
 void serverSimApplyInstanceConfig(ServerSim *sim, const ServerInstanceConfig *cfg) {
   sim->sim.viewPlayer = cfg->viewPlayer;
-  sim->maxBots        = cfg->maxBots;
   sim->maxSpectators  = cfg->maxSpectators;
   sim->specDelayTicks = (uint32_t)cfg->specDelaySeconds * 50u;   /* 50 ticks/s */
 
@@ -186,11 +185,10 @@ static const char *slotBrainPath(const ServerSim *sim, BYTE slot) {
 
 /* ── A newly added bot's brain mode and difficulty ─────────────────────
  *
- * Andrew's rule, for Survival: "Hard mode always when the bots first appear
- * on survival, then if they're removed and one added with Medium or Easy
- * THEN a Add Bot defaults to what the user has manually added."
+ * On Survival the bots first appear on Hard, and once somebody has added one
+ * on Medium or Easy by hand, Add Bot defaults to that level.
  *
- * Generalised, every bot a lobby gains resolves its mode and difficulty
+ * In general, every bot a lobby gains resolves its mode and difficulty
  * (serverSimResolveNewBotConfig) in this order:
  *
  *   1. the caller's base — the lobby default, or single player's own
@@ -1129,6 +1127,10 @@ void serverSimPublishLobbySettings(ServerSim *sim) {
     if (!sim) return;
     memset(&evt, 0, sizeof(evt));
     serverSimFillLobbySettingsEvent(sim, &evt);
+    serverSimPublishControl(sim, &evt);
+    /* The Server max bots with every settings publish: its value in use
+     * follows the host bot capacity, which publishes through here. */
+    serverSimFillServerBotSlotsEvent(sim, &evt);
     serverSimPublishControl(sim, &evt);
 }
 

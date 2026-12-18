@@ -249,6 +249,25 @@ bool playersSetSelf(ClientSim *csParam, GameSim *sim, players *plrs, BYTE player
   return returnValue;
 }
 
+/* Whether a player may not change to newName: another player has it, or it is
+ * the player's own name exactly as spelled. A change of capitals in the
+ * player's own name is allowed. The exact match is refused because the server
+ * sends a rename back to the player who made it, and taking it twice would
+ * announce it twice. */
+static bool playersRenameRefused(players *plrs, BYTE playerNum,
+                                 const char *newName) {
+  BYTE count;
+
+  if (strcmp((*plrs)->item[playerNum].playerName, newName) == 0) return TRUE;
+  for (count = 0; count < MAX_TANKS; count++) {
+    if (count != playerNum && (*plrs)->item[count].inUse == TRUE &&
+        playerNameCompare((*plrs)->item[count].playerName, newName) == 0) {
+      return TRUE;
+    }
+  }
+  return FALSE;
+}
+
 /*********************************************************
 *NAME:          playersSetPlayerName
 *AUTHOR:        John Morrison
@@ -272,7 +291,7 @@ bool playersSetPlayerName(ClientSim *csParam, GameSim *sim, players *plrs, BYTE 
 
   returnValue = FALSE;
   if ((*plrs)->item[playerNum].inUse == TRUE) {
-    if (playersNameTaken(plrs, playerName) == FALSE) {
+    if (playersRenameRefused(plrs, playerNum, playerName) == FALSE) {
       /* OK to change do so and then make the message */
       returnValue = TRUE;
       /* The "changed name" newswire is part of the in-game UI. Suppress
@@ -292,7 +311,7 @@ bool playersSetPlayerName(ClientSim *csParam, GameSim *sim, players *plrs, BYTE 
         memcpy(args.otherCountry, args.playerCountry, sizeof(args.otherCountry));
         sim->callbacks.messageAdd(sim->callbacks.ctx, newsWireMessage, MESSAGE_NEWSWIRE, MESSAGE_CHANGENAME, &args);
       }
-      /* Update the name. Defense-in-depth bound (Phase 9 / Phase 5):
+      /* Update the name. Defense-in-depth bound:
        * upstream validators cap names at the wire size, but harden the
        * raw write against a future validator regression. */
       strncpy((*plrs)->item[playerNum].playerName, playerName, PLAYER_NAME_LAST);

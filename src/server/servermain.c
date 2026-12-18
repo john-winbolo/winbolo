@@ -55,6 +55,8 @@
 #include "mapgen.h"
 #include "log.h"
 #include "transport_udp.h"
+#include "bot_host_machine.h"   /* botHostDynamicForRun, the flags */
+#include "bot_host_pool.h"      /* the bot pool options */
 #include "transport_udp_server_internal.h"  /* infoReplyServerDescRoom */
 #include "net_impair.h"   /* WB_ENABLE_NETIMPAIR master switch */
 #include "bot_manager.h"
@@ -78,6 +80,13 @@
 #include "../scenario_io/scenario_package.h"
 #include "../scenario/scenario_validate.h"
 #include "cJSON.h"
+#include "cpu_speed_test.h"
+#include "cpu_speed_store.h"
+#include "cpu_speed_capacity.h"
+#include "server_bot_capacity.h" /* the host bot capacity - -botcapacity */
+#include "ds_bot_child.h"   /* the bots in a sandboxed child Bot Host */
+#include "brain_capacity.h"
+#include "brain_list_internal.h" /* brainListScan - -cputest's brain answers */
 
 /* Constants previously from backend.h */
 #define GAME_TICK_LENGTH 10
@@ -164,6 +173,8 @@ static SDL_Mutex    *g_serverTickLock = NULL;
 static char  sTrackerAddr[FILENAME_MAX] = "";
 static unsigned short sTrackerPort = 0;
 static bool  sTrackerUse = FALSE;
+/* The bot pool options, checked before anything is set up. */
+static BotPoolServerOpts sBotPoolOpts;
 
 #define WIND_CLASSNAME "WinBoloServ"
 #define WIND_TITLE "WinBoloServ"
@@ -345,6 +356,93 @@ static void consoleOpPauseStatus(char *msg, size_t msgLen) {
   threadsReleaseMutex();
 }
 
+/* bot <n> difficulty|brain <value>: the same changes the lobby's bot popup
+   makes. A brain change is applied now (an in-process bot reloads at once,
+   a Bot Host seat's host is told); a difficulty change reaches the brain at
+   the next round start, as it does from the lobby. */
+static bool consoleOpBotSet(int player, const char *what, const char *value,
+                            char *msg, size_t msgLen) {
+  bool ok = false;
+  threadsWaitForMutex();
+  if (player < 0 || player >= MAX_TANKS ||
+      !serverSimIsBot(serverSim, (BYTE)player)) {
+    snprintf(msg, msgLen, "Player %d is not a bot", player);
+  } else if (strcmp(what, "difficulty") == 0) {
+    uint8_t level;
+    const LobbyBotConfig *bc = serverSimGetBotConfig(serverSim, (BYTE)player);
+    if (!botDifficultyFromName(value, &level) || bc == NULL) {
+      snprintf(msg, msgLen, "Unknown difficulty '%s'", value);
+    } else {
+      serverSimSetBotConfig(serverSim, (BYTE)player, bc->mode, level,
+                            bc->personality, NULL);
+      snprintf(msg, msgLen, "Bot %d difficulty is now %s", player,
+               botDifficultyName(level));
+      ok = true;
+    }
+  } else if (strcmp(what, "brain") == 0) {
+    char *end = NULL;
+    long idx = strtol(value, &end, 10);
+    const char *path = (end != value && idx >= 0 && idx < 255)
+        ? serverSimGetBrainPathForIdx(serverSim, (uint8_t)idx) : NULL;
+    if (path == NULL) {
+      snprintf(msg, msgLen, "No brain at index '%s'", value);
+    } else {
+      serverSimSwitchBotBrain(serverSim, (BYTE)player, (uint8_t)idx);
+      snprintf(msg, msgLen, "Bot %d brain is now %s", player, path);
+      ok = true;
+    }
+  } else {
+    snprintf(msg, msgLen, "Unknown bot setting '%s'", what);
+  }
+  threadsReleaseMutex();
+  return ok;
+}
+
+/* One argument of a console line: a word, or a "quoted" run. Returns the
+   rest of the line after it, or NULL when there is no argument. */
+static const char *consoleNextArg(const char *p, char *out, size_t outSz) {
+  size_t n = 0;
+  char end = ' ';
+  while (*p == ' ' || *p == '\t') p++;
+  if (*p == '\0' || *p == '\n' || *p == '\r') return NULL;
+  if (*p == '"') {
+    end = '"';
+    p++;
+  }
+  while (*p != '\0' && *p != '\n' && *p != '\r' && *p != end &&
+         (end == '"' || *p != '\t')) {
+    if (n + 1 < outSz) out[n++] = *p;
+    p++;
+  }
+  out[n] = '\0';
+  if (*p == '"') p++;
+  return p;
+}
+
+/* cleardebug / brainmerge <session dir> <host dir>. cleardebug runs under
+   the mutex (it reads the Bot Host table and tells the hosts). A merge
+   takes the mutex only for its short reads of the recorder's state; the
+   merge and the gzip run without it, so the game goes on. */
+static bool consoleOpDebugCmd(const char *line, char *msg, size_t msgLen) {
+  bool ok;
+  if (SDL_strncasecmp(line, "cleardebug", 10) == 0) {
+    threadsWaitForMutex();
+    ok = transportUdpServerClearDebug(msg, msgLen);
+    threadsReleaseMutex();
+    return ok;
+  }
+  {
+    char sessionDir[FILENAME_MAX];
+    char hostDir[FILENAME_MAX];
+    const char *p = line + 10;   /* after "brainmerge" */
+    sessionDir[0] = '\0';
+    hostDir[0] = '\0';
+    p = consoleNextArg(p, sessionDir, sizeof(sessionDir));
+    if (p != NULL) (void)consoleNextArg(p, hostDir, sizeof(hostDir));
+    return transportUdpServerBrainMerge(sessionDir, hostDir, msg, msgLen);
+  }
+}
+
 /* Positional, and the struct's own comment says why the newest entry goes
    last rather than beside a relative. */
 static const ServerConsoleOps serverConsoleOps = {
@@ -359,7 +457,9 @@ static const ServerConsoleOps serverConsoleOps = {
   consoleOpReloadScenario,
   consoleOpMemReport,
   consoleOpSetPause,
-  consoleOpPauseStatus
+  consoleOpPauseStatus,
+  consoleOpBotSet,
+  consoleOpDebugCmd
 };
 
 
@@ -597,6 +697,9 @@ static void processCmdStdin(CmdStdin *cs) {
                         "cmd-stdin: line %d: op '%s' not valid in WinBoloDS mode\n",
                         cmd.lineNumber, cmdOpName(cmd.op));
                 threadsReleaseMutex();
+                /* The child's thread ends first: the exit handler of the
+                 * child client reads what that thread owns. */
+                dsBotChildStop();
                 exit(2);
         }
         threadsReleaseMutex();
@@ -614,6 +717,7 @@ static bool serverTickStep(void *ctx) {
   }
   serverInstanceTick(serverSim);
   serverMemReportPoll(serverSim);
+  serverBotCapacityPoll(serverSim);
   return true;
 }
 
@@ -676,6 +780,7 @@ static int SDLCALL serverAsapLoop(void *unused) {
     }
     serverInstanceTick(serverSim);
     serverMemReportPoll(serverSim);
+    serverBotCapacityPoll(serverSim);
     ticks++;
     SDL_UnlockMutex(g_serverTickLock);
     /* The command loops (processKeys / processCmdStdin) and the shutdown
@@ -797,6 +902,11 @@ void printArgs() {
   fprintf(stderr, "                message, and each warning (a missing author or updated\n");
   fprintf(stderr, "                time, say) as file: warning: key: message. Exits 0 when\n");
   fprintf(stderr, "                the script is playable, warnings or not, 1 when not.\n");
+  fprintf(stderr, "-cputest      - Run the 2 s CPU speed test (a fixed workload on one\n");
+  fprintf(stderr, "                thread, then on every logical core), print one line to\n");
+  fprintf(stderr, "                read and one line of JSON, and exit without starting a\n");
+  fprintf(stderr, "                server. Exits 0 when every check value matched, 1 when\n");
+  fprintf(stderr, "                not.\n");
   fprintf(stderr, "-pack <File>  - Write the scenario script beside a map into the map file\n");
   fprintf(stderr, "                itself and exit without starting a server. The manifest\n");
   fprintf(stderr, "                comes from the script's own scenario table, and a\n");
@@ -848,10 +958,11 @@ void printArgs() {
   fprintf(stderr, "-firstjoinhost- On an empty dedicated server, promote the next joiner to host;\n");
   fprintf(stderr, "                slot re-opens when the host leaves\n");
   fprintf(stderr, "-playerpauses <N> - The number of times each human player may pause the\n");
-  fprintf(stderr, "                game for everyone in one game, 0 to 3 (default 0: players\n");
-  fprintf(stderr, "                cannot pause). On a lobby server it is the starting value of\n");
-  fprintf(stderr, "                the lobby's Pauses per player setting, which the host can\n");
-  fprintf(stderr, "                change. Any other value is an error.\n");
+  fprintf(stderr, "                game for everyone in one game, 0 to 3 (default 2, or 0 with\n");
+  fprintf(stderr, "                -ranked; 0: players cannot pause). On a lobby server it is\n");
+  fprintf(stderr, "                the starting value of the lobby's Pauses per player\n");
+  fprintf(stderr, "                setting, which the host can change. Any other value is an\n");
+  fprintf(stderr, "                error.\n");
   fprintf(stderr, "-lock <list>  - Comma-separated list of lobby settings to lock as read-only.\n");
   fprintf(stderr, "                Valid: gametype, ai, mines, timelimit (alias: limit),\n");
   fprintf(stderr, "                autolock, password, ranked, openhost, map, pillview,\n");
@@ -937,10 +1048,22 @@ void printArgs() {
   fprintf(stderr, "                brain, or the default brain (see -brain). -bots does not\n");
   fprintf(stderr, "                change -ai: with -ai no players cannot add bots in the\n");
   fprintf(stderr, "                lobby. With -ranked, -bots warns and adds no bots.\n");
-  fprintf(stderr, "-maxbots <N>  - Maximum number of AI bots that can be in the lobby, 0-16\n");
-  fprintf(stderr, "                (default: 0 = no limit). Caps lobby \"Add Bot\" requests\n");
-  fprintf(stderr, "                and clamps -bots. A negative number or a number above\n");
-  fprintf(stderr, "                16 means no limit.\n");
+  fprintf(stderr, "-botcapacity <N> - The most bots this server runs in its own process\n");
+  fprintf(stderr, "                (0-16; with 0 it takes a bot only when no Bot Host can\n");
+  fprintf(stderr, "                run it). Skips the CPU speed test. Without it\n");
+  fprintf(stderr, "                the server runs the 2 s test the first time its lobby\n");
+  fprintf(stderr, "                opens (once for each version; the result is stored, and\n");
+  fprintf(stderr, "                WINBOLO_CPU_SPEED_FILE names the file) and asks the bot\n");
+  fprintf(stderr, "                brain. A lobby \"Add Bot\" past the game's bot limit\n");
+  fprintf(stderr, "                (N plus the slots of each Bot Host) still adds the\n");
+  fprintf(stderr, "                bot, with a warning in the lobby; -bots and scenario\n");
+  fprintf(stderr, "                bots get no warning. It locks the lobby's Server bot\n");
+  fprintf(stderr, "                slots at N: no player may change it.\n");
+  fprintf(stderr, "-maxbots <N>  - 1-16: another name for -botcapacity <N>, the same\n");
+  fprintf(stderr, "                setting. 0, a negative number or a number above 16\n");
+  fprintf(stderr, "                means no limit and sets nothing. It is NOT a limit on\n");
+  fprintf(stderr, "                the bots in the game. When both are given,\n");
+  fprintf(stderr, "                -botcapacity wins.\n");
   fprintf(stderr, "-brain <path> - Path to the Lua brain script for bots. Without -brain,\n");
   fprintf(stderr, "                when -ai is not \"no\" or -bots is above 0, the server\n");
   fprintf(stderr, "                uses the first of Brains/GoalHunter/init.lua,\n");
@@ -1038,6 +1161,102 @@ void printArgs() {
   fprintf(stderr, "                -tracker <host> uses <host> with default port %d\n", DEFAULT_TRACKER_PORT);
   fprintf(stderr, "                -tracker <host:port> uses the specified host and port\n");
   fprintf(stderr, "-notracker    - do not notify any Internet tracker\n");
+  fprintf(stderr, "-bothostkey <key> - let WinBoloBotHost programs that give this key\n");
+  fprintf(stderr, "                run this server's bots on other machines (up to 64 characters)\n");
+  fprintf(stderr, "-bothosts <ip[:port],...> - the WinBoloBotHost programs this server may use\n");
+  fprintf(stderr, "                (or @file, or a file name: one entry per line, # comments).\n");
+  fprintf(stderr, "                The port is the host's --listen port (default %d). The server\n", BOT_HOST_DEFAULT_LISTEN_PORT);
+  fprintf(stderr, "                asks them for free slots at start, after each game and when a\n");
+  fprintf(stderr, "                player joins an empty lobby. With -bothostkey too, a listed host\n");
+  fprintf(stderr, "                must also give the key; without it the list alone is the proof.\n");
+  fprintf(stderr, "-botpool <host[:port]> - join the bot pool of the tracker at this address\n");
+  fprintf(stderr, "                (default port %d): the pool's WinBoloBotHost programs find\n", BOT_POOL_DEFAULT_PORT);
+  fprintf(stderr, "                this server through the tracker and run its bots. Needs\n");
+  fprintf(stderr, "                -botpoolkey. Works with -notracker, which stops only the game list.\n");
+  fprintf(stderr, "-botpoolkey <key|@file> - the pool's key, %d to %d characters with no space,\n", BOT_POOL_KEY_MIN, BOT_POOL_KEY_MAX);
+  fprintf(stderr, "                or a file that holds it. Without -botpool the pool is at the\n");
+  fprintf(stderr, "                -tracker address.\n");
+  fprintf(stderr, "-botpoolkeyid <n> - which of the tracker's pool keys this is, 1 to 255 (default 1)\n");
+  fprintf(stderr, "-botpoolregion <text> - this server's region for the pool, up to %d characters\n", BOT_POOL_REGION_LEN);
+  fprintf(stderr, "-noplayerbothosts - do not let each player's client run this server's bots\n");
+  fprintf(stderr, "                (on by default: a joining player's client offers the bots its\n");
+  fprintf(stderr, "                computer can run, and gives them back when the player leaves).\n");
+  fprintf(stderr, "-bothost-small-slots <n> - a Bot Host with n slots or fewer fills a little later (default 2)\n");
+  fprintf(stderr, "-bothost-small-bias <f> - how many slots fewer such a host counts, 0 to 1 (default 0.25)\n");
+  fprintf(stderr, "-bothost-lag-ref-ms <ms> - lag counted in bot placement: a host scores 1 + lag / ms times more, 0 = lag not counted (default 100)\n");
+  fprintf(stderr, "-bothost-lag-max-ms <ms> - a host with more lag gets no new bots while one with less has room, 0 = no ceiling (default 300)\n");
+  fprintf(stderr, "-bothost-spread-even - the old even spread: bots also move between hosts that run them well, to even out\n");
+  fprintf(stderr, "                their counts and lag. Without it a bot stays where it runs well: on the server while it\n");
+  fprintf(stderr, "                has slots and its overruns and free CPU are good, and only the rest go to Bot Hosts.\n");
+  fprintf(stderr, "-bothost-overrun-pct <f> - the target rate: a host whose bots' overruns are over f%% of their thinks in the window gives one bot to a better host, and its limit drops to its bots - 1 for the game; 0 = the check is off (default 0.5)\n");
+  fprintf(stderr, "-bothost-overrun-emergency-pct <f> - at f%% or more, a bot may move to any host below the target rate or at half the source rate, with no stay time; 0 = no emergency rule (default 5)\n");
+  fprintf(stderr, "-bothost-overrun-gain <f> - a bot with m moves needs a target at most f^(m+1) x the source rate (default 0.5)\n");
+  fprintf(stderr, "-bothost-overrun-stay-secs <s> - after its first move a bot stays s seconds before the next (default 30)\n");
+  fprintf(stderr, "-bothost-overrun-stay-factor <f> - each further move multiplies that stay time by f (default 2)\n");
+  fprintf(stderr, "-bothost-overrun-window-secs <s> - the rate is the overruns over the thinks of the last s seconds (default 30)\n");
+  fprintf(stderr, "-bothost-overrun-step-secs <s> - at most one move or raise per host in this time; a host over the target rate waits s / (rate / target) between moves (default 30)\n");
+  fprintf(stderr, "-bothost-overrun-step-min-secs <s> - the shortest wait between two moves off one host; s at or above the step time gives the fixed step time (default 5)\n");
+  fprintf(stderr, "-bothost-free-batch <0|1> - 1: a host whose free CPU is short by n bots gives up to n bots in one step; 0: one bot a step (default 1)\n");
+  fprintf(stderr, "-bothost-free-sample-secs <s> - how often the free CPU of each host machine is read (default 5)\n");
+  fprintf(stderr, "-bothost-free-history-secs <s> - how much free CPU history is kept for a raise (default 300)\n");
+  fprintf(stderr, "-bothost-dynamic-slots <0|1> - 1: each place (the server, each Bot Host) has a live bot limit between its\n");
+  fprintf(stderr, "                start and its ceiling; it goes up while the place has free CPU, low lag and no overruns,\n");
+  fprintf(stderr, "                and down by the overrun rules. 0: fixed slots. Off in a determinism run (-seed with\n");
+  fprintf(stderr, "                -brain-lua-seed and -brain-no-budget-kill) (default 1)\n");
+  fprintf(stderr, "-bothost-dynamic-above-limit <0|1> - 0: a live limit stops at the chosen limit (the lobby's Server\n");
+  fprintf(stderr, "                bot slots or Max slots, or the brain's answer); only bots with no room under any\n");
+  fprintf(stderr, "                limit go past one, to the place with the most CPU room. 1: a limit may go up to the\n");
+  fprintf(stderr, "                old ceiling (-botcapacity-max, a Bot Host program's --slots-max) (default 0)\n");
+  fprintf(stderr, "-botcapacity-max <N> - the server's ceiling for its own bots with dynamic slots (default -botcapacity\n");
+  fprintf(stderr, "                when given, else logical CPUs - 1)\n");
+  fprintf(stderr, "-bothost-client-start <N> - the bots a player's computer starts a game with; 0 = its Max slots (default 2)\n");
+  fprintf(stderr, "-bothost-raise-reserve-pct <p> - the server and each Bot Host program try to keep p%% CPU free: no raise\n");
+  fprintf(stderr, "                and no new bot that would take the free CPU under it; under it, one bot each step time\n");
+  fprintf(stderr, "                goes to a place with room. A Bot Host's --cpu-reserve is used for that host. With no\n");
+  fprintf(stderr, "                room the bots stay and may push the CPU past it (default 25)\n");
+  fprintf(stderr, "-bothost-client-reserve-pct <p> - the same for a player's computer (default 25)\n");
+  fprintf(stderr, "-bothost-reserve-recent-secs <s> - a place is under its reserve only when the free CPU average of\n");
+  fprintf(stderr, "                its full window and of its last s seconds are both under it, so a short dip that\n");
+  fprintf(stderr, "                has ended moves no bot; 0 = only the full window (default 10)\n");
+  fprintf(stderr, "-bothost-raise-lag-max-ms <ms> - no raise for a host with more lag; 0 = no lag check (default 200)\n");
+  fprintf(stderr, "-bothost-raise-step <N> - the most bots one raise adds (default 2)\n");
+  fprintf(stderr, "-bothost-raise-after-cut-secs <s> - no raise within s seconds of a step down (default 120)\n");
+  fprintf(stderr, "-bothost-carry-limit <0|1> - 1: a place's limit carries into the next game; 0: each game starts at\n");
+  fprintf(stderr, "                the start (default 1)\n");
+  fprintf(stderr, "-bothost-keel - the KEEL values of all the dynamic slot flags above (fixed slots, no reserve); a flag\n");
+  fprintf(stderr, "                given as well still counts\n");
+  fprintf(stderr, "-record-bothost-data - write the bot placement probes, free CPU readings and decisions into the round log (.wbv)\n");
+  fprintf(stderr, "-bothost-enforce-server-limit <0|1> - 1: no bot is placed on the server past its own slots, and a\n");
+  fprintf(stderr, "                bot past them moves to a good Bot Host with a slot. No bot is ever held: with no such\n");
+  fprintf(stderr, "                host every bot runs on the server, and the players are told once that the bots may\n");
+  fprintf(stderr, "                play worse. 0: the placement puts bots on the server past its slots, as before\n");
+  fprintf(stderr, "                (default 1)\n");
+  fprintf(stderr, "-bothost-code <official|custom> - official: no brain file goes to a Bot Host; a bot runs on a\n");
+  fprintf(stderr, "                host only when the host's own install holds its brain, file for file. custom: hosts\n");
+  fprintf(stderr, "                download this server's brain files (a player's built-in host built to run only\n");
+  fprintf(stderr, "                official brains still takes none) (default official)\n");
+  fprintf(stderr, "-bothost-stale-keys-ms <ms> - a Bot Host bot with no input for ms lets go of its keys (its tank stops\n");
+  fprintf(stderr, "                turning and driving) until input comes again; 0 = off (default 500)\n");
+  fprintf(stderr, "-bothost-nomove - no bot moves between the server and the Bot Hosts while a game runs: each bot is placed\n");
+  fprintf(stderr, "                once and stays there (a fall-back to the server still happens). For brain-debug games.\n");
+  fprintf(stderr, "-bothost-slots <name>=<n> - give Bot Host <name> (its listed name, or the player's name for a\n");
+  fprintf(stderr, "                player's own host) at most n bots (0-16). It can only lower the slots the host offers,\n");
+  fprintf(stderr, "                and it locks that host's lobby slot box. Give each host once; several flags are allowed.\n");
+  fprintf(stderr, "                The game bot limit (lobby Add Bot) is the server's bot slots plus each Bot Host's;\n");
+  fprintf(stderr, "                a host on the same computer as the server or another counted host counts 0.\n");
+  fprintf(stderr, "-bots-in-process - run this server's bots in its own process, as before. By default they run in\n");
+  fprintf(stderr, "                a sandboxed child WinBoloBotHost next to WinBoloDS (no network, no files past its folder\n");
+  fprintf(stderr, "                and its cache). The server falls back to its own process when the child cannot run.\n");
+  fprintf(stderr, "                -brain-debug, -allow-unsafe-brains, and -seed with -brain-lua-seed and\n");
+  fprintf(stderr, "                -brain-no-budget-kill (all three) also keep the bots in the server's process.\n");
+  fprintf(stderr, "-bothost-child-wait-ms <ms> - each tick the server waits at most ms for the moves of its child's\n");
+  fprintf(stderr, "                bots; a later move takes the late-input rule. 0 = no wait, at most %d\n",
+          TRANSPORT_UDP_LOCKSTEP_WAIT_MS_MAX);
+  fprintf(stderr, "                (below the 20 ms tick; default %d)\n",
+          TRANSPORT_UDP_LOCKSTEP_WAIT_MS_DEFAULT);
+  fprintf(stderr, "-bothost-child-cache <dir> - the child's cache folder (default bothost_ds_cache in the WinBolo\n");
+  fprintf(stderr, "                per-user folder). The child's log is bothost-ds-child.log in the\n");
+  fprintf(stderr, "                WinBolo per-user folder, not in the cache folder\n");
   fprintf(stderr, "-upnp         - request automatic UPnP/NAT-PMP port mapping\n");
   fprintf(stderr, "-no-natpunch  - disable hole-punch keepalive (on by default with tracker)\n");
   fprintf(stderr, "-wbnhost      - WinBolo.net host to connect to (overrides preferences file).\n");
@@ -1202,12 +1421,8 @@ void printArgs() {
   fprintf(stderr, "                lanonly=1 impairs only loopback, private-LAN and\n");
   fprintf(stderr, "                link-local peers (127/8, 10/8, 172.16/12, 192.168/16,\n");
   fprintf(stderr, "                169.254/16); internet peers pass with no delay or loss.\n");
-#ifdef BOT_HOST_LINK_H
-  /* -bothosts comes with Bot Host support. BOT_HOST_LINK_H is the include
-   * guard of bot_host_link.h; srvImpairPeer in udp_server_recv.c uses the
-   * same test for the exemption this line describes. */
-  fprintf(stderr, "                A -bothosts address is never impaired.\n");
-#endif
+  fprintf(stderr, "                A -bothosts address, a Bot Host taken by the key and\n");
+  fprintf(stderr, "                the server's own Bot Host child are never impaired.\n");
   fprintf(stderr, "                Combine with -seed for a reproducible impaired run.\n");
 #endif
   fprintf(stderr, "-cmd-stdin <File> - Read commands from File, one JSON object per line,\n");
@@ -1951,6 +2166,75 @@ static int packMapAndReport(char *mapPath) {
   return 0;
 }
 
+/* After the CPU speed test: each brain this server can run, with its
+   capacity answer (how many bots of it this machine can run at full
+   strength), one line each on stdout. The default answer comes first, for a
+   brain that gives none. */
+static void cpuSpeedPrintBrainCapacities(void) {
+  static BrainList list;
+  static char paths[BRAIN_LIST_MAX][BRAIN_LIST_PATH_LEN];
+  BrainMachineInfo machine;
+  int i;
+
+  brainCapacityGetMachine(&machine);
+  printf("Brain capacity: default (a brain with no capacity function) %d "
+         "bots\n", brainCapacityDefault(&machine));
+  brainListScan(&list, paths);
+  for (i = 0; i < list.count; i++) {
+    int cap = luaBrainQueryCapacity(paths[i], list.entries[i].name);
+    if (cap == BRAIN_CAPACITY_UNKNOWN) {
+      printf("Brain capacity: %s did not load\n", list.entries[i].name);
+    } else {
+      printf("Brain capacity: %s %d bots\n", list.entries[i].name, cap);
+    }
+  }
+  if (list.count == 0) {
+    printf("Brain capacity: no brains found\n");
+  }
+  fflush(stdout);
+}
+
+/* The CPU speed test, for -cputest: the line to read and the JSON line go to
+   stdout. Returns what the process exits with: 0 when every CRC matched, 1
+   when one did not or the test could not run. */
+static int cpuSpeedTestAndReport(void) {
+  CpuSpeedResult result;
+  char line[1024];
+  bool ran;
+
+#ifdef USING_SDL
+  /* The test makes its threads through SDL. Nothing here needs a subsystem. */
+  if (!SDL_Init(0)) {
+    fprintf(stderr, "Error starting SDL - %s\n", SDL_GetError());
+    return 1;
+  }
+#endif
+  ran = cpuSpeedTestRun(NULL, &result);
+  cpuSpeedFormatLine(&result, line, sizeof(line));
+  printf("%s\n", line);
+  cpuSpeedFormatJson(&result, line, sizeof(line));
+  printf("%s\n", line);
+  fflush(stdout);
+  if (ran == false) {
+    fprintf(stderr, "The CPU speed test could not run to the end\n");
+  }
+  if (ran && result.crcOk) {
+    char path[1024];
+    if (cpuSpeedStoreSave(WINBOLO_VERSION, CPU_SPEED_CONTEXT_CPUTEST,
+                          &result) &&
+        cpuSpeedStorePath(path, sizeof(path))) {
+      fprintf(stderr, "Stored in %s\n", path);
+    } else {
+      fprintf(stderr, "The result could not be stored\n");
+    }
+    brainCapacitySetMachineFromTest(result.cpuName, result.logicalCores,
+                                    result.physicalCores, result.speed1t,
+                                    result.speedAll);
+    cpuSpeedPrintBrainCapacities();
+  }
+  return (ran && result.crcOk) ? 0 : 1;
+}
+
 int main(int argc, char **argv) {
   bolo_srand((uint64_t)time(NULL) ^ (uint64_t)getpid());
   {
@@ -1977,6 +2261,18 @@ int main(int argc, char **argv) {
             "or time limits. Only run a server this way with content you "
             "trust.\n");
   }
+
+  /* -cputest runs the CPU speed test and exits. Like -validate and -pack it
+     is answered ahead of everything a server start needs. */
+  if (argExist(argc, argv, "cputest") == TRUE) {
+    return cpuSpeedTestAndReport();
+  }
+
+  /* A result an earlier -cputest (or an earlier lobby) stored for this
+     version gives Brain.capacity its speed_1t and speed_all. With none
+     stored they stay 0 until the server's own lobby test finishes
+     (server_bot_capacity.c). */
+  (void)cpuSpeedApplyStoredToBrains(WINBOLO_VERSION);
 
   /* -validate <map> checks a map's scenario script and exits, and -pack <map>
      writes that script into the map file and exits. Both are answered here,
@@ -2021,7 +2317,7 @@ int main(int argc, char **argv) {
   char *useAddr;
   char debugFileName[2048];
   int maxPlayers;
-  int maxBots;
+  int botCapacityOverride = -1; /* -botcapacity N, or -1 for none */
   int maxSpectators = 16;
   int specDelay = 90;
   char key[WINBOLONET_KEY_LEN]; /* WBN Key */
@@ -2038,7 +2334,6 @@ int main(int argc, char **argv) {
   isQuiet = FALSE;
   isNoInput = FALSE;
   maxPlayers = 0;
-  maxBots = 0;
 
   alarmRaised = alarmNone;
 #ifdef _WIN32
@@ -2077,6 +2372,31 @@ int main(int argc, char **argv) {
     exit(1);
   }
 
+  /* The bot pool options. A bad value is a mistake in the command line,
+     and a server that started without its pool would look as if it worked,
+     so it does not start. The key is never printed. */
+  {
+    static const char *const names[4] = {
+      "botpool", "botpoolkey", "botpoolkeyid", "botpoolregion" };
+    const char *vals[4];
+    char err[256];
+    int i;
+    for (i = 0; i < 4; i++) {
+      int argNum = findArg(argc, argv, names[i]);
+      vals[i] = argNum != ARG_NOT_FOUND ? (const char *)argv[argNum] : NULL;
+      if (vals[i] == NULL && argExist(argc, argv, (char *)names[i]) == TRUE) {
+        fprintf(stderr, "Error: -%s needs a value\n", names[i]);
+        exit(1);
+      }
+    }
+    if (!botPoolServerOptsCheck(vals[0], vals[1], vals[2], vals[3],
+                                trackerUse, trackerAddr, trackerPort,
+                                &sBotPoolOpts, err, sizeof(err))) {
+      fprintf(stderr, "Error: %s\n", err);
+      exit(1);
+    }
+  }
+
   /* Copy tracker settings to file-scope globals for the timer */
   sTrackerUse = trackerUse;
   if (trackerUse) {
@@ -2098,11 +2418,58 @@ int main(int argc, char **argv) {
     }
   }
 
-  if (argExist(argc, argv, "maxbots") == TRUE) {
-    maxBots = atoi((char *) argv[findArg(argc, argv, "maxbots")]);
-    if (maxBots < 0 || maxBots > MAX_TANKS) {
-      maxBots = 0;
+  /* -botcapacity N: the host bot capacity by hand, and no CPU speed test.
+   * -maxbots N is another name for it: the same setting, not a limit on
+   * the bots in the game. -botcapacity wins when both are given.
+   * -maxbots 0, a negative number or a number above 16 means no limit, as
+   * it always did: it sets nothing, so an old command line with
+   * -maxbots 0 does not turn the server's own bots off. capName is the
+   * name the messages below print. */
+  {
+  char *capName = NULL;
+  if (argExist(argc, argv, "botcapacity") == TRUE) {
+    capName = "botcapacity";
+    if (argExist(argc, argv, "maxbots") == TRUE) {
+      fprintf(stderr, "Note: -maxbots is another name for -botcapacity; "
+                      "both given, using -botcapacity\n");
     }
+  } else if (argExist(argc, argv, "maxbots") == TRUE) {
+    /* The alias takes only what brainCapacityParseOverride takes from 1 to
+     * 16. Anything else (0, a negative number, a number above 16, or text
+     * that is not a number) sets nothing, with this one note: an old
+     * command line still starts the server. */
+    int mbArg = findArg(argc, argv, "maxbots");
+    const char *mbText = mbArg != ARG_NOT_FOUND ? (char *) argv[mbArg] : "";
+    bool mbClamped = false;
+    int mb = brainCapacityParseOverride(mbText, &mbClamped);
+    if (mb == BRAIN_CAPACITY_UNKNOWN || mb == 0 || mbClamped) {
+      fprintf(stderr, "Note: -maxbots %s sets nothing: only 1 to %d sets the "
+                      "host bot capacity, and any other value means no "
+                      "limit, as it always did (use -botcapacity 0 for no "
+                      "bots in the server's own process)\n",
+              mbText, BRAIN_CAPACITY_MAX);
+    } else {
+      capName = "maxbots";
+    }
+  }
+  if (capName != NULL) {
+    int capArg = findArg(argc, argv, capName);
+    bool capClamped = false;
+    botCapacityOverride = BRAIN_CAPACITY_UNKNOWN;
+    if (capArg != ARG_NOT_FOUND) {
+      botCapacityOverride =
+          brainCapacityParseOverride((char *) argv[capArg], &capClamped);
+    }
+    if (botCapacityOverride == BRAIN_CAPACITY_UNKNOWN) {
+      fprintf(stderr, "Error: -%s needs a whole number from 0 to %d\n",
+              capName, BRAIN_CAPACITY_MAX);
+      return 1;
+    }
+    if (capClamped) {
+      fprintf(stderr, "Note: -%s is at most %d; using %d\n",
+              capName, BRAIN_CAPACITY_MAX, BRAIN_CAPACITY_MAX);
+    }
+  }
   }
 
   if (argExist(argc, argv, "maxspectators") == TRUE) {
@@ -2626,10 +2993,16 @@ int main(int argc, char **argv) {
   bool pauseWhenEmpty = (argExist(argc, argv, "pausewhenempty") == TRUE);
 
   /* -playerpauses <N>: how many times each human player may pause the game
-   * in one game. Set here, before serverInstanceStartup, so the lobby
-   * snapshot captures it and an emptied lobby goes back to it. On a lobby
-   * server it is the setting's starting value. argExist, not findArg, so
-   * that -playerpauses with no number after it is an error too. */
+   * in one game. Without it, SIM_PAUSES_PER_PLAYER_NETWORK_DEFAULT, or 0 on
+   * a server started with -ranked, so a ranked game cannot be paused by a
+   * player unless the operator asks for it. Set here, before
+   * serverInstanceStartup, so the lobby snapshot captures it and an emptied
+   * lobby goes back to it. On a lobby server it is the setting's starting
+   * value. argExist, not findArg, so that -playerpauses with no number after
+   * it is an error too. */
+  serverSimSetPausesPerPlayer(serverSim,
+      argExist(argc, argv, "ranked") == TRUE
+          ? 0 : SIM_PAUSES_PER_PLAYER_NETWORK_DEFAULT);
   if (argExist(argc, argv, "playerpauses") == TRUE) {
     int pausesArg = findArg(argc, argv, "playerpauses");
     const char *text = pausesArg != ARG_NOT_FOUND ? argv[pausesArg] : "";
@@ -2982,12 +3355,6 @@ int main(int argc, char **argv) {
       numBots = atoi((char *)argv[argNum]);
       if (numBots < 0) numBots = 0;
       if (numBots > MAX_TANKS) numBots = MAX_TANKS;
-      if (maxBots > 0 && numBots > maxBots) {
-        fprintf(stderr,
-                "Warning: -bots %d exceeds -maxbots %d, capping at %d\n",
-                numBots, maxBots, maxBots);
-        numBots = maxBots;
-      }
     }
     argNum = findArg(argc, argv, "brain");
     if (argNum != ARG_NOT_FOUND) {
@@ -3293,7 +3660,6 @@ int main(int argc, char **argv) {
     instCfg.bindAddr            = useAddr;
     instCfg.password            = pass;
     instCfg.maxPlayers          = (BYTE)maxPlayers;
-    instCfg.maxBots             = (BYTE)maxBots;
     instCfg.maxSpectators       = (BYTE)maxSpectators;
     instCfg.specDelaySeconds    = (uint16_t)specDelay;
     instCfg.acceptRemoteClients = TRUE;
@@ -3422,6 +3788,218 @@ int main(int argc, char **argv) {
       SDL_Quit();
 #endif
       return 0;
+    }
+    /* Bot Hosts: other machines that run this server's bot brains (with a
+     * key or a list), and the players' own computers (unless
+     * -noplayerbothosts). */
+    {
+      int argNum = findArg(argc, argv, "bothostkey");
+      if (argNum != ARG_NOT_FOUND) {
+        if (!transportUdpServerSetBotHostKey(serverSim, argv[argNum])) {
+          fprintf(stderr, "Bot Host key not used\n");
+        }
+      }
+      argNum = findArg(argc, argv, "bothosts");
+      if (argNum != ARG_NOT_FOUND) {
+        if (!transportUdpServerSetBotHostList(serverSim, argv[argNum])) {
+          fprintf(stderr, "Bot Host list not used\n");
+        }
+      }
+      /* The bot pool: this server registers with the tracker, and the
+       * pool's hosts may join. Only these options turn it on. */
+      if (sBotPoolOpts.on) {
+        if (!transportUdpServerSetBotPool(serverSim, sBotPoolOpts.host,
+                                          sBotPoolOpts.port,
+                                          &sBotPoolOpts.key,
+                                          sBotPoolOpts.keyId,
+                                          sBotPoolOpts.region)) {
+          fprintf(stderr, "Bot pool not used\n");
+        }
+        /* The transport holds its own copy. */
+        memset(&sBotPoolOpts, 0, sizeof(sBotPoolOpts));
+      }
+      transportUdpServerSetPlayerBotHosts(
+          serverSim, !argExist(argc, argv, "noplayerbothosts"));
+      {
+        int smallSlots = -1; /* -1: the default */
+        double bias = -1.0;
+        int smallArg = findArg(argc, argv, "bothost-small-slots");
+        int biasArg = findArg(argc, argv, "bothost-small-bias");
+        if (smallArg != ARG_NOT_FOUND && smallArg < argc) {
+          smallSlots = atoi(argv[smallArg]);
+        }
+        if (biasArg != ARG_NOT_FOUND && biasArg < argc) {
+          bias = atof(argv[biasArg]);
+        }
+        if (smallArg != ARG_NOT_FOUND || biasArg != ARG_NOT_FOUND) {
+          transportUdpServerSetBotHostPlacement(smallSlots, bias);
+        }
+      }
+      {
+        int refMs = -1, maxMs = -1; /* -1: the default */
+        int refArg = findArg(argc, argv, "bothost-lag-ref-ms");
+        int maxArg = findArg(argc, argv, "bothost-lag-max-ms");
+        if (refArg != ARG_NOT_FOUND && refArg < argc) {
+          refMs = atoi(argv[refArg]);
+        }
+        if (maxArg != ARG_NOT_FOUND && maxArg < argc) {
+          maxMs = atoi(argv[maxArg]);
+        }
+        if (refArg != ARG_NOT_FOUND || maxArg != ARG_NOT_FOUND) {
+          transportUdpServerSetBotHostLag(refMs, maxMs);
+        }
+      }
+      {
+        /* The overrun move of the placement; -1: the default. */
+        BotHostOverrunFlags f;
+        static const char *const dnames[4] = {
+            "bothost-overrun-pct", "bothost-overrun-emergency-pct",
+            "bothost-overrun-gain", "bothost-overrun-stay-factor"};
+        static const char *const inames[7] = {
+            "bothost-overrun-stay-secs", "bothost-overrun-window-secs",
+            "bothost-overrun-step-secs", "bothost-free-sample-secs",
+            "bothost-free-history-secs", "bothost-overrun-step-min-secs",
+            "bothost-free-batch"};
+        double *dvals[4];
+        int *ivals[7];
+        bool any = false;
+        int k, a;
+        f.pct = f.emergencyPct = f.gain = f.stayFactor = -1.0;
+        f.staySecs = f.windowSecs = f.stepSecs = -1;
+        f.freeSampleSecs = f.freeHistorySecs = -1;
+        f.stepMinSecs = f.freeBatch = -1;
+        dvals[0] = &f.pct;
+        dvals[1] = &f.emergencyPct;
+        dvals[2] = &f.gain;
+        dvals[3] = &f.stayFactor;
+        ivals[0] = &f.staySecs;
+        ivals[1] = &f.windowSecs;
+        ivals[2] = &f.stepSecs;
+        ivals[3] = &f.freeSampleSecs;
+        ivals[4] = &f.freeHistorySecs;
+        ivals[5] = &f.stepMinSecs;
+        ivals[6] = &f.freeBatch;
+        for (k = 0; k < 4; k++) {
+          a = findArg(argc, argv, dnames[k]);
+          if (a != ARG_NOT_FOUND && a < argc) {
+            *dvals[k] = atof(argv[a]);
+            any = true;
+          }
+        }
+        for (k = 0; k < 7; k++) {
+          a = findArg(argc, argv, inames[k]);
+          if (a != ARG_NOT_FOUND && a < argc) {
+            *ivals[k] = atoi(argv[a]);
+            any = true;
+          }
+        }
+        if (any) transportUdpServerSetBotHostOverrun(&f);
+      }
+      {
+        /* Dynamic bot slots; -1: the default. -bothost-keel gives the
+         * KEEL value of each (today's fixed slots), and a flag given as
+         * well still counts. */
+        BotHostDynamicFlags d;
+        static const char *const names[11] = {
+            "bothost-dynamic-slots", "botcapacity-max",
+            "bothost-client-start", "bothost-raise-reserve-pct",
+            "bothost-client-reserve-pct", "bothost-raise-lag-max-ms",
+            "bothost-raise-step", "bothost-raise-after-cut-secs",
+            "bothost-carry-limit", "bothost-reserve-recent-secs",
+            "bothost-dynamic-above-limit"};
+        int *vals[11];
+        int k, a;
+        botHostDynamicFlagsInit(&d);
+        if (argExist(argc, argv, "bothost-keel") == TRUE) {
+          botHostDynamicFlagsKeel(&d);
+        }
+        /* -botcapacity is the server's ceiling too, unless
+         * -botcapacity-max is given. */
+        if (botCapacityOverride >= 0 && d.serverMax < 0) {
+          d.serverMax = botCapacityOverride;
+        }
+        vals[0] = &d.dynamic;
+        vals[1] = &d.serverMax;
+        vals[2] = &d.clientStart;
+        vals[3] = &d.raiseReservePct;
+        vals[4] = &d.clientReservePct;
+        vals[5] = &d.raiseLagMaxMs;
+        vals[6] = &d.raiseStep;
+        vals[7] = &d.raiseAfterCutSecs;
+        vals[8] = &d.carryLimit;
+        vals[9] = &d.reserveRecentSecs;
+        vals[10] = &d.aboveLimit;
+        for (k = 0; k < 11; k++) {
+          a = findArg(argc, argv, names[k]);
+          if (a != ARG_NOT_FOUND && a < argc) *vals[k] = atoi(argv[a]);
+        }
+        /* A determinism run (-seed with -brain-lua-seed and
+         * -brain-no-budget-kill) gives one canonical game: its slots must
+         * not follow the machine's free CPU. */
+        {
+          int run = botHostDynamicForRun(
+              d.dynamic, argExist(argc, argv, "seed") == TRUE,
+              argExist(argc, argv, "brain-lua-seed") == TRUE,
+              argExist(argc, argv, "brain-no-budget-kill") == TRUE);
+          if (run == 0 && d.dynamic != 0) {
+            fprintf(stderr, "[bothost] dynamic slots are off in a "
+                            "determinism run\n");
+          }
+          d.dynamic = run;
+        }
+        transportUdpServerSetBotHostDynamic(&d);
+      }
+      transportUdpServerSetBotHostRecord(
+          argExist(argc, argv, "record-bothost-data"));
+      transportUdpServerSetBotHostNoMove(
+          argExist(argc, argv, "bothost-nomove"));
+      {
+        int a = findArg(argc, argv, "bothost-stale-keys-ms");
+        if (a != ARG_NOT_FOUND && a < argc) {
+          serverSimSetBotHostStaleKeysMs(atoi(argv[a]));
+        }
+      }
+      transportUdpServerSetBotHostSpreadEven(
+          argExist(argc, argv, "bothost-spread-even"));
+      {
+        /* -bothost-code official|custom, official by default. */
+        int a = findArg(argc, argv, "bothost-code");
+        bool custom = false;
+        if (a != ARG_NOT_FOUND && a < argc) {
+          if (SDL_strcasecmp(argv[a], "custom") == 0) {
+            custom = true;
+          } else if (SDL_strcasecmp(argv[a], "official") != 0) {
+            fprintf(stderr, "-bothost-code: \"%s\" is not official or "
+                            "custom; official is used\n", argv[a]);
+          }
+        }
+        transportUdpServerSetBotHostCode(custom);
+      }
+      {
+        /* -bothost-enforce-server-limit <0|1>, 1 by default. */
+        int a = findArg(argc, argv, "bothost-enforce-server-limit");
+        transportUdpServerSetBotHostEnforceServerLimit(
+            a == ARG_NOT_FOUND || a >= argc || atoi(argv[a]) != 0);
+      }
+      {
+        /* -bothost-slots name=N, once per host; several allowed. */
+        int k;
+        for (k = 1; k < argc; k++) {
+          char err[160];
+          if (!argIsFlag(argv[k], "bothost-slots")) continue;
+          if (k + 1 >= argc) {
+            fprintf(stderr, "-bothost-slots: no name=N after it; ignored\n");
+            break;
+          }
+          if (!transportUdpServerAddBotHostSlots(argv[k + 1], err,
+                                                 sizeof(err))) {
+            fprintf(stderr, "-bothost-slots: %s; ignored\n", err);
+          } else {
+            fprintf(stderr, "-bothost-slots: %s\n", argv[k + 1]);
+          }
+          k++;
+        }
+      }
     }
     /* Say what the finder will show, after the sanitising, so an operator
      * sees a name that came out shorter or cleaner than typed. */
@@ -3940,10 +4518,14 @@ int main(int argc, char **argv) {
          * the mode= / difficulty= tokens it appends to the staged arg. */
         serverSimSetBotConfig(serverSim, (BYTE)i, botMode, botDifficulty,
                               0 /* personality: normal */, NULL);
-        /* No team in the add: -allybots and -teams place these bots through
+        /* The add gives each bot the join rule's team, so a bot with no
+         * -teams or -allybots team (or one past the -teams total) is on a
+         * team from the start, whether it runs here or waits for a Bot Host
+         * slot. -allybots and -teams then place their bots through
          * serverSimSetTeamBatch below, once the whole set is in. */
         if (!botManagerAddBot(serverSim, (BYTE)i, botInit[i].path, botNames[i], ai, game,
-                              hiddenMines, 0, &botInit[i].init)) {
+                              hiddenMines, SERVER_SIM_BOT_TEAM_DEFAULT,
+                              &botInit[i].init)) {
           fprintf(stderr, "Warning: failed to add bot %d\n", i);
         } else if (allyTeam > 0) {
           /* Shared non-zero team for every bot — server_sim's start-of-round
@@ -3959,7 +4541,8 @@ int main(int argc, char **argv) {
       } else if (numTeamSizes > 0) {
         /* Explicit per-team sizes: contiguous blocks. First teamSizes[0] bots
          * -> team 1, next teamSizes[1] -> team 2, etc. Bots past the listed
-         * total stay on team 0 (FFA); botTeam[] holds 0 for them. */
+         * total keep the join rule's team from the add; botTeam[] holds 0
+         * for them. */
         for (i = 0; i < numBots; i++) {
           if (botTeam[i] > 0) {
             serverSimSetTeamBatch(serverSim, (BYTE)i, (BYTE)botTeam[i]);
@@ -3983,10 +4566,12 @@ int main(int argc, char **argv) {
         fprintf(stderr, "Added %d bot(s) with brain '%s' (allied on team %d)\n",
                 numBots, brainPath, allyTeam);
       } else {
-        fprintf(stderr, "Added %d bot(s) with brain '%s'\n", numBots, brainPath);
+        serverSimReapplyTeamAlliances(serverSim);
+        fprintf(stderr, "Added %d bot(s) with brain '%s' (teams by the join rule)\n",
+                numBots, brainPath);
       }
-      /* Each bot reserved a lobby start as it was added, on team 0 and so
-       * with no side; -allybots and -teams then moved it with the batch
+      /* Each bot reserved a lobby start as it was added, on its join-rule
+       * team; -allybots and -teams then moved it with the batch
        * setter, which leaves that reservation where it was. Pick again for
        * the teams the bots are on now, or a team with a side starts a bot
        * on the other team's. Only a lobby server has reservations: a
@@ -4021,6 +4606,10 @@ int main(int argc, char **argv) {
     return 0;
   }
   serverMessageConsoleMessage(serverSim,"Type \"help\" for help, \"quit\" to exit.");
+  /* The host bot capacity: -botcapacity, or the stored or new CPU speed test
+     result, stepped from the tick. Needs the thread mutex, so after
+     threadsCreate. */
+  serverBotCapacityInit(serverSim, botCapacityOverride);
   /* Created before the timer starts so serverGameTimer always sees a valid
    * lock; serverQuiesceGameTimer drains the timer through it on shutdown. */
   g_serverTickLock = SDL_CreateMutex();
@@ -4040,6 +4629,54 @@ int main(int argc, char **argv) {
 #endif
   }
 
+  /* The server's bots in a sandboxed child Bot Host (ds_bot_child.h), on
+   * a thread of its own. */
+  {
+    DsBotChildConfig dcfg;
+    int a;
+    memset(&dcfg, 0, sizeof(dcfg));
+    dcfg.inProcess = argExist(argc, argv, "bots-in-process") == TRUE;
+    dcfg.brainDebug = argExist(argc, argv, "brain-debug") == TRUE ||
+                      argExist(argc, argv, "-brain-debug") == TRUE ||
+                      argExist(argc, argv, "braindebug") == TRUE ||
+                      argExist(argc, argv, "-braindebug") == TRUE;
+    dcfg.allowUnsafe = argExist(argc, argv, "allow-unsafe-brains") == TRUE ||
+                       argExist(argc, argv, "-allow-unsafe-brains") == TRUE ||
+                       argExist(argc, argv, "brain-profile-log") == TRUE ||
+                       argExist(argc, argv, "-brain-profile-log") == TRUE ||
+                       argExist(argc, argv, "profile-log") == TRUE ||
+                       argExist(argc, argv, "-profile-log") == TRUE;
+    dcfg.brainPath = brainPath;
+    dcfg.haveSeed = findArg(argc, argv, "seed") != ARG_NOT_FOUND;
+    a = findArg(argc, argv, "threads");
+    if (a != ARG_NOT_FOUND) dcfg.threads = atoi((char *)argv[a]);
+    a = findArg(argc, argv, "brain-lua-seed");
+    if (a != ARG_NOT_FOUND) {
+      dcfg.haveLuaSeed = true;
+      dcfg.luaSeed = strtol((char *)argv[a], NULL, 0);
+    }
+    dcfg.noBudgetKill = argExist(argc, argv, "brain-no-budget-kill") == TRUE;
+    a = findArg(argc, argv, "brain-tier");
+    if (a != ARG_NOT_FOUND) dcfg.brainTier = atoi((char *)argv[a]);
+    dcfg.slots = botCapacityOverride > 0 ? botCapacityOverride : 0;
+    a = findArg(argc, argv, "bothost-child-cache");
+    if (a != ARG_NOT_FOUND) dcfg.cacheDir = (char *)argv[a];
+    a = findArg(argc, argv, "bothost-child-wait-ms");
+    if (a != ARG_NOT_FOUND) {
+      int waitMs = atoi((char *)argv[a]);
+      transportUdpServerSetLockstepWaitMs(waitMs);
+      if (waitMs != transportUdpServerGetLockstepWaitMs()) {
+        fprintf(stderr, "Note: -bothost-child-wait-ms is 0 to %d (below the "
+                        "20 ms tick); using %d\n",
+                TRANSPORT_UDP_LOCKSTEP_WAIT_MS_MAX,
+                transportUdpServerGetLockstepWaitMs());
+      }
+    }
+    dcfg.serverAddr = useAddr;
+    dcfg.serverPort = port;
+    dsBotChildStart(serverSim, &dcfg);
+  }
+
   {
     CmdStdin *cmdStream = NULL;
     int cmdArg = findArg(argc, argv, "cmd-stdin");
@@ -4048,7 +4685,11 @@ int main(int argc, char **argv) {
       if (cmdStream == NULL) {
         fprintf(stderr, "Error: failed to open -cmd-stdin file '%s'\n",
                 (char *)argv[cmdArg]);
+        /* The child's thread first, as at the normal end below: it takes
+         * the server mutex and reads the sim, which this path frees. */
+        dsBotChildStop();
         serverQuiesceGameTimer();
+        serverBotCapacityShutdown();
         botWorkerPoolDestroy();
         threadsDestroy();
         serverInstanceShutdown(serverSim);
@@ -4072,7 +4713,10 @@ int main(int argc, char **argv) {
    * (or can be) running, so the brain-think workers are provably idle before
    * anything they touch is freed. Then tear the worker pool down before the
    * lua_States it dispatches into are closed (defence in depth). */
+  /* The child first: it tells the server it goes, while the tick runs. */
+  dsBotChildStop();
   serverQuiesceGameTimer();
+  serverBotCapacityShutdown();
 
   /* -finaljson: dump the final global game state once the game ended by
    * reaching a terminal game-over (what -ticks produces). Gated on the

@@ -132,6 +132,9 @@ bool lv_g_show_tank_window = true;
 bool lv_g_tank_show_base = true;
 bool lv_g_tank_show_lag = true;
 bool lv_g_show_chat_window = true;
+/* Off until asked for: the bot placement graphs are for looking into how the
+   server placed its bots, and most recordings have no data for them. */
+bool lv_g_show_bot_hosts_window = false;
 bool lv_g_reset_window_positions = false;
 /* Off until asked for: the outlines sit over the map a recording is watched
    for. */
@@ -147,7 +150,7 @@ static bool s_seek_anim = true;
 static bool s_dns_lookups = false;
 static bool s_mode_information = true;  /* true = Information, false = Select Team */
 
-/* Forward declarations for dialog callbacks (Phase 3) */
+/* Forward declarations for dialog callbacks */
 static void show_team_colours_dialog(void);
 static void show_about_dialog(void);
 
@@ -206,6 +209,9 @@ void lv_imgui_main_menu_init(struct LogViewerState *lv) {
 
     lv_platform_config_get_string("LOGVIEWER", "Window.Chat.Visible", "Yes", val, sizeof(val));
     lv_g_show_chat_window = (val[0] == 'Y' || val[0] == 'y');
+
+    lv_platform_config_get_string("LOGVIEWER", "Window.BotHosts.Visible", "No", val, sizeof(val));
+    lv_g_show_bot_hosts_window = (val[0] == 'Y' || val[0] == 'y');
 
     /* The panel's side in whole pixels. A value that is not a whole number
        keeps the default; the panel raises one under its smallest side and
@@ -292,6 +298,7 @@ void lv_imgui_main_menu_save(void) {
     lv_platform_config_set_string("LOGVIEWER", "Window.Tank.Base", lv_g_tank_show_base ? "Yes" : "No");
     lv_platform_config_set_string("LOGVIEWER", "Window.Tank.Lag", lv_g_tank_show_lag ? "Yes" : "No");
     lv_platform_config_set_string("LOGVIEWER", "Window.Chat.Visible", lv_g_show_chat_window ? "Yes" : "No");
+    lv_platform_config_set_string("LOGVIEWER", "Window.BotHosts.Visible", lv_g_show_bot_hosts_window ? "Yes" : "No");
     {
         char side[16];
         snprintf(side, sizeof(side), "%d", lv_imgui_scenario_panel_side());
@@ -1089,6 +1096,11 @@ int lv_imgui_main_menu_bar(void) {
                 lv_g_show_scenario_panel_window = !lv_g_show_scenario_panel_window;
                 clicked = 1;
             }
+            /* The server's bot placement for each host (imgui_bothosts.h). */
+            if (ImGui::MenuItem(langGetText(STR_LV_WIN_BOT_HOSTS), NULL, lv_g_show_bot_hosts_window)) {
+                lv_g_show_bot_hosts_window = !lv_g_show_bot_hosts_window;
+                clicked = 1;
+            }
             ImGui::Separator();
             /* A sidebar is a strip along one edge of the window that the
              * panels can be dragged into. Turning the right one on for the
@@ -1153,7 +1165,7 @@ int lv_imgui_main_menu_bar(void) {
         /* Help Menu */
         if (ImGui::BeginMenu(langGetText(STR_MENU_HELP))) {
             if (ImGui::MenuItem(langGetText(STR_MENU_HELP))) {
-                /* Open help file - Phase 3 */
+                /* Placeholder: opens nothing. */
                 clicked = 1;
             }
             if (ImGui::MenuItem(langGetText(STR_MENU_ABOUT))) {

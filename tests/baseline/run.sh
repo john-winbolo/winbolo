@@ -79,9 +79,15 @@ BIN_DS="${2:-$BIN_DS_DEFAULT}"
 # -notracker goes on every DS the same way. A server notifies the public
 # tracker unless told not to, a few seconds after it starts, and a test
 # server has no business on the public game list.
+#
+# -playerpauses 0 goes on every DS too. A dedicated server starts with 2
+# pauses per player, and with any number above 0 it sends each client a pause
+# state line as each player joins. How many lines a client sees, and what they
+# hold, depends on the order the clients join in, so the expected files could
+# not hold them. No scenario here has a player pause the game.
 ds_bin() {
-  if [ "${BASH_SUBSHELL:-0}" -gt 0 ]; then exec "$BIN_DS" "$@" -nocrashreporting -notracker; fi
-  "$BIN_DS" "$@" -nocrashreporting -notracker
+  if [ "${BASH_SUBSHELL:-0}" -gt 0 ]; then exec "$BIN_DS" "$@" -nocrashreporting -notracker -playerpauses 0; fi
+  "$BIN_DS" "$@" -nocrashreporting -notracker -playerpauses 0
 }
 headless_bin() {
   if [ "${BASH_SUBSHELL:-0}" -gt 0 ]; then exec "$BIN" "$@" -nocrashreporting; fi
@@ -132,7 +138,9 @@ COMMANDS="$DIR/commands"
 #                 macOS=3), so the value depends on where the test is
 #                 built. The fixtures were recorded on Linux (=2); the
 #                 runner's platform isn't a regression target.
-NORMALIZE_EVENTS_SED='s/"tick":[0-9]+,//; s/"pingMs":[0-9]+/"pingMs":0/; s/"countryCode":"[^"]*"/"countryCode":"??"/g; s/"country":"[^"]*"/"country":"??"/g; s/"clientType":[0-9]+/"clientType":2/g'
+# The Bot Host load rows (CPU, per-bot CPU, lag) go out on a wall-clock
+# cadence, so how many a run logs varies; they are dropped before the diff.
+NORMALIZE_EVENTS_SED='/"type":"CTRL_BOT_HOST_(CPU|CPU_BOT|LAG)"/d; s/"tick":[0-9]+,//; s/"pingMs":[0-9]+/"pingMs":0/; s/"countryCode":"[^"]*"/"countryCode":"??"/g; s/"country":"[^"]*"/"country":"??"/g; s/"clientType":[0-9]+/"clientType":2/g'
 
 # Windows text streams write CRLF; committed fixtures use LF. Compare all
 # other bytes as before. JSON strings encode carriage returns as escapes.

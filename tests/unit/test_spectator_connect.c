@@ -12,7 +12,7 @@
  * (never CONNECTED or DOWNLOADING_MAP), the server counts exactly one
  * spectator, and no tank slot was consumed (the server's player roster stays
  * empty — the harness connects no peer player). No seed/feed bytes are
- * exercised here; that is a later slice.
+ * exercised here.
  */
 
 #include <stdint.h>

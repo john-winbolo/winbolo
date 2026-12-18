@@ -64,6 +64,7 @@
 #include "imgui/imgui_overview.h"
 #include "imgui/imgui_tank.h"
 #include "imgui/imgui_chat.h"
+#include "imgui/imgui_bothosts.h"
 #include "imgui/imgui_comments.h"
 #include "imgui/imgui_clip_gif.h"
 #include "imgui/imgui_dialogs.h"
@@ -95,7 +96,7 @@
 #include "platform/mac_menubar.h"
 #endif
 
-/* Game-view accessors (Phase D of plans/ctrailer.md). game_view.c includes
+/* Game-view accessors. game_view.c includes
  * the bolo-side mapview.h headers and so cannot include backend.h (the two
  * share type names but use different layouts). These accessors expose
  * pointers/values from g_lv as void* /scalar so game_view.c can drive the
@@ -1953,7 +1954,7 @@ static bool lvHostHandleGameViewKey(SDL_Event sdlEvent, bool allowToggle,
         return TRUE;
     }
 
-    /* Phase E: zoom hotkeys 1/2/3/4 — only meaningful while
+    /* Zoom hotkeys 1/2/3/4 — only meaningful while
      * game view is active. Tear down and re-set up at the
      * new zoom; preserves cameraSlot since that's on
      * LogViewerState, not in game_view.c's statics. */
@@ -2314,6 +2315,7 @@ static void lvHostRenderFrame(const char *overlay) {
         lvms.showOverview     = lv_g_show_overview_window;
         lvms.showTank         = lv_g_show_tank_window;
         lvms.showChat         = lv_g_show_chat_window;
+        lvms.showBotHosts     = lv_g_show_bot_hosts_window;
         lvms.tankBars         = lv_drawGetTankBars() ? true : false;
         lvms.builderStatus    = lv_drawGetBuilderStatus() ? true : false;
         lvms.pillNumbers      = lv_drawGetPillNumbers() ? true : false;
@@ -2450,6 +2452,9 @@ static void lvHostRenderFrame(const char *overlay) {
             lv_imgui_events_window();
             if (panels & LV_PANEL_SET_CHAT) {
                 lv_imgui_chat_window();
+            }
+            if (panels & LV_PANEL_SET_BOT_HOSTS) {
+                lv_imgui_bothosts_window();
             }
             lv_imgui_item_info_window();
             if (panels & LV_PANEL_SET_COMMENTS) {

@@ -126,6 +126,7 @@ extern "C" {
 #include "nanosvg.h"
 #include "nanosvgrast.h"
 #include "dialogs/imgui_dialog_utils.h"
+#include "dialogs/imgui_report_player.h"  /* reportPlayerClose / CloseIfNotDrawn */
 #include "dialogs/imgui_deck_pause.h"
 #include "dialogs/imgui_tutorial_overlay.h"
 #include "tutorial_text.h"   /* tutorialExpandTextPlain */
@@ -896,6 +897,9 @@ static bool s_settingsRaise      = false;
    rebuilds the font atlas + style at a safe point (between Present and the
    next NewFrame) rather than mid-frame. */
 static bool s_pendingUiScaleRebuild = false;
+/* The lobby's Settings picked a language that needs other glyphs: the next
+   rebuild loads the fonts again even at the same scale. */
+static bool s_lobbyFontsStale = false;
 /* Set when the Settings Skin combo changes; the main render loop reloads the
    tile sheet and sound set at the same safe point, since gameFrontReloadSkins
    destroys and rebuilds the tile texture. */
@@ -1317,6 +1321,8 @@ static void popOutDestroy(PopOutWindow *pw) {
 static void popOutHideEx(PopOutWindow *pw, bool raiseMain) {
     if (!pw->window || !pw->open) return;
     pw->open = false;
+    /* Report's window goes with the players panel it was opened from. */
+    if (pw == &s_popPlayers) reportPlayerClose();
     /* A pop-out the player took full screen owns a macOS Space of its own,
      * and hiding it there leaves that Space behind with nothing in it — the
      * raise below then carries focus off to wherever the main window is,
@@ -1522,6 +1528,17 @@ static void popOutEndFrame(PopOutWindow *pw) {
     ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), pw->renderer);
     SDL_RenderPresent(pw->renderer);
     s_popOutRenderer = nullptr;
+}
+
+/* Keeps an open pop-out at its present width: the player can change only
+ * its height. A max height of 0 is no limit. */
+static void popOutFixWidth(PopOutWindow *pw) {
+    int w = 0, h = 0;
+    if (!pw->open || !pw->window) return;
+    SDL_GetWindowSize(pw->window, &w, &h);
+    if (w <= 0) return;
+    SDL_SetWindowMinimumSize(pw->window, w, 200);
+    SDL_SetWindowMaximumSize(pw->window, w, 0);
 }
 
 static void togglePopOut(PopOutWindow *pw, const char *title, int w, int h, Uint32 flags) {
@@ -1869,6 +1886,28 @@ static bool     s_sysMemValid    = false;  /* s_sysMem holds a read */
 static bool     s_sysMemHosting  = false;  /* the read came from a hosted sim */
 static uint32_t s_sysMemLastTick = 0;
 
+/* System Info's bot rows: every bot in the game, grouped under one header
+ * for each host its brain runs on (the server's process, then each Bot
+ * Host). A copy is taken once a second and drawn between copies: from the
+ * local server sim when this process hosts the game, else from the
+ * server's CTRL_BOT_TIMING, which also comes once a second. */
+struct SysBotRow {
+    int      slot;
+    uint8_t  host;        /* the record's host byte */
+    char     brain[64];
+    char     player[PACKET_MAX_PLAYER_NAME];
+    double   lastMs;
+    double   peakMs;
+    uint32_t overruns;
+    uint32_t thinks;
+};
+
+static OverrunRecord s_sysBotRec;          /* the hosts and the sections */
+static SysBotRow     s_sysBotRows[OVERRUN_RECORD_MAX_BOTS];
+static int           s_sysBotRowCount = 0;
+static bool          s_sysBotHave = false;
+static uint32_t      s_sysBotAtMs = 0;
+
 static void sysInfoGraphReset(void) {
     memset(s_tickHistory, 0, sizeof(s_tickHistory));
     memset(s_brainHistory, 0, sizeof(s_brainHistory));
@@ -1880,6 +1919,8 @@ static void sysInfoGraphReset(void) {
     s_sysMemValid    = false;
     s_sysMemHosting  = false;
     s_sysMemLastTick = 0;
+    s_sysBotHave     = false;
+    s_sysBotRowCount = 0;
 }
 
 #if !defined(__EMSCRIPTEN__) && !defined(__ANDROID__)
@@ -2005,7 +2046,153 @@ static void sysInfoServerSample(ServerSim *spSim) {
     if (s_sysHistoryCount < SYS_GRAPH_SIZE) s_sysHistoryCount++;
 }
 
-static void renderSysInfoContent(void) {
+static void sysInfoBotsRefresh(ServerSim *spSim, ClientSim *cs) {
+    uint32_t now = (uint32_t)SDL_GetTicks();
+    OverrunRecord rec = {};
+    BotInfo infos[OVERRUN_RECORD_MAX_BOTS] = {};
+    bool have;
+
+    if (s_sysBotHave && now - s_sysBotAtMs < 1000u) return;
+    s_sysBotAtMs = now;
+    if (spSim != NULL) {
+        threadsWaitForMutex();
+        serverSimFillOverrunRecord(spSim, 0, false, &rec);
+        for (int i = 0; i < rec.botCount && i < OVERRUN_RECORD_MAX_BOTS; i++) {
+            (void)serverSimGetBotInfo(spSim, rec.bots[i].player, &infos[i]);
+        }
+        threadsReleaseMutex();
+        have = true;
+    } else {
+        have = cs != NULL && clientSimGetBotTiming(cs, &rec);
+    }
+    s_sysBotHave = have;
+    s_sysBotRowCount = 0;
+    if (!have) return;
+    s_sysBotRec = rec;
+    for (int i = 0; i < rec.botCount && i < OVERRUN_RECORD_MAX_BOTS; i++) {
+        const OverrunRecordBot *b = &rec.bots[i];
+        SysBotRow *r = &s_sysBotRows[s_sysBotRowCount++];
+        memset(r, 0, sizeof(*r));
+        r->slot = b->player;
+        r->host = b->host;
+        if (spSim != NULL) {
+            /* The server's own numbers, as main's rows show them. */
+            SDL_strlcpy(r->brain, infos[i].brainName, sizeof(r->brain));
+            r->lastMs = infos[i].lastThinkMs;
+            r->peakMs = infos[i].maxThinkMs;
+            r->overruns = infos[i].overrunCount;
+            r->thinks = infos[i].thinkCount;
+        } else {
+            /* The record's tenths of a ms; the brain from the lobby's
+             * brain list (none for the server's default brain). */
+            uint8_t idx = cs != NULL ? clientSimGetLobbyBotBrain(cs, b->player) : 0xFF;
+            const BrainList *bl = cs != NULL ? clientSimGetLobbyBrainList(cs) : NULL;
+            if (bl != NULL && idx != 0xFF && idx < bl->count) {
+                SDL_strlcpy(r->brain, bl->entries[idx].name, sizeof(r->brain));
+            }
+            r->lastMs = b->last / 10.0;
+            r->peakMs = b->peak / 10.0;
+            r->overruns = b->overruns;
+            r->thinks = b->thinks;
+        }
+        if (cs != NULL && b->player < MAX_TANKS) {
+            const ClientLobbySlot *ls = clientSimGetLobbySlot(cs, b->player);
+            if (ls != NULL) SDL_strlcpy(r->player, ls->playerName, sizeof(r->player));
+        }
+    }
+}
+
+/* One bot row: main's text with the bot's player name after its brain. */
+static void sysInfoBotRow(const SysBotRow *r) {
+    char who[160];
+    double rate = r->thinks > 0 ? (double)r->overruns * 100.0 / (double)r->thinks : 0.0;
+    snprintf(who, sizeof(who), "bot[%d]%s%s%s%s%s", r->slot,
+             r->brain[0] ? " " : "", r->brain,
+             r->player[0] ? " (" : "", r->player, r->player[0] ? ")" : "");
+    ImGui::Text("  %s: last=%.2fms peak=%.2fms, %u/%u (%.2f%%)",
+                who, r->lastMs, r->peakMs, r->overruns, r->thinks, rate);
+}
+
+/* The rows of the last copy, under a header for each host. A record with
+ * no host known for any bot (an older server's) shows one list. */
+static void renderSysInfoBots(void) {
+    uint8_t keys[OVERRUN_RECORD_MAX_SECTIONS];
+    int sections;
+
+    if (!s_sysBotHave || s_sysBotRowCount == 0) return;
+    sections = overrunRecordSections(&s_sysBotRec, keys, OVERRUN_RECORD_MAX_SECTIONS);
+    if (sections == 0) {
+        for (int i = 0; i < s_sysBotRowCount; i++) sysInfoBotRow(&s_sysBotRows[i]);
+        return;
+    }
+    for (int s = 0; s < sections; s++) {
+        if (keys[s] == OVERRUN_RECORD_HOST_SERVER) {
+            ImGui::TextUnformatted(langGetText(STR_DLGSYSINFO_HOST_SERVER));
+        } else {
+            MessageArgs args = {};
+            const char *name = keys[s] != OVERRUN_RECORD_HOST_NONE &&
+                                       keys[s] <= s_sysBotRec.hostCount
+                                   ? s_sysBotRec.hostNames[keys[s] - 1] : "?";
+            SDL_strlcpy(args.string1, name[0] ? name : "?", sizeof(args.string1));
+            ImGui::TextUnformatted(langGetTextFmt(STR_DLGSYSINFO_HOST_BOTHOST_FMT, &args));
+        }
+        for (int i = 0; i < s_sysBotRowCount; i++) {
+            OverrunRecordBot b = {};
+            b.host = s_sysBotRows[i].host;
+            if (overrunRecordBotInSection(&s_sysBotRec, &b, keys[s])) {
+                sysInfoBotRow(&s_sysBotRows[i]);
+            }
+        }
+    }
+}
+
+/* The connected Bot Hosts that run no bot now, below the bot rows: the
+ * rows above come from the bots, so a host that joined a game in progress
+ * (or lost its bots) would not be listed at all. Each gets its header and
+ * its lobby line ("andrew-lenovo: ready, 0 of 16 slots"). True when it
+ * drew any. */
+static bool renderSysInfoEmptyHosts(const ClientSim *cs) {
+    uint8_t idx[CLIENT_BOT_HOST_ROWS];
+    int n = clientSimBotHostRowsNoBots(cs, idx, CLIENT_BOT_HOST_ROWS);
+    for (int k = 0; k < n; k++) {
+        const ClientBotHostRow *r = clientSimGetBotHostRow(cs, idx[k]);
+        if (r == NULL) continue;
+        const char *name = r->name[0] ? r->name : "?";
+        MessageArgs head = {};
+        SDL_strlcpy(head.string1, name, sizeof(head.string1));
+        ImGui::TextUnformatted(langGetTextFmt(STR_DLGSYSINFO_HOST_BOTHOST_FMT, &head));
+        MessageArgs row = {};
+        SDL_strlcpy(row.string1, name, sizeof(row.string1));
+        switch (r->state) {
+            case BOT_HOST_SYNC_SYNCING: {
+                MessageArgs pa = {};
+                pa.number = r->percent;
+                SDL_strlcpy(row.string2,
+                            langGetTextFmt(STR_DLGLOBBY_BOTHOST_SYNCING_FMT, &pa),
+                            sizeof(row.string2));
+                break;
+            }
+            case BOT_HOST_SYNC_READY:
+                SDL_strlcpy(row.string2, langGetText(STR_DLGLOBBY_BOTHOST_READY),
+                            sizeof(row.string2));
+                break;
+            case BOT_HOST_SYNC_LATE:
+                SDL_strlcpy(row.string2, langGetText(STR_DLGLOBBY_BOTHOST_LATE),
+                            sizeof(row.string2));
+                break;
+            default:
+                SDL_strlcpy(row.string2, langGetText(STR_DLGLOBBY_BOTHOST_CONNECTED),
+                            sizeof(row.string2));
+                break;
+        }
+        row.number = r->used;
+        row.number2 = r->slots;
+        ImGui::Text("  %s", langGetTextFmt(STR_DLGLOBBY_BOTHOST_ROW_FMT, &row));
+    }
+    return n > 0;
+}
+
+static void renderSysInfoContent(ClientSim *cs) {
     /* Each row is the share of the last second of real time spent on that
      * work (client_frontend_cpu.h). Total is the sum of the four rows above
      * it, all timed on the main thread. */
@@ -2046,15 +2233,10 @@ static void renderSysInfoContent(void) {
 
     /* Server-side bot/sim telemetry. Only present when a local
      * server sim is ticking (single-player or local listen-server). */
-    if (spSim == NULL) {
-        /* Hosting again starts from a fresh read, not the last game's. */
-        s_sysServer.valid = false;
-    } else {
+    if (spSim != NULL) {
         sysInfoServerSample(spSim);
 
         const BotPoolStats &ps = s_sysServer.pool;
-        const BotInfo *botInfos = s_sysServer.bots;
-        const bool *botInfoValid = s_sysServer.botValid;
         const double simLast = s_sysServer.simLast;
         const double simEwma = s_sysServer.simEwma;
         const bool hasBots = s_sysServer.hasBots;
@@ -2124,24 +2306,15 @@ static void renderSysInfoContent(void) {
             ImGui::Text("%s: %u (%.2f%%), peak think=%.2fms",
                         langGetText(STR_DLGSYSINFO_BRAIN_OVERRUNS),
                         ps.totalOverruns, poolRate, ps.maxThinkMs);
-            /* One row per thinking bot: the last think's wall-clock, the
-             * peak this game, and its overruns against its thinks. The
-             * budget hook stops a think at the target, so a bot that
-             * overruns every tick reads as "last" at the target rather
-             * than above it. */
-            for (int i = 0; i < MAX_TANKS; i++) {
-                if (!botInfoValid[i] || !botInfos[i].hasBrain) continue;
-                double rate = botInfos[i].thinkCount > 0
-                    ? (double)botInfos[i].overrunCount * 100.0
-                          / (double)botInfos[i].thinkCount
-                    : 0.0;
-                ImGui::Text("  bot[%d] %s: last=%.2fms peak=%.2fms, %u/%u (%.2f%%)",
-                            i, botInfos[i].brainName,
-                            botInfos[i].lastThinkMs, botInfos[i].maxThinkMs,
-                            botInfos[i].overrunCount, botInfos[i].thinkCount,
-                            rate);
-            }
+            /* One row per bot, under the host its brain runs on: the
+             * last think's wall-clock, the peak this game, and its
+             * overruns against its thinks. The budget hook stops a think
+             * at the target, so a bot that overruns every tick reads as
+             * "last" at the target rather than above it. */
+            sysInfoBotsRefresh(spSim, cs);
+            renderSysInfoBots();
         }
+        if (cs != NULL) (void)renderSysInfoEmptyHosts(cs);
 
         /* Text-only stats for the remaining metrics. simLast > 0
          * means at least one running-state tick has happened —
@@ -2156,14 +2329,36 @@ static void renderSysInfoContent(void) {
                         langGetText(STR_DLGSYSINFO_BOTPREP),
                         ps.lastSerialMs, ps.ewmaSerialMs);
         }
+    } else {
+        /* Hosting again starts from a fresh read, not the last game's. */
+        s_sysServer.valid = false;
+
+        /* A game joined on another server: the bot rows the server sends
+         * (CTRL_BOT_TIMING), none from an older server. */
+        sysInfoBotsRefresh(NULL, cs);
+        const bool botRows = s_sysBotHave && s_sysBotRowCount > 0;
+        if (botRows) {
+            ImGui::Separator();
+            renderSysInfoBots();
+        }
+        uint8_t anyEmpty[1];
+        if (cs != NULL && clientSimBotHostRowsNoBots(cs, anyEmpty, 1) > 0) {
+            if (!botRows) ImGui::Separator();
+            (void)renderSysInfoEmptyHosts(cs);
+        }
     }
 }
+
+/* System Info's width, in and out of the main window. Only its height can
+ * be changed. */
+#define SYSINFO_PANEL_W 600
 
 /* Size and place one of the in-window Session Info panels. On iOS the panel
  * opens centred and no bigger than nine tenths of the screen each way, so it
  * fits a phone held in landscape and scrolls inside; elsewhere it opens at
- * the given size on first use and is left where the player puts it. */
-static void infoPanelSizeNext(float w, float h) {
+ * the given size on first use and is left where the player puts it.
+ * fixedWidth keeps the width at w: the player can change only the height. */
+static void infoPanelSizeNext(float w, float h, bool fixedWidth) {
 #if BOLO_MOBILE
     if (uiModeIsTablet()) {
         ImGuiViewport *vp = ImGui::GetMainViewport();
@@ -2175,6 +2370,7 @@ static void infoPanelSizeNext(float w, float h) {
         if (h > maxH) h = maxH;
         if (minW > maxW) minW = maxW;
         if (minH > maxH) minH = maxH;
+        if (fixedWidth) minW = maxW = w;
         ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + vp->Size.x * 0.5f,
                                        vp->Pos.y + vp->Size.y * 0.5f),
                                 ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
@@ -2184,21 +2380,22 @@ static void infoPanelSizeNext(float w, float h) {
     }
 #endif
     ImGui::SetNextWindowSize(ImVec2(w, h), ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSizeConstraints(ImVec2(280 * s_uiScale, 200 * s_uiScale),
-                                        ImVec2(FLT_MAX, FLT_MAX));
+    ImGui::SetNextWindowSizeConstraints(ImVec2(fixedWidth ? w : 280 * s_uiScale,
+                                               200 * s_uiScale),
+                                        ImVec2(fixedWidth ? w : FLT_MAX, FLT_MAX));
 }
 
-static void renderSysInfoPanel(void) {
+static void renderSysInfoPanel(ClientSim *cs) {
     if (!s_showSysInfo || s_popSysInfo.open) return;
 
-    infoPanelSizeNext(440 * s_uiScale, 600 * s_uiScale);
+    infoPanelSizeNext(SYSINFO_PANEL_W * s_uiScale, 600 * s_uiScale, true);
     char title[128];
     snprintf(title, sizeof(title), "%s###sysinfo", langGetText(STR_DLGSYSINFO_TITLE));
     if (!ImGui::Begin(title, &s_showSysInfo)) {
         ImGui::End();
         return;
     }
-    renderSysInfoContent();
+    renderSysInfoContent(cs);
     ImGui::End();
 }
 
@@ -2431,7 +2628,7 @@ static void renderNetInfoContent(ClientSim *cs) {
 static void renderNetInfoPanel(ClientSim *cs) {
     if (!s_showNetInfo || s_popNetInfo.open) return;
 
-    infoPanelSizeNext(360 * s_uiScale, 420 * s_uiScale);
+    infoPanelSizeNext(360 * s_uiScale, 420 * s_uiScale, false);
     char title[128];
     snprintf(title, sizeof(title), "%s###netinfo", langGetText(STR_DLGNETINFO_TITLE));
     if (!ImGui::Begin(title, &s_showNetInfo)) {
@@ -2548,7 +2745,7 @@ static void renderGameInfoContent(ClientSim *cs) {
 static void renderGameInfoPanel(ClientSim *cs) {
     if (!s_showGameInfo || s_popGameInfo.open) return;
 
-    infoPanelSizeNext(320 * s_uiScale, 200 * s_uiScale);
+    infoPanelSizeNext(320 * s_uiScale, 200 * s_uiScale, false);
     char title[128];
     snprintf(title, sizeof(title), "%s###gameinfo", langGetText(STR_DLGGAMEINFO_TITLE));
     if (!ImGui::Begin(title, &s_showGameInfo)) {
@@ -3308,6 +3505,8 @@ static bool localCanAnswerGameVote(ClientSim *cs,
  * ------------------------------------------------------- */
 
 static void renderPlayersPanel(ClientSim *cs) {
+    /* Report's window, left open by a list that is no longer drawn. */
+    reportPlayerCloseIfNotDrawn();
     if (!s_showPlayersPanel || s_popPlayers.open) return;
     playersPanelRenderWindow(cs, &s_showPlayersPanel);
 }
@@ -6619,13 +6818,8 @@ static void renderAllianceRequest(ClientSim *cs) {
 }
 
 /* -------------------------------------------------------
- * Gamepad binding helpers — orphaned from their original host
- * popup (renderKeySetupModal, removed when main moved the in-game
- * Key Setup popup to imgui_keysetup.cpp:imguiKeySetupRenderInGamePopup).
- * Kept here so a follow-up commit can hook them into the new popup
- * to restore controller rebinding UI.  The keyboard-side scaffolding
- * (keySetupRow, keySetupFieldPtr, keySetupScancodeLabel) is gone with
- * the popup; its replacement lives in imgui_keysetup.cpp.
+ * Gamepad binding helpers.  gamepadSetupRow has no caller: the
+ * controller tab in imgui_keysetup.cpp does this job.
  * ------------------------------------------------------- */
 
 /* Returns a stable short label for the binding's button/axis using
@@ -6921,9 +7115,11 @@ static bool renderPlayerPauseNote(ClientSim *cs, uint8_t flags,
     return true;
 }
 
-/* The note shown while the player's own pause is on, with a button that
-   resumes the game. Not shown for the other reasons a single player game is
-   paused: each of those has its own window already.
+/* The note shown while the player's own pause is on, or while the Settings
+   panel holds a single player game, with a button that resumes the game:
+   it ends the player's own pause and closes Settings. Not shown for the
+   other reasons a single player game is paused: each of those has its own
+   window already.
 
    While the player's own pause is off and a game is running, the same note
    shows the server's pause instead (CTRL_PAUSE_STATE), with no button: one
@@ -6940,14 +7136,16 @@ static bool renderPlayerPauseNote(ClientSim *cs, uint8_t flags,
    shortcut still reach the game. It is put in front of every other window
    each frame, the scenario windows among them, so it is not hidden under one
    placed at the top of the view; not while a popup is open, which has to
-   stay in front of it. */
+   stay in front of it. While the Settings panel is open the note goes just
+   behind it instead, so the panel is never covered by it. */
 static void renderPauseNote(ClientSim *cs) {
-    const bool own = userGamePaused();
+    const bool paused = userGamePaused() ||
+                        clientFrontPauseIsOn(CLIENT_FRONT_PAUSE_SETTINGS);
     uint8_t serverFlags = 0;
-    if (!own && cs != nullptr && clientSimIsRunning(cs)) {
+    if (!paused && cs != nullptr && clientSimIsRunning(cs)) {
         serverFlags = clientSimGetServerPauseFlags(cs);
     }
-    if (!own && serverFlags == 0) return;
+    if (!paused && serverFlags == 0) return;
 
     ImGui::SetNextWindowPos(pauseNotePos(), ImGuiCond_Always, ImVec2(0.5f, 0.0f));
     ImGui::SetNextWindowBgAlpha(0.75f);
@@ -6963,17 +7161,22 @@ static void renderPauseNote(ClientSim *cs) {
                                    ImGuiWindowFlags_NoScrollWithMouse |
                                    ImGuiWindowFlags_NoNav;
     if (ImGui::Begin("##pausenote", nullptr, flags)) {
-        if (ImGui::GetCurrentContext()->OpenPopupStack.Size == 0) {
+        ImGuiWindow *settings =
+            s_showSettings ? ImGui::FindWindowByName("###settings") : nullptr;
+        if (settings != nullptr && settings->Active) {
+            ImGui::BringWindowToDisplayBehind(ImGui::GetCurrentWindow(), settings);
+        } else if (ImGui::GetCurrentContext()->OpenPopupStack.Size == 0) {
             ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
         }
         const ImVec4 noteColour(1.0f, 0.9f, 0.47f, 1.0f);
-        if (own) {
+        if (paused) {
             ImGui::AlignTextToFramePadding();
             ImGui::TextColored(noteColour, "%s", langGetText(STR_PAUSE_NOTE));
             ImGui::SameLine();
             if (ImGui::Button(langGetText(STR_PAUSE_RESUME),
                               ImVec2(dialogFontW(80.0f), 0))) {
-                toggleUserPause(cs);
+                if (userGamePaused()) toggleUserPause(cs);
+                s_showSettings = false;
             }
             imguiHandOnHover();
         } else if (!renderPlayerPauseNote(cs, serverFlags, noteColour)) {
@@ -7334,7 +7537,11 @@ static void renderMenuBar(ClientSim *cs) {
                 if (overviewInWindow) {
                     if (!s_showSysInfo) sysInfoGraphReset();
                     s_showSysInfo = !s_showSysInfo;
-                } else togglePopOut(&s_popSysInfo, langGetText(STR_DLGSYSINFO_TITLE), 440, 600, 0);
+                } else {
+                    togglePopOut(&s_popSysInfo, langGetText(STR_DLGSYSINFO_TITLE),
+                                 SYSINFO_PANEL_W, 600, SDL_WINDOW_RESIZABLE);
+                    popOutFixWidth(&s_popSysInfo);
+                }
             }
             if (ImGui::MenuItem(langGetText(STR_DLGNETINFO_TITLE), nullptr,
                                 overviewInWindow ? s_showNetInfo : s_popNetInfo.open)) {
@@ -8188,7 +8395,8 @@ static void applyMainContextUiScale(void) {
     /* Resize events land here every frame of a drag; skip the costly atlas
        rebuild when the quantised scale hasn't actually changed.  The atlas is
        empty at first setup, so that pass always proceeds. */
-    if (io.Fonts->Fonts.Size > 0 && uiScale == s_uiScale) return;
+    if (io.Fonts->Fonts.Size > 0 && uiScale == s_uiScale && !s_lobbyFontsStale) return;
+    s_lobbyFontsStale = false;
     s_uiScale = uiScale;
 
     /* Rebuild the font atlas at the new size.  Clear() first because
@@ -10152,6 +10360,15 @@ void sdl3ImguiPumpAndRender(ClientSim *cs) {
                 windowNewGame();
 #endif
             }
+            /* What the lobby's Settings changed, done at the top of the next
+               call, ahead of its NewFrame. The browser has no full screen
+               choice to carry out. */
+            {
+                LobbyPendingWork work;
+                imguiLobbyTakePendingWork(&work);
+                if (work.atlasRebuild) s_lobbyFontsStale = s_pendingUiScaleRebuild = true;
+                if (work.skinReload)   s_pendingSkinReload = true;
+            }
             /* The lobby's copy of the Key Setup popup. This host draws the
                lobby inside the shared frame and returns below, before the
                in-game popup draw further down, so a binding opened from the
@@ -10385,7 +10602,7 @@ void sdl3ImguiPumpAndRender(ClientSim *cs) {
     renderSettingsPanel(cs);
 
     /* Info panels — standard ImGui windows in the main context */
-    renderSysInfoPanel();
+    renderSysInfoPanel(cs);
     renderNetInfoPanel(cs);
     renderGameInfoPanel(cs);
 #ifdef __EMSCRIPTEN__
@@ -10513,7 +10730,7 @@ void sdl3ImguiPumpAndRender(ClientSim *cs) {
 
         if (popOutBeginFrame(&s_popSysInfo)) {
             popOutBeginContent();
-            renderSysInfoContent();
+            renderSysInfoContent(cs);
             popOutEndContent(&s_popSysInfo);
             popOutEndFrame(&s_popSysInfo);
         }
@@ -10722,7 +10939,9 @@ void sdl3ImguiShowSysInfo(bool open) {
         if (open) {
             if (!s_popSysInfo.open) {
                 sysInfoGraphReset();
-                popOutCreate(&s_popSysInfo, langGetText(STR_DLGSYSINFO_TITLE), 440, 600, 0);
+                popOutCreate(&s_popSysInfo, langGetText(STR_DLGSYSINFO_TITLE),
+                             SYSINFO_PANEL_W, 600, SDL_WINDOW_RESIZABLE);
+                popOutFixWidth(&s_popSysInfo);
             }
         } else {
             if (s_popSysInfo.open) popOutHide(&s_popSysInfo);
@@ -10978,6 +11197,9 @@ void sdl3ImguiShowSettings(void) {
     }
 }
 void sdl3ImguiOpenSettings(void) {
+    /* A lobby draws a Settings panel of its own and never this one, which
+       would wait and come up over the round. */
+    if (imguiLobbyOpenSettings()) return;
     if (!s_window) {
         /* No game: the panel is drawn only in one, so setting the flag now
            would pop it up when the next game starts. The macOS Preferences
@@ -12028,6 +12250,8 @@ void sdl3ImguiCleanup(void) {
        Left latched, the second game of a session came up windowed-view inside
        a still-full-screen window, and the pop-out did not come back either. */
     s_overviewWasRunning = false;
+    /* Report's window is for a player of the game that has just ended. */
+    reportPlayerClose();
     /* The classic screen's touch controls are laid out each frame of a game
        only; their places go with it, so a finger on the next screen is not
        taken for one. */

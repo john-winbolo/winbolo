@@ -115,6 +115,65 @@ Available key constants: `KEY_FASTER`, `KEY_SLOWER`, `KEY_TURNLEFT`, `KEY_TURNRI
 
 Available object type constants (for `info.objects`): `OBJECT_TANK`, `OBJECT_PILLBOX`, `OBJECT_BASE`, etc.
 
+The brain capacity API (`brain.capacity`) and the rules for where the
+dedicated server places its bots are described in
+[docs/BOT_HOSTS.md](../docs/BOT_HOSTS.md).
+
+### Brain capacity and Bot Host tests
+
+- `tests/ds_bot_capacity_test.py [build_dir]` runs WinBoloDS three times
+  with a scratch `WINBOLO_CPU_SPEED_FILE`: with `-botcapacity 3`, with a
+  fresh store (the test runs and stores), and with the stored result.
+- `python3 tests/bot_pool_test.py --tracker-bin PATH --build DIR` runs a
+  tracker, servers and Bot Hosts of one bot pool on this computer, and stops
+  and starts each kind. `PATH` is the tracker program, built from
+  https://github.com/john-winbolo/tracker with `go build ./cmd/tracker` in
+  its `go-tracker` folder. Without it the test is skipped.
+- Bot Hosts on one computer: run a DS and two headless clients (each has
+  its own Bot Host) on one computer, with one `WINBOLO_MACHINE_ID_DIR` for
+  all. The console shows both player hosts in the server group and the
+  game bot limit equal to the server's bot slots.
+- Unit tests (`--test <name>`):
+  - placement: `bot_host_place_keep_*` (among them
+    `bot_host_place_keep_scaled_wait`, `bot_host_place_keep_step_min_old`,
+    `bot_host_place_keep_free_batch`, `bot_host_place_keep_batch_no_target`,
+    `bot_host_place_keep_batch_off`, `bot_host_place_keep_batch_server_room`,
+    `bot_host_place_keep_batch_no_reading`,
+    `bot_host_place_keep_batch_slot_limit`,
+    `bot_host_place_keep_batch_cpu_limit` and
+    `bot_host_place_keep_lag_join`), and `bot_host_sysinfo_empty_hosts`
+    (System Info lists a connected Bot Host that runs no bot below the bot
+    rows);
+  - the server's own bot slots: `bot_host_enforce_over_warns`,
+    `bot_host_enforce_good_host` and `bot_host_enforce_off_keeps_fall_back`;
+  - the even spread and lag: `bot_host_place_lag` prints the spread with
+    and without lag for hosts of 8, 4, 2 and 1 slots;
+  - overruns: `bot_host_overrun_*`;
+  - no bot moves during a game: `bot_host_nomove_*`;
+  - Bot Hosts on one computer and slot limits: `bot_host_machine_*`,
+    `machine_id_*`, `bot_host_game_bot_limit`, `bot_host_slots_*`;
+  - the bot pool: `bot_pool_*`.
+
+### The Bot Host child's test modes
+
+`WinBoloBotHost` started with one of these options runs no host. The unit
+tests of the Bot Host child (`tests/unit/test_bothost_child.c`) start it
+this way to check its limits and its sandbox.
+
+| Option | Value | What it does |
+|---|---|---|
+| `--test-alloc-mb <N>` | MiB | Takes N MiB of memory in pieces: `alloc ok` (exit 0) or `alloc failed at M` (exit 4). |
+| `--test-sleep-ms <N>` | ms | Waits N ms, then exits 0. |
+| `--test-read <path>` | file | Reads a file: `read ok` (exit 0) or `read denied`. |
+| `--test-write <path>` | file | Writes a file: `write ok` (exit 0) or `write denied`. |
+| `--test-net <ip> <port>` | address, port | Sends a datagram with a socket of its own: `net sent` (exit 0) or `net denied`. |
+| `--test-relay <ip> <port>` | address, port | Sends `ping` through the relay and waits for `pong`: `relay ok` (exit 0) or `relay none`. |
+| `--test-salt` | none | Reads `ask <salt>` lines until `end`. For each it writes `saltask <salt>` and reads the next line as the game's `saltanswer`. |
+| `--test-seccomp` | none | Linux: tries the calls the seccomp filter must refuse and prints one line for each. Elsewhere prints `seccomp none`. |
+
+A refused test exits with code 6. The child's other options are in
+[docs/BOT_HOSTS.md](../docs/BOT_HOSTS.md#the-child-mode).
+
 ## Test Runner
 
 The test runner (`tests/run_test.py`) automates the full cycle: start a server, connect headless clients with brain scripts, wait for completion, and validate results.

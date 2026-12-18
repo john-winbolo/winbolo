@@ -43,6 +43,7 @@
 #include "upload_policy.h"     /* ScriptUploadPolicy — script-upload accessors below */
 #include "spec_delay.h"        /* HOSTING_SPEC_DELAY_* — hostingSpecDelayResolve below */
 #include "scenario_identity.h" /* SCN_AUTHOR_LEN — a scenario row's author below */
+#include "overrun_record.h"    /* OverrunRecord — serverSimFillOverrunRecord below */
 #include "pause_state.h"       /* SIM_PAUSE_FLAG_*, SIM_PAUSE_WHO_* — the pause calls below */
 
 /* MapGenConfig is defined in src/bolo/public/mapgen.h.
@@ -118,8 +119,19 @@ typedef enum {
 } aiType;
 #endif
 
-/* Full state sync interval in ticks (5 seconds at 50 ticks/sec) */
+/* Full state sync interval in sim ticks. The sim tick counts half-steps, 100
+ * a second, so this is 2.5 seconds. */
 #define FULL_SYNC_INTERVAL 250
+
+/* How often a player's snapshot carries the whole pill list, in sim ticks:
+ * 10 is every fifth snapshot, 100 ms. A pill change reaches a client once, on
+ * the best-effort EVENT_PILL_UPDATE, and a client that misses it holds the
+ * pill wrong - there or not, alive or dead, whose it is - until the next list
+ * it is sent. On the full sync alone that was up to FULL_SYNC_INTERVAL, and
+ * as long again if that snapshot was lost too. The list is 5 bytes a pill, so
+ * 16 pills at this interval is 800 bytes a second for each player. Bases and
+ * the map checksum stay on the full sync. */
+#define PILL_LIST_INTERVAL 10
 
 /* Lobby countdown: 5 seconds at 50Hz */
 #define LOBBY_COUNTDOWN_TICKS 250
@@ -416,8 +428,16 @@ typedef struct ServerSimBotConfig {
     aiType      ai;
     gameType    gameType;
     bool        hiddenMines;
-    BYTE        teamNumber;  /* 0 = no team */
+    BYTE        teamNumber;  /* 0 = no team; SERVER_SIM_BOT_TEAM_DEFAULT = the
+                                join rule's team (see below) */
 } ServerSimBotConfig;
+
+/* teamNumber value that asks serverSimAddBot for the team the join rule
+ * gives any new player (player 0 on team 1, player 1 on team 2, then the
+ * smallest team in use), so a -bots bot or a plain lobby Add Bot is on a
+ * team from the moment it is created, whether it runs at once or waits for
+ * a Bot Host slot. */
+#define SERVER_SIM_BOT_TEAM_DEFAULT ((BYTE)0xFF)
 
 /*********************************************************
  *NAME:          serverSimAddBot
@@ -456,6 +476,12 @@ typedef struct {
     uint32_t overrunCount;      /* overruns this game */
     uint32_t thinkCount;        /* total thinks this game
                                  * (overrun-rate denominator) */
+    bool     remote;            /* the brain runs on a Bot Host */
+    bool     held;              /* back from a Bot Host, no brain yet */
+    double   avgThinkMs;        /* Bot Host only: its running average */
+    uint32_t killCount;         /* Bot Host only: thinks cut by the budget */
+    uint8_t  tier;              /* Bot Host only: the brain's last tier */
+    char     hostName[32];      /* Bot Host only: the host's name */
 } BotInfo;
 
 /* Bot pool snapshot populated by serverSimGetBotPoolStats. POD;
@@ -476,6 +502,18 @@ typedef struct {
     uint32_t totalOverruns;     /* sum of overrunCount across bots (this game) */
     uint32_t totalThinks;       /* sum of thinkCount across bots this game
                                  * (overrun-rate denominator) */
+    int      brainCapacity;     /* the smallest capacity answer among the
+                                 * active bots' brains: how many bots this
+                                 * machine can run at full strength
+                                 * (brain_capacity.h). -1 when no active bot
+                                 * has an answer. Advice only; it does not
+                                 * change how many bots start. */
+    int      hostBotCapacity;   /* serverSimGetHostBotCapacity: how many bots
+                                 * this server runs in its own process, from
+                                 * its CPU speed test and its bot brain, or
+                                 * -botcapacity. 0..16; -1 no cap; -2 while
+                                 * the test runs. Advice only: the lobby
+                                 * warns past it. */
 } BotPoolStats;
 
 /* This process's own memory, in bytes, filled by serverSimReadProcessMemory.
@@ -631,6 +669,11 @@ void serverSimBotTick(ServerSim *sim, aiType ai);
 BYTE   serverSimGetNumBots(ServerSim *sim);
 bool   serverSimHasAnyBot(ServerSim *sim);
 bool   serverSimIsBot(ServerSim *sim, BYTE playerNum);
+/* The bot seats with no bot manager entry, bit n for player n: a seat held
+ * for a bot that is not on the field yet. The lobby lists them by name
+ * under the server's Bot Host row (CTRL_BOT_HOST_HELD); nothing counts or
+ * places them. */
+uint16_t serverSimHeldBotSeats(ServerSim *sim);
 /* Mark a slot whose in-process consumer reads the map square a sound was
  * raised at — the gym agent. A human client and a bot-manager bot are each
  * sent a near/far tier and a bearing in place of the square, so a bot hears
@@ -1440,6 +1483,26 @@ void serverSimPrintOverrunStats(ServerSim *sim, uint32_t roundSeconds);
  *                closes, FALSE for a timed one
  *********************************************************/
 void serverSimLogOverrunStats(ServerSim *sim, uint32_t roundFrames, bool roundEnd);
+
+/*********************************************************
+ *NAME:          serverSimFillOverrunRecord
+ *PURPOSE:
+ *  Fills out with the numbers serverSimLogOverrunStats
+ *  writes: the server's timing, the bot pool's, and each
+ *  bot in the game with the host its brain runs on. The
+ *  round log and the clients' System Info (CTRL_BOT_TIMING)
+ *  both use it. Resets no counter. A NULL sim gives a
+ *  record with no bots.
+ *
+ *ARGUMENTS:
+ *  sim         - Pointer to the ServerSim
+ *  roundFrames - Running 20 ms server frames of the round so far
+ *  roundEnd    - TRUE for the record written as the round's log
+ *                closes, FALSE otherwise
+ *  out         - The record
+ *********************************************************/
+void serverSimFillOverrunRecord(ServerSim *sim, uint32_t roundFrames, bool roundEnd,
+                                OverrunRecord *out);
 
 /*********************************************************
  *NAME:          serverSimSaveMap
@@ -2535,8 +2598,77 @@ bool          serverSimIsLobbyEnabled(const ServerSim *sim);
 bool          serverSimIsAcceptingJoins(const ServerSim *sim);
 /* Cap on join slots; 0 in the struct field falls back to MAX_TANKS. */
 BYTE          serverSimGetMaxPlayers(const ServerSim *sim);
-/* Cap on AI bots addable in the lobby; 0 = no cap. */
-BYTE          serverSimGetMaxBots(const ServerSim *sim);
+/* How many bots this server can run in its own process at full strength:
+ * its CPU speed test and its bot brain's capacity answer, or
+ * -botcapacity. 0..16 (BRAIN_CAPACITY_MIN..MAX); NONE when nothing set a
+ * value (no cap); MEASURING while the test runs, when the lobby takes no
+ * Add Bot unless a Bot Host has a slot (CMD_REJECT_BOT_LIMIT). A lobby
+ * Add Bot past the game bot limit (this plus each Bot Host's slots) is not
+ * refused: the lobby shows a warning and the bot is added.
+ * Bots a scenario adds are not limited by it, but they count. The lobby
+ * settings event carries it to clients. Setting a new value publishes the
+ * lobby settings. */
+#define SERVER_HOST_BOT_CAPACITY_NONE      (-1)
+#define SERVER_HOST_BOT_CAPACITY_MEASURING (-2)
+int           serverSimGetHostBotCapacity(const ServerSim *sim);
+void          serverSimSetHostBotCapacity(ServerSim *sim, int capacity);
+/* The lobby's Server max bots. serverSimGetHostBotCapacity above gives
+ * the value in use: the lobby's choice (0..16) when a player made one,
+ * else the host bot capacity. The host bot capacity itself (the CPU speed
+ * test, or -botcapacity) is the recommended value. */
+int           serverSimGetHostBotCapacityRecommended(const ServerSim *sim);
+/* The top of the recommended value's "less capacity" band (the brain's
+ * capacity_bands: above the recommended value and at most this, bots play
+ * a little weaker), 1..16, or -1 for none. Sent with CTRL_SERVER_BOT_SLOTS;
+ * a change publishes that event only. 0 or below clears it. */
+void          serverSimSetHostBotCapacityLess(ServerSim *sim, int less);
+int           serverSimGetHostBotCapacityLess(const ServerSim *sim);
+/* The lobby's choice, 0..16, or -1 when there is none. */
+int           serverSimGetServerBotSlots(const ServerSim *sim);
+bool          serverSimIsServerBotSlotsLocked(const ServerSim *sim);
+/* Sets the choice (0..16; a value above the recommended one is taken).
+ * False, and no change, for a value out of range or while locked.
+ * Publishes the lobby settings and CTRL_SERVER_BOT_SLOTS. */
+bool          serverSimSetServerBotSlots(ServerSim *sim, int slots);
+/* -botcapacity N: the choice is N and no player may change it. */
+void          serverSimLockServerBotSlots(ServerSim *sim, int slots);
+/* The slot floor of the server's own process (botHostPlaceSlotFloor):
+ * the UDP server sets it each tick from the bots it runs (bots) and the
+ * room the Bot Hosts have. A change publishes CTRL_SERVER_BOT_SLOTS
+ * only. LST_SERVER_BOT_SLOTS refuses a value below it (and below the
+ * value in use). 0 until set: no floor. */
+void          serverSimSetServerBotSlotsFloor(ServerSim *sim, int floor,
+                                              int bots);
+int           serverSimGetServerBotSlotsFloor(const ServerSim *sim);
+/* The bots that run in this process now: bot seats with a brain here, not
+ * on a Bot Host and not held for lack of room. The single player floor. */
+int           serverSimCountProcessBots(const ServerSim *sim);
+
+/* -bothost-stale-keys-ms: when a Bot Host sends no input for a bot it
+ * runs for this many ms, the server clears that bot's keys (the tank stops
+ * turning and driving; a stall input never fires) until input comes again.
+ * 0 is off. Default BOT_HOST_STALE_KEYS_MS_DEFAULT. One value for the
+ * process. */
+#define BOT_HOST_STALE_KEYS_MS_DEFAULT 500
+void          serverSimSetBotHostStaleKeysMs(int ms);
+int           serverSimGetBotHostStaleKeysMs(void);
+/* The CTRL_SERVER_BOT_SLOTS event for the value now. */
+void          serverSimFillServerBotSlotsEvent(const ServerSim *sim,
+                                               struct ControlEvent *evt);
+/* The game bot limit: the lobby's Add Bot limit and the number its button
+ * shows. With Bot Hosts it is the server's bot slots plus the slots of
+ * every Bot Host that runs bots (serverSimSetGameBotLimit, from the UDP
+ * server); without, the server's own (serverSimGetHostBotCapacity). Same
+ * form: 0..16, SERVER_HOST_BOT_CAPACITY_NONE, _MEASURING. -bots, scenario,
+ * sidecar and headless bots are not limited by it. */
+int           serverSimGetGameBotLimit(const ServerSim *sim);
+/* set false: follow the server's own again. Publishes the lobby settings
+ * when the value changes. */
+void          serverSimSetGameBotLimit(ServerSim *sim, int limit, bool set);
+/* Whether a lobby Add Bot may go on: false only while the CPU test runs.
+ * A capacity of 0..16 is a warning only: lobbyBots (the bots in the lobby
+ * now) past it is still true. */
+bool          serverSimHostBotCapacityAllowsAdd(int capacity, int lobbyBots);
 /* Cap on spectator connections; 0 = spectating disabled (no MAX_TANKS fallback). */
 BYTE          serverSimGetMaxSpectators(const ServerSim *sim);
 /* Set the spectator cap at runtime (0 disables spectating). */
@@ -2548,7 +2680,7 @@ uint32_t      serverSimGetSpecDelayTicks(const ServerSim *sim);
  * serverInstanceCreateSpectatorRing if a non-default delay must be retained. */
 void          serverSimSetSpecDelayTicks(ServerSim *sim, uint32_t ticks);
 /* Number of connected slots flagged as lobby bots — the value the
- * -maxbots cap is compared against. */
+ * game bot limit is compared against. */
 BYTE          serverSimGetLobbyBotCount(const ServerSim *sim);
 bool          serverSimHasPassword(const ServerSim *sim);
 bool          serverSimIsRandomMapEnabled(const ServerSim *sim);
@@ -2598,6 +2730,14 @@ const char *serverSimGetServerDescription(const ServerSim *sim);
 const LobbyPlayer *serverSimGetLobbyPlayer(const ServerSim *sim, BYTE n);
 bool               serverSimIsPlayerConnected(const ServerSim *sim, BYTE n);
 uint32_t           serverSimGetLastProcessedInput(const ServerSim *sim, BYTE n);
+/* True when the queue of the input's slot (input->playerNum) already holds
+ * this input: an entry with the same tick, buttons, actions, build order and
+ * flags, compared as the queue stores them. The input intake path asks this
+ * so the redundancy copies of a tick that is queued but not yet processed do
+ * not each take a queue slot. An input that only shares a tick number with a
+ * queued one, or sits below the newest queued tick, is not a copy. */
+bool               serverSimInputIsQueued(const ServerSim *sim,
+                                          const InputPacket *input);
 
 /* True when this input is the one that breaks a stall-advance lockout: a tick
  * strictly newer than anything the slot has ever received, arriving at or
@@ -3212,6 +3352,13 @@ const char        *scriptUploadPolicyWord(ScriptUploadPolicy p);
  * HOSTING_SPEC_DELAY_DEFAULT_SECS, so a damaged preference never turns the
  * delay off. */
 uint16_t           hostingSpecDelayResolve(const char *word);
+
+/* Read the [HOSTING] "Pauses Per Player" preference: the Pauses per player a
+ * game hosted from the desktop starts with. A number above
+ * SIM_PAUSES_PER_PLAYER_MAX reads as the maximum and a negative number as 0;
+ * a word that is not a number, NULL or empty reads as
+ * SIM_PAUSES_PER_PLAYER_NETWORK_DEFAULT. */
+uint8_t            hostingPausesPerPlayerResolve(const char *word);
 
 /* openHost — when true, any connected player has host-level edit
  * authority on lobby state (see lobbyClientMayEdit). */

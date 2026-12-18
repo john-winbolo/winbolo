@@ -46,10 +46,13 @@
 #include "imgui_keysetup.h"  /* imguiKeySetupOpenInGame — the push-to-talk row's Change button */
 #include "imgui_settings.h"  /* imguiSettingsVoice* — the shared voice controls */
 #include "imgui_mute_widgets.h"  /* imguiPushDangerButton — the Block button */
+#include "imgui_report_player.h" /* reportPlayerStart / Render — Report, beside Block */
 #include "../../wb_theme.h"  /* g_theme / wbThemeColor — team tints, tag pills */
 extern "C" {
 #include "client_sim.h"      /* ClientSim + lobby getters; MAX_TANKS, BrainList, PingBand */
 #include "client_net.h"      /* clientSimNetSend* — kick, host transfer, claim start */
+#include "control_event.h"   /* BOT_HOST_CPU_OWNER_NONE, BOT_HOST_LAG_UNKNOWN */
+#include "bot_host_machine.h"  /* BOT_HOST_MACHINE_SERVER */
 #include "bolo_rand.h"       /* bolo_rand_below — random pool for a team's first bot */
 #include "lobby_bot_pools.h" /* lobbyBotPoolCount / Label / Pick */
 #include "start_sides.h"     /* START_SIDE_* / startSideBits / Accepts / Eligible / IsCentre — team start sides */
@@ -64,11 +67,16 @@ extern "C" {
 #include "../../flags.h"         /* flagsGetTexture / FLAG_HEIGHT */
 #include "../../map_preview_popup.h"  /* mapPreviewPopupFocusMapSquare */
 #include "../../../../winbolonet/winbolonet_core.h"  /* winbolonetIsRunning */
+#include "../../../../bothost/bothost_embed.h" /* botHostEmbedGetStatus — this computer's own Bot Host */
+#include "../../../../bothost/bothost_optout.h" /* botHostMaxFormat — the saved Max bots */
+#include "../../../../common/prefs.h"           /* prefsSetString — the saved Max bots */
 #if defined(WINBOLO_VOICE)
 #include "../../../voice.h"   /* voiceGetTalkingMap — lobby mic icons;
                                * the own-row voice sub-row's state */
 #endif
 }
+/* C++: lobbyPingColor returns an ImVec4. */
+#include "lobby_ping_color.h" /* lobbyPingColor — player and Bot Host pings */
 
 #if defined(WINBOLO_VOICE)
 extern "C" {
@@ -662,6 +670,638 @@ static void renderSpectatorGroup(ClientSim *cs, int myPlayerNum, float s) {
     }
 }
 
+/* The Bot Hosts list, below the spectators: each machine that may run the
+ * server's bots, with how many it can run and whether it holds the
+ * server's brain files yet. A Bot Host is not a player and has
+ * no roster slot, so it appears only here. The server's own row is
+ * always the last; it is not a connection, and shows only its Server max
+ * bots. Nothing is drawn when the server sends no
+ * rows (a local game, or a server with Bot Hosts off). */
+/* WINBOLO_HIDE_LOBBY_BOT_HOSTS hides the whole Bot Hosts list below (rows,
+ * Max bots boxes and the "this computer runs bots" line). The saved Max
+ * bots still holds. System Info still shows every bot's host. */
+#ifndef WINBOLO_HIDE_LOBBY_BOT_HOSTS
+/* The text of a Max bots of Dynamic: "Dynamic (4)", with the number of
+ * bots the row may run now (the row's live Max from the server, which is
+ * the brain's answer the host offers, else the bots the host offers), or
+ * "Dynamic" before the server sends either. */
+static void botHostDynamicText(const ClientBotHostRow *r, char *out,
+                               size_t outSize) {
+    int now = -1;
+    if (r->rowLimitsHave) {
+        now = (int)r->limitCeiling;
+    } else if (r->connected) {
+        now = (int)r->slots;
+    }
+    if (now < 0) {
+        SDL_strlcpy(out, langGetText(STR_DLGSETTINGS_BOTHOST_MAX_AUTO),
+                    outSize);
+        return;
+    }
+    MessageArgs da = {};
+    da.number = now;
+    SDL_strlcpy(out, langGetTextFmt(STR_DLGLOBBY_BOTHOST_MAX_DYNAMIC_FMT, &da),
+                outSize);
+}
+
+/* "Label: value" as plain text with a mouse-over, for a row the player may
+ * not change. */
+static void botHostLabelValue(const char *label, const char *value,
+                              const char *tip) {
+    ImGui::TextDisabled("%s: %s", label, value);
+    if (tip != NULL && tip[0] != '\0' && ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("%s", tip);
+    }
+}
+
+/* The player's own Keep CPU free box: 5% to 75% in steps of 5, saved in
+ * this client's config, and sent to the server by this computer's Bot Host
+ * at once. inUse: the value that holds while the player has picked none.
+ * True when the player picked a value. */
+static bool renderBotHostReserveBox(int inUse) {
+    const int saved = botHostEmbedGetReserve();
+    const int cur = saved > 0 ? saved : inUse;
+    const char *tip = langGetText(STR_DLGLOBBY_BOTHOST_RESERVE_TIP);
+    char preview[16];
+    SDL_snprintf(preview, sizeof(preview), "%d%%", cur);
+    ImGui::TextDisabled("%s", langGetText(STR_DLGLOBBY_BOTHOST_RESERVE_LABEL));
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip);
+    ImGui::SameLine();
+    const ImGuiStyle &st = ImGui::GetStyle();
+    ImGui::SetNextItemWidth(ImGui::CalcTextSize("000%").x +
+                            st.FramePadding.x * 2.0f + ImGui::GetFrameHeight());
+    int picked = 0;
+    if (ImGui::BeginCombo("##bothostreserve", preview)) {
+        for (int v = BOT_HOST_RESERVE_MIN; v <= BOT_HOST_RESERVE_MAX;
+             v += BOT_HOST_RESERVE_STEP) {
+            char item[16];
+            SDL_snprintf(item, sizeof(item), "%d%%", v);
+            if (ImGui::Selectable(item, v == cur)) picked = v;
+            if (v == cur) ImGui::SetItemDefaultFocus();
+        }
+        ImGui::EndCombo();
+    } else if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("%s", tip);
+    }
+    if (picked > 0 && picked != saved) {
+        char text[16];
+        SDL_snprintf(text, sizeof(text), "%d", picked);
+        prefsSetString(BOT_HOST_MAX_PREFS_SECTION, BOT_HOST_RESERVE_PREFS_KEY,
+                       text);
+        botHostEmbedSetReserve(picked);
+        return true;
+    }
+    return false;
+}
+
+/* A Bot Host row's limits, under its name. On the player's own row: the
+ * "Max bots [N]" box (the most bots the server may raise the host to, its
+ * ceiling, Dynamic or 0 to 16) and the Keep CPU free box, both saved in
+ * this client's config and told to the server at once. Values above the
+ * bots its CPU estimate says fit show greyer, as in the Server max bots
+ * row. On every other row the same two values are plain text: "Max bots:
+ * 4   Keep CPU free: 25%". Under them, once the server has a reading, the
+ * row's capacity ("Up to 3 bots can be run at full strength"). The
+ * group's one orange warning is at its top. */
+static void renderBotHostLimits(int idx, const ClientBotHostRow *r,
+                                bool own) {
+    int value = r->rowLimitsHave ? (int)r->limitCeiling : (int)r->slots;
+    bool autoNow = false;
+    if (own) {
+        const int max = botHostEmbedGetMax();
+        if (max >= 0) {
+            value = max;
+        } else {
+            autoNow = true;
+        }
+    }
+    const int fits = (r->rowLimitsHave && r->limitFits != BOT_HOST_LIMIT_NONE)
+                         ? (int)r->limitFits : -1;
+    char preview[48];
+    if (autoNow) {
+        botHostDynamicText(r, preview, sizeof(preview));
+    } else {
+        SDL_snprintf(preview, sizeof(preview), "%d", value);
+    }
+    char overTip[256];
+    SDL_strlcpy(overTip, langGetText(STR_DLGLOBBY_BOTHOST_MAX_OVER),
+                sizeof(overTip));
+    const bool player = r->cpuBotHave &&
+                        r->cpuBotOwner != BOT_HOST_CPU_OWNER_NONE;
+    const char *tip = langGetText(own ? STR_DLGLOBBY_BOTHOST_MAX_OWN_TIP
+                                  : player ? STR_DLGLOBBY_BOTHOST_MAX_PLAYER_TIP
+                                           : STR_DLGLOBBY_BOTHOST_MAX_DEDICATED_TIP);
+    const char *label = langGetText(STR_DLGLOBBY_BOTHOST_MAX_LABEL);
+    ImGui::PushID(idx);
+    ImGui::Indent(ImGui::GetTreeNodeToLabelSpacing());
+    if (own) {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextDisabled("%s", label);
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s", autoNow
+                                  ? langGetText(STR_DLGLOBBY_BOTHOST_MAX_DYNAMIC_TIP)
+                                  : tip);
+        }
+        ImGui::SameLine();
+        /* The bot floor: the bots this host runs that the other places
+         * have no room for. An old server sends none (0). The player's own
+         * box takes none: it is the off switch, so 0 stays one pick
+         * away. */
+        const int slotFloor = botHostMaxSlotsFloor(own, (int)r->slotFloor);
+        char floorTip[256];
+        lobbySlotFloorTip(floorTip, sizeof(floorTip), false,
+                          (int)r->slotFloorBots, slotFloor);
+        /* The capacity bands: full up to fits, less up to the host
+         * brain's "less capacity" top (none from an older server or
+         * host). */
+        const int less = (r->rowLimitsHave && r->limitLess > 0)
+                             ? (int)r->limitLess : -1;
+        char lessTip[256], limitedTip[256];
+        lobbySlotsBandTips(NULL, lessTip, sizeof(lessTip), limitedTip,
+                           sizeof(limitedTip));
+        const int v = lobbyBotSlotsCombo(
+            "##bothostmax", value, preview, fits, true,
+            autoNow ? langGetText(STR_DLGLOBBY_BOTHOST_MAX_DYNAMIC_TIP) : tip,
+            autoNow, overTip, slotFloor, floorTip, less, lessTip, limitedTip,
+            preview[0] != '\0' && autoNow
+                ? preview : langGetText(STR_DLGSETTINGS_BOTHOST_MAX_AUTO),
+            autoNow);
+        if (v >= 0 || v == LOBBY_SLOTS_PICKED_AUTO) {
+            const int max = v == LOBBY_SLOTS_PICKED_AUTO ? BOT_HOST_MAX_AUTO : v;
+            char text[16];
+            botHostMaxFormat(max, text, sizeof(text));
+            prefsSetString(BOT_HOST_MAX_PREFS_SECTION, BOT_HOST_MAX_PREFS_KEY,
+                           text);
+            botHostEmbedSetMax(max);
+        }
+        ImGui::SameLine(0.0f, ImGui::GetStyle().ItemSpacing.x * 3.0f);
+        (void)renderBotHostReserveBox(
+            r->rowLimitsHave && r->limitReserve != BOT_HOST_LIMIT_NONE
+                ? (int)r->limitReserve : BOT_HOST_RESERVE_DEFAULT);
+    } else {
+        botHostLabelValue(label, preview, tip);
+        if (r->rowLimitsHave && r->limitReserve != BOT_HOST_LIMIT_NONE) {
+            char keep[16];
+            SDL_snprintf(keep, sizeof(keep), "%d%%", (int)r->limitReserve);
+            ImGui::SameLine(0.0f, ImGui::GetStyle().ItemSpacing.x * 3.0f);
+            botHostLabelValue(langGetText(STR_DLGLOBBY_BOTHOST_RESERVE_LABEL),
+                              keep,
+                              langGetText(STR_DLGLOBBY_BOTHOST_RESERVE_TIP));
+        }
+    }
+    if (fits >= 0) {
+        MessageArgs fa = {};
+        fa.number = fits;
+        ImGui::TextDisabled("%s",
+                            langGetTextFmt(STR_DLGLOBBY_BOTHOST_FITS_FMT, &fa));
+    }
+    ImGui::Unindent(ImGui::GetTreeNodeToLabelSpacing());
+    ImGui::PopID();
+}
+
+/* A Bot Host row's name. The server sends an empty name for a player's
+ * computer when the player has no name: the row then says "Player N" when
+ * it knows the player's number, else "Bot Host". */
+static const char *botHostRowName(const ClientBotHostRow *r) {
+    if (r->name[0] != '\0') return r->name;
+    if (r->cpuBotHave && r->cpuBotOwner != BOT_HOST_CPU_OWNER_NONE &&
+        r->cpuBotOwner < MAX_TANKS) {
+        MessageArgs na = {};
+        na.number = (int)r->cpuBotOwner;
+        return langGetTextFmt(STR_DLGLOBBY_BOTHOST_PLAYER_NAME, &na);
+    }
+    return langGetText(STR_DLGLOBBY_BOTHOST_NO_NAME);
+}
+
+/* The slots the server gives a row: lowered by the row's override, and 0
+ * when its computer's slots go to another. */
+static int botHostRowEffSlots(const ClientBotHostRow *r, bool isServer) {
+    int effSlots = r->slots;
+    if (!isServer && r->rowSlotsHave) {
+        if (r->machineZero) {
+            effSlots = 0;
+        } else if (r->slotOverride != BOT_HOST_SLOT_OVERRIDE_NONE &&
+                   r->slotOverride < effSlots) {
+            effSlots = r->slotOverride;
+        }
+    }
+    return effSlots;
+}
+
+/* The group's one-line header: "Bot Hosts: 3 (bsmt, Lenovo, laptop,
+ * server)". The names are cut with "..." when the line is wider than avail
+ * (or the names are longer than a message string), so it never wraps. */
+static void botHostSummaryLine(int count, const char *names, float avail,
+                               char *out, size_t outSize) {
+    MessageArgs args = {};
+    args.number = count;
+    size_t len = SDL_strlen(names);
+    bool cut = false;
+    if (len >= sizeof(args.string1)) {
+        len = sizeof(args.string1) - 4; /* room for "..." */
+        cut = true;
+    }
+    for (;;) {
+        /* Cut on a whole UTF-8 character. */
+        while (cut && len > 0 && ((unsigned char)names[len] & 0xC0) == 0x80) {
+            len--;
+        }
+        if (cut) {
+            char part[sizeof(args.string1)];
+            SDL_strlcpy(part, names, len + 1);
+            SDL_snprintf(args.string1, sizeof(args.string1), "%s...", part);
+        } else {
+            SDL_strlcpy(args.string1, names, sizeof(args.string1));
+        }
+        SDL_strlcpy(out, langGetTextFmt(STR_DLGLOBBY_BOTHOSTS_SUMMARY_FMT, &args),
+                    outSize);
+        if (len == 0 || ImGui::CalcTextSize(out).x <= avail) break;
+        len--;
+        cut = true;
+    }
+}
+
+/* The yellow of the player's own name in the player list, used for the
+ * player's own computer in the Bot Hosts group, and for a host's brain
+ * line. */
+static const ImVec4 kOwnNameColor(1.0f, 1.0f, 0.4f, 1.0f);
+
+/* The server's line: "Server max bots: 6" as plain text, or the Server
+ * max bots box while this player may change it (the same box as in the
+ * Server Settings). */
+static void renderBotHostServerLimits(ClientSim *cs, int myPlayerNum) {
+    ClientServerBotSlots sb;
+    if (!clientSimIsUdpTransport(cs) || !clientSimGetServerBotSlots(cs, &sb)) {
+        return;
+    }
+    ImGui::PushID("bothostserver");
+    /* A bullet, as the Bot Host rows have. With the box, the bullet sits
+     * on the box's text line. */
+    const bool editable = lobbyServerBotsEditable(cs, myPlayerNum);
+    if (editable) ImGui::AlignTextToFramePadding();
+    ImGui::Bullet();
+    if (editable) {
+        lobbyRenderServerBotSlotsRow(cs, true);
+    } else {
+        char value[64];
+        if (sb.value >= 0) {
+            SDL_snprintf(value, sizeof(value), "%d", sb.value);
+        } else if (sb.value == -2) {
+            SDL_strlcpy(value,
+                        langGetText(STR_DLGLOBBY_SERVER_BOT_SLOTS_MEASURING),
+                        sizeof(value));
+        } else {
+            SDL_strlcpy(value, langGetText(STR_DLGLOBBY_SERVER_BOT_SLOTS_NONE),
+                        sizeof(value));
+        }
+        char tip[256] = "";
+        if (sb.locked) {
+            SDL_strlcpy(tip, langGetText(STR_DLGLOBBY_SERVER_BOT_SLOTS_LOCKED),
+                        sizeof(tip));
+        } else if (sb.recommended >= 0) {
+            MessageArgs ma = {};
+            ma.number = sb.recommended;
+            SDL_strlcpy(tip,
+                        langGetTextFmt(STR_DLGLOBBY_SERVER_BOT_SLOTS_TIP, &ma),
+                        sizeof(tip));
+        }
+        botHostLabelValue(langGetText(STR_DLGLOBBY_SERVER_BOT_SLOTS), value,
+                          tip);
+    }
+    ImGui::PopID();
+}
+
+static void renderBotHostGroup(ClientSim *cs, int myPlayerNum) {
+    /* The player's own computer: its row is the one whose owner is this
+     * player, while this computer's Bot Host runs. */
+    BotHostEmbedStatus own;
+    botHostEmbedGetStatus(&own);
+    const bool ownRunning = !clientSimIsSpectator(cs) && own.running &&
+                            own.connected && !own.sameServer &&
+                            myPlayerNum >= 0 && myPlayerNum < MAX_TANKS;
+    int count = 0;
+    bool serverRow = false;
+    /* The header's totals and names, in the rows' order (the server's row
+     * is the last). */
+    int usedAll = 0;
+    int slotsAll = 0;
+    char names[256] = "";
+    for (int idx = 0; ; idx++) {
+        const ClientBotHostRow *r = clientSimGetBotHostRow(cs, (uint8_t)idx);
+        if (r == NULL) break;
+        if (!r->connected) continue;
+        const bool isServer = (idx == CLIENT_BOT_HOST_SERVER_ROW);
+        if (isServer) {
+            serverRow = true;
+        } else {
+            count++;
+        }
+        usedAll += r->used;
+        slotsAll += botHostRowEffSlots(r, isServer);
+        if (names[0] != '\0') SDL_strlcat(names, ", ", sizeof(names));
+        SDL_strlcat(names,
+                    isServer ? langGetText(STR_DLGLOBBY_BOTHOSTS_SUMMARY_SERVER)
+                             : botHostRowName(r),
+                    sizeof(names));
+    }
+    if (count == 0 && !serverRow) return;
+    /* No bot in the game: no list. */
+    if (!clientSimGameHasBot(cs)) return;
+
+    /* The group is closed until the player opens it (ImGui keeps the open
+     * state for the session; nothing is saved). Its header is the summary. */
+    char header[512];
+    botHostSummaryLine(count, names,
+                       ImGui::GetContentRegionAvail().x -
+                           ImGui::GetTreeNodeToLabelSpacing(),
+                       header, sizeof(header));
+    ImGui::PushID("bothostgroup");
+    ImGui::PushStyleColor(ImGuiCol_Text,
+                          ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+    const bool groupOpen = ImGui::TreeNodeEx("##bothosts", 0, "%s", header);
+    /* The header's text starts here; the group's top lines start at the
+     * same place, so they line up under "Bot Hosts". */
+    const float headerTextX =
+        ImGui::GetItemRectMin().x + ImGui::GetTreeNodeToLabelSpacing();
+    ImGui::PopStyleColor();
+    /* The mouse-over says what the group is, for a new player. It lists
+     * no names. */
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("%s", langGetText(STR_DLGLOBBY_BOTHOSTS_INTRO));
+    }
+    if (!groupOpen) {
+        ImGui::PopID();
+        return;
+    }
+    /* At the top: the bots all places may run, how bots are placed, and
+     * one orange warning when more bots run than that total. */
+    const auto atHeaderText = [headerTextX]() {
+        ImGui::SetCursorScreenPos(
+            ImVec2(headerTextX, ImGui::GetCursorScreenPos().y));
+    };
+    {
+        MessageArgs ta = {};
+        ta.number = slotsAll;
+        atHeaderText();
+        ImGui::TextDisabled("%s",
+                            langGetTextFmt(STR_DLGLOBBY_BOTHOSTS_TOTAL_FMT, &ta));
+    }
+    atHeaderText();
+    ImGui::TextDisabled("%s", langGetText(STR_DLGLOBBY_BOTHOSTS_NOTE));
+    if (usedAll > slotsAll) {
+        atHeaderText();
+        ImGui::PushStyleColor(ImGuiCol_Text,
+                              wbThemeColor(g_theme->capacityLessText));
+        ImGui::TextWrapped("%s", langGetText(STR_DLGLOBBY_BOTHOST_MAX_OVER));
+        ImGui::PopStyleColor();
+    }
+    for (int idx = 0; ; idx++) {
+        const ClientBotHostRow *r = clientSimGetBotHostRow(cs, (uint8_t)idx);
+        if (r == NULL) break;
+        if (!r->connected) continue;
+
+        MessageArgs args = {};
+        /* The server has no row line, only "Server max bots: N". */
+        if (idx == CLIENT_BOT_HOST_SERVER_ROW) {
+            renderBotHostServerLimits(cs, myPlayerNum);
+            continue;
+        }
+        switch (r->state) {
+            case BOT_HOST_SYNC_SYNCING: {
+                MessageArgs pa = {};
+                pa.number = r->percent;
+                SDL_strlcpy(args.string2,
+                            langGetTextFmt(STR_DLGLOBBY_BOTHOST_SYNCING_FMT, &pa),
+                            sizeof(args.string2));
+                break;
+            }
+            case BOT_HOST_SYNC_READY:
+                SDL_strlcpy(args.string2, langGetText(STR_DLGLOBBY_BOTHOST_READY),
+                            sizeof(args.string2));
+                break;
+            case BOT_HOST_SYNC_LATE:
+                SDL_strlcpy(args.string2, langGetText(STR_DLGLOBBY_BOTHOST_LATE),
+                            sizeof(args.string2));
+                break;
+            default:
+                SDL_strlcpy(args.string2, langGetText(STR_DLGLOBBY_BOTHOST_CONNECTED),
+                            sizeof(args.string2));
+                break;
+        }
+        /* Its brain recordings, when it sends them or cannot record:
+         * "andrew-bsmt: uploading recordings 42%, 1 of 2 bots, ...". Ready
+         * stays as it is: the upload does not hold the game. */
+        if (r->recState == BOT_HOST_REC_STATE_UPLOADING) {
+            MessageArgs ua = {};
+            ua.number = r->recPercent;
+            ua.number2 = r->recBotsDone;
+            ua.number3 = r->recBots;
+            /* The time left, H:MM ("--:--" until the rate is known), when
+             * the server sends the bytes; an older one does not. */
+            if (r->recBytesHave) {
+                botHostRecRateEta(&r->recRate, (uint32_t)SDL_GetTicks(),
+                                  ua.string1, sizeof(ua.string1));
+            }
+            SDL_strlcpy(args.string2,
+                        langGetTextFmt(r->recBytesHave
+                                           ? STR_DLGLOBBY_BOTHOST_REC_UPLOAD_ETA_FMT
+                                           : STR_DLGLOBBY_BOTHOST_REC_UPLOAD_FMT,
+                                       &ua),
+                        sizeof(args.string2));
+        } else if (r->recState == BOT_HOST_REC_STATE_MERGING) {
+            SDL_strlcpy(args.string2,
+                        langGetText(STR_DLGLOBBY_BOTHOST_REC_MERGING),
+                        sizeof(args.string2));
+        } else if (r->recState == BOT_HOST_REC_STATE_LOWDISK) {
+            SDL_strlcpy(args.string2,
+                        langGetText(STR_DLGLOBBY_BOTHOST_REC_LOWDISK),
+                        sizeof(args.string2));
+        }
+        SDL_strlcpy(args.string1, botHostRowName(r), sizeof(args.string1));
+
+        /* The row: the host's name ("Laptop"), with its state after it
+         * while the host is not ready ("Laptop (syncing 40%)"). The Bot
+         * Hosts group is about room for bots: no row says how many bots
+         * it runs or whose they are, and no row has a mouse-over. */
+        char line[512];
+        SDL_strlcpy(line, args.string1, sizeof(line));
+        const bool limits = r->rowLimitsHave;
+        if (r->state != BOT_HOST_SYNC_READY ||
+            r->recState == BOT_HOST_REC_STATE_UPLOADING ||
+            r->recState == BOT_HOST_REC_STATE_MERGING ||
+            r->recState == BOT_HOST_REC_STATE_LOWDISK) {
+            SDL_strlcat(line, " (", sizeof(line));
+            SDL_strlcat(line, args.string2, sizeof(line));
+            SDL_strlcat(line, ")", sizeof(line));
+        }
+        /* A host that shares its computer: "same computer as ...", with
+         * no ping. */
+        const bool sameComputer = r->rowSlotsHave && r->machineZero;
+        if (sameComputer) {
+            /* "Laptop: same computer as the server", or "as
+             * <other row's name>". */
+            MessageArgs ma = {};
+            SDL_strlcpy(ma.string1, botHostRowName(r), sizeof(ma.string1));
+            const ClientBotHostRow *o =
+                r->machineOther != BOT_HOST_MACHINE_OTHER_NONE
+                    ? clientSimGetBotHostRow(cs, r->machineOther) : NULL;
+            if (r->machineKind == BOT_HOST_MACHINE_SERVER || o == NULL ||
+                !o->connected) {
+                SDL_strlcpy(line,
+                            langGetTextFmt(STR_DLGLOBBY_BOTHOST_SAME_SERVER, &ma),
+                            sizeof(line));
+            } else {
+                SDL_strlcpy(ma.string2, botHostRowName(o), sizeof(ma.string2));
+                SDL_strlcpy(line,
+                            langGetTextFmt(STR_DLGLOBBY_BOTHOST_SAME_HOST, &ma),
+                            sizeof(line));
+            }
+        }
+
+        /* A Bot Host program's ping, in the player list's form and colours
+         * ("45ms"): the lag the server measures for the placement, smoothed
+         * over about 10 s. None on a player's computer (the player list
+         * shows that player's ping), and none from an older server. */
+        char pingText[16] = "";
+        const uint16_t rowPing = r->lagMs;
+        const bool playerRow = r->cpuBotHave &&
+                               r->cpuBotOwner != BOT_HOST_CPU_OWNER_NONE &&
+                               r->cpuBotOwner < MAX_TANKS;
+        if (!playerRow && !sameComputer &&
+            rowPing != BOT_HOST_LAG_UNKNOWN) {
+            SDL_snprintf(pingText, sizeof(pingText), "%dms", (int)rowPing);
+        }
+
+        /* The player's own computer: its name is yellow, as the player's
+         * own name in the player list, also while its Bot Host is off or
+         * shares the server's computer. Only a running Bot Host gets the
+         * boxes (ownRow). */
+        const bool ownName = playerRow && myPlayerNum >= 0 &&
+                             (int)r->cpuBotOwner == myPlayerNum;
+        const bool ownRow = ownName && ownRunning;
+        const size_t nameLen = SDL_strlen(args.string1);
+        const bool nameFirst = ownName && nameLen > 0 &&
+                               SDL_strncmp(line, args.string1, nameLen) == 0;
+
+        ImGui::Bullet();
+        const bool dim = (r->state != BOT_HOST_SYNC_READY);
+        if (dim) {
+            ImGui::PushStyleColor(ImGuiCol_Text,
+                                  ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        }
+        /* The ping goes at the end of the row's line when it fits there,
+         * else on a line of its own under the row. */
+        const float pingW = pingText[0] != '\0'
+            ? ImGui::CalcTextSize(pingText).x + ImGui::GetStyle().ItemSpacing.x
+            : 0.0f;
+        const float rowAvail = ImGui::GetContentRegionAvail().x;
+        const float indent = ImGui::GetTreeNodeToLabelSpacing();
+        bool pingDrawn = pingText[0] == '\0';
+        if (nameFirst) {
+            ImGui::TextColored(kOwnNameColor, "%s", args.string1);
+            ImGui::SameLine(0.0f, 0.0f);
+        }
+        const char *rest = nameFirst ? line + nameLen : line;
+        if (!pingDrawn && ImGui::CalcTextSize(line).x + pingW <= rowAvail) {
+            ImGui::TextUnformatted(rest);
+            ImGui::SameLine();
+            ImGui::TextColored(lobbyPingColor(rowPing), "%s", pingText);
+            pingDrawn = true;
+        } else {
+            ImGui::TextWrapped("%s", rest);
+        }
+        if (!pingDrawn) {
+            ImGui::Indent(indent);
+            ImGui::TextColored(lobbyPingColor(rowPing), "%s", pingText);
+            ImGui::Unindent(indent);
+        }
+        if (dim) ImGui::PopStyleColor();
+        /* The server sends no brain code and this row's host runs a brain
+         * of its own: a yellow line under its name, for everyone in the
+         * lobby. None when the brains match, and none from an older server
+         * or host. */
+        if (!sameComputer && r->brainNoteName[0] != '\0' &&
+            (r->brainNote == BOT_HOST_BRAIN_NOTE_DIFFERS ||
+             r->brainNote == BOT_HOST_BRAIN_NOTE_MISSING)) {
+            MessageArgs na = {};
+            SDL_strlcpy(na.string1, r->brainNoteName, sizeof(na.string1));
+            ImGui::Indent(indent);
+            ImGui::PushStyleColor(ImGuiCol_Text, kOwnNameColor);
+            ImGui::TextWrapped(
+                "%s", langGetTextFmt(r->brainNote == BOT_HOST_BRAIN_NOTE_DIFFERS
+                                         ? STR_DLGLOBBY_BOTHOST_BRAIN_DIFFERS_FMT
+                                         : STR_DLGLOBBY_BOTHOST_BRAIN_MISSING_FMT,
+                                     &na));
+            ImGui::PopStyleColor();
+            ImGui::Unindent(indent);
+        }
+        /* The Max bots and Keep CPU free: on each Bot Host row from a
+         * server with dynamic slots, and on the player's own row from any
+         * server, so Max 0 stays one click away. Boxes on the player's own
+         * row, plain text on the others. None on a row whose computer's
+         * bots go to the server or another row. */
+        if (!sameComputer && (limits || ownRow)) {
+            renderBotHostLimits(idx, r, ownRow);
+        }
+        /* The player's own computer is the server's, and this client runs
+         * that server: only the Keep CPU free box, which sets the free CPU
+         * the server keeps for its own bots. No Max bots box: the server
+         * row has its own max bots. */
+        if (botHostServerReserveRow(ownName, sameComputer,
+                                    (int)r->machineKind,
+                                    gameFrontGetServerSim() != NULL)) {
+            ImGui::PushID(idx);
+            ImGui::Indent(indent);
+            ImGui::AlignTextToFramePadding();
+            if (renderBotHostReserveBox(BOT_HOST_RESERVE_DEFAULT)) {
+                gameFrontApplyOwnServerReserve();
+            }
+            ImGui::Unindent(indent);
+            ImGui::PopID();
+        }
+    }
+    /* Max bots 0 stops this computer's Bot Host, so the server has no row
+     * for it and the box above went with the row. While the server offers
+     * this player a host (its ticket came), a line for this computer keeps
+     * the box, laid out as an own row, so the value can be raised again. */
+    if (!clientSimIsSpectator(cs) && !ownRunning &&
+        botHostEmbedGetMax() == 0 && myPlayerNum >= 0 &&
+        myPlayerNum < MAX_TANKS &&
+        clientSimGetBotHostTicket(cs, NULL, NULL, NULL, NULL)) {
+        ClientBotHostRow offRow;
+        SDL_zero(offRow);
+        offRow.cpuBotHave = true;
+        offRow.cpuBotOwner = (uint8_t)myPlayerNum;
+        const ClientLobbySlot *ls = clientSimGetLobbySlot(cs, (BYTE)myPlayerNum);
+        if (ls != NULL && ls->connected) {
+            SDL_strlcpy(offRow.name, ls->playerName, sizeof(offRow.name));
+        }
+        ImGui::Bullet();
+        ImGui::TextColored(kOwnNameColor, "%s", botHostRowName(&offRow));
+        /* An ID past every row index. */
+        renderBotHostLimits(CLIENT_BOT_HOST_ROWS, &offRow, true);
+    }
+#ifndef WINBOLO_HIDE_CLIENT_BOT_HOST_MSG
+    /* This computer's own Bot Host, under the rows. */
+    {
+        BotHostEmbedStatus st;
+        botHostEmbedGetStatus(&st);
+        /* None while the host is stopped: the server is on this computer,
+         * and its row says so. */
+        if (st.running && st.connected && !st.sameServer) {
+            MessageArgs args = {};
+            args.number = st.bots;
+            args.number2 = st.slots;
+            ImGui::TextDisabled("%s",
+                langGetTextFmt(STR_DLGLOBBY_CLIENT_BOTHOST_FMT, &args));
+        }
+    }
+#endif
+    ImGui::TreePop();
+    ImGui::PopID();
+}
+#endif /* !WINBOLO_HIDE_LOBBY_BOT_HOSTS */
+
 /* True when the lobby's right panel is currently showing the replay reel
  * rather than the map. Defined below, next to the recap view statics it
  * reads; declared here because the player list is rendered before them. */
@@ -1138,7 +1778,11 @@ void lobbyRenderTeamGroupedPlayers(ClientSim *cs,
              * the overlaid bot-cpu glyph cleanly. */
             bool addBtnClicked = false;
             ImVec2 addBtnPos = ImGui::GetCursorScreenPos();
-            bool addBtnPending = lobbyAddBotPending(cs);
+            /* Off, with the reason on mouse-over, while the CPU speed test
+             * runs. Past the capacity it stays on: the warning is on the
+             * Server max bots box. */
+            const char *addBtnOffReason = lobbyAddBotOffReason(cs);
+            bool addBtnPending = lobbyAddBotPending(cs) || addBtnOffReason != NULL;
             if (botsAllowed) {
                 char addId[24];
                 SDL_snprintf(addId, sizeof(addId), "##ab%d", teamId);
@@ -1201,7 +1845,9 @@ void lobbyRenderTeamGroupedPlayers(ClientSim *cs,
                 }
                 lobbySendAddBotDebounced(cs, effectivePool, (uint8_t)teamId);
             }
-            if (ImGui::IsItemHovered()) {
+            if (botsAllowed && addBtnOffReason) {
+                lobbyAddBotOffTooltip(addBtnOffReason);
+            } else if (ImGui::IsItemHovered()) {
                 MessageArgs args = {};
                 args.number = teamId;
                 ImGui::SetTooltip("%s", langGetTextFmt(STR_DLGLOBBY_TOOLTIP_ADDBOT, &args));
@@ -1779,9 +2425,7 @@ void lobbyRenderTeamGroupedPlayers(ClientSim *cs,
                     if (botTex) {
                         /* THREE CHIPS, immediately right of the tank icon. The
                          * first is the bot badge that has always been here; the
-                         * other two are the difficulty, moved off the name tags
-                         * (Andrew: "moving the chips from the tag mode to be now
-                         * on the left side just to the right of the tank icon").
+                         * other two are the difficulty.
                          *
                          * A lit chip is the TEAM's colour — green for an ally,
                          * red for anyone else — so a run is all green or all red
@@ -1861,11 +2505,9 @@ void lobbyRenderTeamGroupedPlayers(ClientSim *cs,
                     }
                     /* The config gear, right after the bot badge — the same
                      * column and the same place in the run that a human row
-                     * puts the local player's voice gear (Andrew: "we might as
-                     * well match the bot positions with that"). It used to sit
-                     * in the ping column, a long way right of the human one,
-                     * which made two gears on adjacent rows read as unrelated
-                     * controls.
+                     * puts the local player's voice gear. In the ping column, a
+                     * long way right of the human one, two gears on adjacent
+                     * rows read as unrelated controls.
                      *
                      * Shown only to a client with lobby-edit authority (host /
                      * openHost / admin); anyone else gets no control rather
@@ -2212,11 +2854,9 @@ void lobbyRenderTeamGroupedPlayers(ClientSim *cs,
                  * abbreviations — "GH", three chips, a one-word mode — so the
                  * hover spells them out ("Codebase: GoalHunter").
                  *
-                 * This used to draw the hover as a PILL in the tag's own
-                 * colours. It read badly (Andrew: "the tag of 'Difficulty:
-                 * Easy' looks weird"), so it is now the same plain tooltip
-                 * every other control in the lobby uses. Call it straight after
-                 * the tag, while that tag is still the current item. */
+                 * The same plain tooltip every other control in the lobby
+                 * uses, not a pill in the tag's own colours. Call it
+                 * straight after the tag, while that tag is still the current item. */
                 auto tagTooltip = [&](const char *lbl) {
                     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", lbl);
                 };
@@ -2253,10 +2893,8 @@ void lobbyRenderTeamGroupedPlayers(ClientSim *cs,
                     if (showBotDetailTags && botModeTag[0]) {
                         /* The mode, when it is not the default one — one word
                          * ("Turtle"). Its own indigo, NOT the difficulty's
-                         * amber set it used to borrow: the difficulty tag sits
-                         * immediately beside it and is amber at Medium, so the
-                         * two ran together (Andrew: "the mode tag orangey is
-                         * the same as the medium tag orangey which looks bad").
+                         * amber set: the difficulty tag sits immediately beside it
+                         * and is amber at Medium, so the two would run together.
                          * Indigo is taken by nothing else in the run — host is
                          * yellow, admin teal, BOT blue-grey, difficulty
                          * green/amber/red. The brain's own tag is drawn
@@ -2295,12 +2933,8 @@ void lobbyRenderTeamGroupedPlayers(ClientSim *cs,
                 if (showPingCol && !isBot) {
                     if (clientSimGetLobbySlot(cs, (BYTE)(i))->pingMs > 0) {
                         cyTextAbs();
-                        ImVec4 pingColor;
-                        switch (pingBandClassify(clientSimGetLobbySlot(cs, (BYTE)(i))->pingMs)) {
-                            case PING_BAND_GOOD: pingColor = wbThemeColor(g_theme->statusOnline); break;
-                            case PING_BAND_FAIR: pingColor = wbThemeColor(g_theme->statusHighPing); break;
-                            default:             pingColor = wbThemeColor(g_theme->statusDisconnected); break;
-                        }
+                        ImVec4 pingColor = lobbyPingColor(
+                            clientSimGetLobbySlot(cs, (BYTE)(i))->pingMs);
                         ImGui::TextColored(pingColor, "%dms", (int)clientSimGetLobbySlot(cs, (BYTE)(i))->pingMs);
                     }
                 } else if (showPingCol && isBot && effectiveHost && !showIconsCol) {
@@ -2855,6 +3489,13 @@ void lobbyRenderTeamGroupedPlayers(ClientSim *cs,
 
     /* Connected spectators, listed below the teams + unassigned tray. */
     renderSpectatorGroup(cs, myPlayerNum, s);
+    /* Connected Bot Hosts, below the spectators. */
+#ifndef WINBOLO_HIDE_LOBBY_BOT_HOSTS
+    renderBotHostGroup(cs, myPlayerNum);
+#endif
+
+    /* Report's reason choice, when a player's Report was pressed. */
+    reportPlayerRender(cs);
 
     /* Deferred-open kick-confirm modal. OpenPopup must happen in the
      * same ID scope as BeginPopupModal, so we set a flag inside the
@@ -2912,14 +3553,56 @@ void lobbyRenderTeamGroupedPlayers(ClientSim *cs,
         }
         ImGui::EndPopup();
     }
+
+    /* This computer's own Bot Host asks the player before it runs bot code
+     * the server sent (only in a build with WINBOLO_BOTHOST_OFFICIAL_ONLY
+     * off; bothost_embed.h). Until the player clicks Yes the host takes no
+     * file and runs nothing, and it offers the server no slot. No closes
+     * the question for this join. */
+    {
+        BotHostEmbedStatus st;
+        botHostEmbedGetStatus(&st);
+        const bool asking = st.running && st.consentAsking;
+        if (asking && !ImGui::IsPopupOpen("##botHostConsent")) {
+            ImGui::OpenPopup("##botHostConsent");
+        }
+        if (ImGui::BeginPopupModal("##botHostConsent", NULL,
+                                   ImGuiWindowFlags_AlwaysAutoResize)) {
+            if (!asking) {
+                /* The host stopped, or the question was answered. */
+                ImGui::CloseCurrentPopup();
+            } else {
+                ImGui::TextUnformatted(
+                    langGetText(STR_DLGLOBBY_BOTHOST_CONSENT_TITLE));
+                ImGui::Spacing();
+                ImGui::PushTextWrapPos(ImGui::GetFontSize() * 28.0f);
+                ImGui::TextUnformatted(
+                    langGetText(STR_DLGLOBBY_BOTHOST_CONSENT_TEXT));
+                ImGui::PopTextWrapPos();
+                ImGui::Spacing();
+                if (ImGui::Button(langGetText(STR_DLGLOBBY_BOTHOST_CONSENT_YES))) {
+                    botHostEmbedConsentAnswer(true);
+                    ImGui::CloseCurrentPopup();
+                }
+                ImGui::SameLine();
+                if (ImGui::Button(langGetText(STR_DLGLOBBY_BOTHOST_CONSENT_NO),
+                                  ImVec2(80.0f * s, 0))) {
+                    botHostEmbedConsentAnswer(false);
+                    ImGui::CloseCurrentPopup();
+                }
+            }
+            ImGui::EndPopup();
+        }
+    }
 }
 
 /* ── Another player's Block sub-row ───────────────────────────────
  * Under a player's row, opened from the toggle after their mute cells:
  * Block / Unblock, which sets or clears their chat, voice and pings together
- * in the saved mute list, the same button the in-game players panel's open
- * row has. While they are not blocked it says what Block does; a list with
- * no room left says so in red. */
+ * in the saved mute list, and Report, which opens WinBolo.net's report form
+ * for them: the same buttons the in-game players panel's open row has. While
+ * they are not blocked it says what Block does; a list with no room left says
+ * so in red. */
 static void renderPlayerBlockRow(ClientSim *cs, int slot, float s,
                                  float contentW) {
     const float indent = 28.0f * s;
@@ -2936,6 +3619,21 @@ static void renderPlayerBlockRow(ClientSim *cs, int slot, float s,
             cs, (unsigned char)slot, SAVED_MUTE_ALL, !blocked);
     }
     imguiPopButtonColours();
+    imguiHandOnHover();
+    ImGui::SameLine();
+    char reportLabel[96];
+    SDL_snprintf(reportLabel, sizeof(reportLabel), "%s##lobbyreport%d",
+                 langGetText(STR_REPORT_BUTTON), slot);
+    if (ImGui::Button(reportLabel)) {
+        /* The name and badge as this list shows them: the verified badge is
+         * left off in a single-player or LAN game. */
+        const ClientLobbySlot *who = clientSimGetLobbySlot(cs, (BYTE)slot);
+        const bool verifiedShown =
+            (who->clientFlags & PLAYER_FLAG_WBN_VERIFIED) != 0 &&
+            !clientSimIsSinglePlayer(cs) && !clientSimIsLanOnly(cs);
+        reportPlayerStart(cs, slot, who->playerName, verifiedShown);
+    }
+    imguiHelpTooltip(langGetText(STR_REPORT_TIP));
     imguiHandOnHover();
     /* The sub-row draws in the table's first column, so the wrap is set
      * against the panel's width rather than that column's. */
@@ -3098,9 +3796,7 @@ static void renderBotAiConfig(ClientSim *cs,
      * hide itself at one entry, on the reasoning that a one-entry dropdown
      * invites "what else is there?" — but players are going to be able to add
      * their own brains, and a control that appears only once a second one is
-     * installed is a control nobody knows to look for. Andrew: "we need a
-     * Codebase dropdown, even if it's only GoalHunter right now (we will
-     * allow users to add their own later)". */
+     * installed is a control nobody knows to look for. */
     bool  botCodeShown  = (bl->count > 0);
     const float comboW  = 240.0f * s;
     if (botCodeShown) {
@@ -3406,9 +4102,8 @@ static void renderBotAiConfig(ClientSim *cs,
  * three columns: the master switch, mute, microphone gain and the input
  * level on the left; the two device pickers in the middle; the mode, the
  * push-to-talk key, the microphone test and the output volume on the right.
- * A lobby cannot open the application settings dialog, so a control that is
- * not here cannot be reached from a lobby at all. Reads and writes the same
- * voice state that dialog does, through the same helpers. */
+ * The Sound tab of the lobby's Settings panel has the same controls; both read
+ * and write the one voice state, through the same helpers. */
 static void renderOwnVoiceConfig(ClientSim *cs, float s, float contentW) {
     /* First, and on every frame the sub-row is open: this is what holds the
        recording device open, so the level meter has a live level to show
