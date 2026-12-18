@@ -6700,6 +6700,18 @@ M.TANK_COMBAT_FIRE_CHECK_HEADING = true   -- keel false
 -- TANK_COMBAT_AIM_GATE_BRADS: in engage, fire when the gun is within this
 -- many brads of the lead point. 3 = the old gate.
 M.TANK_COMBAT_AIM_GATE_BRADS     = 3
+-- TANK_COMBAT_AIM_KEY_DELAY (2026-12-18, bot bug fix: JM saw two bots duel
+-- nose to nose, each shooting just left, then just right, of the other).
+-- Our keys reach the engine D brain ticks after we send them (D measured by
+-- lgm_aim, LGM_AIM_DELAY_EST; 1 inside the server, more on a remote Bot
+-- Host). In engage, aim and fire from the gun angle the tank will have when
+-- a key sent now lands (the turn keys already on their way added), and lead
+-- the target D - 1 more thinks (steering.engage_launch_pose). Before, the
+-- gun swung past the target by the turns in flight and the shot fired as it
+-- crossed landed on the far side: duel_sidemiss_off (delay 5) 48 % hits,
+-- 61 % of the misses on the other side from the one before. D = 1: no
+-- change. false = the old aim. KEEL / MAST: false.
+M.TANK_COMBAT_AIM_KEY_DELAY      = true
 -- WALL_SHOOT_LIFE_MAX: walls whose live building_life (info.rules) is above
 -- this are never shot by the combat wall-clear, the nav wall-clear, the
 -- drive-by wall shot or the stuck fallback; the stuck fallback reverses out
@@ -12909,6 +12921,8 @@ M.PRESETS = {
     -- 2026-12-18: engage fired at a boat at any range.
     BOAT_HOLD_FIRE_OUT_OF_RANGE   = false,
     TANK_COMBAT_AIM_GATE_BRADS    = 3,
+    -- 2026-12-18: engage aimed from the snapshot's gun, keys in flight unseen.
+    TANK_COMBAT_AIM_KEY_DELAY     = false,
     WALL_SHOOT_LIFE_MAX           = 0,
     BOAT_SHELL_DODGE              = false,
     BOAT_SHELL_DODGE_GAP          = 192,
@@ -15070,6 +15084,7 @@ M.PRESETS.mast = {
   NAV_PISS_ENEMY_IN_PILL_RANGE      = false,  -- 2026-12-18: 2.2.1 pissed our pill for an enemy near us only
   STEAL_YIELD_DROPS_GRANT           = false,  -- 2026-12-18: 2.2.1 kept a grant after yielding that pill
   BOAT_HOLD_FIRE_OUT_OF_RANGE       = false,  -- 2026-12-18: 2.2.1 fired at a boat at any range
+  TANK_COMBAT_AIM_KEY_DELAY         = false,  -- 2026-12-18: 2.2.1 aimed from the snapshot's gun
 }
 
 -- ── SIDE SETTINGS (2026-09-29, Andrew; Virus) ─────────────────────────
