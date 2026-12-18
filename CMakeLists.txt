@@ -5075,6 +5075,9 @@ set(WINBOLO_UNITTESTS_SOURCES
     # CTRL_BOT_HOST_CPU and the client's row.
     tests/unit/test_bot_host_cpu.c
     tests/unit/test_bot_host_machine.c
+    # -nolocalbots: the room, the Add Bot refusal, the wait option and the
+    # bot manager building no brain.
+    tests/unit/test_no_local_bots.c
     tests/unit/test_brain_code_limit.c
     tests/unit/test_bothost_child_limits.c
     tests/unit/test_bothost_child_spawn.c
@@ -6748,6 +6751,21 @@ set(_unit_test_names
     bot_host_child_back_fallback_builds
     bot_host_held_seat_live_limit
     bot_host_wait_host_time_limit
+    no_local_bots_room
+    no_local_bots_capacity
+    no_local_bots_wait_option
+    no_local_bots_same_computer
+    no_local_bots_add_bot_refused
+    no_local_bots_runner_no_brain
+    no_local_bots_wait_drop
+    no_local_bots_wait_zero
+    no_local_bots_game_start_never_placed
+    no_local_bots_floor
+    no_local_bots_bind_refused_waits
+    no_local_bots_host_leaves_waits
+    no_local_bots_off_unchanged
+    no_local_bots_room_brain
+    no_local_bots_room_dynamic
     bot_host_server_stop_takes_bots_back
     bot_host_hosted_game_takes_player_hosts
     bot_host_hosted_game_sends_player_ticket

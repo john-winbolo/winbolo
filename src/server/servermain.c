@@ -1047,7 +1047,7 @@ void printArgs() {
   fprintf(stderr, "                lobby. With -ranked, -bots warns and adds no bots.\n");
   fprintf(stderr, "-botcapacity <N> - The most bots this server runs in its own process\n");
   fprintf(stderr, "                (0-16; with 0 it takes a bot only when no Bot Host can\n");
-  fprintf(stderr, "                run it). Skips the CPU speed test. Without it\n");
+  fprintf(stderr, "                run it; -nolocalbots for never). Skips the CPU speed test. Without it\n");
   fprintf(stderr, "                the server runs the 2 s test the first time its lobby\n");
   fprintf(stderr, "                opens (once for each version; the result is stored, and\n");
   fprintf(stderr, "                WINBOLO_CPU_SPEED_FILE names the file) and asks the bot\n");
@@ -1163,6 +1163,18 @@ void printArgs() {
   fprintf(stderr, "-noplayerbothosts - do not let each player's client run this server's bots\n");
   fprintf(stderr, "                (on by default: a joining player's client offers the bots its\n");
   fprintf(stderr, "                computer can run, and gives them back when the player leaves).\n");
+  fprintf(stderr, "-nolocalbots  - never run a bot on this computer: no bot brain in the server's\n");
+  fprintf(stderr, "                process and no Bot Host child. Bots run only on Bot Hosts on\n");
+  fprintf(stderr, "                other computers (-botpool, -bothosts, players' Bot Hosts); a\n");
+  fprintf(stderr, "                Bot Host on this computer gets no bots. It is -botcapacity 0,\n");
+  fprintf(stderr, "                and -botcapacity or -maxbots above 0 with it is an error. A\n");
+  fprintf(stderr, "                lobby Add Bot when no Bot Host has room is refused. A bot with\n");
+  fprintf(stderr, "                no Bot Host waits with no brain, its tank braking: with no\n");
+  fprintf(stderr, "                limit in the lobby, and in a running game until\n");
+  fprintf(stderr, "                -nolocalbots-wait runs out, when it is dropped.\n");
+  fprintf(stderr, "-nolocalbots-wait <secs> - with -nolocalbots, how long a bot with no Bot Host\n");
+  fprintf(stderr, "                waits in a running game before it is dropped (0 to 3600,\n");
+  fprintf(stderr, "                0 = at once; default 30). Paused time does not count.\n");
   fprintf(stderr, "-bothost-small-slots <n> - a Bot Host with n slots or fewer fills a little later (default 2)\n");
   fprintf(stderr, "-bothost-small-bias <f> - how many slots fewer such a host counts, 0 to 1 (default 0.25)\n");
   fprintf(stderr, "-bothost-lag-ref-ms <ms> - lag counted in bot placement: a host scores 1 + lag / ms times more, 0 = lag not counted (default 100)\n");
@@ -2261,6 +2273,8 @@ int main(int argc, char **argv) {
   char debugFileName[2048];
   int maxPlayers;
   int botCapacityOverride = -1; /* -botcapacity N, or -1 for none */
+  /* -nolocalbots: no bot runs on this computer. */
+  bool noLocalBots = argExist(argc, argv, "nolocalbots") == TRUE;
   int maxSpectators = 16;
   int specDelay = 90;
   char key[WINBOLONET_KEY_LEN]; /* WBN Key */
@@ -2413,6 +2427,39 @@ int main(int argc, char **argv) {
               capName, BRAIN_CAPACITY_MAX, BRAIN_CAPACITY_MAX);
     }
   }
+  }
+
+  /* -nolocalbots: no bot brain runs on this computer. It is -botcapacity 0
+   * (no CPU speed test, the lobby's Server bot slots locked at 0), and a
+   * -botcapacity or -maxbots above 0 is refused. The bot manager builds no
+   * brain in this process, and the Bot Host placement gives the server no
+   * bot. */
+  if (noLocalBots) {
+    uint32_t waitMs = BOT_NO_LOCAL_WAIT_DEFAULT_MS;
+    int waitArg = findArg(argc, argv, "nolocalbots-wait");
+    if (!serverArgsNoLocalBotsCapacity(botCapacityOverride,
+                                       &botCapacityOverride)) {
+      fprintf(stderr, "%s\n", SERVER_NO_LOCAL_BOTS_CONFLICT_TEXT);
+      return 1;
+    }
+    if (argExist(argc, argv, "nolocalbots-wait") == TRUE &&
+        (waitArg == ARG_NOT_FOUND ||
+         !serverArgsNoLocalBotsWait(argv[waitArg], &waitMs))) {
+      fprintf(stderr, "Error: -nolocalbots-wait needs a whole number of "
+                      "seconds from 0 to %d\n",
+              SERVER_NO_LOCAL_BOTS_WAIT_MAX_SECS);
+      return 1;
+    }
+    botManagerSetNoLocalBrains(true);
+    botManagerSetNoLocalWaitMs(waitMs);
+    transportUdpServerSetNoLocalBots(true);
+    fprintf(stderr, "-nolocalbots: no bot runs on this computer; bots run "
+                    "only on Bot Hosts on other computers, and in a running "
+                    "game a bot that no Bot Host takes within %u s is "
+                    "dropped\n", (unsigned)(waitMs / 1000u));
+  } else if (argExist(argc, argv, "nolocalbots-wait") == TRUE) {
+    fprintf(stderr, "Note: -nolocalbots-wait does nothing without "
+                    "-nolocalbots\n");
   }
 
   if (argExist(argc, argv, "maxspectators") == TRUE) {
@@ -3664,6 +3711,9 @@ int main(int argc, char **argv) {
           fprintf(stderr, "Bot Host list not used\n");
         }
       }
+      /* For the -nolocalbots warning below: the options are cleared once
+       * the transport has its copy. */
+      bool botPoolOn = sBotPoolOpts.on;
       /* The bot pool: this server registers with the tracker, and the
        * pool's hosts may join. Only these options turn it on. */
       if (sBotPoolOpts.on) {
@@ -3679,6 +3729,14 @@ int main(int argc, char **argv) {
       }
       transportUdpServerSetPlayerBotHosts(
           serverSim, !argExist(argc, argv, "noplayerbothosts"));
+      if (noLocalBots && argExist(argc, argv, "noplayerbothosts") &&
+          findArg(argc, argv, "bothostkey") == ARG_NOT_FOUND &&
+          findArg(argc, argv, "bothosts") == ARG_NOT_FOUND &&
+          !botPoolOn) {
+        fprintf(stderr, "Warning: -nolocalbots with -noplayerbothosts and no "
+                        "-bothostkey, -bothosts or -botpool: no Bot Host can "
+                        "join, so no bot can run in this game\n");
+      }
       {
         int smallSlots = -1; /* -1: the default */
         double bias = -1.0;
@@ -3805,6 +3863,14 @@ int main(int argc, char **argv) {
                             "determinism run\n");
           }
           d.dynamic = run;
+        }
+        if (noLocalBots) {
+          /* The server's own limit stays 0, dynamic slots or not. */
+          if (d.serverMax > 0) {
+            fprintf(stderr, "Note: -botcapacity-max is 0 with -nolocalbots; "
+                            "the server runs no bot itself\n");
+          }
+          d.serverMax = 0;
         }
         transportUdpServerSetBotHostDynamic(&d);
       }
@@ -4430,8 +4496,9 @@ int main(int argc, char **argv) {
   }
 
   /* The server's bots in a sandboxed child Bot Host (ds_bot_child.h), on
-   * a thread of its own. */
-  {
+   * a thread of its own. Not with -nolocalbots: the child runs on this
+   * computer. */
+  if (!noLocalBots) {
     DsBotChildConfig dcfg;
     int a;
     memset(&dcfg, 0, sizeof(dcfg));

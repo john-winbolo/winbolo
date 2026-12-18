@@ -3545,6 +3545,11 @@ STR_DLGLOBBY_BOTHOST_MAX_FLOOR_NO_ROOM={number} bots run on this Bot Host now an
 STR_DLGLOBBY_BOTHOST_MAX_FLOOR_ROOM={number} bots run on this Bot Host now and the other places have room for only {number3} of them. Remove bots first to set fewer than {number2}.
 STR_DLGLOBBY_LOCAL_SLOTS_FLOOR={number} bots run in this game now. Remove bots first to set fewer than {number}.
 STR_DLGLOBBY_REJECT_SLOT_FLOOR=Too many bots run there now, and the other places have no room for them
+# -nolocalbots: the lobby reject toast's line for an Add Bot when no Bot
+# Host has room for another bot, and the dedicated server's newswire line
+# when it drops a bot that no Bot Host can run: {player} = the bot
+STR_DLGLOBBY_REJECT_NO_BOT_HOST=no Bot Host has room for another bot, and this server runs no bots itself
+STR_BOTHOST_NO_LOCAL_DROPPED={player} left the game: no Bot Host can run it, and this server runs no bots itself.
 # The capacity bands of a bot slots box: above the brain's answer and at
 # most its "less capacity" top; above that top
 STR_DLGLOBBY_SLOTS_LESS=Less capacity: bots play a little weaker (tiers 7-9).

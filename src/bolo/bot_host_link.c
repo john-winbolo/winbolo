@@ -590,6 +590,17 @@ int botHostChildSlots(int offered, int serverSlots) {
     return offered < serverSlots ? offered : serverSlots;
 }
 
+int botHostNoLocalRoom(const int *slots, const int *bots, const bool *open,
+                       int n, int waiting) {
+    int i, room = 0;
+    for (i = 0; slots != NULL && bots != NULL && open != NULL && i < n; i++) {
+        if (!open[i] || slots[i] <= bots[i]) continue;
+        room += slots[i] - bots[i];
+    }
+    if (waiting > 0) room -= waiting;
+    return room > 0 ? room : 0;
+}
+
 void botHostOverCount(const BotHostPlaceHost *raw, int n, int serverSlots,
                       int child, int *bots, int *slots) {
     int b = 0;

@@ -4250,6 +4250,12 @@
 #define STR_DLGLOBBY_BOTHOST_MAX_FLOOR_ROOM      4054
 #define STR_DLGLOBBY_LOCAL_SLOTS_FLOOR           4055
 #define STR_DLGLOBBY_REJECT_SLOT_FLOOR           4056
+/* -nolocalbots: the lobby reject toast's line for an Add Bot when no Bot
+ * Host has room for another bot (CMD_REJECT_NO_BOT_HOST), and the
+ * dedicated server's newswire line when it drops a bot that no Bot Host
+ * can run: {player} = the bot */
+#define STR_DLGLOBBY_REJECT_NO_BOT_HOST          4761
+#define STR_BOTHOST_NO_LOCAL_DROPPED             4762
 /* The capacity bands of a bot slots box: the mouse-over of a value above
  * the brain's answer and at most its "less capacity" top, and of a value
  * above that top. */
