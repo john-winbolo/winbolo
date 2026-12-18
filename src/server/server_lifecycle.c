@@ -937,10 +937,13 @@ static void serverLifecycleRotateRound(ServerSim *sim) {
    * freshly-loaded world, recreate their tanks and reset brain state. Mirrors
    * the countdown->running transition's botManagerOnGameStart call — the
    * no-lobby rotation path skips that transition, so it must do this itself, or
-   * a -maprotate -bots server would keep stale round-1 bot state. */
-  if (serverSimGetNumBots(sim) > 0) {
-    botManagerOnGameStart(sim);
-  }
+   * a -maprotate -bots server would keep stale round-1 bot state. Called with
+   * no bots too: it counts the game start (botManagerGameStarts), which the
+   * server's Bot Host child waits for after it was lost for a game. The bots
+   * that left the last game with that child come back first, so they are
+   * armed with the rest. */
+  serverSimReAddLostBots(sim);
+  botManagerOnGameStart(sim);
 
   /* WBN session rotation around the round-log upload. End the finished round's
    * session (server/quit) so WBN accepts the upload against the still-live
@@ -1863,6 +1866,9 @@ void serverInstanceTick(ServerSim *sim) {
         sim->scenarioLobbySeated = wasSeated;
       }
     }
+    /* The bots that left because the server's Bot Host child was lost for
+     * the game, after the scenario's seats of the new map. */
+    serverSimReAddLostBots(sim);
     /* End the WBN session, upload the round's log against the just-
      * quit key, then begin a new session for the next round. Same
      * sandwich as the game-over → lobby site (see comment there). */

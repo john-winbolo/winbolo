@@ -100,6 +100,7 @@
 #include "bulk_transfer.h"   /* bulkSenderInit, bulkSenderReset, bulkReceiverInit */
 #include "brain_sync.h"      /* brainSyncBuildManifest, the Bot Host brain sync */
 #include "bot_manager.h"     /* botManager*, BotRemoteHooks */
+#include "server_sim_scenario.h" /* serverSimUnfieldBot */
 #include "brain_record.h"    /* brainRecordSetHostedInfoFn */
 #include "../../common/wb_log.h" /* WB_LOG_* */
 #include "tank.h"            /* tankGetNumCarriedPills */
@@ -3150,9 +3151,48 @@ static bool botHostDsChildLinked(void) {
     return false;
 }
 
-/* A seat leaves its host and its brain comes back in-process. */
-static void botSeatFallBack(ServerSim *sim, int s, const char *why,
-                            bool tellHost) {
+/* The server's child ended by itself too often in this game, or could not
+ * start again after a crash (transportUdpServerDsChildLost): no seat waits
+ * for it. Cleared at its next start (transportUdpServerDsChildBegin). */
+static bool dsChildLostGame;
+/* The server dropped its own child while it still wanted it (a crash, a
+ * stall, a link timeout). Cleared when the child is linked again and
+ * holds the brain files (botHostDsChildBackStep), or when the server gives
+ * the child up. */
+static bool dsChildDropped;
+
+/* The server wants its own child, and the child is away: dropped and not
+ * yet linked and synced again, or lost for this game. Meanwhile no bot gets
+ * its brain in the server's process: a seat that leaves any host waits for
+ * a Bot Host (botSeatFallBack), and the placement does not move a bot to
+ * the server (botHostPlaceStep). False with -bots-in-process, with no
+ * child, and once the server gave its child up: those run bots in the
+ * server's process. */
+static bool botHostDsChildAway(void) {
+    if (!udpServer.dsChildWanted) return false;
+    return dsChildLostGame || dsChildDropped;
+}
+
+/* Each service pass: the dropped child counts as back once it is linked
+ * and holds the current brain files. */
+static void botHostDsChildBackStep(void) {
+    int h;
+    if (!dsChildDropped) return;
+    for (h = 0; h < MAX_BOT_HOSTS; h++) {
+        if (udpServer.botHosts[h].connected &&
+            udpServer.botHosts[h].localChild && botHostSynced(h)) {
+            dsChildDropped = false;
+            return;
+        }
+    }
+}
+
+/* A seat leaves its host. hold: the server's own child is away
+ * (botHostDsChildAway), or the host was that child: no brain is built here
+ * (botManagerHoldRemote), and the seat may go to a host again at once.
+ * Otherwise its brain comes back in-process. */
+static void botSeatLeaveHost(ServerSim *sim, int s, const char *why,
+                             bool tellHost, bool hold) {
     BotHostSeat *seat = &udpServer.botSeats[s];
     bool wasRemote;
     const char *hostName = "?";
@@ -3166,6 +3206,22 @@ static void botSeatFallBack(ServerSim *sim, int s, const char *why,
     botSlotRelease(sim, s);
     wasRemote = botManagerIsRemote(sim, (BYTE)s);
     if (tellHost) botSeatSendUnassign(s);
+    if (hold && (wasRemote || botManagerIsWaitingHost(sim, (BYTE)s))) {
+        fprintf(stderr, "[bothost] bot %d \"%s\" held with no brain, its "
+                        "tank braking, until a Bot Host takes it: Bot Host "
+                        "\"%s\" lost (%s, game tick %u)\n",
+                s, botSeatName(sim, s), hostName, why,
+                (unsigned)serverSimGetTick(sim));
+        WB_LOG_INFO(WB_LOG_CAT_NET,
+                    "[bothost] bot %d held from Bot Host \"%s\" (%s)",
+                    s, hostName, why);
+        botSeatReset(s, false);
+        seat->lostHostConn = hostConn;
+        botHostOvrMovesNote(&botHostOvrMv, s, BOT_HOST_MOVE_FORCED,
+                            udpServer.tickCount);
+        if (wasRemote) (void)botManagerHoldRemote(sim, (BYTE)s);
+        return;
+    }
     fprintf(stderr, "[bothost] bot %d \"%s\" back in-process from Bot Host "
                     "\"%s\" (%s, game tick %u)\n",
             s, botSeatName(sim, s), hostName, why,
@@ -3187,6 +3243,15 @@ static void botSeatFallBack(ServerSim *sim, int s, const char *why,
     }
 }
 
+/* Every way off a host but the server's own child dropping
+ * (botHostDrop). While the child is away the seat waits for a Bot Host
+ * with no brain, so a brain that may have ended the child is not built in
+ * the server's process. */
+static void botSeatFallBack(ServerSim *sim, int s, const char *why,
+                            bool tellHost) {
+    botSeatLeaveHost(sim, s, why, tellHost, botHostDsChildAway());
+}
+
 void serverBotSlotLost(ServerSim *sim, int slot, const char *why) {
     if (slot < 0 || slot >= MAX_TANKS) return;
     if (udpServer.botSeats[slot].state == BOT_SEAT_LOCAL) {
@@ -3201,20 +3266,32 @@ static void botHostDrop(ServerSim *sim, int h, const char *why) {
     BotHostConn *hc = &udpServer.botHosts[h];
     char addr[48];
     int s;
+    bool hold;
 
     if (!hc->connected) return;
+    /* The server's own child, lost while the server still wants it (it
+     * crashed, stalled or timed out, and is started again): its bots are
+     * held with no brain and the server brakes their tanks. They go to the
+     * restarted child or to another Bot Host with a free slot at once
+     * (botHostPlaceHeld); none is built in the server's process. A child
+     * the server no longer wants (it cannot start) gives its bots back
+     * in-process. The bots of another host that leaves while the child is
+     * away are held the same way. */
+    hold = (hc->localChild && udpServer.dsChildWanted) ||
+           botHostDsChildAway();
     for (s = 0; s < MAX_TANKS; s++) {
         if (udpServer.botSeats[s].state != BOT_SEAT_LOCAL &&
             udpServer.botSeats[s].host == h) {
-            botSeatFallBack(sim, s, why, false);
+            botSeatLeaveHost(sim, s, why, false, hold);
         }
     }
+    if (hc->localChild && udpServer.dsChildWanted) dsChildDropped = true;
     /* A host that leaves is no fault of its seats: each may go to another
      * host at once, or back to this one when it returns (up to
      * BOT_HOST_GIVE_BACK_MAX times a game). Often the bots' own connections
      * ended just before the host's, so the seats that already came back
-     * from it count too. Not for the server's own child: its bots stay in
-     * the server's process to the next game. */
+     * from it count too. Not for the server's own child: its bots are held
+     * above, or run in the server's process when it is not wanted. */
     for (s = 0; s < MAX_TANKS && !hc->localChild; s++) {
         const BotHostSeat *seat = &udpServer.botSeats[s];
         if (seat->state == BOT_SEAT_LOCAL && seat->noReturn &&
@@ -4161,9 +4238,31 @@ static bool botHookHostName(void *ctx, BYTE seat, char *out, size_t cap) {
     return out[0] != '\0';
 }
 
+/* A scenario takes a seat on a Bot Host off the field
+ * (botManagerRemoveBotKeepSeat): while the server's own child is away its
+ * brain is not built here for the park. */
+static bool botHookNoBrainHere(void *ctx) {
+    (void)ctx;
+    return botHostDsChildAway();
+}
+
+/* The bot manager's hooks for the seats on Bot Hosts. */
+static void botHostSetHooks(ServerSim *sim) {
+    BotRemoteHooks hooks;
+    memset(&hooks, 0, sizeof(hooks));
+    hooks.ctx         = sim;
+    hooks.teamMsg     = botHookTeamMsg;
+    hooks.hint        = botHookHint;
+    hooks.initTable   = botHookInitTable;
+    hooks.roundStart  = botHookRoundStart;
+    hooks.released    = botHookReleased;
+    hooks.hostName    = botHookHostName;
+    hooks.noBrainHere = botHookNoBrainHere;
+    botManagerSetRemoteHooks(sim, &hooks);
+}
+
 /* Turn Bot Hosts on or off to match the key and the list. */
 static void botHostApplySettings(ServerSim *sim) {
-    BotRemoteHooks hooks;
     int s;
     bool want;
 
@@ -4182,15 +4281,7 @@ static void botHostApplySettings(ServerSim *sim) {
     for (s = 0; s < MAX_TANKS; s++) {
         botSeatReset(s, false);
     }
-    memset(&hooks, 0, sizeof(hooks));
-    hooks.ctx        = sim;
-    hooks.teamMsg    = botHookTeamMsg;
-    hooks.hint       = botHookHint;
-    hooks.initTable  = botHookInitTable;
-    hooks.roundStart = botHookRoundStart;
-    hooks.released   = botHookReleased;
-    hooks.hostName   = botHookHostName;
-    botManagerSetRemoteHooks(sim, &hooks);
+    botHostSetHooks(sim);
     brainRecordSetHostedInfoFn(botHostRecHostedInfo);
     fprintf(stderr, "[bothost] Bot Host connections enabled\n");
     botHostRefreshManifest(sim, "start");
@@ -4382,6 +4473,7 @@ bool transportUdpServerDsChildBegin(ServerSim *sim,
         return false;
     }
     memcpy(secretOut, udpServer.dsChildSecret, BOT_HOST_TICKET_LEN);
+    dsChildLostGame = false;
     udpServer.dsChildHaveSecret = true;
     udpServer.dsChildWanted = true;
     botHostApplySettings(sim);
@@ -4406,8 +4498,78 @@ void transportUdpServerDsChildEnd(ServerSim *sim, const char *why) {
 }
 
 void transportUdpServerDsChildGiveUp(ServerSim *sim) {
+    int s;
     udpServer.dsChildWanted = false;
-    if (sim != NULL) botHostApplySettings(sim);
+    dsChildLostGame = false;
+    dsChildDropped = false;
+    if (sim == NULL) return;
+    /* The child will not run at all: a seat still waiting for a host gets
+     * its brain in the server's process, as every bot does with no child. */
+    for (s = 0; s < MAX_TANKS; s++) {
+        if (udpServer.botSeats[s].state == BOT_SEAT_LOCAL &&
+            botManagerIsWaitingHost(sim, (BYTE)s)) {
+            fprintf(stderr, "[bothost] bot %d \"%s\" runs in the server's "
+                            "process: its Bot Host child will not start\n",
+                    s, botSeatName(sim, s));
+            (void)botManagerBuildWaiting(sim, (BYTE)s);
+        }
+    }
+    botHostApplySettings(sim);
+}
+
+/* A seat still waiting for a Bot Host leaves the game, as a client that is
+ * gone does, while the child is lost for the game, or once it has waited
+ * BOT_WAIT_HOST_MAX_MS in a running game (botManagerWaitedTooLong). A seat
+ * another host took or is taking stays: an offer ends first. */
+static void botHostRemoveWaitingSeats(ServerSim *sim) {
+    int s;
+    if (sim == NULL) return;
+    for (s = 0; s < MAX_TANKS; s++) {
+        if (udpServer.botSeats[s].state != BOT_SEAT_LOCAL ||
+            !botManagerIsWaitingHost(sim, (BYTE)s)) {
+            continue;
+        }
+        if (dsChildLostGame) {
+            fprintf(stderr, "[bothost] bot %d \"%s\" leaves the game: the "
+                            "server's Bot Host child is lost for this game "
+                            "(game tick %u)\n",
+                    s, botSeatName(sim, s), (unsigned)serverSimGetTick(sim));
+            WB_LOG_INFO(WB_LOG_CAT_NET, "[bothost] bot %d leaves the game: "
+                        "the server's Bot Host child is lost for this game",
+                        s);
+        } else if (botManagerWaitedTooLong(sim, (BYTE)s)) {
+            fprintf(stderr, "[bothost] bot %d \"%s\" leaves the game: it "
+                            "waited %u s for a Bot Host; it comes back at "
+                            "the next game (game tick %u)\n",
+                    s, botSeatName(sim, s),
+                    (unsigned)(BOT_WAIT_HOST_MAX_MS / 1000u),
+                    (unsigned)serverSimGetTick(sim));
+            WB_LOG_INFO(WB_LOG_CAT_NET, "[bothost] bot %d leaves the game: "
+                        "it waited %u s for a Bot Host", s,
+                        (unsigned)(BOT_WAIT_HOST_MAX_MS / 1000u));
+        } else {
+            continue;
+        }
+        {
+            const LobbyPlayer *lp = serverSimGetLobbyPlayer(sim, (BYTE)s);
+            if (lp != NULL && lp->keepSeat) {
+                /* A seat the scenario owns goes back to being held, as the
+                   scenario takes its bots out: the scenario fields it
+                   again. */
+                serverSimUnfieldBot(sim, (BYTE)s);
+            } else {
+                /* Added again at the next lobby or map rotation
+                   (serverSimReAddLostBots). */
+                botManagerLoseBot(sim, (BYTE)s);
+            }
+        }
+    }
+}
+
+void transportUdpServerDsChildLost(ServerSim *sim, const char *why) {
+    transportUdpServerDsChildEnd(sim, why);
+    dsChildLostGame = true;
+    botHostRemoveWaitingSeats(sim);
 }
 
 bool serverDsChildJoinSource(const BoloAddr *fromAddr) {
@@ -4724,6 +4886,8 @@ void serverBotHostsReset(void) {
         udpServer.botSeats[s].host = -1;
     }
     udpServer.botHostLastState = -1;
+    dsChildLostGame = false;
+    dsChildDropped = false;
 }
 
 /* ── Per-tick service ──────────────────────────────────────────────────── */
@@ -4890,6 +5054,8 @@ int serverBotHostServerBots(ServerSim *sim) {
         if (udpServer.botSeats[s].state != BOT_SEAT_LOCAL) continue;
         if (!botManagerIsBot(sim, (BYTE)s)) continue;
         if (botManagerIsRemote(sim, (BYTE)s)) continue;
+        /* A seat waiting for a host has no brain here. */
+        if (botManagerIsWaitingHost(sim, (BYTE)s)) continue;
         n++;
     }
     return n;
@@ -4899,6 +5065,8 @@ int serverBotHostServerBots(ServerSim *sim) {
  * it carries a pill or its builder is out. */
 static bool botSeatMayMove(ServerSim *sim, int s, bool running) {
     if (!running) return true;
+    /* A held seat has no brain whose state a move could lose. */
+    if (botManagerIsHeld(sim, (BYTE)s)) return true;
     if (sim->sim.tanks[s] != NULL &&
         tankGetNumCarriedPills(&sim->sim.tanks[s]) > 0) {
         return false;
@@ -4914,7 +5082,12 @@ static bool botSeatLocalOfferable(ServerSim *sim, int s) {
     const BotHostSeat *seat = &udpServer.botSeats[s];
     const char *path;
     char brainName[BOT_HOST_BRAIN_NAME_LEN];
-    if (seat->state != BOT_SEAT_LOCAL || seat->noReturn) return false;
+    if (seat->state != BOT_SEAT_LOCAL) return false;
+    /* A seat that waits for a host after the server's child was lost may
+     * go at once, however often it came back. */
+    if (seat->noReturn && !botManagerIsWaitingHost(sim, (BYTE)s)) {
+        return false;
+    }
     if (!botManagerIsBot(sim, (BYTE)s)) return false;
     if (botManagerIsRemote(sim, (BYTE)s)) return false;
     if (udpServer.clients[s].connected) return false;
@@ -6274,6 +6447,42 @@ static void botHostOverStep(ServerSim *sim, const BotHostPlaceHost *raw,
     }
 }
 
+/* Offers one seat that waits for a host (botManagerHoldRemote) to a Bot
+ * Host with a free slot that may run it: the server's own child first,
+ * then the others in order. True when one was offered. Such a seat has no
+ * brain on the server, so it is not part of the spread, which weighs
+ * where brains run best. hosts: the table the spread uses. A host other
+ * than the child needs its row open (it holds the brain files, and its
+ * free CPU check lets it take a bot) and a bot fewer than its live limit,
+ * as for any other placement; the child takes its bots back up to the
+ * slots it offers, without waiting for its limit to go up. */
+static bool botHostPlaceHeld(ServerSim *sim, const BotHostPlaceHost *hosts) {
+    int s, pass, h;
+    for (s = 0; s < MAX_TANKS; s++) {
+        if (!botManagerIsWaitingHost(sim, (BYTE)s)) continue;
+        if (!botSeatLocalOfferable(sim, s)) continue;
+        for (pass = 0; pass < 2; pass++) {
+            for (h = 0; h < MAX_BOT_HOSTS; h++) {
+                const BotHostConn *hc = &udpServer.botHosts[h];
+                if (!hc->connected) continue;
+                if ((pass == 0) != hc->localChild) continue;
+                if (!botHostTakesBots(sim, h)) continue;
+                if (hc->localChild) {
+                    if (botHostUsedSlots(h) >= botHostEffSlots(h)) continue;
+                } else if (!hosts[h + 1].open ||
+                           hosts[h + 1].bots >= hosts[h + 1].slots) {
+                    continue;
+                }
+                if (!botSeatHostMayRun(sim, s, h)) continue;
+                if (botSeatOffer(sim, s, h, "it waits for a Bot Host")) {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
 /* One placement move: index 0 of the host table is the server itself, index
  * h + 1 is Bot Host h. */
 static void botHostPlaceStep(ServerSim *sim, ServerState st) {
@@ -6335,7 +6544,11 @@ static void botHostPlaceStep(ServerSim *sim, ServerState st) {
         }
     }
     hosts[0].bots = serverBotHostServerBots(sim);
-    hosts[0].open = true;
+    /* While the server's own child is away no bot moves to the server's
+     * process: a host over its slots keeps its bot until the child or
+     * another host has room. */
+    botHostDsChildBackStep();
+    hosts[0].open = !botHostDsChildAway();
     hosts[0].unlimited = true;
     /* -bothost-enforce-server-limit: no bot past its slots after all. Not
      * with the server's own child linked: then the server's process is not
@@ -6361,6 +6574,7 @@ static void botHostPlaceStep(ServerSim *sim, ServerState st) {
             /* The spread looks only at a bot that may still be placed
              * (-bothost-nomove). */
             if (botSeatLocalOfferable(sim, s) &&
+                !botManagerIsWaitingHost(sim, (BYTE)s) &&
                 botSeatMayMove(sim, s, running) &&
                 botHostNoMoveMayPlace(&botHostNoMove, s, running,
                                       udpServer.tickCount,
@@ -6488,6 +6702,12 @@ static void botHostPlaceStep(ServerSim *sim, ServerState st) {
     if (running) botHostPlaceMarkBad(hosts, badWhy, badShort, badRate);
     if (botHostEnforceServerLimit) {
         botHostOverStep(sim, raw, hosts, anyPending);
+    }
+    /* Seats held after the server's child was lost go before any spread
+     * move, paused or not, -bothost-nomove or not: they have no brain. */
+    if (botHostPlaceHeld(sim, hosts)) {
+        botHostPlace.lastMoveTick = udpServer.tickCount;
+        return;
     }
     /* A paused game runs no tick, so no bot thinks and no host reports
      * new think times: the spread moves no bot on what was measured
@@ -6635,6 +6855,10 @@ void serverBotHostPlaceStepForTest(ServerSim *sim, int st) {
     botHostPlaceStep(sim, (ServerState)st);
 }
 
+void serverBotHostHooksForTest(ServerSim *sim) {
+    botHostSetHooks(sim);
+}
+
 void serverBotHostMachineKnownForTest(int h) {
     if (h < 0 || h >= MAX_BOT_HOSTS) return;
     botHostMachineKnown[h] = true;
@@ -6751,6 +6975,11 @@ void serverServiceBotHosts(ServerSim *sim) {
             botHostDrop(sim, h, "its player left");
         }
     }
+    botHostDsChildBackStep();
+    /* A waiting seat that was offered to another host while the server's
+     * child is lost for the game, and that the host refused or did not
+     * connect, leaves the game too; so does one that waited too long. */
+    botHostRemoveWaitingSeats(sim);
     botHostServiceTickets(sim);
     botHostMachineUpdate();
     botHostTellSameServer();

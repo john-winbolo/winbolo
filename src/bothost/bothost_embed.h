@@ -125,6 +125,10 @@ int botHostEmbedDefaultSlots(void);
 bool botHostInprocStart(const BotHostEmbedConfig *cfg);
 void botHostInprocStop(bool tellServer);
 bool botHostInprocRunning(void);
+/* The host thread's progress count: it changes on each pass of the host's
+ * loop and around each long step. One that stops changing while the thread
+ * runs means a stuck bot loop (botHostChildStallStep). */
+uint32_t botHostInprocProgress(void);
 void botHostInprocGetStatus(BotHostEmbedStatus *out);
 void botHostInprocSetMax(int max);
 void botHostInprocSetReserve(int pct);
